@@ -1,7 +1,9 @@
 --!strict
 -- Player persistence schema & validation for WildHunter (DocumentService v1.2.2).
+-- Schema v2 adds materials, crafted gear, boss accessories, and skill-tree ranks.
 -- Do NOT change storeName / scope / keyPrefix after live launch.
 -- Gold and weapon mastery are 8-byte finite numbers in 0..1e250, including fractional values.
+-- Persisted maps use string keys so DataStore JSON encoding stays stable.
 
 local CURRENCY_MAX = 1e250
 
@@ -25,6 +27,31 @@ export type WeaponMastery = {
 	Staff: number,
 }
 
+export type ProfileWeapon = {
+	uid: string,
+	templateId: number,
+	weaponType: "Greatsword" | "Hammer" | "DualBlades" | "Staff",
+	gradeId: number,
+}
+
+export type ProfileArmor = {
+	uid: string,
+	templateId: number,
+	slot: "Head" | "Torso" | "Shoulder" | "Hands" | "UpperArm" | "LowerArm" | "Legs" | "Feet",
+	setId: number,
+	gradeId: number,
+}
+
+export type ProfileAccessory = {
+	uid: string,
+	templateId: number,
+	slot: "Ring" | "Earring" | "Necklace",
+	gradeId: number,
+	damage: number,
+	hp: number,
+	criRate: number,
+}
+
 export type PlayerProfile = {
 	schemaVersion: number,
 	gold: number,
@@ -40,9 +67,50 @@ export type PlayerProfile = {
 	penMonsters: { ProfileMonster },
 	monsterInventory: { ProfileMonster },
 	lastActiveUnix: number,
+	skillPoints: number,
+	materials: { [string]: number },
+	skillRanks: { [string]: number },
+	weapons: { ProfileWeapon },
+	armors: { ProfileArmor },
+	accessories: { ProfileAccessory },
+	equippedWeaponUid: string?,
+	equippedArmor: { [string]: string },
+	equippedAccessories: { [string]: string },
 }
 
 local WEAPON_TYPES = { "Greatsword", "Hammer", "DualBlades", "Staff" }
+
+local WEAPON_TYPE_SET: { [string]: boolean } = {
+	Greatsword = true,
+	Hammer = true,
+	DualBlades = true,
+	Staff = true,
+}
+
+local ARMOR_SLOT_SET: { [string]: boolean } = {
+	Head = true,
+	Torso = true,
+	Shoulder = true,
+	Hands = true,
+	UpperArm = true,
+	LowerArm = true,
+	Legs = true,
+	Feet = true,
+}
+
+local ACCESSORY_TEMPLATE_SET: { [string]: boolean } = {
+	Ring = true,
+	Earring = true,
+	Necklace = true,
+}
+
+local ACCESSORY_EQUIP_SET: { [string]: boolean } = {
+	RingL = true,
+	RingR = true,
+	EarringL = true,
+	EarringR = true,
+	Necklace = true,
+}
 
 local function isFiniteNumber(value: any): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
@@ -56,12 +124,24 @@ local function isPositiveInt(value: any): boolean
 	return isNonNegativeInt(value) and value >= 1
 end
 
+local function isGradeId(value: any): boolean
+	return isPositiveInt(value) and value <= 5
+end
+
 local function isCurrency(value: any): boolean
 	return isFiniteNumber(value) and value >= 0 and value <= CURRENCY_MAX
 end
 
 local function isTimestamp(value: any): boolean
 	return isFiniteNumber(value) and value >= 0
+end
+
+local function isNonNegativeFinite(value: any): boolean
+	return isFiniteNumber(value) and value >= 0
+end
+
+local function isUnitInterval(value: any): boolean
+	return isFiniteNumber(value) and value >= 0 and value <= 1
 end
 
 local function isArray(value: any): boolean
@@ -73,6 +153,41 @@ local function isArray(value: any): boolean
 		count += 1
 	end
 	return count == #value
+end
+
+local function isCanonicalIdKey(key: any): boolean
+	if type(key) ~= "string" or string.match(key, "^[1-9]%d*$") == nil then
+		return false
+	end
+	local id = tonumber(key)
+	if not isPositiveInt(id) then
+		return false
+	end
+	return tostring(id) == key
+end
+
+local function isPositiveIntMap(value: any): boolean
+	if type(value) ~= "table" then
+		return false
+	end
+	for key, count in pairs(value) do
+		if not isCanonicalIdKey(key) or not isPositiveInt(count) then
+			return false
+		end
+	end
+	return true
+end
+
+local function isUidMap(value: any, allowedKeys: { [string]: boolean }): boolean
+	if type(value) ~= "table" then
+		return false
+	end
+	for key, uid in pairs(value) do
+		if type(key) ~= "string" or allowedKeys[key] ~= true or type(uid) ~= "string" or uid == "" then
+			return false
+		end
+	end
+	return true
 end
 
 local function isMonsterEntry(value: any): boolean
@@ -93,6 +208,46 @@ local function isEggEntry(value: any): boolean
 		and isPositiveInt(value.eggId)
 		and isTimestamp(value.placedAt)
 		and isTimestamp(value.hatchReadyAt)
+end
+
+local function isWeaponEntry(value: any): boolean
+	if type(value) ~= "table" then
+		return false
+	end
+	return type(value.uid) == "string"
+		and value.uid ~= ""
+		and isPositiveInt(value.templateId)
+		and type(value.weaponType) == "string"
+		and WEAPON_TYPE_SET[value.weaponType] == true
+		and isGradeId(value.gradeId)
+end
+
+local function isArmorEntry(value: any): boolean
+	if type(value) ~= "table" then
+		return false
+	end
+	return type(value.uid) == "string"
+		and value.uid ~= ""
+		and isPositiveInt(value.templateId)
+		and type(value.slot) == "string"
+		and ARMOR_SLOT_SET[value.slot] == true
+		and isPositiveInt(value.setId)
+		and isGradeId(value.gradeId)
+end
+
+local function isAccessoryEntry(value: any): boolean
+	if type(value) ~= "table" then
+		return false
+	end
+	return type(value.uid) == "string"
+		and value.uid ~= ""
+		and isPositiveInt(value.templateId)
+		and type(value.slot) == "string"
+		and ACCESSORY_TEMPLATE_SET[value.slot] == true
+		and isGradeId(value.gradeId)
+		and isNonNegativeFinite(value.damage)
+		and isNonNegativeFinite(value.hp)
+		and isUnitInterval(value.criRate)
 end
 
 local function isEntryList(value: any, checkEntry: (any) -> boolean): boolean
@@ -119,13 +274,180 @@ local function isWeaponMastery(value: any): boolean
 	return true
 end
 
+local function isOptionalString(value: any): boolean
+	return value == nil or type(value) == "string"
+end
+
+local function copyNumber(value: any, fallback: number): number
+	if type(value) == "number" then
+		return value
+	end
+	return fallback
+end
+
+local function copyMonsterList(value: any): { ProfileMonster }
+	local copy: { ProfileMonster } = {}
+	if type(value) ~= "table" then
+		return copy
+	end
+	for _, monster in ipairs(value) do
+		if type(monster) == "table" then
+			table.insert(copy, {
+				uid = monster.uid,
+				monsterId = monster.monsterId,
+				gradeId = monster.gradeId,
+			})
+		end
+	end
+	return copy
+end
+
+local function copyEggList(value: any): { ProfileEgg }
+	local copy: { ProfileEgg } = {}
+	if type(value) ~= "table" then
+		return copy
+	end
+	for _, egg in ipairs(value) do
+		if type(egg) == "table" then
+			table.insert(copy, {
+				uid = egg.uid,
+				eggId = egg.eggId,
+				placedAt = egg.placedAt,
+				hatchReadyAt = egg.hatchReadyAt,
+			})
+		end
+	end
+	return copy
+end
+
+local function copyWeaponList(value: any): { ProfileWeapon }
+	local copy: { ProfileWeapon } = {}
+	if type(value) ~= "table" then
+		return copy
+	end
+	for _, weapon in ipairs(value) do
+		if type(weapon) == "table" then
+			table.insert(copy, {
+				uid = weapon.uid,
+				templateId = weapon.templateId,
+				weaponType = weapon.weaponType,
+				gradeId = weapon.gradeId,
+			})
+		end
+	end
+	return copy
+end
+
+local function copyArmorList(value: any): { ProfileArmor }
+	local copy: { ProfileArmor } = {}
+	if type(value) ~= "table" then
+		return copy
+	end
+	for _, armor in ipairs(value) do
+		if type(armor) == "table" then
+			table.insert(copy, {
+				uid = armor.uid,
+				templateId = armor.templateId,
+				slot = armor.slot,
+				setId = armor.setId,
+				gradeId = armor.gradeId,
+			})
+		end
+	end
+	return copy
+end
+
+local function copyAccessoryList(value: any): { ProfileAccessory }
+	local copy: { ProfileAccessory } = {}
+	if type(value) ~= "table" then
+		return copy
+	end
+	for _, accessory in ipairs(value) do
+		if type(accessory) == "table" then
+			table.insert(copy, {
+				uid = accessory.uid,
+				templateId = accessory.templateId,
+				slot = accessory.slot,
+				gradeId = accessory.gradeId,
+				damage = accessory.damage,
+				hp = accessory.hp,
+				criRate = accessory.criRate,
+			})
+		end
+	end
+	return copy
+end
+
+local function copyStringNumberMap(value: any): { [string]: number }
+	local copy: { [string]: number } = {}
+	if type(value) ~= "table" then
+		return copy
+	end
+	for key, count in pairs(value) do
+		copy[key] = count
+	end
+	return copy
+end
+
+local function copyStringStringMap(value: any): { [string]: string }
+	local copy: { [string]: string } = {}
+	if type(value) ~= "table" then
+		return copy
+	end
+	for key, uid in pairs(value) do
+		copy[key] = uid
+	end
+	return copy
+end
+
+local function migrateV1ToV2(data: any): any
+	if type(data) ~= "table" then
+		return data
+	end
+	local mastery = data.weaponMastery
+	local equippedWeaponUid: string? = nil
+	if type(data.equippedWeaponUid) == "string" then
+		equippedWeaponUid = data.equippedWeaponUid
+	end
+	return {
+		schemaVersion = 2,
+		gold = copyNumber(data.gold, 0),
+		gems = copyNumber(data.gems, 0),
+		hunterLevel = copyNumber(data.hunterLevel, 1),
+		hunterExp = copyNumber(data.hunterExp, 0),
+		unlockedZoneId = copyNumber(data.unlockedZoneId, 1),
+		highestBossId = copyNumber(data.highestBossId, 0),
+		penLevel = copyNumber(data.penLevel, 1),
+		dummyLevel = copyNumber(data.dummyLevel, 1),
+		weaponMastery = {
+			Greatsword = if type(mastery) == "table" then copyNumber(mastery.Greatsword, 0) else 0,
+			Hammer = if type(mastery) == "table" then copyNumber(mastery.Hammer, 0) else 0,
+			DualBlades = if type(mastery) == "table" then copyNumber(mastery.DualBlades, 0) else 0,
+			Staff = if type(mastery) == "table" then copyNumber(mastery.Staff, 0) else 0,
+		},
+		penEggs = copyEggList(data.penEggs),
+		penMonsters = copyMonsterList(data.penMonsters),
+		monsterInventory = copyMonsterList(data.monsterInventory),
+		lastActiveUnix = copyNumber(data.lastActiveUnix, 0),
+		skillPoints = copyNumber(data.skillPoints, 0),
+		materials = copyStringNumberMap(data.materials),
+		skillRanks = copyStringNumberMap(data.skillRanks),
+		weapons = copyWeaponList(data.weapons),
+		armors = copyArmorList(data.armors),
+		accessories = copyAccessoryList(data.accessories),
+		equippedWeaponUid = equippedWeaponUid,
+		equippedArmor = copyStringStringMap(data.equippedArmor),
+		equippedAccessories = copyStringStringMap(data.equippedAccessories),
+	}
+end
+
 local DataConfig = {
 	storeName = "WildHunter_Player_v1",
 	studioScope = "studio",
 	liveScope = "live",
 	keyPrefix = "Player_",
 	default = {
-		schemaVersion = 1,
+		schemaVersion = 2,
 		gold = 0,
 		gems = 0,
 		hunterLevel = 1,
@@ -144,12 +466,21 @@ local DataConfig = {
 		penMonsters = {},
 		monsterInventory = {},
 		lastActiveUnix = 0,
+		skillPoints = 0,
+		materials = {},
+		skillRanks = {},
+		weapons = {},
+		armors = {},
+		accessories = {},
+		equippedWeaponUid = nil,
+		equippedArmor = {},
+		equippedAccessories = {},
 	} :: PlayerProfile,
 	check = function(value: any): (boolean, any)
 		if type(value) ~= "table" then
 			return false, value
 		end
-		local valid = isNonNegativeInt(value.schemaVersion)
+		local valid = value.schemaVersion == 2
 			and isCurrency(value.gold)
 			and isNonNegativeInt(value.gems)
 			and isPositiveInt(value.hunterLevel)
@@ -163,9 +494,23 @@ local DataConfig = {
 			and isEntryList(value.penMonsters, isMonsterEntry)
 			and isEntryList(value.monsterInventory, isMonsterEntry)
 			and isNonNegativeInt(value.lastActiveUnix)
+			and isNonNegativeInt(value.skillPoints)
+			and isPositiveIntMap(value.materials)
+			and isPositiveIntMap(value.skillRanks)
+			and isEntryList(value.weapons, isWeaponEntry)
+			and isEntryList(value.armors, isArmorEntry)
+			and isEntryList(value.accessories, isAccessoryEntry)
+			and isOptionalString(value.equippedWeaponUid)
+			and isUidMap(value.equippedArmor, ARMOR_SLOT_SET)
+			and isUidMap(value.equippedAccessories, ACCESSORY_EQUIP_SET)
 		return valid, value
 	end,
-	migrations = {},
+	migrations = {
+		{
+			backwardsCompatible = false,
+			migrate = migrateV1ToV2,
+		},
+	},
 }
 
 return DataConfig

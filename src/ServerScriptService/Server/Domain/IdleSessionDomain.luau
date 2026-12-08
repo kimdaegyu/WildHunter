@@ -114,7 +114,85 @@ local function copyMastery(mastery: DataConfig.WeaponMastery): DataConfig.Weapon
 	}
 end
 
+local function copyStringNumberMap(source: any): { [string]: number }
+	local copy: { [string]: number } = {}
+	if type(source) ~= "table" then
+		return copy
+	end
+	for key, value in pairs(source) do
+		copy[key] = value
+	end
+	return copy
+end
+
+local function copyStringStringMap(source: any): { [string]: string }
+	local copy: { [string]: string } = {}
+	if type(source) ~= "table" then
+		return copy
+	end
+	for key, value in pairs(source) do
+		copy[key] = value
+	end
+	return copy
+end
+
+local function copyWeapons(list: any): { DataConfig.ProfileWeapon }
+	local copy: { DataConfig.ProfileWeapon } = {}
+	if type(list) ~= "table" then
+		return copy
+	end
+	for _, weapon in ipairs(list) do
+		table.insert(copy, {
+			uid = weapon.uid,
+			templateId = weapon.templateId,
+			weaponType = weapon.weaponType,
+			gradeId = weapon.gradeId,
+		})
+	end
+	return copy
+end
+
+local function copyArmors(list: any): { DataConfig.ProfileArmor }
+	local copy: { DataConfig.ProfileArmor } = {}
+	if type(list) ~= "table" then
+		return copy
+	end
+	for _, armor in ipairs(list) do
+		table.insert(copy, {
+			uid = armor.uid,
+			templateId = armor.templateId,
+			slot = armor.slot,
+			setId = armor.setId,
+			gradeId = armor.gradeId,
+		})
+	end
+	return copy
+end
+
+local function copyAccessories(list: any): { DataConfig.ProfileAccessory }
+	local copy: { DataConfig.ProfileAccessory } = {}
+	if type(list) ~= "table" then
+		return copy
+	end
+	for _, accessory in ipairs(list) do
+		table.insert(copy, {
+			uid = accessory.uid,
+			templateId = accessory.templateId,
+			slot = accessory.slot,
+			gradeId = accessory.gradeId,
+			damage = accessory.damage,
+			hp = accessory.hp,
+			criRate = accessory.criRate,
+		})
+	end
+	return copy
+end
+
 function IdleSessionDomain.cloneProfile(profile: DataConfig.PlayerProfile): DataConfig.PlayerProfile
+	local equippedWeaponUid: string? = nil
+	if type(profile.equippedWeaponUid) == "string" then
+		equippedWeaponUid = profile.equippedWeaponUid
+	end
 	return {
 		schemaVersion = profile.schemaVersion,
 		gold = profile.gold,
@@ -130,6 +208,15 @@ function IdleSessionDomain.cloneProfile(profile: DataConfig.PlayerProfile): Data
 		penMonsters = copyMonsters(profile.penMonsters),
 		monsterInventory = copyMonsters(profile.monsterInventory),
 		lastActiveUnix = profile.lastActiveUnix,
+		skillPoints = if type(profile.skillPoints) == "number" then profile.skillPoints else 0,
+		materials = copyStringNumberMap(profile.materials),
+		skillRanks = copyStringNumberMap(profile.skillRanks),
+		weapons = copyWeapons(profile.weapons),
+		armors = copyArmors(profile.armors),
+		accessories = copyAccessories(profile.accessories),
+		equippedWeaponUid = equippedWeaponUid,
+		equippedArmor = copyStringStringMap(profile.equippedArmor),
+		equippedAccessories = copyStringStringMap(profile.equippedAccessories),
 	}
 end
 
