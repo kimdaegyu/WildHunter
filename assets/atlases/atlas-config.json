@@ -1,0 +1,30 @@
+{
+  "atlases": [
+    {
+      "name": "ItemIcons",
+      "sheet": "src/ReplicatedStorage/Shared/Table/ItemDataSheet.xlsx",
+      "idColumn": "Id",
+      "sourceDir": "assets/atlases/ItemIcons/source",
+      "outputDir": "assets/atlases/ItemIcons/pages",
+      "slotsLuau": "src/ReplicatedStorage/Core/Atlases/ItemIconsSlots.luau",
+      "pagesLuau": "src/ReplicatedStorage/Core/Atlases/ItemIconsPages.luau",
+      "cellSize": 64,
+      "grid": 16,
+      "padding": 2,
+      "optional": false
+    },
+    {
+      "name": "MonsterIcons",
+      "sheet": "src/ReplicatedStorage/Shared/Table/MonsterDataSheet.xlsx",
+      "idColumn": "Id",
+      "sourceDir": "assets/atlases/MonsterIcons/source",
+      "outputDir": "assets/atlases/MonsterIcons/pages",
+      "slotsLuau": "src/ReplicatedStorage/Core/Atlases/MonsterIconsSlots.luau",
+      "pagesLuau": "src/ReplicatedStorage/Core/Atlases/MonsterIconsPages.luau",
+      "cellSize": 128,
+      "grid": 8,
+      "padding": 4,
+      "optional": true
+    }
+  ]
+}

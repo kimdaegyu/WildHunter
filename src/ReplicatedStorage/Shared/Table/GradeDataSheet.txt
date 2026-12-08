@@ -1,0 +1,6 @@
+Id,Code,NameKey,ColorHex,PenGoldMult,EquipStatMult,DefaultRollWeight
+1,Common,Grade.Common.Name,#B8C0CC,1,1,50
+2,Rare,Grade.Rare.Name,#3B82F6,1.8,1.35,30
+3,Epic,Grade.Epic.Name,#A855F7,3.5,1.85,14
+4,Legendary,Grade.Legendary.Name,#F59E0B,8,2.75,5
+5,Mythic,Grade.Mythic.Name,#EF4444,20,4.5,1

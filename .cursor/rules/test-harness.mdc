@@ -1,0 +1,23 @@
+---
+description: Rules for writing fast, deterministic Lune unit and balance simulation tests in WildHunter.
+globs:
+  - "tests/**"
+  - "scripts/**"
+alwaysApply: false
+---
+
+# WildHunter Test Harness Rules
+
+1. **File Naming & Location**
+   - Unit tests: `tests/unit/<ModuleName>.spec.luau`
+   - Balance / economy / combat timeline simulations: `tests/sim/<Topic>.spec.luau`
+   - Every spec returns `function(t)` and registers cases via `t.test("case description", function() ... end)`.
+
+2. **Assertions & Determinism**
+   - Use `t.assert` (`equal`, `deepEqual`, `near`, `truthy`, `falsy`, `throws`).
+   - Never use `os.time()`, `math.random()`, or `task.wait()` inside tests. Always inject deterministic clocks and seeded RNG functions.
+
+3. **Verification Loop**
+   - Run targeted tests during iteration: `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Filter <name>`
+   - Run full verification before finishing a task: `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`
+   - Keep console output minimal; do not leave debug `print()` statements in passing specs.

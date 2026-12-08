@@ -1,0 +1,4 @@
+Id,NameKey,GradeId,HatchSeconds,MonsterWeights,MonsterGradeWeights
+501,Egg.ForestEgg.Name,1,15,1:65;2:35,1:58;2:27;3:10;4:4;5:1
+502,Egg.CavernEgg.Name,2,45,2:45;3:55,1:40;2:33;3:17;4:8;5:2
+503,Egg.WyvernBossEgg.Name,4,180,3:30;101:70,1:20;2:30;3:28;4:16;5:6

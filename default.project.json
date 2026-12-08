@@ -1,0 +1,56 @@
+{
+  "name": "WildHunter",
+  "servePort": 34872,
+  "globIgnorePaths": [
+    "**/*.xlsx",
+    "**/~$*.xlsx",
+    "**/*.spec.luau",
+    "**/README*.md",
+    "src/localization/WildHunter.csv"
+  ],
+  "tree": {
+    "$className": "DataModel",
+    "LocalizationService": {
+      "$className": "LocalizationService",
+      "WildHunterStrings": {
+        "$path": "src/localization/WildHunter.rojo.csv",
+        "$properties": {
+          "SourceLocaleId": "en-us"
+        }
+      }
+    },
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Core": {
+        "$path": "src/ReplicatedStorage/Core"
+      },
+      "Shared": {
+        "$path": "src/ReplicatedStorage/Shared"
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "Server": {
+        "$path": "src/ServerScriptService/Server"
+      }
+    },
+    "ServerStorage": {
+      "$className": "ServerStorage",
+      "Packages": {
+        "$path": "src/ServerStorage/Packages"
+      },
+      "Prefabs": {
+        "$path": "src/ServerStorage/Prefabs"
+      }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Client": {
+          "$path": "src/StarterPlayer/StarterPlayerScripts/Client"
+        }
+      }
+    }
+  }
+}

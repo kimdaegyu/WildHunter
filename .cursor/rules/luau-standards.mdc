@@ -1,0 +1,26 @@
+---
+description: Luau coding standards, strict typing, pure-logic separation, and Roblox safety rules for WildHunter.
+globs: "**/*.luau"
+alwaysApply: false
+---
+
+# WildHunter Luau Standards
+
+1. **Strict Mode & Formatting**
+   - Begin every `.luau` file with `--!strict`.
+   - Follow `stylua.toml` (tabs, double quotes, 120 col width) and keep `selene src` at 0 warnings/errors.
+
+2. **Pure Logic vs Adapter Boundary**
+   - Modules inside `Shared/Rules/` and `Server/Domain/` MUST NOT reference Roblox globals (`game`, `workspace`, `script:FindFirstAncestor`, `tick`, `Random.new` hidden inside state).
+   - Inject clocks (`now: number`) and RNG (`rng: () -> number`) as parameters so Lune unit tests are 100% deterministic.
+   - Keep `Server/Adapters/` and `Client/` thin: validate inputs, call pure rules, apply results to Roblox Instances.
+
+3. **Server Authority & Security**
+   - Never trust client damage, currency, egg hatch results, or cooldown bypasses.
+   - Validate payload types, finite numbers (`val == val and math.abs(val) ~= math.huge`), and rate limits at the Remote boundary.
+
+4. **Lifecycle & Memory Hygiene**
+   - Every RBXScriptConnection, spawned task, or temporary Instance created in adapters MUST have an explicit cleanup path (`disconnect` / `Destroy` on `PlayerRemoving` or entity despawn).
+
+5. **Golden Example**
+   - Match the structure of `src/ReplicatedStorage/Shared/Rules/DamageRules.luau` and `tests/unit/DamageRules.spec.luau`.

@@ -1,0 +1,17 @@
+# Roblox / Rojo build artifacts
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+sourcemap.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.tmp
+~$*.xlsx
+
+# Local caches / logs
+.lune-cache/
+outputs/
+tmp/

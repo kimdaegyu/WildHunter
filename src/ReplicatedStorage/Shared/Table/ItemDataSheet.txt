@@ -1,0 +1,3 @@
+Id,Code,NameKey,DescKey,Category,GradeId
+1,GOLD,Item.Gold.Name,Item.Gold.Desc,Currency,1
+2,GEM,Item.Gem.Name,Item.Gem.Desc,Currency,3

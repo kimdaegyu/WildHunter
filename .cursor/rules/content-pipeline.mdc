@@ -1,0 +1,28 @@
+---
+description: Rules for WildHunter Excel data sheets, global localization (EN+KO), CoreTemplate services, and multi-category sprite atlases.
+globs:
+  - "src/localization/**"
+  - "src/ReplicatedStorage/Shared/Table/**"
+  - "src/ReplicatedStorage/Core/**"
+  - "assets/atlases/**"
+  - "**/UI/**"
+alwaysApply: false
+---
+
+# WildHunter Content, Localization & Atlas Rules
+
+1. **Global Localization (English Default, EN + KO in Dev)**
+   - Never hardcode player-facing strings in Luau UI code.
+   - Reference keys through `ReplicatedStorage.Core.LocalizationKeys` and bind UI via `Localization.bind(label, key, args)`.
+   - Edit translations in `src/localization/WildHunter.csv` (UTF-8 BOM for Excel). Never manually edit `WildHunter.rojo.csv` or `LocalizationKeys.luau` — run `scripts/sync-content.ps1 -LocalizationOnly`.
+   - Every key MUST have both English (`Source`) and Korean (`ko`) filled, with identical `{arg}` placeholders.
+
+2. **Excel Data Sheets (`.xlsx` -> `.txt` -> `TableData`)**
+   - Author balance/content tables as `.xlsx` in `src/ReplicatedStorage/Shared/Table/`.
+   - Name localization reference columns with the `Key` suffix (`NameKey`, `DescKey`, `TitleKey`) so `sync_localization.py` auto-collects them.
+   - Always run `python scripts/sync_tables.py` (or `scripts/sync-content.ps1`) after changing any `.xlsx`. `verify.ps1` fails if `.txt` drifts from `.xlsx`.
+
+3. **Mandatory Sprite Atlases for Scaling Images**
+   - Do NOT assign individual `rbxassetid://` textures per item, monster, egg, pet, or weapon when counts scale to dozens/hundreds.
+   - Register each category in `assets/atlases/atlas-config.json`, place `{Id}.png` in `assets/atlases/<Category>/source/`, run `scripts/build_atlases.py`, upload `pages/<Category>Atlas_*.png` to Roblox, and record AssetIds in `src/ReplicatedStorage/Core/Atlases/<Category>Pages.luau`.
+   - Load icons in UI via `ItemIconUtil.apply(gui, id)` / `MonsterIconUtil.apply(gui, id)` or `AtlasUtil.createRegistry(Slots, Pages)`.

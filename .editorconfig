@@ -1,0 +1,35 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+
+[*.luau]
+charset = utf-8
+end_of_line = lf
+indent_style = tab
+indent_size = 4
+insert_final_newline = true
+
+[*.{json,toml,md,mdc,yml,yaml,py}]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+
+[*.py]
+indent_size = 4
+
+[*Sheet.txt]
+charset = utf-8
+end_of_line = lf
+
+# Excel authoring file: UTF-8 BOM so Korean Windows Excel does not open it as CP949.
+[src/localization/WildHunter.csv]
+charset = utf-8-bom
+
+# Rojo LocalizationTable: UTF-8 without BOM (BOM breaks the Key header).
+[src/localization/WildHunter.rojo.csv]
+charset = utf-8
+end_of_line = lf

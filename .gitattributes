@@ -1,0 +1,18 @@
+* text=auto eol=lf
+
+*.luau text eol=lf
+*.py text eol=lf
+*.ps1 text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.mdc text eol=lf
+*.txt text eol=lf
+*.csv text eol=lf
+
+*.xlsx binary
+*.png binary
+*.rbxl binary
+*.rbxlx binary
+*.rbxm binary
+*.rbxmx binary

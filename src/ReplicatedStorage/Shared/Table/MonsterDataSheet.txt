@@ -1,0 +1,5 @@
+Id,NameKey,IsBoss,BaseHP,BaseDamage,HunterExp,StunThreshold,KnockdownThreshold,PenGoldPerSec,EggDropId,EggDropChance,MatDrops,PrefabName
+1,Monster.MossSlime.Name,FALSE,120,8,15,0,0,4,501,0.12,,Mob_MossSlime
+2,Monster.FangBoar.Name,FALSE,240,14,28,0,0,9,501,0.16,,Mob_FangBoar
+3,Monster.CaveStalker.Name,FALSE,420,22,48,0,0,18,502,0.1,,Mob_CaveStalker
+101,Monster.AshWyvern.Name,TRUE,4500,65,350,250,320,85,503,0.35,,Boss_AshWyvern

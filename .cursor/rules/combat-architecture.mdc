@@ -1,0 +1,24 @@
+---
+description: Dual-layer combat architecture rules for WildHunter (Hack-and-Slash field vs Monster Hunter boss arena).
+globs:
+  - "**/Combat/**"
+  - "**/Boss/**"
+  - "**/Rules/**"
+  - "**/Domain/**"
+alwaysApply: false
+---
+
+# Dual-Layer Combat Architecture
+
+WildHunter has two distinct combat layers sharing one stat/damage pipeline:
+
+## 1. Field Layer (Hack-and-Slash Mob Clearing)
+- Optimized for high mob counts (20-60 active mobs) with snappy clear speed.
+- Use lightweight spatial checks (radius/cone/grid cell) and batch AoE damage resolution in pure rules.
+- Keep server simulation coarse-grained; push hitstop, damage popups, knockback visuals, and loot magnet feedback to client adapters.
+
+## 2. Boss Arena Layer (Monster Hunter Action)
+- Boss behavior MUST be modeled as an explicit pure-Luau FSM (`Idle` -> `Telegraph` -> `Active` -> `Recovery` -> `Stagger`/`Exhaust`).
+- Player survival relies on skill: stamina management, dodge i-frame windows, weak-point multipliers, and breakable parts.
+- Combat timing MUST be driven by Keyframe Markers (`Telegraph`, `HitStart`, `HitEnd`, `DodgeCancel`, `ComboWindow`, `IFrameStart`, `IFrameEnd`) defined in `docs/ASSET_SPEC.md`, never hardcoded magic delays.
+- Every boss pattern and player weapon move must be representable as a pure data table in `Shared/Config/` so it can be verified via Lune simulation tests.

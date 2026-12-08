@@ -1,0 +1,14 @@
+Key,Value,Type,Desc
+LobbyMaxPlayers,12,number,Max players in 1F Lobby
+DungeonMaxPlayers,4,number,Max players per vertical dungeon floor
+DungeonSizeStuds,500,number,Cubic stud size per dungeon floor (500x500x500)
+DungeonFloorCount,15,number,Total vertical underground dungeon floors (B1F-B15F)
+HpScaleDownDelaySec,10,number,Delay seconds before scaling mob/boss HP down on player leave
+OfflineGoldCapHours,12,number,Maximum hours of offline Pen gold accrual
+BigNumberMaxCap,10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,number,Safety cap for 8-byte Luau number currency/mastery (target 1e200)
+InputBufferWindowSec,0.2,number,Attack/dodge input buffer window before combo/recovery end
+SoftAimMaxAngleDeg,30,number,Maximum cone half-angle for soft aim assist
+SoftAimMaxDist,18,number,Maximum distance in studs for soft aim assist
+BaseCritMultiplier,1.5,number,Default critical hit damage multiplier
+PenEggMaxQueue,4,number,Max concurrent incubating eggs in a player Pen
+MasteryDamagePctPerPoint,1,number,Weapon damage bonus percent per 1 Mastery point

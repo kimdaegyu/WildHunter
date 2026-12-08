@@ -1,0 +1,48 @@
+# WildHunter — AI Agent Constitution (SSOT)
+
+## Project Identity
+- **Game Title**: `STEAL & HUNT: Monster Eggs` (Internal codebase: `WildHunter`)
+- **Repository**: `https://github.com/kimdaegyu/WildHunter` (default branch: `main`; never push without explicit user instruction)
+- **Three Pillars** (Roblox global action-idle RPG):
+  1. **Viral Hook & Idle Growth**: Steal/hatch eggs & raise 5-Grade companions in 1F Pen for continuous idle Gold (up to `10^200`) + Training Dummy weapon mastery.
+  2. **Hack-and-Slash Field**: Fast Diablo-style mob-clearing across vertical B1F–B15F dungeons (4 players/floor).
+  3. **Skill-Based Boss Hunting**: Monster Hunter-style boss combat (telegraphs, i-frame dodges, weak points, 4 damage axes & part breaks).
+
+## Role Split & File Handoff
+- **Antigravity (Orchestration / Design / Harness / Review)**: Owns `docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, data sheet schemas, and issues compact tickets in `docs/tasks/TASK-XXX.md`.
+- **Cursor (Coding / Implementation)**: Reads a single `docs/tasks/TASK-XXX.md`, implements `src/` + `tests/`, and passes `scripts/verify.ps1` before handoff.
+- **Keep sessions short**: Hand off via task files and test outputs, never by pasting long chat logs.
+
+## Architecture Non-Negotiables
+- **Pure Logic Core + Thin Roblox Adapter**:
+  - `src/ReplicatedStorage/Shared/Rules/`, `src/ReplicatedStorage/Core/CsvParser.luau`, `AtlasLayoutRules.luau`, `src/ServerScriptService/Server/Domain/`: 100% pure Luau (**NO** `game`, `workspace`, `RunService`, `Players`, or Instance calls). Inject RNG/clock/state as arguments.
+  - `src/ServerScriptService/Server/Adapters/`, `src/StarterPlayer/StarterPlayerScripts/Client/`: Thin Roblox glue.
+- **Core Foundation (Ported from `CoreTemplate`)**:
+  - Save: `ServerScriptService.Server.Core.PlayerStore` (`DocumentService v1.2.2` in `ServerStorage.Packages.DocumentService`).
+  - Localization: `ReplicatedStorage.Core.Localization` + `LocalizationKeys` (`WildHunterStrings`).
+  - Data Tables: `ReplicatedStorage.Core.TableData` reads Excel-serialized `.txt` under `Shared/Table/`.
+  - Atlases: `ReplicatedStorage.Core.AtlasUtil` (`ItemIconUtil`, `MonsterIconUtil`, etc.).
+- **Global Content Pipeline Rules**:
+  - **Localization**: Default English (`Source` / `en-us`), authored in English + Korean (`ko`) during dev (extensible to more locales later). Never hardcode player-facing UI strings; use `LocalizationKeys` + `src/localization/WildHunter.csv`.
+  - **Excel-Driven Data**: Manage gameplay data sheets in `src/ReplicatedStorage/Shared/Table/*.xlsx`; run `scripts/sync-content.ps1` to serialize `.txt` and sync keys.
+  - **Atlas Mandatory for Scaling Images**: Any image set that grows to dozens+ assets (items, monsters, eggs, pets, weapons) MUST be packed into 1024×1024 atlases via `assets/atlases/atlas-config.json` + `scripts/build_atlases.py` — never load individually.
+- Always use `--!strict` at the top of Luau files. Never hardcode animation timings; bind to Keyframe Markers in `docs/ASSET_SPEC.md`.
+
+## Testing & Verification Policy (AI Agent)
+- AI agents verify **ONLY via automated tests & static/content checks** — never launch/automate Roblox Studio.
+- Content sync (after editing `.xlsx`, `.csv`, or atlas PNGs):
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1
+  ```
+- Single verification command (`stylua` + `selene` + Excel/Localization checks + `lune` tests):
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
+  ```
+- Fast targeted test: `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Filter <keyword>`
+
+## Reference Reuse Policy (`D:\KDefenceSimulator`)
+- **NEVER scan `D:\KDefenceSimulator` blindly**. Read `docs/kds-index.md` first and open only exact paths needed.
+
+## Key Docs & On-Demand Skills
+- Docs: `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, `docs/kds-index.md`, `docs/tasks/TASK-TEMPLATE.md`
+- Skills (`.agents/skills/`): `task-spec-writer`, `kds-harvester`, `luau-tdd-runner`, `asset-integration-spec`, `content-pipeline`, `game-balance-sim`
