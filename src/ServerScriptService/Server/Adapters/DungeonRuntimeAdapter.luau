@@ -787,6 +787,9 @@ local function clearTelegraph(visual: FloorVisual)
 end
 
 local function presentBoss(visual: FloorVisual, alive: boolean)
+	if visual.bossModel ~= nil then
+		visual.bossModel:SetAttribute("Alive", alive)
+	end
 	for _, entry in visual.bodyParts do
 		entry.part.Transparency = if alive then entry.baseTransparency else 1
 	end

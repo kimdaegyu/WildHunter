@@ -182,20 +182,23 @@ local function flatDistance(a: Vector3, b: Vector3): number
 end
 
 local function findLiveBoss(rootPos: Vector3?): (Model?, BasePart?)
+	if rootPos == nil then
+		return nil, nil
+	end
 	local folder = Workspace:FindFirstChild("WildHunterDungeons")
 	if folder == nil then
 		return nil, nil
 	end
 	local bestModel: Model? = nil
 	local bestRoot: BasePart? = nil
-	local bestDy = math.huge
+	local bestDy = 80
 	for _, floorModel in folder:GetChildren() do
 		local boss = floorModel:FindFirstChild("Boss_AshWyvern")
-		if boss ~= nil and boss:IsA("Model") then
+		if boss ~= nil and boss:IsA("Model") and boss:GetAttribute("Alive") ~= false then
 			local bossRoot = boss.PrimaryPart or boss:FindFirstChild("HumanoidRootPart")
 			if bossRoot ~= nil and bossRoot:IsA("BasePart") then
-				local dy = if rootPos ~= nil then math.abs(bossRoot.Position.Y - rootPos.Y) else 0
-				if dy < bestDy then
+				local dy = math.abs(bossRoot.Position.Y - rootPos.Y)
+				if dy <= bestDy then
 					bestDy = dy
 					bestModel = boss
 					bestRoot = bossRoot
@@ -247,7 +250,7 @@ local function aimContext(root: BasePart?): ({ SoftAimRules.AimTarget }, CombatA
 		origin = { x = root.Position.X, z = root.Position.Z }
 	end
 	local dummy = findOwnDummy()
-	if dummy ~= nil then
+	if dummy ~= nil and (root == nil or math.abs(dummy.Position.Y - root.Position.Y) <= 80) then
 		table.insert(targets, {
 			id = "TrainingDummy",
 			pos = { x = dummy.Position.X, z = dummy.Position.Z },
@@ -535,7 +538,11 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 		end
 	end
 	local dummy = findOwnDummy()
-	if dummy ~= nil and withinReach(root.Position, dummy.Position) then
+	if
+		dummy ~= nil
+		and math.abs(dummy.Position.Y - root.Position.Y) <= 80
+		and withinReach(root.Position, dummy.Position)
+	then
 		action:FireServer("HitDummy", { moveSlot = slot })
 	end
 end

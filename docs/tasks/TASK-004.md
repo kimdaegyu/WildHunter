@@ -1,7 +1,7 @@
 # TASK-004: M4 12-Player Circular Lobby + Whitebox Adapter, Vertical B1F–B15F Dungeons & Boss Action FSM
 
 - **Owner**: Cursor (Implementation) / Antigravity (Spec & Review)
-- **Status**: TODO
+- **Status**: DONE
 - **Pillar**: BossAction / HackAndSlash / World Infra (Milestone M4 + Stage-1 Code Whitebox)
 
 ## 1. Goal

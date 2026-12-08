@@ -72,6 +72,22 @@ return function(t: any)
 		assert.equal(moss.eggDropId, 501)
 		assert.equal(moss.eggDropChance, 0.12)
 		assert.equal(moss.prefabName, "Mob_MossSlime")
+		assert.equal(#moss.matDrops, 1)
+		assert.equal(moss.matDrops[1].itemId, 101)
+		assert.equal(moss.matDrops[1].minCount, 1)
+		assert.equal(moss.matDrops[1].maxCount, 2)
+		assert.equal(moss.matDrops[1].chance, 0.75)
+
+		local fang = data.monstersById[2]
+		assert.equal(#fang.matDrops, 2)
+		assert.equal(fang.matDrops[1].itemId, 101)
+		assert.equal(fang.matDrops[1].minCount, 1)
+		assert.equal(fang.matDrops[1].maxCount, 3)
+		assert.equal(fang.matDrops[1].chance, 0.8)
+		assert.equal(fang.matDrops[2].itemId, 102)
+		assert.equal(fang.matDrops[2].minCount, 1)
+		assert.equal(fang.matDrops[2].maxCount, 1)
+		assert.equal(fang.matDrops[2].chance, 0.35)
 
 		local ash = data.monstersById[101]
 		assert.equal(ash.nameKey, "Monster.AshWyvern.Name")
@@ -84,6 +100,19 @@ return function(t: any)
 		assert.equal(ash.eggDropId, 503)
 		assert.equal(ash.eggDropChance, 0.35)
 		assert.equal(ash.prefabName, "Boss_AshWyvern")
+		assert.equal(#ash.matDrops, 3)
+		assert.equal(ash.matDrops[1].itemId, 101)
+		assert.equal(ash.matDrops[1].minCount, 5)
+		assert.equal(ash.matDrops[1].maxCount, 8)
+		assert.equal(ash.matDrops[1].chance, 1)
+		assert.equal(ash.matDrops[2].itemId, 102)
+		assert.equal(ash.matDrops[2].minCount, 3)
+		assert.equal(ash.matDrops[2].maxCount, 5)
+		assert.equal(ash.matDrops[2].chance, 0.9)
+		assert.equal(ash.matDrops[3].itemId, 105)
+		assert.equal(ash.matDrops[3].minCount, 1)
+		assert.equal(ash.matDrops[3].maxCount, 2)
+		assert.equal(ash.matDrops[3].chance, 0.65)
 
 		local parts = data.bossPartsByMonsterId[101]
 		assert.equal(#parts, 3)
@@ -172,7 +201,33 @@ return function(t: any)
 					KnockdownThreshold = "4",
 					EggDropId = "",
 					EggDropChance = "",
+					MatDrops = "bad;0:1-1:1;4:0-2:0.5;5:4-2:0.4;6:1-2:1.4;7:2-2:-0.25;;8:1-3:0.5",
 					PrefabName = "Mob_Partial",
+				},
+				{
+					Id = "10",
+					NameKey = "Monster.EmptyDrop.Name",
+					IsBoss = "FALSE",
+					BaseHP = "10",
+					BaseDamage = "1",
+					HunterExp = "2",
+					StunThreshold = "0",
+					KnockdownThreshold = "0",
+					EggDropChance = "0",
+					MatDrops = "",
+					PrefabName = "Mob_EmptyDrop",
+				},
+				{
+					Id = "11",
+					NameKey = "Monster.MissingDrop.Name",
+					IsBoss = "FALSE",
+					BaseHP = "10",
+					BaseDamage = "1",
+					HunterExp = "2",
+					StunThreshold = "0",
+					KnockdownThreshold = "0",
+					EggDropChance = "0",
+					PrefabName = "Mob_MissingDrop",
 				},
 				{
 					Id = "bad",
@@ -244,6 +299,21 @@ return function(t: any)
 		assert.equal(data.monstersById[9].eggDropId, nil)
 		assert.equal(data.monstersById[9].eggDropChance, 0)
 		assert.truthy(data.monstersById[9].isBoss)
+		assert.equal(#data.monstersById[9].matDrops, 3)
+		assert.equal(data.monstersById[9].matDrops[1].itemId, 6)
+		assert.equal(data.monstersById[9].matDrops[1].minCount, 1)
+		assert.equal(data.monstersById[9].matDrops[1].maxCount, 2)
+		assert.equal(data.monstersById[9].matDrops[1].chance, 1)
+		assert.equal(data.monstersById[9].matDrops[2].itemId, 7)
+		assert.equal(data.monstersById[9].matDrops[2].minCount, 2)
+		assert.equal(data.monstersById[9].matDrops[2].maxCount, 2)
+		assert.equal(data.monstersById[9].matDrops[2].chance, 0)
+		assert.equal(data.monstersById[9].matDrops[3].itemId, 8)
+		assert.equal(data.monstersById[9].matDrops[3].minCount, 1)
+		assert.equal(data.monstersById[9].matDrops[3].maxCount, 3)
+		assert.equal(data.monstersById[9].matDrops[3].chance, 0.5)
+		assert.equal(#data.monstersById[10].matDrops, 0)
+		assert.equal(#data.monstersById[11].matDrops, 0)
 		assert.equal(#data.bossPartsByMonsterId[101], 1)
 		assert.equal(data.bossPartsByMonsterId[101][1].breakPartId, "Horn")
 		assert.equal(#data.bossPatternsByMonsterId[101], 1)

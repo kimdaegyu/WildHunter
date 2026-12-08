@@ -24,6 +24,13 @@ export type MobSpawnEntry = {
 	count: number,
 }
 
+export type MatDropEntry = {
+	itemId: number,
+	minCount: number,
+	maxCount: number,
+	chance: number,
+}
+
 export type FloorConfig = {
 	floor: number,
 	nameKey: string,
@@ -48,6 +55,7 @@ export type MonsterConfig = {
 	knockdownThreshold: number,
 	eggDropId: number?,
 	eggDropChance: number,
+	matDrops: { MatDropEntry },
 	prefabName: string,
 }
 
@@ -113,6 +121,55 @@ local function parseHitZone(value: string): BossCombatFSM.HitZone?
 		return value :: BossCombatFSM.HitZone
 	end
 	return nil
+end
+
+local function clampChance(value: number): number
+	if value < 0 then
+		return 0
+	end
+	if value > 1 then
+		return 1
+	end
+	return value
+end
+
+local function parseMatDrops(raw: string?): { MatDropEntry }
+	local entries: { MatDropEntry } = {}
+	if type(raw) ~= "string" or raw == "" then
+		return entries
+	end
+	for segment in string.gmatch(raw, "[^;]+") do
+		local trimmed = string.match(segment, "^%s*(.-)%s*$")
+		if trimmed ~= nil and trimmed ~= "" then
+			local idText, minText, maxText, chanceText = string.match(trimmed, "^(%d+):(%d+)%-(%d+):(%-?%d*%.?%d+)$")
+			if idText ~= nil and minText ~= nil and maxText ~= nil and chanceText ~= nil then
+				local itemId = tonumber(idText)
+				local minCount = tonumber(minText)
+				local maxCount = tonumber(maxText)
+				local chance = tonumber(chanceText)
+				if
+					itemId ~= nil
+					and minCount ~= nil
+					and maxCount ~= nil
+					and chance ~= nil
+					and itemId > 0
+					and minCount >= 1
+					and maxCount >= minCount
+					and chance == chance
+					and chance < math.huge
+					and chance > -math.huge
+				then
+					table.insert(entries, {
+						itemId = itemId,
+						minCount = minCount,
+						maxCount = maxCount,
+						chance = clampChance(chance),
+					})
+				end
+			end
+		end
+	end
+	return entries
 end
 
 local function parseMobPool(raw: string?): { MobSpawnEntry }
@@ -184,6 +241,7 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				knockdownThreshold = knockdownThreshold,
 				eggDropId = readNumber(row, "EggDropId"),
 				eggDropChance = if eggDropChance ~= nil then eggDropChance else 0,
+				matDrops = parseMatDrops(row.MatDrops),
 				prefabName = prefabName,
 			}
 		end

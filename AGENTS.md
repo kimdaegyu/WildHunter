@@ -26,6 +26,11 @@
   - **Localization**: Default English (`Source` / `en-us`), authored in English + Korean (`ko`) during dev (extensible to more locales later). Never hardcode player-facing UI strings; use `LocalizationKeys` + `src/localization/WildHunter.csv`.
   - **Excel-Driven Data**: Manage gameplay data sheets in `src/ReplicatedStorage/Shared/Table/*.xlsx`; run `scripts/sync-content.ps1` to serialize `.txt` and sync keys.
   - **Atlas Mandatory for Scaling Images**: Any image set that grows to dozens+ assets (items, monsters, eggs, pets, weapons) MUST be packed into 1024×1024 atlases via `assets/atlases/atlas-config.json` + `scripts/build_atlases.py` — never load individually.
+- **Cross-Platform Responsive UI (Mobile Phone, Tablet/Pad, PC High-Res & Windowed Mode)**:
+  - Every `ScreenGui` MUST use `ReplicatedStorage.Core.ResponsiveCanvas` (`ScreenInsets = DeviceSafeInsets`, virtual `1920×1080` canvas driven by pure `Shared.Rules.ResponsiveUiRules`) so UI proportions stay identical across Mobile, Tablet, 1080p/1440p/4K PC, and resizable Windows without clipping or overlapping.
+  - Reserve Bottom-Right (`Y >= 0.66`) for Mobile Jump/Combat Touch buttons; never place non-combat HUD buttons there.
+  - Every 3D `BillboardGui` MUST use stud-based `UDim2.fromScale(studsW, studsH)` — NEVER pixel `UDim2.fromOffset`.
+  - Follow `docs/UI_GUIDELINES.md` and skill `responsive-roblox-ui` for all UI work.
 - Always use `--!strict` at the top of Luau files. Never hardcode animation timings; bind to Keyframe Markers in `docs/ASSET_SPEC.md`.
 
 ## Testing & Verification Policy (AI Agent)
@@ -44,5 +49,5 @@
 - **NEVER scan `D:\KDefenceSimulator` blindly**. Read `docs/kds-index.md` first and open only exact paths needed.
 
 ## Key Docs & On-Demand Skills
-- Docs: `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, `docs/kds-index.md`, `docs/tasks/TASK-TEMPLATE.md`
-- Skills (`.agents/skills/`): `task-spec-writer`, `kds-harvester`, `luau-tdd-runner`, `asset-integration-spec`, `content-pipeline`, `game-balance-sim`
+- Docs: `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/UI_GUIDELINES.md`, `docs/ASSET_SPEC.md`, `docs/kds-index.md`, `docs/tasks/TASK-TEMPLATE.md`
+- Skills (`.agents/skills/`): `task-spec-writer`, `kds-harvester`, `luau-tdd-runner`, `asset-integration-spec`, `content-pipeline`, `game-balance-sim`, `responsive-roblox-ui`

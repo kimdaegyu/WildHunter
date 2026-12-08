@@ -1,0 +1,574 @@
+--!strict
+
+local fs = require("@lune/fs")
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
+local MobMotionCodec = require("../../src/ReplicatedStorage/Shared/Util/MobMotionCodec")
+local FieldMobDomain = require("../../src/ServerScriptService/Server/Domain/FieldMobDomain")
+
+local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
+
+local function readRows(fileName: string): { { [string]: string } }
+	local content = fs.readFile(TABLE_ROOT .. fileName) :: string
+	return CsvParser.parseRows(content)
+end
+
+local function loadData()
+	return DungeonTableLoader.build({
+		consts = readRows("ConstDataSheet.txt"),
+		dungeons = readRows("DungeonDataSheet.txt"),
+		monsters = readRows("MonsterDataSheet.txt"),
+		bossParts = readRows("BossPartDataSheet.txt"),
+		bossPatterns = readRows("BossPatternDataSheet.txt"),
+	})
+end
+
+local function cloneSwarm(swarm)
+	local mobs = {}
+	for _, mob in swarm.mobs do
+		local copy = {}
+		for key, value in mob do
+			copy[key] = value
+		end
+		table.insert(mobs, copy)
+	end
+	return {
+		floor = swarm.floor,
+		hpMultiplier = swarm.hpMultiplier,
+		mobs = mobs,
+	}
+end
+
+local function findMob(swarm, mobId: number)
+	for _, mob in swarm.mobs do
+		if mob.mobId == mobId then
+			return mob
+		end
+	end
+	error("missing mob " .. tostring(mobId))
+end
+
+local function zeroRng(): number
+	return 0
+end
+
+local function scriptedRng(values: { number }): () -> number
+	local cursor = 1
+	return function(): number
+		local sample = values[cursor]
+		cursor += 1
+		if sample == nil then
+			return 0
+		end
+		return sample
+	end
+end
+
+local function isolate(swarm, mobIds: { number }, x: number, z: number)
+	local copy = cloneSwarm(swarm)
+	local slot = 0
+	for _, mob in copy.mobs do
+		local selected = false
+		for _, mobId in mobIds do
+			if mob.mobId == mobId then
+				selected = true
+			end
+		end
+		if selected then
+			slot += 1
+			mob.alive = true
+			mob.hp = mob.maxHp
+			mob.state = "Idle"
+			mob.targetUserId = nil
+			mob.attackCooldownEnd = 0
+			mob.respawnAt = nil
+			mob.x = x + (slot - 1) * 30
+			mob.z = z
+			mob.homeX = mob.x
+			mob.homeZ = mob.z
+		else
+			mob.alive = false
+			mob.hp = 0
+			mob.state = "Dead"
+			mob.targetUserId = nil
+			mob.respawnAt = nil
+		end
+	end
+	return copy
+end
+
+return function(t: any)
+	local assert = t.assert
+	local data = loadData()
+	local floorCfg = data.floorList[1]
+	local layout = DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds)
+
+	t.test("spawns the B1F mob pool inside the field and skips unknown monsters", function()
+		local poolSnapshot = {
+			{ monsterId = floorCfg.mobPool[1].monsterId, count = floorCfg.mobPool[1].count },
+			{ monsterId = floorCfg.mobPool[2].monsterId, count = floorCfg.mobPool[2].count },
+		}
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		assert.equal(#floorCfg.mobPool, 2)
+		assert.equal(floorCfg.mobPool[1].monsterId, poolSnapshot[1].monsterId)
+		assert.equal(floorCfg.mobPool[1].count, poolSnapshot[1].count)
+		assert.equal(floorCfg.mobPool[2].count, poolSnapshot[2].count)
+
+		assert.equal(swarm.floor, 1)
+		assert.equal(swarm.hpMultiplier, 1)
+		assert.equal(#swarm.mobs, 16)
+		local limit = layout.sizeStuds * 0.5 - 10
+		local minArena = layout.bossArenaRadius + 10
+		local entrance = layout.dungeonEntrance
+		for index, mob in swarm.mobs do
+			assert.equal(mob.mobId, index)
+			assert.equal(mob.monsterId, if index <= 10 then 1 else 2)
+			assert.equal(mob.hp, mob.maxHp)
+			assert.equal(mob.maxHp, mob.baseMaxHp)
+			assert.equal(mob.baseMaxHp, if mob.monsterId == 1 then 120 else 240)
+			assert.truthy(mob.alive)
+			assert.equal(mob.state, "Idle")
+			assert.equal(mob.y, floorCfg.originY + 3)
+			assert.equal(mob.targetUserId, nil)
+			assert.equal(mob.respawnAt, nil)
+			assert.truthy(math.abs(mob.x) <= limit)
+			assert.truthy(math.abs(mob.z) <= limit)
+			local arenaDx = mob.x - layout.bossArenaCenter.x
+			local arenaDz = mob.z - layout.bossArenaCenter.z
+			assert.truthy(arenaDx * arenaDx + arenaDz * arenaDz >= minArena * minArena)
+			local entranceDx = mob.x - entrance.x
+			local entranceDz = mob.z - entrance.z
+			assert.truthy(entranceDx * entranceDx + entranceDz * entranceDz >= 18 * 18)
+			assert.falsy(DungeonLayoutRules.isInsideBossArena(mob.x, mob.z, layout))
+		end
+
+		local custom = {
+			floor = floorCfg.floor,
+			nameKey = floorCfg.nameKey,
+			unlockHunterLv = floorCfg.unlockHunterLv,
+			originY = floorCfg.originY,
+			maxPlayers = floorCfg.maxPlayers,
+			mobPool = {
+				{ monsterId = 999, count = 5 },
+				{ monsterId = 1, count = 2 },
+				{ monsterId = 2, count = 0 },
+			},
+			mobRespawnSec = floorCfg.mobRespawnSec,
+			bossMonsterId = floorCfg.bossMonsterId,
+			bossRespawnSec = floorCfg.bossRespawnSec,
+			hpMults = floorCfg.hpMults,
+		}
+		local skipped = FieldMobDomain.createFloorSwarm(custom, data)
+		assert.equal(#skipped.mobs, 2)
+		assert.equal(skipped.mobs[1].mobId, 1)
+		assert.equal(skipped.mobs[2].mobId, 2)
+		assert.equal(skipped.mobs[1].monsterId, 1)
+		assert.equal(skipped.mobs[2].monsterId, 1)
+	end)
+
+	t.test("scales living HP with the party multiplier and leaves dead mobs at zero", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		local before = cloneSwarm(swarm)
+		local moss = swarm.mobs[1]
+		local wounded = FieldMobDomain.applyPlayerCleave(swarm, floorCfg, data, {
+			userId = 1,
+			attackerX = moss.x,
+			attackerZ = moss.z,
+			dirX = 0,
+			dirZ = 1,
+			range = 1,
+			halfAngleDeg = 180,
+			damage = 60,
+			maxTargets = 1,
+		}, 10, zeroRng)
+		assert.deepEqual(swarm, before)
+		assert.equal(#wounded.hits, 1)
+		assert.equal(wounded.hits[1].mobId, 1)
+		assert.equal(wounded.hits[1].appliedDamage, 60)
+		assert.falsy(wounded.hits[1].killed)
+		assert.equal(wounded.nextSwarm.mobs[1].hp, 60)
+		assert.equal(wounded.totalHunterExp, 0)
+		assert.equal(#wounded.droppedEggIds, 0)
+		assert.equal(#wounded.droppedItems, 0)
+
+		local boar = wounded.nextSwarm.mobs[16]
+		local killed = FieldMobDomain.applyPlayerCleave(wounded.nextSwarm, floorCfg, data, {
+			userId = 1,
+			attackerX = boar.x,
+			attackerZ = boar.z,
+			dirX = 0,
+			dirZ = 1,
+			range = 1,
+			halfAngleDeg = 180,
+			damage = 9999,
+			maxTargets = 1,
+		}, 10, zeroRng)
+		assert.truthy(killed.hits[1].killed)
+		assert.equal(killed.nextSwarm.mobs[16].hp, 0)
+		assert.falsy(killed.nextSwarm.mobs[16].alive)
+
+		local killedBefore = cloneSwarm(killed.nextSwarm)
+		local scaled = FieldMobDomain.syncPartyHpMultiplier(killed.nextSwarm, 1.7)
+		assert.equal(scaled.hpMultiplier, 1.7)
+		assert.equal(scaled.mobs[1].maxHp, 204)
+		assert.equal(scaled.mobs[1].hp, 102)
+		assert.equal(scaled.mobs[1].baseMaxHp, 120)
+		assert.equal(scaled.mobs[2].maxHp, 204)
+		assert.equal(scaled.mobs[2].hp, 204)
+		assert.equal(scaled.mobs[16].hp, 0)
+		assert.equal(scaled.mobs[16].maxHp, 408)
+		assert.equal(scaled.mobs[16].baseMaxHp, 240)
+		assert.falsy(scaled.mobs[16].alive)
+
+		local scaledBefore = cloneSwarm(scaled)
+		local restored = FieldMobDomain.syncPartyHpMultiplier(scaled, 1)
+		assert.equal(restored.hpMultiplier, 1)
+		assert.equal(restored.mobs[1].maxHp, 120)
+		assert.equal(restored.mobs[1].hp, 60)
+		assert.equal(restored.mobs[16].hp, 0)
+		assert.equal(restored.mobs[16].maxHp, 240)
+		assert.deepEqual(killed.nextSwarm, killedBefore)
+		assert.deepEqual(scaled, scaledBefore)
+
+		local nanScaled = FieldMobDomain.syncPartyHpMultiplier(swarm, 0 / 0)
+		local zeroScaled = FieldMobDomain.syncPartyHpMultiplier(swarm, 0)
+		local negativeScaled = FieldMobDomain.syncPartyHpMultiplier(swarm, -3)
+		local infiniteScaled = FieldMobDomain.syncPartyHpMultiplier(swarm, math.huge)
+		assert.equal(nanScaled.hpMultiplier, 1)
+		assert.equal(zeroScaled.hpMultiplier, 1)
+		assert.equal(negativeScaled.hpMultiplier, 1)
+		assert.equal(infiniteScaled.hpMultiplier, 1)
+		assert.equal(nanScaled.mobs[1].hp, 120)
+		assert.equal(nanScaled.mobs[1].maxHp, 120)
+		assert.deepEqual(swarm, before)
+	end)
+
+	t.test("chases field players, attacks on cooldown, separates, respawns, and ignores the boss arena", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		local chase = isolate(swarm, { 1 }, 180, 180)
+		local chaseBefore = cloneSwarm(chase)
+		local player = { userId = 4, x = 180, z = 160, alive = true }
+		assert.falsy(DungeonLayoutRules.isInsideBossArena(player.x, player.z, layout))
+		local chased, chaseEvents = FieldMobDomain.stepSwarm(chase, floorCfg, data, { player }, 20, 0.5, zeroRng)
+		assert.deepEqual(chase, chaseBefore)
+		assert.equal(#chaseEvents, 0)
+		local chasing = findMob(chased, 1)
+		local remain = math.sqrt((chasing.x - player.x) ^ 2 + (chasing.z - player.z) ^ 2)
+		assert.near(remain, 14.5, 1e-3)
+		assert.equal(chasing.state, "Chase")
+		assert.near(chasing.yawRad, math.pi, 1e-4)
+
+		local clampedDtSwarm = isolate(swarm, { 1 }, 180, 180)
+		local farPlayer = { userId = 4, x = 180, z = 150, alive = true }
+		local clamped, _ = FieldMobDomain.stepSwarm(clampedDtSwarm, floorCfg, data, { farPlayer }, 20, 5, zeroRng)
+		local clampedMob = findMob(clamped, 1)
+		assert.near(math.abs(clampedMob.z - farPlayer.z), 24.5, 1e-3)
+		local frozen, _ = FieldMobDomain.stepSwarm(clampedDtSwarm, floorCfg, data, { farPlayer }, 20, 0 / 0, zeroRng)
+		assert.equal(findMob(frozen, 1).z, 180)
+
+		local attacker = isolate(swarm, { 1 }, 180, 180)
+		local melee = { userId = 8, x = 183, z = 180, alive = true }
+		local swinging, swingEvents = FieldMobDomain.stepSwarm(attacker, floorCfg, data, { melee }, 50, 0.5, zeroRng)
+		assert.equal(#swingEvents, 1)
+		assert.equal(swingEvents[1].mobId, 1)
+		assert.equal(swingEvents[1].monsterId, 1)
+		assert.equal(swingEvents[1].targetUserId, 8)
+		assert.equal(swingEvents[1].damage, 8)
+		local swingingMob = findMob(swinging, 1)
+		assert.equal(swingingMob.state, "Attack")
+		assert.equal(swingingMob.x, 180)
+		assert.equal(swingingMob.z, 180)
+		assert.equal(swingingMob.attackCooldownEnd, 51.4)
+		local cooling, coolingEvents = FieldMobDomain.stepSwarm(swinging, floorCfg, data, { melee }, 50.5, 0.5, zeroRng)
+		assert.equal(#coolingEvents, 0)
+		assert.equal(findMob(cooling, 1).attackCooldownEnd, 51.4)
+		assert.equal(findMob(cooling, 1).state, "Chase")
+		local swingingAgain, againEvents =
+			FieldMobDomain.stepSwarm(cooling, floorCfg, data, { melee }, 51.4, 0, zeroRng)
+		assert.equal(#againEvents, 1)
+		assert.equal(findMob(swingingAgain, 1).state, "Attack")
+
+		local stacked = cloneSwarm(swarm)
+		for _, mob in stacked.mobs do
+			mob.alive = false
+			mob.hp = 0
+			mob.state = "Dead"
+			mob.targetUserId = nil
+		end
+		for _, mobId in { 1, 2 } do
+			local mob = findMob(stacked, mobId)
+			mob.alive = true
+			mob.hp = mob.maxHp
+			mob.state = "Idle"
+			mob.x = 180
+			mob.z = 180
+			mob.homeX = 180
+			mob.homeZ = 180
+		end
+		local stackedBefore = cloneSwarm(stacked)
+		local separated, _ = FieldMobDomain.stepSwarm(stacked, floorCfg, data, {}, 1, 0, zeroRng)
+		assert.deepEqual(stacked, stackedBefore)
+		local left = findMob(separated, 1)
+		local right = findMob(separated, 2)
+		local gap = math.sqrt((left.x - right.x) ^ 2 + (left.z - right.z) ^ 2)
+		assert.near(gap, 4.5, 1e-3)
+
+		local trapped = isolate(swarm, { 1 }, layout.bossArenaCenter.x, layout.bossArenaCenter.z)
+		local pushed, _ = FieldMobDomain.stepSwarm(trapped, floorCfg, data, {}, 1, 0, zeroRng)
+		local escaped = findMob(pushed, 1)
+		local escapeDx = escaped.x - layout.bossArenaCenter.x
+		local escapeDz = escaped.z - layout.bossArenaCenter.z
+		local exclusion = layout.bossArenaRadius + 10
+		assert.truthy(escapeDx * escapeDx + escapeDz * escapeDz >= exclusion * exclusion - 1e-3)
+		assert.truthy(math.abs(escaped.x) <= layout.sizeStuds * 0.5 - 10)
+		assert.truthy(math.abs(escaped.z) <= layout.sizeStuds * 0.5 - 10)
+		assert.falsy(DungeonLayoutRules.isInsideBossArena(escaped.x, escaped.z, layout))
+
+		local exclusionRadius = layout.bossArenaRadius + 10
+		local guardX = layout.bossArenaCenter.x
+		local guardZ = layout.bossArenaCenter.z + exclusionRadius
+		local guard = isolate(swarm, { 1 }, guardX, guardZ)
+		local inwardX = layout.bossArenaCenter.x
+		local inwardZ = layout.bossArenaCenter.z + (layout.bossArenaRadius - 4)
+		assert.truthy(DungeonLayoutRules.isInsideBossArena(inwardX, inwardZ, layout))
+		local gapToPlayer = math.sqrt((guardX - inwardX) ^ 2 + (guardZ - inwardZ) ^ 2)
+		assert.truthy(gapToPlayer <= 55)
+		local arenaBefore = cloneSwarm(guard)
+		local ignored, ignoredEvents = FieldMobDomain.stepSwarm(guard, floorCfg, data, {
+			{ userId = 3, x = inwardX, z = inwardZ, alive = true },
+		}, 5, 0.5, zeroRng)
+		assert.equal(#ignoredEvents, 0)
+		assert.deepEqual(guard, arenaBefore)
+		assert.deepEqual(ignored, guard)
+
+		local waiting = isolate(swarm, { 1 }, 180, 180)
+		local corpse = findMob(waiting, 1)
+		corpse.alive = false
+		corpse.hp = 0
+		corpse.state = "Dead"
+		corpse.x = 0
+		corpse.z = 0
+		corpse.respawnAt = 105
+		local waitingBefore = cloneSwarm(waiting)
+		local early, earlyEvents = FieldMobDomain.stepSwarm(waiting, floorCfg, data, {}, 104.9, 0.5, zeroRng)
+		assert.deepEqual(waiting, waitingBefore)
+		assert.equal(#earlyEvents, 0)
+		assert.falsy(findMob(early, 1).alive)
+		assert.equal(findMob(early, 1).x, 0)
+		assert.equal(findMob(early, 1).z, 0)
+		local revived, _ = FieldMobDomain.stepSwarm(waiting, floorCfg, data, {}, 105, 0.5, zeroRng)
+		local revivedMob = findMob(revived, 1)
+		assert.truthy(revivedMob.alive)
+		assert.equal(revivedMob.hp, revivedMob.maxHp)
+		assert.equal(revivedMob.x, 180)
+		assert.equal(revivedMob.z, 180)
+		assert.equal(revivedMob.state, "Idle")
+		assert.equal(revivedMob.respawnAt, nil)
+		assert.equal(revivedMob.targetUserId, nil)
+	end)
+
+	t.test("cleaves mobs inside the cone, caps targets, and rolls kill drops", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		local placed = cloneSwarm(swarm)
+		for _, mob in placed.mobs do
+			mob.alive = false
+			mob.hp = 0
+			mob.state = "Dead"
+			mob.targetUserId = nil
+		end
+		local spots = {
+			{ mobId = 1, x = 8, z = 0, alive = true },
+			{ mobId = 2, x = 16, z = 2, alive = true },
+			{ mobId = 3, x = 24, z = 0, alive = true },
+			{ mobId = 4, x = 10, z = 10, alive = true },
+			{ mobId = 5, x = -12, z = 0, alive = true },
+			{ mobId = 6, x = 4, z = 0, alive = false },
+		}
+		for _, spot in spots do
+			local mob = findMob(placed, spot.mobId)
+			mob.x = spot.x
+			mob.z = spot.z
+			mob.homeX = spot.x
+			mob.homeZ = spot.z
+			mob.y = -497
+			if spot.alive then
+				mob.alive = true
+				mob.hp = mob.maxHp
+				mob.state = "Idle"
+			end
+		end
+		local placedBefore = cloneSwarm(placed)
+		local cleaved = FieldMobDomain.applyPlayerCleave(placed, floorCfg, data, {
+			userId = 1,
+			attackerX = 0,
+			attackerZ = 0,
+			dirX = 1,
+			dirZ = 0,
+			range = 30,
+			halfAngleDeg = 20,
+			damage = 10,
+			maxTargets = 2,
+		}, 30, zeroRng)
+		assert.deepEqual(placed, placedBefore)
+		assert.equal(#cleaved.hits, 2)
+		assert.equal(cleaved.hits[1].mobId, 1)
+		assert.equal(cleaved.hits[2].mobId, 2)
+		assert.equal(cleaved.killedCount, 0)
+		assert.equal(findMob(cleaved.nextSwarm, 1).hp, 110)
+		assert.equal(findMob(cleaved.nextSwarm, 2).hp, 110)
+		assert.equal(findMob(cleaved.nextSwarm, 3).hp, 120)
+		assert.equal(findMob(cleaved.nextSwarm, 4).hp, 120)
+		assert.equal(findMob(cleaved.nextSwarm, 5).hp, 120)
+		assert.equal(findMob(cleaved.nextSwarm, 6).hp, 0)
+		assert.falsy(findMob(cleaved.nextSwarm, 6).alive)
+
+		local tied = cloneSwarm(placed)
+		findMob(tied, 1).x = 12
+		findMob(tied, 1).z = 0
+		findMob(tied, 2).x = 12
+		findMob(tied, 2).z = 0
+		findMob(tied, 3).alive = false
+		local tieHit = FieldMobDomain.applyPlayerCleave(tied, floorCfg, data, {
+			userId = 1,
+			attackerX = 0,
+			attackerZ = 0,
+			dirX = 1,
+			dirZ = 0,
+			range = 30,
+			halfAngleDeg = 20,
+			damage = 5,
+			maxTargets = 1,
+		}, 30, zeroRng)
+		assert.equal(#tieHit.hits, 1)
+		assert.equal(tieHit.hits[1].mobId, 1)
+
+		local moss = isolate(swarm, { 1 }, 40, 40)
+		local mossBefore = cloneSwarm(moss)
+		local failed = FieldMobDomain.applyPlayerCleave(moss, floorCfg, data, {
+			userId = 1,
+			attackerX = 40,
+			attackerZ = 40,
+			dirX = 0,
+			dirZ = 1,
+			range = 4,
+			halfAngleDeg = 180,
+			damage = 500,
+			maxTargets = 4,
+		}, 80, scriptedRng({ 0.5, 0.9 }))
+		assert.deepEqual(moss, mossBefore)
+		assert.equal(failed.killedCount, 1)
+		assert.equal(failed.totalHunterExp, 15)
+		assert.equal(#failed.droppedEggIds, 0)
+		assert.equal(#failed.droppedItems, 0)
+		assert.equal(findMob(failed.nextSwarm, 1).state, "Dead")
+		assert.equal(findMob(failed.nextSwarm, 1).respawnAt, 85)
+		assert.equal(findMob(failed.nextSwarm, 1).hp, 0)
+
+		local rewarded = FieldMobDomain.applyPlayerCleave(moss, floorCfg, data, {
+			userId = 1,
+			attackerX = 40,
+			attackerZ = 40,
+			dirX = 0,
+			dirZ = 1,
+			range = 4,
+			halfAngleDeg = 180,
+			damage = 500,
+		}, 80, scriptedRng({ 0.01, 0.01, 0.99 }))
+		assert.equal(#rewarded.hits, 1)
+		assert.equal(rewarded.hits[1].appliedDamage, 500)
+		assert.truthy(rewarded.hits[1].killed)
+		assert.equal(rewarded.totalHunterExp, 15)
+		assert.deepEqual(rewarded.droppedEggIds, { 501 })
+		assert.deepEqual(rewarded.droppedItems, { { itemId = 101, count = 2 } })
+
+		local boars = isolate(swarm, { 11, 12 }, 0, 50)
+		local looted = FieldMobDomain.applyPlayerCleave(boars, floorCfg, data, {
+			userId = 2,
+			attackerX = 0,
+			attackerZ = 50,
+			dirX = 1,
+			dirZ = 0,
+			range = 40,
+			halfAngleDeg = 180,
+			damage = 999,
+			maxTargets = 8,
+		}, 90, scriptedRng({ 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0 }))
+		assert.equal(looted.killedCount, 2)
+		assert.equal(looted.totalHunterExp, 56)
+		assert.deepEqual(looted.droppedEggIds, { 501, 501 })
+		assert.deepEqual(looted.droppedItems, {
+			{ itemId = 101, count = 4 },
+			{ itemId = 102, count = 2 },
+		})
+		assert.equal(looted.hits[1].mobId, 11)
+		assert.equal(looted.hits[2].mobId, 12)
+
+		local fresh = cloneSwarm(swarm)
+		local rejected = FieldMobDomain.applyPlayerCleave(swarm, floorCfg, data, {
+			userId = 1,
+			attackerX = 0 / 0,
+			attackerZ = 0,
+			dirX = 1,
+			dirZ = 0,
+			range = 10,
+			halfAngleDeg = 180,
+			damage = 10,
+		}, 1, zeroRng)
+		assert.equal(#rejected.hits, 0)
+		assert.equal(rejected.killedCount, 0)
+		local zeroRange = FieldMobDomain.applyPlayerCleave(swarm, floorCfg, data, {
+			userId = 1,
+			attackerX = 0,
+			attackerZ = 0,
+			dirX = 1,
+			dirZ = 0,
+			range = 0,
+			halfAngleDeg = 45,
+			damage = -5,
+		}, 1, zeroRng)
+		assert.equal(#zeroRange.hits, 0)
+		assert.deepEqual(swarm, fresh)
+	end)
+
+	t.test("roundtrips motion entries through the compact codec", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		local sample = cloneSwarm(swarm)
+		sample.mobs[1].hp = 60
+		sample.mobs[1].yawRad = math.rad(33)
+		sample.mobs[2].alive = false
+		sample.mobs[2].hp = 0
+		sample.mobs[2].state = "Dead"
+		sample.mobs[3].state = "Chase"
+		sample.mobs[4].state = "Attack"
+		local entries = FieldMobDomain.toMotionEntries(sample)
+		assert.equal(#entries, #sample.mobs)
+		assert.near(entries[1].hpRatio, 0.5, 1e-6)
+		assert.equal(entries[1].state, "Idle")
+		assert.equal(entries[2].hpRatio, 0)
+		assert.equal(entries[2].state, "Dead")
+		assert.equal(entries[3].state, "Chase")
+		assert.equal(entries[4].state, "Attack")
+		assert.equal(entries[1].y, sample.mobs[1].y)
+
+		local packet = MobMotionCodec.encode(sample.floor, 12.25, entries)
+		assert.equal(buffer.len(packet), 16 + 24 * #entries)
+		local floor, serverTime, decoded = MobMotionCodec.decode(packet)
+		assert.equal(floor, 1)
+		assert.equal(serverTime, 12.25)
+		assert.equal(#decoded, #entries)
+		for index, source in entries do
+			local back = decoded[index]
+			assert.equal(back.mobId, source.mobId)
+			assert.equal(back.monsterId, source.monsterId)
+			assert.equal(back.x, source.x)
+			assert.equal(back.y, source.y)
+			assert.equal(back.z, source.z)
+			assert.equal(back.state, source.state)
+			local yawDelta = math.deg(back.yawRad - source.yawRad)
+			yawDelta = (yawDelta + 180) % 360 - 180
+			assert.truthy(math.abs(yawDelta) <= 0.01)
+			assert.near(back.hpRatio, source.hpRatio, 1 / 65535 + 1e-6)
+		end
+	end)
+end
