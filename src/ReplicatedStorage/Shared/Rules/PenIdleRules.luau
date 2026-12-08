@@ -56,16 +56,33 @@ export type PenConfig = {
 	},
 }
 
+local function copyMonster(monster: MonsterInstance): MonsterInstance
+	return {
+		uid = monster.uid,
+		monsterId = monster.monsterId,
+		gradeId = monster.gradeId,
+	}
+end
+
 local function cloneMonsters(monsters: { MonsterInstance }): { MonsterInstance }
 	local copy: { MonsterInstance } = {}
 	for _, monster in monsters do
-		table.insert(copy, {
-			uid = monster.uid,
-			monsterId = monster.monsterId,
-			gradeId = monster.gradeId,
-		})
+		table.insert(copy, copyMonster(monster))
 	end
 	return copy
+end
+
+local function invalidUid(uid: any): boolean
+	return type(uid) ~= "string" or uid == ""
+end
+
+local function findMonster(monsters: { MonsterInstance }, uid: string): number?
+	for index, monster in monsters do
+		if monster.uid == uid then
+			return index
+		end
+	end
+	return nil
 end
 
 local function cloneEggs(eggs: { IncubatingEgg }): { IncubatingEgg }
@@ -234,6 +251,178 @@ function PenIdleRules.upgradePen(state: PenState, config: PenConfig): (boolean, 
 	nextState.gold = BigNumberRules.sub(state.gold, nextCfg.upgradeGoldCost)
 	nextState.penLevel = state.penLevel + 1
 	return true, nextState
+end
+
+function PenIdleRules.getMonsterGoldPerSec(monster: MonsterInstance, config: PenConfig, penLevel: number?): number
+	local monsterCfg = config.monsters[monster.monsterId]
+	local gradeCfg = config.grades[monster.gradeId]
+	if monsterCfg == nil or gradeCfg == nil then
+		return 0
+	end
+	local gold = monsterCfg.penGoldPerSec * gradeCfg.penGoldMult
+	if penLevel ~= nil then
+		local levelCfg = config.penLevels[penLevel]
+		local penMult = if levelCfg ~= nil then levelCfg.penGoldMult else 0
+		gold *= penMult
+	end
+	return BigNumberRules.clamp(gold)
+end
+
+function PenIdleRules.deployMonster(
+	state: PenState,
+	config: PenConfig,
+	monsterUid: string
+): (boolean, PenState | string)
+	if invalidUid(monsterUid) then
+		return false, "InvalidUid"
+	end
+	local levelCfg = config.penLevels[state.penLevel]
+	if levelCfg == nil then
+		return false, "UnknownPenLevel"
+	end
+	local inventoryIndex = findMonster(state.inventoryMonsters, monsterUid)
+	if inventoryIndex == nil then
+		if findMonster(state.deployedMonsters, monsterUid) ~= nil then
+			return false, "AlreadyDeployed"
+		end
+		return false, "MonsterNotFound"
+	end
+	if #state.deployedMonsters >= levelCfg.penSlots then
+		return false, "PenFull"
+	end
+
+	local nextState = cloneState(state)
+	local removed = table.remove(nextState.inventoryMonsters, inventoryIndex) :: MonsterInstance
+	table.insert(nextState.deployedMonsters, removed)
+	return true, nextState
+end
+
+function PenIdleRules.recallMonster(state: PenState, monsterUid: string): (boolean, PenState | string)
+	if invalidUid(monsterUid) then
+		return false, "InvalidUid"
+	end
+	local deployedIndex = findMonster(state.deployedMonsters, monsterUid)
+	if deployedIndex == nil then
+		if findMonster(state.inventoryMonsters, monsterUid) ~= nil then
+			return false, "NotDeployed"
+		end
+		return false, "MonsterNotFound"
+	end
+
+	local nextState = cloneState(state)
+	local removed = table.remove(nextState.deployedMonsters, deployedIndex) :: MonsterInstance
+	table.insert(nextState.inventoryMonsters, removed)
+	return true, nextState
+end
+
+function PenIdleRules.swapMonster(
+	state: PenState,
+	deployedUid: string,
+	inventoryUid: string
+): (boolean, PenState | string)
+	if invalidUid(deployedUid) or invalidUid(inventoryUid) then
+		return false, "InvalidUid"
+	end
+	if deployedUid == inventoryUid then
+		return false, "SameMonster"
+	end
+	local deployedIndex = findMonster(state.deployedMonsters, deployedUid)
+	local inventoryIndex = findMonster(state.inventoryMonsters, inventoryUid)
+	if deployedIndex == nil or inventoryIndex == nil then
+		return false, "MonsterNotFound"
+	end
+
+	local nextState = cloneState(state)
+	local deployedMonster = nextState.deployedMonsters[deployedIndex]
+	local inventoryMonster = nextState.inventoryMonsters[inventoryIndex]
+	nextState.deployedMonsters[deployedIndex] = inventoryMonster
+	nextState.inventoryMonsters[inventoryIndex] = deployedMonster
+	return true, nextState
+end
+
+function PenIdleRules.autoDeployBest(state: PenState, config: PenConfig): (boolean, PenState | string, boolean)
+	local levelCfg = config.penLevels[state.penLevel]
+	if levelCfg == nil then
+		return false, "UnknownPenLevel", false
+	end
+
+	local owned: { MonsterInstance } = {}
+	for _, monster in state.deployedMonsters do
+		table.insert(owned, copyMonster(monster))
+	end
+	for _, monster in state.inventoryMonsters do
+		table.insert(owned, copyMonster(monster))
+	end
+	table.sort(owned, function(a: MonsterInstance, b: MonsterInstance): boolean
+		local goldA = PenIdleRules.getMonsterGoldPerSec(a, config)
+		local goldB = PenIdleRules.getMonsterGoldPerSec(b, config)
+		if goldA ~= goldB then
+			return goldA > goldB
+		end
+		if a.gradeId ~= b.gradeId then
+			return a.gradeId > b.gradeId
+		end
+		if a.monsterId ~= b.monsterId then
+			return a.monsterId > b.monsterId
+		end
+		return a.uid < b.uid
+	end)
+
+	local deployCount = math.min(levelCfg.penSlots, #owned)
+	if deployCount < 0 then
+		deployCount = 0
+	end
+	local optimal: { [string]: boolean } = {}
+	for index = 1, deployCount do
+		optimal[owned[index].uid] = true
+	end
+
+	local changed = #state.deployedMonsters ~= deployCount
+	if not changed then
+		for _, monster in state.deployedMonsters do
+			if optimal[monster.uid] ~= true then
+				changed = true
+				break
+			end
+		end
+	end
+	if not changed then
+		return true, cloneState(state), false
+	end
+
+	local deployed: { MonsterInstance } = {}
+	local inventory: { MonsterInstance } = {}
+	for index, monster in owned do
+		if index <= deployCount then
+			table.insert(deployed, monster)
+		else
+			table.insert(inventory, monster)
+		end
+	end
+	local nextState = cloneState(state)
+	nextState.deployedMonsters = deployed
+	nextState.inventoryMonsters = inventory
+	return true, nextState, true
+end
+
+function PenIdleRules.releaseMonster(
+	state: PenState,
+	monsterUid: string
+): (boolean, PenState | string, MonsterInstance?)
+	if invalidUid(monsterUid) then
+		return false, "InvalidUid", nil
+	end
+	if findMonster(state.deployedMonsters, monsterUid) ~= nil then
+		return false, "MonsterDeployed", nil
+	end
+	local inventoryIndex = findMonster(state.inventoryMonsters, monsterUid)
+	if inventoryIndex == nil then
+		return false, "MonsterNotFound", nil
+	end
+
+	local nextState = cloneState(state)
+	local removed = table.remove(nextState.inventoryMonsters, inventoryIndex) :: MonsterInstance
+	return true, nextState, removed
 end
 
 return PenIdleRules

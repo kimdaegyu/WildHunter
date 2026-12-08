@@ -47,6 +47,7 @@ export type IdleSnapshot = {
 	activeWeaponType: MasteryRules.WeaponType,
 	eggs: { DataConfig.ProfileEgg },
 	deployedMonsters: { DataConfig.ProfileMonster },
+	inventoryMonsters: { DataConfig.ProfileMonster },
 	inventoryCount: number,
 	pvpEnabled: boolean,
 	offlineEarned: number,
@@ -481,6 +482,63 @@ function IdleSessionDomain.upgradePen(
 	return true, applyPen(profile, upgradedOrReason :: PenIdleRules.PenState)
 end
 
+function IdleSessionDomain.deployMonster(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig,
+	monsterUid: string
+): (boolean, DataConfig.PlayerProfile | string)
+	local deployedOk, deployedOrReason = PenIdleRules.deployMonster(toPenState(profile), config.pen, monsterUid)
+	if not deployedOk then
+		return false, failureReason(deployedOrReason, "MonsterNotFound")
+	end
+	return true, applyPen(profile, deployedOrReason :: PenIdleRules.PenState)
+end
+
+function IdleSessionDomain.recallMonster(
+	profile: DataConfig.PlayerProfile,
+	monsterUid: string
+): (boolean, DataConfig.PlayerProfile | string)
+	local recalledOk, recalledOrReason = PenIdleRules.recallMonster(toPenState(profile), monsterUid)
+	if not recalledOk then
+		return false, failureReason(recalledOrReason, "MonsterNotFound")
+	end
+	return true, applyPen(profile, recalledOrReason :: PenIdleRules.PenState)
+end
+
+function IdleSessionDomain.swapMonster(
+	profile: DataConfig.PlayerProfile,
+	deployedUid: string,
+	inventoryUid: string
+): (boolean, DataConfig.PlayerProfile | string)
+	local swappedOk, swappedOrReason = PenIdleRules.swapMonster(toPenState(profile), deployedUid, inventoryUid)
+	if not swappedOk then
+		return false, failureReason(swappedOrReason, "MonsterNotFound")
+	end
+	return true, applyPen(profile, swappedOrReason :: PenIdleRules.PenState)
+end
+
+function IdleSessionDomain.autoDeployBest(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig
+): (boolean, DataConfig.PlayerProfile | string, boolean)
+	local optimizedOk, optimizedOrReason, changed = PenIdleRules.autoDeployBest(toPenState(profile), config.pen)
+	if not optimizedOk then
+		return false, failureReason(optimizedOrReason, "UnknownPenLevel"), false
+	end
+	return true, applyPen(profile, optimizedOrReason :: PenIdleRules.PenState), changed
+end
+
+function IdleSessionDomain.releaseMonster(
+	profile: DataConfig.PlayerProfile,
+	monsterUid: string
+): (boolean, DataConfig.PlayerProfile | string, PenIdleRules.MonsterInstance?)
+	local releasedOk, releasedOrReason, removed = PenIdleRules.releaseMonster(toPenState(profile), monsterUid)
+	if not releasedOk then
+		return false, failureReason(releasedOrReason, "MonsterNotFound"), nil
+	end
+	return true, applyPen(profile, releasedOrReason :: PenIdleRules.PenState), removed
+end
+
 function IdleSessionDomain.upgradeDummy(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig
@@ -539,6 +597,7 @@ function IdleSessionDomain.buildSnapshot(
 		activeWeaponType = activeWeaponType,
 		eggs = copyEggs(profile.penEggs),
 		deployedMonsters = copyMonsters(profile.penMonsters),
+		inventoryMonsters = copyMonsters(profile.monsterInventory),
 		inventoryCount = #profile.monsterInventory,
 		pvpEnabled = pvpEnabled,
 		offlineEarned = earned,

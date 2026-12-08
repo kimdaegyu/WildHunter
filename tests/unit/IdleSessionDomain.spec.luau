@@ -325,4 +325,156 @@ return function(t: any)
 		assert.equal(#DataConfig.default.penMonsters, 0)
 		assert.equal(#DataConfig.default.monsterInventory, 0)
 	end)
+
+	t.test("moves overflow monsters through deploy, swap, recall, auto-best, and release", function()
+		assert.equal(config.pen.penLevels[1].penSlots, 4)
+		assert.equal(config.pen.penLevels[2].penSlots, 5)
+
+		local function placeAndHatch(profile, eggUid: string, monsterUid: string)
+			local before = stamp(profile)
+			local placedOk, placed =
+				IdleSessionDomain.placeEgg(profile, config, config.starterEggId, eggUid, profile.lastActiveUnix)
+			assert.truthy(placedOk)
+			assertUntouched(profile, before)
+			assertValid(placed)
+
+			local readyAt = placed.penEggs[1].hatchReadyAt
+			local hatchBefore = stamp(placed)
+			local hatchedOk, hatched =
+				IdleSessionDomain.hatchEgg(placed, config, nil, nil, monsterUid, readyAt, zeroRng)
+			assert.truthy(hatchedOk)
+			assertUntouched(placed, hatchBefore)
+			assertValid(hatched)
+			return hatched
+		end
+
+		local current = IdleSessionDomain.onJoin(DataConfig.default, config, 20_000)
+		assertValid(current)
+		assert.equal(current.lastActiveUnix, 20_000)
+
+		for index = 1, 4 do
+			current = placeAndHatch(current, "egg-pen-" .. index, "pen-" .. index)
+			assert.equal(#current.penMonsters, index)
+			assert.equal(#current.monsterInventory, 0)
+		end
+		current = placeAndHatch(current, "egg-inv-a", "inv-a")
+		current = placeAndHatch(current, "egg-inv-b", "inv-b")
+		assert.equal(#current.penMonsters, 4)
+		assert.equal(#current.monsterInventory, 2)
+
+		local speciesId = current.penMonsters[1].monsterId
+		local speciesGrade = current.penMonsters[1].gradeId
+		for _, owned in current.penMonsters do
+			assert.equal(owned.monsterId, speciesId)
+			assert.equal(owned.gradeId, speciesGrade)
+		end
+		for _, owned in current.monsterInventory do
+			assert.equal(owned.monsterId, speciesId)
+			assert.equal(owned.gradeId, speciesGrade)
+		end
+
+		local snapBefore = stamp(current)
+		local snapshot =
+			IdleSessionDomain.buildSnapshot(current, config, current.lastActiveUnix, false, "Greatsword", nil)
+		assertUntouched(current, snapBefore)
+		assert.truthy(snapshot.goldPerSec > 0)
+		assert.equal(snapshot.inventoryCount, 2)
+		assert.equal(#snapshot.inventoryMonsters, 2)
+		assert.deepEqual(snapshot.inventoryMonsters, current.monsterInventory)
+		assert.truthy(snapshot.inventoryMonsters ~= current.monsterInventory)
+		assert.truthy(snapshot.inventoryMonsters[1] ~= current.monsterInventory[1])
+		assert.equal(snapshot.inventoryMonsters[1].uid, "inv-a")
+		assert.equal(snapshot.inventoryMonsters[2].uid, "inv-b")
+
+		local penCost = config.pen.penLevels[2].upgradeGoldCost
+		local elapsed = math.ceil(penCost / snapshot.goldPerSec) + 1
+		local tickAt = current.lastActiveUnix + elapsed
+		local tickBefore = stamp(current)
+		local ticked, earned = IdleSessionDomain.tick(current, config, tickAt)
+		assertUntouched(current, tickBefore)
+		assert.truthy(earned >= penCost)
+		assertValid(ticked)
+
+		local upgradeBefore = stamp(ticked)
+		local upgradeOk, upgraded = IdleSessionDomain.upgradePen(ticked, config)
+		assert.truthy(upgradeOk)
+		assertUntouched(ticked, upgradeBefore)
+		assert.equal(upgraded.penLevel, 2)
+		assertValid(upgraded)
+		current = upgraded
+
+		local deployBefore = stamp(current)
+		local deployOk, deployed = IdleSessionDomain.deployMonster(current, config, "inv-a")
+		assert.truthy(deployOk)
+		assertUntouched(current, deployBefore)
+		assert.equal(#deployed.penMonsters, 5)
+		assert.equal(deployed.penMonsters[5].uid, "inv-a")
+		assert.equal(#deployed.monsterInventory, 1)
+		assert.equal(deployed.monsterInventory[1].uid, "inv-b")
+		assertValid(deployed)
+		current = deployed
+
+		local swapBefore = stamp(current)
+		local swapOk, swapped = IdleSessionDomain.swapMonster(current, "pen-1", "inv-b")
+		assert.truthy(swapOk)
+		assertUntouched(current, swapBefore)
+		assert.equal(swapped.penMonsters[1].uid, "inv-b")
+		assert.equal(swapped.penMonsters[2].uid, "pen-2")
+		assert.equal(swapped.penMonsters[5].uid, "inv-a")
+		assert.equal(swapped.monsterInventory[1].uid, "pen-1")
+		assertValid(swapped)
+		current = swapped
+
+		local recallBefore = stamp(current)
+		local recallOk, recalled = IdleSessionDomain.recallMonster(current, "inv-a")
+		assert.truthy(recallOk)
+		assertUntouched(current, recallBefore)
+		assert.equal(#recalled.penMonsters, 4)
+		assert.equal(recalled.penMonsters[1].uid, "inv-b")
+		assert.equal(#recalled.monsterInventory, 2)
+		assert.equal(recalled.monsterInventory[1].uid, "pen-1")
+		assert.equal(recalled.monsterInventory[2].uid, "inv-a")
+		assertValid(recalled)
+		current = recalled
+
+		local autoBefore = stamp(current)
+		local autoOk, optimized, changed = IdleSessionDomain.autoDeployBest(current, config)
+		assert.truthy(autoOk)
+		assert.equal(changed, true)
+		assertUntouched(current, autoBefore)
+		assertValid(optimized)
+		assert.equal(optimized.penMonsters[1].uid, "inv-a")
+		assert.equal(optimized.penMonsters[2].uid, "inv-b")
+		assert.equal(optimized.penMonsters[3].uid, "pen-1")
+		assert.equal(optimized.penMonsters[4].uid, "pen-2")
+		assert.equal(optimized.penMonsters[5].uid, "pen-3")
+		assert.equal(optimized.monsterInventory[1].uid, "pen-4")
+		current = optimized
+
+		local blockedBefore = stamp(current)
+		local blockedOk, blockedReason, blockedRemoved =
+			IdleSessionDomain.releaseMonster(current, current.penMonsters[1].uid)
+		assert.falsy(blockedOk)
+		assert.equal(blockedReason, "MonsterDeployed")
+		assert.equal(blockedRemoved, nil)
+		assertUntouched(current, blockedBefore)
+
+		local releaseBefore = stamp(current)
+		local releaseOk, released, removed = IdleSessionDomain.releaseMonster(current, "pen-4")
+		assert.truthy(releaseOk)
+		assertUntouched(current, releaseBefore)
+		assert.equal(removed.uid, "pen-4")
+		assert.equal(removed.monsterId, speciesId)
+		assert.equal(#released.penMonsters, 5)
+		assert.equal(#released.monsterInventory, 0)
+		assertValid(released)
+
+		local afterSnap = IdleSessionDomain.buildSnapshot(released, config, tickAt, true, "Staff", nil)
+		assert.equal(afterSnap.inventoryCount, 0)
+		assert.equal(#afterSnap.inventoryMonsters, 0)
+		assert.equal(#afterSnap.deployedMonsters, 5)
+		assert.equal(DataConfig.default.gold, 0)
+		assert.equal(#DataConfig.default.penMonsters, 0)
+		assert.equal(#DataConfig.default.monsterInventory, 0)
+	end)
 end

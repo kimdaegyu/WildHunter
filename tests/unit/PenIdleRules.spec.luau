@@ -51,6 +51,22 @@ return function(t: any)
 		return 0
 	end
 
+	local function monster(uid: string, monsterId: number, gradeId: number)
+		return {
+			uid = uid,
+			monsterId = monsterId,
+			gradeId = gradeId,
+		}
+	end
+
+	local function uids(list): { string }
+		local copy = {}
+		for _, entry in list do
+			table.insert(copy, entry.uid)
+		end
+		return copy
+	end
+
 	t.test("parses weight lists and keeps a roll of 1 inside the table", function()
 		local entries = WeightedRollRules.parseWeightList("1:58;2:27;3:10;4:4;5:1")
 		assert.equal(#entries, 5)
@@ -225,5 +241,326 @@ return function(t: any)
 		local capped, cappedReason = PenIdleRules.upgradePen(maxed, config)
 		assert.falsy(capped)
 		assert.equal(cappedReason, "MaxLevel")
+	end)
+
+	t.test("getMonsterGoldPerSec scales by grade and an optional pen multiplier", function()
+		local config = baseConfig()
+		local common = monster("c", 1, 1)
+		local mythic = monster("m", 1, 5)
+		local commonGold = PenIdleRules.getMonsterGoldPerSec(common, config)
+		local mythicGold = PenIdleRules.getMonsterGoldPerSec(mythic, config, nil)
+		assert.equal(commonGold, 4)
+		assert.equal(mythicGold, 80)
+		assert.equal(mythicGold, commonGold * 20)
+		assert.equal(PenIdleRules.getMonsterGoldPerSec(monster("s", 2, 1), config), 9)
+
+		local scaled = PenIdleRules.getMonsterGoldPerSec(mythic, config, 2)
+		assert.near(scaled, mythicGold * config.penLevels[2].penGoldMult, 1e-6)
+		assert.equal(PenIdleRules.getMonsterGoldPerSec(mythic, config, 1), mythicGold)
+		assert.equal(PenIdleRules.getMonsterGoldPerSec(monster("x", 999, 1), config), 0)
+		assert.equal(PenIdleRules.getMonsterGoldPerSec(monster("x", 1, 999), config), 0)
+		assert.equal(PenIdleRules.getMonsterGoldPerSec(monster("x", 999, 999), config, 2), 0)
+		assert.equal(PenIdleRules.getMonsterGoldPerSec(mythic, config, 40), 0)
+	end)
+
+	t.test("deploys an inventory monster into an open pen slot without mutating the input", function()
+		local config = baseConfig()
+		local state = emptyState()
+		state.gold = 12
+		state.lastGoldTickAt = 3
+		state.eggs = {
+			{ uid = "egg", eggId = 501, placedAt = 1, hatchReadyAt = 2 },
+		}
+		state.inventoryMonsters = {
+			monster("a", 1, 1),
+			monster("b", 2, 1),
+			monster("c", 1, 5),
+		}
+		local deployedRef = state.deployedMonsters
+		local inventoryRef = state.inventoryMonsters
+		local ok, deployed = PenIdleRules.deployMonster(state, config, "b")
+		assert.truthy(ok)
+		assert.equal(state.deployedMonsters, deployedRef)
+		assert.equal(state.inventoryMonsters, inventoryRef)
+		assert.deepEqual(uids(state.inventoryMonsters), { "a", "b", "c" })
+		assert.equal(state.gold, 12)
+		assert.deepEqual(uids(deployed.deployedMonsters), { "b" })
+		assert.deepEqual(uids(deployed.inventoryMonsters), { "a", "c" })
+		assert.equal(deployed.deployedMonsters[1].monsterId, 2)
+		assert.equal(deployed.eggs[1].uid, "egg")
+		assert.equal(deployed.gold, 12)
+		assert.equal(deployed.lastGoldTickAt, 3)
+		assert.equal(PenIdleRules.calculateGoldPerSec(deployed, config), 9)
+
+		local emptyOk, emptyReason = PenIdleRules.deployMonster(state, config, "")
+		assert.falsy(emptyOk)
+		assert.equal(emptyReason, "InvalidUid")
+		local deployAny = PenIdleRules.deployMonster :: any
+		local typeOk, typeReason = deployAny(state, config, 0)
+		assert.falsy(typeOk)
+		assert.equal(typeReason, "InvalidUid")
+
+		local unknownLevel = emptyState()
+		unknownLevel.penLevel = 8
+		unknownLevel.deployedMonsters = { monster("m", 1, 1) }
+		unknownLevel.inventoryMonsters = { monster("bag", 1, 1) }
+		local levelOk, levelReason = PenIdleRules.deployMonster(unknownLevel, config, "")
+		assert.falsy(levelOk)
+		assert.equal(levelReason, "InvalidUid")
+		local levelMissOk, levelMissReason = PenIdleRules.deployMonster(unknownLevel, config, "m")
+		assert.falsy(levelMissOk)
+		assert.equal(levelMissReason, "UnknownPenLevel")
+		assert.equal(#unknownLevel.deployedMonsters, 1)
+
+		local taken = emptyState()
+		taken.deployedMonsters = { monster("live", 1, 1) }
+		local alreadyOk, alreadyReason = PenIdleRules.deployMonster(taken, config, "live")
+		assert.falsy(alreadyOk)
+		assert.equal(alreadyReason, "AlreadyDeployed")
+		assert.equal(#taken.deployedMonsters, 1)
+
+		local missingOk, missingReason = PenIdleRules.deployMonster(emptyState(), config, "missing")
+		assert.falsy(missingOk)
+		assert.equal(missingReason, "MonsterNotFound")
+
+		local full = emptyState()
+		full.deployedMonsters = { monster("live", 1, 1) }
+		full.inventoryMonsters = { monster("bag", 1, 5) }
+		local fullOk, fullReason = PenIdleRules.deployMonster(full, config, "bag")
+		assert.falsy(fullOk)
+		assert.equal(fullReason, "PenFull")
+		assert.deepEqual(uids(full.inventoryMonsters), { "bag" })
+		assert.deepEqual(uids(full.deployedMonsters), { "live" })
+	end)
+
+	t.test("recalls a deployed monster and drops that monster's gold per second", function()
+		local config = baseConfig()
+		local state = emptyState()
+		state.deployedMonsters = {
+			monster("keep", 2, 1),
+			monster("bye", 1, 5),
+		}
+		state.inventoryMonsters = { monster("bag", 1, 1) }
+		local beforeGold = PenIdleRules.calculateGoldPerSec(state, config)
+		local deployedRef = state.deployedMonsters
+		local ok, recalled = PenIdleRules.recallMonster(state, "bye")
+		assert.truthy(ok)
+		assert.equal(state.deployedMonsters, deployedRef)
+		assert.deepEqual(uids(state.deployedMonsters), { "keep", "bye" })
+		assert.deepEqual(uids(recalled.deployedMonsters), { "keep" })
+		assert.deepEqual(uids(recalled.inventoryMonsters), { "bag", "bye" })
+		assert.equal(PenIdleRules.calculateGoldPerSec(recalled, config), beforeGold - 80)
+		assert.equal(recalled.inventoryMonsters[2].gradeId, 5)
+
+		local emptyOk, emptyReason = PenIdleRules.recallMonster(state, "")
+		assert.falsy(emptyOk)
+		assert.equal(emptyReason, "InvalidUid")
+		local recallAny = PenIdleRules.recallMonster :: any
+		local typeOk, typeReason = recallAny(state, false)
+		assert.falsy(typeOk)
+		assert.equal(typeReason, "InvalidUid")
+
+		local storedOk, storedReason = PenIdleRules.recallMonster(state, "bag")
+		assert.falsy(storedOk)
+		assert.equal(storedReason, "NotDeployed")
+		local missingOk, missingReason = PenIdleRules.recallMonster(state, "missing")
+		assert.falsy(missingOk)
+		assert.equal(missingReason, "MonsterNotFound")
+		assert.equal(#state.deployedMonsters, 2)
+	end)
+
+	t.test("swaps deployed and inventory monsters while preserving both indices", function()
+		local state = emptyState()
+		state.deployedMonsters = {
+			monster("A", 1, 1),
+			monster("B", 2, 3),
+			monster("C", 1, 5),
+		}
+		state.inventoryMonsters = {
+			monster("X", 2, 1),
+			monster("Y", 1, 4),
+			monster("Z", 2, 2),
+		}
+		local deployedRef = state.deployedMonsters
+		local inventoryRef = state.inventoryMonsters
+		local ok, swapped = PenIdleRules.swapMonster(state, "B", "Y")
+		assert.truthy(ok)
+		assert.equal(state.deployedMonsters, deployedRef)
+		assert.equal(state.inventoryMonsters, inventoryRef)
+		assert.deepEqual(uids(swapped.deployedMonsters), { "A", "Y", "C" })
+		assert.equal(swapped.deployedMonsters[2].gradeId, 4)
+		assert.deepEqual(uids(swapped.inventoryMonsters), { "X", "B", "Z" })
+		assert.equal(swapped.inventoryMonsters[2].monsterId, 2)
+		assert.equal(swapped.inventoryMonsters[2].gradeId, 3)
+		assert.deepEqual(uids(state.deployedMonsters), { "A", "B", "C" })
+		assert.deepEqual(uids(state.inventoryMonsters), { "X", "Y", "Z" })
+
+		local emptyOk, emptyReason = PenIdleRules.swapMonster(state, "", "Y")
+		assert.falsy(emptyOk)
+		assert.equal(emptyReason, "InvalidUid")
+		local otherEmptyOk, otherEmptyReason = PenIdleRules.swapMonster(state, "B", "")
+		assert.falsy(otherEmptyOk)
+		assert.equal(otherEmptyReason, "InvalidUid")
+		local swapAny = PenIdleRules.swapMonster :: any
+		local typeOk, typeReason = swapAny(state, "B", 3)
+		assert.falsy(typeOk)
+		assert.equal(typeReason, "InvalidUid")
+
+		local sameOk, sameReason = PenIdleRules.swapMonster(state, "B", "B")
+		assert.falsy(sameOk)
+		assert.equal(sameReason, "SameMonster")
+		local wrongListOk, wrongListReason = PenIdleRules.swapMonster(state, "Y", "B")
+		assert.falsy(wrongListOk)
+		assert.equal(wrongListReason, "MonsterNotFound")
+		local missingOk, missingReason = PenIdleRules.swapMonster(state, "B", "missing")
+		assert.falsy(missingOk)
+		assert.equal(missingReason, "MonsterNotFound")
+		assert.equal(state.deployedMonsters[2].uid, "B")
+	end)
+
+	t.test("autoDeployBest promotes mythic and epic monsters and fills open slots", function()
+		local config = baseConfig()
+		config.penLevels[1].penSlots = 2
+		local crowded = emptyState()
+		crowded.deployedMonsters = {
+			monster("c1", 1, 1),
+			monster("c2", 1, 1),
+		}
+		crowded.inventoryMonsters = {
+			monster("epic", 1, 4),
+			monster("mythic", 1, 5),
+		}
+		local promotedOk, promoted, promotedChanged = PenIdleRules.autoDeployBest(crowded, config)
+		assert.truthy(promotedOk)
+		assert.equal(promotedChanged, true)
+		assert.deepEqual(uids(promoted.deployedMonsters), { "mythic", "epic" })
+		assert.deepEqual(uids(promoted.inventoryMonsters), { "c1", "c2" })
+		assert.deepEqual(uids(crowded.deployedMonsters), { "c1", "c2" })
+		assert.deepEqual(uids(crowded.inventoryMonsters), { "epic", "mythic" })
+
+		local againOk, again, againChanged = PenIdleRules.autoDeployBest(promoted, config)
+		assert.truthy(againOk)
+		assert.equal(againChanged, false)
+		assert.deepEqual(uids(again.deployedMonsters), { "mythic", "epic" })
+		assert.truthy(again.deployedMonsters ~= promoted.deployedMonsters)
+
+		local open = emptyState()
+		open.penLevel = 2
+		open.deployedMonsters = { monster("common", 1, 1) }
+		open.inventoryMonsters = { monster("mythic", 1, 5) }
+		local filledOk, filled, filledChanged = PenIdleRules.autoDeployBest(open, config)
+		assert.truthy(filledOk)
+		assert.equal(filledChanged, true)
+		assert.deepEqual(uids(filled.deployedMonsters), { "mythic", "common" })
+		assert.equal(#filled.inventoryMonsters, 0)
+		assert.equal(#open.deployedMonsters, 1)
+
+		local reversed = emptyState()
+		reversed.penLevel = 2
+		reversed.deployedMonsters = {
+			monster("common", 1, 1),
+			monster("mythic", 1, 5),
+		}
+		local stableOk, stable, stableChanged = PenIdleRules.autoDeployBest(reversed, config)
+		assert.truthy(stableOk)
+		assert.equal(stableChanged, false)
+		assert.deepEqual(uids(stable.deployedMonsters), { "common", "mythic" })
+		assert.truthy(stable.deployedMonsters ~= reversed.deployedMonsters)
+		assert.equal(reversed.deployedMonsters[1].uid, "common")
+	end)
+
+	t.test("autoDeployBest tie-breaks by gold, grade, monster id, then uid", function()
+		local config = baseConfig()
+		config.penLevels[1].penSlots = 2
+		local state = emptyState()
+		state.deployedMonsters = {
+			monster("b", 30, 5),
+			monster("c", 40, 4),
+		}
+		state.inventoryMonsters = {
+			monster("a", 30, 5),
+			monster("d", 10, 5),
+		}
+		local ok, ranked, changed = PenIdleRules.autoDeployBest(state, config)
+		assert.truthy(ok)
+		assert.equal(changed, true)
+		assert.deepEqual(uids(ranked.deployedMonsters), { "a", "b" })
+		assert.deepEqual(uids(ranked.inventoryMonsters), { "d", "c" })
+
+		config.penLevels[1].penSlots = 1
+		local rich = emptyState()
+		rich.deployedMonsters = { monster("wolf", 1, 2) }
+		rich.inventoryMonsters = { monster("slime", 2, 1) }
+		local richOk, richNext, richChanged = PenIdleRules.autoDeployBest(rich, config)
+		assert.truthy(richOk)
+		assert.equal(richChanged, true)
+		assert.deepEqual(uids(richNext.deployedMonsters), { "slime" })
+		assert.deepEqual(uids(richNext.inventoryMonsters), { "wolf" })
+
+		local unknown = emptyState()
+		unknown.penLevel = 99
+		unknown.inventoryMonsters = { monster("m", 1, 5) }
+		local badOk, badReason, badChanged = PenIdleRules.autoDeployBest(unknown, config)
+		assert.falsy(badOk)
+		assert.equal(badReason, "UnknownPenLevel")
+		assert.equal(badChanged, false)
+		assert.equal(#unknown.inventoryMonsters, 1)
+
+		local idleOk, idleNext, idleChanged = PenIdleRules.autoDeployBest(emptyState(), baseConfig())
+		assert.truthy(idleOk)
+		assert.equal(idleChanged, false)
+		assert.equal(#idleNext.deployedMonsters, 0)
+		assert.equal(#idleNext.inventoryMonsters, 0)
+	end)
+
+	t.test("releaseMonster deletes an inventory monster and refuses a deployed one", function()
+		local state = emptyState()
+		state.deployedMonsters = { monster("live", 1, 5) }
+		state.inventoryMonsters = {
+			monster("keep", 2, 1),
+			monster("drop", 1, 4),
+		}
+		local inventoryRef = state.inventoryMonsters
+		local original = state.inventoryMonsters[2]
+		local ok, released, removed = PenIdleRules.releaseMonster(state, "drop")
+		assert.truthy(ok)
+		assert.equal(removed.uid, "drop")
+		assert.equal(removed.monsterId, 1)
+		assert.equal(removed.gradeId, 4)
+		assert.truthy(removed ~= original)
+		assert.deepEqual(uids(released.inventoryMonsters), { "keep" })
+		assert.deepEqual(uids(released.deployedMonsters), { "live" })
+		assert.equal(state.inventoryMonsters, inventoryRef)
+		assert.deepEqual(uids(state.inventoryMonsters), { "keep", "drop" })
+
+		local deployedOk, deployedReason, deployedRemoved = PenIdleRules.releaseMonster(state, "live")
+		assert.falsy(deployedOk)
+		assert.equal(deployedReason, "MonsterDeployed")
+		assert.equal(deployedRemoved, nil)
+
+		local missingOk, missingReason, missingRemoved = PenIdleRules.releaseMonster(state, "nope")
+		assert.falsy(missingOk)
+		assert.equal(missingReason, "MonsterNotFound")
+		assert.equal(missingRemoved, nil)
+
+		local emptyOk, emptyReason, emptyRemoved = PenIdleRules.releaseMonster(state, "")
+		assert.falsy(emptyOk)
+		assert.equal(emptyReason, "InvalidUid")
+		assert.equal(emptyRemoved, nil)
+		local releaseAny = PenIdleRules.releaseMonster :: any
+		local typeOk, typeReason, typeRemoved = releaseAny(state, 4)
+		assert.falsy(typeOk)
+		assert.equal(typeReason, "InvalidUid")
+		assert.equal(typeRemoved, nil)
+		assert.equal(#state.inventoryMonsters, 2)
+
+		local both = emptyState()
+		both.deployedMonsters = { monster("same", 1, 1) }
+		both.inventoryMonsters = { monster("same", 1, 1) }
+		local bothOk, bothReason, bothRemoved = PenIdleRules.releaseMonster(both, "same")
+		assert.falsy(bothOk)
+		assert.equal(bothReason, "MonsterDeployed")
+		assert.equal(bothRemoved, nil)
+		assert.equal(#both.inventoryMonsters, 1)
 	end)
 end
