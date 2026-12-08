@@ -16,9 +16,13 @@ local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local CombatTableLoader = require(ReplicatedStorage.Shared.Config.CombatTableLoader)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SoftAimRules = require(ReplicatedStorage.Shared.Rules.SoftAimRules)
+local UITheme = require(script.Parent.UI.UITheme)
+local PopButton = require(script.Parent.UI.Components.PopButton)
+local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
 
 local HOLD_SEC = 0.18
 local POPUP_LIFE = 0.75
@@ -39,7 +43,7 @@ type SkillBind = {
 	key: string,
 	badge: string,
 	code: Enum.KeyCode,
-	color: Color3,
+	variant: UIThemeTokens.ButtonVariant,
 }
 
 type Popup = {
@@ -55,27 +59,33 @@ type Slash = {
 	born: number,
 }
 
+local TEXT_COLOR = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
+local GOLD_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentGold)
+local CYAN_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentCyan)
+local DARK_COLOR = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
+local INSET_COLOR = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
+
 local SKILLS: { SkillBind } = {
 	{
 		input = "Special",
 		key = LocalizationKeys.Combat_Special_Btn,
 		badge = "Q",
 		code = Enum.KeyCode.Q,
-		color = Color3.fromRGB(176, 92, 48),
+		variant = "Reward",
 	},
 	{
 		input = "Skill1",
 		key = LocalizationKeys.Combat_Skill1_Btn,
 		badge = "E",
 		code = Enum.KeyCode.E,
-		color = Color3.fromRGB(58, 96, 168),
+		variant = "Action",
 	},
 	{
 		input = "Skill2",
 		key = LocalizationKeys.Combat_Skill2_Btn,
 		badge = "R",
 		code = Enum.KeyCode.R,
-		color = Color3.fromRGB(96, 64, 148),
+		variant = "Primary",
 	},
 }
 
@@ -233,7 +243,7 @@ local function spawnSlash(origin: Vector3, direction: Vector3)
 	part.CanQuery = false
 	part.CanTouch = false
 	part.Material = Enum.Material.Neon
-	part.Color = Color3.fromRGB(255, 228, 170)
+	part.Color = GOLD_COLOR
 	part.Transparency = 0.2
 	part.Size = Vector3.new(4.8, 0.22, 1.4)
 	part.CFrame = CFrame.lookAt(origin + Vector3.new(0, 1.5, 0) + flat * 3, origin + Vector3.new(0, 1.5, 0) + flat * 8)
@@ -267,9 +277,10 @@ local function makePopup(): Popup
 	label.Font = Enum.Font.GothamBlack
 	label.Text = ""
 	label.TextScaled = true
-	label.TextColor3 = Color3.fromRGB(255, 248, 236)
-	label.TextStrokeTransparency = 0.35
+	label.TextColor3 = TEXT_COLOR
+	label.TextStrokeTransparency = 1
 	label.AutoLocalize = false
+	UITheme.applyStroke(label, DARK_COLOR, UIThemeTokens.STROKES.text, 0)
 	label.Parent = gui
 
 	local constraint = Instance.new("UITextSizeConstraint")
@@ -310,7 +321,7 @@ local function showDamage(position: Vector3, amount: number, crit: boolean)
 	popup.base = position
 	popup.part.Position = position
 	popup.label.Text = tostring(math.floor(amount + 0.5))
-	popup.label.TextColor3 = if crit then Color3.fromRGB(255, 210, 90) else Color3.fromRGB(255, 248, 236)
+	popup.label.TextColor3 = if crit then GOLD_COLOR else TEXT_COLOR
 	popup.label.TextTransparency = 0
 	popup.part.Parent = fxFolder
 end
@@ -598,7 +609,8 @@ local function setIFrameVisual(active: boolean)
 		end
 		local created = Instance.new("Highlight")
 		created.Name = "CombatIFrame"
-		created.FillColor = Color3.fromRGB(120, 210, 255)
+		created.FillColor = CYAN_COLOR
+		created.OutlineColor = DARK_COLOR
 		created.FillTransparency = 0.72
 		created.OutlineTransparency = 0.15
 		created.Enabled = true
@@ -667,19 +679,29 @@ local canvas = ResponsiveCanvas.create(playerGui, "WildHunterCombatHud", {
 })
 local root = canvas.root
 local keyBadges: { TextLabel } = {}
+local popHandles: { PopButton.PopButtonHandle } = {}
+local shownVariant: { [Frame]: UIThemeTokens.ButtonVariant } = {}
+local connections: { RBXScriptConnection } = {}
 
-local function addCorner(parent: Instance, radius: number)
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, radius)
-	corner.Parent = parent
+local function track(connection: RBXScriptConnection)
+	table.insert(connections, connection)
 end
 
-local function addStroke(parent: Instance, color: Color3)
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = color
-	stroke.Thickness = 1.5
-	stroke.Transparency = 0.35
-	stroke.Parent = parent
+local function ownButton(
+	handle: PopButton.PopButtonHandle,
+	variant: UIThemeTokens.ButtonVariant
+): PopButton.PopButtonHandle
+	shownVariant[handle.root] = variant
+	table.insert(popHandles, handle)
+	return handle
+end
+
+local function showVariant(handle: PopButton.PopButtonHandle, variant: UIThemeTokens.ButtonVariant)
+	if shownVariant[handle.root] == variant then
+		return
+	end
+	shownVariant[handle.root] = variant
+	handle:setVariant(variant)
 end
 
 local function addBadge(parent: Instance, text: string): TextLabel
@@ -688,16 +710,18 @@ local function addBadge(parent: Instance, text: string): TextLabel
 	badge.AnchorPoint = Vector2.new(1, 0)
 	badge.Position = UDim2.new(1, -4, 0, 4)
 	badge.Size = UDim2.fromOffset(40, 20)
-	badge.BackgroundColor3 = Color3.fromRGB(16, 14, 12)
-	badge.BackgroundTransparency = 0.2
+	badge.BackgroundColor3 = INSET_COLOR
+	badge.BorderSizePixel = 0
 	badge.Font = Enum.Font.GothamBold
 	badge.Text = text
-	badge.TextColor3 = Color3.fromRGB(255, 236, 196)
+	badge.TextColor3 = GOLD_COLOR
 	badge.Visible = InputMode.get() == "Keyboard"
 	badge.ZIndex = 3
 	ResponsiveCanvas.fitText(badge, 20, 20)
+	UITheme.applyCorner(badge, UIThemeTokens.CORNERS.badge)
+	local badgeStroke = UITheme.applyStroke(badge, DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	badgeStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	badge.Parent = parent
-	addCorner(badge, 6)
 	table.insert(keyBadges, badge)
 	return badge
 end
@@ -707,82 +731,86 @@ hotbar.Name = "BottomHotbar"
 hotbar.AnchorPoint = Vector2.new(0.5, 1)
 hotbar.Position = UDim2.new(0.5, 0, 1, -HUD.bottomMargin)
 hotbar.Size = UDim2.fromOffset(HUD.hotbarWidth, HUD.hotbarHeight)
-hotbar.BackgroundColor3 = Color3.fromRGB(24, 20, 17)
-hotbar.BackgroundTransparency = 0.12
 hotbar.BorderSizePixel = 0
 hotbar.Active = false
 hotbar.ZIndex = 2
 hotbar.Parent = root
-addCorner(hotbar, 16)
-addStroke(hotbar, Color3.fromRGB(214, 176, 96))
+UITheme.applyPanelStyle(hotbar, {
+	corner = UIThemeTokens.CORNERS.panel,
+	rimColor = UITheme.color(UIThemeTokens.COLORS.StrokeRim),
+})
 
-local weaponCaption = Instance.new("TextLabel")
-weaponCaption.Name = "WeaponCaption"
-weaponCaption.BackgroundTransparency = 1
-weaponCaption.Position = UDim2.fromOffset(12, 6)
-weaponCaption.Size = UDim2.fromOffset(240, 24)
-weaponCaption.Font = Enum.Font.GothamBold
-weaponCaption.TextXAlignment = Enum.TextXAlignment.Left
-weaponCaption.TextColor3 = Color3.fromRGB(255, 236, 196)
-weaponCaption.Text = ""
-ResponsiveCanvas.fitText(weaponCaption, 20, 20)
-weaponCaption.Parent = hotbar
-
-local gaugeLabel = Instance.new("TextLabel")
-gaugeLabel.Name = "GaugeLabel"
-gaugeLabel.BackgroundTransparency = 1
-gaugeLabel.Position = UDim2.fromOffset(260, 6)
-gaugeLabel.Size = UDim2.fromOffset(200, 24)
-gaugeLabel.Font = Enum.Font.GothamBold
-gaugeLabel.TextXAlignment = Enum.TextXAlignment.Left
-gaugeLabel.TextColor3 = Color3.fromRGB(255, 214, 140)
-gaugeLabel.Text = ""
-ResponsiveCanvas.fitText(gaugeLabel, 20, 20)
-gaugeLabel.Parent = hotbar
-addBadge(gaugeLabel, "LMB")
-
-local chargeLabel = Instance.new("TextLabel")
-chargeLabel.Name = "ChargeLabel"
-chargeLabel.BackgroundTransparency = 1
-chargeLabel.Position = UDim2.fromOffset(470, 6)
-chargeLabel.Size = UDim2.fromOffset(198, 24)
-chargeLabel.Font = Enum.Font.GothamBold
-chargeLabel.TextXAlignment = Enum.TextXAlignment.Right
-chargeLabel.TextColor3 = Color3.fromRGB(186, 220, 255)
-chargeLabel.Text = ""
-chargeLabel.Visible = false
-ResponsiveCanvas.fitText(chargeLabel, 20, 20)
-chargeLabel.Parent = hotbar
-addBadge(chargeLabel, "Space")
-
-local function makeBar(name: string, y: number, height: number, color: Color3): Frame
-	local background = Instance.new("Frame")
-	background.Name = name
-	background.Position = UDim2.fromOffset(12, y)
-	background.Size = UDim2.fromOffset(HUD.hotbarWidth - 24, height)
-	background.BackgroundColor3 = Color3.fromRGB(12, 10, 9)
-	background.BackgroundTransparency = 0.15
-	background.BorderSizePixel = 0
-	background.Active = false
-	background.Parent = hotbar
-	addCorner(background, 6)
-	local fill = Instance.new("Frame")
-	fill.Name = "Fill"
-	fill.Size = UDim2.fromScale(0, 1)
-	fill.BackgroundColor3 = color
-	fill.BorderSizePixel = 0
-	fill.Active = false
-	fill.Parent = background
-	addCorner(fill, 6)
-	return fill
+local function styleHudLabel(
+	name: string,
+	position: UDim2,
+	size: UDim2,
+	color: Color3,
+	alignX: Enum.TextXAlignment
+): TextLabel
+	local label = Instance.new("TextLabel")
+	label.Name = name
+	label.BackgroundTransparency = 1
+	label.Position = position
+	label.Size = size
+	label.Font = Enum.Font.GothamBold
+	label.TextXAlignment = alignX
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextColor3 = color
+	label.Text = ""
+	label.ZIndex = 3
+	ResponsiveCanvas.fitText(label, 20, 20)
+	UITheme.applyStroke(label, DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	label.Parent = hotbar
+	return label
 end
 
-local gaugeFill = makeBar("GaugeBar", 34, 16, Color3.fromRGB(255, 186, 72))
-local chargeFill = makeBar("ChargeBar", 54, 10, Color3.fromRGB(120, 198, 255))
+local weaponCaption = styleHudLabel(
+	"WeaponCaption",
+	UDim2.fromOffset(12, 6),
+	UDim2.fromOffset(240, 24),
+	TEXT_COLOR,
+	Enum.TextXAlignment.Left
+)
+
+local gaugeLabel = styleHudLabel(
+	"GaugeLabel",
+	UDim2.fromOffset(260, 6),
+	UDim2.fromOffset(200, 24),
+	CYAN_COLOR,
+	Enum.TextXAlignment.Left
+)
+addBadge(gaugeLabel, "LMB")
+
+local chargeLabel = styleHudLabel(
+	"ChargeLabel",
+	UDim2.fromOffset(470, 6),
+	UDim2.fromOffset(198, 24),
+	GOLD_COLOR,
+	Enum.TextXAlignment.Right
+)
+chargeLabel.Visible = false
+addBadge(chargeLabel, "Space")
+
+local gaugeBar = ProgressBar.create({
+	name = "GaugeBar",
+	parent = hotbar,
+	position = UDim2.fromOffset(12, 34),
+	size = UDim2.fromOffset(HUD.hotbarWidth - 24, 16),
+	variant = "CombatGauge",
+	initialRatio = 0,
+})
+local chargeBar = ProgressBar.create({
+	name = "ChargeBar",
+	parent = hotbar,
+	position = UDim2.fromOffset(12, 54),
+	size = UDim2.fromOffset(HUD.hotbarWidth - 24, 10),
+	variant = "Stun",
+	initialRatio = 0,
+})
 
 type WeaponChip = {
 	weaponType: CombatActionFSM.WeaponType,
-	button: TextButton,
+	handle: PopButton.PopButtonHandle,
 }
 
 local chips: { WeaponChip } = {}
@@ -791,55 +819,63 @@ local chipGap = 6
 local chipRowWidth = #WEAPONS * chipWidth + #SKILLS * chipWidth + (#WEAPONS + #SKILLS - 1) * chipGap
 local chipStart = math.floor((HUD.hotbarWidth - chipRowWidth) / 2)
 
-local function styleButton(button: TextButton, color: Color3)
-	button.BackgroundColor3 = color
-	button.BorderSizePixel = 0
-	button.Font = Enum.Font.GothamBold
-	button.TextColor3 = Color3.fromRGB(255, 246, 224)
-	button.AutoButtonColor = true
-	button.Text = ""
-	ResponsiveCanvas.fitText(button, 22, 20)
-	addCorner(button, 10)
-	addStroke(button, Color3.fromRGB(255, 236, 196))
-end
-
 for index, weaponName in WEAPONS do
-	local button = Instance.new("TextButton")
-	button.Name = weaponName
-	button.Position = UDim2.fromOffset(chipStart + (index - 1) * (chipWidth + chipGap), 68)
-	button.Size = UDim2.fromOffset(chipWidth, 40)
-	styleButton(button, Color3.fromRGB(48, 36, 28))
-	button.Parent = hotbar
-	addBadge(button, WEAPON_BADGES[index])
 	local captured = weaponName
-	button.Activated:Connect(function()
-		switchWeapon(captured)
-		fireAction("SwitchWeapon", { weaponType = captured })
-	end)
-	table.insert(chips, { weaponType = weaponName, button = button })
+	local handle = ownButton(
+		PopButton.create({
+			name = weaponName,
+			parent = hotbar,
+			position = UDim2.fromOffset(chipStart + (index - 1) * (chipWidth + chipGap), 68),
+			size = UDim2.fromOffset(chipWidth, 40),
+			variant = "Neutral",
+			maxTextSize = 22,
+			minTextSize = 20,
+			onActivated = function()
+				switchWeapon(captured)
+				fireAction("SwitchWeapon", { weaponType = captured })
+			end,
+		}),
+		"Neutral"
+	)
+	local badgeText = WEAPON_BADGES[index]
+	if badgeText ~= nil then
+		addBadge(handle.root, badgeText)
+	end
+	table.insert(chips, { weaponType = weaponName, handle = handle })
 end
 
 type SkillButton = {
 	input: CombatActionFSM.InputType,
 	key: string,
-	button: TextButton,
-	base: Color3,
+	handle: PopButton.PopButtonHandle,
+	variant: UIThemeTokens.ButtonVariant,
 }
 
 local skillButtons: { SkillButton } = {}
 for index, skill in SKILLS do
-	local button = Instance.new("TextButton")
-	button.Name = skill.input
-	button.Position = UDim2.fromOffset(chipStart + (#WEAPONS + index - 1) * (chipWidth + chipGap), 68)
-	button.Size = UDim2.fromOffset(chipWidth, 40)
-	styleButton(button, skill.color)
-	button.Parent = hotbar
-	addBadge(button, skill.badge)
 	local captured = skill.input
-	button.Activated:Connect(function()
-		submit(captured)
-	end)
-	table.insert(skillButtons, { input = skill.input, key = skill.key, button = button, base = skill.color })
+	local handle = ownButton(
+		PopButton.create({
+			name = skill.input,
+			parent = hotbar,
+			position = UDim2.fromOffset(chipStart + (#WEAPONS + index - 1) * (chipWidth + chipGap), 68),
+			size = UDim2.fromOffset(chipWidth, 40),
+			variant = skill.variant,
+			maxTextSize = 22,
+			minTextSize = 20,
+			onActivated = function()
+				submit(captured)
+			end,
+		}),
+		skill.variant
+	)
+	addBadge(handle.root, skill.badge)
+	table.insert(skillButtons, {
+		input = skill.input,
+		key = skill.key,
+		handle = handle,
+		variant = skill.variant,
+	})
 end
 
 local touchPad = Instance.new("Frame")
@@ -854,64 +890,81 @@ touchPad.Visible = InputMode.get() == "Touch"
 touchPad.ZIndex = 4
 touchPad.Parent = root
 
-local function makeTouchButton(name: string, position: UDim2, size: Vector2, color: Color3): TextButton
-	local button = Instance.new("TextButton")
-	button.Name = name
-	button.AnchorPoint = Vector2.new(1, 1)
-	button.Position = position
-	button.Size = UDim2.fromOffset(size.X, size.Y)
-	button.ZIndex = 5
-	styleButton(button, color)
-	button.Parent = touchPad
-	return button
+local function makeTouchButton(
+	name: string,
+	position: UDim2,
+	size: Vector2,
+	variant: UIThemeTokens.ButtonVariant,
+	onActivated: (() -> ())?
+): PopButton.PopButtonHandle
+	local handle = ownButton(
+		PopButton.create({
+			name = name,
+			parent = touchPad,
+			anchorPoint = Vector2.new(1, 1),
+			position = position,
+			size = UDim2.fromOffset(size.X, size.Y),
+			variant = variant,
+			maxTextSize = 22,
+			minTextSize = 20,
+			onActivated = onActivated,
+		}),
+		variant
+	)
+	handle.root.ZIndex = 5
+	return handle
 end
 
-local attackButton =
-	makeTouchButton("Attack", UDim2.new(1, -8, 1, -8), Vector2.new(112, 112), Color3.fromRGB(176, 64, 48))
-local dodgeButton =
-	makeTouchButton("Dodge", UDim2.new(1, -128, 1, -8), Vector2.new(88, 88), Color3.fromRGB(48, 112, 168))
-local touchSpecial = makeTouchButton("TouchSpecial", UDim2.new(1, -16, 1, -128), Vector2.new(76, 76), SKILLS[1].color)
-local touchSkill1 = makeTouchButton("TouchSkill1", UDim2.new(1, -100, 1, -136), Vector2.new(76, 76), SKILLS[2].color)
-local touchSkill2 = makeTouchButton("TouchSkill2", UDim2.new(1, -184, 1, -96), Vector2.new(76, 76), SKILLS[3].color)
-
-local function isPointer(input: InputObject): boolean
-	return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
-end
-
-attackButton.InputBegan:Connect(function(input: InputObject)
-	if isPointer(input) then
-		heldInput = input
-		beginAttack()
-	end
-end)
-attackButton.InputEnded:Connect(function(input: InputObject)
-	if heldInput ~= nil and input == heldInput then
-		releaseAttack()
-	end
-end)
-dodgeButton.Activated:Connect(function()
+local attackButton = makeTouchButton("Attack", UDim2.new(1, -8, 1, -8), Vector2.new(112, 112), "Danger", nil)
+local dodgeButton = makeTouchButton("Dodge", UDim2.new(1, -128, 1, -8), Vector2.new(88, 88), "Action", function()
 	submitDodge()
 	if fsmState.phase == "Dodging" then
 		fireAction("Dodge", {})
 	end
 end)
-touchSpecial.Activated:Connect(function()
-	submit("Special")
-end)
-touchSkill1.Activated:Connect(function()
-	submit("Skill1")
-end)
-touchSkill2.Activated:Connect(function()
-	submit("Skill2")
-end)
-
-local function paintCooldown(button: TextButton, ratio: number, base: Color3)
-	if ratio > 0 then
-		button.BackgroundColor3 = base:Lerp(Color3.fromRGB(18, 14, 12), math.clamp(ratio, 0, 1))
-	else
-		button.BackgroundColor3 = base
+local touchSpecial = makeTouchButton(
+	"TouchSpecial",
+	UDim2.new(1, -16, 1, -128),
+	Vector2.new(76, 76),
+	SKILLS[1].variant,
+	function()
+		submit("Special")
 	end
+)
+local touchSkill1 = makeTouchButton(
+	"TouchSkill1",
+	UDim2.new(1, -100, 1, -136),
+	Vector2.new(76, 76),
+	SKILLS[2].variant,
+	function()
+		submit("Skill1")
+	end
+)
+local touchSkill2 = makeTouchButton(
+	"TouchSkill2",
+	UDim2.new(1, -184, 1, -96),
+	Vector2.new(76, 76),
+	SKILLS[3].variant,
+	function()
+		submit("Skill2")
+	end
+)
+
+local function isPointer(input: InputObject): boolean
+	return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
 end
+
+track(attackButton.button.InputBegan:Connect(function(input: InputObject)
+	if isPointer(input) then
+		heldInput = input
+		beginAttack()
+	end
+end))
+track(attackButton.button.InputEnded:Connect(function(input: InputObject)
+	if heldInput ~= nil and input == heldInput then
+		releaseAttack()
+	end
+end))
 
 local function remainRatio(readyAt: number, duration: number): number
 	if duration <= 0 then
@@ -924,10 +977,15 @@ local function remainRatio(readyAt: number, duration: number): number
 	return math.clamp(remain / duration, 0, 1)
 end
 
+local cleaned = false
+
 local function updateHud()
+	if cleaned then
+		return
+	end
 	local maxGauge = config.gaugeMax
 	local gaugeRatio = if maxGauge > 0 then math.clamp(fsmState.combatGauge / maxGauge, 0, 1) else 0
-	gaugeFill.Size = UDim2.fromScale(gaugeRatio, 1)
+	gaugeBar:setRatio(gaugeRatio, true)
 	local chargeMove = config.moves.Charge2
 	local chargeGoal = if chargeMove ~= nil
 		then math.max(chargeMove.chargeSec * config.modifiers.chargeTimeMult, 0.05)
@@ -935,12 +993,11 @@ local function updateHud()
 	local chargeRatio = if fsmState.phase == "Charging"
 		then math.clamp(fsmState.chargeElapsed / chargeGoal, 0, 1)
 		else 0
-	chargeFill.Size = UDim2.fromScale(chargeRatio, 1)
+	chargeBar:setRatio(chargeRatio, true)
 	chargeLabel.Visible = fsmState.phase == "Charging"
 
 	for _, chip in chips do
-		local selected = chip.weaponType == weaponType
-		chip.button.BackgroundColor3 = if selected then Color3.fromRGB(92, 68, 36) else Color3.fromRGB(48, 36, 28)
+		showVariant(chip.handle, if chip.weaponType == weaponType then "Reward" else "Neutral")
 	end
 	local skill1 = config.moves.Skill1
 	local skill2 = config.moves.Skill2
@@ -951,13 +1008,10 @@ local function updateHud()
 		elseif skill.input == "Skill2" and skill2 ~= nil then
 			ratio = remainRatio(fsmState.skill2CooldownEnd, skill2.cooldownSec)
 		end
-		paintCooldown(skill.button, ratio, skill.base)
+		showVariant(skill.handle, if ratio > 0 then "Neutral" else skill.variant)
 	end
-	paintCooldown(
-		dodgeButton,
-		remainRatio(fsmState.dodgeCooldownEnd, config.baseDodgeCooldownSec),
-		Color3.fromRGB(48, 112, 168)
-	)
+	local dodgeRatio = remainRatio(fsmState.dodgeCooldownEnd, config.baseDodgeCooldownSec)
+	showVariant(dodgeButton, if dodgeRatio > 0 then "Neutral" else "Action")
 
 	local signature = weaponType .. "|" .. tostring(math.floor(fsmState.combatGauge + 0.5)) .. "|" .. fsmState.phase
 	if signature == textSignature then
@@ -973,16 +1027,16 @@ local function updateHud()
 	})
 	chargeLabel.Text = Localization.getText(LocalizationKeys.Combat_Charge_Label)
 	for _, chip in chips do
-		chip.button.Text = Localization.getText(WEAPON_KEYS[chip.weaponType])
+		chip.handle:setText(Localization.getText(WEAPON_KEYS[chip.weaponType]))
 	end
 	for _, skill in skillButtons do
-		skill.button.Text = Localization.getText(skill.key)
+		skill.handle:setText(Localization.getText(skill.key))
 	end
-	attackButton.Text = Localization.getText(LocalizationKeys.Combat_Attack_Btn)
-	dodgeButton.Text = Localization.getText(LocalizationKeys.Combat_Dodge_Btn)
-	touchSpecial.Text = Localization.getText(LocalizationKeys.Combat_Special_Btn)
-	touchSkill1.Text = Localization.getText(LocalizationKeys.Combat_Skill1_Btn)
-	touchSkill2.Text = Localization.getText(LocalizationKeys.Combat_Skill2_Btn)
+	attackButton:setText(Localization.getText(LocalizationKeys.Combat_Attack_Btn))
+	dodgeButton:setText(Localization.getText(LocalizationKeys.Combat_Dodge_Btn))
+	touchSpecial:setText(Localization.getText(LocalizationKeys.Combat_Special_Btn))
+	touchSkill1:setText(Localization.getText(LocalizationKeys.Combat_Skill1_Btn))
+	touchSkill2:setText(Localization.getText(LocalizationKeys.Combat_Skill2_Btn))
 end
 
 local function applyInputMode(mode: InputMode.Mode)
@@ -993,7 +1047,7 @@ local function applyInputMode(mode: InputMode.Mode)
 	end
 end
 
-InputMode.onChanged(applyInputMode)
+local stopInputMode = InputMode.onChanged(applyInputMode)
 updateHud()
 
 local function onHitBroadcast(payload: unknown)
@@ -1018,9 +1072,9 @@ local function onHitBroadcast(payload: unknown)
 	end
 end
 
-combatHits.OnClientEvent:Connect(onHitBroadcast)
+track(combatHits.OnClientEvent:Connect(onHitBroadcast))
 
-UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
 		return
 	end
@@ -1045,13 +1099,13 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 			end
 		end
 	end
-end)
+end))
 
-UserInputService.InputEnded:Connect(function(input: InputObject)
+track(UserInputService.InputEnded:Connect(function(input: InputObject)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or (heldInput ~= nil and input == heldInput) then
 		releaseAttack()
 	end
-end)
+end))
 
 ContextActionService:BindActionAtPriority(
 	"WildHunterCombatDodge",
@@ -1072,7 +1126,7 @@ ContextActionService:BindActionAtPriority(
 	Enum.KeyCode.Space
 )
 
-player.CharacterAdded:Connect(function()
+track(player.CharacterAdded:Connect(function()
 	preferredWalkSpeed = nil
 	stopTrack()
 	markerIFrame = false
@@ -1081,9 +1135,9 @@ player.CharacterAdded:Connect(function()
 		iframeHighlight:Destroy()
 		iframeHighlight = nil
 	end
-end)
+end))
 
-RunService.RenderStepped:Connect(function(dt: number)
+track(RunService.RenderStepped:Connect(function(dt: number)
 	if dt ~= dt or dt < 0 then
 		dt = 0
 	elseif dt > 0.1 then
@@ -1138,4 +1192,34 @@ RunService.RenderStepped:Connect(function(dt: number)
 	applyMovement(humanoid, rootPart, stepped, dt)
 	updateHud()
 	updateFx(os.clock())
-end)
+end))
+
+local function cleanup()
+	if cleaned then
+		return
+	end
+	cleaned = true
+	stopInputMode()
+	for _, connection in connections do
+		connection:Disconnect()
+	end
+	table.clear(connections)
+	ContextActionService:UnbindAction("WildHunterCombatDodge")
+	stopTrack()
+	for _, handle in popHandles do
+		handle:destroy()
+	end
+	table.clear(popHandles)
+	gaugeBar:destroy()
+	chargeBar:destroy()
+	canvas.destroy()
+	if iframeHighlight ~= nil then
+		iframeHighlight:Destroy()
+		iframeHighlight = nil
+	end
+	if fxFolder.Parent ~= nil then
+		fxFolder:Destroy()
+	end
+end
+
+script.Destroying:Connect(cleanup)

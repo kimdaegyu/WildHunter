@@ -1,0 +1,294 @@
+--!strict
+-- Glossy 3D-lip pop button. Caller supplies every player-facing string.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+
+local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
+local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local UITheme = require(script.Parent.Parent.UITheme)
+
+local PopButton = {}
+
+export type PopButtonOptions = {
+	name: string,
+	parent: Instance,
+	size: UDim2,
+	position: UDim2?,
+	anchorPoint: Vector2?,
+	layoutOrder: number?,
+	variant: UIThemeTokens.ButtonVariant?,
+	text: string?,
+	maxTextSize: number?,
+	minTextSize: number?,
+	cornerRadius: number?,
+	onActivated: (() -> ())?,
+}
+
+export type PopButtonHandle = {
+	root: Frame,
+	button: TextButton,
+	setText: (self: PopButtonHandle, text: string) -> (),
+	setVariant: (self: PopButtonHandle, variant: UIThemeTokens.ButtonVariant) -> (),
+	setEnabled: (self: PopButtonHandle, enabled: boolean) -> (),
+	destroy: (self: PopButtonHandle) -> (),
+}
+
+local LIP_OFFSET = 5
+local PRESS_OFFSET = 3
+local HOVER_OFFSET = -2
+local PRESS_SECONDS = 0.07
+local HOVER_SECONDS = 0.08
+
+local function finiteRadius(value: number?, fallback: number): number
+	if value == nil or value ~= value or value < 0 or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
+local function finiteTextSize(value: number?, fallback: number): number
+	if value == nil or value ~= value or value <= 0 or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
+function PopButton.create(options: PopButtonOptions): PopButtonHandle
+	local radius = finiteRadius(options.cornerRadius, UIThemeTokens.CORNERS.button)
+	local maxTextSize = finiteTextSize(options.maxTextSize, 28)
+	local minTextSize = finiteTextSize(options.minTextSize, 14)
+	if minTextSize > maxTextSize then
+		minTextSize = maxTextSize
+	end
+
+	local enabled = true
+	local pressed = false
+	local hovering = false
+	local destroyed = false
+	local connections: { RBXScriptConnection } = {}
+	local motionTween: Tween? = nil
+	local motionCompleted: RBXScriptConnection? = nil
+
+	local root = Instance.new("Frame")
+	root.Name = options.name
+	root.BackgroundTransparency = 1
+	root.BorderSizePixel = 0
+	root.Size = options.size
+	root.Active = false
+	if options.position ~= nil then
+		root.Position = options.position
+	end
+	if options.anchorPoint ~= nil then
+		root.AnchorPoint = options.anchorPoint
+	end
+	if options.layoutOrder ~= nil then
+		root.LayoutOrder = options.layoutOrder
+	end
+
+	local lip = Instance.new("Frame")
+	lip.Name = "Lip"
+	lip.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
+	lip.Size = UDim2.fromScale(1, 1)
+	lip.Position = UDim2.fromOffset(0, LIP_OFFSET)
+	lip.BorderSizePixel = 0
+	lip.Active = false
+	lip.ZIndex = 1
+	UITheme.applyCorner(lip, radius)
+	UITheme.applyStroke(lip, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.outer, 0)
+
+	local mover = Instance.new("Frame")
+	mover.Name = "FaceMover"
+	mover.BackgroundTransparency = 1
+	mover.BorderSizePixel = 0
+	mover.Size = UDim2.fromScale(1, 1)
+	mover.Active = false
+	mover.ZIndex = 2
+
+	local face = Instance.new("Frame")
+	face.Name = "Face"
+	face.Size = UDim2.fromScale(1, 1)
+	face.BorderSizePixel = 0
+	face.Active = false
+	face.ZIndex = 1
+	UITheme.applyCorner(face, radius)
+	UITheme.applyStroke(face, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.outer, 0)
+	UITheme.applyGlossOverlay(face, radius, 0.72)
+
+	local button = Instance.new("TextButton")
+	button.Name = "Button"
+	button.Size = UDim2.fromScale(1, 1)
+	button.BackgroundTransparency = 1
+	button.BorderSizePixel = 0
+	button.AutoButtonColor = false
+	button.Font = Enum.Font.GothamBold
+	button.Text = if options.text ~= nil then options.text else ""
+	button.TextXAlignment = Enum.TextXAlignment.Center
+	button.TextYAlignment = Enum.TextYAlignment.Center
+	button.ZIndex = 2
+	ResponsiveCanvas.fitText(button, maxTextSize, minTextSize)
+	UITheme.applyStroke(button, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 4)
+	padding.PaddingBottom = UDim.new(0, 4)
+	padding.PaddingLeft = UDim.new(0, 12)
+	padding.PaddingRight = UDim.new(0, 12)
+	padding.Parent = button
+
+	local function applyPalette(variantName: string)
+		local palette = UIThemeTokens.getButtonPalette(variantName)
+		lip.BackgroundColor3 = UITheme.color(palette.lip)
+		button.TextColor3 = UITheme.color(palette.text)
+		UITheme.applyVerticalGradient(face, palette.top, palette.mid, palette.bottom)
+	end
+
+	applyPalette(if options.variant ~= nil then options.variant else "Neutral")
+
+	local function clearMotion()
+		local completed = motionCompleted
+		local tween = motionTween
+		motionCompleted = nil
+		motionTween = nil
+		if completed ~= nil then
+			completed:Disconnect()
+		end
+		if tween ~= nil then
+			tween:Cancel()
+		end
+	end
+
+	local function moveFace(yOffset: number, duration: number)
+		if destroyed then
+			return
+		end
+		clearMotion()
+		local tween =
+			TweenService:Create(mover, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = UDim2.fromOffset(0, yOffset),
+			})
+		motionTween = tween
+		motionCompleted = tween.Completed:Connect(function()
+			if motionTween ~= tween then
+				return
+			end
+			motionTween = nil
+			if motionCompleted ~= nil then
+				motionCompleted:Disconnect()
+				motionCompleted = nil
+			end
+		end)
+		tween:Play()
+	end
+
+	local function restingOffset(): number
+		if not enabled then
+			return 0
+		end
+		if pressed then
+			return PRESS_OFFSET
+		end
+		if hovering then
+			return HOVER_OFFSET
+		end
+		return 0
+	end
+
+	table.insert(
+		connections,
+		button.MouseEnter:Connect(function()
+			if not enabled then
+				return
+			end
+			hovering = true
+			if not pressed then
+				moveFace(HOVER_OFFSET, HOVER_SECONDS)
+			end
+		end)
+	)
+	table.insert(
+		connections,
+		button.MouseLeave:Connect(function()
+			hovering = false
+			pressed = false
+			if enabled then
+				moveFace(0, PRESS_SECONDS)
+			end
+		end)
+	)
+	table.insert(
+		connections,
+		button.MouseButton1Down:Connect(function()
+			if not enabled then
+				return
+			end
+			pressed = true
+			moveFace(PRESS_OFFSET, PRESS_SECONDS)
+		end)
+	)
+	table.insert(
+		connections,
+		button.MouseButton1Up:Connect(function()
+			if not enabled then
+				return
+			end
+			pressed = false
+			moveFace(restingOffset(), PRESS_SECONDS)
+		end)
+	)
+	table.insert(
+		connections,
+		button.Activated:Connect(function()
+			if enabled and options.onActivated ~= nil then
+				options.onActivated()
+			end
+		end)
+	)
+
+	face.Parent = mover
+	button.Parent = mover
+	lip.Parent = root
+	mover.Parent = root
+	root.Parent = options.parent
+
+	return {
+		root = root,
+		button = button,
+		setText = function(_self: PopButtonHandle, text: string)
+			button.Text = text
+		end,
+		setVariant = function(_self: PopButtonHandle, variant: UIThemeTokens.ButtonVariant)
+			applyPalette(variant)
+		end,
+		setEnabled = function(_self: PopButtonHandle, isEnabled: boolean)
+			enabled = isEnabled
+			button.Active = isEnabled
+			button.Selectable = isEnabled
+			if not isEnabled then
+				pressed = false
+				hovering = false
+				moveFace(0, PRESS_SECONDS)
+			end
+			local transparency = if isEnabled then 0 else 0.45
+			face.BackgroundTransparency = transparency
+			lip.BackgroundTransparency = transparency
+			button.TextTransparency = transparency
+		end,
+		destroy = function(_self: PopButtonHandle)
+			if destroyed then
+				return
+			end
+			destroyed = true
+			clearMotion()
+			for _, connection in connections do
+				connection:Disconnect()
+			end
+			table.clear(connections)
+			if root.Parent ~= nil then
+				root:Destroy()
+			end
+		end,
+	}
+end
+
+return PopButton
