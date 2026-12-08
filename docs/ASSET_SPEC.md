@@ -28,6 +28,11 @@ Every combat-capable Model MUST follow:
     - `BreakPartId = "Horn" | "Tail" | "Wing"`
     - `BreakThresholdRatio = 0.25` (fraction of boss max HP)
 
+### 1.1 Lobby Player Plot Prefab (`PlayerPlotTemplate`)
+- Author **one single master prefab** (`ServerStorage/Prefabs/PlayerPlotTemplate`) and clone it to all 12 radial slots using `ConstDataSheet` (`LobbyPlotCenterDist`, `LobbyPlotSideLength`, `LobbyPlotDummyOffset`).
+- Prefab local front (`-Z` LookVector) faces the Pen gate; when placed at radial angle `θ`, both the Plot and its Training Dummy face `(0, 0)`.
+- Compose the template from modular Tripo 3D props (fence section, arch gate, banner lantern, egg nest, straw Training Dummy) with Attachments (`EggSlot_1..4`, `DummyAnchor`, `OwnerSign`, `PenBoundsMin`, `PenBoundsMax`).
+
 ## 2. NoCapMoCap Animations (`assets/nocapmocap/` -> Roblox Animation Assets)
 
 ### Naming Convention

@@ -41,7 +41,7 @@ Shared by **Hatched Pen Monsters**, **Weapons**, **Armor (8 Parts)**, **Accessor
 | `Type` | enum | `number` / `string` / `boolean` | Validation type |
 | `Desc` | string | `Max players in 1F Lobby` | Designer note |
 
-*Initial required keys*: `LobbyMaxPlayers=12`, `DungeonMaxPlayers=4`, `DungeonSizeStuds=500`, `DungeonFloorCount=15`, `HpScaleDownDelaySec=10`, `OfflineGoldCapHours=12`, `BigNumberMaxCap=1e250`, `InputBufferWindowSec=0.2`, `SoftAimMaxAngleDeg=30`, `SoftAimMaxDist=18`, `BaseCritMultiplier=1.5`.
+*Initial required keys*: `LobbyMaxPlayers=12`, `LobbyPlotCenterDist=130`, `LobbyPlotSideLength=44`, `LobbyPlotDummyOffset=28`, `DungeonMaxPlayers=4`, `DungeonSizeStuds=500`, `DungeonFloorCount=15`, `HpScaleDownDelaySec=10`, `OfflineGoldCapHours=12`, `BigNumberMaxCap=1e250`, `InputBufferWindowSec=0.2`, `SoftAimMaxAngleDeg=30`, `SoftAimMaxDist=18`, `BaseCritMultiplier=1.5`, `BaseDodgeCooldownSec=1.2`, `DodgeIFrameStartSec=0.05`, `DodgeIFrameEndSec=0.32`, `DodgeDurationSec=0.45`, `DodgeMoveDist=11`.
 
 ---
 

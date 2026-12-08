@@ -1,0 +1,11 @@
+Id,WeaponType,NameKey,StatType,ValuePerRank,MaxRank,PrereqNodeId,CostType,BaseCost,CostGrowth
+1,All,SkillTree.PowerStrike.Name,DamagePct,0.06,5,0,SkillPoint,1,1
+2,All,SkillTree.SwiftHands.Name,AttackSpeedPct,0.05,5,0,SkillPoint,1,1
+3,All,SkillTree.QuickCharge.Name,ChargeTimeReducePct,0.06,5,2,SkillPoint,1,1
+4,All,SkillTree.NimbleRoll.Name,DodgeCooldownReducePct,0.06,5,0,SkillPoint,1,1
+5,All,SkillTree.KeenEye.Name,CriRateAdd,0.02,5,1,SkillPoint,1,1
+6,All,SkillTree.BattleFlow.Name,GaugeGainPct,0.08,5,2,SkillPoint,1,1
+7,Greatsword,SkillTree.GreatswordFocus.Name,ChargeTimeReducePct,0.08,3,3,SkillPoint,1,1
+8,Hammer,SkillTree.HammerImpact.Name,DamagePct,0.08,3,1,SkillPoint,1,1
+9,DualBlades,SkillTree.DualBladesTempo.Name,AttackSpeedPct,0.07,3,2,SkillPoint,1,1
+10,Staff,SkillTree.StaffConduit.Name,GaugeGainPct,0.12,3,6,SkillPoint,1,1

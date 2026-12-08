@@ -1,0 +1,124 @@
+--!strict
+
+local HunterLevelRules = require("../../src/ReplicatedStorage/Shared/Rules/HunterLevelRules")
+
+return function(t: any)
+	local assert = t.assert
+
+	local function row(
+		level: number,
+		requiredExp: number,
+		baseHP: number,
+		baseDamage: number,
+		skillPointsReward: number
+	)
+		return {
+			level = level,
+			requiredExp = requiredExp,
+			baseHP = baseHP,
+			baseDamage = baseDamage,
+			skillPointsReward = skillPointsReward,
+		}
+	end
+
+	local function curve()
+		return {
+			[1] = row(1, 100, 200, 15, 99),
+			[2] = row(2, 165, 245, 21, 5),
+			[3] = row(3, 272, 290, 27, 7),
+			[4] = row(4, 449, 335, 33, 11),
+		}
+	end
+
+	t.test("levels up once and grants the destination level's skill points", function()
+		local state = { hunterLevel = 1, hunterExp = 0, skillPoints = 4 }
+		local result = HunterLevelRules.addExp(state, curve(), 100)
+		assert.equal(result.levelsGained, 1)
+		assert.equal(result.skillPointsGained, 5)
+		assert.equal(result.state.hunterLevel, 2)
+		assert.equal(result.state.hunterExp, 0)
+		assert.equal(result.state.skillPoints, 9)
+		assert.equal(state.hunterLevel, 1)
+		assert.equal(state.hunterExp, 0)
+		assert.equal(state.skillPoints, 4)
+		assert.truthy(result.state ~= state)
+	end)
+
+	t.test("keeps leftover experience below the next threshold", function()
+		local result = HunterLevelRules.addExp({ hunterLevel = 1, hunterExp = 0, skillPoints = 0 }, curve(), 150)
+		assert.equal(result.state.hunterLevel, 2)
+		assert.equal(result.state.hunterExp, 50)
+		assert.equal(result.skillPointsGained, 5)
+	end)
+
+	t.test("jumps multiple levels and sums the destination skill-point rewards", function()
+		-- 100 + 165 + 272 = 537 reaches level 4. Rewards are level 2 + 3 + 4 = 5 + 7 + 11.
+		local result = HunterLevelRules.addExp({ hunterLevel = 1, hunterExp = 0, skillPoints = 4 }, curve(), 537)
+		assert.equal(result.levelsGained, 3)
+		assert.equal(result.skillPointsGained, 23)
+		assert.equal(result.state.hunterLevel, 4)
+		assert.equal(result.state.hunterExp, 0)
+		assert.equal(result.state.skillPoints, 27)
+
+		local leftover = HunterLevelRules.addExp({ hunterLevel = 1, hunterExp = 0, skillPoints = 0 }, curve(), 547)
+		assert.equal(leftover.state.hunterLevel, 4)
+		assert.equal(leftover.state.hunterExp, 10)
+		assert.equal(leftover.skillPointsGained, 23)
+	end)
+
+	t.test("ignores non-positive and non-finite experience", function()
+		local levels = curve()
+		local state = { hunterLevel = 2, hunterExp = 12, skillPoints = 3 }
+		local nan = 0 / 0
+		for _, gained in { 0, -20, nan, math.huge, -math.huge } do
+			local result = HunterLevelRules.addExp(state, levels, gained)
+			assert.equal(result.levelsGained, 0)
+			assert.equal(result.skillPointsGained, 0)
+			assert.equal(result.state.hunterLevel, 2)
+			assert.equal(result.state.hunterExp, 12)
+			assert.equal(result.state.skillPoints, 3)
+		end
+		assert.equal(state.hunterExp, 12)
+	end)
+
+	t.test("keeps leftover experience once the next level does not exist", function()
+		local levels = {
+			[1] = row(1, 100, 10, 1, 1),
+			[2] = row(2, 50, 20, 2, 3),
+			[3] = row(3, 999, 30, 3, 8),
+		}
+		local reached = HunterLevelRules.addExp({ hunterLevel = 1, hunterExp = 0, skillPoints = 0 }, levels, 170)
+		assert.equal(reached.levelsGained, 2)
+		assert.equal(reached.skillPointsGained, 11)
+		assert.equal(reached.state.hunterLevel, 3)
+		assert.equal(reached.state.hunterExp, 20)
+
+		local capped = HunterLevelRules.addExp({ hunterLevel = 3, hunterExp = 5, skillPoints = 11 }, levels, 40)
+		assert.equal(capped.levelsGained, 0)
+		assert.equal(capped.skillPointsGained, 0)
+		assert.equal(capped.state.hunterLevel, 3)
+		assert.equal(capped.state.hunterExp, 45)
+	end)
+
+	t.test("reads base stats and falls back to level 1", function()
+		local levels = curve()
+		local hp, damage = HunterLevelRules.getBaseStats(4, levels)
+		assert.equal(hp, 335)
+		assert.equal(damage, 33)
+
+		local fallbackHp, fallbackDamage = HunterLevelRules.getBaseStats(99, levels)
+		assert.equal(fallbackHp, 200)
+		assert.equal(fallbackDamage, 15)
+		local emptyHp, emptyDamage = HunterLevelRules.getBaseStats(1, {})
+		assert.equal(emptyHp, 0)
+		assert.equal(emptyDamage, 0)
+	end)
+
+	t.test("unlocks content at or above the required hunter level", function()
+		assert.truthy(HunterLevelRules.isUnlocked(3, 3))
+		assert.truthy(HunterLevelRules.isUnlocked(5, 1))
+		assert.falsy(HunterLevelRules.isUnlocked(2, 3))
+		assert.truthy(HunterLevelRules.isUnlocked(1, 0))
+		assert.truthy(HunterLevelRules.isUnlocked(1, -4))
+	end)
+end

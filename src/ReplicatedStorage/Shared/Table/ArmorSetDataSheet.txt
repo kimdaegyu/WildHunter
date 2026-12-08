@@ -1,0 +1,3 @@
+Id,NameKey,Set2Stat,Set2Value,Set4Stat,Set4Value
+1,ArmorSet.BoneHunter.Name,DamagePct,0.12,PartBreakPct,0.25
+2,ArmorSet.AshWyvern.Name,CriRateAdd,0.05,DamagePct,0.25

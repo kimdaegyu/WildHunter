@@ -4,14 +4,17 @@ Default workflow:
   1. Edit *.xlsx under src/ReplicatedStorage/Shared/Table/
   2. Run: python scripts/sync_tables.py
   3. Rojo syncs the generated *.txt files as StringValues read by ReplicatedStorage.Core.TableData.
+
+Note: Serialization runs in-memory (no temporary directories under src/) so live
+`rojo serve` file watchers never crash on short-lived temp folders.
 """
 
 import argparse
 import csv
+import io
 from datetime import date, time, timedelta
 from decimal import Decimal
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from openpyxl import load_workbook
 from openpyxl.utils.datetime import to_excel
@@ -36,32 +39,33 @@ def cell_text(cell, epoch) -> str:
     return str(value).strip()
 
 
-def serialize_workbook(path: Path, target: Path) -> None:
+def serialize_workbook_bytes(path: Path) -> bytes:
     book = load_workbook(path, read_only=True, data_only=True)
     formulas = load_workbook(path, read_only=True, data_only=False)
     try:
-        with target.open("w", encoding="utf-8", newline="") as stream:
-            writer = csv.writer(stream, lineterminator="\n")
-            headers = None
-            for values, originals in zip(book.worksheets[0].rows, formulas.worksheets[0].rows):
-                row = []
-                for cell, original in zip(values, originals):
-                    if original.data_type == "f" and cell.value is None:
-                        raise ValueError(f"{original.coordinate}: formula has no cached value (save in Excel)")
-                    row.append(cell_text(cell, book.epoch))
-                if headers is None:
-                    while row and not row[-1]:
-                        row.pop()
-                    if not row or "" in row or len(set(row)) != len(row):
-                        raise ValueError("Expected unique, non-empty headers in row 1")
-                    headers = row
-                    writer.writerow(row)
-                elif any(row):
-                    if any(row[len(headers):]):
-                        raise ValueError("Found data in a column without a header")
-                    writer.writerow(row[:len(headers)])
+        stream = io.StringIO()
+        writer = csv.writer(stream, lineterminator="\n")
+        headers = None
+        for values, originals in zip(book.worksheets[0].rows, formulas.worksheets[0].rows):
+            row = []
+            for cell, original in zip(values, originals):
+                if original.data_type == "f" and cell.value is None:
+                    raise ValueError(f"{original.coordinate}: formula has no cached value (save in Excel)")
+                row.append(cell_text(cell, book.epoch))
             if headers is None:
-                raise ValueError("Workbook has no header row")
+                while row and not row[-1]:
+                    row.pop()
+                if not row or "" in row or len(set(row)) != len(row):
+                    raise ValueError("Expected unique, non-empty headers in row 1")
+                headers = row
+                writer.writerow(row)
+            elif any(row):
+                if any(row[len(headers):]):
+                    raise ValueError("Found data in a column without a header")
+                writer.writerow(row[:len(headers)])
+        if headers is None:
+            raise ValueError("Workbook has no header row")
+        return stream.getvalue().encode("utf-8")
     finally:
         book.close()
         formulas.close()
@@ -73,31 +77,32 @@ def sync(source: Path, output: Path, check_only: bool = False) -> int:
     inputs = sorted(p for p in source.glob("*.xlsx") if not p.name.startswith("~$"))
     output.mkdir(parents=True, exist_ok=True)
 
+    # Validate & serialize all workbooks in memory first (all-or-nothing, zero temp dirs under src/)
+    rendered: dict[str, bytes] = {}
+    for path in inputs:
+        try:
+            rendered[path.stem + ".txt"] = serialize_workbook_bytes(path)
+        except Exception as exc:
+            raise ValueError(f"{path.name}: {exc}") from exc
+
     drift: list[str] = []
-    with TemporaryDirectory(dir=output.parent) as staging:
-        stage = Path(staging)
-        for path in inputs:
-            try:
-                serialize_workbook(path, stage / (path.stem + ".txt"))
-            except Exception as exc:
-                raise ValueError(f"{path.name}: {exc}") from exc
+    expected_names = set(rendered.keys())
 
-        expected_names = {path.stem + ".txt" for path in inputs}
-        for name in sorted(expected_names):
-            generated = stage / name
-            dest = output / name
-            if not dest.exists() or dest.read_bytes() != generated.read_bytes():
-                if check_only:
-                    drift.append(f"out-of-date: {name}")
-                else:
-                    generated.replace(dest)
+    for name in sorted(expected_names):
+        payload = rendered[name]
+        dest = output / name
+        if not dest.exists() or dest.read_bytes() != payload:
+            if check_only:
+                drift.append(f"out-of-date: {name}")
+            else:
+                dest.write_bytes(payload)
 
-        for dest in sorted(output.glob("*.txt")):
-            if dest.name not in expected_names:
-                if check_only:
-                    drift.append(f"stale-file: {dest.name}")
-                else:
-                    dest.unlink()
+    for dest in sorted(output.glob("*.txt")):
+        if dest.name not in expected_names:
+            if check_only:
+                drift.append(f"stale-file: {dest.name}")
+            else:
+                dest.unlink()
 
     if check_only:
         if drift:

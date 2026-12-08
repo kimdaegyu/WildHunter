@@ -1,6 +1,7 @@
 --!strict
 
 local AtlasLayoutRules = require("../../src/ReplicatedStorage/Core/AtlasLayoutRules")
+local BigNumberRules = require("../../src/ReplicatedStorage/Shared/Rules/BigNumberRules")
 local DataConfig = require("../../src/ServerScriptService/Server/Core/DataConfig")
 local ItemIconsSlots = require("../../src/ReplicatedStorage/Core/Atlases/ItemIconsSlots")
 
@@ -60,13 +61,52 @@ return function(t: any)
 	t.test("validates DataConfig default profile and rejects corrupted values", function()
 		local okDefault = DataConfig.check(DataConfig.default)
 		assert.truthy(okDefault)
+		assert.equal(DataConfig.default.schemaVersion, 1)
+		assert.equal(DataConfig.default.hunterLevel, 1)
+		assert.equal(DataConfig.default.penLevel, 1)
+		assert.equal(DataConfig.default.dummyLevel, 1)
+		assert.equal(DataConfig.default.weaponMastery.Greatsword, 0)
+		assert.equal(DataConfig.default.lastActiveUnix, 0)
+
+		local fractional = table.clone(DataConfig.default)
+		fractional.gold = 12.5
+		fractional.weaponMastery = table.clone(DataConfig.default.weaponMastery)
+		fractional.weaponMastery.Staff = 1.5
+		assert.truthy(DataConfig.check(fractional))
+
+		local atCap = table.clone(DataConfig.default)
+		atCap.gold = BigNumberRules.MAX_CAP
+		assert.truthy(DataConfig.check(atCap))
+
+		local tooLarge = table.clone(DataConfig.default)
+		tooLarge.gold = BigNumberRules.MAX_CAP * 10
+		assert.falsy(DataConfig.check(tooLarge))
+
+		local nanGold = table.clone(DataConfig.default)
+		nanGold.gold = 0 / 0
+		assert.falsy(DataConfig.check(nanGold))
+		assert.falsy(DataConfig.check(nil))
 
 		local okNeg = DataConfig.check({
 			schemaVersion = 1,
 			gold = -5,
 			gems = 0,
+			hunterLevel = 1,
+			hunterExp = 0,
 			unlockedZoneId = 1,
 			highestBossId = 0,
+			penLevel = 1,
+			dummyLevel = 1,
+			weaponMastery = {
+				Greatsword = 0,
+				Hammer = 0,
+				DualBlades = 0,
+				Staff = 0,
+			},
+			penEggs = {},
+			penMonsters = {},
+			monsterInventory = {},
+			lastActiveUnix = 0,
 		})
 		assert.falsy(okNeg)
 	end)

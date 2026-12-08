@@ -18,3 +18,66 @@ Monster.AshWyvern.Name,Ash Wyvern,,,잿빛 와이번
 Egg.ForestEgg.Name,Forest Egg,,,숲의 알
 Egg.CavernEgg.Name,Cavern Egg,,,동굴의 알
 Egg.WyvernBossEgg.Name,Wyvern Boss Egg,,,와이번 보스 알
+Weapon.IronGreatsword.Name,Iron Greatsword,,,철 대검
+Weapon.IronHammer.Name,Iron War Hammer,,,철 해머
+Weapon.TwinIronDaggers.Name,Twin Iron Daggers,,,쌍철 단검
+Weapon.OakStaff.Name,Apprentice Oak Staff,,,수습생 참나무 마법봉
+SkillTree.PowerStrike.Name,Power Strike,,,강력한 일격
+SkillTree.SwiftHands.Name,Swift Hands,,,신속한 손놀림
+SkillTree.QuickCharge.Name,Quick Charge,,,빠른 집중 차지
+SkillTree.NimbleRoll.Name,Nimble Roll,,,민첩한 구르기
+SkillTree.KeenEye.Name,Keen Eye,,,예리한 눈
+SkillTree.BattleFlow.Name,Battle Flow,,,전투의 흐름
+SkillTree.GreatswordFocus.Name,Greatsword Focus,,,대검 집중
+SkillTree.HammerImpact.Name,Hammer Impact,,,해머 충격
+SkillTree.DualBladesTempo.Name,Dual Blades Tempo,,,쌍검 가속
+SkillTree.StaffConduit.Name,Staff Conduit,,,마력 전도체
+Item.MonsterBone.Name,Monster Bone,,,괴수 뼈
+Item.MonsterBone.Desc,Sturdy bone dropped by dungeon monsters.,,,던전 몬스터가 드랍하는 단단한 뼈입니다.
+Item.FangHide.Name,Fang Hide,,,송곳니 가죽
+Item.FangHide.Desc,Tough hide used for hunter gear crafting.,,,헌터 장비 제작에 쓰이는 질긴 가죽입니다.
+Item.AshHorn.Name,Ash Wyvern Horn,,,잿빛 와이번 뿔
+Item.AshHorn.Desc,Rare horn obtained from the Ash Wyvern boss.,,,잿빛 와이번 보스에게서 얻는 희귀한 뿔입니다.
+ArmorSet.BoneHunter.Name,Bone Hunter Set,,,본 헌터 세트
+ArmorSet.AshWyvern.Name,Ash Wyvern Set,,,잿빛 와이번 세트
+Acc.AshFangRing.Name,Ash Fang Ring,,,잿빛 송곳니 반지
+Acc.EmberBand.Name,Ember Band,,,불씨의 반지
+Acc.WyvernScaleEarring.Name,Wyvern Scale Earring,,,와이번 비늘 귀걸이
+Acc.HunterClawEarring.Name,Hunter Claw Earring,,,사냥꾼 발톱 귀걸이
+Acc.AshHeartNecklace.Name,Ash Heart Necklace,,,잿빛 심장 목걸이
+Acc.SovereignWyvernAmulet.Name,Sovereign Wyvern Amulet,,,군주 와이번 부적
+Armor.BoneHead.Name,Bone Hunter Helm,,,본 헌터 투구
+Armor.AshWyvernHead.Name,Ash Wyvern Helm,,,잿빛 와이번 투구
+Armor.BoneTorso.Name,Bone Hunter Chestplate,,,본 헌터 갑옷
+Armor.AshWyvernTorso.Name,Ash Wyvern Chestplate,,,잿빛 와이번 갑옷
+Armor.BoneShoulder.Name,Bone Hunter Pauldrons,,,본 헌터 어깨보호대
+Armor.AshWyvernShoulder.Name,Ash Wyvern Pauldrons,,,잿빛 와이번 어깨보호대
+Armor.BoneHands.Name,Bone Hunter Gauntlets,,,본 헌터 건틀릿
+Armor.AshWyvernHands.Name,Ash Wyvern Gauntlets,,,잿빛 와이번 건틀릿
+Armor.BoneUpperArm.Name,Bone Hunter Armguards,,,본 헌터 윗팔 보호대
+Armor.AshWyvernUpperArm.Name,Ash Wyvern Armguards,,,잿빛 와이번 윗팔 보호대
+Armor.BoneLowerArm.Name,Bone Hunter Bracers,,,본 헌터 팔목 보호대
+Armor.AshWyvernLowerArm.Name,Ash Wyvern Bracers,,,잿빛 와이번 팔목 보호대
+Armor.BoneLegs.Name,Bone Hunter Greaves,,,본 헌터 하의
+Armor.AshWyvernLegs.Name,Ash Wyvern Greaves,,,잿빛 와이번 하의
+Armor.BoneFeet.Name,Bone Hunter Boots,,,본 헌터 신발
+Armor.AshWyvernFeet.Name,Ash Wyvern Boots,,,잿빛 와이번 신발
+Lobby.DungeonPortal.Name,Underground Dungeon Gate,,,지하 던전 입장 게이트
+Lobby.TrainingDummy.Name,Training Dummy,,,목각인형
+Lobby.PvpOn.Label,PVP ON,,,PVP 활성
+Lobby.PvpOff.Label,PVP OFF,,,PVP 비활성
+Dungeon.Floor1.Name,B1F Moss Cavern,,,지하 1층 이끼 동굴
+Dungeon.Floor2.Name,B2F Boar Hollow,,,지하 2층 멧돼지 굴
+Dungeon.Floor3.Name,B3F Shadow Rift,,,지하 3층 그림자 균열
+Dungeon.Floor4.Name,B4F Bone Catacombs,,,지하 4층 뼈 지하묘지
+Dungeon.Floor5.Name,B5F Ash Crucible,,,지하 5층 잿빛 도가니
+Dungeon.Floor6.Name,B6F Sunken Crypt,,,지하 6층 가라앉은 납골당
+Dungeon.Floor7.Name,B7F Ember Tunnel,,,지하 7층 불씨 갱도
+Dungeon.Floor8.Name,B8F Fang Depths,,,지하 8층 송곳니 심연
+Dungeon.Floor9.Name,B9F Obsidian Vault,,,지하 9층 흑요석 금고
+Dungeon.Floor10.Name,B10F Magma Vein,,,지하 10층 마그마 광맥
+Dungeon.Floor11.Name,B11F Wyvern Roost,,,지하 11층 와이번 둥지
+Dungeon.Floor12.Name,B12F Crimson Gorge,,,지하 12층 진홍 협곡
+Dungeon.Floor13.Name,B13F Titan Grave,,,지하 13층 타이탄 무덤
+Dungeon.Floor14.Name,B14F Abyssal Core,,,지하 14층 심연의 핵
+Dungeon.Floor15.Name,B15F Sovereign Throne,,,지하 15층 군주의 옥좌

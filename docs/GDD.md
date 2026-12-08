@@ -160,8 +160,14 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
 ## 6. World, Lobby PVP & Vertical Dungeon Rules
 
 ### 6.1 1F Lobby (Up to 12 Players)
-- Contains **12 individual player plots** arranged around the hub.
-- Each plot contains the player's **Pen (울타리)** and a **Training Dummy (목각인형)** placed right outside the Pen entrance.
+- **Circular Hub Layout (Origin `(0, 0)`)**:
+  - Center `(x, z) = (0, 0)` holds the main underground **Dungeon Portal** (B1F–B15F entry) and social/PVP plaza.
+  - **12 individual player plots** are arranged radially around `(0, 0)` at 30° intervals, each **facing inward toward `(0, 0)`**.
+  - Tunable spatial parameters live in `ConstDataSheet.xlsx`:
+    - `LobbyPlotCenterDist` (default `130` studs): distance from `(0, 0)` to each square plot's center.
+    - `LobbyPlotSideLength` (default `44` studs): side length of each square player Pen plot.
+    - `LobbyPlotDummyOffset` (default `28` studs): distance from the plot center toward `(0, 0)` where the **Training Dummy** stands in front of the Pen entrance, also **facing `(0, 0)`**.
+  - Built from a **single master prefab (`PlayerPlotTemplate`)** cloned into all 12 computed CFrame slots at runtime.
 - **Opt-in PVP Zone**:
   - Each player has a **PVP On / Off** toggle.
   - **PVP Off**: Weapon is visually sheathed on the player's **back**; player cannot deal or take PVP damage.

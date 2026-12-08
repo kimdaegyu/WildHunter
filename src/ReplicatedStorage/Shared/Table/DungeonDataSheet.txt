@@ -1,0 +1,16 @@
+Floor,NameKey,UnlockHunterLv,OriginY,MaxPlayers,MobPool,MobRespawnSec,BossMonsterId,BossRespawnSec,HpMult2P,HpMult3P,HpMult4P
+1,Dungeon.Floor1.Name,1,-500,4,1:10;2:6,5,101,30,1.7,2.4,3.2
+2,Dungeon.Floor2.Name,2,-1000,4,1:10;2:6,5,101,30,1.7,2.4,3.2
+3,Dungeon.Floor3.Name,3,-1500,4,2:10;3:8,5,101,30,1.7,2.4,3.2
+4,Dungeon.Floor4.Name,4,-2000,4,2:10;3:8,5,101,30,1.7,2.4,3.2
+5,Dungeon.Floor5.Name,5,-2500,4,2:10;3:8,5,101,30,1.7,2.4,3.2
+6,Dungeon.Floor6.Name,6,-3000,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2
+7,Dungeon.Floor7.Name,7,-3500,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2
+8,Dungeon.Floor8.Name,8,-4000,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2
+9,Dungeon.Floor9.Name,9,-4500,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2
+10,Dungeon.Floor10.Name,10,-5000,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2
+11,Dungeon.Floor11.Name,11,-5500,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2
+12,Dungeon.Floor12.Name,12,-6000,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2
+13,Dungeon.Floor13.Name,13,-6500,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2
+14,Dungeon.Floor14.Name,14,-7000,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2
+15,Dungeon.Floor15.Name,15,-7500,4,1:6;2:8;3:10,5,101,30,1.7,2.4,3.2

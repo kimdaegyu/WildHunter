@@ -11,7 +11,13 @@ alwaysApply: false
    - Follow `stylua.toml` (tabs, double quotes, 120 col width) and keep `selene src` at 0 warnings/errors.
 
 2. **Pure Logic vs Adapter Boundary**
-   - Modules inside `Shared/Rules/` and `Server/Domain/` MUST NOT reference Roblox globals (`game`, `workspace`, `script:FindFirstAncestor`, `tick`, `Random.new` hidden inside state).
+   - Modules inside `Shared/Rules/` and `Server/Domain/` MUST NOT reference Roblox globals (`game`, `workspace`, `tick`, `Random.new` hidden inside state).
+   - **Sibling Module Imports (Roblox + Lune Dual Compatibility)**: When a pure rule module imports a sibling pure module, ALWAYS use:
+     ```luau
+     local loadModule = require :: any
+     local Sibling = if script then require((script.Parent :: any).Sibling) else loadModule("./Sibling")
+     ```
+     Never call `loadModule("./Sibling")` unconditionally, because dynamic string requires fail in Roblox Studio runtime.
    - Inject clocks (`now: number`) and RNG (`rng: () -> number`) as parameters so Lune unit tests are 100% deterministic.
    - Keep `Server/Adapters/` and `Client/` thin: validate inputs, call pure rules, apply results to Roblox Instances.
 

@@ -1,7 +1,7 @@
 # TASK-001: M1 Idle Economy Core (BigNumber 10^200, 5-Grade Pen Hatch & Auto-Gold, Dummy Mastery)
 
 - **Owner**: Cursor (Implementation) / Antigravity (Spec & Review)
-- **Status**: TODO
+- **Status**: DONE
 - **Pillar**: Idle / Infra (Milestone M1)
 
 ## 1. Goal

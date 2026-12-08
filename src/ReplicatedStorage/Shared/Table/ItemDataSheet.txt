@@ -1,3 +1,6 @@
 Id,Code,NameKey,DescKey,Category,GradeId
 1,GOLD,Item.Gold.Name,Item.Gold.Desc,Currency,1
 2,GEM,Item.Gem.Name,Item.Gem.Desc,Currency,3
+101,MAT_MONSTER_BONE,Item.MonsterBone.Name,Item.MonsterBone.Desc,Material,1
+102,MAT_FANG_HIDE,Item.FangHide.Name,Item.FangHide.Desc,Material,2
+105,MAT_ASH_HORN,Item.AshHorn.Name,Item.AshHorn.Desc,Material,4

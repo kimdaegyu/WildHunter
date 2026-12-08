@@ -12,3 +12,11 @@ SoftAimMaxDist,18,number,Maximum distance in studs for soft aim assist
 BaseCritMultiplier,1.5,number,Default critical hit damage multiplier
 PenEggMaxQueue,4,number,Max concurrent incubating eggs in a player Pen
 MasteryDamagePctPerPoint,1,number,Weapon damage bonus percent per 1 Mastery point
+BaseDodgeCooldownSec,1.2,number,Base cooldown in seconds for Spacebar dodge roll
+DodgeIFrameStartSec,0.05,number,Time after dodge start when invulnerability frames open
+DodgeIFrameEndSec,0.32,number,Time after dodge start when invulnerability frames close
+DodgeDurationSec,0.45,number,Total dodge roll duration before returning to Idle
+DodgeMoveDist,11,number,Distance in studs traveled during a dodge roll
+LobbyPlotCenterDist,130,number,"Distance in studs from lobby origin (0,0) to each player plot center"
+LobbyPlotSideLength,44,number,Side length in studs of each square player plot (Pen area)
+LobbyPlotDummyOffset,28,number,"Distance in studs from player plot center toward (0,0) to Training Dummy"

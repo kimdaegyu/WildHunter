@@ -1,0 +1,17 @@
+Id,Slot,SetId,NameKey,UnlockHunterLv,CraftGradeWeights,BonusHP,BonusDamage,BonusCriRate,CraftGold,CraftMats
+2001,Head,1,Armor.BoneHead.Name,1,1:50;2:30;3:14;4:5;5:1,90,8,0.005,220,101:3;102:1
+2002,Torso,1,Armor.BoneTorso.Name,1,1:50;2:30;3:14;4:5;5:1,150,12,0.005,260,101:3;102:1
+2003,Shoulder,1,Armor.BoneShoulder.Name,1,1:50;2:30;3:14;4:5;5:1,80,10,0.005,300,101:3;102:1
+2004,Hands,1,Armor.BoneHands.Name,2,1:50;2:30;3:14;4:5;5:1,70,14,0.01,340,101:3;102:1
+2005,UpperArm,1,Armor.BoneUpperArm.Name,2,1:50;2:30;3:14;4:5;5:1,85,10,0.005,380,101:3;102:1
+2006,LowerArm,1,Armor.BoneLowerArm.Name,2,1:50;2:30;3:14;4:5;5:1,75,11,0.008,420,101:3;102:1
+2007,Legs,1,Armor.BoneLegs.Name,3,1:50;2:30;3:14;4:5;5:1,120,10,0.005,460,101:3;102:1
+2008,Feet,1,Armor.BoneFeet.Name,3,1:50;2:30;3:14;4:5;5:1,85,9,0.008,500,101:3;102:1
+2101,Head,2,Armor.AshWyvernHead.Name,3,1:35;2:32;3:20;4:10;5:3,144,13,0.0075,1080,101:6;102:3;105:1
+2102,Torso,2,Armor.AshWyvernTorso.Name,3,1:35;2:32;3:20;4:10;5:3,240,20,0.0075,1260,101:6;102:3;105:1
+2103,Shoulder,2,Armor.AshWyvernShoulder.Name,3,1:35;2:32;3:20;4:10;5:3,128,17,0.0075,1440,101:6;102:3;105:1
+2104,Hands,2,Armor.AshWyvernHands.Name,4,1:35;2:32;3:20;4:10;5:3,112,23,0.015,1620,101:6;102:3;105:1
+2105,UpperArm,2,Armor.AshWyvernUpperArm.Name,4,1:35;2:32;3:20;4:10;5:3,136,17,0.0075,1800,101:6;102:3;105:1
+2106,LowerArm,2,Armor.AshWyvernLowerArm.Name,4,1:35;2:32;3:20;4:10;5:3,120,18,0.012,1980,101:6;102:3;105:1
+2107,Legs,2,Armor.AshWyvernLegs.Name,5,1:35;2:32;3:20;4:10;5:3,192,17,0.0075,2160,101:6;102:3;105:1
+2108,Feet,2,Armor.AshWyvernFeet.Name,5,1:35;2:32;3:20;4:10;5:3,136,15,0.012,2340,101:6;102:3;105:1
