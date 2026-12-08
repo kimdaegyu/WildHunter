@@ -58,8 +58,13 @@ local characterConnections: { [number]: RBXScriptConnection } = {}
 local states: { [number]: CombatSessionDomain.CombatantState } = {}
 local visuals: { [number]: WeaponVisual } = {}
 local attackUntil: { [number]: number } = {}
+local iframeByUser: { [number]: { startAt: number, endAt: number } } = {}
 local lastVisualScan = 0
 local rng = Random.new()
+
+local function dungeonAdapter(): any
+	return (require :: any)(script.Parent.DungeonRuntimeAdapter)
+end
 
 local function ensureRemote(parent: Instance, name: string): RemoteEvent
 	local existing = parent:FindFirstChild(name)
@@ -381,6 +386,114 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 	end
 end
 
+local function closestSurface(attacker: Vector3, center: Vector3, radius: number): (number, number)
+	local flat = Vector3.new(attacker.X - center.X, 0, attacker.Z - center.Z)
+	local distance = flat.Magnitude
+	local inset = radius
+	if inset ~= inset or inset < 0 or inset >= math.huge then
+		inset = 0
+	end
+	if distance <= 1e-4 then
+		return center.X, center.Z
+	end
+	local used = math.min(inset, distance)
+	return center.X + flat.X / distance * used, center.Z + flat.Z / distance * used
+end
+
+local function onHitBoss(player: Player, payload: { [string]: any })
+	local data = combatData
+	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	if data == nil or bridge == nil then
+		return
+	end
+	local moveSlot = payload.moveSlot
+	if type(moveSlot) ~= "string" or not isSlot(moveSlot) then
+		return
+	end
+	local partId: string? = nil
+	if type(payload.partId) == "string" and payload.partId ~= "" then
+		partId = payload.partId
+	end
+	local character = player.Character
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local target = dungeonAdapter().getBossHitTarget(player.UserId, partId)
+	if type(target) ~= "table" or typeof(target.hitPos) ~= "Vector3" then
+		return
+	end
+	local radius = target.bossRadius
+	if type(radius) ~= "number" then
+		radius = 0
+	end
+	local hitX, hitZ = closestSurface(root.Position, target.hitPos, radius)
+	local state = ensureState(player.UserId, bridge.weaponType)
+	local now = os.clock()
+	local result = CombatSessionDomain.validateAndResolveHit(state, data, {
+		weaponType = state.weaponType,
+		moveSlot = moveSlot :: CombatActionFSM.MoveSlot,
+		attackerPos = { x = root.Position.X, z = root.Position.Z },
+		targetPos = { x = hitX, z = hitZ },
+		masteryPoints = IdleLoopAdapter.getActiveMastery(player.UserId, state.weaponType),
+		targetDefense = 0,
+		targetHasIFrame = false,
+		now = now,
+		critRoll = rng:NextNumber(),
+	})
+	if not result.accepted or result.evaded then
+		return
+	end
+	states[player.UserId] = result.nextState
+	local config = data.configsByType[state.weaponType]
+	local move = if config ~= nil then config.moves[moveSlot :: CombatActionFSM.MoveSlot] else nil
+	local partBreakMult = if move ~= nil then move.partBreakMult else 1
+	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
+	attackUntil[player.UserId] = now + recovery
+	refreshWeaponVisual(player, now)
+	dungeonAdapter().applyPlayerBossHit(player, {
+		damage = result.damage,
+		stunDamage = result.stunDamage,
+		knockdownDamage = result.knockdownDamage,
+		partBreakDamage = result.damage * partBreakMult,
+		partId = partId,
+		isCritical = result.isCritical,
+		moveSlot = moveSlot,
+	})
+end
+
+local function onDodge(player: Player)
+	local data = combatData
+	if data == nil then
+		return
+	end
+	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	local weaponType: CombatActionFSM.WeaponType = if bridge ~= nil then bridge.weaponType else "Greatsword"
+	local config = data.configsByType[weaponType]
+	if config == nil then
+		return
+	end
+	local now = os.clock()
+	local state = ensureState(player.UserId, weaponType)
+	if now < state.dodgeCooldownEnd then
+		return
+	end
+	local startSec = config.dodgeIFrameStartSec
+	local endSec = config.dodgeIFrameEndSec
+	if startSec ~= startSec or endSec ~= endSec or endSec <= startSec then
+		return
+	end
+	local cooldownMult = config.modifiers.dodgeCooldownMult
+	if cooldownMult ~= cooldownMult or cooldownMult < 0 or cooldownMult >= math.huge then
+		cooldownMult = 1
+	end
+	state.dodgeCooldownEnd = now + math.max(0, config.baseDodgeCooldownSec * cooldownMult)
+	iframeByUser[player.UserId] = {
+		startAt = now + math.max(0, startSec),
+		endAt = now + math.max(0, endSec),
+	}
+end
+
 local function onSwitchWeapon(player: Player, payload: { [string]: any })
 	local weaponName = payload.weaponType
 	if type(weaponName) ~= "string" or not isWeapon(weaponName) then
@@ -411,8 +524,12 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 	end
 	if action == "HitDummy" then
 		onHitDummy(player, body)
+	elseif action == "HitBoss" then
+		onHitBoss(player, body)
 	elseif action == "SwitchWeapon" then
 		onSwitchWeapon(player, body)
+	elseif action == "Dodge" then
+		onDodge(player)
 	end
 end
 
@@ -442,6 +559,7 @@ local function forgetPlayer(player: Player)
 	destroyVisual(userId)
 	states[userId] = nil
 	attackUntil[userId] = nil
+	iframeByUser[userId] = nil
 	if requestGate ~= nil then
 		requestGate:forget(userId)
 	end
@@ -462,6 +580,7 @@ function CombatRuntimeAdapter.init()
 		Actions = {
 			SwitchWeapon = 0.2,
 			HitDummy = 0.1,
+			HitBoss = 0.1,
 			Dodge = 0.25,
 		},
 		Capacity = 16,
@@ -511,6 +630,17 @@ function CombatRuntimeAdapter.init()
 			destroyVisual(userId)
 		end
 	end)
+end
+
+function CombatRuntimeAdapter.isPlayerInvulnerable(userId: number, now: number): boolean
+	if type(now) ~= "number" or now ~= now or now >= math.huge or now <= -math.huge then
+		return false
+	end
+	local window = iframeByUser[userId]
+	if window == nil then
+		return false
+	end
+	return now >= window.startAt and now < window.endAt
 end
 
 return CombatRuntimeAdapter

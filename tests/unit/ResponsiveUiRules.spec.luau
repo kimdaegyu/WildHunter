@@ -131,6 +131,50 @@ return function(t: any)
 		end
 	end)
 
+	t.test("keeps the dungeon HUD inside the canvas and clear of lobby and combat clusters", function()
+		assert.truthy(ResponsiveUiRules.DUNGEON_HUD.floorModalWidth <= 1280)
+		assert.truthy(ResponsiveUiRules.DUNGEON_HUD.floorModalHeight <= 860)
+
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local combat = ResponsiveUiRules.computeCombatHudLayout(m)
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+			local dungeonRects = {
+				{ name = "topLeftAction", rect = dungeon.topLeftAction },
+				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "floorModal", rect = dungeon.floorModal },
+			}
+			local reserved = {
+				{ name = "topStatus", rect = lobby.topStatus },
+				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "rightActionRail", rect = lobby.rightActionRail },
+				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
+				{ name = "bottomHotbar", rect = combat.bottomHotbar },
+				{ name = "touchPad", rect = combat.touchPad },
+			}
+
+			for _, entry in dungeonRects do
+				assert.truthy(
+					ResponsiveUiRules.rectInsideCanvas(entry.rect, m.virtualWidth, m.virtualHeight),
+					device.name .. " inside: " .. entry.name
+				)
+			end
+			assert.truthy(dungeon.floorModal.w <= 1280, device.name .. " floor modal width")
+			assert.truthy(dungeon.floorModal.h <= 860, device.name .. " floor modal height")
+
+			for _, hudName in { "topLeftAction", "bossHud" } do
+				local hudRect = if hudName == "topLeftAction" then dungeon.topLeftAction else dungeon.bossHud
+				for _, reservedEntry in reserved do
+					assert.falsy(
+						ResponsiveUiRules.rectsOverlap(hudRect, reservedEntry.rect),
+						device.name .. " overlap: " .. hudName .. " vs " .. reservedEntry.name
+					)
+				end
+			end
+		end
+	end)
+
 	t.test("handles invalid or zero viewport dimensions safely", function()
 		local zero = ResponsiveUiRules.computeCanvas(0, 0)
 		assert.equal(zero.scale, 1)

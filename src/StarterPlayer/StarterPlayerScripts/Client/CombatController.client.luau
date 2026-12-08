@@ -25,6 +25,7 @@ local PopButton = require(script.Parent.UI.Components.PopButton)
 local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
 
 local HOLD_SEC = 0.18
+local BOSS_BODY_RADIUS = 8
 local POPUP_LIFE = 0.75
 local SLASH_LIFE = 0.16
 local MARKER_NAMES = { "HitStart", "HitEnd", "IFrameStart", "IFrameEnd", "ComboWindow", "DodgeCancel" }
@@ -174,6 +175,57 @@ local function findOwnDummy(): BasePart?
 	return nil
 end
 
+local function flatDistance(a: Vector3, b: Vector3): number
+	local dx = a.X - b.X
+	local dz = a.Z - b.Z
+	return math.sqrt(dx * dx + dz * dz)
+end
+
+local function findLiveBoss(rootPos: Vector3?): (Model?, BasePart?)
+	local folder = Workspace:FindFirstChild("WildHunterDungeons")
+	if folder == nil then
+		return nil, nil
+	end
+	local bestModel: Model? = nil
+	local bestRoot: BasePart? = nil
+	local bestDy = math.huge
+	for _, floorModel in folder:GetChildren() do
+		local boss = floorModel:FindFirstChild("Boss_AshWyvern")
+		if boss ~= nil and boss:IsA("Model") then
+			local bossRoot = boss.PrimaryPart or boss:FindFirstChild("HumanoidRootPart")
+			if bossRoot ~= nil and bossRoot:IsA("BasePart") then
+				local dy = if rootPos ~= nil then math.abs(bossRoot.Position.Y - rootPos.Y) else 0
+				if dy < bestDy then
+					bestDy = dy
+					bestModel = boss
+					bestRoot = bossRoot
+				end
+			end
+		end
+	end
+	return bestModel, bestRoot
+end
+
+local function nearestBreakPart(boss: Model, rootPos: Vector3): (BasePart?, string?)
+	local best: BasePart? = nil
+	local bestId: string? = nil
+	local bestDist = math.huge
+	for _, descendant in boss:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			local partId = descendant:GetAttribute("BreakPartId")
+			if type(partId) == "string" then
+				local dist = flatDistance(rootPos, descendant.Position)
+				if dist < bestDist then
+					bestDist = dist
+					best = descendant
+					bestId = partId
+				end
+			end
+		end
+	end
+	return best, bestId
+end
+
 local function desiredDirection(root: BasePart?): SoftAimRules.Vec2
 	local humanoid, bodyRoot = currentBody()
 	if humanoid ~= nil and humanoid.MoveDirection.Magnitude > 0.05 then
@@ -201,6 +253,26 @@ local function aimContext(root: BasePart?): ({ SoftAimRules.AimTarget }, CombatA
 			pos = { x = dummy.Position.X, z = dummy.Position.Z },
 			alive = true,
 		})
+	end
+	local boss, bossRoot = findLiveBoss(if root ~= nil then root.Position else nil)
+	if boss ~= nil and bossRoot ~= nil then
+		table.insert(targets, {
+			id = "Boss_AshWyvern",
+			pos = { x = bossRoot.Position.X, z = bossRoot.Position.Z },
+			alive = true,
+		})
+		for _, descendant in boss:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				local partId = descendant:GetAttribute("BreakPartId")
+				if type(partId) == "string" then
+					table.insert(targets, {
+						id = partId,
+						pos = { x = descendant.Position.X, z = descendant.Position.Z },
+						alive = true,
+					})
+				end
+			end
+		end
 	end
 	return targets, {
 		origin = origin,
@@ -438,15 +510,32 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 	consumedHit = hitSerial
 	player:SetAttribute("CombatHitActive", true)
 	local _, root = currentBody()
-	local dummy = findOwnDummy()
-	if root == nil or dummy == nil or not withinReach(root.Position, dummy.Position) then
+	if root == nil then
 		return
 	end
 	fsmState = CombatActionFSM.applyGaugeOnHit(fsmState, config, slot)
 	local facing = fsmState.facing
 	spawnSlash(root.Position, Vector3.new(facing.x, 0, facing.z))
 	local action = combatAction
-	if action ~= nil then
+	if action == nil then
+		return
+	end
+	local boss, bossRoot = findLiveBoss(root.Position)
+	if boss ~= nil and bossRoot ~= nil then
+		local reach = CombatTableLoader.reachFor(weaponType) + BOSS_BODY_RADIUS
+		local part, partId = nearestBreakPart(boss, root.Position)
+		local struckPart = part ~= nil and flatDistance(root.Position, part.Position) <= reach
+		if struckPart or flatDistance(root.Position, bossRoot.Position) <= reach then
+			local payload: { [string]: any } = { moveSlot = slot }
+			if struckPart and partId ~= nil then
+				payload.partId = partId
+			end
+			action:FireServer("HitBoss", payload)
+			return
+		end
+	end
+	local dummy = findOwnDummy()
+	if dummy ~= nil and withinReach(root.Position, dummy.Position) then
 		action:FireServer("HitDummy", { moveSlot = slot })
 	end
 end
@@ -513,6 +602,10 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 			end
 		elseif eventName == "DodgeStarted" then
 			playClip("Player_" .. weaponType .. "_Dodge_Forward", nil)
+			local action = combatAction
+			if action ~= nil then
+				action:FireServer("Dodge", {})
+			end
 		end
 	end
 end
@@ -918,9 +1011,6 @@ end
 local attackButton = makeTouchButton("Attack", UDim2.new(1, -8, 1, -8), Vector2.new(112, 112), "Danger", nil)
 local dodgeButton = makeTouchButton("Dodge", UDim2.new(1, -128, 1, -8), Vector2.new(88, 88), "Action", function()
 	submitDodge()
-	if fsmState.phase == "Dodging" then
-		fireAction("Dodge", {})
-	end
 end)
 local touchSpecial = makeTouchButton(
 	"TouchSpecial",
@@ -1115,9 +1205,6 @@ ContextActionService:BindActionAtPriority(
 		end
 		if state == Enum.UserInputState.Begin then
 			submitDodge()
-			if fsmState.phase == "Dodging" then
-				fireAction("Dodge", {})
-			end
 		end
 		return Enum.ContextActionResult.Sink
 	end,

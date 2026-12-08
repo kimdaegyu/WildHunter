@@ -7,6 +7,8 @@ local RemoteNames = {
 	IdleStateSync = "IdleStateSync",
 	CombatAction = "CombatAction",
 	CombatHitBroadcast = "CombatHitBroadcast",
+	DungeonAction = "DungeonAction",
+	DungeonStateSync = "DungeonStateSync",
 }
 
 return RemoteNames

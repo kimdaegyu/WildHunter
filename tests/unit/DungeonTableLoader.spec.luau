@@ -1,0 +1,252 @@
+--!strict
+
+local fs = require("@lune/fs")
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+
+local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
+
+local function readRows(fileName: string): { { [string]: string } }
+	local content = fs.readFile(TABLE_ROOT .. fileName) :: string
+	return CsvParser.parseRows(content)
+end
+
+local function loadTables()
+	return {
+		consts = readRows("ConstDataSheet.txt"),
+		dungeons = readRows("DungeonDataSheet.txt"),
+		monsters = readRows("MonsterDataSheet.txt"),
+		bossParts = readRows("BossPartDataSheet.txt"),
+		bossPatterns = readRows("BossPatternDataSheet.txt"),
+	}
+end
+
+return function(t: any)
+	local assert = t.assert
+
+	t.test("loads all 15 floors, AshWyvern parts, and patterns from the real sheets", function()
+		local data = DungeonTableLoader.build(loadTables())
+		assert.equal(data.scaleDownDelaySec, 10)
+		assert.equal(data.dungeonSizeStuds, 500)
+		assert.equal(#data.floorList, 15)
+
+		for index, floorCfg in data.floorList do
+			assert.equal(floorCfg.floor, index)
+			assert.equal(floorCfg.originY, -500 * index)
+			assert.equal(floorCfg.unlockHunterLv, index)
+			assert.equal(floorCfg.maxPlayers, 4)
+			assert.equal(floorCfg.mobRespawnSec, 5)
+			assert.equal(floorCfg.bossMonsterId, 101)
+			assert.equal(floorCfg.bossRespawnSec, 30)
+			assert.equal(floorCfg.nameKey, "Dungeon.Floor" .. tostring(index) .. ".Name")
+			assert.equal(floorCfg.hpMults[1], 1)
+			assert.equal(floorCfg.hpMults[2], 1.7)
+			assert.equal(floorCfg.hpMults[3], 2.4)
+			assert.equal(floorCfg.hpMults[4], 3.2)
+			assert.equal(data.floorsByNumber[index], floorCfg)
+		end
+
+		local floor1 = data.floorList[1]
+		assert.equal(#floor1.mobPool, 2)
+		assert.equal(floor1.mobPool[1].monsterId, 1)
+		assert.equal(floor1.mobPool[1].count, 10)
+		assert.equal(floor1.mobPool[2].monsterId, 2)
+		assert.equal(floor1.mobPool[2].count, 6)
+
+		local floor3 = data.floorList[3]
+		assert.equal(floor3.mobPool[1].monsterId, 2)
+		assert.equal(floor3.mobPool[1].count, 10)
+		assert.equal(floor3.mobPool[2].monsterId, 3)
+		assert.equal(floor3.mobPool[2].count, 8)
+
+		local floor6 = data.floorList[6]
+		assert.equal(#floor6.mobPool, 3)
+		assert.equal(floor6.mobPool[3].monsterId, 3)
+		assert.equal(floor6.mobPool[3].count, 10)
+
+		local moss = data.monstersById[1]
+		assert.equal(moss.nameKey, "Monster.MossSlime.Name")
+		assert.falsy(moss.isBoss)
+		assert.equal(moss.baseHp, 120)
+		assert.equal(moss.baseDamage, 8)
+		assert.equal(moss.eggDropId, 501)
+		assert.equal(moss.eggDropChance, 0.12)
+		assert.equal(moss.prefabName, "Mob_MossSlime")
+
+		local ash = data.monstersById[101]
+		assert.equal(ash.nameKey, "Monster.AshWyvern.Name")
+		assert.truthy(ash.isBoss)
+		assert.equal(ash.baseHp, 4500)
+		assert.equal(ash.baseDamage, 65)
+		assert.equal(ash.hunterExp, 350)
+		assert.equal(ash.stunThreshold, 250)
+		assert.equal(ash.knockdownThreshold, 320)
+		assert.equal(ash.eggDropId, 503)
+		assert.equal(ash.eggDropChance, 0.35)
+		assert.equal(ash.prefabName, "Boss_AshWyvern")
+
+		local parts = data.bossPartsByMonsterId[101]
+		assert.equal(#parts, 3)
+		assert.equal(parts[1].breakPartId, "Horn")
+		assert.equal(parts[1].hitZone, "Weak")
+		assert.equal(parts[1].hitZoneMult, 1.5)
+		assert.equal(parts[1].breakThresholdRatio, 0.22)
+		assert.equal(parts[1].breakRewardItemId, 105)
+		assert.equal(parts[1].breakRewardCount, 1)
+		assert.equal(parts[2].breakPartId, "Tail")
+		assert.equal(parts[2].hitZone, "Normal")
+		assert.equal(parts[2].hitZoneMult, 1.1)
+		assert.equal(parts[2].breakThresholdRatio, 0.25)
+		assert.equal(parts[2].breakRewardItemId, 102)
+		assert.equal(parts[2].breakRewardCount, 2)
+		assert.equal(parts[3].breakPartId, "Wing")
+		assert.equal(parts[3].hitZone, "Armored")
+		assert.equal(parts[3].hitZoneMult, 0.75)
+		assert.equal(parts[3].breakThresholdRatio, 0.3)
+		assert.equal(parts[3].breakRewardItemId, 101)
+		assert.equal(parts[3].breakRewardCount, 4)
+		assert.equal(data.bossPartsByMonsterId[1], nil)
+
+		local patterns = data.bossPatternsByMonsterId[101]
+		assert.equal(#patterns, 4)
+		assert.equal(patterns[1].id, 1)
+		assert.equal(patterns[1].patternCode, "ClawSwipe")
+		assert.equal(patterns[1].weight, 35)
+		assert.equal(patterns[1].minRange, 0)
+		assert.equal(patterns[1].maxRange, 14)
+		assert.equal(patterns[1].hitStartSec, 0.5)
+		assert.equal(patterns[1].hitEndSec, 0.72)
+		assert.equal(patterns[1].recoveryEndSec, 1.25)
+		assert.equal(patterns[1].damageMult, 1.2)
+		assert.equal(patterns[1].targetThreatWeight, 1.2)
+		assert.equal(patterns[1].targetDistWeight, 1.5)
+		assert.equal(patterns[1].animClipName, "Boss_AshWyvern_ClawSwipe_01")
+		assert.equal(patterns[2].patternCode, "TailSweep")
+		assert.equal(patterns[3].patternCode, "LungingBite")
+		assert.equal(patterns[4].patternCode, "AshRoarSlam")
+		assert.equal(patterns[4].damageMult, 2.4)
+	end)
+
+	t.test("defaults missing consts, skips malformed rows, and sorts floors", function()
+		local data = DungeonTableLoader.build({
+			consts = {
+				{ Key = "HpScaleDownDelaySec", Value = "nope" },
+			},
+			dungeons = {
+				{
+					Floor = "3",
+					NameKey = "Dungeon.Floor3.Name",
+					UnlockHunterLv = "3",
+					MaxPlayers = "4",
+					MobPool = " 1:10 ; bad ; 2: ; :5 ; 0:4 ; -3:2 ; 3:0 ; 4:8 ",
+					BossMonsterId = "101",
+				},
+				{
+					Floor = "nope",
+					NameKey = "Dungeon.Skip.Name",
+				},
+				{
+					Floor = "1",
+					NameKey = "Dungeon.Floor1.Name",
+					UnlockHunterLv = "1",
+					OriginY = "-123",
+					MaxPlayers = "4",
+					MobPool = "",
+					MobRespawnSec = "5",
+					BossMonsterId = "101",
+					BossRespawnSec = "30",
+					HpMult2P = "1.7",
+					HpMult3P = "2.4",
+					HpMult4P = "3.2",
+				},
+			},
+			monsters = {
+				{
+					Id = "9",
+					NameKey = "Monster.Partial.Name",
+					IsBoss = "TRUE",
+					BaseHP = "10",
+					BaseDamage = "1",
+					HunterExp = "2",
+					StunThreshold = "3",
+					KnockdownThreshold = "4",
+					EggDropId = "",
+					EggDropChance = "",
+					PrefabName = "Mob_Partial",
+				},
+				{
+					Id = "bad",
+					NameKey = "Monster.Skip.Name",
+				},
+			},
+			bossParts = {
+				{
+					MonsterId = "101",
+					BreakPartId = "Horn",
+					HitZone = "Weak",
+					HitZoneMult = "1.5",
+					BreakThresholdRatio = "0.22",
+					BreakRewardItemId = "105",
+					BreakRewardCount = "1",
+				},
+				{
+					MonsterId = "101",
+					BreakPartId = "Bad",
+					HitZone = "Magic",
+					HitZoneMult = "1",
+					BreakThresholdRatio = "0.1",
+					BreakRewardItemId = "1",
+					BreakRewardCount = "1",
+				},
+			},
+			bossPatterns = {
+				{
+					Id = "1",
+					MonsterId = "101",
+					PatternCode = "ClawSwipe",
+					Weight = "35",
+					MinRange = "0",
+					MaxRange = "14",
+					TelegraphSec = "0.5",
+					HitStartSec = "0.5",
+					HitEndSec = "0.72",
+					RecoveryEndSec = "1.25",
+					DamageMult = "1.2",
+					TargetThreatWeight = "1.2",
+					TargetDistWeight = "1.5",
+					AnimClipName = "Boss_AshWyvern_ClawSwipe_01",
+				},
+				{
+					Id = "2",
+					MonsterId = "101",
+					PatternCode = "",
+					Weight = "1",
+				},
+			},
+		})
+
+		assert.equal(data.scaleDownDelaySec, 10)
+		assert.equal(data.dungeonSizeStuds, 500)
+		assert.equal(#data.floorList, 2)
+		assert.equal(data.floorList[1].floor, 1)
+		assert.equal(data.floorList[1].originY, -123)
+		assert.equal(#data.floorList[1].mobPool, 0)
+		assert.equal(data.floorList[2].floor, 3)
+		assert.equal(data.floorList[2].originY, -1500)
+		assert.equal(#data.floorList[2].mobPool, 2)
+		assert.equal(data.floorList[2].mobPool[1].monsterId, 1)
+		assert.equal(data.floorList[2].mobPool[1].count, 10)
+		assert.equal(data.floorList[2].mobPool[2].monsterId, 4)
+		assert.equal(data.floorList[2].mobPool[2].count, 8)
+		assert.equal(data.floorList[2].hpMults[1], 1)
+		assert.equal(data.floorList[2].hpMults[2], 1)
+		assert.equal(data.floorList[2].mobRespawnSec, 0)
+		assert.equal(data.monstersById[9].eggDropId, nil)
+		assert.equal(data.monstersById[9].eggDropChance, 0)
+		assert.truthy(data.monstersById[9].isBoss)
+		assert.equal(#data.bossPartsByMonsterId[101], 1)
+		assert.equal(data.bossPartsByMonsterId[101][1].breakPartId, "Horn")
+		assert.equal(#data.bossPatternsByMonsterId[101], 1)
+		assert.equal(data.bossPatternsByMonsterId[101][1].patternCode, "ClawSwipe")
+	end)
+end

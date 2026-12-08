@@ -5,7 +5,9 @@
 local LobbyWhiteboxAdapter = require(script.Parent.Adapters.LobbyWhiteboxAdapter)
 local IdleLoopAdapter = require(script.Parent.Adapters.IdleLoopAdapter)
 local CombatRuntimeAdapter = require(script.Parent.Adapters.CombatRuntimeAdapter)
+local DungeonRuntimeAdapter = require(script.Parent.Adapters.DungeonRuntimeAdapter)
 
 local boot = LobbyWhiteboxAdapter.init()
 IdleLoopAdapter.init(boot)
 CombatRuntimeAdapter.init()
+DungeonRuntimeAdapter.init(boot)

@@ -103,3 +103,24 @@ Combat.Skill2.Btn,Skill 2,,,스킬 2
 Combat.WeaponSwitch.Btn,Weapon,,,무기
 Combat.Gauge.Label,Gauge {current}/{max},,,게이지 {current}/{max}
 Combat.Charge.Label,Charging,,,차지 중
+Prompt.EnterDungeon,Enter Dungeon,,,던전 입장
+Dungeon.SelectModal.Title,Underground Dungeons,,,지하 던전
+Dungeon.SelectModal.Badge,B1F - B15F,,,B1F - B15F
+Dungeon.EnterFloor.Btn,Enter,,,입장
+Dungeon.LeaveFloor.Btn,Return to Lobby,,,로비로 귀환
+Dungeon.OpenMenu.Btn,Dungeons,,,던전
+Dungeon.LockedLv.Label,Requires Lv.{level},,,헌터 Lv.{level} 필요
+Dungeon.FloorFull.Label,Full ({count}/{max}),,,만원 ({count}/{max})
+Dungeon.PlayersCount.Label,{count}/{max} Hunters,,,{count}/{max} 헌터
+Boss.Hud.Stun,Stun,,,기절
+Boss.Hud.Knockdown,Down,,,다운
+Boss.Hud.PartBreak,Parts,,,부위 파괴
+Boss.Part.Horn,Horn,,,뿔
+Boss.Part.Tail,Tail,,,꼬리
+Boss.Part.Wing,Wing,,,날개
+Boss.Part.Broken,BROKEN,,,파괴됨
+Boss.Phase.Telegraph,WARNING,,,경고
+Boss.Phase.Stunned,STUNNED,,,기절
+Boss.Phase.KnockedDown,KNOCKED DOWN,,,다운
+Boss.Phase.Respawning,Respawns in {sec}s,,,{sec}초 후 리스폰
+Boss.ArenaLocked.Label,Arena Locked,,,아레나 봉쇄 중

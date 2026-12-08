@@ -12,6 +12,7 @@ local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
+local HunterLevelRules = require(ReplicatedStorage.Shared.Rules.HunterLevelRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
 local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
@@ -68,6 +69,7 @@ local eggNames: { [number]: string } = {}
 local eggGrades: { [number]: number } = {}
 local gradeNames: { [number]: string } = {}
 local gradeColors: { [number]: Color3 } = {}
+local hunterLevels: { [number]: HunterLevelRules.HunterLevelConfig } = {}
 
 local function ownerLabel(player: Player): string
 	if player.DisplayName ~= "" then
@@ -116,6 +118,34 @@ local function loadPresentation()
 		local id = tonumber(row.Id)
 		if id ~= nil and row.ColorHex ~= nil then
 			gradeColors[id] = colorFromHex(row.ColorHex)
+		end
+	end
+end
+
+local function readSheetNumber(row: { [string]: string }, key: string): number?
+	local value = tonumber(row[key])
+	if value == nil or value ~= value or value >= math.huge or value <= -math.huge then
+		return nil
+	end
+	return value
+end
+
+local function loadHunterLevels()
+	table.clear(hunterLevels)
+	for _, row in TableData.rows("HunterLevelDataSheet") do
+		local level = readSheetNumber(row, "Level")
+		local requiredExp = readSheetNumber(row, "RequiredExp")
+		local baseHP = readSheetNumber(row, "BaseHP")
+		local baseDamage = readSheetNumber(row, "BaseDamage")
+		local skillPointsReward = readSheetNumber(row, "SkillPointsReward")
+		if level ~= nil and requiredExp ~= nil and baseHP ~= nil and baseDamage ~= nil and skillPointsReward ~= nil then
+			hunterLevels[level] = {
+				level = level,
+				requiredExp = requiredExp,
+				baseHP = baseHP,
+				baseDamage = baseDamage,
+				skillPointsReward = skillPointsReward,
+			}
 		end
 	end
 end
@@ -804,6 +834,7 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		facilities = TableData.rows("FacilityUpgradeDataSheet"),
 	})
 	loadPresentation()
+	loadHunterLevels()
 
 	local idleAction: RemoteEvent
 	idleAction, idleStateEvent = ensureRemotes()
@@ -916,6 +947,43 @@ function IdleLoopAdapter.getCombatBridge(userId: number): CombatBridge?
 		pvpEnabled = session.pvpEnabled,
 		slotIndex = session.slotIndex,
 	}
+end
+
+local function wholeNumber(value: number, minimum: number): number
+	if value ~= value or value >= math.huge or value <= -math.huge then
+		return minimum
+	end
+	local whole = math.floor(value)
+	if whole < minimum then
+		return minimum
+	end
+	return whole
+end
+
+function IdleLoopAdapter.getHunterLevel(userId: number): number
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return 1
+	end
+	return wholeNumber(session.profile.hunterLevel, 1)
+end
+
+function IdleLoopAdapter.grantHunterExp(userId: number, amount: number): (boolean, number, number)
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return false, 0, 0
+	end
+	local gained = HunterLevelRules.addExp({
+		hunterLevel = session.profile.hunterLevel,
+		hunterExp = session.profile.hunterExp,
+		skillPoints = 0,
+	}, hunterLevels, amount)
+	local nextProfile = table.clone(session.profile)
+	nextProfile.hunterLevel = wholeNumber(gained.state.hunterLevel, 1)
+	nextProfile.hunterExp = wholeNumber(gained.state.hunterExp, 0)
+	commitProfile(session, nextProfile)
+	pushState(session)
+	return true, nextProfile.hunterLevel, nextProfile.hunterExp
 end
 
 function IdleLoopAdapter.setActiveWeapon(userId: number, weaponType: MasteryRules.WeaponType): boolean

@@ -46,6 +46,12 @@ export type CombatHudLayout = {
 	touchPad: Rect,
 }
 
+export type DungeonHudLayout = {
+	topLeftAction: Rect,
+	bossHud: Rect,
+	floorModal: Rect,
+}
+
 ResponsiveUiRules.DESIGN_WIDTH = 1920
 ResponsiveUiRules.DESIGN_HEIGHT = 1080
 ResponsiveUiRules.DEFAULT_MIN_SCALE = 0.2
@@ -82,6 +88,19 @@ ResponsiveUiRules.COMBAT_HUD = {
 	touchPadHeight = 280,
 	touchPadMarginX = 24,
 	touchPadMarginY = 20,
+}
+
+-- Top-left dungeon action, top-center boss gauges, and the centered floor modal.
+ResponsiveUiRules.DUNGEON_HUD = {
+	topLeftMarginX = 24,
+	topLeftMarginY = 14,
+	topLeftWidth = 220,
+	topLeftHeight = 56,
+	bossHudOffsetY = 98,
+	bossHudWidth = 760,
+	bossHudHeight = 134,
+	floorModalWidth = 1120,
+	floorModalHeight = 760,
 }
 
 local function finitePositive(value: number?, fallback: number): number
@@ -266,6 +285,50 @@ function ResponsiveUiRules.computeCombatHudLayout(metrics: CanvasMetrics): Comba
 	return {
 		bottomHotbar = bottomHotbar,
 		touchPad = touchPad,
+	}
+end
+
+function ResponsiveUiRules.computeDungeonHudLayout(metrics: CanvasMetrics): DungeonHudLayout
+	local cfg = ResponsiveUiRules.DUNGEON_HUD
+	local w = metrics.virtualWidth
+	local h = metrics.virtualHeight
+	return {
+		topLeftAction = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0,
+			0,
+			0,
+			cfg.topLeftMarginX,
+			0,
+			cfg.topLeftMarginY,
+			cfg.topLeftWidth,
+			cfg.topLeftHeight
+		),
+		bossHud = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0,
+			0.5,
+			0,
+			0,
+			cfg.bossHudOffsetY,
+			cfg.bossHudWidth,
+			cfg.bossHudHeight
+		),
+		floorModal = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0.5,
+			0.5,
+			0,
+			0.5,
+			0,
+			cfg.floorModalWidth,
+			cfg.floorModalHeight
+		),
 	}
 end
 

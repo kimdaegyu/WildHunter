@@ -1,0 +1,198 @@
+--!strict
+-- Pure spatial layout for 500-stud vertical dungeon floors and AshWyvern telegraph shapes.
+-- Zero Roblox engine globals so Lune can verify arena bounds and AoE containment.
+
+local DungeonLayoutRules = {}
+
+export type Vec3 = {
+	x: number,
+	y: number,
+	z: number,
+}
+
+export type FloorLayout = {
+	floor: number,
+	originY: number,
+	sizeStuds: number,
+	deckCenter: Vec3,
+	dungeonEntrance: Vec3,
+	bossArenaCenter: Vec3,
+	bossArenaRadius: number,
+	bossEntrance: Vec3,
+	bossSpawn: Vec3,
+}
+
+export type TelegraphShape = "Cone" | "Circle" | "Rect"
+
+export type TelegraphSpec = {
+	patternCode: string,
+	shape: TelegraphShape,
+	radius: number,
+	length: number,
+	width: number,
+	halfAngleDeg: number,
+}
+
+local DEFAULT_SIZE = 500
+local ARENA_RADIUS = 64
+local ARENA_INNER_MARGIN = 1
+local FALLBACK_RADIUS = 8
+
+type PatternNumbers = {
+	shape: TelegraphShape,
+	radius: number,
+	length: number,
+	width: number,
+	halfAngleDeg: number,
+}
+
+local PATTERNS: { [string]: PatternNumbers } = {
+	ClawSwipe = { shape = "Cone", radius = 16, length = 16, width = 14, halfAngleDeg = 55 },
+	TailSweep = { shape = "Circle", radius = 22, length = 22, width = 22, halfAngleDeg = 180 },
+	LungingBite = { shape = "Rect", radius = 36, length = 36, width = 12, halfAngleDeg = 20 },
+	AshRoarSlam = { shape = "Circle", radius = 26, length = 26, width = 26, halfAngleDeg = 180 },
+}
+
+local FALLBACK: PatternNumbers = {
+	shape = "Circle",
+	radius = FALLBACK_RADIUS,
+	length = FALLBACK_RADIUS,
+	width = FALLBACK_RADIUS,
+	halfAngleDeg = 180,
+}
+
+local function isFinite(value: number): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function finiteOr(value: number, fallback: number): number
+	if isFinite(value) then
+		return value
+	end
+	return fallback
+end
+
+local function finitePositive(value: number?, fallback: number): number
+	if value ~= nil and isFinite(value) and value > 0 then
+		return value
+	end
+	return fallback
+end
+
+function DungeonLayoutRules.computeFloorLayout(floor: number, originY: number, sizeStuds: number?): FloorLayout
+	local size = finitePositive(sizeStuds, DEFAULT_SIZE)
+	local deckY = finiteOr(originY, 0)
+	local floorNumber = finiteOr(floor, 1)
+	local arenaZ = -110
+	return {
+		floor = floorNumber,
+		originY = deckY,
+		sizeStuds = size,
+		deckCenter = { x = 0, y = deckY, z = 0 },
+		dungeonEntrance = { x = 0, y = deckY + 4, z = 140 },
+		bossArenaCenter = { x = 0, y = deckY, z = arenaZ },
+		bossArenaRadius = ARENA_RADIUS,
+		bossEntrance = { x = 0, y = deckY + 4, z = arenaZ + ARENA_RADIUS + 14 },
+		bossSpawn = { x = 0, y = deckY + 4, z = -124 },
+	}
+end
+
+function DungeonLayoutRules.isInsideBossArena(x: number, z: number, layout: FloorLayout): boolean
+	if not isFinite(x) or not isFinite(z) then
+		return false
+	end
+	local center = layout.bossArenaCenter
+	if not isFinite(center.x) or not isFinite(center.z) or not isFinite(layout.bossArenaRadius) then
+		return false
+	end
+	local inner = layout.bossArenaRadius - ARENA_INNER_MARGIN
+	if inner <= 0 then
+		return false
+	end
+	local dx = x - center.x
+	local dz = z - center.z
+	return dx * dx + dz * dz <= inner * inner
+end
+
+function DungeonLayoutRules.getTelegraphSpec(patternCode: string): TelegraphSpec
+	local known = PATTERNS[patternCode]
+	local source = if known ~= nil then known else FALLBACK
+	local code = if type(patternCode) == "string" then patternCode else ""
+	return {
+		patternCode = code,
+		shape = source.shape,
+		radius = source.radius,
+		length = source.length,
+		width = source.width,
+		halfAngleDeg = source.halfAngleDeg,
+	}
+end
+
+function DungeonLayoutRules.isPointInTelegraph(
+	originX: number,
+	originZ: number,
+	dirX: number,
+	dirZ: number,
+	targetX: number,
+	targetZ: number,
+	spec: TelegraphSpec
+): boolean
+	if
+		not isFinite(originX)
+		or not isFinite(originZ)
+		or not isFinite(dirX)
+		or not isFinite(dirZ)
+		or not isFinite(targetX)
+		or not isFinite(targetZ)
+		or not isFinite(spec.radius)
+		or not isFinite(spec.length)
+		or not isFinite(spec.width)
+		or not isFinite(spec.halfAngleDeg)
+	then
+		return false
+	end
+
+	local dx = targetX - originX
+	local dz = targetZ - originZ
+	local distSq = dx * dx + dz * dz
+	if spec.shape == "Circle" then
+		if spec.radius < 0 then
+			return false
+		end
+		return distSq <= spec.radius * spec.radius
+	end
+
+	local dirLenSq = dirX * dirX + dirZ * dirZ
+	if dirLenSq <= 1e-12 then
+		return false
+	end
+	local dirLen = math.sqrt(dirLenSq)
+	local forwardX = dirX / dirLen
+	local forwardZ = dirZ / dirLen
+	local forward = dx * forwardX + dz * forwardZ
+	local lateral = dx * -forwardZ + dz * forwardX
+
+	if spec.shape == "Cone" then
+		if spec.radius < 0 then
+			return false
+		end
+		if distSq > spec.radius * spec.radius then
+			return false
+		end
+		if distSq <= 1e-12 then
+			return true
+		end
+		local half = math.clamp(spec.halfAngleDeg, 0, 180)
+		local cosine = forward / math.sqrt(distSq)
+		return cosine >= math.cos(math.rad(half)) - 1e-6
+	end
+
+	if spec.shape == "Rect" then
+		local halfWidth = spec.width * 0.5
+		return forward >= 0 and forward <= spec.length and math.abs(lateral) <= halfWidth
+	end
+
+	return false
+end
+
+return DungeonLayoutRules

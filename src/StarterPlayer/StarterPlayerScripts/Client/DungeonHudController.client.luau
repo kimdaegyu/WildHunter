@@ -1,0 +1,729 @@
+--!strict
+-- Dungeon floor selector and boss 4-axis HUD on the shared 1920x1080 canvas.
+-- Every player-facing string comes from LocalizationKeys. Visuals use Style 1 UITheme.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Localization = require(ReplicatedStorage.Core.Localization)
+local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
+local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
+local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
+local UITheme = require(script.Parent.UI.UITheme)
+local ModalShell = require(script.Parent.UI.Components.ModalShell)
+local PopButton = require(script.Parent.UI.Components.PopButton)
+local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
+
+local PART_ORDER = { "Horn", "Tail", "Wing" }
+local PART_KEYS: { [string]: string } = {
+	Horn = LocalizationKeys.Boss_Part_Horn,
+	Tail = LocalizationKeys.Boss_Part_Tail,
+	Wing = LocalizationKeys.Boss_Part_Wing,
+}
+
+type FloorRow = {
+	floor: number,
+	nameKey: string,
+	unlockHunterLv: number,
+	playerCount: number,
+	maxPlayers: number,
+	bossNameKey: string,
+	bossAlive: boolean,
+}
+
+type BossPartRow = {
+	partId: string,
+	accumulated: number,
+	threshold: number,
+	broken: boolean,
+}
+
+type BossHud = {
+	monsterId: number,
+	nameKey: string,
+	phase: string,
+	hp: number,
+	maxHp: number,
+	stunAccum: number,
+	stunThreshold: number,
+	knockdownAccum: number,
+	knockdownThreshold: number,
+	barrierActive: boolean,
+	respawnRemainingSec: number,
+	parts: { BossPartRow },
+}
+
+type DungeonSync = {
+	hunterLevel: number,
+	activeFloor: number?,
+	inBossZone: boolean,
+	openSelector: boolean,
+	floors: { FloorRow },
+	boss: BossHud?,
+}
+
+type PartSlot = {
+	partId: string,
+	label: TextLabel,
+	bar: ProgressBar.ProgressBarHandle,
+}
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local remotes = ReplicatedStorage:WaitForChild(RemoteNames.Folder)
+local actionInstance = remotes:WaitForChild(RemoteNames.DungeonAction)
+local syncInstance = remotes:WaitForChild(RemoteNames.DungeonStateSync)
+if not actionInstance:IsA("RemoteEvent") or not syncInstance:IsA("RemoteEvent") then
+	warn("[Dungeon] Dungeon remotes missing")
+	return
+end
+local actionRemote = actionInstance :: RemoteEvent
+local syncRemote = syncInstance :: RemoteEvent
+
+local canvas = ResponsiveCanvas.create(playerGui, "WildHunterDungeonHud", {
+	displayOrder = 22,
+	resetOnSpawn = false,
+	replaceExisting = true,
+})
+local root = canvas.root
+local hud = ResponsiveUiRules.DUNGEON_HUD
+local textColor = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
+local mutedColor = UITheme.color(UIThemeTokens.COLORS.TextMuted)
+local goldColor = UITheme.color(UIThemeTokens.COLORS.AccentGold)
+local crimsonColor = UITheme.color(UIThemeTokens.COLORS.AccentCrimson)
+local amberColor = UITheme.color(UIThemeTokens.COLORS.AccentAmber)
+local cyanColor = UITheme.color(UIThemeTokens.COLORS.AccentCyan)
+local strokeColor = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
+
+local latest: DungeonSync? = nil
+local builtSignature = ""
+local cleaned = false
+local rowButtons: { PopButton.PopButtonHandle } = {}
+local rowHosts: { Frame } = {}
+local connections: { RBXScriptConnection } = {}
+
+local function track(connection: RBXScriptConnection)
+	table.insert(connections, connection)
+end
+
+local function readNumber(value: unknown): number?
+	if type(value) == "number" and value == value and value > -math.huge and value < math.huge then
+		return value
+	end
+	return nil
+end
+
+local function readString(value: unknown): string?
+	if type(value) == "string" then
+		return value
+	end
+	return nil
+end
+
+local function readFloor(value: unknown): FloorRow?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	local floor = readNumber(row.floor)
+	local nameKey = readString(row.nameKey)
+	local unlockHunterLv = readNumber(row.unlockHunterLv)
+	local playerCount = readNumber(row.playerCount)
+	local maxPlayers = readNumber(row.maxPlayers)
+	local bossNameKey = readString(row.bossNameKey)
+	if floor == nil or nameKey == nil or unlockHunterLv == nil or playerCount == nil or maxPlayers == nil then
+		return nil
+	end
+	return {
+		floor = floor,
+		nameKey = nameKey,
+		unlockHunterLv = unlockHunterLv,
+		playerCount = playerCount,
+		maxPlayers = maxPlayers,
+		bossNameKey = if bossNameKey ~= nil then bossNameKey else "",
+		bossAlive = row.bossAlive == true,
+	}
+end
+
+local function readPart(value: unknown): BossPartRow?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	local partId = readString(row.partId)
+	local accumulated = readNumber(row.accumulated)
+	local threshold = readNumber(row.threshold)
+	if partId == nil or accumulated == nil or threshold == nil then
+		return nil
+	end
+	return {
+		partId = partId,
+		accumulated = accumulated,
+		threshold = threshold,
+		broken = row.broken == true,
+	}
+end
+
+local function readBoss(value: unknown): BossHud?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	local monsterId = readNumber(row.monsterId)
+	local nameKey = readString(row.nameKey)
+	local phase = readString(row.phase)
+	local hp = readNumber(row.hp)
+	local maxHp = readNumber(row.maxHp)
+	local stunAccum = readNumber(row.stunAccum)
+	local stunThreshold = readNumber(row.stunThreshold)
+	local knockdownAccum = readNumber(row.knockdownAccum)
+	local knockdownThreshold = readNumber(row.knockdownThreshold)
+	local respawnRemainingSec = readNumber(row.respawnRemainingSec)
+	if
+		monsterId == nil
+		or nameKey == nil
+		or phase == nil
+		or hp == nil
+		or maxHp == nil
+		or stunAccum == nil
+		or stunThreshold == nil
+		or knockdownAccum == nil
+		or knockdownThreshold == nil
+		or respawnRemainingSec == nil
+	then
+		return nil
+	end
+	local parts: { BossPartRow } = {}
+	if type(row.parts) == "table" then
+		for _, entry in row.parts :: { any } do
+			local part = readPart(entry)
+			if part ~= nil then
+				table.insert(parts, part)
+			end
+		end
+	end
+	return {
+		monsterId = monsterId,
+		nameKey = nameKey,
+		phase = phase,
+		hp = hp,
+		maxHp = maxHp,
+		stunAccum = stunAccum,
+		stunThreshold = stunThreshold,
+		knockdownAccum = knockdownAccum,
+		knockdownThreshold = knockdownThreshold,
+		barrierActive = row.barrierActive == true,
+		respawnRemainingSec = respawnRemainingSec,
+		parts = parts,
+	}
+end
+
+local function readSync(value: unknown): DungeonSync?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	local hunterLevel = readNumber(row.hunterLevel)
+	if hunterLevel == nil then
+		return nil
+	end
+	local floors: { FloorRow } = {}
+	if type(row.floors) == "table" then
+		for _, entry in row.floors :: { any } do
+			local floor = readFloor(entry)
+			if floor ~= nil then
+				table.insert(floors, floor)
+			end
+		end
+	end
+	table.sort(floors, function(a: FloorRow, b: FloorRow): boolean
+		return a.floor < b.floor
+	end)
+	local activeFloor = readNumber(row.activeFloor)
+	return {
+		hunterLevel = hunterLevel,
+		activeFloor = activeFloor,
+		inBossZone = row.inBossZone == true,
+		openSelector = row.openSelector == true,
+		floors = floors,
+		boss = readBoss(row.boss),
+	}
+end
+
+local function makeLabel(
+	parent: Instance,
+	name: string,
+	position: UDim2,
+	size: UDim2,
+	font: Enum.Font,
+	maxSize: number,
+	xAlign: Enum.TextXAlignment
+): TextLabel
+	local label = Instance.new("TextLabel")
+	label.Name = name
+	label.BackgroundTransparency = 1
+	label.BorderSizePixel = 0
+	label.Position = position
+	label.Size = size
+	label.Font = font
+	label.Text = ""
+	label.TextXAlignment = xAlign
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextColor3 = textColor
+	label.ZIndex = 4
+	ResponsiveCanvas.fitText(label, maxSize, 20)
+	UITheme.applyStroke(label, strokeColor, UIThemeTokens.STROKES.text, 0)
+	label.Parent = parent
+	return label
+end
+
+local function ratioOf(current: number, maxValue: number): number
+	if maxValue <= 0 then
+		return 0
+	end
+	return math.clamp(current / maxValue, 0, 1)
+end
+
+local function formatPair(current: number, maxValue: number): string
+	return string.format("%d / %d", math.floor(current + 0.5), math.floor(maxValue + 0.5))
+end
+
+local modal: ModalShell.ModalShellHandle
+local menuButton = PopButton.create({
+	name = "DungeonMenu",
+	parent = root,
+	anchorPoint = Vector2.new(0, 0),
+	position = UDim2.fromOffset(hud.topLeftMarginX, hud.topLeftMarginY),
+	size = UDim2.fromOffset(hud.topLeftWidth, hud.topLeftHeight),
+	variant = "Action",
+	maxTextSize = 28,
+	minTextSize = 20,
+	onActivated = function()
+		local sync = latest
+		if sync == nil or sync.activeFloor == nil then
+			actionRemote:FireServer("RequestSync", {})
+			modal:open()
+			return
+		end
+		actionRemote:FireServer("LeaveFloor", {})
+	end,
+})
+menuButton.root.ZIndex = 6
+
+modal = ModalShell.create({
+	name = "DungeonFloorSelector",
+	parent = root,
+	width = hud.floorModalWidth,
+	height = hud.floorModalHeight,
+	title = "",
+	badgeText = "",
+})
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Name = "Floors"
+scroll.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
+scroll.BorderSizePixel = 0
+scroll.Size = UDim2.fromScale(1, 1)
+scroll.CanvasSize = UDim2.new()
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.ScrollBarThickness = 8
+scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+scroll.ZIndex = 3
+UITheme.applyCorner(scroll, UIThemeTokens.CORNERS.inset)
+scroll.Parent = modal.content
+
+local list = Instance.new("UIListLayout")
+list.Padding = UDim.new(0, 8)
+list.SortOrder = Enum.SortOrder.LayoutOrder
+list.Parent = scroll
+
+local padding = Instance.new("UIPadding")
+padding.PaddingTop = UDim.new(0, 8)
+padding.PaddingBottom = UDim.new(0, 8)
+padding.PaddingLeft = UDim.new(0, 8)
+padding.PaddingRight = UDim.new(0, 8)
+padding.Parent = scroll
+
+local bossPanel = Instance.new("Frame")
+bossPanel.Name = "BossHud"
+bossPanel.AnchorPoint = Vector2.new(0.5, 0)
+bossPanel.Position = UDim2.new(0.5, 0, 0, hud.bossHudOffsetY)
+bossPanel.Size = UDim2.fromOffset(hud.bossHudWidth, hud.bossHudHeight)
+bossPanel.Visible = false
+bossPanel.ZIndex = 5
+UITheme.applyPanelStyle(bossPanel)
+bossPanel.Parent = root
+
+local bossName = makeLabel(
+	bossPanel,
+	"BossName",
+	UDim2.fromOffset(14, 8),
+	UDim2.fromOffset(340, 30),
+	Enum.Font.GothamBlack,
+	30,
+	Enum.TextXAlignment.Left
+)
+local phaseLabel = makeLabel(
+	bossPanel,
+	"Phase",
+	UDim2.fromOffset(360, 8),
+	UDim2.fromOffset(210, 30),
+	Enum.Font.GothamBold,
+	22,
+	Enum.TextXAlignment.Center
+)
+local hpLabel = makeLabel(
+	bossPanel,
+	"HpValue",
+	UDim2.fromOffset(576, 8),
+	UDim2.fromOffset(168, 30),
+	Enum.Font.GothamBold,
+	22,
+	Enum.TextXAlignment.Right
+)
+local hpBar = ProgressBar.create({
+	name = "BossHp",
+	parent = bossPanel,
+	position = UDim2.fromOffset(14, 42),
+	size = UDim2.fromOffset(732, 18),
+	variant = "BossHp",
+	initialRatio = 1,
+})
+hpBar.root.ZIndex = 4
+
+local stunCaption = makeLabel(
+	bossPanel,
+	"StunCaption",
+	UDim2.fromOffset(14, 64),
+	UDim2.fromOffset(72, 22),
+	Enum.Font.GothamBold,
+	20,
+	Enum.TextXAlignment.Left
+)
+local stunBar = ProgressBar.create({
+	name = "Stun",
+	parent = bossPanel,
+	position = UDim2.fromOffset(90, 66),
+	size = UDim2.fromOffset(260, 16),
+	variant = "Stun",
+	initialRatio = 0,
+})
+stunBar.root.ZIndex = 4
+local knockdownCaption = makeLabel(
+	bossPanel,
+	"KnockdownCaption",
+	UDim2.fromOffset(364, 64),
+	UDim2.fromOffset(72, 22),
+	Enum.Font.GothamBold,
+	20,
+	Enum.TextXAlignment.Left
+)
+local knockdownBar = ProgressBar.create({
+	name = "Knockdown",
+	parent = bossPanel,
+	position = UDim2.fromOffset(440, 66),
+	size = UDim2.fromOffset(306, 16),
+	variant = "CombatGauge",
+	initialRatio = 0,
+})
+knockdownBar.root.ZIndex = 4
+
+local partsCaption = makeLabel(
+	bossPanel,
+	"PartsCaption",
+	UDim2.fromOffset(14, 96),
+	UDim2.fromOffset(72, 24),
+	Enum.Font.GothamBold,
+	20,
+	Enum.TextXAlignment.Left
+)
+local partSlots: { PartSlot } = {}
+for index, partId in PART_ORDER do
+	local x = 90 + (index - 1) * 220
+	local label = makeLabel(
+		bossPanel,
+		partId .. "Label",
+		UDim2.fromOffset(x, 90),
+		UDim2.fromOffset(100, 20),
+		Enum.Font.GothamBold,
+		20,
+		Enum.TextXAlignment.Left
+	)
+	local bar = ProgressBar.create({
+		name = partId .. "Break",
+		parent = bossPanel,
+		position = UDim2.fromOffset(x + 104, 92),
+		size = UDim2.fromOffset(104, 16),
+		variant = "PartBreak",
+		initialRatio = 0,
+	})
+	bar.root.ZIndex = 4
+	table.insert(partSlots, {
+		partId = partId,
+		label = label,
+		bar = bar,
+	})
+end
+
+local function clearRows()
+	for _, handle in rowButtons do
+		handle:destroy()
+	end
+	table.clear(rowButtons)
+	for _, host in rowHosts do
+		host:Destroy()
+	end
+	table.clear(rowHosts)
+end
+
+local function addRow(sync: DungeonSync, floor: FloorRow)
+	local host = Instance.new("Frame")
+	host.Name = "Floor" .. tostring(floor.floor)
+	host.LayoutOrder = floor.floor
+	host.Size = UDim2.new(1, -8, 0, 96)
+	host.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
+	host.BorderSizePixel = 0
+	host.ZIndex = 3
+	UITheme.applyCorner(host, UIThemeTokens.CORNERS.card)
+	UITheme.applyStroke(host, strokeColor, UIThemeTokens.STROKES.outer, 0)
+	host.Parent = scroll
+	table.insert(rowHosts, host)
+
+	local nameLabel = makeLabel(
+		host,
+		"FloorName",
+		UDim2.fromOffset(16, 10),
+		UDim2.new(1, -250, 0, 32),
+		Enum.Font.GothamBlack,
+		26,
+		Enum.TextXAlignment.Left
+	)
+	nameLabel.Text = Localization.getText(floor.nameKey)
+	local bossLabel = makeLabel(
+		host,
+		"BossName",
+		UDim2.fromOffset(16, 44),
+		UDim2.new(0.5, -24, 0, 28),
+		Enum.Font.GothamBold,
+		22,
+		Enum.TextXAlignment.Left
+	)
+	bossLabel.TextColor3 = mutedColor
+	bossLabel.Text = Localization.getText(floor.bossNameKey)
+
+	local pill = Instance.new("TextLabel")
+	pill.Name = "Occupancy"
+	pill.AnchorPoint = Vector2.new(0, 0.5)
+	pill.Position = UDim2.new(0.52, 0, 0.5, 0)
+	pill.Size = UDim2.fromOffset(168, 36)
+	pill.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
+	pill.BorderSizePixel = 0
+	pill.Font = Enum.Font.GothamBold
+	pill.TextColor3 = textColor
+	pill.TextXAlignment = Enum.TextXAlignment.Center
+	pill.ZIndex = 4
+	pill.Text = Localization.getText(LocalizationKeys.Dungeon_PlayersCount_Label, nil, {
+		count = floor.playerCount,
+		max = floor.maxPlayers,
+	})
+	ResponsiveCanvas.fitText(pill, 20, 20)
+	UITheme.applyCorner(pill, UIThemeTokens.CORNERS.badge)
+	UITheme.applyStroke(pill, strokeColor, UIThemeTokens.STROKES.text, 0)
+	pill.Parent = host
+
+	local locked = sync.hunterLevel < floor.unlockHunterLv
+	local full = floor.playerCount >= floor.maxPlayers
+	local floorNumber = floor.floor
+	local variant: UIThemeTokens.ButtonVariant = "Primary"
+	local enabled = true
+	local buttonText = Localization.getText(LocalizationKeys.Dungeon_EnterFloor_Btn)
+	if locked then
+		variant = "Neutral"
+		enabled = false
+		buttonText = Localization.getText(LocalizationKeys.Dungeon_LockedLv_Label, nil, {
+			level = floor.unlockHunterLv,
+		})
+	elseif full then
+		variant = "Neutral"
+		enabled = false
+		buttonText = Localization.getText(LocalizationKeys.Dungeon_FloorFull_Label, nil, {
+			count = floor.playerCount,
+			max = floor.maxPlayers,
+		})
+	end
+	local button = PopButton.create({
+		name = "Enter",
+		parent = host,
+		anchorPoint = Vector2.new(1, 0.5),
+		position = UDim2.new(1, -12, 0.5, 0),
+		size = UDim2.fromOffset(210, 56),
+		variant = variant,
+		text = buttonText,
+		maxTextSize = 24,
+		minTextSize = 20,
+		onActivated = function()
+			actionRemote:FireServer("EnterFloor", { floor = floorNumber })
+			modal:close()
+		end,
+	})
+	button.root.ZIndex = 5
+	button:setEnabled(enabled)
+	table.insert(rowButtons, button)
+end
+
+local function floorSignature(sync: DungeonSync): string
+	local chunks = { tostring(sync.hunterLevel) }
+	for _, floor in sync.floors do
+		table.insert(
+			chunks,
+			string.format(
+				"%d:%d:%d:%d:%s",
+				floor.floor,
+				floor.playerCount,
+				floor.unlockHunterLv,
+				floor.maxPlayers,
+				floor.bossNameKey
+			)
+		)
+	end
+	return table.concat(chunks, "|")
+end
+
+local function partById(boss: BossHud, partId: string): BossPartRow?
+	for _, part in boss.parts do
+		if part.partId == partId then
+			return part
+		end
+	end
+	return nil
+end
+
+local function phasePresentation(boss: BossHud): (string, Color3)
+	if boss.phase == "Dead" or boss.respawnRemainingSec > 0 then
+		local sec = math.max(0, math.ceil(boss.respawnRemainingSec - 1e-4))
+		return Localization.getText(LocalizationKeys.Boss_Phase_Respawning, nil, { sec = sec }), mutedColor
+	end
+	if boss.phase == "Stunned" then
+		return Localization.getText(LocalizationKeys.Boss_Phase_Stunned), amberColor
+	end
+	if boss.phase == "KnockedDown" then
+		return Localization.getText(LocalizationKeys.Boss_Phase_KnockedDown), cyanColor
+	end
+	if boss.phase == "Telegraph" then
+		return Localization.getText(LocalizationKeys.Boss_Phase_Telegraph), crimsonColor
+	end
+	if boss.barrierActive then
+		return Localization.getText(LocalizationKeys.Boss_ArenaLocked_Label), crimsonColor
+	end
+	return "", mutedColor
+end
+
+local function renderBoss(sync: DungeonSync)
+	local boss = sync.boss
+	local show = boss ~= nil and sync.activeFloor ~= nil
+	bossPanel.Visible = show
+	if boss == nil then
+		return
+	end
+	bossName.Text = Localization.getText(boss.nameKey)
+	hpLabel.Text = formatPair(boss.hp, boss.maxHp)
+	local phaseText, phaseColor = phasePresentation(boss)
+	phaseLabel.Text = phaseText
+	phaseLabel.TextColor3 = phaseColor
+	hpBar:setRatio(ratioOf(boss.hp, boss.maxHp), false)
+	stunCaption.Text = Localization.getText(LocalizationKeys.Boss_Hud_Stun)
+	knockdownCaption.Text = Localization.getText(LocalizationKeys.Boss_Hud_Knockdown)
+	partsCaption.Text = Localization.getText(LocalizationKeys.Boss_Hud_PartBreak)
+	stunBar:setRatio(ratioOf(boss.stunAccum, boss.stunThreshold), false)
+	knockdownBar:setRatio(ratioOf(boss.knockdownAccum, boss.knockdownThreshold), false)
+	for _, slot in partSlots do
+		local part = partById(boss, slot.partId)
+		local key = PART_KEYS[slot.partId]
+		if part ~= nil and part.broken then
+			slot.label.Text = Localization.getText(LocalizationKeys.Boss_Part_Broken)
+			slot.label.TextColor3 = goldColor
+			slot.bar:setRatio(1, false)
+		else
+			slot.label.Text = Localization.getText(if key ~= nil then key else slot.partId)
+			slot.label.TextColor3 = textColor
+			local accumulated = if part ~= nil then part.accumulated else 0
+			local threshold = if part ~= nil then part.threshold else 0
+			slot.bar:setRatio(ratioOf(accumulated, threshold), false)
+		end
+	end
+end
+
+local function render(forceRows: boolean)
+	modal:setTitle(Localization.getText(LocalizationKeys.Dungeon_SelectModal_Title))
+	modal:setBadge(Localization.getText(LocalizationKeys.Dungeon_SelectModal_Badge))
+	local sync = latest
+	if sync == nil or sync.activeFloor == nil then
+		menuButton:setVariant("Action")
+		menuButton:setText(Localization.getText(LocalizationKeys.Dungeon_OpenMenu_Btn))
+		menuButton:setEnabled(true)
+	else
+		menuButton:setVariant("Danger")
+		menuButton:setText(Localization.getText(LocalizationKeys.Dungeon_LeaveFloor_Btn))
+		menuButton:setEnabled(true)
+	end
+	if sync == nil then
+		bossPanel.Visible = false
+		return
+	end
+	local signature = floorSignature(sync)
+	if forceRows or signature ~= builtSignature then
+		builtSignature = signature
+		clearRows()
+		for _, floor in sync.floors do
+			addRow(sync, floor)
+		end
+	end
+	renderBoss(sync)
+end
+
+local function cleanup()
+	if cleaned then
+		return
+	end
+	cleaned = true
+	for _, connection in connections do
+		connection:Disconnect()
+	end
+	table.clear(connections)
+	clearRows()
+	hpBar:destroy()
+	stunBar:destroy()
+	knockdownBar:destroy()
+	for _, slot in partSlots do
+		slot.bar:destroy()
+	end
+	menuButton:destroy()
+	modal:destroy()
+	canvas.destroy()
+end
+
+track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
+	local parsed = readSync(payload)
+	if parsed == nil then
+		return
+	end
+	latest = parsed
+	render(false)
+	if parsed.openSelector and not modal:isOpen() then
+		modal:open()
+	end
+end))
+
+local stopLocale = Localization.onChanged(function()
+	builtSignature = ""
+	render(true)
+end)
+track(script.Destroying:Connect(function()
+	stopLocale()
+	cleanup()
+end))
+
+render(true)
+actionRemote:FireServer("RequestSync", {})
