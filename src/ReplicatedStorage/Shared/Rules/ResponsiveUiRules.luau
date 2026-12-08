@@ -1,0 +1,272 @@
+--!strict
+-- Pure cross-platform responsive UI layout rules (1920x1080 virtual canvas).
+-- Zero Roblox engine globals so every device aspect ratio can be verified in Lune.
+
+local ResponsiveUiRules = {}
+
+export type AspectClass = "Ultrawide" | "Wide" | "Standard" | "Portrait"
+
+export type ScaleConfig = {
+	designWidth: number?,
+	designHeight: number?,
+	minScale: number?,
+	maxScale: number?,
+}
+
+export type CanvasMetrics = {
+	safeWidth: number,
+	safeHeight: number,
+	designWidth: number,
+	designHeight: number,
+	scale: number,
+	virtualWidth: number,
+	virtualHeight: number,
+	aspectRatio: number,
+	aspectClass: AspectClass,
+	isCompact: boolean,
+}
+
+export type Rect = {
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+}
+
+export type LobbyHudLayout = {
+	topStatus: Rect,
+	offlineBanner: Rect,
+	bottomLeftGold: Rect,
+	rightActionRail: Rect,
+	mobileJumpZone: Rect,
+}
+
+export type CombatHudLayout = {
+	bottomHotbar: Rect,
+	touchPad: Rect,
+}
+
+ResponsiveUiRules.DESIGN_WIDTH = 1920
+ResponsiveUiRules.DESIGN_HEIGHT = 1080
+ResponsiveUiRules.DEFAULT_MIN_SCALE = 0.2
+ResponsiveUiRules.DEFAULT_MAX_SCALE = 3.0
+ResponsiveUiRules.COMPACT_SHORT_EDGE = 500
+
+-- Canonical 1F Lobby HUD sizes & anchors in 1920x1080 design units.
+ResponsiveUiRules.LOBBY_HUD = {
+	topMargin = 14,
+	edgeMargin = 24,
+	bottomMargin = 20,
+	topStatusWidth = 860,
+	topStatusHeight = 74,
+	offlineBannerWidth = 640,
+	offlineBannerHeight = 52,
+	offlineBannerGap = 10,
+	goldCardWidth = 360,
+	goldCardHeight = 94,
+	actionRailWidth = 288,
+	actionRailHeight = 412,
+	actionRailAnchorY = 0.43,
+	actionButtonHeight = 62,
+	actionButtonGap = 8,
+	mobileJumpWidth = 340,
+	mobileJumpHeight = 320,
+}
+
+-- Bottom-center combat cluster and the Bottom-Right touch pad (inside the jump zone).
+ResponsiveUiRules.COMBAT_HUD = {
+	bottomMargin = 18,
+	hotbarWidth = 680,
+	hotbarHeight = 116,
+	touchPadWidth = 300,
+	touchPadHeight = 280,
+	touchPadMarginX = 24,
+	touchPadMarginY = 20,
+}
+
+local function finitePositive(value: number?, fallback: number): number
+	if type(value) == "number" and value == value and value > 0 and value < math.huge then
+		return value
+	end
+	return fallback
+end
+
+local function classifyAspect(aspectRatio: number): AspectClass
+	if aspectRatio > 1.85 then
+		return "Ultrawide"
+	elseif aspectRatio >= 1.55 then
+		return "Wide"
+	elseif aspectRatio >= 1.15 then
+		return "Standard"
+	end
+	return "Portrait"
+end
+
+function ResponsiveUiRules.computeCanvas(safeWidth: number, safeHeight: number, config: ScaleConfig?): CanvasMetrics
+	local designWidth =
+		finitePositive(if config ~= nil then config.designWidth else nil, ResponsiveUiRules.DESIGN_WIDTH)
+	local designHeight =
+		finitePositive(if config ~= nil then config.designHeight else nil, ResponsiveUiRules.DESIGN_HEIGHT)
+	local minScale = finitePositive(if config ~= nil then config.minScale else nil, ResponsiveUiRules.DEFAULT_MIN_SCALE)
+	local maxScale = finitePositive(if config ~= nil then config.maxScale else nil, ResponsiveUiRules.DEFAULT_MAX_SCALE)
+	if maxScale < minScale then
+		maxScale = minScale
+	end
+
+	local validW = type(safeWidth) == "number" and safeWidth == safeWidth and safeWidth > 0 and safeWidth < math.huge
+	local validH = type(safeHeight) == "number"
+		and safeHeight == safeHeight
+		and safeHeight > 0
+		and safeHeight < math.huge
+	local width = if validW then safeWidth else designWidth
+	local height = if validH then safeHeight else designHeight
+
+	local rawScale = math.min(width / designWidth, height / designHeight)
+	local scale = math.clamp(rawScale, minScale, maxScale)
+	local virtualWidth = width / scale
+	local virtualHeight = height / scale
+	local aspectRatio = width / height
+
+	return {
+		safeWidth = width,
+		safeHeight = height,
+		designWidth = designWidth,
+		designHeight = designHeight,
+		scale = scale,
+		virtualWidth = virtualWidth,
+		virtualHeight = virtualHeight,
+		aspectRatio = aspectRatio,
+		aspectClass = classifyAspect(aspectRatio),
+		isCompact = math.min(width, height) <= ResponsiveUiRules.COMPACT_SHORT_EDGE,
+	}
+end
+
+function ResponsiveUiRules.resolveAnchoredRect(
+	canvasW: number,
+	canvasH: number,
+	anchorX: number,
+	anchorY: number,
+	posScaleX: number,
+	posOffsetX: number,
+	posScaleY: number,
+	posOffsetY: number,
+	sizeW: number,
+	sizeH: number
+): Rect
+	return {
+		x = canvasW * posScaleX + posOffsetX - sizeW * anchorX,
+		y = canvasH * posScaleY + posOffsetY - sizeH * anchorY,
+		w = sizeW,
+		h = sizeH,
+	}
+end
+
+function ResponsiveUiRules.rectsOverlap(a: Rect, b: Rect): boolean
+	return a.x < b.x + b.w and a.x + a.w > b.x and a.y < b.y + b.h and a.y + a.h > b.y
+end
+
+function ResponsiveUiRules.rectInsideCanvas(r: Rect, canvasW: number, canvasH: number): boolean
+	local eps = 1e-4
+	return r.x >= -eps and r.y >= -eps and r.x + r.w <= canvasW + eps and r.y + r.h <= canvasH + eps
+end
+
+function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyHudLayout
+	local cfg = ResponsiveUiRules.LOBBY_HUD
+	local w = metrics.virtualWidth
+	local h = metrics.virtualHeight
+
+	local topStatus = ResponsiveUiRules.resolveAnchoredRect(
+		w,
+		h,
+		0.5,
+		0,
+		0.5,
+		0,
+		0,
+		cfg.topMargin,
+		cfg.topStatusWidth,
+		cfg.topStatusHeight
+	)
+	local offlineBanner = ResponsiveUiRules.resolveAnchoredRect(
+		w,
+		h,
+		0.5,
+		0,
+		0.5,
+		0,
+		0,
+		cfg.topMargin + cfg.topStatusHeight + cfg.offlineBannerGap,
+		cfg.offlineBannerWidth,
+		cfg.offlineBannerHeight
+	)
+	local bottomLeftGold = ResponsiveUiRules.resolveAnchoredRect(
+		w,
+		h,
+		0,
+		1,
+		0,
+		cfg.edgeMargin,
+		1,
+		-cfg.bottomMargin,
+		cfg.goldCardWidth,
+		cfg.goldCardHeight
+	)
+	local rightActionRail = ResponsiveUiRules.resolveAnchoredRect(
+		w,
+		h,
+		1,
+		0.5,
+		1,
+		-cfg.edgeMargin,
+		cfg.actionRailAnchorY,
+		0,
+		cfg.actionRailWidth,
+		cfg.actionRailHeight
+	)
+	local mobileJumpZone =
+		ResponsiveUiRules.resolveAnchoredRect(w, h, 1, 1, 1, 0, 1, 0, cfg.mobileJumpWidth, cfg.mobileJumpHeight)
+
+	return {
+		topStatus = topStatus,
+		offlineBanner = offlineBanner,
+		bottomLeftGold = bottomLeftGold,
+		rightActionRail = rightActionRail,
+		mobileJumpZone = mobileJumpZone,
+	}
+end
+
+function ResponsiveUiRules.computeCombatHudLayout(metrics: CanvasMetrics): CombatHudLayout
+	local cfg = ResponsiveUiRules.COMBAT_HUD
+	local w = metrics.virtualWidth
+	local h = metrics.virtualHeight
+	local bottomHotbar = ResponsiveUiRules.resolveAnchoredRect(
+		w,
+		h,
+		0.5,
+		1,
+		0.5,
+		0,
+		1,
+		-cfg.bottomMargin,
+		cfg.hotbarWidth,
+		cfg.hotbarHeight
+	)
+	local touchPad = ResponsiveUiRules.resolveAnchoredRect(
+		w,
+		h,
+		1,
+		1,
+		1,
+		-cfg.touchPadMarginX,
+		1,
+		-cfg.touchPadMarginY,
+		cfg.touchPadWidth,
+		cfg.touchPadHeight
+	)
+	return {
+		bottomHotbar = bottomHotbar,
+		touchPad = touchPad,
+	}
+end
+
+return ResponsiveUiRules

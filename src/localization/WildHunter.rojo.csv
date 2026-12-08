@@ -81,3 +81,25 @@ Dungeon.Floor12.Name,B12F Crimson Gorge,,,지하 12층 진홍 협곡
 Dungeon.Floor13.Name,B13F Titan Grave,,,지하 13층 타이탄 무덤
 Dungeon.Floor14.Name,B14F Abyssal Core,,,지하 14층 심연의 핵
 Dungeon.Floor15.Name,B15F Sovereign Throne,,,지하 15층 군주의 옥좌
+Hud.GoldPerSec,+{amount}/s,,,+{amount}/초
+Hud.PenLevel,Pen Lv.{level},,,울타리 Lv.{level}
+Hud.DummyLevel,Dummy Lv.{level},,,목각인형 Lv.{level}
+Hud.Mastery,Mastery +{pct}%,,,숙련도 +{pct}%
+Hud.PlaceEgg.Btn,Place Egg,,,알 놓기
+Hud.HatchEgg.Btn,Hatch Egg,,,알 부화
+Hud.UpgradePen.Btn,Upgrade Pen ({cost}),,,울타리 업그레이드 ({cost})
+Hud.UpgradeDummy.Btn,Upgrade Dummy ({cost}),,,목각인형 업그레이드 ({cost})
+Hud.HitDummy.Btn,Train Dummy,,,목각인형 타격
+Hud.MaxLevel,MAX,,,최대
+Hud.EggQueue,Eggs {count}/{max},,,알 {count}/{max}
+Hud.PenSlots,Pen {count}/{max},,,배치 {count}/{max}
+Prompt.HitDummy,Train ({weapon}),,,수련하기 ({weapon})
+Prompt.HatchEgg,Hatch Egg,,,알 부화하기
+Combat.Attack.Btn,Attack,,,공격
+Combat.Dodge.Btn,Dodge,,,회피
+Combat.Special.Btn,Special,,,특수기
+Combat.Skill1.Btn,Skill 1,,,스킬 1
+Combat.Skill2.Btn,Skill 2,,,스킬 2
+Combat.WeaponSwitch.Btn,Weapon,,,무기
+Combat.Gauge.Label,Gauge {current}/{max},,,게이지 {current}/{max}
+Combat.Charge.Label,Charging,,,차지 중

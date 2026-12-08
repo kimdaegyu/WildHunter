@@ -1,0 +1,516 @@
+--!strict
+-- Thin combat runtime: rate-limited CombatAction, authoritative dummy hits, and whitebox weapons.
+-- Grip while attacking or when lobby PVP is on; sheath on the back otherwise.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local TableData = require(ReplicatedStorage.Core.TableData)
+local CombatTableLoader = require(ReplicatedStorage.Shared.Config.CombatTableLoader)
+local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
+local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
+local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
+local CombatSessionDomain = require(script.Parent.Parent.Domain.CombatSessionDomain)
+local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
+local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
+local LobbyWhiteboxAdapter = require(script.Parent.LobbyWhiteboxAdapter)
+
+local CombatRuntimeAdapter = {}
+
+local LOBBY_FOLDER_NAME = "WildHunterLobby"
+local VISUAL_SCAN_SEC = 0.2
+
+type WeaponStyle = {
+	size: Vector3,
+	color: Color3,
+}
+
+type WeaponVisual = {
+	character: Model,
+	model: Model,
+	part: Part,
+	weld: Weld,
+	bladeAttachment: Attachment,
+	grip: Attachment,
+	sheath: Attachment,
+}
+
+local WEAPON_STYLES: { [CombatActionFSM.WeaponType]: WeaponStyle } = {
+	Greatsword = { size = Vector3.new(0.4, 4.2, 0.9), color = Color3.fromRGB(176, 186, 198) },
+	Hammer = { size = Vector3.new(1.3, 3.4, 1.3), color = Color3.fromRGB(120, 124, 132) },
+	DualBlades = { size = Vector3.new(0.28, 2.5, 0.55), color = Color3.fromRGB(214, 218, 224) },
+	Staff = { size = Vector3.new(0.35, 4.6, 0.35), color = Color3.fromRGB(122, 86, 48) },
+}
+
+local started = false
+local combatData: CombatTableLoader.LoadedCombatData? = nil
+local requestGate = nil :: RequestGate.RequestGate<number>?
+local actionEvent: RemoteEvent? = nil
+local hitEvent: RemoteEvent? = nil
+local actionConnection: RBXScriptConnection? = nil
+local addedConnection: RBXScriptConnection? = nil
+local removingConnection: RBXScriptConnection? = nil
+local heartbeatConnection: RBXScriptConnection? = nil
+local characterConnections: { [number]: RBXScriptConnection } = {}
+local states: { [number]: CombatSessionDomain.CombatantState } = {}
+local visuals: { [number]: WeaponVisual } = {}
+local attackUntil: { [number]: number } = {}
+local lastVisualScan = 0
+local rng = Random.new()
+
+local function ensureRemote(parent: Instance, name: string): RemoteEvent
+	local existing = parent:FindFirstChild(name)
+	if existing ~= nil and existing:IsA("RemoteEvent") then
+		return existing
+	end
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local remote = Instance.new("RemoteEvent")
+	remote.Name = name
+	remote.Parent = parent
+	return remote
+end
+
+local function ensureRemotes(): (RemoteEvent, RemoteEvent)
+	local existing = ReplicatedStorage:FindFirstChild(RemoteNames.Folder)
+	local folder: Folder
+	if existing ~= nil and existing:IsA("Folder") then
+		folder = existing
+	else
+		if existing ~= nil then
+			existing:Destroy()
+		end
+		folder = Instance.new("Folder")
+		folder.Name = RemoteNames.Folder
+		folder.Parent = ReplicatedStorage
+	end
+	return ensureRemote(folder, RemoteNames.CombatAction), ensureRemote(folder, RemoteNames.CombatHitBroadcast)
+end
+
+local function isWeapon(value: string): boolean
+	return MasteryRules.isValidWeaponType(value)
+end
+
+local function isSlot(value: string): boolean
+	return value == "Normal1"
+		or value == "Normal2"
+		or value == "Normal3"
+		or value == "Charge1"
+		or value == "Charge2"
+		or value == "Special"
+		or value == "Skill1"
+		or value == "Skill2"
+end
+
+local function readPayload(value: unknown): { [string]: any }?
+	if typeof(value) ~= "table" then
+		return nil
+	end
+	return value :: { [string]: any }
+end
+
+local function findPart(character: Model, names: { string }): BasePart?
+	for _, name in names do
+		local found = character:FindFirstChild(name)
+		if found ~= nil and found:IsA("BasePart") then
+			return found
+		end
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root ~= nil and root:IsA("BasePart") then
+		return root
+	end
+	return nil
+end
+
+local function findOrCreateAttachment(
+	character: Model,
+	name: string,
+	hostNames: { string },
+	offset: CFrame
+): Attachment?
+	local existing = character:FindFirstChild(name, true)
+	if existing ~= nil and existing:IsA("Attachment") then
+		return existing
+	end
+	local host = findPart(character, hostNames)
+	if host == nil then
+		return nil
+	end
+	local attachment = Instance.new("Attachment")
+	attachment.Name = name
+	attachment.CFrame = offset
+	attachment.Parent = host
+	return attachment
+end
+
+local function destroyVisual(userId: number)
+	local visual = visuals[userId]
+	visuals[userId] = nil
+	if visual ~= nil then
+		visual.model:Destroy()
+	end
+end
+
+local function placeWeapon(visual: WeaponVisual, attachment: Attachment)
+	local host = attachment.Parent
+	if host == nil or not host:IsA("BasePart") then
+		return
+	end
+	visual.weld.Part0 = host
+	visual.weld.C0 = attachment.CFrame
+	visual.weld.C1 = visual.bladeAttachment.CFrame
+end
+
+local function applyStyle(visual: WeaponVisual, weaponType: CombatActionFSM.WeaponType)
+	local style = WEAPON_STYLES[weaponType]
+	visual.part.Size = style.size
+	visual.part.Color = style.color
+	visual.bladeAttachment.Position = Vector3.new(0, -style.size.Y * 0.42, 0)
+end
+
+local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponType): WeaponVisual?
+	local character = player.Character
+	if character == nil then
+		return nil
+	end
+	local existing = visuals[player.UserId]
+	if existing ~= nil and existing.character == character and existing.model.Parent == character then
+		return existing
+	end
+	destroyVisual(player.UserId)
+
+	local grip = findOrCreateAttachment(character, "WeaponGrip", { "RightHand", "Right Arm" }, CFrame.new(0, -0.45, 0))
+	local sheath = findOrCreateAttachment(
+		character,
+		"WeaponSheath",
+		{ "UpperTorso", "Torso" },
+		CFrame.new(0.2, 0.15, 0.65) * CFrame.Angles(0, math.rad(18), math.rad(38))
+	)
+	if grip == nil or sheath == nil then
+		return nil
+	end
+
+	local model = Instance.new("Model")
+	model.Name = "EquippedWeapon"
+	local part = Instance.new("Part")
+	part.Name = "MeshHost"
+	part.Anchored = false
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.Massless = true
+	part.Material = Enum.Material.SmoothPlastic
+	part.Parent = model
+	model.PrimaryPart = part
+
+	local bladeAttachment = Instance.new("Attachment")
+	bladeAttachment.Name = "Handle"
+	bladeAttachment.Parent = part
+
+	local gripHost = grip.Parent
+	if gripHost == nil or not gripHost:IsA("BasePart") then
+		model:Destroy()
+		return nil
+	end
+	local weld = Instance.new("Weld")
+	weld.Name = "WeaponWeld"
+	weld.Part0 = gripHost
+	weld.Part1 = part
+	weld.Parent = part
+
+	model.Parent = character
+	local visual: WeaponVisual = {
+		character = character,
+		model = model,
+		part = part,
+		weld = weld,
+		bladeAttachment = bladeAttachment,
+		grip = grip,
+		sheath = sheath,
+	}
+	applyStyle(visual, weaponType)
+	placeWeapon(visual, sheath)
+	visuals[player.UserId] = visual
+	return visual
+end
+
+local function refreshWeaponVisual(player: Player, now: number)
+	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	if bridge == nil then
+		return
+	end
+	local visual = ensureVisual(player, bridge.weaponType)
+	if visual == nil then
+		return
+	end
+	applyStyle(visual, bridge.weaponType)
+	local gripping = bridge.pvpEnabled or (attackUntil[player.UserId] or 0) > now
+	local attachmentName = LobbyLayoutRules.getWeaponAttachmentName(gripping)
+	local attachment = if attachmentName == "WeaponGrip" then visual.grip else visual.sheath
+	placeWeapon(visual, attachment)
+end
+
+local function findOwnedPlot(userId: number): Model?
+	local bridge = IdleLoopAdapter.getCombatBridge(userId)
+	if bridge ~= nil and bridge.slotIndex ~= nil then
+		local slotted = LobbyWhiteboxAdapter.getPlot(bridge.slotIndex)
+		if slotted ~= nil then
+			return slotted
+		end
+	end
+	local lobby = Workspace:FindFirstChild(LOBBY_FOLDER_NAME)
+	if lobby == nil then
+		return nil
+	end
+	for _, child in lobby:GetChildren() do
+		if child:IsA("Model") and child:GetAttribute("OwnerUserId") == userId then
+			return child
+		end
+	end
+	return nil
+end
+
+local function dummyPosition(plot: Model): Vector3?
+	local dummy = plot:FindFirstChild("TrainingDummy")
+	if dummy == nil then
+		return nil
+	end
+	if dummy:IsA("Model") then
+		local root = dummy:FindFirstChild("HumanoidRootPart")
+		if root ~= nil and root:IsA("BasePart") then
+			return root.Position
+		end
+		return dummy:GetPivot().Position
+	end
+	if dummy:IsA("BasePart") then
+		return dummy.Position
+	end
+	return nil
+end
+
+local function ensureState(userId: number, weaponType: CombatActionFSM.WeaponType): CombatSessionDomain.CombatantState
+	local state = states[userId]
+	if state == nil then
+		local created = CombatSessionDomain.createState(weaponType)
+		states[userId] = created
+		return created
+	end
+	if state.weaponType ~= weaponType then
+		local switchedOk, switched = CombatSessionDomain.switchWeapon(state, weaponType)
+		if switchedOk and type(switched) == "table" then
+			states[userId] = switched
+			return switched
+		end
+	end
+	return state
+end
+
+local function onHitDummy(player: Player, payload: { [string]: any })
+	local data = combatData
+	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	if data == nil or bridge == nil then
+		return
+	end
+	local moveSlot = payload.moveSlot
+	if type(moveSlot) ~= "string" or not isSlot(moveSlot) then
+		return
+	end
+	local character = player.Character
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local plot = findOwnedPlot(player.UserId)
+	if plot == nil then
+		return
+	end
+	local target = dummyPosition(plot)
+	if target == nil then
+		return
+	end
+
+	local state = ensureState(player.UserId, bridge.weaponType)
+	local result = CombatSessionDomain.validateAndResolveHit(state, data, {
+		weaponType = state.weaponType,
+		moveSlot = moveSlot :: CombatActionFSM.MoveSlot,
+		attackerPos = { x = root.Position.X, z = root.Position.Z },
+		targetPos = { x = target.X, z = target.Z },
+		masteryPoints = IdleLoopAdapter.getActiveMastery(player.UserId, state.weaponType),
+		targetDefense = 0,
+		targetHasIFrame = false,
+		now = os.clock(),
+		critRoll = rng:NextNumber(),
+	})
+	if not result.accepted then
+		return
+	end
+	states[player.UserId] = result.nextState
+	IdleLoopAdapter.applyCombatDummyHit(player.UserId, state.weaponType)
+
+	local config = data.configsByType[state.weaponType]
+	local move = if config ~= nil then config.moves[moveSlot :: CombatActionFSM.MoveSlot] else nil
+	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
+	attackUntil[player.UserId] = os.clock() + recovery
+	refreshWeaponVisual(player, os.clock())
+
+	local flat = Vector3.new(target.X - root.Position.X, 0, target.Z - root.Position.Z)
+	if flat.Magnitude < 1e-3 then
+		flat = Vector3.new(0, 0, -1)
+	else
+		flat = flat.Unit
+	end
+	local broadcast = hitEvent
+	if broadcast ~= nil then
+		broadcast:FireAllClients({
+			attackerUserId = player.UserId,
+			x = target.X,
+			y = target.Y + 2.4,
+			z = target.Z,
+			fx = flat.X,
+			fz = flat.Z,
+			damage = result.damage,
+			isCritical = result.isCritical,
+			evaded = result.evaded,
+			moveSlot = moveSlot,
+		})
+	end
+end
+
+local function onSwitchWeapon(player: Player, payload: { [string]: any })
+	local weaponName = payload.weaponType
+	if type(weaponName) ~= "string" or not isWeapon(weaponName) then
+		return
+	end
+	local typed = weaponName :: CombatActionFSM.WeaponType
+	local state = states[player.UserId] or CombatSessionDomain.createState(typed)
+	local switchedOk, switched = CombatSessionDomain.switchWeapon(state, typed)
+	if not switchedOk or type(switched) ~= "table" then
+		return
+	end
+	states[player.UserId] = switched
+	IdleLoopAdapter.setActiveWeapon(player.UserId, typed)
+	attackUntil[player.UserId] = 0
+	refreshWeaponVisual(player, os.clock())
+end
+
+local function onCombatAction(player: Player, action: unknown, payload: unknown)
+	if player.Parent == nil or type(action) ~= "string" or requestGate == nil then
+		return
+	end
+	if requestGate:check(player.UserId, action) ~= true then
+		return
+	end
+	local body = readPayload(payload)
+	if body == nil then
+		return
+	end
+	if action == "HitDummy" then
+		onHitDummy(player, body)
+	elseif action == "SwitchWeapon" then
+		onSwitchWeapon(player, body)
+	end
+end
+
+local function watchPlayer(player: Player)
+	if characterConnections[player.UserId] ~= nil then
+		return
+	end
+	characterConnections[player.UserId] = player.CharacterAdded:Connect(function()
+		task.defer(function()
+			if player.Parent ~= nil then
+				refreshWeaponVisual(player, os.clock())
+			end
+		end)
+	end)
+	if player.Character ~= nil then
+		refreshWeaponVisual(player, os.clock())
+	end
+end
+
+local function forgetPlayer(player: Player)
+	local userId = player.UserId
+	local connection = characterConnections[userId]
+	if connection ~= nil then
+		connection:Disconnect()
+		characterConnections[userId] = nil
+	end
+	destroyVisual(userId)
+	states[userId] = nil
+	attackUntil[userId] = nil
+	if requestGate ~= nil then
+		requestGate:forget(userId)
+	end
+end
+
+function CombatRuntimeAdapter.init()
+	if started then
+		return
+	end
+	started = true
+	combatData = CombatTableLoader.build({
+		consts = TableData.rows("ConstDataSheet"),
+		weapons = TableData.rows("WeaponDataSheet"),
+		weaponMoves = TableData.rows("WeaponMoveDataSheet"),
+	})
+	actionEvent, hitEvent = ensureRemotes()
+	requestGate = RequestGate.new({
+		Actions = {
+			SwitchWeapon = 0.2,
+			HitDummy = 0.1,
+			Dodge = 0.25,
+		},
+		Capacity = 16,
+		RefillPerSecond = 10,
+		MaxActionLength = 32,
+		Clock = os.clock,
+	})
+
+	actionConnection = actionEvent.OnServerEvent:Connect(onCombatAction)
+	addedConnection = Players.PlayerAdded:Connect(watchPlayer)
+	removingConnection = Players.PlayerRemoving:Connect(forgetPlayer)
+	for _, player in Players:GetPlayers() do
+		watchPlayer(player)
+	end
+
+	heartbeatConnection = RunService.Heartbeat:Connect(function()
+		local now = os.clock()
+		if now - lastVisualScan < VISUAL_SCAN_SEC then
+			return
+		end
+		lastVisualScan = now
+		for _, player in Players:GetPlayers() do
+			refreshWeaponVisual(player, now)
+		end
+	end)
+
+	game:BindToClose(function()
+		if actionConnection ~= nil then
+			actionConnection:Disconnect()
+			actionConnection = nil
+		end
+		if addedConnection ~= nil then
+			addedConnection:Disconnect()
+			addedConnection = nil
+		end
+		if removingConnection ~= nil then
+			removingConnection:Disconnect()
+			removingConnection = nil
+		end
+		if heartbeatConnection ~= nil then
+			heartbeatConnection:Disconnect()
+			heartbeatConnection = nil
+		end
+		for userId, connection in characterConnections do
+			connection:Disconnect()
+			characterConnections[userId] = nil
+			destroyVisual(userId)
+		end
+	end)
+end
+
+return CombatRuntimeAdapter

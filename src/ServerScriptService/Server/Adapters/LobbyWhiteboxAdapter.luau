@@ -89,12 +89,18 @@ local function addAttachment(parent: BasePart, name: string, position: Vector3)
 	attachment.Parent = parent
 end
 
-local function addLocalizedBillboard(parent: BasePart, name: string, key: string, studsOffset: Vector3)
+local function addLocalizedBillboard(
+	parent: BasePart,
+	name: string,
+	key: string,
+	studsOffset: Vector3,
+	studSize: UDim2?
+)
 	local gui = Instance.new("BillboardGui")
 	gui.Name = name
-	gui.Size = UDim2.fromOffset(220, 48)
+	gui.Size = studSize or UDim2.fromScale(7.5, 1.8)
 	gui.StudsOffset = studsOffset
-	gui.MaxDistance = 140
+	gui.MaxDistance = 120
 	gui.LightInfluence = 0
 	gui.AlwaysOnTop = false
 
@@ -109,6 +115,11 @@ local function addLocalizedBillboard(parent: BasePart, name: string, key: string
 	label.Text = Localization.getText(key)
 	label:SetAttribute("LocKey", key)
 	label.Parent = gui
+
+	local constraint = Instance.new("UITextSizeConstraint")
+	constraint.MaxTextSize = 36
+	constraint.Parent = label
+
 	gui.Parent = parent
 end
 
@@ -132,7 +143,7 @@ local function addOwnerGuis(sign: BasePart)
 
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = "OwnerBillboard"
-	billboard.Size = UDim2.fromOffset(180, 40)
+	billboard.Size = UDim2.fromScale(7.5, 1.6)
 	billboard.StudsOffset = Vector3.new(0, 2.2, 0)
 	billboard.MaxDistance = 80
 	billboard.Parent = sign
@@ -147,6 +158,10 @@ local function addOwnerGuis(sign: BasePart)
 	billboardLabel.TextStrokeTransparency = 0.45
 	billboardLabel.Text = ""
 	billboardLabel.Parent = billboard
+
+	local constraint = Instance.new("UITextSizeConstraint")
+	constraint.MaxTextSize = 32
+	constraint.Parent = billboardLabel
 end
 
 local function buildTrainingDummy(model: Model, dummyOffset: number)
@@ -277,7 +292,8 @@ end
 
 local function buildPlaza(folder: Folder, config: LobbyLayoutRules.LobbyLayoutConfig)
 	local groundY = config.groundY or 0
-	local radius = math.max(8, config.plotCenterDist - config.dummyOffset + 2)
+	-- Reach the outer plot edge so a blank baseplate has no floor gap around the plaza.
+	local radius = config.plotCenterDist + config.plotSideLength
 	makePart({
 		name = "Lobby_Plaza",
 		size = Vector3.new(1, radius * 2, radius * 2),
@@ -324,7 +340,13 @@ local function buildPortal(folder: Folder, groundY: number)
 	light.Range = 28
 	light.Brightness = 2
 	light.Parent = pit
-	addLocalizedBillboard(pit, "PortalName", LocalizationKeys.Lobby_DungeonPortal_Name, Vector3.new(0, 6, 0))
+	addLocalizedBillboard(
+		pit,
+		"PortalName",
+		LocalizationKeys.Lobby_DungeonPortal_Name,
+		Vector3.new(0, 6, 0),
+		UDim2.fromScale(12, 2.6)
+	)
 
 	portal.Parent = folder
 end
@@ -440,6 +462,10 @@ function LobbyWhiteboxAdapter.setPlotOwner(slotIndex: number, userId: number?, d
 			descendant.Text = labelText
 		end
 	end
+end
+
+function LobbyWhiteboxAdapter.getPlot(slotIndex: number): Model?
+	return plotsBySlot[slotIndex]
 end
 
 return LobbyWhiteboxAdapter

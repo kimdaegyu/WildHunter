@@ -1,0 +1,146 @@
+--!strict
+
+local ResponsiveUiRules = require("../../src/ReplicatedStorage/Shared/Rules/ResponsiveUiRules")
+
+return function(t: any)
+	local assert = t.assert
+
+	local DEVICES = {
+		{ name = "iPhone SE Landscape", w = 667, h = 375, expectedClass = "Wide", compact = true },
+		{ name = "iPhone 15 Landscape", w = 844, h = 390, expectedClass = "Ultrawide", compact = true },
+		{ name = "Android 20:9 Landscape", w = 915, h = 412, expectedClass = "Ultrawide", compact = true },
+		{ name = "iPad 4:3 Landscape", w = 1024, h = 768, expectedClass = "Standard", compact = false },
+		{ name = "PC Windowed 960x540", w = 960, h = 540, expectedClass = "Wide", compact = false },
+		{ name = "PC Narrow Window 800x600", w = 800, h = 600, expectedClass = "Standard", compact = false },
+		{ name = "PC Square Window 700x700", w = 700, h = 700, expectedClass = "Portrait", compact = false },
+		{ name = "PC 1080p", w = 1920, h = 1080, expectedClass = "Wide", compact = false },
+		{ name = "PC 1440p", w = 2560, h = 1440, expectedClass = "Wide", compact = false },
+		{ name = "PC 4K", w = 3840, h = 2160, expectedClass = "Wide", compact = false },
+	}
+
+	t.test("maintains identical 1920x1080 minimum virtual bounds across Mobile, Tablet, Windowed, and 4K PC", function()
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			assert.equal(m.aspectClass, device.expectedClass, device.name)
+			assert.equal(m.isCompact, device.compact, device.name)
+			-- Virtual canvas is mathematically guaranteed >= 1920x1080 so edge-anchored UIs never collide.
+			assert.truthy(m.virtualWidth >= 1920 - 1e-4, device.name .. " virtualWidth")
+			assert.truthy(m.virtualHeight >= 1080 - 1e-4, device.name .. " virtualHeight")
+			-- Rendered pixel size after UIScale matches safe viewport exactly.
+			assert.near(m.virtualWidth * m.scale, device.w, 1e-3, device.name .. " rendered W")
+			assert.near(m.virtualHeight * m.scale, device.h, 1e-3, device.name .. " rendered H")
+		end
+	end)
+
+	t.test("keeps exact proportional height across 1080p, 1440p, 4K, and mobile landscape", function()
+		local fhd = ResponsiveUiRules.computeCanvas(1920, 1080)
+		local qhd = ResponsiveUiRules.computeCanvas(2560, 1440)
+		local uhd = ResponsiveUiRules.computeCanvas(3840, 2160)
+		local iphone = ResponsiveUiRules.computeCanvas(844, 390)
+
+		assert.near(fhd.scale, 1.0, 1e-4)
+		assert.near(qhd.scale, 2560 / 1920, 1e-4)
+		assert.near(uhd.scale, 2.0, 1e-4)
+		assert.near(iphone.scale, 390 / 1080, 1e-4)
+
+		-- A 74-design-px top bar occupies the exact same percentage of screen height on all four!
+		local barDesignH = ResponsiveUiRules.LOBBY_HUD.topStatusHeight
+		assert.near((barDesignH * fhd.scale) / fhd.safeHeight, barDesignH / 1080, 1e-4)
+		assert.near((barDesignH * qhd.scale) / qhd.safeHeight, barDesignH / 1080, 1e-4)
+		assert.near((barDesignH * uhd.scale) / uhd.safeHeight, barDesignH / 1080, 1e-4)
+		assert.near((barDesignH * iphone.scale) / iphone.safeHeight, barDesignH / 1080, 1e-4)
+	end)
+
+	t.test("keeps all 1F Lobby HUD panels inside bounds with zero overlap across every device", function()
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local layout = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local rects = {
+				{ name = "topStatus", rect = layout.topStatus },
+				{ name = "offlineBanner", rect = layout.offlineBanner },
+				{ name = "bottomLeftGold", rect = layout.bottomLeftGold },
+				{ name = "rightActionRail", rect = layout.rightActionRail },
+				{ name = "mobileJumpZone", rect = layout.mobileJumpZone },
+			}
+
+			for _, entry in rects do
+				assert.truthy(
+					ResponsiveUiRules.rectInsideCanvas(entry.rect, m.virtualWidth, m.virtualHeight),
+					device.name .. " inside: " .. entry.name
+				)
+			end
+
+			for i = 1, #rects do
+				for j = i + 1, #rects do
+					assert.falsy(
+						ResponsiveUiRules.rectsOverlap(rects[i].rect, rects[j].rect),
+						device.name .. " overlap: " .. rects[i].name .. " vs " .. rects[j].name
+					)
+				end
+			end
+		end
+	end)
+
+	t.test("keeps the combat HUD inside the canvas and clear of lobby status, gold, and the action rail", function()
+		local function rectInside(inner: ResponsiveUiRules.Rect, outer: ResponsiveUiRules.Rect): boolean
+			local eps = 1e-4
+			return inner.x >= outer.x - eps
+				and inner.y >= outer.y - eps
+				and inner.x + inner.w <= outer.x + outer.w + eps
+				and inner.y + inner.h <= outer.y + outer.h + eps
+		end
+
+		assert.truthy(ResponsiveUiRules.COMBAT_HUD.hotbarWidth <= 680)
+		assert.truthy(ResponsiveUiRules.COMBAT_HUD.hotbarHeight <= 116)
+
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local combat = ResponsiveUiRules.computeCombatHudLayout(m)
+			local combatRects = {
+				{ name = "bottomHotbar", rect = combat.bottomHotbar },
+				{ name = "touchPad", rect = combat.touchPad },
+			}
+			local lobbyRects = {
+				{ name = "TopStatusStrip", rect = lobby.topStatus },
+				{ name = "BottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "RightActionRail", rect = lobby.rightActionRail },
+			}
+
+			for _, entry in combatRects do
+				assert.truthy(
+					ResponsiveUiRules.rectInsideCanvas(entry.rect, m.virtualWidth, m.virtualHeight),
+					device.name .. " inside: " .. entry.name
+				)
+			end
+			for _, combatEntry in combatRects do
+				for _, lobbyEntry in lobbyRects do
+					assert.falsy(
+						ResponsiveUiRules.rectsOverlap(combatEntry.rect, lobbyEntry.rect),
+						device.name .. " overlap: " .. combatEntry.name .. " vs " .. lobbyEntry.name
+					)
+				end
+			end
+
+			assert.truthy(rectInside(combat.touchPad, lobby.mobileJumpZone), device.name .. " touch pad in jump zone")
+			assert.truthy(combat.touchPad.y / m.virtualHeight >= 0.66 - 1e-4, device.name .. " touch pad Y")
+			assert.falsy(
+				ResponsiveUiRules.rectsOverlap(combat.bottomHotbar, combat.touchPad),
+				device.name .. " hotbar vs touch pad"
+			)
+		end
+	end)
+
+	t.test("handles invalid or zero viewport dimensions safely", function()
+		local zero = ResponsiveUiRules.computeCanvas(0, 0)
+		assert.equal(zero.scale, 1)
+		assert.equal(zero.virtualWidth, 1920)
+		assert.equal(zero.virtualHeight, 1080)
+
+		local nanVal = 0 / 0
+		local bad = ResponsiveUiRules.computeCanvas(nanVal, -100)
+		assert.equal(bad.scale, 1)
+		assert.equal(bad.virtualWidth, 1920)
+		assert.equal(bad.virtualHeight, 1080)
+	end)
+end

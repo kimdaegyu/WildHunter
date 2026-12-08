@@ -1,0 +1,933 @@
+--!strict
+-- Thin 1F idle runtime: PlayerStore, rate-limited IdleAction, plot prompts, and snapshot sync.
+
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local DataConfig = require(script.Parent.Parent.Core.DataConfig)
+local Localization = require(ReplicatedStorage.Core.Localization)
+local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
+local TableData = require(ReplicatedStorage.Core.TableData)
+local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
+local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
+local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
+local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
+local LobbyWhiteboxAdapter = require(script.Parent.LobbyWhiteboxAdapter)
+
+-- Loaded inside init after BindToClose so the idle loop can save before DocumentService closes.
+local PlayerStore: any = nil
+
+local IdleLoopAdapter = {}
+
+local DYNAMIC_FOLDER = "IdleDynamic"
+local HIT_PROMPT = "IdleHitPrompt"
+local DEFAULT_WEAPON: MasteryRules.WeaponType = "Greatsword"
+local DEFAULT_COLOR = Color3.fromRGB(184, 192, 204)
+
+local WEAPON_NAME_KEYS: { [string]: string } = {
+	Greatsword = LocalizationKeys.Weapon_IronGreatsword_Name,
+	Hammer = LocalizationKeys.Weapon_IronHammer_Name,
+	DualBlades = LocalizationKeys.Weapon_TwinIronDaggers_Name,
+	Staff = LocalizationKeys.Weapon_OakStaff_Name,
+}
+
+type Session = {
+	player: Player,
+	userId: number,
+	slotIndex: number?,
+	profile: DataConfig.PlayerProfile,
+	document: any?,
+	pvpEnabled: boolean,
+	activeWeaponType: MasteryRules.WeaponType,
+	offlineEarned: number,
+	showOfflineUntil: number,
+	visualSignature: string?,
+	visualConnections: { RBXScriptConnection },
+	closed: boolean,
+}
+
+local started = false
+local loopAlive = false
+local sessions: { [number]: Session } = {}
+local pendingSlots: { [number]: number } = {}
+local seen: { [number]: boolean } = {}
+local slotState = LobbyLayoutRules.createState(0)
+local idleConfig: IdleSessionDomain.IdleConfig? = nil
+local requestGate: any = nil
+local idleStateEvent: RemoteEvent? = nil
+local addedConnection: RBXScriptConnection? = nil
+local removingConnection: RBXScriptConnection? = nil
+local actionConnection: RBXScriptConnection? = nil
+local rng = Random.new()
+
+local monsterNames: { [number]: string } = {}
+local eggNames: { [number]: string } = {}
+local eggGrades: { [number]: number } = {}
+local gradeNames: { [number]: string } = {}
+local gradeColors: { [number]: Color3 } = {}
+
+local function ownerLabel(player: Player): string
+	if player.DisplayName ~= "" then
+		return player.DisplayName
+	end
+	return player.Name
+end
+
+local function newUid(prefix: string): string
+	return prefix .. "-" .. HttpService:GenerateGUID(false)
+end
+
+local function colorFromHex(hex: string): Color3
+	local red = tonumber(string.sub(hex, 2, 3), 16) or 184
+	local green = tonumber(string.sub(hex, 4, 5), 16) or 192
+	local blue = tonumber(string.sub(hex, 6, 7), 16) or 204
+	return Color3.fromRGB(red, green, blue)
+end
+
+local function rememberRowId(map: { [number]: string }, row: { [string]: string })
+	local id = tonumber(row.Id)
+	if id ~= nil and row.NameKey ~= nil and row.NameKey ~= "" then
+		map[id] = row.NameKey
+	end
+end
+
+local function loadPresentation()
+	table.clear(monsterNames)
+	table.clear(eggNames)
+	table.clear(eggGrades)
+	table.clear(gradeNames)
+	table.clear(gradeColors)
+	for _, row in TableData.rows("MonsterDataSheet") do
+		rememberRowId(monsterNames, row)
+	end
+	for _, row in TableData.rows("EggDataSheet") do
+		rememberRowId(eggNames, row)
+		local id = tonumber(row.Id)
+		local gradeId = tonumber(row.GradeId)
+		if id ~= nil and gradeId ~= nil then
+			eggGrades[id] = gradeId
+		end
+	end
+	for _, row in TableData.rows("GradeDataSheet") do
+		rememberRowId(gradeNames, row)
+		local id = tonumber(row.Id)
+		if id ~= nil and row.ColorHex ~= nil then
+			gradeColors[id] = colorFromHex(row.ColorHex)
+		end
+	end
+end
+
+local function ensureRemote(parent: Instance, name: string): RemoteEvent
+	local existing = parent:FindFirstChild(name)
+	if existing ~= nil and existing:IsA("RemoteEvent") then
+		return existing
+	end
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local remote = Instance.new("RemoteEvent")
+	remote.Name = name
+	remote.Parent = parent
+	return remote
+end
+
+local function ensureRemotes(): (RemoteEvent, RemoteEvent)
+	local existing = ReplicatedStorage:FindFirstChild(RemoteNames.Folder)
+	local folder: Folder
+	if existing ~= nil and existing:IsA("Folder") then
+		folder = existing
+	else
+		if existing ~= nil then
+			existing:Destroy()
+		end
+		folder = Instance.new("Folder")
+		folder.Name = RemoteNames.Folder
+		folder.Parent = ReplicatedStorage
+	end
+	return ensureRemote(folder, RemoteNames.IdleAction), ensureRemote(folder, RemoteNames.IdleStateSync)
+end
+
+local function findNamed(root: Instance, name: string): Instance?
+	for _, descendant in root:GetDescendants() do
+		if descendant.Name == name then
+			return descendant
+		end
+	end
+	return nil
+end
+
+local function clearPlot(plot: Model)
+	local dynamic = plot:FindFirstChild(DYNAMIC_FOLDER)
+	if dynamic ~= nil then
+		dynamic:Destroy()
+	end
+	for _, descendant in plot:GetDescendants() do
+		if descendant.Name == HIT_PROMPT then
+			descendant:Destroy()
+		end
+	end
+end
+
+local function textFor(player: Player, key: string, args: { [string]: string | number }?): string
+	return Localization.getText(key, player, args)
+end
+
+local function addNameplate(parent: BasePart, text: string)
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "Nameplate"
+	gui.Size = UDim2.fromScale(5.5, 1.5)
+	gui.StudsOffset = Vector3.new(0, 2.1, 0)
+	gui.MaxDistance = 65
+	gui.LightInfluence = 0
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Label"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBold
+	label.TextScaled = true
+	label.TextColor3 = Color3.fromRGB(255, 248, 230)
+	label.TextStrokeTransparency = 0.45
+	label.Text = text
+	label.AutoLocalize = false
+	label.Parent = gui
+
+	local constraint = Instance.new("UITextSizeConstraint")
+	constraint.MaxTextSize = 32
+	constraint.Parent = label
+
+	gui.Parent = parent
+end
+
+local function makeTokenPart(name: string, color: Color3, size: Vector3, cframe: CFrame, parent: Instance): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Shape = Enum.PartType.Ball
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanTouch = false
+	part.Material = Enum.Material.SmoothPlastic
+	part.Color = color
+	part.Size = size
+	part.CFrame = cframe
+	part.Parent = parent
+	return part
+end
+
+local function requireConfig(): IdleSessionDomain.IdleConfig?
+	return idleConfig
+end
+
+local function commitProfile(session: Session, nextProfile: DataConfig.PlayerProfile)
+	session.profile = nextProfile
+	local document = session.document
+	if document ~= nil then
+		pcall(function()
+			document:SetCache(nextProfile)
+		end)
+	end
+end
+
+local function closeDocument(document: any?)
+	if document == nil then
+		return
+	end
+	pcall(document.Close, document)
+end
+
+local releasePending: (number) -> ()
+local refreshVisuals: (Session, number) -> ()
+local pushState: (Session) -> ()
+
+local function offlineToSend(session: Session): number
+	if session.offlineEarned > 0 and os.clock() <= session.showOfflineUntil then
+		return session.offlineEarned
+	end
+	return 0
+end
+
+local function visualSignature(session: Session, now: number): string
+	local chunks =
+		{ session.activeWeaponType, tostring(session.profile.penLevel), tostring(#session.profile.penMonsters) }
+	for _, egg in session.profile.penEggs do
+		local ready = if now >= egg.hatchReadyAt then "1" else "0"
+		table.insert(chunks, egg.uid .. ":" .. ready)
+	end
+	for _, monster in session.profile.penMonsters do
+		table.insert(chunks, monster.uid .. ":" .. tostring(monster.gradeId))
+	end
+	return table.concat(chunks, "|")
+end
+
+local function clearSessionVisuals(session: Session)
+	for _, connection in session.visualConnections do
+		connection:Disconnect()
+	end
+	table.clear(session.visualConnections)
+	session.visualSignature = nil
+	if session.slotIndex == nil then
+		return
+	end
+	local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
+	if plot ~= nil then
+		clearPlot(plot)
+	end
+end
+
+local function placeStarterEgg(session: Session)
+	local config = requireConfig()
+	if config == nil then
+		return
+	end
+	local placedOk, nextProfile =
+		IdleSessionDomain.placeEgg(session.profile, config, config.starterEggId, newUid("egg"), os.time())
+	if placedOk and type(nextProfile) == "table" then
+		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+	end
+end
+
+local function hatchEgg(session: Session, eggUid: string?)
+	local config = requireConfig()
+	if config == nil then
+		return
+	end
+	local hatchedOk, nextProfile = IdleSessionDomain.hatchEgg(
+		session.profile,
+		config,
+		eggUid,
+		nil,
+		newUid("monster"),
+		os.time(),
+		function()
+			return rng:NextNumber()
+		end
+	)
+	if hatchedOk and type(nextProfile) == "table" then
+		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+	end
+end
+
+local function upgradePen(session: Session)
+	local config = requireConfig()
+	if config == nil then
+		return
+	end
+	local upgradedOk, nextProfile = IdleSessionDomain.upgradePen(session.profile, config)
+	if upgradedOk and type(nextProfile) == "table" then
+		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+	end
+end
+
+local function upgradeDummy(session: Session)
+	local config = requireConfig()
+	if config == nil then
+		return
+	end
+	local upgradedOk, nextProfile = IdleSessionDomain.upgradeDummy(session.profile, config)
+	if upgradedOk and type(nextProfile) == "table" then
+		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+	end
+end
+
+local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType)
+	local config = requireConfig()
+	if config == nil then
+		return
+	end
+	local hitOk, nextProfile = IdleSessionDomain.hitDummy(session.profile, config, weaponType)
+	if hitOk and type(nextProfile) == "table" then
+		session.activeWeaponType = weaponType
+		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+	end
+end
+
+local function togglePvp(session: Session)
+	session.pvpEnabled = not session.pvpEnabled
+	slotState = LobbyLayoutRules.setPvpEnabled(slotState, session.userId, session.pvpEnabled)
+end
+
+local function attachPrompt(
+	host: BasePart,
+	name: string,
+	actionText: string,
+	objectText: string,
+	ownerUserId: number,
+	distance: number,
+	onTrigger: () -> ()
+): RBXScriptConnection
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = name
+	prompt.ActionText = actionText
+	prompt.ObjectText = objectText
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = distance
+	prompt.RequiresLineOfSight = false
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt:SetAttribute("OwnerUserId", ownerUserId)
+	prompt.Parent = host
+	return prompt.Triggered:Connect(function(triggerPlayer: Player)
+		if triggerPlayer.UserId ~= ownerUserId then
+			return
+		end
+		onTrigger()
+	end)
+end
+
+local function gated(session: Session, action: string): boolean
+	if requestGate == nil or session.closed then
+		return false
+	end
+	return requestGate:check(session.userId, action) == true
+end
+
+refreshVisuals = function(session: Session, now: number)
+	if session.closed or session.slotIndex == nil then
+		return
+	end
+	local signature = visualSignature(session, now)
+	if signature == session.visualSignature then
+		return
+	end
+	for _, connection in session.visualConnections do
+		connection:Disconnect()
+	end
+	table.clear(session.visualConnections)
+	local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
+	if plot == nil then
+		return
+	end
+	clearPlot(plot)
+
+	local folder = Instance.new("Folder")
+	folder.Name = DYNAMIC_FOLDER
+	folder.Parent = plot
+
+	local player = session.player
+	for index, egg in session.profile.penEggs do
+		local slot = findNamed(plot, "EggSlot_" .. tostring(index))
+		local baseCFrame = if slot ~= nil and slot:IsA("BasePart")
+			then slot.CFrame
+			else plot:GetPivot() * CFrame.new((index - 2.5) * 4, 0, 4)
+		local gradeId = eggGrades[egg.eggId]
+		local color = if gradeId ~= nil then gradeColors[gradeId] or DEFAULT_COLOR else DEFAULT_COLOR
+		local token =
+			makeTokenPart("EggVisual", color, Vector3.new(1.8, 1.8, 1.8), baseCFrame * CFrame.new(0, 1.15, 0), folder)
+		local eggKey = eggNames[egg.eggId]
+		local eggLabel = if eggKey ~= nil then textFor(player, eggKey) else ""
+		local ready = now >= egg.hatchReadyAt
+		if ready and eggLabel ~= "" then
+			eggLabel = eggLabel .. "\n" .. textFor(player, LocalizationKeys.Common_Ready)
+		elseif ready then
+			eggLabel = textFor(player, LocalizationKeys.Common_Ready)
+		end
+		if eggLabel ~= "" then
+			addNameplate(token, eggLabel)
+		end
+		if ready then
+			local eggUid = egg.uid
+			local connection = attachPrompt(
+				token,
+				"HatchPrompt",
+				textFor(player, LocalizationKeys.Prompt_HatchEgg),
+				eggLabel,
+				session.userId,
+				10,
+				function()
+					if session.closed or not gated(session, "HatchEgg") then
+						return
+					end
+					hatchEgg(session, eggUid)
+					pushState(session)
+				end
+			)
+			table.insert(session.visualConnections, connection)
+		end
+	end
+
+	local pivot = plot:GetPivot()
+	for index, monster in session.profile.penMonsters do
+		local column = (index - 1) % 4
+		local row = math.floor((index - 1) / 4)
+		local color = gradeColors[monster.gradeId] or DEFAULT_COLOR
+		local token = makeTokenPart(
+			"Companion",
+			color,
+			Vector3.new(2.3, 2.3, 2.3),
+			pivot * CFrame.new(-6 + column * 4, 1.5, 8 + row * 3.5),
+			folder
+		)
+		local monsterKey = monsterNames[monster.monsterId]
+		local gradeKey = gradeNames[monster.gradeId]
+		if monsterKey ~= nil then
+			local label = textFor(player, monsterKey)
+			if gradeKey ~= nil then
+				label = label .. "\n" .. textFor(player, gradeKey)
+			end
+			addNameplate(token, label)
+		end
+	end
+
+	local dummy = findNamed(plot, "TrainingDummy")
+	local host: BasePart? = nil
+	if dummy ~= nil then
+		local body = dummy:FindFirstChild("Body")
+		if body ~= nil and body:IsA("BasePart") then
+			host = body
+		else
+			local anyPart = dummy:FindFirstChildWhichIsA("BasePart", true)
+			if anyPart ~= nil and anyPart:IsA("BasePart") then
+				host = anyPart
+			end
+		end
+	end
+	if host ~= nil then
+		local weaponKey = WEAPON_NAME_KEYS[session.activeWeaponType]
+		local weaponText = if weaponKey ~= nil then textFor(player, weaponKey) else ""
+		local connection = attachPrompt(
+			host,
+			HIT_PROMPT,
+			textFor(player, LocalizationKeys.Prompt_HitDummy, { weapon = weaponText }),
+			textFor(player, LocalizationKeys.Lobby_TrainingDummy_Name),
+			session.userId,
+			12,
+			function()
+				if session.closed or not gated(session, "HitDummy") then
+					return
+				end
+				hitDummy(session, session.activeWeaponType)
+				pushState(session)
+			end
+		)
+		table.insert(session.visualConnections, connection)
+	end
+
+	session.visualSignature = signature
+end
+
+pushState = function(session: Session)
+	if session.closed or session.player.Parent == nil or idleStateEvent == nil then
+		return
+	end
+	local config = requireConfig()
+	if config == nil then
+		return
+	end
+	local now = os.time()
+	local snapshot = IdleSessionDomain.buildSnapshot(
+		session.profile,
+		config,
+		now,
+		session.pvpEnabled,
+		session.activeWeaponType,
+		offlineToSend(session)
+	)
+	idleStateEvent:FireClient(session.player, snapshot)
+	task.defer(function()
+		if session.closed then
+			return
+		end
+		refreshVisuals(session, os.time())
+	end)
+end
+
+local function finalize(session: Session)
+	if session.closed then
+		return
+	end
+	session.closed = true
+	local config = requireConfig()
+	if config ~= nil then
+		local nextProfile = IdleSessionDomain.tick(session.profile, config, os.time())
+		session.profile = nextProfile
+	end
+	local document = session.document
+	if document ~= nil then
+		pcall(function()
+			document:SetCache(session.profile)
+		end)
+		pcall(document.Close, document)
+	end
+	if requestGate ~= nil then
+		requestGate:forget(session.userId)
+	end
+	clearSessionVisuals(session)
+	local slotIndex = session.slotIndex
+	slotState = LobbyLayoutRules.releaseSlot(slotState, session.userId)
+	if slotIndex ~= nil then
+		LobbyWhiteboxAdapter.setPlotOwner(slotIndex, nil, nil)
+	end
+	sessions[session.userId] = nil
+	pendingSlots[session.userId] = nil
+	seen[session.userId] = nil
+end
+
+releasePending = function(userId: number)
+	local slotIndex = pendingSlots[userId]
+	pendingSlots[userId] = nil
+	if slotIndex == nil then
+		return
+	end
+	slotState = LobbyLayoutRules.releaseSlot(slotState, userId)
+	LobbyWhiteboxAdapter.setPlotOwner(slotIndex, nil, nil)
+	local plot = LobbyWhiteboxAdapter.getPlot(slotIndex)
+	if plot ~= nil then
+		clearPlot(plot)
+	end
+end
+
+local function openProfile(player: Player): (any?, DataConfig.PlayerProfile?)
+	local ok, document, profile = pcall(function()
+		local doc = PlayerStore.getDocument(player.UserId)
+		local opened = doc:Open()
+		if type(opened) ~= "table" or opened.success ~= true then
+			return nil, nil
+		end
+		local cache = doc:GetCache()
+		return doc, IdleSessionDomain.cloneProfile(cache)
+	end)
+	if ok and document ~= nil and profile ~= nil and DataConfig.check(profile) == true then
+		return document, profile
+	end
+	if ok and document ~= nil then
+		closeDocument(document)
+	end
+	if RunService:IsStudio() then
+		warn("[IdleLoop] Profile open failed in Studio; using an in-memory default profile")
+		return nil, IdleSessionDomain.cloneProfile(DataConfig.default)
+	end
+	player:Kick("Failed to load profile")
+	return nil, nil
+end
+
+local function onPlayerAdded(player: Player)
+	if seen[player.UserId] then
+		return
+	end
+	seen[player.UserId] = true
+	if player.Parent == nil then
+		seen[player.UserId] = nil
+		return
+	end
+
+	local slotIndex: number? = nil
+	local assigned, nextState, assignedSlot = LobbyLayoutRules.assignSlot(slotState, player.UserId)
+	if assigned == true and type(nextState) == "table" and type(assignedSlot) == "number" then
+		slotState = nextState :: LobbyLayoutRules.LobbySlotState
+		slotIndex = assignedSlot
+		pendingSlots[player.UserId] = assignedSlot
+		LobbyWhiteboxAdapter.setPlotOwner(assignedSlot, player.UserId, ownerLabel(player))
+	end
+
+	local document, profile = openProfile(player)
+	if player.Parent == nil or profile == nil then
+		closeDocument(document)
+		releasePending(player.UserId)
+		if profile == nil then
+			seen[player.UserId] = nil
+		end
+		return
+	end
+
+	pendingSlots[player.UserId] = nil
+	local config = requireConfig()
+	if config == nil then
+		closeDocument(document)
+		releasePending(player.UserId)
+		return
+	end
+	local joined, offlineEarned = IdleSessionDomain.onJoin(profile, config, os.time())
+	local session: Session = {
+		player = player,
+		userId = player.UserId,
+		slotIndex = slotIndex,
+		profile = joined,
+		document = document,
+		pvpEnabled = slotState.pvpEnabledByUser[player.UserId] == true,
+		activeWeaponType = DEFAULT_WEAPON,
+		offlineEarned = offlineEarned,
+		showOfflineUntil = if offlineEarned > 0 then os.clock() + 6 else 0,
+		visualSignature = nil,
+		visualConnections = {},
+		closed = false,
+	}
+	sessions[player.UserId] = session
+	if document ~= nil then
+		pcall(function()
+			document:SetCache(joined)
+		end)
+	end
+	pushState(session)
+end
+
+local function onPlayerRemoving(player: Player)
+	local session = sessions[player.UserId]
+	if session ~= nil then
+		finalize(session)
+		return
+	end
+	releasePending(player.UserId)
+	seen[player.UserId] = nil
+end
+
+local function readPayload(value: unknown): { [string]: any }?
+	if value == nil then
+		return {}
+	end
+	if type(value) ~= "table" then
+		return nil
+	end
+	return value :: { [string]: any }
+end
+
+local function readWeapon(value: unknown): MasteryRules.WeaponType?
+	if value == nil then
+		return DEFAULT_WEAPON
+	end
+	if type(value) ~= "string" or not MasteryRules.isValidWeaponType(value) then
+		return nil
+	end
+	return value :: MasteryRules.WeaponType
+end
+
+local function applyRemote(session: Session, action: string, payload: { [string]: any })
+	if action == "PlaceStarterEgg" then
+		placeStarterEgg(session)
+	elseif action == "HatchEgg" then
+		local eggUid = payload.eggUid
+		if eggUid ~= nil and (type(eggUid) ~= "string" or #eggUid == 0 or #eggUid > 80) then
+			return
+		end
+		local destination = payload.destination
+		if destination ~= nil and destination ~= "Pen" and destination ~= "Inventory" then
+			return
+		end
+		local config = requireConfig()
+		if config == nil then
+			return
+		end
+		local hatchedOk, nextProfile = IdleSessionDomain.hatchEgg(
+			session.profile,
+			config,
+			if type(eggUid) == "string" then eggUid else nil,
+			if destination == "Pen" or destination == "Inventory" then destination else nil,
+			newUid("monster"),
+			os.time(),
+			function()
+				return rng:NextNumber()
+			end
+		)
+		if hatchedOk and type(nextProfile) == "table" then
+			commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+		end
+	elseif action == "UpgradePen" then
+		upgradePen(session)
+	elseif action == "UpgradeDummy" then
+		upgradeDummy(session)
+	elseif action == "HitDummy" then
+		local weaponType = readWeapon(payload.weaponType)
+		if weaponType == nil then
+			return
+		end
+		hitDummy(session, weaponType)
+	elseif action == "TogglePvp" then
+		togglePvp(session)
+	end
+	pushState(session)
+end
+
+local function tickSessions()
+	local config = requireConfig()
+	if config == nil then
+		return
+	end
+	local now = os.time()
+	local active: { Session } = {}
+	for _, session in sessions do
+		table.insert(active, session)
+	end
+	for _, session in active do
+		if not session.closed and session.player.Parent ~= nil then
+			local previousGold = session.profile.gold
+			local previousStamp = session.profile.lastActiveUnix
+			local nextProfile = IdleSessionDomain.tick(session.profile, config, now)
+			if nextProfile.gold ~= previousGold or nextProfile.lastActiveUnix ~= previousStamp then
+				commitProfile(session, nextProfile)
+			end
+			pushState(session)
+		end
+	end
+end
+
+local function shutdown()
+	loopAlive = false
+	if addedConnection ~= nil then
+		addedConnection:Disconnect()
+		addedConnection = nil
+	end
+	if removingConnection ~= nil then
+		removingConnection:Disconnect()
+		removingConnection = nil
+	end
+	if actionConnection ~= nil then
+		actionConnection:Disconnect()
+		actionConnection = nil
+	end
+	local pending: { Session } = {}
+	for _, session in sessions do
+		table.insert(pending, session)
+	end
+	for _, session in pending do
+		finalize(session)
+	end
+end
+
+function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
+	if started then
+		return
+	end
+	started = true
+	loopAlive = true
+	-- Register before PlayerStore so this final tick runs while documents are still open.
+	game:BindToClose(shutdown)
+	PlayerStore = require(script.Parent.Parent.Core.PlayerStore)
+	slotState = LobbyLayoutRules.createState(boot.maxPlayers)
+
+	local constRows = TableData.rows("ConstDataSheet")
+	idleConfig = IdleSessionDomain.buildConfig({
+		consts = constRows,
+		grades = TableData.rows("GradeDataSheet"),
+		monsters = TableData.rows("MonsterDataSheet"),
+		eggs = TableData.rows("EggDataSheet"),
+		facilities = TableData.rows("FacilityUpgradeDataSheet"),
+	})
+	loadPresentation()
+
+	local idleAction: RemoteEvent
+	idleAction, idleStateEvent = ensureRemotes()
+	requestGate = RequestGate.new({
+		Actions = {
+			PlaceStarterEgg = 0.25,
+			HatchEgg = 0.25,
+			UpgradePen = 0.25,
+			UpgradeDummy = 0.25,
+			HitDummy = 0.15,
+			TogglePvp = 0.5,
+		},
+		Capacity = 12,
+		RefillPerSecond = 6,
+		MaxActionLength = 32,
+		Clock = os.clock,
+	})
+
+	actionConnection = idleAction.OnServerEvent:Connect(function(player: Player, action: unknown, payload: unknown)
+		if player.Parent == nil or type(action) ~= "string" then
+			return
+		end
+		local session = sessions[player.UserId]
+		if session == nil or session.closed or requestGate == nil then
+			return
+		end
+		if requestGate:check(player.UserId, action) ~= true then
+			return
+		end
+		local body = readPayload(payload)
+		if body == nil then
+			return
+		end
+		applyRemote(session, action, body)
+	end)
+
+	addedConnection = Players.PlayerAdded:Connect(function(player)
+		task.spawn(onPlayerAdded, player)
+	end)
+	removingConnection = Players.PlayerRemoving:Connect(onPlayerRemoving)
+	for _, player in Players:GetPlayers() do
+		task.spawn(onPlayerAdded, player)
+	end
+
+	task.spawn(function()
+		while loopAlive do
+			task.wait(1)
+			if loopAlive then
+				tickSessions()
+			end
+		end
+	end)
+end
+
+local function masteryValue(mastery: DataConfig.WeaponMastery, weaponType: MasteryRules.WeaponType): number
+	local value = if weaponType == "Greatsword"
+		then mastery.Greatsword
+		elseif weaponType == "Hammer" then mastery.Hammer
+		elseif weaponType == "DualBlades" then mastery.DualBlades
+		else mastery.Staff
+	if type(value) ~= "number" or value ~= value or value >= math.huge or value <= -math.huge then
+		return 0
+	end
+	return value
+end
+
+function IdleLoopAdapter.getActiveMastery(userId: number, weaponType: MasteryRules.WeaponType): number
+	local session = sessions[userId]
+	if session == nil or session.closed or not MasteryRules.isValidWeaponType(weaponType) then
+		return 0
+	end
+	return masteryValue(session.profile.weaponMastery, weaponType)
+end
+
+function IdleLoopAdapter.applyCombatDummyHit(userId: number, weaponType: MasteryRules.WeaponType): (boolean, number?)
+	local session = sessions[userId]
+	if session == nil or session.closed or not MasteryRules.isValidWeaponType(weaponType) then
+		return false, nil
+	end
+	local config = requireConfig()
+	if config == nil then
+		return false, nil
+	end
+	local hitOk, nextProfile, mastery = IdleSessionDomain.hitDummy(session.profile, config, weaponType)
+	if not hitOk or type(nextProfile) ~= "table" then
+		return false, nil
+	end
+	session.activeWeaponType = weaponType
+	commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+	pushState(session)
+	if type(mastery) == "number" and mastery == mastery and mastery < math.huge and mastery > -math.huge then
+		return true, mastery
+	end
+	return true, nil
+end
+
+export type CombatBridge = {
+	weaponType: MasteryRules.WeaponType,
+	pvpEnabled: boolean,
+	slotIndex: number?,
+}
+
+function IdleLoopAdapter.getCombatBridge(userId: number): CombatBridge?
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return nil
+	end
+	return {
+		weaponType = session.activeWeaponType,
+		pvpEnabled = session.pvpEnabled,
+		slotIndex = session.slotIndex,
+	}
+end
+
+function IdleLoopAdapter.setActiveWeapon(userId: number, weaponType: MasteryRules.WeaponType): boolean
+	local session = sessions[userId]
+	if session == nil or session.closed or not MasteryRules.isValidWeaponType(weaponType) then
+		return false
+	end
+	if session.activeWeaponType ~= weaponType then
+		session.activeWeaponType = weaponType
+		pushState(session)
+	end
+	return true
+end
+
+return IdleLoopAdapter
