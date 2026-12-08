@@ -34,6 +34,12 @@ export type LoadedCombatData = {
 	masteryDamagePctPerPoint: number,
 }
 
+export type CleaveSpec = {
+	range: number,
+	halfAngleDeg: number,
+	maxTargets: number,
+}
+
 CombatTableLoader.MELEE_REACH = 14
 CombatTableLoader.STAFF_REACH = 32
 
@@ -124,6 +130,50 @@ function CombatTableLoader.reachFor(weaponType: CombatActionFSM.WeaponType): num
 		return CombatTableLoader.STAFF_REACH
 	end
 	return CombatTableLoader.MELEE_REACH
+end
+
+function CombatTableLoader.cleaveSpecFor(
+	weaponType: CombatActionFSM.WeaponType,
+	moveSlot: CombatActionFSM.MoveSlot
+): CleaveSpec
+	local maxTargets = 8
+	if weaponType == "Greatsword" then
+		local wide = moveSlot == "Special" or moveSlot == "Skill2"
+		return {
+			range = 14,
+			halfAngleDeg = if wide then 180 else 75,
+			maxTargets = maxTargets,
+		}
+	end
+	if weaponType == "Hammer" then
+		local wide = moveSlot == "Special" or moveSlot == "Charge2" or moveSlot == "Skill2"
+		return {
+			range = 13,
+			halfAngleDeg = if wide then 180 else 70,
+			maxTargets = maxTargets,
+		}
+	end
+	if weaponType == "DualBlades" then
+		local wide = moveSlot == "Special" or moveSlot == "Skill1"
+		return {
+			range = 11,
+			halfAngleDeg = if wide then 180 else 60,
+			maxTargets = maxTargets,
+		}
+	end
+	if weaponType == "Staff" then
+		local wide = moveSlot == "Special" or moveSlot == "Skill2"
+		return {
+			range = 32,
+			halfAngleDeg = if wide then 180 else 55,
+			maxTargets = maxTargets,
+		}
+	end
+	return {
+		range = CombatTableLoader.MELEE_REACH,
+		halfAngleDeg = 70,
+		maxTargets = maxTargets,
+	}
 end
 
 function CombatTableLoader.build(

@@ -175,6 +175,52 @@ return function(t: any)
 		end
 	end)
 
+	t.test("keeps the equipment HUD inside the canvas, above the thumbstick, and clear of other clusters", function()
+		assert.truthy(ResponsiveUiRules.EQUIPMENT_HUD.modalWidth <= 1280)
+		assert.truthy(ResponsiveUiRules.EQUIPMENT_HUD.modalHeight <= 860)
+
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local combat = ResponsiveUiRules.computeCombatHudLayout(m)
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+			local equipment = ResponsiveUiRules.computeEquipmentHudLayout(m)
+			local reserved = {
+				{ name = "topStatus", rect = lobby.topStatus },
+				{ name = "offlineBanner", rect = lobby.offlineBanner },
+				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "rightActionRail", rect = lobby.rightActionRail },
+				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
+				{ name = "bottomHotbar", rect = combat.bottomHotbar },
+				{ name = "touchPad", rect = combat.touchPad },
+				{ name = "topLeftAction", rect = dungeon.topLeftAction },
+				{ name = "bossHud", rect = dungeon.bossHud },
+			}
+
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(equipment.leftMenuRail, m.virtualWidth, m.virtualHeight),
+				device.name .. " inside: leftMenuRail"
+			)
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(equipment.equipmentModal, m.virtualWidth, m.virtualHeight),
+				device.name .. " inside: equipmentModal"
+			)
+			assert.truthy(equipment.equipmentModal.w <= 1280, device.name .. " equipment modal width")
+			assert.truthy(equipment.equipmentModal.h <= 860, device.name .. " equipment modal height")
+			assert.truthy(
+				(equipment.leftMenuRail.y + equipment.leftMenuRail.h) / m.virtualHeight <= 0.68,
+				device.name .. " thumbstick clearance"
+			)
+
+			for _, reservedEntry in reserved do
+				assert.falsy(
+					ResponsiveUiRules.rectsOverlap(equipment.leftMenuRail, reservedEntry.rect),
+					device.name .. " overlap: leftMenuRail vs " .. reservedEntry.name
+				)
+			end
+		end
+	end)
+
 	t.test("handles invalid or zero viewport dimensions safely", function()
 		local zero = ResponsiveUiRules.computeCanvas(0, 0)
 		assert.equal(zero.scale, 1)

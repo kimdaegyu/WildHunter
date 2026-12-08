@@ -571,4 +571,73 @@ return function(t: any)
 			assert.near(back.hpRatio, source.hpRatio, 1 / 65535 + 1e-6)
 		end
 	end)
+
+	t.test("rolls AshWyvern drops from the shared helper without mutating the monster", function()
+		local wyvern = data.monstersById[101]
+		local drops = wyvern.matDrops
+		local eggDropId = wyvern.eggDropId
+		local eggDropChance = wyvern.eggDropChance
+		local firstMin = drops[1].minCount
+		local firstMax = drops[1].maxCount
+		local low = FieldMobDomain.rollMonsterDrops(wyvern, function()
+			return 0
+		end)
+		assert.deepEqual(low.droppedEggIds, { 503 })
+		assert.deepEqual(low.droppedItems, {
+			{ itemId = 101, count = 5 },
+			{ itemId = 102, count = 3 },
+			{ itemId = 105, count = 1 },
+		})
+		local high = FieldMobDomain.rollMonsterDrops(wyvern, function()
+			return 0.9375
+		end)
+		assert.equal(#high.droppedEggIds, 0)
+		assert.deepEqual(high.droppedItems, {
+			{ itemId = 101, count = 8 },
+		})
+		assert.equal(wyvern.eggDropId, eggDropId)
+		assert.equal(wyvern.eggDropChance, eggDropChance)
+		assert.equal(wyvern.matDrops, drops)
+		assert.equal(drops[1].minCount, firstMin)
+		assert.equal(drops[1].maxCount, firstMax)
+		assert.equal(drops[2].itemId, 102)
+		assert.equal(drops[3].itemId, 105)
+
+		local synthetic = {
+			id = 900,
+			nameKey = "Test.Monster",
+			isBoss = false,
+			baseHp = 10,
+			baseDamage = 1,
+			hunterExp = 1,
+			stunThreshold = 0,
+			knockdownThreshold = 0,
+			eggDropId = nil,
+			eggDropChance = 1,
+			matDrops = {
+				{ itemId = 101, minCount = 2, maxCount = 2, chance = 0 },
+				{ itemId = 102, minCount = 4, maxCount = 4, chance = 1 },
+				{ itemId = 102, minCount = 1, maxCount = 1, chance = 1 },
+				{ itemId = 101, minCount = 3, maxCount = 1, chance = 1 },
+			},
+			prefabName = "Test",
+		}
+		local calls = 0
+		local rolled = FieldMobDomain.rollMonsterDrops(synthetic, function()
+			calls += 1
+			return 0
+		end)
+		assert.equal(calls, 6)
+		assert.equal(#rolled.droppedEggIds, 0)
+		assert.deepEqual(rolled.droppedItems, {
+			{ itemId = 102, count = 5 },
+			{ itemId = 101, count = 1 },
+		})
+		assert.equal(synthetic.eggDropId, nil)
+		assert.equal(synthetic.matDrops[1].chance, 0)
+		assert.equal(synthetic.matDrops[2].minCount, 4)
+		assert.equal(synthetic.matDrops[2].maxCount, 4)
+		assert.equal(synthetic.matDrops[4].minCount, 3)
+		assert.equal(synthetic.matDrops[4].maxCount, 1)
+	end)
 end

@@ -1,7 +1,7 @@
 # TASK-010: M5-D1 Pure Field Mob Swarm Domain & Compact Binary MobMotionCodec
 
 - **Owner**: Cursor (Implementation) / Antigravity (Spec & Review)
-- **Status**: TODO
+- **Status**: DONE
 - **Pillar**: HackAndSlash (Milestone M5-D1 — Pure Field Mob Swarm, AoE Cleave, Drops & Compact Motion Codec)
 
 ## 1. Goal (1-2 sentences)

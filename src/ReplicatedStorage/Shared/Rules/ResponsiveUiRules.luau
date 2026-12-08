@@ -52,6 +52,11 @@ export type DungeonHudLayout = {
 	floorModal: Rect,
 }
 
+export type EquipmentHudLayout = {
+	leftMenuRail: Rect,
+	equipmentModal: Rect,
+}
+
 ResponsiveUiRules.DESIGN_WIDTH = 1920
 ResponsiveUiRules.DESIGN_HEIGHT = 1080
 ResponsiveUiRules.DEFAULT_MIN_SCALE = 0.2
@@ -101,6 +106,18 @@ ResponsiveUiRules.DUNGEON_HUD = {
 	bossHudHeight = 134,
 	floorModalWidth = 1120,
 	floorModalHeight = 760,
+}
+
+-- Left-middle equipment menu rail and the centered loadout modal.
+ResponsiveUiRules.EQUIPMENT_HUD = {
+	edgeMargin = 24,
+	leftRailWidth = 220,
+	leftRailHeight = 224, -- 3 PopButtons (62px) + 2 gaps (8px) + top/bottom padding (22px)
+	leftRailAnchorY = 0.46,
+	leftButtonHeight = 62,
+	leftButtonGap = 8,
+	modalWidth = 1240, -- <= 1280 safe box
+	modalHeight = 820, -- <= 860 safe box
 }
 
 local function finitePositive(value: number?, fallback: number): number
@@ -328,6 +345,38 @@ function ResponsiveUiRules.computeDungeonHudLayout(metrics: CanvasMetrics): Dung
 			0,
 			cfg.floorModalWidth,
 			cfg.floorModalHeight
+		),
+	}
+end
+
+function ResponsiveUiRules.computeEquipmentHudLayout(metrics: CanvasMetrics): EquipmentHudLayout
+	local cfg = ResponsiveUiRules.EQUIPMENT_HUD
+	local w = metrics.virtualWidth
+	local h = metrics.virtualHeight
+	return {
+		leftMenuRail = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0,
+			0.5,
+			0,
+			cfg.edgeMargin,
+			cfg.leftRailAnchorY,
+			0,
+			cfg.leftRailWidth,
+			cfg.leftRailHeight
+		),
+		equipmentModal = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0.5,
+			0.5,
+			0,
+			0.5,
+			0,
+			cfg.modalWidth,
+			cfg.modalHeight
 		),
 	}
 end

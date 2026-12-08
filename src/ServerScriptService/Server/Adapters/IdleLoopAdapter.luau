@@ -63,6 +63,7 @@ local addedConnection: RBXScriptConnection? = nil
 local removingConnection: RBXScriptConnection? = nil
 local actionConnection: RBXScriptConnection? = nil
 local rng = Random.new()
+local sessionReadyListeners: { (Player) -> () } = {}
 
 local monsterNames: { [number]: string } = {}
 local eggNames: { [number]: string } = {}
@@ -632,6 +633,19 @@ local function openProfile(player: Player): (any?, DataConfig.PlayerProfile?)
 	return nil, nil
 end
 
+local function notifySessionReady(player: Player)
+	local snapshot: { (Player) -> () } = {}
+	for index, callback in sessionReadyListeners do
+		snapshot[index] = callback
+	end
+	for _, callback in snapshot do
+		local ok, err = pcall(callback, player)
+		if not ok then
+			warn("[IdleLoop] session ready listener failed: " .. tostring(err))
+		end
+	end
+end
+
 local function onPlayerAdded(player: Player)
 	if seen[player.UserId] then
 		return
@@ -690,6 +704,7 @@ local function onPlayerAdded(player: Player)
 		end)
 	end
 	pushState(session)
+	notifySessionReady(player)
 end
 
 local function onPlayerRemoving(player: Player)
@@ -968,6 +983,80 @@ function IdleLoopAdapter.getHunterLevel(userId: number): number
 	return wholeNumber(session.profile.hunterLevel, 1)
 end
 
+function IdleLoopAdapter.grantDroppedEgg(userId: number, eggId: number): boolean
+	local session = sessions[userId]
+	local config = idleConfig
+	if session == nil or session.closed or config == nil then
+		return false
+	end
+	if type(eggId) ~= "number" or eggId ~= eggId or eggId <= 0 or eggId >= math.huge or eggId ~= math.floor(eggId) then
+		return false
+	end
+	local placedOk, placedOrReason =
+		IdleSessionDomain.placeEgg(session.profile, config, eggId, newUid("egg"), os.time())
+	if placedOk ~= true or type(placedOrReason) ~= "table" then
+		return false
+	end
+	commitProfile(session, placedOrReason :: DataConfig.PlayerProfile)
+	pushState(session)
+	return true
+end
+
+function IdleLoopAdapter.getProfile(userId: number): DataConfig.PlayerProfile?
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return nil
+	end
+	return IdleSessionDomain.cloneProfile(session.profile)
+end
+
+function IdleLoopAdapter.updateProfile(
+	userId: number,
+	nextProfile: DataConfig.PlayerProfile,
+	syncIdleHud: boolean?
+): boolean
+	local session = sessions[userId]
+	if session == nil or session.closed or DataConfig.check(nextProfile) ~= true then
+		return false
+	end
+	commitProfile(session, IdleSessionDomain.cloneProfile(nextProfile))
+	if syncIdleHud ~= false then
+		pushState(session)
+	end
+	return true
+end
+
+function IdleLoopAdapter.onSessionReady(callback: (player: Player) -> ()): () -> ()
+	table.insert(sessionReadyListeners, callback)
+	local pending: { Player } = {}
+	for _, session in sessions do
+		if not session.closed and session.player.Parent ~= nil then
+			table.insert(pending, session.player)
+		end
+	end
+	for _, readyPlayer in pending do
+		task.defer(function()
+			if table.find(sessionReadyListeners, callback) == nil then
+				return
+			end
+			local session = sessions[readyPlayer.UserId]
+			if session == nil or session.closed or readyPlayer.Parent == nil then
+				return
+			end
+			local ok, err = pcall(callback, readyPlayer)
+			if not ok then
+				warn("[IdleLoop] session ready listener failed: " .. tostring(err))
+			end
+		end)
+	end
+	return function()
+		local index = table.find(sessionReadyListeners, callback)
+		if index ~= nil then
+			table.remove(sessionReadyListeners, index)
+		end
+	end
+end
+
 function IdleLoopAdapter.grantHunterExp(userId: number, amount: number): (boolean, number, number)
 	local session = sessions[userId]
 	if session == nil or session.closed then
@@ -976,11 +1065,12 @@ function IdleLoopAdapter.grantHunterExp(userId: number, amount: number): (boolea
 	local gained = HunterLevelRules.addExp({
 		hunterLevel = session.profile.hunterLevel,
 		hunterExp = session.profile.hunterExp,
-		skillPoints = 0,
+		skillPoints = session.profile.skillPoints,
 	}, hunterLevels, amount)
-	local nextProfile = table.clone(session.profile)
+	local nextProfile = IdleSessionDomain.cloneProfile(session.profile)
 	nextProfile.hunterLevel = wholeNumber(gained.state.hunterLevel, 1)
 	nextProfile.hunterExp = wholeNumber(gained.state.hunterExp, 0)
+	nextProfile.skillPoints = wholeNumber(gained.state.skillPoints, 0)
 	commitProfile(session, nextProfile)
 	pushState(session)
 	return true, nextProfile.hunterLevel, nextProfile.hunterExp

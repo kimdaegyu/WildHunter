@@ -124,3 +124,64 @@ Boss.Phase.Stunned,STUNNED,,,기절
 Boss.Phase.KnockedDown,KNOCKED DOWN,,,다운
 Boss.Phase.Respawning,Respawns in {sec}s,,,{sec}초 후 리스폰
 Boss.ArenaLocked.Label,Arena Locked,,,아레나 봉쇄 중
+Loot.ExpGain,+{amount} EXP,,,+{amount} EXP
+Loot.ItemGain,+{count} {name},,,+{count} {name}
+Loot.EggToPen,{name} -> Pen!,,,{name} 울타리 배치!
+Loot.EggPenFull,{name} (Pen Full),,,{name} (울타리 가득 참)
+Menu.Equipment.Btn,Equipment,,,장비
+Menu.Craft.Btn,Craft,,,제작
+Menu.Skills.Btn,Skills,,,스킬
+Equip.Modal.Title,Hunter Loadout,,,헌터 장비
+Equip.Tab.Gear,Gear,,,장착
+Equip.Tab.Craft,Craft,,,제작
+Equip.Tab.Skills,Skill Tree,,,스킬 트리
+Equip.HunterBadge,Lv.{level} · SP {sp},,,Lv.{level} · SP {sp}
+Equip.Stat.Damage,DMG {value},,,공격력 {value}
+Equip.Stat.HP,HP {value},,,체력 {value}
+Equip.Stat.Crit,CRIT {pct}%,,,치명타 {pct}%
+Equip.Stat.SetCount,{name} ({count}/4),,,{name} ({count}/4)
+Equip.Stat.NoSets,No Active Set,,,활성 세트 없음
+Equip.Btn.Equip,Equip,,,장착
+Equip.Btn.Unequip,Unequip,,,해제
+Equip.Btn.Equipped,Equipped,,,장착 중
+Equip.Btn.Craft,Craft,,,제작
+Equip.Btn.Upgrade,Upgrade,,,강화
+Equip.Btn.Maxed,MAX,,,최대
+Equip.Section.Weapon,Weapon,,,무기
+Equip.Section.Armor,Armor (8 Parts),,,방어구 (8부위)
+Equip.Section.Accessories,Accessories (5 Slots),,,장신구 (5슬롯)
+Equip.Section.Materials,Materials,,,보유 재료
+Equip.Empty.Slot,Empty,,,비어 있음
+Equip.Empty.Inventory,Craft or hunt bosses to obtain gear,,,제작하거나 보스를 사냥해 장비를 얻으세요
+Equip.Cost.Gold,{amount}G,,,{amount}G
+Equip.Cost.SkillPoint,{amount} SP,,,{amount} SP
+Equip.Req.Level,Lv.{level},,,Lv.{level}
+Equip.Rank.Label,Rank {rank}/{max},,,랭크 {rank}/{max}
+Equip.Toast.Crafted,Crafted [{grade}] {name}!,,,[{grade}] {name} 제작 완료!
+Equip.Toast.SkillUpgraded,Skill Upgraded!,,,스킬 강화 완료!
+Equip.Err.LowLevel,Requires higher Hunter Level,,,헌터 레벨이 부족합니다
+Equip.Err.NoGold,Not enough Gold,,,골드가 부족합니다
+Equip.Err.NoMats,Not enough Materials,,,재료가 부족합니다
+Equip.Err.NoSkillPoints,Not enough Skill Points,,,스킬 포인트가 부족합니다
+Equip.Err.Prereq,Unlock prerequisite skill first,,,선행 스킬을 먼저 습득하세요
+Equip.Err.ActionFailed,Action failed,,,요청을 처리할 수 없습니다
+Slot.Head,Head,,,머리
+Slot.Torso,Torso,,,몸통
+Slot.Shoulder,Shoulder,,,어깨
+Slot.Hands,Hands,,,손
+Slot.UpperArm,Upper Arm,,,윗팔
+Slot.LowerArm,Lower Arm,,,아래팔
+Slot.Legs,Legs,,,다리
+Slot.Feet,Feet,,,발
+Slot.RingL,Ring L,,,반지 L
+Slot.RingR,Ring R,,,반지 R
+Slot.EarringL,Earring L,,,귀걸이 L
+Slot.EarringR,Earring R,,,귀걸이 R
+Slot.Necklace,Necklace,,,목걸이
+SkillStat.AttackSpeedPct,Attack Speed +{pct}%,,,공격 속도 +{pct}%
+SkillStat.ChargeTimeReducePct,Charge Time -{pct}%,,,차지 시간 -{pct}%
+SkillStat.DamagePct,Damage +{pct}%,,,공격력 +{pct}%
+SkillStat.DodgeCooldownReducePct,Dodge CD -{pct}%,,,회피 쿨타임 -{pct}%
+SkillStat.CriRateAdd,Crit Rate +{pct}%,,,치명타 확률 +{pct}%
+SkillStat.GaugeGainPct,Gauge Gain +{pct}%,,,게이지 획득 +{pct}%
+Loot.AccessoryDrop,[{grade}] {name}!,,,[{grade}] {name} 획득!

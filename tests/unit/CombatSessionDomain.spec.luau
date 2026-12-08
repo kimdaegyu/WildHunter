@@ -230,4 +230,233 @@ return function(t: any)
 		assert.equal(created.weaponType, "Greatsword")
 		assert.equal(created.combatGauge, 0)
 	end)
+
+	t.test("keeps legacy hit math and reports part-break damage without equipment stats", function()
+		local state = CombatSessionDomain.createState("Greatsword")
+		local stats = data.weaponsByType.Greatsword
+		local config = data.configsByType.Greatsword
+		local move = config.moves.Normal1
+		local skill = config.moves.Skill1
+		local legacy = hit(state, { masteryPoints = 40, critRoll = 0.9, now = 12 })
+		local explicitNil = hit(state, { masteryPoints = 40, critRoll = 0.9, now = 12, equipmentStats = nil })
+		local expected = DamageRules.calculateHit({
+			baseAttack = stats.baseDamage,
+			motionValue = move.motionValue,
+			idlePowerMultiplier = 1 + (40 * data.masteryDamagePctPerPoint / 100),
+			isCritical = false,
+		})
+		assert.equal(legacy.damage, expected.damage)
+		assert.equal(legacy.isCritical, false)
+		assert.equal(legacy.stunDamage, move.stunDamage)
+		assert.equal(legacy.knockdownDamage, move.knockdownDamage)
+		assert.equal(legacy.partBreakDamage, legacy.damage * move.partBreakMult)
+		assert.equal(legacy.nextState.combatGauge, move.gaugeDelta * config.modifiers.gaugeGainMult)
+		assert.equal(explicitNil.damage, legacy.damage)
+		assert.equal(explicitNil.isCritical, legacy.isCritical)
+		assert.equal(explicitNil.stunDamage, legacy.stunDamage)
+		assert.equal(explicitNil.knockdownDamage, legacy.knockdownDamage)
+		assert.equal(explicitNil.partBreakDamage, legacy.partBreakDamage)
+		assert.equal(explicitNil.nextState.combatGauge, legacy.nextState.combatGauge)
+		local skilled = hit(state, { moveSlot = "Skill1", now = 8, critRoll = 0.9 })
+		assert.equal(skilled.nextState.skill1CooldownEnd, 8 + math.max(0, skill.cooldownSec))
+		assert.equal(skilled.partBreakDamage, skilled.damage * skill.partBreakMult)
+	end)
+
+	t.test("does not apply mastery twice when equipment stats already include it", function()
+		local state = CombatSessionDomain.createState("Greatsword")
+		local move = data.configsByType.Greatsword.moves.Normal1
+		local result = hit(state, {
+			masteryPoints = 500,
+			critRoll = 0,
+			equipmentStats = {
+				totalDamage = 120,
+				criRate = 0,
+				useStarterWeaponFloor = false,
+			},
+		})
+		local expected = DamageRules.calculateHit({
+			baseAttack = 120,
+			motionValue = move.motionValue,
+			idlePowerMultiplier = 1,
+			isCritical = false,
+		})
+		local doubled = DamageRules.calculateHit({
+			baseAttack = 120,
+			motionValue = move.motionValue,
+			idlePowerMultiplier = 1 + (500 * data.masteryDamagePctPerPoint / 100),
+			isCritical = false,
+		})
+		assert.equal(result.isCritical, false)
+		assert.equal(result.damage, expected.damage)
+		assert.truthy(result.damage ~= doubled.damage)
+	end)
+
+	t.test("floors starter weapons at base damage times mastery and keeps stronger crafted totals", function()
+		local state = CombatSessionDomain.createState("Greatsword")
+		local stats = data.weaponsByType.Greatsword
+		local move = data.configsByType.Greatsword.moves.Normal1
+		local masteryMult = 1 + (100 * data.masteryDamagePctPerPoint / 100)
+		assert.equal(stats.baseDamage, 48)
+		assert.equal(stats.baseDamage * masteryMult, 96)
+		local floored = hit(state, {
+			masteryPoints = 100,
+			critRoll = 0.5,
+			equipmentStats = {
+				totalDamage = 15,
+				criRate = 0.08,
+				useStarterWeaponFloor = true,
+			},
+		})
+		local floorExpected = DamageRules.calculateHit({
+			baseAttack = 96,
+			motionValue = move.motionValue,
+			idlePowerMultiplier = 1,
+			isCritical = false,
+		})
+		assert.equal(floored.isCritical, false)
+		assert.equal(floored.damage, floorExpected.damage)
+		local crafted = hit(state, {
+			masteryPoints = 100,
+			critRoll = 0.5,
+			equipmentStats = {
+				totalDamage = 200,
+				criRate = 0.08,
+				useStarterWeaponFloor = true,
+			},
+		})
+		local craftedExpected = DamageRules.calculateHit({
+			baseAttack = 200,
+			motionValue = move.motionValue,
+			idlePowerMultiplier = 1,
+			isCritical = false,
+		})
+		assert.equal(crafted.damage, craftedExpected.damage)
+	end)
+
+	t.test("applies crit, stun, part-break, and gauge modifiers and zeroes iframe hits", function()
+		local state = CombatSessionDomain.createState("Greatsword")
+		local move = data.configsByType.Greatsword.moves.Normal1
+		local result = hit(state, {
+			masteryPoints = 0,
+			critRoll = 0,
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 1,
+				critDamageAdd = 0.25,
+				stunMult = 1.25,
+				partBreakMult = 1.25,
+				gaugeGainMult = 1.2,
+				useStarterWeaponFloor = false,
+			},
+		})
+		local expected = DamageRules.calculateHit({
+			baseAttack = 100,
+			motionValue = move.motionValue,
+			idlePowerMultiplier = 1,
+			isCritical = true,
+			critMultiplier = 1.75,
+		})
+		assert.equal(result.isCritical, true)
+		assert.equal(result.damage, expected.damage)
+		assert.near(result.stunDamage, move.stunDamage * 1.25, 1e-6)
+		assert.equal(result.knockdownDamage, move.knockdownDamage)
+		assert.near(result.partBreakDamage, result.damage * move.partBreakMult * 1.25, 1e-6)
+		assert.near(result.nextState.combatGauge, move.gaugeDelta * 1.2, 1e-6)
+		local whiff = hit(state, {
+			critRoll = 0,
+			targetHasIFrame = true,
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 1,
+				critDamageAdd = 0.25,
+				stunMult = 1.25,
+				partBreakMult = 1.25,
+				gaugeGainMult = 1.2,
+			},
+		})
+		assert.equal(whiff.damage, 0)
+		assert.equal(whiff.stunDamage, 0)
+		assert.equal(whiff.knockdownDamage, 0)
+		assert.equal(whiff.partBreakDamage, 0)
+		assert.equal(whiff.nextState.combatGauge, state.combatGauge)
+	end)
+
+	t.test("sanitizes non-finite equipment stats into finite non-negative combat outputs", function()
+		local state = CombatSessionDomain.createState("Greatsword")
+		local move = data.configsByType.Greatsword.moves.Normal1
+		local config = data.configsByType.Greatsword
+		local nan = 0 / 0
+		local function assertSane(value: number)
+			assert.equal(value, value)
+			assert.truthy(value >= 0)
+			assert.truthy(value < math.huge)
+		end
+		local dirty = hit(state, {
+			masteryPoints = 10,
+			critRoll = 0,
+			equipmentStats = {
+				totalDamage = nan,
+				criRate = math.huge,
+				critDamageAdd = -4,
+				stunMult = nan,
+				partBreakMult = -math.huge,
+				gaugeGainMult = -5,
+				useStarterWeaponFloor = false,
+			},
+		})
+		assert.equal(dirty.damage, 0)
+		assert.equal(dirty.isCritical, false)
+		assert.equal(dirty.stunDamage, move.stunDamage)
+		assert.equal(dirty.partBreakDamage, 0)
+		assert.near(dirty.nextState.combatGauge, move.gaugeDelta * config.modifiers.gaugeGainMult, 1e-6)
+		assertSane(dirty.damage)
+		assertSane(dirty.stunDamage)
+		assertSane(dirty.knockdownDamage)
+		assertSane(dirty.partBreakDamage)
+		assertSane(dirty.nextState.combatGauge)
+		local huge = hit(state, {
+			critRoll = 0.9,
+			equipmentStats = {
+				totalDamage = math.huge,
+				criRate = nan,
+				stunMult = math.huge,
+				partBreakMult = math.huge,
+				gaugeGainMult = math.huge,
+				useStarterWeaponFloor = false,
+			},
+		})
+		assert.equal(huge.damage, 0)
+		assert.equal(huge.stunDamage, move.stunDamage)
+		assert.equal(huge.partBreakDamage, 0)
+		assert.near(huge.nextState.combatGauge, move.gaugeDelta * config.modifiers.gaugeGainMult, 1e-6)
+		assertSane(huge.nextState.combatGauge)
+		local negative = hit(state, {
+			critRoll = 0.5,
+			equipmentStats = {
+				totalDamage = -20,
+				criRate = -1,
+				useStarterWeaponFloor = false,
+			},
+		})
+		assert.equal(negative.damage, 0)
+		assert.equal(negative.isCritical, false)
+		assertSane(negative.stunDamage)
+		local floored = hit(state, {
+			masteryPoints = 100,
+			critRoll = 0.5,
+			equipmentStats = {
+				totalDamage = -50,
+				criRate = 0,
+				useStarterWeaponFloor = true,
+			},
+		})
+		local floorExpected = DamageRules.calculateHit({
+			baseAttack = data.weaponsByType.Greatsword.baseDamage * 2,
+			motionValue = move.motionValue,
+			idlePowerMultiplier = 1,
+			isCritical = false,
+		})
+		assert.equal(floored.damage, floorExpected.damage)
+		assertSane(floored.damage)
+	end)
 end

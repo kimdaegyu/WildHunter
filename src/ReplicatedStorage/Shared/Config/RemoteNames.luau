@@ -9,6 +9,10 @@ local RemoteNames = {
 	CombatHitBroadcast = "CombatHitBroadcast",
 	DungeonAction = "DungeonAction",
 	DungeonStateSync = "DungeonStateSync",
+	MobMotionSync = "MobMotionSync",
+	FieldLootNotify = "FieldLootNotify",
+	EquipmentAction = "EquipmentAction",
+	EquipmentStateSync = "EquipmentStateSync",
 }
 
 return RemoteNames

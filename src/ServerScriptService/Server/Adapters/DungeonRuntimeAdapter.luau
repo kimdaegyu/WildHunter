@@ -12,11 +12,14 @@ local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableLoader)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
 local BossCombatFSM = require(ReplicatedStorage.Shared.Rules.BossCombatFSM)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
 local DungeonRuntimeDomain = require(script.Parent.Parent.Domain.DungeonRuntimeDomain)
+local FieldMobDomain = require(script.Parent.Parent.Domain.FieldMobDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
+local EquipmentRuntimeAdapter = require(script.Parent.EquipmentRuntimeAdapter)
 local LobbyWhiteboxAdapter = require(script.Parent.LobbyWhiteboxAdapter)
 
 local DungeonRuntimeAdapter = {}
@@ -75,6 +78,19 @@ type FloorVisual = {
 	barrierShown: boolean?,
 }
 
+export type PlayerMobCleave = {
+	attackerX: number,
+	attackerZ: number,
+	dirX: number,
+	dirZ: number,
+	range: number,
+	halfAngleDeg: number,
+	maxTargets: number,
+	damage: number,
+	isCritical: boolean,
+	moveSlot: string,
+}
+
 export type PlayerBossHit = {
 	damage: number,
 	stunDamage: number,
@@ -103,7 +119,10 @@ local dungeonData: DungeonTableLoader.LoadedDungeonData? = nil
 local requestGate: RequestGate.RequestGate<number>? = nil
 local actionEvent: RemoteEvent? = nil
 local syncEvent: RemoteEvent? = nil
+local mobMotionEvent: UnreliableRemoteEvent? = nil
+local fieldLootEvent: RemoteEvent? = nil
 local floorModels: { [number]: FloorVisual } = {}
+local swarms: { [number]: FieldMobDomain.FloorMobSwarmState } = {}
 local pendingRespawn: { [number]: PendingRespawn } = {}
 local deathConnections: { [number]: RBXScriptConnection } = {}
 local characterConnections: { [number]: RBXScriptConnection } = {}
@@ -158,6 +177,29 @@ local function ensureRemote(parent: Instance, name: string): RemoteEvent
 	remote.Name = name
 	remote.Parent = parent
 	return remote
+end
+
+local function ensureUnreliable(parent: Instance, name: string): UnreliableRemoteEvent
+	local existing = parent:FindFirstChild(name)
+	if existing ~= nil and existing:IsA("UnreliableRemoteEvent") then
+		return existing
+	end
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local remote = Instance.new("UnreliableRemoteEvent")
+	remote.Name = name
+	remote.Parent = parent
+	return remote
+end
+
+local function ensureFieldChannels()
+	local folder = ReplicatedStorage:FindFirstChild(RemoteNames.Folder)
+	if folder == nil or not folder:IsA("Folder") then
+		return
+	end
+	mobMotionEvent = ensureUnreliable(folder, RemoteNames.MobMotionSync)
+	fieldLootEvent = ensureRemote(folder, RemoteNames.FieldLootNotify)
 end
 
 local function ensureRemotes(): (RemoteEvent, RemoteEvent)
@@ -1087,6 +1129,107 @@ local function resolveZones()
 	end
 end
 
+local function ensureSwarm(floorNumber: number): FieldMobDomain.FloorMobSwarmState?
+	local data = dungeonData
+	if data == nil then
+		return nil
+	end
+	local floorCfg = data.floorsByNumber[floorNumber]
+	if floorCfg == nil then
+		return nil
+	end
+	local swarm = swarms[floorNumber]
+	if swarm == nil then
+		swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		swarms[floorNumber] = swarm
+	end
+	local current = world
+	local runtime = if current ~= nil then current.floors[floorNumber] else nil
+	if runtime ~= nil then
+		local effectiveCount = runtime.session.fieldMobScaling.effectivePlayerCount
+		local mult = floorCfg.hpMults[effectiveCount] or 1
+		if swarm.hpMultiplier ~= mult then
+			swarm = FieldMobDomain.syncPartyHpMultiplier(swarm, mult)
+			swarms[floorNumber] = swarm
+		end
+	end
+	return swarm
+end
+
+local function broadcastMobMotion(floorNumber: number)
+	local event = mobMotionEvent
+	local swarm = swarms[floorNumber]
+	local current = world
+	if event == nil or swarm == nil or current == nil then
+		return
+	end
+	local packet =
+		MobMotionCodec.encode(floorNumber, Workspace:GetServerTimeNow(), FieldMobDomain.toMotionEntries(swarm))
+	for userId, occupiedFloor in current.playerFloor do
+		if occupiedFloor == floorNumber then
+			local player = Players:GetPlayerByUserId(userId)
+			if player ~= nil then
+				event:FireClient(player, packet)
+			end
+		end
+	end
+end
+
+local function stepFieldSwarm(floorNumber: number, dt: number)
+	local data = dungeonData
+	local current = world
+	if data == nil or current == nil then
+		return
+	end
+	local floorCfg = data.floorsByNumber[floorNumber]
+	if floorCfg == nil then
+		return
+	end
+	local swarm = ensureSwarm(floorNumber)
+	if swarm == nil then
+		return
+	end
+	local fieldPlayers: { FieldMobDomain.FieldPlayerInput } = {}
+	for userId, occupiedFloor in current.playerFloor do
+		if occupiedFloor == floorNumber then
+			local player = Players:GetPlayerByUserId(userId)
+			local x = 0
+			local z = 0
+			local alive = false
+			if player ~= nil then
+				alive = isAlive(player)
+				local root = playerRoot(player)
+				if root ~= nil then
+					x = root.Position.X
+					z = root.Position.Z
+				end
+			end
+			table.insert(fieldPlayers, {
+				userId = userId,
+				x = x,
+				z = z,
+				alive = alive,
+			})
+		end
+	end
+	local now = os.clock()
+	local nextSwarm, mobAttacks = FieldMobDomain.stepSwarm(swarm, floorCfg, data, fieldPlayers, now, dt, function()
+		return rng:NextNumber()
+	end)
+	swarms[floorNumber] = nextSwarm
+	for _, attack in mobAttacks do
+		if not isInvulnerable(attack.targetUserId, now) then
+			local player = Players:GetPlayerByUserId(attack.targetUserId)
+			local character = if player ~= nil then player.Character else nil
+			local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
+			if humanoid ~= nil and humanoid.Health > 0 then
+				humanoid:TakeDamage(attack.damage)
+			end
+		end
+	end
+	broadcastMobMotion(floorNumber)
+end
+
 local function stepFloor(floorNumber: number, dt: number)
 	local data = dungeonData
 	local current = world
@@ -1131,6 +1274,7 @@ local function stepFloor(floorNumber: number, dt: number)
 	if #events > 0 then
 		pushFloor(floorNumber)
 	end
+	stepFieldSwarm(floorNumber, dt)
 end
 
 local function onDied(player: Player)
@@ -1270,6 +1414,8 @@ local function tryEnter(player: Player, floorNumber: number)
 		local entrance = visual.layout.dungeonEntrance
 		placeCharacter(player, entrance.x, entrance.y, entrance.z)
 	end
+	ensureSwarm(floorNumber)
+	broadcastMobMotion(floorNumber)
 	if previous ~= nil and previous ~= floorNumber then
 		pushFloor(previous)
 	end
@@ -1388,6 +1534,124 @@ local function broadcastHit(
 	})
 end
 
+local function bossWorldPosition(floorNumber: number): (number, number, number)
+	local visual = floorModels[floorNumber]
+	if visual ~= nil and visual.bossRoot ~= nil then
+		local pos = visual.bossRoot.Position
+		return pos.X, pos.Y, pos.Z
+	end
+	local layout = layoutFor(floorNumber)
+	if layout ~= nil then
+		return layout.bossSpawn.x, layout.bossSpawn.y, layout.bossSpawn.z
+	end
+	return 0, 0, 0
+end
+
+function DungeonRuntimeAdapter.getPlayerFloor(userId: number): number?
+	local current = world
+	if current == nil then
+		return nil
+	end
+	return current.playerFloor[userId]
+end
+
+function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerMobCleave): boolean
+	local data = dungeonData
+	local current = world
+	if data == nil or current == nil then
+		return false
+	end
+	local floorNumber = current.playerFloor[player.UserId]
+	if floorNumber == nil then
+		return false
+	end
+	local floorCfg = data.floorsByNumber[floorNumber]
+	if floorCfg == nil then
+		return false
+	end
+	local swarm = ensureSwarm(floorNumber)
+	if swarm == nil then
+		return false
+	end
+	local outcome = FieldMobDomain.applyPlayerCleave(
+		swarm,
+		floorCfg,
+		data,
+		{
+			userId = player.UserId,
+			attackerX = cmd.attackerX,
+			attackerZ = cmd.attackerZ,
+			dirX = cmd.dirX,
+			dirZ = cmd.dirZ,
+			range = cmd.range,
+			halfAngleDeg = cmd.halfAngleDeg,
+			damage = cmd.damage,
+			maxTargets = cmd.maxTargets,
+		},
+		os.clock(),
+		function()
+			return rng:NextNumber()
+		end
+	)
+	swarms[floorNumber] = outcome.nextSwarm
+	if #outcome.hits == 0 then
+		return false
+	end
+
+	local remote = hitBroadcast()
+	local anchor: FieldMobDomain.MobHitEntry? = nil
+	for _, hit in outcome.hits do
+		if anchor == nil and hit.killed then
+			anchor = hit
+		end
+		if remote ~= nil then
+			remote:FireAllClients({
+				attackerUserId = player.UserId,
+				x = hit.x,
+				y = hit.y + 2.2,
+				z = hit.z,
+				fx = cmd.dirX,
+				fz = cmd.dirZ,
+				damage = hit.appliedDamage,
+				isCritical = cmd.isCritical,
+				evaded = false,
+				moveSlot = cmd.moveSlot,
+			})
+		end
+	end
+
+	if outcome.killedCount > 0 then
+		EquipmentRuntimeAdapter.grantHunterExp(player.UserId, outcome.totalHunterExp)
+		if #outcome.droppedItems > 0 then
+			EquipmentRuntimeAdapter.grantMaterials(player.UserId, outcome.droppedItems)
+		end
+		local placedEggIds: { number } = {}
+		local penFullEggIds: { number } = {}
+		for _, eggId in outcome.droppedEggIds do
+			if IdleLoopAdapter.grantDroppedEgg(player.UserId, eggId) then
+				table.insert(placedEggIds, eggId)
+			else
+				table.insert(penFullEggIds, eggId)
+			end
+		end
+		local loot = fieldLootEvent
+		if loot ~= nil and anchor ~= nil then
+			loot:FireClient(player, {
+				x = anchor.x,
+				y = anchor.y,
+				z = anchor.z,
+				hunterExp = outcome.totalHunterExp,
+				placedEggIds = placedEggIds,
+				penFullEggIds = penFullEggIds,
+				items = outcome.droppedItems,
+			})
+		end
+	end
+
+	broadcastMobMotion(floorNumber)
+	return true
+end
+
 function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?): BossHitTarget?
 	local current = world
 	if current == nil then
@@ -1444,9 +1708,80 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	if visual ~= nil then
 		refreshFloorVisual(visual)
 	end
+	local anchorX, anchorY, anchorZ = bossWorldPosition(floorNumber)
+	if outcome.bonusDrop ~= nil then
+		local recipients = outcome.participantUserIds
+		if #recipients == 0 then
+			recipients = { player.UserId }
+		end
+		local grantDrops = {
+			{
+				itemId = outcome.bonusDrop.itemId,
+				count = outcome.bonusDrop.count,
+			},
+		}
+		for _, userId in recipients do
+			EquipmentRuntimeAdapter.grantMaterials(userId, grantDrops)
+			local loot = fieldLootEvent
+			local recipient = Players:GetPlayerByUserId(userId)
+			if loot ~= nil and recipient ~= nil then
+				loot:FireClient(recipient, {
+					x = anchorX,
+					y = anchorY,
+					z = anchorZ,
+					items = { outcome.bonusDrop },
+				})
+			end
+		end
+	end
 	if outcome.bossKilled then
+		local floorCfg = data.floorsByNumber[floorNumber]
+		local bossMonster = if floorCfg ~= nil then data.monstersById[floorCfg.bossMonsterId] else nil
 		for _, userId in outcome.participantUserIds do
-			IdleLoopAdapter.grantHunterExp(userId, outcome.hunterExpReward)
+			EquipmentRuntimeAdapter.grantHunterExp(userId, outcome.hunterExpReward)
+			local placedEggIds: { number } = {}
+			local penFullEggIds: { number } = {}
+			local items: { FieldMobDomain.ItemDrop } = {}
+			local accessory = nil
+			if bossMonster ~= nil then
+				local rolled = FieldMobDomain.rollMonsterDrops(bossMonster, function()
+					return rng:NextNumber()
+				end)
+				items = rolled.droppedItems
+				if #items > 0 then
+					EquipmentRuntimeAdapter.grantMaterials(userId, items)
+				end
+				for _, eggId in rolled.droppedEggIds do
+					if IdleLoopAdapter.grantDroppedEgg(userId, eggId) then
+						table.insert(placedEggIds, eggId)
+					else
+						table.insert(penFullEggIds, eggId)
+					end
+				end
+			end
+			if floorCfg ~= nil then
+				local granted, dropped = EquipmentRuntimeAdapter.grantBossAccessory(userId, floorCfg.bossMonsterId)
+				if granted and dropped ~= nil then
+					accessory = dropped
+				end
+			end
+			local loot = fieldLootEvent
+			local recipient = Players:GetPlayerByUserId(userId)
+			if loot ~= nil and recipient ~= nil then
+				local payload: { [string]: any } = {
+					x = anchorX,
+					y = anchorY,
+					z = anchorZ,
+					hunterExp = outcome.hunterExpReward,
+					placedEggIds = placedEggIds,
+					penFullEggIds = penFullEggIds,
+					items = items,
+				}
+				if accessory ~= nil then
+					payload.accessory = accessory
+				end
+				loot:FireClient(recipient, payload)
+			end
 		end
 	end
 	pushFloor(floorNumber)
@@ -1477,6 +1812,7 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	ensureFloor(1)
 
 	actionEvent, syncEvent = ensureRemotes()
+	ensureFieldChannels()
 	requestGate = RequestGate.new({
 		Actions = {
 			EnterFloor = 0.5,

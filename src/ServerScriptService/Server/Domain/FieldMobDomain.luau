@@ -72,6 +72,11 @@ export type ItemDrop = {
 	count: number,
 }
 
+export type MonsterDropResult = {
+	droppedEggIds: { number },
+	droppedItems: { ItemDrop },
+}
+
 export type MobHitEntry = {
 	mobId: number,
 	monsterId: number,
@@ -401,13 +406,43 @@ local function addDrop(items: { ItemDrop }, itemId: number, count: number)
 end
 
 local function rollCount(minCount: number, maxCount: number, rng: () -> number): number
+	local low = minCount
+	local high = maxCount
+	if isFinite(low) and isFinite(high) and high < low then
+		low = maxCount
+		high = minCount
+	end
 	local sample = rng()
 	if not isFinite(sample) then
 		sample = 0
 	end
 	sample = math.clamp(sample, 0, 0.999999999999)
-	local span = maxCount - minCount + 1
-	return minCount + math.floor(sample * span)
+	local span = high - low + 1
+	return low + math.floor(sample * span)
+end
+
+function FieldMobDomain.rollMonsterDrops(
+	monster: DungeonTableLoader.MonsterConfig,
+	rng: () -> number
+): MonsterDropResult
+	local droppedEggIds: { number } = {}
+	local droppedItems: { ItemDrop } = {}
+	local eggChance = monster.eggDropChance
+	if monster.eggDropId ~= nil and isFinite(eggChance) and eggChance > 0 and rng() < eggChance then
+		table.insert(droppedEggIds, monster.eggDropId)
+	end
+	local matDrops = monster.matDrops
+	if matDrops ~= nil then
+		for _, entry in matDrops do
+			if isFinite(entry.chance) and entry.chance > 0 and rng() < entry.chance then
+				addDrop(droppedItems, entry.itemId, rollCount(entry.minCount, entry.maxCount, rng))
+			end
+		end
+	end
+	return {
+		droppedEggIds = droppedEggIds,
+		droppedItems = droppedItems,
+	}
 end
 
 function FieldMobDomain.createFloorSwarm(
@@ -649,16 +684,12 @@ function FieldMobDomain.applyPlayerCleave(
 				if isFinite(monster.hunterExp) then
 					totalHunterExp += monster.hunterExp
 				end
-				if monster.eggDropId ~= nil and monster.eggDropChance > 0 and rng() < monster.eggDropChance then
-					table.insert(droppedEggIds, monster.eggDropId)
+				local rolled = FieldMobDomain.rollMonsterDrops(monster, rng)
+				for _, eggId in rolled.droppedEggIds do
+					table.insert(droppedEggIds, eggId)
 				end
-				local matDrops = monster.matDrops
-				if matDrops ~= nil then
-					for _, entry in matDrops do
-						if entry.chance > 0 and rng() < entry.chance then
-							addDrop(droppedItems, entry.itemId, rollCount(entry.minCount, entry.maxCount, rng))
-						end
-					end
+				for _, item in rolled.droppedItems do
+					addDrop(droppedItems, item.itemId, item.count)
 				end
 			end
 		end

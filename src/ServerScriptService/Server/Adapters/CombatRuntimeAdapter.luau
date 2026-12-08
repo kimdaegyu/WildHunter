@@ -16,6 +16,7 @@ local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
 local CombatSessionDomain = require(script.Parent.Parent.Domain.CombatSessionDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
+local EquipmentRuntimeAdapter = require(script.Parent.EquipmentRuntimeAdapter)
 local LobbyWhiteboxAdapter = require(script.Parent.LobbyWhiteboxAdapter)
 
 local CombatRuntimeAdapter = {}
@@ -340,6 +341,7 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 	end
 
 	local state = ensureState(player.UserId, bridge.weaponType)
+	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
 	local result = CombatSessionDomain.validateAndResolveHit(state, data, {
 		weaponType = state.weaponType,
 		moveSlot = moveSlot :: CombatActionFSM.MoveSlot,
@@ -350,6 +352,7 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 		targetHasIFrame = false,
 		now = os.clock(),
 		critRoll = rng:NextNumber(),
+		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
 	})
 	if not result.accepted then
 		return
@@ -430,6 +433,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	local hitX, hitZ = closestSurface(root.Position, target.hitPos, radius)
 	local state = ensureState(player.UserId, bridge.weaponType)
 	local now = os.clock()
+	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
 	local result = CombatSessionDomain.validateAndResolveHit(state, data, {
 		weaponType = state.weaponType,
 		moveSlot = moveSlot :: CombatActionFSM.MoveSlot,
@@ -440,6 +444,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		targetHasIFrame = false,
 		now = now,
 		critRoll = rng:NextNumber(),
+		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
 	})
 	if not result.accepted or result.evaded then
 		return
@@ -447,7 +452,6 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	states[player.UserId] = result.nextState
 	local config = data.configsByType[state.weaponType]
 	local move = if config ~= nil then config.moves[moveSlot :: CombatActionFSM.MoveSlot] else nil
-	local partBreakMult = if move ~= nil then move.partBreakMult else 1
 	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
 	attackUntil[player.UserId] = now + recovery
 	refreshWeaponVisual(player, now)
@@ -455,10 +459,94 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		damage = result.damage,
 		stunDamage = result.stunDamage,
 		knockdownDamage = result.knockdownDamage,
-		partBreakDamage = result.damage * partBreakMult,
+		partBreakDamage = result.partBreakDamage,
 		partId = partId,
 		isCritical = result.isCritical,
 		moveSlot = moveSlot,
+	})
+end
+
+local function resolveFacing(payload: { [string]: any }, root: BasePart): (number, number)
+	local dirX = payload.dirX
+	local dirZ = payload.dirZ
+	if
+		type(dirX) == "number"
+		and type(dirZ) == "number"
+		and dirX == dirX
+		and dirZ == dirZ
+		and math.abs(dirX) < math.huge
+		and math.abs(dirZ) < math.huge
+		and dirX * dirX + dirZ * dirZ > 1e-6
+	then
+		return dirX, dirZ
+	end
+	local look = root.CFrame.LookVector
+	return look.X, look.Z
+end
+
+local function onHitMobs(player: Player, payload: { [string]: any })
+	local data = combatData
+	if data == nil then
+		return
+	end
+	if dungeonAdapter().getPlayerFloor(player.UserId) == nil then
+		return
+	end
+	local moveSlot = payload.moveSlot
+	if type(moveSlot) ~= "string" or not isSlot(moveSlot) then
+		return
+	end
+	local slot = moveSlot :: CombatActionFSM.MoveSlot
+	local character = player.Character
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	local existing = states[player.UserId]
+	local weaponType: CombatActionFSM.WeaponType = "Greatsword"
+	if bridge ~= nil then
+		weaponType = bridge.weaponType
+	elseif existing ~= nil then
+		weaponType = existing.weaponType
+	end
+	local state = ensureState(player.UserId, weaponType)
+	local now = os.clock()
+	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
+	local result = CombatSessionDomain.validateAndResolveHit(state, data, {
+		weaponType = state.weaponType,
+		moveSlot = slot,
+		attackerPos = { x = root.Position.X, z = root.Position.Z },
+		targetPos = { x = root.Position.X, z = root.Position.Z },
+		masteryPoints = IdleLoopAdapter.getActiveMastery(player.UserId, state.weaponType),
+		targetDefense = 0,
+		targetHasIFrame = false,
+		now = now,
+		critRoll = rng:NextNumber(),
+		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
+	})
+	if not result.accepted or result.evaded then
+		return
+	end
+	states[player.UserId] = result.nextState
+	local config = data.configsByType[state.weaponType]
+	local move = if config ~= nil then config.moves[slot] else nil
+	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
+	attackUntil[player.UserId] = now + recovery
+	refreshWeaponVisual(player, now)
+	local spec = CombatTableLoader.cleaveSpecFor(state.weaponType, slot)
+	local dirX, dirZ = resolveFacing(payload, root)
+	dungeonAdapter().applyPlayerMobCleave(player, {
+		attackerX = root.Position.X,
+		attackerZ = root.Position.Z,
+		dirX = dirX,
+		dirZ = dirZ,
+		range = spec.range,
+		halfAngleDeg = spec.halfAngleDeg,
+		maxTargets = spec.maxTargets,
+		damage = result.damage,
+		isCritical = result.isCritical,
+		moveSlot = slot,
 	})
 end
 
@@ -484,10 +572,14 @@ local function onDodge(player: Player)
 		return
 	end
 	local cooldownMult = config.modifiers.dodgeCooldownMult
+	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, weaponType)
+	if combatCtx ~= nil then
+		cooldownMult = combatCtx.dodgeCooldownMult
+	end
 	if cooldownMult ~= cooldownMult or cooldownMult < 0 or cooldownMult >= math.huge then
 		cooldownMult = 1
 	end
-	state.dodgeCooldownEnd = now + math.max(0, config.baseDodgeCooldownSec * cooldownMult)
+	state.dodgeCooldownEnd = now + math.max(0.2, config.baseDodgeCooldownSec * cooldownMult)
 	iframeByUser[player.UserId] = {
 		startAt = now + math.max(0, startSec),
 		endAt = now + math.max(0, endSec),
@@ -526,6 +618,8 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 		onHitDummy(player, body)
 	elseif action == "HitBoss" then
 		onHitBoss(player, body)
+	elseif action == "HitMobs" then
+		onHitMobs(player, body)
 	elseif action == "SwitchWeapon" then
 		onSwitchWeapon(player, body)
 	elseif action == "Dodge" then
@@ -581,6 +675,7 @@ function CombatRuntimeAdapter.init()
 			SwitchWeapon = 0.2,
 			HitDummy = 0.1,
 			HitBoss = 0.1,
+			HitMobs = 0.1,
 			Dodge = 0.25,
 		},
 		Capacity = 16,

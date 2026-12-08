@@ -31,6 +31,16 @@ export type CombatantState = {
 	skill2CooldownEnd: number,
 }
 
+export type CombatEquipmentStats = {
+	totalDamage: number,
+	criRate: number,
+	critDamageAdd: number?,
+	stunMult: number?,
+	partBreakMult: number?,
+	gaugeGainMult: number?,
+	useStarterWeaponFloor: boolean?,
+}
+
 export type HitValidationInput = {
 	weaponType: CombatActionFSM.WeaponType,
 	moveSlot: CombatActionFSM.MoveSlot,
@@ -41,6 +51,7 @@ export type HitValidationInput = {
 	targetHasIFrame: boolean?,
 	now: number,
 	critRoll: number,
+	equipmentStats: CombatEquipmentStats?,
 }
 
 export type HitValidationResult = {
@@ -52,6 +63,7 @@ export type HitValidationResult = {
 	evaded: boolean,
 	stunDamage: number,
 	knockdownDamage: number,
+	partBreakDamage: number,
 }
 
 local function isWeapon(value: string): boolean
@@ -71,6 +83,20 @@ end
 
 local function isFinite(value: number?): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function finiteNonNeg(value: number?, fallback: number): number
+	if not isFinite(value) or (value :: number) < 0 then
+		return fallback
+	end
+	return value :: number
+end
+
+local function finiteOutput(value: number): number
+	if not isFinite(value) or value < 0 then
+		return 0
+	end
+	return value
 end
 
 local function copyState(state: CombatantState): CombatantState
@@ -94,6 +120,7 @@ local function reject(state: CombatantState, reason: string): HitValidationResul
 		evaded = false,
 		stunDamage = 0,
 		knockdownDamage = 0,
+		partBreakDamage = 0,
 	}
 end
 
@@ -185,13 +212,37 @@ function CombatSessionDomain.validateAndResolveHit(
 	if not isFinite(pct) or pct < 0 then
 		pct = 0
 	end
+	local masteryMult = 1 + (mastery * pct / 100)
+	local baseAttack = stats.baseDamage
+	local idlePowerMultiplier = masteryMult
+	local effectiveCriRate = stats.baseCriRate
+	local critMultiplier: number? = nil
+	local stunMult = 1
+	local partBreakStatMult = 1
+	local gaugeGainMult = config.modifiers.gaugeGainMult
+	local equipment = input.equipmentStats
+	if equipment ~= nil then
+		local totalDamage = finiteNonNeg(equipment.totalDamage, 0)
+		if equipment.useStarterWeaponFloor == true then
+			baseAttack = math.max(totalDamage, stats.baseDamage * masteryMult)
+		else
+			baseAttack = totalDamage
+		end
+		idlePowerMultiplier = 1
+		effectiveCriRate = math.clamp(finiteNonNeg(equipment.criRate, 0), 0, 1)
+		critMultiplier = 1.5 + finiteNonNeg(equipment.critDamageAdd, 0)
+		stunMult = finiteNonNeg(equipment.stunMult, 1)
+		partBreakStatMult = finiteNonNeg(equipment.partBreakMult, 1)
+		gaugeGainMult = finiteNonNeg(equipment.gaugeGainMult, config.modifiers.gaugeGainMult)
+	end
 	local critRoll = input.critRoll
-	local isCritical = isFinite(critRoll) and critRoll < stats.baseCriRate
+	local isCritical = isFinite(critRoll) and critRoll < effectiveCriRate
 	local hit = DamageRules.calculateHit({
-		baseAttack = stats.baseDamage,
+		baseAttack = baseAttack,
 		motionValue = move.motionValue,
-		idlePowerMultiplier = 1 + (mastery * pct / 100),
+		idlePowerMultiplier = idlePowerMultiplier,
 		isCritical = isCritical,
+		critMultiplier = critMultiplier,
 		targetDefense = input.targetDefense,
 		targetHasIFrame = input.targetHasIFrame,
 	})
@@ -201,7 +252,7 @@ function CombatSessionDomain.validateAndResolveHit(
 	if move.gaugeDelta < 0 then
 		nextState.combatGauge = math.max(0, state.combatGauge - math.abs(move.gaugeDelta))
 	elseif not hit.evaded then
-		local gainMult = config.modifiers.gaugeGainMult
+		local gainMult = gaugeGainMult
 		if not isFinite(gainMult) or gainMult < 0 then
 			gainMult = 1
 		end
@@ -209,12 +260,29 @@ function CombatSessionDomain.validateAndResolveHit(
 		if not isFinite(gaugeMax) or gaugeMax < 0 then
 			gaugeMax = 0
 		end
-		nextState.combatGauge = math.clamp(state.combatGauge + move.gaugeDelta * gainMult, 0, gaugeMax)
+		local gained = state.combatGauge + move.gaugeDelta * gainMult
+		if not isFinite(gained) then
+			gained = state.combatGauge
+		end
+		nextState.combatGauge = math.clamp(gained, 0, gaugeMax)
 	end
 	if moveSlot == "Skill1" then
 		nextState.skill1CooldownEnd = input.now + math.max(0, move.cooldownSec)
 	elseif moveSlot == "Skill2" then
 		nextState.skill2CooldownEnd = input.now + math.max(0, move.cooldownSec)
+	end
+
+	local movePartBreak = move.partBreakMult
+	if not isFinite(movePartBreak) then
+		movePartBreak = 1
+	end
+	local stunDamage = 0
+	local knockdownDamage = 0
+	local partBreakDamage = 0
+	if not hit.evaded then
+		stunDamage = finiteOutput(move.stunDamage * stunMult)
+		knockdownDamage = finiteOutput(move.knockdownDamage)
+		partBreakDamage = finiteOutput(hit.damage * movePartBreak * partBreakStatMult)
 	end
 
 	return {
@@ -224,8 +292,9 @@ function CombatSessionDomain.validateAndResolveHit(
 		damage = hit.damage,
 		isCritical = hit.isCritical,
 		evaded = hit.evaded,
-		stunDamage = if hit.evaded then 0 else move.stunDamage,
-		knockdownDamage = if hit.evaded then 0 else move.knockdownDamage,
+		stunDamage = stunDamage,
+		knockdownDamage = knockdownDamage,
+		partBreakDamage = partBreakDamage,
 	}
 end
 

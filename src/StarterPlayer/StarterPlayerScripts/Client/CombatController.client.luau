@@ -209,6 +209,26 @@ local function findLiveBoss(rootPos: Vector3?): (Model?, BasePart?)
 	return bestModel, bestRoot
 end
 
+local function collectLiveFieldMobs(rootPos: Vector3?): { Model }
+	local found: { Model } = {}
+	if rootPos == nil then
+		return found
+	end
+	local folder = Workspace:FindFirstChild("WildHunterFieldMobs")
+	if folder == nil then
+		return found
+	end
+	for _, child in folder:GetChildren() do
+		if child:IsA("Model") and child:GetAttribute("Alive") == true then
+			local mobRoot = child.PrimaryPart or child:FindFirstChild("HumanoidRootPart")
+			if mobRoot ~= nil and mobRoot:IsA("BasePart") and math.abs(mobRoot.Position.Y - rootPos.Y) <= 80 then
+				table.insert(found, child)
+			end
+		end
+	end
+	return found
+end
+
 local function nearestBreakPart(boss: Model, rootPos: Vector3): (BasePart?, string?)
 	local best: BasePart? = nil
 	local bestId: string? = nil
@@ -275,6 +295,18 @@ local function aimContext(root: BasePart?): ({ SoftAimRules.AimTarget }, CombatA
 					})
 				end
 			end
+		end
+	end
+	for _, mob in collectLiveFieldMobs(if root ~= nil then root.Position else nil) do
+		local mobRoot = mob.PrimaryPart or mob:FindFirstChild("HumanoidRootPart")
+		if mobRoot ~= nil and mobRoot:IsA("BasePart") then
+			local mobId = mob:GetAttribute("MobId")
+			local label = if type(mobId) == "number" then "FieldMob" .. tostring(mobId) else mob.Name
+			table.insert(targets, {
+				id = label,
+				pos = { x = mobRoot.Position.X, z = mobRoot.Position.Z },
+				alive = true,
+			})
 		end
 	end
 	return targets, {
@@ -535,6 +567,23 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 			end
 			action:FireServer("HitBoss", payload)
 			return
+		end
+	end
+	local cleave = CombatTableLoader.cleaveSpecFor(weaponType, slot)
+	local cleaveReach = cleave.range + 4
+	for _, mob in collectLiveFieldMobs(root.Position) do
+		local mobRoot = mob.PrimaryPart or mob:FindFirstChild("HumanoidRootPart")
+		if mobRoot ~= nil and mobRoot:IsA("BasePart") then
+			local dx = root.Position.X - mobRoot.Position.X
+			local dz = root.Position.Z - mobRoot.Position.Z
+			if dx * dx + dz * dz <= cleaveReach * cleaveReach then
+				action:FireServer("HitMobs", {
+					moveSlot = slot,
+					dirX = facing.x,
+					dirZ = facing.z,
+				})
+				return
+			end
 		end
 	end
 	local dummy = findOwnDummy()
