@@ -57,6 +57,11 @@ export type EquipmentHudLayout = {
 	equipmentModal: Rect,
 }
 
+export type PenRosterHudLayout = {
+	openButton: Rect,
+	rosterModal: Rect,
+}
+
 ResponsiveUiRules.DESIGN_WIDTH = 1920
 ResponsiveUiRules.DESIGN_HEIGHT = 1080
 ResponsiveUiRules.DEFAULT_MIN_SCALE = 0.2
@@ -118,6 +123,17 @@ ResponsiveUiRules.EQUIPMENT_HUD = {
 	leftButtonGap = 8,
 	modalWidth = 1240, -- <= 1280 safe box
 	modalHeight = 820, -- <= 860 safe box
+}
+
+-- Top-left Beasts menu button directly beneath DUNGEON_HUD.topLeftAction (y = 14..70),
+-- plus the centered Pen Beast Roster modal (<= 1280 x 860 safe box).
+ResponsiveUiRules.PEN_ROSTER_HUD = {
+	topLeftMarginX = 24,
+	topLeftMarginY = 82, -- 12px gap below DungeonHud topLeftAction (14 + 56 + 12)
+	topLeftWidth = 220,
+	topLeftHeight = 56,
+	modalWidth = 1240,
+	modalHeight = 820,
 }
 
 local function finitePositive(value: number?, fallback: number): number
@@ -367,6 +383,38 @@ function ResponsiveUiRules.computeEquipmentHudLayout(metrics: CanvasMetrics): Eq
 			cfg.leftRailHeight
 		),
 		equipmentModal = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0.5,
+			0.5,
+			0,
+			0.5,
+			0,
+			cfg.modalWidth,
+			cfg.modalHeight
+		),
+	}
+end
+
+function ResponsiveUiRules.computePenRosterHudLayout(metrics: CanvasMetrics): PenRosterHudLayout
+	local cfg = ResponsiveUiRules.PEN_ROSTER_HUD
+	local w = metrics.virtualWidth
+	local h = metrics.virtualHeight
+	return {
+		openButton = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0,
+			0,
+			0,
+			cfg.topLeftMarginX,
+			0,
+			cfg.topLeftMarginY,
+			cfg.topLeftWidth,
+			cfg.topLeftHeight
+		),
+		rosterModal = ResponsiveUiRules.resolveAnchoredRect(
 			w,
 			h,
 			0.5,

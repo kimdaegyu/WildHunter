@@ -221,6 +221,97 @@ return function(t: any)
 		end
 	end)
 
+	t.test("places the pen roster button under Dungeons and centers the roster modal", function()
+		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.topLeftMarginX, 24)
+		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.topLeftMarginY, 82)
+		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.topLeftWidth, 220)
+		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.topLeftHeight, 56)
+		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.modalWidth, 1240)
+		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.modalHeight, 820)
+		assert.truthy(ResponsiveUiRules.PEN_ROSTER_HUD.modalWidth <= 1280)
+		assert.truthy(ResponsiveUiRules.PEN_ROSTER_HUD.modalHeight <= 860)
+
+		local m = ResponsiveUiRules.computeCanvas(1920, 1080)
+		local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+		local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
+		assert.near(pen.openButton.x, 24, 1e-4)
+		assert.near(pen.openButton.y, 82, 1e-4)
+		assert.near(pen.openButton.w, 220, 1e-4)
+		assert.near(pen.openButton.h, 56, 1e-4)
+		assert.near(pen.openButton.y, dungeon.topLeftAction.y + dungeon.topLeftAction.h + 12, 1e-4)
+		assert.near(pen.rosterModal.w, 1240, 1e-4)
+		assert.near(pen.rosterModal.h, 820, 1e-4)
+		assert.near(pen.rosterModal.x, (1920 - 1240) / 2, 1e-4)
+		assert.near(pen.rosterModal.y, (1080 - 820) / 2, 1e-4)
+	end)
+
+	t.test("keeps the pen roster HUD inside the canvas, above the thumbstick, and clear of other clusters", function()
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local combat = ResponsiveUiRules.computeCombatHudLayout(m)
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+			local equipment = ResponsiveUiRules.computeEquipmentHudLayout(m)
+			local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
+			local buttonReserved = {
+				{ name = "topStatus", rect = lobby.topStatus },
+				{ name = "offlineBanner", rect = lobby.offlineBanner },
+				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "rightActionRail", rect = lobby.rightActionRail },
+				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
+				{ name = "bottomHotbar", rect = combat.bottomHotbar },
+				{ name = "touchPad", rect = combat.touchPad },
+				{ name = "topLeftAction", rect = dungeon.topLeftAction },
+				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "floorModal", rect = dungeon.floorModal },
+				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
+				{ name = "equipmentModal", rect = equipment.equipmentModal },
+			}
+			local modalReserved = {
+				{ name = "topStatus", rect = lobby.topStatus },
+				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "rightActionRail", rect = lobby.rightActionRail },
+				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
+				{ name = "touchPad", rect = combat.touchPad },
+				{ name = "topLeftAction", rect = dungeon.topLeftAction },
+				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
+				{ name = "openButton", rect = pen.openButton },
+			}
+
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(pen.openButton, m.virtualWidth, m.virtualHeight),
+				device.name .. " inside: openButton"
+			)
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(pen.rosterModal, m.virtualWidth, m.virtualHeight),
+				device.name .. " inside: rosterModal"
+			)
+			assert.truthy(pen.rosterModal.w <= 1280, device.name .. " roster modal width")
+			assert.truthy(pen.rosterModal.h <= 860, device.name .. " roster modal height")
+			assert.truthy(
+				(pen.openButton.y + pen.openButton.h) / m.virtualHeight <= 0.68,
+				device.name .. " thumbstick clearance"
+			)
+			assert.truthy(
+				pen.openButton.y >= dungeon.topLeftAction.y + dungeon.topLeftAction.h,
+				device.name .. " below dungeon button"
+			)
+
+			for _, reservedEntry in buttonReserved do
+				assert.falsy(
+					ResponsiveUiRules.rectsOverlap(pen.openButton, reservedEntry.rect),
+					device.name .. " overlap: openButton vs " .. reservedEntry.name
+				)
+			end
+			for _, reservedEntry in modalReserved do
+				assert.falsy(
+					ResponsiveUiRules.rectsOverlap(pen.rosterModal, reservedEntry.rect),
+					device.name .. " overlap: rosterModal vs " .. reservedEntry.name
+				)
+			end
+		end
+	end)
+
 	t.test("handles invalid or zero viewport dimensions safely", function()
 		local zero = ResponsiveUiRules.computeCanvas(0, 0)
 		assert.equal(zero.scale, 1)

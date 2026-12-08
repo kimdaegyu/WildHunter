@@ -5,6 +5,7 @@ local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
 
 local DataConfig = require(script.Parent.Parent.Core.DataConfig)
 local Localization = require(ReplicatedStorage.Core.Localization)
@@ -27,6 +28,7 @@ local DYNAMIC_FOLDER = "IdleDynamic"
 local HIT_PROMPT = "IdleHitPrompt"
 local DEFAULT_WEAPON: MasteryRules.WeaponType = "Greatsword"
 local DEFAULT_COLOR = Color3.fromRGB(184, 192, 204)
+local CAGE_HALF = 1.2
 
 local WEAPON_NAME_KEYS: { [string]: string } = {
 	Greatsword = LocalizationKeys.Weapon_IronGreatsword_Name,
@@ -48,6 +50,13 @@ type Session = {
 	visualSignature: string?,
 	visualConnections: { RBXScriptConnection },
 	closed: boolean,
+}
+
+type ActionFeedback = {
+	action: string,
+	ok: boolean,
+	reason: string?,
+	changed: boolean?,
 }
 
 local started = false
@@ -248,6 +257,252 @@ local function makeTokenPart(name: string, color: Color3, size: Vector3, cframe:
 	return part
 end
 
+local function clampCageGrade(gradeId: number): number
+	if type(gradeId) ~= "number" or gradeId ~= gradeId or gradeId >= math.huge or gradeId <= -math.huge then
+		return 1
+	end
+	return math.clamp(math.floor(gradeId), 1, 5)
+end
+
+local function addCagePart(
+	parent: Instance,
+	name: string,
+	size: Vector3,
+	cframe: CFrame,
+	color: Color3,
+	material: Enum.Material
+): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Material = material
+	part.Color = color
+	part.Size = size
+	part.CFrame = cframe
+	part.Parent = parent
+	return part
+end
+
+local function addCageRing(
+	parent: Instance,
+	origin: CFrame,
+	y: number,
+	thickness: number,
+	color: Color3,
+	material: Enum.Material,
+	name: string
+)
+	local side = CAGE_HALF * 2
+	local beam = math.max(0.08, thickness)
+	addCagePart(parent, name, Vector3.new(side, beam, beam), origin * CFrame.new(0, y, CAGE_HALF), color, material)
+	addCagePart(parent, name, Vector3.new(side, beam, beam), origin * CFrame.new(0, y, -CAGE_HALF), color, material)
+	addCagePart(parent, name, Vector3.new(beam, beam, side), origin * CFrame.new(CAGE_HALF, y, 0), color, material)
+	addCagePart(parent, name, Vector3.new(beam, beam, side), origin * CFrame.new(-CAGE_HALF, y, 0), color, material)
+end
+
+local function addCageBars(
+	parent: Instance,
+	origin: CFrame,
+	grade: number,
+	thickness: number,
+	color: Color3,
+	material: Enum.Material
+)
+	local count = if grade <= 1 then 3 elseif grade == 2 then 4 else 5
+	local span = CAGE_HALF * 0.62
+	local height = 2.15
+	for side = 0, 3 do
+		local alongX = side < 2
+		local sign = if side % 2 == 0 then 1 else -1
+		for index = 1, count do
+			local t = if count == 1 then 0 else ((index - 1) / (count - 1)) * 2 - 1
+			local offset = if alongX
+				then Vector3.new(t * span, 0, sign * CAGE_HALF)
+				else Vector3.new(sign * CAGE_HALF, 0, t * span)
+			addCagePart(
+				parent,
+				"Bar",
+				Vector3.new(thickness, height, thickness),
+				origin * CFrame.new(offset),
+				color,
+				material
+			)
+		end
+	end
+end
+
+-- Wood -> Iron -> Heavy Iron -> Beast Bone & Rune -> Sovereign Bone & Rune.
+local function cageLook(grade: number): (Enum.Material, Color3, number, boolean, boolean, boolean)
+	if grade <= 1 then
+		return Enum.Material.Wood, Color3.fromRGB(138, 96, 56), 0.08, false, false, false
+	elseif grade == 2 then
+		return Enum.Material.Metal, Color3.fromRGB(78, 86, 98), 0.11, false, false, false
+	elseif grade == 3 then
+		return Enum.Material.DiamondPlate, Color3.fromRGB(46, 52, 66), 0.16, true, false, false
+	elseif grade == 4 then
+		return Enum.Material.Slate, Color3.fromRGB(224, 212, 186), 0.14, false, true, false
+	end
+	return Enum.Material.Slate, Color3.fromRGB(64, 54, 62), 0.16, false, true, true
+end
+
+local function addCageSmoke(attachment: Attachment, grade: number, gradeColor: Color3)
+	local rates = { 2, 6, 10, 16, 24 }
+	local sizes = { 0.45, 0.7, 0.95, 1.25, 1.6 }
+	local rate = rates[grade] or 2
+	local size = sizes[grade] or 0.45
+	local strength = if grade <= 1 then 0.1 else math.clamp(0.2 + (grade - 2) * 0.14, 0, 0.8)
+	local tint = Color3.fromRGB(190, 190, 190):Lerp(gradeColor, strength)
+	local smoke = Instance.new("ParticleEmitter")
+	smoke.Name = "Smoke"
+	smoke.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	smoke.LightEmission = 0.05
+	smoke.Rate = rate
+	smoke.Lifetime = NumberRange.new(1.4, 2.2)
+	smoke.Speed = NumberRange.new(0.45, 1.15)
+	smoke.SpreadAngle = Vector2.new(48, 48)
+	smoke.Acceleration = Vector3.new(0, 0.85, 0)
+	smoke.Drag = 1.2
+	smoke.Rotation = NumberRange.new(0, 360)
+	smoke.RotSpeed = NumberRange.new(-25, 25)
+	smoke.EmissionDirection = Enum.NormalId.Top
+	smoke.Transparency = NumberSequence.new(0.45, 1)
+	smoke.Size = NumberSequence.new(size * 0.45, size)
+	smoke.Color = ColorSequence.new(tint)
+	smoke.Parent = attachment
+end
+
+local function addCageAura(attachment: Attachment, grade: number, gradeColor: Color3, ready: boolean)
+	local aura = Instance.new("ParticleEmitter")
+	aura.Name = "Aura"
+	aura.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	aura.LightEmission = 0.8
+	aura.Rate = 3 + grade * 3 + (if ready then 12 else 0)
+	aura.Lifetime = NumberRange.new(0.7, 1.25)
+	aura.Speed = NumberRange.new(0.35, 1.05)
+	aura.SpreadAngle = Vector2.new(180, 180)
+	aura.Drag = 0.6
+	aura.EmissionDirection = Enum.NormalId.Top
+	aura.Transparency = NumberSequence.new(0.2, 1)
+	aura.Size = NumberSequence.new(0.12, 0.28 + grade * 0.06)
+	aura.Color = ColorSequence.new(gradeColor)
+	aura.Parent = attachment
+end
+
+local function buildCaptureCageVisual(
+	gradeId: number,
+	gradeColor: Color3,
+	baseCFrame: CFrame,
+	ready: boolean,
+	hostParent: Instance
+): BasePart
+	local grade = clampCageGrade(gradeId)
+	local prefabs = ServerStorage:FindFirstChild("Prefabs")
+	if prefabs ~= nil then
+		local template = prefabs:FindFirstChild("CaptureCage_G" .. tostring(grade))
+		if template ~= nil and template:IsA("Model") and template.PrimaryPart ~= nil then
+			local clone = template:Clone()
+			clone:PivotTo(baseCFrame * CFrame.new(0, 1.5, 0))
+			clone.Parent = hostParent
+			local primary = clone.PrimaryPart
+			if primary ~= nil then
+				return primary
+			end
+			clone:Destroy()
+		end
+	end
+
+	local material, structureColor, barThickness, band, runes, runeCore = cageLook(grade)
+	local origin = baseCFrame * CFrame.new(0, 1.5, 0)
+	local model = Instance.new("Model")
+	model.Name = "CaptureCage"
+	model.Parent = hostParent
+
+	local core =
+		addCagePart(model, "CageCore", Vector3.new(2.1, 2.4, 2.1), origin, gradeColor, Enum.Material.SmoothPlastic)
+	core.Transparency = 1
+	model.PrimaryPart = core
+
+	local frameThickness = if grade >= 3 then 0.2 elseif grade == 2 then 0.14 else 0.12
+	addCagePart(
+		model,
+		"BasePlate",
+		Vector3.new(2.55, 0.16, 2.55),
+		origin * CFrame.new(0, -1.4, 0),
+		structureColor,
+		material
+	)
+	addCageRing(model, origin, -1.22, frameThickness, structureColor, material, "BaseFrame")
+	addCageRing(model, origin, 1.22, frameThickness, structureColor, material, "RoofFrame")
+	if band then
+		addCageRing(model, origin, 0, 0.18, structureColor, Enum.Material.Metal, "IronBand")
+	end
+
+	local postThickness = if grade >= 3 then 0.28 else 0.18
+	local corners = {
+		Vector3.new(CAGE_HALF, 0, CAGE_HALF),
+		Vector3.new(CAGE_HALF, 0, -CAGE_HALF),
+		Vector3.new(-CAGE_HALF, 0, CAGE_HALF),
+		Vector3.new(-CAGE_HALF, 0, -CAGE_HALF),
+	}
+	for _, corner in corners do
+		addCagePart(
+			model,
+			"Post",
+			Vector3.new(postThickness, 2.55, postThickness),
+			origin * CFrame.new(corner),
+			structureColor,
+			material
+		)
+		if runes then
+			addCagePart(
+				model,
+				"RuneInlay",
+				Vector3.new(postThickness * 0.62, 0.72, postThickness * 0.62),
+				origin * CFrame.new(corner + Vector3.new(0, 0.55, 0)),
+				gradeColor,
+				Enum.Material.Neon
+			)
+		end
+	end
+	addCageBars(model, origin, grade, barThickness, structureColor, material)
+	if runeCore then
+		local gem = addCagePart(
+			model,
+			"RuneCore",
+			Vector3.new(0.55, 0.55, 0.55),
+			origin * CFrame.new(0, 0.15, 0),
+			gradeColor,
+			Enum.Material.Neon
+		)
+		gem.Shape = Enum.PartType.Ball
+	end
+
+	local vfx = Instance.new("Attachment")
+	vfx.Name = "VFX_Origin"
+	vfx.Parent = core
+	addCageSmoke(vfx, grade, gradeColor)
+	if grade >= 2 or ready then
+		addCageAura(vfx, grade, gradeColor, ready)
+	end
+
+	local light = Instance.new("PointLight")
+	light.Name = "CageLight"
+	light.Color = gradeColor
+	light.Brightness = 0.35 + grade * 0.35 + (if ready then 1.1 else 0)
+	light.Range = 4 + grade * 1.6 + (if ready then 4 else 0)
+	light.Shadows = false
+	light.Parent = core
+
+	local overhead = Instance.new("Attachment")
+	overhead.Name = "UI_Overhead"
+	overhead.Position = Vector3.new(0, 1.45, 0)
+	overhead.Parent = core
+	return core
+end
+
 local function requireConfig(): IdleSessionDomain.IdleConfig?
 	return idleConfig
 end
@@ -271,7 +526,7 @@ end
 
 local releasePending: (number) -> ()
 local refreshVisuals: (Session, number) -> ()
-local pushState: (Session) -> ()
+local pushState: (Session, ActionFeedback?) -> ()
 
 local function offlineToSend(session: Session): number
 	if session.offlineEarned > 0 and os.clock() <= session.showOfflineUntil then
@@ -288,7 +543,7 @@ local function visualSignature(session: Session, now: number): string
 		table.insert(chunks, egg.uid .. ":" .. ready)
 	end
 	for _, monster in session.profile.penMonsters do
-		table.insert(chunks, monster.uid .. ":" .. tostring(monster.gradeId))
+		table.insert(chunks, monster.uid .. ":" .. tostring(monster.monsterId) .. ":" .. tostring(monster.gradeId))
 	end
 	return table.concat(chunks, "|")
 end
@@ -378,6 +633,7 @@ end
 local function togglePvp(session: Session)
 	session.pvpEnabled = not session.pvpEnabled
 	slotState = LobbyLayoutRules.setPvpEnabled(slotState, session.userId, session.pvpEnabled)
+	session.player:SetAttribute("LobbyPvpEnabled", session.pvpEnabled)
 end
 
 local function attachPrompt(
@@ -444,11 +700,11 @@ refreshVisuals = function(session: Session, now: number)
 			else plot:GetPivot() * CFrame.new((index - 2.5) * 4, 0, 4)
 		local gradeId = eggGrades[egg.eggId]
 		local color = if gradeId ~= nil then gradeColors[gradeId] or DEFAULT_COLOR else DEFAULT_COLOR
+		local ready = now >= egg.hatchReadyAt
 		local token =
-			makeTokenPart("EggVisual", color, Vector3.new(1.8, 1.8, 1.8), baseCFrame * CFrame.new(0, 1.15, 0), folder)
+			buildCaptureCageVisual(if type(gradeId) == "number" then gradeId else 1, color, baseCFrame, ready, folder)
 		local eggKey = eggNames[egg.eggId]
 		local eggLabel = if eggKey ~= nil then textFor(player, eggKey) else ""
-		local ready = now >= egg.hatchReadyAt
 		if ready and eggLabel ~= "" then
 			eggLabel = eggLabel .. "\n" .. textFor(player, LocalizationKeys.Common_Ready)
 		elseif ready then
@@ -538,7 +794,7 @@ refreshVisuals = function(session: Session, now: number)
 	session.visualSignature = signature
 end
 
-pushState = function(session: Session)
+pushState = function(session: Session, feedback: ActionFeedback?)
 	if session.closed or session.player.Parent == nil or idleStateEvent == nil then
 		return
 	end
@@ -555,7 +811,14 @@ pushState = function(session: Session)
 		session.activeWeaponType,
 		offlineToSend(session)
 	)
-	idleStateEvent:FireClient(session.player, snapshot)
+	local outgoing: { [string]: any } = snapshot :: any
+	if feedback ~= nil then
+		outgoing.lastAction = feedback.action
+		outgoing.actionOk = feedback.ok
+		outgoing.actionReason = feedback.reason
+		outgoing.actionChanged = feedback.changed
+	end
+	idleStateEvent:FireClient(session.player, outgoing)
 	task.defer(function()
 		if session.closed then
 			return
@@ -569,6 +832,9 @@ local function finalize(session: Session)
 		return
 	end
 	session.closed = true
+	if session.player.Parent ~= nil then
+		session.player:SetAttribute("LobbyPvpEnabled", false)
+	end
 	local config = requireConfig()
 	if config ~= nil then
 		local nextProfile = IdleSessionDomain.tick(session.profile, config, os.time())
@@ -698,6 +964,7 @@ local function onPlayerAdded(player: Player)
 		closed = false,
 	}
 	sessions[player.UserId] = session
+	player:SetAttribute("LobbyPvpEnabled", session.pvpEnabled)
 	if document ~= nil then
 		pcall(function()
 			document:SetCache(joined)
@@ -727,6 +994,13 @@ local function readPayload(value: unknown): { [string]: any }?
 	return value :: { [string]: any }
 end
 
+local function readUid(value: unknown): string?
+	if type(value) == "string" and #value > 0 and #value <= 80 then
+		return value
+	end
+	return nil
+end
+
 local function readWeapon(value: unknown): MasteryRules.WeaponType?
 	if value == nil then
 		return DEFAULT_WEAPON
@@ -738,6 +1012,7 @@ local function readWeapon(value: unknown): MasteryRules.WeaponType?
 end
 
 local function applyRemote(session: Session, action: string, payload: { [string]: any })
+	local feedback: ActionFeedback? = nil
 	if action == "PlaceStarterEgg" then
 		placeStarterEgg(session)
 	elseif action == "HatchEgg" then
@@ -779,8 +1054,84 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		hitDummy(session, weaponType)
 	elseif action == "TogglePvp" then
 		togglePvp(session)
+	elseif action == "DeployMonster" then
+		local uid = readUid(payload.monsterUid)
+		if uid == nil then
+			return
+		end
+		local config = requireConfig()
+		if config == nil then
+			return
+		end
+		local deployedOk, nextOrReason = IdleSessionDomain.deployMonster(session.profile, config, uid)
+		if deployedOk and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
+		end
+		feedback = {
+			action = "DeployMonster",
+			ok = deployedOk == true and type(nextOrReason) == "table",
+			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+		}
+	elseif action == "RecallMonster" then
+		local uid = readUid(payload.monsterUid)
+		if uid == nil then
+			return
+		end
+		local recalledOk, nextOrReason = IdleSessionDomain.recallMonster(session.profile, uid)
+		if recalledOk and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
+		end
+		feedback = {
+			action = "RecallMonster",
+			ok = recalledOk == true and type(nextOrReason) == "table",
+			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+		}
+	elseif action == "SwapMonster" then
+		local deployedUid = readUid(payload.deployedUid)
+		local inventoryUid = readUid(payload.inventoryUid)
+		if deployedUid == nil or inventoryUid == nil then
+			return
+		end
+		local swappedOk, nextOrReason = IdleSessionDomain.swapMonster(session.profile, deployedUid, inventoryUid)
+		if swappedOk and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
+		end
+		feedback = {
+			action = "SwapMonster",
+			ok = swappedOk == true and type(nextOrReason) == "table",
+			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+		}
+	elseif action == "AutoDeployBest" then
+		local config = requireConfig()
+		if config == nil then
+			return
+		end
+		local optimizedOk, nextOrReason, changed = IdleSessionDomain.autoDeployBest(session.profile, config)
+		if optimizedOk and type(nextOrReason) == "table" and changed == true then
+			commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
+		end
+		feedback = {
+			action = "AutoDeployBest",
+			ok = optimizedOk == true and type(nextOrReason) == "table",
+			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+			changed = changed == true,
+		}
+	elseif action == "ReleaseMonster" then
+		local uid = readUid(payload.monsterUid)
+		if uid == nil then
+			return
+		end
+		local releasedOk, nextOrReason = IdleSessionDomain.releaseMonster(session.profile, uid)
+		if releasedOk and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
+		end
+		feedback = {
+			action = "ReleaseMonster",
+			ok = releasedOk == true and type(nextOrReason) == "table",
+			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+		}
 	end
-	pushState(session)
+	pushState(session, feedback)
 end
 
 local function tickSessions()
@@ -861,6 +1212,11 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			UpgradeDummy = 0.25,
 			HitDummy = 0.15,
 			TogglePvp = 0.5,
+			DeployMonster = 0.25,
+			RecallMonster = 0.25,
+			SwapMonster = 0.25,
+			AutoDeployBest = 0.25,
+			ReleaseMonster = 0.25,
 		},
 		Capacity = 12,
 		RefillPerSecond = 6,
