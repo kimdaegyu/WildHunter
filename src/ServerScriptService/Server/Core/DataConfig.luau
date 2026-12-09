@@ -1,5 +1,6 @@
 --!strict
 -- Player persistence schema & validation for WildHunter (DocumentService v1.2.2).
+-- Schema v3 adds optional player settings (audio, VFX, camera shake, locale).
 -- Schema v2 adds materials, crafted gear, boss accessories, and skill-tree ranks.
 -- Do NOT change storeName / scope / keyPrefix after live launch.
 -- Gold and weapon mastery are 8-byte finite numbers in 0..1e250, including fractional values.
@@ -52,6 +53,15 @@ export type ProfileAccessory = {
 	criRate: number,
 }
 
+export type ProfileSettings = {
+	sfxVolume: number,
+	bgmVolume: number,
+	reducedVfx: boolean,
+	showDamageText: boolean,
+	cameraShake: boolean,
+	locale: "en-us" | "ko",
+}
+
 export type PlayerProfile = {
 	schemaVersion: number,
 	gold: number,
@@ -76,6 +86,7 @@ export type PlayerProfile = {
 	equippedWeaponUid: string?,
 	equippedArmor: { [string]: string },
 	equippedAccessories: { [string]: string },
+	settings: ProfileSettings?,
 }
 
 local WEAPON_TYPES = { "Greatsword", "Hammer", "DualBlades", "Staff" }
@@ -142,6 +153,21 @@ end
 
 local function isUnitInterval(value: any): boolean
 	return isFiniteNumber(value) and value >= 0 and value <= 1
+end
+
+local function isOptionalSettings(value: any): boolean
+	if value == nil then
+		return true
+	end
+	if type(value) ~= "table" then
+		return false
+	end
+	return isUnitInterval(value.sfxVolume)
+		and isUnitInterval(value.bgmVolume)
+		and type(value.reducedVfx) == "boolean"
+		and type(value.showDamageText) == "boolean"
+		and type(value.cameraShake) == "boolean"
+		and (value.locale == "en-us" or value.locale == "ko")
 end
 
 local function isArray(value: any): boolean
@@ -389,6 +415,21 @@ local function copyStringNumberMap(value: any): { [string]: number }
 	return copy
 end
 
+local function copySettings(value: any): ProfileSettings?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local settings = value :: ProfileSettings
+	return {
+		sfxVolume = settings.sfxVolume,
+		bgmVolume = settings.bgmVolume,
+		reducedVfx = settings.reducedVfx,
+		showDamageText = settings.showDamageText,
+		cameraShake = settings.cameraShake,
+		locale = settings.locale,
+	}
+end
+
 local function copyStringStringMap(value: any): { [string]: string }
 	local copy: { [string]: string } = {}
 	if type(value) ~= "table" then
@@ -441,13 +482,27 @@ local function migrateV1ToV2(data: any): any
 	}
 end
 
+local function migrateV2ToV3(data: any): any
+	if type(data) ~= "table" then
+		return data
+	end
+	local nextData = migrateV1ToV2(data)
+	nextData.schemaVersion = 3
+	if isOptionalSettings(data.settings) and type(data.settings) == "table" then
+		nextData.settings = copySettings(data.settings)
+	else
+		nextData.settings = nil
+	end
+	return nextData
+end
+
 local DataConfig = {
 	storeName = "WildHunter_Player_v1",
 	studioScope = "studio",
 	liveScope = "live",
 	keyPrefix = "Player_",
 	default = {
-		schemaVersion = 2,
+		schemaVersion = 3,
 		gold = 0,
 		gems = 0,
 		hunterLevel = 1,
@@ -475,12 +530,13 @@ local DataConfig = {
 		equippedWeaponUid = nil,
 		equippedArmor = {},
 		equippedAccessories = {},
+		settings = nil,
 	} :: PlayerProfile,
 	check = function(value: any): (boolean, any)
 		if type(value) ~= "table" then
 			return false, value
 		end
-		local valid = value.schemaVersion == 2
+		local valid = value.schemaVersion == 3
 			and isCurrency(value.gold)
 			and isNonNegativeInt(value.gems)
 			and isPositiveInt(value.hunterLevel)
@@ -503,12 +559,17 @@ local DataConfig = {
 			and isOptionalString(value.equippedWeaponUid)
 			and isUidMap(value.equippedArmor, ARMOR_SLOT_SET)
 			and isUidMap(value.equippedAccessories, ACCESSORY_EQUIP_SET)
+			and isOptionalSettings(value.settings)
 		return valid, value
 	end,
 	migrations = {
 		{
 			backwardsCompatible = false,
 			migrate = migrateV1ToV2,
+		},
+		{
+			backwardsCompatible = false,
+			migrate = migrateV2ToV3,
 		},
 	},
 }

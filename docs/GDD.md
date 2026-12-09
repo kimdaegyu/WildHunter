@@ -5,22 +5,25 @@
 
 ---
 
-## 1. Roblox Viral Identity: Title & Thumbnail Concept
+## 1. Roblox Brand Identity: Title & Thumbnail Concept
 
 ### 1.1 Confirmed Global Title
-- **Primary Title (Global / `en-us`)**: **`STEAL & HUNT: Monster Eggs`**
-- **Korean Subtitle / Concept (`ko`)**: **알 훔치고 거대 괴수 사냥**
+- **Primary Title (Global / `en-us`)**: **`HUNT & TAME: Wild Beasts`**
+- **Korean Subtitle / Concept (`ko`)**: **거대 괴수 사냥 & 테이밍**
 - **Internal Project / Codebase Name**: `WildHunter` (stable across live subtitle updates like `[FLOOR 15]`, `[MYTHIC BOSS]`).
+- **Title Strategy & Positioning Rationale** *(Keep in mind for all future marketing/UX/feature planning)*:
+  1. **Algorithm Retention Alignment (No Clickbait Expectation Mismatch)**: Avoid clickbait `"Steal"` framing. Players who enter expecting brainrot-style stealing leave within 1–2 minutes or dislike upon encountering PvE hunting combat, which severely hurts Roblox recommendation signals (playtime, D1 retention, like ratio).
+  2. **Core Action-RPG Audience Fit**: Players who enjoy hunting and action RPGs (especially PC players) often skip games containing `"Steal"` as generic brainrot clones. `HUNT & TAME: Wild Beasts` accurately signals our core PvE hunt + beast-taming loop to the right long-term audience.
 
 ### 1.2 Thumbnail Concepts (A/B Testing)
-1. **Concept A — Egg Hook + Giant Beast Contrast (Primary CTR)**:
-   - Foreground: Hunter holding a glowing mythic Monster Egg in one arm and a massive Greatsword over the shoulder.
+1. **Concept A — Capture Cage Hook + Giant Beast Contrast (Primary CTR)**:
+   - Foreground: Hunter holding a massive Greatsword over the shoulder beside a **Mythic Beast Bone & Rune Capture Cage** with crimson aura and smoke seeping through the bars.
    - Background: Towering hunched bipedal beast emerging from an underground dungeon gate with glowing weak-point horns.
-   - Visual hook badge: `MYTHIC EGG!` / `x1000 GOLD`.
-2. **Concept B — Idle Dopamine + Big Numbers**:
-   - Player's Lobby Pen overflowing with hatched monsters pouring coins (`+12.5ab/s`) while the player strikes the Training Dummy in front of the gate with huge glowing mastery crit numbers.
+   - Visual hook badge: `MYTHIC BEAST!` / `x1000 GOLD`.
+2. **Concept B — Idle Taming Dopamine + Big Numbers**:
+   - Player's Lobby Pen overflowing with tamed 5-Grade beasts and glowing tiered Capture Cages pouring coins (`+12.5ab/s`) while the player strikes the Training Dummy in front of the gate with huge glowing mastery crit numbers.
 3. **Concept C — Hack-and-Slash Swarm vs Boss Gate**:
-   - Hunter unleashing a wide AoE cleave through 15+ dungeon mobs with glowing loot/eggs flying out, while the Boss Arena barrier glows ominously ahead.
+   - Hunter unleashing a wide AoE cleave through 15+ dungeon mobs with glowing loot and Capture Cages flying out, while the Boss Arena barrier glows ominously ahead.
 
 ---
 
@@ -28,21 +31,21 @@
 
 ```text
 [1F LOBBY: 12-Player Idle & Social Hub (Optional PVP)]
-  • Hatch eggs in Pen -> hatched monsters auto-generate Gold (up to 10^200)
+  • Place Capture Cages in Pen -> tame & release beasts to auto-generate Gold (up to 10^200)
   • Strike Training Dummy at Pen entrance -> Weapon Mastery % increases
-  • Spend Gold -> Upgrade Pen (slots/income/hatch) & Training Dummy (mastery gain)
+  • Spend Gold -> Upgrade Pen (slots/income/tame speed) & Training Dummy (mastery gain)
         │  Stronger Weapon Mastery + Idle Economy
         ▼
 [B1F–B15F DUNGEON FIELD: 4-Player Hack-and-Slash]
   • Vertical 500x500x500 stud floors (B1F = Floor 1 .. B15F = Floor 15)
-  • Fast mob clearing -> Hunter EXP, Crafting Mats, Monster Eggs
+  • Fast mob clearing -> Hunter EXP, Crafting Mats, Tiered Capture Cages
   • Hunter Level Up -> Unlocks higher Armor Parts & deeper Dungeon Floors
         │  Crafted Weapons & 8-Part Armor (2/4-Set) + Boss Access
         ▼
 [DUNGEON BOSS ARENA: Skill-Based Monster Hunter Action]
   • Hunched bipedal giant beast (R15 + attached hitboxes)
   • 4 Damage Axes: Damage / Stun / Knockdown / PartBreak
-  • Boss Kill & Part Breaks -> Random Accessories (5 slots), Mythic Eggs, Boss Mats
+  • Boss Kill & Part Breaks -> Random Accessories (5 slots), Mythic Capture Cages, Boss Mats
         └─────────────────────────────────────────────────────────────▲
 ```
 
@@ -60,7 +63,7 @@
 - **DataStore Validation**: Reject `NaN`, `math.huge`, negative values, and values above `1e250`.
 
 ### 3.2 Unified 5-Grade System (`GradeDataSheet`)
-A single **5-Grade** hierarchy applies consistently across **Hatched Pen Monsters**, **Weapons**, **Armor (8 Parts)**, and **Accessories (5 Slots)**:
+A single **5-Grade** hierarchy applies consistently across **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts)**, and **Accessories (5 Slots)**:
 
 | GradeId | English (`Source`) | Korean (`ko`) | Role / Scaling Axis |
 |---|---|---|---|
@@ -70,20 +73,33 @@ A single **5-Grade** hierarchy applies consistently across **Hatched Pen Monster
 | `4` | **Legendary** | 전설 | Deep-floor & boss chase tier |
 | `5` | **Mythic** | 신화 | Endgame chase tier (highest Pen gold & combat stats) |
 
-- **Hatched Pen Monsters**: When the player clicks a ready egg to hatch, both the monster species and its **Grade (1–5)** are rolled. Grade multiplies passive Gold/sec (`PenGoldPerSec × Grade.PenGoldMult`) and drives visual aura/UI framing.
+- **Tamed Pen Beasts**: When the player opens a ready Capture Cage to claim/tame it, both the beast species and its **Grade (1–5)** are rolled. Grade multiplies passive Gold/sec (`PenGoldPerSec × Grade.PenGoldMult`) and drives visual aura/UI framing.
 - **Weapons & Armor (Crafting Roll)**: Every time a player crafts a Weapon or Armor part, its **Grade (1–5)** is randomly rolled using `CraftGradeWeights` (driving Mythic-chase replayability and material sinks).
 - **Accessories (Boss Drop Roll)**: Boss kills drop Accessories with a randomly rolled **Grade (1–5)** (`GradeWeights`) plus rolled combat stats (`Damage`, `HP`, `CriRate`) multiplied by `Grade.EquipStatMult`.
-- **Instance Storage**: Hatched monsters, weapons, armor parts, and accessories are stored as individual instances carrying `{ templateId, gradeId, ... }`.
+- **Instance Storage**: Tamed beasts, weapons, armor parts, and accessories are stored as individual instances carrying `{ templateId, gradeId, ... }`.
 
-### 3.3 Pen (울타리) & Egg Hatching
-1. Defeat dungeon mobs/bosses to acquire **Monster Eggs**.
-2. Place an egg inside the player's **Pen** in the 1F Lobby.
-3. Wait for the egg's hatch timer (`HatchSeconds`, reduced by Pen upgrades).
-4. When ready, the **player clicks the egg** to hatch & claim it — the hatched monster receives a **Grade (1–5)**:
+### 3.3 Pen (울타리) & Tiered Capture Cages (등급별 포획 케이지)
+*(Internal schema/table names such as `EggDataSheet.xlsx`, `penEggs`, and `HatchSeconds` are retained for save compatibility; all player-facing presentation uses Capture Cages and Beast Taming.)*
+
+1. Defeat dungeon mobs/bosses to acquire **Capture Cages (포획 케이지)**.
+2. Place a Capture Cage inside the player's **Pen** in the 1F Lobby.
+3. Wait for the cage's taming timer (`HatchSeconds`, reduced by Pen upgrades).
+4. When ready, the **player clicks/interacts with the Capture Cage** to open & tame the beast — the beast receives a **Grade (1–5)**:
    - Choose to **Deploy in Pen** (if slot available) or **Store in Inventory**.
-5. Deployed monsters inside the Pen **automatically generate Gold** over time (`PenGoldPerSec × Grade.PenGoldMult × PenGoldMult`).
+5. Deployed beasts inside the Pen **automatically generate Gold** over time (`PenGoldPerSec × Grade.PenGoldMult × PenGoldMult`).
    - **Offline Gold Cap**: Gold continues accruing while offline up to **`OfflineGoldCapHours` (default 12h, tunable in `ConstDataSheet`)** and is presented in a claim popup on rejoin.
-6. Spend Gold to upgrade **Pen Level** (more monster slots, higher gold/sec multiplier, faster hatch speed).
+6. Spend Gold to upgrade **Pen Level** (more beast slots, higher gold/sec multiplier, faster tame speed).
+
+#### Capture Cage Visual Progression (Wood → Iron → Beast Bone & Rune)
+Higher-grade Capture Cages use visibly sturdier construction materials and emit intensifying grade-colored aura & smoke seeping out from between the cage bars:
+
+| GradeId | Tier | Cage Material & Silhouette | Aura / Smoke Through Bars |
+|---|---|---|---|
+| `1` | **Common** | **Wooden Cage** (나무 케이지 — rough timber bars & rope bindings) | Subtle dust/breath puffs; occasional rattle |
+| `2` | **Rare** | **Iron Cage** (철제 케이지 — riveted iron bars & padlock) | Cool blue (`#3B82F6`) mist/smoke seeping between bars |
+| `3` | **Epic** | **Heavy Forged Iron & Chain Cage** (강화 철제·사슬 케이지 — thick forged bars & binding chains) | Violet (`#A855F7`) aura particles & dense smoke drifting out |
+| `4` | **Legendary** | **Beast Bone & Rune Cage** (괴수 뼈·룬 케이지 — giant rib-bone bars & carved rune pillars) | Golden (`#F59E0B`) glowing runes + heat smoke & embers venting through bars |
+| `5` | **Mythic** | **Sovereign Bone & Abyssal Rune Cage** (고대 괴수 뼈·신화 룬 케이지 — horned bone frame + floating rune seals) | Intense crimson (`#EF4444`) rune core + swirling aura & dark smoke pouring out of the bars |
 
 ### 3.4 Training Dummy (목각인형) & Weapon Mastery
 - Positioned directly **in front of each player's Pen entrance** in the 1F Lobby.
@@ -217,7 +233,7 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
 
 | Milestone | Scope | Pure Logic + Lune Verification First |
 |---|---|---|
-| **M1 — Economy & Core Persistence** | BigNumber formatter (`10^200`), PlayerProfile save (`DocumentService`), Pen egg hatch & auto-gold loop, Training Dummy mastery & upgrades | `BigNumberRules`, `PenRules`, `MasteryRules`, `FacilityRules` + `tests/sim/IdleProgression.spec.luau` |
+| **M1 — Economy & Core Persistence** | BigNumber formatter (`10^200`), PlayerProfile save (`DocumentService`), Pen capture cage taming & auto-gold loop, Training Dummy mastery & upgrades | `BigNumberRules`, `PenRules`, `MasteryRules`, `FacilityRules` + `tests/sim/IdleProgression.spec.luau` |
 | **M2 — Combat Action Core** | 4 Weapon configs, Combo/Charge/Cancel/Input Buffer FSM, Attack Movement math, Soft Aim Assist, Combat Gauge, Skill Tree modifiers | `CombatActionFSM`, `WeaponMoveRules`, `SkillTreeRules`, `DamageRules` |
 | **M3 — Equipment & Hunter Progression** | Hunter Level EXP/unlocks, Crafting rules, 8-Part Armor + 2/4-Set bonus resolver, 5-Slot Boss Accessory roll generator | `EquipmentRules`, `SetBonusRules`, `CraftingRules`, `AccessoryRollRules` |
 | **M4 — Vertical Dungeon & Boss FSM** | 12-player Lobby PVP state, 4-player B1F–B15F dungeon session, 10s delayed HP scaling, Boss Arena barrier & respawn FSM, Weighted Random Target Selection, 4-axis Boss damage (HP/Stun/Knockdown/PartBreak) | `DungeonScalingRules`, `BossArenaFSM`, `TargetSelectionRules`, `BossCombatFSM` + `tests/sim/BossTimelines.spec.luau` |

@@ -21,6 +21,7 @@ local UITheme = require(script.Parent.UI.UITheme)
 local GradeCard = require(script.Parent.UI.Components.GradeCard)
 local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
+local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local TOAST_SECONDS = 2.5
 local CARD_SIZE = UDim2.fromOffset(188, 220)
@@ -681,6 +682,9 @@ local modal = ModalShell.create({
 	width = hud.modalWidth,
 	height = hud.modalHeight,
 	title = "",
+	onClose = function()
+		SoundManager.playCue("UiClose")
+	end,
 })
 
 local rail = Instance.new("Frame")
@@ -926,6 +930,7 @@ local function fireAction(action: string, body: { [string]: any })
 end
 
 local function fireWeapon(uid: string?)
+	SoundManager.playCue("UiClick")
 	local body: { [string]: any } = {}
 	if uid ~= nil then
 		body.weaponUid = uid
@@ -934,6 +939,7 @@ local function fireWeapon(uid: string?)
 end
 
 local function fireArmor(slot: string, uid: string?)
+	SoundManager.playCue("UiClick")
 	local body: { [string]: any } = {
 		slot = slot,
 	}
@@ -944,6 +950,7 @@ local function fireArmor(slot: string, uid: string?)
 end
 
 local function fireAccessory(slot: string, uid: string?)
+	SoundManager.playCue("UiClick")
 	local body: { [string]: any } = {
 		equipSlot = slot,
 	}
@@ -1330,8 +1337,12 @@ end
 
 local function presentToast(view: SyncView)
 	if not view.ok then
+		SoundManager.playCue("UiError")
 		showToast(tr(errorKey(view.reason)), UITheme.color(UIThemeTokens.COLORS.AccentCrimson))
 		return
+	end
+	if view.lastAction == "CraftWeapon" or view.lastAction == "CraftArmor" or view.lastAction == "UpgradeSkillNode" then
+		SoundManager.playCue("Upgrade")
 	end
 	if view.lastAction == "CraftWeapon" or view.lastAction == "CraftArmor" then
 		local crafted = view.crafted
@@ -1420,10 +1431,12 @@ local function openMenu(tab: TabId)
 	render()
 	if not modal:isOpen() then
 		modal:open()
+		SoundManager.playCue("UiOpen")
 	end
 end
 
 local function selectTab(tab: TabId)
+	SoundManager.playCue("UiClick")
 	activeTab = tab
 	render()
 end

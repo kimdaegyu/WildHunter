@@ -1,10 +1,10 @@
 # WildHunter — AI Agent Constitution (SSOT)
 
 ## Project Identity
-- **Game Title**: `STEAL & HUNT: Monster Eggs` (Internal codebase: `WildHunter`)
+- **Game Title**: `HUNT & TAME: Wild Beasts` (Internal codebase: `WildHunter`)
 - **Repository**: `https://github.com/kimdaegyu/WildHunter` (default branch: `main`; never push without explicit user instruction)
 - **Three Pillars** (Roblox global action-idle RPG):
-  1. **Viral Hook & Idle Growth**: Steal/hatch eggs & raise 5-Grade companions in 1F Pen for continuous idle Gold (up to `10^200`) + Training Dummy weapon mastery.
+  1. **Hunt, Capture & Tame Idle Growth**: Capture wild beasts in tiered Capture Cages (Wood → Iron → Beast Bone & Rune with grade aura/smoke through the bars), tame & raise 5-Grade companions in 1F Pen for continuous idle Gold (up to `10^200`) + Training Dummy weapon mastery.
   2. **Hack-and-Slash Field**: Fast Diablo-style mob-clearing across vertical B1F–B15F dungeons (4 players/floor).
   3. **Skill-Based Boss Hunting**: Monster Hunter-style boss combat (telegraphs, i-frame dodges, weak points, 4 damage axes & part breaks).
 
@@ -25,7 +25,8 @@
 - **Global Content Pipeline Rules**:
   - **Localization**: Default English (`Source` / `en-us`), authored in English + Korean (`ko`) during dev (extensible to more locales later). Never hardcode player-facing UI strings; use `LocalizationKeys` + `src/localization/WildHunter.csv`.
   - **Excel-Driven Data**: Manage gameplay data sheets in `src/ReplicatedStorage/Shared/Table/*.xlsx`; run `scripts/sync-content.ps1` to serialize `.txt` and sync keys.
-  - **Atlas Mandatory for Scaling Images**: Any image set that grows to dozens+ assets (items, monsters, eggs, pets, weapons) MUST be packed into 1024×1024 atlases via `assets/atlases/atlas-config.json` + `scripts/build_atlases.py` — never load individually.
+  - **Atlas Mandatory for Scaling Images**: Any image set that grows to dozens+ assets (items, monsters, capture cages, companions, weapons) MUST be packed into 1024×1024 atlases via `assets/atlases/atlas-config.json` + `scripts/build_atlases.py` — never load individually.
+  - **Capture Cage Naming Policy**: All player-facing UI, localization (`WildHunter.csv`), 3D visuals, and new design specs use **Capture Cage / Tame** (`포획 케이지 / 테이밍`) terminology — never "Steal" or "patterned eggs". Internal legacy identifiers (`EggDataSheet.xlsx`, `penEggs`, `EggSlot_1..4`, `PlaceStarterEgg`, `HatchEgg`) remain unchanged to preserve DataStore v2 save compatibility.
 - **Cross-Platform Responsive UI (Mobile Phone, Tablet/Pad, PC High-Res & Windowed Mode)**:
   - Every `ScreenGui` MUST use `ReplicatedStorage.Core.ResponsiveCanvas` (`ScreenInsets = DeviceSafeInsets`, virtual `1920×1080` canvas driven by pure `Shared.Rules.ResponsiveUiRules`) so UI proportions stay identical across Mobile, Tablet, 1080p/1440p/4K PC, and resizable Windows without clipping or overlapping.
   - Reserve Bottom-Right (`Y >= 0.66`) for Mobile Jump/Combat Touch buttons; never place non-combat HUD buttons there.

@@ -4,14 +4,14 @@
 WildHunter connects three gameplay loops through a single data-driven economy:
 
 ```text
-[Idle Loop: Steal/Hatch Eggs & Companions]
+[Idle Loop: Capture Cages, Tame & Raise Beasts]
         │  passive income + companion power multipliers
         ▼
 [Field Loop: Hack-and-Slash Zone Farming]
-        │  fast mob clears -> crafting mats, boss keys, rare eggs
+        │  fast mob clears -> crafting mats, boss keys, rare capture cages
         ▼
 [Boss Loop: Monster Hunter Skill Arena]
-        │  part breaks & skill clear -> mythic eggs, endgame weapons, next zone unlock
+        │  part breaks & skill clear -> mythic capture cages, endgame weapons, next zone unlock
         └─────────────────────────────────────────────────────────────▲
 ```
 
@@ -34,9 +34,9 @@ WildHunter connects three gameplay loops through a single data-driven economy:
 - `Rules` -> may require `Config`, `Util` (never `Domain` or `Adapters`)
 
 ## 3. Data-Driven Content & Global Localization Strategy
-- **Excel First**: Tunable data (items, eggs, pets, zones, mob waves, boss patterns, weapons) is authored in `src/ReplicatedStorage/Shared/Table/*.xlsx` and serialized to `.txt` StringValues by `python scripts/sync_tables.py`.
+- **Excel First**: Tunable data (items, capture cages via `EggDataSheet.xlsx`, companions, zones, mob waves, boss patterns, weapons, and audio cues via `SoundDataSheet.xlsx`) is authored in `src/ReplicatedStorage/Shared/Table/*.xlsx` and serialized to `.txt` StringValues by `python scripts/sync_tables.py`.
 - **Global Localization**: Primary source language is English (`en-us`), with English (`Source`) + Korean (`ko`) maintained during development and extra locale columns (`ja`, `es`, `pt`, ...) appendable later without code changes. All UI strings go through `ReplicatedStorage.Core.Localization` + `LocalizationKeys`.
-- **Atlas Policy**: High-volume 2D assets (item icons, monster icons, egg/pet portraits) MUST use 1024×1024 sprite atlases built by `scripts/build_atlases.py` and loaded via `ReplicatedStorage.Core.AtlasUtil`.
+- **Atlas Policy**: High-volume 2D assets (item icons, monster icons, capture cage/companion portraits) MUST use 1024×1024 sprite atlases built by `scripts/build_atlases.py` and loaded via `ReplicatedStorage.Core.AtlasUtil`.
 - **Persistence**: Uses `DocumentService v1.2.2` (`ServerStorage.Packages.DocumentService`) + `Server.Core.PlayerStore` / `DataConfig` ported from `CoreTemplate`.
 
 ## 4. Network & Performance Boundaries

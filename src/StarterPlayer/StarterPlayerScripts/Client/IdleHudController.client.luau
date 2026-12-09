@@ -5,6 +5,7 @@
 local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local ItemIconUtil = require(ReplicatedStorage.Core.ItemIconUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
@@ -13,12 +14,17 @@ local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
+local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local UITheme = require(script.Parent.UI.UITheme)
+local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local PopButton = require(script.Parent.UI.Components.PopButton)
+local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local GOLD_ITEM_ID = 1
+local LOBBY_NAME = "WildHunterLobby"
 local LAYOUT = ResponsiveUiRules.LOBBY_HUD
 
 local WEAPON_NAME_KEYS: { [string]: string } = {
@@ -41,6 +47,7 @@ type IdleSnapshot = {
 	activeWeaponType: string?,
 	eggs: { any }?,
 	deployedMonsters: { any }?,
+	inventoryMonsters: { any }?,
 	pvpEnabled: boolean?,
 	offlineEarned: number?,
 }
@@ -369,6 +376,7 @@ local function makeAction(
 		maxTextSize = 24,
 		minTextSize = 11,
 		onActivated = function()
+			SoundManager.playCue("UiClick")
 			actionEvent:FireServer(actionName)
 		end,
 	})
@@ -391,6 +399,7 @@ local actionHandles: { PopButton.PopButtonHandle } = {
 }
 
 local snapshot: IdleSnapshot? = nil
+local prevIdleAudio: AudioZoneRules.IdleAudioSnapshot? = nil
 local toastAmount = 0
 local toastToken = 0
 local toastLatched = false
@@ -503,12 +512,33 @@ local function showOffline(amount: number)
 	end)
 end
 
+local function listCount(value: { any }?): number
+	if type(value) == "table" then
+		return #value
+	end
+	return 0
+end
+
 local function acceptSnapshot(value: unknown)
 	if type(value) ~= "table" then
 		return
 	end
 	snapshot = value :: IdleSnapshot
-	local earned = finite((value :: any).offlineEarned, 0)
+	local current = snapshot :: IdleSnapshot
+	local earnedRaw = (value :: any).offlineEarned
+	local nextIdleAudio: AudioZoneRules.IdleAudioSnapshot = {
+		penLevel = finite(current.penLevel, 1),
+		dummyLevel = finite(current.dummyLevel, 1),
+		eggCount = listCount(current.eggs),
+		totalMonsterCount = listCount(current.deployedMonsters) + listCount(current.inventoryMonsters),
+		offlineEarned = if type(earnedRaw) == "number" then earnedRaw else nil,
+	}
+	local cues = AudioZoneRules.detectIdleTransitionCues(prevIdleAudio, nextIdleAudio, toastLatched)
+	for _, cue in cues do
+		SoundManager.playCue(cue)
+	end
+	prevIdleAudio = nextIdleAudio
+	local earned = finite(earnedRaw, 0)
 	if earned > 0 then
 		showOffline(earned)
 	end
@@ -527,6 +557,71 @@ local stopLocale = Localization.onChanged(function()
 	render()
 end)
 
+local workspaceWatch: RBXScriptConnection? = nil
+local cageWatch: RBXScriptConnection? = nil
+local stopVfxSettings: (() -> ())? = nil
+
+local function isUnderCaptureCage(inst: Instance): boolean
+	local current: Instance? = inst.Parent
+	while current ~= nil and current.Name ~= LOBBY_NAME do
+		if current.Name == "CaptureCage" then
+			return true
+		end
+		current = current.Parent
+	end
+	return false
+end
+
+local function applyEmitterQuality(emitter: ParticleEmitter, reducedVfx: boolean)
+	local stored = emitter:GetAttribute("BaseRate")
+	local baseRate = emitter.Rate
+	if type(stored) == "number" and stored == stored and stored > -math.huge and stored < math.huge then
+		baseRate = stored
+	elseif stored == nil then
+		emitter:SetAttribute("BaseRate", emitter.Rate)
+		baseRate = emitter.Rate
+	end
+	emitter.Rate = SettingsRules.effectiveVfxRate(baseRate, reducedVfx)
+end
+
+local function applyLobbyVfxQuality(reducedVfx: boolean)
+	local lobby = Workspace:FindFirstChild(LOBBY_NAME)
+	if lobby == nil then
+		return
+	end
+	for _, descendant in lobby:GetDescendants() do
+		if descendant:IsA("ParticleEmitter") and isUnderCaptureCage(descendant) then
+			applyEmitterQuality(descendant, reducedVfx)
+		end
+	end
+end
+
+local function watchLobby(lobby: Instance)
+	if cageWatch ~= nil then
+		cageWatch:Disconnect()
+		cageWatch = nil
+	end
+	applyLobbyVfxQuality(ClientSettingsStore.get().reducedVfx)
+	cageWatch = lobby.DescendantAdded:Connect(function(descendant)
+		if descendant:IsA("ParticleEmitter") and isUnderCaptureCage(descendant) then
+			applyEmitterQuality(descendant, ClientSettingsStore.get().reducedVfx)
+		end
+	end)
+end
+
+local existingLobby = Workspace:FindFirstChild(LOBBY_NAME)
+if existingLobby ~= nil then
+	watchLobby(existingLobby)
+end
+workspaceWatch = Workspace.ChildAdded:Connect(function(child)
+	if child.Name == LOBBY_NAME then
+		watchLobby(child)
+	end
+end)
+stopVfxSettings = ClientSettingsStore.onChanged(function(nextSettings)
+	applyLobbyVfxQuality(nextSettings.reducedVfx)
+end)
+
 local cleaned = false
 local function cleanup()
 	if cleaned then
@@ -534,6 +629,18 @@ local function cleanup()
 	end
 	cleaned = true
 	stopLocale()
+	if stopVfxSettings ~= nil then
+		stopVfxSettings()
+		stopVfxSettings = nil
+	end
+	if workspaceWatch ~= nil then
+		workspaceWatch:Disconnect()
+		workspaceWatch = nil
+	end
+	if cageWatch ~= nil then
+		cageWatch:Disconnect()
+		cageWatch = nil
+	end
 	for _, connection in connections do
 		connection:Disconnect()
 	end

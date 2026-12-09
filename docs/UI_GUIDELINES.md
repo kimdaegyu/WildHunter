@@ -42,10 +42,10 @@ Always anchor persistent HUD zones to screen edges/corners using **Scale-based p
 
 | Zone | `AnchorPoint` | `Position` (in `CanvasRoot`) | Purpose | Touch/Mobile Rule |
 |---|---|---|---|---|
-| **Top-Center** | `(0.5, 0)` | `UDim2.new(0.5, 0, 0, 14)` | Compact status strip (Lv, Mastery, Eggs, Pen), Boss HP bar, temporary Toast/Offline banner | Keep height `<= 90` design px (`<= 8.3%` of height) so center 3D view stays wide open |
+| **Top-Center** | `(0.5, 0)` | `UDim2.new(0.5, 0, 0, 14)` | Compact status strip (Lv, Mastery, Cages, Pen), Boss HP bar, temporary Toast/Offline banner | Keep height `<= 90` design px (`<= 8.3%` of height) so center 3D view stays wide open |
 | **Left-Middle Rail** | `(0, 0.5)` | `UDim2.new(0, 24, 0.46, 0)` | Primary menu buttons (Shop, Index, Equipment, Skill Tree) | Keep bottom edge above `Y = 0.68` to clear mobile thumbstick |
 | **Bottom-Left** | `(0, 1)` | `UDim2.new(0, 24, 1, -20)` | Primary currency display (`Gold`, `+Gold/s`, `Gems`) — compact & non-interactive | Keep compact (`<= 320 × 96` design px) and `Active = false` so touch drag passes through |
-| **Right-Middle Rail** | `(1, 0.5)` | `UDim2.new(1, -24, 0.43, 0)` | Quick actions (Lobby actions, Egg/Pet/Craft shortcuts, PVP toggle) | **MUST end above `Y = 0.66`** so it NEVER overlaps the Mobile Jump / Combat Touch buttons! |
+| **Right-Middle Rail** | `(1, 0.5)` | `UDim2.new(1, -24, 0.43, 0)` | Quick actions (Lobby actions, Cage/Beast/Craft shortcuts, PVP toggle) | **MUST end above `Y = 0.66`** so it NEVER overlaps the Mobile Jump / Combat Touch buttons! |
 | **Bottom-Right (Reserved)** | `(1, 1)` | `UDim2.new(1, -24, 1, -20)` | **Mobile Touch Combat & Jump Zone** (`Y = 0.66..1.0`, `X = 0.72..1.0`) | NEVER place non-combat lobby buttons here! Reserve for Jump, Attack, Dodge, Q/E/R touch buttons (`InputMode.get() == "Touch"`) |
 | **Bottom-Center** | `(0.5, 1)` | `UDim2.new(0.5, 0, 1, -18)` | Weapon/Skill hotbar & Combat Gauge bar | Keep height `<= 120` design px and width `<= 680` design px |
 | **Center Modal** | `(0.5, 0.5)` | `UDim2.fromScale(0.5, 0.5)` | Shops, Workbench, Equipment, Boss Settlement modals | Max safe box `1280 × 860` design px (fits inside guaranteed `1920 × 1080` minimum virtual bounds on every device!) |
@@ -72,12 +72,12 @@ Because mobile scales down to `~0.35×` of `1920 × 1080`, desktop-web font size
 
 ## 4. 3D World `BillboardGui` Rule (Stud-Scaled Only!)
 
-**NEVER** use pixel offsets (`UDim2.fromOffset(220, 48)`) on 3D world `BillboardGui`s (`TrainingDummy`, `DungeonPortal`, `OwnerSign`, Eggs, Companions, Mob/Boss overhead bars):
+**NEVER** use pixel offsets (`UDim2.fromOffset(220, 48)`) on 3D world `BillboardGui`s (`TrainingDummy`, `DungeonPortal`, `OwnerSign`, Capture Cages, Companions, Mob/Boss overhead bars):
 - A `220px`-wide pixel billboard looks fine on a `1920px` PC screen (`11%` width), but covers **`30%+` of an iPhone screen** and visually explodes across the horizon!
 - **Mandatory Standard**: Size every 3D `BillboardGui` in **studs (`UDim2.fromScale(studsW, studsH)`)** so it scales naturally with 3D perspective and viewport height across Mobile, Tablet, and 4K PC:
   - Major Landmark (`DungeonPortal`): `UDim2.fromScale(12, 2.6)`, `MaxDistance = 140`
   - NPC / Dummy / Plot Sign: `UDim2.fromScale(7.5, 1.8)`, `MaxDistance = 90`
-  - Small Props (Eggs / Companions): `UDim2.fromScale(5.5, 1.5)`, `MaxDistance = 65`
+  - Small Props (Capture Cages / Companions): `UDim2.fromScale(5.5, 1.5)`, `MaxDistance = 65`
 - Inside the `BillboardGui`, set `TextLabel.Size = UDim2.fromScale(1, 1)` and `TextScaled = true` (with optional `UITextSizeConstraint` `MaxTextSize = 36`).
 
 ---
@@ -106,7 +106,7 @@ All production UI screens MUST inherit colors, corners, strokes, and gradients f
 | **Deep Inset** | `SurfaceInset` | `#0F172A` | `(15, 23, 42)` | Bar shells, stat pills, recessed inputs |
 | **Outline Stroke** | `StrokeDark` | `#090D16` | `(9, 13, 22)` | Mandatory crisp dark outer stroke (`2–3.5px`) on panels, buttons, text |
 | **Inner Rim** | `StrokeRim` | `#334155` | `(51, 65, 85)` | Subtle inner slate rim on dark containers |
-| **Primary CTA (20%)** | `AccentEmerald` | `#22C55E` | `(34, 197, 94)` | Hatch, Upgrade, Equip, Enter Dungeon (`#4ADE80` top / `#15803D` bottom / `#14532D` 3D lip) |
+| **Primary CTA (20%)** | `AccentEmerald` | `#22C55E` | `(34, 197, 94)` | Tame Cage, Upgrade, Equip, Enter Dungeon (`#4ADE80` top / `#15803D` bottom / `#14532D` 3D lip) |
 | **Reward / Gold (10%)** | `AccentGold` | `#FFB800` | `(255, 184, 0)` | Modal ribbons, Gold (`10^200`), Mastery, Claim (`#FDE047` top / `#D97706` bottom / `#78350F` lip) |
 | **Combat / Action (5%)** | `AccentCyan` | `#06B6D4` | `(6, 182, 212)` | Combat Gauge (`Q`), Craft/Skill CTA, Dodge i-frame (`#67E8F9` top / `#0E7490` bottom / `#164E63` lip) |
 | **Danger / Boss (5%)** | `AccentCrimson` | `#EF4444` | `(239, 68, 68)` | Boss HP bar, PVP ON, Close `X`, Sell/Danger (`#FCA5A5` top / `#B91C1C` bottom / `#7F1D1D` lip) |

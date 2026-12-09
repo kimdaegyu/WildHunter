@@ -8,7 +8,7 @@ description: >-
 
 # Asset Integration Spec (Tripo + NoCapMoCap)
 
-Use this skill whenever adding a new monster, boss, weapon, egg, pet model, or combat animation to WildHunter.
+Use this skill whenever adding a new monster, boss, weapon, capture cage, companion model, or combat animation to WildHunter.
 
 ## Procedure
 1. **Load Contract**: Read `docs/ASSET_SPEC.md` before writing any model/animation binding code or prefab checklist.

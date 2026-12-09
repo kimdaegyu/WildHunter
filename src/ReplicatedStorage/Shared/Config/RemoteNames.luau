@@ -13,6 +13,8 @@ local RemoteNames = {
 	FieldLootNotify = "FieldLootNotify",
 	EquipmentAction = "EquipmentAction",
 	EquipmentStateSync = "EquipmentStateSync",
+	SettingsAction = "SettingsAction",
+	SettingsStateSync = "SettingsStateSync",
 }
 
 return RemoteNames

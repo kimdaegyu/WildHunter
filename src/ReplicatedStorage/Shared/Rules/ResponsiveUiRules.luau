@@ -49,6 +49,7 @@ export type CombatHudLayout = {
 export type DungeonHudLayout = {
 	topLeftAction: Rect,
 	bossHud: Rect,
+	bossCallout: Rect,
 	floorModal: Rect,
 }
 
@@ -60,6 +61,11 @@ export type EquipmentHudLayout = {
 export type PenRosterHudLayout = {
 	openButton: Rect,
 	rosterModal: Rect,
+}
+
+export type SettingsHudLayout = {
+	openButton: Rect,
+	settingsModal: Rect,
 }
 
 ResponsiveUiRules.DESIGN_WIDTH = 1920
@@ -109,6 +115,9 @@ ResponsiveUiRules.DUNGEON_HUD = {
 	bossHudOffsetY = 98,
 	bossHudWidth = 760,
 	bossHudHeight = 134,
+	bossCalloutOffsetY = 242, -- 10px below bossHud (98 + 134 + 10)
+	bossCalloutWidth = 460,
+	bossCalloutHeight = 46,
 	floorModalWidth = 1120,
 	floorModalHeight = 760,
 }
@@ -134,6 +143,17 @@ ResponsiveUiRules.PEN_ROSTER_HUD = {
 	topLeftHeight = 56,
 	modalWidth = 1240,
 	modalHeight = 820,
+}
+
+-- Top-right Settings button symmetric with DUNGEON_HUD.topLeftAction (y = 14..70),
+-- well above LOBBY_HUD.rightActionRail (y >= 258 on 1080h), plus centered 760x680 modal.
+ResponsiveUiRules.SETTINGS_HUD = {
+	topRightMarginX = 24,
+	topRightMarginY = 14,
+	topRightWidth = 220,
+	topRightHeight = 56,
+	modalWidth = 760,
+	modalHeight = 680,
 }
 
 local function finitePositive(value: number?, fallback: number): number
@@ -350,6 +370,18 @@ function ResponsiveUiRules.computeDungeonHudLayout(metrics: CanvasMetrics): Dung
 			cfg.bossHudWidth,
 			cfg.bossHudHeight
 		),
+		bossCallout = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0,
+			0.5,
+			0,
+			0,
+			cfg.bossCalloutOffsetY,
+			cfg.bossCalloutWidth,
+			cfg.bossCalloutHeight
+		),
 		floorModal = ResponsiveUiRules.resolveAnchoredRect(
 			w,
 			h,
@@ -415,6 +447,38 @@ function ResponsiveUiRules.computePenRosterHudLayout(metrics: CanvasMetrics): Pe
 			cfg.topLeftHeight
 		),
 		rosterModal = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0.5,
+			0.5,
+			0,
+			0.5,
+			0,
+			cfg.modalWidth,
+			cfg.modalHeight
+		),
+	}
+end
+
+function ResponsiveUiRules.computeSettingsHudLayout(metrics: CanvasMetrics): SettingsHudLayout
+	local cfg = ResponsiveUiRules.SETTINGS_HUD
+	local w = metrics.virtualWidth
+	local h = metrics.virtualHeight
+	return {
+		openButton = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			1,
+			0,
+			1,
+			-cfg.topRightMarginX,
+			0,
+			cfg.topRightMarginY,
+			cfg.topRightWidth,
+			cfg.topRightHeight
+		),
+		settingsModal = ResponsiveUiRules.resolveAnchoredRect(
 			w,
 			h,
 			0.5,

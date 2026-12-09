@@ -21,6 +21,7 @@ local localTable: LocalizationTable? = nil
 local localEntries: { [string]: any } = {}
 local localTranslators: { [string]: Translator } = {}
 local activeLocale: string? = nil
+local manualLocale: string? = nil
 local localeWatchStarted = false
 local watchedTranslator: Translator? = nil
 local translatorLocaleConnection: RBXScriptConnection? = nil
@@ -105,7 +106,7 @@ local function fetchTranslator(player: Player): Translator?
 	if not IS_SERVER and player == Players.LocalPlayer then
 		watchPlayerLocale(player)
 		watchTranslator(player, translator)
-		if typeof(reported) == "string" and reported ~= "" then
+		if manualLocale == nil and typeof(reported) == "string" and reported ~= "" then
 			adoptLocale(translatorLocale)
 		end
 	end
@@ -343,7 +344,9 @@ watchTranslator = function(player: Player, translator: Translator)
 		end
 		translatorCache[player] = nil
 		translatorLocales[player] = nil
-		adoptLocale(reported)
+		if manualLocale == nil then
+			adoptLocale(reported)
+		end
 	end)
 end
 
@@ -358,7 +361,7 @@ watchPlayerLocale = function(player: Player)
 		defer(function()
 			local translator = fetchTranslator(player)
 			local reported = if translator ~= nil then (translator :: any).LocaleId else nil
-			if typeof(reported) ~= "string" or reported == "" then
+			if manualLocale == nil and (typeof(reported) ~= "string" or reported == "") then
 				adoptLocale(accountLocale(player))
 			end
 		end)
@@ -376,7 +379,7 @@ watchPlayerLocale = function(player: Player)
 			local reported = if current ~= nil then (current :: any).LocaleId else nil
 			if typeof(reported) == "string" and reported ~= "" then
 				local nextLocale = normalizeLocale(reported)
-				if nextLocale ~= activeLocale then
+				if manualLocale == nil and nextLocale ~= activeLocale then
 					translatorCache[player] = nil
 					translatorLocales[player] = nil
 					adoptLocale(nextLocale)
@@ -384,6 +387,21 @@ watchPlayerLocale = function(player: Player)
 			end
 		end
 	end)
+end
+
+function Localization.setLocale(locale: string?)
+	local previous = activeLocale
+	if locale == nil or locale == "" then
+		manualLocale = nil
+		adoptLocale(accountLocale(resolvePlayer(nil)))
+	else
+		local normalized = normalizeLocale(locale)
+		manualLocale = normalized
+		adoptLocale(normalized)
+	end
+	if activeLocale == previous then
+		fireChanged()
+	end
 end
 
 function Localization.onChanged(callback: () -> ()): () -> ()

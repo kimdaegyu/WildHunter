@@ -23,6 +23,7 @@ KEYS_LUAU = ROOT / "src" / "ReplicatedStorage" / "Core" / "LocalizationKeys.luau
 
 REQUIRED_HEADERS = ["Key", "Source", "Context", "Example", "ko"]
 KEY_COLUMN_SUFFIX = "Key"
+NON_LOCALIZATION_KEY_COLUMNS = {"SoundKey"}
 PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
 
 
@@ -65,7 +66,14 @@ def collect_table_keys(table_dir: Path) -> set[str]:
         reader = csv.DictReader(io.StringIO(text))
         if not reader.fieldnames:
             continue
-        key_cols = [col for col in reader.fieldnames if col and col != KEY_COLUMN_SUFFIX and col.endswith(KEY_COLUMN_SUFFIX)]
+        key_cols = [
+            col
+            for col in reader.fieldnames
+            if col
+            and col != KEY_COLUMN_SUFFIX
+            and col not in NON_LOCALIZATION_KEY_COLUMNS
+            and col.endswith(KEY_COLUMN_SUFFIX)
+        ]
         if not key_cols:
             continue
         for row in reader:

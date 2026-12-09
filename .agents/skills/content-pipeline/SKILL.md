@@ -3,12 +3,12 @@ name: content-pipeline
 description: >-
   Manage WildHunter's Excel (.xlsx) data sheet serialization, global EN+KO
   localization CSV sync, CoreTemplate persistence, and multi-category 1024x1024
-  sprite atlas pipeline (items, monsters, eggs, pets, weapons).
+  sprite atlas pipeline (items, monsters, capture cages, companions, weapons).
 ---
 
 # Content, Localization & Atlas Pipeline
 
-Use this skill whenever adding or updating Excel data tables, localization strings, or high-volume image categories (icons, monster portraits, eggs, pets, weapons).
+Use this skill whenever adding or updating Excel data tables, localization strings, or high-volume image categories (icons, monster portraits, capture cages, companions, weapons).
 
 ## 1. Excel Data Sheet Workflow (`.xlsx` -> `.txt`)
 1. Place or edit `.xlsx` files in `src/ReplicatedStorage/Shared/Table/` (Row 1 = unique non-empty column headers, positive integer `Id` column recommended).
@@ -34,7 +34,7 @@ Use this skill whenever adding or updating Excel data tables, localization strin
    ```
 
 ## 3. High-Volume Image Atlas Workflow (No Individual Image Loading)
-1. For any image set expected to grow beyond ~10 assets (items, monsters, bosses, eggs, pets, weapons), add an entry in `assets/atlases/atlas-config.json`:
+1. For any image set expected to grow beyond ~10 assets (items, monsters, bosses, capture cages, companions, weapons), add an entry in `assets/atlases/atlas-config.json`:
    - 64×64 icons: `cellSize = 64, grid = 16, padding = 2` (256 sprites/page)
    - 128×128 monster/pet portraits: `cellSize = 128, grid = 8, padding = 4` (64 sprites/page)
    - 256×256 boss banners: `cellSize = 256, grid = 4, padding = 4` (16 sprites/page)

@@ -143,6 +143,7 @@ return function(t: any)
 			local dungeonRects = {
 				{ name = "topLeftAction", rect = dungeon.topLeftAction },
 				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "bossCallout", rect = dungeon.bossCallout },
 				{ name = "floorModal", rect = dungeon.floorModal },
 			}
 			local reserved = {
@@ -163,8 +164,11 @@ return function(t: any)
 			assert.truthy(dungeon.floorModal.w <= 1280, device.name .. " floor modal width")
 			assert.truthy(dungeon.floorModal.h <= 860, device.name .. " floor modal height")
 
-			for _, hudName in { "topLeftAction", "bossHud" } do
-				local hudRect = if hudName == "topLeftAction" then dungeon.topLeftAction else dungeon.bossHud
+			for _, hudName in { "topLeftAction", "bossHud", "bossCallout" } do
+				local hudRect = if hudName == "topLeftAction"
+					then dungeon.topLeftAction
+					elseif hudName == "bossCallout" then dungeon.bossCallout
+					else dungeon.bossHud
 				for _, reservedEntry in reserved do
 					assert.falsy(
 						ResponsiveUiRules.rectsOverlap(hudRect, reservedEntry.rect),
@@ -195,6 +199,7 @@ return function(t: any)
 				{ name = "touchPad", rect = combat.touchPad },
 				{ name = "topLeftAction", rect = dungeon.topLeftAction },
 				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "bossCallout", rect = dungeon.bossCallout },
 			}
 
 			assert.truthy(
@@ -263,6 +268,7 @@ return function(t: any)
 				{ name = "touchPad", rect = combat.touchPad },
 				{ name = "topLeftAction", rect = dungeon.topLeftAction },
 				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "bossCallout", rect = dungeon.bossCallout },
 				{ name = "floorModal", rect = dungeon.floorModal },
 				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
 				{ name = "equipmentModal", rect = equipment.equipmentModal },
@@ -307,6 +313,153 @@ return function(t: any)
 				assert.falsy(
 					ResponsiveUiRules.rectsOverlap(pen.rosterModal, reservedEntry.rect),
 					device.name .. " overlap: rosterModal vs " .. reservedEntry.name
+				)
+			end
+		end
+	end)
+
+	t.test("places the settings button at the top-right and centers the settings modal", function()
+		assert.equal(ResponsiveUiRules.SETTINGS_HUD.topRightMarginX, 24)
+		assert.equal(ResponsiveUiRules.SETTINGS_HUD.topRightMarginY, 14)
+		assert.equal(ResponsiveUiRules.SETTINGS_HUD.topRightWidth, 220)
+		assert.equal(ResponsiveUiRules.SETTINGS_HUD.topRightHeight, 56)
+		assert.equal(ResponsiveUiRules.SETTINGS_HUD.modalWidth, 760)
+		assert.equal(ResponsiveUiRules.SETTINGS_HUD.modalHeight, 680)
+		assert.truthy(ResponsiveUiRules.SETTINGS_HUD.modalWidth <= 1280)
+		assert.truthy(ResponsiveUiRules.SETTINGS_HUD.modalHeight <= 860)
+
+		local m = ResponsiveUiRules.computeCanvas(1920, 1080)
+		local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+		local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+		local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
+		assert.near(settings.openButton.x, 1920 - 24 - 220, 1e-4)
+		assert.near(settings.openButton.y, 14, 1e-4)
+		assert.near(settings.openButton.w, 220, 1e-4)
+		assert.near(settings.openButton.h, 56, 1e-4)
+		assert.near(settings.openButton.y, dungeon.topLeftAction.y, 1e-4)
+		assert.near(settings.openButton.h, dungeon.topLeftAction.h, 1e-4)
+		assert.near(settings.openButton.x + settings.openButton.w, 1920 - dungeon.topLeftAction.x, 1e-4)
+		assert.truthy(settings.openButton.y + settings.openButton.h <= lobby.rightActionRail.y)
+		assert.near(settings.settingsModal.w, 760, 1e-4)
+		assert.near(settings.settingsModal.h, 680, 1e-4)
+		assert.near(settings.settingsModal.x, (1920 - 760) / 2, 1e-4)
+		assert.near(settings.settingsModal.y, (1080 - 680) / 2, 1e-4)
+	end)
+
+	t.test("keeps the settings HUD inside the canvas and clear of every other HUD cluster", function()
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local combat = ResponsiveUiRules.computeCombatHudLayout(m)
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+			local equipment = ResponsiveUiRules.computeEquipmentHudLayout(m)
+			local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
+			local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
+			local buttonReserved = {
+				{ name = "topStatus", rect = lobby.topStatus },
+				{ name = "offlineBanner", rect = lobby.offlineBanner },
+				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "rightActionRail", rect = lobby.rightActionRail },
+				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
+				{ name = "bottomHotbar", rect = combat.bottomHotbar },
+				{ name = "touchPad", rect = combat.touchPad },
+				{ name = "topLeftAction", rect = dungeon.topLeftAction },
+				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "bossCallout", rect = dungeon.bossCallout },
+				{ name = "floorModal", rect = dungeon.floorModal },
+				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
+				{ name = "equipmentModal", rect = equipment.equipmentModal },
+				{ name = "penOpenButton", rect = pen.openButton },
+				{ name = "rosterModal", rect = pen.rosterModal },
+			}
+			-- Centered modals and the boss gauge share the safe center band and are not shown together.
+			local modalReserved = {
+				{ name = "topStatus", rect = lobby.topStatus },
+				{ name = "offlineBanner", rect = lobby.offlineBanner },
+				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "rightActionRail", rect = lobby.rightActionRail },
+				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
+				{ name = "bottomHotbar", rect = combat.bottomHotbar },
+				{ name = "touchPad", rect = combat.touchPad },
+				{ name = "topLeftAction", rect = dungeon.topLeftAction },
+				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
+				{ name = "penOpenButton", rect = pen.openButton },
+				{ name = "openButton", rect = settings.openButton },
+			}
+
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(settings.openButton, m.virtualWidth, m.virtualHeight),
+				device.name .. " inside: openButton"
+			)
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(settings.settingsModal, m.virtualWidth, m.virtualHeight),
+				device.name .. " inside: settingsModal"
+			)
+			assert.truthy(settings.settingsModal.w <= 1280, device.name .. " settings modal width")
+			assert.truthy(settings.settingsModal.h <= 860, device.name .. " settings modal height")
+			assert.truthy(
+				(settings.openButton.y + settings.openButton.h) / m.virtualHeight <= 0.68,
+				device.name .. " thumbstick clearance"
+			)
+			assert.truthy(
+				settings.openButton.y + settings.openButton.h <= lobby.rightActionRail.y,
+				device.name .. " above action rail"
+			)
+
+			for _, reservedEntry in buttonReserved do
+				assert.falsy(
+					ResponsiveUiRules.rectsOverlap(settings.openButton, reservedEntry.rect),
+					device.name .. " overlap: openButton vs " .. reservedEntry.name
+				)
+			end
+			for _, reservedEntry in modalReserved do
+				assert.falsy(
+					ResponsiveUiRules.rectsOverlap(settings.settingsModal, reservedEntry.rect),
+					device.name .. " overlap: settingsModal vs " .. reservedEntry.name
+				)
+			end
+		end
+	end)
+
+	t.test("keeps the boss callout inside the canvas and clear of every HUD cluster", function()
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.bossCalloutOffsetY, 242)
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.bossCalloutWidth, 460)
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.bossCalloutHeight, 46)
+
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local combat = ResponsiveUiRules.computeCombatHudLayout(m)
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+			local equipment = ResponsiveUiRules.computeEquipmentHudLayout(m)
+			local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
+			local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
+			local clusters = {
+				{ name = "topStatus", rect = lobby.topStatus },
+				{ name = "offlineBanner", rect = lobby.offlineBanner },
+				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "rightActionRail", rect = lobby.rightActionRail },
+				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
+				{ name = "bottomHotbar", rect = combat.bottomHotbar },
+				{ name = "touchPad", rect = combat.touchPad },
+				{ name = "topLeftAction", rect = dungeon.topLeftAction },
+				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
+				{ name = "penOpenButton", rect = pen.openButton },
+				{ name = "settingsOpenButton", rect = settings.openButton },
+			}
+
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(dungeon.bossCallout, m.virtualWidth, m.virtualHeight),
+				device.name .. " inside: bossCallout"
+			)
+			assert.near(dungeon.bossCallout.y, dungeon.bossHud.y + dungeon.bossHud.h + 10, 1e-4)
+			assert.near(dungeon.bossCallout.w, 460, 1e-4)
+			assert.near(dungeon.bossCallout.h, 46, 1e-4)
+			for _, entry in clusters do
+				assert.falsy(
+					ResponsiveUiRules.rectsOverlap(dungeon.bossCallout, entry.rect),
+					device.name .. " overlap: bossCallout vs " .. entry.name
 				)
 			end
 		end

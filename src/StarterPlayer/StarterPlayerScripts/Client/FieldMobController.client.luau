@@ -13,9 +13,12 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableLoader)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local MobMotionBuffer = require(ReplicatedStorage.Shared.Util.MobMotionBuffer)
 local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
 local UITheme = require(script.Parent.UI.UITheme)
+local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
+local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local LOOT_LIFE = 1.1
 local LOOT_RISE = 3.2
@@ -432,7 +435,7 @@ end
 
 local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, now: number)
 	local previous = visual.lastHp
-	if previous ~= nil and pose.hpRatio < previous - 0.001 then
+	if previous ~= nil and pose.hpRatio < previous - 0.001 and not ClientSettingsStore.get().reducedVfx then
 		visual.flashUntil = now + FLASH_SEC
 	end
 	visual.lastHp = pose.hpRatio
@@ -692,17 +695,8 @@ local function onLoot(payload: unknown)
 	if x == nil or y == nil or z == nil then
 		return
 	end
+	SoundManager.playCue("Reward")
 	local lines: { LootLine } = {}
-	local exp = readFinite(body.hunterExp)
-	if exp ~= nil and exp > 0 then
-		table.insert(lines, {
-			text = Localization.getText(LocalizationKeys.Loot_ExpGain, player, { amount = exp }),
-			color = GOLD_COLOR,
-		})
-	end
-	appendCounted(lines, body.items, CYAN_COLOR)
-	appendEggs(lines, body.placedEggIds, LocalizationKeys.Loot_EggToPen, EMERALD_COLOR)
-	appendEggs(lines, body.penFullEggIds, LocalizationKeys.Loot_EggPenFull, AMBER_COLOR)
 	if type(body.accessory) == "table" then
 		local accessory = body.accessory :: { [string]: any }
 		local templateId = readFinite(accessory.templateId)
@@ -725,6 +719,22 @@ local function onLoot(payload: unknown)
 					color = UITheme.color(style.textHex),
 				})
 			end
+		end
+	end
+	appendEggs(lines, body.placedEggIds, LocalizationKeys.Loot_EggToPen, EMERALD_COLOR)
+	appendEggs(lines, body.penFullEggIds, LocalizationKeys.Loot_EggPenFull, AMBER_COLOR)
+	appendCounted(lines, body.items, CYAN_COLOR)
+	local exp = readFinite(body.hunterExp)
+	if exp ~= nil and exp > 0 then
+		table.insert(lines, {
+			text = Localization.getText(LocalizationKeys.Loot_ExpGain, player, { amount = exp }),
+			color = GOLD_COLOR,
+		})
+	end
+	if ClientSettingsStore.get().reducedVfx then
+		local cap = math.max(1, SettingsRules.effectiveVfxCount(#lines, true))
+		while #lines > cap do
+			table.remove(lines)
 		end
 	end
 	if #lines > 0 then

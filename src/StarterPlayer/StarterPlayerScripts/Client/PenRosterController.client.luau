@@ -19,6 +19,7 @@ local UITheme = require(script.Parent.UI.UITheme)
 local GradeCard = require(script.Parent.UI.Components.GradeCard)
 local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
+local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local TOAST_SECONDS = 2.5
 local RELEASE_CONFIRM_SECONDS = 4
@@ -467,6 +468,7 @@ local menuButton = PopButton.create({
 			modal:close()
 		else
 			modal:open()
+			SoundManager.playCue("UiOpen")
 		end
 	end,
 })
@@ -480,6 +482,7 @@ modal = ModalShell.create({
 	title = "",
 	badgeText = "",
 	onClose = function()
+		SoundManager.playCue("UiClose")
 		if cleaned or (swapDeployedUid == nil and confirmReleaseUid == nil) then
 			return
 		end
@@ -543,6 +546,7 @@ local autoButton = PopButton.create({
 	maxTextSize = 26,
 	minTextSize = 20,
 	onActivated = function()
+		SoundManager.playCue("UiClick")
 		actionRemote:FireServer("AutoDeployBest")
 	end,
 })
@@ -578,6 +582,7 @@ local cancelSwapButton = PopButton.create({
 	maxTextSize = 22,
 	minTextSize = 20,
 	onActivated = function()
+		SoundManager.playCue("UiClick")
 		if swapDeployedUid == nil then
 			return
 		end
@@ -624,6 +629,9 @@ end
 
 local function presentToast(snapshot: PenSnapshot)
 	local action = snapshot.lastAction
+	if type(action) == "string" and snapshot.actionOk ~= true then
+		SoundManager.playCue("UiError")
+	end
 	if type(action) ~= "string" then
 		return
 	end
@@ -790,6 +798,7 @@ local function addBeastCard(
 		local showSwap = swappingThis or #snapshot.inventoryMonsters > 0
 		local slotCount = if showSwap then 2 else 1
 		makeActionButton(actions, "Recall", 1, slotCount, "Neutral", tr(LocalizationKeys.Pen_Btn_Recall), function()
+			SoundManager.playCue("UiClick")
 			actionRemote:FireServer("RecallMonster", {
 				monsterUid = monsterUid,
 			})
@@ -800,6 +809,7 @@ local function addBeastCard(
 				then tr(LocalizationKeys.Pen_Btn_CancelSwap)
 				else tr(LocalizationKeys.Pen_Btn_Swap)
 			makeActionButton(actions, "Swap", 2, slotCount, swapVariant, swapText, function()
+				SoundManager.playCue("UiClick")
 				if swappingThis then
 					swapDeployedUid = nil
 				else
@@ -814,6 +824,7 @@ local function addBeastCard(
 	if swapDeployedUid ~= nil then
 		local deployedUid = swapDeployedUid
 		makeActionButton(actions, "Swap", 1, 1, "Primary", tr(LocalizationKeys.Pen_Btn_Swap), function()
+			SoundManager.playCue("UiClick")
 			actionRemote:FireServer("SwapMonster", {
 				deployedUid = deployedUid,
 				inventoryUid = monsterUid,
@@ -826,6 +837,7 @@ local function addBeastCard(
 	local deployVariant: UIThemeTokens.ButtonVariant = if penFull then "Neutral" else "Primary"
 	local confirming = confirmReleaseUid == monsterUid
 	makeActionButton(actions, "Deploy", 1, 2, deployVariant, tr(LocalizationKeys.Pen_Btn_Deploy), function()
+		SoundManager.playCue("UiClick")
 		actionRemote:FireServer("DeployMonster", {
 			monsterUid = monsterUid,
 		})
@@ -835,6 +847,7 @@ local function addBeastCard(
 		else tr(LocalizationKeys.Pen_Btn_Release)
 	local releaseSent = false
 	makeActionButton(actions, "Release", 2, 2, "Danger", releaseText, function()
+		SoundManager.playCue("UiClick")
 		if confirming then
 			if releaseSent then
 				return

@@ -18,8 +18,12 @@ local CombatTableLoader = require(ReplicatedStorage.Shared.Config.CombatTableLoa
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
+local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SoftAimRules = require(ReplicatedStorage.Shared.Rules.SoftAimRules)
+local CameraShakeDriver = require(script.Parent.Systems.CameraShakeDriver)
+local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
+local SoundManager = require(script.Parent.Systems.SoundManager)
 local UITheme = require(script.Parent.UI.UITheme)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
@@ -138,6 +142,8 @@ local shownIFrame = false
 local idleLatched = false
 local iframeHighlight: Highlight? = nil
 local activeTrack: AnimationTrack? = nil
+local hitstopUntil = 0
+local hitstopActive = false
 local markerConns: { RBXScriptConnection } = {}
 local combatAction: RemoteEvent? = nil
 local animationCache: { [string]: Animation } = {}
@@ -263,6 +269,38 @@ local function desiredDirection(root: BasePart?): SoftAimRules.Vec2
 	return { x = fsmState.facing.x, z = fsmState.facing.z }
 end
 
+type LobbyPvpCandidate = {
+	player: Player,
+	root: BasePart,
+}
+
+local function collectLobbyPvpTargets(rootPos: Vector3?): { LobbyPvpCandidate }
+	local found: { LobbyPvpCandidate } = {}
+	if rootPos == nil or player:GetAttribute("LobbyPvpEnabled") ~= true then
+		return found
+	end
+	for _, other in Players:GetPlayers() do
+		if other ~= player and other:GetAttribute("LobbyPvpEnabled") == true then
+			local character = other.Character
+			local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
+			local otherRoot = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+			if
+				humanoid ~= nil
+				and humanoid.Health > 0
+				and otherRoot ~= nil
+				and otherRoot:IsA("BasePart")
+				and math.abs(otherRoot.Position.Y - rootPos.Y) <= 80
+			then
+				table.insert(found, {
+					player = other,
+					root = otherRoot,
+				})
+			end
+		end
+	end
+	return found
+end
+
 local function aimContext(root: BasePart?): ({ SoftAimRules.AimTarget }, CombatActionFSM.AimConfig)
 	local targets: { SoftAimRules.AimTarget } = {}
 	local origin = { x = 0, z = 0 }
@@ -308,6 +346,13 @@ local function aimContext(root: BasePart?): ({ SoftAimRules.AimTarget }, CombatA
 				alive = true,
 			})
 		end
+	end
+	for _, entry in collectLobbyPvpTargets(if root ~= nil then root.Position else nil) do
+		table.insert(targets, {
+			id = "PvpPlayer_" .. tostring(entry.player.UserId),
+			pos = { x = entry.root.Position.X, z = entry.root.Position.Z },
+			alive = true,
+		})
 	end
 	return targets, {
 		origin = origin,
@@ -466,6 +511,8 @@ local function readFinite(value: unknown): number?
 end
 
 local function stopTrack()
+	hitstopActive = false
+	hitstopUntil = 0
 	for _, connection in markerConns do
 		connection:Disconnect()
 	end
@@ -586,6 +633,25 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 			end
 		end
 	end
+	local pvpReach = CombatTableLoader.reachFor(weaponType) + 4
+	local nearest: LobbyPvpCandidate? = nil
+	local nearestDist = math.huge
+	for _, entry in collectLobbyPvpTargets(root.Position) do
+		local dx = root.Position.X - entry.root.Position.X
+		local dz = root.Position.Z - entry.root.Position.Z
+		local distSq = dx * dx + dz * dz
+		if distSq <= pvpReach * pvpReach + 1e-4 and distSq < nearestDist then
+			nearest = entry
+			nearestDist = distSq
+		end
+	end
+	if nearest ~= nil then
+		action:FireServer("HitPlayer", {
+			moveSlot = slot,
+			targetUserId = nearest.player.UserId,
+		})
+		return
+	end
 	local dummy = findOwnDummy()
 	if
 		dummy ~= nil
@@ -657,6 +723,7 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 				onHitWindow(slotNow)
 			end
 		elseif eventName == "DodgeStarted" then
+			SoundManager.playCue("Dodge")
 			playClip("Player_" .. weaponType .. "_Dodge_Forward", nil)
 			local action = combatAction
 			if action ~= nil then
@@ -1196,12 +1263,61 @@ end
 local stopInputMode = InputMode.onChanged(applyInputMode)
 updateHud()
 
+local stopLocale = Localization.onChanged(function()
+	textSignature = ""
+	updateHud()
+end)
+
+local function triggerHitstop(event: CombatFeelRules.FeedbackEvent)
+	local hitstop = CombatFeelRules.getHitstop(event, ClientSettingsStore.get().reducedVfx)
+	if hitstop.durationSec > 0 and activeTrack ~= nil and activeTrack.IsPlaying then
+		activeTrack:AdjustSpeed(hitstop.timeScale)
+		hitstopUntil = math.max(hitstopUntil, os.clock() + hitstop.durationSec)
+		hitstopActive = true
+	end
+end
+
+local function triggerShake(event: CombatFeelRules.FeedbackEvent)
+	CameraShakeDriver.trigger(event)
+end
+
+local function resetCameraOffset(extra: Humanoid?)
+	hitstopActive = false
+	hitstopUntil = 0
+	CameraShakeDriver.reset(extra)
+end
+
+local function showEvadePopup(position: Vector3)
+	local popup = acquirePopup()
+	popup.active = true
+	popup.born = os.clock()
+	popup.base = position
+	popup.part.Position = position
+	popup.label.Text = Localization.getText(LocalizationKeys.Combat_Evaded_Popup)
+	popup.label.TextColor3 = CYAN_COLOR
+	popup.label.TextTransparency = 0
+	popup.part.Parent = fxFolder
+end
+
 local function onHitBroadcast(payload: unknown)
 	if type(payload) ~= "table" then
 		return
 	end
 	local body = payload :: { [string]: any }
+	local settings = ClientSettingsStore.get()
+	local isLocalAttacker = body.attackerUserId == player.UserId
+	local isLocalDefender = body.targetUserId == player.UserId
 	if body.evaded == true then
+		local x = readFinite(body.x)
+		local y = readFinite(body.y)
+		local z = readFinite(body.z)
+		if x ~= nil and y ~= nil and z ~= nil and settings.showDamageText then
+			showEvadePopup(Vector3.new(x, y, z))
+		end
+		if isLocalAttacker or isLocalDefender then
+			SoundManager.playCue("Evade")
+			triggerShake("PvpEvade")
+		end
 		return
 	end
 	local x = readFinite(body.x)
@@ -1212,9 +1328,30 @@ local function onHitBroadcast(payload: unknown)
 		return
 	end
 	local position = Vector3.new(x, y, z)
-	showDamage(position, damage, body.isCritical == true)
-	if body.attackerUserId ~= player.UserId then
+	local isCrit = body.isCritical == true
+	if settings.showDamageText then
+		showDamage(position, damage, isCrit)
+	end
+	if body.attackerUserId ~= player.UserId and not settings.reducedVfx then
 		spawnSlash(position, Vector3.new(readFinite(body.fx) or 0, 0, readFinite(body.fz) or -1))
+	end
+	local event: CombatFeelRules.FeedbackEvent = if isCrit then "CritHit" else "NormalHit"
+	local moveSlot = body.moveSlot
+	local cue: CombatFeelRules.SfxCueId = if isCrit
+		then "HitCrit"
+		elseif moveSlot == "Charge1" or moveSlot == "Charge2" or moveSlot == "Special" then "HitHeavy"
+		else "HitLight"
+	SoundManager.playCue(cue, {
+		volumeMult = if isLocalAttacker then 1.0 else 0.55,
+		position = position,
+	})
+	if isLocalAttacker then
+		triggerHitstop(event)
+		triggerShake(event)
+	end
+	if isLocalDefender then
+		triggerShake("PlayerDamaged")
+		SoundManager.playCue("PlayerDamaged")
 	end
 end
 
@@ -1269,7 +1406,7 @@ ContextActionService:BindActionAtPriority(
 	Enum.KeyCode.Space
 )
 
-track(player.CharacterAdded:Connect(function()
+track(player.CharacterAdded:Connect(function(character: Model)
 	preferredWalkSpeed = nil
 	stopTrack()
 	markerIFrame = false
@@ -1278,6 +1415,7 @@ track(player.CharacterAdded:Connect(function()
 		iframeHighlight:Destroy()
 		iframeHighlight = nil
 	end
+	resetCameraOffset(character:FindFirstChildOfClass("Humanoid"))
 end))
 
 track(RunService.RenderStepped:Connect(function(dt: number)
@@ -1285,6 +1423,12 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 		dt = 0
 	elseif dt > 0.1 then
 		dt = 0.1
+	end
+	if hitstopActive and os.clock() >= hitstopUntil then
+		hitstopActive = false
+		if activeTrack ~= nil and activeTrack.IsPlaying then
+			activeTrack:AdjustSpeed(1)
+		end
 	end
 	local humanoid, rootPart = currentBody()
 	if fsmState.phase == "Idle" and rootPart ~= nil then
@@ -1333,6 +1477,7 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 		setIFrameVisual(iframe)
 	end
 	applyMovement(humanoid, rootPart, stepped, dt)
+	CameraShakeDriver.step(dt, humanoid)
 	updateHud()
 	updateFx(os.clock())
 end))
@@ -1343,6 +1488,10 @@ local function cleanup()
 	end
 	cleaned = true
 	stopInputMode()
+	stopLocale()
+	resetCameraOffset(currentBody())
+	CameraShakeDriver.cleanup()
+	SoundManager.cleanup()
 	for _, connection in connections do
 		connection:Disconnect()
 	end

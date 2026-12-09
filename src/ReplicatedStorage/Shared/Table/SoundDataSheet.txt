@@ -1,0 +1,22 @@
+Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMax,Looped,Cooldown,MaxConcurrent,Priority,RollOffMinDistance,RollOffMaxDistance,FadeIn,FadeOut,MaxDuration,Enabled,Notes
+1,BgmLobby,BGM,Global2D,,0.45,1,1,1,0.15,1,90,0,0,1.2,1,0,1,1F 로비·울타리 평화/준비 BGM
+2,BgmDungeon,BGM,Global2D,,0.45,1,1,1,0.15,1,90,0,0,1.2,1,0,1,B1F~B15F 던전 필드 핵앤슬래시 BGM
+3,BgmBoss,BGM,Global2D,,0.5,1,1,1,0.15,1,95,0,0,0.8,1,0,1,보스 아레나 전투 BGM
+10,HitLight,Combat,World3D,,0.65,0.94,1.06,0,0.05,3,24,10,90,0,0.08,1.5,1,일반 공격 명중음 (연속 타격 피치 랜덤)
+11,HitHeavy,Combat,World3D,,0.8,0.93,1.05,0,0.06,3,48,12,100,0,0.08,2,1,차지/스페셜 강공격 명중음
+12,HitCrit,Combat,World3D,,0.95,0.96,1.06,0,0.05,3,70,12,110,0,0.08,2,1,치명타/약점 명중음
+13,Dodge,Combat,Global2D,,0.7,0.95,1.05,0,0.12,2,20,0,0,0,0.06,1.2,1,플레이어 회피(구르기) 시작음
+14,Evade,Combat,Global2D,,0.75,1,1,0,0.1,2,66,0,0,0,0.08,1.5,1,무적 프레임 회피(EVADED!) 성공음
+15,BossTelegraph,Combat,Global2D,,0.85,1,1,0,0.2,2,84,0,0,0,0.08,2.5,1,보스 강공격 경고(Telegraph) 신호음
+16,BossPartBreak,Combat,Global2D,,1,0.96,1.04,0,0.08,2,92,0,0,0,0.1,3,1,보스 부위 파괴 성공음
+17,BossStun,Combat,Global2D,,1,1,1,0,0.08,2,88,0,0,0,0.1,2.5,1,보스 기절(Stun) 발동음
+18,BossKnockdown,Combat,Global2D,,0.95,1,1,0,0.1,2,86,0,0,0,0.1,2.5,1,보스 다운(Knockdown) 발동음
+19,PlayerDamaged,Combat,Global2D,,0.8,0.95,1.05,0,0.12,2,72,0,0,0,0.08,1.5,1,로컬 플레이어 피격음
+20,CageOpen,System,Global2D,,0.9,1,1,0,0.15,2,44,0,0,0,0.1,2.5,1,포획 케이지 개봉/괴수 길들이기 완료음
+21,UiClick,UI,Global2D,,0.5,1,1,0,0.04,2,16,0,0,0,0.06,1,1,UI 버튼 클릭 공통음
+22,UiOpen,UI,Global2D,,0.45,1.05,1.05,0,0.1,2,18,0,0,0,0.06,1.2,1,모달/패널 열기 공통음
+23,UiClose,UI,Global2D,,0.4,0.92,0.92,0,0.1,2,18,0,0,0,0.06,1.2,1,모달/패널 닫기 공통음
+24,UiError,UI,Global2D,,0.55,0.8,0.8,0,0.25,2,40,0,0,0,0.08,1.5,1,골드 부족/거절 경고음
+25,Reward,UI,Global2D,,0.7,1.1,1.1,0,0.25,2,55,0,0,0,0.08,2,1,보상/드랍 획득 알림음
+26,Upgrade,UI,Global2D,,0.75,1.05,1.05,0,0.15,2,55,0,0,0,0.08,2,1,울타리/목각인형/장비 제작·강화 성공음
+99,Common,System,Global2D,,0.5,1,1,0,0.08,2,10,0,0,0,0.08,1.5,1,개별 에셋 로드 실패 시 공용 폴백 사운드 (선택)

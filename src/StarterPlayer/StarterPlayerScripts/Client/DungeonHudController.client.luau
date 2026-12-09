@@ -10,12 +10,17 @@ local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
+local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
+local CameraShakeDriver = require(script.Parent.Systems.CameraShakeDriver)
 local UITheme = require(script.Parent.UI.UITheme)
 local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
+local SoundManager = require(script.Parent.Systems.SoundManager)
 
+local CALLOUT_SEC = 2.2
 local PART_ORDER = { "Horn", "Tail", "Wing" }
 local PART_KEYS: { [string]: string } = {
 	Horn = LocalizationKeys.Boss_Part_Horn,
@@ -100,6 +105,8 @@ local strokeColor = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
 local latest: DungeonSync? = nil
 local builtSignature = ""
 local cleaned = false
+local lastBgmKey: AudioZoneRules.BgmKey? = nil
+local prevBossSnapshot: AudioZoneRules.BossAudioSnapshot? = nil
 local rowButtons: { PopButton.PopButtonHandle } = {}
 local rowHosts: { Frame } = {}
 local connections: { RBXScriptConnection } = {}
@@ -304,9 +311,13 @@ local menuButton = PopButton.create({
 		local sync = latest
 		if sync == nil or sync.activeFloor == nil then
 			actionRemote:FireServer("RequestSync", {})
-			modal:open()
+			if not modal:isOpen() then
+				modal:open()
+				SoundManager.playCue("UiOpen")
+			end
 			return
 		end
+		SoundManager.playCue("UiClick")
 		actionRemote:FireServer("LeaveFloor", {})
 	end,
 })
@@ -319,6 +330,9 @@ modal = ModalShell.create({
 	height = hud.floorModalHeight,
 	title = "",
 	badgeText = "",
+	onClose = function()
+		SoundManager.playCue("UiClose")
+	end,
 })
 
 local scroll = Instance.new("ScrollingFrame")
@@ -467,6 +481,81 @@ for index, partId in PART_ORDER do
 	})
 end
 
+local calloutPill = Instance.new("Frame")
+calloutPill.Name = "BossCallout"
+calloutPill.AnchorPoint = Vector2.new(0.5, 0)
+calloutPill.Position = UDim2.new(0.5, 0, 0, hud.bossCalloutOffsetY)
+calloutPill.Size = UDim2.fromOffset(hud.bossCalloutWidth, hud.bossCalloutHeight)
+calloutPill.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
+calloutPill.BorderSizePixel = 0
+calloutPill.Visible = false
+calloutPill.ZIndex = 7
+UITheme.applyCorner(calloutPill, UIThemeTokens.CORNERS.card)
+local calloutStroke = UITheme.applyStroke(calloutPill, goldColor, UIThemeTokens.STROKES.outer, 0)
+calloutPill.Parent = root
+
+local calloutLabel = makeLabel(
+	calloutPill,
+	"CalloutText",
+	UDim2.fromOffset(16, 0),
+	UDim2.new(1, -32, 1, 0),
+	Enum.Font.GothamBlack,
+	30,
+	Enum.TextXAlignment.Center
+)
+calloutLabel.ZIndex = 8
+
+local CALLOUT_STYLES: { [string]: { key: string, color: Color3 } } = {
+	BossPartBreak = {
+		key = LocalizationKeys.Boss_Callout_PartBreak,
+		color = goldColor,
+	},
+	BossStun = {
+		key = LocalizationKeys.Boss_Callout_Stunned,
+		color = cyanColor,
+	},
+	BossKnockdown = {
+		key = LocalizationKeys.Boss_Callout_KnockedDown,
+		color = amberColor,
+	},
+}
+
+local calloutToken = 0
+local calloutKey: string? = nil
+
+local function hideCallout()
+	calloutToken += 1
+	calloutKey = nil
+	calloutPill.Visible = false
+end
+
+local function refreshCalloutText()
+	if calloutPill.Visible and calloutKey ~= nil then
+		calloutLabel.Text = Localization.getText(calloutKey)
+	end
+end
+
+local function showCallout(eventName: string)
+	local style = CALLOUT_STYLES[eventName]
+	if style == nil then
+		return
+	end
+	calloutToken += 1
+	local token = calloutToken
+	calloutKey = style.key
+	calloutLabel.Text = Localization.getText(style.key)
+	calloutLabel.TextColor3 = style.color
+	calloutStroke.Color = style.color
+	calloutPill.Visible = true
+	task.delay(CALLOUT_SEC, function()
+		if cleaned or token ~= calloutToken then
+			return
+		end
+		calloutKey = nil
+		calloutPill.Visible = false
+	end)
+end
+
 local function clearRows()
 	for _, handle in rowButtons do
 		handle:destroy()
@@ -564,6 +653,7 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 		maxTextSize = 24,
 		minTextSize = 20,
 		onActivated = function()
+			SoundManager.playCue("UiClick")
 			actionRemote:FireServer("EnterFloor", { floor = floorNumber })
 			modal:close()
 		end,
@@ -688,6 +778,7 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	hideCallout()
 	for _, connection in connections do
 		connection:Disconnect()
 	end
@@ -704,21 +795,70 @@ local function cleanup()
 	canvas.destroy()
 end
 
+local function syncBgm(activeFloor: number?, inBossZone: boolean?, bossPhase: string?)
+	local key = AudioZoneRules.resolveBgmKey(activeFloor, inBossZone, bossPhase)
+	if key == lastBgmKey then
+		return
+	end
+	lastBgmKey = key
+	SoundManager.playBgm(key)
+end
+
+local function toBossAudio(boss: BossHud): AudioZoneRules.BossAudioSnapshot
+	local parts: { AudioZoneRules.BossPartSnapshot } = {}
+	for _, part in boss.parts do
+		table.insert(parts, {
+			partId = part.partId,
+			broken = part.broken,
+		})
+	end
+	return {
+		monsterId = boss.monsterId,
+		phase = boss.phase,
+		parts = parts,
+	}
+end
+
 track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 	local parsed = readSync(payload)
 	if parsed == nil then
 		return
 	end
 	latest = parsed
+	local bossPhase: string? = nil
+	if parsed.boss ~= nil then
+		bossPhase = parsed.boss.phase
+	end
+	syncBgm(parsed.activeFloor, parsed.inBossZone, bossPhase)
+	local nextBoss: AudioZoneRules.BossAudioSnapshot? = nil
+	if parsed.inBossZone and parsed.boss ~= nil then
+		nextBoss = toBossAudio(parsed.boss)
+	end
+	local delta = AudioZoneRules.detectBossTransitionCues(prevBossSnapshot, nextBoss)
+	for _, cue in delta.sfxCues do
+		SoundManager.playCue(cue)
+	end
+	for _, eventName in delta.feedbackEvents do
+		CameraShakeDriver.trigger(eventName :: CombatFeelRules.FeedbackEvent)
+	end
+	local bossChanged = prevBossSnapshot ~= nil and nextBoss ~= nil and prevBossSnapshot.monsterId ~= nextBoss.monsterId
+	if nextBoss == nil or bossChanged then
+		hideCallout()
+	elseif #delta.feedbackEvents > 0 then
+		showCallout(delta.feedbackEvents[1])
+	end
+	prevBossSnapshot = nextBoss
 	render(false)
 	if parsed.openSelector and not modal:isOpen() then
 		modal:open()
+		SoundManager.playCue("UiOpen")
 	end
 end))
 
 local stopLocale = Localization.onChanged(function()
 	builtSignature = ""
 	render(true)
+	refreshCalloutText()
 end)
 track(script.Destroying:Connect(function()
 	stopLocale()
@@ -726,4 +866,5 @@ track(script.Destroying:Connect(function()
 end))
 
 render(true)
+syncBgm(nil, false, nil)
 actionRemote:FireServer("RequestSync", {})

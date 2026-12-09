@@ -1,1 +1,1 @@
-# WildHunter
+# HUNT & TAME: Wild Beasts (`WildHunter`)

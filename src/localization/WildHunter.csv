@@ -124,6 +124,9 @@ Boss.Phase.Stunned,STUNNED,,,기절
 Boss.Phase.KnockedDown,KNOCKED DOWN,,,다운
 Boss.Phase.Respawning,Respawns in {sec}s,,,{sec}초 후 리스폰
 Boss.ArenaLocked.Label,Arena Locked,,,아레나 봉쇄 중
+Boss.Callout.PartBreak,PART BROKEN!,,,부위 파괴!
+Boss.Callout.Stunned,BOSS STUNNED!,,,보스 기절!
+Boss.Callout.KnockedDown,BOSS KNOCKED DOWN!,,,보스 다운!
 Loot.ExpGain,+{amount} EXP,,,+{amount} EXP
 Loot.ItemGain,+{count} {name},,,+{count} {name}
 Loot.EggToPen,{name} -> Pen!,,,{name} 울타리 배치!
@@ -209,3 +212,17 @@ Pen.Toast.AutoBestNoChange,Already using the best lineup,,,이미 최고 수익 
 Pen.Toast.Released,Beast released,,,괴수를 방생했습니다
 Pen.Err.PenFull,Pen slots are full — Recall or Swap first,,,울타리 슬롯이 가득 찼습니다 — 먼저 회수하거나 교체하세요
 Pen.Err.ActionFailed,Could not update Pen roster,,,울타리 배치를 변경할 수 없습니다
+Menu.Settings.Btn,Settings,,,설정
+Settings.Modal.Title,Game Settings,,,게임 설정
+Settings.SfxVolume.Label,SFX Volume,,,효과음 볼륨
+Settings.BgmVolume.Label,BGM Volume,,,배경음 볼륨
+Settings.ReducedVfx.Label,Reduced VFX,,,이펙트 간소화
+Settings.DamageText.Label,Damage Numbers,,,데미지 숫자 표시
+Settings.CameraShake.Label,Camera Shake,,,카메라 흔들림
+Settings.Language.Label,Language,,,언어
+Settings.Lang.En,English,,,English
+Settings.Lang.Ko,한국어,,,한국어
+Settings.Toggle.On,ON,,,켜짐
+Settings.Toggle.Off,OFF,,,꺼짐
+Settings.Btn.Reset,Reset Defaults,,,기본값 복원
+Combat.Evaded.Popup,EVADED!,,,회피!

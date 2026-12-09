@@ -115,6 +115,21 @@ local function copyMastery(mastery: DataConfig.WeaponMastery): DataConfig.Weapon
 	}
 end
 
+local function copySettings(value: any): DataConfig.ProfileSettings?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local settings = value :: DataConfig.ProfileSettings
+	return {
+		sfxVolume = settings.sfxVolume,
+		bgmVolume = settings.bgmVolume,
+		reducedVfx = settings.reducedVfx,
+		showDamageText = settings.showDamageText,
+		cameraShake = settings.cameraShake,
+		locale = settings.locale,
+	}
+end
+
 local function copyStringNumberMap(source: any): { [string]: number }
 	local copy: { [string]: number } = {}
 	if type(source) ~= "table" then
@@ -218,6 +233,7 @@ function IdleSessionDomain.cloneProfile(profile: DataConfig.PlayerProfile): Data
 		equippedWeaponUid = equippedWeaponUid,
 		equippedArmor = copyStringStringMap(profile.equippedArmor),
 		equippedAccessories = copyStringStringMap(profile.equippedAccessories),
+		settings = copySettings(profile.settings),
 	}
 end
 

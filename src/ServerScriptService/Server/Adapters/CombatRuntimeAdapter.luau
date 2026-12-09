@@ -12,6 +12,7 @@ local CombatTableLoader = require(ReplicatedStorage.Shared.Config.CombatTableLoa
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
+local LobbyPvpRules = require(ReplicatedStorage.Shared.Rules.LobbyPvpRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
 local CombatSessionDomain = require(script.Parent.Parent.Domain.CombatSessionDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
@@ -60,6 +61,7 @@ local states: { [number]: CombatSessionDomain.CombatantState } = {}
 local visuals: { [number]: WeaponVisual } = {}
 local attackUntil: { [number]: number } = {}
 local iframeByUser: { [number]: { startAt: number, endAt: number } } = {}
+local spawnProtectedUntil: { [number]: number } = {}
 local lastVisualScan = 0
 local rng = Random.new()
 
@@ -550,6 +552,168 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 	})
 end
 
+function CombatRuntimeAdapter.isPlayerInvulnerable(userId: number, now: number): boolean
+	if type(now) ~= "number" or now ~= now or now >= math.huge or now <= -math.huge then
+		return false
+	end
+	local window = iframeByUser[userId]
+	if window == nil then
+		return false
+	end
+	return now >= window.startAt and now < window.endAt
+end
+
+local function readTargetUserId(value: unknown): number?
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge or value ~= math.floor(value) then
+		return nil
+	end
+	return value
+end
+
+local function humanoidAlive(humanoid: Humanoid): boolean
+	return humanoid.Health > 0 and humanoid:GetState() ~= Enum.HumanoidStateType.Dead
+end
+
+local function onHitPlayer(player: Player, payload: { [string]: any })
+	local data = combatData
+	if data == nil then
+		return
+	end
+	local moveSlot = payload.moveSlot
+	if type(moveSlot) ~= "string" or not isSlot(moveSlot) then
+		return
+	end
+	local slot = moveSlot :: CombatActionFSM.MoveSlot
+	local targetUserId = readTargetUserId(payload.targetUserId)
+	if targetUserId == nil or targetUserId == player.UserId then
+		return
+	end
+	local targetPlayer = Players:GetPlayerByUserId(targetUserId)
+	if targetPlayer == nil or targetPlayer.Parent == nil then
+		return
+	end
+	local attackerCharacter = player.Character
+	local defenderCharacter = targetPlayer.Character
+	if attackerCharacter == nil or defenderCharacter == nil then
+		return
+	end
+	local attackerHumanoid = attackerCharacter:FindFirstChildOfClass("Humanoid")
+	local defenderHumanoid = defenderCharacter:FindFirstChildOfClass("Humanoid")
+	local attackerRoot = attackerCharacter:FindFirstChild("HumanoidRootPart")
+	local defenderRoot = defenderCharacter:FindFirstChild("HumanoidRootPart")
+	if
+		attackerHumanoid == nil
+		or defenderHumanoid == nil
+		or attackerRoot == nil
+		or not attackerRoot:IsA("BasePart")
+		or defenderRoot == nil
+		or not defenderRoot:IsA("BasePart")
+	then
+		return
+	end
+	local attackerBridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	local defenderBridge = IdleLoopAdapter.getCombatBridge(targetPlayer.UserId)
+	if attackerBridge == nil or defenderBridge == nil then
+		return
+	end
+	if math.abs(attackerRoot.Position.Y - defenderRoot.Position.Y) > 80 then
+		return
+	end
+
+	local now = os.clock()
+	local attackerPart: LobbyPvpRules.PvpParticipant = {
+		userId = player.UserId,
+		inLobby = dungeonAdapter().getPlayerFloor(player.UserId) == nil,
+		pvpEnabled = attackerBridge.pvpEnabled,
+		alive = humanoidAlive(attackerHumanoid),
+		pos = { x = attackerRoot.Position.X, z = attackerRoot.Position.Z },
+		maxHp = attackerHumanoid.MaxHealth,
+		currentHp = attackerHumanoid.Health,
+	}
+	local defenderPart: LobbyPvpRules.PvpParticipant = {
+		userId = targetPlayer.UserId,
+		inLobby = dungeonAdapter().getPlayerFloor(targetPlayer.UserId) == nil,
+		pvpEnabled = defenderBridge.pvpEnabled,
+		alive = humanoidAlive(defenderHumanoid),
+		pos = { x = defenderRoot.Position.X, z = defenderRoot.Position.Z },
+		maxHp = defenderHumanoid.MaxHealth,
+		currentHp = defenderHumanoid.Health,
+		hasIFrame = CombatRuntimeAdapter.isPlayerInvulnerable(targetPlayer.UserId, now),
+		spawnProtectedUntil = spawnProtectedUntil[targetPlayer.UserId],
+	}
+	if LobbyPvpRules.canDuel(attackerPart, defenderPart) ~= true then
+		return
+	end
+
+	local state = ensureState(player.UserId, attackerBridge.weaponType)
+	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
+	local combatResult = CombatSessionDomain.validateAndResolveHit(state, data, {
+		weaponType = state.weaponType,
+		moveSlot = slot,
+		attackerPos = { x = attackerRoot.Position.X, z = attackerRoot.Position.Z },
+		targetPos = { x = attackerRoot.Position.X, z = attackerRoot.Position.Z },
+		masteryPoints = IdleLoopAdapter.getActiveMastery(player.UserId, state.weaponType),
+		targetDefense = 0,
+		targetHasIFrame = false,
+		now = now,
+		critRoll = rng:NextNumber(),
+		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
+	})
+	if not combatResult.accepted then
+		return
+	end
+
+	local pvpResult = LobbyPvpRules.resolveHit({
+		attacker = attackerPart,
+		defender = defenderPart,
+		rawDamage = combatResult.damage,
+		isCritical = combatResult.isCritical,
+		weaponRangeStuds = CombatTableLoader.reachFor(state.weaponType),
+		now = now,
+	}, LobbyPvpRules.DEFAULT_CONFIG)
+	if not pvpResult.accepted then
+		return
+	end
+
+	states[player.UserId] = combatResult.nextState
+	local moveConfig = data.configsByType[state.weaponType]
+	local move = if moveConfig ~= nil then moveConfig.moves[slot] else nil
+	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
+	attackUntil[player.UserId] = now + recovery
+	refreshWeaponVisual(player, now)
+	if not pvpResult.evaded and pvpResult.damage > 0 then
+		defenderHumanoid:TakeDamage(pvpResult.damage)
+	end
+
+	local flat = Vector3.new(
+		defenderRoot.Position.X - attackerRoot.Position.X,
+		0,
+		defenderRoot.Position.Z - attackerRoot.Position.Z
+	)
+	if flat.Magnitude < 1e-3 then
+		flat = Vector3.new(0, 0, -1)
+	else
+		flat = flat.Unit
+	end
+	local broadcast = hitEvent
+	if broadcast ~= nil then
+		broadcast:FireAllClients({
+			attackerUserId = player.UserId,
+			targetUserId = targetPlayer.UserId,
+			pvp = true,
+			x = defenderRoot.Position.X,
+			y = defenderRoot.Position.Y + 2.4,
+			z = defenderRoot.Position.Z,
+			fx = flat.X,
+			fz = flat.Z,
+			damage = pvpResult.damage,
+			isCritical = pvpResult.isCritical,
+			evaded = pvpResult.evaded,
+			moveSlot = moveSlot,
+		})
+	end
+end
+
 local function onDodge(player: Player)
 	local data = combatData
 	if data == nil then
@@ -620,6 +784,8 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 		onHitBoss(player, body)
 	elseif action == "HitMobs" then
 		onHitMobs(player, body)
+	elseif action == "HitPlayer" then
+		onHitPlayer(player, body)
 	elseif action == "SwitchWeapon" then
 		onSwitchWeapon(player, body)
 	elseif action == "Dodge" then
@@ -632,6 +798,7 @@ local function watchPlayer(player: Player)
 		return
 	end
 	characterConnections[player.UserId] = player.CharacterAdded:Connect(function()
+		spawnProtectedUntil[player.UserId] = os.clock() + LobbyPvpRules.DEFAULT_CONFIG.spawnProtectionSec
 		task.defer(function()
 			if player.Parent ~= nil then
 				refreshWeaponVisual(player, os.clock())
@@ -639,6 +806,7 @@ local function watchPlayer(player: Player)
 		end)
 	end)
 	if player.Character ~= nil then
+		spawnProtectedUntil[player.UserId] = os.clock() + LobbyPvpRules.DEFAULT_CONFIG.spawnProtectionSec
 		refreshWeaponVisual(player, os.clock())
 	end
 end
@@ -654,6 +822,7 @@ local function forgetPlayer(player: Player)
 	states[userId] = nil
 	attackUntil[userId] = nil
 	iframeByUser[userId] = nil
+	spawnProtectedUntil[userId] = nil
 	if requestGate ~= nil then
 		requestGate:forget(userId)
 	end
@@ -676,6 +845,7 @@ function CombatRuntimeAdapter.init()
 			HitDummy = 0.1,
 			HitBoss = 0.1,
 			HitMobs = 0.1,
+			HitPlayer = 0.1,
 			Dodge = 0.25,
 		},
 		Capacity = 16,
@@ -723,19 +893,9 @@ function CombatRuntimeAdapter.init()
 			connection:Disconnect()
 			characterConnections[userId] = nil
 			destroyVisual(userId)
+			spawnProtectedUntil[userId] = nil
 		end
 	end)
-end
-
-function CombatRuntimeAdapter.isPlayerInvulnerable(userId: number, now: number): boolean
-	if type(now) ~= "number" or now ~= now or now >= math.huge or now <= -math.huge then
-		return false
-	end
-	local window = iframeByUser[userId]
-	if window == nil then
-		return false
-	end
-	return now >= window.startAt and now < window.endAt
 end
 
 return CombatRuntimeAdapter
