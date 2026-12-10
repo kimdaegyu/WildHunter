@@ -31,6 +31,7 @@ local BARRIER_SEGMENTS = 24
 local BARRIER_HEIGHT = 18
 local PART_ORDER = { "Horn", "Tail", "Wing" }
 local LOBBY_RETURN = Vector3.new(0, 4, 28)
+local DEFAULT_AUTO_RETURN_DELAY_SEC = 3.0
 
 local CRIMSON = Color3.fromRGB(239, 68, 68)
 local CYAN = Color3.fromRGB(6, 182, 212)
@@ -124,6 +125,8 @@ local fieldLootEvent: RemoteEvent? = nil
 local floorModels: { [number]: FloorVisual } = {}
 local swarms: { [number]: FieldMobDomain.FloorMobSwarmState } = {}
 local pendingRespawn: { [number]: PendingRespawn } = {}
+local autoReturnTasks: { [number]: thread } = {}
+local autoReturnDelaySec = DEFAULT_AUTO_RETURN_DELAY_SEC
 local deathConnections: { [number]: RBXScriptConnection } = {}
 local characterConnections: { [number]: RBXScriptConnection } = {}
 local actionConnection: RBXScriptConnection? = nil
@@ -131,6 +134,7 @@ local addedConnection: RBXScriptConnection? = nil
 local removingConnection: RBXScriptConnection? = nil
 local heartbeatConnection: RBXScriptConnection? = nil
 local promptConnection: RBXScriptConnection? = nil
+local entryBlockDisconnect: (() -> ())? = nil
 local stepAccumulator = 0
 local syncAccumulator = 0
 local rng = Random.new()
@@ -723,6 +727,7 @@ end
 local function buildPayload(userId: number, openSelector: boolean): { [string]: any }
 	local current = world
 	local data = dungeonData
+	local _, entryBlockReason = IdleLoopAdapter.canEnterDungeon(userId)
 	local floors = {}
 	if current ~= nil and data ~= nil then
 		for _, floorCfg in sortedFloors() do
@@ -754,6 +759,7 @@ local function buildPayload(userId: number, openSelector: boolean): { [string]: 
 	end
 	return {
 		hunterLevel = IdleLoopAdapter.getHunterLevel(userId),
+		entryBlockReason = entryBlockReason,
 		activeFloor = activeFloor,
 		inBossZone = inBossZone,
 		openSelector = openSelector,
@@ -764,7 +770,7 @@ end
 
 local function pushSync(player: Player, openSelector: boolean)
 	local remote = syncEvent
-	if remote == nil or player.Parent == nil then
+	if remote == nil or player.Parent ~= Players then
 		return
 	end
 	remote:FireClient(player, buildPayload(player.UserId, openSelector))
@@ -867,7 +873,7 @@ local function horizontalDistance(a: Vector3, b: Vector3): number
 end
 
 local function targetPosition(userId: number?): Vector3?
-	if userId == nil then
+	if userId == nil or IdleLoopAdapter.isCarryingCage(userId) then
 		return nil
 	end
 	local player = Players:GetPlayerByUserId(userId)
@@ -955,7 +961,7 @@ local function damageTelegraph(visual: FloorVisual, damage: number, now: number)
 		return
 	end
 	for userId, present in runtime.session.encounterParticipants do
-		if present and not isInvulnerable(userId, now) then
+		if present and not IdleLoopAdapter.isCarryingCage(userId) and not isInvulnerable(userId, now) then
 			local player = Players:GetPlayerByUserId(userId)
 			local root = if player ~= nil then playerRoot(player) else nil
 			local humanoid = if player ~= nil and player.Character ~= nil
@@ -1197,7 +1203,7 @@ local function stepFieldSwarm(floorNumber: number, dt: number)
 			local z = 0
 			local alive = false
 			if player ~= nil then
-				alive = isAlive(player)
+				alive = isAlive(player) and not IdleLoopAdapter.isCarryingCage(userId)
 				local root = playerRoot(player)
 				if root ~= nil then
 					x = root.Position.X
@@ -1218,7 +1224,7 @@ local function stepFieldSwarm(floorNumber: number, dt: number)
 	end)
 	swarms[floorNumber] = nextSwarm
 	for _, attack in mobAttacks do
-		if not isInvulnerable(attack.targetUserId, now) then
+		if not IdleLoopAdapter.isCarryingCage(attack.targetUserId) and not isInvulnerable(attack.targetUserId, now) then
 			local player = Players:GetPlayerByUserId(attack.targetUserId)
 			local character = if player ~= nil then player.Character else nil
 			local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
@@ -1246,7 +1252,7 @@ local function stepFloor(floorNumber: number, dt: number)
 			local distance = 999
 			local alive = false
 			if player ~= nil then
-				alive = isAlive(player)
+				alive = isAlive(player) and not IdleLoopAdapter.isCarryingCage(userId)
 				local root = playerRoot(player)
 				if root ~= nil then
 					distance = horizontalDistance(root.Position, bossPos)
@@ -1319,7 +1325,7 @@ end
 
 local function onCharacterAdded(player: Player, character: Model)
 	task.defer(function()
-		if player.Parent == nil or character.Parent == nil then
+		if player.Parent ~= Players or player.Character ~= character or character.Parent == nil then
 			return
 		end
 		hookDied(player, character)
@@ -1332,7 +1338,14 @@ local function onCharacterAdded(player: Player, character: Model)
 		local ok, root = pcall(function()
 			return character:WaitForChild("HumanoidRootPart", 8)
 		end)
-		if not ok or root == nil or not root:IsA("BasePart") or player.Parent == nil then
+		if
+			not ok
+			or root == nil
+			or not root:IsA("BasePart")
+			or player.Parent ~= Players
+			or player.Character ~= character
+			or pendingRespawn[player.UserId] ~= pending
+		then
 			return
 		end
 		local layout = layoutFor(pending.floor)
@@ -1360,8 +1373,17 @@ local function watchPlayer(player: Player)
 	end
 end
 
+local function cancelAutoReturn(userId: number)
+	local pending = autoReturnTasks[userId]
+	if pending ~= nil then
+		autoReturnTasks[userId] = nil
+		task.cancel(pending)
+	end
+end
+
 local function forgetPlayer(player: Player)
 	local userId = player.UserId
+	cancelAutoReturn(userId)
 	local data = dungeonData
 	local current = world
 	if data ~= nil and current ~= nil and current.playerFloor[userId] ~= nil then
@@ -1388,12 +1410,17 @@ local function forgetPlayer(player: Player)
 end
 
 local function tryEnter(player: Player, floorNumber: number)
+	local userId = player.UserId
+	if not IdleLoopAdapter.canEnterDungeon(userId) then
+		pushSync(player, false)
+		return
+	end
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
 		return
 	end
-	local userId = player.UserId
+	cancelAutoReturn(userId)
 	local now = os.clock()
 	local previous = current.playerFloor[userId]
 	if previous ~= nil and previous ~= floorNumber then
@@ -1423,19 +1450,56 @@ local function tryEnter(player: Player, floorNumber: number)
 end
 
 local function tryLeave(player: Player)
+	local userId = player.UserId
+	cancelAutoReturn(userId)
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
 		return
 	end
-	local floorNumber = current.playerFloor[player.UserId]
-	world = DungeonRuntimeDomain.leaveFloor(current, data, player.UserId, os.clock())
-	pendingRespawn[player.UserId] = nil
-	placeCharacter(player, LOBBY_RETURN.X, LOBBY_RETURN.Y, LOBBY_RETURN.Z)
-	if floorNumber ~= nil then
-		pushFloor(floorNumber)
+	local floorNumber = current.playerFloor[userId]
+	if floorNumber == nil then
+		return
 	end
+	world = DungeonRuntimeDomain.leaveFloor(current, data, userId, os.clock())
+	pendingRespawn[userId] = nil
+	local returnPos = IdleLoopAdapter.getLobbyReturnPosition(userId) or LOBBY_RETURN
+	placeCharacter(player, returnPos.X, returnPos.Y, returnPos.Z)
+	pushFloor(floorNumber)
 	pushSync(player, false)
+end
+
+local function carriedCageUid(userId: number): string?
+	local profile = IdleLoopAdapter.getProfile(userId)
+	local carrying = if profile ~= nil then profile.carryingCage else nil
+	return if carrying ~= nil then carrying.uid else nil
+end
+
+local function scheduleAutoReturn(player: Player, floorNumber: number)
+	local userId = player.UserId
+	local carryUid = carriedCageUid(userId)
+	if carryUid == nil then
+		return
+	end
+	cancelAutoReturn(userId)
+	-- The task is its own unique token, even across cancellation and rejoin.
+	autoReturnTasks[userId] = task.delay(autoReturnDelaySec, function()
+		if autoReturnTasks[userId] ~= coroutine.running() then
+			return
+		end
+		autoReturnTasks[userId] = nil
+		local current = world
+		if
+			player.Parent == Players
+			and Players:GetPlayerByUserId(userId) == player
+			and current ~= nil
+			and current.playerFloor[userId] == floorNumber
+			and IdleLoopAdapter.isCarryingCage(userId)
+			and carriedCageUid(userId) == carryUid
+		then
+			tryLeave(player)
+		end
+	end)
 end
 
 local function readFloor(value: unknown): number?
@@ -1556,6 +1620,9 @@ function DungeonRuntimeAdapter.getPlayerFloor(userId: number): number?
 end
 
 function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerMobCleave): boolean
+	if IdleLoopAdapter.isCarryingCage(player.UserId) then
+		return false
+	end
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
@@ -1653,6 +1720,9 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 end
 
 function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?): BossHitTarget?
+	if IdleLoopAdapter.isCarryingCage(userId) then
+		return nil
+	end
 	local current = world
 	if current == nil then
 		return nil
@@ -1682,6 +1752,9 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?)
 end
 
 function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBossHit): boolean
+	if IdleLoopAdapter.isCarryingCage(player.UserId) then
+		return false
+	end
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
@@ -1738,9 +1811,11 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 		local floorCfg = data.floorsByNumber[floorNumber]
 		local bossMonster = if floorCfg ~= nil then data.monstersById[floorCfg.bossMonsterId] else nil
 		for _, userId in outcome.participantUserIds do
+			local recipient = Players:GetPlayerByUserId(userId)
 			EquipmentRuntimeAdapter.grantHunterExp(userId, outcome.hunterExpReward)
 			local placedEggIds: { number } = {}
 			local penFullEggIds: { number } = {}
+			local carriedEggId: number? = nil
 			local items: { FieldMobDomain.ItemDrop } = {}
 			local accessory = nil
 			if bossMonster ~= nil then
@@ -1752,7 +1827,15 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 					EquipmentRuntimeAdapter.grantMaterials(userId, items)
 				end
 				for _, eggId in rolled.droppedEggIds do
-					if IdleLoopAdapter.grantDroppedEgg(userId, eggId) then
+					if
+						carriedEggId == nil
+						and recipient ~= nil
+						and recipient.Parent == Players
+						and IdleLoopAdapter.startCarryCage(userId, eggId, floorNumber)
+					then
+						carriedEggId = eggId
+						scheduleAutoReturn(recipient, floorNumber)
+					elseif IdleLoopAdapter.grantDroppedEgg(userId, eggId) then
 						table.insert(placedEggIds, eggId)
 					else
 						table.insert(penFullEggIds, eggId)
@@ -1766,8 +1849,7 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 				end
 			end
 			local loot = fieldLootEvent
-			local recipient = Players:GetPlayerByUserId(userId)
-			if loot ~= nil and recipient ~= nil then
+			if loot ~= nil and recipient ~= nil and recipient.Parent == Players then
 				local payload: { [string]: any } = {
 					x = anchorX,
 					y = anchorY,
@@ -1775,6 +1857,7 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 					hunterExp = outcome.hunterExpReward,
 					placedEggIds = placedEggIds,
 					penFullEggIds = penFullEggIds,
+					carriedEggId = carriedEggId,
 					items = items,
 				}
 				if accessory ~= nil then
@@ -1788,13 +1871,27 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	return true
 end
 
+local function readAutoReturnDelay(consts: { TableData.Row }): number
+	for _, row in consts do
+		if row.Key == "CageCarryAutoReturnDelaySec" then
+			local value = tonumber(row.Value)
+			if value ~= nil and value >= 0 and value < math.huge then
+				return value
+			end
+		end
+	end
+	return DEFAULT_AUTO_RETURN_DELAY_SEC
+end
+
 function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	if started then
 		return
 	end
 	started = true
+	local consts = TableData.rows("ConstDataSheet")
+	autoReturnDelaySec = readAutoReturnDelay(consts)
 	dungeonData = DungeonTableLoader.build({
-		consts = TableData.rows("ConstDataSheet"),
+		consts = consts,
 		dungeons = TableData.rows("DungeonDataSheet"),
 		monsters = TableData.rows("MonsterDataSheet"),
 		bossParts = TableData.rows("BossPartDataSheet"),
@@ -1855,7 +1952,29 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		end
 	end)
 
+	-- Idle starts before Dungeon, so subscribe after the Dungeon remotes are ready
+	-- and replay current state for players who loaded before subscription.
+	entryBlockDisconnect = IdleLoopAdapter.onEntryBlockChanged(function(player)
+		if player.Parent ~= Players then
+			return
+		end
+		if not IdleLoopAdapter.isCarryingCage(player.UserId) then
+			cancelAutoReturn(player.UserId)
+		end
+		pushSync(player, false)
+	end)
+	for _, player in Players:GetPlayers() do
+		pushSync(player, false)
+	end
+
 	game:BindToClose(function()
+		if entryBlockDisconnect ~= nil then
+			entryBlockDisconnect()
+			entryBlockDisconnect = nil
+		end
+		for userId in autoReturnTasks do
+			cancelAutoReturn(userId)
+		end
 		if actionConnection ~= nil then
 			actionConnection:Disconnect()
 			actionConnection = nil

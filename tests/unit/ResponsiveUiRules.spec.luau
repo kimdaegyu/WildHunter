@@ -82,6 +82,41 @@ return function(t: any)
 		end
 	end)
 
+	t.test("keeps the carry bar in its shared dummy slot and clear of persistent HUD on every device", function()
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local combat = ResponsiveUiRules.computeCombatHudLayout(m)
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+			local equipment = ResponsiveUiRules.computeEquipmentHudLayout(m)
+			local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
+			local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
+			local carry = lobby.carryBar
+			assert.near(carry.x + carry.w / 2, m.virtualWidth / 2, 1e-4, device.name)
+			assert.equal(carry.y, 160, device.name)
+			assert.equal(carry.y, lobby.dummyAutoBanner.y, device.name)
+			assert.equal(carry.w, 680, device.name)
+			assert.equal(carry.h, 62, device.name)
+			assert.truthy(ResponsiveUiRules.rectInsideCanvas(carry, m.virtualWidth, m.virtualHeight), device.name)
+			local reserved = {
+				topStatus = lobby.topStatus,
+				offlineBanner = lobby.offlineBanner,
+				bottomLeftGold = lobby.bottomLeftGold,
+				rightActionRail = lobby.rightActionRail,
+				mobileJumpZone = lobby.mobileJumpZone,
+				bottomHotbar = combat.bottomHotbar,
+				touchPad = combat.touchPad,
+				topLeftAction = dungeon.topLeftAction,
+				leftMenuRail = equipment.leftMenuRail,
+				penOpenButton = pen.openButton,
+				settingsOpenButton = settings.openButton,
+			}
+			for name, rect in reserved do
+				assert.falsy(ResponsiveUiRules.rectsOverlap(carry, rect), device.name .. " overlap: " .. name)
+			end
+		end
+	end)
+
 	t.test("keeps the combat HUD inside the canvas and clear of lobby status, gold, and the action rail", function()
 		local function rectInside(inner: ResponsiveUiRules.Rect, outer: ResponsiveUiRules.Rect): boolean
 			local eps = 1e-4

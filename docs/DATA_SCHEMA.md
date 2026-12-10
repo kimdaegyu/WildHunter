@@ -43,6 +43,12 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 
 *Initial required keys*: `LobbyMaxPlayers=12`, `LobbyPlotCenterDist=130`, `LobbyPlotSideLength=44`, `LobbyPlotDummyOffset=28`, `DungeonMaxPlayers=4`, `DungeonSizeStuds=500`, `DungeonFloorCount=15`, `HpScaleDownDelaySec=10`, `OfflineGoldCapHours=12`, `BigNumberMaxCap=1e250`, `InputBufferWindowSec=0.2`, `SoftAimMaxAngleDeg=30`, `SoftAimMaxDist=18`, `BaseCritMultiplier=1.5`, `BaseDodgeCooldownSec=1.2`, `DodgeIFrameStartSec=0.05`, `DodgeIFrameEndSec=0.32`, `DodgeDurationSec=0.45`, `DodgeMoveDist=11`.
 
+*V1 Production keys (Phase 0+ — add to `ConstDataSheet.xlsx` when Phase 1/2 tasks land)*:
+- **Training Dummy Auto-Train**: `DummyAutoRadiusStuds=5`, `DummyExitOffsetRightStuds=5`, `DummyAutoAttackIntervalSec=0.85`
+- **Capture Cage Carry & Inventory**: `CageCarryAutoReturnDelaySec=2.5`, `CageInventoryMaxSlots=20`
+- **Lobby Drop Broadcast**: `LobbyDropBroadcastMinGrade=4` *(4 = Legendary, 5 = Mythic)*
+- **Dismantle (분해) Refund Ratios**: `MonsterDismantleGoldSec=120` *(refunds `PenGoldPerSec × Grade.PenGoldMult × 120` Gold)*, `EquipDismantleGoldRatio=0.35`, `EquipDismantleMatRatio=0.50`, `AccessoryDismantleBaseGold=250` *(scaled by `Grade.EquipStatMult` and floor tier)*
+
 ---
 
 ### 2. `ItemDataSheet.xlsx` *(Seeded — Atlas: `ItemIcons`)*
@@ -75,18 +81,18 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 
 ---
 
-### 4. `WeaponMoveDataSheet.xlsx` (Combos, Charges, Special & Skills)
+### 4. `WeaponMoveDataSheet.xlsx` (MHW-Precision Combos, Charges, Tackle, Hitstop & Impacts)
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Id` | int (PK) | `10101` | Move ID |
 | `WeaponType` | enum | `Greatsword` | Weapon class |
-| `MoveSlot` | enum | `Normal1` / `Normal2` / `Normal3` / `Charge1` / `Charge2` / `Special` / `Skill1` / `Skill2` | Action binding |
+| `MoveSlot` | enum | `Normal1` / `Normal2` / `Normal3` / `Charge1` / `Charge2` / `Charge3` / `Tackle` / `Special` / `Skill1` / `Skill2` | Action binding (`Charge3` = True Charged Slash; `Tackle` = Greatsword Shoulder Tackle) |
 | `MotionValue` | number | `1.35` | Damage multiplier |
 | `StunDamage` | number | `15` | Flat/scaled Stun accumulation |
 | `KnockdownDamage` | number | `20` | Knockdown accumulation |
 | `PartBreakMult` | number | `1.2` | Multiplier to PartBreakDamage |
 | `GaugeDelta` | number | `12` / `-100` | `+` builds Combat Gauge, `-` consumes |
-| `ChargeSec` | number | `0.8` | `0` for non-charge moves |
+| `ChargeSec` | number | `0.8` | `0` for non-charge moves (sweet-spot full charge time) |
 | `CooldownSec` | number | `6.0` | Cooldown for Skill1/Skill2 |
 | `AttackMoveDist` | number | `6.5` | Studs moved forward during swing (Attack Movement) |
 | `HitStartSec` | number | `0.25` | Pure-data mirror of `HitStart` Keyframe Marker |
@@ -95,6 +101,29 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `DodgeCancelSec` | number | `0.55` | Mirror of `DodgeCancel` |
 | `RecoveryEndSec` | number | `0.78` | Full recovery duration |
 | `AnimClipName` | string | `Player_Greatsword_Attack_01` | Matches `docs/ASSET_SPEC.md` |
+
+*MHW Precision Combat Extension Columns (Phase 3 — optional defaults if omitted in legacy rows)*:
+
+| Column | Type | Example | Default | Notes |
+|---|---|---|---|---|
+| `ChargeLevel` | int | `0` .. `3` | `0` | Charge stage (`1=Charged`, `2=Strong Charged`, `3=True Charged`) |
+| `OverchargeSec` | number | `0.45` | `0` | Extra hold seconds past sweet spot before overcharge penalty triggers |
+| `OverchargeMult` | number | `0.80` | `1.0` | Damage multiplier if player overcharges instead of releasing on flash |
+| `MoveStartSec` | number | `0.10` | `0` | Start time of forward lunge (`AttackMoveDist`) synced to animation |
+| `MoveEndSec` | number | `0.36` | `HitEndSec` | End time of forward lunge |
+| `HitboxShape` | enum | `Arc` / `Box` / `Line` / `Sphere` | `Arc` | Authoritative server hitbox volume shape |
+| `HitboxRange` | number | `11.5` | `10` | Forward reach in studs |
+| `HitboxWidthDeg` | number | `110` | `90` | Cone angle (deg) for `Arc` or width (studs) for `Box`/`Line` |
+| `HitCount` | int | `2` | `1` | Multi-hit count (e.g., True Charged Slash hit 1 setup + hit 2 finisher) |
+| `SuperArmorStartSec` | number | `0.05` | `0` | Window start granting immunity to `Hitstun`/`Launch`/`Knockdown` (e.g., `Tackle`) |
+| `SuperArmorEndSec` | number | `0.42` | `0` | Window end for super-armor |
+| `SuperArmorDmgMult` | number | `0.50` | `1.0` | Incoming damage multiplier while in super-armor (`0.5` = 50% dmg taken) |
+| `HitstopSec` | number | `0.09` | `0.03` | Attacker/target hit-freeze duration on connect (amplified on weak point) |
+| `CameraShakePreset` | enum | `None` / `Light` / `Medium` / `Heavy` / `Ultra` | `Light` | Mapped to `CameraShakeDriver` |
+| `ImpactType` | enum | `Light` / `Heavy` / `Launch` / `Knockdown` | `Light` | Reaction inflicted on field mobs / PVP targets |
+| `KnockbackDist` | number | `8.0` | `0` | Horizontal knockback studs inflicted on non-super-armored targets |
+| `LaunchHeight` | number | `4.5` | `0` | Vertical launch height studs on `Launch` impact |
+| `CancelToSlots` | list | `Dodge;Tackle` | `Dodge` | Semicolon-delimited valid cancel targets during charge/recovery |
 
 ---
 
@@ -170,8 +199,15 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `BaseHP` | number | `500` | 1-player base HP |
 | `BaseDamage` | number | `18` | Base attack damage |
 | `HunterExp` | number | `25` | EXP awarded on kill |
+| `GoldDrop` | number | `40` | Direct Gold awarded on kill *(V1 Balance column; default `0` if omitted in legacy rows)* |
 | `StunThreshold` | number | `120` | `0` if immune (bosses > 0) |
+| `StunDurationSec` | number | `5.5` | Crouched groggy Stun pose duration in seconds *(default `5.0`)* |
 | `KnockdownThreshold` | number | `180` | Knockdown accumulation threshold |
+| `KnockdownDurationSec` | number | `7.0` | Floor-toppled Knockdown pose duration in seconds *(default `6.5`)* |
+| `EnrageHpRatio` | number | `0.40` | HP ratio threshold (`0..1`) triggering Boss Enrage *(0 = disabled)* |
+| `EnrageSpeedMult` | number | `1.15` | Animation & pattern tempo multiplier while enraged *(default `1.0`)* |
+| `EnrageDamageMult` | number | `1.20` | Damage multiplier while enraged *(default `1.0`)* |
+| `HeadHitHeightStuds` | number | `5.0` | Target head height above ground in hunched combat stance (`3.5–6.5` studs for R15 ground strikes) |
 | `PenGoldPerSec` | number | `15` | Passive Gold/sec when tamed & placed in Pen |
 | `EggDropId` | int (FK) | `501` | Optional Capture Cage `EggDataSheet.Id` |
 | `EggDropChance` | number | `0.08` | Capture Cage drop probability (`0.0`–`1.0`) |
@@ -194,7 +230,7 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 
 ---
 
-### 11. `BossPatternDataSheet.xlsx` (Boss Action FSM Timelines)
+### 11. `BossPatternDataSheet.xlsx` (MHW-Precision Boss Patterns, Lunges & Player Impacts)
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Id` | int (PK) | `1` | Pattern ID |
@@ -211,6 +247,30 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `TargetThreatWeight` | number | `1.5` | Weight for recent-damage threat in Weighted Random Target Selection |
 | `TargetDistWeight` | number | `1.0` | Weight for proximity in Weighted Random Target Selection |
 | `AnimClipName` | string | `Boss_AshWyvern_TailSweep_01` | Matches `docs/ASSET_SPEC.md` |
+
+*MHW Precision Boss Pattern Extension Columns (Phase 3 — optional defaults if omitted in legacy rows)*:
+
+| Column | Type | Example | Default | Notes |
+|---|---|---|---|---|
+| `PatternCategory` | enum | `Melee` / `Charge` / `LeapSlam` / `AoE` / `Roar` / `Combo` | `Melee` | Controls AI variety & anti-spam cooldown grouping |
+| `MoveDist` | number | `28.0` | `0` | Forward charge/lunge distance in studs (`0` = stationary swing) |
+| `MoveStartSec` | number | `0.55` | `HitStartSec` | Timestamp when boss lunge motion begins |
+| `MoveEndSec` | number | `1.05` | `HitEndSec` | Timestamp when boss lunge motion stops |
+| `TrackStopSec` | number | `0.45` | `TelegraphSec` | Timestamp when boss locks facing direction (allows player dodge/side-step) |
+| `TelegraphShape` | enum | `Circle` / `Cone` / `Line` / `Ring` | `Cone` | Ground danger VFX & server hitbox geometry |
+| `HitboxRange` | number | `22.0` | `MaxRange` | Active hitbox reach (studs) |
+| `HitboxWidth` | number | `14.0` | `10.0` | Width in studs (`Line`/`Box`) or angle in deg (`Cone`) |
+| `ImpactType` | enum | `Flinch` / `Knockback` / `Launch` / `Knockdown` / `RoarStun` | `Knockback` | Hit reaction inflicted on players (heavy slams/charges -> `Launch` or `Knockdown`) |
+| `KnockbackDist` | number | `22.0` | `8.0` | Horizontal knockback/fly-away distance in studs |
+| `LaunchHeight` | number | `12.0` | `0` | Upward launch arc height in studs (`> 0` for `Launch`) |
+| `DownDurationSec` | number | `1.4` | `0` | Player ground-down duration before `Getup` i-frames |
+| `HitstopSec` | number | `0.08` | `0.04` | Impact freeze duration on hit |
+| `CameraShakePreset` | enum | `None` / `Light` / `Medium` / `Heavy` / `Ultra` | `Medium` | Mapped to `CameraShakeDriver` |
+| `CooldownSec` | number | `8.0` | `0` | Per-pattern reuse cooldown to ensure varied combat rhythm |
+| `MinHpRatio` | number | `0.0` | `0.0` | Min Boss HP ratio (`0..1`) to allow selection |
+| `MaxHpRatio` | number | `1.0` | `1.0` | Max Boss HP ratio (`0..1`) to allow selection (e.g. `0.5` for phase-2 finisher) |
+| `EnrageWeightMult` | number | `1.8` | `1.0` | Weight multiplier when Boss is enraged |
+| `RequiredUnbrokenPart` | string | `Horn` / `Tail` | `""` | If named `BreakPartId` is broken, pattern weakens or is skipped |
 
 ---
 
@@ -253,6 +313,7 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `PenSlots` | int | `4` | Max deployed monsters (`Pen` only) |
 | `PenGoldMult` | number | `1.25` | Gold production multiplier (`Pen` only) |
 | `PenHatchSpeedMult` | number | `1.10` | Capture Cage tame speed multiplier (`Pen` only) |
+| `PenPrefabName` | string | `PenFence_Lv1` | Optional Pen architecture prefab tier swapped in Lobby (`Pen` only; blank falls back to `PenFence_Lv1`) |
 | `DummyMasteryPerHit` | number | `1.5` | Weapon Mastery gained per dummy hit (`Dummy` only) |
 
 ---
@@ -297,3 +358,36 @@ Single Source of Truth for all client audio cues (ported & streamlined from `D:\
 - **BGM**: `BgmLobby`, `BgmDungeon`, `BgmBoss`
 - **Combat**: `HitLight`, `HitHeavy`, `HitCrit`, `Dodge`, `Evade`, `BossTelegraph`, `BossPartBreak`, `BossStun`, `BossKnockdown`, `PlayerDamaged`
 - **System / UI**: `CageOpen`, `UiClick`, `UiOpen`, `UiClose`, `UiError`, `Reward`, `Upgrade`, `Common` (optional failed-asset fallback)
+
+---
+
+## 17. Player Persistence Schema v4 Contract (`Server.Core.DataConfig`)
+
+`DataConfig` (`DocumentService v1.2.2`) evolves sequentially (`v1 -> v2 -> v3 -> v4`, all `backwardsCompatible = false`) while retaining internal legacy field names (`penEggs`, `eggId`, `hatchReadyAt`) for zero-downtime compatibility.
+
+### New / Extended Types in Schema v4
+```luau
+export type ProfileCarriedCage = {
+	uid: string,
+	eggId: number,        -- FK -> EggDataSheet.Id (Capture Cage)
+	acquiredAt: number,   -- unix timestamp
+	sourceFloor: number,  -- dungeon floor where boss dropped this cage (1..15)
+}
+
+export type ProfileStoredCage = {
+	uid: string,
+	eggId: number,        -- FK -> EggDataSheet.Id
+	acquiredAt: number,
+	locked: boolean?,     -- optional protection flag
+}
+```
+
+- **Item & Monster Lock Flag**: `ProfileMonster`, `ProfileWeapon`, `ProfileArmor`, and `ProfileAccessory` gain optional `locked: boolean?` (`nil` treated as `false` for backward compatibility). Locked entries, deployed `penMonsters`, and equipped gear are strictly rejected by Dismantle actions.
+- **New `PlayerProfile` Fields (`schemaVersion = 4`)**:
+  - `carryingCage: ProfileCarriedCage?` — Persisted immediately on boss cage drop; restored in the 1F Lobby if the player disconnects mid-carry; cleared (`nil`) only when placed into `penEggs` or stored into `cageInventory`.
+  - `cageInventory: { ProfileStoredCage }` — Dedicated Capture Cage storage bounded by `CageInventoryMaxSlots` (default `20`).
+- **Entry / PVP Lock Invariant**:
+  - `isEntryBlocked(profile, maxCageSlots)` returns `true` whenever `profile.carryingCage ~= nil` OR `#profile.cageInventory >= maxCageSlots`.
+  - Blocked players cannot enter any Dungeon floor and cannot toggle 1F Lobby PVP to `On`.
+- **Migration `v3 -> v4`**:
+  - Preserves all v3 fields untouched, sets `schemaVersion = 4`, initializes `carryingCage = nil` (if absent), `cageInventory = {}` (if absent), and keeps `locked = nil` on existing entries.

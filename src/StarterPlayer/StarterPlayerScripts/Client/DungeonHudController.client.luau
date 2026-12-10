@@ -21,6 +21,12 @@ local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local CALLOUT_SEC = 2.2
+local ENTRY_WARNING_HEIGHT = 56
+local ENTRY_WARNING_GAP = 8
+local ENTRY_BLOCK_KEYS: { [string]: string } = {
+	CarryingCage = LocalizationKeys.EntryBlock_CarryingCage,
+	CageInventoryFull = LocalizationKeys.EntryBlock_CageInventoryFull,
+}
 local PART_ORDER = { "Horn", "Tail", "Wing" }
 local PART_KEYS: { [string]: string } = {
 	Horn = LocalizationKeys.Boss_Part_Horn,
@@ -65,6 +71,7 @@ type DungeonSync = {
 	activeFloor: number?,
 	inBossZone: boolean,
 	openSelector: boolean,
+	entryBlockReason: string?,
 	floors: { FloorRow },
 	boss: BossHud?,
 }
@@ -254,6 +261,7 @@ local function readSync(value: unknown): DungeonSync?
 		activeFloor = activeFloor,
 		inBossZone = row.inBossZone == true,
 		openSelector = row.openSelector == true,
+		entryBlockReason = readString(row.entryBlockReason),
 		floors = floors,
 		boss = readBoss(row.boss),
 	}
@@ -334,6 +342,37 @@ modal = ModalShell.create({
 		SoundManager.playCue("UiClose")
 	end,
 })
+
+local entryWarning = Instance.new("Frame")
+entryWarning.Name = "EntryWarning"
+entryWarning.Size = UDim2.new(1, 0, 0, ENTRY_WARNING_HEIGHT)
+entryWarning.Active = false
+entryWarning.Visible = false
+entryWarning.ZIndex = 3
+UITheme.applyPanelStyle(entryWarning, {
+	corner = UIThemeTokens.CORNERS.card,
+	rimColor = amberColor,
+})
+entryWarning.Parent = modal.content
+
+local entryWarningBody = Instance.new("Frame")
+entryWarningBody.Name = "Body"
+entryWarningBody.BackgroundTransparency = 1
+entryWarningBody.Size = UDim2.fromScale(1, 1)
+entryWarningBody.ZIndex = 2
+entryWarningBody.Parent = entryWarning
+
+local entryWarningLabel = makeLabel(
+	entryWarningBody,
+	"Message",
+	UDim2.fromOffset(14, 0),
+	UDim2.new(1, -28, 1, 0),
+	Enum.Font.GothamBold,
+	26,
+	Enum.TextXAlignment.Center
+)
+entryWarningLabel.TextColor3 = amberColor
+entryWarningLabel.TextWrapped = true
 
 local scroll = Instance.new("ScrollingFrame")
 scroll.Name = "Floors"
@@ -504,8 +543,14 @@ local calloutLabel = makeLabel(
 	Enum.TextXAlignment.Center
 )
 calloutLabel.ZIndex = 8
+calloutLabel.TextWrapped = true
 
-local CALLOUT_STYLES: { [string]: { key: string, color: Color3 } } = {
+local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: number? } } = {
+	CarryAutoReturn = {
+		key = LocalizationKeys.Carry_Toast_AutoReturn,
+		color = goldColor,
+		durationSec = 3,
+	},
 	BossPartBreak = {
 		key = LocalizationKeys.Boss_Callout_PartBreak,
 		color = goldColor,
@@ -547,7 +592,7 @@ local function showCallout(eventName: string)
 	calloutLabel.TextColor3 = style.color
 	calloutStroke.Color = style.color
 	calloutPill.Visible = true
-	task.delay(CALLOUT_SEC, function()
+	task.delay(style.durationSec or CALLOUT_SEC, function()
 		if cleaned or token ~= calloutToken then
 			return
 		end
@@ -628,7 +673,10 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 	local variant: UIThemeTokens.ButtonVariant = "Primary"
 	local enabled = true
 	local buttonText = Localization.getText(LocalizationKeys.Dungeon_EnterFloor_Btn)
-	if locked then
+	if sync.entryBlockReason ~= nil then
+		variant = "Neutral"
+		enabled = false
+	elseif locked then
 		variant = "Neutral"
 		enabled = false
 		buttonText = Localization.getText(LocalizationKeys.Dungeon_LockedLv_Label, nil, {
@@ -664,7 +712,7 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 end
 
 local function floorSignature(sync: DungeonSync): string
-	local chunks = { tostring(sync.hunterLevel) }
+	local chunks = { tostring(sync.hunterLevel), sync.entryBlockReason or "" }
 	for _, floor in sync.floors do
 		table.insert(
 			chunks,
@@ -712,11 +760,12 @@ end
 
 local function renderBoss(sync: DungeonSync)
 	local boss = sync.boss
-	local show = boss ~= nil and sync.activeFloor ~= nil
-	bossPanel.Visible = show
-	if boss == nil then
+	-- The carry bar occupies part of the boss panel's top-center space during extraction.
+	if boss == nil or sync.activeFloor == nil or sync.entryBlockReason == "CarryingCage" then
+		bossPanel.Visible = false
 		return
 	end
+	bossPanel.Visible = true
 	bossName.Text = Localization.getText(boss.nameKey)
 	hpLabel.Text = formatPair(boss.hp, boss.maxHp)
 	local phaseText, phaseColor = phasePresentation(boss)
@@ -749,6 +798,13 @@ local function render(forceRows: boolean)
 	modal:setTitle(Localization.getText(LocalizationKeys.Dungeon_SelectModal_Title))
 	modal:setBadge(Localization.getText(LocalizationKeys.Dungeon_SelectModal_Badge))
 	local sync = latest
+	local blockReason = if sync ~= nil then sync.entryBlockReason else nil
+	local warningKey = if blockReason ~= nil then ENTRY_BLOCK_KEYS[blockReason] else nil
+	entryWarning.Visible = warningKey ~= nil
+	entryWarningLabel.Text = if warningKey ~= nil then Localization.getText(warningKey) else ""
+	local scrollInset = if warningKey ~= nil then ENTRY_WARNING_HEIGHT + ENTRY_WARNING_GAP else 0
+	scroll.Position = UDim2.fromOffset(0, scrollInset)
+	scroll.Size = UDim2.new(1, 0, 1, -scrollInset)
 	if sync == nil or sync.activeFloor == nil then
 		menuButton:setVariant("Action")
 		menuButton:setText(Localization.getText(LocalizationKeys.Dungeon_OpenMenu_Btn))
@@ -842,10 +898,13 @@ track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 		CameraShakeDriver.trigger(eventName :: CombatFeelRules.FeedbackEvent)
 	end
 	local bossChanged = prevBossSnapshot ~= nil and nextBoss ~= nil and prevBossSnapshot.monsterId ~= nextBoss.monsterId
-	if nextBoss == nil or bossChanged then
-		hideCallout()
-	elseif #delta.feedbackEvents > 0 then
-		showCallout(delta.feedbackEvents[1])
+	-- The carry notice owns this slot during the countdown, including the return sync.
+	if calloutKey ~= LocalizationKeys.Carry_Toast_AutoReturn then
+		if nextBoss == nil or bossChanged then
+			hideCallout()
+		elseif #delta.feedbackEvents > 0 then
+			showCallout(delta.feedbackEvents[1])
+		end
 	end
 	prevBossSnapshot = nextBoss
 	render(false)
@@ -868,3 +927,12 @@ end))
 render(true)
 syncBgm(nil, false, nil)
 actionRemote:FireServer("RequestSync", {})
+
+local lootInstance = remotes:WaitForChild(RemoteNames.FieldLootNotify, 30)
+if not cleaned and lootInstance ~= nil and lootInstance:IsA("RemoteEvent") then
+	track(lootInstance.OnClientEvent:Connect(function(payload: unknown)
+		if type(payload) == "table" and readNumber((payload :: { [string]: any }).carriedEggId) ~= nil then
+			showCallout("CarryAutoReturn")
+		end
+	end))
+end

@@ -12,9 +12,11 @@ local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local CageCarryRules = require(ReplicatedStorage.Shared.Rules.CageCarryRules)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
 local HunterLevelRules = require(ReplicatedStorage.Shared.Rules.HunterLevelRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
+local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
 local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local LobbyWhiteboxAdapter = require(script.Parent.LobbyWhiteboxAdapter)
@@ -29,6 +31,7 @@ local DEFAULT_WEAPON: MasteryRules.WeaponType = "Greatsword"
 local DummyAutoTrainRules = require(ReplicatedStorage.Shared.Rules.DummyAutoTrainRules)
 local DEFAULT_COLOR = Color3.fromRGB(184, 192, 204)
 local CAGE_HALF = 1.2
+local COMPANION_BASE_HEIGHT = 1.5
 
 type Session = {
 	player: Player,
@@ -42,6 +45,9 @@ type Session = {
 	showOfflineUntil: number,
 	visualSignature: string?,
 	visualConnections: { RBXScriptConnection },
+	characterConn: RBXScriptConnection?,
+	carryAnchorConn: RBXScriptConnection?,
+	carryVisual: Model?,
 	closed: boolean,
 }
 
@@ -66,6 +72,7 @@ local removingConnection: RBXScriptConnection? = nil
 local actionConnection: RBXScriptConnection? = nil
 local rng = Random.new()
 local sessionReadyListeners: { (Player) -> () } = {}
+local entryBlockListeners: { (Player) -> () } = {}
 
 local monsterNames: { [number]: string } = {}
 local eggNames: { [number]: string } = {}
@@ -230,18 +237,18 @@ local function addNameplate(parent: BasePart, text: string)
 	gui.Parent = parent
 end
 
-local function makeTokenPart(name: string, color: Color3, size: Vector3, cframe: CFrame, parent: Instance): Part
+local function makeTokenPart(name: string, color: Color3, size: Vector3, cframe: CFrame): Part
 	local part = Instance.new("Part")
 	part.Name = name
 	part.Shape = Enum.PartType.Ball
 	part.Anchored = true
 	part.CanCollide = false
 	part.CanTouch = false
+	part.CanQuery = false
 	part.Material = Enum.Material.SmoothPlastic
 	part.Color = color
 	part.Size = size
 	part.CFrame = cframe
-	part.Parent = parent
 	return part
 end
 
@@ -384,10 +391,10 @@ local function buildCaptureCageVisual(
 	gradeColor: Color3,
 	baseCFrame: CFrame,
 	ready: boolean,
-	hostParent: Instance
+	hostParent: Instance?
 ): BasePart
 	local grade = clampCageGrade(gradeId)
-	local prefabs = ServerStorage:FindFirstChild("Prefabs")
+	local prefabs = if hostParent ~= nil then ServerStorage:FindFirstChild("Prefabs") else nil
 	if prefabs ~= nil then
 		local template = prefabs:FindFirstChild("CaptureCage_G" .. tostring(grade))
 		if template ~= nil and template:IsA("Model") and template.PrimaryPart ~= nil then
@@ -495,13 +502,130 @@ local function requireConfig(): IdleSessionDomain.IdleConfig?
 	return idleConfig
 end
 
+local function setPvpEnabled(session: Session, enabled: boolean)
+	session.pvpEnabled = enabled
+	slotState = LobbyLayoutRules.setPvpEnabled(slotState, session.userId, enabled)
+	session.player:SetAttribute("LobbyPvpEnabled", enabled)
+end
+
+local function clearCarryVisual(session: Session)
+	if session.carryAnchorConn ~= nil then
+		session.carryAnchorConn:Disconnect()
+		session.carryAnchorConn = nil
+	end
+	if session.carryVisual ~= nil then
+		session.carryVisual:Destroy()
+		session.carryVisual = nil
+	end
+end
+
+local function syncCarryVisual(session: Session)
+	clearCarryVisual(session)
+	local carried = session.profile.carryingCage
+	local player = session.player
+	player:SetAttribute("CarryingCage", carried ~= nil)
+
+	local character = player.Character
+	if character == nil then
+		return
+	end
+	local existing = character:FindFirstChild("CarriedCaptureCage")
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	if carried == nil then
+		return
+	end
+
+	local head = character:FindFirstChild("Head")
+	local useHead = head ~= nil and head:IsA("BasePart")
+	local anchor = if useHead then head else character:FindFirstChild("HumanoidRootPart")
+	if anchor == nil or not anchor:IsA("BasePart") then
+		-- CharacterAdded can fire before the rig's parts are available.
+		session.carryAnchorConn = character.ChildAdded:Connect(function(child)
+			if
+				not session.closed
+				and player.Character == character
+				and child:IsA("BasePart")
+				and (child.Name == "Head" or child.Name == "HumanoidRootPart")
+			then
+				syncCarryVisual(session)
+			end
+		end)
+		return
+	end
+
+	local grade = clampCageGrade(eggGrades[carried.eggId] or 1)
+	local core = buildCaptureCageVisual(grade, gradeColors[grade] or DEFAULT_COLOR, CFrame.identity, false, nil)
+	local model = core.Parent :: Model
+	model.Name = "CarriedCaptureCage"
+	model:ScaleTo(0.65)
+	local offset = CFrame.new(0, if useHead then 2.4 else 4.2, 0)
+	model:PivotTo(anchor.CFrame * offset)
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.Anchored = false
+			part.CanCollide = false
+			part.CanTouch = false
+			part.CanQuery = false
+			part.Massless = true
+			if part ~= core then
+				local constraint = Instance.new("WeldConstraint")
+				constraint.Part0 = core
+				constraint.Part1 = part
+				constraint.Parent = part
+			end
+		end
+	end
+	local weld = Instance.new("Weld")
+	weld.Part0 = anchor
+	weld.Part1 = core
+	weld.C0 = offset
+	weld.Parent = core
+	model.Parent = character
+	session.carryVisual = model
+end
+
+local function entryBlockReason(profile: DataConfig.PlayerProfile): CageCarryRules.EntryBlockReason?
+	local config = requireConfig()
+	if config == nil then
+		return nil
+	end
+	local _, reason = IdleSessionDomain.canEnterDungeon(profile, config)
+	return reason
+end
+
+local function notifyEntryBlockChanged(player: Player)
+	for _, callback in table.clone(entryBlockListeners) do
+		local ok, err = pcall(callback, player)
+		if not ok then
+			warn("[IdleLoop] entry block listener failed: " .. tostring(err))
+		end
+	end
+end
+
 local function commitProfile(session: Session, nextProfile: DataConfig.PlayerProfile)
+	local previousProfile = session.profile
 	session.profile = nextProfile
 	local document = session.document
 	if document ~= nil then
 		pcall(function()
 			document:SetCache(nextProfile)
 		end)
+	end
+	local previousCarry = previousProfile.carryingCage
+	local nextCarry = nextProfile.carryingCage
+	local previousUid = if previousCarry ~= nil then previousCarry.uid else nil
+	local nextUid = if nextCarry ~= nil then nextCarry.uid else nil
+	local reason = entryBlockReason(nextProfile)
+	if reason ~= nil and session.pvpEnabled then
+		setPvpEnabled(session, false)
+	end
+	if previousUid ~= nextUid then
+		syncCarryVisual(session)
+	end
+	if reason ~= entryBlockReason(previousProfile) then
+		notifyEntryBlockChanged(session.player)
 	end
 end
 
@@ -612,7 +736,7 @@ end
 
 local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType, autoTrain: boolean?)
 	local config = requireConfig()
-	if config == nil then
+	if config == nil or session.profile.carryingCage ~= nil then
 		return
 	end
 	-- Distance guard for auto-train
@@ -667,12 +791,6 @@ local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType, a
 	end
 end
 
-local function togglePvp(session: Session)
-	session.pvpEnabled = not session.pvpEnabled
-	slotState = LobbyLayoutRules.setPvpEnabled(slotState, session.userId, session.pvpEnabled)
-	session.player:SetAttribute("LobbyPvpEnabled", session.pvpEnabled)
-end
-
 local function attachPrompt(
 	host: BasePart,
 	name: string,
@@ -723,11 +841,25 @@ refreshVisuals = function(session: Session, now: number)
 	if plot == nil then
 		return
 	end
-	clearPlot(plot)
+	local config = requireConfig()
+	local penLevel = session.profile.penLevel
+	local levelCfg = if config ~= nil then config.pen.penLevels[penLevel] else nil
+	LobbyWhiteboxAdapter.setPlotPenTier(
+		session.slotIndex,
+		penLevel,
+		if levelCfg ~= nil then levelCfg.penPrefabName else nil
+	)
 
-	local folder = Instance.new("Folder")
-	folder.Name = DYNAMIC_FOLDER
-	folder.Parent = plot
+	local existing = plot:FindFirstChild(DYNAMIC_FOLDER)
+	local folder: Folder
+	if existing ~= nil and existing:IsA("Folder") then
+		folder = existing
+		folder:ClearAllChildren()
+	else
+		folder = Instance.new("Folder")
+		folder.Name = DYNAMIC_FOLDER
+		folder.Parent = plot
+	end
 
 	local player = session.player
 	for index, egg in session.profile.penEggs do
@@ -780,9 +912,16 @@ refreshVisuals = function(session: Session, now: number)
 			"Companion",
 			color,
 			Vector3.new(2.3, 2.3, 2.3),
-			pivot * CFrame.new(-6 + column * 4, 1.5, 8 + row * 3.5),
-			folder
+			pivot * CFrame.new(-6 + column * 4, COMPANION_BASE_HEIGHT, 8 + row * 3.5)
 		)
+		token:SetAttribute("CompanionUid", monster.uid)
+		token:SetAttribute("MonsterId", monster.monsterId)
+		token:SetAttribute("GradeId", monster.gradeId)
+		token:SetAttribute(
+			"GoldPerSec",
+			if config ~= nil then PenIdleRules.getMonsterGoldPerSec(monster, config.pen, penLevel) else 0
+		)
+		token:SetAttribute("BaseHeight", COMPANION_BASE_HEIGHT)
 		local monsterKey = monsterNames[monster.monsterId]
 		local gradeKey = gradeNames[monster.gradeId]
 		if monsterKey ~= nil then
@@ -792,6 +931,7 @@ refreshVisuals = function(session: Session, now: number)
 			end
 			addNameplate(token, label)
 		end
+		token.Parent = folder
 	end
 
 	session.visualSignature = signature
@@ -835,8 +975,14 @@ local function finalize(session: Session)
 		return
 	end
 	session.closed = true
+	if session.characterConn ~= nil then
+		session.characterConn:Disconnect()
+		session.characterConn = nil
+	end
+	clearCarryVisual(session)
 	if session.player.Parent ~= nil then
 		session.player:SetAttribute("LobbyPvpEnabled", false)
+		session.player:SetAttribute("CarryingCage", false)
 	end
 	local config = requireConfig()
 	if config ~= nil then
@@ -967,13 +1113,22 @@ local function onPlayerAdded(player: Player)
 		closed = false,
 	}
 	sessions[player.UserId] = session
-	player:SetAttribute("LobbyPvpEnabled", session.pvpEnabled)
+	setPvpEnabled(session, session.pvpEnabled and entryBlockReason(joined) == nil)
+	session.characterConn = player.CharacterAdded:Connect(function()
+		if not session.closed then
+			syncCarryVisual(session)
+		end
+	end)
+	syncCarryVisual(session)
 	if document ~= nil then
 		pcall(function()
 			document:SetCache(joined)
 		end)
 	end
 	pushState(session)
+	if entryBlockReason(joined) ~= nil then
+		notifyEntryBlockChanged(player)
+	end
 	notifySessionReady(player)
 end
 
@@ -1069,8 +1224,42 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		local autoTrain = payload.autoTrain == true
 		hitDummy(session, weaponType, autoTrain)
 	elseif action == "TogglePvp" then
-		togglePvp(session)
+		local enabled = not session.pvpEnabled
+		local ok = true
+		local reason: CageCarryRules.EntryBlockReason? = nil
+		if enabled then
+			ok, reason = IdleLoopAdapter.canEnablePvp(session.userId)
+		end
+		if ok then
+			setPvpEnabled(session, enabled)
+		end
+		feedback = { action = action, ok = ok, reason = reason }
+	elseif action == "PlaceCarriedCage" or action == "StoreCarriedCage" or action == "PlaceStoredCage" then
+		local config = requireConfig()
+		if config == nil then
+			return
+		end
+		local ok: boolean
+		local nextOrReason: DataConfig.PlayerProfile | string
+		if action == "PlaceCarriedCage" then
+			ok, nextOrReason = IdleSessionDomain.placeCarriedCageInPen(session.profile, config, os.time())
+		elseif action == "StoreCarriedCage" then
+			ok, nextOrReason = IdleSessionDomain.storeCarriedCageInInventory(session.profile, config)
+		else
+			local cageUid = readUid(payload.cageUid)
+			if cageUid == nil then
+				return
+			end
+			ok, nextOrReason = IdleSessionDomain.placeStoredCageInPen(session.profile, config, cageUid, os.time())
+		end
+		if ok and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason)
+		end
+		feedback = { action = action, ok = ok, reason = if type(nextOrReason) == "string" then nextOrReason else nil }
 	elseif action == "ExitDummyTrain" then
+		if session.profile.carryingCage ~= nil then
+			return
+		end
 		local player = session.player
 		if player.Parent == nil then
 			return
@@ -1271,6 +1460,9 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			AutoDeployBest = 0.25,
 			ReleaseMonster = 0.25,
 			ExitDummyTrain = 0.25,
+			PlaceCarriedCage = 0.25,
+			StoreCarriedCage = 0.25,
+			PlaceStoredCage = 0.25,
 		},
 		Capacity = 12,
 		RefillPerSecond = 6,
@@ -1336,7 +1528,12 @@ end
 
 function IdleLoopAdapter.applyCombatDummyHit(userId: number, weaponType: MasteryRules.WeaponType): (boolean, number?)
 	local session = sessions[userId]
-	if session == nil or session.closed or not MasteryRules.isValidWeaponType(weaponType) then
+	if
+		session == nil
+		or session.closed
+		or session.profile.carryingCage ~= nil
+		or not MasteryRules.isValidWeaponType(weaponType)
+	then
 		return false, nil
 	end
 	local config = requireConfig()
@@ -1391,6 +1588,65 @@ function IdleLoopAdapter.getHunterLevel(userId: number): number
 		return 1
 	end
 	return wholeNumber(session.profile.hunterLevel, 1)
+end
+
+function IdleLoopAdapter.canEnterDungeon(userId: number): (boolean, CageCarryRules.EntryBlockReason?)
+	local session = sessions[userId]
+	local config = requireConfig()
+	if session == nil or session.closed or config == nil then
+		return true, nil
+	end
+	return IdleSessionDomain.canEnterDungeon(session.profile, config)
+end
+
+function IdleLoopAdapter.canEnablePvp(userId: number): (boolean, CageCarryRules.EntryBlockReason?)
+	local session = sessions[userId]
+	local config = requireConfig()
+	if session == nil or session.closed or config == nil then
+		return true, nil
+	end
+	return IdleSessionDomain.canEnablePvp(session.profile, config)
+end
+
+function IdleLoopAdapter.onEntryBlockChanged(callback: (Player) -> ()): () -> ()
+	table.insert(entryBlockListeners, callback)
+	return function()
+		local index = table.find(entryBlockListeners, callback)
+		if index ~= nil then
+			table.remove(entryBlockListeners, index)
+		end
+	end
+end
+
+function IdleLoopAdapter.isCarryingCage(userId: number): boolean
+	local session = sessions[userId]
+	return session ~= nil and not session.closed and session.profile.carryingCage ~= nil
+end
+
+function IdleLoopAdapter.startCarryCage(userId: number, eggId: number, sourceFloor: number): boolean
+	local session = sessions[userId]
+	local config = requireConfig()
+	if session == nil or session.closed or session.player.Parent == nil or config == nil then
+		return false
+	end
+	local ok, nextProfile =
+		IdleSessionDomain.startCarryCage(session.profile, config, newUid("cage"), eggId, os.time(), sourceFloor)
+	if not ok or type(nextProfile) ~= "table" then
+		return false
+	end
+	commitProfile(session, nextProfile)
+	pushState(session)
+	return true
+end
+
+function IdleLoopAdapter.getLobbyReturnPosition(userId: number): Vector3?
+	local session = sessions[userId]
+	local slotIndex = if session ~= nil and not session.closed then session.slotIndex else nil
+	if slotIndex == nil then
+		return nil
+	end
+	local plot = LobbyWhiteboxAdapter.getPlot(slotIndex)
+	return if plot ~= nil then (plot:GetPivot() * CFrame.new(0, 4, -24)).Position else nil
 end
 
 function IdleLoopAdapter.grantDroppedEgg(userId: number, eggId: number): boolean

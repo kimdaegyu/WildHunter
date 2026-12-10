@@ -434,24 +434,19 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 		starterEggId = 1
 	end
 
-	local penLevels: {
-		[number]: {
-			upgradeGoldCost: number,
-			penSlots: number,
-			penGoldMult: number,
-			penHatchSpeedMult: number,
-		},
-	} =
-		{}
+	local penLevels: { [number]: PenIdleRules.PenLevelConfig } = {}
 	local dummyLevels: { [number]: { upgradeGoldCost: number, masteryPerHit: number } } = {}
 	for _, row in tables.facilities do
 		local level = numberField(row, "Level")
 		if row.FacilityType == "Pen" then
+			local prefab = row.PenPrefabName
+			local trimmed = if type(prefab) == "string" then string.match(prefab, "^%s*(.-)%s*$") else nil
 			penLevels[level] = {
 				upgradeGoldCost = numberField(row, "UpgradeGoldCost"),
 				penSlots = numberField(row, "PenSlots"),
 				penGoldMult = numberField(row, "PenGoldMult"),
 				penHatchSpeedMult = numberField(row, "PenHatchSpeedMult"),
+				penPrefabName = if trimmed ~= "" then trimmed else nil,
 			}
 		elseif row.FacilityType == "Dummy" then
 			dummyLevels[level] = {

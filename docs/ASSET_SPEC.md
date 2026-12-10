@@ -20,8 +20,13 @@ Every combat-capable Model MUST follow:
   - `HitboxStart` / `HitboxEnd` — raycast/swept-hitbox endpoints on weapons or claws/tails.
   - `VFX_Origin` — default impact/breath/aura origin.
   - `UI_Overhead` — health bar / boss title anchor.
-- **Boss Silhouette & Rig Standard**:
-  - Bosses use a **hunched-forward bipedal monstrous beast** silhouette built on **R15 + attached Hitbox parts** (`CanCollide = false`, `CanQuery = true`) welded to R15 limbs/attachments.
+- **Boss Silhouette, Rig & Ground-Strike Height Standard (R15 Head-Sniping)**:
+  - Bosses use a **hunched-forward bipedal monstrous beast** silhouette (gorilla / werewolf / fanged-beast posture) built on **R15 + attached Hitbox parts** (`CanCollide = false`, `CanQuery = true`) welded to R15 limbs/attachments.
+  - **R15 Ground Head-Reach Rule**: In neutral `Idle`, `Walk`, and post-attack recovery poses, the upper spine leans forward so the **`Head` / `Horn` weak-point hitbox stays forward at `3.5–6.5` studs above ground** — allowing grounded Roblox R15 hunters to strike the head reliably with a Greatsword without jumping.
+  - **Distinct Grounded Poses (`Stun` vs `Knockdown`)**:
+    - **`Stun` Pose (`_Stun_Enter` -> `_Stun_Loop` -> `_Stun_Exit`)**: Crouched/reeling groggy stance on feet/knuckles with the head hanging low (`2.5–4.0` studs) swaying dizzily (prime head-snipe window).
+    - **`Knockdown` Pose (`_Knockdown_Enter` -> `_Knockdown_Loop` -> `_Knockdown_Exit`)**: Toppled **flat onto its side on the floor** thrashing/struggling (`1.5–3.5` studs), exposing Head, Horns, Torso, and Tail at ground level (clearly distinct from `Stun`).
+    - Welded part hitboxes (`Head`, `Horn`, `Tail`, `Arm`) follow their parent R15 bones automatically so hitboxes match the live pose during charges, stuns, and floor knockdowns.
 - **Monster Hunter Weak Points & Breakable Parts**:
   - Tag part with Attribute `HitZone = "Weak" | "Normal" | "Armored"` and `HitZoneMult = number` (e.g., `1.5`, `1.0`, `0.6`).
   - For breakable parts (horn, tail, shell), add Attributes:
@@ -32,6 +37,12 @@ Every combat-capable Model MUST follow:
 - Author **one single master prefab** (`ServerStorage/Prefabs/PlayerPlotTemplate`) and clone it to all 12 radial slots using `ConstDataSheet` (`LobbyPlotCenterDist`, `LobbyPlotSideLength`, `LobbyPlotDummyOffset`).
 - Prefab local front (`-Z` LookVector) faces the Pen gate; when placed at radial angle `θ`, both the Plot and its Training Dummy face `(0, 0)`.
 - Compose the template from modular Tripo 3D props (fence section, arch gate, banner lantern, capture cage pad, straw Training Dummy) with Attachments (`EggSlot_1..4` — retained internal slot names for Capture Cages, `DummyAnchor`, `OwnerSign`, `PenBoundsMin`, `PenBoundsMax`).
+- **Floating Owner Avatar Portrait (`OwnerAvatarAnchor` / `OwnerAvatarBillboard`)**: Mount a stud-scaled `BillboardGui` (`UDim2.fromScale(8.5, 10.5)`) high above the Pen center (`Y = 16` studs) showing the owner's circular Roblox avatar headshot (`rbxthumb://type=AvatarHeadShot&id=<userId>&w=180&h=180` inside a circular bordered frame) and `DisplayName` beneath, visible across the 1F Lobby (hidden when plot is unowned).
+- **Interactive 3D Upgrade Signboards (`PenUpgradeSign`, `DummyUpgradeSign`)**:
+  - `PenUpgradeSign`: Mounted on `FenceFrontLeft` facing `-Z` (outward toward plaza), adorned client-side in `PlayerGui` with a clickable Style-1 `SurfaceGui` button (`UpgradePen`).
+  - `DummyUpgradeSign`: Freestanding post & board beside `TrainingDummy` at local `-X` (`6.8` studs away, outside the 5-stud auto-train ring and opposite the `+X` Space-exit lane), facing `-Z`, adorned client-side in `PlayerGui` with a clickable Style-1 `SurfaceGui` button (`UpgradeDummy`).
+- **Pen Level Architectural Tiers (`ServerStorage/Prefabs/PenFence_Lv<1..5>`)**: Swapped cleanly onto the Plot's `FenceMount` anchor as `penLevel` crosses tier thresholds defined in `FacilityUpgradeDataSheet.PenPrefabName` (e.g., `Lv1` Timber Stakes -> `Lv2` Reinforced Wood -> `Lv3` Forged Iron -> `Lv4` Beast Bone Palisade -> `Lv5` Sovereign Rune Citadel).
+- **Training Dummy (`ServerStorage/Prefabs/TrainingDummy_Lv<1..5>`)**: Mounted at `DummyAnchor`, facing `(0, 0)`, with a visible ground ring (`radius = DummyAutoRadiusStuds = 5` studs) indicating the auto-training trigger zone and a clear right-side exit clearance (`+X * 5` studs relative to Dummy CFrame).
 
 ### 1.2 Tiered Capture Cage Spec (`CaptureCage_G1`..`CaptureCage_G5`)
 Replaces legacy "patterned eggs" across both Stage-1 whitebox and Stage-2 Tripo 3D prefabs (`ServerStorage/Prefabs/CaptureCage_G<1..5>`):
@@ -66,6 +77,9 @@ Code NEVER hardcodes frame seconds for hitboxes or cancels. Every combat animati
 | `IFrameEnd` | — | Player dodge invulnerability ends |
 | `ComboWindow` | — | Player may chain next attack in combo |
 | `DodgeCancel` | — | Player may cancel recovery animation into dodge |
+| `SuperArmorStart` / `SuperArmorEnd` | — | Open/close super-armor window (e.g., Greatsword Shoulder Tackle) |
+| `ChargeFlash` | `"1"` / `"2"` / `"3"` | Sweet-spot charge stage flash VFX/SFX cue (before overcharge) |
+| `MoveStart` / `MoveEnd` | — | Sync forward lunge / boss charge displacement with footwork |
 | `Footstep` / `SFX` | Sound key | Trigger budgeted audio cue |
 
 ## 3. Pure-Data Mirror for Automated Testing
@@ -94,3 +108,42 @@ Audio AssetIds, volumes, pitch variance, cooldowns, voice caps, 3D roll-off, and
 2. Paste numeric Roblox audio IDs (e.g., `87929763070236`) or `rbxassetid://...` into the Text-formatted (`@`) `AssetId` column, and tune `Volume`, `PlaybackSpeedMin`/`Max`, `Cooldown`, `MaxConcurrent`, `Priority`, `FadeIn`/`FadeOut`, `MaxDuration`, or `Enabled`.
 3. Run `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1 -TablesOnly` to regenerate `SoundDataSheet.txt`.
 4. Blank `AssetId` cells remain silent whitebox-safe cues with zero console warnings.
+
+---
+
+## 6. Zone 1 (B1F) Production Asset Master Checklist (Parallel Art Track)
+
+Because code runs whitebox-safe until real assets are dropped into `ServerStorage/Prefabs/` or registered in animation/VFX tables, art assets can be produced incrementally in parallel with Phase 1–3 coding. **Keep exact Prefab / Clip / VFX names below so swapping in real assets requires zero gameplay code rewrites.**
+
+### 6.1 3D Models (`ServerStorage/Prefabs/`)
+| Category | Prefab Name Convention | Required Attachments / Attributes | Production Priority |
+|---|---|---|---|
+| **Player Weapons (4)** | `Weapon_Greatsword_01`, `Weapon_Hammer_01`, `Weapon_DualBlades_01`, `Weapon_Staff_01` | `WeaponGrip`, `HitboxStart`, `HitboxEnd`, `VFX_Origin`, `TrailStart`/`TrailEnd` | High (Phase 4-A) |
+| **Training Dummy** | `TrainingDummy_Lv1` .. `TrainingDummy_Lv5` | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` | High (Phase 4-A) |
+| **Pen Fence Tiers** | `PenFence_Lv1` .. `PenFence_Lv5` | `PrimaryPart` aligned to Plot `FenceMount` (44×44 stud perimeter) | High (Phase 4-A) |
+| **Capture Cages (5 Grades)** | `CaptureCage_G1` .. `CaptureCage_G5` | `PrimaryPart`, `CarryGrip` (for overhead two-hand weld), `VFX_Origin`, `UI_Overhead` | High (Phase 4-A) |
+| **Zone 1 Field Mobs (2–3)** | `Mob_B1F_01`, `Mob_B1F_02` *(matches `MonsterDataSheet.PrefabName`)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` | High (Phase 4-B) |
+| **Zone 1 Boss + Parts** | `Boss_B1F_AshWyvern` (R15 + attached breakable parts) | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead`, BreakPart Attributes (`HitZone`, `HitZoneMult`, `BreakPartId`, `BreakThresholdRatio`) | High (Phase 4-B) |
+| **Zone 1 Map Landmarks** | `Prop_DungeonWarpGate`, `Prop_BossEntranceGate`, `Prop_BossArenaBarrier` | `SpawnAnchor` / `InteractAnchor` / `VFX_Origin` | Medium (Phase 4-B) |
+
+### 6.2 Animation Clips (`NoCapMoCap` / Roblox Animation Editor)
+| Entity | Action Group | Exact Clip Names | Mandatory Keyframe Markers |
+|---|---|---|---|
+| **Player (Common)** | Locomotion & Dodge | `Player_Common_Idle`, `Player_Common_Run`, `Player_Common_Dodge` | `IFrameStart`, `IFrameEnd`, `Footstep` |
+| **Player (CC / Hit)** | Hit Reaction & Down | `Player_Common_Hit`, `Player_Common_Launch`, `Player_Common_Knockdown`, `Player_Common_Getup` | `IFrameStart`/`IFrameEnd` on `Getup` |
+| **Player (Carry Cage)** | Overhead Two-Hand Carry | `Player_CarryCage_Idle`, `Player_CarryCage_Walk` | `Footstep` (arms raised holding `CaptureCage.CarryGrip` above head) |
+| **Player (Per Weapon)** | Combat & Dummy Auto | `Player_<Weapon>_Normal1..3`, `_Charge1..3` *(GS: Charged/Strong/True Charged)*, `_Tackle` *(GS Shoulder Bash)*, `_Special`, `_Skill1`, `_Skill2`, `_DummyAuto` | `HitStart`, `HitEnd`, `ComboWindow`, `DodgeCancel`, `ChargeFlash`, `SuperArmorStart`/`End`, `MoveStart`/`End`, `SFX` |
+| **Field Mobs** | Field & Pen Roam | `Mob_<Id>_Idle`, `_Walk` *(also used for Pen roaming)*, `_Attack_01`, `_Hit`, `_Launch`, `_Knockdown`, `_Death` | `Telegraph`, `HitStart`, `HitEnd`, `SFX` |
+| **Zone 1 Boss** | MH Action & Poses | `Boss_<Id>_Idle` *(hunched forward, head 3.5–6.5 studs)*, `_Walk`, `_Charge_01`, `_LeapSlam_01`, `_ClawSwipe_01`, `_TailSweep_01`, `_Roar_01`, `_HitFlinch`, `_PartBreak`, `_Stun_Enter`/`_Loop`/`_Exit` *(crouched groggy)*, `_Knockdown_Enter`/`_Loop`/`_Exit` *(flat on floor)*, `_Death` | `Telegraph`, `MoveStart`/`End`, `HitStart`, `HitEnd`, `SFX` |
+
+### 6.3 VFX Prefabs (`ReplicatedStorage/Assets/VFX/`)
+All VFX MUST respect `SettingsRules.reducedVfx` (reduce emitter rate/lifetime on Mobile / Reduced VFX mode) and clean up automatically via pooling or Debris.
+- **Combat Hit / Impact**: `VFX_Hit_Normal`, `VFX_Hit_Crit`, `VFX_Hit_WeakPoint`, `VFX_Boss_PartBreak`, `VFX_Weapon_Trail_<WeaponType>`, `VFX_Player_Hit`, `VFX_Player_LaunchDust`
+- **Boss Telegraphs**: `VFX_Telegraph_Circle`, `VFX_Telegraph_Cone`, `VFX_Telegraph_Line`
+- **Object & World**: `VFX_Cage_Aura_G1..G5` (grade-colored smoke/aura venting through bars), `VFX_Cage_Open`, `VFX_Facility_Upgrade`, `VFX_Dummy_HitSpark`, `VFX_Warp_Portal`, `VFX_CarryCage_AutoReturn`
+
+### 6.4 2D Icon Atlases (`assets/atlases/`)
+Before Phase 5 Production UI Pass, populate source PNGs and run `scripts/sync-content.ps1 -AtlasesOnly`:
+- `ItemIcons` (`64×64`): Materials, Currency, Consumables, Capture Cage icons.
+- `MonsterIcons` (`128×128`): Zone 1 Field Mobs & Boss portraits (used in Pen roster, Boss entrance, Lobby broadcast).
+- `EquipIcons` (`64×64`, add to `atlas-config.json` when art begins): Weapons, 8 Armor Parts, 5 Accessory types.

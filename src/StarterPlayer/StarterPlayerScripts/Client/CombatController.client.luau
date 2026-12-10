@@ -142,12 +142,17 @@ local shownIFrame = false
 local idleLatched = false
 local iframeHighlight: Highlight? = nil
 local activeTrack: AnimationTrack? = nil
+local activeAttackClip = false
 local hitstopUntil = 0
 local hitstopActive = false
 local markerConns: { RBXScriptConnection } = {}
 local combatAction: RemoteEvent? = nil
 local animationCache: { [string]: Animation } = {}
 local textSignature = ""
+
+local function isCarryingCage(): boolean
+	return player:GetAttribute("CarryingCage") == true
+end
 
 local function currentBody(): (Humanoid?, BasePart?)
 	local character = player.Character
@@ -511,6 +516,7 @@ local function readFinite(value: unknown): number?
 end
 
 local function stopTrack()
+	activeAttackClip = false
 	hitstopActive = false
 	hitstopUntil = 0
 	for _, connection in markerConns do
@@ -586,7 +592,7 @@ local onHitWindow: (slot: CombatActionFSM.MoveSlot) -> ()
 local playClip: (clipName: string, slot: CombatActionFSM.MoveSlot?) -> boolean
 
 onHitWindow = function(slot: CombatActionFSM.MoveSlot)
-	if consumedHit == hitSerial then
+	if isCarryingCage() or consumedHit == hitSerial then
 		return
 	end
 	consumedHit = hitSerial
@@ -697,6 +703,7 @@ playClip = function(clipName: string, slot: CombatActionFSM.MoveSlot?): boolean
 		return false
 	end
 	activeTrack = track
+	activeAttackClip = slot ~= nil
 	for _, name in MARKER_NAMES do
 		local connection = track:GetMarkerReachedSignal(name):Connect(function()
 			onMarker(name, slot, serial)
@@ -710,7 +717,7 @@ end
 processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSlot?)
 	local slotNow = slotAtStart
 	for _, eventName in events do
-		if string.sub(eventName, 1, 12) == "MoveStarted:" then
+		if string.sub(eventName, 1, 12) == "MoveStarted:" and not isCarryingCage() then
 			local slotName = string.sub(eventName, 13)
 			local move = config.moves[slotName :: CombatActionFSM.MoveSlot]
 			if move ~= nil and move.moveSlot == slotName then
@@ -734,6 +741,9 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 end
 
 submit = function(inputType: CombatActionFSM.InputType)
+	if isCarryingCage() and inputType ~= "Dodge" and inputType ~= "ChargeCancel" then
+		return
+	end
 	local _, root = currentBody()
 	local targets, aimConfig = aimContext(root)
 	local slotAtStart = fsmState.activeMove
@@ -754,10 +764,11 @@ local function submitDodge()
 	submit("Dodge")
 end
 
-local function beginAttack()
-	if attackHeld or fsmState.phase == "Charging" then
+local function beginAttack(input: InputObject)
+	if isCarryingCage() or attackHeld or fsmState.phase == "Charging" then
 		return
 	end
+	heldInput = input
 	attackHeld = true
 	attackDownAt = os.clock()
 	chargeArmed = false
@@ -770,12 +781,12 @@ local function beginAttack()
 end
 
 local function releaseAttack()
+	heldInput = nil
 	if not attackHeld then
 		pressConsumed = false
 		return
 	end
 	attackHeld = false
-	heldInput = nil
 	if pressConsumed then
 		pressConsumed = false
 		return
@@ -786,6 +797,31 @@ local function releaseAttack()
 		return
 	end
 	submit("NormalAttack")
+end
+
+local function interruptAttackForCarry()
+	if not isCarryingCage() then
+		return
+	end
+	attackHeld = false
+	chargeArmed = false
+	pressConsumed = false
+	heldInput = nil
+	if fsmState.phase == "Attacking" or fsmState.phase == "Charging" then
+		-- Drop the in-flight move and any buffered attack without resetting gauge or cooldowns.
+		fsmState.phase = "Idle"
+		fsmState.activeMove = nil
+		fsmState.phaseElapsed = 0
+		fsmState.chargeElapsed = 0
+		fsmState.buffered = nil
+		fsmState.hitActive = false
+		fsmState.movedDistInPhase = 0
+		idleLatched = false
+	end
+	if activeAttackClip then
+		clipSerial += 1
+		stopTrack()
+	end
 end
 
 local function switchWeapon(nextWeapon: CombatActionFSM.WeaponType)
@@ -1169,8 +1205,7 @@ end
 
 track(attackButton.button.InputBegan:Connect(function(input: InputObject)
 	if isPointer(input) then
-		heldInput = input
-		beginAttack()
+		beginAttack(input)
 	end
 end))
 track(attackButton.button.InputEnded:Connect(function(input: InputObject)
@@ -1356,14 +1391,14 @@ local function onHitBroadcast(payload: unknown)
 end
 
 track(combatHits.OnClientEvent:Connect(onHitBroadcast))
+track(player:GetAttributeChangedSignal("CarryingCage"):Connect(interruptAttackForCarry))
 
 track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
 		return
 	end
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		heldInput = input
-		beginAttack()
+		beginAttack(input)
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.Q then
@@ -1393,7 +1428,7 @@ end))
 ContextActionService:BindActionAtPriority(
 	"WildHunterCombatDodge",
 	function(_actionName: string, state: Enum.UserInputState, _input: InputObject)
-		if player:GetAttribute("DummyAutoTraining") == true then
+		if not isCarryingCage() and player:GetAttribute("DummyAutoTraining") == true then
 			return Enum.ContextActionResult.Pass
 		end
 		if UserInputService:GetFocusedTextBox() ~= nil then

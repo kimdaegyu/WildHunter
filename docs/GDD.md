@@ -78,17 +78,30 @@ A single **5-Grade** hierarchy applies consistently across **Tamed Pen Beasts**,
 - **Accessories (Boss Drop Roll)**: Boss kills drop Accessories with a randomly rolled **Grade (1–5)** (`GradeWeights`) plus rolled combat stats (`Damage`, `HP`, `CriRate`) multiplied by `Grade.EquipStatMult`.
 - **Instance Storage**: Tamed beasts, weapons, armor parts, and accessories are stored as individual instances carrying `{ templateId, gradeId, ... }`.
 
-### 3.3 Pen (울타리) & Tiered Capture Cages (등급별 포획 케이지)
+### 3.3 Pen (울타리), Tiered Capture Cages & Beast Dismantling
 *(Internal schema/table names such as `EggDataSheet.xlsx`, `penEggs`, and `HatchSeconds` are retained for save compatibility; all player-facing presentation uses Capture Cages and Beast Taming.)*
 
-1. Defeat dungeon mobs/bosses to acquire **Capture Cages (포획 케이지)**.
-2. Place a Capture Cage inside the player's **Pen** in the 1F Lobby.
-3. Wait for the cage's taming timer (`HatchSeconds`, reduced by Pen upgrades).
-4. When ready, the **player clicks/interacts with the Capture Cage** to open & tame the beast — the beast receives a **Grade (1–5)**:
-   - Choose to **Deploy in Pen** (if slot available) or **Store in Inventory**.
-5. Deployed beasts inside the Pen **automatically generate Gold** over time (`PenGoldPerSec × Grade.PenGoldMult × PenGoldMult`).
+1. **Boss Capture Cage Carry & Auto-Return Loop**:
+   - Defeating a dungeon **Boss** can award a **Capture Cage (포획 케이지)** in addition to instant-loot items.
+   - Upon receiving a Capture Cage from a boss, the player enters the **`CarryingCage`** state (visually holding the cage overhead with both hands via `Player_CarryCage_Idle` / `Player_CarryCage_Walk`).
+   - While in `CarryingCage` inside a dungeon, **all dungeon mobs & bosses cease targeting/damaging the player** (aggro clear + damage immunity), and the player **automatically returns to the 1F Lobby** after a short celebration delay (`CageCarryAutoReturnDelaySec`).
+   - Back in the 1F Lobby, `CarryingCage` persists until the player **places the cage into an open Pen Capture Cage slot** (`penEggs`) **or stores it into the Cage Inventory** (`cageInventory`).
+   - **Safety Persistence**: If the player disconnects while `CarryingCage`, the carried cage is saved in `PlayerProfile.carryingCage` (Schema v4) and restored in the 1F Lobby on rejoin so no boss reward is ever lost.
+   - **Entry & PVP Lock**: While a player is in **`CarryingCage`** OR their **Cage Inventory is full** (`#cageInventory >= CageInventoryMaxSlots`), the player **cannot enter any Dungeon** and **cannot toggle Lobby PVP On**.
+2. **Pen Visuals, Floating Owner Portrait, Signboard Upgrade, Roaming & Hatching**:
+   - High above each player's Pen center floats a **circular Roblox avatar headshot portrait + username (`OwnerAvatarBillboard`, stud-scaled `BillboardGui`)** visible across the 1F Lobby so players can spot their Pen from a distance.
+   - Mounted beside the Pen entrance (`FenceFrontLeft`) is a **3D Pen Upgrade Signboard (`PenUpgradeSign`)** with an interactive clickable **`SurfaceGui` button** (showing `Lv.X > Lv.Y` and Gold cost; Emerald when affordable, Crimson when unaffordable, Neutral when MAX) — clicking directly upgrades the Pen.
+   - As Pen Level crosses tier thresholds, the Pen fence/structure swaps its visual prefab (`PenPrefabName` in `FacilityUpgradeDataSheet`).
+   - Place a Capture Cage into a Pen slot -> wait for `HatchSeconds` (reduced by `PenHatchSpeedMult`) -> cage opens with VFX/animation and grants a **5-Grade (1–5) Tamed Beast**.
+   - Deployed beasts **roam autonomously inside the Pen bounds** (`PenBoundsMin`..`PenBoundsMax`) and **generate Gold every 1 second** (`PenGoldPerSec × Grade.PenGoldMult × PenGoldMult`) with clear per-second income feedback (`+Gold/s`).
    - **Offline Gold Cap**: Gold continues accruing while offline up to **`OfflineGoldCapHours` (default 12h, tunable in `ConstDataSheet`)** and is presented in a claim popup on rejoin.
-6. Spend Gold to upgrade **Pen Level** (more beast slots, higher gold/sec multiplier, faster tame speed).
+3. **Pen Management, Auto-Best Deploy & Dismantle (분해)**:
+   - **Deploy Best (`Best Deploy`)**: One-click button that automatically fills all unlocked Pen slots with the player's highest Gold/sec beasts across `penMonsters` + `monsterInventory`.
+   - **Dismantle (분해 — Unified Cleanup System)**: Unused beasts (and unused gear) are cleaned up exclusively via **Dismantle** (no fusion/synthesis in V1):
+     - Supports **single dismantle**, **batch dismantle by grade** (e.g., all unlocked Common/Rare), and **Lock (`🔒`) protection**.
+     - Deployed Pen beasts, equipped gear, and locked entries are strictly protected from dismantling.
+     - Dismantling a beast refunds Gold proportional to its income (`PenGoldPerSec × Grade.PenGoldMult × MonsterDismantleGoldSec`).
+4. **Gold Upgrades**: Spend Gold to upgrade **Pen Level** (more beast slots, higher gold/sec multiplier, faster tame speed, upgraded Pen architecture).
 
 #### Capture Cage Visual Progression (Wood → Iron → Beast Bone & Rune)
 Higher-grade Capture Cages use visibly sturdier construction materials and emit intensifying grade-colored aura & smoke seeping out from between the cage bars:
@@ -101,16 +114,22 @@ Higher-grade Capture Cages use visibly sturdier construction materials and emit 
 | `4` | **Legendary** | **Beast Bone & Rune Cage** (괴수 뼈·룬 케이지 — giant rib-bone bars & carved rune pillars) | Golden (`#F59E0B`) glowing runes + heat smoke & embers venting through bars |
 | `5` | **Mythic** | **Sovereign Bone & Abyssal Rune Cage** (고대 괴수 뼈·신화 룬 케이지 — horned bone frame + floating rune seals) | Intense crimson (`#EF4444`) rune core + swirling aura & dark smoke pouring out of the bars |
 
-### 3.4 Training Dummy (목각인형) & Weapon Mastery
+### 3.4 Training Dummy (목각인형) Auto-Training & Weapon Mastery
 - Positioned directly **in front of each player's Pen entrance** in the 1F Lobby.
-- Attacking the Training Dummy increases **Weapon Mastery** for the currently equipped weapon type (`Greatsword`, `Hammer`, `DualBlades`, `Staff`), granting permanent `+N%` damage scaling for that weapon.
-- Spend Gold to upgrade **Training Dummy Level** (higher Mastery gain per hit).
+- **Auto-Training Zone (`DummyAutoRadiusStuds = 5` studs)**:
+  - Walking into the **5-stud circular zone** around the base of the owner's Training Dummy automatically snaps/faces the player toward the dummy and begins **continuous auto-attacking** (playing weapon swing animations + hit VFX/SFX).
+  - Each auto-hit grants **Weapon Mastery** for the currently equipped weapon class (`Greatsword`, `Hammer`, `DualBlades`, `Staff`), permanently scaling its damage (`+N%`).
+  - While auto-training, the HUD displays the live **Mastery gain per second** (`+X/s` / `+X%/s`).
+- **Jump-to-Exit (`Space`)**:
+  - Pressing **Space (Jump)** during auto-training immediately stops auto-attacking and **repositions the player 5 studs to the right of the Training Dummy** (`DummyExitOffsetRightStuds = 5`, relative to the dummy's facing right vector) so the player exits cleanly without re-triggering the 5-stud zone.
+- **Signboard Gold Upgrade (`DummyUpgradeSign`)**: A freestanding 3D signboard stands directly beside the Training Dummy (outside the 5-stud auto-train ring on the left `-X` side so it never blocks the `+X` Space-exit lane), displaying `Lv.X > Lv.Y` and a clickable **`SurfaceGui` Gold button** (Emerald/Crimson/MAX) to upgrade **Training Dummy Level** (higher Mastery gain per hit/second).
 
-### 3.5 Hunter Level
-- Gained by defeating dungeon mobs and bosses (**Hunter EXP**).
-- Unlocks:
-  1. Higher-tier **craftable Armor Parts**.
+### 3.5 Hunter Level & Monster Rewards
+- Defeating dungeon mobs and bosses awards both **Hunter EXP** and **Gold** (`HunterExp`, `GoldDrop` in `MonsterDataSheet.xlsx`).
+- Hunter Level Up unlocks:
+  1. Higher-tier **craftable Armor Parts** and **Weapons**.
   2. Access to deeper **Dungeon Floors (B1F–B15F)**.
+  3. **Skill Points** for the combat Skill Tree.
 
 ---
 
@@ -123,10 +142,12 @@ Higher-grade Capture Cages use visibly sturdier construction materials and emit 
 | **HP** | Survivability in dungeons, boss arenas, and Lobby PVP |
 | **CriRate** | Critical hit probability (capped safely; excess/bonus tuning via skill tree & sets) |
 
-### 4.2 Four Weapon Archetypes (Charge + Combo Action)
+### 4.2 Four Weapon Archetypes (Monster Hunter: World Action Benchmark)
+Combat targets **Monster Hunter: World** tactile action feel — deliberate positioning, head-sniping weak points from the ground, mutually charging clashes, heavy hitstop, and risk-reward charge/tackle counters.
+
 | Weapon | Range / Style | Combat Identity | Specialty |
 |---|---|---|---|
-| **Greatsword (대검)** | Melee | Heavy committed slashes & multi-stage charge | Highest single-hit Damage & PartBreak |
+| **Greatsword (대검)** | Melee *(Primary Benchmark)* | MHW-style **3-stage Charged Slash chain** (Charged Slash -> Strong Charged Slash -> True Charged Slash), **Shoulder Tackle** (super-armor damage reduction + stun + charge-step skip), heavy **Hitstop**, & forward commitment | Highest single-hit Damage, PartBreak, & counter-punish burst |
 | **Hammer (해머)** | Melee | Charging swings & crushing finishers | Highest **StunDamage** & Knockdown |
 | **DualBlades (쌍검)** | Melee | Rapid multi-hit combos & agile dashes | Fastest **Combat Gauge** build & high CriRate synergy |
 | **Staff (마법봉)** | Ranged / Casting | Spell casting, charged AoE & elemental bursts | Safe positioning & fast Hack-and-Slash mob clear |
@@ -159,9 +180,17 @@ Every player attack and skill implements these deterministic rules (modeled in P
 8. **Soft Aim Assist**: Gentle cone/range aim correction toward nearby enemies on attack start so casual Roblox players land hits comfortably.
 9. **Weighted Random Target Selection (AI)**: Enemies and bosses select targets using weighted probability (e.g., base weight + recent damage/threat + proximity weight) rather than pure deterministic closest-target kiting.
 
+### 4.6 Hit Reaction, Super-Armor & Crowd Control States (MHW Clash Feel)
+To achieve authentic Monster Hunter: World impact when hunters and giant beasts charge into each other, every move in `WeaponMoveDataSheet` and `BossPatternDataSheet` carries explicit impact & physics parameters (`ImpactType`, `KnockbackDist`, `LaunchHeight`, `HitstopSec`, `CameraShakePreset`, `SuperArmorStartSec..EndSec`):
+1. **Hitstop (역경직)**: Brief attacker/target animation pause on heavy hits (amplified on Weak-Point/Head hits and True Charged Slash) for visceral weight.
+2. **Super-Armor / Tackle (슈퍼아머 태클)**: Moves with an active `SuperArmor` window (e.g., Greatsword Shoulder Tackle) resist `Hitstun`/`Launch`/`Knockdown` while reducing incoming damage (`SuperArmorDmgMult`), letting skilled players shoulder-check through a boss lunge to punish the head.
+3. **Hitstun / Flinch (`Hit`)**: Brief recoil on light attacks (interrupts light startup; ignored during super-armor or boss hyper-armor).
+4. **Launch / Knockback (`Launch`)**: Heavy boss charges, tail sweeps, or slams send the hunter flying backward/upward along the impact vector (`KnockbackDist`, `LaunchHeight`).
+5. **Knockdown (`Knockdown`) -> Getup (`Getup`)**: Target lands downed on the ground for `DownDurationSec`, then rises with brief **Getup i-frames** so players cannot be stunlocked on wakeup.
+
 ---
 
-## 5. Equipment & Parts System
+## 5. Equipment, Inventory, Drops & Dismantling
 
 All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-Grade rating (`GradeId 1..5`)** from `GradeDataSheet`.
 
@@ -170,6 +199,19 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
 | **Weapons** | 1 active (4 weapon classes) | **Crafting** (Dungeon & Boss mats) | **Random Grade 1–5 roll on craft** scales stats; separate Mastery per weapon class; distinct combo/charge/skill kits |
 | **Armor** | **8 Parts**: Head, Torso, Shoulder, Hands(주먹), UpperArm(윗팔), LowerArm(아래팔), Legs(하의), Feet(신발) | **Crafting** (unlocked by Hunter Level) | **Random Grade 1–5 roll on craft** per part scales stats; **2-Set & 4-Set Bonuses** (`4+4` or `4+2+2` hybrid builds!) |
 | **Accessories** | **5 Slots**: Ring L, Ring R, Earring L, Earring R, Necklace | **Random drop from Boss Kills** | **Grade 1–5** rolled on drop + random stat rolls (endgame chase loot) |
+
+### 5.1 Production Inventory Structure
+- **Equipment & Material Inventory**: Stores crafted Weapons, 8-Part Armors, 5-Slot Accessories (each with optional `locked` flag), and stackable Crafting Materials.
+- **Capture Cage Inventory (`cageInventory`)**: Dedicated slot-limited storage (`CageInventoryMaxSlots`, default `20`) for unplaced Capture Cages carried back from dungeons. When full, Dungeon entry and Lobby PVP On are blocked until the player places or clears a cage.
+
+### 5.2 Boss Drops & Lobby Rare Drop Broadcast
+- **Instant Item Loot**: Crafting materials and Boss Accessories are added **immediately to the player's inventory** on Boss kill (plus bonus materials on Boss Part Breaks).
+- **Lobby Broadcast**: Whenever any player obtains an item/accessory/capture cage at or above **`LobbyDropBroadcastMinGrade` (default `4 = Legendary` and `5 = Mythic`)**, a server-wide toast/announcement banner is shared with all players in the **1F Lobby** (player name, item/cage name, grade color).
+- **Capture Cage Drop**: Transitions the player into **`CarryingCage`** (Section 3.3) rather than silently inserting into inventory.
+
+### 5.3 Equipment Dismantling (분해)
+- Unused Weapons, Armor Parts, and Accessories are cleaned up via **Dismantle** (single or batch by grade; equipped or `locked` items are protected).
+- Dismantling crafted gear refunds a tuned portion of its crafting Gold (`EquipDismantleGoldRatio`) and materials (`EquipDismantleMatRatio`); dismantling dropped Accessories refunds Gold scaled by grade/tier.
 
 ---
 
@@ -194,6 +236,11 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
   - 15 floors stacked vertically beneath the 1F Lobby.
   - Each dungeon occupies a **`500 × 500 × 500` stud** volume (`B1F = Floor 1`, `B2F = Floor 2`, ..., `B15F = Floor 15`).
   - Up to **4 players** per dungeon instance/floor.
+- **Floor Zone Flow (Zone 1 / B1F Production Standard)**:
+  1. **Warp Arrival Point (워프 지점)**: Safe spawn pad where players enter from the 1F Lobby portal (and respawn if defeated in the mob field).
+  2. **Field Mob Hunting Zone (잔몹 사냥터)**: Hack-and-Slash farming ground with Zone-specific normal mobs (`MobPool`) awarding Hunter EXP, Gold, and crafting materials.
+  3. **Boss Entrance Zone (보스몬스터 입구 지역)**: Distinct staging threshold with Boss Gate visuals, boss info/drop preview, and respawn location for players defeated inside the Boss Arena.
+  4. **Boss Arena (보스몬스터 지역)**: Enclosed combat arena with collision barrier lock during active boss encounters.
 - **Spawning**:
   - Both **Field Mobs (Hack-and-Slash)** and the floor's **Boss Monster (Action)** respawn on floor timers.
 
@@ -218,14 +265,21 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
 
 ---
 
-## 7. Monster Hunter Boss Combat Spec
+## 7. Monster Hunter: World Style Boss Combat Spec
 
-- **Body Silhouette & Rig**: Hunched-forward bipedal monstrous beast built on **R15 + attached Hitbox parts** (see `docs/ASSET_SPEC.md`).
+- **R15 Ground-Level Head-Sniping Silhouette & Rig**:
+  - Because hunters fight on the ground using standard **Roblox R15** characters (without jumping to reach heads), Boss monsters use a **hunched-forward bipedal beast silhouette** (gorilla / werewolf / fanged-beast posture) whose upper torso leans forward so the **Head / Horn weak-point hitbox sits naturally in front at ground weapon-swing height (`3.5–6.5` studs)**.
+  - Built on **R15 + welded Hitbox parts** (`docs/ASSET_SPEC.md`) that follow animations accurately during lunges, stuns, and knockdowns.
+- **Distinct Grounded States (`Stun` vs `Knockdown`)**:
+  - **Stun State (`Stun_Enter` -> `Stun_Loop` -> `Stun_Exit`)**: Boss drops its head low (`2.5–4.0` studs) in a dizzy/reeling crouching posture on its feet/knuckles for `StunDurationSec` — prime window to land Greatsword head combos.
+  - **Knockdown State (`Knockdown_Enter` -> `Knockdown_Loop` -> `Knockdown_Exit`)**: Boss topples **completely onto its side/floor** (`1.5–3.5` studs) thrashing on the ground for `KnockdownDurationSec` — visually distinct from Stun and exposing Head, Horns, Torso, and Tail to full True Charged Slash punishes.
+- **Dynamic Pattern & Mutual Charge Combat (`BossPatternDataSheet.xlsx`)**:
+  - Boss patterns specify exact **lunge/charge movement windows** (`MoveDist`, `MoveStartSec..MoveEndSec`, `TrackStopSec`), **telegraph geometry** (`TelegraphShape`, `HitboxRange`, `HitboxWidth`), **player launch/knockdown impact** (`ImpactType`, `KnockbackDist`, `LaunchHeight`), **enrage scaling** (`EnrageHpRatio`), and **part-break dependencies** (`RequiredUnbrokenPart`).
 - **Four Damage Channels**:
   1. **Damage**: Reduces Boss HP.
-  2. **StunDamage**: Accumulates toward `StunThreshold` -> triggers **Stun** (dazed, high punish window; Hammer excels here).
-  3. **KnockdownDamage**: Accumulates toward `KnockdownThreshold` -> triggers **Knockdown** (toppled state, weak points exposed).
-  4. **PartBreakDamage**: Accumulates per attachable part (`Horn`, `Tail`, `Arm`, etc.) -> triggers **Part Break** (stagger + visual break + bonus loot/materials + altered attack reach).
+  2. **StunDamage**: Accumulates toward `StunThreshold` -> triggers **Stun** (reeling crouched groggy pose; Hammer & Greatsword Tackle excel here).
+  3. **KnockdownDamage**: Accumulates toward `KnockdownThreshold` -> triggers **Knockdown** (toppled flat-on-floor pose, all parts exposed).
+  4. **PartBreakDamage**: Accumulates per attachable part (`Head`/`Horn`, `Tail`, `Arm`, etc.) -> triggers **Part Break** (stagger + visual break + bonus loot/materials + altered pattern reach/availability).
 
 ---
 
@@ -238,3 +292,4 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
 | **M3 — Equipment & Hunter Progression** | Hunter Level EXP/unlocks, Crafting rules, 8-Part Armor + 2/4-Set bonus resolver, 5-Slot Boss Accessory roll generator | `EquipmentRules`, `SetBonusRules`, `CraftingRules`, `AccessoryRollRules` |
 | **M4 — Vertical Dungeon & Boss FSM** | 12-player Lobby PVP state, 4-player B1F–B15F dungeon session, 10s delayed HP scaling, Boss Arena barrier & respawn FSM, Weighted Random Target Selection, 4-axis Boss damage (HP/Stun/Knockdown/PartBreak) | `DungeonScalingRules`, `BossArenaFSM`, `TargetSelectionRules`, `BossCombatFSM` + `tests/sim/BossTimelines.spec.luau` |
 | **M5 — Roblox Adapters, Tripo/NoCapMoCap & Polish** | Thin Server/Client adapters, `UnitMotionCodec` mob sync, `SoundVoiceBudget`, HUD + Localization (`EN`/`KO`), Atlases (`ItemIcons`/`MonsterIcons`), Studio smoke tests | `scripts/verify.ps1` + Studio verification checklist |
+| **V1 Production Phases (Phase 0–6)** | See `docs/ROADMAP_V1.md`: Schema v4, Dummy 5-stud auto-train & Space exit, CarryCage + auto-return + dungeon/PVP lock, Pen owner sign/tier prefab/roam/Best Deploy/Dismantle, Boss drop Lobby broadcast, Zone 1 balance & map, Combat CC, real 3D/Anim/VFX/Atlas assets, Production UI & Onboarding | `scripts/verify.ps1` + Lune Balance Sims (`tests/sim/`) |

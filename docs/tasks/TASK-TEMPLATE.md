@@ -1,6 +1,7 @@
 # TASK-XXX: <Short Imperative Title>
 
 - **Owner**: Cursor (Implementation) / Antigravity (Spec & Review)
+- **Recommended Cursor Model**: `Grok 4.7 High` *(default for standard pure-logic, runtime, and UI tickets to minimize token cost; escalate to `Claude Sonnet 5.5` / `Claude Opus 5.5` / `GPT-6.2 Astra` ONLY for high-complexity combat physics, multi-actor sync, or tricky race-condition debugging)*
 - **Status**: TODO | IN_PROGRESS | REVIEW | DONE
 - **Pillar**: Idle | HackAndSlash | BossAction | Infra
 

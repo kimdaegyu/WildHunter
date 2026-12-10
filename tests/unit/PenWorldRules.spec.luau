@@ -1,0 +1,372 @@
+--!strict
+
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local BigNumberRules = require("../../src/ReplicatedStorage/Shared/Rules/BigNumberRules")
+local PenWorldRules = require("../../src/ReplicatedStorage/Shared/Rules/PenWorldRules")
+local IdleSessionDomain = require("../../src/ServerScriptService/Server/Domain/IdleSessionDomain")
+
+local NAN = 0 / 0
+local EPSILON = 1e-8
+local FACILITY_HEADER = "FacilityType,Level,UpgradeGoldCost,PenSlots,PenGoldMult,PenHatchSpeedMult,DummyMasteryPerHit"
+
+local function buildIdleConfig(facilityCsv: string)
+	return IdleSessionDomain.buildConfig({
+		consts = {
+			{ Key = "PenEggMaxQueue", Value = "4" },
+			{ Key = "OfflineGoldCapHours", Value = "12" },
+			{ Key = "MasteryDamagePctPerPoint", Value = "0.01" },
+		},
+		grades = {},
+		monsters = {},
+		eggs = {},
+		facilities = CsvParser.parseRows(facilityCsv),
+	})
+end
+
+local function constantRng(value: number): () -> number
+	return function()
+		return value
+	end
+end
+
+local function cyclingRng(values: { number }): () -> number
+	local index = 0
+	return function()
+		index = index % #values + 1
+		return values[index]
+	end
+end
+
+local function walkingAgent(targetX: number, targetZ: number, yaw: number): PenWorldRules.WanderAgent
+	return {
+		uid = "beast",
+		x = 0,
+		z = 0,
+		yaw = yaw,
+		state = "Walk",
+		targetX = targetX,
+		targetZ = targetZ,
+		speed = 5,
+		waitRemaining = 0,
+		walkPhase = 0.4,
+		bobY = 0,
+	}
+end
+
+return function(t: any)
+	local assert = t.assert
+	local bounds = table.freeze(PenWorldRules.computeRoamBounds({ x = -24, z = -24 }, { x = 24, z = 24 }))
+	local midpointRng = constantRng(0.5)
+
+	local function assertInRange(value: number, lo: number, hi: number, label: string)
+		assert.truthy(value >= lo and value <= hi, string.format("%s: %s outside [%s, %s]", label, value, lo, hi))
+	end
+
+	-- The harness's ordinary near assertion does not reject NaN.
+	local function assertNear(actual: number, expected: number, label: string)
+		assertInRange(actual, expected - EPSILON, expected + EPSILON, label)
+	end
+
+	local function assertInBounds(x: number, z: number, roamBounds: PenWorldRules.RoamBounds, label: string)
+		assertInRange(x, roamBounds.minX, roamBounds.maxX, label .. " X")
+		assertInRange(z, roamBounds.minZ, roamBounds.maxZ, label .. " Z")
+	end
+
+	t.test("floors finite levels and resolves all five default visual tiers", function()
+		local expectedTiers = { 1, 1, 2, 2, 3, 3, 4, 4, 5, 5 }
+		for level, tier in expectedTiers do
+			assert.deepEqual(PenWorldRules.resolvePenTier(level), { tier = tier, prefabName = "PenFence_Lv" .. tier })
+			assert.equal(PenWorldRules.resolvePenTier(level + 0.99).tier, tier)
+		end
+		assert.deepEqual(PenWorldRules.resolvePenTier(1e308), { tier = 5, prefabName = "PenFence_Lv5" })
+		for _, invalid in { 0.99, -10, NAN, math.huge, -math.huge } do
+			assert.deepEqual(PenWorldRules.resolvePenTier(invalid), { tier = 1, prefabName = "PenFence_Lv1" })
+		end
+	end)
+
+	t.test("trims explicit prefab names and applies only trailing numeric level suffixes", function()
+		local hugeSuffixName = "Keep_Lv" .. string.rep("9", 350)
+		local cases = {
+			{ level = 1, name = "\t Rune Keep_Lv04 \r\n", tier = 4, prefabName = "Rune Keep_Lv04" },
+			{ level = 9, name = "Keep_Lv0", tier = 1, prefabName = "Keep_Lv0" },
+			{ level = 1, name = "Keep_Lv99", tier = 5, prefabName = "Keep_Lv99" },
+			{ level = 1, name = hugeSuffixName, tier = 5, prefabName = hugeSuffixName },
+			{ level = 5, name = "Keep_Lv2_Alternate", tier = 3, prefabName = "Keep_Lv2_Alternate" },
+			{ level = 7, name = "  Custom Keep  ", tier = 4, prefabName = "Custom Keep" },
+			{ level = 3, name = " \t\r\n", tier = 2, prefabName = "PenFence_Lv2" },
+		}
+		for _, case in cases do
+			assert.deepEqual(
+				PenWorldRules.resolvePenTier(case.level, case.name),
+				{ tier = case.tier, prefabName = case.prefabName }
+			)
+		end
+	end)
+
+	t.test("shrinks swapped corners and independently collapses a narrow axis to its midpoint", function()
+		local cornerA = table.freeze({ x = 12, z = -9 })
+		local cornerB = table.freeze({ x = -8, z = 11 })
+		local inner = PenWorldRules.computeRoamBounds(cornerA, cornerB)
+		assert.deepEqual(inner, { minX = -4.5, maxX = 8.5, minZ = -5.5, maxZ = 7.5 })
+		assert.deepEqual(
+			PenWorldRules.computeRoamBounds(cornerA, cornerB, -10),
+			{ minX = -8, maxX = 12, minZ = -9, maxZ = 11 }
+		)
+		assert.deepEqual(
+			PenWorldRules.computeRoamBounds({ x = 5, z = 16 }, { x = 1, z = 2 }, 3),
+			{ minX = 3, maxX = 3, minZ = 5, maxZ = 13 }
+		)
+		assert.deepEqual(PenWorldRules.clampToBounds(table.freeze({ x = -50, z = 50 }), inner), { x = -4.5, z = 7.5 })
+		assert.deepEqual(PenWorldRules.clampToBounds({ x = 1.25, z = 2.5 }, inner), { x = 1.25, z = 2.5 })
+	end)
+
+	t.test("exposes the specified default wander tuning", function()
+		assert.deepEqual(PenWorldRules.defaultWanderConfig(), {
+			walkSpeedMin = 4.2,
+			walkSpeedMax = 6.8,
+			idleSecMin = 1.2,
+			idleSecMax = 3.0,
+			minStepDist = 4.0,
+			arrivalRadius = 0.5,
+			bobAmplitude = 0.35,
+			bobFrequency = 9.0,
+			turnRateRad = 7.5,
+			maxDt = 0.25,
+		})
+	end)
+
+	t.test("bad delta times return a distinct clamped agent without advancing its state", function()
+		local agent = walkingAgent(0, 0, 1)
+		agent.x = 100
+		agent.z = -100
+		agent.bobY = 0.2
+		table.freeze(agent)
+
+		local expected = table.clone(agent)
+		expected.x = bounds.maxX
+		expected.z = bounds.minZ
+		for _, dt in { 0, -1, NAN, math.huge, -math.huge } do
+			local nextAgent = PenWorldRules.stepWanderAgent(agent, bounds, dt, midpointRng)
+			assert.truthy(nextAgent ~= agent, "an invalid frame must still return a new table")
+			assert.deepEqual(nextAgent, expected, "dt=" .. tostring(dt))
+		end
+	end)
+
+	t.test("counts down idle time, decays bob, and finds a distant target after a near roll", function()
+		local cfg = PenWorldRules.defaultWanderConfig()
+		cfg.walkSpeedMin = 2
+		cfg.walkSpeedMax = 3
+		local agent = walkingAgent(0, 0, 0)
+		agent.state = "Idle"
+		agent.waitRemaining = 0.3
+		agent.bobY = 0.2
+		table.freeze(agent)
+
+		local waiting = PenWorldRules.stepWanderAgent(agent, bounds, 0.1, midpointRng, cfg)
+		assert.equal(waiting.state, "Idle")
+		assertNear(waiting.waitRemaining, 0.2, "remaining idle time")
+		assert.equal(waiting.x, agent.x)
+		assert.equal(waiting.z, agent.z)
+		assert.truthy(waiting.bobY >= 0 and waiting.bobY < agent.bobY, "idle bob should decay toward zero")
+
+		-- The midpoint is too close; subsequent samples permit a valid trip.
+		local rng = cyclingRng({ 0.5, 0.5, 0.75, 0.75, 0.75, 0.75 })
+		local walking = PenWorldRules.stepWanderAgent(table.freeze(waiting), bounds, 0.25, rng, cfg)
+		assert.equal(walking.state, "Walk")
+		assertInBounds(walking.targetX, walking.targetZ, bounds, "target")
+		local dx = walking.targetX - agent.x
+		local dz = walking.targetZ - agent.z
+		assert.truthy(math.sqrt(dx * dx + dz * dz) >= cfg.minStepDist, "wander target is too close")
+		assertInRange(walking.speed, cfg.walkSpeedMin, cfg.walkSpeedMax, "rolled speed")
+	end)
+
+	t.test("walks at speed with capped frame time, Roblox yaw, and sinusoidal bob", function()
+		local cfg = PenWorldRules.defaultWanderConfig()
+		cfg.maxDt = 0.125
+		cfg.turnRateRad = 18
+		cfg.bobAmplitude = 0.7
+		cfg.bobFrequency = 26
+		local agent = table.freeze(walkingAgent(12, 0, 0))
+		local step = PenWorldRules.stepWanderAgent(agent, bounds, 10, midpointRng, cfg)
+		assert.truthy(step ~= agent)
+		assert.deepEqual(step, PenWorldRules.stepWanderAgent(agent, bounds, cfg.maxDt, midpointRng, cfg))
+		assert.equal(step.state, "Walk")
+		assertNear(step.x, agent.speed * cfg.maxDt, "walk distance")
+		assertNear(step.z, 0, "walk stays on its heading")
+		assertNear(math.sin(step.yaw), -1, "positive X yaw sine")
+		assertNear(math.cos(step.yaw), 0, "positive X yaw cosine")
+		local expectedPhase = agent.walkPhase + cfg.maxDt * cfg.bobFrequency
+		assertNear(step.walkPhase, expectedPhase, "walk phase")
+		assertNear(step.bobY, math.abs(math.sin(expectedPhase)) * cfg.bobAmplitude, "bob height")
+	end)
+
+	t.test("turns across the yaw wrap by the shortest angular delta within its turn rate", function()
+		local cfg = PenWorldRules.defaultWanderConfig()
+		cfg.turnRateRad = 2
+		local desiredYaw = -math.pi + 0.2
+		local agent = walkingAgent(-math.sin(desiredYaw) * 10, -math.cos(desiredYaw) * 10, math.pi - 0.05)
+		local dt = 0.02
+		local step = PenWorldRules.stepWanderAgent(agent, bounds, dt, midpointRng, cfg)
+		local yawDelta = step.yaw - agent.yaw
+		assertNear(math.atan2(math.sin(yawDelta), math.cos(yawDelta)), cfg.turnRateRad * dt, "shortest capped turn")
+	end)
+
+	t.test("idles within arrival radius or at the target without overshooting", function()
+		local cfg = PenWorldRules.defaultWanderConfig()
+		local withinRadius = PenWorldRules.stepWanderAgent(walkingAgent(0.67, 0, 0), bounds, 0.04, midpointRng, cfg)
+		assert.equal(withinRadius.state, "Idle")
+		assertInRange(withinRadius.x, 0.67 - cfg.arrivalRadius, 0.67, "arrival X")
+		assert.equal(withinRadius.bobY, 0)
+		assertInRange(withinRadius.waitRemaining, cfg.idleSecMin, cfg.idleSecMax, "arrival idle roll")
+
+		local reached = PenWorldRules.stepWanderAgent(walkingAgent(0.8, 0, 0), bounds, 0.25, midpointRng, cfg)
+		assert.equal(reached.state, "Idle")
+		assertNear(reached.x, 0.8, "position after reaching target")
+		assertNear(reached.z, 0, "Z after reaching target")
+		assert.equal(reached.bobY, 0)
+	end)
+
+	t.test("replays 640 bounded wander steps with pathological delta times and RNG", function()
+		local cfg = table.freeze(PenWorldRules.defaultWanderConfig())
+		local roamBounds = table.freeze(PenWorldRules.computeRoamBounds({ x = 24, z = -14 }, { x = -18, z = 16 }))
+		local samples = { NAN, -1, 2, math.huge, -math.huge, 1, 0.8, 0.15, 0.56, 0.9, 0.32 }
+		local rngA = cyclingRng(samples)
+		local rngB = cyclingRng(samples)
+		local start = table.freeze({ x = -100, z = 100 })
+		local first = PenWorldRules.createWanderAgent("beast", start, rngA, cfg)
+		local second = PenWorldRules.createWanderAgent("beast", start, rngB, cfg)
+		assert.equal(first.x, start.x)
+		assert.equal(first.z, start.z)
+		assert.deepEqual(first, second)
+
+		local dtValues = { 0, -1, NAN, math.huge, 10, 0.19, 0.04, 0.23 }
+		local sawWalk = false
+		local sawArrival = false
+		local sawMotion = false
+		for index = 1, 640 do
+			local dt = dtValues[(index - 1) % #dtValues + 1]
+			local nextAgent = PenWorldRules.stepWanderAgent(table.freeze(first), roamBounds, dt, rngA, cfg)
+			second = PenWorldRules.stepWanderAgent(second, roamBounds, dt, rngB, cfg)
+			local label = "step " .. index
+			assert.truthy(nextAgent ~= first, label .. " must create a new state")
+			assert.deepEqual(nextAgent, second, label .. " diverged on replay")
+			assert.equal(nextAgent.uid, "beast")
+			assertInBounds(nextAgent.x, nextAgent.z, roamBounds, label)
+			assert.truthy(nextAgent.state == "Idle" or nextAgent.state == "Walk", label .. " has an invalid state")
+			for _, value in { nextAgent.yaw, nextAgent.walkPhase, nextAgent.waitRemaining, nextAgent.speed } do
+				assert.truthy(BigNumberRules.isFinite(value), label .. " has a non-finite state value")
+			end
+			assertInRange(nextAgent.bobY, 0, cfg.bobAmplitude, label .. " bob")
+			if nextAgent.state == "Walk" then
+				sawWalk = true
+				assertInBounds(nextAgent.targetX, nextAgent.targetZ, roamBounds, label .. " target")
+				assertInRange(nextAgent.speed, cfg.walkSpeedMin, cfg.walkSpeedMax, label .. " speed")
+			end
+			if first.state == "Walk" then
+				sawArrival = sawArrival or nextAgent.state == "Idle"
+				sawMotion = sawMotion or nextAgent.x ~= first.x or nextAgent.z ~= first.z
+			end
+			first = nextAgent
+		end
+		assert.truthy(sawWalk and sawArrival and sawMotion, "the replay must exercise both states and movement")
+	end)
+
+	t.test("stays at the midpoint and finishes a zero-length walk in a fully collapsed pen", function()
+		local tight = PenWorldRules.computeRoamBounds({ x = 3, z = 7 }, { x = 5, z = 9 })
+		local agent = PenWorldRules.createWanderAgent("beast", { x = 4, z = 8 }, midpointRng)
+		local sawWalk = false
+		local sawArrival = false
+		for _ = 1, 50 do
+			local nextAgent = PenWorldRules.stepWanderAgent(agent, tight, 0.25, midpointRng)
+			assert.equal(nextAgent.x, 4)
+			assert.equal(nextAgent.z, 8)
+			assert.truthy(BigNumberRules.isFinite(nextAgent.yaw))
+			sawWalk = sawWalk or nextAgent.state == "Walk"
+			sawArrival = sawArrival or (agent.state == "Walk" and nextAgent.state == "Idle")
+			agent = nextAgent
+		end
+		assert.truthy(sawWalk and sawArrival, "a tight pen should permit a clean walk-to-idle cycle")
+	end)
+
+	t.test("ranks capped gold popups by descending income then ascending UID", function()
+		local earners = table.freeze({
+			table.freeze({ uid = "z", x = 1, y = 2, z = 3, goldPerSec = 10 }),
+			table.freeze({ uid = "low", x = 1, y = 2, z = 3, goldPerSec = 1 }),
+			table.freeze({ uid = "a", x = -1, y = 4, z = 9, goldPerSec = 10 }),
+			table.freeze({ uid = "winner", x = 7, y = 8, z = 9, goldPerSec = 20 }),
+			table.freeze({ uid = "bad", x = NAN, y = 0, z = 0, goldPerSec = 1000 }),
+		})
+		local winner = { uid = "winner", x = 7, y = 8, z = 9, amount = 20, aggregated = false }
+		local second = { uid = "a", x = -1, y = 4, z = 9, amount = 10, aggregated = false }
+		assert.deepEqual(PenWorldRules.selectGoldPopups(earners, false, 2), { winner, second })
+		assert.deepEqual(PenWorldRules.selectGoldPopups(earners, false, 0), { winner })
+	end)
+
+	t.test("limits the default individual gold popup pool to 24 highest earners", function()
+		local earners: { PenWorldRules.GoldEarner } = {}
+		for index = 1, 26 do
+			table.insert(earners, { uid = tostring(index), x = 0, y = 1, z = 0, goldPerSec = index })
+		end
+		local popups = PenWorldRules.selectGoldPopups(earners, false)
+		assert.equal(#popups, 24)
+		for index, popup in popups do
+			assert.equal(popup.amount, 27 - index)
+		end
+	end)
+
+	t.test("filters invalid earners and aggregates all valid gold at their unweighted mean position", function()
+		local earners = {
+			{ uid = "zero", x = 100, y = 100, z = 100, goldPerSec = 0 },
+			{ uid = "negative", x = 100, y = 100, z = 100, goldPerSec = -1 },
+			{ uid = "nan", x = 100, y = 100, z = 100, goldPerSec = NAN },
+			{ uid = "infinite", x = 100, y = 100, z = 100, goldPerSec = math.huge },
+			{ uid = "badX", x = NAN, y = 1, z = 1, goldPerSec = 100 },
+			{ uid = "badY", x = 1, y = math.huge, z = 1, goldPerSec = 100 },
+			{ uid = "badZ", x = 1, y = 1, z = -math.huge, goldPerSec = 100 },
+		}
+		assert.deepEqual(PenWorldRules.selectGoldPopups(earners, false), {})
+		assert.deepEqual(PenWorldRules.selectGoldPopups(earners, true), {})
+		table.insert(earners, { uid = "a", x = -6, y = 2, z = 9, goldPerSec = 2 })
+		table.insert(earners, { uid = "b", x = 8, y = 4, z = -5, goldPerSec = 10 })
+		assert.deepEqual(
+			PenWorldRules.selectGoldPopups(earners, true, 1),
+			{ { uid = "pen-aggregate", x = 1, y = 3, z = 2, amount = 12, aggregated = true } }
+		)
+	end)
+
+	t.test("caps aggregated gold even when finite incomes overflow their raw sum", function()
+		local popups = PenWorldRules.selectGoldPopups({
+			{ uid = "a", x = 0, y = 0, z = 0, goldPerSec = 1e308 },
+			{ uid = "b", x = 4, y = 2, z = 6, goldPerSec = 1e308 },
+		}, true)
+		assert.deepEqual(
+			popups,
+			{ { uid = "pen-aggregate", x = 2, y = 1, z = 3, amount = BigNumberRules.MAX_CAP, aggregated = true } }
+		)
+	end)
+
+	t.test("builds legacy config when the facility sheet has no prefab column", function()
+		local config = buildIdleConfig(FACILITY_HEADER .. "\nPen,3,350,6,1.8,1.16,0\nDummy,3,280,0,0,0,2.1")
+		local level = config.pen.penLevels[3]
+		assert.equal(level.penPrefabName, nil)
+		assert.equal(level.penSlots, 6)
+		assert.equal(config.mastery.dummyLevels[3].masteryPerHit, 2.1)
+		assert.deepEqual(
+			PenWorldRules.resolvePenTier(3, level.penPrefabName),
+			{ tier = 2, prefabName = "PenFence_Lv2" }
+		)
+	end)
+
+	t.test("builds config with trimmed prefab overrides while treating empty cells as absent", function()
+		local config = buildIdleConfig(
+			FACILITY_HEADER
+				.. ",PenPrefabName\nPen,1,0,4,1,1,0,  \t\nPen,2,100,5,1.35,1.08,0,"
+				.. "\nPen,3,350,6,1.8,1.16,0,  Rune Keep_Lv4  \n"
+		)
+		assert.equal(config.pen.penLevels[1].penPrefabName, nil)
+		assert.equal(config.pen.penLevels[2].penPrefabName, nil)
+		local custom = config.pen.penLevels[3].penPrefabName
+		assert.equal(custom, "Rune Keep_Lv4")
+		assert.deepEqual(PenWorldRules.resolvePenTier(3, custom), { tier = 4, prefabName = "Rune Keep_Lv4" })
+	end)
+end

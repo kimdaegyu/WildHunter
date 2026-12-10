@@ -10,6 +10,7 @@ local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
+local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
 
 local LobbyWhiteboxAdapter = {}
@@ -23,21 +24,35 @@ local LOBBY_FOLDER_NAME = "WildHunterLobby"
 local TEMPLATE_NAME = "PlayerPlotTemplate"
 local PORTAL_NAME = "Lobby_DungeonPortal"
 
-local WALL_HEIGHT = 6
+local FENCE_MOUNT_NAME = "FenceMount"
+local FENCE_ASSEMBLY_NAME = "FenceAssembly"
+local DEFAULT_FENCE_PREFAB = "PenFence_Lv1"
+local DEFAULT_PLOT_SIDE_LENGTH = 44
 local WALL_THICKNESS = 1
 local PORTAL_SEGMENTS = 20
 local PORTAL_RADIUS = 16
 
 local PLAZA_COLOR = Color3.fromRGB(86, 92, 102)
 local GROUND_COLOR = Color3.fromRGB(106, 138, 78)
-local FENCE_COLOR = Color3.fromRGB(120, 86, 54)
 local SIGN_COLOR = Color3.fromRGB(92, 64, 42)
 local NEST_COLOR = Color3.fromRGB(214, 196, 150)
 local DUMMY_COLOR = Color3.fromRGB(186, 150, 96)
 local PORTAL_COLOR = Color3.fromRGB(88, 196, 255)
 local PIT_COLOR = Color3.fromRGB(18, 24, 36)
 
+local FENCE_TIERS = {
+	{ height = 6, color = Color3.fromRGB(120, 86, 54), material = Enum.Material.Wood },
+	{ height = 6.6, color = Color3.fromRGB(94, 62, 36), material = Enum.Material.WoodPlanks },
+	{ height = 7.2, color = Color3.fromRGB(72, 80, 96), material = Enum.Material.Metal },
+	{ height = 8, color = Color3.fromRGB(214, 202, 178), material = Enum.Material.Slate },
+	{ height = 8.8, color = Color3.fromRGB(46, 38, 54), material = Enum.Material.Basalt },
+}
+local IRON_TRIM = Color3.fromRGB(78, 86, 98)
+local BONE_RUNE = Color3.fromRGB(245, 158, 11)
+local CITADEL_RUNE = Color3.fromRGB(239, 68, 68)
+
 local plotsBySlot: { [number]: Model } = {}
+local fencePrefabsBySlot: { [number]: Model? } = {}
 
 type PartSpec = {
 	name: string,
@@ -100,6 +115,150 @@ local function addAttachment(parent: BasePart, name: string, position: Vector3)
 	attachment.Name = name
 	attachment.Position = position
 	attachment.Parent = parent
+end
+
+local function fenceGateWidth(side: number): number
+	return math.clamp(side * 0.28, 4, side * 0.5)
+end
+
+local function buildWhiteboxFenceTier(side: number, tier: number): Model
+	local assembly = Instance.new("Model")
+	assembly.Name = FENCE_ASSEMBLY_NAME
+	assembly.WorldPivot = CFrame.new()
+
+	local style = FENCE_TIERS[tier]
+	local half = side / 2
+	local thick = WALL_THICKNESS
+	local height = style.height
+	local gateWidth = fenceGateWidth(side)
+	local segment = (side - gateWidth) / 2
+	local segmentX = (gateWidth + segment) / 2
+	local edge = half - thick / 2
+	-- Leave the stable OwnerSign face clear of taller gate beams and front trim.
+	local frontZ = -edge + (if tier > 1 then 0.5 else 0)
+
+	local function addFence(
+		name: string,
+		size: Vector3,
+		position: Vector3,
+		color: Color3?,
+		material: Enum.Material?,
+		canCollide: boolean?
+	): Part
+		return makePart({
+			name = name,
+			size = size,
+			cframe = CFrame.new(position),
+			color = color or style.color,
+			material = material or style.material,
+			parent = assembly,
+			canCollide = canCollide,
+		})
+	end
+
+	local function addWall(name: string, x: number, z: number, width: number, depth: number)
+		addFence(name, Vector3.new(width, height, depth), Vector3.new(x, height / 2, z))
+		if tier == 2 then
+			local trimSize = Vector3.new(
+				width + (if width == thick then 0.3 else 0),
+				0.32,
+				depth + (if depth == thick then 0.3 else 0)
+			)
+			addFence(
+				name .. "LowerTrim",
+				trimSize,
+				Vector3.new(x, height * 0.25, z),
+				IRON_TRIM,
+				Enum.Material.Metal,
+				false
+			)
+			addFence(
+				name .. "UpperTrim",
+				trimSize,
+				Vector3.new(x, height * 0.78, z),
+				IRON_TRIM,
+				Enum.Material.Metal,
+				false
+			)
+		end
+	end
+
+	addWall("FenceBack", 0, edge, side, thick)
+	addWall("FenceLeft", -edge, 0, thick, side)
+	addWall("FenceRight", edge, 0, thick, side)
+	addWall("FenceFrontLeft", -segmentX, frontZ, segment, thick)
+	addWall("FenceFrontRight", segmentX, frontZ, segment, thick)
+
+	local lintelHeight = if tier >= 3 then 2.2 else 1.4
+	local lintelDepth = if tier >= 3 then 1.8 else thick
+	local lintelWidth = gateWidth + (if tier >= 3 then 2.4 else 0)
+	local lintel = addFence(
+		"FenceLintel",
+		Vector3.new(lintelWidth, lintelHeight, lintelDepth),
+		Vector3.new(0, height - lintelHeight / 2, frontZ)
+	)
+	if tier >= 3 then
+		for _, x in { -gateWidth / 2 - 0.7, gateWidth / 2 + 0.7 } do
+			addFence("GateJamb", Vector3.new(1.4, height, 1.8), Vector3.new(x, height / 2, frontZ))
+		end
+	end
+
+	if tier >= 2 then
+		local pillarWidth = if tier == 2 then 2.2 elseif tier == 3 then 3.2 elseif tier == 4 then 2.8 else 4
+		local pillarHeight = height + (if tier >= 3 then 1.6 else 0.6)
+		local corner = half - pillarWidth / 2 - 0.28
+		for _, x in { -corner, corner } do
+			for _, z in { -corner, corner } do
+				addFence(
+					"CornerPillar",
+					Vector3.new(pillarWidth, pillarHeight, pillarWidth),
+					Vector3.new(x, pillarHeight / 2, z)
+				)
+				if tier >= 3 then
+					local capWidth = pillarWidth + 0.5
+					addFence(
+						"CornerCap",
+						Vector3.new(capWidth, 0.55, capWidth),
+						Vector3.new(x, pillarHeight + 0.275, z)
+					)
+				end
+				if tier == 4 then
+					for _, face in { -1, 1 } do
+						addFence(
+							"BoneRuneInlay",
+							Vector3.new(0.35, 3.2, 0.1),
+							Vector3.new(x, pillarHeight * 0.6, z + face * (pillarWidth / 2 + 0.04)),
+							BONE_RUNE,
+							Enum.Material.Neon,
+							false
+						)
+					end
+				elseif tier == 5 then
+					for _, y in { pillarHeight * 0.45, pillarHeight * 0.8 } do
+						addFence(
+							"CitadelRuneBand",
+							Vector3.new(pillarWidth + 0.2, 0.25, pillarWidth + 0.2),
+							Vector3.new(x, y, z),
+							CITADEL_RUNE,
+							Enum.Material.Neon,
+							false
+						)
+					end
+				end
+			end
+		end
+	end
+
+	if tier == 5 then
+		local light = Instance.new("PointLight")
+		light.Color = CITADEL_RUNE
+		light.Brightness = 1.4
+		light.Range = 18
+		light.Shadows = false
+		light.Parent = lintel
+	end
+
+	return assembly
 end
 
 local function addLocalizedBillboard(
@@ -234,14 +393,8 @@ local function buildWhiteboxTemplate(
 	local side = config.plotSideLength
 	local half = side / 2
 	local thick = WALL_THICKNESS
-	local height = WALL_HEIGHT
-	local gateWidth = math.clamp(side * 0.28, 4, side * 0.5)
-	local segment = (side - gateWidth) / 2
-	local wallCenterY = height / 2
+	local gateWidth = fenceGateWidth(side)
 	local frontZ = -half + thick / 2
-	local backZ = half - thick / 2
-	local sideX = half - thick / 2
-	local segmentCenterX = gateWidth / 2 + segment / 2
 
 	local ground = makePart({
 		name = "PlotGround",
@@ -252,6 +405,12 @@ local function buildWhiteboxTemplate(
 		parent = model,
 	})
 	model.PrimaryPart = ground
+	model:SetAttribute("PlotSideLength", side)
+	model:SetAttribute("PenLevel", 1)
+	model:SetAttribute("PenVisualTier", 1)
+	model:SetAttribute("PenPrefabName", DEFAULT_FENCE_PREFAB)
+	addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, 0.5, 0))
+	buildWhiteboxFenceTier(side, 1).Parent = model
 	addAttachment(ground, "PenBoundsMin", Vector3.new(-half, 0.5, -half))
 	addAttachment(ground, "PenBoundsMax", Vector3.new(half, 0.5, half))
 	addAttachment(ground, "DummyAnchor", Vector3.new(0, 0.5, -config.dummyOffset))
@@ -326,25 +485,7 @@ local function buildWhiteboxTemplate(
 	nameConstraint.MaxTextSize = 36
 	nameConstraint.Parent = ownerName
 
-	local function addFence(name: string, size: Vector3, cframe: CFrame): Part
-		return makePart({
-			name = name,
-			size = size,
-			cframe = cframe,
-			color = FENCE_COLOR,
-			material = Enum.Material.Wood,
-			parent = model,
-		})
-	end
-
-	addFence("FenceBack", Vector3.new(side, height, thick), CFrame.new(0, wallCenterY, backZ))
-	addFence("FenceLeft", Vector3.new(thick, height, side), CFrame.new(-sideX, wallCenterY, 0))
-	addFence("FenceRight", Vector3.new(thick, height, side), CFrame.new(sideX, wallCenterY, 0))
-	addFence("FenceFrontLeft", Vector3.new(segment, height, thick), CFrame.new(-segmentCenterX, wallCenterY, frontZ))
-	addFence("FenceFrontRight", Vector3.new(segment, height, thick), CFrame.new(segmentCenterX, wallCenterY, frontZ))
-	addFence("FenceLintel", Vector3.new(gateWidth, 1.4, thick), CFrame.new(0, height - 0.7, frontZ))
-
-	-- PenUpgradeSign (mounted on front face of FenceFrontLeft)
+	-- PenUpgradeSign (in front of FenceFrontLeft; kept outside the swappable fence).
 	local penSign = makePart({
 		name = "PenUpgradeSign",
 		size = Vector3.new(6.8, 4.2, 0.5),
@@ -407,7 +548,7 @@ local function buildWhiteboxTemplate(
 	local sign = makePart({
 		name = "OwnerSign",
 		size = Vector3.new(math.min(gateWidth + 2, side * 0.6), 2.2, thick),
-		cframe = CFrame.new(0, height + 1.1, frontZ),
+		cframe = CFrame.new(0, FENCE_TIERS[1].height + 1.1, frontZ),
 		color = SIGN_COLOR,
 		material = Enum.Material.Wood,
 		parent = model,
@@ -508,13 +649,128 @@ local function ensureLobbyFolder(): Folder
 	return folder
 end
 
-local function placePlot(template: Model, folder: Folder, plot: LobbyLayoutRules.PlotTransform, autoRadius: number)
+local function getFenceMountFrame(plot: Model): CFrame
+	local ground = plot:FindFirstChild("PlotGround")
+	if ground ~= nil and ground:IsA("BasePart") then
+		local mount = ground:FindFirstChild(FENCE_MOUNT_NAME)
+		if mount ~= nil and mount:IsA("Attachment") then
+			return mount.WorldCFrame
+		end
+		return ground.CFrame * CFrame.new(0, ground.Size.Y / 2, 0)
+	end
+	return plot:GetPivot()
+end
+
+local function findFencePrefab(name: string): Model?
+	local prefabs = ServerStorage:FindFirstChild("Prefabs")
+	local prefab = if prefabs ~= nil then prefabs:FindFirstChild(name) else nil
+	if prefab ~= nil and prefab:IsA("Model") and prefab.Archivable then
+		return prefab
+	end
+	return nil
+end
+
+function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number, explicitPrefabName: string?)
+	local plot = plotsBySlot[slotIndex]
+	if plot == nil then
+		return
+	end
+
+	local visual = PenWorldRules.resolvePenTier(penLevel, explicitPrefabName)
+	local current = plot:FindFirstChild(FENCE_ASSEMBLY_NAME)
+	local currentTier = plot:GetAttribute("PenVisualTier")
+	local prefab = findFencePrefab(visual.prefabName)
+	if
+		current ~= nil
+		and current:IsA("Model")
+		and plot:GetAttribute("PenPrefabName") == visual.prefabName
+		and fencePrefabsBySlot[slotIndex] == prefab
+		and (prefab ~= nil or currentTier == visual.tier)
+	then
+		plot:SetAttribute("PenLevel", penLevel)
+		if currentTier ~= visual.tier then
+			plot:SetAttribute("PenVisualTier", visual.tier)
+		end
+		return
+	end
+
+	local assembly = if prefab ~= nil then prefab:Clone() else nil
+	if assembly ~= nil then
+		assembly.Name = FENCE_ASSEMBLY_NAME
+		for _, descendant in assembly:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				descendant.Anchored = true
+			end
+		end
+		if assembly.PrimaryPart == nil then
+			warn(visual.prefabName .. " has no PrimaryPart; using the model pivot for FenceMount")
+		end
+	else
+		local side = plot:GetAttribute("PlotSideLength")
+		assembly =
+			buildWhiteboxFenceTier(if type(side) == "number" then side else DEFAULT_PLOT_SIDE_LENGTH, visual.tier)
+		prefab = nil
+	end
+	-- The authored PrimaryPart pivot (including PivotOffset) or whitebox origin meets the ground mount.
+	assembly:PivotTo(getFenceMountFrame(plot))
+
+	if current ~= nil then
+		current:Destroy()
+	end
+	assembly.Parent = plot
+	fencePrefabsBySlot[slotIndex] = prefab
+	plot:SetAttribute("PenLevel", penLevel)
+	plot:SetAttribute("PenPrefabName", visual.prefabName)
+	plot:SetAttribute("PenVisualTier", visual.tier)
+end
+
+local function groupLegacyFence(plot: Model)
+	if plot:FindFirstChild(FENCE_ASSEMBLY_NAME) ~= nil then
+		return
+	end
+	local assembly: Model? = nil
+	for _, name in { "FenceBack", "FenceLeft", "FenceRight", "FenceFrontLeft", "FenceFrontRight", "FenceLintel" } do
+		local wall = plot:FindFirstChild(name)
+		if wall ~= nil and wall:IsA("BasePart") then
+			if assembly == nil then
+				assembly = Instance.new("Model")
+				assembly.Name = FENCE_ASSEMBLY_NAME
+				assembly.WorldPivot = getFenceMountFrame(plot)
+			end
+			-- A legacy template may have attached its signs to a wall. Move them
+			-- to the plot on the unpublished clone so later swaps never touch them.
+			for _, child in wall:GetDescendants() do
+				if child:IsA("BasePart") and (child.Name == "PenUpgradeSign" or child.Name == "OwnerSign") then
+					child.Parent = plot
+				end
+			end
+			wall.Parent = assembly
+		end
+	end
+	if assembly ~= nil then
+		assembly.Parent = plot
+		plot:SetAttribute("PenVisualTier", 1)
+		plot:SetAttribute("PenPrefabName", DEFAULT_FENCE_PREFAB)
+	end
+end
+
+local function placePlot(
+	template: Model,
+	folder: Folder,
+	plot: LobbyLayoutRules.PlotTransform,
+	side: number,
+	autoRadius: number
+)
 	local clone = template:Clone()
 	clone.Name = string.format("Plot_%02d", plot.slotIndex)
 	clone:SetAttribute("SlotIndex", plot.slotIndex)
 	clone:SetAttribute("OwnerUserId", 0)
 	clone:SetAttribute("DummyAutoRadius", autoRadius)
-	clone.Parent = folder
+	clone:SetAttribute("PlotSideLength", side)
+	local ground = clone:FindFirstChild("PlotGround")
+	if ground ~= nil and ground:IsA("BasePart") and ground:FindFirstChild(FENCE_MOUNT_NAME) == nil then
+		addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, ground.Size.Y / 2, 0))
+	end
 
 	local center = plot.plotCenter
 	local position = Vector3.new(center.x, center.y, center.z)
@@ -524,7 +780,10 @@ local function placePlot(template: Model, folder: Folder, plot: LobbyLayoutRules
 	else
 		clone:PivotTo(CFrame.lookAt(position, lookTarget))
 	end
+	groupLegacyFence(clone)
 	plotsBySlot[plot.slotIndex] = clone
+	LobbyWhiteboxAdapter.setPlotPenTier(plot.slotIndex, 1, nil)
+	clone.Parent = folder
 end
 
 local function findOwnerSign(plot: Model): BasePart?
@@ -538,6 +797,7 @@ end
 
 function LobbyWhiteboxAdapter.init(): LobbyBoot
 	table.clear(plotsBySlot)
+	table.clear(fencePrefabsBySlot)
 
 	local rows = TableData.rows("ConstDataSheet")
 	local config: LobbyLayoutRules.LobbyLayoutConfig = {
@@ -566,7 +826,7 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	end
 
 	for _, plot in plots do
-		placePlot(template, folder, plot, autoRadius)
+		placePlot(template, folder, plot, config.plotSideLength, autoRadius)
 	end
 	folder:SetAttribute("LobbyMaxPlayers", config.maxPlayers)
 
@@ -585,6 +845,9 @@ function LobbyWhiteboxAdapter.setPlotOwner(slotIndex: number, userId: number?, d
 	local ownerId = if userId ~= nil then userId else 0
 	plot:SetAttribute("OwnerUserId", ownerId)
 	plot:SetAttribute("OwnerDisplayName", if ownerId ~= 0 and displayName ~= nil then displayName else "")
+	if ownerId == 0 then
+		LobbyWhiteboxAdapter.setPlotPenTier(slotIndex, 1, nil)
+	end
 
 	-- Update OwnerSign
 	local labelText = if ownerId ~= 0 and displayName ~= nil then displayName else ""

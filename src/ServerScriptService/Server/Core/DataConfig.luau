@@ -1,5 +1,6 @@
 --!strict
 -- Player persistence schema & validation for WildHunter (DocumentService v1.2.2).
+-- Schema v4 adds Capture Cage carry/inventory and optional lock flags on monsters and gear.
 -- Schema v3 adds optional player settings (audio, VFX, camera shake, locale).
 -- Schema v2 adds materials, crafted gear, boss accessories, and skill-tree ranks.
 -- Do NOT change storeName / scope / keyPrefix after live launch.
@@ -12,6 +13,7 @@ export type ProfileMonster = {
 	uid: string,
 	monsterId: number,
 	gradeId: number,
+	locked: boolean?,
 }
 
 export type ProfileEgg = {
@@ -33,6 +35,7 @@ export type ProfileWeapon = {
 	templateId: number,
 	weaponType: "Greatsword" | "Hammer" | "DualBlades" | "Staff",
 	gradeId: number,
+	locked: boolean?,
 }
 
 export type ProfileArmor = {
@@ -41,6 +44,7 @@ export type ProfileArmor = {
 	slot: "Head" | "Torso" | "Shoulder" | "Hands" | "UpperArm" | "LowerArm" | "Legs" | "Feet",
 	setId: number,
 	gradeId: number,
+	locked: boolean?,
 }
 
 export type ProfileAccessory = {
@@ -51,6 +55,21 @@ export type ProfileAccessory = {
 	damage: number,
 	hp: number,
 	criRate: number,
+	locked: boolean?,
+}
+
+export type ProfileCarriedCage = {
+	uid: string,
+	eggId: number,
+	acquiredAt: number,
+	sourceFloor: number,
+}
+
+export type ProfileStoredCage = {
+	uid: string,
+	eggId: number,
+	acquiredAt: number,
+	locked: boolean?,
 }
 
 export type ProfileSettings = {
@@ -87,6 +106,8 @@ export type PlayerProfile = {
 	equippedArmor: { [string]: string },
 	equippedAccessories: { [string]: string },
 	settings: ProfileSettings?,
+	carryingCage: ProfileCarriedCage?,
+	cageInventory: { ProfileStoredCage },
 }
 
 local WEAPON_TYPES = { "Greatsword", "Hammer", "DualBlades", "Staff" }
@@ -224,6 +245,7 @@ local function isMonsterEntry(value: any): boolean
 		and isPositiveInt(value.monsterId)
 		and isPositiveInt(value.gradeId)
 		and value.gradeId <= 5
+		and (value.locked == nil or type(value.locked) == "boolean")
 end
 
 local function isEggEntry(value: any): boolean
@@ -246,6 +268,7 @@ local function isWeaponEntry(value: any): boolean
 		and type(value.weaponType) == "string"
 		and WEAPON_TYPE_SET[value.weaponType] == true
 		and isGradeId(value.gradeId)
+		and (value.locked == nil or type(value.locked) == "boolean")
 end
 
 local function isArmorEntry(value: any): boolean
@@ -259,6 +282,7 @@ local function isArmorEntry(value: any): boolean
 		and ARMOR_SLOT_SET[value.slot] == true
 		and isPositiveInt(value.setId)
 		and isGradeId(value.gradeId)
+		and (value.locked == nil or type(value.locked) == "boolean")
 end
 
 local function isAccessoryEntry(value: any): boolean
@@ -274,6 +298,36 @@ local function isAccessoryEntry(value: any): boolean
 		and isNonNegativeFinite(value.damage)
 		and isNonNegativeFinite(value.hp)
 		and isUnitInterval(value.criRate)
+		and (value.locked == nil or type(value.locked) == "boolean")
+end
+
+local function isSourceFloor(value: any): boolean
+	return isPositiveInt(value) and value <= 15
+end
+
+local function isCarriedCage(value: any): boolean
+	if value == nil then
+		return true
+	end
+	if type(value) ~= "table" then
+		return false
+	end
+	return type(value.uid) == "string"
+		and value.uid ~= ""
+		and isPositiveInt(value.eggId)
+		and isTimestamp(value.acquiredAt)
+		and isSourceFloor(value.sourceFloor)
+end
+
+local function isStoredCage(value: any): boolean
+	if type(value) ~= "table" then
+		return false
+	end
+	return type(value.uid) == "string"
+		and value.uid ~= ""
+		and isPositiveInt(value.eggId)
+		and isTimestamp(value.acquiredAt)
+		and (value.locked == nil or type(value.locked) == "boolean")
 end
 
 local function isEntryList(value: any, checkEntry: (any) -> boolean): boolean
@@ -318,11 +372,15 @@ local function copyMonsterList(value: any): { ProfileMonster }
 	end
 	for _, monster in ipairs(value) do
 		if type(monster) == "table" then
-			table.insert(copy, {
+			local monsterCopy: ProfileMonster = {
 				uid = monster.uid,
 				monsterId = monster.monsterId,
 				gradeId = monster.gradeId,
-			})
+			}
+			if type(monster.locked) == "boolean" then
+				monsterCopy.locked = monster.locked
+			end
+			table.insert(copy, monsterCopy)
 		end
 	end
 	return copy
@@ -353,12 +411,16 @@ local function copyWeaponList(value: any): { ProfileWeapon }
 	end
 	for _, weapon in ipairs(value) do
 		if type(weapon) == "table" then
-			table.insert(copy, {
+			local weaponCopy: ProfileWeapon = {
 				uid = weapon.uid,
 				templateId = weapon.templateId,
 				weaponType = weapon.weaponType,
 				gradeId = weapon.gradeId,
-			})
+			}
+			if type(weapon.locked) == "boolean" then
+				weaponCopy.locked = weapon.locked
+			end
+			table.insert(copy, weaponCopy)
 		end
 	end
 	return copy
@@ -371,13 +433,17 @@ local function copyArmorList(value: any): { ProfileArmor }
 	end
 	for _, armor in ipairs(value) do
 		if type(armor) == "table" then
-			table.insert(copy, {
+			local armorCopy: ProfileArmor = {
 				uid = armor.uid,
 				templateId = armor.templateId,
 				slot = armor.slot,
 				setId = armor.setId,
 				gradeId = armor.gradeId,
-			})
+			}
+			if type(armor.locked) == "boolean" then
+				armorCopy.locked = armor.locked
+			end
+			table.insert(copy, armorCopy)
 		end
 	end
 	return copy
@@ -390,7 +456,7 @@ local function copyAccessoryList(value: any): { ProfileAccessory }
 	end
 	for _, accessory in ipairs(value) do
 		if type(accessory) == "table" then
-			table.insert(copy, {
+			local accessoryCopy: ProfileAccessory = {
 				uid = accessory.uid,
 				templateId = accessory.templateId,
 				slot = accessory.slot,
@@ -398,7 +464,11 @@ local function copyAccessoryList(value: any): { ProfileAccessory }
 				damage = accessory.damage,
 				hp = accessory.hp,
 				criRate = accessory.criRate,
-			})
+			}
+			if type(accessory.locked) == "boolean" then
+				accessoryCopy.locked = accessory.locked
+			end
+			table.insert(copy, accessoryCopy)
 		end
 	end
 	return copy
@@ -496,13 +566,55 @@ local function migrateV2ToV3(data: any): any
 	return nextData
 end
 
+local function copyValidCarriedCage(value: any): ProfileCarriedCage?
+	if type(value) ~= "table" or not isCarriedCage(value) then
+		return nil
+	end
+	return {
+		uid = value.uid,
+		eggId = value.eggId,
+		acquiredAt = value.acquiredAt,
+		sourceFloor = value.sourceFloor,
+	}
+end
+
+local function copyValidCageInventory(value: any): { ProfileStoredCage }
+	if not isEntryList(value, isStoredCage) then
+		return {}
+	end
+	local copy: { ProfileStoredCage } = {}
+	for _, cage in ipairs(value) do
+		local stored: ProfileStoredCage = {
+			uid = cage.uid,
+			eggId = cage.eggId,
+			acquiredAt = cage.acquiredAt,
+		}
+		if type(cage.locked) == "boolean" then
+			stored.locked = cage.locked
+		end
+		table.insert(copy, stored)
+	end
+	return copy
+end
+
+local function migrateV3ToV4(data: any): any
+	if type(data) ~= "table" then
+		return data
+	end
+	local nextData = migrateV2ToV3(data)
+	nextData.schemaVersion = 4
+	nextData.carryingCage = copyValidCarriedCage(data.carryingCage)
+	nextData.cageInventory = copyValidCageInventory(data.cageInventory)
+	return nextData
+end
+
 local DataConfig = {
 	storeName = "WildHunter_Player_v1",
 	studioScope = "studio",
 	liveScope = "live",
 	keyPrefix = "Player_",
 	default = {
-		schemaVersion = 3,
+		schemaVersion = 4,
 		gold = 0,
 		gems = 0,
 		hunterLevel = 1,
@@ -531,12 +643,14 @@ local DataConfig = {
 		equippedArmor = {},
 		equippedAccessories = {},
 		settings = nil,
+		carryingCage = nil,
+		cageInventory = {},
 	} :: PlayerProfile,
 	check = function(value: any): (boolean, any)
 		if type(value) ~= "table" then
 			return false, value
 		end
-		local valid = value.schemaVersion == 3
+		local valid = value.schemaVersion == 4
 			and isCurrency(value.gold)
 			and isNonNegativeInt(value.gems)
 			and isPositiveInt(value.hunterLevel)
@@ -560,6 +674,8 @@ local DataConfig = {
 			and isUidMap(value.equippedArmor, ARMOR_SLOT_SET)
 			and isUidMap(value.equippedAccessories, ACCESSORY_EQUIP_SET)
 			and isOptionalSettings(value.settings)
+			and isCarriedCage(value.carryingCage)
+			and isEntryList(value.cageInventory, isStoredCage)
 		return valid, value
 	end,
 	migrations = {
@@ -570,6 +686,10 @@ local DataConfig = {
 		{
 			backwardsCompatible = false,
 			migrate = migrateV2ToV3,
+		},
+		{
+			backwardsCompatible = false,
+			migrate = migrateV3ToV4,
 		},
 	},
 }

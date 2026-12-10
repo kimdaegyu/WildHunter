@@ -1,5 +1,5 @@
 --!strict
--- 1F Pen idle loop: egg queue, hatch rolls, gold accrual, and pen upgrades.
+-- 1F Pen idle loop: egg queue, hatch rolls, gold accrual, pen upgrades, and best deploy.
 -- Every transition returns a new state table and does not mutate the caller's tables.
 
 local loadModule = require :: any
@@ -14,6 +14,7 @@ export type MonsterInstance = {
 	uid: string,
 	monsterId: number,
 	gradeId: number,
+	locked: boolean?,
 }
 
 export type IncubatingEgg = {
@@ -34,6 +35,14 @@ export type PenState = {
 
 export type HatchDestination = "Pen" | "Inventory"
 
+export type PenLevelConfig = {
+	upgradeGoldCost: number,
+	penSlots: number,
+	penGoldMult: number,
+	penHatchSpeedMult: number,
+	penPrefabName: string?,
+}
+
 export type PenConfig = {
 	maxEggQueue: number,
 	offlineCapSeconds: number,
@@ -46,22 +55,19 @@ export type PenConfig = {
 			gradeWeights: { WeightedRollRules.WeightedEntry },
 		},
 	},
-	penLevels: {
-		[number]: {
-			upgradeGoldCost: number,
-			penSlots: number,
-			penGoldMult: number,
-			penHatchSpeedMult: number,
-		},
-	},
+	penLevels: { [number]: PenLevelConfig },
 }
 
 local function copyMonster(monster: MonsterInstance): MonsterInstance
-	return {
+	local copy: MonsterInstance = {
 		uid = monster.uid,
 		monsterId = monster.monsterId,
 		gradeId = monster.gradeId,
 	}
+	if type(monster.locked) == "boolean" then
+		copy.locked = monster.locked
+	end
+	return copy
 end
 
 local function cloneMonsters(monsters: { MonsterInstance }): { MonsterInstance }
@@ -403,6 +409,53 @@ function PenIdleRules.autoDeployBest(state: PenState, config: PenConfig): (boole
 	nextState.deployedMonsters = deployed
 	nextState.inventoryMonsters = inventory
 	return true, nextState, true
+end
+
+function PenIdleRules.deployBest(state: PenState, config: PenConfig): PenState
+	local levelCfg = config.penLevels[state.penLevel]
+	local slots = 0
+	local rawSlots = if levelCfg ~= nil then levelCfg.penSlots else nil
+	if type(rawSlots) == "number" and rawSlots == rawSlots and rawSlots >= 0 and rawSlots < math.huge then
+		slots = math.floor(rawSlots)
+	end
+
+	local owned: { MonsterInstance } = {}
+	for _, monster in state.deployedMonsters do
+		table.insert(owned, copyMonster(monster))
+	end
+	for _, monster in state.inventoryMonsters do
+		table.insert(owned, copyMonster(monster))
+	end
+	table.sort(owned, function(a: MonsterInstance, b: MonsterInstance): boolean
+		local goldA = PenIdleRules.getMonsterGoldPerSec(a, config)
+		local goldB = PenIdleRules.getMonsterGoldPerSec(b, config)
+		if goldA ~= goldB then
+			return goldA > goldB
+		end
+		if a.gradeId ~= b.gradeId then
+			return a.gradeId > b.gradeId
+		end
+		return a.uid < b.uid
+	end)
+
+	local deployCount = math.min(slots, #owned)
+	if deployCount < 0 then
+		deployCount = 0
+	end
+	local deployed: { MonsterInstance } = {}
+	local inventory: { MonsterInstance } = {}
+	for index, monster in owned do
+		if index <= deployCount then
+			table.insert(deployed, monster)
+		else
+			table.insert(inventory, monster)
+		end
+	end
+
+	local nextState = cloneState(state)
+	nextState.deployedMonsters = deployed
+	nextState.inventoryMonsters = inventory
+	return nextState
 end
 
 function PenIdleRules.releaseMonster(

@@ -586,8 +586,20 @@ local function updatePopups(now: number)
 	end
 end
 
+local function isCarryingCage(): boolean
+	return player:GetAttribute("CarryingCage") == true
+end
+
+track(player:GetAttributeChangedSignal("CarryingCage"):Connect(function()
+	if isCarryingCage() then
+		autoState = DummyAutoTrainRules.createState()
+		player:SetAttribute("DummyAutoTraining", false)
+		dummyBanner.Visible = false
+	end
+end))
+
 local function triggerExit()
-	if not autoState.isTraining then
+	if isCarryingCage() or not autoState.isTraining then
 		return
 	end
 	local plot = ownedPlot
@@ -632,7 +644,7 @@ end
 ContextActionService:BindActionAtPriority(
 	"WildHunterDummyAutoExit",
 	function(_actionName: string, state: Enum.UserInputState, _input: InputObject)
-		if UserInputService:GetFocusedTextBox() ~= nil or not autoState.isTraining then
+		if isCarryingCage() or UserInputService:GetFocusedTextBox() ~= nil or not autoState.isTraining then
 			return Enum.ContextActionResult.Pass
 		end
 		if state == Enum.UserInputState.Begin then
@@ -652,6 +664,10 @@ track(UserInputService.JumpRequest:Connect(function()
 end))
 
 track(RunService.Heartbeat:Connect(function(dt: number)
+	if isCarryingCage() then
+		updatePopups(os.clock())
+		return
+	end
 	if dt ~= dt or dt < 0 then
 		dt = 0
 	elseif dt > 0.25 then

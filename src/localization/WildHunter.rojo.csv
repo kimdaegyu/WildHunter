@@ -192,6 +192,7 @@ Menu.Beasts.Btn,Beasts,,,괴수 관리
 Pen.Modal.Title,Pen Beast Roster,,,울타리 괴수 관리
 Pen.Modal.Badge,{deployed}/{max} · Bag {bag},,,배치 {deployed}/{max} · 보관 {bag}
 Pen.Summary.GoldRate,Pen Income: +{amount}/s,,,울타리 수익: +{amount}/초
+Pen.Popup.GoldTick,+{amount}G,,,+{amount}G
 Pen.Btn.AutoBest,Auto Best,,,최적 자동 배치
 Pen.Btn.Deploy,Deploy,,,배치
 Pen.Btn.Recall,Recall,,,회수
@@ -232,3 +233,16 @@ Sign.LevelArrow,Lv.{current} > Lv.{next},,,레벨 {current} > 레벨 {next}
 Sign.MaxLevel,MAX LEVEL,,,최대 레벨
 Hud.DummyAutoTrain.Banner,Auto-Training: +{rate}/s  [Space: Exit],,,자동 수련 중: +{rate}/초  [Space: 나가기]
 Hud.DummyAutoTrain.TouchBanner,Auto-Training: +{rate}/s  [Jump: Exit],,,자동 수련 중: +{rate}/초  [점프: 나가기]
+Carry.Banner.Label,Carrying: {name},,,운반 중: {name}
+Carry.Btn.PlacePen,Place in Pen,,,울타리 배치
+Carry.Btn.StoreBag,Store in Bag,,,가방 보관
+Carry.Toast.Placed,Capture Cage placed in Pen!,,,포획 케이지를 울타리에 배치했습니다!
+Carry.Toast.Stored,Capture Cage stored in Bag!,,,포획 케이지를 가방에 보관했습니다!
+Carry.Toast.AutoReturn,Returning to 1F Lobby with Capture Cage...,,,포획 케이지를 들고 1층 로비로 귀환합니다...
+EntryBlock.CarryingCage,Place or store your carried Capture Cage first,,,들고 있는 포획 케이지를 먼저 울타리에 배치하거나 보관하세요
+EntryBlock.CageInventoryFull,Cage Inventory is full — place a cage in your Pen first,,,케이지 보관함이 가득 찼습니다 — 먼저 울타리에 배치하세요
+Carry.Err.PenQueueFull,Pen cage slots are full — Store in Bag instead,,,울타리 케이지 슬롯이 가득 찼습니다 — 가방에 보관하세요
+Carry.Bag.Title,Cage Bag,,,케이지 가방
+Carry.Cage.Name,Capture Cage,,,포획 케이지
+Carry.Err.StoredPenQueueFull,Pen cage slots are full — open a ready cage in your Pen first,,,울타리 케이지 슬롯이 가득 찼습니다 — 먼저 준비된 케이지를 여세요
+Carry.Err.ActionFailed,Could not move the Capture Cage,,,포획 케이지를 옮길 수 없습니다

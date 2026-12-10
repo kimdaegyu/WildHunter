@@ -1,0 +1,579 @@
+--!strict
+-- Client-only companion motion and income feedback; the server owns all Pen state and earnings.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local Localization = require(ReplicatedStorage.Core.Localization)
+local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
+local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
+local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
+local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
+local SoundManager = require(script.Parent.Systems.SoundManager)
+local UITheme = require(script.Parent.UI.UITheme)
+
+local LOBBY_NAME = "WildHunterLobby"
+local DYNAMIC_NAME = "IdleDynamic"
+local GROUND_NAME = "PlotGround"
+local MIN_BOUND_NAME = "PenBoundsMin"
+local MAX_BOUND_NAME = "PenBoundsMax"
+local CULL_DISTANCE = 170
+local POPUP_COUNT = 24
+local GOLD_TICK_INTERVAL = 1.0
+local POPUP_LIFE = 0.95
+local FADE_START = 0.45
+local GOLD_OFFSET = Vector3.new(0, 2.2, 0)
+local FALLBACK_BOUNDS = PenWorldRules.computeRoamBounds({ x = -22, z = -22 }, { x = 22, z = 22 })
+
+type Connections = { RBXScriptConnection }
+type Companion = {
+	uid: string?,
+	agent: PenWorldRules.WanderAgent?,
+	baseHeight: number,
+	uidConnection: RBXScriptConnection?,
+}
+type Plot = {
+	model: Model,
+	ground: BasePart?,
+	dynamic: Folder?,
+	bounds: PenWorldRules.RoamBounds,
+	companions: { [BasePart]: Companion },
+	connections: Connections,
+	groundConnections: Connections,
+	dynamicConnections: Connections,
+}
+type Popup = {
+	anchor: Part,
+	gui: BillboardGui,
+	label: TextLabel,
+	stroke: UIStroke,
+	origin: Vector3,
+	amount: string,
+}
+
+local player = Players.LocalPlayer
+if player.Parent == nil then
+	return
+end
+
+local fx = Instance.new("Folder")
+fx.Name = "PenWorldFx"
+
+local gold = UITheme.color(UIThemeTokens.COLORS.AccentGold)
+local dark = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
+local popups: { Popup } = {}
+for _ = 1, POPUP_COUNT do
+	local anchor = Instance.new("Part")
+	anchor.Name = "GoldPopupAnchor"
+	anchor.Size = Vector3.new(0.1, 0.1, 0.1)
+	anchor.Anchored = true
+	anchor.Transparency = 1
+	anchor.CanCollide = false
+	anchor.CanTouch = false
+	anchor.CanQuery = false
+	anchor.CastShadow = false
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "GoldPopup"
+	gui.Size = UDim2.fromScale(4.4, 1.3)
+	gui.MaxDistance = 65
+	gui.AlwaysOnTop = true
+	gui.LightInfluence = 0
+	gui.AutoLocalize = false
+	gui.Enabled = false
+	gui.Parent = anchor
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.Text = ""
+	label.TextColor3 = gold
+	ResponsiveCanvas.fitText(label, 32, 14)
+	label.Parent = gui
+	local stroke = UITheme.applyStroke(label, dark, UIThemeTokens.STROKES.text, 0)
+
+	anchor.Parent = fx
+	table.insert(
+		popups,
+		{ anchor = anchor, gui = gui, label = label, stroke = stroke, origin = Vector3.zero, amount = "" }
+	)
+end
+fx.Parent = Workspace
+
+local activePopups = 0
+local popupAge = 0
+local goldTickAccum = 0
+local earners: { PenWorldRules.GoldEarner } = {}
+local plots: { [Model]: Plot } = {}
+local connections: Connections = {}
+local lobbyConnections: Connections = {}
+local lobby: Folder? = nil
+local ownedPlot: Plot? = nil
+local previousTier: number? = nil
+local cleaned = false
+local random = Random.new()
+local wanderConfig = PenWorldRules.defaultWanderConfig()
+
+local function rng(): number
+	return random:NextNumber()
+end
+
+local function disconnectAll(list: Connections)
+	for _, connection in list do
+		connection:Disconnect()
+	end
+	table.clear(list)
+end
+
+local function clearPopups()
+	for index = 1, activePopups do
+		popups[index].gui.Enabled = false
+	end
+	activePopups = 0
+end
+
+local function refreshPopupText(popup: Popup)
+	local key = LocalizationKeys.Pen_Popup_GoldTick
+	local text = Localization.getText(key, nil, { amount = popup.amount })
+	popup.label.Text = if text ~= key then text else ""
+end
+
+local function animatePopups()
+	local alpha = popupAge / POPUP_LIFE
+	local fade = math.clamp((alpha - FADE_START) / (1 - FADE_START), 0, 1)
+	local transparency = fade * fade * (3 - 2 * fade)
+	local offset = GOLD_OFFSET * alpha
+	for index = 1, activePopups do
+		local popup = popups[index]
+		popup.anchor.Position = popup.origin + offset
+		popup.label.TextTransparency = transparency
+		popup.stroke.Transparency = transparency
+	end
+end
+
+local function isOwned(plot: Plot): boolean
+	local currentLobby = lobby
+	return currentLobby ~= nil
+		and currentLobby.Parent == Workspace
+		and plot.model.Parent == currentLobby
+		and plot.model:GetAttribute("OwnerUserId") == player.UserId
+end
+
+local function setOwnedPlot(plot: Plot?)
+	if ownedPlot ~= plot then
+		ownedPlot = plot
+		previousTier = nil
+		goldTickAccum = 0
+		clearPopups()
+	end
+end
+
+local function refreshOwnedPlot()
+	local current = ownedPlot
+	if current ~= nil and plots[current.model] == current and isOwned(current) then
+		return
+	end
+	for _, plot in plots do
+		if isOwned(plot) then
+			setOwnedPlot(plot)
+			return
+		end
+	end
+	setOwnedPlot(nil)
+end
+
+local function updateBounds(plot: Plot)
+	local ground = plot.ground
+	local min = ground and ground:FindFirstChild(MIN_BOUND_NAME)
+	local max = ground and ground:FindFirstChild(MAX_BOUND_NAME)
+	if min ~= nil and min:IsA("Attachment") and max ~= nil and max:IsA("Attachment") then
+		local pivot = plot.model:GetPivot()
+		local lo = pivot:PointToObjectSpace(min.WorldPosition)
+		local hi = pivot:PointToObjectSpace(max.WorldPosition)
+		plot.bounds = PenWorldRules.computeRoamBounds({ x = lo.X, z = lo.Z }, { x = hi.X, z = hi.Z })
+	else
+		plot.bounds = FALLBACK_BOUNDS
+	end
+end
+
+local function refreshGround(plot: Plot)
+	local child = plot.model:FindFirstChild(GROUND_NAME)
+	local ground = if child ~= nil and child:IsA("BasePart") then child else nil
+	if plot.ground == ground then
+		return
+	end
+	disconnectAll(plot.groundConnections)
+	plot.ground = ground
+	if ownedPlot == plot then
+		clearPopups()
+	end
+	if ground ~= nil then
+		local function onBoundChanged(bound: Instance)
+			if plot.ground == ground and (bound.Name == MIN_BOUND_NAME or bound.Name == MAX_BOUND_NAME) then
+				updateBounds(plot)
+			end
+		end
+		table.insert(plot.groundConnections, ground.ChildAdded:Connect(onBoundChanged))
+		table.insert(plot.groundConnections, ground.ChildRemoved:Connect(onBoundChanged))
+	end
+	updateBounds(plot)
+end
+
+local function untrackCompanion(plot: Plot, part: BasePart)
+	local companion = plot.companions[part]
+	if companion ~= nil then
+		if companion.uidConnection ~= nil then
+			companion.uidConnection:Disconnect()
+		end
+		plot.companions[part] = nil
+	end
+end
+
+local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
+	if not child:IsA("BasePart") or child.Parent ~= dynamic or plot.companions[child] ~= nil then
+		return
+	end
+	local companion: Companion = { uid = nil, agent = nil, baseHeight = 1.5, uidConnection = nil }
+	plot.companions[child] = companion
+	local function readUid()
+		if plot.companions[child] ~= companion then
+			return
+		end
+		local attribute = child:GetAttribute("CompanionUid")
+		local uid = if type(attribute) == "string" then attribute else nil
+		if companion.uid ~= uid then
+			companion.uid = uid
+			companion.agent = nil
+		end
+	end
+	companion.uidConnection = child:GetAttributeChangedSignal("CompanionUid"):Connect(readUid)
+	readUid()
+end
+
+local function clearDynamic(plot: Plot)
+	disconnectAll(plot.dynamicConnections)
+	for part in plot.companions do
+		untrackCompanion(plot, part)
+	end
+	plot.dynamic = nil
+end
+
+local function refreshDynamic(plot: Plot)
+	local child = plot.model:FindFirstChild(DYNAMIC_NAME)
+	local dynamic = if child ~= nil and child:IsA("Folder") then child else nil
+	if plot.dynamic == dynamic then
+		return
+	end
+	clearDynamic(plot)
+	plot.dynamic = dynamic
+	if ownedPlot == plot then
+		clearPopups()
+	end
+	if dynamic == nil then
+		return
+	end
+	table.insert(
+		plot.dynamicConnections,
+		dynamic.ChildAdded:Connect(function(added)
+			if plot.dynamic == dynamic then
+				trackCompanion(plot, dynamic, added)
+			end
+		end)
+	)
+	table.insert(
+		plot.dynamicConnections,
+		dynamic.ChildRemoved:Connect(function(removed)
+			if plot.dynamic == dynamic and removed:IsA("BasePart") and removed.Parent ~= dynamic then
+				untrackCompanion(plot, removed)
+			end
+		end)
+	)
+	for _, part in dynamic:GetChildren() do
+		trackCompanion(plot, dynamic, part)
+	end
+end
+
+local function untrackPlot(plot: Plot)
+	plots[plot.model] = nil
+	disconnectAll(plot.connections)
+	disconnectAll(plot.groundConnections)
+	clearDynamic(plot)
+	plot.ground = nil
+end
+
+local function trackPlot(currentLobby: Folder, child: Instance)
+	if not child:IsA("Model") or child.Parent ~= currentLobby or string.match(child.Name, "^Plot_") == nil then
+		return
+	end
+	if plots[child] ~= nil then
+		return
+	end
+	local plot: Plot = {
+		model = child,
+		ground = nil,
+		dynamic = nil,
+		bounds = FALLBACK_BOUNDS,
+		companions = {},
+		connections = {},
+		groundConnections = {},
+		dynamicConnections = {},
+	}
+	plots[child] = plot
+	local function onPlotChildChanged(changed: Instance)
+		if plots[child] == plot then
+			if changed.Name == DYNAMIC_NAME or changed == plot.dynamic then
+				refreshDynamic(plot)
+			elseif changed.Name == GROUND_NAME or changed == plot.ground then
+				refreshGround(plot)
+			end
+		end
+	end
+	table.insert(plot.connections, child.ChildAdded:Connect(onPlotChildChanged))
+	table.insert(plot.connections, child.ChildRemoved:Connect(onPlotChildChanged))
+	table.insert(plot.connections, child:GetAttributeChangedSignal("OwnerUserId"):Connect(refreshOwnedPlot))
+	table.insert(
+		plot.connections,
+		child:GetAttributeChangedSignal("PenVisualTier"):Connect(function()
+			local prevTier = previousTier
+			if ownedPlot ~= plot or not isOwned(plot) or prevTier == nil then
+				return
+			end
+			local nextTier = child:GetAttribute("PenVisualTier")
+			if type(nextTier) == "number" then
+				previousTier = nextTier
+				if nextTier > prevTier then
+					SoundManager.playCue("Upgrade")
+				end
+			end
+		end)
+	)
+	refreshGround(plot)
+	refreshDynamic(plot)
+	refreshOwnedPlot()
+end
+
+local function bindLobby(nextLobby: Folder?)
+	if lobby == nextLobby then
+		return
+	end
+	disconnectAll(lobbyConnections)
+	setOwnedPlot(nil)
+	for _, plot in plots do
+		untrackPlot(plot)
+	end
+	lobby = nextLobby
+	if nextLobby == nil then
+		return
+	end
+	table.insert(
+		lobbyConnections,
+		nextLobby.ChildAdded:Connect(function(child)
+			if lobby == nextLobby then
+				trackPlot(nextLobby, child)
+			end
+		end)
+	)
+	table.insert(
+		lobbyConnections,
+		nextLobby.ChildRemoved:Connect(function(child)
+			local plot = if child:IsA("Model") then plots[child] else nil
+			if lobby == nextLobby and plot ~= nil and child.Parent ~= nextLobby then
+				untrackPlot(plot)
+				refreshOwnedPlot()
+			end
+		end)
+	)
+	for _, child in nextLobby:GetChildren() do
+		trackPlot(nextLobby, child)
+	end
+end
+
+local function refreshLobby()
+	local found = Workspace:FindFirstChild(LOBBY_NAME)
+	bindLobby(if found ~= nil and found:IsA("Folder") then found else nil)
+end
+
+local function viewPosition(): Vector3?
+	local camera = Workspace.CurrentCamera
+	if camera ~= nil then
+		return camera.CFrame.Position
+	end
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	return if root ~= nil and root:IsA("BasePart") then root.Position else nil
+end
+
+local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: number)
+	for part, companion in plot.companions do
+		local uid = companion.uid
+		if uid == nil or part.Parent ~= dynamic then
+			continue
+		end
+		local agent = companion.agent
+		if agent == nil then
+			local p = pivot:PointToObjectSpace(part.Position)
+			local height = part:GetAttribute("BaseHeight")
+			companion.baseHeight = if type(height) == "number" and BigNumberRules.isFinite(height) then height else 1.5
+			agent = PenWorldRules.createWanderAgent(uid, { x = p.X, z = p.Z }, rng, wanderConfig)
+		end
+		local nextAgent = PenWorldRules.stepWanderAgent(agent, plot.bounds, dt, rng, wanderConfig)
+		companion.agent = nextAgent
+		part.CFrame = pivot
+			* CFrame.new(nextAgent.x, companion.baseHeight + nextAgent.bobY, nextAgent.z)
+			* CFrame.Angles(0, nextAgent.yaw, 0)
+	end
+end
+
+local function emitGoldTick(plot: Plot, dynamic: Folder, age: number)
+	local settings = ClientSettingsStore.get()
+	if not settings.showDamageText then
+		return
+	end
+	table.clear(earners)
+	for part, companion in plot.companions do
+		local uid = companion.uid
+		if uid ~= nil and part.Parent == dynamic then
+			local amount = part:GetAttribute("GoldPerSec")
+			if type(amount) == "number" and amount > 0 then
+				local p = part.Position + GOLD_OFFSET
+				table.insert(earners, { uid = uid, x = p.X, y = p.Y, z = p.Z, goldPerSec = amount })
+			end
+		end
+	end
+	local specs = PenWorldRules.selectGoldPopups(earners, settings.reducedVfx, POPUP_COUNT)
+	activePopups = #specs
+	popupAge = age
+	for index, spec in specs do
+		local popup = popups[index]
+		popup.origin = Vector3.new(spec.x, spec.y, spec.z)
+		popup.amount = BigNumberRules.format(spec.amount)
+		refreshPopupText(popup)
+	end
+	animatePopups()
+	for index = 1, activePopups do
+		popups[index].gui.Enabled = true
+	end
+end
+
+local function onHeartbeat(dt: number)
+	if cleaned or dt ~= dt or dt <= 0 or dt == math.huge then
+		return
+	end
+	local currentLobby = lobby
+	if currentLobby == nil or currentLobby.Parent ~= Workspace then
+		clearPopups()
+		return
+	end
+	local owner = ownedPlot
+	if owner ~= nil and not isOwned(owner) then
+		refreshOwnedPlot()
+		owner = ownedPlot
+	end
+	if activePopups > 0 then
+		popupAge += dt
+		if popupAge >= POPUP_LIFE then
+			clearPopups()
+		else
+			animatePopups()
+		end
+	end
+
+	local view = viewPosition()
+	for model, plot in plots do
+		local ground = plot.ground
+		local dynamic = plot.dynamic
+		-- An incomplete streamed model may not have a stable pivot yet.
+		if
+			model.Parent ~= currentLobby
+			or ground == nil
+			or ground.Parent ~= model
+			or dynamic == nil
+			or dynamic.Parent ~= model
+		then
+			continue
+		end
+		local pivot = model:GetPivot()
+		if plot ~= owner then
+			if view == nil then
+				continue
+			end
+			local offset = pivot.Position - view
+			if offset:Dot(offset) > CULL_DISTANCE * CULL_DISTANCE then
+				continue
+			end
+		elseif previousTier == nil then
+			-- The server assigns the owner before restoring their saved tier and first IdleDynamic.
+			local tier = model:GetAttribute("PenVisualTier")
+			if type(tier) == "number" then
+				previousTier = tier
+			end
+		end
+		stepCompanions(plot, dynamic, pivot, dt)
+	end
+
+	-- A stall can cross several ticks; older popups would already have expired.
+	goldTickAccum += dt
+	if goldTickAccum >= GOLD_TICK_INTERVAL * 2 then
+		goldTickAccum = GOLD_TICK_INTERVAL + goldTickAccum % GOLD_TICK_INTERVAL
+	end
+	while goldTickAccum >= GOLD_TICK_INTERVAL do
+		goldTickAccum -= GOLD_TICK_INTERVAL
+		if goldTickAccum < POPUP_LIFE and owner ~= nil then
+			local dynamic = owner.dynamic
+			local ground = owner.ground
+			if dynamic ~= nil and dynamic.Parent == owner.model and ground ~= nil and ground.Parent == owner.model then
+				emitGoldTick(owner, dynamic, goldTickAccum)
+			end
+		end
+	end
+end
+
+local stopLocale = Localization.onChanged(function()
+	for index = 1, activePopups do
+		refreshPopupText(popups[index])
+	end
+end)
+local stopSettings = ClientSettingsStore.onChanged(function(settings)
+	if not settings.showDamageText then
+		clearPopups()
+	end
+end)
+
+local function cleanup()
+	if cleaned then
+		return
+	end
+	cleaned = true
+	disconnectAll(connections)
+	stopLocale()
+	stopSettings()
+	bindLobby(nil)
+	clearPopups()
+	fx:Destroy()
+end
+
+local function onWorkspaceChildChanged(child: Instance)
+	if not cleaned and (child.Name == LOBBY_NAME or child == lobby) then
+		refreshLobby()
+	end
+end
+
+table.insert(
+	connections,
+	player.AncestryChanged:Connect(function()
+		if player.Parent ~= Players then
+			cleanup()
+		end
+	end)
+)
+table.insert(connections, script.Destroying:Connect(cleanup))
+table.insert(connections, Workspace.ChildAdded:Connect(onWorkspaceChildChanged))
+table.insert(connections, Workspace.ChildRemoved:Connect(onWorkspaceChildChanged))
+table.insert(connections, RunService.Heartbeat:Connect(onHeartbeat))
+refreshLobby()
+Localization.preloadAsync()

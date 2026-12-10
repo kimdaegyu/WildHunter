@@ -257,7 +257,8 @@ local function refreshWeaponVisual(player: Player, now: number)
 		return
 	end
 	applyStyle(visual, bridge.weaponType)
-	local gripping = bridge.pvpEnabled or (attackUntil[player.UserId] or 0) > now
+	local gripping = not IdleLoopAdapter.isCarryingCage(player.UserId)
+		and (bridge.pvpEnabled or (attackUntil[player.UserId] or 0) > now)
 	local attachmentName = LobbyLayoutRules.getWeaponAttachmentName(gripping)
 	local attachment = if attachmentName == "WeaponGrip" then visual.grip else visual.sheath
 	placeWeapon(visual, attachment)
@@ -772,6 +773,9 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 		return
 	end
 	if requestGate:check(player.UserId, action) ~= true then
+		return
+	end
+	if action ~= "Dodge" and action ~= "SwitchWeapon" and IdleLoopAdapter.isCarryingCage(player.UserId) then
 		return
 	end
 	local body = readPayload(payload)

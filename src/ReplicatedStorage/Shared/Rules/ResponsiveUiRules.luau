@@ -37,6 +37,7 @@ export type LobbyHudLayout = {
 	topStatus: Rect,
 	offlineBanner: Rect,
 	dummyAutoBanner: Rect,
+	carryBar: Rect,
 	bottomLeftGold: Rect,
 	rightActionRail: Rect,
 	mobileJumpZone: Rect,
@@ -93,6 +94,8 @@ ResponsiveUiRules.LOBBY_HUD = {
 	dummyAutoBannerGap = 10,
 	dummyAutoBannerWidth = 520,
 	dummyAutoBannerHeight = 48,
+	carryBarWidth = 680,
+	carryBarHeight = 62,
 	actionButtonHeight = 62,
 	actionButtonGap = 8,
 	mobileJumpWidth = 340,
@@ -275,6 +278,11 @@ function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyH
 		cfg.offlineBannerWidth,
 		cfg.offlineBannerHeight
 	)
+	local sharedBannerY = cfg.topMargin
+		+ cfg.topStatusHeight
+		+ cfg.offlineBannerGap
+		+ cfg.offlineBannerHeight
+		+ cfg.dummyAutoBannerGap
 	local dummyAutoBanner = ResponsiveUiRules.resolveAnchoredRect(
 		w,
 		h,
@@ -283,7 +291,7 @@ function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyH
 		0.5,
 		0,
 		0,
-		cfg.topMargin + cfg.topStatusHeight + cfg.offlineBannerGap + cfg.offlineBannerHeight + cfg.dummyAutoBannerGap,
+		sharedBannerY,
 		cfg.dummyAutoBannerWidth,
 		cfg.dummyAutoBannerHeight
 	)
@@ -318,6 +326,18 @@ function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyH
 		topStatus = topStatus,
 		offlineBanner = offlineBanner,
 		dummyAutoBanner = dummyAutoBanner,
+		carryBar = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0,
+			0.5,
+			0,
+			0,
+			sharedBannerY,
+			cfg.carryBarWidth,
+			cfg.carryBarHeight
+		),
 		bottomLeftGold = bottomLeftGold,
 		rightActionRail = rightActionRail,
 		mobileJumpZone = mobileJumpZone,

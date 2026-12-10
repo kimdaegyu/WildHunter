@@ -20,6 +20,7 @@ local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRul
 local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local UITheme = require(script.Parent.UI.UITheme)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
+local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 
@@ -27,11 +28,24 @@ local GOLD_ITEM_ID = 1
 local LOBBY_NAME = "WildHunterLobby"
 local LAYOUT = ResponsiveUiRules.LOBBY_HUD
 
+local CARRY_FAILURE_KEYS: { [string]: string } = {
+	CarryingCage = LocalizationKeys.EntryBlock_CarryingCage,
+	CageInventoryFull = LocalizationKeys.EntryBlock_CageInventoryFull,
+	EggQueueFull = LocalizationKeys.Carry_Err_PenQueueFull,
+}
+
 local WEAPON_NAME_KEYS: { [string]: string } = {
 	Greatsword = LocalizationKeys.Weapon_IronGreatsword_Name,
 	Hammer = LocalizationKeys.Weapon_IronHammer_Name,
 	DualBlades = LocalizationKeys.Weapon_TwinIronDaggers_Name,
 	Staff = LocalizationKeys.Weapon_OakStaff_Name,
+}
+
+type StoredCage = {
+	uid: string,
+	eggId: number,
+	acquiredAt: number,
+	locked: boolean?,
 }
 
 type IdleSnapshot = {
@@ -50,6 +64,19 @@ type IdleSnapshot = {
 	inventoryMonsters: { any }?,
 	pvpEnabled: boolean?,
 	offlineEarned: number?,
+	carryingCage: { uid: string, eggId: number, acquiredAt: number, sourceFloor: number }?,
+	cageInventory: { StoredCage }?,
+	cageInventoryMaxSlots: number?,
+	entryBlockReason: string?,
+	lastAction: string?,
+	actionOk: boolean?,
+	actionReason: string?,
+}
+
+type BagRow = {
+	host: Frame,
+	label: TextLabel,
+	place: PopButton.PopButtonHandle,
 }
 
 local textPrimary = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
@@ -101,6 +128,18 @@ local function formatPct(value: number): string
 end
 
 local masteryPercentPerPoint = readMasteryPercent()
+
+local cageNameKeys: { [number]: string } = {}
+for _, row in TableData.rows("EggDataSheet") do
+	local id = tonumber(row.Id)
+	if id ~= nil and row.NameKey ~= nil and row.NameKey ~= "" then
+		cageNameKeys[id] = row.NameKey
+	end
+end
+
+local function cageName(eggId: number): string
+	return Localization.getText(cageNameKeys[eggId] or LocalizationKeys.Carry_Cage_Name)
+end
 
 Localization.preloadAsync()
 
@@ -223,6 +262,7 @@ banner.Size = UDim2.fromOffset(LAYOUT.offlineBannerWidth, LAYOUT.offlineBannerHe
 banner.BorderSizePixel = 0
 banner.Visible = false
 banner.Active = false
+banner.ZIndex = 41
 banner.Parent = root
 UITheme.applyVerticalGradient(banner, reward.top, reward.mid, reward.bottom)
 UITheme.applyCorner(banner, UIThemeTokens.CORNERS.panel)
@@ -238,11 +278,74 @@ local bannerText = makeFitLabel(
 	banner,
 	UDim2.fromScale(1, 1),
 	28,
-	12,
+	20,
 	textPrimary,
 	Enum.Font.GothamBold,
 	Enum.TextXAlignment.Center
 )
+bannerText.TextWrapped = true
+
+local carryBar = Instance.new("Frame")
+carryBar.Name = "CarryCageBar"
+carryBar.AnchorPoint = Vector2.new(0.5, 0)
+carryBar.Position = UDim2.new(
+	0.5,
+	0,
+	0,
+	LAYOUT.topMargin
+		+ LAYOUT.topStatusHeight
+		+ LAYOUT.offlineBannerGap
+		+ LAYOUT.offlineBannerHeight
+		+ LAYOUT.dummyAutoBannerGap
+)
+carryBar.Size = UDim2.fromOffset(LAYOUT.carryBarWidth, LAYOUT.carryBarHeight)
+carryBar.Active = false
+carryBar.Visible = false
+carryBar.Parent = root
+UITheme.applyPanelStyle(carryBar, { corner = UIThemeTokens.CORNERS.panel, rimColor = strokeRim })
+
+local carryBody = addBody(carryBar)
+local carryLabel = makeFitLabel(
+	"CarriedCage",
+	carryBody,
+	UDim2.new(1, -348, 1, 0),
+	24,
+	20,
+	textPrimary,
+	Enum.Font.GothamBold,
+	Enum.TextXAlignment.Left
+)
+carryLabel.Position = UDim2.fromOffset(14, 0)
+carryLabel.TextWrapped = true
+
+local function sendCageAction(action: string, payload: { cageUid: string }?)
+	SoundManager.playCue("UiClick")
+	actionEvent:FireServer(action, payload)
+end
+
+local function makeCarryButton(
+	name: string,
+	rightOffset: number,
+	variant: UIThemeTokens.ButtonVariant,
+	action: string
+): PopButton.PopButtonHandle
+	return PopButton.create({
+		name = name,
+		parent = carryBody,
+		anchorPoint = Vector2.new(1, 0),
+		position = UDim2.new(1, rightOffset, 0, 7),
+		size = UDim2.fromOffset(152, 43),
+		variant = variant,
+		maxTextSize = 24,
+		minTextSize = 20,
+		onActivated = function()
+			sendCageAction(action)
+		end,
+	})
+end
+
+local carryPlaceButton = makeCarryButton("PlaceInPen", -170, "Primary", "PlaceCarriedCage")
+local carryStoreButton = makeCarryButton("StoreInBag", -10, "Action", "StoreCarriedCage")
 
 -- 3. Bottom-Left Currency Card
 local goldCard = Instance.new("Frame")
@@ -362,6 +465,7 @@ actionLayout.Parent = actionBar
 local buttonSize = UDim2.new(1, 0, 0, LAYOUT.actionButtonHeight)
 
 local function makeAction(
+	parent: Instance,
 	name: string,
 	order: number,
 	variant: UIThemeTokens.ButtonVariant,
@@ -369,7 +473,7 @@ local function makeAction(
 ): PopButton.PopButtonHandle
 	return PopButton.create({
 		name = name,
-		parent = actionBar,
+		parent = parent,
 		size = buttonSize,
 		layoutOrder = order,
 		variant = variant,
@@ -382,25 +486,199 @@ local function makeAction(
 	})
 end
 
-local placeButton = makeAction("PlaceEgg", 1, "Primary", "PlaceStarterEgg")
-local hatchButton = makeAction("HatchEgg", 2, "Reward", "HatchEgg")
-local pvpButton = makeAction("TogglePvp", 3, "Neutral", "TogglePvp")
+local bagModal = ModalShell.create({
+	name = "CageBag",
+	parent = root,
+	width = 760,
+	height = 560,
+	title = "",
+	onClose = function()
+		SoundManager.playCue("UiClose")
+	end,
+})
+
+local bagScroll = Instance.new("ScrollingFrame")
+bagScroll.Name = "StoredCages"
+bagScroll.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
+bagScroll.BorderSizePixel = 0
+bagScroll.Size = UDim2.fromScale(1, 1)
+bagScroll.CanvasSize = UDim2.new()
+bagScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+bagScroll.ScrollBarThickness = 8
+bagScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+bagScroll.ZIndex = 3
+UITheme.applyCorner(bagScroll, UIThemeTokens.CORNERS.inset)
+bagScroll.Parent = bagModal.content
+
+local bagPadding = Instance.new("UIPadding")
+bagPadding.PaddingTop = UDim.new(0, 8)
+bagPadding.PaddingBottom = UDim.new(0, 8)
+bagPadding.PaddingLeft = UDim.new(0, 8)
+bagPadding.PaddingRight = UDim.new(0, 16)
+bagPadding.Parent = bagScroll
+
+local bagList = Instance.new("UIListLayout")
+bagList.Padding = UDim.new(0, 8)
+bagList.SortOrder = Enum.SortOrder.LayoutOrder
+bagList.Parent = bagScroll
+
+local bagRows: { [string]: BagRow } = {}
+
+local function removeBagRow(uid: string, row: BagRow)
+	row.place:destroy()
+	row.host:Destroy()
+	bagRows[uid] = nil
+end
+
+local function makeBagRow(uid: string): BagRow
+	local host = Instance.new("Frame")
+	host.Name = "StoredCage"
+	host.Size = UDim2.new(1, 0, 0, 68)
+	host.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
+	host.BorderSizePixel = 0
+	host.ZIndex = 3
+	UITheme.applyCorner(host, UIThemeTokens.CORNERS.card)
+	UITheme.applyStroke(host, strokeDark, UIThemeTokens.STROKES.outer, 0)
+	host.Parent = bagScroll
+
+	local label = makeFitLabel(
+		"CageName",
+		host,
+		UDim2.new(1, -206, 1, 0),
+		26,
+		20,
+		textPrimary,
+		Enum.Font.GothamBold,
+		Enum.TextXAlignment.Left
+	)
+	label.Position = UDim2.fromOffset(14, 0)
+	label.TextWrapped = true
+
+	local place = PopButton.create({
+		name = "PlaceStoredCage",
+		parent = host,
+		anchorPoint = Vector2.new(1, 0),
+		position = UDim2.new(1, -8, 0, 8),
+		size = UDim2.fromOffset(176, 46),
+		variant = "Primary",
+		maxTextSize = 24,
+		minTextSize = 20,
+		onActivated = function()
+			sendCageAction("PlaceStoredCage", { cageUid = uid })
+		end,
+	})
+	return { host = host, label = label, place = place }
+end
+
+-- Share the existing Place Cage rail slot; there is no new persistent HUD zone.
+local placeActions = Instance.new("Frame")
+placeActions.Name = "PlaceCageActions"
+placeActions.LayoutOrder = 1
+placeActions.Size = buttonSize
+placeActions.BackgroundTransparency = 1
+placeActions.Parent = actionBar
+
+local placeButton = makeAction(placeActions, "PlaceEgg", 1, "Primary", "PlaceStarterEgg")
+placeButton.button.TextWrapped = true
+local bagButton = PopButton.create({
+	name = "OpenCageBag",
+	parent = placeActions,
+	anchorPoint = Vector2.new(1, 0),
+	position = UDim2.fromScale(1, 0),
+	size = UDim2.new(0.5, -4, 1, 0),
+	variant = "Action",
+	maxTextSize = 24,
+	minTextSize = 20,
+	onActivated = function()
+		if not bagModal:isOpen() then
+			bagModal:open()
+			SoundManager.playCue("UiOpen")
+		end
+	end,
+})
+bagButton.button.TextWrapped = true
+bagButton.root.Visible = false
+local hatchButton = makeAction(actionBar, "HatchEgg", 2, "Reward", "HatchEgg")
+local pvpButton = makeAction(actionBar, "TogglePvp", 3, "Neutral", "TogglePvp")
 
 local actionHandles: { PopButton.PopButtonHandle } = {
 	placeButton,
+	bagButton,
 	hatchButton,
 	pvpButton,
+	carryPlaceButton,
+	carryStoreButton,
 }
 
 local snapshot: IdleSnapshot? = nil
 local prevIdleAudio: AudioZoneRules.IdleAudioSnapshot? = nil
-local toastAmount = 0
+local offlineAmount = 0
+local feedbackKey: string? = nil
 local toastToken = 0
 local toastLatched = false
 local connections: { RBXScriptConnection } = {}
+local cleaned = false
 
 local function track(connection: RBXScriptConnection)
 	table.insert(connections, connection)
+end
+
+local function renderBanner()
+	local key = feedbackKey
+	banner.Visible = key ~= nil or offlineAmount > 0
+	if key ~= nil then
+		bannerText.Text = Localization.getText(key)
+	elseif offlineAmount > 0 then
+		bannerText.Text = Localization.getText(LocalizationKeys.Common_OfflineReward, nil, {
+			amount = BigNumberRules.format(offlineAmount),
+		})
+	end
+end
+
+local function renderCageBag(current: IdleSnapshot?)
+	local inventory = if current ~= nil and type(current.cageInventory) == "table" then current.cageInventory else {}
+	local present: { [string]: boolean } = {}
+	local placeText = Localization.getText(LocalizationKeys.Carry_Btn_PlacePen)
+	local count = 0
+	for _, cage in inventory do
+		if
+			type(cage) == "table"
+			and type(cage.uid) == "string"
+			and cage.uid ~= ""
+			and finite(cage.eggId, 0) > 0
+			and not present[cage.uid]
+		then
+			local uid = cage.uid
+			present[uid] = true
+			count += 1
+			local row = bagRows[uid]
+			if row == nil then
+				row = makeBagRow(uid)
+				bagRows[uid] = row
+			end
+			row.host.LayoutOrder = count
+			row.label.Text = cageName(cage.eggId)
+			row.place:setText(placeText)
+		end
+	end
+	for uid, row in bagRows do
+		if not present[uid] then
+			removeBagRow(uid, row)
+		end
+	end
+	local hasStoredCage = count > 0
+	local title = Localization.getText(LocalizationKeys.Carry_Bag_Title)
+	placeButton.root.Size = if hasStoredCage then UDim2.new(0.5, -4, 1, 0) else UDim2.fromScale(1, 1)
+	bagButton.root.Visible = hasStoredCage
+	bagButton:setText(title)
+	bagModal:setTitle(title)
+	bagModal:setBadge(Localization.getText(LocalizationKeys.Hud_EggQueue, nil, {
+		count = count,
+		max = if current ~= nil then finite(current.cageInventoryMaxSlots, count) else count,
+	}))
+	if not hasStoredCage and bagModal:isOpen() then
+		bagModal:close()
+	end
 end
 
 local function render()
@@ -458,13 +736,21 @@ local function render()
 	hatchButton:setText(Localization.getText(LocalizationKeys.Hud_HatchEgg_Btn))
 	local pvpKey = if pvpEnabled then LocalizationKeys.Lobby_PvpOn_Label else LocalizationKeys.Lobby_PvpOff_Label
 	pvpButton:setText(Localization.getText(pvpKey))
-	pvpButton:setVariant(if pvpEnabled then "Danger" else "Neutral")
+	local pvpLocked = current ~= nil and current.entryBlockReason ~= nil
+	-- Leave the button clickable while blocked so the server can explain why.
+	pvpButton:setVariant(if pvpEnabled then "Danger" elseif pvpLocked or current == nil then "Neutral" else "Action")
 
-	if banner.Visible and toastAmount > 0 then
-		bannerText.Text = Localization.getText(LocalizationKeys.Common_OfflineReward, nil, {
-			amount = BigNumberRules.format(toastAmount),
+	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
+	carryBar.Visible = carried ~= nil
+	if carried ~= nil then
+		carryLabel.Text = Localization.getText(LocalizationKeys.Carry_Banner_Label, nil, {
+			name = cageName(finite(carried.eggId, 0)),
 		})
+		carryPlaceButton:setText(Localization.getText(LocalizationKeys.Carry_Btn_PlacePen))
+		carryStoreButton:setText(Localization.getText(LocalizationKeys.Carry_Btn_StoreBag))
 	end
+	renderCageBag(current)
+	renderBanner()
 end
 
 local function showOffline(amount: number)
@@ -472,19 +758,44 @@ local function showOffline(amount: number)
 		return
 	end
 	toastLatched = true
-	toastAmount = amount
+	offlineAmount = amount
+	task.delay(5, function()
+		if not cleaned then
+			offlineAmount = 0
+			renderBanner()
+		end
+	end)
+end
+
+local function showCageFeedback(current: IdleSnapshot)
+	local action = current.lastAction
+	local reason = current.actionReason
+	local cageAction = action == "PlaceCarriedCage" or action == "StoreCarriedCage" or action == "PlaceStoredCage"
+	local key: string? = nil
+	if current.actionOk == false then
+		if action == "PlaceStoredCage" and reason == "EggQueueFull" then
+			key = LocalizationKeys.Carry_Err_StoredPenQueueFull
+		elseif reason ~= nil then
+			key = CARRY_FAILURE_KEYS[reason]
+		end
+		if key == nil and cageAction then
+			key = LocalizationKeys.Carry_Err_ActionFailed
+		end
+	elseif current.actionOk == true and cageAction then
+		key = if action == "StoreCarriedCage"
+			then LocalizationKeys.Carry_Toast_Stored
+			else LocalizationKeys.Carry_Toast_Placed
+	end
+	if key == nil then
+		return
+	end
+	feedbackKey = key
 	toastToken += 1
 	local token = toastToken
-	banner.Visible = true
-	bannerText.Text = Localization.getText(LocalizationKeys.Common_OfflineReward, nil, {
-		amount = BigNumberRules.format(amount),
-	})
-	task.delay(5, function()
-		if token ~= toastToken then
-			return
-		end
-		if banner.Parent ~= nil then
-			banner.Visible = false
+	task.delay(3, function()
+		if not cleaned and token == toastToken then
+			feedbackKey = nil
+			renderBanner()
 		end
 	end)
 end
@@ -519,6 +830,7 @@ local function acceptSnapshot(value: unknown)
 	if earned > 0 then
 		showOffline(earned)
 	end
+	showCageFeedback(current)
 	render()
 end
 
@@ -599,7 +911,6 @@ stopVfxSettings = ClientSettingsStore.onChanged(function(nextSettings)
 	applyLobbyVfxQuality(nextSettings.reducedVfx)
 end)
 
-local cleaned = false
 local function cleanup()
 	if cleaned then
 		return
@@ -625,6 +936,10 @@ local function cleanup()
 	for _, handle in actionHandles do
 		handle:destroy()
 	end
+	for uid, row in bagRows do
+		removeBagRow(uid, row)
+	end
+	bagModal:destroy()
 	canvas.destroy()
 end
 
