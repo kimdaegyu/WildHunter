@@ -26,8 +26,26 @@ local SkillTreeRules = if sharedRoot
 local HunterLevelRules = if sharedRoot
 	then require(sharedRoot.Rules.HunterLevelRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/HunterLevelRules")
+local DismantleRules = if sharedRoot
+	then require(sharedRoot.Rules.DismantleRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/DismantleRules")
+local BigNumberRules = if sharedRoot
+	then require(sharedRoot.Rules.BigNumberRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BigNumberRules")
 
 local EquipmentSessionDomain = {}
+
+export type GearCategory = "Weapon" | "Armor" | "Accessory"
+
+export type GearDismantleResult = {
+	category: GearCategory,
+	dismantledUids: { string },
+	goldGained: number,
+	materialRefunds: { DismantleRules.MaterialRefund },
+	skippedCount: number,
+}
+
+type GearList = { DataConfig.ProfileWeapon } | { DataConfig.ProfileArmor } | { DataConfig.ProfileAccessory }
 
 export type MaterialDelta = {
 	itemId: number,
@@ -158,6 +176,7 @@ local function copyWeapon(weapon: DataConfig.ProfileWeapon): DataConfig.ProfileW
 		templateId = weapon.templateId,
 		weaponType = weapon.weaponType,
 		gradeId = weapon.gradeId,
+		locked = if type(weapon.locked) == "boolean" then weapon.locked else nil,
 	}
 end
 
@@ -168,6 +187,7 @@ local function copyArmor(armor: DataConfig.ProfileArmor): DataConfig.ProfileArmo
 		slot = armor.slot,
 		setId = armor.setId,
 		gradeId = armor.gradeId,
+		locked = if type(armor.locked) == "boolean" then armor.locked else nil,
 	}
 end
 
@@ -180,6 +200,7 @@ local function copyAccessory(accessory: DataConfig.ProfileAccessory): DataConfig
 		damage = accessory.damage,
 		hp = accessory.hp,
 		criRate = accessory.criRate,
+		locked = if type(accessory.locked) == "boolean" then accessory.locked else nil,
 	}
 end
 
@@ -241,6 +262,217 @@ function EquipmentSessionDomain.addMaterials(
 		end
 	end
 	return nextProfile
+end
+
+function EquipmentSessionDomain.buildDismantleConfig(
+	data: EquipmentTableLoader.LoadedEquipmentData,
+	consts: { { [string]: string } }?
+): DismantleRules.EquipDismantleConfig
+	local values: { [string]: number } = {}
+	for _, row in consts or {} do
+		local value = tonumber(row.Value)
+		if type(row.Key) == "string" and value ~= nil and isFiniteNumber(value) and value >= 0 then
+			values[row.Key] = value
+		end
+	end
+	local grades: { [number]: { equipStatMult: number } } = {}
+	for gradeId, mult in data.gradeStatMultById do
+		grades[gradeId] = { equipStatMult = mult }
+	end
+	return {
+		goldRatio = values.EquipDismantleGoldRatio or 0.35,
+		matRatio = values.EquipDismantleMatRatio or 0.50,
+		accessoryBaseGold = values.AccessoryDismantleBaseGold or 250,
+		grades = grades,
+	}
+end
+
+local function gearList(profile: DataConfig.PlayerProfile, category: GearCategory): GearList?
+	if category == "Weapon" then
+		return profile.weapons
+	elseif category == "Armor" then
+		return profile.armors
+	elseif category == "Accessory" then
+		return profile.accessories
+	end
+	return nil
+end
+
+function EquipmentSessionDomain.setGearLocked(
+	profile: DataConfig.PlayerProfile,
+	category: GearCategory,
+	uid: string,
+	locked: boolean
+): (boolean, DataConfig.PlayerProfile | string)
+	local list = gearList(profile, category)
+	if list == nil then
+		return false, "InvalidCategory"
+	elseif type(uid) ~= "string" or uid == "" then
+		return false, "InvalidUid"
+	elseif type(locked) ~= "boolean" then
+		return false, "InvalidLocked"
+	end
+
+	for index, item in list do
+		if item.uid == uid then
+			local nextProfile = cloneProfile(profile)
+			local nextList = assert(gearList(nextProfile, category))
+			nextList[index].locked = locked
+			return true, nextProfile
+		end
+	end
+	return false, "ItemNotOwned"
+end
+
+local function equippedGearUids(profile: DataConfig.PlayerProfile, category: GearCategory): { [string]: boolean }
+	local equipped: { [string]: boolean } = {}
+	if category == "Weapon" then
+		if type(profile.equippedWeaponUid) == "string" then
+			equipped[profile.equippedWeaponUid] = true
+		end
+	else
+		local slots = if category == "Armor" then profile.equippedArmor else profile.equippedAccessories
+		for _, uid in slots do
+			if type(uid) == "string" then
+				equipped[uid] = true
+			end
+		end
+	end
+	return equipped
+end
+
+local function gearRefund(
+	data: EquipmentTableLoader.LoadedEquipmentData,
+	category: GearCategory,
+	templateId: number,
+	gradeId: number,
+	config: DismantleRules.EquipDismantleConfig,
+	floorByBossId: { [number]: number }?
+): (number, { DismantleRules.MaterialRefund })
+	if category == "Accessory" then
+		local entry = data.accessoriesById[templateId]
+		local floor = if entry ~= nil and floorByBossId ~= nil then floorByBossId[entry.sourceBossId] or 1 else 1
+		return DismantleRules.computeAccessoryRefundGold(gradeId, floor, config), {}
+	end
+	local entry = if category == "Weapon" then data.weaponsById[templateId] else data.armorsById[templateId]
+	if entry ~= nil then
+		return DismantleRules.computeCraftedEquipRefund(entry.recipe.craftGold, entry.recipe.craftMats, config)
+	end
+	return 0, {}
+end
+
+local function keepGear<T>(list: { T }, removed: { [number]: boolean }): { T }
+	local remaining: { T } = {}
+	for index, item in list do
+		if not removed[index] then
+			table.insert(remaining, item)
+		end
+	end
+	return remaining
+end
+
+function EquipmentSessionDomain.dismantleGear(
+	profile: DataConfig.PlayerProfile,
+	data: EquipmentTableLoader.LoadedEquipmentData,
+	category: GearCategory,
+	targetUids: { string },
+	dismantleCfg: DismantleRules.EquipDismantleConfig,
+	floorByBossId: { [number]: number }?
+): (boolean, DataConfig.PlayerProfile | string, GearDismantleResult?)
+	local list = gearList(profile, category)
+	if list == nil then
+		return false, "InvalidCategory", nil
+	end
+	local result: GearDismantleResult = {
+		category = category,
+		dismantledUids = {},
+		goldGained = 0,
+		materialRefunds = {},
+		skippedCount = 0,
+	}
+	local equipped = equippedGearUids(profile, category)
+	local indices: { [string]: number } = {}
+	for index, item in list do
+		-- An ambiguous UID in a saved profile is not safe to dismantle.
+		indices[item.uid] = if indices[item.uid] == nil then index else 0
+	end
+
+	local seen: { [string]: boolean } = {}
+	local removed: { [number]: boolean } = {}
+	local materials: { [number]: number } = {}
+	if type(targetUids) == "table" then
+		for _, uid in targetUids do
+			if type(uid) ~= "string" or uid == "" then
+				result.skippedCount += 1
+			elseif not seen[uid] then
+				seen[uid] = true
+				local index = indices[uid]
+				local item = if index ~= nil and index > 0 then list[index] else nil
+				if item == nil or index == nil or item.locked == true or equipped[uid] then
+					result.skippedCount += 1
+				else
+					local gold, refunds =
+						gearRefund(data, category, item.templateId, item.gradeId, dismantleCfg, floorByBossId)
+					result.goldGained = BigNumberRules.add(result.goldGained, gold)
+					for _, refund in refunds do
+						materials[refund.itemId] = (materials[refund.itemId] or 0) + refund.count
+					end
+					table.insert(result.dismantledUids, uid)
+					removed[index] = true
+				end
+			end
+		end
+	end
+	if #result.dismantledUids == 0 then
+		return false, "NothingToDismantle", result
+	end
+
+	for itemId, count in materials do
+		table.insert(result.materialRefunds, { itemId = itemId, count = count })
+	end
+	table.sort(result.materialRefunds, function(a, b)
+		return a.itemId < b.itemId
+	end)
+
+	local nextProfile = if #result.materialRefunds > 0
+		then EquipmentSessionDomain.addMaterials(profile, result.materialRefunds)
+		else cloneProfile(profile)
+	nextProfile.gold = BigNumberRules.add(nextProfile.gold, result.goldGained)
+	if category == "Weapon" then
+		nextProfile.weapons = keepGear(nextProfile.weapons, removed)
+	elseif category == "Armor" then
+		nextProfile.armors = keepGear(nextProfile.armors, removed)
+	else
+		nextProfile.accessories = keepGear(nextProfile.accessories, removed)
+	end
+	return true, nextProfile, result
+end
+
+function EquipmentSessionDomain.dismantleGearByMaxGrade(
+	profile: DataConfig.PlayerProfile,
+	data: EquipmentTableLoader.LoadedEquipmentData,
+	category: GearCategory,
+	maxGradeId: number,
+	dismantleCfg: DismantleRules.EquipDismantleConfig,
+	floorByBossId: { [number]: number }?
+): (
+	boolean,
+	DataConfig.PlayerProfile | string,
+	GearDismantleResult?
+)
+	local list = gearList(profile, category)
+	if list == nil then
+		return false, "InvalidCategory", nil
+	elseif not isPositiveInt(maxGradeId) or maxGradeId > 5 then
+		return false, "InvalidMaxGrade", nil
+	end
+	local targets: { string } = {}
+	for _, item in list do
+		if item.gradeId <= maxGradeId then
+			table.insert(targets, item.uid)
+		end
+	end
+	return EquipmentSessionDomain.dismantleGear(profile, data, category, targets, dismantleCfg, floorByBossId)
 end
 
 function EquipmentSessionDomain.grantHunterExp(

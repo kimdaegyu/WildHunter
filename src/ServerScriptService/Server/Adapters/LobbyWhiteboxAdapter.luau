@@ -11,7 +11,9 @@ local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
+local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
+local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
 
 local LobbyWhiteboxAdapter = {}
 
@@ -51,8 +53,13 @@ local IRON_TRIM = Color3.fromRGB(78, 86, 98)
 local BONE_RUNE = Color3.fromRGB(245, 158, 11)
 local CITADEL_RUNE = Color3.fromRGB(239, 68, 68)
 
+local DUMMY_VISUAL_NAME = "DummyPrefabVisual"
+local DUMMY_PREFAB_ATTRIBUTE = "DummyPrefabName"
+local DUMMY_WHITEBOX_PARTS = { "Post", "Body", "Head" }
+local DUMMY_WHITEBOX_ALPHA_ATTRIBUTE = "WhiteboxTransparency"
+
 local plotsBySlot: { [number]: Model } = {}
-local fencePrefabsBySlot: { [number]: Model? } = {}
+local fencePrefabsBySlot: { [number]: boolean } = {}
 
 type PartSpec = {
 	name: string,
@@ -661,15 +668,6 @@ local function getFenceMountFrame(plot: Model): CFrame
 	return plot:GetPivot()
 end
 
-local function findFencePrefab(name: string): Model?
-	local prefabs = ServerStorage:FindFirstChild("Prefabs")
-	local prefab = if prefabs ~= nil then prefabs:FindFirstChild(name) else nil
-	if prefab ~= nil and prefab:IsA("Model") and prefab.Archivable then
-		return prefab
-	end
-	return nil
-end
-
 function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number, explicitPrefabName: string?)
 	local plot = plotsBySlot[slotIndex]
 	if plot == nil then
@@ -679,13 +677,13 @@ function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number
 	local visual = PenWorldRules.resolvePenTier(penLevel, explicitPrefabName)
 	local current = plot:FindFirstChild(FENCE_ASSEMBLY_NAME)
 	local currentTier = plot:GetAttribute("PenVisualTier")
-	local prefab = findFencePrefab(visual.prefabName)
+	local hasPrefab = PrefabRegistry.has(visual.prefabName)
 	if
 		current ~= nil
 		and current:IsA("Model")
 		and plot:GetAttribute("PenPrefabName") == visual.prefabName
-		and fencePrefabsBySlot[slotIndex] == prefab
-		and (prefab ~= nil or currentTier == visual.tier)
+		and (fencePrefabsBySlot[slotIndex] == true) == hasPrefab
+		and (hasPrefab or currentTier == visual.tier)
 	then
 		plot:SetAttribute("PenLevel", penLevel)
 		if currentTier ~= visual.tier then
@@ -694,14 +692,10 @@ function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number
 		return
 	end
 
-	local assembly = if prefab ~= nil then prefab:Clone() else nil
+	local assembly = PrefabRegistry.clone(visual.prefabName, "PenFence", { anchored = true })
+	local usedPrefab = assembly ~= nil
 	if assembly ~= nil then
 		assembly.Name = FENCE_ASSEMBLY_NAME
-		for _, descendant in assembly:GetDescendants() do
-			if descendant:IsA("BasePart") then
-				descendant.Anchored = true
-			end
-		end
 		if assembly.PrimaryPart == nil then
 			warn(visual.prefabName .. " has no PrimaryPart; using the model pivot for FenceMount")
 		end
@@ -709,7 +703,6 @@ function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number
 		local side = plot:GetAttribute("PlotSideLength")
 		assembly =
 			buildWhiteboxFenceTier(if type(side) == "number" then side else DEFAULT_PLOT_SIDE_LENGTH, visual.tier)
-		prefab = nil
 	end
 	-- The authored PrimaryPart pivot (including PivotOffset) or whitebox origin meets the ground mount.
 	assembly:PivotTo(getFenceMountFrame(plot))
@@ -718,10 +711,89 @@ function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number
 		current:Destroy()
 	end
 	assembly.Parent = plot
-	fencePrefabsBySlot[slotIndex] = prefab
+	fencePrefabsBySlot[slotIndex] = usedPrefab
 	plot:SetAttribute("PenLevel", penLevel)
 	plot:SetAttribute("PenPrefabName", visual.prefabName)
 	plot:SetAttribute("PenVisualTier", visual.tier)
+end
+
+local function setDummyWhiteboxVisible(dummy: Model, visible: boolean)
+	for _, name in DUMMY_WHITEBOX_PARTS do
+		local part = dummy:FindFirstChild(name)
+		if part ~= nil and part:IsA("BasePart") then
+			local stored = part:GetAttribute(DUMMY_WHITEBOX_ALPHA_ATTRIBUTE)
+			if visible then
+				if type(stored) == "number" then
+					part.Transparency = stored
+					part:SetAttribute(DUMMY_WHITEBOX_ALPHA_ATTRIBUTE, nil)
+				end
+			elseif stored == nil then
+				part:SetAttribute(DUMMY_WHITEBOX_ALPHA_ATTRIBUTE, part.Transparency)
+				part.Transparency = 1
+			end
+		end
+	end
+end
+
+local function getDummyMountFrame(plot: Model, dummy: Model): CFrame?
+	local ground = plot:FindFirstChild("PlotGround")
+	if ground ~= nil and ground:IsA("BasePart") then
+		local anchor = ground:FindFirstChild("DummyAnchor")
+		if anchor ~= nil and anchor:IsA("Attachment") then
+			return anchor.WorldCFrame
+		end
+	end
+	local root = dummy:FindFirstChild("HumanoidRootPart")
+	if root ~= nil and root:IsA("BasePart") then
+		-- Whitebox root floats 3 studs above the ground; drop the prefab onto the plot surface.
+		local groundPoint = Vector3.new(root.Position.X, plot:GetPivot().Position.Y, root.Position.Z)
+		return CFrame.new(groundPoint) * (root.CFrame - root.Position)
+	end
+	return nil
+end
+
+-- Swaps the visible training dummy for TrainingDummy_Lv1..5 when authored; the whitebox dummy keeps the
+-- TrainingDummy model, HumanoidRootPart, DummyAnchor and DummyName so 5-stud auto-train keeps working.
+function LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex: number, dummyLevel: number)
+	local plot = plotsBySlot[slotIndex]
+	if plot == nil then
+		return
+	end
+	local dummy = plot:FindFirstChild("TrainingDummy", true)
+	if dummy == nil or not dummy:IsA("Model") then
+		return
+	end
+
+	local prefabName = PrefabContractRules.resolveDummyPrefabName(dummyLevel)
+	local desired = if PrefabRegistry.has(prefabName) then prefabName else ""
+	local existing = dummy:FindFirstChild(DUMMY_VISUAL_NAME)
+	local mounted = dummy:GetAttribute(DUMMY_PREFAB_ATTRIBUTE)
+	if (mounted or "") == desired and ((desired == "") == (existing == nil)) then
+		return
+	end
+
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local mountFrame = if desired ~= "" then getDummyMountFrame(plot, dummy) else nil
+	local visual = if mountFrame ~= nil
+		then PrefabRegistry.clone(desired, "TrainingDummy", { anchored = true })
+		else nil
+	if visual ~= nil and mountFrame ~= nil then
+		visual.Name = DUMMY_VISUAL_NAME
+		for _, descendant in visual:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				descendant.CanCollide = false
+			end
+		end
+		visual:PivotTo(mountFrame)
+		visual.Parent = dummy
+		setDummyWhiteboxVisible(dummy, false)
+		dummy:SetAttribute(DUMMY_PREFAB_ATTRIBUTE, desired)
+	else
+		setDummyWhiteboxVisible(dummy, true)
+		dummy:SetAttribute(DUMMY_PREFAB_ATTRIBUTE, nil)
+	end
 end
 
 local function groupLegacyFence(plot: Model)
@@ -847,6 +919,7 @@ function LobbyWhiteboxAdapter.setPlotOwner(slotIndex: number, userId: number?, d
 	plot:SetAttribute("OwnerDisplayName", if ownerId ~= 0 and displayName ~= nil then displayName else "")
 	if ownerId == 0 then
 		LobbyWhiteboxAdapter.setPlotPenTier(slotIndex, 1, nil)
+		LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex, 1)
 	end
 
 	-- Update OwnerSign

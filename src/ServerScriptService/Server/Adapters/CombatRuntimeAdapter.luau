@@ -15,6 +15,8 @@ local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
 local LobbyPvpRules = require(ReplicatedStorage.Shared.Rules.LobbyPvpRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
+local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
+local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
 local CombatSessionDomain = require(script.Parent.Parent.Domain.CombatSessionDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
@@ -25,6 +27,7 @@ local CombatRuntimeAdapter = {}
 
 local LOBBY_FOLDER_NAME = "WildHunterLobby"
 local VISUAL_SCAN_SEC = 0.2
+local WEAPON_MODEL_NAME = "EquippedWeapon"
 
 type WeaponStyle = {
 	size: Vector3,
@@ -34,9 +37,16 @@ type WeaponStyle = {
 type WeaponVisual = {
 	character: Model,
 	model: Model,
-	part: Part,
+	part: BasePart,
 	weld: Weld,
-	bladeAttachment: Attachment,
+	-- Whitebox MeshHost only; prefab weapons align through `gripOffset` instead.
+	bladeAttachment: Attachment?,
+	-- Empty for the whitebox block, otherwise the weapon prefab name this visual was built from.
+	prefabName: string,
+	-- Prefab name resolved when this visual was built; differs from `prefabName` only after a whitebox fallback.
+	requestedPrefabName: string,
+	-- PrimaryPart-relative WeaponGrip frame of a prefab weapon (identity when it has no WeaponGrip).
+	gripOffset: CFrame,
 	grip: Attachment,
 	sheath: Attachment,
 }
@@ -205,7 +215,8 @@ local function findOrCreateAttachment(
 	offset: CFrame
 ): Attachment?
 	local existing = character:FindFirstChild(name, true)
-	if existing ~= nil and existing:IsA("Attachment") then
+	-- A weapon prefab carries its own WeaponGrip; never mistake it for the character's mount point.
+	if existing ~= nil and existing:IsA("Attachment") and existing:FindFirstAncestor(WEAPON_MODEL_NAME) == nil then
 		return existing
 	end
 	local host = findPart(character, hostNames)
@@ -234,14 +245,60 @@ local function placeWeapon(visual: WeaponVisual, attachment: Attachment)
 	end
 	visual.weld.Part0 = host
 	visual.weld.C0 = attachment.CFrame
-	visual.weld.C1 = visual.bladeAttachment.CFrame
+	local blade = visual.bladeAttachment
+	visual.weld.C1 = if blade ~= nil then blade.CFrame else visual.gripOffset
 end
 
 local function applyStyle(visual: WeaponVisual, weaponType: CombatActionFSM.WeaponType)
+	local blade = visual.bladeAttachment
+	if visual.prefabName ~= "" or blade == nil then
+		return
+	end
 	local style = WEAPON_STYLES[weaponType]
 	visual.part.Size = style.size
 	visual.part.Color = style.color
-	visual.bladeAttachment.Position = Vector3.new(0, -style.size.Y * 0.42, 0)
+	blade.Position = Vector3.new(0, -style.size.Y * 0.42, 0)
+end
+
+-- Prefab name the player's weapon should render with, or "" when only the whitebox block is available.
+local function resolveActivePrefabName(userId: number, weaponType: CombatActionFSM.WeaponType): string
+	local prefabName = PrefabContractRules.resolveWeaponPrefabName(
+		weaponType,
+		EquipmentRuntimeAdapter.getEquippedWeaponModelAssetId(userId, weaponType)
+	)
+	return if PrefabRegistry.has(prefabName) then prefabName else ""
+end
+
+-- Welds every part to the prefab PrimaryPart and records the WeaponGrip frame; nil falls back to whitebox.
+local function buildPrefabModel(prefabName: string): (Model?, BasePart?, CFrame?)
+	local model = PrefabRegistry.clone(prefabName, "Weapon", { anchored = false, massless = true })
+	if model == nil then
+		return nil, nil, nil
+	end
+	local primary = model.PrimaryPart
+	if primary == nil then
+		warn("[Combat] Weapon prefab " .. prefabName .. " has no PrimaryPart; using whitebox weapon")
+		model:Destroy()
+		return nil, nil, nil
+	end
+	model.Name = WEAPON_MODEL_NAME
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.CanQuery = false
+			if descendant ~= primary then
+				local constraint = Instance.new("WeldConstraint")
+				constraint.Part0 = primary
+				constraint.Part1 = descendant
+				constraint.Parent = descendant
+			end
+		end
+	end
+	local gripOffset = CFrame.identity
+	local gripAttachment = model:FindFirstChild("WeaponGrip", true)
+	if gripAttachment ~= nil and gripAttachment:IsA("Attachment") then
+		gripOffset = primary.CFrame:ToObjectSpace(gripAttachment.WorldCFrame)
+	end
+	return model, primary, gripOffset
 end
 
 local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponType): WeaponVisual?
@@ -249,8 +306,14 @@ local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponTy
 	if character == nil then
 		return nil
 	end
+	local prefabName = resolveActivePrefabName(player.UserId, weaponType)
 	local existing = visuals[player.UserId]
-	if existing ~= nil and existing.character == character and existing.model.Parent == character then
+	if
+		existing ~= nil
+		and existing.character == character
+		and existing.model.Parent == character
+		and existing.requestedPrefabName == prefabName
+	then
 		return existing
 	end
 	destroyVisual(player.UserId)
@@ -265,9 +328,40 @@ local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponTy
 	if grip == nil or sheath == nil then
 		return nil
 	end
+	local gripHost = grip.Parent
+	if gripHost == nil or not gripHost:IsA("BasePart") then
+		return nil
+	end
+
+	if prefabName ~= "" then
+		local prefabModel, primary, gripOffset = buildPrefabModel(prefabName)
+		if prefabModel ~= nil and primary ~= nil and gripOffset ~= nil then
+			local weld = Instance.new("Weld")
+			weld.Name = "WeaponWeld"
+			weld.Part0 = gripHost
+			weld.Part1 = primary
+			weld.Parent = primary
+			prefabModel.Parent = character
+			local prefabVisual: WeaponVisual = {
+				character = character,
+				model = prefabModel,
+				part = primary,
+				weld = weld,
+				bladeAttachment = nil,
+				prefabName = prefabName,
+				requestedPrefabName = prefabName,
+				gripOffset = gripOffset,
+				grip = grip,
+				sheath = sheath,
+			}
+			placeWeapon(prefabVisual, sheath)
+			visuals[player.UserId] = prefabVisual
+			return prefabVisual
+		end
+	end
 
 	local model = Instance.new("Model")
-	model.Name = "EquippedWeapon"
+	model.Name = WEAPON_MODEL_NAME
 	local part = Instance.new("Part")
 	part.Name = "MeshHost"
 	part.Anchored = false
@@ -283,11 +377,6 @@ local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponTy
 	bladeAttachment.Name = "Handle"
 	bladeAttachment.Parent = part
 
-	local gripHost = grip.Parent
-	if gripHost == nil or not gripHost:IsA("BasePart") then
-		model:Destroy()
-		return nil
-	end
 	local weld = Instance.new("Weld")
 	weld.Name = "WeaponWeld"
 	weld.Part0 = gripHost
@@ -301,6 +390,9 @@ local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponTy
 		part = part,
 		weld = weld,
 		bladeAttachment = bladeAttachment,
+		prefabName = "",
+		requestedPrefabName = prefabName,
+		gripOffset = CFrame.identity,
 		grip = grip,
 		sheath = sheath,
 	}

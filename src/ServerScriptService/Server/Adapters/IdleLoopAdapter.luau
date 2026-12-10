@@ -5,9 +5,9 @@ local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local ServerStorage = game:GetService("ServerStorage")
 
 local DataConfig = require(script.Parent.Parent.Core.DataConfig)
+local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
@@ -17,6 +17,7 @@ local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules
 local HunterLevelRules = require(ReplicatedStorage.Shared.Rules.HunterLevelRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
+local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local LobbyWhiteboxAdapter = require(script.Parent.LobbyWhiteboxAdapter)
@@ -77,6 +78,7 @@ local sessionReadyListeners: { (Player) -> () } = {}
 local entryBlockListeners: { (Player) -> () } = {}
 
 local monsterNames: { [number]: string } = {}
+local monsterPrefabs: { [number]: string } = {}
 local eggNames: { [number]: string } = {}
 local eggGrades: { [number]: number } = {}
 local gradeNames: { [number]: string } = {}
@@ -110,12 +112,18 @@ end
 
 local function loadPresentation()
 	table.clear(monsterNames)
+	table.clear(monsterPrefabs)
 	table.clear(eggNames)
 	table.clear(eggGrades)
 	table.clear(gradeNames)
 	table.clear(gradeColors)
 	for _, row in TableData.rows("MonsterDataSheet") do
 		rememberRowId(monsterNames, row)
+		local monsterId = tonumber(row.Id)
+		local prefabName = row.PrefabName
+		if monsterId ~= nil and prefabName ~= nil and prefabName ~= "" then
+			monsterPrefabs[monsterId] = prefabName
+		end
 	end
 	for _, row in TableData.rows("EggDataSheet") do
 		rememberRowId(eggNames, row)
@@ -396,19 +404,16 @@ local function buildCaptureCageVisual(
 	hostParent: Instance?
 ): BasePart
 	local grade = clampCageGrade(gradeId)
-	local prefabs = if hostParent ~= nil then ServerStorage:FindFirstChild("Prefabs") else nil
-	if prefabs ~= nil then
-		local template = prefabs:FindFirstChild("CaptureCage_G" .. tostring(grade))
-		if template ~= nil and template:IsA("Model") and template.PrimaryPart ~= nil then
-			local clone = template:Clone()
+	local clone =
+		PrefabRegistry.clone(PrefabContractRules.resolveCagePrefabName(grade), "CaptureCage", { anchored = true })
+	if clone ~= nil then
+		local primary = clone.PrimaryPart
+		if primary ~= nil then
 			clone:PivotTo(baseCFrame * CFrame.new(0, 1.5, 0))
 			clone.Parent = hostParent
-			local primary = clone.PrimaryPart
-			if primary ~= nil then
-				return primary
-			end
-			clone:Destroy()
+			return primary
 		end
+		clone:Destroy()
 	end
 
 	local material, structureColor, barThickness, band, runes, runeCore = cageLook(grade)
@@ -500,6 +505,19 @@ local function buildCaptureCageVisual(
 	return core
 end
 
+-- Topmost Model above an unparented cage visual (prefab primaries may be nested below the clone root).
+local function rootModelOf(part: BasePart): Model?
+	local current: Instance = part
+	local top: Model? = nil
+	while current.Parent ~= nil do
+		current = current.Parent :: Instance
+		if current:IsA("Model") then
+			top = current
+		end
+	end
+	return top
+end
+
 local function requireConfig(): IdleSessionDomain.IdleConfig?
 	return idleConfig
 end
@@ -559,11 +577,21 @@ local function syncCarryVisual(session: Session)
 
 	local grade = clampCageGrade(eggGrades[carried.eggId] or 1)
 	local core = buildCaptureCageVisual(grade, gradeColors[grade] or DEFAULT_COLOR, CFrame.identity, false, nil)
-	local model = core.Parent :: Model
+	local model = rootModelOf(core)
+	if model == nil then
+		core:Destroy()
+		return
+	end
 	model.Name = "CarriedCaptureCage"
 	model:ScaleTo(0.65)
 	local offset = CFrame.new(0, if useHead then 2.4 else 4.2, 0)
-	model:PivotTo(anchor.CFrame * offset)
+	local target = anchor.CFrame * offset
+	model:PivotTo(target)
+	-- Authored prefabs align their CarryGrip to the overhead carry point; whitebox cages pivot on their core.
+	local grip = model:FindFirstChild("CarryGrip", true)
+	if grip ~= nil and grip:IsA("Attachment") then
+		model:PivotTo(target * grip.WorldCFrame:ToObjectSpace(model:GetPivot()))
+	end
 	for _, part in model:GetDescendants() do
 		if part:IsA("BasePart") then
 			part.Anchored = false
@@ -582,7 +610,7 @@ local function syncCarryVisual(session: Session)
 	local weld = Instance.new("Weld")
 	weld.Part0 = anchor
 	weld.Part1 = core
-	weld.C0 = offset
+	weld.C0 = anchor.CFrame:ToObjectSpace(core.CFrame)
 	weld.Parent = core
 	model.Parent = character
 	session.carryVisual = model
@@ -650,8 +678,12 @@ local function offlineToSend(session: Session): number
 end
 
 local function visualSignature(session: Session, now: number): string
-	local chunks =
-		{ session.activeWeaponType, tostring(session.profile.penLevel), tostring(#session.profile.penMonsters) }
+	local chunks = {
+		session.activeWeaponType,
+		tostring(session.profile.penLevel),
+		tostring(session.profile.dummyLevel),
+		tostring(#session.profile.penMonsters),
+	}
 	for _, egg in session.profile.penEggs do
 		local ready = if now >= egg.hatchReadyAt then "1" else "0"
 		table.insert(chunks, egg.uid .. ":" .. ready)
@@ -851,6 +883,7 @@ refreshVisuals = function(session: Session, now: number)
 		penLevel,
 		if levelCfg ~= nil then levelCfg.penPrefabName else nil
 	)
+	LobbyWhiteboxAdapter.setPlotDummyTier(session.slotIndex, session.profile.dummyLevel)
 
 	local existing = plot:FindFirstChild(DYNAMIC_FOLDER)
 	local folder: Folder
@@ -924,6 +957,7 @@ refreshVisuals = function(session: Session, now: number)
 			if config ~= nil then PenIdleRules.getMonsterGoldPerSec(monster, config.pen, penLevel) else 0
 		)
 		token:SetAttribute("BaseHeight", COMPANION_BASE_HEIGHT)
+		token:SetAttribute("PrefabName", monsterPrefabs[monster.monsterId] or "")
 		local monsterKey = monsterNames[monster.monsterId]
 		local gradeKey = gradeNames[monster.gradeId]
 		if monsterKey ~= nil then

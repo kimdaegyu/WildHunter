@@ -20,3 +20,13 @@ DodgeMoveDist,11,number,Distance in studs traveled during a dodge roll
 LobbyPlotCenterDist,130,number,"Distance in studs from lobby origin (0,0) to each player plot center"
 LobbyPlotSideLength,44,number,Side length in studs of each square player plot (Pen area)
 LobbyPlotDummyOffset,28,number,"Distance in studs from player plot center toward (0,0) to Training Dummy"
+DummyAutoRadiusStuds,5,number,Auto-training trigger radius in studs around Training Dummy
+DummyExitOffsetRightStuds,5,number,Rightward exit offset in studs on Space exit from Dummy training
+DummyAutoAttackIntervalSec,0.85,number,Seconds between automatic Training Dummy strikes
+CageCarryAutoReturnDelaySec,2.5,number,Seconds before auto-returning to 1F Lobby while carrying a Boss Capture Cage
+CageInventoryMaxSlots,20,number,Max Capture Cages stored in cageInventory before Dungeon/PVP entry lock
+LobbyDropBroadcastMinGrade,4,number,"Minimum GradeId (4=Legendary, 5=Mythic) broadcast to 1F Lobby on Boss drop"
+MonsterDismantleGoldSec,120,number,Seconds of passive Pen income refunded when dismantling a tamed beast
+EquipDismantleGoldRatio,0.35,number,Fraction of craftGold refunded when dismantling crafted Weapon or Armor
+EquipDismantleMatRatio,0.5,number,Fraction of craftMats refunded (floored) when dismantling crafted gear
+AccessoryDismantleBaseGold,250,number,Base Gold refunded when dismantling a Boss Accessory (scaled by grade & floor)

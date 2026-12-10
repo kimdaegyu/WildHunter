@@ -25,7 +25,7 @@
 | **TASK-025** | `DummyAutoTrainRules` (5-stud zone entry, mastery/sec rate, Space exit + right 5-stud offset) & `IdleSessionDomain` wiring (carry, cage inventory, best deploy, monster dismantle) | Pure Logic + Lune | `DONE` |
 | **TASK-026** | 1F Lobby 3D Clickable Upgrade Signboards (`PenUpgradeSign` & `DummyUpgradeSign` `SurfaceGui` buttons), Floating Circular Owner Roblox Avatar Portrait (`OwnerAvatarBillboard`), & Dummy 5-Stud Auto-Train + Space Exit | Pure Rules + Adapters + Client | `DONE` |
 | **TASK-026B** | Capture Cage Carry Runtime (`CarryingCage` overhead visual/state, Boss drop carry & auto-return, dungeon mob/boss aggro immunity, Pen place/store actions & Dungeon/PVP entry lock) | Adapters + Client | `DONE` |
-| **TASK-027** | Pen World Upgrades: level-tiered Pen Prefab swapping (`PenPrefabName`), autonomous Pen beast roaming (Wander), 1s floating Gold income feedback | Pure Rules + Adapters + Client | `TODO` (Ready) |
+| **TASK-027** | Pen World Upgrades: level-tiered Pen Prefab swapping (`PenPrefabName`), autonomous Pen beast roaming (Wander), 1s floating Gold income feedback | Pure Rules + Adapters + Client | `DONE` |
 
 *Parallel Art Track (Start during Phase 1)*: Begin **Lobby Props** (`TrainingDummy_Lv1..5`, `PenFence_Lv1..5`, `CaptureCage_G1..5`) and **Player CarryCage + Idle/Walk** animations (`docs/ASSET_SPEC.md` §6.1–6.2).
 
@@ -34,8 +34,8 @@
 ### Phase 2 — Production Inventory, Boss Drops, Lobby Broadcast & Zone 1 Balance
 | Ticket | Scope | Layer | Status |
 |---|---|---|---|
-| **TASK-028** | Equipment & Cage Inventory Domain (`EquipmentSessionDomain` gear dismantle + lock toggle + batch dismantle by grade) & Boss Drop Lobby Broadcast (`LobbyDropBroadcastMinGrade >= 4`) | Pure Logic + Adapters | `PLANNED` |
-| **TASK-029** | Zone 1 Official Balance Tables (`MonsterDataSheet.GoldDrop`, `FacilityUpgradeDataSheet`, `Weapon/Armor/Accessory/Egg` Zone 1 curves, `ConstDataSheet` V1 keys) + Lune 5m/15m/30m Economy & Farming Simulation (`tests/sim/`) | Excel + Sim Tests | `PLANNED` |
+| **TASK-028** | Equipment & Cage Inventory Domain (`EquipmentSessionDomain` gear dismantle + lock toggle + batch dismantle by grade) & Boss Drop Lobby Broadcast (`LobbyDropBroadcastMinGrade >= 4`) | Pure Logic + Adapters | `DONE` |
+| **TASK-029** | Zone 1 Official Balance Tables (`MonsterDataSheet.GoldDrop`, `FacilityUpgradeDataSheet.PenPrefabName`, `ConstDataSheet` V1 keys) + `GoldDrop` Runtime Wiring + Lune 5m/15m/30m Economy & Farming Simulation (`tests/sim/`) | Excel + Pure Logic + Sim Tests | `DONE` |
 
 *Parallel Art Track (Start during Phase 2)*: Begin **Zone 1 Weapons (4)**, **Zone 1 Field Mobs (2–3)**, **Zone 1 Boss + Breakable Parts**, and **2D Icon PNGs** (`ItemIcons`, `MonsterIcons`, `EquipIcons`).
 
@@ -44,9 +44,9 @@
 ### Phase 3 — Monster Hunter: World Precision Combat & Zone 1 (B1F) Official Map
 | Ticket | Scope | Layer | Status |
 |---|---|---|---|
-| **TASK-030** | MHW Precision Combat Tables & Core Rules: extend `WeaponMoveDataSheet`, `BossPatternDataSheet`, `MonsterDataSheet` columns (`Charge3`/True Charged Slash, `Tackle` super-armor, `Overcharge`, `HitstopSec`, `MoveStart/End`, `TrackStopSec`, `ImpactType`/`KnockbackDist`/`LaunchHeight`, `StunDurationSec`/`KnockdownDurationSec`, `EnrageHpRatio`, `RequiredUnbrokenPart`) + `CombatCcRules` (`Hitstun`/`Launch`/`Knockdown`/`Getup` i-frame) + Lune Boss Clash Sim | Excel + Pure Logic + Sim | `PLANNED` |
-| **TASK-030B** | MHW Combat Runtime Adapter & Client Feel: Greatsword 3-stage charge + Tackle super-armor + Hitstop freeze + Boss directional charge lunges + Player Launch/Knockdown physics & Boss distinct `Stun` (crouched groggy) vs `Knockdown` (floor-toppled) state hooks | Adapters + Client | `PLANNED` |
-| **TASK-031** | Zone 1 (B1F) Official Spatial Layout: Warp Arrival Point -> Field Mob Hunting Zone -> Boss Entrance Zone (gate + info/drop preview + boss-death respawn) -> Boss Arena | Rules + Adapters | `PLANNED` |
+| **TASK-030** | MHW Precision Combat Tables & Core Rules: extend `WeaponMoveDataSheet`, `BossPatternDataSheet`, `MonsterDataSheet` columns (`Charge3`/True Charged Slash, `Tackle` super-armor, `Overcharge`, `HitstopSec`, `MoveStart/End`, `TrackStopSec`, `ImpactType`/`KnockbackDist`/`LaunchHeight`, `StunDurationSec`/`KnockdownDurationSec`, `EnrageHpRatio`, `RequiredUnbrokenPart`) + `CombatCcRules` (`Hitstun`/`Launch`/`Knockdown`/`Getup` i-frame) + Lune Boss Clash Sim | Excel + Pure Logic + Sim | `DONE` |
+| **TASK-030B** | MHW Combat Runtime Adapter & Client Feel: Greatsword 3-stage charge + Tackle super-armor + Hitstop freeze + Boss directional charge lunges + Player Launch/Knockdown physics & Boss distinct `Stun` (crouched groggy) vs `Knockdown` (floor-toppled) state hooks | Adapters + Client | `DONE` |
+| **TASK-031** | Zone 1 (B1F) Official Spatial Layout: Warp Arrival Point -> Field Mob Hunting Zone -> Boss Entrance Zone (gate + info/drop preview + boss-death respawn) -> Boss Arena | Rules + Adapters | `DONE` |
 
 *Parallel Art Track (Start during Phase 3)*: Author **MHW Combat Animations** (Greatsword 3-stage charge + `Tackle`, Player `Hit`/`Launch`/`Knockdown`/`Getup`, Hunched Gorilla/Werewolf Boss `Idle`/`Walk`/`Charge`/`Slam` with head at `3.5–6.5` studs, separate `_Stun_Enter/Loop/Exit` vs `_Knockdown_Enter/Loop/Exit`) and **VFX Prefabs** (`docs/ASSET_SPEC.md` §6.3).
 
@@ -55,7 +55,7 @@
 ### Phase 4 — Real 3D Models, Animations, VFX & 2D Atlas Integration
 | Ticket | Scope | Layer | Status |
 |---|---|---|---|
-| **TASK-032** | Prefab Swap & Asset Registry: Drop real 3D Models (Weapons, Dummy, Pen Fences, Cages, Zone 1 Mobs, Boss + Parts, Map Gates) into `ServerStorage/Prefabs/` with whitebox fallback | Adapters + Prefabs | `PLANNED` |
+| **TASK-032** | Prefab Swap & Asset Registry: Drop real 3D Models (Weapons, Dummy, Pen Fences, Cages, Zone 1 Mobs, Boss + Parts, Map Gates) into `ServerStorage/Prefabs/` with whitebox fallback | Rules + Registry + Adapters | `TODO` (Ready) |
 | **TASK-033** | Animation Keyframe Marker Binding: Wire real Player (Combat, CC, CarryCage) & Monster/Boss clips via `KeyframeMarkerReached` (`HitStart`/`HitEnd`/`IFrameStart`/`Telegraph`/`SFX`) | Client + Server | `PLANNED` |
 | **TASK-034** | Production VFX & 2D Atlas Pack: Hit/Crit/WeakPoint/PartBreak, Boss Telegraphs, Cage G1–G5 Aura/Smoke, Hatch/Upgrade/Warp VFX (`Reduced VFX` aware) + `scripts/sync-content.ps1 -AtlasesOnly` | Client + Atlases | `PLANNED` |
 

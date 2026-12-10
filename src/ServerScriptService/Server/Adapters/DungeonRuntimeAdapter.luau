@@ -4,7 +4,6 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
 local Localization = require(ReplicatedStorage.Core.Localization)
@@ -19,6 +18,7 @@ local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
 local LobbyBroadcastRules = require(ReplicatedStorage.Shared.Rules.LobbyBroadcastRules)
 local DataConfig = require(script.Parent.Parent.Core.DataConfig)
+local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
 local DungeonRuntimeDomain = require(script.Parent.Parent.Domain.DungeonRuntimeDomain)
 local FieldMobDomain = require(script.Parent.Parent.Domain.FieldMobDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
@@ -33,6 +33,7 @@ local SYNC_SEC = 0.5
 local BOSS_HIT_RADIUS = 8
 local BARRIER_SEGMENTS = 24
 local BARRIER_HEIGHT = 18
+local BARRIER_PREFAB_NAME = "Prop_BossArenaBarrier"
 local PART_ORDER = { "Horn", "Tail", "Wing" }
 local LOBBY_RETURN = Vector3.new(0, 4, 28)
 local DEFAULT_AUTO_RETURN_DELAY_SEC = 3.0
@@ -82,6 +83,7 @@ type FloorVisual = {
 	model: Model,
 	layout: DungeonLayoutRules.FloorLayout,
 	barrierParts: { BasePart },
+	barrierPrefabParts: { BodyVisual },
 	bossModel: Model?,
 	bossRoot: BasePart?,
 	bodyParts: { BodyVisual },
@@ -372,18 +374,6 @@ local function applyPartAttributes(part: BasePart, config: BossCombatFSM.BossPar
 	part.CanQuery = true
 end
 
-local function findPrefab(prefabName: string): Model?
-	local folder = ServerStorage:FindFirstChild("Prefabs")
-	if folder == nil then
-		return nil
-	end
-	local found = folder:FindFirstChild(prefabName)
-	if found ~= nil and found:IsA("Model") then
-		return found
-	end
-	return nil
-end
-
 local function warnMissing(model: Model, name: string)
 	if model:FindFirstChild(name, true) == nil then
 		warn("[Dungeon] Boss prefab missing " .. name)
@@ -481,11 +471,10 @@ end
 
 local function adoptPrefab(
 	visual: FloorVisual,
-	prefab: Model,
+	model: Model,
 	monster: DungeonTableLoader.MonsterConfig,
 	parts: { BossCombatFSM.BossPartConfig }
 ): Model
-	local model = prefab:Clone()
 	model.Name = monster.prefabName
 	local root = model:FindFirstChild("HumanoidRootPart", true)
 	if root == nil or not root:IsA("BasePart") then
@@ -544,7 +533,7 @@ local function buildBoss(visual: FloorVisual, floorNumber: number)
 		return
 	end
 	local parts = data.bossPartsByMonsterId[floorCfg.bossMonsterId] or {}
-	local prefab = findPrefab(monster.prefabName)
+	local prefab = PrefabRegistry.clone(monster.prefabName, "Boss")
 	if prefab ~= nil then
 		adoptPrefab(visual, prefab, monster, parts)
 	else
@@ -559,6 +548,23 @@ local function buildBarrier(visual: FloorVisual)
 	local step = math.pi * 2 / BARRIER_SEGMENTS
 	local chord = 2 * radius * math.sin(step * 0.5)
 	local y = layout.originY + BARRIER_HEIGHT * 0.5
+	-- An authored Prop_BossArenaBarrier replaces the ring visuals; the invisible ring keeps the collision.
+	local prefab = PrefabRegistry.clone(BARRIER_PREFAB_NAME, "Landmark", { anchored = true })
+	if prefab ~= nil then
+		prefab:PivotTo(CFrame.new(center.x, layout.originY, center.z))
+		for _, descendant in prefab:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				descendant.CanCollide = false
+				table.insert(visual.barrierPrefabParts, {
+					part = descendant,
+					baseTransparency = descendant.Transparency,
+					baseColor = descendant.Color,
+				})
+				descendant.Transparency = 1
+			end
+		end
+		prefab.Parent = visual.model
+	end
 	for index = 1, BARRIER_SEGMENTS do
 		local angle = (index - 1) * step
 		local x = center.x + math.cos(angle) * radius
@@ -571,7 +577,7 @@ local function buildBarrier(visual: FloorVisual)
 			visual.model,
 			false
 		)
-		part.Transparency = 0.9
+		part.Transparency = if prefab ~= nil then 1 else 0.9
 		table.insert(visual.barrierParts, part)
 	end
 	visual.barrierShown = false
@@ -582,9 +588,15 @@ local function applyBarrier(visual: FloorVisual, active: boolean)
 		return
 	end
 	visual.barrierShown = active
+	for _, entry in visual.barrierPrefabParts do
+		entry.part.Transparency = if active then entry.baseTransparency else 1
+	end
+	local hasPrefab = #visual.barrierPrefabParts > 0
 	for _, part in visual.barrierParts do
 		part.CanCollide = active
-		if active then
+		if hasPrefab then
+			part.Transparency = 1
+		elseif active then
 			part.Transparency = 0.45
 			part.Material = Enum.Material.Neon
 			part.Color = CRIMSON
@@ -704,11 +716,10 @@ local function buildWhiteboxArch(name: string, pivot: CFrame, parent: Instance):
 end
 
 local function landmarkModel(prefabName: string, pivot: CFrame, parent: Instance): Model
-	local prefab = findPrefab(prefabName)
-	if prefab == nil then
+	local model = PrefabRegistry.clone(prefabName, "Landmark")
+	if model == nil then
 		return buildWhiteboxArch(prefabName, pivot, parent)
 	end
-	local model = prefab:Clone()
 	model.Name = prefabName
 	model:PivotTo(pivot)
 	model.Parent = parent
@@ -905,6 +916,7 @@ local function buildFloor(floorNumber: number): FloorVisual?
 		model = model,
 		layout = layout,
 		barrierParts = {},
+		barrierPrefabParts = {},
 		bossModel = nil,
 		bossRoot = nil,
 		bodyParts = {},

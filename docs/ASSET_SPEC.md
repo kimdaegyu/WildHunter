@@ -116,14 +116,16 @@ Audio AssetIds, volumes, pitch variance, cooldowns, voice caps, 3D roll-off, and
 Because code runs whitebox-safe until real assets are dropped into `ServerStorage/Prefabs/` or registered in animation/VFX tables, art assets can be produced incrementally in parallel with Phase 1–3 coding. **Keep exact Prefab / Clip / VFX names below so swapping in real assets requires zero gameplay code rewrites.**
 
 ### 6.1 3D Models (`ServerStorage/Prefabs/`)
+> **Single Drop Point**: Drop ALL Tripo 3D `.rbxm` models into `ServerStorage/Prefabs/`. On server boot, `Server.Core.PrefabRegistry` validates each model against `Shared.Rules.PrefabContractRules` (logging missing Attachments/Attributes in Output) and automatically mirrors client-rendered categories (`FieldMob`, `CaptureCage`, `Weapon`, `Boss`) into `ReplicatedStorage/Prefabs/` for `FieldMobController` and `PenWorldController`.
+
 | Category | Prefab Name Convention | Required Attachments / Attributes | Production Priority |
 |---|---|---|---|
-| **Player Weapons (4)** | `Weapon_Greatsword_01`, `Weapon_Hammer_01`, `Weapon_DualBlades_01`, `Weapon_Staff_01` | `WeaponGrip`, `HitboxStart`, `HitboxEnd`, `VFX_Origin`, `TrailStart`/`TrailEnd` | High (Phase 4-A) |
+| **Player Weapons (4)** | `Weapon_Greatsword_01`, `Weapon_Hammer_01`, `Weapon_DualBlades_01`, `Weapon_Staff_01` *(matches `WeaponDataSheet.ModelAssetId`)* | `WeaponGrip`, `HitboxStart`, `HitboxEnd`, `VFX_Origin`, `TrailStart`/`TrailEnd` | High (Phase 4-A) |
 | **Training Dummy** | `TrainingDummy_Lv1` .. `TrainingDummy_Lv5` | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` | High (Phase 4-A) |
-| **Pen Fence Tiers** | `PenFence_Lv1` .. `PenFence_Lv5` | `PrimaryPart` aligned to Plot `FenceMount` (44×44 stud perimeter) | High (Phase 4-A) |
+| **Pen Fence Tiers** | `PenFence_Lv1` .. `PenFence_Lv5` *(matches `FacilityUpgradeDataSheet.PenPrefabName`)* | `PrimaryPart` aligned to Plot `FenceMount` (44×44 stud perimeter) | High (Phase 4-A) |
 | **Capture Cages (5 Grades)** | `CaptureCage_G1` .. `CaptureCage_G5` | `PrimaryPart`, `CarryGrip` (for overhead two-hand weld), `VFX_Origin`, `UI_Overhead` | High (Phase 4-A) |
-| **Zone 1 Field Mobs (2–3)** | `Mob_B1F_01`, `Mob_B1F_02` *(matches `MonsterDataSheet.PrefabName`)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` | High (Phase 4-B) |
-| **Zone 1 Boss + Parts** | `Boss_B1F_AshWyvern` (R15 + attached breakable parts) | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead`, BreakPart Attributes (`HitZone`, `HitZoneMult`, `BreakPartId`, `BreakThresholdRatio`) | High (Phase 4-B) |
+| **Zone 1 Field Mobs (3)** | `Mob_MossSlime`, `Mob_FangBoar`, `Mob_CaveStalker` *(matches `MonsterDataSheet.PrefabName`)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` | High (Phase 4-B) |
+| **Zone 1 Boss + Parts** | `Boss_AshWyvern` *(matches `MonsterDataSheet.PrefabName`; R15 + attached breakable parts)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead`, BreakPart Attributes (`HitZone`, `HitZoneMult`, `BreakPartId`, `BreakThresholdRatio`) | High (Phase 4-B) |
 | **Zone 1 Map Landmarks** | `Prop_DungeonWarpGate`, `Prop_BossEntranceGate`, `Prop_BossArenaBarrier` | `SpawnAnchor` / `InteractAnchor` / `VFX_Origin` | Medium (Phase 4-B) |
 
 ### 6.2 Animation Clips (`NoCapMoCap` / Roblox Animation Editor)

@@ -2,7 +2,7 @@
 
 - **Owner**: Cursor (Implementation) / Antigravity (Spec & Review)
 - **Recommended Cursor Model**: `Grok 4.7 High` *(clear type contracts & isolated adapter/client scope — no complex combat physics or multi-actor race debugging)*
-- **Status**: TODO
+- **Status**: DONE
 - **Pillar**: Idle (Phase 1-E of `docs/ROADMAP_V1.md`)
 
 ## 1. Goal (1-2 sentences)
@@ -254,8 +254,8 @@ return PenWorldRules
 5. **Plot Release Reset**: Leaving the server reverts the vacated plot back to `PenFence_Lv1` (`PenVisualTier = 1`) and removes all dynamic companions so the next player gets a clean Lv1 Pen.
 
 ## 6. Acceptance Criteria (Automated Tests Only)
-- [ ] `tests/unit/PenWorldRules.spec.luau` passes all assertions (tier resolution, explicit prefab override, bounds clamping, 500-step wander invariants, bad `dt`/RNG safety, `selectGoldPopups` normal + `reducedVfx` aggregation, `IdleSessionDomain.buildConfig` optional `PenPrefabName`).
-- [ ] `src/localization/WildHunter.csv` is synced via `scripts/sync-content.ps1 -LocalizationOnly` (`WildHunter.rojo.csv` + `LocalizationKeys.luau`) with zero missing EN/KO translations.
-- [ ] All created/modified files start with `--!strict`, use zero hardcoded player-facing UI strings, use stud-scaled `BillboardGui` (`UDim2.fromScale`), and cleanly disconnect all connections on teardown.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits `0` (`stylua` + `selene` + `content-check` + `lune`).
-- [ ] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
+- [x] `tests/unit/PenWorldRules.spec.luau` passes all assertions (tier resolution, explicit prefab override, bounds clamping, 500-step wander invariants, bad `dt`/RNG safety, `selectGoldPopups` normal + `reducedVfx` aggregation, `IdleSessionDomain.buildConfig` optional `PenPrefabName`).
+- [x] `src/localization/WildHunter.csv` is synced via `scripts/sync-content.ps1 -LocalizationOnly` (`WildHunter.rojo.csv` + `LocalizationKeys.luau`) with zero missing EN/KO translations.
+- [x] All created/modified files start with `--!strict`, use zero hardcoded player-facing UI strings, use stud-scaled `BillboardGui` (`UDim2.fromScale`), and cleanly disconnect all connections on teardown.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits `0` (`stylua` + `selene` + `content-check` + `lune`).
+- [x] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.

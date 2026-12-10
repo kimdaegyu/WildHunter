@@ -18,6 +18,7 @@ local UITheme = require(script.Parent.UI.UITheme)
 
 local LOBBY_NAME = "WildHunterLobby"
 local DYNAMIC_NAME = "IdleDynamic"
+local PREFABS_NAME = "Prefabs"
 local GROUND_NAME = "PlotGround"
 local MIN_BOUND_NAME = "PenBoundsMin"
 local MAX_BOUND_NAME = "PenBoundsMax"
@@ -35,6 +36,9 @@ type Companion = {
 	agent: PenWorldRules.WanderAgent?,
 	baseHeight: number,
 	uidConnection: RBXScriptConnection?,
+	prefabConnection: RBXScriptConnection?,
+	-- Local-only monster prefab clone; the whitebox cube stays server-side and is just hidden locally.
+	visual: Model?,
 }
 type Plot = {
 	model: Model,
@@ -224,12 +228,63 @@ local function refreshGround(plot: Plot)
 	updateBounds(plot)
 end
 
+local function clearCompanionVisual(part: BasePart, companion: Companion)
+	local visual = companion.visual
+	companion.visual = nil
+	if visual ~= nil then
+		visual:Destroy()
+	end
+	part.LocalTransparencyModifier = 0
+end
+
+local function findPrefabTemplate(prefabName: string): Model?
+	if prefabName == "" then
+		return nil
+	end
+	local prefabs = ReplicatedStorage:FindFirstChild(PREFABS_NAME)
+	local template = if prefabs ~= nil then prefabs:FindFirstChild(prefabName) else nil
+	if template ~= nil and template:IsA("Model") then
+		return template
+	end
+	return nil
+end
+
+-- Replaces the whitebox cube with the mirrored monster prefab when one exists; otherwise nothing changes.
+local function refreshCompanionVisual(part: BasePart, companion: Companion)
+	clearCompanionVisual(part, companion)
+	local attribute = part:GetAttribute("PrefabName")
+	local template = if type(attribute) == "string" then findPrefabTemplate(attribute) else nil
+	if template == nil then
+		return
+	end
+	local visual = template:Clone()
+	for _, descendant in visual:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.Anchored = true
+			descendant.CanCollide = false
+			descendant.CanTouch = false
+			descendant.CanQuery = false
+		elseif descendant:IsA("LuaSourceContainer") then
+			descendant:Destroy()
+		end
+	end
+	visual.Name = "CompanionVisual"
+	visual:PivotTo(part.CFrame * CFrame.new(0, -companion.baseHeight, 0))
+	visual.Parent = fx
+	companion.visual = visual
+	part.LocalTransparencyModifier = 1
+end
+
 local function untrackCompanion(plot: Plot, part: BasePart)
 	local companion = plot.companions[part]
 	if companion ~= nil then
 		if companion.uidConnection ~= nil then
 			companion.uidConnection:Disconnect()
 		end
+		if companion.prefabConnection ~= nil then
+			companion.prefabConnection:Disconnect()
+		end
+		clearCompanionVisual(part, companion)
 		plot.companions[part] = nil
 	end
 end
@@ -238,7 +293,8 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 	if not child:IsA("BasePart") or child.Parent ~= dynamic or plot.companions[child] ~= nil then
 		return
 	end
-	local companion: Companion = { uid = nil, agent = nil, baseHeight = 1.5, uidConnection = nil }
+	local companion: Companion =
+		{ uid = nil, agent = nil, baseHeight = 1.5, uidConnection = nil, prefabConnection = nil, visual = nil }
 	plot.companions[child] = companion
 	local function readUid()
 		if plot.companions[child] ~= companion then
@@ -252,7 +308,13 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		end
 	end
 	companion.uidConnection = child:GetAttributeChangedSignal("CompanionUid"):Connect(readUid)
+	companion.prefabConnection = child:GetAttributeChangedSignal("PrefabName"):Connect(function()
+		if plot.companions[child] == companion then
+			refreshCompanionVisual(child, companion)
+		end
+	end)
 	readUid()
+	refreshCompanionVisual(child, companion)
 end
 
 local function clearDynamic(plot: Plot)
@@ -426,6 +488,11 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 		part.CFrame = pivot
 			* CFrame.new(nextAgent.x, companion.baseHeight + nextAgent.bobY, nextAgent.z)
 			* CFrame.Angles(0, nextAgent.yaw, 0)
+		local visual = companion.visual
+		if visual ~= nil then
+			-- Prefab origins sit on the ground, so drop the cube's hover height.
+			visual:PivotTo(part.CFrame * CFrame.new(0, -(companion.baseHeight + nextAgent.bobY), 0))
+		end
 	end
 end
 

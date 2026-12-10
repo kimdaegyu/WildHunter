@@ -11,6 +11,7 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local EquipmentTableLoader = require(ReplicatedStorage.Shared.Config.EquipmentTableLoader)
 local CraftingRules = require(ReplicatedStorage.Shared.Rules.CraftingRules)
+local DismantleRules = require(ReplicatedStorage.Shared.Rules.DismantleRules)
 local EquipmentStatsRules = require(ReplicatedStorage.Shared.Rules.EquipmentStatsRules)
 local CombatSessionDomain = require(script.Parent.Parent.Domain.CombatSessionDomain)
 local EquipmentSessionDomain = require(script.Parent.Parent.Domain.EquipmentSessionDomain)
@@ -36,6 +37,8 @@ local ACCESSORY_EQUIP_SLOTS: { [string]: boolean } = {
 local started = false
 local masteryPct = 1
 local equipmentData: EquipmentTableLoader.LoadedEquipmentData? = nil
+local dismantleConfig: DismantleRules.EquipDismantleConfig? = nil
+local floorByBossId: { [number]: number } = {}
 local requestGate: RequestGate.RequestGate<number>? = nil
 local actionEvent: RemoteEvent? = nil
 local stateEvent: RemoteEvent? = nil
@@ -65,8 +68,8 @@ local function finiteNonNeg(value: number, fallback: number): number
 	return finite
 end
 
-local function readMasteryPct(): number
-	for _, row in TableData.rows("ConstDataSheet") do
+local function readMasteryPct(constRows: { TableData.Row }): number
+	for _, row in constRows do
 		if row.Key == "MasteryDamagePctPerPoint" then
 			local value = tonumber(row.Value)
 			if value ~= nil and value == value and value >= 0 and value < math.huge then
@@ -140,6 +143,28 @@ local function readOptionalUid(value: unknown): (boolean, string?)
 		return false, nil
 	end
 	return true, value
+end
+
+local function readGearUids(value: unknown): { string }?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local length = #value
+	if length < 1 or length > 100 then
+		return nil
+	end
+	local uids: { string } = {}
+	local count = 0
+	for key, rawUid in value do
+		local index = readPositiveInt(key)
+		local valid, uid = readOptionalUid(rawUid)
+		if index == nil or index > length or not valid or uid == nil then
+			return nil
+		end
+		uids[index] = uid
+		count += 1
+	end
+	return if count == length then uids else nil
 end
 
 local function activeWeaponType(userId: number): CraftingRules.WeaponType
@@ -250,7 +275,8 @@ local function fireResult(
 	ok: boolean,
 	reason: string?,
 	craftedWeapon: DataConfig.ProfileWeapon?,
-	craftedArmor: DataConfig.ProfileArmor?
+	craftedArmor: DataConfig.ProfileArmor?,
+	dismantleResult: EquipmentSessionDomain.GearDismantleResult?
 )
 	local remote = stateEvent
 	if remote == nil or player.Parent == nil then
@@ -269,6 +295,9 @@ local function fireResult(
 	end
 	if craftedArmor ~= nil then
 		payload.craftedArmor = craftedArmor
+	end
+	if dismantleResult ~= nil then
+		payload.dismantleResult = dismantleResult
 	end
 	remote:FireClient(player, payload)
 end
@@ -327,6 +356,34 @@ function EquipmentRuntimeAdapter.resolvePlayerCombat(
 		dodgeCooldownMult = dodgeCooldownMult,
 		maxHp = hp,
 	}
+end
+
+-- Prefab id for the weapon the player holds: the equipped weapon when it matches `weaponType`,
+-- otherwise the first catalog entry of that type (the starter weapon the combat floor assumes).
+function EquipmentRuntimeAdapter.getEquippedWeaponModelAssetId(
+	userId: number,
+	weaponType: CraftingRules.WeaponType
+): string?
+	local data = equipmentData
+	if data == nil then
+		return nil
+	end
+	local profile = IdleLoopAdapter.getProfile(userId)
+	if profile ~= nil then
+		local equipped = findWeapon(profile, profile.equippedWeaponUid)
+		if equipped ~= nil and equipped.weaponType == weaponType then
+			local entry = data.weaponsById[equipped.templateId]
+			if entry ~= nil and entry.modelAssetId ~= "" then
+				return entry.modelAssetId
+			end
+		end
+	end
+	for _, entry in data.weaponList do
+		if entry.weaponType == weaponType and entry.modelAssetId ~= "" then
+			return entry.modelAssetId
+		end
+	end
+	return nil
 end
 
 function EquipmentRuntimeAdapter.grantMaterials(
@@ -568,6 +625,62 @@ local function onUpgradeSkill(player: Player, body: { [string]: any })
 	fireResult(player, "UpgradeSkillNode", true, nil, nil, nil)
 end
 
+local function onGearAction(player: Player, action: string, body: { [string]: any })
+	local category = body.category
+	if category ~= "Weapon" and category ~= "Armor" and category ~= "Accessory" then
+		fail(player, action, "InvalidCategory")
+		return
+	end
+	local userId = player.UserId
+	local profile = IdleLoopAdapter.getProfile(userId)
+	local data = equipmentData
+	local config = dismantleConfig
+	if profile == nil or data == nil or config == nil then
+		fail(player, action, "NoSession")
+		return
+	end
+
+	local ok: boolean
+	local nextOrReason: DataConfig.PlayerProfile | string
+	local result: EquipmentSessionDomain.GearDismantleResult? = nil
+	if action == "SetGearLocked" then
+		local valid, uid = readOptionalUid(body.uid)
+		local locked = body.locked
+		if not valid or uid == nil then
+			fail(player, action, "InvalidUid")
+			return
+		elseif type(locked) ~= "boolean" then
+			fail(player, action, "InvalidLocked")
+			return
+		end
+		ok, nextOrReason = EquipmentSessionDomain.setGearLocked(profile, category, uid, locked)
+	elseif action == "DismantleGear" then
+		local uids = readGearUids(body.uids)
+		if uids == nil then
+			fail(player, action, "InvalidUids")
+			return
+		end
+		ok, nextOrReason, result =
+			EquipmentSessionDomain.dismantleGear(profile, data, category, uids, config, floorByBossId)
+	else
+		local maxGradeId = readPositiveInt(body.maxGradeId)
+		if maxGradeId == nil or maxGradeId > 5 then
+			fail(player, action, "InvalidMaxGrade")
+			return
+		end
+		ok, nextOrReason, result =
+			EquipmentSessionDomain.dismantleGearByMaxGrade(profile, data, category, maxGradeId, config, floorByBossId)
+	end
+
+	if not ok or type(nextOrReason) ~= "table" then
+		fail(player, action, if type(nextOrReason) == "string" then nextOrReason else "GearActionFailed")
+	elseif not commitProfile(userId, nextOrReason) then
+		fail(player, action, "InvalidProfile")
+	else
+		fireResult(player, action, true, nil, nil, nil, result)
+	end
+end
+
 local function onEquipmentAction(player: Player, action: unknown, payload: unknown)
 	if player.Parent == nil or type(action) ~= "string" or requestGate == nil then
 		return
@@ -594,6 +707,8 @@ local function onEquipmentAction(player: Player, action: unknown, payload: unkno
 		onEquipAccessory(player, body)
 	elseif action == "UpgradeSkillNode" then
 		onUpgradeSkill(player, body)
+	elseif action == "SetGearLocked" or action == "DismantleGear" or action == "DismantleGearByGrade" then
+		onGearAction(player, action, body)
 	end
 end
 
@@ -632,8 +747,9 @@ function EquipmentRuntimeAdapter.init()
 		return
 	end
 	started = true
-	masteryPct = readMasteryPct()
-	equipmentData = EquipmentTableLoader.build({
+	local constRows = TableData.rows("ConstDataSheet")
+	masteryPct = readMasteryPct(constRows)
+	local data = EquipmentTableLoader.build({
 		weapons = TableData.rows("WeaponDataSheet"),
 		armorParts = TableData.rows("ArmorPartDataSheet"),
 		armorSets = TableData.rows("ArmorSetDataSheet"),
@@ -643,6 +759,15 @@ function EquipmentRuntimeAdapter.init()
 		hunterLevels = TableData.rows("HunterLevelDataSheet"),
 		items = TableData.rows("ItemDataSheet"),
 	})
+	equipmentData = data
+	dismantleConfig = EquipmentSessionDomain.buildDismantleConfig(data, constRows)
+	for _, row in TableData.rows("DungeonDataSheet") do
+		local bossId = readPositiveInt(tonumber(row.BossMonsterId))
+		local floor = readPositiveInt(tonumber(row.Floor))
+		if bossId ~= nil and floor ~= nil then
+			floorByBossId[bossId] = math.min(floor, floorByBossId[bossId] or floor)
+		end
+	end
 	actionEvent, stateEvent = ensureRemotes()
 	requestGate = RequestGate.new({
 		Actions = {
@@ -653,6 +778,9 @@ function EquipmentRuntimeAdapter.init()
 			EquipArmor = 0.2,
 			EquipAccessory = 0.2,
 			UpgradeSkillNode = 0.25,
+			SetGearLocked = 0.15,
+			DismantleGear = 0.25,
+			DismantleGearByGrade = 0.35,
 		},
 		Capacity = 12,
 		RefillPerSecond = 6,
