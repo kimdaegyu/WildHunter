@@ -52,6 +52,7 @@ export type HitValidationInput = {
 	now: number,
 	critRoll: number,
 	equipmentStats: CombatEquipmentStats?,
+	chargeDamageMult: number?,
 }
 
 export type HitValidationResult = {
@@ -64,6 +65,11 @@ export type HitValidationResult = {
 	stunDamage: number,
 	knockdownDamage: number,
 	partBreakDamage: number,
+	hitstopSec: number,
+	cameraShakePreset: string,
+	impactType: string,
+	knockbackDist: number,
+	launchHeight: number,
 }
 
 local function isWeapon(value: string): boolean
@@ -76,6 +82,8 @@ local function isSlot(value: string): boolean
 		or value == "Normal3"
 		or value == "Charge1"
 		or value == "Charge2"
+		or value == "Charge3"
+		or value == "Tackle"
 		or value == "Special"
 		or value == "Skill1"
 		or value == "Skill2"
@@ -121,6 +129,11 @@ local function reject(state: CombatantState, reason: string): HitValidationResul
 		stunDamage = 0,
 		knockdownDamage = 0,
 		partBreakDamage = 0,
+		hitstopSec = 0,
+		cameraShakePreset = "None",
+		impactType = "Light",
+		knockbackDist = 0,
+		launchHeight = 0,
 	}
 end
 
@@ -237,9 +250,14 @@ function CombatSessionDomain.validateAndResolveHit(
 	end
 	local critRoll = input.critRoll
 	local isCritical = isFinite(critRoll) and critRoll < effectiveCriRate
+	local chargeMult = 1
+	local rawChargeMult = input.chargeDamageMult
+	if isFinite(rawChargeMult) and (rawChargeMult :: number) > 0 then
+		chargeMult = math.clamp(rawChargeMult :: number, 0.1, 2.0)
+	end
 	local hit = DamageRules.calculateHit({
 		baseAttack = baseAttack,
-		motionValue = move.motionValue,
+		motionValue = move.motionValue * chargeMult,
 		idlePowerMultiplier = idlePowerMultiplier,
 		isCritical = isCritical,
 		critMultiplier = critMultiplier,
@@ -285,6 +303,19 @@ function CombatSessionDomain.validateAndResolveHit(
 		partBreakDamage = finiteOutput(hit.damage * movePartBreak * partBreakStatMult)
 	end
 
+	local hitstopSec = 0
+	local cameraShakePreset = "None"
+	local impactType = "Light"
+	local knockbackDist = 0
+	local launchHeight = 0
+	if not hit.evaded then
+		hitstopSec = finiteNonNeg(move.hitstopSec, 0.03)
+		cameraShakePreset = move.cameraShakePreset or "Light"
+		impactType = move.impactType or "Light"
+		knockbackDist = finiteNonNeg(move.knockbackDist, 0)
+		launchHeight = finiteNonNeg(move.launchHeight, 0)
+	end
+
 	return {
 		accepted = true,
 		reason = nil,
@@ -295,6 +326,11 @@ function CombatSessionDomain.validateAndResolveHit(
 		stunDamage = stunDamage,
 		knockdownDamage = knockdownDamage,
 		partBreakDamage = partBreakDamage,
+		hitstopSec = hitstopSec,
+		cameraShakePreset = cameraShakePreset,
+		impactType = impactType,
+		knockbackDist = knockbackDist,
+		launchHeight = launchHeight,
 	}
 end
 

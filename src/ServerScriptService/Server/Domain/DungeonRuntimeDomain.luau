@@ -29,6 +29,7 @@ export type FloorRuntimeState = {
 	bossTargetUserId: number?,
 	bossRespawnAt: number?,
 	threatByUserId: { [number]: number },
+	patternCooldownUntil: { [number]: number },
 }
 
 export type DungeonWorldState = {
@@ -63,6 +64,7 @@ export type BossHitOutcome = {
 	bossKilled: boolean,
 	participantUserIds: { number },
 	hunterExpReward: number,
+	goldReward: number,
 }
 
 export type FloorStepEvent = {
@@ -71,7 +73,26 @@ export type FloorStepEvent = {
 	patternCode: string?,
 	targetUserId: number?,
 	damage: number?,
+	impactType: string?,
+	knockbackDist: number?,
+	launchHeight: number?,
+	downDurationSec: number?,
+	hitstopSec: number?,
+	cameraShakePreset: string?,
+	moveDist: number?,
 }
+
+-- Attaches pattern impact/feel metadata (nil fields for legacy synthetic patterns stay nil).
+local function withPatternFeel(event: FloorStepEvent, pattern: BossCombatFSM.BossPatternConfig): FloorStepEvent
+	event.impactType = pattern.impactType
+	event.knockbackDist = pattern.knockbackDist
+	event.launchHeight = pattern.launchHeight
+	event.downDurationSec = pattern.downDurationSec
+	event.hitstopSec = pattern.hitstopSec
+	event.cameraShakePreset = pattern.cameraShakePreset
+	event.moveDist = pattern.moveDist
+	return event
+end
 
 local function copyFlags(source: { [number]: boolean }): { [number]: boolean }
 	local copy: { [number]: boolean } = {}
@@ -116,6 +137,25 @@ local function copyPattern(pattern: BossCombatFSM.BossPatternConfig): BossCombat
 		targetThreatWeight = pattern.targetThreatWeight,
 		targetDistWeight = pattern.targetDistWeight,
 		animClipName = pattern.animClipName,
+		patternCategory = pattern.patternCategory,
+		moveDist = pattern.moveDist,
+		moveStartSec = pattern.moveStartSec,
+		moveEndSec = pattern.moveEndSec,
+		trackStopSec = pattern.trackStopSec,
+		telegraphShape = pattern.telegraphShape,
+		hitboxRange = pattern.hitboxRange,
+		hitboxWidth = pattern.hitboxWidth,
+		impactType = pattern.impactType,
+		knockbackDist = pattern.knockbackDist,
+		launchHeight = pattern.launchHeight,
+		downDurationSec = pattern.downDurationSec,
+		hitstopSec = pattern.hitstopSec,
+		cameraShakePreset = pattern.cameraShakePreset,
+		cooldownSec = pattern.cooldownSec,
+		minHpRatio = pattern.minHpRatio,
+		maxHpRatio = pattern.maxHpRatio,
+		enrageWeightMult = pattern.enrageWeightMult,
+		requiredUnbrokenPart = pattern.requiredUnbrokenPart,
 	}
 end
 
@@ -141,6 +181,15 @@ local function copyBoss(state: BossCombatFSM.BossState): BossCombatFSM.BossState
 		statusDuration = state.statusDuration,
 		activePattern = if state.activePattern ~= nil then copyPattern(state.activePattern) else nil,
 		parts = parts,
+		stunDurationSec = state.stunDurationSec,
+		knockdownDurationSec = state.knockdownDurationSec,
+		enrageHpRatio = state.enrageHpRatio,
+		enrageSpeedMult = state.enrageSpeedMult,
+		enrageDamageMult = state.enrageDamageMult,
+		headHitHeightStuds = state.headHitHeightStuds,
+		isEnraged = state.isEnraged,
+		facingLocked = state.facingLocked,
+		movedDistInPattern = state.movedDistInPattern,
 	}
 end
 
@@ -184,6 +233,7 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		bossTargetUserId = floorState.bossTargetUserId,
 		bossRespawnAt = floorState.bossRespawnAt,
 		threatByUserId = copyThreat(floorState.threatByUserId),
+		patternCooldownUntil = copyThreat(floorState.patternCooldownUntil),
 	}
 end
 
@@ -234,11 +284,23 @@ local function freshBoss(
 ): BossCombatFSM.BossState
 	local monster = data.monstersById[monsterId]
 	local parts = data.bossPartsByMonsterId[monsterId] or {}
+	local tuning: BossCombatFSM.BossTuningOptions? = nil
+	if monster ~= nil then
+		tuning = {
+			stunDurationSec = monster.stunDurationSec,
+			knockdownDurationSec = monster.knockdownDurationSec,
+			enrageHpRatio = monster.enrageHpRatio,
+			enrageSpeedMult = monster.enrageSpeedMult,
+			enrageDamageMult = monster.enrageDamageMult,
+			headHitHeightStuds = monster.headHitHeightStuds,
+		}
+	end
 	return BossCombatFSM.createInitial(
 		maxHp,
 		if monster ~= nil then monster.stunThreshold else 0,
 		if monster ~= nil then monster.knockdownThreshold else 0,
-		parts
+		parts,
+		tuning
 	)
 end
 
@@ -267,6 +329,7 @@ local function resetEncounterBoss(
 	floorState.session = session
 	floorState.boss = freshBoss(data, floorCfg.bossMonsterId, maxHp)
 	floorState.threatByUserId = {}
+	floorState.patternCooldownUntil = {}
 	floorState.bossTargetUserId = nil
 	floorState.bossRespawnAt = nil
 end
@@ -306,6 +369,7 @@ local function rejectedHit(world: DungeonWorldState, reason: string): BossHitOut
 		bossKilled = false,
 		participantUserIds = {},
 		hunterExpReward = 0,
+		goldReward = 0,
 	}
 end
 
@@ -354,6 +418,7 @@ function DungeonRuntimeDomain.createWorld(data: DungeonTableLoader.LoadedDungeon
 			bossTargetUserId = nil,
 			bossRespawnAt = nil,
 			threatByUserId = {},
+			patternCooldownUntil = {},
 		}
 	end
 	return {
@@ -548,6 +613,7 @@ function DungeonRuntimeDomain.applyBossHit(
 
 	local participantUserIds: { number } = {}
 	local hunterExpReward = 0
+	local goldReward = 0
 	if hitResult.bossKilled then
 		nextFloor.bossRespawnAt = now + floorCfg.bossRespawnSec
 		session.barrierActive = false
@@ -555,6 +621,10 @@ function DungeonRuntimeDomain.applyBossHit(
 		session.encounterParticipants = {}
 		participantUserIds = sortedUserIds(runtime.session.encounterParticipants)
 		hunterExpReward = if monster ~= nil then monster.hunterExp else 0
+		local goldDrop = if monster ~= nil then monster.goldDrop else nil
+		if type(goldDrop) == "number" and goldDrop == goldDrop and goldDrop > 0 and goldDrop < math.huge then
+			goldReward = goldDrop
+		end
 		nextFloor.bossTargetUserId = nil
 	end
 
@@ -570,6 +640,7 @@ function DungeonRuntimeDomain.applyBossHit(
 		bossKilled = hitResult.bossKilled,
 		participantUserIds = participantUserIds,
 		hunterExpReward = hunterExpReward,
+		goldReward = goldReward,
 	}
 end
 
@@ -635,6 +706,7 @@ function DungeonRuntimeDomain.stepFloor(
 		boss = freshBoss(data, floorCfg.bossMonsterId, session.bossScaling.maxHp)
 		nextFloor.bossTargetUserId = nil
 		nextFloor.bossRespawnAt = nil
+		nextFloor.patternCooldownUntil = {}
 		table.insert(events, {
 			floor = floorNumber,
 			kind = "BossRespawned",
@@ -656,16 +728,37 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 		local targetUserId = TargetSelectionRules.selectTarget(targetCandidates, targetProfile(patterns), rng)
 		if targetUserId ~= nil then
-			local pattern = BossCombatFSM.choosePattern(patterns, distanceOf(candidates, targetUserId), rng)
+			local brokenParts: { [string]: boolean } = {}
+			for partId, part in boss.parts do
+				if part.broken then
+					brokenParts[partId] = true
+				end
+			end
+			local selectContext: BossCombatFSM.PatternSelectContext = {
+				hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1,
+				isEnraged = boss.isEnraged,
+				brokenParts = brokenParts,
+				cooldownUntil = nextFloor.patternCooldownUntil,
+				now = now,
+			}
+			local pattern =
+				BossCombatFSM.choosePattern(patterns, distanceOf(candidates, targetUserId), rng, selectContext)
 			if pattern ~= nil then
 				boss = BossCombatFSM.startPattern(boss, pattern)
 				nextFloor.bossTargetUserId = targetUserId
-				table.insert(events, {
-					floor = floorNumber,
-					kind = "PatternStarted",
-					patternCode = pattern.patternCode,
-					targetUserId = targetUserId,
-				})
+				local cooldownSec = pattern.cooldownSec
+				if cooldownSec ~= nil and cooldownSec > 0 then
+					nextFloor.patternCooldownUntil[pattern.id] = now + cooldownSec
+				end
+				table.insert(
+					events,
+					withPatternFeel({
+						floor = floorNumber,
+						kind = "PatternStarted",
+						patternCode = pattern.patternCode,
+						targetUserId = targetUserId,
+					}, pattern)
+				)
 			end
 		end
 	end
@@ -677,13 +770,18 @@ function DungeonRuntimeDomain.stepFloor(
 	for _, eventName in fsmEvents do
 		if eventName == "HitStart" then
 			local damageMult = if activePattern ~= nil then activePattern.damageMult else 1
-			table.insert(events, {
+			local enrageMult = if boss.isEnraged then boss.enrageDamageMult else 1
+			local hitEvent: FloorStepEvent = {
 				floor = floorNumber,
 				kind = "BossHitStart",
 				patternCode = if activePattern ~= nil then activePattern.patternCode else nil,
 				targetUserId = nextFloor.bossTargetUserId,
-				damage = baseDamage * damageMult,
-			})
+				damage = baseDamage * damageMult * enrageMult,
+			}
+			if activePattern ~= nil then
+				withPatternFeel(hitEvent, activePattern)
+			end
+			table.insert(events, hitEvent)
 		elseif eventName == "HitEnd" then
 			table.insert(events, {
 				floor = floorNumber,

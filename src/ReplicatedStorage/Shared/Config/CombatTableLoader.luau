@@ -49,10 +49,20 @@ local MOVE_SLOTS: { CombatActionFSM.MoveSlot } = {
 	"Normal3",
 	"Charge1",
 	"Charge2",
+	"Charge3",
+	"Tackle",
 	"Special",
 	"Skill1",
 	"Skill2",
 }
+
+-- MHW precision column defaults (docs/DATA_SCHEMA.md §4) for legacy rows that omit them.
+local DEFAULT_HITBOX_RANGE = 10
+local DEFAULT_HITBOX_WIDTH_DEG = 90
+local DEFAULT_HITSTOP_SEC = 0.03
+local HITBOX_SHAPES: { string } = { "Arc", "Box", "Line", "Sphere" }
+local SHAKE_PRESETS: { string } = { "None", "Light", "Medium", "Heavy", "Ultra" }
+local IMPACT_TYPES: { string } = { "Light", "Heavy", "Launch", "Knockdown" }
 
 local DEFAULT_CONSTS: { [string]: number } = {
 	InputBufferWindowSec = 0.2,
@@ -83,6 +93,43 @@ local function readNumber(row: { [string]: string }, key: string): number?
 		return nil
 	end
 	return value
+end
+
+local function readNonNegative(row: { [string]: string }, key: string, fallback: number): number
+	local value = readNumber(row, key)
+	if value == nil or value < 0 then
+		return fallback
+	end
+	return value
+end
+
+local function readEnum<T>(row: { [string]: string }, key: string, allowed: { string }, fallback: T): T
+	local raw = row[key]
+	if type(raw) == "string" then
+		for _, name in allowed do
+			if name == raw then
+				return raw :: any
+			end
+		end
+	end
+	return fallback
+end
+
+local function readSlotList(row: { [string]: string }, key: string): { string }
+	local list: { string } = {}
+	local raw = row[key]
+	if type(raw) == "string" then
+		for segment in string.gmatch(raw, "[^;]+") do
+			local trimmed = string.match(segment, "^%s*(.-)%s*$")
+			if trimmed ~= nil and trimmed ~= "" then
+				table.insert(list, trimmed)
+			end
+		end
+	end
+	if #list == 0 then
+		table.insert(list, "Dodge")
+	end
+	return list
 end
 
 local function constValue(rows: { { [string]: string } }, key: string): number
@@ -251,6 +298,12 @@ function CombatTableLoader.build(
 					movesByType[typedWeapon] = bucket
 				end
 				local clip = row.AnimClipName
+				local moveStartSec = readNonNegative(row, "MoveStartSec", 0)
+				local moveEndSec = readNonNegative(row, "MoveEndSec", hitEndSec)
+				if moveEndSec <= moveStartSec then
+					moveStartSec = 0
+					moveEndSec = hitEndSec
+				end
 				bucket[typedSlot] = {
 					id = id,
 					weaponType = typedWeapon,
@@ -269,6 +322,29 @@ function CombatTableLoader.build(
 					dodgeCancelSec = dodgeCancelSec,
 					recoveryEndSec = recoveryEndSec,
 					animClipName = if type(clip) == "string" then clip else "",
+					chargeLevel = math.floor(readNonNegative(row, "ChargeLevel", 0)),
+					overchargeSec = readNonNegative(row, "OverchargeSec", 0),
+					overchargeMult = readNonNegative(row, "OverchargeMult", 1),
+					moveStartSec = moveStartSec,
+					moveEndSec = moveEndSec,
+					hitboxShape = readEnum(row, "HitboxShape", HITBOX_SHAPES, "Arc" :: CombatActionFSM.HitboxShape),
+					hitboxRange = readNonNegative(row, "HitboxRange", DEFAULT_HITBOX_RANGE),
+					hitboxWidthDeg = readNonNegative(row, "HitboxWidthDeg", DEFAULT_HITBOX_WIDTH_DEG),
+					hitCount = math.max(1, math.floor(readNonNegative(row, "HitCount", 1))),
+					superArmorStartSec = readNonNegative(row, "SuperArmorStartSec", 0),
+					superArmorEndSec = readNonNegative(row, "SuperArmorEndSec", 0),
+					superArmorDmgMult = readNonNegative(row, "SuperArmorDmgMult", 1),
+					hitstopSec = readNonNegative(row, "HitstopSec", DEFAULT_HITSTOP_SEC),
+					cameraShakePreset = readEnum(
+						row,
+						"CameraShakePreset",
+						SHAKE_PRESETS,
+						"Light" :: CombatActionFSM.CameraShakePreset
+					),
+					impactType = readEnum(row, "ImpactType", IMPACT_TYPES, "Light" :: CombatActionFSM.MoveImpactType),
+					knockbackDist = readNonNegative(row, "KnockbackDist", 0),
+					launchHeight = readNonNegative(row, "LaunchHeight", 0),
+					cancelToSlots = readSlotList(row, "CancelToSlots"),
 				}
 			end
 		end

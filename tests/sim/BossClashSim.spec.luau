@@ -1,0 +1,683 @@
+--!strict
+-- TASK-030 deterministic Boss Clash simulation: MHW precision tables, Greatsword Charge3 / Tackle,
+-- Super-Armor vs AshWyvern LungingBite, Enrage tempo, Stun vs Knockdown, Tail part-break and pattern cooldowns.
+
+local fs = require("@lune/fs")
+local BossCombatFSM = require("../../src/ReplicatedStorage/Shared/Rules/BossCombatFSM")
+local CombatActionFSM = require("../../src/ReplicatedStorage/Shared/Rules/CombatActionFSM")
+local CombatCcRules = require("../../src/ReplicatedStorage/Shared/Rules/CombatCcRules")
+local CombatSessionDomain = require("../../src/ServerScriptService/Server/Domain/CombatSessionDomain")
+local CombatTableLoader = require("../../src/ReplicatedStorage/Shared/Config/CombatTableLoader")
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local DungeonRuntimeDomain = require("../../src/ServerScriptService/Server/Domain/DungeonRuntimeDomain")
+local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+
+local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
+local FACING = { x = 0, z = 1 }
+
+local MOVE_MHW_COLUMNS = {
+	"ChargeLevel",
+	"OverchargeSec",
+	"OverchargeMult",
+	"MoveStartSec",
+	"MoveEndSec",
+	"HitboxShape",
+	"HitboxRange",
+	"HitboxWidthDeg",
+	"HitCount",
+	"SuperArmorStartSec",
+	"SuperArmorEndSec",
+	"SuperArmorDmgMult",
+	"HitstopSec",
+	"CameraShakePreset",
+	"ImpactType",
+	"KnockbackDist",
+	"LaunchHeight",
+	"CancelToSlots",
+}
+local BOSS_MHW_COLUMNS = {
+	"PatternCategory",
+	"MoveDist",
+	"MoveStartSec",
+	"MoveEndSec",
+	"TrackStopSec",
+	"TelegraphShape",
+	"HitboxRange",
+	"HitboxWidth",
+	"ImpactType",
+	"KnockbackDist",
+	"LaunchHeight",
+	"DownDurationSec",
+	"HitstopSec",
+	"CameraShakePreset",
+	"CooldownSec",
+	"MinHpRatio",
+	"MaxHpRatio",
+	"EnrageWeightMult",
+	"RequiredUnbrokenPart",
+}
+local MONSTER_MHW_COLUMNS = {
+	"StunDurationSec",
+	"KnockdownDurationSec",
+	"EnrageHpRatio",
+	"EnrageSpeedMult",
+	"EnrageDamageMult",
+	"HeadHitHeightStuds",
+}
+
+local function readRows(fileName: string): { { [string]: string } }
+	local content = fs.readFile(TABLE_ROOT .. fileName) :: string
+	return CsvParser.parseRows(content)
+end
+
+local function setOf(values: { string }): { [string]: boolean }
+	local set: { [string]: boolean } = {}
+	for _, value in values do
+		set[value] = true
+	end
+	return set
+end
+
+local function hasEvent(events: { string }, name: string): boolean
+	for _, eventName in events do
+		if eventName == name then
+			return true
+		end
+	end
+	return false
+end
+
+local function seededRng(seed: number): () -> number
+	local state = seed
+	return function(): number
+		state = (state * 1103515245 + 12345) % 2147483648
+		return state / 2147483648
+	end
+end
+
+local function patternByCode(patterns: { any }, code: string): any
+	for _, pattern in patterns do
+		if pattern.patternCode == code then
+			return pattern
+		end
+	end
+	error("missing pattern " .. code, 2)
+end
+
+return function(t: any)
+	local assert = t.assert
+
+	local weaponMoveRows = readRows("WeaponMoveDataSheet.txt")
+	local combat = CombatTableLoader.build({
+		consts = readRows("ConstDataSheet.txt"),
+		weapons = readRows("WeaponDataSheet.txt"),
+		weaponMoves = weaponMoveRows,
+	})
+	local dungeon = DungeonTableLoader.build({
+		consts = readRows("ConstDataSheet.txt"),
+		dungeons = readRows("DungeonDataSheet.txt"),
+		monsters = readRows("MonsterDataSheet.txt"),
+		bossParts = readRows("BossPartDataSheet.txt"),
+		bossPatterns = readRows("BossPatternDataSheet.txt"),
+	})
+	local greatsword = combat.configsByType.Greatsword
+	local wyvern = dungeon.monstersById[101]
+	local patterns = dungeon.bossPatternsByMonsterId[101]
+	local partConfigs: { [string]: any } = {}
+	for _, part in dungeon.bossPartsByMonsterId[101] do
+		partConfigs[part.breakPartId] = part
+	end
+
+	local function freshWyvern(): any
+		return BossCombatFSM.createInitial(
+			wyvern.baseHp,
+			wyvern.stunThreshold,
+			wyvern.knockdownThreshold,
+			dungeon.bossPartsByMonsterId[101],
+			{
+				stunDurationSec = wyvern.stunDurationSec,
+				knockdownDurationSec = wyvern.knockdownDurationSec,
+				enrageHpRatio = wyvern.enrageHpRatio,
+				enrageSpeedMult = wyvern.enrageSpeedMult,
+				enrageDamageMult = wyvern.enrageDamageMult,
+				headHitHeightStuds = wyvern.headHitHeightStuds,
+			}
+		)
+	end
+
+	local function bossHit(
+		state: any,
+		damage: number,
+		stun: number,
+		knockdown: number,
+		partBreak: number,
+		partId: string?
+	): any
+		return BossCombatFSM.applyHit(state, {
+			damage = damage,
+			stunDamage = stun,
+			knockdownDamage = knockdown,
+			partBreakDamage = partBreak,
+			partId = partId,
+		}, partConfigs)
+	end
+
+	local function charging(): any
+		local state = CombatActionFSM.createInitial(FACING, 0)
+		return (CombatActionFSM.submitInput(state, greatsword, "ChargeStart", FACING))
+	end
+
+	t.test("MHW combat tables: 34 moves, 4 boss patterns, 4 monsters with every precision column", function()
+		assert.equal(#weaponMoveRows, 34)
+		local shapes = setOf({ "Arc", "Box", "Line", "Sphere" })
+		local shakes = setOf({ "None", "Light", "Medium", "Heavy", "Ultra" })
+		local impacts = setOf({ "Light", "Heavy", "Launch", "Knockdown" })
+		local ids: { [string]: boolean } = {}
+		for _, row in weaponMoveRows do
+			assert.falsy(ids[row.Id], "duplicate move id " .. row.Id)
+			ids[row.Id] = true
+			for _, column in MOVE_MHW_COLUMNS do
+				assert.truthy(row[column] ~= nil and row[column] ~= "", row.Id .. " " .. column)
+			end
+			assert.truthy(shapes[row.HitboxShape], row.Id .. " shape")
+			assert.truthy(shakes[row.CameraShakePreset], row.Id .. " shake")
+			assert.truthy(impacts[row.ImpactType], row.Id .. " impact")
+			local moveStart = tonumber(row.MoveStartSec) :: number
+			local moveEnd = tonumber(row.MoveEndSec) :: number
+			assert.truthy(
+				moveStart >= 0 and moveStart < moveEnd and moveEnd <= (tonumber(row.HitEndSec) :: number),
+				row.Id
+			)
+		end
+
+		for weaponType, config in combat.configsByType do
+			local count = 0
+			for _ in config.moves do
+				count += 1
+			end
+			assert.equal(count, if weaponType == "Greatsword" then 10 else 8, weaponType)
+		end
+		assert.equal(greatsword.moves.Charge3.chargeSec, 2.05)
+		assert.equal(greatsword.moves.Charge3.overchargeSec, 0.45)
+		assert.equal(greatsword.moves.Charge3.overchargeMult, 0.8)
+		assert.equal(greatsword.moves.Tackle.superArmorDmgMult, 0.5)
+		assert.equal(greatsword.moves.Charge1.overchargeMult, 0.85)
+		assert.equal(greatsword.moves.Normal1.hitstopSec, 0.05)
+		assert.equal(combat.configsByType.DualBlades.moves.Normal1.hitstopSec, 0.03)
+		assert.equal(greatsword.moves.Special.hitstopSec, 0.09)
+
+		local patternRows = readRows("BossPatternDataSheet.txt")
+		assert.equal(#patternRows, 4)
+		for _, row in patternRows do
+			for _, column in BOSS_MHW_COLUMNS do
+				assert.truthy(row[column] ~= nil, row.PatternCode .. " " .. column)
+			end
+		end
+		local lunge = patternByCode(patterns, "LungingBite")
+		assert.equal(lunge.patternCategory, "Charge")
+		assert.equal(lunge.moveDist, 28)
+		assert.equal(lunge.impactType, "Launch")
+		assert.equal(lunge.knockbackDist, 22)
+		assert.equal(lunge.launchHeight, 10)
+		assert.equal(lunge.cooldownSec, 6)
+		assert.equal(patternByCode(patterns, "TailSweep").requiredUnbrokenPart, "Tail")
+		assert.equal(patternByCode(patterns, "ClawSwipe").requiredUnbrokenPart, "")
+		assert.equal(patternByCode(patterns, "ClawSwipe").cooldownSec, 0)
+		assert.equal(patternByCode(patterns, "AshRoarSlam").maxHpRatio, 0.85)
+		assert.equal(patternByCode(patterns, "AshRoarSlam").cameraShakePreset, "Ultra")
+
+		local monsterRows = readRows("MonsterDataSheet.txt")
+		assert.equal(#monsterRows, 4)
+		for _, row in monsterRows do
+			for _, column in MONSTER_MHW_COLUMNS do
+				assert.truthy(row[column] ~= nil and row[column] ~= "", row.Id .. " " .. column)
+			end
+		end
+		assert.equal(wyvern.stunDurationSec, 5.5)
+		assert.equal(wyvern.knockdownDurationSec, 7)
+		assert.equal(wyvern.enrageHpRatio, 0.4)
+		assert.equal(wyvern.enrageSpeedMult, 1.15)
+		assert.equal(wyvern.enrageDamageMult, 1.2)
+		assert.equal(wyvern.headHitHeightStuds, 5)
+		assert.equal(dungeon.monstersById[1].enrageHpRatio, 0)
+		assert.equal(dungeon.monstersById[2].headHitHeightStuds, 2.8)
+	end)
+
+	t.test("Greatsword 3-stage charge flashes and Charge3 True Charged Slash", function()
+		local state = charging()
+		local flashes: { string } = {}
+		for _, dt in { 0.64, 0.01, 0.7, 0.7 } do
+			local result = CombatActionFSM.step(state, greatsword, dt)
+			state = result.state
+			for _, eventName in result.events do
+				table.insert(flashes, eventName)
+			end
+		end
+		assert.equal(table.concat(flashes, ","), "ChargeFlash:1,ChargeFlash:2,ChargeFlash:3")
+
+		local released, events = CombatActionFSM.submitInput(state, greatsword, "ChargeRelease", FACING)
+		assert.equal(released.activeMove, "Charge3")
+		assert.falsy(released.lastReleaseOvercharged)
+		assert.equal(released.lastChargeDamageMult, 1)
+		assert.truthy(hasEvent(events, "MoveStarted:Charge3"))
+		assert.falsy(hasEvent(events, "ChargeOvercharged"))
+
+		local lunge = CombatActionFSM.step(released, greatsword, greatsword.moves.Charge3.recoveryEndSec)
+		assert.near(lunge.displacement.z, 9.5, 1e-4)
+		assert.equal(lunge.state.phase, "Idle")
+
+		-- Releasing exactly on the Overcharge boundary is still clean.
+		local boundary = CombatActionFSM.step(charging(), greatsword, 2.5).state
+		local cleanEdge = CombatActionFSM.submitInput(boundary, greatsword, "ChargeRelease", FACING)
+		assert.equal(cleanEdge.activeMove, "Charge3")
+		assert.falsy(cleanEdge.lastReleaseOvercharged)
+
+		-- Holding past 2.05 + 0.45 triggers the Overcharge penalty.
+		local over = CombatActionFSM.step(charging(), greatsword, 2.6).state
+		local penalized, overEvents = CombatActionFSM.submitInput(over, greatsword, "ChargeRelease", FACING)
+		assert.equal(penalized.activeMove, "Charge3")
+		assert.truthy(penalized.lastReleaseOvercharged)
+		assert.equal(penalized.lastChargeDamageMult, 0.8)
+		assert.truthy(hasEvent(overEvents, "ChargeOvercharged"))
+
+		-- Lower tiers still resolve normally and are never overcharged.
+		for _, case in { { 0.3, "Normal1" }, { 0.7, "Charge1" }, { 1.4, "Charge2" } } do
+			local held = CombatActionFSM.step(charging(), greatsword, case[1] :: number).state
+			local tier = CombatActionFSM.submitInput(held, greatsword, "ChargeRelease", FACING)
+			assert.equal(tier.activeMove, case[2])
+			assert.falsy(tier.lastReleaseOvercharged)
+		end
+
+		-- Overcharge multiplier flows through the authoritative hit pipeline.
+		local function swing(mult: number?): any
+			return CombatSessionDomain.validateAndResolveHit(CombatSessionDomain.createState("Greatsword"), combat, {
+				weaponType = "Greatsword",
+				moveSlot = "Charge3",
+				attackerPos = { x = 0, z = 0 },
+				targetPos = { x = 0, z = 6 },
+				masteryPoints = 0,
+				now = 1,
+				critRoll = 1,
+				chargeDamageMult = mult,
+			})
+		end
+		local full = swing(nil)
+		local weak = swing(penalized.lastChargeDamageMult)
+		assert.truthy(full.accepted and weak.accepted)
+		assert.truthy(full.damage > 0)
+		assert.truthy(math.abs(weak.damage / full.damage - 0.8) < 0.01)
+		assert.equal(full.impactType, "Launch")
+		assert.equal(full.cameraShakePreset, "Ultra")
+		assert.equal(full.hitstopSec, 0.09)
+		assert.equal(full.knockbackDist, 12)
+		assert.equal(full.launchHeight, 5)
+		assert.equal(swing(0 / 0).damage, full.damage)
+		assert.equal(swing(-2).damage, full.damage)
+		assert.truthy(swing(50).damage < full.damage * 2.01)
+	end)
+
+	t.test("Shoulder Tackle super-armor clashes with LungingBite and chains toward Charge3", function()
+		local lunge = patternByCode(patterns, "LungingBite")
+		local bossDamage = wyvern.baseDamage * lunge.damageMult
+		assert.equal(bossDamage, 123.5)
+
+		local state = CombatActionFSM.step(charging(), greatsword, 0.1).state
+		local tackleState, tackleEvents = CombatActionFSM.submitInput(state, greatsword, "Tackle", FACING)
+		assert.equal(tackleState.activeMove, "Tackle")
+		assert.equal(tackleState.chargeStep, 1)
+		assert.truthy(hasEvent(tackleEvents, "ChargeCancelled"))
+		assert.truthy(hasEvent(tackleEvents, "MoveStarted:Tackle"))
+
+		local early = CombatActionFSM.step(tackleState, greatsword, 0.02)
+		assert.falsy(early.hasSuperArmor)
+		local armed = CombatActionFSM.step(early.state, greatsword, 0.03)
+		assert.truthy(armed.hasSuperArmor)
+		assert.equal(armed.superArmorDmgMult, 0.5)
+		assert.truthy(hasEvent(armed.events, "SuperArmorStart"))
+
+		local tackleHit =
+			CombatSessionDomain.validateAndResolveHit(CombatSessionDomain.createState("Greatsword"), combat, {
+				weaponType = "Greatsword",
+				moveSlot = "Tackle",
+				attackerPos = { x = 0, z = 0 },
+				targetPos = { x = 0, z = 5 },
+				masteryPoints = 0,
+				now = 1,
+				critRoll = 1,
+			})
+		assert.truthy(tackleHit.accepted)
+		assert.equal(tackleHit.stunDamage, 42)
+		assert.equal(tackleHit.impactType, "Heavy")
+
+		local clash = CombatCcRules.resolveClash(CombatCcRules.createNone(), {
+			playerDamage = tackleHit.damage,
+			playerStunDamage = tackleHit.stunDamage,
+			playerHasIFrame = false,
+			playerHasSuperArmor = armed.hasSuperArmor,
+			playerSuperArmorDmgMult = armed.superArmorDmgMult,
+			bossRawDamage = bossDamage,
+			bossImpactType = lunge.impactType,
+			bossKnockbackDist = lunge.knockbackDist,
+			bossLaunchHeight = lunge.launchHeight,
+			bossDownDurationSec = lunge.downDurationSec,
+			bossImpactDir = FACING,
+		})
+		assert.truthy(clash.clashedWithSuperArmor)
+		assert.truthy(clash.playerHitLanded)
+		assert.equal(clash.playerOutcome.state.phase, "None")
+		assert.equal(clash.playerOutcome.appliedDamage, bossDamage * 0.5)
+		assert.equal(clash.playerStunDealt, 42)
+
+		local boss = freshWyvern()
+		local landed = bossHit(boss, clash.playerDamageDealt, clash.playerStunDealt, 0, 0, nil)
+		assert.equal(landed.state.stunAccum, 42)
+		assert.equal(landed.state.hp, wyvern.baseHp - clash.playerDamageDealt)
+
+		-- Super-armor persists to 0.40s; the Tackle still chains into Charging at the 0.36s window.
+		local atWindow = CombatActionFSM.step(armed.state, greatsword, 0.31)
+		assert.truthy(atWindow.hasSuperArmor)
+		local chained, chainEvents = CombatActionFSM.submitInput(atWindow.state, greatsword, "ChargeStart", FACING)
+		assert.equal(chained.phase, "Charging")
+		assert.equal(chained.chargeStep, 1)
+		assert.falsy(chained.hasSuperArmor)
+		assert.truthy(hasEvent(chainEvents, "MoveEnded"))
+
+		-- Once super-armor expires the same LungingBite launches the player.
+		local expired = CombatActionFSM.step(atWindow.state, greatsword, 0.08)
+		assert.falsy(expired.hasSuperArmor)
+		assert.truthy(hasEvent(expired.events, "SuperArmorEnd"))
+		local unprotected = CombatCcRules.resolveClash(CombatCcRules.createNone(), {
+			playerDamage = tackleHit.damage,
+			playerStunDamage = tackleHit.stunDamage,
+			playerHasIFrame = false,
+			playerHasSuperArmor = expired.hasSuperArmor,
+			playerSuperArmorDmgMult = expired.superArmorDmgMult,
+			bossRawDamage = bossDamage,
+			bossImpactType = lunge.impactType,
+			bossKnockbackDist = lunge.knockbackDist,
+			bossLaunchHeight = lunge.launchHeight,
+			bossDownDurationSec = lunge.downDurationSec,
+		})
+		assert.falsy(unprotected.playerHitLanded)
+		assert.equal(unprotected.playerOutcome.state.phase, "Launched")
+		assert.equal(unprotected.playerOutcome.appliedDamage, bossDamage)
+
+		-- Charge -> Tackle -> Charge -> Tackle -> Charge -> release = True Charged Slash after a short hold.
+		local second = CombatActionFSM.step(chained, greatsword, 0.7).state
+		local tackleTwo = CombatActionFSM.submitInput(second, greatsword, "Tackle", FACING)
+		assert.equal(tackleTwo.chargeStep, 2)
+		local tackleDone = CombatActionFSM.step(tackleTwo, greatsword, greatsword.moves.Tackle.comboWindowSec).state
+		local third = CombatActionFSM.submitInput(tackleDone, greatsword, "ChargeStart", FACING)
+		assert.equal(third.phase, "Charging")
+		assert.equal(third.chargeStep, 2)
+		local shortHold = CombatActionFSM.step(third, greatsword, 0.7).state
+		local slash = CombatActionFSM.submitInput(shortHold, greatsword, "ChargeRelease", FACING)
+		assert.equal(slash.activeMove, "Charge3")
+		assert.equal(slash.chargeStep, 0)
+		assert.falsy(slash.lastReleaseOvercharged)
+
+		-- One Tackle only promotes a short hold to Charge2; a hold below Charge1 stays a Normal1.
+		local single = CombatActionFSM.step(chained, greatsword, 0.7).state
+		assert.equal(CombatActionFSM.submitInput(single, greatsword, "ChargeRelease", FACING).activeMove, "Charge2")
+		local tooShort = CombatActionFSM.step(chained, greatsword, 0.3).state
+		assert.equal(CombatActionFSM.submitInput(tooShort, greatsword, "ChargeRelease", FACING).activeMove, "Normal1")
+
+		-- Tackle lunge covers its full 7 studs, and returning to Idle clears the chain.
+		local solo = CombatActionFSM.submitInput(CombatActionFSM.createInitial(FACING, 0), greatsword, "Tackle", FACING)
+		assert.equal(solo.chargeStep, 0)
+		local finished = CombatActionFSM.step(solo, greatsword, greatsword.moves.Tackle.recoveryEndSec)
+		assert.near(finished.displacement.z, 7, 1e-4)
+		assert.equal(finished.state.phase, "Idle")
+		assert.equal(finished.state.chargeStep, 0)
+		assert.falsy(finished.hasSuperArmor)
+	end)
+
+	t.test("Boss Enrage at 40% HP scales tempo 1.15x and BossHitStart damage 1.2x", function()
+		local boss = freshWyvern()
+		assert.falsy(boss.isEnraged)
+		local nearly = bossHit(boss, 2699, 0, 0, 0, nil)
+		assert.falsy(nearly.triggeredEnrage)
+		assert.falsy(nearly.state.isEnraged)
+
+		local enrage = bossHit(nearly.state, 1, 0, 0, 0, nil)
+		assert.equal(enrage.state.hp, 1800)
+		assert.truthy(enrage.triggeredEnrage)
+		assert.truthy(enrage.state.isEnraged)
+		local again = bossHit(enrage.state, 10, 0, 0, 0, nil)
+		assert.falsy(again.triggeredEnrage)
+		assert.truthy(again.state.isEnraged)
+
+		local claw = patternByCode(patterns, "ClawSwipe")
+		local calm = BossCombatFSM.startPattern(boss, claw)
+		local raging = BossCombatFSM.startPattern(enrage.state, claw)
+		local calmStep, calmEvents = BossCombatFSM.step(calm, 0.44)
+		assert.equal(calmStep.phase, "Telegraph")
+		assert.falsy(hasEvent(calmEvents, "HitStart"))
+		assert.truthy(hasEvent(calmEvents, "TrackStop"))
+		assert.truthy(calmStep.facingLocked)
+		local rageStep, rageEvents = BossCombatFSM.step(raging, 0.44)
+		assert.equal(rageStep.phase, "Active")
+		assert.truthy(hasEvent(rageEvents, "HitStart"))
+		assert.near(rageStep.phaseElapsed, 0.44 * 1.15, 1e-9)
+
+		-- Lunge distance follows the pattern clock (ClawSwipe: 4 studs over 0.42..0.70s).
+		assert.near(BossCombatFSM.computePatternMoveDelta(claw, 0, 0.42), 0, 1e-9)
+		assert.near(BossCombatFSM.computePatternMoveDelta(claw, 0.42, 0.56), 2, 1e-9)
+		assert.near(BossCombatFSM.computePatternMoveDelta(claw, 0, 5), 4, 1e-9)
+		local lunge = patternByCode(patterns, "LungingBite")
+		assert.near(BossCombatFSM.computePatternMoveDelta(lunge, 0.6, 1.05), 28, 1e-9)
+		assert.equal(BossCombatFSM.computePatternMoveDelta(lunge, 1, 0.5), 0)
+
+		-- Full domain flow: the enraged world multiplies the BossHitStart damage by 1.2.
+		local function firstHitStart(enraged: boolean): any
+			local ok, entered =
+				DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 1, 1, 0)
+			assert.truthy(ok)
+			local okZone, world = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
+			assert.truthy(okZone)
+			if enraged then
+				local hit = DungeonRuntimeDomain.applyBossHit(world, dungeon, {
+					userId = 1,
+					damage = 2700,
+					stunDamage = 0,
+					knockdownDamage = 0,
+					partBreakDamage = 0,
+				}, 0)
+				assert.truthy(hit.accepted)
+				assert.truthy(hit.nextWorld.floors[1].boss.isEnraged)
+				world = hit.nextWorld
+			end
+			local rng = seededRng(7)
+			local now = 0
+			for _ = 1, 400 do
+				local events
+				world, events =
+					DungeonRuntimeDomain.stepFloor(world, dungeon, 1, now, 0.05, { { userId = 1, distance = 10 } }, rng)
+				now += 0.05
+				for _, event in events do
+					if event.kind == "BossHitStart" then
+						return event
+					end
+				end
+			end
+			error("no BossHitStart observed")
+		end
+		for _, enraged in { false, true } do
+			local event = firstHitStart(enraged)
+			local pattern = patternByCode(patterns, event.patternCode)
+			local expected = wyvern.baseDamage * pattern.damageMult * (if enraged then 1.2 else 1)
+			assert.near(event.damage, expected, 1e-9, tostring(enraged))
+			assert.equal(event.impactType, pattern.impactType)
+			assert.equal(event.knockbackDist, pattern.knockbackDist)
+			assert.equal(event.launchHeight, pattern.launchHeight)
+			assert.equal(event.downDurationSec, pattern.downDurationSec)
+			assert.equal(event.hitstopSec, pattern.hitstopSec)
+			assert.equal(event.cameraShakePreset, pattern.cameraShakePreset)
+			assert.equal(event.moveDist, pattern.moveDist)
+		end
+	end)
+
+	t.test("AshWyvern Stunned lasts 5.5s while KnockedDown lasts 7.0s regardless of Enrage", function()
+		local stunned = bossHit(freshWyvern(), 10, 250, 0, 0, nil)
+		assert.truthy(stunned.triggeredStun)
+		assert.equal(stunned.state.phase, "Stunned")
+		assert.equal(stunned.state.statusDuration, 5.5)
+		assert.equal(BossCombatFSM.step(stunned.state, 5.49).phase, "Stunned")
+		assert.equal(BossCombatFSM.step(stunned.state, 5.5).phase, "Idle")
+
+		local toppled = bossHit(freshWyvern(), 10, 0, 320, 0, nil)
+		assert.truthy(toppled.triggeredKnockdown)
+		assert.equal(toppled.state.phase, "KnockedDown")
+		assert.equal(toppled.state.statusDuration, 7)
+		assert.equal(BossCombatFSM.step(toppled.state, 6.99).phase, "KnockedDown")
+		assert.equal(BossCombatFSM.step(toppled.state, 7).phase, "Idle")
+		assert.truthy(toppled.state.statusDuration > stunned.state.statusDuration)
+
+		-- Enraged status windows keep their full length (1.15x would have ended both early).
+		local enraged = bossHit(freshWyvern(), 2700, 0, 0, 0, nil).state
+		assert.truthy(enraged.isEnraged)
+		local enragedStun = bossHit(enraged, 1, 250, 0, 0, nil).state
+		assert.equal(BossCombatFSM.step(enragedStun, 5.4).phase, "Stunned")
+		assert.equal(BossCombatFSM.step(enragedStun, 5.5).phase, "Idle")
+		local enragedDown = bossHit(enraged, 1, 0, 320, 0, nil).state
+		assert.equal(BossCombatFSM.step(enragedDown, 6.9).phase, "KnockedDown")
+		assert.equal(BossCombatFSM.step(enragedDown, 7).phase, "Idle")
+
+		-- Legacy 4-arg createInitial keeps 3s / 3.5s.
+		local legacy = BossCombatFSM.createInitial(1000, 100, 150, {})
+		assert.equal(legacy.stunDurationSec, 3)
+		assert.equal(legacy.knockdownDurationSec, 3.5)
+		assert.equal(legacy.enrageHpRatio, 0)
+		assert.equal(legacy.enrageSpeedMult, 1)
+		assert.equal(legacy.enrageDamageMult, 1)
+		assert.falsy(bossHit(legacy, 999, 0, 0, 0, nil).triggeredEnrage)
+	end)
+
+	t.test("breaking Tail removes TailSweep from the pattern pool without crashing", function()
+		local boss = freshWyvern()
+		assert.equal(boss.parts.Tail.threshold, 1125)
+		local broken = bossHit(boss, 10, 0, 0, 1125, "Tail")
+		assert.equal(broken.brokenPartId, "Tail")
+		assert.truthy(broken.state.parts.Tail.broken)
+
+		local function tallies(context: any, distance: number): { [number]: number }
+			local counts: { [number]: number } = {}
+			for i = 0, 399 do
+				local rolled = BossCombatFSM.choosePattern(patterns, distance, function()
+					return (i + 0.5) / 400
+				end, context)
+				assert.truthy(rolled ~= nil)
+				counts[rolled.id] = (counts[rolled.id] or 0) + 1
+			end
+			return counts
+		end
+
+		local brokenParts = { Tail = true }
+		local intact = tallies({ hpRatio = 1, brokenParts = {}, cooldownUntil = {}, now = 0 }, 13)
+		assert.truthy((intact[2] or 0) > 0, "TailSweep rolls while intact")
+		local legacy: { [number]: number } = {}
+		for i = 0, 399 do
+			local rolled = BossCombatFSM.choosePattern(patterns, 13, function()
+				return (i + 0.5) / 400
+			end)
+			assert.truthy(rolled ~= nil)
+			legacy[rolled.id] = (legacy[rolled.id] or 0) + 1
+		end
+		assert.deepEqual(legacy, tallies(nil, 13), "3-arg legacy call equals nil context")
+
+		for _, distance in { 2, 13, 100 } do
+			local counts = tallies({ hpRatio = 0.8, brokenParts = brokenParts, cooldownUntil = {}, now = 0 }, distance)
+			assert.equal(counts[2], nil, "TailSweep skipped at distance " .. tostring(distance))
+		end
+
+		-- Every other pattern on cooldown: still never TailSweep, never nil.
+		local locked = tallies({
+			hpRatio = 1,
+			brokenParts = brokenParts,
+			cooldownUntil = { [1] = 99, [2] = 99, [3] = 99, [4] = 99 },
+			now = 0,
+		}, 13)
+		assert.equal(locked[2], nil)
+
+		-- HP band: AshRoarSlam (MaxHpRatio 0.85) only unlocks once the boss is hurt.
+		assert.equal(tallies({ hpRatio = 1, now = 0 }, 13)[4], nil)
+		assert.truthy((tallies({ hpRatio = 0.8, now = 0 }, 13)[4] or 0) > 0)
+
+		-- Enrage weight multipliers favor the heavy patterns.
+		local calmRoar = tallies({ hpRatio = 0.8, isEnraged = false, now = 0 }, 13)[4] or 0
+		local rageRoar = tallies({ hpRatio = 0.8, isEnraged = true, now = 0 }, 13)[4] or 0
+		assert.truthy(rageRoar > calmRoar)
+	end)
+
+	t.test("per-pattern cooldowns create varied boss rhythm over a 120s encounter", function()
+		local ok, entered =
+			DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 1, 1, 0)
+		assert.truthy(ok)
+		local zoneOk, world = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
+		assert.truthy(zoneOk)
+
+		local rng = seededRng(2026)
+		local starts: { { code: string, at: number } } = {}
+		local now = 0
+		local hurt = false
+		local cooldownRecorded = false
+		for _ = 1, 2400 do
+			if not hurt and now >= 30 then
+				local hit = DungeonRuntimeDomain.applyBossHit(world, dungeon, {
+					userId = 1,
+					damage = 1350,
+					stunDamage = 0,
+					knockdownDamage = 0,
+					partBreakDamage = 0,
+				}, now)
+				assert.truthy(hit.accepted)
+				world = hit.nextWorld
+				hurt = true
+			end
+			local events
+			world, events =
+				DungeonRuntimeDomain.stepFloor(world, dungeon, 1, now, 0.05, { { userId = 1, distance = 13 } }, rng)
+			for _, event in events do
+				if event.kind == "PatternStarted" then
+					table.insert(starts, { code = event.patternCode :: string, at = now })
+					if event.patternCode == "TailSweep" and not cooldownRecorded then
+						cooldownRecorded = true
+						assert.near(world.floors[1].patternCooldownUntil[2], now + 4, 1e-9)
+					end
+				end
+			end
+			now += 0.05
+		end
+
+		local cooldowns: { [string]: number } = {}
+		for _, pattern in patterns do
+			cooldowns[pattern.patternCode] = pattern.cooldownSec
+		end
+		local lastStart: { [string]: number } = {}
+		local seen: { [string]: number } = {}
+		for _, start in starts do
+			local previous = lastStart[start.code]
+			if previous ~= nil then
+				assert.truthy(
+					start.at - previous >= cooldowns[start.code] - 1e-6,
+					start.code .. " respected its cooldown"
+				)
+			end
+			lastStart[start.code] = start.at
+			seen[start.code] = (seen[start.code] or 0) + 1
+			if start.code == "AshRoarSlam" then
+				assert.truthy(start.at >= 30, "AshRoarSlam stays locked until HP <= 85%")
+			end
+		end
+		assert.truthy(cooldownRecorded)
+		assert.truthy((seen.TailSweep or 0) > 0 and (seen.LungingBite or 0) > 0 and (seen.ClawSwipe or 0) > 0)
+		assert.truthy((seen.AshRoarSlam or 0) > 0)
+		assert.truthy((seen.ClawSwipe or 0) < #starts, "no single-pattern spam")
+
+		-- A wipe resets the encounter boss and clears every pattern cooldown.
+		assert.truthy(next(world.floors[1].patternCooldownUntil) ~= nil)
+		local afterWipe = DungeonRuntimeDomain.onPlayerDeath(world, dungeon, 1, now)
+		assert.equal(next(afterWipe.floors[1].patternCooldownUntil), nil)
+		assert.equal(afterWipe.floors[1].boss.hp, afterWipe.floors[1].boss.maxHp)
+	end)
+end

@@ -139,9 +139,9 @@ return function(t: any)
 	local assert = t.assert
 	local data = loadCombat()
 
-	t.test("loads four weapons, 32 moves, and M2 combat constants", function()
+	t.test("loads four weapons, 34 moves, and M2 combat constants", function()
 		assert.equal(#data.weaponRows, 4)
-		assert.equal(#data.moveRows, 32)
+		assert.equal(#data.moveRows, 34)
 		assert.equal(#data.skillRows, 10)
 		for _, weaponType in WEAPON_TYPES do
 			assert.truthy(data.weapons[weaponType] ~= nil, weaponType)
@@ -166,7 +166,12 @@ return function(t: any)
 			assert.equal(count, 1, "duplicate move id " .. tostring(id))
 			seen += 1
 		end
-		assert.equal(seen, 32)
+		assert.equal(seen, 34)
+		local greatsword = data.movesByWeapon.Greatsword
+		assert.truthy(greatsword.Charge3 ~= nil and greatsword.Tackle ~= nil, "Greatsword Charge3 + Tackle rows")
+		assert.equal(greatsword.Charge3.id, 10109)
+		assert.equal(greatsword.Tackle.id, 10110)
+		assert.truthy(greatsword.Charge2.chargeSec < greatsword.Charge3.chargeSec)
 
 		assert.equal(constNumber(data.consts, "InputBufferWindowSec"), 0.2)
 		assert.equal(constNumber(data.consts, "SoftAimMaxAngleDeg"), 30)

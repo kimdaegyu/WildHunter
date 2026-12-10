@@ -64,7 +64,7 @@ return function(t: any)
 				stored += 1
 			end
 			assert.equal(count, 8)
-			assert.equal(stored, 8)
+			assert.equal(stored, if weaponType == "Greatsword" then 10 else 8)
 		end
 
 		assert.equal(data.weaponsByType.Greatsword.baseDamage, 48)
@@ -74,6 +74,91 @@ return function(t: any)
 		assert.equal(data.configsByType.Greatsword.moves.Special.gaugeDelta, -100)
 		assert.equal(data.weaponsByType.Staff.baseCriRate, 0.1)
 		assert.equal(data.configsByType.DualBlades.moves.Skill1.cooldownSec, 5)
+	end)
+
+	t.test("parses Greatsword Charge3 and Tackle MHW columns from the real sheets", function()
+		local data = CombatTableLoader.build(loadTables())
+		local moves = data.configsByType.Greatsword.moves
+		local charge3 = moves.Charge3
+		assert.truthy(charge3 ~= nil)
+		assert.equal(charge3.chargeSec, 2.05)
+		assert.equal(charge3.chargeLevel, 3)
+		assert.equal(charge3.overchargeSec, 0.45)
+		assert.equal(charge3.overchargeMult, 0.8)
+		assert.equal(charge3.hitCount, 2)
+		assert.equal(charge3.impactType, "Launch")
+		assert.equal(charge3.cameraShakePreset, "Ultra")
+		assert.equal(charge3.launchHeight, 5)
+
+		local tackle = moves.Tackle
+		assert.truthy(tackle ~= nil)
+		assert.equal(tackle.superArmorStartSec, 0.04)
+		assert.equal(tackle.superArmorEndSec, 0.4)
+		assert.equal(tackle.superArmorDmgMult, 0.5)
+		assert.equal(tackle.hitboxShape, "Box")
+		assert.equal(tackle.impactType, "Heavy")
+		assert.equal(tackle.cancelToSlots[1], "Dodge")
+		assert.equal(tackle.cancelToSlots[2], "ChargeStart")
+		assert.truthy(tackle.moveStartSec < tackle.moveEndSec and tackle.moveEndSec <= tackle.hitEndSec)
+
+		assert.equal(moves.Normal1.cancelToSlots[2], "Tackle")
+		assert.equal(data.configsByType.Hammer.moves.Normal1.cancelToSlots[2], nil)
+		for _, weaponType in WEAPON_TYPES do
+			for _, move in data.configsByType[weaponType].moves do
+				assert.truthy(move.moveStartSec >= 0, weaponType)
+				assert.truthy(move.moveStartSec < move.moveEndSec, weaponType)
+				assert.truthy(move.moveEndSec <= move.hitEndSec, weaponType)
+			end
+		end
+	end)
+
+	t.test("legacy rows without MHW columns fall back to DATA_SCHEMA defaults", function()
+		local tables = loadTables()
+		local legacyMoves = {}
+		for _, row in tables.weaponMoves do
+			if row.WeaponType == "Hammer" and row.MoveSlot == "Normal1" then
+				legacyMoves[1] = {
+					Id = row.Id,
+					WeaponType = row.WeaponType,
+					MoveSlot = row.MoveSlot,
+					MotionValue = row.MotionValue,
+					StunDamage = row.StunDamage,
+					KnockdownDamage = row.KnockdownDamage,
+					PartBreakMult = row.PartBreakMult,
+					GaugeDelta = row.GaugeDelta,
+					ChargeSec = row.ChargeSec,
+					CooldownSec = row.CooldownSec,
+					AttackMoveDist = row.AttackMoveDist,
+					HitStartSec = row.HitStartSec,
+					HitEndSec = row.HitEndSec,
+					ComboWindowSec = row.ComboWindowSec,
+					DodgeCancelSec = row.DodgeCancelSec,
+					RecoveryEndSec = row.RecoveryEndSec,
+					AnimClipName = row.AnimClipName,
+				}
+			end
+		end
+		tables.weaponMoves = legacyMoves
+		local move = CombatTableLoader.build(tables).configsByType.Hammer.moves.Normal1
+		assert.truthy(move ~= nil)
+		assert.equal(move.chargeLevel, 0)
+		assert.equal(move.overchargeSec, 0)
+		assert.equal(move.overchargeMult, 1)
+		assert.equal(move.moveStartSec, 0)
+		assert.equal(move.moveEndSec, move.hitEndSec)
+		assert.equal(move.hitboxShape, "Arc")
+		assert.equal(move.hitboxRange, 10)
+		assert.equal(move.hitboxWidthDeg, 90)
+		assert.equal(move.hitCount, 1)
+		assert.equal(move.superArmorEndSec, 0)
+		assert.equal(move.superArmorDmgMult, 1)
+		assert.equal(move.hitstopSec, 0.03)
+		assert.equal(move.cameraShakePreset, "Light")
+		assert.equal(move.impactType, "Light")
+		assert.equal(move.knockbackDist, 0)
+		assert.equal(move.launchHeight, 0)
+		assert.equal(#move.cancelToSlots, 1)
+		assert.equal(move.cancelToSlots[1], "Dodge")
 	end)
 
 	t.test("uses M2 defaults when optional combat consts are omitted", function()

@@ -9,17 +9,31 @@ local SoftAimRules = if script then require((script.Parent :: any).SoftAimRules)
 local CombatActionFSM = {}
 
 export type WeaponType = "Greatsword" | "Hammer" | "DualBlades" | "Staff"
-export type MoveSlot = "Normal1" | "Normal2" | "Normal3" | "Charge1" | "Charge2" | "Special" | "Skill1" | "Skill2"
+export type MoveSlot =
+	"Normal1"
+	| "Normal2"
+	| "Normal3"
+	| "Charge1"
+	| "Charge2"
+	| "Charge3"
+	| "Tackle"
+	| "Special"
+	| "Skill1"
+	| "Skill2"
 export type Phase = "Idle" | "Charging" | "Attacking" | "Dodging"
 export type InputType =
 	"NormalAttack"
 	| "ChargeStart"
 	| "ChargeRelease"
 	| "ChargeCancel"
+	| "Tackle"
 	| "Dodge"
 	| "Special"
 	| "Skill1"
 	| "Skill2"
+export type HitboxShape = "Arc" | "Box" | "Line" | "Sphere"
+export type CameraShakePreset = "None" | "Light" | "Medium" | "Heavy" | "Ultra"
+export type MoveImpactType = "Light" | "Heavy" | "Launch" | "Knockdown"
 
 export type MoveConfig = {
 	id: number,
@@ -39,6 +53,25 @@ export type MoveConfig = {
 	dodgeCancelSec: number,
 	recoveryEndSec: number,
 	animClipName: string,
+	-- MHW precision extension (all optional so legacy synthetic rows stay valid).
+	chargeLevel: number?,
+	overchargeSec: number?,
+	overchargeMult: number?,
+	moveStartSec: number?,
+	moveEndSec: number?,
+	hitboxShape: HitboxShape?,
+	hitboxRange: number?,
+	hitboxWidthDeg: number?,
+	hitCount: number?,
+	superArmorStartSec: number?,
+	superArmorEndSec: number?,
+	superArmorDmgMult: number?,
+	hitstopSec: number?,
+	cameraShakePreset: CameraShakePreset?,
+	impactType: MoveImpactType?,
+	knockbackDist: number?,
+	launchHeight: number?,
+	cancelToSlots: { string }?,
 }
 
 export type CombatConfig = {
@@ -75,6 +108,11 @@ export type CombatState = {
 	hitActive: boolean,
 	hasIFrame: boolean,
 	movedDistInPhase: number,
+	hasSuperArmor: boolean,
+	superArmorDmgMult: number,
+	chargeStep: number,
+	lastReleaseOvercharged: boolean,
+	lastChargeDamageMult: number,
 }
 
 export type StepResult = {
@@ -84,6 +122,8 @@ export type StepResult = {
 	directionLocked: boolean,
 	hitActive: boolean,
 	hasIFrame: boolean,
+	hasSuperArmor: boolean,
+	superArmorDmgMult: number,
 	events: { string },
 }
 
@@ -94,7 +134,7 @@ export type AimConfig = {
 	assistStrength: number?,
 }
 
-type BufferAction = "combo" | "dodge" | "recovery"
+type BufferAction = "combo" | "dodge" | "cancel" | "recovery"
 
 local EPS = 1e-5
 local BUFFER_GRACE_SEC = 0.05
@@ -127,6 +167,11 @@ local function copyState(state: CombatState): CombatState
 		hitActive = state.hitActive,
 		hasIFrame = state.hasIFrame,
 		movedDistInPhase = state.movedDistInPhase,
+		hasSuperArmor = state.hasSuperArmor,
+		superArmorDmgMult = state.superArmorDmgMult,
+		chargeStep = state.chargeStep,
+		lastReleaseOvercharged = state.lastReleaseOvercharged,
+		lastChargeDamageMult = state.lastChargeDamageMult,
 	}
 end
 
@@ -157,6 +202,28 @@ local function distanceAt(elapsed: number, moveEnd: number, totalDist: number): 
 		return if elapsed > 0 then totalDist else 0
 	end
 	return totalDist * math.clamp(elapsed / moveEnd, 0, 1)
+end
+
+-- Forward lunge synced to moveStart..moveEnd. With moveStart == 0 this is bit-identical to distanceAt.
+local function lungeDistanceAt(elapsed: number, moveStart: number, moveEnd: number, totalDist: number): number
+	if moveStart <= 0 then
+		return distanceAt(elapsed, moveEnd, totalDist)
+	end
+	if totalDist == 0 then
+		return 0
+	end
+	if moveEnd <= moveStart then
+		return if elapsed >= moveStart then totalDist else 0
+	end
+	return totalDist * math.clamp((elapsed - moveStart) / (moveEnd - moveStart), 0, 1)
+end
+
+local function superArmorMult(move: MoveConfig): number
+	local value = move.superArmorDmgMult
+	if value == nil or value ~= value or value < 0 or value == math.huge then
+		return 1
+	end
+	return value
 end
 
 local function appendEvents(into: { string }, extra: { string })
@@ -221,6 +288,9 @@ local function enterIdle(state: CombatState): CombatState
 	nextState.hitActive = false
 	nextState.hasIFrame = false
 	nextState.movedDistInPhase = 0
+	nextState.hasSuperArmor = false
+	nextState.superArmorDmgMult = 1
+	nextState.chargeStep = 0
 	return nextState
 end
 
@@ -247,6 +317,11 @@ local function enterAttack(
 	nextState.hitActive = false
 	nextState.hasIFrame = false
 	nextState.movedDistInPhase = 0
+	nextState.hasSuperArmor = false
+	nextState.superArmorDmgMult = 1
+	if slot ~= "Tackle" then
+		nextState.chargeStep = 0
+	end
 	table.insert(events, "MoveStarted:" .. slot)
 	return nextState
 end
@@ -278,6 +353,9 @@ local function enterDodge(
 	nextState.hitActive = false
 	nextState.hasIFrame = false
 	nextState.movedDistInPhase = 0
+	nextState.hasSuperArmor = false
+	nextState.superArmorDmgMult = 1
+	nextState.chargeStep = 0
 	local cooldown = config.baseDodgeCooldownSec * finiteMult(config.modifiers.dodgeCooldownMult, 1)
 	nextState.dodgeCooldownEnd = state.now + cooldown
 	return nextState
@@ -293,6 +371,8 @@ local function enterCharge(state: CombatState): CombatState
 	nextState.hitActive = false
 	nextState.hasIFrame = false
 	nextState.movedDistInPhase = 0
+	nextState.hasSuperArmor = false
+	nextState.superArmorDmgMult = 1
 	return nextState
 end
 
@@ -332,6 +412,38 @@ local function dodgeReady(state: CombatState): boolean
 	return state.now + EPS >= state.dodgeCooldownEnd
 end
 
+local function canCancelTo(move: MoveConfig, target: string): boolean
+	local list = move.cancelToSlots
+	if list == nil then
+		return false
+	end
+	for _, entry in list do
+		if entry == target then
+			return true
+		end
+	end
+	return false
+end
+
+local function chargeTierRank(slot: MoveSlot): number
+	if slot == "Charge3" then
+		return 3
+	end
+	if slot == "Charge2" then
+		return 2
+	end
+	if slot == "Charge1" then
+		return 1
+	end
+	return 0
+end
+
+local CHARGE_FLASH_SLOTS: { { slot: MoveSlot, name: string } } = {
+	{ slot = "Charge1", name = "ChargeFlash:1" },
+	{ slot = "Charge2", name = "ChargeFlash:2" },
+	{ slot = "Charge3", name = "ChargeFlash:3" },
+}
+
 local applyInput: (
 	state: CombatState,
 	config: CombatConfig,
@@ -361,6 +473,13 @@ applyInput = function(
 		end
 		if inputType == "ChargeStart" then
 			return enterCharge(state), events
+		end
+		if inputType == "Tackle" then
+			if config.moves.Tackle == nil then
+				return copyState(state), events
+			end
+			local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
+			return enterAttack(state, "Tackle", facing, events), events
 		end
 		if inputType == "Dodge" then
 			if not dodgeReady(state) then
@@ -414,18 +533,53 @@ applyInput = function(
 			local facing = SoftAimRules.normalize(desiredDir, state.facing)
 			return enterDodge(state, config, facing, events, true), events
 		end
-		if inputType == "ChargeRelease" then
-			local tier: MoveSlot = "Normal1"
-			if state.chargeElapsed + EPS >= chargeThreshold(config, "Charge2") then
-				tier = "Charge2"
-			elseif state.chargeElapsed + EPS >= chargeThreshold(config, "Charge1") then
-				tier = "Charge1"
-			end
-			if config.moves[tier] == nil then
+		if inputType == "Tackle" then
+			if config.moves.Tackle == nil then
 				return copyState(state), events
 			end
+			table.insert(events, "ChargeCancelled")
 			local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
-			return enterAttack(state, tier, facing, events), events
+			local nextState = enterAttack(state, "Tackle", facing, events)
+			nextState.chargeStep = math.min(2, state.chargeStep + 1)
+			return nextState, events
+		end
+		if inputType == "ChargeRelease" then
+			local held = state.chargeElapsed + EPS
+			local tier: MoveSlot = "Normal1"
+			if config.moves.Charge3 ~= nil and held >= chargeThreshold(config, "Charge3") then
+				tier = "Charge3"
+			elseif held >= chargeThreshold(config, "Charge2") then
+				tier = "Charge2"
+			elseif held >= chargeThreshold(config, "Charge1") then
+				tier = "Charge1"
+			end
+			if state.chargeStep > 0 and held >= chargeThreshold(config, "Charge1") then
+				local minTier: MoveSlot = if state.chargeStep >= 2 and config.moves.Charge3 ~= nil
+					then "Charge3"
+					else "Charge2"
+				if config.moves[minTier] ~= nil and chargeTierRank(tier) < chargeTierRank(minTier) then
+					tier = minTier
+				end
+			end
+			local move = config.moves[tier]
+			if move == nil then
+				return copyState(state), events
+			end
+			local maxChargeSlot: MoveSlot = if config.moves.Charge3 ~= nil then "Charge3" else "Charge2"
+			local overchargeSec = move.overchargeSec or 0
+			local overcharged = overchargeSec > 0
+				and state.chargeElapsed > chargeThreshold(config, maxChargeSlot) + overchargeSec + EPS
+			local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
+			local nextState = enterAttack(state, tier, facing, events)
+			if overcharged then
+				nextState.lastReleaseOvercharged = true
+				nextState.lastChargeDamageMult = move.overchargeMult or 1
+				table.insert(events, "ChargeOvercharged")
+			else
+				nextState.lastReleaseOvercharged = false
+				nextState.lastChargeDamageMult = 1
+			end
+			return nextState, events
 		end
 		return copyState(state), events
 	end
@@ -457,8 +611,37 @@ applyInput = function(
 				return storeBuffer(state, inputType, desiredDir), events
 			end
 		end
+		if
+			inputType == "Tackle"
+			and activeSlot ~= "Tackle"
+			and config.moves.Tackle ~= nil
+			and canCancelTo(move, "Tackle")
+		then
+			local tackleAt = scaled(move.dodgeCancelSec, config)
+			if force or state.phaseElapsed + EPS >= tackleAt then
+				local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
+				return enterAttack(state, "Tackle", facing, events), events
+			elseif state.phaseElapsed + EPS >= tackleAt - window then
+				return storeBuffer(state, inputType, desiredDir), events
+			end
+		end
+		if inputType == "ChargeStart" and activeSlot == "Tackle" and move.comboWindowSec > 0 then
+			local chargeAt = scaled(move.comboWindowSec, config)
+			if force or state.phaseElapsed + EPS >= chargeAt then
+				local leaving = copyState(state)
+				if leaving.hitActive then
+					table.insert(events, "HitEnd")
+					leaving.hitActive = false
+				end
+				table.insert(events, "MoveEnded")
+				return enterCharge(leaving), events
+			elseif state.phaseElapsed + EPS >= chargeAt - window then
+				return storeBuffer(state, inputType, desiredDir), events
+			end
+		end
 		local recoveryAt = scaled(move.recoveryEndSec, config)
 		local bufferable = inputType == "NormalAttack"
+			or inputType == "Tackle"
 			or inputType == "Special"
 			or inputType == "Skill1"
 			or inputType == "Skill2"
@@ -483,14 +666,32 @@ local function applyAttackSlice(
 	local oldElapsed = state.phaseElapsed
 	local newElapsed = oldElapsed + slice
 	local hitEnd = scaled(move.hitEndSec, config)
-	local delta = distanceAt(newElapsed, hitEnd, move.attackMoveDist)
-		- distanceAt(oldElapsed, hitEnd, move.attackMoveDist)
+	local moveStart = scaled(move.moveStartSec or 0, config)
+	local moveEnd = scaled(move.moveEndSec or move.hitEndSec, config)
+	local delta = lungeDistanceAt(newElapsed, moveStart, moveEnd, move.attackMoveDist)
+		- lungeDistanceAt(oldElapsed, moveStart, moveEnd, move.attackMoveDist)
 	displacement.x += state.facing.x * delta
 	displacement.z += state.facing.z * delta
 	state.movedDistInPhase += delta
 	state.phaseElapsed = newElapsed
 	state.now += slice
 	state.hitActive = crossHit(events, oldElapsed, newElapsed, scaled(move.hitStartSec, config), hitEnd)
+
+	local saStart = scaled(move.superArmorStartSec or 0, config)
+	local saEnd = scaled(move.superArmorEndSec or 0, config)
+	if saEnd > saStart then
+		if (oldElapsed < saStart or (saStart <= 0 and oldElapsed <= 0)) and newElapsed >= saStart then
+			table.insert(events, "SuperArmorStart")
+		end
+		if oldElapsed < saEnd and newElapsed >= saEnd then
+			table.insert(events, "SuperArmorEnd")
+		end
+		state.hasSuperArmor = newElapsed >= saStart and newElapsed < saEnd
+		state.superArmorDmgMult = if state.hasSuperArmor then superArmorMult(move) else 1
+	else
+		state.hasSuperArmor = false
+		state.superArmorDmgMult = 1
+	end
 end
 
 local function bufferPlan(state: CombatState, config: CombatConfig, move: MoveConfig): (number, BufferAction?)
@@ -515,6 +716,23 @@ local function bufferPlan(state: CombatState, config: CombatConfig, move: MoveCo
 		local dodgeAt = scaled(move.dodgeCancelSec, config)
 		if dodgeAt < recoveryAt - EPS then
 			return dodgeAt, "dodge"
+		end
+	end
+	if
+		buffered.inputType == "Tackle"
+		and activeSlot ~= "Tackle"
+		and config.moves.Tackle ~= nil
+		and canCancelTo(move, "Tackle")
+	then
+		local tackleAt = scaled(move.dodgeCancelSec, config)
+		if tackleAt < recoveryAt - EPS then
+			return tackleAt, "cancel"
+		end
+	end
+	if buffered.inputType == "ChargeStart" and activeSlot == "Tackle" and move.comboWindowSec > 0 then
+		local chargeAt = scaled(move.comboWindowSec, config)
+		if chargeAt < recoveryAt - EPS then
+			return chargeAt, "cancel"
 		end
 	end
 	return recoveryAt, "recovery"
@@ -704,6 +922,11 @@ function CombatActionFSM.createInitial(initialFacing: SoftAimRules.Vec2?, startT
 		hitActive = false,
 		hasIFrame = false,
 		movedDistInPhase = 0,
+		hasSuperArmor = false,
+		superArmorDmgMult = 1,
+		chargeStep = 0,
+		lastReleaseOvercharged = false,
+		lastChargeDamageMult = 1,
 	}
 end
 
@@ -745,8 +968,17 @@ function CombatActionFSM.step(
 			remaining = 0
 		elseif current.phase == "Charging" then
 			current = copyState(current)
+			local oldCharge = current.chargeElapsed
 			current.now += remaining
 			current.chargeElapsed += remaining
+			for _, flash in CHARGE_FLASH_SLOTS do
+				if config.moves[flash.slot] ~= nil then
+					local threshold = chargeThreshold(config, flash.slot)
+					if oldCharge + EPS < threshold and current.chargeElapsed + EPS >= threshold then
+						table.insert(events, flash.name)
+					end
+				end
+			end
 			consumed = remaining
 			remaining = 0
 		elseif current.phase == "Dodging" then
@@ -775,6 +1007,8 @@ function CombatActionFSM.step(
 		directionLocked = current.phase == "Attacking" or current.phase == "Dodging",
 		hitActive = current.hitActive,
 		hasIFrame = current.hasIFrame,
+		hasSuperArmor = current.hasSuperArmor,
+		superArmorDmgMult = current.superArmorDmgMult,
 		events = events,
 	}
 end

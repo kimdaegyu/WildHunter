@@ -22,6 +22,11 @@ export type BossPartConfig = {
 	breakRewardCount: number,
 }
 
+export type PatternCategory = "Melee" | "Charge" | "LeapSlam" | "AoE" | "Roar" | "Combo"
+export type TelegraphShape = "Circle" | "Cone" | "Line" | "Ring"
+export type BossImpactType = "Flinch" | "Knockback" | "Launch" | "Knockdown" | "RoarStun"
+export type BossCameraShakePreset = "None" | "Light" | "Medium" | "Heavy" | "Ultra"
+
 export type BossPatternConfig = {
 	id: number,
 	patternCode: string,
@@ -36,6 +41,43 @@ export type BossPatternConfig = {
 	targetThreatWeight: number,
 	targetDistWeight: number,
 	animClipName: string,
+	-- MHW precision extension (all optional so legacy synthetic rows stay valid).
+	patternCategory: PatternCategory?,
+	moveDist: number?,
+	moveStartSec: number?,
+	moveEndSec: number?,
+	trackStopSec: number?,
+	telegraphShape: TelegraphShape?,
+	hitboxRange: number?,
+	hitboxWidth: number?,
+	impactType: BossImpactType?,
+	knockbackDist: number?,
+	launchHeight: number?,
+	downDurationSec: number?,
+	hitstopSec: number?,
+	cameraShakePreset: BossCameraShakePreset?,
+	cooldownSec: number?,
+	minHpRatio: number?,
+	maxHpRatio: number?,
+	enrageWeightMult: number?,
+	requiredUnbrokenPart: string?,
+}
+
+export type BossTuningOptions = {
+	stunDurationSec: number?,
+	knockdownDurationSec: number?,
+	enrageHpRatio: number?,
+	enrageSpeedMult: number?,
+	enrageDamageMult: number?,
+	headHitHeightStuds: number?,
+}
+
+export type PatternSelectContext = {
+	hpRatio: number?,
+	isEnraged: boolean?,
+	brokenParts: { [string]: boolean }?,
+	cooldownUntil: { [number]: number }?,
+	now: number?,
 }
 
 export type BossPartRuntime = {
@@ -57,6 +99,15 @@ export type BossState = {
 	statusDuration: number,
 	activePattern: BossPatternConfig?,
 	parts: { [string]: BossPartRuntime },
+	stunDurationSec: number,
+	knockdownDurationSec: number,
+	enrageHpRatio: number,
+	enrageSpeedMult: number,
+	enrageDamageMult: number,
+	headHitHeightStuds: number,
+	isEnraged: boolean,
+	facingLocked: boolean,
+	movedDistInPattern: number,
 }
 
 export type BossHitInput = {
@@ -80,10 +131,12 @@ export type BossHitResult = {
 	brokenPartId: string?,
 	bonusDrop: BonusDrop?,
 	bossKilled: boolean,
+	triggeredEnrage: boolean,
 }
 
 local STUN_SEC = 3
 local KNOCKDOWN_SEC = 3.5
+local DEFAULT_HEAD_HIT_HEIGHT = 5
 local THRESHOLD_GROWTH = 1.25
 
 local function nonNegative(value: number): number
@@ -119,6 +172,25 @@ local function copyPattern(pattern: BossPatternConfig): BossPatternConfig
 		targetThreatWeight = pattern.targetThreatWeight,
 		targetDistWeight = pattern.targetDistWeight,
 		animClipName = pattern.animClipName,
+		patternCategory = pattern.patternCategory,
+		moveDist = pattern.moveDist,
+		moveStartSec = pattern.moveStartSec,
+		moveEndSec = pattern.moveEndSec,
+		trackStopSec = pattern.trackStopSec,
+		telegraphShape = pattern.telegraphShape,
+		hitboxRange = pattern.hitboxRange,
+		hitboxWidth = pattern.hitboxWidth,
+		impactType = pattern.impactType,
+		knockbackDist = pattern.knockbackDist,
+		launchHeight = pattern.launchHeight,
+		downDurationSec = pattern.downDurationSec,
+		hitstopSec = pattern.hitstopSec,
+		cameraShakePreset = pattern.cameraShakePreset,
+		cooldownSec = pattern.cooldownSec,
+		minHpRatio = pattern.minHpRatio,
+		maxHpRatio = pattern.maxHpRatio,
+		enrageWeightMult = pattern.enrageWeightMult,
+		requiredUnbrokenPart = pattern.requiredUnbrokenPart,
 	}
 end
 
@@ -148,6 +220,15 @@ local function copyState(state: BossState): BossState
 		statusDuration = state.statusDuration,
 		activePattern = if state.activePattern ~= nil then copyPattern(state.activePattern) else nil,
 		parts = copyParts(state.parts),
+		stunDurationSec = state.stunDurationSec,
+		knockdownDurationSec = state.knockdownDurationSec,
+		enrageHpRatio = state.enrageHpRatio,
+		enrageSpeedMult = state.enrageSpeedMult,
+		enrageDamageMult = state.enrageDamageMult,
+		headHitHeightStuds = state.headHitHeightStuds,
+		isEnraged = state.isEnraged,
+		facingLocked = state.facingLocked,
+		movedDistInPattern = state.movedDistInPattern,
 	}
 end
 
@@ -156,15 +237,31 @@ local function enterStatus(state: BossState, phase: BossPhase, duration: number)
 	state.phaseElapsed = 0
 	state.statusDuration = duration
 	state.activePattern = nil
+	state.facingLocked = false
+	state.movedDistInPattern = 0
+end
+
+local function positiveOr(value: number?, fallback: number): number
+	if value == nil or value ~= value or value <= 0 or value == math.huge then
+		return fallback
+	end
+	return value
 end
 
 function BossCombatFSM.createInitial(
 	maxHp: number,
 	stunThreshold: number,
 	knockdownThreshold: number,
-	parts: { BossPartConfig }
+	parts: { BossPartConfig },
+	tuning: BossTuningOptions?
 ): BossState
 	local hp = nonNegative(maxHp)
+	local options: BossTuningOptions = tuning or {}
+	local enrageRatio = 0
+	local rawRatio = options.enrageHpRatio
+	if rawRatio ~= nil and rawRatio == rawRatio and rawRatio > 0 then
+		enrageRatio = math.min(1, rawRatio)
+	end
 	local runtime: { [string]: BossPartRuntime } = {}
 	for _, part in parts do
 		local ratio = part.breakThresholdRatio
@@ -190,6 +287,15 @@ function BossCombatFSM.createInitial(
 		statusDuration = 0,
 		activePattern = nil,
 		parts = runtime,
+		stunDurationSec = positiveOr(options.stunDurationSec, STUN_SEC),
+		knockdownDurationSec = positiveOr(options.knockdownDurationSec, KNOCKDOWN_SEC),
+		enrageHpRatio = enrageRatio,
+		enrageSpeedMult = positiveOr(options.enrageSpeedMult, 1),
+		enrageDamageMult = positiveOr(options.enrageDamageMult, 1),
+		headHitHeightStuds = positiveOr(options.headHitHeightStuds, DEFAULT_HEAD_HIT_HEIGHT),
+		isEnraged = false,
+		facingLocked = false,
+		movedDistInPattern = 0,
 	}
 end
 
@@ -207,6 +313,7 @@ function BossCombatFSM.applyHit(
 			brokenPartId = nil,
 			bonusDrop = nil,
 			bossKilled = false,
+			triggeredEnrage = false,
 		}
 	end
 
@@ -230,11 +337,14 @@ function BossCombatFSM.applyHit(
 
 	local triggeredStun = false
 	local triggeredKnockdown = false
+	local triggeredEnrage = false
 	if bossKilled then
 		nextState.phase = "Dead"
 		nextState.phaseElapsed = 0
 		nextState.statusDuration = 0
 		nextState.activePattern = nil
+		nextState.facingLocked = false
+		nextState.movedDistInPattern = 0
 	else
 		if nextState.stunThreshold > 0 then
 			nextState.stunAccum += nonNegative(hit.stunDamage)
@@ -253,9 +363,18 @@ function BossCombatFSM.applyHit(
 			end
 		end
 		if triggeredKnockdown then
-			enterStatus(nextState, "KnockedDown", KNOCKDOWN_SEC)
+			enterStatus(nextState, "KnockedDown", nextState.knockdownDurationSec)
 		elseif triggeredStun then
-			enterStatus(nextState, "Stunned", STUN_SEC)
+			enterStatus(nextState, "Stunned", nextState.stunDurationSec)
+		end
+		if
+			not nextState.isEnraged
+			and nextState.enrageHpRatio > 0
+			and nextState.maxHp > 0
+			and nextState.hp / nextState.maxHp <= nextState.enrageHpRatio
+		then
+			nextState.isEnraged = true
+			triggeredEnrage = true
 		end
 	end
 
@@ -287,48 +406,120 @@ function BossCombatFSM.applyHit(
 		brokenPartId = brokenPartId,
 		bonusDrop = bonusDrop,
 		bossKilled = bossKilled,
+		triggeredEnrage = triggeredEnrage,
 	}
+end
+
+local function finiteRatio(value: number?, fallback: number): number
+	if value == nil or value ~= value or value == math.huge or value == -math.huge then
+		return fallback
+	end
+	return value
+end
+
+local function effectiveWeight(pattern: BossPatternConfig, isEnraged: boolean): number
+	if not isEnraged then
+		return pattern.weight
+	end
+	local mult = pattern.enrageWeightMult
+	if mult == nil or mult ~= mult or mult < 0 or mult == math.huge then
+		return pattern.weight
+	end
+	return pattern.weight * mult
 end
 
 function BossCombatFSM.choosePattern(
 	patterns: { BossPatternConfig },
 	targetDistance: number,
-	rng: () -> number
+	rng: () -> number,
+	context: PatternSelectContext?
 ): BossPatternConfig?
 	local distance = targetDistance
 	if distance ~= distance or distance == math.huge or distance == -math.huge then
 		distance = 0
 	end
+	local isEnraged = context ~= nil and context.isEnraged == true
 
-	local function collect(
-		list: { BossPatternConfig }
-	): ({ WeightedRollRules.WeightedEntry }, { [number]: BossPatternConfig })
+	local function pickFrom(list: { BossPatternConfig }): BossPatternConfig?
+		local matching: { BossPatternConfig } = {}
+		for _, pattern in list do
+			if distance >= pattern.minRange and distance <= pattern.maxRange then
+				table.insert(matching, pattern)
+			end
+		end
+		local pool = if #matching > 0 then matching else list
 		local entries: { WeightedRollRules.WeightedEntry } = {}
 		local byId: { [number]: BossPatternConfig } = {}
-		for _, pattern in list do
-			if usableWeight(pattern.weight) and byId[pattern.id] == nil then
+		for _, pattern in pool do
+			local weight = effectiveWeight(pattern, isEnraged)
+			if usableWeight(weight) and byId[pattern.id] == nil then
 				table.insert(entries, {
 					id = pattern.id,
-					weight = pattern.weight,
+					weight = weight,
 				})
 				byId[pattern.id] = pattern
 			end
 		end
-		return entries, byId
+		if #entries == 0 then
+			return nil
+		end
+		return byId[WeightedRollRules.roll(entries, rng)]
 	end
 
-	local matching: { BossPatternConfig } = {}
-	for _, pattern in patterns do
-		if distance >= pattern.minRange and distance <= pattern.maxRange then
-			table.insert(matching, pattern)
+	if context ~= nil then
+		local hpRatio = finiteRatio(context.hpRatio, 1)
+		local brokenParts = context.brokenParts or {}
+		local cooldownUntil = context.cooldownUntil or {}
+		local now = context.now
+		local eligible: { BossPatternConfig } = {}
+		local eligibleIgnoringCooldown: { BossPatternConfig } = {}
+		for _, pattern in patterns do
+			local part = pattern.requiredUnbrokenPart
+			local hpOk = hpRatio >= (pattern.minHpRatio or 0) and hpRatio <= (pattern.maxHpRatio or 1)
+			local partOk = part == nil or part == "" or brokenParts[part] ~= true
+			if hpOk and partOk then
+				table.insert(eligibleIgnoringCooldown, pattern)
+				local readyAt = cooldownUntil[pattern.id]
+				if readyAt == nil or now == nil or now >= readyAt then
+					table.insert(eligible, pattern)
+				end
+			end
+		end
+		local picked = pickFrom(eligible)
+		if picked == nil then
+			picked = pickFrom(eligibleIgnoringCooldown)
+		end
+		if picked ~= nil then
+			return picked
 		end
 	end
-	local pool = if #matching > 0 then matching else patterns
-	local entries, byId = collect(pool)
-	if #entries == 0 then
-		return nil
+
+	return pickFrom(patterns)
+end
+
+local function lungeDistanceAt(pattern: BossPatternConfig, elapsed: number): number
+	local total = pattern.moveDist or 0
+	if total ~= total or total <= 0 or total == math.huge then
+		return 0
 	end
-	return byId[WeightedRollRules.roll(entries, rng)]
+	local moveStart = pattern.moveStartSec or pattern.hitStartSec
+	local moveEnd = pattern.moveEndSec or pattern.hitEndSec
+	if moveEnd <= moveStart then
+		return if elapsed >= moveStart then total else 0
+	end
+	return total * math.clamp((elapsed - moveStart) / (moveEnd - moveStart), 0, 1)
+end
+
+-- Studs the boss lunges while the pattern clock moves from oldElapsed to newElapsed (pattern-time seconds).
+function BossCombatFSM.computePatternMoveDelta(
+	pattern: BossPatternConfig,
+	oldElapsed: number,
+	newElapsed: number
+): number
+	if oldElapsed ~= oldElapsed or newElapsed ~= newElapsed or newElapsed <= oldElapsed then
+		return 0
+	end
+	return lungeDistanceAt(pattern, newElapsed) - lungeDistanceAt(pattern, oldElapsed)
 end
 
 function BossCombatFSM.startPattern(state: BossState, pattern: BossPatternConfig): BossState
@@ -340,6 +531,8 @@ function BossCombatFSM.startPattern(state: BossState, pattern: BossPatternConfig
 	nextState.phaseElapsed = 0
 	nextState.statusDuration = 0
 	nextState.activePattern = copyPattern(pattern)
+	nextState.facingLocked = false
+	nextState.movedDistInPattern = 0
 	return nextState
 end
 
@@ -364,12 +557,20 @@ local function advancePattern(state: BossState, dt: number): (BossState, { strin
 		nextState.phase = "Idle"
 		nextState.phaseElapsed = 0
 		nextState.statusDuration = 0
+		nextState.facingLocked = false
+		nextState.movedDistInPattern = 0
 		return nextState, {}
 	end
 
+	local speedMult = if state.isEnraged then state.enrageSpeedMult else 1
 	local events: { string } = {}
 	local oldElapsed = state.phaseElapsed
-	local newElapsed = oldElapsed + dt
+	local newElapsed = oldElapsed + dt * speedMult
+	local trackStopSec = pattern.trackStopSec or pattern.telegraphSec
+	local crossedTrackStop = oldElapsed < trackStopSec and newElapsed >= trackStopSec
+	if crossedTrackStop then
+		table.insert(events, "TrackStop")
+	end
 	if oldElapsed < pattern.hitStartSec and newElapsed >= pattern.hitStartSec then
 		table.insert(events, "HitStart")
 	end
@@ -383,9 +584,16 @@ local function advancePattern(state: BossState, dt: number): (BossState, { strin
 		nextState.phaseElapsed = 0
 		nextState.statusDuration = 0
 		nextState.activePattern = nil
+		nextState.facingLocked = false
+		nextState.movedDistInPattern = 0
 		return nextState, events
 	end
 
+	if crossedTrackStop then
+		nextState.facingLocked = true
+	end
+	nextState.movedDistInPattern = state.movedDistInPattern
+		+ BossCombatFSM.computePatternMoveDelta(pattern, oldElapsed, newElapsed)
 	nextState.phaseElapsed = newElapsed
 	if newElapsed < pattern.hitStartSec then
 		nextState.phase = "Telegraph"

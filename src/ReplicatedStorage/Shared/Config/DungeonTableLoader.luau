@@ -51,12 +51,19 @@ export type MonsterConfig = {
 	baseHp: number,
 	baseDamage: number,
 	hunterExp: number,
+	goldDrop: number,
 	stunThreshold: number,
 	knockdownThreshold: number,
 	eggDropId: number?,
 	eggDropChance: number,
 	matDrops: { MatDropEntry },
 	prefabName: string,
+	stunDurationSec: number,
+	knockdownDurationSec: number,
+	enrageHpRatio: number,
+	enrageSpeedMult: number,
+	enrageDamageMult: number,
+	headHitHeightStuds: number,
 }
 
 export type LoadedDungeonData = {
@@ -106,6 +113,39 @@ local function constValue(rows: { { [string]: string } }, key: string): number
 	end
 	return fallback
 end
+
+local function readOr(row: { [string]: string }, key: string, fallback: number): number
+	local value = readNumber(row, key)
+	if value == nil then
+		return fallback
+	end
+	return value
+end
+
+local function readNonNegOr(row: { [string]: string }, key: string, fallback: number): number
+	local value = readNumber(row, key)
+	if value == nil or value < 0 then
+		return fallback
+	end
+	return value
+end
+
+local function readEnum(row: { [string]: string }, key: string, allowed: { string }, fallback: string): string
+	local raw = row[key]
+	if type(raw) == "string" then
+		for _, name in allowed do
+			if name == raw then
+				return raw
+			end
+		end
+	end
+	return fallback
+end
+
+local PATTERN_CATEGORIES: { string } = { "Melee", "Charge", "LeapSlam", "AoE", "Roar", "Combo" }
+local TELEGRAPH_SHAPES: { string } = { "Circle", "Cone", "Line", "Ring" }
+local IMPACT_TYPES: { string } = { "Flinch", "Knockback", "Launch", "Knockdown", "RoarStun" }
+local SHAKE_PRESETS: { string } = { "None", "Light", "Medium", "Heavy", "Ultra" }
 
 local function readBool(row: { [string]: string }, key: string): boolean
 	local value = row[key]
@@ -217,6 +257,7 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		local baseHp = readNumber(row, "BaseHP")
 		local baseDamage = readNumber(row, "BaseDamage")
 		local hunterExp = readNumber(row, "HunterExp")
+		local rawGoldDrop = readNumber(row, "GoldDrop")
 		local stunThreshold = readNumber(row, "StunThreshold")
 		local knockdownThreshold = readNumber(row, "KnockdownThreshold")
 		if
@@ -237,12 +278,19 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				baseHp = baseHp,
 				baseDamage = baseDamage,
 				hunterExp = hunterExp,
+				goldDrop = if rawGoldDrop ~= nil and rawGoldDrop > 0 then rawGoldDrop else 0,
 				stunThreshold = stunThreshold,
 				knockdownThreshold = knockdownThreshold,
 				eggDropId = readNumber(row, "EggDropId"),
 				eggDropChance = if eggDropChance ~= nil then eggDropChance else 0,
 				matDrops = parseMatDrops(row.MatDrops),
 				prefabName = prefabName,
+				stunDurationSec = readNonNegOr(row, "StunDurationSec", 5.0),
+				knockdownDurationSec = readNonNegOr(row, "KnockdownDurationSec", 6.5),
+				enrageHpRatio = math.clamp(readOr(row, "EnrageHpRatio", 0), 0, 1),
+				enrageSpeedMult = readNonNegOr(row, "EnrageSpeedMult", 1.0),
+				enrageDamageMult = readNonNegOr(row, "EnrageDamageMult", 1.0),
+				headHitHeightStuds = readNonNegOr(row, "HeadHitHeightStuds", 5.0),
 			}
 		end
 	end
@@ -366,6 +414,25 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				targetThreatWeight = targetThreatWeight,
 				targetDistWeight = targetDistWeight,
 				animClipName = animClipName,
+				patternCategory = readEnum(row, "PatternCategory", PATTERN_CATEGORIES, "Melee"),
+				moveDist = readNonNegOr(row, "MoveDist", 0),
+				moveStartSec = readNonNegOr(row, "MoveStartSec", hitStartSec),
+				moveEndSec = readNonNegOr(row, "MoveEndSec", hitEndSec),
+				trackStopSec = readNonNegOr(row, "TrackStopSec", telegraphSec),
+				telegraphShape = readEnum(row, "TelegraphShape", TELEGRAPH_SHAPES, "Cone"),
+				hitboxRange = readNonNegOr(row, "HitboxRange", maxRange),
+				hitboxWidth = readNonNegOr(row, "HitboxWidth", 10.0),
+				impactType = readEnum(row, "ImpactType", IMPACT_TYPES, "Knockback"),
+				knockbackDist = readNonNegOr(row, "KnockbackDist", 8.0),
+				launchHeight = readNonNegOr(row, "LaunchHeight", 0),
+				downDurationSec = readNonNegOr(row, "DownDurationSec", 0),
+				hitstopSec = readNonNegOr(row, "HitstopSec", 0.04),
+				cameraShakePreset = readEnum(row, "CameraShakePreset", SHAKE_PRESETS, "Medium"),
+				cooldownSec = readNonNegOr(row, "CooldownSec", 0),
+				minHpRatio = math.clamp(readOr(row, "MinHpRatio", 0), 0, 1),
+				maxHpRatio = math.clamp(readOr(row, "MaxHpRatio", 1), 0, 1),
+				enrageWeightMult = readNonNegOr(row, "EnrageWeightMult", 1.0),
+				requiredUnbrokenPart = readText(row, "RequiredUnbrokenPart") or "",
 			})
 		end
 	end
