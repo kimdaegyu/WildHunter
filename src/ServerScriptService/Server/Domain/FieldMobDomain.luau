@@ -11,6 +11,9 @@ local utilFolder = if gameRoot then gameRoot.ReplicatedStorage.Shared.Util else 
 local DungeonLayoutRules = if rulesFolder
 	then require(rulesFolder.DungeonLayoutRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
+local BigNumberRules = if rulesFolder
+	then require(rulesFolder.BigNumberRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BigNumberRules")
 local TargetSelectionRules = if rulesFolder
 	then require(rulesFolder.TargetSelectionRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/TargetSelectionRules")
@@ -92,6 +95,7 @@ export type CleaveOutcome = {
 	hits: { MobHitEntry },
 	killedCount: number,
 	totalHunterExp: number,
+	totalGoldDrop: number,
 	droppedEggIds: { number },
 	droppedItems: { ItemDrop },
 }
@@ -164,6 +168,7 @@ local function emptyCleave(swarm: FloorMobSwarmState): CleaveOutcome
 		hits = {},
 		killedCount = 0,
 		totalHunterExp = 0,
+		totalGoldDrop = 0,
 		droppedEggIds = {},
 		droppedItems = {},
 	}
@@ -200,7 +205,8 @@ local function moveToward(mob: FieldMobState, targetX: number, targetZ: number, 
 	return math.sqrt(remainX * remainX + remainZ * remainZ)
 end
 
-local function isValidHome(x: number, z: number, layout: DungeonLayoutRules.FloorLayout): boolean
+-- Deck homes that stay off the arena rim and the warp pad. Used as the fallback when the hunt zone is too small.
+local function isLegacyHome(x: number, z: number, layout: DungeonLayoutRules.FloorLayout): boolean
 	local limit = layout.sizeStuds * 0.5 - DECK_WALL_PADDING
 	if not isFinite(x) or not isFinite(z) or not isFinite(limit) then
 		return false
@@ -220,24 +226,42 @@ local function isValidHome(x: number, z: number, layout: DungeonLayoutRules.Floo
 	return true
 end
 
-local function collectHomes(layout: DungeonLayoutRules.FloorLayout, needed: number): { { x: number, z: number } }
-	if needed <= 0 then
+-- Official homes sit strictly inside the field hunting zone.
+local function isValidHome(x: number, z: number, layout: DungeonLayoutRules.FloorLayout): boolean
+	if not DungeonLayoutRules.isInFieldHuntZone(x, z, layout) then
+		return false
+	end
+	return isLegacyHome(x, z, layout)
+end
+
+local function collectGrid(
+	layout: DungeonLayoutRules.FloorLayout,
+	minX: number,
+	maxX: number,
+	minZ: number,
+	maxZ: number,
+	needed: number,
+	accept: (number, number, DungeonLayoutRules.FloorLayout) -> boolean
+): { { x: number, z: number } }
+	if needed <= 0 or not isFinite(minX) or not isFinite(maxX) or not isFinite(minZ) or not isFinite(maxZ) then
 		return {}
 	end
-	local limit = layout.sizeStuds * 0.5 - DECK_WALL_PADDING
-	if not isFinite(limit) or limit < 0 then
+	if minX > maxX or minZ > maxZ then
 		return {}
 	end
+	local spanX = maxX - minX
+	local spanZ = maxZ - minZ
 	local spacing = 36
 	local best: { { x: number, z: number } } = {}
 	while spacing >= 4 do
 		local slots: { { x: number, z: number } } = {}
-		local steps = math.floor((limit * 2) / spacing)
-		for iz = 0, steps do
-			local z = -limit + iz * spacing
-			for ix = 0, steps do
-				local x = -limit + ix * spacing
-				if isValidHome(x, z, layout) then
+		local xSteps = math.floor(spanX / spacing)
+		local zSteps = math.floor(spanZ / spacing)
+		for iz = 0, zSteps do
+			local z = minZ + iz * spacing
+			for ix = 0, xSteps do
+				local x = minX + ix * spacing
+				if accept(x, z, layout) then
 					table.insert(slots, { x = x, z = z })
 				end
 			end
@@ -249,6 +273,34 @@ local function collectHomes(layout: DungeonLayoutRules.FloorLayout, needed: numb
 		spacing /= 2
 	end
 	return best
+end
+
+local function collectHomes(layout: DungeonLayoutRules.FloorLayout, needed: number): { { x: number, z: number } }
+	local zone = layout.fieldHuntZone
+	local hunt = collectGrid(layout, zone.minX, zone.maxX, zone.minZ, zone.maxZ, needed, isValidHome)
+	if #hunt >= needed then
+		return hunt
+	end
+	-- Hunt zone could not fit the pool: fall back to the open deck, still outside every safe zone.
+	local limit = layout.sizeStuds * 0.5 - DECK_WALL_PADDING
+	if not isFinite(limit) or limit < 0 then
+		return hunt
+	end
+	local fallback = collectGrid(
+		layout,
+		-limit,
+		limit,
+		-limit,
+		limit,
+		needed,
+		function(x: number, z: number, homeLayout)
+			return isLegacyHome(x, z, homeLayout) and not DungeonLayoutRules.isSafeFromFieldMobs(x, z, homeLayout)
+		end
+	)
+	if #fallback >= needed or #fallback > #hunt then
+		return fallback
+	end
+	return hunt
 end
 
 local function clampAliveMob(mob: FieldMobState, layout: DungeonLayoutRules.FloorLayout)
@@ -349,7 +401,7 @@ local function isEligible(player: FieldPlayerInput, layout: DungeonLayoutRules.F
 	if not isFinite(player.x) or not isFinite(player.z) then
 		return false
 	end
-	return not DungeonLayoutRules.isInsideBossArena(player.x, player.z, layout)
+	return not DungeonLayoutRules.isSafeFromFieldMobs(player.x, player.z, layout)
 end
 
 local function withinLeash(mob: FieldMobState, player: FieldPlayerInput): boolean
@@ -661,6 +713,7 @@ function FieldMobDomain.applyPlayerCleave(
 	local hits: { MobHitEntry } = {}
 	local killedCount = 0
 	local totalHunterExp = 0
+	local totalGoldDrop = 0
 	local droppedEggIds: { number } = {}
 	local droppedItems: { ItemDrop } = {}
 	local stamp = if isFinite(now) then now else 0
@@ -683,6 +736,9 @@ function FieldMobDomain.applyPlayerCleave(
 			if monster ~= nil then
 				if isFinite(monster.hunterExp) then
 					totalHunterExp += monster.hunterExp
+				end
+				if isFinite(monster.goldDrop) and monster.goldDrop > 0 then
+					totalGoldDrop = BigNumberRules.add(totalGoldDrop, monster.goldDrop)
 				end
 				local rolled = FieldMobDomain.rollMonsterDrops(monster, rng)
 				for _, eggId in rolled.droppedEggIds do
@@ -709,6 +765,7 @@ function FieldMobDomain.applyPlayerCleave(
 		hits = hits,
 		killedCount = killedCount,
 		totalHunterExp = totalHunterExp,
+		totalGoldDrop = totalGoldDrop,
 		droppedEggIds = droppedEggIds,
 		droppedItems = droppedItems,
 	}

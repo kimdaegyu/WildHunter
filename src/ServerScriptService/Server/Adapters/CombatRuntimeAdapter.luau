@@ -11,6 +11,7 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local CombatTableLoader = require(ReplicatedStorage.Shared.Config.CombatTableLoader)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
+local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
 local LobbyPvpRules = require(ReplicatedStorage.Shared.Rules.LobbyPvpRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
@@ -47,11 +48,37 @@ local WEAPON_STYLES: { [CombatActionFSM.WeaponType]: WeaponStyle } = {
 	Staff = { size = Vector3.new(0.35, 4.6, 0.35), color = Color3.fromRGB(122, 86, 48) },
 }
 
+type SuperArmorWindow = {
+	startAt: number,
+	endAt: number,
+	dmgMult: number,
+}
+
+export type BossImpactInput = {
+	rawDamage: number,
+	impactType: string?,
+	impactDirX: number?,
+	impactDirZ: number?,
+	knockbackDist: number?,
+	launchHeight: number?,
+	downDurationSec: number?,
+	hitstopSec: number?,
+	cameraShakePreset: string?,
+}
+
+export type BossImpactOutcome = {
+	appliedDamage: number,
+	evaded: boolean,
+	resistedBySuperArmor: boolean,
+	interruptedAction: boolean,
+}
+
 local started = false
 local combatData: CombatTableLoader.LoadedCombatData? = nil
 local requestGate = nil :: RequestGate.RequestGate<number>?
 local actionEvent: RemoteEvent? = nil
 local hitEvent: RemoteEvent? = nil
+local ccEvent: RemoteEvent? = nil
 local actionConnection: RBXScriptConnection? = nil
 local addedConnection: RBXScriptConnection? = nil
 local removingConnection: RBXScriptConnection? = nil
@@ -61,6 +88,8 @@ local states: { [number]: CombatSessionDomain.CombatantState } = {}
 local visuals: { [number]: WeaponVisual } = {}
 local attackUntil: { [number]: number } = {}
 local iframeByUser: { [number]: { startAt: number, endAt: number } } = {}
+local superArmorByUser: { [number]: SuperArmorWindow } = {}
+local ccByUser: { [number]: CombatCcRules.CcState } = {}
 local spawnProtectedUntil: { [number]: number } = {}
 local lastVisualScan = 0
 local rng = Random.new()
@@ -83,7 +112,7 @@ local function ensureRemote(parent: Instance, name: string): RemoteEvent
 	return remote
 end
 
-local function ensureRemotes(): (RemoteEvent, RemoteEvent)
+local function ensureRemotes(): (RemoteEvent, RemoteEvent, RemoteEvent)
 	local existing = ReplicatedStorage:FindFirstChild(RemoteNames.Folder)
 	local folder: Folder
 	if existing ~= nil and existing:IsA("Folder") then
@@ -96,7 +125,9 @@ local function ensureRemotes(): (RemoteEvent, RemoteEvent)
 		folder.Name = RemoteNames.Folder
 		folder.Parent = ReplicatedStorage
 	end
-	return ensureRemote(folder, RemoteNames.CombatAction), ensureRemote(folder, RemoteNames.CombatHitBroadcast)
+	return ensureRemote(folder, RemoteNames.CombatAction),
+		ensureRemote(folder, RemoteNames.CombatHitBroadcast),
+		ensureRemote(folder, RemoteNames.PlayerCcEvent)
 end
 
 local function isWeapon(value: string): boolean
@@ -109,6 +140,8 @@ local function isSlot(value: string): boolean
 		or value == "Normal3"
 		or value == "Charge1"
 		or value == "Charge2"
+		or value == "Charge3"
+		or value == "Tackle"
 		or value == "Special"
 		or value == "Skill1"
 		or value == "Skill2"
@@ -119,6 +152,36 @@ local function readPayload(value: unknown): { [string]: any }?
 		return nil
 	end
 	return value :: { [string]: any }
+end
+
+local function isChargeSlot(slot: string): boolean
+	return slot == "Charge1" or slot == "Charge2" or slot == "Charge3"
+end
+
+-- Client-reported overcharge multiplier, clamped to what the move table allows. Non-charge slots ignore it.
+local function resolveChargeMult(
+	data: CombatTableLoader.LoadedCombatData,
+	weaponType: CombatActionFSM.WeaponType,
+	slot: string,
+	payload: { [string]: any }
+): number?
+	if not isChargeSlot(slot) then
+		return nil
+	end
+	local raw = payload.chargeDamageMult
+	if type(raw) ~= "number" or raw ~= raw or raw >= math.huge or raw <= -math.huge then
+		return nil
+	end
+	local config = data.configsByType[weaponType]
+	local move = if config ~= nil then config.moves[slot :: CombatActionFSM.MoveSlot] else nil
+	local maxMult = 1
+	if move ~= nil and move.overchargeMult ~= nil then
+		local configured = move.overchargeMult
+		if configured == configured and configured < math.huge then
+			maxMult = math.max(1, configured)
+		end
+	end
+	return math.clamp(raw, 1, maxMult)
 end
 
 local function findPart(character: Model, names: { string }): BasePart?
@@ -356,6 +419,7 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 		now = os.clock(),
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
+		chargeDamageMult = resolveChargeMult(data, state.weaponType, moveSlot, payload),
 	})
 	if not result.accepted then
 		return
@@ -388,6 +452,8 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 			isCritical = result.isCritical,
 			evaded = result.evaded,
 			moveSlot = moveSlot,
+			hitstopSec = result.hitstopSec,
+			cameraShakePreset = result.cameraShakePreset,
 		})
 	end
 end
@@ -448,6 +514,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		now = now,
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
+		chargeDamageMult = resolveChargeMult(data, state.weaponType, moveSlot, payload),
 	})
 	if not result.accepted or result.evaded then
 		return
@@ -466,6 +533,8 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		partId = partId,
 		isCritical = result.isCritical,
 		moveSlot = moveSlot,
+		hitstopSec = result.hitstopSec,
+		cameraShakePreset = result.cameraShakePreset,
 	})
 end
 
@@ -527,6 +596,7 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		now = now,
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
+		chargeDamageMult = resolveChargeMult(data, state.weaponType, slot, payload),
 	})
 	if not result.accepted or result.evaded then
 		return
@@ -550,6 +620,8 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		damage = result.damage,
 		isCritical = result.isCritical,
 		moveSlot = slot,
+		hitstopSec = result.hitstopSec,
+		cameraShakePreset = result.cameraShakePreset,
 	})
 end
 
@@ -557,11 +629,160 @@ function CombatRuntimeAdapter.isPlayerInvulnerable(userId: number, now: number):
 	if type(now) ~= "number" or now ~= now or now >= math.huge or now <= -math.huge then
 		return false
 	end
+	local cc = ccByUser[userId]
+	if cc ~= nil and cc.hasIFrame then
+		return true
+	end
 	local window = iframeByUser[userId]
 	if window == nil then
 		return false
 	end
 	return now >= window.startAt and now < window.endAt
+end
+
+local function isFiniteNumber(value: unknown): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+-- Active Tackle super-armor window (if any). dmgMult is the damage fraction taken while armored.
+function CombatRuntimeAdapter.getPlayerSuperArmor(userId: number, now: number): (boolean, number)
+	local window = superArmorByUser[userId]
+	if window == nil or not isFiniteNumber(now) then
+		return false, 1
+	end
+	if now >= window.startAt and now < window.endAt then
+		return true, window.dmgMult
+	end
+	return false, 1
+end
+
+local function ccStateFor(userId: number): CombatCcRules.CcState
+	local state = ccByUser[userId]
+	if state == nil then
+		state = CombatCcRules.createNone()
+		ccByUser[userId] = state
+	end
+	return state
+end
+
+local function canPlayerAct(userId: number): boolean
+	local state = ccByUser[userId]
+	return state == nil or state.canAct
+end
+
+-- Applies a boss impact through CombatCcRules (i-frame evade, Tackle super-armor, or CC) and notifies the client.
+-- Returns nil when the player is already down/airborne (no re-hit chain). Damage is applied by the caller.
+function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: BossImpactInput): BossImpactOutcome?
+	local userId = player.UserId
+	local now = os.clock()
+	local current = ccStateFor(userId)
+	if current.phase == "KnockedDown" or current.phase == "Launched" then
+		return nil
+	end
+	local hasArmor, armorMult = CombatRuntimeAdapter.getPlayerSuperArmor(userId, now)
+	local rawDamage = if isFiniteNumber(input.rawDamage) and input.rawDamage > 0 then input.rawDamage else 0
+	local impactType: CombatCcRules.ImpactType = "Flinch"
+	local requested = input.impactType
+	if
+		requested == "Flinch"
+		or requested == "Knockback"
+		or requested == "Launch"
+		or requested == "Knockdown"
+		or requested == "RoarStun"
+	then
+		impactType = requested :: CombatCcRules.ImpactType
+	end
+	local dirX = if isFiniteNumber(input.impactDirX) then input.impactDirX :: number else 0
+	local dirZ = if isFiniteNumber(input.impactDirZ) then input.impactDirZ :: number else 1
+	local outcome = CombatCcRules.applyImpact(current, {
+		impactType = impactType,
+		rawDamage = rawDamage,
+		impactDir = { x = dirX, z = dirZ },
+		knockbackDist = input.knockbackDist,
+		launchHeight = input.launchHeight,
+		downDurationSec = input.downDurationSec,
+		targetHasIFrame = CombatRuntimeAdapter.isPlayerInvulnerable(userId, now),
+		targetHasSuperArmor = hasArmor,
+		targetSuperArmorDmgMult = armorMult,
+	})
+	ccByUser[userId] = outcome.state
+	if outcome.interruptedAction then
+		-- A real interruption cancels any in-flight Tackle armor and dodge window.
+		superArmorByUser[userId] = nil
+		iframeByUser[userId] = nil
+	end
+
+	local flat = Vector3.new(dirX, 0, dirZ)
+	if flat.Magnitude > 1e-6 then
+		flat = flat.Unit
+	else
+		flat = Vector3.new(0, 0, 1)
+	end
+	local remote = ccEvent
+	if remote ~= nil and player.Parent == Players then
+		remote:FireClient(player, {
+			phase = outcome.state.phase,
+			impactType = impactType,
+			appliedDamage = outcome.appliedDamage,
+			evaded = outcome.evaded,
+			resistedBySuperArmor = outcome.resistedBySuperArmor,
+			interruptedAction = outcome.interruptedAction,
+			impactDirX = flat.X,
+			impactDirZ = flat.Z,
+			knockbackDist = outcome.state.knockbackDist,
+			launchHeight = outcome.state.launchHeight,
+			downDurationSec = outcome.state.downDurationSec,
+			hitstopSec = if isFiniteNumber(input.hitstopSec) then input.hitstopSec else 0,
+			cameraShakePreset = if type(input.cameraShakePreset) == "string" then input.cameraShakePreset else "Medium",
+		})
+	end
+	return {
+		appliedDamage = outcome.appliedDamage,
+		evaded = outcome.evaded,
+		resistedBySuperArmor = outcome.resistedBySuperArmor,
+		interruptedAction = outcome.interruptedAction,
+	}
+end
+
+local function onTackle(player: Player)
+	local data = combatData
+	if data == nil then
+		return
+	end
+	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	local weaponType: CombatActionFSM.WeaponType = if bridge ~= nil then bridge.weaponType else "Greatsword"
+	local config = data.configsByType[weaponType]
+	local move = if config ~= nil then config.moves.Tackle else nil
+	if config == nil or move == nil then
+		return
+	end
+	if IdleLoopAdapter.isCarryingCage(player.UserId) or not canPlayerAct(player.UserId) then
+		return
+	end
+	local rawStart = move.superArmorStartSec or 0
+	local rawEnd = move.superArmorEndSec or 0
+	if not isFiniteNumber(rawStart) or not isFiniteNumber(rawEnd) then
+		return
+	end
+	local speed = config.modifiers.attackSpeedMult
+	if not isFiniteNumber(speed) or speed <= 0 then
+		speed = 1
+	end
+	local saStart = math.max(0, rawStart) / speed
+	local saEnd = math.max(0, rawEnd) / speed
+	if saEnd <= saStart then
+		return
+	end
+	local dmgMult = move.superArmorDmgMult
+	if dmgMult == nil or not isFiniteNumber(dmgMult) then
+		dmgMult = 1
+	end
+	local now = os.clock()
+	superArmorByUser[player.UserId] = {
+		startAt = now + saStart,
+		endAt = now + saEnd,
+		dmgMult = math.clamp(dmgMult :: number, 0, 1),
+	}
 end
 
 local function readTargetUserId(value: unknown): number?
@@ -659,6 +880,7 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 		now = now,
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
+		chargeDamageMult = resolveChargeMult(data, state.weaponType, slot, payload),
 	})
 	if not combatResult.accepted then
 		return
@@ -711,6 +933,8 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 			isCritical = pvpResult.isCritical,
 			evaded = pvpResult.evaded,
 			moveSlot = moveSlot,
+			hitstopSec = combatResult.hitstopSec,
+			cameraShakePreset = combatResult.cameraShakePreset,
 		})
 	end
 end
@@ -782,7 +1006,12 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 	if body == nil then
 		return
 	end
-	if action == "HitDummy" then
+	if action ~= "SwitchWeapon" and not canPlayerAct(player.UserId) then
+		return
+	end
+	if action == "Tackle" then
+		onTackle(player)
+	elseif action == "HitDummy" then
 		onHitDummy(player, body)
 	elseif action == "HitBoss" then
 		onHitBoss(player, body)
@@ -802,6 +1031,9 @@ local function watchPlayer(player: Player)
 		return
 	end
 	characterConnections[player.UserId] = player.CharacterAdded:Connect(function()
+		ccByUser[player.UserId] = nil
+		superArmorByUser[player.UserId] = nil
+		iframeByUser[player.UserId] = nil
 		spawnProtectedUntil[player.UserId] = os.clock() + LobbyPvpRules.DEFAULT_CONFIG.spawnProtectionSec
 		task.defer(function()
 			if player.Parent ~= nil then
@@ -826,6 +1058,8 @@ local function forgetPlayer(player: Player)
 	states[userId] = nil
 	attackUntil[userId] = nil
 	iframeByUser[userId] = nil
+	superArmorByUser[userId] = nil
+	ccByUser[userId] = nil
 	spawnProtectedUntil[userId] = nil
 	if requestGate ~= nil then
 		requestGate:forget(userId)
@@ -842,7 +1076,7 @@ function CombatRuntimeAdapter.init()
 		weapons = TableData.rows("WeaponDataSheet"),
 		weaponMoves = TableData.rows("WeaponMoveDataSheet"),
 	})
-	actionEvent, hitEvent = ensureRemotes()
+	actionEvent, hitEvent, ccEvent = ensureRemotes()
 	requestGate = RequestGate.new({
 		Actions = {
 			SwitchWeapon = 0.2,
@@ -851,6 +1085,7 @@ function CombatRuntimeAdapter.init()
 			HitMobs = 0.1,
 			HitPlayer = 0.1,
 			Dodge = 0.25,
+			Tackle = 0.25,
 		},
 		Capacity = 16,
 		RefillPerSecond = 10,
@@ -865,7 +1100,12 @@ function CombatRuntimeAdapter.init()
 		watchPlayer(player)
 	end
 
-	heartbeatConnection = RunService.Heartbeat:Connect(function()
+	heartbeatConnection = RunService.Heartbeat:Connect(function(dt: number)
+		for userId, ccState in ccByUser do
+			if ccState.phase ~= "None" then
+				ccByUser[userId] = CombatCcRules.step(ccState, dt).state
+			end
+		end
 		local now = os.clock()
 		if now - lastVisualScan < VISUAL_SCAN_SEC then
 			return

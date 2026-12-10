@@ -56,6 +56,8 @@ type ActionFeedback = {
 	ok: boolean,
 	reason: string?,
 	changed: boolean?,
+	goldGained: number?,
+	dismantledCount: number?,
 }
 
 local started = false
@@ -960,6 +962,8 @@ pushState = function(session: Session, feedback: ActionFeedback?)
 		outgoing.actionOk = feedback.ok
 		outgoing.actionReason = feedback.reason
 		outgoing.actionChanged = feedback.changed
+		outgoing.goldGained = feedback.goldGained
+		outgoing.dismantledCount = feedback.dismantledCount
 	end
 	idleStateEvent:FireClient(session.player, outgoing)
 	task.defer(function()
@@ -1157,6 +1161,27 @@ local function readUid(value: unknown): string?
 		return value
 	end
 	return nil
+end
+
+local function readMonsterUids(value: unknown): { string }?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local length = #value
+	if length < 1 or length > 100 then
+		return nil
+	end
+	local uids: { string } = {}
+	local count = 0
+	for index, rawUid in value do
+		local uid = readUid(rawUid)
+		if type(index) ~= "number" or index < 1 or index > length or index % 1 ~= 0 or uid == nil then
+			return nil
+		end
+		uids[index] = uid
+		count += 1
+	end
+	return if count == length then uids else nil
 end
 
 local function readWeapon(value: unknown): MasteryRules.WeaponType?
@@ -1372,6 +1397,47 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 			ok = releasedOk == true and type(nextOrReason) == "table",
 			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
 		}
+	elseif action == "SetMonsterLocked" then
+		local uid = readUid(payload.monsterUid)
+		local locked = payload.locked
+		if uid == nil or type(locked) ~= "boolean" then
+			return
+		end
+		local ok, nextOrReason = IdleSessionDomain.setMonsterLocked(session.profile, uid, locked)
+		if ok and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason)
+		end
+		feedback = { action = action, ok = ok, reason = if type(nextOrReason) == "string" then nextOrReason else nil }
+	elseif action == "DismantleMonsters" or action == "DismantleMonstersByGrade" then
+		local config = requireConfig()
+		if config == nil then
+			return
+		end
+		local ok, nextOrReason, result
+		if action == "DismantleMonsters" then
+			local uids = readMonsterUids(payload.monsterUids)
+			if uids == nil then
+				return
+			end
+			ok, nextOrReason, result = IdleSessionDomain.dismantleMonsters(session.profile, config, uids)
+		else
+			local maxGradeId = payload.maxGradeId
+			if type(maxGradeId) ~= "number" or maxGradeId < 1 or maxGradeId > 5 or maxGradeId % 1 ~= 0 then
+				return
+			end
+			ok, nextOrReason, result =
+				IdleSessionDomain.dismantleMonstersByMaxGrade(session.profile, config, maxGradeId)
+		end
+		if ok and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason)
+		end
+		feedback = {
+			action = action,
+			ok = ok,
+			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+			goldGained = if ok and result ~= nil then result.goldGained else nil,
+			dismantledCount = if ok and result ~= nil then #result.dismantledUids else nil,
+		}
 	end
 	pushState(session, feedback)
 end
@@ -1459,6 +1525,9 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			SwapMonster = 0.25,
 			AutoDeployBest = 0.25,
 			ReleaseMonster = 0.25,
+			SetMonsterLocked = 0.15,
+			DismantleMonsters = 0.25,
+			DismantleMonstersByGrade = 0.35,
 			ExitDummyTrain = 0.25,
 			PlaceCarriedCage = 0.25,
 			StoreCarriedCage = 0.25,
@@ -1721,6 +1790,20 @@ function IdleLoopAdapter.onSessionReady(callback: (player: Player) -> ()): () ->
 			table.remove(sessionReadyListeners, index)
 		end
 	end
+end
+
+function IdleLoopAdapter.grantGold(userId: number, amount: number): boolean
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return false
+	end
+	local granted, nextOrReason = IdleSessionDomain.grantGold(session.profile, amount)
+	if not granted or type(nextOrReason) ~= "table" then
+		return false
+	end
+	commitProfile(session, nextOrReason)
+	pushState(session)
+	return true
 end
 
 function IdleLoopAdapter.grantHunterExp(userId: number, amount: number): (boolean, number, number)

@@ -18,6 +18,7 @@ local CombatTableLoader = require(ReplicatedStorage.Shared.Config.CombatTableLoa
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
+local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SoftAimRules = require(ReplicatedStorage.Shared.Rules.SoftAimRules)
@@ -67,6 +68,9 @@ type Slash = {
 local TEXT_COLOR = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
 local GOLD_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentGold)
 local CYAN_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentCyan)
+local AMBER_COLOR = Color3.fromRGB(245, 158, 11)
+local CRIMSON_COLOR = Color3.fromRGB(239, 68, 68)
+local CHARGE_FLASH_SEC = 0.14
 local DARK_COLOR = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
 local INSET_COLOR = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
 
@@ -141,6 +145,12 @@ local steppedIFrame = false
 local shownIFrame = false
 local idleLatched = false
 local iframeHighlight: Highlight? = nil
+local superArmorHighlight: Highlight? = nil
+local shownSuperArmor = false
+local flashHighlight: Highlight? = nil
+local flashUntil = 0
+local ccState = CombatCcRules.createNone()
+local ccGroundY = 0
 local activeTrack: AnimationTrack? = nil
 local activeAttackClip = false
 local hitstopUntil = 0
@@ -483,6 +493,18 @@ local function showDamage(position: Vector3, amount: number, crit: boolean)
 	popup.part.Parent = fxFolder
 end
 
+local function showTextPopup(position: Vector3, text: string, color: Color3)
+	local popup = acquirePopup()
+	popup.active = true
+	popup.born = os.clock()
+	popup.base = position
+	popup.part.Position = position
+	popup.label.Text = text
+	popup.label.TextColor3 = color
+	popup.label.TextTransparency = 0
+	popup.part.Parent = fxFolder
+end
+
 local function updateFx(now: number)
 	for index = #slashes, 1, -1 do
 		local slash = slashes[index]
@@ -608,13 +630,14 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 	if action == nil then
 		return
 	end
+	local chargeDamageMult = fsmState.lastChargeDamageMult
 	local boss, bossRoot = findLiveBoss(root.Position)
 	if boss ~= nil and bossRoot ~= nil then
 		local reach = CombatTableLoader.reachFor(weaponType) + BOSS_BODY_RADIUS
 		local part, partId = nearestBreakPart(boss, root.Position)
 		local struckPart = part ~= nil and flatDistance(root.Position, part.Position) <= reach
 		if struckPart or flatDistance(root.Position, bossRoot.Position) <= reach then
-			local payload: { [string]: any } = { moveSlot = slot }
+			local payload: { [string]: any } = { moveSlot = slot, chargeDamageMult = chargeDamageMult }
 			if struckPart and partId ~= nil then
 				payload.partId = partId
 			end
@@ -634,6 +657,7 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 					moveSlot = slot,
 					dirX = facing.x,
 					dirZ = facing.z,
+					chargeDamageMult = chargeDamageMult,
 				})
 				return
 			end
@@ -655,6 +679,7 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 		action:FireServer("HitPlayer", {
 			moveSlot = slot,
 			targetUserId = nearest.player.UserId,
+			chargeDamageMult = chargeDamageMult,
 		})
 		return
 	end
@@ -664,7 +689,7 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 		and math.abs(dummy.Position.Y - root.Position.Y) <= 80
 		and withinReach(root.Position, dummy.Position)
 	then
-		action:FireServer("HitDummy", { moveSlot = slot })
+		action:FireServer("HitDummy", { moveSlot = slot, chargeDamageMult = chargeDamageMult })
 	end
 end
 
@@ -714,6 +739,71 @@ playClip = function(clipName: string, slot: CombatActionFSM.MoveSlot?): boolean
 	return true
 end
 
+local function ensureHighlight(existing: Highlight?, name: string, fill: Color3, fillTransparency: number): Highlight?
+	local character = player.Character
+	if character == nil then
+		return nil
+	end
+	if existing ~= nil and existing.Parent == character then
+		return existing
+	end
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local created = Instance.new("Highlight")
+	created.Name = name
+	created.FillColor = fill
+	created.OutlineColor = DARK_COLOR
+	created.FillTransparency = fillTransparency
+	created.OutlineTransparency = 0.15
+	created.Enabled = false
+	created.Parent = character
+	return created
+end
+
+local function setSuperArmorVisual(active: boolean)
+	if not active then
+		if superArmorHighlight ~= nil then
+			superArmorHighlight.Enabled = false
+		end
+		return
+	end
+	superArmorHighlight = ensureHighlight(superArmorHighlight, "CombatSuperArmor", AMBER_COLOR, 0.6)
+	if superArmorHighlight ~= nil then
+		superArmorHighlight.Enabled = true
+	end
+end
+
+local function clearFlash()
+	flashUntil = 0
+	if flashHighlight ~= nil then
+		flashHighlight.Enabled = false
+	end
+end
+
+local function flashCharge(color: Color3)
+	if ClientSettingsStore.get().reducedVfx then
+		return
+	end
+	flashHighlight = ensureHighlight(flashHighlight, "CombatChargeFlash", color, 0.35)
+	if flashHighlight ~= nil then
+		flashHighlight.FillColor = color
+		flashHighlight.Enabled = true
+		flashUntil = os.clock() + CHARGE_FLASH_SEC
+	end
+end
+
+local function popupAbovePlayer(text: string, color: Color3)
+	if not ClientSettingsStore.get().showDamageText then
+		return
+	end
+	local _, bodyRoot = currentBody()
+	if bodyRoot == nil then
+		return
+	end
+	showTextPopup(bodyRoot.Position + Vector3.new(0, 4.2, 0), text, color)
+end
+
 processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSlot?)
 	local slotNow = slotAtStart
 	for _, eventName in events do
@@ -724,7 +814,27 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 				slotNow = move.moveSlot
 				hitSerial += 1
 				playClip(move.animClipName, move.moveSlot)
+				if slotName == "Tackle" then
+					local action = combatAction
+					if action ~= nil then
+						action:FireServer("Tackle", {})
+					end
+				end
 			end
+		elseif string.sub(eventName, 1, 12) == "ChargeFlash:" then
+			local stage = tonumber(string.sub(eventName, 13)) or 1
+			flashCharge(if stage >= 3 then CRIMSON_COLOR elseif stage == 2 then AMBER_COLOR else GOLD_COLOR)
+			SoundManager.playCue("UiClick", { volumeMult = 0.5 + 0.25 * math.clamp(stage, 1, 3) })
+		elseif eventName == "ChargeOvercharged" then
+			flashCharge(CRIMSON_COLOR)
+		elseif eventName == "ChargeCancelled" then
+			-- Releasing the charge for a Tackle chains back into Charging if LMB is still held.
+			chargeArmed = false
+		elseif eventName == "SuperArmorStart" then
+			popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_SuperArmor_Popup), AMBER_COLOR)
+			setSuperArmorVisual(true)
+		elseif eventName == "SuperArmorEnd" then
+			setSuperArmorVisual(false)
 		elseif eventName == "HitStart" then
 			if slotNow ~= nil then
 				onHitWindow(slotNow)
@@ -741,6 +851,9 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 end
 
 submit = function(inputType: CombatActionFSM.InputType)
+	if not ccState.canAct and inputType ~= "ChargeCancel" then
+		return
+	end
 	if isCarryingCage() and inputType ~= "Dodge" and inputType ~= "ChargeCancel" then
 		return
 	end
@@ -754,6 +867,9 @@ submit = function(inputType: CombatActionFSM.InputType)
 end
 
 local function submitDodge()
+	if not ccState.canAct then
+		return
+	end
 	attackHeld = false
 	chargeArmed = false
 	pressConsumed = false
@@ -765,7 +881,7 @@ local function submitDodge()
 end
 
 local function beginAttack(input: InputObject)
-	if isCarryingCage() or attackHeld or fsmState.phase == "Charging" then
+	if isCarryingCage() or not ccState.canAct or attackHeld or fsmState.phase == "Charging" then
 		return
 	end
 	heldInput = input
@@ -799,15 +915,13 @@ local function releaseAttack()
 	submit("NormalAttack")
 end
 
-local function interruptAttackForCarry()
-	if not isCarryingCage() then
-		return
-	end
+-- Drops any in-flight attack/charge and buffered input without resetting gauge or cooldowns.
+local function forceIdleCombat()
 	attackHeld = false
 	chargeArmed = false
 	pressConsumed = false
 	heldInput = nil
-	if fsmState.phase == "Attacking" or fsmState.phase == "Charging" then
+	if fsmState.phase == "Attacking" or fsmState.phase == "Charging" or fsmState.phase == "Dodging" then
 		-- Drop the in-flight move and any buffered attack without resetting gauge or cooldowns.
 		fsmState.phase = "Idle"
 		fsmState.activeMove = nil
@@ -816,12 +930,24 @@ local function interruptAttackForCarry()
 		fsmState.buffered = nil
 		fsmState.hitActive = false
 		fsmState.movedDistInPhase = 0
+		fsmState.hasSuperArmor = false
+		fsmState.superArmorDmgMult = 1
+		fsmState.chargeStep = 0
 		idleLatched = false
 	end
+	setSuperArmorVisual(false)
+	clearFlash()
 	if activeAttackClip then
 		clipSerial += 1
 		stopTrack()
 	end
+end
+
+local function interruptAttackForCarry()
+	if not isCarryingCage() then
+		return
+	end
+	forceIdleCombat()
 end
 
 local function switchWeapon(nextWeapon: CombatActionFSM.WeaponType)
@@ -919,6 +1045,11 @@ then
 end
 combatAction = actionRemote :: RemoteEvent
 local combatHits = hitRemote :: RemoteEvent
+-- Optional: whitebox/legacy servers without CC simply never fire it.
+local ccRemoteInstance = remotes:WaitForChild(RemoteNames.PlayerCcEvent, 5)
+local ccRemote: RemoteEvent? = if ccRemoteInstance ~= nil and ccRemoteInstance:IsA("RemoteEvent")
+	then ccRemoteInstance
+	else nil
 
 local function fireAction(action: string, payload: { [string]: any })
 	combatAction:FireServer(action, payload)
@@ -1060,6 +1191,22 @@ local chargeBar = ProgressBar.create({
 	initialRatio = 0,
 })
 
+-- Stage markers (Charge1/Charge2) on the 3-stage bar. Charge3 is the bar's goal.
+local CHARGE_STAGE_SLOTS: { CombatActionFSM.MoveSlot } = { "Charge1", "Charge2" }
+local chargeTicks: { Frame } = {}
+for index, _ in CHARGE_STAGE_SLOTS do
+	local tick = Instance.new("Frame")
+	tick.Name = "ChargeTick" .. tostring(index)
+	tick.AnchorPoint = Vector2.new(0.5, 0)
+	tick.Size = UDim2.new(0, 3, 1, 0)
+	tick.BackgroundColor3 = GOLD_COLOR
+	tick.BorderSizePixel = 0
+	tick.ZIndex = 4
+	tick.Visible = false
+	tick.Parent = chargeBar.root
+	table.insert(chargeTicks, tick)
+end
+
 type WeaponChip = {
 	weaponType: CombatActionFSM.WeaponType,
 	handle: PopButton.PopButtonHandle,
@@ -1198,6 +1345,10 @@ local touchSkill2 = makeTouchButton(
 		submit("Skill2")
 	end
 )
+-- 68x68 at the bottom-left of the pad: clear of Attack, Dodge, Special, Skill1, and Skill2.
+local touchTackle = makeTouchButton("TouchTackle", UDim2.new(1, -224, 1, -8), Vector2.new(68, 68), "Action", function()
+	submit("Tackle")
+end)
 
 local function isPointer(input: InputObject): boolean
 	return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
@@ -1234,15 +1385,24 @@ local function updateHud()
 	local maxGauge = config.gaugeMax
 	local gaugeRatio = if maxGauge > 0 then math.clamp(fsmState.combatGauge / maxGauge, 0, 1) else 0
 	gaugeBar:setRatio(gaugeRatio, true)
-	local chargeMove = config.moves.Charge2
-	local chargeGoal = if chargeMove ~= nil
-		then math.max(chargeMove.chargeSec * config.modifiers.chargeTimeMult, 0.05)
-		else 1
+	local chargeMove = config.moves.Charge3 or config.moves.Charge2
+	local chargeMult = config.modifiers.chargeTimeMult
+	local chargeGoal = if chargeMove ~= nil then math.max(chargeMove.chargeSec * chargeMult, 0.05) else 1
 	local chargeRatio = if fsmState.phase == "Charging"
 		then math.clamp(fsmState.chargeElapsed / chargeGoal, 0, 1)
 		else 0
 	chargeBar:setRatio(chargeRatio, true)
 	chargeLabel.Visible = fsmState.phase == "Charging"
+	for index, tick in chargeTicks do
+		local stageMove = config.moves[CHARGE_STAGE_SLOTS[index]]
+		if stageMove ~= nil and chargeMove ~= nil and chargeGoal > 0 then
+			tick.Visible = true
+			tick.Position = UDim2.fromScale(math.clamp(stageMove.chargeSec * chargeMult / chargeGoal, 0, 1), 0)
+		else
+			tick.Visible = false
+		end
+	end
+	touchTackle.root.Visible = config.moves.Tackle ~= nil
 
 	for _, chip in chips do
 		showVariant(chip.handle, if chip.weaponType == weaponType then "Reward" else "Neutral")
@@ -1285,6 +1445,7 @@ local function updateHud()
 	touchSpecial:setText(Localization.getText(LocalizationKeys.Combat_Special_Btn))
 	touchSkill1:setText(Localization.getText(LocalizationKeys.Combat_Skill1_Btn))
 	touchSkill2:setText(Localization.getText(LocalizationKeys.Combat_Skill2_Btn))
+	touchTackle:setText(Localization.getText(LocalizationKeys.Combat_Tackle_Btn))
 end
 
 local function applyInputMode(mode: InputMode.Mode)
@@ -1303,13 +1464,24 @@ local stopLocale = Localization.onChanged(function()
 	updateHud()
 end)
 
-local function triggerHitstop(event: CombatFeelRules.FeedbackEvent)
-	local hitstop = CombatFeelRules.getHitstop(event, ClientSettingsStore.get().reducedVfx)
-	if hitstop.durationSec > 0 and activeTrack ~= nil and activeTrack.IsPlaying then
-		activeTrack:AdjustSpeed(hitstop.timeScale)
-		hitstopUntil = math.max(hitstopUntil, os.clock() + hitstop.durationSec)
-		hitstopActive = true
+-- Freezes the active clip plus local FSM/movement stepping for the spec's duration.
+local function applyHitstop(hitstop: CombatFeelRules.HitstopSpec)
+	if hitstop.durationSec <= 0 then
+		return
 	end
+	local trackPlaying = activeTrack ~= nil and activeTrack.IsPlaying
+	if not trackPlaying and fsmState.phase == "Idle" and ccState.phase == "None" then
+		return
+	end
+	if activeTrack ~= nil and trackPlaying then
+		activeTrack:AdjustSpeed(hitstop.timeScale)
+	end
+	hitstopUntil = math.max(hitstopUntil, os.clock() + hitstop.durationSec)
+	hitstopActive = true
+end
+
+local function triggerHitstop(event: CombatFeelRules.FeedbackEvent)
+	applyHitstop(CombatFeelRules.getHitstop(event, ClientSettingsStore.get().reducedVfx))
 end
 
 local function triggerShake(event: CombatFeelRules.FeedbackEvent)
@@ -1323,15 +1495,7 @@ local function resetCameraOffset(extra: Humanoid?)
 end
 
 local function showEvadePopup(position: Vector3)
-	local popup = acquirePopup()
-	popup.active = true
-	popup.born = os.clock()
-	popup.base = position
-	popup.part.Position = position
-	popup.label.Text = Localization.getText(LocalizationKeys.Combat_Evaded_Popup)
-	popup.label.TextColor3 = CYAN_COLOR
-	popup.label.TextTransparency = 0
-	popup.part.Parent = fxFolder
+	showTextPopup(position, Localization.getText(LocalizationKeys.Combat_Evaded_Popup), CYAN_COLOR)
 end
 
 local function onHitBroadcast(payload: unknown)
@@ -1374,15 +1538,30 @@ local function onHitBroadcast(payload: unknown)
 	local moveSlot = body.moveSlot
 	local cue: CombatFeelRules.SfxCueId = if isCrit
 		then "HitCrit"
-		elseif moveSlot == "Charge1" or moveSlot == "Charge2" or moveSlot == "Special" then "HitHeavy"
+		elseif
+			moveSlot == "Charge1"
+			or moveSlot == "Charge2"
+			or moveSlot == "Charge3"
+			or moveSlot == "Special"
+		then "HitHeavy"
 		else "HitLight"
 	SoundManager.playCue(cue, {
 		volumeMult = if isLocalAttacker then 1.0 else 0.55,
 		position = position,
 	})
 	if isLocalAttacker then
-		triggerHitstop(event)
-		triggerShake(event)
+		-- Per-move feel from the server (HitstopSec / CameraShakePreset); legacy payloads fall back to the event table.
+		local moveHitstop = readFinite(body.hitstopSec)
+		if moveHitstop ~= nil then
+			applyHitstop(CombatFeelRules.getHitstopForSeconds(moveHitstop, settings.reducedVfx))
+		else
+			triggerHitstop(event)
+		end
+		if type(body.cameraShakePreset) == "string" then
+			CameraShakeDriver.triggerPreset(body.cameraShakePreset)
+		else
+			triggerShake(event)
+		end
 	end
 	if isLocalDefender then
 		triggerShake("PlayerDamaged")
@@ -1390,7 +1569,82 @@ local function onHitBroadcast(payload: unknown)
 	end
 end
 
+local ccClipShown = ""
+
+local function ccImpactTypeFor(body: { [string]: any }): CombatCcRules.ImpactType
+	local impactType = body.impactType
+	if
+		impactType == "Flinch"
+		or impactType == "Knockback"
+		or impactType == "Launch"
+		or impactType == "Knockdown"
+		or impactType == "RoarStun"
+	then
+		return impactType :: CombatCcRules.ImpactType
+	end
+	local phase = body.phase
+	if phase == "Launched" then
+		return "Launch"
+	elseif phase == "KnockedDown" then
+		return "Knockdown"
+	elseif phase == "Knockback" then
+		return "Knockback"
+	elseif phase == "RoarStun" then
+		return "RoarStun"
+	end
+	return "Flinch"
+end
+
+-- Server-authoritative boss impact on this player: evade / super-armor popups or a mirrored CC state.
+local function onCcEvent(payload: unknown)
+	if type(payload) ~= "table" then
+		return
+	end
+	local body = payload :: { [string]: any }
+	local settings = ClientSettingsStore.get()
+	if body.evaded == true then
+		popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_Evaded_Popup), CYAN_COLOR)
+		SoundManager.playCue("Evade")
+		return
+	end
+	local preset = if type(body.cameraShakePreset) == "string" then body.cameraShakePreset else "Medium"
+	local hitstop = CombatFeelRules.getHitstopForSeconds(readFinite(body.hitstopSec), settings.reducedVfx)
+	if body.resistedBySuperArmor == true then
+		popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_SuperArmor_Popup), AMBER_COLOR)
+		CameraShakeDriver.triggerPreset(preset)
+		SoundManager.playCue("PlayerDamaged")
+		applyHitstop(hitstop)
+		return
+	end
+	CameraShakeDriver.triggerPreset(preset)
+	SoundManager.playCue("PlayerDamaged")
+	if body.interruptedAction ~= true then
+		return
+	end
+	local outcome = CombatCcRules.applyImpact(CombatCcRules.createNone(), {
+		impactType = ccImpactTypeFor(body),
+		rawDamage = readFinite(body.appliedDamage) or 0,
+		impactDir = { x = readFinite(body.impactDirX) or 0, z = readFinite(body.impactDirZ) or 1 },
+		knockbackDist = readFinite(body.knockbackDist),
+		launchHeight = readFinite(body.launchHeight),
+		downDurationSec = readFinite(body.downDurationSec),
+	})
+	if not outcome.interruptedAction then
+		return
+	end
+	ccState = outcome.state
+	local _, bodyRoot = currentBody()
+	ccGroundY = if bodyRoot ~= nil then bodyRoot.Position.Y else 0
+	forceIdleCombat()
+	ccClipShown = ccState.animClipName
+	playClip(ccClipShown, nil)
+	applyHitstop(hitstop)
+end
+
 track(combatHits.OnClientEvent:Connect(onHitBroadcast))
+if ccRemote ~= nil then
+	track(ccRemote.OnClientEvent:Connect(onCcEvent))
+end
 track(player:GetAttributeChangedSignal("CarryingCage"):Connect(interruptAttackForCarry))
 
 track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
@@ -1401,7 +1655,13 @@ track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProce
 		beginAttack(input)
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.Q then
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		submit("Tackle")
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.C then
+		submit("Tackle")
+	elseif input.KeyCode == Enum.KeyCode.Q then
 		submit("Special")
 	elseif input.KeyCode == Enum.KeyCode.E then
 		submit("Skill1")
@@ -1453,6 +1713,19 @@ track(player.CharacterAdded:Connect(function(character: Model)
 		iframeHighlight:Destroy()
 		iframeHighlight = nil
 	end
+	if superArmorHighlight ~= nil then
+		superArmorHighlight:Destroy()
+		superArmorHighlight = nil
+	end
+	if flashHighlight ~= nil then
+		flashHighlight:Destroy()
+		flashHighlight = nil
+	end
+	shownSuperArmor = false
+	flashUntil = 0
+	ccState = CombatCcRules.createNone()
+	ccClipShown = ""
+	forceIdleCombat()
 	resetCameraOffset(character:FindFirstChildOfClass("Humanoid"))
 end))
 
@@ -1468,7 +1741,21 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 			activeTrack:AdjustSpeed(1)
 		end
 	end
+	if flashHighlight ~= nil and flashHighlight.Enabled and os.clock() >= flashUntil then
+		flashHighlight.Enabled = false
+	end
 	local humanoid, rootPart = currentBody()
+	if hitstopActive then
+		-- Hitstop: the clip is slowed above; FSM, CC and movement stepping all freeze until it ends.
+		if rootPart ~= nil then
+			local velocity = rootPart.AssemblyLinearVelocity
+			rootPart.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
+		end
+		CameraShakeDriver.step(dt, humanoid)
+		updateHud()
+		updateFx(os.clock())
+		return
+	end
 	if fsmState.phase == "Idle" and rootPart ~= nil then
 		local targets, aimConfig = aimContext(rootPart)
 		if aimConfig.origin ~= nil then
@@ -1484,8 +1771,10 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 			end
 		end
 	end
-	if attackHeld and not chargeArmed and not pressConsumed and fsmState.phase == "Idle" then
-		if os.clock() - attackDownAt >= HOLD_SEC then
+	if attackHeld and not chargeArmed and not pressConsumed and ccState.canAct then
+		local chainingFromTackle = fsmState.phase == "Attacking" and fsmState.activeMove == "Tackle"
+		if (fsmState.phase == "Idle" or chainingFromTackle) and os.clock() - attackDownAt >= HOLD_SEC then
+			-- Hold LMB -> Tackle -> keep holding: the FSM buffers ChargeStart until the Tackle's combo window.
 			submit("ChargeStart")
 			chargeArmed = fsmState.phase == "Charging"
 		end
@@ -1509,12 +1798,40 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 	else
 		idleLatched = false
 	end
-	local iframe = markerIFrame or steppedIFrame
+	local iframe = markerIFrame or steppedIFrame or ccState.hasIFrame
 	if iframe ~= shownIFrame then
 		shownIFrame = iframe
 		setIFrameVisual(iframe)
 	end
-	applyMovement(humanoid, rootPart, stepped, dt)
+	if stepped.hasSuperArmor ~= shownSuperArmor then
+		shownSuperArmor = stepped.hasSuperArmor
+		setSuperArmorVisual(shownSuperArmor)
+	end
+	if ccState.phase ~= "None" then
+		local cc = CombatCcRules.step(ccState, dt)
+		ccState = cc.state
+		if ccState.animClipName ~= ccClipShown then
+			ccClipShown = ccState.animClipName
+			if ccClipShown ~= "" then
+				playClip(ccClipShown, nil)
+			else
+				stopTrack()
+			end
+		end
+		if humanoid ~= nil and rootPart ~= nil then
+			humanoid.WalkSpeed = 0
+			humanoid.AutoRotate = false
+			if dt > 0 then
+				local velocityY = rootPart.AssemblyLinearVelocity.Y
+				if ccState.phase == "Launched" then
+					velocityY = math.clamp((ccGroundY + cc.heightY - rootPart.Position.Y) / dt, -120, 120)
+				end
+				rootPart.AssemblyLinearVelocity = Vector3.new(cc.displacementX / dt, velocityY, cc.displacementZ / dt)
+			end
+		end
+	else
+		applyMovement(humanoid, rootPart, stepped, dt)
+	end
 	CameraShakeDriver.step(dt, humanoid)
 	updateHud()
 	updateFx(os.clock())
@@ -1546,6 +1863,14 @@ local function cleanup()
 	if iframeHighlight ~= nil then
 		iframeHighlight:Destroy()
 		iframeHighlight = nil
+	end
+	if superArmorHighlight ~= nil then
+		superArmorHighlight:Destroy()
+		superArmorHighlight = nil
+	end
+	if flashHighlight ~= nil then
+		flashHighlight:Destroy()
+		flashHighlight = nil
 	end
 	if fxFolder.Parent ~= nil then
 		fxFolder:Destroy()

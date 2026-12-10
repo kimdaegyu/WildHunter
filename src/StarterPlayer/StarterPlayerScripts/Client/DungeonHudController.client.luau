@@ -55,6 +55,7 @@ type BossHud = {
 	monsterId: number,
 	nameKey: string,
 	phase: string,
+	isEnraged: boolean,
 	hp: number,
 	maxHp: number,
 	stunAccum: number,
@@ -66,14 +67,52 @@ type BossHud = {
 	parts: { BossPartRow },
 }
 
+type PreviewCage = {
+	nameKey: string,
+	chancePct: number,
+}
+
+type PreviewMaterial = {
+	nameKey: string,
+	minCount: number,
+	maxCount: number,
+	chancePct: number,
+}
+
+type PreviewPart = {
+	partId: string,
+	nameKey: string,
+	count: number,
+}
+
+type PreviewAccessory = {
+	nameKey: string,
+	dropSharePct: number,
+}
+
+type BossPreview = {
+	floorNameKey: string,
+	unlockHunterLv: number,
+	bossNameKey: string,
+	baseHp: number,
+	goldDrop: number,
+	hunterExp: number,
+	captureCage: PreviewCage?,
+	materials: { PreviewMaterial },
+	partBreakRewards: { PreviewPart },
+	accessories: { PreviewAccessory },
+}
+
 type DungeonSync = {
 	hunterLevel: number,
 	activeFloor: number?,
 	inBossZone: boolean,
 	openSelector: boolean,
+	openBossPreview: boolean,
 	entryBlockReason: string?,
 	floors: { FloorRow },
 	boss: BossHud?,
+	bossPreview: BossPreview?,
 }
 
 type PartSlot = {
@@ -222,6 +261,7 @@ local function readBoss(value: unknown): BossHud?
 		monsterId = monsterId,
 		nameKey = nameKey,
 		phase = phase,
+		isEnraged = row.isEnraged == true,
 		hp = hp,
 		maxHp = maxHp,
 		stunAccum = stunAccum,
@@ -231,6 +271,116 @@ local function readBoss(value: unknown): BossHud?
 		barrierActive = row.barrierActive == true,
 		respawnRemainingSec = respawnRemainingSec,
 		parts = parts,
+	}
+end
+
+local function readPreviewCage(value: unknown): PreviewCage?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	local nameKey = readString(row.nameKey)
+	local chancePct = readNumber(row.chancePct)
+	if nameKey == nil or chancePct == nil then
+		return nil
+	end
+	return { nameKey = nameKey, chancePct = chancePct }
+end
+
+local function readPreviewMaterials(value: unknown): { PreviewMaterial }
+	local list: { PreviewMaterial } = {}
+	if type(value) ~= "table" then
+		return list
+	end
+	for _, entry in value :: { any } do
+		if type(entry) == "table" then
+			local row = entry :: { [string]: any }
+			local nameKey = readString(row.nameKey)
+			local minCount = readNumber(row.minCount)
+			local maxCount = readNumber(row.maxCount)
+			local chancePct = readNumber(row.chancePct)
+			if nameKey ~= nil and minCount ~= nil and maxCount ~= nil and chancePct ~= nil then
+				table.insert(list, {
+					nameKey = nameKey,
+					minCount = minCount,
+					maxCount = maxCount,
+					chancePct = chancePct,
+				})
+			end
+		end
+	end
+	return list
+end
+
+local function readPreviewParts(value: unknown): { PreviewPart }
+	local list: { PreviewPart } = {}
+	if type(value) ~= "table" then
+		return list
+	end
+	for _, entry in value :: { any } do
+		if type(entry) == "table" then
+			local row = entry :: { [string]: any }
+			local partId = readString(row.partId)
+			local nameKey = readString(row.nameKey)
+			local count = readNumber(row.count)
+			if partId ~= nil and nameKey ~= nil and count ~= nil then
+				table.insert(list, { partId = partId, nameKey = nameKey, count = count })
+			end
+		end
+	end
+	return list
+end
+
+local function readPreviewAccessories(value: unknown): { PreviewAccessory }
+	local list: { PreviewAccessory } = {}
+	if type(value) ~= "table" then
+		return list
+	end
+	for _, entry in value :: { any } do
+		if type(entry) == "table" then
+			local row = entry :: { [string]: any }
+			local nameKey = readString(row.nameKey)
+			local dropSharePct = readNumber(row.dropSharePct)
+			if nameKey ~= nil and dropSharePct ~= nil then
+				table.insert(list, { nameKey = nameKey, dropSharePct = dropSharePct })
+			end
+		end
+	end
+	return list
+end
+
+local function readBossPreview(value: unknown): BossPreview?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	local floorNameKey = readString(row.floorNameKey)
+	local unlockHunterLv = readNumber(row.unlockHunterLv)
+	local bossNameKey = readString(row.bossNameKey)
+	local baseHp = readNumber(row.baseHp)
+	local goldDrop = readNumber(row.goldDrop)
+	local hunterExp = readNumber(row.hunterExp)
+	if
+		floorNameKey == nil
+		or unlockHunterLv == nil
+		or bossNameKey == nil
+		or baseHp == nil
+		or goldDrop == nil
+		or hunterExp == nil
+	then
+		return nil
+	end
+	return {
+		floorNameKey = floorNameKey,
+		unlockHunterLv = unlockHunterLv,
+		bossNameKey = bossNameKey,
+		baseHp = baseHp,
+		goldDrop = goldDrop,
+		hunterExp = hunterExp,
+		captureCage = readPreviewCage(row.captureCage),
+		materials = readPreviewMaterials(row.materials),
+		partBreakRewards = readPreviewParts(row.partBreakRewards),
+		accessories = readPreviewAccessories(row.accessories),
 	}
 end
 
@@ -261,9 +411,11 @@ local function readSync(value: unknown): DungeonSync?
 		activeFloor = activeFloor,
 		inBossZone = row.inBossZone == true,
 		openSelector = row.openSelector == true,
+		openBossPreview = row.openBossPreview == true,
 		entryBlockReason = readString(row.entryBlockReason),
 		floors = floors,
 		boss = readBoss(row.boss),
+		bossPreview = readBossPreview(row.bossPreview),
 	}
 end
 
@@ -398,6 +550,154 @@ padding.PaddingBottom = UDim.new(0, 8)
 padding.PaddingLeft = UDim.new(0, 8)
 padding.PaddingRight = UDim.new(0, 8)
 padding.Parent = scroll
+
+local previewModal = ModalShell.create({
+	name = "BossPreviewModal",
+	parent = root,
+	width = 1080,
+	height = 760,
+	title = "",
+	onClose = function()
+		SoundManager.playCue("UiClose")
+	end,
+})
+
+local previewScroll = Instance.new("ScrollingFrame")
+previewScroll.Name = "BossPreviewBody"
+previewScroll.BackgroundTransparency = 1
+previewScroll.BorderSizePixel = 0
+previewScroll.Size = UDim2.fromScale(1, 1)
+previewScroll.CanvasSize = UDim2.new()
+previewScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+previewScroll.ScrollBarThickness = 8
+previewScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+previewScroll.ZIndex = 3
+previewScroll.Parent = previewModal.content
+
+local previewList = Instance.new("UIListLayout")
+previewList.Padding = UDim.new(0, 6)
+previewList.SortOrder = Enum.SortOrder.LayoutOrder
+previewList.Parent = previewScroll
+
+local previewPadding = Instance.new("UIPadding")
+previewPadding.PaddingTop = UDim.new(0, 4)
+previewPadding.PaddingBottom = UDim.new(0, 8)
+previewPadding.PaddingLeft = UDim.new(0, 4)
+previewPadding.PaddingRight = UDim.new(0, 8)
+previewPadding.Parent = previewScroll
+
+local previewOrder = 0
+
+local function clearPreviewLines()
+	for _, child in previewScroll:GetChildren() do
+		if child:IsA("TextLabel") then
+			child:Destroy()
+		end
+	end
+	previewOrder = 0
+end
+
+local function addPreviewLine(text: string, color: Color3, height: number)
+	previewOrder += 1
+	local label = Instance.new("TextLabel")
+	label.Name = "PreviewLine"
+	label.LayoutOrder = previewOrder
+	label.BackgroundTransparency = 1
+	label.BorderSizePixel = 0
+	label.Size = UDim2.new(1, -8, 0, height)
+	label.Font = Enum.Font.GothamBold
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextColor3 = color
+	label.Text = text
+	label.TextWrapped = true
+	label.AutoLocalize = false
+	label.ZIndex = 4
+	ResponsiveCanvas.fitText(label, 24, 20)
+	UITheme.applyStroke(label, strokeColor, UIThemeTokens.STROKES.text, 0)
+	label.Parent = previewScroll
+end
+
+local function formatPct(value: number): string
+	return string.format("%.1f%%", value)
+end
+
+local function renderBossPreview(preview: BossPreview)
+	clearPreviewLines()
+	previewModal:setTitle(Localization.getText(LocalizationKeys.Boss_Preview_Title))
+	previewModal:setBadge(Localization.getText(preview.floorNameKey))
+	addPreviewLine(Localization.getText(preview.bossNameKey), textColor, 36)
+	addPreviewLine(Localization.getText(preview.floorNameKey), mutedColor, 28)
+	addPreviewLine(
+		Localization.getText(LocalizationKeys.Dungeon_LockedLv_Label, nil, {
+			level = math.floor(preview.unlockHunterLv + 0.5),
+		}),
+		mutedColor,
+		28
+	)
+	addPreviewLine(
+		Localization.getText(LocalizationKeys.Equip_Stat_HP, nil, {
+			value = math.floor(preview.baseHp + 0.5),
+		}),
+		textColor,
+		28
+	)
+	addPreviewLine(Localization.getText(LocalizationKeys.Boss_Preview_Rewards), goldColor, 32)
+	addPreviewLine(
+		Localization.getText(LocalizationKeys.Common_GoldAmount, nil, {
+			amount = math.floor(preview.goldDrop + 0.5),
+		}),
+		goldColor,
+		28
+	)
+	addPreviewLine(
+		Localization.getText(LocalizationKeys.Loot_ExpGain, nil, {
+			amount = math.floor(preview.hunterExp + 0.5),
+		}),
+		cyanColor,
+		28
+	)
+	local cage = preview.captureCage
+	if cage ~= nil then
+		addPreviewLine(
+			Localization.getText(LocalizationKeys.Boss_Preview_CageDrop)
+				.. "  "
+				.. Localization.getText(cage.nameKey)
+				.. "  "
+				.. formatPct(cage.chancePct),
+			textColor,
+			28
+		)
+	end
+	for _, material in preview.materials do
+		addPreviewLine(
+			Localization.getText(material.nameKey)
+				.. string.format("  %d-%d  ", math.floor(material.minCount), math.floor(material.maxCount))
+				.. formatPct(material.chancePct),
+			textColor,
+			28
+		)
+	end
+	addPreviewLine(Localization.getText(LocalizationKeys.Boss_Preview_PartBreaks), goldColor, 32)
+	for _, part in preview.partBreakRewards do
+		local partKey = PART_KEYS[part.partId]
+		local partName = if partKey ~= nil then Localization.getText(partKey) else part.partId
+		local rewardName = if part.nameKey ~= "" then Localization.getText(part.nameKey) else ""
+		addPreviewLine(
+			partName .. "  " .. rewardName .. string.format("  x%d", math.floor(part.count + 0.5)),
+			textColor,
+			28
+		)
+	end
+	addPreviewLine(Localization.getText(LocalizationKeys.Boss_Preview_Accessories), goldColor, 32)
+	for _, accessory in preview.accessories do
+		addPreviewLine(
+			Localization.getText(accessory.nameKey) .. "  " .. formatPct(accessory.dropSharePct),
+			textColor,
+			28
+		)
+	end
+end
 
 local bossPanel = Instance.new("Frame")
 bossPanel.Name = "BossHud"
@@ -752,6 +1052,9 @@ local function phasePresentation(boss: BossHud): (string, Color3)
 	if boss.phase == "Telegraph" then
 		return Localization.getText(LocalizationKeys.Boss_Phase_Telegraph), crimsonColor
 	end
+	if boss.isEnraged then
+		return Localization.getText(LocalizationKeys.Boss_Phase_Enraged), crimsonColor
+	end
 	if boss.barrierActive then
 		return Localization.getText(LocalizationKeys.Boss_ArenaLocked_Label), crimsonColor
 	end
@@ -848,6 +1151,7 @@ local function cleanup()
 	end
 	menuButton:destroy()
 	modal:destroy()
+	previewModal:destroy()
 	canvas.destroy()
 end
 
@@ -908,6 +1212,13 @@ track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 	end
 	prevBossSnapshot = nextBoss
 	render(false)
+	if parsed.bossPreview ~= nil and (parsed.openBossPreview or previewModal:isOpen()) then
+		renderBossPreview(parsed.bossPreview)
+	end
+	if parsed.openBossPreview and parsed.bossPreview ~= nil and not previewModal:isOpen() then
+		previewModal:open()
+		SoundManager.playCue("UiOpen")
+	end
 	if parsed.openSelector and not modal:isOpen() then
 		modal:open()
 		SoundManager.playCue("UiOpen")
@@ -918,6 +1229,10 @@ local stopLocale = Localization.onChanged(function()
 	builtSignature = ""
 	render(true)
 	refreshCalloutText()
+	local sync = latest
+	if sync ~= nil and sync.bossPreview ~= nil and previewModal:isOpen() then
+		renderBossPreview(sync.bossPreview)
+	end
 end)
 track(script.Destroying:Connect(function()
 	stopLocale()

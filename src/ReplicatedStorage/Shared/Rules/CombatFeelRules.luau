@@ -42,6 +42,8 @@ export type SfxCuePolicy = {
 	volumeScale: number,
 }
 
+export type CameraShakePreset = "None" | "Light" | "Medium" | "Heavy" | "Ultra"
+
 export type ActiveShake = {
 	amplitudeStuds: number,
 	durationSec: number,
@@ -53,6 +55,7 @@ local CombatFeelRules = {
 	MAX_ACTIVE_VOICES = 14,
 	MAX_PER_ROW_VOICES = 3,
 	MAX_HITSTOP_SEC = 0.085,
+	MAX_MOVE_HITSTOP_SEC = 0.12,
 	MAX_SHAKE_AMPLITUDE = 1.25,
 }
 
@@ -88,6 +91,14 @@ local SHAKE: { [string]: ShakeProfile } = {
 	BossKnockdown = { amplitudeStuds = 0.62, durationSec = 0.26, frequencyHz = 20 },
 	PlayerDamaged = { amplitudeStuds = 0.42, durationSec = 0.18, frequencyHz = 24 },
 	PvpEvade = { amplitudeStuds = 0.1, durationSec = 0.08, frequencyHz = 30 },
+}
+
+local PRESET_SHAKE: { [string]: ShakeProfile } = {
+	None = { amplitudeStuds = 0, durationSec = 0, frequencyHz = 0 },
+	Light = { amplitudeStuds = 0.14, durationSec = 0.1, frequencyHz = 26 },
+	Medium = { amplitudeStuds = 0.3, durationSec = 0.15, frequencyHz = 24 },
+	Heavy = { amplitudeStuds = 0.55, durationSec = 0.22, frequencyHz = 22 },
+	Ultra = { amplitudeStuds = 0.85, durationSec = 0.3, frequencyHz = 20 },
 }
 
 local SFX_POLICIES: { [string]: SfxCuePolicy } = {
@@ -160,6 +171,55 @@ function CombatFeelRules.getShakeImpulse(
 		amplitudeStuds = clampRange(amplitude, 0, CombatFeelRules.MAX_SHAKE_AMPLITUDE),
 		durationSec = profile.durationSec,
 		frequencyHz = profile.frequencyHz,
+	}
+end
+
+-- Per-move camera shake from a data-driven preset name. Unknown presets and cameraShake == false yield zero.
+function CombatFeelRules.getShakeForPreset(
+	preset: CameraShakePreset | string?,
+	cameraShake: boolean?,
+	reducedVfx: boolean?
+): ShakeImpulse
+	local profile = if type(preset) == "string" then PRESET_SHAKE[preset] else nil
+	if cameraShake == false or profile == nil then
+		return {
+			amplitudeStuds = 0,
+			durationSec = 0,
+			frequencyHz = 0,
+		}
+	end
+	local amplitude = profile.amplitudeStuds
+	if reducedVfx == true then
+		amplitude *= REDUCED_SHAKE_FACTOR
+	end
+	return {
+		amplitudeStuds = clampRange(amplitude, 0, CombatFeelRules.MAX_SHAKE_AMPLITUDE),
+		durationSec = profile.durationSec,
+		frequencyHz = profile.frequencyHz,
+	}
+end
+
+-- Per-move hitstop from a data-driven duration (HitstopSec). Heavier hits freeze deeper.
+function CombatFeelRules.getHitstopForSeconds(hitstopSec: number?, reducedVfx: boolean?): HitstopSpec
+	if hitstopSec == nil or not isFinite(hitstopSec) or hitstopSec <= 0 then
+		return {
+			durationSec = 0,
+			timeScale = 1,
+		}
+	end
+	local duration = hitstopSec
+	if reducedVfx == true then
+		duration *= REDUCED_HITSTOP_FACTOR
+	end
+	local timeScale = 0.22
+	if hitstopSec >= 0.08 then
+		timeScale = 0.06
+	elseif hitstopSec >= 0.05 then
+		timeScale = 0.12
+	end
+	return {
+		durationSec = clampRange(duration, 0, CombatFeelRules.MAX_MOVE_HITSTOP_SEC),
+		timeScale = timeScale,
 	}
 end
 

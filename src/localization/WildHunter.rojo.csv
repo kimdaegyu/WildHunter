@@ -246,3 +246,19 @@ Carry.Bag.Title,Cage Bag,,,케이지 가방
 Carry.Cage.Name,Capture Cage,,,포획 케이지
 Carry.Err.StoredPenQueueFull,Pen cage slots are full — open a ready cage in your Pen first,,,울타리 케이지 슬롯이 가득 찼습니다 — 먼저 준비된 케이지를 여세요
 Carry.Err.ActionFailed,Could not move the Capture Cage,,,포획 케이지를 옮길 수 없습니다
+Combat.Tackle.Btn,Tackle,,,태클
+Combat.SuperArmor.Popup,SUPER ARMOR,,,슈퍼아머
+Boss.Phase.Enraged,ENRAGED,,,분노
+Dungeon.Zone.WarpArrival,Warp Arrival (Safe Zone),,,워프 도착 지점 (안전 구역)
+Dungeon.Zone.FieldHunting,Field Hunting Zone,,,필드 사냥터
+Dungeon.Zone.BossEntrance,Boss Entrance (Safe Zone),,,보스 입구 (안전 구역)
+Dungeon.Zone.BossArena,Boss Arena,,,보스 아레나
+Prompt.ReturnLobby,Return to 1F Lobby,,,1층 로비로 귀환
+Prompt.InspectBossGate,Boss Info & Drops,,,보스 정보 및 드랍 보기
+Boss.Gate.StatusReady,Boss Ready,,,보스 출현 중
+Boss.Gate.StatusBattle,Battle In Progress,,,전투 진행 중
+Boss.Preview.Title,Boss Hunt Guide,,,보스 사냥 정보
+Boss.Preview.Rewards,Rewards & Drops,,,보상 및 드랍
+Boss.Preview.PartBreaks,Part Break Bonus,,,부위 파괴 보너스
+Boss.Preview.Accessories,Boss Accessories (5 Slots),,,보스 장신구 (5슬롯)
+Boss.Preview.CageDrop,Capture Cage Drop,,,포획 케이지 드랍

@@ -517,6 +517,18 @@ function IdleSessionDomain.tick(
 	return nextProfile, earned
 end
 
+function IdleSessionDomain.grantGold(
+	profile: DataConfig.PlayerProfile,
+	amount: number
+): (boolean, DataConfig.PlayerProfile | string)
+	if type(amount) ~= "number" or amount ~= amount or amount <= 0 or amount >= math.huge then
+		return false, "InvalidAmount"
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	nextProfile.gold = BigNumberRules.add(nextProfile.gold, amount)
+	return true, nextProfile
+end
+
 function IdleSessionDomain.placeEgg(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig,

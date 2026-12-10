@@ -10,6 +10,15 @@ export type Vec3 = {
 	z: number,
 }
 
+export type ZoneId = "WarpArrival" | "FieldHunting" | "BossEntrance" | "BossArena" | "DeckPerimeter"
+
+export type Bounds2D = {
+	minX: number,
+	maxX: number,
+	minZ: number,
+	maxZ: number,
+}
+
 export type FloorLayout = {
 	floor: number,
 	originY: number,
@@ -20,6 +29,13 @@ export type FloorLayout = {
 	bossArenaRadius: number,
 	bossEntrance: Vec3,
 	bossSpawn: Vec3,
+	warpSafeRadius: number,
+	fieldHuntZone: Bounds2D,
+	bossEntranceSafeRadius: number,
+	bossGatePos: Vec3,
+	bossInfoSignPos: Vec3,
+	guidePathStart: Vec3,
+	guidePathEnd: Vec3,
 }
 
 export type TelegraphShape = "Cone" | "Circle" | "Rect"
@@ -37,6 +53,13 @@ local DEFAULT_SIZE = 500
 local ARENA_RADIUS = 64
 local ARENA_INNER_MARGIN = 1
 local FALLBACK_RADIUS = 8
+local WARP_SAFE_RADIUS = 22
+local BOSS_ENTRANCE_SAFE_RADIUS = 18
+local HUNT_INSET = 10
+local HUNT_MIN_X = -150
+local HUNT_MAX_X = 150
+local HUNT_MIN_Z = 0
+local HUNT_MAX_Z = 108
 
 type PatternNumbers = {
 	shape: TelegraphShape,
@@ -79,11 +102,26 @@ local function finitePositive(value: number?, fallback: number): number
 	return fallback
 end
 
+local function clampSpan(low: number, high: number, limit: number): (number, number)
+	if not isFinite(limit) or limit < 0 then
+		return 0, 0
+	end
+	local minValue = math.max(low, -limit)
+	local maxValue = math.min(high, limit)
+	if minValue > maxValue then
+		return 0, 0
+	end
+	return minValue, maxValue
+end
+
 function DungeonLayoutRules.computeFloorLayout(floor: number, originY: number, sizeStuds: number?): FloorLayout
 	local size = finitePositive(sizeStuds, DEFAULT_SIZE)
 	local deckY = finiteOr(originY, 0)
 	local floorNumber = finiteOr(floor, 1)
 	local arenaZ = -110
+	local huntLimit = size * 0.5 - HUNT_INSET
+	local huntMinX, huntMaxX = clampSpan(HUNT_MIN_X, HUNT_MAX_X, huntLimit)
+	local huntMinZ, huntMaxZ = clampSpan(HUNT_MIN_Z, HUNT_MAX_Z, huntLimit)
 	return {
 		floor = floorNumber,
 		originY = deckY,
@@ -94,6 +132,18 @@ function DungeonLayoutRules.computeFloorLayout(floor: number, originY: number, s
 		bossArenaRadius = ARENA_RADIUS,
 		bossEntrance = { x = 0, y = deckY + 4, z = arenaZ + ARENA_RADIUS + 14 },
 		bossSpawn = { x = 0, y = deckY + 4, z = -124 },
+		warpSafeRadius = WARP_SAFE_RADIUS,
+		fieldHuntZone = {
+			minX = huntMinX,
+			maxX = huntMaxX,
+			minZ = huntMinZ,
+			maxZ = huntMaxZ,
+		},
+		bossEntranceSafeRadius = BOSS_ENTRANCE_SAFE_RADIUS,
+		bossGatePos = { x = 0, y = deckY, z = arenaZ + ARENA_RADIUS + 2 },
+		bossInfoSignPos = { x = -14, y = deckY, z = arenaZ + ARENA_RADIUS + 12 },
+		guidePathStart = { x = 0, y = deckY, z = 122 },
+		guidePathEnd = { x = 0, y = deckY, z = -42 },
 	}
 end
 
@@ -112,6 +162,71 @@ function DungeonLayoutRules.isInsideBossArena(x: number, z: number, layout: Floo
 	local dx = x - center.x
 	local dz = z - center.z
 	return dx * dx + dz * dz <= inner * inner
+end
+
+local function inCircle(x: number, z: number, centerX: number, centerZ: number, radius: number): boolean
+	if
+		not isFinite(x)
+		or not isFinite(z)
+		or not isFinite(centerX)
+		or not isFinite(centerZ)
+		or not isFinite(radius)
+		or radius <= 0
+	then
+		return false
+	end
+	local dx = x - centerX
+	local dz = z - centerZ
+	return dx * dx + dz * dz <= radius * radius
+end
+
+function DungeonLayoutRules.isInWarpSafeZone(x: number, z: number, layout: FloorLayout): boolean
+	local entrance = layout.dungeonEntrance
+	return inCircle(x, z, entrance.x, entrance.z, layout.warpSafeRadius)
+end
+
+function DungeonLayoutRules.isInBossEntranceZone(x: number, z: number, layout: FloorLayout): boolean
+	if DungeonLayoutRules.isInsideBossArena(x, z, layout) then
+		return false
+	end
+	local entrance = layout.bossEntrance
+	return inCircle(x, z, entrance.x, entrance.z, layout.bossEntranceSafeRadius)
+end
+
+function DungeonLayoutRules.isInFieldHuntZone(x: number, z: number, layout: FloorLayout): boolean
+	if not isFinite(x) or not isFinite(z) then
+		return false
+	end
+	local zone = layout.fieldHuntZone
+	if not isFinite(zone.minX) or not isFinite(zone.maxX) or not isFinite(zone.minZ) or not isFinite(zone.maxZ) then
+		return false
+	end
+	return x >= zone.minX and x <= zone.maxX and z >= zone.minZ and z <= zone.maxZ
+end
+
+function DungeonLayoutRules.isSafeFromFieldMobs(x: number, z: number, layout: FloorLayout): boolean
+	return DungeonLayoutRules.isInsideBossArena(x, z, layout)
+		or DungeonLayoutRules.isInWarpSafeZone(x, z, layout)
+		or DungeonLayoutRules.isInBossEntranceZone(x, z, layout)
+end
+
+function DungeonLayoutRules.classifyZone(x: number, z: number, layout: FloorLayout): ZoneId
+	if not isFinite(x) or not isFinite(z) then
+		return "DeckPerimeter"
+	end
+	if DungeonLayoutRules.isInsideBossArena(x, z, layout) then
+		return "BossArena"
+	end
+	if DungeonLayoutRules.isInWarpSafeZone(x, z, layout) then
+		return "WarpArrival"
+	end
+	if DungeonLayoutRules.isInBossEntranceZone(x, z, layout) then
+		return "BossEntrance"
+	end
+	if DungeonLayoutRules.isInFieldHuntZone(x, z, layout) then
+		return "FieldHunting"
+	end
+	return "DeckPerimeter"
 end
 
 function DungeonLayoutRules.getTelegraphSpec(patternCode: string): TelegraphSpec

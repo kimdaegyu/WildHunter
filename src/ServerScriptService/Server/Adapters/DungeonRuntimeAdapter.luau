@@ -14,7 +14,11 @@ local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableL
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
 local BossCombatFSM = require(ReplicatedStorage.Shared.Rules.BossCombatFSM)
+local BossDropPreviewRules = require(ReplicatedStorage.Shared.Rules.BossDropPreviewRules)
+local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
+local LobbyBroadcastRules = require(ReplicatedStorage.Shared.Rules.LobbyBroadcastRules)
+local DataConfig = require(script.Parent.Parent.Core.DataConfig)
 local DungeonRuntimeDomain = require(script.Parent.Parent.Domain.DungeonRuntimeDomain)
 local FieldMobDomain = require(script.Parent.Parent.Domain.FieldMobDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
@@ -32,6 +36,10 @@ local BARRIER_HEIGHT = 18
 local PART_ORDER = { "Horn", "Tail", "Wing" }
 local LOBBY_RETURN = Vector3.new(0, 4, 28)
 local DEFAULT_AUTO_RETURN_DELAY_SEC = 3.0
+-- placeBoss looks along +Z; yaw convention: forward = (-sin yaw, -cos yaw).
+local BOSS_SPAWN_YAW = math.pi
+local BOSS_TURN_RATE = 5
+local TINT_STRENGTH = 0.35
 
 local CRIMSON = Color3.fromRGB(239, 68, 68)
 local CYAN = Color3.fromRGB(6, 182, 212)
@@ -45,6 +53,9 @@ local HORN_COLOR = Color3.fromRGB(230, 190, 120)
 local TAIL_COLOR = Color3.fromRGB(90, 70, 62)
 local WING_COLOR = Color3.fromRGB(120, 48, 42)
 local TELEGRAPH_COLOR = Color3.fromRGB(245, 158, 11)
+local FIELD_COLOR = Color3.fromRGB(46, 82, 58)
+local GUIDE_COLOR = Color3.fromRGB(122, 116, 104)
+local STONE_COLOR = Color3.fromRGB(96, 90, 82)
 
 type BreakVisual = {
 	part: BasePart,
@@ -55,6 +66,7 @@ type BreakVisual = {
 type BodyVisual = {
 	part: BasePart,
 	baseTransparency: number,
+	baseColor: Color3,
 }
 
 type TelegraphVisual = {
@@ -77,6 +89,14 @@ type FloorVisual = {
 	nameGui: BillboardGui?,
 	telegraph: TelegraphVisual?,
 	barrierShown: boolean?,
+	-- Upright logical boss transform. Pose pitch/roll is layered on top each step so turning never accumulates tilt.
+	bossX: number,
+	bossZ: number,
+	bossYaw: number,
+	lastMovedDistInPattern: number,
+	whiteboxBoss: boolean,
+	appliedTint: string,
+	gateStatusLabel: TextLabel?,
 }
 
 export type PlayerMobCleave = {
@@ -90,6 +110,8 @@ export type PlayerMobCleave = {
 	damage: number,
 	isCritical: boolean,
 	moveSlot: string,
+	hitstopSec: number?,
+	cameraShakePreset: string?,
 }
 
 export type PlayerBossHit = {
@@ -100,6 +122,8 @@ export type PlayerBossHit = {
 	partId: string?,
 	isCritical: boolean,
 	moveSlot: string,
+	hitstopSec: number?,
+	cameraShakePreset: string?,
 }
 
 export type BossHitTarget = {
@@ -114,6 +138,8 @@ type PendingRespawn = {
 	destination: string,
 }
 
+type DropPresentation = { nameKey: string, gradeId: number }
+
 local started = false
 local world: DungeonRuntimeDomain.DungeonWorldState? = nil
 local dungeonData: DungeonTableLoader.LoadedDungeonData? = nil
@@ -122,6 +148,15 @@ local actionEvent: RemoteEvent? = nil
 local syncEvent: RemoteEvent? = nil
 local mobMotionEvent: UnreliableRemoteEvent? = nil
 local fieldLootEvent: RemoteEvent? = nil
+local lobbyDropBroadcastEvent: RemoteEvent? = nil
+local broadcastMinGrade = 4
+local cagePresentation: { [number]: DropPresentation } = {}
+local itemPresentation: { [number]: DropPresentation } = {}
+local accessoryNameKeys: { [number]: string } = {}
+local bossPreviewByFloor: { [number]: BossDropPreviewRules.BossEntrancePreview } = {}
+local landmarkPromptConnections: { RBXScriptConnection } = {}
+local returnToLobby: ((player: Player) -> ())? = nil
+local openBossPreviewFor: ((player: Player) -> ())? = nil
 local floorModels: { [number]: FloorVisual } = {}
 local swarms: { [number]: FieldMobDomain.FloorMobSwarmState } = {}
 local pendingRespawn: { [number]: PendingRespawn } = {}
@@ -219,6 +254,7 @@ local function ensureRemotes(): (RemoteEvent, RemoteEvent)
 		folder.Name = RemoteNames.Folder
 		folder.Parent = ReplicatedStorage
 	end
+	lobbyDropBroadcastEvent = ensureRemote(folder, RemoteNames.LobbyDropBroadcast)
 	return ensureRemote(folder, RemoteNames.DungeonAction), ensureRemote(folder, RemoteNames.DungeonStateSync)
 end
 
@@ -313,6 +349,7 @@ local function rememberBody(visual: FloorVisual, part: BasePart)
 	table.insert(visual.bodyParts, {
 		part = part,
 		baseTransparency = part.Transparency,
+		baseColor = part.Color,
 	})
 end
 
@@ -436,6 +473,7 @@ local function buildWhiteboxBoss(
 	visual.nameGui = attachBossBillboard(overhead, monster.nameKey)
 	visual.bossRoot = root
 	visual.bossModel = model
+	visual.whiteboxBoss = true
 	placeBoss(model, root, visual.layout)
 	model.Parent = visual.model
 	return model
@@ -558,6 +596,234 @@ local function applyBarrier(visual: FloorVisual, active: boolean)
 	end
 end
 
+local function firstBasePart(root: Instance): BasePart?
+	if root:IsA("BasePart") then
+		return root
+	end
+	if root:IsA("Model") and root.PrimaryPart ~= nil then
+		return root.PrimaryPart
+	end
+	local found = root:FindFirstChildWhichIsA("BasePart", true)
+	if found ~= nil and found:IsA("BasePart") then
+		return found
+	end
+	return nil
+end
+
+local function attachStudBillboard(host: BasePart, name: string, studsW: number, studsH: number, key: string): TextLabel
+	local attachment = Instance.new("Attachment")
+	attachment.Name = name .. "Anchor"
+	attachment.Position = Vector3.new(0, host.Size.Y * 0.5 + 1.2, 0)
+	attachment.Parent = host
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = name
+	gui.Size = UDim2.fromScale(studsW, studsH)
+	gui.MaxDistance = 140
+	gui.LightInfluence = 0
+	gui.AlwaysOnTop = false
+	gui.Parent = attachment
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Label"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBlack
+	label.TextScaled = true
+	label.TextColor3 = Color3.fromRGB(248, 250, 252)
+	label.TextStrokeTransparency = 0.35
+	label.Text = Localization.getText(key)
+	label.AutoLocalize = false
+	label:SetAttribute("LocKey", key)
+	label.Parent = gui
+
+	local constraint = Instance.new("UITextSizeConstraint")
+	constraint.MaxTextSize = 36
+	constraint.MinTextSize = 20
+	constraint.Parent = label
+	return label
+end
+
+local function attachZonePrompt(
+	host: BasePart,
+	name: string,
+	actionKey: string,
+	objectKey: string,
+	onTrigger: (Player) -> ()
+)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = name
+	prompt.ActionText = Localization.getText(actionKey)
+	prompt.ObjectText = Localization.getText(objectKey)
+	prompt:SetAttribute("LocActionKey", actionKey)
+	prompt:SetAttribute("LocObjectKey", objectKey)
+	prompt.MaxActivationDistance = 16
+	prompt.HoldDuration = 0
+	prompt.RequiresLineOfSight = false
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.Parent = host
+	table.insert(
+		landmarkPromptConnections,
+		prompt.Triggered:Connect(function(player: Player)
+			if player.Parent ~= nil then
+				onTrigger(player)
+			end
+		end)
+	)
+end
+
+local function makeDisc(name: string, center: Vector3, radius: number, color: Color3, parent: Instance): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Shape = Enum.PartType.Cylinder
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	local diameter = math.max(1, radius * 2)
+	part.Size = Vector3.new(0.4, diameter, diameter)
+	part.CFrame = CFrame.new(center) * CFrame.Angles(0, 0, math.rad(90))
+	part.Color = color
+	part.Material = Enum.Material.Slate
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.Parent = parent
+	return part
+end
+
+local function buildWhiteboxArch(name: string, pivot: CFrame, parent: Instance): Model
+	local model = Instance.new("Model")
+	model.Name = name
+	local left =
+		makePart("PillarL", Vector3.new(2.6, 14, 2.6), pivot * CFrame.new(-6.2, 7, 0), STONE_COLOR, model, false)
+	makePart("PillarR", Vector3.new(2.6, 14, 2.6), pivot * CFrame.new(6.2, 7, 0), STONE_COLOR, model, false)
+	makePart("Lintel", Vector3.new(16.4, 2.2, 2.8), pivot * CFrame.new(0, 14.4, 0), STONE_COLOR, model, false)
+	model.PrimaryPart = left
+	model.Parent = parent
+	return model
+end
+
+local function landmarkModel(prefabName: string, pivot: CFrame, parent: Instance): Model
+	local prefab = findPrefab(prefabName)
+	if prefab == nil then
+		return buildWhiteboxArch(prefabName, pivot, parent)
+	end
+	local model = prefab:Clone()
+	model.Name = prefabName
+	model:PivotTo(pivot)
+	model.Parent = parent
+	return model
+end
+
+local function buildZoneLandmarks(visual: FloorVisual)
+	local layout = visual.layout
+	local deckY = layout.originY
+	local parent = visual.model
+
+	local warp = layout.dungeonEntrance
+	makeDisc("WarpSafePad", Vector3.new(warp.x, deckY + 0.3, warp.z), layout.warpSafeRadius, EMERALD, parent)
+	local warpPivot = CFrame.new(warp.x, deckY, warp.z)
+	local warpGate = landmarkModel("Prop_DungeonWarpGate", warpPivot, parent)
+	local warpHost = firstBasePart(warpGate)
+	if warpHost ~= nil then
+		attachStudBillboard(warpHost, "WarpArrivalSign", 12, 2.8, LocalizationKeys.Dungeon_Zone_WarpArrival)
+		attachZonePrompt(
+			warpHost,
+			"Prompt_ReturnLobby",
+			LocalizationKeys.Prompt_ReturnLobby,
+			LocalizationKeys.Dungeon_Zone_WarpArrival,
+			function(player: Player)
+				if returnToLobby ~= nil then
+					returnToLobby(player)
+				end
+			end
+		)
+	end
+
+	local zone = layout.fieldHuntZone
+	local width = math.max(1, zone.maxX - zone.minX)
+	local depth = math.max(1, zone.maxZ - zone.minZ)
+	makePart(
+		"FieldHuntSlab",
+		Vector3.new(width, 0.4, depth),
+		CFrame.new((zone.minX + zone.maxX) * 0.5, deckY + 0.22, (zone.minZ + zone.maxZ) * 0.5),
+		FIELD_COLOR,
+		parent,
+		false,
+		Enum.Material.Slate
+	)
+	local pathLength = math.max(1, math.abs(layout.guidePathEnd.z - layout.guidePathStart.z))
+	local pathMidZ = (layout.guidePathStart.z + layout.guidePathEnd.z) * 0.5
+	makePart(
+		"GuidePath",
+		Vector3.new(8, 0.35, pathLength),
+		CFrame.new(0, deckY + 0.48, pathMidZ),
+		GUIDE_COLOR,
+		parent,
+		false,
+		Enum.Material.Cobblestone
+	)
+	local corners = {
+		Vector3.new(zone.minX, zone.minZ),
+		Vector3.new(zone.maxX, zone.minZ),
+		Vector3.new(zone.minX, zone.maxZ),
+		Vector3.new(zone.maxX, zone.maxZ),
+	}
+	for index, corner in corners do
+		makePart(
+			string.format("HuntPillar_%02d", index),
+			Vector3.new(2.2, 5, 2.2),
+			CFrame.new(corner.X, deckY + 2.6, corner.Y),
+			STONE_COLOR,
+			parent,
+			false
+		)
+	end
+
+	local entrance = layout.bossEntrance
+	makeDisc(
+		"BossEntrancePad",
+		Vector3.new(entrance.x, deckY + 0.3, entrance.z),
+		layout.bossEntranceSafeRadius,
+		AMBER,
+		parent
+	)
+	local gatePos = layout.bossGatePos
+	local bossGate = landmarkModel("Prop_BossEntranceGate", CFrame.new(gatePos.x, gatePos.y, gatePos.z), parent)
+	local gateHost = firstBasePart(bossGate)
+	if gateHost ~= nil then
+		visual.gateStatusLabel =
+			attachStudBillboard(gateHost, "BossGateStatus", 14, 3, LocalizationKeys.Boss_Gate_StatusReady)
+	end
+
+	local signPos = layout.bossInfoSignPos
+	local signOrigin = Vector3.new(signPos.x, deckY + 4.2, signPos.z)
+	local sign = makePart(
+		"BossInfoSign",
+		Vector3.new(7.5, 8.4, 0.7),
+		CFrame.lookAt(signOrigin, signOrigin + Vector3.new(0, 0, 1)),
+		AMBER,
+		parent,
+		false,
+		Enum.Material.Wood
+	)
+	attachStudBillboard(sign, "BossInfoSignLabel", 10, 2.4, LocalizationKeys.Prompt_InspectBossGate)
+	attachZonePrompt(
+		sign,
+		"Prompt_InspectBossGate",
+		LocalizationKeys.Prompt_InspectBossGate,
+		LocalizationKeys.Dungeon_Zone_BossEntrance,
+		function(player: Player)
+			if openBossPreviewFor ~= nil then
+				openBossPreviewFor(player)
+			end
+		end
+	)
+
+	local arena = layout.bossArenaCenter
+	makeDisc("BossArenaPlate", Vector3.new(arena.x, deckY + 0.16, arena.z), layout.bossArenaRadius, STONE_COLOR, parent)
+end
+
 local function buildFloor(floorNumber: number): FloorVisual?
 	local layout = layoutFor(floorNumber)
 	if layout == nil then
@@ -646,9 +912,17 @@ local function buildFloor(floorNumber: number): FloorVisual?
 		nameGui = nil,
 		telegraph = nil,
 		barrierShown = nil,
+		bossX = layout.bossSpawn.x,
+		bossZ = layout.bossSpawn.z,
+		bossYaw = BOSS_SPAWN_YAW,
+		lastMovedDistInPattern = 0,
+		whiteboxBoss = false,
+		appliedTint = "None",
+		gateStatusLabel = nil,
 	}
 	buildBarrier(visual)
 	buildBoss(visual, floorNumber)
+	buildZoneLandmarks(visual)
 	model.Parent = folder
 	floorModels[floorNumber] = visual
 	return visual
@@ -712,6 +986,7 @@ local function bossHudFor(floorNumber: number, now: number): { [string]: any }?
 		monsterId = floorCfg.bossMonsterId,
 		nameKey = if monster ~= nil then monster.nameKey else LocalizationKeys.Monster_AshWyvern_Name,
 		phase = runtime.boss.phase,
+		isEnraged = runtime.boss.isEnraged == true,
 		hp = runtime.boss.hp,
 		maxHp = runtime.boss.maxHp,
 		stunAccum = runtime.boss.stunAccum,
@@ -724,7 +999,7 @@ local function bossHudFor(floorNumber: number, now: number): { [string]: any }?
 	}
 end
 
-local function buildPayload(userId: number, openSelector: boolean): { [string]: any }
+local function buildPayload(userId: number, openSelector: boolean, openBossPreview: boolean?): { [string]: any }
 	local current = world
 	local data = dungeonData
 	local _, entryBlockReason = IdleLoopAdapter.canEnterDungeon(userId)
@@ -763,17 +1038,23 @@ local function buildPayload(userId: number, openSelector: boolean): { [string]: 
 		activeFloor = activeFloor,
 		inBossZone = inBossZone,
 		openSelector = openSelector,
+		openBossPreview = openBossPreview == true,
+		bossPreview = if activeFloor ~= nil then bossPreviewByFloor[activeFloor] else nil,
 		floors = floors,
 		boss = boss,
 	}
 end
 
-local function pushSync(player: Player, openSelector: boolean)
+local function pushSync(player: Player, openSelector: boolean, openBossPreview: boolean?)
 	local remote = syncEvent
 	if remote == nil or player.Parent ~= Players then
 		return
 	end
-	remote:FireClient(player, buildPayload(player.UserId, openSelector))
+	remote:FireClient(player, buildPayload(player.UserId, openSelector, openBossPreview))
+end
+
+openBossPreviewFor = function(player: Player)
+	pushSync(player, false, true)
 end
 
 local function pushFloor(floorNumber: number)
@@ -801,6 +1082,22 @@ local function placeCharacter(player: Player, x: number, y: number, z: number)
 		return
 	end
 	character:PivotTo(CFrame.new(x, y, z))
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+end
+
+-- Arrival and death respawn look north, down the path toward the field and the boss gate.
+local function placeFacingNorth(player: Player, x: number, y: number, z: number)
+	local character = player.Character
+	if character == nil then
+		return
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local origin = Vector3.new(x, y, z)
+	character:PivotTo(CFrame.lookAt(origin, origin + Vector3.new(0, 0, -1)))
 	root.AssemblyLinearVelocity = Vector3.zero
 	root.AssemblyAngularVelocity = Vector3.zero
 end
@@ -887,14 +1184,33 @@ local function targetPosition(userId: number?): Vector3?
 	return root.Position
 end
 
+local function findPattern(floorNumber: number, patternCode: string): BossCombatFSM.BossPatternConfig?
+	local data = dungeonData
+	if data == nil then
+		return nil
+	end
+	local floorCfg = data.floorsByNumber[floorNumber]
+	if floorCfg == nil then
+		return nil
+	end
+	local patterns = data.bossPatternsByMonsterId[floorCfg.bossMonsterId]
+	if patterns == nil then
+		return nil
+	end
+	for _, pattern in patterns do
+		if pattern.patternCode == patternCode then
+			return pattern
+		end
+	end
+	return nil
+end
+
 local function spawnTelegraph(visual: FloorVisual, patternCode: string, targetUserId: number?)
 	clearTelegraph(visual)
-	local origin = if visual.bossRoot ~= nil then visual.bossRoot.Position else nil
-	if origin == nil then
-		local spawn = visual.layout.bossSpawn
-		origin = Vector3.new(spawn.x, spawn.y, spawn.z)
-	end
-	local spec = DungeonLayoutRules.getTelegraphSpec(patternCode)
+	local origin = Vector3.new(visual.bossX, visual.layout.bossSpawn.y, visual.bossZ)
+	local pattern = findPattern(visual.layout.floor, patternCode)
+	local spec =
+		BossPoseRules.telegraphSpecForPattern(if pattern ~= nil then pattern else { patternCode = patternCode })
 	local aim = targetPosition(targetUserId)
 	local dirX = 0
 	local dirZ = 1
@@ -945,7 +1261,8 @@ local function spawnTelegraph(visual: FloorVisual, patternCode: string, targetUs
 	}
 end
 
-local function damageTelegraph(visual: FloorVisual, damage: number, now: number)
+local function damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomain.FloorStepEvent, now: number)
+	local damage = if event.damage ~= nil then event.damage else 0
 	local telegraph = visual.telegraph
 	if telegraph == nil then
 		return
@@ -960,8 +1277,10 @@ local function damageTelegraph(visual: FloorVisual, damage: number, now: number)
 	if runtime == nil then
 		return
 	end
+	local combat = loadCombatAdapter()
+	local routeImpact = combat.applyBossImpactToPlayer
 	for userId, present in runtime.session.encounterParticipants do
-		if present and not IdleLoopAdapter.isCarryingCage(userId) and not isInvulnerable(userId, now) then
+		if present and not IdleLoopAdapter.isCarryingCage(userId) then
 			local player = Players:GetPlayerByUserId(userId)
 			local root = if player ~= nil then playerRoot(player) else nil
 			local humanoid = if player ~= nil and player.Character ~= nil
@@ -978,7 +1297,32 @@ local function damageTelegraph(visual: FloorVisual, damage: number, now: number)
 					telegraph.spec
 				)
 				if inside then
-					humanoid:TakeDamage(damage)
+					if type(routeImpact) == "function" and player ~= nil then
+						local dx = root.Position.X - telegraph.originX
+						local dz = root.Position.Z - telegraph.originZ
+						if dx * dx + dz * dz < 1e-6 then
+							dx = telegraph.dirX
+							dz = telegraph.dirZ
+						end
+						local outcome = routeImpact(player, {
+							rawDamage = damage,
+							impactType = event.impactType,
+							impactDirX = dx,
+							impactDirZ = dz,
+							knockbackDist = event.knockbackDist,
+							launchHeight = event.launchHeight,
+							downDurationSec = event.downDurationSec,
+							hitstopSec = event.hitstopSec,
+							cameraShakePreset = event.cameraShakePreset,
+						})
+						if type(outcome) == "table" and type(outcome.appliedDamage) == "number" then
+							if outcome.appliedDamage > 0 then
+								humanoid:TakeDamage(outcome.appliedDamage)
+							end
+						end
+					elseif not isInvulnerable(userId, now) then
+						humanoid:TakeDamage(damage)
+					end
 				end
 			end
 		end
@@ -1016,36 +1360,112 @@ local function applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain.F
 	if event.kind == "PatternStarted" then
 		spawnTelegraph(visual, if event.patternCode ~= nil then event.patternCode else "", event.targetUserId)
 	elseif event.kind == "BossHitStart" then
-		damageTelegraph(visual, if event.damage ~= nil then event.damage else 0, now)
+		damageTelegraph(visual, event, now)
 	elseif event.kind == "BossHitEnd" then
 		clearTelegraph(visual)
 	elseif event.kind == "BossRespawned" or event.kind == "BossReset" then
+		visual.bossX = visual.layout.bossSpawn.x
+		visual.bossZ = visual.layout.bossSpawn.z
+		visual.bossYaw = BOSS_SPAWN_YAW
+		visual.lastMovedDistInPattern = 0
 		presentBoss(visual, true)
 		rearmBossZone(visual.layout.floor, now)
 	end
 end
 
-local function faceBoss(visual: FloorVisual, dt: number)
+local PHASES_THAT_CANNOT_TURN: { [string]: boolean } = {
+	Stunned = true,
+	KnockedDown = true,
+	Dead = true,
+}
+
+local TINT_COLORS: { [string]: Color3 } = {
+	Crimson = CRIMSON,
+	Cyan = CYAN,
+	Amber = AMBER,
+}
+
+local function shortestAngle(from: number, to: number): number
+	return ((to - from + math.pi) % (math.pi * 2)) - math.pi
+end
+
+local function applyBossTint(visual: FloorVisual, tint: string)
+	if visual.appliedTint == tint then
+		return
+	end
+	visual.appliedTint = tint
+	if not visual.whiteboxBoss then
+		return
+	end
+	local tintColor = TINT_COLORS[tint]
+	for _, entry in visual.bodyParts do
+		entry.part.Color = if tintColor ~= nil then entry.baseColor:Lerp(tintColor, TINT_STRENGTH) else entry.baseColor
+	end
+end
+
+-- Steps the boss' upright logical transform (turn + MHW lunge) and layers the phase pose on top.
+local function updateBossTransform(visual: FloorVisual, dt: number)
 	local current = world
-	if current == nil or visual.bossModel == nil or visual.bossRoot == nil then
+	local model = visual.bossModel
+	if current == nil or model == nil or visual.bossRoot == nil then
 		return
 	end
 	local runtime = current.floors[visual.layout.floor]
-	if runtime == nil or not runtime.session.bossEncounterActive or runtime.bossTargetUserId == nil then
+	if runtime == nil then
 		return
 	end
-	local aim = targetPosition(runtime.bossTargetUserId)
-	if aim == nil then
-		return
+	local boss = runtime.boss
+
+	-- Turn toward the target unless the pattern locked facing or the boss is incapacitated.
+	if
+		not boss.facingLocked
+		and PHASES_THAT_CANNOT_TURN[boss.phase] ~= true
+		and runtime.session.bossEncounterActive
+		and runtime.bossTargetUserId ~= nil
+	then
+		local aim = targetPosition(runtime.bossTargetUserId)
+		if aim ~= nil then
+			local dx = aim.X - visual.bossX
+			local dz = aim.Z - visual.bossZ
+			if dx * dx + dz * dz >= 0.25 * 0.25 then
+				local desiredYaw = math.atan2(-dx, -dz)
+				local alpha = math.clamp(dt * BOSS_TURN_RATE, 0, 1)
+				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+			end
+		end
 	end
-	local origin = visual.bossRoot.Position
-	local flat = Vector3.new(aim.X - origin.X, 0, aim.Z - origin.Z)
-	if flat.Magnitude < 0.25 then
-		return
+
+	-- Directional lunge along the locked facing, clamped inside the arena.
+	local moved = boss.movedDistInPattern
+	local delta = moved - visual.lastMovedDistInPattern
+	visual.lastMovedDistInPattern = moved
+	if delta > 0 and boss.phase ~= "Dead" then
+		local layout = visual.layout
+		visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+			visual.bossX,
+			visual.bossZ,
+			-math.sin(visual.bossYaw),
+			-math.cos(visual.bossYaw),
+			delta,
+			layout.bossArenaCenter.x,
+			layout.bossArenaCenter.z,
+			layout.bossArenaRadius
+		)
 	end
-	local desired = CFrame.lookAt(origin, origin + flat)
-	local alpha = math.clamp(dt * 5, 0, 1)
-	visual.bossModel:PivotTo(visual.bossModel:GetPivot():Lerp(desired, alpha))
+
+	local pose = BossPoseRules.resolveBossPose(boss.phase, boss.isEnraged)
+	model:SetAttribute("BossPhase", boss.phase)
+	model:SetAttribute("IsEnraged", boss.isEnraged == true)
+	model:SetAttribute("BossAnimClip", pose.animClipName)
+	model:SetAttribute("BossStatusTint", pose.statusTint)
+	applyBossTint(visual, pose.statusTint)
+
+	local baseY = visual.layout.bossSpawn.y + pose.rootOffsetY
+	model:PivotTo(
+		CFrame.new(visual.bossX, baseY, visual.bossZ)
+			* CFrame.Angles(0, visual.bossYaw, 0)
+			* CFrame.Angles(-math.rad(pose.pitchDeg), 0, math.rad(pose.rollDeg))
+	)
 end
 
 local function refreshFloorVisual(visual: FloorVisual)
@@ -1061,6 +1481,27 @@ local function refreshFloorVisual(visual: FloorVisual)
 	applyBarrier(visual, runtime.session.barrierActive)
 	presentBoss(visual, alive)
 	reconcileBreaks(visual, runtime, alive)
+	local gateLabel = visual.gateStatusLabel
+	if gateLabel ~= nil then
+		local key = LocalizationKeys.Boss_Gate_StatusReady
+		local args: { [string]: number }? = nil
+		local now = os.clock()
+		if runtime.boss.phase == "Dead" or runtime.bossRespawnAt ~= nil then
+			key = LocalizationKeys.Boss_Phase_Respawning
+			local remaining = 0
+			if runtime.bossRespawnAt ~= nil then
+				remaining = math.max(0, runtime.bossRespawnAt - now)
+			end
+			args = { sec = math.max(0, math.ceil(remaining - 1e-4)) }
+		elseif runtime.session.bossEncounterActive then
+			key = LocalizationKeys.Boss_Gate_StatusBattle
+		end
+		local text = Localization.getText(key, nil, args)
+		if gateLabel.Text ~= text then
+			gateLabel.Text = text
+			gateLabel:SetAttribute("LocKey", key)
+		end
+	end
 end
 
 local function occupiedFloors(): { number }
@@ -1271,10 +1712,10 @@ local function stepFloor(floorNumber: number, dt: number)
 	end)
 	world = nextWorld
 	if visual ~= nil then
-		faceBoss(visual, dt)
 		for _, event in events do
 			applyStepEvent(visual, event, now)
 		end
+		updateBossTransform(visual, dt)
 		refreshFloorVisual(visual)
 	end
 	if #events > 0 then
@@ -1354,7 +1795,8 @@ local function onCharacterAdded(player: Player, character: Model)
 			return
 		end
 		local point = if pending.destination == "BossEntrance" then layout.bossEntrance else layout.dungeonEntrance
-		character:PivotTo(CFrame.new(point.x, point.y, point.z))
+		local origin = Vector3.new(point.x, point.y, point.z)
+		character:PivotTo(CFrame.lookAt(origin, origin + Vector3.new(0, 0, -1)))
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 		pendingRespawn[player.UserId] = nil
@@ -1439,7 +1881,7 @@ local function tryEnter(player: Player, floorNumber: number)
 	local visual = ensureFloor(floorNumber)
 	if visual ~= nil then
 		local entrance = visual.layout.dungeonEntrance
-		placeCharacter(player, entrance.x, entrance.y, entrance.z)
+		placeFacingNorth(player, entrance.x, entrance.y, entrance.z)
 	end
 	ensureSwarm(floorNumber)
 	broadcastMobMotion(floorNumber)
@@ -1468,6 +1910,8 @@ local function tryLeave(player: Player)
 	pushFloor(floorNumber)
 	pushSync(player, false)
 end
+
+returnToLobby = tryLeave
 
 local function carriedCageUid(userId: number): string?
 	local profile = IdleLoopAdapter.getProfile(userId)
@@ -1595,6 +2039,8 @@ local function broadcastHit(
 		isCritical = cmd.isCritical,
 		evaded = false,
 		moveSlot = cmd.moveSlot,
+		hitstopSec = cmd.hitstopSec,
+		cameraShakePreset = cmd.cameraShakePreset,
 	})
 end
 
@@ -1683,12 +2129,17 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 				isCritical = cmd.isCritical,
 				evaded = false,
 				moveSlot = cmd.moveSlot,
+				hitstopSec = cmd.hitstopSec,
+				cameraShakePreset = cmd.cameraShakePreset,
 			})
 		end
 	end
 
 	if outcome.killedCount > 0 then
 		EquipmentRuntimeAdapter.grantHunterExp(player.UserId, outcome.totalHunterExp)
+		if outcome.totalGoldDrop > 0 then
+			IdleLoopAdapter.grantGold(player.UserId, outcome.totalGoldDrop)
+		end
 		if #outcome.droppedItems > 0 then
 			EquipmentRuntimeAdapter.grantMaterials(player.UserId, outcome.droppedItems)
 		end
@@ -1703,7 +2154,7 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 		end
 		local loot = fieldLootEvent
 		if loot ~= nil and anchor ~= nil then
-			loot:FireClient(player, {
+			local payload: { [string]: any } = {
 				x = anchor.x,
 				y = anchor.y,
 				z = anchor.z,
@@ -1711,7 +2162,11 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 				placedEggIds = placedEggIds,
 				penFullEggIds = penFullEggIds,
 				items = outcome.droppedItems,
-			})
+			}
+			if outcome.totalGoldDrop > 0 then
+				payload.gold = outcome.totalGoldDrop
+			end
+			loot:FireClient(player, payload)
 		end
 	end
 
@@ -1749,6 +2204,60 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?)
 		hitPos = hitPos,
 		bossRadius = BOSS_HIT_RADIUS,
 	}
+end
+
+local function broadcastBossDropsToLobby(
+	playerName: string,
+	floorNumber: number,
+	accessory: DataConfig.ProfileAccessory?,
+	cageEggIds: { number },
+	items: { FieldMobDomain.ItemDrop }
+)
+	local remote = lobbyDropBroadcastEvent
+	if remote == nil then
+		return
+	end
+	local candidates: { LobbyBroadcastRules.DropBroadcastCandidate } = {}
+	local function addCandidate(kind: LobbyBroadcastRules.DropKind, nameKey: string?, gradeId: number)
+		if nameKey ~= nil then
+			table.insert(candidates, {
+				playerName = playerName,
+				dropKind = kind,
+				itemNameKey = nameKey,
+				gradeId = gradeId,
+				floorNumber = floorNumber,
+			})
+		end
+	end
+
+	if accessory ~= nil then
+		addCandidate("Accessory", accessoryNameKeys[accessory.templateId], accessory.gradeId)
+	end
+	for _, eggId in cageEggIds do
+		local entry = cagePresentation[eggId]
+		if entry ~= nil then
+			addCandidate("CaptureCage", entry.nameKey, entry.gradeId)
+		end
+	end
+	for _, item in items do
+		local entry = itemPresentation[item.itemId]
+		if entry ~= nil then
+			addCandidate("Item", entry.nameKey, entry.gradeId)
+		end
+	end
+	local entries = LobbyBroadcastRules.buildBroadcasts(candidates, broadcastMinGrade)
+	if #entries == 0 then
+		return
+	end
+	local connected = Players:GetPlayers()
+	for _, entry in entries do
+		for _, lobbyPlayer in connected do
+			local current = world
+			if lobbyPlayer.Parent == Players and (current == nil or current.playerFloor[lobbyPlayer.UserId] == nil) then
+				remote:FireClient(lobbyPlayer, entry)
+			end
+		end
+	end
 end
 
 function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBossHit): boolean
@@ -1813,18 +2322,22 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 		for _, userId in outcome.participantUserIds do
 			local recipient = Players:GetPlayerByUserId(userId)
 			EquipmentRuntimeAdapter.grantHunterExp(userId, outcome.hunterExpReward)
+			if outcome.goldReward > 0 then
+				IdleLoopAdapter.grantGold(userId, outcome.goldReward)
+			end
 			local placedEggIds: { number } = {}
 			local penFullEggIds: { number } = {}
 			local carriedEggId: number? = nil
 			local items: { FieldMobDomain.ItemDrop } = {}
-			local accessory = nil
+			local materialsGranted = false
+			local accessory: DataConfig.ProfileAccessory? = nil
 			if bossMonster ~= nil then
 				local rolled = FieldMobDomain.rollMonsterDrops(bossMonster, function()
 					return rng:NextNumber()
 				end)
 				items = rolled.droppedItems
 				if #items > 0 then
-					EquipmentRuntimeAdapter.grantMaterials(userId, items)
+					materialsGranted = EquipmentRuntimeAdapter.grantMaterials(userId, items)
 				end
 				for _, eggId in rolled.droppedEggIds do
 					if
@@ -1849,21 +2362,35 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 				end
 			end
 			local loot = fieldLootEvent
-			if loot ~= nil and recipient ~= nil and recipient.Parent == Players then
-				local payload: { [string]: any } = {
-					x = anchorX,
-					y = anchorY,
-					z = anchorZ,
-					hunterExp = outcome.hunterExpReward,
-					placedEggIds = placedEggIds,
-					penFullEggIds = penFullEggIds,
-					carriedEggId = carriedEggId,
-					items = items,
-				}
-				if accessory ~= nil then
-					payload.accessory = accessory
+			if recipient ~= nil and recipient.Parent == Players then
+				local cageIds = table.clone(placedEggIds)
+				if carriedEggId ~= nil then
+					table.insert(cageIds, 1, carriedEggId)
 				end
-				loot:FireClient(recipient, payload)
+				broadcastBossDropsToLobby(
+					if recipient.DisplayName ~= "" then recipient.DisplayName else recipient.Name,
+					floorNumber,
+					accessory,
+					cageIds,
+					if materialsGranted then items else {}
+				)
+				if loot ~= nil then
+					local payload: { [string]: any } = {
+						x = anchorX,
+						y = anchorY,
+						z = anchorZ,
+						hunterExp = outcome.hunterExpReward,
+						placedEggIds = placedEggIds,
+						penFullEggIds = penFullEggIds,
+						carriedEggId = carriedEggId,
+						items = items,
+						accessory = accessory,
+					}
+					if outcome.goldReward > 0 then
+						payload.gold = outcome.goldReward
+					end
+					loot:FireClient(recipient, payload)
+				end
 			end
 		end
 	end
@@ -1883,6 +2410,81 @@ local function readAutoReturnDelay(consts: { TableData.Row }): number
 	return DEFAULT_AUTO_RETURN_DELAY_SEC
 end
 
+local function readConstOptional(rows: { TableData.Row }, key: string, fallback: number): number
+	for _, row in rows do
+		if row.Key == key then
+			return tonumber(row.Value) or fallback
+		end
+	end
+	return fallback
+end
+
+local function readDropPresentation(sheet: string): { [number]: DropPresentation }
+	local lookup: { [number]: DropPresentation } = {}
+	for _, row in TableData.rows(sheet) do
+		local id = tonumber(row.Id)
+		local gradeId = tonumber(row.GradeId)
+		if id ~= nil and gradeId ~= nil and type(row.NameKey) == "string" then
+			lookup[id] = { nameKey = row.NameKey, gradeId = gradeId }
+		end
+	end
+	return lookup
+end
+
+local function presentationLabels(source: { [number]: DropPresentation }): { [number]: BossDropPreviewRules.DropLabel }
+	local labels: { [number]: BossDropPreviewRules.DropLabel } = {}
+	for id, entry in source do
+		labels[id] = {
+			nameKey = entry.nameKey,
+			gradeId = entry.gradeId,
+		}
+	end
+	return labels
+end
+
+local function loadAccessoryRows(): { BossDropPreviewRules.AccessoryRowInput }
+	local rows: { BossDropPreviewRules.AccessoryRowInput } = {}
+	for _, row in TableData.rows("AccessoryDataSheet") do
+		local id = tonumber(row.Id)
+		local sourceBossId = tonumber(row.SourceBossId)
+		local dropWeight = tonumber(row.DropWeight)
+		if id ~= nil and sourceBossId ~= nil and type(row.Slot) == "string" and type(row.NameKey) == "string" then
+			table.insert(rows, {
+				id = id,
+				slot = row.Slot,
+				nameKey = row.NameKey,
+				sourceBossId = sourceBossId,
+				dropWeight = if dropWeight ~= nil then dropWeight else 0,
+			})
+		end
+	end
+	return rows
+end
+
+local function buildBossPreviews()
+	local data = dungeonData
+	if data == nil then
+		return
+	end
+	local accessories = loadAccessoryRows()
+	local eggLabels = presentationLabels(cagePresentation)
+	local itemLabels = presentationLabels(itemPresentation)
+	table.clear(bossPreviewByFloor)
+	for _, floorCfg in data.floorList do
+		local monster = data.monstersById[floorCfg.bossMonsterId]
+		if monster ~= nil then
+			bossPreviewByFloor[floorCfg.floor] = BossDropPreviewRules.build({
+				floorCfg = floorCfg,
+				bossMonster = monster,
+				bossParts = data.bossPartsByMonsterId[floorCfg.bossMonsterId] or {},
+				accessories = accessories,
+				eggLabels = eggLabels,
+				itemLabels = itemLabels,
+			})
+		end
+	end
+end
+
 function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	if started then
 		return
@@ -1890,6 +2492,15 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	started = true
 	local consts = TableData.rows("ConstDataSheet")
 	autoReturnDelaySec = readAutoReturnDelay(consts)
+	broadcastMinGrade = LobbyBroadcastRules.sanitizeMinGrade(readConstOptional(consts, "LobbyDropBroadcastMinGrade", 4))
+	cagePresentation = readDropPresentation("EggDataSheet")
+	itemPresentation = readDropPresentation("ItemDataSheet")
+	for _, row in TableData.rows("AccessoryDataSheet") do
+		local id = tonumber(row.Id)
+		if id ~= nil and type(row.NameKey) == "string" then
+			accessoryNameKeys[id] = row.NameKey
+		end
+	end
 	dungeonData = DungeonTableLoader.build({
 		consts = consts,
 		dungeons = TableData.rows("DungeonDataSheet"),
@@ -1898,6 +2509,7 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		bossPatterns = TableData.rows("BossPatternDataSheet"),
 	})
 	world = DungeonRuntimeDomain.createWorld(dungeonData)
+	buildBossPreviews()
 
 	local existingFolder = Workspace:FindFirstChild("WildHunterDungeons")
 	if existingFolder ~= nil then
@@ -1995,6 +2607,10 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			promptConnection:Disconnect()
 			promptConnection = nil
 		end
+		for _, connection in landmarkPromptConnections do
+			connection:Disconnect()
+		end
+		table.clear(landmarkPromptConnections)
 		for userId, connection in characterConnections do
 			connection:Disconnect()
 			characterConnections[userId] = nil

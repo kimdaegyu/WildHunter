@@ -25,6 +25,13 @@ function CameraShakeDriver.trigger(event: CombatFeelRules.FeedbackEvent)
 	activeShake = CombatFeelRules.mergeShake(activeShake, impulse)
 end
 
+-- Data-driven preset (e.g. per-move CameraShakePreset). Respects cameraShake and reducedVfx.
+function CameraShakeDriver.triggerPreset(preset: CombatFeelRules.CameraShakePreset | string?)
+	local settings = ClientSettingsStore.get()
+	local impulse = CombatFeelRules.getShakeForPreset(preset, settings.cameraShake, settings.reducedVfx)
+	activeShake = CombatFeelRules.mergeShake(activeShake, impulse)
+end
+
 function CameraShakeDriver.step(dt: number, humanoid: Humanoid?)
 	if humanoid ~= nil and humanoid ~= lastHumanoid then
 		if wasShaking then
