@@ -36,6 +36,7 @@ export type Rect = {
 export type LobbyHudLayout = {
 	topStatus: Rect,
 	offlineBanner: Rect,
+	dummyAutoBanner: Rect,
 	bottomLeftGold: Rect,
 	rightActionRail: Rect,
 	mobileJumpZone: Rect,
@@ -87,8 +88,11 @@ ResponsiveUiRules.LOBBY_HUD = {
 	goldCardWidth = 360,
 	goldCardHeight = 94,
 	actionRailWidth = 288,
-	actionRailHeight = 412,
+	actionRailHeight = 202,
 	actionRailAnchorY = 0.43,
+	dummyAutoBannerGap = 10,
+	dummyAutoBannerWidth = 520,
+	dummyAutoBannerHeight = 48,
 	actionButtonHeight = 62,
 	actionButtonGap = 8,
 	mobileJumpWidth = 340,
@@ -271,6 +275,18 @@ function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyH
 		cfg.offlineBannerWidth,
 		cfg.offlineBannerHeight
 	)
+	local dummyAutoBanner = ResponsiveUiRules.resolveAnchoredRect(
+		w,
+		h,
+		0.5,
+		0,
+		0.5,
+		0,
+		0,
+		cfg.topMargin + cfg.topStatusHeight + cfg.offlineBannerGap + cfg.offlineBannerHeight + cfg.dummyAutoBannerGap,
+		cfg.dummyAutoBannerWidth,
+		cfg.dummyAutoBannerHeight
+	)
 	local bottomLeftGold = ResponsiveUiRules.resolveAnchoredRect(
 		w,
 		h,
@@ -301,6 +317,7 @@ function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyH
 	return {
 		topStatus = topStatus,
 		offlineBanner = offlineBanner,
+		dummyAutoBanner = dummyAutoBanner,
 		bottomLeftGold = bottomLeftGold,
 		rightActionRail = rightActionRail,
 		mobileJumpZone = mobileJumpZone,

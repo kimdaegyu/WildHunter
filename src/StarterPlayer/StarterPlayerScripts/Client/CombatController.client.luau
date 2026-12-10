@@ -1393,6 +1393,9 @@ end))
 ContextActionService:BindActionAtPriority(
 	"WildHunterCombatDodge",
 	function(_actionName: string, state: Enum.UserInputState, _input: InputObject)
+		if player:GetAttribute("DummyAutoTraining") == true then
+			return Enum.ContextActionResult.Pass
+		end
 		if UserInputService:GetFocusedTextBox() ~= nil then
 			return Enum.ContextActionResult.Pass
 		end

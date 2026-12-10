@@ -58,6 +58,7 @@ return function(t: any)
 			local rects = {
 				{ name = "topStatus", rect = layout.topStatus },
 				{ name = "offlineBanner", rect = layout.offlineBanner },
+				{ name = "dummyAutoBanner", rect = layout.dummyAutoBanner },
 				{ name = "bottomLeftGold", rect = layout.bottomLeftGold },
 				{ name = "rightActionRail", rect = layout.rightActionRail },
 				{ name = "mobileJumpZone", rect = layout.mobileJumpZone },
@@ -191,7 +192,6 @@ return function(t: any)
 			local equipment = ResponsiveUiRules.computeEquipmentHudLayout(m)
 			local reserved = {
 				{ name = "topStatus", rect = lobby.topStatus },
-				{ name = "offlineBanner", rect = lobby.offlineBanner },
 				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
 				{ name = "rightActionRail", rect = lobby.rightActionRail },
 				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
@@ -260,7 +260,6 @@ return function(t: any)
 			local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
 			local buttonReserved = {
 				{ name = "topStatus", rect = lobby.topStatus },
-				{ name = "offlineBanner", rect = lobby.offlineBanner },
 				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
 				{ name = "rightActionRail", rect = lobby.rightActionRail },
 				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
@@ -357,7 +356,6 @@ return function(t: any)
 			local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
 			local buttonReserved = {
 				{ name = "topStatus", rect = lobby.topStatus },
-				{ name = "offlineBanner", rect = lobby.offlineBanner },
 				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
 				{ name = "rightActionRail", rect = lobby.rightActionRail },
 				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
@@ -375,7 +373,6 @@ return function(t: any)
 			-- Centered modals and the boss gauge share the safe center band and are not shown together.
 			local modalReserved = {
 				{ name = "topStatus", rect = lobby.topStatus },
-				{ name = "offlineBanner", rect = lobby.offlineBanner },
 				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
 				{ name = "rightActionRail", rect = lobby.rightActionRail },
 				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
@@ -436,7 +433,6 @@ return function(t: any)
 			local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
 			local clusters = {
 				{ name = "topStatus", rect = lobby.topStatus },
-				{ name = "offlineBanner", rect = lobby.offlineBanner },
 				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
 				{ name = "rightActionRail", rect = lobby.rightActionRail },
 				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },

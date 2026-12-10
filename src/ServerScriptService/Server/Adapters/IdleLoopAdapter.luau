@@ -25,17 +25,10 @@ local PlayerStore: any = nil
 local IdleLoopAdapter = {}
 
 local DYNAMIC_FOLDER = "IdleDynamic"
-local HIT_PROMPT = "IdleHitPrompt"
 local DEFAULT_WEAPON: MasteryRules.WeaponType = "Greatsword"
+local DummyAutoTrainRules = require(ReplicatedStorage.Shared.Rules.DummyAutoTrainRules)
 local DEFAULT_COLOR = Color3.fromRGB(184, 192, 204)
 local CAGE_HALF = 1.2
-
-local WEAPON_NAME_KEYS: { [string]: string } = {
-	Greatsword = LocalizationKeys.Weapon_IronGreatsword_Name,
-	Hammer = LocalizationKeys.Weapon_IronHammer_Name,
-	DualBlades = LocalizationKeys.Weapon_TwinIronDaggers_Name,
-	Staff = LocalizationKeys.Weapon_OakStaff_Name,
-}
 
 type Session = {
 	player: Player,
@@ -203,11 +196,6 @@ local function clearPlot(plot: Model)
 	local dynamic = plot:FindFirstChild(DYNAMIC_FOLDER)
 	if dynamic ~= nil then
 		dynamic:Destroy()
-	end
-	for _, descendant in plot:GetDescendants() do
-		if descendant.Name == HIT_PROMPT then
-			descendant:Destroy()
-		end
 	end
 end
 
@@ -596,33 +584,82 @@ local function hatchEgg(session: Session, eggUid: string?)
 	end
 end
 
-local function upgradePen(session: Session)
+local function upgradePen(session: Session): (boolean, string?)
 	local config = requireConfig()
 	if config == nil then
-		return
+		return false, "MissingConfig"
 	end
-	local upgradedOk, nextProfile = IdleSessionDomain.upgradePen(session.profile, config)
-	if upgradedOk and type(nextProfile) == "table" then
-		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+	local upgradedOk, nextOrReason = IdleSessionDomain.upgradePen(session.profile, config)
+	if upgradedOk and type(nextOrReason) == "table" then
+		commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
+		return true, nil
 	end
+	return false, if type(nextOrReason) == "string" then nextOrReason else "UpgradeFailed"
 end
 
-local function upgradeDummy(session: Session)
+local function upgradeDummy(session: Session): (boolean, string?)
 	local config = requireConfig()
 	if config == nil then
-		return
+		return false, "MissingConfig"
 	end
-	local upgradedOk, nextProfile = IdleSessionDomain.upgradeDummy(session.profile, config)
-	if upgradedOk and type(nextProfile) == "table" then
-		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+	local upgradedOk, nextOrReason = IdleSessionDomain.upgradeDummy(session.profile, config)
+	if upgradedOk and type(nextOrReason) == "table" then
+		commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
+		return true, nil
 	end
+	return false, if type(nextOrReason) == "string" then nextOrReason else "UpgradeFailed"
 end
 
-local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType)
+local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType, autoTrain: boolean?)
 	local config = requireConfig()
 	if config == nil then
 		return
 	end
+	-- Distance guard for auto-train
+	if autoTrain == true then
+		local player = session.player
+		if player.Parent == nil then
+			return
+		end
+		local character = player.Character
+		if character == nil then
+			return
+		end
+		local root = character:FindFirstChild("HumanoidRootPart")
+		if root == nil or not root:IsA("BasePart") then
+			return
+		end
+		local slotIndex = session.slotIndex
+		if slotIndex == nil then
+			return
+		end
+		local plot = LobbyWhiteboxAdapter.getPlot(slotIndex)
+		if plot == nil then
+			return
+		end
+		local dummy = findNamed(plot, "TrainingDummy")
+		if dummy == nil then
+			return
+		end
+		local dummyRoot = dummy.PrimaryPart or dummy:FindFirstChild("Body")
+		if dummyRoot == nil or not dummyRoot:IsA("BasePart") then
+			return
+		end
+		local dummyRadius = plot:GetAttribute("DummyAutoRadius")
+		local radius = if type(dummyRadius) == "number"
+				and dummyRadius == dummyRadius
+				and dummyRadius > 0
+			then dummyRadius
+			else 5
+		local dx = root.Position.X - dummyRoot.Position.X
+		local dz = root.Position.Z - dummyRoot.Position.Z
+		local distSq = dx * dx + dz * dz
+		local maxDistSq = (radius + 3) * (radius + 3)
+		if distSq > maxDistSq then
+			return
+		end
+	end
+
 	local hitOk, nextProfile = IdleSessionDomain.hitDummy(session.profile, config, weaponType)
 	if hitOk and type(nextProfile) == "table" then
 		session.activeWeaponType = weaponType
@@ -755,40 +792,6 @@ refreshVisuals = function(session: Session, now: number)
 			end
 			addNameplate(token, label)
 		end
-	end
-
-	local dummy = findNamed(plot, "TrainingDummy")
-	local host: BasePart? = nil
-	if dummy ~= nil then
-		local body = dummy:FindFirstChild("Body")
-		if body ~= nil and body:IsA("BasePart") then
-			host = body
-		else
-			local anyPart = dummy:FindFirstChildWhichIsA("BasePart", true)
-			if anyPart ~= nil and anyPart:IsA("BasePart") then
-				host = anyPart
-			end
-		end
-	end
-	if host ~= nil then
-		local weaponKey = WEAPON_NAME_KEYS[session.activeWeaponType]
-		local weaponText = if weaponKey ~= nil then textFor(player, weaponKey) else ""
-		local connection = attachPrompt(
-			host,
-			HIT_PROMPT,
-			textFor(player, LocalizationKeys.Prompt_HitDummy, { weapon = weaponText }),
-			textFor(player, LocalizationKeys.Lobby_TrainingDummy_Name),
-			session.userId,
-			12,
-			function()
-				if session.closed or not gated(session, "HitDummy") then
-					return
-				end
-				hitDummy(session, session.activeWeaponType)
-				pushState(session)
-			end
-		)
-		table.insert(session.visualConnections, connection)
 	end
 
 	session.visualSignature = signature
@@ -1043,17 +1046,67 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 			commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
 		end
 	elseif action == "UpgradePen" then
-		upgradePen(session)
+		local ok, reason = upgradePen(session)
+		feedback = {
+			action = "UpgradePen",
+			ok = ok,
+			reason = reason,
+			changed = ok,
+		}
 	elseif action == "UpgradeDummy" then
-		upgradeDummy(session)
+		local ok, reason = upgradeDummy(session)
+		feedback = {
+			action = "UpgradeDummy",
+			ok = ok,
+			reason = reason,
+			changed = ok,
+		}
 	elseif action == "HitDummy" then
 		local weaponType = readWeapon(payload.weaponType)
 		if weaponType == nil then
 			return
 		end
-		hitDummy(session, weaponType)
+		local autoTrain = payload.autoTrain == true
+		hitDummy(session, weaponType, autoTrain)
 	elseif action == "TogglePvp" then
 		togglePvp(session)
+	elseif action == "ExitDummyTrain" then
+		local player = session.player
+		if player.Parent == nil then
+			return
+		end
+		local character = player.Character
+		if character == nil then
+			return
+		end
+		local root = character:FindFirstChild("HumanoidRootPart")
+		if root == nil or not root:IsA("BasePart") then
+			return
+		end
+		local slotIndex = session.slotIndex
+		if slotIndex == nil then
+			return
+		end
+		local plot = LobbyWhiteboxAdapter.getPlot(slotIndex)
+		if plot == nil then
+			return
+		end
+		local dummy = findNamed(plot, "TrainingDummy")
+		if dummy == nil then
+			return
+		end
+		local dummyRoot = dummy.PrimaryPart or dummy:FindFirstChild("Body")
+		if dummyRoot == nil or not dummyRoot:IsA("BasePart") then
+			return
+		end
+		local dummyPos = { x = dummyRoot.Position.X, y = dummyRoot.Position.Y, z = dummyRoot.Position.Z }
+		local plotPivot = plot:GetPivot()
+		local dummyFacing = { x = plotPivot.LookVector.X, z = plotPivot.LookVector.Z }
+		local config = requireConfig()
+		local exitOffset = if config ~= nil then config.dummyAuto.exitOffsetRightStuds else 5
+		local exitPos = DummyAutoTrainRules.computeExitPosition(dummyPos, dummyFacing, exitOffset)
+		root.CFrame = CFrame.new(exitPos.x, root.Position.Y, exitPos.z)
+		root.AssemblyLinearVelocity = Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
 	elseif action == "DeployMonster" then
 		local uid = readUid(payload.monsterUid)
 		if uid == nil then
@@ -1217,6 +1270,7 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			SwapMonster = 0.25,
 			AutoDeployBest = 0.25,
 			ReleaseMonster = 0.25,
+			ExitDummyTrain = 0.25,
 		},
 		Capacity = 12,
 		RefillPerSecond = 6,

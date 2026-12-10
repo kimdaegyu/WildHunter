@@ -226,3 +226,9 @@ Settings.Toggle.On,ON,,,켜짐
 Settings.Toggle.Off,OFF,,,꺼짐
 Settings.Btn.Reset,Reset Defaults,,,기본값 복원
 Combat.Evaded.Popup,EVADED!,,,회피!
+Sign.PenUpgrade.Title,Pen Upgrade,,,울타리 업그레이드
+Sign.DummyUpgrade.Title,Dummy Upgrade,,,목각인형 업그레이드
+Sign.LevelArrow,Lv.{current} > Lv.{next},,,레벨 {current} > 레벨 {next}
+Sign.MaxLevel,MAX LEVEL,,,최대 레벨
+Hud.DummyAutoTrain.Banner,Auto-Training: +{rate}/s  [Space: Exit],,,자동 수련 중: +{rate}/초  [Space: 나가기]
+Hud.DummyAutoTrain.TouchBanner,Auto-Training: +{rate}/s  [Jump: Exit],,,자동 수련 중: +{rate}/초  [점프: 나가기]

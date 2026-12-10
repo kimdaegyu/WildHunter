@@ -384,17 +384,11 @@ end
 
 local placeButton = makeAction("PlaceEgg", 1, "Primary", "PlaceStarterEgg")
 local hatchButton = makeAction("HatchEgg", 2, "Reward", "HatchEgg")
-local penButton = makeAction("UpgradePen", 3, "Action", "UpgradePen")
-local dummyButton = makeAction("UpgradeDummy", 4, "Action", "UpgradeDummy")
-local hitButton = makeAction("HitDummy", 5, "Primary", "HitDummy")
-local pvpButton = makeAction("TogglePvp", 6, "Neutral", "TogglePvp")
+local pvpButton = makeAction("TogglePvp", 3, "Neutral", "TogglePvp")
 
 local actionHandles: { PopButton.PopButtonHandle } = {
 	placeButton,
 	hatchButton,
-	penButton,
-	dummyButton,
-	hitButton,
 	pvpButton,
 }
 
@@ -433,8 +427,6 @@ local function render()
 		else nil
 	local masteryValue = if masteryMap ~= nil then finite(masteryMap[weaponType], 0) else 0
 	local pvpEnabled = current ~= nil and current.pvpEnabled == true
-	local nextPenCost = if current ~= nil then current.nextPenCost else nil
-	local nextDummyCost = if current ~= nil then current.nextDummyCost else nil
 
 	goldAmount.Text = Localization.getText(LocalizationKeys.Common_GoldAmount, nil, {
 		amount = BigNumberRules.format(gold),
@@ -464,21 +456,6 @@ local function render()
 	})
 	placeButton:setText(Localization.getText(LocalizationKeys.Hud_PlaceEgg_Btn))
 	hatchButton:setText(Localization.getText(LocalizationKeys.Hud_HatchEgg_Btn))
-	if type(nextPenCost) == "number" then
-		penButton:setText(Localization.getText(LocalizationKeys.Hud_UpgradePen_Btn, nil, {
-			cost = BigNumberRules.format(nextPenCost),
-		}))
-	else
-		penButton:setText(Localization.getText(LocalizationKeys.Hud_MaxLevel))
-	end
-	if type(nextDummyCost) == "number" then
-		dummyButton:setText(Localization.getText(LocalizationKeys.Hud_UpgradeDummy_Btn, nil, {
-			cost = BigNumberRules.format(nextDummyCost),
-		}))
-	else
-		dummyButton:setText(Localization.getText(LocalizationKeys.Hud_MaxLevel))
-	end
-	hitButton:setText(Localization.getText(LocalizationKeys.Hud_HitDummy_Btn))
 	local pvpKey = if pvpEnabled then LocalizationKeys.Lobby_PvpOn_Label else LocalizationKeys.Lobby_PvpOff_Label
 	pvpButton:setText(Localization.getText(pvpKey))
 	pvpButton:setVariant(if pvpEnabled then "Danger" else "Neutral")

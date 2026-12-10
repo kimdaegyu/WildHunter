@@ -10,6 +10,7 @@ local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
+local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
 
 local LobbyWhiteboxAdapter = {}
 
@@ -61,6 +62,18 @@ local function readConst(rows: { { [string]: string } }, key: string): number
 		end
 	end
 	error("ConstDataSheet missing key: " .. key, 2)
+end
+
+local function readConstOptional(rows: { { [string]: string } }, key: string, fallback: number): number
+	for _, row in rows do
+		if row.Key == key then
+			local value = tonumber(row.Value)
+			if value ~= nil and value == value and value ~= math.huge and value ~= -math.huge then
+				return value
+			end
+		end
+	end
+	return fallback
 end
 
 local function makePart(spec: PartSpec): Part
@@ -214,7 +227,8 @@ end
 
 local function buildWhiteboxTemplate(
 	config: LobbyLayoutRules.LobbyLayoutConfig,
-	eggOffsets: { LobbyLayoutRules.Vec2 }
+	eggOffsets: { LobbyLayoutRules.Vec2 },
+	autoRadius: number
 ): Model
 	local model = Instance.new("Model")
 	local side = config.plotSideLength
@@ -242,8 +256,78 @@ local function buildWhiteboxTemplate(
 	addAttachment(ground, "PenBoundsMax", Vector3.new(half, 0.5, half))
 	addAttachment(ground, "DummyAnchor", Vector3.new(0, 0.5, -config.dummyOffset))
 
-	local function addFence(name: string, size: Vector3, cframe: CFrame)
-		makePart({
+	-- OwnerAvatarAnchor + OwnerAvatarBillboard (high above Pen center)
+	local avatarAnchor = Instance.new("Attachment")
+	avatarAnchor.Name = "OwnerAvatarAnchor"
+	avatarAnchor.Position = Vector3.new(0, 16.5, 0)
+	avatarAnchor.Parent = ground
+
+	local avatarBillboard = Instance.new("BillboardGui")
+	avatarBillboard.Name = "OwnerAvatarBillboard"
+	avatarBillboard.Size = UDim2.fromScale(8.5, 10.5)
+	avatarBillboard.MaxDistance = 180
+	avatarBillboard.LightInfluence = 0
+	avatarBillboard.AlwaysOnTop = false
+	avatarBillboard.Enabled = false
+	avatarBillboard.Parent = avatarAnchor
+
+	local avatarCircle = Instance.new("Frame")
+	avatarCircle.Name = "AvatarCircle"
+	avatarCircle.AnchorPoint = Vector2.new(0.5, 0)
+	avatarCircle.Position = UDim2.fromScale(0.5, 0)
+	avatarCircle.Size = UDim2.fromScale(0.76, 0.76)
+	avatarCircle.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+	avatarCircle.BorderSizePixel = 0
+	avatarCircle.Parent = avatarBillboard
+
+	local avatarAspect = Instance.new("UIAspectRatioConstraint")
+	avatarAspect.AspectRatio = 1
+	avatarAspect.Parent = avatarCircle
+
+	local avatarCorner = Instance.new("UICorner")
+	avatarCorner.CornerRadius = UDim.new(0.5, 0)
+	avatarCorner.Parent = avatarCircle
+
+	local avatarStroke = Instance.new("UIStroke")
+	avatarStroke.Color = Color3.fromRGB(248, 250, 252)
+	avatarStroke.Thickness = 3
+	avatarStroke.Parent = avatarCircle
+
+	local avatarImage = Instance.new("ImageLabel")
+	avatarImage.Name = "AvatarImage"
+	avatarImage.AnchorPoint = Vector2.new(0.5, 0.5)
+	avatarImage.Position = UDim2.fromScale(0.5, 0.5)
+	avatarImage.Size = UDim2.fromScale(0.92, 0.92)
+	avatarImage.BackgroundTransparency = 1
+	avatarImage.ScaleType = Enum.ScaleType.Fit
+	avatarImage.Image = ""
+	avatarImage.Parent = avatarCircle
+
+	local imageCorner = Instance.new("UICorner")
+	imageCorner.CornerRadius = UDim.new(0.5, 0)
+	imageCorner.Parent = avatarImage
+
+	local ownerName = Instance.new("TextLabel")
+	ownerName.Name = "OwnerName"
+	ownerName.AnchorPoint = Vector2.new(0.5, 1)
+	ownerName.Position = UDim2.fromScale(0.5, 1)
+	ownerName.Size = UDim2.fromScale(1, 0.22)
+	ownerName.BackgroundTransparency = 1
+	ownerName.Font = Enum.Font.GothamBlack
+	ownerName.TextColor3 = Color3.fromRGB(248, 250, 252)
+	ownerName.TextStrokeColor3 = Color3.fromRGB(9, 13, 22)
+	ownerName.TextStrokeTransparency = 0
+	ownerName.TextScaled = true
+	ownerName.AutoLocalize = false
+	ownerName.Text = ""
+	ownerName.Parent = avatarBillboard
+
+	local nameConstraint = Instance.new("UITextSizeConstraint")
+	nameConstraint.MaxTextSize = 36
+	nameConstraint.Parent = ownerName
+
+	local function addFence(name: string, size: Vector3, cframe: CFrame): Part
+		return makePart({
 			name = name,
 			size = size,
 			cframe = cframe,
@@ -259,6 +343,53 @@ local function buildWhiteboxTemplate(
 	addFence("FenceFrontLeft", Vector3.new(segment, height, thick), CFrame.new(-segmentCenterX, wallCenterY, frontZ))
 	addFence("FenceFrontRight", Vector3.new(segment, height, thick), CFrame.new(segmentCenterX, wallCenterY, frontZ))
 	addFence("FenceLintel", Vector3.new(gateWidth, 1.4, thick), CFrame.new(0, height - 0.7, frontZ))
+
+	-- PenUpgradeSign (mounted on front face of FenceFrontLeft)
+	local penSign = makePart({
+		name = "PenUpgradeSign",
+		size = Vector3.new(6.8, 4.2, 0.5),
+		cframe = CFrame.new(-(gateWidth / 2 + 4.2), 3.2, frontZ - thick / 2 - 0.35),
+		color = Color3.fromRGB(20, 27, 45),
+		material = Enum.Material.SmoothPlastic,
+		parent = model,
+		canCollide = false,
+	})
+	addAttachment(penSign, "PenUpgradeSign", Vector3.new(0, 0, 0))
+
+	-- DummyUpgradePost + DummyUpgradeSign (6.8 studs to -X of TrainingDummy)
+	makePart({
+		name = "DummyUpgradePost",
+		size = Vector3.new(0.7, 2.2, 0.7),
+		cframe = CFrame.new(-6.8, 1.1, -config.dummyOffset),
+		color = SIGN_COLOR,
+		material = Enum.Material.Wood,
+		parent = model,
+		canCollide = false,
+	})
+
+	local dummySign = makePart({
+		name = "DummyUpgradeSign",
+		size = Vector3.new(5.8, 3.6, 0.5),
+		cframe = CFrame.new(-6.8, 3.6, -config.dummyOffset),
+		color = Color3.fromRGB(20, 27, 45),
+		material = Enum.Material.SmoothPlastic,
+		parent = model,
+		canCollide = false,
+	})
+	addAttachment(dummySign, "DummyUpgradeSign", Vector3.new(0, 0, 0))
+
+	-- DummyAutoRing (5-stud circular zone around TrainingDummy)
+	makePart({
+		name = "DummyAutoRing",
+		size = Vector3.new(0.12, autoRadius * 2, autoRadius * 2),
+		cframe = CFrame.new(0, 0.08, -config.dummyOffset) * CFrame.Angles(0, 0, math.rad(90)),
+		color = Color3.fromRGB(6, 182, 212),
+		material = Enum.Material.Neon,
+		parent = model,
+		shape = Enum.PartType.Cylinder,
+		transparency = 0.72,
+		canCollide = false,
+	})
 
 	for index, offset in eggOffsets do
 		local pad = makePart({
@@ -377,11 +508,12 @@ local function ensureLobbyFolder(): Folder
 	return folder
 end
 
-local function placePlot(template: Model, folder: Folder, plot: LobbyLayoutRules.PlotTransform)
+local function placePlot(template: Model, folder: Folder, plot: LobbyLayoutRules.PlotTransform, autoRadius: number)
 	local clone = template:Clone()
 	clone.Name = string.format("Plot_%02d", plot.slotIndex)
 	clone:SetAttribute("SlotIndex", plot.slotIndex)
 	clone:SetAttribute("OwnerUserId", 0)
+	clone:SetAttribute("DummyAutoRadius", autoRadius)
 	clone.Parent = folder
 
 	local center = plot.plotCenter
@@ -415,6 +547,7 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 		dummyOffset = readConst(rows, "LobbyPlotDummyOffset"),
 		groundY = 0,
 	}
+	local autoRadius = readConstOptional(rows, "DummyAutoRadiusStuds", 5)
 	local plots = LobbyLayoutRules.computeAllPlots(config)
 	local folder = ensureLobbyFolder()
 	buildPlaza(folder, config)
@@ -427,13 +560,13 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 		template = existingTemplate
 	else
 		local eggOffsets = if plots[1] ~= nil then plots[1].eggLocalOffsets else {}
-		template = buildWhiteboxTemplate(config, eggOffsets)
+		template = buildWhiteboxTemplate(config, eggOffsets, autoRadius)
 		template.Name = TEMPLATE_NAME
 		template.Parent = prefabs
 	end
 
 	for _, plot in plots do
-		placePlot(template, folder, plot)
+		placePlot(template, folder, plot, autoRadius)
 	end
 	folder:SetAttribute("LobbyMaxPlayers", config.maxPlayers)
 
@@ -451,15 +584,58 @@ function LobbyWhiteboxAdapter.setPlotOwner(slotIndex: number, userId: number?, d
 
 	local ownerId = if userId ~= nil then userId else 0
 	plot:SetAttribute("OwnerUserId", ownerId)
+	plot:SetAttribute("OwnerDisplayName", if ownerId ~= 0 and displayName ~= nil then displayName else "")
 
+	-- Update OwnerSign
+	local labelText = if ownerId ~= 0 and displayName ~= nil then displayName else ""
 	local sign = findOwnerSign(plot)
-	if sign == nil then
+	if sign ~= nil then
+		for _, descendant in sign:GetDescendants() do
+			if descendant:IsA("TextLabel") and descendant.Name == "OwnerName" then
+				descendant.Text = labelText
+			end
+		end
+	end
+
+	-- Update OwnerAvatarBillboard
+	local ground = plot:FindFirstChild("PlotGround")
+	if ground == nil then
 		return
 	end
-	local labelText = if ownerId ~= 0 and displayName ~= nil then displayName else ""
-	for _, descendant in sign:GetDescendants() do
-		if descendant:IsA("TextLabel") and descendant.Name == "OwnerName" then
-			descendant.Text = labelText
+	local anchor = ground:FindFirstChild("OwnerAvatarAnchor")
+	if anchor == nil then
+		return
+	end
+	local billboard = anchor:FindFirstChild("OwnerAvatarBillboard")
+	if billboard == nil or not billboard:IsA("BillboardGui") then
+		return
+	end
+
+	if ownerId > 0 then
+		billboard.Enabled = true
+		local circle = billboard:FindFirstChild("AvatarCircle")
+		if circle ~= nil then
+			local image = circle:FindFirstChild("AvatarImage")
+			if image ~= nil and image:IsA("ImageLabel") then
+				image.Image = SignboardUiRules.formatAvatarHeadshotUri(ownerId)
+			end
+		end
+		local nameLabel = billboard:FindFirstChild("OwnerName")
+		if nameLabel ~= nil and nameLabel:IsA("TextLabel") then
+			nameLabel.Text = labelText
+		end
+	else
+		billboard.Enabled = false
+		local circle = billboard:FindFirstChild("AvatarCircle")
+		if circle ~= nil then
+			local image = circle:FindFirstChild("AvatarImage")
+			if image ~= nil and image:IsA("ImageLabel") then
+				image.Image = ""
+			end
+		end
+		local nameLabel = billboard:FindFirstChild("OwnerName")
+		if nameLabel ~= nil and nameLabel:IsA("TextLabel") then
+			nameLabel.Text = ""
 		end
 	end
 end
