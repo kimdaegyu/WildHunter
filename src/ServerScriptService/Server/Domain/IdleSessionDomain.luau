@@ -15,6 +15,18 @@ local MasteryRules = if rulesRoot
 local WeightedRollRules = if rulesRoot
 	then require(rulesRoot.WeightedRollRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/WeightedRollRules")
+local CageCarryRules = if rulesRoot
+	then require(rulesRoot.CageCarryRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/CageCarryRules")
+local DismantleRules = if rulesRoot
+	then require(rulesRoot.DismantleRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/DismantleRules")
+local DummyAutoTrainRules = if rulesRoot
+	then require(rulesRoot.DummyAutoTrainRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/DummyAutoTrainRules")
+local BigNumberRules = if rulesRoot
+	then require(rulesRoot.BigNumberRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BigNumberRules")
 local DataConfig = if coreRoot then require(coreRoot.DataConfig) else loadModule("../Core/DataConfig")
 
 local IdleSessionDomain = {}
@@ -31,6 +43,9 @@ export type IdleConfig = {
 	pen: PenIdleRules.PenConfig,
 	mastery: MasteryRules.MasteryConfig,
 	starterEggId: number,
+	cageInventoryMaxSlots: number,
+	monsterDismantleGoldSec: number,
+	dummyAuto: DummyAutoTrainRules.DummyAutoConfig,
 }
 
 export type IdleSnapshot = {
@@ -52,6 +67,11 @@ export type IdleSnapshot = {
 	pvpEnabled: boolean,
 	offlineEarned: number,
 	serverNow: number,
+	carryingCage: DataConfig.ProfileCarriedCage?,
+	cageInventory: { DataConfig.ProfileStoredCage },
+	cageInventoryMaxSlots: number,
+	entryBlockReason: CageCarryRules.EntryBlockReason?,
+	dummyMasteryPerSec: number,
 }
 
 local FOREST_EGG_KEY = "Egg.ForestEgg.Name"
@@ -81,14 +101,26 @@ local function requireConst(rows: { { [string]: string } }, key: string): number
 	return value
 end
 
+local function constOr(rows: { { [string]: string } }, key: string, fallback: number): number
+	local value = constNumber(rows, key)
+	if value == nil then
+		return fallback
+	end
+	return value
+end
+
 local function copyMonsters(list: { any }): { DataConfig.ProfileMonster }
 	local copy: { DataConfig.ProfileMonster } = {}
 	for _, monster in list do
-		table.insert(copy, {
+		local entry: DataConfig.ProfileMonster = {
 			uid = monster.uid,
 			monsterId = monster.monsterId,
 			gradeId = monster.gradeId,
-		})
+		}
+		if type(monster.locked) == "boolean" then
+			entry.locked = monster.locked
+		end
+		table.insert(copy, entry)
 	end
 	return copy
 end
@@ -158,12 +190,16 @@ local function copyWeapons(list: any): { DataConfig.ProfileWeapon }
 		return copy
 	end
 	for _, weapon in ipairs(list) do
-		table.insert(copy, {
+		local entry: DataConfig.ProfileWeapon = {
 			uid = weapon.uid,
 			templateId = weapon.templateId,
 			weaponType = weapon.weaponType,
 			gradeId = weapon.gradeId,
-		})
+		}
+		if type(weapon.locked) == "boolean" then
+			entry.locked = weapon.locked
+		end
+		table.insert(copy, entry)
 	end
 	return copy
 end
@@ -174,13 +210,17 @@ local function copyArmors(list: any): { DataConfig.ProfileArmor }
 		return copy
 	end
 	for _, armor in ipairs(list) do
-		table.insert(copy, {
+		local entry: DataConfig.ProfileArmor = {
 			uid = armor.uid,
 			templateId = armor.templateId,
 			slot = armor.slot,
 			setId = armor.setId,
 			gradeId = armor.gradeId,
-		})
+		}
+		if type(armor.locked) == "boolean" then
+			entry.locked = armor.locked
+		end
+		table.insert(copy, entry)
 	end
 	return copy
 end
@@ -191,7 +231,7 @@ local function copyAccessories(list: any): { DataConfig.ProfileAccessory }
 		return copy
 	end
 	for _, accessory in ipairs(list) do
-		table.insert(copy, {
+		local entry: DataConfig.ProfileAccessory = {
 			uid = accessory.uid,
 			templateId = accessory.templateId,
 			slot = accessory.slot,
@@ -199,7 +239,44 @@ local function copyAccessories(list: any): { DataConfig.ProfileAccessory }
 			damage = accessory.damage,
 			hp = accessory.hp,
 			criRate = accessory.criRate,
-		})
+		}
+		if type(accessory.locked) == "boolean" then
+			entry.locked = accessory.locked
+		end
+		table.insert(copy, entry)
+	end
+	return copy
+end
+
+local function copyCarryingCage(value: any): DataConfig.ProfileCarriedCage?
+	if type(value) ~= "table" then
+		return nil
+	end
+	return {
+		uid = value.uid,
+		eggId = value.eggId,
+		acquiredAt = value.acquiredAt,
+		sourceFloor = value.sourceFloor,
+	}
+end
+
+local function copyCageInventory(list: any): { DataConfig.ProfileStoredCage }
+	local copy: { DataConfig.ProfileStoredCage } = {}
+	if type(list) ~= "table" then
+		return copy
+	end
+	for _, cage in list do
+		if type(cage) == "table" then
+			local stored: DataConfig.ProfileStoredCage = {
+				uid = cage.uid,
+				eggId = cage.eggId,
+				acquiredAt = cage.acquiredAt,
+			}
+			if type(cage.locked) == "boolean" then
+				stored.locked = cage.locked
+			end
+			table.insert(copy, stored)
+		end
 	end
 	return copy
 end
@@ -234,6 +311,8 @@ function IdleSessionDomain.cloneProfile(profile: DataConfig.PlayerProfile): Data
 		equippedArmor = copyStringStringMap(profile.equippedArmor),
 		equippedAccessories = copyStringStringMap(profile.equippedAccessories),
 		settings = copySettings(profile.settings),
+		carryingCage = copyCarryingCage(profile.carryingCage),
+		cageInventory = copyCageInventory(profile.cageInventory),
 	}
 end
 
@@ -385,6 +464,7 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 	local maxEggQueue = constNumber(tables.consts, "PenEggMaxQueue") or requireConst(tables.consts, "MaxEggQueue")
 	local offlineHours = requireConst(tables.consts, "OfflineGoldCapHours")
 	local masteryPct = requireConst(tables.consts, "MasteryDamagePctPerPoint")
+	local dummyAuto = DummyAutoTrainRules.defaultConfig()
 
 	return {
 		pen = {
@@ -400,6 +480,14 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 			dummyLevels = dummyLevels,
 		},
 		starterEggId = starterEggId,
+		cageInventoryMaxSlots = constOr(tables.consts, "CageInventoryMaxSlots", 20),
+		monsterDismantleGoldSec = constOr(tables.consts, "MonsterDismantleGoldSec", 120),
+		dummyAuto = {
+			autoRadiusStuds = constOr(tables.consts, "DummyAutoRadiusStuds", dummyAuto.autoRadiusStuds),
+			exitOffsetRightStuds = constOr(tables.consts, "DummyExitOffsetRightStuds", dummyAuto.exitOffsetRightStuds),
+			attackIntervalSec = constOr(tables.consts, "DummyAutoAttackIntervalSec", dummyAuto.attackIntervalSec),
+			reentryCooldownSec = dummyAuto.reentryCooldownSec,
+		},
 	}
 end
 
@@ -578,6 +666,211 @@ function IdleSessionDomain.hitDummy(
 	return true, applyMastery(profile, hitOrReason :: MasteryRules.MasteryState), mastery
 end
 
+local function monsterDismantleConfig(config: IdleConfig): DismantleRules.MonsterDismantleConfig
+	local grades: { [number]: { penGoldMult: number } } = {}
+	for gradeId, grade in config.pen.grades do
+		grades[gradeId] = {
+			penGoldMult = grade.penGoldMult,
+		}
+	end
+	local monsters: { [number]: { penGoldPerSec: number } } = {}
+	for monsterId, monster in config.pen.monsters do
+		monsters[monsterId] = {
+			penGoldPerSec = monster.penGoldPerSec,
+		}
+	end
+	return {
+		monsterDismantleGoldSec = config.monsterDismantleGoldSec,
+		grades = grades,
+		monsters = monsters,
+	}
+end
+
+local function applyMonsterDismantle(
+	profile: DataConfig.PlayerProfile,
+	ok: boolean,
+	result: DismantleRules.MonsterDismantleResult,
+	reason: string?
+): (
+	boolean,
+	DataConfig.PlayerProfile | string,
+	DismantleRules.MonsterDismantleResult?
+)
+	if not ok then
+		return false, failureReason(reason, "NothingToDismantle"), result
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	nextProfile.monsterInventory = copyMonsters(result.remainingInventory)
+	nextProfile.gold = BigNumberRules.add(profile.gold, result.goldGained)
+	return true, nextProfile, result
+end
+
+function IdleSessionDomain.canEnterDungeon(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig
+): (boolean, CageCarryRules.EntryBlockReason?)
+	return CageCarryRules.canEnterDungeon(profile.carryingCage, profile.cageInventory, config.cageInventoryMaxSlots)
+end
+
+function IdleSessionDomain.canEnablePvp(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig
+): (boolean, CageCarryRules.EntryBlockReason?)
+	return CageCarryRules.canEnablePvp(profile.carryingCage, profile.cageInventory, config.cageInventoryMaxSlots)
+end
+
+function IdleSessionDomain.startCarryCage(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig,
+	uid: string,
+	eggId: number,
+	acquiredAt: number,
+	sourceFloor: number
+): (boolean, DataConfig.PlayerProfile | string)
+	if config.pen.eggs[eggId] == nil then
+		return false, "UnknownEgg"
+	end
+	local startedOk, carried, reason =
+		CageCarryRules.startCarry(profile.carryingCage, uid, eggId, acquiredAt, sourceFloor)
+	if not startedOk or carried == nil then
+		return false, failureReason(reason, "AlreadyCarryingCage")
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	nextProfile.carryingCage = carried
+	return true, nextProfile
+end
+
+function IdleSessionDomain.placeCarriedCageInPen(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig,
+	now: number
+): (boolean, DataConfig.PlayerProfile | string)
+	local carried = profile.carryingCage
+	if carried == nil then
+		return false, "NoCarriedCage"
+	end
+	local placedOk, placedOrReason =
+		PenIdleRules.placeEgg(toPenState(profile), config.pen, carried.eggId, carried.uid, finiteTime(now))
+	if not placedOk then
+		return false, failureReason(placedOrReason, "EggQueueFull")
+	end
+	local nextProfile = applyPen(profile, placedOrReason :: PenIdleRules.PenState)
+	nextProfile.carryingCage = nil
+	return true, nextProfile
+end
+
+function IdleSessionDomain.storeCarriedCageInInventory(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig
+): (boolean, DataConfig.PlayerProfile | string)
+	local storedOk, nextInventory, reason =
+		CageCarryRules.storeCarriedCage(profile.carryingCage, profile.cageInventory, config.cageInventoryMaxSlots)
+	if not storedOk then
+		return false, failureReason(reason, "NoCarriedCage")
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	nextProfile.carryingCage = nil
+	nextProfile.cageInventory = nextInventory
+	return true, nextProfile
+end
+
+function IdleSessionDomain.placeStoredCageInPen(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig,
+	cageUid: string,
+	now: number
+): (boolean, DataConfig.PlayerProfile | string)
+	local takenOk, taken, nextInventory, reason = CageCarryRules.takeStoredCage(profile.cageInventory, cageUid)
+	if not takenOk or taken == nil then
+		return false, failureReason(reason, "CageNotFound")
+	end
+	local placedOk, placedOrReason =
+		PenIdleRules.placeEgg(toPenState(profile), config.pen, taken.eggId, taken.uid, finiteTime(now))
+	if not placedOk then
+		return false, failureReason(placedOrReason, "EggQueueFull")
+	end
+	local nextProfile = applyPen(profile, placedOrReason :: PenIdleRules.PenState)
+	nextProfile.cageInventory = nextInventory
+	return true, nextProfile
+end
+
+function IdleSessionDomain.setMonsterLocked(
+	profile: DataConfig.PlayerProfile,
+	monsterUid: string,
+	locked: boolean
+): (boolean, DataConfig.PlayerProfile | string)
+	if type(monsterUid) ~= "string" or monsterUid == "" or type(locked) ~= "boolean" then
+		return false, "MonsterNotFound"
+	end
+	local found = false
+	for _, monster in profile.penMonsters do
+		if monster.uid == monsterUid then
+			found = true
+			break
+		end
+	end
+	if not found then
+		for _, monster in profile.monsterInventory do
+			if monster.uid == monsterUid then
+				found = true
+				break
+			end
+		end
+	end
+	if not found then
+		return false, "MonsterNotFound"
+	end
+
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	for _, monster in nextProfile.penMonsters do
+		if monster.uid == monsterUid then
+			monster.locked = locked
+		end
+	end
+	for _, monster in nextProfile.monsterInventory do
+		if monster.uid == monsterUid then
+			monster.locked = locked
+		end
+	end
+	return true, nextProfile
+end
+
+function IdleSessionDomain.dismantleMonsters(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig,
+	targetUids: { string }
+): (
+	boolean,
+	DataConfig.PlayerProfile | string,
+	DismantleRules.MonsterDismantleResult?
+)
+	local ok, result, reason = DismantleRules.dismantleMonsters(
+		profile.monsterInventory,
+		profile.penMonsters,
+		targetUids,
+		monsterDismantleConfig(config)
+	)
+	return applyMonsterDismantle(profile, ok, result, reason)
+end
+
+function IdleSessionDomain.dismantleMonstersByMaxGrade(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig,
+	maxGradeId: number
+): (
+	boolean,
+	DataConfig.PlayerProfile | string,
+	DismantleRules.MonsterDismantleResult?
+)
+	local ok, result, reason = DismantleRules.dismantleMonstersByMaxGrade(
+		profile.monsterInventory,
+		profile.penMonsters,
+		maxGradeId,
+		monsterDismantleConfig(config)
+	)
+	return applyMonsterDismantle(profile, ok, result, reason)
+end
+
 function IdleSessionDomain.buildSnapshot(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig,
@@ -589,6 +882,8 @@ function IdleSessionDomain.buildSnapshot(
 	local levelCfg = config.pen.penLevels[profile.penLevel]
 	local nextPenCfg = config.pen.penLevels[profile.penLevel + 1]
 	local nextDummyCfg = config.mastery.dummyLevels[profile.dummyLevel + 1]
+	local dummyLevelCfg = config.mastery.dummyLevels[profile.dummyLevel]
+	local masteryPerHit = if dummyLevelCfg ~= nil then dummyLevelCfg.masteryPerHit else 0
 	local earned = 0
 	if
 		type(offlineEarned) == "number"
@@ -618,6 +913,18 @@ function IdleSessionDomain.buildSnapshot(
 		pvpEnabled = pvpEnabled,
 		offlineEarned = earned,
 		serverNow = finiteTime(now),
+		carryingCage = copyCarryingCage(profile.carryingCage),
+		cageInventory = copyCageInventory(profile.cageInventory),
+		cageInventoryMaxSlots = config.cageInventoryMaxSlots,
+		entryBlockReason = CageCarryRules.getEntryBlockReason(
+			profile.carryingCage,
+			profile.cageInventory,
+			config.cageInventoryMaxSlots
+		),
+		dummyMasteryPerSec = DummyAutoTrainRules.computeMasteryPerSec(
+			masteryPerHit,
+			config.dummyAuto.attackIntervalSec
+		),
 	}
 end
 
