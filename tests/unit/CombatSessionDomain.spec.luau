@@ -144,7 +144,7 @@ return function(t: any)
 		})
 		assert.equal(crit.isCritical, true)
 		assert.equal(crit.damage, critExpected.damage)
-		assert.truthy(crit.stunDamage > 0)
+		assert.equal(crit.stunDamage, move.stunDamage)
 		assert.truthy(crit.knockdownDamage > 0)
 
 		local whiff = hit(state, { targetHasIFrame = true, critRoll = 0, masteryPoints = 50 })

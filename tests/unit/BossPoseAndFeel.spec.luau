@@ -60,6 +60,15 @@ return function(t: any)
 		assert.equal(enragedIdle.poseId, "Enraged")
 		assert.equal(enragedIdle.statusTint, "Crimson")
 		assert.equal(BossPoseRules.resolveBossPose("Mystery", nil).poseId, "Neutral")
+
+		local partBreak =
+			BossPoseRules.resolveBossPose("PartBreak", true, "Boss_AshWyvern", "Boss_AshWyvern_ClawSwipe_01")
+		assert.equal(partBreak.poseId, "PartBreak")
+		assert.equal(partBreak.rootOffsetY, -0.25)
+		assert.equal(partBreak.pitchDeg, -18)
+		assert.equal(partBreak.rollDeg, 0)
+		assert.equal(partBreak.animClipName, "Boss_AshWyvern_PartBreak")
+		assert.equal(partBreak.statusTint, "Amber")
 	end)
 
 	t.test("pose: custom boss prefix is applied to clip names", function()

@@ -25,6 +25,23 @@
       "grid": 8,
       "padding": 4,
       "optional": true
+    },
+    {
+      "name": "EquipIcons",
+      "sheets": [
+        "src/ReplicatedStorage/Shared/Table/WeaponDataSheet.xlsx",
+        "src/ReplicatedStorage/Shared/Table/ArmorPartDataSheet.xlsx",
+        "src/ReplicatedStorage/Shared/Table/AccessoryDataSheet.xlsx"
+      ],
+      "idColumn": "Id",
+      "sourceDir": "assets/atlases/EquipIcons/source",
+      "outputDir": "assets/atlases/EquipIcons/pages",
+      "slotsLuau": "src/ReplicatedStorage/Core/Atlases/EquipIconsSlots.luau",
+      "pagesLuau": "src/ReplicatedStorage/Core/Atlases/EquipIconsPages.luau",
+      "cellSize": 64,
+      "grid": 16,
+      "padding": 2,
+      "optional": true
     }
   ]
 }

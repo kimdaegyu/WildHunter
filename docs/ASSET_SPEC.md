@@ -11,9 +11,23 @@ This contract bridges external 3D/animation tools (**Tripo**, **NoCapMoCap**) an
 | Boss Monster | 8,000 – 18,000 | 1024×1024 | Root collider + per-part `CanQuery = true` hitboxes |
 | Weapon / Capture Cage / Companion | 800 – 3,000 | 512×512 | Non-colliding visual mesh |
 
+### Art Direction & ComfyUI -> Tripo 3D -> Blender -> Roblox R15 Pipeline
+- **Character Theme & Proportion Split**:
+  - **Field Normal Mobs & Purified Pen Companions**: Cute, appealing **Zootopia-inspired bipedal anthropomorphic animals** (`3.5`-head Pixar/Disney 3D proportions). Non-animated appendages (ears, short tails) MUST be **compact, balanced length, and strictly left-right symmetrical** so Roblox R15 Auto-Setup succeeds cleanly (ears are unrelated to part breaks).
+  - **Dungeon Bosses (Frenzied Beast-Mutation Form)**: Same animal theme escalated into a **chunky, heavy-shouldered, heavy-armed bipedal beast** (preserving a cute-yet-mighty non-grotesque face; optional small smooth horns on select bosses) so **hunched gorilla-walk animations** read naturally.
+  - **B1F–B5F+ Animal Escalation**: `B1F Rabbit` -> `B2F Fox/Cat` -> `B3F Dog/Wolf` -> `B4F Boar/Bull` -> `B5F+ Bear/Tiger/Lion`.
+- **ComfyUI Concept & Multi-View Generation (RTX 5060 8GB SDXL)**:
+  - **Normal Field Mobs**: Generate **1 single front-facing symmetrical A-Pose (`1024×1024`)** concept directly (`--r15-pose`, arms angled ~40° down) -> feed directly into Tripo 3D. Author the `128×128` `MonsterIcons` portrait **separately** using `01_concept.png` as IP-Adapter reference.
+  - **Dungeon Bosses**: Generate **1 clean front-facing symmetrical A-Pose (`1024×1024`, NO restraint rings/chains baked into the mesh)** -> then use that front image as **IP-Adapter reference + OpenPose skeletons** to generate **Side (`02_side.png`, `1024×1024`)** and **Back (`03_back.png`, `1024×1024`)** individually (never crammed into one low-res turnaround sheet) -> feed Front/Side/Back into Tripo 3D Multi-View.
+- **Tripo 3D -> Blender Tail Split -> Roblox Avatar Auto-Setup (Mandatory for Tailed R15 Models)**:
+  1. Generate unified `.glb` in Tripo 3D (for clean shared UV/texture between body and tail).
+  2. Open in **Blender** -> Edit Mode -> select tail vertices -> `P` (`Separate by Selection`) -> close torso hole (`F`) -> export **Body** and **Tail** separately. *(Never run Avatar Auto-Setup with a protruding tail attached; Auto-Setup tears the tail across `LowerTorso` and upper legs.)*
+  3. Run **Roblox Studio Avatar > Auto-Setup (R15)** on the **Body only**, then delete the default `Animate` script.
+  4. Import the **Tail** `MeshPart` (`Anchored = false`, `CanCollide = false`, `Massless = true`) and attach to `LowerTorso` via `Motor6D` (for procedural sway/swing) or `WeldConstraint` (for short compact tails).
+
 ### Standard Model Hierarchy & Attachments
 Every combat-capable Model MUST follow:
-- `Model.PrimaryPart = HumanoidRootPart` (anchored=false, transparent=1, sized to logical footprint).
+- `Model.PrimaryPart = HumanoidRootPart` (anchored=false in prefab; runtime adapter anchors root for bosses, keeping all R15 limbs & attachments unanchored).
 - Required `Attachment` names (placed under root or relevant bone/part):
   - `WeaponGrip` — weapon attachment point in hand (active combat / Lobby PVP On).
   - `WeaponSheath` — weapon attachment point on character back (Lobby PVP Off).
@@ -21,17 +35,21 @@ Every combat-capable Model MUST follow:
   - `VFX_Origin` — default impact/breath/aura origin.
   - `UI_Overhead` — health bar / boss title anchor.
 - **Boss Silhouette, Rig & Ground-Strike Height Standard (R15 Head-Sniping)**:
-  - Bosses use a **hunched-forward bipedal monstrous beast** silhouette (gorilla / werewolf / fanged-beast posture) built on **R15 + attached Hitbox parts** (`CanCollide = false`, `CanQuery = true`) welded to R15 limbs/attachments.
-  - **R15 Ground Head-Reach Rule**: In neutral `Idle`, `Walk`, and post-attack recovery poses, the upper spine leans forward so the **`Head` / `Horn` weak-point hitbox stays forward at `3.5–6.5` studs above ground** — allowing grounded Roblox R15 hunters to strike the head reliably with a Greatsword without jumping.
-  - **Distinct Grounded Poses (`Stun` vs `Knockdown`)**:
-    - **`Stun` Pose (`_Stun_Enter` -> `_Stun_Loop` -> `_Stun_Exit`)**: Crouched/reeling groggy stance on feet/knuckles with the head hanging low (`2.5–4.0` studs) swaying dizzily (prime head-snipe window).
-    - **`Knockdown` Pose (`_Knockdown_Enter` -> `_Knockdown_Loop` -> `_Knockdown_Exit`)**: Toppled **flat onto its side on the floor** thrashing/struggling (`1.5–3.5` studs), exposing Head, Horns, Torso, and Tail at ground level (clearly distinct from `Stun`).
-    - Welded part hitboxes (`Head`, `Horn`, `Tail`, `Arm`) follow their parent R15 bones automatically so hitboxes match the live pose during charges, stuns, and floor knockdowns.
-- **Monster Hunter Weak Points & Breakable Parts**:
-  - Tag part with Attribute `HitZone = "Weak" | "Normal" | "Armored"` and `HitZoneMult = number` (e.g., `1.5`, `1.0`, `0.6`).
-  - For breakable parts (horn, tail, shell), add Attributes:
-    - `BreakPartId = "Horn" | "Tail" | "Wing"`
-    - `BreakThresholdRatio = 0.25` (fraction of boss max HP)
+  - Bosses use a **hunched-forward gorilla-walk bipedal beast** posture built on **R15 + attached Hitbox parts** (`CanCollide = false`, `CanQuery = true`, `Anchored = false`, `Massless = true`) welded/rigged to R15 limbs.
+  - **R15 Ground Head-Reach & Spatial Separation Rule**:
+    - In neutral `Idle`, `Walk`, and post-attack recovery poses, the upper spine leans forward so **`Head` sits forward at `3.5–5.5` studs** (ground melee reachable), **`Leg` (`Part_LegL` + `Part_LegR`) sits at `0–3.0` studs**, **`Tail` protrudes behind at `1.0–3.5` studs**, and **`Back` arches high at `6.0+` studs** (preventing accidental back/tail overlap while standing; melee hits `Back` cleanly once the boss is Knocked Down).
+  - **Distinct Grounded Poses (`Stun` vs `Knockdown` vs `PartBreak`)**:
+    - **`Stun` Pose (`_Stun_Enter` -> `_Stun_Loop` -> `_Stun_Exit`)**: Triggered via `Head` hits. Crouched/reeling groggy stance on feet/knuckles with the head hanging low (`2.5–4.0` studs) swaying dizzily.
+    - **`Knockdown` Pose (`_Knockdown_Enter` -> `_Knockdown_Loop` -> `_Knockdown_Exit`)**: Triggered via `Leg` hits. Toppled **flat onto its side on the floor** thrashing/struggling (`1.5–3.5` studs), exposing `Head`, `Back`, and `Tail` at ground level.
+    - **`PartBreak` Pose (`_PartBreak`)**: Dramatic heavy recoil stagger (`1.5–2.0s`) cancelling any active boss attack the instant a restraint seal shatters.
+- **Monster Hunter Restraint-Seal Breakable Parts (No Dismemberment / No `Size` Shrinking)**:
+  - Tag hitbox parts (`CanCollide = false`, `CanQuery = true`) with `BreakPartId`, `HitZone`, `HitZoneMult`, and `BreakThresholdRatio`. Multiple parts may share a `BreakPartId` (e.g., `Part_LegL` and `Part_LegR` both tagged `BreakPartId = "Leg"`).
+  - **Standard 3 Breakable Seal Parts + 1 Non-Breakable Knockdown Part**:
+    - **`Head`** (attached to R15 `Head` — ears are unrelated): `HitZone = "Weak"`, `StunMult = 1.0`. Hosts **`BreakFx` (`VFX_Seal_HeadCrown`)** — a glowing **orbiting laurel/rune headband ring floating in front of the forehead**.
+    - **`Back`** (attached to R15 `UpperTorso`): `HitZone = "Armored"` (`0.75x` -> `1.25x` after break). Hosts **`BreakFx` (`VFX_Seal_BackChains`)** — dark heavy **X-shaped dorsal chains & armor rune seals** (distinct color & silhouette from the bright Head ring even while hunched).
+    - **`Tail`** (attached to R15 `LowerTorso` tail part): `HitZone = "Normal"` (`1.1x`). Hosts **`BreakFx` (`VFX_Seal_TailShackle`)** — **tail shackle ring + dark mist**.
+    - **`Leg`** (`Part_LegL` + `Part_LegR` on lower/upper legs): `HitZone = "Normal"` (`1.0x`), `BreakThresholdRatio = 0`, `KnockdownMult = 1.0` (no `BreakFx`).
+  - **Break Visual Rule**: Never shrink part `Size` on break (which detaches R15 `WeldConstraint`/`Motor6D` joints). On part break, trigger `VFX_Boss_PartBreak` shatter burst once and disable all `ParticleEmitter`/`Beam`/`PointLight` and hide ornamental seal meshes inside that part's `BreakFx` container; restore on boss respawn/reset.
 
 ### 1.1 Lobby Player Plot Prefab (`PlayerPlotTemplate`)
 - Author **one single master prefab** (`ServerStorage/Prefabs/PlayerPlotTemplate`) and clone it to all 12 radial slots using `ConstDataSheet` (`LobbyPlotCenterDist`, `LobbyPlotSideLength`, `LobbyPlotDummyOffset`).
@@ -124,8 +142,8 @@ Because code runs whitebox-safe until real assets are dropped into `ServerStorag
 | **Training Dummy** | `TrainingDummy_Lv1` .. `TrainingDummy_Lv5` | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` | High (Phase 4-A) |
 | **Pen Fence Tiers** | `PenFence_Lv1` .. `PenFence_Lv5` *(matches `FacilityUpgradeDataSheet.PenPrefabName`)* | `PrimaryPart` aligned to Plot `FenceMount` (44×44 stud perimeter) | High (Phase 4-A) |
 | **Capture Cages (5 Grades)** | `CaptureCage_G1` .. `CaptureCage_G5` | `PrimaryPart`, `CarryGrip` (for overhead two-hand weld), `VFX_Origin`, `UI_Overhead` | High (Phase 4-A) |
-| **Zone 1 Field Mobs (3)** | `Mob_MossSlime`, `Mob_FangBoar`, `Mob_CaveStalker` *(matches `MonsterDataSheet.PrefabName`)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` | High (Phase 4-B) |
-| **Zone 1 Boss + Parts** | `Boss_AshWyvern` *(matches `MonsterDataSheet.PrefabName`; R15 + attached breakable parts)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead`, BreakPart Attributes (`HitZone`, `HitZoneMult`, `BreakPartId`, `BreakThresholdRatio`) | High (Phase 4-B) |
+| **Zone 1 Field Mobs (3 — B1F Rabbit Theme)** | `Mob_MossSlime`, `Mob_FangBoar`, `Mob_CaveStalker` *(legacy IDs retained; cute Zootopia bipedal rabbits, R15)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` (uniform damage across whole body) | High (Phase 4-B) |
+| **Zone 1 Boss + Parts (B1F Frenzied Beast-Rabbit)** | `Boss_AshWyvern` *(legacy ID retained; R15 body + Blender-split Tail + 4-part hitboxes)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead`, Hitbox Attributes (`Head`, `Back`, `Tail` with `BreakFx` restraint seals + `Leg` L/R non-breakable knockdown parts) | High (Phase 4-B) |
 | **Zone 1 Map Landmarks** | `Prop_DungeonWarpGate`, `Prop_BossEntranceGate`, `Prop_BossArenaBarrier` | `SpawnAnchor` / `InteractAnchor` / `VFX_Origin` | Medium (Phase 4-B) |
 
 ### 6.2 Animation Clips (`NoCapMoCap` / Roblox Animation Editor)
@@ -140,7 +158,7 @@ Because code runs whitebox-safe until real assets are dropped into `ServerStorag
 
 ### 6.3 VFX Prefabs (`ReplicatedStorage/Assets/VFX/`)
 All VFX MUST respect `SettingsRules.reducedVfx` (reduce emitter rate/lifetime on Mobile / Reduced VFX mode) and clean up automatically via pooling or Debris.
-- **Combat Hit / Impact**: `VFX_Hit_Normal`, `VFX_Hit_Crit`, `VFX_Hit_WeakPoint`, `VFX_Boss_PartBreak`, `VFX_Weapon_Trail_<WeaponType>`, `VFX_Player_Hit`, `VFX_Player_LaunchDust`
+- **Combat Hit / Impact & Boss Restraint Seals**: `VFX_Hit_Normal`, `VFX_Hit_Crit`, `VFX_Hit_WeakPoint`, `VFX_Seal_HeadCrown` (orbiting forehead laurel/rune ring), `VFX_Seal_BackChains` (heavy X-shaped dorsal chains/runes), `VFX_Seal_TailShackle` (tail shackle ring + mist), `VFX_Boss_PartBreak` (shatter explosion on seal break), `VFX_Weapon_Trail_<WeaponType>`, `VFX_Player_Hit`, `VFX_Player_LaunchDust`
 - **Boss Telegraphs**: `VFX_Telegraph_Circle`, `VFX_Telegraph_Cone`, `VFX_Telegraph_Line`
 - **Object & World**: `VFX_Cage_Aura_G1..G5` (grade-colored smoke/aura venting through bars), `VFX_Cage_Open`, `VFX_Facility_Upgrade`, `VFX_Dummy_HitSpark`, `VFX_Warp_Portal`, `VFX_CarryCage_AutoReturn`
 

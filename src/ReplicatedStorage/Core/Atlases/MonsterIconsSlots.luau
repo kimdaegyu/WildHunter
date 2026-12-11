@@ -4,5 +4,10 @@ return {
 	CellSize = 128,
 	Grid = 8,
 	Padding = 4,
-	Slots = {} :: { [number]: number },
+	Slots = {
+		[1] = 0,
+		[2] = 1,
+		[3] = 2,
+		[101] = 3,
+	} :: { [number]: number },
 }

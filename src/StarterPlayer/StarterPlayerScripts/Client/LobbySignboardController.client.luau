@@ -60,6 +60,7 @@ local snapshot: IdleSnapshot? = nil
 local ownedPlot: Model? = nil
 local dummyAutoConfig = DummyAutoTrainRules.defaultConfig()
 local autoState = DummyAutoTrainRules.createState()
+local autoSwingSerial = 0
 local connections: { RBXScriptConnection } = {}
 local cleaned = false
 
@@ -768,6 +769,9 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 		-- Fire hits
 		for _ = 1, result.hitCount do
 			actionEvent:FireServer("HitDummy", { weaponType = weaponType, autoTrain = true })
+			-- CombatController listens to this serial to play the Player_<Weapon>_DummyAuto swing clip.
+			autoSwingSerial += 1
+			player:SetAttribute("DummyAutoSwingSerial", autoSwingSerial)
 			SoundManager.playCue("HitLight")
 			showMasteryPopup(dummyRoot.Position + Vector3.new(0, 2.5, 0), masteryPerHit)
 		end

@@ -17,23 +17,53 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local CombatTableLoader = require(ReplicatedStorage.Shared.Config.CombatTableLoader)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
+local BossHitboxRules = require(ReplicatedStorage.Shared.Rules.BossHitboxRules)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
 local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
+local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SoftAimRules = require(ReplicatedStorage.Shared.Rules.SoftAimRules)
 local CameraShakeDriver = require(script.Parent.Systems.CameraShakeDriver)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local SoundManager = require(script.Parent.Systems.SoundManager)
+local VfxManager = require(script.Parent.Systems.VfxManager)
 local UITheme = require(script.Parent.UI.UITheme)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
 
 local HOLD_SEC = 0.18
 local BOSS_BODY_RADIUS = 8
+local DEFAULT_STRIKE_WIDTH_DEG = 90
+local STRIKE_MIN_WIDTH = 3
+local STRIKE_BELOW_STUDS = 1.5
+local STRIKE_ABOVE_STUDS = 4.5
+local STRIKE_AERIAL_BONUS_STUDS = 4
+local STRIKE_BACK_PAD_STUDS = 1
+local PART_BREAK_HITSTOP_SEC = 0.10
+local PART_NAME_KEYS: { [string]: string } = {
+	Head = LocalizationKeys.Boss_Part_Head,
+	Back = LocalizationKeys.Boss_Part_Back,
+	Tail = LocalizationKeys.Boss_Part_Tail,
+	Leg = LocalizationKeys.Boss_Part_Leg,
+	Horn = LocalizationKeys.Boss_Part_Horn,
+	Wing = LocalizationKeys.Boss_Part_Wing,
+}
+local SEAL_SHATTER_VFX: { [string]: string } = {
+	Head = "VFX_Seal_HeadCrown",
+	Back = "VFX_Seal_BackChains",
+	Tail = "VFX_Seal_TailShackle",
+}
+
+-- Reused across every strike scan (never allocated per frame); the filter list is refreshed per call.
+local bossOverlapParams = OverlapParams.new()
+bossOverlapParams.FilterType = Enum.RaycastFilterType.Include
+bossOverlapParams.RespectCanCollide = false
+bossOverlapParams.MaxParts = 64
+local DUMMY_HIT_VFX_RADIUS = 8
 local POPUP_LIFE = 0.75
 local SLASH_LIFE = 0.16
-local MARKER_NAMES = { "HitStart", "HitEnd", "IFrameStart", "IFrameEnd", "ComboWindow", "DodgeCancel" }
 local WEAPONS: { CombatActionFSM.WeaponType } = { "Greatsword", "Hammer", "DualBlades", "Staff" }
 local WEAPON_KEYS: { [CombatActionFSM.WeaponType]: string } = {
 	Greatsword = LocalizationKeys.Weapon_IronGreatsword_Name,
@@ -137,8 +167,12 @@ local attackDownAt = 0
 local chargeArmed = false
 local pressConsumed = false
 local heldInput: InputObject? = nil
-local hitSerial = 0
-local consumedHit = -1
+-- Multi-hit tick bookkeeping: one attackSerial per attack activation, hitIndex 1..move.hitCount per tick.
+local attackSerial = 0
+local firedSerial = -1
+local firedIndex = 0
+local pendingHitTicks: { number } = {}
+local nextTickIndex = 1
 local clipSerial = 0
 local markerIFrame = false
 local steppedIFrame = false
@@ -152,6 +186,8 @@ local flashUntil = 0
 local ccState = CombatCcRules.createNone()
 local ccGroundY = 0
 local activeTrack: AnimationTrack? = nil
+local carryTrack: AnimationTrack? = nil
+local carryClipName: string? = nil
 local activeAttackClip = false
 local hitstopUntil = 0
 local hitstopActive = false
@@ -250,24 +286,116 @@ local function collectLiveFieldMobs(rootPos: Vector3?): { Model }
 	return found
 end
 
-local function nearestBreakPart(boss: Model, rootPos: Vector3): (BasePart?, string?)
-	local best: BasePart? = nil
-	local bestId: string? = nil
-	local bestDist = math.huge
-	for _, descendant in boss:GetDescendants() do
-		if descendant:IsA("BasePart") then
-			local partId = descendant:GetAttribute("BreakPartId")
-			if type(partId) == "string" then
-				local dist = flatDistance(rootPos, descendant.Position)
-				if dist < bestDist then
-					bestDist = dist
-					best = descendant
-					bestId = partId
-				end
-			end
+type BossStrikeResult = {
+	-- Single winning BreakPartId (BossHitboxRules.selectBestPart); nil means a plain 1.0x body hit.
+	partId: string?,
+	-- False when neither a part nor the boss body is within the strike volume / reach.
+	hit: boolean,
+}
+
+local function isFiniteNumber(value: number?): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function toVec3(position: Vector3): BossHitboxRules.Vec3
+	return { x = position.X, y = position.Y, z = position.Z }
+end
+
+local function readHitZone(part: BasePart): "Weak" | "Normal" | "Armored"
+	local zone = part:GetAttribute("HitZone")
+	if zone == "Weak" or zone == "Armored" then
+		return zone
+	end
+	return "Normal"
+end
+
+-- Builds the move's 3D strike volume in front of `root`. Height covers grounded swings (Y-1.5 .. Y+4.5) and is
+-- expanded upward for ranged Staff / aerial (launching) moves.
+local function computeStrikeBox(
+	root: BasePart,
+	facing: Vector3,
+	move: CombatActionFSM.MoveConfig?
+): (CFrame, Vector3, Vector3)
+	local range = CombatTableLoader.reachFor(weaponType)
+	local widthDeg = DEFAULT_STRIKE_WIDTH_DEG
+	local aerial = weaponType == "Staff"
+	if move ~= nil then
+		if isFiniteNumber(move.hitboxRange) and (move.hitboxRange :: number) > 0 then
+			range = move.hitboxRange :: number
+		end
+		if isFiniteNumber(move.hitboxWidthDeg) and (move.hitboxWidthDeg :: number) > 0 then
+			widthDeg = move.hitboxWidthDeg :: number
+		end
+		if isFiniteNumber(move.launchHeight) and (move.launchHeight :: number) > 0 then
+			aerial = true
 		end
 	end
-	return best, bestId
+	local halfAngle = math.rad(math.clamp(widthDeg, 10, 170) * 0.5)
+	local width = math.clamp(2 * range * math.tan(halfAngle), STRIKE_MIN_WIDTH, range * 2.5 + STRIKE_MIN_WIDTH)
+	local below = STRIKE_BELOW_STUDS
+	local above = STRIKE_ABOVE_STUDS + (if aerial then STRIKE_AERIAL_BONUS_STUDS else 0)
+	local depth = range + STRIKE_BACK_PAD_STUDS
+	local origin = root.Position
+	local flatFacing = Vector3.new(facing.X, 0, facing.Z)
+	if flatFacing.Magnitude < 1e-4 then
+		flatFacing = Vector3.new(0, 0, -1)
+	else
+		flatFacing = flatFacing.Unit
+	end
+	local centerOffset = range * 0.5 - STRIKE_BACK_PAD_STUDS * 0.5
+	local center = Vector3.new(origin.X, origin.Y + (above - below) * 0.5, origin.Z) + flatFacing * centerOffset
+	local boxCFrame = CFrame.lookAt(center, center + flatFacing)
+	return boxCFrame, Vector3.new(width, below + above, depth), flatFacing
+end
+
+-- 1 hit = 1 part: scans the live 3D strike box against the boss and lets BossHitboxRules pick one winner.
+local function detectOverlappedBossPart(
+	boss: Model,
+	bossRoot: BasePart,
+	root: BasePart,
+	facing: Vector3,
+	move: CombatActionFSM.MoveConfig?
+): BossStrikeResult
+	local boxCFrame, boxSize, attackDir = computeStrikeBox(root, facing, move)
+	bossOverlapParams.FilterDescendantsInstances = { boss }
+	local overlapped = Workspace:GetPartBoundsInBox(boxCFrame, boxSize, bossOverlapParams)
+	local candidates: { BossHitboxRules.PartHitCandidate } = {}
+	local touchedBody = false
+	for _, part in overlapped do
+		local partId = part:GetAttribute("BreakPartId")
+		if type(partId) == "string" and partId ~= "" then
+			local ratio = part:GetAttribute("BreakThresholdRatio")
+			table.insert(candidates, {
+				partId = partId,
+				partPos = toVec3(part.Position),
+				hitZone = readHitZone(part),
+				isBreakable = type(ratio) == "number" and ratio > 0,
+				isBroken = part:GetAttribute("PartBroken") == true,
+			})
+		else
+			touchedBody = true
+		end
+	end
+	if #candidates > 0 then
+		local winner = BossHitboxRules.selectBestPart(
+			candidates,
+			toVec3(root.Position),
+			{ x = attackDir.X, y = attackDir.Y, z = attackDir.Z },
+			toVec3(boxCFrame.Position)
+		)
+		if winner ~= nil then
+			return { partId = winner.partId, hit = true }
+		end
+	end
+	if touchedBody then
+		return { partId = nil, hit = true }
+	end
+	-- Body fallback: root / torso inside reach (the server clamps to the boss body radius as well).
+	local reach = CombatTableLoader.reachFor(weaponType) + BOSS_BODY_RADIUS
+	if flatDistance(root.Position, bossRoot.Position) <= reach then
+		return { partId = nil, hit = true }
+	end
+	return { partId = nil, hit = false }
 end
 
 local function desiredDirection(root: BasePart?): SoftAimRules.Vec2
@@ -538,6 +666,7 @@ local function readFinite(value: unknown): number?
 end
 
 local function stopTrack()
+	VfxManager.setWeaponTrail(player.Character, weaponType, false)
 	activeAttackClip = false
 	hitstopActive = false
 	hitstopUntil = 0
@@ -545,6 +674,7 @@ local function stopTrack()
 		connection:Disconnect()
 	end
 	table.clear(markerConns)
+	player:SetAttribute("CombatMoveActive", false)
 	if activeTrack ~= nil then
 		activeTrack:Stop(0.05)
 		activeTrack = nil
@@ -610,20 +740,72 @@ end
 
 local processEvents: (events: { string }, slotAtStart: CombatActionFSM.MoveSlot?) -> ()
 local submit: (inputType: CombatActionFSM.InputType) -> ()
-local onHitWindow: (slot: CombatActionFSM.MoveSlot) -> ()
+local onHitWindow: (slot: CombatActionFSM.MoveSlot, serial: number, hitIndex: number) -> ()
 local playClip: (clipName: string, slot: CombatActionFSM.MoveSlot?) -> boolean
 
-onHitWindow = function(slot: CombatActionFSM.MoveSlot)
-	if isCarryingCage() or consumedHit == hitSerial then
+local function attackSpeedMult(): number
+	local value = config.modifiers.attackSpeedMult
+	if value ~= value or value <= 0 or value == math.huge then
+		return 1
+	end
+	return value
+end
+
+-- Arms the multi-hit schedule for a freshly started attack. Tick 1 is driven by the HitStart event / marker;
+-- ticks 2..HitCount fire from advanceHitTicks as the move clock (scaled by attack speed) crosses them.
+local function beginAttackTicks(move: CombatActionFSM.MoveConfig)
+	attackSerial += 1
+	local hitCount = if isFiniteNumber(move.hitCount) then math.max(1, math.floor(move.hitCount :: number)) else 1
+	local times = BossHitboxRules.computeHitTickTimes(move.hitStartSec, move.hitEndSec, hitCount)
+	local speed = attackSpeedMult()
+	table.clear(pendingHitTicks)
+	for index, seconds in times do
+		pendingHitTicks[index] = seconds / speed
+	end
+	nextTickIndex = 1
+end
+
+-- HitStart (FSM event or animation marker) always means tick 1; duplicates are dropped by onHitWindow.
+local function onHitStart(slot: CombatActionFSM.MoveSlot)
+	onHitWindow(slot, attackSerial, 1)
+	if nextTickIndex < 2 then
+		nextTickIndex = 2
+	end
+end
+
+local function advanceHitTicks()
+	local slot = fsmState.activeMove
+	if fsmState.phase ~= "Attacking" or slot == nil then
 		return
 	end
-	consumedHit = hitSerial
+	while
+		nextTickIndex >= 2
+		and nextTickIndex <= #pendingHitTicks
+		and fsmState.phaseElapsed >= pendingHitTicks[nextTickIndex]
+	do
+		local index = nextTickIndex
+		nextTickIndex += 1
+		onHitWindow(slot, attackSerial, index)
+	end
+end
+
+onHitWindow = function(slot: CombatActionFSM.MoveSlot, serial: number, hitIndex: number)
+	if isCarryingCage() or serial ~= attackSerial then
+		return
+	end
+	if firedSerial == serial and firedIndex >= hitIndex then
+		return
+	end
+	firedSerial = serial
+	firedIndex = hitIndex
 	player:SetAttribute("CombatHitActive", true)
 	local _, root = currentBody()
 	if root == nil then
 		return
 	end
-	fsmState = CombatActionFSM.applyGaugeOnHit(fsmState, config, slot)
+	if hitIndex == 1 then
+		fsmState = CombatActionFSM.applyGaugeOnHit(fsmState, config, slot)
+	end
 	local facing = fsmState.facing
 	spawnSlash(root.Position, Vector3.new(facing.x, 0, facing.z))
 	local action = combatAction
@@ -631,15 +813,20 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 		return
 	end
 	local chargeDamageMult = fsmState.lastChargeDamageMult
+	local move = config.moves[slot]
 	local boss, bossRoot = findLiveBoss(root.Position)
 	if boss ~= nil and bossRoot ~= nil then
-		local reach = CombatTableLoader.reachFor(weaponType) + BOSS_BODY_RADIUS
-		local part, partId = nearestBreakPart(boss, root.Position)
-		local struckPart = part ~= nil and flatDistance(root.Position, part.Position) <= reach
-		if struckPart or flatDistance(root.Position, bossRoot.Position) <= reach then
-			local payload: { [string]: any } = { moveSlot = slot, chargeDamageMult = chargeDamageMult }
-			if struckPart and partId ~= nil then
-				payload.partId = partId
+		-- Each tick re-samples the live 3D overlap, so a moving multi-hit can strike a different part per tick.
+		local strike = detectOverlappedBossPart(boss, bossRoot, root, Vector3.new(facing.x, 0, facing.z), move)
+		if strike.hit then
+			local payload: { [string]: any } = {
+				moveSlot = slot,
+				chargeDamageMult = chargeDamageMult,
+				attackSerial = serial,
+				hitIndex = hitIndex,
+			}
+			if strike.partId ~= nil then
+				payload.partId = strike.partId
 			end
 			action:FireServer("HitBoss", payload)
 			return
@@ -658,6 +845,8 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 					dirX = facing.x,
 					dirZ = facing.z,
 					chargeDamageMult = chargeDamageMult,
+					attackSerial = serial,
+					hitIndex = hitIndex,
 				})
 				return
 			end
@@ -666,7 +855,9 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 	local pvpReach = CombatTableLoader.reachFor(weaponType) + 4
 	local nearest: LobbyPvpCandidate? = nil
 	local nearestDist = math.huge
-	for _, entry in collectLobbyPvpTargets(root.Position) do
+	-- Lobby PvP resolves a single full hit per attack; later ticks only feed the boss, mobs, and dummy.
+	local pvpTargets: { LobbyPvpCandidate } = if hitIndex == 1 then collectLobbyPvpTargets(root.Position) else {}
+	for _, entry in pvpTargets do
 		local dx = root.Position.X - entry.root.Position.X
 		local dz = root.Position.Z - entry.root.Position.Z
 		local distSq = dx * dx + dz * dz
@@ -689,54 +880,13 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot)
 		and math.abs(dummy.Position.Y - root.Position.Y) <= 80
 		and withinReach(root.Position, dummy.Position)
 	then
-		action:FireServer("HitDummy", { moveSlot = slot, chargeDamageMult = chargeDamageMult })
+		action:FireServer("HitDummy", {
+			moveSlot = slot,
+			chargeDamageMult = chargeDamageMult,
+			attackSerial = serial,
+			hitIndex = hitIndex,
+		})
 	end
-end
-
-local function onMarker(name: string, slot: CombatActionFSM.MoveSlot?, serial: number)
-	if serial ~= clipSerial then
-		return
-	end
-	if name == "HitStart" and slot ~= nil then
-		onHitWindow(slot)
-	elseif name == "HitEnd" then
-		player:SetAttribute("CombatHitActive", false)
-	elseif name == "IFrameStart" then
-		markerIFrame = true
-	elseif name == "IFrameEnd" then
-		markerIFrame = false
-	elseif name == "ComboWindow" then
-		player:SetAttribute("CombatComboReady", true)
-	elseif name == "DodgeCancel" then
-		player:SetAttribute("CombatDodgeReady", true)
-	end
-end
-
-playClip = function(clipName: string, slot: CombatActionFSM.MoveSlot?): boolean
-	stopTrack()
-	clipSerial += 1
-	local serial = clipSerial
-	local animation = resolveAnimation(clipName)
-	local animator = currentAnimator()
-	if animation == nil or animator == nil then
-		return false
-	end
-	local ok, track = pcall(function()
-		return animator:LoadAnimation(animation)
-	end)
-	if not ok or track == nil then
-		return false
-	end
-	activeTrack = track
-	activeAttackClip = slot ~= nil
-	for _, name in MARKER_NAMES do
-		local connection = track:GetMarkerReachedSignal(name):Connect(function()
-			onMarker(name, slot, serial)
-		end)
-		table.insert(markerConns, connection)
-	end
-	track:Play(0.05, 1, 1)
-	return true
 end
 
 local function ensureHighlight(existing: Highlight?, name: string, fill: Color3, fillTransparency: number): Highlight?
@@ -762,6 +912,7 @@ local function ensureHighlight(existing: Highlight?, name: string, fill: Color3,
 end
 
 local function setSuperArmorVisual(active: boolean)
+	player:SetAttribute("CombatSuperArmor", active)
 	if not active then
 		if superArmorHighlight ~= nil then
 			superArmorHighlight.Enabled = false
@@ -804,6 +955,139 @@ local function popupAbovePlayer(text: string, color: Color3)
 	showTextPopup(bodyRoot.Position + Vector3.new(0, 4.2, 0), text, color)
 end
 
+local function onMarker(name: string, param: string?, slot: CombatActionFSM.MoveSlot?, serial: number)
+	if serial ~= clipSerial then
+		return
+	end
+	local event = AnimationContractRules.parseMarkerEvent(name, param)
+	if event == nil then
+		return
+	end
+	local kind = event.kind
+	if kind == "HitStart" then
+		VfxManager.setWeaponTrail(player.Character, weaponType, true)
+		if slot ~= nil then
+			onHitStart(slot)
+		end
+	elseif kind == "HitEnd" then
+		VfxManager.setWeaponTrail(player.Character, weaponType, false)
+		player:SetAttribute("CombatHitActive", false)
+	elseif kind == "IFrameStart" then
+		markerIFrame = true
+	elseif kind == "IFrameEnd" then
+		markerIFrame = false
+	elseif kind == "ComboWindow" then
+		player:SetAttribute("CombatComboReady", true)
+	elseif kind == "DodgeCancel" then
+		player:SetAttribute("CombatDodgeReady", true)
+	elseif kind == "SuperArmorStart" then
+		setSuperArmorVisual(true)
+	elseif kind == "SuperArmorEnd" then
+		setSuperArmorVisual(false)
+	elseif kind == "ChargeFlash" then
+		local stage = event.stage or 1
+		flashCharge(if stage >= 3 then CRIMSON_COLOR elseif stage == 2 then AMBER_COLOR else GOLD_COLOR)
+	elseif kind == "MoveStart" then
+		player:SetAttribute("CombatMoveActive", true)
+	elseif kind == "MoveEnd" then
+		player:SetAttribute("CombatMoveActive", false)
+	elseif kind == "Footstep" then
+		SoundManager.playCue(event.soundCue or "Footstep", { volumeMult = 0.35 })
+	elseif kind == "SFX" then
+		local cue = event.soundCue
+		if cue ~= nil and cue ~= "" then
+			SoundManager.playCue(cue)
+		end
+	end
+	-- "Telegraph" is a boss-only marker; the player rig authors no telegraphs.
+end
+
+local function loadTrack(clipName: string): AnimationTrack?
+	local animation = resolveAnimation(clipName)
+	local animator = currentAnimator()
+	if animation == nil or animator == nil then
+		return nil
+	end
+	local ok, track = pcall(function()
+		return animator:LoadAnimation(animation)
+	end)
+	if not ok or track == nil then
+		return nil
+	end
+	return track
+end
+
+playClip = function(clipName: string, slot: CombatActionFSM.MoveSlot?): boolean
+	stopTrack()
+	clipSerial += 1
+	local serial = clipSerial
+	local track = loadTrack(clipName)
+	if track == nil then
+		return false
+	end
+	activeTrack = track
+	activeAttackClip = slot ~= nil
+	for _, name in AnimationContractRules.STANDARD_MARKERS do
+		local connection = track:GetMarkerReachedSignal(name):Connect(function(param: string?)
+			onMarker(name, param, slot, serial)
+		end)
+		table.insert(markerConns, connection)
+	end
+	track:Play(0.05, 1, 1)
+	return true
+end
+
+local function stopCarryTrack()
+	carryClipName = nil
+	if carryTrack ~= nil then
+		carryTrack:Stop(0.1)
+		carryTrack = nil
+	end
+end
+
+-- Dedicated looped carry track (arms raised) that never touches the combat clip slot.
+local function updateCarryClip(humanoid: Humanoid?)
+	local carrying = humanoid ~= nil
+		and humanoid.Health > 0
+		and isCarryingCage()
+		and ccState.phase == "None"
+		and fsmState.phase ~= "Dodging"
+	local moving = humanoid ~= nil and humanoid.MoveDirection.Magnitude > 0.1
+	local clip = AnimationContractRules.resolveCarryClip(carrying, moving)
+	if clip == carryClipName then
+		return
+	end
+	stopCarryTrack()
+	carryClipName = clip
+	if clip == nil then
+		return
+	end
+	local track = loadTrack(clip)
+	if track == nil then
+		return
+	end
+	track.Looped = true
+	track.Priority = Enum.AnimationPriority.Action
+	track:Play(0.15, 1, 1)
+	carryTrack = track
+end
+
+-- Auto-train swings are fired by LobbySignboardController; this only plays the matching visual clip.
+local function playDummyAutoSwing()
+	if isCarryingCage() or not ccState.canAct or fsmState.phase ~= "Idle" then
+		return
+	end
+	local clip = AnimationContractRules.resolveDummyAutoClip(weaponType)
+	if resolveAnimation(clip) == nil then
+		local normal1 = config.moves["Normal1" :: CombatActionFSM.MoveSlot]
+		if normal1 == nil then
+			return
+		end
+		clip = normal1.animClipName
+	end
+	playClip(clip, nil)
+end
+
 processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSlot?)
 	local slotNow = slotAtStart
 	for _, eventName in events do
@@ -812,7 +1096,7 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 			local move = config.moves[slotName :: CombatActionFSM.MoveSlot]
 			if move ~= nil and move.moveSlot == slotName then
 				slotNow = move.moveSlot
-				hitSerial += 1
+				beginAttackTicks(move)
 				playClip(move.animClipName, move.moveSlot)
 				if slotName == "Tackle" then
 					local action = combatAction
@@ -837,7 +1121,7 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 			setSuperArmorVisual(false)
 		elseif eventName == "HitStart" then
 			if slotNow ~= nil then
-				onHitWindow(slotNow)
+				onHitStart(slotNow)
 			end
 		elseif eventName == "DodgeStarted" then
 			SoundManager.playCue("Dodge")
@@ -1474,7 +1758,8 @@ local function applyHitstop(hitstop: CombatFeelRules.HitstopSpec)
 		return
 	end
 	if activeTrack ~= nil and trackPlaying then
-		activeTrack:AdjustSpeed(hitstop.timeScale)
+		-- Hitstop freezes the clip outright; the render step restores speed 1 when it ends.
+		activeTrack:AdjustSpeed(0)
 	end
 	hitstopUntil = math.max(hitstopUntil, os.clock() + hitstop.durationSec)
 	hitstopActive = true
@@ -1531,6 +1816,35 @@ local function onHitBroadcast(payload: unknown)
 	if settings.showDamageText then
 		showDamage(position, damage, isCrit)
 	end
+	local hitCFrame = CFrame.new(position)
+	local brokenPartId: string? = if type(body.brokenPartId) == "string" and body.brokenPartId ~= ""
+		then body.brokenPartId
+		else nil
+	local isPartBreak = brokenPartId ~= nil
+	local staggered = body.triggeredPartBreakStagger == true
+	VfxManager.playAt(VfxContractRules.resolveHitVfx(isCrit, body.isWeakPoint == true, isPartBreak), hitCFrame)
+	if brokenPartId ~= nil then
+		-- Restraint seal shatters: style-specific burst on top of the generic PartBreak impact.
+		local sealVfx = SEAL_SHATTER_VFX[brokenPartId]
+		if sealVfx ~= nil then
+			VfxManager.playAt(sealVfx, hitCFrame)
+		end
+		SoundManager.playCue("BossPartBreak", { position = position })
+		if settings.showDamageText then
+			local keyName = PART_NAME_KEYS[brokenPartId]
+			local sealBroken = Localization.getText(LocalizationKeys.Boss_Phase_PartBreak)
+			local label = if keyName ~= nil
+				then string.format("%s %s", Localization.getText(keyName), sealBroken)
+				else sealBroken
+			showTextPopup(position + Vector3.new(0, 2.2, 0), label, AMBER_COLOR)
+		end
+	end
+	if isLocalAttacker then
+		local dummy = findOwnDummy()
+		if dummy ~= nil and (dummy.Position - position).Magnitude <= DUMMY_HIT_VFX_RADIUS then
+			VfxManager.playAt("VFX_Dummy_HitSpark", hitCFrame)
+		end
+	end
 	if body.attackerUserId ~= player.UserId and not settings.reducedVfx then
 		spawnSlash(position, Vector3.new(readFinite(body.fx) or 0, 0, readFinite(body.fz) or -1))
 	end
@@ -1552,15 +1866,22 @@ local function onHitBroadcast(payload: unknown)
 	if isLocalAttacker then
 		-- Per-move feel from the server (HitstopSec / CameraShakePreset); legacy payloads fall back to the event table.
 		local moveHitstop = readFinite(body.hitstopSec)
-		if moveHitstop ~= nil then
-			applyHitstop(CombatFeelRules.getHitstopForSeconds(moveHitstop, settings.reducedVfx))
+		if isPartBreak then
+			-- Visceral break: heavy hitstop (never shorter than the move's own) plus Heavy / Ultra shake.
+			local breakHitstop = math.max(PART_BREAK_HITSTOP_SEC, moveHitstop or 0)
+			applyHitstop(CombatFeelRules.getHitstopForSeconds(breakHitstop, settings.reducedVfx))
+			CameraShakeDriver.triggerPreset(if staggered then "Ultra" else "Heavy")
 		else
-			triggerHitstop(event)
-		end
-		if type(body.cameraShakePreset) == "string" then
-			CameraShakeDriver.triggerPreset(body.cameraShakePreset)
-		else
-			triggerShake(event)
+			if moveHitstop ~= nil then
+				applyHitstop(CombatFeelRules.getHitstopForSeconds(moveHitstop, settings.reducedVfx))
+			else
+				triggerHitstop(event)
+			end
+			if type(body.cameraShakePreset) == "string" then
+				CameraShakeDriver.triggerPreset(body.cameraShakePreset)
+			else
+				triggerShake(event)
+			end
 		end
 	end
 	if isLocalDefender then
@@ -1618,6 +1939,10 @@ local function onCcEvent(payload: unknown)
 	end
 	CameraShakeDriver.triggerPreset(preset)
 	SoundManager.playCue("PlayerDamaged")
+	local _, hitRoot = currentBody()
+	if hitRoot ~= nil then
+		VfxManager.playAt("VFX_Player_Hit", hitRoot.CFrame)
+	end
 	if body.interruptedAction ~= true then
 		return
 	end
@@ -1635,6 +1960,9 @@ local function onCcEvent(payload: unknown)
 	ccState = outcome.state
 	local _, bodyRoot = currentBody()
 	ccGroundY = if bodyRoot ~= nil then bodyRoot.Position.Y else 0
+	if bodyRoot ~= nil and ccState.phase == "Launched" then
+		VfxManager.playAt("VFX_Player_LaunchDust", bodyRoot.CFrame)
+	end
 	forceIdleCombat()
 	ccClipShown = ccState.animClipName
 	playClip(ccClipShown, nil)
@@ -1646,6 +1974,7 @@ if ccRemote ~= nil then
 	track(ccRemote.OnClientEvent:Connect(onCcEvent))
 end
 track(player:GetAttributeChangedSignal("CarryingCage"):Connect(interruptAttackForCarry))
+track(player:GetAttributeChangedSignal("DummyAutoSwingSerial"):Connect(playDummyAutoSwing))
 
 track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
@@ -1707,6 +2036,7 @@ ContextActionService:BindActionAtPriority(
 track(player.CharacterAdded:Connect(function(character: Model)
 	preferredWalkSpeed = nil
 	stopTrack()
+	stopCarryTrack()
 	markerIFrame = false
 	shownIFrame = false
 	if iframeHighlight ~= nil then
@@ -1745,6 +2075,7 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 		flashHighlight.Enabled = false
 	end
 	local humanoid, rootPart = currentBody()
+	updateCarryClip(humanoid)
 	if hitstopActive then
 		-- Hitstop: the clip is slowed above; FSM, CC and movement stepping all freeze until it ends.
 		if rootPart ~= nil then
@@ -1784,6 +2115,7 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 	local stepped = CombatActionFSM.step(fsmState, config, dt, targets, aimConfig)
 	fsmState = stepped.state
 	processEvents(stepped.events, slotAtStart)
+	advanceHitTicks()
 	steppedIFrame = stepped.hasIFrame
 	if fsmState.phase ~= "Dodging" then
 		markerIFrame = false
@@ -1847,12 +2179,14 @@ local function cleanup()
 	resetCameraOffset(currentBody())
 	CameraShakeDriver.cleanup()
 	SoundManager.cleanup()
+	VfxManager.cleanup()
 	for _, connection in connections do
 		connection:Disconnect()
 	end
 	table.clear(connections)
 	ContextActionService:UnbindAction("WildHunterCombatDodge")
 	stopTrack()
+	stopCarryTrack()
 	for _, handle in popHandles do
 		handle:destroy()
 	end

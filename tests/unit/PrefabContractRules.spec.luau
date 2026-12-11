@@ -273,7 +273,7 @@ return function(t: any)
 		local badZone = validate({ hitZone = "SuperWeak" })
 		assert.falsy(badZone.valid)
 		assert.truthy(string.find(badZone.errors[1], "Wing", 1, true) ~= nil)
-		for _, ratio in ipairs({ 0, NAN, -1, 1.5, HUGE }) do
+		for _, ratio in ipairs({ NAN, -1, 1.5, HUGE }) do
 			local result = validate({ breakThresholdRatio = ratio })
 			assert.falsy(result.valid, tostring(ratio))
 			assert.truthy(string.find(result.errors[1], "Wing", 1, true) ~= nil)
@@ -286,6 +286,60 @@ return function(t: any)
 			assert.falsy(validate({ hitZoneMult = mult }).valid, tostring(mult))
 		end
 		assert.truthy(validate({ breakThresholdRatio = 1 }).valid)
+	end)
+
+	t.test("non-breakable Leg hitboxes (ratio 0) pass when the boss also has a breakable part", function()
+		local parts = {
+			part("Head", {
+				hitZone = "Weak",
+				hitZoneMult = 1.5,
+				breakPartId = "Head",
+				breakThresholdRatio = 0.3,
+				canQuery = true,
+			}),
+			part("Part_LegL", {
+				hitZone = "Normal",
+				hitZoneMult = 1,
+				breakPartId = "Leg",
+				breakThresholdRatio = 0,
+				canQuery = true,
+			}),
+			part("Part_LegR", {
+				hitZone = "Normal",
+				hitZoneMult = 1,
+				breakPartId = "Leg",
+				breakThresholdRatio = 0,
+				canQuery = true,
+			}),
+		}
+		local result = PrefabContractRules.validatePrefabSnapshot("Boss", bossSnapshot(parts))
+		assert.truthy(result.valid, table.concat(result.errors, "; "))
+		assert.equal(#result.errors, 0)
+		assert.equal(#result.warnings, 0, table.concat(result.warnings, "; "))
+
+		for _, ratio in ipairs({ -0.1, 1.01, NAN, HUGE }) do
+			local bad = PrefabContractRules.validatePrefabSnapshot(
+				"Boss",
+				bossSnapshot({
+					parts[1],
+					part("Part_LegL", { breakPartId = "Leg", breakThresholdRatio = ratio }),
+				})
+			)
+			assert.falsy(bad.valid, tostring(ratio))
+			assert.truthy(string.find(bad.errors[1], "Part_LegL", 1, true) ~= nil)
+		end
+	end)
+
+	t.test("boss whose only BreakPartId parts are non-breakable fails validation", function()
+		local result = PrefabContractRules.validatePrefabSnapshot(
+			"Boss",
+			bossSnapshot({
+				part("Part_LegL", { hitZone = "Weak", breakPartId = "Leg", breakThresholdRatio = 0 }),
+			})
+		)
+		assert.falsy(result.valid)
+		assert.equal(#result.errors, 1)
+		assert.truthy(string.find(result.errors[1], "BreakThresholdRatio > 0", 1, true) ~= nil)
 	end)
 
 	t.test("boss without break parts or weak zones only warns", function()

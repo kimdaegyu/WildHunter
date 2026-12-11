@@ -25,6 +25,19 @@
 3. **Concept C — Hack-and-Slash Swarm vs Boss Gate**:
    - Hunter unleashing a wide AoE cleave through 15+ dungeon mobs with glowing loot and Capture Cages flying out, while the Boss Arena barrier glows ominously ahead.
 
+### 1.3 Art Direction, Animal Dungeon Escalation & Seal-Purification Framing
+- **Visual Silhouette & Contrast**:
+  - **Field Mobs & Purified Pen Companions**: Cute, appealing **Zootopia-inspired bipedal anthropomorphic animals** (`3.5`-head Pixar/Disney 3D proportions, charming non-grotesque shapes, symmetrical compact ears/tails suited for Roblox R15 rigging).
+  - **Dungeon Bosses (Frenzied Beast-Mutation Form)**: Corrupted by glowing **Seal / Restraint VFX** (`Head` orbiting laurel/rune crown, `Back` X-chains/rune plates, `Tail` shackle ring + mist) that bulk up their upper torso, shoulders, and forearms into a **hunched gorilla-walk beast silhouette** — keeping a cute-yet-mighty face (optional smooth non-grotesque small horns) while making grounded R15 head-sniping natural.
+  - **Purification Framing**: Combat breaks the boss's 3 restraint seals (`Head` / `Back` / `Tail`) to weaken its frenzy and purify it; once tamed via Capture Cage, the purified companion roams the 1F Lobby Pen in its adorable bipedal form.
+- **Per-Floor Animal Theme Escalation (B1F–B15F)**:
+  - Each floor focuses on one iconic animal species with distinct mob silhouettes + a frenzied giant beast boss, escalating in perceived power and scale as players descend:
+    - **B1F (Floor 1)**: **Rabbit / Hare** (토끼 — 3 cute bipedal rabbit field mobs + Frenzied Giant Beast-Rabbit Boss; retains legacy internal prefab/sheet IDs `Mob_MossSlime`, `Mob_FangBoar`, `Mob_CaveStalker`, `Boss_AshWyvern` for zero-break compatibility)
+    - **B2F (Floor 2)**: **Fox / Cat** (여우 / 고양이)
+    - **B3F (Floor 3)**: **Dog / Wolf** (강아지 / 늑대)
+    - **B4F (Floor 4)**: **Boar / Bull** (멧돼지 / 소)
+    - **B5F+ (Floor 5+)**: **Bear / Tiger / Lion** and deeper mythic beast tiers (곰 / 호랑이 / 사자 등)
+
 ---
 
 ## 2. Three-Pillar Core Loop
@@ -267,19 +280,38 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
 
 ## 7. Monster Hunter: World Style Boss Combat Spec
 
+- **Normal Field Mobs vs. Dungeon Bosses**:
+  - **Field Normal Mobs**: All hits deal uniform damage regardless of hit location (`FieldMobDomain.applyPlayerCleave`; no part break, stun, or knockdown thresholds).
+  - **Dungeon Bosses**: Full Monster Hunter: World part-based hitzones, conditional crowd-control accumulation, 3-part restraint-seal destruction, and multi-part volume hit detection.
 - **R15 Ground-Level Head-Sniping Silhouette & Rig**:
-  - Because hunters fight on the ground using standard **Roblox R15** characters (without jumping to reach heads), Boss monsters use a **hunched-forward bipedal beast silhouette** (gorilla / werewolf / fanged-beast posture) whose upper torso leans forward so the **Head / Horn weak-point hitbox sits naturally in front at ground weapon-swing height (`3.5–6.5` studs)**.
-  - Built on **R15 + welded Hitbox parts** (`docs/ASSET_SPEC.md`) that follow animations accurately during lunges, stuns, and knockdowns.
-- **Distinct Grounded States (`Stun` vs `Knockdown`)**:
-  - **Stun State (`Stun_Enter` -> `Stun_Loop` -> `Stun_Exit`)**: Boss drops its head low (`2.5–4.0` studs) in a dizzy/reeling crouching posture on its feet/knuckles for `StunDurationSec` — prime window to land Greatsword head combos.
-  - **Knockdown State (`Knockdown_Enter` -> `Knockdown_Loop` -> `Knockdown_Exit`)**: Boss topples **completely onto its side/floor** (`1.5–3.5` studs) thrashing on the ground for `KnockdownDurationSec` — visually distinct from Stun and exposing Head, Horns, Torso, and Tail to full True Charged Slash punishes.
+  - Because hunters fight on the ground using standard **Roblox R15** characters (without jumping to reach heads), Boss monsters enter a **hunched-forward gorilla-walk beast posture** whose upper torso leans forward so the **`Head` weak-point hitbox sits naturally in front at ground weapon-swing height (`3.5–5.5` studs)**, while **`Back` stays elevated (`6+` studs)** out of standing melee reach until the boss is knocked down.
+  - Built on **R15 + welded/Motor6D Hitbox parts** (`docs/ASSET_SPEC.md`) that follow animations accurately during lunges, stuns, and knockdowns.
+- **Part-Based Damage, Conditional Stun/Knockdown & 3-Part Restraint-Seal Destruction**:
+  - **No Dismemberment / No Part Shrinking**: Boss meshes remain intact (preserving R15 joint integrity). Instead, **3 breakable parts** carry visually distinct **Restraint / Seal VFX** that shatter and disappear upon break:
+    1. **`Head` (Weak, `1.5x` | Breakable + Stun Channel)**: Features an **orbiting laurel/rune headband ring VFX in front of the forehead** (independent of ears). **Only `Head` hits (`StunMult = 1.0`) accumulate `StunDamage`** (blocked while already `Stunned`). Breaking `Head` shatters the headband VFX, triggers heavy stagger, weakens head/charge patterns, and grants party-wide break rewards.
+    2. **`Back` (Armored `0.75x` -> Broken `1.25x` | Breakable)**: Features heavy **X-shaped dorsal chains / armor rune VFX** (visually distinct from the forehead ring even in hunched gorilla posture). Primarily reachable by melee when the boss is **Knocked Down** (or by ranged `Staff`), softening its hitzone after break and weakening/disabling slam/AoE patterns.
+    3. **`Tail` (Normal, `1.1x` | Breakable)**: Features **tail shackle ring + mist VFX**. Breaking `Tail` shatters the shackle VFX and seals or weakens tail sweep patterns (`RequiredUnbrokenPart` / `WeakenedByBrokenPart`).
+    4. **`Leg` (`Part_LegL` + `Part_LegR` | Normal, `1.0x` | Non-Breakable Knockdown Channel)**: `BreakThresholdRatio = 0` (no seal VFX or break reward). **Only `Leg` hits (`KnockdownMult = 1.0`) accumulate `KnockdownDamage`** (blocked while already `KnockedDown`), tripping the boss flat onto the floor to expose `Head` and `Back`.
+- **Visceral Part-Break Stagger Package (호쾌한 대경직 연출)**:
+  - Whenever `Head`, `Back`, or `Tail` breaks:
+    1. Immediately **interrupts/cancels** the boss's active attack pattern into a **`PartBreak` stagger phase** (`1.5–2.0s`).
+    2. Fires a heavy **hitstop freeze (`0.08–0.12s`)**, shatter explosion VFX (`VFX_Boss_PartBreak`), chain/seal shatter SFX (`BossPartBreak`), and heavy camera shake.
+    3. Disables that part's restraint VFX (`BreakFx` off) without resizing the mesh, broadcasts a break banner/toast, and awards **bonus break materials to ALL active encounter participants** (not just the last hitter).
+- **R15 Multi-Part Volume (Overlap) Hit Detection & Multi-Hit Tick Re-Evaluation**:
+  - **1 Hit = 1 Part Max**: Even when a wide weapon swing (e.g., Greatsword) overlaps `Head`, `Torso`, `Back`, and `Tail` simultaneously, the hit resolves against **exactly one winning part** — never multi-hitting the same boss on a single strike.
+  - **Balanced Priority Weighting**: Among parts intersecting the attack's 3D volume, **3D proximity to the attacker's facing ray / strike center** carries primary weight (`~75–80%`), while **unbroken break-parts and front weak-points** receive a moderate tie-breaker bonus (`~15–20%`) so players aiming intentionally at `Leg` are never pulled away onto `Head`.
+  - **Multi-Hit Skills (e.g., Whirlwind / DualBlades / TCS)**: Moves with `HitCount > 1` (e.g., a `1.0s` 3-hit advancing whirlwind ticking every `0.333s`) re-evaluate the overlapped target part at **each individual hit tick's live position** (`attackSerial` + `hitIndex = 1..HitCount` validated authoritatively on the server).
+- **Distinct Grounded States (`Stun` vs `Knockdown` vs `PartBreak`)**:
+  - **Stun State (`Stun_Enter` -> `Stun_Loop` -> `Stun_Exit`)**: Triggered by `Head` hits reaching `StunThreshold`. Boss drops its head low (`2.5–4.0` studs) in a dizzy/reeling crouching posture on its feet/knuckles for `StunDurationSec`.
+  - **Knockdown State (`Knockdown_Enter` -> `Knockdown_Loop` -> `Knockdown_Exit`)**: Triggered by `Leg` hits reaching `KnockdownThreshold`. Boss topples **completely onto its side/floor** (`1.5–3.5` studs) thrashing on the ground for `KnockdownDurationSec` — exposing `Head`, `Back`, and `Tail` to full melee punishes.
+  - **PartBreak Stagger (`PartBreak`)**: Short dramatic recoil/stagger triggered immediately when a restraint seal shatters.
 - **Dynamic Pattern & Mutual Charge Combat (`BossPatternDataSheet.xlsx`)**:
-  - Boss patterns specify exact **lunge/charge movement windows** (`MoveDist`, `MoveStartSec..MoveEndSec`, `TrackStopSec`), **telegraph geometry** (`TelegraphShape`, `HitboxRange`, `HitboxWidth`), **player launch/knockdown impact** (`ImpactType`, `KnockbackDist`, `LaunchHeight`), **enrage scaling** (`EnrageHpRatio`), and **part-break dependencies** (`RequiredUnbrokenPart`).
-- **Four Damage Channels**:
-  1. **Damage**: Reduces Boss HP.
-  2. **StunDamage**: Accumulates toward `StunThreshold` -> triggers **Stun** (reeling crouched groggy pose; Hammer & Greatsword Tackle excel here).
-  3. **KnockdownDamage**: Accumulates toward `KnockdownThreshold` -> triggers **Knockdown** (toppled flat-on-floor pose, all parts exposed).
-  4. **PartBreakDamage**: Accumulates per attachable part (`Head`/`Horn`, `Tail`, `Arm`, etc.) -> triggers **Part Break** (stagger + visual break + bonus loot/materials + altered pattern reach/availability).
+  - Boss patterns specify exact **lunge/charge movement windows** (`MoveDist`, `MoveStartSec..MoveEndSec`, `TrackStopSec`), **telegraph geometry** (`TelegraphShape`, `HitboxRange`, `HitboxWidth`), **player launch/knockdown impact** (`ImpactType`, `KnockbackDist`, `LaunchHeight`), **enrage scaling** (`EnrageHpRatio`), and **part-break hooks** (`RequiredUnbrokenPart`, `RequiredBrokenPart`, `WeakenedByBrokenPart`, `BrokenDamageMult`, `BrokenRangeMult`).
+- **Four Damage Channels (Weapon-Differentiated)**:
+  1. **Damage**: Reduces Boss HP (`BaseDamage × MotionValue × HitZoneMult` or `BrokenHitZoneMult`).
+  2. **StunDamage**: Weapon/move-specific (`Hammer` & `Greatsword Tackle` excel) — accumulates toward `StunThreshold` **multiplied by `part.StunMult`** (`Head = 1.0`, others `0`).
+  3. **KnockdownDamage**: Weapon/move-specific — accumulates toward `KnockdownThreshold` **multiplied by `part.KnockdownMult`** (`Leg = 1.0`, others `0`).
+  4. **PartBreakDamage**: Accumulates per breakable seal part (`Head`, `Back`, `Tail`) -> triggers **Part Break** (stagger package + restraint VFX shatter + hitzone shift + pattern weakening/sealing + party-wide bonus loot).
 
 ---
 

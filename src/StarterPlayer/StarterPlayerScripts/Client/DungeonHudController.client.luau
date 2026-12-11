@@ -19,6 +19,7 @@ local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
 local SoundManager = require(script.Parent.Systems.SoundManager)
+local VfxManager = require(script.Parent.Systems.VfxManager)
 
 local CALLOUT_SEC = 2.2
 local ENTRY_WARNING_HEIGHT = 56
@@ -27,10 +28,15 @@ local ENTRY_BLOCK_KEYS: { [string]: string } = {
 	CarryingCage = LocalizationKeys.EntryBlock_CarryingCage,
 	CageInventoryFull = LocalizationKeys.EntryBlock_CageInventoryFull,
 }
-local PART_ORDER = { "Horn", "Tail", "Wing" }
+-- Break-badge strip: only breakable seals. The non-breakable Leg hitbox never gets a badge.
+local PART_ORDER = { "Head", "Back", "Tail" }
 local PART_KEYS: { [string]: string } = {
-	Horn = LocalizationKeys.Boss_Part_Horn,
+	Head = LocalizationKeys.Boss_Part_Head,
+	Back = LocalizationKeys.Boss_Part_Back,
 	Tail = LocalizationKeys.Boss_Part_Tail,
+	Leg = LocalizationKeys.Boss_Part_Leg,
+	-- Legacy snapshots / previews may still reference the pre-MHW parts.
+	Horn = LocalizationKeys.Boss_Part_Horn,
 	Wing = LocalizationKeys.Boss_Part_Wing,
 }
 
@@ -867,20 +873,31 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 
 local calloutToken = 0
 local calloutKey: string? = nil
+-- Localization key of the broken part named inside a BossPartBreak banner (nil for other callouts).
+local calloutPartKey: string? = nil
+
+local function calloutText(key: string): string
+	local base = Localization.getText(key)
+	if calloutPartKey ~= nil then
+		return string.format("%s  %s", Localization.getText(calloutPartKey), base)
+	end
+	return base
+end
 
 local function hideCallout()
 	calloutToken += 1
 	calloutKey = nil
+	calloutPartKey = nil
 	calloutPill.Visible = false
 end
 
 local function refreshCalloutText()
 	if calloutPill.Visible and calloutKey ~= nil then
-		calloutLabel.Text = Localization.getText(calloutKey)
+		calloutLabel.Text = calloutText(calloutKey)
 	end
 end
 
-local function showCallout(eventName: string)
+local function showCallout(eventName: string, partId: string?)
 	local style = CALLOUT_STYLES[eventName]
 	if style == nil then
 		return
@@ -888,7 +905,8 @@ local function showCallout(eventName: string)
 	calloutToken += 1
 	local token = calloutToken
 	calloutKey = style.key
-	calloutLabel.Text = Localization.getText(style.key)
+	calloutPartKey = if eventName == "BossPartBreak" and partId ~= nil then PART_KEYS[partId] else nil
+	calloutLabel.Text = calloutText(style.key)
 	calloutLabel.TextColor3 = style.color
 	calloutStroke.Color = style.color
 	calloutPill.Visible = true
@@ -897,6 +915,7 @@ local function showCallout(eventName: string)
 			return
 		end
 		calloutKey = nil
+		calloutPartKey = nil
 		calloutPill.Visible = false
 	end)
 end
@@ -1049,6 +1068,9 @@ local function phasePresentation(boss: BossHud): (string, Color3)
 	if boss.phase == "KnockedDown" then
 		return Localization.getText(LocalizationKeys.Boss_Phase_KnockedDown), cyanColor
 	end
+	if boss.phase == "PartBreak" then
+		return Localization.getText(LocalizationKeys.Boss_Phase_PartBreak), goldColor
+	end
 	if boss.phase == "Telegraph" then
 		return Localization.getText(LocalizationKeys.Boss_Phase_Telegraph), crimsonColor
 	end
@@ -1179,12 +1201,55 @@ local function toBossAudio(boss: BossHud): AudioZoneRules.BossAudioSnapshot
 	}
 end
 
+local function newlyBrokenPartId(
+	prev: AudioZoneRules.BossAudioSnapshot?,
+	nextSnapshot: AudioZoneRules.BossAudioSnapshot?
+): string?
+	if prev == nil or nextSnapshot == nil then
+		return nil
+	end
+	for _, part in nextSnapshot.parts do
+		if part.broken then
+			local wasBroken = false
+			for _, old in prev.parts do
+				if old.partId == part.partId and old.broken then
+					wasBroken = true
+					break
+				end
+			end
+			if not wasBroken then
+				return part.partId
+			end
+		end
+	end
+	return nil
+end
+
+local floorBaselineKnown = false
+local lastActiveFloor: number? = nil
+
+-- Entering a floor or returning to the 1F Lobby plays a warp portal burst at the player's root.
+local function playWarpOnFloorChange(activeFloor: number?)
+	local changed = floorBaselineKnown and activeFloor ~= lastActiveFloor
+	floorBaselineKnown = true
+	lastActiveFloor = activeFloor
+	if not changed then
+		return
+	end
+	local character = player.Character
+	local rootPart = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if rootPart ~= nil and rootPart:IsA("BasePart") then
+		VfxManager.playAt("VFX_Warp_Portal", rootPart.CFrame)
+	end
+end
+
 track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 	local parsed = readSync(payload)
 	if parsed == nil then
 		return
 	end
 	latest = parsed
+	playWarpOnFloorChange(parsed.activeFloor)
 	local bossPhase: string? = nil
 	if parsed.boss ~= nil then
 		bossPhase = parsed.boss.phase
@@ -1207,7 +1272,11 @@ track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 		if nextBoss == nil or bossChanged then
 			hideCallout()
 		elseif #delta.feedbackEvents > 0 then
-			showCallout(delta.feedbackEvents[1])
+			local firstEvent = delta.feedbackEvents[1]
+			showCallout(
+				firstEvent,
+				if firstEvent == "BossPartBreak" then newlyBrokenPartId(prevBossSnapshot, nextBoss) else nil
+			)
 		end
 	end
 	prevBossSnapshot = nextBoss

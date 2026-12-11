@@ -6,6 +6,26 @@
 local PrefabRegistry = require(script.Parent.Core.PrefabRegistry)
 PrefabRegistry.init()
 
+-- Artists drop uploaded Animation clips here; it must exist for clients before any clip lookup.
+local AnimationDriver = require(game:GetService("ReplicatedStorage").Core.AnimationDriver)
+AnimationDriver.ensureFolder()
+
+-- Artists drop VFX prefabs under ReplicatedStorage/Assets/VFX; clients fall back to whitebox bursts until then.
+do
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	if assets == nil then
+		assets = Instance.new("Folder")
+		assets.Name = "Assets"
+		assets.Parent = ReplicatedStorage
+	end
+	if assets:FindFirstChild("VFX") == nil then
+		local vfx = Instance.new("Folder")
+		vfx.Name = "VFX"
+		vfx.Parent = assets
+	end
+end
+
 local LobbyWhiteboxAdapter = require(script.Parent.Adapters.LobbyWhiteboxAdapter)
 local IdleLoopAdapter = require(script.Parent.Adapters.IdleLoopAdapter)
 local SettingsRuntimeAdapter = require(script.Parent.Adapters.SettingsRuntimeAdapter)

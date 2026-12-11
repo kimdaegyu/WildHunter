@@ -9,7 +9,15 @@ local DungeonLayoutRules = if script
 
 local BossPoseRules = {}
 
-export type BossPoseId = "Dead" | "KnockedDown" | "Stunned" | "Telegraph" | "Attacking" | "Enraged" | "Neutral"
+export type BossPoseId =
+	"Dead"
+	| "KnockedDown"
+	| "Stunned"
+	| "PartBreak"
+	| "Telegraph"
+	| "Attacking"
+	| "Enraged"
+	| "Neutral"
 export type StatusTint = "None" | "Crimson" | "Cyan" | "Amber"
 
 export type BossPoseTransform = {
@@ -61,9 +69,19 @@ local function pose(
 	}
 end
 
-function BossPoseRules.resolveBossPose(phase: string, isEnraged: boolean?, bossPrefix: string?): BossPoseTransform
+-- activePatternClip (optional) overrides the Idle clip while a pattern is Telegraph/Active/Recovery.
+function BossPoseRules.resolveBossPose(
+	phase: string,
+	isEnraged: boolean?,
+	bossPrefix: string?,
+	activePatternClip: string?
+): BossPoseTransform
 	local prefix = if type(bossPrefix) == "string" and bossPrefix ~= "" then bossPrefix else DEFAULT_PREFIX
 	local enraged = isEnraged == true
+	local patternClip = if type(activePatternClip) == "string"
+		then string.match(activePatternClip, "^%s*(.-)%s*$")
+		else nil
+	local attackClip = if patternClip ~= nil and patternClip ~= "" then patternClip else prefix .. "_Idle"
 	local enragedTint: StatusTint = if enraged then "Crimson" else "None"
 	if phase == "Dead" then
 		return pose("Dead", 0, 0, 0, prefix .. "_Death", "None")
@@ -71,10 +89,12 @@ function BossPoseRules.resolveBossPose(phase: string, isEnraged: boolean?, bossP
 		return pose("KnockedDown", -1.7, 0, 85, prefix .. "_Knockdown_Loop", "Cyan")
 	elseif phase == "Stunned" then
 		return pose("Stunned", -0.35, 22, 0, prefix .. "_Stun_Loop", "Amber")
+	elseif phase == "PartBreak" then
+		return pose("PartBreak", -0.25, -18, 0, prefix .. "_PartBreak", "Amber")
 	elseif phase == "Telegraph" then
-		return pose("Telegraph", 0, -8, 0, prefix .. "_Idle", enragedTint)
+		return pose("Telegraph", 0, -8, 0, attackClip, enragedTint)
 	elseif phase == "Active" or phase == "Recovery" then
-		return pose("Attacking", 0, 10, 0, prefix .. "_Idle", enragedTint)
+		return pose("Attacking", 0, 10, 0, attackClip, enragedTint)
 	end
 	return pose(if enraged then "Enraged" else "Neutral", 0, 0, 0, prefix .. "_Idle", enragedTint)
 end

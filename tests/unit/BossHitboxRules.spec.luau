@@ -1,0 +1,126 @@
+--!strict
+
+local BossHitboxRules = require("../../src/ReplicatedStorage/Shared/Rules/BossHitboxRules")
+
+local NAN = 0 / 0
+
+local function part(
+	partId: string,
+	x: number,
+	y: number,
+	z: number,
+	hitZone: "Weak" | "Normal" | "Armored",
+	isBreakable: boolean,
+	isBroken: boolean
+): BossHitboxRules.PartHitCandidate
+	return {
+		partId = partId,
+		partPos = { x = x, y = y, z = z },
+		hitZone = hitZone,
+		isBreakable = isBreakable,
+		isBroken = isBroken,
+	}
+end
+
+return function(t: any)
+	local assert = t.assert
+
+	t.test("returns nil when no part overlaps the swing", function()
+		assert.equal(
+			BossHitboxRules.selectBestPart(
+				{},
+				{ x = 0, y = 0, z = 0 },
+				{ x = 0, y = 0, z = 1 },
+				{ x = 0, y = 0, z = 1 }
+			),
+			nil
+		)
+	end)
+
+	t.test("equal overlap picks the unbroken weak part", function()
+		local picked = BossHitboxRules.selectBestPart({
+			part("Back", 0, 2, 4, "Armored", true, false),
+			part("Tail", 0, 2, 4, "Normal", true, false),
+			part("Head", 0, 2, 4, "Weak", true, false),
+		}, { x = 0, y = 0, z = 0 }, { x = 0, y = 0, z = 1 }, { x = 0, y = 2, z = 4 })
+		assert.equal(picked.partId, "Head")
+	end)
+
+	t.test("a close weak-part bonus beats a slightly nearer armored part", function()
+		local picked = BossHitboxRules.selectBestPart({
+			part("Back", 0, 0, 5, "Armored", true, false),
+			part("Head", 0, 0, 5.4, "Weak", true, false),
+		}, { x = 0, y = 0, z = 0 }, { x = 0, y = 0, z = 1 }, { x = 0, y = 0, z = 5 })
+		assert.equal(picked.partId, "Head")
+	end)
+
+	t.test("an intentional leg strike is not pulled onto the head", function()
+		local picked = BossHitboxRules.selectBestPart({
+			part("Head", 3, 0, 0, "Weak", true, false),
+			part("Leg", 0.5, 0, 0, "Normal", false, false),
+		}, { x = 0, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 0 })
+		assert.equal(picked.partId, "Leg")
+	end)
+
+	t.test("equal scores break alphabetically and duplicate part ids compete by position", function()
+		local tied = BossHitboxRules.selectBestPart({
+			part("Tail", 0, 0, 3, "Normal", false, false),
+			part("Back", 0, 0, 3, "Normal", false, false),
+		}, { x = 0, y = 0, z = 0 }, { x = 0, y = 0, z = 1 }, { x = 0, y = 0, z = 3 })
+		assert.equal(tied.partId, "Back")
+
+		local legs = BossHitboxRules.selectBestPart({
+			part("Leg", 4, 0, 0, "Normal", false, false),
+			part("Leg", 0.4, 0, 0, "Normal", false, false),
+		}, { x = 0, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0.4, y = 0, z = 0 })
+		assert.equal(legs.partId, "Leg")
+		assert.truthy(legs.score > -1)
+	end)
+
+	t.test("sanitizes NaN positions and a zero facing vector", function()
+		local picked = BossHitboxRules.selectBestPart({
+			part("Head", 0, 0, -1, "Normal", false, false),
+			part("Tail", 0, 1, 0, "Normal", false, false),
+		}, { x = NAN, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }, { x = NAN, y = NAN, z = NAN })
+		assert.equal(picked.partId, "Head")
+
+		local fallback = BossHitboxRules.selectBestPart({
+			part("Head", 0, 0, -2, "Weak", true, false),
+		}, { x = 0, y = 0, z = 0 }, { x = NAN, y = 0, z = 1 }, { x = 0, y = 0, z = -2 })
+		assert.equal(fallback.partId, "Head")
+		assert.equal(
+			BossHitboxRules.selectBestPart(
+				{},
+				{ x = NAN, y = NAN, z = NAN },
+				{ x = 0, y = 0, z = 0 },
+				{ x = 0, y = 0, z = 0 }
+			),
+			nil
+		)
+	end)
+
+	t.test("spaces multi-hit ticks across the active window", function()
+		assert.deepEqual(BossHitboxRules.computeHitTickTimes(0.4, 1.2, 1), { 0.4 })
+		assert.deepEqual(BossHitboxRules.computeHitTickTimes(0.4, 0.2, 3), { 0.4 })
+		assert.deepEqual(BossHitboxRules.computeHitTickTimes(0.4, 1.2, 0), { 0.4 })
+		assert.deepEqual(BossHitboxRules.computeHitTickTimes(NAN, 1, NAN), { 0 })
+
+		local two = BossHitboxRules.computeHitTickTimes(0, 1, 2)
+		assert.equal(#two, 2)
+		assert.near(two[1], 0, 1e-9)
+		assert.near(two[2], 0.5, 1e-9)
+
+		local three = BossHitboxRules.computeHitTickTimes(0, 1, 3)
+		assert.equal(#three, 3)
+		assert.near(three[1], 0, 1e-9)
+		assert.near(three[2], 1 / 3, 1e-9)
+		assert.near(three[3], 2 / 3, 1e-9)
+
+		local four = BossHitboxRules.computeHitTickTimes(0.2, 1.0, 4.9)
+		assert.equal(#four, 4)
+		assert.near(four[1], 0.2, 1e-9)
+		assert.near(four[2], 0.4, 1e-9)
+		assert.near(four[3], 0.6, 1e-9)
+		assert.near(four[4], 0.8, 1e-9)
+	end)
+end

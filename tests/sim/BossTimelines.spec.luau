@@ -131,7 +131,11 @@ return function(t: any)
 			local boss = monsters[monsterId]
 			assert.truthy(boss ~= nil and string.upper(boss.IsBoss) == "TRUE", row.BreakPartId)
 			local rewardId = numberField(row, "BreakRewardItemId")
-			assert.truthy(items[rewardId] == true, "reward " .. tostring(rewardId))
+			if rewardId > 0 then
+				assert.truthy(items[rewardId] == true, "reward " .. tostring(rewardId))
+			else
+				assert.equal(numberField(row, "BreakThresholdRatio"), 0)
+			end
 			assert.truthy(HIT_ZONES[row.HitZone] == true, row.HitZone)
 			local key = tostring(monsterId) .. ":" .. row.BreakPartId
 			assert.falsy(partIds[key], key)
@@ -202,20 +206,20 @@ return function(t: any)
 			ashParts
 		)
 		assert.equal(
-			boss.parts.Horn.threshold,
-			math.max(1, math.floor(ashHp * partsById.Horn.breakThresholdRatio + 0.5))
+			boss.parts.Head.threshold,
+			math.max(1, math.floor(ashHp * partsById.Head.breakThresholdRatio + 0.5))
 		)
 		local hornBreak = BossCombatFSM.applyHit(boss, {
 			damage = 100,
 			stunDamage = 0,
 			knockdownDamage = 0,
-			partBreakDamage = boss.parts.Horn.threshold,
-			partId = "Horn",
+			partBreakDamage = boss.parts.Head.threshold,
+			partId = "Head",
 		}, partsById)
-		assert.near(hornBreak.appliedHpDamage, 100 * partsById.Horn.hitZoneMult)
-		assert.equal(hornBreak.brokenPartId, "Horn")
-		assert.equal(hornBreak.bonusDrop.itemId, partsById.Horn.breakRewardItemId)
-		assert.equal(hornBreak.bonusDrop.count, partsById.Horn.breakRewardCount)
+		assert.near(hornBreak.appliedHpDamage, 100 * partsById.Head.hitZoneMult)
+		assert.equal(hornBreak.brokenPartId, "Head")
+		assert.equal(hornBreak.bonusDrop.itemId, partsById.Head.breakRewardItemId)
+		assert.equal(hornBreak.bonusDrop.count, partsById.Head.breakRewardCount)
 		assert.truthy(items[hornBreak.bonusDrop.itemId])
 
 		for _, bossPattern in patterns do

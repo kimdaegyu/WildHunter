@@ -130,6 +130,14 @@ local function readNonNegOr(row: { [string]: string }, key: string, fallback: nu
 	return value
 end
 
+local function readOptionalNumber(row: { [string]: string }, key: string): number?
+	local raw = row[key]
+	if type(raw) ~= "string" or raw == "" then
+		return nil
+	end
+	return readNumber(row, key)
+end
+
 local function readEnum(row: { [string]: string }, key: string, allowed: { string }, fallback: string): string
 	local raw = row[key]
 	if type(raw) == "string" then
@@ -142,6 +150,7 @@ local function readEnum(row: { [string]: string }, key: string, allowed: { strin
 	return fallback
 end
 
+local BREAK_FX_STYLES: { string } = { "HeadCrown", "BackChains", "TailShackle", "None" }
 local PATTERN_CATEGORIES: { string } = { "Melee", "Charge", "LeapSlam", "AoE", "Roar", "Combo" }
 local TELEGRAPH_SHAPES: { string } = { "Circle", "Cone", "Line", "Ring" }
 local IMPACT_TYPES: { string } = { "Flinch", "Knockback", "Launch", "Knockdown", "RoarStun" }
@@ -356,6 +365,7 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 			and breakRewardCount ~= nil
 		then
 			local list = appendList(bossPartsByMonsterId, monsterId)
+			local brokenHitZoneMult = readOptionalNumber(row, "BrokenHitZoneMult")
 			table.insert(list, {
 				breakPartId = breakPartId,
 				hitZone = hitZone,
@@ -363,6 +373,12 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				breakThresholdRatio = breakThresholdRatio,
 				breakRewardItemId = breakRewardItemId,
 				breakRewardCount = breakRewardCount,
+				brokenHitZoneMult = if brokenHitZoneMult ~= nil then brokenHitZoneMult else hitZoneMult,
+				stunMult = readOptionalNumber(row, "StunMult"),
+				knockdownMult = readOptionalNumber(row, "KnockdownMult"),
+				partBreakFlinchSec = readNonNegOr(row, "PartBreakFlinchSec", 0),
+				breakFxStyle = readEnum(row, "BreakFxStyle", BREAK_FX_STYLES, "None"),
+				breakRewardDrops = readText(row, "BreakRewardDrops") or "",
 			})
 		end
 	end
@@ -433,6 +449,10 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				maxHpRatio = math.clamp(readOr(row, "MaxHpRatio", 1), 0, 1),
 				enrageWeightMult = readNonNegOr(row, "EnrageWeightMult", 1.0),
 				requiredUnbrokenPart = readText(row, "RequiredUnbrokenPart") or "",
+				requiredBrokenPart = readText(row, "RequiredBrokenPart") or "",
+				weakenedByBrokenPart = readText(row, "WeakenedByBrokenPart") or "",
+				brokenDamageMult = readNonNegOr(row, "BrokenDamageMult", 1),
+				brokenRangeMult = readNonNegOr(row, "BrokenRangeMult", 1),
 			})
 		end
 	end

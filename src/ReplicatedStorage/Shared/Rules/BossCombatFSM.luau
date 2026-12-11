@@ -9,7 +9,7 @@ local WeightedRollRules = if script
 
 local BossCombatFSM = {}
 
-export type BossPhase = "Idle" | "Telegraph" | "Active" | "Recovery" | "Stunned" | "KnockedDown" | "Dead"
+export type BossPhase = "Idle" | "Telegraph" | "Active" | "Recovery" | "Stunned" | "KnockedDown" | "PartBreak" | "Dead"
 
 export type HitZone = "Weak" | "Normal" | "Armored"
 
@@ -20,6 +20,12 @@ export type BossPartConfig = {
 	breakThresholdRatio: number,
 	breakRewardItemId: number,
 	breakRewardCount: number,
+	brokenHitZoneMult: number?,
+	stunMult: number?,
+	knockdownMult: number?,
+	partBreakFlinchSec: number?,
+	breakFxStyle: string?,
+	breakRewardDrops: string?,
 }
 
 export type PatternCategory = "Melee" | "Charge" | "LeapSlam" | "AoE" | "Roar" | "Combo"
@@ -61,6 +67,16 @@ export type BossPatternConfig = {
 	maxHpRatio: number?,
 	enrageWeightMult: number?,
 	requiredUnbrokenPart: string?,
+	requiredBrokenPart: string?,
+	weakenedByBrokenPart: string?,
+	brokenDamageMult: number?,
+	brokenRangeMult: number?,
+}
+
+export type PatternEffectiveStats = {
+	damageMult: number,
+	hitboxRange: number,
+	moveDist: number,
 }
 
 export type BossTuningOptions = {
@@ -132,6 +148,7 @@ export type BossHitResult = {
 	bonusDrop: BonusDrop?,
 	bossKilled: boolean,
 	triggeredEnrage: boolean,
+	triggeredPartBreakStagger: boolean,
 }
 
 local STUN_SEC = 3
@@ -191,6 +208,10 @@ local function copyPattern(pattern: BossPatternConfig): BossPatternConfig
 		maxHpRatio = pattern.maxHpRatio,
 		enrageWeightMult = pattern.enrageWeightMult,
 		requiredUnbrokenPart = pattern.requiredUnbrokenPart,
+		requiredBrokenPart = pattern.requiredBrokenPart,
+		weakenedByBrokenPart = pattern.weakenedByBrokenPart,
+		brokenDamageMult = pattern.brokenDamageMult,
+		brokenRangeMult = pattern.brokenRangeMult,
 	}
 end
 
@@ -268,9 +289,13 @@ function BossCombatFSM.createInitial(
 		if ratio ~= ratio or ratio < 0 or ratio == math.huge then
 			ratio = 0
 		end
+		local threshold = 0
+		if ratio > 0 then
+			threshold = math.max(1, math.floor(hp * ratio + 0.5))
+		end
 		runtime[part.breakPartId] = {
 			breakPartId = part.breakPartId,
-			threshold = math.max(1, math.floor(hp * ratio + 0.5)),
+			threshold = threshold,
 			accumulated = 0,
 			broken = false,
 		}
@@ -299,6 +324,29 @@ function BossCombatFSM.createInitial(
 	}
 end
 
+local function channelMult(value: number?): number
+	if value == nil or value ~= value or value < 0 or value == math.huge then
+		return 0
+	end
+	return value
+end
+
+local function flinchDuration(value: number?): number
+	if value == nil or value ~= value or value <= 0 or value == math.huge then
+		return 0
+	end
+	return value
+end
+
+local function partsUseConditional(partsById: { [string]: BossPartConfig }): boolean
+	for _, part in partsById do
+		if part.stunMult ~= nil or part.knockdownMult ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
 function BossCombatFSM.applyHit(
 	state: BossState,
 	hit: BossHitInput,
@@ -314,14 +362,35 @@ function BossCombatFSM.applyHit(
 			bonusDrop = nil,
 			bossKilled = false,
 			triggeredEnrage = false,
+			triggeredPartBreakStagger = false,
 		}
 	end
 
-	local mult = 1
+	local partConfig = if hit.partId ~= nil then partsById[hit.partId] else nil
+	local alreadyBroken = false
 	if hit.partId ~= nil then
-		local partConfig = partsById[hit.partId]
+		local runtimePart = state.parts[hit.partId]
+		alreadyBroken = runtimePart ~= nil and runtimePart.broken
+	end
+	local mult = 1
+	if partConfig ~= nil then
+		local zone = partConfig.hitZoneMult
+		if alreadyBroken and partConfig.brokenHitZoneMult ~= nil then
+			zone = partConfig.brokenHitZoneMult
+		end
+		mult = finiteMult(zone)
+	end
+
+	local conditional = partsUseConditional(partsById)
+	local stunChannel = 1
+	local knockdownChannel = 1
+	if conditional then
 		if partConfig ~= nil then
-			mult = finiteMult(partConfig.hitZoneMult)
+			stunChannel = channelMult(partConfig.stunMult)
+			knockdownChannel = channelMult(partConfig.knockdownMult)
+		else
+			stunChannel = 0
+			knockdownChannel = 0
 		end
 	end
 
@@ -346,16 +415,18 @@ function BossCombatFSM.applyHit(
 		nextState.facingLocked = false
 		nextState.movedDistInPattern = 0
 	else
-		if nextState.stunThreshold > 0 then
-			nextState.stunAccum += nonNegative(hit.stunDamage)
+		local allowStun = nextState.stunThreshold > 0 and not (conditional and state.phase == "Stunned")
+		if allowStun then
+			nextState.stunAccum += nonNegative(hit.stunDamage) * stunChannel
 			if nextState.stunAccum >= nextState.stunThreshold then
 				nextState.stunAccum = 0
 				nextState.stunThreshold *= THRESHOLD_GROWTH
 				triggeredStun = true
 			end
 		end
-		if nextState.knockdownThreshold > 0 then
-			nextState.knockdownAccum += nonNegative(hit.knockdownDamage)
+		local allowKnockdown = nextState.knockdownThreshold > 0 and not (conditional and state.phase == "KnockedDown")
+		if allowKnockdown then
+			nextState.knockdownAccum += nonNegative(hit.knockdownDamage) * knockdownChannel
 			if nextState.knockdownAccum >= nextState.knockdownThreshold then
 				nextState.knockdownAccum = 0
 				nextState.knockdownThreshold *= THRESHOLD_GROWTH
@@ -382,12 +453,11 @@ function BossCombatFSM.applyHit(
 	local bonusDrop: BonusDrop? = nil
 	if hit.partId ~= nil then
 		local part = nextState.parts[hit.partId]
-		if part ~= nil and not part.broken then
+		if part ~= nil and not part.broken and part.threshold > 0 then
 			part.accumulated += nonNegative(hit.partBreakDamage)
 			if part.accumulated >= part.threshold then
 				part.broken = true
 				brokenPartId = part.breakPartId
-				local partConfig = partsById[hit.partId]
 				if partConfig ~= nil then
 					bonusDrop = {
 						itemId = partConfig.breakRewardItemId,
@@ -395,6 +465,15 @@ function BossCombatFSM.applyHit(
 					}
 				end
 			end
+		end
+	end
+
+	local triggeredPartBreakStagger = false
+	if brokenPartId ~= nil and not bossKilled and not triggeredKnockdown and not triggeredStun then
+		local flinch = flinchDuration(if partConfig ~= nil then partConfig.partBreakFlinchSec else nil)
+		if flinch > 0 then
+			enterStatus(nextState, "PartBreak", flinch)
+			triggeredPartBreakStagger = true
 		end
 	end
 
@@ -407,6 +486,7 @@ function BossCombatFSM.applyHit(
 		bonusDrop = bonusDrop,
 		bossKilled = bossKilled,
 		triggeredEnrage = triggeredEnrage,
+		triggeredPartBreakStagger = triggeredPartBreakStagger,
 	}
 end
 
@@ -475,9 +555,11 @@ function BossCombatFSM.choosePattern(
 		local eligibleIgnoringCooldown: { BossPatternConfig } = {}
 		for _, pattern in patterns do
 			local part = pattern.requiredUnbrokenPart
+			local brokenNeed = pattern.requiredBrokenPart
 			local hpOk = hpRatio >= (pattern.minHpRatio or 0) and hpRatio <= (pattern.maxHpRatio or 1)
-			local partOk = part == nil or part == "" or brokenParts[part] ~= true
-			if hpOk and partOk then
+			local unbrokenOk = part == nil or part == "" or brokenParts[part] ~= true
+			local brokenOk = brokenNeed == nil or brokenNeed == "" or brokenParts[brokenNeed] == true
+			if hpOk and unbrokenOk and brokenOk then
 				table.insert(eligibleIgnoringCooldown, pattern)
 				local readyAt = cooldownUntil[pattern.id]
 				if readyAt == nil or now == nil or now >= readyAt then
@@ -495,6 +577,38 @@ function BossCombatFSM.choosePattern(
 	end
 
 	return pickFrom(patterns)
+end
+
+local function nonNegativeStat(value: number?, fallback: number): number
+	if value == nil or value ~= value or value < 0 or value == math.huge then
+		return fallback
+	end
+	return value
+end
+
+function BossCombatFSM.resolvePatternEffectiveStats(
+	pattern: BossPatternConfig,
+	brokenParts: { [string]: boolean }
+): PatternEffectiveStats
+	local flags = brokenParts or {}
+	local damageMult = finiteMult(pattern.damageMult)
+	local hitboxRange = pattern.hitboxRange
+	if hitboxRange == nil or hitboxRange ~= hitboxRange or hitboxRange < 0 or hitboxRange == math.huge then
+		hitboxRange = pattern.maxRange
+	end
+	local moveDist = nonNegativeStat(pattern.moveDist, 0)
+	local weakenedBy = pattern.weakenedByBrokenPart
+	if weakenedBy ~= nil and weakenedBy ~= "" and flags[weakenedBy] == true then
+		damageMult *= nonNegativeStat(pattern.brokenDamageMult, 1)
+		local rangeMult = nonNegativeStat(pattern.brokenRangeMult, 1)
+		hitboxRange *= rangeMult
+		moveDist *= rangeMult
+	end
+	return {
+		damageMult = damageMult,
+		hitboxRange = hitboxRange,
+		moveDist = moveDist,
+	}
 end
 
 local function lungeDistanceAt(pattern: BossPatternConfig, elapsed: number): number
@@ -613,7 +727,7 @@ function BossCombatFSM.step(state: BossState, dt: number): (BossState, { string 
 	if state.phase == "Dead" or state.phase == "Idle" then
 		return copyState(state), {}
 	end
-	if state.phase == "Stunned" or state.phase == "KnockedDown" then
+	if state.phase == "Stunned" or state.phase == "KnockedDown" or state.phase == "PartBreak" then
 		return advanceStatus(state, elapsed), {}
 	end
 	return advancePattern(state, elapsed)

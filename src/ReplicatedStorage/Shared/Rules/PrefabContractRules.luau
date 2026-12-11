@@ -193,6 +193,8 @@ end
 
 local function validateBossParts(parts: { PartSnapshot }, errors: { string }, warnings: { string })
 	local hasBreakPart = false
+	local hasBreakable = false
+	local hasInvalidRatio = false
 	local hasWeakZone = false
 	for _, part in ipairs(parts) do
 		if part.hitZone == "Weak" then
@@ -207,7 +209,9 @@ local function validateBossParts(parts: { PartSnapshot }, errors: { string }, wa
 		if part.breakPartId ~= nil then
 			hasBreakPart = true
 			local ratio = part.breakThresholdRatio
-			if ratio == nil or not isFinite(ratio) or ratio <= 0 or ratio > 1 then
+			-- ratio == 0 marks a non-breakable hitbox (e.g. Leg); negative, > 1, NaN, or missing still fail.
+			if ratio == nil or not isFinite(ratio) or ratio < 0 or ratio > 1 then
+				hasInvalidRatio = true
 				table.insert(
 					errors,
 					string.format(
@@ -216,11 +220,15 @@ local function validateBossParts(parts: { PartSnapshot }, errors: { string }, wa
 						part.breakPartId
 					)
 				)
+			elseif ratio > 0 then
+				hasBreakable = true
 			end
 		end
 	end
 	if not hasBreakPart then
 		table.insert(warnings, "Boss has no part with BreakPartId")
+	elseif not hasBreakable and not hasInvalidRatio then
+		table.insert(errors, "Boss has BreakPartId parts but none with BreakThresholdRatio > 0")
 	end
 	if not hasWeakZone then
 		table.insert(warnings, "Boss has no part with HitZone 'Weak'")

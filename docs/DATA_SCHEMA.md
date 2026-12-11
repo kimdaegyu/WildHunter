@@ -114,7 +114,7 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `HitboxShape` | enum | `Arc` / `Box` / `Line` / `Sphere` | `Arc` | Authoritative server hitbox volume shape |
 | `HitboxRange` | number | `11.5` | `10` | Forward reach in studs |
 | `HitboxWidthDeg` | number | `110` | `90` | Cone angle (deg) for `Arc` or width (studs) for `Box`/`Line` |
-| `HitCount` | int | `2` | `1` | Multi-hit count (e.g., True Charged Slash hit 1 setup + hit 2 finisher) |
+| `HitCount` | int | `3` | `1` | Multi-hit count per attack sequence (e.g., 3-hit advancing whirlwind every `0.333s`, DualBlades flurries, True Charged Slash). Each tick (`hitIndex = 1..HitCount`) re-evaluates overlapped boss part at live position (`attackSerial` validated on server; 1 part per tick) |
 | `SuperArmorStartSec` | number | `0.05` | `0` | Window start granting immunity to `Hitstun`/`Launch`/`Knockdown` (e.g., `Tackle`) |
 | `SuperArmorEndSec` | number | `0.42` | `0` | Window end for super-armor |
 | `SuperArmorDmgMult` | number | `0.50` | `1.0` | Incoming damage multiplier while in super-armor (`0.5` = 50% dmg taken) |
@@ -216,17 +216,25 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 
 ---
 
-### 10. `BossPartDataSheet.xlsx` (Breakable Boss Parts)
-| Column | Type | Example | Notes |
-|---|---|---|---|
-| `Id` | int (PK) | `1` | Row ID |
-| `MonsterId` | int (FK) | `101` | Boss `MonsterDataSheet.Id` |
-| `BreakPartId` | string | `Horn` / `Tail` / `ClawL` | Matches Model Attribute `BreakPartId` (`docs/ASSET_SPEC.md`) |
-| `HitZone` | enum | `Weak` / `Normal` / `Armored` | Hit feedback category |
-| `HitZoneMult` | number | `1.5` | Damage multiplier |
-| `BreakThresholdRatio` | number | `0.25` | Fraction of Boss BaseHP to break |
-| `BreakRewardItemId` | int (FK) | `105` | Guaranteed bonus drop on break |
-| `BreakRewardCount` | int | `1` | Drop count |
+### 10. `BossPartDataSheet.xlsx` (Boss Hitboxes, Conditional Stun/Knockdown & 3-Part Restraint Seals)
+Standard Boss Parts: **`Head`** (breakable — forehead orbiting laurel/rune ring VFX + `StunMult=1.0`), **`Back`** (breakable — dorsal X-chain/rune VFX + armor-softening on break), **`Tail`** (breakable — tail shackle ring VFX), and **`Leg`** (non-breakable `BreakThresholdRatio=0`, `KnockdownMult=1.0` for tripping; binds to `Part_LegL` + `Part_LegR`).
+
+| Column | Type | Example | Default | Notes |
+|---|---|---|---|---|
+| `Id` | int (PK) | `1` | — | Row ID |
+| `MonsterId` | int (FK) | `101` | — | Boss `MonsterDataSheet.Id` |
+| `BreakPartId` | string | `Head` / `Back` / `Tail` / `Leg` | — | Matches Model Attribute `BreakPartId` (`docs/ASSET_SPEC.md`; multiple parts may share one ID such as `Leg`) |
+| `HitZone` | enum | `Weak` / `Normal` / `Armored` | — | Hit feedback category before break |
+| `HitZoneMult` | number | `1.5` | — | Damage multiplier while unbroken |
+| `BreakThresholdRatio` | number | `0.25` | `0` | Fraction of Boss BaseHP to break (`0` = non-breakable hitzone such as `Leg` / `Torso`) |
+| `BreakRewardItemId` | int (FK) | `105` | `0` | Guaranteed bonus drop item ID on break (awarded to all active encounter participants; `0` if non-breakable) |
+| `BreakRewardCount` | int | `1` | `0` | Bonus drop count on break |
+| `BrokenHitZoneMult` | number | `1.25` | `HitZoneMult` | Damage multiplier **after** this part is broken (e.g., `Back` Armored `0.75` -> Broken `1.25`) |
+| `StunMult` | number | `1.0` | `0` | Multiplier on incoming `StunDamage` (`Head = 1.0`, others `0`; ignored while Boss is already `Stunned`) |
+| `KnockdownMult` | number | `1.0` | `0` | Multiplier on incoming `KnockdownDamage` (`Leg = 1.0`, others `0`; ignored while Boss is already `KnockedDown`) |
+| `PartBreakFlinchSec` | number | `1.75` | `1.6` | Heavy stagger (`PartBreak` phase) duration triggered immediately on seal shatter |
+| `BreakFxStyle` | enum | `HeadCrown` / `BackChains` / `TailShackle` / `None` | `None` | Restraint VFX preset bound to this part and shattered on break |
+| `BreakRewardDrops` | list | `105:1-2:1.0;106:1-1:0.25` | `""` | Optional multi/probabilistic `ItemId:Min-Max:Chance` bonus drops rolled for all encounter participants on break |
 
 ---
 
@@ -270,7 +278,11 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `MinHpRatio` | number | `0.0` | `0.0` | Min Boss HP ratio (`0..1`) to allow selection |
 | `MaxHpRatio` | number | `1.0` | `1.0` | Max Boss HP ratio (`0..1`) to allow selection (e.g. `0.5` for phase-2 finisher) |
 | `EnrageWeightMult` | number | `1.8` | `1.0` | Weight multiplier when Boss is enraged |
-| `RequiredUnbrokenPart` | string | `Horn` / `Tail` | `""` | If named `BreakPartId` is broken, pattern weakens or is skipped |
+| `RequiredUnbrokenPart` | string | `Tail` | `""` | If named `BreakPartId` is broken, pattern is skipped/disabled |
+| `RequiredBrokenPart` | string | `Tail` | `""` | Optional replacement pattern enabled **only after** named `BreakPartId` is broken |
+| `WeakenedByBrokenPart` | string | `Head` / `Back` / `Tail` | `""` | If named `BreakPartId` is broken, pattern remains usable with reduced damage/range below |
+| `BrokenDamageMult` | number | `0.75` | `1.0` | Multiplier applied to pattern damage when `WeakenedByBrokenPart` is broken |
+| `BrokenRangeMult` | number | `0.75` | `1.0` | Multiplier applied to pattern `HitboxRange`/`MoveDist` when `WeakenedByBrokenPart` is broken |
 
 ---
 

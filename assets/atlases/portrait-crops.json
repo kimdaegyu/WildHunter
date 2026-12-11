@@ -1,0 +1,9 @@
+{
+  "_comment": "Optional normalized (cx, cy, side) portrait crop boxes in [0..1] for MonsterIcons bust framing.",
+  "MonsterIcons": {
+    "1": { "cx": 0.515, "cy": 0.34, "side": 0.58 },
+    "2": { "cx": 0.575, "cy": 0.32, "side": 0.52 },
+    "3": { "cx": 0.52, "cy": 0.25, "side": 0.48 },
+    "101": { "cx": 0.54, "cy": 0.23, "side": 0.38 }
+  }
+}

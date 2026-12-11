@@ -65,6 +65,8 @@ export type BossHitOutcome = {
 	participantUserIds: { number },
 	hunterExpReward: number,
 	goldReward: number,
+	triggeredPartBreakStagger: boolean,
+	breakRecipientUserIds: { number },
 }
 
 export type FloorStepEvent = {
@@ -80,6 +82,7 @@ export type FloorStepEvent = {
 	hitstopSec: number?,
 	cameraShakePreset: string?,
 	moveDist: number?,
+	effectiveHitboxRange: number?,
 }
 
 -- Attaches pattern impact/feel metadata (nil fields for legacy synthetic patterns stay nil).
@@ -156,6 +159,10 @@ local function copyPattern(pattern: BossCombatFSM.BossPatternConfig): BossCombat
 		maxHpRatio = pattern.maxHpRatio,
 		enrageWeightMult = pattern.enrageWeightMult,
 		requiredUnbrokenPart = pattern.requiredUnbrokenPart,
+		requiredBrokenPart = pattern.requiredBrokenPart,
+		weakenedByBrokenPart = pattern.weakenedByBrokenPart,
+		brokenDamageMult = pattern.brokenDamageMult,
+		brokenRangeMult = pattern.brokenRangeMult,
 	}
 end
 
@@ -370,6 +377,8 @@ local function rejectedHit(world: DungeonWorldState, reason: string): BossHitOut
 		participantUserIds = {},
 		hunterExpReward = 0,
 		goldReward = 0,
+		triggeredPartBreakStagger = false,
+		breakRecipientUserIds = {},
 	}
 end
 
@@ -398,6 +407,16 @@ local function distanceOf(candidates: { PlayerCandidateInput }, userId: number):
 		end
 	end
 	return 0
+end
+
+local function brokenPartFlags(boss: BossCombatFSM.BossState): { [string]: boolean }
+	local flags: { [string]: boolean } = {}
+	for partId, part in boss.parts do
+		if part.broken then
+			flags[partId] = true
+		end
+	end
+	return flags
 end
 
 function DungeonRuntimeDomain.createWorld(data: DungeonTableLoader.LoadedDungeonData): DungeonWorldState
@@ -614,6 +633,10 @@ function DungeonRuntimeDomain.applyBossHit(
 	local participantUserIds: { number } = {}
 	local hunterExpReward = 0
 	local goldReward = 0
+	local breakRecipientUserIds: { number } = {}
+	if hitResult.brokenPartId ~= nil then
+		breakRecipientUserIds = sortedUserIds(runtime.session.encounterParticipants)
+	end
 	if hitResult.bossKilled then
 		nextFloor.bossRespawnAt = now + floorCfg.bossRespawnSec
 		session.barrierActive = false
@@ -641,6 +664,8 @@ function DungeonRuntimeDomain.applyBossHit(
 		participantUserIds = participantUserIds,
 		hunterExpReward = hunterExpReward,
 		goldReward = goldReward,
+		triggeredPartBreakStagger = hitResult.triggeredPartBreakStagger,
+		breakRecipientUserIds = breakRecipientUserIds,
 	}
 end
 
@@ -715,6 +740,7 @@ function DungeonRuntimeDomain.stepFloor(
 		boss = syncBossHp(boss, session.bossScaling)
 	end
 
+	local brokenParts = brokenPartFlags(boss)
 	if session.bossEncounterActive and boss.phase == "Idle" and #candidates > 0 then
 		local patterns = data.bossPatternsByMonsterId[floorCfg.bossMonsterId] or {}
 		local targetCandidates: { TargetSelectionRules.TargetCandidate } = {}
@@ -728,12 +754,6 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 		local targetUserId = TargetSelectionRules.selectTarget(targetCandidates, targetProfile(patterns), rng)
 		if targetUserId ~= nil then
-			local brokenParts: { [string]: boolean } = {}
-			for partId, part in boss.parts do
-				if part.broken then
-					brokenParts[partId] = true
-				end
-			end
 			local selectContext: BossCombatFSM.PatternSelectContext = {
 				hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1,
 				isEnraged = boss.isEnraged,
@@ -769,7 +789,10 @@ function DungeonRuntimeDomain.stepFloor(
 	local baseDamage = if monster ~= nil then monster.baseDamage else 0
 	for _, eventName in fsmEvents do
 		if eventName == "HitStart" then
-			local damageMult = if activePattern ~= nil then activePattern.damageMult else 1
+			local effective = if activePattern ~= nil
+				then BossCombatFSM.resolvePatternEffectiveStats(activePattern, brokenParts)
+				else nil
+			local damageMult = if effective ~= nil then effective.damageMult else 1
 			local enrageMult = if boss.isEnraged then boss.enrageDamageMult else 1
 			local hitEvent: FloorStepEvent = {
 				floor = floorNumber,
@@ -778,8 +801,10 @@ function DungeonRuntimeDomain.stepFloor(
 				targetUserId = nextFloor.bossTargetUserId,
 				damage = baseDamage * damageMult * enrageMult,
 			}
-			if activePattern ~= nil then
+			if activePattern ~= nil and effective ~= nil then
 				withPatternFeel(hitEvent, activePattern)
+				hitEvent.moveDist = effective.moveDist
+				hitEvent.effectiveHitboxRange = effective.hitboxRange
 			end
 			table.insert(events, hitEvent)
 		elseif eventName == "HitEnd" then

@@ -28,6 +28,7 @@ local CombatRuntimeAdapter = {}
 local LOBBY_FOLDER_NAME = "WildHunterLobby"
 local VISUAL_SCAN_SEC = 0.2
 local WEAPON_MODEL_NAME = "EquippedWeapon"
+local HIT_ACTION_MIN_INTERVAL_SEC = 0.06
 
 type WeaponStyle = {
 	size: Vector3,
@@ -192,6 +193,27 @@ local function resolveChargeMult(
 		end
 	end
 	return math.clamp(raw, 1, maxMult)
+end
+
+-- Optional multi-hit tick identity. Both fields must be finite numbers together; a half-specified or
+-- non-numeric pair is reported as invalid so the hit is dropped instead of silently treated as legacy.
+local function readHitTick(payload: { [string]: any }): (number?, number?, boolean)
+	local serial = payload.attackSerial
+	local index = payload.hitIndex
+	if serial == nil and index == nil then
+		return nil, nil, true
+	end
+	if
+		type(serial) ~= "number"
+		or type(index) ~= "number"
+		or serial ~= serial
+		or index ~= index
+		or math.abs(serial) >= math.huge
+		or math.abs(index) >= math.huge
+	then
+		return nil, nil, false
+	end
+	return serial, index, true
 end
 
 local function findPart(character: Model, names: { string }): BasePart?
@@ -497,6 +519,10 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 	if target == nil then
 		return
 	end
+	local attackSerial, hitIndex, tickValid = readHitTick(payload)
+	if not tickValid then
+		return
+	end
 
 	local state = ensureState(player.UserId, bridge.weaponType)
 	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
@@ -512,6 +538,8 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
 		chargeDamageMult = resolveChargeMult(data, state.weaponType, moveSlot, payload),
+		attackSerial = attackSerial,
+		hitIndex = hitIndex,
 	})
 	if not result.accepted then
 		return
@@ -583,7 +611,11 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	if root == nil or not root:IsA("BasePart") then
 		return
 	end
-	local target = dungeonAdapter().getBossHitTarget(player.UserId, partId)
+	local attackSerial, hitIndex, tickValid = readHitTick(payload)
+	if not tickValid then
+		return
+	end
+	local target = dungeonAdapter().getBossHitTarget(player.UserId, partId, root.Position)
 	if type(target) ~= "table" or typeof(target.hitPos) ~= "Vector3" then
 		return
 	end
@@ -607,6 +639,8 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
 		chargeDamageMult = resolveChargeMult(data, state.weaponType, moveSlot, payload),
+		attackSerial = attackSerial,
+		hitIndex = hitIndex,
 	})
 	if not result.accepted or result.evaded then
 		return
@@ -674,6 +708,10 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 	elseif existing ~= nil then
 		weaponType = existing.weaponType
 	end
+	local attackSerial, hitIndex, tickValid = readHitTick(payload)
+	if not tickValid then
+		return
+	end
 	local state = ensureState(player.UserId, weaponType)
 	local now = os.clock()
 	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
@@ -689,6 +727,8 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
 		chargeDamageMult = resolveChargeMult(data, state.weaponType, slot, payload),
+		attackSerial = attackSerial,
+		hitIndex = hitIndex,
 	})
 	if not result.accepted or result.evaded then
 		return
@@ -1172,9 +1212,11 @@ function CombatRuntimeAdapter.init()
 	requestGate = RequestGate.new({
 		Actions = {
 			SwitchWeapon = 0.2,
-			HitDummy = 0.1,
-			HitBoss = 0.1,
-			HitMobs = 0.1,
+			-- 0.06s floor lets multi-hit ticks of one attackSerial through; CombatSessionDomain rejects
+			-- duplicate (attackSerial, hitIndex) pairs and out-of-range hitIndex authoritatively.
+			HitDummy = HIT_ACTION_MIN_INTERVAL_SEC,
+			HitBoss = HIT_ACTION_MIN_INTERVAL_SEC,
+			HitMobs = HIT_ACTION_MIN_INTERVAL_SEC,
 			HitPlayer = 0.1,
 			Dodge = 0.25,
 			Tackle = 0.25,

@@ -9,7 +9,7 @@
 
 ---
 
-## Master Phase & Ticket Plan (`TASK-024` – `TASK-038`)
+## Master Phase & Ticket Plan (`TASK-024` – `TASK-039`)
 
 ### Phase 0 — Design, Schema & Asset Contracts *(DONE)*
 - Updated [`docs/GDD.md`](GDD.md): Training Dummy 5-stud auto-train & Space exit, Capture Cage carry/auto-return/dungeon & PVP lock, Pen owner portrait/tier visuals/roaming/Best Deploy/Dismantle, Boss drop Lobby broadcast, Zone 1 flow, Combat Hit/Launch/Knockdown states.
@@ -55,28 +55,38 @@
 ### Phase 4 — Real 3D Models, Animations, VFX & 2D Atlas Integration
 | Ticket | Scope | Layer | Status |
 |---|---|---|---|
-| **TASK-032** | Prefab Swap & Asset Registry: Drop real 3D Models (Weapons, Dummy, Pen Fences, Cages, Zone 1 Mobs, Boss + Parts, Map Gates) into `ServerStorage/Prefabs/` with whitebox fallback | Rules + Registry + Adapters | `TODO` (Ready) |
-| **TASK-033** | Animation Keyframe Marker Binding: Wire real Player (Combat, CC, CarryCage) & Monster/Boss clips via `KeyframeMarkerReached` (`HitStart`/`HitEnd`/`IFrameStart`/`Telegraph`/`SFX`) | Client + Server | `PLANNED` |
-| **TASK-034** | Production VFX & 2D Atlas Pack: Hit/Crit/WeakPoint/PartBreak, Boss Telegraphs, Cage G1–G5 Aura/Smoke, Hatch/Upgrade/Warp VFX (`Reduced VFX` aware) + `scripts/sync-content.ps1 -AtlasesOnly` | Client + Atlases | `PLANNED` |
+| **TASK-032** | Prefab Swap & Asset Registry: Drop real 3D Models (Weapons, Dummy, Pen Fences, Cages, Zone 1 Mobs, Boss + Parts, Map Gates) into `ServerStorage/Prefabs/` with whitebox fallback | Rules + Registry + Adapters | `DONE` |
+| **TASK-033** | Animation Keyframe Marker Binding: Wire real Player (Combat, CC, CarryCage, DummyAuto) & Monster/Boss clips via `KeyframeMarkerReached` (`HitStart`/`HitEnd`/`IFrameStart`/`Telegraph`/`SFX`) | Rules + Core + Adapters | `DONE` |
+| **TASK-034** | Production VFX & 2D Atlas Pack: Hit/Crit/WeakPoint/PartBreak, Boss Telegraphs, Cage G1–G5 Aura/Smoke, Hatch/Upgrade/Warp VFX (`Reduced VFX` aware) + `EquipIcons` Atlas & `scripts/sync-content.ps1 -AtlasesOnly` | Rules + Client + Atlases | `DONE` |
+
+---
+
+### Phase 4.5 — MHW 4-Part Boss Combat, Restraint Seals & Multi-Hit Volume *(Pre-Art-Test Gate)*
+| Ticket | Scope | Layer | Status |
+|---|---|---|---|
+| **TASK-035** | MHW Boss 4-Part Combat Core (`Head` Stun / `Leg` Knockdown / `Back` Armor-Softening / `Tail` Seal), `PartBreak` Stagger, Broken-Part Pattern Weakening, Party-Wide Break Rewards, `BossHitboxRules` (1-Hit-1-Part Volume Priority) & Multi-Hit Tick Validation (`attackSerial` + `hitIndex`) | Excel + Pure Logic + Sim | `DONE` |
+| **TASK-035B** | MHW Boss 4-Part Runtime & Visceral Feel: R15 Multi-Part `GetPartBoundsInBox` Overlap Hit Detection, Multi-Hit Tick Client/Server Wiring, 3-Part Restraint Seal VFX (`VFX_Seal_HeadCrown`/`BackChains`/`TailShackle`) Shatter Without Mesh Shrinking, Visceral `PartBreak` Stagger Package (Hitstop + VFX + SFX + Shake + Toast), Party Break Drops & Optional `LowerTorso` Tail `Motor6D` Procedural Sway | Adapters + Client + Loc | `DONE` |
+
+> **STOP GATE (After `TASK-035B` passes `scripts/verify.ps1`)**: **Pause further implementation before Phase 5 UI** and request user **Tripo 3D modeling + Blender tail split + Roblox Studio Avatar Auto-Setup (R15) + NoCapMoCap animations** (hunched gorilla-walk `Idle`/`Walk`, `PartBreak`, `Stun`, `Knockdown`) for a live Roblox Studio boss-combat verification test.
 
 ---
 
 ### Phase 5 — Production UI Pass (Style 1, Cross-Platform Responsive)
 | Ticket | Scope | Layer | Status |
 |---|---|---|---|
-| **TASK-035** | Production HUD & Lobby Announcements: Dummy `+Mastery/s` banner, Pen `+Gold/s` & Owner UI, CarryCage guidance prompt, Lobby Rare Drop broadcast toast | Client UI + Loc | `PLANNED` |
-| **TASK-036** | Production Inventory, Equip, Craft & Dismantle Modals: Equipment tabs (Weapon/Armor 8-part/Accessory 5-slot) + Cage Inventory tab + Stat Comparison + Lock & Batch Dismantle + Pen Best Deploy UI | Client UI + Loc | `PLANNED` |
-| **TASK-037** | Production Dungeon Entry & Shop Modals: Zone 1 Floor/Boss info + Drop Preview + Entry Lock reason banner, Gold Shop & Upgrade/Boost hooks (`ResponsiveCanvas` mobile/tablet/PC QA) | Client UI + Loc | `PLANNED` |
+| **TASK-036** | Production HUD & Lobby Announcements: Dummy `+Mastery/s` banner, Pen `+Gold/s` & Owner UI, CarryCage guidance prompt, Lobby Rare Drop broadcast toast | Client UI + Loc | `PLANNED` |
+| **TASK-037** | Production Inventory, Equip, Craft & Dismantle Modals: Equipment tabs (Weapon/Armor 8-part/Accessory 5-slot) + Cage Inventory tab + Stat Comparison + Lock & Batch Dismantle + Pen Best Deploy UI | Client UI + Loc | `PLANNED` |
+| **TASK-038** | Production Dungeon Entry & Shop Modals: Zone 1 Floor/Boss info + Drop Preview + Entry Lock reason banner, Gold Shop & Upgrade/Boost hooks (`ResponsiveCanvas` mobile/tablet/PC QA) | Client UI + Loc | `PLANNED` |
 
 ---
 
 ### Phase 6 — Onboarding, Optimization & Zone 1 Launch QA
 | Ticket | Scope | Layer | Status |
 |---|---|---|---|
-| **TASK-038** | 3-Minute FTUE Onboarding Guide (floor beam + starter steps), Offline Gold Claim Popup, Playtime Rewards, 12-Player Lobby Distance Culling / VFX Pooling, Full Multiplayer Smoke QA | Domain + Client + QA | `PLANNED` |
+| **TASK-039** | 3-Minute FTUE Onboarding Guide (floor beam + starter steps), Offline Gold Claim Popup, Playtime Rewards, 12-Player Lobby Distance Culling / VFX Pooling, Full Multiplayer Smoke QA | Domain + Client + QA | `PLANNED` |
 
 ---
 
 ## Verification Policy
-- Every ticket (`TASK-024`–`TASK-038`) MUST pass `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` before handoff.
+- Every ticket (`TASK-024`–`TASK-039`) MUST pass `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` before handoff.
 - After any `.xlsx`, `.csv`, or Atlas PNG change, run `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1` first.

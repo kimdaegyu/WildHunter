@@ -2,7 +2,7 @@
 
 - **Owner**: Cursor (Implementation) / Antigravity (Spec & Review)
 - **Recommended Cursor Model**: `Grok 4.7 High` *(well-scoped pure contract rules, single central PrefabRegistry with client mirroring, and uniform whitebox-safe swap hooks across existing adapters)*
-- **Status**: TODO
+- **Status**: DONE
 - **Pillar**: Infra / Idle / HackAndSlash / BossAction (Phase 4-A of `docs/ROADMAP_V1.md`)
 
 ## 1. Goal (1-2 sentences)

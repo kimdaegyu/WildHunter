@@ -39,6 +39,41 @@ def load_ids_from_excel(sheet: Path, id_column: str) -> list[int]:
         book.close()
 
 
+def sheet_entries(entry: dict) -> list[str]:
+    """Return configured sheet paths: legacy single "sheet" or multi "sheets" list (not both)."""
+    name = entry.get("name", "?")
+    has_single = "sheet" in entry
+    has_multi = "sheets" in entry
+    if has_single and has_multi:
+        raise ValueError(f"[Atlas:{name}] specify either 'sheet' or 'sheets', not both")
+    if has_single:
+        raw = [entry["sheet"]]
+    elif has_multi:
+        raw = entry["sheets"]
+        if not isinstance(raw, list):
+            raise ValueError(f"[Atlas:{name}] 'sheets' must be a list of sheet paths")
+    else:
+        raise ValueError(f"[Atlas:{name}] missing 'sheet' or 'sheets'")
+    if not raw or any(not isinstance(item, str) or not item for item in raw):
+        raise ValueError(f"[Atlas:{name}] sheet path(s) must be non-empty strings")
+    if len(set(raw)) != len(raw):
+        raise ValueError(f"[Atlas:{name}] duplicate sheet path in 'sheets'")
+    return raw
+
+
+def load_combined_ids(name: str, sheets: list[Path], id_column: str) -> list[int]:
+    """Merge sorted IDs across sheets; any ID shared by two sheets is an explicit error."""
+    owner: dict[int, str] = {}
+    for sheet in sheets:
+        for entity_id in load_ids_from_excel(sheet, id_column):
+            if entity_id in owner:
+                raise ValueError(
+                    f"[Atlas:{name}] duplicate {id_column} {entity_id} in {owner[entity_id]} and {sheet.name}"
+                )
+            owner[entity_id] = sheet.name
+    return sorted(owner)
+
+
 def ensure_pages_stub(pages_path: Path, name: str) -> None:
     if pages_path.exists():
         return
@@ -79,7 +114,9 @@ def write_slots_manifest(slots_path: Path, name: str, cell: int, grid: int, padd
 
 def build_category(entry: dict) -> None:
     name: str = entry["name"]
-    sheet = ROOT / entry["sheet"]
+    sheet_labels = sheet_entries(entry)
+    sheets = [ROOT / label for label in sheet_labels]
+    sheet_label = ", ".join(sheet_labels)
     id_column: str = entry.get("idColumn", "Id")
     source_dir = ROOT / entry["sourceDir"]
     output_dir = ROOT / entry["outputDir"]
@@ -92,18 +129,21 @@ def build_category(entry: dict) -> None:
 
     ensure_pages_stub(pages_path, name)
 
-    if not sheet.exists():
-        if optional:
+    existing = [sheet for sheet in sheets if sheet.exists()]
+    if len(existing) != len(sheets):
+        if optional and not existing:
             if not slots_path.exists():
                 write_slots_manifest(slots_path, name, cell, grid, padding, [])
-            print(f"[Atlas:{name}] skipped (optional sheet not created yet: {entry['sheet']})")
+            print(f"[Atlas:{name}] skipped (optional sheet not created yet: {sheet_label})")
             return
-        raise ValueError(f"[Atlas:{name}] missing sheet: {sheet}")
+        if not optional:
+            missing = [str(sheet) for sheet in sheets if not sheet.exists()]
+            raise ValueError(f"[Atlas:{name}] missing sheet: {', '.join(missing)}")
 
-    ids = load_ids_from_excel(sheet, id_column)
+    ids = load_combined_ids(name, existing, id_column)
     if not ids:
         write_slots_manifest(slots_path, name, cell, grid, padding, [])
-        print(f"[Atlas:{name}] 0 entries in {sheet.name}; wrote empty slots manifest")
+        print(f"[Atlas:{name}] 0 entries in {sheet_label}; wrote empty slots manifest")
         return
 
     missing_imgs = [entity_id for entity_id in ids if not (source_dir / f"{entity_id}.png").exists()]
@@ -112,7 +152,15 @@ def build_category(entry: dict) -> None:
             write_slots_manifest(slots_path, name, cell, grid, padding, [])
             print(f"[Atlas:{name}] skipped (no source PNGs yet in {entry['sourceDir']})")
             return
-        raise ValueError(f"[Atlas:{name}] missing source PNG(s) in {source_dir}: {missing_imgs[:10]}")
+        if optional:
+            present_ids = [entity_id for entity_id in ids if (source_dir / f"{entity_id}.png").exists()]
+            print(
+                f"[Atlas:{name}] partial build: {len(present_ids)}/{len(ids)} source PNG(s) present "
+                f"({len(missing_imgs)} missing)"
+            )
+            ids = present_ids
+        else:
+            raise ValueError(f"[Atlas:{name}] missing source PNG(s) in {source_dir}: {missing_imgs[:10]}")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     slots_per_page = grid * grid

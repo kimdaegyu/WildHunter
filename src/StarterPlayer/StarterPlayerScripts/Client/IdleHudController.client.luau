@@ -23,6 +23,7 @@ local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local SoundManager = require(script.Parent.Systems.SoundManager)
+local VfxManager = require(script.Parent.Systems.VfxManager)
 
 local GOLD_ITEM_ID = 1
 local LOBBY_NAME = "WildHunterLobby"
@@ -612,6 +613,15 @@ local actionHandles: { PopButton.PopButtonHandle } = {
 
 local snapshot: IdleSnapshot? = nil
 local prevIdleAudio: AudioZoneRules.IdleAudioSnapshot? = nil
+local wasCarryingCage = false
+
+local function playVfxAtPlayerRoot(vfxName: string)
+	local character = player.Character
+	local rootPart = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if rootPart ~= nil and rootPart:IsA("BasePart") then
+		VfxManager.playAt(vfxName, rootPart.CFrame)
+	end
+end
 local offlineAmount = 0
 local feedbackKey: string? = nil
 local toastToken = 0
@@ -826,6 +836,14 @@ local function acceptSnapshot(value: unknown)
 		SoundManager.playCue(cue)
 	end
 	prevIdleAudio = nextIdleAudio
+	local isCarryingCage = type(current.carryingCage) == "table"
+	if current.lastAction == "HatchEgg" and current.actionOk == true then
+		playVfxAtPlayerRoot("VFX_Cage_Open")
+	elseif wasCarryingCage and not isCarryingCage and current.lastAction == nil then
+		-- Carry ended without a player action: the dungeon auto-return sent the cage home.
+		playVfxAtPlayerRoot("VFX_CarryCage_AutoReturn")
+	end
+	wasCarryingCage = isCarryingCage
 	local earned = finite(earnedRaw, 0)
 	if earned > 0 then
 		showOffline(earned)
@@ -909,6 +927,7 @@ workspaceWatch = Workspace.ChildAdded:Connect(function(child)
 end)
 stopVfxSettings = ClientSettingsStore.onChanged(function(nextSettings)
 	applyLobbyVfxQuality(nextSettings.reducedVfx)
+	VfxManager.refreshSettings()
 end)
 
 local function cleanup()

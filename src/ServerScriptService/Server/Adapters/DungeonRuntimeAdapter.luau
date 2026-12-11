@@ -6,18 +6,21 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
+local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableLoader)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
+local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BossCombatFSM = require(ReplicatedStorage.Shared.Rules.BossCombatFSM)
 local BossDropPreviewRules = require(ReplicatedStorage.Shared.Rules.BossDropPreviewRules)
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
 local LobbyBroadcastRules = require(ReplicatedStorage.Shared.Rules.LobbyBroadcastRules)
 local DataConfig = require(script.Parent.Parent.Core.DataConfig)
+local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
 local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
 local DungeonRuntimeDomain = require(script.Parent.Parent.Domain.DungeonRuntimeDomain)
 local FieldMobDomain = require(script.Parent.Parent.Domain.FieldMobDomain)
@@ -34,13 +37,22 @@ local BOSS_HIT_RADIUS = 8
 local BARRIER_SEGMENTS = 24
 local BARRIER_HEIGHT = 18
 local BARRIER_PREFAB_NAME = "Prop_BossArenaBarrier"
-local PART_ORDER = { "Horn", "Tail", "Wing" }
+local PART_ORDER = { "Head", "Back", "Tail", "Leg" }
+local BREAK_FX_NAME = "BreakFx"
+-- Head (1.5x) and a broken Back (1.25x) both read as weak-point hits; Tail (1.1x) and an intact Back do not.
+local WEAK_POINT_MIN_MULT = 1.25
+local TAIL_SWAY_HZ = 2.6
+local TAIL_SWAY_RAD = math.rad(14)
+local TAIL_SWEEP_SWAY_MULT = 2.4
+local CROWN_SPIN_RAD_PER_SEC = 1.8
 local LOBBY_RETURN = Vector3.new(0, 4, 28)
 local DEFAULT_AUTO_RETURN_DELAY_SEC = 3.0
 -- placeBoss looks along +Z; yaw convention: forward = (-sin yaw, -cos yaw).
 local BOSS_SPAWN_YAW = math.pi
 local BOSS_TURN_RATE = 5
 local TINT_STRENGTH = 0.35
+local BOSS_CLIP_MARKERS = { "Telegraph", "HitStart", "HitEnd", "MoveStart", "MoveEnd", "SFX" }
+local BOSS_LOOPED_CLIP_SUFFIXES = { "_Idle", "_Walk", "_Loop" }
 
 local CRIMSON = Color3.fromRGB(239, 68, 68)
 local CYAN = Color3.fromRGB(6, 182, 212)
@@ -50,18 +62,48 @@ local EMERALD = Color3.fromRGB(34, 197, 94)
 local AMBER = Color3.fromRGB(245, 158, 11)
 local BODY_COLOR = Color3.fromRGB(72, 64, 58)
 local HEAD_COLOR = Color3.fromRGB(92, 78, 68)
-local HORN_COLOR = Color3.fromRGB(230, 190, 120)
 local TAIL_COLOR = Color3.fromRGB(90, 70, 62)
-local WING_COLOR = Color3.fromRGB(120, 48, 42)
+local BACK_COLOR = Color3.fromRGB(64, 56, 54)
+local LEG_COLOR = Color3.fromRGB(78, 68, 60)
+local GOLD = Color3.fromRGB(250, 204, 21)
+local VIOLET = Color3.fromRGB(167, 94, 255)
+local OBSIDIAN = Color3.fromRGB(22, 18, 28)
+local SHACKLE_CYAN = Color3.fromRGB(34, 211, 238)
+local MIST_COLOR = Color3.fromRGB(46, 24, 72)
 local TELEGRAPH_COLOR = Color3.fromRGB(245, 158, 11)
 local FIELD_COLOR = Color3.fromRGB(46, 82, 58)
 local GUIDE_COLOR = Color3.fromRGB(122, 116, 104)
 local STONE_COLOR = Color3.fromRGB(96, 90, 82)
 
+type BreakFxPart = {
+	part: BasePart,
+	baseTransparency: number,
+}
+
+type BreakFxToggle = {
+	instance: Instance,
+	baseEnabled: boolean,
+}
+
+-- Restraint-seal VFX attached to a breakable part. Hidden (never resized) when the part breaks or the boss dies.
+type BreakFxVisual = {
+	container: Instance,
+	parts: { BreakFxPart },
+	toggles: { BreakFxToggle },
+	spinWeld: Weld?,
+	spinBase: CFrame,
+	shown: boolean,
+}
+
 type BreakVisual = {
 	part: BasePart,
-	baseSize: Vector3,
 	baseTransparency: number,
+	fx: BreakFxVisual?,
+}
+
+type TailMotor = {
+	motor: Motor6D,
+	restC0: CFrame,
 }
 
 type BodyVisual = {
@@ -87,7 +129,9 @@ type FloorVisual = {
 	bossModel: Model?,
 	bossRoot: BasePart?,
 	bodyParts: { BodyVisual },
-	breakParts: { [string]: BreakVisual },
+	-- Several BaseParts may share one BreakPartId (e.g. Part_LegL / Part_LegR -> "Leg").
+	breakParts: { [string]: { BreakVisual } },
+	tailMotors: { TailMotor },
 	nameGui: BillboardGui?,
 	telegraph: TelegraphVisual?,
 	barrierShown: boolean?,
@@ -176,21 +220,53 @@ local stepAccumulator = 0
 local syncAccumulator = 0
 local rng = Random.new()
 
-local BREAK_OFFSETS: { [string]: { size: Vector3, cframe: CFrame, color: Color3 } } = {
-	Horn = {
-		size = Vector3.new(0.7, 1.8, 0.7),
-		cframe = CFrame.new(0.35, 6.5, -1.7),
-		color = HORN_COLOR,
+type BreakLayoutEntry = {
+	partId: string,
+	name: string,
+	size: Vector3,
+	cframe: CFrame,
+	color: Color3,
+}
+
+-- Whitebox hitboxes (boss looks along local -Z). Head is ground-reachable, Back is out of standing melee reach
+-- (exposed when KnockedDown), Tail is rear/low, and both legs share BreakPartId "Leg" (non-breakable).
+local BREAK_LAYOUT: { BreakLayoutEntry } = {
+	{
+		partId = "Head",
+		name = "Part_Head",
+		size = Vector3.new(2.4, 1.9, 2.6),
+		cframe = CFrame.new(0, 4.6, -2.1) * CFrame.Angles(math.rad(18), 0, 0),
+		color = HEAD_COLOR,
 	},
-	Tail = {
+	{
+		partId = "Back",
+		name = "Part_Back",
+		-- Whitebox root sits ~0.8 stud lower than the deck-relative frame, so this dorsal hump spans ~7.5..9.1 studs
+		-- above the deck: out of grounded melee reach (Y+4.5), exposed once the boss is KnockedDown or hit by Staff.
+		size = Vector3.new(3.2, 1.6, 2.8),
+		cframe = CFrame.new(0, 7.5, 0.3),
+		color = BACK_COLOR,
+	},
+	{
+		partId = "Tail",
+		name = "Part_Tail",
 		size = Vector3.new(1.15, 0.85, 5.4),
-		cframe = CFrame.new(0, 2.1, 3.6),
+		cframe = CFrame.new(0, 2.4, 3.6),
 		color = TAIL_COLOR,
 	},
-	Wing = {
-		size = Vector3.new(0.4, 2.5, 4.6),
-		cframe = CFrame.new(3.1, 4.3, -0.5) * CFrame.Angles(0, 0, math.rad(-18)),
-		color = WING_COLOR,
+	{
+		partId = "Leg",
+		name = "Part_LegL",
+		size = Vector3.new(1.1, 3, 1.3),
+		cframe = CFrame.new(-1.5, 1.5, 0.4),
+		color = LEG_COLOR,
+	},
+	{
+		partId = "Leg",
+		name = "Part_LegR",
+		size = Vector3.new(1.1, 3, 1.3),
+		cframe = CFrame.new(1.5, 1.5, 0.4),
+		color = LEG_COLOR,
 	},
 }
 
@@ -355,14 +431,368 @@ local function rememberBody(visual: FloorVisual, part: BasePart)
 	})
 end
 
-local function rememberBreak(visual: FloorVisual, part: BasePart, partId: string)
+local function makeFxPart(
+	name: string,
+	size: Vector3,
+	cframe: CFrame,
+	color: Color3,
+	material: Enum.Material,
+	transparency: number,
+	shape: Enum.PartType?,
+	container: Instance
+): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Anchored = false
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Massless = true
+	if shape ~= nil then
+		part.Shape = shape
+	end
+	part.Size = size
+	part.CFrame = cframe
+	part.Color = color
+	part.Material = material
+	part.Transparency = transparency
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.Parent = container
+	return part
+end
+
+local function weldRigid(anchor: BasePart, follower: BasePart)
+	local weld = Instance.new("WeldConstraint")
+	weld.Name = "FxWeld"
+	weld.Part0 = anchor
+	weld.Part1 = follower
+	weld.Parent = follower
+end
+
+local function makeEmitter(
+	parent: Instance,
+	color: Color3,
+	rate: number,
+	lifetime: number,
+	speed: number,
+	sizeStart: number,
+	sizeEnd: number,
+	lightEmission: number,
+	texture: string
+): ParticleEmitter
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "FxEmitter"
+	emitter.Color = ColorSequence.new(color)
+	emitter.Rate = rate
+	emitter.Lifetime = NumberRange.new(lifetime * 0.7, lifetime)
+	emitter.Speed = NumberRange.new(speed * 0.5, speed)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.LightEmission = lightEmission
+	emitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, sizeStart),
+		NumberSequenceKeypoint.new(1, sizeEnd),
+	})
+	emitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.2),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	emitter.Texture = texture
+	emitter.Parent = parent
+	return emitter
+end
+
+local SPARK_TEXTURE = "rbxasset://textures/particles/sparkles_main.dds"
+local SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds"
+
+-- Gold/violet ring orbiting in front of the forehead. The hub Weld is rotated every frame by animateBossDecor.
+local function buildHeadCrown(anchor: BasePart, container: Instance): (Weld?, CFrame)
+	local size = anchor.Size
+	local radius = math.max(size.X, size.Z) * 0.75
+	local hubOffset = CFrame.new(0, size.Y * 0.5 + 0.5, -size.Z * 0.35)
+	local hub = makeFxPart(
+		"CrownHub",
+		Vector3.new(0.2, 0.2, 0.2),
+		anchor.CFrame * hubOffset,
+		GOLD,
+		Enum.Material.Neon,
+		1,
+		nil,
+		container
+	)
+	local weld = Instance.new("Weld")
+	weld.Name = "CrownSpin"
+	weld.Part0 = anchor
+	weld.Part1 = hub
+	weld.C0 = hubOffset
+	weld.Parent = hub
+
+	local ring = makeFxPart(
+		"CrownRing",
+		Vector3.new(0.18, radius * 2, radius * 2),
+		hub.CFrame * CFrame.Angles(0, 0, math.pi * 0.5),
+		GOLD,
+		Enum.Material.Neon,
+		0.2,
+		Enum.PartType.Cylinder,
+		container
+	)
+	weldRigid(hub, ring)
+	local beads = 6
+	for index = 1, beads do
+		local angle = (index - 1) / beads * math.pi * 2
+		local bead = makeFxPart(
+			"CrownBead" .. index,
+			Vector3.new(0.55, 0.55, 0.55),
+			hub.CFrame * CFrame.new(math.cos(angle) * radius, 0, math.sin(angle) * radius),
+			if index % 2 == 0 then GOLD else VIOLET,
+			Enum.Material.Neon,
+			0.05,
+			Enum.PartType.Ball,
+			container
+		)
+		weldRigid(hub, bead)
+	end
+	local light = Instance.new("PointLight")
+	light.Name = "CrownLight"
+	light.Color = GOLD
+	light.Range = 10
+	light.Brightness = 2
+	light.Parent = hub
+	makeEmitter(hub, VIOLET, 10, 0.9, 1.5, 0.35, 0.05, 1, SPARK_TEXTURE)
+	return weld, hubOffset
+end
+
+-- Heavy obsidian X cross-bars lying across the upper back with crimson rune caps and sparks.
+local function buildBackChains(anchor: BasePart, container: Instance)
+	local size = anchor.Size
+	local barLength = math.max(size.X, size.Z) * 1.5
+	local topOffset = CFrame.new(0, size.Y * 0.5 + 0.28, 0)
+	local hub = makeFxPart(
+		"RuneHub",
+		Vector3.new(0.2, 0.2, 0.2),
+		anchor.CFrame * topOffset,
+		CRIMSON,
+		Enum.Material.Neon,
+		1,
+		nil,
+		container
+	)
+	weldRigid(anchor, hub)
+	for barIndex, yawDeg in { 40, -40 } do
+		local barCFrame = anchor.CFrame * topOffset * CFrame.Angles(0, math.rad(yawDeg), 0)
+		local bar = makeFxPart(
+			"ChainBar" .. barIndex,
+			Vector3.new(0.45, 0.45, barLength),
+			barCFrame,
+			OBSIDIAN,
+			Enum.Material.Metal,
+			0,
+			nil,
+			container
+		)
+		weldRigid(anchor, bar)
+		for capIndex, sign in { -1, 1 } do
+			local cap = makeFxPart(
+				string.format("RuneCap%d_%d", barIndex, capIndex),
+				Vector3.new(0.75, 0.75, 0.75),
+				barCFrame * CFrame.new(0, 0, sign * barLength * 0.5),
+				CRIMSON,
+				Enum.Material.Neon,
+				0.1,
+				nil,
+				container
+			)
+			weldRigid(anchor, cap)
+		end
+	end
+	local light = Instance.new("PointLight")
+	light.Name = "RuneLight"
+	light.Color = CRIMSON
+	light.Range = 9
+	light.Brightness = 1.8
+	light.Parent = hub
+	makeEmitter(hub, CRIMSON, 14, 0.8, 2.4, 0.3, 0.05, 1, SPARK_TEXTURE)
+end
+
+-- Cyan/violet shackle rings around the tail with drifting dark mist.
+local function buildTailShackle(anchor: BasePart, container: Instance)
+	local size = anchor.Size
+	local diameter = math.max(size.X, size.Y) * 1.9
+	local rings = { { z = -size.Z * 0.22, color = SHACKLE_CYAN }, { z = size.Z * 0.22, color = VIOLET } }
+	for index, spec in rings do
+		local ring = makeFxPart(
+			"ShackleRing" .. index,
+			Vector3.new(0.3, diameter, diameter),
+			anchor.CFrame * CFrame.new(0, 0, spec.z) * CFrame.Angles(0, math.pi * 0.5, 0),
+			spec.color,
+			Enum.Material.Neon,
+			0.15,
+			Enum.PartType.Cylinder,
+			container
+		)
+		weldRigid(anchor, ring)
+		local lock = makeFxPart(
+			"ShackleLock" .. index,
+			Vector3.new(0.6, 0.6, 0.6),
+			anchor.CFrame * CFrame.new(0, -diameter * 0.5, spec.z),
+			OBSIDIAN,
+			Enum.Material.Metal,
+			0,
+			nil,
+			container
+		)
+		weldRigid(anchor, lock)
+	end
+	local hub = makeFxPart(
+		"MistHub",
+		Vector3.new(0.2, 0.2, 0.2),
+		anchor.CFrame,
+		MIST_COLOR,
+		Enum.Material.SmoothPlastic,
+		1,
+		nil,
+		container
+	)
+	weldRigid(anchor, hub)
+	makeEmitter(hub, MIST_COLOR, 14, 1.6, 0.8, 1.2, 2.8, 0, SMOKE_TEXTURE)
+	local light = Instance.new("PointLight")
+	light.Name = "ShackleLight"
+	light.Color = SHACKLE_CYAN
+	light.Range = 8
+	light.Brightness = 1.4
+	light.Parent = hub
+end
+
+local function isFxToggle(instance: Instance): boolean
+	return instance:IsA("ParticleEmitter") or instance:IsA("Beam") or instance:IsA("Light")
+end
+
+-- Records the base transparency / enabled state of every ornamental instance under (and including) a BreakFx root.
+local function collectBreakFx(container: Instance, spinWeld: Weld?, spinBase: CFrame): BreakFxVisual
+	local fx: BreakFxVisual = {
+		container = container,
+		parts = {},
+		toggles = {},
+		spinWeld = spinWeld,
+		spinBase = spinBase,
+		shown = true,
+	}
+	local function record(instance: Instance)
+		if instance:IsA("BasePart") then
+			instance.CanCollide = false
+			instance.CanQuery = false
+			instance.CanTouch = false
+			instance.Massless = true
+			table.insert(fx.parts, { part = instance, baseTransparency = instance.Transparency })
+		elseif isFxToggle(instance) then
+			table.insert(fx.toggles, { instance = instance, baseEnabled = (instance :: any).Enabled == true })
+		end
+	end
+	record(container)
+	for _, descendant in container:GetDescendants() do
+		record(descendant)
+	end
+	return fx
+end
+
+local function findSealPrefab(style: string): Instance?
+	local vfxName = VfxContractRules.resolveBossSealVfx(style)
+	if vfxName == nil then
+		return nil
+	end
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local vfxFolder = if assets ~= nil then assets:FindFirstChild("VFX") else nil
+	return if vfxFolder ~= nil then vfxFolder:FindFirstChild(vfxName) else nil
+end
+
+local function mountSealPrefab(source: Instance, anchor: BasePart): Instance
+	local clone = source:Clone()
+	clone.Name = BREAK_FX_NAME
+	if clone:IsA("Model") then
+		clone:PivotTo(anchor.CFrame)
+		local primary = clone.PrimaryPart or clone:FindFirstChildWhichIsA("BasePart", true)
+		if primary ~= nil then
+			weldRigid(anchor, primary)
+		end
+		for _, descendant in clone:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				descendant.Anchored = false
+				if descendant ~= primary then
+					weldRigid(primary or anchor, descendant)
+				end
+			end
+		end
+	elseif clone:IsA("BasePart") then
+		clone.CFrame = anchor.CFrame
+		clone.Anchored = false
+		weldRigid(anchor, clone)
+	end
+	clone.Parent = anchor
+	return clone
+end
+
+-- Attaches (or adopts) the restraint-seal VFX for one breakable part. Never resizes the part.
+local function attachBreakFx(anchor: BasePart, config: BossCombatFSM.BossPartConfig): BreakFxVisual?
+	local style = config.breakFxStyle
+	if config.breakThresholdRatio <= 0 or style == nil or style == "" or style == "None" then
+		return nil
+	end
+	local authored = anchor:FindFirstChild(BREAK_FX_NAME)
+	if authored ~= nil then
+		return collectBreakFx(authored, nil, CFrame.identity)
+	end
+	local prefab = findSealPrefab(style)
+	if prefab ~= nil then
+		return collectBreakFx(mountSealPrefab(prefab, anchor), nil, CFrame.identity)
+	end
+
+	local container = Instance.new("Folder")
+	container.Name = BREAK_FX_NAME
+	local spinWeld: Weld? = nil
+	local spinBase = CFrame.identity
+	if style == "HeadCrown" then
+		spinWeld, spinBase = buildHeadCrown(anchor, container)
+	elseif style == "BackChains" then
+		buildBackChains(anchor, container)
+	elseif style == "TailShackle" then
+		buildTailShackle(anchor, container)
+	else
+		container:Destroy()
+		return nil
+	end
+	container.Parent = anchor
+	return collectBreakFx(container, spinWeld, spinBase)
+end
+
+local function rememberBreak(visual: FloorVisual, part: BasePart, partId: string, config: BossCombatFSM.BossPartConfig?)
 	part.CanCollide = false
 	part.CanQuery = true
-	visual.breakParts[partId] = {
+	-- Replicated to clients so the 3D overlap scan can read live broken state without extra Remote traffic.
+	part:SetAttribute("PartBroken", false)
+	local entries = visual.breakParts[partId]
+	if entries == nil then
+		entries = {}
+		visual.breakParts[partId] = entries
+	end
+	local entry: BreakVisual = {
 		part = part,
-		baseSize = part.Size,
 		baseTransparency = part.Transparency,
+		fx = if config ~= nil then attachBreakFx(part, config) else nil,
 	}
+	table.insert(entries :: { BreakVisual }, entry)
+end
+
+local function isBreakTagged(visual: FloorVisual, part: BasePart): boolean
+	for _, entries in visual.breakParts do
+		for _, entry in entries do
+			if entry.part == part then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 local function applyPartAttributes(part: BasePart, config: BossCombatFSM.BossPartConfig)
@@ -427,33 +857,27 @@ local function buildWhiteboxBoss(
 	torso.CanQuery = true
 	rememberBody(visual, torso)
 
-	local head = makePart(
-		"Head",
-		Vector3.new(2.4, 1.9, 2.6),
-		CFrame.new(0, 5.35, -1.55) * CFrame.Angles(math.rad(18), 0, 0),
-		HEAD_COLOR,
-		model,
-		false
-	)
-	head.CanQuery = true
-	rememberBody(visual, head)
+	-- Visual-only spine linking the torso to the raised dorsal hump so the whitebox Back does not float.
+	local spine = makePart("SpineRidge", Vector3.new(1.0, 1.6, 1.6), CFrame.new(0, 6.1, 0.2), BODY_COLOR, model, false)
+	rememberBody(visual, spine)
 
 	local configsById: { [string]: BossCombatFSM.BossPartConfig } = {}
 	for _, config in parts do
 		configsById[config.breakPartId] = config
 	end
 	for _, partId in PART_ORDER do
-		local offset = BREAK_OFFSETS[partId]
 		local config = configsById[partId]
-		if offset ~= nil then
-			local part = makePart("Part_" .. partId, offset.size, offset.cframe, offset.color, model, false)
-			if config ~= nil then
-				applyPartAttributes(part, config)
-			else
-				part.CanQuery = true
-				part:SetAttribute("BreakPartId", partId)
+		for _, layout in BREAK_LAYOUT do
+			if layout.partId == partId then
+				local part = makePart(layout.name, layout.size, layout.cframe, layout.color, model, false)
+				if config ~= nil then
+					applyPartAttributes(part, config)
+				else
+					part.CanQuery = true
+					part:SetAttribute("BreakPartId", partId)
+				end
+				rememberBreak(visual, part, partId, config)
 			end
-			rememberBreak(visual, part, partId)
 		end
 	end
 
@@ -490,10 +914,18 @@ local function adoptPrefab(
 	end
 	for _, config in parts do
 		local tagged = false
+		-- Collect ALL descendants sharing this BreakPartId (e.g. Part_LegL + Part_LegR -> "Leg").
 		for _, descendant in model:GetDescendants() do
 			if descendant:IsA("BasePart") and descendant:GetAttribute("BreakPartId") == config.breakPartId then
 				applyPartAttributes(descendant, config)
-				rememberBreak(visual, descendant, config.breakPartId)
+				descendant.Massless = true
+				if descendant ~= root then
+					descendant.Anchored = false
+					if #descendant:GetJoints() == 0 then
+						weldRigid(root :: BasePart, descendant)
+					end
+				end
+				rememberBreak(visual, descendant, config.breakPartId, config)
 				tagged = true
 			end
 		end
@@ -502,12 +934,19 @@ local function adoptPrefab(
 		end
 	end
 	for _, descendant in model:GetDescendants() do
-		if descendant:IsA("BasePart") and descendant ~= root and visual.breakParts[descendant.Name] == nil then
-			local partId = descendant:GetAttribute("BreakPartId")
-			if type(partId) ~= "string" then
-				descendant.CanCollide = false
-				rememberBody(visual, descendant)
+		if descendant:IsA("BasePart") and descendant ~= root and not isBreakTagged(visual, descendant) then
+			if type(descendant:GetAttribute("BreakPartId")) ~= "string" then
+				-- Seal VFX parts (inside BreakFx) are not boss body surfaces.
+				if descendant:FindFirstAncestor(BREAK_FX_NAME) == nil then
+					descendant.CanCollide = false
+					rememberBody(visual, descendant)
+				end
 			end
+		end
+	end
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("Motor6D") and string.find(string.lower(descendant.Name), "tail", 1, true) ~= nil then
+			table.insert(visual.tailMotors, { motor = descendant, restC0 = descendant.C0 })
 		end
 	end
 	addHumanoid(model)
@@ -921,6 +1360,7 @@ local function buildFloor(floorNumber: number): FloorVisual?
 		bossRoot = nil,
 		bodyParts = {},
 		breakParts = {},
+		tailMotors = {},
 		nameGui = nil,
 		telegraph = nil,
 		barrierShown = nil,
@@ -944,6 +1384,9 @@ local function ensureFloor(floorNumber: number): FloorVisual?
 	local existing = floorModels[floorNumber]
 	if existing ~= nil and existing.model.Parent ~= nil then
 		return existing
+	end
+	if existing ~= nil and existing.bossModel ~= nil then
+		AnimationDriver.cleanup(existing.bossModel)
 	end
 	return buildFloor(floorNumber)
 end
@@ -981,7 +1424,8 @@ local function bossHudFor(floorNumber: number, now: number): { [string]: any }?
 	local parts = {}
 	for _, partId in PART_ORDER do
 		local part = runtime.boss.parts[partId]
-		if part ~= nil then
+		-- Non-breakable hitboxes (Leg, threshold 0) never appear in the break-badge strip.
+		if part ~= nil and part.threshold > 0 then
 			table.insert(parts, {
 				partId = partId,
 				accumulated = part.accumulated,
@@ -1158,19 +1602,63 @@ local function presentBoss(visual: FloorVisual, alive: boolean)
 	end
 end
 
+local function setBreakFxShown(fx: BreakFxVisual, shown: boolean)
+	if fx.shown == shown then
+		return
+	end
+	fx.shown = shown
+	for _, entry in fx.parts do
+		entry.part.Transparency = if shown then entry.baseTransparency else 1
+	end
+	for _, toggle in fx.toggles do
+		(toggle.instance :: any).Enabled = shown and toggle.baseEnabled
+	end
+end
+
+-- Breaking a part only hides its restraint-seal VFX; part Size is never touched so R15 rigs stay intact.
 local function reconcileBreaks(visual: FloorVisual, boss: DungeonRuntimeDomain.FloorRuntimeState, alive: boolean)
-	for partId, entry in visual.breakParts do
-		if not alive then
-			entry.part.Transparency = 1
-		else
-			local runtime = boss.boss.parts[partId]
-			if runtime ~= nil and runtime.broken then
-				entry.part.Transparency = 0.72
-				entry.part.Size = entry.baseSize * 0.45
-			else
-				entry.part.Transparency = entry.baseTransparency
-				entry.part.Size = entry.baseSize
+	for partId, entries in visual.breakParts do
+		local runtime = boss.boss.parts[partId]
+		local broken = runtime ~= nil and runtime.broken == true
+		for _, entry in entries do
+			entry.part.Transparency = if alive then entry.baseTransparency else 1
+			if entry.part:GetAttribute("PartBroken") ~= broken then
+				entry.part:SetAttribute("PartBroken", broken)
 			end
+			if entry.fx ~= nil then
+				setBreakFxShown(entry.fx, alive and not broken)
+			end
+		end
+	end
+end
+
+-- Per-frame decoration: orbiting crown ring and procedural R15 tail sway (zero-op for whitebox bosses).
+local function animateBossDecor(visual: FloorVisual, now: number)
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.layout.floor] else nil
+	if runtime == nil or runtime.boss.phase == "Dead" then
+		return
+	end
+	for _, entries in visual.breakParts do
+		for _, entry in entries do
+			local fx = entry.fx
+			if fx ~= nil and fx.shown and fx.spinWeld ~= nil and fx.spinWeld.Parent ~= nil then
+				fx.spinWeld.C0 = fx.spinBase * CFrame.Angles(0, now * CROWN_SPIN_RAD_PER_SEC, 0)
+			end
+		end
+	end
+	if #visual.tailMotors == 0 then
+		return
+	end
+	local boss = runtime.boss
+	local amplitude = 1
+	if boss.phase == "Active" and boss.activePattern ~= nil and boss.activePattern.patternCode == "TailSweep" then
+		amplitude = TAIL_SWEEP_SWAY_MULT
+	end
+	local swing = math.sin(now * TAIL_SWAY_HZ) * TAIL_SWAY_RAD * amplitude
+	for _, tail in visual.tailMotors do
+		if tail.motor.Parent ~= nil then
+			tail.motor.C0 = tail.restC0 * CFrame.Angles(0, swing, 0)
 		end
 	end
 end
@@ -1217,12 +1705,82 @@ local function findPattern(floorNumber: number, patternCode: string): BossCombat
 	return nil
 end
 
+-- Rescales a pattern-derived telegraph spec to a weakened (part-broken) reach; other dimensions are kept.
+local function specWithRange(spec: DungeonLayoutRules.TelegraphSpec, range: number?): DungeonLayoutRules.TelegraphSpec
+	if
+		range == nil
+		or range ~= range
+		or range <= 0
+		or range >= math.huge
+		or spec.radius <= 0
+		or math.abs(range - spec.radius) < 1e-3
+	then
+		return spec
+	end
+	local ratio = range / spec.radius
+	return {
+		patternCode = spec.patternCode,
+		shape = spec.shape,
+		radius = range,
+		length = spec.length * ratio,
+		width = spec.width,
+		halfAngleDeg = spec.halfAngleDeg,
+	}
+end
+
+local function brokenPartFlags(boss: BossCombatFSM.BossState): { [string]: boolean }
+	local flags: { [string]: boolean } = {}
+	for partId, part in boss.parts do
+		if part.broken then
+			flags[partId] = true
+		end
+	end
+	return flags
+end
+
+-- Sizes and places the telegraph pad for a spec (Circle = ground disc, otherwise a pad extending along dir).
+local function layoutTelegraphPad(
+	pad: BasePart,
+	spec: DungeonLayoutRules.TelegraphSpec,
+	originX: number,
+	originZ: number,
+	dirX: number,
+	dirZ: number,
+	y: number
+)
+	if spec.shape == "Circle" then
+		local diameter = math.max(1, spec.radius * 2)
+		pad.Shape = Enum.PartType.Cylinder
+		pad.Size = Vector3.new(0.35, diameter, diameter)
+		pad.CFrame = CFrame.new(originX, y, originZ) * CFrame.Angles(0, 0, math.rad(90))
+	else
+		local flat = Vector3.new(dirX, 0, dirZ)
+		if flat.Magnitude < 1e-4 then
+			flat = Vector3.new(0, 0, 1)
+		else
+			flat = flat.Unit
+		end
+		local length = math.max(1, spec.length)
+		local width = math.max(1, spec.width)
+		pad.Size = Vector3.new(width, 0.35, length)
+		local center = Vector3.new(originX, y, originZ) + flat * (length * 0.5)
+		pad.CFrame = CFrame.lookAt(center, center + flat)
+	end
+end
+
 local function spawnTelegraph(visual: FloorVisual, patternCode: string, targetUserId: number?)
 	clearTelegraph(visual)
 	local origin = Vector3.new(visual.bossX, visual.layout.bossSpawn.y, visual.bossZ)
 	local pattern = findPattern(visual.layout.floor, patternCode)
 	local spec =
 		BossPoseRules.telegraphSpecForPattern(if pattern ~= nil then pattern else { patternCode = patternCode })
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.layout.floor] else nil
+	if pattern ~= nil and pattern.hitboxRange ~= nil and runtime ~= nil then
+		-- Breaking Head/Back visibly shrinks the reach of the patterns it weakens (e.g. LungingBite, AshRoarSlam).
+		local effective = BossCombatFSM.resolvePatternEffectiveStats(pattern, brokenPartFlags(runtime.boss))
+		spec = specWithRange(spec, effective.hitboxRange)
+	end
 	local aim = targetPosition(targetUserId)
 	local dirX = 0
 	local dirZ = 1
@@ -1244,24 +1802,7 @@ local function spawnTelegraph(visual: FloorVisual, patternCode: string, targetUs
 	pad.Material = Enum.Material.Neon
 	pad.Color = TELEGRAPH_COLOR
 	pad.Transparency = 0.42
-	if spec.shape == "Circle" then
-		local diameter = math.max(1, spec.radius * 2)
-		pad.Shape = Enum.PartType.Cylinder
-		pad.Size = Vector3.new(0.35, diameter, diameter)
-		pad.CFrame = CFrame.new(origin.X, y, origin.Z) * CFrame.Angles(0, 0, math.rad(90))
-	else
-		local flat = Vector3.new(dirX, 0, dirZ)
-		if flat.Magnitude < 1e-4 then
-			flat = Vector3.new(0, 0, 1)
-		else
-			flat = flat.Unit
-		end
-		local length = math.max(1, spec.length)
-		local width = math.max(1, spec.width)
-		pad.Size = Vector3.new(width, 0.35, length)
-		local center = Vector3.new(origin.X, y, origin.Z) + flat * (length * 0.5)
-		pad.CFrame = CFrame.lookAt(center, center + flat)
-	end
+	layoutTelegraphPad(pad, spec, origin.X, origin.Z, dirX, dirZ, y)
 	pad.Parent = visual.model
 	visual.telegraph = {
 		pad = pad,
@@ -1281,6 +1822,24 @@ local function damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomain.
 	end
 	telegraph.pad.Color = CRIMSON
 	telegraph.pad.Transparency = 0.12
+	-- Honor the weakened reach resolved by the domain at HitStart (a part may have broken mid-telegraph).
+	local pattern = if event.patternCode ~= nil then findPattern(visual.layout.floor, event.patternCode) else nil
+	if pattern ~= nil and pattern.hitboxRange ~= nil and event.effectiveHitboxRange ~= nil then
+		local resolved = specWithRange(BossPoseRules.telegraphSpecForPattern(pattern), event.effectiveHitboxRange)
+		local changed = math.abs(resolved.radius - telegraph.spec.radius) > 1e-3
+		telegraph.spec = resolved
+		if changed then
+			layoutTelegraphPad(
+				telegraph.pad,
+				resolved,
+				telegraph.originX,
+				telegraph.originZ,
+				telegraph.dirX,
+				telegraph.dirZ,
+				visual.layout.originY + 0.45
+			)
+		end
+	end
 	local current = world
 	if current == nil or damage <= 0 then
 		return
@@ -1415,6 +1974,45 @@ local function applyBossTint(visual: FloorVisual, tint: string)
 	end
 end
 
+local function onBossMarker(model: Model, event: AnimationContractRules.MarkerEvent)
+	local previous = model:GetAttribute("BossMarkerSeq")
+	local seq = if type(previous) == "number" then previous + 1 else 1
+	model:SetAttribute("BossLastMarker", event.kind)
+	model:SetAttribute("BossMarkerParam", event.param)
+	model:SetAttribute("BossMarkerSeq", seq)
+end
+
+local function isLoopedBossClip(clipName: string): boolean
+	for _, suffix in BOSS_LOOPED_CLIP_SUFFIXES do
+		if string.sub(clipName, -#suffix) == suffix then
+			return true
+		end
+	end
+	return false
+end
+
+-- Plays the pose clip (idle fallback for partially authored rigs). Returns true while a clip is animating the boss.
+local function playBossClip(model: Model, clipName: string): boolean
+	local function play(name: string): boolean
+		return AnimationDriver.playClip(model, name, {
+			looped = isLoopedBossClip(name),
+			markers = BOSS_CLIP_MARKERS,
+			onMarker = function(event: AnimationContractRules.MarkerEvent)
+				onBossMarker(model, event)
+			end,
+		})
+	end
+	if play(clipName) then
+		return true
+	end
+	local idleClip = AnimationContractRules.resolveBossClip("Idle", nil, nil, model.Name)
+	if idleClip ~= clipName and play(idleClip) then
+		return true
+	end
+	AnimationDriver.stop(model)
+	return false
+end
+
 -- Steps the boss' upright logical transform (turn + MHW lunge) and layers the phase pose on top.
 local function updateBossTransform(visual: FloorVisual, dt: number)
 	local current = world
@@ -1465,18 +2063,26 @@ local function updateBossTransform(visual: FloorVisual, dt: number)
 		)
 	end
 
-	local pose = BossPoseRules.resolveBossPose(boss.phase, boss.isEnraged)
+	local patternClip = if boss.activePattern ~= nil then boss.activePattern.animClipName else nil
+	local pose = BossPoseRules.resolveBossPose(boss.phase, boss.isEnraged, model.Name, patternClip)
 	model:SetAttribute("BossPhase", boss.phase)
 	model:SetAttribute("IsEnraged", boss.isEnraged == true)
 	model:SetAttribute("BossAnimClip", pose.animClipName)
 	model:SetAttribute("BossStatusTint", pose.statusTint)
 	applyBossTint(visual, pose.statusTint)
 
-	local baseY = visual.layout.bossSpawn.y + pose.rootOffsetY
+	-- Rigged bosses animate through authored clips; whitebox bosses keep the exact pose tilt below.
+	local animated = playBossClip(model, pose.animClipName)
+	local useTilt = AnimationContractRules.shouldUseWhiteboxTilt(animated)
+	local rootOffsetY = if useTilt then pose.rootOffsetY else 0
+	local pitchDeg = if useTilt then pose.pitchDeg else 0
+	local rollDeg = if useTilt then pose.rollDeg else 0
+
+	local baseY = visual.layout.bossSpawn.y + rootOffsetY
 	model:PivotTo(
 		CFrame.new(visual.bossX, baseY, visual.bossZ)
 			* CFrame.Angles(0, visual.bossYaw, 0)
-			* CFrame.Angles(-math.rad(pose.pitchDeg), 0, math.rad(pose.rollDeg))
+			* CFrame.Angles(-math.rad(pitchDeg), 0, math.rad(rollDeg))
 	)
 end
 
@@ -2010,27 +2616,52 @@ local function attachPortal(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	end)
 end
 
+-- Closest BasePart tagged with `partId` to `from` (several parts can share one BreakPartId, e.g. both legs).
+local function nearestBreakPart(visual: FloorVisual, partId: string, from: Vector3?): BasePart?
+	local entries = visual.breakParts[partId]
+	if entries == nil then
+		return nil
+	end
+	local best: BasePart? = nil
+	local bestDistSq = math.huge
+	for _, entry in entries do
+		if entry.part.Parent ~= nil then
+			if from == nil then
+				return entry.part
+			end
+			local delta = entry.part.Position - from
+			local distSq = delta:Dot(delta)
+			if best == nil or distSq < bestDistSq then
+				best = entry.part
+				bestDistSq = distSq
+			end
+		end
+	end
+	return best
+end
+
 local function broadcastHit(
 	player: Player,
 	cmd: PlayerBossHit,
 	outcome: DungeonRuntimeDomain.BossHitOutcome,
-	visual: FloorVisual?
+	visual: FloorVisual?,
+	isWeakPoint: boolean
 )
 	local remote = hitBroadcast()
 	if remote == nil then
 		return
 	end
+	local root = playerRoot(player)
 	local pos = Vector3.zero
 	if visual ~= nil and visual.bossRoot ~= nil then
 		pos = visual.bossRoot.Position
 	end
 	if cmd.partId ~= nil and visual ~= nil then
-		local breakVisual = visual.breakParts[cmd.partId]
-		if breakVisual ~= nil then
-			pos = breakVisual.part.Position
+		local struck = nearestBreakPart(visual, cmd.partId, if root ~= nil then root.Position else nil)
+		if struck ~= nil then
+			pos = struck.Position
 		end
 	end
-	local root = playerRoot(player)
 	local flat = Vector3.new(0, 0, -1)
 	if root ~= nil then
 		flat = Vector3.new(pos.X - root.Position.X, 0, pos.Z - root.Position.Z)
@@ -2053,6 +2684,10 @@ local function broadcastHit(
 		moveSlot = cmd.moveSlot,
 		hitstopSec = cmd.hitstopSec,
 		cameraShakePreset = cmd.cameraShakePreset,
+		partId = cmd.partId,
+		isWeakPoint = isWeakPoint,
+		brokenPartId = outcome.brokenPartId,
+		triggeredPartBreakStagger = outcome.triggeredPartBreakStagger,
 	})
 end
 
@@ -2186,7 +2821,7 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	return true
 end
 
-function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?): BossHitTarget?
+function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?, attackerPos: Vector3?): BossHitTarget?
 	if IdleLoopAdapter.isCarryingCage(userId) then
 		return nil
 	end
@@ -2205,9 +2840,10 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?)
 	end
 	local hitPos = visual.bossRoot.Position
 	if partId ~= nil then
-		local breakVisual = visual.breakParts[partId]
-		if breakVisual ~= nil then
-			hitPos = breakVisual.part.Position
+		-- Validate against whichever tagged part (e.g. LegL vs LegR) is actually closest to the attacker.
+		local struck = nearestBreakPart(visual, partId, attackerPos)
+		if struck ~= nil then
+			hitPos = struck.Position
 		end
 	end
 	return {
@@ -2285,6 +2921,25 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	if floorNumber == nil then
 		return false
 	end
+	-- Weak point = the struck part's active multiplier (post-break if already broken) is at least 1.25x.
+	local isWeakPoint = false
+	local floorCfgForHit = data.floorsByNumber[floorNumber]
+	local runtimeForHit = current.floors[floorNumber]
+	if cmd.partId ~= nil and floorCfgForHit ~= nil and runtimeForHit ~= nil then
+		local partList = data.bossPartsByMonsterId[floorCfgForHit.bossMonsterId]
+		local runtimePart = runtimeForHit.boss.parts[cmd.partId]
+		local alreadyBroken = runtimePart ~= nil and runtimePart.broken == true
+		for _, partConfig in partList or {} do
+			if partConfig.breakPartId == cmd.partId then
+				local mult = partConfig.hitZoneMult
+				if alreadyBroken and partConfig.brokenHitZoneMult ~= nil then
+					mult = partConfig.brokenHitZoneMult
+				end
+				isWeakPoint = mult >= WEAK_POINT_MIN_MULT
+				break
+			end
+		end
+	end
 	local outcome = DungeonRuntimeDomain.applyBossHit(current, data, {
 		userId = player.UserId,
 		damage = cmd.damage,
@@ -2298,13 +2953,14 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	end
 	world = outcome.nextWorld
 	local visual = floorModels[floorNumber]
-	broadcastHit(player, cmd, outcome, visual)
+	broadcastHit(player, cmd, outcome, visual, isWeakPoint)
 	if visual ~= nil then
 		refreshFloorVisual(visual)
 	end
 	local anchorX, anchorY, anchorZ = bossWorldPosition(floorNumber)
 	if outcome.bonusDrop ~= nil then
-		local recipients = outcome.participantUserIds
+		-- Every encounter participant is rewarded for the break, not only the player who landed it.
+		local recipients = outcome.breakRecipientUserIds
 		if #recipients == 0 then
 			recipients = { player.UserId }
 		end
@@ -2560,6 +3216,13 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			dt = 0.25
 		end
 		resolveZones()
+		local decorNow = os.clock()
+		for _, floorNumber in occupiedFloors() do
+			local floorVisual = floorModels[floorNumber]
+			if floorVisual ~= nil then
+				animateBossDecor(floorVisual, decorNow)
+			end
+		end
 		stepAccumulator += dt
 		while stepAccumulator >= STEP_SEC do
 			stepAccumulator -= STEP_SEC
@@ -2592,6 +3255,11 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	end
 
 	game:BindToClose(function()
+		for _, visual in floorModels do
+			if visual.bossModel ~= nil then
+				AnimationDriver.cleanup(visual.bossModel)
+			end
+		end
 		if entryBlockDisconnect ~= nil then
 			entryBlockDisconnect()
 			entryBlockDisconnect = nil

@@ -118,6 +118,9 @@ Boss.Hud.PartBreak,Parts,,,부위 파괴
 Boss.Part.Horn,Horn,,,뿔
 Boss.Part.Tail,Tail,,,꼬리
 Boss.Part.Wing,Wing,,,날개
+Boss.Part.Head,Head,,,머리
+Boss.Part.Back,Back,,,등
+Boss.Part.Leg,Leg,,,다리
 Boss.Part.Broken,BROKEN,,,파괴됨
 Boss.Phase.Telegraph,WARNING,,,경고
 Boss.Phase.Stunned,STUNNED,,,기절
@@ -249,6 +252,7 @@ Carry.Err.ActionFailed,Could not move the Capture Cage,,,포획 케이지를 옮
 Combat.Tackle.Btn,Tackle,,,태클
 Combat.SuperArmor.Popup,SUPER ARMOR,,,슈퍼아머
 Boss.Phase.Enraged,ENRAGED,,,분노
+Boss.Phase.PartBreak,SEAL BROKEN,,,구속 파괴
 Dungeon.Zone.WarpArrival,Warp Arrival (Safe Zone),,,워프 도착 지점 (안전 구역)
 Dungeon.Zone.FieldHunting,Field Hunting Zone,,,필드 사냥터
 Dungeon.Zone.BossEntrance,Boss Entrance (Safe Zone),,,보스 입구 (안전 구역)

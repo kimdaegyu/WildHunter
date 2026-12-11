@@ -6,14 +6,17 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
+local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local SoundManager = require(script.Parent.Systems.SoundManager)
+local VfxManager = require(script.Parent.Systems.VfxManager)
 local UITheme = require(script.Parent.UI.UITheme)
 
 local LOBBY_NAME = "WildHunterLobby"
@@ -39,6 +42,7 @@ type Companion = {
 	prefabConnection: RBXScriptConnection?,
 	-- Local-only monster prefab clone; the whitebox cube stays server-side and is just hidden locally.
 	visual: Model?,
+	prefabName: string,
 }
 type Plot = {
 	model: Model,
@@ -228,10 +232,15 @@ local function refreshGround(plot: Plot)
 	updateBounds(plot)
 end
 
+local function isRigged(model: Model): boolean
+	return model:FindFirstChildWhichIsA("Humanoid") ~= nil or model:FindFirstChildWhichIsA("AnimationController") ~= nil
+end
+
 local function clearCompanionVisual(part: BasePart, companion: Companion)
 	local visual = companion.visual
 	companion.visual = nil
 	if visual ~= nil then
+		AnimationDriver.cleanup(visual)
 		visual:Destroy()
 	end
 	part.LocalTransparencyModifier = 0
@@ -258,16 +267,31 @@ local function refreshCompanionVisual(part: BasePart, companion: Companion)
 		return
 	end
 	local visual = template:Clone()
+	-- Rigged prefabs keep only the root anchored so Motor6D joints can animate the limbs freely.
+	local root = visual.PrimaryPart
+	if root == nil then
+		local found = visual:FindFirstChild("HumanoidRootPart", true)
+		root = if found ~= nil and found:IsA("BasePart") then found else nil
+	end
+	-- Without a root to hold the rig in place every part stays anchored (legacy behavior).
+	local rigged = root ~= nil and isRigged(visual)
 	for _, descendant in visual:GetDescendants() do
 		if descendant:IsA("BasePart") then
-			descendant.Anchored = true
+			descendant.Anchored = not rigged or descendant == root
+			if rigged then
+				descendant.Massless = descendant ~= root
+			end
 			descendant.CanCollide = false
 			descendant.CanTouch = false
 			descendant.CanQuery = false
+		elseif descendant:IsA("Humanoid") then
+			descendant.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			descendant.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
 		elseif descendant:IsA("LuaSourceContainer") then
 			descendant:Destroy()
 		end
 	end
+	companion.prefabName = if type(attribute) == "string" then attribute else ""
 	visual.Name = "CompanionVisual"
 	visual:PivotTo(part.CFrame * CFrame.new(0, -companion.baseHeight, 0))
 	visual.Parent = fx
@@ -293,8 +317,15 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 	if not child:IsA("BasePart") or child.Parent ~= dynamic or plot.companions[child] ~= nil then
 		return
 	end
-	local companion: Companion =
-		{ uid = nil, agent = nil, baseHeight = 1.5, uidConnection = nil, prefabConnection = nil, visual = nil }
+	local companion: Companion = {
+		uid = nil,
+		agent = nil,
+		baseHeight = 1.5,
+		uidConnection = nil,
+		prefabConnection = nil,
+		visual = nil,
+		prefabName = "",
+	}
 	plot.companions[child] = companion
 	local function readUid()
 		if plot.companions[child] ~= companion then
@@ -410,6 +441,7 @@ local function trackPlot(currentLobby: Folder, child: Instance)
 				previousTier = nextTier
 				if nextTier > prevTier then
 					SoundManager.playCue("Upgrade")
+					VfxManager.playAt("VFX_Facility_Upgrade", plot.model:GetPivot())
 				end
 			end
 		end)
@@ -492,6 +524,12 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 		if visual ~= nil then
 			-- Prefab origins sit on the ground, so drop the cube's hover height.
 			visual:PivotTo(part.CFrame * CFrame.new(0, -(companion.baseHeight + nextAgent.bobY), 0))
+			local moving = nextAgent.state == "Walk"
+			AnimationDriver.playClip(
+				visual,
+				AnimationContractRules.resolveMobClip(companion.prefabName, "Idle", moving),
+				{ looped = true }
+			)
 		end
 	end
 end

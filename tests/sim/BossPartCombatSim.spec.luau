@@ -1,0 +1,366 @@
+--!strict
+-- B1F Ash Wyvern 4-part combat: conditional stun/knockdown, seal breaks, and multi-hit ticks.
+
+local fs = require("@lune/fs")
+local BossCombatFSM = require("../../src/ReplicatedStorage/Shared/Rules/BossCombatFSM")
+local BossHitboxRules = require("../../src/ReplicatedStorage/Shared/Rules/BossHitboxRules")
+local CombatSessionDomain = require("../../src/ServerScriptService/Server/Domain/CombatSessionDomain")
+local CombatTableLoader = require("../../src/ReplicatedStorage/Shared/Config/CombatTableLoader")
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local DamageRules = require("../../src/ReplicatedStorage/Shared/Rules/DamageRules")
+local DungeonRuntimeDomain = require("../../src/ServerScriptService/Server/Domain/DungeonRuntimeDomain")
+local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+
+local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
+
+local function readRows(fileName: string): { { [string]: string } }
+	local content = fs.readFile(TABLE_ROOT .. fileName) :: string
+	return CsvParser.parseRows(content)
+end
+
+local function patternByCode(patterns: { any }, code: string): any
+	for _, pattern in patterns do
+		if pattern.patternCode == code then
+			return pattern
+		end
+	end
+	error("missing pattern " .. code, 2)
+end
+
+return function(t: any)
+	local assert = t.assert
+	local dungeon = DungeonTableLoader.build({
+		consts = readRows("ConstDataSheet.txt"),
+		dungeons = readRows("DungeonDataSheet.txt"),
+		monsters = readRows("MonsterDataSheet.txt"),
+		bossParts = readRows("BossPartDataSheet.txt"),
+		bossPatterns = readRows("BossPatternDataSheet.txt"),
+	})
+	local combat = CombatTableLoader.build({
+		consts = readRows("ConstDataSheet.txt"),
+		weapons = readRows("WeaponDataSheet.txt"),
+		weaponMoves = readRows("WeaponMoveDataSheet.txt"),
+	})
+	local wyvern = dungeon.monstersById[101]
+	local patterns = dungeon.bossPatternsByMonsterId[101]
+	local partList = dungeon.bossPartsByMonsterId[101]
+	local partConfigs: { [string]: any } = {}
+	for _, part in partList do
+		partConfigs[part.breakPartId] = part
+	end
+
+	local function freshBoss(): any
+		return BossCombatFSM.createInitial(wyvern.baseHp, wyvern.stunThreshold, wyvern.knockdownThreshold, partList, {
+			stunDurationSec = wyvern.stunDurationSec,
+			knockdownDurationSec = wyvern.knockdownDurationSec,
+			enrageHpRatio = wyvern.enrageHpRatio,
+			enrageSpeedMult = wyvern.enrageSpeedMult,
+			enrageDamageMult = wyvern.enrageDamageMult,
+		})
+	end
+
+	local function bossHit(
+		state: any,
+		damage: number,
+		stun: number,
+		knockdown: number,
+		partBreak: number,
+		partId: string
+	): any
+		return BossCombatFSM.applyHit(state, {
+			damage = damage,
+			stunDamage = stun,
+			knockdownDamage = knockdown,
+			partBreakDamage = partBreak,
+			partId = partId,
+		}, partConfigs)
+	end
+
+	t.test("only Head stuns and only Leg knocks down", function()
+		local tail = bossHit(freshBoss(), 10, 85, 75, 0, "Tail")
+		assert.equal(tail.state.stunAccum, 0)
+		assert.equal(tail.state.knockdownAccum, 0)
+		assert.near(tail.appliedHpDamage, 11, 1e-9)
+
+		local back = bossHit(freshBoss(), 10, 85, 75, 0, "Back")
+		assert.equal(back.state.stunAccum, 0)
+		assert.equal(back.state.knockdownAccum, 0)
+		assert.near(back.appliedHpDamage, 7.5, 1e-9)
+
+		local head = bossHit(freshBoss(), 10, 85, 75, 0, "Head")
+		assert.equal(head.state.stunAccum, 85)
+		assert.equal(head.state.knockdownAccum, 0)
+		assert.near(head.appliedHpDamage, 15, 1e-9)
+		assert.falsy(head.triggeredStun)
+
+		local leg = bossHit(freshBoss(), 10, 85, 75, 0, "Leg")
+		assert.equal(leg.state.stunAccum, 0)
+		assert.equal(leg.state.knockdownAccum, 75)
+		assert.near(leg.appliedHpDamage, 10, 1e-9)
+		assert.falsy(leg.triggeredKnockdown)
+	end)
+
+	t.test("status windows do not chain-stack more stun or knockdown", function()
+		local stunned = bossHit(freshBoss(), 10, 250, 0, 0, "Head")
+		assert.equal(stunned.state.phase, "Stunned")
+		assert.equal(stunned.state.stunAccum, 0)
+		local duringStun = bossHit(stunned.state, 20, 85, 0, 0, "Head")
+		assert.equal(duringStun.state.stunAccum, 0)
+		assert.equal(duringStun.state.phase, "Stunned")
+		assert.near(duringStun.appliedHpDamage, 30, 1e-9)
+
+		local toppled = bossHit(freshBoss(), 10, 0, 320, 0, "Leg")
+		assert.equal(toppled.state.phase, "KnockedDown")
+		assert.equal(toppled.state.knockdownAccum, 0)
+		local duringDown = bossHit(toppled.state, 20, 0, 75, 0, "Leg")
+		assert.equal(duringDown.state.knockdownAccum, 0)
+		assert.equal(duringDown.state.phase, "KnockedDown")
+		assert.near(duringDown.appliedHpDamage, 20, 1e-9)
+	end)
+
+	t.test("Back softens on break, Leg never breaks, and PartBreak cancels the swing", function()
+		local boss = freshBoss()
+		assert.equal(boss.parts.Leg.threshold, 0)
+		assert.equal(boss.parts.Back.threshold, 1260)
+		local leg = bossHit(boss, 50, 0, 0, 999999, "Leg")
+		assert.equal(leg.brokenPartId, nil)
+		assert.equal(leg.bonusDrop, nil)
+		assert.falsy(leg.state.parts.Leg.broken)
+		assert.equal(leg.state.parts.Leg.accumulated, 0)
+
+		local hurt = bossHit(boss, 2700, 0, 0, 0, "Leg")
+		assert.truthy(hurt.state.isEnraged)
+		local started = BossCombatFSM.startPattern(hurt.state, patternByCode(patterns, "ClawSwipe"))
+		assert.equal(started.phase, "Telegraph")
+		local broke = bossHit(started, 100, 0, 0, 1260, "Back")
+		assert.equal(broke.brokenPartId, "Back")
+		assert.truthy(broke.triggeredPartBreakStagger)
+		assert.equal(broke.state.phase, "PartBreak")
+		assert.equal(broke.state.activePattern, nil)
+		assert.equal(broke.state.statusDuration, 1.8)
+		assert.near(broke.appliedHpDamage, 75, 1e-9)
+		assert.truthy(broke.state.isEnraged)
+		assert.equal(BossCombatFSM.step(broke.state, 1.7).phase, "PartBreak")
+		assert.equal(BossCombatFSM.step(broke.state, 1.8).phase, "Idle")
+
+		local softened = bossHit(broke.state, 100, 0, 0, 0, "Back")
+		assert.near(softened.appliedHpDamage, 125, 1e-9)
+		assert.equal(softened.brokenPartId, nil)
+	end)
+
+	t.test("broken parts weaken or seal the matching patterns", function()
+		local bite = patternByCode(patterns, "LungingBite")
+		local roar = patternByCode(patterns, "AshRoarSlam")
+		local intactBite = BossCombatFSM.resolvePatternEffectiveStats(bite, {})
+		assert.equal(intactBite.damageMult, bite.damageMult)
+		assert.equal(intactBite.hitboxRange, bite.hitboxRange)
+		assert.equal(intactBite.moveDist, bite.moveDist)
+		local weakBite = BossCombatFSM.resolvePatternEffectiveStats(bite, { Head = true })
+		assert.near(weakBite.damageMult, bite.damageMult * 0.75, 1e-9)
+		assert.near(weakBite.hitboxRange, bite.hitboxRange * 0.8, 1e-9)
+		assert.near(weakBite.moveDist, bite.moveDist * 0.8, 1e-9)
+		local weakRoar = BossCombatFSM.resolvePatternEffectiveStats(roar, { Back = true })
+		assert.near(weakRoar.damageMult, roar.damageMult * 0.75, 1e-9)
+		assert.near(weakRoar.hitboxRange, roar.hitboxRange * 0.85, 1e-9)
+		assert.near(weakRoar.moveDist, roar.moveDist * 0.85, 1e-9)
+
+		local function countTail(brokenTail: boolean): number
+			local total = 0
+			for i = 0, 199 do
+				local rolled = BossCombatFSM.choosePattern(patterns, 13, function()
+					return (i + 0.5) / 200
+				end, {
+					hpRatio = 1,
+					brokenParts = if brokenTail then { Tail = true } else {},
+					now = 0,
+				})
+				if rolled ~= nil and rolled.patternCode == "TailSweep" then
+					total += 1
+				end
+			end
+			return total
+		end
+		assert.truthy(countTail(false) > 0)
+		assert.equal(countTail(true), 0)
+
+		local enragedTail = {
+			id = 99,
+			patternCode = "TailFlail",
+			weight = 500,
+			minRange = 40,
+			maxRange = 60,
+			telegraphSec = 0.5,
+			hitStartSec = 0.5,
+			hitEndSec = 0.8,
+			recoveryEndSec = 1.2,
+			damageMult = 1,
+			targetThreatWeight = 1,
+			targetDistWeight = 1,
+			animClipName = "Boss_AshWyvern_TailSweep_01",
+			requiredBrokenPart = "Tail",
+			requiredUnbrokenPart = "",
+		}
+		local pool = { patterns[1], patterns[2], patterns[3], patterns[4], enragedTail }
+		local before = BossCombatFSM.choosePattern(pool, 50, function()
+			return 0
+		end, { hpRatio = 1, brokenParts = {}, now = 0 })
+		assert.truthy(before ~= nil)
+		assert.truthy(before.patternCode ~= "TailFlail")
+		local after = BossCombatFSM.choosePattern(pool, 50, function()
+			return 0
+		end, { hpRatio = 1, brokenParts = { Tail = true }, now = 0 })
+		assert.equal(after.patternCode, "TailFlail")
+	end)
+
+	t.test("a head break pays every hunter in the arena and weakens the next lunge", function()
+		local function enterSolo(): any
+			local world = DungeonRuntimeDomain.createWorld(dungeon)
+			local ok, entered = DungeonRuntimeDomain.enterFloor(world, dungeon, 1, 1, 1, 0)
+			assert.truthy(ok)
+			local zoneOk, zoned = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
+			assert.truthy(zoneOk)
+			return zoned
+		end
+
+		local fight = enterSolo()
+		fight.floors[1].session.encounterParticipants[2] = true
+		local broken = DungeonRuntimeDomain.applyBossHit(fight, dungeon, {
+			userId = 1,
+			damage = 10,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 990,
+			partId = "Head",
+		}, 1)
+		assert.falsy(broken.bossKilled)
+		assert.equal(broken.brokenPartId, "Head")
+		assert.deepEqual(broken.breakRecipientUserIds, { 1, 2 })
+		assert.equal(broken.participantUserIds[1], nil)
+		assert.equal(broken.nextWorld.floors[1].boss.phase, "PartBreak")
+
+		local function firstLunge(world: any): any
+			local idle = DungeonRuntimeDomain.stepFloor(world, dungeon, 1, 2, 1.8, {}, function()
+				return 0
+			end)
+			local _next, events = DungeonRuntimeDomain.stepFloor(idle, dungeon, 1, 4, 0.75, {
+				{ userId = 1, distance = 30, alive = true },
+			}, function()
+				return 0
+			end)
+			for _, event in events do
+				if event.kind == "BossHitStart" then
+					return event
+				end
+			end
+			error("missing BossHitStart")
+		end
+
+		local weakened = firstLunge(broken.nextWorld)
+		local bite = patternByCode(patterns, "LungingBite")
+		assert.equal(weakened.patternCode, "LungingBite")
+		assert.near(weakened.damage, wyvern.baseDamage * bite.damageMult * 0.75, 1e-6)
+		assert.near(weakened.moveDist, bite.moveDist * 0.8, 1e-6)
+		assert.near(weakened.effectiveHitboxRange, bite.hitboxRange * 0.8, 1e-6)
+
+		local intact = firstLunge(enterSolo())
+		assert.equal(intact.patternCode, "LungingBite")
+		assert.near(intact.damage, wyvern.baseDamage * bite.damageMult, 1e-6)
+		assert.near(intact.moveDist, bite.moveDist, 1e-6)
+		assert.near(intact.effectiveHitboxRange, bite.hitboxRange, 1e-6)
+	end)
+
+	t.test("a 3-hit whirlwind lands one part per tick and spends gauge once", function()
+		local attacker = { x = 0, y = 0, z = 0 }
+		local facing = { x = 0, y = 0, z = 1 }
+		local function candidates(): { BossHitboxRules.PartHitCandidate }
+			return {
+				{
+					partId = "Head",
+					partPos = { x = 0, y = 2, z = 2 },
+					hitZone = "Weak",
+					isBreakable = true,
+					isBroken = false,
+				},
+				{
+					partId = "Back",
+					partPos = { x = 0, y = 2, z = 6 },
+					hitZone = "Armored",
+					isBreakable = true,
+					isBroken = false,
+				},
+				{
+					partId = "Tail",
+					partPos = { x = 0, y = 2, z = 10 },
+					hitZone = "Normal",
+					isBreakable = true,
+					isBroken = false,
+				},
+			}
+		end
+		local centers = {
+			{ x = 0, y = 2, z = 2 },
+			{ x = 0, y = 2, z = 6 },
+			{ x = 0, y = 2, z = 10 },
+		}
+		local expected = { "Head", "Back", "Tail" }
+		for index, center in centers do
+			local picked = BossHitboxRules.selectBestPart(candidates(), attacker, facing, center)
+			assert.equal(picked.partId, expected[index])
+		end
+
+		local move = combat.configsByType.DualBlades.moves.Skill2
+		assert.equal(move.hitCount, 3)
+		local ticks = BossHitboxRules.computeHitTickTimes(move.hitStartSec, move.hitEndSec, move.hitCount)
+		assert.equal(#ticks, 3)
+		assert.near(ticks[1], move.hitStartSec, 1e-9)
+		assert.near(ticks[3], move.hitStartSec + (2 / 3) * (move.hitEndSec - move.hitStartSec), 1e-9)
+
+		local stats = combat.weaponsByType.DualBlades
+		local config = combat.configsByType.DualBlades
+		local function swing(state: any, hitIndex: number?, serial: number?, now: number): any
+			return CombatSessionDomain.validateAndResolveHit(state, combat, {
+				weaponType = "DualBlades",
+				moveSlot = "Skill2",
+				attackerPos = { x = 0, z = 0 },
+				targetPos = { x = 0, z = 4 },
+				masteryPoints = 0,
+				now = now,
+				critRoll = 1,
+				attackSerial = serial,
+				hitIndex = hitIndex,
+			})
+		end
+		local legacy = swing(CombatSessionDomain.createState("DualBlades"), nil, nil, 1)
+		assert.truthy(legacy.accepted)
+		assert.equal(legacy.knockdownDamage, move.knockdownDamage)
+		local perTick = DamageRules.calculateHit({
+			baseAttack = stats.baseDamage,
+			motionValue = move.motionValue / move.hitCount,
+			idlePowerMultiplier = 1,
+			isCritical = false,
+		})
+
+		local state = CombatSessionDomain.createState("DualBlades")
+		local damageSum = 0
+		local knockdownSum = 0
+		for index = 1, 3 do
+			local result = swing(state, index, 10, 5 + (index - 1) * 0.2)
+			assert.truthy(result.accepted, "tick " .. tostring(index))
+			assert.equal(result.damage, perTick.damage)
+			damageSum += result.damage
+			knockdownSum += result.knockdownDamage
+			state = result.nextState
+		end
+		assert.equal(damageSum, perTick.damage * 3)
+		assert.near(knockdownSum, move.knockdownDamage, 1e-6)
+		assert.equal(state.combatGauge, move.gaugeDelta * config.modifiers.gaugeGainMult)
+		assert.equal(state.skill2CooldownEnd, 5 + move.cooldownSec)
+
+		local duplicate = swing(state, 2, 10, 5.4)
+		assert.equal(duplicate.reason, "DuplicateHitTick")
+		assert.equal(duplicate.nextState.combatGauge, state.combatGauge)
+		local invalid = swing(state, 4, 10, 5.4)
+		assert.equal(invalid.reason, "InvalidHitTick")
+		assert.equal(invalid.nextState.skill2CooldownEnd, state.skill2CooldownEnd)
+	end)
+end

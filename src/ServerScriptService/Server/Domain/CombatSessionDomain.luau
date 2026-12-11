@@ -29,6 +29,8 @@ export type CombatantState = {
 	dodgeCooldownEnd: number,
 	skill1CooldownEnd: number,
 	skill2CooldownEnd: number,
+	lastAttackSerial: number,
+	consumedHitTicks: { [number]: boolean },
 }
 
 export type CombatEquipmentStats = {
@@ -53,6 +55,8 @@ export type HitValidationInput = {
 	critRoll: number,
 	equipmentStats: CombatEquipmentStats?,
 	chargeDamageMult: number?,
+	attackSerial: number?,
+	hitIndex: number?,
 }
 
 export type HitValidationResult = {
@@ -107,6 +111,39 @@ local function finiteOutput(value: number): number
 	return value
 end
 
+local function copyTicks(source: { [number]: boolean }?): { [number]: boolean }
+	local copy: { [number]: boolean } = {}
+	if type(source) == "table" then
+		for index, used in source do
+			if used == true and type(index) == "number" then
+				copy[index] = true
+			end
+		end
+	end
+	return copy
+end
+
+local function serialOf(state: CombatantState): number
+	local serial = state.lastAttackSerial
+	if type(serial) ~= "number" or serial ~= serial or serial >= math.huge or serial <= -math.huge then
+		return 0
+	end
+	return serial
+end
+
+local function hasConsumedTick(state: CombatantState): boolean
+	local ticks = state.consumedHitTicks
+	if type(ticks) ~= "table" then
+		return false
+	end
+	for _, used in ticks do
+		if used == true then
+			return true
+		end
+	end
+	return false
+end
+
 local function copyState(state: CombatantState): CombatantState
 	return {
 		weaponType = state.weaponType,
@@ -115,6 +152,8 @@ local function copyState(state: CombatantState): CombatantState
 		dodgeCooldownEnd = state.dodgeCooldownEnd,
 		skill1CooldownEnd = state.skill1CooldownEnd,
 		skill2CooldownEnd = state.skill2CooldownEnd,
+		lastAttackSerial = serialOf(state),
+		consumedHitTicks = copyTicks(state.consumedHitTicks),
 	}
 end
 
@@ -156,6 +195,8 @@ function CombatSessionDomain.createState(weaponType: CombatActionFSM.WeaponType?
 		dodgeCooldownEnd = 0,
 		skill1CooldownEnd = 0,
 		skill2CooldownEnd = 0,
+		lastAttackSerial = 0,
+		consumedHitTicks = {},
 	}
 end
 
@@ -204,17 +245,60 @@ function CombatSessionDomain.validateAndResolveHit(
 		return reject(state, "OutOfRange")
 	end
 
-	if moveSlot == "Special" then
-		local cost = math.abs(move.gaugeDelta)
-		if state.combatGauge < cost then
-			return reject(state, "InsufficientGauge")
+	local attackSerial = input.attackSerial
+	local hitIndex = input.hitIndex
+	local serialProvided = attackSerial ~= nil
+	local indexProvided = hitIndex ~= nil
+	if serialProvided ~= indexProvided then
+		return reject(state, "InvalidHitTick")
+	end
+	local hitCount = move.hitCount
+	if type(hitCount) ~= "number" or hitCount ~= hitCount or hitCount < 1 or hitCount >= math.huge then
+		hitCount = 1
+	else
+		hitCount = math.floor(hitCount)
+	end
+	local useTicks = serialProvided and indexProvided
+	local tickIndex = 0
+	if useTicks then
+		if
+			type(attackSerial) ~= "number"
+			or attackSerial ~= attackSerial
+			or attackSerial >= math.huge
+			or attackSerial <= -math.huge
+		then
+			return reject(state, "InvalidHitTick")
+		end
+		if
+			type(hitIndex) ~= "number"
+			or hitIndex ~= hitIndex
+			or hitIndex < 1
+			or hitIndex > hitCount
+			or hitIndex ~= math.floor(hitIndex)
+		then
+			return reject(state, "InvalidHitTick")
+		end
+		tickIndex = hitIndex
+		local ticks = state.consumedHitTicks
+		if serialOf(state) == attackSerial and type(ticks) == "table" and ticks[tickIndex] == true then
+			return reject(state, "DuplicateHitTick")
 		end
 	end
-	if moveSlot == "Skill1" and input.now < state.skill1CooldownEnd then
-		return reject(state, "Cooldown")
-	end
-	if moveSlot == "Skill2" and input.now < state.skill2CooldownEnd then
-		return reject(state, "Cooldown")
+	local continuingSerial = useTicks and serialOf(state) == (attackSerial :: number) and hasConsumedTick(state)
+
+	if not continuingSerial then
+		if moveSlot == "Special" then
+			local cost = math.abs(move.gaugeDelta)
+			if state.combatGauge < cost then
+				return reject(state, "InsufficientGauge")
+			end
+		end
+		if moveSlot == "Skill1" and input.now < state.skill1CooldownEnd then
+			return reject(state, "Cooldown")
+		end
+		if moveSlot == "Skill2" and input.now < state.skill2CooldownEnd then
+			return reject(state, "Cooldown")
+		end
 	end
 
 	local mastery = input.masteryPoints
@@ -255,9 +339,10 @@ function CombatSessionDomain.validateAndResolveHit(
 	if isFinite(rawChargeMult) and (rawChargeMult :: number) > 0 then
 		chargeMult = math.clamp(rawChargeMult :: number, 0.1, 2.0)
 	end
+	local tickScale = if useTicks and hitCount > 1 then hitCount else 1
 	local hit = DamageRules.calculateHit({
 		baseAttack = baseAttack,
-		motionValue = move.motionValue * chargeMult,
+		motionValue = move.motionValue * chargeMult / tickScale,
 		idlePowerMultiplier = idlePowerMultiplier,
 		isCritical = isCritical,
 		critMultiplier = critMultiplier,
@@ -267,27 +352,35 @@ function CombatSessionDomain.validateAndResolveHit(
 
 	local nextState = copyState(state)
 	nextState.lastMoveAt = input.now
-	if move.gaugeDelta < 0 then
-		nextState.combatGauge = math.max(0, state.combatGauge - math.abs(move.gaugeDelta))
-	elseif not hit.evaded then
-		local gainMult = gaugeGainMult
-		if not isFinite(gainMult) or gainMult < 0 then
-			gainMult = 1
+	if not continuingSerial then
+		if move.gaugeDelta < 0 then
+			nextState.combatGauge = math.max(0, state.combatGauge - math.abs(move.gaugeDelta))
+		elseif not hit.evaded then
+			local gainMult = gaugeGainMult
+			if not isFinite(gainMult) or gainMult < 0 then
+				gainMult = 1
+			end
+			local gaugeMax = stats.gaugeMax
+			if not isFinite(gaugeMax) or gaugeMax < 0 then
+				gaugeMax = 0
+			end
+			local gained = state.combatGauge + move.gaugeDelta * gainMult
+			if not isFinite(gained) then
+				gained = state.combatGauge
+			end
+			nextState.combatGauge = math.clamp(gained, 0, gaugeMax)
 		end
-		local gaugeMax = stats.gaugeMax
-		if not isFinite(gaugeMax) or gaugeMax < 0 then
-			gaugeMax = 0
+		if moveSlot == "Skill1" then
+			nextState.skill1CooldownEnd = input.now + math.max(0, move.cooldownSec)
+		elseif moveSlot == "Skill2" then
+			nextState.skill2CooldownEnd = input.now + math.max(0, move.cooldownSec)
 		end
-		local gained = state.combatGauge + move.gaugeDelta * gainMult
-		if not isFinite(gained) then
-			gained = state.combatGauge
-		end
-		nextState.combatGauge = math.clamp(gained, 0, gaugeMax)
 	end
-	if moveSlot == "Skill1" then
-		nextState.skill1CooldownEnd = input.now + math.max(0, move.cooldownSec)
-	elseif moveSlot == "Skill2" then
-		nextState.skill2CooldownEnd = input.now + math.max(0, move.cooldownSec)
+	if useTicks then
+		local ticks = if serialOf(state) == (attackSerial :: number) then copyTicks(state.consumedHitTicks) else {}
+		ticks[tickIndex] = true
+		nextState.lastAttackSerial = attackSerial :: number
+		nextState.consumedHitTicks = ticks
 	end
 
 	local movePartBreak = move.partBreakMult
@@ -298,8 +391,8 @@ function CombatSessionDomain.validateAndResolveHit(
 	local knockdownDamage = 0
 	local partBreakDamage = 0
 	if not hit.evaded then
-		stunDamage = finiteOutput(move.stunDamage * stunMult)
-		knockdownDamage = finiteOutput(move.knockdownDamage)
+		stunDamage = finiteOutput(move.stunDamage * stunMult / tickScale)
+		knockdownDamage = finiteOutput(move.knockdownDamage / tickScale)
 		partBreakDamage = finiteOutput(hit.damage * movePartBreak * partBreakStatMult)
 	end
 

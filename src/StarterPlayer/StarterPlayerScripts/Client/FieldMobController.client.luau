@@ -7,12 +7,14 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
+local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableLoader)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local MobMotionBuffer = require(ReplicatedStorage.Shared.Util.MobMotionBuffer)
 local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
@@ -215,6 +217,19 @@ local function configurePart(part: BasePart)
 	part.CanTouch = false
 end
 
+local function isRigged(model: Model): boolean
+	return model:FindFirstChildWhichIsA("Humanoid") ~= nil or model:FindFirstChildWhichIsA("AnimationController") ~= nil
+end
+
+-- Rigged prefabs keep only the root anchored so Motor6D joints can animate the limbs freely.
+local function configureRiggedPart(part: BasePart, root: BasePart)
+	part.Anchored = part == root
+	part.Massless = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+end
+
 local function ensureOverhead(root: BasePart, height: number): Attachment
 	local existing = root:FindFirstChild("UI_Overhead")
 	if existing ~= nil and existing:IsA("Attachment") then
@@ -337,9 +352,17 @@ local function adoptPrefab(prefabName: string): Model?
 		clone:Destroy()
 		return nil
 	end
+	local rigged = isRigged(clone)
 	for _, descendant in clone:GetDescendants() do
 		if descendant:IsA("BasePart") then
-			configurePart(descendant)
+			if rigged then
+				configureRiggedPart(descendant, root)
+			else
+				configurePart(descendant)
+			end
+		elseif descendant:IsA("Humanoid") then
+			descendant.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			descendant.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
 		end
 	end
 	ensureOverhead(root, 2.6)
@@ -348,6 +371,7 @@ end
 
 local function clearMobs()
 	for _, visual in visuals do
+		AnimationDriver.cleanup(visual.model)
 		visual.model:Destroy()
 	end
 	table.clear(visuals)
@@ -361,6 +385,7 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 		return existing
 	end
 	if existing ~= nil then
+		AnimationDriver.cleanup(existing.model)
 		existing.model:Destroy()
 		visuals[mobId] = nil
 	end
@@ -422,6 +447,7 @@ local function hideMob(mobId: number, pose: MobMotionBuffer.SampledPose)
 	if visual == nil then
 		return
 	end
+	AnimationDriver.cleanup(visual.model)
 	visual.model:SetAttribute("Alive", false)
 	visual.billboard.Enabled = false
 	visual.lastHp = pose.hpRatio
@@ -433,13 +459,33 @@ local function hideMob(mobId: number, pose: MobMotionBuffer.SampledPose)
 	visual.model:PivotTo(CFrame.new(pose.x, pose.y - 40, pose.z))
 end
 
+local function isLoopedMobClip(clipName: string): boolean
+	return string.sub(clipName, -5) == "_Idle" or string.sub(clipName, -5) == "_Walk"
+end
+
+-- Plays the state clip, falling back to the locomotion clip for partially authored rigs.
+-- Returns true while an authored clip animates the mob (whitebox lunge/scale is skipped then).
+local function playMobClip(model: Model, state: string, moving: boolean): boolean
+	local clip = AnimationContractRules.resolveMobClip(model.Name, state, moving)
+	if AnimationDriver.playClip(model, clip, { looped = isLoopedMobClip(clip) }) then
+		return true
+	end
+	local locomotion = AnimationContractRules.resolveMobClip(model.Name, "Idle", moving)
+	if locomotion ~= clip and AnimationDriver.playClip(model, locomotion, { looped = true }) then
+		return true
+	end
+	AnimationDriver.stop(model)
+	return false
+end
+
 local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, now: number)
 	local previous = visual.lastHp
 	if previous ~= nil and pose.hpRatio < previous - 0.001 and not ClientSettingsStore.get().reducedVfx then
 		visual.flashUntil = now + FLASH_SEC
 	end
 	visual.lastHp = pose.hpRatio
-	local attacking = pose.state == "Attack"
+	local animated = playMobClip(visual.model, pose.state, pose.state == "Chase")
+	local attacking = pose.state == "Attack" and not animated
 	local flashing = now < visual.flashUntil
 	local lunge = if attacking then ATTACK_LUNGE else 0
 	visual.model:PivotTo(
