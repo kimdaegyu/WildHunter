@@ -143,6 +143,33 @@ local function removeStaleMirrors(mirrorFolder: Instance, mirroredNames: { [stri
 	end
 end
 
+-- Rojo live-sync of .rbxmx/.rbxm models can drop Model.PrimaryPart Ref links on reconnect.
+-- Restore unambiguous PrimaryPart targets before auditing/mirroring so prefabs stay valid.
+local function restorePrimaryPartIfDropped(model: Model, category: PrefabContractRules.PrefabCategory)
+	if model.PrimaryPart ~= nil then
+		return
+	end
+	if category == "Boss" or category == "FieldMob" or category == "TrainingDummy" then
+		local root = model:FindFirstChild("HumanoidRootPart")
+		if root ~= nil and root:IsA("BasePart") then
+			model.PrimaryPart = root
+		end
+		return
+	end
+	local singlePart: BasePart? = nil
+	for _, child in model:GetChildren() do
+		if child:IsA("BasePart") then
+			if singlePart ~= nil then
+				return
+			end
+			singlePart = child
+		end
+	end
+	if singlePart ~= nil then
+		model.PrimaryPart = singlePart
+	end
+end
+
 local function auditModel(model: Model): AuditEntry
 	local category = PrefabContractRules.inferCategory(model.Name)
 	local entry: AuditEntry = {
@@ -157,6 +184,7 @@ local function auditModel(model: Model): AuditEntry
 	if category == nil or category == "PlayerPlot" then
 		return entry
 	end
+	restorePrimaryPartIfDropped(model, category)
 	local result = PrefabContractRules.validatePrefabSnapshot(category, buildSnapshot(model))
 	entry.valid = result.valid
 	entry.errors = result.errors

@@ -32,6 +32,7 @@ local SettingsRuntimeAdapter = require(script.Parent.Adapters.SettingsRuntimeAda
 local EquipmentRuntimeAdapter = require(script.Parent.Adapters.EquipmentRuntimeAdapter)
 local CombatRuntimeAdapter = require(script.Parent.Adapters.CombatRuntimeAdapter)
 local DungeonRuntimeAdapter = require(script.Parent.Adapters.DungeonRuntimeAdapter)
+local CheatRuntimeAdapter = require(script.Parent.Adapters.CheatRuntimeAdapter)
 
 local boot = LobbyWhiteboxAdapter.init()
 IdleLoopAdapter.init(boot)
@@ -39,3 +40,4 @@ SettingsRuntimeAdapter.init()
 EquipmentRuntimeAdapter.init()
 CombatRuntimeAdapter.init()
 DungeonRuntimeAdapter.init(boot)
+CheatRuntimeAdapter.init()

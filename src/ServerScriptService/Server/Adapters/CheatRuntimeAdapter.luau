@@ -1,0 +1,211 @@
+--!strict
+-- Studio-only developer cheats. Every request is re-validated here with the pure CheatRules; nothing is trusted from the client.
+-- Zero-damage flags live in per-player memory only (never saved) and are queried by the combat / dungeon adapters.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local DataConfig = require(script.Parent.Parent.Core.DataConfig)
+local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local CheatRules = require(ReplicatedStorage.Shared.Rules.CheatRules)
+local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
+local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
+local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
+local EquipmentRuntimeAdapter = require(script.Parent.EquipmentRuntimeAdapter)
+
+local CheatRuntimeAdapter = {}
+
+export type CheatResult = {
+	cheatId: string,
+	ok: boolean,
+	code: string,
+	deal: number?,
+	take: number?,
+}
+
+local started = false
+local boundClose = false
+local requestGate: RequestGate.RequestGate<number>? = nil
+local resultEvent: RemoteEvent? = nil
+local actionConnection: RBXScriptConnection? = nil
+local removingConnection: RBXScriptConnection? = nil
+local zeroStates: { [number]: CheatRules.ZeroDamageState } = {}
+
+local function ensureRemote(parent: Instance, name: string): RemoteEvent
+	local existing = parent:FindFirstChild(name)
+	if existing ~= nil and existing:IsA("RemoteEvent") then
+		return existing
+	end
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local remote = Instance.new("RemoteEvent")
+	remote.Name = name
+	remote.Parent = parent
+	return remote
+end
+
+local function ensureRemotes(): (RemoteEvent, RemoteEvent)
+	local existing = ReplicatedStorage:FindFirstChild(RemoteNames.Folder)
+	local folder: Folder
+	if existing ~= nil and existing:IsA("Folder") then
+		folder = existing
+	else
+		if existing ~= nil then
+			existing:Destroy()
+		end
+		folder = Instance.new("Folder")
+		folder.Name = RemoteNames.Folder
+		folder.Parent = ReplicatedStorage
+	end
+	return ensureRemote(folder, RemoteNames.CheatAction), ensureRemote(folder, RemoteNames.CheatResult)
+end
+
+local function isAllowed(_player: Player): boolean
+	return RunService:IsStudio()
+end
+
+local function reply(player: Player, result: CheatResult)
+	local remote = resultEvent
+	if remote ~= nil and player.Parent ~= nil then
+		remote:FireClient(player, result)
+	end
+end
+
+local function zeroStateFor(userId: number): CheatRules.ZeroDamageState
+	local state = zeroStates[userId]
+	if state == nil then
+		state = CheatRules.createZeroDamageState()
+		zeroStates[userId] = state
+	end
+	return state
+end
+
+local function zeroResult(cheatId: string, state: CheatRules.ZeroDamageState): CheatResult
+	return {
+		cheatId = cheatId,
+		ok = true,
+		code = "ZeroState",
+		deal = if state.dealZero then 1 else 0,
+		take = if state.takeZero then 1 else 0,
+	}
+end
+
+local function runResetAccountData(player: Player, param1: unknown, param2: unknown): CheatResult
+	local valid, reason, spec = CheatRules.parseResetAccountData(param1, param2)
+	if not valid or spec == nil then
+		return { cheatId = "ResetAccountData", ok = false, code = reason or "InvalidParam" }
+	end
+	local fresh = IdleSessionDomain.cloneProfile(DataConfig.default)
+	if IdleLoopAdapter.updateProfile(player.UserId, fresh, true) ~= true then
+		return { cheatId = "ResetAccountData", ok = false, code = "Failed" }
+	end
+	if spec.startingGold > 0 then
+		IdleLoopAdapter.grantGold(player.UserId, spec.startingGold)
+	end
+	EquipmentRuntimeAdapter.pushState(player.UserId)
+	return { cheatId = "ResetAccountData", ok = true, code = "ResetDone" }
+end
+
+local function runZeroDamage(player: Player, param1: unknown, param2: unknown): CheatResult
+	local valid, reason, spec = CheatRules.parseZeroDamage(param1, param2)
+	if not valid or spec == nil then
+		return { cheatId = "ZeroDamage", ok = false, code = reason or "InvalidParam" }
+	end
+	local nextState = CheatRules.applyZeroDamage(zeroStateFor(player.UserId), spec)
+	zeroStates[player.UserId] = nextState
+	return zeroResult("ZeroDamage", nextState)
+end
+
+local function onCheatAction(player: Player, cheatId: unknown, param1: unknown, param2: unknown)
+	if player.Parent == nil or type(cheatId) ~= "string" or requestGate == nil then
+		return
+	end
+	local def = CheatRules.find(cheatId)
+	if def == nil then
+		return
+	end
+	if not isAllowed(player) then
+		reply(player, { cheatId = cheatId, ok = false, code = "NotAllowed" })
+		return
+	end
+	if requestGate:check(player.UserId, cheatId) ~= true then
+		reply(player, { cheatId = cheatId, ok = false, code = "Busy" })
+		return
+	end
+	local ok, result = pcall(function(): CheatResult
+		if def.id == "ResetAccountData" then
+			return runResetAccountData(player, param1, param2)
+		end
+		return runZeroDamage(player, param1, param2)
+	end)
+	if ok then
+		reply(player, result)
+	else
+		warn("[Cheat] " .. cheatId .. " failed: " .. tostring(result))
+		reply(player, { cheatId = cheatId, ok = false, code = "Failed" })
+	end
+end
+
+-- Damage the player deals (boss hits, field mob cleaves). Returns 0 while "Damage Fixed to 0" targets the deal channel.
+function CheatRuntimeAdapter.resolveDealtDamage(userId: number, amount: number): number
+	return CheatRules.resolveDamage(zeroStates[userId], "Deal", amount)
+end
+
+-- Damage the player receives (boss patterns, field mob attacks). Returns 0 while the take channel is pinned.
+function CheatRuntimeAdapter.resolveTakenDamage(userId: number, amount: number): number
+	return CheatRules.resolveDamage(zeroStates[userId], "Take", amount)
+end
+
+-- True while incoming damage AND crowd-control (knockback/launch/knockdown/stun) are suppressed for this player.
+function CheatRuntimeAdapter.isTakeZero(userId: number): boolean
+	return CheatRules.isTakeZero(zeroStates[userId])
+end
+
+function CheatRuntimeAdapter.stop()
+	if actionConnection ~= nil then
+		actionConnection:Disconnect()
+		actionConnection = nil
+	end
+	if removingConnection ~= nil then
+		removingConnection:Disconnect()
+		removingConnection = nil
+	end
+	table.clear(zeroStates)
+	started = false
+end
+
+function CheatRuntimeAdapter.init()
+	if started then
+		return
+	end
+	started = true
+	local action: RemoteEvent
+	action, resultEvent = ensureRemotes()
+	requestGate = RequestGate.new({
+		Actions = {
+			ResetAccountData = 1.0,
+			ZeroDamage = 0.15,
+		},
+		Capacity = 6,
+		RefillPerSecond = 3,
+		MaxActionLength = 32,
+		Clock = os.clock,
+	})
+	actionConnection = action.OnServerEvent:Connect(onCheatAction)
+	removingConnection = Players.PlayerRemoving:Connect(function(player: Player)
+		zeroStates[player.UserId] = nil
+		if requestGate ~= nil then
+			requestGate:forget(player.UserId)
+		end
+	end)
+	if not boundClose then
+		boundClose = true
+		game:BindToClose(function()
+			CheatRuntimeAdapter.stop()
+		end)
+	end
+end
+
+return CheatRuntimeAdapter

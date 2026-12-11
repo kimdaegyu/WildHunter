@@ -22,6 +22,7 @@ local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
 local EquipmentRuntimeAdapter = require(script.Parent.EquipmentRuntimeAdapter)
 local LobbyWhiteboxAdapter = require(script.Parent.LobbyWhiteboxAdapter)
+local CheatRuntimeAdapter = require(script.Parent.CheatRuntimeAdapter)
 
 local CombatRuntimeAdapter = {}
 
@@ -340,12 +341,17 @@ local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponTy
 	end
 	destroyVisual(player.UserId)
 
-	local grip = findOrCreateAttachment(character, "WeaponGrip", { "RightHand", "Right Arm" }, CFrame.new(0, -0.45, 0))
+	local grip = findOrCreateAttachment(
+		character,
+		"WeaponGrip",
+		{ "RightHand", "Right Arm" },
+		CFrame.new(0, -0.25, 0) * CFrame.Angles(math.rad(-90), 0, 0) * CFrame.Angles(0, math.rad(90), 0)
+	)
 	local sheath = findOrCreateAttachment(
 		character,
 		"WeaponSheath",
 		{ "UpperTorso", "Torso" },
-		CFrame.new(0.2, 0.15, 0.65) * CFrame.Angles(0, math.rad(18), math.rad(38))
+		CFrame.new(0.75, 0.95, 0.9) * CFrame.Angles(0, 0, math.rad(145))
 	)
 	if grip == nil or sheath == nil then
 		return nil
@@ -559,6 +565,7 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 	else
 		flat = flat.Unit
 	end
+	local dealtDamage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage)
 	local broadcast = hitEvent
 	if broadcast ~= nil then
 		broadcast:FireAllClients({
@@ -568,7 +575,7 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 			z = target.Z,
 			fx = flat.X,
 			fz = flat.Z,
-			damage = result.damage,
+			damage = dealtDamage,
 			isCritical = result.isCritical,
 			evaded = result.evaded,
 			moveSlot = moveSlot,
@@ -652,7 +659,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	attackUntil[player.UserId] = now + recovery
 	refreshWeaponVisual(player, now)
 	dungeonAdapter().applyPlayerBossHit(player, {
-		damage = result.damage,
+		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage),
 		stunDamage = result.stunDamage,
 		knockdownDamage = result.knockdownDamage,
 		partBreakDamage = result.partBreakDamage,
@@ -749,7 +756,7 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		range = spec.range,
 		halfAngleDeg = spec.halfAngleDeg,
 		maxTargets = spec.maxTargets,
-		damage = result.damage,
+		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage),
 		isCritical = result.isCritical,
 		moveSlot = slot,
 		hitstopSec = result.hitstopSec,
@@ -758,6 +765,9 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 end
 
 function CombatRuntimeAdapter.isPlayerInvulnerable(userId: number, now: number): boolean
+	if CheatRuntimeAdapter.isTakeZero(userId) then
+		return true
+	end
 	if type(now) ~= "number" or now ~= now or now >= math.huge or now <= -math.huge then
 		return false
 	end
@@ -806,6 +816,14 @@ end
 -- Returns nil when the player is already down/airborne (no re-hit chain). Damage is applied by the caller.
 function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: BossImpactInput): BossImpactOutcome?
 	local userId = player.UserId
+	if CheatRuntimeAdapter.isTakeZero(userId) then
+		return {
+			appliedDamage = 0,
+			evaded = true,
+			resistedBySuperArmor = false,
+			interruptedAction = false,
+		}
+	end
 	local now = os.clock()
 	local current = ccStateFor(userId)
 	if current.phase == "KnockedDown" or current.phase == "Launched" then
@@ -1036,8 +1054,12 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
 	attackUntil[player.UserId] = now + recovery
 	refreshWeaponVisual(player, now)
-	if not pvpResult.evaded and pvpResult.damage > 0 then
-		defenderHumanoid:TakeDamage(pvpResult.damage)
+	local pvpDamage = CheatRuntimeAdapter.resolveTakenDamage(
+		targetPlayer.UserId,
+		CheatRuntimeAdapter.resolveDealtDamage(player.UserId, pvpResult.damage)
+	)
+	if not pvpResult.evaded and pvpDamage > 0 then
+		defenderHumanoid:TakeDamage(pvpDamage)
 	end
 
 	local flat = Vector3.new(

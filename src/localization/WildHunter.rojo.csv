@@ -266,3 +266,20 @@ Boss.Preview.Rewards,Rewards & Drops,,,보상 및 드랍
 Boss.Preview.PartBreaks,Part Break Bonus,,,부위 파괴 보너스
 Boss.Preview.Accessories,Boss Accessories (5 Slots),,,보스 장신구 (5슬롯)
 Boss.Preview.CageDrop,Capture Cage Drop,,,포획 케이지 드랍
+Cheat.Panel.Title,Cheat Panel,,,치트 패널
+Cheat.Panel.Hint,F7 toggles this panel (Studio only),,,F7로 열기/닫기 (스튜디오 전용)
+Cheat.Run.Btn,Run,,,실행
+Cheat.Reset.Name,Reset Account Data,,,계정 데이터 초기화
+Cheat.Reset.Desc,Wipes your whole profile back to a brand-new account. Type RESET to confirm.,,,내 계정 데이터를 완전히 새 계정 상태로 되돌립니다. 확인란에 RESET을 입력하세요.
+Cheat.Reset.P1,Confirm (type RESET),,,확인 (RESET 입력)
+Cheat.Reset.P2,Starting Gold after reset,,,초기화 후 시작 골드
+Cheat.ZeroDamage.Name,Damage Fixed to 0,,,데미지 0 고정
+Cheat.ZeroDamage.Desc,Pins damage to 0 for testing. Mode 0 = damage I deal / 1 = damage I take (also immune to CC) / 2 = both. Enable 1 = on / 0 = off.,,,테스트용으로 데미지를 0으로 고정합니다. 대상 0 = 내가 주는 데미지 / 1 = 내가 받는 데미지 (CC 면역 포함) / 2 = 둘 다. 활성화 1 = 켜기 / 0 = 끄기.
+Cheat.ZeroDamage.P1,Mode (0 deal / 1 take / 2 both),,,대상 (0 주는 / 1 받는 / 2 둘 다)
+Cheat.ZeroDamage.P2,Enable (1 on / 0 off),,,활성화 (1 켜기 / 0 끄기)
+Cheat.Result.ResetDone,Account data reset.,,,계정 데이터를 초기화했습니다.
+Cheat.Result.ZeroState,Zero damage - deal {deal} / take {take} (1 = on),,,데미지 0 고정 - 주는 {deal} / 받는 {take} (1 = 켜짐)
+Cheat.Result.InvalidParam,Invalid parameter.,,,파라미터가 올바르지 않습니다.
+Cheat.Result.NotAllowed,Cheats are only available in Studio.,,,치트는 스튜디오에서만 사용할 수 있습니다.
+Cheat.Result.Failed,Cheat failed.,,,치트 실행에 실패했습니다.
+Cheat.Result.Busy,Too many requests. Try again.,,,요청이 너무 빠릅니다. 잠시 후 다시 시도하세요.

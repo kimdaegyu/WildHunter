@@ -28,6 +28,7 @@ local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
 local EquipmentRuntimeAdapter = require(script.Parent.EquipmentRuntimeAdapter)
 local LobbyWhiteboxAdapter = require(script.Parent.LobbyWhiteboxAdapter)
+local CheatRuntimeAdapter = require(script.Parent.CheatRuntimeAdapter)
 
 local DungeonRuntimeAdapter = {}
 
@@ -137,6 +138,7 @@ type FloorVisual = {
 	barrierShown: boolean?,
 	-- Upright logical boss transform. Pose pitch/roll is layered on top each step so turning never accumulates tilt.
 	bossX: number,
+	bossRootY: number,
 	bossZ: number,
 	bossYaw: number,
 	lastMovedDistInPattern: number,
@@ -388,6 +390,9 @@ local function attachBossBillboard(parent: Instance, nameKey: string): Billboard
 	gui.MaxDistance = 120
 	gui.LightInfluence = 0
 	gui.AlwaysOnTop = false
+	if parent:IsA("Attachment") or parent:IsA("BasePart") then
+		gui.Adornee = parent
+	end
 
 	local label = Instance.new("TextLabel")
 	label.Name = "Label"
@@ -506,11 +511,49 @@ end
 local SPARK_TEXTURE = "rbxasset://textures/particles/sparkles_main.dds"
 local SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds"
 
--- Gold/violet ring orbiting in front of the forehead. The hub Weld is rotated every frame by animateBossDecor.
+-- Builds a hollow polygonal neon ring around `hub` in the local XZ plane (normal = +Y) or XY plane (normal = +Z).
+local function buildHollowRing(
+	hub: BasePart,
+	namePrefix: string,
+	radius: number,
+	thickness: number,
+	segments: number,
+	color: Color3,
+	transparency: number,
+	inXYPlane: boolean,
+	container: Instance
+)
+	local step = math.pi * 2 / segments
+	local segLength = 2 * radius * math.sin(step * 0.5) * 1.12
+	for index = 1, segments do
+		local angle = (index - 0.5) * step
+		local localCf: CFrame
+		if inXYPlane then
+			localCf = CFrame.new(math.cos(angle) * radius, math.sin(angle) * radius, 0)
+				* CFrame.Angles(0, 0, angle + math.pi * 0.5)
+		else
+			localCf = CFrame.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
+				* CFrame.Angles(0, -angle + math.pi * 0.5, 0)
+		end
+		local seg = makeFxPart(
+			namePrefix .. index,
+			Vector3.new(segLength, thickness, thickness),
+			hub.CFrame * localCf,
+			color,
+			Enum.Material.Neon,
+			transparency,
+			nil,
+			container
+		)
+		weldRigid(hub, seg)
+	end
+end
+
+-- Gold/violet hollow laurel-style headband ring orbiting at forehead level (never floating above ears).
 local function buildHeadCrown(anchor: BasePart, container: Instance): (Weld?, CFrame)
 	local size = anchor.Size
-	local radius = math.max(size.X, size.Z) * 0.75
-	local hubOffset = CFrame.new(0, size.Y * 0.5 + 0.5, -size.Z * 0.35)
+	local radius = math.clamp(math.max(size.X, size.Z) * 0.58, 0.9, 2.2)
+	local hubOffset = CFrame.new(0, size.Y * 0.05, -size.Z * 0.12)
 	local hub = makeFxPart(
 		"CrownHub",
 		Vector3.new(0.2, 0.2, 0.2),
@@ -528,23 +571,13 @@ local function buildHeadCrown(anchor: BasePart, container: Instance): (Weld?, CF
 	weld.C0 = hubOffset
 	weld.Parent = hub
 
-	local ring = makeFxPart(
-		"CrownRing",
-		Vector3.new(0.18, radius * 2, radius * 2),
-		hub.CFrame * CFrame.Angles(0, 0, math.pi * 0.5),
-		GOLD,
-		Enum.Material.Neon,
-		0.2,
-		Enum.PartType.Cylinder,
-		container
-	)
-	weldRigid(hub, ring)
-	local beads = 6
+	buildHollowRing(hub, "CrownArc", radius, 0.14, 8, GOLD, 0.15, false, container)
+	local beads = 8
 	for index = 1, beads do
 		local angle = (index - 1) / beads * math.pi * 2
 		local bead = makeFxPart(
 			"CrownBead" .. index,
-			Vector3.new(0.55, 0.55, 0.55),
+			Vector3.new(0.28, 0.28, 0.28),
 			hub.CFrame * CFrame.new(math.cos(angle) * radius, 0, math.sin(angle) * radius),
 			if index % 2 == 0 then GOLD else VIOLET,
 			Enum.Material.Neon,
@@ -557,22 +590,22 @@ local function buildHeadCrown(anchor: BasePart, container: Instance): (Weld?, CF
 	local light = Instance.new("PointLight")
 	light.Name = "CrownLight"
 	light.Color = GOLD
-	light.Range = 10
-	light.Brightness = 2
+	light.Range = 8
+	light.Brightness = 1.6
 	light.Parent = hub
-	makeEmitter(hub, VIOLET, 10, 0.9, 1.5, 0.35, 0.05, 1, SPARK_TEXTURE)
+	makeEmitter(hub, VIOLET, 8, 0.75, 1.2, 0.24, 0.04, 1, SPARK_TEXTURE)
 	return weld, hubOffset
 end
 
--- Heavy obsidian X cross-bars lying across the upper back with crimson rune caps and sparks.
+-- Heavy obsidian X cross-bars flush against the rear dorsal surface (+Z, XY plane) with crimson rune caps.
 local function buildBackChains(anchor: BasePart, container: Instance)
 	local size = anchor.Size
-	local barLength = math.max(size.X, size.Z) * 1.5
-	local topOffset = CFrame.new(0, size.Y * 0.5 + 0.28, 0)
+	local barLength = math.clamp(math.max(size.X, size.Y) * 0.92, 1.3, 3.2)
+	local backOffset = CFrame.new(0, 0, size.Z * 0.45 + 0.18)
 	local hub = makeFxPart(
 		"RuneHub",
 		Vector3.new(0.2, 0.2, 0.2),
-		anchor.CFrame * topOffset,
+		anchor.CFrame * backOffset,
 		CRIMSON,
 		Enum.Material.Neon,
 		1,
@@ -580,11 +613,11 @@ local function buildBackChains(anchor: BasePart, container: Instance)
 		container
 	)
 	weldRigid(anchor, hub)
-	for barIndex, yawDeg in { 40, -40 } do
-		local barCFrame = anchor.CFrame * topOffset * CFrame.Angles(0, math.rad(yawDeg), 0)
+	for barIndex, rollDeg in { 42, -42 } do
+		local barCFrame = anchor.CFrame * backOffset * CFrame.Angles(0, 0, math.rad(rollDeg))
 		local bar = makeFxPart(
 			"ChainBar" .. barIndex,
-			Vector3.new(0.45, 0.45, barLength),
+			Vector3.new(barLength, 0.24, 0.24),
 			barCFrame,
 			OBSIDIAN,
 			Enum.Material.Metal,
@@ -596,8 +629,8 @@ local function buildBackChains(anchor: BasePart, container: Instance)
 		for capIndex, sign in { -1, 1 } do
 			local cap = makeFxPart(
 				string.format("RuneCap%d_%d", barIndex, capIndex),
-				Vector3.new(0.75, 0.75, 0.75),
-				barCFrame * CFrame.new(0, 0, sign * barLength * 0.5),
+				Vector3.new(0.36, 0.36, 0.36),
+				barCFrame * CFrame.new(sign * barLength * 0.48, 0, 0),
 				CRIMSON,
 				Enum.Material.Neon,
 				0.1,
@@ -610,33 +643,35 @@ local function buildBackChains(anchor: BasePart, container: Instance)
 	local light = Instance.new("PointLight")
 	light.Name = "RuneLight"
 	light.Color = CRIMSON
-	light.Range = 9
-	light.Brightness = 1.8
+	light.Range = 7
+	light.Brightness = 1.5
 	light.Parent = hub
-	makeEmitter(hub, CRIMSON, 14, 0.8, 2.4, 0.3, 0.05, 1, SPARK_TEXTURE)
+	makeEmitter(hub, CRIMSON, 10, 0.7, 1.8, 0.22, 0.04, 1, SPARK_TEXTURE)
 end
 
--- Cyan/violet shackle rings around the tail with drifting dark mist.
+-- Compact hollow cyan/violet shackle rings encircling the tail with drifting dark mist.
 local function buildTailShackle(anchor: BasePart, container: Instance)
 	local size = anchor.Size
-	local diameter = math.max(size.X, size.Y) * 1.9
-	local rings = { { z = -size.Z * 0.22, color = SHACKLE_CYAN }, { z = size.Z * 0.22, color = VIOLET } }
+	local radius = math.clamp(math.max(size.X, size.Y) * 0.56, 0.42, 1.05)
+	local ringSpan = math.min(size.Z * 0.22, 0.35)
+	local rings = { { z = -ringSpan, color = SHACKLE_CYAN }, { z = ringSpan, color = VIOLET } }
 	for index, spec in rings do
-		local ring = makeFxPart(
-			"ShackleRing" .. index,
-			Vector3.new(0.3, diameter, diameter),
-			anchor.CFrame * CFrame.new(0, 0, spec.z) * CFrame.Angles(0, math.pi * 0.5, 0),
+		local ringHub = makeFxPart(
+			"ShackleHub" .. index,
+			Vector3.new(0.15, 0.15, 0.15),
+			anchor.CFrame * CFrame.new(0, 0, spec.z),
 			spec.color,
 			Enum.Material.Neon,
-			0.15,
-			Enum.PartType.Cylinder,
+			1,
+			nil,
 			container
 		)
-		weldRigid(anchor, ring)
+		weldRigid(anchor, ringHub)
+		buildHollowRing(ringHub, "ShackleArc" .. index .. "_", radius, 0.13, 6, spec.color, 0.15, true, container)
 		local lock = makeFxPart(
 			"ShackleLock" .. index,
-			Vector3.new(0.6, 0.6, 0.6),
-			anchor.CFrame * CFrame.new(0, -diameter * 0.5, spec.z),
+			Vector3.new(0.28, 0.28, 0.28),
+			anchor.CFrame * CFrame.new(0, -radius, spec.z),
 			OBSIDIAN,
 			Enum.Material.Metal,
 			0,
@@ -656,12 +691,12 @@ local function buildTailShackle(anchor: BasePart, container: Instance)
 		container
 	)
 	weldRigid(anchor, hub)
-	makeEmitter(hub, MIST_COLOR, 14, 1.6, 0.8, 1.2, 2.8, 0, SMOKE_TEXTURE)
+	makeEmitter(hub, MIST_COLOR, 10, 1.3, 0.6, 0.7, 1.8, 0, SMOKE_TEXTURE)
 	local light = Instance.new("PointLight")
 	light.Name = "ShackleLight"
 	light.Color = SHACKLE_CYAN
-	light.Range = 8
-	light.Brightness = 1.4
+	light.Range = 6
+	light.Brightness = 1.2
 	light.Parent = hub
 end
 
@@ -810,28 +845,35 @@ local function warnMissing(model: Model, name: string)
 	end
 end
 
-local function placeBoss(model: Model, root: BasePart, layout: DungeonLayoutRules.FloorLayout)
+local function placeBoss(model: Model, root: BasePart, layout: DungeonLayoutRules.FloorLayout, rootY: number?)
 	model.PrimaryPart = root
 	model.WorldPivot = root.CFrame
 	local spawn = layout.bossSpawn
-	local origin = Vector3.new(spawn.x, spawn.y, spawn.z)
+	local y = if rootY ~= nil then rootY else spawn.y
+	local origin = Vector3.new(spawn.x, y, spawn.z)
 	model:PivotTo(CFrame.lookAt(origin, origin + Vector3.new(0, 0, 8)))
 	root.Anchored = true
 	root.CanCollide = false
 end
 
 local function addHumanoid(model: Model)
-	if model:FindFirstChildOfClass("Humanoid") ~= nil then
-		return
+	-- Avatar Auto-Setup models already carry a Humanoid with default nameplates; always silence them.
+	local existing = model:FindFirstChildOfClass("Humanoid")
+	local humanoid: Humanoid
+	if existing ~= nil then
+		humanoid = existing
+	else
+		humanoid = Instance.new("Humanoid")
+		humanoid.Name = "Humanoid"
+		humanoid.MaxHealth = 100000
+		humanoid.Health = 100000
+		humanoid.Parent = model
 	end
-	local humanoid = Instance.new("Humanoid")
-	humanoid.Name = "Humanoid"
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	humanoid.NameDisplayDistance = 0
+	humanoid.HealthDisplayDistance = 0
 	humanoid.BreakJointsOnDeath = false
-	humanoid.MaxHealth = 100000
-	humanoid.Health = 100000
-	humanoid.Parent = model
 end
 
 local function buildWhiteboxBoss(
@@ -893,6 +935,18 @@ local function buildWhiteboxBoss(
 	return model
 end
 
+local function hasAnyJoint(model: Model, part: BasePart): boolean
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("WeldConstraint") or descendant:IsA("JointInstance") then
+			local joint = descendant :: any
+			if joint.Enabled and (joint.Part0 == part or joint.Part1 == part) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local function adoptPrefab(
 	visual: FloorVisual,
 	model: Model,
@@ -908,9 +962,27 @@ local function adoptPrefab(
 	end
 	warnMissing(model, "VFX_Origin")
 	warnMissing(model, "UI_Overhead")
+	-- Measure the rigged body bounds before attaching BreakFx so feet sit flush on BossArenaPlate at any Scale.
+	local bodyBoxCf, bodyBoxSize = model:GetBoundingBox()
+	local bodyMinY = bodyBoxCf.Position.Y - bodyBoxSize.Y * 0.5
+	local bodyMaxY = bodyBoxCf.Position.Y + bodyBoxSize.Y * 0.5
+	local footOffset = math.max(0.5, root.Position.Y - bodyMinY)
+	visual.bossRootY = visual.layout.originY + 0.36 + footOffset
+
 	local overhead = model:FindFirstChild("UI_Overhead", true)
 	if overhead == nil or not overhead:IsA("Attachment") then
-		overhead = ensureAttachment(root, "UI_Overhead", Vector3.new(0, 6, 0))
+		overhead = ensureAttachment(root, "UI_Overhead", Vector3.new(0, (bodyMaxY - root.Position.Y) + 1.2, 0))
+	else
+		-- R15 Humanoid AutomaticScaling overwrites Attachment.Position with OriginalPosition (0,0,0) on spawn.
+		local originalPos = overhead:FindFirstChild("OriginalPosition")
+		if originalPos ~= nil then
+			originalPos:Destroy()
+		end
+		if overhead.WorldPosition.Y < bodyMaxY + 0.4 then
+			-- Lift any low/torso-level UI_Overhead above the ears/head regardless of model Scale.
+			overhead.Parent = root
+			overhead.Position = Vector3.new(0, math.max(5.5, (bodyMaxY - root.Position.Y) + 1.2), 0)
+		end
 	end
 	for _, config in parts do
 		local tagged = false
@@ -921,7 +993,7 @@ local function adoptPrefab(
 				descendant.Massless = true
 				if descendant ~= root then
 					descendant.Anchored = false
-					if #descendant:GetJoints() == 0 then
+					if not hasAnyJoint(model, descendant) then
 						weldRigid(root :: BasePart, descendant)
 					end
 				end
@@ -953,7 +1025,7 @@ local function adoptPrefab(
 	visual.nameGui = attachBossBillboard(overhead, monster.nameKey)
 	visual.bossRoot = root
 	visual.bossModel = model
-	placeBoss(model, root, visual.layout)
+	placeBoss(model, root, visual.layout, visual.bossRootY)
 	model.Parent = visual.model
 	return model
 end
@@ -1365,6 +1437,7 @@ local function buildFloor(floorNumber: number): FloorVisual?
 		telegraph = nil,
 		barrierShown = nil,
 		bossX = layout.bossSpawn.x,
+		bossRootY = layout.bossSpawn.y,
 		bossZ = layout.bossSpawn.z,
 		bossYaw = BOSS_SPAWN_YAW,
 		lastMovedDistInPattern = 0,
@@ -1868,6 +1941,7 @@ local function damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomain.
 					telegraph.spec
 				)
 				if inside then
+					local effectiveDamage = CheatRuntimeAdapter.resolveTakenDamage(userId, damage)
 					if type(routeImpact) == "function" and player ~= nil then
 						local dx = root.Position.X - telegraph.originX
 						local dz = root.Position.Z - telegraph.originZ
@@ -1876,7 +1950,7 @@ local function damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomain.
 							dz = telegraph.dirZ
 						end
 						local outcome = routeImpact(player, {
-							rawDamage = damage,
+							rawDamage = effectiveDamage,
 							impactType = event.impactType,
 							impactDirX = dx,
 							impactDirZ = dz,
@@ -1892,7 +1966,9 @@ local function damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomain.
 							end
 						end
 					elseif not isInvulnerable(userId, now) then
-						humanoid:TakeDamage(damage)
+						if effectiveDamage > 0 then
+							humanoid:TakeDamage(effectiveDamage)
+						end
 					end
 				end
 			end
@@ -2078,7 +2154,7 @@ local function updateBossTransform(visual: FloorVisual, dt: number)
 	local pitchDeg = if useTilt then pose.pitchDeg else 0
 	local rollDeg = if useTilt then pose.rollDeg else 0
 
-	local baseY = visual.layout.bossSpawn.y + rootOffsetY
+	local baseY = visual.bossRootY + rootOffsetY
 	model:PivotTo(
 		CFrame.new(visual.bossX, baseY, visual.bossZ)
 			* CFrame.Angles(0, visual.bossYaw, 0)
@@ -2288,7 +2364,10 @@ local function stepFieldSwarm(floorNumber: number, dt: number)
 			local character = if player ~= nil then player.Character else nil
 			local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
 			if humanoid ~= nil and humanoid.Health > 0 then
-				humanoid:TakeDamage(attack.damage)
+				local takenDamage = CheatRuntimeAdapter.resolveTakenDamage(attack.targetUserId, attack.damage)
+				if takenDamage > 0 then
+					humanoid:TakeDamage(takenDamage)
+				end
 			end
 		end
 	end

@@ -1984,10 +1984,6 @@ track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProce
 		beginAttack(input)
 		return
 	end
-	if input.UserInputType == Enum.UserInputType.MouseButton2 then
-		submit("Tackle")
-		return
-	end
 	if input.KeyCode == Enum.KeyCode.C then
 		submit("Tackle")
 	elseif input.KeyCode == Enum.KeyCode.Q then

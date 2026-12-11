@@ -345,7 +345,7 @@ local function spawnWhitebox(
 		emitter.Lifetime = lifetimeRange(lifetimeSec)
 		emitter.Speed = NumberRange.new(preset.speed * 0.5, preset.speed)
 		emitter.Acceleration = Vector3.new(0, -(preset.gravity or 0), 0)
-		emitter.EmitterDirection = Enum.NormalId.Top
+		emitter.EmissionDirection = Enum.NormalId.Top
 		emitter.SpreadAngle = if preset.upward == true then Vector2.new(55, 55) else Vector2.new(180, 180)
 		emitter.Rate = 0
 		emitter.Enabled = false

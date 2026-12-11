@@ -17,6 +17,8 @@ local RemoteNames = {
 	EquipmentStateSync = "EquipmentStateSync",
 	SettingsAction = "SettingsAction",
 	SettingsStateSync = "SettingsStateSync",
+	CheatAction = "CheatAction",
+	CheatResult = "CheatResult",
 }
 
 return RemoteNames

@@ -446,7 +446,7 @@ local function makeLabel(
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.TextColor3 = textColor
 	label.ZIndex = 4
-	ResponsiveCanvas.fitText(label, maxSize, 20)
+	ResponsiveCanvas.fitText(label, maxSize, math.min(maxSize, 20))
 	UITheme.applyStroke(label, strokeColor, UIThemeTokens.STROKES.text, 0)
 	label.Parent = parent
 	return label
@@ -718,35 +718,35 @@ bossPanel.Parent = root
 local bossName = makeLabel(
 	bossPanel,
 	"BossName",
-	UDim2.fromOffset(14, 8),
-	UDim2.fromOffset(340, 30),
+	UDim2.fromOffset(14, 6),
+	UDim2.fromOffset(340, 26),
 	Enum.Font.GothamBlack,
-	30,
+	26,
 	Enum.TextXAlignment.Left
 )
 local phaseLabel = makeLabel(
 	bossPanel,
 	"Phase",
-	UDim2.fromOffset(360, 8),
-	UDim2.fromOffset(210, 30),
+	UDim2.fromOffset(360, 6),
+	UDim2.fromOffset(210, 26),
 	Enum.Font.GothamBold,
-	22,
+	20,
 	Enum.TextXAlignment.Center
 )
 local hpLabel = makeLabel(
 	bossPanel,
 	"HpValue",
-	UDim2.fromOffset(576, 8),
-	UDim2.fromOffset(168, 30),
+	UDim2.fromOffset(576, 6),
+	UDim2.fromOffset(168, 26),
 	Enum.Font.GothamBold,
-	22,
+	20,
 	Enum.TextXAlignment.Right
 )
 local hpBar = ProgressBar.create({
 	name = "BossHp",
 	parent = bossPanel,
-	position = UDim2.fromOffset(14, 42),
-	size = UDim2.fromOffset(732, 18),
+	position = UDim2.fromOffset(14, 36),
+	size = UDim2.fromOffset(732, 16),
 	variant = "BossHp",
 	initialRatio = 1,
 })
@@ -755,8 +755,8 @@ hpBar.root.ZIndex = 4
 local stunCaption = makeLabel(
 	bossPanel,
 	"StunCaption",
-	UDim2.fromOffset(14, 64),
-	UDim2.fromOffset(72, 22),
+	UDim2.fromOffset(14, 58),
+	UDim2.fromOffset(76, 24),
 	Enum.Font.GothamBold,
 	20,
 	Enum.TextXAlignment.Left
@@ -764,8 +764,8 @@ local stunCaption = makeLabel(
 local stunBar = ProgressBar.create({
 	name = "Stun",
 	parent = bossPanel,
-	position = UDim2.fromOffset(90, 66),
-	size = UDim2.fromOffset(260, 16),
+	position = UDim2.fromOffset(94, 62),
+	size = UDim2.fromOffset(256, 16),
 	variant = "Stun",
 	initialRatio = 0,
 })
@@ -773,8 +773,8 @@ stunBar.root.ZIndex = 4
 local knockdownCaption = makeLabel(
 	bossPanel,
 	"KnockdownCaption",
-	UDim2.fromOffset(364, 64),
-	UDim2.fromOffset(72, 22),
+	UDim2.fromOffset(364, 58),
+	UDim2.fromOffset(76, 24),
 	Enum.Font.GothamBold,
 	20,
 	Enum.TextXAlignment.Left
@@ -782,8 +782,8 @@ local knockdownCaption = makeLabel(
 local knockdownBar = ProgressBar.create({
 	name = "Knockdown",
 	parent = bossPanel,
-	position = UDim2.fromOffset(440, 66),
-	size = UDim2.fromOffset(306, 16),
+	position = UDim2.fromOffset(444, 62),
+	size = UDim2.fromOffset(302, 16),
 	variant = "CombatGauge",
 	initialRatio = 0,
 })
@@ -793,19 +793,19 @@ local partsCaption = makeLabel(
 	bossPanel,
 	"PartsCaption",
 	UDim2.fromOffset(14, 96),
-	UDim2.fromOffset(72, 24),
+	UDim2.fromOffset(96, 24),
 	Enum.Font.GothamBold,
 	20,
 	Enum.TextXAlignment.Left
 )
 local partSlots: { PartSlot } = {}
 for index, partId in PART_ORDER do
-	local x = 90 + (index - 1) * 220
+	local x = 114 + (index - 1) * 210
 	local label = makeLabel(
 		bossPanel,
 		partId .. "Label",
-		UDim2.fromOffset(x, 90),
-		UDim2.fromOffset(100, 20),
+		UDim2.fromOffset(x, 96),
+		UDim2.fromOffset(82, 24),
 		Enum.Font.GothamBold,
 		20,
 		Enum.TextXAlignment.Left
@@ -813,8 +813,8 @@ for index, partId in PART_ORDER do
 	local bar = ProgressBar.create({
 		name = partId .. "Break",
 		parent = bossPanel,
-		position = UDim2.fromOffset(x + 104, 92),
-		size = UDim2.fromOffset(104, 16),
+		position = UDim2.fromOffset(x + 86, 100),
+		size = UDim2.fromOffset(112, 16),
 		variant = "PartBreak",
 		initialRatio = 0,
 	})
