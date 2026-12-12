@@ -152,4 +152,43 @@ function BossHitboxRules.computeHitTickTimes(hitStartSec: number, hitEndSec: num
 	return ticks
 end
 
+-- Samples points along the live blade segment (hilt -> tip) weighted toward mid-blade and tip so handle motion
+-- does not create false elbow hits.
+function BossHitboxRules.sampleBladePoints(hilt: Vec3, tip: Vec3, sampleCount: number?): { Vec3 }
+	local startPos = sanitizeVec(hilt)
+	local endPos = sanitizeVec(tip)
+	local count = if isFinite(sampleCount) then math.clamp(math.floor(sampleCount :: number), 1, 5) else 3
+	if count == 1 then
+		return {
+			{
+				x = (startPos.x + endPos.x) * 0.5,
+				y = (startPos.y + endPos.y) * 0.5,
+				z = (startPos.z + endPos.z) * 0.5,
+			},
+		}
+	end
+	local minFraction = 0.25
+	local span = 1 - minFraction
+	local points: { Vec3 } = {}
+	for index = 1, count do
+		local fraction = minFraction + ((index - 1) / (count - 1)) * span
+		points[index] = {
+			x = startPos.x + (endPos.x - startPos.x) * fraction,
+			y = startPos.y + (endPos.y - startPos.y) * fraction,
+			z = startPos.z + (endPos.z - startPos.z) * fraction,
+		}
+	end
+	return points
+end
+
+-- Forgiving spherecast sweep radius proportional to blade length so fast frame-to-frame swings never tunnel.
+function BossHitboxRules.computeBladeSweepRadius(bladeLength: number, hitCount: number?): number
+	local length = if isFinite(bladeLength) and bladeLength > 0 then bladeLength else 5
+	local base = math.clamp(length * 0.24, 1.1, 2.4)
+	if isFinite(hitCount) and (hitCount :: number) > 1 then
+		return math.clamp(base * 0.9, 1.0, 2.2)
+	end
+	return base
+end
+
 return BossHitboxRules

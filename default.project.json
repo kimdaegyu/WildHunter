@@ -21,6 +21,9 @@
     },
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
+      "Animations": {
+        "$path": "src/ReplicatedStorage/Animations"
+      },
       "Core": {
         "$path": "src/ReplicatedStorage/Core"
       },

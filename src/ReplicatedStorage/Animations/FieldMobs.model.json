@@ -1,0 +1,110 @@
+{
+  "ClassName": "Folder",
+  "Children": [
+    {
+      "Name": "Mob_MossSlime_Idle",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_MossSlime_Walk",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_MossSlime_Attack_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_MossSlime_Hit",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_MossSlime_Death",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_FangBoar_Idle",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_FangBoar_Walk",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_FangBoar_Attack_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_FangBoar_Hit",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_FangBoar_Death",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_CaveStalker_Idle",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_CaveStalker_Walk",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_CaveStalker_Attack_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_CaveStalker_Hit",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_CaveStalker_Death",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "ClassName": "Folder",
+  "Children": [
+    {
+      "Name": "Boss_AshWyvern_Idle",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_Walk",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_ClawSwipe_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_TailSweep_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_LungingBite_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_AshRoarSlam_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_HitFlinch",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_PartBreak",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_Stun_Loop",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_Knockdown_Loop",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Boss_AshWyvern_Death",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    }
+  ]
+}

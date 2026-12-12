@@ -3,6 +3,7 @@
 -- Screen HUD lives on ResponsiveCanvas. Damage numbers use stud-scaled BillboardGuis.
 
 local ContextActionService = game:GetService("ContextActionService")
+local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -19,6 +20,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BossHitboxRules = require(ReplicatedStorage.Shared.Rules.BossHitboxRules)
+local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
 local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
@@ -33,47 +35,6 @@ local UITheme = require(script.Parent.UI.UITheme)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
 
-local HOLD_SEC = 0.18
-local BOSS_BODY_RADIUS = 8
-local DEFAULT_STRIKE_WIDTH_DEG = 90
-local STRIKE_MIN_WIDTH = 3
-local STRIKE_BELOW_STUDS = 1.5
-local STRIKE_ABOVE_STUDS = 4.5
-local STRIKE_AERIAL_BONUS_STUDS = 4
-local STRIKE_BACK_PAD_STUDS = 1
-local PART_BREAK_HITSTOP_SEC = 0.10
-local PART_NAME_KEYS: { [string]: string } = {
-	Head = LocalizationKeys.Boss_Part_Head,
-	Back = LocalizationKeys.Boss_Part_Back,
-	Tail = LocalizationKeys.Boss_Part_Tail,
-	Leg = LocalizationKeys.Boss_Part_Leg,
-	Horn = LocalizationKeys.Boss_Part_Horn,
-	Wing = LocalizationKeys.Boss_Part_Wing,
-}
-local SEAL_SHATTER_VFX: { [string]: string } = {
-	Head = "VFX_Seal_HeadCrown",
-	Back = "VFX_Seal_BackChains",
-	Tail = "VFX_Seal_TailShackle",
-}
-
--- Reused across every strike scan (never allocated per frame); the filter list is refreshed per call.
-local bossOverlapParams = OverlapParams.new()
-bossOverlapParams.FilterType = Enum.RaycastFilterType.Include
-bossOverlapParams.RespectCanCollide = false
-bossOverlapParams.MaxParts = 64
-local DUMMY_HIT_VFX_RADIUS = 8
-local POPUP_LIFE = 0.75
-local SLASH_LIFE = 0.16
-local WEAPONS: { CombatActionFSM.WeaponType } = { "Greatsword", "Hammer", "DualBlades", "Staff" }
-local WEAPON_KEYS: { [CombatActionFSM.WeaponType]: string } = {
-	Greatsword = LocalizationKeys.Weapon_IronGreatsword_Name,
-	Hammer = LocalizationKeys.Weapon_IronHammer_Name,
-	DualBlades = LocalizationKeys.Weapon_TwinIronDaggers_Name,
-	Staff = LocalizationKeys.Weapon_OakStaff_Name,
-}
-local WEAPON_BADGES = { "1", "2", "3", "4" }
-local WEAPON_KEYS_CODES = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four }
-
 type SkillBind = {
 	input: CombatActionFSM.InputType,
 	key: string,
@@ -81,6 +42,91 @@ type SkillBind = {
 	code: Enum.KeyCode,
 	variant: UIThemeTokens.ButtonVariant,
 }
+
+-- Packed into one table so this LocalScript stays under Luau's 200 local-register limit.
+local C = {
+	HOLD_SEC = 0.18,
+	BOSS_BODY_RADIUS = 8,
+	DEFAULT_STRIKE_WIDTH_DEG = 90,
+	STRIKE_MIN_WIDTH = 3,
+	STRIKE_BELOW_STUDS = 1.5,
+	STRIKE_ABOVE_STUDS = 4.5,
+	STRIKE_AERIAL_BONUS_STUDS = 4,
+	STRIKE_BACK_PAD_STUDS = 1,
+	PART_BREAK_HITSTOP_SEC = 0.10,
+	PART_NAME_KEYS = {
+		Head = LocalizationKeys.Boss_Part_Head,
+		Back = LocalizationKeys.Boss_Part_Back,
+		Tail = LocalizationKeys.Boss_Part_Tail,
+		Leg = LocalizationKeys.Boss_Part_Leg,
+		Horn = LocalizationKeys.Boss_Part_Horn,
+		Wing = LocalizationKeys.Boss_Part_Wing,
+	} :: { [string]: string },
+	SEAL_SHATTER_VFX = {
+		Head = "VFX_Seal_HeadCrown",
+		Back = "VFX_Seal_BackChains",
+		Tail = "VFX_Seal_TailShackle",
+	} :: { [string]: string },
+	DUMMY_HIT_VFX_RADIUS = 8,
+	POPUP_LIFE = 0.75,
+	PREDICTED_HIT_WINDOW_SEC = 0.35,
+	WEAPONS = { "Greatsword", "Hammer", "DualBlades", "Staff" } :: { CombatActionFSM.WeaponType },
+	WEAPON_KEYS = {
+		Greatsword = LocalizationKeys.Weapon_IronGreatsword_Name,
+		Hammer = LocalizationKeys.Weapon_IronHammer_Name,
+		DualBlades = LocalizationKeys.Weapon_TwinIronDaggers_Name,
+		Staff = LocalizationKeys.Weapon_OakStaff_Name,
+	} :: { [CombatActionFSM.WeaponType]: string },
+	WEAPON_BADGES = { "1", "2", "3", "4" },
+	WEAPON_KEYS_CODES = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four },
+	CHARGE_FLASH_SEC = 0.14,
+	FALLBACK_BOSS_CORE_RADIUS = 4.8,
+	BOSS_SOFT_BODY_MAX_DY = 18,
+	BOSS_SOFT_BODY_BLEND_RATE = 24,
+	BOSS_FADE_REBUILD_SEC = 1,
+	DRAWN_RUN_ANIM_SPEED = 1.2,
+	CHARGE_STAGE_SLOTS = { "Charge1", "Charge2" } :: { CombatActionFSM.MoveSlot },
+	HUD = ResponsiveUiRules.COMBAT_HUD,
+	TEXT_COLOR = UITheme.color(UIThemeTokens.COLORS.TextPrimary),
+	GOLD_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentGold),
+	CYAN_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentCyan),
+	AMBER_COLOR = Color3.fromRGB(245, 158, 11),
+	CRIMSON_COLOR = Color3.fromRGB(239, 68, 68),
+	DARK_COLOR = UITheme.color(UIThemeTokens.COLORS.StrokeDark),
+	INSET_COLOR = UITheme.color(UIThemeTokens.COLORS.SurfaceInset),
+	SKILLS = {
+		{
+			input = "Special",
+			key = LocalizationKeys.Combat_Special_Btn,
+			badge = "Q",
+			code = Enum.KeyCode.Q,
+			variant = "Reward",
+		},
+		{
+			input = "Skill1",
+			key = LocalizationKeys.Combat_Skill1_Btn,
+			badge = "E",
+			code = Enum.KeyCode.E,
+			variant = "Action",
+		},
+		{
+			input = "Skill2",
+			key = LocalizationKeys.Combat_Skill2_Btn,
+			badge = "R",
+			code = Enum.KeyCode.R,
+			variant = "Primary",
+		},
+	} :: { SkillBind },
+}
+
+-- Reused across every strike scan (never allocated per frame); the filter list is refreshed per call.
+local bossOverlapParams = OverlapParams.new()
+bossOverlapParams.FilterType = Enum.RaycastFilterType.Include
+bossOverlapParams.RespectCanCollide = false
+bossOverlapParams.MaxParts = 64
+local bossSweepParams = RaycastParams.new()
+bossSweepParams.FilterType = Enum.RaycastFilterType.Include
+bossSweepParams.IgnoreWater = true
 
 type Popup = {
 	part: Part,
@@ -90,46 +136,19 @@ type Popup = {
 	active: boolean,
 }
 
-type Slash = {
-	part: Part,
-	born: number,
+type ActiveBladeSweep = {
+	slot: CombatActionFSM.MoveSlot,
+	serial: number,
+	hitIndex: number,
+	chargeDamageMult: number,
+	endElapsed: number,
+	prevSamples: { Vector3 }?,
+	resolved: boolean,
 }
 
-local TEXT_COLOR = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
-local GOLD_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentGold)
-local CYAN_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentCyan)
-local AMBER_COLOR = Color3.fromRGB(245, 158, 11)
-local CRIMSON_COLOR = Color3.fromRGB(239, 68, 68)
-local CHARGE_FLASH_SEC = 0.14
-local DARK_COLOR = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
-local INSET_COLOR = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
-
-local SKILLS: { SkillBind } = {
-	{
-		input = "Special",
-		key = LocalizationKeys.Combat_Special_Btn,
-		badge = "Q",
-		code = Enum.KeyCode.Q,
-		variant = "Reward",
-	},
-	{
-		input = "Skill1",
-		key = LocalizationKeys.Combat_Skill1_Btn,
-		badge = "E",
-		code = Enum.KeyCode.E,
-		variant = "Action",
-	},
-	{
-		input = "Skill2",
-		key = LocalizationKeys.Combat_Skill2_Btn,
-		badge = "R",
-		code = Enum.KeyCode.R,
-		variant = "Primary",
-	},
-}
-
-local HUD = ResponsiveUiRules.COMBAT_HUD
 local player = Players.LocalPlayer
+local Present = {}
+local Hud = {}
 local playerGui = player:WaitForChild("PlayerGui")
 
 local function constNumber(rows: { { [string]: string } }, key: string, fallback: number): number
@@ -169,6 +188,7 @@ local pressConsumed = false
 local heldInput: InputObject? = nil
 -- Multi-hit tick bookkeeping: one attackSerial per attack activation, hitIndex 1..move.hitCount per tick.
 local attackSerial = 0
+local lastSwingVisualSerial = -1
 local firedSerial = -1
 local firedIndex = 0
 local pendingHitTicks: { number } = {}
@@ -188,13 +208,25 @@ local ccGroundY = 0
 local activeTrack: AnimationTrack? = nil
 local carryTrack: AnimationTrack? = nil
 local carryClipName: string? = nil
+local stanceTrack: AnimationTrack? = nil
+local stanceClipName: string? = nil
 local activeAttackClip = false
+local activeBaseTrackSpeed = 1
+local lastAppliedTrackSpeed = 1
+local weaponTrailOn = false
 local hitstopUntil = 0
 local hitstopActive = false
+local activeBladeSweep: ActiveBladeSweep? = nil
+local predictedHitPending = 0
+local predictedHitExpireAt = 0
 local markerConns: { RBXScriptConnection } = {}
 local combatAction: RemoteEvent? = nil
 local animationCache: { [string]: Animation } = {}
 local textSignature = ""
+local bossFadeModel: Model? = nil
+local bossFadeParts: { BasePart } = {}
+local bossFadeAlpha = 0
+local bossFadeRebuildAt = 0
 
 local function isCarryingCage(): boolean
 	return player:GetAttribute("CarryingCage") == true
@@ -291,6 +323,9 @@ type BossStrikeResult = {
 	partId: string?,
 	-- False when neither a part nor the boss body is within the strike volume / reach.
 	hit: boolean,
+	hitPos: Vector3?,
+	hitZone: "Weak" | "Normal" | "Armored",
+	isBroken: boolean,
 }
 
 local function isFiniteNumber(value: number?): boolean
@@ -317,7 +352,7 @@ local function computeStrikeBox(
 	move: CombatActionFSM.MoveConfig?
 ): (CFrame, Vector3, Vector3)
 	local range = CombatTableLoader.reachFor(weaponType)
-	local widthDeg = DEFAULT_STRIKE_WIDTH_DEG
+	local widthDeg = C.DEFAULT_STRIKE_WIDTH_DEG
 	local aerial = weaponType == "Staff"
 	if move ~= nil then
 		if isFiniteNumber(move.hitboxRange) and (move.hitboxRange :: number) > 0 then
@@ -331,10 +366,10 @@ local function computeStrikeBox(
 		end
 	end
 	local halfAngle = math.rad(math.clamp(widthDeg, 10, 170) * 0.5)
-	local width = math.clamp(2 * range * math.tan(halfAngle), STRIKE_MIN_WIDTH, range * 2.5 + STRIKE_MIN_WIDTH)
-	local below = STRIKE_BELOW_STUDS
-	local above = STRIKE_ABOVE_STUDS + (if aerial then STRIKE_AERIAL_BONUS_STUDS else 0)
-	local depth = range + STRIKE_BACK_PAD_STUDS
+	local width = math.clamp(2 * range * math.tan(halfAngle), C.STRIKE_MIN_WIDTH, range * 2.5 + C.STRIKE_MIN_WIDTH)
+	local below = C.STRIKE_BELOW_STUDS
+	local above = C.STRIKE_ABOVE_STUDS + (if aerial then C.STRIKE_AERIAL_BONUS_STUDS else 0)
+	local depth = range + C.STRIKE_BACK_PAD_STUDS
 	local origin = root.Position
 	local flatFacing = Vector3.new(facing.X, 0, facing.Z)
 	if flatFacing.Magnitude < 1e-4 then
@@ -342,7 +377,7 @@ local function computeStrikeBox(
 	else
 		flatFacing = flatFacing.Unit
 	end
-	local centerOffset = range * 0.5 - STRIKE_BACK_PAD_STUDS * 0.5
+	local centerOffset = range * 0.5 - C.STRIKE_BACK_PAD_STUDS * 0.5
 	local center = Vector3.new(origin.X, origin.Y + (above - below) * 0.5, origin.Z) + flatFacing * centerOffset
 	local boxCFrame = CFrame.lookAt(center, center + flatFacing)
 	return boxCFrame, Vector3.new(width, below + above, depth), flatFacing
@@ -360,20 +395,30 @@ local function detectOverlappedBossPart(
 	bossOverlapParams.FilterDescendantsInstances = { boss }
 	local overlapped = Workspace:GetPartBoundsInBox(boxCFrame, boxSize, bossOverlapParams)
 	local candidates: { BossHitboxRules.PartHitCandidate } = {}
+	local candidateMeta: { [string]: { pos: Vector3, hitZone: "Weak" | "Normal" | "Armored", isBroken: boolean } } = {}
 	local touchedBody = false
+	local touchedBodyPos: Vector3? = nil
 	for _, part in overlapped do
 		local partId = part:GetAttribute("BreakPartId")
 		if type(partId) == "string" and partId ~= "" then
 			local ratio = part:GetAttribute("BreakThresholdRatio")
+			local hitZone = readHitZone(part)
+			local isBroken = part:GetAttribute("PartBroken") == true
 			table.insert(candidates, {
 				partId = partId,
 				partPos = toVec3(part.Position),
-				hitZone = readHitZone(part),
+				hitZone = hitZone,
 				isBreakable = type(ratio) == "number" and ratio > 0,
-				isBroken = part:GetAttribute("PartBroken") == true,
+				isBroken = isBroken,
 			})
+			if candidateMeta[partId] == nil then
+				candidateMeta[partId] = { pos = part.Position, hitZone = hitZone, isBroken = isBroken }
+			end
 		else
 			touchedBody = true
+			if touchedBodyPos == nil then
+				touchedBodyPos = part.Position
+			end
 		end
 	end
 	if #candidates > 0 then
@@ -384,18 +429,147 @@ local function detectOverlappedBossPart(
 			toVec3(boxCFrame.Position)
 		)
 		if winner ~= nil then
-			return { partId = winner.partId, hit = true }
+			local meta = candidateMeta[winner.partId]
+			return {
+				partId = winner.partId,
+				hit = true,
+				hitPos = if meta ~= nil then meta.pos else bossRoot.Position,
+				hitZone = if meta ~= nil then meta.hitZone else "Normal",
+				isBroken = if meta ~= nil then meta.isBroken else false,
+			}
 		end
 	end
 	if touchedBody then
-		return { partId = nil, hit = true }
+		return {
+			partId = nil,
+			hit = true,
+			hitPos = touchedBodyPos or bossRoot.Position,
+			hitZone = "Normal",
+			isBroken = false,
+		}
 	end
 	-- Body fallback: root / torso inside reach (the server clamps to the boss body radius as well).
-	local reach = CombatTableLoader.reachFor(weaponType) + BOSS_BODY_RADIUS
+	local reach = CombatTableLoader.reachFor(weaponType) + C.BOSS_BODY_RADIUS
 	if flatDistance(root.Position, bossRoot.Position) <= reach then
-		return { partId = nil, hit = true }
+		return {
+			partId = nil,
+			hit = true,
+			hitPos = bossRoot.Position,
+			hitZone = "Normal",
+			isBroken = false,
+		}
 	end
-	return { partId = nil, hit = false }
+	return { partId = nil, hit = false, hitPos = nil, hitZone = "Normal", isBroken = false }
+end
+
+local function findWeaponBladeAttachments(character: Model?): (Attachment?, Attachment?)
+	if character == nil then
+		return nil, nil
+	end
+	local startAtt = character:FindFirstChild("TrailStart", true)
+	local endAtt = character:FindFirstChild("TrailEnd", true)
+	if startAtt ~= nil and endAtt ~= nil and startAtt:IsA("Attachment") and endAtt:IsA("Attachment") then
+		return startAtt, endAtt
+	end
+	return nil, nil
+end
+
+local function sampleBladeWorldPoints(startAtt: Attachment, endAtt: Attachment): ({ Vector3 }, number)
+	local hilt = startAtt.WorldPosition
+	local tip = endAtt.WorldPosition
+	local raw = BossHitboxRules.sampleBladePoints(toVec3(hilt), toVec3(tip), 3)
+	local points: { Vector3 } = {}
+	for index, pt in raw do
+		points[index] = Vector3.new(pt.x, pt.y, pt.z)
+	end
+	return points, (tip - hilt).Magnitude
+end
+
+-- Sweeps the live blade segment (TrailStart -> TrailEnd) against the boss with lightweight spherecasts so impacts
+-- register on the exact frame and 3D point where the blade meets the monster.
+local function sweepBladeAgainstBoss(
+	boss: Model,
+	root: BasePart,
+	facing: Vector3,
+	move: CombatActionFSM.MoveConfig?,
+	prevSamples: { Vector3 }?,
+	currSamples: { Vector3 },
+	bladeLength: number
+): BossStrikeResult
+	local radius = BossHitboxRules.computeBladeSweepRadius(bladeLength, if move ~= nil then move.hitCount else 1)
+	bossSweepParams.FilterDescendantsInstances = { boss }
+	bossOverlapParams.FilterDescendantsInstances = { boss }
+	local candidates: { BossHitboxRules.PartHitCandidate } = {}
+	local candidateMeta: { [string]: { pos: Vector3, hitZone: "Weak" | "Normal" | "Armored", isBroken: boolean } } = {}
+	local touchedBody = false
+	local touchedBodyPos: Vector3? = nil
+	local strikeAnchor = currSamples[#currSamples] or root.Position
+
+	local function recordPart(part: BasePart, contact: Vector3)
+		local partId = part:GetAttribute("BreakPartId")
+		if type(partId) == "string" and partId ~= "" then
+			local ratio = part:GetAttribute("BreakThresholdRatio")
+			local hitZone = readHitZone(part)
+			local isBroken = part:GetAttribute("PartBroken") == true
+			table.insert(candidates, {
+				partId = partId,
+				partPos = toVec3(contact),
+				hitZone = hitZone,
+				isBreakable = type(ratio) == "number" and ratio > 0,
+				isBroken = isBroken,
+			})
+			if candidateMeta[partId] == nil then
+				candidateMeta[partId] = { pos = contact, hitZone = hitZone, isBroken = isBroken }
+			end
+		else
+			touchedBody = true
+			if touchedBodyPos == nil then
+				touchedBodyPos = contact
+			end
+		end
+	end
+
+	for index, curr in currSamples do
+		local prev = if prevSamples ~= nil then prevSamples[index] else nil
+		local moved = if prev ~= nil then curr - prev else Vector3.zero
+		if prev ~= nil and moved.Magnitude >= 0.05 then
+			local hitResult = Workspace:Spherecast(prev, radius, moved, bossSweepParams)
+			if hitResult ~= nil and hitResult.Instance:IsA("BasePart") then
+				recordPart(hitResult.Instance, hitResult.Position)
+				strikeAnchor = hitResult.Position
+			end
+		end
+		-- Immediate overlap check catches blades that start inside a hitbox on frame 0 or move slowly.
+		local nearParts = Workspace:GetPartBoundsInRadius(curr, radius * 0.85, bossOverlapParams)
+		for _, part in nearParts do
+			recordPart(part, curr)
+		end
+	end
+
+	if #candidates > 0 then
+		local winner =
+			BossHitboxRules.selectBestPart(candidates, toVec3(root.Position), toVec3(facing), toVec3(strikeAnchor))
+		if winner ~= nil then
+			local meta = candidateMeta[winner.partId]
+			return {
+				partId = winner.partId,
+				hit = true,
+				hitPos = if meta ~= nil then meta.pos else strikeAnchor,
+				hitZone = if meta ~= nil then meta.hitZone else "Normal",
+				isBroken = if meta ~= nil then meta.isBroken else false,
+			}
+		end
+	end
+	if touchedBody then
+		return {
+			partId = nil,
+			hit = true,
+			hitPos = touchedBodyPos or strikeAnchor,
+			hitZone = "Normal",
+			isBroken = false,
+		}
+	end
+	return { partId = nil, hit = false, hitPos = nil, hitZone = "Normal", isBroken = false }
 end
 
 local function desiredDirection(root: BasePart?): SoftAimRules.Vec2
@@ -515,38 +689,9 @@ local fxFolder = Instance.new("Folder")
 fxFolder.Name = "LocalCombatFx"
 fxFolder.Parent = Workspace
 
-local slashes: { Slash } = {}
 local popups: { Popup } = {}
 
-local function spawnSlash(origin: Vector3, direction: Vector3)
-	local flat = Vector3.new(direction.X, 0, direction.Z)
-	if flat.Magnitude < 1e-4 then
-		flat = Vector3.new(0, 0, -1)
-	else
-		flat = flat.Unit
-	end
-	while #slashes >= 8 do
-		local old = table.remove(slashes, 1)
-		if old ~= nil then
-			old.part:Destroy()
-		end
-	end
-	local part = Instance.new("Part")
-	part.Name = "SlashVfx"
-	part.Anchored = true
-	part.CanCollide = false
-	part.CanQuery = false
-	part.CanTouch = false
-	part.Material = Enum.Material.Neon
-	part.Color = GOLD_COLOR
-	part.Transparency = 0.2
-	part.Size = Vector3.new(4.8, 0.22, 1.4)
-	part.CFrame = CFrame.lookAt(origin + Vector3.new(0, 1.5, 0) + flat * 3, origin + Vector3.new(0, 1.5, 0) + flat * 8)
-	part.Parent = fxFolder
-	table.insert(slashes, { part = part, born = os.clock() })
-end
-
-local function makePopup(): Popup
+function Present.makePopup(): Popup
 	local part = Instance.new("Part")
 	part.Name = "DamagePopup"
 	part.Anchored = true
@@ -572,10 +717,10 @@ local function makePopup(): Popup
 	label.Font = Enum.Font.GothamBlack
 	label.Text = ""
 	label.TextScaled = true
-	label.TextColor3 = TEXT_COLOR
+	label.TextColor3 = C.TEXT_COLOR
 	label.TextStrokeTransparency = 1
 	label.AutoLocalize = false
-	UITheme.applyStroke(label, DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	UITheme.applyStroke(label, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
 	label.Parent = gui
 
 	local constraint = Instance.new("UITextSizeConstraint")
@@ -593,10 +738,10 @@ local function makePopup(): Popup
 end
 
 for _ = 1, 12 do
-	table.insert(popups, makePopup())
+	table.insert(popups, Present.makePopup())
 end
 
-local function acquirePopup(): Popup
+function Present.acquirePopup(): Popup
 	local oldest = popups[1]
 	for _, popup in popups do
 		if not popup.active then
@@ -609,20 +754,20 @@ local function acquirePopup(): Popup
 	return oldest
 end
 
-local function showDamage(position: Vector3, amount: number, crit: boolean)
-	local popup = acquirePopup()
+function Present.showDamage(position: Vector3, amount: number, crit: boolean)
+	local popup = Present.acquirePopup()
 	popup.active = true
 	popup.born = os.clock()
 	popup.base = position
 	popup.part.Position = position
 	popup.label.Text = tostring(math.floor(amount + 0.5))
-	popup.label.TextColor3 = if crit then GOLD_COLOR else TEXT_COLOR
+	popup.label.TextColor3 = if crit then C.GOLD_COLOR else C.TEXT_COLOR
 	popup.label.TextTransparency = 0
 	popup.part.Parent = fxFolder
 end
 
-local function showTextPopup(position: Vector3, text: string, color: Color3)
-	local popup = acquirePopup()
+function Present.showTextPopup(position: Vector3, text: string, color: Color3)
+	local popup = Present.acquirePopup()
 	popup.active = true
 	popup.born = os.clock()
 	popup.base = position
@@ -633,20 +778,10 @@ local function showTextPopup(position: Vector3, text: string, color: Color3)
 	popup.part.Parent = fxFolder
 end
 
-local function updateFx(now: number)
-	for index = #slashes, 1, -1 do
-		local slash = slashes[index]
-		local age = now - slash.born
-		if age >= SLASH_LIFE or slash.part.Parent == nil then
-			slash.part:Destroy()
-			table.remove(slashes, index)
-		else
-			slash.part.Transparency = 0.2 + (age / SLASH_LIFE) * 0.8
-		end
-	end
+function Present.updateFx(now: number)
 	for _, popup in popups do
 		if popup.active then
-			local alpha = (now - popup.born) / POPUP_LIFE
+			local alpha = (now - popup.born) / C.POPUP_LIFE
 			if alpha >= 1 then
 				popup.active = false
 				popup.part.Parent = nil
@@ -665,9 +800,20 @@ local function readFinite(value: unknown): number?
 	return nil
 end
 
+function Present.setTrailActive(active: boolean)
+	if weaponTrailOn == active then
+		return
+	end
+	weaponTrailOn = active
+	VfxManager.setWeaponTrail(player.Character, weaponType, active)
+end
+
 local function stopTrack()
-	VfxManager.setWeaponTrail(player.Character, weaponType, false)
+	Present.setTrailActive(false)
 	activeAttackClip = false
+	activeBaseTrackSpeed = 1
+	lastAppliedTrackSpeed = 1
+	activeBladeSweep = nil
 	hitstopActive = false
 	hitstopUntil = 0
 	for _, connection in markerConns do
@@ -698,6 +844,29 @@ end
 local function resolveAnimation(clipName: string): Animation?
 	if clipName == "" then
 		return nil
+	end
+	if RunService:IsStudio() then
+		local cachedLocal = animationCache["__localKFS:" .. clipName]
+		if cachedLocal ~= nil then
+			return cachedLocal
+		end
+		local localFolder = ReplicatedStorage:FindFirstChild("LocalGreatswordKFS")
+		if localFolder ~= nil then
+			local kfs = localFolder:FindFirstChild(clipName, true)
+			if kfs ~= nil and kfs:IsA("KeyframeSequence") then
+				local ok, hashId = pcall(function()
+					return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs)
+				end)
+				if ok and type(hashId) == "string" and hashId ~= "" then
+					local anim = Instance.new("Animation")
+					anim.Name = clipName
+					anim.AnimationId = hashId
+					anim.Parent = script
+					animationCache["__localKFS:" .. clipName] = anim
+					return anim
+				end
+			end
+		end
 	end
 	local folder = ReplicatedStorage:FindFirstChild("Animations")
 	if folder ~= nil then
@@ -741,7 +910,13 @@ end
 local processEvents: (events: { string }, slotAtStart: CombatActionFSM.MoveSlot?) -> ()
 local submit: (inputType: CombatActionFSM.InputType) -> ()
 local onHitWindow: (slot: CombatActionFSM.MoveSlot, serial: number, hitIndex: number) -> ()
-local playClip: (clipName: string, slot: CombatActionFSM.MoveSlot?) -> boolean
+local applyHitstop: (hitstop: CombatFeelRules.HitstopSpec) -> ()
+local playClip: (
+	clipName: string,
+	slot: CombatActionFSM.MoveSlot?,
+	targetDurationSec: number?,
+	speedMult: number?
+) -> boolean
 
 local function attackSpeedMult(): number
 	local value = config.modifiers.attackSpeedMult
@@ -751,106 +926,148 @@ local function attackSpeedMult(): number
 	return value
 end
 
--- Arms the multi-hit schedule for a freshly started attack. Tick 1 is driven by the HitStart event / marker;
--- ticks 2..HitCount fire from advanceHitTicks as the move clock (scaled by attack speed) crosses them.
-local function beginAttackTicks(move: CombatActionFSM.MoveConfig)
-	attackSerial += 1
-	local hitCount = if isFiniteNumber(move.hitCount) then math.max(1, math.floor(move.hitCount :: number)) else 1
-	local times = BossHitboxRules.computeHitTickTimes(move.hitStartSec, move.hitEndSec, hitCount)
+local function desiredAttackTrackSpeed(): number
+	if not activeAttackClip or fsmState.phase ~= "Attacking" or fsmState.activeMove == nil then
+		return activeBaseTrackSpeed
+	end
+	local move = config.moves[fsmState.activeMove]
+	if move == nil then
+		return activeBaseTrackSpeed
+	end
 	local speed = attackSpeedMult()
-	table.clear(pendingHitTicks)
-	for index, seconds in times do
-		pendingHitTicks[index] = seconds / speed
-	end
-	nextTickIndex = 1
+	local curveMult = AnimationContractRules.computeAttackSpeedCurveMult(
+		weaponType,
+		fsmState.phaseElapsed * speed,
+		move.hitStartSec,
+		move.hitEndSec,
+		move.recoveryEndSec
+	)
+	return math.clamp(activeBaseTrackSpeed * curveMult, 0.25, 4.0)
 end
 
--- HitStart (FSM event or animation marker) always means tick 1; duplicates are dropped by onHitWindow.
-local function onHitStart(slot: CombatActionFSM.MoveSlot)
-	onHitWindow(slot, attackSerial, 1)
-	if nextTickIndex < 2 then
-		nextTickIndex = 2
+local function triggerPredictedImpact(
+	slot: CombatActionFSM.MoveSlot,
+	move: CombatActionFSM.MoveConfig?,
+	contactPos: Vector3,
+	hitZone: "Weak" | "Normal" | "Armored",
+	isBroken: boolean
+)
+	local settings = ClientSettingsStore.get()
+	local effectiveWeak = hitZone == "Weak" or (hitZone == "Armored" and isBroken)
+	local moveHitstop = if move ~= nil then move.hitstopSec else nil
+	local hitstop = CombatFeelRules.getHitstopForHitZone(moveHitstop, hitZone, isBroken, false, settings.reducedVfx)
+	applyHitstop(hitstop)
+	local preset = if move ~= nil and type(move.cameraShakePreset) == "string"
+		then move.cameraShakePreset
+		elseif effectiveWeak then "Medium"
+		else "Light"
+	if hitZone == "Armored" and not isBroken then
+		CameraShakeDriver.triggerPreset("Light")
+		CameraShakeDriver.triggerFovPunch("Light")
+	else
+		CameraShakeDriver.triggerPreset(preset)
+		CameraShakeDriver.triggerFovPunch(preset)
 	end
+	VfxManager.playAt(VfxContractRules.resolveHitVfx(false, effectiveWeak, false), CFrame.new(contactPos))
+	local cue: CombatFeelRules.SfxCueId = if hitZone == "Armored" and not isBroken
+		then "HitLight"
+		elseif
+			slot == "Charge1"
+			or slot == "Charge2"
+			or slot == "Charge3"
+			or slot == "Special"
+			or effectiveWeak
+		then "HitHeavy"
+		else "HitLight"
+	SoundManager.playCue(cue, { volumeMult = 1.0, position = contactPos })
+	predictedHitPending += 1
+	predictedHitExpireAt = os.clock() + C.PREDICTED_HIT_WINDOW_SEC
 end
 
-local function advanceHitTicks()
-	local slot = fsmState.activeMove
-	if fsmState.phase ~= "Attacking" or slot == nil then
-		return
-	end
-	while
-		nextTickIndex >= 2
-		and nextTickIndex <= #pendingHitTicks
-		and fsmState.phaseElapsed >= pendingHitTicks[nextTickIndex]
-	do
-		local index = nextTickIndex
-		nextTickIndex += 1
-		onHitWindow(slot, attackSerial, index)
-	end
-end
-
-onHitWindow = function(slot: CombatActionFSM.MoveSlot, serial: number, hitIndex: number)
-	if isCarryingCage() or serial ~= attackSerial then
-		return
-	end
-	if firedSerial == serial and firedIndex >= hitIndex then
-		return
-	end
-	firedSerial = serial
-	firedIndex = hitIndex
-	player:SetAttribute("CombatHitActive", true)
-	local _, root = currentBody()
-	if root == nil then
-		return
-	end
-	if hitIndex == 1 then
-		fsmState = CombatActionFSM.applyGaugeOnHit(fsmState, config, slot)
-	end
-	local facing = fsmState.facing
-	spawnSlash(root.Position, Vector3.new(facing.x, 0, facing.z))
+local function commitBossStrike(
+	slot: CombatActionFSM.MoveSlot,
+	serial: number,
+	hitIndex: number,
+	chargeDamageMult: number,
+	move: CombatActionFSM.MoveConfig?,
+	strike: BossStrikeResult
+)
 	local action = combatAction
 	if action == nil then
 		return
 	end
-	local chargeDamageMult = fsmState.lastChargeDamageMult
-	local move = config.moves[slot]
-	local boss, bossRoot = findLiveBoss(root.Position)
-	if boss ~= nil and bossRoot ~= nil then
-		-- Each tick re-samples the live 3D overlap, so a moving multi-hit can strike a different part per tick.
-		local strike = detectOverlappedBossPart(boss, bossRoot, root, Vector3.new(facing.x, 0, facing.z), move)
-		if strike.hit then
-			local payload: { [string]: any } = {
-				moveSlot = slot,
-				chargeDamageMult = chargeDamageMult,
-				attackSerial = serial,
-				hitIndex = hitIndex,
-			}
-			if strike.partId ~= nil then
-				payload.partId = strike.partId
-			end
-			action:FireServer("HitBoss", payload)
-			return
+	local payload: { [string]: any } = {
+		moveSlot = slot,
+		chargeDamageMult = chargeDamageMult,
+		attackSerial = serial,
+		hitIndex = hitIndex,
+	}
+	if strike.partId ~= nil then
+		payload.partId = strike.partId
+	end
+	if strike.hitPos ~= nil then
+		payload.hitX = strike.hitPos.X
+		payload.hitY = strike.hitPos.Y
+		payload.hitZ = strike.hitPos.Z
+		triggerPredictedImpact(slot, move, strike.hitPos, strike.hitZone, strike.isBroken)
+		local _, root = currentBody()
+		local boss = findLiveBoss(if root ~= nil then root.Position else strike.hitPos)
+		if boss ~= nil then
+			local settings = ClientSettingsStore.get()
+			local effectiveWeak = strike.hitZone == "Weak" or (strike.hitZone == "Armored" and strike.isBroken)
+			VfxManager.flashModel(
+				boss,
+				VfxContractRules.resolveHitFlashSpec(false, effectiveWeak, false, settings.reducedVfx)
+			)
 		end
+	end
+	action:FireServer("HitBoss", payload)
+end
+
+local function resolveNonBossTargets(
+	slot: CombatActionFSM.MoveSlot,
+	serial: number,
+	hitIndex: number,
+	chargeDamageMult: number,
+	root: BasePart,
+	facing: SoftAimRules.Vec2,
+	move: CombatActionFSM.MoveConfig?
+)
+	local action = combatAction
+	if action == nil then
+		return
 	end
 	local cleave = CombatTableLoader.cleaveSpecFor(weaponType, slot)
 	local cleaveReach = cleave.range + 4
+	local settings = ClientSettingsStore.get()
+	local struckMob = false
 	for _, mob in collectLiveFieldMobs(root.Position) do
 		local mobRoot = mob.PrimaryPart or mob:FindFirstChild("HumanoidRootPart")
 		if mobRoot ~= nil and mobRoot:IsA("BasePart") then
 			local dx = root.Position.X - mobRoot.Position.X
 			local dz = root.Position.Z - mobRoot.Position.Z
 			if dx * dx + dz * dz <= cleaveReach * cleaveReach then
-				action:FireServer("HitMobs", {
-					moveSlot = slot,
-					dirX = facing.x,
-					dirZ = facing.z,
-					chargeDamageMult = chargeDamageMult,
-					attackSerial = serial,
-					hitIndex = hitIndex,
-				})
-				return
+				VfxManager.flashModel(
+					mob,
+					VfxContractRules.resolveHitFlashSpec(false, false, false, settings.reducedVfx)
+				)
+				if not struckMob then
+					struckMob = true
+					triggerPredictedImpact(slot, move, mobRoot.Position, "Normal", false)
+					action:FireServer("HitMobs", {
+						moveSlot = slot,
+						dirX = facing.x,
+						dirZ = facing.z,
+						chargeDamageMult = chargeDamageMult,
+						attackSerial = serial,
+						hitIndex = hitIndex,
+					})
+				end
 			end
 		end
+	end
+	if struckMob then
+		return
 	end
 	local pvpReach = CombatTableLoader.reachFor(weaponType) + 4
 	local nearest: LobbyPvpCandidate? = nil
@@ -880,6 +1097,7 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot, serial: number, hitIndex:
 		and math.abs(dummy.Position.Y - root.Position.Y) <= 80
 		and withinReach(root.Position, dummy.Position)
 	then
+		triggerPredictedImpact(slot, move, dummy.Position, "Normal", false)
 		action:FireServer("HitDummy", {
 			moveSlot = slot,
 			chargeDamageMult = chargeDamageMult,
@@ -889,7 +1107,188 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot, serial: number, hitIndex:
 	end
 end
 
-local function ensureHighlight(existing: Highlight?, name: string, fill: Color3, fillTransparency: number): Highlight?
+local function stepBladeSweep(forceFallback: boolean)
+	local sweep = activeBladeSweep
+	if sweep == nil or sweep.resolved then
+		return
+	end
+	if isCarryingCage() or sweep.serial ~= attackSerial then
+		sweep.resolved = true
+		activeBladeSweep = nil
+		return
+	end
+	local _, root = currentBody()
+	if root == nil then
+		sweep.resolved = true
+		activeBladeSweep = nil
+		return
+	end
+	local move = config.moves[sweep.slot]
+	local facing = fsmState.facing
+	local facingVec = Vector3.new(facing.x, 0, facing.z)
+	local boss, bossRoot = findLiveBoss(root.Position)
+	local startAtt, endAtt = findWeaponBladeAttachments(player.Character)
+	if boss ~= nil and bossRoot ~= nil and startAtt ~= nil and endAtt ~= nil then
+		local currSamples, bladeLength = sampleBladeWorldPoints(startAtt, endAtt)
+		local strike = sweepBladeAgainstBoss(boss, root, facingVec, move, sweep.prevSamples, currSamples, bladeLength)
+		sweep.prevSamples = currSamples
+		if strike.hit then
+			sweep.resolved = true
+			activeBladeSweep = nil
+			commitBossStrike(sweep.slot, sweep.serial, sweep.hitIndex, sweep.chargeDamageMult, move, strike)
+			return
+		end
+	end
+	local windowClosed = forceFallback
+		or fsmState.phase ~= "Attacking"
+		or fsmState.activeMove ~= sweep.slot
+		or fsmState.phaseElapsed >= sweep.endElapsed
+	if windowClosed then
+		sweep.resolved = true
+		activeBladeSweep = nil
+		if boss ~= nil and bossRoot ~= nil then
+			local fallbackStrike = detectOverlappedBossPart(boss, bossRoot, root, facingVec, move)
+			if fallbackStrike.hit then
+				commitBossStrike(sweep.slot, sweep.serial, sweep.hitIndex, sweep.chargeDamageMult, move, fallbackStrike)
+				return
+			end
+		end
+		resolveNonBossTargets(sweep.slot, sweep.serial, sweep.hitIndex, sweep.chargeDamageMult, root, facing, move)
+	end
+end
+
+-- Arms the multi-hit schedule for a freshly started attack. Tick 1 is driven by the HitStart event / marker;
+-- ticks 2..HitCount fire from advanceHitTicks as the move clock (scaled by attack speed) crosses them.
+local function beginAttackTicks(move: CombatActionFSM.MoveConfig)
+	attackSerial += 1
+	activeBladeSweep = nil
+	local hitCount = if isFiniteNumber(move.hitCount) then math.max(1, math.floor(move.hitCount :: number)) else 1
+	local times = BossHitboxRules.computeHitTickTimes(move.hitStartSec, move.hitEndSec, hitCount)
+	local speed = attackSpeedMult()
+	table.clear(pendingHitTicks)
+	for index, seconds in times do
+		pendingHitTicks[index] = seconds / speed
+	end
+	nextTickIndex = 1
+end
+
+-- HitStart (FSM event or animation marker) always means tick 1; duplicates are dropped by onHitWindow.
+local function playSwingVisuals(slot: CombatActionFSM.MoveSlot)
+	if isCarryingCage() or lastSwingVisualSerial == attackSerial then
+		return
+	end
+	lastSwingVisualSerial = attackSerial
+	local _, root = currentBody()
+	if root == nil then
+		return
+	end
+	local settings = ClientSettingsStore.get()
+	local facing = fsmState.facing
+	local slashSpec = VfxContractRules.resolveSlashArcSpec(weaponType, slot, settings.reducedVfx)
+	if slashSpec ~= nil then
+		local origin = root.Position + Vector3.new(0, 0.35, 0)
+		local lookAt = root.Position + Vector3.new(facing.x, 0.35, facing.z)
+		VfxManager.playSlashArc(CFrame.lookAt(origin, lookAt), slashSpec)
+	end
+	local swing = CombatFeelRules.getSwingAudioSpec(weaponType, slot)
+	if swing ~= nil then
+		SoundManager.playCue(swing.cueId, { volumeMult = swing.volumeMult, playbackSpeed = swing.playbackSpeed })
+	end
+end
+
+-- HitStart (FSM event or animation marker) always means tick 1; duplicates are dropped by onHitWindow.
+local function onHitStart(slot: CombatActionFSM.MoveSlot)
+	onHitWindow(slot, attackSerial, 1)
+	if nextTickIndex < 2 then
+		nextTickIndex = 2
+	end
+	playSwingVisuals(slot)
+end
+
+local function advanceHitTicks()
+	local slot = fsmState.activeMove
+	if fsmState.phase ~= "Attacking" or slot == nil then
+		if activeBladeSweep ~= nil then
+			stepBladeSweep(true)
+		end
+		return
+	end
+	while
+		nextTickIndex >= 2
+		and nextTickIndex <= #pendingHitTicks
+		and fsmState.phaseElapsed >= pendingHitTicks[nextTickIndex]
+	do
+		if activeBladeSweep ~= nil then
+			stepBladeSweep(true)
+		end
+		local index = nextTickIndex
+		nextTickIndex += 1
+		onHitWindow(slot, attackSerial, index)
+	end
+	if activeBladeSweep ~= nil then
+		stepBladeSweep(false)
+	end
+end
+
+onHitWindow = function(slot: CombatActionFSM.MoveSlot, serial: number, hitIndex: number)
+	if isCarryingCage() or serial ~= attackSerial then
+		return
+	end
+	if firedSerial == serial and firedIndex >= hitIndex then
+		return
+	end
+	firedSerial = serial
+	firedIndex = hitIndex
+	player:SetAttribute("CombatHitActive", true)
+	Present.setTrailActive(true)
+	local _, root = currentBody()
+	if root == nil then
+		return
+	end
+	if hitIndex == 1 then
+		fsmState = CombatActionFSM.applyGaugeOnHit(fsmState, config, slot)
+	end
+	local facing = fsmState.facing
+	local chargeDamageMult = fsmState.lastChargeDamageMult
+	local move = config.moves[slot]
+	local boss, bossRoot = findLiveBoss(root.Position)
+	local startAtt, endAtt = findWeaponBladeAttachments(player.Character)
+	if
+		boss ~= nil
+		and bossRoot ~= nil
+		and move ~= nil
+		and weaponType ~= "Staff"
+		and slot ~= "Tackle"
+		and startAtt ~= nil
+		and endAtt ~= nil
+	then
+		local speed = attackSpeedMult()
+		local nextTickAt = pendingHitTicks[hitIndex + 1]
+		local windowEnd = if nextTickAt ~= nil then nextTickAt else (move.hitEndSec / speed)
+		activeBladeSweep = {
+			slot = slot,
+			serial = serial,
+			hitIndex = hitIndex,
+			chargeDamageMult = chargeDamageMult,
+			endElapsed = math.max(fsmState.phaseElapsed + 0.03, windowEnd),
+			prevSamples = nil,
+			resolved = false,
+		}
+		stepBladeSweep(false)
+		return
+	end
+	if boss ~= nil and bossRoot ~= nil then
+		-- Non-blade moves (Tackle / Staff / whitebox) fall back to the 3D strike volume immediately.
+		local strike = detectOverlappedBossPart(boss, bossRoot, root, Vector3.new(facing.x, 0, facing.z), move)
+		if strike.hit then
+			commitBossStrike(slot, serial, hitIndex, chargeDamageMult, move, strike)
+			return
+		end
+	end
+	resolveNonBossTargets(slot, serial, hitIndex, chargeDamageMult, root, facing, move)
+end
+
+function Present.ensureHighlight(existing: Highlight?, name: string, fill: Color3, fillTransparency: number): Highlight?
 	local character = player.Character
 	if character == nil then
 		return nil
@@ -903,7 +1302,7 @@ local function ensureHighlight(existing: Highlight?, name: string, fill: Color3,
 	local created = Instance.new("Highlight")
 	created.Name = name
 	created.FillColor = fill
-	created.OutlineColor = DARK_COLOR
+	created.OutlineColor = C.DARK_COLOR
 	created.FillTransparency = fillTransparency
 	created.OutlineTransparency = 0.15
 	created.Enabled = false
@@ -911,7 +1310,7 @@ local function ensureHighlight(existing: Highlight?, name: string, fill: Color3,
 	return created
 end
 
-local function setSuperArmorVisual(active: boolean)
+function Present.setSuperArmorVisual(active: boolean)
 	player:SetAttribute("CombatSuperArmor", active)
 	if not active then
 		if superArmorHighlight ~= nil then
@@ -919,32 +1318,54 @@ local function setSuperArmorVisual(active: boolean)
 		end
 		return
 	end
-	superArmorHighlight = ensureHighlight(superArmorHighlight, "CombatSuperArmor", AMBER_COLOR, 0.6)
+	superArmorHighlight = Present.ensureHighlight(superArmorHighlight, "CombatSuperArmor", C.AMBER_COLOR, 0.6)
 	if superArmorHighlight ~= nil then
 		superArmorHighlight.Enabled = true
 	end
 end
 
-local function clearFlash()
+function Present.clearFlash()
 	flashUntil = 0
 	if flashHighlight ~= nil then
 		flashHighlight.Enabled = false
 	end
 end
 
-local function flashCharge(color: Color3)
+function Present.flashCharge(color: Color3)
 	if ClientSettingsStore.get().reducedVfx then
 		return
 	end
-	flashHighlight = ensureHighlight(flashHighlight, "CombatChargeFlash", color, 0.35)
+	flashHighlight = Present.ensureHighlight(flashHighlight, "CombatChargeFlash", color, 0.35)
 	if flashHighlight ~= nil then
 		flashHighlight.FillColor = color
 		flashHighlight.Enabled = true
-		flashUntil = os.clock() + CHARGE_FLASH_SEC
+		flashUntil = os.clock() + C.CHARGE_FLASH_SEC
 	end
 end
 
-local function popupAbovePlayer(text: string, color: Color3)
+function Present.triggerChargeStageFeedback(stage: number, isOvercharged: boolean)
+	local settings = ClientSettingsStore.get()
+	local fb = CombatFeelRules.getChargeStageFeedback(stage, settings.reducedVfx)
+	local pulseSpec = VfxContractRules.resolveChargePulseSpec(stage, settings.reducedVfx)
+	local stageColor = if fb.stage >= 3 then C.CRIMSON_COLOR elseif fb.stage == 2 then C.AMBER_COLOR else C.GOLD_COLOR
+	Present.flashCharge(stageColor)
+	local _, root = currentBody()
+	if root ~= nil then
+		VfxManager.playChargePulse(root.Position, pulseSpec)
+	end
+	SoundManager.playCue("Evade", { volumeMult = fb.volumeMult, playbackSpeed = fb.pitchScale })
+	if fb.stage >= 3 and not isOvercharged and fb.layerHeavyThump then
+		SoundManager.playCue("HitHeavy", { volumeMult = 0.42, playbackSpeed = 1.35 })
+	end
+	if fb.shakePreset ~= "None" then
+		CameraShakeDriver.triggerPreset(fb.shakePreset)
+	end
+	if fb.fovPunchPreset ~= "None" then
+		CameraShakeDriver.triggerFovPunch(fb.fovPunchPreset)
+	end
+end
+
+function Present.popupAbovePlayer(text: string, color: Color3)
 	if not ClientSettingsStore.get().showDamageText then
 		return
 	end
@@ -952,7 +1373,7 @@ local function popupAbovePlayer(text: string, color: Color3)
 	if bodyRoot == nil then
 		return
 	end
-	showTextPopup(bodyRoot.Position + Vector3.new(0, 4.2, 0), text, color)
+	Present.showTextPopup(bodyRoot.Position + Vector3.new(0, 4.2, 0), text, color)
 end
 
 local function onMarker(name: string, param: string?, slot: CombatActionFSM.MoveSlot?, serial: number)
@@ -965,13 +1386,16 @@ local function onMarker(name: string, param: string?, slot: CombatActionFSM.Move
 	end
 	local kind = event.kind
 	if kind == "HitStart" then
-		VfxManager.setWeaponTrail(player.Character, weaponType, true)
+		Present.setTrailActive(true)
 		if slot ~= nil then
 			onHitStart(slot)
 		end
 	elseif kind == "HitEnd" then
-		VfxManager.setWeaponTrail(player.Character, weaponType, false)
+		Present.setTrailActive(false)
 		player:SetAttribute("CombatHitActive", false)
+		if activeBladeSweep ~= nil then
+			stepBladeSweep(true)
+		end
 	elseif kind == "IFrameStart" then
 		markerIFrame = true
 	elseif kind == "IFrameEnd" then
@@ -981,12 +1405,11 @@ local function onMarker(name: string, param: string?, slot: CombatActionFSM.Move
 	elseif kind == "DodgeCancel" then
 		player:SetAttribute("CombatDodgeReady", true)
 	elseif kind == "SuperArmorStart" then
-		setSuperArmorVisual(true)
+		Present.setSuperArmorVisual(true)
 	elseif kind == "SuperArmorEnd" then
-		setSuperArmorVisual(false)
+		Present.setSuperArmorVisual(false)
 	elseif kind == "ChargeFlash" then
-		local stage = event.stage or 1
-		flashCharge(if stage >= 3 then CRIMSON_COLOR elseif stage == 2 then AMBER_COLOR else GOLD_COLOR)
+		Present.triggerChargeStageFeedback(event.stage or 1, false)
 	elseif kind == "MoveStart" then
 		player:SetAttribute("CombatMoveActive", true)
 	elseif kind == "MoveEnd" then
@@ -1017,7 +1440,12 @@ local function loadTrack(clipName: string): AnimationTrack?
 	return track
 end
 
-playClip = function(clipName: string, slot: CombatActionFSM.MoveSlot?): boolean
+playClip = function(
+	clipName: string,
+	slot: CombatActionFSM.MoveSlot?,
+	targetDurationSec: number?,
+	speedMult: number?
+): boolean
 	stopTrack()
 	clipSerial += 1
 	local serial = clipSerial
@@ -1027,13 +1455,36 @@ playClip = function(clipName: string, slot: CombatActionFSM.MoveSlot?): boolean
 	end
 	activeTrack = track
 	activeAttackClip = slot ~= nil
+	track.Looped = AnimationContractRules.shouldLoopClip(clipName)
+	track.Priority = Enum.AnimationPriority.Action2
 	for _, name in AnimationContractRules.STANDARD_MARKERS do
 		local connection = track:GetMarkerReachedSignal(name):Connect(function(param: string?)
 			onMarker(name, param, slot, serial)
 		end)
 		table.insert(markerConns, connection)
 	end
-	track:Play(0.05, 1, 1)
+	local initialSpeed = AnimationContractRules.computePlaybackSpeed(track.Length, targetDurationSec, speedMult)
+	activeBaseTrackSpeed = initialSpeed
+	local curvedInitial = if slot ~= nil then desiredAttackTrackSpeed() else initialSpeed
+	lastAppliedTrackSpeed = curvedInitial
+	track:Play(0.05, 1, curvedInitial)
+	if targetDurationSec ~= nil and targetDurationSec > 0 and track.Length <= 0 then
+		task.spawn(function()
+			local deadline = os.clock() + 0.5
+			while activeTrack == track and track.IsPlaying and track.Length <= 0 and os.clock() < deadline do
+				task.wait()
+			end
+			if activeTrack == track and track.IsPlaying and track.Length > 0 then
+				activeBaseTrackSpeed =
+					AnimationContractRules.computePlaybackSpeed(track.Length, targetDurationSec, speedMult)
+				if not hitstopActive then
+					local nextSpeed = if slot ~= nil then desiredAttackTrackSpeed() else activeBaseTrackSpeed
+					lastAppliedTrackSpeed = nextSpeed
+					track:AdjustSpeed(nextSpeed)
+				end
+			end
+		end)
+	end
 	return true
 end
 
@@ -1072,20 +1523,73 @@ local function updateCarryClip(humanoid: Humanoid?)
 	carryTrack = track
 end
 
+local function stopStanceTrack(fadeSec: number?)
+	stanceClipName = nil
+	if stanceTrack ~= nil then
+		stanceTrack:Stop(fadeSec or 0.14)
+		stanceTrack = nil
+	end
+end
+
+-- Drawn-weapon combat Idle / Run and Charging Hold stances (Priority.Action; overridden by Action2 combat clips).
+local function updateStanceClip(humanoid: Humanoid?)
+	local eligible = humanoid ~= nil
+		and humanoid.Health > 0
+		and not isCarryingCage()
+		and ccState.phase == "None"
+		and fsmState.phase ~= "Attacking"
+		and fsmState.phase ~= "Dodging"
+	if not eligible then
+		if stanceClipName ~= nil then
+			stopStanceTrack(0.08)
+		end
+		return
+	end
+	local isCharging = fsmState.phase == "Charging"
+	local isWeaponDrawn = player:GetAttribute("WeaponDrawn") == true
+	local isMoving = humanoid ~= nil and humanoid.MoveDirection.Magnitude > 0.1
+	local candidates = AnimationContractRules.resolveWeaponStanceClips(weaponType, isWeaponDrawn, isMoving, isCharging)
+	local chosen: string? = nil
+	for _, candidate in ipairs(candidates) do
+		if resolveAnimation(candidate) ~= nil then
+			chosen = candidate
+			break
+		end
+	end
+	if chosen == stanceClipName then
+		return
+	end
+	stopStanceTrack(if isCharging then 0.08 else 0.16)
+	stanceClipName = chosen
+	if chosen == nil then
+		return
+	end
+	local track = loadTrack(chosen)
+	if track == nil then
+		stanceClipName = nil
+		return
+	end
+	track.Looped = true
+	track.Priority = Enum.AnimationPriority.Action
+	local stanceSpeed = if not isCharging and isMoving then C.DRAWN_RUN_ANIM_SPEED else 1
+	track:Play(if isCharging then 0.08 else 0.16, 1, stanceSpeed)
+	stanceTrack = track
+end
+
 -- Auto-train swings are fired by LobbySignboardController; this only plays the matching visual clip.
 local function playDummyAutoSwing()
 	if isCarryingCage() or not ccState.canAct or fsmState.phase ~= "Idle" then
 		return
 	end
 	local clip = AnimationContractRules.resolveDummyAutoClip(weaponType)
+	local normal1 = config.moves["Normal1" :: CombatActionFSM.MoveSlot]
 	if resolveAnimation(clip) == nil then
-		local normal1 = config.moves["Normal1" :: CombatActionFSM.MoveSlot]
 		if normal1 == nil then
 			return
 		end
 		clip = normal1.animClipName
 	end
-	playClip(clip, nil)
+	playClip(clip, nil, if normal1 ~= nil then normal1.recoveryEndSec else nil, attackSpeedMult())
 end
 
 processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSlot?)
@@ -1097,7 +1601,7 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 			if move ~= nil and move.moveSlot == slotName then
 				slotNow = move.moveSlot
 				beginAttackTicks(move)
-				playClip(move.animClipName, move.moveSlot)
+				playClip(move.animClipName, move.moveSlot, move.recoveryEndSec, attackSpeedMult())
 				if slotName == "Tackle" then
 					local action = combatAction
 					if action ~= nil then
@@ -1107,25 +1611,28 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 			end
 		elseif string.sub(eventName, 1, 12) == "ChargeFlash:" then
 			local stage = tonumber(string.sub(eventName, 13)) or 1
-			flashCharge(if stage >= 3 then CRIMSON_COLOR elseif stage == 2 then AMBER_COLOR else GOLD_COLOR)
-			SoundManager.playCue("UiClick", { volumeMult = 0.5 + 0.25 * math.clamp(stage, 1, 3) })
+			Present.triggerChargeStageFeedback(stage, false)
 		elseif eventName == "ChargeOvercharged" then
-			flashCharge(CRIMSON_COLOR)
+			Present.triggerChargeStageFeedback(3, true)
 		elseif eventName == "ChargeCancelled" then
 			-- Releasing the charge for a Tackle chains back into Charging if LMB is still held.
 			chargeArmed = false
 		elseif eventName == "SuperArmorStart" then
-			popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_SuperArmor_Popup), AMBER_COLOR)
-			setSuperArmorVisual(true)
+			Present.popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_SuperArmor_Popup), C.AMBER_COLOR)
+			Present.setSuperArmorVisual(true)
 		elseif eventName == "SuperArmorEnd" then
-			setSuperArmorVisual(false)
+			Present.setSuperArmorVisual(false)
 		elseif eventName == "HitStart" then
 			if slotNow ~= nil then
 				onHitStart(slotNow)
 			end
 		elseif eventName == "DodgeStarted" then
 			SoundManager.playCue("Dodge")
-			playClip("Player_" .. weaponType .. "_Dodge_Forward", nil)
+			for _, dodgeClip in ipairs(AnimationContractRules.resolveDodgeClips(weaponType)) do
+				if playClip(dodgeClip, nil, config.dodgeDurationSec, 1) then
+					break
+				end
+			end
 			local action = combatAction
 			if action ~= nil then
 				action:FireServer("Dodge", {})
@@ -1219,8 +1726,10 @@ local function forceIdleCombat()
 		fsmState.chargeStep = 0
 		idleLatched = false
 	end
-	setSuperArmorVisual(false)
-	clearFlash()
+	Present.setSuperArmorVisual(false)
+	Present.clearFlash()
+	activeBladeSweep = nil
+	Present.setTrailActive(false)
 	if activeAttackClip then
 		clipSerial += 1
 		stopTrack()
@@ -1254,7 +1763,7 @@ local function switchWeapon(nextWeapon: CombatActionFSM.WeaponType)
 	textSignature = ""
 end
 
-local function setIFrameVisual(active: boolean)
+function Present.setIFrameVisual(active: boolean)
 	if not active then
 		if iframeHighlight ~= nil then
 			iframeHighlight.Enabled = false
@@ -1271,8 +1780,8 @@ local function setIFrameVisual(active: boolean)
 		end
 		local created = Instance.new("Highlight")
 		created.Name = "CombatIFrame"
-		created.FillColor = CYAN_COLOR
-		created.OutlineColor = DARK_COLOR
+		created.FillColor = C.CYAN_COLOR
+		created.OutlineColor = C.DARK_COLOR
 		created.FillTransparency = 0.72
 		created.OutlineTransparency = 0.15
 		created.Enabled = true
@@ -1350,11 +1859,11 @@ local popHandles: { PopButton.PopButtonHandle } = {}
 local shownVariant: { [Frame]: UIThemeTokens.ButtonVariant } = {}
 local connections: { RBXScriptConnection } = {}
 
-local function track(connection: RBXScriptConnection)
+function Hud.track(connection: RBXScriptConnection)
 	table.insert(connections, connection)
 end
 
-local function ownButton(
+function Hud.ownButton(
 	handle: PopButton.PopButtonHandle,
 	variant: UIThemeTokens.ButtonVariant
 ): PopButton.PopButtonHandle
@@ -1363,7 +1872,7 @@ local function ownButton(
 	return handle
 end
 
-local function showVariant(handle: PopButton.PopButtonHandle, variant: UIThemeTokens.ButtonVariant)
+function Hud.showVariant(handle: PopButton.PopButtonHandle, variant: UIThemeTokens.ButtonVariant)
 	if shownVariant[handle.root] == variant then
 		return
 	end
@@ -1371,22 +1880,22 @@ local function showVariant(handle: PopButton.PopButtonHandle, variant: UIThemeTo
 	handle:setVariant(variant)
 end
 
-local function addBadge(parent: Instance, text: string): TextLabel
+function Hud.addBadge(parent: Instance, text: string): TextLabel
 	local badge = Instance.new("TextLabel")
 	badge.Name = "KeyBadge"
 	badge.AnchorPoint = Vector2.new(1, 0)
 	badge.Position = UDim2.new(1, -4, 0, 4)
 	badge.Size = UDim2.fromOffset(40, 20)
-	badge.BackgroundColor3 = INSET_COLOR
+	badge.BackgroundColor3 = C.INSET_COLOR
 	badge.BorderSizePixel = 0
 	badge.Font = Enum.Font.GothamBold
 	badge.Text = text
-	badge.TextColor3 = GOLD_COLOR
+	badge.TextColor3 = C.GOLD_COLOR
 	badge.Visible = InputMode.get() == "Keyboard"
 	badge.ZIndex = 3
 	ResponsiveCanvas.fitText(badge, 20, 20)
 	UITheme.applyCorner(badge, UIThemeTokens.CORNERS.badge)
-	local badgeStroke = UITheme.applyStroke(badge, DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	local badgeStroke = UITheme.applyStroke(badge, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
 	badgeStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	badge.Parent = parent
 	table.insert(keyBadges, badge)
@@ -1396,8 +1905,8 @@ end
 local hotbar = Instance.new("Frame")
 hotbar.Name = "BottomHotbar"
 hotbar.AnchorPoint = Vector2.new(0.5, 1)
-hotbar.Position = UDim2.new(0.5, 0, 1, -HUD.bottomMargin)
-hotbar.Size = UDim2.fromOffset(HUD.hotbarWidth, HUD.hotbarHeight)
+hotbar.Position = UDim2.new(0.5, 0, 1, -C.HUD.bottomMargin)
+hotbar.Size = UDim2.fromOffset(C.HUD.hotbarWidth, C.HUD.hotbarHeight)
 hotbar.BorderSizePixel = 0
 hotbar.Active = false
 hotbar.ZIndex = 2
@@ -1407,7 +1916,7 @@ UITheme.applyPanelStyle(hotbar, {
 	rimColor = UITheme.color(UIThemeTokens.COLORS.StrokeRim),
 })
 
-local function styleHudLabel(
+function Hud.styleHudLabel(
 	name: string,
 	position: UDim2,
 	size: UDim2,
@@ -1426,43 +1935,43 @@ local function styleHudLabel(
 	label.Text = ""
 	label.ZIndex = 3
 	ResponsiveCanvas.fitText(label, 20, 20)
-	UITheme.applyStroke(label, DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	UITheme.applyStroke(label, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
 	label.Parent = hotbar
 	return label
 end
 
-local weaponCaption = styleHudLabel(
+local weaponCaption = Hud.styleHudLabel(
 	"WeaponCaption",
 	UDim2.fromOffset(12, 6),
 	UDim2.fromOffset(240, 24),
-	TEXT_COLOR,
+	C.TEXT_COLOR,
 	Enum.TextXAlignment.Left
 )
 
-local gaugeLabel = styleHudLabel(
+local gaugeLabel = Hud.styleHudLabel(
 	"GaugeLabel",
 	UDim2.fromOffset(260, 6),
 	UDim2.fromOffset(200, 24),
-	CYAN_COLOR,
+	C.CYAN_COLOR,
 	Enum.TextXAlignment.Left
 )
-addBadge(gaugeLabel, "LMB")
+Hud.addBadge(gaugeLabel, "LMB")
 
-local chargeLabel = styleHudLabel(
+local chargeLabel = Hud.styleHudLabel(
 	"ChargeLabel",
 	UDim2.fromOffset(470, 6),
 	UDim2.fromOffset(198, 24),
-	GOLD_COLOR,
+	C.GOLD_COLOR,
 	Enum.TextXAlignment.Right
 )
 chargeLabel.Visible = false
-addBadge(chargeLabel, "Space")
+Hud.addBadge(chargeLabel, "Space")
 
 local gaugeBar = ProgressBar.create({
 	name = "GaugeBar",
 	parent = hotbar,
 	position = UDim2.fromOffset(12, 34),
-	size = UDim2.fromOffset(HUD.hotbarWidth - 24, 16),
+	size = UDim2.fromOffset(C.HUD.hotbarWidth - 24, 16),
 	variant = "CombatGauge",
 	initialRatio = 0,
 })
@@ -1470,20 +1979,19 @@ local chargeBar = ProgressBar.create({
 	name = "ChargeBar",
 	parent = hotbar,
 	position = UDim2.fromOffset(12, 54),
-	size = UDim2.fromOffset(HUD.hotbarWidth - 24, 10),
+	size = UDim2.fromOffset(C.HUD.hotbarWidth - 24, 10),
 	variant = "Stun",
 	initialRatio = 0,
 })
 
 -- Stage markers (Charge1/Charge2) on the 3-stage bar. Charge3 is the bar's goal.
-local CHARGE_STAGE_SLOTS: { CombatActionFSM.MoveSlot } = { "Charge1", "Charge2" }
 local chargeTicks: { Frame } = {}
-for index, _ in CHARGE_STAGE_SLOTS do
+for index, _ in C.CHARGE_STAGE_SLOTS do
 	local tick = Instance.new("Frame")
 	tick.Name = "ChargeTick" .. tostring(index)
 	tick.AnchorPoint = Vector2.new(0.5, 0)
 	tick.Size = UDim2.new(0, 3, 1, 0)
-	tick.BackgroundColor3 = GOLD_COLOR
+	tick.BackgroundColor3 = C.GOLD_COLOR
 	tick.BorderSizePixel = 0
 	tick.ZIndex = 4
 	tick.Visible = false
@@ -1499,12 +2007,12 @@ type WeaponChip = {
 local chips: { WeaponChip } = {}
 local chipWidth = 88
 local chipGap = 6
-local chipRowWidth = #WEAPONS * chipWidth + #SKILLS * chipWidth + (#WEAPONS + #SKILLS - 1) * chipGap
-local chipStart = math.floor((HUD.hotbarWidth - chipRowWidth) / 2)
+local chipRowWidth = #C.WEAPONS * chipWidth + #C.SKILLS * chipWidth + (#C.WEAPONS + #C.SKILLS - 1) * chipGap
+local chipStart = math.floor((C.HUD.hotbarWidth - chipRowWidth) / 2)
 
-for index, weaponName in WEAPONS do
+for index, weaponName in C.WEAPONS do
 	local captured = weaponName
-	local handle = ownButton(
+	local handle = Hud.ownButton(
 		PopButton.create({
 			name = weaponName,
 			parent = hotbar,
@@ -1520,9 +2028,9 @@ for index, weaponName in WEAPONS do
 		}),
 		"Neutral"
 	)
-	local badgeText = WEAPON_BADGES[index]
+	local badgeText = C.WEAPON_BADGES[index]
 	if badgeText ~= nil then
-		addBadge(handle.root, badgeText)
+		Hud.addBadge(handle.root, badgeText)
 	end
 	table.insert(chips, { weaponType = weaponName, handle = handle })
 end
@@ -1535,13 +2043,13 @@ type SkillButton = {
 }
 
 local skillButtons: { SkillButton } = {}
-for index, skill in SKILLS do
+for index, skill in C.SKILLS do
 	local captured = skill.input
-	local handle = ownButton(
+	local handle = Hud.ownButton(
 		PopButton.create({
 			name = skill.input,
 			parent = hotbar,
-			position = UDim2.fromOffset(chipStart + (#WEAPONS + index - 1) * (chipWidth + chipGap), 68),
+			position = UDim2.fromOffset(chipStart + (#C.WEAPONS + index - 1) * (chipWidth + chipGap), 68),
 			size = UDim2.fromOffset(chipWidth, 40),
 			variant = skill.variant,
 			maxTextSize = 22,
@@ -1552,7 +2060,7 @@ for index, skill in SKILLS do
 		}),
 		skill.variant
 	)
-	addBadge(handle.root, skill.badge)
+	Hud.addBadge(handle.root, skill.badge)
 	table.insert(skillButtons, {
 		input = skill.input,
 		key = skill.key,
@@ -1564,8 +2072,8 @@ end
 local touchPad = Instance.new("Frame")
 touchPad.Name = "TouchCombatPad"
 touchPad.AnchorPoint = Vector2.new(1, 1)
-touchPad.Position = UDim2.new(1, -HUD.touchPadMarginX, 1, -HUD.touchPadMarginY)
-touchPad.Size = UDim2.fromOffset(HUD.touchPadWidth, HUD.touchPadHeight)
+touchPad.Position = UDim2.new(1, -C.HUD.touchPadMarginX, 1, -C.HUD.touchPadMarginY)
+touchPad.Size = UDim2.fromOffset(C.HUD.touchPadWidth, C.HUD.touchPadHeight)
 touchPad.BackgroundTransparency = 1
 touchPad.BorderSizePixel = 0
 touchPad.Active = false
@@ -1573,14 +2081,14 @@ touchPad.Visible = InputMode.get() == "Touch"
 touchPad.ZIndex = 4
 touchPad.Parent = root
 
-local function makeTouchButton(
+function Hud.makeTouchButton(
 	name: string,
 	position: UDim2,
 	size: Vector2,
 	variant: UIThemeTokens.ButtonVariant,
 	onActivated: (() -> ())?
 ): PopButton.PopButtonHandle
-	local handle = ownButton(
+	local handle = Hud.ownButton(
 		PopButton.create({
 			name = name,
 			parent = touchPad,
@@ -1598,58 +2106,64 @@ local function makeTouchButton(
 	return handle
 end
 
-local attackButton = makeTouchButton("Attack", UDim2.new(1, -8, 1, -8), Vector2.new(112, 112), "Danger", nil)
-local dodgeButton = makeTouchButton("Dodge", UDim2.new(1, -128, 1, -8), Vector2.new(88, 88), "Action", function()
+local attackButton = Hud.makeTouchButton("Attack", UDim2.new(1, -8, 1, -8), Vector2.new(112, 112), "Danger", nil)
+local dodgeButton = Hud.makeTouchButton("Dodge", UDim2.new(1, -128, 1, -8), Vector2.new(88, 88), "Action", function()
 	submitDodge()
 end)
-local touchSpecial = makeTouchButton(
+local touchSpecial = Hud.makeTouchButton(
 	"TouchSpecial",
 	UDim2.new(1, -16, 1, -128),
 	Vector2.new(76, 76),
-	SKILLS[1].variant,
+	C.SKILLS[1].variant,
 	function()
 		submit("Special")
 	end
 )
-local touchSkill1 = makeTouchButton(
+local touchSkill1 = Hud.makeTouchButton(
 	"TouchSkill1",
 	UDim2.new(1, -100, 1, -136),
 	Vector2.new(76, 76),
-	SKILLS[2].variant,
+	C.SKILLS[2].variant,
 	function()
 		submit("Skill1")
 	end
 )
-local touchSkill2 = makeTouchButton(
+local touchSkill2 = Hud.makeTouchButton(
 	"TouchSkill2",
 	UDim2.new(1, -184, 1, -96),
 	Vector2.new(76, 76),
-	SKILLS[3].variant,
+	C.SKILLS[3].variant,
 	function()
 		submit("Skill2")
 	end
 )
 -- 68x68 at the bottom-left of the pad: clear of Attack, Dodge, Special, Skill1, and Skill2.
-local touchTackle = makeTouchButton("TouchTackle", UDim2.new(1, -224, 1, -8), Vector2.new(68, 68), "Action", function()
-	submit("Tackle")
-end)
+local touchTackle = Hud.makeTouchButton(
+	"TouchTackle",
+	UDim2.new(1, -224, 1, -8),
+	Vector2.new(68, 68),
+	"Action",
+	function()
+		submit("Tackle")
+	end
+)
 
-local function isPointer(input: InputObject): boolean
+function Hud.isPointer(input: InputObject): boolean
 	return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
 end
 
-track(attackButton.button.InputBegan:Connect(function(input: InputObject)
-	if isPointer(input) then
+Hud.track(attackButton.button.InputBegan:Connect(function(input: InputObject)
+	if Hud.isPointer(input) then
 		beginAttack(input)
 	end
 end))
-track(attackButton.button.InputEnded:Connect(function(input: InputObject)
+Hud.track(attackButton.button.InputEnded:Connect(function(input: InputObject)
 	if heldInput ~= nil and input == heldInput then
 		releaseAttack()
 	end
 end))
 
-local function remainRatio(readyAt: number, duration: number): number
+function Hud.remainRatio(readyAt: number, duration: number): number
 	if duration <= 0 then
 		return 0
 	end
@@ -1662,7 +2176,7 @@ end
 
 local cleaned = false
 
-local function updateHud()
+function Hud.updateHud()
 	if cleaned then
 		return
 	end
@@ -1678,7 +2192,7 @@ local function updateHud()
 	chargeBar:setRatio(chargeRatio, true)
 	chargeLabel.Visible = fsmState.phase == "Charging"
 	for index, tick in chargeTicks do
-		local stageMove = config.moves[CHARGE_STAGE_SLOTS[index]]
+		local stageMove = config.moves[C.CHARGE_STAGE_SLOTS[index]]
 		if stageMove ~= nil and chargeMove ~= nil and chargeGoal > 0 then
 			tick.Visible = true
 			tick.Position = UDim2.fromScale(math.clamp(stageMove.chargeSec * chargeMult / chargeGoal, 0, 1), 0)
@@ -1689,21 +2203,21 @@ local function updateHud()
 	touchTackle.root.Visible = config.moves.Tackle ~= nil
 
 	for _, chip in chips do
-		showVariant(chip.handle, if chip.weaponType == weaponType then "Reward" else "Neutral")
+		Hud.showVariant(chip.handle, if chip.weaponType == weaponType then "Reward" else "Neutral")
 	end
 	local skill1 = config.moves.Skill1
 	local skill2 = config.moves.Skill2
 	for _, skill in skillButtons do
 		local ratio = 0
 		if skill.input == "Skill1" and skill1 ~= nil then
-			ratio = remainRatio(fsmState.skill1CooldownEnd, skill1.cooldownSec)
+			ratio = Hud.remainRatio(fsmState.skill1CooldownEnd, skill1.cooldownSec)
 		elseif skill.input == "Skill2" and skill2 ~= nil then
-			ratio = remainRatio(fsmState.skill2CooldownEnd, skill2.cooldownSec)
+			ratio = Hud.remainRatio(fsmState.skill2CooldownEnd, skill2.cooldownSec)
 		end
-		showVariant(skill.handle, if ratio > 0 then "Neutral" else skill.variant)
+		Hud.showVariant(skill.handle, if ratio > 0 then "Neutral" else skill.variant)
 	end
-	local dodgeRatio = remainRatio(fsmState.dodgeCooldownEnd, config.baseDodgeCooldownSec)
-	showVariant(dodgeButton, if dodgeRatio > 0 then "Neutral" else "Action")
+	local dodgeRatio = Hud.remainRatio(fsmState.dodgeCooldownEnd, config.baseDodgeCooldownSec)
+	Hud.showVariant(dodgeButton, if dodgeRatio > 0 then "Neutral" else "Action")
 
 	local signature = weaponType .. "|" .. tostring(math.floor(fsmState.combatGauge + 0.5)) .. "|" .. fsmState.phase
 	if signature == textSignature then
@@ -1712,14 +2226,14 @@ local function updateHud()
 	textSignature = signature
 	weaponCaption.Text = Localization.getText(LocalizationKeys.Combat_WeaponSwitch_Btn)
 		.. "  "
-		.. Localization.getText(WEAPON_KEYS[weaponType])
+		.. Localization.getText(C.WEAPON_KEYS[weaponType])
 	gaugeLabel.Text = Localization.getText(LocalizationKeys.Combat_Gauge_Label, nil, {
 		current = math.floor(fsmState.combatGauge + 0.5),
 		max = math.floor(maxGauge + 0.5),
 	})
 	chargeLabel.Text = Localization.getText(LocalizationKeys.Combat_Charge_Label)
 	for _, chip in chips do
-		chip.handle:setText(Localization.getText(WEAPON_KEYS[chip.weaponType]))
+		chip.handle:setText(Localization.getText(C.WEAPON_KEYS[chip.weaponType]))
 	end
 	for _, skill in skillButtons do
 		skill.handle:setText(Localization.getText(skill.key))
@@ -1732,7 +2246,7 @@ local function updateHud()
 	touchTackle:setText(Localization.getText(LocalizationKeys.Combat_Tackle_Btn))
 end
 
-local function applyInputMode(mode: InputMode.Mode)
+function Hud.applyInputMode(mode: InputMode.Mode)
 	touchPad.Visible = mode == "Touch"
 	local showKeys = mode == "Keyboard"
 	for _, badge in keyBadges do
@@ -1740,16 +2254,16 @@ local function applyInputMode(mode: InputMode.Mode)
 	end
 end
 
-local stopInputMode = InputMode.onChanged(applyInputMode)
-updateHud()
+local stopInputMode = InputMode.onChanged(Hud.applyInputMode)
+Hud.updateHud()
 
 local stopLocale = Localization.onChanged(function()
 	textSignature = ""
-	updateHud()
+	Hud.updateHud()
 end)
 
--- Freezes the active clip plus local FSM/movement stepping for the spec's duration.
-local function applyHitstop(hitstop: CombatFeelRules.HitstopSpec)
+-- Slows the active clip to hitstop.timeScale (meaty drag on weakpoints) plus freezes FSM/movement until it ends.
+applyHitstop = function(hitstop: CombatFeelRules.HitstopSpec)
 	if hitstop.durationSec <= 0 then
 		return
 	end
@@ -1758,29 +2272,52 @@ local function applyHitstop(hitstop: CombatFeelRules.HitstopSpec)
 		return
 	end
 	if activeTrack ~= nil and trackPlaying then
-		-- Hitstop freezes the clip outright; the render step restores speed 1 when it ends.
-		activeTrack:AdjustSpeed(0)
+		local crawlSpeed = math.clamp(hitstop.timeScale, 0, 0.35)
+		activeTrack:AdjustSpeed(crawlSpeed)
+		lastAppliedTrackSpeed = crawlSpeed
 	end
 	hitstopUntil = math.max(hitstopUntil, os.clock() + hitstop.durationSec)
 	hitstopActive = true
 end
 
-local function triggerHitstop(event: CombatFeelRules.FeedbackEvent)
+function Present.triggerHitstop(event: CombatFeelRules.FeedbackEvent)
 	applyHitstop(CombatFeelRules.getHitstop(event, ClientSettingsStore.get().reducedVfx))
 end
 
-local function triggerShake(event: CombatFeelRules.FeedbackEvent)
+function Present.triggerShake(event: CombatFeelRules.FeedbackEvent)
 	CameraShakeDriver.trigger(event)
 end
 
-local function resetCameraOffset(extra: Humanoid?)
+function Present.restoreHitstopMotion()
 	hitstopActive = false
 	hitstopUntil = 0
+	if activeTrack ~= nil and activeTrack.IsPlaying then
+		local restoredSpeed = desiredAttackTrackSpeed()
+		activeTrack:AdjustSpeed(restoredSpeed)
+		lastAppliedTrackSpeed = restoredSpeed
+	end
+end
+
+function Present.resetCameraOffset(extra: Humanoid?)
+	Present.restoreHitstopMotion()
 	CameraShakeDriver.reset(extra)
 end
 
-local function showEvadePopup(position: Vector3)
-	showTextPopup(position, Localization.getText(LocalizationKeys.Combat_Evaded_Popup), CYAN_COLOR)
+-- Boss-kill finish slow-mo uses the spec duration as-is (never clamped to the 0.16s zone hitstop cap).
+function Present.applyBossKillSlowMo(slowMo: CombatFeelRules.BossKillSlowMoSpec)
+	if slowMo.durationSec <= 0 then
+		return
+	end
+	if activeTrack ~= nil and activeTrack.IsPlaying then
+		activeTrack:AdjustSpeed(slowMo.animTimeScale)
+		lastAppliedTrackSpeed = slowMo.animTimeScale
+	end
+	hitstopUntil = math.max(hitstopUntil, os.clock() + slowMo.durationSec)
+	hitstopActive = true
+end
+
+function Present.showEvadePopup(position: Vector3)
+	Present.showTextPopup(position, Localization.getText(LocalizationKeys.Combat_Evaded_Popup), C.CYAN_COLOR)
 end
 
 local function onHitBroadcast(payload: unknown)
@@ -1796,11 +2333,11 @@ local function onHitBroadcast(payload: unknown)
 		local y = readFinite(body.y)
 		local z = readFinite(body.z)
 		if x ~= nil and y ~= nil and z ~= nil and settings.showDamageText then
-			showEvadePopup(Vector3.new(x, y, z))
+			Present.showEvadePopup(Vector3.new(x, y, z))
 		end
 		if isLocalAttacker or isLocalDefender then
 			SoundManager.playCue("Evade")
-			triggerShake("PvpEvade")
+			Present.triggerShake("PvpEvade")
 		end
 		return
 	end
@@ -1814,7 +2351,7 @@ local function onHitBroadcast(payload: unknown)
 	local position = Vector3.new(x, y, z)
 	local isCrit = body.isCritical == true
 	if settings.showDamageText then
-		showDamage(position, damage, isCrit)
+		Present.showDamage(position, damage, isCrit)
 	end
 	local hitCFrame = CFrame.new(position)
 	local brokenPartId: string? = if type(body.brokenPartId) == "string" and body.brokenPartId ~= ""
@@ -1822,31 +2359,35 @@ local function onHitBroadcast(payload: unknown)
 		else nil
 	local isPartBreak = brokenPartId ~= nil
 	local staggered = body.triggeredPartBreakStagger == true
-	VfxManager.playAt(VfxContractRules.resolveHitVfx(isCrit, body.isWeakPoint == true, isPartBreak), hitCFrame)
+	local alreadyPredicted = false
+	if isLocalAttacker and predictedHitPending > 0 and os.clock() <= predictedHitExpireAt then
+		predictedHitPending -= 1
+		alreadyPredicted = true
+	end
+	if not alreadyPredicted or isPartBreak or isCrit then
+		VfxManager.playAt(VfxContractRules.resolveHitVfx(isCrit, body.isWeakPoint == true, isPartBreak), hitCFrame)
+	end
 	if brokenPartId ~= nil then
 		-- Restraint seal shatters: style-specific burst on top of the generic PartBreak impact.
-		local sealVfx = SEAL_SHATTER_VFX[brokenPartId]
+		local sealVfx = C.SEAL_SHATTER_VFX[brokenPartId]
 		if sealVfx ~= nil then
 			VfxManager.playAt(sealVfx, hitCFrame)
 		end
 		SoundManager.playCue("BossPartBreak", { position = position })
 		if settings.showDamageText then
-			local keyName = PART_NAME_KEYS[brokenPartId]
+			local keyName = C.PART_NAME_KEYS[brokenPartId]
 			local sealBroken = Localization.getText(LocalizationKeys.Boss_Phase_PartBreak)
 			local label = if keyName ~= nil
 				then string.format("%s %s", Localization.getText(keyName), sealBroken)
 				else sealBroken
-			showTextPopup(position + Vector3.new(0, 2.2, 0), label, AMBER_COLOR)
+			Present.showTextPopup(position + Vector3.new(0, 2.2, 0), label, C.AMBER_COLOR)
 		end
 	end
 	if isLocalAttacker then
 		local dummy = findOwnDummy()
-		if dummy ~= nil and (dummy.Position - position).Magnitude <= DUMMY_HIT_VFX_RADIUS then
+		if dummy ~= nil and (dummy.Position - position).Magnitude <= C.DUMMY_HIT_VFX_RADIUS then
 			VfxManager.playAt("VFX_Dummy_HitSpark", hitCFrame)
 		end
-	end
-	if body.attackerUserId ~= player.UserId and not settings.reducedVfx then
-		spawnSlash(position, Vector3.new(readFinite(body.fx) or 0, 0, readFinite(body.fz) or -1))
 	end
 	local event: CombatFeelRules.FeedbackEvent = if isCrit then "CritHit" else "NormalHit"
 	local moveSlot = body.moveSlot
@@ -1859,34 +2400,82 @@ local function onHitBroadcast(payload: unknown)
 			or moveSlot == "Special"
 		then "HitHeavy"
 		else "HitLight"
-	SoundManager.playCue(cue, {
-		volumeMult = if isLocalAttacker then 1.0 else 0.55,
-		position = position,
-	})
+	if not alreadyPredicted or isCrit then
+		SoundManager.playCue(cue, {
+			volumeMult = if isLocalAttacker then 1.0 else 0.55,
+			position = position,
+		})
+	end
 	if isLocalAttacker then
-		-- Per-move feel from the server (HitstopSec / CameraShakePreset); legacy payloads fall back to the event table.
+		-- Per-move feel from the server (HitstopSec / CameraShakePreset); upgrades local 0ms prediction on
+		-- PartBreak / Flinch / Critical without double-firing ordinary hits.
 		local moveHitstop = readFinite(body.hitstopSec)
 		if isPartBreak then
-			-- Visceral break: heavy hitstop (never shorter than the move's own) plus Heavy / Ultra shake.
-			local breakHitstop = math.max(PART_BREAK_HITSTOP_SEC, moveHitstop or 0)
-			applyHitstop(CombatFeelRules.getHitstopForSeconds(breakHitstop, settings.reducedVfx))
-			CameraShakeDriver.triggerPreset(if staggered then "Ultra" else "Heavy")
-		else
+			-- Visceral break: heavy hitstop (never shorter than the move's own) plus Heavy / Ultra shake & FOV punch.
+			local breakHitstop = math.max(C.PART_BREAK_HITSTOP_SEC, moveHitstop or 0)
+			applyHitstop(CombatFeelRules.getHitstopForHitZone(breakHitstop, "Weak", false, true, settings.reducedVfx))
+			local breakPreset = if staggered then "Ultra" else "Heavy"
+			CameraShakeDriver.triggerPreset(breakPreset)
+			CameraShakeDriver.triggerFovPunch(breakPreset)
+		elseif body.triggeredFlinch == true then
+			-- MHW damage stagger flinch: punchy hitstop + Heavy camera shake & FOV punch.
+			local flinchHitstop = math.max(0.08, moveHitstop or 0)
+			applyHitstop(
+				CombatFeelRules.getHitstopForHitZone(flinchHitstop, "Weak", false, isCrit, settings.reducedVfx)
+			)
+			CameraShakeDriver.triggerPreset("Heavy")
+			CameraShakeDriver.triggerFovPunch("Heavy")
+		elseif not alreadyPredicted then
 			if moveHitstop ~= nil then
-				applyHitstop(CombatFeelRules.getHitstopForSeconds(moveHitstop, settings.reducedVfx))
+				local zone: "Weak" | "Normal" = if body.isWeakPoint == true then "Weak" else "Normal"
+				applyHitstop(
+					CombatFeelRules.getHitstopForHitZone(moveHitstop, zone, false, isCrit, settings.reducedVfx)
+				)
 			else
-				triggerHitstop(event)
+				Present.triggerHitstop(event)
 			end
 			if type(body.cameraShakePreset) == "string" then
 				CameraShakeDriver.triggerPreset(body.cameraShakePreset)
+				CameraShakeDriver.triggerFovPunch(body.cameraShakePreset)
 			else
-				triggerShake(event)
+				Present.triggerShake(event)
 			end
+		elseif isCrit then
+			-- Upgrade local hit with extra crit punch when server confirms a critical strike.
+			CameraShakeDriver.triggerFovPunch("Medium")
 		end
 	end
 	if isLocalDefender then
-		triggerShake("PlayerDamaged")
+		Present.triggerShake("PlayerDamaged")
 		SoundManager.playCue("PlayerDamaged")
+	end
+	local skipNormalPredictedFlash = alreadyPredicted
+		and isLocalAttacker
+		and not isPartBreak
+		and not isCrit
+		and body.isWeakPoint ~= true
+	if not skipNormalPredictedFlash then
+		local flashBoss, flashRoot = findLiveBoss(position)
+		if flashBoss ~= nil and flashRoot ~= nil and (flashRoot.Position - position).Magnitude <= 26 then
+			VfxManager.flashModel(
+				flashBoss,
+				VfxContractRules.resolveHitFlashSpec(isCrit, body.isWeakPoint == true, isPartBreak, settings.reducedVfx)
+			)
+		end
+	end
+	if body.bossKilled == true then
+		local _, witnessRoot = currentBody()
+		local isNearbyWitness = isLocalAttacker
+		if not isNearbyWitness and witnessRoot ~= nil then
+			isNearbyWitness = (witnessRoot.Position - position).Magnitude <= 90
+		end
+		if isNearbyWitness then
+			local slowMo = CombatFeelRules.getBossKillSlowMo(settings.reducedVfx)
+			Present.applyBossKillSlowMo(slowMo)
+			CameraShakeDriver.triggerPreset(slowMo.shakePreset)
+			CameraShakeDriver.triggerFovPunch(slowMo.shakePreset)
+			SoundManager.playCue("BossPartBreak", { position = position, volumeMult = 1.15 })
+		end
 	end
 end
 
@@ -1924,14 +2513,14 @@ local function onCcEvent(payload: unknown)
 	local body = payload :: { [string]: any }
 	local settings = ClientSettingsStore.get()
 	if body.evaded == true then
-		popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_Evaded_Popup), CYAN_COLOR)
+		Present.popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_Evaded_Popup), C.CYAN_COLOR)
 		SoundManager.playCue("Evade")
 		return
 	end
 	local preset = if type(body.cameraShakePreset) == "string" then body.cameraShakePreset else "Medium"
 	local hitstop = CombatFeelRules.getHitstopForSeconds(readFinite(body.hitstopSec), settings.reducedVfx)
 	if body.resistedBySuperArmor == true then
-		popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_SuperArmor_Popup), AMBER_COLOR)
+		Present.popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_SuperArmor_Popup), C.AMBER_COLOR)
 		CameraShakeDriver.triggerPreset(preset)
 		SoundManager.playCue("PlayerDamaged")
 		applyHitstop(hitstop)
@@ -1969,14 +2558,14 @@ local function onCcEvent(payload: unknown)
 	applyHitstop(hitstop)
 end
 
-track(combatHits.OnClientEvent:Connect(onHitBroadcast))
+Hud.track(combatHits.OnClientEvent:Connect(onHitBroadcast))
 if ccRemote ~= nil then
-	track(ccRemote.OnClientEvent:Connect(onCcEvent))
+	Hud.track(ccRemote.OnClientEvent:Connect(onCcEvent))
 end
-track(player:GetAttributeChangedSignal("CarryingCage"):Connect(interruptAttackForCarry))
-track(player:GetAttributeChangedSignal("DummyAutoSwingSerial"):Connect(playDummyAutoSwing))
+Hud.track(player:GetAttributeChangedSignal("CarryingCage"):Connect(interruptAttackForCarry))
+Hud.track(player:GetAttributeChangedSignal("DummyAutoSwingSerial"):Connect(playDummyAutoSwing))
 
-track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+Hud.track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
 		return
 	end
@@ -1993,9 +2582,9 @@ track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProce
 	elseif input.KeyCode == Enum.KeyCode.R then
 		submit("Skill2")
 	else
-		for index, code in WEAPON_KEYS_CODES do
+		for index, code in C.WEAPON_KEYS_CODES do
 			if input.KeyCode == code then
-				local nextWeapon = WEAPONS[index]
+				local nextWeapon = C.WEAPONS[index]
 				switchWeapon(nextWeapon)
 				fireAction("SwitchWeapon", { weaponType = nextWeapon })
 				return
@@ -2004,7 +2593,7 @@ track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProce
 	end
 end))
 
-track(UserInputService.InputEnded:Connect(function(input: InputObject)
+Hud.track(UserInputService.InputEnded:Connect(function(input: InputObject)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or (heldInput ~= nil and input == heldInput) then
 		releaseAttack()
 	end
@@ -2029,10 +2618,11 @@ ContextActionService:BindActionAtPriority(
 	Enum.KeyCode.Space
 )
 
-track(player.CharacterAdded:Connect(function(character: Model)
+Hud.track(player.CharacterAdded:Connect(function(character: Model)
 	preferredWalkSpeed = nil
 	stopTrack()
 	stopCarryTrack()
+	stopStanceTrack(0)
 	markerIFrame = false
 	shownIFrame = false
 	if iframeHighlight ~= nil then
@@ -2052,10 +2642,128 @@ track(player.CharacterAdded:Connect(function(character: Model)
 	ccState = CombatCcRules.createNone()
 	ccClipShown = ""
 	forceIdleCombat()
-	resetCameraOffset(character:FindFirstChildOfClass("Humanoid"))
+	Present.resetCameraOffset(character:FindFirstChildOfClass("Humanoid"))
 end))
 
-track(RunService.RenderStepped:Connect(function(dt: number)
+local function isLocalDodgeInvulnerable(): boolean
+	return markerIFrame or steppedIFrame or ccState.hasIFrame
+end
+
+function Present.readBossCoreRadius(boss: Model): number
+	local attribute = boss:GetAttribute("BossCoreRadius")
+	if type(attribute) == "number" and attribute == attribute and attribute > 0 and attribute < math.huge then
+		return attribute
+	end
+	return C.FALLBACK_BOSS_CORE_RADIUS
+end
+
+function Present.applyBossFade(alpha: number)
+	local index = 1
+	local parts = bossFadeParts
+	while index <= #parts do
+		local part = parts[index]
+		if part.Parent == nil then
+			table.remove(parts, index)
+		else
+			part.LocalTransparencyModifier = alpha
+			index += 1
+		end
+	end
+	bossFadeAlpha = alpha
+end
+
+function Present.resetBossCameraFade()
+	if bossFadeModel ~= nil then
+		Present.applyBossFade(0)
+	end
+	bossFadeModel = nil
+	table.clear(bossFadeParts)
+	bossFadeAlpha = 0
+end
+
+function Present.collectBossFadeParts(boss: Model)
+	table.clear(bossFadeParts)
+	for _, descendant in boss:GetDescendants() do
+		-- Invisible hitboxes/root keep their own transparency; only visible body surfaces fade.
+		if descendant:IsA("BasePart") and descendant.Transparency < 0.99 then
+			table.insert(bossFadeParts, descendant)
+		end
+	end
+	bossFadeRebuildAt = os.clock() + C.BOSS_FADE_REBUILD_SEC
+end
+
+-- Fades the boss body when the camera enters its torso core so players never see the hollow interior.
+function Present.updateBossCameraFade(boss: Model?, bossRoot: BasePart?)
+	if boss == nil or bossRoot == nil then
+		Present.resetBossCameraFade()
+		return
+	end
+	if boss ~= bossFadeModel then
+		Present.resetBossCameraFade()
+		bossFadeModel = boss
+		Present.collectBossFadeParts(boss)
+	elseif os.clock() >= bossFadeRebuildAt then
+		Present.collectBossFadeParts(boss)
+		bossFadeAlpha = -1 -- force re-apply onto newly collected parts
+	end
+	local camera = Workspace.CurrentCamera
+	if camera == nil then
+		return
+	end
+	local coreRadius = Present.readBossCoreRadius(boss)
+	local camPos = camera.CFrame.Position
+	local bossPos = bossRoot.Position
+	local alpha = BossPoseRules.resolveCameraCoreFadeAlpha(
+		camPos.X,
+		camPos.Y,
+		camPos.Z,
+		bossPos.X,
+		bossPos.Y,
+		bossPos.Z,
+		coreRadius * 0.9,
+		coreRadius * 1.55
+	)
+	if alpha ~= bossFadeAlpha then
+		Present.applyBossFade(alpha)
+	end
+end
+
+-- Radially pushes the local character out of the boss core cylinder (XZ only; Y/velocity/rotation untouched).
+function Present.applyBossSoftBody(
+	humanoid: Humanoid?,
+	rootPart: BasePart?,
+	boss: Model?,
+	bossRoot: BasePart?,
+	dt: number
+)
+	if humanoid == nil or rootPart == nil or boss == nil or bossRoot == nil then
+		return
+	end
+	if humanoid.Health <= 0 or rootPart.Anchored or ccState.phase ~= "None" then
+		return
+	end
+	local rootPos = rootPart.Position
+	local bossPos = bossRoot.Position
+	if math.abs(rootPos.Y - bossPos.Y) > C.BOSS_SOFT_BODY_MAX_DY then
+		return
+	end
+	local nextX, nextZ, pushed = BossPoseRules.computeSoftBodyPushout(
+		rootPos.X,
+		rootPos.Z,
+		bossPos.X,
+		bossPos.Z,
+		Present.readBossCoreRadius(boss),
+		isLocalDodgeInvulnerable()
+	)
+	if not pushed then
+		return
+	end
+	local blend = 1 - math.exp(-C.BOSS_SOFT_BODY_BLEND_RATE * dt)
+	local offset = Vector3.new((nextX - rootPos.X) * blend, 0, (nextZ - rootPos.Z) * blend)
+	rootPart.CFrame = rootPart.CFrame + offset
+end
+
+Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 	if dt ~= dt or dt < 0 then
 		dt = 0
 	elseif dt > 0.1 then
@@ -2064,14 +2772,19 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 	if hitstopActive and os.clock() >= hitstopUntil then
 		hitstopActive = false
 		if activeTrack ~= nil and activeTrack.IsPlaying then
-			activeTrack:AdjustSpeed(1)
+			local restoredSpeed = desiredAttackTrackSpeed()
+			activeTrack:AdjustSpeed(restoredSpeed)
+			lastAppliedTrackSpeed = restoredSpeed
 		end
 	end
 	if flashHighlight ~= nil and flashHighlight.Enabled and os.clock() >= flashUntil then
 		flashHighlight.Enabled = false
 	end
 	local humanoid, rootPart = currentBody()
+	local liveBoss, liveBossRoot = findLiveBoss(if rootPart ~= nil then rootPart.Position else nil)
+	Present.updateBossCameraFade(liveBoss, liveBossRoot)
 	updateCarryClip(humanoid)
+	updateStanceClip(humanoid)
 	if hitstopActive then
 		-- Hitstop: the clip is slowed above; FSM, CC and movement stepping all freeze until it ends.
 		if rootPart ~= nil then
@@ -2079,8 +2792,8 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 			rootPart.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
 		end
 		CameraShakeDriver.step(dt, humanoid)
-		updateHud()
-		updateFx(os.clock())
+		Hud.updateHud()
+		Present.updateFx(os.clock())
 		return
 	end
 	if fsmState.phase == "Idle" and rootPart ~= nil then
@@ -2100,7 +2813,7 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 	end
 	if attackHeld and not chargeArmed and not pressConsumed and ccState.canAct then
 		local chainingFromTackle = fsmState.phase == "Attacking" and fsmState.activeMove == "Tackle"
-		if (fsmState.phase == "Idle" or chainingFromTackle) and os.clock() - attackDownAt >= HOLD_SEC then
+		if (fsmState.phase == "Idle" or chainingFromTackle) and os.clock() - attackDownAt >= C.HOLD_SEC then
 			-- Hold LMB -> Tackle -> keep holding: the FSM buffers ChargeStart until the Tackle's combo window.
 			submit("ChargeStart")
 			chargeArmed = fsmState.phase == "Charging"
@@ -2112,6 +2825,23 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 	fsmState = stepped.state
 	processEvents(stepped.events, slotAtStart)
 	advanceHitTicks()
+	if activeAttackClip and activeTrack ~= nil and activeTrack.IsPlaying and fsmState.phase == "Attacking" then
+		local desiredSpeed = desiredAttackTrackSpeed()
+		if math.abs(desiredSpeed - lastAppliedTrackSpeed) > 0.015 then
+			activeTrack:AdjustSpeed(desiredSpeed)
+			lastAppliedTrackSpeed = desiredSpeed
+		end
+		local activeSlot = fsmState.activeMove
+		local activeMove = if activeSlot ~= nil then config.moves[activeSlot] else nil
+		if activeMove ~= nil then
+			local speed = attackSpeedMult()
+			local inTrailWindow = fsmState.phaseElapsed >= (activeMove.hitStartSec / speed)
+				and fsmState.phaseElapsed <= (activeMove.hitEndSec / speed)
+			Present.setTrailActive(inTrailWindow)
+		end
+	elseif weaponTrailOn then
+		Present.setTrailActive(false)
+	end
 	steppedIFrame = stepped.hasIFrame
 	if fsmState.phase ~= "Dodging" then
 		markerIFrame = false
@@ -2129,11 +2859,12 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 	local iframe = markerIFrame or steppedIFrame or ccState.hasIFrame
 	if iframe ~= shownIFrame then
 		shownIFrame = iframe
-		setIFrameVisual(iframe)
+		Present.setIFrameVisual(iframe)
 	end
+	Present.applyBossSoftBody(humanoid, rootPart, liveBoss, liveBossRoot, dt)
 	if stepped.hasSuperArmor ~= shownSuperArmor then
 		shownSuperArmor = stepped.hasSuperArmor
-		setSuperArmorVisual(shownSuperArmor)
+		Present.setSuperArmorVisual(shownSuperArmor)
 	end
 	if ccState.phase ~= "None" then
 		local cc = CombatCcRules.step(ccState, dt)
@@ -2161,8 +2892,8 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 		applyMovement(humanoid, rootPart, stepped, dt)
 	end
 	CameraShakeDriver.step(dt, humanoid)
-	updateHud()
-	updateFx(os.clock())
+	Hud.updateHud()
+	Present.updateFx(os.clock())
 end))
 
 local function cleanup()
@@ -2172,7 +2903,8 @@ local function cleanup()
 	cleaned = true
 	stopInputMode()
 	stopLocale()
-	resetCameraOffset(currentBody())
+	Present.resetBossCameraFade()
+	Present.resetCameraOffset(currentBody())
 	CameraShakeDriver.cleanup()
 	SoundManager.cleanup()
 	VfxManager.cleanup()
@@ -2183,6 +2915,7 @@ local function cleanup()
 	ContextActionService:UnbindAction("WildHunterCombatDodge")
 	stopTrack()
 	stopCarryTrack()
+	stopStanceTrack(0)
 	for _, handle in popHandles do
 		handle:destroy()
 	end

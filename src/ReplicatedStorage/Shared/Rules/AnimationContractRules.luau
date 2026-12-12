@@ -53,6 +53,7 @@ AnimationContractRules.STANDARD_MARKERS = {
 local DEFAULT_MOB_PREFIX = "Mob_MossSlime"
 local DEFAULT_BOSS_PREFIX = "Boss_AshWyvern"
 local DEFAULT_DUMMY_WEAPON = "Greatsword"
+local DEFAULT_DODGE_CLIP = "Player_Common_Dodge"
 local ASSET_ID_PREFIX = "rbxassetid://"
 
 local STANDARD_MARKER_SET: { [string]: boolean } = {}
@@ -60,7 +61,7 @@ for _, name in ipairs(AnimationContractRules.STANDARD_MARKERS) do
 	STANDARD_MARKER_SET[name] = true
 end
 
-local DUMMY_WEAPONS: { [string]: boolean } = {
+local KNOWN_WEAPONS: { [string]: boolean } = {
 	Greatsword = true,
 	Hammer = true,
 	DualBlades = true,
@@ -144,10 +145,40 @@ function AnimationContractRules.resolveCarryClip(isCarrying: boolean, isMoving: 
 end
 
 function AnimationContractRules.resolveDummyAutoClip(weaponType: string): string
-	if type(weaponType) == "string" and DUMMY_WEAPONS[weaponType] == true then
+	if type(weaponType) == "string" and KNOWN_WEAPONS[weaponType] == true then
 		return "Player_" .. weaponType .. "_DummyAuto"
 	end
 	return "Player_" .. DEFAULT_DUMMY_WEAPON .. "_DummyAuto"
+end
+
+function AnimationContractRules.resolveDodgeClips(weaponType: string?): { string }
+	if type(weaponType) == "string" and KNOWN_WEAPONS[weaponType] == true then
+		return { "Player_" .. weaponType .. "_Dodge_Forward", DEFAULT_DODGE_CLIP }
+	end
+	return { DEFAULT_DODGE_CLIP }
+end
+
+function AnimationContractRules.resolveWeaponStanceClips(
+	weaponType: string?,
+	isWeaponDrawn: boolean,
+	isMoving: boolean,
+	isCharging: boolean
+): { string }
+	if isCharging == true then
+		if type(weaponType) == "string" and KNOWN_WEAPONS[weaponType] == true then
+			return { "Player_" .. weaponType .. "_ChargeHold" }
+		end
+		return {}
+	end
+	if isWeaponDrawn ~= true then
+		return {}
+	end
+	local suffix = if isMoving == true then "_Run" else "_Idle"
+	local fallback = if isMoving == true then "Player_Common_Run" else "Player_Common_Idle"
+	if type(weaponType) == "string" and KNOWN_WEAPONS[weaponType] == true then
+		return { "Player_" .. weaponType .. suffix, fallback }
+	end
+	return { fallback }
 end
 
 function AnimationContractRules.resolveMobClip(prefabName: string, state: string, isMoving: boolean): string
@@ -177,6 +208,10 @@ function AnimationContractRules.resolveBossClip(
 		return prefix .. "_Knockdown_Loop"
 	elseif phase == "Stunned" then
 		return prefix .. "_Stun_Loop"
+	elseif phase == "PartBreak" then
+		return prefix .. "_PartBreak"
+	elseif phase == "Flinch" then
+		return prefix .. "_HitFlinch"
 	elseif phase == "Telegraph" or phase == "Active" or phase == "Recovery" then
 		local clip = trimmedOrEmpty(activePatternClip)
 		if clip ~= "" then
@@ -188,6 +223,85 @@ end
 
 function AnimationContractRules.shouldUseWhiteboxTilt(hasActiveAnimTrack: boolean): boolean
 	return not (hasActiveAnimTrack == true)
+end
+
+local LOOP_CLIP_SUFFIXES = { "_Idle", "_Run", "_Walk", "_Loop", "_Knockdown", "_ChargeHold" }
+
+function AnimationContractRules.shouldLoopClip(clipName: string?): boolean
+	if type(clipName) ~= "string" or clipName == "" then
+		return false
+	end
+	for _, suffix in ipairs(LOOP_CLIP_SUFFIXES) do
+		if #clipName >= #suffix and string.sub(clipName, -#suffix) == suffix then
+			return true
+		end
+	end
+	return false
+end
+
+function AnimationContractRules.computePlaybackSpeed(
+	trackLengthSec: number?,
+	targetDurationSec: number?,
+	speedMult: number?
+): number
+	local mult = 1
+	if type(speedMult) == "number" and isFinite(speedMult) and speedMult > 0 then
+		mult = speedMult
+	end
+	local speed = mult
+	if
+		type(trackLengthSec) == "number"
+		and isFinite(trackLengthSec)
+		and trackLengthSec > 0
+		and type(targetDurationSec) == "number"
+		and isFinite(targetDurationSec)
+		and targetDurationSec > 0
+	then
+		speed = (trackLengthSec / targetDurationSec) * mult
+	end
+	return math.clamp(speed, 0.25, 4.0)
+end
+
+-- MHW-style anticipation -> explosive cleave -> weighty recovery speed curve multiplier.
+-- Heavy weapons (Greatsword/Hammer) emphasize windup drag and fast impact without re-authoring clips.
+function AnimationContractRules.computeAttackSpeedCurveMult(
+	weaponType: string?,
+	elapsedSec: number,
+	hitStartSec: number,
+	hitEndSec: number,
+	recoveryEndSec: number
+): number
+	if
+		not isFinite(elapsedSec)
+		or not isFinite(hitStartSec)
+		or not isFinite(hitEndSec)
+		or not isFinite(recoveryEndSec)
+		or recoveryEndSec <= 0
+		or hitEndSec <= hitStartSec
+	then
+		return 1
+	end
+	local windupMult = 1
+	local cleaveMult = 1
+	local recoveryMult = 1
+	if weaponType == "Greatsword" then
+		windupMult = 0.78
+		cleaveMult = 1.45
+		recoveryMult = 0.88
+	elseif weaponType == "Hammer" then
+		windupMult = 0.85
+		cleaveMult = 1.3
+		recoveryMult = 0.92
+	else
+		return 1
+	end
+	local t = math.clamp(elapsedSec, 0, recoveryEndSec)
+	if t < hitStartSec then
+		return windupMult
+	elseif t <= hitEndSec then
+		return cleaveMult
+	end
+	return recoveryMult
 end
 
 local PLAYER_COMMON_CLIPS = {
@@ -249,6 +363,7 @@ local BOSS_CLIP_SUFFIXES = {
 	"_TailSweep_01",
 	"_LungingBite_01",
 	"_AshRoarSlam_01",
+	"_HitFlinch",
 	"_PartBreak",
 	"_Stun_Loop",
 	"_Knockdown_Loop",

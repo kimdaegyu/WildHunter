@@ -9,7 +9,16 @@ local WeightedRollRules = if script
 
 local BossCombatFSM = {}
 
-export type BossPhase = "Idle" | "Telegraph" | "Active" | "Recovery" | "Stunned" | "KnockedDown" | "PartBreak" | "Dead"
+export type BossPhase =
+	"Idle"
+	| "Telegraph"
+	| "Active"
+	| "Recovery"
+	| "Stunned"
+	| "KnockedDown"
+	| "PartBreak"
+	| "Flinch"
+	| "Dead"
 
 export type HitZone = "Weak" | "Normal" | "Armored"
 
@@ -86,6 +95,8 @@ export type BossTuningOptions = {
 	enrageSpeedMult: number?,
 	enrageDamageMult: number?,
 	headHitHeightStuds: number?,
+	flinchDamageRatio: number?,
+	flinchDurationSec: number?,
 }
 
 export type PatternSelectContext = {
@@ -124,6 +135,9 @@ export type BossState = {
 	isEnraged: boolean,
 	facingLocked: boolean,
 	movedDistInPattern: number,
+	flinchAccum: number,
+	flinchDamageRatio: number,
+	flinchDurationSec: number,
 }
 
 export type BossHitInput = {
@@ -149,10 +163,12 @@ export type BossHitResult = {
 	bossKilled: boolean,
 	triggeredEnrage: boolean,
 	triggeredPartBreakStagger: boolean,
+	triggeredFlinch: boolean,
 }
 
 local STUN_SEC = 3
 local KNOCKDOWN_SEC = 3.5
+local FLINCH_SEC = 1.5
 local DEFAULT_HEAD_HIT_HEIGHT = 5
 local THRESHOLD_GROWTH = 1.25
 
@@ -250,6 +266,9 @@ local function copyState(state: BossState): BossState
 		isEnraged = state.isEnraged,
 		facingLocked = state.facingLocked,
 		movedDistInPattern = state.movedDistInPattern,
+		flinchAccum = state.flinchAccum,
+		flinchDamageRatio = state.flinchDamageRatio,
+		flinchDurationSec = state.flinchDurationSec,
 	}
 end
 
@@ -282,6 +301,16 @@ function BossCombatFSM.createInitial(
 	local rawRatio = options.enrageHpRatio
 	if rawRatio ~= nil and rawRatio == rawRatio and rawRatio > 0 then
 		enrageRatio = math.min(1, rawRatio)
+	end
+	local flinchRatio = 0
+	local rawFlinchRatio = options.flinchDamageRatio
+	if
+		rawFlinchRatio ~= nil
+		and rawFlinchRatio == rawFlinchRatio
+		and rawFlinchRatio > 0
+		and rawFlinchRatio < math.huge
+	then
+		flinchRatio = math.min(1, rawFlinchRatio)
 	end
 	local runtime: { [string]: BossPartRuntime } = {}
 	for _, part in parts do
@@ -321,6 +350,9 @@ function BossCombatFSM.createInitial(
 		isEnraged = false,
 		facingLocked = false,
 		movedDistInPattern = 0,
+		flinchAccum = 0,
+		flinchDamageRatio = flinchRatio,
+		flinchDurationSec = positiveOr(options.flinchDurationSec, FLINCH_SEC),
 	}
 end
 
@@ -363,6 +395,7 @@ function BossCombatFSM.applyHit(
 			bossKilled = false,
 			triggeredEnrage = false,
 			triggeredPartBreakStagger = false,
+			triggeredFlinch = false,
 		}
 	end
 
@@ -477,6 +510,33 @@ function BossCombatFSM.applyHit(
 		end
 	end
 
+	local flinchRatioNow = nextState.flinchDamageRatio or 0
+	local flinchAccumNow = nextState.flinchAccum or 0
+	local flinchDurNow = nextState.flinchDurationSec or FLINCH_SEC
+	local triggeredFlinch = false
+	if
+		not bossKilled
+		and not triggeredKnockdown
+		and not triggeredStun
+		and not triggeredPartBreakStagger
+		and flinchRatioNow > 0
+		and nextState.maxHp > 0
+		and state.phase ~= "Stunned"
+		and state.phase ~= "KnockedDown"
+		and state.phase ~= "PartBreak"
+		and state.phase ~= "Flinch"
+	then
+		flinchAccumNow += applied
+		local threshold = nextState.maxHp * flinchRatioNow
+		if threshold > 0 and flinchAccumNow >= threshold then
+			nextState.flinchAccum = 0
+			enterStatus(nextState, "Flinch", flinchDurNow)
+			triggeredFlinch = true
+		else
+			nextState.flinchAccum = flinchAccumNow
+		end
+	end
+
 	return {
 		state = nextState,
 		appliedHpDamage = applied,
@@ -487,6 +547,7 @@ function BossCombatFSM.applyHit(
 		bossKilled = bossKilled,
 		triggeredEnrage = triggeredEnrage,
 		triggeredPartBreakStagger = triggeredPartBreakStagger,
+		triggeredFlinch = triggeredFlinch,
 	}
 end
 
@@ -727,7 +788,12 @@ function BossCombatFSM.step(state: BossState, dt: number): (BossState, { string 
 	if state.phase == "Dead" or state.phase == "Idle" then
 		return copyState(state), {}
 	end
-	if state.phase == "Stunned" or state.phase == "KnockedDown" or state.phase == "PartBreak" then
+	if
+		state.phase == "Stunned"
+		or state.phase == "KnockedDown"
+		or state.phase == "PartBreak"
+		or state.phase == "Flinch"
+	then
 		return advanceStatus(state, elapsed), {}
 	end
 	return advancePattern(state, elapsed)

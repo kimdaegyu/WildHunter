@@ -1,0 +1,68 @@
+{
+  "ClassName": "Folder",
+  "Children": [
+    {
+      "Name": "Player_Common_Idle",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Common_Run",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Common_Dodge",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://81517208883209"
+      }
+    },
+    {
+      "Name": "Player_Common_Hit",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://133478655613090"
+      }
+    },
+    {
+      "Name": "Player_Common_Launch",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://104376677952052"
+      }
+    },
+    {
+      "Name": "Player_Common_Knockdown",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://128403554884726"
+      }
+    },
+    {
+      "Name": "Player_Common_Getup",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://113877296957956"
+      }
+    },
+    {
+      "Name": "Player_CarryCage_Idle",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://123103416655292"
+      }
+    },
+    {
+      "Name": "Player_CarryCage_Walk",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://75893084248008"
+      }
+    }
+  ]
+}

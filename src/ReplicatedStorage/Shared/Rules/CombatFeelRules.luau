@@ -51,16 +51,53 @@ export type ActiveShake = {
 	elapsedSec: number,
 }
 
+export type FovPunchImpulse = {
+	deltaDeg: number,
+	durationSec: number,
+}
+
+export type ActiveFovPunch = {
+	deltaDeg: number,
+	durationSec: number,
+	elapsedSec: number,
+}
+
+export type BossKillSlowMoSpec = {
+	durationSec: number,
+	animTimeScale: number,
+	cameraFovDeltaDeg: number,
+	shakePreset: CameraShakePreset,
+}
+
+export type ChargeStageFeedback = {
+	stage: number, -- clamped integer 1..3
+	pitchScale: number, -- rising pitch across stages (0.92 -> 1.12 -> 1.35)
+	volumeMult: number, -- (0.65 -> 0.85 -> 1.05)
+	shakePreset: CameraShakePreset, -- None -> Light -> Medium (downgraded under reducedVfx)
+	fovPunchPreset: CameraShakePreset, -- None -> None -> Light (None under reducedVfx)
+	layerHeavyThump: boolean, -- true only on stage == 3
+}
+
+export type SwingAudioSpec = {
+	cueId: SfxCueId, -- "Dodge" (reuses existing Whoosh By Fast Airy row without editing SoundDataSheet)
+	playbackSpeed: number, -- pitch-shifted per weapon & move weight
+	volumeMult: number,
+}
+
 local CombatFeelRules = {
 	MAX_ACTIVE_VOICES = 14,
 	MAX_PER_ROW_VOICES = 3,
 	MAX_HITSTOP_SEC = 0.085,
 	MAX_MOVE_HITSTOP_SEC = 0.12,
+	MAX_ZONE_HITSTOP_SEC = 0.16,
 	MAX_SHAKE_AMPLITUDE = 1.25,
+	MAX_FOV_PUNCH_DEG = 6,
 }
 
 local REDUCED_HITSTOP_FACTOR = 0.5
 local REDUCED_SHAKE_FACTOR = 0.4
+local REDUCED_FOV_PUNCH_FACTOR = 0.45
+local FOV_PUNCH_PEAK_RATIO = 0.22
 
 type HitstopProfile = {
 	durationSec: number,
@@ -99,6 +136,14 @@ local PRESET_SHAKE: { [string]: ShakeProfile } = {
 	Medium = { amplitudeStuds = 0.3, durationSec = 0.15, frequencyHz = 24 },
 	Heavy = { amplitudeStuds = 0.55, durationSec = 0.22, frequencyHz = 22 },
 	Ultra = { amplitudeStuds = 0.85, durationSec = 0.3, frequencyHz = 20 },
+}
+
+local PRESET_FOV_PUNCH: { [string]: FovPunchImpulse } = {
+	None = { deltaDeg = 0, durationSec = 0 },
+	Light = { deltaDeg = -1.2, durationSec = 0.11 },
+	Medium = { deltaDeg = -2.2, durationSec = 0.14 },
+	Heavy = { deltaDeg = -3.6, durationSec = 0.17 },
+	Ultra = { deltaDeg = -5.2, durationSec = 0.22 },
 }
 
 local SFX_POLICIES: { [string]: SfxCuePolicy } = {
@@ -223,6 +268,133 @@ function CombatFeelRules.getHitstopForSeconds(hitstopSec: number?, reducedVfx: b
 	}
 end
 
+-- MHW hit-zone hitstop: Weak points (and broken Armored parts) drag deeply through meat (0.03x crawl),
+-- Normal hits give balanced weight (0.08x), and unbroken Armored parts deflect crisply (0.25x, short).
+function CombatFeelRules.getHitstopForHitZone(
+	hitstopSec: number?,
+	hitZone: string?,
+	isBroken: boolean?,
+	isCritical: boolean?,
+	reducedVfx: boolean?
+): HitstopSpec
+	if hitstopSec == nil or not isFinite(hitstopSec) or hitstopSec <= 0 then
+		return {
+			durationSec = 0,
+			timeScale = 1,
+		}
+	end
+	local effectiveZone = hitZone
+	if effectiveZone == "Armored" and isBroken == true then
+		effectiveZone = "Weak"
+	end
+	local mult = 1.0
+	local timeScale = 0.08
+	if effectiveZone == "Weak" then
+		mult = 1.45
+		timeScale = 0.03
+	elseif effectiveZone == "Armored" then
+		mult = 0.35
+		timeScale = 0.25
+	end
+	if isCritical == true and effectiveZone ~= "Armored" then
+		mult += 0.2
+		timeScale = math.min(timeScale, 0.03)
+	end
+	local duration = hitstopSec * mult
+	if reducedVfx == true then
+		duration *= REDUCED_HITSTOP_FACTOR
+	end
+	return {
+		durationSec = clampRange(duration, 0, CombatFeelRules.MAX_ZONE_HITSTOP_SEC),
+		timeScale = timeScale,
+	}
+end
+
+-- Momentary FOV zoom-in punch on heavy impacts. Respects cameraShake == false and reducedVfx.
+function CombatFeelRules.getFovPunchForPreset(
+	preset: CameraShakePreset | string?,
+	cameraShake: boolean?,
+	reducedVfx: boolean?
+): FovPunchImpulse
+	local profile = if type(preset) == "string" then PRESET_FOV_PUNCH[preset] else nil
+	if cameraShake == false or profile == nil or profile.durationSec <= 0 then
+		return {
+			deltaDeg = 0,
+			durationSec = 0,
+		}
+	end
+	local delta = profile.deltaDeg
+	if reducedVfx == true then
+		delta *= REDUCED_FOV_PUNCH_FACTOR
+	end
+	return {
+		deltaDeg = clampRange(delta, -CombatFeelRules.MAX_FOV_PUNCH_DEG, CombatFeelRules.MAX_FOV_PUNCH_DEG),
+		durationSec = profile.durationSec,
+	}
+end
+
+function CombatFeelRules.mergeFovPunch(current: ActiveFovPunch?, impulse: FovPunchImpulse): ActiveFovPunch?
+	if
+		not isFinite(impulse.deltaDeg)
+		or not isFinite(impulse.durationSec)
+		or impulse.durationSec <= 0
+		or math.abs(impulse.deltaDeg) <= 1e-6
+	then
+		if current == nil then
+			return nil
+		end
+		return {
+			deltaDeg = current.deltaDeg,
+			durationSec = current.durationSec,
+			elapsedSec = current.elapsedSec,
+		}
+	end
+	local bestDelta = impulse.deltaDeg
+	local bestDuration = impulse.durationSec
+	if current ~= nil and isFinite(current.durationSec) and current.durationSec > 0 then
+		local remain = math.max(0, current.durationSec - math.max(0, current.elapsedSec))
+		if math.abs(current.deltaDeg) > math.abs(bestDelta) and remain > 0 then
+			bestDelta = current.deltaDeg
+		end
+		bestDuration = math.max(bestDuration, remain)
+	end
+	return {
+		deltaDeg = clampRange(bestDelta, -CombatFeelRules.MAX_FOV_PUNCH_DEG, CombatFeelRules.MAX_FOV_PUNCH_DEG),
+		durationSec = bestDuration,
+		elapsedSec = 0,
+	}
+end
+
+-- Snaps inward during the first 22% of duration, then rebounds smoothly back to 0.
+function CombatFeelRules.stepFovPunch(current: ActiveFovPunch?, dt: number): (ActiveFovPunch?, number)
+	if current == nil or not isFinite(current.durationSec) or current.durationSec <= 0 then
+		return nil, 0
+	end
+	local elapsed = if isFinite(current.elapsedSec) then current.elapsedSec else 0
+	local step = if isFinite(dt) and dt > 0 then dt else 0
+	local nextElapsed = elapsed + step
+	if nextElapsed >= current.durationSec then
+		return nil, 0
+	end
+	local progress = nextElapsed / current.durationSec
+	local envelope: number
+	if progress < FOV_PUNCH_PEAK_RATIO then
+		envelope = progress / FOV_PUNCH_PEAK_RATIO
+	else
+		local rebound = (progress - FOV_PUNCH_PEAK_RATIO) / (1 - FOV_PUNCH_PEAK_RATIO)
+		envelope = (1 - rebound) ^ 2
+	end
+	local delta = (if isFinite(current.deltaDeg) then current.deltaDeg else 0) * envelope
+	if not isFinite(delta) then
+		delta = 0
+	end
+	return {
+		deltaDeg = current.deltaDeg,
+		durationSec = current.durationSec,
+		elapsedSec = nextElapsed,
+	}, delta
+end
+
 function CombatFeelRules.getSfxPolicy(cueId: SfxCueId): SfxCuePolicy?
 	local policy = SFX_POLICIES[cueId]
 	if policy == nil then
@@ -300,6 +472,176 @@ function CombatFeelRules.stepShake(current: ActiveShake?, dt: number): (ActiveSh
 		elapsedSec = nextElapsed,
 	},
 		offset
+end
+
+-- Returns boss-kill finish slow-motion parameters.
+-- Normal: durationSec = 0.55, animTimeScale = 0.12, cameraFovDeltaDeg = -5.5, shakePreset = "Ultra".
+-- reducedVfx == true: durationSec = 0.25, animTimeScale = 0.25, cameraFovDeltaDeg = -2.2, shakePreset = "Medium".
+function CombatFeelRules.getBossKillSlowMo(reducedVfx: boolean?): BossKillSlowMoSpec
+	if reducedVfx == true then
+		return {
+			durationSec = 0.25,
+			animTimeScale = 0.25,
+			cameraFovDeltaDeg = -2.2,
+			shakePreset = "Medium",
+		}
+	end
+	return {
+		durationSec = 0.55,
+		animTimeScale = 0.12,
+		cameraFovDeltaDeg = -5.5,
+		shakePreset = "Ultra",
+	}
+end
+
+local function positiveOrZero(value: number?, fallback: number): number
+	if value ~= nil and isFinite(value) and value >= 0 then
+		return value
+	end
+	return fallback
+end
+
+-- Computes boss corpse Transparency in [baseTransparency, 1] over time after death.
+-- Defaults: holdSec = 2.6, fadeSec = 0.9, baseTransparency = 0.
+-- Holds at baseTransparency for elapsedDeadSec <= holdSec, linearly fades to 1 over fadeSec,
+-- and returns 1 for elapsedDeadSec >= holdSec + fadeSec.
+-- Non-finite or negative elapsedDeadSec returns clamped baseTransparency.
+function CombatFeelRules.computeCorpseFadeTransparency(
+	elapsedDeadSec: number,
+	holdSec: number?,
+	fadeSec: number?,
+	baseTransparency: number?
+): number
+	local base = if baseTransparency ~= nil then baseTransparency else 0
+	if not isFinite(base) then
+		base = 0
+	end
+	base = math.clamp(base, 0, 1)
+	local hold = positiveOrZero(holdSec, 2.6)
+	local fade = positiveOrZero(fadeSec, 0.9)
+	if not isFinite(elapsedDeadSec) or elapsedDeadSec <= hold then
+		return base
+	end
+	if fade <= 1e-6 or elapsedDeadSec >= hold + fade then
+		return 1
+	end
+	local t = (elapsedDeadSec - hold) / fade
+	return base + (1 - base) * t
+end
+
+local function clampChargeStage(stage: number): number
+	if type(stage) ~= "number" or not isFinite(stage) or stage <= 1 then
+		return 1
+	end
+	if stage >= 3 then
+		return 3
+	end
+	return math.floor(stage)
+end
+
+-- Clamps stage to integer [1, 3] (non-finite -> 1).
+-- Normal:
+--   1: pitchScale 0.92, volumeMult 0.65, shakePreset "None",   fovPunchPreset "None",  layerHeavyThump false
+--   2: pitchScale 1.12, volumeMult 0.85, shakePreset "Light",  fovPunchPreset "None",  layerHeavyThump false
+--   3: pitchScale 1.35, volumeMult 1.05, shakePreset "Medium", fovPunchPreset "Light", layerHeavyThump true
+-- When reducedVfx == true: stage 2 shakePreset -> "None", stage 3 shakePreset -> "Light", fovPunchPreset -> "None".
+function CombatFeelRules.getChargeStageFeedback(stage: number, reducedVfx: boolean?): ChargeStageFeedback
+	local clamped = clampChargeStage(stage)
+	local pitchScale = 0.92
+	local volumeMult = 0.65
+	local shakePreset: CameraShakePreset = "None"
+	local fovPunchPreset: CameraShakePreset = "None"
+	local layerHeavyThump = false
+	if clamped == 2 then
+		pitchScale = 1.12
+		volumeMult = 0.85
+		shakePreset = "Light"
+	elseif clamped == 3 then
+		pitchScale = 1.35
+		volumeMult = 1.05
+		shakePreset = "Medium"
+		fovPunchPreset = "Light"
+		layerHeavyThump = true
+	end
+	if reducedVfx == true then
+		if clamped == 2 then
+			shakePreset = "None"
+		elseif clamped == 3 then
+			shakePreset = "Light"
+		end
+		fovPunchPreset = "None"
+	end
+	return {
+		stage = clamped,
+		pitchScale = pitchScale,
+		volumeMult = volumeMult,
+		shakePreset = shakePreset,
+		fovPunchPreset = fovPunchPreset,
+		layerHeavyThump = layerHeavyThump,
+	}
+end
+
+local SWING_SLOTS: { [string]: boolean } = {
+	Normal1 = true,
+	Normal2 = true,
+	Normal3 = true,
+	Charge1 = true,
+	Charge2 = true,
+	Charge3 = true,
+	Special = true,
+	Tackle = true,
+}
+
+local WEAPON_SWING_SPEED: { [string]: number } = {
+	Greatsword = 0.72,
+	Hammer = 0.65,
+	DualBlades = 1.28,
+	Staff = 1.05,
+}
+
+-- Returns pitch-shifted whoosh audio parameters for attack moveSlots, or nil for unknown/non-attack slots.
+-- Supports: "Normal1", "Normal2", "Normal3", "Charge1", "Charge2", "Charge3", "Special", "Tackle".
+-- Base playbackSpeed by weaponType (unknown -> Greatsword):
+--   Greatsword: 0.72, Hammer: 0.65, DualBlades: 1.28, Staff: 1.05.
+-- Move modifiers:
+--   Normal1/2: 1.0x speed, volume 0.45
+--   Normal3:   0.92x speed, volume 0.55
+--   Charge1:   0.88x speed, volume 0.60
+--   Charge2:   0.82x speed, volume 0.70
+--   Charge3 / Special: 0.74x speed, volume 0.82
+--   Tackle:    0.78x speed, volume 0.55
+-- Final playbackSpeed clamped to [0.5, 1.6]; volumeMult clamped to [0.2, 1.0].
+function CombatFeelRules.getSwingAudioSpec(weaponType: string?, moveSlot: string?): SwingAudioSpec?
+	if type(moveSlot) ~= "string" or SWING_SLOTS[moveSlot] ~= true then
+		return nil
+	end
+	local baseSpeed = WEAPON_SWING_SPEED.Greatsword
+	if type(weaponType) == "string" and WEAPON_SWING_SPEED[weaponType] ~= nil then
+		baseSpeed = WEAPON_SWING_SPEED[weaponType]
+	end
+	local speedMult = 1.0
+	local volumeMult = 0.45
+	if moveSlot == "Normal3" then
+		speedMult = 0.92
+		volumeMult = 0.55
+	elseif moveSlot == "Charge1" then
+		speedMult = 0.88
+		volumeMult = 0.6
+	elseif moveSlot == "Charge2" then
+		speedMult = 0.82
+		volumeMult = 0.7
+	elseif moveSlot == "Charge3" or moveSlot == "Special" then
+		speedMult = 0.74
+		volumeMult = 0.82
+	elseif moveSlot == "Tackle" then
+		speedMult = 0.78
+		volumeMult = 0.55
+	end
+	return {
+		cueId = "Dodge",
+		playbackSpeed = math.clamp(baseSpeed * speedMult, 0.5, 1.6),
+		volumeMult = math.clamp(volumeMult, 0.2, 1.0),
+	}
 end
 
 return CombatFeelRules

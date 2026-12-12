@@ -29,6 +29,39 @@ export type ScaledParticleParams = {
 	enabled: boolean,
 }
 
+export type RgbColor = {
+	r: number, -- 0..255
+	g: number, -- 0..255
+	b: number, -- 0..255
+}
+
+export type HitFlashSpec = {
+	tier: "Normal" | "Crit" | "WeakPoint" | "PartBreak",
+	color: RgbColor,
+	fillTransparency: number, -- [0, 1]
+	durationSec: number, -- > 0
+}
+
+export type SlashArcSpec = {
+	radiusStuds: number,
+	arcAngleDeg: number, -- total angular span of the arc ribbon
+	tiltDeg: number, -- roll tilt around forward axis (-50..50 or 85 for vertical slam)
+	sweepDeg: number, -- signed yaw rotation swept during playback
+	durationSec: number,
+	thicknessStuds: number,
+	color: RgbColor,
+	essential: boolean, -- true for Charge2/Charge3/Special so Reduced VFX still shows big finishers
+}
+
+export type ChargePulseSpec = {
+	stage: number, -- clamped integer 1..3
+	color: RgbColor,
+	ringDiameter: number,
+	sparkCount: number,
+	durationSec: number,
+	essential: boolean,
+}
+
 local WEAPON_TYPES: { [string]: boolean } = {
 	Greatsword = true,
 	Hammer = true,
@@ -247,6 +280,254 @@ function VfxContractRules.shouldThrottleSpawn(
 		return true
 	end
 	return false
+end
+
+local WHITE_FLASH: RgbColor = { r = 255, g = 255, b = 255 }
+local CRIT_FLASH: RgbColor = { r = 255, g = 214, b = 88 }
+local WEAK_FLASH: RgbColor = { r = 255, g = 150, b = 70 }
+local BREAK_FLASH: RgbColor = { r = 255, g = 190, b = 80 }
+
+local GOLD_RGB: RgbColor = { r = 250, g = 204, b = 21 }
+local AMBER_RGB: RgbColor = { r = 245, g = 158, b = 11 }
+local CRIMSON_RGB: RgbColor = { r = 239, g = 68, b = 68 }
+
+local WEAPON_ARC_COLOR: { [string]: RgbColor } = {
+	Greatsword = { r = 220, g = 235, b = 255 },
+	Hammer = { r = 255, g = 200, b = 140 },
+	DualBlades = { r = 170, g = 255, b = 230 },
+	Staff = { r = 200, g = 160, b = 255 },
+}
+
+local WEAPON_RADIUS_SCALE: { [string]: number } = {
+	Greatsword = 1.0,
+	Hammer = 0.95,
+	DualBlades = 0.72,
+	Staff = 0.85,
+}
+
+type SlashMoveProfile = {
+	radiusStuds: number,
+	arcAngleDeg: number,
+	tiltDeg: number,
+	sweepDeg: number,
+	durationSec: number,
+	thicknessStuds: number,
+	essential: boolean,
+}
+
+local SLASH_MOVES: { [string]: SlashMoveProfile } = {
+	Normal1 = {
+		radiusStuds = 7.2,
+		arcAngleDeg = 95,
+		tiltDeg = -28,
+		sweepDeg = 42,
+		durationSec = 0.2,
+		thicknessStuds = 0.22,
+		essential = false,
+	},
+	Normal2 = {
+		radiusStuds = 7.4,
+		arcAngleDeg = 105,
+		tiltDeg = 30,
+		sweepDeg = -46,
+		durationSec = 0.21,
+		thicknessStuds = 0.22,
+		essential = false,
+	},
+	Normal3 = {
+		radiusStuds = 7.8,
+		arcAngleDeg = 120,
+		tiltDeg = -38,
+		sweepDeg = 55,
+		durationSec = 0.24,
+		thicknessStuds = 0.26,
+		essential = false,
+	},
+	Charge1 = {
+		radiusStuds = 8.0,
+		arcAngleDeg = 130,
+		tiltDeg = -32,
+		sweepDeg = 60,
+		durationSec = 0.26,
+		thicknessStuds = 0.28,
+		essential = false,
+	},
+	Charge2 = {
+		radiusStuds = 8.6,
+		arcAngleDeg = 150,
+		tiltDeg = 36,
+		sweepDeg = -70,
+		durationSec = 0.3,
+		thicknessStuds = 0.32,
+		essential = true,
+	},
+	Charge3 = {
+		radiusStuds = 9.2,
+		arcAngleDeg = 170,
+		tiltDeg = -42,
+		sweepDeg = 80,
+		durationSec = 0.34,
+		thicknessStuds = 0.36,
+		essential = true,
+	},
+	Special = {
+		radiusStuds = 9.0,
+		arcAngleDeg = 160,
+		tiltDeg = 22,
+		sweepDeg = 75,
+		durationSec = 0.32,
+		thicknessStuds = 0.34,
+		essential = true,
+	},
+}
+
+local function copyColor(color: RgbColor): RgbColor
+	return { r = color.r, g = color.g, b = color.b }
+end
+
+local function clampStage(stage: number): number
+	if type(stage) ~= "number" or not isFinite(stage) or stage <= 1 then
+		return 1
+	end
+	if stage >= 3 then
+		return 3
+	end
+	return math.floor(stage)
+end
+
+-- Priority: PartBreak > WeakPoint > Crit > Normal.
+-- Normal: white (255,255,255), fillTransparency 0.42, duration 0.08s
+-- Crit: gold (255,214,88), fillTransparency 0.30, duration 0.11s
+-- WeakPoint: amber-orange (255,150,70), fillTransparency 0.28, duration 0.12s
+-- PartBreak: intense amber-white (255,190,80), fillTransparency 0.16, duration 0.18s
+-- When reducedVfx == true: durationSec *= 0.55 and fillTransparency = math.min(0.85, fillTransparency + 0.25).
+function VfxContractRules.resolveHitFlashSpec(
+	isCritical: boolean?,
+	isWeakPoint: boolean?,
+	isPartBreak: boolean?,
+	reducedVfx: boolean?
+): HitFlashSpec
+	local tier: "Normal" | "Crit" | "WeakPoint" | "PartBreak" = "Normal"
+	local color = WHITE_FLASH
+	local fillTransparency = 0.42
+	local durationSec = 0.08
+	if isPartBreak == true then
+		tier = "PartBreak"
+		color = BREAK_FLASH
+		fillTransparency = 0.16
+		durationSec = 0.18
+	elseif isWeakPoint == true then
+		tier = "WeakPoint"
+		color = WEAK_FLASH
+		fillTransparency = 0.28
+		durationSec = 0.12
+	elseif isCritical == true then
+		tier = "Crit"
+		color = CRIT_FLASH
+		fillTransparency = 0.3
+		durationSec = 0.11
+	end
+	if reducedVfx == true then
+		durationSec *= 0.55
+		fillTransparency = math.min(0.85, fillTransparency + 0.25)
+	end
+	return {
+		tier = tier,
+		color = copyColor(color),
+		fillTransparency = fillTransparency,
+		durationSec = durationSec,
+	}
+end
+
+-- Returns 3D slash arc parameters for melee/magic attack slots, or nil for non-slash moves (e.g. "Tackle", "Dodge", "").
+-- Supports moveSlots: "Normal1", "Normal2", "Normal3", "Charge1", "Charge2", "Charge3", "Special".
+-- Weapon scaling: Greatsword (1.0x radius, wide heavy arcs), Hammer (0.95x radius, vertical/heavy tilt),
+-- DualBlades (0.72x radius, fast crisp 0.14s arcs), Staff (0.85x radius, violet arcane arcs). Unknown weapon falls back to Greatsword.
+-- Color progression: Normal1..3 -> weapon base color; Charge1 -> gold (250,204,21); Charge2 -> amber (245,158,11);
+-- Charge3 / Special -> crimson-orange (239,68,68) with essential = true.
+-- When reducedVfx == true: durationSec *= 0.8 and arcAngleDeg *= 0.85.
+function VfxContractRules.resolveSlashArcSpec(
+	weaponType: string?,
+	moveSlot: string?,
+	reducedVfx: boolean?
+): SlashArcSpec?
+	if type(moveSlot) ~= "string" then
+		return nil
+	end
+	local profile = SLASH_MOVES[moveSlot]
+	if profile == nil then
+		return nil
+	end
+	local weapon = if type(weaponType) == "string" and WEAPON_TYPES[weaponType] == true
+		then weaponType
+		else "Greatsword"
+	local scale = WEAPON_RADIUS_SCALE[weapon] or 1
+	local durationSec = if weapon == "DualBlades" then 0.14 else profile.durationSec
+	local tiltDeg = if weapon == "Hammer" then 85 else profile.tiltDeg
+	local color: RgbColor
+	if moveSlot == "Charge1" then
+		color = GOLD_RGB
+	elseif moveSlot == "Charge2" then
+		color = AMBER_RGB
+	elseif moveSlot == "Charge3" or moveSlot == "Special" then
+		color = CRIMSON_RGB
+	else
+		color = WEAPON_ARC_COLOR[weapon] or WEAPON_ARC_COLOR.Greatsword
+	end
+	local arcAngleDeg = profile.arcAngleDeg
+	if reducedVfx == true then
+		durationSec *= 0.8
+		arcAngleDeg *= 0.85
+	end
+	return {
+		radiusStuds = profile.radiusStuds * scale,
+		arcAngleDeg = arcAngleDeg,
+		tiltDeg = tiltDeg,
+		sweepDeg = profile.sweepDeg,
+		durationSec = durationSec,
+		thicknessStuds = profile.thicknessStuds,
+		color = copyColor(color),
+		essential = profile.essential,
+	}
+end
+
+-- Stage clamped to integer [1, 3] (non-finite or <= 1 -> 1; >= 3 -> 3).
+-- Stage 1: gold (250,204,21), ringDiameter 5.5, sparkCount 8, duration 0.28s, essential = false
+-- Stage 2: amber (245,158,11), ringDiameter 7.5, sparkCount 14, duration 0.34s, essential = true
+-- Stage 3: crimson (239,68,68), ringDiameter 10.0, sparkCount 22, duration 0.42s, essential = true
+-- When reducedVfx == true: sparkCount = math.max(4, math.floor(sparkCount * 0.45)), durationSec *= 0.75.
+function VfxContractRules.resolveChargePulseSpec(stage: number, reducedVfx: boolean?): ChargePulseSpec
+	local clamped = clampStage(stage)
+	local color = GOLD_RGB
+	local ringDiameter = 5.5
+	local sparkCount = 8
+	local durationSec = 0.28
+	local essential = false
+	if clamped == 2 then
+		color = AMBER_RGB
+		ringDiameter = 7.5
+		sparkCount = 14
+		durationSec = 0.34
+		essential = true
+	elseif clamped == 3 then
+		color = CRIMSON_RGB
+		ringDiameter = 10.0
+		sparkCount = 22
+		durationSec = 0.42
+		essential = true
+	end
+	if reducedVfx == true then
+		sparkCount = math.max(4, math.floor(sparkCount * 0.45))
+		durationSec *= 0.75
+	end
+	return {
+		stage = clamped,
+		color = copyColor(color),
+		ringDiameter = ringDiameter,
+		sparkCount = sparkCount,
+		durationSec = durationSec,
+		essential = essential,
+	}
 end
 
 return VfxContractRules

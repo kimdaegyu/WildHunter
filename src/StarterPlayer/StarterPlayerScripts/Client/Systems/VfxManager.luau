@@ -4,6 +4,7 @@
 -- or prefabs are never warned about. Budgets (Reduced VFX + Touch) come from the pure VfxContractRules.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -50,12 +51,22 @@ type AuraState = {
 	destroying: RBXScriptConnection?,
 }
 
+type FlashState = {
+	highlight: Highlight,
+	token: number,
+	startedAt: number,
+	destroying: RBXScriptConnection?,
+}
+
 local ASSETS_FOLDER = "Assets"
 local VFX_FOLDER = "VFX"
 local RUNTIME_FOLDER = "WildHunterClientVfx"
 local MAX_POOL = 32
 local SAFETY_PAD_SEC = 0.35
 local FAR_AWAY = CFrame.new(0, -5000, 0)
+local MAX_ACTIVE_FLASHES = 6
+local ARC_SEGMENTS = 6
+local ARC_START_TRANSPARENCY = 0.15
 
 local WHITE = Color3.fromRGB(255, 255, 255)
 
@@ -173,6 +184,7 @@ local activeCount = 0
 local lastSpawnAt: { [string]: number } = {}
 local trails: { [Model]: TrailState } = {}
 local auras: { [Model]: AuraState } = {}
+local flashes: { [Model]: FlashState } = {}
 local runtimeFolder: Folder? = nil
 local cachedBudget: VfxContractRules.VfxBudget? = nil
 local cachedReduced = false
@@ -759,9 +771,258 @@ function VfxManager.attachCageAura(cageModel: Model, gradeId: number): () -> ()
 	end
 end
 
+local function rgbColor(color: VfxContractRules.RgbColor): Color3
+	return Color3.fromRGB(color.r, color.g, color.b)
+end
+
+local function countActiveFlashes(): number
+	local total = 0
+	for _, state in flashes do
+		if state.highlight.Enabled then
+			total += 1
+		end
+	end
+	return total
+end
+
+local function disableFlash(state: FlashState)
+	state.highlight.Enabled = false
+end
+
+local function destroyFlash(model: Model)
+	local state = flashes[model]
+	if state == nil then
+		return
+	end
+	flashes[model] = nil
+	if state.destroying ~= nil then
+		state.destroying:Disconnect()
+		state.destroying = nil
+	end
+	state.highlight:Destroy()
+end
+
+local function evictOldestFlash()
+	local oldestModel: Model? = nil
+	local oldestAt = math.huge
+	for model, state in flashes do
+		if state.highlight.Enabled and state.startedAt < oldestAt then
+			oldestAt = state.startedAt
+			oldestModel = model
+		end
+	end
+	if oldestModel ~= nil then
+		local state = flashes[oldestModel]
+		if state ~= nil then
+			state.token += 1
+			disableFlash(state)
+		end
+	end
+end
+
+-- Applies a short client-local Highlight blink to a struck boss or field mob.
+function VfxManager.flashModel(model: Model?, spec: VfxContractRules.HitFlashSpec)
+	if model == nil or typeof(model) ~= "Instance" or not model:IsA("Model") or model.Parent == nil then
+		return
+	end
+	if type(spec) ~= "table" or type(spec.durationSec) ~= "number" or spec.durationSec <= 0 then
+		return
+	end
+	local state = flashes[model]
+	if state == nil then
+		local highlight = Instance.new("Highlight")
+		highlight.Name = "WildHunterHitFlash"
+		highlight.Enabled = false
+		highlight.Parent = getRuntimeFolder()
+		state = {
+			highlight = highlight,
+			token = 0,
+			startedAt = 0,
+			destroying = model.Destroying:Connect(function()
+				destroyFlash(model)
+			end),
+		}
+		flashes[model] = state
+	end
+	if not state.highlight.Enabled and countActiveFlashes() >= MAX_ACTIVE_FLASHES then
+		evictOldestFlash()
+	end
+	state.token += 1
+	local token = state.token
+	state.startedAt = os.clock()
+	local highlight = state.highlight
+	highlight.Adornee = model
+	highlight.FillColor = rgbColor(spec.color)
+	highlight.FillTransparency = spec.fillTransparency
+	highlight.OutlineColor = highlight.FillColor
+	highlight.OutlineTransparency = math.min(1, spec.fillTransparency + 0.25)
+	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+	highlight.Enabled = true
+	highlight.Parent = getRuntimeFolder()
+	task.delay(spec.durationSec, function()
+		local current = flashes[model]
+		if current ~= nil and current.token == token then
+			current.highlight.Enabled = false
+		end
+	end)
+end
+
+local function layoutSlashArc(
+	parts: { BasePart },
+	originCf: CFrame,
+	spec: VfxContractRules.SlashArcSpec,
+	progress: number
+)
+	local radius = spec.radiusStuds * (1 + 0.15 * progress)
+	local halfArc = math.rad(spec.arcAngleDeg * 0.5)
+	local slice = (halfArc * 2) / ARC_SEGMENTS
+	local chord = math.max(0.08, 2 * radius * math.sin(slice * 0.5))
+	local sweep = math.rad(spec.sweepDeg) * progress
+	local tilt = math.rad(spec.tiltDeg)
+	local arcCf = originCf * CFrame.Angles(0, sweep, 0) * CFrame.Angles(0, 0, tilt)
+	local transparency = ARC_START_TRANSPARENCY + (1 - ARC_START_TRANSPARENCY) * progress
+	local color = rgbColor(spec.color)
+	for index, part in parts do
+		local angle = -halfArc + (index - 0.5) * slice
+		part.Size = Vector3.new(spec.thicknessStuds, spec.thicknessStuds, chord)
+		part.Color = color
+		part.Transparency = transparency
+		part.CFrame = arcCf * CFrame.Angles(0, angle, 0) * CFrame.new(0, 0, -radius)
+	end
+end
+
+-- Spawns a lightweight 3D Neon crescent slash arc that sweeps, expands, and fades.
+function VfxManager.playSlashArc(originCf: CFrame, spec: VfxContractRules.SlashArcSpec)
+	if typeof(originCf) ~= "CFrame" or not finiteVector(originCf.Position) or type(spec) ~= "table" then
+		return
+	end
+	local budget = currentBudget()
+	if not spec.essential and not budget.allowNonEssential then
+		return
+	end
+	if activeCount >= budget.maxConcurrentBursts then
+		return
+	end
+	local durationSec = if type(spec.durationSec) == "number" and spec.durationSec > 0 then spec.durationSec else 0.2
+	local folder = Instance.new("Folder")
+	folder.Name = "SlashArc"
+	folder.Parent = getRuntimeFolder()
+	local parts: { BasePart } = {}
+	for index = 1, ARC_SEGMENTS do
+		local part = Instance.new("Part")
+		part.Name = "SlashArcSeg" .. tostring(index)
+		part.Material = Enum.Material.Neon
+		configureInertPart(part)
+		part.Parent = folder
+		table.insert(parts, part)
+	end
+	layoutSlashArc(parts, originCf, spec, 0)
+	local startedAt = os.clock()
+	local connection: RBXScriptConnection? = nil
+	local burst: Burst
+	burst = {
+		done = false,
+		release = function()
+			if connection ~= nil then
+				connection:Disconnect()
+				connection = nil
+			end
+			folder:Destroy()
+		end,
+	}
+	registerBurst(burst, durationSec)
+	connection = RunService.Heartbeat:Connect(function()
+		if burst.done then
+			return
+		end
+		local progress = math.clamp((os.clock() - startedAt) / durationSec, 0, 1)
+		layoutSlashArc(parts, originCf, spec, progress)
+		if progress >= 1 then
+			finishBurst(burst)
+		end
+	end)
+end
+
+-- Expanding charge-stage ring plus upward burst sparks, reusing the whitebox pools.
+function VfxManager.playChargePulse(origin: Vector3, spec: VfxContractRules.ChargePulseSpec)
+	if typeof(origin) ~= "Vector3" or not finiteVector(origin) or type(spec) ~= "table" then
+		return
+	end
+	local budget = currentBudget()
+	if not spec.essential and not budget.allowNonEssential then
+		return
+	end
+	if activeCount >= budget.maxConcurrentBursts then
+		return
+	end
+	local color = rgbColor(spec.color)
+	local durationSec = if type(spec.durationSec) == "number" and spec.durationSec > 0 then spec.durationSec else 0.28
+	local sparkCount = if type(spec.sparkCount) == "number" then math.max(0, math.floor(spec.sparkCount)) else 0
+	local diameter = if type(spec.ringDiameter) == "number" and spec.ringDiameter > 0 then spec.ringDiameter else 5.5
+	local folder = getRuntimeFolder()
+	local cframe = CFrame.new(origin)
+
+	local carrier = takeFromPool(emitterPool, makeCarrier)
+	local emitter = carrier:FindFirstChildOfClass("ParticleEmitter")
+	if emitter == nil then
+		carrier:Destroy()
+		return
+	end
+	carrier.CFrame = cframe
+	emitter.Color = ColorSequence.new(color)
+	emitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	emitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.7, 0.3),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	emitter.Lifetime = lifetimeRange(durationSec)
+	emitter.Speed = NumberRange.new(8, 16)
+	emitter.Acceleration = Vector3.new(0, 6, 0)
+	emitter.EmissionDirection = Enum.NormalId.Top
+	emitter.SpreadAngle = Vector2.new(55, 55)
+	emitter.Rate = 0
+	emitter.Enabled = false
+	carrier.Parent = folder
+	if sparkCount > 0 then
+		emitter:Emit(sparkCount)
+	end
+
+	local ring = takeFromPool(ringPool, makeRing)
+	ring.Color = color
+	ring.Transparency = 0.35
+	ring.Size = Vector3.new(0.15, diameter * 0.2, diameter * 0.2)
+	ring.CFrame = cframe * CFrame.Angles(0, 0, math.pi / 2)
+	ring.Parent = folder
+	local tween = TweenService:Create(
+		ring,
+		TweenInfo.new(math.max(0.1, durationSec), Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ Size = Vector3.new(0.15, diameter, diameter), Transparency = 1 }
+	)
+	tween:Play()
+
+	local burst: Burst
+	burst = {
+		done = false,
+		release = function()
+			tween:Cancel()
+			tween:Destroy()
+			returnToPool(emitterPool, carrier)
+			returnToPool(ringPool, ring)
+		end,
+	}
+	registerBurst(burst, durationSec)
+end
+
 -- Re-applies Reduced VFX / input-mode budgets to live trails and cage auras.
 function VfxManager.refreshSettings()
 	cachedBudget = nil
+	for model in table.clone(flashes) do
+		destroyFlash(model)
+	end
 	local budget = currentBudget()
 	if not budget.allowNonEssential then
 		for character, state in table.clone(trails) do
@@ -797,6 +1058,9 @@ function VfxManager.cleanup()
 	end
 	for cageModel in table.clone(auras) do
 		detachAura(cageModel)
+	end
+	for model in table.clone(flashes) do
+		destroyFlash(model)
 	end
 	for _, part in emitterPool do
 		part:Destroy()

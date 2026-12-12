@@ -1,0 +1,68 @@
+{
+  "ClassName": "Folder",
+  "Children": [
+    {
+      "Name": "Player_Staff_Cast_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Staff_Cast_02",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Staff_Cast_03",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Staff_Charge_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Staff_Charge_02",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Staff_Special_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Staff_Skill1_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Staff_Skill2_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Player_Staff_DummyAuto",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    }
+  ]
+}

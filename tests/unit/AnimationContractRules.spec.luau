@@ -1,6 +1,7 @@
 --!strict
 
 local fs = require("@lune/fs")
+local serde = require("@lune/serde")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local AnimationContractRules = require("../../src/ReplicatedStorage/Shared/Rules/AnimationContractRules")
 local BossPoseRules = require("../../src/ReplicatedStorage/Shared/Rules/BossPoseRules")
@@ -67,9 +68,9 @@ return function(t: any)
 		end
 	end)
 
-	t.test("manifest has 72 unique clips with the documented group sizes", function()
+	t.test("manifest has 73 unique clips with the documented group sizes", function()
 		local clips = AnimationContractRules.defaultZone1Clips()
-		assert.equal(#clips, 72)
+		assert.equal(#clips, 73)
 		local seen: { [string]: boolean } = {}
 		for _, clip in ipairs(clips) do
 			assert.falsy(seen[clip], "duplicate " .. clip)
@@ -81,6 +82,7 @@ return function(t: any)
 			"Player_CarryCage_Idle",
 			"Player_CarryCage_Walk",
 			"Player_Staff_DummyAuto",
+			"Boss_AshWyvern_HitFlinch",
 			"Boss_AshWyvern_PartBreak",
 			"Boss_AshWyvern_Death",
 		}) do
@@ -88,7 +90,7 @@ return function(t: any)
 		end
 		-- Callers may mutate the returned list without poisoning the next call.
 		table.insert(clips, "Extra")
-		assert.equal(#AnimationContractRules.defaultZone1Clips(), 72)
+		assert.equal(#AnimationContractRules.defaultZone1Clips(), 73)
 	end)
 
 	t.test("all 14 standard markers parse to their own kind", function()
@@ -186,6 +188,70 @@ return function(t: any)
 		assert.equal(AnimationContractRules.resolveDummyAutoClip(nil :: any), "Player_Greatsword_DummyAuto")
 	end)
 
+	t.test("dodge clips prefer weapon-specific clip and fall back to Player_Common_Dodge", function()
+		for _, weapon in ipairs({ "Greatsword", "Hammer", "DualBlades", "Staff" }) do
+			assert.deepEqual(AnimationContractRules.resolveDodgeClips(weapon), {
+				"Player_" .. weapon .. "_Dodge_Forward",
+				"Player_Common_Dodge",
+			}, weapon)
+		end
+		for _, unknown in ipairs({ "", "Bow", "greatsword", "Hammer " }) do
+			assert.deepEqual(AnimationContractRules.resolveDodgeClips(unknown), { "Player_Common_Dodge" }, unknown)
+		end
+		assert.deepEqual(AnimationContractRules.resolveDodgeClips(nil), { "Player_Common_Dodge" })
+	end)
+
+	t.test("weapon stance clips handle charging, drawn idle/run, and sheathed states", function()
+		assert.deepEqual(AnimationContractRules.resolveWeaponStanceClips("Greatsword", false, false, false), {})
+		assert.deepEqual(AnimationContractRules.resolveWeaponStanceClips("Greatsword", false, true, false), {})
+		assert.deepEqual(AnimationContractRules.resolveWeaponStanceClips("Greatsword", true, false, false), {
+			"Player_Greatsword_Idle",
+			"Player_Common_Idle",
+		})
+		assert.deepEqual(AnimationContractRules.resolveWeaponStanceClips("Greatsword", true, true, false), {
+			"Player_Greatsword_Run",
+			"Player_Common_Run",
+		})
+		assert.deepEqual(AnimationContractRules.resolveWeaponStanceClips("Greatsword", true, false, true), {
+			"Player_Greatsword_ChargeHold",
+		})
+		assert.deepEqual(AnimationContractRules.resolveWeaponStanceClips("Unknown", true, false, false), {
+			"Player_Common_Idle",
+		})
+		assert.deepEqual(AnimationContractRules.resolveWeaponStanceClips("Unknown", true, false, true), {})
+	end)
+
+	t.test("Rojo ReplicatedStorage/Animations model files cover every Zone 1 clip without duplicates", function()
+		local animDir = "src/ReplicatedStorage/Animations"
+		local entries = fs.readDir(animDir)
+		local found: { [string]: boolean } = {}
+		local count = 0
+		for _, fileName in ipairs(entries) do
+			if string.sub(fileName, -11) == ".model.json" then
+				local raw = fs.readFile(animDir .. "/" .. fileName) :: string
+				local model = serde.decode("json", raw) :: any
+				assert.equal(model.ClassName, "Folder", fileName)
+				assert.truthy(type(model.Children) == "table", fileName)
+				for _, child in ipairs(model.Children) do
+					assert.equal(child.ClassName, "Animation", fileName .. ":" .. tostring(child.Name))
+					assert.truthy(type(child.Name) == "string" and child.Name ~= "", fileName)
+					assert.falsy(found[child.Name], "duplicate Rojo animation clip " .. child.Name)
+					assert.truthy(
+						type(child.Properties) == "table" and type(child.Properties.AnimationId) == "string",
+						"missing AnimationId property on " .. child.Name
+					)
+					found[child.Name] = true
+					count += 1
+				end
+			end
+		end
+		local expected = AnimationContractRules.defaultZone1Clips()
+		assert.equal(count, #expected)
+		for _, clip in ipairs(expected) do
+			assert.truthy(found[clip], "missing Rojo animation clip " .. clip)
+		end
+	end)
+
 	t.test("mob clips resolve every state with a safe fallback prefix", function()
 		local prefab = "Mob_FangBoar"
 		local cases: { { any } } = {
@@ -219,6 +285,8 @@ return function(t: any)
 		assert.equal(resolve("Dead", "Boss_AshWyvern_ClawSwipe_01", false, nil), "Boss_AshWyvern_Death")
 		assert.equal(resolve("KnockedDown", nil, false, nil), "Boss_AshWyvern_Knockdown_Loop")
 		assert.equal(resolve("Stunned", "Boss_AshWyvern_ClawSwipe_01", true, nil), "Boss_AshWyvern_Stun_Loop")
+		assert.equal(resolve("PartBreak", "Boss_AshWyvern_ClawSwipe_01", false, nil), "Boss_AshWyvern_PartBreak")
+		assert.equal(resolve("Flinch", "Boss_AshWyvern_ClawSwipe_01", false, nil), "Boss_AshWyvern_HitFlinch")
 		for _, phase in ipairs({ "Telegraph", "Active", "Recovery" }) do
 			assert.equal(resolve(phase, "Boss_AshWyvern_TailSweep_01", false, nil), "Boss_AshWyvern_TailSweep_01")
 			assert.equal(resolve(phase, "  Boss_AshWyvern_TailSweep_01  ", false, nil), "Boss_AshWyvern_TailSweep_01")
@@ -234,6 +302,46 @@ return function(t: any)
 		assert.equal(AnimationContractRules.shouldUseWhiteboxTilt(true), false)
 		assert.equal(AnimationContractRules.shouldUseWhiteboxTilt(false), true)
 		assert.equal(AnimationContractRules.shouldUseWhiteboxTilt(nil :: any), true)
+	end)
+
+	t.test("shouldLoopClip distinguishes looping stances from one-shot combat clips", function()
+		for _, loopClip in ipairs({
+			"Player_Common_Idle",
+			"Player_Common_Run",
+			"Player_Common_Knockdown",
+			"Player_CarryCage_Idle",
+			"Player_CarryCage_Walk",
+			"Player_Greatsword_ChargeHold",
+			"Boss_AshWyvern_Stun_Loop",
+			"Boss_AshWyvern_Knockdown_Loop",
+		}) do
+			assert.equal(AnimationContractRules.shouldLoopClip(loopClip), true, loopClip)
+		end
+		for _, oneShot in ipairs({
+			"Player_Greatsword_Attack_01",
+			"Player_Greatsword_Charge_03",
+			"Player_Greatsword_Tackle_01",
+			"Player_Common_Dodge",
+			"Player_Common_Hit",
+			"Player_Common_Launch",
+			"Player_Common_Getup",
+			"Boss_AshWyvern_Death",
+			"",
+		}) do
+			assert.equal(AnimationContractRules.shouldLoopClip(oneShot), false, oneShot)
+		end
+		assert.equal(AnimationContractRules.shouldLoopClip(nil), false)
+	end)
+
+	t.test("computePlaybackSpeed scales track length to target duration and clamps bounds", function()
+		assert.near(AnimationContractRules.computePlaybackSpeed(1.0, 1.2, 1.0), 1.0 / 1.2, 0.0001)
+		assert.near(AnimationContractRules.computePlaybackSpeed(1.0, 0.72, 1.25), (1.0 / 0.72) * 1.25, 0.0001)
+		assert.equal(AnimationContractRules.computePlaybackSpeed(0, 0.72, 1.2), 1.2)
+		assert.equal(AnimationContractRules.computePlaybackSpeed(1.0, nil, 1.5), 1.5)
+		assert.equal(AnimationContractRules.computePlaybackSpeed(1.0, 0.05, 2.0), 4.0)
+		assert.equal(AnimationContractRules.computePlaybackSpeed(0.1, 5.0, 0.5), 0.25)
+		assert.equal(AnimationContractRules.computePlaybackSpeed(NAN, 1.0, NAN), 1.0)
+		assert.equal(AnimationContractRules.computePlaybackSpeed(1.0, -2.0, 0), 1.0)
 	end)
 
 	t.test("BossPoseRules keeps 3-arg behavior and honors the active pattern clip", function()
@@ -317,7 +425,7 @@ return function(t: any)
 
 		local all = AnimationContractRules.validateClipRegistry({}, AnimationContractRules.defaultZone1Clips())
 		assert.falsy(all.valid)
-		assert.equal(#all.missing, 72)
+		assert.equal(#all.missing, 73)
 	end)
 
 	t.test("non-finite numbers never leak into marker stages", function()
@@ -325,5 +433,22 @@ return function(t: any)
 			local stage = (parse("ChargeFlash", text) :: any).stage
 			assert.truthy(stage >= 1 and stage <= 3 and stage == math.floor(stage), text)
 		end
+	end)
+
+	t.test("MHW attack speed curve slows windup, accelerates cleave, and weights recovery for heavy weapons", function()
+		local gsWindup = AnimationContractRules.computeAttackSpeedCurveMult("Greatsword", 0.1, 0.34, 0.54, 1.02)
+		local gsCleave = AnimationContractRules.computeAttackSpeedCurveMult("Greatsword", 0.42, 0.34, 0.54, 1.02)
+		local gsRecov = AnimationContractRules.computeAttackSpeedCurveMult("Greatsword", 0.8, 0.34, 0.54, 1.02)
+		assert.truthy(gsWindup < 1)
+		assert.truthy(gsCleave > 1.2)
+		assert.truthy(gsRecov < 1)
+
+		local hmCleave = AnimationContractRules.computeAttackSpeedCurveMult("Hammer", 0.3, 0.22, 0.38, 0.68)
+		assert.truthy(hmCleave > 1.1)
+
+		assert.equal(AnimationContractRules.computeAttackSpeedCurveMult("DualBlades", 0.2, 0.12, 0.24, 0.42), 1)
+		assert.equal(AnimationContractRules.computeAttackSpeedCurveMult("Staff", 0.2, 0.18, 0.30, 0.54), 1)
+		assert.equal(AnimationContractRules.computeAttackSpeedCurveMult("Greatsword", NAN, 0.34, 0.54, 1.02), 1)
+		assert.equal(AnimationContractRules.computeAttackSpeedCurveMult("Greatsword", 0.2, 0.54, 0.34, 1.02), 1)
 	end)
 end

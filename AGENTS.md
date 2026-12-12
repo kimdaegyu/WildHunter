@@ -9,8 +9,12 @@
   3. **Skill-Based Boss Hunting**: Monster Hunter-style boss combat (telegraphs, i-frame dodges, weak points, 4 damage axes & part breaks).
 
 ## Role Split & File Handoff
-- **Antigravity (Orchestration / Design / Harness / Review)**: Owns `docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, data sheet schemas, and issues compact tickets in `docs/tasks/TASK-XXX.md`.
+- **Antigravity (Orchestration / Design / Harness / Review)**: Owns `docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, data sheet schemas, and issues compact, formula-explicit tickets in `docs/tasks/TASK-XXX.md` so Cursor can execute cleanly with minimal tokens.
 - **Cursor (Coding / Implementation)**: Reads a single `docs/tasks/TASK-XXX.md`, implements `src/` + `tests/`, and passes `scripts/verify.ps1` before handoff.
+- **Cursor Model Tier Policy (Token Conservation — Mandatory)**:
+  - **Default (`Grok 4.7 High`)**: Use for all standard tickets — pure-Luau rules/domain, UI, VFX/SFX, Excel/content plumbing, and single-ticket server/client adapter changes whose contracts and formulas are explicitly specified in `docs/tasks/TASK-XXX.md`.
+  - **Escalation Only (`Claude Sonnet 5.5`)**: Reserve strictly for genuinely high-risk work: (1) DataStore session-lock / save-migration concurrency bugs, (2) complex multi-actor server-client desync or race-condition debugging, or (3) cross-system architecture refactors / retries where `Grok 4.7 High` already failed verification. Never recommend `Claude Sonnet 5.5` out of caution when a tighter spec lets `Grok 4.7 High` finish cleanly.
+- **Standardized Cursor Handoff**: Every `docs/tasks/TASK-XXX.md` MUST include a copy-pasteable `Cursor Handoff Prompt` block (following `docs/tasks/TASK-TEMPLATE.md`) naming the ticket path, recommended model, verification command, and `Out of Scope` guard.
 - **Keep sessions short**: Hand off via task files and test outputs, never by pasting long chat logs.
 
 ## Architecture Non-Negotiables

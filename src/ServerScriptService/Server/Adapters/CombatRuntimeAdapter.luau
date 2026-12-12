@@ -442,6 +442,9 @@ local function refreshWeaponVisual(player: Player, now: number)
 	applyStyle(visual, bridge.weaponType)
 	local gripping = not IdleLoopAdapter.isCarryingCage(player.UserId)
 		and (bridge.pvpEnabled or (attackUntil[player.UserId] or 0) > now)
+	if player:GetAttribute("WeaponDrawn") ~= gripping then
+		player:SetAttribute("WeaponDrawn", gripping)
+	end
 	local attachmentName = LobbyLayoutRules.getWeaponAttachmentName(gripping)
 	local attachment = if attachmentName == "WeaponGrip" then visual.grip else visual.sheath
 	placeWeapon(visual, attachment)
@@ -658,6 +661,28 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
 	attackUntil[player.UserId] = now + recovery
 	refreshWeaponVisual(player, now)
+	local contactPos: Vector3? = nil
+	local rawHitX, rawHitY, rawHitZ = payload.hitX, payload.hitY, payload.hitZ
+	if
+		type(rawHitX) == "number"
+		and type(rawHitY) == "number"
+		and type(rawHitZ) == "number"
+		and rawHitX == rawHitX
+		and rawHitY == rawHitY
+		and rawHitZ == rawHitZ
+		and math.abs(rawHitX) < 1e6
+		and math.abs(rawHitY) < 1e6
+		and math.abs(rawHitZ) < 1e6
+	then
+		local candidate = Vector3.new(rawHitX, rawHitY, rawHitZ)
+		local maxContactRadius = math.max(12, radius + 8)
+		local offset = candidate - target.hitPos
+		if offset.Magnitude <= maxContactRadius then
+			contactPos = candidate
+		else
+			contactPos = target.hitPos + offset.Unit * maxContactRadius
+		end
+	end
 	dungeonAdapter().applyPlayerBossHit(player, {
 		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage),
 		stunDamage = result.stunDamage,
@@ -668,6 +693,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		moveSlot = moveSlot,
 		hitstopSec = result.hitstopSec,
 		cameraShakePreset = result.cameraShakePreset,
+		contactPos = contactPos,
 	})
 end
 

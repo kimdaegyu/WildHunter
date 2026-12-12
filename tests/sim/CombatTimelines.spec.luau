@@ -298,6 +298,9 @@ return function(t: any)
 			assert.equal(state.phase, "Idle")
 		end
 
+		assert.truthy(stunByWeapon.Greatsword > 0)
+		assert.truthy(stunByWeapon.DualBlades > 0)
+		assert.truthy(stunByWeapon.Staff > 0)
 		assert.truthy(stunByWeapon.Hammer > stunByWeapon.Greatsword)
 		assert.truthy(stunByWeapon.Hammer > stunByWeapon.DualBlades)
 		assert.truthy(stunByWeapon.Hammer > stunByWeapon.Staff)

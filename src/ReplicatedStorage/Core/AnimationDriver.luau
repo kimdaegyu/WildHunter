@@ -3,7 +3,9 @@
 -- model's Animator, and forwards standard Keyframe Markers as parsed events. Whitebox-safe: missing clips or
 -- unrigged models make playClip return false without warnings so legacy whitebox behavior stays untouched.
 
+local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
@@ -15,6 +17,7 @@ export type PlayOptions = {
 	priority: Enum.AnimationPriority?,
 	fadeTime: number?,
 	speed: number?,
+	targetDurationSec: number?,
 	restart: boolean?,
 	markers: { string }?,
 	onMarker: ((event: AnimationContractRules.MarkerEvent) -> ())?,
@@ -29,11 +32,49 @@ type ModelState = {
 }
 
 local FOLDER_NAME = "Animations"
+local LOCAL_KFS_FOLDERS = { "LocalMonsterKFS", "LocalGreatswordKFS" }
 local DEFAULT_FADE_SEC = 0.1
 local ASSET_ID_PREFIX = "rbxassetid://"
 
 local states: { [Model]: ModelState } = {}
 local directAnimations: { [string]: Animation } = {}
+local localKfsAnimations: { [string]: Animation } = {}
+
+local function registerLocalKfs(kfs: KeyframeSequence): Animation?
+	local cached = localKfsAnimations[kfs.Name]
+	if cached ~= nil then
+		return cached
+	end
+	local ok, hashId = pcall(function()
+		return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs)
+	end)
+	if not ok or type(hashId) ~= "string" or hashId == "" then
+		return nil
+	end
+	local animation = Instance.new("Animation")
+	animation.Name = kfs.Name
+	animation.AnimationId = hashId
+	localKfsAnimations[kfs.Name] = animation
+	return animation
+end
+
+local function prewarmLocalKfs()
+	if not RunService:IsStudio() then
+		return
+	end
+	for _, folderName in ipairs(LOCAL_KFS_FOLDERS) do
+		local folder = ReplicatedStorage:FindFirstChild(folderName)
+		if folder ~= nil then
+			for _, desc in ipairs(folder:GetDescendants()) do
+				if desc:IsA("KeyframeSequence") then
+					registerLocalKfs(desc)
+				end
+			end
+		end
+	end
+end
+
+prewarmLocalKfs()
 
 local function finiteOr(value: number?, fallback: number): number
 	if value ~= nil and value == value and value > -math.huge and value < math.huge then
@@ -112,6 +153,24 @@ end
 function AnimationDriver.resolveAnimation(clipName: string): Animation?
 	if type(clipName) ~= "string" or clipName == "" then
 		return nil
+	end
+	if RunService:IsStudio() then
+		local cachedLocal = localKfsAnimations[clipName]
+		if cachedLocal ~= nil then
+			return cachedLocal
+		end
+		for _, folderName in ipairs(LOCAL_KFS_FOLDERS) do
+			local localFolder = ReplicatedStorage:FindFirstChild(folderName)
+			if localFolder ~= nil then
+				local kfs = localFolder:FindFirstChild(clipName, true)
+				if kfs ~= nil and kfs:IsA("KeyframeSequence") then
+					local reg = registerLocalKfs(kfs)
+					if reg ~= nil then
+						return reg
+					end
+				end
+			end
+		end
 	end
 	local folder = ReplicatedStorage:FindFirstChild(FOLDER_NAME)
 	if folder ~= nil then
@@ -220,7 +279,23 @@ function AnimationDriver.playClip(model: Model, clipName: string, options: PlayO
 	current.track = track
 	current.clipName = clipName
 	current.looped = track.Looped
-	track:Play(fadeTime, 1, math.max(0, finiteOr(opts.speed, 1)))
+	local baseSpeed = math.max(0, finiteOr(opts.speed, 1))
+	local targetDuration = opts.targetDurationSec
+	local initialSpeed = if targetDuration ~= nil and targetDuration > 0
+		then AnimationContractRules.computePlaybackSpeed(track.Length, targetDuration, baseSpeed)
+		else baseSpeed
+	track:Play(fadeTime, 1, initialSpeed)
+	if targetDuration ~= nil and targetDuration > 0 and track.Length <= 0 then
+		task.spawn(function()
+			local deadline = os.clock() + 0.5
+			while current.track == track and track.IsPlaying and track.Length <= 0 and os.clock() < deadline do
+				task.wait()
+			end
+			if current.track == track and track.IsPlaying and track.Length > 0 then
+				track:AdjustSpeed(AnimationContractRules.computePlaybackSpeed(track.Length, targetDuration, baseSpeed))
+			end
+		end)
+	end
 	return true
 end
 

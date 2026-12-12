@@ -66,6 +66,7 @@ export type BossHitOutcome = {
 	hunterExpReward: number,
 	goldReward: number,
 	triggeredPartBreakStagger: boolean,
+	triggeredFlinch: boolean,
 	breakRecipientUserIds: { number },
 }
 
@@ -197,6 +198,9 @@ local function copyBoss(state: BossCombatFSM.BossState): BossCombatFSM.BossState
 		isEnraged = state.isEnraged,
 		facingLocked = state.facingLocked,
 		movedDistInPattern = state.movedDistInPattern,
+		flinchAccum = state.flinchAccum,
+		flinchDamageRatio = state.flinchDamageRatio,
+		flinchDurationSec = state.flinchDurationSec,
 	}
 end
 
@@ -300,6 +304,8 @@ local function freshBoss(
 			enrageSpeedMult = monster.enrageSpeedMult,
 			enrageDamageMult = monster.enrageDamageMult,
 			headHitHeightStuds = monster.headHitHeightStuds,
+			flinchDamageRatio = 0.14,
+			flinchDurationSec = 1.5,
 		}
 	end
 	return BossCombatFSM.createInitial(
@@ -378,6 +384,7 @@ local function rejectedHit(world: DungeonWorldState, reason: string): BossHitOut
 		hunterExpReward = 0,
 		goldReward = 0,
 		triggeredPartBreakStagger = false,
+		triggeredFlinch = false,
 		breakRecipientUserIds = {},
 	}
 end
@@ -665,6 +672,7 @@ function DungeonRuntimeDomain.applyBossHit(
 		hunterExpReward = hunterExpReward,
 		goldReward = goldReward,
 		triggeredPartBreakStagger = hitResult.triggeredPartBreakStagger,
+		triggeredFlinch = hitResult.triggeredFlinch,
 		breakRecipientUserIds = breakRecipientUserIds,
 	}
 end

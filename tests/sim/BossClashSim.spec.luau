@@ -202,9 +202,9 @@ return function(t: any)
 		assert.equal(greatsword.moves.Charge3.overchargeMult, 0.8)
 		assert.equal(greatsword.moves.Tackle.superArmorDmgMult, 0.5)
 		assert.equal(greatsword.moves.Charge1.overchargeMult, 0.85)
-		assert.equal(greatsword.moves.Normal1.hitstopSec, 0.05)
+		assert.equal(greatsword.moves.Normal1.hitstopSec, 0.06)
 		assert.equal(combat.configsByType.DualBlades.moves.Normal1.hitstopSec, 0.03)
-		assert.equal(greatsword.moves.Special.hitstopSec, 0.09)
+		assert.equal(greatsword.moves.Special.hitstopSec, 0.11)
 
 		local patternRows = readRows("BossPatternDataSheet.txt")
 		assert.equal(#patternRows, 4)
@@ -233,7 +233,7 @@ return function(t: any)
 				assert.truthy(row[column] ~= nil and row[column] ~= "", row.Id .. " " .. column)
 			end
 		end
-		assert.equal(wyvern.stunDurationSec, 5.5)
+		assert.equal(wyvern.stunDurationSec, 7.5)
 		assert.equal(wyvern.knockdownDurationSec, 7)
 		assert.equal(wyvern.enrageHpRatio, 0.4)
 		assert.equal(wyvern.enrageSpeedMult, 1.15)
@@ -308,7 +308,7 @@ return function(t: any)
 		assert.truthy(math.abs(weak.damage / full.damage - 0.8) < 0.01)
 		assert.equal(full.impactType, "Launch")
 		assert.equal(full.cameraShakePreset, "Ultra")
-		assert.equal(full.hitstopSec, 0.09)
+		assert.equal(full.hitstopSec, 0.11)
 		assert.equal(full.knockbackDist, 12)
 		assert.equal(full.launchHeight, 5)
 		assert.equal(swing(0 / 0).damage, full.damage)
@@ -370,7 +370,11 @@ return function(t: any)
 
 		local boss = freshWyvern()
 		local landed = bossHit(boss, clash.playerDamageDealt, clash.playerStunDealt, 0, 0, "Head")
-		assert.equal(landed.state.stunAccum, 42)
+		-- Tackle still deals 42 stun; AshWyvern's live stun threshold is 25, so the Head hit stuns.
+		assert.truthy(landed.triggeredStun)
+		assert.equal(landed.state.phase, "Stunned")
+		assert.equal(landed.state.stunAccum, 0)
+		assert.near(landed.state.stunThreshold, wyvern.stunThreshold * 1.25, 1e-6)
 		assert.near(landed.state.hp, wyvern.baseHp - clash.playerDamageDealt * partConfigs.Head.hitZoneMult, 1e-6)
 
 		-- Super-armor persists to 0.40s; the Tackle still chains into Charging at the 0.36s window.
@@ -517,13 +521,13 @@ return function(t: any)
 		end
 	end)
 
-	t.test("AshWyvern Stunned lasts 5.5s while KnockedDown lasts 7.0s regardless of Enrage", function()
+	t.test("AshWyvern Stunned lasts 7.5s while KnockedDown lasts 7.0s regardless of Enrage", function()
 		local stunned = bossHit(freshWyvern(), 10, 250, 0, 0, "Head")
 		assert.truthy(stunned.triggeredStun)
 		assert.equal(stunned.state.phase, "Stunned")
-		assert.equal(stunned.state.statusDuration, 5.5)
-		assert.equal(BossCombatFSM.step(stunned.state, 5.49).phase, "Stunned")
-		assert.equal(BossCombatFSM.step(stunned.state, 5.5).phase, "Idle")
+		assert.equal(stunned.state.statusDuration, 7.5)
+		assert.equal(BossCombatFSM.step(stunned.state, 7.49).phase, "Stunned")
+		assert.equal(BossCombatFSM.step(stunned.state, 7.5).phase, "Idle")
 
 		local toppled = bossHit(freshWyvern(), 10, 0, 320, 0, "Leg")
 		assert.truthy(toppled.triggeredKnockdown)
@@ -531,14 +535,14 @@ return function(t: any)
 		assert.equal(toppled.state.statusDuration, 7)
 		assert.equal(BossCombatFSM.step(toppled.state, 6.99).phase, "KnockedDown")
 		assert.equal(BossCombatFSM.step(toppled.state, 7).phase, "Idle")
-		assert.truthy(toppled.state.statusDuration > stunned.state.statusDuration)
+		assert.truthy(stunned.state.statusDuration >= toppled.state.statusDuration)
 
 		-- Enraged status windows keep their full length (1.15x would have ended both early).
 		local enraged = bossHit(freshWyvern(), 2700, 0, 0, 0, nil).state
 		assert.truthy(enraged.isEnraged)
 		local enragedStun = bossHit(enraged, 1, 250, 0, 0, "Head").state
-		assert.equal(BossCombatFSM.step(enragedStun, 5.4).phase, "Stunned")
-		assert.equal(BossCombatFSM.step(enragedStun, 5.5).phase, "Idle")
+		assert.equal(BossCombatFSM.step(enragedStun, 7.4).phase, "Stunned")
+		assert.equal(BossCombatFSM.step(enragedStun, 7.5).phase, "Idle")
 		local enragedDown = bossHit(enraged, 1, 0, 320, 0, "Leg").state
 		assert.equal(BossCombatFSM.step(enragedDown, 6.9).phase, "KnockedDown")
 		assert.equal(BossCombatFSM.step(enragedDown, 7).phase, "Idle")

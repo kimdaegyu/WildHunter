@@ -14,6 +14,7 @@ export type BossPoseId =
 	| "KnockedDown"
 	| "Stunned"
 	| "PartBreak"
+	| "Flinch"
 	| "Telegraph"
 	| "Attacking"
 	| "Enraged"
@@ -29,6 +30,23 @@ export type BossPoseTransform = {
 	statusTint: StatusTint,
 }
 
+export type BossRenderTransform = {
+	x: number,
+	y: number,
+	z: number,
+	yaw: number,
+	pitchDeg: number,
+	rollDeg: number,
+}
+
+export type BossSmoothingConfig = {
+	posRate: number?, -- default 18 (1/s exponential damping)
+	yRate: number?, -- default 14
+	yawRate: number?, -- default 12
+	tiltRate: number?, -- default 14
+	snapDistance: number?, -- default 35 studs; immediate snap on respawn/reset
+}
+
 -- Minimal pattern view (structurally compatible with BossCombatFSM.BossPatternConfig).
 export type TelegraphPatternInput = {
 	patternCode: string,
@@ -37,8 +55,36 @@ export type TelegraphPatternInput = {
 	hitboxWidth: number?,
 }
 
+export type ConeFanSegment = {
+	angleRad: number, -- center angle of this slice relative to forward (+Z) in [-halfAngleRad, +halfAngleRad]
+	halfChord: number, -- radius * sin(sliceHalfAngle)
+	apothem: number, -- radius * cos(sliceHalfAngle)
+}
+
 local DEFAULT_PREFIX = "Boss_AshWyvern"
 local DEFAULT_BOSS_MARGIN = 6
+local GROUND_DROP_THRESHOLD_STUDS = 0.35
+local DEFAULT_LYING_HEIGHT_RATIO = 0.42
+local MIN_GROUND_HALF_HEIGHT = 0.5
+local TORSO_COLLAPSED_UP_Y_THRESHOLD = 0.7
+local CORE_SURFACE_FILL = 0.75
+
+local DEFAULT_CORE_RADIUS = 4.5
+local MIN_CORE_RADIUS = 2.5
+local MAX_CORE_RADIUS = 6.0
+local MAX_CAMERA_FADE = 0.78
+local MAX_SMOOTHING_DT = 0.25
+local SMOOTHING_EPSILON = 1e-4
+local DEFAULT_POS_RATE = 18
+local DEFAULT_Y_RATE = 14
+local DEFAULT_YAW_RATE = 12
+local DEFAULT_TILT_RATE = 14
+local DEFAULT_SNAP_DISTANCE = 35
+
+BossPoseRules.MAX_CAMERA_FADE = MAX_CAMERA_FADE
+BossPoseRules.DEFAULT_CORE_RADIUS = DEFAULT_CORE_RADIUS
+BossPoseRules.TORSO_COLLAPSED_UP_Y_THRESHOLD = TORSO_COLLAPSED_UP_Y_THRESHOLD
+BossPoseRules.CORE_SURFACE_FILL = CORE_SURFACE_FILL
 
 local function isFinite(value: number?): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
@@ -49,6 +95,149 @@ local function positiveOr(value: number?, fallback: number): number
 		return value
 	end
 	return fallback
+end
+
+local function appendCandidate(list: { string }, seen: { [string]: boolean }, name: string?)
+	if type(name) ~= "string" then
+		return
+	end
+	local trimmed = string.match(name, "^%s*(.-)%s*$")
+	if trimmed == nil or trimmed == "" or trimmed == "HumanoidRootPart" or seen[trimmed] then
+		return
+	end
+	seen[trimmed] = true
+	table.insert(list, trimmed)
+end
+
+-- Resolves ordered host limb names for a breakable hitbox part so it follows animated limbs instead of freezing on
+-- HumanoidRootPart when WeldConstraint references are dropped or overridden.
+function BossPoseRules.resolveBreakPartHostCandidates(
+	breakPartId: string?,
+	partName: string?,
+	parentPartName: string?
+): { string }
+	local candidates: { string } = {}
+	local seen: { [string]: boolean } = {}
+	appendCandidate(candidates, seen, parentPartName)
+
+	local id = if type(breakPartId) == "string" then breakPartId else ""
+	local nameLower = if type(partName) == "string" then string.lower(partName) else ""
+	if id == "Head" then
+		appendCandidate(candidates, seen, "Head")
+	elseif id == "Back" then
+		appendCandidate(candidates, seen, "UpperTorso")
+		appendCandidate(candidates, seen, "Torso")
+	elseif id == "Tail" then
+		appendCandidate(candidates, seen, "LowerTorso")
+		appendCandidate(candidates, seen, "Torso")
+	elseif id == "Leg" then
+		local isLeft = string.sub(nameLower, -1) == "l" or string.find(nameLower, "left", 1, true) ~= nil
+		local isRight = string.sub(nameLower, -1) == "r" or string.find(nameLower, "right", 1, true) ~= nil
+		if isLeft and not isRight then
+			appendCandidate(candidates, seen, "LeftLowerLeg")
+			appendCandidate(candidates, seen, "LeftUpperLeg")
+			appendCandidate(candidates, seen, "Left Leg")
+		elseif isRight and not isLeft then
+			appendCandidate(candidates, seen, "RightLowerLeg")
+			appendCandidate(candidates, seen, "RightUpperLeg")
+			appendCandidate(candidates, seen, "Right Leg")
+		else
+			appendCandidate(candidates, seen, "LeftLowerLeg")
+			appendCandidate(candidates, seen, "RightLowerLeg")
+			appendCandidate(candidates, seen, "LowerTorso")
+		end
+	end
+	return candidates
+end
+
+-- Returns true when the boss's pelvis/torso has tilted far enough from vertical (~45 deg+) to be lying/collapsed.
+function BossPoseRules.isTorsoCollapsed(absTorsoUpY: number?): boolean
+	if absTorsoUpY == nil or not isFinite(absTorsoUpY) then
+		return false
+	end
+	return math.abs(absTorsoUpY) <= TORSO_COLLAPSED_UP_Y_THRESHOLD
+end
+
+-- Computes the vertical half-extent of an oriented ellipsoid inscribed in a part's bounding box.
+-- Avoids the 1.4x-1.7x corner inflation of box-AABB projection when rounded boss meshes tilt sideways.
+function BossPoseRules.computeEllipsoidHalfY(
+	rightY: number,
+	upY: number,
+	lookY: number,
+	halfX: number,
+	halfY: number,
+	halfZ: number,
+	surfaceFill: number?
+): number
+	if
+		not isFinite(rightY)
+		or not isFinite(upY)
+		or not isFinite(lookY)
+		or not isFinite(halfX)
+		or not isFinite(halfY)
+		or not isFinite(halfZ)
+	then
+		return 0
+	end
+	local fill = if surfaceFill ~= nil and isFinite(surfaceFill) and surfaceFill > 0 then surfaceFill else 1
+	local rx = rightY * math.max(0, halfX)
+	local uy = upY * math.max(0, halfY)
+	local lz = lookY * math.max(0, halfZ)
+	return math.sqrt(rx * rx + uy * uy + lz * lz) * fill
+end
+
+-- Computes the root Y offset (<= 0) that keeps an animated boss flush on the arena floor during grounded CC phases.
+-- When the torso is collapsed/lying (KnockedDown, Dead, or a collapsed Stunned clip), grounds to the torso core
+-- (coreBottomOffset) so dangling arms/hands/legs never prop the boss up in mid-air, and allows negative core offsets
+-- in case an animation lifts the pelvis above HumanoidRootPart. Standing Stunned stays at 0; kneeling Stunned drops
+-- to liveBottomOffset.
+function BossPoseRules.resolveAnimatedGroundOffsetY(
+	phase: string,
+	standingFootOffset: number,
+	lyingHalfHeight: number?,
+	liveBottomOffset: number?,
+	coreBottomOffset: number?,
+	isTorsoCollapsed: boolean?
+): number
+	if not isFinite(standingFootOffset) or standingFootOffset <= 0 then
+		return 0
+	end
+	local isLyingPhase = phase == "KnockedDown" or phase == "Dead"
+	local isStunPhase = phase == "Stunned"
+	if not isLyingPhase and not isStunPhase then
+		return 0
+	end
+	local fallbackBottom = positiveOr(lyingHalfHeight, standingFootOffset * DEFAULT_LYING_HEIGHT_RATIO)
+	local minBottom = math.min(standingFootOffset, math.max(MIN_GROUND_HALF_HEIGHT, fallbackBottom * 0.5))
+	local clampedFallback = math.clamp(fallbackBottom, minBottom, standingFootOffset)
+	local collapsed = isTorsoCollapsed == true
+
+	if collapsed then
+		if coreBottomOffset ~= nil and isFinite(coreBottomOffset) then
+			local effectiveCore = math.clamp(coreBottomOffset, -standingFootOffset, standingFootOffset)
+			return effectiveCore - standingFootOffset
+		end
+		return clampedFallback - standingFootOffset
+	end
+
+	-- Rigged boss in a lying phase before the animation has tilted the torso (blend-in / frame 0): drop immediately
+	-- to the torso lying height instead of letting dangling limbs hold the boss aloft.
+	if isLyingPhase and coreBottomOffset ~= nil then
+		return clampedFallback - standingFootOffset
+	end
+
+	if
+		liveBottomOffset ~= nil
+		and isFinite(liveBottomOffset)
+		and liveBottomOffset < standingFootOffset - GROUND_DROP_THRESHOLD_STUDS
+	then
+		local effectiveBottom = math.clamp(liveBottomOffset, minBottom, standingFootOffset)
+		return effectiveBottom - standingFootOffset
+	end
+	if isLyingPhase then
+		return clampedFallback - standingFootOffset
+	end
+	return 0
 end
 
 local function pose(
@@ -91,6 +280,8 @@ function BossPoseRules.resolveBossPose(
 		return pose("Stunned", -0.35, 22, 0, prefix .. "_Stun_Loop", "Amber")
 	elseif phase == "PartBreak" then
 		return pose("PartBreak", -0.25, -18, 0, prefix .. "_PartBreak", "Amber")
+	elseif phase == "Flinch" then
+		return pose("Flinch", -0.18, -14, 0, prefix .. "_HitFlinch", "Amber")
 	elseif phase == "Telegraph" then
 		return pose("Telegraph", 0, -8, 0, attackClip, enragedTint)
 	elseif phase == "Active" or phase == "Recovery" then
@@ -150,6 +341,149 @@ function BossPoseRules.computeArenaClampedLunge(
 	return nextX, nextZ
 end
 
+-- Derives the soft-body horizontal push-out radius from the boss's standing footOffset (clamped [2.5, 6.0]).
+function BossPoseRules.computeBossCoreRadius(standingFootOffset: number?): number
+	if standingFootOffset == nil or not isFinite(standingFootOffset) or standingFootOffset <= 0 then
+		return DEFAULT_CORE_RADIUS
+	end
+	return math.clamp(standingFootOffset * 0.45, MIN_CORE_RADIUS, MAX_CORE_RADIUS)
+end
+
+local function allFinite(...: number): boolean
+	for _, value in { ... } do
+		if not isFinite(value) then
+			return false
+		end
+	end
+	return true
+end
+
+local function copyTransform(source: BossRenderTransform): BossRenderTransform
+	return {
+		x = source.x,
+		y = source.y,
+		z = source.z,
+		yaw = source.yaw,
+		pitchDeg = source.pitchDeg,
+		rollDeg = source.rollDeg,
+	}
+end
+
+local function transformIsFinite(value: BossRenderTransform): boolean
+	return allFinite(value.x, value.y, value.z, value.yaw, value.pitchDeg, value.rollDeg)
+end
+
+local function dampChannel(current: number, target: number, rate: number, dt: number): number
+	local alpha = 1 - math.exp(-rate * dt)
+	local nextValue = current + (target - current) * alpha
+	if math.abs(target - nextValue) < SMOOTHING_EPSILON then
+		return target
+	end
+	return nextValue
+end
+
+-- Framerate-independent exponential damping from `current` toward `target`. Never mutates its inputs.
+function BossPoseRules.stepSmoothedBossTransform(
+	current: BossRenderTransform,
+	target: BossRenderTransform,
+	dt: number,
+	config: BossSmoothingConfig?
+): BossRenderTransform
+	if not transformIsFinite(current) then
+		return copyTransform(target)
+	end
+	if not isFinite(dt) or dt <= 0 then
+		return copyTransform(current)
+	end
+	if not transformIsFinite(target) then
+		return copyTransform(current)
+	end
+	local step = math.clamp(dt, 0, MAX_SMOOTHING_DT)
+	local cfg: BossSmoothingConfig = config or {}
+	local posRate = positiveOr(cfg.posRate, DEFAULT_POS_RATE)
+	local yRate = positiveOr(cfg.yRate, DEFAULT_Y_RATE)
+	local yawRate = positiveOr(cfg.yawRate, DEFAULT_YAW_RATE)
+	local tiltRate = positiveOr(cfg.tiltRate, DEFAULT_TILT_RATE)
+	local snapDistance = positiveOr(cfg.snapDistance, DEFAULT_SNAP_DISTANCE)
+
+	local dx = target.x - current.x
+	local dy = target.y - current.y
+	local dz = target.z - current.z
+	if math.sqrt(dx * dx + dy * dy + dz * dz) >= snapDistance then
+		return copyTransform(target)
+	end
+
+	local twoPi = math.pi * 2
+	local yawDelta = ((target.yaw - current.yaw + math.pi) % twoPi) - math.pi
+	local yawAlpha = 1 - math.exp(-yawRate * step)
+	local nextYaw = current.yaw + yawDelta * yawAlpha
+	if math.abs(yawDelta * (1 - yawAlpha)) < SMOOTHING_EPSILON then
+		nextYaw = target.yaw
+	end
+
+	return {
+		x = dampChannel(current.x, target.x, posRate, step),
+		y = dampChannel(current.y, target.y, yRate, step),
+		z = dampChannel(current.z, target.z, posRate, step),
+		yaw = nextYaw,
+		pitchDeg = dampChannel(current.pitchDeg, target.pitchDeg, tiltRate, step),
+		rollDeg = dampChannel(current.rollDeg, target.rollDeg, tiltRate, step),
+	}
+end
+
+-- Pushes a player horizontally out of the boss's core cylinder. Returns (nextX, nextZ, wasPushed).
+function BossPoseRules.computeSoftBodyPushout(
+	playerX: number,
+	playerZ: number,
+	bossX: number,
+	bossZ: number,
+	minRadius: number,
+	allowPassThrough: boolean?
+): (number, number, boolean)
+	if allowPassThrough == true or not allFinite(playerX, playerZ, bossX, bossZ, minRadius) or minRadius <= 0 then
+		return playerX, playerZ, false
+	end
+	local dx = playerX - bossX
+	local dz = playerZ - bossZ
+	local distSq = dx * dx + dz * dz
+	if distSq >= minRadius * minRadius then
+		return playerX, playerZ, false
+	end
+	if distSq < 1e-8 then
+		return bossX, bossZ + minRadius, true
+	end
+	local dist = math.sqrt(distSq)
+	return bossX + (dx / dist) * minRadius, bossZ + (dz / dist) * minRadius, true
+end
+
+-- LocalTransparencyModifier alpha in [0, MAX_CAMERA_FADE] as the camera approaches/enters the boss torso core.
+function BossPoseRules.resolveCameraCoreFadeAlpha(
+	camX: number,
+	camY: number,
+	camZ: number,
+	bossX: number,
+	bossY: number,
+	bossZ: number,
+	innerRadius: number,
+	outerRadius: number
+): number
+	if not allFinite(camX, camY, camZ, bossX, bossY, bossZ, innerRadius, outerRadius) or outerRadius <= 0 then
+		return 0
+	end
+	local inner = math.clamp(innerRadius, 0, outerRadius)
+	local dx = camX - bossX
+	local dy = camY - bossY
+	local dz = camZ - bossZ
+	local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+	if dist >= outerRadius then
+		return 0
+	end
+	if dist <= inner or outerRadius - inner < 1e-6 then
+		return MAX_CAMERA_FADE
+	end
+	return ((outerRadius - dist) / (outerRadius - inner)) * MAX_CAMERA_FADE
+end
+
 -- Converts an MHW pattern row (shape + range + width) into the adapter's telegraph spec.
 function BossPoseRules.telegraphSpecForPattern(pattern: TelegraphPatternInput): DungeonLayoutRules.TelegraphSpec
 	local fallback = DungeonLayoutRules.getTelegraphSpec(pattern.patternCode)
@@ -188,6 +522,93 @@ function BossPoseRules.telegraphSpecForPattern(pattern: TelegraphPatternInput): 
 		}
 	end
 	return fallback
+end
+
+-- Linear fill progress in [0, 1] from elapsedSec / durationSec.
+-- Returns 1 if durationSec <= 0 (or non-finite) and elapsedSec >= 0; returns 0 if elapsedSec is non-finite or <= 0.
+function BossPoseRules.computeTelegraphFillProgress(elapsedSec: number, durationSec: number): number
+	if not isFinite(elapsedSec) or elapsedSec <= 0 then
+		return 0
+	end
+	if not isFinite(durationSec) or durationSec <= 0 then
+		return 1
+	end
+	return math.clamp(elapsedSec / durationSec, 0, 1)
+end
+
+-- Splits a circular sector (radius, halfAngleDeg in (0, 180]) into N equal slices for gap-free WedgePart pairs.
+-- Default N = math.clamp(math.ceil((halfAngleDeg * 2) / 18), 3, 12).
+-- Returns empty table {} if radius <= 0, halfAngleDeg <= 0, or any required input is non-finite.
+function BossPoseRules.computeConeFanSegments(
+	radius: number,
+	halfAngleDeg: number,
+	segmentCount: number?
+): { ConeFanSegment }
+	if not isFinite(radius) or radius <= 0 or not isFinite(halfAngleDeg) or halfAngleDeg <= 0 then
+		return {}
+	end
+	if segmentCount ~= nil and (not isFinite(segmentCount) or segmentCount < 1) then
+		return {}
+	end
+	local halfAngle = math.min(halfAngleDeg, 180)
+	local count: number
+	if segmentCount ~= nil then
+		count = math.max(1, math.floor(segmentCount))
+	else
+		count = math.clamp(math.ceil((halfAngle * 2) / 18), 3, 12)
+	end
+	local halfAngleRad = math.rad(halfAngle)
+	local sliceAngle = (halfAngleRad * 2) / count
+	local sliceHalf = sliceAngle * 0.5
+	local halfChord = radius * math.sin(sliceHalf)
+	local apothem = radius * math.cos(sliceHalf)
+	local segments: { ConeFanSegment } = {}
+	for index = 1, count do
+		table.insert(segments, {
+			angleRad = -halfAngleRad + sliceHalf + (index - 1) * sliceAngle,
+			halfChord = halfChord,
+			apothem = apothem,
+		})
+	end
+	return segments
+end
+
+-- Returns true ONLY when breakPartId == "Tail" and isBroken == true.
+-- Head, Back, and Leg meshes stay visible on the rig when broken (only their seal VFX hides).
+function BossPoseRules.shouldHideBrokenPartMesh(breakPartId: string?, isBroken: boolean?): boolean
+	return breakPartId == "Tail" and isBroken == true
+end
+
+-- Computes deterministic initial launch velocity (vx, vy, vz) in studs/sec for a severed tail debris mesh.
+-- Pushes outward along (tail - boss) XZ (falling back to boss backward vector from bossYaw if coincident)
+-- at horizontal speed 12 studs/s and upward speed 14 studs/s.
+function BossPoseRules.computeSeveredTailImpulse(
+	bossYaw: number,
+	tailX: number,
+	tailZ: number,
+	bossX: number,
+	bossZ: number
+): (number, number, number)
+	local yaw = if isFinite(bossYaw) then bossYaw else 0
+	local dx = 0
+	local dz = 0
+	local coincident = true
+	if isFinite(tailX) and isFinite(tailZ) and isFinite(bossX) and isFinite(bossZ) then
+		dx = tailX - bossX
+		dz = tailZ - bossZ
+		local len = math.sqrt(dx * dx + dz * dz)
+		if len >= 1e-4 then
+			dx /= len
+			dz /= len
+			coincident = false
+		end
+	end
+	if coincident then
+		-- Boss forward is (-sin(yaw), -cos(yaw)); backward is the opposite.
+		dx = math.sin(yaw)
+		dz = math.cos(yaw)
+	end
+	return dx * 12, 14, dz * 12
 end
 
 return BossPoseRules

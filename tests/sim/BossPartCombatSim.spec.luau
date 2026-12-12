@@ -77,25 +77,27 @@ return function(t: any)
 	end
 
 	t.test("only Head stuns and only Leg knocks down", function()
-		local tail = bossHit(freshBoss(), 10, 85, 75, 0, "Tail")
+		-- Keep stun/knockdown below the live AshWyvern thresholds so this case
+		-- still checks Head/Leg channel routing without immediately triggering CC.
+		local tail = bossHit(freshBoss(), 10, 20, 20, 0, "Tail")
 		assert.equal(tail.state.stunAccum, 0)
 		assert.equal(tail.state.knockdownAccum, 0)
 		assert.near(tail.appliedHpDamage, 11, 1e-9)
 
-		local back = bossHit(freshBoss(), 10, 85, 75, 0, "Back")
+		local back = bossHit(freshBoss(), 10, 20, 20, 0, "Back")
 		assert.equal(back.state.stunAccum, 0)
 		assert.equal(back.state.knockdownAccum, 0)
 		assert.near(back.appliedHpDamage, 7.5, 1e-9)
 
-		local head = bossHit(freshBoss(), 10, 85, 75, 0, "Head")
-		assert.equal(head.state.stunAccum, 85)
+		local head = bossHit(freshBoss(), 10, 20, 20, 0, "Head")
+		assert.equal(head.state.stunAccum, 20)
 		assert.equal(head.state.knockdownAccum, 0)
 		assert.near(head.appliedHpDamage, 15, 1e-9)
 		assert.falsy(head.triggeredStun)
 
-		local leg = bossHit(freshBoss(), 10, 85, 75, 0, "Leg")
+		local leg = bossHit(freshBoss(), 10, 20, 20, 0, "Leg")
 		assert.equal(leg.state.stunAccum, 0)
-		assert.equal(leg.state.knockdownAccum, 75)
+		assert.equal(leg.state.knockdownAccum, 20)
 		assert.near(leg.appliedHpDamage, 10, 1e-9)
 		assert.falsy(leg.triggeredKnockdown)
 	end)
@@ -137,11 +139,11 @@ return function(t: any)
 		assert.truthy(broke.triggeredPartBreakStagger)
 		assert.equal(broke.state.phase, "PartBreak")
 		assert.equal(broke.state.activePattern, nil)
-		assert.equal(broke.state.statusDuration, 1.8)
+		assert.equal(broke.state.statusDuration, 2.8)
 		assert.near(broke.appliedHpDamage, 75, 1e-9)
 		assert.truthy(broke.state.isEnraged)
-		assert.equal(BossCombatFSM.step(broke.state, 1.7).phase, "PartBreak")
-		assert.equal(BossCombatFSM.step(broke.state, 1.8).phase, "Idle")
+		assert.equal(BossCombatFSM.step(broke.state, 2.7).phase, "PartBreak")
+		assert.equal(BossCombatFSM.step(broke.state, 2.8).phase, "Idle")
 
 		local softened = bossHit(broke.state, 100, 0, 0, 0, "Back")
 		assert.near(softened.appliedHpDamage, 125, 1e-9)
@@ -239,7 +241,7 @@ return function(t: any)
 		assert.equal(broken.nextWorld.floors[1].boss.phase, "PartBreak")
 
 		local function firstLunge(world: any): any
-			local idle = DungeonRuntimeDomain.stepFloor(world, dungeon, 1, 2, 1.8, {}, function()
+			local idle = DungeonRuntimeDomain.stepFloor(world, dungeon, 1, 2, 2.8, {}, function()
 				return 0
 			end)
 			local _next, events = DungeonRuntimeDomain.stepFloor(idle, dungeon, 1, 4, 0.75, {

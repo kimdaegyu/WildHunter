@@ -1,7 +1,8 @@
 --!strict
--- Single owner of Humanoid.CameraOffset. Combat hits and boss feedback share one damped shake.
+-- Single owner of Humanoid.CameraOffset and momentary impact FOV punch.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local ClientSettingsStore = require(script.Parent.ClientSettingsStore)
@@ -9,6 +10,9 @@ local ClientSettingsStore = require(script.Parent.ClientSettingsStore)
 local CameraShakeDriver = {}
 
 local activeShake: CombatFeelRules.ActiveShake? = nil
+local activeFovPunch: CombatFeelRules.ActiveFovPunch? = nil
+local appliedFovDelta = 0
+local lastCamera: Camera? = nil
 local lastHumanoid: Humanoid? = nil
 local wasShaking = false
 local stopSettingsWatch: (() -> ())? = nil
@@ -17,6 +21,15 @@ local function clearOffset(humanoid: Humanoid?)
 	if humanoid ~= nil and humanoid.Parent ~= nil then
 		humanoid.CameraOffset = Vector3.zero
 	end
+end
+
+local function clearFovPunch()
+	local camera = lastCamera or Workspace.CurrentCamera
+	if camera ~= nil and math.abs(appliedFovDelta) > 1e-4 then
+		camera.FieldOfView = math.clamp(camera.FieldOfView - appliedFovDelta, 50, 90)
+	end
+	appliedFovDelta = 0
+	activeFovPunch = nil
 end
 
 function CameraShakeDriver.trigger(event: CombatFeelRules.FeedbackEvent)
@@ -30,6 +43,13 @@ function CameraShakeDriver.triggerPreset(preset: CombatFeelRules.CameraShakePres
 	local settings = ClientSettingsStore.get()
 	local impulse = CombatFeelRules.getShakeForPreset(preset, settings.cameraShake, settings.reducedVfx)
 	activeShake = CombatFeelRules.mergeShake(activeShake, impulse)
+end
+
+-- Momentary FOV zoom-in punch on heavy impacts. Respects cameraShake and reducedVfx.
+function CameraShakeDriver.triggerFovPunch(preset: CombatFeelRules.CameraShakePreset | string?)
+	local settings = ClientSettingsStore.get()
+	local impulse = CombatFeelRules.getFovPunchForPreset(preset, settings.cameraShake, settings.reducedVfx)
+	activeFovPunch = CombatFeelRules.mergeFovPunch(activeFovPunch, impulse)
 end
 
 function CameraShakeDriver.step(dt: number, humanoid: Humanoid?)
@@ -52,10 +72,24 @@ function CameraShakeDriver.step(dt: number, humanoid: Humanoid?)
 			wasShaking = false
 		end
 	end
+
+	local camera = Workspace.CurrentCamera
+	if camera ~= lastCamera then
+		appliedFovDelta = 0
+		lastCamera = camera
+	end
+	local nextPunch, fovDelta = CombatFeelRules.stepFovPunch(activeFovPunch, dt)
+	activeFovPunch = nextPunch
+	if camera ~= nil and (activeFovPunch ~= nil or math.abs(appliedFovDelta) > 1e-4) then
+		local baseFov = camera.FieldOfView - appliedFovDelta
+		camera.FieldOfView = math.clamp(baseFov + fovDelta, 50, 90)
+		appliedFovDelta = fovDelta
+	end
 end
 
 function CameraShakeDriver.reset(humanoid: Humanoid?)
 	activeShake = nil
+	clearFovPunch()
 	clearOffset(lastHumanoid)
 	if humanoid ~= lastHumanoid then
 		clearOffset(humanoid)
@@ -70,6 +104,7 @@ function CameraShakeDriver.cleanup()
 	end
 	CameraShakeDriver.reset(nil)
 	lastHumanoid = nil
+	lastCamera = nil
 end
 
 stopSettingsWatch = ClientSettingsStore.onChanged(function(nextSettings)

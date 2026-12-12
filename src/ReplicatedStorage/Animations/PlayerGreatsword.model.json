@@ -1,0 +1,82 @@
+{
+  "ClassName": "Folder",
+  "Children": [
+    {
+      "Name": "Player_Greatsword_Attack_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://128440593206728"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Attack_02",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://107147451159068"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Attack_03",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://81761880723621"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Charge_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://72492084940334"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Charge_02",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://119439949335103"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Charge_03",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://79286429488844"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Tackle_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://123016903399443"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Special_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://88632275518850"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Skill1_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://70518473173573"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Skill2_01",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://84251313452644"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_DummyAuto",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://128440593206728"
+      }
+    }
+  ]
+}

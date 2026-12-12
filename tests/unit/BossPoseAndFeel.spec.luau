@@ -76,6 +76,112 @@ return function(t: any)
 		assert.equal(BossPoseRules.resolveBossPose("Idle", false, "").animClipName, "Boss_AshWyvern_Idle")
 	end)
 
+	t.test("break part host resolution prefers parent limb and maps standard R15 fallbacks", function()
+		assert.deepEqual(BossPoseRules.resolveBreakPartHostCandidates("Head", "Part_Head", "Head"), { "Head" })
+		assert.deepEqual(
+			BossPoseRules.resolveBreakPartHostCandidates("Back", "Part_Back", "UpperTorso"),
+			{ "UpperTorso", "Torso" }
+		)
+		assert.deepEqual(
+			BossPoseRules.resolveBreakPartHostCandidates("Leg", "Part_LegL", "LeftLowerLeg"),
+			{ "LeftLowerLeg", "LeftUpperLeg", "Left Leg" }
+		)
+		assert.deepEqual(
+			BossPoseRules.resolveBreakPartHostCandidates("Leg", "Part_LegR", "RightLowerLeg"),
+			{ "RightLowerLeg", "RightUpperLeg", "Right Leg" }
+		)
+		assert.deepEqual(
+			BossPoseRules.resolveBreakPartHostCandidates("Tail", "boss1_tail", nil),
+			{ "LowerTorso", "Torso" }
+		)
+		-- Custom parent limb goes first, HumanoidRootPart is never returned as a limb candidate.
+		assert.deepEqual(
+			BossPoseRules.resolveBreakPartHostCandidates("Head", "Part_Head", "CustomSkull"),
+			{ "CustomSkull", "Head" }
+		)
+		assert.deepEqual(
+			BossPoseRules.resolveBreakPartHostCandidates("Back", "Part_Back", "HumanoidRootPart"),
+			{ "UpperTorso", "Torso" }
+		)
+		assert.deepEqual(BossPoseRules.resolveBreakPartHostCandidates("Leg", "Part_Leg", nil), {
+			"LeftLowerLeg",
+			"RightLowerLeg",
+			"LowerTorso",
+		})
+		assert.deepEqual(BossPoseRules.resolveBreakPartHostCandidates(nil, nil, nil), {})
+	end)
+
+	t.test("animated ground offset drops lying KnockedDown/Dead rigs and respects live bounds", function()
+		-- Standing / attack phases stay at standing root Y (0 offset).
+		for _, phase in { "Idle", "Neutral", "Enraged", "Telegraph", "Active", "Recovery", "Flinch", "PartBreak" } do
+			assert.equal(BossPoseRules.resolveAnimatedGroundOffsetY(phase, 7.2, 3.0, 3.2), 0, phase)
+		end
+
+		-- KnockedDown with live server bounds drops exactly to place the lowest animated point on the floor.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 7.2, 3.0, 3.2), -4.0, 1e-6)
+		-- KnockedDown before server bounds update (still at standing 7.2 or nil) falls back to lyingHalfHeight.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 7.2, 3.0, 7.2), -4.2, 1e-6)
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 7.2, 3.0, nil), -4.2, 1e-6)
+		-- Dead also grounds instead of floating.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("Dead", 7.2, 3.0, nil), -4.2, 1e-6)
+		-- Default lying ratio (~0.42) is used when lyingHalfHeight is omitted.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 10.0, nil, nil), -5.8, 1e-6)
+
+		-- Stunned grounds when live animation lowers the rig (kneeling/collapsed), stays 0 when standing dizzy.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("Stunned", 7.2, 3.0, 4.1), -3.1, 1e-6)
+		assert.equal(BossPoseRules.resolveAnimatedGroundOffsetY("Stunned", 7.2, 3.0, 7.1), 0)
+		assert.equal(BossPoseRules.resolveAnimatedGroundOffsetY("Stunned", 7.2, 3.0, nil), 0)
+
+		-- Extreme / invalid inputs clamp safely and never return NaN or positive lift.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 7.2, 3.0, -5.0), 1.5 - 7.2, 1e-6)
+		assert.equal(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 0, 3.0, 1.0), 0)
+		assert.equal(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", -2, 3.0, 1.0), 0)
+		assert.equal(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 0 / 0, 3.0, 1.0), 0)
+	end)
+
+	t.test("collapsed torso grounding ignores dangling limbs and elevated root animations", function()
+		-- Torso tilt threshold (~45 deg from vertical).
+		assert.equal(BossPoseRules.isTorsoCollapsed(1.0), false)
+		assert.equal(BossPoseRules.isTorsoCollapsed(0.85), false)
+		assert.equal(BossPoseRules.isTorsoCollapsed(0.7), true)
+		assert.equal(BossPoseRules.isTorsoCollapsed(0.05), true)
+		assert.equal(BossPoseRules.isTorsoCollapsed(-0.1), true)
+		assert.equal(BossPoseRules.isTorsoCollapsed(nil), false)
+		assert.equal(BossPoseRules.isTorsoCollapsed(0 / 0), false)
+
+		-- Ellipsoid half-Y avoids box-corner inflation on tilted meshes.
+		assert.near(BossPoseRules.computeEllipsoidHalfY(1, 0, 0, 5.36, 5.75, 5.03, 1), 5.36, 1e-6)
+		local sin60 = math.sin(math.rad(60))
+		local cos60 = math.cos(math.rad(60))
+		local tiltedFull = BossPoseRules.computeEllipsoidHalfY(sin60, cos60, 0, 5.36, 5.75, 5.03, 1)
+		local boxCornerL1 = sin60 * 5.36 + cos60 * 5.75
+		assert.truthy(tiltedFull < boxCornerL1 - 1.5)
+		assert.near(
+			BossPoseRules.computeEllipsoidHalfY(1, 0, 0, 5.36, 5.75, 5.03, BossPoseRules.CORE_SURFACE_FILL),
+			5.36 * BossPoseRules.CORE_SURFACE_FILL,
+			1e-6
+		)
+		assert.equal(BossPoseRules.computeEllipsoidHalfY(0 / 0, 0, 0, 5, 5, 5, 1), 0)
+
+		-- KnockedDown on Boss_AshWyvern (standingFootOffset=10.8, lyingHalfHeight=3.4):
+		-- Dangling LeftHand yields liveBottomOffset=9.8, while collapsed torso coreBottomOffset=5.2.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 10.8, 3.4, 9.8, 5.2, true), -5.6, 1e-6)
+		-- Animation lifting pelvis above HRP (negative coreBottomOffset=-1.2) drops fully to place torso on floor.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 10.8, 3.4, 4.5, -1.2, true), -12.0, 1e-6)
+		-- Extreme negative coreBottomOffset clamps at -standingFootOffset (never drops unbounded).
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 10.8, 3.4, 0, -50.0, true), -21.6, 1e-6)
+		-- Frame 0 / blend-in before torso tilts drops immediately to lyingHalfHeight (ignores dangling arm).
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("KnockedDown", 10.8, 3.4, 9.8, 4.3, false), -7.4, 1e-6)
+		-- Dead also grounds to collapsed torso core.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("Dead", 10.8, 3.4, 9.5, 4.8, true), -6.0, 1e-6)
+
+		-- Stunned: collapsed stun grounds to torso core (ignores dangling limbs),
+		-- upright standing stun stays at 0 (never buries legs), kneeling stun drops to knees.
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("Stunned", 10.8, 3.4, 9.8, 5.2, true), -5.6, 1e-6)
+		assert.equal(BossPoseRules.resolveAnimatedGroundOffsetY("Stunned", 10.8, 3.4, 10.7, 4.3, false), 0)
+		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("Stunned", 10.8, 3.4, 6.5, 4.3, false), -4.3, 1e-6)
+	end)
+
 	t.test("lunge: advances in direction when well inside the arena", function()
 		local x, z = BossPoseRules.computeArenaClampedLunge(0, -110, 0, 1, 10, 0, -110, 64)
 		assert.near(x, 0, 1e-9)
@@ -287,5 +393,269 @@ return function(t: any)
 		local missing = CombatFeelRules.getHitstopForSeconds(nil, false)
 		assert.equal(missing.durationSec, 0)
 		assert.equal(missing.timeScale, 1)
+	end)
+
+	t.test("smoothing: computeBossCoreRadius derives, clamps and defaults", function()
+		assert.near(BossPoseRules.computeBossCoreRadius(10.8), 4.86, 1e-9)
+		assert.equal(BossPoseRules.computeBossCoreRadius(1), 2.5)
+		assert.equal(BossPoseRules.computeBossCoreRadius(100), 6.0)
+		for _, bad in { 0, -3, 0 / 0, math.huge, -math.huge } do
+			assert.equal(BossPoseRules.computeBossCoreRadius(bad), 4.5)
+		end
+		assert.equal(BossPoseRules.computeBossCoreRadius(nil), 4.5)
+	end)
+
+	local function transform(x: number, y: number, z: number, yaw: number, pitch: number?, roll: number?)
+		return { x = x, y = y, z = z, yaw = yaw, pitchDeg = pitch or 0, rollDeg = roll or 0 }
+	end
+
+	t.test("smoothing: stepSmoothedBossTransform converges at 60Hz without overshoot", function()
+		local current = transform(0, 0, 0, 0)
+		local target = transform(10, -2, 6, 1, 20, 85)
+		local snapshot = transform(0, 0, 0, 0)
+		local previousX = 0
+		for _ = 1, 6 do
+			current = BossPoseRules.stepSmoothedBossTransform(current, target, 1 / 60)
+			assert.truthy(current.x > previousX)
+			assert.truthy(current.x < target.x)
+			previousX = current.x
+		end
+		-- ~0.1s at posRate 18 converges ~83% of the gap.
+		assert.near(current.x, 10 * (1 - math.exp(-1.8)), 1e-6)
+		assert.near(current.y, -2 * (1 - math.exp(-1.4)), 1e-6)
+		assert.near(current.yaw, 1 * (1 - math.exp(-1.2)), 1e-6)
+		assert.near(current.pitchDeg, 20 * (1 - math.exp(-1.4)), 1e-6)
+		assert.near(current.rollDeg, 85 * (1 - math.exp(-1.4)), 1e-6)
+
+		-- Framerate independence: one 0.1s step equals six 1/60s steps.
+		local single = BossPoseRules.stepSmoothedBossTransform(snapshot, target, 0.1)
+		assert.near(single.x, current.x, 1e-6)
+
+		-- Inputs are never mutated.
+		assert.equal(snapshot.x, 0)
+		assert.equal(target.x, 10)
+
+		-- Long convergence lands exactly on the target (epsilon snap).
+		local settled = current
+		for _ = 1, 600 do
+			settled = BossPoseRules.stepSmoothedBossTransform(settled, target, 1 / 60)
+		end
+		assert.equal(settled.x, 10)
+		assert.equal(settled.y, -2)
+		assert.equal(settled.yaw, 1)
+		assert.equal(settled.rollDeg, 85)
+	end)
+
+	t.test("smoothing: yaw takes the shortest path across the +-pi wrap", function()
+		local current = transform(0, 0, 0, math.pi - 0.1)
+		local target = transform(0, 0, 0, -math.pi + 0.1)
+		local nextTransform = BossPoseRules.stepSmoothedBossTransform(current, target, 1 / 60)
+		-- Shortest delta is +0.2 rad (through pi), so yaw increases instead of swinging -6.08 rad backwards.
+		assert.truthy(nextTransform.yaw > current.yaw)
+		assert.truthy(nextTransform.yaw - current.yaw < 0.2)
+		local reverse = BossPoseRules.stepSmoothedBossTransform(target, current, 1 / 60)
+		assert.truthy(reverse.yaw < target.yaw)
+	end)
+
+	t.test("smoothing: respawn snap, dt guards and custom config", function()
+		local current = transform(0, 0, 0, 0)
+		local farTarget = transform(60, 0, 0, 2)
+		local snapped = BossPoseRules.stepSmoothedBossTransform(current, farTarget, 1 / 60)
+		assert.equal(snapped.x, 60)
+		assert.equal(snapped.yaw, 2)
+		assert.truthy(snapped ~= farTarget)
+
+		local target = transform(5, 1, 5, 0.5)
+		for _, badDt in { 0, -1, 0 / 0, math.huge } do
+			local kept = BossPoseRules.stepSmoothedBossTransform(current, target, badDt)
+			assert.equal(kept.x, 0)
+			assert.equal(kept.y, 0)
+			assert.truthy(kept ~= current)
+		end
+
+		-- Non-finite current snaps to the target.
+		local broken = transform(0 / 0, 0, 0, 0)
+		local recovered = BossPoseRules.stepSmoothedBossTransform(broken, target, 0)
+		assert.equal(recovered.x, 5)
+		assert.equal(recovered.z, 5)
+
+		-- dt is clamped to 0.25s.
+		local clamped = BossPoseRules.stepSmoothedBossTransform(current, target, 10)
+		local expected = BossPoseRules.stepSmoothedBossTransform(current, target, 0.25)
+		assert.near(clamped.x, expected.x, 1e-9)
+
+		-- Custom config: slower rate and tighter snap distance.
+		local slow = BossPoseRules.stepSmoothedBossTransform(current, target, 0.1, { posRate = 1 })
+		assert.near(slow.x, 5 * (1 - math.exp(-0.1)), 1e-9)
+		local tightSnap =
+			BossPoseRules.stepSmoothedBossTransform(current, transform(9, 0, 0, 0), 0.1, { snapDistance = 5 })
+		assert.equal(tightSnap.x, 9)
+	end)
+
+	t.test("softbody: pushes players radially out of the boss core", function()
+		local x, z, pushed = BossPoseRules.computeSoftBodyPushout(1, 0, 0, 0, 4)
+		assert.truthy(pushed)
+		assert.near(x, 4, 1e-9)
+		assert.near(z, 0, 1e-9)
+
+		local dx, dz, diagonalPushed = BossPoseRules.computeSoftBodyPushout(11, 12, 10, 10, 5)
+		assert.truthy(diagonalPushed)
+		assert.near(dist(dx, dz, 10, 10), 5, 1e-9)
+		assert.truthy(dx > 10 and dz > 10)
+
+		-- Outside or exactly on the radius is untouched.
+		local ox, oz, outsidePushed = BossPoseRules.computeSoftBodyPushout(6, 0, 0, 0, 4)
+		assert.equal(ox, 6)
+		assert.equal(oz, 0)
+		assert.falsy(outsidePushed)
+		local _, _, edgePushed = BossPoseRules.computeSoftBodyPushout(4, 0, 0, 0, 4)
+		assert.falsy(edgePushed)
+	end)
+
+	t.test("softbody: dead-center push, dodge i-frame pass-through and NaN/Inf guards", function()
+		local cx, cz, centerPushed = BossPoseRules.computeSoftBodyPushout(3, 7, 3, 7, 4.8)
+		assert.truthy(centerPushed)
+		assert.equal(cx, 3)
+		assert.near(cz, 11.8, 1e-9)
+
+		local px, pz, passed = BossPoseRules.computeSoftBodyPushout(1, 0, 0, 0, 4, true)
+		assert.equal(px, 1)
+		assert.equal(pz, 0)
+		assert.falsy(passed)
+
+		local _, _, zeroRadius = BossPoseRules.computeSoftBodyPushout(0.5, 0, 0, 0, 0)
+		assert.falsy(zeroRadius)
+		local _, _, negativeRadius = BossPoseRules.computeSoftBodyPushout(0.5, 0, 0, 0, -2)
+		assert.falsy(negativeRadius)
+		for _, bad in { 0 / 0, math.huge, -math.huge } do
+			local bx, bz, badPushed = BossPoseRules.computeSoftBodyPushout(bad, 0, 0, 0, 4)
+			assert.falsy(badPushed)
+			assert.equal(bz, 0)
+			assert.truthy(bx ~= bx or math.abs(bx) == math.huge)
+			local _, _, badBoss = BossPoseRules.computeSoftBodyPushout(1, 0, bad, 0, 4)
+			assert.falsy(badBoss)
+			local _, _, badRadius = BossPoseRules.computeSoftBodyPushout(1, 0, 0, 0, bad)
+			assert.falsy(badRadius)
+		end
+	end)
+
+	t.test("camera fade: ramps from 0 outside to max inside the torso core", function()
+		local max = BossPoseRules.MAX_CAMERA_FADE
+		assert.equal(max, 0.78)
+		-- inner 4, outer 8, boss at origin.
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(20, 0, 0, 0, 0, 0, 4, 8), 0)
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(8, 0, 0, 0, 0, 0, 4, 8), 0)
+		assert.near(BossPoseRules.resolveCameraCoreFadeAlpha(6, 0, 0, 0, 0, 0, 4, 8), max * 0.5, 1e-9)
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(4, 0, 0, 0, 0, 0, 4, 8), max)
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(0, 0, 0, 0, 0, 0, 4, 8), max)
+		-- 3D distance: a camera 3 above and 4 beside is 5 away (alpha = (8-5)/4 * max).
+		assert.near(BossPoseRules.resolveCameraCoreFadeAlpha(4, 3, 0, 0, 0, 0, 4, 8), max * 0.75, 1e-9)
+		-- Inner radius larger than outer is clamped; zero-width ramp returns max inside.
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(1, 0, 0, 0, 0, 0, 12, 8), max)
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(1, 0, 0, 0, 0, 0, 8, 8), max)
+	end)
+
+	t.test("camera fade: NaN/Inf and invalid radii return 0", function()
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(0 / 0, 0, 0, 0, 0, 0, 4, 8), 0)
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(0, math.huge, 0, 0, 0, 0, 4, 8), 0)
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(0, 0, 0, 0, -math.huge, 0, 4, 8), 0)
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(0, 0, 0, 0, 0, 0, 0 / 0, 8), 0)
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(0, 0, 0, 0, 0, 0, 4, 0), 0)
+		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(0, 0, 0, 0, 0, 0, 4, -8), 0)
+	end)
+
+	t.test("telegraph fill progress is linear and guards invalid clocks", function()
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(0.5, 1), 0.5)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(1, 1), 1)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(2, 1), 1)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(0, 1), 0)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(-0.2, 1), 0)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(0 / 0, 1), 0)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(math.huge, 1), 0)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(-math.huge, 1), 0)
+		-- Non-positive or non-finite duration snaps to full once elapsed is positive.
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(0.1, 0), 1)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(0.1, -4), 1)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(0.1, 0 / 0), 1)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(0.1, math.huge), 1)
+		assert.equal(BossPoseRules.computeTelegraphFillProgress(0, 0), 0)
+	end)
+
+	t.test("cone fan segments split ClawSwipe and TailSweep without gaps", function()
+		local claw = BossPoseRules.computeConeFanSegments(16, 55)
+		assert.equal(#claw, 7)
+		local sliceHalf = math.rad(55) / 7
+		assert.near(claw[1].halfChord, 16 * math.sin(sliceHalf), 1e-9)
+		assert.near(claw[1].apothem, 16 * math.cos(sliceHalf), 1e-9)
+		assert.near(claw[1].angleRad, -math.rad(55) + sliceHalf, 1e-9)
+		assert.near(claw[7].angleRad, math.rad(55) - sliceHalf, 1e-9)
+		-- Adjacent slice centers are exactly one slice apart, covering the full sector.
+		assert.near(claw[2].angleRad - claw[1].angleRad, sliceHalf * 2, 1e-9)
+
+		local sweep = BossPoseRules.computeConeFanSegments(22, 90)
+		assert.equal(#sweep, 10)
+		assert.near(sweep[1].angleRad, -math.rad(90) + math.rad(9), 1e-9)
+
+		local narrow = BossPoseRules.computeConeFanSegments(8, 5)
+		assert.equal(#narrow, 3)
+		local wide = BossPoseRules.computeConeFanSegments(8, 180)
+		assert.equal(#wide, 12)
+
+		local custom = BossPoseRules.computeConeFanSegments(10, 45, 4)
+		assert.equal(#custom, 4)
+		assert.near(custom[1].halfChord, 10 * math.sin(math.rad(45) / 4), 1e-9)
+	end)
+
+	t.test("cone fan segments reject non-positive and non-finite inputs", function()
+		assert.deepEqual(BossPoseRules.computeConeFanSegments(0, 55), {})
+		assert.deepEqual(BossPoseRules.computeConeFanSegments(-4, 55), {})
+		assert.deepEqual(BossPoseRules.computeConeFanSegments(16, 0), {})
+		assert.deepEqual(BossPoseRules.computeConeFanSegments(16, -10), {})
+		assert.deepEqual(BossPoseRules.computeConeFanSegments(0 / 0, 55), {})
+		assert.deepEqual(BossPoseRules.computeConeFanSegments(16, math.huge), {})
+		assert.deepEqual(BossPoseRules.computeConeFanSegments(16, 55, 0 / 0), {})
+		assert.deepEqual(BossPoseRules.computeConeFanSegments(16, 55, 0), {})
+		assert.deepEqual(BossPoseRules.computeConeFanSegments(16, 55, -2), {})
+	end)
+
+	t.test("only a broken Tail mesh is hidden on the rig", function()
+		assert.equal(BossPoseRules.shouldHideBrokenPartMesh("Tail", true), true)
+		assert.equal(BossPoseRules.shouldHideBrokenPartMesh("Tail", false), false)
+		assert.equal(BossPoseRules.shouldHideBrokenPartMesh("Tail", nil), false)
+		assert.equal(BossPoseRules.shouldHideBrokenPartMesh("Head", true), false)
+		assert.equal(BossPoseRules.shouldHideBrokenPartMesh("Back", true), false)
+		assert.equal(BossPoseRules.shouldHideBrokenPartMesh("Leg", true), false)
+		assert.equal(BossPoseRules.shouldHideBrokenPartMesh(nil, true), false)
+	end)
+
+	t.test("severed tail impulse pushes outward and falls back to boss backward", function()
+		local vx, vy, vz = BossPoseRules.computeSeveredTailImpulse(0, 0, -10, 0, 0)
+		assert.near(vx, 0, 1e-9)
+		assert.equal(vy, 14)
+		assert.near(vz, -12, 1e-9)
+
+		local dx, dy, dz = BossPoseRules.computeSeveredTailImpulse(0, 3, 4, 0, 0)
+		assert.near(dx, 12 * 0.6, 1e-9)
+		assert.equal(dy, 14)
+		assert.near(dz, 12 * 0.8, 1e-9)
+
+		-- Coincident tail/boss uses backward = (+sin(yaw), +cos(yaw)).
+		local bx, by, bz = BossPoseRules.computeSeveredTailImpulse(0, 1, 1, 1, 1)
+		assert.near(bx, 0, 1e-9)
+		assert.equal(by, 14)
+		assert.near(bz, 12, 1e-9)
+		local rx, _, rz = BossPoseRules.computeSeveredTailImpulse(math.pi, 0, 0, 0, 0)
+		assert.near(rx, 0, 1e-9)
+		assert.near(rz, -12, 1e-9)
+
+		-- Non-finite yaw falls back to 0; other non-finite inputs also use the backward fallback.
+		local nx, ny, nz = BossPoseRules.computeSeveredTailImpulse(0 / 0, 0, 0, 0, 0)
+		assert.near(nx, 0, 1e-9)
+		assert.equal(ny, 14)
+		assert.near(nz, 12, 1e-9)
+		local ix, iy, iz = BossPoseRules.computeSeveredTailImpulse(0, 0 / 0, 4, 0, 0)
+		assert.near(ix, 0, 1e-9)
+		assert.equal(iy, 14)
+		assert.near(iz, 12, 1e-9)
 	end)
 end

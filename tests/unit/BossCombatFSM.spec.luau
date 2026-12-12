@@ -179,4 +179,39 @@ return function(t: any)
 		assert.equal(BossCombatFSM.choosePattern({ swipe, bite }, 100, rngZero).id, 1)
 		assert.equal(BossCombatFSM.choosePattern({}, 0, rngZero), nil)
 	end)
+
+	t.test("accumulated damage triggers Flinch stagger cancelling active attack and recovers to Idle", function()
+		local state = BossCombatFSM.createInitial(1000, 0, 0, {}, {
+			flinchDamageRatio = 0.15,
+			flinchDurationSec = 1.2,
+		})
+		local swipe = pattern(1, 0, 15, 100)
+		state = BossCombatFSM.startPattern(state, swipe)
+		assert.equal(state.phase, "Telegraph")
+
+		local hit1 = BossCombatFSM.applyHit(state, {
+			damage = 100,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+		}, {})
+		assert.falsy(hit1.triggeredFlinch)
+		assert.equal(hit1.state.phase, "Telegraph")
+
+		local hit2 = BossCombatFSM.applyHit(hit1.state, {
+			damage = 60,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+		}, {})
+		assert.truthy(hit2.triggeredFlinch)
+		assert.equal(hit2.state.phase, "Flinch")
+		assert.equal(hit2.state.activePattern, nil)
+		assert.equal(hit2.state.statusDuration, 1.2)
+
+		local mid = BossCombatFSM.step(hit2.state, 0.5)
+		assert.equal(mid.phase, "Flinch")
+		local recovered = BossCombatFSM.step(mid, 0.8)
+		assert.equal(recovered.phase, "Idle")
+	end)
 end
