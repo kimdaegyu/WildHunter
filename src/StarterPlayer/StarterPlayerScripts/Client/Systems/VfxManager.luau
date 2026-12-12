@@ -65,8 +65,13 @@ local MAX_POOL = 32
 local SAFETY_PAD_SEC = 0.35
 local FAR_AWAY = CFrame.new(0, -5000, 0)
 local MAX_ACTIVE_FLASHES = 6
-local ARC_SEGMENTS = 6
-local ARC_START_TRANSPARENCY = 0.15
+local ARC_ATTACHMENTS = 3
+local HIT_SLASH_VFX: { [string]: number } = {
+	VFX_Hit_Normal = 0.14,
+	VFX_Hit_Crit = 0.16,
+	VFX_Hit_WeakPoint = 0.18,
+	VFX_Boss_PartBreak = 0.22,
+}
 
 local WHITE = Color3.fromRGB(255, 255, 255)
 
@@ -313,27 +318,60 @@ local function lifetimeRange(seconds: number): NumberRange
 	return NumberRange.new(math.max(0.05, seconds * 0.6), math.max(0.05, seconds))
 end
 
+local function spawnHitSlashFlash(cframe: CFrame, color: Color3, durationSec: number, folder: Folder): { BasePart }
+	local strips: { BasePart } = {}
+	local length = 2.4
+	for index = 1, 2 do
+		local strip = Instance.new("Part")
+		strip.Name = "HitSlashFlash" .. tostring(index)
+		strip.Material = Enum.Material.Neon
+		strip.Color = color
+		strip.Size = Vector3.new(0.08, 0.08, length * 0.45)
+		strip.Transparency = 0.08
+		configureInertPart(strip)
+		local yaw = if index == 1 then math.rad(38) else math.rad(-38)
+		strip.CFrame = cframe * CFrame.Angles(0, yaw, math.rad(18))
+		strip.Parent = folder
+		table.insert(strips, strip)
+		local tween =
+			TweenService:Create(strip, TweenInfo.new(durationSec, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Size = Vector3.new(0.05, 0.05, length),
+				Transparency = 1,
+				CFrame = cframe * CFrame.Angles(0, yaw + math.rad(if index == 1 then 22 else -22), math.rad(8)),
+			})
+		tween:Play()
+	end
+	return strips
+end
+
 local function spawnWhitebox(
 	preset: Preset,
 	entry: VfxContractRules.VfxManifestEntry,
 	cframe: CFrame,
 	budget: VfxContractRules.VfxBudget,
-	color: Color3
+	color: Color3,
+	vfxName: string
 ): boolean
 	local scaled =
 		VfxContractRules.scaleParticleParams(0, preset.count, entry.defaultLifetimeSec, budget, entry.essential)
 	local diameter = preset.ringDiameter
 	local wantsRing = diameter ~= nil and (scaled.enabled or preset.count == 0)
-	if not scaled.enabled and not wantsRing then
+	local slashDuration = HIT_SLASH_VFX[vfxName]
+	local wantsSlash = slashDuration ~= nil
+	if not scaled.enabled and not wantsRing and not wantsSlash then
 		return false
 	end
 	local lifetimeSec = if scaled.lifetimeSec > 0
 		then scaled.lifetimeSec
 		else entry.defaultLifetimeSec * budget.lifetimeScale
+	if wantsSlash and slashDuration ~= nil then
+		lifetimeSec = math.max(lifetimeSec, slashDuration)
+	end
 
 	local carrier: Part? = nil
 	local ring: Part? = nil
 	local tween: Tween? = nil
+	local slashStrips: { BasePart } = {}
 	local folder = getRuntimeFolder()
 
 	if scaled.enabled then
@@ -357,13 +395,26 @@ local function spawnWhitebox(
 		emitter.Lifetime = lifetimeRange(lifetimeSec)
 		emitter.Speed = NumberRange.new(preset.speed * 0.5, preset.speed)
 		emitter.Acceleration = Vector3.new(0, -(preset.gravity or 0), 0)
-		emitter.EmissionDirection = Enum.NormalId.Top
-		emitter.SpreadAngle = if preset.upward == true then Vector2.new(55, 55) else Vector2.new(180, 180)
+		if wantsSlash then
+			emitter.Squash = NumberSequence.new(0.8)
+			emitter.EmissionDirection = Enum.NormalId.Front
+			emitter.SpreadAngle = Vector2.new(22, 22)
+			emitter.LightEmission = 0.9
+		else
+			emitter.Squash = NumberSequence.new(0)
+			emitter.EmissionDirection = Enum.NormalId.Top
+			emitter.SpreadAngle = if preset.upward == true then Vector2.new(55, 55) else Vector2.new(180, 180)
+			emitter.LightEmission = 0.6
+		end
 		emitter.Rate = 0
 		emitter.Enabled = false
 		part.Parent = folder
 		carrier = part
 		emitter:Emit(scaled.burstCount)
+	end
+
+	if wantsSlash and slashDuration ~= nil then
+		slashStrips = spawnHitSlashFlash(cframe, color, slashDuration, folder)
 	end
 
 	if wantsRing and diameter ~= nil then
@@ -400,6 +451,10 @@ local function spawnWhitebox(
 				returnToPool(ringPool, ring)
 				ring = nil
 			end
+			for _, strip in slashStrips do
+				strip:Destroy()
+			end
+			table.clear(slashStrips)
 		end,
 	}
 	registerBurst(burst, lifetimeSec)
@@ -507,7 +562,7 @@ function VfxManager.playAt(vfxName: string, cframe: CFrame, options: PlayOptions
 		local preset = PRESETS[vfxName]
 		if preset ~= nil then
 			local color = if options ~= nil and options.color ~= nil then options.color else preset.color
-			spawned = spawnWhitebox(preset, entry, cframe, budget, color)
+			spawned = spawnWhitebox(preset, entry, cframe, budget, color, vfxName)
 		end
 	end
 	if spawned then
@@ -585,15 +640,27 @@ local function buildTrail(character: Model, vfxName: string, budget: VfxContract
 		end
 	end
 	if trail == nil then
+		local accent = TRAIL_COLORS[vfxName] or WHITE
+		local tail = Color3.new(accent.R * 0.42, accent.G * 0.38, accent.B * 0.55)
 		local created = Instance.new("Trail")
-		created.Color = ColorSequence.new(TRAIL_COLORS[vfxName] or WHITE)
+		created.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, WHITE),
+			ColorSequenceKeypoint.new(0.42, accent),
+			ColorSequenceKeypoint.new(1, tail),
+		})
 		created.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.2),
+			NumberSequenceKeypoint.new(0, 0.08),
 			NumberSequenceKeypoint.new(1, 1),
 		})
-		created.LightEmission = 0.5
+		created.WidthScale = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		created.LightEmission = 0.85
+		created.LightInfluence = 0
 		created.MinLength = 0.1
-		created.FaceCamera = true
+		created.FaceCamera = false
+		created.TextureMode = Enum.TextureMode.Stretch
 		created.Lifetime = entriesByName[vfxName].defaultLifetimeSec
 		trail = created
 	end
@@ -855,7 +922,7 @@ function VfxManager.flashModel(model: Model?, spec: VfxContractRules.HitFlashSpe
 	highlight.FillColor = rgbColor(spec.color)
 	highlight.FillTransparency = spec.fillTransparency
 	highlight.OutlineColor = highlight.FillColor
-	highlight.OutlineTransparency = math.min(1, spec.fillTransparency + 0.25)
+	highlight.OutlineTransparency = math.min(0.6, spec.fillTransparency * 0.25)
 	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
 	highlight.Enabled = true
 	highlight.Parent = getRuntimeFolder()
@@ -867,31 +934,36 @@ function VfxManager.flashModel(model: Model?, spec: VfxContractRules.HitFlashSpe
 	end)
 end
 
-local function layoutSlashArc(
-	parts: { BasePart },
-	originCf: CFrame,
-	spec: VfxContractRules.SlashArcSpec,
-	progress: number
-)
-	local radius = spec.radiusStuds * (1 + 0.15 * progress)
-	local halfArc = math.rad(spec.arcAngleDeg * 0.5)
-	local slice = (halfArc * 2) / ARC_SEGMENTS
-	local chord = math.max(0.08, 2 * radius * math.sin(slice * 0.5))
-	local sweep = math.rad(spec.sweepDeg) * progress
-	local tilt = math.rad(spec.tiltDeg)
-	local arcCf = originCf * CFrame.Angles(0, sweep, 0) * CFrame.Angles(0, 0, tilt)
-	local transparency = ARC_START_TRANSPARENCY + (1 - ARC_START_TRANSPARENCY) * progress
-	local color = rgbColor(spec.color)
-	for index, part in parts do
-		local angle = -halfArc + (index - 0.5) * slice
-		part.Size = Vector3.new(spec.thicknessStuds, spec.thicknessStuds, chord)
-		part.Color = color
-		part.Transparency = transparency
-		part.CFrame = arcCf * CFrame.Angles(0, angle, 0) * CFrame.new(0, 0, -radius)
+local function slashBeamTransparency(segmentIndex: number, startValue: number, progress: number): NumberSequence
+	local fade = if progress <= 0.5 then 0 else (progress - 0.5) * 2
+	local body = startValue + (1 - startValue) * fade
+	if segmentIndex == 1 then
+		return NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.28, body),
+			NumberSequenceKeypoint.new(1, body),
+		})
+	end
+	return NumberSequence.new({
+		NumberSequenceKeypoint.new(0, body),
+		NumberSequenceKeypoint.new(0.72, body),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+end
+
+local function placeArcAttachments(attachments: { Attachment }, radius: number, halfArc: number)
+	local last = #attachments
+	for index, attachment in attachments do
+		local t = if last <= 1 then 0.5 else (index - 1) / (last - 1)
+		local angle = -halfArc + t * (halfArc * 2)
+		local pos = Vector3.new(math.sin(angle) * radius, 0, -math.cos(angle) * radius)
+		local tangent = Vector3.new(math.cos(angle), 0, math.sin(angle))
+		local radial = Vector3.new(math.sin(angle), 0, -math.cos(angle))
+		attachment.CFrame = CFrame.fromMatrix(pos, tangent, radial)
 	end
 end
 
--- Spawns a lightweight 3D Neon crescent slash arc that sweeps, expands, and fades.
+-- Spawns a multi-layer curved Beam crescent slash that sweeps, expands, and fades.
 function VfxManager.playSlashArc(originCf: CFrame, spec: VfxContractRules.SlashArcSpec)
 	if typeof(originCf) ~= "CFrame" or not finiteVector(originCf.Position) or type(spec) ~= "table" then
 		return
@@ -904,19 +976,171 @@ function VfxManager.playSlashArc(originCf: CFrame, spec: VfxContractRules.SlashA
 		return
 	end
 	local durationSec = if type(spec.durationSec) == "number" and spec.durationSec > 0 then spec.durationSec else 0.2
-	local folder = Instance.new("Folder")
-	folder.Name = "SlashArc"
-	folder.Parent = getRuntimeFolder()
-	local parts: { BasePart } = {}
-	for index = 1, ARC_SEGMENTS do
-		local part = Instance.new("Part")
-		part.Name = "SlashArcSeg" .. tostring(index)
-		part.Material = Enum.Material.Neon
-		configureInertPart(part)
-		part.Parent = folder
-		table.insert(parts, part)
+	local radiusStuds = if type(spec.radiusStuds) == "number" and spec.radiusStuds > 0 then spec.radiusStuds else 7.2
+	local ribbonWidth = if type(spec.ribbonWidthStuds) == "number" and spec.ribbonWidthStuds > 0
+		then spec.ribbonWidthStuds
+		else 2.4
+	local sparkCount = if type(spec.sparkCount) == "number" then math.max(0, math.floor(spec.sparkCount)) else 0
+	local sweepDeg = if type(spec.sweepDeg) == "number" then spec.sweepDeg else 42
+	local tiltDeg = if type(spec.tiltDeg) == "number" then spec.tiltDeg else 0
+	local arcAngleDeg = if type(spec.arcAngleDeg) == "number" and spec.arcAngleDeg > 0 then spec.arcAngleDeg else 95
+	local auraColor = if type(spec.color) == "table" then rgbColor(spec.color) else WHITE
+	local coreColor = if type(spec.coreColor) == "table" then rgbColor(spec.coreColor) else WHITE
+	local sweepRad = math.rad(sweepDeg)
+	local tiltRad = math.rad(tiltDeg)
+	local halfArc = math.rad(arcAngleDeg * 0.5)
+	local sweepStart = -sweepRad * 0.45
+	local sweepEnd = sweepRad * 0.55
+	local folder = getRuntimeFolder()
+
+	local carrier = Instance.new("Part")
+	carrier.Name = "SlashArcCarrier"
+	carrier.Size = Vector3.new(0.2, 0.2, 0.2)
+	carrier.Transparency = 1
+	configureInertPart(carrier)
+	carrier.CFrame = originCf * CFrame.Angles(0, sweepStart, 0) * CFrame.Angles(0, 0, tiltRad)
+	carrier.Parent = folder
+
+	local attachments: { Attachment } = {}
+	for index = 1, ARC_ATTACHMENTS do
+		local attachment = Instance.new("Attachment")
+		attachment.Name = "SlashArcAtt" .. tostring(index)
+		attachment.Parent = carrier
+		table.insert(attachments, attachment)
 	end
-	layoutSlashArc(parts, originCf, spec, 0)
+	local startRadius = radiusStuds * 0.88
+	placeArcAttachments(attachments, startRadius, halfArc)
+
+	local slice = (halfArc * 2) / (ARC_ATTACHMENTS - 1)
+	local curve = (4 / 3) * startRadius * math.tan(slice * 0.25)
+	local auraBeams: { Beam } = {}
+	local coreBeams: { Beam } = {}
+	local auraWidth0: { number } = {}
+	local auraWidth1: { number } = {}
+	for index = 1, ARC_ATTACHMENTS - 1 do
+		local w0 = if index == 1 then 0.06 else ribbonWidth
+		local w1 = if index == 1 then ribbonWidth else 0.06
+		auraWidth0[index] = w0
+		auraWidth1[index] = w1
+
+		local aura = Instance.new("Beam")
+		aura.Name = "AuraBeam"
+		aura.Attachment0 = attachments[index]
+		aura.Attachment1 = attachments[index + 1]
+		aura.Width0 = w0
+		aura.Width1 = w1
+		aura.Color = ColorSequence.new(auraColor)
+		aura.Transparency = slashBeamTransparency(index, 0.18, 0)
+		aura.LightEmission = 0.9
+		aura.LightInfluence = 0
+		aura.Segments = 14
+		aura.FaceCamera = false
+		aura.CurveSize0 = curve
+		aura.CurveSize1 = curve
+		aura.Parent = carrier
+		table.insert(auraBeams, aura)
+
+		local core = Instance.new("Beam")
+		core.Name = "CoreBeam"
+		core.Attachment0 = attachments[index]
+		core.Attachment1 = attachments[index + 1]
+		core.Width0 = 0.38 * w0
+		core.Width1 = 0.38 * w1
+		core.Color = ColorSequence.new(coreColor)
+		core.Transparency = slashBeamTransparency(index, 0.05, 0)
+		core.LightEmission = 1
+		core.LightInfluence = 0
+		core.Segments = 14
+		core.FaceCamera = false
+		core.CurveSize0 = curve
+		core.CurveSize1 = curve
+		core.Parent = carrier
+		table.insert(coreBeams, core)
+	end
+
+	local leadingIndex = if sweepDeg >= 0 then ARC_ATTACHMENTS else 1
+	local sparkCarrier: Part? = nil
+	if sparkCount > 0 then
+		local scaledSparks = math.max(1, math.floor(sparkCount * budget.burstScale + 0.5))
+		local part = takeFromPool(emitterPool, makeCarrier)
+		local emitter = part:FindFirstChildOfClass("ParticleEmitter")
+		if emitter ~= nil then
+			part.CFrame = attachments[leadingIndex].WorldCFrame
+			emitter.Color = ColorSequence.new(auraColor)
+			emitter.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.22),
+				NumberSequenceKeypoint.new(1, 0.02),
+			})
+			emitter.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.05),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			emitter.Lifetime = lifetimeRange(durationSec)
+			emitter.Speed = NumberRange.new(12, 24)
+			emitter.Squash = NumberSequence.new(0.8)
+			emitter.SpreadAngle = Vector2.new(14, 14)
+			emitter.EmissionDirection = Enum.NormalId.Right
+			emitter.LightEmission = 0.95
+			emitter.Rate = 0
+			emitter.Enabled = false
+			part.Parent = folder
+			emitter:Emit(scaledSparks)
+			sparkCarrier = part
+		else
+			part:Destroy()
+		end
+	end
+
+	local shockRing: Part? = nil
+	local shockTween: Tween? = nil
+	local emberCarrier: Part? = nil
+	if spec.hasShockwave == true then
+		local ring = takeFromPool(ringPool, makeRing)
+		local diameter = math.max(2.4, radiusStuds * 0.95)
+		ring.Color = auraColor
+		ring.Transparency = 0.28
+		ring.Size = Vector3.new(0.12, diameter * 0.22, diameter * 0.22)
+		ring.CFrame = originCf * CFrame.new(0, -1.0, -radiusStuds * 0.45) * CFrame.Angles(0, 0, math.pi / 2)
+		ring.Parent = folder
+		shockRing = ring
+		local created = TweenService:Create(
+			ring,
+			TweenInfo.new(math.max(0.12, durationSec), Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Size = Vector3.new(0.12, diameter, diameter), Transparency = 1 }
+		)
+		shockTween = created
+		created:Play()
+
+		local ember = takeFromPool(emitterPool, makeCarrier)
+		local emberEmitter = ember:FindFirstChildOfClass("ParticleEmitter")
+		if emberEmitter ~= nil then
+			ember.CFrame = originCf * CFrame.new(0, -0.6, -radiusStuds * 0.45)
+			emberEmitter.Color = ColorSequence.new(auraColor)
+			emberEmitter.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.28),
+				NumberSequenceKeypoint.new(1, 0),
+			})
+			emberEmitter.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.1),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			emberEmitter.Lifetime = lifetimeRange(durationSec)
+			emberEmitter.Speed = NumberRange.new(8, 16)
+			emberEmitter.Acceleration = Vector3.new(0, 10, 0)
+			emberEmitter.EmissionDirection = Enum.NormalId.Top
+			emberEmitter.SpreadAngle = Vector2.new(40, 40)
+			emberEmitter.Squash = NumberSequence.new(0.35)
+			emberEmitter.LightEmission = 0.9
+			emberEmitter.Rate = 0
+			emberEmitter.Enabled = false
+			ember.Parent = folder
+			emberEmitter:Emit(math.max(4, math.floor(10 * budget.burstScale + 0.5)))
+			emberCarrier = ember
+		else
+			ember:Destroy()
+		end
+	end
+
 	local startedAt = os.clock()
 	local connection: RBXScriptConnection? = nil
 	local burst: Burst
@@ -927,7 +1151,24 @@ function VfxManager.playSlashArc(originCf: CFrame, spec: VfxContractRules.SlashA
 				connection:Disconnect()
 				connection = nil
 			end
-			folder:Destroy()
+			if shockTween ~= nil then
+				shockTween:Cancel()
+				shockTween:Destroy()
+				shockTween = nil
+			end
+			if sparkCarrier ~= nil then
+				returnToPool(emitterPool, sparkCarrier)
+				sparkCarrier = nil
+			end
+			if emberCarrier ~= nil then
+				returnToPool(emitterPool, emberCarrier)
+				emberCarrier = nil
+			end
+			if shockRing ~= nil then
+				returnToPool(ringPool, shockRing)
+				shockRing = nil
+			end
+			carrier:Destroy()
 		end,
 	}
 	registerBurst(burst, durationSec)
@@ -936,7 +1177,30 @@ function VfxManager.playSlashArc(originCf: CFrame, spec: VfxContractRules.SlashA
 			return
 		end
 		local progress = math.clamp((os.clock() - startedAt) / durationSec, 0, 1)
-		layoutSlashArc(parts, originCf, spec, progress)
+		local eased = 1 - (1 - progress) ^ 3
+		local sweep = sweepStart + (sweepEnd - sweepStart) * eased
+		local radius = radiusStuds * (0.88 + (1.14 - 0.88) * eased)
+		local widthScale = 1 + (0.25 - 1) * eased
+		carrier.CFrame = originCf * CFrame.Angles(0, sweep, 0) * CFrame.Angles(0, 0, tiltRad)
+		placeArcAttachments(attachments, radius, halfArc)
+		local liveCurve = (4 / 3) * radius * math.tan(slice * 0.25)
+		for index, aura in auraBeams do
+			aura.Width0 = auraWidth0[index] * widthScale
+			aura.Width1 = auraWidth1[index] * widthScale
+			aura.Transparency = slashBeamTransparency(index, 0.18, progress)
+			aura.CurveSize0 = liveCurve
+			aura.CurveSize1 = liveCurve
+		end
+		for index, core in coreBeams do
+			core.Width0 = 0.38 * auraWidth0[index] * widthScale
+			core.Width1 = 0.38 * auraWidth1[index] * widthScale
+			core.Transparency = slashBeamTransparency(index, 0.05, progress)
+			core.CurveSize0 = liveCurve
+			core.CurveSize1 = liveCurve
+		end
+		if sparkCarrier ~= nil then
+			sparkCarrier.CFrame = attachments[leadingIndex].WorldCFrame
+		end
 		if progress >= 1 then
 			finishBurst(burst)
 		end

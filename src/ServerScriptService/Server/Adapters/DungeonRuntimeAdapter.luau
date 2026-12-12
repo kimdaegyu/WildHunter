@@ -1102,6 +1102,32 @@ local function resolveBreakPartHost(model: Model, root: BasePart, part: BasePart
 	return root
 end
 
+local function xzHalfExtent(part: BasePart): number
+	return math.max(part.Size.X, part.Size.Z) * 0.5
+end
+
+-- Prefer LowerTorso (player stands at pelvis/waist), blended with UpperTorso * 0.9 so oversized chests still clear.
+local function measureTorsoHalfExtent(model: Model): number?
+	local lower = model:FindFirstChild("LowerTorso", true)
+	if lower == nil or not lower:IsA("BasePart") then
+		lower = model:FindFirstChild("Torso", true)
+	end
+	local upper = model:FindFirstChild("UpperTorso", true)
+	local lowerHalf = 0
+	local upperHalf = 0
+	if lower ~= nil and lower:IsA("BasePart") then
+		lowerHalf = xzHalfExtent(lower)
+	end
+	if upper ~= nil and upper:IsA("BasePart") then
+		upperHalf = xzHalfExtent(upper)
+	end
+	local blended = math.max(lowerHalf, upperHalf * 0.9)
+	if blended > 0 then
+		return blended
+	end
+	return nil
+end
+
 local function measureLyingHalfHeight(model: Model, bodyBoxSize: Vector3, footOffset: number): number
 	local sum = 0
 	local count = 0
@@ -1231,7 +1257,7 @@ local function adoptPrefab(
 			descendant.DoubleSided = true
 		end
 	end
-	model:SetAttribute("BossCoreRadius", BossPoseRules.computeBossCoreRadius(footOffset))
+	model:SetAttribute("BossCoreRadius", BossPoseRules.computeBossCoreRadius(footOffset, measureTorsoHalfExtent(model)))
 	model.Parent = visual.model
 	return model
 end

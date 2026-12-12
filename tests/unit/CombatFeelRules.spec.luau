@@ -43,6 +43,9 @@ local CUES = {
 	"BossStun",
 	"CageOpen",
 	"UiClick",
+	"SwingLight",
+	"SwingHeavy",
+	"ChargeTick",
 }
 
 local HIT_CUES = { "HitLight", "HitHeavy", "HitCrit" }
@@ -210,7 +213,7 @@ return function(t: any)
 			assert.truthy(first ~= second)
 			assert.deepEqual(first, second)
 			assert.equal(first.cueId, cueId)
-			assert.truthy(first.rowId >= 1 and first.rowId <= 10)
+			assert.truthy(first.rowId >= 1)
 			assert.equal(seen[first.rowId], nil)
 			seen[first.rowId] = true
 			assert.truthy(first.priority >= 1 and first.priority <= 100)
@@ -221,6 +224,30 @@ return function(t: any)
 		for rowId = 1, 10 do
 			assert.equal(seen[rowId], true)
 		end
+		assert.equal(seen[27], true)
+		assert.equal(seen[28], true)
+		assert.equal(seen[29], true)
+		assert.deepEqual(byCue.SwingLight, {
+			cueId = "SwingLight",
+			rowId = 27,
+			priority = 26,
+			cooldownSec = 0.08,
+			volumeScale = 0.72,
+		})
+		assert.deepEqual(byCue.SwingHeavy, {
+			cueId = "SwingHeavy",
+			rowId = 28,
+			priority = 36,
+			cooldownSec = 0.10,
+			volumeScale = 0.85,
+		})
+		assert.deepEqual(byCue.ChargeTick, {
+			cueId = "ChargeTick",
+			rowId = 29,
+			priority = 52,
+			cooldownSec = 0.08,
+			volumeScale = 0.78,
+		})
 		for _, cueId in HIT_CUES do
 			assert.truthy(byCue[cueId].cooldownSec >= 0.04, cueId)
 		end
@@ -379,47 +406,64 @@ return function(t: any)
 
 		local gs = CombatFeelRules.getSwingAudioSpec("Greatsword", "Normal1")
 		assert.truthy(gs ~= nil)
-		assert.equal(gs.cueId, "Dodge")
+		assert.equal(gs.cueId, "SwingHeavy")
 		assert.near(gs.playbackSpeed, 0.72, 1e-9)
-		assert.equal(gs.volumeMult, 0.45)
+		assert.equal(gs.volumeMult, 0.65)
 		local gs2 = CombatFeelRules.getSwingAudioSpec("Greatsword", "Normal2")
 		assert.truthy(gs2 ~= nil)
+		assert.equal(gs2.cueId, "SwingHeavy")
 		assert.near(gs2.playbackSpeed, 0.72, 1e-9)
 
 		local hammer = CombatFeelRules.getSwingAudioSpec("Hammer", "Normal3")
 		assert.truthy(hammer ~= nil)
+		assert.equal(hammer.cueId, "SwingHeavy")
 		assert.near(hammer.playbackSpeed, 0.65 * 0.92, 1e-9)
-		assert.equal(hammer.volumeMult, 0.55)
+		assert.equal(hammer.volumeMult, 0.75)
 
 		local blades = CombatFeelRules.getSwingAudioSpec("DualBlades", "Charge1")
 		assert.truthy(blades ~= nil)
+		assert.equal(blades.cueId, "SwingLight")
 		assert.near(blades.playbackSpeed, math.clamp(1.28 * 0.88, 0.5, 1.6), 1e-9)
-		assert.equal(blades.volumeMult, 0.6)
+		assert.equal(blades.volumeMult, 0.8)
 
 		local staff = CombatFeelRules.getSwingAudioSpec("Staff", "Charge2")
 		assert.truthy(staff ~= nil)
+		assert.equal(staff.cueId, "SwingHeavy")
 		assert.near(staff.playbackSpeed, 1.05 * 0.82, 1e-9)
-		assert.equal(staff.volumeMult, 0.7)
+		assert.equal(staff.volumeMult, 0.88)
+
+		local light = CombatFeelRules.getSwingAudioSpec("DualBlades", "Normal1")
+		assert.truthy(light ~= nil)
+		assert.equal(light.cueId, "SwingLight")
+		assert.equal(light.volumeMult, 0.65)
+		local staffLight = CombatFeelRules.getSwingAudioSpec("Staff", "Normal2")
+		assert.truthy(staffLight ~= nil)
+		assert.equal(staffLight.cueId, "SwingLight")
 
 		local charge3 = CombatFeelRules.getSwingAudioSpec("Greatsword", "Charge3")
 		assert.truthy(charge3 ~= nil)
+		assert.equal(charge3.cueId, "SwingHeavy")
 		assert.near(charge3.playbackSpeed, 0.72 * 0.74, 1e-9)
-		assert.equal(charge3.volumeMult, 0.82)
+		assert.equal(charge3.volumeMult, 1)
 		local special = CombatFeelRules.getSwingAudioSpec("Hammer", "Special")
 		assert.truthy(special ~= nil)
+		assert.equal(special.cueId, "SwingHeavy")
 		assert.near(special.playbackSpeed, math.max(0.5, 0.65 * 0.74), 1e-9)
-		assert.equal(special.volumeMult, 0.82)
+		assert.equal(special.volumeMult, 1)
 
 		local tackle = CombatFeelRules.getSwingAudioSpec("DualBlades", "Tackle")
 		assert.truthy(tackle ~= nil)
+		assert.equal(tackle.cueId, "SwingHeavy")
 		assert.near(tackle.playbackSpeed, math.min(1.6, 1.28 * 0.78), 1e-9)
-		assert.equal(tackle.volumeMult, 0.55)
+		assert.equal(tackle.volumeMult, 0.7)
 
 		local unknown = CombatFeelRules.getSwingAudioSpec("Bow", "Normal1")
 		assert.truthy(unknown ~= nil)
+		assert.equal(unknown.cueId, "SwingLight")
 		assert.near(unknown.playbackSpeed, 0.72, 1e-9)
 		local omitted = CombatFeelRules.getSwingAudioSpec(nil, "Normal1")
 		assert.truthy(omitted ~= nil)
+		assert.equal(omitted.cueId, "SwingLight")
 		assert.near(omitted.playbackSpeed, 0.72, 1e-9)
 	end)
 end

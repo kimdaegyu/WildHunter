@@ -403,6 +403,21 @@ return function(t: any)
 			assert.equal(BossPoseRules.computeBossCoreRadius(bad), 4.5)
 		end
 		assert.equal(BossPoseRules.computeBossCoreRadius(nil), 4.5)
+
+		assert.equal(BossPoseRules.MIN_TORSO_BARRIER_RADIUS, 3.0)
+		assert.equal(BossPoseRules.MAX_TORSO_BARRIER_RADIUS, 6.2)
+		assert.near(BossPoseRules.computeBossCoreRadius(10.8, 1.0), 4.86, 1e-9)
+		assert.equal(BossPoseRules.computeBossCoreRadius(nil, 1.0), 3.0)
+		local ash = BossPoseRules.computeBossCoreRadius(10.8, 4.8)
+		assert.truthy(ash >= 5.7 and ash <= 6.2)
+		assert.near(ash, math.max(10.8 * 0.45, 4.8 + 1.1), 1e-9)
+		assert.equal(BossPoseRules.computeBossCoreRadius(10.8, 8.0), 6.2)
+		assert.equal(BossPoseRules.computeBossCoreRadius(2.0, 1.2), 3.0)
+		assert.near(BossPoseRules.computeBossCoreRadius(nil, 4.6), 5.7, 1e-9)
+		for _, bad in { 0, -3, 0 / 0, math.huge, -math.huge } do
+			assert.near(BossPoseRules.computeBossCoreRadius(10.8, bad), 4.86, 1e-9)
+			assert.equal(BossPoseRules.computeBossCoreRadius(nil, bad), 4.5)
+		end
 	end)
 
 	local function transform(x: number, y: number, z: number, yaw: number, pitch: number?, roll: number?)
@@ -541,7 +556,7 @@ return function(t: any)
 
 	t.test("camera fade: ramps from 0 outside to max inside the torso core", function()
 		local max = BossPoseRules.MAX_CAMERA_FADE
-		assert.equal(max, 0.78)
+		assert.equal(max, 1.0)
 		-- inner 4, outer 8, boss at origin.
 		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(20, 0, 0, 0, 0, 0, 4, 8), 0)
 		assert.equal(BossPoseRules.resolveCameraCoreFadeAlpha(8, 0, 0, 0, 0, 0, 4, 8), 0)
@@ -657,5 +672,128 @@ return function(t: any)
 		assert.near(ix, 0, 1e-9)
 		assert.equal(iy, 14)
 		assert.near(iz, 12, 1e-9)
+	end)
+
+	t.test("multi-circle pushout clears overlapping collapsed torso and root circles", function()
+		local x, z, pushed = BossPoseRules.computeMultiCirclePushout(1, 0, {
+			{ x = 0, z = 0, radius = 4 },
+		})
+		assert.truthy(pushed)
+		assert.near(x, 4, 1e-9)
+		assert.near(z, 0, 1e-9)
+
+		local ox, oz, outside = BossPoseRules.computeMultiCirclePushout(6, 0, {
+			{ x = 0, z = 0, radius = 4 },
+		})
+		assert.equal(ox, 6)
+		assert.equal(oz, 0)
+		assert.falsy(outside)
+
+		local collapsed = {
+			{ x = 0, z = 0, radius = 4.5 },
+			{ x = 1.2, z = 0.4, radius = 3.6 },
+		}
+		local cx, cz, collapsedPushed = BossPoseRules.computeMultiCirclePushout(0.4, 0.2, collapsed)
+		assert.truthy(collapsedPushed)
+		assert.truthy(dist(cx, cz, 0, 0) >= 4.5 - 1e-6)
+		assert.truthy(dist(cx, cz, 1.2, 0.4) >= 3.6 - 1e-6)
+
+		local px, pz, passed = BossPoseRules.computeMultiCirclePushout(1, 0, {
+			{ x = 0, z = 0, radius = 4 },
+		}, true)
+		assert.equal(px, 1)
+		assert.equal(pz, 0)
+		assert.falsy(passed)
+
+		local dx, dz, centerPushed = BossPoseRules.computeMultiCirclePushout(3, 7, {
+			{ x = 3, z = 7, radius = 4.8 },
+		})
+		assert.truthy(centerPushed)
+		assert.equal(dx, 3)
+		assert.near(dz, 11.8, 1e-9)
+
+		local ex, ez, emptyPushed = BossPoseRules.computeMultiCirclePushout(1, 2, {})
+		assert.equal(ex, 1)
+		assert.equal(ez, 2)
+		assert.falsy(emptyPushed)
+		local ix, iz, invalidPushed = BossPoseRules.computeMultiCirclePushout(1, 2, {
+			{ x = 0 / 0, z = 0, radius = 4 },
+			{ x = 0, z = 0, radius = 0 },
+			{ x = 0, z = 0, radius = -2 },
+		})
+		assert.equal(ix, 1)
+		assert.equal(iz, 2)
+		assert.falsy(invalidPushed)
+		local nx, nz, nanPushed = BossPoseRules.computeMultiCirclePushout(0 / 0, 2, {
+			{ x = 0, z = 0, radius = 4 },
+		})
+		assert.truthy(nx ~= nx)
+		assert.equal(nz, 2)
+		assert.falsy(nanPushed)
+	end)
+
+	t.test("stripInwardVelocity keeps tangential slide and preserves outward motion", function()
+		local vx, vz = BossPoseRules.stripInwardVelocity(-4, 3, 5, 0, 0, 0)
+		assert.near(vx, 0, 1e-9)
+		assert.near(vz, 3, 1e-9)
+
+		local ox, oz = BossPoseRules.stripInwardVelocity(4, 3, 5, 0, 0, 0)
+		assert.equal(ox, 4)
+		assert.equal(oz, 3)
+		local tx, tz = BossPoseRules.stripInwardVelocity(0, 5, 5, 0, 0, 0)
+		assert.equal(tx, 0)
+		assert.equal(tz, 5)
+
+		local cx, cz = BossPoseRules.stripInwardVelocity(-2, 1, 0, 0, 0, 0)
+		assert.equal(cx, -2)
+		assert.equal(cz, 1)
+		local nx, nz = BossPoseRules.stripInwardVelocity(0 / 0, 2, 5, 0, 0, 0)
+		assert.truthy(nx ~= nx)
+		assert.equal(nz, 2)
+		local hx, hz = BossPoseRules.stripInwardVelocity(-3, 1, math.huge, 0, 0, 0)
+		assert.equal(hx, -3)
+		assert.equal(hz, 1)
+	end)
+
+	t.test("multi-point camera fade picks the highest sphere alpha", function()
+		local max = BossPoseRules.MAX_CAMERA_FADE
+		local far = BossPoseRules.resolveMultiPointCameraFadeAlpha(20, 0, 0, {
+			{ x = 0, y = 0, z = 0, innerRadius = 4, outerRadius = 8 },
+			{ x = 30, y = 0, z = 0, innerRadius = 3, outerRadius = 6 },
+		})
+		assert.equal(far, 0)
+
+		local mixed = BossPoseRules.resolveMultiPointCameraFadeAlpha(6, 0, 0, {
+			{ x = 0, y = 0, z = 0, innerRadius = 4, outerRadius = 8 },
+			{ x = 20, y = 0, z = 0, innerRadius = 4, outerRadius = 8 },
+		})
+		assert.near(mixed, max * 0.5, 1e-9)
+
+		local inside = BossPoseRules.resolveMultiPointCameraFadeAlpha(0, 0, 0, {
+			{ x = 12, y = 0, z = 0, innerRadius = 4, outerRadius = 8 },
+			{ x = 0, y = 0, z = 0, innerRadius = 4, outerRadius = 8 },
+		})
+		assert.equal(inside, 1.0)
+
+		assert.equal(BossPoseRules.resolveMultiPointCameraFadeAlpha(0, 0, 0, {}), 0)
+		assert.equal(
+			BossPoseRules.resolveMultiPointCameraFadeAlpha(0 / 0, 0, 0, {
+				{ x = 0, y = 0, z = 0, innerRadius = 4, outerRadius = 8 },
+			}),
+			0
+		)
+		assert.equal(
+			BossPoseRules.resolveMultiPointCameraFadeAlpha(0, math.huge, 0, {
+				{ x = 0, y = 0, z = 0, innerRadius = 4, outerRadius = 8 },
+			}),
+			0
+		)
+		assert.equal(
+			BossPoseRules.resolveMultiPointCameraFadeAlpha(0, 0, 0, {
+				{ x = 0 / 0, y = 0, z = 0, innerRadius = 4, outerRadius = 8 },
+				{ x = 0, y = 0, z = 0, innerRadius = 4, outerRadius = 0 },
+			}),
+			0
+		)
 	end)
 end

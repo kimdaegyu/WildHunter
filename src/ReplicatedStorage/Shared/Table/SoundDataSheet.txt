@@ -19,4 +19,7 @@ Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMa
 24,UiError,UI,Global2D,rbxassetid://9119144736,0.55,0.8,0.8,0,0.25,2,40,0,0,0,0.08,1.5,1,골드 부족/거절 경고음 (ProSoundEffects High Pitch Beep 저피치)
 25,Reward,UI,Global2D,rbxassetid://9119144736,0.7,1.1,1.1,0,0.25,2,55,0,0,0,0.08,2,1,보상/드랍 획득 알림음 (ProSoundEffects High Pitch Beep 고피치)
 26,Upgrade,UI,Global2D,rbxassetid://9125641003,0.75,1.05,1.05,0,0.15,2,55,0,0,0,0.08,2,1,울타리/목각인형/장비 제작·강화 성공음 (ProSoundEffects Magic Poofs)
+27,SwingLight,Combat,Global2D,rbxassetid://9120733055,0.72,0.94,1.06,0,0.08,2,26,0,0,0,0.06,1,1,가벼운 무기 스윙음 (ProSoundEffects Whoosh Fast Swish By 7)
+28,SwingHeavy,Combat,Global2D,rbxassetid://9120697984,0.85,0.92,1.04,0,0.1,2,36,0,0,0,0.08,1.1,1,대검/해머 강공격·차지 묵직한 검기 스윙음 (ProSoundEffects Whoosh By Howling Wind 6)
+29,ChargeTick,Combat,Global2D,rbxassetid://9119902088,0.78,1,1,0,0.08,2,52,0,0,0,0.08,1.2,1,차지 1~3단계 상승 공명음 (ProSoundEffects Synth Zap 6)
 99,Common,System,Global2D,rbxassetid://9113651789,0.5,1,1,0,0.08,2,10,0,0,0,0.08,1.5,1,개별 에셋 로드 실패 시 공용 폴백 사운드 (ProSoundEffects Button Push 15)

@@ -49,7 +49,11 @@ export type SlashArcSpec = {
 	sweepDeg: number, -- signed yaw rotation swept during playback
 	durationSec: number,
 	thicknessStuds: number,
+	ribbonWidthStuds: number, -- radial blade width of the crescent ribbon (e.g. 2.2..4.2 studs)
 	color: RgbColor,
+	coreColor: RgbColor, -- hot white/tinted inner edge ({ r = 255, g = 255, b = 255 } or warm white)
+	sparkCount: number, -- swept spark burst count (0..18, scaled down under reducedVfx)
+	hasShockwave: boolean, -- true for Charge2, Charge3, Special (false under reducedVfx except Charge3/Special)
 	essential: boolean, -- true for Charge2/Charge3/Special so Reduced VFX still shows big finishers
 }
 
@@ -290,6 +294,9 @@ local BREAK_FLASH: RgbColor = { r = 255, g = 190, b = 80 }
 local GOLD_RGB: RgbColor = { r = 250, g = 204, b = 21 }
 local AMBER_RGB: RgbColor = { r = 245, g = 158, b = 11 }
 local CRIMSON_RGB: RgbColor = { r = 239, g = 68, b = 68 }
+local CORE_WHITE: RgbColor = { r = 255, g = 255, b = 255 }
+local CORE_WARM: RgbColor = { r = 255, g = 250, b = 220 }
+local CORE_HOT: RgbColor = { r = 255, g = 235, b = 200 }
 
 local WEAPON_ARC_COLOR: { [string]: RgbColor } = {
 	Greatsword = { r = 220, g = 235, b = 255 },
@@ -312,6 +319,9 @@ type SlashMoveProfile = {
 	sweepDeg: number,
 	durationSec: number,
 	thicknessStuds: number,
+	ribbonWidthStuds: number,
+	sparkCount: number,
+	hasShockwave: boolean,
 	essential: boolean,
 }
 
@@ -323,6 +333,9 @@ local SLASH_MOVES: { [string]: SlashMoveProfile } = {
 		sweepDeg = 42,
 		durationSec = 0.2,
 		thicknessStuds = 0.22,
+		ribbonWidthStuds = 2.4,
+		sparkCount = 6,
+		hasShockwave = false,
 		essential = false,
 	},
 	Normal2 = {
@@ -332,6 +345,9 @@ local SLASH_MOVES: { [string]: SlashMoveProfile } = {
 		sweepDeg = -46,
 		durationSec = 0.21,
 		thicknessStuds = 0.22,
+		ribbonWidthStuds = 2.6,
+		sparkCount = 7,
+		hasShockwave = false,
 		essential = false,
 	},
 	Normal3 = {
@@ -341,6 +357,9 @@ local SLASH_MOVES: { [string]: SlashMoveProfile } = {
 		sweepDeg = 55,
 		durationSec = 0.24,
 		thicknessStuds = 0.26,
+		ribbonWidthStuds = 3.1,
+		sparkCount = 10,
+		hasShockwave = false,
 		essential = false,
 	},
 	Charge1 = {
@@ -350,6 +369,9 @@ local SLASH_MOVES: { [string]: SlashMoveProfile } = {
 		sweepDeg = 60,
 		durationSec = 0.26,
 		thicknessStuds = 0.28,
+		ribbonWidthStuds = 3.4,
+		sparkCount = 12,
+		hasShockwave = false,
 		essential = false,
 	},
 	Charge2 = {
@@ -359,6 +381,9 @@ local SLASH_MOVES: { [string]: SlashMoveProfile } = {
 		sweepDeg = -70,
 		durationSec = 0.3,
 		thicknessStuds = 0.32,
+		ribbonWidthStuds = 3.8,
+		sparkCount = 15,
+		hasShockwave = true,
 		essential = true,
 	},
 	Charge3 = {
@@ -368,6 +393,9 @@ local SLASH_MOVES: { [string]: SlashMoveProfile } = {
 		sweepDeg = 80,
 		durationSec = 0.34,
 		thicknessStuds = 0.36,
+		ribbonWidthStuds = 4.4,
+		sparkCount = 18,
+		hasShockwave = true,
 		essential = true,
 	},
 	Special = {
@@ -377,6 +405,9 @@ local SLASH_MOVES: { [string]: SlashMoveProfile } = {
 		sweepDeg = 75,
 		durationSec = 0.32,
 		thicknessStuds = 0.34,
+		ribbonWidthStuds = 4.2,
+		sparkCount = 18,
+		hasShockwave = true,
 		essential = true,
 	},
 }
@@ -396,10 +427,10 @@ local function clampStage(stage: number): number
 end
 
 -- Priority: PartBreak > WeakPoint > Crit > Normal.
--- Normal: white (255,255,255), fillTransparency 0.42, duration 0.08s
--- Crit: gold (255,214,88), fillTransparency 0.30, duration 0.11s
--- WeakPoint: amber-orange (255,150,70), fillTransparency 0.28, duration 0.12s
--- PartBreak: intense amber-white (255,190,80), fillTransparency 0.16, duration 0.18s
+-- Normal: white (255,255,255), fillTransparency 0.56, duration 0.08s
+-- Crit: gold (255,214,88), fillTransparency 0.44, duration 0.11s
+-- WeakPoint: amber-orange (255,150,70), fillTransparency 0.40, duration 0.12s
+-- PartBreak: intense amber-white (255,190,80), fillTransparency 0.24, duration 0.18s
 -- When reducedVfx == true: durationSec *= 0.55 and fillTransparency = math.min(0.85, fillTransparency + 0.25).
 function VfxContractRules.resolveHitFlashSpec(
 	isCritical: boolean?,
@@ -409,22 +440,22 @@ function VfxContractRules.resolveHitFlashSpec(
 ): HitFlashSpec
 	local tier: "Normal" | "Crit" | "WeakPoint" | "PartBreak" = "Normal"
 	local color = WHITE_FLASH
-	local fillTransparency = 0.42
+	local fillTransparency = 0.56
 	local durationSec = 0.08
 	if isPartBreak == true then
 		tier = "PartBreak"
 		color = BREAK_FLASH
-		fillTransparency = 0.16
+		fillTransparency = 0.24
 		durationSec = 0.18
 	elseif isWeakPoint == true then
 		tier = "WeakPoint"
 		color = WEAK_FLASH
-		fillTransparency = 0.28
+		fillTransparency = 0.4
 		durationSec = 0.12
 	elseif isCritical == true then
 		tier = "Crit"
 		color = CRIT_FLASH
-		fillTransparency = 0.3
+		fillTransparency = 0.44
 		durationSec = 0.11
 	end
 	if reducedVfx == true then
@@ -445,7 +476,8 @@ end
 -- DualBlades (0.72x radius, fast crisp 0.14s arcs), Staff (0.85x radius, violet arcane arcs). Unknown weapon falls back to Greatsword.
 -- Color progression: Normal1..3 -> weapon base color; Charge1 -> gold (250,204,21); Charge2 -> amber (245,158,11);
 -- Charge3 / Special -> crimson-orange (239,68,68) with essential = true.
--- When reducedVfx == true: durationSec *= 0.8 and arcAngleDeg *= 0.85.
+-- When reducedVfx == true: durationSec *= 0.8, arcAngleDeg *= 0.85, sparkCount = math.floor(sparkCount * 0.4),
+-- ribbonWidthStuds *= 0.85, and hasShockwave stays true only for Charge3/Special.
 function VfxContractRules.resolveSlashArcSpec(
 	weaponType: string?,
 	moveSlot: string?,
@@ -474,10 +506,22 @@ function VfxContractRules.resolveSlashArcSpec(
 	else
 		color = WEAPON_ARC_COLOR[weapon] or WEAPON_ARC_COLOR.Greatsword
 	end
+	local coreColor: RgbColor = CORE_WHITE
+	if moveSlot == "Charge1" or moveSlot == "Charge2" then
+		coreColor = CORE_WARM
+	elseif moveSlot == "Charge3" or moveSlot == "Special" then
+		coreColor = CORE_HOT
+	end
 	local arcAngleDeg = profile.arcAngleDeg
+	local ribbonWidthStuds = profile.ribbonWidthStuds * scale
+	local sparkCount = profile.sparkCount
+	local hasShockwave = profile.hasShockwave
 	if reducedVfx == true then
 		durationSec *= 0.8
 		arcAngleDeg *= 0.85
+		sparkCount = math.floor(sparkCount * 0.4)
+		ribbonWidthStuds *= 0.85
+		hasShockwave = moveSlot == "Charge3" or moveSlot == "Special"
 	end
 	return {
 		radiusStuds = profile.radiusStuds * scale,
@@ -486,7 +530,11 @@ function VfxContractRules.resolveSlashArcSpec(
 		sweepDeg = profile.sweepDeg,
 		durationSec = durationSec,
 		thicknessStuds = profile.thicknessStuds,
+		ribbonWidthStuds = ribbonWidthStuds,
 		color = copyColor(color),
+		coreColor = copyColor(coreColor),
+		sparkCount = sparkCount,
+		hasShockwave = hasShockwave,
 		essential = profile.essential,
 	}
 end

@@ -26,11 +26,17 @@ local function isFinite(value: number): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
 
-function SoundVoiceBudget.allowCooldown(lastPlayClock: number, now: number, cooldown: number): boolean
+function SoundVoiceBudget.allowCooldown(lastPlayClock: number?, now: number, cooldown: number): boolean
 	if type(cooldown) == "number" and cooldown <= 0 then
 		return true
 	end
-	if not isFinite(now) or not isFinite(lastPlayClock) or not isFinite(cooldown) then
+	if not isFinite(now) or not isFinite(cooldown) then
+		return false
+	end
+	if lastPlayClock == nil then
+		return true
+	end
+	if not isFinite(lastPlayClock) then
 		return false
 	end
 	return now - lastPlayClock >= cooldown

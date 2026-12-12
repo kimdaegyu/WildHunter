@@ -3,6 +3,7 @@
 -- Empty asset ids and disabled rows stay silent: no Sound, no warning.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
@@ -54,6 +55,7 @@ local bgmTransition = 0
 local nextGeneration = 0
 local catalog: SoundTableLoader.LoadedSoundCatalog? = nil
 local stopSettingsWatch: (() -> ())? = nil
+local warnedLoadFailures: { [string]: boolean } = {}
 
 local function isFinite(value: number): boolean
 	return value == value and value > -math.huge and value < math.huge
@@ -84,35 +86,32 @@ local function ensureGroup(parent: Instance, name: string): SoundGroup
 	return group
 end
 
-local function audioRoot(): Instance?
-	local existing = SoundService:FindFirstChild("WildHunterAudio")
-	if existing ~= nil then
-		if existing:IsA("Folder") or existing:IsA("SoundGroup") or existing:IsA("Model") then
-			return existing
-		end
-		return nil
-	end
-	local created = Instance.new("Folder")
-	created.Name = "WildHunterAudio"
-	created.Parent = SoundService
-	return created
-end
-
 local function ensureGroups()
 	if masterGroup ~= nil and groupByCategory.BGM ~= nil then
 		return
 	end
-	local root = audioRoot()
-	if root == nil then
-		return
-	end
-	local master = ensureGroup(root, "Master")
+	local master = ensureGroup(SoundService, "WildHunterMaster")
 	master.Volume = 1
 	masterGroup = master
 	groupByCategory.BGM = ensureGroup(master, "BGM")
 	groupByCategory.UI = ensureGroup(master, "UI")
 	groupByCategory.Combat = ensureGroup(master, "Combat")
 	groupByCategory.System = ensureGroup(master, "System")
+end
+
+local function scheduleStudioLoadCheck(sound: Sound, soundKey: string, assetId: string)
+	if not RunService:IsStudio() or assetId == "" then
+		return
+	end
+	task.delay(3, function()
+		if sound.Parent == nil then
+			return
+		end
+		if not sound.IsLoaded and sound.TimeLength <= 0 and warnedLoadFailures[assetId] ~= true then
+			warnedLoadFailures[assetId] = true
+			warn("[SoundManager] Audio failed to load:", soundKey, assetId)
+		end
+	end)
 end
 
 local function applyGroupVolumes(settings: { bgmVolume: number, sfxVolume: number })
@@ -300,8 +299,7 @@ function SoundManager.playCue(soundKey: string, volumeMultOrOptions: (number | P
 	end
 
 	local now = os.clock()
-	local lastPlay = lastPlayedAt[row.Id] or -math.huge
-	if not SoundVoiceBudget.allowCooldown(lastPlay, now, row.Cooldown) then
+	if not SoundVoiceBudget.allowCooldown(lastPlayedAt[row.Id], now, row.Cooldown) then
 		return false
 	end
 
@@ -440,6 +438,7 @@ function SoundManager.playCue(soundKey: string, volumeMultOrOptions: (number | P
 		return false
 	end
 
+	scheduleStudioLoadCheck(sound, playable.SoundKey, playable.AssetId)
 	lastPlayedAt[row.Id] = now
 	return true
 end
@@ -544,6 +543,7 @@ function SoundManager.playBgm(soundKey: string): boolean
 		end)
 		return false
 	end
+	scheduleStudioLoadCheck(incoming.sound, row.SoundKey, row.AssetId)
 
 	incoming.rowId = row.Id
 	incoming.fadeOut = row.FadeOut

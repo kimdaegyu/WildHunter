@@ -227,6 +227,18 @@ local bossFadeModel: Model? = nil
 local bossFadeParts: { BasePart } = {}
 local bossFadeAlpha = 0
 local bossFadeRebuildAt = 0
+local bossUpperTorso: BasePart? = nil
+local bossHead: BasePart? = nil
+local bossPushCircles: { BossPoseRules.PushCircle } = {
+	{ x = 0, z = 0, radius = 0 },
+	{ x = 0, z = 0, radius = 0 },
+	{ x = 0, z = 0, radius = 0 },
+}
+local bossFadeSpheres: { BossPoseRules.CameraFadeSphere } = {
+	{ x = 0, y = 0, z = 0, innerRadius = 0, outerRadius = 0 },
+	{ x = 0, y = 0, z = 0, innerRadius = 0, outerRadius = 0 },
+	{ x = 0, y = 0, z = 0, innerRadius = 0, outerRadius = 0 },
+}
 
 local function isCarryingCage(): boolean
 	return player:GetAttribute("CarryingCage") == true
@@ -1353,7 +1365,9 @@ function Present.triggerChargeStageFeedback(stage: number, isOvercharged: boolea
 	if root ~= nil then
 		VfxManager.playChargePulse(root.Position, pulseSpec)
 	end
-	SoundManager.playCue("Evade", { volumeMult = fb.volumeMult, playbackSpeed = fb.pitchScale })
+	if not SoundManager.playCue("ChargeTick", { volumeMult = fb.volumeMult, playbackSpeed = fb.pitchScale }) then
+		SoundManager.playCue("Evade", { volumeMult = fb.volumeMult, playbackSpeed = fb.pitchScale })
+	end
 	if fb.stage >= 3 and not isOvercharged and fb.layerHeavyThump then
 		SoundManager.playCue("HitHeavy", { volumeMult = 0.42, playbackSpeed = 1.35 })
 	end
@@ -2645,10 +2659,6 @@ Hud.track(player.CharacterAdded:Connect(function(character: Model)
 	Present.resetCameraOffset(character:FindFirstChildOfClass("Humanoid"))
 end))
 
-local function isLocalDodgeInvulnerable(): boolean
-	return markerIFrame or steppedIFrame or ccState.hasIFrame
-end
-
 function Present.readBossCoreRadius(boss: Model): number
 	local attribute = boss:GetAttribute("BossCoreRadius")
 	if type(attribute) == "number" and attribute == attribute and attribute > 0 and attribute < math.huge then
@@ -2679,6 +2689,8 @@ function Present.resetBossCameraFade()
 	bossFadeModel = nil
 	table.clear(bossFadeParts)
 	bossFadeAlpha = 0
+	bossUpperTorso = nil
+	bossHead = nil
 end
 
 function Present.collectBossFadeParts(boss: Model)
@@ -2689,7 +2701,28 @@ function Present.collectBossFadeParts(boss: Model)
 			table.insert(bossFadeParts, descendant)
 		end
 	end
+	local upper = boss:FindFirstChild("UpperTorso", true)
+	bossUpperTorso = if upper ~= nil and upper:IsA("BasePart") then upper else nil
+	local head = boss:FindFirstChild("Head", true)
+	bossHead = if head ~= nil and head:IsA("BasePart") then head else nil
 	bossFadeRebuildAt = os.clock() + C.BOSS_FADE_REBUILD_SEC
+end
+
+local function liveBossPart(part: BasePart?): BasePart?
+	if part ~= nil and part.Parent ~= nil then
+		return part
+	end
+	return nil
+end
+
+local function writeFadeSphere(index: number, part: BasePart, partRadius: number)
+	local sphere = bossFadeSpheres[index]
+	local pos = part.Position
+	sphere.x = pos.X
+	sphere.y = pos.Y
+	sphere.z = pos.Z
+	sphere.innerRadius = partRadius * 0.95
+	sphere.outerRadius = partRadius * 1.65
 end
 
 -- Fades the boss body when the camera enters its torso core so players never see the hollow interior.
@@ -2712,23 +2745,29 @@ function Present.updateBossCameraFade(boss: Model?, bossRoot: BasePart?)
 	end
 	local coreRadius = Present.readBossCoreRadius(boss)
 	local camPos = camera.CFrame.Position
-	local bossPos = bossRoot.Position
-	local alpha = BossPoseRules.resolveCameraCoreFadeAlpha(
-		camPos.X,
-		camPos.Y,
-		camPos.Z,
-		bossPos.X,
-		bossPos.Y,
-		bossPos.Z,
-		coreRadius * 0.9,
-		coreRadius * 1.55
-	)
+	writeFadeSphere(1, bossRoot, coreRadius)
+	local sphereCount = 1
+	local upper = liveBossPart(bossUpperTorso)
+	if upper ~= nil then
+		sphereCount += 1
+		writeFadeSphere(sphereCount, upper, math.max(upper.Size.X, upper.Size.Y, upper.Size.Z) * 0.5)
+	end
+	local head = liveBossPart(bossHead)
+	if head ~= nil then
+		sphereCount += 1
+		writeFadeSphere(sphereCount, head, math.max(head.Size.X, head.Size.Y, head.Size.Z) * 0.5)
+	end
+	for index = sphereCount + 1, #bossFadeSpheres do
+		local unused = bossFadeSpheres[index]
+		unused.outerRadius = 0
+	end
+	local alpha = BossPoseRules.resolveMultiPointCameraFadeAlpha(camPos.X, camPos.Y, camPos.Z, bossFadeSpheres)
 	if alpha ~= bossFadeAlpha then
 		Present.applyBossFade(alpha)
 	end
 end
 
--- Radially pushes the local character out of the boss core cylinder (XZ only; Y/velocity/rotation untouched).
+-- Hard multi-circle XZ barrier. Runs during CC/dodge; never changes Y or rotation.
 function Present.applyBossSoftBody(
 	humanoid: Humanoid?,
 	rootPart: BasePart?,
@@ -2739,7 +2778,7 @@ function Present.applyBossSoftBody(
 	if humanoid == nil or rootPart == nil or boss == nil or bossRoot == nil then
 		return
 	end
-	if humanoid.Health <= 0 or rootPart.Anchored or ccState.phase ~= "None" then
+	if humanoid.Health <= 0 or rootPart.Anchored then
 		return
 	end
 	local rootPos = rootPart.Position
@@ -2747,20 +2786,55 @@ function Present.applyBossSoftBody(
 	if math.abs(rootPos.Y - bossPos.Y) > C.BOSS_SOFT_BODY_MAX_DY then
 		return
 	end
-	local nextX, nextZ, pushed = BossPoseRules.computeSoftBodyPushout(
-		rootPos.X,
-		rootPos.Z,
-		bossPos.X,
-		bossPos.Z,
-		Present.readBossCoreRadius(boss),
-		isLocalDodgeInvulnerable()
-	)
+	local _ = dt
+	local rootCircle = bossPushCircles[1]
+	rootCircle.x = bossPos.X
+	rootCircle.z = bossPos.Z
+	rootCircle.radius = math.max(3.0, Present.readBossCoreRadius(boss))
+	local circleCount = 1
+	local upper = liveBossPart(bossUpperTorso)
+	if upper ~= nil then
+		circleCount += 1
+		local torsoCircle = bossPushCircles[circleCount]
+		local torsoPos = upper.Position
+		torsoCircle.x = torsoPos.X
+		torsoCircle.z = torsoPos.Z
+		torsoCircle.radius = math.clamp(math.max(upper.Size.X, upper.Size.Z) * 0.5 + 0.7, 3.0, 5.8)
+	end
+	local head = liveBossPart(bossHead)
+	if head ~= nil and head.Position.Y <= rootPos.Y + 5.5 then
+		circleCount += 1
+		local headCircle = bossPushCircles[circleCount]
+		local headPos = head.Position
+		headCircle.x = headPos.X
+		headCircle.z = headPos.Z
+		headCircle.radius = math.clamp(math.max(head.Size.X, head.Size.Z) * 0.5 + 0.5, 2.5, 4.2)
+	end
+	for index = circleCount + 1, #bossPushCircles do
+		bossPushCircles[index].radius = 0
+	end
+	local nextX, nextZ, pushed = BossPoseRules.computeMultiCirclePushout(rootPos.X, rootPos.Z, bossPushCircles, false)
 	if not pushed then
 		return
 	end
-	local blend = 1 - math.exp(-C.BOSS_SOFT_BODY_BLEND_RATE * dt)
-	local offset = Vector3.new((nextX - rootPos.X) * blend, 0, (nextZ - rootPos.Z) * blend)
-	rootPart.CFrame = rootPart.CFrame + offset
+	rootPart.CFrame = rootPart.CFrame + Vector3.new(nextX - rootPos.X, 0, nextZ - rootPos.Z)
+	local nearestX = bossPos.X
+	local nearestZ = bossPos.Z
+	local nearestDist = math.huge
+	for index = 1, circleCount do
+		local circle = bossPushCircles[index]
+		local dx = rootPos.X - circle.x
+		local dz = rootPos.Z - circle.z
+		local dist = math.sqrt(dx * dx + dz * dz)
+		if dist < circle.radius and dist < nearestDist then
+			nearestDist = dist
+			nearestX = circle.x
+			nearestZ = circle.z
+		end
+	end
+	local velocity = rootPart.AssemblyLinearVelocity
+	local vx, vz = BossPoseRules.stripInwardVelocity(velocity.X, velocity.Z, nextX, nextZ, nearestX, nearestZ)
+	rootPart.AssemblyLinearVelocity = Vector3.new(vx, velocity.Y, vz)
 end
 
 Hud.track(RunService.RenderStepped:Connect(function(dt: number)
@@ -2861,7 +2935,6 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 		shownIFrame = iframe
 		Present.setIFrameVisual(iframe)
 	end
-	Present.applyBossSoftBody(humanoid, rootPart, liveBoss, liveBossRoot, dt)
 	if stepped.hasSuperArmor ~= shownSuperArmor then
 		shownSuperArmor = stepped.hasSuperArmor
 		Present.setSuperArmorVisual(shownSuperArmor)
@@ -2891,6 +2964,7 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 	else
 		applyMovement(humanoid, rootPart, stepped, dt)
 	end
+	Present.applyBossSoftBody(humanoid, rootPart, liveBoss, liveBossRoot, dt)
 	CameraShakeDriver.step(dt, humanoid)
 	Hud.updateHud()
 	Present.updateFx(os.clock())

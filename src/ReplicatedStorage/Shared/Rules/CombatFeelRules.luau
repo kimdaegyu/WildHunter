@@ -22,6 +22,9 @@ export type SfxCueId =
 	| "BossStun"
 	| "CageOpen"
 	| "UiClick"
+	| "SwingLight"
+	| "SwingHeavy"
+	| "ChargeTick"
 
 export type HitstopSpec = {
 	durationSec: number,
@@ -79,7 +82,7 @@ export type ChargeStageFeedback = {
 }
 
 export type SwingAudioSpec = {
-	cueId: SfxCueId, -- "Dodge" (reuses existing Whoosh By Fast Airy row without editing SoundDataSheet)
+	cueId: SfxCueId, -- "SwingLight" or "SwingHeavy"
 	playbackSpeed: number, -- pitch-shifted per weapon & move weight
 	volumeMult: number,
 }
@@ -157,6 +160,9 @@ local SFX_POLICIES: { [string]: SfxCuePolicy } = {
 	BossStun = { cueId = "BossStun", rowId = 8, priority = 88, cooldownSec = 0.08, volumeScale = 1 },
 	CageOpen = { cueId = "CageOpen", rowId = 9, priority = 44, cooldownSec = 0.15, volumeScale = 0.9 },
 	UiClick = { cueId = "UiClick", rowId = 10, priority = 16, cooldownSec = 0.04, volumeScale = 0.5 },
+	SwingLight = { cueId = "SwingLight", rowId = 27, priority = 26, cooldownSec = 0.08, volumeScale = 0.72 },
+	SwingHeavy = { cueId = "SwingHeavy", rowId = 28, priority = 36, cooldownSec = 0.10, volumeScale = 0.85 },
+	ChargeTick = { cueId = "ChargeTick", rowId = 29, priority = 52, cooldownSec = 0.08, volumeScale = 0.78 },
 }
 
 local function isFinite(value: number): boolean
@@ -592,6 +598,14 @@ local SWING_SLOTS: { [string]: boolean } = {
 	Tackle = true,
 }
 
+local HEAVY_SWING_SLOTS: { [string]: boolean } = {
+	Normal3 = true,
+	Charge2 = true,
+	Charge3 = true,
+	Special = true,
+	Tackle = true,
+}
+
 local WEAPON_SWING_SPEED: { [string]: number } = {
 	Greatsword = 0.72,
 	Hammer = 0.65,
@@ -599,17 +613,19 @@ local WEAPON_SWING_SPEED: { [string]: number } = {
 	Staff = 1.05,
 }
 
--- Returns pitch-shifted whoosh audio parameters for attack moveSlots, or nil for unknown/non-attack slots.
+-- Returns pitch-shifted swing audio parameters for attack moveSlots, or nil for unknown/non-attack slots.
 -- Supports: "Normal1", "Normal2", "Normal3", "Charge1", "Charge2", "Charge3", "Special", "Tackle".
+-- Cue: "SwingHeavy" for Greatsword/Hammer or heavy slots (Normal3/Charge2/Charge3/Special/Tackle);
+--      "SwingLight" otherwise (DualBlades/Staff on Normal1/Normal2/Charge1).
 -- Base playbackSpeed by weaponType (unknown -> Greatsword):
 --   Greatsword: 0.72, Hammer: 0.65, DualBlades: 1.28, Staff: 1.05.
 -- Move modifiers:
---   Normal1/2: 1.0x speed, volume 0.45
---   Normal3:   0.92x speed, volume 0.55
---   Charge1:   0.88x speed, volume 0.60
---   Charge2:   0.82x speed, volume 0.70
---   Charge3 / Special: 0.74x speed, volume 0.82
---   Tackle:    0.78x speed, volume 0.55
+--   Normal1/2: 1.0x speed, volume 0.65
+--   Normal3:   0.92x speed, volume 0.75
+--   Charge1:   0.88x speed, volume 0.80
+--   Charge2:   0.82x speed, volume 0.88
+--   Charge3 / Special: 0.74x speed, volume 1.0
+--   Tackle:    0.78x speed, volume 0.70
 -- Final playbackSpeed clamped to [0.5, 1.6]; volumeMult clamped to [0.2, 1.0].
 function CombatFeelRules.getSwingAudioSpec(weaponType: string?, moveSlot: string?): SwingAudioSpec?
 	if type(moveSlot) ~= "string" or SWING_SLOTS[moveSlot] ~= true then
@@ -620,25 +636,27 @@ function CombatFeelRules.getSwingAudioSpec(weaponType: string?, moveSlot: string
 		baseSpeed = WEAPON_SWING_SPEED[weaponType]
 	end
 	local speedMult = 1.0
-	local volumeMult = 0.45
+	local volumeMult = 0.65
 	if moveSlot == "Normal3" then
 		speedMult = 0.92
-		volumeMult = 0.55
+		volumeMult = 0.75
 	elseif moveSlot == "Charge1" then
 		speedMult = 0.88
-		volumeMult = 0.6
+		volumeMult = 0.8
 	elseif moveSlot == "Charge2" then
 		speedMult = 0.82
-		volumeMult = 0.7
+		volumeMult = 0.88
 	elseif moveSlot == "Charge3" or moveSlot == "Special" then
 		speedMult = 0.74
-		volumeMult = 0.82
+		volumeMult = 1
 	elseif moveSlot == "Tackle" then
 		speedMult = 0.78
-		volumeMult = 0.55
+		volumeMult = 0.7
 	end
+	local heavyWeapon = weaponType == "Greatsword" or weaponType == "Hammer"
+	local cueId: SfxCueId = if heavyWeapon or HEAVY_SWING_SLOTS[moveSlot] == true then "SwingHeavy" else "SwingLight"
 	return {
-		cueId = "Dodge",
+		cueId = cueId,
 		playbackSpeed = math.clamp(baseSpeed * speedMult, 0.5, 1.6),
 		volumeMult = math.clamp(volumeMult, 0.2, 1.0),
 	}

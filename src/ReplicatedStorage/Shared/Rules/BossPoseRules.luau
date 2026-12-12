@@ -61,6 +61,20 @@ export type ConeFanSegment = {
 	apothem: number, -- radius * cos(sliceHalfAngle)
 }
 
+export type PushCircle = {
+	x: number,
+	z: number,
+	radius: number,
+}
+
+export type CameraFadeSphere = {
+	x: number,
+	y: number,
+	z: number,
+	innerRadius: number,
+	outerRadius: number,
+}
+
 local DEFAULT_PREFIX = "Boss_AshWyvern"
 local DEFAULT_BOSS_MARGIN = 6
 local GROUND_DROP_THRESHOLD_STUDS = 0.35
@@ -72,7 +86,11 @@ local CORE_SURFACE_FILL = 0.75
 local DEFAULT_CORE_RADIUS = 4.5
 local MIN_CORE_RADIUS = 2.5
 local MAX_CORE_RADIUS = 6.0
-local MAX_CAMERA_FADE = 0.78
+local MAX_CAMERA_FADE = 1.0
+local MIN_TORSO_BARRIER_RADIUS = 3.0
+local MAX_TORSO_BARRIER_RADIUS = 6.2
+local MAX_PUSH_CIRCLES = 4
+local MULTI_CIRCLE_PASSES = 2
 local MAX_SMOOTHING_DT = 0.25
 local SMOOTHING_EPSILON = 1e-4
 local DEFAULT_POS_RATE = 18
@@ -83,6 +101,8 @@ local DEFAULT_SNAP_DISTANCE = 35
 
 BossPoseRules.MAX_CAMERA_FADE = MAX_CAMERA_FADE
 BossPoseRules.DEFAULT_CORE_RADIUS = DEFAULT_CORE_RADIUS
+BossPoseRules.MIN_TORSO_BARRIER_RADIUS = MIN_TORSO_BARRIER_RADIUS
+BossPoseRules.MAX_TORSO_BARRIER_RADIUS = MAX_TORSO_BARRIER_RADIUS
 BossPoseRules.TORSO_COLLAPSED_UP_Y_THRESHOLD = TORSO_COLLAPSED_UP_Y_THRESHOLD
 BossPoseRules.CORE_SURFACE_FILL = CORE_SURFACE_FILL
 
@@ -342,7 +362,19 @@ function BossPoseRules.computeArenaClampedLunge(
 end
 
 -- Derives the soft-body horizontal push-out radius from the boss's standing footOffset (clamped [2.5, 6.0]).
-function BossPoseRules.computeBossCoreRadius(standingFootOffset: number?): number
+-- 1-arg call keeps existing behavior. 2-arg call with a positive finite torsoHalfExtent uses a 3.0..6.2 torso barrier.
+function BossPoseRules.computeBossCoreRadius(standingFootOffset: number?, torsoHalfExtent: number?): number
+	if torsoHalfExtent ~= nil and isFinite(torsoHalfExtent) and torsoHalfExtent > 0 then
+		local footEstimate = 0
+		if standingFootOffset ~= nil and isFinite(standingFootOffset) and standingFootOffset > 0 then
+			footEstimate = standingFootOffset * 0.45
+		end
+		return math.clamp(
+			math.max(footEstimate, torsoHalfExtent + 1.1),
+			MIN_TORSO_BARRIER_RADIUS,
+			MAX_TORSO_BARRIER_RADIUS
+		)
+	end
 	if standingFootOffset == nil or not isFinite(standingFootOffset) or standingFootOffset <= 0 then
 		return DEFAULT_CORE_RADIUS
 	end
@@ -456,6 +488,75 @@ function BossPoseRules.computeSoftBodyPushout(
 	return bossX + (dx / dist) * minRadius, bossZ + (dz / dist) * minRadius, true
 end
 
+local function isValidPushCircle(circle: PushCircle?): boolean
+	if type(circle) ~= "table" then
+		return false
+	end
+	return isFinite(circle.x) and isFinite(circle.z) and isFinite(circle.radius) and circle.radius > 0
+end
+
+-- Runs 2 passes over up to 4 valid circles, projecting the player radially outside every violated circle.
+function BossPoseRules.computeMultiCirclePushout(
+	playerX: number,
+	playerZ: number,
+	circles: { PushCircle },
+	allowPassThrough: boolean?
+): (number, number, boolean)
+	if allowPassThrough == true or not allFinite(playerX, playerZ) or type(circles) ~= "table" then
+		return playerX, playerZ, false
+	end
+	local nextX = playerX
+	local nextZ = playerZ
+	local wasPushed = false
+	for _ = 1, MULTI_CIRCLE_PASSES do
+		local used = 0
+		for _, circle in circles do
+			if used >= MAX_PUSH_CIRCLES then
+				break
+			end
+			if isValidPushCircle(circle) then
+				used += 1
+				local pushedX, pushedZ, pushed =
+					BossPoseRules.computeSoftBodyPushout(nextX, nextZ, circle.x, circle.z, circle.radius, false)
+				if pushed then
+					nextX = pushedX
+					nextZ = pushedZ
+					wasPushed = true
+				end
+			end
+		end
+	end
+	return nextX, nextZ, wasPushed
+end
+
+-- Removes only the inward XZ velocity component toward (centerX, centerZ), preserving tangential slide.
+function BossPoseRules.stripInwardVelocity(
+	vx: number,
+	vz: number,
+	playerX: number,
+	playerZ: number,
+	centerX: number,
+	centerZ: number
+): (number, number)
+	if not allFinite(vx, vz, playerX, playerZ, centerX, centerZ) then
+		return vx, vz
+	end
+	local dx = playerX - centerX
+	local dz = playerZ - centerZ
+	local distSq = dx * dx + dz * dz
+	if distSq < 1e-8 then
+		return vx, vz
+	end
+	local dist = math.sqrt(distSq)
+	local nx = dx / dist
+	local nz = dz / dist
+	local dot = vx * nx + vz * nz
+	if dot < 0 then
+		return vx - dot * nx, vz - dot * nz
+	end
+	return vx, vz
+end
+
 -- LocalTransparencyModifier alpha in [0, MAX_CAMERA_FADE] as the camera approaches/enters the boss torso core.
 function BossPoseRules.resolveCameraCoreFadeAlpha(
 	camX: number,
@@ -482,6 +583,37 @@ function BossPoseRules.resolveCameraCoreFadeAlpha(
 		return MAX_CAMERA_FADE
 	end
 	return ((outerRadius - dist) / (outerRadius - inner)) * MAX_CAMERA_FADE
+end
+
+-- Returns the maximum camera-core fade alpha across valid spheres, or 0 when inputs are invalid/empty.
+function BossPoseRules.resolveMultiPointCameraFadeAlpha(
+	camX: number,
+	camY: number,
+	camZ: number,
+	spheres: { CameraFadeSphere }
+): number
+	if not allFinite(camX, camY, camZ) or type(spheres) ~= "table" then
+		return 0
+	end
+	local best = 0
+	for _, sphere in spheres do
+		if type(sphere) == "table" then
+			local alpha = BossPoseRules.resolveCameraCoreFadeAlpha(
+				camX,
+				camY,
+				camZ,
+				sphere.x,
+				sphere.y,
+				sphere.z,
+				sphere.innerRadius,
+				sphere.outerRadius
+			)
+			if alpha > best then
+				best = alpha
+			end
+		end
+	end
+	return math.clamp(best, 0, MAX_CAMERA_FADE)
 end
 
 -- Converts an MHW pattern row (shape + range + width) into the adapter's telegraph spec.

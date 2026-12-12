@@ -26,6 +26,9 @@ local REQUIRED_KEYS = {
 	"UiError",
 	"Reward",
 	"Upgrade",
+	"SwingLight",
+	"SwingHeavy",
+	"ChargeTick",
 	"Common",
 }
 
