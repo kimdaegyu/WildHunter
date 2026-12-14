@@ -189,14 +189,14 @@ Create `scripts/studio/generate_flat_terrain.luau` with clear Korean/English com
 - Prints a concise summary of generated floors (`Lobby (Y=0)`, `B1F (Y=-500)`, etc.).
 
 ## 4. Acceptance Criteria (Automated Tests Only)
-- [ ] `tests/unit/EnvironmentRules.spec.luau`:
+- [x] `tests/unit/EnvironmentRules.spec.luau`:
   - Verifies `DUNGEON_FLOOR_LAYERS` top offsets are strictly ascending with zero coplanar collisions (`deck < fieldHunt < guidePath < bossArena < safePad < telegraphBase < telegraphFill`) and `LOBBY_FLOOR_LAYERS.plazaTopOffset < LOBBY_FLOOR_LAYERS.plotGroundTopOffset`.
   - Verifies `computeSlabCenterY` accuracy and NaN/negative guards.
   - Verifies `computeTerrainSlabBox` aligns `topY`, `centerY`, `sizeX/Y/Z` strictly to 4-stud voxel multiples (`0 -> topY=0, centerY=-4`; `-500 -> topY=-500, centerY=-504`; non-multiple `-501 -> topY=-500`; NaN/negative fallbacks).
   - Verifies `hasAuthoredTerrainFloor` threshold (`3/5 -> true`, `2/5 -> false`, `0/0 -> false`, `NaN -> false`).
   - Verifies `resolveBiomeId` & `getAtmospherePreset` across `nil`, `0`, `1..15`, `99`, and ensures returned tables are defensive copies (mutating returned preset does not mutate subsequent calls).
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits `0` (`stylua` + `selene` + content checks + all `lune` tests).
-- [ ] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits `0` (`stylua` + `selene` + content checks + all `lune` tests).
+- [x] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
 
 ## 5. Cursor Handoff Prompt (Copy & Paste)
 > Select model: **`Grok 4.7 High`**
@@ -206,3 +206,7 @@ Do NOT modify anything listed under Out of Scope (no .xlsx/.txt, no WildHunter.c
 Keep scripts/studio/generate_flat_terrain.luau StyLua-clean and outside src/ so Rojo never syncs it as a runtime script.
 Run `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` until exit 0, then report changed files and test summary concisely.
 ```
+
+## 6. Result
+- `Status`: `DONE`. `verify.ps1` PASS `475/475` (67 files), Antigravity review `REVIEWED`.
+- Flat floor layers, 500×500 terrain detection, per-floor atmosphere presets, and `scripts/studio/generate_flat_terrain.luau` are in place.

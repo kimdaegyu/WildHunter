@@ -51,6 +51,12 @@ type AuraState = {
 	destroying: RBXScriptConnection?,
 }
 
+type CharacterAuraState = {
+	vfxName: string,
+	instances: { Instance },
+	destroying: RBXScriptConnection?,
+}
+
 type FlashState = {
 	highlight: Highlight,
 	token: number,
@@ -189,6 +195,7 @@ local activeCount = 0
 local lastSpawnAt: { [string]: number } = {}
 local trails: { [Model]: TrailState } = {}
 local auras: { [Model]: AuraState } = {}
+local characterAuras: { [Model]: CharacterAuraState } = {}
 local flashes: { [Model]: FlashState } = {}
 local runtimeFolder: Folder? = nil
 local cachedBudget: VfxContractRules.VfxBudget? = nil
@@ -1281,6 +1288,139 @@ function VfxManager.playChargePulse(origin: Vector3, spec: VfxContractRules.Char
 	registerBurst(burst, durationSec)
 end
 
+local function characterAuraHost(character: Model): BasePart?
+	local torso = character:FindFirstChild("UpperTorso")
+	if torso ~= nil and torso:IsA("BasePart") then
+		return torso
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root ~= nil and root:IsA("BasePart") then
+		return root
+	end
+	return nil
+end
+
+local function detachCharacterAura(character: Model)
+	local state = characterAuras[character]
+	if state == nil then
+		return
+	end
+	characterAuras[character] = nil
+	if state.destroying ~= nil then
+		state.destroying:Disconnect()
+		state.destroying = nil
+	end
+	destroyAll(state.instances)
+end
+
+local function weldAuraClone(clone: Instance, host: BasePart)
+	if clone:IsA("Model") then
+		clone:PivotTo(host.CFrame)
+		local primary = clone.PrimaryPart or clone:FindFirstChildWhichIsA("BasePart", true)
+		if primary ~= nil then
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = host
+			weld.Part1 = primary
+			weld.Parent = primary
+			primary.Anchored = false
+			primary.CanCollide = false
+			primary.Massless = true
+		end
+	elseif clone:IsA("BasePart") then
+		clone.CFrame = host.CFrame
+		clone.Anchored = false
+		clone.CanCollide = false
+		clone.Massless = true
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = host
+		weld.Part1 = clone
+		weld.Parent = clone
+	end
+end
+
+local function buildCharacterAura(character: Model, spec: VfxContractRules.CharacterAuraSpec): boolean
+	local host = characterAuraHost(character)
+	if host == nil then
+		return false
+	end
+	local created: { Instance } = {}
+	local prefab = findPrefab(spec.vfxName)
+	if prefab ~= nil then
+		local clone = prefab:Clone()
+		weldAuraClone(clone, host)
+		clone.Parent = character
+		table.insert(created, clone)
+	else
+		local color = rgbColor(spec.primaryColor)
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Name = "CombatOverdriveAuraEmitter"
+		emitter.Color = ColorSequence.new(color)
+		emitter.LightEmission = 0.65
+		emitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 1.1) })
+		emitter.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.25),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		emitter.Lifetime = NumberRange.new(0.35, 0.7)
+		emitter.Speed = NumberRange.new(1.4, 3.2)
+		emitter.SpreadAngle = Vector2.new(40, 40)
+		emitter.EmissionDirection = Enum.NormalId.Top
+		emitter.Rate = spec.particleRate
+		emitter.Parent = host
+		table.insert(created, emitter)
+		local light = Instance.new("PointLight")
+		light.Name = "CombatOverdriveAuraLight"
+		light.Color = color
+		light.Brightness = 1.1
+		light.Range = 8
+		light.Parent = host
+		table.insert(created, light)
+		local highlight = Instance.new("Highlight")
+		highlight.Name = "CombatOverdriveAura"
+		highlight.Adornee = character
+		highlight.FillColor = color
+		highlight.OutlineColor = rgbColor(spec.rimColor)
+		highlight.FillTransparency = spec.fillTransparency
+		highlight.OutlineTransparency = 0.15
+		highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+		highlight.Parent = character
+		table.insert(created, highlight)
+	end
+	characterAuras[character] = {
+		vfxName = spec.vfxName,
+		instances = created,
+		destroying = character.Destroying:Connect(function()
+			detachCharacterAura(character)
+		end),
+	}
+	return true
+end
+
+-- Attaches or clears a Full-Charge overdrive body aura. Same vfxName is a no-op.
+function VfxManager.setCharacterAura(character: Model, vfxName: string?)
+	if typeof(character) ~= "Instance" or not character:IsA("Model") then
+		return
+	end
+	if vfxName == nil or vfxName == "" then
+		detachCharacterAura(character)
+		return
+	end
+	local spec = VfxContractRules.resolveCharacterAuraSpec(vfxName, ClientSettingsStore.get().reducedVfx)
+	if spec == nil then
+		detachCharacterAura(character)
+		return
+	end
+	local existing = characterAuras[character]
+	if existing ~= nil and existing.vfxName == spec.vfxName and character.Parent ~= nil then
+		return
+	end
+	detachCharacterAura(character)
+	if character.Parent == nil then
+		return
+	end
+	buildCharacterAura(character, spec)
+end
+
 -- Re-applies Reduced VFX / input-mode budgets to live trails and cage auras.
 function VfxManager.refreshSettings()
 	cachedBudget = nil
@@ -1308,6 +1448,13 @@ function VfxManager.refreshSettings()
 			end
 		end
 	end
+	for character, state in table.clone(characterAuras) do
+		local vfxName = state.vfxName
+		detachCharacterAura(character)
+		if character.Parent ~= nil then
+			VfxManager.setCharacterAura(character, vfxName)
+		end
+	end
 end
 
 -- Destroys every live burst, trail, and aura and empties the pools.
@@ -1322,6 +1469,9 @@ function VfxManager.cleanup()
 	end
 	for cageModel in table.clone(auras) do
 		detachAura(cageModel)
+	end
+	for character in table.clone(characterAuras) do
+		detachCharacterAura(character)
 	end
 	for model in table.clone(flashes) do
 		destroyFlash(model)

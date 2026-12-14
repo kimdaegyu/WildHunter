@@ -36,6 +36,10 @@ local ATTACK_SCALE = 1.06
 local PARK_Y = -5000
 local MAX_PROJECTILES = 128
 local DEAD_GRACE_SEC = 0.6
+local DEATH_KNOCK_DURATION = 0.35
+local DEATH_KNOCK_DIST = 6.5
+local DEATH_KNOCK_DIST_REDUCED = 3.5
+local DEATH_KNOCK_HOP = 1.6
 
 type Piece = {
 	name: string,
@@ -73,6 +77,10 @@ type MobVisual = {
 	animPaused: boolean,
 	lastSeen: number,
 	isWhitebox: boolean,
+	deathKnockAt: number?,
+	deathDirX: number,
+	deathDirZ: number,
+	deathOrigin: Vector3,
 }
 
 type LootPopup = {
@@ -737,6 +745,10 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 		pooled.lastAttackSeq = 0
 		pooled.lastAnimState = ""
 		pooled.animPaused = false
+		pooled.deathKnockAt = nil
+		pooled.deathDirX = 0
+		pooled.deathDirZ = 1
+		pooled.deathOrigin = Vector3.zero
 		return pooled
 	end
 
@@ -794,6 +806,10 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 		animPaused = false,
 		lastSeen = os.clock(),
 		isWhitebox = isWhitebox,
+		deathKnockAt = nil,
+		deathDirX = 0,
+		deathDirZ = 1,
+		deathOrigin = Vector3.zero,
 	}
 	visual.nameLabel.Text = if nameKey ~= "" then Localization.getText(nameKey, player) else ""
 	visuals[mobId] = visual
@@ -922,6 +938,7 @@ local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, 
 		end
 	end
 	visual.hpFill.Size = UDim2.fromScale(math.clamp(pose.hpRatio, 0, 1), 1)
+	visual.deathKnockAt = nil
 	visual.model:SetAttribute("Alive", true)
 	visual.model:SetAttribute("MonsterId", visual.monsterId)
 	if activeFloor ~= nil then
@@ -940,6 +957,70 @@ local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, 
 			CFrame.new(pose.x, rootY, pose.z) * CFrame.Angles(0, yaw, 0) * CFrame.new(0, 0, -lunge)
 		)
 	end
+end
+
+local function deathKnockDirection(visual: MobVisual, playerRoot: BasePart?): (number, number)
+	if playerRoot ~= nil then
+		local dx = visual.root.Position.X - playerRoot.Position.X
+		local dz = visual.root.Position.Z - playerRoot.Position.Z
+		local mag = math.sqrt(dx * dx + dz * dz)
+		if mag > 1e-4 then
+			return dx / mag, dz / mag
+		end
+		local look = playerRoot.CFrame.LookVector
+		local lookMag = math.sqrt(look.X * look.X + look.Z * look.Z)
+		if lookMag > 1e-4 then
+			return -look.X / lookMag, -look.Z / lookMag
+		end
+	end
+	local fallback = visual.root.CFrame.LookVector
+	local fallbackMag = math.sqrt(fallback.X * fallback.X + fallback.Z * fallback.Z)
+	if fallbackMag > 1e-4 then
+		return -fallback.X / fallbackMag, -fallback.Z / fallbackMag
+	end
+	return 0, -1
+end
+
+local function presentDeathKnock(
+	visual: MobVisual,
+	pose: MobMotionBuffer.SampledPose,
+	now: number,
+	playerRoot: BasePart?
+)
+	if visual.deathKnockAt == nil then
+		visual.deathKnockAt = now
+		visual.deathOrigin = visual.root.Position
+		if visual.deathOrigin.Y <= PARK_Y + 10 then
+			visual.deathOrigin =
+				Vector3.new(pose.x, FieldMobLodRules.resolveMobRootY(pose.y, visual.footOffset), pose.z)
+		end
+		local dirX, dirZ = deathKnockDirection(visual, playerRoot)
+		visual.deathDirX = dirX
+		visual.deathDirZ = dirZ
+	end
+	local reduced = ClientSettingsStore.get().reducedVfx
+	local elapsed = now - (visual.deathKnockAt :: number)
+	local u = math.clamp(elapsed / DEATH_KNOCK_DURATION, 0, 1)
+	local ease = 1 - (1 - u) * (1 - u)
+	local dist = if reduced then DEATH_KNOCK_DIST_REDUCED else DEATH_KNOCK_DIST
+	local hop = if reduced then 0 else math.sin(u * math.pi) * DEATH_KNOCK_HOP
+	local origin = visual.deathOrigin
+	local pos = Vector3.new(
+		origin.X + visual.deathDirX * dist * ease,
+		origin.Y + hop,
+		origin.Z + visual.deathDirZ * dist * ease
+	)
+	local yaw = if visual.isRigged then pose.yawRad + math.pi else pose.yawRad
+	applyVisibility(visual, false)
+	visual.billboard.Enabled = false
+	visual.hpFill.Size = UDim2.fromScale(0, 1)
+	visual.model:SetAttribute("Alive", false)
+	visual.model:SetAttribute("MonsterId", visual.monsterId)
+	if activeFloor ~= nil then
+		visual.model:SetAttribute("Floor", activeFloor)
+	end
+	table.insert(moveRoots, visual.root)
+	table.insert(moveCFrames, CFrame.new(pos) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(u * math.rad(75), 0, 0))
 end
 
 local function colorFromHex(hex: string): Color3
@@ -1297,7 +1378,10 @@ local function renderMobs(dt: number)
 			if seenAt ~= nil and now - seenAt > DEAD_GRACE_SEC then
 				table.insert(staleIds, mobId)
 			elseif pose.state == "Dead" or pose.hpRatio <= 0 then
-				releaseVisual(mobId)
+				local ensured = ensureVisual(mobId, monsterId)
+				if ensured ~= nil then
+					presentDeathKnock(ensured, pose, now, playerRoot)
+				end
 			else
 				if playerPos ~= nil then
 					local dx = pose.x - playerPos.X

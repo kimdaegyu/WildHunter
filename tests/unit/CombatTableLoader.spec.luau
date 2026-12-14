@@ -211,4 +211,58 @@ return function(t: any)
 		assert.equal(unknown.halfAngleDeg, 70)
 		assert.equal(unknown.maxTargets, 8)
 	end)
+
+	t.test("loads full-charge buff columns, field consts, and wide cleave caps", function()
+		local data = CombatTableLoader.build(loadTables())
+		assert.equal(data.fieldKillSkillCooldownReduceSec, 0.5)
+		assert.equal(data.fieldMobHitstopSec, 0.025)
+		assert.equal(data.fieldCleaveMaxTargetsWide, 16)
+
+		assert.equal(data.weaponsByType.Greatsword.fullChargeBuffMult, 1.5)
+		assert.equal(data.weaponsByType.Greatsword.fullChargeBuffSec, 4.5)
+		assert.equal(data.weaponsByType.Greatsword.fullChargeBuffVfx, "VFX_Buff_Overdrive_Greatsword")
+		assert.equal(data.weaponsByType.Hammer.fullChargeBuffMult, 1.45)
+		assert.equal(data.weaponsByType.DualBlades.fullChargeBuffMult, 1.4)
+		assert.equal(data.weaponsByType.Staff.fullChargeBuffVfx, "VFX_Buff_Overdrive_Staff")
+
+		assert.equal(CombatTableLoader.cleaveSpecFor("Greatsword", "Normal1").maxTargets, 8)
+		assert.equal(CombatTableLoader.cleaveSpecFor("Greatsword", "Special").maxTargets, 16)
+		assert.equal(CombatTableLoader.cleaveSpecFor("Greatsword", "Skill2").maxTargets, 16)
+		assert.equal(CombatTableLoader.cleaveSpecFor("Hammer", "Charge2").maxTargets, 16)
+		assert.equal(CombatTableLoader.cleaveSpecFor("Hammer", "Skill2").maxTargets, 16)
+		assert.equal(CombatTableLoader.cleaveSpecFor("DualBlades", "Skill1").maxTargets, 16)
+		assert.equal(CombatTableLoader.cleaveSpecFor("Staff", "Skill2").maxTargets, 16)
+		assert.equal(CombatTableLoader.cleaveSpecFor("Staff", "Normal1").maxTargets, 8)
+		assert.equal(
+			CombatTableLoader.cleaveSpecFor("Greatsword", "Special", data.fieldCleaveMaxTargetsWide).maxTargets,
+			16
+		)
+		assert.equal(CombatTableLoader.cleaveSpecFor("Greatsword", "Special", 20).maxTargets, 20)
+		assert.equal(CombatTableLoader.cleaveSpecFor("Greatsword", "Special", 4).maxTargets, 8)
+		assert.equal(CombatTableLoader.cleaveSpecFor("Greatsword", "Normal1", 20).maxTargets, 8)
+
+		local tables = loadTables()
+		tables.consts = {}
+		local legacyWeapons = {}
+		for _, row in tables.weapons do
+			if row.WeaponType == "Hammer" then
+				legacyWeapons[1] = {
+					Id = row.Id,
+					WeaponType = row.WeaponType,
+					NameKey = row.NameKey,
+					BaseDamage = row.BaseDamage,
+					BaseCriRate = row.BaseCriRate,
+					GaugeMax = row.GaugeMax,
+				}
+			end
+		end
+		tables.weapons = legacyWeapons
+		local legacy = CombatTableLoader.build(tables)
+		assert.equal(legacy.fieldKillSkillCooldownReduceSec, 0.5)
+		assert.equal(legacy.fieldMobHitstopSec, 0.025)
+		assert.equal(legacy.fieldCleaveMaxTargetsWide, 16)
+		assert.equal(legacy.weaponsByType.Hammer.fullChargeBuffMult, 1)
+		assert.equal(legacy.weaponsByType.Hammer.fullChargeBuffSec, 0)
+		assert.equal(legacy.weaponsByType.Hammer.fullChargeBuffVfx, "")
+	end)
 end

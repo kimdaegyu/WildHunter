@@ -66,6 +66,15 @@ export type ChargePulseSpec = {
 	essential: boolean,
 }
 
+export type CharacterAuraSpec = {
+	vfxName: string,
+	primaryColor: RgbColor,
+	rimColor: RgbColor,
+	particleRate: number,
+	fillTransparency: number,
+	essential: boolean,
+}
+
 local WEAPON_TYPES: { [string]: boolean } = {
 	Greatsword = true,
 	Hammer = true,
@@ -102,7 +111,7 @@ end
 
 function VfxContractRules.defaultZone1VfxManifest(): { VfxManifestEntry }
 	return {
-		-- CombatHit (7)
+		-- CombatHit (11)
 		entry("VFX_Hit_Normal", "CombatHit", true, 0.4, 0.03),
 		entry("VFX_Hit_Crit", "CombatHit", true, 0.55, 0.05),
 		entry("VFX_Hit_WeakPoint", "CombatHit", true, 0.6, 0.05),
@@ -110,6 +119,10 @@ function VfxContractRules.defaultZone1VfxManifest(): { VfxManifestEntry }
 		entry("VFX_Seal_TailShackle", "CombatHit", true, 1.2, 0),
 		entry("VFX_Player_Hit", "CombatHit", true, 0.5, 0.1),
 		entry("VFX_Player_LaunchDust", "CombatHit", true, 0.8, 0.2),
+		entry("VFX_Buff_Overdrive_Greatsword", "CombatHit", true, 4.5, 0),
+		entry("VFX_Buff_Overdrive_Hammer", "CombatHit", true, 4.5, 0),
+		entry("VFX_Buff_Overdrive_DualBlades", "CombatHit", true, 4.5, 0),
+		entry("VFX_Buff_Overdrive_Staff", "CombatHit", true, 4.5, 0),
 		-- WeaponTrail (4)
 		entry("VFX_Weapon_Trail_Greatsword", "WeaponTrail", false, 0.35, 0),
 		entry("VFX_Weapon_Trail_Hammer", "WeaponTrail", false, 0.35, 0),
@@ -567,6 +580,52 @@ function VfxContractRules.resolveChargePulseSpec(stage: number, reducedVfx: bool
 		sparkCount = sparkCount,
 		durationSec = durationSec,
 		essential = essential,
+	}
+end
+
+local OVERDRIVE_AURA: {
+	[string]: {
+		primaryColor: RgbColor,
+		rimColor: RgbColor,
+	},
+} = {
+	VFX_Buff_Overdrive_Greatsword = {
+		primaryColor = { r = 255, g = 96, b = 48 },
+		rimColor = { r = 255, g = 196, b = 64 },
+	},
+	VFX_Buff_Overdrive_Hammer = {
+		primaryColor = { r = 255, g = 190, b = 40 },
+		rimColor = { r = 255, g = 235, b = 140 },
+	},
+	VFX_Buff_Overdrive_DualBlades = {
+		primaryColor = { r = 56, g = 216, b = 255 },
+		rimColor = { r = 180, g = 120, b = 255 },
+	},
+	VFX_Buff_Overdrive_Staff = {
+		primaryColor = { r = 176, g = 96, b = 255 },
+		rimColor = { r = 96, g = 235, b = 255 },
+	},
+}
+
+function VfxContractRules.resolveCharacterAuraSpec(vfxName: string, reducedVfx: boolean): CharacterAuraSpec?
+	if type(vfxName) ~= "string" then
+		return nil
+	end
+	local trimmed = string.match(vfxName, "^%s*(.-)%s*$") or ""
+	if trimmed == "" then
+		return nil
+	end
+	local palette = OVERDRIVE_AURA[trimmed]
+	if palette == nil then
+		return nil
+	end
+	return {
+		vfxName = trimmed,
+		primaryColor = copyColor(palette.primaryColor),
+		rimColor = copyColor(palette.rimColor),
+		particleRate = if reducedVfx == true then 8 else 24,
+		fillTransparency = 0.78,
+		essential = true,
 	}
 end
 

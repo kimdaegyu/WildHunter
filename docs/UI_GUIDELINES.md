@@ -46,7 +46,7 @@ Always anchor persistent HUD zones to screen edges/corners using **Scale-based p
 | **Left-Middle Rail** | `(0, 0.5)` | `UDim2.new(0, 24, 0.46, 0)` | Primary menu buttons (Shop, Index, Equipment, Skill Tree) | Keep bottom edge above `Y = 0.68` to clear mobile thumbstick |
 | **Bottom-Left** | `(0, 1)` | `UDim2.new(0, 24, 1, -20)` | Primary currency display (`Gold`, `+Gold/s`, `Gems`) — compact & non-interactive | Keep compact (`<= 320 × 96` design px) and `Active = false` so touch drag passes through |
 | **Right-Middle Rail** | `(1, 0.5)` | `UDim2.new(1, -24, 0.43, 0)` | Quick actions (Lobby actions, Cage/Beast/Craft shortcuts, PVP toggle) | **MUST end above `Y = 0.66`** so it NEVER overlaps the Mobile Jump / Combat Touch buttons! |
-| **Bottom-Right (Reserved)** | `(1, 1)` | `UDim2.new(1, -24, 1, -20)` | **Mobile Touch Combat & Jump Zone** (`Y = 0.66..1.0`, `X = 0.72..1.0`) | NEVER place non-combat lobby buttons here! Reserve for Jump, Attack, Dodge, Q/E/R touch buttons (`InputMode.get() == "Touch"`) |
+| **Bottom-Right (Reserved)** | `(1, 1)` | `UDim2.new(1, -20, 1, -18)` | **Mobile Ergonomic Two-Hand Touch Zone** (`440 × 356` reserved jump/combat zone; `400 × 330` `TouchCombatPad`, `Y >= 0.66`, `X >= 0.72`) | NEVER place non-combat lobby buttons here! Houses the right-thumb radial arc (`Attack` anchor + `Jump`, `Dodge`, `Skill1`, `Skill2`, `Special`, `Tackle` with `>= 12px` gutters) while suppressing Roblox's duplicate default `TouchJumpButton` when `InputMode.get() == "Touch"` |
 | **Bottom-Center** | `(0.5, 1)` | `UDim2.new(0.5, 0, 1, -18)` | Weapon/Skill hotbar & Combat Gauge bar | Keep height `<= 120` design px and width `<= 680` design px |
 | **Center Modal** | `(0.5, 0.5)` | `UDim2.fromScale(0.5, 0.5)` | Shops, Workbench, Equipment, Boss Settlement modals | Max safe box `1280 × 860` design px (fits inside guaranteed `1920 × 1080` minimum virtual bounds on every device!) |
 
@@ -85,8 +85,8 @@ Because mobile scales down to `~0.35×` of `1920 × 1080`, desktop-web font size
 ## 5. Input Mode Adaptation (`ReplicatedStorage.Core.InputMode`)
 
 - Use `InputMode.get()` / `InputMode.onChanged` (ported from `KDefenceSimulator`) to switch input hints and combat touch buttons cleanly:
-  - `"Keyboard"`: Show PC keybind badges (`LMB`, `Space`, `Q`, `E`, `R`), hide combat touch buttons.
-  - `"Touch"`: Show responsive touch combat buttons in Bottom-Right safe zone; hide PC keybind hints.
+  - `"Keyboard"`: Show PC keybind badges (`LMB`, `Shift`, `Space`, `C`, `Q`, `E`, `R`), hide combat touch buttons.
+  - `"Touch"`: Show ergonomic two-hand combat touch pad in Bottom-Right safe zone (left thumbstick + right-thumb radial arc with dedicated `Jump` button; hides Roblox default `TouchJumpButton`); hide PC keybind hints.
   - `"Gamepad"`: Show Gamepad prompts when connected.
 - Never judge PC vs Mobile solely from `UserInputService.TouchEnabled` (touchscreen laptops report `TouchEnabled = true`!).
 

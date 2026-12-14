@@ -252,7 +252,10 @@ Carry.Cage.Name,Capture Cage,,,포획 케이지
 Carry.Err.StoredPenQueueFull,Pen cage slots are full — open a ready cage in your Pen first,,,울타리 케이지 슬롯이 가득 찼습니다 — 먼저 준비된 케이지를 여세요
 Carry.Err.ActionFailed,Could not move the Capture Cage,,,포획 케이지를 옮길 수 없습니다
 Combat.Tackle.Btn,Tackle,,,태클
+Combat.Jump.Btn,Jump,,,점프
 Combat.SuperArmor.Popup,SUPER ARMOR,,,슈퍼아머
+Combat.Overdrive.Popup,OVERDRIVE x{mult}!,,,강화 x{mult}!
+Combat.OverdriveFinish.Popup,OVERDRIVE FINISH!,,,강화 피니시!
 Boss.Phase.Enraged,ENRAGED,,,분노
 Boss.Phase.PartBreak,SEAL BROKEN,,,구속 파괴
 Dungeon.Zone.WarpArrival,Warp Arrival (Safe Zone),,,워프 도착 지점 (안전 구역)

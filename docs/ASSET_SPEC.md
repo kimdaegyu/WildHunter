@@ -166,6 +166,7 @@ Because code runs whitebox-safe until real assets are dropped into `ServerStorag
 ### 6.3 VFX Prefabs (`ReplicatedStorage/Assets/VFX/`)
 All VFX MUST respect `SettingsRules.reducedVfx` (reduce emitter rate/lifetime on Mobile / Reduced VFX mode) and clean up automatically via pooling or Debris.
 - **Combat Hit / Impact & Tail Part Break**: `VFX_Hit_Normal`, `VFX_Hit_Crit`, `VFX_Hit_WeakPoint`, `VFX_Seal_TailShackle` (tail shackle ring + mist; `HeadCrown` and `BackChains` removed), `VFX_Boss_PartBreak` (shatter explosion on tail sever), `VFX_Weapon_Trail_<WeaponType>`, `VFX_Player_Hit`, `VFX_Player_LaunchDust`
+- **Full-Charge Overdrive Body Aura (Character Torso/Root, driven by `WeaponDataSheet.FullChargeBuffVfx`)**: `VFX_Buff_Overdrive_Greatsword` (crimson/amber burning edge aura), `VFX_Buff_Overdrive_Hammer` (molten gold shockwave pulse aura), `VFX_Buff_Overdrive_DualBlades` (electric cyan/violet speed sparks aura), `VFX_Buff_Overdrive_Staff` (arcane amethyst/cyan rune ring aura) — auto-fallback to procedural body aura + `Highlight` rim when prefab is absent in whitebox mode
 - **Boss Telegraphs**: `VFX_Telegraph_Circle`, `VFX_Telegraph_Cone`, `VFX_Telegraph_Line`
 - **Object & World**: `VFX_Cage_Aura_G1..G5` (grade-colored smoke/aura venting through bars), `VFX_Cage_Open`, `VFX_Facility_Upgrade`, `VFX_Dummy_HitSpark`, `VFX_Warp_Portal`, `VFX_CarryCage_AutoReturn`
 

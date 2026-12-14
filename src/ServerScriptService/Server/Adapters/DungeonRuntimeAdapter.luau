@@ -232,6 +232,9 @@ export type PlayerMobCleave = {
 	hitstopSec: number?,
 	cameraShakePreset: string?,
 	contactPos: Vector3?,
+	fullChargeBuffTriggered: boolean?,
+	fullChargeBuffMult: number?,
+	isOverdriveFinish: boolean?,
 }
 
 export type PlayerBossHit = {
@@ -245,6 +248,9 @@ export type PlayerBossHit = {
 	hitstopSec: number?,
 	cameraShakePreset: string?,
 	contactPos: Vector3?,
+	fullChargeBuffTriggered: boolean?,
+	fullChargeBuffMult: number?,
+	isOverdriveFinish: boolean?,
 }
 
 export type BossHitTarget = {
@@ -3814,6 +3820,9 @@ local function broadcastHit(
 		partId = cmd.partId,
 		isWeakPoint = isWeakPoint,
 		brokenPartId = outcome.brokenPartId,
+		fullChargeBuffTriggered = cmd.fullChargeBuffTriggered == true,
+		fullChargeBuffMult = cmd.fullChargeBuffMult,
+		isOverdriveFinish = cmd.isOverdriveFinish == true,
 		triggeredPartBreakStagger = outcome.triggeredPartBreakStagger,
 		triggeredFlinch = outcome.triggeredFlinch,
 		bossKilled = outcome.bossKilled == true,
@@ -3841,30 +3850,30 @@ function DungeonRuntimeAdapter.getPlayerFloor(userId: number): number?
 	return current.playerFloor[userId]
 end
 
-function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerMobCleave): boolean
+function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerMobCleave): number
 	if IdleLoopAdapter.isCarryingCage(player.UserId) then
-		return false
+		return 0
 	end
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
-		return false
+		return 0
 	end
 	local ownerId = current.memberOwner[player.UserId]
 	local floorNumber = current.playerFloor[player.UserId]
 	if ownerId == nil or floorNumber == nil then
-		return false
+		return 0
 	end
 	local sourceCfg = data.floorsByNumber[floorNumber]
 	local runtime = current.floors[ownerId]
 	if sourceCfg == nil or runtime == nil then
-		return false
+		return 0
 	end
 	local floorCfg = table.clone(sourceCfg)
 	floorCfg.originY = runtime.originY
 	local swarm = ensureSwarm(ownerId)
 	if swarm == nil then
-		return false
+		return 0
 	end
 	local outcome = FieldMobDomain.applyPlayerCleave(
 		swarm,
@@ -3888,7 +3897,7 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	)
 	swarms[ownerId] = outcome.nextSwarm
 	if #outcome.hits == 0 then
-		return false
+		return 0
 	end
 
 	local remote = hitBroadcast()
@@ -3911,6 +3920,10 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 				moveSlot = cmd.moveSlot,
 				hitstopSec = cmd.hitstopSec,
 				cameraShakePreset = cmd.cameraShakePreset,
+				isFieldMob = true,
+				fullChargeBuffTriggered = cmd.fullChargeBuffTriggered == true,
+				fullChargeBuffMult = cmd.fullChargeBuffMult,
+				isOverdriveFinish = cmd.isOverdriveFinish == true,
 			})
 		end
 	end
@@ -3951,7 +3964,7 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	end
 
 	broadcastMobMotion(ownerId)
-	return true
+	return outcome.killedCount
 end
 
 function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?, attackerPos: Vector3?): BossHitTarget?

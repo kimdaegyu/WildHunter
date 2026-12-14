@@ -148,6 +148,8 @@ type ActiveBladeSweep = {
 
 local player = Players.LocalPlayer
 local Present = {}
+Present.jumpLocked = false
+Present.idleAction = nil :: RemoteEvent?
 local Hud = {}
 local playerGui = player:WaitForChild("PlayerGui")
 
@@ -267,6 +269,34 @@ local function currentBody(): (Humanoid?, BasePart?)
 		return humanoid, rootPart
 	end
 	return humanoid, nil
+end
+
+function Present.isAirborne(humanoid: Humanoid?, rootPart: BasePart?): boolean
+	if humanoid == nil then
+		return false
+	end
+	local state = humanoid:GetState()
+	if state == Enum.HumanoidStateType.Jumping or state == Enum.HumanoidStateType.Freefall then
+		return true
+	end
+	return humanoid.FloorMaterial == Enum.Material.Air
+		and rootPart ~= nil
+		and math.abs(rootPart.AssemblyLinearVelocity.Y) > 1.5
+end
+
+function Present.syncJumpLock(humanoid: Humanoid?)
+	if humanoid == nil then
+		return
+	end
+	local shouldLockJump = fsmState.phase ~= "Idle" or ccState.phase ~= "None" or hitstopActive
+	if shouldLockJump then
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+		humanoid.Jump = false
+		Present.jumpLocked = true
+	elseif Present.jumpLocked then
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+		Present.jumpLocked = false
+	end
 end
 
 local function findOwnDummy(): BasePart?
@@ -979,12 +1009,21 @@ local function triggerPredictedImpact(
 	move: CombatActionFSM.MoveConfig?,
 	contactPos: Vector3,
 	hitZone: "Weak" | "Normal" | "Armored",
-	isBroken: boolean
+	isBroken: boolean,
+	isFieldMob: boolean?
 )
 	local settings = ClientSettingsStore.get()
 	local effectiveWeak = hitZone == "Weak" or (hitZone == "Armored" and isBroken)
 	local moveHitstop = if move ~= nil then move.hitstopSec else nil
 	local hitstop = CombatFeelRules.getHitstopForHitZone(moveHitstop, hitZone, isBroken, false, settings.reducedVfx)
+	if isFieldMob == true then
+		local capped = CombatFeelRules.resolveFieldMobHitstop(
+			if type(moveHitstop) == "number" then moveHitstop else 0,
+			loaded.fieldMobHitstopSec,
+			settings.reducedVfx
+		)
+		hitstop = CombatFeelRules.getHitstopForSeconds(capped, false)
+	end
 	applyHitstop(hitstop)
 	local preset = if move ~= nil and type(move.cameraShakePreset) == "string"
 		then move.cameraShakePreset
@@ -1067,7 +1106,7 @@ local function resolveNonBossTargets(
 	if action == nil then
 		return
 	end
-	local cleave = CombatTableLoader.cleaveSpecFor(weaponType, slot)
+	local cleave = CombatTableLoader.cleaveSpecFor(weaponType, slot, loaded.fieldCleaveMaxTargetsWide)
 	local cleaveReach = cleave.range + 4
 	local settings = ClientSettingsStore.get()
 	local struckMob = false
@@ -1083,7 +1122,7 @@ local function resolveNonBossTargets(
 				)
 				if not struckMob then
 					struckMob = true
-					triggerPredictedImpact(slot, move, mobRoot.Position, "Normal", false)
+					triggerPredictedImpact(slot, move, mobRoot.Position, "Normal", false, true)
 					action:FireServer("HitMobs", {
 						moveSlot = slot,
 						dirX = facing.x,
@@ -1701,6 +1740,12 @@ submit = function(inputType: CombatActionFSM.InputType)
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return
 	end
+	if inputType ~= "ChargeCancel" then
+		local humanoid, rootPart = currentBody()
+		if Present.isAirborne(humanoid, rootPart) then
+			return
+		end
+	end
 	if not ccState.canAct and inputType ~= "ChargeCancel" then
 		return
 	end
@@ -1720,6 +1765,10 @@ local function submitDodge()
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return
 	end
+	local humanoid, rootPart = currentBody()
+	if Present.isAirborne(humanoid, rootPart) then
+		return
+	end
 	if not ccState.canAct then
 		return
 	end
@@ -1735,6 +1784,10 @@ end
 
 local function beginAttack(input: InputObject)
 	if player:GetAttribute("ClientAssetsLoaded") == false then
+		return
+	end
+	local humanoid, rootPart = currentBody()
+	if Present.isAirborne(humanoid, rootPart) then
 		return
 	end
 	if isCarryingCage() or not ccState.canAct or attackHeld or fsmState.phase == "Charging" then
@@ -1822,6 +1875,10 @@ local function switchWeapon(nextWeapon: CombatActionFSM.WeaponType)
 	config = nextConfig
 	local facing = fsmState.facing
 	fsmState = CombatActionFSM.createInitial(facing, os.clock())
+	local switchedCharacter = player.Character
+	if switchedCharacter ~= nil then
+		VfxManager.setCharacterAura(switchedCharacter, nil)
+	end
 	attackHeld = false
 	chargeArmed = false
 	pressConsumed = false
@@ -1907,6 +1964,10 @@ then
 end
 combatAction = actionRemote :: RemoteEvent
 local combatHits = hitRemote :: RemoteEvent
+Present.idleAction = remotes:FindFirstChild(RemoteNames.IdleAction)
+if Present.idleAction ~= nil and not Present.idleAction:IsA("RemoteEvent") then
+	Present.idleAction = nil
+end
 -- Optional: whitebox/legacy servers without CC simply never fire it.
 local ccRemoteInstance = remotes:WaitForChild(RemoteNames.PlayerCcEvent, 5)
 local ccRemote: RemoteEvent? = if ccRemoteInstance ~= nil and ccRemoteInstance:IsA("RemoteEvent")
@@ -2034,7 +2095,7 @@ local chargeLabel = Hud.styleHudLabel(
 	Enum.TextXAlignment.Right
 )
 chargeLabel.Visible = false
-Hud.addBadge(chargeLabel, "Space")
+Hud.addBadge(chargeLabel, "Shift")
 
 local gaugeBar = ProgressBar.create({
 	name = "GaugeBar",
@@ -2175,47 +2236,96 @@ function Hud.makeTouchButton(
 	return handle
 end
 
-local attackButton = Hud.makeTouchButton("Attack", UDim2.new(1, -8, 1, -8), Vector2.new(112, 112), "Danger", nil)
-local dodgeButton = Hud.makeTouchButton("Dodge", UDim2.new(1, -128, 1, -8), Vector2.new(88, 88), "Action", function()
+function Hud.placeTouchButton(
+	name: string,
+	rect: ResponsiveUiRules.Rect,
+	variant: UIThemeTokens.ButtonVariant,
+	onActivated: (() -> ())?
+): PopButton.PopButtonHandle
+	return Hud.makeTouchButton(
+		name,
+		UDim2.fromOffset(rect.x + rect.w, rect.y + rect.h),
+		Vector2.new(rect.w, rect.h),
+		variant,
+		onActivated
+	)
+end
+
+Hud.touchButtons = ResponsiveUiRules.computeMobileTouchButtons({
+	x = 0,
+	y = 0,
+	w = C.HUD.touchPadWidth,
+	h = C.HUD.touchPadHeight,
+})
+
+local attackButton = Hud.placeTouchButton("Attack", Hud.touchButtons.attack, "Danger", nil)
+local dodgeButton = Hud.placeTouchButton("Dodge", Hud.touchButtons.dodge, "Action", function()
 	submitDodge()
 end)
-local touchSpecial = Hud.makeTouchButton(
-	"TouchSpecial",
-	UDim2.new(1, -16, 1, -128),
-	Vector2.new(76, 76),
-	C.SKILLS[1].variant,
-	function()
-		submit("Special")
+Hud.touchJump = Hud.placeTouchButton("Jump", Hud.touchButtons.jump, "Primary", function()
+	Hud.tryTouchJump()
+end)
+local touchSpecial = Hud.placeTouchButton("TouchSpecial", Hud.touchButtons.special, C.SKILLS[1].variant, function()
+	submit("Special")
+end)
+local touchSkill1 = Hud.placeTouchButton("TouchSkill1", Hud.touchButtons.skill1, C.SKILLS[2].variant, function()
+	submit("Skill1")
+end)
+local touchSkill2 = Hud.placeTouchButton("TouchSkill2", Hud.touchButtons.skill2, C.SKILLS[3].variant, function()
+	submit("Skill2")
+end)
+local touchTackle = Hud.placeTouchButton("TouchTackle", Hud.touchButtons.tackle, "Action", function()
+	submit("Tackle")
+end)
+
+function Hud.syncDefaultTouchJump(hideDefault: boolean)
+	local touchGui = playerGui:FindFirstChild("TouchGui")
+	if touchGui == nil then
+		return
 	end
-)
-local touchSkill1 = Hud.makeTouchButton(
-	"TouchSkill1",
-	UDim2.new(1, -100, 1, -136),
-	Vector2.new(76, 76),
-	C.SKILLS[2].variant,
-	function()
-		submit("Skill1")
+	local touchControlFrame = touchGui:FindFirstChild("TouchControlFrame")
+	if touchControlFrame == nil then
+		return
 	end
-)
-local touchSkill2 = Hud.makeTouchButton(
-	"TouchSkill2",
-	UDim2.new(1, -184, 1, -96),
-	Vector2.new(76, 76),
-	C.SKILLS[3].variant,
-	function()
-		submit("Skill2")
+	local jumpButton = touchControlFrame:FindFirstChild("JumpButton")
+	if jumpButton ~= nil and jumpButton:IsA("GuiObject") then
+		jumpButton.Visible = not hideDefault
 	end
-)
--- 68x68 at the bottom-left of the pad: clear of Attack, Dodge, Special, Skill1, and Skill2.
-local touchTackle = Hud.makeTouchButton(
-	"TouchTackle",
-	UDim2.new(1, -224, 1, -8),
-	Vector2.new(68, 68),
-	"Action",
-	function()
-		submit("Tackle")
+end
+
+function Hud.bindTouchGui(touchGui: Instance)
+	Hud.syncDefaultTouchJump(InputMode.get() == "Touch")
+	Hud.track(touchGui.DescendantAdded:Connect(function(desc: Instance)
+		if desc.Name == "JumpButton" or desc.Name == "TouchControlFrame" then
+			Hud.syncDefaultTouchJump(InputMode.get() == "Touch")
+		end
+	end))
+end
+
+function Hud.tryTouchJump()
+	if player:GetAttribute("DummyAutoTraining") == true then
+		local idleAction = Present.idleAction
+		if idleAction ~= nil and idleAction:IsA("RemoteEvent") then
+			idleAction:FireServer("ExitDummyTrain")
+		end
+		local trainingHumanoid = currentBody()
+		if trainingHumanoid ~= nil then
+			trainingHumanoid.Jump = true
+		end
+		return
 	end
-)
+	local humanoid, rootPart = currentBody()
+	if
+		fsmState.phase == "Idle"
+		and ccState.phase == "None"
+		and not hitstopActive
+		and not Present.isAirborne(humanoid, rootPart)
+		and humanoid ~= nil
+		and humanoid.Health > 0
+	then
+		humanoid.Jump = true
+	end
+end
 
 function Hud.isPointer(input: InputObject): boolean
 	return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
@@ -2309,6 +2419,7 @@ function Hud.updateHud()
 	end
 	attackButton:setText(Localization.getText(LocalizationKeys.Combat_Attack_Btn))
 	dodgeButton:setText(Localization.getText(LocalizationKeys.Combat_Dodge_Btn))
+	Hud.touchJump:setText(Localization.getText(LocalizationKeys.Combat_Jump_Btn))
 	touchSpecial:setText(Localization.getText(LocalizationKeys.Combat_Special_Btn))
 	touchSkill1:setText(Localization.getText(LocalizationKeys.Combat_Skill1_Btn))
 	touchSkill2:setText(Localization.getText(LocalizationKeys.Combat_Skill2_Btn))
@@ -2317,6 +2428,7 @@ end
 
 function Hud.applyInputMode(mode: InputMode.Mode)
 	touchPad.Visible = mode == "Touch"
+	Hud.syncDefaultTouchJump(mode == "Touch")
 	local showKeys = mode == "Keyboard"
 	for _, badge in keyBadges do
 		badge.Visible = showKeys
@@ -2324,6 +2436,15 @@ function Hud.applyInputMode(mode: InputMode.Mode)
 end
 
 local stopInputMode = InputMode.onChanged(Hud.applyInputMode)
+Hud.applyInputMode(InputMode.get())
+if playerGui:FindFirstChild("TouchGui") ~= nil then
+	Hud.bindTouchGui(playerGui:FindFirstChild("TouchGui") :: Instance)
+end
+Hud.track(playerGui.ChildAdded:Connect(function(child: Instance)
+	if child.Name == "TouchGui" then
+		Hud.bindTouchGui(child)
+	end
+end))
 Hud.updateHud()
 
 local stopLocale = Localization.onChanged(function()
@@ -2389,11 +2510,96 @@ function Present.showEvadePopup(position: Vector3)
 	Present.showTextPopup(position, Localization.getText(LocalizationKeys.Combat_Evaded_Popup), C.CYAN_COLOR)
 end
 
+function Present.syncCharacterAuras()
+	local nowServer = Workspace:GetServerTimeNow()
+	for _, other in Players:GetPlayers() do
+		local character = other.Character
+		if character ~= nil then
+			local untilServer = other:GetAttribute("FullChargeBuffUntilServer")
+			local vfxName = other:GetAttribute("FullChargeBuffVfx")
+			if
+				type(untilServer) == "number"
+				and untilServer == untilServer
+				and nowServer < untilServer
+				and type(vfxName) == "string"
+				and vfxName ~= ""
+			then
+				VfxManager.setCharacterAura(character, vfxName)
+			else
+				VfxManager.setCharacterAura(character, nil)
+			end
+		end
+	end
+end
+
+function Present.showOverdriveFeedback(body: { [string]: any })
+	if body.fullChargeBuffTriggered == true then
+		local mult = body.fullChargeBuffMult
+		if type(mult) ~= "number" or mult ~= mult then
+			mult = 1.5
+		end
+		Present.popupAbovePlayer(
+			Localization.getText(LocalizationKeys.Combat_Overdrive_Popup, nil, { mult = string.format("%.2g", mult) }),
+			C.GOLD_COLOR
+		)
+		CameraShakeDriver.triggerFovPunch("Medium")
+	end
+	if body.isOverdriveFinish == true then
+		Present.popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_OverdriveFinish_Popup), C.CRIMSON_COLOR)
+		CameraShakeDriver.triggerPreset("Ultra")
+		CameraShakeDriver.triggerFovPunch("Ultra")
+	end
+end
+
+function Present.applySkill1SoftStop(rootPart: BasePart?, liveBoss: Model?, liveBossRoot: BasePart?, dt: number)
+	if rootPart == nil or liveBoss == nil or liveBossRoot == nil or dt <= 0 then
+		return
+	end
+	if fsmState.phase ~= "Attacking" or fsmState.activeMove ~= "Skill1" then
+		return
+	end
+	local dx = liveBossRoot.Position.X - rootPart.Position.X
+	local dz = liveBossRoot.Position.Z - rootPart.Position.Z
+	local facingX = fsmState.facing.x
+	local facingZ = fsmState.facing.z
+	local facingMag = math.sqrt(facingX * facingX + facingZ * facingZ)
+	if facingMag <= 1e-4 then
+		return
+	end
+	facingX /= facingMag
+	facingZ /= facingMag
+	local forward = dx * facingX + dz * facingZ
+	local lateral = math.abs(dx * -facingZ + dz * facingX)
+	if lateral > 10 or forward <= 0 then
+		return
+	end
+	local velocity = rootPart.AssemblyLinearVelocity
+	local desiredDist = math.sqrt(velocity.X * velocity.X + velocity.Z * velocity.Z) * dt
+	local stopMargin = math.max(5.5, Present.readBossCoreRadius(liveBoss) + 1.5)
+	local allowed = CombatFeelRules.computeSoftStopMoveDist(desiredDist, forward, stopMargin)
+	if desiredDist > 1e-4 and allowed < desiredDist then
+		local scale = allowed / desiredDist
+		rootPart.AssemblyLinearVelocity = Vector3.new(velocity.X * scale, velocity.Y, velocity.Z * scale)
+	end
+end
+
 local function onHitBroadcast(payload: unknown)
 	if type(payload) ~= "table" then
 		return
 	end
 	local body = payload :: { [string]: any }
+	if body.event == "FieldKillCooldown" then
+		local reduceSec = body.reduceSec
+		if
+			body.attackerUserId == player.UserId
+			and type(reduceSec) == "number"
+			and reduceSec == reduceSec
+			and reduceSec > 0
+		then
+			fsmState = CombatActionFSM.reduceSkillCooldowns(fsmState, reduceSec)
+		end
+		return
+	end
 	local settings = ClientSettingsStore.get()
 	local isLocalAttacker = body.attackerUserId == player.UserId
 	local isLocalDefender = body.targetUserId == player.UserId
@@ -2506,7 +2712,14 @@ local function onHitBroadcast(payload: unknown)
 			CameraShakeDriver.triggerPreset("Heavy")
 			CameraShakeDriver.triggerFovPunch("Heavy")
 		elseif not alreadyPredicted then
-			if moveHitstop ~= nil then
+			if body.isFieldMob == true then
+				local capped = CombatFeelRules.resolveFieldMobHitstop(
+					if moveHitstop ~= nil then moveHitstop else 0,
+					loaded.fieldMobHitstopSec,
+					settings.reducedVfx
+				)
+				applyHitstop(CombatFeelRules.getHitstopForSeconds(capped, false))
+			elseif moveHitstop ~= nil then
 				local zone: "Weak" | "Normal" = if body.isWeakPoint == true then "Weak" else "Normal"
 				applyHitstop(
 					CombatFeelRules.getHitstopForHitZone(moveHitstop, zone, false, isCrit, settings.reducedVfx)
@@ -2524,6 +2737,9 @@ local function onHitBroadcast(payload: unknown)
 			-- Upgrade local hit with extra crit punch when server confirms a critical strike.
 			CameraShakeDriver.triggerFovPunch("Medium")
 		end
+	end
+	if isLocalAttacker then
+		Present.showOverdriveFeedback(body)
 	end
 	if isLocalDefender then
 		Present.triggerShake("PlayerDamaged")
@@ -2682,7 +2898,7 @@ end))
 ContextActionService:BindActionAtPriority(
 	"WildHunterCombatDodge",
 	function(_actionName: string, state: Enum.UserInputState, _input: InputObject)
-		if not isCarryingCage() and player:GetAttribute("DummyAutoTraining") == true then
+		if player:GetAttribute("DummyAutoTraining") == true then
 			return Enum.ContextActionResult.Pass
 		end
 		if UserInputService:GetFocusedTextBox() ~= nil then
@@ -2695,10 +2911,12 @@ ContextActionService:BindActionAtPriority(
 	end,
 	false,
 	Enum.ContextActionPriority.High.Value,
-	Enum.KeyCode.Space
+	Enum.KeyCode.LeftShift
 )
 
 Hud.track(player.CharacterAdded:Connect(function(character: Model)
+	VfxManager.setCharacterAura(character, nil)
+	Present.jumpLocked = false
 	preferredWalkSpeed = nil
 	stopTrack()
 	stopCarryTrack()
@@ -2971,6 +3189,12 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 		flashHighlight.Enabled = false
 	end
 	local humanoid, rootPart = currentBody()
+	Present.syncJumpLock(humanoid)
+	if attackHeld and Present.isAirborne(humanoid, rootPart) then
+		attackHeld = false
+		chargeArmed = false
+		heldInput = nil
+	end
 	local liveBoss, liveBossRoot = findLiveBoss(if rootPart ~= nil then rootPart.Position else nil)
 	if liveBoss ~= audioState.observedBossModel then
 		audioState.observedBossModel = liveBoss
@@ -3000,6 +3224,7 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 		end
 	end
 	Present.updateBossCameraFade(liveBoss, liveBossRoot)
+	Present.syncCharacterAuras()
 	updateCarryClip(humanoid)
 	updateStanceClip(humanoid)
 	if hitstopActive then
@@ -3122,6 +3347,7 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 		end
 	else
 		applyMovement(humanoid, rootPart, stepped, dt)
+		Present.applySkill1SoftStop(rootPart, liveBoss, liveBossRoot, dt)
 	end
 	Present.applyBossSoftBody(humanoid, rootPart, liveBoss, liveBossRoot, dt)
 	CameraShakeDriver.step(dt, humanoid)
@@ -3136,6 +3362,12 @@ local function cleanup()
 	cleaned = true
 	player:SetAttribute("CombatDodging", false)
 	shownDodging = false
+	local cleanupHumanoid = currentBody()
+	if cleanupHumanoid ~= nil then
+		cleanupHumanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+	end
+	Present.jumpLocked = false
+	Hud.syncDefaultTouchJump(false)
 	audioState.observedBossModel = nil
 	audioState.lastObservedBossMarkerSeq = 0
 	stopInputMode()

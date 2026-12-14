@@ -412,4 +412,110 @@ return function(t: any)
 		assert.equal(second.state.phase, "Idle")
 		assert.near(first.displacement.z + second.displacement.z, 11, 1e-4)
 	end)
+
+	t.test("cancels allowed skills at HitEndSec and keeps Normal1/Normal2 on recovery", function()
+		local cancelConfig = withMove(config, "Normal1", { cancelToSlots = { "Dodge", "Tackle" } })
+		cancelConfig = withMove(cancelConfig, "Normal2", { cancelToSlots = { "Dodge", "Tackle" } })
+		cancelConfig = withMove(cancelConfig, "Normal3", { cancelToSlots = { "Dodge", "Skill1", "Skill2", "Special" } })
+		cancelConfig = withMove(cancelConfig, "Charge2", { cancelToSlots = { "Dodge", "Skill1", "Skill2", "Special" } })
+		cancelConfig = withMove(cancelConfig, "Skill1", { cancelToSlots = { "Dodge", "Skill2", "Special" } })
+		cancelConfig = withMove(cancelConfig, "Skill2", { cancelToSlots = { "Dodge", "Skill1", "Special" } })
+		cancelConfig = withMove(cancelConfig, "Special", { cancelToSlots = { "Dodge", "Skill1", "Skill2" } })
+
+		local function comboToNormal3(cfg: any, gauge: number): any
+			local state = CombatActionFSM.createInitial(dirZ(), 0)
+			state.combatGauge = gauge
+			local first = press(state, cfg, "NormalAttack", dirZ())
+			local second = press(CombatActionFSM.step(first, cfg, 0.5).state, cfg, "NormalAttack", dirZ())
+			return press(CombatActionFSM.step(second, cfg, 0.5).state, cfg, "NormalAttack", dirZ())
+		end
+
+		local normal1 = press(CombatActionFSM.createInitial(dirZ(), 0), cancelConfig, "NormalAttack", dirZ())
+		local normal1HitEnd = CombatActionFSM.step(normal1, cancelConfig, 0.4).state
+		local blockedNormal1 = press(normal1HitEnd, cancelConfig, "Skill1", dirX())
+		assert.equal(blockedNormal1.activeMove, "Normal1")
+		assert.equal(blockedNormal1.buffered, nil)
+
+		local first = press(CombatActionFSM.createInitial(dirZ(), 0), cancelConfig, "NormalAttack", dirZ())
+		local normal2 =
+			press(CombatActionFSM.step(first, cancelConfig, 0.5).state, cancelConfig, "NormalAttack", dirZ())
+		local normal2HitEnd = CombatActionFSM.step(normal2, cancelConfig, 0.4).state
+		local blockedNormal2 = press(normal2HitEnd, cancelConfig, "Special", dirX())
+		assert.equal(blockedNormal2.activeMove, "Normal2")
+
+		local third = comboToNormal3(cancelConfig, 100)
+		assert.equal(third.activeMove, "Normal3")
+		local tooEarly = CombatActionFSM.step(third, cancelConfig, 0.15).state
+		local ignored = press(tooEarly, cancelConfig, "Skill1", dirX())
+		assert.equal(ignored.activeMove, "Normal3")
+		assert.equal(ignored.buffered, nil)
+
+		local primed = CombatActionFSM.step(third, cancelConfig, 0.25).state
+		local buffered = press(primed, cancelConfig, "Skill1", dirX())
+		assert.equal(buffered.activeMove, "Normal3")
+		assert.truthy(buffered.buffered ~= nil)
+		assert.equal(buffered.buffered.inputType, "Skill1")
+		local cancelled = CombatActionFSM.step(buffered, cancelConfig, 0.15)
+		assert.equal(cancelled.state.activeMove, "Skill1")
+		assert.near(cancelled.state.phaseElapsed, 0, 1e-4)
+		assert.truthy(hasEvent(cancelled.events, "MoveEnded"))
+		assert.truthy(hasEvent(cancelled.events, "MoveStarted:Skill1"))
+
+		local atHitEnd = CombatActionFSM.step(third, cancelConfig, 0.4).state
+		local skillCancel, skillEvents = CombatActionFSM.submitInput(atHitEnd, cancelConfig, "Skill2", dirX())
+		assert.equal(skillCancel.activeMove, "Skill2")
+		assert.truthy(hasEvent(skillEvents, "MoveStarted:Skill2"))
+
+		local specialCancel = press(atHitEnd, cancelConfig, "Special", dirX())
+		assert.equal(specialCancel.activeMove, "Special")
+		assert.equal(specialCancel.combatGauge, 0)
+
+		local broke = comboToNormal3(cancelConfig, 50)
+		local brokeHitEnd = CombatActionFSM.step(broke, cancelConfig, 0.4).state
+		local deniedSpecial = press(brokeHitEnd, cancelConfig, "Special", dirX())
+		assert.equal(deniedSpecial.activeMove, "Normal3")
+		assert.equal(deniedSpecial.combatGauge, 50)
+
+		local skill1 = press(CombatActionFSM.createInitial(dirZ(), 0), cancelConfig, "Skill1", dirZ())
+		local skill1HitEnd = CombatActionFSM.step(skill1, cancelConfig, 0.4).state
+		assert.equal(press(skill1HitEnd, cancelConfig, "Skill2", dirX()).activeMove, "Skill2")
+		assert.equal(press(skill1HitEnd, cancelConfig, "Skill1", dirX()).activeMove, "Skill1")
+		local cooledSkill1 = CombatActionFSM.step(skill1, cancelConfig, 6).state
+		assert.equal(cooledSkill1.phase, "Idle")
+		local skill2 = press(cooledSkill1, cancelConfig, "Skill2", dirZ())
+		local skill2HitEnd = CombatActionFSM.step(skill2, cancelConfig, 0.4).state
+		assert.equal(press(skill2HitEnd, cancelConfig, "Skill1", dirX()).activeMove, "Skill1")
+		local deniedRepeat = press(skill2HitEnd, cancelConfig, "Skill2", dirX())
+		assert.equal(deniedRepeat.activeMove, "Skill2")
+
+		local charged = press(CombatActionFSM.createInitial(dirZ(), 0), cancelConfig, "ChargeStart", dirZ())
+		charged = CombatActionFSM.step(charged, cancelConfig, 1.35).state
+		local charge2 = press(charged, cancelConfig, "ChargeRelease", dirZ())
+		assert.equal(charge2.activeMove, "Charge2")
+		local chargeHitEnd = CombatActionFSM.step(charge2, cancelConfig, 0.4).state
+		assert.equal(press(chargeHitEnd, cancelConfig, "Skill1", dirX()).activeMove, "Skill1")
+
+		assert.truthy(CombatActionFSM.isMaxChargeSlot(cancelConfig, "Charge2"))
+		assert.falsy(CombatActionFSM.isMaxChargeSlot(cancelConfig, "Charge1"))
+		local withCharge3 = table.clone(cancelConfig)
+		local chargeMoves = table.clone(cancelConfig.moves)
+		chargeMoves.Charge3 = makeMove("Charge3", 9.5, 0, 2.05, 0, 55)
+		withCharge3.moves = chargeMoves
+		assert.truthy(CombatActionFSM.isMaxChargeSlot(withCharge3, "Charge3"))
+		assert.falsy(CombatActionFSM.isMaxChargeSlot(withCharge3, "Charge2"))
+
+		local cooling = CombatActionFSM.createInitial(dirZ(), 10)
+		cooling.skill1CooldownEnd = 14
+		cooling.skill2CooldownEnd = 12
+		local reduced = CombatActionFSM.reduceSkillCooldowns(cooling, 1.5)
+		assert.equal(cooling.skill1CooldownEnd, 14)
+		assert.equal(reduced.skill1CooldownEnd, 12.5)
+		assert.equal(reduced.skill2CooldownEnd, 10.5)
+		local clamped = CombatActionFSM.reduceSkillCooldowns(cooling, 9)
+		assert.equal(clamped.skill1CooldownEnd, 10)
+		assert.equal(clamped.skill2CooldownEnd, 10)
+		local ignoredReduce = CombatActionFSM.reduceSkillCooldowns(cooling, 0 / 0)
+		assert.equal(ignoredReduce.skill1CooldownEnd, 14)
+		assert.equal(CombatActionFSM.reduceSkillCooldowns(cooling, 0).skill2CooldownEnd, 12)
+	end)
 end

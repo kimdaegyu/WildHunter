@@ -817,4 +817,59 @@ function CombatFeelRules.resolveBossMarkerCue(markerKind: string?, param: string
 	return nil, nil
 end
 
+local DEFAULT_FIELD_HITSTOP_CAP_SEC = 0.025
+local DEFAULT_SOFT_STOP_MARGIN_STUDS = 5.5
+
+-- Clamps field normal mob hitstop to fieldCapSec so wide cleaves stay fluid.
+function CombatFeelRules.resolveFieldMobHitstop(baseSec: number, fieldCapSec: number, reducedVfx: boolean): number
+	if type(baseSec) ~= "number" or not isFinite(baseSec) or baseSec <= 0 then
+		return 0
+	end
+	local cap = fieldCapSec
+	if type(cap) ~= "number" or not isFinite(cap) or cap <= 0 then
+		cap = DEFAULT_FIELD_HITSTOP_CAP_SEC
+	end
+	local duration = baseSec
+	if reducedVfx == true then
+		duration *= REDUCED_HITSTOP_FACTOR
+	end
+	if duration > cap then
+		duration = cap
+	end
+	if duration < 0 then
+		return 0
+	end
+	return duration
+end
+
+-- Remaining lunge distance for a gap-closer approaching a target along the facing ray.
+-- Stops stopMarginStuds (default 5.5) in front of the target; never negative.
+function CombatFeelRules.computeSoftStopMoveDist(
+	desiredDist: number,
+	targetForwardDist: number?,
+	stopMarginStuds: number?
+): number
+	if type(desiredDist) ~= "number" or not isFinite(desiredDist) or desiredDist <= 0 then
+		return 0
+	end
+	if type(targetForwardDist) ~= "number" or not isFinite(targetForwardDist) or targetForwardDist <= 0 then
+		return desiredDist
+	end
+	local margin = stopMarginStuds
+	if type(margin) ~= "number" or not isFinite(margin) or margin < 0 then
+		margin = DEFAULT_SOFT_STOP_MARGIN_STUDS
+	end
+	if targetForwardDist > desiredDist + margin then
+		return desiredDist
+	end
+	local remaining = targetForwardDist - margin
+	if remaining < 0 then
+		return 0
+	end
+	if remaining > desiredDist then
+		return desiredDist
+	end
+	return remaining
+end
+
 return CombatFeelRules

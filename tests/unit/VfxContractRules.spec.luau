@@ -18,6 +18,10 @@ local EXPECTED_NAMES = {
 	"VFX_Seal_TailShackle",
 	"VFX_Player_Hit",
 	"VFX_Player_LaunchDust",
+	"VFX_Buff_Overdrive_Greatsword",
+	"VFX_Buff_Overdrive_Hammer",
+	"VFX_Buff_Overdrive_DualBlades",
+	"VFX_Buff_Overdrive_Staff",
 	"VFX_Weapon_Trail_Greatsword",
 	"VFX_Weapon_Trail_Hammer",
 	"VFX_Weapon_Trail_DualBlades",
@@ -52,9 +56,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("manifest has the 24 unique Zone 1 VFX with spec categories", function()
+	t.test("manifest has the 28 unique Zone 1 VFX with spec categories", function()
 		local manifest = VfxContractRules.defaultZone1VfxManifest()
-		assert.equal(#manifest, 24)
+		assert.equal(#manifest, 28)
 		local seen: { [string]: boolean } = {}
 		local counts: { [string]: number } = {}
 		for index, item in ipairs(manifest) do
@@ -71,7 +75,7 @@ return function(t: any)
 				assert.equal(item.essential, true)
 			end
 		end
-		assert.equal(counts.CombatHit, 7)
+		assert.equal(counts.CombatHit, 11)
 		assert.equal(counts.WeaponTrail, 4)
 		assert.equal(counts.Telegraph, 3)
 		assert.equal(counts.World, 10)
@@ -84,7 +88,7 @@ return function(t: any)
 		first[1].vfxName = "Mutated"
 		table.remove(first, 2)
 		local second = VfxContractRules.defaultZone1VfxManifest()
-		assert.equal(#second, 24)
+		assert.equal(#second, 28)
 		assert.equal(second[1].vfxName, "VFX_Hit_Normal")
 		assert.equal(second[2].vfxName, "VFX_Hit_Crit")
 	end)
@@ -478,5 +482,65 @@ return function(t: any)
 				owner[id] = fileName
 			end
 		end
+	end)
+
+	t.test("overdrive body auras resolve palettes, reduced rates, and reject unknown names", function()
+		local names = {
+			"VFX_Buff_Overdrive_Greatsword",
+			"VFX_Buff_Overdrive_Hammer",
+			"VFX_Buff_Overdrive_DualBlades",
+			"VFX_Buff_Overdrive_Staff",
+		}
+		local expected = {
+			VFX_Buff_Overdrive_Greatsword = {
+				primary = { r = 255, g = 96, b = 48 },
+				rim = { r = 255, g = 196, b = 64 },
+			},
+			VFX_Buff_Overdrive_Hammer = {
+				primary = { r = 255, g = 190, b = 40 },
+				rim = { r = 255, g = 235, b = 140 },
+			},
+			VFX_Buff_Overdrive_DualBlades = {
+				primary = { r = 56, g = 216, b = 255 },
+				rim = { r = 180, g = 120, b = 255 },
+			},
+			VFX_Buff_Overdrive_Staff = {
+				primary = { r = 176, g = 96, b = 255 },
+				rim = { r = 96, g = 235, b = 255 },
+			},
+		}
+		local manifest = VfxContractRules.defaultZone1VfxManifest()
+		local byName: { [string]: VfxContractRules.VfxManifestEntry } = {}
+		for _, item in ipairs(manifest) do
+			byName[item.vfxName] = item
+		end
+		for _, name in ipairs(names) do
+			local entry = byName[name]
+			assert.truthy(entry ~= nil, name)
+			assert.equal(entry.category, "CombatHit")
+			assert.equal(entry.essential, true)
+			assert.equal(entry.defaultLifetimeSec, 4.5)
+			assert.equal(entry.minCooldownSec, 0)
+			local full = VfxContractRules.resolveCharacterAuraSpec(name, false)
+			assert.truthy(full ~= nil)
+			assert.equal(full.vfxName, name)
+			assert.equal(full.primaryColor.r, expected[name].primary.r)
+			assert.equal(full.primaryColor.g, expected[name].primary.g)
+			assert.equal(full.primaryColor.b, expected[name].primary.b)
+			assert.equal(full.rimColor.r, expected[name].rim.r)
+			assert.equal(full.rimColor.g, expected[name].rim.g)
+			assert.equal(full.rimColor.b, expected[name].rim.b)
+			assert.equal(full.particleRate, 24)
+			assert.equal(full.essential, true)
+			assert.truthy(full.fillTransparency >= 0 and full.fillTransparency <= 1)
+			local reduced = VfxContractRules.resolveCharacterAuraSpec(name, true)
+			assert.truthy(reduced ~= nil)
+			assert.equal(reduced.particleRate, 8)
+			assert.equal(reduced.primaryColor.r, expected[name].primary.r)
+		end
+		assert.equal(VfxContractRules.resolveCharacterAuraSpec("", false), nil)
+		assert.equal(VfxContractRules.resolveCharacterAuraSpec("   ", false), nil)
+		assert.equal(VfxContractRules.resolveCharacterAuraSpec("VFX_Nope", false), nil)
+		assert.equal(VfxContractRules.resolveCharacterAuraSpec(nil :: any, false), nil)
 	end)
 end

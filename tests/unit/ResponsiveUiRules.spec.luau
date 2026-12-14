@@ -307,12 +307,11 @@ return function(t: any)
 				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
 				{ name = "equipmentModal", rect = equipment.equipmentModal },
 			}
+			-- Centered roster modal overlays the reserved Bottom-Right jump/combat zone.
 			local modalReserved = {
 				{ name = "topStatus", rect = lobby.topStatus },
 				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
 				{ name = "rightActionRail", rect = lobby.rightActionRail },
-				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
-				{ name = "touchPad", rect = combat.touchPad },
 				{ name = "topLeftAction", rect = dungeon.topLeftAction },
 				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
 				{ name = "openButton", rect = pen.openButton },
@@ -492,6 +491,173 @@ return function(t: any)
 					ResponsiveUiRules.rectsOverlap(dungeon.bossCallout, entry.rect),
 					device.name .. " overlap: bossCallout vs " .. entry.name
 				)
+			end
+		end
+	end)
+
+	t.test("keeps the 7-button mobile touch arc inside the jump zone with 12px clearance on every device", function()
+		local function strictlyInside(inner: ResponsiveUiRules.Rect, outer: ResponsiveUiRules.Rect): boolean
+			return inner.x > outer.x
+				and inner.y > outer.y
+				and inner.x + inner.w < outer.x + outer.w
+				and inner.y + inner.h < outer.y + outer.h
+		end
+
+		local function buttonClearance(a: ResponsiveUiRules.Rect, b: ResponsiveUiRules.Rect): number
+			if ResponsiveUiRules.rectsOverlap(a, b) then
+				return 0
+			end
+			local dx = 0
+			if a.x + a.w < b.x then
+				dx = b.x - (a.x + a.w)
+			elseif b.x + b.w < a.x then
+				dx = a.x - (b.x + b.w)
+			end
+			local dy = 0
+			if a.y + a.h < b.y then
+				dy = b.y - (a.y + a.h)
+			elseif b.y + b.h < a.y then
+				dy = a.y - (b.y + b.h)
+			end
+			if dx > 0 and dy > 0 then
+				return math.sqrt(dx * dx + dy * dy)
+			end
+			return math.max(dx, dy)
+		end
+
+		assert.equal(ResponsiveUiRules.LOBBY_HUD.mobileJumpWidth, 440)
+		assert.equal(ResponsiveUiRules.LOBBY_HUD.mobileJumpHeight, 356)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchPadWidth, 400)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchPadHeight, 330)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchPadMarginX, 20)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchPadMarginY, 18)
+
+		local originPad = { x = 0, y = 0, w = 400, h = 330 }
+		local originButtons = ResponsiveUiRules.computeMobileTouchButtons(originPad)
+		assert.equal(originButtons.attack.x, 272)
+		assert.equal(originButtons.attack.y, 202)
+		assert.equal(originButtons.attack.w, 116)
+		assert.equal(originButtons.attack.h, 116)
+		assert.equal(originButtons.jump.x, 300)
+		assert.equal(originButtons.jump.y, 100)
+		assert.equal(originButtons.jump.w, 86)
+		assert.equal(originButtons.jump.h, 86)
+		assert.equal(originButtons.special.x, 300)
+		assert.equal(originButtons.special.y, 6)
+		assert.equal(originButtons.special.w, 82)
+		assert.equal(originButtons.special.h, 82)
+		assert.equal(originButtons.dodge.x, 170)
+		assert.equal(originButtons.dodge.y, 230)
+		assert.equal(originButtons.dodge.w, 86)
+		assert.equal(originButtons.dodge.h, 86)
+		assert.equal(originButtons.skill1.x, 184)
+		assert.equal(originButtons.skill1.y, 132)
+		assert.equal(originButtons.skill1.w, 76)
+		assert.equal(originButtons.skill1.h, 76)
+		assert.equal(originButtons.skill2.x, 206)
+		assert.equal(originButtons.skill2.y, 36)
+		assert.equal(originButtons.skill2.w, 76)
+		assert.equal(originButtons.skill2.h, 76)
+		assert.equal(originButtons.tackle.x, 82)
+		assert.equal(originButtons.tackle.y, 242)
+		assert.equal(originButtons.tackle.w, 72)
+		assert.equal(originButtons.tackle.h, 72)
+
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local combat = ResponsiveUiRules.computeCombatHudLayout(m)
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+			local equipment = ResponsiveUiRules.computeEquipmentHudLayout(m)
+			local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
+			local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
+			local buttons = ResponsiveUiRules.computeMobileTouchButtons(combat.touchPad)
+			local buttonList = {
+				{ name = "attack", rect = buttons.attack },
+				{ name = "jump", rect = buttons.jump },
+				{ name = "dodge", rect = buttons.dodge },
+				{ name = "skill1", rect = buttons.skill1 },
+				{ name = "skill2", rect = buttons.skill2 },
+				{ name = "special", rect = buttons.special },
+				{ name = "tackle", rect = buttons.tackle },
+			}
+			local reserved = {
+				{ name = "topStatus", rect = lobby.topStatus },
+				{ name = "offlineBanner", rect = lobby.offlineBanner },
+				{ name = "dummyAutoBanner", rect = lobby.dummyAutoBanner },
+				{ name = "carryBar", rect = lobby.carryBar },
+				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "rightActionRail", rect = lobby.rightActionRail },
+				{ name = "bottomHotbar", rect = combat.bottomHotbar },
+				{ name = "topLeftAction", rect = dungeon.topLeftAction },
+				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "bossCallout", rect = dungeon.bossCallout },
+				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
+				{ name = "penOpenButton", rect = pen.openButton },
+				{ name = "settingsOpenButton", rect = settings.openButton },
+			}
+
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(lobby.mobileJumpZone, m.virtualWidth, m.virtualHeight),
+				device.name .. " jump zone inside canvas"
+			)
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(combat.touchPad, m.virtualWidth, m.virtualHeight),
+				device.name .. " touch pad inside canvas"
+			)
+			assert.truthy(
+				strictlyInside(combat.touchPad, lobby.mobileJumpZone),
+				device.name .. " touch pad in jump zone"
+			)
+			assert.truthy(lobby.mobileJumpZone.y / m.virtualHeight >= 0.66 - 1e-4, device.name .. " jump zone Y")
+			assert.truthy(combat.touchPad.y / m.virtualHeight >= 0.66 - 1e-4, device.name .. " touch pad Y")
+
+			for _, reservedEntry in reserved do
+				assert.falsy(
+					ResponsiveUiRules.rectsOverlap(lobby.mobileJumpZone, reservedEntry.rect),
+					device.name .. " overlap: mobileJumpZone vs " .. reservedEntry.name
+				)
+				assert.falsy(
+					ResponsiveUiRules.rectsOverlap(combat.touchPad, reservedEntry.rect),
+					device.name .. " overlap: touchPad vs " .. reservedEntry.name
+				)
+			end
+
+			for _, button in buttonList do
+				assert.truthy(
+					strictlyInside(button.rect, combat.touchPad),
+					device.name .. " inside pad: " .. button.name
+				)
+				assert.truthy(
+					strictlyInside(button.rect, lobby.mobileJumpZone),
+					device.name .. " inside jump zone: " .. button.name
+				)
+				assert.truthy(
+					ResponsiveUiRules.rectInsideCanvas(button.rect, m.virtualWidth, m.virtualHeight),
+					device.name .. " inside canvas: " .. button.name
+				)
+				for _, reservedEntry in reserved do
+					assert.falsy(
+						ResponsiveUiRules.rectsOverlap(button.rect, reservedEntry.rect),
+						device.name .. " overlap: " .. button.name .. " vs " .. reservedEntry.name
+					)
+				end
+			end
+
+			for i = 1, #buttonList do
+				for j = i + 1, #buttonList do
+					local clearance = buttonClearance(buttonList[i].rect, buttonList[j].rect)
+					assert.truthy(
+						clearance >= 12 - 1e-4,
+						device.name
+							.. " clearance "
+							.. buttonList[i].name
+							.. " vs "
+							.. buttonList[j].name
+							.. " = "
+							.. tostring(clearance)
+					)
+				end
 			end
 		end
 	end)

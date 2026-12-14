@@ -31,6 +31,9 @@ export type CombatantState = {
 	skill2CooldownEnd: number,
 	lastAttackSerial: number,
 	consumedHitTicks: { [number]: boolean },
+	fullChargeBuffUntil: number, -- 0 when inactive
+	fullChargeBuffMult: number, -- 1 when inactive
+	fullChargeBuffVfx: string, -- "" when inactive
 }
 
 export type CombatEquipmentStats = {
@@ -74,6 +77,12 @@ export type HitValidationResult = {
 	impactType: string,
 	knockbackDist: number,
 	launchHeight: number,
+	fullChargeBuffTriggered: boolean, -- true when THIS hit activated/refreshed the full-charge buff
+	fullChargeBuffApplied: boolean, -- true when THIS hit's damage was multiplied by an active buff
+	fullChargeBuffMult: number, -- active multiplier after resolving this hit (1 when inactive)
+	fullChargeBuffUntil: number, -- expiry timestamp after resolving this hit (0 when inactive)
+	fullChargeBuffVfx: string, -- active VFX name after resolving this hit ("" when inactive)
+	isOverdriveFinish: boolean, -- true when moveSlot == "Special" and fullChargeBuffApplied == true
 }
 
 local function isWeapon(value: string): boolean
@@ -144,6 +153,30 @@ local function hasConsumedTick(state: CombatantState): boolean
 	return false
 end
 
+local function buffUntilOf(state: CombatantState): number
+	local value = state.fullChargeBuffUntil
+	if not isFinite(value) then
+		return 0
+	end
+	return value
+end
+
+local function buffMultOf(state: CombatantState): number
+	local value = state.fullChargeBuffMult
+	if not isFinite(value) or value < 1 then
+		return 1
+	end
+	return value
+end
+
+local function buffVfxOf(state: CombatantState): string
+	local value = state.fullChargeBuffVfx
+	if type(value) ~= "string" then
+		return ""
+	end
+	return value
+end
+
 local function copyState(state: CombatantState): CombatantState
 	return {
 		weaponType = state.weaponType,
@@ -154,6 +187,9 @@ local function copyState(state: CombatantState): CombatantState
 		skill2CooldownEnd = state.skill2CooldownEnd,
 		lastAttackSerial = serialOf(state),
 		consumedHitTicks = copyTicks(state.consumedHitTicks),
+		fullChargeBuffUntil = buffUntilOf(state),
+		fullChargeBuffMult = buffMultOf(state),
+		fullChargeBuffVfx = buffVfxOf(state),
 	}
 end
 
@@ -173,6 +209,12 @@ local function reject(state: CombatantState, reason: string): HitValidationResul
 		impactType = "Light",
 		knockbackDist = 0,
 		launchHeight = 0,
+		fullChargeBuffTriggered = false,
+		fullChargeBuffApplied = false,
+		fullChargeBuffMult = 1,
+		fullChargeBuffUntil = 0,
+		fullChargeBuffVfx = "",
+		isOverdriveFinish = false,
 	}
 end
 
@@ -197,6 +239,9 @@ function CombatSessionDomain.createState(weaponType: CombatActionFSM.WeaponType?
 		skill2CooldownEnd = 0,
 		lastAttackSerial = 0,
 		consumedHitTicks = {},
+		fullChargeBuffUntil = 0,
+		fullChargeBuffMult = 1,
+		fullChargeBuffVfx = "",
 	}
 end
 
@@ -209,6 +254,9 @@ function CombatSessionDomain.switchWeapon(state: CombatantState, weaponType: str
 		nextState.weaponType = weaponType :: CombatActionFSM.WeaponType
 		nextState.combatGauge = 0
 	end
+	nextState.fullChargeBuffUntil = 0
+	nextState.fullChargeBuffMult = 1
+	nextState.fullChargeBuffVfx = ""
 	return true, nextState
 end
 
@@ -409,11 +457,55 @@ function CombatSessionDomain.validateAndResolveHit(
 		launchHeight = finiteNonNeg(move.launchHeight, 0)
 	end
 
+	local damage = hit.damage
+	local isMaxCharge = CombatActionFSM.isMaxChargeSlot(config, moveSlot)
+	local buffActive = not isMaxCharge
+		and nextState.fullChargeBuffUntil > input.now
+		and nextState.fullChargeBuffMult > 1
+	local fullChargeBuffApplied = false
+	local isOverdriveFinish = false
+	if buffActive and not hit.evaded then
+		damage = finiteOutput(damage * nextState.fullChargeBuffMult)
+		partBreakDamage = finiteOutput(partBreakDamage * nextState.fullChargeBuffMult)
+		fullChargeBuffApplied = true
+		if moveSlot == "Special" then
+			isOverdriveFinish = true
+		end
+	end
+
+	local fullChargeBuffTriggered = false
+	local weaponBuffSec = finiteNonNeg(stats.fullChargeBuffSec, 0)
+	local weaponBuffMult = stats.fullChargeBuffMult
+	if not isFinite(weaponBuffMult) or weaponBuffMult < 1 then
+		weaponBuffMult = 1
+	end
+	local weaponBuffVfx = if type(stats.fullChargeBuffVfx) == "string" then stats.fullChargeBuffVfx else ""
+	if isMaxCharge and not hit.evaded and weaponBuffSec > 0 and weaponBuffMult > 1 then
+		nextState.fullChargeBuffUntil = input.now + weaponBuffSec
+		nextState.fullChargeBuffMult = weaponBuffMult
+		nextState.fullChargeBuffVfx = weaponBuffVfx
+		fullChargeBuffTriggered = true
+	end
+	if not fullChargeBuffTriggered and nextState.fullChargeBuffUntil <= input.now then
+		nextState.fullChargeBuffUntil = 0
+		nextState.fullChargeBuffMult = 1
+		nextState.fullChargeBuffVfx = ""
+	end
+
+	local reportedMult = 1
+	local reportedUntil = 0
+	local reportedVfx = ""
+	if nextState.fullChargeBuffUntil > input.now and nextState.fullChargeBuffMult > 1 then
+		reportedMult = nextState.fullChargeBuffMult
+		reportedUntil = nextState.fullChargeBuffUntil
+		reportedVfx = nextState.fullChargeBuffVfx
+	end
+
 	return {
 		accepted = true,
 		reason = nil,
 		nextState = nextState,
-		damage = hit.damage,
+		damage = damage,
 		isCritical = hit.isCritical,
 		evaded = hit.evaded,
 		stunDamage = stunDamage,
@@ -424,7 +516,35 @@ function CombatSessionDomain.validateAndResolveHit(
 		impactType = impactType,
 		knockbackDist = knockbackDist,
 		launchHeight = launchHeight,
+		fullChargeBuffTriggered = fullChargeBuffTriggered,
+		fullChargeBuffApplied = fullChargeBuffApplied,
+		fullChargeBuffMult = reportedMult,
+		fullChargeBuffUntil = reportedUntil,
+		fullChargeBuffVfx = reportedVfx,
+		isOverdriveFinish = isOverdriveFinish,
 	}
+end
+
+function CombatSessionDomain.applyFieldKillCooldownReduce(
+	state: CombatantState,
+	now: number,
+	killCount: number,
+	reducePerKillSec: number
+): CombatantState
+	local nextState = copyState(state)
+	if not isFinite(now) or not isFinite(killCount) or not isFinite(reducePerKillSec) then
+		return nextState
+	end
+	if killCount <= 0 or reducePerKillSec <= 0 then
+		return nextState
+	end
+	local reduceSec = killCount * reducePerKillSec
+	if not isFinite(reduceSec) or reduceSec <= 0 then
+		return nextState
+	end
+	nextState.skill1CooldownEnd = math.max(now, nextState.skill1CooldownEnd - reduceSec)
+	nextState.skill2CooldownEnd = math.max(now, nextState.skill2CooldownEnd - reduceSec)
+	return nextState
 end
 
 return CombatSessionDomain

@@ -191,7 +191,7 @@ return function(t: any)
 			if mob.mobId ~= anchor.mobId then
 				local homeDist = distance(hunter.x, hunter.z, mob.homeX, mob.homeZ)
 				local mobDist = distance(hunter.x, hunter.z, mob.x, mob.z)
-				if homeDist <= 85 and mobDist <= 55 and mobDist > 1 then
+				if homeDist <= 85 and mobDist <= 55 and mobDist > 8 then
 					chaserId = mob.mobId
 					chaserStart = mobDist
 					break
@@ -374,5 +374,124 @@ return function(t: any)
 		assert.equal(restored.mobs[mossMob.mobId].maxHp, moss.baseHp)
 		assert.near(restored.mobs[mossMob.mobId].hp / restored.mobs[mossMob.mobId].maxHp, beforeRatio, 0.02)
 		assert.near(four.fieldMobScaling.maxHp, woundedMax, 1e-6)
+	end)
+
+	t.test("B1F packs spawn clumped inside the hunt zone and outside every safe zone", function()
+		assert.equal(FieldMobDomain.PACK_TARGET_SIZE, 6)
+		assert.equal(FieldMobDomain.PACK_RADIUS_STUDS, 12)
+		assert.equal(FieldMobDomain.PACK_AGGRO_RADIUS_STUDS, 24)
+		local spawned = FieldMobDomain.createFloorSwarm(floorCfg, dungeon)
+		assert.equal(#spawned.mobs, 16)
+		local layout =
+			DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, dungeon.dungeonSizeStuds, {
+				bossArenaDiameter = floorCfg.bossArenaDiameter,
+				portalToBossDist = floorCfg.portalToBossDist,
+			})
+		local neighborRadius = 2 * FieldMobDomain.PACK_RADIUS_STUDS
+		for _, mob in spawned.mobs do
+			assert.truthy(DungeonLayoutRules.isInFieldHuntZone(mob.x, mob.z, layout))
+			assert.falsy(DungeonLayoutRules.isSafeFromFieldMobs(mob.x, mob.z, layout))
+			assert.equal(mob.homeX, mob.x)
+			assert.equal(mob.homeZ, mob.z)
+			local neighbors = 0
+			for _, other in spawned.mobs do
+				if other.mobId ~= mob.mobId and distance(mob.x, mob.z, other.x, other.z) <= neighborRadius then
+					neighbors += 1
+				end
+			end
+			assert.truthy(neighbors >= 2, "mob " .. tostring(mob.mobId) .. " neighbors " .. tostring(neighbors))
+		end
+
+		local tiny = FieldMobDomain.createCustomSwarm(floorCfg, dungeon, { { monsterId = moss.id, count = 1 } })
+		assert.equal(#tiny.mobs, 1)
+		assert.truthy(DungeonLayoutRules.isInFieldHuntZone(tiny.mobs[1].x, tiny.mobs[1].z, layout))
+		assert.falsy(DungeonLayoutRules.isSafeFromFieldMobs(tiny.mobs[1].x, tiny.mobs[1].z, layout))
+		local small = FieldMobDomain.createCustomSwarm(floorCfg, dungeon, { { monsterId = moss.id, count = 3 } })
+		assert.equal(#small.mobs, 3)
+		for _, mob in small.mobs do
+			assert.truthy(DungeonLayoutRules.isInFieldHuntZone(mob.x, mob.z, layout))
+			assert.falsy(DungeonLayoutRules.isSafeFromFieldMobs(mob.x, mob.z, layout))
+		end
+
+		for _, count in { 100, 150 } do
+			local packed =
+				FieldMobDomain.createCustomSwarm(floorCfg, dungeon, { { monsterId = moss.id, count = count } })
+			assert.equal(#packed.mobs, count)
+			for _, mob in packed.mobs do
+				assert.truthy(DungeonLayoutRules.isInFieldHuntZone(mob.x, mob.z, layout), "count " .. tostring(count))
+				assert.falsy(DungeonLayoutRules.isSafeFromFieldMobs(mob.x, mob.z, layout), "count " .. tostring(count))
+			end
+		end
+	end)
+
+	t.test("wide pack cleave chains aggro to nearby unhit members and leaves distant packs idle", function()
+		local spawned = FieldMobDomain.createFloorSwarm(floorCfg, dungeon)
+		local before = cloneSwarm(spawned)
+		local anchor = spawned.mobs[1]
+		local outcome = FieldMobDomain.applyPlayerCleave(spawned, floorCfg, dungeon, {
+			userId = 7,
+			attackerX = anchor.x,
+			attackerZ = anchor.z,
+			dirX = 0,
+			dirZ = 1,
+			range = 10,
+			halfAngleDeg = 180,
+			damage = 1,
+			maxTargets = 16,
+		}, 0, zeroRng)
+		assert.deepEqual(spawned, before)
+		assert.truthy(#outcome.hits >= 2, "pack cleave should hit multiple clumped mobs")
+
+		local hitIds: { [number]: boolean } = {}
+		for _, hit in outcome.hits do
+			hitIds[hit.mobId] = true
+		end
+		local chained = 0
+		local distantIdle = 0
+		for _, mob in outcome.nextSwarm.mobs do
+			if mob.alive and not hitIds[mob.mobId] then
+				local nearHit = false
+				for _, hit in outcome.hits do
+					if distance(mob.x, mob.z, hit.x, hit.z) <= FieldMobDomain.PACK_AGGRO_RADIUS_STUDS then
+						nearHit = true
+						break
+					end
+				end
+				if nearHit then
+					assert.equal(mob.targetUserId, 7)
+					assert.equal(mob.state, "Chase")
+					chained += 1
+				else
+					local farFromHits = true
+					for _, hit in outcome.hits do
+						if distance(mob.x, mob.z, hit.x, hit.z) <= FieldMobDomain.PACK_AGGRO_RADIUS_STUDS then
+							farFromHits = false
+						end
+					end
+					if farFromHits then
+						assert.equal(mob.targetUserId, nil)
+						distantIdle += 1
+					end
+				end
+			end
+		end
+		assert.truthy(chained >= 1, "nearby unhit pack members should chain aggro")
+		assert.truthy(distantIdle >= 1, "distant packs should stay idle")
+
+		local invalid = FieldMobDomain.applyPlayerCleave(spawned, floorCfg, dungeon, {
+			userId = 0,
+			attackerX = anchor.x,
+			attackerZ = anchor.z,
+			dirX = 0,
+			dirZ = 1,
+			range = 10,
+			halfAngleDeg = 180,
+			damage = 1,
+			maxTargets = 16,
+		}, 0, zeroRng)
+		assert.deepEqual(spawned, before)
+		for _, mob in invalid.nextSwarm.mobs do
+			assert.equal(mob.targetUserId, nil)
+		end
 	end)
 end

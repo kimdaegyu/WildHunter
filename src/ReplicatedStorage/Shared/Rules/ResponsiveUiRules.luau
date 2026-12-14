@@ -48,6 +48,16 @@ export type CombatHudLayout = {
 	touchPad: Rect,
 }
 
+export type MobileTouchButtonLayout = {
+	attack: Rect,
+	jump: Rect,
+	dodge: Rect,
+	skill1: Rect,
+	skill2: Rect,
+	special: Rect,
+	tackle: Rect,
+}
+
 export type DungeonHudLayout = {
 	topLeftAction: Rect,
 	bossHud: Rect,
@@ -98,8 +108,8 @@ ResponsiveUiRules.LOBBY_HUD = {
 	carryBarHeight = 62,
 	actionButtonHeight = 62,
 	actionButtonGap = 8,
-	mobileJumpWidth = 340,
-	mobileJumpHeight = 320,
+	mobileJumpWidth = 440,
+	mobileJumpHeight = 356,
 }
 
 -- Bottom-center combat cluster and the Bottom-Right touch pad (inside the jump zone).
@@ -107,10 +117,10 @@ ResponsiveUiRules.COMBAT_HUD = {
 	bottomMargin = 18,
 	hotbarWidth = 680,
 	hotbarHeight = 116,
-	touchPadWidth = 300,
-	touchPadHeight = 280,
-	touchPadMarginX = 24,
-	touchPadMarginY = 20,
+	touchPadWidth = 400,
+	touchPadHeight = 330,
+	touchPadMarginX = 20,
+	touchPadMarginY = 18,
 }
 
 -- Top-left dungeon action, top-center boss gauges, and the centered floor modal.
@@ -375,6 +385,29 @@ function ResponsiveUiRules.computeCombatHudLayout(metrics: CanvasMetrics): Comba
 	return {
 		bottomHotbar = bottomHotbar,
 		touchPad = touchPad,
+	}
+end
+
+local function buttonFromBottomRight(touchPad: Rect, width: number, height: number, right: number, bottom: number): Rect
+	return {
+		x = touchPad.x + touchPad.w - right - width,
+		y = touchPad.y + touchPad.h - bottom - height,
+		w = width,
+		h = height,
+	}
+end
+
+-- Returns all 7 right-thumb radial-arc buttons in virtual canvas coordinates,
+-- positioned relative to the provided touchPad Rect (expected 400 x 330).
+function ResponsiveUiRules.computeMobileTouchButtons(touchPad: Rect): MobileTouchButtonLayout
+	return {
+		attack = buttonFromBottomRight(touchPad, 116, 116, 12, 12),
+		jump = buttonFromBottomRight(touchPad, 86, 86, 14, 144),
+		special = buttonFromBottomRight(touchPad, 82, 82, 18, 242),
+		dodge = buttonFromBottomRight(touchPad, 86, 86, 144, 14),
+		skill1 = buttonFromBottomRight(touchPad, 76, 76, 140, 122),
+		skill2 = buttonFromBottomRight(touchPad, 76, 76, 118, 218),
+		tackle = buttonFromBottomRight(touchPad, 72, 72, 246, 16),
 	}
 end
 

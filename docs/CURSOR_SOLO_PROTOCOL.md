@@ -10,9 +10,9 @@
 
 - **인계 시점**: `2026-12-14`
 - **기준 Git 커밋**: `40a845a` (`feat: ground skinned bosses and add field mob collision with kill rewards (TASK-048-049)`)
-- **최신 완료 티켓**: `TASK-049` (`verify.ps1` → `PASS 469/469 (66 files)`, 로컬라이징 `294 keys`)
-- **현재 대기/진행 티켓**: `TASK-050` (`docs/tasks/TASK-050.md` 작성 완료 — Cursor 구현 대기)
-- **다음 신규 티켓 번호**: `TASK-051`부터 순차 채번
+- **최신 완료 티켓**: `TASK-058` (`TASK-050`~`TASK-058` `DONE`). 단독 작업 시작 기준은 `TASK-049` (`verify.ps1` → `PASS 469/469 (66 files)`, 로컬라이징 `294 keys`)
+- **현재 대기/진행 티켓**: 없음
+- **다음 신규 티켓 번호**: `TASK-059`
 - **최근 환경 패치**: `default.project.json`의 `ServerStorage.Prefabs` 및 `ReplicatedStorage.Animations`에 `"$ignoreUnknownInstances": true` 적용됨 (절대 제거 금지)
 
 ---
@@ -105,11 +105,11 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-14`
-- **Last Verified Commit**: `40a845a` *(TASK-050~057는 아직 커밋하지 않음)*
-- **Latest Completed Task**: `TASK-058` (`TASK-050`~`TASK-058` 완료)
-- **Next Available Task ID**: `TASK-059`
-- **Latest `verify.ps1` Result**: `PASS 478/478 (67 files)`
+- **Last Updated**: `2026-12-15`
+- **Last Verified Commit**: `40a845a` *(TASK-050~058는 아직 커밋하지 않음)*
+- **Latest Completed Task**: `TASK-062` (`TASK-050`~`TASK-062` 완료)
+- **Next Available Task ID**: `TASK-063`
+- **Latest `verify.ps1` Result**: `PASS 487/487 (67 files)`
 - **Localization Keys**: `296 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
@@ -126,6 +126,10 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-056` | `2026-12-14` | `Grok 4.7 High` | 던전 시트에서 OriginY를 빼고 EntryMode, BossArenaDiameter(200), PortalToBossDist(180)를 추가. 입구를 가장자리(z=210)로 옮기고 보스 구역 지름 200, 테두리는 높이 30의 박스 4개 | `DungeonDataSheet.xlsx`, `DungeonLayoutRules.luau`, `DungeonTableLoader.luau`, `EnvironmentRules.luau`, `FieldMobDomain.luau`, `generate_flat_terrain.luau` | `PASS 478/478 (67 files)` | *(uncommitted)* | `PENDING` |
 | `TASK-057` | `2026-12-14` | `Grok 4.7 High` | 울타리 슬롯 높이로 던전 인스턴스를 만들고, 입장 UI의 생성/참가 버튼으로 개인·파티 던전을 나눔 | `DungeonRuntimeDomain.luau`, `DungeonRuntimeAdapter.luau`, `IdleLoopAdapter.luau`, `DungeonHudController.client.luau`, `WildHunter.csv` | `PASS 478/478 (67 files)` | *(uncommitted)* | `PENDING` |
 | `TASK-058` | `2026-12-14` | `Grok 4.7 High` | 로비와 스테이지 1 터레인을 같은 점유율의 한 평면으로 다시 칠함. 스테이지는 현재 시트(지름 150, 거리 180)의 입구·보스 입구·보스 원 위치에 맞춤. 로비 돌은 출렁이는 Slate 대신 Pavement | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 478/478 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-059` | `2026-12-15` | `Grok 4.7 High` | PC 점프는 Space, 회피는 LeftShift. 공중에서는 공격/스킬/회피를 막고, 전투·CC·히트스톱 중에는 점프를 잠금. 모바일 우측 하단 7버튼 터치 패드에 Jump를 넣고 기본 TouchJumpButton을 숨김 | `ResponsiveUiRules.luau`, `CombatController.client.luau`, `ResponsiveUiRules.spec.luau` | `PASS 479/479 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-060` | `2026-12-15` | `Grok 4.7 High` | HitEnd 이후 스킬 캔슬, 풀차지 오버드라이브 버프, 광역 타격 상한 16, 필드 처치 시 스킬 쿨다운 감소를 순수 전투 코어에 넣음 | `CombatTableLoader.luau`, `CombatActionFSM.luau`, `CombatSessionDomain.luau`, 관련 unit spec 3개 | `PASS 482/482 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-061` | `2026-12-15` | `Grok 4.7 High` | 풀차지 오버드라이브 바디 VFX, Q 피니시 연출, Skill1 보스 소프트스톱, 필드 히트스톱/처치 쿨다운 동기화를 런타임에 연결 | `VfxContractRules.luau`, `CombatFeelRules.luau`, `VfxManager.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `DungeonRuntimeAdapter.luau`, 관련 unit spec 2개 | `PASS 485/485 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-062` | `2026-12-15` | `Grok 4.7 High` | 필드 몹을 5–7마리 팩으로 스폰하고, 팩 피격 시 근처 미피격 몹이 연쇄 어그로되며, 처치 시 클라이언트 넉백 텀블을 재생 | `FieldMobDomain.luau`, `FieldMobController.client.luau`, `FieldFarming.spec.luau` | `PASS 487/487 (67 files)` | *(uncommitted)* | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
@@ -138,6 +142,7 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `[TASK-056]` **REVIEW NEEDED** `docs/DATA_SCHEMA.md` 12절은 아직 `DungeonDataSheet.OriginY`를 적고 있습니다. 시트에서 `OriginY`를 제거했습니다. 추가 컬럼은 `EntryMode` (`Solo`/`Party`, 로더 별칭 `개인용`/`파티용`), `BossArenaDiameter` (지름, 기본 200), `PortalToBossDist` (기본 180)입니다. 15층 기본값은 전부 `Party` / `200` / `180`입니다. 로드된 층의 `originY`는 0이고, 실제 높이는 울타리 슬롯 `originY = -500 * slotIndex`입니다. 500스터드 덱 기준 입구 `z=210`, 보스 입구 `z=30`, 투기장 중심 `z=-84`, 반지름 `100`입니다. 지역 테두리는 터레인 복셀이 아니라 높이 30, 두께 10인 Part 4개입니다. 숲/이끼 바이옴은 Grass, 그 외는 Rock입니다. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
 - `[TASK-058]` 터레인 생성은 `flatTerrainCap`(맨 위 복셀 점유율 1)을 쓰지 않습니다. 그 캡은 걸음면을 약 2스터드 올립니다. 바닥은 `flatFillLayers`의 `0.5 / 1 / 0.5`만 사용하고 재질만 바꿉니다. 로비 돌 재질은 `Slate`에서 `Pavement`로 바뀌었습니다. 색은 `(164, 158, 146)` 그대로입니다. `Slate`는 복셀이 평평해도 충돌면이 약 0.7스터드 출렁입니다. 시트 값 `BossArenaDiameter = 150`, `PortalToBossDist = 180`, B1 `EntryMode = Solo`(나머지 층 `Party`)는 스프레드시트에 이미 있었고 이번 작업에서 시트를 되돌리지 않았습니다. 스테이지 1 터레인은 그 값 기준입니다. 입구 `z = 210`, 보스 입구 `z = 30`, 투기장 중심 `z = -59`, 반지름 `75`. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
 - `[TASK-057]` **REVIEW NEEDED** 던전 월드의 `floors` 키는 층 번호가 아니라 생성자 `userId`입니다. `playerFloor[userId]`는 콘텐츠 층 번호로 남고, `memberOwner[userId]`가 인스턴스 키입니다. 한 유저는 슬롯 Y를 하나만 쓰므로 다른 층을 생성하면 이전 인스턴스를 해산하고 다른 헌터는 로비로 돌아갑니다. 개인용은 정원 1, 파티용은 시트 `MaxPlayers`입니다. 선택 UI 버튼 문구는 `생성` / `참가`이고, 참가는 다른 유저의 파티 인스턴스에 빈 자리가 있을 때만 켜집니다. 로컬라이제이션 키가 294개에서 296개로 늘었습니다 (`Dungeon.CreateFloor.Btn`, `Dungeon.JoinFloor.Btn`).
+- `[TASK-061]` **REVIEW NEEDED** `DungeonRuntimeAdapter.applyPlayerMobCleave` 반환값이 `boolean`에서 `killedCount`(`number`, 실패/무타격은 `0`)로 바뀌었습니다. 기존 호출부는 반환값을 쓰지 않았고, `0`은 여전히 falsy입니다. 필드 몹 `CombatHitBroadcast`에 `isFieldMob = true`와 오버드라이브 플래그를 실었고, 보스 히트 브로드캐스트에도 같은 오버드라이브 플래그를 실었습니다. `docs/GDD.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
 
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
@@ -149,6 +154,10 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `TASK-056`: Studio Command Bar에서 `scripts/studio/generate_flat_terrain.luau`를 다시 실행해야 보스 원(지름 200, 슬롯 1이면 `Y=-500`)이 새 위치로 칠해집니다. 목록의 숫자는 층 번호가 아니라 울타리 슬롯입니다. 높이 30 테두리는 터레인에 굽지 않고, 던전을 생성할 때 Part 4개로 생깁니다.
 - `TASK-057`: 던전 선택창의 초록 버튼은 `생성`, 그 왼쪽은 `참가`입니다. 현재 시트는 B1만 `Solo`, B2–B15는 `Party`입니다. 보스 원 지름은 15층 모두 `150`, 입구에서 보스 입구까지는 `180`입니다.
 - `TASK-058` Studio 적용 완료 (2026-12-14, Edit): 로비 전 지점 레이캐스트 `Y = 0`(잔디 LeafyGrass, 돌 Pavement, 마당 Ground), 스테이지 슬롯 1 전 지점 `Y = -500`. 입구 포털 `z = 210` Ground, 보스 입구 `z = 30` Ground, 보스 원 중심 `z = -59` 반지름 75 Limestone. 높이 30 테두리는 Part라 터레인에 없습니다. 플레이 중이면 멈추고 맵을 다시 봐야 합니다. Rojo가 아직 옛 레이아웃 모듈을 들고 있으면, 플레이를 다시 시작해야 포털·보스 문 위치가 이 터레인과 맞습니다.
+- `TASK-059`: Studio에서 PC는 `Space` 점프 / `LeftShift` 회피, 공격·스킬·회피 중 Space가 점프 캔슬되지 않는지, 점프 중 LMB/Q/E/R/C/Shift가 무시되는지 확인. 모바일은 우측 하단 7버튼(Attack/Jump/Dodge/Skill1/Skill2/Special/Tackle)만 보이고 기본 `TouchJumpButton`은 숨겨져야 합니다. 더미 자동훈련 중 Jump는 훈련 종료여야 합니다.
+- `TASK-060`: 순수 규칙만 반영됨. 런타임 VFX/히트스톱/필드 킬 쿨 동기화는 `TASK-061`에서 CombatController·CombatRuntimeAdapter에 연결해야 Studio에서 풀차지 버프와 HitEnd 스킬 캔슬이 보입니다.
+- `TASK-061`: Studio에서 Charge3 적중 후 무기별 바디 오라와 `OVERDRIVE xN!`가 보이는지, 버프 중 Q가 `OVERDRIVE FINISH!` + Ultra 셰이크인지 확인. 무기 교체/사망 시 오라가 바로 사라져야 합니다. 필드 광역 타격은 짧은 히트스톱이어야 하고, 처치 시 E/R 쿨다운이 바로 줄어야 합니다. 보스 앞에서 Skill1은 보스 앞에서 멈추고, 보스를 등지거나 필드에 보스가 없으면 18–22스터드를 그대로 이동해야 합니다. `Assets/VFX/VFX_Buff_Overdrive_*` 프리팹이 없어도 절차적 오라로 대체되며 경고는 없어야 합니다.
+- `TASK-062`: Studio에서 B1 필드 몹이 흩어지지 않고 팩으로 모여 있는지, 한 마리를 치면 근처 팩이 같이 추격하는지, 처치 시 시체가 플레이어 반대쪽으로 밀리며 기울어지는지 확인. Reduced VFX에서는 넉백 거리가 짧고 점프가 없어야 합니다. 리스폰 후에는 다시 똑바로 서야 합니다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

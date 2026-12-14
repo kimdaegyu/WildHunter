@@ -165,17 +165,19 @@ Combat targets **Monster Hunter: World** tactile action feel — deliberate posi
 | **DualBlades (쌍검)** | Melee | Rapid multi-hit combos & agile dashes | Fastest **Combat Gauge** build & high CriRate synergy |
 | **Staff (마법봉)** | Ranged / Casting | Spell casting, charged AoE & elemental bursts | Safe positioning & fast Hack-and-Slash mob clear |
 
-### 4.3 Control Scheme & Combat Gauge
-*PC default bindings preserve Right Click (`RMB`) for Roblox camera rotation; Mobile automatically maps identical actions to on-screen touch buttons.*
+### 4.3 Control Scheme, Jump Separation & Combat Gauge
+*PC default bindings preserve Right Click (`RMB`) for Roblox camera rotation and `Space` for native Roblox Jumping; Mobile automatically maps identical actions onto an ergonomic two-hand Touch layout (Left Thumbstick + Right-Thumb Radial Arc with dedicated Jump button).*
 
 | Input (PC Default) | Action | Core Rule |
 |---|---|---|
-| **Left Click (Tap)** | Normal Attack | Chains weapon combo; builds **Combat Gauge**; has recovery delay |
-| **Left Click (Hold)** | Heavy / Charge Attack | Charges power tiers; builds high **Combat Gauge**; **can be cancelled**; has recovery delay |
-| **Space** | Dodge (Roll) | Grants i-frames (`IFrameStart`..`IFrameEnd`); cooldown reduced via Skill Tree |
-| **Q** | Special Attack | Consumes **Combat Gauge** for signature burst/finisher |
-| **E** | Active Skill 1 | Cooldown-based; weapon-specific Attack Movement |
-| **R** | Active Skill 2 | Cooldown-based; weapon-specific Attack Movement |
+| **Left Click (Tap)** | Normal Attack | Chains 3-hit weapon combo (`Normal1 -> Normal2 -> Normal3`); builds **Combat Gauge**; `Normal3` unlocks immediate post-hit skill cancel (`E / R / Q`) |
+| **Left Click (Hold)** | Heavy / Charge Attack | Charges power tiers (`Charge1..3` for Greatsword, `Charge1..2` for Hammer/DualBlades/Staff); **can be cancelled** via Dodge/Tackle; full-charge hit activates **Overdrive Buff** (`WeaponDataSheet`) & unlocks immediate post-hit skill cancel (`E / R / Q`) |
+| **LeftShift** | Dodge (Roll) | Grants i-frames (`IFrameStart`..`IFrameEnd`); cooldown reduced via Skill Tree; cancels charge/recovery (`DodgeCancelSec`) |
+| **Space** | Jump | Native Roblox jump for terrain traversal, Dummy auto-train exit, and **future Boss jump-dodgeable shockwave/low-sweep patterns**. **Bidirectional Air-Lock**: no attacks, skills, tackle, or dodge while airborne; no jumping during active attack/charge/dodge/CC frames (prevents jump-cancel exploits) |
+| **C** | Shoulder Tackle | Greatsword super-armor counter & charge-step skip (`Charge1 -> Charge2 -> Charge3`) |
+| **Q** | Special Attack | Consumes **Combat Gauge** for signature burst/finisher; triggers enhanced **OVERDRIVE FINISH!** presentation when landed while Full-Charge Buff is active |
+| **E** | Active Skill 1 | Cooldown-based **long-range gap-closer / dash strike** (`18–22` studs melee; stops cleanly in front of Boss via Target Soft-Stop) |
+| **R** | Active Skill 2 | Cooldown-based **advancing multi-hit AoE cleave** (`15–18` studs, `HitCount = 2–3`, up to `16` field targets) |
 
 ### 4.4 Skill Tree
 - Modifies combat tempo and build specialization:
@@ -189,9 +191,26 @@ Every player attack and skill implements these deterministic rules (modeled in P
 4. **Free Movement Restriction During Attack**: Standard WASD walking is disabled during active attack frames; movement comes solely from Attack Movement (or Dodge Cancel).
 5. **Input Buffering**: Attack/Dodge/Skill inputs pressed near the end of an attack window (e.g. last `0.20s`) are buffered and fire immediately on window open.
 6. **Charge Attack Cancel**: Holding a charge can be cleanly cancelled (via Dodge/Cancel input) without suffering full recovery.
-7. **Recovery (후딜레이)**: Every attack ends with a defined recovery window (`DodgeCancel` marker allows skilled players to cancel early into dodge).
-8. **Soft Aim Assist**: Gentle cone/range aim correction toward nearby enemies on attack start so casual Roblox players land hits comfortably.
-9. **Weighted Random Target Selection (AI)**: Enemies and bosses select targets using weighted probability (e.g., base weight + recent damage/threat + proximity weight) rather than pure deterministic closest-target kiting.
+7. **Recovery (후딜레이) & Unconditional Post-Hit Skill Cancel (`HitEndSec`)**: Every attack ends with a defined recovery window (`DodgeCancel` marker allows skilled players to cancel early into dodge). To fuse Diablo-style Hack-and-Slash chaining with MHW combat weight, **unconditional immediate skill cancel opens right at `HitEndSec`** (immediately after the active hit window `HitStartSec..HitEndSec` ends) along the following Full-Combo matrix:
+   - **`Normal3` (3rd finisher ONLY — NOT `Normal1`/`Normal2`)** -> `Skill1 (E)` / `Skill2 (R)` / `Special (Q)`
+   - **Max-Charge (`Greatsword: Charge3`, `Hammer/DualBlades/Staff: Charge2`)** -> `Skill1 (E)` / `Skill2 (R)` / `Special (Q)`
+   - **`Skill1 (E)`** -> `Skill2 (R)` / `Special (Q)`
+   - **`Skill2 (R)`** -> `Skill1 (E)` / `Special (Q)`
+   - **`Special (Q)`** -> `Skill1 (E)` / `Skill2 (R)`
+   - *(Existing `Dodge` and Greatsword `Tackle` cancel windows remain unchanged.)*
+8. **Full-Charge Overdrive Buff & Full-Combo Synergy (`WeaponDataSheet.xlsx`)**:
+   - Landing an authoritative hit with a weapon's **Max-Charge** attack (`Charge3` for Greatsword; `Charge2` for Hammer/DualBlades/Staff) activates a data-driven **Full-Charge Empower Buff** defined per weapon in `WeaponDataSheet.xlsx`:
+     - `FullChargeBuffMult` (e.g., `1.5` = `1.5×` damage multiplier applied to **subsequent hits**, not the triggering hit itself)
+     - `FullChargeBuffSec` (e.g., `4.5s` — tuned so the Full-Combo burst `Charge3 -> R -> Q` fits inside a Boss `3.0–3.5s` Stun/Knockdown window)
+     - `FullChargeBuffVfx` (character body aura VFX name, e.g., `VFX_Buff_Overdrive_Greatsword`, attached to torso/root and replicated to nearby players while active)
+   - Reward-based Full Combo loop (no forced command locks): `[Gap-Close] E -> [Empower] Max-Charge (1.5× buff) -> [Cancel Burst] R -> [Cancel Finisher] Q (OVERDRIVE FINISH!)`.
+9. **Hack-and-Slash Field Tempo vs. Boss Combat Split**:
+   - **Field Mob Kill-Reset (`FieldKillSkillCooldownReduceSec = 0.5s`)**: Defeating each field normal mob immediately reduces `Skill1 (E)` and `Skill2 (R)` remaining cooldowns by `0.5s`, creating relentless Diablo-style mob-clearing cadence in the Field while keeping Boss Arena cooldowns strictly MHW-paced (no adds).
+   - **Target Soft-Stop on Gap-Closers**: High-distance melee dashes (`Skill1`: `18–22` studs) travel full distance across open fields, but automatically decelerate/stop cleanly in front of a Boss target so hunters never overshoot behind the Boss's head.
+   - **Field vs. Boss Hitstop Split**: Boss hits keep full heavy MHW `HitstopSec` (`0.06–0.11s`), while Field Normal Mob hits clamp to crisp `FieldMobHitstopSec = 0.025s` so sweeping through 10+ clumped mobs never stalls momentum.
+   - **Field Pack Spawning & Wide Cleave**: Field mobs spawn in tight 5–7 mob **packs** with pack-aggro chaining (`PackAggroRadius`), and wide skills (`Skill2`, `Special`) strike up to `FieldCleaveMaxTargetsWide = 16` targets simultaneously.
+10. **Soft Aim Assist**: Gentle cone/range aim correction toward nearby enemies on attack start so casual Roblox players land hits comfortably.
+11. **Weighted Random Target Selection (AI)**: Enemies and bosses select targets using weighted probability (e.g., base weight + recent damage/threat + proximity weight) rather than pure deterministic closest-target kiting.
 
 ### 4.6 Hit Reaction, Super-Armor & Crowd Control States (MHW Clash Feel)
 To achieve authentic Monster Hunter: World impact when hunters and giant beasts charge into each other, every move in `WeaponMoveDataSheet` and `BossPatternDataSheet` carries explicit impact & physics parameters (`ImpactType`, `KnockbackDist`, `LaunchHeight`, `HitstopSec`, `CameraShakePreset`, `SuperArmorStartSec..EndSec`):

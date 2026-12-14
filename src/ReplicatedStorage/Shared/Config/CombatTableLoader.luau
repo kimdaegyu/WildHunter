@@ -26,12 +26,18 @@ export type WeaponStatsEntry = {
 	baseDamage: number,
 	baseCriRate: number,
 	gaugeMax: number,
+	fullChargeBuffMult: number, -- from FullChargeBuffMult, default 1.0, clamped >= 1.0
+	fullChargeBuffSec: number, -- from FullChargeBuffSec, default 0, clamped >= 0
+	fullChargeBuffVfx: string, -- from FullChargeBuffVfx, trimmed string, default ""
 }
 
 export type LoadedCombatData = {
 	weaponsByType: { [CombatActionFSM.WeaponType]: WeaponStatsEntry },
 	configsByType: { [CombatActionFSM.WeaponType]: CombatActionFSM.CombatConfig },
 	masteryDamagePctPerPoint: number,
+	fieldKillSkillCooldownReduceSec: number, -- ConstDataSheet.FieldKillSkillCooldownReduceSec, default 0.5
+	fieldMobHitstopSec: number, -- ConstDataSheet.FieldMobHitstopSec, default 0.025
+	fieldCleaveMaxTargetsWide: number, -- ConstDataSheet.FieldCleaveMaxTargetsWide, default 16
 }
 
 export type CleaveSpec = {
@@ -72,6 +78,9 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	DodgeDurationSec = 0.45,
 	DodgeMoveDist = 11,
 	MasteryDamagePctPerPoint = 1,
+	FieldKillSkillCooldownReduceSec = 0.5,
+	FieldMobHitstopSec = 0.025,
+	FieldCleaveMaxTargetsWide = 16,
 }
 
 local function isWeapon(value: string): boolean
@@ -101,6 +110,42 @@ local function readNonNegative(row: { [string]: string }, key: string, fallback:
 		return fallback
 	end
 	return value
+end
+
+local function readTrimmed(row: { [string]: string }, key: string, fallback: string): string
+	local raw = row[key]
+	if type(raw) ~= "string" then
+		return fallback
+	end
+	local trimmed = string.match(raw, "^%s*(.-)%s*$")
+	if trimmed == nil or trimmed == "" then
+		return fallback
+	end
+	return trimmed
+end
+
+local function wideCleaveCap(wideMaxTargets: number?): number
+	local raw = wideMaxTargets
+	if raw == nil or raw ~= raw or raw >= math.huge or raw <= -math.huge then
+		raw = 16
+	end
+	return math.max(8, math.floor(raw))
+end
+
+local function isWideCleave(weaponType: CombatActionFSM.WeaponType, moveSlot: CombatActionFSM.MoveSlot): boolean
+	if moveSlot == "Special" then
+		return true
+	end
+	if weaponType == "Greatsword" or weaponType == "Staff" then
+		return moveSlot == "Skill2"
+	end
+	if weaponType == "Hammer" then
+		return moveSlot == "Charge2" or moveSlot == "Skill2"
+	end
+	if weaponType == "DualBlades" then
+		return moveSlot == "Skill1"
+	end
+	return false
 end
 
 local function readEnum<T>(row: { [string]: string }, key: string, allowed: { string }, fallback: T): T
@@ -181,11 +226,12 @@ end
 
 function CombatTableLoader.cleaveSpecFor(
 	weaponType: CombatActionFSM.WeaponType,
-	moveSlot: CombatActionFSM.MoveSlot
+	moveSlot: CombatActionFSM.MoveSlot,
+	wideMaxTargets: number?
 ): CleaveSpec
-	local maxTargets = 8
+	local wide = isWideCleave(weaponType, moveSlot)
+	local maxTargets = if wide then wideCleaveCap(wideMaxTargets) else 8
 	if weaponType == "Greatsword" then
-		local wide = moveSlot == "Special" or moveSlot == "Skill2"
 		return {
 			range = 14,
 			halfAngleDeg = if wide then 180 else 75,
@@ -193,7 +239,6 @@ function CombatTableLoader.cleaveSpecFor(
 		}
 	end
 	if weaponType == "Hammer" then
-		local wide = moveSlot == "Special" or moveSlot == "Charge2" or moveSlot == "Skill2"
 		return {
 			range = 13,
 			halfAngleDeg = if wide then 180 else 70,
@@ -201,7 +246,6 @@ function CombatTableLoader.cleaveSpecFor(
 		}
 	end
 	if weaponType == "DualBlades" then
-		local wide = moveSlot == "Special" or moveSlot == "Skill1"
 		return {
 			range = 11,
 			halfAngleDeg = if wide then 180 else 60,
@@ -209,7 +253,6 @@ function CombatTableLoader.cleaveSpecFor(
 		}
 	end
 	if weaponType == "Staff" then
-		local wide = moveSlot == "Special" or moveSlot == "Skill2"
 		return {
 			range = 32,
 			halfAngleDeg = if wide then 180 else 55,
@@ -219,7 +262,7 @@ function CombatTableLoader.cleaveSpecFor(
 	return {
 		range = CombatTableLoader.MELEE_REACH,
 		halfAngleDeg = 70,
-		maxTargets = maxTargets,
+		maxTargets = 8,
 	}
 end
 
@@ -237,6 +280,8 @@ function CombatTableLoader.build(
 			local baseCriRate = readNumber(row, "BaseCriRate")
 			local gaugeMax = readNumber(row, "GaugeMax")
 			if id ~= nil and baseDamage ~= nil and baseCriRate ~= nil and gaugeMax ~= nil then
+				local buffMult = readNumber(row, "FullChargeBuffMult")
+				local buffSec = readNumber(row, "FullChargeBuffSec")
 				weaponsByType[weaponType :: CombatActionFSM.WeaponType] = {
 					id = id,
 					weaponType = weaponType :: CombatActionFSM.WeaponType,
@@ -244,6 +289,9 @@ function CombatTableLoader.build(
 					baseDamage = baseDamage,
 					baseCriRate = baseCriRate,
 					gaugeMax = gaugeMax,
+					fullChargeBuffMult = if buffMult == nil then 1 else math.max(1, buffMult),
+					fullChargeBuffSec = if buffSec == nil then 0 else math.max(0, buffSec),
+					fullChargeBuffVfx = readTrimmed(row, "FullChargeBuffVfx", ""),
 				}
 			end
 		end
@@ -378,6 +426,9 @@ function CombatTableLoader.build(
 		weaponsByType = weaponsByType,
 		configsByType = configsByType,
 		masteryDamagePctPerPoint = constValue(tables.consts, "MasteryDamagePctPerPoint"),
+		fieldKillSkillCooldownReduceSec = constValue(tables.consts, "FieldKillSkillCooldownReduceSec"),
+		fieldMobHitstopSec = constValue(tables.consts, "FieldMobHitstopSec"),
+		fieldCleaveMaxTargetsWide = constValue(tables.consts, "FieldCleaveMaxTargetsWide"),
 	}
 end
 

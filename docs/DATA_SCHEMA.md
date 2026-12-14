@@ -51,6 +51,10 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 - **Combat Prefab Folder Mode & Swarm Stress Test (Phase 4.7)**:
   - `UseTempCombatPrefabs=false` *(boolean; `false` uses official `ServerStorage/Prefabs/{StageN, UserWeapon, MonsterWeapon}` hierarchy; `true` legacy Temp fallback only)*
   - `TempSwarmTestCount=0` *(number; `0` = use `DungeonDataSheet.MobPool` normally; `1..150` = override B1F swarm count for Studio 100+ mob performance testing with mixed melee + projectile mobs)*
+- **Hack-and-Slash Full-Combo & Field Tempo (TASK-059..062)**:
+  - `FieldKillSkillCooldownReduceSec=0.5` *(seconds shaved off remaining `Skill1` & `Skill2` cooldowns per field normal mob kill; never triggers in Boss Arena)*
+  - `FieldMobHitstopSec=0.025` *(short crisp hitstop cap for field normal mob hits so wide AoE cleaves keep momentum while Boss hits retain full `WeaponMoveDataSheet.HitstopSec`)*
+  - `FieldCleaveMaxTargetsWide=16` *(max simultaneous field mob targets hit by wide AoE slots `Skill2` and `Special`; normal swings remain `8`)*
 
 ---
 
@@ -81,6 +85,9 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `CraftGold` | number | `500` | Gold cost |
 | `CraftMats` | list | `101:5;102:2` | `ItemId:Count` semicolon list |
 | `ModelAssetId` | string | `Weapon_Greatsword_01` | Prefab in `ServerStorage.Prefabs.UserWeapon` (auto-prefixed `UserWeapon/` unless already a path) |
+| `FullChargeBuffMult` | number | `1.5` | Damage multiplier applied to subsequent hits after landing a Max-Charge hit (`1.0` = disabled; default `1.0` if omitted) |
+| `FullChargeBuffSec` | number | `4.5` | Duration in seconds of the Full-Charge empower buff (`0` = disabled; refreshes on re-trigger) |
+| `FullChargeBuffVfx` | string | `VFX_Buff_Overdrive_Greatsword` | Character body aura VFX identifier spawned on the hunter's torso/root while the Full-Charge buff is active (`""` = none) |
 
 ---
 
@@ -126,7 +133,7 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `ImpactType` | enum | `Light` / `Heavy` / `Launch` / `Knockdown` | `Light` | Reaction inflicted on field mobs / PVP targets |
 | `KnockbackDist` | number | `8.0` | `0` | Horizontal knockback studs inflicted on non-super-armored targets |
 | `LaunchHeight` | number | `4.5` | `0` | Vertical launch height studs on `Launch` impact |
-| `CancelToSlots` | list | `Dodge;Tackle` | `Dodge` | Semicolon-delimited valid cancel targets during charge/recovery |
+| `CancelToSlots` | list | `Dodge;Tackle;Skill1;Skill2;Special` | `Dodge` | Semicolon-delimited valid cancel targets. `Dodge` / `Tackle` open at `DodgeCancelSec`; `Skill1` / `Skill2` / `Special` open unconditionally right at `HitEndSec` (configured on `Normal3`, max-charge `Charge3`/`Charge2`, `Skill1`, `Skill2`, and `Special`) |
 
 ---
 

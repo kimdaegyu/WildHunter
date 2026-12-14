@@ -459,4 +459,97 @@ return function(t: any)
 		assert.equal(floored.damage, floorExpected.damage)
 		assertSane(floored.damage)
 	end)
+
+	t.test("activates full-charge buff without self-multiply and applies 1.5x follow-up damage", function()
+		local created = CombatSessionDomain.createState("Greatsword")
+		assert.equal(created.fullChargeBuffUntil, 0)
+		assert.equal(created.fullChargeBuffMult, 1)
+		assert.equal(created.fullChargeBuffVfx, "")
+
+		local stats = data.weaponsByType.Greatsword
+		local baseline = hit(created, { moveSlot = "Normal1", now = 10, critRoll = 0.9 })
+		local maxCharge = hit(created, { moveSlot = "Charge3", now = 10, critRoll = 0.9 })
+		assert.truthy(maxCharge.accepted)
+		assert.falsy(maxCharge.fullChargeBuffApplied)
+		assert.truthy(maxCharge.fullChargeBuffTriggered)
+		assert.equal(maxCharge.fullChargeBuffMult, stats.fullChargeBuffMult)
+		assert.equal(maxCharge.fullChargeBuffUntil, 10 + stats.fullChargeBuffSec)
+		assert.equal(maxCharge.fullChargeBuffVfx, stats.fullChargeBuffVfx)
+		assert.falsy(maxCharge.isOverdriveFinish)
+		local unbuffedCharge = DamageRules.calculateHit({
+			baseAttack = stats.baseDamage,
+			motionValue = data.configsByType.Greatsword.moves.Charge3.motionValue,
+			idlePowerMultiplier = 1,
+			isCritical = false,
+		})
+		assert.equal(maxCharge.damage, unbuffedCharge.damage)
+
+		local follow = hit(maxCharge.nextState, { moveSlot = "Normal1", now = 11, critRoll = 0.9 })
+		assert.truthy(follow.fullChargeBuffApplied)
+		assert.falsy(follow.fullChargeBuffTriggered)
+		assert.equal(follow.fullChargeBuffMult, 1.5)
+		assert.near(follow.damage, baseline.damage * 1.5, 1e-6)
+		assert.falsy(follow.isOverdriveFinish)
+
+		local specialState = follow.nextState
+		specialState = {
+			weaponType = specialState.weaponType,
+			combatGauge = 100,
+			lastMoveAt = specialState.lastMoveAt,
+			dodgeCooldownEnd = specialState.dodgeCooldownEnd,
+			skill1CooldownEnd = specialState.skill1CooldownEnd,
+			skill2CooldownEnd = specialState.skill2CooldownEnd,
+			lastAttackSerial = specialState.lastAttackSerial,
+			consumedHitTicks = specialState.consumedHitTicks,
+			fullChargeBuffUntil = specialState.fullChargeBuffUntil,
+			fullChargeBuffMult = specialState.fullChargeBuffMult,
+			fullChargeBuffVfx = specialState.fullChargeBuffVfx,
+		}
+		local finish = hit(specialState, { moveSlot = "Special", now = 12, critRoll = 0.9 })
+		assert.truthy(finish.accepted)
+		assert.truthy(finish.fullChargeBuffApplied)
+		assert.truthy(finish.isOverdriveFinish)
+
+		local expired =
+			hit(follow.nextState, { moveSlot = "Normal1", now = follow.fullChargeBuffUntil, critRoll = 0.9 })
+		assert.falsy(expired.fullChargeBuffApplied)
+		assert.equal(expired.fullChargeBuffMult, 1)
+		assert.equal(expired.fullChargeBuffUntil, 0)
+		assert.equal(expired.nextState.fullChargeBuffUntil, 0)
+		assert.equal(expired.damage, baseline.damage)
+
+		local refreshed = hit(maxCharge.nextState, { moveSlot = "Charge3", now = 12, critRoll = 0.9 })
+		assert.truthy(refreshed.fullChargeBuffTriggered)
+		assert.falsy(refreshed.fullChargeBuffApplied)
+		assert.equal(refreshed.fullChargeBuffUntil, 12 + stats.fullChargeBuffSec)
+
+		local evaded = hit(created, { moveSlot = "Charge3", now = 10, targetHasIFrame = true, critRoll = 0.9 })
+		assert.truthy(evaded.accepted)
+		assert.truthy(evaded.evaded)
+		assert.falsy(evaded.fullChargeBuffTriggered)
+		assert.equal(evaded.nextState.fullChargeBuffUntil, 0)
+
+		local ok, swapped = CombatSessionDomain.switchWeapon(maxCharge.nextState, "Hammer")
+		assert.truthy(ok)
+		if type(swapped) == "table" then
+			assert.equal(swapped.fullChargeBuffUntil, 0)
+			assert.equal(swapped.fullChargeBuffMult, 1)
+			assert.equal(swapped.fullChargeBuffVfx, "")
+		end
+
+		local cooling = CombatSessionDomain.createState("Greatsword")
+		cooling.skill1CooldownEnd = 14
+		cooling.skill2CooldownEnd = 13
+		local reduced = CombatSessionDomain.applyFieldKillCooldownReduce(cooling, 10, 2, 0.5)
+		assert.equal(cooling.skill1CooldownEnd, 14)
+		assert.equal(reduced.skill1CooldownEnd, 13)
+		assert.equal(reduced.skill2CooldownEnd, 12)
+		local clamped = CombatSessionDomain.applyFieldKillCooldownReduce(cooling, 10, 20, 0.5)
+		assert.equal(clamped.skill1CooldownEnd, 10)
+		assert.equal(clamped.skill2CooldownEnd, 10)
+		local ignored = CombatSessionDomain.applyFieldKillCooldownReduce(cooling, 10, 0 / 0, 0.5)
+		assert.equal(ignored.skill1CooldownEnd, 14)
+		assert.equal(CombatSessionDomain.applyFieldKillCooldownReduce(cooling, 10, -2, 0.5).skill2CooldownEnd, 13)
+		assert.equal(CombatSessionDomain.applyFieldKillCooldownReduce(cooling, 10, 2, math.huge).skill1CooldownEnd, 14)
+	end)
 end

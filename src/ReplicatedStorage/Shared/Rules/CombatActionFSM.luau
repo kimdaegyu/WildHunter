@@ -425,6 +425,62 @@ local function canCancelTo(move: MoveConfig, target: string): boolean
 	return false
 end
 
+local function isSkillCancelInput(inputType: InputType): boolean
+	return inputType == "Skill1" or inputType == "Skill2" or inputType == "Special"
+end
+
+local function skillCancelSlot(inputType: InputType): MoveSlot?
+	if inputType == "Skill1" then
+		return "Skill1"
+	end
+	if inputType == "Skill2" then
+		return "Skill2"
+	end
+	if inputType == "Special" then
+		return "Special"
+	end
+	return nil
+end
+
+local function skillCancelReady(state: CombatState, config: CombatConfig, inputType: InputType, atTime: number): boolean
+	local slot = skillCancelSlot(inputType)
+	if slot == nil then
+		return false
+	end
+	local targetMove = config.moves[slot]
+	if targetMove == nil then
+		return false
+	end
+	if inputType == "Special" then
+		return targetMove.gaugeDelta < 0 and state.combatGauge >= math.abs(targetMove.gaugeDelta)
+	end
+	local cooldownEnd = if slot == "Skill1" then state.skill1CooldownEnd else state.skill2CooldownEnd
+	return atTime + EPS >= cooldownEnd
+end
+
+local function enterSkillCancel(
+	state: CombatState,
+	config: CombatConfig,
+	inputType: InputType,
+	desiredDir: SoftAimRules.Vec2,
+	targets: { SoftAimRules.AimTarget }?,
+	aimConfig: AimConfig?,
+	events: { string }
+): CombatState
+	local slot = skillCancelSlot(inputType) :: MoveSlot
+	local targetMove = config.moves[slot] :: MoveConfig
+	local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
+	local nextState = enterAttack(state, slot, facing, events)
+	if inputType == "Special" then
+		nextState.combatGauge = math.max(0, state.combatGauge - math.abs(targetMove.gaugeDelta))
+	elseif slot == "Skill1" then
+		nextState.skill1CooldownEnd = state.now + targetMove.cooldownSec
+	else
+		nextState.skill2CooldownEnd = state.now + targetMove.cooldownSec
+	end
+	return nextState
+end
+
 local function chargeTierRank(slot: MoveSlot): number
 	if slot == "Charge3" then
 		return 3
@@ -639,6 +695,20 @@ applyInput = function(
 				return storeBuffer(state, inputType, desiredDir), events
 			end
 		end
+		if isSkillCancelInput(inputType) and canCancelTo(move, inputType) then
+			local cancelAt = scaled(move.hitEndSec, config)
+			local gateReached = force or state.phaseElapsed + EPS >= cancelAt
+			local projectedNow = if gateReached
+				then state.now
+				else state.now + math.max(0, cancelAt - state.phaseElapsed)
+			if skillCancelReady(state, config, inputType, projectedNow) then
+				if gateReached then
+					return enterSkillCancel(state, config, inputType, desiredDir, targets, aimConfig, events), events
+				elseif not force and state.phaseElapsed + EPS >= cancelAt - window then
+					return storeBuffer(state, inputType, desiredDir), events
+				end
+			end
+		end
 		local recoveryAt = scaled(move.recoveryEndSec, config)
 		local bufferable = inputType == "NormalAttack"
 			or inputType == "Tackle"
@@ -733,6 +803,15 @@ local function bufferPlan(state: CombatState, config: CombatConfig, move: MoveCo
 		local chargeAt = scaled(move.comboWindowSec, config)
 		if chargeAt < recoveryAt - EPS then
 			return chargeAt, "cancel"
+		end
+	end
+	if isSkillCancelInput(buffered.inputType) and canCancelTo(move, buffered.inputType) then
+		local cancelAt = scaled(move.hitEndSec, config)
+		if cancelAt < recoveryAt - EPS then
+			local projectedNow = state.now + math.max(0, cancelAt - state.phaseElapsed)
+			if skillCancelReady(state, config, buffered.inputType, projectedNow) then
+				return cancelAt, "cancel"
+			end
 		end
 	end
 	return recoveryAt, "recovery"
@@ -1011,6 +1090,21 @@ function CombatActionFSM.step(
 		superArmorDmgMult = current.superArmorDmgMult,
 		events = events,
 	}
+end
+
+function CombatActionFSM.isMaxChargeSlot(config: CombatConfig, slot: MoveSlot): boolean
+	local maxSlot: MoveSlot = if config.moves.Charge3 ~= nil then "Charge3" else "Charge2"
+	return slot == maxSlot
+end
+
+function CombatActionFSM.reduceSkillCooldowns(state: CombatState, reduceSec: number): CombatState
+	local nextState = copyState(state)
+	if type(reduceSec) ~= "number" or reduceSec ~= reduceSec or reduceSec <= 0 or reduceSec >= math.huge then
+		return nextState
+	end
+	nextState.skill1CooldownEnd = math.max(state.now, state.skill1CooldownEnd - reduceSec)
+	nextState.skill2CooldownEnd = math.max(state.now, state.skill2CooldownEnd - reduceSec)
+	return nextState
 end
 
 function CombatActionFSM.applyGaugeOnHit(state: CombatState, config: CombatConfig, moveSlot: MoveSlot): CombatState

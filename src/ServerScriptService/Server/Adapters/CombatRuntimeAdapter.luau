@@ -110,6 +110,46 @@ local function dungeonAdapter(): any
 	return (require :: any)(script.Parent.DungeonRuntimeAdapter)
 end
 
+local function syncBuffAttributes(player: Player, state: CombatSessionDomain.CombatantState?, nowOs: number)
+	local remaining = 0
+	local vfxName = ""
+	local mult = 1
+	if state ~= nil then
+		local untilOs = state.fullChargeBuffUntil
+		if type(untilOs) == "number" and untilOs == untilOs and type(nowOs) == "number" and nowOs == nowOs then
+			remaining = math.max(0, untilOs - nowOs)
+		end
+		if type(state.fullChargeBuffVfx) == "string" then
+			vfxName = state.fullChargeBuffVfx
+		end
+		if type(state.fullChargeBuffMult) == "number" and state.fullChargeBuffMult == state.fullChargeBuffMult then
+			mult = state.fullChargeBuffMult
+		end
+	end
+	if remaining > 0 and vfxName ~= "" then
+		player:SetAttribute("FullChargeBuffUntilServer", Workspace:GetServerTimeNow() + remaining)
+		player:SetAttribute("FullChargeBuffMult", mult)
+		player:SetAttribute("FullChargeBuffVfx", vfxName)
+	else
+		player:SetAttribute("FullChargeBuffUntilServer", 0)
+		player:SetAttribute("FullChargeBuffMult", 1)
+		player:SetAttribute("FullChargeBuffVfx", "")
+	end
+end
+
+local function clearCombatantBuff(state: CombatSessionDomain.CombatantState)
+	state.fullChargeBuffUntil = 0
+	state.fullChargeBuffMult = 1
+	state.fullChargeBuffVfx = ""
+end
+
+local function buffBroadcastFields(result: CombatSessionDomain.HitValidationResult): (boolean, number, boolean)
+	local triggered = result.fullChargeBuffTriggered == true
+	local mult = if type(result.fullChargeBuffMult) == "number" then result.fullChargeBuffMult else 1
+	local finish = result.isOverdriveFinish == true
+	return triggered, mult, finish
+end
+
 local function ensureRemote(parent: Instance, name: string): RemoteEvent
 	local existing = parent:FindFirstChild(name)
 	if existing ~= nil and existing:IsA("RemoteEvent") then
@@ -573,6 +613,7 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 	local dealtDamage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage)
 	local broadcast = hitEvent
 	if broadcast ~= nil then
+		local triggered, buffMult, overdriveFinish = buffBroadcastFields(result)
 		broadcast:FireAllClients({
 			attackerUserId = player.UserId,
 			x = target.X,
@@ -586,8 +627,12 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 			moveSlot = moveSlot,
 			hitstopSec = result.hitstopSec,
 			cameraShakePreset = result.cameraShakePreset,
+			fullChargeBuffTriggered = triggered,
+			fullChargeBuffMult = buffMult,
+			isOverdriveFinish = overdriveFinish,
 		})
 	end
+	syncBuffAttributes(player, result.nextState, os.clock())
 end
 
 local function closestSurface(attacker: Vector3, center: Vector3, radius: number): (number, number)
@@ -685,6 +730,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 			contactPos = target.hitPos + offset.Unit * maxContactRadius
 		end
 	end
+	local triggered, buffMult, overdriveFinish = buffBroadcastFields(result)
 	dungeonAdapter().applyPlayerBossHit(player, {
 		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage),
 		stunDamage = result.stunDamage,
@@ -696,7 +742,11 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		hitstopSec = result.hitstopSec,
 		cameraShakePreset = result.cameraShakePreset,
 		contactPos = contactPos,
+		fullChargeBuffTriggered = triggered,
+		fullChargeBuffMult = buffMult,
+		isOverdriveFinish = overdriveFinish,
 	})
+	syncBuffAttributes(player, result.nextState, now)
 end
 
 local function resolveFacing(payload: { [string]: any }, root: BasePart): (number, number)
@@ -774,9 +824,11 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
 	attackUntil[player.UserId] = now + recovery
 	refreshWeaponVisual(player, now)
-	local spec = CombatTableLoader.cleaveSpecFor(state.weaponType, slot)
+	syncBuffAttributes(player, result.nextState, now)
+	local spec = CombatTableLoader.cleaveSpecFor(state.weaponType, slot, data.fieldCleaveMaxTargetsWide)
 	local dirX, dirZ = resolveFacing(payload, root)
-	dungeonAdapter().applyPlayerMobCleave(player, {
+	local triggered, buffMult, overdriveFinish = buffBroadcastFields(result)
+	local killedCount = dungeonAdapter().applyPlayerMobCleave(player, {
 		attackerX = root.Position.X,
 		attackerZ = root.Position.Z,
 		dirX = dirX,
@@ -789,7 +841,33 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		moveSlot = slot,
 		hitstopSec = result.hitstopSec,
 		cameraShakePreset = result.cameraShakePreset,
+		fullChargeBuffTriggered = triggered,
+		fullChargeBuffMult = buffMult,
+		isOverdriveFinish = overdriveFinish,
 	})
+	if type(killedCount) ~= "number" or killedCount ~= killedCount or killedCount <= 0 then
+		return
+	end
+	killedCount = math.floor(killedCount)
+	if killedCount <= 0 then
+		return
+	end
+	local reduced = CombatSessionDomain.applyFieldKillCooldownReduce(
+		result.nextState,
+		now,
+		killedCount,
+		data.fieldKillSkillCooldownReduceSec
+	)
+	states[player.UserId] = reduced
+	local reduceSec = killedCount * data.fieldKillSkillCooldownReduceSec
+	local broadcast = hitEvent
+	if broadcast ~= nil and type(reduceSec) == "number" and reduceSec == reduceSec and reduceSec > 0 then
+		broadcast:FireClient(player, {
+			event = "FieldKillCooldown",
+			attackerUserId = player.UserId,
+			reduceSec = reduceSec,
+		})
+	end
 end
 
 function CombatRuntimeAdapter.isPlayerInvulnerable(userId: number, now: number): boolean
@@ -1102,6 +1180,7 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 	end
 	local broadcast = hitEvent
 	if broadcast ~= nil then
+		local triggered, buffMult, overdriveFinish = buffBroadcastFields(combatResult)
 		broadcast:FireAllClients({
 			attackerUserId = player.UserId,
 			targetUserId = targetPlayer.UserId,
@@ -1117,8 +1196,12 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 			moveSlot = moveSlot,
 			hitstopSec = combatResult.hitstopSec,
 			cameraShakePreset = combatResult.cameraShakePreset,
+			fullChargeBuffTriggered = triggered,
+			fullChargeBuffMult = buffMult,
+			isOverdriveFinish = overdriveFinish,
 		})
 	end
+	syncBuffAttributes(player, combatResult.nextState, now)
 end
 
 local function onDodge(player: Player)
@@ -1172,6 +1255,7 @@ local function onSwitchWeapon(player: Player, payload: { [string]: any })
 	IdleLoopAdapter.setActiveWeapon(player.UserId, typed)
 	attackUntil[player.UserId] = 0
 	refreshWeaponVisual(player, os.clock())
+	syncBuffAttributes(player, switched, os.clock())
 end
 
 local function onCombatAction(player: Player, action: unknown, payload: unknown)
@@ -1212,11 +1296,26 @@ local function watchPlayer(player: Player)
 	if characterConnections[player.UserId] ~= nil then
 		return
 	end
-	characterConnections[player.UserId] = player.CharacterAdded:Connect(function()
+	characterConnections[player.UserId] = player.CharacterAdded:Connect(function(character: Model)
 		ccByUser[player.UserId] = nil
 		superArmorByUser[player.UserId] = nil
 		iframeByUser[player.UserId] = nil
 		spawnProtectedUntil[player.UserId] = os.clock() + LobbyPvpRules.DEFAULT_CONFIG.spawnProtectionSec
+		local state = states[player.UserId]
+		if state ~= nil then
+			clearCombatantBuff(state)
+		end
+		syncBuffAttributes(player, state, os.clock())
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if humanoid ~= nil then
+			humanoid.Died:Connect(function()
+				local dying = states[player.UserId]
+				if dying ~= nil then
+					clearCombatantBuff(dying)
+				end
+				syncBuffAttributes(player, dying, os.clock())
+			end)
+		end
 		task.defer(function()
 			if player.Parent ~= nil then
 				refreshWeaponVisual(player, os.clock())
@@ -1226,6 +1325,17 @@ local function watchPlayer(player: Player)
 	if player.Character ~= nil then
 		spawnProtectedUntil[player.UserId] = os.clock() + LobbyPvpRules.DEFAULT_CONFIG.spawnProtectionSec
 		refreshWeaponVisual(player, os.clock())
+		syncBuffAttributes(player, states[player.UserId], os.clock())
+		local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+		if humanoid ~= nil then
+			humanoid.Died:Connect(function()
+				local dying = states[player.UserId]
+				if dying ~= nil then
+					clearCombatantBuff(dying)
+				end
+				syncBuffAttributes(player, dying, os.clock())
+			end)
+		end
 	end
 end
 
@@ -1243,6 +1353,9 @@ local function forgetPlayer(player: Player)
 	superArmorByUser[userId] = nil
 	ccByUser[userId] = nil
 	spawnProtectedUntil[userId] = nil
+	player:SetAttribute("FullChargeBuffUntilServer", 0)
+	player:SetAttribute("FullChargeBuffMult", 1)
+	player:SetAttribute("FullChargeBuffVfx", "")
 	if requestGate ~= nil then
 		requestGate:forget(userId)
 	end
@@ -1297,6 +1410,7 @@ function CombatRuntimeAdapter.init()
 		lastVisualScan = now
 		for _, player in Players:GetPlayers() do
 			refreshWeaponVisual(player, now)
+			syncBuffAttributes(player, states[player.UserId], now)
 		end
 	end)
 

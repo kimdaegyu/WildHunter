@@ -147,6 +147,9 @@ export type MobProjectileEvent = {
 }
 
 FieldMobDomain.MAX_ACTIVE_PROJECTILES = 128
+FieldMobDomain.PACK_TARGET_SIZE = 6
+FieldMobDomain.PACK_RADIUS_STUDS = 12
+FieldMobDomain.PACK_AGGRO_RADIUS_STUDS = 24
 
 local AGGRO_RADIUS = 55
 local LEASH_RADIUS = 85
@@ -380,6 +383,143 @@ local function collectGrid(
 	return best
 end
 
+local function packCountFor(needed: number): number
+	if needed <= 0 then
+		return 0
+	end
+	return math.max(1, math.floor((needed + 5) / 6))
+end
+
+local function packSizes(needed: number, packCount: number): { number }
+	local sizes: { number } = {}
+	if needed <= 0 or packCount <= 0 then
+		return sizes
+	end
+	local base = math.floor(needed / packCount)
+	local extra = needed % packCount
+	for index = 1, packCount do
+		sizes[index] = base + (if index <= extra then 1 else 0)
+	end
+	return sizes
+end
+
+local function isSafeHome(x: number, z: number, layout: DungeonLayoutRules.FloorLayout): boolean
+	return isValidHome(x, z, layout) and not DungeonLayoutRules.isSafeFromFieldMobs(x, z, layout)
+end
+
+local function clampToHuntZone(x: number, z: number, layout: DungeonLayoutRules.FloorLayout): (number, number)
+	local zone = layout.fieldHuntZone
+	local clampedX = x
+	local clampedZ = z
+	if isFinite(zone.minX) and isFinite(zone.maxX) then
+		clampedX = math.clamp(clampedX, zone.minX, zone.maxX)
+	end
+	if isFinite(zone.minZ) and isFinite(zone.maxZ) then
+		clampedZ = math.clamp(clampedZ, zone.minZ, zone.maxZ)
+	end
+	return clampedX, clampedZ
+end
+
+local HOME_SNAP = 0.25
+local MIN_HOME_GAP = 4.5
+
+local function snapHome(value: number): number
+	return math.floor(value / HOME_SNAP + 0.5) * HOME_SNAP
+end
+
+local function snappedSafeHome(x: number, z: number, layout: DungeonLayoutRules.FloorLayout): { x: number, z: number }?
+	local snappedX = snapHome(x)
+	local snappedZ = snapHome(z)
+	if isSafeHome(snappedX, snappedZ, layout) then
+		return { x = snappedX, z = snappedZ }
+	end
+	if isSafeHome(x, z, layout) then
+		return { x = x, z = z }
+	end
+	return nil
+end
+
+local function placePackMob(
+	anchorX: number,
+	anchorZ: number,
+	slot: number,
+	packSize: number,
+	layout: DungeonLayoutRules.FloorLayout,
+	packRadius: number
+): { x: number, z: number }
+	local radius = 3
+	if packSize > 1 then
+		local minRadius = MIN_HOME_GAP / (2 * math.sin(math.pi / packSize))
+		radius = math.max(minRadius, 6)
+		radius = math.min(radius, packRadius)
+		radius = math.clamp(radius, 3, FieldMobDomain.PACK_RADIUS_STUDS)
+	end
+	local baseAngle = (slot - 1) * (2 * math.pi / math.max(packSize, 1))
+	for attempt = 0, 15 do
+		local angle = baseAngle + attempt * (math.pi / 8)
+		local rawX, rawZ =
+			clampToHuntZone(anchorX + math.cos(angle) * radius, anchorZ + math.sin(angle) * radius, layout)
+		local placed = snappedSafeHome(rawX, rawZ, layout)
+		if placed ~= nil then
+			return placed
+		end
+	end
+	local fallback = snappedSafeHome(anchorX, anchorZ, layout)
+	if fallback ~= nil then
+		return fallback
+	end
+	return { x = snapHome(anchorX), z = snapHome(anchorZ) }
+end
+
+local function minAnchorGap(anchors: { { x: number, z: number } }): number
+	local gap = math.huge
+	for i = 1, #anchors - 1 do
+		for j = i + 1, #anchors do
+			local dx = anchors[i].x - anchors[j].x
+			local dz = anchors[i].z - anchors[j].z
+			local dist = math.sqrt(dx * dx + dz * dz)
+			if dist < gap then
+				gap = dist
+			end
+		end
+	end
+	return gap
+end
+
+local function separateHomes(homes: { { x: number, z: number } }, layout: DungeonLayoutRules.FloorLayout)
+	for _pass = 1, 24 do
+		local moved = false
+		for i = 1, #homes - 1 do
+			for j = i + 1, #homes do
+				local dx = homes[j].x - homes[i].x
+				local dz = homes[j].z - homes[i].z
+				local dist = math.sqrt(dx * dx + dz * dz)
+				if dist < MIN_HOME_GAP then
+					moved = true
+					local nx = 1
+					local nz = 0
+					if dist > 1e-4 then
+						nx = dx / dist
+						nz = dz / dist
+					end
+					local push = (MIN_HOME_GAP - dist) * 0.5 + 0.05
+					local left = snappedSafeHome(homes[i].x - nx * push, homes[i].z - nz * push, layout)
+					local right = snappedSafeHome(homes[j].x + nx * push, homes[j].z + nz * push, layout)
+					if left ~= nil then
+						homes[i] = left
+					end
+					if right ~= nil then
+						homes[j] = right
+					end
+				end
+			end
+		end
+		if not moved then
+			return
+		end
+	end
+end
+
 local function collectHomes(layout: DungeonLayoutRules.FloorLayout, needed: number): { { x: number, z: number } }
 	local zone = layout.fieldHuntZone
 	local hunt = collectGrid(layout, zone.minX, zone.maxX, zone.minZ, zone.maxZ, needed, isValidHome)
@@ -406,6 +546,58 @@ local function collectHomes(layout: DungeonLayoutRules.FloorLayout, needed: numb
 		return fallback
 	end
 	return hunt
+end
+
+local function collectPackHomes(layout: DungeonLayoutRules.FloorLayout, needed: number): { { x: number, z: number } }
+	if needed <= 0 then
+		return {}
+	end
+	local packCount = packCountFor(needed)
+	local zone = layout.fieldHuntZone
+	local inset = FieldMobDomain.PACK_RADIUS_STUDS
+	local minX = zone.minX + inset
+	local maxX = zone.maxX - inset
+	local minZ = zone.minZ + inset
+	local maxZ = zone.maxZ - inset
+	if minX > maxX then
+		minX = zone.minX
+		maxX = zone.maxX
+	end
+	if minZ > maxZ then
+		minZ = zone.minZ
+		maxZ = zone.maxZ
+	end
+	local anchors = collectGrid(layout, minX, maxX, minZ, maxZ, packCount, isSafeHome)
+	if #anchors < packCount then
+		local fallback = collectHomes(layout, packCount)
+		if #fallback > #anchors then
+			anchors = fallback
+		end
+	end
+	if #anchors == 0 then
+		return collectHomes(layout, needed)
+	end
+	local packRadius = FieldMobDomain.PACK_RADIUS_STUDS
+	local anchorGap = minAnchorGap(anchors)
+	if isFinite(anchorGap) and anchorGap < math.huge then
+		packRadius = math.min(packRadius, math.max(3, anchorGap * 0.5 - MIN_HOME_GAP * 0.5))
+	end
+	local homes: { { x: number, z: number } } = {}
+	local sizes = packSizes(needed, packCount)
+	for packIndex, packSize in sizes do
+		local anchor = anchors[((packIndex - 1) % #anchors) + 1]
+		for slot = 1, packSize do
+			table.insert(homes, placePackMob(anchor.x, anchor.z, slot, packSize, layout, packRadius))
+		end
+	end
+	if #homes < needed then
+		local grid = collectHomes(layout, needed)
+		for index = #homes + 1, needed do
+			table.insert(homes, grid[((index - 1) % math.max(#grid, 1)) + 1] or { x = 0, z = 0 })
+		end
+	end
+	separateHomes(homes, layout)
+	return homes
 end
 
 local function clampAliveMob(mob: FieldMobState, layout: DungeonLayoutRules.FloorLayout)
@@ -868,7 +1060,7 @@ local function spawnFromPool(
 		end
 	end
 
-	local homes = collectHomes(layout, #monsterIds)
+	local homes = collectPackHomes(layout, #monsterIds)
 	local homeCount = #homes
 	local mobs: { FieldMobState } = {}
 	for index, monsterId in monsterIds do
@@ -1232,6 +1424,23 @@ function FieldMobDomain.applyPlayerCleave(
 			appliedDamage = cmd.damage,
 			killed = killed,
 		})
+	end
+
+	local chainUserId = cmd.userId
+	if #hits > 0 and type(chainUserId) == "number" and isFinite(chainUserId) and chainUserId ~= 0 then
+		local aggroSq = FieldMobDomain.PACK_AGGRO_RADIUS_STUDS * FieldMobDomain.PACK_AGGRO_RADIUS_STUDS
+		for _, hit in hits do
+			for _, mob in nextSwarm.mobs do
+				if mob.alive and mob.targetUserId == nil then
+					if distanceSquared(mob.x, mob.z, hit.x, hit.z) <= aggroSq then
+						mob.targetUserId = chainUserId
+						if mob.state == "Idle" then
+							mob.state = "Chase"
+						end
+					end
+				end
+			end
+		end
 	end
 
 	return {
