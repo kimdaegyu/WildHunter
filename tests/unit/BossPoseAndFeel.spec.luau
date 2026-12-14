@@ -182,6 +182,73 @@ return function(t: any)
 		assert.near(BossPoseRules.resolveAnimatedGroundOffsetY("Stunned", 10.8, 3.4, 6.5, 4.3, false), -4.3, 1e-6)
 	end)
 
+	t.test("standing ground correction lifts sunk skinned bosses and ignores CC/Dead phases", function()
+		for _, phase in { "Idle", "Telegraph", "Active", "Recovery", "Flinch", "PartBreak" } do
+			assert.equal(BossPoseRules.resolveStandingGroundCorrectionY(phase, 7.2, 7.2), 0, phase)
+			assert.equal(BossPoseRules.resolveStandingGroundCorrectionY(phase, 7.2, 7.45), 0, phase)
+			assert.near(BossPoseRules.resolveStandingGroundCorrectionY(phase, 7.2, 8.0), 0.8, 1e-9)
+			assert.near(BossPoseRules.resolveStandingGroundCorrectionY(phase, 7.2, 20.0), 7.2, 1e-9)
+		end
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("KnockedDown", 7.2, 9.0), 0)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Stunned", 7.2, 9.0), 0)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Dead", 7.2, 9.0), 0)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Idle", 0, 8.0), 0)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Idle", -2, 8.0), 0)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Idle", 0 / 0, 8.0), 0)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Idle", 7.2, nil), 0)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Idle", 7.2, 0 / 0), 0)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Idle", 7.2, math.huge), 0)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Idle", 7.2, 6.0), 0)
+	end)
+
+	t.test("skinned knockdown pose is 90 deg face-down and rests flush on the floor", function()
+		local useFaceDown, pitchDeg, rollDeg, rootOffsetY =
+			BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 7.2, 3.0)
+		assert.equal(useFaceDown, true)
+		assert.equal(pitchDeg, 90)
+		assert.equal(rollDeg, 0)
+		assert.near(rootOffsetY, 3.0 - 7.2, 1e-9)
+
+		local defaultUse, defaultPitch, defaultRoll, defaultOffset =
+			BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 7.2, nil)
+		assert.equal(defaultUse, true)
+		assert.equal(defaultPitch, 90)
+		assert.equal(defaultRoll, 0)
+		assert.near(defaultOffset, 7.2 * 0.42 - 7.2, 1e-9)
+
+		local _, _, _, minOffset = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 7.2, 0.1)
+		assert.near(minOffset, 0.5 - 7.2, 1e-9)
+		local _, _, _, maxOffset = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 7.2, 20)
+		assert.equal(maxOffset, 0)
+
+		for _, phase in { "Idle", "Stunned", "Dead", "Telegraph", "Active", "Flinch", "PartBreak" } do
+			local use, pitch, roll, offset = BossPoseRules.resolveSkinnedKnockdownPose(phase, 7.2, 3.0)
+			assert.equal(use, false, phase)
+			assert.equal(pitch, 0, phase)
+			assert.equal(roll, 0, phase)
+			assert.equal(offset, 0, phase)
+		end
+
+		local zeroUse, zeroPitch, zeroRoll, zeroOffset =
+			BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 0, 3.0)
+		assert.equal(zeroUse, true)
+		assert.equal(zeroPitch, 90)
+		assert.equal(zeroRoll, 0)
+		assert.equal(zeroOffset, 0)
+		local negUse, _, _, negOffset = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", -2, 3.0)
+		assert.equal(negUse, true)
+		assert.equal(negOffset, 0)
+		local nanUse, nanPitch, _, nanOffset = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 0 / 0, 3.0)
+		assert.equal(nanUse, true)
+		assert.equal(nanPitch, 90)
+		assert.equal(nanOffset, 0)
+
+		local down = BossPoseRules.resolveBossPose("KnockedDown", false)
+		assert.equal(down.rootOffsetY, -1.7)
+		assert.equal(down.pitchDeg, 0)
+		assert.equal(down.rollDeg, 85)
+	end)
+
 	t.test("lunge: advances in direction when well inside the arena", function()
 		local x, z = BossPoseRules.computeArenaClampedLunge(0, -110, 0, 1, 10, 0, -110, 64)
 		assert.near(x, 0, 1e-9)

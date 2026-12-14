@@ -228,4 +228,23 @@ return function(t: any)
 		assert.equal(hugePos.y, 0)
 		assert.equal(hugePos.z, 0)
 	end)
+
+	t.test("shouldNeutralizeRootRotation zeros LowerTorso only on knockdown clips", function()
+		assert.equal(RigRetargetRules.shouldNeutralizeRootRotation("Boss_AshWyvern_Knockdown_Loop", "LowerTorso"), true)
+		assert.equal(RigRetargetRules.shouldNeutralizeRootRotation("Stage1_Boss_Knockdown_Enter", "LowerTorso"), true)
+		assert.equal(
+			RigRetargetRules.shouldNeutralizeRootRotation("Boss_AshWyvern_Knockdown_Loop", "UpperTorso"),
+			false
+		)
+		assert.equal(RigRetargetRules.shouldNeutralizeRootRotation("Boss_AshWyvern_Knockdown_Loop", "Head"), false)
+		assert.equal(
+			RigRetargetRules.shouldNeutralizeRootRotation("Boss_AshWyvern_Knockdown_Loop", "LeftUpperArm"),
+			false
+		)
+		assert.equal(RigRetargetRules.shouldNeutralizeRootRotation("Boss_AshWyvern_Idle", "LowerTorso"), false)
+		assert.equal(RigRetargetRules.shouldNeutralizeRootRotation("Boss_AshWyvern_Stun_Loop", "LowerTorso"), false)
+		assert.equal(RigRetargetRules.shouldNeutralizeRootRotation("Boss_AshWyvern_Death", "LowerTorso"), false)
+		assert.equal(RigRetargetRules.shouldNeutralizeRootRotation("", "LowerTorso"), false)
+		assert.equal(RigRetargetRules.shouldNeutralizeRootRotation("Boss_AshWyvern_Knockdown_Loop", ""), false)
+	end)
 end

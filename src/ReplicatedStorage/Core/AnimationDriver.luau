@@ -218,18 +218,18 @@ local function rotationFromCFrame(cf: CFrame): RigRetargetRules.Mat3
 	}
 end
 
-local function positionFromCFrame(cf: CFrame): RigRetargetRules.Vec3
-	return { x = cf.Position.X, y = cf.Position.Y, z = cf.Position.Z }
-end
-
 local function boneFromJoint(model: Model, rigDesc: Instance, poseName: string): Bone?
+	local candidates = RigRetargetRules.resolveHrdJointCandidates(poseName)
+	if #candidates == 0 then
+		return nil
+	end
 	local ok, joint = pcall(function()
 		return (rigDesc :: any):GetJointFromName(poseName)
 	end)
 	if ok and typeof(joint) == "Instance" and joint:IsA("Bone") and joint:IsDescendantOf(model) then
 		return joint
 	end
-	for _, propName in RigRetargetRules.resolveHrdJointCandidates(poseName) do
+	for _, propName in candidates do
 		local value = (rigDesc :: any)[propName]
 		if typeof(value) == "Instance" and value:IsA("Bone") and value:IsDescendantOf(model) then
 			return value
@@ -327,26 +327,30 @@ local function buildRetargetedKfs(model: Model, clipName: string, sourceKfs: Key
 			local restRot = restRotByBone[bone]
 			if sourcePose ~= nil and restRot ~= nil then
 				local bonePose = ensureBonePose(bone)
-				local boneRot, translation = RigRetargetRules.computeBoneDeltaTransform(
-					restRot,
-					rotationFromCFrame(sourcePose.CFrame),
-					positionFromCFrame(sourcePose.CFrame),
-					RigRetargetRules.isRootPoseName(poseName)
-				)
-				bonePose.CFrame = CFrame.new(
-					translation.x,
-					translation.y,
-					translation.z,
-					boneRot.r00,
-					boneRot.r01,
-					boneRot.r02,
-					boneRot.r10,
-					boneRot.r11,
-					boneRot.r12,
-					boneRot.r20,
-					boneRot.r21,
-					boneRot.r22
-				)
+				if RigRetargetRules.shouldNeutralizeRootRotation(clipName, poseName) then
+					bonePose.CFrame = CFrame.identity
+				else
+					local boneRot, translation = RigRetargetRules.computeBoneDeltaTransform(
+						restRot,
+						rotationFromCFrame(sourcePose.CFrame),
+						nil,
+						false
+					)
+					bonePose.CFrame = CFrame.new(
+						translation.x,
+						translation.y,
+						translation.z,
+						boneRot.r00,
+						boneRot.r01,
+						boneRot.r02,
+						boneRot.r10,
+						boneRot.r11,
+						boneRot.r12,
+						boneRot.r20,
+						boneRot.r21,
+						boneRot.r22
+					)
+				end
 				bonePose.EasingStyle = sourcePose.EasingStyle
 				bonePose.EasingDirection = sourcePose.EasingDirection
 				bonePose.Weight = sourcePose.Weight

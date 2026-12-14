@@ -8,8 +8,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
+local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
@@ -163,6 +165,33 @@ local prevBossSnapshot: AudioZoneRules.BossAudioSnapshot? = nil
 local rowButtons: { PopButton.PopButtonHandle } = {}
 local rowHosts: { Frame } = {}
 local connections: { RBXScriptConnection } = {}
+local itemNameKeys: { [number]: string } = {}
+local eggNameKeys: { [number]: string } = {}
+local accessoryNameKeys: { [number]: string } = {}
+local gradeNameKeys: { [number]: string } = {}
+local rewardToastToken = 0
+local lastBossLoot: { [string]: any }? = nil
+
+local function rememberName(map: { [number]: string }, row: { [string]: string })
+	local id = tonumber(row.Id)
+	local key = row.NameKey
+	if id ~= nil and id == math.floor(id) and id > 0 and type(key) == "string" and key ~= "" then
+		map[id] = key
+	end
+end
+
+for _, row in TableData.rows("ItemDataSheet") do
+	rememberName(itemNameKeys, row)
+end
+for _, row in TableData.rows("EggDataSheet") do
+	rememberName(eggNameKeys, row)
+end
+for _, row in TableData.rows("AccessoryDataSheet") do
+	rememberName(accessoryNameKeys, row)
+end
+for _, row in TableData.rows("GradeDataSheet") do
+	rememberName(gradeNameKeys, row)
+end
 
 local function track(connection: RBXScriptConnection)
 	table.insert(connections, connection)
@@ -852,6 +881,46 @@ local calloutLabel = makeLabel(
 calloutLabel.ZIndex = 8
 calloutLabel.TextWrapped = true
 
+local rewardToast = Instance.new("Frame")
+rewardToast.Name = "BossRewardToast"
+rewardToast.AnchorPoint = Vector2.new(0.5, 0)
+rewardToast.Position = UDim2.new(0.5, 0, 0, hud.bossCalloutOffsetY + hud.bossCalloutHeight + 10)
+rewardToast.Size = UDim2.fromOffset(720, 112)
+rewardToast.Active = false
+rewardToast.ZIndex = 7
+rewardToast.Visible = false
+UITheme.applyPanelStyle(rewardToast, {
+	corner = UIThemeTokens.CORNERS.card,
+	rimColor = goldColor,
+})
+rewardToast.Parent = root
+
+local rewardTitle = makeLabel(
+	rewardToast,
+	"RewardTitle",
+	UDim2.fromOffset(16, 8),
+	UDim2.new(1, -32, 0, 34),
+	Enum.Font.GothamBlack,
+	26,
+	Enum.TextXAlignment.Center
+)
+rewardTitle.ZIndex = 8
+rewardTitle.TextColor3 = goldColor
+rewardTitle.AutoLocalize = false
+
+local rewardSummary = makeLabel(
+	rewardToast,
+	"RewardSummary",
+	UDim2.fromOffset(16, 44),
+	UDim2.new(1, -32, 0, 60),
+	Enum.Font.GothamBold,
+	22,
+	Enum.TextXAlignment.Center
+)
+rewardSummary.ZIndex = 8
+rewardSummary.TextWrapped = true
+rewardSummary.AutoLocalize = false
+
 local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: number? } } = {
 	CarryAutoReturn = {
 		key = LocalizationKeys.Carry_Toast_AutoReturn,
@@ -1155,12 +1224,134 @@ local function render(forceRows: boolean)
 	renderBoss(sync)
 end
 
+local function localizedLookup(map: { [number]: string }, id: number): string?
+	local key = map[id]
+	if key == nil or key == "" then
+		return nil
+	end
+	return Localization.getText(key, player)
+end
+
+local function appendRewardPart(parts: { string }, text: string?)
+	if type(text) == "string" and text ~= "" then
+		table.insert(parts, text)
+	end
+end
+
+local function appendEggRewards(parts: { string }, value: unknown)
+	if type(value) ~= "table" then
+		return
+	end
+	for _, eggId in value :: { any } do
+		local parsed = readNumber(eggId)
+		if parsed ~= nil and parsed > 0 and parsed == math.floor(parsed) then
+			local name = localizedLookup(eggNameKeys, math.floor(parsed))
+			if name ~= nil then
+				appendRewardPart(parts, Localization.getText(LocalizationKeys.Loot_CageDrop, player, { name = name }))
+			end
+		end
+	end
+end
+
+local function buildBossRewardSummary(payload: { [string]: any }): string
+	local parts: { string } = {}
+	local gold = readNumber(payload.gold)
+	if gold ~= nil and gold > 0 then
+		appendRewardPart(
+			parts,
+			Localization.getText(LocalizationKeys.Loot_GoldGain, player, { amount = BigNumberRules.format(gold) })
+		)
+	end
+	local exp = readNumber(payload.hunterExp)
+	if exp ~= nil and exp > 0 then
+		appendRewardPart(parts, Localization.getText(LocalizationKeys.Loot_ExpGain, player, { amount = exp }))
+	end
+	if type(payload.accessory) == "table" then
+		local accessory = payload.accessory :: { [string]: any }
+		local templateId = readNumber(accessory.templateId)
+		local gradeId = readNumber(accessory.gradeId)
+		if
+			templateId ~= nil
+			and gradeId ~= nil
+			and templateId == math.floor(templateId)
+			and gradeId == math.floor(gradeId)
+		then
+			local gradeText = localizedLookup(gradeNameKeys, math.floor(gradeId))
+			local accName = localizedLookup(accessoryNameKeys, math.floor(templateId))
+			if gradeText ~= nil and accName ~= nil then
+				appendRewardPart(
+					parts,
+					Localization.getText(LocalizationKeys.Loot_AccessoryDrop, player, {
+						grade = gradeText,
+						name = accName,
+					})
+				)
+			end
+		end
+	end
+	local carriedEggId = readNumber(payload.carriedEggId)
+	if carriedEggId ~= nil and carriedEggId > 0 and carriedEggId == math.floor(carriedEggId) then
+		local cageName = localizedLookup(eggNameKeys, math.floor(carriedEggId))
+		if cageName ~= nil then
+			appendRewardPart(parts, Localization.getText(LocalizationKeys.Loot_CageDrop, player, { name = cageName }))
+		end
+	end
+	appendEggRewards(parts, payload.placedEggIds)
+	appendEggRewards(parts, payload.penFullEggIds)
+	if type(payload.items) == "table" then
+		for _, entry in payload.items :: { any } do
+			if type(entry) == "table" then
+				local row = entry :: { [string]: any }
+				local itemId = readNumber(row.itemId)
+				local count = readNumber(row.count)
+				if itemId ~= nil and count ~= nil and count > 0 then
+					local name = localizedLookup(itemNameKeys, math.floor(itemId))
+					if name ~= nil then
+						appendRewardPart(
+							parts,
+							Localization.getText(LocalizationKeys.Loot_ItemGain, player, {
+								count = math.floor(count),
+								name = name,
+							})
+						)
+					end
+				end
+			end
+		end
+	end
+	return table.concat(parts, "  ·  ")
+end
+
+local function hideBossRewardToast()
+	rewardToast.Visible = false
+	lastBossLoot = nil
+end
+
+local function renderBossRewardToast(payload: { [string]: any })
+	rewardTitle.Text = Localization.getText(LocalizationKeys.Boss_Reward_Title, player)
+	rewardSummary.Text = buildBossRewardSummary(payload)
+	rewardToast.Visible = true
+end
+
+local function showBossRewardToast(payload: { [string]: any })
+	rewardToastToken += 1
+	local token = rewardToastToken
+	lastBossLoot = payload
+	renderBossRewardToast(payload)
+	task.delay(4.5, function()
+		if token == rewardToastToken then
+			hideBossRewardToast()
+		end
+	end)
+end
+
 local function cleanup()
 	if cleaned then
 		return
 	end
 	cleaned = true
 	hideCallout()
+	hideBossRewardToast()
 	for _, connection in connections do
 		connection:Disconnect()
 	end
@@ -1308,6 +1499,10 @@ local stopLocale = Localization.onChanged(function()
 	builtSignature = ""
 	render(true)
 	refreshCalloutText()
+	local loot = lastBossLoot
+	if loot ~= nil and rewardToast.Visible then
+		renderBossRewardToast(loot)
+	end
 	local sync = latest
 	if sync ~= nil and sync.bossPreview ~= nil and previewModal:isOpen() then
 		renderBossPreview(sync.bossPreview)
@@ -1336,8 +1531,15 @@ actionRemote:FireServer("RequestSync", {})
 local lootInstance = remotes:WaitForChild(RemoteNames.FieldLootNotify, 30)
 if not cleaned and lootInstance ~= nil and lootInstance:IsA("RemoteEvent") then
 	track(lootInstance.OnClientEvent:Connect(function(payload: unknown)
-		if type(payload) == "table" and readNumber((payload :: { [string]: any }).carriedEggId) ~= nil then
+		if type(payload) ~= "table" then
+			return
+		end
+		local body = payload :: { [string]: any }
+		if readNumber(body.carriedEggId) ~= nil then
 			showCallout("CarryAutoReturn")
+		end
+		if body.isBossKill == true then
+			showBossRewardToast(body)
 		end
 	end))
 end

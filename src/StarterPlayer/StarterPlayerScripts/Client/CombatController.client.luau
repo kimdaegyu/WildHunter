@@ -210,6 +210,7 @@ local idleLatched = false
 local iframeHighlight: Highlight? = nil
 local superArmorHighlight: Highlight? = nil
 local shownSuperArmor = false
+local shownDodging = false
 local flashHighlight: Highlight? = nil
 local flashUntil = 0
 local ccState = CombatCcRules.createNone()
@@ -3070,6 +3071,11 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 		Present.setTrailActive(false)
 	end
 	steppedIFrame = stepped.hasIFrame
+	local isDodging = fsmState.phase == "Dodging"
+	if isDodging ~= shownDodging then
+		shownDodging = isDodging
+		player:SetAttribute("CombatDodging", isDodging)
+	end
 	if fsmState.phase ~= "Dodging" then
 		markerIFrame = false
 	end
@@ -3128,6 +3134,8 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	player:SetAttribute("CombatDodging", false)
+	shownDodging = false
 	audioState.observedBossModel = nil
 	audioState.lastObservedBossMarkerSeq = 0
 	stopInputMode()

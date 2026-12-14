@@ -2865,27 +2865,55 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	end
 	local animated = playBossClip(model, pose.animClipName, targetDuration)
 	local useTilt = AnimationContractRules.shouldUseWhiteboxTilt(animated)
+	local isSkinnedBoss = model:FindFirstChildOfClass("HumanoidRigDescription") ~= nil
 	local rootOffsetY: number
+	local pitchDeg: number
+	local rollDeg: number
 	if useTilt then
 		rootOffsetY = pose.rootOffsetY
+		pitchDeg = pose.pitchDeg
+		rollDeg = pose.rollDeg
 	else
-		local liveBottomOffset: number? = nil
-		local coreBottomOffset: number? = nil
-		local isTorsoCollapsed = false
-		if boss.phase == "KnockedDown" or boss.phase == "Stunned" or boss.phase == "Dead" then
-			liveBottomOffset, coreBottomOffset, isTorsoCollapsed = measureAnimatedGroundSample(visual)
+		pitchDeg = 0
+		rollDeg = 0
+		local usedFaceDown = false
+		if isSkinnedBoss then
+			local useFaceDown, kdPitch, kdRoll, kdOffsetY =
+				BossPoseRules.resolveSkinnedKnockdownPose(boss.phase, visual.bossFootOffset, visual.bossLyingHalfHeight)
+			if useFaceDown then
+				usedFaceDown = true
+				rootOffsetY = kdOffsetY
+				pitchDeg = kdPitch
+				rollDeg = kdRoll
+			end
 		end
-		rootOffsetY = BossPoseRules.resolveAnimatedGroundOffsetY(
-			boss.phase,
-			visual.bossFootOffset,
-			visual.bossLyingHalfHeight,
-			liveBottomOffset,
-			coreBottomOffset,
-			isTorsoCollapsed
-		)
+		if not usedFaceDown then
+			if boss.phase == "KnockedDown" or boss.phase == "Stunned" or boss.phase == "Dead" then
+				local liveBottomOffset, coreBottomOffset, isTorsoCollapsed = measureAnimatedGroundSample(visual)
+				rootOffsetY = BossPoseRules.resolveAnimatedGroundOffsetY(
+					boss.phase,
+					visual.bossFootOffset,
+					visual.bossLyingHalfHeight,
+					liveBottomOffset,
+					coreBottomOffset,
+					isTorsoCollapsed
+				)
+			elseif isSkinnedBoss then
+				local liveBottomOffset = measureAnimatedGroundSample(visual)
+				rootOffsetY =
+					BossPoseRules.resolveStandingGroundCorrectionY(boss.phase, visual.bossFootOffset, liveBottomOffset)
+			else
+				rootOffsetY = BossPoseRules.resolveAnimatedGroundOffsetY(
+					boss.phase,
+					visual.bossFootOffset,
+					visual.bossLyingHalfHeight,
+					nil,
+					nil,
+					false
+				)
+			end
+		end
 	end
-	local pitchDeg = if useTilt then pose.pitchDeg else 0
-	local rollDeg = if useTilt then pose.rollDeg else 0
 
 	visual.targetX = visual.bossX
 	visual.targetY = visual.bossRootY + rootOffsetY
@@ -3871,6 +3899,13 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	if visual ~= nil then
 		if outcome.bossKilled == true then
 			Present.beginBossDeathPresentation(visual, os.clock())
+		elseif
+			outcome.triggeredKnockdown == true
+			or outcome.triggeredStun == true
+			or outcome.triggeredPartBreakStagger == true
+			or outcome.triggeredFlinch == true
+		then
+			Present.clearTelegraph(visual)
 		end
 		refreshFloorVisual(visual)
 	end
@@ -3904,11 +3939,21 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	if outcome.bossKilled then
 		local floorCfg = data.floorsByNumber[floorNumber]
 		local bossMonster = if floorCfg ~= nil then data.monstersById[floorCfg.bossMonsterId] else nil
-		for _, userId in outcome.participantUserIds do
+		local recipients = outcome.participantUserIds
+		if #recipients == 0 then
+			recipients = { player.UserId }
+		end
+		for _, userId in recipients do
 			local recipient = Players:GetPlayerByUserId(userId)
-			EquipmentRuntimeAdapter.grantHunterExp(userId, outcome.hunterExpReward)
 			if outcome.goldReward > 0 then
-				IdleLoopAdapter.grantGold(userId, outcome.goldReward)
+				local goldOk = IdleLoopAdapter.grantGold(userId, outcome.goldReward)
+				if not goldOk then
+					warn("[Dungeon] IdleLoopAdapter.grantGold failed for userId=" .. tostring(userId))
+				end
+			end
+			local expOk = EquipmentRuntimeAdapter.grantHunterExp(userId, outcome.hunterExpReward)
+			if outcome.hunterExpReward > 0 and not expOk then
+				warn("[Dungeon] EquipmentRuntimeAdapter.grantHunterExp failed for userId=" .. tostring(userId))
 			end
 			local placedEggIds: { number } = {}
 			local penFullEggIds: { number } = {}
@@ -3923,6 +3968,9 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 				items = rolled.droppedItems
 				if #items > 0 then
 					materialsGranted = EquipmentRuntimeAdapter.grantMaterials(userId, items)
+					if not materialsGranted then
+						warn("[Dungeon] EquipmentRuntimeAdapter.grantMaterials failed for userId=" .. tostring(userId))
+					end
 				end
 				for _, eggId in rolled.droppedEggIds do
 					if
@@ -3941,11 +3989,14 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 				end
 			end
 			if floorCfg ~= nil then
-				local granted, dropped = EquipmentRuntimeAdapter.grantBossAccessory(userId, floorCfg.bossMonsterId)
-				if granted and dropped ~= nil then
+				local accGranted, dropped = EquipmentRuntimeAdapter.grantBossAccessory(userId, floorCfg.bossMonsterId)
+				if not accGranted then
+					warn("[Dungeon] EquipmentRuntimeAdapter.grantBossAccessory failed for userId=" .. tostring(userId))
+				elseif dropped ~= nil then
 					accessory = dropped
 				end
 			end
+			EquipmentRuntimeAdapter.pushState(userId)
 			local loot = fieldLootEvent
 			if recipient ~= nil and recipient.Parent == Players then
 				local cageIds = table.clone(placedEggIds)
@@ -3960,20 +4011,20 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 					if materialsGranted then items else {}
 				)
 				if loot ~= nil then
+					local lootY = if visual ~= nil then visual.layout.originY + 3.2 else anchorY
 					local payload: { [string]: any } = {
+						isBossKill = true,
 						x = anchorX,
-						y = anchorY,
+						y = lootY,
 						z = anchorZ,
+						gold = if outcome.goldReward > 0 then outcome.goldReward else nil,
 						hunterExp = outcome.hunterExpReward,
 						placedEggIds = placedEggIds,
 						penFullEggIds = penFullEggIds,
 						carriedEggId = carriedEggId,
-						items = items,
+						items = if materialsGranted then items else {},
 						accessory = accessory,
 					}
-					if outcome.goldReward > 0 then
-						payload.gold = outcome.goldReward
-					end
 					loot:FireClient(recipient, payload)
 				end
 			end

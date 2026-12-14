@@ -17,6 +17,9 @@ local BigNumberRules = if rulesFolder
 local TargetSelectionRules = if rulesFolder
 	then require(rulesFolder.TargetSelectionRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/TargetSelectionRules")
+local MobCollisionRules = if rulesFolder
+	then require(rulesFolder.MobCollisionRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/MobCollisionRules")
 local DungeonTableLoader = if configFolder
 	then require(configFolder.DungeonTableLoader)
 	else loadModule("../../../ReplicatedStorage/Shared/Config/DungeonTableLoader")
@@ -1063,6 +1066,30 @@ function FieldMobDomain.stepSwarm(
 	end
 
 	separateAlive(nextSwarm.mobs)
+	local eligiblePlayers: { MobCollisionRules.PlayerCircle } = {}
+	for _, player in players do
+		if isEligible(player, layout) then
+			table.insert(eligiblePlayers, { x = player.x, z = player.z, alive = true })
+			if #eligiblePlayers >= 4 then
+				break
+			end
+		end
+	end
+	if #eligiblePlayers > 0 then
+		for _, mob in nextSwarm.mobs do
+			if mob.alive then
+				local profile = combatProfile(data, mob.monsterId)
+				local monster = data.monstersById[mob.monsterId]
+				local mobRadius = MobCollisionRules.resolveMobCollisionRadius(
+					nil,
+					if monster ~= nil then monster.headHitHeightStuds else nil
+				)
+				local attackRange = if isFinite(profile.attackRange) then profile.attackRange else 5.5
+				mobRadius = math.min(mobRadius, math.max(0.8, attackRange - MobCollisionRules.PLAYER_RADIUS - 0.5))
+				mob.x, mob.z = MobCollisionRules.resolveMobAgainstPlayers(mob.x, mob.z, mobRadius, eligiblePlayers)
+			end
+		end
+	end
 	for _, mob in nextSwarm.mobs do
 		if mob.alive then
 			clampAliveMob(mob, layout)

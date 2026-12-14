@@ -5,6 +5,7 @@ local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
 local FieldMobDomain = require("../../src/ServerScriptService/Server/Domain/FieldMobDomain")
+local MobCollisionRules = require("../../src/ReplicatedStorage/Shared/Rules/MobCollisionRules")
 local MobMotionCodec = require("../../src/ReplicatedStorage/Shared/Util/MobMotionCodec")
 
 local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
@@ -318,6 +319,81 @@ return function(t: any)
 		end
 		assert.equal(spawnCount, 129)
 		assert.equal(expireCount, 1)
+	end)
+
+	t.test("120 mixed mobs stay outside 4 player collision circles and melee still hits at AttackRange", function()
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, mixedPool)
+		assert.equal(#swarm.mobs, 120)
+		local players = {
+			{ userId = 1, x = 0, z = 40, alive = true },
+			{ userId = 2, x = 14, z = 42, alive = true },
+			{ userId = 3, x = -14, z = 42, alive = true },
+			{ userId = 4, x = 0, z = 56, alive = true },
+		}
+		for _, hunter in players do
+			assert.falsy(DungeonLayoutRules.isSafeFromFieldMobs(hunter.x, hunter.z, layout))
+		end
+
+		local stacked = cloneSwarm(swarm)
+		local index = 0
+		for _, mob in stacked.mobs do
+			index += 1
+			local hunter = players[((index - 1) % 4) + 1]
+			mob.x = hunter.x
+			mob.z = hunter.z
+			mob.homeX = hunter.x
+			mob.homeZ = hunter.z
+			mob.targetUserId = hunter.userId
+		end
+
+		local chased = stacked
+		local now = 0
+		for _step = 1, 24 do
+			now += 0.25
+			local before = cloneSwarm(chased)
+			local stepped = FieldMobDomain.stepSwarm(chased, floorCfg, data, players, now, 0.25, zeroRng)
+			assert.deepEqual(chased, before)
+			chased = stepped
+		end
+
+		local penetrations = 0
+		for _, mob in chased.mobs do
+			assert.truthy(mob.alive)
+			local monster = data.monstersById[mob.monsterId]
+			local profile = DungeonTableLoader.resolveMobCombatProfile(monster, data.mobWeaponsById)
+			local mobRadius = MobCollisionRules.resolveMobCollisionRadius(
+				nil,
+				if monster ~= nil then monster.headHitHeightStuds else nil
+			)
+			mobRadius = math.min(mobRadius, math.max(0.8, profile.attackRange - MobCollisionRules.PLAYER_RADIUS - 0.5))
+			local minDist = mobRadius + MobCollisionRules.PLAYER_RADIUS
+			for _, hunter in players do
+				local dx = mob.x - hunter.x
+				local dz = mob.z - hunter.z
+				local gap = math.sqrt(dx * dx + dz * dz)
+				if gap < minDist - 0.05 then
+					penetrations += 1
+				end
+			end
+		end
+		assert.equal(penetrations, 0)
+
+		local meleeSwarm = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 1, count = 1 } })
+		local attacker = isolate(meleeSwarm, 1, 20, 40)
+		local melee = { userId = 8, x = 24, z = 40, alive = true }
+		local profile = DungeonTableLoader.resolveMobCombatProfile(data.monstersById[1], data.mobWeaponsById)
+		assert.truthy(profile.attackRange >= 6)
+		local started, startEvents = FieldMobDomain.stepSwarm(attacker, floorCfg, data, { melee }, 0, 0.1, zeroRng)
+		assert.equal(#startEvents, 0)
+		assert.equal(findMob(started, 1).state, "Attack")
+		local hit, hitEvents = FieldMobDomain.stepSwarm(started, floorCfg, data, { melee }, 0.34, 0.34, zeroRng)
+		assert.equal(#hitEvents, 1)
+		assert.equal(hitEvents[1].targetUserId, 8)
+		assert.equal(hitEvents[1].damage, 8)
+		local hitMob = findMob(hit, 1)
+		local hitDx = hitMob.x - melee.x
+		local hitDz = hitMob.z - melee.z
+		assert.truthy(math.sqrt(hitDx * hitDx + hitDz * hitDz) <= profile.attackRange + 0.05)
 	end)
 
 	t.test("encodeChunked packs 120 motion entries into four packets with attackSeq", function()

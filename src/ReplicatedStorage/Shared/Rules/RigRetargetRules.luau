@@ -124,6 +124,15 @@ function RigRetargetRules.isRootPoseName(r15PoseName: string): boolean
 	return r15PoseName == "LowerTorso"
 end
 
+-- Returns true when a retargeted R15 clip should zero out LowerTorso rotation because the runtime adapter
+-- drives root pitch/roll directly (prevents double-rotation or upside-down flips on Knockdown clips).
+function RigRetargetRules.shouldNeutralizeRootRotation(clipName: string, r15PoseName: string): boolean
+	if r15PoseName ~= "LowerTorso" or type(clipName) ~= "string" then
+		return false
+	end
+	return string.find(string.lower(clipName), "knockdown", 1, true) ~= nil
+end
+
 function RigRetargetRules.shouldRetargetPoseNames(
 	kfsPoseNames: { string },
 	modelBoneNames: { [string]: boolean }

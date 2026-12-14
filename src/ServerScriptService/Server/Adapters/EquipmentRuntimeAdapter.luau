@@ -189,9 +189,14 @@ end
 
 local function commitProfile(userId: number, nextProfile: DataConfig.PlayerProfile): boolean
 	if DataConfig.check(nextProfile) ~= true then
+		warn("[Equipment] DataConfig.check rejected profile update for userId=" .. tostring(userId))
 		return false
 	end
-	return IdleLoopAdapter.updateProfile(userId, nextProfile) == true
+	if IdleLoopAdapter.updateProfile(userId, nextProfile) ~= true then
+		warn("[Equipment] IdleLoopAdapter.updateProfile failed for userId=" .. tostring(userId))
+		return false
+	end
+	return true
 end
 
 local function buildSnapshot(userId: number): EquipmentSessionDomain.EquipmentSnapshot?

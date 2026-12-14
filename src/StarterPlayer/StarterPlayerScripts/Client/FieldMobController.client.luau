@@ -16,8 +16,10 @@ local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local FieldMobLodRules = require(ReplicatedStorage.Shared.Rules.FieldMobLodRules)
+local MobCollisionRules = require(ReplicatedStorage.Shared.Rules.MobCollisionRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
+local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local MobMotionBuffer = require(ReplicatedStorage.Shared.Util.MobMotionBuffer)
 local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -26,6 +28,7 @@ local MobR15AnimFallback = require(script.Parent.Systems.MobR15AnimFallback)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local LOOT_LIFE = 1.1
+local BOSS_LOOT_LIFE = 2.6
 local LOOT_RISE = 3.2
 local FLASH_SEC = 0.12
 local ATTACK_LUNGE = 0.85
@@ -77,6 +80,7 @@ type LootPopup = {
 	gui: BillboardGui,
 	label: TextLabel,
 	born: number,
+	life: number,
 	base: Vector3,
 	active: boolean,
 }
@@ -186,7 +190,18 @@ local connections: { RBXScriptConnection } = {}
 local mobPoolByMonsterId: { [number]: { MobVisual } } = {}
 local footOffsetByPath: { [string]: number } = {}
 local combatProfileByMonsterId: { [number]: DungeonTableLoader.MobCombatProfile } = {}
+local mobCollisionRadiusByMonsterId: { [number]: number } = {}
 local lastSeenByMobId: { [number]: number } = {}
+local nearbyMobCircles: { MobCollisionRules.MobCircle } = {}
+local nearbyMobDistSq: { number } = {}
+for neighborIndex = 1, MobCollisionRules.MAX_SOLVER_NEIGHBORS do
+	nearbyMobCircles[neighborIndex] = {
+		x = 0,
+		z = 0,
+		radius = MobCollisionRules.DEFAULT_MOB_RADIUS,
+	}
+	nearbyMobDistSq[neighborIndex] = 0
+end
 local projectilePool: { BasePart } = {}
 local activeProjectiles: { [number]: ActiveProjectile } = {}
 
@@ -241,6 +256,8 @@ for monsterId, monster in dungeonData.monstersById do
 	monsterPrefabs[monsterId] = monster.prefabName
 	combatProfileByMonsterId[monsterId] =
 		DungeonTableLoader.resolveMobCombatProfile(monster, dungeonData.mobWeaponsById)
+	mobCollisionRadiusByMonsterId[monsterId] =
+		MobCollisionRules.resolveMobCollisionRadius(nil, monster.headHitHeightStuds)
 end
 for _, row in TableData.rows("ItemDataSheet") do
 	rememberName(itemNames, row)
@@ -1165,7 +1182,7 @@ local function makeLootPopup(): LootPopup
 	gui.Size = UDim2.fromScale(6.2, 1.35)
 	gui.StudsOffset = Vector3.new(0, 0.2, 0)
 	gui.MaxDistance = 90
-	gui.AlwaysOnTop = false
+	gui.AlwaysOnTop = true
 	gui.LightInfluence = 0
 	gui.AutoLocalize = false
 	gui.Enabled = false
@@ -1188,6 +1205,7 @@ local function makeLootPopup(): LootPopup
 		gui = gui,
 		label = label,
 		born = 0,
+		life = LOOT_LIFE,
 		base = Vector3.zero,
 		active = false,
 	}
@@ -1207,12 +1225,13 @@ local function acquireLoot(): LootPopup
 	return created
 end
 
-local function showLootLines(origin: Vector3, lines: { LootLine })
+local function showLootLines(origin: Vector3, lines: { LootLine }, life: number)
 	local now = os.clock()
 	for index, line in lines do
 		local popup = acquireLoot()
 		popup.active = true
 		popup.born = now
+		popup.life = life
 		popup.base = origin + Vector3.new(0, (index - 1) * 1.45, 0)
 		popup.label.Text = line.text
 		popup.label.TextColor3 = line.color
@@ -1225,7 +1244,8 @@ end
 local function updateLoot(now: number)
 	for _, popup in lootPopups do
 		if popup.active then
-			local alpha = math.clamp((now - popup.born) / LOOT_LIFE, 0, 1)
+			local life = if popup.life > 0 then popup.life else LOOT_LIFE
+			local alpha = math.clamp((now - popup.born) / life, 0, 1)
 			popup.part.Position = popup.base + Vector3.new(0, alpha * LOOT_RISE, 0)
 			popup.label.TextTransparency = alpha
 			if alpha >= 1 then
@@ -1257,6 +1277,18 @@ local function renderMobs(dt: number)
 	local origin = viewPosition()
 	local renderTime = Workspace:GetServerTimeNow() - MobMotionBuffer.DEFAULT_INTERP_DELAY_SEC
 	local staleIds: { number } = {}
+	local character = player.Character
+	local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
+	local playerRoot: BasePart? = nil
+	if character ~= nil then
+		local foundRoot = character:FindFirstChild("HumanoidRootPart")
+		if foundRoot ~= nil and foundRoot:IsA("BasePart") and not foundRoot.Anchored then
+			playerRoot = foundRoot
+		end
+	end
+	local playerAlive = humanoid ~= nil and humanoid.Health > 0 and playerRoot ~= nil
+	local playerPos = if playerAlive and playerRoot ~= nil then playerRoot.Position else nil
+	local nearbyCount = 0
 	for mobId, history in histories do
 		local pose = MobMotionBuffer.sample(history, renderTime, MobMotionBuffer.DEFAULT_MAX_EXTRAPOLATION_SEC)
 		if pose ~= nil then
@@ -1267,6 +1299,39 @@ local function renderMobs(dt: number)
 			elseif pose.state == "Dead" or pose.hpRatio <= 0 then
 				releaseVisual(mobId)
 			else
+				if playerPos ~= nil then
+					local dx = pose.x - playerPos.X
+					local dz = pose.z - playerPos.Z
+					local dy = math.abs(pose.y - playerPos.Y)
+					if dy <= MobCollisionRules.CLIENT_MAX_DY and math.abs(dx) <= 8 and math.abs(dz) <= 8 then
+						local distSq = dx * dx + dz * dz
+						local radius = mobCollisionRadiusByMonsterId[monsterId] or MobCollisionRules.DEFAULT_MOB_RADIUS
+						if nearbyCount < MobCollisionRules.MAX_SOLVER_NEIGHBORS then
+							nearbyCount += 1
+							local circle = nearbyMobCircles[nearbyCount]
+							circle.x = pose.x
+							circle.z = pose.z
+							circle.radius = radius
+							nearbyMobDistSq[nearbyCount] = distSq
+						else
+							local farthestIndex = 1
+							local farthestDistSq = nearbyMobDistSq[1]
+							for index = 2, MobCollisionRules.MAX_SOLVER_NEIGHBORS do
+								if nearbyMobDistSq[index] > farthestDistSq then
+									farthestDistSq = nearbyMobDistSq[index]
+									farthestIndex = index
+								end
+							end
+							if distSq < farthestDistSq then
+								local circle = nearbyMobCircles[farthestIndex]
+								circle.x = pose.x
+								circle.z = pose.z
+								circle.radius = radius
+								nearbyMobDistSq[farthestIndex] = distSq
+							end
+						end
+					end
+				end
 				local ensured = ensureVisual(mobId, monsterId)
 				if ensured ~= nil then
 					presentMob(ensured, pose, now, origin)
@@ -1281,6 +1346,23 @@ local function renderMobs(dt: number)
 	end
 	if #moveRoots > 0 then
 		Workspace:BulkMoveTo(moveRoots, moveCFrames, Enum.BulkMoveMode.FireCFrameChanged)
+	end
+	if playerRoot ~= nil and playerPos ~= nil and nearbyCount > 0 then
+		local allowPassThrough = player:GetAttribute("CombatDodging") == true
+		local nextX, nextZ, pushed, nx, nz = MobCollisionRules.resolvePlayerMobPushout(
+			playerPos.X,
+			playerPos.Z,
+			nearbyMobCircles,
+			nearbyCount,
+			MobCollisionRules.PLAYER_RADIUS,
+			allowPassThrough
+		)
+		if pushed then
+			playerRoot.CFrame = playerRoot.CFrame + Vector3.new(nextX - playerPos.X, 0, nextZ - playerPos.Z)
+			local vel = playerRoot.AssemblyLinearVelocity
+			local vx, vz = MobCollisionRules.stripInwardVelocity(vel.X, vel.Z, nx, nz)
+			playerRoot.AssemblyLinearVelocity = Vector3.new(vx, vel.Y, vz)
+		end
 	end
 end
 
@@ -1444,14 +1526,35 @@ local function onLoot(payload: unknown)
 			color = GOLD_COLOR,
 		})
 	end
+	local carriedEggId = readFinite(body.carriedEggId)
+	if carriedEggId ~= nil and carriedEggId > 0 and carriedEggId == math.floor(carriedEggId) then
+		local cageName = localizedName(eggNames, math.floor(carriedEggId))
+		if cageName ~= nil then
+			table.insert(lines, {
+				text = Localization.getText(LocalizationKeys.Loot_CageDrop, player, { name = cageName }),
+				color = EMERALD_COLOR,
+			})
+		end
+	end
+	local gold = readFinite(body.gold)
+	if gold ~= nil and gold > 0 then
+		table.insert(lines, {
+			text = Localization.getText(LocalizationKeys.Loot_GoldGain, player, {
+				amount = BigNumberRules.format(gold),
+			}),
+			color = GOLD_COLOR,
+		})
+	end
+	local isBossKill = body.isBossKill == true
 	if ClientSettingsStore.get().reducedVfx then
-		local cap = math.max(1, SettingsRules.effectiveVfxCount(#lines, true))
+		local cap = math.max(if isBossKill then 4 else 1, SettingsRules.effectiveVfxCount(#lines, true))
 		while #lines > cap do
 			table.remove(lines)
 		end
 	end
 	if #lines > 0 then
-		showLootLines(Vector3.new(x, y + 3, z), lines)
+		local origin = if isBossKill then Vector3.new(x, y, z) else Vector3.new(x, y + 3, z)
+		showLootLines(origin, lines, if isBossKill then BOSS_LOOT_LIFE else LOOT_LIFE)
 	end
 end
 

@@ -290,3 +290,6 @@ Loading.Stage.Audio,Loading sound effects ({done}/{total})...,,,사운드 리소
 Loading.Stage.Animations,Loading combat animations ({done}/{total})...,,,전투 애니메이션 로딩 중 ({done}/{total})...
 Loading.Stage.Ready,Entering the hunting grounds!,,,사냥터로 입장합니다!
 Loading.ProgressPct,{pct}%,,,{pct}%
+Loot.GoldGain,+{amount} Gold,,,+{amount} 골드
+Loot.CageDrop,{name} Captured!,,,{name} 획득!
+Boss.Reward.Title,BOSS CLEAR REWARDS,,,보스 처치 보상

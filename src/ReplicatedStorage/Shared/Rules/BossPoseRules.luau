@@ -260,6 +260,50 @@ function BossPoseRules.resolveAnimatedGroundOffsetY(
 	return 0
 end
 
+-- Returns a non-negative Y lift (>= 0) during standing/combat phases if live animated bones dip below the floor.
+-- Deadzone = 0.25 studs prevents micro-jitter; clamped to [0, standingFootOffset].
+function BossPoseRules.resolveStandingGroundCorrectionY(
+	phase: string,
+	standingFootOffset: number,
+	liveBottomOffset: number?
+): number
+	if phase == "KnockedDown" or phase == "Stunned" or phase == "Dead" then
+		return 0
+	end
+	if not isFinite(standingFootOffset) or standingFootOffset <= 0 then
+		return 0
+	end
+	if liveBottomOffset == nil or not isFinite(liveBottomOffset) then
+		return 0
+	end
+	local sink = liveBottomOffset - standingFootOffset
+	if sink <= 0.25 then
+		return 0
+	end
+	return math.clamp(sink, 0, standingFootOffset)
+end
+
+-- Returns (useFaceDownOverride, pitchDeg, rollDeg, rootOffsetY) for skinned HumanoidRigDescription bosses.
+-- In Roblox right-handed coordinates (+X right, +Y up, -Z forward), applyBossRenderTransform applies
+-- CFrame.Angles(-math.rad(pitchDeg), 0, math.rad(rollDeg)). pitchDeg = +90 maps +Y (head) to -Z (forward),
+-- -Z (face/chest) to -Y (straight down at floor), and +Z (back) to +Y (sky).
+function BossPoseRules.resolveSkinnedKnockdownPose(
+	phase: string,
+	standingFootOffset: number,
+	lyingHalfHeight: number?
+): (boolean, number, number, number)
+	if phase ~= "KnockedDown" then
+		return false, 0, 0, 0
+	end
+	if not isFinite(standingFootOffset) or standingFootOffset <= 0 then
+		return true, 90, 0, 0
+	end
+	local rawLying = positiveOr(lyingHalfHeight, standingFootOffset * DEFAULT_LYING_HEIGHT_RATIO)
+	local clampedLying = math.clamp(rawLying, math.min(standingFootOffset, MIN_GROUND_HALF_HEIGHT), standingFootOffset)
+	local rootOffsetY = clampedLying - standingFootOffset
+	return true, 90, 0, rootOffsetY
+end
+
 local function pose(
 	poseId: BossPoseId,
 	rootOffsetY: number,
