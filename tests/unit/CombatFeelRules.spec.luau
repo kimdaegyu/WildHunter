@@ -41,6 +41,10 @@ local CUES = {
 	"BossTelegraph",
 	"BossPartBreak",
 	"BossStun",
+	"BossSwing",
+	"BossSlam",
+	"BossRoar",
+	"Footstep",
 	"CageOpen",
 	"UiClick",
 	"SwingLight",
@@ -227,6 +231,10 @@ return function(t: any)
 		assert.equal(seen[27], true)
 		assert.equal(seen[28], true)
 		assert.equal(seen[29], true)
+		assert.equal(seen[30], true)
+		assert.equal(seen[31], true)
+		assert.equal(seen[32], true)
+		assert.equal(seen[33], true)
 		assert.deepEqual(byCue.SwingLight, {
 			cueId = "SwingLight",
 			rowId = 27,
@@ -247,6 +255,34 @@ return function(t: any)
 			priority = 52,
 			cooldownSec = 0.08,
 			volumeScale = 0.78,
+		})
+		assert.deepEqual(byCue.BossSwing, {
+			cueId = "BossSwing",
+			rowId = 30,
+			priority = 64,
+			cooldownSec = 0.12,
+			volumeScale = 0.85,
+		})
+		assert.deepEqual(byCue.BossSlam, {
+			cueId = "BossSlam",
+			rowId = 31,
+			priority = 78,
+			cooldownSec = 0.15,
+			volumeScale = 0.95,
+		})
+		assert.deepEqual(byCue.BossRoar, {
+			cueId = "BossRoar",
+			rowId = 32,
+			priority = 82,
+			cooldownSec = 0.35,
+			volumeScale = 0.90,
+		})
+		assert.deepEqual(byCue.Footstep, {
+			cueId = "Footstep",
+			rowId = 33,
+			priority = 12,
+			cooldownSec = 0.14,
+			volumeScale = 0.32,
 		})
 		for _, cueId in HIT_CUES do
 			assert.truthy(byCue[cueId].cooldownSec >= 0.04, cueId)
@@ -417,13 +453,13 @@ return function(t: any)
 		local hammer = CombatFeelRules.getSwingAudioSpec("Hammer", "Normal3")
 		assert.truthy(hammer ~= nil)
 		assert.equal(hammer.cueId, "SwingHeavy")
-		assert.near(hammer.playbackSpeed, 0.65 * 0.92, 1e-9)
+		assert.near(hammer.playbackSpeed, math.clamp(0.65 * 0.92, 0.68, 1.6), 1e-9)
 		assert.equal(hammer.volumeMult, 0.75)
 
 		local blades = CombatFeelRules.getSwingAudioSpec("DualBlades", "Charge1")
 		assert.truthy(blades ~= nil)
 		assert.equal(blades.cueId, "SwingLight")
-		assert.near(blades.playbackSpeed, math.clamp(1.28 * 0.88, 0.5, 1.6), 1e-9)
+		assert.near(blades.playbackSpeed, math.clamp(1.28 * 0.88, 0.68, 1.6), 1e-9)
 		assert.equal(blades.volumeMult, 0.8)
 
 		local staff = CombatFeelRules.getSwingAudioSpec("Staff", "Charge2")
@@ -443,12 +479,12 @@ return function(t: any)
 		local charge3 = CombatFeelRules.getSwingAudioSpec("Greatsword", "Charge3")
 		assert.truthy(charge3 ~= nil)
 		assert.equal(charge3.cueId, "SwingHeavy")
-		assert.near(charge3.playbackSpeed, 0.72 * 0.74, 1e-9)
+		assert.near(charge3.playbackSpeed, math.clamp(0.72 * 0.74, 0.68, 1.6), 1e-9)
 		assert.equal(charge3.volumeMult, 1)
 		local special = CombatFeelRules.getSwingAudioSpec("Hammer", "Special")
 		assert.truthy(special ~= nil)
 		assert.equal(special.cueId, "SwingHeavy")
-		assert.near(special.playbackSpeed, math.max(0.5, 0.65 * 0.74), 1e-9)
+		assert.near(special.playbackSpeed, math.clamp(0.65 * 0.74, 0.68, 1.6), 1e-9)
 		assert.equal(special.volumeMult, 1)
 
 		local tackle = CombatFeelRules.getSwingAudioSpec("DualBlades", "Tackle")
@@ -456,6 +492,26 @@ return function(t: any)
 		assert.equal(tackle.cueId, "SwingHeavy")
 		assert.near(tackle.playbackSpeed, math.min(1.6, 1.28 * 0.78), 1e-9)
 		assert.equal(tackle.volumeMult, 0.7)
+
+		local skill1 = CombatFeelRules.getSwingAudioSpec("Greatsword", "Skill1")
+		assert.truthy(skill1 ~= nil)
+		assert.equal(skill1.cueId, "SwingHeavy")
+		assert.near(skill1.playbackSpeed, math.clamp(0.72 * 0.86, 0.68, 1.6), 1e-9)
+		assert.equal(skill1.volumeMult, 0.85)
+		local skill2 = CombatFeelRules.getSwingAudioSpec("Hammer", "Skill2")
+		assert.truthy(skill2 ~= nil)
+		assert.equal(skill2.cueId, "SwingHeavy")
+		assert.near(skill2.playbackSpeed, math.clamp(0.65 * 0.78, 0.68, 1.6), 1e-9)
+		assert.equal(skill2.volumeMult, 0.95)
+		local bladesSkill1 = CombatFeelRules.getSwingAudioSpec("DualBlades", "Skill1")
+		assert.truthy(bladesSkill1 ~= nil)
+		assert.equal(bladesSkill1.cueId, "SwingHeavy")
+		assert.near(bladesSkill1.playbackSpeed, math.clamp(1.28 * 0.86, 0.68, 1.6), 1e-9)
+		local staffSkill2 = CombatFeelRules.getSwingAudioSpec("Staff", "Skill2")
+		assert.truthy(staffSkill2 ~= nil)
+		assert.equal(staffSkill2.cueId, "SwingHeavy")
+		assert.near(staffSkill2.playbackSpeed, math.clamp(1.05 * 0.78, 0.68, 1.6), 1e-9)
+		assert.equal(staffSkill2.volumeMult, 0.95)
 
 		local unknown = CombatFeelRules.getSwingAudioSpec("Bow", "Normal1")
 		assert.truthy(unknown ~= nil)
@@ -465,5 +521,98 @@ return function(t: any)
 		assert.truthy(omitted ~= nil)
 		assert.equal(omitted.cueId, "SwingLight")
 		assert.near(omitted.playbackSpeed, 0.72, 1e-9)
+	end)
+
+	t.test("computeSwingCueTimeSec leads HitStart and clamps invalid timings", function()
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4), 0.2, 1e-9)
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4, nil), 0.2, 1e-9)
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4, 0.1), 0.18, 1e-9)
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4, 0.25), 0.25, 1e-9)
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4, 0.4), 0.2, 1e-9)
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4, 0.5), 0.2, 1e-9)
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4, 0), 0.2, 1e-9)
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4, -0.1), 0.2, 1e-9)
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4, 0 / 0), 0.2, 1e-9)
+		assert.near(CombatFeelRules.computeSwingCueTimeSec(0.4, math.huge), 0.2, 1e-9)
+
+		assert.equal(CombatFeelRules.computeSwingCueTimeSec(0), 0)
+		assert.equal(CombatFeelRules.computeSwingCueTimeSec(-0.2), 0)
+		assert.equal(CombatFeelRules.computeSwingCueTimeSec(0 / 0), 0)
+		assert.equal(CombatFeelRules.computeSwingCueTimeSec(math.huge), 0)
+		assert.equal(CombatFeelRules.computeSwingCueTimeSec(-math.huge), 0)
+		assert.equal(CombatFeelRules.computeSwingCueTimeSec(0 / 0, 0.1), 0)
+	end)
+
+	t.test("shouldPlayBroadcastHitSfx debounces local multi-hit and keeps witness/crit upgrades", function()
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(false, false, true, 1, 1.01), true)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(false, true, false, 1, 1.01), true)
+
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, true, 1, 1.2), false)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, true, true, 1, 1.01), true)
+
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, true, false, nil, 10), true)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, true, false, 10, 10.02), false)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, true, false, 10, 10.05), true)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, true, false, 10, 10.02, 0.12), false)
+
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, nil, 10), true)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, 10, 10.05), false)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, 10, 10.13), true)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, 10, 10.05, 0.04), true)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, 10, 10.05, 0 / 0), false)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, 10, 10.05, math.huge), false)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, 10, 10.05, -1), true)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, 10, 9.9), true)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, 10, 0 / 0), true)
+		assert.equal(CombatFeelRules.shouldPlayBroadcastHitSfx(true, false, false, 0 / 0, 10.05), true)
+	end)
+
+	t.test("resolveBossMarkerCue maps SFX, Footstep, HitStart, and Telegraph markers", function()
+		local sfxCue, sfxVol = CombatFeelRules.resolveBossMarkerCue("SFX", "  BossRoar  ")
+		assert.equal(sfxCue, "BossRoar")
+		assert.equal(sfxVol, 1.0)
+		local emptySfx, emptySfxVol = CombatFeelRules.resolveBossMarkerCue("SFX", "   ")
+		assert.equal(emptySfx, nil)
+		assert.equal(emptySfxVol, nil)
+		local nilSfx, nilSfxVol = CombatFeelRules.resolveBossMarkerCue("SFX", nil)
+		assert.equal(nilSfx, nil)
+		assert.equal(nilSfxVol, nil)
+
+		local stepCue, stepVol = CombatFeelRules.resolveBossMarkerCue("Footstep", nil)
+		assert.equal(stepCue, "Footstep")
+		assert.equal(stepVol, 0.55)
+		local customStep, customStepVol = CombatFeelRules.resolveBossMarkerCue("Footstep", " BossStep ")
+		assert.equal(customStep, "BossStep")
+		assert.equal(customStepVol, 0.55)
+
+		local swingCue, swingVol = CombatFeelRules.resolveBossMarkerCue("HitStart", "TailSwipe")
+		assert.equal(swingCue, "BossSwing")
+		assert.equal(swingVol, 0.9)
+		local slamCue, slamVol = CombatFeelRules.resolveBossMarkerCue("HitStart", "GroundSLAM")
+		assert.equal(slamCue, "BossSlam")
+		assert.equal(slamVol, 1.0)
+		local roarHitCue, roarHitVol = CombatFeelRules.resolveBossMarkerCue("HitStart", "RoarBite")
+		assert.equal(roarHitCue, "BossSlam")
+		assert.equal(roarHitVol, 1.0)
+		local emptyHitCue, emptyHitVol = CombatFeelRules.resolveBossMarkerCue("HitStart", "")
+		assert.equal(emptyHitCue, "BossSwing")
+		assert.equal(emptyHitVol, 0.9)
+
+		local roarCue, roarVol = CombatFeelRules.resolveBossMarkerCue("Telegraph", "  EnrageROAR ")
+		assert.equal(roarCue, "BossRoar")
+		assert.equal(roarVol, 0.95)
+		local otherTelegraph, otherTelegraphVol = CombatFeelRules.resolveBossMarkerCue("Telegraph", "Charge")
+		assert.equal(otherTelegraph, nil)
+		assert.equal(otherTelegraphVol, nil)
+
+		local unknownCue, unknownVol = CombatFeelRules.resolveBossMarkerCue("MoveStart", "SFX")
+		assert.equal(unknownCue, nil)
+		assert.equal(unknownVol, nil)
+		local nilKind, nilKindVol = CombatFeelRules.resolveBossMarkerCue(nil, "BossRoar")
+		assert.equal(nilKind, nil)
+		assert.equal(nilKindVol, nil)
+		local emptyKind, emptyKindVol = CombatFeelRules.resolveBossMarkerCue("", "BossRoar")
+		assert.equal(emptyKind, nil)
+		assert.equal(emptyKindVol, nil)
 	end)
 end

@@ -29,6 +29,10 @@ local REQUIRED_KEYS = {
 	"SwingLight",
 	"SwingHeavy",
 	"ChargeTick",
+	"BossSwing",
+	"BossSlam",
+	"BossRoar",
+	"Footstep",
 	"Common",
 }
 
@@ -415,6 +419,16 @@ return function(t: any)
 			end
 			assert.equal(row.SoundKey, soundKey)
 			assert.equal(row.Enabled, true)
+		end
+
+		for _, soundKey in { "BossSwing", "BossSlam", "BossRoar", "Footstep" } do
+			local row = SoundTableLoader.resolve(catalog, soundKey)
+			if row == nil then
+				error("missing sound key " .. soundKey)
+			end
+			assert.equal(row.SpatialMode, "World3D", soundKey)
+			assert.equal(row.Category, "Combat", soundKey)
+			assert.equal(row.Enabled, true, soundKey)
 		end
 	end)
 end

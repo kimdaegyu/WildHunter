@@ -369,13 +369,23 @@ return function(t: any)
 		assert.equal(clash.playerStunDealt, 42)
 
 		local boss = freshWyvern()
-		local landed = bossHit(boss, clash.playerDamageDealt, clash.playerStunDealt, 0, 0, "Head")
-		-- Tackle still deals 42 stun; AshWyvern's live stun threshold is 25, so the Head hit stuns.
-		assert.truthy(landed.triggeredStun)
-		assert.equal(landed.state.phase, "Stunned")
-		assert.equal(landed.state.stunAccum, 0)
-		assert.near(landed.state.stunThreshold, wyvern.stunThreshold * 1.25, 1e-6)
-		assert.near(landed.state.hp, wyvern.baseHp - clash.playerDamageDealt * partConfigs.Head.hitZoneMult, 1e-6)
+		local landed = bossHit(boss, clash.playerDamageDealt, clash.playerStunDealt, 0, 0, nil)
+		-- Tackle deals 42 stun; against AshWyvern's live stunThreshold (250), the first body hit builds stun cleanly,
+		-- and repeated body hits trigger Stun once accumulated stun reaches stunThreshold.
+		assert.falsy(landed.triggeredStun)
+		assert.equal(landed.state.stunAccum, clash.playerStunDealt)
+		assert.near(landed.state.hp, wyvern.baseHp - clash.playerDamageDealt, 1e-6)
+		local stunState = landed.state
+		local stunResult = landed
+		local hitsNeeded = math.ceil(wyvern.stunThreshold / clash.playerStunDealt)
+		for _ = 2, hitsNeeded do
+			stunResult = bossHit(stunState, clash.playerDamageDealt, clash.playerStunDealt, 0, 0, nil)
+			stunState = stunResult.state
+		end
+		assert.truthy(stunResult.triggeredStun)
+		assert.equal(stunResult.state.phase, "Stunned")
+		assert.equal(stunResult.state.stunAccum, 0)
+		assert.near(stunResult.state.stunThreshold, wyvern.stunThreshold * 1.25, 1e-6)
 
 		-- Super-armor persists to 0.40s; the Tackle still chains into Charging at the 0.36s window.
 		local atWindow = CombatActionFSM.step(armed.state, greatsword, 0.31)
@@ -522,14 +532,14 @@ return function(t: any)
 	end)
 
 	t.test("AshWyvern Stunned lasts 7.5s while KnockedDown lasts 7.0s regardless of Enrage", function()
-		local stunned = bossHit(freshWyvern(), 10, 250, 0, 0, "Head")
+		local stunned = bossHit(freshWyvern(), 10, 250, 0, 0, nil)
 		assert.truthy(stunned.triggeredStun)
 		assert.equal(stunned.state.phase, "Stunned")
 		assert.equal(stunned.state.statusDuration, 7.5)
 		assert.equal(BossCombatFSM.step(stunned.state, 7.49).phase, "Stunned")
 		assert.equal(BossCombatFSM.step(stunned.state, 7.5).phase, "Idle")
 
-		local toppled = bossHit(freshWyvern(), 10, 0, 320, 0, "Leg")
+		local toppled = bossHit(freshWyvern(), 10, 0, 320, 0, nil)
 		assert.truthy(toppled.triggeredKnockdown)
 		assert.equal(toppled.state.phase, "KnockedDown")
 		assert.equal(toppled.state.statusDuration, 7)
@@ -540,10 +550,10 @@ return function(t: any)
 		-- Enraged status windows keep their full length (1.15x would have ended both early).
 		local enraged = bossHit(freshWyvern(), 2700, 0, 0, 0, nil).state
 		assert.truthy(enraged.isEnraged)
-		local enragedStun = bossHit(enraged, 1, 250, 0, 0, "Head").state
+		local enragedStun = bossHit(enraged, 1, 250, 0, 0, nil).state
 		assert.equal(BossCombatFSM.step(enragedStun, 7.4).phase, "Stunned")
 		assert.equal(BossCombatFSM.step(enragedStun, 7.5).phase, "Idle")
-		local enragedDown = bossHit(enraged, 1, 0, 320, 0, "Leg").state
+		local enragedDown = bossHit(enraged, 1, 0, 320, 0, nil).state
 		assert.equal(BossCombatFSM.step(enragedDown, 6.9).phase, "KnockedDown")
 		assert.equal(BossCombatFSM.step(enragedDown, 7).phase, "Idle")
 

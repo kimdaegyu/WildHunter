@@ -81,9 +81,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("manifest lists 26 unique Zone 1 prefabs with matching categories", function()
+	t.test("manifest lists 27 unique Zone 1 prefabs with matching categories", function()
 		local manifest = PrefabContractRules.defaultZone1Manifest()
-		assert.equal(#manifest, 26)
+		assert.equal(#manifest, 27)
 		local seen: { [string]: boolean } = {}
 		local counts: { [string]: number } = {}
 		for _, entry in ipairs(manifest) do
@@ -95,6 +95,7 @@ return function(t: any)
 		end
 		assert.deepEqual(counts, {
 			Weapon = 4,
+			MobWeapon = 1,
 			TrainingDummy = 5,
 			PenFence = 5,
 			CaptureCage = 5,
@@ -112,7 +113,8 @@ return function(t: any)
 			assert.equal(entry.category, category, source .. ":" .. prefabName)
 		end
 		for _, row in ipairs(readRows("WeaponDataSheet.txt")) do
-			expect(row.ModelAssetId, "Weapon", "WeaponDataSheet")
+			local weaponPath = PrefabContractRules.resolveWeaponPrefabPath(row.WeaponType, row.ModelAssetId)
+			expect(weaponPath, "Weapon", "WeaponDataSheet")
 			assert.equal(PrefabContractRules.resolveWeaponPrefabName(row.WeaponType, nil), row.ModelAssetId)
 		end
 		for _, row in ipairs(readRows("MonsterDataSheet.txt")) do
@@ -121,6 +123,10 @@ return function(t: any)
 				if string.upper(row.IsBoss) == "TRUE" then "Boss" else "FieldMob",
 				"MonsterDataSheet"
 			)
+		end
+		for _, row in ipairs(readRows("MobWeaponDataSheet.txt")) do
+			local weaponPath = PrefabContractRules.resolveCombatPrefabPath("MobWeapon", row.PrefabName, false)
+			expect(weaponPath, "MobWeapon", "MobWeaponDataSheet")
 		end
 		local penRows = 0
 		for _, row in ipairs(readRows("FacilityUpgradeDataSheet.txt")) do
@@ -187,7 +193,7 @@ return function(t: any)
 	end)
 
 	t.test("client mirror policy and category inference", function()
-		for _, category in ipairs({ "FieldMob", "CaptureCage", "Weapon", "Boss" }) do
+		for _, category in ipairs({ "FieldMob", "CaptureCage", "Weapon", "MobWeapon", "Boss" }) do
 			assert.truthy(PrefabContractRules.shouldMirrorToClient(category :: any), category)
 		end
 		for _, category in ipairs({ "PenFence", "TrainingDummy", "Landmark", "PlayerPlot" }) do
@@ -195,8 +201,94 @@ return function(t: any)
 		end
 		assert.equal(PrefabContractRules.inferCategory("PlayerPlotTemplate"), "PlayerPlot")
 		assert.equal(PrefabContractRules.inferCategory("Prop_Anything"), "Landmark")
+		assert.equal(PrefabContractRules.inferCategory("MobWeapon_Sword1"), "MobWeapon")
+		assert.equal(PrefabContractRules.inferCategory("Mob_MossSlime"), "FieldMob")
 		assert.equal(PrefabContractRules.inferCategory("SomethingElse"), nil)
 		assert.equal(PrefabContractRules.inferCategory(""), nil)
+		assert.equal(PrefabContractRules.inferCategory("Stage1/Boss"), "Boss")
+		assert.equal(PrefabContractRules.inferCategory("Stage1/Normal1"), "FieldMob")
+		assert.equal(PrefabContractRules.inferCategory("Stage15/Normal3"), "FieldMob")
+		assert.equal(PrefabContractRules.inferCategory("UserWeapon/Weapon_Greatsword_01"), "Weapon")
+		assert.equal(PrefabContractRules.inferCategory("MonsterWeapon/Sword1"), "MobWeapon")
+	end)
+
+	t.test("official folder path resolvers and Stage Normal fallbacks", function()
+		assert.equal(
+			PrefabContractRules.resolveWeaponPrefabPath("Greatsword", "Weapon_Greatsword_01"),
+			"UserWeapon/Weapon_Greatsword_01"
+		)
+		assert.equal(
+			PrefabContractRules.resolveWeaponPrefabPath("Greatsword", "UserWeapon/Weapon_Greatsword_01"),
+			"UserWeapon/Weapon_Greatsword_01"
+		)
+		local mobPath, mobUsed = PrefabContractRules.resolveCombatPrefabPath("MobWeapon", "Sword1", false)
+		assert.equal(mobPath, "MonsterWeapon/Sword1")
+		assert.equal(mobUsed, false)
+		local prefixed, prefixedUsed =
+			PrefabContractRules.resolveCombatPrefabPath("MobWeapon", "MonsterWeapon/Sword1", false)
+		assert.equal(prefixed, "MonsterWeapon/Sword1")
+		assert.equal(prefixedUsed, false)
+		local bossPath, bossUsed = PrefabContractRules.resolveCombatPrefabPath("Boss", "Stage1/Boss", false)
+		assert.equal(bossPath, "Stage1/Boss")
+		assert.equal(bossUsed, false)
+		assert.equal(PrefabContractRules.resolveStageFallbackPath("Stage1/Normal2"), "Stage1/Normal1")
+		assert.equal(PrefabContractRules.resolveStageFallbackPath("Stage1/Normal1"), nil)
+		assert.equal(PrefabContractRules.resolveStageFallbackPath("Stage1/Boss"), nil)
+		assert.equal(PrefabContractRules.resolveStageFallbackPath(""), nil)
+	end)
+
+	t.test("shouldDestroyStaleMirror never wipes Stage folders during root cleanup", function()
+		local mirroredNames = { Boss_AshWyvern = true }
+		local mirroredFolders = { Stage1 = true, UserWeapon = true, MonsterWeapon = true }
+		assert.equal(
+			PrefabContractRules.shouldDestroyStaleMirror(false, true, "Boss_AshWyvern", mirroredNames, nil),
+			false
+		)
+		assert.equal(PrefabContractRules.shouldDestroyStaleMirror(false, true, "OldRoot", mirroredNames, nil), true)
+		assert.equal(PrefabContractRules.shouldDestroyStaleMirror(false, false, "OldRoot", mirroredNames, nil), false)
+		assert.equal(PrefabContractRules.shouldDestroyStaleMirror(true, true, "Stage1", mirroredNames, nil), false)
+		assert.equal(
+			PrefabContractRules.shouldDestroyStaleMirror(true, true, "Stage1", mirroredNames, mirroredFolders),
+			false
+		)
+		assert.equal(
+			PrefabContractRules.shouldDestroyStaleMirror(true, true, "UserWeapon", mirroredNames, mirroredFolders),
+			false
+		)
+		assert.equal(
+			PrefabContractRules.shouldDestroyStaleMirror(true, true, "MonsterWeapon", mirroredNames, mirroredFolders),
+			false
+		)
+		assert.equal(
+			PrefabContractRules.shouldDestroyStaleMirror(true, true, "Stage2", mirroredNames, mirroredFolders),
+			true
+		)
+		assert.equal(
+			PrefabContractRules.shouldDestroyStaleMirror(true, false, "Stage2", mirroredNames, mirroredFolders),
+			false
+		)
+	end)
+
+	t.test("resolveCombatPrefabPath maps Temp combat prefabs only when enabled", function()
+		local bossPath, bossTemp = PrefabContractRules.resolveCombatPrefabPath("Boss", "Boss_AshWyvern", true)
+		assert.equal(bossPath, "Temp/Boss1")
+		assert.equal(bossTemp, true)
+		local mobPath, mobTemp = PrefabContractRules.resolveCombatPrefabPath("FieldMob", "Mob_MossSlime", true)
+		assert.equal(mobPath, "Temp/Normal1")
+		assert.equal(mobTemp, true)
+		local weaponPath, weaponTemp =
+			PrefabContractRules.resolveCombatPrefabPath("MobWeapon", "MobWeapon_Sword1", true)
+		assert.equal(weaponPath, "Temp/Sword1")
+		assert.equal(weaponTemp, true)
+		local kept, used = PrefabContractRules.resolveCombatPrefabPath("Boss", "  Boss_AshWyvern  ", false)
+		assert.equal(kept, "Boss_AshWyvern")
+		assert.equal(used, false)
+		local other, otherUsed = PrefabContractRules.resolveCombatPrefabPath("Weapon", "Weapon_Hammer_01", true)
+		assert.equal(other, "Weapon_Hammer_01")
+		assert.equal(otherUsed, false)
+		local nilFlag, nilUsed = PrefabContractRules.resolveCombatPrefabPath("Boss", "Boss_AshWyvern", nil)
+		assert.equal(nilFlag, "Boss_AshWyvern")
+		assert.equal(nilUsed, false)
 	end)
 
 	t.test("valid weapon, cage, mob, and boss snapshots produce no diagnostics", function()
@@ -386,6 +478,88 @@ return function(t: any)
 		)
 		assert.truthy(fence.valid)
 		assert.equal(#fence.warnings, 0)
+	end)
+
+	t.test("Stage1 official combat prefabs validate without auto-handled warnings", function()
+		local boss = snapshot("Stage1/Boss", "tripo_node_d4306e76", {}, {
+			part("tripo_node_d4306e76", { canCollide = true, canQuery = true }),
+			part("Tail", { canCollide = true, canQuery = true }),
+		})
+		boss.hasHumanoidRigDescription = true
+		boss.hasAnimationController = true
+		local bossResult = PrefabContractRules.validatePrefabSnapshot("Boss", boss)
+		assert.truthy(bossResult.valid, table.concat(bossResult.errors, "; "))
+		assert.equal(#bossResult.errors, 0)
+		assert.equal(#bossResult.warnings, 0, table.concat(bossResult.warnings, "; "))
+
+		local mob = snapshot("Stage1/Normal1", "HumanoidRootPart", {}, {
+			part("HumanoidRootPart", { canCollide = true }),
+			part("UpperTorso", { canCollide = true }),
+			part("LowerTorso", { canCollide = true }),
+		})
+		local mobResult = PrefabContractRules.validatePrefabSnapshot("FieldMob", mob)
+		assert.truthy(mobResult.valid, table.concat(mobResult.errors, "; "))
+		assert.equal(#mobResult.errors, 0)
+		assert.equal(#mobResult.warnings, 0, table.concat(mobResult.warnings, "; "))
+	end)
+
+	t.test("HumanoidRigDescription bosses accept a non-root PrimaryPart and skip Weak-zone warnings", function()
+		local snap = snapshot("Boss1", "tripo_node_d4306e76", { "VFX_Origin", "UI_Overhead" }, {
+			part("tripo_node_d4306e76", { canQuery = true }),
+			part("Tail", {
+				hitZone = "Normal",
+				hitZoneMult = 1.1,
+				breakPartId = "Tail",
+				breakThresholdRatio = 0.25,
+				canQuery = true,
+			}),
+		})
+		snap.hasHumanoidRigDescription = true
+		snap.hasAnimationController = true
+		local result = PrefabContractRules.validatePrefabSnapshot("Boss", snap)
+		assert.truthy(result.valid, table.concat(result.errors, "; "))
+		assert.equal(#result.errors, 0)
+		for _, warning in result.warnings do
+			assert.falsy(string.find(warning, "HumanoidRootPart", 1, true) ~= nil, warning)
+			assert.falsy(string.find(warning, "Weak", 1, true) ~= nil, warning)
+		end
+
+		local missingPrimary = snapshot("Boss1", nil, { "VFX_Origin", "UI_Overhead" }, {
+			part("Tail", { hitZone = "Normal", breakPartId = "Tail", breakThresholdRatio = 0.25 }),
+		})
+		missingPrimary.hasHumanoidRigDescription = true
+		local missing = PrefabContractRules.validatePrefabSnapshot("Boss", missingPrimary)
+		assert.falsy(missing.valid)
+		assert.equal(missing.errors[1], "Missing PrimaryPart")
+	end)
+
+	t.test("MobWeapon snapshots need no attachments and FieldMob Humanoids warn", function()
+		local weapon = PrefabContractRules.validatePrefabSnapshot(
+			"MobWeapon",
+			snapshot("MobWeapon_Sword1", "Handle", {}, { part("Handle") })
+		)
+		assert.truthy(weapon.valid)
+		assert.equal(#weapon.errors, 0)
+		assert.equal(#weapon.warnings, 0)
+
+		local colliding = PrefabContractRules.validatePrefabSnapshot(
+			"MobWeapon",
+			snapshot("MobWeapon_Sword1", "Handle", {}, { part("Handle", { canCollide = true }) })
+		)
+		assert.truthy(colliding.valid)
+		assert.equal(#colliding.warnings, 1)
+
+		local mob = snapshot(
+			"Mob_MossSlime",
+			"HumanoidRootPart",
+			{ "VFX_Origin", "UI_Overhead" },
+			{ part("HumanoidRootPart", { canCollide = true }), part("Body") }
+		)
+		mob.hasHumanoid = true
+		local warned = PrefabContractRules.validatePrefabSnapshot("FieldMob", mob)
+		assert.truthy(warned.valid)
+		assert.equal(#warned.warnings, 1)
+		assert.equal(warned.warnings[1], "FieldMob should not contain Humanoid (use AnimationController R15)")
 	end)
 
 	t.test("validatePrefabSnapshot never mutates its input", function()

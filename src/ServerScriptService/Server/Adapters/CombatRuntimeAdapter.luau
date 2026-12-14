@@ -285,11 +285,13 @@ end
 
 -- Prefab name the player's weapon should render with, or "" when only the whitebox block is available.
 local function resolveActivePrefabName(userId: number, weaponType: CombatActionFSM.WeaponType): string
-	local prefabName = PrefabContractRules.resolveWeaponPrefabName(
-		weaponType,
-		EquipmentRuntimeAdapter.getEquippedWeaponModelAssetId(userId, weaponType)
-	)
-	return if PrefabRegistry.has(prefabName) then prefabName else ""
+	local explicitModelAssetId = EquipmentRuntimeAdapter.getEquippedWeaponModelAssetId(userId, weaponType)
+	local userWeaponPath = PrefabContractRules.resolveWeaponPrefabPath(weaponType, explicitModelAssetId)
+	if PrefabRegistry.has(userWeaponPath) then
+		return userWeaponPath
+	end
+	local rootName = PrefabContractRules.resolveWeaponPrefabName(weaponType, explicitModelAssetId)
+	return if PrefabRegistry.has(rootName) then rootName else ""
 end
 
 -- Welds every part to the prefab PrimaryPart and records the WeaponGrip frame; nil falls back to whitebox.

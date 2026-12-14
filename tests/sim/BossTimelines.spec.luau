@@ -206,20 +206,20 @@ return function(t: any)
 			ashParts
 		)
 		assert.equal(
-			boss.parts.Head.threshold,
-			math.max(1, math.floor(ashHp * partsById.Head.breakThresholdRatio + 0.5))
+			boss.parts.Tail.threshold,
+			math.max(1, math.floor(ashHp * partsById.Tail.breakThresholdRatio + 0.5))
 		)
 		local hornBreak = BossCombatFSM.applyHit(boss, {
 			damage = 100,
 			stunDamage = 0,
 			knockdownDamage = 0,
-			partBreakDamage = boss.parts.Head.threshold,
-			partId = "Head",
+			partBreakDamage = boss.parts.Tail.threshold,
+			partId = "Tail",
 		}, partsById)
-		assert.near(hornBreak.appliedHpDamage, 100 * partsById.Head.hitZoneMult)
-		assert.equal(hornBreak.brokenPartId, "Head")
-		assert.equal(hornBreak.bonusDrop.itemId, partsById.Head.breakRewardItemId)
-		assert.equal(hornBreak.bonusDrop.count, partsById.Head.breakRewardCount)
+		assert.near(hornBreak.appliedHpDamage, 100 * partsById.Tail.hitZoneMult)
+		assert.equal(hornBreak.brokenPartId, "Tail")
+		assert.equal(hornBreak.bonusDrop.itemId, partsById.Tail.breakRewardItemId)
+		assert.equal(hornBreak.bonusDrop.count, partsById.Tail.breakRewardCount)
 		assert.truthy(items[hornBreak.bonusDrop.itemId])
 
 		for _, bossPattern in patterns do

@@ -225,7 +225,61 @@ function AnimationContractRules.shouldUseWhiteboxTilt(hasActiveAnimTrack: boolea
 	return not (hasActiveAnimTrack == true)
 end
 
-local LOOP_CLIP_SUFFIXES = { "_Idle", "_Run", "_Walk", "_Loop", "_Knockdown", "_ChargeHold" }
+local LOOP_CLIP_SUFFIXES = { "_Idle", "_Run", "_Walk", "_Move", "_Loop", "_Knockdown", "_ChargeHold" }
+
+export type MobAnimOverrides = {
+	idleAnimClip: string?,
+	moveAnimClip: string?,
+	attackAnimClip: string?,
+}
+
+local function pushUnique(list: { string }, seen: { [string]: boolean }, clipName: string?)
+	local trimmed = trimmedOrEmpty(clipName)
+	if trimmed == "" or seen[trimmed] then
+		return
+	end
+	seen[trimmed] = true
+	table.insert(list, trimmed)
+end
+
+-- Returns priority-ordered unique clip names for a field mob.
+function AnimationContractRules.resolveMobClipCandidates(
+	prefabName: string,
+	state: string,
+	isMoving: boolean,
+	overrides: MobAnimOverrides?,
+	attackMode: string?
+): { string }
+	local prefix = prefixOrDefault(prefabName, DEFAULT_MOB_PREFIX)
+	local clips: { string } = {}
+	local seen: { [string]: boolean } = {}
+	local idleOverride = if overrides ~= nil then overrides.idleAnimClip else nil
+	local moveOverride = if overrides ~= nil then overrides.moveAnimClip else nil
+	local attackOverride = if overrides ~= nil then overrides.attackAnimClip else nil
+
+	if state == "Attack" or state == "Attacking" then
+		pushUnique(clips, seen, attackOverride)
+		pushUnique(clips, seen, prefix .. "_Attack_01")
+		if attackMode == "Projectile" then
+			pushUnique(clips, seen, "Mob_R15_Attack_Ranged")
+		else
+			pushUnique(clips, seen, "Mob_R15_Attack_Melee")
+		end
+	elseif state == "Dead" or state == "Death" then
+		pushUnique(clips, seen, prefix .. "_Death")
+	elseif state == "Hit" or state == "Hitstun" then
+		pushUnique(clips, seen, prefix .. "_Hit")
+	elseif state == "Chase" or state == "Return" or state == "Walk" or isMoving == true then
+		pushUnique(clips, seen, moveOverride)
+		pushUnique(clips, seen, prefix .. "_Walk")
+		pushUnique(clips, seen, "Mob_R15_Move")
+	else
+		pushUnique(clips, seen, idleOverride)
+		pushUnique(clips, seen, prefix .. "_Idle")
+		pushUnique(clips, seen, "Mob_R15_Idle")
+	end
+	return clips
+end
 
 function AnimationContractRules.shouldLoopClip(clipName: string?): boolean
 	if type(clipName) ~= "string" or clipName == "" then
@@ -390,6 +444,10 @@ function AnimationContractRules.defaultZone1Clips(): { string }
 	for _, suffix in ipairs(BOSS_CLIP_SUFFIXES) do
 		table.insert(clips, DEFAULT_BOSS_PREFIX .. suffix)
 	end
+	table.insert(clips, "Mob_R15_Idle")
+	table.insert(clips, "Mob_R15_Move")
+	table.insert(clips, "Mob_R15_Attack_Melee")
+	table.insert(clips, "Mob_R15_Attack_Ranged")
 	return clips
 end
 

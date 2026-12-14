@@ -9,6 +9,7 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local TableData = require(ReplicatedStorage.Core.TableData)
+local SoundPreloader = require(ReplicatedStorage.Core.SoundPreloader)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local SoundTableLoader = require(ReplicatedStorage.Shared.Config.SoundTableLoader)
 local SoundVoiceBudget = require(ReplicatedStorage.Shared.Util.SoundVoiceBudget)
@@ -362,7 +363,16 @@ function SoundManager.playCue(soundKey: string, volumeMultOrOptions: (number | P
 	end
 
 	local createdOk, created = pcall(function()
-		local sound = Instance.new("Sound")
+		local template = SoundPreloader.getTemplate(playable.AssetId)
+		local sound: Sound
+		if template ~= nil then
+			sound = template:Clone()
+			sound.TimePosition = 0
+			sound.Volume = 0
+			sound.Looped = playable.Looped
+		else
+			sound = Instance.new("Sound")
+		end
 		sound.Name = playable.SoundKey
 		sound.Parent = parent
 		return sound
@@ -576,6 +586,17 @@ function SoundManager.stopBgm(fadeOutSec: number?)
 			fadeOutBgmSlot(slot, duration, token)
 		end
 	end
+end
+
+function SoundManager.preloadAllAsync(
+	onProgress: ((done: number, total: number) -> ())?,
+	timeoutSec: number?
+): (number, number)
+	return SoundPreloader.preloadAllAsync(onProgress, timeoutSec, nil)
+end
+
+function SoundManager.isPreloaded(): boolean
+	return SoundPreloader.isPreloaded()
 end
 
 function SoundManager.reload()

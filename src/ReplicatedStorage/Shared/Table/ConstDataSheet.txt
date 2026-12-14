@@ -30,3 +30,5 @@ MonsterDismantleGoldSec,120,number,Seconds of passive Pen income refunded when d
 EquipDismantleGoldRatio,0.35,number,Fraction of craftGold refunded when dismantling crafted Weapon or Armor
 EquipDismantleMatRatio,0.5,number,Fraction of craftMats refunded (floored) when dismantling crafted gear
 AccessoryDismantleBaseGold,250,number,Base Gold refunded when dismantling a Boss Accessory (scaled by grade & floor)
+UseTempCombatPrefabs,False,boolean,Use ServerStorage.Prefabs.Temp (Boss1/Normal1/Sword1) during migration test
+TempSwarmTestCount,0,number,0 = normal DungeonDataSheet MobPool; 1..150 = Studio stress-test swarm count

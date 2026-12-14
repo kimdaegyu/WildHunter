@@ -361,6 +361,16 @@ function BossPoseRules.computeArenaClampedLunge(
 	return nextX, nextZ
 end
 
+-- Computes horizontal torso half-extent for a single-MeshPart HumanoidRigDescription boss.
+-- Uses min(sizeX, sizeZ) * 0.65 (avoiding T-pose arm span inflation on X), clamped to [1.8, 5.0].
+-- Returns nil if sizeX or sizeZ is non-finite or <= 0.
+function BossPoseRules.computeSkinnedBossTorsoHalfExtent(sizeX: number, sizeZ: number): number?
+	if not isFinite(sizeX) or not isFinite(sizeZ) or sizeX <= 0 or sizeZ <= 0 then
+		return nil
+	end
+	return math.clamp(math.min(sizeX, sizeZ) * 0.65, 1.8, 5.0)
+end
+
 -- Derives the soft-body horizontal push-out radius from the boss's standing footOffset (clamped [2.5, 6.0]).
 -- 1-arg call keeps existing behavior. 2-arg call with a positive finite torsoHalfExtent uses a 3.0..6.2 torso barrier.
 function BossPoseRules.computeBossCoreRadius(standingFootOffset: number?, torsoHalfExtent: number?): number

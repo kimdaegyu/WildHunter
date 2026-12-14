@@ -63,10 +63,22 @@ local function cloneSwarm(swarm)
 		end
 		table.insert(mobs, copy)
 	end
+	local projectiles = {}
+	if swarm.projectiles ~= nil then
+		for _, proj in swarm.projectiles do
+			local copy = {}
+			for key, value in proj do
+				copy[key] = value
+			end
+			table.insert(projectiles, copy)
+		end
+	end
 	return {
 		floor = swarm.floor,
 		hpMultiplier = swarm.hpMultiplier,
 		mobs = mobs,
+		projectiles = projectiles,
+		nextProjectileId = swarm.nextProjectileId,
 	}
 end
 

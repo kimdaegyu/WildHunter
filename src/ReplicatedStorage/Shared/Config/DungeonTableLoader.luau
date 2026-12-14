@@ -17,6 +17,50 @@ export type DungeonTablesInput = {
 	monsters: { { [string]: string } },
 	bossParts: { { [string]: string } },
 	bossPatterns: { { [string]: string } },
+	mobWeapons: { { [string]: string } }?,
+}
+
+export type MobAttackMode = "Melee" | "Projectile"
+
+export type MobWeaponConfig = {
+	id: number,
+	code: string,
+	prefabName: string,
+	attackMode: MobAttackMode,
+	attackRange: number,
+	attackCooldownSec: number,
+	attackDurationSec: number,
+	hitTimingSec: number,
+	hitRadius: number,
+	hitAngleDeg: number,
+	projectileSpeed: number,
+	projectileMaxRange: number,
+	projectilePrefabName: string,
+	projectileColorHex: string,
+	attackAnimClip: string,
+	gripOffsetPos: string,
+	gripOffsetRotDeg: string,
+}
+
+export type MobCombatProfile = {
+	weaponId: number,
+	weaponPrefabName: string,
+	attackMode: MobAttackMode,
+	attackRange: number,
+	attackCooldownSec: number,
+	attackDurationSec: number,
+	hitTimingSec: number,
+	hitRadius: number,
+	hitAngleDeg: number,
+	projectileSpeed: number,
+	projectileMaxRange: number,
+	projectilePrefabName: string,
+	projectileColorHex: string,
+	moveSpeed: number,
+	aggroRadius: number,
+	idleAnimClip: string,
+	moveAnimClip: string,
+	attackAnimClip: string,
 }
 
 export type MobSpawnEntry = {
@@ -64,6 +108,13 @@ export type MonsterConfig = {
 	enrageSpeedMult: number,
 	enrageDamageMult: number,
 	headHitHeightStuds: number,
+	mobWeaponId: number?,
+	moveSpeed: number?,
+	attackSpeedMult: number?,
+	aggroRadius: number?,
+	idleAnimClip: string?,
+	moveAnimClip: string?,
+	attackAnimClip: string?,
 }
 
 export type LoadedDungeonData = {
@@ -74,12 +125,27 @@ export type LoadedDungeonData = {
 	monstersById: { [number]: MonsterConfig },
 	bossPartsByMonsterId: { [number]: { BossCombatFSM.BossPartConfig } },
 	bossPatternsByMonsterId: { [number]: { BossCombatFSM.BossPatternConfig } },
+	mobWeaponsById: { [number]: MobWeaponConfig },
+	useTempCombatPrefabs: boolean,
+	tempSwarmTestCount: number,
 }
 
 local DEFAULT_CONSTS: { [string]: number } = {
 	HpScaleDownDelaySec = 10,
 	DungeonSizeStuds = 500,
+	TempSwarmTestCount = 0,
 }
+
+local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
+local DEFAULT_MOVE_SPEED = 11
+local DEFAULT_AGGRO_RADIUS = 55
+local DEFAULT_GRIP_CSV = "0,0,0"
+local FALLBACK_ATTACK_RANGE = 5.5
+local FALLBACK_COOLDOWN_SEC = 1.4
+local FALLBACK_DURATION_SEC = 0.6
+local FALLBACK_HIT_RADIUS = 2.5
+local FALLBACK_HIT_ANGLE_DEG = 120
+local FALLBACK_PROJECTILE_COLOR = "#F59E0B"
 
 local function readNumber(row: { [string]: string }, key: string): number?
 	local raw = row[key]
@@ -112,6 +178,53 @@ local function constValue(rows: { { [string]: string } }, key: string): number
 		end
 	end
 	return fallback
+end
+
+local function constBool(rows: { { [string]: string } }, key: string, fallback: boolean): boolean
+	for _, row in rows do
+		if row.Key == key then
+			local value = row.Value
+			if type(value) == "string" then
+				local upper = string.upper(value)
+				if upper == "TRUE" or upper == "1" or upper == "YES" then
+					return true
+				end
+				if upper == "FALSE" or upper == "0" or upper == "NO" then
+					return false
+				end
+			end
+		end
+	end
+	return fallback
+end
+
+local function readRaw(row: { [string]: string }, key: string, fallback: string): string
+	local value = row[key]
+	if type(value) ~= "string" or value == "" then
+		return fallback
+	end
+	return value
+end
+
+local function finiteOr(value: number?, fallback: number): number
+	if value == nil or value ~= value or value >= math.huge or value <= -math.huge then
+		return fallback
+	end
+	return value
+end
+
+local function positiveOr(value: number?, fallback: number): number
+	if value ~= nil and value == value and value > 0 and value < math.huge then
+		return value
+	end
+	return fallback
+end
+
+local function blankToEmpty(value: string?): string
+	if type(value) == "string" then
+		return value
+	end
+	return ""
 end
 
 local function readOr(row: { [string]: string }, key: string, fallback: number): number
@@ -254,9 +367,99 @@ local function appendList(groups: { [number]: { any } }, monsterId: number): { a
 	return list
 end
 
+function DungeonTableLoader.resolveMobCombatProfile(
+	monster: MonsterConfig?,
+	mobWeaponsById: { [number]: MobWeaponConfig }?
+): MobCombatProfile
+	local speedMult = 1
+	if monster ~= nil then
+		speedMult = math.clamp(finiteOr(monster.attackSpeedMult, 1), 0.25, 4)
+	end
+
+	local weapon: MobWeaponConfig? = nil
+	local weaponId = 0
+	if monster ~= nil and monster.mobWeaponId ~= nil and monster.mobWeaponId ~= 0 and mobWeaponsById ~= nil then
+		weapon = mobWeaponsById[monster.mobWeaponId]
+		if weapon ~= nil then
+			weaponId = weapon.id
+		end
+	end
+
+	local attackMode: MobAttackMode = "Melee"
+	local weaponPrefabName = ""
+	local attackRange = FALLBACK_ATTACK_RANGE
+	local attackCooldownSec = FALLBACK_COOLDOWN_SEC / speedMult
+	local attackDurationSec = FALLBACK_DURATION_SEC / speedMult
+	local hitTimingSec = 0
+	local hitRadius = FALLBACK_HIT_RADIUS
+	local hitAngleDeg = FALLBACK_HIT_ANGLE_DEG
+	local projectileSpeed = 0
+	local projectileMaxRange = 0
+	local projectilePrefabName = ""
+	local projectileColorHex = FALLBACK_PROJECTILE_COLOR
+	local weaponAttackClip = ""
+
+	if weapon ~= nil then
+		attackMode = weapon.attackMode
+		weaponPrefabName = weapon.prefabName
+		attackRange = weapon.attackRange
+		attackCooldownSec = math.max(0.25, weapon.attackCooldownSec / speedMult)
+		attackDurationSec = math.clamp(weapon.attackDurationSec / speedMult, 0.15, attackCooldownSec)
+		hitTimingSec = math.clamp(weapon.hitTimingSec / speedMult, 0, attackDurationSec)
+		hitRadius = weapon.hitRadius
+		hitAngleDeg = weapon.hitAngleDeg
+		projectileSpeed = weapon.projectileSpeed
+		projectileMaxRange = weapon.projectileMaxRange
+		projectilePrefabName = weapon.projectilePrefabName
+		projectileColorHex = weapon.projectileColorHex
+		weaponAttackClip = weapon.attackAnimClip
+	end
+
+	local idleAnimClip = ""
+	local moveAnimClip = ""
+	local attackAnimClip = weaponAttackClip
+	local moveSpeed = DEFAULT_MOVE_SPEED
+	local aggroRadius = DEFAULT_AGGRO_RADIUS
+	if monster ~= nil then
+		idleAnimClip = blankToEmpty(monster.idleAnimClip)
+		moveAnimClip = blankToEmpty(monster.moveAnimClip)
+		if monster.attackAnimClip ~= nil and monster.attackAnimClip ~= "" then
+			attackAnimClip = monster.attackAnimClip
+		end
+		moveSpeed = positiveOr(monster.moveSpeed, DEFAULT_MOVE_SPEED)
+		aggroRadius = positiveOr(monster.aggroRadius, DEFAULT_AGGRO_RADIUS)
+	end
+
+	return {
+		weaponId = weaponId,
+		weaponPrefabName = weaponPrefabName,
+		attackMode = attackMode,
+		attackRange = attackRange,
+		attackCooldownSec = attackCooldownSec,
+		attackDurationSec = attackDurationSec,
+		hitTimingSec = hitTimingSec,
+		hitRadius = hitRadius,
+		hitAngleDeg = hitAngleDeg,
+		projectileSpeed = projectileSpeed,
+		projectileMaxRange = projectileMaxRange,
+		projectilePrefabName = projectilePrefabName,
+		projectileColorHex = projectileColorHex,
+		moveSpeed = moveSpeed,
+		aggroRadius = aggroRadius,
+		idleAnimClip = idleAnimClip,
+		moveAnimClip = moveAnimClip,
+		attackAnimClip = attackAnimClip,
+	}
+end
+
 function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 	local scaleDownDelaySec = constValue(tables.consts, "HpScaleDownDelaySec")
 	local dungeonSizeStuds = constValue(tables.consts, "DungeonSizeStuds")
+	local useTempCombatPrefabs = constBool(tables.consts, "UseTempCombatPrefabs", false)
+	local tempSwarmTestCount = constValue(tables.consts, "TempSwarmTestCount")
+	if tempSwarmTestCount < 0 then
+		tempSwarmTestCount = 0
+	end
 
 	local monstersById: { [number]: MonsterConfig } = {}
 	for _, row in tables.monsters do
@@ -300,6 +503,13 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				enrageSpeedMult = readNonNegOr(row, "EnrageSpeedMult", 1.0),
 				enrageDamageMult = readNonNegOr(row, "EnrageDamageMult", 1.0),
 				headHitHeightStuds = readNonNegOr(row, "HeadHitHeightStuds", 5.0),
+				mobWeaponId = readOptionalNumber(row, "MobWeaponId"),
+				moveSpeed = readOptionalNumber(row, "MoveSpeed"),
+				attackSpeedMult = readOptionalNumber(row, "AttackSpeedMult"),
+				aggroRadius = readOptionalNumber(row, "AggroRadius"),
+				idleAnimClip = readText(row, "IdleAnimClip"),
+				moveAnimClip = readText(row, "MoveAnimClip"),
+				attackAnimClip = readText(row, "AttackAnimClip"),
 			}
 		end
 	end
@@ -457,6 +667,38 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		end
 	end
 
+	local mobWeaponsById: { [number]: MobWeaponConfig } = {}
+	local weaponRows = tables.mobWeapons
+	if weaponRows == nil then
+		weaponRows = {}
+	end
+	for _, row in weaponRows do
+		local id = readNumber(row, "Id")
+		local code = readText(row, "Code")
+		if id ~= nil and id > 0 and code ~= nil then
+			local attackMode = readEnum(row, "AttackMode", MOB_ATTACK_MODES, "Melee") :: MobAttackMode
+			mobWeaponsById[id] = {
+				id = id,
+				code = code,
+				prefabName = readRaw(row, "PrefabName", ""),
+				attackMode = attackMode,
+				attackRange = readNonNegOr(row, "AttackRange", FALLBACK_ATTACK_RANGE),
+				attackCooldownSec = readNonNegOr(row, "AttackCooldownSec", FALLBACK_COOLDOWN_SEC),
+				attackDurationSec = readNonNegOr(row, "AttackDurationSec", 0.75),
+				hitTimingSec = readNonNegOr(row, "HitTimingSec", 0.3),
+				hitRadius = readNonNegOr(row, "HitRadius", FALLBACK_HIT_RADIUS),
+				hitAngleDeg = readNonNegOr(row, "HitAngleDeg", 110),
+				projectileSpeed = readNonNegOr(row, "ProjectileSpeed", 36),
+				projectileMaxRange = readNonNegOr(row, "ProjectileMaxRange", 32),
+				projectilePrefabName = readRaw(row, "ProjectilePrefabName", ""),
+				projectileColorHex = readRaw(row, "ProjectileColorHex", FALLBACK_PROJECTILE_COLOR),
+				attackAnimClip = readRaw(row, "AttackAnimClip", ""),
+				gripOffsetPos = readRaw(row, "GripOffsetPos", DEFAULT_GRIP_CSV),
+				gripOffsetRotDeg = readRaw(row, "GripOffsetRotDeg", DEFAULT_GRIP_CSV),
+			}
+		end
+	end
+
 	return {
 		scaleDownDelaySec = scaleDownDelaySec,
 		dungeonSizeStuds = dungeonSizeStuds,
@@ -465,6 +707,9 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		monstersById = monstersById,
 		bossPartsByMonsterId = bossPartsByMonsterId :: { [number]: { BossCombatFSM.BossPartConfig } },
 		bossPatternsByMonsterId = bossPatternsByMonsterId :: { [number]: { BossCombatFSM.BossPatternConfig } },
+		mobWeaponsById = mobWeaponsById,
+		useTempCombatPrefabs = useTempCombatPrefabs,
+		tempSwarmTestCount = tempSwarmTestCount,
 	}
 end
 

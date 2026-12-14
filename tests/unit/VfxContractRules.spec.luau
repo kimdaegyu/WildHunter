@@ -15,8 +15,6 @@ local EXPECTED_NAMES = {
 	"VFX_Hit_Crit",
 	"VFX_Hit_WeakPoint",
 	"VFX_Boss_PartBreak",
-	"VFX_Seal_HeadCrown",
-	"VFX_Seal_BackChains",
 	"VFX_Seal_TailShackle",
 	"VFX_Player_Hit",
 	"VFX_Player_LaunchDust",
@@ -54,9 +52,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("manifest has the 26 unique Zone 1 VFX with spec categories", function()
+	t.test("manifest has the 24 unique Zone 1 VFX with spec categories", function()
 		local manifest = VfxContractRules.defaultZone1VfxManifest()
-		assert.equal(#manifest, 26)
+		assert.equal(#manifest, 24)
 		local seen: { [string]: boolean } = {}
 		local counts: { [string]: number } = {}
 		for index, item in ipairs(manifest) do
@@ -73,7 +71,7 @@ return function(t: any)
 				assert.equal(item.essential, true)
 			end
 		end
-		assert.equal(counts.CombatHit, 9)
+		assert.equal(counts.CombatHit, 7)
 		assert.equal(counts.WeaponTrail, 4)
 		assert.equal(counts.Telegraph, 3)
 		assert.equal(counts.World, 10)
@@ -86,20 +84,20 @@ return function(t: any)
 		first[1].vfxName = "Mutated"
 		table.remove(first, 2)
 		local second = VfxContractRules.defaultZone1VfxManifest()
-		assert.equal(#second, 26)
+		assert.equal(#second, 24)
 		assert.equal(second[1].vfxName, "VFX_Hit_Normal")
 		assert.equal(second[2].vfxName, "VFX_Hit_Crit")
 	end)
 
 	t.test("boss seal resolver maps restraint styles and ignores none", function()
-		assert.equal(VfxContractRules.resolveBossSealVfx("HeadCrown"), "VFX_Seal_HeadCrown")
-		assert.equal(VfxContractRules.resolveBossSealVfx("BackChains"), "VFX_Seal_BackChains")
+		assert.equal(VfxContractRules.resolveBossSealVfx("HeadCrown"), nil)
+		assert.equal(VfxContractRules.resolveBossSealVfx("BackChains"), nil)
 		assert.equal(VfxContractRules.resolveBossSealVfx("TailShackle"), "VFX_Seal_TailShackle")
 		assert.equal(VfxContractRules.resolveBossSealVfx("None"), nil)
 		assert.equal(VfxContractRules.resolveBossSealVfx(""), nil)
 		assert.equal(VfxContractRules.resolveBossSealVfx(nil), nil)
-		assert.truthy(VfxContractRules.isKnownVfx("VFX_Seal_HeadCrown"))
-		assert.truthy(VfxContractRules.isKnownVfx("VFX_Seal_BackChains"))
+		assert.falsy(VfxContractRules.isKnownVfx("VFX_Seal_HeadCrown"))
+		assert.falsy(VfxContractRules.isKnownVfx("VFX_Seal_BackChains"))
 		assert.truthy(VfxContractRules.isKnownVfx("VFX_Seal_TailShackle"))
 	end)
 

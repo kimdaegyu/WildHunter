@@ -1,0 +1,4 @@
+Id,Code,PrefabName,AttackMode,AttackRange,AttackCooldownSec,AttackDurationSec,HitTimingSec,HitRadius,HitAngleDeg,ProjectileSpeed,ProjectileMaxRange,ProjectilePrefabName,ProjectileColorHex,AttackAnimClip,GripOffsetPos,GripOffsetRotDeg
+1,Sword_Basic,Sword1,Melee,6,1.4,0.72,0.34,3.5,110,0,0,,#F59E0B,Mob_R15_Attack_Melee,"-0.1,-0.255,-1.1","0,0,90"
+2,Sword_Heavy,Sword1,Melee,6.5,1.8,0.9,0.46,4,130,0,0,,#F59E0B,Mob_R15_Attack_Melee,"-0.1,-0.255,-1.1","0,0,90"
+3,Wand_Bolt,Sword1,Projectile,26,2,0.8,0.4,1.8,0,38,34,,#38BDF8,Mob_R15_Attack_Ranged,"-0.1,-0.255,-1.1","0,0,90"

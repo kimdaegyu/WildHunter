@@ -15,11 +15,14 @@ local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableL
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
+local FieldMobLodRules = require(ReplicatedStorage.Shared.Rules.FieldMobLodRules)
+local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local MobMotionBuffer = require(ReplicatedStorage.Shared.Util.MobMotionBuffer)
 local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
 local UITheme = require(script.Parent.UI.UITheme)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
+local MobR15AnimFallback = require(script.Parent.Systems.MobR15AnimFallback)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local LOOT_LIFE = 1.1
@@ -27,6 +30,9 @@ local LOOT_RISE = 3.2
 local FLASH_SEC = 0.12
 local ATTACK_LUNGE = 0.85
 local ATTACK_SCALE = 1.06
+local PARK_Y = -5000
+local MAX_PROJECTILES = 128
+local DEAD_GRACE_SEC = 0.6
 
 type Piece = {
 	name: string,
@@ -43,6 +49,7 @@ type Silhouette = {
 
 type MobVisual = {
 	model: Model,
+	root: BasePart,
 	monsterId: number,
 	nameKey: string,
 	nameLabel: TextLabel,
@@ -54,6 +61,15 @@ type MobVisual = {
 	baseSize: { Vector3 },
 	lastHp: number?,
 	flashUntil: number,
+	footOffset: number,
+	isRigged: boolean,
+	isVisible: boolean,
+	isFlashing: boolean,
+	lastAttackSeq: number,
+	lastAnimState: string,
+	animPaused: boolean,
+	lastSeen: number,
+	isWhitebox: boolean,
 }
 
 type LootPopup = {
@@ -68,6 +84,17 @@ type LootPopup = {
 type LootLine = {
 	text: string,
 	color: Color3,
+}
+
+type ActiveProjectile = {
+	projectileId: number,
+	part: BasePart,
+	x: number,
+	y: number,
+	z: number,
+	vx: number,
+	vz: number,
+	expiresAt: number,
 }
 
 local TEXT_COLOR = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
@@ -150,11 +177,23 @@ local activeFloor: number? = nil
 local syncFloor: number? = nil
 local haveSync = false
 local revision = 1
+local frameIndex = 0
 local histories: { [number]: MobMotionBuffer.History } = {}
 local trackedMonsters: { [number]: number } = {}
 local visuals: { [number]: MobVisual } = {}
 local lootPopups: { LootPopup } = {}
 local connections: { RBXScriptConnection } = {}
+local mobPoolByMonsterId: { [number]: { MobVisual } } = {}
+local footOffsetByPath: { [string]: number } = {}
+local combatProfileByMonsterId: { [number]: DungeonTableLoader.MobCombatProfile } = {}
+local lastSeenByMobId: { [number]: number } = {}
+local projectilePool: { BasePart } = {}
+local activeProjectiles: { [number]: ActiveProjectile } = {}
+
+local moveRoots: { BasePart } = {}
+local moveCFrames: { CFrame } = {}
+local projParts: { BasePart } = {}
+local projCFrames: { CFrame } = {}
 
 local monsterNames: { [number]: string } = {}
 local monsterPrefabs: { [number]: string } = {}
@@ -170,6 +209,8 @@ end
 local mobFolder = Instance.new("Folder")
 mobFolder.Name = "WildHunterFieldMobs"
 mobFolder.Parent = Workspace
+
+MobR15AnimFallback.init()
 
 local function readFinite(value: unknown): number?
 	if type(value) == "number" and value == value and value > -math.huge and value < math.huge then
@@ -192,10 +233,14 @@ local dungeonData = DungeonTableLoader.build({
 	monsters = TableData.rows("MonsterDataSheet"),
 	bossParts = TableData.rows("BossPartDataSheet"),
 	bossPatterns = TableData.rows("BossPatternDataSheet"),
+	mobWeapons = TableData.rows("MobWeaponDataSheet"),
 })
+local useTempCombatPrefabs = dungeonData.useTempCombatPrefabs
 for monsterId, monster in dungeonData.monstersById do
 	monsterNames[monsterId] = monster.nameKey
 	monsterPrefabs[monsterId] = monster.prefabName
+	combatProfileByMonsterId[monsterId] =
+		DungeonTableLoader.resolveMobCombatProfile(monster, dungeonData.mobWeaponsById)
 end
 for _, row in TableData.rows("ItemDataSheet") do
 	rememberName(itemNames, row)
@@ -217,17 +262,27 @@ local function configurePart(part: BasePart)
 	part.CanTouch = false
 end
 
-local function isRigged(model: Model): boolean
-	return model:FindFirstChildWhichIsA("Humanoid") ~= nil or model:FindFirstChildWhichIsA("AnimationController") ~= nil
-end
-
--- Rigged prefabs keep only the root anchored so Motor6D joints can animate the limbs freely.
 local function configureRiggedPart(part: BasePart, root: BasePart)
 	part.Anchored = part == root
 	part.Massless = true
 	part.CanCollide = false
 	part.CanQuery = false
 	part.CanTouch = false
+end
+
+local function findPath(root: Instance?, path: string): Instance?
+	if root == nil or path == "" then
+		return nil
+	end
+	local current: Instance = root
+	for segment in string.gmatch(path, "[^/]+") do
+		local nextChild = current:FindFirstChild(segment)
+		if nextChild == nil then
+			return nil
+		end
+		current = nextChild
+	end
+	return current
 end
 
 local function ensureOverhead(root: BasePart, height: number): Attachment
@@ -290,10 +345,17 @@ local function makeNameplate(adornee: Attachment): (BillboardGui, TextLabel, Fra
 	return gui, nameLabel, fill
 end
 
+local function weldToRoot(root: BasePart, part: BasePart)
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = root
+	weld.Part1 = part
+	weld.Parent = part
+end
+
 local function buildWhitebox(prefabName: string): Model
 	local style = SILHOUETTES[prefabName]
 	local model = Instance.new("Model")
-	model.Name = prefabName
+	model.Name = string.gsub(prefabName, "/", "_")
 	local root = Instance.new("Part")
 	root.Name = "HumanoidRootPart"
 	root.Size = Vector3.new(2, 2, 1)
@@ -322,24 +384,83 @@ local function buildWhitebox(prefabName: string): Model
 		part.Color = color
 		part.Material = Enum.Material.SmoothPlastic
 		part.CFrame = CFrame.new(piece.offset)
-		configurePart(part)
+		part.Anchored = false
+		part.Massless = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
 		part.Parent = model
+		weldToRoot(root, part)
 	end
 	local overhead = if style ~= nil then style.overhead else 2.6
 	ensureOverhead(root, overhead)
 	return model
 end
 
-local function adoptPrefab(prefabName: string): Model?
-	local prefabs = ReplicatedStorage:FindFirstChild("Prefabs")
-	if prefabs == nil then
-		return nil
+local function stripUnsafe(model: Model)
+	local doomed: { Instance } = {}
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("Humanoid") or descendant:IsA("LuaSourceContainer") then
+			table.insert(doomed, descendant)
+		end
 	end
-	local template = prefabs:FindFirstChild(prefabName)
+	for _, instance in doomed do
+		instance:Destroy()
+	end
+end
+
+local function ensureAnimController(model: Model)
+	local controller = model:FindFirstChildWhichIsA("AnimationController")
+	if controller == nil then
+		controller = Instance.new("AnimationController")
+		controller.Parent = model
+	end
+	if controller:FindFirstChildWhichIsA("Animator") == nil then
+		local animator = Instance.new("Animator")
+		animator.Parent = controller
+	end
+end
+
+local function measureFootOffset(model: Model, root: BasePart): number
+	local minY = math.huge
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			local bottom = descendant.Position.Y - descendant.Size.Y * 0.5
+			if bottom < minY then
+				minY = bottom
+			end
+		end
+	end
+	if minY == math.huge then
+		return 3
+	end
+	local offset = root.Position.Y - minY
+	if offset ~= offset or offset <= 0 then
+		return 3
+	end
+	return offset
+end
+
+local function adoptPrefab(prefabName: string): (Model?, number, boolean)
+	local prefabs = ReplicatedStorage:FindFirstChild("Prefabs")
+	local path = PrefabContractRules.resolveCombatPrefabPath("FieldMob", prefabName, useTempCombatPrefabs)
+	local template = findPath(prefabs, path)
+	if template == nil then
+		local fallbackPath = PrefabContractRules.resolveStageFallbackPath(path)
+		if fallbackPath ~= nil then
+			template = findPath(prefabs, fallbackPath)
+			if template ~= nil then
+				path = fallbackPath
+			end
+		end
+	end
 	if template == nil or not template:IsA("Model") then
-		return nil
+		return nil, 3, false
 	end
 	local clone = template:Clone()
+	clone.Name = string.gsub(prefabName, "/", "_")
+	stripUnsafe(clone)
+	ensureAnimController(clone)
 	local root = clone.PrimaryPart
 	if root == nil then
 		local found = clone:FindFirstChild("HumanoidRootPart", true)
@@ -350,66 +471,186 @@ local function adoptPrefab(prefabName: string): Model?
 	end
 	if root == nil then
 		clone:Destroy()
-		return nil
+		return nil, 3, false
 	end
-	local rigged = isRigged(clone)
 	for _, descendant in clone:GetDescendants() do
 		if descendant:IsA("BasePart") then
-			if rigged then
-				configureRiggedPart(descendant, root)
-			else
-				configurePart(descendant)
-			end
-		elseif descendant:IsA("Humanoid") then
-			descendant.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-			descendant.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+			configureRiggedPart(descendant, root)
 		end
 	end
+	root.Anchored = true
+	root.CanCollide = false
+	root.CanQuery = false
+	root.CanTouch = false
 	ensureOverhead(root, 2.6)
-	return clone
+	local cached = footOffsetByPath[path]
+	if cached == nil then
+		cached = measureFootOffset(clone, root)
+		footOffsetByPath[path] = cached
+	end
+	return clone, cached, true
+end
+
+local function configureWeaponPart(part: BasePart)
+	part.Anchored = false
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.Massless = true
+	part.CastShadow = false
+end
+
+local function findWeaponGrip(weapon: Instance): Attachment?
+	local named = weapon:FindFirstChild("WeaponGrip", true)
+	if named ~= nil and named:IsA("Attachment") then
+		return named
+	end
+	local grip = weapon:FindFirstChild("Grip", true)
+	if grip ~= nil and grip:IsA("Attachment") then
+		return grip
+	end
+	return nil
+end
+
+local function weaponPrimary(weapon: Instance): BasePart?
+	if weapon:IsA("BasePart") then
+		return weapon
+	end
+	if weapon:IsA("Model") then
+		if weapon.PrimaryPart ~= nil then
+			return weapon.PrimaryPart
+		end
+		local found = weapon:FindFirstChildWhichIsA("BasePart", true)
+		if found ~= nil then
+			weapon.PrimaryPart = found
+			return found
+		end
+	end
+	return nil
+end
+
+local function mountMobWeapon(model: Model, profile: DungeonTableLoader.MobCombatProfile)
+	local rightHand = model:FindFirstChild("RightHand", true)
+	if rightHand == nil or not rightHand:IsA("BasePart") then
+		return
+	end
+	if profile.weaponPrefabName == "" and profile.weaponId == 0 then
+		return
+	end
+	local prefabs = ReplicatedStorage:FindFirstChild("Prefabs")
+	local path =
+		PrefabContractRules.resolveCombatPrefabPath("MobWeapon", profile.weaponPrefabName, useTempCombatPrefabs)
+	local template = findPath(prefabs, path)
+	if template == nil then
+		return
+	end
+	local clone = template:Clone()
+	local primary = weaponPrimary(clone)
+	if primary == nil then
+		clone:Destroy()
+		return
+	end
+	if clone:IsA("BasePart") then
+		configureWeaponPart(clone)
+	else
+		for _, descendant in clone:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				configureWeaponPart(descendant)
+			elseif descendant:IsA("LuaSourceContainer") then
+				descendant:Destroy()
+			end
+		end
+	end
+	clone.Parent = model
+
+	local weld = Instance.new("Weld")
+	weld.Name = "MobWeaponWeld"
+	weld.Part0 = rightHand
+	weld.Part1 = primary
+	local weaponAtt = findWeaponGrip(clone)
+	if weaponAtt ~= nil then
+		local handAtt = rightHand:FindFirstChild("RightGripAttachment")
+		if handAtt ~= nil and handAtt:IsA("Attachment") then
+			weld.C0 = handAtt.CFrame
+		else
+			weld.C0 = CFrame.identity
+		end
+		weld.C1 = weaponAtt.CFrame
+	else
+		local weapon = dungeonData.mobWeaponsById[profile.weaponId]
+		local posCsv = if weapon ~= nil then weapon.gripOffsetPos else nil
+		local rotCsv = if weapon ~= nil then weapon.gripOffsetRotDeg else nil
+		local px, py, pz = FieldMobLodRules.parseVec3Csv(posCsv)
+		local rx, ry, rz = FieldMobLodRules.parseVec3Csv(rotCsv)
+		weld.C0 = CFrame.new(px, py, pz) * CFrame.Angles(math.rad(rx), math.rad(ry), math.rad(rz))
+		weld.C1 = CFrame.identity
+	end
+	weld.Parent = primary
+
+	if clone:IsA("Model") then
+		for _, descendant in clone:GetDescendants() do
+			if descendant:IsA("BasePart") and descendant ~= primary then
+				local extra = Instance.new("WeldConstraint")
+				extra.Part0 = primary
+				extra.Part1 = descendant
+				extra.Parent = descendant
+			end
+		end
+	end
+end
+
+local function parkRoot(root: BasePart)
+	root.CFrame = CFrame.new(0, PARK_Y, 0)
+end
+
+local function releaseVisual(mobId: number)
+	local visual = visuals[mobId]
+	if visual == nil then
+		return
+	end
+	visuals[mobId] = nil
+	AnimationDriver.stop(visual.model)
+	visual.billboard.Enabled = false
+	visual.model:SetAttribute("Alive", false)
+	visual.isVisible = false
+	visual.animPaused = true
+	if visual.isWhitebox then
+		AnimationDriver.cleanup(visual.model)
+		visual.model:Destroy()
+		return
+	end
+	parkRoot(visual.root)
+	local pool = mobPoolByMonsterId[visual.monsterId]
+	if pool == nil then
+		pool = {}
+		mobPoolByMonsterId[visual.monsterId] = pool
+	end
+	table.insert(pool, visual)
+end
+
+local function clearProjectiles()
+	for projectileId, active in activeProjectiles do
+		active.part.CFrame = CFrame.new(0, PARK_Y, 0)
+		table.insert(projectilePool, active.part)
+		activeProjectiles[projectileId] = nil
+	end
 end
 
 local function clearMobs()
-	for _, visual in visuals do
-		AnimationDriver.cleanup(visual.model)
-		visual.model:Destroy()
+	local ids: { number } = {}
+	for mobId in visuals do
+		table.insert(ids, mobId)
 	end
-	table.clear(visuals)
+	for _, mobId in ids do
+		releaseVisual(mobId)
+	end
 	table.clear(histories)
 	table.clear(trackedMonsters)
+	table.clear(lastSeenByMobId)
+	clearProjectiles()
 end
 
-local function ensureVisual(mobId: number, monsterId: number): MobVisual?
-	local existing = visuals[mobId]
-	if existing ~= nil and existing.monsterId == monsterId then
-		return existing
-	end
-	if existing ~= nil then
-		AnimationDriver.cleanup(existing.model)
-		existing.model:Destroy()
-		visuals[mobId] = nil
-	end
-	local prefabName = monsterPrefabs[monsterId]
-	if prefabName == nil or prefabName == "" then
-		prefabName = "Mob_MossSlime"
-	end
-	local model = adoptPrefab(prefabName)
-	if model == nil then
-		model = buildWhitebox(prefabName)
-	end
-	local root = model.PrimaryPart
-	if root == nil then
-		model:Destroy()
-		return nil
-	end
-	model.Name = prefabName
-	model:SetAttribute("MobId", mobId)
-	model:SetAttribute("MonsterId", monsterId)
-	model:SetAttribute("Alive", true)
-	model:SetAttribute("Floor", activeFloor)
-	local nameKey = monsterNames[monsterId] or ""
-	local attachment = ensureOverhead(root, 2.6)
-	local billboard, nameLabel, hpFill = makeNameplate(attachment)
+local function collectParts(model: Model): ({ BasePart }, { Color3 }, { number }, { Vector3 })
 	local parts: { BasePart } = {}
 	local baseColor: { Color3 } = {}
 	local baseTransparency: { number } = {}
@@ -422,9 +663,100 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 			table.insert(baseSize, descendant.Size)
 		end
 	end
+	return parts, baseColor, baseTransparency, baseSize
+end
+
+local function takePooled(monsterId: number): MobVisual?
+	local pool = mobPoolByMonsterId[monsterId]
+	if pool == nil or #pool == 0 then
+		return nil
+	end
+	return table.remove(pool)
+end
+
+local function prefabTemplateReady(prefabName: string): boolean
+	local prefabs = ReplicatedStorage:FindFirstChild("Prefabs")
+	if prefabs == nil then
+		return false
+	end
+	local path = PrefabContractRules.resolveCombatPrefabPath("FieldMob", prefabName, useTempCombatPrefabs)
+	if findPath(prefabs, path) ~= nil then
+		return true
+	end
+	local fallbackPath = PrefabContractRules.resolveStageFallbackPath(path)
+	return fallbackPath ~= nil and findPath(prefabs, fallbackPath) ~= nil
+end
+
+local function ensureVisual(mobId: number, monsterId: number): MobVisual?
+	local existing = visuals[mobId]
+	if existing ~= nil and existing.monsterId == monsterId then
+		if existing.isWhitebox then
+			local prefabName = monsterPrefabs[monsterId]
+			if prefabName == nil or prefabName == "" then
+				prefabName = "Mob_MossSlime"
+			end
+			if prefabTemplateReady(prefabName) then
+				releaseVisual(mobId)
+				existing = nil
+			else
+				return existing
+			end
+		else
+			return existing
+		end
+	end
+	if existing ~= nil then
+		releaseVisual(mobId)
+	end
+	local pooled = takePooled(monsterId)
+	if pooled ~= nil then
+		visuals[mobId] = pooled
+		pooled.model:SetAttribute("MobId", mobId)
+		pooled.model:SetAttribute("Alive", true)
+		pooled.lastHp = nil
+		pooled.flashUntil = 0
+		pooled.isVisible = false
+		pooled.isFlashing = false
+		pooled.lastAttackSeq = 0
+		pooled.lastAnimState = ""
+		pooled.animPaused = false
+		return pooled
+	end
+
+	local prefabName = monsterPrefabs[monsterId]
+	if prefabName == nil or prefabName == "" then
+		prefabName = "Mob_MossSlime"
+	end
+	local model, footOffset, isRigged = adoptPrefab(prefabName)
+	local isWhitebox = false
+	if model == nil then
+		model = buildWhitebox(prefabName)
+		footOffset = 3
+		isRigged = false
+		isWhitebox = true
+	end
+	local root = model.PrimaryPart
+	if root == nil then
+		model:Destroy()
+		return nil
+	end
+	model.Name = string.gsub(prefabName, "/", "_")
+	model:SetAttribute("MobId", mobId)
+	model:SetAttribute("MonsterId", monsterId)
+	model:SetAttribute("Alive", true)
+	model:SetAttribute("Floor", activeFloor)
+	local profile = combatProfileByMonsterId[monsterId]
+	if profile ~= nil then
+		mountMobWeapon(model, profile)
+	end
+	local nameKey = monsterNames[monsterId] or ""
+	local attachment = ensureOverhead(root, 2.6)
+	local billboard, nameLabel, hpFill = makeNameplate(attachment)
+	local parts, baseColor, baseTransparency, baseSize = collectParts(model)
 	model.Parent = mobFolder
 	local visual: MobVisual = {
 		model = model,
+		root = root,
 		monsterId = monsterId,
 		nameKey = nameKey,
 		nameLabel = nameLabel,
@@ -436,73 +768,384 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 		baseSize = baseSize,
 		lastHp = nil,
 		flashUntil = 0,
+		footOffset = footOffset,
+		isRigged = isRigged,
+		isVisible = false,
+		isFlashing = false,
+		lastAttackSeq = 0,
+		lastAnimState = "",
+		animPaused = false,
+		lastSeen = os.clock(),
+		isWhitebox = isWhitebox,
 	}
 	visual.nameLabel.Text = if nameKey ~= "" then Localization.getText(nameKey, player) else ""
 	visuals[mobId] = visual
 	return visual
 end
 
-local function hideMob(mobId: number, pose: MobMotionBuffer.SampledPose)
-	local visual = visuals[mobId]
-	if visual == nil then
-		return
+local function playCandidateClips(
+	visual: MobVisual,
+	state: string,
+	moving: boolean,
+	restart: boolean,
+	targetDurationSec: number?
+): boolean
+	local prefabName = monsterPrefabs[visual.monsterId] or visual.model.Name
+	local profile = combatProfileByMonsterId[visual.monsterId]
+	local overrides: AnimationContractRules.MobAnimOverrides? = nil
+	local attackMode: string? = nil
+	if profile ~= nil then
+		overrides = {
+			idleAnimClip = profile.idleAnimClip,
+			moveAnimClip = profile.moveAnimClip,
+			attackAnimClip = profile.attackAnimClip,
+		}
+		attackMode = profile.attackMode
 	end
-	AnimationDriver.cleanup(visual.model)
-	visual.model:SetAttribute("Alive", false)
-	visual.billboard.Enabled = false
-	visual.lastHp = pose.hpRatio
-	for index, part in visual.parts do
-		part.Transparency = 1
-		part.Size = visual.baseSize[index]
-		part.Color = visual.baseColor[index]
+	local candidates = AnimationContractRules.resolveMobClipCandidates(prefabName, state, moving, overrides, attackMode)
+	for _, clip in candidates do
+		local looped = AnimationContractRules.shouldLoopClip(clip)
+		if
+			AnimationDriver.playClip(visual.model, clip, {
+				looped = looped,
+				restart = restart,
+				targetDurationSec = targetDurationSec,
+			})
+		then
+			return true
+		end
 	end
-	visual.model:PivotTo(CFrame.new(pose.x, pose.y - 40, pose.z))
-end
-
-local function isLoopedMobClip(clipName: string): boolean
-	return string.sub(clipName, -5) == "_Idle" or string.sub(clipName, -5) == "_Walk"
-end
-
--- Plays the state clip, falling back to the locomotion clip for partially authored rigs.
--- Returns true while an authored clip animates the mob (whitebox lunge/scale is skipped then).
-local function playMobClip(model: Model, state: string, moving: boolean): boolean
-	local clip = AnimationContractRules.resolveMobClip(model.Name, state, moving)
-	if AnimationDriver.playClip(model, clip, { looped = isLoopedMobClip(clip) }) then
-		return true
-	end
-	local locomotion = AnimationContractRules.resolveMobClip(model.Name, "Idle", moving)
-	if locomotion ~= clip and AnimationDriver.playClip(model, locomotion, { looped = true }) then
-		return true
-	end
-	AnimationDriver.stop(model)
+	AnimationDriver.stop(visual.model)
 	return false
 end
 
-local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, now: number)
+local function applyVisibility(visual: MobVisual, flashing: boolean)
+	if visual.isVisible and visual.isFlashing == flashing then
+		return
+	end
+	visual.isVisible = true
+	visual.isFlashing = flashing
+	for index, part in visual.parts do
+		part.Transparency = visual.baseTransparency[index]
+		part.Color = if flashing then FLASH_COLOR else visual.baseColor[index]
+		if not visual.isRigged then
+			part.Size = visual.baseSize[index]
+		end
+	end
+end
+
+local function viewPosition(): Vector3?
+	local character = player.Character
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if root ~= nil and root:IsA("BasePart") then
+		return root.Position
+	end
+	local camera = Workspace.CurrentCamera
+	if camera ~= nil then
+		return camera.CFrame.Position
+	end
+	return nil
+end
+
+local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, now: number, origin: Vector3?)
+	if visual.isWhitebox then
+		local mobIdAttr = visual.model:GetAttribute("MobId")
+		if type(mobIdAttr) == "number" then
+			local upgraded = ensureVisual(mobIdAttr, visual.monsterId)
+			if upgraded ~= nil then
+				visual = upgraded
+			end
+		end
+	end
 	local previous = visual.lastHp
 	if previous ~= nil and pose.hpRatio < previous - 0.001 and not ClientSettingsStore.get().reducedVfx then
 		visual.flashUntil = now + FLASH_SEC
 	end
 	visual.lastHp = pose.hpRatio
-	local animated = playMobClip(visual.model, pose.state, pose.state == "Chase")
-	local attacking = pose.state == "Attack" and not animated
+
+	local dx = 0
+	local dz = 0
+	if origin ~= nil then
+		dx = pose.x - origin.X
+		dz = pose.z - origin.Z
+	end
+	local distance = math.sqrt(dx * dx + dz * dz)
+	local damaged = pose.hpRatio < 0.999 or now < visual.flashUntil
+	local lod = FieldMobLodRules.resolveLod(distance, damaged)
+	visual.billboard.Enabled = lod.showBillboard
+
+	if not lod.animate then
+		if not visual.animPaused then
+			AnimationDriver.stop(visual.model)
+			visual.animPaused = true
+		end
+	else
+		visual.animPaused = false
+		local profile = combatProfileByMonsterId[visual.monsterId]
+		if pose.state == "Attack" and pose.attackSeq ~= visual.lastAttackSeq then
+			visual.lastAttackSeq = pose.attackSeq
+			visual.lastAnimState = "Attack"
+			local duration = if profile ~= nil then profile.attackDurationSec else nil
+			playCandidateClips(visual, "Attack", false, true, duration)
+		elseif pose.state ~= "Attack" or not AnimationDriver.isPlaying(visual.model) then
+			local moving = pose.state == "Chase"
+			local nextState = if moving then "Chase" else "Idle"
+			if visual.lastAnimState ~= nextState or not AnimationDriver.isPlaying(visual.model) then
+				visual.lastAnimState = nextState
+				playCandidateClips(visual, nextState, moving, false, nil)
+			end
+		end
+	end
+
 	local flashing = now < visual.flashUntil
-	local lunge = if attacking then ATTACK_LUNGE else 0
-	visual.model:PivotTo(
-		CFrame.new(pose.x, pose.y, pose.z) * CFrame.Angles(0, pose.yawRad, 0) * CFrame.new(0, 0, -lunge)
-	)
-	for index, part in visual.parts do
-		local baseSize = visual.baseSize[index]
-		part.Size = if attacking then baseSize * ATTACK_SCALE else baseSize
-		part.Transparency = visual.baseTransparency[index]
-		part.Color = if flashing then FLASH_COLOR else visual.baseColor[index]
+	applyVisibility(visual, flashing)
+	if not visual.isRigged and pose.state == "Attack" then
+		for index, part in visual.parts do
+			part.Size = visual.baseSize[index] * ATTACK_SCALE
+		end
 	end
 	visual.hpFill.Size = UDim2.fromScale(math.clamp(pose.hpRatio, 0, 1), 1)
-	visual.billboard.Enabled = true
 	visual.model:SetAttribute("Alive", true)
 	visual.model:SetAttribute("MonsterId", visual.monsterId)
 	if activeFloor ~= nil then
 		visual.model:SetAttribute("Floor", activeFloor)
+	end
+
+	local mobIdAttr = visual.model:GetAttribute("MobId")
+	local mobId = if type(mobIdAttr) == "number" then mobIdAttr else 0
+	if FieldMobLodRules.shouldStepFrame(frameIndex, mobId, lod.moveStride) then
+		local rootY = FieldMobLodRules.resolveMobRootY(pose.y, visual.footOffset)
+		local yaw = if visual.isRigged then pose.yawRad + math.pi else pose.yawRad
+		local lunge = if (not visual.isRigged) and pose.state == "Attack" then ATTACK_LUNGE else 0
+		table.insert(moveRoots, visual.root)
+		table.insert(
+			moveCFrames,
+			CFrame.new(pose.x, rootY, pose.z) * CFrame.Angles(0, yaw, 0) * CFrame.new(0, 0, -lunge)
+		)
+	end
+end
+
+local function colorFromHex(hex: string): Color3
+	local raw = string.gsub(hex, "#", "")
+	if #raw ~= 6 then
+		return Color3.fromRGB(245, 158, 11)
+	end
+	local value = tonumber(raw, 16)
+	if value == nil then
+		return Color3.fromRGB(245, 158, 11)
+	end
+	local r = bit32.rshift(value, 16)
+	local g = bit32.band(bit32.rshift(value, 8), 255)
+	local b = bit32.band(value, 255)
+	return Color3.fromRGB(r, g, b)
+end
+
+local function makeProjectilePart(): BasePart
+	local part = Instance.new("Part")
+	part.Name = "MobProjectile"
+	part.Shape = Enum.PartType.Ball
+	part.Size = Vector3.new(0.7, 0.7, 0.7)
+	part.Material = Enum.Material.Neon
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.CFrame = CFrame.new(0, PARK_Y, 0)
+	part.Parent = mobFolder
+	return part
+end
+
+local function cloneProjectilePrefab(prefabName: string): BasePart?
+	if prefabName == "" then
+		return nil
+	end
+	local prefabs = ReplicatedStorage:FindFirstChild("Prefabs")
+	local template = findPath(prefabs, prefabName)
+	if template == nil then
+		return nil
+	end
+	local clone = template:Clone()
+	local primary = weaponPrimary(clone)
+	if primary == nil then
+		clone:Destroy()
+		return nil
+	end
+	if clone:IsA("BasePart") then
+		configureWeaponPart(clone)
+		clone.Anchored = true
+		clone.Material = Enum.Material.Neon
+		clone.CastShadow = false
+		clone.Parent = mobFolder
+		return clone
+	end
+	for _, descendant in clone:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			configureWeaponPart(descendant)
+			descendant.CastShadow = false
+		end
+	end
+	primary.Anchored = true
+	if clone:IsA("Model") then
+		for _, descendant in clone:GetDescendants() do
+			if descendant:IsA("BasePart") and descendant ~= primary then
+				local extra = Instance.new("WeldConstraint")
+				extra.Part0 = primary
+				extra.Part1 = descendant
+				extra.Parent = descendant
+			end
+		end
+	end
+	clone.Parent = mobFolder
+	return primary
+end
+
+local function acquireProjectile(prefabName: string?): BasePart
+	if type(prefabName) == "string" and prefabName ~= "" then
+		local cloned = cloneProjectilePrefab(prefabName)
+		if cloned ~= nil then
+			return cloned
+		end
+	end
+	local pooled = table.remove(projectilePool)
+	if pooled ~= nil then
+		return pooled
+	end
+	return makeProjectilePart()
+end
+
+local function releaseProjectile(projectileId: number)
+	local active = activeProjectiles[projectileId]
+	if active == nil then
+		return
+	end
+	activeProjectiles[projectileId] = nil
+	active.part.CFrame = CFrame.new(0, PARK_Y, 0)
+	if active.part.Name ~= "MobProjectile" then
+		local parent = active.part.Parent
+		if parent ~= nil and parent:IsA("Model") then
+			parent:Destroy()
+		else
+			active.part:Destroy()
+		end
+		return
+	end
+	if #projectilePool < MAX_PROJECTILES then
+		table.insert(projectilePool, active.part)
+	end
+end
+
+local function targetPosition(userId: number?): Vector3?
+	if userId == nil then
+		return nil
+	end
+	local other = Players:GetPlayerByUserId(userId)
+	local character = if other ~= nil then other.Character else nil
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if root ~= nil and root:IsA("BasePart") then
+		return root.Position
+	end
+	return nil
+end
+
+local function onProjectile(payload: unknown)
+	if type(payload) ~= "table" then
+		return
+	end
+	local body = payload :: { [string]: any }
+	local floor = readFinite(body.floor)
+	if floor == nil or (activeFloor ~= nil and floor ~= activeFloor) then
+		return
+	end
+	if type(body.events) ~= "table" then
+		return
+	end
+	local now = os.clock()
+	for _, raw in body.events :: { any } do
+		if type(raw) == "table" then
+			local event = raw :: { [string]: any }
+			local projectileId = readFinite(event.projectileId)
+			local kind = event.kind
+			if projectileId ~= nil and type(kind) == "string" then
+				local id = math.floor(projectileId)
+				if kind == "Hit" or kind == "Expire" then
+					releaseProjectile(id)
+				elseif kind == "Spawn" then
+					local x = readFinite(event.x)
+					local y = readFinite(event.y)
+					local z = readFinite(event.z)
+					local monsterId = readFinite(event.monsterId)
+					if x ~= nil and y ~= nil and z ~= nil then
+						if activeProjectiles[id] ~= nil then
+							releaseProjectile(id)
+						end
+						local activeCount = 0
+						for _ in activeProjectiles do
+							activeCount += 1
+						end
+						if activeCount >= MAX_PROJECTILES then
+							continue
+						end
+						local profile = if monsterId ~= nil
+							then combatProfileByMonsterId[math.floor(monsterId)]
+							else nil
+						local speed = if profile ~= nil then profile.projectileSpeed else 38
+						local maxRange = if profile ~= nil then profile.projectileMaxRange else 34
+						local targetId = readFinite(event.targetUserId)
+						local aim = targetPosition(if targetId ~= nil then math.floor(targetId) else nil)
+						local dirX = 0
+						local dirZ = 1
+						if aim ~= nil then
+							local ax = aim.X - x
+							local az = aim.Z - z
+							local len = math.sqrt(ax * ax + az * az)
+							if len > 1e-4 then
+								dirX = ax / len
+								dirZ = az / len
+							end
+						end
+						local prefabName = if profile ~= nil then profile.projectilePrefabName else ""
+						local part = acquireProjectile(prefabName)
+						if profile ~= nil then
+							part.Color = colorFromHex(profile.projectileColorHex)
+						end
+						part.CFrame = CFrame.new(x, y, z)
+						activeProjectiles[id] = {
+							projectileId = id,
+							part = part,
+							x = x,
+							y = y,
+							z = z,
+							vx = dirX * speed,
+							vz = dirZ * speed,
+							expiresAt = now + (maxRange / math.max(1, speed)) + 0.25,
+						}
+					end
+				end
+			end
+		end
+	end
+end
+
+local function stepProjectiles(dt: number, now: number)
+	table.clear(projParts)
+	table.clear(projCFrames)
+	local expired: { number } = {}
+	for projectileId, active in activeProjectiles do
+		active.x += active.vx * dt
+		active.z += active.vz * dt
+		if now >= active.expiresAt then
+			table.insert(expired, projectileId)
+		else
+			table.insert(projParts, active.part)
+			table.insert(projCFrames, CFrame.new(active.x, active.y, active.z))
+		end
+	end
+	for _, projectileId in expired do
+		releaseProjectile(projectileId)
+	end
+	if #projParts > 0 then
+		Workspace:BulkMoveTo(projParts, projCFrames, Enum.BulkMoveMode.FireCFrameChanged)
 	end
 end
 
@@ -601,26 +1244,43 @@ local function refreshNames()
 	end
 end
 
-local function renderMobs()
+local function renderMobs(dt: number)
 	local now = os.clock()
+	frameIndex += 1
 	updateLoot(now)
+	stepProjectiles(dt, now)
 	if activeFloor == nil then
 		return
 	end
+	table.clear(moveRoots)
+	table.clear(moveCFrames)
+	local origin = viewPosition()
 	local renderTime = Workspace:GetServerTimeNow() - MobMotionBuffer.DEFAULT_INTERP_DELAY_SEC
+	local staleIds: { number } = {}
 	for mobId, history in histories do
 		local pose = MobMotionBuffer.sample(history, renderTime, MobMotionBuffer.DEFAULT_MAX_EXTRAPOLATION_SEC)
 		if pose ~= nil then
 			local monsterId = trackedMonsters[mobId] or 0
-			if pose.state == "Dead" or pose.hpRatio <= 0 then
-				hideMob(mobId, pose)
+			local seenAt = lastSeenByMobId[mobId]
+			if seenAt ~= nil and now - seenAt > DEAD_GRACE_SEC then
+				table.insert(staleIds, mobId)
+			elseif pose.state == "Dead" or pose.hpRatio <= 0 then
+				releaseVisual(mobId)
 			else
-				local visual = ensureVisual(mobId, monsterId)
-				if visual ~= nil then
-					presentMob(visual, pose, now)
+				local ensured = ensureVisual(mobId, monsterId)
+				if ensured ~= nil then
+					presentMob(ensured, pose, now, origin)
 				end
 			end
 		end
+	end
+	for _, mobId in staleIds do
+		releaseVisual(mobId)
+		histories[mobId] = nil
+		trackedMonsters[mobId] = nil
+	end
+	if #moveRoots > 0 then
+		Workspace:BulkMoveTo(moveRoots, moveCFrames, Enum.BulkMoveMode.FireCFrameChanged)
 	end
 end
 
@@ -640,6 +1300,7 @@ local function onMotion(packet: unknown)
 		revision += 1
 		activeFloor = packetFloor
 	end
+	local seenAt = os.clock()
 	for _, entry in entries do
 		local history, _reset = MobMotionBuffer.push(
 			histories[entry.mobId],
@@ -650,10 +1311,16 @@ local function onMotion(packet: unknown)
 			entry.z,
 			entry.yawRad,
 			entry.hpRatio,
-			entry.state
+			entry.state,
+			entry.attackSeq
 		)
 		histories[entry.mobId] = history
 		trackedMonsters[entry.mobId] = entry.monsterId
+		lastSeenByMobId[entry.mobId] = seenAt
+		local visual = visuals[entry.mobId]
+		if visual ~= nil then
+			visual.lastSeen = seenAt
+		end
 	end
 end
 
@@ -824,13 +1491,16 @@ end
 local motionInstance = remotes:WaitForChild(RemoteNames.MobMotionSync, 30)
 local syncInstance = remotes:WaitForChild(RemoteNames.DungeonStateSync, 30)
 local lootInstance = remotes:WaitForChild(RemoteNames.FieldLootNotify, 30)
+local projectileInstance = remotes:WaitForChild(RemoteNames.MobProjectileEvent, 30)
 if
 	motionInstance == nil
 	or syncInstance == nil
 	or lootInstance == nil
+	or projectileInstance == nil
 	or not motionInstance:IsA("UnreliableRemoteEvent")
 	or not syncInstance:IsA("RemoteEvent")
 	or not lootInstance:IsA("RemoteEvent")
+	or not projectileInstance:IsA("RemoteEvent")
 then
 	warn("[FieldMob] Motion remotes missing")
 	cleanup()
@@ -840,8 +1510,10 @@ end
 local motionRemote = motionInstance :: UnreliableRemoteEvent
 local syncRemote = syncInstance :: RemoteEvent
 local lootRemote = lootInstance :: RemoteEvent
+local projectileRemote = projectileInstance :: RemoteEvent
 track(motionRemote.OnClientEvent:Connect(onMotion))
 track(syncRemote.OnClientEvent:Connect(onDungeonSync))
 track(lootRemote.OnClientEvent:Connect(onLoot))
+track(projectileRemote.OnClientEvent:Connect(onProjectile))
 track(RunService.RenderStepped:Connect(renderMobs))
 script.Destroying:Connect(cleanup)

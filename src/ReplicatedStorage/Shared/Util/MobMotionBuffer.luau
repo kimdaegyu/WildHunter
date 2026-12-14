@@ -14,6 +14,7 @@ export type Sample = {
 	yawRad: number,
 	hpRatio: number,
 	state: MobVisualState,
+	attackSeq: number?,
 }
 
 export type History = {
@@ -28,6 +29,7 @@ export type SampledPose = {
 	yawRad: number,
 	hpRatio: number,
 	state: MobVisualState,
+	attackSeq: number,
 }
 
 MobMotionBuffer.MAX_HISTORY_SAMPLES = 8
@@ -49,6 +51,14 @@ local function cleanState(state: MobVisualState): MobVisualState
 	return "Dead"
 end
 
+local function attackSeqOf(sample: Sample): number
+	local seq = sample.attackSeq
+	if seq == nil or not isFinite(seq) then
+		return 0
+	end
+	return math.clamp(math.floor(seq), 0, 255)
+end
+
 local function copySample(sample: Sample): Sample
 	return {
 		time = sample.time,
@@ -58,6 +68,7 @@ local function copySample(sample: Sample): Sample
 		yawRad = sample.yawRad,
 		hpRatio = sample.hpRatio,
 		state = sample.state,
+		attackSeq = attackSeqOf(sample),
 	}
 end
 
@@ -87,6 +98,7 @@ local function poseOf(sample: Sample): SampledPose
 		yawRad = sample.yawRad,
 		hpRatio = sample.hpRatio,
 		state = sample.state,
+		attackSeq = attackSeqOf(sample),
 	}
 end
 
@@ -115,7 +127,8 @@ function MobMotionBuffer.push(
 	z: number,
 	yawRad: number,
 	hpRatio: number,
-	state: MobVisualState
+	state: MobVisualState,
+	attackSeq: number?
 ): (History, boolean)
 	if not isFinite(revision) or not isFinite(sampleTime) then
 		if history == nil then
@@ -148,6 +161,7 @@ function MobMotionBuffer.push(
 		yawRad = if isFinite(yawRad) then yawRad else 0,
 		hpRatio = if isFinite(hpRatio) then math.clamp(hpRatio, 0, 1) else 0,
 		state = cleanState(state),
+		attackSeq = if attackSeq ~= nil and isFinite(attackSeq) then math.clamp(math.floor(attackSeq), 0, 255) else 0,
 	})
 	while #nextHistory.samples > MobMotionBuffer.MAX_HISTORY_SAMPLES do
 		table.remove(nextHistory.samples, 1)
@@ -184,6 +198,7 @@ function MobMotionBuffer.sample(history: History?, renderTime: number, maxExtrap
 				yawRad = MobMotionBuffer.lerpAngle(left.yawRad, right.yawRad, alpha),
 				hpRatio = left.hpRatio + (right.hpRatio - left.hpRatio) * alpha,
 				state = right.state,
+				attackSeq = attackSeqOf(right),
 			}
 		end
 	end
@@ -211,6 +226,7 @@ function MobMotionBuffer.sample(history: History?, renderTime: number, maxExtrap
 		yawRad = latest.yawRad,
 		hpRatio = latest.hpRatio,
 		state = latest.state,
+		attackSeq = attackSeqOf(latest),
 	}
 end
 

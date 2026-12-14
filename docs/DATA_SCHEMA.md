@@ -16,7 +16,7 @@ powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1
 
 ---
 
-## Sheet Catalog (17 Core Tables)
+## Sheet Catalog (18 Core Tables)
 
 ### 0. `GradeDataSheet.xlsx` (Unified 5-Grade Master)
 Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts)**, and **Accessories (5 Slots)**.
@@ -48,6 +48,9 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 - **Capture Cage Carry & Inventory**: `CageCarryAutoReturnDelaySec=2.5`, `CageInventoryMaxSlots=20`
 - **Lobby Drop Broadcast**: `LobbyDropBroadcastMinGrade=4` *(4 = Legendary, 5 = Mythic)*
 - **Dismantle (분해) Refund Ratios**: `MonsterDismantleGoldSec=120` *(refunds `PenGoldPerSec × Grade.PenGoldMult × 120` Gold)*, `EquipDismantleGoldRatio=0.35`, `EquipDismantleMatRatio=0.50`, `AccessoryDismantleBaseGold=250` *(scaled by `Grade.EquipStatMult` and floor tier)*
+- **Combat Prefab Folder Mode & Swarm Stress Test (Phase 4.7)**:
+  - `UseTempCombatPrefabs=false` *(boolean; `false` uses official `ServerStorage/Prefabs/{StageN, UserWeapon, MonsterWeapon}` hierarchy; `true` legacy Temp fallback only)*
+  - `TempSwarmTestCount=0` *(number; `0` = use `DungeonDataSheet.MobPool` normally; `1..150` = override B1F swarm count for Studio 100+ mob performance testing with mixed melee + projectile mobs)*
 
 ---
 
@@ -77,7 +80,7 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `CraftHunterLv` | int | `1` | Required Hunter Level |
 | `CraftGold` | number | `500` | Gold cost |
 | `CraftMats` | list | `101:5;102:2` | `ItemId:Count` semicolon list |
-| `ModelAssetId` | string | `Weapon_Greatsword_01` | Prefab name in `ServerStorage.Prefabs` |
+| `ModelAssetId` | string | `Weapon_Greatsword_01` | Prefab in `ServerStorage.Prefabs.UserWeapon` (auto-prefixed `UserWeapon/` unless already a path) |
 
 ---
 
@@ -212,29 +215,41 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `EggDropId` | int (FK) | `501` | Optional Capture Cage `EggDataSheet.Id` |
 | `EggDropChance` | number | `0.08` | Capture Cage drop probability (`0.0`–`1.0`) |
 | `MatDrops` | list | `101:1-2:0.8;102:1:0.25` | `ItemId:Min-Max:Chance` |
-| `PrefabName` | string | `Boss_AshWyvern` | Prefab in `ServerStorage.Prefabs` |
+| `PrefabName` | string | `Stage1/Boss` / `Stage1/Normal1` | Path under `ServerStorage.Prefabs` (`Stage<N>/Boss`, `Stage<N>/Normal1..N`) |
+
+*Lightweight R15 Field Mob Combat Extension Columns (Phase 4.7 — optional defaults if omitted in legacy rows)*:
+
+| Column | Type | Example | Default | Notes |
+|---|---|---|---|---|
+| `MobWeaponId` | int (FK) | `1` | `0` | Links to `MobWeaponDataSheet.Id` (`0` = unarmed melee fallback) |
+| `MoveSpeed` | number | `11.0` | `11.0` | Field chase/return move speed in studs/sec |
+| `AttackSpeedMult` | number | `1.0` | `1.0` | Per-monster attack speed multiplier (`effectiveCooldown = weapon.AttackCooldownSec / AttackSpeedMult`, `effectiveDuration = weapon.AttackDurationSec / AttackSpeedMult`, `effectiveHitTiming = weapon.HitTimingSec / AttackSpeedMult`) |
+| `AggroRadius` | number | `55` | `55` | Aggro detection radius in studs |
+| `IdleAnimClip` | string | `Mob_R15_Idle` | `""` | Explicit R15 Idle animation clip (blank -> prefab/shared fallback) |
+| `MoveAnimClip` | string | `Mob_R15_Move` | `""` | Explicit R15 Move animation clip (blank -> prefab/shared fallback) |
+| `AttackAnimClip` | string | `""` | `""` | Optional per-monster R15 Attack clip override (blank -> `MobWeaponDataSheet.AttackAnimClip` -> shared fallback) |
 
 ---
 
-### 10. `BossPartDataSheet.xlsx` (Boss Hitboxes, Conditional Stun/Knockdown & 3-Part Restraint Seals)
-Standard Boss Parts: **`Head`** (breakable — forehead orbiting laurel/rune ring VFX + `StunMult=1.0`), **`Back`** (breakable — dorsal X-chain/rune VFX + armor-softening on break), **`Tail`** (breakable — tail shackle ring VFX), and **`Leg`** (non-breakable `BreakThresholdRatio=0`, `KnockdownMult=1.0` for tripping; binds to `Part_LegL` + `Part_LegR`).
+### 10. `BossPartDataSheet.xlsx` (Boss Tail-Only Part Break)
+Bosses use the `HumanoidRigDescription` single-skinned-mesh rig (`docs/ASSET_SPEC.md`). **Part Break exists ONLY for `Tail`** (`Head` and `Back` part breaks and their restraint-seal VFX `HeadCrown` / `BackChains` are removed). Hitting the boss body (`partId = nil`) deals `1.0x` damage and accumulates Stun/Knockdown normally; hitting `Tail` (`Boss1.tripo_node_d4306e76.Tail`) accumulates Tail break damage until the tail physically severs, drops, fades out, and grants bonus break rewards to all encounter participants.
 
 | Column | Type | Example | Default | Notes |
 |---|---|---|---|---|
 | `Id` | int (PK) | `1` | — | Row ID |
 | `MonsterId` | int (FK) | `101` | — | Boss `MonsterDataSheet.Id` |
-| `BreakPartId` | string | `Head` / `Back` / `Tail` / `Leg` | — | Matches Model Attribute `BreakPartId` (`docs/ASSET_SPEC.md`; multiple parts may share one ID such as `Leg`) |
-| `HitZone` | enum | `Weak` / `Normal` / `Armored` | — | Hit feedback category before break |
-| `HitZoneMult` | number | `1.5` | — | Damage multiplier while unbroken |
-| `BreakThresholdRatio` | number | `0.25` | `0` | Fraction of Boss BaseHP to break (`0` = non-breakable hitzone such as `Leg` / `Torso`) |
-| `BreakRewardItemId` | int (FK) | `105` | `0` | Guaranteed bonus drop item ID on break (awarded to all active encounter participants; `0` if non-breakable) |
-| `BreakRewardCount` | int | `1` | `0` | Bonus drop count on break |
-| `BrokenHitZoneMult` | number | `1.25` | `HitZoneMult` | Damage multiplier **after** this part is broken (e.g., `Back` Armored `0.75` -> Broken `1.25`) |
-| `StunMult` | number | `1.0` | `0` | Multiplier on incoming `StunDamage` (`Head = 1.0`, others `0`; ignored while Boss is already `Stunned`) |
-| `KnockdownMult` | number | `1.0` | `0` | Multiplier on incoming `KnockdownDamage` (`Leg = 1.0`, others `0`; ignored while Boss is already `KnockedDown`) |
-| `PartBreakFlinchSec` | number | `1.75` | `1.6` | Heavy stagger (`PartBreak` phase) duration triggered immediately on seal shatter |
-| `BreakFxStyle` | enum | `HeadCrown` / `BackChains` / `TailShackle` / `None` | `None` | Restraint VFX preset bound to this part and shattered on break |
-| `BreakRewardDrops` | list | `105:1-2:1.0;106:1-1:0.25` | `""` | Optional multi/probabilistic `ItemId:Min-Max:Chance` bonus drops rolled for all encounter participants on break |
+| `BreakPartId` | string | `Tail` | — | Matches Model Attribute `BreakPartId` (or fallback part name `Tail` on `HumanoidRigDescription` rigs) |
+| `HitZone` | enum | `Weak` / `Normal` / `Armored` | — | Hit feedback category before break (`Tail` = `Normal`) |
+| `HitZoneMult` | number | `1.1` | — | Damage multiplier while unbroken |
+| `BreakThresholdRatio` | number | `0.25` | `0` | Fraction of Boss BaseHP to sever the Tail |
+| `BreakRewardItemId` | int (FK) | `102` | `0` | Guaranteed bonus drop item ID on break (awarded to all active encounter participants) |
+| `BreakRewardCount` | int | `2` | `0` | Bonus drop count on break |
+| `BrokenHitZoneMult` | number | `1.1` | `HitZoneMult` | Damage multiplier after break |
+| `StunMult` | number? | *(blank)* | `nil` | Leave blank for Tail-only bosses so body hits (`partId = nil`) continue accumulating Stun normally |
+| `KnockdownMult` | number? | *(blank)* | `nil` | Leave blank for Tail-only bosses so body hits (`partId = nil`) continue accumulating Knockdown normally |
+| `PartBreakFlinchSec` | number | `2.5` | `1.6` | Heavy stagger (`PartBreak` phase) duration triggered immediately on Tail sever |
+| `BreakFxStyle` | enum | `TailShackle` / `None` | `None` | Optional Tail VFX preset (`HeadCrown` and `BackChains` are removed) |
+| `BreakRewardDrops` | list | `102:2-2:1.0` | `""` | Optional multi/probabilistic `ItemId:Min-Max:Chance` bonus drops rolled for all encounter participants on break |
 
 ---
 
@@ -403,3 +418,28 @@ export type ProfileStoredCage = {
   - Blocked players cannot enter any Dungeon floor and cannot toggle 1F Lobby PVP to `On`.
 - **Migration `v3 -> v4`**:
   - Preserves all v3 fields untouched, sets `schemaVersion = 4`, initializes `carryingCage = nil` (if absent), `cageInventory = {}` (if absent), and keeps `locked = nil` on existing entries.
+
+---
+
+### 18. `MobWeaponDataSheet.xlsx` (Lightweight Field Mob Weapons — Melee & Projectile)
+Reusable weapon definitions mounted onto Humanoid-less R15 field mobs (`MonsterDataSheet.MobWeaponId`) so 100+ simultaneous field mobs can swing melee weapons or fire lightweight pooled projectiles with Excel-tuned timing.
+
+| Column | Type | Example | Default | Notes |
+|---|---|---|---|---|
+| `Id` | int (PK) | `1` | — | Mob weapon ID (`MonsterDataSheet.MobWeaponId` FK) |
+| `Code` | string | `Sword_Basic` | — | Unique internal code |
+| `PrefabName` | string | `Sword1` | `""` | Prefab (`MeshPart` or `Model`) in `ServerStorage/Prefabs/MonsterWeapon` (auto-prefixed `MonsterWeapon/` unless already a path; usable by any monster on any stage) |
+| `AttackMode` | enum | `Melee` / `Projectile` | `Melee` | 근거리 휘두르기 vs 원거리 발사체 |
+| `AttackRange` | number | `6.0` (Melee) / `26.0` (Projectile) | `5.5` | Attack initiation distance (studs) |
+| `AttackCooldownSec` | number | `1.4` | `1.4` | Base time between attack starts (sec; divided by `Monster.AttackSpeedMult`) |
+| `AttackDurationSec` | number | `0.72` | `0.75` | Full attack animation duration (sec; used to normalize R15 attack clip playback speed) |
+| `HitTimingSec` | number | `0.34` | `0.30` | Delay from attack start until melee hit check or projectile spawn (sec; `0 <= HitTimingSec <= AttackDurationSec`) |
+| `HitRadius` | number | `3.5` (Melee) / `1.8` (Projectile) | `2.5` | Melee reach tolerance or projectile collision radius (studs) |
+| `HitAngleDeg` | number | `110` (Melee) / `0` (Projectile) | `110` | Melee forward cone full angle in degrees (`0` / ignored for `Projectile`) |
+| `ProjectileSpeed` | number | `38` | `36` | Projectile travel speed in studs/sec (`Projectile` mode only) |
+| `ProjectileMaxRange` | number | `34` | `32` | Max projectile travel distance in studs before expiring (`Projectile` mode only) |
+| `ProjectilePrefabName` | string | `""` / `Proj_Bolt_01` | `""` | Optional projectile visual prefab in `ServerStorage/Prefabs` (blank -> pooled procedural neon part) |
+| `ProjectileColorHex` | string | `#38BDF8` | `#F59E0B` | Tint color for pooled procedural projectile |
+| `AttackAnimClip` | string | `Mob_R15_Attack_Melee` | `""` | R15 attack clip played on `AnimationController.Animator` |
+| `GripOffsetPos` | string | `-0.1,-0.255,-1.1` | `0,0,0` | Comma-separated `x,y,z` offset in `RightHand` local space (used when weapon has no `WeaponGrip` Attachment) |
+| `GripOffsetRotDeg` | string | `0,0,90` | `0,0,0` | Comma-separated `rx,ry,rz` Euler degrees in `RightHand` local space (used when weapon has no `WeaponGrip` Attachment) |

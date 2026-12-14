@@ -11,6 +11,7 @@ local RemoteNames = {
 	DungeonAction = "DungeonAction",
 	DungeonStateSync = "DungeonStateSync",
 	MobMotionSync = "MobMotionSync",
+	MobProjectileEvent = "MobProjectileEvent",
 	FieldLootNotify = "FieldLootNotify",
 	LobbyDropBroadcast = "LobbyDropBroadcast",
 	EquipmentAction = "EquipmentAction",

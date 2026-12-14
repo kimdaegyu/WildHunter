@@ -42,9 +42,25 @@ return function(t: any)
 			assert.truthy(manifest[row.AnimClipName], "boss clip " .. row.AnimClipName)
 		end
 		for _, row in ipairs(readRows("MonsterDataSheet.txt")) do
+			local pathPrefab = string.find(row.PrefabName, "/", 1, true) ~= nil
 			if string.upper(row.IsBoss) ~= "TRUE" then
-				for _, suffix in ipairs({ "_Idle", "_Walk", "_Attack_01", "_Death" }) do
-					assert.truthy(manifest[row.PrefabName .. suffix], row.PrefabName .. suffix)
+				if pathPrefab then
+					local clipPrefix = string.gsub(row.PrefabName, "/", "_")
+					local idleClips = AnimationContractRules.resolveMobClipCandidates(clipPrefix, "Idle", false, {
+						idleAnimClip = row.IdleAnimClip,
+					}, nil)
+					local foundIdle = false
+					for _, clip in ipairs(idleClips) do
+						if manifest[clip] then
+							foundIdle = true
+							break
+						end
+					end
+					assert.truthy(foundIdle, row.PrefabName)
+				else
+					for _, suffix in ipairs({ "_Idle", "_Walk", "_Attack_01", "_Death" }) do
+						assert.truthy(manifest[row.PrefabName .. suffix], row.PrefabName .. suffix)
+					end
 				end
 				assert.equal(
 					AnimationContractRules.resolveMobClip(row.PrefabName, "Idle", false),
@@ -62,6 +78,8 @@ return function(t: any)
 					AnimationContractRules.resolveMobClip(row.PrefabName, "Dead", false),
 					row.PrefabName .. "_Death"
 				)
+			elseif pathPrefab then
+				assert.truthy(manifest["Boss_AshWyvern_Idle"], row.PrefabName)
 			else
 				assert.truthy(manifest[row.PrefabName .. "_Idle"], row.PrefabName)
 			end
@@ -70,7 +88,7 @@ return function(t: any)
 
 	t.test("manifest has 73 unique clips with the documented group sizes", function()
 		local clips = AnimationContractRules.defaultZone1Clips()
-		assert.equal(#clips, 73)
+		assert.equal(#clips, 77)
 		local seen: { [string]: boolean } = {}
 		for _, clip in ipairs(clips) do
 			assert.falsy(seen[clip], "duplicate " .. clip)
@@ -90,7 +108,7 @@ return function(t: any)
 		end
 		-- Callers may mutate the returned list without poisoning the next call.
 		table.insert(clips, "Extra")
-		assert.equal(#AnimationContractRules.defaultZone1Clips(), 73)
+		assert.equal(#AnimationContractRules.defaultZone1Clips(), 77)
 	end)
 
 	t.test("all 14 standard markers parse to their own kind", function()
@@ -314,6 +332,8 @@ return function(t: any)
 			"Player_Greatsword_ChargeHold",
 			"Boss_AshWyvern_Stun_Loop",
 			"Boss_AshWyvern_Knockdown_Loop",
+			"Mob_R15_Idle",
+			"Mob_R15_Move",
 		}) do
 			assert.equal(AnimationContractRules.shouldLoopClip(loopClip), true, loopClip)
 		end
@@ -326,11 +346,60 @@ return function(t: any)
 			"Player_Common_Launch",
 			"Player_Common_Getup",
 			"Boss_AshWyvern_Death",
+			"Mob_R15_Attack_Melee",
+			"Mob_R15_Attack_Ranged",
 			"",
 		}) do
 			assert.equal(AnimationContractRules.shouldLoopClip(oneShot), false, oneShot)
 		end
 		assert.equal(AnimationContractRules.shouldLoopClip(nil), false)
+		assert.equal(AnimationContractRules.shouldLoopClip("Mob_R15_Move"), true)
+	end)
+
+	t.test("resolveMobClipCandidates honors overrides, attack mode, and fallback order", function()
+		assert.deepEqual(AnimationContractRules.resolveMobClipCandidates("Mob_MossSlime", "Idle", false, nil, nil), {
+			"Mob_MossSlime_Idle",
+			"Mob_R15_Idle",
+		})
+		assert.deepEqual(
+			AnimationContractRules.resolveMobClipCandidates("Mob_MossSlime", "Chase", true, {
+				moveAnimClip = "Mob_R15_Move",
+			}, nil),
+			{ "Mob_R15_Move", "Mob_MossSlime_Walk" }
+		)
+		assert.deepEqual(
+			AnimationContractRules.resolveMobClipCandidates("Mob_FangBoar", "Attack", false, {
+				attackAnimClip = "Custom_Swing",
+			}, "Melee"),
+			{ "Custom_Swing", "Mob_FangBoar_Attack_01", "Mob_R15_Attack_Melee" }
+		)
+		assert.deepEqual(
+			AnimationContractRules.resolveMobClipCandidates("Mob_CaveStalker", "Attack", false, nil, "Projectile"),
+			{
+				"Mob_CaveStalker_Attack_01",
+				"Mob_R15_Attack_Ranged",
+			}
+		)
+		assert.deepEqual(
+			AnimationContractRules.resolveMobClipCandidates("Mob_MossSlime", "Idle", false, {
+				idleAnimClip = "Mob_R15_Idle",
+			}, nil),
+			{ "Mob_R15_Idle", "Mob_MossSlime_Idle" }
+		)
+		assert.deepEqual(AnimationContractRules.resolveMobClipCandidates("Mob_MossSlime", "Dead", false, nil, nil), {
+			"Mob_MossSlime_Death",
+		})
+		assert.deepEqual(AnimationContractRules.resolveMobClipCandidates("Mob_MossSlime", "Hit", true, nil, nil), {
+			"Mob_MossSlime_Hit",
+		})
+		assert.deepEqual(AnimationContractRules.resolveMobClipCandidates("", "Walk", false, nil, nil), {
+			"Mob_MossSlime_Walk",
+			"Mob_R15_Move",
+		})
+		local unique = AnimationContractRules.resolveMobClipCandidates("Mob_MossSlime", "Attack", false, {
+			attackAnimClip = "Mob_MossSlime_Attack_01",
+		}, "Melee")
+		assert.deepEqual(unique, { "Mob_MossSlime_Attack_01", "Mob_R15_Attack_Melee" })
 	end)
 
 	t.test("computePlaybackSpeed scales track length to target duration and clamps bounds", function()
@@ -425,7 +494,7 @@ return function(t: any)
 
 		local all = AnimationContractRules.validateClipRegistry({}, AnimationContractRules.defaultZone1Clips())
 		assert.falsy(all.valid)
-		assert.equal(#all.missing, 73)
+		assert.equal(#all.missing, 77)
 	end)
 
 	t.test("non-finite numbers never leak into marker stages", function()

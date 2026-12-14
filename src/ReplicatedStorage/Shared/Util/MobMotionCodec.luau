@@ -15,17 +15,21 @@ export type MobMotionEntry = {
 	yawRad: number,
 	hpRatio: number,
 	state: MobVisualState,
+	attackSeq: number?,
 }
 
 MobMotionCodec.MAGIC = 0x57484D01
 MobMotionCodec.HEADER_BYTES = 16
 MobMotionCodec.STRIDE_BYTES = 24
+MobMotionCodec.MAX_ENTRIES_PER_PACKET = 35
 
 local MAGIC = MobMotionCodec.MAGIC
 local HEADER_BYTES = MobMotionCodec.HEADER_BYTES
 local STRIDE_BYTES = MobMotionCodec.STRIDE_BYTES
+local MAX_ENTRIES_PER_PACKET = MobMotionCodec.MAX_ENTRIES_PER_PACKET
 local U16_MAX = 65535
 local U32_MAX = 4294967295
+local U8_MAX = 255
 local YAW_MIN = -32768
 local YAW_MAX = 32767
 
@@ -61,6 +65,20 @@ local function packU16(value: number): number
 	end
 	if whole > U16_MAX then
 		return U16_MAX
+	end
+	return whole
+end
+
+local function packU8(value: number?): number
+	if value == nil or not isFinite(value) then
+		return 0
+	end
+	local whole = math.floor(value)
+	if whole < 0 then
+		return 0
+	end
+	if whole > U8_MAX then
+		return U8_MAX
 	end
 	return whole
 end
@@ -129,7 +147,7 @@ function MobMotionCodec.encode(floor: number, serverTime: number, entries: { Mob
 		buffer.writei16(packet, offset + 16, packYawCenti(entry.yawRad))
 		buffer.writeu16(packet, offset + 18, packHpRatio(entry.hpRatio))
 		buffer.writeu8(packet, offset + 20, packState(entry.state))
-		buffer.writeu8(packet, offset + 21, 0)
+		buffer.writeu8(packet, offset + 21, packU8(entry.attackSeq))
 		buffer.writeu16(packet, offset + 22, 0)
 	end
 	return packet
@@ -160,9 +178,40 @@ function MobMotionCodec.decode(packet: buffer): (number?, number?, { MobMotionEn
 			yawRad = math.rad(centi / 100),
 			hpRatio = buffer.readu16(packet, offset + 18) / U16_MAX,
 			state = unpackState(buffer.readu8(packet, offset + 20)),
+			attackSeq = buffer.readu8(packet, offset + 21),
 		})
 	end
 	return floor, serverTime, entries
+end
+
+function MobMotionCodec.encodeChunked(
+	floor: number,
+	serverTime: number,
+	entries: { MobMotionEntry },
+	maxEntriesPerPacket: number?
+): { buffer }
+	if #entries == 0 then
+		return {}
+	end
+	local maxPer = MAX_ENTRIES_PER_PACKET
+	if maxEntriesPerPacket ~= nil and isFinite(maxEntriesPerPacket) then
+		maxPer = math.clamp(math.floor(maxEntriesPerPacket), 1, MAX_ENTRIES_PER_PACKET)
+	end
+	local packets: { buffer } = {}
+	local index = 1
+	while index <= #entries do
+		local chunk: { MobMotionEntry } = {}
+		for _ = 1, maxPer do
+			local entry = entries[index]
+			if entry == nil then
+				break
+			end
+			table.insert(chunk, entry)
+			index += 1
+		end
+		table.insert(packets, MobMotionCodec.encode(floor, serverTime, chunk))
+	end
+	return packets
 end
 
 return MobMotionCodec

@@ -102,13 +102,11 @@ end
 
 function VfxContractRules.defaultZone1VfxManifest(): { VfxManifestEntry }
 	return {
-		-- CombatHit (9)
+		-- CombatHit (7)
 		entry("VFX_Hit_Normal", "CombatHit", true, 0.4, 0.03),
 		entry("VFX_Hit_Crit", "CombatHit", true, 0.55, 0.05),
 		entry("VFX_Hit_WeakPoint", "CombatHit", true, 0.6, 0.05),
 		entry("VFX_Boss_PartBreak", "CombatHit", true, 1.0, 0.25),
-		entry("VFX_Seal_HeadCrown", "CombatHit", true, 1.2, 0),
-		entry("VFX_Seal_BackChains", "CombatHit", true, 1.2, 0),
 		entry("VFX_Seal_TailShackle", "CombatHit", true, 1.2, 0),
 		entry("VFX_Player_Hit", "CombatHit", true, 0.5, 0.1),
 		entry("VFX_Player_LaunchDust", "CombatHit", true, 0.8, 0.2),
@@ -148,12 +146,6 @@ function VfxContractRules.isKnownVfx(vfxName: string): boolean
 end
 
 function VfxContractRules.resolveBossSealVfx(breakFxStyle: string?): string?
-	if breakFxStyle == "HeadCrown" then
-		return "VFX_Seal_HeadCrown"
-	end
-	if breakFxStyle == "BackChains" then
-		return "VFX_Seal_BackChains"
-	end
 	if breakFxStyle == "TailShackle" then
 		return "VFX_Seal_TailShackle"
 	end

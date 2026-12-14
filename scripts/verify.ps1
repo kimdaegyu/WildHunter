@@ -24,6 +24,7 @@ try {
 	}
 
 	$luauTargets = @(
+		"src/ReplicatedFirst",
 		"src/ReplicatedStorage",
 		"src/ServerScriptService",
 		"src/StarterPlayer",
@@ -31,6 +32,7 @@ try {
 		"scripts"
 	)
 	$lintTargets = @(
+		"src/ReplicatedFirst",
 		"src/ReplicatedStorage",
 		"src/ServerScriptService",
 		"src/StarterPlayer"

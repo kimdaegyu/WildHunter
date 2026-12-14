@@ -189,6 +189,15 @@ local heldInput: InputObject? = nil
 -- Multi-hit tick bookkeeping: one attackSerial per attack activation, hitIndex 1..move.hitCount per tick.
 local attackSerial = 0
 local lastSwingVisualSerial = -1
+-- Packed into one table so this LocalScript stays under Luau's 200 local-register limit.
+local audioState = {
+	swingAudioSerial = -1,
+	pendingSwingSlot = nil :: CombatActionFSM.MoveSlot?,
+	pendingSwingCueSec = nil :: number?,
+	lastLocalImpactAt = nil :: number?,
+	observedBossModel = nil :: Model?,
+	lastObservedBossMarkerSeq = 0,
+}
 local firedSerial = -1
 local firedIndex = 0
 local pendingHitTicks: { number } = {}
@@ -229,6 +238,8 @@ local bossFadeAlpha = 0
 local bossFadeRebuildAt = 0
 local bossUpperTorso: BasePart? = nil
 local bossHead: BasePart? = nil
+-- Packed onto Present so this LocalScript stays under Luau's 200 local-register limit.
+Present.bossRigDesc = nil :: HumanoidRigDescription?
 local bossPushCircles: { BossPoseRules.PushCircle } = {
 	{ x = 0, z = 0, radius = 0 },
 	{ x = 0, z = 0, radius = 0 },
@@ -294,15 +305,20 @@ local function findLiveBoss(rootPos: Vector3?): (Model?, BasePart?)
 	local bestRoot: BasePart? = nil
 	local bestDy = 80
 	for _, floorModel in folder:GetChildren() do
-		local boss = floorModel:FindFirstChild("Boss_AshWyvern")
-		if boss ~= nil and boss:IsA("Model") and boss:GetAttribute("Alive") ~= false then
-			local bossRoot = boss.PrimaryPart or boss:FindFirstChild("HumanoidRootPart")
-			if bossRoot ~= nil and bossRoot:IsA("BasePart") then
-				local dy = math.abs(bossRoot.Position.Y - rootPos.Y)
-				if dy <= bestDy then
-					bestDy = dy
-					bestModel = boss
-					bestRoot = bossRoot
+		for _, child in floorModel:GetChildren() do
+			if
+				child:IsA("Model")
+				and (child:GetAttribute("IsBoss") == true or child.Name == "Boss_AshWyvern")
+				and child:GetAttribute("Alive") ~= false
+			then
+				local bossRoot = child.PrimaryPart or child:FindFirstChild("HumanoidRootPart")
+				if bossRoot ~= nil and bossRoot:IsA("BasePart") then
+					local dy = math.abs(bossRoot.Position.Y - rootPos.Y)
+					if dy <= bestDy then
+						bestDy = dy
+						bestModel = child
+						bestRoot = bossRoot
+					end
 				end
 			end
 		end
@@ -992,6 +1008,7 @@ local function triggerPredictedImpact(
 		then "HitHeavy"
 		else "HitLight"
 	SoundManager.playCue(cue, { volumeMult = 1.0, position = contactPos })
+	audioState.lastLocalImpactAt = os.clock()
 	predictedHitPending += 1
 	predictedHitExpireAt = os.clock() + C.PREDICTED_HIT_WINDOW_SEC
 end
@@ -1182,6 +1199,22 @@ local function beginAttackTicks(move: CombatActionFSM.MoveConfig)
 		pendingHitTicks[index] = seconds / speed
 	end
 	nextTickIndex = 1
+	audioState.pendingSwingSlot = move.moveSlot
+	audioState.pendingSwingCueSec = CombatFeelRules.computeSwingCueTimeSec(move.hitStartSec, move.moveStartSec)
+		/ attackSpeedMult()
+end
+
+local function playSwingAudio(slot: CombatActionFSM.MoveSlot)
+	if isCarryingCage() or audioState.swingAudioSerial == attackSerial then
+		return
+	end
+	audioState.swingAudioSerial = attackSerial
+	audioState.pendingSwingSlot = nil
+	audioState.pendingSwingCueSec = nil
+	local swing = CombatFeelRules.getSwingAudioSpec(weaponType, slot)
+	if swing ~= nil then
+		SoundManager.playCue(swing.cueId, { volumeMult = swing.volumeMult, playbackSpeed = swing.playbackSpeed })
+	end
 end
 
 -- HitStart (FSM event or animation marker) always means tick 1; duplicates are dropped by onHitWindow.
@@ -1202,10 +1235,6 @@ local function playSwingVisuals(slot: CombatActionFSM.MoveSlot)
 		local lookAt = root.Position + Vector3.new(facing.x, 0.35, facing.z)
 		VfxManager.playSlashArc(CFrame.lookAt(origin, lookAt), slashSpec)
 	end
-	local swing = CombatFeelRules.getSwingAudioSpec(weaponType, slot)
-	if swing ~= nil then
-		SoundManager.playCue(swing.cueId, { volumeMult = swing.volumeMult, playbackSpeed = swing.playbackSpeed })
-	end
 end
 
 -- HitStart (FSM event or animation marker) always means tick 1; duplicates are dropped by onHitWindow.
@@ -1215,6 +1244,9 @@ local function onHitStart(slot: CombatActionFSM.MoveSlot)
 		nextTickIndex = 2
 	end
 	playSwingVisuals(slot)
+	if audioState.swingAudioSerial ~= attackSerial then
+		playSwingAudio(slot)
+	end
 end
 
 local function advanceHitTicks()
@@ -1434,6 +1466,15 @@ local function onMarker(name: string, param: string?, slot: CombatActionFSM.Move
 		local cue = event.soundCue
 		if cue ~= nil and cue ~= "" then
 			SoundManager.playCue(cue)
+			if slot ~= nil then
+				local isSwingCue = cue == "SwingLight" or cue == "SwingHeavy"
+				local inAttackWindow = fsmState.phase == "Attacking"
+				if isSwingCue or inAttackWindow then
+					audioState.swingAudioSerial = attackSerial
+					audioState.pendingSwingSlot = nil
+					audioState.pendingSwingCueSec = nil
+				end
+			end
 		end
 	end
 	-- "Telegraph" is a boss-only marker; the player rig authors no telegraphs.
@@ -1656,6 +1697,9 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 end
 
 submit = function(inputType: CombatActionFSM.InputType)
+	if player:GetAttribute("ClientAssetsLoaded") == false then
+		return
+	end
 	if not ccState.canAct and inputType ~= "ChargeCancel" then
 		return
 	end
@@ -1672,6 +1716,9 @@ submit = function(inputType: CombatActionFSM.InputType)
 end
 
 local function submitDodge()
+	if player:GetAttribute("ClientAssetsLoaded") == false then
+		return
+	end
 	if not ccState.canAct then
 		return
 	end
@@ -1686,6 +1733,9 @@ local function submitDodge()
 end
 
 local function beginAttack(input: InputObject)
+	if player:GetAttribute("ClientAssetsLoaded") == false then
+		return
+	end
 	if isCarryingCage() or not ccState.canAct or attackHeld or fsmState.phase == "Charging" then
 		return
 	end
@@ -1748,6 +1798,8 @@ local function forceIdleCombat()
 		clipSerial += 1
 		stopTrack()
 	end
+	audioState.pendingSwingSlot = nil
+	audioState.pendingSwingCueSec = nil
 end
 
 local function interruptAttackForCarry()
@@ -1775,6 +1827,8 @@ local function switchWeapon(nextWeapon: CombatActionFSM.WeaponType)
 	heldInput = nil
 	stopTrack()
 	textSignature = ""
+	audioState.pendingSwingSlot = nil
+	audioState.pendingSwingCueSec = nil
 end
 
 function Present.setIFrameVisual(active: boolean)
@@ -2414,11 +2468,22 @@ local function onHitBroadcast(payload: unknown)
 			or moveSlot == "Special"
 		then "HitHeavy"
 		else "HitLight"
-	if not alreadyPredicted or isCrit then
+	if
+		CombatFeelRules.shouldPlayBroadcastHitSfx(
+			isLocalAttacker,
+			isCrit,
+			alreadyPredicted,
+			audioState.lastLocalImpactAt,
+			os.clock()
+		)
+	then
 		SoundManager.playCue(cue, {
 			volumeMult = if isLocalAttacker then 1.0 else 0.55,
 			position = position,
 		})
+		if isLocalAttacker then
+			audioState.lastLocalImpactAt = os.clock()
+		end
 	end
 	if isLocalAttacker then
 		-- Per-move feel from the server (HitstopSec / CameraShakePreset); upgrades local 0ms prediction on
@@ -2656,6 +2721,8 @@ Hud.track(player.CharacterAdded:Connect(function(character: Model)
 	ccState = CombatCcRules.createNone()
 	ccClipShown = ""
 	forceIdleCombat()
+	audioState.observedBossModel = nil
+	audioState.lastObservedBossMarkerSeq = 0
 	Present.resetCameraOffset(character:FindFirstChildOfClass("Humanoid"))
 end))
 
@@ -2691,6 +2758,7 @@ function Present.resetBossCameraFade()
 	bossFadeAlpha = 0
 	bossUpperTorso = nil
 	bossHead = nil
+	Present.bossRigDesc = nil
 end
 
 function Present.collectBossFadeParts(boss: Model)
@@ -2705,6 +2773,7 @@ function Present.collectBossFadeParts(boss: Model)
 	bossUpperTorso = if upper ~= nil and upper:IsA("BasePart") then upper else nil
 	local head = boss:FindFirstChild("Head", true)
 	bossHead = if head ~= nil and head:IsA("BasePart") then head else nil
+	Present.bossRigDesc = boss:FindFirstChildOfClass("HumanoidRigDescription")
 	bossFadeRebuildAt = os.clock() + C.BOSS_FADE_REBUILD_SEC
 end
 
@@ -2723,6 +2792,22 @@ local function writeFadeSphere(index: number, part: BasePart, partRadius: number
 	sphere.z = pos.Z
 	sphere.innerRadius = partRadius * 0.95
 	sphere.outerRadius = partRadius * 1.65
+end
+
+function Present.writeFadeSphereAt(index: number, pos: Vector3, partRadius: number)
+	local sphere = bossFadeSpheres[index]
+	sphere.x = pos.X
+	sphere.y = pos.Y
+	sphere.z = pos.Z
+	sphere.innerRadius = partRadius * 0.95
+	sphere.outerRadius = partRadius * 1.65
+end
+
+function Present.rigBonePosition(bone: Instance?): Vector3?
+	if bone ~= nil and bone:IsA("Bone") then
+		return bone.TransformedWorldCFrame.Position
+	end
+	return nil
 end
 
 -- Fades the boss body when the camera enters its torso core so players never see the hollow interior.
@@ -2751,11 +2836,23 @@ function Present.updateBossCameraFade(boss: Model?, bossRoot: BasePart?)
 	if upper ~= nil then
 		sphereCount += 1
 		writeFadeSphere(sphereCount, upper, math.max(upper.Size.X, upper.Size.Y, upper.Size.Z) * 0.5)
+	elseif Present.bossRigDesc ~= nil then
+		local chestPos = Present.rigBonePosition((Present.bossRigDesc :: any).Chest)
+		if chestPos ~= nil then
+			sphereCount += 1
+			Present.writeFadeSphereAt(sphereCount, chestPos, math.clamp(coreRadius * 0.85, 3.0, 5.2))
+		end
 	end
 	local head = liveBossPart(bossHead)
 	if head ~= nil then
 		sphereCount += 1
 		writeFadeSphere(sphereCount, head, math.max(head.Size.X, head.Size.Y, head.Size.Z) * 0.5)
+	elseif Present.bossRigDesc ~= nil then
+		local headPos = Present.rigBonePosition((Present.bossRigDesc :: any).HeadBase)
+		if headPos ~= nil then
+			sphereCount += 1
+			Present.writeFadeSphereAt(sphereCount, headPos, 2.6)
+		end
 	end
 	for index = sphereCount + 1, #bossFadeSpheres do
 		local unused = bossFadeSpheres[index]
@@ -2800,6 +2897,15 @@ function Present.applyBossSoftBody(
 		torsoCircle.x = torsoPos.X
 		torsoCircle.z = torsoPos.Z
 		torsoCircle.radius = math.clamp(math.max(upper.Size.X, upper.Size.Z) * 0.5 + 0.7, 3.0, 5.8)
+	elseif Present.bossRigDesc ~= nil then
+		local chestPos = Present.rigBonePosition((Present.bossRigDesc :: any).Chest)
+		if chestPos ~= nil then
+			circleCount += 1
+			local torsoCircle = bossPushCircles[circleCount]
+			torsoCircle.x = chestPos.X
+			torsoCircle.z = chestPos.Z
+			torsoCircle.radius = math.clamp(Present.readBossCoreRadius(boss) * 0.85, 3.0, 5.2)
+		end
 	end
 	local head = liveBossPart(bossHead)
 	if head ~= nil and head.Position.Y <= rootPos.Y + 5.5 then
@@ -2809,6 +2915,15 @@ function Present.applyBossSoftBody(
 		headCircle.x = headPos.X
 		headCircle.z = headPos.Z
 		headCircle.radius = math.clamp(math.max(head.Size.X, head.Size.Z) * 0.5 + 0.5, 2.5, 4.2)
+	elseif Present.bossRigDesc ~= nil then
+		local headPos = Present.rigBonePosition((Present.bossRigDesc :: any).HeadBase)
+		if headPos ~= nil and headPos.Y <= rootPos.Y + 5.5 then
+			circleCount += 1
+			local headCircle = bossPushCircles[circleCount]
+			headCircle.x = headPos.X
+			headCircle.z = headPos.Z
+			headCircle.radius = 2.6
+		end
 	end
 	for index = circleCount + 1, #bossPushCircles do
 		bossPushCircles[index].radius = 0
@@ -2856,6 +2971,33 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 	end
 	local humanoid, rootPart = currentBody()
 	local liveBoss, liveBossRoot = findLiveBoss(if rootPart ~= nil then rootPart.Position else nil)
+	if liveBoss ~= audioState.observedBossModel then
+		audioState.observedBossModel = liveBoss
+		if liveBoss ~= nil then
+			local seq = liveBoss:GetAttribute("BossMarkerSeq")
+			audioState.lastObservedBossMarkerSeq = if type(seq) == "number" then seq else 0
+		else
+			audioState.lastObservedBossMarkerSeq = 0
+		end
+	end
+	if liveBoss ~= nil then
+		local seqValue = tonumber(liveBoss:GetAttribute("BossMarkerSeq"))
+		if seqValue ~= nil and seqValue > audioState.lastObservedBossMarkerSeq then
+			audioState.lastObservedBossMarkerSeq = seqValue
+			local markerKind = liveBoss:GetAttribute("BossLastMarker")
+			local markerParam = liveBoss:GetAttribute("BossMarkerParam")
+			local cue, volMult = CombatFeelRules.resolveBossMarkerCue(
+				if type(markerKind) == "string" then markerKind else nil,
+				if type(markerParam) == "string" then markerParam else nil
+			)
+			if cue ~= nil and liveBossRoot ~= nil then
+				SoundManager.playCue(cue, {
+					volumeMult = if volMult ~= nil then volMult else 1,
+					position = liveBossRoot.Position,
+				})
+			end
+		end
+	end
 	Present.updateBossCameraFade(liveBoss, liveBossRoot)
 	updateCarryClip(humanoid)
 	updateStanceClip(humanoid)
@@ -2899,6 +3041,17 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 	fsmState = stepped.state
 	processEvents(stepped.events, slotAtStart)
 	advanceHitTicks()
+	if
+		fsmState.phase == "Attacking"
+		and audioState.pendingSwingSlot ~= nil
+		and audioState.swingAudioSerial ~= attackSerial
+		and audioState.pendingSwingCueSec ~= nil
+		and fsmState.phaseElapsed >= audioState.pendingSwingCueSec
+	then
+		playSwingAudio(audioState.pendingSwingSlot)
+		audioState.pendingSwingSlot = nil
+		audioState.pendingSwingCueSec = nil
+	end
 	if activeAttackClip and activeTrack ~= nil and activeTrack.IsPlaying and fsmState.phase == "Attacking" then
 		local desiredSpeed = desiredAttackTrackSpeed()
 		if math.abs(desiredSpeed - lastAppliedTrackSpeed) > 0.015 then
@@ -2975,6 +3128,8 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	audioState.observedBossModel = nil
+	audioState.lastObservedBossMarkerSeq = 0
 	stopInputMode()
 	stopLocale()
 	Present.resetBossCameraFade()

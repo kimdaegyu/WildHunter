@@ -34,22 +34,22 @@ Every combat-capable Model MUST follow:
   - `HitboxStart` / `HitboxEnd` — raycast/swept-hitbox endpoints on weapons or claws/tails.
   - `VFX_Origin` — default impact/breath/aura origin.
   - `UI_Overhead` — health bar / boss title anchor.
-- **Boss Silhouette, Rig & Ground-Strike Height Standard (R15 Head-Sniping)**:
-  - Bosses use a **hunched-forward gorilla-walk bipedal beast** posture built on **R15 + attached Hitbox parts** (`CanCollide = false`, `CanQuery = true`, `Anchored = false`, `Massless = true`) welded/rigged to R15 limbs.
-  - **R15 Ground Head-Reach & Spatial Separation Rule**:
-    - In neutral `Idle`, `Walk`, and post-attack recovery poses, the upper spine leans forward so **`Head` sits forward at `3.5–5.5` studs** (ground melee reachable), **`Leg` (`Part_LegL` + `Part_LegR`) sits at `0–3.0` studs**, **`Tail` protrudes behind at `1.0–3.5` studs**, and **`Back` arches high at `6.0+` studs** (preventing accidental back/tail overlap while standing; melee hits `Back` cleanly once the boss is Knocked Down).
-  - **Distinct Grounded Poses (`Stun` vs `Knockdown` vs `PartBreak`)**:
-    - **`Stun` Pose (`_Stun_Enter` -> `_Stun_Loop` -> `_Stun_Exit`)**: Triggered via `Head` hits. Crouched/reeling groggy stance on feet/knuckles with the head hanging low (`2.5–4.0` studs) swaying dizzily.
-    - **`Knockdown` Pose (`_Knockdown_Enter` -> `_Knockdown_Loop` -> `_Knockdown_Exit`)**: Triggered via `Leg` hits. Toppled **flat onto its side on the floor** thrashing/struggling (`1.5–3.5` studs), exposing `Head`, `Back`, and `Tail` at ground level.
-    - **`PartBreak` Pose (`_PartBreak`)**: Dramatic heavy recoil stagger (`1.5–2.0s`) cancelling any active boss attack the instant a restraint seal shatters.
-- **Monster Hunter Restraint-Seal Breakable Parts (No Dismemberment / No `Size` Shrinking)**:
-  - Tag hitbox parts (`CanCollide = false`, `CanQuery = true`) with `BreakPartId`, `HitZone`, `HitZoneMult`, and `BreakThresholdRatio`. Multiple parts may share a `BreakPartId` (e.g., `Part_LegL` and `Part_LegR` both tagged `BreakPartId = "Leg"`).
-  - **Standard 3 Breakable Seal Parts + 1 Non-Breakable Knockdown Part**:
-    - **`Head`** (attached to R15 `Head` — ears are unrelated): `HitZone = "Weak"`, `StunMult = 1.0`. Hosts **`BreakFx` (`VFX_Seal_HeadCrown`)** — a glowing **orbiting laurel/rune headband ring floating in front of the forehead**.
-    - **`Back`** (attached to R15 `UpperTorso`): `HitZone = "Armored"` (`0.75x` -> `1.25x` after break). Hosts **`BreakFx` (`VFX_Seal_BackChains`)** — dark heavy **X-shaped dorsal chains & armor rune seals** (distinct color & silhouette from the bright Head ring even while hunched).
-    - **`Tail`** (attached to R15 `LowerTorso` tail part): `HitZone = "Normal"` (`1.1x`). Hosts **`BreakFx` (`VFX_Seal_TailShackle`)** — **tail shackle ring + dark mist**.
-    - **`Leg`** (`Part_LegL` + `Part_LegR` on lower/upper legs): `HitZone = "Normal"` (`1.0x`), `BreakThresholdRatio = 0`, `KnockdownMult = 1.0` (no `BreakFx`).
-  - **Break Visual Rule**: Never shrink part `Size` on break (which detaches R15 `WeldConstraint`/`Motor6D` joints). On part break, trigger `VFX_Boss_PartBreak` shatter burst once and disable all `ParticleEmitter`/`Beam`/`PointLight` and hide ornamental seal meshes inside that part's `BreakFx` container; restore on boss respawn/reset.
+- **Boss Rig Standard (`HumanoidRigDescription` Skinned Mesh — Phase 4.7)**:
+  - Bosses use a **single skinned `MeshPart` + `Bone` hierarchy + `HumanoidRigDescription` + `AnimationController(Animator)`** (NO `Humanoid`, NO Avatar Auto-Setup split limbs; reference: `ServerStorage/Prefabs/Temp/Boss1`).
+  - `Model.PrimaryPart` is the skinned body `MeshPart` (e.g., `tripo_node_d4306e76`), oriented with `-Z` forward and `+Y` up. At runtime, `DungeonRuntimeAdapter` normalizes `PrimaryPart.PivotOffset = CFrame.identity`, keeps `PrimaryPart.Anchored = true` & `CanQuery = true`, and drives R15 boss animations via `AnimationController.Animator` (retargeted automatically by `HumanoidRigDescription`).
+  - **Tail-Only Part Break (Head & Back Part Breaks & Seal VFX Removed)**:
+    - The ONLY breakable part is **`Tail`** (e.g., `Boss1.tripo_node_d4306e76.Tail`, `BasePart` with `Anchored = false`, `CanCollide = false`, `CanQuery = true`, `Massless = true`), attached to the pelvis bone (`mixamorig:Hips`) via `RigidConstraint` (`Attachment0 = Hips Bone`, `Attachment1 = Tail.TailAttachment`).
+    - **`Head` and `Back` part breaks and their restraint-seal VFX (`VFX_Seal_HeadCrown`, `VFX_Seal_BackChains`) are REMOVED.**
+    - On Tail break: trigger `VFX_Boss_PartBreak` once, hide the boss's `Tail` mesh (`Transparency = 1`, `CanQuery = false`) and its optional `TailShackle` VFX, clone the `Tail` with all `Constraint`/`JointInstance` stripped as a physical `SeveredTail` debris part (`Anchored = false`, `CanCollide = true`, launched via `BossPoseRules.computeSeveredTailImpulse`), fade & destroy it after `12s`, and award bonus break drops to all active encounter participants.
+    - Hitting the skinned boss body (`partId = nil`) deals `1.0x` damage and accumulates Stun/Knockdown normally; `CombatController` uses `HumanoidRigDescription` bone positions (`Chest`, `HeadBase`) for multi-circle penetration barriers and 100% camera core fade.
+- **Lightweight Humanoid-less R15 Field Mob Standard (100+ Mobs — Phase 4.7)**:
+  - Field mobs use a **Humanoid-less R15 rig** (`Model.PrimaryPart = HumanoidRootPart`, 15 R15 `MeshPart` limbs joined by `Motor6D`, `AnimationController -> Animator`, NO `Humanoid`, NO embedded `Script`s; reference: `ServerStorage/Prefabs/Temp/Normal1`).
+  - At runtime on the client (`FieldMobController`), ONLY `HumanoidRootPart` is `Anchored = true` (moved in a single `Workspace:BulkMoveTo` batch per frame); all 15 limbs and the equipped weapon are `Anchored = false`, `CanCollide = false`, `CanQuery = false`, `CanTouch = false`, `Massless = true`.
+  - **Mob Weapon Prefabs (`MobWeapon_*` / `Temp.Sword1`)**: Either a raw `MeshPart`/`BasePart` (like `ServerStorage/Prefabs/Temp/Sword1`) or a `Model` with `PrimaryPart`. If a `WeaponGrip` Attachment exists on the weapon, it aligns to `RightHand.RightGripAttachment`; otherwise it welds to `RightHand` using `MobWeaponDataSheet.xlsx` (`GripOffsetPos`, `GripOffsetRotDeg`).
+  - **R15 Shared Animations (`Idle`, `Move`, `Attack`)**: Play through `AnimationController.Animator` using shared R15 clips (`Mob_R15_Idle`, `Mob_R15_Move`, `Mob_R15_Attack_Melee`, `Mob_R15_Attack_Ranged`) or per-monster/per-weapon overrides from `.xlsx`.
+
+### 1.0 Legacy Avatar Setup Note (Deprecated for Bosses)
+*(Replaced by `HumanoidRigDescription` above; `Boss_AshWyvern_sample` / legacy R15 multi-part bosses remain backward-compatible during `Temp` -> Official migration until `TASK-046`.)*
 
 ### 1.1 Lobby Player Plot Prefab (`PlayerPlotTemplate`)
 - Author **one single master prefab** (`ServerStorage/Prefabs/PlayerPlotTemplate`) and clone it to all 12 radial slots using `ConstDataSheet` (`LobbyPlotCenterDist`, `LobbyPlotSideLength`, `LobbyPlotDummyOffset`).
@@ -133,17 +133,24 @@ Audio AssetIds, volumes, pitch variance, cooldowns, voice caps, 3D roll-off, and
 
 Because code runs whitebox-safe until real assets are dropped into `ServerStorage/Prefabs/` or registered in animation/VFX tables, art assets can be produced incrementally in parallel with Phase 1–3 coding. **Keep exact Prefab / Clip / VFX names below so swapping in real assets requires zero gameplay code rewrites.**
 
-### 6.1 3D Models (`ServerStorage/Prefabs/`)
-> **Single Drop Point**: Drop ALL Tripo 3D `.rbxm` models into `ServerStorage/Prefabs/`. On server boot, `Server.Core.PrefabRegistry` validates each model against `Shared.Rules.PrefabContractRules` (logging missing Attachments/Attributes in Output) and automatically mirrors client-rendered categories (`FieldMob`, `CaptureCage`, `Weapon`, `Boss`) into `ReplicatedStorage/Prefabs/` for `FieldMobController` and `PenWorldController`.
+### 6.1 3D Models (`ServerStorage/Prefabs/` Folder Architecture)
+> **Structured Drop Points (Developer-Managed in Studio)**:
+> - `ServerStorage/Prefabs/Stage<N>/` — Per-stage monsters: `Boss`, `Normal1`, `Normal2`, `Normal3`, ... (e.g. `Stage1/Boss`, `Stage1/Normal1`).
+> - `ServerStorage/Prefabs/UserWeapon/` — Player weapons (e.g. `UserWeapon/Weapon_Greatsword_01`, `Weapon_Hammer_01`, ...).
+> - `ServerStorage/Prefabs/MonsterWeapon/` — Shared monster weapons usable by **any monster on any stage** (e.g. `MonsterWeapon/Sword1`).
+> - Root `ServerStorage/Prefabs/` — Shared lobby/world prefabs (`PlayerPlotTemplate`, `TrainingDummy_Lv*`, `PenFence_Lv*`, `CaptureCage_G*`, `Prop_*`).
+>
+> On server boot, `Server.Core.PrefabRegistry` validates models against `Shared.Rules.PrefabContractRules`, strips any embedded `LuaSourceContainer` scripts, and mirrors `Stage<N>/`, `UserWeapon/`, `MonsterWeapon/`, and client-rendered root categories (`CaptureCage`) into `ReplicatedStorage/Prefabs/`.
 
-| Category | Prefab Name Convention | Required Attachments / Attributes | Production Priority |
+| Category | Prefab Path Convention | Required Attachments / Attributes | Production Priority |
 |---|---|---|---|
-| **Player Weapons (4)** | `Weapon_Greatsword_01`, `Weapon_Hammer_01`, `Weapon_DualBlades_01`, `Weapon_Staff_01` *(matches `WeaponDataSheet.ModelAssetId`)* | `WeaponGrip`, `HitboxStart`, `HitboxEnd`, `VFX_Origin`, `TrailStart`/`TrailEnd` | High (Phase 4-A) |
+| **Player Weapons (`UserWeapon/`)** | `UserWeapon/Weapon_Greatsword_01`, `UserWeapon/Weapon_Hammer_01`, `UserWeapon/Weapon_DualBlades_01`, `UserWeapon/Weapon_Staff_01` *(matches `WeaponDataSheet.ModelAssetId`; auto-prefixed with `UserWeapon/`)* | `WeaponGrip`, `HitboxStart`, `HitboxEnd`, `VFX_Origin`, `TrailStart`/`TrailEnd` | High (Phase 4-A) |
+| **Field Mob Weapons (`MonsterWeapon/`)** | `MonsterWeapon/Sword1`, `MonsterWeapon/Bow1`, `MonsterWeapon/Wand1`, ... *(shared across all stages; matches `MobWeaponDataSheet.PrefabName`, auto-prefixed with `MonsterWeapon/`)* | `MeshPart` or `Model` (`WeaponGrip` optional; else uses `.xlsx` `GripOffsetPos`/`GripOffsetRotDeg`) | High (Phase 4.7) |
 | **Training Dummy** | `TrainingDummy_Lv1` .. `TrainingDummy_Lv5` | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` | High (Phase 4-A) |
 | **Pen Fence Tiers** | `PenFence_Lv1` .. `PenFence_Lv5` *(matches `FacilityUpgradeDataSheet.PenPrefabName`)* | `PrimaryPart` aligned to Plot `FenceMount` (44×44 stud perimeter) | High (Phase 4-A) |
 | **Capture Cages (5 Grades)** | `CaptureCage_G1` .. `CaptureCage_G5` | `PrimaryPart`, `CarryGrip` (for overhead two-hand weld), `VFX_Origin`, `UI_Overhead` | High (Phase 4-A) |
-| **Zone 1 Field Mobs (3 — B1F Rabbit Theme)** | `Mob_MossSlime`, `Mob_FangBoar`, `Mob_CaveStalker` *(legacy IDs retained; cute Zootopia bipedal rabbits, R15)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead` (uniform damage across whole body) | High (Phase 4-B) |
-| **Zone 1 Boss + Parts (B1F Frenzied Beast-Rabbit)** | `Boss_AshWyvern` *(legacy ID retained; R15 body + Blender-split Tail + 4-part hitboxes)* | `HumanoidRootPart`, `VFX_Origin`, `UI_Overhead`, Hitbox Attributes (`Head`, `Back`, `Tail` with `BreakFx` restraint seals + `Leg` L/R non-breakable knockdown parts) | High (Phase 4-B) |
+| **Stage Field Mobs (`Stage<N>/`)** | `Stage1/Normal1`, `Stage1/Normal2`, `Stage1/Normal3`, ... *(if `Normal2`/`Normal3` is not yet placed in `StageN`, auto-falls back to `StageN/Normal1`)* | `HumanoidRootPart` (`PrimaryPart`), 15 R15 `Motor6D` limbs, `RightHand.RightGripAttachment`, `AnimationController(Animator)`, **NO `Humanoid`**, **NO `Script`** | High (Phase 4.7) |
+| **Stage Boss (`Stage<N>/`)** | `Stage1/Boss`, `Stage2/Boss`, ... *(matches `MonsterDataSheet.PrefabName`)* | Skinned `MeshPart` (`PrimaryPart`, `-Z` forward), `HumanoidRigDescription`, `AnimationController(Animator)` (**NO `Humanoid`**), `Tail` part (`RigidConstraint` -> Hips Bone; only breakable part) | High (Phase 4.7) |
 | **Zone 1 Map Landmarks** | `Prop_DungeonWarpGate`, `Prop_BossEntranceGate`, `Prop_BossArenaBarrier` | `SpawnAnchor` / `InteractAnchor` / `VFX_Origin` | Medium (Phase 4-B) |
 
 ### 6.2 Animation Clips (`NoCapMoCap` / Roblox Animation Editor)
@@ -153,12 +160,12 @@ Because code runs whitebox-safe until real assets are dropped into `ServerStorag
 | **Player (CC / Hit)** | Hit Reaction & Down | `Player_Common_Hit`, `Player_Common_Launch`, `Player_Common_Knockdown`, `Player_Common_Getup` | `IFrameStart`/`IFrameEnd` on `Getup` |
 | **Player (Carry Cage)** | Overhead Two-Hand Carry | `Player_CarryCage_Idle`, `Player_CarryCage_Walk` | `Footstep` (arms raised holding `CaptureCage.CarryGrip` above head) |
 | **Player (Per Weapon)** | Combat & Dummy Auto | `Player_<Weapon>_Normal1..3`, `_Charge1..3` *(GS: Charged/Strong/True Charged)*, `_Tackle` *(GS Shoulder Bash)*, `_Special`, `_Skill1`, `_Skill2`, `_DummyAuto` | `HitStart`, `HitEnd`, `ComboWindow`, `DodgeCancel`, `ChargeFlash`, `SuperArmorStart`/`End`, `MoveStart`/`End`, `SFX` |
-| **Field Mobs** | Field & Pen Roam | `Mob_<Id>_Idle`, `_Walk` *(also used for Pen roaming)*, `_Attack_01`, `_Hit`, `_Launch`, `_Knockdown`, `_Death` | `Telegraph`, `HitStart`, `HitEnd`, `SFX` |
+| **Field Mobs (Shared R15)** | Field & Pen Roam | `Mob_R15_Idle`, `Mob_R15_Move`, `Mob_R15_Attack_Melee`, `Mob_R15_Attack_Ranged` *(plus optional per-mob `Mob_<Id>_*` overrides)* | Optional `HitStart`, `SFX` (timing driven by `MobWeaponDataSheet.HitTimingSec`) |
 | **Zone 1 Boss** | MH Action & Poses | `Boss_<Id>_Idle` *(hunched forward, head 3.5–6.5 studs)*, `_Walk`, `_Charge_01`, `_LeapSlam_01`, `_ClawSwipe_01`, `_TailSweep_01`, `_Roar_01`, `_HitFlinch`, `_PartBreak`, `_Stun_Enter`/`_Loop`/`_Exit` *(crouched groggy)*, `_Knockdown_Enter`/`_Loop`/`_Exit` *(flat on floor)*, `_Death` | `Telegraph`, `MoveStart`/`End`, `HitStart`, `HitEnd`, `SFX` |
 
 ### 6.3 VFX Prefabs (`ReplicatedStorage/Assets/VFX/`)
 All VFX MUST respect `SettingsRules.reducedVfx` (reduce emitter rate/lifetime on Mobile / Reduced VFX mode) and clean up automatically via pooling or Debris.
-- **Combat Hit / Impact & Boss Restraint Seals**: `VFX_Hit_Normal`, `VFX_Hit_Crit`, `VFX_Hit_WeakPoint`, `VFX_Seal_HeadCrown` (orbiting forehead laurel/rune ring), `VFX_Seal_BackChains` (heavy X-shaped dorsal chains/runes), `VFX_Seal_TailShackle` (tail shackle ring + mist), `VFX_Boss_PartBreak` (shatter explosion on seal break), `VFX_Weapon_Trail_<WeaponType>`, `VFX_Player_Hit`, `VFX_Player_LaunchDust`
+- **Combat Hit / Impact & Tail Part Break**: `VFX_Hit_Normal`, `VFX_Hit_Crit`, `VFX_Hit_WeakPoint`, `VFX_Seal_TailShackle` (tail shackle ring + mist; `HeadCrown` and `BackChains` removed), `VFX_Boss_PartBreak` (shatter explosion on tail sever), `VFX_Weapon_Trail_<WeaponType>`, `VFX_Player_Hit`, `VFX_Player_LaunchDust`
 - **Boss Telegraphs**: `VFX_Telegraph_Circle`, `VFX_Telegraph_Cone`, `VFX_Telegraph_Line`
 - **Object & World**: `VFX_Cage_Aura_G1..G5` (grade-colored smoke/aura venting through bars), `VFX_Cage_Open`, `VFX_Facility_Upgrade`, `VFX_Dummy_HitSpark`, `VFX_Warp_Portal`, `VFX_CarryCage_AutoReturn`
 

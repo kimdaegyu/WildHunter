@@ -28,8 +28,8 @@ local ENTRY_BLOCK_KEYS: { [string]: string } = {
 	CarryingCage = LocalizationKeys.EntryBlock_CarryingCage,
 	CageInventoryFull = LocalizationKeys.EntryBlock_CageInventoryFull,
 }
--- Break-badge strip: only breakable seals. The non-breakable Leg hitbox never gets a badge.
-local PART_ORDER = { "Head", "Back", "Tail" }
+-- Break-badge strip: Tail is the only breakable seal.
+local PART_ORDER = { "Tail" }
 local PART_KEYS: { [string]: string } = {
 	Head = LocalizationKeys.Boss_Part_Head,
 	Back = LocalizationKeys.Boss_Part_Back,
@@ -158,6 +158,7 @@ local latest: DungeonSync? = nil
 local builtSignature = ""
 local cleaned = false
 local lastBgmKey: AudioZoneRules.BgmKey? = nil
+local pendingBgm: { activeFloor: number?, inBossZone: boolean?, bossPhase: string? }? = nil
 local prevBossSnapshot: AudioZoneRules.BossAudioSnapshot? = nil
 local rowButtons: { PopButton.PopButtonHandle } = {}
 local rowHosts: { Frame } = {}
@@ -1178,6 +1179,15 @@ local function cleanup()
 end
 
 local function syncBgm(activeFloor: number?, inBossZone: boolean?, bossPhase: string?)
+	if player:GetAttribute("ClientAssetsLoaded") == false then
+		pendingBgm = {
+			activeFloor = activeFloor,
+			inBossZone = inBossZone,
+			bossPhase = bossPhase,
+		}
+		return
+	end
+	pendingBgm = nil
 	local key = AudioZoneRules.resolveBgmKey(activeFloor, inBossZone, bossPhase)
 	if key == lastBgmKey then
 		return
@@ -1310,6 +1320,17 @@ end))
 
 render(true)
 syncBgm(nil, false, nil)
+track(player:GetAttributeChangedSignal("ClientAssetsLoaded"):Connect(function()
+	if player:GetAttribute("ClientAssetsLoaded") == false then
+		return
+	end
+	local pending = pendingBgm
+	if pending ~= nil then
+		syncBgm(pending.activeFloor, pending.inBossZone, pending.bossPhase)
+	else
+		syncBgm(nil, false, nil)
+	end
+end))
 actionRemote:FireServer("RequestSync", {})
 
 local lootInstance = remotes:WaitForChild(RemoteNames.FieldLootNotify, 30)

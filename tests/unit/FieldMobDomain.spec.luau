@@ -14,14 +14,18 @@ local function readRows(fileName: string): { { [string]: string } }
 	return CsvParser.parseRows(content)
 end
 
-local function loadData()
-	return DungeonTableLoader.build({
+local function loadData(includeWeapons: boolean?)
+	local tables: DungeonTableLoader.DungeonTablesInput = {
 		consts = readRows("ConstDataSheet.txt"),
 		dungeons = readRows("DungeonDataSheet.txt"),
 		monsters = readRows("MonsterDataSheet.txt"),
 		bossParts = readRows("BossPartDataSheet.txt"),
 		bossPatterns = readRows("BossPatternDataSheet.txt"),
-	})
+	}
+	if includeWeapons ~= false then
+		tables.mobWeapons = readRows("MobWeaponDataSheet.txt")
+	end
+	return DungeonTableLoader.build(tables)
 end
 
 local function cloneSwarm(swarm)
@@ -33,10 +37,22 @@ local function cloneSwarm(swarm)
 		end
 		table.insert(mobs, copy)
 	end
+	local projectiles = {}
+	if swarm.projectiles ~= nil then
+		for _, proj in swarm.projectiles do
+			local copy = {}
+			for key, value in proj do
+				copy[key] = value
+			end
+			table.insert(projectiles, copy)
+		end
+	end
 	return {
 		floor = swarm.floor,
 		hpMultiplier = swarm.hpMultiplier,
 		mobs = mobs,
+		projectiles = projectiles,
+		nextProjectileId = swarm.nextProjectileId,
 	}
 end
 
@@ -270,24 +286,55 @@ return function(t: any)
 		local attacker = isolate(swarm, { 1 }, 180, 180)
 		local melee = { userId = 8, x = 183, z = 180, alive = true }
 		local swinging, swingEvents = FieldMobDomain.stepSwarm(attacker, floorCfg, data, { melee }, 50, 0.5, zeroRng)
-		assert.equal(#swingEvents, 1)
-		assert.equal(swingEvents[1].mobId, 1)
-		assert.equal(swingEvents[1].monsterId, 1)
-		assert.equal(swingEvents[1].targetUserId, 8)
-		assert.equal(swingEvents[1].damage, 8)
+		assert.equal(#swingEvents, 0)
 		local swingingMob = findMob(swinging, 1)
 		assert.equal(swingingMob.state, "Attack")
+		assert.equal(swingingMob.attackSeq, 1)
 		assert.equal(swingingMob.x, 180)
 		assert.equal(swingingMob.z, 180)
 		assert.equal(swingingMob.attackCooldownEnd, 51.4)
-		local cooling, coolingEvents = FieldMobDomain.stepSwarm(swinging, floorCfg, data, { melee }, 50.5, 0.5, zeroRng)
+		assert.near(swingingMob.attackHitAt, 50.34, 1e-9)
+		local hitSwarm, hitEvents = FieldMobDomain.stepSwarm(swinging, floorCfg, data, { melee }, 50.34, 0.34, zeroRng)
+		assert.equal(#hitEvents, 1)
+		assert.equal(hitEvents[1].mobId, 1)
+		assert.equal(hitEvents[1].monsterId, 1)
+		assert.equal(hitEvents[1].targetUserId, 8)
+		assert.equal(hitEvents[1].damage, 8)
+		local cooling, coolingEvents =
+			FieldMobDomain.stepSwarm(hitSwarm, floorCfg, data, { melee }, 50.5, 0.16, zeroRng)
 		assert.equal(#coolingEvents, 0)
 		assert.equal(findMob(cooling, 1).attackCooldownEnd, 51.4)
-		assert.equal(findMob(cooling, 1).state, "Chase")
+		assert.equal(findMob(cooling, 1).state, "Attack")
+		local recovered, recoveredEvents =
+			FieldMobDomain.stepSwarm(cooling, floorCfg, data, { melee }, 50.72, 0.22, zeroRng)
+		assert.equal(#recoveredEvents, 0)
+		assert.equal(findMob(recovered, 1).state, "Idle")
 		local swingingAgain, againEvents =
-			FieldMobDomain.stepSwarm(cooling, floorCfg, data, { melee }, 51.4, 0, zeroRng)
-		assert.equal(#againEvents, 1)
+			FieldMobDomain.stepSwarm(recovered, floorCfg, data, { melee }, 51.4, 0, zeroRng)
+		assert.equal(#againEvents, 0)
 		assert.equal(findMob(swingingAgain, 1).state, "Attack")
+		assert.equal(findMob(swingingAgain, 1).attackSeq, 2)
+		local secondHit, secondEvents =
+			FieldMobDomain.stepSwarm(swingingAgain, floorCfg, data, { melee }, 51.74, 0.34, zeroRng)
+		assert.equal(#secondEvents, 1)
+		assert.equal(findMob(secondHit, 1).state, "Attack")
+
+		local legacyData = loadData(false)
+		local legacyAttacker = isolate(swarm, { 1 }, 180, 180)
+		local instant, instantEvents =
+			FieldMobDomain.stepSwarm(legacyAttacker, floorCfg, legacyData, { melee }, 50, 0.5, zeroRng)
+		assert.equal(#instantEvents, 1)
+		assert.equal(instantEvents[1].damage, 8)
+		assert.equal(findMob(instant, 1).state, "Attack")
+		assert.equal(findMob(instant, 1).attackCooldownEnd, 51.4)
+		local legacyCooling, legacyCoolingEvents =
+			FieldMobDomain.stepSwarm(instant, floorCfg, legacyData, { melee }, 50.5, 0.5, zeroRng)
+		assert.equal(#legacyCoolingEvents, 0)
+		assert.equal(findMob(legacyCooling, 1).state, "Chase")
+		local legacyAgain, legacyAgainEvents =
+			FieldMobDomain.stepSwarm(legacyCooling, floorCfg, legacyData, { melee }, 51.4, 0, zeroRng)
+		assert.equal(#legacyAgainEvents, 1)
+		assert.equal(findMob(legacyAgain, 1).state, "Attack")
 
 		local stacked = cloneSwarm(swarm)
 		for _, mob in stacked.mobs do
@@ -550,6 +597,22 @@ return function(t: any)
 		assert.equal(entries[3].state, "Chase")
 		assert.equal(entries[4].state, "Attack")
 		assert.equal(entries[1].y, sample.mobs[1].y)
+		assert.equal(entries[1].attackSeq, 0)
+		sample.mobs[1].attackSeq = 7
+		sample.mobs[1].deadAt = 10
+		sample.mobs[2].deadAt = 8
+		local liveEntries = FieldMobDomain.toMotionEntries(sample)
+		assert.equal(#liveEntries, #sample.mobs)
+		assert.equal(liveEntries[1].attackSeq, 7)
+		local pruned = FieldMobDomain.toMotionEntries(sample, 10.5, 2)
+		assert.equal(#pruned, #sample.mobs - 1)
+		local foundDead = false
+		for _, entry in pruned do
+			if entry.mobId == 2 then
+				foundDead = true
+			end
+		end
+		assert.falsy(foundDead)
 
 		local packet = MobMotionCodec.encode(sample.floor, 12.25, entries)
 		assert.equal(buffer.len(packet), 16 + 24 * #entries)

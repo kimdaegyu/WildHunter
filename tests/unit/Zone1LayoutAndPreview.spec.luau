@@ -189,10 +189,8 @@ return function(t: any)
 		assert.equal(preview.captureCage.nameKey, "Egg.WyvernBossEgg.Name")
 		assert.equal(preview.captureCage.gradeId, 4)
 
-		assert.equal(#preview.partBreakRewards, 3)
-		assert.equal(preview.partBreakRewards[1].partId, "Head")
-		assert.equal(preview.partBreakRewards[2].partId, "Tail")
-		assert.equal(preview.partBreakRewards[3].partId, "Back")
+		assert.equal(#preview.partBreakRewards, 1)
+		assert.equal(preview.partBreakRewards[1].partId, "Tail")
 
 		assert.equal(#preview.materials, 3)
 		assert.equal(preview.materials[1].itemId, 101)

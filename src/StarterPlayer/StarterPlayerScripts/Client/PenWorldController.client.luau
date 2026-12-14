@@ -10,11 +10,15 @@ local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
+local TableData = require(ReplicatedStorage.Core.TableData)
+local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableLoader)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
+local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
+local MobR15AnimFallback = require(script.Parent.Systems.MobR15AnimFallback)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 local VfxManager = require(script.Parent.Systems.VfxManager)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -126,6 +130,16 @@ local previousTier: number? = nil
 local cleaned = false
 local random = Random.new()
 local wanderConfig = PenWorldRules.defaultWanderConfig()
+local dungeonData = DungeonTableLoader.build({
+	consts = TableData.rows("ConstDataSheet"),
+	dungeons = TableData.rows("DungeonDataSheet"),
+	monsters = TableData.rows("MonsterDataSheet"),
+	bossParts = TableData.rows("BossPartDataSheet"),
+	bossPatterns = TableData.rows("BossPatternDataSheet"),
+	mobWeapons = TableData.rows("MobWeaponDataSheet"),
+})
+local useTempCombatPrefabs = dungeonData.useTempCombatPrefabs
+MobR15AnimFallback.init()
 
 local function rng(): number
 	return random:NextNumber()
@@ -233,7 +247,47 @@ local function refreshGround(plot: Plot)
 end
 
 local function isRigged(model: Model): boolean
-	return model:FindFirstChildWhichIsA("Humanoid") ~= nil or model:FindFirstChildWhichIsA("AnimationController") ~= nil
+	return model:FindFirstChildWhichIsA("AnimationController") ~= nil
+		or model:FindFirstChildWhichIsA("Motor6D", true) ~= nil
+end
+
+local function findPath(root: Instance?, path: string): Instance?
+	if root == nil or path == "" then
+		return nil
+	end
+	local current: Instance = root
+	for segment in string.gmatch(path, "[^/]+") do
+		local nextChild = current:FindFirstChild(segment)
+		if nextChild == nil then
+			return nil
+		end
+		current = nextChild
+	end
+	return current
+end
+
+local function stripUnsafe(model: Model)
+	local doomed: { Instance } = {}
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("Humanoid") or descendant:IsA("LuaSourceContainer") then
+			table.insert(doomed, descendant)
+		end
+	end
+	for _, instance in doomed do
+		instance:Destroy()
+	end
+end
+
+local function ensureAnimController(model: Model)
+	local controller = model:FindFirstChildWhichIsA("AnimationController")
+	if controller == nil then
+		controller = Instance.new("AnimationController")
+		controller.Parent = model
+	end
+	if controller:FindFirstChildWhichIsA("Animator") == nil then
+		local animator = Instance.new("Animator")
+		animator.Parent = controller
+	end
 end
 
 local function clearCompanionVisual(part: BasePart, companion: Companion)
@@ -247,11 +301,18 @@ local function clearCompanionVisual(part: BasePart, companion: Companion)
 end
 
 local function findPrefabTemplate(prefabName: string): Model?
-	if prefabName == "" then
+	if prefabName == "" and useTempCombatPrefabs ~= true then
 		return nil
 	end
 	local prefabs = ReplicatedStorage:FindFirstChild(PREFABS_NAME)
-	local template = if prefabs ~= nil then prefabs:FindFirstChild(prefabName) else nil
+	local path = PrefabContractRules.resolveCombatPrefabPath("FieldMob", prefabName, useTempCombatPrefabs)
+	local template = findPath(prefabs, path)
+	if template == nil then
+		local fallbackPath = PrefabContractRules.resolveStageFallbackPath(path)
+		if fallbackPath ~= nil then
+			template = findPath(prefabs, fallbackPath)
+		end
+	end
 	if template ~= nil and template:IsA("Model") then
 		return template
 	end
@@ -262,16 +323,21 @@ end
 local function refreshCompanionVisual(part: BasePart, companion: Companion)
 	clearCompanionVisual(part, companion)
 	local attribute = part:GetAttribute("PrefabName")
-	local template = if type(attribute) == "string" then findPrefabTemplate(attribute) else nil
+	local prefabName = if type(attribute) == "string" then attribute else ""
+	local template = findPrefabTemplate(prefabName)
 	if template == nil then
 		return
 	end
 	local visual = template:Clone()
+	stripUnsafe(visual)
 	-- Rigged prefabs keep only the root anchored so Motor6D joints can animate the limbs freely.
 	local root = visual.PrimaryPart
 	if root == nil then
 		local found = visual:FindFirstChild("HumanoidRootPart", true)
 		root = if found ~= nil and found:IsA("BasePart") then found else nil
+	end
+	if root ~= nil and isRigged(visual) then
+		ensureAnimController(visual)
 	end
 	-- Without a root to hold the rig in place every part stays anchored (legacy behavior).
 	local rigged = root ~= nil and isRigged(visual)
@@ -284,11 +350,6 @@ local function refreshCompanionVisual(part: BasePart, companion: Companion)
 			descendant.CanCollide = false
 			descendant.CanTouch = false
 			descendant.CanQuery = false
-		elseif descendant:IsA("Humanoid") then
-			descendant.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-			descendant.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
-		elseif descendant:IsA("LuaSourceContainer") then
-			descendant:Destroy()
 		end
 	end
 	companion.prefabName = if type(attribute) == "string" then attribute else ""
@@ -525,11 +586,27 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 			-- Prefab origins sit on the ground, so drop the cube's hover height.
 			visual:PivotTo(part.CFrame * CFrame.new(0, -(companion.baseHeight + nextAgent.bobY), 0))
 			local moving = nextAgent.state == "Walk"
-			AnimationDriver.playClip(
-				visual,
-				AnimationContractRules.resolveMobClip(companion.prefabName, "Idle", moving),
-				{ looped = true }
+			local clips = AnimationContractRules.resolveMobClipCandidates(
+				companion.prefabName,
+				if moving then "Walk" else "Idle",
+				moving,
+				nil,
+				nil
 			)
+			local played = false
+			for _, clip in clips do
+				if
+					AnimationDriver.playClip(visual, clip, {
+						looped = AnimationContractRules.shouldLoopClip(clip),
+					})
+				then
+					played = true
+					break
+				end
+			end
+			if not played then
+				AnimationDriver.stop(visual)
+			end
 		end
 	end
 end

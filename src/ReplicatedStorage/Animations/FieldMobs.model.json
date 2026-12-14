@@ -105,6 +105,34 @@
       "Properties": {
         "AnimationId": ""
       }
+    },
+    {
+      "Name": "Mob_R15_Idle",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_R15_Move",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_R15_Attack_Melee",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
+    },
+    {
+      "Name": "Mob_R15_Attack_Ranged",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": ""
+      }
     }
   ]
 }

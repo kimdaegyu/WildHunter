@@ -203,4 +203,28 @@ return function(t: any)
 		assert.equal(MobMotionBuffer.sample(emptyHistory, 0 / 0, 0.15), nil)
 		assert.equal(MobMotionBuffer.sample(emptyHistory, 1, 0.15), nil)
 	end)
+
+	t.test("preserves attackSeq without interpolating it", function()
+		local history: MobMotionBuffer.History? = nil
+		history = MobMotionBuffer.push(history, 1, 0, 0, 0, 0, 0, 1, "Attack", 3)
+		history = MobMotionBuffer.push(history, 1, 1, 10, 0, 0, 0, 0.5, "Attack", 9)
+		local stored = history :: MobMotionBuffer.History
+		assert.equal(stored.samples[1].attackSeq, 3)
+		assert.equal(stored.samples[2].attackSeq, 9)
+
+		local mid = MobMotionBuffer.sample(stored, 0.4, 0.15)
+		assert.truthy(mid ~= nil)
+		assert.equal((mid :: MobMotionBuffer.SampledPose).attackSeq, 9)
+		assert.near((mid :: MobMotionBuffer.SampledPose).x, 4, 1e-6)
+
+		local omitted: MobMotionBuffer.History? = nil
+		omitted = MobMotionBuffer.push(omitted, 1, 0, 1, 1, 1, 0, 1, "Idle")
+		local pose = MobMotionBuffer.sample(omitted, 0, 0.15)
+		assert.truthy(pose ~= nil)
+		assert.equal((pose :: MobMotionBuffer.SampledPose).attackSeq, 0)
+
+		local extrapolated = MobMotionBuffer.sample(stored, 1.1, 0.15)
+		assert.truthy(extrapolated ~= nil)
+		assert.equal((extrapolated :: MobMotionBuffer.SampledPose).attackSeq, 9)
+	end)
 end

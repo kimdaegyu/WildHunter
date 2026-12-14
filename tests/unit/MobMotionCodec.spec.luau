@@ -154,4 +154,70 @@ return function(t: any)
 		assert.equal(unknown[1].state, "Dead")
 		assert.equal(unknown[2].state, "Idle")
 	end)
+
+	t.test("packs attackSeq into the unused stride byte and clamps invalid values", function()
+		assert.equal(MobMotionCodec.STRIDE_BYTES, 24)
+		assert.equal(MobMotionCodec.HEADER_BYTES, 16)
+		assert.equal(MobMotionCodec.MAX_ENTRIES_PER_PACKET, 35)
+
+		local packed = entry(3, "Attack", 0, 1)
+		packed.attackSeq = 42
+		local packet = MobMotionCodec.encode(1, 2, { packed })
+		assert.equal(buffer.readu8(packet, MobMotionCodec.HEADER_BYTES + 21), 42)
+		local _, _, decoded = MobMotionCodec.decode(packet)
+		assert.equal(decoded[1].attackSeq, 42)
+
+		local omitted = entry(4, "Idle", 0, 1)
+		local omittedPacket = MobMotionCodec.encode(1, 2, { omitted })
+		local _, _, omittedDecoded = MobMotionCodec.decode(omittedPacket)
+		assert.equal(omittedDecoded[1].attackSeq, 0)
+
+		local cases = {
+			{ seq = -4, expected = 0 },
+			{ seq = 255, expected = 255 },
+			{ seq = 300, expected = 255 },
+			{ seq = 0 / 0, expected = 0 },
+			{ seq = math.huge, expected = 0 },
+		}
+		for _, case in cases do
+			local sample = entry(5, "Chase", 0, 1)
+			sample.attackSeq = case.seq
+			local _, _, back = MobMotionCodec.decode(MobMotionCodec.encode(2, 3, { sample }))
+			assert.equal(back[1].attackSeq, case.expected)
+		end
+	end)
+
+	t.test("encodeChunked splits 120 mobs into four MTU-safe packets", function()
+		assert.deepEqual(MobMotionCodec.encodeChunked(1, 4, {}), {})
+		local swarm = {}
+		for index = 1, 120 do
+			local sample = entry(index, STATES[((index - 1) % 4) + 1], index, (index % 10) / 10)
+			sample.attackSeq = index % 256
+			table.insert(swarm, sample)
+		end
+		local packets = MobMotionCodec.encodeChunked(7, 18.5, swarm)
+		assert.equal(#packets, 4)
+		local restored = {}
+		for _, packet in packets do
+			assert.truthy(buffer.len(packet) <= 856)
+			local floor, serverTime, decoded = MobMotionCodec.decode(packet)
+			assert.equal(floor, 7)
+			assert.equal(serverTime, 18.5)
+			assert.truthy(decoded ~= nil)
+			for _, mob in decoded :: { MobMotionCodec.MobMotionEntry } do
+				table.insert(restored, mob)
+			end
+		end
+		assert.equal(#restored, 120)
+		for index, source in swarm do
+			assert.equal(restored[index].mobId, source.mobId)
+			assert.equal(restored[index].attackSeq, source.attackSeq)
+			assert.equal(restored[index].state, source.state)
+		end
+
+		local tiny = MobMotionCodec.encodeChunked(1, 1, swarm, 10)
+		assert.equal(#tiny, 12)
+		local clamped = MobMotionCodec.encodeChunked(1, 1, swarm, 99)
+		assert.equal(#clamped, 4)
+	end)
 end

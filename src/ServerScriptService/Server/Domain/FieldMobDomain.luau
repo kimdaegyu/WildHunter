@@ -1,5 +1,5 @@
 --!strict
--- Pure B1F–B15F field swarm: spawn, leash chase, separation, cleave, and drops.
+-- Pure B1F–B15F field swarm: spawn, leash chase, spatial-hash separation, windup attacks, projectiles, cleave, and drops.
 -- Inputs are never mutated. Shared rules resolve through script ancestry in Roblox and relative requires under Lune.
 
 local loadModule = require :: any
@@ -43,12 +43,37 @@ export type FieldMobState = {
 	targetUserId: number?,
 	attackCooldownEnd: number,
 	state: MobMotionCodec.MobVisualState,
+	attackSeq: number,
+	attackHitAt: number?,
+	attackEndAt: number?,
+	attackHitResolved: boolean,
+	attackDirX: number,
+	attackDirZ: number,
+	deadAt: number?,
+}
+
+export type MobProjectileState = {
+	projectileId: number,
+	mobId: number,
+	monsterId: number,
+	x: number,
+	y: number,
+	z: number,
+	vx: number,
+	vz: number,
+	radius: number,
+	damage: number,
+	traveled: number,
+	maxDistSq: number,
+	expiresAt: number,
 }
 
 export type FloorMobSwarmState = {
 	floor: number,
 	hpMultiplier: number,
 	mobs: { FieldMobState },
+	projectiles: { MobProjectileState },
+	nextProjectileId: number,
 }
 
 export type FieldPlayerInput = {
@@ -107,17 +132,30 @@ export type MobAttackEvent = {
 	damage: number,
 }
 
+export type MobProjectileEvent = {
+	kind: "Spawn" | "Hit" | "Expire",
+	projectileId: number,
+	mobId: number,
+	monsterId: number,
+	x: number,
+	y: number,
+	z: number,
+	targetUserId: number?,
+}
+
+FieldMobDomain.MAX_ACTIVE_PROJECTILES = 128
+
 local AGGRO_RADIUS = 55
 local LEASH_RADIUS = 85
 local MOB_MOVE_SPEED = 11
 local SEPARATION_RADIUS = 4.5
-local ATTACK_RANGE = 5.5
-local ATTACK_COOLDOWN_SEC = 1.4
 local DEFAULT_MAX_TARGETS = 8
 local ARENA_EXCLUSION_PADDING = 10
 local DECK_WALL_PADDING = 10
 local ENTRANCE_CLEARANCE = 18
 local HOME_IDLE_DISTANCE = 1.5
+local POINT_BLANK_STUDS = 2.2
+local PROJECTILE_HIT_PAD = 1.5
 local TARGET_PROFILE: TargetSelectionRules.TargetWeightProfile = {
 	baseWeight = 10,
 	threatWeight = 0,
@@ -129,7 +167,21 @@ local function isFinite(value: number): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
 
+local function finiteOr(value: number?, fallback: number): number
+	if value == nil or not isFinite(value) then
+		return fallback
+	end
+	return value
+end
+
 local function copyMob(mob: FieldMobState): FieldMobState
+	local attackSeq = 0
+	if isFinite(mob.attackSeq) then
+		attackSeq = math.floor(mob.attackSeq) % 256
+		if attackSeq < 0 then
+			attackSeq += 256
+		end
+	end
 	return {
 		mobId = mob.mobId,
 		monsterId = mob.monsterId,
@@ -147,6 +199,31 @@ local function copyMob(mob: FieldMobState): FieldMobState
 		targetUserId = mob.targetUserId,
 		attackCooldownEnd = mob.attackCooldownEnd,
 		state = mob.state,
+		attackSeq = attackSeq,
+		attackHitAt = mob.attackHitAt,
+		attackEndAt = mob.attackEndAt,
+		attackHitResolved = mob.attackHitResolved == true,
+		attackDirX = finiteOr(mob.attackDirX, 0),
+		attackDirZ = finiteOr(mob.attackDirZ, 1),
+		deadAt = mob.deadAt,
+	}
+end
+
+local function copyProjectile(proj: MobProjectileState): MobProjectileState
+	return {
+		projectileId = proj.projectileId,
+		mobId = proj.mobId,
+		monsterId = proj.monsterId,
+		x = proj.x,
+		y = proj.y,
+		z = proj.z,
+		vx = proj.vx,
+		vz = proj.vz,
+		radius = proj.radius,
+		damage = proj.damage,
+		traveled = proj.traveled,
+		maxDistSq = proj.maxDistSq,
+		expiresAt = proj.expiresAt,
 	}
 end
 
@@ -155,10 +232,22 @@ local function copySwarm(swarm: FloorMobSwarmState): FloorMobSwarmState
 	for _, mob in swarm.mobs do
 		table.insert(mobs, copyMob(mob))
 	end
+	local projectiles: { MobProjectileState } = {}
+	if swarm.projectiles ~= nil then
+		for _, proj in swarm.projectiles do
+			table.insert(projectiles, copyProjectile(proj))
+		end
+	end
+	local nextProjectileId = 1
+	if isFinite(swarm.nextProjectileId) and swarm.nextProjectileId >= 1 then
+		nextProjectileId = math.floor(swarm.nextProjectileId)
+	end
 	return {
 		floor = swarm.floor,
 		hpMultiplier = swarm.hpMultiplier,
 		mobs = mobs,
+		projectiles = projectiles,
+		nextProjectileId = nextProjectileId,
 	}
 end
 
@@ -188,7 +277,19 @@ local function faceToward(mob: FieldMobState, targetX: number, targetZ: number)
 	end
 end
 
-local function moveToward(mob: FieldMobState, targetX: number, targetZ: number, dt: number): number
+local function storeAttackDir(mob: FieldMobState, targetX: number, targetZ: number)
+	local dx = targetX - mob.x
+	local dz = targetZ - mob.z
+	local distSq = dx * dx + dz * dz
+	if distSq > 1e-8 then
+		local dist = math.sqrt(distSq)
+		mob.attackDirX = dx / dist
+		mob.attackDirZ = dz / dist
+		mob.yawRad = math.atan2(dx, dz)
+	end
+end
+
+local function moveToward(mob: FieldMobState, targetX: number, targetZ: number, dt: number, speed: number): number
 	local dx = targetX - mob.x
 	local dz = targetZ - mob.z
 	local distSq = dx * dx + dz * dz
@@ -196,7 +297,8 @@ local function moveToward(mob: FieldMobState, targetX: number, targetZ: number, 
 		return 0
 	end
 	local dist = math.sqrt(distSq)
-	local travel = math.min(MOB_MOVE_SPEED * dt, dist)
+	local moveSpeed = if isFinite(speed) and speed > 0 then speed else MOB_MOVE_SPEED
+	local travel = math.min(moveSpeed * dt, dist)
 	mob.x += dx / dist * travel
 	mob.z += dz / dist * travel
 	mob.yawRad = math.atan2(dx, dz)
@@ -359,27 +461,65 @@ local function separateAlive(mobs: { FieldMobState })
 			table.insert(alive, mob)
 		end
 	end
+	table.sort(alive, function(a: FieldMobState, b: FieldMobState): boolean
+		return a.mobId < b.mobId
+	end)
+
+	local grid: { [number]: { [number]: { FieldMobState } } } = {}
+	local cells: { [number]: { cx: number, cz: number } } = {}
+	for _, mob in alive do
+		local cx = math.floor(mob.x / SEPARATION_RADIUS)
+		local cz = math.floor(mob.z / SEPARATION_RADIUS)
+		cells[mob.mobId] = { cx = cx, cz = cz }
+		local column = grid[cx]
+		if column == nil then
+			column = {}
+			grid[cx] = column
+		end
+		local cell = column[cz]
+		if cell == nil then
+			cell = {}
+			column[cz] = cell
+		end
+		table.insert(cell, mob)
+	end
+
 	local reach = SEPARATION_RADIUS * SEPARATION_RADIUS
-	for i = 1, #alive - 1 do
-		for j = i + 1, #alive do
-			local left = alive[i]
-			local right = alive[j]
-			local dx = right.x - left.x
-			local dz = right.z - left.z
-			local distSq = dx * dx + dz * dz
-			if distSq < reach then
-				local dist = math.sqrt(distSq)
-				local nx = 1
-				local nz = 0
-				if dist > 1e-6 then
-					nx = dx / dist
-					nz = dz / dist
+	for _, mob in alive do
+		local homeCell = cells[mob.mobId]
+		if homeCell ~= nil then
+			local cx = homeCell.cx
+			local cz = homeCell.cz
+			for dxCell = -1, 1 do
+				local column = grid[cx + dxCell]
+				if column ~= nil then
+					for dzCell = -1, 1 do
+						local cell = column[cz + dzCell]
+						if cell ~= nil then
+							for _, other in cell do
+								if other.mobId > mob.mobId then
+									local dx = other.x - mob.x
+									local dz = other.z - mob.z
+									local distSq = dx * dx + dz * dz
+									if distSq < reach then
+										local dist = math.sqrt(distSq)
+										local nx = 1
+										local nz = 0
+										if dist > 1e-6 then
+											nx = dx / dist
+											nz = dz / dist
+										end
+										local push = (SEPARATION_RADIUS - dist) * 0.5
+										mob.x -= nx * push
+										mob.z -= nz * push
+										other.x += nx * push
+										other.z += nz * push
+									end
+								end
+							end
+						end
+					end
 				end
-				local push = (SEPARATION_RADIUS - dist) * 0.5
-				left.x -= nx * push
-				left.z -= nz * push
-				right.x += nx * push
-				right.z += nz * push
 			end
 		end
 	end
@@ -412,7 +552,8 @@ local function acquireTarget(
 	mob: FieldMobState,
 	players: { FieldPlayerInput },
 	layout: DungeonLayoutRules.FloorLayout,
-	rng: () -> number
+	rng: () -> number,
+	aggroRadius: number
 )
 	local currentId = mob.targetUserId
 	if currentId ~= nil then
@@ -424,7 +565,8 @@ local function acquireTarget(
 
 	mob.targetUserId = nil
 	local candidates: { TargetSelectionRules.TargetCandidate } = {}
-	local aggroSq = AGGRO_RADIUS * AGGRO_RADIUS
+	local aggro = if isFinite(aggroRadius) and aggroRadius > 0 then aggroRadius else AGGRO_RADIUS
+	local aggroSq = aggro * aggro
 	for _, player in players do
 		if isEligible(player, layout) and withinLeash(mob, player) then
 			local distSq = distanceSquared(mob.x, mob.z, player.x, player.z)
@@ -441,7 +583,13 @@ local function acquireTarget(
 	if #candidates == 0 then
 		return
 	end
-	mob.targetUserId = TargetSelectionRules.selectTarget(candidates, TARGET_PROFILE, rng)
+	local profile = {
+		baseWeight = TARGET_PROFILE.baseWeight,
+		threatWeight = TARGET_PROFILE.threatWeight,
+		distWeight = TARGET_PROFILE.distWeight,
+		maxRange = aggro,
+	}
+	mob.targetUserId = TargetSelectionRules.selectTarget(candidates, profile, rng)
 end
 
 local function addDrop(items: { ItemDrop }, itemId: number, count: number)
@@ -473,37 +621,232 @@ local function rollCount(minCount: number, maxCount: number, rng: () -> number):
 	return low + math.floor(sample * span)
 end
 
-function FieldMobDomain.rollMonsterDrops(
-	monster: DungeonTableLoader.MonsterConfig,
-	rng: () -> number
-): MonsterDropResult
-	local droppedEggIds: { number } = {}
-	local droppedItems: { ItemDrop } = {}
-	local eggChance = monster.eggDropChance
-	if monster.eggDropId ~= nil and isFinite(eggChance) and eggChance > 0 and rng() < eggChance then
-		table.insert(droppedEggIds, monster.eggDropId)
+local function combatProfile(
+	data: DungeonTableLoader.LoadedDungeonData,
+	monsterId: number
+): DungeonTableLoader.MobCombatProfile
+	local monster = data.monstersById[monsterId]
+	local weapons = data.mobWeaponsById
+	return DungeonTableLoader.resolveMobCombatProfile(monster, weapons)
+end
+
+local function monsterDamage(data: DungeonTableLoader.LoadedDungeonData, monsterId: number): number
+	local monster = data.monstersById[monsterId]
+	if monster ~= nil and isFinite(monster.baseDamage) then
+		return monster.baseDamage
 	end
-	local matDrops = monster.matDrops
-	if matDrops ~= nil then
-		for _, entry in matDrops do
-			if isFinite(entry.chance) and entry.chance > 0 and rng() < entry.chance then
-				addDrop(droppedItems, entry.itemId, rollCount(entry.minCount, entry.maxCount, rng))
+	return 0
+end
+
+local function inMeleeCone(
+	mob: FieldMobState,
+	target: FieldPlayerInput,
+	profile: DungeonTableLoader.MobCombatProfile
+): boolean
+	local dx = target.x - mob.x
+	local dz = target.z - mob.z
+	local distSq = dx * dx + dz * dz
+	if distSq <= POINT_BLANK_STUDS * POINT_BLANK_STUDS then
+		return true
+	end
+	local reach = profile.attackRange + profile.hitRadius * 0.5
+	if not isFinite(reach) or reach < 0 then
+		reach = 0
+	end
+	if distSq > reach * reach then
+		return false
+	end
+	local dist = math.sqrt(distSq)
+	local nx = dx / dist
+	local nz = dz / dist
+	local dirX = mob.attackDirX
+	local dirZ = mob.attackDirZ
+	local dirSq = dirX * dirX + dirZ * dirZ
+	if dirSq <= 1e-8 then
+		dirX = 0
+		dirZ = 1
+	else
+		local dirLen = math.sqrt(dirSq)
+		dirX /= dirLen
+		dirZ /= dirLen
+	end
+	local halfAngle = if isFinite(profile.hitAngleDeg) then profile.hitAngleDeg * 0.5 else 0
+	local limit = math.cos(math.rad(halfAngle))
+	return nx * dirX + nz * dirZ + 1e-9 >= limit
+end
+
+local function emitProjectileEvent(
+	events: { MobProjectileEvent },
+	kind: "Spawn" | "Hit" | "Expire",
+	proj: MobProjectileState,
+	targetUserId: number?
+)
+	table.insert(events, {
+		kind = kind,
+		projectileId = proj.projectileId,
+		mobId = proj.mobId,
+		monsterId = proj.monsterId,
+		x = proj.x,
+		y = proj.y,
+		z = proj.z,
+		targetUserId = targetUserId,
+	})
+end
+
+local function spawnProjectile(
+	swarm: FloorMobSwarmState,
+	mob: FieldMobState,
+	target: FieldPlayerInput?,
+	profile: DungeonTableLoader.MobCombatProfile,
+	damage: number,
+	now: number,
+	projectileEvents: { MobProjectileEvent }
+)
+	local dirX = mob.attackDirX
+	local dirZ = mob.attackDirZ
+	if target ~= nil then
+		local dx = target.x - mob.x
+		local dz = target.z - mob.z
+		local distSq = dx * dx + dz * dz
+		if distSq > 1e-8 then
+			local dist = math.sqrt(distSq)
+			dirX = dx / dist
+			dirZ = dz / dist
+		end
+	end
+	local dirSq = dirX * dirX + dirZ * dirZ
+	if dirSq <= 1e-8 then
+		dirX = 0
+		dirZ = 1
+	else
+		local dirLen = math.sqrt(dirSq)
+		dirX /= dirLen
+		dirZ /= dirLen
+	end
+
+	if #swarm.projectiles >= FieldMobDomain.MAX_ACTIVE_PROJECTILES then
+		local oldest = table.remove(swarm.projectiles, 1)
+		if oldest ~= nil then
+			emitProjectileEvent(projectileEvents, "Expire", oldest, nil)
+		end
+	end
+
+	local speed = if isFinite(profile.projectileSpeed) then profile.projectileSpeed else 0
+	local maxRange = if isFinite(profile.projectileMaxRange) and profile.projectileMaxRange > 0
+		then profile.projectileMaxRange
+		else 0
+	local proj: MobProjectileState = {
+		projectileId = swarm.nextProjectileId,
+		mobId = mob.mobId,
+		monsterId = mob.monsterId,
+		x = mob.x,
+		y = mob.y + 0.5,
+		z = mob.z,
+		vx = dirX * speed,
+		vz = dirZ * speed,
+		radius = if isFinite(profile.hitRadius) then profile.hitRadius else 0,
+		damage = damage,
+		traveled = 0,
+		maxDistSq = maxRange * maxRange,
+		expiresAt = now + (maxRange / math.max(1, speed)) + 0.25,
+	}
+	swarm.nextProjectileId += 1
+	table.insert(swarm.projectiles, proj)
+	emitProjectileEvent(projectileEvents, "Spawn", proj, if target ~= nil then target.userId else nil)
+end
+
+local function resolveAttackHit(
+	swarm: FloorMobSwarmState,
+	mob: FieldMobState,
+	players: { FieldPlayerInput },
+	layout: DungeonLayoutRules.FloorLayout,
+	data: DungeonTableLoader.LoadedDungeonData,
+	profile: DungeonTableLoader.MobCombatProfile,
+	now: number,
+	attacks: { MobAttackEvent },
+	projectileEvents: { MobProjectileEvent }
+)
+	if not mob.alive then
+		return
+	end
+	local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
+	local damage = monsterDamage(data, mob.monsterId)
+	if profile.attackMode == "Projectile" then
+		local liveTarget = if target ~= nil and isEligible(target, layout) then target else nil
+		spawnProjectile(swarm, mob, liveTarget, profile, damage, now, projectileEvents)
+		return
+	end
+	if target ~= nil and isEligible(target, layout) and inMeleeCone(mob, target, profile) then
+		table.insert(attacks, {
+			mobId = mob.mobId,
+			monsterId = mob.monsterId,
+			targetUserId = target.userId,
+			damage = damage,
+		})
+	end
+end
+
+local function stepProjectiles(
+	swarm: FloorMobSwarmState,
+	players: { FieldPlayerInput },
+	layout: DungeonLayoutRules.FloorLayout,
+	now: number,
+	stepDt: number,
+	attacks: { MobAttackEvent },
+	projectileEvents: { MobProjectileEvent }
+)
+	local remaining: { MobProjectileState } = {}
+	local limit = layout.sizeStuds * 0.5 - DECK_WALL_PADDING
+	for _, proj in swarm.projectiles do
+		proj.x += proj.vx * stepDt
+		proj.z += proj.vz * stepDt
+		local speed = math.sqrt(proj.vx * proj.vx + proj.vz * proj.vz)
+		proj.traveled += speed * stepDt
+
+		local hitPlayer: FieldPlayerInput? = nil
+		local hitReach = (if isFinite(proj.radius) then proj.radius else 0) + PROJECTILE_HIT_PAD
+		local hitSq = hitReach * hitReach
+		for _, player in players do
+			if isEligible(player, layout) then
+				if distanceSquared(proj.x, proj.z, player.x, player.z) <= hitSq then
+					hitPlayer = player
+					break
+				end
+			end
+		end
+
+		if hitPlayer ~= nil then
+			table.insert(attacks, {
+				mobId = proj.mobId,
+				monsterId = proj.monsterId,
+				targetUserId = hitPlayer.userId,
+				damage = proj.damage,
+			})
+			emitProjectileEvent(projectileEvents, "Hit", proj, hitPlayer.userId)
+		else
+			local outsideWall = isFinite(limit) and (math.abs(proj.x) > limit or math.abs(proj.z) > limit)
+			local expired = (proj.traveled * proj.traveled >= proj.maxDistSq)
+				or (isFinite(now) and now >= proj.expiresAt)
+				or outsideWall
+				or DungeonLayoutRules.isInsideBossArena(proj.x, proj.z, layout)
+			if expired then
+				emitProjectileEvent(projectileEvents, "Expire", proj, nil)
+			else
+				table.insert(remaining, proj)
 			end
 		end
 	end
-	return {
-		droppedEggIds = droppedEggIds,
-		droppedItems = droppedItems,
-	}
+	swarm.projectiles = remaining
 end
 
-function FieldMobDomain.createFloorSwarm(
+local function spawnFromPool(
 	floorCfg: DungeonTableLoader.FloorConfig,
-	data: DungeonTableLoader.LoadedDungeonData
+	data: DungeonTableLoader.LoadedDungeonData,
+	pool: { DungeonTableLoader.MobSpawnEntry }
 ): FloorMobSwarmState
 	local layout = DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds)
 	local monsterIds: { number } = {}
-	for _, entry in floorCfg.mobPool do
+	for _, entry in pool do
 		if data.monstersById[entry.monsterId] ~= nil and entry.count > 0 then
 			local count = math.floor(entry.count)
 			for _spawn = 1, count do
@@ -536,6 +879,13 @@ function FieldMobDomain.createFloorSwarm(
 			targetUserId = nil,
 			attackCooldownEnd = 0,
 			state = "Idle",
+			attackSeq = 0,
+			attackHitAt = nil,
+			attackEndAt = nil,
+			attackHitResolved = false,
+			attackDirX = 0,
+			attackDirZ = 1,
+			deadAt = nil,
 		})
 	end
 
@@ -543,7 +893,48 @@ function FieldMobDomain.createFloorSwarm(
 		floor = floorCfg.floor,
 		hpMultiplier = 1,
 		mobs = mobs,
+		projectiles = {},
+		nextProjectileId = 1,
 	}
+end
+
+function FieldMobDomain.rollMonsterDrops(
+	monster: DungeonTableLoader.MonsterConfig,
+	rng: () -> number
+): MonsterDropResult
+	local droppedEggIds: { number } = {}
+	local droppedItems: { ItemDrop } = {}
+	local eggChance = monster.eggDropChance
+	if monster.eggDropId ~= nil and isFinite(eggChance) and eggChance > 0 and rng() < eggChance then
+		table.insert(droppedEggIds, monster.eggDropId)
+	end
+	local matDrops = monster.matDrops
+	if matDrops ~= nil then
+		for _, entry in matDrops do
+			if isFinite(entry.chance) and entry.chance > 0 and rng() < entry.chance then
+				addDrop(droppedItems, entry.itemId, rollCount(entry.minCount, entry.maxCount, rng))
+			end
+		end
+	end
+	return {
+		droppedEggIds = droppedEggIds,
+		droppedItems = droppedItems,
+	}
+end
+
+function FieldMobDomain.createFloorSwarm(
+	floorCfg: DungeonTableLoader.FloorConfig,
+	data: DungeonTableLoader.LoadedDungeonData
+): FloorMobSwarmState
+	return spawnFromPool(floorCfg, data, floorCfg.mobPool)
+end
+
+function FieldMobDomain.createCustomSwarm(
+	floorCfg: DungeonTableLoader.FloorConfig,
+	data: DungeonTableLoader.LoadedDungeonData,
+	customPool: { DungeonTableLoader.MobSpawnEntry }
+): FloorMobSwarmState
+	return spawnFromPool(floorCfg, data, customPool)
 end
 
 function FieldMobDomain.syncPartyHpMultiplier(swarm: FloorMobSwarmState, hpMultiplier: number): FloorMobSwarmState
@@ -574,11 +965,12 @@ function FieldMobDomain.stepSwarm(
 	now: number,
 	dt: number,
 	rng: () -> number
-): (FloorMobSwarmState, { MobAttackEvent })
+): (FloorMobSwarmState, { MobAttackEvent }, { MobProjectileEvent })
 	local stepDt = if isFinite(dt) then math.clamp(dt, 0, 0.5) else 0
 	local layout = DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds)
 	local nextSwarm = copySwarm(swarm)
 	local attacks: { MobAttackEvent } = {}
+	local projectileEvents: { MobProjectileEvent } = {}
 
 	for _, mob in nextSwarm.mobs do
 		if not mob.alive and mob.respawnAt ~= nil and isFinite(now) and now >= mob.respawnAt then
@@ -589,36 +981,76 @@ function FieldMobDomain.stepSwarm(
 			mob.state = "Idle"
 			mob.respawnAt = nil
 			mob.targetUserId = nil
+			mob.attackHitAt = nil
+			mob.attackEndAt = nil
+			mob.attackHitResolved = false
+			mob.deadAt = nil
 		end
 
 		if mob.alive then
-			acquireTarget(mob, players, layout, rng)
+			local profile = combatProfile(data, mob.monsterId)
+			acquireTarget(mob, players, layout, rng, profile.aggroRadius)
 			local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
-			if target ~= nil and isEligible(target, layout) then
-				local distSq = distanceSquared(mob.x, mob.z, target.x, target.z)
-				if distSq <= ATTACK_RANGE * ATTACK_RANGE then
+			local winding = mob.attackEndAt ~= nil and isFinite(now) and now < (mob.attackEndAt :: number)
+			if winding then
+				mob.state = "Attack"
+				if target ~= nil and isEligible(target, layout) then
 					faceToward(mob, target.x, target.z)
+				else
+					mob.yawRad = math.atan2(mob.attackDirX, mob.attackDirZ)
+				end
+				if
+					not mob.attackHitResolved
+					and mob.attackHitAt ~= nil
+					and isFinite(now)
+					and now >= (mob.attackHitAt :: number)
+				then
+					mob.attackHitResolved = true
+					resolveAttackHit(nextSwarm, mob, players, layout, data, profile, now, attacks, projectileEvents)
+				end
+			elseif target ~= nil and isEligible(target, layout) then
+				local distSq = distanceSquared(mob.x, mob.z, target.x, target.z)
+				local attackRange = if isFinite(profile.attackRange) then profile.attackRange else 5.5
+				if distSq <= attackRange * attackRange then
+					storeAttackDir(mob, target.x, target.z)
 					if isFinite(now) and now >= mob.attackCooldownEnd then
 						mob.state = "Attack"
-						mob.attackCooldownEnd = now + ATTACK_COOLDOWN_SEC
-						local monster = data.monstersById[mob.monsterId]
-						local damage = if monster ~= nil and isFinite(monster.baseDamage) then monster.baseDamage else 0
-						table.insert(attacks, {
-							mobId = mob.mobId,
-							monsterId = mob.monsterId,
-							targetUserId = target.userId,
-							damage = damage,
-						})
-					else
+						mob.attackSeq = (mob.attackSeq + 1) % 256
+						mob.attackCooldownEnd = now + profile.attackCooldownSec
+						mob.attackHitAt = now + profile.hitTimingSec
+						mob.attackHitResolved = false
+						if profile.hitTimingSec <= 0 then
+							-- Instant-hit fallback ends the windup on this tick so cooldown waits stay Chase.
+							mob.attackEndAt = now
+						else
+							mob.attackEndAt = now + profile.attackDurationSec
+						end
+						if profile.hitTimingSec <= 0 then
+							mob.attackHitResolved = true
+							resolveAttackHit(
+								nextSwarm,
+								mob,
+								players,
+								layout,
+								data,
+								profile,
+								now,
+								attacks,
+								projectileEvents
+							)
+						end
+					elseif profile.hitTimingSec <= 0 then
 						mob.state = "Chase"
+					else
+						mob.state = "Idle"
 					end
 				else
-					moveToward(mob, target.x, target.z, stepDt)
+					moveToward(mob, target.x, target.z, stepDt, profile.moveSpeed)
 					mob.state = "Chase"
 				end
 			else
 				mob.targetUserId = nil
-				local homeDist = moveToward(mob, mob.homeX, mob.homeZ, stepDt)
+				local homeDist = moveToward(mob, mob.homeX, mob.homeZ, stepDt, profile.moveSpeed)
 				if homeDist <= HOME_IDLE_DISTANCE then
 					mob.x = mob.homeX
 					mob.z = mob.homeZ
@@ -636,7 +1068,8 @@ function FieldMobDomain.stepSwarm(
 			clampAliveMob(mob, layout)
 		end
 	end
-	return nextSwarm, attacks
+	stepProjectiles(nextSwarm, players, layout, now, stepDt, attacks, projectileEvents)
+	return nextSwarm, attacks, projectileEvents
 end
 
 function FieldMobDomain.applyPlayerCleave(
@@ -731,6 +1164,10 @@ function FieldMobDomain.applyPlayerCleave(
 			mob.state = "Dead"
 			mob.targetUserId = nil
 			mob.respawnAt = stamp + respawnSec
+			mob.attackHitAt = nil
+			mob.attackEndAt = nil
+			mob.attackHitResolved = true
+			mob.deadAt = stamp
 			killedCount += 1
 			local monster = data.monstersById[mob.monsterId]
 			if monster ~= nil then
@@ -771,10 +1208,27 @@ function FieldMobDomain.applyPlayerCleave(
 	}
 end
 
-function FieldMobDomain.toMotionEntries(swarm: FloorMobSwarmState): { MobMotionCodec.MobMotionEntry }
+function FieldMobDomain.toMotionEntries(
+	swarm: FloorMobSwarmState,
+	now: number?,
+	deadGraceSec: number?
+): { MobMotionCodec.MobMotionEntry }
 	local entries: { MobMotionCodec.MobMotionEntry } = {}
+	local omitDead = now ~= nil and deadGraceSec ~= nil and isFinite(now) and isFinite(deadGraceSec)
 	for _, mob in swarm.mobs do
+		if
+			omitDead
+			and not mob.alive
+			and mob.deadAt ~= nil
+			and (now :: number) - mob.deadAt > (deadGraceSec :: number)
+		then
+			continue
+		end
 		local hpRatio = if mob.alive and mob.maxHp > 0 then mob.hp / mob.maxHp else 0
+		local attackSeq = 0
+		if isFinite(mob.attackSeq) then
+			attackSeq = math.clamp(math.floor(mob.attackSeq), 0, 255)
+		end
 		table.insert(entries, {
 			mobId = mob.mobId,
 			monsterId = mob.monsterId,
@@ -784,6 +1238,7 @@ function FieldMobDomain.toMotionEntries(swarm: FloorMobSwarmState): { MobMotionC
 			yawRad = mob.yawRad,
 			hpRatio = hpRatio,
 			state = mob.state,
+			attackSeq = attackSeq,
 		})
 	end
 	return entries

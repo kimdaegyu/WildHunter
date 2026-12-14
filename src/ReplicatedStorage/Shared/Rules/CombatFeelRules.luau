@@ -20,6 +20,10 @@ export type SfxCueId =
 	| "BossTelegraph"
 	| "BossPartBreak"
 	| "BossStun"
+	| "BossSwing"
+	| "BossSlam"
+	| "BossRoar"
+	| "Footstep"
 	| "CageOpen"
 	| "UiClick"
 	| "SwingLight"
@@ -163,6 +167,10 @@ local SFX_POLICIES: { [string]: SfxCuePolicy } = {
 	SwingLight = { cueId = "SwingLight", rowId = 27, priority = 26, cooldownSec = 0.08, volumeScale = 0.72 },
 	SwingHeavy = { cueId = "SwingHeavy", rowId = 28, priority = 36, cooldownSec = 0.10, volumeScale = 0.85 },
 	ChargeTick = { cueId = "ChargeTick", rowId = 29, priority = 52, cooldownSec = 0.08, volumeScale = 0.78 },
+	BossSwing = { cueId = "BossSwing", rowId = 30, priority = 64, cooldownSec = 0.12, volumeScale = 0.85 },
+	BossSlam = { cueId = "BossSlam", rowId = 31, priority = 78, cooldownSec = 0.15, volumeScale = 0.95 },
+	BossRoar = { cueId = "BossRoar", rowId = 32, priority = 82, cooldownSec = 0.35, volumeScale = 0.90 },
+	Footstep = { cueId = "Footstep", rowId = 33, priority = 12, cooldownSec = 0.14, volumeScale = 0.32 },
 }
 
 local function isFinite(value: number): boolean
@@ -596,6 +604,8 @@ local SWING_SLOTS: { [string]: boolean } = {
 	Charge3 = true,
 	Special = true,
 	Tackle = true,
+	Skill1 = true,
+	Skill2 = true,
 }
 
 local HEAVY_SWING_SLOTS: { [string]: boolean } = {
@@ -604,6 +614,8 @@ local HEAVY_SWING_SLOTS: { [string]: boolean } = {
 	Charge3 = true,
 	Special = true,
 	Tackle = true,
+	Skill1 = true,
+	Skill2 = true,
 }
 
 local WEAPON_SWING_SPEED: { [string]: number } = {
@@ -614,8 +626,8 @@ local WEAPON_SWING_SPEED: { [string]: number } = {
 }
 
 -- Returns pitch-shifted swing audio parameters for attack moveSlots, or nil for unknown/non-attack slots.
--- Supports: "Normal1", "Normal2", "Normal3", "Charge1", "Charge2", "Charge3", "Special", "Tackle".
--- Cue: "SwingHeavy" for Greatsword/Hammer or heavy slots (Normal3/Charge2/Charge3/Special/Tackle);
+-- Supports: "Normal1", "Normal2", "Normal3", "Charge1", "Charge2", "Charge3", "Special", "Tackle", "Skill1", "Skill2".
+-- Cue: "SwingHeavy" for Greatsword/Hammer or heavy slots (Normal3/Charge2/Charge3/Special/Tackle/Skill1/Skill2);
 --      "SwingLight" otherwise (DualBlades/Staff on Normal1/Normal2/Charge1).
 -- Base playbackSpeed by weaponType (unknown -> Greatsword):
 --   Greatsword: 0.72, Hammer: 0.65, DualBlades: 1.28, Staff: 1.05.
@@ -626,7 +638,9 @@ local WEAPON_SWING_SPEED: { [string]: number } = {
 --   Charge2:   0.82x speed, volume 0.88
 --   Charge3 / Special: 0.74x speed, volume 1.0
 --   Tackle:    0.78x speed, volume 0.70
--- Final playbackSpeed clamped to [0.5, 1.6]; volumeMult clamped to [0.2, 1.0].
+--   Skill1:    0.86x speed, volume 0.85
+--   Skill2:    0.78x speed, volume 0.95
+-- Final playbackSpeed clamped to [0.68, 1.6]; volumeMult clamped to [0.2, 1.0].
 function CombatFeelRules.getSwingAudioSpec(weaponType: string?, moveSlot: string?): SwingAudioSpec?
 	if type(moveSlot) ~= "string" or SWING_SLOTS[moveSlot] ~= true then
 		return nil
@@ -652,14 +666,155 @@ function CombatFeelRules.getSwingAudioSpec(weaponType: string?, moveSlot: string
 	elseif moveSlot == "Tackle" then
 		speedMult = 0.78
 		volumeMult = 0.7
+	elseif moveSlot == "Skill1" then
+		speedMult = 0.86
+		volumeMult = 0.85
+	elseif moveSlot == "Skill2" then
+		speedMult = 0.78
+		volumeMult = 0.95
 	end
 	local heavyWeapon = weaponType == "Greatsword" or weaponType == "Hammer"
 	local cueId: SfxCueId = if heavyWeapon or HEAVY_SWING_SLOTS[moveSlot] == true then "SwingHeavy" else "SwingLight"
 	return {
 		cueId = cueId,
-		playbackSpeed = math.clamp(baseSpeed * speedMult, 0.5, 1.6),
+		playbackSpeed = math.clamp(baseSpeed * speedMult, 0.68, 1.6),
 		volumeMult = math.clamp(volumeMult, 0.2, 1.0),
 	}
+end
+
+local function trimText(value: string?): string
+	if type(value) ~= "string" then
+		return ""
+	end
+	local trimmed = string.match(value, "^%s*(.-)%s*$")
+	if trimmed == nil then
+		return ""
+	end
+	return trimmed
+end
+
+-- Computes when the fallback swing whoosh SFX should fire during an attack windup (before HitStart).
+-- Rules:
+--   * Non-finite or <= 0 hitStartSec -> returns 0.
+--   * Default lead time = hitStartSec * 0.50.
+--   * If moveStartSec is finite, > 0, and < hitStartSec:
+--       lead time = math.max(moveStartSec, hitStartSec * 0.45)
+--   * Final result clamped to [0, hitStartSec].
+function CombatFeelRules.computeSwingCueTimeSec(hitStartSec: number, moveStartSec: number?): number
+	if not isFinite(hitStartSec) or hitStartSec <= 0 then
+		return 0
+	end
+	local lead = hitStartSec * 0.50
+	if moveStartSec ~= nil and isFinite(moveStartSec) and moveStartSec > 0 and moveStartSec < hitStartSec then
+		lead = math.max(moveStartSec, hitStartSec * 0.45)
+	end
+	return math.clamp(lead, 0, hitStartSec)
+end
+
+-- Decides whether a server CombatHitBroadcast should play impact SFX on this client.
+-- Prevents late RTT duplicate booms when a single cleave hits multiple mobs or overlaps local prediction.
+-- Default debounceSec = 0.12 (clamped >= 0; non-finite -> 0.12).
+-- Rules:
+--   * Non-local attacker (witnessing another player's hit): always returns true.
+--   * Local attacker:
+--       - If alreadyPredicted == true and isCrit ~= true -> returns false.
+--       - If isCrit == true -> returns true (upgrade local normal hit to crit punch), UNLESS
+--         lastLocalImpactAt is finite and (now - lastLocalImpactAt) < (debounceSec * 0.35) and alreadyPredicted ~= true
+--         (prevents 3 simultaneous multi-mob crits in the same cleave from stacking 3 loud thunder SFX).
+--       - Otherwise (alreadyPredicted == false, isCrit ~= true):
+--         returns false if lastLocalImpactAt is finite, now is finite, and (now - lastLocalImpactAt) >= 0 and (now - lastLocalImpactAt) < debounceSec;
+--         returns true otherwise.
+function CombatFeelRules.shouldPlayBroadcastHitSfx(
+	isLocalAttacker: boolean,
+	isCrit: boolean,
+	alreadyPredicted: boolean,
+	lastLocalImpactAt: number?,
+	now: number,
+	debounceSec: number?
+): boolean
+	if isLocalAttacker ~= true then
+		return true
+	end
+	local debounce = 0.12
+	if debounceSec ~= nil then
+		if isFinite(debounceSec) then
+			debounce = math.max(0, debounceSec)
+		end
+	end
+	if alreadyPredicted == true and isCrit ~= true then
+		return false
+	end
+	if isCrit == true then
+		if
+			lastLocalImpactAt ~= nil
+			and isFinite(lastLocalImpactAt)
+			and (now - lastLocalImpactAt) < (debounce * 0.35)
+			and alreadyPredicted ~= true
+		then
+			return false
+		end
+		return true
+	end
+	if
+		lastLocalImpactAt ~= nil
+		and isFinite(lastLocalImpactAt)
+		and isFinite(now)
+		and (now - lastLocalImpactAt) >= 0
+		and (now - lastLocalImpactAt) < debounce
+	then
+		return false
+	end
+	return true
+end
+
+-- Resolves a boss animation Keyframe Marker (from BossLastMarker / BossMarkerParam attributes)
+-- into a SoundManager cue key and optional volumeMult.
+-- Rules:
+--   * markerKind == "SFX":
+--       - Trims param; if non-empty returns (trimmedParam, 1.0), else (nil, nil).
+--   * markerKind == "Footstep":
+--       - Trims param; returns (if non-empty then trimmedParam else "Footstep", 0.55).
+--   * markerKind == "HitStart":
+--       - Trims param (case-insensitive check):
+--           - contains "slam" or "roar" -> ("BossSlam", 1.0)
+--           - otherwise -> ("BossSwing", 0.9)
+--   * markerKind == "Telegraph":
+--       - Trims param (case-insensitive check):
+--           - contains "roar" -> ("BossRoar", 0.95)
+--           - otherwise -> (nil, nil) -- DungeonHudController already plays BossTelegraph on phase transition.
+--   * Any other / nil / empty markerKind -> returns (nil, nil).
+function CombatFeelRules.resolveBossMarkerCue(markerKind: string?, param: string?): (string?, number?)
+	if type(markerKind) ~= "string" or markerKind == "" then
+		return nil, nil
+	end
+	local trimmed = trimText(param)
+	if markerKind == "SFX" then
+		if trimmed == "" then
+			return nil, nil
+		end
+		return trimmed, 1.0
+	end
+	if markerKind == "Footstep" then
+		if trimmed == "" then
+			return "Footstep", 0.55
+		end
+		return trimmed, 0.55
+	end
+	if markerKind == "HitStart" then
+		local lowered = string.lower(trimmed)
+		if string.find(lowered, "slam", 1, true) ~= nil or string.find(lowered, "roar", 1, true) ~= nil then
+			return "BossSlam", 1.0
+		end
+		return "BossSwing", 0.9
+	end
+	if markerKind == "Telegraph" then
+		local lowered = string.lower(trimmed)
+		if string.find(lowered, "roar", 1, true) ~= nil then
+			return "BossRoar", 0.95
+		end
+		return nil, nil
+	end
+	return nil, nil
 end
 
 return CombatFeelRules

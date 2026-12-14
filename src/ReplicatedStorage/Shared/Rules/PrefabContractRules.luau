@@ -6,6 +6,7 @@ local PrefabContractRules = {}
 
 export type PrefabCategory =
 	"Weapon"
+	| "MobWeapon"
 	| "TrainingDummy"
 	| "PenFence"
 	| "CaptureCage"
@@ -36,6 +37,9 @@ export type PrefabSnapshot = {
 	primaryPartName: string?,
 	attachmentNames: { [string]: boolean },
 	parts: { PartSnapshot },
+	hasHumanoidRigDescription: boolean?,
+	hasAnimationController: boolean?,
+	hasHumanoid: boolean?,
 }
 
 export type ValidationResult = {
@@ -56,11 +60,13 @@ local MIRRORED_CATEGORIES: { [string]: boolean } = {
 	FieldMob = true,
 	CaptureCage = true,
 	Weapon = true,
+	MobWeapon = true,
 	Boss = true,
 }
 
 local CATEGORY_PREFIXES: { { prefix: string, category: PrefabCategory } } = {
 	{ prefix = "Weapon_", category = "Weapon" },
+	{ prefix = "MobWeapon_", category = "MobWeapon" },
 	{ prefix = "TrainingDummy_", category = "TrainingDummy" },
 	{ prefix = "PenFence_", category = "PenFence" },
 	{ prefix = "CaptureCage_", category = "CaptureCage" },
@@ -74,16 +80,21 @@ local REQUIRED_ATTACHMENTS: { [string]: { string } } = {
 	Weapon = { "WeaponGrip", "HitboxStart", "HitboxEnd", "VFX_Origin" },
 	TrainingDummy = { "VFX_Origin", "UI_Overhead" },
 	CaptureCage = { "CarryGrip", "VFX_Origin", "UI_Overhead" },
-	FieldMob = { "VFX_Origin", "UI_Overhead" },
-	Boss = { "VFX_Origin", "UI_Overhead" },
 	Landmark = { "VFX_Origin" },
 }
 
 local NON_COLLIDING_CATEGORIES: { [string]: boolean } = {
 	Weapon = true,
+	MobWeapon = true,
 	CaptureCage = true,
 	FieldMob = true,
 	Boss = true,
+}
+
+local COLLISION_WARN_CATEGORIES: { [string]: boolean } = {
+	Weapon = true,
+	MobWeapon = true,
+	CaptureCage = true,
 }
 
 local VALID_HIT_ZONES: { [string]: boolean } = {
@@ -129,8 +140,9 @@ function PrefabContractRules.defaultZone1Manifest(): { ManifestEntry }
 	end
 
 	for _, weaponType in ipairs({ "Greatsword", "Hammer", "DualBlades", "Staff" }) do
-		add(WEAPON_PREFABS[weaponType], "Weapon")
+		add("UserWeapon/" .. WEAPON_PREFABS[weaponType], "Weapon")
 	end
+	add("MonsterWeapon/Sword1", "MobWeapon")
 	for tier = 1, 5 do
 		add("TrainingDummy_Lv" .. tier, "TrainingDummy")
 	end
@@ -140,10 +152,10 @@ function PrefabContractRules.defaultZone1Manifest(): { ManifestEntry }
 	for grade = 1, 5 do
 		add("CaptureCage_G" .. grade, "CaptureCage")
 	end
-	add("Mob_MossSlime", "FieldMob")
-	add("Mob_FangBoar", "FieldMob")
-	add("Mob_CaveStalker", "FieldMob")
-	add("Boss_AshWyvern", "Boss")
+	add("Stage1/Normal1", "FieldMob")
+	add("Stage1/Normal2", "FieldMob")
+	add("Stage1/Normal3", "FieldMob")
+	add("Stage1/Boss", "Boss")
 	add("Prop_DungeonWarpGate", "Landmark")
 	add("Prop_BossEntranceGate", "Landmark")
 	add("Prop_BossArenaBarrier", "Landmark")
@@ -153,6 +165,18 @@ end
 function PrefabContractRules.inferCategory(prefabName: string): PrefabCategory?
 	if type(prefabName) ~= "string" then
 		return nil
+	end
+	if string.match(prefabName, "^UserWeapon/") ~= nil then
+		return "Weapon"
+	end
+	if string.match(prefabName, "^MonsterWeapon/") ~= nil then
+		return "MobWeapon"
+	end
+	if string.match(prefabName, "^Stage%d+/Boss") ~= nil then
+		return "Boss"
+	end
+	if string.match(prefabName, "^Stage%d+/Normal") ~= nil or string.match(prefabName, "^Stage%d+/Mob_") ~= nil then
+		return "FieldMob"
 	end
 	for _, entry in ipairs(CATEGORY_PREFIXES) do
 		if string.sub(prefabName, 1, #entry.prefix) == entry.prefix then
@@ -174,6 +198,15 @@ function PrefabContractRules.resolveWeaponPrefabName(weaponType: string, explici
 	return WEAPON_PREFABS[weaponType] or DEFAULT_WEAPON_PREFAB
 end
 
+-- Resolves player weapon path under UserWeapon/. Already-prefixed paths stay unchanged.
+function PrefabContractRules.resolveWeaponPrefabPath(weaponType: string, explicitModelAssetId: string?): string
+	local name = PrefabContractRules.resolveWeaponPrefabName(weaponType, explicitModelAssetId)
+	if string.find(name, "/", 1, true) ~= nil then
+		return name
+	end
+	return "UserWeapon/" .. name
+end
+
 function PrefabContractRules.resolveDummyPrefabName(dummyLevel: number): string
 	return "TrainingDummy_Lv" .. tierFromLevel(dummyLevel)
 end
@@ -191,7 +224,86 @@ function PrefabContractRules.resolveCagePrefabName(gradeId: number): string
 	return "CaptureCage_G" .. grade
 end
 
-local function validateBossParts(parts: { PartSnapshot }, errors: { string }, warnings: { string })
+-- Maps combat categories to Temp/<Name> while useTempPrefabs == true:
+--   Boss      -> ("Temp/Boss1", true)
+--   FieldMob  -> ("Temp/Normal1", true)
+--   MobWeapon -> ("Temp/Sword1", true)
+-- When useTempPrefabs ~= true:
+--   empty name -> ("", false)
+--   Weapon without "/" -> ("UserWeapon/" .. name, false)
+--   MobWeapon without "/" -> ("MonsterWeapon/" .. name, false)
+--   otherwise (Stage paths or already-prefixed names) -> (name, false)
+function PrefabContractRules.resolveCombatPrefabPath(
+	category: PrefabCategory,
+	prefabName: string,
+	useTempPrefabs: boolean?
+): (string, boolean)
+	local name = trimmed(prefabName) or ""
+	if useTempPrefabs == true then
+		if category == "Boss" then
+			return "Temp/Boss1", true
+		end
+		if category == "FieldMob" then
+			return "Temp/Normal1", true
+		end
+		if category == "MobWeapon" then
+			return "Temp/Sword1", true
+		end
+		return name, false
+	end
+	if name == "" then
+		return "", false
+	end
+	if string.find(name, "/", 1, true) == nil then
+		if category == "Weapon" then
+			return "UserWeapon/" .. name, false
+		end
+		if category == "MobWeapon" then
+			return "MonsterWeapon/" .. name, false
+		end
+	end
+	return name, false
+end
+
+-- Root mirror cleanup must never destroy Stage/UserWeapon/MonsterWeapon folders when only
+-- checking root Model/BasePart names. Folders are destroyed only when mirroredFolders is provided.
+function PrefabContractRules.shouldDestroyStaleMirror(
+	isFolder: boolean,
+	hasMirrorAttribute: boolean,
+	childName: string,
+	mirroredNames: { [string]: boolean },
+	mirroredFolders: { [string]: boolean }?
+): boolean
+	if hasMirrorAttribute ~= true then
+		return false
+	end
+	if isFolder then
+		if mirroredFolders == nil then
+			return false
+		end
+		return mirroredFolders[childName] ~= true
+	end
+	return mirroredNames[childName] ~= true
+end
+
+-- For "Stage<N>/Normal<K>" where K ~= "1", returns "Stage<N>/Normal1"; otherwise returns nil.
+function PrefabContractRules.resolveStageFallbackPath(prefabPath: string?): string?
+	if type(prefabPath) ~= "string" or prefabPath == "" then
+		return nil
+	end
+	local stageFolder, index = string.match(prefabPath, "^(Stage%d+)/Normal(%d+)$")
+	if stageFolder == nil or index == nil or index == "1" then
+		return nil
+	end
+	return stageFolder .. "/Normal1"
+end
+
+local function validateBossParts(
+	parts: { PartSnapshot },
+	errors: { string },
+	warnings: { string },
+	skipWeakZoneWarning: boolean
+)
 	local hasBreakPart = false
 	local hasBreakable = false
 	local hasInvalidRatio = false
@@ -223,6 +335,12 @@ local function validateBossParts(parts: { PartSnapshot }, errors: { string }, wa
 			elseif ratio > 0 then
 				hasBreakable = true
 			end
+		elseif skipWeakZoneWarning == true then
+			local lowerName = string.lower(part.name)
+			if lowerName == "tail" or lowerName == "part_tail" then
+				hasBreakPart = true
+				hasBreakable = true
+			end
 		end
 	end
 	if not hasBreakPart then
@@ -230,7 +348,7 @@ local function validateBossParts(parts: { PartSnapshot }, errors: { string }, wa
 	elseif not hasBreakable and not hasInvalidRatio then
 		table.insert(errors, "Boss has BreakPartId parts but none with BreakThresholdRatio > 0")
 	end
-	if not hasWeakZone then
+	if not hasWeakZone and not skipWeakZoneWarning then
 		table.insert(warnings, "Boss has no part with HitZone 'Weak'")
 	end
 end
@@ -245,11 +363,19 @@ function PrefabContractRules.validatePrefabSnapshot(
 	if not snapshot.hasPrimaryPart then
 		table.insert(errors, "Missing PrimaryPart")
 	end
-	if (category == "FieldMob" or category == "Boss") and snapshot.primaryPartName ~= "HumanoidRootPart" then
+	local humanoidRigBoss = category == "Boss" and snapshot.hasHumanoidRigDescription == true
+	if
+		(category == "FieldMob" or category == "Boss")
+		and snapshot.primaryPartName ~= "HumanoidRootPart"
+		and not (humanoidRigBoss and snapshot.hasPrimaryPart)
+	then
 		table.insert(errors, "PrimaryPart must be HumanoidRootPart")
 	end
 	if category == "Boss" then
-		validateBossParts(snapshot.parts, errors, warnings)
+		validateBossParts(snapshot.parts, errors, warnings, humanoidRigBoss)
+	end
+	if category == "FieldMob" and snapshot.hasHumanoid == true then
+		table.insert(warnings, "FieldMob should not contain Humanoid (use AnimationController R15)")
 	end
 
 	local required = REQUIRED_ATTACHMENTS[category]
@@ -261,7 +387,7 @@ function PrefabContractRules.validatePrefabSnapshot(
 		end
 	end
 
-	if NON_COLLIDING_CATEGORIES[category] then
+	if COLLISION_WARN_CATEGORIES[category] and NON_COLLIDING_CATEGORIES[category] then
 		for _, part in ipairs(snapshot.parts) do
 			if part.name ~= "HumanoidRootPart" and part.canCollide then
 				table.insert(warnings, string.format("Visual part '%s' has CanCollide = true", part.name))
