@@ -46,10 +46,13 @@ type FloorRow = {
 	floor: number,
 	nameKey: string,
 	unlockHunterLv: number,
+	entryMode: string?,
 	playerCount: number,
 	maxPlayers: number,
 	bossNameKey: string,
 	bossAlive: boolean,
+	canJoin: boolean?,
+	joinOwnerUserId: number?,
 }
 
 type BossPartRow = {
@@ -1018,7 +1021,7 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 		host,
 		"FloorName",
 		UDim2.fromOffset(16, 10),
-		UDim2.new(1, -250, 0, 32),
+		UDim2.new(1, -480, 0, 32),
 		Enum.Font.GothamBlack,
 		26,
 		Enum.TextXAlignment.Left
@@ -1038,9 +1041,9 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 
 	local pill = Instance.new("TextLabel")
 	pill.Name = "Occupancy"
-	pill.AnchorPoint = Vector2.new(0, 0.5)
-	pill.Position = UDim2.new(0.52, 0, 0.5, 0)
-	pill.Size = UDim2.fromOffset(168, 36)
+	pill.AnchorPoint = Vector2.new(1, 0.5)
+	pill.Position = UDim2.new(1, -336, 0.5, 0)
+	pill.Size = UDim2.fromOffset(140, 36)
 	pill.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
 	pill.BorderSizePixel = 0
 	pill.Font = Enum.Font.GothamBold
@@ -1057,47 +1060,64 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 	pill.Parent = host
 
 	local locked = sync.hunterLevel < floor.unlockHunterLv
-	local full = floor.playerCount >= floor.maxPlayers
 	local floorNumber = floor.floor
-	local variant: UIThemeTokens.ButtonVariant = "Primary"
-	local enabled = true
-	local buttonText = Localization.getText(LocalizationKeys.Dungeon_EnterFloor_Btn)
-	if sync.entryBlockReason ~= nil then
-		variant = "Neutral"
-		enabled = false
-	elseif locked then
-		variant = "Neutral"
-		enabled = false
-		buttonText = Localization.getText(LocalizationKeys.Dungeon_LockedLv_Label, nil, {
-			level = floor.unlockHunterLv,
-		})
-	elseif full then
-		variant = "Neutral"
-		enabled = false
-		buttonText = Localization.getText(LocalizationKeys.Dungeon_FloorFull_Label, nil, {
-			count = floor.playerCount,
-			max = floor.maxPlayers,
-		})
+	local blocked = sync.entryBlockReason ~= nil
+	local createVariant: UIThemeTokens.ButtonVariant = "Primary"
+	local createEnabled = true
+	local createText = Localization.getText(LocalizationKeys.Dungeon_CreateFloor_Btn)
+	if blocked or locked then
+		createVariant = "Neutral"
+		createEnabled = false
+		if locked then
+			createText = Localization.getText(LocalizationKeys.Dungeon_LockedLv_Label, nil, {
+				level = floor.unlockHunterLv,
+			})
+		end
 	end
-	local button = PopButton.create({
-		name = "Enter",
+	local createButton = PopButton.create({
+		name = "Create",
 		parent = host,
 		anchorPoint = Vector2.new(1, 0.5),
 		position = UDim2.new(1, -12, 0.5, 0),
-		size = UDim2.fromOffset(210, 56),
-		variant = variant,
-		text = buttonText,
+		size = UDim2.fromOffset(150, 56),
+		variant = createVariant,
+		text = createText,
 		maxTextSize = 24,
-		minTextSize = 20,
+		minTextSize = 18,
 		onActivated = function()
 			SoundManager.playCue("UiClick")
-			actionRemote:FireServer("EnterFloor", { floor = floorNumber })
+			actionRemote:FireServer("CreateFloor", { floor = floorNumber })
 			modal:close()
 		end,
 	})
-	button.root.ZIndex = 5
-	button:setEnabled(enabled)
-	table.insert(rowButtons, button)
+	createButton.root.ZIndex = 5
+	createButton:setEnabled(createEnabled)
+	table.insert(rowButtons, createButton)
+
+	local joinOwner = floor.joinOwnerUserId
+	local canJoin = floor.canJoin == true and type(joinOwner) == "number" and not blocked and not locked
+	local joinButton = PopButton.create({
+		name = "Join",
+		parent = host,
+		anchorPoint = Vector2.new(1, 0.5),
+		position = UDim2.new(1, -174, 0.5, 0),
+		size = UDim2.fromOffset(150, 56),
+		variant = if canJoin then "Primary" else "Neutral",
+		text = Localization.getText(LocalizationKeys.Dungeon_JoinFloor_Btn),
+		maxTextSize = 24,
+		minTextSize = 18,
+		onActivated = function()
+			if type(joinOwner) ~= "number" then
+				return
+			end
+			SoundManager.playCue("UiClick")
+			actionRemote:FireServer("JoinFloor", { floor = floorNumber, ownerUserId = joinOwner })
+			modal:close()
+		end,
+	})
+	joinButton.root.ZIndex = 5
+	joinButton:setEnabled(canJoin)
+	table.insert(rowButtons, joinButton)
 end
 
 local function floorSignature(sync: DungeonSync): string
@@ -1106,12 +1126,15 @@ local function floorSignature(sync: DungeonSync): string
 		table.insert(
 			chunks,
 			string.format(
-				"%d:%d:%d:%d:%s",
+				"%d:%d:%d:%d:%s:%s:%s:%s",
 				floor.floor,
 				floor.playerCount,
 				floor.unlockHunterLv,
 				floor.maxPlayers,
-				floor.bossNameKey
+				floor.bossNameKey,
+				floor.entryMode or "",
+				if floor.canJoin == true then "1" else "0",
+				tostring(floor.joinOwnerUserId or 0)
 			)
 		)
 	end

@@ -138,7 +138,7 @@ return function(t: any)
 		end
 		assert.truthy(minPairGap(idle) >= 4.5 - 0.05)
 
-		local hunter = { userId = 1, x = 0, z = 50, alive = true }
+		local hunter = { userId = 1, x = 0, z = 100, alive = true }
 		assert.falsy(DungeonLayoutRules.isSafeFromFieldMobs(hunter.x, hunter.z, layout))
 		local chased = idle
 		local now = 0
@@ -164,7 +164,7 @@ return function(t: any)
 			local col = (index - 1) % 12
 			local row = math.floor((index - 1) / 12)
 			mob.x = -22 + col * 4
-			mob.z = 28 + row * 4
+			mob.z = 80 + row * 4
 			mob.homeX = mob.x
 			mob.homeZ = mob.z
 			mob.targetUserId = nil
@@ -325,10 +325,10 @@ return function(t: any)
 		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, mixedPool)
 		assert.equal(#swarm.mobs, 120)
 		local players = {
-			{ userId = 1, x = 0, z = 40, alive = true },
-			{ userId = 2, x = 14, z = 42, alive = true },
-			{ userId = 3, x = -14, z = 42, alive = true },
-			{ userId = 4, x = 0, z = 56, alive = true },
+			{ userId = 1, x = 0, z = 90, alive = true },
+			{ userId = 2, x = 14, z = 92, alive = true },
+			{ userId = 3, x = -14, z = 92, alive = true },
+			{ userId = 4, x = 0, z = 106, alive = true },
 		}
 		for _, hunter in players do
 			assert.falsy(DungeonLayoutRules.isSafeFromFieldMobs(hunter.x, hunter.z, layout))

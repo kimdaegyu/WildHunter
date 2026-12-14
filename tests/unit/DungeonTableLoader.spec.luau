@@ -32,7 +32,10 @@ return function(t: any)
 
 		for index, floorCfg in data.floorList do
 			assert.equal(floorCfg.floor, index)
-			assert.equal(floorCfg.originY, -500 * index)
+			assert.equal(floorCfg.originY, 0)
+			assert.equal(floorCfg.entryMode, if index == 1 then "Solo" else "Party")
+			assert.equal(floorCfg.bossArenaDiameter, 150)
+			assert.equal(floorCfg.portalToBossDist, 180)
 			assert.equal(floorCfg.unlockHunterLv, index)
 			assert.equal(floorCfg.maxPlayers, 4)
 			assert.equal(floorCfg.mobRespawnSec, 5)
@@ -184,6 +187,9 @@ return function(t: any)
 					NameKey = "Dungeon.Floor1.Name",
 					UnlockHunterLv = "1",
 					OriginY = "-123",
+					EntryMode = "개인용",
+					BossArenaDiameter = "80",
+					PortalToBossDist = "40",
 					MaxPlayers = "4",
 					MobPool = "",
 					MobRespawnSec = "5",
@@ -289,10 +295,16 @@ return function(t: any)
 		assert.equal(data.dungeonSizeStuds, 500)
 		assert.equal(#data.floorList, 2)
 		assert.equal(data.floorList[1].floor, 1)
-		assert.equal(data.floorList[1].originY, -123)
+		assert.equal(data.floorList[1].originY, 0)
+		assert.equal(data.floorList[1].entryMode, "Solo")
+		assert.equal(data.floorList[1].bossArenaDiameter, 80)
+		assert.equal(data.floorList[1].portalToBossDist, 40)
 		assert.equal(#data.floorList[1].mobPool, 0)
 		assert.equal(data.floorList[2].floor, 3)
-		assert.equal(data.floorList[2].originY, -1500)
+		assert.equal(data.floorList[2].originY, 0)
+		assert.equal(data.floorList[2].entryMode, "Party")
+		assert.equal(data.floorList[2].bossArenaDiameter, 200)
+		assert.equal(data.floorList[2].portalToBossDist, 180)
 		assert.equal(#data.floorList[2].mobPool, 2)
 		assert.equal(data.floorList[2].mobPool[1].monsterId, 1)
 		assert.equal(data.floorList[2].mobPool[1].count, 10)

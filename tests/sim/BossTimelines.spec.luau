@@ -4,7 +4,6 @@
 local fs = require("@lune/fs")
 local BossCombatFSM = require("../../src/ReplicatedStorage/Shared/Rules/BossCombatFSM")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
-local DungeonSessionRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonSessionRules")
 local LobbyLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/LobbyLayoutRules")
 local TargetSelectionRules = require("../../src/ReplicatedStorage/Shared/Rules/TargetSelectionRules")
 
@@ -109,8 +108,10 @@ return function(t: any)
 		for _, row in dungeonRows do
 			local floor = numberField(row, "Floor")
 			seenFloors[floor] = true
-			assert.equal(numberField(row, "OriginY"), DungeonSessionRules.getFloorOriginY(floor, dungeonSize))
-			assert.equal(DungeonSessionRules.getFloorOriginY(floor, dungeonSize), -dungeonSize * floor)
+			assert.equal(row.OriginY, nil)
+			assert.equal(row.EntryMode, if floor == 1 then "Solo" else "Party")
+			assert.equal(numberField(row, "BossArenaDiameter"), 150)
+			assert.equal(numberField(row, "PortalToBossDist"), 180)
 			assert.equal(numberField(row, "MaxPlayers"), constNumber(consts, "DungeonMaxPlayers"))
 			local bossId = numberField(row, "BossMonsterId")
 			local boss = monsters[bossId]

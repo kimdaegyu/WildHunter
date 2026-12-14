@@ -118,7 +118,10 @@ return function(t: any)
 	local assert = t.assert
 	local data = loadData()
 	local floorCfg = data.floorList[1]
-	local layout = DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds)
+	local layout = DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds, {
+		bossArenaDiameter = floorCfg.bossArenaDiameter,
+		portalToBossDist = floorCfg.portalToBossDist,
+	})
 
 	t.test("spawns the B1F mob pool inside the field and skips unknown monsters", function()
 		local poolSnapshot = {

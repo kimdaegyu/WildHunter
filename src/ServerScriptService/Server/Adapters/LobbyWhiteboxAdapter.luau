@@ -9,11 +9,13 @@ local Workspace = game:GetService("Workspace")
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
+local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
 local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
+local TerrainFloorProbe = require(script.Parent.Parent.Core.TerrainFloorProbe)
 
 local LobbyWhiteboxAdapter = {}
 
@@ -569,14 +571,64 @@ local function buildWhiteboxTemplate(
 	return model
 end
 
-local function buildPlaza(folder: Folder, config: LobbyLayoutRules.LobbyLayoutConfig)
+local function buildPlaza(folder: Folder, config: LobbyLayoutRules.LobbyLayoutConfig, hasTerrainFloor: boolean)
 	local groundY = config.groundY or 0
+	if hasTerrainFloor then
+		local half = EnvironmentRules.DEFAULT_WORLD_SIZE * 0.5
+		local thick = 4
+		local height = 28
+		local wallY = groundY + height * 0.5
+		local span = EnvironmentRules.DEFAULT_WORLD_SIZE + thick * 2
+		local walls = {
+			{
+				name = "LobbyWallNorth",
+				size = Vector3.new(span, height, thick),
+				cframe = CFrame.new(0, wallY, -half - thick * 0.5),
+			},
+			{
+				name = "LobbyWallSouth",
+				size = Vector3.new(span, height, thick),
+				cframe = CFrame.new(0, wallY, half + thick * 0.5),
+			},
+			{
+				name = "LobbyWallEast",
+				size = Vector3.new(thick, height, EnvironmentRules.DEFAULT_WORLD_SIZE),
+				cframe = CFrame.new(half + thick * 0.5, wallY, 0),
+			},
+			{
+				name = "LobbyWallWest",
+				size = Vector3.new(thick, height, EnvironmentRules.DEFAULT_WORLD_SIZE),
+				cframe = CFrame.new(-half - thick * 0.5, wallY, 0),
+			},
+		}
+		for _, spec in walls do
+			local wall = makePart({
+				name = spec.name,
+				size = spec.size,
+				cframe = spec.cframe,
+				color = PLAZA_COLOR,
+				parent = folder,
+				transparency = 1,
+				canCollide = true,
+			})
+			wall.CanQuery = false
+			wall.CanTouch = false
+			wall.CastShadow = false
+		end
+		return
+	end
+
 	-- Reach the outer plot edge so a blank baseplate has no floor gap around the plaza.
 	local radius = config.plotCenterDist + config.plotSideLength
+	local layers = EnvironmentRules.LOBBY_FLOOR_LAYERS
 	makePart({
 		name = "Lobby_Plaza",
-		size = Vector3.new(1, radius * 2, radius * 2),
-		cframe = CFrame.new(0, groundY - 0.5, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		size = Vector3.new(layers.plazaThickness, radius * 2, radius * 2),
+		cframe = CFrame.new(
+			0,
+			EnvironmentRules.computeSlabCenterY(groundY, layers.plazaTopOffset, layers.plazaThickness),
+			0
+		) * CFrame.Angles(0, 0, math.rad(90)),
 		color = PLAZA_COLOR,
 		material = Enum.Material.Slate,
 		shape = Enum.PartType.Cylinder,
@@ -831,7 +883,8 @@ local function placePlot(
 	folder: Folder,
 	plot: LobbyLayoutRules.PlotTransform,
 	side: number,
-	autoRadius: number
+	autoRadius: number,
+	hasTerrainFloor: boolean
 )
 	local clone = template:Clone()
 	clone.Name = string.format("Plot_%02d", plot.slotIndex)
@@ -842,6 +895,11 @@ local function placePlot(
 	local ground = clone:FindFirstChild("PlotGround")
 	if ground ~= nil and ground:IsA("BasePart") and ground:FindFirstChild(FENCE_MOUNT_NAME) == nil then
 		addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, ground.Size.Y / 2, 0))
+	end
+	if hasTerrainFloor and ground ~= nil and ground:IsA("BasePart") then
+		ground.Transparency = 1
+		ground.CanCollide = false
+		ground.CastShadow = false
 	end
 
 	local center = plot.plotCenter
@@ -882,7 +940,9 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	local autoRadius = readConstOptional(rows, "DummyAutoRadiusStuds", 5)
 	local plots = LobbyLayoutRules.computeAllPlots(config)
 	local folder = ensureLobbyFolder()
-	buildPlaza(folder, config)
+	local hasTerrainFloor = TerrainFloorProbe.hasFloorAt(config.groundY or 0)
+	folder:SetAttribute("HasTerrainFloor", hasTerrainFloor)
+	buildPlaza(folder, config, hasTerrainFloor)
 	buildPortal(folder, config.groundY or 0)
 
 	local prefabs = ensureFolder(ServerStorage, "Prefabs")
@@ -898,7 +958,7 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	end
 
 	for _, plot in plots do
-		placePlot(template, folder, plot, config.plotSideLength, autoRadius)
+		placePlot(template, folder, plot, config.plotSideLength, autoRadius, hasTerrainFloor)
 	end
 	folder:SetAttribute("LobbyMaxPlayers", config.maxPlayers)
 

@@ -842,12 +842,22 @@ local function stepProjectiles(
 	swarm.projectiles = remaining
 end
 
+local function layoutForFloor(
+	floorCfg: DungeonTableLoader.FloorConfig,
+	data: DungeonTableLoader.LoadedDungeonData
+): DungeonLayoutRules.FloorLayout
+	return DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds, {
+		bossArenaDiameter = floorCfg.bossArenaDiameter,
+		portalToBossDist = floorCfg.portalToBossDist,
+	})
+end
+
 local function spawnFromPool(
 	floorCfg: DungeonTableLoader.FloorConfig,
 	data: DungeonTableLoader.LoadedDungeonData,
 	pool: { DungeonTableLoader.MobSpawnEntry }
 ): FloorMobSwarmState
-	local layout = DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds)
+	local layout = layoutForFloor(floorCfg, data)
 	local monsterIds: { number } = {}
 	for _, entry in pool do
 		if data.monstersById[entry.monsterId] ~= nil and entry.count > 0 then
@@ -970,7 +980,7 @@ function FieldMobDomain.stepSwarm(
 	rng: () -> number
 ): (FloorMobSwarmState, { MobAttackEvent }, { MobProjectileEvent })
 	local stepDt = if isFinite(dt) then math.clamp(dt, 0, 0.5) else 0
-	local layout = DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds)
+	local layout = layoutForFloor(floorCfg, data)
 	local nextSwarm = copySwarm(swarm)
 	local attacks: { MobAttackEvent } = {}
 	local projectileEvents: { MobProjectileEvent } = {}

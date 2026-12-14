@@ -50,6 +50,9 @@ end
 return function(t: any)
 	local assert = t.assert
 	local data = loadData()
+	-- The sheet's B1 row is Solo. These cases exercise a shared room, so the fixture promotes that row.
+	data.floorsByNumber[1].entryMode = "Party"
+	data.floorList[1].entryMode = "Party"
 
 	local function mustWorld(ok: boolean, value: any): any
 		if not ok or type(value) ~= "table" then
@@ -92,30 +95,39 @@ return function(t: any)
 		assert.deepEqual(world, before)
 	end
 
-	t.test("builds every floor from the first mob and the boss base HP", function()
+	t.test("builds a floor instance from the first mob and the boss base HP", function()
 		local world = DungeonRuntimeDomain.createWorld(data)
-		local count = 0
-		for floorNumber, floorState in world.floors do
-			count += 1
-			assert.equal(floorState.floor, floorNumber)
-			assert.equal(floorState.boss.phase, "Idle")
-			assert.equal(floorState.boss.hp, 4500)
-			assert.equal(floorState.boss.maxHp, 4500)
-			assert.equal(floorState.session.bossScaling.baseMaxHp, 4500)
-			assert.equal(floorState.bossRespawnAt, nil)
-			assert.equal(floorState.boss.parts.Tail.threshold, 1125)
-			assert.falsy(floorState.boss.parts.Tail.broken)
-		end
-		assert.equal(count, 15)
-		assert.equal(world.floors[1].session.fieldMobScaling.baseMaxHp, 120)
-		assert.equal(world.floors[3].session.fieldMobScaling.baseMaxHp, 240)
+		assert.equal(next(world.floors), nil)
 		assert.equal(next(world.playerFloor), nil)
+		assert.equal(next(world.memberOwner), nil)
+
+		local entered = mustWorld(enter(world, 1, 1, 1, 0))
+		local floorState = entered.floors[1]
+		assert.equal(floorState.floor, 1)
+		assert.equal(floorState.ownerUserId, 1)
+		assert.equal(floorState.originY, -500)
+		assert.equal(floorState.entryMode, "Party")
+		assert.equal(floorState.boss.phase, "Idle")
+		assert.equal(floorState.boss.hp, 4500)
+		assert.equal(floorState.boss.maxHp, 4500)
+		assert.equal(floorState.session.bossScaling.baseMaxHp, 4500)
+		assert.equal(floorState.bossRespawnAt, nil)
+		assert.equal(floorState.boss.parts.Tail.threshold, 1125)
+		assert.falsy(floorState.boss.parts.Tail.broken)
+		assert.equal(floorState.session.fieldMobScaling.baseMaxHp, 120)
+
+		local third = mustWorld(enter(DungeonRuntimeDomain.createWorld(data), 3, 3, 3, 0))
+		assert.equal(third.floors[3].session.fieldMobScaling.baseMaxHp, 240)
+		assert.equal(third.floors[3].floor, 3)
 
 		local bareFloor = {
 			floor = 1,
 			nameKey = "Dungeon.Floor1.Name",
 			unlockHunterLv = 1,
-			originY = -500,
+			originY = 0,
+			entryMode = "Party",
+			bossArenaDiameter = 200,
+			portalToBossDist = 180,
 			maxPlayers = 4,
 			mobPool = {},
 			mobRespawnSec = 5,
@@ -123,7 +135,7 @@ return function(t: any)
 			bossRespawnSec = 30,
 			hpMults = { [1] = 1, [2] = 1.7, [3] = 2.4, [4] = 3.2 },
 		}
-		local bare = DungeonRuntimeDomain.createWorld({
+		local bareData = {
 			scaleDownDelaySec = 10,
 			dungeonSizeStuds = 500,
 			floorsByNumber = { [1] = bareFloor },
@@ -131,7 +143,12 @@ return function(t: any)
 			monstersById = data.monstersById,
 			bossPartsByMonsterId = data.bossPartsByMonsterId,
 			bossPatternsByMonsterId = data.bossPatternsByMonsterId,
-		})
+			mobWeaponsById = {},
+			useTempCombatPrefabs = false,
+			tempSwarmTestCount = 0,
+		}
+		local bareWorld = DungeonRuntimeDomain.createWorld(bareData)
+		local bare = mustWorld(DungeonRuntimeDomain.enterFloor(bareWorld, bareData, 1, 1, 1, 0))
 		assert.equal(bare.floors[1].session.fieldMobScaling.maxHp, 100)
 		assert.equal(bare.floors[1].boss.maxHp, 4500)
 	end)
@@ -150,12 +167,13 @@ return function(t: any)
 
 		local allowed = mustWorld(enter(empty, 1, 5, 5, 0))
 		assert.equal(allowed.playerFloor[1], 5)
-		assert.equal(flagCount(allowed.floors[5].session.dungeonPlayers), 1)
+		assert.equal(allowed.floors[1].floor, 5)
+		assert.equal(flagCount(allowed.floors[1].session.dungeonPlayers), 1)
 		assertUntouched(empty, before)
 
 		local again = mustWorld(enter(allowed, 1, 5, 1, 10))
 		assert.equal(again.playerFloor[1], 5)
-		assert.equal(flagCount(again.floors[5].session.dungeonPlayers), 1)
+		assert.equal(flagCount(again.floors[1].session.dungeonPlayers), 1)
 		local busyOk, busyReason = enter(allowed, 1, 2, 99, 0)
 		assert.falsy(busyOk)
 		assert.equal(busyReason, "AlreadyInDungeon")
@@ -163,7 +181,7 @@ return function(t: any)
 
 		local left = DungeonRuntimeDomain.leaveFloor(allowed, data, 1, 0)
 		assert.equal(left.playerFloor[1], nil)
-		assert.equal(flagCount(left.floors[5].session.dungeonPlayers), 0)
+		assert.equal(left.floors[1], nil)
 		local moved = mustWorld(enter(left, 1, 2, 2, 1))
 		assert.equal(moved.playerFloor[1], 2)
 
@@ -409,13 +427,8 @@ return function(t: any)
 
 		local left = DungeonRuntimeDomain.leaveFloor(cracked.nextWorld, data, 1, 4)
 		assert.equal(left.playerFloor[1], nil)
-		assert.equal(flagCount(left.floors[1].session.dungeonPlayers), 0)
-		assert.falsy(left.floors[1].session.barrierActive)
-		assert.equal(left.floors[1].boss.phase, "Idle")
-		assert.equal(left.floors[1].boss.hp, left.floors[1].boss.maxHp)
-		assert.falsy(left.floors[1].boss.parts.Tail.broken)
-		assert.equal(left.floors[1].threatByUserId[1], nil)
-		assert.equal(left.floors[1].bossRespawnAt, nil)
+		assert.equal(left.memberOwner[1], nil)
+		assert.equal(left.floors[1], nil)
 	end)
 
 	t.test("picks a target and pattern, then fires hit markers on the pattern clock", function()
@@ -517,5 +530,60 @@ return function(t: any)
 		assert.truthy(broken.triggeredPartBreakStagger)
 		assert.equal(broken.nextWorld.floors[1].boss.phase, "PartBreak")
 		assert.equal(broken.hunterExpReward, 0)
+	end)
+
+	t.test("places a dungeon on the creator slot and keeps solo rooms private", function()
+		local slotOne =
+			mustWorld(DungeonRuntimeDomain.createInstance(DungeonRuntimeDomain.createWorld(data), data, 11, 1, 1, 1, 0))
+		assert.equal(slotOne.floors[11].originY, -500)
+		assert.equal(slotOne.memberOwner[11], 11)
+		local slotThree =
+			mustWorld(DungeonRuntimeDomain.createInstance(DungeonRuntimeDomain.createWorld(data), data, 13, 3, 1, 1, 0))
+		assert.equal(slotThree.floors[13].originY, -1500)
+		assert.equal(slotThree.floors[13].floor, 1)
+
+		local joined = mustWorld(DungeonRuntimeDomain.joinInstance(slotOne, data, 12, 11, 1, 1))
+		assert.equal(joined.memberOwner[12], 11)
+		assert.equal(joined.playerFloor[12], 1)
+		assert.equal(flagCount(joined.floors[11].session.dungeonPlayers), 2)
+
+		local soloFloor = {
+			floor = 1,
+			nameKey = "Dungeon.Floor1.Name",
+			unlockHunterLv = 1,
+			originY = 0,
+			entryMode = "Solo",
+			bossArenaDiameter = 200,
+			portalToBossDist = 180,
+			maxPlayers = 4,
+			mobPool = data.floorList[1].mobPool,
+			mobRespawnSec = 5,
+			bossMonsterId = 101,
+			bossRespawnSec = 30,
+			hpMults = data.floorList[1].hpMults,
+		}
+		local soloData = {
+			scaleDownDelaySec = data.scaleDownDelaySec,
+			dungeonSizeStuds = data.dungeonSizeStuds,
+			floorsByNumber = { [1] = soloFloor },
+			floorList = { soloFloor },
+			monstersById = data.monstersById,
+			bossPartsByMonsterId = data.bossPartsByMonsterId,
+			bossPatternsByMonsterId = data.bossPatternsByMonsterId,
+			mobWeaponsById = data.mobWeaponsById,
+			useTempCombatPrefabs = data.useTempCombatPrefabs,
+			tempSwarmTestCount = data.tempSwarmTestCount,
+		}
+		local solo = mustWorld(
+			DungeonRuntimeDomain.createInstance(DungeonRuntimeDomain.createWorld(soloData), soloData, 4, 2, 1, 1, 0)
+		)
+		assert.equal(solo.floors[4].originY, -1000)
+		assert.equal(solo.floors[4].session.maxPlayers, 1)
+		local rejectedOk, rejected = DungeonRuntimeDomain.joinInstance(solo, soloData, 5, 4, 1, 1)
+		assert.falsy(rejectedOk)
+		assert.equal(rejected, "SoloInstance")
+		local invalidOk, invalidSlot = DungeonRuntimeDomain.createInstance(solo, soloData, 6, 0, 1, 1, 0)
+		assert.falsy(invalidOk)
+		assert.equal(invalidSlot, "InvalidSlot")
 	end)
 end

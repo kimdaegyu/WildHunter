@@ -75,11 +75,16 @@ export type MatDropEntry = {
 	chance: number,
 }
 
+export type DungeonEntryMode = "Solo" | "Party"
+
 export type FloorConfig = {
 	floor: number,
 	nameKey: string,
 	unlockHunterLv: number,
 	originY: number,
+	entryMode: DungeonEntryMode,
+	bossArenaDiameter: number,
+	portalToBossDist: number,
 	maxPlayers: number,
 	mobPool: { MobSpawnEntry },
 	mobRespawnSec: number,
@@ -268,6 +273,24 @@ local PATTERN_CATEGORIES: { string } = { "Melee", "Charge", "LeapSlam", "AoE", "
 local TELEGRAPH_SHAPES: { string } = { "Circle", "Cone", "Line", "Ring" }
 local IMPACT_TYPES: { string } = { "Flinch", "Knockback", "Launch", "Knockdown", "RoarStun" }
 local SHAKE_PRESETS: { string } = { "None", "Light", "Medium", "Heavy", "Ultra" }
+
+local ENTRY_MODES: { [string]: DungeonEntryMode } = {
+	Solo = "Solo",
+	Party = "Party",
+	["개인용"] = "Solo",
+	["파티용"] = "Party",
+}
+
+local function readEntryMode(row: { [string]: string }): DungeonEntryMode
+	local raw = row.EntryMode
+	if type(raw) == "string" then
+		local mode = ENTRY_MODES[raw]
+		if mode ~= nil then
+			return mode
+		end
+	end
+	return "Party"
+end
 
 local function readBool(row: { [string]: string }, key: string): boolean
 	local value = row[key]
@@ -522,17 +545,21 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		local maxPlayers = readNumber(row, "MaxPlayers")
 		local bossMonsterId = readNumber(row, "BossMonsterId")
 		if floor ~= nil and nameKey ~= nil and unlockHunterLv ~= nil and maxPlayers ~= nil and bossMonsterId ~= nil then
-			local originY = readNumber(row, "OriginY")
 			local mobRespawnSec = readNumber(row, "MobRespawnSec")
 			local bossRespawnSec = readNumber(row, "BossRespawnSec")
 			local hp2 = readNumber(row, "HpMult2P")
 			local hp3 = readNumber(row, "HpMult3P")
 			local hp4 = readNumber(row, "HpMult4P")
+			local diameter = readNumber(row, "BossArenaDiameter")
+			local portalDist = readNumber(row, "PortalToBossDist")
 			floorsByNumber[floor] = {
 				floor = floor,
 				nameKey = nameKey,
 				unlockHunterLv = unlockHunterLv,
-				originY = if originY ~= nil then originY else -dungeonSizeStuds * floor,
+				originY = 0,
+				entryMode = readEntryMode(row),
+				bossArenaDiameter = if diameter ~= nil and diameter > 0 then diameter else 200,
+				portalToBossDist = if portalDist ~= nil and portalDist > 0 then portalDist else 180,
 				maxPlayers = maxPlayers,
 				mobPool = parseMobPool(row.MobPool),
 				mobRespawnSec = if mobRespawnSec ~= nil then mobRespawnSec else 0,

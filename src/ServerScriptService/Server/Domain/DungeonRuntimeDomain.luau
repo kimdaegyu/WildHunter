@@ -10,6 +10,9 @@ local configFolder = if gameRoot then gameRoot.ReplicatedStorage.Shared.Config e
 local DungeonSessionRules = if rulesFolder
 	then require(rulesFolder.DungeonSessionRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/DungeonSessionRules")
+local DungeonLayoutRules = if rulesFolder
+	then require(rulesFolder.DungeonLayoutRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
 local BossCombatFSM = if rulesFolder
 	then require(rulesFolder.BossCombatFSM)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossCombatFSM")
@@ -24,6 +27,9 @@ local DungeonRuntimeDomain = {}
 
 export type FloorRuntimeState = {
 	floor: number,
+	ownerUserId: number,
+	originY: number,
+	entryMode: DungeonTableLoader.DungeonEntryMode,
 	session: DungeonSessionRules.DungeonSessionState,
 	boss: BossCombatFSM.BossState,
 	bossTargetUserId: number?,
@@ -35,6 +41,7 @@ export type FloorRuntimeState = {
 export type DungeonWorldState = {
 	floors: { [number]: FloorRuntimeState },
 	playerFloor: { [number]: number },
+	memberOwner: { [number]: number },
 }
 
 export type PlayerCandidateInput = {
@@ -239,6 +246,9 @@ end
 local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 	return {
 		floor = floorState.floor,
+		ownerUserId = floorState.ownerUserId,
+		originY = floorState.originY,
+		entryMode = floorState.entryMode,
 		session = copySession(floorState.session),
 		boss = copyBoss(floorState.boss),
 		bossTargetUserId = floorState.bossTargetUserId,
@@ -257,9 +267,14 @@ local function copyWorld(world: DungeonWorldState): DungeonWorldState
 	for userId, floorNumber in world.playerFloor do
 		playerFloor[userId] = floorNumber
 	end
+	local memberOwner: { [number]: number } = {}
+	for userId, ownerId in world.memberOwner do
+		memberOwner[userId] = ownerId
+	end
 	return {
 		floors = floors,
 		playerFloor = playerFloor,
+		memberOwner = memberOwner,
 	}
 end
 
@@ -426,31 +441,186 @@ local function brokenPartFlags(boss: BossCombatFSM.BossState): { [string]: boole
 	return flags
 end
 
+local function sessionCap(floorCfg: DungeonTableLoader.FloorConfig): number
+	if floorCfg.entryMode == "Solo" then
+		return 1
+	end
+	local cap = floorCfg.maxPlayers
+	if cap ~= cap or cap < 1 or cap >= math.huge then
+		return 1
+	end
+	return math.floor(cap)
+end
+
+local function makeRuntime(
+	data: DungeonTableLoader.LoadedDungeonData,
+	floorCfg: DungeonTableLoader.FloorConfig,
+	ownerUserId: number,
+	originY: number
+): FloorRuntimeState
+	local monster = data.monstersById[floorCfg.bossMonsterId]
+	local bossHp = if monster ~= nil then monster.baseHp else 0
+	return {
+		floor = floorCfg.floor,
+		ownerUserId = ownerUserId,
+		originY = originY,
+		entryMode = floorCfg.entryMode,
+		session = DungeonSessionRules.createSession(
+			floorCfg.floor,
+			sessionCap(floorCfg),
+			data.scaleDownDelaySec,
+			fieldMobBaseHp(data, floorCfg),
+			bossHp
+		),
+		boss = freshBoss(data, floorCfg.bossMonsterId, bossHp),
+		bossTargetUserId = nil,
+		bossRespawnAt = nil,
+		threatByUserId = {},
+		patternCooldownUntil = {},
+	}
+end
+
+local function memberRuntime(world: DungeonWorldState, userId: number): (number?, FloorRuntimeState?)
+	local ownerId = world.memberOwner[userId]
+	if ownerId == nil then
+		return nil, nil
+	end
+	local runtime = world.floors[ownerId]
+	if runtime == nil then
+		return nil, nil
+	end
+	return ownerId, runtime
+end
+
+local function hunterCanEnter(floorCfg: DungeonTableLoader.FloorConfig, hunterLevel: number): boolean
+	return type(hunterLevel) == "number"
+		and hunterLevel == hunterLevel
+		and hunterLevel < math.huge
+		and hunterLevel >= floorCfg.unlockHunterLv
+end
+
 function DungeonRuntimeDomain.createWorld(data: DungeonTableLoader.LoadedDungeonData): DungeonWorldState
-	local floors: { [number]: FloorRuntimeState } = {}
-	for _, floorCfg in data.floorList do
-		local monster = data.monstersById[floorCfg.bossMonsterId]
-		local bossHp = if monster ~= nil then monster.baseHp else 0
-		floors[floorCfg.floor] = {
-			floor = floorCfg.floor,
-			session = DungeonSessionRules.createSession(
-				floorCfg.floor,
-				floorCfg.maxPlayers,
-				data.scaleDownDelaySec,
-				fieldMobBaseHp(data, floorCfg),
-				bossHp
-			),
-			boss = freshBoss(data, floorCfg.bossMonsterId, bossHp),
-			bossTargetUserId = nil,
-			bossRespawnAt = nil,
-			threatByUserId = {},
-			patternCooldownUntil = {},
-		}
+	local floorCount = #data.floorList
+	if floorCount < 0 then
+		error("DungeonRuntimeDomain.createWorld requires loaded floor content")
 	end
 	return {
-		floors = floors,
+		floors = {},
 		playerFloor = {},
+		memberOwner = {},
 	}
+end
+
+function DungeonRuntimeDomain.createInstance(
+	world: DungeonWorldState,
+	data: DungeonTableLoader.LoadedDungeonData,
+	userId: number,
+	slotIndex: number,
+	floorNumber: number,
+	hunterLevel: number,
+	now: number
+): (boolean, DungeonWorldState | string)
+	local floorCfg = data.floorsByNumber[floorNumber]
+	if floorCfg == nil then
+		return false, "InvalidFloor"
+	end
+	local originY = DungeonLayoutRules.originYForSlot(slotIndex)
+	if originY == nil then
+		return false, "InvalidSlot"
+	end
+	if not hunterCanEnter(floorCfg, hunterLevel) then
+		return false, "HunterLevelTooLow"
+	end
+
+	local owned = world.floors[userId]
+	if owned ~= nil and owned.floor == floorNumber then
+		if world.memberOwner[userId] == userId then
+			return true, copyWorld(world)
+		end
+		if world.memberOwner[userId] ~= nil then
+			return false, "AlreadyInDungeon"
+		end
+		return DungeonRuntimeDomain.joinInstance(world, data, userId, userId, hunterLevel, now)
+	end
+	if world.memberOwner[userId] ~= nil then
+		return false, "AlreadyInDungeon"
+	end
+	if owned ~= nil then
+		return false, "InstanceOccupied"
+	end
+
+	local nextWorld = copyWorld(world)
+	local runtime = makeRuntime(data, floorCfg, userId, originY)
+	local joined = DungeonSessionRules.joinDungeon(runtime.session, userId, now, floorCfg.hpMults)
+	if type(joined) == "string" then
+		return false, joined
+	end
+	runtime.session = joined
+	nextWorld.floors[userId] = runtime
+	nextWorld.memberOwner[userId] = userId
+	nextWorld.playerFloor[userId] = floorNumber
+	return true, nextWorld
+end
+
+function DungeonRuntimeDomain.joinInstance(
+	world: DungeonWorldState,
+	data: DungeonTableLoader.LoadedDungeonData,
+	userId: number,
+	ownerUserId: number,
+	hunterLevel: number,
+	now: number
+): (boolean, DungeonWorldState | string)
+	local runtime = world.floors[ownerUserId]
+	if runtime == nil then
+		return false, "InvalidFloor"
+	end
+	local floorCfg = data.floorsByNumber[runtime.floor]
+	if floorCfg == nil then
+		return false, "InvalidFloor"
+	end
+	local currentOwner = world.memberOwner[userId]
+	if currentOwner == ownerUserId then
+		return true, copyWorld(world)
+	end
+	if currentOwner ~= nil then
+		return false, "AlreadyInDungeon"
+	end
+	if runtime.entryMode ~= "Party" and userId ~= ownerUserId then
+		return false, "SoloInstance"
+	end
+	if not hunterCanEnter(floorCfg, hunterLevel) then
+		return false, "HunterLevelTooLow"
+	end
+
+	local joined = DungeonSessionRules.joinDungeon(runtime.session, userId, now, floorCfg.hpMults)
+	if type(joined) == "string" then
+		return false, joined
+	end
+	local nextWorld = copyWorld(world)
+	nextWorld.floors[ownerUserId].session = joined
+	nextWorld.memberOwner[userId] = ownerUserId
+	nextWorld.playerFloor[userId] = runtime.floor
+	return true, nextWorld
+end
+
+function DungeonRuntimeDomain.dissolveInstance(
+	world: DungeonWorldState,
+	ownerUserId: number
+): (DungeonWorldState, { number })
+	local nextWorld = copyWorld(world)
+	local ejected: { number } = {}
+	if nextWorld.floors[ownerUserId] == nil then
+		return nextWorld, ejected
+	end
+	for userId, ownerId in nextWorld.memberOwner do
+		if ownerId == ownerUserId then
+			table.insert(ejected, userId)
+			nextWorld.memberOwner[userId] = nil
+			nextWorld.playerFloor[userId] = nil
+		end
+	end
+	nextWorld.floors[ownerUserId] = nil
+	return nextWorld, ejected
 end
 
 function DungeonRuntimeDomain.enterFloor(
@@ -459,31 +629,43 @@ function DungeonRuntimeDomain.enterFloor(
 	userId: number,
 	floorNumber: number,
 	hunterLevel: number,
-	now: number
+	now: number,
+	slotIndex: number?
 ): (boolean, DungeonWorldState | string)
 	local floorCfg = data.floorsByNumber[floorNumber]
-	if floorCfg == nil or world.floors[floorNumber] == nil then
+	if floorCfg == nil then
 		return false, "InvalidFloor"
 	end
-	if world.playerFloor[userId] == floorNumber then
-		return true, copyWorld(world)
-	end
-	if world.playerFloor[userId] ~= nil then
+	local _, currentRuntime = memberRuntime(world, userId)
+	if currentRuntime ~= nil then
+		if currentRuntime.floor == floorNumber then
+			return true, copyWorld(world)
+		end
 		return false, "AlreadyInDungeon"
 	end
-	if type(hunterLevel) ~= "number" or hunterLevel < floorCfg.unlockHunterLv then
+	if not hunterCanEnter(floorCfg, hunterLevel) then
 		return false, "HunterLevelTooLow"
 	end
 
-	local joined = DungeonSessionRules.joinDungeon(world.floors[floorNumber].session, userId, now, floorCfg.hpMults)
-	if type(joined) == "string" then
-		return false, joined
+	local bestOwner: number? = nil
+	local sawParty = false
+	for ownerId, runtime in world.floors do
+		if runtime.floor == floorNumber and runtime.entryMode == "Party" then
+			sawParty = true
+			local count = countFlags(runtime.session.dungeonPlayers)
+			if count > 0 and count < runtime.session.maxPlayers and (bestOwner == nil or ownerId < bestOwner) then
+				bestOwner = ownerId
+			end
+		end
 	end
-
-	local nextWorld = copyWorld(world)
-	nextWorld.playerFloor[userId] = floorNumber
-	nextWorld.floors[floorNumber].session = joined :: DungeonSessionRules.DungeonSessionState
-	return true, nextWorld
+	if bestOwner ~= nil then
+		return DungeonRuntimeDomain.joinInstance(world, data, userId, bestOwner, hunterLevel, now)
+	end
+	if sawParty then
+		return false, "DungeonFull"
+	end
+	local slot = if slotIndex ~= nil then slotIndex else 1
+	return DungeonRuntimeDomain.createInstance(world, data, userId, slot, floorNumber, hunterLevel, now)
 end
 
 function DungeonRuntimeDomain.leaveFloor(
@@ -492,17 +674,17 @@ function DungeonRuntimeDomain.leaveFloor(
 	userId: number,
 	now: number
 ): DungeonWorldState
-	local floorNumber = world.playerFloor[userId]
+	local ownerId, runtime = memberRuntime(world, userId)
 	local nextWorld = copyWorld(world)
-	if floorNumber == nil then
+	if ownerId == nil or runtime == nil then
 		return nextWorld
 	end
 	nextWorld.playerFloor[userId] = nil
+	nextWorld.memberOwner[userId] = nil
 
-	local floorCfg = data.floorsByNumber[floorNumber]
-	local runtime = world.floors[floorNumber]
-	local nextFloor = nextWorld.floors[floorNumber]
-	if floorCfg == nil or runtime == nil or nextFloor == nil then
+	local floorCfg = data.floorsByNumber[runtime.floor]
+	local nextFloor = nextWorld.floors[ownerId]
+	if floorCfg == nil or nextFloor == nil then
 		return nextWorld
 	end
 
@@ -513,6 +695,10 @@ function DungeonRuntimeDomain.leaveFloor(
 	nextFloor.threatByUserId[userId] = nil
 	if nextFloor.bossTargetUserId == userId then
 		nextFloor.bossTargetUserId = nil
+	end
+	if countFlags(nextSession.dungeonPlayers) == 0 then
+		nextWorld.floors[ownerId] = nil
+		return nextWorld
 	end
 	if zoneShouldReset(wasActive, wasInZone, nextSession) then
 		resetEncounterBoss(nextFloor, data, floorCfg)
@@ -528,13 +714,12 @@ function DungeonRuntimeDomain.enterBossZone(
 	userId: number,
 	now: number
 ): (boolean, DungeonWorldState | string)
-	local floorNumber = world.playerFloor[userId]
-	if floorNumber == nil then
+	local ownerId, runtime = memberRuntime(world, userId)
+	if ownerId == nil or runtime == nil then
 		return false, "NotInDungeon"
 	end
-	local floorCfg = data.floorsByNumber[floorNumber]
-	local runtime = world.floors[floorNumber]
-	if floorCfg == nil or runtime == nil then
+	local floorCfg = data.floorsByNumber[runtime.floor]
+	if floorCfg == nil then
 		return false, "NotInDungeon"
 	end
 
@@ -552,7 +737,7 @@ function DungeonRuntimeDomain.enterBossZone(
 	end
 
 	local nextWorld = copyWorld(world)
-	local nextFloor = nextWorld.floors[floorNumber]
+	local nextFloor = nextWorld.floors[ownerId]
 	nextFloor.session = session
 	nextFloor.boss = syncBossHp(runtime.boss, session.bossScaling)
 	return true, nextWorld
@@ -564,13 +749,12 @@ function DungeonRuntimeDomain.leaveBossZone(
 	userId: number,
 	now: number
 ): (boolean, DungeonWorldState | string)
-	local floorNumber = world.playerFloor[userId]
-	if floorNumber == nil then
+	local ownerId, runtime = memberRuntime(world, userId)
+	if ownerId == nil or runtime == nil then
 		return false, "NotInDungeon"
 	end
-	local floorCfg = data.floorsByNumber[floorNumber]
-	local runtime = world.floors[floorNumber]
-	if floorCfg == nil or runtime == nil then
+	local floorCfg = data.floorsByNumber[runtime.floor]
+	if floorCfg == nil then
 		return false, "NotInDungeon"
 	end
 
@@ -581,7 +765,7 @@ function DungeonRuntimeDomain.leaveBossZone(
 
 	local session = left :: DungeonSessionRules.DungeonSessionState
 	local nextWorld = copyWorld(world)
-	local nextFloor = nextWorld.floors[floorNumber]
+	local nextFloor = nextWorld.floors[ownerId]
 	nextFloor.session = session
 	local wasActive = runtime.session.bossEncounterActive
 	local wasInZone = runtime.session.bossZonePlayers[userId] == true
@@ -603,13 +787,12 @@ function DungeonRuntimeDomain.applyBossHit(
 	cmd: BossHitCommand,
 	now: number
 ): BossHitOutcome
-	local floorNumber = world.playerFloor[cmd.userId]
-	if floorNumber == nil then
+	local ownerId, runtime = memberRuntime(world, cmd.userId)
+	if ownerId == nil or runtime == nil then
 		return rejectedHit(world, "NotInDungeon")
 	end
-	local floorCfg = data.floorsByNumber[floorNumber]
-	local runtime = world.floors[floorNumber]
-	if floorCfg == nil or runtime == nil then
+	local floorCfg = data.floorsByNumber[runtime.floor]
+	if floorCfg == nil then
 		return rejectedHit(world, "NotInDungeon")
 	end
 	if runtime.boss.phase == "Dead" then
@@ -629,7 +812,7 @@ function DungeonRuntimeDomain.applyBossHit(
 	}, partsById(data, floorCfg.bossMonsterId))
 
 	local nextWorld = copyWorld(world)
-	local nextFloor = nextWorld.floors[floorNumber]
+	local nextFloor = nextWorld.floors[ownerId]
 	local session = copySession(runtime.session)
 	session.bossScaling.currentHp = hitResult.state.hp
 	nextFloor.boss = hitResult.state
@@ -683,13 +866,12 @@ function DungeonRuntimeDomain.onPlayerDeath(
 	userId: number,
 	now: number
 ): (DungeonWorldState, DungeonSessionRules.RespawnDestination?)
-	local floorNumber = world.playerFloor[userId]
-	if floorNumber == nil then
+	local ownerId, runtime = memberRuntime(world, userId)
+	if ownerId == nil or runtime == nil then
 		return copyWorld(world), nil
 	end
-	local floorCfg = data.floorsByNumber[floorNumber]
-	local runtime = world.floors[floorNumber]
-	if floorCfg == nil or runtime == nil then
+	local floorCfg = data.floorsByNumber[runtime.floor]
+	if floorCfg == nil then
 		return copyWorld(world), nil
 	end
 
@@ -697,7 +879,7 @@ function DungeonRuntimeDomain.onPlayerDeath(
 	local wasInZone = runtime.session.bossZonePlayers[userId] == true
 	local nextSession, destination = DungeonSessionRules.onPlayerDeath(runtime.session, userId, now, floorCfg.hpMults)
 	local nextWorld = copyWorld(world)
-	local nextFloor = nextWorld.floors[floorNumber]
+	local nextFloor = nextWorld.floors[ownerId]
 	nextFloor.session = nextSession
 	nextFloor.threatByUserId[userId] = nil
 	if nextFloor.bossTargetUserId == userId then
@@ -714,21 +896,25 @@ end
 function DungeonRuntimeDomain.stepFloor(
 	world: DungeonWorldState,
 	data: DungeonTableLoader.LoadedDungeonData,
-	floorNumber: number,
+	ownerUserId: number,
 	now: number,
 	dt: number,
 	candidates: { PlayerCandidateInput },
 	rng: () -> number
 ): (DungeonWorldState, { FloorStepEvent })
+	local runtime = world.floors[ownerUserId]
+	if runtime == nil then
+		return copyWorld(world), {}
+	end
+	local floorNumber = runtime.floor
 	local floorCfg = data.floorsByNumber[floorNumber]
-	local runtime = world.floors[floorNumber]
-	if floorCfg == nil or runtime == nil then
+	if floorCfg == nil then
 		return copyWorld(world), {}
 	end
 
 	local events: { FloorStepEvent } = {}
 	local nextWorld = copyWorld(world)
-	local nextFloor = nextWorld.floors[floorNumber]
+	local nextFloor = nextWorld.floors[ownerUserId]
 	local oldScaling = runtime.session.bossScaling
 	local session = DungeonSessionRules.tick(runtime.session, now, floorCfg.hpMults)
 	local boss = runtime.boss

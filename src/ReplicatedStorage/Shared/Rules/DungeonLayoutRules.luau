@@ -38,6 +38,19 @@ export type FloorLayout = {
 	guidePathEnd: Vec3,
 }
 
+export type LayoutOptions = {
+	bossArenaDiameter: number?,
+	portalToBossDist: number?,
+}
+
+export type BorderWall = {
+	name: string,
+	center: Vec3,
+	sizeX: number,
+	sizeY: number,
+	sizeZ: number,
+}
+
 export type TelegraphShape = "Cone" | "Circle" | "Rect"
 
 export type TelegraphSpec = {
@@ -50,16 +63,27 @@ export type TelegraphSpec = {
 }
 
 local DEFAULT_SIZE = 500
-local ARENA_RADIUS = 64
+local DEFAULT_BOSS_DIAMETER = 200
+local DEFAULT_PORTAL_TO_BOSS = 180
+local PORTAL_EDGE_INSET = 40
+local BOSS_ENTRANCE_GAP = 14
+local BORDER_HEIGHT = 30
+local BORDER_THICKNESS = 10
+local SLOT_ORIGIN_STRIDE = 500
 local ARENA_INNER_MARGIN = 1
+
+DungeonLayoutRules.DEFAULT_BOSS_DIAMETER = DEFAULT_BOSS_DIAMETER
+DungeonLayoutRules.DEFAULT_PORTAL_TO_BOSS = DEFAULT_PORTAL_TO_BOSS
+DungeonLayoutRules.PORTAL_EDGE_INSET = PORTAL_EDGE_INSET
+DungeonLayoutRules.BORDER_HEIGHT = BORDER_HEIGHT
+DungeonLayoutRules.BORDER_THICKNESS = BORDER_THICKNESS
+DungeonLayoutRules.SLOT_ORIGIN_STRIDE = SLOT_ORIGIN_STRIDE
 local FALLBACK_RADIUS = 8
 local WARP_SAFE_RADIUS = 22
 local BOSS_ENTRANCE_SAFE_RADIUS = 18
 local HUNT_INSET = 10
 local HUNT_MIN_X = -150
 local HUNT_MAX_X = 150
-local HUNT_MIN_Z = 0
-local HUNT_MAX_Z = 108
 
 type PatternNumbers = {
 	shape: TelegraphShape,
@@ -114,24 +138,82 @@ local function clampSpan(low: number, high: number, limit: number): (number, num
 	return minValue, maxValue
 end
 
-function DungeonLayoutRules.computeFloorLayout(floor: number, originY: number, sizeStuds: number?): FloorLayout
+function DungeonLayoutRules.originYForSlot(slotIndex: number): number?
+	if type(slotIndex) ~= "number" or slotIndex ~= slotIndex or slotIndex <= 0 or slotIndex >= math.huge then
+		return nil
+	end
+	local whole = math.floor(slotIndex)
+	if whole ~= slotIndex or whole < 1 then
+		return nil
+	end
+	return -SLOT_ORIGIN_STRIDE * whole
+end
+
+local function layoutMetrics(options: LayoutOptions?): (number, number)
+	local diameter = DEFAULT_BOSS_DIAMETER
+	local distance = DEFAULT_PORTAL_TO_BOSS
+	if options ~= nil then
+		diameter = finitePositive(options.bossArenaDiameter, DEFAULT_BOSS_DIAMETER)
+		distance = finitePositive(options.portalToBossDist, DEFAULT_PORTAL_TO_BOSS)
+	end
+	return diameter, distance
+end
+
+function DungeonLayoutRules.computeFloorLayout(
+	floor: number,
+	originY: number,
+	sizeStuds: number?,
+	options: LayoutOptions?
+): FloorLayout
 	local size = finitePositive(sizeStuds, DEFAULT_SIZE)
 	local deckY = finiteOr(originY, 0)
 	local floorNumber = finiteOr(floor, 1)
-	local arenaZ = -110
-	local huntLimit = size * 0.5 - HUNT_INSET
+	local half = size * 0.5
+	local diameter, portalDist = layoutMetrics(options)
+	local margin = 8
+	local inset = math.min(PORTAL_EDGE_INSET, math.max(6, half * 0.16))
+	local portalZ = half - inset
+	local radius = diameter * 0.5
+	local maxRadius = math.max(4, half * 0.4)
+	if radius > maxRadius then
+		radius = maxRadius
+	end
+	local gap = math.min(BOSS_ENTRANCE_GAP, math.max(2, radius * 0.2))
+	local minCenter = -half + radius + margin
+	local maxCenter = portalZ - gap - radius - margin
+	local entranceZ = portalZ - portalDist
+	local arenaZ = entranceZ - gap - radius
+	if maxCenter < minCenter then
+		arenaZ = minCenter
+		entranceZ = math.min(portalZ - margin, arenaZ + radius + gap)
+	else
+		if arenaZ < minCenter then
+			arenaZ = minCenter
+			entranceZ = arenaZ + radius + gap
+		elseif arenaZ > maxCenter then
+			arenaZ = maxCenter
+			entranceZ = arenaZ + radius + gap
+		end
+		if entranceZ > portalZ - margin then
+			entranceZ = portalZ - margin
+			arenaZ = math.max(minCenter, entranceZ - gap - radius)
+		end
+	end
+	local spawnInset = math.min(14, radius * 0.5)
+	local huntLimit = half - HUNT_INSET
 	local huntMinX, huntMaxX = clampSpan(HUNT_MIN_X, HUNT_MAX_X, huntLimit)
-	local huntMinZ, huntMaxZ = clampSpan(HUNT_MIN_Z, HUNT_MAX_Z, huntLimit)
+	local huntMinZ, huntMaxZ =
+		clampSpan(entranceZ + BOSS_ENTRANCE_SAFE_RADIUS + 8, portalZ - WARP_SAFE_RADIUS - 8, huntLimit)
 	return {
 		floor = floorNumber,
 		originY = deckY,
 		sizeStuds = size,
 		deckCenter = { x = 0, y = deckY, z = 0 },
-		dungeonEntrance = { x = 0, y = deckY + 4, z = 140 },
+		dungeonEntrance = { x = 0, y = deckY + 4, z = portalZ },
 		bossArenaCenter = { x = 0, y = deckY, z = arenaZ },
-		bossArenaRadius = ARENA_RADIUS,
-		bossEntrance = { x = 0, y = deckY + 4, z = arenaZ + ARENA_RADIUS + 14 },
-		bossSpawn = { x = 0, y = deckY + 4, z = -124 },
+		bossArenaRadius = radius,
+		bossEntrance = { x = 0, y = deckY + 4, z = entranceZ },
+		bossSpawn = { x = 0, y = deckY + 4, z = arenaZ - spawnInset },
 		warpSafeRadius = WARP_SAFE_RADIUS,
 		fieldHuntZone = {
 			minX = huntMinX,
@@ -140,10 +222,49 @@ function DungeonLayoutRules.computeFloorLayout(floor: number, originY: number, s
 			maxZ = huntMaxZ,
 		},
 		bossEntranceSafeRadius = BOSS_ENTRANCE_SAFE_RADIUS,
-		bossGatePos = { x = 0, y = deckY, z = arenaZ + ARENA_RADIUS + 2 },
-		bossInfoSignPos = { x = -14, y = deckY, z = arenaZ + ARENA_RADIUS + 12 },
-		guidePathStart = { x = 0, y = deckY, z = 122 },
-		guidePathEnd = { x = 0, y = deckY, z = -42 },
+		bossGatePos = { x = 0, y = deckY, z = arenaZ + radius + 2 },
+		bossInfoSignPos = { x = -14, y = deckY, z = arenaZ + radius + 12 },
+		guidePathStart = { x = 0, y = deckY, z = portalZ - 18 },
+		guidePathEnd = { x = 0, y = deckY, z = entranceZ + 12 },
+	}
+end
+
+function DungeonLayoutRules.computeBorderWalls(layout: FloorLayout): { BorderWall }
+	local height = BORDER_HEIGHT
+	local thick = BORDER_THICKNESS
+	local half = finitePositive(layout.sizeStuds, DEFAULT_SIZE) * 0.5
+	local y = finiteOr(layout.originY, 0) + height * 0.5
+	local span = half * 2 + thick * 2
+	local outer = half + thick * 0.5
+	return {
+		{
+			name = "BorderNorth",
+			center = { x = 0, y = y, z = -outer },
+			sizeX = span,
+			sizeY = height,
+			sizeZ = thick,
+		},
+		{
+			name = "BorderSouth",
+			center = { x = 0, y = y, z = outer },
+			sizeX = span,
+			sizeY = height,
+			sizeZ = thick,
+		},
+		{
+			name = "BorderEast",
+			center = { x = outer, y = y, z = 0 },
+			sizeX = thick,
+			sizeY = height,
+			sizeZ = half * 2,
+		},
+		{
+			name = "BorderWest",
+			center = { x = -outer, y = y, z = 0 },
+			sizeX = thick,
+			sizeY = height,
+			sizeZ = half * 2,
+		},
 	}
 end
 

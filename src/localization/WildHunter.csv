@@ -107,6 +107,8 @@ Prompt.EnterDungeon,Enter Dungeon,,,던전 입장
 Dungeon.SelectModal.Title,Underground Dungeons,,,지하 던전
 Dungeon.SelectModal.Badge,B1F - B15F,,,B1F - B15F
 Dungeon.EnterFloor.Btn,Enter,,,입장
+Dungeon.CreateFloor.Btn,Create,,,생성
+Dungeon.JoinFloor.Btn,Join,,,참가
 Dungeon.LeaveFloor.Btn,Return to Lobby,,,로비로 귀환
 Dungeon.OpenMenu.Btn,Dungeons,,,던전
 Dungeon.LockedLv.Label,Requires Lv.{level},,,헌터 Lv.{level} 필요

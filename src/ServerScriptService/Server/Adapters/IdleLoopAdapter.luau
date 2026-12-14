@@ -1693,6 +1693,14 @@ function IdleLoopAdapter.getHunterLevel(userId: number): number
 	return wholeNumber(session.profile.hunterLevel, 1)
 end
 
+function IdleLoopAdapter.getSlotIndex(userId: number): number?
+	local slotIndex = slotState.slotByUser[userId]
+	if type(slotIndex) ~= "number" then
+		return nil
+	end
+	return slotIndex
+end
+
 function IdleLoopAdapter.canEnterDungeon(userId: number): (boolean, CageCarryRules.EntryBlockReason?)
 	local session = sessions[userId]
 	local config = requireConfig()

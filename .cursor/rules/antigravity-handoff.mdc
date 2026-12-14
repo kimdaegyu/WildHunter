@@ -1,0 +1,16 @@
+---
+description: Preserves WildHunter's Antigravity-centered harness and keeps docs/CURSOR_SOLO_PROTOCOL.md updated during Cursor solo sessions.
+alwaysApply: true
+---
+
+# Antigravity Harness Preservation & Handoff Rule
+
+When working solo in Cursor without Antigravity:
+
+1. **Read & Update Handoff Ledger**: Check `docs/CURSOR_SOLO_PROTOCOL.md` (Section 6) before starting, and update Section 6 (`6.1`–`6.4`) right after every completed task so Antigravity can seamlessly resume later.
+2. **Ticket-First (`TASK-XXX.md`)**: Before editing code for any non-trivial change, create `docs/tasks/TASK-XXX.md` from `docs/tasks/TASK-TEMPLATE.md` using the next available ID, mark `Owner: Cursor (Solo — Antigravity Review Pending)`, and flip `Status` to `DONE` upon completion.
+3. **Architecture & Harness Boundaries**:
+   - Keep `Shared/Rules/` and `Server/Domain/` 100% pure `--!strict` Luau (zero Roblox globals, deterministic injected clock/RNG).
+   - Never hardcode UI strings (use `WildHunter.csv` + `LocalizationKeys`), keep `ResponsiveCanvas` (`1920x1080`) and stud-based `BillboardGui`, and never remove `"$ignoreUnknownInstances": true` in `default.project.json`.
+   - Do not rewrite `docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/DATA_SCHEMA.md`, `docs/ASSET_SPEC.md`, `AGENTS.md`, or weaken `scripts/verify.ps1`; log any schema/design drift in `docs/CURSOR_SOLO_PROTOCOL.md` Section 6.3 for Antigravity review.
+4. **Mandatory Verification Gate**: Run `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1` (if `.xlsx`/`.csv`/atlases changed) and `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` until exit `0`. Never `git push` without explicit user instruction.

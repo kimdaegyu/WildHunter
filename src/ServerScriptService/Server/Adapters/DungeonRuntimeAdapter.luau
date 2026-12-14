@@ -19,11 +19,13 @@ local BossDropPreviewRules = require(ReplicatedStorage.Shared.Rules.BossDropPrev
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
+local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
 local LobbyBroadcastRules = require(ReplicatedStorage.Shared.Rules.LobbyBroadcastRules)
 local DataConfig = require(script.Parent.Parent.Core.DataConfig)
 local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
+local TerrainFloorProbe = require(script.Parent.Parent.Core.TerrainFloorProbe)
 local DungeonRuntimeDomain = require(script.Parent.Parent.Domain.DungeonRuntimeDomain)
 local FieldMobDomain = require(script.Parent.Parent.Domain.FieldMobDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
@@ -79,11 +81,12 @@ local C = {
 	FIELD_COLOR = Color3.fromRGB(46, 82, 58),
 	GUIDE_COLOR = Color3.fromRGB(122, 116, 104),
 	STONE_COLOR = Color3.fromRGB(96, 90, 82),
+	BORDER_GRASS = Color3.fromRGB(74, 122, 58),
 	SPARK_TEXTURE = "rbxasset://textures/particles/sparkles_main.dds",
 	SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds",
 	TELEGRAPH_BASE_THICKNESS = 0.08,
 	TELEGRAPH_FILL_THICKNESS = 0.1,
-	TELEGRAPH_BASE_TRANSPARENCY = 0.74,
+	TELEGRAPH_BASE_TRANSPARENCY = 0.4,
 	TELEGRAPH_FILL_START_TRANSPARENCY = 0.54,
 	TELEGRAPH_FILL_END_TRANSPARENCY = 0.24,
 	TELEGRAPH_HIT_TRANSPARENCY = 0.12,
@@ -167,10 +170,12 @@ type TelegraphVisual = {
 	active: boolean,
 	fillProgress: number,
 	segmentCount: number,
+	surfaceY: number,
 }
 
 type FloorVisual = {
 	model: Model,
+	ownerUserId: number,
 	layout: DungeonLayoutRules.FloorLayout,
 	barrierParts: { BasePart },
 	barrierPrefabParts: { BodyVisual },
@@ -251,6 +256,7 @@ export type BossHitTarget = {
 
 type PendingRespawn = {
 	floor: number,
+	ownerUserId: number,
 	destination: string,
 }
 
@@ -385,16 +391,24 @@ local function hitBroadcast(): RemoteEvent?
 	return ensureRemote(folder, RemoteNames.CombatHitBroadcast)
 end
 
-local function layoutFor(floorNumber: number): DungeonLayoutRules.FloorLayout?
+local function layoutFor(ownerUserId: number): DungeonLayoutRules.FloorLayout?
 	local data = dungeonData
-	if data == nil then
+	local current = world
+	if data == nil or current == nil then
 		return nil
 	end
-	local floorCfg = data.floorsByNumber[floorNumber]
+	local runtime = current.floors[ownerUserId]
+	if runtime == nil then
+		return nil
+	end
+	local floorCfg = data.floorsByNumber[runtime.floor]
 	if floorCfg == nil then
 		return nil
 	end
-	return DungeonLayoutRules.computeFloorLayout(floorNumber, floorCfg.originY, data.dungeonSizeStuds)
+	return DungeonLayoutRules.computeFloorLayout(runtime.floor, runtime.originY, data.dungeonSizeStuds, {
+		bossArenaDiameter = floorCfg.bossArenaDiameter,
+		portalToBossDist = floorCfg.portalToBossDist,
+	})
 end
 
 local function makePart(
@@ -1434,21 +1448,28 @@ local function landmarkModel(prefabName: string, pivot: CFrame, parent: Instance
 	return model
 end
 
-local function buildZoneLandmarks(visual: FloorVisual)
+local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 	local layout = visual.layout
 	local deckY = layout.originY
 	local parent = visual.model
+	local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
 
 	local warp = layout.dungeonEntrance
-	makeDisc(
-		"WarpSafePad",
-		Vector3.new(warp.x, deckY + 0.04, warp.z),
-		layout.warpSafeRadius,
-		C.EMERALD,
-		parent,
-		0.08,
-		true
-	)
+	if not hasTerrainFloor then
+		makeDisc(
+			"WarpSafePad",
+			Vector3.new(
+				warp.x,
+				EnvironmentRules.computeSlabCenterY(deckY, layers.safePadTopOffset, layers.safePadThickness),
+				warp.z
+			),
+			layout.warpSafeRadius,
+			C.EMERALD,
+			parent,
+			layers.safePadThickness,
+			true
+		)
+	end
 	local warpPivot = CFrame.new(warp.x, deckY, warp.z)
 	local warpGate = landmarkModel("Prop_DungeonWarpGate", warpPivot, parent)
 	local warpHost = firstBasePart(warpGate)
@@ -1470,26 +1491,38 @@ local function buildZoneLandmarks(visual: FloorVisual)
 	local zone = layout.fieldHuntZone
 	local width = math.max(1, zone.maxX - zone.minX)
 	local depth = math.max(1, zone.maxZ - zone.minZ)
-	makePart(
-		"FieldHuntSlab",
-		Vector3.new(width, 0.06, depth),
-		CFrame.new((zone.minX + zone.maxX) * 0.5, deckY + 0.03, (zone.minZ + zone.maxZ) * 0.5),
-		C.FIELD_COLOR,
-		parent,
-		true,
-		Enum.Material.Slate
-	)
+	if not hasTerrainFloor then
+		makePart(
+			"FieldHuntSlab",
+			Vector3.new(width, layers.fieldHuntThickness, depth),
+			CFrame.new(
+				(zone.minX + zone.maxX) * 0.5,
+				EnvironmentRules.computeSlabCenterY(deckY, layers.fieldHuntTopOffset, layers.fieldHuntThickness),
+				(zone.minZ + zone.maxZ) * 0.5
+			),
+			C.FIELD_COLOR,
+			parent,
+			true,
+			Enum.Material.Slate
+		)
+	end
 	local pathLength = math.max(1, math.abs(layout.guidePathEnd.z - layout.guidePathStart.z))
 	local pathMidZ = (layout.guidePathStart.z + layout.guidePathEnd.z) * 0.5
-	makePart(
-		"GuidePath",
-		Vector3.new(8, 0.08, pathLength),
-		CFrame.new(0, deckY + 0.04, pathMidZ),
-		C.GUIDE_COLOR,
-		parent,
-		true,
-		Enum.Material.Cobblestone
-	)
+	if not hasTerrainFloor then
+		makePart(
+			"GuidePath",
+			Vector3.new(8, layers.guidePathThickness, pathLength),
+			CFrame.new(
+				0,
+				EnvironmentRules.computeSlabCenterY(deckY, layers.guidePathTopOffset, layers.guidePathThickness),
+				pathMidZ
+			),
+			C.GUIDE_COLOR,
+			parent,
+			true,
+			Enum.Material.Cobblestone
+		)
+	end
 	local corners = {
 		Vector3.new(zone.minX, zone.minZ),
 		Vector3.new(zone.maxX, zone.minZ),
@@ -1508,15 +1541,21 @@ local function buildZoneLandmarks(visual: FloorVisual)
 	end
 
 	local entrance = layout.bossEntrance
-	makeDisc(
-		"BossEntrancePad",
-		Vector3.new(entrance.x, deckY + 0.04, entrance.z),
-		layout.bossEntranceSafeRadius,
-		C.AMBER,
-		parent,
-		0.08,
-		true
-	)
+	if not hasTerrainFloor then
+		makeDisc(
+			"BossEntrancePad",
+			Vector3.new(
+				entrance.x,
+				EnvironmentRules.computeSlabCenterY(deckY, layers.safePadTopOffset, layers.safePadThickness),
+				entrance.z
+			),
+			layout.bossEntranceSafeRadius,
+			C.AMBER,
+			parent,
+			layers.safePadThickness,
+			true
+		)
+	end
 	local gatePos = layout.bossGatePos
 	local bossGate = landmarkModel("Prop_BossEntranceGate", CFrame.new(gatePos.x, gatePos.y, gatePos.z), parent)
 	local gateHost = firstBasePart(bossGate)
@@ -1554,20 +1593,28 @@ local function buildZoneLandmarks(visual: FloorVisual)
 	)
 
 	local arena = layout.bossArenaCenter
-	makeDisc(
-		"BossArenaPlate",
-		Vector3.new(arena.x, deckY + 0.03, arena.z),
-		layout.bossArenaRadius,
-		C.STONE_COLOR,
-		parent,
-		0.06,
-		true
-	)
+	if not hasTerrainFloor then
+		makeDisc(
+			"BossArenaPlate",
+			Vector3.new(
+				arena.x,
+				EnvironmentRules.computeSlabCenterY(deckY, layers.bossArenaTopOffset, layers.bossArenaThickness),
+				arena.z
+			),
+			layout.bossArenaRadius,
+			C.STONE_COLOR,
+			parent,
+			layers.bossArenaThickness,
+			true
+		)
+	end
 end
 
-local function buildFloor(floorNumber: number): FloorVisual?
-	local layout = layoutFor(floorNumber)
-	if layout == nil then
+local function buildFloor(ownerUserId: number): FloorVisual?
+	local current = world
+	local runtime = if current ~= nil then current.floors[ownerUserId] else nil
+	local layout = layoutFor(ownerUserId)
+	if runtime == nil or layout == nil then
 		return nil
 	end
 	local folder = Workspace:FindFirstChild("WildHunterDungeons")
@@ -1575,54 +1622,45 @@ local function buildFloor(floorNumber: number): FloorVisual?
 		return nil
 	end
 	local model = Instance.new("Model")
-	model.Name = string.format("Floor_%02d", floorNumber)
-	model:SetAttribute("Floor", floorNumber)
+	model.Name = string.format("Instance_%d", ownerUserId)
+	model:SetAttribute("Floor", runtime.floor)
+	model:SetAttribute("OwnerUserId", ownerUserId)
+	local hasTerrainFloor = TerrainFloorProbe.hasFloorAt(layout.originY)
+	model:SetAttribute("HasTerrainFloor", hasTerrainFloor)
 
-	local half = layout.sizeStuds * 0.5
-	local thick = 4
-	local wallHeight = 24
-	local wallY = layout.originY + wallHeight * 0.5
-	makePart(
+	local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
+	local deckCenterY = if hasTerrainFloor
+		then layout.originY - 2.0
+		else EnvironmentRules.computeSlabCenterY(layout.originY, layers.deckTopOffset, layers.deckThickness)
+	local deck = makePart(
 		"Deck",
-		Vector3.new(layout.sizeStuds, 2, layout.sizeStuds),
-		CFrame.new(0, layout.originY - 1, 0),
+		Vector3.new(layout.sizeStuds, layers.deckThickness, layout.sizeStuds),
+		CFrame.new(0, deckCenterY, 0),
 		C.DECK_COLOR,
 		model,
 		true,
 		Enum.Material.Slate
 	)
-	makePart(
-		"WallNorth",
-		Vector3.new(layout.sizeStuds + thick * 2, wallHeight, thick),
-		CFrame.new(0, wallY, -half - thick * 0.5),
-		C.WALL_COLOR,
-		model,
-		true
-	)
-	makePart(
-		"WallSouth",
-		Vector3.new(layout.sizeStuds + thick * 2, wallHeight, thick),
-		CFrame.new(0, wallY, half + thick * 0.5),
-		C.WALL_COLOR,
-		model,
-		true
-	)
-	makePart(
-		"WallEast",
-		Vector3.new(thick, wallHeight, layout.sizeStuds),
-		CFrame.new(half + thick * 0.5, wallY, 0),
-		C.WALL_COLOR,
-		model,
-		true
-	)
-	makePart(
-		"WallWest",
-		Vector3.new(thick, wallHeight, layout.sizeStuds),
-		CFrame.new(-half - thick * 0.5, wallY, 0),
-		C.WALL_COLOR,
-		model,
-		true
-	)
+	if hasTerrainFloor then
+		deck.Transparency = 1
+		deck.CanCollide = true
+		deck.CanQuery = false
+		deck.CanTouch = false
+	end
+	local borderMaterialName = EnvironmentRules.borderMaterial(runtime.floor)
+	local borderMaterial = if borderMaterialName == "Grass" then Enum.Material.Grass else Enum.Material.Rock
+	local borderColor = if borderMaterialName == "Grass" then C.BORDER_GRASS else C.STONE_COLOR
+	for _, wall in DungeonLayoutRules.computeBorderWalls(layout) do
+		makePart(
+			wall.name,
+			Vector3.new(wall.sizeX, wall.sizeY, wall.sizeZ),
+			CFrame.new(wall.center.x, wall.center.y, wall.center.z),
+			borderColor,
+			model,
+			true,
+			borderMaterial
+		)
+	end
 	makePart(
 		"DungeonEntrancePad",
 		Vector3.new(14, 0.35, 14),
@@ -1644,6 +1682,7 @@ local function buildFloor(floorNumber: number): FloorVisual?
 
 	local visual: FloorVisual = {
 		model = model,
+		ownerUserId = ownerUserId,
 		layout = layout,
 		barrierParts = {},
 		barrierPrefabParts = {},
@@ -1689,22 +1728,38 @@ local function buildFloor(floorNumber: number): FloorVisual?
 		snapRenderPending = false,
 	}
 	buildBarrier(visual)
-	buildBoss(visual, floorNumber)
-	buildZoneLandmarks(visual)
+	buildBoss(visual, runtime.floor)
+	buildZoneLandmarks(visual, hasTerrainFloor)
 	model.Parent = folder
-	floorModels[floorNumber] = visual
+	floorModels[ownerUserId] = visual
 	return visual
 end
 
-local function ensureFloor(floorNumber: number): FloorVisual?
-	local existing = floorModels[floorNumber]
+local function ensureFloor(ownerUserId: number): FloorVisual?
+	local existing = floorModels[ownerUserId]
 	if existing ~= nil and existing.model.Parent ~= nil then
 		return existing
 	end
 	if existing ~= nil and existing.bossModel ~= nil then
 		AnimationDriver.cleanup(existing.bossModel)
 	end
-	return buildFloor(floorNumber)
+	return buildFloor(ownerUserId)
+end
+
+function Present.releaseInstance(ownerUserId: number)
+	local existing = floorModels[ownerUserId]
+	if existing ~= nil then
+		Present.clearTelegraph(existing)
+		Present.clearSeveredDebris(existing)
+		if existing.bossModel ~= nil then
+			AnimationDriver.cleanup(existing.bossModel)
+		end
+		if existing.model.Parent ~= nil then
+			existing.model:Destroy()
+		end
+		floorModels[ownerUserId] = nil
+	end
+	swarms[ownerUserId] = nil
 end
 
 local function countPresent(flags: { [number]: boolean }): number
@@ -1725,14 +1780,14 @@ local function sortedFloors(): { DungeonTableLoader.FloorConfig }
 	return data.floorList
 end
 
-local function bossHudFor(floorNumber: number, now: number): { [string]: any }?
+local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 	local current = world
 	local data = dungeonData
 	if current == nil or data == nil then
 		return nil
 	end
-	local runtime = current.floors[floorNumber]
-	local floorCfg = data.floorsByNumber[floorNumber]
+	local runtime = current.floors[ownerUserId]
+	local floorCfg = if runtime ~= nil then data.floorsByNumber[runtime.floor] else nil
 	if runtime == nil or floorCfg == nil then
 		return nil
 	end
@@ -1777,18 +1832,50 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 	local _, entryBlockReason = IdleLoopAdapter.canEnterDungeon(userId)
 	local floors = {}
 	if current ~= nil and data ~= nil then
+		local memberOwnerId = current.memberOwner[userId]
+		local memberRuntime = if memberOwnerId ~= nil then current.floors[memberOwnerId] else nil
 		for _, floorCfg in sortedFloors() do
-			local runtime = current.floors[floorCfg.floor]
 			local monster = data.monstersById[floorCfg.bossMonsterId]
-			local playerCount = if runtime ~= nil then countPresent(runtime.session.dungeonPlayers) else 0
+			local ownRuntime = current.floors[userId]
+			local showing = if ownRuntime ~= nil and ownRuntime.floor == floorCfg.floor
+				then ownRuntime
+				elseif memberRuntime ~= nil and memberRuntime.floor == floorCfg.floor then memberRuntime
+				else nil
+			local joinOwner: number? = nil
+			local joinRuntime: DungeonRuntimeDomain.FloorRuntimeState? = nil
+			for ownerId, runtime in current.floors do
+				if runtime.floor == floorCfg.floor and runtime.entryMode == "Party" and ownerId ~= userId then
+					local count = countPresent(runtime.session.dungeonPlayers)
+					if
+						count > 0
+						and count < runtime.session.maxPlayers
+						and (joinOwner == nil or ownerId < joinOwner)
+					then
+						joinOwner = ownerId
+						joinRuntime = runtime
+					end
+				end
+			end
+			if showing == nil then
+				showing = joinRuntime
+			end
+			local playerCount = if showing ~= nil then countPresent(showing.session.dungeonPlayers) else 0
+			local maxPlayers = if floorCfg.entryMode == "Solo" then 1 else floorCfg.maxPlayers
+			if showing ~= nil then
+				maxPlayers = if showing.entryMode == "Solo" then 1 else showing.session.maxPlayers
+			end
+			local canJoin = joinRuntime ~= nil and memberOwnerId ~= joinOwner
 			table.insert(floors, {
 				floor = floorCfg.floor,
 				nameKey = floorCfg.nameKey,
 				unlockHunterLv = floorCfg.unlockHunterLv,
+				entryMode = floorCfg.entryMode,
 				playerCount = playerCount,
-				maxPlayers = floorCfg.maxPlayers,
+				maxPlayers = maxPlayers,
 				bossNameKey = if monster ~= nil then monster.nameKey else "",
-				bossAlive = runtime ~= nil and runtime.boss.phase ~= "Dead",
+				bossAlive = showing ~= nil and showing.boss.phase ~= "Dead",
+				canJoin = canJoin,
+				joinOwnerUserId = if canJoin then joinOwner else nil,
 			})
 		end
 	end
@@ -1796,11 +1883,12 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 	local inBossZone = false
 	local boss = nil
 	if current ~= nil and activeFloor ~= nil then
-		local runtime = current.floors[activeFloor]
+		local ownerId = current.memberOwner[userId]
+		local runtime = if ownerId ~= nil then current.floors[ownerId] else nil
 		if runtime ~= nil then
 			inBossZone = runtime.session.bossZonePlayers[userId] == true
 			if inBossZone or runtime.session.bossEncounterActive then
-				boss = bossHudFor(activeFloor, os.clock())
+				boss = bossHudFor(ownerId :: number, os.clock())
 			end
 		end
 	end
@@ -1829,18 +1917,24 @@ openBossPreviewFor = function(player: Player)
 	pushSync(player, false, true)
 end
 
-local function pushFloor(floorNumber: number)
+local function pushFloor(ownerUserId: number)
 	local current = world
 	if current == nil then
 		return
 	end
-	for userId, occupied in current.playerFloor do
-		if occupied == floorNumber then
+	for userId, ownerId in current.memberOwner do
+		if ownerId == ownerUserId then
 			local player = Players:GetPlayerByUserId(userId)
 			if player ~= nil then
 				pushSync(player, false)
 			end
 		end
+	end
+end
+
+function Present.syncRoster()
+	for _, player in Players:GetPlayers() do
+		pushSync(player, false)
 	end
 end
 
@@ -2132,7 +2226,7 @@ end
 -- Per-frame decoration: procedural R15 tail sway (zero-op for whitebox bosses).
 function Present.animateBossDecor(visual: FloorVisual, now: number)
 	local current = world
-	local runtime = if current ~= nil then current.floors[visual.layout.floor] else nil
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
 	if runtime == nil or runtime.boss.phase == "Dead" then
 		return
 	end
@@ -2365,8 +2459,20 @@ function Present.applyTelegraphFillLook(telegraph: TelegraphVisual, progress: nu
 	end
 end
 
+local function readTelegraphSurfaceY(floorY: number, x: number, z: number): number
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { Workspace.Terrain }
+	params.IgnoreWater = true
+	local hit = Workspace:Raycast(Vector3.new(x, floorY + 8, z), Vector3.new(0, -16, 0), params)
+	local hitY = if hit ~= nil then hit.Position.Y else nil
+	return EnvironmentRules.resolveTelegraphSurfaceY(floorY, hitY)
+end
+
 function Present.layoutTelegraphVisual(visual: FloorVisual, telegraph: TelegraphVisual, progress: number)
 	local floorY = visual.layout.originY
+	local surfaceY = EnvironmentRules.resolveTelegraphSurfaceY(floorY, telegraph.surfaceY)
+	local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
 	local count, isWedge = Present.telegraphPartCount(telegraph.spec, telegraph.segmentCount)
 	Present.ensureTelegraphParts(telegraph.baseParts, count, telegraph.container, "TelegraphBase", isWedge)
 	Present.ensureTelegraphParts(telegraph.fillParts, count, telegraph.container, "TelegraphFill", isWedge)
@@ -2386,8 +2492,8 @@ function Present.layoutTelegraphVisual(visual: FloorVisual, telegraph: Telegraph
 		telegraph.originZ,
 		telegraph.dirX,
 		telegraph.dirZ,
-		floorY + 0.08,
-		C.TELEGRAPH_BASE_THICKNESS,
+		EnvironmentRules.computeSlabCenterY(surfaceY, layers.telegraphBaseTopOffset, layers.telegraphBaseThickness),
+		layers.telegraphBaseThickness,
 		baseReach,
 		telegraph.segmentCount
 	)
@@ -2398,8 +2504,8 @@ function Present.layoutTelegraphVisual(visual: FloorVisual, telegraph: Telegraph
 		telegraph.originZ,
 		telegraph.dirX,
 		telegraph.dirZ,
-		floorY + 0.14,
-		C.TELEGRAPH_FILL_THICKNESS,
+		EnvironmentRules.computeSlabCenterY(surfaceY, layers.telegraphFillTopOffset, layers.telegraphFillThickness),
+		layers.telegraphFillThickness,
 		fillReach,
 		telegraph.segmentCount
 	)
@@ -2425,7 +2531,7 @@ function Present.spawnTelegraph(visual: FloorVisual, patternCode: string, target
 	local spec =
 		BossPoseRules.telegraphSpecForPattern(if pattern ~= nil then pattern else { patternCode = patternCode })
 	local current = world
-	local runtime = if current ~= nil then current.floors[visual.layout.floor] else nil
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
 	if pattern ~= nil and pattern.hitboxRange ~= nil and runtime ~= nil then
 		-- Breaking Head/Back visibly shrinks the reach of the patterns it weakens (e.g. LungingBite, AshRoarSlam).
 		local effective = BossCombatFSM.resolvePatternEffectiveStats(pattern, Present.brokenPartFlags(runtime.boss))
@@ -2470,6 +2576,7 @@ function Present.spawnTelegraph(visual: FloorVisual, patternCode: string, target
 		active = false,
 		fillProgress = 0,
 		segmentCount = #segments,
+		surfaceY = readTelegraphSurfaceY(visual.layout.originY, origin.X, origin.Z),
 	}
 	visual.telegraph = telegraph
 	Present.layoutTelegraphVisual(visual, telegraph, 0)
@@ -2500,7 +2607,7 @@ function Present.damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomai
 	if current == nil or damage <= 0 then
 		return
 	end
-	local runtime = current.floors[visual.layout.floor]
+	local runtime = current.floors[visual.ownerUserId]
 	if runtime == nil then
 		return
 	end
@@ -2559,13 +2666,13 @@ function Present.damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomai
 	end
 end
 
-function Present.rearmBossZone(floorNumber: number, now: number)
+function Present.rearmBossZone(ownerUserId: number, now: number)
 	local current = world
 	local data = dungeonData
 	if current == nil or data == nil then
 		return
 	end
-	local runtime = current.floors[floorNumber]
+	local runtime = current.floors[ownerUserId]
 	if runtime == nil then
 		return
 	end
@@ -2601,7 +2708,7 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 		visual.snapRenderPending = true
 		Present.restoreBossPresentation(visual)
 		Present.presentBoss(visual, true)
-		Present.rearmBossZone(visual.layout.floor, now)
+		Present.rearmBossZone(visual.ownerUserId, now)
 	end
 end
 
@@ -2803,7 +2910,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	if current == nil or model == nil or visual.bossRoot == nil then
 		return
 	end
-	local runtime = current.floors[visual.layout.floor]
+	local runtime = current.floors[visual.ownerUserId]
 	if runtime == nil then
 		return
 	end
@@ -2971,7 +3078,7 @@ local function refreshFloorVisual(visual: FloorVisual)
 	if current == nil then
 		return
 	end
-	local runtime = current.floors[visual.layout.floor]
+	local runtime = current.floors[visual.ownerUserId]
 	if runtime == nil then
 		return
 	end
@@ -3009,16 +3116,14 @@ local function refreshFloorVisual(visual: FloorVisual)
 end
 
 local function occupiedFloors(): { number }
-	local seen: { [number]: boolean } = {}
 	local list: { number } = {}
 	local current = world
 	if current == nil then
 		return list
 	end
-	for _, floorNumber in current.playerFloor do
-		if not seen[floorNumber] then
-			seen[floorNumber] = true
-			table.insert(list, floorNumber)
+	for ownerId, runtime in current.floors do
+		if countPresent(runtime.session.dungeonPlayers) > 0 then
+			table.insert(list, ownerId)
 		end
 	end
 	table.sort(list)
@@ -3032,14 +3137,14 @@ local function resolveZones()
 		return
 	end
 	local snapshots = {}
-	for userId, floorNumber in current.playerFloor do
+	for userId, ownerId in current.memberOwner do
 		local player = Players:GetPlayerByUserId(userId)
 		local root = if player ~= nil then playerRoot(player) else nil
 		if player ~= nil and root ~= nil and isAlive(player) then
 			table.insert(snapshots, {
 				userId = userId,
 				player = player,
-				floor = floorNumber,
+				floor = ownerId,
 				x = root.Position.X,
 				z = root.Position.Z,
 			})
@@ -3080,16 +3185,23 @@ local function resolveZones()
 	end
 end
 
-local function ensureSwarm(floorNumber: number): FieldMobDomain.FloorMobSwarmState?
+local function ensureSwarm(ownerUserId: number): FieldMobDomain.FloorMobSwarmState?
 	local data = dungeonData
-	if data == nil then
+	local current = world
+	if data == nil or current == nil then
 		return nil
 	end
-	local floorCfg = data.floorsByNumber[floorNumber]
-	if floorCfg == nil then
+	local runtime = current.floors[ownerUserId]
+	if runtime == nil then
 		return nil
 	end
-	local swarm = swarms[floorNumber]
+	local sourceCfg = data.floorsByNumber[runtime.floor]
+	if sourceCfg == nil then
+		return nil
+	end
+	local floorCfg = table.clone(sourceCfg)
+	floorCfg.originY = runtime.originY
+	local swarm = swarms[ownerUserId]
 	if swarm == nil then
 		local testCount = data.tempSwarmTestCount
 		if type(testCount) == "number" and testCount > 0 then
@@ -3111,35 +3223,35 @@ local function ensureSwarm(floorNumber: number): FieldMobDomain.FloorMobSwarmSta
 		else
 			swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
 		end
-		swarms[floorNumber] = swarm
+		swarms[ownerUserId] = swarm
 	end
-	local current = world
-	local runtime = if current ~= nil then current.floors[floorNumber] else nil
-	if runtime ~= nil then
-		local effectiveCount = runtime.session.fieldMobScaling.effectivePlayerCount
-		local mult = floorCfg.hpMults[effectiveCount] or 1
-		if swarm.hpMultiplier ~= mult then
-			swarm = FieldMobDomain.syncPartyHpMultiplier(swarm, mult)
-			swarms[floorNumber] = swarm
-		end
+	local effectiveCount = runtime.session.fieldMobScaling.effectivePlayerCount
+	local mult = floorCfg.hpMults[effectiveCount] or 1
+	if swarm.hpMultiplier ~= mult then
+		swarm = FieldMobDomain.syncPartyHpMultiplier(swarm, mult)
+		swarms[ownerUserId] = swarm
 	end
 	return swarm
 end
 
-local function broadcastMobMotion(floorNumber: number)
+local function broadcastMobMotion(ownerUserId: number)
 	local event = mobMotionEvent
-	local swarm = swarms[floorNumber]
+	local swarm = swarms[ownerUserId]
 	local current = world
 	if event == nil or swarm == nil or current == nil then
 		return
 	end
+	local runtime = current.floors[ownerUserId]
+	if runtime == nil then
+		return
+	end
 	local chunks = MobMotionCodec.encodeChunked(
-		floorNumber,
+		runtime.floor,
 		Workspace:GetServerTimeNow(),
 		FieldMobDomain.toMotionEntries(swarm, os.clock(), 0.6)
 	)
-	for userId, occupiedFloor in current.playerFloor do
-		if occupiedFloor == floorNumber then
+	for userId, ownerId in current.memberOwner do
+		if ownerId == ownerUserId then
 			local player = Players:GetPlayerByUserId(userId)
 			if player ~= nil then
 				for _, chunk in chunks do
@@ -3150,23 +3262,29 @@ local function broadcastMobMotion(floorNumber: number)
 	end
 end
 
-local function stepFieldSwarm(floorNumber: number, dt: number)
+local function stepFieldSwarm(ownerUserId: number, dt: number)
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
 		return
 	end
-	local floorCfg = data.floorsByNumber[floorNumber]
-	if floorCfg == nil then
+	local runtime = current.floors[ownerUserId]
+	if runtime == nil then
 		return
 	end
-	local swarm = ensureSwarm(floorNumber)
+	local sourceCfg = data.floorsByNumber[runtime.floor]
+	if sourceCfg == nil then
+		return
+	end
+	local floorCfg = table.clone(sourceCfg)
+	floorCfg.originY = runtime.originY
+	local swarm = ensureSwarm(ownerUserId)
 	if swarm == nil then
 		return
 	end
 	local fieldPlayers: { FieldMobDomain.FieldPlayerInput } = {}
-	for userId, occupiedFloor in current.playerFloor do
-		if occupiedFloor == floorNumber then
+	for userId, ownerId in current.memberOwner do
+		if ownerId == ownerUserId then
 			local player = Players:GetPlayerByUserId(userId)
 			local x = 0
 			local z = 0
@@ -3199,15 +3317,15 @@ local function stepFieldSwarm(floorNumber: number, dt: number)
 			return rng:NextNumber()
 		end
 	)
-	swarms[floorNumber] = nextSwarm
+	swarms[ownerUserId] = nextSwarm
 	local projectileRemote = mobProjectileEvent
 	if projectileRemote ~= nil and #projectileEvents > 0 then
 		local payload = {
-			floor = floorNumber,
+			floor = runtime.floor,
 			events = projectileEvents,
 		}
-		for userId, occupiedFloor in current.playerFloor do
-			if occupiedFloor == floorNumber then
+		for userId, ownerId in current.memberOwner do
+			if ownerId == ownerUserId then
 				local player = Players:GetPlayerByUserId(userId)
 				if player ~= nil then
 					projectileRemote:FireClient(player, payload)
@@ -3228,19 +3346,19 @@ local function stepFieldSwarm(floorNumber: number, dt: number)
 			end
 		end
 	end
-	broadcastMobMotion(floorNumber)
+	broadcastMobMotion(ownerUserId)
 end
 
-local function stepFloor(floorNumber: number, dt: number)
+local function stepFloor(ownerUserId: number, dt: number)
 	local data = dungeonData
 	local current = world
-	if data == nil or current == nil or current.floors[floorNumber] == nil then
+	if data == nil or current == nil or current.floors[ownerUserId] == nil then
 		return
 	end
-	local visual = ensureFloor(floorNumber)
+	local visual = ensureFloor(ownerUserId)
 	local bossPos = if visual ~= nil and visual.bossRoot ~= nil then visual.bossRoot.Position else Vector3.new(0, 0, 0)
 	local candidates: { DungeonRuntimeDomain.PlayerCandidateInput } = {}
-	local runtime = current.floors[floorNumber]
+	local runtime = current.floors[ownerUserId]
 	for userId, present in runtime.session.bossZonePlayers do
 		if present then
 			local player = Players:GetPlayerByUserId(userId)
@@ -3261,7 +3379,7 @@ local function stepFloor(floorNumber: number, dt: number)
 		end
 	end
 	local now = os.clock()
-	local nextWorld, events = DungeonRuntimeDomain.stepFloor(current, data, floorNumber, now, dt, candidates, function()
+	local nextWorld, events = DungeonRuntimeDomain.stepFloor(current, data, ownerUserId, now, dt, candidates, function()
 		return rng:NextNumber()
 	end)
 	world = nextWorld
@@ -3274,9 +3392,9 @@ local function stepFloor(floorNumber: number, dt: number)
 		refreshFloorVisual(visual)
 	end
 	if #events > 0 then
-		pushFloor(floorNumber)
+		pushFloor(ownerUserId)
 	end
-	stepFieldSwarm(floorNumber, dt)
+	stepFieldSwarm(ownerUserId, dt)
 end
 
 local function onDied(player: Player)
@@ -3286,7 +3404,8 @@ local function onDied(player: Player)
 		return
 	end
 	local floorNumber = current.playerFloor[player.UserId]
-	if floorNumber == nil then
+	local ownerId = current.memberOwner[player.UserId]
+	if floorNumber == nil or ownerId == nil then
 		return
 	end
 	local nextWorld, destination = DungeonRuntimeDomain.onPlayerDeath(current, data, player.UserId, os.clock())
@@ -3294,14 +3413,15 @@ local function onDied(player: Player)
 	if destination ~= nil then
 		pendingRespawn[player.UserId] = {
 			floor = floorNumber,
+			ownerUserId = ownerId,
 			destination = destination,
 		}
 	end
-	local visual = floorModels[floorNumber]
+	local visual = floorModels[ownerId]
 	if visual ~= nil then
 		refreshFloorVisual(visual)
 	end
-	pushFloor(floorNumber)
+	pushFloor(ownerId)
 end
 
 local function hookDied(player: Player, character: Model)
@@ -3344,7 +3464,8 @@ local function onCharacterAdded(player: Player, character: Model)
 		then
 			return
 		end
-		local layout = layoutFor(pending.floor)
+		local visual = floorModels[pending.ownerUserId]
+		local layout = if visual ~= nil then visual.layout else nil
 		if layout == nil or world == nil or world.playerFloor[player.UserId] ~= pending.floor then
 			pendingRespawn[player.UserId] = nil
 			return
@@ -3384,11 +3505,12 @@ local function forgetPlayer(player: Player)
 	local data = dungeonData
 	local current = world
 	if data ~= nil and current ~= nil and current.playerFloor[userId] ~= nil then
-		local floorNumber = current.playerFloor[userId]
+		local ownerId = current.memberOwner[userId]
 		world = DungeonRuntimeDomain.leaveFloor(current, data, userId, os.clock())
-		if floorNumber ~= nil then
-			pushFloor(floorNumber)
+		if ownerId ~= nil and world.floors[ownerId] == nil then
+			Present.releaseInstance(ownerId)
 		end
+		Present.syncRoster()
 	end
 	pendingRespawn[userId] = nil
 	local deathConn = deathConnections[userId]
@@ -3406,7 +3528,7 @@ local function forgetPlayer(player: Player)
 	end
 end
 
-local function tryEnter(player: Player, floorNumber: number)
+local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: number?)
 	local userId = player.UserId
 	if not IdleLoopAdapter.canEnterDungeon(userId) then
 		pushSync(player, false)
@@ -3419,31 +3541,88 @@ local function tryEnter(player: Player, floorNumber: number)
 	end
 	cancelAutoReturn(userId)
 	local now = os.clock()
-	local previous = current.playerFloor[userId]
-	if previous ~= nil and previous ~= floorNumber then
-		world = DungeonRuntimeDomain.leaveFloor(current, data, userId, now)
-		current = world :: DungeonRuntimeDomain.DungeonWorldState
+	local hunterLevel = IdleLoopAdapter.getHunterLevel(userId)
+
+	if joinOwnerUserId == nil then
+		local slotIndex = IdleLoopAdapter.getSlotIndex(userId)
+		if slotIndex == nil then
+			pushSync(player, false)
+			return
+		end
+		local owned = current.floors[userId]
+		if owned ~= nil and owned.floor == floorNumber and current.memberOwner[userId] == userId then
+			pushSync(player, false)
+			return
+		end
+		if owned ~= nil and owned.floor ~= floorNumber then
+			local dissolved, ejected = DungeonRuntimeDomain.dissolveInstance(current, userId)
+			world = dissolved
+			Present.releaseInstance(userId)
+			for _, ejectedId in ejected do
+				if ejectedId ~= userId then
+					local other = Players:GetPlayerByUserId(ejectedId)
+					if other ~= nil then
+						local returnPos = IdleLoopAdapter.getLobbyReturnPosition(ejectedId) or C.LOBBY_RETURN
+						placeCharacter(other, returnPos.X, returnPos.Y, returnPos.Z)
+					end
+				end
+			end
+			current = world :: DungeonRuntimeDomain.DungeonWorldState
+		elseif current.memberOwner[userId] ~= nil and current.memberOwner[userId] ~= userId then
+			local visitedOwner = current.memberOwner[userId]
+			world = DungeonRuntimeDomain.leaveFloor(current, data, userId, now)
+			if visitedOwner ~= nil and world.floors[visitedOwner] == nil then
+				Present.releaseInstance(visitedOwner)
+			end
+			current = world :: DungeonRuntimeDomain.DungeonWorldState
+		end
+		local ok, nextWorld =
+			DungeonRuntimeDomain.createInstance(current, data, userId, slotIndex, floorNumber, hunterLevel, now)
+		if not ok or type(nextWorld) ~= "table" then
+			pushSync(player, false)
+			return
+		end
+		world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
 		pendingRespawn[userId] = nil
+		local visual = ensureFloor(userId)
+		if visual ~= nil then
+			local entrance = visual.layout.dungeonEntrance
+			placeFacingNorth(player, entrance.x, entrance.y, entrance.z)
+		end
+		ensureSwarm(userId)
+		broadcastMobMotion(userId)
+		Present.syncRoster()
+		return
 	end
-	local ok, nextWorld =
-		DungeonRuntimeDomain.enterFloor(current, data, userId, floorNumber, IdleLoopAdapter.getHunterLevel(userId), now)
-	if not ok then
+
+	if current.memberOwner[userId] == joinOwnerUserId then
 		pushSync(player, false)
+		return
+	end
+	local previousOwner = current.memberOwner[userId]
+	if previousOwner ~= nil then
+		world = DungeonRuntimeDomain.leaveFloor(current, data, userId, now)
+		if world.floors[previousOwner] == nil then
+			Present.releaseInstance(previousOwner)
+		end
+		current = world :: DungeonRuntimeDomain.DungeonWorldState
+	end
+	local ok, nextWorld = DungeonRuntimeDomain.joinInstance(current, data, userId, joinOwnerUserId, hunterLevel, now)
+	if not ok or type(nextWorld) ~= "table" then
+		pushSync(player, false)
+		Present.syncRoster()
 		return
 	end
 	world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
 	pendingRespawn[userId] = nil
-	local visual = ensureFloor(floorNumber)
+	local visual = ensureFloor(joinOwnerUserId)
 	if visual ~= nil then
 		local entrance = visual.layout.dungeonEntrance
 		placeFacingNorth(player, entrance.x, entrance.y, entrance.z)
 	end
-	ensureSwarm(floorNumber)
-	broadcastMobMotion(floorNumber)
-	if previous ~= nil and previous ~= floorNumber then
-		pushFloor(previous)
-	end
-	pushFloor(floorNumber)
+	ensureSwarm(joinOwnerUserId)
+	broadcastMobMotion(joinOwnerUserId)
+	Present.syncRoster()
 end
 
 local function tryLeave(player: Player)
@@ -3454,16 +3633,18 @@ local function tryLeave(player: Player)
 	if data == nil or current == nil then
 		return
 	end
-	local floorNumber = current.playerFloor[userId]
-	if floorNumber == nil then
+	local ownerId = current.memberOwner[userId]
+	if ownerId == nil then
 		return
 	end
 	world = DungeonRuntimeDomain.leaveFloor(current, data, userId, os.clock())
 	pendingRespawn[userId] = nil
+	if world.floors[ownerId] == nil then
+		Present.releaseInstance(ownerId)
+	end
 	local returnPos = IdleLoopAdapter.getLobbyReturnPosition(userId) or C.LOBBY_RETURN
 	placeCharacter(player, returnPos.X, returnPos.Y, returnPos.Z)
-	pushFloor(floorNumber)
-	pushSync(player, false)
+	Present.syncRoster()
 end
 
 returnToLobby = tryLeave
@@ -3516,10 +3697,16 @@ local function onDungeonAction(player: Player, action: unknown, payload: unknown
 		return
 	end
 	local body = if type(payload) == "table" then payload :: { [string]: any } else {}
-	if action == "EnterFloor" then
+	if action == "EnterFloor" or action == "CreateFloor" then
 		local floorNumber = readFloor(body.floor)
 		if floorNumber ~= nil then
-			tryEnter(player, floorNumber)
+			tryEnter(player, floorNumber, nil)
+		end
+	elseif action == "JoinFloor" then
+		local floorNumber = readFloor(body.floor)
+		local ownerUserId = readFloor(body.ownerUserId)
+		if floorNumber ~= nil and ownerUserId ~= nil then
+			tryEnter(player, floorNumber, ownerUserId)
 		end
 	elseif action == "LeaveFloor" then
 		tryLeave(player)
@@ -3663,15 +3850,19 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	if data == nil or current == nil then
 		return false
 	end
+	local ownerId = current.memberOwner[player.UserId]
 	local floorNumber = current.playerFloor[player.UserId]
-	if floorNumber == nil then
+	if ownerId == nil or floorNumber == nil then
 		return false
 	end
-	local floorCfg = data.floorsByNumber[floorNumber]
-	if floorCfg == nil then
+	local sourceCfg = data.floorsByNumber[floorNumber]
+	local runtime = current.floors[ownerId]
+	if sourceCfg == nil or runtime == nil then
 		return false
 	end
-	local swarm = ensureSwarm(floorNumber)
+	local floorCfg = table.clone(sourceCfg)
+	floorCfg.originY = runtime.originY
+	local swarm = ensureSwarm(ownerId)
 	if swarm == nil then
 		return false
 	end
@@ -3695,7 +3886,7 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 			return rng:NextNumber()
 		end
 	)
-	swarms[floorNumber] = outcome.nextSwarm
+	swarms[ownerId] = outcome.nextSwarm
 	if #outcome.hits == 0 then
 		return false
 	end
@@ -3759,7 +3950,7 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 		end
 	end
 
-	broadcastMobMotion(floorNumber)
+	broadcastMobMotion(ownerId)
 	return true
 end
 
@@ -3771,12 +3962,12 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?,
 	if current == nil then
 		return nil
 	end
-	local floorNumber = current.playerFloor[userId]
-	if floorNumber == nil then
+	local ownerId = current.memberOwner[userId]
+	if ownerId == nil then
 		return nil
 	end
-	local runtime = current.floors[floorNumber]
-	local visual = floorModels[floorNumber]
+	local runtime = current.floors[ownerId]
+	local visual = floorModels[ownerId]
 	if runtime == nil or visual == nil or visual.bossRoot == nil or runtime.boss.phase == "Dead" then
 		return nil
 	end
@@ -3789,7 +3980,7 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?,
 		end
 	end
 	return {
-		floor = floorNumber,
+		floor = runtime.floor,
 		pos = visual.bossRoot.Position,
 		hitPos = hitPos,
 		bossRadius = C.BOSS_HIT_RADIUS,
@@ -3859,14 +4050,15 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	if data == nil or current == nil then
 		return false
 	end
+	local ownerId = current.memberOwner[player.UserId]
 	local floorNumber = current.playerFloor[player.UserId]
-	if floorNumber == nil then
+	if ownerId == nil or floorNumber == nil then
 		return false
 	end
 	-- Weak point = the struck part's active multiplier (post-break if already broken) is at least 1.25x.
 	local isWeakPoint = false
 	local floorCfgForHit = data.floorsByNumber[floorNumber]
-	local runtimeForHit = current.floors[floorNumber]
+	local runtimeForHit = current.floors[ownerId]
 	if cmd.partId ~= nil and floorCfgForHit ~= nil and runtimeForHit ~= nil then
 		local partList = data.bossPartsByMonsterId[floorCfgForHit.bossMonsterId]
 		local runtimePart = runtimeForHit.boss.parts[cmd.partId]
@@ -3894,7 +4086,7 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 		return false
 	end
 	world = outcome.nextWorld
-	local visual = floorModels[floorNumber]
+	local visual = floorModels[ownerId]
 	broadcastHit(player, cmd, outcome, visual, isWeakPoint)
 	if visual ~= nil then
 		if outcome.bossKilled == true then
@@ -3909,7 +4101,7 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 		end
 		refreshFloorVisual(visual)
 	end
-	local anchorX, anchorY, anchorZ = bossWorldPosition(floorNumber)
+	local anchorX, anchorY, anchorZ = bossWorldPosition(ownerId)
 	if outcome.bonusDrop ~= nil then
 		-- Every encounter participant is rewarded for the break, not only the player who landed it.
 		local recipients = outcome.breakRecipientUserIds
@@ -4172,13 +4364,14 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	local folder = Instance.new("Folder")
 	folder.Name = "WildHunterDungeons"
 	folder.Parent = Workspace
-	ensureFloor(1)
 
 	actionEvent, syncEvent = ensureRemotes()
 	ensureFieldChannels()
 	requestGate = RequestGate.new({
 		Actions = {
 			EnterFloor = 0.5,
+			CreateFloor = 0.5,
+			JoinFloor = 0.5,
 			LeaveFloor = 0.5,
 			RequestSync = 0.4,
 		},
@@ -4208,7 +4401,7 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			Present.updateSeveredDebris(floorVisual, decorNow)
 			Present.applyDeathAnimSpeed(floorVisual, decorNow)
 			if floorVisual.bossDiedAt ~= nil then
-				local runtime = if world ~= nil then world.floors[floorVisual.layout.floor] else nil
+				local runtime = if world ~= nil then world.floors[floorVisual.ownerUserId] else nil
 				local alive = runtime ~= nil and runtime.boss.phase ~= "Dead"
 				Present.presentBoss(floorVisual, alive)
 				if runtime ~= nil then
