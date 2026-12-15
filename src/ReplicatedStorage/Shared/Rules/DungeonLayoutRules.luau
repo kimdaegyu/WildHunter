@@ -10,6 +10,29 @@ export type Vec3 = {
 	z: number,
 }
 
+export type DungeonLaneId = "Center" | "Left" | "Right"
+export type BossDoorwayId = "South" | "West" | "East"
+
+export type BossArenaDoorway = {
+	id: BossDoorwayId,
+	lane: DungeonLaneId,
+	angleRad: number,
+	widthStuds: number,
+	center: Vec3,
+	outsidePos: Vec3,
+}
+
+export type ArenaPerimeterSegment = {
+	name: string,
+	kind: "Wall" | "Door",
+	doorwayId: BossDoorwayId?,
+	angleRad: number,
+	center: Vec3,
+	sizeX: number,
+	sizeY: number,
+	sizeZ: number,
+}
+
 export type ZoneId = "WarpArrival" | "FieldHunting" | "BossEntrance" | "BossArena" | "DeckPerimeter"
 
 export type Bounds2D = {
@@ -36,6 +59,10 @@ export type FloorLayout = {
 	bossInfoSignPos: Vec3,
 	guidePathStart: Vec3,
 	guidePathEnd: Vec3,
+	bossDoorways: { BossArenaDoorway },
+	laneWaypoints: { [DungeonLaneId]: { Vec3 } },
+	leftElitePos: Vec3,
+	rightShrinePos: Vec3,
 }
 
 export type LayoutOptions = {
@@ -84,6 +111,17 @@ local BOSS_ENTRANCE_SAFE_RADIUS = 18
 local HUNT_INSET = 10
 local HUNT_MIN_X = -150
 local HUNT_MAX_X = 150
+local DOOR_WIDTH_STUDS = 16
+local DOOR_OUTSIDE_STUDS = 14
+local LANE_EDGE_INSET = 24
+local LANE_SAMPLE_INSET = 16
+local LANE_ARENA_CLEARANCE = 12
+local ARENA_SEGMENT_COUNT = 36
+local ARENA_WALL_HEIGHT = 22
+local ARENA_WALL_THICKNESS = 3
+local ARENA_DOOR_THICKNESS = 2.2
+local ARENA_DOOR_LIP = 1.5
+local ARENA_CHORD_SCALE = 1.08
 
 type PatternNumbers = {
 	shape: TelegraphShape,
@@ -126,6 +164,17 @@ local function finitePositive(value: number?, fallback: number): number
 	return fallback
 end
 
+local function clampAbs(value: number, limit: number): number
+	if not isFinite(value) or not isFinite(limit) or limit < 0 then
+		return 0
+	end
+	return math.clamp(value, -limit, limit)
+end
+
+local function copyVec(point: Vec3): Vec3
+	return { x = point.x, y = point.y, z = point.z }
+end
+
 local function clampSpan(low: number, high: number, limit: number): (number, number)
 	if not isFinite(limit) or limit < 0 then
 		return 0, 0
@@ -157,6 +206,325 @@ local function layoutMetrics(options: LayoutOptions?): (number, number)
 		distance = finitePositive(options.portalToBossDist, DEFAULT_PORTAL_TO_BOSS)
 	end
 	return diameter, distance
+end
+
+function DungeonLayoutRules.sampleLanePoint(
+	layout: FloorLayout,
+	lane: DungeonLaneId,
+	t: number,
+	lateralOffset: number?
+): Vec3
+	local clampedT = 0.5
+	if isFinite(t) then
+		clampedT = math.clamp(t, 0, 1)
+	end
+	local points = layout.laneWaypoints[lane]
+	if #points == 0 then
+		return copyVec(layout.dungeonEntrance)
+	end
+	local anchor = points[1]
+	local toward = if #points >= 2 then points[2] else points[1]
+	local along = 0
+	if #points >= 2 then
+		local total = 0
+		local lengths: { number } = {}
+		for index = 1, #points - 1 do
+			local fromPoint = points[index]
+			local toPoint = points[index + 1]
+			local dx = toPoint.x - fromPoint.x
+			local dz = toPoint.z - fromPoint.z
+			local len = math.sqrt(dx * dx + dz * dz)
+			lengths[index] = len
+			total += len
+		end
+		if total > 1e-8 then
+			local travelled = clampedT * total
+			local acc = 0
+			local chosen = #lengths
+			if travelled < total then
+				for index = 1, #lengths do
+					local len = lengths[index]
+					if index == #lengths or acc + len >= travelled then
+						chosen = index
+						break
+					end
+					acc += len
+				end
+			else
+				acc = total - lengths[#lengths]
+			end
+			local len = lengths[chosen]
+			along = 1
+			if len > 1e-8 and travelled < total then
+				along = math.clamp((travelled - acc) / len, 0, 1)
+			end
+			anchor = points[chosen]
+			toward = points[chosen + 1]
+		end
+	end
+	local x = anchor.x + (toward.x - anchor.x) * along
+	local y = anchor.y + (toward.y - anchor.y) * along
+	local z = anchor.z + (toward.z - anchor.z) * along
+	if lateralOffset ~= nil and isFinite(lateralOffset) and lateralOffset ~= 0 then
+		local tangentX = toward.x - anchor.x
+		local tangentZ = toward.z - anchor.z
+		local tangentLen = math.sqrt(tangentX * tangentX + tangentZ * tangentZ)
+		if tangentLen > 1e-8 then
+			x += (-tangentZ / tangentLen) * lateralOffset
+			z += (tangentX / tangentLen) * lateralOffset
+		end
+		local deckHalf = finitePositive(layout.sizeStuds, DEFAULT_SIZE) * 0.5
+		local limit = deckHalf - LANE_SAMPLE_INSET
+		if limit < 0 then
+			limit = 0
+		end
+		x = clampAbs(x, limit)
+		z = clampAbs(z, limit)
+		local arenaCenter = layout.bossArenaCenter
+		local minRadius = layout.bossArenaRadius + LANE_ARENA_CLEARANCE
+		if isFinite(arenaCenter.x) and isFinite(arenaCenter.z) and isFinite(minRadius) and minRadius > 0 then
+			local dx = x - arenaCenter.x
+			local dz = z - arenaCenter.z
+			local distSq = dx * dx + dz * dz
+			if distSq < minRadius * minRadius then
+				local dist = math.sqrt(distSq)
+				if dist <= 1e-8 then
+					dx = 0
+					dz = 1
+					dist = 1
+				end
+				x = arenaCenter.x + (dx / dist) * minRadius
+				z = arenaCenter.z + (dz / dist) * minRadius
+				x = clampAbs(x, limit)
+				z = clampAbs(z, limit)
+			end
+		end
+	end
+	return { x = x, y = y, z = z }
+end
+
+function DungeonLayoutRules.computeArenaPerimeter(
+	layout: FloorLayout,
+	segmentCount: number?,
+	wallHeight: number?
+): { ArenaPerimeterSegment }
+	local radius = layout.bossArenaRadius
+	local arenaCenter = layout.bossArenaCenter
+	if not isFinite(radius) or radius <= 0 or not isFinite(arenaCenter.x) or not isFinite(arenaCenter.z) then
+		return {}
+	end
+	local count = ARENA_SEGMENT_COUNT
+	if segmentCount ~= nil and isFinite(segmentCount) and segmentCount >= 3 then
+		count = math.max(3, math.floor(segmentCount))
+	end
+	local height = ARENA_WALL_HEIGHT
+	if wallHeight ~= nil and isFinite(wallHeight) and wallHeight > 0 then
+		height = wallHeight
+	end
+	local midY = finiteOr(layout.originY, 0) + height * 0.5
+	local tau = math.pi * 2
+	local baseStep = tau / count
+	local segments: { ArenaPerimeterSegment } = {}
+
+	local function pushSegment(
+		name: string,
+		kind: "Wall" | "Door",
+		doorwayId: BossDoorwayId?,
+		angle: number,
+		sizeX: number,
+		sizeZ: number
+	)
+		table.insert(segments, {
+			name = name,
+			kind = kind,
+			doorwayId = doorwayId,
+			angleRad = angle,
+			center = {
+				x = arenaCenter.x + math.cos(angle) * radius,
+				y = midY,
+				z = arenaCenter.z + math.sin(angle) * radius,
+			},
+			sizeX = sizeX,
+			sizeY = height,
+			sizeZ = sizeZ,
+		})
+	end
+
+	-- Inflated chords overlap their neighbors by ~8% and stop flush with each doorway arc.
+	local function inflatedHalf(step: number): number
+		return math.atan(ARENA_CHORD_SCALE * math.sin(step * 0.5))
+	end
+
+	local function emitArc(a0: number, a1: number)
+		local arc = a1 - a0
+		if arc <= 1e-5 then
+			return
+		end
+		local pieces = math.max(1, math.floor(arc / baseStep + 0.5))
+		if pieces == 1 then
+			local sizeX = 2 * radius * math.tan(arc * 0.5)
+			pushSegment("ArenaWall", "Wall", nil, (a0 + a1) * 0.5, sizeX, ARENA_WALL_THICKNESS)
+			return
+		end
+		local step = arc / (pieces + (ARENA_CHORD_SCALE - 1))
+		local guard = 0
+		while guard < 10 do
+			guard += 1
+			local covered = (pieces - 1) * step + 2 * inflatedHalf(step)
+			if covered <= 1e-9 then
+				break
+			end
+			local nextStep = step * arc / covered
+			if math.abs(nextStep - step) <= 1e-9 then
+				step = nextStep
+				break
+			end
+			step = nextStep
+		end
+		local halfCov = inflatedHalf(step)
+		local sizeX = 2 * radius * math.sin(step * 0.5) * ARENA_CHORD_SCALE
+		for piece = 1, pieces do
+			pushSegment("ArenaWall", "Wall", nil, a0 + halfCov + (piece - 1) * step, sizeX, ARENA_WALL_THICKNESS)
+		end
+	end
+
+	local function doorHalfAngle(width: number): number
+		local ratio = (width * 0.5) / math.max(1, radius)
+		return math.asin(math.clamp(ratio, 0, 0.9))
+	end
+
+	local gaps: { { start: number, stop: number } } = {}
+	for _, door in layout.bossDoorways do
+		if isFinite(door.angleRad) and isFinite(door.widthStuds) and door.widthStuds > 0 then
+			local half = doorHalfAngle(door.widthStuds)
+			local startAngle = door.angleRad - half
+			local stopAngle = door.angleRad + half
+			if startAngle < 0 then
+				table.insert(gaps, { start = startAngle + tau, stop = tau })
+				table.insert(gaps, { start = 0, stop = stopAngle })
+			elseif stopAngle > tau then
+				table.insert(gaps, { start = startAngle, stop = tau })
+				table.insert(gaps, { start = 0, stop = stopAngle - tau })
+			else
+				table.insert(gaps, { start = startAngle, stop = stopAngle })
+			end
+		end
+	end
+	table.sort(gaps, function(a, b)
+		return a.start < b.start
+	end)
+	local merged: { { start: number, stop: number } } = {}
+	for _, gap in gaps do
+		if gap.stop > gap.start then
+			local last = merged[#merged]
+			if last ~= nil and gap.start <= last.stop + 1e-9 then
+				if gap.stop > last.stop then
+					last.stop = gap.stop
+				end
+			else
+				table.insert(merged, { start = gap.start, stop = gap.stop })
+			end
+		end
+	end
+	local cursor = 0
+	for _, gap in merged do
+		if gap.start > cursor + 1e-8 then
+			emitArc(cursor, gap.start)
+		end
+		if gap.stop > cursor then
+			cursor = gap.stop
+		end
+	end
+	if cursor < tau - 1e-8 then
+		emitArc(cursor, tau)
+	end
+
+	for _, door in layout.bossDoorways do
+		if isFinite(door.angleRad) then
+			local width = DOOR_WIDTH_STUDS
+			if isFinite(door.widthStuds) and door.widthStuds > 0 then
+				width = door.widthStuds
+			end
+			pushSegment(
+				"ArenaDoor_" .. door.id,
+				"Door",
+				door.id,
+				door.angleRad,
+				width + ARENA_DOOR_LIP,
+				ARENA_DOOR_THICKNESS
+			)
+		end
+	end
+
+	table.sort(segments, function(a, b)
+		return a.angleRad < b.angleRad
+	end)
+	local wallIndex = 0
+	for _, segment in segments do
+		if segment.kind == "Wall" then
+			wallIndex += 1
+			segment.name = string.format("ArenaWall_%02d", wallIndex)
+		end
+	end
+	return segments
+end
+
+function DungeonLayoutRules.nearestDoorOutsidePos(x: number, z: number, layout: FloorLayout): Vec3
+	if not isFinite(x) or not isFinite(z) then
+		return copyVec(layout.bossEntrance)
+	end
+	local best: Vec3? = nil
+	local bestDist = math.huge
+	for _, door in layout.bossDoorways do
+		local pos = door.outsidePos
+		if isFinite(pos.x) and isFinite(pos.z) then
+			local dx = x - pos.x
+			local dz = z - pos.z
+			local dist = dx * dx + dz * dz
+			if best == nil or dist < bestDist then
+				best = pos
+				bestDist = dist
+			end
+		end
+	end
+	if best == nil then
+		return copyVec(layout.bossEntrance)
+	end
+	return copyVec(best)
+end
+
+function DungeonLayoutRules.isNearBossDoorway(x: number, z: number, layout: FloorLayout, padStuds: number?): boolean
+	if not isFinite(x) or not isFinite(z) then
+		return false
+	end
+	local pad = 6
+	if padStuds ~= nil and isFinite(padStuds) then
+		pad = padStuds
+	end
+	for _, door in layout.bossDoorways do
+		local width = if isFinite(door.widthStuds) then door.widthStuds else 0
+		local reach = width * 0.5 + pad
+		if reach >= 0 then
+			local reachSq = reach * reach
+			local center = door.center
+			if isFinite(center.x) and isFinite(center.z) then
+				local dx = x - center.x
+				local dz = z - center.z
+				if dx * dx + dz * dz <= reachSq then
+					return true
+				end
+			end
+			local outside = door.outsidePos
+			if isFinite(outside.x) and isFinite(outside.z) then
+				local dx = x - outside.x
+				local dz = z - outside.z
+				if dx * dx + dz * dz <= reachSq then
+					return true
+				end
+			end
+		end
+	end
+	return false
 end
 
 function DungeonLayoutRules.computeFloorLayout(
@@ -204,13 +572,59 @@ function DungeonLayoutRules.computeFloorLayout(
 	local huntMinX, huntMaxX = clampSpan(HUNT_MIN_X, HUNT_MAX_X, huntLimit)
 	local huntMinZ, huntMaxZ =
 		clampSpan(entranceZ + BOSS_ENTRANCE_SAFE_RADIUS + 8, portalZ - WARP_SAFE_RADIUS - 8, huntLimit)
-	return {
+	local arenaX = 0
+	local sideX = math.min(half - 55, math.max(radius + 65, 145))
+	local borderLimit = half - LANE_EDGE_INSET
+	local function waypoint(x: number, z: number): Vec3
+		return {
+			x = clampAbs(x, borderLimit),
+			y = deckY,
+			z = clampAbs(z, borderLimit),
+		}
+	end
+	local centerLane = {
+		waypoint(arenaX, portalZ - 28),
+		waypoint(arenaX, entranceZ + 18),
+	}
+	local leftLane = {
+		waypoint(-28, portalZ - 14),
+		waypoint(-sideX, portalZ - 48),
+		waypoint(-sideX - 10, (portalZ + arenaZ) * 0.5),
+		waypoint(-sideX, arenaZ + 38),
+		waypoint(arenaX - radius - 24, arenaZ),
+	}
+	local rightLane: { Vec3 } = {}
+	for index = 1, #leftLane do
+		local point = leftLane[index]
+		rightLane[index] = { x = -point.x, y = point.y, z = point.z }
+	end
+	local function makeDoor(id: BossDoorwayId, lane: DungeonLaneId, angle: number): BossArenaDoorway
+		local cosine = math.cos(angle)
+		local sine = math.sin(angle)
+		return {
+			id = id,
+			lane = lane,
+			angleRad = angle,
+			widthStuds = DOOR_WIDTH_STUDS,
+			center = {
+				x = arenaX + cosine * radius,
+				y = deckY,
+				z = arenaZ + sine * radius,
+			},
+			outsidePos = {
+				x = arenaX + cosine * (radius + DOOR_OUTSIDE_STUDS),
+				y = deckY + 4,
+				z = arenaZ + sine * (radius + DOOR_OUTSIDE_STUDS),
+			},
+		}
+	end
+	local layout: FloorLayout = {
 		floor = floorNumber,
 		originY = deckY,
 		sizeStuds = size,
 		deckCenter = { x = 0, y = deckY, z = 0 },
 		dungeonEntrance = { x = 0, y = deckY + 4, z = portalZ },
-		bossArenaCenter = { x = 0, y = deckY, z = arenaZ },
+		bossArenaCenter = { x = arenaX, y = deckY, z = arenaZ },
 		bossArenaRadius = radius,
 		bossEntrance = { x = 0, y = deckY + 4, z = entranceZ },
 		bossSpawn = { x = 0, y = deckY + 4, z = arenaZ - spawnInset },
@@ -226,7 +640,22 @@ function DungeonLayoutRules.computeFloorLayout(
 		bossInfoSignPos = { x = -14, y = deckY, z = arenaZ + radius + 12 },
 		guidePathStart = { x = 0, y = deckY, z = portalZ - 18 },
 		guidePathEnd = { x = 0, y = deckY, z = entranceZ + 12 },
+		bossDoorways = {
+			makeDoor("South", "Center", math.pi * 0.5),
+			makeDoor("West", "Left", math.pi),
+			makeDoor("East", "Right", 0),
+		},
+		laneWaypoints = {
+			Center = centerLane,
+			Left = leftLane,
+			Right = rightLane,
+		},
+		leftElitePos = { x = 0, y = deckY, z = 0 },
+		rightShrinePos = { x = 0, y = deckY, z = 0 },
 	}
+	layout.leftElitePos = DungeonLayoutRules.sampleLanePoint(layout, "Left", 0.5)
+	layout.rightShrinePos = DungeonLayoutRules.sampleLanePoint(layout, "Right", 0.5)
+	return layout
 end
 
 function DungeonLayoutRules.computeBorderWalls(layout: FloorLayout): { BorderWall }

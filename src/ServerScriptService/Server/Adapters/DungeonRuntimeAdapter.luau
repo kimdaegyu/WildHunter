@@ -41,8 +41,9 @@ local C = {
 	STEP_SEC = 0.1,
 	SYNC_SEC = 0.5,
 	BOSS_HIT_RADIUS = 8,
-	BARRIER_SEGMENTS = 24,
-	BARRIER_HEIGHT = 18,
+	ARENA_PERIMETER_SEGMENTS = 36,
+	ARENA_WALL_HEIGHT = 22,
+	DOOR_SEAL_OPEN_TRANSPARENCY = 0.92,
 	BARRIER_PREFAB_NAME = "Prop_BossArenaBarrier",
 	PART_ORDER = { "Tail" },
 	BREAK_FX_NAME = "BreakFx",
@@ -178,6 +179,7 @@ type FloorVisual = {
 	ownerUserId: number,
 	layout: DungeonLayoutRules.FloorLayout,
 	barrierParts: { BasePart },
+	arenaWallParts: { BasePart },
 	barrierPrefabParts: { BodyVisual },
 	bossModel: Model?,
 	bossRoot: BasePart?,
@@ -1286,11 +1288,8 @@ end
 local function buildBarrier(visual: FloorVisual)
 	local layout = visual.layout
 	local center = layout.bossArenaCenter
-	local radius = layout.bossArenaRadius
-	local step = math.pi * 2 / C.BARRIER_SEGMENTS
-	local chord = 2 * radius * math.sin(step * 0.5)
-	local y = layout.originY + C.BARRIER_HEIGHT * 0.5
-	-- An authored Prop_BossArenaBarrier replaces the ring visuals; the invisible ring keeps the collision.
+	local segments = DungeonLayoutRules.computeArenaPerimeter(layout, C.ARENA_PERIMETER_SEGMENTS, C.ARENA_WALL_HEIGHT)
+	-- Authored barrier prefab is the sealed-door visual. Rock segments stay solid at every doorway gap.
 	local prefab = PrefabRegistry.clone(C.BARRIER_PREFAB_NAME, "Landmark", { anchored = true })
 	if prefab ~= nil then
 		prefab:PivotTo(CFrame.new(center.x, layout.originY, center.z))
@@ -1307,20 +1306,38 @@ local function buildBarrier(visual: FloorVisual)
 		end
 		prefab.Parent = visual.model
 	end
-	for index = 1, C.BARRIER_SEGMENTS do
-		local angle = (index - 1) * step
-		local x = center.x + math.cos(angle) * radius
-		local z = center.z + math.sin(angle) * radius
-		local part = makePart(
-			string.format("Barrier_%02d", index),
-			Vector3.new(chord * 1.08, C.BARRIER_HEIGHT, 2.2),
-			CFrame.lookAt(Vector3.new(x, y, z), Vector3.new(center.x, y, center.z)),
-			C.CYAN,
-			visual.model,
-			false
+	local hasPrefab = prefab ~= nil
+	for _, segment in segments do
+		local placed = CFrame.lookAt(
+			Vector3.new(segment.center.x, segment.center.y, segment.center.z),
+			Vector3.new(center.x, segment.center.y, center.z)
 		)
-		part.Transparency = if prefab ~= nil then 1 else 0.9
-		table.insert(visual.barrierParts, part)
+		if segment.kind == "Wall" then
+			local wall = makePart(
+				segment.name,
+				Vector3.new(segment.sizeX, segment.sizeY, segment.sizeZ),
+				placed,
+				C.STONE_COLOR,
+				visual.model,
+				true,
+				Enum.Material.Rock
+			)
+			wall.Transparency = 0
+			wall.CanQuery = false
+			table.insert(visual.arenaWallParts, wall)
+		else
+			local seal = makePart(
+				segment.name,
+				Vector3.new(segment.sizeX, segment.sizeY, segment.sizeZ),
+				placed,
+				C.CYAN,
+				visual.model,
+				false
+			)
+			seal.Transparency = if hasPrefab then 1 else C.DOOR_SEAL_OPEN_TRANSPARENCY
+			seal.CanQuery = false
+			table.insert(visual.barrierParts, seal)
+		end
 	end
 	visual.barrierShown = false
 end
@@ -1344,7 +1361,7 @@ local function applyBarrier(visual: FloorVisual, active: boolean)
 			part.Material = Enum.Material.ForceField
 			part.Color = C.BARRIER_ACTIVE_COLOR
 		else
-			part.Transparency = 0.9
+			part.Transparency = C.DOOR_SEAL_OPEN_TRANSPARENCY
 			part.Material = Enum.Material.SmoothPlastic
 			part.Color = C.CYAN
 		end
@@ -1559,6 +1576,33 @@ local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 			true,
 			Enum.Material.Cobblestone
 		)
+		local function layLane(laneId: DungeonLayoutRules.DungeonLaneId, laneName: string)
+			local lanePoints = layout.laneWaypoints[laneId]
+			local pathY =
+				EnvironmentRules.computeSlabCenterY(deckY, layers.guidePathTopOffset, layers.guidePathThickness)
+			for segmentIndex = 1, #lanePoints - 1 do
+				local fromPoint = lanePoints[segmentIndex]
+				local toPoint = lanePoints[segmentIndex + 1]
+				local deltaX = toPoint.x - fromPoint.x
+				local deltaZ = toPoint.z - fromPoint.z
+				local span = math.sqrt(deltaX * deltaX + deltaZ * deltaZ)
+				if span >= 0.5 then
+					local midX = (fromPoint.x + toPoint.x) * 0.5
+					local midZ = (fromPoint.z + toPoint.z) * 0.5
+					makePart(
+						string.format("GuidePath_%s_%02d", laneName, segmentIndex),
+						Vector3.new(8, layers.guidePathThickness, span),
+						CFrame.lookAt(Vector3.new(midX, pathY, midZ), Vector3.new(midX + deltaX, pathY, midZ + deltaZ)),
+						C.GUIDE_COLOR,
+						parent,
+						true,
+						Enum.Material.Cobblestone
+					)
+				end
+			end
+		end
+		layLane("Left", "Left")
+		layLane("Right", "Right")
 	end
 	local corners = {
 		Vector3.new(zone.minX, zone.minZ),
@@ -1600,6 +1644,27 @@ local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 		visual.gateStatusLabel =
 			attachStudBillboard(gateHost, "BossGateStatus", 14, 3, LocalizationKeys.Boss_Gate_StatusReady)
 		trackGateSignGui(visual, visual.gateStatusLabel)
+	end
+
+	for _, doorway in layout.bossDoorways do
+		if doorway.id ~= "South" then
+			local outX = math.cos(doorway.angleRad)
+			local outZ = math.sin(doorway.angleRad)
+			local archPos = Vector3.new(doorway.center.x + outX * 2, deckY, doorway.center.z + outZ * 2)
+			local sideArch = landmarkModel(
+				"Prop_BossEntranceGate",
+				CFrame.lookAt(archPos, archPos + Vector3.new(outX, 0, outZ)),
+				parent
+			)
+			sideArch.Name = "Prop_BossEntranceGate_" .. doorway.id
+			for _, descendant in sideArch:GetDescendants() do
+				if descendant:IsA("BasePart") then
+					descendant.CanCollide = false
+					descendant.CanQuery = false
+					descendant.CanTouch = false
+				end
+			end
+		end
 	end
 
 	local signPos = layout.bossInfoSignPos
@@ -1722,6 +1787,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		ownerUserId = ownerUserId,
 		layout = layout,
 		barrierParts = {},
+		arenaWallParts = {},
 		barrierPrefabParts = {},
 		bossModel = nil,
 		bossRoot = nil,
@@ -3212,7 +3278,8 @@ local function resolveZones()
 				if ok then
 					world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
 				elseif nextWorld == "BarrierLocked" then
-					placeCharacter(snap.player, layout.bossEntrance.x, layout.bossEntrance.y, layout.bossEntrance.z)
+					local outside = DungeonLayoutRules.nearestDoorOutsidePos(snap.x, snap.z, layout)
+					placeCharacter(snap.player, outside.x, outside.y, outside.z)
 				end
 			elseif inZone and outsideWall then
 				if runtime.session.barrierActive then
@@ -4007,8 +4074,43 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 				table.insert(penFullEggIds, eggId)
 			end
 		end
-		local droppedGear, equipInventoryFull =
-			EquipmentRuntimeAdapter.tryGrantFieldDrops(player.UserId, floorNumber, outcome.killedCount)
+		local normalKills = 0
+		local eliteKills = 0
+		for _, hit in outcome.hits do
+			if hit.killed then
+				if hit.isElite == true then
+					eliteKills += 1
+				else
+					normalKills += 1
+				end
+			end
+		end
+		local droppedGear: { EquipmentRuntimeAdapter.GrantedGearDrop } = {}
+		local equipInventoryFull = false
+		if normalKills > 0 then
+			local normalGear, normalFull =
+				EquipmentRuntimeAdapter.tryGrantFieldDrops(player.UserId, floorNumber, normalKills)
+			for _, drop in normalGear do
+				table.insert(droppedGear, drop)
+			end
+			if normalFull then
+				equipInventoryFull = true
+			end
+		end
+		if eliteKills > 0 then
+			local perElite = data.eliteEquipDropCount
+			local eliteRolls = eliteKills
+			if type(perElite) == "number" and perElite == perElite and perElite > 0 and perElite < math.huge then
+				eliteRolls = math.floor(eliteKills * perElite)
+			end
+			local eliteGear, eliteFull = EquipmentRuntimeAdapter.grantEliteDrops(player.UserId, floorNumber, eliteRolls)
+			for _, drop in eliteGear do
+				table.insert(droppedGear, drop)
+			end
+			if eliteFull then
+				equipInventoryFull = true
+			end
+		end
 		if #droppedGear > 0 then
 			local playerName = if player.DisplayName ~= "" then player.DisplayName else player.Name
 			broadcastBossDropsToLobby(playerName, floorNumber, droppedGear, {}, {})

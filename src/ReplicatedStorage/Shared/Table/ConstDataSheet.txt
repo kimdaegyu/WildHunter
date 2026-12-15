@@ -18,10 +18,10 @@ DodgeIFrameEndSec,0.32,number,Time after dodge start when invulnerability frames
 DodgeDurationSec,0.45,number,Total dodge roll duration before returning to Idle
 DodgeMoveDist,11,number,Distance in studs traveled during a dodge roll
 LobbyPlotCenterDist,130,number,"Distance in studs from lobby origin (0,0) to each player plot center"
-LobbyPlotSideLength,44,number,Side length in studs of each square player plot (Pen area)
-LobbyPlotDummyOffset,28,number,"Distance in studs from player plot center toward (0,0) to Training Dummy"
-DummyAutoRadiusStuds,5,number,Auto-training trigger radius in studs around Training Dummy
-DummyExitOffsetRightStuds,5,number,Rightward exit offset in studs on Space exit from Dummy training
+LobbyPlotSideLength,50,number,Side length in studs of each square player plot (Pen area)
+LobbyPlotDummyOffset,34,number,"Distance in studs from player plot center toward (0,0) to Training Dummy"
+DummyAutoRadiusStuds,6,number,Auto-training trigger radius in studs around Training Dummy
+DummyExitOffsetRightStuds,8,number,Rightward exit offset in studs on Space exit from Dummy training
 DummyAutoAttackIntervalSec,0.85,number,Seconds between automatic Training Dummy strikes
 CageCarryAutoReturnDelaySec,2.5,number,Seconds before auto-returning to 1F Lobby while carrying a Boss Capture Cage
 CageInventoryMaxSlots,20,number,Max Capture Cages stored in cageInventory before Dungeon/PVP entry lock
@@ -42,3 +42,10 @@ DefenseConstantK,250,number,Defense diminishing-returns constant: dmgMult = K / 
 EquipInventoryMaxTotal,200,number,Max combined Weapon + Armor + Accessory instances stored in a profile
 FieldMobEquipDropChance,0.12,number,Chance a field mob kill rolls one equipment drop before Magic Find
 BossEquipDropCount,2,number,Equipment drops rolled for each hunter when a dungeon boss dies
+MobPackTriggerRadiusStuds,95,number,Distance in studs from a pack anchor that materializes a Pending pack
+MobPackSleepRadiusStuds,165,number,Distance in studs past which an idle pack sleeps and skips motion replication
+BossClearReturnDelaySec,10,number,Seconds after a boss clear before hunters return to the 1F lobby
+EliteEquipDropCount,1,number,Guaranteed equipment drops rolled for each Elite field kill
+BuffShrineDurationSec,60,number,Seconds a Right-lane Buff Shrine party buff lasts
+BuffShrineAtkBonus,0.25,number,Attack bonus fraction granted by a Buff Shrine
+BuffShrineMoveSpeedBonus,0.2,number,Move speed bonus fraction granted by a Buff Shrine

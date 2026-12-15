@@ -47,12 +47,41 @@ local function cloneSwarm(swarm)
 		end
 		table.insert(projectiles, copy)
 	end
+	local packs = {}
+	if swarm.packs ~= nil then
+		for _, pack in swarm.packs do
+			local spawns = {}
+			for _, entry in pack.spawns do
+				table.insert(spawns, {
+					monsterId = entry.monsterId,
+					count = entry.count,
+				})
+			end
+			local mobIds = {}
+			for _, mobId in pack.mobIds do
+				table.insert(mobIds, mobId)
+			end
+			table.insert(packs, {
+				packId = pack.packId,
+				lane = pack.lane,
+				anchorX = pack.anchorX,
+				anchorZ = pack.anchorZ,
+				triggerRadius = pack.triggerRadius,
+				sleepRadius = pack.sleepRadius,
+				spawns = spawns,
+				lifecycle = pack.lifecycle,
+				mobIds = mobIds,
+			})
+		end
+	end
 	return {
 		floor = swarm.floor,
 		hpMultiplier = swarm.hpMultiplier,
 		mobs = mobs,
 		projectiles = projectiles,
 		nextProjectileId = swarm.nextProjectileId,
+		packs = packs,
+		nextMobId = swarm.nextMobId,
 	}
 end
 

@@ -47,12 +47,41 @@ local function cloneSwarm(swarm)
 			table.insert(projectiles, copy)
 		end
 	end
+	local packs = {}
+	if swarm.packs ~= nil then
+		for _, pack in swarm.packs do
+			local spawns = {}
+			for _, entry in pack.spawns do
+				table.insert(spawns, {
+					monsterId = entry.monsterId,
+					count = entry.count,
+				})
+			end
+			local mobIds = {}
+			for _, mobId in pack.mobIds do
+				table.insert(mobIds, mobId)
+			end
+			table.insert(packs, {
+				packId = pack.packId,
+				lane = pack.lane,
+				anchorX = pack.anchorX,
+				anchorZ = pack.anchorZ,
+				triggerRadius = pack.triggerRadius,
+				sleepRadius = pack.sleepRadius,
+				spawns = spawns,
+				lifecycle = pack.lifecycle,
+				mobIds = mobIds,
+			})
+		end
+	end
 	return {
 		floor = swarm.floor,
 		hpMultiplier = swarm.hpMultiplier,
 		mobs = mobs,
 		projectiles = projectiles,
 		nextProjectileId = swarm.nextProjectileId,
+		packs = packs,
+		nextMobId = swarm.nextMobId,
 	}
 end
 
@@ -117,7 +146,10 @@ end
 return function(t: any)
 	local assert = t.assert
 	local data = loadData()
-	local floorCfg = data.floorList[1]
+	local sheetFloor = data.floorList[1]
+	local floorCfg = table.clone(sheetFloor)
+	floorCfg.lanePacks = {}
+	floorCfg.mobRespawnSec = 5
 	local layout = DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds, {
 		bossArenaDiameter = floorCfg.bossArenaDiameter,
 		portalToBossDist = floorCfg.portalToBossDist,
@@ -752,5 +784,324 @@ return function(t: any)
 		assert.equal(summed.hits[1].hpLost, 300)
 		assert.equal(summed.hits[2].hpLost, 400)
 		assert.equal(summed.totalHpLost, 700)
+	end)
+
+	t.test("lazy packs stay pending until a player is inside the trigger", function()
+		local swarm = FieldMobDomain.createFloorSwarm(sheetFloor, data)
+		assert.equal(#swarm.mobs, 0)
+		assert.equal(swarm.nextMobId, 1)
+		assert.truthy(#swarm.packs > 0)
+		local sheetLayout =
+			DungeonLayoutRules.computeFloorLayout(sheetFloor.floor, sheetFloor.originY, data.dungeonSizeStuds, {
+				bossArenaDiameter = sheetFloor.bossArenaDiameter,
+				portalToBossDist = sheetFloor.portalToBossDist,
+			})
+		for _, pack in swarm.packs do
+			assert.equal(pack.lifecycle, "Pending")
+			assert.equal(#pack.mobIds, 0)
+			assert.falsy(DungeonLayoutRules.isInsideBossArena(pack.anchorX, pack.anchorZ, sheetLayout))
+			assert.falsy(DungeonLayoutRules.isNearBossDoorway(pack.anchorX, pack.anchorZ, sheetLayout, 10))
+		end
+
+		local function distance(pack, x: number, z: number): number
+			local dx = pack.anchorX - x
+			local dz = pack.anchorZ - z
+			return math.sqrt(dx * dx + dz * dz)
+		end
+
+		local spotX = 0
+		local spotZ = 0
+		local found = false
+		for _, pack in swarm.packs do
+			local hasMoss = false
+			for _, entry in pack.spawns do
+				if entry.monsterId == 1 then
+					hasMoss = true
+				end
+			end
+			if pack.lane == "Center" and hasMoss then
+				for dx = -120, 120, 4 do
+					for dz = -120, 120, 4 do
+						local x = pack.anchorX + dx
+						local z = pack.anchorZ + dz
+						local sides = 0
+						local centers = 0
+						local includes = false
+						for _, other in swarm.packs do
+							if distance(other, x, z) <= other.triggerRadius then
+								if other.lane == "Center" then
+									centers += 1
+									if other.packId == pack.packId then
+										includes = true
+									end
+								else
+									sides += 1
+								end
+							end
+						end
+						if includes and sides == 0 and centers == 1 then
+							spotX = x
+							spotZ = z
+							found = true
+							break
+						end
+					end
+					if found then
+						break
+					end
+				end
+			end
+			if found then
+				break
+			end
+		end
+		assert.truthy(found, "expected a spot that wakes only one center pack")
+
+		local scaled = FieldMobDomain.syncPartyHpMultiplier(swarm, 1.7)
+		local player = { userId = 4, x = spotX, z = spotZ, alive = true }
+		local stepped = FieldMobDomain.stepSwarm(scaled, sheetFloor, data, { player }, 5, 0.2, zeroRng)
+		local activePacks = 0
+		for _, pack in stepped.packs do
+			if pack.lane == "Center" then
+				if distance(pack, spotX, spotZ) <= pack.triggerRadius then
+					assert.equal(pack.lifecycle, "Active")
+					assert.truthy(#pack.mobIds > 0)
+					activePacks += 1
+				else
+					assert.equal(pack.lifecycle, "Pending")
+				end
+			else
+				assert.equal(pack.lifecycle, "Pending")
+				assert.equal(#pack.mobIds, 0)
+			end
+		end
+		assert.equal(activePacks, 1)
+		assert.truthy(#stepped.mobs > 0)
+		for _, mob in stepped.mobs do
+			local monster = data.monstersById[mob.monsterId]
+			local expectedHp = math.max(1, math.floor(monster.baseHp * 1.7 + 0.5))
+			assert.equal(mob.maxHp, expectedHp)
+			assert.equal(mob.hp, expectedHp)
+			assert.equal(mob.baseMaxHp, monster.baseHp)
+		end
+		local moss = data.monstersById[1]
+		local sawMoss = false
+		for _, mob in stepped.mobs do
+			if mob.monsterId == moss.id then
+				assert.equal(mob.maxHp, 204)
+				sawMoss = true
+			end
+		end
+		assert.truthy(sawMoss)
+		assert.equal(stepped.nextMobId, #stepped.mobs + 1)
+
+		local beforeNext = stepped.nextMobId
+		local pending = nil
+		for _, pack in stepped.packs do
+			if pack.lifecycle == "Pending" then
+				pending = pack
+				break
+			end
+		end
+		assert.truthy(pending ~= nil)
+		local second = FieldMobDomain.stepSwarm(stepped, sheetFloor, data, {
+			{ userId = 4, x = pending.anchorX, z = pending.anchorZ, alive = true },
+		}, 6, 0.2, zeroRng)
+		assert.truthy(second.nextMobId > beforeNext)
+		local sawNew = false
+		for _, mob in second.mobs do
+			if mob.mobId >= beforeNext then
+				sawNew = true
+				assert.truthy(mob.mobId < second.nextMobId)
+			end
+		end
+		assert.truthy(sawNew)
+		for _, mob in stepped.mobs do
+			assert.equal(findMob(second, mob.mobId).mobId, mob.mobId)
+		end
+
+		local custom = FieldMobDomain.createCustomSwarm(sheetFloor, data, { { monsterId = 1, count = 3 } })
+		assert.equal(#custom.mobs, 3)
+		assert.equal(#custom.packs, 0)
+		assert.equal(custom.mobs[1].isElite, false)
+	end)
+
+	t.test("mobRespawnSec 0 clears the pack and prunes dead mobs without recycling ids", function()
+		local swarm = FieldMobDomain.createFloorSwarm(sheetFloor, data)
+		local anchor = swarm.packs[1]
+		local player = { userId = 4, x = anchor.anchorX, z = anchor.anchorZ, alive = true }
+		local stepped = FieldMobDomain.stepSwarm(swarm, sheetFloor, data, { player }, 10, 0.2, zeroRng)
+		assert.truthy(#stepped.mobs > 0)
+		local nextId = stepped.nextMobId
+		local killed = FieldMobDomain.applyPlayerCleave(stepped, sheetFloor, data, {
+			userId = 4,
+			attackerX = anchor.anchorX,
+			attackerZ = anchor.anchorZ,
+			dirX = 0,
+			dirZ = 1,
+			range = 5000,
+			halfAngleDeg = 180,
+			damage = 999999,
+			maxTargets = 64,
+		}, 20, zeroRng)
+		assert.truthy(killed.killedCount > 0)
+		for _, mob in killed.nextSwarm.mobs do
+			assert.equal(mob.alive, false)
+			assert.equal(mob.respawnAt, nil)
+			assert.equal(mob.deadAt, 20)
+		end
+		local held = FieldMobDomain.stepSwarm(killed.nextSwarm, sheetFloor, data, { player }, 20, 0.2, zeroRng)
+		assert.equal(#held.mobs, #killed.nextSwarm.mobs)
+		for _, pack in held.packs do
+			if #pack.mobIds > 0 then
+				assert.equal(pack.lifecycle, "Cleared")
+			else
+				assert.equal(pack.lifecycle, "Pending")
+			end
+		end
+		local clearedPackIds = {}
+		for _, pack in held.packs do
+			if pack.lifecycle == "Cleared" then
+				clearedPackIds[pack.packId] = true
+			end
+		end
+		assert.truthy(clearedPackIds[anchor.packId] == true)
+		local pruned = FieldMobDomain.stepSwarm(held, sheetFloor, data, { player }, 20.66, 0.2, zeroRng)
+		assert.equal(#pruned.mobs, 0)
+		assert.equal(pruned.nextMobId, nextId)
+		local again = FieldMobDomain.stepSwarm(pruned, sheetFloor, data, { player }, 30, 0.2, zeroRng)
+		for _, pack in again.packs do
+			if clearedPackIds[pack.packId] == true then
+				assert.equal(pack.lifecycle, "Cleared")
+			end
+		end
+		for _, mob in again.mobs do
+			assert.truthy(mob.mobId >= nextId)
+		end
+	end)
+
+	t.test("sleeping packs drop out of motion entries and wake with the same HP", function()
+		local swarm = FieldMobDomain.createFloorSwarm(sheetFloor, data)
+		local anchor = nil
+		local bestZ = -math.huge
+		for _, pack in swarm.packs do
+			if pack.lane == "Center" and pack.anchorZ > bestZ then
+				bestZ = pack.anchorZ
+				anchor = pack
+			end
+		end
+		assert.truthy(anchor ~= nil)
+		local player = { userId = 4, x = anchor.anchorX, z = anchor.anchorZ, alive = true }
+		local stepped = FieldMobDomain.stepSwarm(swarm, sheetFloor, data, { player }, 1, 0.2, zeroRng)
+		local wounded = FieldMobDomain.applyPlayerCleave(stepped, sheetFloor, data, {
+			userId = 4,
+			attackerX = anchor.anchorX,
+			attackerZ = anchor.anchorZ,
+			dirX = 0,
+			dirZ = 1,
+			range = 8,
+			halfAngleDeg = 180,
+			damage = 30,
+			maxTargets = 1,
+		}, 2, zeroRng)
+		assert.equal(#wounded.hits, 1)
+		local hurtId = wounded.hits[1].mobId
+		local hurtHp = findMob(wounded.nextSwarm, hurtId).hp
+		assert.truthy(hurtHp > 0)
+		local current = wounded.nextSwarm
+		local now = 2
+		local slept = nil
+		for _step = 1, 80 do
+			now += 0.5
+			current = FieldMobDomain.stepSwarm(current, sheetFloor, data, {
+				{ userId = 4, x = 0, z = -230, alive = true },
+			}, now, 0.5, zeroRng)
+			for _, pack in current.packs do
+				if pack.packId == anchor.packId and pack.lifecycle == "Sleeping" then
+					slept = current
+					break
+				end
+			end
+			if slept ~= nil then
+				break
+			end
+		end
+		assert.truthy(slept ~= nil, "pack should sleep once every living mob is idle")
+		local entries = FieldMobDomain.toMotionEntries(slept, now, 0.65)
+		local seen = {}
+		for _, entry in entries do
+			seen[entry.mobId] = true
+		end
+		for _, pack in slept.packs do
+			if pack.lifecycle == "Sleeping" then
+				for _, mobId in pack.mobIds do
+					assert.equal(seen[mobId], nil)
+				end
+			end
+		end
+		assert.equal(findMob(slept, hurtId).hp, hurtHp)
+		local awake = FieldMobDomain.stepSwarm(slept, sheetFloor, data, { player }, now + 0.5, 0.2, zeroRng)
+		local woke = false
+		for _, pack in awake.packs do
+			if pack.packId == anchor.packId then
+				assert.equal(pack.lifecycle, "Active")
+				woke = true
+			end
+		end
+		assert.truthy(woke)
+		assert.equal(findMob(awake, hurtId).hp, hurtHp)
+		assert.equal(#awake.mobs, #slept.mobs)
+	end)
+
+	t.test("elite pack mobs flag isElite on the swarm and on cleave hits", function()
+		local swarm = FieldMobDomain.createFloorSwarm(sheetFloor, data)
+		local elitePack = nil
+		for _, pack in swarm.packs do
+			for _, entry in pack.spawns do
+				if entry.monsterId == 11 then
+					elitePack = pack
+				end
+			end
+		end
+		assert.truthy(elitePack ~= nil)
+		local player = { userId = 4, x = elitePack.anchorX, z = elitePack.anchorZ, alive = true }
+		local stepped = FieldMobDomain.stepSwarm(swarm, sheetFloor, data, { player }, 3, 0.2, zeroRng)
+		local sawElite = false
+		local sawNormal = false
+		for _, mob in stepped.mobs do
+			if mob.monsterId == 11 then
+				assert.equal(mob.isElite, true)
+				sawElite = true
+			elseif mob.monsterId == 1 then
+				assert.equal(mob.isElite, false)
+				sawNormal = true
+			end
+		end
+		assert.truthy(sawElite)
+		assert.truthy(sawNormal)
+		local killed = FieldMobDomain.applyPlayerCleave(stepped, sheetFloor, data, {
+			userId = 4,
+			attackerX = elitePack.anchorX,
+			attackerZ = elitePack.anchorZ,
+			dirX = 0,
+			dirZ = 1,
+			range = 5000,
+			halfAngleDeg = 180,
+			damage = 999999,
+			maxTargets = 64,
+		}, 4, zeroRng)
+		local hitElite = false
+		local hitNormal = false
+		for _, hit in killed.hits do
+			if hit.monsterId == 11 then
+				assert.equal(hit.isElite, true)
+				hitElite = true
+			elseif hit.monsterId == 1 then
+				assert.equal(hit.isElite, false)
+				hitNormal = true
+			end
+		end
+		assert.truthy(hitElite)
+		assert.truthy(hitNormal)
 	end)
 end

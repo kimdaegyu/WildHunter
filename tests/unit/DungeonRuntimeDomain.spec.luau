@@ -347,7 +347,8 @@ return function(t: any)
 		assert.deepEqual(killed.participantUserIds, { 1, 2 })
 		assert.equal(killed.nextWorld.floors[1].boss.phase, "Dead")
 		assert.equal(killed.nextWorld.floors[1].boss.hp, 0)
-		assert.equal(killed.nextWorld.floors[1].bossRespawnAt, 42)
+		-- BossRespawnSec is 0 on the sheet, so the domain stamps respawn at the kill time until TASK-077.
+		assert.equal(killed.nextWorld.floors[1].bossRespawnAt, 12)
 		assert.falsy(killed.nextWorld.floors[1].session.barrierActive)
 		assert.falsy(killed.nextWorld.floors[1].session.bossEncounterActive)
 		assert.equal(next(killed.nextWorld.floors[1].session.encounterParticipants), nil)
@@ -369,14 +370,14 @@ return function(t: any)
 		local sidelined = hit(bystander, 8, 0, 10, 0, 0, 0, nil)
 		assert.equal(sidelined.reason, "NotBossParticipant")
 
-		local earlyWorld, earlyEvents = DungeonRuntimeDomain.stepFloor(killed.nextWorld, data, 1, 41.99, 0, {
+		local earlyWorld, earlyEvents = DungeonRuntimeDomain.stepFloor(killed.nextWorld, data, 1, 11.99, 0, {
 			{ userId = 1, distance = 0, alive = true },
 		}, zeroRng)
 		assert.equal(#earlyEvents, 0)
 		assert.equal(earlyWorld.floors[1].boss.phase, "Dead")
-		assert.equal(earlyWorld.floors[1].bossRespawnAt, 42)
+		assert.equal(earlyWorld.floors[1].bossRespawnAt, 12)
 
-		local lateWorld, lateEvents = DungeonRuntimeDomain.stepFloor(killed.nextWorld, data, 1, 42, 0.5, {
+		local lateWorld, lateEvents = DungeonRuntimeDomain.stepFloor(killed.nextWorld, data, 1, 12, 0.5, {
 			{ userId = 1, distance = 0, alive = true },
 		}, zeroRng)
 		assert.equal(#lateEvents, 1)
@@ -392,7 +393,7 @@ return function(t: any)
 		assert.equal(lateWorld.floors[1].session.bossScaling.currentHp, 4500)
 		assert.falsy(lateWorld.floors[1].session.bossEncounterActive)
 
-		local relocked = mustWorld(DungeonRuntimeDomain.enterBossZone(lateWorld, data, 1, 42))
+		local relocked = mustWorld(DungeonRuntimeDomain.enterBossZone(lateWorld, data, 1, 12))
 		assert.truthy(relocked.floors[1].session.barrierActive)
 		assert.truthy(relocked.floors[1].session.encounterParticipants[1])
 	end)

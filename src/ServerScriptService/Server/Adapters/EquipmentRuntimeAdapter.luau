@@ -812,7 +812,8 @@ local function rollGear(
 	source: EquipmentDropRules.DropSource,
 	floorNumber: number,
 	bossId: number?,
-	count: number
+	count: number,
+	guaranteed: boolean?
 ): { EquipmentDropRules.DroppedGear }
 	local data = equipmentData
 	if data == nil then
@@ -824,6 +825,7 @@ local function rollGear(
 		bossId = bossId,
 		magicFindBonus = playerMagicFind(userId, profile),
 		baseDropChance = if source == "FieldMob" then dropTuning.fieldChance else 1,
+		guaranteed = if guaranteed == true then true else nil,
 		weaponTemplates = dropTuning.weapons,
 		armorTemplates = dropTuning.armors,
 		accessoryTemplates = dropTuning.accessories,
@@ -847,7 +849,26 @@ function EquipmentRuntimeAdapter.tryGrantFieldDrops(
 	if kills > 64 then
 		kills = 64
 	end
-	return applyRolledDrops(userId, profile, rollGear(userId, profile, "FieldMob", floorNumber, nil, kills))
+	return applyRolledDrops(userId, profile, rollGear(userId, profile, "FieldMob", floorNumber, nil, kills, false))
+end
+
+function EquipmentRuntimeAdapter.grantEliteDrops(
+	userId: number,
+	floorNumber: number,
+	dropCount: number
+): ({ GrantedGearDrop }, boolean)
+	local profile = IdleLoopAdapter.getProfile(userId)
+	if equipmentData == nil or profile == nil or type(dropCount) ~= "number" then
+		return {}, false
+	end
+	local drops = math.floor(dropCount)
+	if drops ~= drops or drops < 1 or drops >= math.huge then
+		return {}, false
+	end
+	if drops > 64 then
+		drops = 64
+	end
+	return applyRolledDrops(userId, profile, rollGear(userId, profile, "FieldMob", floorNumber, nil, drops, true))
 end
 
 function EquipmentRuntimeAdapter.grantBossDrops(

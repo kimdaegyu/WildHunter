@@ -121,8 +121,8 @@ return function(t: any)
 
 	t.test("keeps the Zone 1 balance sheets internally consistent", function()
 		local expected = {
-			DummyAutoRadiusStuds = 5,
-			DummyExitOffsetRightStuds = 5,
+			DummyAutoRadiusStuds = 6,
+			DummyExitOffsetRightStuds = 8,
 			DummyAutoAttackIntervalSec = 0.85,
 			CageCarryAutoReturnDelaySec = 2.5,
 			CageInventoryMaxSlots = 20,
@@ -210,7 +210,9 @@ return function(t: any)
 
 	t.test("pays GoldDrop immutably and preserves legacy rows without the new columns", function()
 		local dungeon = loadDungeon()
-		local floorCfg = dungeon.floorsByNumber[1]
+		local floorCfg = table.clone(dungeon.floorsByNumber[1])
+		floorCfg.lanePacks = {}
+		floorCfg.mobRespawnSec = 5
 		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, dungeon)
 		local before = table.clone(swarm)
 		before.mobs = table.clone(swarm.mobs)
@@ -328,7 +330,9 @@ return function(t: any)
 		local dungeon = loadDungeon()
 		local idle = loadIdle()
 		local equipment = loadEquipment()
-		local floorCfg = dungeon.floorsByNumber[1]
+		local floorCfg = table.clone(dungeon.floorsByNumber[1])
+		floorCfg.lanePacks = {}
+		floorCfg.mobRespawnSec = 5
 		local dismantleConfig = EquipmentSessionDomain.buildDismantleConfig(equipment, constRows)
 		local masteryPct = constValue(constRows, "MasteryDamagePctPerPoint")
 		local broadcastMinGrade = constValue(constRows, "LobbyDropBroadcastMinGrade")

@@ -53,6 +53,21 @@ export type FieldMobState = {
 	attackDirX: number,
 	attackDirZ: number,
 	deadAt: number?,
+	isElite: boolean,
+}
+
+export type PackLifecycle = "Pending" | "Active" | "Sleeping" | "Cleared"
+
+export type MobPackState = {
+	packId: number,
+	lane: DungeonTableLoader.PackLane,
+	anchorX: number,
+	anchorZ: number,
+	triggerRadius: number,
+	sleepRadius: number,
+	spawns: { DungeonTableLoader.MobSpawnEntry },
+	lifecycle: PackLifecycle,
+	mobIds: { number },
 }
 
 export type MobProjectileState = {
@@ -77,6 +92,8 @@ export type FloorMobSwarmState = {
 	mobs: { FieldMobState },
 	projectiles: { MobProjectileState },
 	nextProjectileId: number,
+	packs: { MobPackState },
+	nextMobId: number,
 }
 
 export type FieldPlayerInput = {
@@ -117,6 +134,7 @@ export type MobHitEntry = {
 	appliedDamage: number,
 	hpLost: number, -- actual HP removed this hit; overkill past remaining HP is ignored
 	killed: boolean,
+	isElite: boolean,
 }
 
 export type CleaveOutcome = {
@@ -164,6 +182,10 @@ local ENTRANCE_CLEARANCE = 18
 local HOME_IDLE_DISTANCE = 1.5
 local POINT_BLANK_STUDS = 2.2
 local PROJECTILE_HIT_PAD = 1.5
+local DEAD_PRUNE_AFTER_SEC = 0.65
+local PACK_LATERAL_STUDS = 14
+local DEFAULT_PACK_TRIGGER_STUDS = 95
+local DEFAULT_PACK_SLEEP_STUDS = 165
 local TARGET_PROFILE: TargetSelectionRules.TargetWeightProfile = {
 	baseWeight = 10,
 	threatWeight = 0,
@@ -214,6 +236,32 @@ local function copyMob(mob: FieldMobState): FieldMobState
 		attackDirX = finiteOr(mob.attackDirX, 0),
 		attackDirZ = finiteOr(mob.attackDirZ, 1),
 		deadAt = mob.deadAt,
+		isElite = mob.isElite == true,
+	}
+end
+
+local function copyPack(pack: MobPackState): MobPackState
+	local spawns: { DungeonTableLoader.MobSpawnEntry } = {}
+	for _, entry in pack.spawns do
+		table.insert(spawns, {
+			monsterId = entry.monsterId,
+			count = entry.count,
+		})
+	end
+	local mobIds: { number } = {}
+	for _, mobId in pack.mobIds do
+		table.insert(mobIds, mobId)
+	end
+	return {
+		packId = pack.packId,
+		lane = pack.lane,
+		anchorX = pack.anchorX,
+		anchorZ = pack.anchorZ,
+		triggerRadius = pack.triggerRadius,
+		sleepRadius = pack.sleepRadius,
+		spawns = spawns,
+		lifecycle = pack.lifecycle,
+		mobIds = mobIds,
 	}
 end
 
@@ -250,12 +298,32 @@ local function copySwarm(swarm: FloorMobSwarmState): FloorMobSwarmState
 	if isFinite(swarm.nextProjectileId) and swarm.nextProjectileId >= 1 then
 		nextProjectileId = math.floor(swarm.nextProjectileId)
 	end
+	local packs: { MobPackState } = {}
+	if swarm.packs ~= nil then
+		for _, pack in swarm.packs do
+			table.insert(packs, copyPack(pack))
+		end
+	end
+	local nextMobId = 1
+	if isFinite(swarm.nextMobId) and swarm.nextMobId >= 1 then
+		nextMobId = math.floor(swarm.nextMobId)
+	else
+		local maxId = 0
+		for _, mob in mobs do
+			if mob.mobId > maxId then
+				maxId = mob.mobId
+			end
+		end
+		nextMobId = maxId + 1
+	end
 	return {
 		floor = swarm.floor,
 		hpMultiplier = swarm.hpMultiplier,
 		mobs = mobs,
 		projectiles = projectiles,
 		nextProjectileId = nextProjectileId,
+		packs = packs,
+		nextMobId = nextMobId,
 	}
 end
 
@@ -652,10 +720,10 @@ local function clampAliveMob(mob: FieldMobState, layout: DungeonLayoutRules.Floo
 	mob.z = z
 end
 
-local function separateAlive(mobs: { FieldMobState })
+local function separateAlive(mobs: { FieldMobState }, sleeping: { [number]: boolean }?)
 	local alive: { FieldMobState } = {}
 	for _, mob in mobs do
-		if mob.alive then
+		if mob.alive and (sleeping == nil or sleeping[mob.mobId] ~= true) then
 			table.insert(alive, mob)
 		end
 	end
@@ -1047,6 +1115,51 @@ local function layoutForFloor(
 	})
 end
 
+local function makeMob(
+	mobId: number,
+	monster: DungeonTableLoader.MonsterConfig,
+	homeX: number,
+	homeZ: number,
+	originY: number,
+	hpMultiplier: number
+): FieldMobState
+	local baseHp = monster.baseHp
+	if not isFinite(baseHp) or baseHp <= 0 then
+		baseHp = 1
+	end
+	local mult = hpMultiplier
+	if not isFinite(mult) or mult <= 0 then
+		mult = 1
+	end
+	local maxHp = math.max(1, math.floor(baseHp * mult + 0.5))
+	return {
+		mobId = mobId,
+		monsterId = monster.id,
+		homeX = homeX,
+		homeZ = homeZ,
+		x = homeX,
+		y = originY + 3,
+		z = homeZ,
+		yawRad = 0,
+		hp = maxHp,
+		maxHp = maxHp,
+		baseMaxHp = baseHp,
+		alive = true,
+		respawnAt = nil,
+		targetUserId = nil,
+		attackCooldownEnd = 0,
+		state = "Idle",
+		attackSeq = 0,
+		attackHitAt = nil,
+		attackEndAt = nil,
+		attackHitResolved = false,
+		attackDirX = 0,
+		attackDirZ = 1,
+		deadAt = nil,
+		isElite = monster.isElite == true,
+	}
+end
+
 local function spawnFromPool(
 	floorCfg: DungeonTableLoader.FloorConfig,
 	data: DungeonTableLoader.LoadedDungeonData,
@@ -1069,32 +1182,9 @@ local function spawnFromPool(
 	for index, monsterId in monsterIds do
 		local monster = data.monstersById[monsterId]
 		local home = if homeCount > 0 then homes[((index - 1) % homeCount) + 1] else { x = 0, z = 0 }
-		local baseHp = if monster ~= nil then monster.baseHp else 1
-		table.insert(mobs, {
-			mobId = index,
-			monsterId = monsterId,
-			homeX = home.x,
-			homeZ = home.z,
-			x = home.x,
-			y = floorCfg.originY + 3,
-			z = home.z,
-			yawRad = 0,
-			hp = baseHp,
-			maxHp = baseHp,
-			baseMaxHp = baseHp,
-			alive = true,
-			respawnAt = nil,
-			targetUserId = nil,
-			attackCooldownEnd = 0,
-			state = "Idle",
-			attackSeq = 0,
-			attackHitAt = nil,
-			attackEndAt = nil,
-			attackHitResolved = false,
-			attackDirX = 0,
-			attackDirZ = 1,
-			deadAt = nil,
-		})
+		if monster ~= nil then
+			table.insert(mobs, makeMob(index, monster, home.x, home.z, floorCfg.originY, 1))
+		end
 	end
 
 	return {
@@ -1103,7 +1193,294 @@ local function spawnFromPool(
 		mobs = mobs,
 		projectiles = {},
 		nextProjectileId = 1,
+		packs = {},
+		nextMobId = #mobs + 1,
 	}
+end
+
+local function positiveRadius(value: number?, fallback: number): number
+	if value ~= nil and isFinite(value) and value > 0 then
+		return value
+	end
+	return fallback
+end
+
+local function resolvedPathT(spec: DungeonTableLoader.LanePackSpec, laneCount: number): number
+	if spec.pathT ~= nil and isFinite(spec.pathT) then
+		return math.clamp(spec.pathT, 0.05, 0.95)
+	end
+	if laneCount <= 1 then
+		return 0.5
+	end
+	local order = spec.order
+	if not isFinite(order) or order < 1 then
+		order = 1
+	end
+	return 0.14 + ((order - 1) / (laneCount - 1)) * 0.72
+end
+
+local function packHasElite(
+	spawns: { DungeonTableLoader.MobSpawnEntry },
+	data: DungeonTableLoader.LoadedDungeonData
+): boolean
+	for _, entry in spawns do
+		local monster = data.monstersById[entry.monsterId]
+		if monster ~= nil and monster.isElite == true then
+			return true
+		end
+	end
+	return false
+end
+
+local function anchorClear(x: number, z: number, layout: DungeonLayoutRules.FloorLayout): boolean
+	if DungeonLayoutRules.isInsideBossArena(x, z, layout) then
+		return false
+	end
+	return not DungeonLayoutRules.isNearBossDoorway(x, z, layout, 10)
+end
+
+local function resolveAnchor(
+	layout: DungeonLayoutRules.FloorLayout,
+	lane: DungeonTableLoader.PackLane,
+	pathT: number,
+	lateral: number?
+): (number, number)
+	local function sample(t: number, offset: number?): (number, number, boolean)
+		local point = DungeonLayoutRules.sampleLanePoint(layout, lane, t, offset)
+		return point.x, point.z, anchorClear(point.x, point.z, layout)
+	end
+	local x, z, clear = sample(pathT, lateral)
+	if clear then
+		return x, z
+	end
+	for step = 1, 24 do
+		local nudged = pathT - step * 0.02
+		if nudged < 0.05 then
+			break
+		end
+		x, z, clear = sample(nudged, lateral)
+		if clear then
+			return x, z
+		end
+	end
+	if lateral ~= nil and lateral ~= 0 then
+		x, z, clear = sample(math.clamp(pathT, 0.05, 0.95), nil)
+		if clear then
+			return x, z
+		end
+	end
+	return x, z
+end
+
+local function createLazySwarm(
+	floorCfg: DungeonTableLoader.FloorConfig,
+	data: DungeonTableLoader.LoadedDungeonData
+): FloorMobSwarmState
+	local layout = layoutForFloor(floorCfg, data)
+	local specs = floorCfg.lanePacks
+	local laneCount: { [string]: number } = {
+		Center = 0,
+		Left = 0,
+		Right = 0,
+	}
+	for _, spec in specs do
+		laneCount[spec.lane] = (laneCount[spec.lane] or 0) + 1
+	end
+	local trigger = positiveRadius(data.packTriggerRadiusStuds, DEFAULT_PACK_TRIGGER_STUDS)
+	local sleepRadius = positiveRadius(data.packSleepRadiusStuds, DEFAULT_PACK_SLEEP_STUDS)
+	local packs: { MobPackState } = {}
+	for index, spec in specs do
+		local total = laneCount[spec.lane] or 1
+		local lateral: number? = nil
+		if spec.lane ~= "Center" and not packHasElite(spec.spawns, data) then
+			lateral = if spec.order % 2 == 1 then PACK_LATERAL_STUDS else -PACK_LATERAL_STUDS
+		end
+		local anchorX, anchorZ = resolveAnchor(layout, spec.lane, resolvedPathT(spec, total), lateral)
+		local spawns: { DungeonTableLoader.MobSpawnEntry } = {}
+		for _, entry in spec.spawns do
+			table.insert(spawns, {
+				monsterId = entry.monsterId,
+				count = entry.count,
+			})
+		end
+		table.insert(packs, {
+			packId = index,
+			lane = spec.lane,
+			anchorX = anchorX,
+			anchorZ = anchorZ,
+			triggerRadius = trigger,
+			sleepRadius = sleepRadius,
+			spawns = spawns,
+			lifecycle = "Pending",
+			mobIds = {},
+		})
+	end
+	return {
+		floor = floorCfg.floor,
+		hpMultiplier = 1,
+		mobs = {},
+		projectiles = {},
+		nextProjectileId = 1,
+		packs = packs,
+		nextMobId = 1,
+	}
+end
+
+local function anyPlayerWithin(players: { FieldPlayerInput }, x: number, z: number, radius: number): boolean
+	if not isFinite(x) or not isFinite(z) or not isFinite(radius) or radius < 0 then
+		return false
+	end
+	local limit = radius * radius
+	for _, player in players do
+		if player.alive == true and isFinite(player.x) and isFinite(player.z) then
+			if distanceSquared(x, z, player.x, player.z) <= limit then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function allPlayersBeyond(players: { FieldPlayerInput }, x: number, z: number, radius: number): boolean
+	if not isFinite(x) or not isFinite(z) or not isFinite(radius) then
+		return false
+	end
+	local limit = radius * radius
+	for _, player in players do
+		if player.alive == true and isFinite(player.x) and isFinite(player.z) then
+			if distanceSquared(x, z, player.x, player.z) <= limit then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+local function mobById(mobs: { FieldMobState }): { [number]: FieldMobState }
+	local indexed: { [number]: FieldMobState } = {}
+	for _, mob in mobs do
+		indexed[mob.mobId] = mob
+	end
+	return indexed
+end
+
+local function packAllGone(pack: MobPackState, indexed: { [number]: FieldMobState }): boolean
+	if #pack.mobIds == 0 then
+		return false
+	end
+	for _, mobId in pack.mobIds do
+		local mob = indexed[mobId]
+		if mob ~= nil and mob.alive then
+			return false
+		end
+	end
+	return true
+end
+
+local function packAllIdle(pack: MobPackState, indexed: { [number]: FieldMobState }): boolean
+	local anyAlive = false
+	for _, mobId in pack.mobIds do
+		local mob = indexed[mobId]
+		if mob ~= nil and mob.alive then
+			anyAlive = true
+			if mob.state ~= "Idle" or mob.targetUserId ~= nil then
+				return false
+			end
+		end
+	end
+	return anyAlive
+end
+
+local function materializePack(
+	pack: MobPackState,
+	swarm: FloorMobSwarmState,
+	floorCfg: DungeonTableLoader.FloorConfig,
+	data: DungeonTableLoader.LoadedDungeonData,
+	layout: DungeonLayoutRules.FloorLayout
+)
+	local total = 0
+	for _, entry in pack.spawns do
+		if data.monstersById[entry.monsterId] ~= nil and entry.count > 0 then
+			total += math.floor(entry.count)
+		end
+	end
+	if total <= 0 then
+		return
+	end
+	local slot = 0
+	local radius = FieldMobDomain.PACK_RADIUS_STUDS
+	for _, entry in pack.spawns do
+		local monster = data.monstersById[entry.monsterId]
+		if monster ~= nil and entry.count > 0 then
+			local count = math.floor(entry.count)
+			for _spawn = 1, count do
+				slot += 1
+				local home = placePackMob(pack.anchorX, pack.anchorZ, slot, total, layout, radius)
+				local mobId = swarm.nextMobId
+				swarm.nextMobId = mobId + 1
+				table.insert(swarm.mobs, makeMob(mobId, monster, home.x, home.z, floorCfg.originY, swarm.hpMultiplier))
+				table.insert(pack.mobIds, mobId)
+			end
+		end
+	end
+	if #pack.mobIds > 0 then
+		pack.lifecycle = "Active"
+	end
+end
+
+local function updatePackLifecycles(
+	swarm: FloorMobSwarmState,
+	floorCfg: DungeonTableLoader.FloorConfig,
+	data: DungeonTableLoader.LoadedDungeonData,
+	players: { FieldPlayerInput },
+	layout: DungeonLayoutRules.FloorLayout
+)
+	for _, pack in swarm.packs do
+		if pack.lifecycle == "Pending" and anyPlayerWithin(players, pack.anchorX, pack.anchorZ, pack.triggerRadius) then
+			materializePack(pack, swarm, floorCfg, data, layout)
+		end
+		if pack.lifecycle == "Active" then
+			local indexed = mobById(swarm.mobs)
+			if packAllGone(pack, indexed) then
+				pack.lifecycle = "Cleared"
+			elseif
+				packAllIdle(pack, indexed) and allPlayersBeyond(players, pack.anchorX, pack.anchorZ, pack.sleepRadius)
+			then
+				pack.lifecycle = "Sleeping"
+			end
+		elseif
+			pack.lifecycle == "Sleeping" and anyPlayerWithin(players, pack.anchorX, pack.anchorZ, pack.triggerRadius)
+		then
+			pack.lifecycle = "Active"
+		end
+	end
+end
+
+local function sleepingMobIds(swarm: FloorMobSwarmState): { [number]: boolean }
+	local sleeping: { [number]: boolean } = {}
+	for _, pack in swarm.packs do
+		if pack.lifecycle == "Sleeping" then
+			for _, mobId in pack.mobIds do
+				sleeping[mobId] = true
+			end
+		end
+	end
+	return sleeping
+end
+
+local function pruneDeadMobs(swarm: FloorMobSwarmState, now: number)
+	local kept: { FieldMobState } = {}
+	for _, mob in swarm.mobs do
+		local expired = not mob.alive
+			and mob.respawnAt == nil
+			and mob.deadAt ~= nil
+			and isFinite(now)
+			and (now - mob.deadAt) > DEAD_PRUNE_AFTER_SEC
+		if not expired then
+			table.insert(kept, mob)
+		end
+	end
+	swarm.mobs = kept
 end
 
 function FieldMobDomain.rollMonsterDrops(
@@ -1134,6 +1511,9 @@ function FieldMobDomain.createFloorSwarm(
 	floorCfg: DungeonTableLoader.FloorConfig,
 	data: DungeonTableLoader.LoadedDungeonData
 ): FloorMobSwarmState
+	if floorCfg.lanePacks ~= nil and #floorCfg.lanePacks > 0 then
+		return createLazySwarm(floorCfg, data)
+	end
 	return spawnFromPool(floorCfg, data, floorCfg.mobPool)
 end
 
@@ -1179,6 +1559,8 @@ function FieldMobDomain.stepSwarm(
 	local nextSwarm = copySwarm(swarm)
 	local attacks: { MobAttackEvent } = {}
 	local projectileEvents: { MobProjectileEvent } = {}
+	updatePackLifecycles(nextSwarm, floorCfg, data, players, layout)
+	local sleeping = sleepingMobIds(nextSwarm)
 
 	for _, mob in nextSwarm.mobs do
 		if not mob.alive and mob.respawnAt ~= nil and isFinite(now) and now >= mob.respawnAt then
@@ -1195,7 +1577,7 @@ function FieldMobDomain.stepSwarm(
 			mob.deadAt = nil
 		end
 
-		if mob.alive then
+		if mob.alive and sleeping[mob.mobId] ~= true then
 			local profile = combatProfile(data, mob.monsterId)
 			acquireTarget(mob, players, layout, rng, profile.aggroRadius)
 			local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
@@ -1270,7 +1652,7 @@ function FieldMobDomain.stepSwarm(
 		end
 	end
 
-	separateAlive(nextSwarm.mobs)
+	separateAlive(nextSwarm.mobs, sleeping)
 	local eligiblePlayers: { MobCollisionRules.PlayerCircle } = {}
 	for _, player in players do
 		if isEligible(player, layout) then
@@ -1282,7 +1664,7 @@ function FieldMobDomain.stepSwarm(
 	end
 	if #eligiblePlayers > 0 then
 		for _, mob in nextSwarm.mobs do
-			if mob.alive then
+			if mob.alive and sleeping[mob.mobId] ~= true then
 				local profile = combatProfile(data, mob.monsterId)
 				local monster = data.monstersById[mob.monsterId]
 				local mobRadius = MobCollisionRules.resolveMobCollisionRadius(
@@ -1296,11 +1678,12 @@ function FieldMobDomain.stepSwarm(
 		end
 	end
 	for _, mob in nextSwarm.mobs do
-		if mob.alive then
+		if mob.alive and sleeping[mob.mobId] ~= true then
 			clampAliveMob(mob, layout)
 		end
 	end
 	stepProjectiles(nextSwarm, players, layout, now, stepDt, attacks, projectileEvents)
+	pruneDeadMobs(nextSwarm, now)
 	return nextSwarm, attacks, projectileEvents
 end
 
@@ -1401,7 +1784,11 @@ function FieldMobDomain.applyPlayerCleave(
 			mob.alive = false
 			mob.state = "Dead"
 			mob.targetUserId = nil
-			mob.respawnAt = stamp + respawnSec
+			if respawnSec > 0 then
+				mob.respawnAt = stamp + respawnSec
+			else
+				mob.respawnAt = nil
+			end
 			mob.attackHitAt = nil
 			mob.attackEndAt = nil
 			mob.attackHitResolved = true
@@ -1433,6 +1820,7 @@ function FieldMobDomain.applyPlayerCleave(
 			appliedDamage = cmd.damage,
 			hpLost = hpLost,
 			killed = killed,
+			isElite = mob.isElite == true,
 		})
 	end
 
@@ -1472,7 +1860,11 @@ function FieldMobDomain.toMotionEntries(
 ): { MobMotionCodec.MobMotionEntry }
 	local entries: { MobMotionCodec.MobMotionEntry } = {}
 	local omitDead = now ~= nil and deadGraceSec ~= nil and isFinite(now) and isFinite(deadGraceSec)
+	local sleeping = if swarm.packs ~= nil then sleepingMobIds(swarm) else {}
 	for _, mob in swarm.mobs do
+		if sleeping[mob.mobId] == true then
+			continue
+		end
 		if
 			omitDead
 			and not mob.alive

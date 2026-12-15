@@ -63,7 +63,9 @@ end
 return function(t: any)
 	local assert = t.assert
 	local data = loadData()
-	local floorCfg = data.floorsByNumber[1]
+	local floorCfg = table.clone(data.floorsByNumber[1])
+	floorCfg.lanePacks = {}
+	floorCfg.mobRespawnSec = 5
 	local layout = DungeonLayoutRules.computeFloorLayout(1, -500, 500)
 
 	t.test("B1F keeps the existing anchors and adds the four official zones", function()

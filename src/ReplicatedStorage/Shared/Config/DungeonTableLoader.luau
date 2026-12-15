@@ -68,6 +68,21 @@ export type MobSpawnEntry = {
 	count: number,
 }
 
+export type PackLane = "Center" | "Left" | "Right"
+
+export type LanePackSpec = {
+	lane: PackLane,
+	order: number,
+	pathT: number?,
+	spawns: { MobSpawnEntry },
+}
+
+export type SideFeatureSpec = {
+	lane: PackLane,
+	kind: string,
+	pathT: number,
+}
+
 export type MatDropEntry = {
 	itemId: number,
 	minCount: number,
@@ -87,6 +102,8 @@ export type FloorConfig = {
 	portalToBossDist: number,
 	maxPlayers: number,
 	mobPool: { MobSpawnEntry },
+	lanePacks: { LanePackSpec },
+	sideFeatures: { SideFeatureSpec },
 	mobRespawnSec: number,
 	bossMonsterId: number,
 	bossRespawnSec: number,
@@ -97,6 +114,7 @@ export type MonsterConfig = {
 	id: number,
 	nameKey: string,
 	isBoss: boolean,
+	isElite: boolean,
 	baseHp: number,
 	baseDamage: number,
 	hunterExp: number,
@@ -133,12 +151,26 @@ export type LoadedDungeonData = {
 	mobWeaponsById: { [number]: MobWeaponConfig },
 	useTempCombatPrefabs: boolean,
 	tempSwarmTestCount: number,
+	packTriggerRadiusStuds: number,
+	packSleepRadiusStuds: number,
+	bossClearReturnDelaySec: number,
+	eliteEquipDropCount: number,
+	buffShrineDurationSec: number,
+	buffShrineAtkBonus: number,
+	buffShrineMoveSpeedBonus: number,
 }
 
 local DEFAULT_CONSTS: { [string]: number } = {
 	HpScaleDownDelaySec = 10,
 	DungeonSizeStuds = 500,
 	TempSwarmTestCount = 0,
+	MobPackTriggerRadiusStuds = 95,
+	MobPackSleepRadiusStuds = 165,
+	BossClearReturnDelaySec = 10,
+	EliteEquipDropCount = 1,
+	BuffShrineDurationSec = 60,
+	BuffShrineAtkBonus = 0.25,
+	BuffShrineMoveSpeedBonus = 0.20,
 }
 
 local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
@@ -381,6 +413,116 @@ local function parseMobPool(raw: string?): { MobSpawnEntry }
 	return entries
 end
 
+local PACK_LANES: { [string]: PackLane } = {
+	Center = "Center",
+	Left = "Left",
+	Right = "Right",
+}
+
+local function parseSpawnList(raw: string): { MobSpawnEntry }
+	local entries: { MobSpawnEntry } = {}
+	for piece in string.gmatch(raw, "[^,]+") do
+		local trimmed = string.match(piece, "^%s*(.-)%s*$")
+		if trimmed ~= nil and trimmed ~= "" then
+			local idText, countText = string.match(trimmed, "^(%d+):(%d+)$")
+			if idText ~= nil and countText ~= nil then
+				local monsterId = tonumber(idText)
+				local count = tonumber(countText)
+				if monsterId ~= nil and count ~= nil and monsterId > 0 and count > 0 then
+					table.insert(entries, {
+						monsterId = monsterId,
+						count = count,
+					})
+				end
+			end
+		end
+	end
+	return entries
+end
+
+local function parseLanePacks(raw: string?, lane: PackLane): { LanePackSpec }
+	local specs: { LanePackSpec } = {}
+	if type(raw) ~= "string" or raw == "" then
+		return specs
+	end
+	for segment in string.gmatch(raw, "[^;]+") do
+		local trimmed = string.match(segment, "^%s*(.-)%s*$")
+		if trimmed ~= nil and trimmed ~= "" then
+			local body = trimmed
+			local pathT: number? = nil
+			if string.find(trimmed, "@", 1, true) ~= nil then
+				local spawnText, tText = string.match(trimmed, "^(.-)@(%-?%d*%.?%d+)$")
+				local parsedT = if tText ~= nil then tonumber(tText) else nil
+				if
+					spawnText == nil
+					or parsedT == nil
+					or parsedT ~= parsedT
+					or parsedT >= math.huge
+					or parsedT <= -math.huge
+				then
+					continue
+				end
+				body = spawnText
+				pathT = math.clamp(parsedT, 0.05, 0.95)
+			end
+			local spawns = parseSpawnList(body)
+			if #spawns > 0 then
+				table.insert(specs, {
+					lane = lane,
+					order = #specs + 1,
+					pathT = pathT,
+					spawns = spawns,
+				})
+			end
+		end
+	end
+	return specs
+end
+
+local function parseSideFeatures(raw: string?): { SideFeatureSpec }
+	local specs: { SideFeatureSpec } = {}
+	if type(raw) ~= "string" or raw == "" then
+		return specs
+	end
+	for segment in string.gmatch(raw, "[^;]+") do
+		local trimmed = string.match(segment, "^%s*(.-)%s*$")
+		if trimmed ~= nil and trimmed ~= "" then
+			local laneText, kind, tText = string.match(trimmed, "^(%a+):([%w_]+)@(%-?%d*%.?%d+)$")
+			if laneText == nil then
+				laneText, kind = string.match(trimmed, "^(%a+):([%w_]+)$")
+				tText = nil
+			end
+			local lane = if laneText ~= nil then PACK_LANES[laneText] else nil
+			if lane ~= nil and kind ~= nil and kind ~= "" then
+				local pathT = 0.5
+				local accepted = true
+				if tText ~= nil then
+					local parsed = tonumber(tText)
+					if parsed == nil or parsed ~= parsed or parsed >= math.huge or parsed <= -math.huge then
+						accepted = false
+					else
+						pathT = math.clamp(parsed, 0, 1)
+					end
+				end
+				if accepted then
+					table.insert(specs, {
+						lane = lane,
+						kind = kind,
+						pathT = pathT,
+					})
+				end
+			end
+		end
+	end
+	return specs
+end
+
+local function appendLanePacks(packs: { LanePackSpec }, raw: string?, lane: PackLane)
+	for _, spec in parseLanePacks(raw, lane) do
+		table.insert(packs, spec)
+	end
+end
+
 local function appendList(groups: { [number]: { any } }, monsterId: number): { any }
 	local list = groups[monsterId]
 	if list == nil then
@@ -478,6 +620,13 @@ end
 function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 	local scaleDownDelaySec = constValue(tables.consts, "HpScaleDownDelaySec")
 	local dungeonSizeStuds = constValue(tables.consts, "DungeonSizeStuds")
+	local packTriggerRadiusStuds = constValue(tables.consts, "MobPackTriggerRadiusStuds")
+	local packSleepRadiusStuds = constValue(tables.consts, "MobPackSleepRadiusStuds")
+	local bossClearReturnDelaySec = constValue(tables.consts, "BossClearReturnDelaySec")
+	local eliteEquipDropCount = constValue(tables.consts, "EliteEquipDropCount")
+	local buffShrineDurationSec = constValue(tables.consts, "BuffShrineDurationSec")
+	local buffShrineAtkBonus = constValue(tables.consts, "BuffShrineAtkBonus")
+	local buffShrineMoveSpeedBonus = constValue(tables.consts, "BuffShrineMoveSpeedBonus")
 	local useTempCombatPrefabs = constBool(tables.consts, "UseTempCombatPrefabs", false)
 	local tempSwarmTestCount = constValue(tables.consts, "TempSwarmTestCount")
 	if tempSwarmTestCount < 0 then
@@ -510,6 +659,7 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				id = id,
 				nameKey = nameKey,
 				isBoss = readBool(row, "IsBoss"),
+				isElite = readBool(row, "IsElite"),
 				baseHp = baseHp,
 				baseDamage = baseDamage,
 				hunterExp = hunterExp,
@@ -552,6 +702,10 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 			local hp4 = readNumber(row, "HpMult4P")
 			local diameter = readNumber(row, "BossArenaDiameter")
 			local portalDist = readNumber(row, "PortalToBossDist")
+			local lanePacks: { LanePackSpec } = {}
+			appendLanePacks(lanePacks, row.CenterPacks, "Center")
+			appendLanePacks(lanePacks, row.LeftPacks, "Left")
+			appendLanePacks(lanePacks, row.RightPacks, "Right")
 			floorsByNumber[floor] = {
 				floor = floor,
 				nameKey = nameKey,
@@ -562,6 +716,8 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				portalToBossDist = if portalDist ~= nil and portalDist > 0 then portalDist else 180,
 				maxPlayers = maxPlayers,
 				mobPool = parseMobPool(row.MobPool),
+				lanePacks = lanePacks,
+				sideFeatures = parseSideFeatures(row.SideFeatures),
 				mobRespawnSec = if mobRespawnSec ~= nil then mobRespawnSec else 0,
 				bossMonsterId = bossMonsterId,
 				bossRespawnSec = if bossRespawnSec ~= nil then bossRespawnSec else 0,
@@ -737,6 +893,13 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		mobWeaponsById = mobWeaponsById,
 		useTempCombatPrefabs = useTempCombatPrefabs,
 		tempSwarmTestCount = tempSwarmTestCount,
+		packTriggerRadiusStuds = packTriggerRadiusStuds,
+		packSleepRadiusStuds = packSleepRadiusStuds,
+		bossClearReturnDelaySec = bossClearReturnDelaySec,
+		eliteEquipDropCount = eliteEquipDropCount,
+		buffShrineDurationSec = buffShrineDurationSec,
+		buffShrineAtkBonus = buffShrineAtkBonus,
+		buffShrineMoveSpeedBonus = buffShrineMoveSpeedBonus,
 	}
 end
 

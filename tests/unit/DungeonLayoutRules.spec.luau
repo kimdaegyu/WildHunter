@@ -115,4 +115,297 @@ return function(t: any)
 		assert.truthy(DungeonLayoutRules.isPointInTelegraph(0, 0, 0, 1, 0, unknown.radius * 0.5, unknown))
 		assert.falsy(DungeonLayoutRules.isPointInTelegraph(0, 0, 0, 1, 0, unknown.radius + 1, unknown))
 	end)
+
+	local function xzDistance(ax: number, az: number, bx: number, bz: number): number
+		local dx = ax - bx
+		local dz = az - bz
+		return math.sqrt(dx * dx + dz * dz)
+	end
+
+	local function angleDelta(a: number, b: number): number
+		local tau = math.pi * 2
+		local delta = math.abs(a - b) % tau
+		if delta > math.pi then
+			delta = tau - delta
+		end
+		return delta
+	end
+
+	local function pathProgress(points: { DungeonLayoutRules.Vec3 }, point: DungeonLayoutRules.Vec3): (number, number)
+		local best = 0
+		local bestDist = math.huge
+		local acc = 0
+		for index = 1, #points - 1 do
+			local fromPoint = points[index]
+			local toPoint = points[index + 1]
+			local dx = toPoint.x - fromPoint.x
+			local dz = toPoint.z - fromPoint.z
+			local lenSq = dx * dx + dz * dz
+			local len = math.sqrt(lenSq)
+			local along = 0
+			if lenSq > 1e-8 then
+				along = math.clamp(((point.x - fromPoint.x) * dx + (point.z - fromPoint.z) * dz) / lenSq, 0, 1)
+			end
+			local px = fromPoint.x + dx * along
+			local pz = fromPoint.z + dz * along
+			local err = (point.x - px) * (point.x - px) + (point.z - pz) * (point.z - pz)
+			if err < bestDist then
+				bestDist = err
+				best = acc + len * along
+			end
+			acc += len
+		end
+		return best, bestDist
+	end
+
+	t.test("places South, West, and East doorways on the arena rim", function()
+		local layout = DungeonLayoutRules.computeFloorLayout(1, -500, 500)
+		assert.equal(layout.bossEntrance.z, 30)
+		assert.equal(layout.dungeonEntrance.z, 210)
+		assert.equal(layout.bossArenaCenter.z, -84)
+		assert.equal(layout.bossArenaRadius, 100)
+		assert.equal(#layout.bossDoorways, 3)
+		assert.equal(layout.bossDoorways[1].id, "South")
+		assert.equal(layout.bossDoorways[2].id, "West")
+		assert.equal(layout.bossDoorways[3].id, "East")
+
+		local expected = {
+			South = { lane = "Center", angle = math.pi * 0.5, cos = 0, sin = 1 },
+			West = { lane = "Left", angle = math.pi, cos = -1, sin = 0 },
+			East = { lane = "Right", angle = 0, cos = 1, sin = 0 },
+		}
+		local center = layout.bossArenaCenter
+		local radius = layout.bossArenaRadius
+		for _, door in layout.bossDoorways do
+			local spec = expected[door.id]
+			assert.equal(door.lane, spec.lane)
+			assert.equal(door.widthStuds, 16)
+			assert.near(door.angleRad, spec.angle, 1e-9)
+			assert.near(door.center.x, center.x + spec.cos * radius, 1e-6)
+			assert.equal(door.center.y, layout.originY)
+			assert.near(door.center.z, center.z + spec.sin * radius, 1e-6)
+			assert.near(door.outsidePos.x, center.x + spec.cos * (radius + 14), 1e-6)
+			assert.equal(door.outsidePos.y, layout.originY + 4)
+			assert.near(door.outsidePos.z, center.z + spec.sin * (radius + 14), 1e-6)
+			assert.near(xzDistance(door.center.x, door.center.z, center.x, center.z), radius, 1e-4)
+			assert.truthy(xzDistance(door.outsidePos.x, door.outsidePos.z, center.x, center.z) > radius + 10)
+		end
+
+		local south = layout.bossDoorways[1]
+		assert.truthy(DungeonLayoutRules.isNearBossDoorway(south.center.x, south.center.z, layout))
+		assert.truthy(DungeonLayoutRules.isNearBossDoorway(south.outsidePos.x, south.outsidePos.z, layout))
+		assert.falsy(DungeonLayoutRules.isNearBossDoorway(0, 0, layout))
+		assert.falsy(DungeonLayoutRules.isNearBossDoorway(0, south.outsidePos.z + 30, layout, 0))
+		assert.falsy(DungeonLayoutRules.isNearBossDoorway(0 / 0, 0, layout))
+	end)
+
+	t.test("splits the arena ring into solid walls and three doorway seals", function()
+		local layout = DungeonLayoutRules.computeFloorLayout(1, -500, 500)
+		local segments = DungeonLayoutRules.computeArenaPerimeter(layout, 36, 22)
+		local defaults = DungeonLayoutRules.computeArenaPerimeter(layout)
+		assert.equal(defaults[1].sizeY, 22)
+		local doors = {}
+		local walls = {}
+		for _, segment in segments do
+			assert.truthy(segment.sizeY >= 20)
+			assert.near(segment.center.y, layout.originY + 11, 1e-6)
+			local rim =
+				xzDistance(segment.center.x, segment.center.z, layout.bossArenaCenter.x, layout.bossArenaCenter.z)
+			assert.near(rim, layout.bossArenaRadius, 1e-3)
+			if segment.kind == "Door" then
+				table.insert(doors, segment)
+			else
+				assert.equal(segment.kind, "Wall")
+				assert.equal(segment.doorwayId, nil)
+				assert.equal(segment.sizeY, 22)
+				assert.equal(segment.sizeZ, 3)
+				table.insert(walls, segment)
+			end
+		end
+		assert.equal(#doors, 3)
+		assert.equal(#walls, 33)
+		local seen: { [string]: boolean } = {}
+		for _, door in doors do
+			seen[door.doorwayId or ""] = true
+			assert.equal(door.sizeX, 17.5)
+			assert.near(door.sizeZ, 2.2, 1e-9)
+			assert.equal(door.sizeY, 22)
+		end
+		assert.truthy(seen.South)
+		assert.truthy(seen.West)
+		assert.truthy(seen.East)
+
+		local radius = layout.bossArenaRadius
+		local doorHalf = math.asin(math.clamp((16 * 0.5) / radius, 0, 0.9))
+		local function wallHalf(segment: DungeonLayoutRules.ArenaPerimeterSegment): number
+			return math.atan((segment.sizeX * 0.5) / radius)
+		end
+		local function covered(angle: number): boolean
+			for _, wall in walls do
+				if angleDelta(angle, wall.angleRad) <= wallHalf(wall) + 1e-5 then
+					return true
+				end
+			end
+			return false
+		end
+		for _, wall in walls do
+			for _, door in layout.bossDoorways do
+				local gap = angleDelta(wall.angleRad, door.angleRad) - wallHalf(wall)
+				assert.truthy(gap >= doorHalf - 1e-4)
+			end
+		end
+		for sample = 0, 719 do
+			local angle = (sample + 0.5) * math.pi * 2 / 720
+			local nearestGap = math.huge
+			for _, door in layout.bossDoorways do
+				nearestGap = math.min(nearestGap, angleDelta(angle, door.angleRad))
+			end
+			if nearestGap < doorHalf - 1e-3 then
+				assert.falsy(covered(angle))
+			elseif nearestGap > doorHalf + 1e-3 then
+				assert.truthy(covered(angle))
+			end
+		end
+	end)
+
+	t.test("samples Center, Left, and Right lanes by arc length inside the deck", function()
+		local layout = DungeonLayoutRules.computeFloorLayout(1, -500, 500)
+		local y = layout.originY
+		local centerLane = layout.laneWaypoints.Center
+		local leftLane = layout.laneWaypoints.Left
+		local rightLane = layout.laneWaypoints.Right
+		assert.equal(#centerLane, 2)
+		assert.equal(#leftLane, 5)
+		assert.equal(#rightLane, 5)
+		assert.equal(centerLane[1].x, 0)
+		assert.equal(centerLane[1].y, y)
+		assert.equal(centerLane[1].z, 182)
+		assert.equal(centerLane[2].x, 0)
+		assert.equal(centerLane[2].z, 48)
+		assert.equal(leftLane[1].x, -28)
+		assert.equal(leftLane[1].z, 196)
+		assert.equal(leftLane[2].x, -165)
+		assert.equal(leftLane[2].z, 162)
+		assert.equal(leftLane[3].x, -175)
+		assert.equal(leftLane[3].z, 63)
+		assert.equal(leftLane[4].x, -165)
+		assert.equal(leftLane[4].z, -46)
+		assert.equal(leftLane[5].x, -124)
+		assert.equal(leftLane[5].z, -84)
+		for index = 1, #leftLane do
+			assert.equal(leftLane[index].y, y)
+			assert.equal(rightLane[index].x, -leftLane[index].x)
+			assert.equal(rightLane[index].y, y)
+			assert.equal(rightLane[index].z, leftLane[index].z)
+		end
+
+		local halfLimit = layout.sizeStuds * 0.5 - 24
+		local radiusSq = layout.bossArenaRadius * layout.bossArenaRadius
+		local lanes = { "Center", "Left", "Right" }
+		local samples = { 0, 0.25, 0.5, 0.75, 1 }
+		for _, lane in lanes do
+			local points = layout.laneWaypoints[lane]
+			local previous = -1
+			for _, t in samples do
+				local point = DungeonLayoutRules.sampleLanePoint(layout, lane, t)
+				assert.equal(point.y, y)
+				assert.truthy(math.abs(point.x) <= halfLimit + 1e-6)
+				assert.truthy(math.abs(point.z) <= halfLimit + 1e-6)
+				local dx = point.x - layout.bossArenaCenter.x
+				local dz = point.z - layout.bossArenaCenter.z
+				assert.truthy(dx * dx + dz * dz > radiusSq)
+				local progress, err = pathProgress(points, point)
+				assert.truthy(err < 1e-6)
+				assert.truthy(progress >= previous - 1e-4)
+				previous = progress
+			end
+			local startPoint = DungeonLayoutRules.sampleLanePoint(layout, lane, 0)
+			local endPoint = DungeonLayoutRules.sampleLanePoint(layout, lane, 1)
+			assert.equal(startPoint.x, points[1].x)
+			assert.equal(startPoint.z, points[1].z)
+			assert.equal(endPoint.x, points[#points].x)
+			assert.equal(endPoint.z, points[#points].z)
+		end
+
+		local mid = DungeonLayoutRules.sampleLanePoint(layout, "Center", 0.5)
+		assert.equal(mid.x, 0)
+		assert.equal(mid.y, y)
+		assert.equal(mid.z, 115)
+		local nan = 0 / 0
+		local nanPoint = DungeonLayoutRules.sampleLanePoint(layout, "Center", nan)
+		local infPoint = DungeonLayoutRules.sampleLanePoint(layout, "Left", math.huge)
+		local leftMid = DungeonLayoutRules.sampleLanePoint(layout, "Left", 0.5)
+		assert.equal(nanPoint.x, mid.x)
+		assert.equal(nanPoint.z, mid.z)
+		assert.near(infPoint.x, leftMid.x, 1e-6)
+		assert.near(infPoint.z, leftMid.z, 1e-6)
+		local before = DungeonLayoutRules.sampleLanePoint(layout, "Right", -4)
+		local after = DungeonLayoutRules.sampleLanePoint(layout, "Right", 9)
+		assert.equal(before.x, rightLane[1].x)
+		assert.equal(before.z, rightLane[1].z)
+		assert.equal(after.x, rightLane[#rightLane].x)
+		assert.equal(after.z, rightLane[#rightLane].z)
+
+		assert.near(layout.leftElitePos.x, leftMid.x, 1e-6)
+		assert.equal(layout.leftElitePos.y, y)
+		assert.near(layout.leftElitePos.z, leftMid.z, 1e-6)
+		assert.near(layout.rightShrinePos.x, -layout.leftElitePos.x, 1e-4)
+		assert.near(layout.rightShrinePos.z, layout.leftElitePos.z, 1e-4)
+		local saved = leftLane[1].x
+		local shifted = DungeonLayoutRules.sampleLanePoint(layout, "Center", 0.5, 10)
+		assert.equal(shifted.x, 10)
+		assert.equal(shifted.z, 115)
+		assert.equal(leftLane[1].x, saved)
+		local zero = DungeonLayoutRules.sampleLanePoint(layout, "Center", 0.5, 0)
+		local nanOffset = DungeonLayoutRules.sampleLanePoint(layout, "Center", 0.5, nan)
+		assert.equal(zero.x, 0)
+		assert.equal(nanOffset.x, 0)
+		local clamped = DungeonLayoutRules.sampleLanePoint(layout, "Center", 0.5, 10000)
+		assert.equal(clamped.x, layout.sizeStuds * 0.5 - 16)
+		assert.equal(clamped.z, 115)
+		local pushed = DungeonLayoutRules.sampleLanePoint(layout, "Left", 1, 80)
+		local pushedDx = pushed.x - layout.bossArenaCenter.x
+		local pushedDz = pushed.z - layout.bossArenaCenter.z
+		local clear = layout.bossArenaRadius + 12
+		assert.truthy(pushedDx * pushedDx + pushedDz * pushedDz >= clear * clear - 1e-3)
+		assert.truthy(math.abs(pushed.x) <= layout.sizeStuds * 0.5 - 16 + 1e-4)
+		assert.truthy(math.abs(pushed.z) <= layout.sizeStuds * 0.5 - 16 + 1e-4)
+
+		local tuned = DungeonLayoutRules.computeFloorLayout(1, -500, 500, {
+			bossArenaDiameter = 150,
+			portalToBossDist = 180,
+		})
+		assert.equal(tuned.bossArenaRadius, 75)
+		assert.equal(tuned.bossArenaCenter.z, -59)
+		assert.equal(tuned.bossEntrance.z, 30)
+		assert.equal(tuned.laneWaypoints.Left[2].x, -145)
+		assert.equal(tuned.laneWaypoints.Right[2].x, 145)
+		assert.near(tuned.laneWaypoints.Left[3].z, 75.5, 1e-6)
+		assert.equal(tuned.laneWaypoints.Left[5].x, -99)
+		assert.equal(tuned.laneWaypoints.Left[5].z, -59)
+	end)
+
+	t.test("snaps a hunter to the nearest doorway outside the arena", function()
+		local layout = DungeonLayoutRules.computeFloorLayout(1, -500, 500)
+		local south = layout.bossDoorways[1]
+		local west = layout.bossDoorways[2]
+		local east = layout.bossDoorways[3]
+		local westSnap = DungeonLayoutRules.nearestDoorOutsidePos(west.outsidePos.x - 40, west.outsidePos.z, layout)
+		local eastSnap = DungeonLayoutRules.nearestDoorOutsidePos(east.outsidePos.x + 40, east.outsidePos.z, layout)
+		local southSnap = DungeonLayoutRules.nearestDoorOutsidePos(south.outsidePos.x, south.outsidePos.z + 40, layout)
+		assert.near(westSnap.x, west.outsidePos.x, 1e-6)
+		assert.near(westSnap.y, west.outsidePos.y, 1e-6)
+		assert.near(westSnap.z, west.outsidePos.z, 1e-6)
+		assert.near(eastSnap.x, east.outsidePos.x, 1e-6)
+		assert.near(eastSnap.z, east.outsidePos.z, 1e-6)
+		assert.near(southSnap.x, south.outsidePos.x, 1e-6)
+		assert.near(southSnap.z, south.outsidePos.z, 1e-6)
+		local fallback = DungeonLayoutRules.nearestDoorOutsidePos(0 / 0, 0, layout)
+		assert.equal(fallback.x, layout.bossEntrance.x)
+		assert.equal(fallback.y, layout.bossEntrance.y)
+		assert.equal(fallback.z, layout.bossEntrance.z)
+		local infinite = DungeonLayoutRules.nearestDoorOutsidePos(math.huge, -math.huge, layout)
+		assert.equal(infinite.x, layout.bossEntrance.x)
+		assert.equal(infinite.z, layout.bossEntrance.z)
+	end)
 end

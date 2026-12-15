@@ -55,6 +55,7 @@ export type DropRollInput = {
 	bossId: number?,
 	magicFindBonus: number?,
 	baseDropChance: number?,
+	guaranteed: boolean?,
 	weaponTemplates: { WeaponDropTemplate },
 	armorTemplates: { ArmorDropTemplate },
 	accessoryTemplates: { AccessoryDropTemplate },
@@ -338,7 +339,8 @@ local function rollOnce(input: any, uid: string, rng: () -> number): DroppedGear
 	end
 
 	local magicFind = magicFindOf(if type(input) == "table" then input.magicFindBonus else 0)
-	if source == "FieldMob" then
+	local guaranteed = type(input) == "table" and input.guaranteed == true
+	if source == "FieldMob" and not guaranteed then
 		local base = FIELD_CHANCE
 		if type(input) == "table" and isFinite(input.baseDropChance) then
 			base = input.baseDropChance

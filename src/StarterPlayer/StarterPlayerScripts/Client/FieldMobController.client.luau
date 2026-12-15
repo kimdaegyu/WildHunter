@@ -220,6 +220,7 @@ local projParts: { BasePart } = {}
 local projCFrames: { CFrame } = {}
 
 local monsterNames: { [number]: string } = {}
+local monsterElite: { [number]: boolean } = {}
 local monsterPrefabs: { [number]: string } = {}
 local itemNames: { [number]: string } = {}
 local eggNames: { [number]: string } = {}
@@ -264,6 +265,7 @@ local dungeonData = DungeonTableLoader.build({
 local useTempCombatPrefabs = dungeonData.useTempCombatPrefabs
 for monsterId, monster in dungeonData.monstersById do
 	monsterNames[monsterId] = monster.nameKey
+	monsterElite[monsterId] = monster.isElite == true
 	monsterPrefabs[monsterId] = monster.prefabName
 	combatProfileByMonsterId[monsterId] =
 		DungeonTableLoader.resolveMobCombatProfile(monster, dungeonData.mobWeaponsById)
@@ -721,6 +723,17 @@ local function prefabTemplateReady(prefabName: string): boolean
 	return fallbackPath ~= nil and findPath(prefabs, fallbackPath) ~= nil
 end
 
+local function applyMobName(nameLabel: TextLabel, monsterId: number, nameKey: string)
+	local name = if nameKey ~= "" then Localization.getText(nameKey, player) else ""
+	if monsterElite[monsterId] == true then
+		nameLabel.Text = Localization.getText(LocalizationKeys.Monster_ElitePrefix, player) .. name
+		nameLabel.TextColor3 = GOLD_COLOR
+	else
+		nameLabel.Text = name
+		nameLabel.TextColor3 = TEXT_COLOR
+	end
+end
+
 local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 	local existing = visuals[mobId]
 	if existing ~= nil and existing.monsterId == monsterId then
@@ -758,6 +771,7 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 		pooled.deathDirX = 0
 		pooled.deathDirZ = 1
 		pooled.deathOrigin = Vector3.zero
+		applyMobName(pooled.nameLabel, pooled.monsterId, pooled.nameKey)
 		return pooled
 	end
 
@@ -772,6 +786,10 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 		footOffset = 3
 		isRigged = false
 		isWhitebox = true
+	end
+	if monsterElite[monsterId] == true then
+		model:ScaleTo(1.35)
+		footOffset *= 1.35
 	end
 	local root = model.PrimaryPart
 	if root == nil then
@@ -820,7 +838,7 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 		deathDirZ = 1,
 		deathOrigin = Vector3.zero,
 	}
-	visual.nameLabel.Text = if nameKey ~= "" then Localization.getText(nameKey, player) else ""
+	applyMobName(visual.nameLabel, monsterId, nameKey)
 	visuals[mobId] = visual
 	return visual
 end
@@ -1348,9 +1366,7 @@ end
 
 local function refreshNames()
 	for _, visual in visuals do
-		if visual.nameKey ~= "" then
-			visual.nameLabel.Text = Localization.getText(visual.nameKey, player)
-		end
+		applyMobName(visual.nameLabel, visual.monsterId, visual.nameKey)
 	end
 end
 

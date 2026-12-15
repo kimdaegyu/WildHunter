@@ -38,9 +38,9 @@ return function(t: any)
 			assert.equal(floorCfg.portalToBossDist, 180)
 			assert.equal(floorCfg.unlockHunterLv, index)
 			assert.equal(floorCfg.maxPlayers, 4)
-			assert.equal(floorCfg.mobRespawnSec, 5)
+			assert.equal(floorCfg.mobRespawnSec, 0)
 			assert.equal(floorCfg.bossMonsterId, 101)
-			assert.equal(floorCfg.bossRespawnSec, 30)
+			assert.equal(floorCfg.bossRespawnSec, 0)
 			assert.equal(floorCfg.nameKey, "Dungeon.Floor" .. tostring(index) .. ".Name")
 			assert.equal(floorCfg.hpMults[1], 1)
 			assert.equal(floorCfg.hpMults[2], 1.7)
@@ -300,6 +300,17 @@ return function(t: any)
 		assert.equal(data.floorList[1].bossArenaDiameter, 80)
 		assert.equal(data.floorList[1].portalToBossDist, 40)
 		assert.equal(#data.floorList[1].mobPool, 0)
+		assert.equal(#data.floorList[1].lanePacks, 0)
+		assert.equal(#data.floorList[1].sideFeatures, 0)
+		assert.equal(#data.floorList[2].lanePacks, 0)
+		assert.equal(data.packTriggerRadiusStuds, 95)
+		assert.equal(data.packSleepRadiusStuds, 165)
+		assert.equal(data.bossClearReturnDelaySec, 10)
+		assert.equal(data.eliteEquipDropCount, 1)
+		assert.equal(data.buffShrineDurationSec, 60)
+		assert.equal(data.buffShrineAtkBonus, 0.25)
+		assert.equal(data.buffShrineMoveSpeedBonus, 0.2)
+		assert.falsy(data.monstersById[9].isElite)
 		assert.equal(data.floorList[2].floor, 3)
 		assert.equal(data.floorList[2].originY, 0)
 		assert.equal(data.floorList[2].entryMode, "Party")
@@ -345,5 +356,168 @@ return function(t: any)
 		assert.equal(data.bossPatternsByMonsterId[101][1].weakenedByBrokenPart, "")
 		assert.equal(data.bossPatternsByMonsterId[101][1].brokenDamageMult, 1)
 		assert.equal(data.bossPatternsByMonsterId[101][1].brokenRangeMult, 1)
+	end)
+
+	t.test("loads lane packs, side features, elites, and pack consts", function()
+		local data = DungeonTableLoader.build(loadTables())
+		assert.equal(data.packTriggerRadiusStuds, 95)
+		assert.equal(data.packSleepRadiusStuds, 165)
+		assert.equal(data.bossClearReturnDelaySec, 10)
+		assert.equal(data.eliteEquipDropCount, 1)
+		assert.equal(data.buffShrineDurationSec, 60)
+		assert.near(data.buffShrineAtkBonus, 0.25, 1e-9)
+		assert.near(data.buffShrineMoveSpeedBonus, 0.2, 1e-9)
+		assert.falsy(data.monstersById[1].isElite)
+		assert.falsy(data.monstersById[101].isElite)
+		assert.equal(data.monstersById[101].aggroRadius, 48)
+
+		local moss = data.monstersById[11]
+		assert.truthy(moss.isElite)
+		assert.equal(moss.baseHp, 450)
+		assert.equal(moss.nameKey, "Monster.EliteMossSlime.Name")
+		assert.equal(moss.prefabName, "Stage1/Normal1")
+		assert.equal(moss.aggroRadius, 55)
+		assert.equal(data.monstersById[12].baseHp, 900)
+		assert.equal(data.monstersById[12].prefabName, "Stage1/Normal2")
+		assert.truthy(data.monstersById[12].isElite)
+		assert.equal(data.monstersById[13].baseHp, 1600)
+		assert.equal(data.monstersById[13].prefabName, "Stage1/Normal3")
+		assert.equal(data.monstersById[13].aggroRadius, 60)
+		assert.truthy(data.monstersById[13].isElite)
+
+		local function packsOn(floorCfg, lane: string)
+			local list = {}
+			for _, pack in floorCfg.lanePacks do
+				if pack.lane == lane then
+					table.insert(list, pack)
+				end
+			end
+			return list
+		end
+
+		local function hasSpawn(pack, monsterId: number): boolean
+			for _, entry in pack.spawns do
+				if entry.monsterId == monsterId then
+					return true
+				end
+			end
+			return false
+		end
+
+		for _, floorCfg in data.floorList do
+			assert.equal(floorCfg.mobRespawnSec, 0)
+			assert.equal(floorCfg.bossRespawnSec, 0)
+			assert.equal(#floorCfg.sideFeatures, 2)
+			assert.equal(floorCfg.sideFeatures[1].lane, "Left")
+			assert.equal(floorCfg.sideFeatures[1].kind, "Elite")
+			assert.equal(floorCfg.sideFeatures[1].pathT, 0.5)
+			assert.equal(floorCfg.sideFeatures[2].lane, "Right")
+			assert.equal(floorCfg.sideFeatures[2].kind, "BuffShrine")
+			assert.equal(floorCfg.sideFeatures[2].pathT, 0.5)
+
+			local center = packsOn(floorCfg, "Center")
+			local left = packsOn(floorCfg, "Left")
+			local right = packsOn(floorCfg, "Right")
+			assert.equal(#center, 3)
+			assert.equal(#left, 4)
+			assert.equal(#right, 4)
+			assert.near(center[1].pathT, 0.22, 1e-9)
+			assert.equal(center[2].pathT, 0.5)
+			assert.near(center[3].pathT, 0.78, 1e-9)
+			assert.equal(left[1].pathT, nil)
+			assert.equal(left[1].order, 1)
+			assert.equal(left[3].order, 3)
+			for _, pack in center do
+				assert.falsy(hasSpawn(pack, 11))
+				assert.falsy(hasSpawn(pack, 12))
+				assert.falsy(hasSpawn(pack, 13))
+			end
+			for _, pack in right do
+				assert.falsy(hasSpawn(pack, 11))
+				assert.falsy(hasSpawn(pack, 12))
+				assert.falsy(hasSpawn(pack, 13))
+			end
+
+			local eliteId = if floorCfg.floor <= 2 then 11 elseif floorCfg.floor <= 5 then 12 else 13
+			assert.truthy(hasSpawn(left[3], eliteId))
+			assert.equal(left[3].spawns[1].count, 1)
+		end
+
+		local floorOneLeft = packsOn(data.floorList[1], "Left")
+		assert.equal(floorOneLeft[3].spawns[1].monsterId, 11)
+		assert.equal(floorOneLeft[3].spawns[2].monsterId, 1)
+		assert.equal(floorOneLeft[3].spawns[2].count, 4)
+		assert.equal(data.floorList[1].mobPool[1].monsterId, 1)
+		assert.equal(data.floorList[1].mobPool[1].count, 10)
+		assert.equal(data.floorList[3].mobPool[1].monsterId, 2)
+		assert.equal(data.floorList[3].mobPool[2].count, 8)
+		assert.equal(#data.floorList[6].mobPool, 3)
+		assert.equal(data.floorList[6].mobPool[3].monsterId, 3)
+		assert.equal(data.floorList[6].mobPool[3].count, 10)
+	end)
+
+	t.test("skips malformed pack segments and clamps pathT", function()
+		local parsed = DungeonTableLoader.build({
+			consts = {
+				{ Key = "MobPackTriggerRadiusStuds", Value = "nope" },
+			},
+			dungeons = {
+				{
+					Floor = "4",
+					NameKey = "Dungeon.Floor4.Name",
+					UnlockHunterLv = "1",
+					MaxPlayers = "4",
+					BossMonsterId = "1",
+					CenterPacks = "1:6@0.22; bad ; 2:4,3:2@0.5 ; 1:1@0.01 ; 9:0 ; 3:1@nope",
+					LeftPacks = "1:2;2:2",
+					RightPacks = "",
+					SideFeatures = "Left:Elite;Right:BuffShrine@1.4;NoLane:Elite@0.2;Left:@0.2;Center:Shrine@-0.2",
+				},
+			},
+			monsters = {
+				{
+					Id = "1",
+					NameKey = "Monster.Test.Name",
+					PrefabName = "Stage1/Normal1",
+					BaseHP = "10",
+					BaseDamage = "1",
+					HunterExp = "1",
+					StunThreshold = "0",
+					KnockdownThreshold = "0",
+				},
+			},
+			bossParts = {},
+			bossPatterns = {},
+		})
+		assert.equal(parsed.packTriggerRadiusStuds, 95)
+		assert.falsy(parsed.monstersById[1].isElite)
+		local floorCfg = parsed.floorList[1]
+		local center = {}
+		local left = {}
+		for _, pack in floorCfg.lanePacks do
+			if pack.lane == "Center" then
+				table.insert(center, pack)
+			elseif pack.lane == "Left" then
+				table.insert(left, pack)
+			end
+		end
+		assert.equal(#center, 3)
+		assert.near(center[1].pathT, 0.22, 1e-9)
+		assert.equal(center[1].spawns[1].count, 6)
+		assert.equal(#center[2].spawns, 2)
+		assert.equal(center[2].pathT, 0.5)
+		assert.equal(center[3].pathT, 0.05)
+		assert.equal(#left, 2)
+		assert.equal(left[1].pathT, nil)
+		assert.equal(left[2].order, 2)
+		assert.equal(#floorCfg.sideFeatures, 3)
+		assert.equal(floorCfg.sideFeatures[1].lane, "Left")
+		assert.equal(floorCfg.sideFeatures[1].kind, "Elite")
+		assert.equal(floorCfg.sideFeatures[1].pathT, 0.5)
+		assert.equal(floorCfg.sideFeatures[2].kind, "BuffShrine")
+		assert.equal(floorCfg.sideFeatures[2].pathT, 1)
+		assert.equal(floorCfg.sideFeatures[3].lane, "Center")
+		assert.equal(floorCfg.sideFeatures[3].kind, "Shrine")
+		assert.equal(floorCfg.sideFeatures[3].pathT, 0)
 	end)
 end

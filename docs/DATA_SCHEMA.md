@@ -65,6 +65,12 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
   - `EvadePostSpeedBonus=0.15`, `EvadePostSpeedDurationSec=1.5` *(`EvadeDistance` Lv.3 MAX perk post-roll haste)*
   - `EnergyPassivePerSec=2.0`, `CombatStateTimeoutSec=5.0` *(`EnergyGain` Lv.3 MAX perk in-combat energy regen)*
   - `FieldMobEquipDropChance=0.12`, `BossEquipDropCount=2` *(Diablo field & boss gear drop pacing)*
+- **3-Lane Dungeon, On-Demand Pack Spawn, Clear Countdown & Buff Shrine (TASK-075..079)**:
+  - `MobPackTriggerRadiusStuds=95` *(distance from pack anchor at which a `Pending` mob pack materializes into active mobs)*
+  - `MobPackSleepRadiusStuds=165` *(distance past which idle, non-aggroed active packs enter `Sleeping` to skip AI & motion replication)*
+  - `BossClearReturnDelaySec=10` *(countdown seconds after Boss kill before all hunters in the dungeon instance return to 1F Lobby — unifies cage-carry return)*
+  - `EliteEquipDropCount=1` *(guaranteed Diablo equipment drops rolled when killing an `IsElite = TRUE` field monster)*
+  - `BuffShrineDurationSec=60`, `BuffShrineAtkBonus=0.25`, `BuffShrineMoveSpeedBonus=0.20` *(Right-lane Buff Shrine party buff: +25% Attack, +20% MoveSpeed for 60s)*
 
 ---
 
@@ -241,7 +247,8 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `MobWeaponId` | int (FK) | `1` | `0` | Links to `MobWeaponDataSheet.Id` (`0` = unarmed melee fallback) |
 | `MoveSpeed` | number | `11.0` | `11.0` | Field chase/return move speed in studs/sec |
 | `AttackSpeedMult` | number | `1.0` | `1.0` | Per-monster attack speed multiplier (`effectiveCooldown = weapon.AttackCooldownSec / AttackSpeedMult`, `effectiveDuration = weapon.AttackDurationSec / AttackSpeedMult`, `effectiveHitTiming = weapon.HitTimingSec / AttackSpeedMult`) |
-| `AggroRadius` | number | `55` | `55` | Aggro detection radius in studs |
+| `AggroRadius` | number | `55` / `48` | `55` (mob) / `48` (boss) | Aggro detection radius in studs (for Bosses, entering this radius or landing a first strike inside the Boss Arena triggers aggro and seals all 3 arena doorways) |
+| `IsElite` | boolean | `TRUE` | `FALSE` | Marks Left-lane Elite field monsters (`Id=11..13`, 1.35× client visual scale, gold `★` nameplate, guaranteed `EliteEquipDropCount` gear drop) |
 | `IdleAnimClip` | string | `Mob_R15_Idle` | `""` | Explicit R15 Idle animation clip (blank -> prefab/shared fallback) |
 | `MoveAnimClip` | string | `Mob_R15_Move` | `""` | Explicit R15 Move animation clip (blank -> prefab/shared fallback) |
 | `AttackAnimClip` | string | `""` | `""` | Optional per-monster R15 Attack clip override (blank -> `MobWeaponDataSheet.AttackAnimClip` -> shared fallback) |
@@ -318,22 +325,26 @@ Bosses use the `HumanoidRigDescription` single-skinned-mesh rig (`docs/ASSET_SPE
 
 ---
 
-### 12. `DungeonDataSheet.xlsx` (Slot-Instanced B1F–B15F)
-*Note (`TASK-056..058`)*: Legacy `OriginY` column was removed. Loaded floor configs carry `originY = 0`; runtime instances resolve their vertical height from the creator's Lobby fence slot via `DungeonLayoutRules.originYForSlot(slotIndex) = -500 * slotIndex` (e.g., Slot 1 → `-500`, Slot 3 → `-1500`). On a 500-stud deck, the entrance portal sits at `z = +210`, boss entrance at `z = +30` (`PortalToBossDist = 180`), and arena center at `z = -59` (for sheet `BossArenaDiameter = 150`, radius `75`) or `z = -84` (for code default `200`, radius `100`). Perimeter borders are built at runtime as four 30-stud-high, 10-stud-thick `Part` walls (`Grass` for Forest/Mossy biomes, `Rock` otherwise).
+### 12. `DungeonDataSheet.xlsx` (3-Lane Slot-Instanced B1F–B15F — `TASK-075..079`)
+*Note (`TASK-056..058`, `TASK-075..079`)*: Legacy `OriginY` column was removed. Loaded floor configs carry `originY = 0`; runtime instances resolve their vertical height from the creator's Lobby fence slot via `DungeonLayoutRules.originYForSlot(slotIndex) = -500 * slotIndex` (e.g., Slot 1 → `-500`, Slot 3 → `-1500`). On a 500-stud deck, the entrance portal sits at `z = +210`, boss entrance at `z = +30` (`PortalToBossDist = 180`), and circular boss arena center at `z = -59` (`BossArenaDiameter = 150`, radius `75`). The boss arena is permanently enclosed by a circular wall with **3 open doorways (`South`, `West`, `East`)** fed by 3 lanes (`Center` fast route, `Left` farming + Elite, `Right` farming + Buff Shrine); all 3 doorways seal only when the Boss acquires aggro and begins combat. Monsters do **not** respawn (`MobRespawnSec = 0`, `BossRespawnSec = 0`); packs spawn lazily on-demand as hunters approach.
 
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Floor` | int (PK) | `1` .. `15` | `1` = B1F, ..., `15` = B15F |
 | `NameKey` | locKey | `Dungeon.Floor1.Name` | Localization key |
 | `UnlockHunterLv` | int | `1` | Required Hunter Level |
-| `MaxPlayers` | int | `4` | Max concurrent players when `EntryMode = Party` (`Solo` caps at `1`) |
-| `EntryMode` | enum | `Solo` / `Party` | Session access mode (loader also accepts Korean aliases `개인용` / `파티용`; current sheet: B1F `Solo`, B2F–B15F `Party`) |
+| `MaxPlayers` | int | `4` | Max concurrent players when instance is in `Party` mode (`Solo` caps at `1`) |
+| `EntryMode` | enum | `Solo` / `Party` | Floor capability (`Solo` = solo-only, e.g. B1F; `Party` = supports creating as Solo or Party AND live `Solo -> Party` conversion mid-run, e.g. B2F–B15F; accepts Korean aliases `개인용` / `파티용`) |
 | `BossArenaDiameter` | number | `150` | Circular boss arena diameter in studs (current sheet `150` on all 15 floors; layout code fallback `200`) |
 | `PortalToBossDist` | number | `180` | Distance in studs from warp entrance portal (`z = +210`) to boss-area entrance (`z = +30`) |
-| `MobPool` | list | `1:10;2:6` | `MonsterId:Count` active field mobs (spawned in 5–7 mob packs) |
-| `MobRespawnSec` | number | `5` | Field mob respawn delay |
+| `MobPool` | list | `1:10;2:6` | Legacy fallback pool used only when `CenterPacks`/`LeftPacks`/`RightPacks` are all blank |
+| `CenterPacks` | list | `1:6;1:4,2:2;2:6` | Center fast-route pack list (`;` separates packs, `,` mixes `MonsterId:Count` inside a pack; optional `@0.25` overrides normalized path `t ∈ [0..1]`) |
+| `LeftPacks` | list | `1:5,2:2;2:5;11:1,2:4;2:5,3:2` | Left optional farming lane packs (includes `IsElite` monster IDs such as `11..13`) |
+| `RightPacks` | list | `1:5,2:2;2:5;2:4,3:2;3:6` | Right optional farming lane packs (paired with the Right-lane Buff Shrine) |
+| `SideFeatures` | list | `Left:Elite@0.50;Right:BuffShrine@0.50` | Optional lane landmarks/gimmicks (`<Lane>:<Kind>@<t>`) |
+| `MobRespawnSec` | number | `0` | `0` = no respawn (permanent clear & prune after `deadGraceSec`) |
 | `BossMonsterId` | int (FK) | `101` | Floor Boss `MonsterDataSheet.Id` |
-| `BossRespawnSec` | number | `30` | Boss respawn delay after kill |
+| `BossRespawnSec` | number | `0` | `0` = no boss respawn (triggers 10s clear return countdown & locks party joins) |
 | `HpMult2P` | number | `1.7` | HP multiplier at 2 players |
 | `HpMult3P` | number | `2.4` | HP multiplier at 3 players |
 | `HpMult4P` | number | `3.2` | HP multiplier at 4 players |

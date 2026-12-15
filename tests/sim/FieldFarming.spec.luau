@@ -8,6 +8,7 @@ local DamageRules = require("../../src/ReplicatedStorage/Shared/Rules/DamageRule
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
 local DungeonSessionRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonSessionRules")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+local EquipmentDropRules = require("../../src/ReplicatedStorage/Shared/Rules/EquipmentDropRules")
 local FieldMobDomain = require("../../src/ServerScriptService/Server/Domain/FieldMobDomain")
 
 local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
@@ -73,12 +74,41 @@ local function cloneSwarm(swarm)
 			table.insert(projectiles, copy)
 		end
 	end
+	local packs = {}
+	if swarm.packs ~= nil then
+		for _, pack in swarm.packs do
+			local spawns = {}
+			for _, entry in pack.spawns do
+				table.insert(spawns, {
+					monsterId = entry.monsterId,
+					count = entry.count,
+				})
+			end
+			local mobIds = {}
+			for _, mobId in pack.mobIds do
+				table.insert(mobIds, mobId)
+			end
+			table.insert(packs, {
+				packId = pack.packId,
+				lane = pack.lane,
+				anchorX = pack.anchorX,
+				anchorZ = pack.anchorZ,
+				triggerRadius = pack.triggerRadius,
+				sleepRadius = pack.sleepRadius,
+				spawns = spawns,
+				lifecycle = pack.lifecycle,
+				mobIds = mobIds,
+			})
+		end
+	end
 	return {
 		floor = swarm.floor,
 		hpMultiplier = swarm.hpMultiplier,
 		mobs = mobs,
 		projectiles = projectiles,
 		nextProjectileId = swarm.nextProjectileId,
+		packs = packs,
+		nextMobId = swarm.nextMobId,
 	}
 end
 
@@ -115,7 +145,10 @@ return function(t: any)
 	local assert = t.assert
 	local dungeon = loadDungeon()
 	local combat = loadCombat()
-	local floorCfg = dungeon.floorsByNumber[1]
+	local sheetFloor = dungeon.floorsByNumber[1]
+	local floorCfg = table.clone(sheetFloor)
+	floorCfg.lanePacks = {}
+	floorCfg.mobRespawnSec = 5
 	local moss = monsterByName(dungeon, "Monster.MossSlime.Name")
 	local boar = monsterByName(dungeon, "Monster.FangBoar.Name")
 
@@ -492,6 +525,45 @@ return function(t: any)
 		assert.deepEqual(spawned, before)
 		for _, mob in invalid.nextSwarm.mobs do
 			assert.equal(mob.targetUserId, nil)
+		end
+	end)
+
+	t.test("guaranteed elite rolls bypass the field chance cap and B1 starts empty", function()
+		local function always(sample: number): () -> number
+			return function()
+				return sample
+			end
+		end
+		local input = {
+			source = "FieldMob",
+			floor = 1,
+			baseDropChance = 1,
+			magicFindBonus = 0,
+			weaponTemplates = {
+				{
+					id = 11,
+					weaponType = "Greatsword",
+					tier = 1,
+					baseDamage = 30,
+					nameKey = "Weapon.Test",
+				},
+			},
+			armorTemplates = {},
+			accessoryTemplates = {},
+			gradeStatMultById = { [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1 },
+		}
+		assert.equal(EquipmentDropRules.rollDrop(input, "capped", always(0.8)), nil)
+		input.guaranteed = true
+		local dropped = EquipmentDropRules.rollDrop(input, "elite", always(0.99))
+		assert.truthy(dropped)
+		assert.equal(dropped.category, "Weapon")
+
+		local swarm = FieldMobDomain.createFloorSwarm(sheetFloor, dungeon)
+		assert.equal(#swarm.mobs, 0)
+		assert.equal(swarm.nextMobId, 1)
+		assert.truthy(#swarm.packs > 0)
+		for _, pack in swarm.packs do
+			assert.equal(pack.lifecycle, "Pending")
 		end
 	end)
 end
