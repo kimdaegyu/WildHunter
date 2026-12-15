@@ -1,5 +1,6 @@
 --!strict
 -- Player persistence schema & validation for WildHunter (DocumentService v1.2.2).
+-- Schema v5 aligns gear to 14 slots (Bracers/Belt/Earring/Charm) and stores rolled hybrid `affixes` on gear.
 -- Schema v4 adds Capture Cage carry/inventory and optional lock flags on monsters and gear.
 -- Schema v3 adds optional player settings (audio, VFX, camera shake, locale).
 -- Schema v2 adds materials, crafted gear, boss accessories, and skill-tree ranks.
@@ -7,7 +8,19 @@
 -- Gold and weapon mastery are 8-byte finite numbers in 0..1e250, including fractional values.
 -- Persisted maps use string keys so DataStore JSON encoding stays stable.
 
+local loadModule = require :: any
+local EquipmentAffixRules = if script
+	then require((script.Parent.Parent.Parent.Parent :: any).ReplicatedStorage.Shared.Rules.EquipmentAffixRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/EquipmentAffixRules")
+
 local CURRENCY_MAX = 1e250
+local MAX_AFFIXES = 8
+
+export type ProfileAffix = {
+	statKey: string,
+	value: number,
+	isFixed: boolean?,
+}
 
 export type ProfileMonster = {
 	uid: string,
@@ -35,26 +48,29 @@ export type ProfileWeapon = {
 	templateId: number,
 	weaponType: "Greatsword" | "Hammer" | "DualBlades" | "Staff",
 	gradeId: number,
+	affixes: { ProfileAffix }?,
 	locked: boolean?,
 }
 
 export type ProfileArmor = {
 	uid: string,
 	templateId: number,
-	slot: "Head" | "Torso" | "Shoulder" | "Hands" | "UpperArm" | "LowerArm" | "Legs" | "Feet",
+	slot: "Head" | "Shoulder" | "Torso" | "Bracers" | "Hands" | "Belt" | "Legs" | "Feet",
 	setId: number,
 	gradeId: number,
+	affixes: { ProfileAffix }?,
 	locked: boolean?,
 }
 
 export type ProfileAccessory = {
 	uid: string,
 	templateId: number,
-	slot: "Ring" | "Earring" | "Necklace",
+	slot: "Necklace" | "Earring" | "Ring" | "Charm",
 	gradeId: number,
-	damage: number,
-	hp: number,
-	criRate: number,
+	damage: number?,
+	hp: number?,
+	criRate: number?,
+	affixes: { ProfileAffix }?,
 	locked: boolean?,
 }
 
@@ -121,27 +137,34 @@ local WEAPON_TYPE_SET: { [string]: boolean } = {
 
 local ARMOR_SLOT_SET: { [string]: boolean } = {
 	Head = true,
-	Torso = true,
 	Shoulder = true,
+	Torso = true,
+	Bracers = true,
 	Hands = true,
-	UpperArm = true,
-	LowerArm = true,
+	Belt = true,
 	Legs = true,
 	Feet = true,
 }
 
 local ACCESSORY_TEMPLATE_SET: { [string]: boolean } = {
-	Ring = true,
-	Earring = true,
 	Necklace = true,
+	Earring = true,
+	Ring = true,
+	Charm = true,
 }
 
 local ACCESSORY_EQUIP_SET: { [string]: boolean } = {
+	Necklace = true,
+	Earring = true,
 	RingL = true,
 	RingR = true,
-	EarringL = true,
-	EarringR = true,
-	Necklace = true,
+	Charm = true,
+}
+
+-- v4 -> v5 slot remaps (R15 limb names became the Belt / Bracers equipment slots).
+local LEGACY_ARMOR_SLOT_REMAP: { [string]: string } = {
+	UpperArm = "Belt",
+	LowerArm = "Bracers",
 }
 
 local function isFiniteNumber(value: any): boolean
@@ -174,6 +197,49 @@ end
 
 local function isUnitInterval(value: any): boolean
 	return isFiniteNumber(value) and value >= 0 and value <= 1
+end
+
+local function isAffixEntry(value: any): boolean
+	if type(value) ~= "table" then
+		return false
+	end
+	local statKey = value.statKey
+	if type(statKey) ~= "string" or not EquipmentAffixRules.isValidStatKey(statKey) then
+		return false
+	end
+	if not isNonNegativeFinite(value.value) then
+		return false
+	end
+	if EquipmentAffixRules.isStagedStat(statKey) and not isPositiveInt(value.value) then
+		return false
+	end
+	if statKey == "CritRate" and value.value > 1 then
+		return false
+	end
+	return value.isFixed == nil or type(value.isFixed) == "boolean"
+end
+
+-- `affixes` is nil OR a dense array of 1..MAX_AFFIXES valid entries.
+local function isOptionalAffixes(value: any): boolean
+	if value == nil then
+		return true
+	end
+	if type(value) ~= "table" then
+		return false
+	end
+	local count = 0
+	for _ in pairs(value) do
+		count += 1
+	end
+	if count < 1 or count > MAX_AFFIXES or count ~= #value then
+		return false
+	end
+	for _, entry in ipairs(value) do
+		if not isAffixEntry(entry) then
+			return false
+		end
+	end
+	return true
 end
 
 local function isOptionalSettings(value: any): boolean
@@ -268,6 +334,7 @@ local function isWeaponEntry(value: any): boolean
 		and type(value.weaponType) == "string"
 		and WEAPON_TYPE_SET[value.weaponType] == true
 		and isGradeId(value.gradeId)
+		and isOptionalAffixes(value.affixes)
 		and (value.locked == nil or type(value.locked) == "boolean")
 end
 
@@ -282,6 +349,7 @@ local function isArmorEntry(value: any): boolean
 		and ARMOR_SLOT_SET[value.slot] == true
 		and isPositiveInt(value.setId)
 		and isGradeId(value.gradeId)
+		and isOptionalAffixes(value.affixes)
 		and (value.locked == nil or type(value.locked) == "boolean")
 end
 
@@ -295,9 +363,10 @@ local function isAccessoryEntry(value: any): boolean
 		and type(value.slot) == "string"
 		and ACCESSORY_TEMPLATE_SET[value.slot] == true
 		and isGradeId(value.gradeId)
-		and isNonNegativeFinite(value.damage)
-		and isNonNegativeFinite(value.hp)
-		and isUnitInterval(value.criRate)
+		and (value.damage == nil or isNonNegativeFinite(value.damage))
+		and (value.hp == nil or isNonNegativeFinite(value.hp))
+		and (value.criRate == nil or isUnitInterval(value.criRate))
+		and isOptionalAffixes(value.affixes)
 		and (value.locked == nil or type(value.locked) == "boolean")
 end
 
@@ -365,6 +434,25 @@ local function copyNumber(value: any, fallback: number): number
 	return fallback
 end
 
+-- Copies a well-formed affix list; anything malformed collapses to nil so legacy fallbacks apply.
+local function copyAffixes(value: any): { ProfileAffix }?
+	if not isOptionalAffixes(value) or value == nil then
+		return nil
+	end
+	local copy: { ProfileAffix } = {}
+	for _, entry in ipairs(value) do
+		local affix: ProfileAffix = {
+			statKey = entry.statKey,
+			value = entry.value,
+		}
+		if type(entry.isFixed) == "boolean" then
+			affix.isFixed = entry.isFixed
+		end
+		table.insert(copy, affix)
+	end
+	return copy
+end
+
 local function copyMonsterList(value: any): { ProfileMonster }
 	local copy: { ProfileMonster } = {}
 	if type(value) ~= "table" then
@@ -416,6 +504,7 @@ local function copyWeaponList(value: any): { ProfileWeapon }
 				templateId = weapon.templateId,
 				weaponType = weapon.weaponType,
 				gradeId = weapon.gradeId,
+				affixes = copyAffixes(weapon.affixes),
 			}
 			if type(weapon.locked) == "boolean" then
 				weaponCopy.locked = weapon.locked
@@ -439,6 +528,7 @@ local function copyArmorList(value: any): { ProfileArmor }
 				slot = armor.slot,
 				setId = armor.setId,
 				gradeId = armor.gradeId,
+				affixes = copyAffixes(armor.affixes),
 			}
 			if type(armor.locked) == "boolean" then
 				armorCopy.locked = armor.locked
@@ -464,6 +554,7 @@ local function copyAccessoryList(value: any): { ProfileAccessory }
 				damage = accessory.damage,
 				hp = accessory.hp,
 				criRate = accessory.criRate,
+				affixes = copyAffixes(accessory.affixes),
 			}
 			if type(accessory.locked) == "boolean" then
 				accessoryCopy.locked = accessory.locked
@@ -608,13 +699,93 @@ local function migrateV3ToV4(data: any): any
 	return nextData
 end
 
+local function remapEquippedArmor(value: any): { [string]: string }
+	local mapped: { [string]: string } = {}
+	if type(value) ~= "table" then
+		return mapped
+	end
+	-- Canonical slot keys win over remapped legacy keys; unknown keys are dropped.
+	for key, uid in pairs(value) do
+		if type(key) == "string" and ARMOR_SLOT_SET[key] == true and type(uid) == "string" and uid ~= "" then
+			mapped[key] = uid
+		end
+	end
+	for legacyKey, canonicalKey in pairs(LEGACY_ARMOR_SLOT_REMAP) do
+		local uid = value[legacyKey]
+		if type(uid) == "string" and uid ~= "" and mapped[canonicalKey] == nil then
+			mapped[canonicalKey] = uid
+		end
+	end
+	return mapped
+end
+
+local function remapEquippedAccessories(value: any): { [string]: string }
+	local mapped: { [string]: string } = {}
+	if type(value) ~= "table" then
+		return mapped
+	end
+	for key, uid in pairs(value) do
+		if type(key) == "string" and ACCESSORY_EQUIP_SET[key] == true and type(uid) == "string" and uid ~= "" then
+			mapped[key] = uid
+		end
+	end
+	-- EarringL becomes the single Earring slot; EarringR is unequipped (the item stays in `accessories`).
+	local legacyEarring = value.EarringL
+	if type(legacyEarring) == "string" and legacyEarring ~= "" and mapped.Earring == nil then
+		mapped.Earring = legacyEarring
+	end
+	return mapped
+end
+
+local function hydrateAccessoryAffixes(accessory: ProfileAccessory)
+	if accessory.affixes ~= nil then
+		return
+	end
+	local affixes: { ProfileAffix } = {}
+	local damage = accessory.damage
+	local hp = accessory.hp
+	local criRate = accessory.criRate
+	if damage ~= nil and isNonNegativeFinite(damage) and damage > 0 then
+		table.insert(affixes, { statKey = "AttackPower", value = damage })
+	end
+	if hp ~= nil and isNonNegativeFinite(hp) and hp > 0 then
+		table.insert(affixes, { statKey = "MaxHP", value = hp })
+	end
+	if criRate ~= nil and isUnitInterval(criRate) and criRate > 0 then
+		table.insert(affixes, { statKey = "CritRate", value = criRate })
+	end
+	if #affixes > 0 then
+		accessory.affixes = affixes
+	end
+end
+
+local function migrateV4ToV5(data: any): any
+	if type(data) ~= "table" then
+		return data
+	end
+	local nextData = migrateV3ToV4(data)
+	nextData.schemaVersion = 5
+	for _, armor in ipairs(nextData.armors) do
+		local canonical = LEGACY_ARMOR_SLOT_REMAP[armor.slot]
+		if canonical ~= nil then
+			armor.slot = canonical
+		end
+	end
+	nextData.equippedArmor = remapEquippedArmor(nextData.equippedArmor)
+	nextData.equippedAccessories = remapEquippedAccessories(nextData.equippedAccessories)
+	for _, accessory in ipairs(nextData.accessories) do
+		hydrateAccessoryAffixes(accessory)
+	end
+	return nextData
+end
+
 local DataConfig = {
 	storeName = "WildHunter_Player_v1",
 	studioScope = "studio",
 	liveScope = "live",
 	keyPrefix = "Player_",
 	default = {
-		schemaVersion = 4,
+		schemaVersion = 5,
 		gold = 0,
 		gems = 0,
 		hunterLevel = 1,
@@ -650,7 +821,7 @@ local DataConfig = {
 		if type(value) ~= "table" then
 			return false, value
 		end
-		local valid = value.schemaVersion == 4
+		local valid = value.schemaVersion == 5
 			and isCurrency(value.gold)
 			and isNonNegativeInt(value.gems)
 			and isPositiveInt(value.hunterLevel)
@@ -690,6 +861,10 @@ local DataConfig = {
 		{
 			backwardsCompatible = false,
 			migrate = migrateV3ToV4,
+		},
+		{
+			backwardsCompatible = false,
+			migrate = migrateV4ToV5,
 		},
 	},
 }

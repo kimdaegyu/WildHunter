@@ -22,16 +22,18 @@ Weapon.IronGreatsword.Name,Iron Greatsword,,,철 대검
 Weapon.IronHammer.Name,Iron War Hammer,,,철 해머
 Weapon.TwinIronDaggers.Name,Twin Iron Daggers,,,쌍철 단검
 Weapon.OakStaff.Name,Apprentice Oak Staff,,,수습생 참나무 마법봉
-SkillTree.PowerStrike.Name,Power Strike,,,강력한 일격
-SkillTree.SwiftHands.Name,Swift Hands,,,신속한 손놀림
-SkillTree.QuickCharge.Name,Quick Charge,,,빠른 집중 차지
+SkillTree.Skill1Unlock.Name,Skill 1 Unlock,,,스킬 1 해금
+SkillTree.Skill1MoveDist.Name,Longer Dash,,,돌진 거리 증가
+SkillTree.Skill1Cooldown.Name,Skill 1 Haste,,,스킬 1 가속
+SkillTree.Skill1Damage.Name,Skill 1 Power,,,스킬 1 위력
+SkillTree.Skill2Unlock.Name,Skill 2 Unlock,,,스킬 2 해금
+SkillTree.Skill2Range.Name,Wider Cleave,,,스킬 2 범위 증가
+SkillTree.Skill2Cooldown.Name,Skill 2 Haste,,,스킬 2 가속
+SkillTree.Skill2Damage.Name,Skill 2 Power,,,스킬 2 위력
 SkillTree.NimbleRoll.Name,Nimble Roll,,,민첩한 구르기
-SkillTree.KeenEye.Name,Keen Eye,,,예리한 눈
-SkillTree.BattleFlow.Name,Battle Flow,,,전투의 흐름
-SkillTree.GreatswordFocus.Name,Greatsword Focus,,,대검 집중
-SkillTree.HammerImpact.Name,Hammer Impact,,,해머 충격
-SkillTree.DualBladesTempo.Name,Dual Blades Tempo,,,쌍검 가속
-SkillTree.StaffConduit.Name,Staff Conduit,,,마력 전도체
+SkillTree.PartBreaker.Name,Part Breaker,,,부위 파괴
+SkillTree.HeavyImpact.Name,Heavy Impact,,,무거운 충격
+SkillTree.TreasureHunter.Name,Treasure Hunter,,,보물 사냥꾼
 Item.MonsterBone.Name,Monster Bone,,,괴수 뼈
 Item.MonsterBone.Desc,Sturdy bone dropped by dungeon monsters.,,,던전 몬스터가 드랍하는 단단한 뼈입니다.
 Item.FangHide.Name,Fang Hide,,,송곳니 가죽
@@ -46,6 +48,8 @@ Acc.WyvernScaleEarring.Name,Wyvern Scale Earring,,,와이번 비늘 귀걸이
 Acc.HunterClawEarring.Name,Hunter Claw Earring,,,사냥꾼 발톱 귀걸이
 Acc.AshHeartNecklace.Name,Ash Heart Necklace,,,잿빛 심장 목걸이
 Acc.SovereignWyvernAmulet.Name,Sovereign Wyvern Amulet,,,군주 와이번 부적
+Acc.AshFangCharm.Name,Ash Fang Charm,,,잿빛 송곳니 부적
+Acc.SovereignWyvernTalisman.Name,Sovereign Wyvern Talisman,,,군주 와이번 호부
 Armor.BoneHead.Name,Bone Hunter Helm,,,본 헌터 투구
 Armor.AshWyvernHead.Name,Ash Wyvern Helm,,,잿빛 와이번 투구
 Armor.BoneTorso.Name,Bone Hunter Chestplate,,,본 헌터 갑옷
@@ -54,10 +58,10 @@ Armor.BoneShoulder.Name,Bone Hunter Pauldrons,,,본 헌터 어깨보호대
 Armor.AshWyvernShoulder.Name,Ash Wyvern Pauldrons,,,잿빛 와이번 어깨보호대
 Armor.BoneHands.Name,Bone Hunter Gauntlets,,,본 헌터 건틀릿
 Armor.AshWyvernHands.Name,Ash Wyvern Gauntlets,,,잿빛 와이번 건틀릿
-Armor.BoneUpperArm.Name,Bone Hunter Armguards,,,본 헌터 윗팔 보호대
-Armor.AshWyvernUpperArm.Name,Ash Wyvern Armguards,,,잿빛 와이번 윗팔 보호대
-Armor.BoneLowerArm.Name,Bone Hunter Bracers,,,본 헌터 팔목 보호대
-Armor.AshWyvernLowerArm.Name,Ash Wyvern Bracers,,,잿빛 와이번 팔목 보호대
+Armor.BoneBelt.Name,Bone Hunter Belt,,,본 헌터 허리띠
+Armor.AshWyvernBelt.Name,Ash Wyvern Belt,,,잿빛 와이번 허리띠
+Armor.BoneBracers.Name,Bone Hunter Bracers,,,본 헌터 팔목 보호대
+Armor.AshWyvernBracers.Name,Ash Wyvern Bracers,,,잿빛 와이번 팔목 보호대
 Armor.BoneLegs.Name,Bone Hunter Greaves,,,본 헌터 하의
 Armor.AshWyvernLegs.Name,Ash Wyvern Greaves,,,잿빛 와이번 하의
 Armor.BoneFeet.Name,Bone Hunter Boots,,,본 헌터 신발
@@ -177,21 +181,38 @@ Slot.Head,Head,,,머리
 Slot.Torso,Torso,,,몸통
 Slot.Shoulder,Shoulder,,,어깨
 Slot.Hands,Hands,,,손
-Slot.UpperArm,Upper Arm,,,윗팔
-Slot.LowerArm,Lower Arm,,,아래팔
+Slot.Bracers,Bracers,,,팔목 보호대
+Slot.Belt,Belt,,,허리띠
 Slot.Legs,Legs,,,다리
 Slot.Feet,Feet,,,발
 Slot.RingL,Ring L,,,반지 L
 Slot.RingR,Ring R,,,반지 R
-Slot.EarringL,Earring L,,,귀걸이 L
-Slot.EarringR,Earring R,,,귀걸이 R
+Slot.Earring,Earring,,,귀걸이
+Slot.Charm,Charm,,,부적
 Slot.Necklace,Necklace,,,목걸이
-SkillStat.AttackSpeedPct,Attack Speed +{pct}%,,,공격 속도 +{pct}%
-SkillStat.ChargeTimeReducePct,Charge Time -{pct}%,,,차지 시간 -{pct}%
-SkillStat.DamagePct,Damage +{pct}%,,,공격력 +{pct}%
+Stat.AttackPower,Attack Power,,,공격력
+Stat.CritRate,Crit Rate,,,치명타 확률
+Stat.Focus,Focus,,,집중
+Stat.MaxHP,Max HP,,,최대 체력
+Stat.Defense,Defense,,,방어력
+Stat.MoveSpeed,Move Speed,,,이동 속도
+Stat.EvadeDistance,Evade Distance,,,회피 거리
+Stat.EnergyGain,Energy Gain,,,에너지 획득
+Stat.SkillHealBonus,Skill Heal Bonus,,,스킬 회복 증가
+Stat.EnclosureGoldRate,Enclosure Gold Rate,,,우리 골드 수급
+Stat.DummyMasteryRate,Dummy Mastery Rate,,,허수아비 숙련도
+SkillStat.Skill1Unlock,Unlocks E,,,E 해금
+SkillStat.Skill1MoveDistPct,Dash Distance +{pct}%,,,돌진 거리 +{pct}%
+SkillStat.Skill1CooldownReducePct,Skill 1 CD -{pct}%,,,스킬 1 쿨타임 -{pct}%
+SkillStat.Skill1DamagePct,Skill 1 Damage +{pct}%,,,스킬 1 피해 +{pct}%
+SkillStat.Skill2Unlock,Unlocks R,,,R 해금
+SkillStat.Skill2RangePct,Skill 2 Range +{pct}%,,,스킬 2 범위 +{pct}%
+SkillStat.Skill2CooldownReducePct,Skill 2 CD -{pct}%,,,스킬 2 쿨타임 -{pct}%
+SkillStat.Skill2DamagePct,Skill 2 Damage +{pct}%,,,스킬 2 피해 +{pct}%
 SkillStat.DodgeCooldownReducePct,Dodge CD -{pct}%,,,회피 쿨타임 -{pct}%
-SkillStat.CriRateAdd,Crit Rate +{pct}%,,,치명타 확률 +{pct}%
-SkillStat.GaugeGainPct,Gauge Gain +{pct}%,,,게이지 획득 +{pct}%
+SkillStat.PartBreakPct,Part Break +{pct}%,,,부위 파괴 +{pct}%
+SkillStat.StunPct,Stun Buildup +{pct}%,,,기절 축적 +{pct}%
+SkillStat.MagicFindPct,Magic Find +{pct}%,,,매직 파인드 +{pct}%
 Loot.AccessoryDrop,[{grade}] {name}!,,,[{grade}] {name} 획득!
 Menu.Beasts.Btn,Beasts,,,괴수 관리
 Pen.Modal.Title,Pen Beast Roster,,,울타리 괴수 관리
@@ -251,7 +272,6 @@ Carry.Bag.Title,Cage Bag,,,케이지 가방
 Carry.Cage.Name,Capture Cage,,,포획 케이지
 Carry.Err.StoredPenQueueFull,Pen cage slots are full — open a ready cage in your Pen first,,,울타리 케이지 슬롯이 가득 찼습니다 — 먼저 준비된 케이지를 여세요
 Carry.Err.ActionFailed,Could not move the Capture Cage,,,포획 케이지를 옮길 수 없습니다
-Combat.Tackle.Btn,Tackle,,,태클
 Combat.Lifesteal.Popup,+{amount} HP,,,+{amount} HP
 Combat.Jump.Btn,Jump,,,점프
 Combat.SuperArmor.Popup,SUPER ARMOR,,,슈퍼아머

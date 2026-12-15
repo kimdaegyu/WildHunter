@@ -3,6 +3,7 @@
 local fs = require("@lune/fs")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DataConfig = require("../../src/ServerScriptService/Server/Core/DataConfig")
+local DummyAutoTrainRules = require("../../src/ReplicatedStorage/Shared/Rules/DummyAutoTrainRules")
 local IdleSessionDomain = require("../../src/ServerScriptService/Server/Domain/IdleSessionDomain")
 
 local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
@@ -476,5 +477,50 @@ return function(t: any)
 		assert.equal(DataConfig.default.gold, 0)
 		assert.equal(#DataConfig.default.penMonsters, 0)
 		assert.equal(#DataConfig.default.monsterInventory, 0)
+	end)
+
+	t.test("applies enclosure gold and dummy mastery bonuses to accrual and the snapshot", function()
+		local monsterGps = config.pen.monsters[1].penGoldPerSec
+			* config.pen.grades[1].penGoldMult
+			* config.pen.penLevels[1].penGoldMult
+		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		profile.gold = 10
+		profile.lastActiveUnix = 1_000_000
+		profile.penMonsters = {
+			{ uid = "pen-monster", monsterId = 1, gradeId = 1 },
+		}
+		local bonuses = {
+			goldBonusMult = 1.5,
+			offlineCapMult = 1.25,
+			masteryBonusMult = 1.5,
+		}
+		local returnedAt = 1_000_000 + (48 * 3600)
+		local nextProfile, earned = IdleSessionDomain.onJoin(profile, config, returnedAt, bonuses)
+		local capped = monsterGps * 1.5 * (12 * 3600 * 1.25)
+		assert.near(earned, capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		assert.near(nextProfile.gold, 10 + capped, math.max(1e-4, math.abs(capped) * 1e-9))
+
+		local snapshot =
+			IdleSessionDomain.buildSnapshot(nextProfile, config, returnedAt, false, "Greatsword", 0, bonuses)
+		assert.near(snapshot.goldPerSec, monsterGps * 1.5, math.max(1e-4, math.abs(monsterGps * 1.5) * 1e-9))
+		local plainSnap = IdleSessionDomain.buildSnapshot(nextProfile, config, returnedAt, false, "Greatsword", 0)
+		assert.near(plainSnap.goldPerSec, monsterGps, math.max(1e-4, math.abs(monsterGps) * 1e-9))
+
+		local ticked, tickEarned = IdleSessionDomain.tick(nextProfile, config, returnedAt + 10, bonuses)
+		assert.near(tickEarned, monsterGps * 1.5 * 10, math.max(1e-4, math.abs(monsterGps * 15) * 1e-9))
+		assert.equal(ticked.lastActiveUnix, returnedAt + 10)
+
+		local baseHit = config.mastery.dummyLevels[profile.dummyLevel].masteryPerHit
+		local hitOk, afterHit, mastery = IdleSessionDomain.hitDummy(nextProfile, config, "Greatsword", bonuses)
+		assert.truthy(hitOk)
+		assert.near(mastery, baseHit * 1.5, 1e-6)
+		assert.near(afterHit.weaponMastery.Greatsword, baseHit * 1.5, 1e-6)
+
+		local masterySnap =
+			IdleSessionDomain.buildSnapshot(afterHit, config, returnedAt, false, "Greatsword", nil, bonuses)
+		local basePerSec = DummyAutoTrainRules.computeMasteryPerSec(baseHit, config.dummyAuto.attackIntervalSec)
+		assert.near(masterySnap.dummyMasteryPerSec, basePerSec * 1.5, 1e-6)
+		local unboosted = IdleSessionDomain.buildSnapshot(afterHit, config, returnedAt, false, "Greatsword", nil)
+		assert.near(unboosted.dummyMasteryPerSec, basePerSec, 1e-6)
 	end)
 end

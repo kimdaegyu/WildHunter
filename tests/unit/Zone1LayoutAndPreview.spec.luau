@@ -202,7 +202,7 @@ return function(t: any)
 		assert.equal(preview.materials[3].itemId, 105)
 		assert.equal(preview.materials[3].chancePct, 65)
 
-		assert.equal(#preview.accessories, 6)
+		assert.equal(#preview.accessories, 8)
 		local share = 0
 		for _, accessory in preview.accessories do
 			share += accessory.dropSharePct

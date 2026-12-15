@@ -1,0 +1,220 @@
+--!strict
+
+local DataConfig = require("../../src/ServerScriptService/Server/Core/DataConfig")
+local IdleSessionDomain = require("../../src/ServerScriptService/Server/Domain/IdleSessionDomain")
+
+local function freshProfile(): any
+	return IdleSessionDomain.cloneProfile(DataConfig.default)
+end
+
+local function v4Profile(): any
+	local profile = freshProfile()
+	profile.schemaVersion = 4
+	profile.armors = {
+		{ uid = "a-head", templateId = 2001, slot = "Head", setId = 1, gradeId = 1 },
+		{ uid = "a-upper", templateId = 2105, slot = "UpperArm", setId = 2, gradeId = 2 },
+		{ uid = "a-lower", templateId = 2106, slot = "LowerArm", setId = 2, gradeId = 3 },
+	}
+	profile.accessories = {
+		{ uid = "ear-l", templateId = 3003, slot = "Earring", gradeId = 1, damage = 6, hp = 30, criRate = 0.01 },
+		{ uid = "ear-r", templateId = 3004, slot = "Earring", gradeId = 2, damage = 0, hp = 0, criRate = 0 },
+		{ uid = "ring-1", templateId = 3001, slot = "Ring", gradeId = 1, damage = 10, hp = 0, criRate = 0 },
+	}
+	profile.equippedArmor = { Head = "a-head", UpperArm = "a-upper", LowerArm = "a-lower" }
+	profile.equippedAccessories = { RingL = "ring-1", EarringL = "ear-l", EarringR = "ear-r" }
+	return profile
+end
+
+return function(t: any)
+	local assert = t.assert
+
+	local function migrateV4(profile: any): any
+		return DataConfig.migrations[4].migrate(profile)
+	end
+
+	local function validWith(mutate: (any) -> ()): boolean
+		local profile = freshProfile()
+		profile.weapons = {
+			{ uid = "w-1", templateId = 1001, weaponType = "Greatsword", gradeId = 1 },
+		}
+		mutate(profile.weapons[1])
+		local valid = DataConfig.check(profile)
+		return valid == true
+	end
+
+	t.test("defaults to schema v5 and registers a non-backwards-compatible v4 migration", function()
+		assert.equal(DataConfig.default.schemaVersion, 5)
+		assert.truthy(DataConfig.check(DataConfig.default))
+		assert.equal(DataConfig.migrations[4].backwardsCompatible, false)
+
+		local stale = freshProfile()
+		stale.schemaVersion = 4
+		assert.falsy(DataConfig.check(stale))
+	end)
+
+	t.test("remaps v4 armor slots and accessory equip slots without losing items", function()
+		local legacy = v4Profile()
+		local migrated = migrateV4(legacy)
+
+		assert.truthy(migrated ~= legacy)
+		assert.equal(legacy.schemaVersion, 4)
+		assert.equal(legacy.armors[2].slot, "UpperArm")
+		assert.equal(legacy.equippedArmor.UpperArm, "a-upper")
+		assert.equal(migrated.schemaVersion, 5)
+
+		assert.equal(migrated.armors[1].slot, "Head")
+		assert.equal(migrated.armors[2].slot, "Belt")
+		assert.equal(migrated.armors[3].slot, "Bracers")
+		assert.equal(migrated.equippedArmor.Head, "a-head")
+		assert.equal(migrated.equippedArmor.Belt, "a-upper")
+		assert.equal(migrated.equippedArmor.Bracers, "a-lower")
+		assert.equal(migrated.equippedArmor.UpperArm, nil)
+		assert.equal(migrated.equippedArmor.LowerArm, nil)
+
+		assert.equal(migrated.equippedAccessories.RingL, "ring-1")
+		assert.equal(migrated.equippedAccessories.Earring, "ear-l")
+		assert.equal(migrated.equippedAccessories.EarringL, nil)
+		assert.equal(migrated.equippedAccessories.EarringR, nil)
+		-- EarringR is only unequipped; the item itself stays owned.
+		assert.equal(#migrated.accessories, 3)
+		assert.equal(migrated.accessories[2].uid, "ear-r")
+		assert.truthy(DataConfig.check(migrated))
+	end)
+
+	t.test("hydrates legacy accessory stats into affixes and skips all-zero accessories", function()
+		local migrated = migrateV4(v4Profile())
+
+		assert.deepEqual(migrated.accessories[1].affixes, {
+			{ statKey = "AttackPower", value = 6 },
+			{ statKey = "MaxHP", value = 30 },
+			{ statKey = "CritRate", value = 0.01 },
+		})
+		assert.equal(migrated.accessories[2].affixes, nil)
+		assert.deepEqual(migrated.accessories[3].affixes, { { statKey = "AttackPower", value = 10 } })
+		-- Legacy mirrored fields remain for old readers.
+		assert.equal(migrated.accessories[1].damage, 6)
+		assert.equal(migrated.accessories[1].hp, 30)
+		assert.truthy(DataConfig.check(migrated))
+	end)
+
+	t.test("migrates v1 through v5 and is idempotent on already-migrated data", function()
+		local legacy: any = freshProfile()
+		legacy.schemaVersion = 1
+		legacy.skillPoints = nil
+		legacy.materials = nil
+		legacy.weapons = nil
+		legacy.armors = nil
+		legacy.accessories = nil
+		legacy.skillRanks = nil
+		legacy.equippedWeaponUid = nil
+		legacy.equippedArmor = nil
+		legacy.equippedAccessories = nil
+		legacy.carryingCage = nil
+		legacy.cageInventory = nil
+		legacy.gold = 80
+
+		local migrated = migrateV4(DataConfig.migrations[1].migrate(legacy))
+		assert.equal(migrated.schemaVersion, 5)
+		assert.equal(migrated.gold, 80)
+		assert.truthy(DataConfig.check(migrated))
+
+		local again = migrateV4(migrated)
+		assert.equal(again.schemaVersion, 5)
+		assert.equal(again.gold, 80)
+		assert.truthy(DataConfig.check(again))
+
+		local populated = migrateV4(v4Profile())
+		local twice = migrateV4(populated)
+		assert.deepEqual(twice.armors, populated.armors)
+		assert.deepEqual(twice.accessories, populated.accessories)
+		assert.deepEqual(twice.equippedArmor, populated.equippedArmor)
+		assert.deepEqual(twice.equippedAccessories, populated.equippedAccessories)
+		assert.truthy(DataConfig.check(twice))
+	end)
+
+	t.test("accepts new armor slots, Charm accessories, and rolled affixes", function()
+		local profile = freshProfile()
+		profile.weapons = {
+			{
+				uid = "w-1",
+				templateId = 1001,
+				weaponType = "Greatsword",
+				gradeId = 5,
+				affixes = {
+					{ statKey = "AttackPower", value = 194, isFixed = true },
+					{ statKey = "CritRate", value = 0.05, isFixed = false },
+					{ statKey = "Focus", value = 2, isFixed = false },
+				},
+			},
+		}
+		profile.armors = {
+			{ uid = "belt-1", templateId = 2105, slot = "Belt", setId = 2, gradeId = 1 },
+			{ uid = "bracers-1", templateId = 2106, slot = "Bracers", setId = 2, gradeId = 1 },
+		}
+		profile.accessories = {
+			{
+				uid = "charm-1",
+				templateId = 3007,
+				slot = "Charm",
+				gradeId = 2,
+				affixes = { { statKey = "DummyMasteryRate", value = 1, isFixed = false } },
+			},
+		}
+		profile.equippedArmor = { Belt = "belt-1", Bracers = "bracers-1" }
+		profile.equippedAccessories = { Charm = "charm-1" }
+		assert.truthy(DataConfig.check(profile))
+
+		profile.equippedArmor = { UpperArm = "belt-1" }
+		assert.falsy(DataConfig.check(profile))
+		profile.equippedArmor = {}
+		profile.equippedAccessories = { EarringL = "charm-1" }
+		assert.falsy(DataConfig.check(profile))
+	end)
+
+	t.test("rejects malformed affixes", function()
+		assert.truthy(validWith(function(weapon)
+			weapon.affixes = { { statKey = "AttackPower", value = 10, isFixed = true } }
+		end))
+		assert.falsy(validWith(function(weapon)
+			weapon.affixes = { { statKey = "Luck", value = 10 } }
+		end))
+		assert.falsy(validWith(function(weapon)
+			weapon.affixes = { { statKey = "AttackPower", value = -1 } }
+		end))
+		assert.falsy(validWith(function(weapon)
+			weapon.affixes = { { statKey = "AttackPower", value = 0 / 0 } }
+		end))
+		assert.falsy(validWith(function(weapon)
+			weapon.affixes = { { statKey = "Focus", value = 1.5 } }
+		end))
+		assert.falsy(validWith(function(weapon)
+			weapon.affixes = { { statKey = "CritRate", value = 1.01 } }
+		end))
+		assert.falsy(validWith(function(weapon)
+			weapon.affixes = { { statKey = "AttackPower", value = 5, isFixed = "yes" } }
+		end))
+		assert.falsy(validWith(function(weapon)
+			weapon.affixes = {}
+		end))
+		assert.falsy(validWith(function(weapon)
+			local many = {}
+			for _ = 1, 9 do
+				table.insert(many, { statKey = "AttackPower", value = 1 })
+			end
+			weapon.affixes = many
+		end))
+		assert.truthy(validWith(function(weapon)
+			local many = {}
+			for _ = 1, 8 do
+				table.insert(many, { statKey = "AttackPower", value = 1 })
+			end
+			weapon.affixes = many
+		end))
+		assert.falsy(validWith(function(weapon)
+			weapon.affixes = { [1] = { statKey = "AttackPower", value = 1 }, [3] = { statKey = "MaxHP", value = 1 } }
+		end))
+		assert.falsy(validWith(function(weapon)
+			weapon.affixes = "none"
+		end))
+	end)
+end

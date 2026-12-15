@@ -10,12 +10,31 @@ local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
 local MOVE_SLOTS = { "Normal1", "Normal2", "Normal3", "Charge1", "Charge2", "Special", "Skill1", "Skill2" }
 local WEAPON_TYPES = { "Greatsword", "Hammer", "DualBlades", "Staff" }
 local STAT_TYPES = {
-	AttackSpeedPct = true,
-	ChargeTimeReducePct = true,
-	DamagePct = true,
+	Skill1Unlock = true,
+	Skill1MoveDistPct = true,
+	Skill1CooldownReducePct = true,
+	Skill1DamagePct = true,
+	Skill2Unlock = true,
+	Skill2RangePct = true,
+	Skill2CooldownReducePct = true,
+	Skill2DamagePct = true,
 	DodgeCooldownReducePct = true,
-	CriRateAdd = true,
-	GaugeGainPct = true,
+	PartBreakPct = true,
+	StunPct = true,
+	MagicFindPct = true,
+}
+local EQUIPMENT_STATS = {
+	AttackPower = true,
+	CritRate = true,
+	Focus = true,
+	MaxHP = true,
+	Defense = true,
+	MoveSpeed = true,
+	EvadeDistance = true,
+	EnergyGain = true,
+	SkillHealBonus = true,
+	EnclosureGoldRate = true,
+	DummyMasteryRate = true,
 }
 
 local function readRows(fileName: string): { { [string]: string } }
@@ -89,6 +108,7 @@ local function loadCombat()
 			valuePerRank = numberField(row, "ValuePerRank"),
 			maxRank = numberField(row, "MaxRank"),
 			prereqNodeId = numberField(row, "PrereqNodeId"),
+			unlockHunterLv = numberField(row, "UnlockHunterLv"),
 			costType = row.CostType,
 			baseCost = numberField(row, "BaseCost"),
 			costGrowth = numberField(row, "CostGrowth"),
@@ -142,7 +162,7 @@ return function(t: any)
 	t.test("loads four weapons, 33 moves, and M2 combat constants", function()
 		assert.equal(#data.weaponRows, 4)
 		assert.equal(#data.moveRows, 33)
-		assert.equal(#data.skillRows, 10)
+		assert.equal(#data.skillRows, 12)
 		for _, weaponType in WEAPON_TYPES do
 			assert.truthy(data.weapons[weaponType] ~= nil, weaponType)
 			local slots = data.movesByWeapon[weaponType]
@@ -185,21 +205,44 @@ return function(t: any)
 		local nodeCount = 0
 		for _, node in data.nodes do
 			nodeCount += 1
-			assert.truthy(node.weaponType == "All" or data.weapons[node.weaponType] ~= nil, node.weaponType)
+			assert.equal(node.weaponType, "All")
 			assert.truthy(STAT_TYPES[node.statType] == true, node.statType)
+			assert.equal(EQUIPMENT_STATS[node.statType], nil)
 		end
-		assert.equal(nodeCount, 10)
-		local blocked, reason = SkillTreeRules.canUpgrade({ skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 3)
+		assert.equal(nodeCount, 12)
+		local low, lowReason =
+			SkillTreeRules.canUpgrade({ hunterLevel = 1, skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 1)
+		assert.falsy(low)
+		assert.equal(lowReason, "HunterLevelTooLow")
+		local blocked, reason =
+			SkillTreeRules.canUpgrade({ hunterLevel = 2, skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 2)
 		assert.falsy(blocked)
 		assert.equal(reason, "MissingPrerequisite")
-		local greatsword = SkillTreeRules.computeModifiers({ [7] = 3 }, data.nodes, "Greatsword")
-		local staff = SkillTreeRules.computeModifiers({ [7] = 3 }, data.nodes, "Staff")
-		assert.near(greatsword.chargeTimeMult, 0.76)
-		assert.near(staff.chargeTimeMult, 1)
-		local blades = SkillTreeRules.computeModifiers({ [2] = 5, [9] = 3 }, data.nodes, "DualBlades")
-		local staffSpeed = SkillTreeRules.computeModifiers({ [2] = 5, [9] = 3 }, data.nodes, "Staff")
-		assert.near(blades.attackSpeedMult, 1.46)
-		assert.near(staffSpeed.attackSpeedMult, 1.25)
+		local bought, ranked =
+			SkillTreeRules.upgrade({ hunterLevel = 2, skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 1)
+		assert.truthy(bought)
+		local unlocked = SkillTreeRules.computeModifiers(ranked.ranks, data.nodes, "Greatsword")
+		local staff = SkillTreeRules.computeModifiers(ranked.ranks, data.nodes, "Staff")
+		assert.equal(unlocked.skill1Unlocked, true)
+		assert.equal(staff.skill1Unlocked, true)
+		assert.equal(unlocked.attackSpeedMult, 1)
+		assert.equal(unlocked.damageMult, 1)
+		assert.equal(unlocked.criRateAdd, 0)
+		local maxed = {}
+		for id, node in data.nodes do
+			maxed[id] = node.maxRank
+		end
+		local full = SkillTreeRules.computeModifiers(maxed, data.nodes, "DualBlades")
+		assert.equal(full.attackSpeedMult, 1)
+		assert.equal(full.chargeTimeMult, 1)
+		assert.equal(full.damageMult, 1)
+		assert.equal(full.criRateAdd, 0)
+		assert.equal(full.gaugeGainMult, 1)
+		assert.truthy(full.skill1CooldownMult >= 0.65)
+		assert.truthy(full.skill1MoveDistMult <= 1.35)
+		assert.truthy(full.skill2RangeMult <= 1.30)
+		assert.equal(full.skill1Unlocked, true)
+		assert.equal(full.skill2Unlocked, true)
 	end)
 
 	t.test("simulates combo, charge, and special rotations for every weapon", function()

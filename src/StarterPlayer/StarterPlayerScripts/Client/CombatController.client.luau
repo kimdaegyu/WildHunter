@@ -182,7 +182,6 @@ local softAimDist = constNumber(constRows, "SoftAimMaxDist", 18)
 local weaponType: CombatActionFSM.WeaponType = "Greatsword"
 local config: CombatActionFSM.CombatConfig = greatswordConfig
 local fsmState = CombatActionFSM.createInitial(nil, os.clock())
-local preferredWalkSpeed: number? = nil
 local attackHeld = false
 local attackDownAt = 0
 local chargeArmed = false
@@ -194,6 +193,7 @@ local attackSerial = 0
 local gaugeSync = {
 	specialGraceUntil = 0,
 	graceArmed = false,
+	evadeHasteUntil = 0,
 }
 local lastSwingVisualSerial = -1
 -- Packed into one table so this LocalScript stays under Luau's 200 local-register limit.
@@ -427,6 +427,12 @@ local function computeStrikeBox(
 		end
 		if isFiniteNumber(move.launchHeight) and (move.launchHeight :: number) > 0 then
 			aerial = true
+		end
+		if move.moveSlot == "Skill2" then
+			local mult = config.modifiers.skill2RangeMult
+			if isFiniteNumber(mult) and (mult :: number) > 0 then
+				range *= mult :: number
+			end
 		end
 	end
 	local halfAngle = math.rad(math.clamp(widthDeg, 10, 170) * 0.5)
@@ -1059,6 +1065,16 @@ local function triggerPredictedImpact(
 	predictedHitExpireAt = os.clock() + C.PREDICTED_HIT_WINDOW_SEC
 end
 
+-- 0ms local hit confirm. Never waits on CombatHitBroadcast.
+local function markLocalHitConnected(serial: number?)
+	if serial ~= nil and serial ~= attackSerial then
+		return
+	end
+	if fsmState.phase == "Attacking" and not fsmState.hitConnectedInPhase then
+		fsmState = CombatActionFSM.markHitConnected(fsmState)
+	end
+end
+
 local function commitBossStrike(
 	slot: CombatActionFSM.MoveSlot,
 	serial: number,
@@ -1071,6 +1087,7 @@ local function commitBossStrike(
 	if action == nil then
 		return
 	end
+	markLocalHitConnected(serial)
 	local payload: { [string]: any } = {
 		moveSlot = slot,
 		chargeDamageMult = chargeDamageMult,
@@ -1113,7 +1130,14 @@ local function resolveNonBossTargets(
 		return
 	end
 	local cleave = CombatTableLoader.cleaveSpecFor(weaponType, slot, loaded.fieldCleaveMaxTargetsWide)
-	local cleaveReach = cleave.range + 4
+	local cleaveRange = cleave.range
+	if slot == "Skill2" then
+		local mult = config.modifiers.skill2RangeMult
+		if isFiniteNumber(mult) and (mult :: number) > 0 then
+			cleaveRange *= mult :: number
+		end
+	end
+	local cleaveReach = cleaveRange + 4
 	local settings = ClientSettingsStore.get()
 	local struckMob = false
 	for _, mob in collectLiveFieldMobs(root.Position) do
@@ -1128,6 +1152,7 @@ local function resolveNonBossTargets(
 				)
 				if not struckMob then
 					struckMob = true
+					markLocalHitConnected(serial)
 					triggerPredictedImpact(slot, move, mobRoot.Position, "Normal", false, true)
 					action:FireServer("HitMobs", {
 						moveSlot = slot,
@@ -1159,6 +1184,7 @@ local function resolveNonBossTargets(
 		end
 	end
 	if nearest ~= nil then
+		markLocalHitConnected(serial)
 		action:FireServer("HitPlayer", {
 			moveSlot = slot,
 			targetUserId = nearest.player.UserId,
@@ -1173,6 +1199,7 @@ local function resolveNonBossTargets(
 		and withinReach(root.Position, dummy.Position)
 	then
 		triggerPredictedImpact(slot, move, dummy.Position, "Normal", false)
+		markLocalHitConnected(serial)
 		action:FireServer("HitDummy", {
 			moveSlot = slot,
 			chargeDamageMult = chargeDamageMult,
@@ -1745,6 +1772,10 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 			if slotNow ~= nil then
 				onHitStart(slotNow)
 			end
+		elseif eventName == "DodgeEnded" then
+			if player:GetAttribute("EvadePostHasteActive") == true then
+				gaugeSync.evadeHasteUntil = os.clock() + 1.5
+			end
 		elseif eventName == "DodgeStarted" then
 			SoundManager.playCue("Dodge")
 			for _, dodgeClip in ipairs(AnimationContractRules.resolveDodgeClips(weaponType)) do
@@ -1764,6 +1795,11 @@ submit = function(inputType: CombatActionFSM.InputType)
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return
 	end
+	if Hud.skillInputLocked(inputType) then
+		return
+	end
+	Hud.applySkillTreeAttributes()
+	Hud.syncEquipmentCombatConfig()
 	if inputType ~= "ChargeCancel" then
 		local humanoid, rootPart = currentBody()
 		if Present.isAirborne(humanoid, rootPart) then
@@ -1862,6 +1898,7 @@ local function forceIdleCombat()
 		fsmState.chargeElapsed = 0
 		fsmState.buffered = nil
 		fsmState.hitActive = false
+		fsmState.hitConnectedInPhase = false
 		fsmState.movedDistInPhase = 0
 		fsmState.hasSuperArmor = false
 		fsmState.superArmorDmgMult = 1
@@ -1897,6 +1934,7 @@ local function switchWeapon(nextWeapon: CombatActionFSM.WeaponType)
 	end
 	weaponType = nextWeapon
 	config = nextConfig
+	Hud.applySkillTreeAttributes()
 	local facing = fsmState.facing
 	fsmState = CombatActionFSM.createInitial(facing, os.clock())
 	gaugeSync.graceArmed = false
@@ -1949,11 +1987,32 @@ local function applyMovement(humanoid: Humanoid?, root: BasePart?, stepped: Comb
 	if humanoid == nil or root == nil then
 		return
 	end
-	if preferredWalkSpeed == nil and humanoid.WalkSpeed > 1 then
-		preferredWalkSpeed = humanoid.WalkSpeed
-	end
 	if stepped.canFreeMove then
-		humanoid.WalkSpeed = preferredWalkSpeed or 16
+		local moveValue = player:GetAttribute("MoveSpeedMult")
+		local moveMult = if type(moveValue) == "number"
+				and moveValue == moveValue
+				and moveValue > 0
+				and moveValue < math.huge
+			then moveValue
+			else 1
+		local floorValue = player:GetAttribute("ActiveDungeonFloor")
+		local floorNumber = if type(floorValue) == "number" then floorValue else 0
+		local inLobbyNonCombat = floorNumber == 0
+			and player:GetAttribute("LobbyPvpEnabled") ~= true
+			and player:GetAttribute("InCombat") ~= true
+		local bonusValue = player:GetAttribute("MoveSpeedNonCombatBonus")
+		local nonCombatBonus = 0
+		if
+			inLobbyNonCombat
+			and type(bonusValue) == "number"
+			and bonusValue == bonusValue
+			and bonusValue >= 0
+			and bonusValue < math.huge
+		then
+			nonCombatBonus = bonusValue
+		end
+		local hasteBonus = if os.clock() < gaugeSync.evadeHasteUntil then 0.15 else 0
+		humanoid.WalkSpeed = 16 * (moveMult + nonCombatBonus + hasteBonus)
 		humanoid.AutoRotate = true
 		return
 	end
@@ -1964,8 +2023,27 @@ local function applyMovement(humanoid: Humanoid?, root: BasePart?, stepped: Comb
 		root.CFrame = CFrame.lookAt(root.Position, root.Position + facing.Unit)
 	end
 	if dt > 0 then
-		root.AssemblyLinearVelocity =
-			Vector3.new(stepped.displacement.x / dt, root.AssemblyLinearVelocity.Y, stepped.displacement.z / dt)
+		local slide = Vector3.new(stepped.displacement.x, 0, stepped.displacement.z)
+		local stepDist = slide.Magnitude
+		if fsmState.phase == "Dodging" and stepDist > 1e-4 then
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			local character = root.Parent
+			if character ~= nil then
+				params.FilterDescendantsInstances = { character }
+			end
+			params.RespectCanCollide = true
+			local hit = Workspace:Raycast(root.Position, slide.Unit * (stepDist + 1.5), params)
+			if hit ~= nil then
+				stepDist = math.max(0, hit.Distance - 1.5)
+			end
+			local dir = slide.Unit
+			root.AssemblyLinearVelocity =
+				Vector3.new(dir.X * stepDist / dt, root.AssemblyLinearVelocity.Y, dir.Z * stepDist / dt)
+		else
+			root.AssemblyLinearVelocity =
+				Vector3.new(stepped.displacement.x / dt, root.AssemblyLinearVelocity.Y, stepped.displacement.z / dt)
+		end
 	end
 end
 
@@ -2027,6 +2105,104 @@ function Hud.ownButton(
 	shownVariant[handle.root] = variant
 	table.insert(popHandles, handle)
 	return handle
+end
+
+function Hud.finiteAttr(name: string, fallback: number): number
+	local value = player:GetAttribute(name)
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
+function Hud.nonNegAttr(name: string, fallback: number): number
+	local value = player:GetAttribute(name)
+	if type(value) ~= "number" or value ~= value or value < 0 or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
+function Hud.focusChargeScale(): number
+	if config.weaponType == "DualBlades" then
+		return 1
+	end
+	local reduce = config.focusChargeReduce
+	if type(reduce) ~= "number" or reduce ~= reduce or reduce <= 0 or reduce >= math.huge then
+		return 1
+	end
+	return math.max(0.50, 1 - math.min(reduce, 0.5))
+end
+
+function Hud.syncEquipmentCombatConfig()
+	config.evadeDistanceMult = Hud.finiteAttr("EvadeDistMult", 1)
+	config.focusChargeReduce = Hud.nonNegAttr("FocusChargeReduce", 0)
+	local floorValue = player:GetAttribute("ActiveDungeonFloor")
+	local floorNumber = if type(floorValue) == "number" and floorValue == floorValue then floorValue else 0
+	local nearDummy = false
+	local dummy = findOwnDummy()
+	local _, rootPart = currentBody()
+	if dummy ~= nil and rootPart ~= nil then
+		local delta = rootPart.Position - dummy.Position
+		local horizontal = Vector3.new(delta.X, 0, delta.Z).Magnitude
+		nearDummy = horizontal <= 16 or delta.Magnitude <= 16
+	end
+	config.freeSpecial = player:GetAttribute("DummyFreeSpecialActive") == true
+		and floorNumber == 0
+		and player:GetAttribute("LobbyPvpEnabled") ~= true
+		and nearDummy
+end
+
+function Hud.applySkillTreeAttributes()
+	local mods = config.modifiers
+	local skill1 = player:GetAttribute("Skill1Unlocked")
+	local skill2 = player:GetAttribute("Skill2Unlocked")
+	mods.skill1Unlocked = if type(skill1) == "boolean" then skill1 else true
+	mods.skill2Unlocked = if type(skill2) == "boolean" then skill2 else true
+	mods.skill1MoveDistMult = Hud.finiteAttr("Skill1MoveDistMult", 1)
+	mods.skill1CooldownMult = Hud.finiteAttr("Skill1CooldownMult", 1)
+	mods.skill2RangeMult = Hud.finiteAttr("Skill2RangeMult", 1)
+	mods.skill2CooldownMult = Hud.finiteAttr("Skill2CooldownMult", 1)
+end
+
+function Hud.skillInputLocked(inputType: CombatActionFSM.InputType): boolean
+	if inputType == "Skill1" then
+		return player:GetAttribute("Skill1Unlocked") == false
+	end
+	if inputType == "Skill2" then
+		return player:GetAttribute("Skill2Unlocked") == false
+	end
+	return false
+end
+
+function Hud.lockLevel(inputType: CombatActionFSM.InputType): number?
+	if inputType == "Skill1" and player:GetAttribute("Skill1Unlocked") == false then
+		return 2
+	end
+	if inputType == "Skill2" and player:GetAttribute("Skill2Unlocked") == false then
+		return 4
+	end
+	return nil
+end
+
+function Hud.addLockLabel(parent: Instance): TextLabel
+	local label = Instance.new("TextLabel")
+	label.Name = "LockLabel"
+	label.AnchorPoint = Vector2.new(0, 1)
+	label.Position = UDim2.new(0, 4, 1, -2)
+	label.Size = UDim2.fromOffset(56, 16)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextColor3 = C.GOLD_COLOR
+	label.Text = ""
+	label.Visible = false
+	label.ZIndex = 6
+	ResponsiveCanvas.fitText(label, 14, 12)
+	UITheme.applyStroke(label, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	label.Parent = parent
+	return label
 end
 
 function Hud.showVariant(handle: PopButton.PopButtonHandle, variant: UIThemeTokens.ButtonVariant)
@@ -2197,6 +2373,7 @@ type SkillButton = {
 	key: string,
 	handle: PopButton.PopButtonHandle,
 	variant: UIThemeTokens.ButtonVariant,
+	lockLabel: TextLabel?,
 }
 
 local skillButtons: { SkillButton } = {}
@@ -2223,6 +2400,7 @@ for index, skill in C.SKILLS do
 		key = skill.key,
 		handle = handle,
 		variant = skill.variant,
+		lockLabel = if skill.input == "Skill1" or skill.input == "Skill2" then Hud.addLockLabel(handle.root) else nil,
 	})
 end
 
@@ -2301,6 +2479,10 @@ end)
 local touchSkill2 = Hud.placeTouchButton("TouchSkill2", Hud.touchButtons.skill2, C.SKILLS[3].variant, function()
 	submit("Skill2")
 end)
+Hud.touchLockLabels = {
+	Skill1 = Hud.addLockLabel(touchSkill1.root),
+	Skill2 = Hud.addLockLabel(touchSkill2.root),
+}
 
 function Hud.syncDefaultTouchJump(hideDefault: boolean)
 	local touchGui = playerGui:FindFirstChild("TouchGui")
@@ -2388,7 +2570,9 @@ function Hud.updateHud()
 	gaugeBar:setRatio(gaugeRatio, true)
 	local chargeMove = config.moves.Charge3 or config.moves.Charge2
 	local chargeMult = config.modifiers.chargeTimeMult
-	local chargeGoal = if chargeMove ~= nil then math.max(chargeMove.chargeSec * chargeMult, 0.05) else 1
+	local chargeGoal = if chargeMove ~= nil
+		then math.max(chargeMove.chargeSec * chargeMult * Hud.focusChargeScale(), 0.05)
+		else 1
 	local chargeRatio = if fsmState.phase == "Charging"
 		then math.clamp(fsmState.chargeElapsed / chargeGoal, 0, 1)
 		else 0
@@ -2408,14 +2592,50 @@ function Hud.updateHud()
 	end
 	local skill1 = config.moves.Skill1
 	local skill2 = config.moves.Skill2
-	for _, skill in skillButtons do
-		local ratio = 0
-		if skill.input == "Skill1" and skill1 ~= nil then
-			ratio = Hud.remainRatio(fsmState.skill1CooldownEnd, skill1.cooldownSec)
-		elseif skill.input == "Skill2" and skill2 ~= nil then
-			ratio = Hud.remainRatio(fsmState.skill2CooldownEnd, skill2.cooldownSec)
+	local function cooldownDuration(move: CombatActionFSM.MoveConfig?, mult: number?): number
+		if move == nil then
+			return 0
 		end
-		Hud.showVariant(skill.handle, if ratio > 0 then "Neutral" else skill.variant)
+		local duration = move.cooldownSec
+		if type(mult) == "number" and mult == mult and mult > 0 and mult < math.huge then
+			duration *= mult
+		end
+		return duration
+	end
+	local function showLock(label: TextLabel?, unlockLevel: number?)
+		if label == nil then
+			return
+		end
+		label.Visible = unlockLevel ~= nil
+		if unlockLevel ~= nil then
+			label.Text = Localization.getText(LocalizationKeys.Equip_Req_Level, player, { level = unlockLevel })
+		end
+	end
+	for _, skill in skillButtons do
+		local unlockLevel = Hud.lockLevel(skill.input)
+		local ratio = 0
+		if unlockLevel == nil and skill.input == "Skill1" then
+			ratio = Hud.remainRatio(
+				fsmState.skill1CooldownEnd,
+				cooldownDuration(skill1, config.modifiers.skill1CooldownMult)
+			)
+		elseif unlockLevel == nil and skill.input == "Skill2" then
+			ratio = Hud.remainRatio(
+				fsmState.skill2CooldownEnd,
+				cooldownDuration(skill2, config.modifiers.skill2CooldownMult)
+			)
+		end
+		Hud.showVariant(skill.handle, if unlockLevel ~= nil or ratio > 0 then "Neutral" else skill.variant)
+		showLock(skill.lockLabel, unlockLevel)
+	end
+	local touchSkill1Lock = Hud.lockLevel("Skill1")
+	local touchSkill2Lock = Hud.lockLevel("Skill2")
+	Hud.showVariant(touchSkill1, if touchSkill1Lock ~= nil then "Neutral" else C.SKILLS[2].variant)
+	Hud.showVariant(touchSkill2, if touchSkill2Lock ~= nil then "Neutral" else C.SKILLS[3].variant)
+	local touchLocks = Hud.touchLockLabels
+	if touchLocks ~= nil then
+		showLock(touchLocks.Skill1, touchSkill1Lock)
+		showLock(touchLocks.Skill2, touchSkill2Lock)
 	end
 	local dodgeRatio = Hud.remainRatio(fsmState.dodgeCooldownEnd, config.baseDodgeCooldownSec)
 	Hud.showVariant(dodgeButton, if dodgeRatio > 0 then "Neutral" else "Action")
@@ -2956,7 +3176,6 @@ ContextActionService:BindActionAtPriority(
 Hud.track(player.CharacterAdded:Connect(function(character: Model)
 	VfxManager.setCharacterAura(character, nil)
 	Present.jumpLocked = false
-	preferredWalkSpeed = nil
 	stopTrack()
 	stopCarryTrack()
 	stopStanceTrack(0)
@@ -3214,6 +3433,7 @@ function Present.applyBossSoftBody(
 end
 
 Hud.track(RunService.RenderStepped:Connect(function(dt: number)
+	Hud.applySkillTreeAttributes()
 	expireSpecialGaugeGrace()
 	if dt ~= dt or dt < 0 then
 		dt = 0
@@ -3302,6 +3522,7 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 			chargeArmed = fsmState.phase == "Charging"
 		end
 	end
+	Hud.syncEquipmentCombatConfig()
 	local slotAtStart = fsmState.activeMove
 	local targets, aimConfig = aimContext(rootPart)
 	local stepped = CombatActionFSM.step(fsmState, config, dt, targets, aimConfig)

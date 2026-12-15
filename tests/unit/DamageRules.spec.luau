@@ -41,4 +41,24 @@ return function(t: any)
 		})
 		assert.equal(result.damage, 1)
 	end)
+
+	t.test("keeps defense constant 100 by default and uses an explicit K of 250", function()
+		local legacy = DamageRules.calculateHit({
+			baseAttack = 100,
+			motionValue = 1,
+			targetDefense = 250,
+		})
+		-- 100 * 100 / (100 + 250) = 28.571 -> 29
+		assert.equal(legacy.damage, 29)
+
+		local hunter = DamageRules.calculateHit({
+			baseAttack = 100,
+			motionValue = 1,
+			targetDefense = 250,
+			defenseConstant = 250,
+		})
+		-- 100 * 250 / (250 + 250) = 50
+		assert.equal(hunter.damage, 50)
+		assert.equal(250 / (250 + 250), 0.5)
+	end)
 end

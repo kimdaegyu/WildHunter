@@ -1,19 +1,24 @@
 --!strict
--- Boss-kill accessory rolls: template, 5-grade, then Damage / HP / CriRate.
--- `rng` is injected and returns a float in [0, 1). Stat flats are scaled by Grade.EquipStatMult.
+-- Boss-kill accessory rolls: weighted template, 5-grade, then slot-identity hybrid affixes.
+-- `rng` is injected and returns a float in [0, 1). Affixes come from `EquipmentAffixRules`.
+-- Continuous totals (`damage`, `hp`, `criRate`) are mirrored from the rolled affixes for legacy UI/dismantle callers.
 
 local loadModule = require :: any
 local WeightedRollRules = if script
 	then require((script.Parent :: any).WeightedRollRules)
 	else loadModule("./WeightedRollRules")
+local EquipmentAffixRules = if script
+	then require((script.Parent :: any).EquipmentAffixRules)
+	else loadModule("./EquipmentAffixRules")
 
 local AccessoryDropRules = {}
 
-export type AccessoryTemplateSlot = "Ring" | "Earring" | "Necklace"
+export type AccessoryTemplateSlot = "Ring" | "Earring" | "Necklace" | "Charm"
 
 export type AccessoryTemplate = {
 	id: number,
 	slot: AccessoryTemplateSlot,
+	tier: number?,
 	sourceBossId: number,
 	dropWeight: number,
 	gradeWeights: { WeightedRollRules.WeightedEntry },
@@ -30,39 +35,31 @@ export type AccessoryInstance = {
 	templateId: number,
 	slot: AccessoryTemplateSlot,
 	gradeId: number,
-	damage: number,
-	hp: number,
-	criRate: number,
+	affixes: { EquipmentAffixRules.AffixEntry }?,
+	damage: number?,
+	hp: number?,
+	criRate: number?,
 }
 
-local function unitSample(rng: () -> number): number
-	local sample = rng()
-	if type(sample) ~= "number" or sample ~= sample or sample == math.huge or sample == -math.huge then
-		return 0
+local function mirrorTotals(affixes: { EquipmentAffixRules.AffixEntry }): (number, number, number)
+	local damage = 0
+	local hp = 0
+	local criRate = 0
+	for _, entry in affixes do
+		if entry.statKey == "AttackPower" then
+			damage += entry.value
+		elseif entry.statKey == "MaxHP" then
+			hp += entry.value
+		elseif entry.statKey == "CritRate" then
+			criRate += entry.value
+		end
 	end
-	if sample < 0 then
-		return 0
+	if criRate ~= criRate then
+		criRate = 0
+	elseif criRate > 1 then
+		criRate = 1
 	end
-	if sample > 1 then
-		return 1
-	end
-	return sample
-end
-
-local function lerp(minValue: number, maxValue: number, rng: () -> number): number
-	return minValue + (maxValue - minValue) * unitSample(rng)
-end
-
-local function gradeMultiplier(gradeStatMultById: { [number]: number }, gradeId: number): number
-	local mult = gradeStatMultById[gradeId]
-	if type(mult) ~= "number" or mult ~= mult or mult == math.huge or mult == -math.huge then
-		return 1
-	end
-	return mult
-end
-
-local function scaleFlat(base: number, mult: number): number
-	return math.floor(base * mult + 0.5)
+	return damage, hp, criRate
 end
 
 function AccessoryDropRules.rollBossDrop(
@@ -94,17 +91,13 @@ function AccessoryDropRules.rollBossDrop(
 		return false, "NoBossDropPool"
 	end
 	local gradeId = WeightedRollRules.roll(template.gradeWeights, rng)
-	local mult = gradeMultiplier(gradeStatMultById, gradeId)
-	local baseDamage = lerp(template.damageMin, template.damageMax, rng)
-	local baseHp = lerp(template.hpMin, template.hpMax, rng)
-	local baseCri = lerp(template.criRateMin, template.criRateMax, rng)
-
-	local criRate = baseCri * mult
-	if criRate ~= criRate then
-		criRate = 0
-	elseif criRate > 1 then
-		criRate = 1
-	end
+	local affixes = EquipmentAffixRules.rollAffixes({
+		slot = template.slot,
+		gradeId = gradeId,
+		tier = template.tier or 1,
+		gradeStatMultById = gradeStatMultById,
+	}, rng)
+	local damage, hp, criRate = mirrorTotals(affixes)
 
 	return true,
 		{
@@ -112,8 +105,9 @@ function AccessoryDropRules.rollBossDrop(
 			templateId = template.id,
 			slot = template.slot,
 			gradeId = gradeId,
-			damage = scaleFlat(baseDamage, mult),
-			hp = scaleFlat(baseHp, mult),
+			affixes = affixes,
+			damage = damage,
+			hp = hp,
 			criRate = criRate,
 		}
 end

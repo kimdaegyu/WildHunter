@@ -26,7 +26,8 @@
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
       "Animations": {
-        "$path": "src/ReplicatedStorage/Animations"
+        "$path": "src/ReplicatedStorage/Animations",
+        "$ignoreUnknownInstances": true
       },
       "Core": {
         "$path": "src/ReplicatedStorage/Core"
@@ -47,7 +48,8 @@
         "$path": "src/ServerStorage/Packages"
       },
       "Prefabs": {
-        "$path": "src/ServerStorage/Prefabs"
+        "$path": "src/ServerStorage/Prefabs",
+        "$ignoreUnknownInstances": true
       }
     },
     "StarterPlayer": {

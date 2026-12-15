@@ -13,29 +13,39 @@ local EquipmentTableLoader = require(ReplicatedStorage.Shared.Config.EquipmentTa
 local CraftingRules = require(ReplicatedStorage.Shared.Rules.CraftingRules)
 local DismantleRules = require(ReplicatedStorage.Shared.Rules.DismantleRules)
 local EquipmentStatsRules = require(ReplicatedStorage.Shared.Rules.EquipmentStatsRules)
+local EquipmentAffixRules = require(ReplicatedStorage.Shared.Rules.EquipmentAffixRules)
 local CombatSessionDomain = require(script.Parent.Parent.Domain.CombatSessionDomain)
+local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
 local EquipmentSessionDomain = require(script.Parent.Parent.Domain.EquipmentSessionDomain)
+local EquipmentDropRules = require(ReplicatedStorage.Shared.Rules.EquipmentDropRules)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
 
 local EquipmentRuntimeAdapter = {}
 
+export type GrantedGearDrop = {
+	category: EquipmentDropRules.DroppedGearCategory,
+	templateId: number,
+	nameKey: string?,
+	gradeId: number,
+	uid: string,
+	weapon: DataConfig.ProfileWeapon?,
+	armor: DataConfig.ProfileArmor?,
+	accessory: DataConfig.ProfileAccessory?,
+}
+
 export type PlayerCombatContext = {
 	equipmentStats: CombatSessionDomain.CombatEquipmentStats,
 	dodgeCooldownMult: number,
 	maxHp: number,
-}
-
-local ACCESSORY_EQUIP_SLOTS: { [string]: boolean } = {
-	RingL = true,
-	RingR = true,
-	EarringL = true,
-	EarringR = true,
-	Necklace = true,
+	defense: number,
+	defenseDmgMult: number,
+	stages: EquipmentStatsRules.StageMap,
 }
 
 local started = false
 local masteryPct = 1
+local statOptions: EquipmentSessionDomain.StatOptions = {}
 local equipmentData: EquipmentTableLoader.LoadedEquipmentData? = nil
 local dismantleConfig: DismantleRules.EquipDismantleConfig? = nil
 local floorByBossId: { [number]: number } = {}
@@ -48,6 +58,14 @@ local removingConnection: RBXScriptConnection? = nil
 local sessionReadyDisconnect: (() -> ())? = nil
 local characterConnections: { [number]: RBXScriptConnection } = {}
 local rng = Random.new()
+local dropTuning = {
+	fieldChance = 0.12,
+	bossCount = 2,
+	inventoryCap = 200,
+	weapons = {} :: { EquipmentDropRules.WeaponDropTemplate },
+	armors = {} :: { EquipmentDropRules.ArmorDropTemplate },
+	accessories = {} :: { EquipmentDropRules.AccessoryDropTemplate },
+}
 
 local function isWeaponType(value: string): boolean
 	return value == "Greatsword" or value == "Hammer" or value == "DualBlades" or value == "Staff"
@@ -68,6 +86,17 @@ local function finiteNonNeg(value: number, fallback: number): number
 	return finite
 end
 
+local function stageParts(
+	stages: EquipmentStatsRules.StageMap,
+	key: EquipmentAffixRules.StagedStatKey
+): (number, boolean, number)
+	local stage = stages[key]
+	if stage == nil then
+		return 0, false, 0
+	end
+	return finiteNonNeg(stage.effectValue, 0), stage.maxPerkActive == true, finiteNonNeg(stage.effectiveLevel, 0)
+end
+
 local function readMasteryPct(constRows: { TableData.Row }): number
 	for _, row in constRows do
 		if row.Key == "MasteryDamagePctPerPoint" then
@@ -78,6 +107,23 @@ local function readMasteryPct(constRows: { TableData.Row }): number
 		end
 	end
 	return 1
+end
+
+local function readStatOptions(constRows: { TableData.Row }): EquipmentSessionDomain.StatOptions
+	local options: EquipmentSessionDomain.StatOptions = {}
+	for _, row in constRows do
+		local value = tonumber(row.Value)
+		if value ~= nil and value == value and value >= 0 and value < math.huge then
+			if row.Key == "BaseCritRate" then
+				options.baseCritRate = value
+			elseif row.Key == "CritRateCap" then
+				options.critRateCap = value
+			elseif row.Key == "DefenseConstantK" and value > 0 then
+				options.defenseConstantK = value
+			end
+		end
+	end
+	return options
 end
 
 local function newUid(prefix: string): string
@@ -205,7 +251,7 @@ local function buildSnapshot(userId: number): EquipmentSessionDomain.EquipmentSn
 	if data == nil or profile == nil then
 		return nil
 	end
-	return EquipmentSessionDomain.buildSnapshot(profile, data, activeWeaponType(userId), masteryPct)
+	return EquipmentSessionDomain.buildSnapshot(profile, data, activeWeaponType(userId), masteryPct, statOptions)
 end
 
 local function humanoidOf(character: Model, waitForChild: boolean): Humanoid?
@@ -249,6 +295,28 @@ local function writeHealth(humanoid: Humanoid, newMax: number, freshSpawn: boole
 	end
 end
 
+local function replicateHybridAttributes(
+	player: Player?,
+	defense: number,
+	activeWeapon: string,
+	stages: EquipmentStatsRules.StageMap
+)
+	if player == nil or player.Parent == nil then
+		return
+	end
+	local moveEffect, moveMax = stageParts(stages, "MoveSpeed")
+	local evadeEffect, evadeMax = stageParts(stages, "EvadeDistance")
+	local focusEffect = stageParts(stages, "Focus")
+	local _, dummyMax = stageParts(stages, "DummyMasteryRate")
+	player:SetAttribute("EquipDefense", finiteNonNeg(defense, 0))
+	player:SetAttribute("MoveSpeedMult", 1 + moveEffect)
+	player:SetAttribute("MoveSpeedNonCombatBonus", if moveMax then 0.10 else 0)
+	player:SetAttribute("EvadeDistMult", 1 + evadeEffect)
+	player:SetAttribute("EvadePostHasteActive", evadeMax)
+	player:SetAttribute("FocusChargeReduce", if activeWeapon == "DualBlades" then 0 else focusEffect)
+	player:SetAttribute("DummyFreeSpecialActive", dummyMax)
+end
+
 local function applyHumanoidHealth(player: Player, character: Model?, freshSpawn: boolean)
 	local data = equipmentData
 	local profile = IdleLoopAdapter.getProfile(player.UserId)
@@ -265,13 +333,24 @@ local function applyHumanoidHealth(player: Player, character: Model?, freshSpawn
 	if humanoid == nil or character.Parent == nil then
 		return
 	end
-	local resolved =
-		EquipmentSessionDomain.resolveCombatStats(profile, data, activeWeaponType(player.UserId), masteryPct)
+	local resolved = EquipmentSessionDomain.resolveCombatStats(
+		profile,
+		data,
+		activeWeaponType(player.UserId),
+		masteryPct,
+		statOptions
+	)
 	local hp = finiteOr(resolved.totalStats.hp, 0)
 	if hp < 0 then
 		hp = 0
 	end
 	writeHealth(humanoid, math.max(100, hp), freshSpawn)
+	replicateHybridAttributes(
+		player,
+		finiteNonNeg(resolved.totalStats.defense, 0),
+		activeWeaponType(player.UserId),
+		resolved.totalStats.stages
+	)
 end
 
 local function fireResult(
@@ -287,8 +366,18 @@ local function fireResult(
 	if remote == nil or player.Parent == nil then
 		return
 	end
+	local snapshot = buildSnapshot(player.UserId)
+	if snapshot ~= nil then
+		EquipmentRuntimeAdapter.replicateSkillModifiers(player, snapshot.skillModifiers)
+		replicateHybridAttributes(
+			player,
+			snapshot.totalStats.defense,
+			activeWeaponType(player.UserId),
+			snapshot.totalStats.stages
+		)
+	end
 	local payload: { [string]: any } = {
-		snapshot = buildSnapshot(player.UserId),
+		snapshot = snapshot,
 		lastAction = action,
 		ok = ok,
 	}
@@ -305,6 +394,35 @@ local function fireResult(
 		payload.dismantleResult = dismantleResult
 	end
 	remote:FireClient(player, payload)
+end
+
+function EquipmentRuntimeAdapter.replicateSkillModifiers(
+	player: Player?,
+	modifiers: {
+		skill1Unlocked: boolean,
+		skill2Unlocked: boolean,
+		skill1MoveDistMult: number,
+		skill1CooldownMult: number,
+		skill2RangeMult: number,
+		skill2CooldownMult: number,
+	}
+)
+	if player == nil or player.Parent == nil then
+		return
+	end
+	local function mult(value: number, fallback: number): number
+		local finite = finiteOr(value, fallback)
+		if finite <= 0 then
+			return fallback
+		end
+		return finite
+	end
+	player:SetAttribute("Skill1Unlocked", modifiers.skill1Unlocked == true)
+	player:SetAttribute("Skill2Unlocked", modifiers.skill2Unlocked == true)
+	player:SetAttribute("Skill1MoveDistMult", mult(modifiers.skill1MoveDistMult, 1))
+	player:SetAttribute("Skill1CooldownMult", mult(modifiers.skill1CooldownMult, 1))
+	player:SetAttribute("Skill2RangeMult", mult(modifiers.skill2RangeMult, 1))
+	player:SetAttribute("Skill2CooldownMult", mult(modifiers.skill2CooldownMult, 1))
 end
 
 function EquipmentRuntimeAdapter.pushState(userId: number)
@@ -337,7 +455,8 @@ function EquipmentRuntimeAdapter.resolvePlayerCombat(
 		stripped.equippedWeaponUid = nil
 		resolvedProfile = stripped
 	end
-	local resolved = EquipmentSessionDomain.resolveCombatStats(resolvedProfile, data, activeWeapon, masteryPct)
+	local resolved =
+		EquipmentSessionDomain.resolveCombatStats(resolvedProfile, data, activeWeapon, masteryPct, statOptions)
 	local skillDodge = finiteOr(resolved.skillModifiers.dodgeCooldownMult, 1)
 	local reduceAdd = finiteOr(resolved.totalStats.dodgeCooldownReduceAdd, 0)
 	local dodgeCooldownMult = math.max(0.2, skillDodge * (1 - reduceAdd))
@@ -348,6 +467,25 @@ function EquipmentRuntimeAdapter.resolvePlayerCombat(
 	if hp < 0 then
 		hp = 0
 	end
+	local skill = resolved.skillModifiers
+	local stages = resolved.totalStats.stages
+	local energyEffect, energyMax = stageParts(stages, "EnergyGain")
+	local _, focusMax, focusLevel = stageParts(stages, "Focus")
+	local healEffect, healMax = stageParts(stages, "SkillHealBonus")
+	local energyMult = 1 + energyEffect
+	if activeWeapon == "DualBlades" then
+		energyMult += EquipmentAffixRules.getFocusDualBladesGaugeBonus(focusLevel)
+	end
+	local positiveMult = function(value: number, fallback: number): number
+		local finite = finiteOr(value, fallback)
+		if finite <= 0 then
+			return fallback
+		end
+		return finite
+	end
+	local player = Players:GetPlayerByUserId(userId)
+	EquipmentRuntimeAdapter.replicateSkillModifiers(player, skill)
+	replicateHybridAttributes(player, finiteNonNeg(resolved.totalStats.defense, 0), activeWeapon, stages)
 	return {
 		equipmentStats = {
 			totalDamage = finiteNonNeg(resolved.totalStats.damage, 0),
@@ -355,11 +493,53 @@ function EquipmentRuntimeAdapter.resolvePlayerCombat(
 			critDamageAdd = finiteNonNeg(resolved.totalStats.critDamageAdd, 0),
 			stunMult = finiteNonNeg(resolved.totalStats.stunMult, 1),
 			partBreakMult = finiteNonNeg(resolved.totalStats.partBreakMult, 1),
-			gaugeGainMult = finiteNonNeg(resolved.skillModifiers.gaugeGainMult, 1),
+			gaugeGainMult = finiteNonNeg(skill.gaugeGainMult, 1) * energyMult,
 			useStarterWeaponFloor = useStarterWeaponFloor,
+			skill1Unlocked = skill.skill1Unlocked == true,
+			skill2Unlocked = skill.skill2Unlocked == true,
+			skill1DamageMult = positiveMult(skill.skill1DamageMult, 1),
+			skill2DamageMult = positiveMult(skill.skill2DamageMult, 1),
+			skill1CooldownMult = positiveMult(skill.skill1CooldownMult, 1),
+			skill2CooldownMult = positiveMult(skill.skill2CooldownMult, 1),
+			skill2RangeMult = positiveMult(skill.skill2RangeMult, 1),
+			skill1MoveDistMult = positiveMult(skill.skill1MoveDistMult, 1),
+			skillPartBreakMult = positiveMult(skill.partBreakMult, 1),
+			skillStunMult = positiveMult(skill.stunMult, 1),
+			focusMaxPerkActive = focusMax,
+			skillHealBonusMult = 1 + healEffect,
+			skillHealMaxPerkActive = healMax,
+			energyGainMaxPerkActive = energyMax,
 		},
 		dodgeCooldownMult = dodgeCooldownMult,
 		maxHp = hp,
+		defense = finiteNonNeg(resolved.totalStats.defense, 0),
+		defenseDmgMult = math.clamp(finiteOr(resolved.totalStats.defenseDmgMult, 1), 0, 1),
+		stages = resolved.totalStats.stages,
+	}
+end
+
+function EquipmentRuntimeAdapter.resolveIdleBonuses(userId: number): IdleSessionDomain.IdleBonusOptions
+	local empty: IdleSessionDomain.IdleBonusOptions = {
+		goldBonusMult = 1,
+		offlineCapMult = 1,
+		masteryBonusMult = 1,
+	}
+	local data = equipmentData
+	if data == nil or type(userId) ~= "number" then
+		return empty
+	end
+	local profile = IdleLoopAdapter.getProfile(userId)
+	if profile == nil then
+		return empty
+	end
+	local resolved =
+		EquipmentSessionDomain.resolveCombatStats(profile, data, activeWeaponType(userId), masteryPct, statOptions)
+	local goldEffect, goldMax = stageParts(resolved.totalStats.stages, "EnclosureGoldRate")
+	local masteryEffect = stageParts(resolved.totalStats.stages, "DummyMasteryRate")
+	return {
+		goldBonusMult = 1 + goldEffect,
+		offlineCapMult = if goldMax then 1.25 else 1,
+		masteryBonusMult = 1 + masteryEffect,
 	}
 end
 
@@ -452,6 +632,239 @@ function EquipmentRuntimeAdapter.grantBossAccessory(
 	end
 	EquipmentRuntimeAdapter.pushState(userId)
 	return true, accessory
+end
+
+local function readDropNumber(constRows: { TableData.Row }, key: string): number?
+	for _, row in constRows do
+		if row.Key == key then
+			local value = tonumber(row.Value)
+			if value ~= nil and value == value and value >= 0 and value < math.huge then
+				return value
+			end
+		end
+	end
+	return nil
+end
+
+local function loadDropTuning(constRows: { TableData.Row })
+	local chance = readDropNumber(constRows, "FieldMobEquipDropChance")
+	if chance ~= nil then
+		dropTuning.fieldChance = chance
+	end
+	local bossCount = readDropNumber(constRows, "BossEquipDropCount")
+	if bossCount ~= nil and bossCount >= 1 then
+		dropTuning.bossCount = math.floor(bossCount)
+	end
+	local cap = readDropNumber(constRows, "EquipInventoryMaxTotal")
+	if cap ~= nil and cap >= 1 then
+		dropTuning.inventoryCap = math.floor(cap)
+	end
+end
+
+local function loadDropTemplates(data: EquipmentTableLoader.LoadedEquipmentData)
+	local weapons: { EquipmentDropRules.WeaponDropTemplate } = {}
+	for _, entry in data.weaponList do
+		table.insert(weapons, {
+			id = entry.id,
+			weaponType = entry.weaponType,
+			tier = entry.tier,
+			baseDamage = entry.baseDamage,
+			nameKey = entry.nameKey,
+			fixedBaseOverrides = entry.recipe.fixedBaseOverrides,
+		})
+	end
+	local armors: { EquipmentDropRules.ArmorDropTemplate } = {}
+	for _, entry in data.armorList do
+		table.insert(armors, {
+			id = entry.id,
+			slot = entry.slot,
+			setId = entry.setId,
+			tier = entry.tier,
+			bonusHP = entry.bonusHP,
+			bonusDefense = entry.bonusDefense,
+			bonusDamage = entry.bonusDamage,
+			nameKey = entry.nameKey,
+			fixedBaseOverrides = entry.recipe.fixedBaseOverrides,
+		})
+	end
+	local accessories: { EquipmentDropRules.AccessoryDropTemplate } = {}
+	for _, entry in data.accessoryTemplates do
+		local catalog = data.accessoriesById[entry.id]
+		table.insert(accessories, {
+			id = entry.id,
+			slot = entry.slot,
+			tier = entry.tier,
+			sourceBossId = entry.sourceBossId,
+			dropWeight = entry.dropWeight,
+			nameKey = if catalog ~= nil then catalog.nameKey else nil,
+		})
+	end
+	dropTuning.weapons = weapons
+	dropTuning.armors = armors
+	dropTuning.accessories = accessories
+end
+
+local function playerMagicFind(userId: number, profile: DataConfig.PlayerProfile): number
+	local data = equipmentData
+	if data == nil then
+		return 0
+	end
+	local bonus = EquipmentSessionDomain.resolveCombatStats(
+		profile,
+		data,
+		activeWeaponType(userId),
+		masteryPct,
+		statOptions
+	).skillModifiers.magicFindBonus
+	if type(bonus) ~= "number" or bonus ~= bonus or bonus <= 0 or bonus >= math.huge then
+		return 0
+	end
+	return bonus
+end
+
+local function toGranted(dropped: EquipmentDropRules.DroppedGear): GrantedGearDrop
+	local uid = ""
+	local weapon: DataConfig.ProfileWeapon? = nil
+	local armor: DataConfig.ProfileArmor? = nil
+	local accessory: DataConfig.ProfileAccessory? = nil
+	if dropped.weapon ~= nil then
+		uid = dropped.weapon.uid
+		weapon = dropped.weapon :: DataConfig.ProfileWeapon
+	elseif dropped.armor ~= nil then
+		uid = dropped.armor.uid
+		armor = dropped.armor :: DataConfig.ProfileArmor
+	elseif dropped.accessory ~= nil then
+		uid = dropped.accessory.uid
+		accessory = dropped.accessory :: DataConfig.ProfileAccessory
+	end
+	return {
+		category = dropped.category,
+		templateId = dropped.templateId,
+		nameKey = dropped.nameKey,
+		gradeId = dropped.gradeId,
+		uid = uid,
+		weapon = weapon,
+		armor = armor,
+		accessory = accessory,
+	}
+end
+
+local function fireInventoryFull(userId: number, grantedAny: boolean)
+	local player = Players:GetPlayerByUserId(userId)
+	local remote = stateEvent
+	if player == nil or remote == nil or player.Parent == nil then
+		return
+	end
+	remote:FireClient(player, {
+		snapshot = buildSnapshot(userId),
+		lastAction = "DiabloDrop",
+		ok = grantedAny,
+		reason = "EquipmentInventoryFull",
+		inventoryFull = true,
+	})
+end
+
+local function dropUid(category: EquipmentDropRules.DroppedGearCategory): string
+	local prefix = if category == "Weapon" then "wpn" elseif category == "Armor" then "arm" else "acc"
+	return newUid(prefix)
+end
+
+local function floorOrOne(value: number): number
+	if type(value) ~= "number" or value ~= value or value < 1 or value >= math.huge then
+		return 1
+	end
+	return math.floor(value)
+end
+
+local function applyRolledDrops(
+	userId: number,
+	profile: DataConfig.PlayerProfile,
+	rolled: { EquipmentDropRules.DroppedGear }
+): ({ GrantedGearDrop }, boolean)
+	local working = profile
+	local granted: { GrantedGearDrop } = {}
+	local inventoryFull = false
+	for _, dropped in rolled do
+		local accepted, nextOrReason =
+			EquipmentSessionDomain.grantDroppedEquipment(working, dropped, dropTuning.inventoryCap)
+		if accepted and type(nextOrReason) == "table" then
+			working = nextOrReason :: DataConfig.PlayerProfile
+			table.insert(granted, toGranted(dropped))
+		elseif nextOrReason == "EquipmentInventoryFull" then
+			inventoryFull = true
+		end
+	end
+	if #granted > 0 then
+		if not commitProfile(userId, working) then
+			return {}, false
+		end
+		EquipmentRuntimeAdapter.pushState(userId)
+	end
+	if inventoryFull then
+		fireInventoryFull(userId, #granted > 0)
+	end
+	return granted, inventoryFull
+end
+
+local function rollGear(
+	userId: number,
+	profile: DataConfig.PlayerProfile,
+	source: EquipmentDropRules.DropSource,
+	floorNumber: number,
+	bossId: number?,
+	count: number
+): { EquipmentDropRules.DroppedGear }
+	local data = equipmentData
+	if data == nil then
+		return {}
+	end
+	return EquipmentDropRules.rollDrops({
+		source = source,
+		floor = floorOrOne(floorNumber),
+		bossId = bossId,
+		magicFindBonus = playerMagicFind(userId, profile),
+		baseDropChance = if source == "FieldMob" then dropTuning.fieldChance else 1,
+		weaponTemplates = dropTuning.weapons,
+		armorTemplates = dropTuning.armors,
+		accessoryTemplates = dropTuning.accessories,
+		gradeStatMultById = data.gradeStatMultById,
+	}, count, dropUid, nextRoll)
+end
+
+function EquipmentRuntimeAdapter.tryGrantFieldDrops(
+	userId: number,
+	floorNumber: number,
+	killCount: number
+): ({ GrantedGearDrop }, boolean)
+	local profile = IdleLoopAdapter.getProfile(userId)
+	if equipmentData == nil or profile == nil or type(killCount) ~= "number" then
+		return {}, false
+	end
+	local kills = math.floor(killCount)
+	if kills ~= kills or kills < 1 or kills >= math.huge then
+		return {}, false
+	end
+	if kills > 64 then
+		kills = 64
+	end
+	return applyRolledDrops(userId, profile, rollGear(userId, profile, "FieldMob", floorNumber, nil, kills))
+end
+
+function EquipmentRuntimeAdapter.grantBossDrops(
+	userId: number,
+	floorNumber: number,
+	bossMonsterId: number
+): ({ GrantedGearDrop }, boolean)
+	local profile = IdleLoopAdapter.getProfile(userId)
+	local bossId = readPositiveInt(bossMonsterId)
+	if equipmentData == nil or profile == nil or bossId == nil then
+		return {}, false
+	end
+	local count = dropTuning.bossCount
+	if count < 1 then
+		count = 2
+	end
+	return applyRolledDrops(userId, profile, rollGear(userId, profile, "Boss", floorNumber, bossId, count))
 end
 
 local function fail(player: Player, action: string, reason: string)
@@ -572,7 +985,7 @@ local function onEquipArmor(player: Player, body: { [string]: any })
 end
 
 local function onEquipAccessory(player: Player, body: { [string]: any })
-	if type(body.equipSlot) ~= "string" or ACCESSORY_EQUIP_SLOTS[body.equipSlot] ~= true then
+	if type(body.equipSlot) ~= "string" or not EquipmentStatsRules.isValidAccessoryEquipSlot(body.equipSlot) then
 		fail(player, "EquipAccessory", "InvalidSlot")
 		return
 	end
@@ -754,6 +1167,8 @@ function EquipmentRuntimeAdapter.init()
 	started = true
 	local constRows = TableData.rows("ConstDataSheet")
 	masteryPct = readMasteryPct(constRows)
+	statOptions = readStatOptions(constRows)
+	loadDropTuning(constRows)
 	local data = EquipmentTableLoader.build({
 		weapons = TableData.rows("WeaponDataSheet"),
 		armorParts = TableData.rows("ArmorPartDataSheet"),
@@ -765,6 +1180,7 @@ function EquipmentRuntimeAdapter.init()
 		items = TableData.rows("ItemDataSheet"),
 	})
 	equipmentData = data
+	loadDropTemplates(data)
 	dismantleConfig = EquipmentSessionDomain.buildDismantleConfig(data, constRows)
 	for _, row in TableData.rows("DungeonDataSheet") do
 		local bossId = readPositiveInt(tonumber(row.BossMonsterId))

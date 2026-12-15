@@ -27,6 +27,13 @@ local WEAPON_TYPES: { [string]: boolean } = {
 	Staff = true,
 }
 
+local function safeMult(value: number?, fallback: number): number
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
 local function cloneState(state: MasteryState): MasteryState
 	return {
 		dummyLevel = state.dummyLevel,
@@ -43,7 +50,8 @@ function MasteryRules.applyDummyHit(
 	state: MasteryState,
 	config: MasteryConfig,
 	weaponType: WeaponType,
-	hitCount: number?
+	hitCount: number?,
+	masteryBonusMult: number?
 ): (boolean, MasteryState | string, number?)
 	if not MasteryRules.isValidWeaponType(weaponType) then
 		return false, "InvalidWeapon", nil
@@ -59,7 +67,7 @@ function MasteryRules.applyDummyHit(
 	end
 	hits = math.max(1, math.floor(hits :: number))
 
-	local gain = dummyCfg.masteryPerHit * hits
+	local gain = dummyCfg.masteryPerHit * hits * safeMult(masteryBonusMult, 1)
 	local nextState = cloneState(state)
 	local updated = BigNumberRules.add(nextState.masteryByWeapon[weaponType] or 0, gain)
 	nextState.masteryByWeapon[weaponType] = updated

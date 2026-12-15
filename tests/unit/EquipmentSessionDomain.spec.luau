@@ -87,8 +87,8 @@ return function(t: any)
 		assert.truthy(valid, "DataConfig.check")
 	end
 
-	t.test("accepts the v4 default and migrates a v1 profile without dropping saved fields", function()
-		assert.equal(DataConfig.default.schemaVersion, 4)
+	t.test("accepts the v5 default and migrates a v1 profile without dropping saved fields", function()
+		assert.equal(DataConfig.default.schemaVersion, 5)
 		assert.equal(DataConfig.default.settings, nil)
 		assert.equal(DataConfig.default.skillPoints, 0)
 		assertChecked(DataConfig.default)
@@ -141,7 +141,7 @@ return function(t: any)
 		assert.equal(upgradedV4.penMonsters[1].uid, "pen-1")
 		assert.truthy(upgradedV4 ~= upgraded)
 		assert.truthy(upgradedV4.penMonsters ~= upgraded.penMonsters)
-		assertChecked(upgradedV4)
+		assertChecked(DataConfig.migrations[4].migrate(upgradedV4))
 		migrated.penMonsters[1].gradeId = 5
 		assert.equal(legacy.penMonsters[1].gradeId, 2)
 
@@ -174,7 +174,7 @@ return function(t: any)
 		assert.equal(populatedV4.equippedWeaponUid, "w")
 		assert.equal(populatedV4.armors[1].uid, "a")
 		assert.equal(populatedV4.accessories[1].criRate, 0.02)
-		assertChecked(populatedV4)
+		assertChecked(DataConfig.migrations[4].migrate(populatedV4))
 
 		local again = DataConfig.migrations[1].migrate(migrated)
 		assert.truthy(again ~= migrated)
@@ -207,7 +207,7 @@ return function(t: any)
 		assert.equal(againV4.materials["101"], 5)
 		assert.equal(againV4.skillPoints, 3)
 		assert.equal(againV4.equippedWeaponUid, "w")
-		assertChecked(againV4)
+		assertChecked(DataConfig.migrations[4].migrate(againV4))
 		again.materials["101"] = 1
 		assert.equal(migrated.materials["101"], 5)
 		againV3.materials["101"] = 9
@@ -460,6 +460,10 @@ return function(t: any)
 		assert.equal(weapon.templateId, 1001)
 		assert.equal(weapon.weaponType, "Greatsword")
 		assert.equal(weapon.gradeId, 1)
+		-- Grade 1 Greatsword at zero RNG: fixed AttackPower = 48 * 0.9 (min jitter) = 43, then 1 random affix.
+		assert.deepEqual(weapon.affixes[1], { statKey = "AttackPower", value = 43, isFixed = true })
+		assert.equal(#weapon.affixes, 2)
+		assert.deepEqual(crafted.weapons[1].affixes, weapon.affixes)
 		assert.equal(crafted.gold, 250)
 		assert.equal(crafted.materials["101"], 4)
 		assert.equal(crafted.materials["102"], 2)
@@ -475,6 +479,7 @@ return function(t: any)
 			EquipmentSessionDomain.craftWeapon(crafted, data, 1001, "w-5", mythicRng)
 		assert.equal(mythicOk, true)
 		assert.equal(mythicWeapon.gradeId, 5)
+		assert.truthy(mythicWeapon.affixes[1].value > 43)
 		assert.equal(mythicProfile.gold, 0)
 		assert.equal(mythicProfile.materials["101"], nil)
 		assert.equal(mythicProfile.materials["102"], nil)
@@ -492,6 +497,9 @@ return function(t: any)
 		assert.equal(armor.slot, "Head")
 		assert.equal(armor.setId, 1)
 		assert.equal(armor.gradeId, 1)
+		-- Head fixed Defense: sheet BonusDefense 20 * 0.9 (min jitter) = 18, then one random affix.
+		assert.deepEqual(armor.affixes[1], { statKey = "Defense", value = 18, isFixed = true })
+		assert.equal(#armor.affixes, 2)
 		assert.equal(armored.gold, 0)
 		assert.equal(armored.materials["101"], nil)
 		assert.equal(armored.materials["102"], nil)
@@ -509,9 +517,12 @@ return function(t: any)
 		assert.equal(dropped.templateId, 3001)
 		assert.equal(dropped.slot, "Ring")
 		assert.equal(dropped.gradeId, 1)
-		assert.equal(dropped.damage, 14)
-		assert.equal(dropped.hp, 50)
-		assert.near(dropped.criRate, 0.015, 1e-9)
+		-- Zero RNG: one random Ring affix (first non-combat stat) rolled at its minimum.
+		assert.deepEqual(dropped.affixes, { { statKey = "AttackPower", value = 8, isFixed = false } })
+		assert.equal(dropped.damage, 8)
+		assert.equal(dropped.hp, 0)
+		assert.equal(dropped.criRate, 0)
+		assert.deepEqual(droppedProfile.accessories[1].affixes, dropped.affixes)
 		assert.equal(#droppedProfile.accessories, 1)
 		assertChecked(droppedProfile)
 
@@ -537,8 +548,8 @@ return function(t: any)
 			{ uid = "bone-torso", templateId = 2002, slot = "Torso", setId = 1, gradeId = 1 },
 			{ uid = "bone-shoulder", templateId = 2003, slot = "Shoulder", setId = 1, gradeId = 1 },
 			{ uid = "bone-hands", templateId = 2004, slot = "Hands", setId = 1, gradeId = 1 },
-			{ uid = "ash-upper", templateId = 2105, slot = "UpperArm", setId = 2, gradeId = 1 },
-			{ uid = "ash-lower", templateId = 2106, slot = "LowerArm", setId = 2, gradeId = 1 },
+			{ uid = "ash-belt", templateId = 2105, slot = "Belt", setId = 2, gradeId = 1 },
+			{ uid = "ash-bracers", templateId = 2106, slot = "Bracers", setId = 2, gradeId = 1 },
 			{ uid = "ash-legs", templateId = 2107, slot = "Legs", setId = 2, gradeId = 1 },
 			{ uid = "ash-feet", templateId = 2108, slot = "Feet", setId = 2, gradeId = 1 },
 		}
@@ -546,6 +557,16 @@ return function(t: any)
 			{ uid = "ring-1", templateId = 3001, slot = "Ring", gradeId = 1, damage = 10, hp = 20, criRate = 0.01 },
 			{ uid = "ring-2", templateId = 3002, slot = "Ring", gradeId = 1, damage = 8, hp = 12, criRate = 0.01 },
 			{ uid = "ear-1", templateId = 3003, slot = "Earring", gradeId = 1, damage = 6, hp = 30, criRate = 0.01 },
+			{
+				uid = "charm-1",
+				templateId = 3007,
+				slot = "Charm",
+				gradeId = 2,
+				affixes = {
+					{ statKey = "Focus", value = 1, isFixed = false },
+					{ statKey = "DummyMasteryRate", value = 1, isFixed = false },
+				},
+			},
 		}
 		assertChecked(profile)
 
@@ -593,14 +614,34 @@ return function(t: any)
 		assert.equal(cleared.equippedAccessories.RingR, "ring-2")
 		assert.equal(profile.equippedAccessories.RingL, nil)
 
+		local legacyEarringOk, legacyEarring =
+			EquipmentSessionDomain.equipAccessory(profile, "EarringL" :: any, "ear-1")
+		assert.equal(legacyEarringOk, false)
+		assert.equal(legacyEarring, "InvalidSlot")
+		local earringOk, withEarring = EquipmentSessionDomain.equipAccessory(profile, "Earring", "ear-1")
+		assert.equal(earringOk, true)
+		assert.equal(withEarring.equippedAccessories.Earring, "ear-1")
+		local charmInEarringOk, charmInEarring = EquipmentSessionDomain.equipAccessory(profile, "Earring", "charm-1")
+		assert.equal(charmInEarringOk, false)
+		assert.equal(charmInEarring, "AccessorySlotMismatch")
+		local charmOk, withCharm = EquipmentSessionDomain.equipAccessory(withEarring, "Charm", "charm-1")
+		assert.equal(charmOk, true)
+		assert.equal(withCharm.equippedAccessories.Charm, "charm-1")
+		assertChecked(withCharm)
+		local charmStats = EquipmentSessionDomain.resolveCombatStats(withCharm, data, "Greatsword", 1)
+		assert.equal(charmStats.totalStats.stages.Focus.totalPoints, 1)
+		assert.equal(charmStats.totalStats.stages.DummyMasteryRate.totalPoints, 1)
+		assert.equal(charmStats.loadout.accessories.Charm.uid, "charm-1")
+		assert.equal(charmStats.loadout.accessories.Earring.uid, "ear-1")
+
 		local current = profile
 		local slots = {
 			{ "Head", "bone-head" },
 			{ "Torso", "bone-torso" },
 			{ "Shoulder", "bone-shoulder" },
 			{ "Hands", "bone-hands" },
-			{ "UpperArm", "ash-upper" },
-			{ "LowerArm", "ash-lower" },
+			{ "Belt", "ash-belt" },
+			{ "Bracers", "ash-bracers" },
 			{ "Legs", "ash-legs" },
 			{ "Feet", "ash-feet" },
 		}
@@ -642,7 +683,15 @@ return function(t: any)
 		local damagePct = data.armorSetsById[1].set2Value + data.armorSetsById[2].set4Value
 		assert.near(resolved.totalStats.damage, flatDamage * (1 + damagePct), 1e-6)
 		assert.equal(resolved.totalStats.hp, 1174)
-		assert.near(resolved.totalStats.criRate, flatCri + data.armorSetsById[2].set2Value, 1e-9)
+		-- 0.05 base crit + legacy template crit + the Ash Wyvern 2-piece CriRateAdd.
+		assert.near(resolved.totalStats.criRate, 0.05 + flatCri + data.armorSetsById[2].set2Value, 1e-9)
+		-- Legacy gear (no affixes) resolves Defense from the sheet BonusDefense column.
+		local flatDefense = 0
+		for _, piece in current.armors do
+			flatDefense += data.armorTemplatesById[piece.templateId].bonusDefense * data.gradeStatMultById[piece.gradeId]
+		end
+		assert.truthy(flatDefense > 0)
+		assert.equal(resolved.totalStats.defense, flatDefense)
 		assert.near(resolved.totalStats.partBreakMult, 1 + data.armorSetsById[1].set4Value, 1e-9)
 		assert.equal(resolved.totalStats.stunMult, 1)
 		assert.equal(resolved.totalStats.critDamageAdd, 0)
@@ -683,53 +732,69 @@ return function(t: any)
 	t.test("spends skill points on a prerequisite chain and applies the modifiers immediately", function()
 		local profile = freshProfile()
 		profile.skillPoints = 2
-		assert.equal(data.skillNodesById[5].prereqNodeId, 1)
-		local blockedOk, blockedReason = EquipmentSessionDomain.upgradeSkillNode(profile, data, 5)
+		profile.hunterLevel = 1
+		assert.equal(data.skillNodesById[1].statType, "Skill1Unlock")
+		assert.equal(data.skillNodesById[1].unlockHunterLv, 2)
+		assert.equal(data.skillNodesById[2].prereqNodeId, 1)
+		assert.equal(data.skillNodesById[5].unlockHunterLv, 4)
+		local lowOk, lowReason = EquipmentSessionDomain.upgradeSkillNode(profile, data, 1)
+		assert.equal(lowOk, false)
+		assert.equal(lowReason, "HunterLevelTooLow")
+		assert.equal(profile.skillPoints, 2)
+		assert.equal(profile.skillRanks["1"], nil)
+
+		profile.hunterLevel = 2
+		local blockedOk, blockedReason = EquipmentSessionDomain.upgradeSkillNode(profile, data, 2)
 		assert.equal(blockedOk, false)
 		assert.equal(blockedReason, "MissingPrerequisite")
-		assert.equal(profile.skillPoints, 2)
-		assert.equal(profile.skillRanks[1], nil)
 
-		local brokeOk, brokeReason = EquipmentSessionDomain.upgradeSkillNode(freshProfile(), data, 1)
+		local broke = freshProfile()
+		broke.hunterLevel = 2
+		local brokeOk, brokeReason = EquipmentSessionDomain.upgradeSkillNode(broke, data, 1)
 		assert.equal(brokeOk, false)
 		assert.equal(brokeReason, "InsufficientSkillPoints")
 
 		local firstOk, withFirst = EquipmentSessionDomain.upgradeSkillNode(profile, data, 1)
 		assert.equal(firstOk, true)
 		assert.equal(withFirst.skillPoints, 1)
+		assert.equal(withFirst.hunterLevel, 2)
 		assert.equal(withFirst.skillRanks["1"], 1)
 		assert.equal(withFirst.gold, 0)
 		assert.equal(profile.skillPoints, 2)
 		assert.equal(profile.skillRanks["1"], nil)
 		assertChecked(withFirst)
 
-		local secondOk, withSecond = EquipmentSessionDomain.upgradeSkillNode(withFirst, data, 5)
+		local secondOk, withSecond = EquipmentSessionDomain.upgradeSkillNode(withFirst, data, 2)
 		assert.equal(secondOk, true)
 		assert.equal(withSecond.skillPoints, 0)
 		assert.equal(withSecond.skillRanks["1"], 1)
-		assert.equal(withSecond.skillRanks["5"], 1)
+		assert.equal(withSecond.skillRanks["2"], 1)
 		assert.equal(withFirst.skillPoints, 1)
-		assert.equal(withFirst.skillRanks["5"], nil)
+		assert.equal(withFirst.skillRanks["2"], nil)
 		assertChecked(withSecond)
+
+		local skill2Ok, skill2Reason = EquipmentSessionDomain.upgradeSkillNode(withSecond, data, 5)
+		assert.equal(skill2Ok, false)
+		assert.equal(skill2Reason, "HunterLevelTooLow")
 
 		local before = EquipmentSessionDomain.resolveCombatStats(profile, data, "Greatsword", 1)
 		local after = EquipmentSessionDomain.resolveCombatStats(withSecond, data, "Greatsword", 1)
 		assert.equal(before.skillModifiers.damageMult, 1)
 		assert.equal(before.skillModifiers.criRateAdd, 0)
-		assert.near(after.skillModifiers.damageMult, 1 + data.skillNodesById[1].valuePerRank, 1e-9)
-		assert.near(after.skillModifiers.criRateAdd, data.skillNodesById[5].valuePerRank, 1e-9)
-		assert.near(
-			after.totalStats.damage,
-			data.hunterLevelsByLevel[1].baseDamage * after.skillModifiers.damageMult,
-			1e-6
-		)
-		assert.near(after.totalStats.criRate, data.skillNodesById[5].valuePerRank, 1e-9)
+		assert.equal(before.skillModifiers.skill1Unlocked, false)
+		assert.equal(after.skillModifiers.damageMult, 1)
+		assert.equal(after.skillModifiers.criRateAdd, 0)
+		assert.equal(after.skillModifiers.skill1Unlocked, true)
+		assert.near(after.skillModifiers.skill1MoveDistMult, 1 + data.skillNodesById[2].valuePerRank, 1e-9)
+		assert.near(after.totalStats.damage, before.totalStats.damage, 1e-6)
+		assert.near(after.totalStats.criRate, before.totalStats.criRate, 1e-9)
 
 		local snapshot = EquipmentSessionDomain.buildSnapshot(withSecond, data, "Greatsword", 1)
 		assert.equal(snapshot.skillPoints, 0)
 		assert.equal(snapshot.skillRanks["1"], 1)
-		assert.equal(snapshot.skillRanks["5"], 1)
-		assert.near(snapshot.skillModifiers.damageMult, after.skillModifiers.damageMult, 1e-9)
+		assert.equal(snapshot.skillRanks["2"], 1)
+		assert.equal(snapshot.skillModifiers.skill1Unlocked, true)
+		assert.near(snapshot.skillModifiers.skill1MoveDistMult, after.skillModifiers.skill1MoveDistMult, 1e-9)
 		assert.near(snapshot.totalStats.damage, after.totalStats.damage, 1e-9)
 		snapshot.skillRanks["1"] = 9
 		assert.equal(withSecond.skillRanks["1"], 1)
@@ -764,6 +829,18 @@ return function(t: any)
 		EquipmentSessionDomain.upgradeSkillNode(profile, data, 5)
 		EquipmentSessionDomain.resolveCombatStats(profile, data, "Greatsword", 1)
 		EquipmentSessionDomain.buildSnapshot(profile, data, "Greatsword", 1)
+		EquipmentSessionDomain.grantDroppedEquipment(profile, {
+			category = "Weapon",
+			templateId = 1001,
+			gradeId = 1,
+			weapon = {
+				uid = "drop-w",
+				templateId = 1001,
+				weaponType = "Greatsword",
+				gradeId = 1,
+				affixes = { { statKey = "AttackPower", value = 4, isFixed = true } },
+			},
+		})
 
 		assert.equal(profile.gold, 1000)
 		assert.equal(profile.skillPoints, 2)
@@ -782,5 +859,108 @@ return function(t: any)
 		assert.equal(DataConfig.default.gold, 0)
 		assert.equal(DataConfig.default.skillPoints, 0)
 		assert.equal(next(DataConfig.default.materials), nil)
+	end)
+
+	t.test("grants dropped gear under the inventory cap and rejects a full bag", function()
+		local profile = freshProfile()
+		local weaponsRef = profile.weapons
+		local affix = { statKey = "AttackPower", value = 12, isFixed = true }
+		local dropped = {
+			category = "Weapon",
+			templateId = 1001,
+			gradeId = 2,
+			weapon = {
+				uid = "drop-w",
+				templateId = 1001,
+				weaponType = "Greatsword",
+				gradeId = 2,
+				affixes = { affix },
+			},
+		}
+		local granted, nextProfile = EquipmentSessionDomain.grantDroppedEquipment(profile, dropped :: any)
+		assert.truthy(granted)
+		assert.equal(#(nextProfile :: any).weapons, 1)
+		assert.equal((nextProfile :: any).weapons[1].uid, "drop-w")
+		assert.equal((nextProfile :: any).weapons[1].affixes[1].value, 12)
+		affix.value = 99
+		assert.equal((nextProfile :: any).weapons[1].affixes[1].value, 12);
+		(nextProfile :: any).weapons[1].affixes[1].value = 3
+		assert.equal(affix.value, 99)
+		assert.equal(#profile.weapons, 0)
+		assert.equal(profile.weapons, weaponsRef)
+
+		local armorAffix = { statKey = "Defense", value = 8, isFixed = true }
+		local armorOk, withArmor = EquipmentSessionDomain.grantDroppedEquipment(
+			nextProfile :: any,
+			{
+				category = "Armor",
+				templateId = 2001,
+				gradeId = 1,
+				armor = {
+					uid = "drop-a",
+					templateId = 2001,
+					slot = "Head",
+					setId = 1,
+					gradeId = 1,
+					affixes = { armorAffix },
+				},
+			} :: any
+		)
+		assert.truthy(armorOk)
+		assert.equal(#(withArmor :: any).armors, 1)
+		armorAffix.value = 1
+		assert.equal((withArmor :: any).armors[1].affixes[1].value, 8)
+
+		local accessoryOk, withAccessory = EquipmentSessionDomain.grantDroppedEquipment(
+			withArmor :: any,
+			{
+				category = "Accessory",
+				templateId = 3001,
+				gradeId = 3,
+				accessory = {
+					uid = "drop-c",
+					templateId = 3001,
+					slot = "Charm",
+					gradeId = 3,
+					damage = 0,
+					hp = 0,
+					criRate = 0,
+					affixes = { { statKey = "Focus", value = 1, isFixed = false } },
+				},
+			} :: any
+		)
+		assert.truthy(accessoryOk)
+		assert.equal(#(withAccessory :: any).accessories, 1)
+		assert.equal((withAccessory :: any).accessories[1].affixes[1].statKey, "Focus")
+		assert.equal(#(nextProfile :: any).armors, 0)
+		assert.equal(#(nextProfile :: any).accessories, 0)
+
+		local full = freshProfile()
+		for index = 1, 200 do
+			table.insert(full.weapons, {
+				uid = "fill-" .. tostring(index),
+				templateId = 1001,
+				weaponType = "Greatsword",
+				gradeId = 1,
+			})
+		end
+		local denied, reason = EquipmentSessionDomain.grantDroppedEquipment(full, dropped :: any)
+		assert.falsy(denied)
+		assert.equal(reason, "EquipmentInventoryFull")
+		assert.equal(#full.weapons, 200)
+		assert.equal(full.weapons[1].uid, "fill-1")
+		assert.equal(full.weapons[200].uid, "fill-200")
+
+		local almost = freshProfile()
+		table.insert(almost.weapons, full.weapons[1])
+		table.insert(almost.armors, (withArmor :: any).armors[1])
+		local oneLeft, lastProfile = EquipmentSessionDomain.grantDroppedEquipment(almost, dropped :: any, 3)
+		assert.truthy(oneLeft)
+		assert.equal(#(lastProfile :: any).weapons, 2)
+		local blocked, blockedReason =
+			EquipmentSessionDomain.grantDroppedEquipment(lastProfile :: any, dropped :: any, 3)
+		assert.falsy(blocked)
+		assert.equal(blockedReason, "EquipmentInventoryFull")
+		assert.equal(#almost.weapons, 1)
 	end)
 end

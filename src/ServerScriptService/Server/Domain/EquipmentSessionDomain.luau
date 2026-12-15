@@ -20,6 +20,9 @@ local EquipmentStatsRules = if sharedRoot
 local AccessoryDropRules = if sharedRoot
 	then require(sharedRoot.Rules.AccessoryDropRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/AccessoryDropRules")
+local EquipmentDropRules = if sharedRoot
+	then require(sharedRoot.Rules.EquipmentDropRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/EquipmentDropRules")
 local SkillTreeRules = if sharedRoot
 	then require(sharedRoot.Rules.SkillTreeRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/SkillTreeRules")
@@ -78,11 +81,18 @@ export type EquipmentSnapshot = {
 local MATERIAL_CAP = 1e9
 
 local ACCESSORY_EQUIP_SLOTS: { [string]: boolean } = {
+	Necklace = true,
+	Earring = true,
 	RingL = true,
 	RingR = true,
-	EarringL = true,
-	EarringR = true,
-	Necklace = true,
+	Charm = true,
+}
+
+-- Optional hybrid-stat context (from ConstDataSheet) forwarded to EquipmentStatsRules.
+export type StatOptions = {
+	baseCritRate: number?,
+	critRateCap: number?,
+	defenseConstantK: number?,
 }
 
 local function isPositiveInt(value: any): boolean
@@ -170,28 +180,45 @@ local function findAccessory(profile: DataConfig.PlayerProfile, uid: string): Da
 	return nil
 end
 
-local function copyWeapon(weapon: DataConfig.ProfileWeapon): DataConfig.ProfileWeapon
+local function copyAffixes(list: any): { DataConfig.ProfileAffix }?
+	if type(list) ~= "table" then
+		return nil
+	end
+	local copy: { DataConfig.ProfileAffix } = {}
+	for _, affix in ipairs(list) do
+		table.insert(copy, {
+			statKey = affix.statKey,
+			value = affix.value,
+			isFixed = if type(affix.isFixed) == "boolean" then affix.isFixed else nil,
+		})
+	end
+	return copy
+end
+
+local function copyWeapon(weapon: any): DataConfig.ProfileWeapon
 	return {
 		uid = weapon.uid,
 		templateId = weapon.templateId,
 		weaponType = weapon.weaponType,
 		gradeId = weapon.gradeId,
+		affixes = copyAffixes(weapon.affixes),
 		locked = if type(weapon.locked) == "boolean" then weapon.locked else nil,
 	}
 end
 
-local function copyArmor(armor: DataConfig.ProfileArmor): DataConfig.ProfileArmor
+local function copyArmor(armor: any): DataConfig.ProfileArmor
 	return {
 		uid = armor.uid,
 		templateId = armor.templateId,
 		slot = armor.slot,
 		setId = armor.setId,
 		gradeId = armor.gradeId,
+		affixes = copyAffixes(armor.affixes),
 		locked = if type(armor.locked) == "boolean" then armor.locked else nil,
 	}
 end
 
-local function copyAccessory(accessory: DataConfig.ProfileAccessory): DataConfig.ProfileAccessory
+local function copyAccessory(accessory: any): DataConfig.ProfileAccessory
 	return {
 		uid = accessory.uid,
 		templateId = accessory.templateId,
@@ -200,6 +227,7 @@ local function copyAccessory(accessory: DataConfig.ProfileAccessory): DataConfig
 		damage = accessory.damage,
 		hp = accessory.hp,
 		criRate = accessory.criRate,
+		affixes = copyAffixes(accessory.affixes),
 		locked = if type(accessory.locked) == "boolean" then accessory.locked else nil,
 	}
 end
@@ -209,7 +237,14 @@ local function copyTotalStats(stats: EquipmentStatsRules.TotalStats): EquipmentS
 	for setId, count in stats.activeSets do
 		activeSets[setId] = count
 	end
+	local stages: EquipmentStatsRules.StageMap = {}
+	for statKey, summary in stats.stages do
+		stages[statKey] = table.clone(summary)
+	end
 	return {
+		defense = stats.defense,
+		defenseDmgMult = stats.defenseDmgMult,
+		stages = stages,
 		damage = stats.damage,
 		hp = stats.hp,
 		criRate = stats.criRate,
@@ -229,6 +264,17 @@ local function copyModifiers(modifiers: SkillTreeRules.CombatModifiers): SkillTr
 		dodgeCooldownMult = modifiers.dodgeCooldownMult,
 		criRateAdd = modifiers.criRateAdd,
 		gaugeGainMult = modifiers.gaugeGainMult,
+		skill1Unlocked = modifiers.skill1Unlocked,
+		skill1MoveDistMult = modifiers.skill1MoveDistMult,
+		skill1CooldownMult = modifiers.skill1CooldownMult,
+		skill1DamageMult = modifiers.skill1DamageMult,
+		skill2Unlocked = modifiers.skill2Unlocked,
+		skill2RangeMult = modifiers.skill2RangeMult,
+		skill2CooldownMult = modifiers.skill2CooldownMult,
+		skill2DamageMult = modifiers.skill2DamageMult,
+		partBreakMult = modifiers.partBreakMult,
+		stunMult = modifiers.stunMult,
+		magicFindBonus = modifiers.magicFindBonus,
 	}
 end
 
@@ -510,7 +556,7 @@ function EquipmentSessionDomain.craftWeapon(
 		hunterLevel = profile.hunterLevel,
 		gold = profile.gold,
 		materials = numericMaterials(profile.materials),
-	}, entry.recipe, data.defaultGradeWeights, uid, rng)
+	}, entry.recipe, data.defaultGradeWeights, uid, rng, data.gradeStatMultById)
 	if not ok or created == nil or type(walletOrReason) ~= "table" then
 		return false, failureReason(walletOrReason, "InsufficientMaterials"), nil
 	end
@@ -541,7 +587,7 @@ function EquipmentSessionDomain.craftArmor(
 		hunterLevel = profile.hunterLevel,
 		gold = profile.gold,
 		materials = numericMaterials(profile.materials),
-	}, entry.recipe, data.defaultGradeWeights, uid, rng)
+	}, entry.recipe, data.defaultGradeWeights, uid, rng, data.gradeStatMultById)
 	if not ok or created == nil or type(walletOrReason) ~= "table" then
 		return false, failureReason(walletOrReason, "InsufficientMaterials"), nil
 	end
@@ -577,6 +623,51 @@ function EquipmentSessionDomain.grantBossAccessoryDrop(
 	local nextProfile = cloneProfile(profile)
 	table.insert(nextProfile.accessories, dropped)
 	return true, nextProfile, dropped
+end
+
+function EquipmentSessionDomain.grantDroppedEquipment(
+	profile: DataConfig.PlayerProfile,
+	dropped: EquipmentDropRules.DroppedGear,
+	maxTotalGear: number?
+): (boolean, DataConfig.PlayerProfile | string)
+	local cap = 200
+	if isPositiveInt(maxTotalGear) then
+		cap = maxTotalGear :: number
+	elseif isFiniteNumber(maxTotalGear) and (maxTotalGear :: number) >= 1 then
+		cap = math.floor(maxTotalGear :: number)
+	end
+	local total = #profile.weapons + #profile.armors + #profile.accessories
+	if total >= cap then
+		return false, "EquipmentInventoryFull"
+	end
+	if type(dropped) ~= "table" then
+		return false, "InvalidDrop"
+	end
+
+	local category = (dropped :: any).category
+	local nextProfile = cloneProfile(profile)
+	if category == "Weapon" then
+		local weapon = (dropped :: any).weapon
+		if type(weapon) ~= "table" or type(weapon.uid) ~= "string" or weapon.uid == "" then
+			return false, "InvalidDrop"
+		end
+		table.insert(nextProfile.weapons, copyWeapon(weapon))
+	elseif category == "Armor" then
+		local armor = (dropped :: any).armor
+		if type(armor) ~= "table" or type(armor.uid) ~= "string" or armor.uid == "" then
+			return false, "InvalidDrop"
+		end
+		table.insert(nextProfile.armors, copyArmor(armor))
+	elseif category == "Accessory" then
+		local accessory = (dropped :: any).accessory
+		if type(accessory) ~= "table" or type(accessory.uid) ~= "string" or accessory.uid == "" then
+			return false, "InvalidDrop"
+		end
+		table.insert(nextProfile.accessories, copyAccessory(accessory))
+	else
+		return false, "InvalidDrop"
+	end
+	return true, nextProfile
 end
 
 function EquipmentSessionDomain.equipWeapon(
@@ -646,6 +737,7 @@ function EquipmentSessionDomain.upgradeSkillNode(
 	nodeId: number
 ): (boolean, DataConfig.PlayerProfile | string)
 	local ok, stateOrReason = SkillTreeRules.upgrade({
+		hunterLevel = profile.hunterLevel,
 		skillPoints = profile.skillPoints,
 		gold = profile.gold,
 		ranks = numericRanks(profile.skillRanks),
@@ -665,7 +757,8 @@ function EquipmentSessionDomain.resolveCombatStats(
 	profile: DataConfig.PlayerProfile,
 	data: EquipmentTableLoader.LoadedEquipmentData,
 	activeWeaponType: CraftingRules.WeaponType,
-	masteryDamagePctPerPoint: number
+	masteryDamagePctPerPoint: number,
+	statOptions: StatOptions?
 ): ResolvedCombatProfile
 	local armor: { [CraftingRules.ArmorSlot]: CraftingRules.ArmorInstance? } = {}
 	for slot, uid in profile.equippedArmor do
@@ -734,6 +827,9 @@ function EquipmentSessionDomain.resolveCombatStats(
 		skillDamageMult = skillModifiers.damageMult,
 		skillCriRateAdd = skillModifiers.criRateAdd,
 		masteryDamageMult = masteryDamageMult,
+		baseCritRate = if statOptions ~= nil then statOptions.baseCritRate else nil,
+		critRateCap = if statOptions ~= nil then statOptions.critRateCap else nil,
+		defenseConstantK = if statOptions ~= nil then statOptions.defenseConstantK else nil,
 	})
 	return {
 		loadout = loadout,
@@ -746,11 +842,17 @@ function EquipmentSessionDomain.buildSnapshot(
 	profile: DataConfig.PlayerProfile,
 	data: EquipmentTableLoader.LoadedEquipmentData,
 	activeWeaponType: CraftingRules.WeaponType,
-	masteryDamagePctPerPoint: number
+	masteryDamagePctPerPoint: number,
+	statOptions: StatOptions?
 ): EquipmentSnapshot
 	local copy = cloneProfile(profile)
-	local resolved =
-		EquipmentSessionDomain.resolveCombatStats(profile, data, activeWeaponType, masteryDamagePctPerPoint)
+	local resolved = EquipmentSessionDomain.resolveCombatStats(
+		profile,
+		data,
+		activeWeaponType,
+		masteryDamagePctPerPoint,
+		statOptions
+	)
 	return {
 		hunterLevel = copy.hunterLevel,
 		hunterExp = copy.hunterExp,

@@ -455,18 +455,19 @@ return function(t: any)
 		assert.equal(buffered.activeMove, "Normal3")
 		assert.truthy(buffered.buffered ~= nil)
 		assert.equal(buffered.buffered.inputType, "Skill1")
-		local cancelled = CombatActionFSM.step(buffered, cancelConfig, 0.15)
+		local cancelled = CombatActionFSM.step(CombatActionFSM.markHitConnected(buffered), cancelConfig, 0.15)
 		assert.equal(cancelled.state.activeMove, "Skill1")
 		assert.near(cancelled.state.phaseElapsed, 0, 1e-4)
 		assert.truthy(hasEvent(cancelled.events, "MoveEnded"))
 		assert.truthy(hasEvent(cancelled.events, "MoveStarted:Skill1"))
 
 		local atHitEnd = CombatActionFSM.step(third, cancelConfig, 0.4).state
-		local skillCancel, skillEvents = CombatActionFSM.submitInput(atHitEnd, cancelConfig, "Skill2", dirX())
+		local confirmedHitEnd = CombatActionFSM.markHitConnected(atHitEnd)
+		local skillCancel, skillEvents = CombatActionFSM.submitInput(confirmedHitEnd, cancelConfig, "Skill2", dirX())
 		assert.equal(skillCancel.activeMove, "Skill2")
 		assert.truthy(hasEvent(skillEvents, "MoveStarted:Skill2"))
 
-		local specialCancel = press(atHitEnd, cancelConfig, "Special", dirX())
+		local specialCancel = press(confirmedHitEnd, cancelConfig, "Special", dirX())
 		assert.equal(specialCancel.activeMove, "Special")
 		assert.equal(specialCancel.combatGauge, 0)
 
@@ -484,7 +485,10 @@ return function(t: any)
 		assert.equal(cooledSkill1.phase, "Idle")
 		local skill2 = press(cooledSkill1, cancelConfig, "Skill2", dirZ())
 		local skill2HitEnd = CombatActionFSM.step(skill2, cancelConfig, 0.4).state
-		assert.equal(press(skill2HitEnd, cancelConfig, "Skill1", dirX()).activeMove, "Skill1")
+		assert.equal(
+			press(CombatActionFSM.markHitConnected(skill2HitEnd), cancelConfig, "Skill1", dirX()).activeMove,
+			"Skill1"
+		)
 		local deniedRepeat = press(skill2HitEnd, cancelConfig, "Skill2", dirX())
 		assert.equal(deniedRepeat.activeMove, "Skill2")
 
@@ -493,7 +497,10 @@ return function(t: any)
 		local charge2 = press(charged, cancelConfig, "ChargeRelease", dirZ())
 		assert.equal(charge2.activeMove, "Charge2")
 		local chargeHitEnd = CombatActionFSM.step(charge2, cancelConfig, 0.4).state
-		assert.equal(press(chargeHitEnd, cancelConfig, "Skill1", dirX()).activeMove, "Skill1")
+		assert.equal(
+			press(CombatActionFSM.markHitConnected(chargeHitEnd), cancelConfig, "Skill1", dirX()).activeMove,
+			"Skill1"
+		)
 
 		assert.truthy(CombatActionFSM.isMaxChargeSlot(cancelConfig, "Charge2"))
 		assert.falsy(CombatActionFSM.isMaxChargeSlot(cancelConfig, "Charge1"))
@@ -517,6 +524,225 @@ return function(t: any)
 		local ignoredReduce = CombatActionFSM.reduceSkillCooldowns(cooling, 0 / 0)
 		assert.equal(ignoredReduce.skill1CooldownEnd, 14)
 		assert.equal(CombatActionFSM.reduceSkillCooldowns(cooling, 0).skill2CooldownEnd, 12)
+	end)
+
+	t.test("requires a connected hit before HitEndSec skill cancel except Skill1", function()
+		local cancelConfig = withMove(config, "Normal1", { cancelToSlots = { "Dodge" } })
+		cancelConfig = withMove(cancelConfig, "Normal2", { cancelToSlots = { "Dodge" } })
+		cancelConfig = withMove(cancelConfig, "Normal3", { cancelToSlots = { "Dodge", "Skill1", "Skill2", "Special" } })
+		cancelConfig = withMove(cancelConfig, "Charge2", { cancelToSlots = { "Dodge", "Skill1", "Skill2", "Special" } })
+		cancelConfig = withMove(cancelConfig, "Skill1", { cancelToSlots = { "Dodge", "Skill2", "Special" } })
+		cancelConfig = withMove(cancelConfig, "Skill2", { cancelToSlots = { "Dodge", "Skill1", "Special" } })
+		cancelConfig = withMove(cancelConfig, "Special", { cancelToSlots = { "Dodge", "Skill1", "Skill2" } })
+
+		local function comboToNormal3(cfg: any, gauge: number): any
+			local state = CombatActionFSM.createInitial(dirZ(), 0)
+			state.combatGauge = gauge
+			local first = press(state, cfg, "NormalAttack", dirZ())
+			local second = press(CombatActionFSM.step(first, cfg, 0.5).state, cfg, "NormalAttack", dirZ())
+			return press(CombatActionFSM.step(second, cfg, 0.5).state, cfg, "NormalAttack", dirZ())
+		end
+
+		local function releaseHeld(cfg: any, hold: number): any
+			local charging = press(CombatActionFSM.createInitial(dirZ(), 0), cfg, "ChargeStart", dirZ())
+			charging = CombatActionFSM.step(charging, cfg, hold).state
+			return press(charging, cfg, "ChargeRelease", dirZ())
+		end
+
+		local function beginMove(cfg: any, inputType: string, gauge: number): any
+			local state = CombatActionFSM.createInitial(dirZ(), 0)
+			state.combatGauge = gauge
+			return press(state, cfg, inputType, dirZ())
+		end
+
+		local function atHitEnd(state: any, cfg: any): any
+			return CombatActionFSM.step(state, cfg, 0.4).state
+		end
+
+		local idle = CombatActionFSM.createInitial(dirZ(), 4)
+		assert.equal(idle.hitConnectedInPhase, false)
+		idle.hitConnectedInPhase = true
+		idle.combatGauge = 12
+		local clearedIdle = CombatActionFSM.markHitConnected(idle)
+		assert.equal(idle.hitConnectedInPhase, true)
+		assert.equal(idle.combatGauge, 12)
+		assert.equal(clearedIdle.phase, "Idle")
+		assert.equal(clearedIdle.hitConnectedInPhase, false)
+		assert.equal(clearedIdle.combatGauge, 12)
+		assert.near(clearedIdle.now, 4)
+
+		local dirtyIdle = CombatActionFSM.createInitial(dirZ(), 0)
+		dirtyIdle.hitConnectedInPhase = true
+		local enteredCharge = press(dirtyIdle, cancelConfig, "ChargeStart", dirZ())
+		assert.equal(dirtyIdle.hitConnectedInPhase, true)
+		assert.equal(enteredCharge.phase, "Charging")
+		assert.equal(enteredCharge.hitConnectedInPhase, false)
+		enteredCharge.hitConnectedInPhase = true
+		local clearedCharge = CombatActionFSM.markHitConnected(enteredCharge)
+		assert.equal(enteredCharge.phase, "Charging")
+		assert.equal(enteredCharge.hitConnectedInPhase, true)
+		assert.equal(clearedCharge.phase, "Charging")
+		assert.equal(clearedCharge.hitConnectedInPhase, false)
+
+		local dodging = press(CombatActionFSM.createInitial(dirZ(), 0), cancelConfig, "Dodge", dirX())
+		dodging.hitConnectedInPhase = true
+		local clearedDodge = CombatActionFSM.markHitConnected(dodging)
+		assert.equal(dodging.phase, "Dodging")
+		assert.equal(dodging.hitConnectedInPhase, true)
+		assert.equal(clearedDodge.phase, "Dodging")
+		assert.equal(clearedDodge.hitConnectedInPhase, false)
+		assert.near(clearedDodge.facing.x, 1)
+
+		local third = comboToNormal3(cancelConfig, 100)
+		local normal3End = atHitEnd(third, cancelConfig)
+		assert.equal(normal3End.hitConnectedInPhase, false)
+		assert.equal(press(normal3End, cancelConfig, "Skill1", dirX()).activeMove, "Normal3")
+		assert.equal(press(normal3End, cancelConfig, "Skill2", dirX()).activeMove, "Normal3")
+		assert.equal(press(normal3End, cancelConfig, "Special", dirX()).activeMove, "Normal3")
+		assert.equal(press(normal3End, cancelConfig, "Skill2", dirX()).buffered, nil)
+		local confirmedNormal3 = CombatActionFSM.markHitConnected(normal3End)
+		assert.equal(normal3End.hitConnectedInPhase, false)
+		assert.equal(confirmedNormal3.hitConnectedInPhase, true)
+		assert.equal(press(confirmedNormal3, cancelConfig, "Skill1", dirX()).activeMove, "Skill1")
+		assert.equal(press(confirmedNormal3, cancelConfig, "Skill2", dirX()).activeMove, "Skill2")
+		local specialFromNormal3 = press(confirmedNormal3, cancelConfig, "Special", dirX())
+		assert.equal(specialFromNormal3.activeMove, "Special")
+		assert.equal(specialFromNormal3.hitConnectedInPhase, false)
+		assert.equal(specialFromNormal3.combatGauge, 0)
+
+		local swinging = CombatActionFSM.step(third, cancelConfig, 0.2).state
+		local markedSwing = CombatActionFSM.markHitConnected(swinging)
+		local stillMarked = CombatActionFSM.step(markedSwing, cancelConfig, 0.05).state
+		assert.equal(swinging.hitConnectedInPhase, false)
+		assert.equal(stillMarked.activeMove, "Normal3")
+		assert.equal(stillMarked.hitConnectedInPhase, true)
+
+		local early = CombatActionFSM.step(third, cancelConfig, 0.3).state
+		local whiffBuffered = press(early, cancelConfig, "Skill2", dirX())
+		assert.equal(whiffBuffered.hitConnectedInPhase, false)
+		assert.equal(whiffBuffered.buffered.inputType, "Skill2")
+		local whiffPast = CombatActionFSM.step(whiffBuffered, cancelConfig, 0.1)
+		assert.equal(whiffPast.state.activeMove, "Normal3")
+		assert.near(whiffPast.state.phaseElapsed, 0.4, 1e-4)
+		assert.equal(whiffPast.state.hitConnectedInPhase, false)
+
+		local primed = press(early, cancelConfig, "Skill2", dirX())
+		local beforeConnect = CombatActionFSM.step(primed, cancelConfig, 0.04).state
+		assert.equal(beforeConnect.activeMove, "Normal3")
+		assert.near(beforeConnect.phaseElapsed, 0.34, 1e-4)
+		assert.equal(beforeConnect.buffered.inputType, "Skill2")
+		local connectedEarly = CombatActionFSM.markHitConnected(beforeConnect)
+		assert.equal(connectedEarly.buffered.inputType, "Skill2")
+		local firedEarly = CombatActionFSM.step(connectedEarly, cancelConfig, 0.06)
+		assert.equal(firedEarly.state.activeMove, "Skill2")
+		assert.near(firedEarly.state.phaseElapsed, 0, 1e-4)
+		assert.equal(firedEarly.state.hitConnectedInPhase, false)
+
+		local nearRecovery = CombatActionFSM.step(third, cancelConfig, 0.65).state
+		local recoveryBuffer = press(nearRecovery, cancelConfig, "Skill2", dirX())
+		assert.equal(recoveryBuffer.activeMove, "Normal3")
+		assert.equal(recoveryBuffer.buffered.inputType, "Skill2")
+		local recovered = CombatActionFSM.step(recoveryBuffer, cancelConfig, 0.2)
+		assert.equal(recovered.state.activeMove, "Skill2")
+
+		local atDodge = CombatActionFSM.step(third, cancelConfig, 0.55).state
+		assert.equal(atDodge.hitConnectedInPhase, false)
+		local dodged = press(atDodge, cancelConfig, "Dodge", dirX())
+		assert.equal(dodged.phase, "Dodging")
+		assert.equal(dodged.hitConnectedInPhase, false)
+
+		local seeded = CombatActionFSM.createInitial(dirZ(), 0)
+		seeded.combatGauge = 100
+		local normal1End = atHitEnd(press(seeded, cancelConfig, "NormalAttack", dirZ()), cancelConfig)
+		local markedNormal1 = CombatActionFSM.markHitConnected(normal1End)
+		assert.equal(markedNormal1.activeMove, "Normal1")
+		assert.equal(markedNormal1.hitConnectedInPhase, true)
+		assert.equal(press(markedNormal1, cancelConfig, "Skill1", dirX()).activeMove, "Normal1")
+		assert.equal(press(markedNormal1, cancelConfig, "Skill2", dirX()).activeMove, "Normal1")
+		assert.equal(press(markedNormal1, cancelConfig, "Special", dirX()).activeMove, "Normal1")
+
+		local normal2 = press(
+			CombatActionFSM.step(press(seeded, cancelConfig, "NormalAttack", dirZ()), cancelConfig, 0.5).state,
+			cancelConfig,
+			"NormalAttack",
+			dirZ()
+		)
+		local markedNormal2 = CombatActionFSM.markHitConnected(atHitEnd(normal2, cancelConfig))
+		assert.equal(markedNormal2.activeMove, "Normal2")
+		assert.equal(markedNormal2.hitConnectedInPhase, true)
+		assert.equal(press(markedNormal2, cancelConfig, "Skill1", dirX()).activeMove, "Normal2")
+		assert.equal(press(markedNormal2, cancelConfig, "Special", dirX()).activeMove, "Normal2")
+
+		local hammer = table.clone(cancelConfig)
+		hammer.weaponType = "Hammer"
+		assert.equal(hammer.moves.Charge3, nil)
+		assert.truthy(CombatActionFSM.isMaxChargeSlot(hammer, "Charge2"))
+		local charge2End = atHitEnd(releaseHeld(hammer, 1.35), hammer)
+		assert.equal(charge2End.activeMove, "Charge2")
+		assert.equal(charge2End.hitConnectedInPhase, false)
+		assert.equal(press(charge2End, hammer, "Skill1", dirX()).activeMove, "Charge2")
+		assert.equal(press(charge2End, hammer, "Skill2", dirX()).activeMove, "Charge2")
+		assert.equal(press(charge2End, hammer, "Special", dirX()).activeMove, "Charge2")
+		assert.equal(press(CombatActionFSM.markHitConnected(charge2End), hammer, "Skill1", dirX()).activeMove, "Skill1")
+
+		local charge3Move = makeMove("Charge3", 9.5, 0, 2.05, 0, 55)
+		charge3Move.cancelToSlots = { "Dodge", "Skill1", "Skill2", "Special" }
+		local greatsword = table.clone(cancelConfig)
+		greatsword.weaponType = "Greatsword"
+		local chargeMoves = table.clone(cancelConfig.moves)
+		chargeMoves.Charge3 = charge3Move
+		greatsword.moves = chargeMoves
+		assert.truthy(CombatActionFSM.isMaxChargeSlot(greatsword, "Charge3"))
+		local charge3End = atHitEnd(releaseHeld(greatsword, 2.05), greatsword)
+		assert.equal(charge3End.activeMove, "Charge3")
+		assert.equal(press(charge3End, greatsword, "Skill2", dirX()).activeMove, "Charge3")
+		assert.equal(press(charge3End, greatsword, "Special", dirX()).activeMove, "Charge3")
+		local charge3Cancel = press(CombatActionFSM.markHitConnected(charge3End), greatsword, "Skill2", dirX())
+		assert.equal(charge3Cancel.activeMove, "Skill2")
+		assert.equal(charge3Cancel.hitConnectedInPhase, false)
+
+		local skill2End = atHitEnd(beginMove(cancelConfig, "Skill2", 100), cancelConfig)
+		assert.equal(skill2End.hitConnectedInPhase, false)
+		local deniedSpecial = press(skill2End, cancelConfig, "Special", dirX())
+		assert.equal(deniedSpecial.activeMove, "Skill2")
+		assert.equal(deniedSpecial.combatGauge, 100)
+		local skill2Cancel = press(CombatActionFSM.markHitConnected(skill2End), cancelConfig, "Special", dirX())
+		assert.equal(skill2Cancel.activeMove, "Special")
+		assert.equal(skill2Cancel.combatGauge, 0)
+		assert.equal(skill2Cancel.hitConnectedInPhase, false)
+
+		local specialEnd = atHitEnd(beginMove(cancelConfig, "Special", 100), cancelConfig)
+		assert.equal(specialEnd.activeMove, "Special")
+		assert.equal(specialEnd.hitConnectedInPhase, false)
+		assert.equal(press(specialEnd, cancelConfig, "Skill1", dirX()).activeMove, "Special")
+		assert.equal(press(specialEnd, cancelConfig, "Skill2", dirX()).activeMove, "Special")
+		assert.equal(
+			press(CombatActionFSM.markHitConnected(specialEnd), cancelConfig, "Skill2", dirX()).activeMove,
+			"Skill2"
+		)
+
+		local gapCloser = beginMove(cancelConfig, "Skill1", 100)
+		assert.equal(gapCloser.hitConnectedInPhase, false)
+		local gapEarly = CombatActionFSM.step(gapCloser, cancelConfig, 0.3).state
+		local gapBuffered = press(gapEarly, cancelConfig, "Skill2", dirX())
+		assert.equal(gapBuffered.hitConnectedInPhase, false)
+		assert.equal(gapBuffered.buffered.inputType, "Skill2")
+		local gapFired = CombatActionFSM.step(gapBuffered, cancelConfig, 0.1)
+		assert.equal(gapFired.state.activeMove, "Skill2")
+		local gapEnd = atHitEnd(gapCloser, cancelConfig)
+		assert.equal(gapEnd.hitConnectedInPhase, false)
+		assert.equal(press(gapEnd, cancelConfig, "Skill2", dirX()).activeMove, "Skill2")
+		local gapSpecial = press(gapEnd, cancelConfig, "Special", dirX())
+		assert.equal(gapSpecial.activeMove, "Special")
+		assert.equal(gapSpecial.hitConnectedInPhase, false)
+
+		local chained = press(confirmedNormal3, cancelConfig, "Skill2", dirX())
+		assert.equal(chained.activeMove, "Skill2")
+		assert.equal(chained.hitConnectedInPhase, false)
+		local chainedEnd = atHitEnd(chained, cancelConfig)
+		assert.equal(chainedEnd.hitConnectedInPhase, false)
+		assert.equal(press(chainedEnd, cancelConfig, "Special", dirX()).activeMove, "Skill2")
+		assert.equal(press(chainedEnd, cancelConfig, "Special", dirX()).combatGauge, 100)
 	end)
 
 	t.test("syncs combat gauge from the server without mutating the caller", function()
@@ -549,5 +775,123 @@ return function(t: any)
 		assert.equal(CombatActionFSM.syncGaugeFromServer(state, config, -math.huge).combatGauge, 40)
 		assert.equal(state.combatGauge, 40)
 		assert.equal(state.phase, "Attacking")
+	end)
+
+	t.test("locked skills cannot trigger or buffer, and unlocked skills scale cooldown and dash", function()
+		local locked = withModifiers(config, {
+			attackSpeedMult = 1,
+			chargeTimeMult = 1,
+			damageMult = 1,
+			dodgeCooldownMult = 1,
+			criRateAdd = 0,
+			gaugeGainMult = 1,
+			skill1Unlocked = false,
+			skill2Unlocked = false,
+		})
+		local idle = CombatActionFSM.createInitial(dirZ(), 0)
+		local denied1 = press(idle, locked, "Skill1", dirZ())
+		assert.equal(denied1.phase, "Idle")
+		assert.equal(denied1.activeMove, nil)
+		assert.equal(denied1.buffered, nil)
+		assert.equal(denied1.skill1CooldownEnd, 0)
+		local denied2 = press(idle, locked, "Skill2", dirZ())
+		assert.equal(denied2.phase, "Idle")
+		assert.equal(denied2.skill2CooldownEnd, 0)
+		assert.equal(idle.phase, "Idle")
+
+		local cancelConfig = withMove(locked, "Normal3", {
+			cancelToSlots = { "Dodge", "Skill1", "Skill2", "Special" },
+		})
+		local swinging = CombatActionFSM.createInitial(dirZ(), 1)
+		swinging.phase = "Attacking"
+		swinging.activeMove = "Normal3"
+		swinging.phaseElapsed = 0.25
+		swinging.hitConnectedInPhase = true
+		local notBuffered = press(swinging, cancelConfig, "Skill1", dirX())
+		assert.equal(notBuffered.activeMove, "Normal3")
+		assert.equal(notBuffered.buffered, nil)
+		swinging.phaseElapsed = 0.4
+		local notCancelled = press(swinging, cancelConfig, "Skill2", dirX())
+		assert.equal(notCancelled.activeMove, "Normal3")
+		assert.equal(notCancelled.buffered, nil)
+		assert.equal(swinging.phaseElapsed, 0.4)
+
+		local scaled = withModifiers(config, {
+			attackSpeedMult = 1,
+			chargeTimeMult = 1,
+			damageMult = 1,
+			dodgeCooldownMult = 1,
+			criRateAdd = 0,
+			gaugeGainMult = 1,
+			skill1Unlocked = true,
+			skill2Unlocked = true,
+			skill1CooldownMult = 0.7,
+			skill1MoveDistMult = 1.25,
+			skill2CooldownMult = 0.8,
+		})
+		local skill = press(idle, scaled, "Skill1", dirZ())
+		assert.equal(skill.activeMove, "Skill1")
+		assert.near(skill.skill1CooldownEnd, 6 * 0.7, 1e-6)
+		local moved = CombatActionFSM.step(skill, scaled, 0.4)
+		assert.near(moved.displacement.z, 8 * 1.25, 1e-4)
+		local skill2 = press(idle, scaled, "Skill2", dirZ())
+		assert.equal(skill2.activeMove, "Skill2")
+		assert.near(skill2.skill2CooldownEnd, 10 * 0.8, 1e-6)
+	end)
+
+	t.test("shortens greatsword charge time and leaves dual blades unchanged", function()
+		local reduced = table.clone(config)
+		reduced.focusChargeReduce = 0.30
+		local charging = press(CombatActionFSM.createInitial(dirZ(), 0), reduced, "ChargeStart", dirZ())
+		local early = CombatActionFSM.step(charging, reduced, 1.35 * 0.70 - 0.02)
+		assert.falsy(hasEvent(early.events, "ChargeFlash:2"))
+		local reached = CombatActionFSM.step(charging, reduced, 1.35 * 0.70)
+		assert.truthy(hasEvent(reached.events, "ChargeFlash:2"))
+		local plain = CombatActionFSM.step(charging, config, 1.35 * 0.70)
+		assert.falsy(hasEvent(plain.events, "ChargeFlash:2"))
+
+		local blades = table.clone(config)
+		blades.weaponType = "DualBlades"
+		blades.focusChargeReduce = 0.30
+		local bladeCharge = press(CombatActionFSM.createInitial(dirZ(), 0), blades, "ChargeStart", dirZ())
+		assert.falsy(hasEvent(CombatActionFSM.step(bladeCharge, blades, 1.35 * 0.70).events, "ChargeFlash:2"))
+		assert.truthy(hasEvent(CombatActionFSM.step(bladeCharge, blades, 1.35).events, "ChargeFlash:2"))
+	end)
+
+	t.test("scales dodge distance, keeps duration, and emits DodgeEnded", function()
+		local stretched = table.clone(config)
+		stretched.evadeDistanceMult = 1.45
+		local dodge = press(CombatActionFSM.createInitial(dirZ(), 0), stretched, "Dodge", dirX())
+		local mid = CombatActionFSM.step(dodge, stretched, 0.2)
+		assert.equal(mid.state.phase, "Dodging")
+		assert.falsy(hasEvent(mid.events, "DodgeEnded"))
+		local finished = CombatActionFSM.step(dodge, stretched, 0.45)
+		assert.equal(finished.state.phase, "Idle")
+		assert.near(finished.displacement.x, 11 * 1.45, 1e-4)
+		assert.truthy(hasEvent(finished.events, "DodgeEnded"))
+		assert.equal(stretched.dodgeDurationSec, 0.45)
+	end)
+
+	t.test("allows a free special at zero gauge without spending it", function()
+		local freeConfig = table.clone(config)
+		freeConfig.freeSpecial = true
+		local idle = CombatActionFSM.createInitial(dirZ(), 0)
+		assert.equal(press(idle, config, "Special", dirZ()).phase, "Idle")
+		local started = press(idle, freeConfig, "Special", dirZ())
+		assert.equal(started.activeMove, "Special")
+		assert.equal(started.combatGauge, 0)
+
+		local cancelConfig = withMove(freeConfig, "Normal3", { cancelToSlots = { "Special" } })
+		cancelConfig.freeSpecial = true
+		local swinging = CombatActionFSM.createInitial(dirZ(), 1)
+		swinging.phase = "Attacking"
+		swinging.activeMove = "Normal3"
+		swinging.phaseElapsed = 0.4
+		swinging.hitConnectedInPhase = true
+		swinging.combatGauge = 0
+		local cancelled = press(swinging, cancelConfig, "Special", dirX())
+		assert.equal(cancelled.activeMove, "Special")
+		assert.equal(cancelled.combatGauge, 0)
+		assert.equal(press(swinging, config, "Special", dirX()).activeMove, "Normal3")
 	end)
 end

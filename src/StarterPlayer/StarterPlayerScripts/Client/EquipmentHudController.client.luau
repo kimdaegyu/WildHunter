@@ -25,8 +25,8 @@ local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local TOAST_SECONDS = 2.5
 local CARD_SIZE = UDim2.fromOffset(188, 220)
-local ARMOR_SLOTS = { "Head", "Torso", "Shoulder", "Hands", "UpperArm", "LowerArm", "Legs", "Feet" }
-local ACCESSORY_EQUIP_SLOTS = { "RingL", "RingR", "EarringL", "EarringR", "Necklace" }
+local ARMOR_SLOTS = { "Head", "Shoulder", "Torso", "Bracers", "Hands", "Belt", "Legs", "Feet" }
+local ACCESSORY_EQUIP_SLOTS = { "RingL", "RingR", "Earring", "Charm", "Necklace" }
 local MATERIAL_IDS = { 101, 102, 105 }
 
 local SLOT_KEYS: { [string]: string } = {
@@ -34,24 +34,30 @@ local SLOT_KEYS: { [string]: string } = {
 	Torso = LocalizationKeys.Slot_Torso,
 	Shoulder = LocalizationKeys.Slot_Shoulder,
 	Hands = LocalizationKeys.Slot_Hands,
-	UpperArm = LocalizationKeys.Slot_UpperArm,
-	LowerArm = LocalizationKeys.Slot_LowerArm,
+	Bracers = LocalizationKeys.Slot_Bracers,
+	Belt = LocalizationKeys.Slot_Belt,
 	Legs = LocalizationKeys.Slot_Legs,
 	Feet = LocalizationKeys.Slot_Feet,
 	RingL = LocalizationKeys.Slot_RingL,
 	RingR = LocalizationKeys.Slot_RingR,
-	EarringL = LocalizationKeys.Slot_EarringL,
-	EarringR = LocalizationKeys.Slot_EarringR,
+	Earring = LocalizationKeys.Slot_Earring,
+	Charm = LocalizationKeys.Slot_Charm,
 	Necklace = LocalizationKeys.Slot_Necklace,
 }
 
 local SKILL_STAT_KEYS: { [string]: string } = {
-	AttackSpeedPct = LocalizationKeys.SkillStat_AttackSpeedPct,
-	ChargeTimeReducePct = LocalizationKeys.SkillStat_ChargeTimeReducePct,
-	DamagePct = LocalizationKeys.SkillStat_DamagePct,
+	Skill1Unlock = LocalizationKeys.SkillStat_Skill1Unlock,
+	Skill1MoveDistPct = LocalizationKeys.SkillStat_Skill1MoveDistPct,
+	Skill1CooldownReducePct = LocalizationKeys.SkillStat_Skill1CooldownReducePct,
+	Skill1DamagePct = LocalizationKeys.SkillStat_Skill1DamagePct,
+	Skill2Unlock = LocalizationKeys.SkillStat_Skill2Unlock,
+	Skill2RangePct = LocalizationKeys.SkillStat_Skill2RangePct,
+	Skill2CooldownReducePct = LocalizationKeys.SkillStat_Skill2CooldownReducePct,
+	Skill2DamagePct = LocalizationKeys.SkillStat_Skill2DamagePct,
 	DodgeCooldownReducePct = LocalizationKeys.SkillStat_DodgeCooldownReducePct,
-	CriRateAdd = LocalizationKeys.SkillStat_CriRateAdd,
-	GaugeGainPct = LocalizationKeys.SkillStat_GaugeGainPct,
+	PartBreakPct = LocalizationKeys.SkillStat_PartBreakPct,
+	StunPct = LocalizationKeys.SkillStat_StunPct,
+	MagicFindPct = LocalizationKeys.SkillStat_MagicFindPct,
 }
 
 type TabId = "Gear" | "Craft" | "Skills"
@@ -526,7 +532,10 @@ local function accessoryTarget(kind: string, equipped: { [string]: string }): st
 		return firstEmpty(equipped, { "RingL", "RingR" }, "RingL")
 	end
 	if kind == "Earring" then
-		return firstEmpty(equipped, { "EarringL", "EarringR" }, "EarringL")
+		return "Earring"
+	end
+	if kind == "Charm" then
+		return "Charm"
 	end
 	return "Necklace"
 end
@@ -1279,6 +1288,7 @@ end
 local function buildSkills(snapshot: Snapshot)
 	local ranks = numericMap(snapshot.skillRanks)
 	local state: SkillTreeRules.SkillTreeState = {
+		hunterLevel = snapshot.hunterLevel,
 		skillPoints = snapshot.skillPoints,
 		gold = snapshot.gold,
 		ranks = ranks,

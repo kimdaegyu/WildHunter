@@ -191,7 +191,16 @@ local function constValue(rows: { { [string]: string } }, key: string): number
 	return fallback
 end
 
+local function finiteOr(value: number?, fallback: number): number
+	if type(value) == "number" and value == value and value > -math.huge and value < math.huge then
+		return value
+	end
+	return fallback
+end
+
 local function copyModifiers(modifiers: SkillTreeRules.CombatModifiers?): SkillTreeRules.CombatModifiers
+	-- Nil modifiers keep skills unlocked so legacy callers and Studio sessions without a profile
+	-- do not soft-lock E/R. An explicit false from SkillTreeRules.computeModifiers stays locked.
 	if modifiers == nil then
 		return {
 			attackSpeedMult = 1,
@@ -200,13 +209,18 @@ local function copyModifiers(modifiers: SkillTreeRules.CombatModifiers?): SkillT
 			dodgeCooldownMult = 1,
 			criRateAdd = 0,
 			gaugeGainMult = 1,
+			skill1Unlocked = true,
+			skill1MoveDistMult = 1,
+			skill1CooldownMult = 1,
+			skill1DamageMult = 1,
+			skill2Unlocked = true,
+			skill2RangeMult = 1,
+			skill2CooldownMult = 1,
+			skill2DamageMult = 1,
+			partBreakMult = 1,
+			stunMult = 1,
+			magicFindBonus = 0,
 		}
-	end
-	local function finiteOr(value: number, fallback: number): number
-		if value == value and value > -math.huge and value < math.huge then
-			return value
-		end
-		return fallback
 	end
 	return {
 		attackSpeedMult = finiteOr(modifiers.attackSpeedMult, 1),
@@ -215,6 +229,17 @@ local function copyModifiers(modifiers: SkillTreeRules.CombatModifiers?): SkillT
 		dodgeCooldownMult = finiteOr(modifiers.dodgeCooldownMult, 1),
 		criRateAdd = finiteOr(modifiers.criRateAdd, 0),
 		gaugeGainMult = finiteOr(modifiers.gaugeGainMult, 1),
+		skill1Unlocked = if type(modifiers.skill1Unlocked) == "boolean" then modifiers.skill1Unlocked else true,
+		skill1MoveDistMult = finiteOr(modifiers.skill1MoveDistMult, 1),
+		skill1CooldownMult = finiteOr(modifiers.skill1CooldownMult, 1),
+		skill1DamageMult = finiteOr(modifiers.skill1DamageMult, 1),
+		skill2Unlocked = if type(modifiers.skill2Unlocked) == "boolean" then modifiers.skill2Unlocked else true,
+		skill2RangeMult = finiteOr(modifiers.skill2RangeMult, 1),
+		skill2CooldownMult = finiteOr(modifiers.skill2CooldownMult, 1),
+		skill2DamageMult = finiteOr(modifiers.skill2DamageMult, 1),
+		partBreakMult = finiteOr(modifiers.partBreakMult, 1),
+		stunMult = finiteOr(modifiers.stunMult, 1),
+		magicFindBonus = finiteOr(modifiers.magicFindBonus, 0),
 	}
 end
 
@@ -414,6 +439,17 @@ function CombatTableLoader.build(
 				dodgeCooldownMult = sharedModifiers.dodgeCooldownMult,
 				criRateAdd = sharedModifiers.criRateAdd,
 				gaugeGainMult = sharedModifiers.gaugeGainMult,
+				skill1Unlocked = sharedModifiers.skill1Unlocked,
+				skill1MoveDistMult = sharedModifiers.skill1MoveDistMult,
+				skill1CooldownMult = sharedModifiers.skill1CooldownMult,
+				skill1DamageMult = sharedModifiers.skill1DamageMult,
+				skill2Unlocked = sharedModifiers.skill2Unlocked,
+				skill2RangeMult = sharedModifiers.skill2RangeMult,
+				skill2CooldownMult = sharedModifiers.skill2CooldownMult,
+				skill2DamageMult = sharedModifiers.skill2DamageMult,
+				partBreakMult = sharedModifiers.partBreakMult,
+				stunMult = sharedModifiers.stunMult,
+				magicFindBonus = sharedModifiers.magicFindBonus,
 			},
 			inputBufferWindowSec = constValue(tables.consts, "InputBufferWindowSec"),
 			baseDodgeCooldownSec = constValue(tables.consts, "BaseDodgeCooldownSec"),

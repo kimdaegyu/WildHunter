@@ -308,4 +308,74 @@ return function(t: any)
 		assert.equal(candidates[1].playerName, " Hunter  ")
 		assert.equal(candidates[1].floorNumber, 3.9)
 	end)
+
+	t.test("accepts legendary weapons and mythic armor beside the other drop kinds", function()
+		local entries = LobbyBroadcastRules.buildBroadcasts({
+			{
+				playerName = "Hunter",
+				dropKind = "Weapon",
+				itemNameKey = "Weapon.Legendary",
+				gradeId = 4,
+				floorNumber = 2,
+			},
+			{
+				playerName = "Hunter",
+				dropKind = "Armor",
+				itemNameKey = "Armor.Mythic",
+				gradeId = 5,
+				floorNumber = 2,
+			},
+			{
+				playerName = "Hunter",
+				dropKind = "Accessory",
+				itemNameKey = "Acc.Legendary",
+				gradeId = 4,
+				floorNumber = 2,
+			},
+			{
+				playerName = "Hunter",
+				dropKind = "Weapon",
+				itemNameKey = "Weapon.Rare",
+				gradeId = 3,
+				floorNumber = 2,
+			},
+			{
+				playerName = "Hunter",
+				dropKind = "CaptureCage",
+				itemNameKey = "Egg.Mythic",
+				gradeId = 5,
+				floorNumber = 8,
+			},
+		} :: any)
+		assert.deepEqual(entries, {
+			{
+				playerName = "Hunter",
+				dropKind = "Armor",
+				itemNameKey = "Armor.Mythic",
+				gradeId = 5,
+				floorNumber = 2,
+			},
+			{
+				playerName = "Hunter",
+				dropKind = "CaptureCage",
+				itemNameKey = "Egg.Mythic",
+				gradeId = 5,
+				floorNumber = 8,
+			},
+			{
+				playerName = "Hunter",
+				dropKind = "Weapon",
+				itemNameKey = "Weapon.Legendary",
+				gradeId = 4,
+				floorNumber = 2,
+			},
+			{
+				playerName = "Hunter",
+				dropKind = "Accessory",
+				itemNameKey = "Acc.Legendary",
+				gradeId = 4,
+				floorNumber = 2,
+			},
+		})
+	end)
 end

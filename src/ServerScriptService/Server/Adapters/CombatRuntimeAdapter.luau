@@ -101,6 +101,8 @@ local visuals: { [number]: WeaponVisual } = {}
 local attackUntil: { [number]: number } = {}
 local iframeByUser: { [number]: { startAt: number, endAt: number } } = {}
 local superArmorByUser: { [number]: SuperArmorWindow } = {}
+local shieldsByUser: { [number]: CombatSessionDomain.TempShieldState } = {}
+local lastCombatAt: { [number]: number } = {}
 local ccByUser: { [number]: CombatCcRules.CcState } = {}
 local spawnProtectedUntil: { [number]: number } = {}
 local lastVisualScan = 0
@@ -196,6 +198,48 @@ end
 
 local function isWeapon(value: string): boolean
 	return MasteryRules.isValidWeaponType(value)
+end
+
+local function positiveMult(value: number?, fallback: number): number
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
+local function replicateSkillAttributes(player: Player, stats: CombatSessionDomain.CombatEquipmentStats?)
+	if stats == nil then
+		return
+	end
+	if type(stats.skill1Unlocked) == "boolean" then
+		player:SetAttribute("Skill1Unlocked", stats.skill1Unlocked)
+	end
+	if type(stats.skill2Unlocked) == "boolean" then
+		player:SetAttribute("Skill2Unlocked", stats.skill2Unlocked)
+	end
+	player:SetAttribute("Skill1MoveDistMult", positiveMult(stats.skill1MoveDistMult, 1))
+	player:SetAttribute("Skill1CooldownMult", positiveMult(stats.skill1CooldownMult, 1))
+	player:SetAttribute("Skill2RangeMult", positiveMult(stats.skill2RangeMult, 1))
+	player:SetAttribute("Skill2CooldownMult", positiveMult(stats.skill2CooldownMult, 1))
+end
+
+local function skill2RangeOf(
+	data: CombatTableLoader.LoadedCombatData,
+	weaponType: CombatActionFSM.WeaponType,
+	slot: CombatActionFSM.MoveSlot,
+	stats: CombatSessionDomain.CombatEquipmentStats?,
+	fallback: number
+): number
+	if slot ~= "Skill2" then
+		return fallback
+	end
+	local config = data.configsByType[weaponType]
+	local move = if config ~= nil then config.moves.Skill2 else nil
+	local hitbox = if move ~= nil then move.hitboxRange else nil
+	if type(hitbox) ~= "number" or hitbox ~= hitbox or hitbox <= 0 or hitbox >= math.huge then
+		return fallback * positiveMult(if stats ~= nil then stats.skill2RangeMult else nil, 1)
+	end
+	return hitbox * positiveMult(if stats ~= nil then stats.skill2RangeMult else nil, 1)
 end
 
 local function isSlot(value: string): boolean
@@ -541,6 +585,106 @@ local function dummyPosition(plot: Model): Vector3?
 	return nil
 end
 
+local COMBAT_TAG_SEC = 5
+local DUMMY_FREE_SPECIAL_STUDS = 16
+
+local function markInCombat(player: Player, now: number)
+	lastCombatAt[player.UserId] = now
+	if player.Parent ~= nil then
+		player:SetAttribute("InCombat", true)
+	end
+end
+
+local function publishShield(player: Player, shield: CombatSessionDomain.TempShieldState?)
+	local amount = 0
+	if shield ~= nil and type(shield.amount) == "number" and shield.amount > 0 then
+		amount = shield.amount
+	end
+	if player.Parent ~= nil then
+		player:SetAttribute("TempShield", amount)
+	end
+end
+
+local function clearCombatPresence(player: Player)
+	local userId = player.UserId
+	lastCombatAt[userId] = nil
+	shieldsByUser[userId] = nil
+	if player.Parent ~= nil then
+		player:SetAttribute("InCombat", false)
+		player:SetAttribute("TempShield", 0)
+	end
+end
+
+local function weaponGaugeMax(weaponType: CombatActionFSM.WeaponType): number
+	local data = combatData
+	if data == nil then
+		return 0
+	end
+	local stats = data.weaponsByType[weaponType]
+	if stats == nil then
+		return 0
+	end
+	local gaugeMax = stats.gaugeMax
+	if type(gaugeMax) ~= "number" or gaugeMax ~= gaugeMax or gaugeMax <= 0 or gaugeMax >= math.huge then
+		return 0
+	end
+	return gaugeMax
+end
+
+local function readDefense(player: Player): number
+	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	local weaponType: CombatActionFSM.WeaponType = if bridge ~= nil then bridge.weaponType else "Greatsword"
+	local ctx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, weaponType)
+	if
+		ctx ~= nil
+		and type(ctx.defense) == "number"
+		and ctx.defense == ctx.defense
+		and ctx.defense >= 0
+		and ctx.defense < math.huge
+	then
+		return ctx.defense
+	end
+	local attr = player:GetAttribute("EquipDefense")
+	if type(attr) == "number" and attr == attr and attr >= 0 and attr < math.huge then
+		return attr
+	end
+	return 0
+end
+
+local function withinOwnDummy(player: Player): boolean
+	local plot = findOwnedPlot(player.UserId)
+	if plot == nil then
+		return false
+	end
+	local target = dummyPosition(plot)
+	if target == nil then
+		return false
+	end
+	local character = player.Character
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		return false
+	end
+	local delta = root.Position - target
+	local horizontal = Vector3.new(delta.X, 0, delta.Z).Magnitude
+	return horizontal <= DUMMY_FREE_SPECIAL_STUDS or delta.Magnitude <= DUMMY_FREE_SPECIAL_STUDS
+end
+
+local function lobbyFreeSpecial(player: Player, ctx: EquipmentRuntimeAdapter.PlayerCombatContext?): boolean
+	local stage = if ctx ~= nil then ctx.stages.DummyMasteryRate else nil
+	if stage == nil or stage.maxPerkActive ~= true then
+		return false
+	end
+	if dungeonAdapter().getPlayerFloor(player.UserId) ~= nil then
+		return false
+	end
+	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	if bridge == nil or bridge.pvpEnabled == true then
+		return false
+	end
+	return withinOwnDummy(player)
+end
+
 local function ensureState(userId: number, weaponType: CombatActionFSM.WeaponType): CombatSessionDomain.CombatantState
 	local state = states[userId]
 	if state == nil then
@@ -574,10 +718,6 @@ local function applySpecialLifesteal(
 	if move == nil then
 		return
 	end
-	local raw = CombatSessionDomain.computeSpecialLifesteal(moveSlot, dealtDamage, move.lifestealPct, evaded)
-	if raw <= 0 then
-		return
-	end
 	local character = player.Character
 	local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
 	if humanoid == nil or humanoid.Health <= 0 then
@@ -591,26 +731,40 @@ local function applySpecialLifesteal(
 	if type(maxPct) ~= "number" or maxPct ~= maxPct or maxPct < 0 or maxPct >= math.huge then
 		maxPct = 0
 	end
-	maxPct = math.clamp(maxPct, 0, 1)
 	local hitCount = move.hitCount
 	if type(hitCount) ~= "number" or hitCount ~= hitCount or hitCount < 1 or hitCount >= math.huge then
 		hitCount = 1
 	else
 		hitCount = math.max(1, math.floor(hitCount))
 	end
-	local tickCap = (maxHp * maxPct) / hitCount
-	local missing = math.max(0, maxHp - humanoid.Health)
-	local heal = math.min(raw, tickCap, missing)
-	if heal <= 0 then
+	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, weaponType)
+	local stats = if combatCtx ~= nil then combatCtx.equipmentStats else nil
+	local now = os.clock()
+	local healed = CombatSessionDomain.computeSpecialHealAndShield(
+		dealtDamage,
+		move.lifestealPct,
+		evaded,
+		humanoid.Health,
+		maxHp,
+		maxPct,
+		hitCount,
+		if stats ~= nil then stats.skillHealBonusMult else nil,
+		stats ~= nil and stats.skillHealMaxPerkActive == true,
+		shieldsByUser[player.UserId],
+		now
+	)
+	shieldsByUser[player.UserId] = healed.nextShield
+	publishShield(player, healed.nextShield)
+	if healed.hpHealed <= 0 then
 		return
 	end
-	humanoid.Health = math.min(maxHp, humanoid.Health + heal)
+	humanoid.Health = math.min(maxHp, humanoid.Health + healed.hpHealed)
 	local broadcast = hitEvent
 	if broadcast ~= nil then
 		broadcast:FireClient(player, {
 			event = "Lifesteal",
 			attackerUserId = player.UserId,
-			amount = heal,
+			amount = healed.hpHealed,
 		})
 	end
 end
@@ -645,6 +799,7 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 
 	local state = ensureState(player.UserId, bridge.weaponType)
 	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
+	replicateSkillAttributes(player, if combatCtx ~= nil then combatCtx.equipmentStats else nil)
 	local result = CombatSessionDomain.validateAndResolveHit(state, data, {
 		weaponType = state.weaponType,
 		moveSlot = moveSlot :: CombatActionFSM.MoveSlot,
@@ -753,6 +908,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	local state = ensureState(player.UserId, bridge.weaponType)
 	local now = os.clock()
 	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
+	replicateSkillAttributes(player, if combatCtx ~= nil then combatCtx.equipmentStats else nil)
 	local result = CombatSessionDomain.validateAndResolveHit(state, data, {
 		weaponType = state.weaponType,
 		moveSlot = moveSlot :: CombatActionFSM.MoveSlot,
@@ -772,6 +928,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		return
 	end
 	states[player.UserId] = result.nextState
+	markInCombat(player, now)
 	local config = data.configsByType[state.weaponType]
 	local move = if config ~= nil then config.moves[moveSlot :: CombatActionFSM.MoveSlot] else nil
 	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
@@ -874,6 +1031,7 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 	local state = ensureState(player.UserId, weaponType)
 	local now = os.clock()
 	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
+	replicateSkillAttributes(player, if combatCtx ~= nil then combatCtx.equipmentStats else nil)
 	local result = CombatSessionDomain.validateAndResolveHit(state, data, {
 		weaponType = state.weaponType,
 		moveSlot = slot,
@@ -893,6 +1051,7 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		return
 	end
 	states[player.UserId] = result.nextState
+	markInCombat(player, now)
 	local config = data.configsByType[state.weaponType]
 	local move = if config ~= nil then config.moves[slot] else nil
 	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
@@ -907,7 +1066,13 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		attackerZ = root.Position.Z,
 		dirX = dirX,
 		dirZ = dirZ,
-		range = spec.range,
+		range = skill2RangeOf(
+			data,
+			state.weaponType,
+			slot,
+			if combatCtx ~= nil then combatCtx.equipmentStats else nil,
+			spec.range
+		),
 		halfAngleDeg = spec.halfAngleDeg,
 		maxTargets = spec.maxTargets,
 		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage),
@@ -1076,6 +1241,37 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 	}
 end
 
+function CombatRuntimeAdapter.applyIncomingDamageToPlayer(
+	player: Player,
+	rawDamage: number,
+	options: { alreadyCheatResolved: boolean? }?
+): (number, number)
+	if player.Parent == nil then
+		return 0, 0
+	end
+	local damage = rawDamage
+	if type(damage) ~= "number" then
+		damage = 0
+	end
+	if options == nil or options.alreadyCheatResolved ~= true then
+		damage = CheatRuntimeAdapter.resolveTakenDamage(player.UserId, damage)
+	end
+	local now = os.clock()
+	local result = CombatSessionDomain.resolvePlayerIncomingDamage(
+		damage,
+		readDefense(player),
+		250,
+		shieldsByUser[player.UserId],
+		now
+	)
+	shieldsByUser[player.UserId] = result.nextShield
+	publishShield(player, result.nextShield)
+	if damage > 0 or result.hpDamage > 0 or result.shieldAbsorbed > 0 then
+		markInCombat(player, now)
+	end
+	return result.hpDamage, result.shieldAbsorbed
+end
+
 local function readTargetUserId(value: unknown): number?
 	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge or value ~= math.floor(value) then
 		return nil
@@ -1160,6 +1356,7 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 
 	local state = ensureState(player.UserId, attackerBridge.weaponType)
 	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, state.weaponType)
+	replicateSkillAttributes(player, if combatCtx ~= nil then combatCtx.equipmentStats else nil)
 	local combatResult = CombatSessionDomain.validateAndResolveHit(state, data, {
 		weaponType = state.weaponType,
 		moveSlot = slot,
@@ -1182,7 +1379,13 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 		defender = defenderPart,
 		rawDamage = combatResult.damage,
 		isCritical = combatResult.isCritical,
-		weaponRangeStuds = CombatTableLoader.reachFor(state.weaponType),
+		weaponRangeStuds = skill2RangeOf(
+			data,
+			state.weaponType,
+			slot,
+			if combatCtx ~= nil then combatCtx.equipmentStats else nil,
+			CombatTableLoader.reachFor(state.weaponType)
+		),
 		now = now,
 	}, LobbyPvpRules.DEFAULT_CONFIG)
 	if not pvpResult.accepted then
@@ -1190,6 +1393,7 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 	end
 
 	states[player.UserId] = combatResult.nextState
+	markInCombat(player, now)
 	local moveConfig = data.configsByType[state.weaponType]
 	local move = if moveConfig ~= nil then moveConfig.moves[slot] else nil
 	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
@@ -1199,7 +1403,12 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 	local pvpDamage = CheatRuntimeAdapter.resolveTakenDamage(targetPlayer.UserId, pvpDealt)
 	local defenderHpBefore = defenderHumanoid.Health
 	if not pvpResult.evaded and pvpDamage > 0 then
-		defenderHumanoid:TakeDamage(pvpDamage)
+		local hpDamage = CombatRuntimeAdapter.applyIncomingDamageToPlayer(targetPlayer, pvpDamage, {
+			alreadyCheatResolved = true,
+		})
+		if hpDamage > 0 then
+			defenderHumanoid:TakeDamage(hpDamage)
+		end
 	end
 	local defenderHpAfter = defenderHumanoid.Health
 	local pvpHpLost = 0
@@ -1263,9 +1472,26 @@ local function onSpecialStart(player: Player, payload: { [string]: any })
 		weaponType = existing.weaponType
 	end
 	local state = ensureState(player.UserId, weaponType)
-	local result = CombatSessionDomain.startSpecial(state, data, payload.attackSerial)
+	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, weaponType)
+	local result =
+		CombatSessionDomain.startSpecial(state, data, payload.attackSerial, lobbyFreeSpecial(player, combatCtx))
 	if result.accepted then
 		states[player.UserId] = result.nextState
+		local healStage = if combatCtx ~= nil then combatCtx.stages.SkillHealBonus else nil
+		if healStage ~= nil and healStage.maxPerkActive == true then
+			local config = data.configsByType[state.weaponType]
+			local move = if config ~= nil then config.moves.Special else nil
+			local hitEnd = if move ~= nil then move.hitEndSec else 0.1
+			if type(hitEnd) ~= "number" or hitEnd ~= hitEnd or hitEnd >= math.huge then
+				hitEnd = 0.1
+			end
+			local now = os.clock()
+			superArmorByUser[player.UserId] = {
+				startAt = now,
+				endAt = now + math.max(0.1, hitEnd),
+				dmgMult = 0.85,
+			}
+		end
 	end
 	syncBuffAttributes(player, states[player.UserId], os.clock())
 end
@@ -1293,6 +1519,7 @@ local function onDodge(player: Player)
 	end
 	local cooldownMult = config.modifiers.dodgeCooldownMult
 	local combatCtx = EquipmentRuntimeAdapter.resolvePlayerCombat(player.UserId, weaponType)
+	replicateSkillAttributes(player, if combatCtx ~= nil then combatCtx.equipmentStats else nil)
 	if combatCtx ~= nil then
 		cooldownMult = combatCtx.dodgeCooldownMult
 	end
@@ -1381,6 +1608,7 @@ local function watchPlayer(player: Player)
 					clearCombatantBuff(dying)
 					resetSpecialPaidSerial(dying)
 				end
+				clearCombatPresence(player)
 				syncBuffAttributes(player, dying, os.clock())
 			end)
 		end
@@ -1402,6 +1630,7 @@ local function watchPlayer(player: Player)
 					clearCombatantBuff(dying)
 					resetSpecialPaidSerial(dying)
 				end
+				clearCombatPresence(player)
 				syncBuffAttributes(player, dying, os.clock())
 			end)
 		end
@@ -1422,6 +1651,7 @@ local function forgetPlayer(player: Player)
 	superArmorByUser[userId] = nil
 	ccByUser[userId] = nil
 	spawnProtectedUntil[userId] = nil
+	clearCombatPresence(player)
 	player:SetAttribute("FullChargeBuffUntilServer", 0)
 	player:SetAttribute("FullChargeBuffMult", 1)
 	player:SetAttribute("FullChargeBuffVfx", "")
@@ -1474,6 +1704,34 @@ function CombatRuntimeAdapter.init()
 			end
 		end
 		local now = os.clock()
+		for _, player in Players:GetPlayers() do
+			if player.Parent == nil then
+				continue
+			end
+			local userId = player.UserId
+			local shield = shieldsByUser[userId]
+			if shield ~= nil and (shield.amount <= 0 or now >= shield.expiresAt) then
+				shieldsByUser[userId] = nil
+				player:SetAttribute("TempShield", 0)
+			end
+			local taggedAt = lastCombatAt[userId]
+			local inCombat = type(taggedAt) == "number" and now - taggedAt <= COMBAT_TAG_SEC
+			if player:GetAttribute("InCombat") ~= inCombat then
+				player:SetAttribute("InCombat", inCombat)
+			end
+			local state = states[userId]
+			if inCombat and state ~= nil then
+				local ctx = EquipmentRuntimeAdapter.resolvePlayerCombat(userId, state.weaponType)
+				if ctx ~= nil and ctx.equipmentStats.energyGainMaxPerkActive == true then
+					local nextState =
+						CombatSessionDomain.stepEnergyRegen(state, weaponGaugeMax(state.weaponType), true, true, dt)
+					states[userId] = nextState
+					if nextState.combatGauge ~= state.combatGauge then
+						syncBuffAttributes(player, nextState, now)
+					end
+				end
+			end
+		end
 		if now - lastVisualScan < VISUAL_SCAN_SEC then
 			return
 		end

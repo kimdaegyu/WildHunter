@@ -78,6 +78,13 @@ local function cloneMonsters(monsters: { MonsterInstance }): { MonsterInstance }
 	return copy
 end
 
+local function safeMult(value: number?, fallback: number): number
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
 local function invalidUid(uid: any): boolean
 	return type(uid) ~= "string" or uid == ""
 end
@@ -208,7 +215,7 @@ function PenIdleRules.hatchEgg(
 	return true, nextState, monster
 end
 
-function PenIdleRules.calculateGoldPerSec(state: PenState, config: PenConfig): number
+function PenIdleRules.calculateGoldPerSec(state: PenState, config: PenConfig, goldBonusMult: number?): number
 	local total = 0
 	for _, monster in state.deployedMonsters do
 		local monsterCfg = config.monsters[monster.monsterId]
@@ -219,14 +226,16 @@ function PenIdleRules.calculateGoldPerSec(state: PenState, config: PenConfig): n
 	end
 	local levelCfg = config.penLevels[state.penLevel]
 	local penMult = if levelCfg ~= nil then levelCfg.penGoldMult else 0
-	return BigNumberRules.clamp(total * penMult)
+	return BigNumberRules.clamp(total * penMult * safeMult(goldBonusMult, 1))
 end
 
 function PenIdleRules.accrueGold(
 	state: PenState,
 	config: PenConfig,
 	now: number,
-	isOffline: boolean?
+	isOffline: boolean?,
+	goldBonusMult: number?,
+	offlineCapMult: number?
 ): (PenState, number)
 	local elapsed = now - state.lastGoldTickAt
 	if elapsed ~= elapsed then
@@ -234,10 +243,10 @@ function PenIdleRules.accrueGold(
 	end
 	elapsed = math.max(0, elapsed)
 	if isOffline == true then
-		elapsed = math.min(elapsed, math.max(0, config.offlineCapSeconds))
+		elapsed = math.min(elapsed, math.max(0, config.offlineCapSeconds * safeMult(offlineCapMult, 1)))
 	end
 
-	local earned = BigNumberRules.mul(PenIdleRules.calculateGoldPerSec(state, config), elapsed)
+	local earned = BigNumberRules.mul(PenIdleRules.calculateGoldPerSec(state, config, goldBonusMult), elapsed)
 	local nextState = cloneState(state)
 	nextState.gold = BigNumberRules.add(state.gold, earned)
 	nextState.lastGoldTickAt = now

@@ -563,4 +563,29 @@ return function(t: any)
 		assert.equal(bothRemoved, nil)
 		assert.equal(#both.inventoryMonsters, 1)
 	end)
+
+	t.test("scales enclosure gold and stretches the offline cap", function()
+		local config = baseConfig()
+		local state = emptyState()
+		state.gold = 50
+		state.lastGoldTickAt = 1000
+		state.deployedMonsters = {
+			{ uid = "m", monsterId = 1, gradeId = 1 },
+		}
+		local baseRate = PenIdleRules.calculateGoldPerSec(state, config)
+		assert.equal(baseRate, 4)
+		assert.equal(PenIdleRules.calculateGoldPerSec(state, config, 1.5), 6)
+		assert.equal(PenIdleRules.calculateGoldPerSec(state, config, 0), baseRate)
+		assert.equal(PenIdleRules.calculateGoldPerSec(state, config, 0 / 0), baseRate)
+
+		local boosted, earned = PenIdleRules.accrueGold(state, config, 1000 + (48 * 3600), true, 1.5, 1.25)
+		local cappedSeconds = 12 * 3600 * 1.25
+		assert.equal(earned, 6 * cappedSeconds)
+		assert.equal(boosted.gold, 50 + earned)
+		assert.equal(state.gold, 50)
+
+		local online, onlineEarned = PenIdleRules.accrueGold(state, config, 1000 + (2 * 3600), false, 1.1, 1.25)
+		assert.near(onlineEarned, baseRate * 1.1 * (2 * 3600), 1e-6)
+		assert.equal(online.lastGoldTickAt, 1000 + (2 * 3600))
+	end)
 end

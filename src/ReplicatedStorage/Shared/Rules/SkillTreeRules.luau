@@ -1,18 +1,26 @@
 --!strict
 -- Skill-tree purchases and the combat modifiers they grant.
 -- Every transition returns a new state table and does not mutate the caller's tables.
+-- Active nodes never overlap the 11 equipment stats. Legacy combat multipliers stay at identity
+-- so existing callers that still read attack speed, charge time, damage, crit, or gauge gain do not nil-error.
 
 local SkillTreeRules = {}
 
 export type WeaponType = "Greatsword" | "Hammer" | "DualBlades" | "Staff"
 export type ScopeType = "All" | WeaponType
 export type StatType =
-	"AttackSpeedPct"
-	| "ChargeTimeReducePct"
-	| "DamagePct"
+	"Skill1Unlock"
+	| "Skill1MoveDistPct"
+	| "Skill1CooldownReducePct"
+	| "Skill1DamagePct"
+	| "Skill2Unlock"
+	| "Skill2RangePct"
+	| "Skill2CooldownReducePct"
+	| "Skill2DamagePct"
 	| "DodgeCooldownReducePct"
-	| "CriRateAdd"
-	| "GaugeGainPct"
+	| "PartBreakPct"
+	| "StunPct"
+	| "MagicFindPct"
 
 export type SkillNodeConfig = {
 	id: number,
@@ -21,12 +29,14 @@ export type SkillNodeConfig = {
 	valuePerRank: number,
 	maxRank: number,
 	prereqNodeId: number,
+	unlockHunterLv: number?,
 	costType: "Gold" | "SkillPoint",
 	baseCost: number,
 	costGrowth: number,
 }
 
 export type SkillTreeState = {
+	hunterLevel: number?,
 	skillPoints: number,
 	gold: number,
 	ranks: { [number]: number },
@@ -36,19 +46,63 @@ export type CombatModifiers = {
 	attackSpeedMult: number,
 	chargeTimeMult: number,
 	damageMult: number,
-	dodgeCooldownMult: number,
 	criRateAdd: number,
 	gaugeGainMult: number,
+	dodgeCooldownMult: number,
+	skill1Unlocked: boolean,
+	skill1MoveDistMult: number,
+	skill1CooldownMult: number,
+	skill1DamageMult: number,
+	skill2Unlocked: boolean,
+	skill2RangeMult: number,
+	skill2CooldownMult: number,
+	skill2DamageMult: number,
+	partBreakMult: number,
+	stunMult: number,
+	magicFindBonus: number,
 }
 
 local STAT_TYPES: { [string]: boolean } = {
-	AttackSpeedPct = true,
-	ChargeTimeReducePct = true,
-	DamagePct = true,
+	Skill1Unlock = true,
+	Skill1MoveDistPct = true,
+	Skill1CooldownReducePct = true,
+	Skill1DamagePct = true,
+	Skill2Unlock = true,
+	Skill2RangePct = true,
+	Skill2CooldownReducePct = true,
+	Skill2DamagePct = true,
 	DodgeCooldownReducePct = true,
-	CriRateAdd = true,
-	GaugeGainPct = true,
+	PartBreakPct = true,
+	StunPct = true,
+	MagicFindPct = true,
 }
+
+local function isFinite(value: number?): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function hunterLevelOf(state: SkillTreeState): number
+	local level = state.hunterLevel
+	if isFinite(level) then
+		return level :: number
+	end
+	return 1
+end
+
+local function requiredHunterLevel(node: SkillNodeConfig): number
+	local level = node.unlockHunterLv
+	if isFinite(level) then
+		return level :: number
+	end
+	return 1
+end
+
+local function clampFinite(value: number, minValue: number, maxValue: number, fallback: number): number
+	if not isFinite(value) then
+		return fallback
+	end
+	return math.clamp(value, minValue, maxValue)
+end
 
 function SkillTreeRules.getUpgradeCost(node: SkillNodeConfig, currentRank: number): number
 	local rank = currentRank
@@ -72,6 +126,7 @@ local function cloneState(state: SkillTreeState): SkillTreeState
 		ranks[nodeId] = rank
 	end
 	return {
+		hunterLevel = state.hunterLevel,
 		skillPoints = state.skillPoints,
 		gold = state.gold,
 		ranks = ranks,
@@ -90,6 +145,9 @@ function SkillTreeRules.canUpgrade(
 	local current = state.ranks[nodeId] or 0
 	if current >= node.maxRank then
 		return false, "MaxRank"
+	end
+	if hunterLevelOf(state) < requiredHunterLevel(node) then
+		return false, "HunterLevelTooLow"
 	end
 	if node.prereqNodeId > 0 and (state.ranks[node.prereqNodeId] or 0) < 1 then
 		return false, "MissingPrerequisite"
@@ -132,35 +190,79 @@ function SkillTreeRules.computeModifiers(
 	weaponType: WeaponType
 ): CombatModifiers
 	local sums: { [string]: number } = {
-		AttackSpeedPct = 0,
-		ChargeTimeReducePct = 0,
-		DamagePct = 0,
+		Skill1Unlock = 0,
+		Skill1MoveDistPct = 0,
+		Skill1CooldownReducePct = 0,
+		Skill1DamagePct = 0,
+		Skill2Unlock = 0,
+		Skill2RangePct = 0,
+		Skill2CooldownReducePct = 0,
+		Skill2DamagePct = 0,
 		DodgeCooldownReducePct = 0,
-		CriRateAdd = 0,
-		GaugeGainPct = 0,
+		PartBreakPct = 0,
+		StunPct = 0,
+		MagicFindPct = 0,
 	}
+	local skill1Unlocked = false
+	local skill2Unlocked = false
 
 	for _, node in nodes do
 		if node.weaponType == "All" or node.weaponType == weaponType then
 			if STAT_TYPES[node.statType] then
 				local rank = ranks[node.id] or 0
-				if rank < 0 then
+				if not isFinite(rank) or rank < 0 then
 					rank = 0
 				elseif rank > node.maxRank then
 					rank = node.maxRank
 				end
-				sums[node.statType] += node.valuePerRank * rank
+				local gain = node.valuePerRank * rank
+				if isFinite(gain) then
+					sums[node.statType] += gain
+				end
+				if node.statType == "Skill1Unlock" and rank >= 1 then
+					skill1Unlocked = true
+				elseif node.statType == "Skill2Unlock" and rank >= 1 then
+					skill2Unlocked = true
+				end
 			end
 		end
 	end
 
+	local dodge = 1 - sums.DodgeCooldownReducePct
+	if not isFinite(dodge) then
+		dodge = 1
+	end
+	local partBreak = 1 + sums.PartBreakPct
+	if not isFinite(partBreak) then
+		partBreak = 1
+	end
+	local stun = 1 + sums.StunPct
+	if not isFinite(stun) then
+		stun = 1
+	end
+	local magicFind = sums.MagicFindPct
+	if not isFinite(magicFind) or magicFind < 0 then
+		magicFind = 0
+	end
+
 	return {
-		attackSpeedMult = math.max(0.5, 1 + sums.AttackSpeedPct),
-		chargeTimeMult = math.max(0.25, 1 - sums.ChargeTimeReducePct),
-		damageMult = 1 + sums.DamagePct,
-		dodgeCooldownMult = math.max(0.30, 1 - sums.DodgeCooldownReducePct),
-		criRateAdd = sums.CriRateAdd,
-		gaugeGainMult = 1 + sums.GaugeGainPct,
+		attackSpeedMult = 1,
+		chargeTimeMult = 1,
+		damageMult = 1,
+		criRateAdd = 0,
+		gaugeGainMult = 1,
+		dodgeCooldownMult = math.max(0.30, dodge),
+		skill1Unlocked = skill1Unlocked,
+		skill1MoveDistMult = clampFinite(1 + sums.Skill1MoveDistPct, 1, 1.35, 1),
+		skill1CooldownMult = clampFinite(1 - sums.Skill1CooldownReducePct, 0.65, 1, 1),
+		skill1DamageMult = clampFinite(1 + sums.Skill1DamagePct, 1, 2, 1),
+		skill2Unlocked = skill2Unlocked,
+		skill2RangeMult = clampFinite(1 + sums.Skill2RangePct, 1, 1.30, 1),
+		skill2CooldownMult = clampFinite(1 - sums.Skill2CooldownReducePct, 0.65, 1, 1),
+		skill2DamageMult = clampFinite(1 + sums.Skill2DamagePct, 1, 2, 1),
+		partBreakMult = partBreak,
+		stunMult = stun,
+		magicFindBonus = magicFind,
 	}
 end
 

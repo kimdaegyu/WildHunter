@@ -95,7 +95,7 @@ Code NEVER hardcodes frame seconds for hitboxes or cancels. Every combat animati
 | `IFrameEnd` | — | Player dodge invulnerability ends |
 | `ComboWindow` | — | Player may chain next attack in combo |
 | `DodgeCancel` | — | Player may cancel recovery animation into dodge |
-| `SuperArmorStart` / `SuperArmorEnd` | — | Open/close super-armor window (e.g., Greatsword Shoulder Tackle) |
+| `SuperArmorStart` / `SuperArmorEnd` | — | Open/close super-armor window (retained for future hyper-armor moves; Greatsword Tackle removed in `TASK-064`) |
 | `ChargeFlash` | `"1"` / `"2"` / `"3"` | Sweet-spot charge stage flash VFX/SFX cue (before overcharge) |
 | `MoveStart` / `MoveEnd` | — | Sync forward lunge / boss charge displacement with footwork |
 | `Footstep` / `SFX` | Sound key | Trigger budgeted audio cue |
@@ -159,7 +159,7 @@ Because code runs whitebox-safe until real assets are dropped into `ServerStorag
 | **Player (Common)** | Locomotion & Dodge | `Player_Common_Idle`, `Player_Common_Run`, `Player_Common_Dodge` | `IFrameStart`, `IFrameEnd`, `Footstep` |
 | **Player (CC / Hit)** | Hit Reaction & Down | `Player_Common_Hit`, `Player_Common_Launch`, `Player_Common_Knockdown`, `Player_Common_Getup` | `IFrameStart`/`IFrameEnd` on `Getup` |
 | **Player (Carry Cage)** | Overhead Two-Hand Carry | `Player_CarryCage_Idle`, `Player_CarryCage_Walk` | `Footstep` (arms raised holding `CaptureCage.CarryGrip` above head) |
-| **Player (Per Weapon)** | Combat & Dummy Auto | `Player_<Weapon>_Normal1..3`, `_Charge1..3` *(GS: Charged/Strong/True Charged)*, `_Tackle` *(GS Shoulder Bash)*, `_Special`, `_Skill1`, `_Skill2`, `_DummyAuto` | `HitStart`, `HitEnd`, `ComboWindow`, `DodgeCancel`, `ChargeFlash`, `SuperArmorStart`/`End`, `MoveStart`/`End`, `SFX` |
+| **Player (Per Weapon)** | Combat & Dummy Auto | `Player_<Weapon>_Normal1..3`, `_Charge1..3` *(GS: hold-timed Charged/Strong/True Charged)*, `_Special`, `_Skill1`, `_Skill2`, `_DummyAuto` *(legacy `Player_Greatsword_Tackle_01` retained in `AnimationContractRules` catalog only; gameplay Tackle removed in `TASK-064`)* | `HitStart`, `HitEnd`, `ComboWindow`, `DodgeCancel`, `ChargeFlash`, `SuperArmorStart`/`End`, `MoveStart`/`End`, `SFX` |
 | **Field Mobs (Shared R15)** | Field & Pen Roam | `Mob_R15_Idle`, `Mob_R15_Move`, `Mob_R15_Attack_Melee`, `Mob_R15_Attack_Ranged` *(plus optional per-mob `Mob_<Id>_*` overrides)* | Optional `HitStart`, `SFX` (timing driven by `MobWeaponDataSheet.HitTimingSec`) |
 | **Zone 1 Boss** | MH Action & Poses | `Boss_<Id>_Idle` *(hunched forward, head 3.5–6.5 studs)*, `_Walk`, `_Charge_01`, `_LeapSlam_01`, `_ClawSwipe_01`, `_TailSweep_01`, `_Roar_01`, `_HitFlinch`, `_PartBreak`, `_Stun_Enter`/`_Loop`/`_Exit` *(crouched groggy)*, `_Knockdown_Enter`/`_Loop`/`_Exit` *(flat on floor)*, `_Death` | `Telegraph`, `MoveStart`/`End`, `HitStart`, `HitEnd`, `SFX` |
 

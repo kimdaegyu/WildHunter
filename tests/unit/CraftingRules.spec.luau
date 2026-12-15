@@ -1,6 +1,7 @@
 --!strict
 
 local CraftingRules = require("../../src/ReplicatedStorage/Shared/Rules/CraftingRules")
+local EquipmentAffixRules = require("../../src/ReplicatedStorage/Shared/Rules/EquipmentAffixRules")
 
 return function(t: any)
 	local assert = t.assert
@@ -221,5 +222,141 @@ return function(t: any)
 		assert.equal(armor.uid, "a-default")
 		assert.equal(armorWallet.gold, 900)
 		assert.equal(armorWallet.hunterLevel, 5)
+	end)
+
+	local function seeded(seed: number)
+		local state = seed
+		return function()
+			state = (state * 1103515245 + 12345) % 2147483648
+			return state / 2147483648
+		end
+	end
+
+	local ARMOR_SLOTS = { "Head", "Shoulder", "Torso", "Bracers", "Hands", "Belt", "Legs", "Feet" }
+
+	local function armorRecipe(slot: string, tier: number?, overrides: any?)
+		return {
+			id = 2001,
+			slot = slot,
+			setId = 1,
+			tier = tier,
+			fixedBaseOverrides = overrides,
+			unlockHunterLv = 1,
+			craftGold = 10,
+			craftMats = {},
+			craftGradeWeights = {},
+		}
+	end
+
+	t.test("attaches Slot-Identity affixes to weapons across grades 1..5", function()
+		local identity = EquipmentAffixRules.getSlotIdentity("Weapon")
+		for gradeId = 1, 5 do
+			local state = wallet(5, 1000, { [101] = 10, [102] = 5, [105] = 1 })
+			local ok, _, weapon = CraftingRules.craftWeapon(
+				state,
+				weaponRecipe({ { id = gradeId, weight = 1 } }),
+				{},
+				"w" .. gradeId,
+				seeded(gradeId * 31)
+			)
+			assert.equal(ok, true)
+			assert.equal(weapon.gradeId, gradeId)
+			assert.truthy(weapon.affixes ~= nil)
+			-- One fixed AttackPower plus the grade's random affixes (capped by the Weapon random pool; overflow
+			-- points are folded into the fixed line instead of adding entries).
+			local randomCount = EquipmentAffixRules.getGradeProfile(gradeId).randomAffixCount
+			assert.equal(#weapon.affixes, 1 + math.min(randomCount, #identity.random))
+			assert.equal(weapon.affixes[1].statKey, "AttackPower")
+			assert.equal(weapon.affixes[1].isFixed, true)
+			local allowed: { [string]: boolean } = {}
+			for _, statKey in identity.random do
+				allowed[statKey] = true
+			end
+			for index = 2, #weapon.affixes do
+				assert.equal(weapon.affixes[index].isFixed, false)
+				assert.truthy(allowed[weapon.affixes[index].statKey] == true)
+			end
+		end
+	end)
+
+	t.test("attaches Slot-Identity affixes to every armor slot and honors tier, grade mult, and overrides", function()
+		for _, slot in ARMOR_SLOTS do
+			local identity = EquipmentAffixRules.getSlotIdentity(slot)
+			for gradeId = 1, 5 do
+				local state = wallet(5, 1000, {})
+				local ok, _, armor = CraftingRules.craftArmor(
+					state,
+					armorRecipe(slot, nil, nil),
+					{ { id = gradeId, weight = 1 } },
+					"a-" .. slot .. gradeId,
+					seeded(gradeId * 17 + #slot)
+				)
+				assert.equal(ok, true)
+				assert.equal(armor.slot, slot)
+				assert.equal(armor.gradeId, gradeId)
+				local randomCount = EquipmentAffixRules.getGradeProfile(gradeId).randomAffixCount
+				assert.equal(#armor.affixes, #identity.fixed + math.min(randomCount, #identity.random))
+				for index, statKey in identity.fixed do
+					assert.equal(armor.affixes[index].statKey, statKey)
+					assert.equal(armor.affixes[index].isFixed, true)
+				end
+			end
+		end
+
+		-- Zero RNG on a grade 1 Head: fixed Defense = override 30 * 1.0 tier * 1.0 grade; custom grade mult 2 doubles it.
+		local zero = function()
+			return 0
+		end
+		local state = wallet(5, 1000, {})
+		local _, _, plain = CraftingRules.craftArmor(
+			state,
+			armorRecipe("Head", 1, { Defense = 30 }),
+			{ { id = 1, weight = 1 } },
+			"plain",
+			zero
+		)
+		assert.equal(plain.affixes[1].statKey, "Defense")
+		assert.equal(plain.affixes[1].value, 27)
+		local _, _, tiered = CraftingRules.craftArmor(
+			state,
+			armorRecipe("Head", 3, { Defense = 30 }),
+			{ { id = 1, weight = 1 } },
+			"tiered",
+			zero
+		)
+		-- 30 * 0.9 * 1.5^2 = 60.75 -> 61.
+		assert.equal(tiered.affixes[1].value, 61)
+		local _, _, boosted = CraftingRules.craftArmor(
+			state,
+			armorRecipe("Head", 1, { Defense = 30 }),
+			{ { id = 1, weight = 1 } },
+			"boosted",
+			zero,
+			{ [1] = 2 }
+		)
+		assert.equal(boosted.affixes[1].value, 54)
+	end)
+
+	t.test("failed crafts roll no affixes and the legacy craft signature still works", function()
+		local rng, calls = countingRng(0)
+		local ok, reason, weapon =
+			CraftingRules.craftWeapon(wallet(1, 0, {}), weaponRecipe(gradeWeights()), {}, "w-fail", rng)
+		assert.equal(ok, false)
+		assert.equal(reason, "HunterLevelTooLow")
+		assert.equal(weapon, nil)
+		assert.equal(calls(), 0)
+
+		local legacyOk, _, legacy = CraftingRules.craftWeapon(
+			wallet(5, 1000, { [101] = 10, [102] = 5, [105] = 1 }),
+			weaponRecipe({ { id = 3, weight = 1 } }),
+			{},
+			"w-legacy",
+			function()
+				return 0.5
+			end
+		)
+		assert.equal(legacyOk, true)
+		assert.equal(legacy.gradeId, 3)
+		assert.truthy(#legacy.affixes >= 1)
 	end)
 end

@@ -10,10 +10,18 @@ local HunterLevelRules = require("../../src/ReplicatedStorage/Shared/Rules/Hunte
 local WeightedRollRules = require("../../src/ReplicatedStorage/Shared/Rules/WeightedRollRules")
 
 local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
-local ARMOR_SLOTS = { "Head", "Torso", "Shoulder", "Hands", "UpperArm", "LowerArm", "Legs", "Feet" }
+local ARMOR_SLOTS = { "Head", "Shoulder", "Torso", "Bracers", "Hands", "Belt", "Legs", "Feet" }
 local BONE_PARTS = { 2001, 2002, 2003, 2004 }
 local ASH_PARTS = { 2105, 2106, 2107, 2108 }
-local ACCESSORY_SLOTS = { "RingL", "RingR", "EarringL", "EarringR", "Necklace" }
+-- Boss 101 drop template -> equip slot for the 14-slot accessory loadout (Ring, Ring, Earring, Necklace, Charm).
+local ACCESSORY_PLAN = {
+	{ templateId = 3001, equipSlot = "RingL" },
+	{ templateId = 3002, equipSlot = "RingR" },
+	{ templateId = 3003, equipSlot = "Earring" },
+	{ templateId = 3005, equipSlot = "Necklace" },
+	{ templateId = 3007, equipSlot = "Charm" },
+}
+local TIER_GROWTH = 1.5
 
 local function readRows(fileName: string): { { [string]: string } }
 	local content = fs.readFile(TABLE_ROOT .. fileName) :: string
@@ -55,6 +63,25 @@ local function queueRng(samples: { number })
 	end
 end
 
+-- Serves `leading` samples first, then 0 forever (deterministic minimum affix rolls after the grade/template draw).
+local function leadThenZero(leading: { number })
+	local index = 0
+	return function()
+		index += 1
+		return leading[index] or 0
+	end
+end
+
+local function affixTotal(instance: any, statKey: string): number
+	local total = 0
+	for _, entry in instance.affixes do
+		if entry.statKey == statKey then
+			total += entry.value
+		end
+	end
+	return total
+end
+
 local function loadM3()
 	local grades = {}
 	local gradeIds = {}
@@ -92,6 +119,8 @@ local function loadM3()
 		weapons[id] = {
 			id = id,
 			weaponType = row.WeaponType,
+			tier = numberField(row, "Tier"),
+			fixedBaseOverrides = { AttackPower = numberField(row, "BaseDamage") },
 			baseDamage = numberField(row, "BaseDamage"),
 			baseCriRate = numberField(row, "BaseCriRate"),
 			craftHunterLv = numberField(row, "CraftHunterLv"),
@@ -116,12 +145,21 @@ local function loadM3()
 	local armorParts = {}
 	for _, row in readRows("ArmorPartDataSheet.txt") do
 		local id = numberField(row, "Id")
+		local tier = numberField(row, "Tier")
+		local scale = TIER_GROWTH ^ (tier - 1)
 		armorParts[id] = {
 			id = id,
 			slot = row.Slot,
 			setId = numberField(row, "SetId"),
+			tier = tier,
+			fixedBaseOverrides = {
+				MaxHP = numberField(row, "BonusHP") / scale,
+				Defense = numberField(row, "BonusDefense") / scale,
+				AttackPower = numberField(row, "BonusDamage") / scale,
+			},
 			unlockHunterLv = numberField(row, "UnlockHunterLv"),
 			bonusHP = numberField(row, "BonusHP"),
+			bonusDefense = numberField(row, "BonusDefense"),
 			bonusDamage = numberField(row, "BonusDamage"),
 			bonusCriRate = numberField(row, "BonusCriRate"),
 			craftGold = numberField(row, "CraftGold"),
@@ -135,6 +173,7 @@ local function loadM3()
 		table.insert(accessories, {
 			id = numberField(row, "Id"),
 			slot = row.Slot,
+			tier = numberField(row, "Tier"),
 			sourceBossId = numberField(row, "SourceBossId"),
 			dropWeight = numberField(row, "DropWeight"),
 			gradeWeights = WeightedRollRules.parseWeightList(row.GradeWeights),
@@ -232,6 +271,13 @@ return function(t: any)
 		end
 
 		assert.truthy(#data.accessories >= 5)
+		local charmCount = 0
+		for _, accessory in data.accessories do
+			if accessory.slot == "Charm" then
+				charmCount += 1
+			end
+		end
+		assert.truthy(charmCount >= 2, "Charm templates")
 		for _, accessory in data.accessories do
 			assert.truthy(data.bosses[accessory.sourceBossId], "boss " .. tostring(accessory.sourceBossId))
 			assert.truthy(accessory.dropWeight > 0)
@@ -257,6 +303,10 @@ return function(t: any)
 		local rng = queueRng({
 			sampleForId(dropWeights, 3001),
 			sampleForId(template.gradeWeights, 5),
+			-- Mythic Ring: four distinct random affixes drawn in pool order, then AttackPower and CritRate rolls.
+			0,
+			0,
+			0,
 			0,
 			0,
 			0,
@@ -267,9 +317,12 @@ return function(t: any)
 		assert.equal(drop.gradeId, 5)
 		assert.equal(drop.slot, "Ring")
 		local mult = data.grades[5].equipStatMult
-		assert.equal(drop.damage, math.floor(template.damageMin * mult + 0.5))
-		assert.equal(drop.hp, math.floor(template.hpMin * mult + 0.5))
-		assert.near(drop.criRate, template.criRateMin * mult, 1e-6)
+		assert.equal(#drop.affixes, 4)
+		assert.equal(drop.damage, math.floor(8 * mult + 0.5))
+		assert.equal(drop.hp, 0)
+		assert.near(drop.criRate, 0.02 * (1 + 0.25 * 4), 1e-6)
+		assert.equal(affixTotal(drop, "MoveSpeed"), 2)
+		assert.equal(affixTotal(drop, "EnclosureGoldRate"), 2)
 	end)
 
 	t.test("grows from a starter common build into a mythic hybrid with boss accessories", function()
@@ -287,6 +340,7 @@ return function(t: any)
 			armorTemplates[id] = {
 				bonusDamage = part.bonusDamage,
 				bonusHP = part.bonusHP,
+				bonusDefense = part.bonusDefense,
 				bonusCriRate = part.bonusCriRate,
 			}
 		end
@@ -326,9 +380,9 @@ return function(t: any)
 
 		local function craftWeapon(id: number, gradeId: number, uid: string)
 			local recipe = data.weapons[id]
-			local rng = queueRng({ sampleForId(recipe.craftGradeWeights, gradeId) })
+			local rng = leadThenZero({ sampleForId(recipe.craftGradeWeights, gradeId) })
 			local ok, nextWallet, instance =
-				CraftingRules.craftWeapon(wallet, recipe, data.defaultGradeWeights, uid, rng)
+				CraftingRules.craftWeapon(wallet, recipe, data.defaultGradeWeights, uid, rng, gradeMults)
 			assert.equal(ok, true, tostring(nextWallet))
 			assert.equal(instance.gradeId, gradeId)
 			assert.equal(instance.templateId, id)
@@ -340,9 +394,9 @@ return function(t: any)
 		local function craftArmor(id: number, gradeId: number, uid: string)
 			local recipe = data.armorParts[id]
 			assert.truthy(HunterLevelRules.isUnlocked(wallet.hunterLevel, recipe.unlockHunterLv))
-			local rng = queueRng({ sampleForId(recipe.craftGradeWeights, gradeId) })
+			local rng = leadThenZero({ sampleForId(recipe.craftGradeWeights, gradeId) })
 			local ok, nextWallet, instance =
-				CraftingRules.craftArmor(wallet, recipe, data.defaultGradeWeights, uid, rng)
+				CraftingRules.craftArmor(wallet, recipe, data.defaultGradeWeights, uid, rng, gradeMults)
 			assert.equal(ok, true, tostring(nextWallet))
 			assert.equal(instance.gradeId, gradeId)
 			assert.equal(instance.slot, recipe.slot)
@@ -355,9 +409,14 @@ return function(t: any)
 		local commonWeapon = craftWeapon(1001, 1, "starter-greatsword")
 		local starter = statsFor(1, { weapon = commonWeapon, armor = {}, accessories = {} })
 		local starterHp, starterDamage = HunterLevelRules.getBaseStats(1, data.hunterLevels)
-		assert.equal(starter.damage, starterDamage + data.weapons[1001].baseDamage * data.grades[1].equipStatMult)
+		-- Common weapon at zero RNG: fixed AttackPower = sheet BaseDamage * 0.9, plus one random CritRate line.
+		assert.deepEqual(
+			commonWeapon.affixes[1],
+			{ statKey = "AttackPower", value = math.floor(data.weapons[1001].baseDamage * 0.9 + 0.5), isFixed = true }
+		)
+		assert.equal(starter.damage, starterDamage + commonWeapon.affixes[1].value)
 		assert.equal(starter.hp, starterHp)
-		assert.equal(starter.criRate, data.weapons[1001].baseCriRate)
+		assert.near(starter.criRate, 0.05 + affixTotal(commonWeapon, "CritRate"), 1e-9)
 
 		local expToLevel5 = 0
 		local expectedPoints = 0
@@ -413,33 +472,35 @@ return function(t: any)
 		for _, accessory in data.accessories do
 			table.insert(dropWeights, { id = accessory.id, weight = accessory.dropWeight })
 		end
-		local wanted = { 3001, 3002, 3003, 3004, 3005 }
 		local samples = {}
-		for _, templateId in wanted do
+		for _, plan in ACCESSORY_PLAN do
 			local gradeWeights = nil
 			for _, accessory in data.accessories do
-				if accessory.id == templateId then
+				if accessory.id == plan.templateId then
 					gradeWeights = accessory.gradeWeights
 				end
 			end
-			table.insert(samples, sampleForId(dropWeights, templateId))
+			table.insert(samples, sampleForId(dropWeights, plan.templateId))
 			table.insert(samples, sampleForId(gradeWeights, 1))
-			table.insert(samples, 0)
-			table.insert(samples, 0)
-			table.insert(samples, 0)
 		end
-		local rng = queueRng(samples)
+		-- Template/grade samples are interleaved with zero-RNG affix rolls, so serve them per drop.
+		local sampleIndex = 0
 		local equipped = {}
-		for index, templateId in wanted do
-			local ok, drop =
-				AccessoryDropRules.rollBossDrop(101, data.accessories, gradeMults, "acc-" .. tostring(templateId), rng)
+		for _, plan in ACCESSORY_PLAN do
+			local rng = leadThenZero({ samples[sampleIndex + 1], samples[sampleIndex + 2] })
+			sampleIndex += 2
+			local ok, drop = AccessoryDropRules.rollBossDrop(
+				101,
+				data.accessories,
+				gradeMults,
+				"acc-" .. tostring(plan.templateId),
+				rng
+			)
 			assert.equal(ok, true)
-			assert.equal(drop.templateId, templateId)
+			assert.equal(drop.templateId, plan.templateId)
 			assert.equal(drop.gradeId, 1)
-			assert.truthy(drop.damage > 0)
-			assert.truthy(drop.hp > 0)
-			assert.truthy(drop.criRate > 0)
-			equipped[ACCESSORY_SLOTS[index]] = drop
+			assert.equal(#drop.affixes, 1)
+			equipped[plan.equipSlot] = drop
 		end
 
 		local loadout = { weapon = mythicWeapon, armor = hybridArmor, accessories = equipped }
@@ -447,8 +508,12 @@ return function(t: any)
 		assert.equal(valid, true)
 		assert.equal(reason, nil)
 		local crowned = statsFor(5, loadout)
-		assertHigher(assert, hybrid, crowned, "accessories")
+		-- Zero-RNG Common accessories: Ring/Ring/Necklace roll AttackPower (+8 each); Earring/Charm roll Enclosure (+1).
+		assert.truthy(crowned.damage >= hybrid.damage + 24)
+		assert.equal(crowned.stages.EnclosureGoldRate.totalPoints, 2)
+		assert.truthy(crowned.hp >= hybrid.hp)
+		assert.truthy(crowned.criRate >= hybrid.criRate)
 		assert.truthy(crowned.damage == crowned.damage and crowned.damage < math.huge)
-		assert.truthy(crowned.criRate <= 1)
+		assert.truthy(crowned.criRate <= 0.8)
 	end)
 end

@@ -51,7 +51,9 @@ export type ArmorCatalogEntry = {
 	slot: CraftingRules.ArmorSlot,
 	setId: number,
 	nameKey: string,
+	tier: number,
 	bonusHP: number,
+	bonusDefense: number,
 	bonusDamage: number,
 	bonusCriRate: number,
 	recipe: CraftingRules.ArmorRecipe,
@@ -104,11 +106,11 @@ local WEAPON_TYPES: { [string]: boolean } = {
 
 local ARMOR_SLOTS: { [string]: boolean } = {
 	Head = true,
-	Torso = true,
 	Shoulder = true,
+	Torso = true,
+	Bracers = true,
 	Hands = true,
-	UpperArm = true,
-	LowerArm = true,
+	Belt = true,
 	Legs = true,
 	Feet = true,
 }
@@ -117,7 +119,12 @@ local ACCESSORY_SLOTS: { [string]: boolean } = {
 	Ring = true,
 	Earring = true,
 	Necklace = true,
+	Charm = true,
 }
+
+-- Mirrors EquipmentAffixRules tier scaling (1.5^(tier-1)). Sheet base stats are final per-tier values, so they are
+-- normalized back to Tier-1 bases before being handed to rollAffixes as fixed-stat overrides.
+local TIER_GROWTH = 1.5
 
 local SET_BONUS_STATS: { [string]: boolean } = {
 	DamagePct = true,
@@ -138,12 +145,18 @@ local SKILL_SCOPES: { [string]: boolean } = {
 }
 
 local SKILL_STATS: { [string]: boolean } = {
-	AttackSpeedPct = true,
-	ChargeTimeReducePct = true,
-	DamagePct = true,
+	Skill1Unlock = true,
+	Skill1MoveDistPct = true,
+	Skill1CooldownReducePct = true,
+	Skill1DamagePct = true,
+	Skill2Unlock = true,
+	Skill2RangePct = true,
+	Skill2CooldownReducePct = true,
+	Skill2DamagePct = true,
 	DodgeCooldownReducePct = true,
-	CriRateAdd = true,
-	GaugeGainPct = true,
+	PartBreakPct = true,
+	StunPct = true,
+	MagicFindPct = true,
 }
 
 local COST_TYPES: { [string]: boolean } = {
@@ -181,6 +194,26 @@ local function readNonNegative(row: { [string]: string }, key: string): number?
 		return nil
 	end
 	return value
+end
+
+local function readOptionalPositiveInt(row: { [string]: string }, key: string, default: number): number?
+	local raw = row[key]
+	if raw == nil or raw == "" then
+		return default
+	end
+	return readPositiveInt(row, key)
+end
+
+local function readOptionalNonNegative(row: { [string]: string }, key: string, default: number): number?
+	local raw = row[key]
+	if raw == nil or raw == "" then
+		return default
+	end
+	return readNonNegative(row, key)
+end
+
+local function normalizedBase(value: number, tier: number): number
+	return value / (TIER_GROWTH ^ (tier - 1))
 end
 
 local function nonEmpty(value: any): string?
@@ -277,6 +310,8 @@ local function parseWeapon(row: { [string]: string }): WeaponCatalogEntry?
 		recipe = {
 			id = id,
 			weaponType = typedWeapon,
+			tier = tier,
+			fixedBaseOverrides = if baseDamage > 0 then { AttackPower = normalizedBase(baseDamage, tier) } else nil,
 			craftHunterLv = craftHunterLv,
 			craftGold = craftGold,
 			craftMats = craftMats,
@@ -293,16 +328,20 @@ local function parseArmor(row: { [string]: string }): ArmorCatalogEntry?
 	end
 	local id = readPositiveInt(row, "Id")
 	local setId = readPositiveInt(row, "SetId")
+	local tier = readOptionalPositiveInt(row, "Tier", 1)
 	local unlockHunterLv = readPositiveInt(row, "UnlockHunterLv")
 	local bonusHP = readNonNegative(row, "BonusHP")
+	local bonusDefense = readOptionalNonNegative(row, "BonusDefense", 0)
 	local bonusDamage = readNonNegative(row, "BonusDamage")
 	local bonusCriRate = readNonNegative(row, "BonusCriRate")
 	local craftGold = readNonNegative(row, "CraftGold")
 	if
 		id == nil
 		or setId == nil
+		or tier == nil
 		or unlockHunterLv == nil
 		or bonusHP == nil
+		or bonusDefense == nil
 		or bonusDamage == nil
 		or bonusCriRate == nil
 		or craftGold == nil
@@ -315,18 +354,32 @@ local function parseArmor(row: { [string]: string }): ArmorCatalogEntry?
 		return nil
 	end
 	local typedSlot = slot :: CraftingRules.ArmorSlot
+	local overrides: { [string]: number } = {}
+	if bonusHP > 0 then
+		overrides.MaxHP = normalizedBase(bonusHP, tier)
+	end
+	if bonusDefense > 0 then
+		overrides.Defense = normalizedBase(bonusDefense, tier)
+	end
+	if bonusDamage > 0 then
+		overrides.AttackPower = normalizedBase(bonusDamage, tier)
+	end
 	return {
 		id = id,
 		slot = typedSlot,
 		setId = setId,
 		nameKey = nameKey,
+		tier = tier,
 		bonusHP = bonusHP,
+		bonusDefense = bonusDefense,
 		bonusDamage = bonusDamage,
 		bonusCriRate = bonusCriRate,
 		recipe = {
 			id = id,
 			slot = typedSlot,
 			setId = setId,
+			tier = tier,
+			fixedBaseOverrides = overrides :: any,
 			unlockHunterLv = unlockHunterLv,
 			craftGold = craftGold,
 			craftMats = craftMats,
@@ -368,6 +421,7 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 		return nil
 	end
 	local id = readPositiveInt(row, "Id")
+	local tier = readOptionalPositiveInt(row, "Tier", 1)
 	local sourceBossId = readPositiveInt(row, "SourceBossId")
 	local dropWeight = readFinite(row, "DropWeight")
 	local damageMin = readFinite(row, "DamageMin")
@@ -378,6 +432,7 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 	local criRateMax = readFinite(row, "CriRateMax")
 	if
 		id == nil
+		or tier == nil
 		or sourceBossId == nil
 		or dropWeight == nil
 		or dropWeight <= 0
@@ -398,6 +453,7 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 		id = id,
 		slot = slot :: AccessoryDropRules.AccessoryTemplateSlot,
 		nameKey = nameKey,
+		tier = tier,
 		sourceBossId = sourceBossId,
 		dropWeight = dropWeight,
 		gradeWeights = gradeWeights,
@@ -425,6 +481,7 @@ local function parseSkillNode(row: { [string]: string }): SkillNodeCatalogEntry?
 	local valuePerRank = readFinite(row, "ValuePerRank")
 	local maxRank = readPositiveInt(row, "MaxRank")
 	local prereqNodeId = readNonNegativeInt(row, "PrereqNodeId")
+	local unlockHunterLv = readOptionalPositiveInt(row, "UnlockHunterLv", 1)
 	local baseCost = readNonNegative(row, "BaseCost")
 	local costGrowth = readFinite(row, "CostGrowth")
 	if
@@ -432,6 +489,7 @@ local function parseSkillNode(row: { [string]: string }): SkillNodeCatalogEntry?
 		or valuePerRank == nil
 		or maxRank == nil
 		or prereqNodeId == nil
+		or unlockHunterLv == nil
 		or baseCost == nil
 		or costGrowth == nil
 	then
@@ -445,6 +503,7 @@ local function parseSkillNode(row: { [string]: string }): SkillNodeCatalogEntry?
 		valuePerRank = valuePerRank,
 		maxRank = maxRank,
 		prereqNodeId = prereqNodeId,
+		unlockHunterLv = unlockHunterLv,
 		costType = costType :: "Gold" | "SkillPoint",
 		baseCost = baseCost,
 		costGrowth = costGrowth,
@@ -577,6 +636,7 @@ function EquipmentTableLoader.build(tables: EquipmentTablesInput): LoadedEquipme
 		armorTemplatesById[id] = {
 			bonusDamage = entry.bonusDamage,
 			bonusHP = entry.bonusHP,
+			bonusDefense = entry.bonusDefense,
 			bonusCriRate = entry.bonusCriRate,
 		}
 	end

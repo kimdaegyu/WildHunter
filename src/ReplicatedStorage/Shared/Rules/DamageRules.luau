@@ -13,6 +13,7 @@ export type HitContext = {
 	critMultiplier: number?,
 	targetDefense: number?,
 	targetHasIFrame: boolean?,
+	defenseConstant: number?,
 }
 
 export type HitResult = {
@@ -23,6 +24,10 @@ export type HitResult = {
 
 local DEFAULT_CRIT_MULTIPLIER = 1.5
 local DEFENSE_CONSTANT = 100
+
+local function finitePositive(value: number?): boolean
+	return type(value) == "number" and value == value and value > 0 and value < math.huge
+end
 
 function DamageRules.calculateHit(ctx: HitContext): HitResult
 	if ctx.targetHasIFrame then
@@ -40,8 +45,9 @@ function DamageRules.calculateHit(ctx: HitContext): HitResult
 	local isCrit = ctx.isCritical == true
 	local critMult = if isCrit then math.max(1, ctx.critMultiplier or DEFAULT_CRIT_MULTIPLIER) else 1
 	local defense = math.max(0, ctx.targetDefense or 0)
+	local k = if finitePositive(ctx.defenseConstant) then ctx.defenseConstant :: number else DEFENSE_CONSTANT
 
-	local mitigation = DEFENSE_CONSTANT / (DEFENSE_CONSTANT + defense)
+	local mitigation = k / (k + defense)
 	local raw = attack * motion * idleMult * weakMult * critMult * mitigation
 	local finalDamage = if raw > 0 then math.max(1, math.floor(raw + 0.5)) else 0
 

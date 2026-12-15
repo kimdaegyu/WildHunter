@@ -8,11 +8,14 @@ local BigNumberRules = if script then require((script.Parent :: any).BigNumberRu
 local WeightedRollRules = if script
 	then require((script.Parent :: any).WeightedRollRules)
 	else loadModule("./WeightedRollRules")
+local EquipmentAffixRules = if script
+	then require((script.Parent :: any).EquipmentAffixRules)
+	else loadModule("./EquipmentAffixRules")
 
 local CraftingRules = {}
 
 export type WeaponType = "Greatsword" | "Hammer" | "DualBlades" | "Staff"
-export type ArmorSlot = "Head" | "Torso" | "Shoulder" | "Hands" | "UpperArm" | "LowerArm" | "Legs" | "Feet"
+export type ArmorSlot = "Head" | "Shoulder" | "Torso" | "Bracers" | "Hands" | "Belt" | "Legs" | "Feet"
 
 export type MaterialCost = {
 	itemId: number,
@@ -28,6 +31,8 @@ export type CraftWalletState = {
 export type WeaponRecipe = {
 	id: number,
 	weaponType: WeaponType,
+	tier: number?,
+	fixedBaseOverrides: { [EquipmentAffixRules.ContinuousStatKey]: number }?,
 	craftHunterLv: number,
 	craftGold: number,
 	craftMats: { MaterialCost },
@@ -38,6 +43,8 @@ export type ArmorRecipe = {
 	id: number,
 	slot: ArmorSlot,
 	setId: number,
+	tier: number?,
+	fixedBaseOverrides: { [EquipmentAffixRules.ContinuousStatKey]: number }?,
 	unlockHunterLv: number,
 	craftGold: number,
 	craftMats: { MaterialCost },
@@ -49,6 +56,7 @@ export type WeaponInstance = {
 	templateId: number,
 	weaponType: WeaponType,
 	gradeId: number,
+	affixes: { EquipmentAffixRules.AffixEntry }?,
 }
 
 export type ArmorInstance = {
@@ -57,6 +65,7 @@ export type ArmorInstance = {
 	slot: ArmorSlot,
 	setId: number,
 	gradeId: number,
+	affixes: { EquipmentAffixRules.AffixEntry }?,
 }
 
 local function trimSegment(segment: string): string
@@ -150,12 +159,30 @@ local function rollGrade(
 	return WeightedRollRules.roll(weights, rng)
 end
 
+local function rollGearAffixes(
+	slot: EquipmentAffixRules.RollSlotKey,
+	gradeId: number,
+	tier: number?,
+	fixedBaseOverrides: { [EquipmentAffixRules.ContinuousStatKey]: number }?,
+	gradeStatMultById: { [number]: number }?,
+	rng: () -> number
+): { EquipmentAffixRules.AffixEntry }
+	return EquipmentAffixRules.rollAffixes({
+		slot = slot,
+		gradeId = gradeId,
+		tier = tier or 1,
+		gradeStatMultById = gradeStatMultById,
+		fixedBaseOverrides = fixedBaseOverrides,
+	}, rng)
+end
+
 function CraftingRules.craftWeapon(
 	wallet: CraftWalletState,
 	recipe: WeaponRecipe,
 	defaultGradeWeights: { WeightedRollRules.WeightedEntry },
 	uid: string,
-	rng: () -> number
+	rng: () -> number,
+	gradeStatMultById: { [number]: number }?
 ): (boolean, CraftWalletState | string, WeaponInstance?)
 	local affordable, reason = CraftingRules.canCraft(wallet, recipe.craftHunterLv, recipe.craftGold, recipe.craftMats)
 	if not affordable then
@@ -171,6 +198,14 @@ function CraftingRules.craftWeapon(
 			templateId = recipe.id,
 			weaponType = recipe.weaponType,
 			gradeId = gradeId,
+			affixes = rollGearAffixes(
+				"Weapon",
+				gradeId,
+				recipe.tier,
+				recipe.fixedBaseOverrides,
+				gradeStatMultById,
+				rng
+			),
 		}
 end
 
@@ -179,7 +214,8 @@ function CraftingRules.craftArmor(
 	recipe: ArmorRecipe,
 	defaultGradeWeights: { WeightedRollRules.WeightedEntry },
 	uid: string,
-	rng: () -> number
+	rng: () -> number,
+	gradeStatMultById: { [number]: number }?
 ): (boolean, CraftWalletState | string, ArmorInstance?)
 	local affordable, reason = CraftingRules.canCraft(wallet, recipe.unlockHunterLv, recipe.craftGold, recipe.craftMats)
 	if not affordable then
@@ -196,6 +232,14 @@ function CraftingRules.craftArmor(
 			slot = recipe.slot,
 			setId = recipe.setId,
 			gradeId = gradeId,
+			affixes = rollGearAffixes(
+				recipe.slot,
+				gradeId,
+				recipe.tier,
+				recipe.fixedBaseOverrides,
+				gradeStatMultById,
+				rng
+			),
 		}
 end
 

@@ -6,7 +6,7 @@ local EquipmentStatsRules = require("../../src/ReplicatedStorage/Shared/Rules/Eq
 return function(t: any)
 	local assert = t.assert
 
-	local ARMOR_SLOTS = { "Head", "Torso", "Shoulder", "Hands", "UpperArm", "LowerArm", "Legs", "Feet" }
+	local ARMOR_SLOTS = { "Head", "Shoulder", "Torso", "Bracers", "Hands", "Belt", "Legs", "Feet" }
 
 	local function armorPiece(uid: string, templateId: number, slot: string, setId: number, gradeId: number?)
 		return {
@@ -77,6 +77,8 @@ return function(t: any)
 		end
 		assert.falsy(EquipmentStatsRules.isValidArmorSlot("Ring"))
 		assert.falsy(EquipmentStatsRules.isValidArmorSlot("Cape"))
+		assert.falsy(EquipmentStatsRules.isValidArmorSlot("UpperArm"))
+		assert.falsy(EquipmentStatsRules.isValidArmorSlot("LowerArm"))
 
 		local armor = {}
 		for index, slot in ARMOR_SLOTS do
@@ -96,7 +98,7 @@ return function(t: any)
 		armor.Head = nil
 		local unknown: any = emptyLoadout()
 		unknown.armor = {
-			Belt = armorPiece("belt", 1, "Belt", 1, 1),
+			UpperArm = armorPiece("legacy", 1, "UpperArm", 1, 1),
 		}
 		local unknownOk, unknownReason = EquipmentStatsRules.validateLoadout(unknown)
 		assert.equal(unknownOk, false)
@@ -112,15 +114,22 @@ return function(t: any)
 		assert.truthy(EquipmentStatsRules.canEquipAccessoryInSlot("RingR", other))
 		assert.falsy(EquipmentStatsRules.canEquipAccessoryInSlot("Necklace", ring))
 		assert.falsy(EquipmentStatsRules.canEquipAccessoryInSlot("RingL", earring))
-		assert.truthy(EquipmentStatsRules.canEquipAccessoryInSlot("EarringL", earring))
+		assert.truthy(EquipmentStatsRules.canEquipAccessoryInSlot("Earring", earring))
 		assert.truthy(EquipmentStatsRules.canEquipAccessoryInSlot("Necklace", necklace))
+		local charm = accessory("charm", "Charm", 0, 0, 0)
+		assert.truthy(EquipmentStatsRules.canEquipAccessoryInSlot("Charm", charm))
+		assert.falsy(EquipmentStatsRules.canEquipAccessoryInSlot("Earring", charm))
+		assert.falsy(EquipmentStatsRules.canEquipAccessoryInSlot("Charm", earring))
+		assert.truthy(EquipmentStatsRules.isValidAccessoryEquipSlot("Charm"))
+		assert.falsy(EquipmentStatsRules.isValidAccessoryEquipSlot("EarringL"))
+		assert.falsy(EquipmentStatsRules.isValidAccessoryEquipSlot("EarringR"))
 
 		local loadout = emptyLoadout()
 		loadout.accessories = {
 			RingL = ring,
 			RingR = other,
-			EarringL = earring,
-			EarringR = accessory("ear-2", "Earring", 1, 1, 0.01),
+			Earring = earring,
+			Charm = charm,
 			Necklace = necklace,
 		}
 		local ok, reason = EquipmentStatsRules.validateLoadout(loadout)
@@ -162,10 +171,10 @@ return function(t: any)
 		}, 2, 2, 4, 0.125))
 
 		-- Flat damage 10 + 20 + 16 + 10 = 56. (1 + 0.25) * 2 * 4 = 560.
-		-- Crit uses the weapon base rate once, then grade-scaled armor crit.
+		-- Crit: 0.05 base + 0.25 weapon + 0.125 armor + 0.125 accessories + 0.125 set + 0.125 skill = 0.80 cap.
 		assert.equal(stats.damage, 560)
 		assert.equal(stats.hp, 190)
-		assert.equal(stats.criRate, 0.75)
+		assert.near(stats.criRate, 0.8, 1e-9)
 		assert.equal(stats.partBreakMult, 1.5)
 		assert.equal(stats.stunMult, 1.25)
 		assert.equal(stats.critDamageAdd, 0)
@@ -208,7 +217,7 @@ return function(t: any)
 		})
 		assert.equal(stats.damage, 125)
 		assert.equal(stats.hp, 420)
-		assert.equal(stats.criRate, 0.125)
+		assert.near(stats.criRate, 0.175, 1e-9)
 		assert.equal(stats.partBreakMult, 1.5)
 		assert.equal(stats.stunMult, 1)
 		assert.equal(stats.critDamageAdd, 0)
@@ -286,7 +295,7 @@ return function(t: any)
 			armorSets = {},
 			skillCriRateAdd = 0.5,
 		})
-		assert.equal(clamped.criRate, 1)
+		assert.equal(clamped.criRate, 0.8)
 
 		local drained = EquipmentStatsRules.computeTotalStats({
 			hunterBaseDamage = 0,
@@ -316,5 +325,309 @@ return function(t: any)
 		assert.truthy(scaled.damage == scaled.damage)
 		assert.truthy(scaled.damage < math.huge)
 		assert.truthy(scaled.damage <= BigNumberRules.MAX_CAP)
+	end)
+
+	local function affixed(uid: string, slot: string, setId: number, affixes: { any }, gradeId: number?)
+		local piece: any = armorPiece(uid, 1, slot, setId, gradeId)
+		piece.affixes = affixes
+		return piece
+	end
+
+	local function affixedAccessory(uid: string, slot: string, affixes: { any })
+		return {
+			uid = uid,
+			templateId = 3001,
+			slot = slot,
+			gradeId = 1,
+			affixes = affixes,
+		}
+	end
+
+	local function plainInput(loadout: any, armorSets: any?)
+		return {
+			hunterBaseDamage = 10,
+			hunterBaseHP = 100,
+			loadout = loadout,
+			weaponTemplates = { [9] = { baseDamage = 48, baseCriRate = 0.08 } },
+			armorTemplates = {},
+			gradeStatMultById = { [1] = 1, [2] = 2 },
+			armorSets = armorSets or {},
+		}
+	end
+
+	local function fullFourteenSlotLoadout()
+		local loadout: any = emptyLoadout()
+		loadout.weapon = {
+			uid = "w",
+			templateId = 9,
+			weaponType = "Greatsword",
+			gradeId = 1,
+			affixes = {
+				{ statKey = "AttackPower", value = 30, isFixed = true },
+				{ statKey = "CritRate", value = 0.05, isFixed = false },
+				{ statKey = "Focus", value = 1, isFixed = false },
+			},
+		}
+		loadout.armor = {
+			Head = affixed("h", "Head", 1, {
+				{ statKey = "Defense", value = 20, isFixed = true },
+				{ statKey = "Focus", value = 1, isFixed = false },
+			}),
+			Shoulder = affixed("s", "Shoulder", 1, {
+				{ statKey = "Defense", value = 20, isFixed = true },
+				{ statKey = "MaxHP", value = 40, isFixed = false },
+			}),
+			Torso = affixed("t", "Torso", 1, {
+				{ statKey = "MaxHP", value = 100, isFixed = true },
+				{ statKey = "Defense", value = 30, isFixed = true },
+				{ statKey = "SkillHealBonus", value = 1, isFixed = false },
+			}),
+			Bracers = affixed("br", "Bracers", 1, {
+				{ statKey = "EvadeDistance", value = 1, isFixed = false },
+				{ statKey = "Defense", value = 10, isFixed = false },
+			}),
+			Hands = affixed("ha", "Hands", 1, {
+				{ statKey = "AttackPower", value = 20, isFixed = true },
+				{ statKey = "CritRate", value = 0.03, isFixed = false },
+			}),
+			Belt = affixed("be", "Belt", 1, {
+				{ statKey = "EnergyGain", value = 1, isFixed = false },
+				{ statKey = "MaxHP", value = 50, isFixed = false },
+			}),
+			Legs = affixed("l", "Legs", 1, {
+				{ statKey = "MaxHP", value = 80, isFixed = true },
+				{ statKey = "Defense", value = 20, isFixed = true },
+				{ statKey = "MoveSpeed", value = 1, isFixed = false },
+			}),
+			Feet = affixed("f", "Feet", 1, {
+				{ statKey = "MoveSpeed", value = 1, isFixed = true },
+				{ statKey = "Defense", value = 10, isFixed = false },
+			}),
+		}
+		loadout.accessories = {
+			Necklace = affixedAccessory("n", "Necklace", {
+				{ statKey = "AttackPower", value = 15, isFixed = false },
+				{ statKey = "EnclosureGoldRate", value = 1, isFixed = false },
+			}),
+			Earring = affixedAccessory("e", "Earring", {
+				{ statKey = "EnclosureGoldRate", value = 1, isFixed = false },
+				{ statKey = "DummyMasteryRate", value = 1, isFixed = false },
+			}),
+			RingL = affixedAccessory("rl", "Ring", {
+				{ statKey = "CritRate", value = 0.02, isFixed = false },
+				{ statKey = "MoveSpeed", value = 1, isFixed = false },
+			}),
+			RingR = affixedAccessory("rr", "Ring", {
+				{ statKey = "AttackPower", value = 10, isFixed = false },
+			}),
+			Charm = affixedAccessory("c", "Charm", {
+				{ statKey = "Focus", value = 1, isFixed = false },
+				{ statKey = "DummyMasteryRate", value = 1, isFixed = false },
+			}),
+		}
+		return loadout
+	end
+
+	t.test("aggregates continuous and staged hybrid stats across all 14 slots", function()
+		local loadout = fullFourteenSlotLoadout()
+		local valid, reason = EquipmentStatsRules.validateLoadout(loadout)
+		assert.equal(valid, true)
+		assert.equal(reason, nil)
+
+		local stats = EquipmentStatsRules.computeTotalStats(plainInput(loadout))
+		-- Attack: 10 hunter + 30 weapon + 20 hands + 15 necklace + 10 ring.
+		assert.equal(stats.damage, 85)
+		-- HP: 100 hunter + 40 + 100 + 50 + 80.
+		assert.equal(stats.hp, 370)
+		-- Defense: 20 + 20 + 30 + 10 + 20 + 10.
+		assert.equal(stats.defense, 110)
+		assert.near(stats.defenseDmgMult, 250 / 360, 1e-9)
+		-- Crit: 0.05 base + 0.05 weapon + 0.03 hands + 0.02 ring.
+		assert.near(stats.criRate, 0.15, 1e-9)
+
+		assert.equal(stats.stages.Focus.totalPoints, 3)
+		assert.equal(stats.stages.Focus.effectiveLevel, 3)
+		assert.equal(stats.stages.Focus.excessPoints, 0)
+		assert.equal(stats.stages.Focus.maxPerkActive, true)
+		assert.near(stats.stages.Focus.effectValue, 0.30, 1e-9)
+		assert.equal(stats.stages.MoveSpeed.totalPoints, 3)
+		assert.near(stats.stages.MoveSpeed.effectValue, 0.18, 1e-9)
+		assert.equal(stats.stages.EvadeDistance.effectiveLevel, 1)
+		assert.equal(stats.stages.EnergyGain.effectiveLevel, 1)
+		assert.equal(stats.stages.SkillHealBonus.effectiveLevel, 1)
+		assert.equal(stats.stages.EnclosureGoldRate.totalPoints, 2)
+		assert.near(stats.stages.EnclosureGoldRate.effectValue, 0.20, 1e-9)
+		assert.equal(stats.stages.DummyMasteryRate.totalPoints, 2)
+		assert.equal(stats.stages.DummyMasteryRate.maxLevel, 5)
+		assert.deepEqual(stats.activeSets, { [1] = 8 })
+	end)
+
+	t.test("clamps staged stats at their stage cap and reports excess points", function()
+		local loadout: any = emptyLoadout()
+		loadout.accessories = {
+			Charm = affixedAccessory("c", "Charm", { { statKey = "Focus", value = 4, isFixed = false } }),
+			Earring = affixedAccessory("e", "Earring", {
+				{ statKey = "EnclosureGoldRate", value = 2, isFixed = false },
+			}),
+			Necklace = affixedAccessory("n", "Necklace", {
+				{ statKey = "EnclosureGoldRate", value = 6, isFixed = false },
+				{ statKey = "Focus", value = 1, isFixed = false },
+			}),
+		}
+		local stats = EquipmentStatsRules.computeTotalStats(plainInput(loadout))
+		assert.equal(stats.stages.Focus.totalPoints, 5)
+		assert.equal(stats.stages.Focus.effectiveLevel, 3)
+		assert.equal(stats.stages.Focus.excessPoints, 2)
+		assert.equal(stats.stages.Focus.maxPerkActive, true)
+		assert.near(stats.stages.Focus.effectValue, 0.30, 1e-9)
+		assert.equal(stats.stages.EnclosureGoldRate.totalPoints, 8)
+		assert.equal(stats.stages.EnclosureGoldRate.effectiveLevel, 5)
+		assert.equal(stats.stages.EnclosureGoldRate.excessPoints, 3)
+		assert.near(stats.stages.EnclosureGoldRate.effectValue, 0.50, 1e-9)
+		assert.equal(stats.stages.MoveSpeed.totalPoints, 0)
+		assert.equal(stats.stages.MoveSpeed.effectValue, 0)
+	end)
+
+	t.test("hard-caps crit rate at 0.80 after skill and set crit and honors overrides", function()
+		local loadout: any = emptyLoadout()
+		loadout.weapon = {
+			uid = "w",
+			templateId = 9,
+			weaponType = "Staff",
+			gradeId = 1,
+			affixes = { { statKey = "CritRate", value = 0.25, isFixed = false } },
+		}
+		loadout.accessories = {
+			RingL = affixedAccessory("a", "Ring", { { statKey = "CritRate", value = 0.25, isFixed = false } }),
+			RingR = affixedAccessory("b", "Ring", { { statKey = "CritRate", value = 0.25, isFixed = false } }),
+		}
+		local input: any = plainInput(loadout)
+		input.skillCriRateAdd = 0.2
+		local capped = EquipmentStatsRules.computeTotalStats(input)
+		assert.equal(capped.criRate, 0.8)
+
+		-- 0.05 base + 0.75 affixes = 0.80 exactly before skill crit would push it over.
+		input.skillCriRateAdd = nil
+		local atCap = EquipmentStatsRules.computeTotalStats(input)
+		assert.near(atCap.criRate, 0.8, 1e-9)
+
+		input.baseCritRate = 0
+		input.critRateCap = 0.5
+		local custom = EquipmentStatsRules.computeTotalStats(input)
+		assert.equal(custom.criRate, 0.5)
+		input.critRateCap = nil
+		input.baseCritRate = 0
+		input.skillCriRateAdd = -2
+		local floored = EquipmentStatsRules.computeTotalStats(input)
+		assert.equal(floored.criRate, 0)
+	end)
+
+	t.test("applies Defense diminishing returns with K=250 and a custom constant", function()
+		local loadout: any = emptyLoadout()
+		loadout.armor = {
+			Torso = affixed("t", "Torso", 1, { { statKey = "Defense", value = 250, isFixed = true } }),
+		}
+		local stats = EquipmentStatsRules.computeTotalStats(plainInput(loadout))
+		assert.equal(stats.defense, 250)
+		assert.equal(stats.defenseDmgMult, 0.5)
+
+		local input: any = plainInput(loadout)
+		input.defenseConstantK = 750
+		local custom = EquipmentStatsRules.computeTotalStats(input)
+		assert.equal(custom.defenseDmgMult, 0.75)
+
+		local naked = EquipmentStatsRules.computeTotalStats(plainInput(emptyLoadout()))
+		assert.equal(naked.defense, 0)
+		assert.equal(naked.defenseDmgMult, 1)
+		assert.equal(naked.stages.Focus.totalPoints, 0)
+		assert.equal(naked.stages.Focus.effectValue, 0)
+		assert.near(naked.criRate, 0.05, 1e-9)
+	end)
+
+	t.test("falls back to template stats for legacy gear without affixes", function()
+		local loadout: any = emptyLoadout()
+		loadout.weapon = { uid = "w", templateId = 9, weaponType = "Greatsword", gradeId = 2 }
+		loadout.armor = {
+			Head = armorPiece("h", 1, "Head", 1, 2),
+			Belt = affixed("be", "Belt", 1, {}, 2),
+		}
+		loadout.accessories = {
+			RingL = accessory("ring", "Ring", 3, 4, 0.0625),
+		}
+		local input: any = plainInput(loadout)
+		input.armorTemplates = {
+			[1] = { bonusDamage = 5, bonusHP = 20, bonusDefense = 30, bonusCriRate = 0.01 },
+		}
+		local stats = EquipmentStatsRules.computeTotalStats(input)
+		-- Damage: 10 hunter + 48*2 weapon + (5*2)*2 armor (Head + empty-affix Belt) + 3 ring.
+		assert.equal(stats.damage, 10 + 96 + 20 + 3)
+		-- HP: 100 hunter + (20*2)*2 armor + 4 ring.
+		assert.equal(stats.hp, 100 + 80 + 4)
+		-- Defense: (30*2)*2 armor.
+		assert.equal(stats.defense, 120)
+		assert.near(stats.defenseDmgMult, 250 / 370, 1e-9)
+		-- Crit: 0.05 base + 0.08 weapon + (0.01*2)*2 armor + 0.0625 ring.
+		assert.near(stats.criRate, 0.05 + 0.08 + 0.04 + 0.0625, 1e-9)
+
+		-- A legacy template with no BonusDefense still resolves.
+		input.armorTemplates = { [1] = { bonusDamage = 0, bonusHP = 0, bonusCriRate = 0 } }
+		assert.equal(EquipmentStatsRules.computeTotalStats(input).defense, 0)
+	end)
+
+	t.test("preserves 4+4 set bonuses on affix-rolled gear", function()
+		local armor: any = {}
+		for index, slot in ARMOR_SLOTS do
+			armor[slot] = affixed(
+				"p" .. tostring(index),
+				slot,
+				if index <= 4 then 1 else 2,
+				{ { statKey = "AttackPower", value = 10, isFixed = false } }
+			)
+		end
+		local loadout: any = emptyLoadout()
+		loadout.armor = armor
+		local stats = EquipmentStatsRules.computeTotalStats(plainInput(loadout, {
+			[1] = { id = 1, set2Stat = "DamagePct", set2Value = 0.25, set4Stat = "PartBreakPct", set4Value = 0.5 },
+			[2] = { id = 2, set2Stat = "CriRateAdd", set2Value = 0.125, set4Stat = "StunPct", set4Value = 0.25 },
+		}))
+		-- (10 hunter + 8 * 10) * 1.25 set-1 damage.
+		assert.equal(stats.damage, 112.5)
+		assert.equal(stats.partBreakMult, 1.5)
+		assert.equal(stats.stunMult, 1.25)
+		assert.near(stats.criRate, 0.175, 1e-9)
+		assert.deepEqual(stats.activeSets, { [1] = 4, [2] = 4 })
+	end)
+
+	t.test("preserves 4+2+2 set bonuses on affix-rolled gear and scales HP by set percent", function()
+		local armor: any = {}
+		local setByIndex = { 1, 1, 1, 1, 2, 2, 3, 3 }
+		for index, slot in ARMOR_SLOTS do
+			armor[slot] = affixed("q" .. tostring(index), slot, setByIndex[index], {
+				{ statKey = "MaxHP", value = 10, isFixed = false },
+				{ statKey = "Defense", value = 5, isFixed = false },
+			})
+		end
+		local loadout: any = emptyLoadout()
+		loadout.armor = armor
+		local stats = EquipmentStatsRules.computeTotalStats(plainInput(loadout, {
+			[1] = { id = 1, set2Stat = "DamagePct", set2Value = 0.25, set4Stat = "PartBreakPct", set4Value = 0.5 },
+			[2] = { id = 2, set2Stat = "HPPct", set2Value = 0.5, set4Stat = "StunPct", set4Value = 0.25 },
+			[3] = {
+				id = 3,
+				set2Stat = "CriRateAdd",
+				set2Value = 0.125,
+				set4Stat = "CritDamageAdd",
+				set4Value = 0.5,
+			},
+		}))
+		-- (100 hunter + 8 * 10) * 1.5 = 270 HP; Defense stays unscaled by sets.
+		assert.equal(stats.hp, 270)
+		assert.equal(stats.defense, 40)
+		assert.equal(stats.damage, 12.5)
+		assert.equal(stats.partBreakMult, 1.5)
+		assert.equal(stats.stunMult, 1)
+		assert.equal(stats.critDamageAdd, 0)
+		assert.near(stats.criRate, 0.175, 1e-9)
+		assert.deepEqual(stats.activeSets, { [1] = 4, [2] = 2, [3] = 2 })
 	end)
 end

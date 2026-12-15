@@ -1,5 +1,7 @@
 --!strict
--- Loadout validation and the unified hunter / weapon / armor / accessory stat resolver.
+-- Loadout validation and the unified hunter / weapon / armor / accessory hybrid stat resolver (14 slots).
+-- Gear with rolled `affixes` is aggregated through EquipmentAffixRules; legacy gear (no affixes) falls back to
+-- its fixed catalog template stats so migrated saves never drop to 0.
 -- Set bonuses apply once at 2 pieces and once at 4 pieces, including 4+4 and 4+2+2 hybrids.
 -- Damage multipliers go through BigNumberRules so mastery scales stay finite up to 1e250.
 
@@ -9,11 +11,14 @@ local CraftingRules = if script then require((script.Parent :: any).CraftingRule
 local AccessoryDropRules = if script
 	then require((script.Parent :: any).AccessoryDropRules)
 	else loadModule("./AccessoryDropRules")
+local EquipmentAffixRules = if script
+	then require((script.Parent :: any).EquipmentAffixRules)
+	else loadModule("./EquipmentAffixRules")
 
 local EquipmentStatsRules = {}
 
 export type ArmorSlot = CraftingRules.ArmorSlot
-export type AccessoryEquipSlot = "RingL" | "RingR" | "EarringL" | "EarringR" | "Necklace"
+export type AccessoryEquipSlot = "RingL" | "RingR" | "Earring" | "Charm" | "Necklace"
 
 export type Loadout = {
 	weapon: CraftingRules.WeaponInstance?,
@@ -46,6 +51,7 @@ export type WeaponTemplateStats = {
 export type ArmorTemplateStats = {
 	bonusDamage: number,
 	bonusHP: number,
+	bonusDefense: number?,
 	bonusCriRate: number,
 }
 
@@ -60,7 +66,12 @@ export type TotalStatsInput = {
 	skillDamageMult: number?,
 	skillCriRateAdd: number?,
 	masteryDamageMult: number?,
+	baseCritRate: number?,
+	critRateCap: number?,
+	defenseConstantK: number?,
 }
+
+export type StageMap = { [EquipmentAffixRules.StagedStatKey]: EquipmentAffixRules.StageSummary }
 
 export type TotalStats = {
 	damage: number,
@@ -71,30 +82,37 @@ export type TotalStats = {
 	critDamageAdd: number,
 	dodgeCooldownReduceAdd: number,
 	activeSets: { [number]: number },
+	defense: number,
+	defenseDmgMult: number,
+	stages: StageMap,
 }
 
-local ARMOR_SLOTS: { ArmorSlot } = { "Head", "Torso", "Shoulder", "Hands", "UpperArm", "LowerArm", "Legs", "Feet" }
+local ARMOR_SLOTS: { ArmorSlot } = { "Head", "Shoulder", "Torso", "Bracers", "Hands", "Belt", "Legs", "Feet" }
 
 local ARMOR_SLOT_SET: { [string]: boolean } = {
 	Head = true,
-	Torso = true,
 	Shoulder = true,
+	Torso = true,
+	Bracers = true,
 	Hands = true,
-	UpperArm = true,
-	LowerArm = true,
+	Belt = true,
 	Legs = true,
 	Feet = true,
 }
 
-local ACCESSORY_EQUIP_SLOTS: { AccessoryEquipSlot } = { "RingL", "RingR", "EarringL", "EarringR", "Necklace" }
+local ACCESSORY_EQUIP_SLOTS: { AccessoryEquipSlot } = { "RingL", "RingR", "Earring", "Charm", "Necklace" }
 
 local ACCESSORY_TEMPLATE_BY_EQUIP: { [string]: string } = {
 	RingL = "Ring",
 	RingR = "Ring",
-	EarringL = "Earring",
-	EarringR = "Earring",
+	Earring = "Earring",
+	Charm = "Charm",
 	Necklace = "Necklace",
 }
+
+local DEFAULT_BASE_CRIT = 0.05
+local DEFAULT_CRIT_CAP = 0.80
+local DEFAULT_DEFENSE_K = 250
 
 local function isFiniteNumber(value: any): boolean
 	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
@@ -102,6 +120,10 @@ end
 
 function EquipmentStatsRules.isValidArmorSlot(slot: string): boolean
 	return type(slot) == "string" and ARMOR_SLOT_SET[slot] == true
+end
+
+function EquipmentStatsRules.isValidAccessoryEquipSlot(slot: string): boolean
+	return type(slot) == "string" and ACCESSORY_TEMPLATE_BY_EQUIP[slot] ~= nil
 end
 
 function EquipmentStatsRules.canEquipAccessoryInSlot(
@@ -170,6 +192,18 @@ local function optionalMultiplier(value: number?): number
 	return value
 end
 
+local function finiteOrZero(value: any): number
+	if isFiniteNumber(value) then
+		return value
+	end
+	return 0
+end
+
+local function hasAffixes(item: { affixes: { EquipmentAffixRules.AffixEntry }? }): boolean
+	local affixes = item.affixes
+	return type(affixes) == "table" and #affixes > 0
+end
+
 type BonusBucket = {
 	damagePct: number,
 	hpPct: number,
@@ -223,34 +257,59 @@ local function collectSetBonuses(activeSets: { [number]: number }, armorSets: { 
 	return bucket
 end
 
+local function resolveBaseCrit(value: number?): number
+	if not isFiniteNumber(value) then
+		return DEFAULT_BASE_CRIT
+	end
+	return math.max(0, value :: number)
+end
+
+local function resolveCritCap(value: number?): number
+	if not isFiniteNumber(value) or (value :: number) <= 0 then
+		return DEFAULT_CRIT_CAP
+	end
+	return math.min(1, value :: number)
+end
+
 function EquipmentStatsRules.computeTotalStats(input: TotalStatsInput): TotalStats
 	local loadout = input.loadout
 	local activeSets = EquipmentStatsRules.resolveSetCounts(loadout.armor)
 	local bonuses = collectSetBonuses(activeSets, input.armorSets)
 
-	local flatDamage = if isFiniteNumber(input.hunterBaseDamage) then input.hunterBaseDamage else 0
-	local flatHp = if isFiniteNumber(input.hunterBaseHP) then input.hunterBaseHP else 0
-	local criRate = 0
+	local flatDamage = finiteOrZero(input.hunterBaseDamage)
+	local flatHp = finiteOrZero(input.hunterBaseHP)
+	local legacyDefense = 0
+	local legacyCrit = 0
+	local affixLists: { { EquipmentAffixRules.AffixEntry } } = {}
 
 	local weapon = loadout.weapon
 	if weapon ~= nil then
-		local template = input.weaponTemplates[weapon.templateId]
-		local mult = gradeMultiplier(input.gradeStatMultById, weapon.gradeId)
-		if template ~= nil then
-			flatDamage += template.baseDamage * mult
-			criRate += template.baseCriRate
+		if hasAffixes(weapon) then
+			table.insert(affixLists, weapon.affixes :: { EquipmentAffixRules.AffixEntry })
+		else
+			local template = input.weaponTemplates[weapon.templateId]
+			local mult = gradeMultiplier(input.gradeStatMultById, weapon.gradeId)
+			if template ~= nil then
+				flatDamage += template.baseDamage * mult
+				legacyCrit += template.baseCriRate
+			end
 		end
 	end
 
 	for _, slot in ARMOR_SLOTS do
 		local piece = loadout.armor[slot]
 		if piece ~= nil then
-			local template = input.armorTemplates[piece.templateId]
-			local mult = gradeMultiplier(input.gradeStatMultById, piece.gradeId)
-			if template ~= nil then
-				flatDamage += template.bonusDamage * mult
-				flatHp += template.bonusHP * mult
-				criRate += template.bonusCriRate * mult
+			if hasAffixes(piece) then
+				table.insert(affixLists, piece.affixes :: { EquipmentAffixRules.AffixEntry })
+			else
+				local template = input.armorTemplates[piece.templateId]
+				local mult = gradeMultiplier(input.gradeStatMultById, piece.gradeId)
+				if template ~= nil then
+					flatDamage += template.bonusDamage * mult
+					flatHp += template.bonusHP * mult
+					legacyDefense += finiteOrZero(template.bonusDefense) * mult
+					legacyCrit += template.bonusCriRate * mult
+				end
 			end
 		end
 	end
@@ -258,28 +317,50 @@ function EquipmentStatsRules.computeTotalStats(input: TotalStatsInput): TotalSta
 	for _, slot in ACCESSORY_EQUIP_SLOTS do
 		local item = loadout.accessories[slot]
 		if item ~= nil then
-			flatDamage += item.damage
-			flatHp += item.hp
-			criRate += item.criRate
+			if hasAffixes(item) then
+				table.insert(affixLists, item.affixes :: { EquipmentAffixRules.AffixEntry })
+			else
+				flatDamage += finiteOrZero(item.damage)
+				flatHp += finiteOrZero(item.hp)
+				legacyCrit += finiteOrZero(item.criRate)
+			end
 		end
 	end
 
-	criRate += bonuses.criRate + (input.skillCriRateAdd or 0)
+	-- Affix crit is summed uncapped here (base 0, cap 1); the real base/cap apply after skill + set bonuses.
+	local aggregated = EquipmentAffixRules.aggregateAffixes(affixLists, flatDamage, flatHp, {
+		baseCritRate = 0,
+		critRateCap = 1,
+		defenseConstantK = input.defenseConstantK,
+	})
+	local defense = aggregated.defense + legacyDefense
+	if not isFiniteNumber(defense) or defense < 0 then
+		defense = 0
+	end
+
+	local baseCrit = resolveBaseCrit(input.baseCritRate)
+	local critCap = resolveCritCap(input.critRateCap)
+	local criRate = baseCrit + aggregated.critRate + legacyCrit + bonuses.criRate + (input.skillCriRateAdd or 0)
 	if not isFiniteNumber(criRate) or criRate < 0 then
 		criRate = 0
-	elseif criRate > 1 then
-		criRate = 1
+	elseif criRate > critCap then
+		criRate = critCap
 	end
 
 	local skillMult = optionalMultiplier(input.skillDamageMult)
 	local masteryMult = optionalMultiplier(input.masteryDamageMult)
-	local damage = BigNumberRules.mul(flatDamage, 1 + bonuses.damagePct)
+	local damage = BigNumberRules.mul(aggregated.attackPower, 1 + bonuses.damagePct)
 	damage = BigNumberRules.mul(damage, skillMult)
 	damage = BigNumberRules.mul(damage, masteryMult)
-	local hpScale = flatHp * (1 + bonuses.hpPct)
+	local hpScale = aggregated.maxHP * (1 + bonuses.hpPct)
 	local hp = math.floor(hpScale + 0.5)
 	if not isFiniteNumber(hp) or hp < 0 then
 		hp = 0
+	end
+
+	local defenseK = input.defenseConstantK
+	if not isFiniteNumber(defenseK) or (defenseK :: number) <= 0 then
+		defenseK = DEFAULT_DEFENSE_K
 	end
 
 	return {
@@ -291,6 +372,9 @@ function EquipmentStatsRules.computeTotalStats(input: TotalStatsInput): TotalSta
 		critDamageAdd = bonuses.critDamage,
 		dodgeCooldownReduceAdd = bonuses.dodgeCooldownReduce,
 		activeSets = activeSets,
+		defense = defense,
+		defenseDmgMult = EquipmentAffixRules.computeDefenseMultiplier(defense, defenseK),
+		stages = aggregated.stages,
 	}
 end
 

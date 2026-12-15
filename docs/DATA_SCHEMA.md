@@ -51,10 +51,20 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 - **Combat Prefab Folder Mode & Swarm Stress Test (Phase 4.7)**:
   - `UseTempCombatPrefabs=false` *(boolean; `false` uses official `ServerStorage/Prefabs/{StageN, UserWeapon, MonsterWeapon}` hierarchy; `true` legacy Temp fallback only)*
   - `TempSwarmTestCount=0` *(number; `0` = use `DungeonDataSheet.MobPool` normally; `1..150` = override B1F swarm count for Studio 100+ mob performance testing with mixed melee + projectile mobs)*
-- **Hack-and-Slash Full-Combo & Field Tempo (TASK-059..062)**:
+- **Hack-and-Slash Full-Combo, Field Tempo & Special Lifesteal (TASK-059..065)**:
   - `FieldKillSkillCooldownReduceSec=0.5` *(seconds shaved off remaining `Skill1` & `Skill2` cooldowns per field normal mob kill; never triggers in Boss Arena)*
   - `FieldMobHitstopSec=0.025` *(short crisp hitstop cap for field normal mob hits so wide AoE cleaves keep momentum while Boss hits retain full `WeaponMoveDataSheet.HitstopSec`)*
   - `FieldCleaveMaxTargetsWide=16` *(max simultaneous field mob targets hit by wide AoE slots `Skill2` and `Special`; normal swings remain `8`)*
+  - `LifestealMaxHealPctOfMaxHp=0.3` *(max fraction of attacker's `MaxHealth` healed across a single `Special` activation; per-tick cap is `(MaxHealth * LifestealMaxHealPctOfMaxHp) / HitCount`)*
+- **Diablo 14-Slot Hybrid 11-Stat Loot & Inventory Tuning (TASK-068..073)**:
+  - `BaseCritRate=0.05` *(hunter innate crit probability before equipment)*
+  - `CritRateCap=0.80` *(hard cap on final CritRate; `BaseCritMultiplier=1.5` remains fixed)*
+  - `DefenseConstantK=250` *(diminishing-return defense constant: `DmgMult = K / (K + Defense)`)*
+  - `EquipInventoryMaxTotal=200` *(total stored weapons + armors + accessories cap to protect DataStore size during Diablo farming)*
+  - `OverhealShieldRatio=0.50`, `OverhealShieldMaxPctOfMaxHp=0.25`, `OverhealShieldDurationSec=8` *(`SkillHealBonus` Lv.3 MAX perk temporary shield)*
+  - `EvadePostSpeedBonus=0.15`, `EvadePostSpeedDurationSec=1.5` *(`EvadeDistance` Lv.3 MAX perk post-roll haste)*
+  - `EnergyPassivePerSec=2.0`, `CombatStateTimeoutSec=5.0` *(`EnergyGain` Lv.3 MAX perk in-combat energy regen)*
+  - `FieldMobEquipDropChance=0.12`, `BossEquipDropCount=2` *(Diablo field & boss gear drop pacing)*
 
 ---
 
@@ -91,12 +101,12 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 
 ---
 
-### 4. `WeaponMoveDataSheet.xlsx` (MHW-Precision Combos, Charges, Tackle, Hitstop & Impacts)
+### 4. `WeaponMoveDataSheet.xlsx` (MHW-Precision Combos, Charges, Hitstop, Impacts & Special Lifesteal)
 | Column | Type | Example | Notes |
 |---|---|---|---|
-| `Id` | int (PK) | `10101` | Move ID |
+| `Id` | int (PK) | `10101` | Move ID *(33 active rows across 4 weapons; legacy Greatsword Tackle `Id=10110` removed in `TASK-064`)* |
 | `WeaponType` | enum | `Greatsword` | Weapon class |
-| `MoveSlot` | enum | `Normal1` / `Normal2` / `Normal3` / `Charge1` / `Charge2` / `Charge3` / `Tackle` / `Special` / `Skill1` / `Skill2` | Action binding (`Charge3` = True Charged Slash; `Tackle` = Greatsword Shoulder Tackle) |
+| `MoveSlot` | enum | `Normal1` / `Normal2` / `Normal3` / `Charge1` / `Charge2` / `Charge3` / `Special` / `Skill1` / `Skill2` | Action binding (`Charge3` = Greatsword True Charged Slash; `Tackle` removed in `TASK-064` and ignored if present) |
 | `MotionValue` | number | `1.35` | Damage multiplier |
 | `StunDamage` | number | `15` | Flat/scaled Stun accumulation |
 | `KnockdownDamage` | number | `20` | Knockdown accumulation |
@@ -125,7 +135,7 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `HitboxRange` | number | `11.5` | `10` | Forward reach in studs |
 | `HitboxWidthDeg` | number | `110` | `90` | Cone angle (deg) for `Arc` or width (studs) for `Box`/`Line` |
 | `HitCount` | int | `3` | `1` | Multi-hit count per attack sequence (e.g., 3-hit advancing whirlwind every `0.333s`, DualBlades flurries, True Charged Slash). Each tick (`hitIndex = 1..HitCount`) re-evaluates overlapped boss part at live position (`attackSerial` validated on server; 1 part per tick) |
-| `SuperArmorStartSec` | number | `0.05` | `0` | Window start granting immunity to `Hitstun`/`Launch`/`Knockdown` (e.g., `Tackle`) |
+| `SuperArmorStartSec` | number | `0.05` | `0` | Window start granting immunity to `Hitstun`/`Launch`/`Knockdown` (retained for future hyper-armor moves) |
 | `SuperArmorEndSec` | number | `0.42` | `0` | Window end for super-armor |
 | `SuperArmorDmgMult` | number | `0.50` | `1.0` | Incoming damage multiplier while in super-armor (`0.5` = 50% dmg taken) |
 | `HitstopSec` | number | `0.09` | `0.03` | Attacker/target hit-freeze duration on connect (amplified on weak point) |
@@ -133,70 +143,70 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `ImpactType` | enum | `Light` / `Heavy` / `Launch` / `Knockdown` | `Light` | Reaction inflicted on field mobs / PVP targets |
 | `KnockbackDist` | number | `8.0` | `0` | Horizontal knockback studs inflicted on non-super-armored targets |
 | `LaunchHeight` | number | `4.5` | `0` | Vertical launch height studs on `Launch` impact |
-| `CancelToSlots` | list | `Dodge;Tackle;Skill1;Skill2;Special` | `Dodge` | Semicolon-delimited valid cancel targets. `Dodge` / `Tackle` open at `DodgeCancelSec`; `Skill1` / `Skill2` / `Special` open unconditionally right at `HitEndSec` (configured on `Normal3`, max-charge `Charge3`/`Charge2`, `Skill1`, `Skill2`, and `Special`) |
+| `CancelToSlots` | list | `Dodge;Skill1;Skill2;Special` | `Dodge` | Semicolon-delimited valid cancel targets. `Dodge` opens unconditionally at `DodgeCancelSec`. `Skill1` / `Skill2` / `Special` open at `HitEndSec` using the **Hybrid Hit-Confirm rule (`TASK-067`)**: unconditional on `Skill1` (gap-closer exception), and **hit-confirmed only** on `Normal3`, max-charge (`Charge3`/`Charge2`), `Skill2`, and `Special` |
+| `LifestealPct` | number | `0.1` | `0` | Fraction (`0..1`) healed on accepted, non-evaded `Special` hits (`0.1` on all 4 weapons' `Special` rows, `0` on others). Based on **actual HP lost** (`sum(min(remainingHp, incomingDamage)) * LifestealPct`; overkill excluded; Boss/PVP use actual HP drop; Training Dummy uses resolved swing damage), capped per tick by `MaxHealth * LifestealMaxHealPctOfMaxHp / HitCount` and `MaxHealth - Health` (`TASK-064..065`) |
 
 ---
 
-### 5. `SkillTreeDataSheet.xlsx`
+### 5. `SkillTreeDataSheet.xlsx` (Non-Overlapping Active Skill Unlock & Specialization — `TASK-070`)
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Id` | int (PK) | `1` | Node ID |
-| `WeaponType` | enum | `All` / `Greatsword` / `Hammer` / `DualBlades` / `Staff` | Scope |
-| `NameKey` | locKey | `SkillTree.QuickCharge.Name` | Localization key |
-| `StatType` | enum | `AttackSpeedPct` / `ChargeTimeReducePct` / `DamagePct` / `DodgeCooldownReducePct` / `CriRateAdd` / `GaugeGainPct` | Modifier target |
-| `ValuePerRank` | number | `0.05` | Effect per rank |
-| `MaxRank` | int | `5` | Max node rank |
-| `PrereqNodeId` | int | `0` | `0` = root node |
+| `WeaponType` | enum | `All` *(primary)* / `Greatsword` / `Hammer` / `DualBlades` / `Staff` | Default `All` so hunters freely swap dropped weapons without re-unlocking skills |
+| `NameKey` | locKey | `SkillTree.Skill1Unlock.Name` | Localization key |
+| `StatType` | enum | `Skill1Unlock` / `Skill1MoveDistPct` / `Skill1CooldownReducePct` / `Skill1DamagePct` / `Skill2Unlock` / `Skill2RangePct` / `Skill2CooldownReducePct` / `Skill2DamagePct` / `DodgeCooldownReducePct` / `PartBreakPct` / `StunPct` / `MagicFindPct` | Zero overlap with the 11 equipment stats (`AttackPower`, `CritRate`, `Focus`, `MaxHP`, `Defense`, `MoveSpeed`, `EvadeDistance`, `EnergyGain`, `SkillHealBonus`, `EnclosureGoldRate`, `DummyMasteryRate`) |
+| `ValuePerRank` | number | `0.06` | Effect per rank (`1` for unlock nodes) |
+| `MaxRank` | int | `5` | Max node rank (`1` for unlock nodes) |
+| `PrereqNodeId` | int | `0` | `0` = root node (e.g., `Skill1MoveDistPct` requires `Skill1Unlock`) |
+| `UnlockHunterLv` | int | `2` | Required Hunter Level (`1` default if omitted; `Skill1Unlock=2`, `Skill2Unlock=4`) |
 | `CostType` | enum | `Gold` / `SkillPoint` | Upgrade currency |
-| `BaseCost` | number | `1000` | Rank 1 cost |
-| `CostGrowth` | number | `2.5` | Cost multiplier per rank |
+| `BaseCost` | number | `1` | Rank 1 cost |
+| `CostGrowth` | number | `1` | Cost multiplier per rank |
 
 ---
 
-### 6. `ArmorPartDataSheet.xlsx` (8 Parts)
+### 6. `ArmorPartDataSheet.xlsx` (8 Parts — Slot Identity `TASK-068..069`)
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Id` | int (PK) | `2001` | Part ID |
-| `Slot` | enum | `Head` / `Torso` / `Shoulder` / `Hands` / `UpperArm` / `LowerArm` / `Legs` / `Feet` | Exact 8 armor parts |
+| `Slot` | enum | `Head` / `Shoulder` / `Torso` / `Bracers` / `Hands` / `Belt` / `Legs` / `Feet` | Exact 8 armor parts (`Bracers` replaces legacy `LowerArm`; `Belt` replaces legacy `UpperArm`) |
 | `SetId` | int (FK) | `1` | Links to `ArmorSetDataSheet.Id` |
 | `NameKey` | locKey | `Armor.BoneHead.Name` | Localization key |
-| `UnlockHunterLv` | int | `3` | Hunter Level required to craft |
-| `CraftGradeWeights` | list | `1:50;2:30;3:14;4:5;5:1` | `GradeId:Weight` rolled on craft (blank -> fallback to `GradeDataSheet.DefaultRollWeight`) |
-| `BonusHP` | number | `120` | Base HP (multiplied by rolled `Grade.EquipStatMult`) |
-| `BonusDamage` | number | `15` | Flat Damage |
-| `BonusCriRate` | number | `0.01` | Bonus Crit Rate |
-| `CraftGold` | number | `800` | Gold cost |
-| `CraftMats` | list | `101:4;105:1` | `ItemId:Count` |
+| `Tier` | int | `1` | Progression tier (used to scale Diablo affix ranges; default `1` if omitted) |
+| `UnlockHunterLv` | int | `3` | Hunter Level required for target crafting |
+| `CraftGradeWeights` | list | `1:50;2:30;3:14;4:5;5:1` | `GradeId:Weight` rolled on target craft / drop |
+| `BonusHP` | number | `120` | Base HP template reference (for fixed `MaxHP` slots: `Torso`, `Legs`) |
+| `BonusDefense` | number | `35` | Base Defense template reference (for fixed `Defense` slots: `Head`, `Shoulder`, `Torso`, `Legs`; optional fallback derived from `BonusHP` if omitted) |
+| `BonusDamage` | number | `15` | Base AttackPower reference (for fixed `AttackPower` slot: `Hands`) |
+| `BonusCriRate` | number | `0.01` | Legacy/reference crit value |
+| `CraftGold` | number | `800` | Target crafting Gold cost |
+| `CraftMats` | list | `101:4;105:1` | `ItemId:Count` (materials refunded by Dismantle) |
 
 ---
 
-### 7. `ArmorSetDataSheet.xlsx` (2-Set & 4-Set Bonuses)
+### 7. `ArmorSetDataSheet.xlsx` (2-Set & 4-Set Bonuses — Retained)
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Id` | int (PK) | `1` | Set ID |
 | `NameKey` | locKey | `ArmorSet.BoneHunter.Name` | Localization key |
 | `Set2Stat` | enum | `DamagePct` / `HPPct` / `CriRateAdd` / `PartBreakPct` / `StunPct` | 2-piece bonus stat |
 | `Set2Value` | number | `0.15` | 2-piece bonus magnitude |
-| `Set4Stat` | enum | `DamagePct` / `DodgeCooldownReducePct` / `CritDamageAdd` | 4-piece bonus stat |
+| `Set4Stat` | enum | `DamagePct` / `DodgeCooldownReducePct` / `PartBreakPct` / `StunPct` | 4-piece bonus stat |
 | `Set4Value` | number | `0.35` | 4-piece bonus magnitude |
 
 ---
 
-### 8. `AccessoryDataSheet.xlsx` (5 Boss-Drop Slots)
+### 8. `AccessoryDataSheet.xlsx` (5 Slots: Necklace, Earring, Ring1/2, Charm — `TASK-068..069`)
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Id` | int (PK) | `3001` | Accessory template ID |
-| `Slot` | enum | `Ring` / `Earring` / `Necklace` | `Ring` fits `RingL`/`RingR`; `Earring` fits `EarringL`/`EarringR` |
+| `Slot` | enum | `Necklace` / `Earring` / `Ring` / `Charm` | `Ring` fits `RingL`/`RingR`; `Earring` fits single `Earring` slot; `Charm` fits `Charm` (staged skill-point finisher slot) |
 | `NameKey` | locKey | `Acc.WyvernRing.Name` | Localization key |
-| `GradeWeights` | list | `1:45;2:30;3:15;4:8;5:2` | `GradeId:Weight` rolled on Boss kill (`GradeDataSheet.Id`) |
+| `Tier` | int | `1` | Progression tier for affix scaling (default `1` if omitted) |
+| `GradeWeights` | list | `1:45;2:30;3:15;4:8;5:2` | `GradeId:Weight` rolled on drop / target craft |
 | `SourceBossId` | int (FK) | `101` | Links to `MonsterDataSheet.Id` |
 | `DropWeight` | number | `25` | Relative drop weight among boss's accessory pool |
-| `DamageMin` | number | `20` | Base rolled Damage min (scaled by rolled `Grade.EquipStatMult`) |
-| `DamageMax` | number | `35` | Rolled Damage max |
-| `HPMin` | number | `80` | Rolled HP min |
-| `HPMax` | number | `150` | Rolled HP max |
-| `CriRateMin` | number | `0.02` | Rolled CriRate min |
-| `CriRateMax` | number | `0.05` | Rolled CriRate max |
+| `DamageMin` .. `CriRateMax` | number | — | Legacy roll bounds retained for backwards compatibility; Schema v5 instances store rolled `affixes` directly |
 
 ---
 
@@ -308,15 +318,19 @@ Bosses use the `HumanoidRigDescription` single-skinned-mesh rig (`docs/ASSET_SPE
 
 ---
 
-### 12. `DungeonDataSheet.xlsx` (Vertical B1F–B15F)
+### 12. `DungeonDataSheet.xlsx` (Slot-Instanced B1F–B15F)
+*Note (`TASK-056..058`)*: Legacy `OriginY` column was removed. Loaded floor configs carry `originY = 0`; runtime instances resolve their vertical height from the creator's Lobby fence slot via `DungeonLayoutRules.originYForSlot(slotIndex) = -500 * slotIndex` (e.g., Slot 1 → `-500`, Slot 3 → `-1500`). On a 500-stud deck, the entrance portal sits at `z = +210`, boss entrance at `z = +30` (`PortalToBossDist = 180`), and arena center at `z = -59` (for sheet `BossArenaDiameter = 150`, radius `75`) or `z = -84` (for code default `200`, radius `100`). Perimeter borders are built at runtime as four 30-stud-high, 10-stud-thick `Part` walls (`Grass` for Forest/Mossy biomes, `Rock` otherwise).
+
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Floor` | int (PK) | `1` .. `15` | `1` = B1F, ..., `15` = B15F |
 | `NameKey` | locKey | `Dungeon.Floor1.Name` | Localization key |
 | `UnlockHunterLv` | int | `1` | Required Hunter Level |
-| `OriginY` | number | `-500` | Vertical Y origin (`-500 * Floor`, 500-stud spacing) |
-| `MaxPlayers` | int | `4` | Max concurrent players |
-| `MobPool` | list | `1:10;2:6` | `MonsterId:Count` active field mobs |
+| `MaxPlayers` | int | `4` | Max concurrent players when `EntryMode = Party` (`Solo` caps at `1`) |
+| `EntryMode` | enum | `Solo` / `Party` | Session access mode (loader also accepts Korean aliases `개인용` / `파티용`; current sheet: B1F `Solo`, B2F–B15F `Party`) |
+| `BossArenaDiameter` | number | `150` | Circular boss arena diameter in studs (current sheet `150` on all 15 floors; layout code fallback `200`) |
+| `PortalToBossDist` | number | `180` | Distance in studs from warp entrance portal (`z = +210`) to boss-area entrance (`z = +30`) |
+| `MobPool` | list | `1:10;2:6` | `MonsterId:Count` active field mobs (spawned in 5–7 mob packs) |
 | `MobRespawnSec` | number | `5` | Field mob respawn delay |
 | `BossMonsterId` | int (FK) | `101` | Floor Boss `MonsterDataSheet.Id` |
 | `BossRespawnSec` | number | `30` | Boss respawn delay after kill |
@@ -425,6 +439,38 @@ export type ProfileStoredCage = {
   - Blocked players cannot enter any Dungeon floor and cannot toggle 1F Lobby PVP to `On`.
 - **Migration `v3 -> v4`**:
   - Preserves all v3 fields untouched, sets `schemaVersion = 4`, initializes `carryingCage = nil` (if absent), `cageInventory = {}` (if absent), and keeps `locked = nil` on existing entries.
+
+### Schema v5 Contract (`TASK-069` — 14-Slot Diablo Affixes & Slot Alignment)
+```luau
+export type EquipmentStatKey =
+	"AttackPower"
+	| "CritRate"
+	| "Focus"
+	| "MaxHP"
+	| "Defense"
+	| "MoveSpeed"
+	| "EvadeDistance"
+	| "EnergyGain"
+	| "SkillHealBonus"
+	| "EnclosureGoldRate"
+	| "DummyMasteryRate"
+
+export type ProfileAffix = {
+	statKey: EquipmentStatKey,
+	value: number,        -- continuous flat/decimal OR positive integer stage points (1..2)
+	isFixed: boolean?,    -- true for slot-guaranteed fixed stat; nil/false for rolled random affix
+}
+```
+- **Extended Gear Instances (`schemaVersion = 5`)**:
+  - `ProfileWeapon`, `ProfileArmor`, and `ProfileAccessory` all gain `affixes: { ProfileAffix }?` (compact array of fixed + random rolled affixes; max 8 entries).
+  - `ProfileArmor.slot` updates to `"Head" | "Shoulder" | "Torso" | "Bracers" | "Hands" | "Belt" | "Legs" | "Feet"`.
+  - `ProfileAccessory.slot` updates to `"Necklace" | "Earring" | "Ring" | "Charm"`; `equippedAccessories` keys become `"Necklace" | "Earring" | "RingL" | "RingR" | "Charm"`. Legacy `damage / hp / criRate` fields on `ProfileAccessory` remain optional (`number?`) or hydrated into `affixes` during migration.
+- **Migration `v4 -> v5` (Zero-Loss Deterministic Upgrade)**:
+  - Sets `schemaVersion = 5`.
+  - Remaps armor slots: `UpperArm -> Belt`, `LowerArm -> Bracers` in both `armors` entries and `equippedArmor` map.
+  - Remaps accessory slots: `equippedAccessories.EarringL -> Earring`; `equippedAccessories.EarringR` is safely unequipped (item remains in `accessories` inventory).
+  - Hydrates legacy `ProfileAccessory` (`damage`/`hp`/`criRate`) into `affixes` when `affixes == nil`; legacy weapons/armors with `affixes == nil` fall back cleanly to template fixed stats until newly dropped/crafted.
+  - Resets obsolete `skillRanks` keys if needed (refunding spent `skillPoints` cleanly on `SkillTree` overhaul so existing test/player profiles never lose Skill Points).
 
 ---
 

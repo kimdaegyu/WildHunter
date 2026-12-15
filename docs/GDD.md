@@ -87,9 +87,9 @@ A single **5-Grade** hierarchy applies consistently across **Tamed Pen Beasts**,
 | `5` | **Mythic** | 신화 | Endgame chase tier (highest Pen gold & combat stats) |
 
 - **Tamed Pen Beasts**: When the player opens a ready Capture Cage to claim/tame it, both the beast species and its **Grade (1–5)** are rolled. Grade multiplies passive Gold/sec (`PenGoldPerSec × Grade.PenGoldMult`) and drives visual aura/UI framing.
-- **Weapons & Armor (Crafting Roll)**: Every time a player crafts a Weapon or Armor part, its **Grade (1–5)** is randomly rolled using `CraftGradeWeights` (driving Mythic-chase replayability and material sinks).
-- **Accessories (Boss Drop Roll)**: Boss kills drop Accessories with a randomly rolled **Grade (1–5)** (`GradeWeights`) plus rolled combat stats (`Damage`, `HP`, `CriRate`) multiplied by `Grade.EquipStatMult`.
-- **Instance Storage**: Tamed beasts, weapons, armor parts, and accessories are stored as individual instances carrying `{ templateId, gradeId, ... }`.
+- **Weapons & Armor (Field/Boss Drops + Target Crafting Reroll)**: Dungeon field mobs and bosses directly drop 5-Grade Weapons, Armor parts, and Accessories with Diablo-style rolled affixes (Slot Identity). Crafting remains available as a **target-slot reroll / pity sink** consuming Gold and dismantled materials to roll a specific slot/set piece with fresh Grade (1–5) and affixes.
+- **Accessories (5 Slots: Necklace, Earring, Ring1, Ring2, Charm)**: Dropped primarily from Dungeon Bosses (and rare field elites) with rolled **Grade (1–5)** plus Slot Identity continuous & staged affixes.
+- **Instance Storage**: Tamed beasts, weapons, armor parts, and accessories are stored as individual instances carrying `{ uid, templateId, gradeId, fixedStats, affixes, locked }` (Schema v5).
 
 ### 3.3 Pen (울타리), Tiered Capture Cages & Beast Dismantling
 *(Internal schema/table names such as `EggDataSheet.xlsx`, `penEggs`, and `HatchSeconds` are retained for save compatibility; all player-facing presentation uses Capture Cages and Beast Taming.)*
@@ -148,19 +148,35 @@ Higher-grade Capture Cages use visibly sturdier construction materials and emit 
 
 ## 4. Combat, Weapons, Skills & Action Feel
 
-### 4.1 Core Stats (Clean 3-Stat Foundation)
-| Stat | Role |
-|---|---|
-| **Damage** | Base offensive power scaled by Weapon Mastery %, Motion Value, Set Bonuses, Skill Tree, Weak Points |
-| **HP** | Survivability in dungeons, boss arenas, and Lobby PVP |
-| **CriRate** | Critical hit probability (capped safely; excess/bonus tuning via skill tree & sets) |
+### 4.1 Hybrid 11-Stat Equipment Architecture (Diablo Vertical + MHW Breakpoints)
+Equipment across all **14 slots** rolls stats from two complementary systems so vertical farming dopamine never breaks Monster Hunter action pacing or idle economy balance:
+
+1. **Continuous Stats (4 — Diablo Vertical Scaling)**:
+   | StatKey | UI Label | Formula / Cap | Role |
+   |---|---|---|---|
+   | `AttackPower` | 공격력 | `FinalAtk = (BaseAtk + Sum(EquipAtk)) * Set/BuffMult * MasteryMult` (no cap) | Core vertical DPS axis across boss tiers |
+   | `CritRate` | 치명타 확률 | `math.min(0.05 + Sum(CritRate), 0.80)` (base 5%, **80% cap**, fixed `1.5x` crit multiplier) | Multi-slot farming chase without guaranteeing 100% flat crits |
+   | `MaxHP` | 최대 체력 | `BaseHP + Sum(EquipHP)` (no cap; preserves HP ratio on equip) | Primary survivability pool against boss heavy attacks |
+   | `Defense` | 방어력 | `DmgMult = K / (K + Defense)` (`K = 250`; diminishing returns, no invincibility) | Boosts Effective HP (EHP) and value of every HP restored via `Special` lifesteal |
+
+2. **Staged Level Stats (7 — MHW Point-Sum Breakpoints with Clamping)**:
+   Equipped gear points sum per `StatKey` and clamp at `MaxLv` (`effectiveLv = math.min(sumPts, maxLv)`). Excess points (`sumPts > maxLv`) display `"+N 초과"` in red in the HUD to encourage slot optimization.
+   | StatKey | Max Lv | Per-Level Effect | MAX Level Perk (특전) | Point Range (by Grade) |
+   |---|---|---|---|---|
+   | `Focus` | `3` | GS/Hammer/Staff charge time `-10% / -20% / -30%`; DualBlades gauge gain `+15% / +30% / +45%` | Full-charge / empowered attack damage `+10%` | Rare–Epic `+1` / Legendary–Mythic `+2` |
+   | `MoveSpeed` | `3` | Move speed `+6% / +12% / +18%` (`WalkSpeed = 16 * (1 + bonus)`) | Non-combat (1F Lobby) extra move speed `+10%` | Rare–Epic `+1` / Legendary–Mythic `+2` |
+   | `EvadeDistance` | `3` | Dodge roll distance `+15% / +30% / +45%` (fixed anim duration + wall raycast) | `+15%` move speed for `1.5s` after dodge | Rare–Epic `+1` / Legendary–Mythic `+2` |
+   | `EnergyGain` | `3` | Normal/charge hit gauge gain `+15% / +30% / +45%` | Passive `+2` Combat Gauge/sec while in combat | Rare–Epic `+1` / Legendary–Mythic `+2` |
+   | `SkillHealBonus` | `3` | `Special (Q)` lifesteal heal `+20% / +40% / +60%` | Super-Armor during `Special` cast + `50%` of overheal converts to temporary Shield (up to `25% MaxHP`, `8s`) | Rare–Epic `+1` / Legendary–Mythic `+2` |
+   | `EnclosureGoldRate` | `5` | 1F Pen Gold/sec `+10%` per level (max `+50%`) | Offline Gold accumulation cap `+25%` (`12h -> 15h`) | Common–Epic `+1` / Legendary–Mythic `+2` |
+   | `DummyMasteryRate` | `5` | Training Dummy mastery gain `+10%` per level (max `+50%`) | `Special (Q)` costs `0` gauge when practicing on owned Training Dummy in 1F Lobby (PVP Off) | Common–Epic `+1` / Legendary–Mythic `+2` |
 
 ### 4.2 Four Weapon Archetypes (Monster Hunter: World Action Benchmark)
-Combat targets **Monster Hunter: World** tactile action feel — deliberate positioning, head-sniping weak points from the ground, mutually charging clashes, heavy hitstop, and risk-reward charge/tackle counters.
+Combat targets **Monster Hunter: World** tactile action feel — deliberate positioning, head-sniping weak points from the ground, mutually charging clashes, heavy hitstop, and risk-reward charge/burst windows.
 
 | Weapon | Range / Style | Combat Identity | Specialty |
 |---|---|---|---|
-| **Greatsword (대검)** | Melee *(Primary Benchmark)* | MHW-style **3-stage Charged Slash chain** (Charged Slash -> Strong Charged Slash -> True Charged Slash), **Shoulder Tackle** (super-armor damage reduction + stun + charge-step skip), heavy **Hitstop**, & forward commitment | Highest single-hit Damage, PartBreak, & counter-punish burst |
+| **Greatsword (대검)** | Melee *(Primary Benchmark)* | MHW-style **3-stage Charged Slash chain** (hold-timed `Charge1 -> Charge2 -> Charge3` True Charged Slash), heavy **Hitstop**, Overdrive burst, & forward commitment | Highest single-hit Damage, PartBreak, & counter-punish burst |
 | **Hammer (해머)** | Melee | Charging swings & crushing finishers | Highest **StunDamage** & Knockdown |
 | **DualBlades (쌍검)** | Melee | Rapid multi-hit combos & agile dashes | Fastest **Combat Gauge** build & high CriRate synergy |
 | **Staff (마법봉)** | Ranged / Casting | Spell casting, charged AoE & elemental bursts | Safe positioning & fast Hack-and-Slash mob clear |
@@ -171,17 +187,30 @@ Combat targets **Monster Hunter: World** tactile action feel — deliberate posi
 | Input (PC Default) | Action | Core Rule |
 |---|---|---|
 | **Left Click (Tap)** | Normal Attack | Chains 3-hit weapon combo (`Normal1 -> Normal2 -> Normal3`); builds **Combat Gauge**; `Normal3` unlocks immediate post-hit skill cancel (`E / R / Q`) |
-| **Left Click (Hold)** | Heavy / Charge Attack | Charges power tiers (`Charge1..3` for Greatsword, `Charge1..2` for Hammer/DualBlades/Staff); **can be cancelled** via Dodge/Tackle; full-charge hit activates **Overdrive Buff** (`WeaponDataSheet`) & unlocks immediate post-hit skill cancel (`E / R / Q`) |
+| **Left Click (Hold)** | Heavy / Charge Attack | Charges power tiers by hold duration (`Charge1..3` for Greatsword, `Charge1..2` for Hammer/DualBlades/Staff); **can be cancelled** via Dodge; full-charge hit activates **Overdrive Buff** (`WeaponDataSheet`) & unlocks immediate post-hit skill cancel (`E / R / Q`) |
 | **LeftShift** | Dodge (Roll) | Grants i-frames (`IFrameStart`..`IFrameEnd`); cooldown reduced via Skill Tree; cancels charge/recovery (`DodgeCancelSec`) |
-| **Space** | Jump | Native Roblox jump for terrain traversal, Dummy auto-train exit, and **future Boss jump-dodgeable shockwave/low-sweep patterns**. **Bidirectional Air-Lock**: no attacks, skills, tackle, or dodge while airborne; no jumping during active attack/charge/dodge/CC frames (prevents jump-cancel exploits) |
-| **C** | Shoulder Tackle | Greatsword super-armor counter & charge-step skip (`Charge1 -> Charge2 -> Charge3`) |
-| **Q** | Special Attack | Consumes **Combat Gauge** *(gauge is gained only on confirmed hits; it is spent the moment Q is used, hit or whiff — server-authoritative, `TASK-063`)* for signature burst/finisher; triggers enhanced **OVERDRIVE FINISH!** presentation when landed while Full-Charge Buff is active |
+| **Space** | Jump | Native Roblox jump for terrain traversal, Dummy auto-train exit, and **future Boss jump-dodgeable shockwave/low-sweep patterns**. **Bidirectional Air-Lock**: no attacks, skills, or dodge while airborne; no jumping during active attack/charge/dodge/CC frames (prevents jump-cancel exploits) |
+| **Q** | Special Attack | Consumes **Combat Gauge** *(gauge is gained only on confirmed hits; it is spent the moment Q is used, hit or whiff — server-authoritative, `TASK-063`)* for signature burst/finisher; triggers enhanced **OVERDRIVE FINISH!** presentation when landed while Full-Charge Buff is active; **Lifesteal (`LifestealPct = 0.1`)** restores HP based on **actual HP lost** by targets (`sum(min(remainingHp, incomingDamage)) * LifestealPct`, ignoring overkill, capped per tick by `MaxHealth * LifestealMaxHealPctOfMaxHp / HitCount`; Training Dummy uses resolved swing damage, `TASK-064..065`) |
 | **E** | Active Skill 1 | Cooldown-based **long-range gap-closer / dash strike** (`18–22` studs melee; stops cleanly in front of Boss via Target Soft-Stop) |
 | **R** | Active Skill 2 | Cooldown-based **advancing multi-hit AoE cleave** (`15–18` studs, `HitCount = 2–3`, up to `16` field targets) |
 
-### 4.4 Skill Tree
-- Modifies combat tempo and build specialization:
-  - Attack Speed (`+X%`), Charge Time Reduction (`-X%`), Damage (`+X%`), Dodge Cooldown Reduction (`-X%`), Gauge Gain, Crit Bonus, etc.
+### 4.4 Skill Tree (Non-Overlapping Active Skill Unlock & Specialization)
+The Skill Tree (`WeaponType = All`, shared across all 4 weapons for frictionless Diablo loot swapping) uses **zero stats overlapping with the 11 equipment stats**. Hunter Level unlocks new active skills and awards Skill Points to specialize them:
+- **Branch 1 — `Skill1 (E)` Gap-Closer**:
+  - `Skill1Unlock` (`Hunter Lv.2`, Rank 1) — unlocks `E` active skill.
+  - `Skill1MoveDistPct` (`+6%/rank`, max `+30%`, paired with Target Soft-Stop).
+  - `Skill1CooldownReducePct` (`-6%/rank`, max `-30%`).
+  - `Skill1DamagePct` (`+10%/rank`, max `+50%` to `Skill1` motion value).
+- **Branch 2 — `Skill2 (R)` AoE Cleave**:
+  - `Skill2Unlock` (`Hunter Lv.4`, Rank 1) — unlocks `R` active skill.
+  - `Skill2RangePct` (`+5%/rank`, max `+25%` to `Skill2` hitbox range/width — differentiated from `E` dash distance so multi-hit AoEs never overshoot).
+  - `Skill2CooldownReducePct` (`-6%/rank`, max `-30%`).
+  - `Skill2DamagePct` (`+10%/rank`, max `+50%` to `Skill2` motion value).
+- **Branch 3 — Hunter Technique & Farming Utility**:
+  - `DodgeCooldownReducePct` (`-6%/rank`, max `-30%`; distinct from equipment `EvadeDistance`).
+  - `PartBreakPct` (`+8%/rank`, max `+40%` boss part-break buildup).
+  - `StunPct` (`+8%/rank`, max `+40%` boss stun buildup).
+  - `MagicFindPct` (`+10%/rank`, max `+50%` equipment drop chance & higher-grade roll bonus).
 
 ### 4.5 Action Feel Contract (9 Non-Negotiable Mechanics)
 Every player attack and skill implements these deterministic rules (modeled in Pure Luau + bound to NoCapMoCap Keyframe Markers in `docs/ASSET_SPEC.md`):
@@ -191,13 +220,15 @@ Every player attack and skill implements these deterministic rules (modeled in P
 4. **Free Movement Restriction During Attack**: Standard WASD walking is disabled during active attack frames; movement comes solely from Attack Movement (or Dodge Cancel).
 5. **Input Buffering**: Attack/Dodge/Skill inputs pressed near the end of an attack window (e.g. last `0.20s`) are buffered and fire immediately on window open.
 6. **Charge Attack Cancel**: Holding a charge can be cleanly cancelled (via Dodge/Cancel input) without suffering full recovery.
-7. **Recovery (후딜레이) & Unconditional Post-Hit Skill Cancel (`HitEndSec`)**: Every attack ends with a defined recovery window (`DodgeCancel` marker allows skilled players to cancel early into dodge). To fuse Diablo-style Hack-and-Slash chaining with MHW combat weight, **unconditional immediate skill cancel opens right at `HitEndSec`** (immediately after the active hit window `HitStartSec..HitEndSec` ends) along the following Full-Combo matrix:
-   - **`Normal3` (3rd finisher ONLY — NOT `Normal1`/`Normal2`)** -> `Skill1 (E)` / `Skill2 (R)` / `Special (Q)`
-   - **Max-Charge (`Greatsword: Charge3`, `Hammer/DualBlades/Staff: Charge2`)** -> `Skill1 (E)` / `Skill2 (R)` / `Special (Q)`
-   - **`Skill1 (E)`** -> `Skill2 (R)` / `Special (Q)`
-   - **`Skill2 (R)`** -> `Skill1 (E)` / `Special (Q)`
-   - **`Special (Q)`** -> `Skill1 (E)` / `Skill2 (R)`
-   - *(Existing `Dodge` and Greatsword `Tackle` cancel windows remain unchanged.)*
+7. **Recovery (후딜레이) & Hybrid Hit-Confirm Post-Hit Skill Cancel (`HitEndSec`, `TASK-067`)**: Every attack ends with a defined recovery window (`DodgeCancel` marker always opens unconditionally at `DodgeCancelSec` so players can evade after a whiff). To balance MHW whiff risk with Diablo-style Hack-and-Slash chaining, immediate skill cancel at **`HitEndSec`** (right after `HitStartSec..HitEndSec` ends) follows a **hybrid Hit-Confirm rule** driven by 0ms client predicted hits (never waiting for server RTT):
+   - **Hit-Confirm Required (opens at `HitEndSec` ONLY if at least 1 hit connected during the move; whiffing plays full `RecoveryEndSec`)**:
+     - **`Normal3` (3rd finisher ONLY — NOT `Normal1`/`Normal2`)** -> `Skill1 (E)` / `Skill2 (R)` / `Special (Q)`
+     - **Max-Charge (`Greatsword: Charge3`, `Hammer/DualBlades/Staff: Charge2`)** -> `Skill1 (E)` / `Skill2 (R)` / `Special (Q)`
+     - **`Skill2 (R)`** -> `Skill1 (E)` / `Special (Q)`
+     - **`Special (Q)`** -> `Skill1 (E)` / `Skill2 (R)`
+   - **Unconditional Gap-Closer Exception (opens at `HitEndSec` even on open-space dash)**:
+     - **`Skill1 (E)`** -> `Skill2 (R)` / `Special (Q)` *(lets hunters dash up to a mob pack and immediately sweep with `R`/`Q` without stalling if `E`'s tip didn't graze a mob)*
+   - *(Existing `Dodge` cancel windows remain unconditional; Greatsword `Tackle` was removed in `TASK-064`.)*
 8. **Full-Charge Overdrive Buff & Full-Combo Synergy (`WeaponDataSheet.xlsx`)**:
    - Landing an authoritative hit with a weapon's **Max-Charge** attack (`Charge3` for Greatsword; `Charge2` for Hammer/DualBlades/Staff) activates a data-driven **Full-Charge Empower Buff** defined per weapon in `WeaponDataSheet.xlsx`:
      - `FullChargeBuffMult` (e.g., `1.5` = `1.5×` damage multiplier applied to **subsequent hits**, not the triggering hit itself)
@@ -215,25 +246,35 @@ Every player attack and skill implements these deterministic rules (modeled in P
 ### 4.6 Hit Reaction, Super-Armor & Crowd Control States (MHW Clash Feel)
 To achieve authentic Monster Hunter: World impact when hunters and giant beasts charge into each other, every move in `WeaponMoveDataSheet` and `BossPatternDataSheet` carries explicit impact & physics parameters (`ImpactType`, `KnockbackDist`, `LaunchHeight`, `HitstopSec`, `CameraShakePreset`, `SuperArmorStartSec..EndSec`):
 1. **Hitstop (역경직)**: Brief attacker/target animation pause on heavy hits (amplified on Weak-Point/Head hits and True Charged Slash) for visceral weight.
-2. **Super-Armor / Tackle (슈퍼아머 태클)**: Moves with an active `SuperArmor` window (e.g., Greatsword Shoulder Tackle) resist `Hitstun`/`Launch`/`Knockdown` while reducing incoming damage (`SuperArmorDmgMult`), letting skilled players shoulder-check through a boss lunge to punish the head.
+2. **Super-Armor (슈퍼아머 프레임워크)**: Moves configured with an active `SuperArmorStartSec..EndSec` window resist `Hitstun`/`Launch`/`Knockdown` while reducing incoming damage (`SuperArmorDmgMult`). *(Greatsword Shoulder Tackle was removed in `TASK-064`; super-armor columns and `CombatCcRules` remain intact for future hyper-armor moves.)*
 3. **Hitstun / Flinch (`Hit`)**: Brief recoil on light attacks (interrupts light startup; ignored during super-armor or boss hyper-armor).
 4. **Launch / Knockback (`Launch`)**: Heavy boss charges, tail sweeps, or slams send the hunter flying backward/upward along the impact vector (`KnockbackDist`, `LaunchHeight`).
 5. **Knockdown (`Knockdown`) -> Getup (`Getup`)**: Target lands downed on the ground for `DownDurationSec`, then rises with brief **Getup i-frames** so players cannot be stunlocked on wakeup.
 
 ---
 
-## 5. Equipment, Inventory, Drops & Dismantling
+## 5. Equipment, 14-Slot Diablo Drops, Target Crafting & Dismantling
 
-All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-Grade rating (`GradeId 1..5`)** from `GradeDataSheet`.
+All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-Grade rating (`GradeId 1..5`)** from `GradeDataSheet` and follow **Slot Identity** affix pools so drop tables stay clean and purposeful:
 
-| Category | Slots | Acquisition | Grade & Special Mechanics |
+| Category | Slots (Total 14) | Acquisition | Grade, Affixes & Special Mechanics |
 |---|---|---|---|
-| **Weapons** | 1 active (4 weapon classes) | **Crafting** (Dungeon & Boss mats) | **Random Grade 1–5 roll on craft** scales stats; separate Mastery per weapon class; distinct combo/charge/skill kits |
-| **Armor** | **8 Parts**: Head, Torso, Shoulder, Hands(주먹), UpperArm(윗팔), LowerArm(아래팔), Legs(하의), Feet(신발) | **Crafting** (unlocked by Hunter Level) | **Random Grade 1–5 roll on craft** per part scales stats; **2-Set & 4-Set Bonuses** (`4+4` or `4+2+2` hybrid builds!) |
-| **Accessories** | **5 Slots**: Ring L, Ring R, Earring L, Earring R, Necklace | **Random drop from Boss Kills** | **Grade 1–5** rolled on drop + random stat rolls (endgame chase loot) |
+| **Weapons** | **1 Slot**: `Weapon` (4 weapon classes) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | Fixed `AttackPower`; Random pool (`CritRate`, `Focus`, `EnergyGain`); separate Mastery per weapon class |
+| **Armor** | **8 Parts**: `Head` (투구), `Shoulder` (어깨), `Torso` (갑옷), `Bracers` (손목), `Hands` (장갑), `Belt` (허리), `Legs` (하의), `Feet` (신발) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | Slot Identity fixed/random pools; **2-Set & 4-Set Bonuses** (`4+4` or `4+2+2` hybrid builds retained!) |
+| **Accessories** | **5 Slots**: `Necklace` (목걸이), `Earring` (귀걸이), `RingL` (반지1), `RingR` (반지2), `Charm` (부적) | **Boss Drop (Primary)** + rare field drop + **Target Crafting Reroll** | Houses combat & production staged stats (`EnclosureGoldRate`, `DummyMasteryRate`); `Charm` acts as the staged-point puzzle finisher slot |
+
+### 5.0 Grade Affix Scaling & Slot Identity Rules
+- **Random Affix Count & Staged Points by 5-Grade**:
+  - `1 Common`: `1` random affix (`+1` staged pt for production stats only; combat staged stats appear from `Rare+`), `1.0x` continuous stat mult.
+  - `2 Rare`: `1` random affix (`+1` staged pt), `1.35x` continuous stat mult.
+  - `3 Epic`: `2` random affixes (`+1` staged pt), `1.85x` continuous stat mult.
+  - `4 Legendary`: **`3` random affixes (`+2` staged pts)**, `2.75x` continuous stat mult.
+  - `5 Mythic`: **`4` random affixes (`+2` staged pts)**, **`4.5x` highest continuous stat mult**.
+- **Slot Pool Overflow Rule**: If a gear piece's grade grants more random affix rolls than the slot's distinct eligible random stat pool (e.g., `Torso` has 1 random stat `SkillHealBonus`, `Legs` has 2), every eligible random stat is granted once without duplicates and each remaining roll converts into a bonus roll (`+30%` of base tier roll) stacked onto the slot's primary fixed continuous stat (`AttackPower` / `MaxHP` / `Defense`).
+- **Role of Target Crafting (디아블로식 보정 장치)**: Field/Boss drops drive core farming loops; players dismantle unwanted gear into materials + Gold and spend them at the Forge to **target-craft a specific slot/set piece** with freshly rolled Grade (1–5) and affixes.
 
 ### 5.1 Production Inventory Structure
-- **Equipment & Material Inventory**: Stores crafted Weapons, 8-Part Armors, 5-Slot Accessories (each with optional `locked` flag), and stackable Crafting Materials.
+- **Equipment & Material Inventory**: Stores dropped/crafted Weapons, 8-Part Armors, 5-Slot Accessories (each with rolled affixes & optional `locked` flag), and stackable Crafting Materials. Enforces a safe **Equipment Inventory Cap (`EquipInventoryMaxSlots`, default `120` per category or `200` total)** plus batch/grade Dismantle to protect DataStore payload size during high-volume Diablo farming.
 - **Capture Cage Inventory (`cageInventory`)**: Dedicated slot-limited storage (`CageInventoryMaxSlots`, default `20`) for unplaced Capture Cages carried back from dungeons. When full, Dungeon entry and Lobby PVP On are blocked until the player places or clears a cage.
 
 ### 5.2 Boss Drops & Lobby Rare Drop Broadcast
@@ -263,16 +304,17 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
   - **PVP Off**: Weapon is visually sheathed on the player's **back**; player cannot deal or take PVP damage.
   - **PVP On**: Weapon is held in **hand**; player can duel other `PVP On` players in the 1F Lobby.
 
-### 6.2 Vertical Dungeons (B1F–B15F, Up to 4 Players / Dungeon)
-- **Vertical Spatial Layout**:
-  - 15 floors stacked vertically beneath the 1F Lobby.
-  - Each dungeon occupies a **`500 × 500 × 500` stud** volume (`B1F = Floor 1`, `B2F = Floor 2`, ..., `B15F = Floor 15`).
-  - Up to **4 players** per dungeon instance/floor.
+### 6.2 Vertical Dungeons (B1F–B15F, Slot-Instanced Create / Join)
+- **Slot-Based Vertical Instancing (`TASK-056..057`)**:
+  - Content spans 15 floors (`B1F = Floor 1` .. `B15F = Floor 15`), each occupying a **`500 × 500` stud** deck bounded by four low-poly 30-stud perimeter border walls (`Grass` for forest/mire biomes, `Rock` for others).
+  - Instead of fixed per-floor Y elevations, each created dungeon instance spawns at the creator's Lobby fence-slot height (`originY = -500 * slotIndex`, e.g., Slot 1 → `Y = -500`, Slot 3 → `Y = -1500`) and is keyed by creator `ownerUserId`.
+  - **EntryMode (`Solo` vs. `Party`)**: Configured per floor in `DungeonDataSheet.xlsx` (currently `B1F = Solo`, `B2F–B15F = Party`). `Solo` rooms enforce a 1-player cap (private); `Party` rooms allow up to `MaxPlayers` (4) hunters.
+  - **Selector Flow (`Create` / `Join`)**: Each dungeon selector row provides **Create (`생성`)** and **Join (`참가`)** buttons. `Join` enables only when another hunter has an open `Party` instance on that floor with a free slot. Creating a different floor dissolves the owner's previous instance and returns other hunters to the 1F Lobby; the last hunter leaving removes the instance.
 - **Floor Zone Flow (Zone 1 / B1F Production Standard)**:
-  1. **Warp Arrival Point (워프 지점)**: Safe spawn pad where players enter from the 1F Lobby portal (and respawn if defeated in the mob field).
-  2. **Field Mob Hunting Zone (잔몹 사냥터)**: Hack-and-Slash farming ground with Zone-specific normal mobs (`MobPool`) awarding Hunter EXP, Gold, and crafting materials.
-  3. **Boss Entrance Zone (보스몬스터 입구 지역)**: Distinct staging threshold with Boss Gate visuals, boss info/drop preview, and respawn location for players defeated inside the Boss Arena.
-  4. **Boss Arena (보스몬스터 지역)**: Enclosed combat arena with collision barrier lock during active boss encounters.
+  1. **Warp Arrival Point (워프 지점)**: Edge-side safe spawn pad (`z = +210` on a 500-stud deck) where players enter from the 1F Lobby portal (and respawn if defeated in the mob field).
+  2. **Field Mob Hunting Zone (잔몹 사냥터)**: Hack-and-Slash farming ground between the entrance safe circle and boss-entrance safe circle with 5–7 mob packs (`MobPool`) awarding Hunter EXP, Gold, and crafting materials.
+  3. **Boss Entrance Zone (보스몬스터 입구 지역)**: Distinct staging threshold positioned `PortalToBossDist` (`180` studs, `z = +30`) north of the warp portal with Boss Gate visuals, boss info/drop preview, and respawn location for players defeated inside the Boss Arena.
+  4. **Boss Arena (보스몬스터 지역)**: Circular enclosed combat arena sized by `BossArenaDiameter` (`150` studs in current sheets → center `z = -59`, radius `75`; code default `200` → center `z = -84`, radius `100`) with collision barrier lock during active boss encounters.
 - **Spawning**:
   - Both **Field Mobs (Hack-and-Slash)** and the floor's **Boss Monster (Action)** respawn on floor timers.
 
@@ -328,7 +370,7 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
   - Boss patterns specify exact **lunge/charge movement windows** (`MoveDist`, `MoveStartSec..MoveEndSec`, `TrackStopSec`), **telegraph geometry** (`TelegraphShape`, `HitboxRange`, `HitboxWidth`), **player launch/knockdown impact** (`ImpactType`, `KnockbackDist`, `LaunchHeight`), **enrage scaling** (`EnrageHpRatio`), and **part-break hooks** (`RequiredUnbrokenPart`, `RequiredBrokenPart`, `WeakenedByBrokenPart`, `BrokenDamageMult`, `BrokenRangeMult`).
 - **Four Damage Channels (Weapon-Differentiated)**:
   1. **Damage**: Reduces Boss HP (`BaseDamage × MotionValue × HitZoneMult` or `BrokenHitZoneMult`).
-  2. **StunDamage**: Weapon/move-specific (`Hammer` & `Greatsword Tackle` excel) — accumulates toward `StunThreshold` **multiplied by `part.StunMult`** (`Head = 1.0`, others `0`).
+  2. **StunDamage**: Weapon/move-specific (`Hammer` excels) — accumulates toward `StunThreshold` **multiplied by `part.StunMult`** (`Head = 1.0`, others `0`).
   3. **KnockdownDamage**: Weapon/move-specific — accumulates toward `KnockdownThreshold` **multiplied by `part.KnockdownMult`** (`Leg = 1.0`, others `0`).
   4. **PartBreakDamage**: Accumulates per breakable seal part (`Head`, `Back`, `Tail`) -> triggers **Part Break** (stagger package + restraint VFX shatter + hitzone shift + pattern weakening/sealing + party-wide bonus loot).
 

@@ -214,6 +214,14 @@ local function readString(value: unknown): string?
 	return nil
 end
 
+local function readUserId(value: unknown): number?
+	local parsed = readNumber(value)
+	if parsed == nil or parsed == 0 or parsed ~= math.floor(parsed) then
+		return nil
+	end
+	return parsed
+end
+
 local function readFloor(value: unknown): FloorRow?
 	if type(value) ~= "table" then
 		return nil
@@ -228,14 +236,18 @@ local function readFloor(value: unknown): FloorRow?
 	if floor == nil or nameKey == nil or unlockHunterLv == nil or playerCount == nil or maxPlayers == nil then
 		return nil
 	end
+	local joinOwnerUserId = readUserId(row.joinOwnerUserId)
 	return {
 		floor = floor,
 		nameKey = nameKey,
 		unlockHunterLv = unlockHunterLv,
+		entryMode = readString(row.entryMode),
 		playerCount = playerCount,
 		maxPlayers = maxPlayers,
 		bossNameKey = if bossNameKey ~= nil then bossNameKey else "",
 		bossAlive = row.bossAlive == true,
+		canJoin = row.canJoin == true and joinOwnerUserId ~= nil,
+		joinOwnerUserId = if row.canJoin == true then joinOwnerUserId else nil,
 	}
 end
 

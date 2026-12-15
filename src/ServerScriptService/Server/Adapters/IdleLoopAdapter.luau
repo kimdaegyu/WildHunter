@@ -64,6 +64,22 @@ type ActionFeedback = {
 local started = false
 local loopAlive = false
 local sessions: { [number]: Session } = {}
+local equipmentRuntime: any = nil
+
+local function loadEquipmentAdapter(): any
+	if equipmentRuntime == nil then
+		equipmentRuntime = require(script.Parent.EquipmentRuntimeAdapter)
+	end
+	return equipmentRuntime
+end
+
+local function idleBonuses(userId: number): IdleSessionDomain.IdleBonusOptions?
+	local resolved = loadEquipmentAdapter().resolveIdleBonuses(userId)
+	if type(resolved) ~= "table" then
+		return nil
+	end
+	return resolved
+end
 local pendingSlots: { [number]: number } = {}
 local seen: { [number]: boolean } = {}
 local slotState = LobbyLayoutRules.createState(0)
@@ -818,7 +834,8 @@ local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType, a
 		end
 	end
 
-	local hitOk, nextProfile = IdleSessionDomain.hitDummy(session.profile, config, weaponType)
+	local hitOk, nextProfile =
+		IdleSessionDomain.hitDummy(session.profile, config, weaponType, idleBonuses(session.userId))
 	if hitOk and type(nextProfile) == "table" then
 		session.activeWeaponType = weaponType
 		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
@@ -988,7 +1005,8 @@ pushState = function(session: Session, feedback: ActionFeedback?)
 		now,
 		session.pvpEnabled,
 		session.activeWeaponType,
-		offlineToSend(session)
+		offlineToSend(session),
+		idleBonuses(session.userId)
 	)
 	local outgoing: { [string]: any } = snapshot :: any
 	if feedback ~= nil then
@@ -1024,7 +1042,7 @@ local function finalize(session: Session)
 	end
 	local config = requireConfig()
 	if config ~= nil then
-		local nextProfile = IdleSessionDomain.tick(session.profile, config, os.time())
+		local nextProfile = IdleSessionDomain.tick(session.profile, config, os.time(), idleBonuses(session.userId))
 		session.profile = nextProfile
 	end
 	local document = session.document
@@ -1135,22 +1153,25 @@ local function onPlayerAdded(player: Player)
 		releasePending(player.UserId)
 		return
 	end
-	local joined, offlineEarned = IdleSessionDomain.onJoin(profile, config, os.time())
 	local session: Session = {
 		player = player,
 		userId = player.UserId,
 		slotIndex = slotIndex,
-		profile = joined,
+		profile = profile,
 		document = document,
 		pvpEnabled = slotState.pvpEnabledByUser[player.UserId] == true,
 		activeWeaponType = DEFAULT_WEAPON,
-		offlineEarned = offlineEarned,
-		showOfflineUntil = if offlineEarned > 0 then os.clock() + 6 else 0,
+		offlineEarned = 0,
+		showOfflineUntil = 0,
 		visualSignature = nil,
 		visualConnections = {},
 		closed = false,
 	}
 	sessions[player.UserId] = session
+	local joined, offlineEarned = IdleSessionDomain.onJoin(profile, config, os.time(), idleBonuses(player.UserId))
+	session.profile = joined
+	session.offlineEarned = offlineEarned
+	session.showOfflineUntil = if offlineEarned > 0 then os.clock() + 6 else 0
 	setPvpEnabled(session, session.pvpEnabled and entryBlockReason(joined) == nil)
 	session.characterConn = player.CharacterAdded:Connect(function()
 		if not session.closed then
@@ -1490,7 +1511,7 @@ local function tickSessions()
 		if not session.closed and session.player.Parent ~= nil then
 			local previousGold = session.profile.gold
 			local previousStamp = session.profile.lastActiveUnix
-			local nextProfile = IdleSessionDomain.tick(session.profile, config, now)
+			local nextProfile = IdleSessionDomain.tick(session.profile, config, now, idleBonuses(session.userId))
 			if nextProfile.gold ~= previousGold or nextProfile.lastActiveUnix ~= previousStamp then
 				commitProfile(session, nextProfile)
 			end
@@ -1643,7 +1664,8 @@ function IdleLoopAdapter.applyCombatDummyHit(userId: number, weaponType: Mastery
 	if config == nil then
 		return false, nil
 	end
-	local hitOk, nextProfile, mastery = IdleSessionDomain.hitDummy(session.profile, config, weaponType)
+	local hitOk, nextProfile, mastery =
+		IdleSessionDomain.hitDummy(session.profile, config, weaponType, idleBonuses(session.userId))
 	if not hitOk or type(nextProfile) ~= "table" then
 		return false, nil
 	end

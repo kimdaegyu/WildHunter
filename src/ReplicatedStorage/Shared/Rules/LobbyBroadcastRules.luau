@@ -2,7 +2,7 @@
 
 local LobbyBroadcastRules = {}
 
-export type DropKind = "Accessory" | "CaptureCage" | "Item"
+export type DropKind = "Accessory" | "CaptureCage" | "Item" | "Weapon" | "Armor"
 
 export type DropBroadcastCandidate = {
 	playerName: string,
@@ -50,7 +50,13 @@ function LobbyBroadcastRules.buildBroadcasts(
 			continue
 		end
 		local kind = candidate.dropKind
-		if kind ~= "Accessory" and kind ~= "CaptureCage" and kind ~= "Item" then
+		if
+			kind ~= "Accessory"
+			and kind ~= "CaptureCage"
+			and kind ~= "Item"
+			and kind ~= "Weapon"
+			and kind ~= "Armor"
+		then
 			continue
 		end
 		local playerName = trimNonEmpty(candidate.playerName)

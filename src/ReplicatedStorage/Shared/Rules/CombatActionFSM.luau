@@ -84,6 +84,9 @@ export type CombatConfig = {
 	dodgeIFrameEndSec: number,
 	dodgeDurationSec: number,
 	dodgeMoveDist: number,
+	evadeDistanceMult: number?,
+	focusChargeReduce: number?,
+	freeSpecial: boolean?,
 }
 
 export type BufferedInput = {
@@ -105,6 +108,9 @@ export type CombatState = {
 	skill2CooldownEnd: number,
 	buffered: BufferedInput?,
 	hitActive: boolean,
+	-- True after at least one hit connects during the current Attacking phase.
+	-- Reset on every phase entry so a confirm never leaks into the next move.
+	hitConnectedInPhase: boolean,
 	hasIFrame: boolean,
 	movedDistInPhase: number,
 	hasSuperArmor: boolean,
@@ -164,6 +170,7 @@ local function copyState(state: CombatState): CombatState
 		skill2CooldownEnd = state.skill2CooldownEnd,
 		buffered = buffered,
 		hitActive = state.hitActive,
+		hitConnectedInPhase = state.hitConnectedInPhase,
 		hasIFrame = state.hasIFrame,
 		movedDistInPhase = state.movedDistInPhase,
 		hasSuperArmor = state.hasSuperArmor,
@@ -191,6 +198,54 @@ local function finiteMult(value: number, fallback: number): number
 		return fallback
 	end
 	return value
+end
+
+local function positiveMult(value: number?, fallback: number): number
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
+-- Greatsword/Hammer/Staff charge time shrinks by Focus. Dual Blades keeps the sheet time.
+local function focusChargeScale(config: CombatConfig): number
+	if config.weaponType == "DualBlades" then
+		return 1
+	end
+	local reduce = config.focusChargeReduce
+	if type(reduce) ~= "number" or reduce ~= reduce or reduce <= 0 or reduce >= math.huge then
+		return 1
+	end
+	local clamped = math.min(reduce, 0.5)
+	return math.max(0.50, 1 - clamped)
+end
+
+-- Nil unlock stays available so synthetic configs and legacy callers are not soft-locked.
+-- SkillTreeRules.computeModifiers always returns an explicit boolean.
+local function skillInputAllowed(config: CombatConfig, inputType: InputType): boolean
+	if inputType == "Skill1" then
+		return config.modifiers.skill1Unlocked ~= false
+	end
+	if inputType == "Skill2" then
+		return config.modifiers.skill2Unlocked ~= false
+	end
+	return true
+end
+
+local function skillCooldownSeconds(config: CombatConfig, slot: MoveSlot, move: MoveConfig): number
+	local raw = if slot == "Skill1" then config.modifiers.skill1CooldownMult else config.modifiers.skill2CooldownMult
+	local mult = if type(raw) == "number" then finiteMult(raw, 1) else 1
+	return move.cooldownSec * mult
+end
+
+local function skillMoveDistance(config: CombatConfig, move: MoveConfig): number
+	local dist = move.attackMoveDist
+	if move.moveSlot ~= "Skill1" then
+		return dist
+	end
+	local raw = config.modifiers.skill1MoveDistMult
+	local mult = if type(raw) == "number" then finiteMult(raw, 1) else 1
+	return dist * mult
 end
 
 local function distanceAt(elapsed: number, moveEnd: number, totalDist: number): number
@@ -285,6 +340,7 @@ local function enterIdle(state: CombatState): CombatState
 	nextState.chargeElapsed = 0
 	nextState.buffered = nil
 	nextState.hitActive = false
+	nextState.hitConnectedInPhase = false
 	nextState.hasIFrame = false
 	nextState.movedDistInPhase = 0
 	nextState.hasSuperArmor = false
@@ -314,6 +370,7 @@ local function enterAttack(
 	nextState.chargeElapsed = 0
 	nextState.buffered = nil
 	nextState.hitActive = false
+	nextState.hitConnectedInPhase = false
 	nextState.hasIFrame = false
 	nextState.movedDistInPhase = 0
 	nextState.hasSuperArmor = false
@@ -348,6 +405,7 @@ local function enterDodge(
 	nextState.chargeElapsed = 0
 	nextState.buffered = nil
 	nextState.hitActive = false
+	nextState.hitConnectedInPhase = false
 	nextState.hasIFrame = false
 	nextState.movedDistInPhase = 0
 	nextState.hasSuperArmor = false
@@ -366,6 +424,7 @@ local function enterCharge(state: CombatState): CombatState
 	nextState.chargeElapsed = 0
 	nextState.buffered = nil
 	nextState.hitActive = false
+	nextState.hitConnectedInPhase = false
 	nextState.hasIFrame = false
 	nextState.movedDistInPhase = 0
 	nextState.hasSuperArmor = false
@@ -402,7 +461,7 @@ local function chargeThreshold(config: CombatConfig, slot: MoveSlot): number
 	if move == nil then
 		return math.huge
 	end
-	return move.chargeSec * finiteMult(config.modifiers.chargeTimeMult, 1)
+	return move.chargeSec * finiteMult(config.modifiers.chargeTimeMult, 1) * focusChargeScale(config)
 end
 
 local function dodgeReady(state: CombatState): boolean
@@ -449,10 +508,24 @@ local function skillCancelReady(state: CombatState, config: CombatConfig, inputT
 		return false
 	end
 	if inputType == "Special" then
-		return targetMove.gaugeDelta < 0 and state.combatGauge >= math.abs(targetMove.gaugeDelta)
+		if targetMove.gaugeDelta >= 0 then
+			return false
+		end
+		if config.freeSpecial == true then
+			return true
+		end
+		return state.combatGauge >= math.abs(targetMove.gaugeDelta)
+	end
+	if not skillInputAllowed(config, inputType) then
+		return false
 	end
 	local cooldownEnd = if slot == "Skill1" then state.skill1CooldownEnd else state.skill2CooldownEnd
 	return atTime + EPS >= cooldownEnd
+end
+
+-- Skill1 is the gap-closer exception. Every other skill cancel waits for a hit in this phase.
+local function skillCancelUnlocked(state: CombatState, activeSlot: MoveSlot): boolean
+	return activeSlot == "Skill1" or state.hitConnectedInPhase == true
 end
 
 local function enterSkillCancel(
@@ -469,11 +542,13 @@ local function enterSkillCancel(
 	local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
 	local nextState = enterAttack(state, slot, facing, events)
 	if inputType == "Special" then
-		nextState.combatGauge = math.max(0, state.combatGauge - math.abs(targetMove.gaugeDelta))
+		if config.freeSpecial ~= true then
+			nextState.combatGauge = math.max(0, state.combatGauge - math.abs(targetMove.gaugeDelta))
+		end
 	elseif slot == "Skill1" then
-		nextState.skill1CooldownEnd = state.now + targetMove.cooldownSec
+		nextState.skill1CooldownEnd = state.now + skillCooldownSeconds(config, slot, targetMove)
 	else
-		nextState.skill2CooldownEnd = state.now + targetMove.cooldownSec
+		nextState.skill2CooldownEnd = state.now + skillCooldownSeconds(config, slot, targetMove)
 	end
 	return nextState
 end
@@ -536,15 +611,24 @@ applyInput = function(
 		end
 		if inputType == "Special" then
 			local move = config.moves.Special
-			if move == nil or move.gaugeDelta >= 0 or state.combatGauge < math.abs(move.gaugeDelta) then
+			if move == nil or move.gaugeDelta >= 0 then
+				return copyState(state), events
+			end
+			local freeSpecial = config.freeSpecial == true
+			if not freeSpecial and state.combatGauge < math.abs(move.gaugeDelta) then
 				return copyState(state), events
 			end
 			local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
 			local nextState = enterAttack(state, "Special", facing, events)
-			nextState.combatGauge = math.max(0, state.combatGauge - math.abs(move.gaugeDelta))
+			if not freeSpecial then
+				nextState.combatGauge = math.max(0, state.combatGauge - math.abs(move.gaugeDelta))
+			end
 			return nextState, events
 		end
 		if inputType == "Skill1" or inputType == "Skill2" then
+			if not skillInputAllowed(config, inputType) then
+				return copyState(state), events
+			end
 			local slot: MoveSlot = if inputType == "Skill1" then "Skill1" else "Skill2"
 			local move = config.moves[slot]
 			if move == nil then
@@ -556,7 +640,7 @@ applyInput = function(
 			end
 			local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
 			local nextState = enterAttack(state, slot, facing, events)
-			local readyAt = state.now + move.cooldownSec
+			local readyAt = state.now + skillCooldownSeconds(config, slot, move)
 			if slot == "Skill1" then
 				nextState.skill1CooldownEnd = readyAt
 			else
@@ -655,8 +739,13 @@ applyInput = function(
 				else state.now + math.max(0, cancelAt - state.phaseElapsed)
 			if skillCancelReady(state, config, inputType, projectedNow) then
 				if gateReached then
-					return enterSkillCancel(state, config, inputType, desiredDir, targets, aimConfig, events), events
+					-- A whiffed hit-confirm move falls through to the recovery buffer below.
+					if skillCancelUnlocked(state, activeSlot) then
+						return enterSkillCancel(state, config, inputType, desiredDir, targets, aimConfig, events),
+							events
+					end
 				elseif not force and state.phaseElapsed + EPS >= cancelAt - window then
+					-- Buffer before HitEndSec even if the blade has not connected yet.
 					return storeBuffer(state, inputType, desiredDir), events
 				end
 			end
@@ -667,7 +756,12 @@ applyInput = function(
 			or inputType == "Skill1"
 			or inputType == "Skill2"
 			or inputType == "Dodge"
-		if not force and bufferable and state.phaseElapsed + EPS >= recoveryAt - window then
+		if
+			not force
+			and bufferable
+			and skillInputAllowed(config, inputType)
+			and state.phaseElapsed + EPS >= recoveryAt - window
+		then
 			return storeBuffer(state, inputType, desiredDir), events
 		end
 		return copyState(state), events
@@ -689,8 +783,9 @@ local function applyAttackSlice(
 	local hitEnd = scaled(move.hitEndSec, config)
 	local moveStart = scaled(move.moveStartSec or 0, config)
 	local moveEnd = scaled(move.moveEndSec or move.hitEndSec, config)
-	local delta = lungeDistanceAt(newElapsed, moveStart, moveEnd, move.attackMoveDist)
-		- lungeDistanceAt(oldElapsed, moveStart, moveEnd, move.attackMoveDist)
+	local travel = skillMoveDistance(config, move)
+	local delta = lungeDistanceAt(newElapsed, moveStart, moveEnd, travel)
+		- lungeDistanceAt(oldElapsed, moveStart, moveEnd, travel)
 	displacement.x += state.facing.x * delta
 	displacement.z += state.facing.z * delta
 	state.movedDistInPhase += delta
@@ -739,7 +834,12 @@ local function bufferPlan(state: CombatState, config: CombatConfig, move: MoveCo
 			return dodgeAt, "dodge"
 		end
 	end
-	if isSkillCancelInput(buffered.inputType) and canCancelTo(move, buffered.inputType) then
+	if
+		isSkillCancelInput(buffered.inputType)
+		and activeSlot ~= nil
+		and canCancelTo(move, buffered.inputType)
+		and skillCancelUnlocked(state, activeSlot)
+	then
 		local cancelAt = scaled(move.hitEndSec, config)
 		if cancelAt < recoveryAt - EPS then
 			local projectedNow = state.now + math.max(0, cancelAt - state.phaseElapsed)
@@ -864,7 +964,8 @@ local function advanceDodge(
 	current: CombatState,
 	config: CombatConfig,
 	remaining: number,
-	displacement: SoftAimRules.Vec2
+	displacement: SoftAimRules.Vec2,
+	events: { string }
 ): (CombatState, number)
 	local working = copyState(current)
 	local duration = config.dodgeDurationSec
@@ -882,8 +983,8 @@ local function advanceDodge(
 	if slice > 0 then
 		local oldElapsed = working.phaseElapsed
 		local newElapsed = oldElapsed + slice
-		local delta = distanceAt(newElapsed, duration, config.dodgeMoveDist)
-			- distanceAt(oldElapsed, duration, config.dodgeMoveDist)
+		local dodgeDist = config.dodgeMoveDist * positiveMult(config.evadeDistanceMult, 1)
+		local delta = distanceAt(newElapsed, duration, dodgeDist) - distanceAt(oldElapsed, duration, dodgeDist)
 		displacement.x += working.facing.x * delta
 		displacement.z += working.facing.z * delta
 		working.movedDistInPhase += delta
@@ -894,6 +995,7 @@ local function advanceDodge(
 	working.hasIFrame = working.phaseElapsed >= config.dodgeIFrameStartSec
 		and working.phaseElapsed < config.dodgeIFrameEndSec
 	if working.phaseElapsed + EPS >= duration then
+		table.insert(events, "DodgeEnded")
 		return enterIdle(working), slice
 	end
 	return working, slice
@@ -933,6 +1035,7 @@ function CombatActionFSM.createInitial(initialFacing: SoftAimRules.Vec2?, startT
 		skill2CooldownEnd = 0,
 		buffered = nil,
 		hitActive = false,
+		hitConnectedInPhase = false,
 		hasIFrame = false,
 		movedDistInPhase = 0,
 		hasSuperArmor = false,
@@ -941,6 +1044,16 @@ function CombatActionFSM.createInitial(initialFacing: SoftAimRules.Vec2?, startT
 		lastReleaseOvercharged = false,
 		lastChargeDamageMult = 1,
 	}
+end
+
+function CombatActionFSM.markHitConnected(state: CombatState): CombatState
+	local nextState = copyState(state)
+	if state.phase ~= "Attacking" then
+		nextState.hitConnectedInPhase = false
+		return nextState
+	end
+	nextState.hitConnectedInPhase = true
+	return nextState
 end
 
 function CombatActionFSM.submitInput(
@@ -995,7 +1108,7 @@ function CombatActionFSM.step(
 			consumed = remaining
 			remaining = 0
 		elseif current.phase == "Dodging" then
-			local nextState, slice = advanceDodge(current, config, remaining, displacement)
+			local nextState, slice = advanceDodge(current, config, remaining, displacement, events)
 			current = nextState
 			consumed = slice
 			remaining -= slice

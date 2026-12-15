@@ -282,6 +282,13 @@ local broadcastMinGrade = 4
 local cagePresentation: { [number]: DropPresentation } = {}
 local itemPresentation: { [number]: DropPresentation } = {}
 local accessoryNameKeys: { [number]: string } = {}
+local broadcastBossDropsToLobby: (
+	playerName: string,
+	floorNumber: number,
+	gear: { EquipmentRuntimeAdapter.GrantedGearDrop },
+	cageEggIds: { number },
+	items: { FieldMobDomain.ItemDrop }
+) -> ()
 local bossPreviewByFloor: { [number]: BossDropPreviewRules.BossEntrancePreview } = {}
 local landmarkPromptConnections: { RBXScriptConnection } = {}
 local returnToLobby: ((player: Player) -> ())? = nil
@@ -324,6 +331,30 @@ local BREAK_LAYOUT: { BreakLayoutEntry } = {
 
 local function loadCombatAdapter(): any
 	return (require :: any)(script.Parent.CombatRuntimeAdapter)
+end
+
+local function setActiveFloor(player: Player, floorNumber: number)
+	if player.Parent == nil then
+		return
+	end
+	player:SetAttribute("ActiveDungeonFloor", floorNumber)
+end
+
+-- Defense and overheal shield live in CombatRuntimeAdapter. Callers that already ran
+-- CheatRuntimeAdapter.resolveTakenDamage must pass alreadyCheatResolved so it is not applied twice.
+local function takePlayerDamage(player: Player, damage: number, alreadyCheatResolved: boolean): number
+	local apply = loadCombatAdapter().applyIncomingDamageToPlayer
+	if type(apply) ~= "function" then
+		if type(damage) == "number" and damage == damage and damage > 0 and damage < math.huge then
+			return damage
+		end
+		return 0
+	end
+	local hpDamage = apply(player, damage, { alreadyCheatResolved = alreadyCheatResolved })
+	if type(hpDamage) ~= "number" or hpDamage ~= hpDamage or hpDamage <= 0 or hpDamage >= math.huge then
+		return 0
+	end
+	return hpDamage
 end
 
 local function isInvulnerable(userId: number, now: number): boolean
@@ -2656,14 +2687,20 @@ function Present.damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomai
 							hitstopSec = event.hitstopSec,
 							cameraShakePreset = event.cameraShakePreset,
 						})
-						if type(outcome) == "table" and type(outcome.appliedDamage) == "number" then
-							if outcome.appliedDamage > 0 then
-								humanoid:TakeDamage(outcome.appliedDamage)
+						if
+							type(outcome) == "table"
+							and type(outcome.appliedDamage) == "number"
+							and outcome.appliedDamage > 0
+						then
+							local hpDamage = takePlayerDamage(player, outcome.appliedDamage, true)
+							if hpDamage > 0 then
+								humanoid:TakeDamage(hpDamage)
 							end
 						end
-					elseif not isInvulnerable(userId, now) then
-						if effectiveDamage > 0 then
-							humanoid:TakeDamage(effectiveDamage)
+					elseif not isInvulnerable(userId, now) and player ~= nil and effectiveDamage > 0 then
+						local hpDamage = takePlayerDamage(player, effectiveDamage, true)
+						if hpDamage > 0 then
+							humanoid:TakeDamage(hpDamage)
 						end
 					end
 				end
@@ -3344,10 +3381,13 @@ local function stepFieldSwarm(ownerUserId: number, dt: number)
 			local player = Players:GetPlayerByUserId(attack.targetUserId)
 			local character = if player ~= nil then player.Character else nil
 			local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
-			if humanoid ~= nil and humanoid.Health > 0 then
+			if humanoid ~= nil and humanoid.Health > 0 and player ~= nil then
 				local takenDamage = CheatRuntimeAdapter.resolveTakenDamage(attack.targetUserId, attack.damage)
 				if takenDamage > 0 then
-					humanoid:TakeDamage(takenDamage)
+					local hpDamage = takePlayerDamage(player, takenDamage, true)
+					if hpDamage > 0 then
+						humanoid:TakeDamage(hpDamage)
+					end
 				end
 			end
 		end
@@ -3489,6 +3529,7 @@ local function watchPlayer(player: Player)
 	if characterConnections[player.UserId] ~= nil then
 		return
 	end
+	setActiveFloor(player, 0)
 	characterConnections[player.UserId] = player.CharacterAdded:Connect(function(character)
 		onCharacterAdded(player, character)
 	end)
@@ -3529,6 +3570,7 @@ local function forgetPlayer(player: Player)
 		characterConn:Disconnect()
 		characterConnections[userId] = nil
 	end
+	setActiveFloor(player, 0)
 	if requestGate ~= nil then
 		requestGate:forget(userId)
 	end
@@ -3568,6 +3610,7 @@ local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: nu
 				if ejectedId ~= userId then
 					local other = Players:GetPlayerByUserId(ejectedId)
 					if other ~= nil then
+						setActiveFloor(other, 0)
 						local returnPos = IdleLoopAdapter.getLobbyReturnPosition(ejectedId) or C.LOBBY_RETURN
 						placeCharacter(other, returnPos.X, returnPos.Y, returnPos.Z)
 					end
@@ -3585,6 +3628,7 @@ local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: nu
 		local ok, nextWorld =
 			DungeonRuntimeDomain.createInstance(current, data, userId, slotIndex, floorNumber, hunterLevel, now)
 		if not ok or type(nextWorld) ~= "table" then
+			setActiveFloor(player, 0)
 			pushSync(player, false)
 			return
 		end
@@ -3597,6 +3641,7 @@ local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: nu
 		end
 		ensureSwarm(userId)
 		broadcastMobMotion(userId)
+		setActiveFloor(player, floorNumber)
 		Present.syncRoster()
 		return
 	end
@@ -3615,6 +3660,7 @@ local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: nu
 	end
 	local ok, nextWorld = DungeonRuntimeDomain.joinInstance(current, data, userId, joinOwnerUserId, hunterLevel, now)
 	if not ok or type(nextWorld) ~= "table" then
+		setActiveFloor(player, 0)
 		pushSync(player, false)
 		Present.syncRoster()
 		return
@@ -3628,6 +3674,7 @@ local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: nu
 	end
 	ensureSwarm(joinOwnerUserId)
 	broadcastMobMotion(joinOwnerUserId)
+	setActiveFloor(player, floorNumber)
 	Present.syncRoster()
 end
 
@@ -3650,6 +3697,7 @@ local function tryLeave(player: Player)
 	end
 	local returnPos = IdleLoopAdapter.getLobbyReturnPosition(userId) or C.LOBBY_RETURN
 	placeCharacter(player, returnPos.X, returnPos.Y, returnPos.Z)
+	setActiveFloor(player, 0)
 	Present.syncRoster()
 end
 
@@ -3695,6 +3743,20 @@ local function readFloor(value: unknown): number?
 	return value
 end
 
+local function readUserId(value: unknown): number?
+	if
+		type(value) ~= "number"
+		or value ~= value
+		or value == 0
+		or value <= -math.huge
+		or value >= math.huge
+		or value ~= math.floor(value)
+	then
+		return nil
+	end
+	return value
+end
+
 local function onDungeonAction(player: Player, action: unknown, payload: unknown)
 	if player.Parent == nil or type(action) ~= "string" or requestGate == nil then
 		return
@@ -3710,7 +3772,7 @@ local function onDungeonAction(player: Player, action: unknown, payload: unknown
 		end
 	elseif action == "JoinFloor" then
 		local floorNumber = readFloor(body.floor)
-		local ownerUserId = readFloor(body.ownerUserId)
+		local ownerUserId = readUserId(body.ownerUserId)
 		if floorNumber ~= nil and ownerUserId ~= nil then
 			tryEnter(player, floorNumber, ownerUserId)
 		end
@@ -3945,6 +4007,12 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 				table.insert(penFullEggIds, eggId)
 			end
 		end
+		local droppedGear, equipInventoryFull =
+			EquipmentRuntimeAdapter.tryGrantFieldDrops(player.UserId, floorNumber, outcome.killedCount)
+		if #droppedGear > 0 then
+			local playerName = if player.DisplayName ~= "" then player.DisplayName else player.Name
+			broadcastBossDropsToLobby(playerName, floorNumber, droppedGear, {}, {})
+		end
 		local loot = fieldLootEvent
 		if loot ~= nil and anchor ~= nil then
 			local payload: { [string]: any } = {
@@ -3955,6 +4023,8 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 				placedEggIds = placedEggIds,
 				penFullEggIds = penFullEggIds,
 				items = outcome.droppedItems,
+				droppedGear = droppedGear,
+				equipInventoryFull = equipInventoryFull,
 			}
 			if outcome.totalGoldDrop > 0 then
 				payload.gold = outcome.totalGoldDrop
@@ -4004,10 +4074,10 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?,
 	}
 end
 
-local function broadcastBossDropsToLobby(
+function broadcastBossDropsToLobby(
 	playerName: string,
 	floorNumber: number,
-	accessory: DataConfig.ProfileAccessory?,
+	gear: { EquipmentRuntimeAdapter.GrantedGearDrop },
 	cageEggIds: { number },
 	items: { FieldMobDomain.ItemDrop }
 )
@@ -4028,8 +4098,12 @@ local function broadcastBossDropsToLobby(
 		end
 	end
 
-	if accessory ~= nil then
-		addCandidate("Accessory", accessoryNameKeys[accessory.templateId], accessory.gradeId)
+	for _, drop in gear do
+		local nameKey = drop.nameKey
+		if (nameKey == nil or nameKey == "") and drop.category == "Accessory" then
+			nameKey = accessoryNameKeys[drop.templateId]
+		end
+		addCandidate(drop.category, nameKey, drop.gradeId)
 	end
 	for _, eggId in cageEggIds do
 		local entry = cagePresentation[eggId]
@@ -4171,6 +4245,8 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 			local items: { FieldMobDomain.ItemDrop } = {}
 			local materialsGranted = false
 			local accessory: DataConfig.ProfileAccessory? = nil
+			local droppedGear: { EquipmentRuntimeAdapter.GrantedGearDrop } = {}
+			local equipInventoryFull = false
 			if bossMonster ~= nil then
 				local rolled = FieldMobDomain.rollMonsterDrops(bossMonster, function()
 					return rng:NextNumber()
@@ -4199,14 +4275,14 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 				end
 			end
 			if floorCfg ~= nil then
-				local accGranted, dropped = EquipmentRuntimeAdapter.grantBossAccessory(userId, floorCfg.bossMonsterId)
-				if not accGranted then
-					warn("[Dungeon] EquipmentRuntimeAdapter.grantBossAccessory failed for userId=" .. tostring(userId))
-				elseif dropped ~= nil then
-					accessory = dropped
+				droppedGear, equipInventoryFull =
+					EquipmentRuntimeAdapter.grantBossDrops(userId, floorNumber, floorCfg.bossMonsterId)
+				for _, drop in droppedGear do
+					if accessory == nil and drop.category == "Accessory" and drop.accessory ~= nil then
+						accessory = drop.accessory
+					end
 				end
 			end
-			EquipmentRuntimeAdapter.pushState(userId)
 			local loot = fieldLootEvent
 			if recipient ~= nil and recipient.Parent == Players then
 				local cageIds = table.clone(placedEggIds)
@@ -4216,7 +4292,7 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 				broadcastBossDropsToLobby(
 					if recipient.DisplayName ~= "" then recipient.DisplayName else recipient.Name,
 					floorNumber,
-					accessory,
+					droppedGear,
 					cageIds,
 					if materialsGranted then items else {}
 				)
@@ -4234,13 +4310,15 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 						carriedEggId = carriedEggId,
 						items = if materialsGranted then items else {},
 						accessory = accessory,
+						droppedGear = droppedGear,
+						equipInventoryFull = equipInventoryFull,
 					}
 					loot:FireClient(recipient, payload)
 				end
 			end
 		end
 	end
-	pushFloor(floorNumber)
+	pushFloor(ownerId)
 	local nextFloor = world.floors[ownerId]
 	local nextHp = if nextFloor ~= nil then nextFloor.boss.hp else previousHp
 	local hpLost = 0

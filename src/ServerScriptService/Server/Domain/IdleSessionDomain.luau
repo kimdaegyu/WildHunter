@@ -48,6 +48,12 @@ export type IdleConfig = {
 	dummyAuto: DummyAutoTrainRules.DummyAutoConfig,
 }
 
+export type IdleBonusOptions = {
+	goldBonusMult: number?,
+	offlineCapMult: number?,
+	masteryBonusMult: number?,
+}
+
 export type IdleSnapshot = {
 	gold: number,
 	goldPerSec: number,
@@ -184,6 +190,24 @@ local function copyStringStringMap(source: any): { [string]: string }
 	return copy
 end
 
+local function copyAffixes(list: any): { DataConfig.ProfileAffix }?
+	if type(list) ~= "table" then
+		return nil
+	end
+	local copy: { DataConfig.ProfileAffix } = {}
+	for _, affix in ipairs(list) do
+		local entry: DataConfig.ProfileAffix = {
+			statKey = affix.statKey,
+			value = affix.value,
+		}
+		if type(affix.isFixed) == "boolean" then
+			entry.isFixed = affix.isFixed
+		end
+		table.insert(copy, entry)
+	end
+	return copy
+end
+
 local function copyWeapons(list: any): { DataConfig.ProfileWeapon }
 	local copy: { DataConfig.ProfileWeapon } = {}
 	if type(list) ~= "table" then
@@ -195,6 +219,7 @@ local function copyWeapons(list: any): { DataConfig.ProfileWeapon }
 			templateId = weapon.templateId,
 			weaponType = weapon.weaponType,
 			gradeId = weapon.gradeId,
+			affixes = copyAffixes(weapon.affixes),
 		}
 		if type(weapon.locked) == "boolean" then
 			entry.locked = weapon.locked
@@ -216,6 +241,7 @@ local function copyArmors(list: any): { DataConfig.ProfileArmor }
 			slot = armor.slot,
 			setId = armor.setId,
 			gradeId = armor.gradeId,
+			affixes = copyAffixes(armor.affixes),
 		}
 		if type(armor.locked) == "boolean" then
 			entry.locked = armor.locked
@@ -239,6 +265,7 @@ local function copyAccessories(list: any): { DataConfig.ProfileAccessory }
 			damage = accessory.damage,
 			hp = accessory.hp,
 			criRate = accessory.criRate,
+			affixes = copyAffixes(accessory.affixes),
 		}
 		if type(accessory.locked) == "boolean" then
 			entry.locked = accessory.locked
@@ -369,6 +396,13 @@ local function applyMastery(
 	return nextProfile
 end
 
+local function safeMult(value: number?, fallback: number): number
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
 local function finiteTime(now: number): number
 	if type(now) ~= "number" or now ~= now or now == math.huge or now == -math.huge then
 		return 0
@@ -489,12 +523,20 @@ end
 function IdleSessionDomain.onJoin(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig,
-	now: number
+	now: number,
+	bonuses: IdleBonusOptions?
 ): (DataConfig.PlayerProfile, number)
 	local earned = 0
 	local nextProfile = IdleSessionDomain.cloneProfile(profile)
 	if profile.lastActiveUnix > 0 and type(now) == "number" and now == now and now > profile.lastActiveUnix then
-		local accrued, gained = PenIdleRules.accrueGold(toPenState(profile), config.pen, now, true)
+		local accrued, gained = PenIdleRules.accrueGold(
+			toPenState(profile),
+			config.pen,
+			now,
+			true,
+			if bonuses ~= nil then bonuses.goldBonusMult else nil,
+			if bonuses ~= nil then bonuses.offlineCapMult else nil
+		)
 		nextProfile = applyPen(profile, accrued)
 		earned = gained
 	end
@@ -505,13 +547,21 @@ end
 function IdleSessionDomain.tick(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig,
-	now: number
+	now: number,
+	bonuses: IdleBonusOptions?
 ): (DataConfig.PlayerProfile, number)
 	local stamped = unixStamp(now)
 	if stamped <= profile.lastActiveUnix then
 		return IdleSessionDomain.cloneProfile(profile), 0
 	end
-	local accrued, earned = PenIdleRules.accrueGold(toPenState(profile), config.pen, stamped, false)
+	local accrued, earned = PenIdleRules.accrueGold(
+		toPenState(profile),
+		config.pen,
+		stamped,
+		false,
+		if bonuses ~= nil then bonuses.goldBonusMult else nil,
+		if bonuses ~= nil then bonuses.offlineCapMult else nil
+	)
 	local nextProfile = applyPen(profile, accrued)
 	nextProfile.lastActiveUnix = stamped
 	return nextProfile, earned
@@ -664,9 +714,16 @@ end
 function IdleSessionDomain.hitDummy(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig,
-	weaponType: MasteryRules.WeaponType
+	weaponType: MasteryRules.WeaponType,
+	bonuses: IdleBonusOptions?
 ): (boolean, DataConfig.PlayerProfile | string, number?)
-	local hitOk, hitOrReason, mastery = MasteryRules.applyDummyHit(toMastery(profile), config.mastery, weaponType, 1)
+	local hitOk, hitOrReason, mastery = MasteryRules.applyDummyHit(
+		toMastery(profile),
+		config.mastery,
+		weaponType,
+		1,
+		if bonuses ~= nil then bonuses.masteryBonusMult else nil
+	)
 	if not hitOk then
 		return false, failureReason(hitOrReason, "InvalidWeapon"), nil
 	end
@@ -884,7 +941,8 @@ function IdleSessionDomain.buildSnapshot(
 	now: number,
 	pvpEnabled: boolean,
 	activeWeaponType: MasteryRules.WeaponType,
-	offlineEarned: number?
+	offlineEarned: number?,
+	bonuses: IdleBonusOptions?
 ): IdleSnapshot
 	local levelCfg = config.pen.penLevels[profile.penLevel]
 	local nextPenCfg = config.pen.penLevels[profile.penLevel + 1]
@@ -903,7 +961,11 @@ function IdleSessionDomain.buildSnapshot(
 
 	return {
 		gold = profile.gold,
-		goldPerSec = PenIdleRules.calculateGoldPerSec(toPenState(profile), config.pen),
+		goldPerSec = PenIdleRules.calculateGoldPerSec(
+			toPenState(profile),
+			config.pen,
+			if bonuses ~= nil then bonuses.goldBonusMult else nil
+		),
 		hunterLevel = profile.hunterLevel,
 		penLevel = profile.penLevel,
 		dummyLevel = profile.dummyLevel,
@@ -931,7 +993,7 @@ function IdleSessionDomain.buildSnapshot(
 		dummyMasteryPerSec = DummyAutoTrainRules.computeMasteryPerSec(
 			masteryPerHit,
 			config.dummyAuto.attackIntervalSec
-		),
+		) * safeMult(if bonuses ~= nil then bonuses.masteryBonusMult else nil, 1),
 	}
 end
 

@@ -10,10 +10,10 @@
 
 - **인계 시점**: `2026-12-14`
 - **기준 Git 커밋**: `40a845a` (`feat: ground skinned bosses and add field mob collision with kill rewards (TASK-048-049)`)
-- **최신 완료 티켓**: `TASK-058` (`TASK-050`~`TASK-058` `DONE`). 단독 작업 시작 기준은 `TASK-049` (`verify.ps1` → `PASS 469/469 (66 files)`, 로컬라이징 `294 keys`)
-- **현재 대기/진행 티켓**: 없음
-- **다음 신규 티켓 번호**: `TASK-059`
-- **최근 환경 패치**: `default.project.json`의 `ServerStorage.Prefabs` 및 `ReplicatedStorage.Animations`에 `"$ignoreUnknownInstances": true` 적용됨 (절대 제거 금지)
+- **최신 완료 티켓**: `TASK-072` (`TASK-050`~`TASK-065`, `TASK-068`~`TASK-071` Antigravity 리뷰 완료, `TASK-066`~`TASK-067` 리뷰 대기, `TASK-072` 리뷰 대기). 단독 작업 시작 기준은 `TASK-049` (`verify.ps1` → `PASS 469/469 (66 files)`, 로컬라이징 `294 keys`)
+- **현재 대기/진행 티켓**: 없음 (`TASK-066`~`TASK-072` `DONE`, 커밋 전). 다음 구현 작업은 `TASK-073`.
+- **다음 신규 티켓 번호**: `TASK-074`
+- **최근 환경 패치**: `TASK-066`에서 `default.project.json`의 `ServerStorage.Prefabs`와 `ReplicatedStorage.Animations`에 `"$ignoreUnknownInstances": true`를 넣음. 아직 커밋되지 않음.
 
 ---
 
@@ -105,50 +105,76 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-15`
-- **Last Verified Commit**: `40a845a` *(TASK-050~058는 아직 커밋하지 않음)*
-- **Latest Completed Task**: `TASK-065` (`TASK-050`~`TASK-065` 완료)
-- **Next Available Task ID**: `TASK-066`
-- **Latest `verify.ps1` Result**: `PASS 492/492 (67 files)`
-- **Localization Keys**: `300 keys`
+- **Last Updated**: `2026-12-15` *(`TASK-072` 구현 완료, 커밋 전)*
+- **Last Verified Commit**: `467402b` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`; `TASK-066`~`TASK-072`은 워킹트리)*
+- **Latest Completed Task**: `TASK-072` (`TASK-050`~`TASK-072` 구현 완료; `TASK-068`~`TASK-071` Antigravity 리뷰 완료, `TASK-066`~`TASK-067`, `TASK-072` 리뷰 대기)
+- **Next Available Task ID**: `TASK-074` (`TASK-073`은 작성됨, 미구현)
+- **Latest `verify.ps1` Result**: `PASS 541/541 (70 files)`
+- **Localization Keys**: `320 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
 *(Cursor는 `TASK-050`부터 완료한 모든 티켓을 아래 표에 시간순으로 추가합니다.)*
 
 | Task ID | Date | Model | Summary (1~2줄) | Key Files Changed | `verify.ps1` | Commit | Antigravity Review |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-050` | `2026-12-14` | `Grok 4.7 High` | 화이트박스 바닥 Z-fighting 제거, 1F/던전 500×500 평면 Terrain 자동 감지, 층별 Atmosphere 프리셋, Studio 평면 Terrain 생성 스크립트 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `TerrainFloorProbe.luau`, `EnvironmentController.client.luau`, `LobbyWhiteboxAdapter.luau`, `DungeonRuntimeAdapter.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 475/475 (67 files)` *(TASK-051/052 통합 검증 포함)* | *(uncommitted)* | `REVIEWED` |
-| `TASK-051` | `2026-12-14` | `Grok 4.7 High` | 1F 로비 바닥을 LeafyGrass 잔디, Cobblestone 광장·방사형 돌길, Ground 우리·더미 마당으로 칠함. `Terrain.Decoration` 끄고 참고 스크린샷 흙/잔디 색을 터레인 틴트로 고정 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 475/475 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-052` | `2026-12-14` | `Grok 4.7 High` | 터레인 걸음면을 기준 바닥으로 2스터드 낮추고, 로비 중앙 돌 영역을 반지름 75의 Slate 평판으로 교체 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 475/475 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-053` | `2026-12-14` | `Grok 4.7 High` | 보스 스킬 장판을 터레인 걸음면 위로 올려 피해 범위가 보이게 함. 사용자 Studio 확인 완료 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `DungeonRuntimeAdapter.luau` | `PASS 476/476 (67 files)` | *(uncommitted)* | `STUDIO CONFIRMED` |
-| `TASK-054` | `2026-12-14` | `Grok 4.7 High` | 던전 보스 투기장 터레인을 한 평면으로 고정해 장판이 바닥에 묻히지 않게 함 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 477/477 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-055` | `2026-12-14` | `Grok 4.7 High` | B1 보스 바닥 재질을 Rock에서 Limestone으로 바꿔 같은 높이의 평면으로 만듦. Studio에 반영됨 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 477/477 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-056` | `2026-12-14` | `Grok 4.7 High` | 던전 시트에서 OriginY를 빼고 EntryMode, BossArenaDiameter(200), PortalToBossDist(180)를 추가. 입구를 가장자리(z=210)로 옮기고 보스 구역 지름 200, 테두리는 높이 30의 박스 4개 | `DungeonDataSheet.xlsx`, `DungeonLayoutRules.luau`, `DungeonTableLoader.luau`, `EnvironmentRules.luau`, `FieldMobDomain.luau`, `generate_flat_terrain.luau` | `PASS 478/478 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-057` | `2026-12-14` | `Grok 4.7 High` | 울타리 슬롯 높이로 던전 인스턴스를 만들고, 입장 UI의 생성/참가 버튼으로 개인·파티 던전을 나눔 | `DungeonRuntimeDomain.luau`, `DungeonRuntimeAdapter.luau`, `IdleLoopAdapter.luau`, `DungeonHudController.client.luau`, `WildHunter.csv` | `PASS 478/478 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-058` | `2026-12-14` | `Grok 4.7 High` | 로비와 스테이지 1 터레인을 같은 점유율의 한 평면으로 다시 칠함. 스테이지는 현재 시트(지름 150, 거리 180)의 입구·보스 입구·보스 원 위치에 맞춤. 로비 돌은 출렁이는 Slate 대신 Pavement | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 478/478 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-059` | `2026-12-15` | `Grok 4.7 High` | PC 점프는 Space, 회피는 LeftShift. 공중에서는 공격/스킬/회피를 막고, 전투·CC·히트스톱 중에는 점프를 잠금. 모바일 우측 하단 7버튼 터치 패드에 Jump를 넣고 기본 TouchJumpButton을 숨김 | `ResponsiveUiRules.luau`, `CombatController.client.luau`, `ResponsiveUiRules.spec.luau` | `PASS 479/479 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-060` | `2026-12-15` | `Grok 4.7 High` | HitEnd 이후 스킬 캔슬, 풀차지 오버드라이브 버프, 광역 타격 상한 16, 필드 처치 시 스킬 쿨다운 감소를 순수 전투 코어에 넣음 | `CombatTableLoader.luau`, `CombatActionFSM.luau`, `CombatSessionDomain.luau`, 관련 unit spec 3개 | `PASS 482/482 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-061` | `2026-12-15` | `Grok 4.7 High` | 풀차지 오버드라이브 바디 VFX, Q 피니시 연출, Skill1 보스 소프트스톱, 필드 히트스톱/처치 쿨다운 동기화를 런타임에 연결 | `VfxContractRules.luau`, `CombatFeelRules.luau`, `VfxManager.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `DungeonRuntimeAdapter.luau`, 관련 unit spec 2개 | `PASS 485/485 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-062` | `2026-12-15` | `Grok 4.7 High` | 필드 몹을 5–7마리 팩으로 스폰하고, 팩 피격 시 근처 미피격 몹이 연쇄 어그로되며, 처치 시 클라이언트 넉백 텀블을 재생 | `FieldMobDomain.luau`, `FieldMobController.client.luau`, `FieldFarming.spec.luau` | `PASS 487/487 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-063` | `2026-12-15` | `Grok 4.7 High` | 전투 게이지는 적중 시에만 차고, Special(`Q`)은 사용 즉시 서버가 소모. 클라이언트는 로컬 예측 차감 후 `CombatGauge` 속성으로 서버 값을 따라감 | `CombatActionFSM.luau`, `CombatSessionDomain.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, 관련 unit spec 2개 | `PASS 489/489 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-064` | `2026-12-15` | `Grok 4.7 High` | 대검 태클(`10110`)과 `C`/모바일 태클 버튼을 제거하고, Special(`Q`)이 실제 피해의 `LifestealPct`만큼 HP를 흡수 | `WeaponMoveDataSheet.xlsx`, `CombatActionFSM.luau`, `CombatTableLoader.luau`, `CombatSessionDomain.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `ResponsiveUiRules.luau` | `PASS 490/490 (67 files)` | *(uncommitted)* | `PENDING` |
-| `TASK-065` | `2026-12-15` | `Grok 4.7 High` | Special(`Q`) 흡수를 대상이 실제로 잃은 HP 기준으로 바꾸고, 필드 광역은 몬스터별 HP 손실을 합산하며 남은 HP를 넘는 피해는 회복에서 뺌 | `CombatSessionDomain.luau`, `FieldMobDomain.luau`, `CombatRuntimeAdapter.luau`, `DungeonRuntimeAdapter.luau`, 관련 unit spec 2개 | `PASS 492/492 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-050` | `2026-12-14` | `Grok 4.7 High` | 화이트박스 바닥 Z-fighting 제거, 1F/던전 500×500 평면 Terrain 자동 감지, 층별 Atmosphere 프리셋, Studio 평면 Terrain 생성 스크립트 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `TerrainFloorProbe.luau`, `EnvironmentController.client.luau`, `LobbyWhiteboxAdapter.luau`, `DungeonRuntimeAdapter.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 475/475 (67 files)` *(TASK-051/052 통합 검증 포함)* | `0b0fd19` | `REVIEWED` |
+| `TASK-051` | `2026-12-14` | `Grok 4.7 High` | 1F 로비 바닥을 LeafyGrass 잔디, Cobblestone 광장·방사형 돌길, Ground 우리·더미 마당으로 칠함. `Terrain.Decoration` 끄고 참고 스크린샷 흙/잔디 색을 터레인 틴트로 고정 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 475/475 (67 files)` | `0b0fd19` | `REVIEWED` |
+| `TASK-052` | `2026-12-14` | `Grok 4.7 High` | 터레인 걸음면을 기준 바닥으로 2스터드 낮추고, 로비 중앙 돌 영역을 반지름 75의 Slate 평판으로 교체 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 475/475 (67 files)` | `0b0fd19` | `REVIEWED` |
+| `TASK-053` | `2026-12-14` | `Grok 4.7 High` | 보스 스킬 장판을 터레인 걸음면 위로 올려 피해 범위가 보이게 함. 사용자 Studio 확인 완료 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `DungeonRuntimeAdapter.luau` | `PASS 476/476 (67 files)` | `0b0fd19` | `REVIEWED + STUDIO CONFIRMED` |
+| `TASK-054` | `2026-12-14` | `Grok 4.7 High` | 던전 보스 투기장 터레인을 한 평면으로 고정해 장판이 바닥에 묻히지 않게 함 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 477/477 (67 files)` | `0b0fd19` | `REVIEWED` |
+| `TASK-055` | `2026-12-14` | `Grok 4.7 High` | B1 보스 바닥 재질을 Rock에서 Limestone으로 바꿔 같은 높이의 평면으로 만듦. Studio에 반영됨 | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 477/477 (67 files)` | `0b0fd19` | `REVIEWED` |
+| `TASK-056` | `2026-12-14` | `Grok 4.7 High` | 던전 시트에서 OriginY를 빼고 EntryMode, BossArenaDiameter(200), PortalToBossDist(180)를 추가. 입구를 가장자리(z=210)로 옮기고 보스 구역 지름 200, 테두리는 높이 30의 박스 4개 | `DungeonDataSheet.xlsx`, `DungeonLayoutRules.luau`, `DungeonTableLoader.luau`, `EnvironmentRules.luau`, `FieldMobDomain.luau`, `generate_flat_terrain.luau` | `PASS 478/478 (67 files)` | `0b0fd19` | `REVIEWED` |
+| `TASK-057` | `2026-12-14` | `Grok 4.7 High` | 울타리 슬롯 높이로 던전 인스턴스를 만들고, 입장 UI의 생성/참가 버튼으로 개인·파티 던전을 나눔 | `DungeonRuntimeDomain.luau`, `DungeonRuntimeAdapter.luau`, `IdleLoopAdapter.luau`, `DungeonHudController.client.luau`, `WildHunter.csv` | `PASS 478/478 (67 files)` | `0b0fd19` | `REVIEWED (BUG FOUND -> TASK-066)` |
+| `TASK-058` | `2026-12-14` | `Grok 4.7 High` | 로비와 스테이지 1 터레인을 같은 점유율의 한 평면으로 다시 칠함. 스테이지는 현재 시트(지름 150, 거리 180)의 입구·보스 입구·보스 원 위치에 맞춤. 로비 돌은 출렁이는 Slate 대신 Pavement | `EnvironmentRules.luau`, `EnvironmentRules.spec.luau`, `scripts/studio/generate_flat_terrain.luau` | `PASS 478/478 (67 files)` | `0b0fd19` | `REVIEWED` |
+| `TASK-059` | `2026-12-15` | `Grok 4.7 High` | PC 점프는 Space, 회피는 LeftShift. 공중에서는 공격/스킬/회피를 막고, 전투·CC·히트스톱 중에는 점프를 잠금. 모바일 우측 하단 7버튼 터치 패드에 Jump를 넣고 기본 TouchJumpButton을 숨김 | `ResponsiveUiRules.luau`, `CombatController.client.luau`, `ResponsiveUiRules.spec.luau` | `PASS 479/479 (67 files)` | `9161594` | `REVIEWED` |
+| `TASK-060` | `2026-12-15` | `Grok 4.7 High` | HitEnd 이후 스킬 캔슬, 풀차지 오버드라이브 버프, 광역 타격 상한 16, 필드 처치 시 스킬 쿨다운 감소를 순수 전투 코어에 넣음 | `CombatTableLoader.luau`, `CombatActionFSM.luau`, `CombatSessionDomain.luau`, 관련 unit spec 3개 | `PASS 482/482 (67 files)` | `9161594` | `REVIEWED` |
+| `TASK-061` | `2026-12-15` | `Grok 4.7 High` | 풀차지 오버드라이브 바디 VFX, Q 피니시 연출, Skill1 보스 소프트스톱, 필드 히트스톱/처치 쿨다운 동기화를 런타임에 연결 | `VfxContractRules.luau`, `CombatFeelRules.luau`, `VfxManager.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `DungeonRuntimeAdapter.luau`, 관련 unit spec 2개 | `PASS 485/485 (67 files)` | `9161594` | `REVIEWED` |
+| `TASK-062` | `2026-12-15` | `Grok 4.7 High` | 필드 몹을 5–7마리 팩으로 스폰하고, 팩 피격 시 근처 미피격 몹이 연쇄 어그로되며, 처치 시 클라이언트 넉백 텀블을 재생 | `FieldMobDomain.luau`, `FieldMobController.client.luau`, `FieldFarming.spec.luau` | `PASS 487/487 (67 files)` | `9161594` | `REVIEWED` |
+| `TASK-063` | `2026-12-15` | `Grok 4.7 High` | 전투 게이지는 적중 시에만 차고, Special(`Q`)은 사용 즉시 서버가 소모. 클라이언트는 로컬 예측 차감 후 `CombatGauge` 속성으로 서버 값을 따라감 | `CombatActionFSM.luau`, `CombatSessionDomain.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, 관련 unit spec 2개 | `PASS 489/489 (67 files)` | `467402b` | `REVIEWED` |
+| `TASK-064` | `2026-12-15` | `Grok 4.7 High` | 대검 태클(`10110`)과 `C`/모바일 태클 버튼을 제거하고, Special(`Q`)이 실제 피해의 `LifestealPct`만큼 HP를 흡수 | `WeaponMoveDataSheet.xlsx`, `CombatActionFSM.luau`, `CombatTableLoader.luau`, `CombatSessionDomain.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `ResponsiveUiRules.luau` | `PASS 490/490 (67 files)` | `467402b` | `REVIEWED` |
+| `TASK-065` | `2026-12-15` | `Grok 4.7 High` | Special(`Q`) 흡수를 대상이 실제로 잃은 HP 기준으로 바꾸고, 필드 광역은 몬스터별 HP 손실을 합산하며 남은 HP를 넘는 피해는 회복에서 뺌 | `CombatSessionDomain.luau`, `FieldMobDomain.luau`, `CombatRuntimeAdapter.luau`, `DungeonRuntimeAdapter.luau`, 관련 unit spec 2개 | `PASS 492/492 (67 files)` | `467402b` | `REVIEWED` |
+| `TASK-066` | `2026-12-15` | `Grok 4.7 High` | 파티 던전 `참가`가 `entryMode`/`canJoin`/음수 `UserId`를 읽고, 보스 피격 HUD는 `pushFloor(ownerId)`로 즉시 갱신. Animations·Prefabs에 `$ignoreUnknownInstances`를 되돌리고 `Combat.Tackle.Btn`을 삭제 (`300 -> 299`) | `DungeonHudController.client.luau`, `DungeonRuntimeAdapter.luau`, `default.project.json`, `WildHunter.csv`, `DungeonRuntimeDomain.spec.luau` | `PASS 493/493 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-067` | `2026-12-15` | `Grok 4.7 High` | HitEnd 스킬 캔슬을 적중 확인형으로 바꿈. Normal3·풀차지·Skill2·Special은 맞은 뒤에만 HitEnd에서 캔슬되고, Skill1은 빗나가도 R/Q로 이어짐. 회피는 DodgeCancel에서 그대로 캔슬 | `CombatActionFSM.luau`, `CombatController.client.luau`, `CombatActionFSM.spec.luau` | `PASS 494/494 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-068` | `2026-12-15` | `Grok 4.7 High` | 14슬롯 슬롯 아이덴티티, 5등급 연속/단계 어픽스 굴림, 좁은 풀 오버플로(+30%), 7종 단계 클램프와 치명타 80%·방어 K=250 공식을 순수 규칙으로 넣음. 런타임 장착/드랍 연결은 `TASK-069` | `EquipmentAffixRules.luau`, `EquipmentAffixRules.spec.luau` | `PASS 501/501 (68 files)` | *(uncommitted)* | `REVIEWED` |
+| `TASK-069` | `2026-12-15` | `Claude Sonnet 5.5` | 스키마 v4→v5(`UpperArm→Belt`, `LowerArm→Bracers`, `EarringL→Earring`, `EarringR` 해제, 악세서리 어픽스 하이드레이션), `affixes` 저장·검증, 제작/보스 드랍 어픽스 굴림, 하이브리드 스탯 집계(방어·단계 스탯·기본 치명 5%/상한 80%), Charm·Tier·BonusDefense 시트와 상수 4종, 장비 HUD 슬롯 키 호환 | `DataConfig.luau`, `CraftingRules.luau`, `AccessoryDropRules.luau`, `EquipmentStatsRules.luau`, `EquipmentTableLoader.luau`, `EquipmentSessionDomain.luau`, `IdleSessionDomain.luau`, `EquipmentRuntimeAdapter.luau`, `EquipmentHudController.client.luau`, 시트 3종, `WildHunter.csv`, 관련 spec | `PASS 518/518 (69 files)` | *(uncommitted)* | `REVIEWED` |
+| `TASK-070` | `2026-12-15` | `Grok 4.7 High` | 스킬 트리를 장비 11스탯과 겹치지 않는 12노드(`WeaponType=All`)로 교체. E는 헌터 Lv.2, R은 Lv.4에 해금되고, 돌진 거리/범위/쿨/피해와 회피 쿨·부위 파괴·기절·매직 파인드만 올린다. 잠긴 스킬은 FSM·서버가 막고, 클라이언트 E/R 버튼에 해금 레벨을 표시 | `SkillTreeDataSheet.xlsx`, `SkillTreeRules.luau`, `CombatTableLoader.luau`, `CombatActionFSM.luau`, `CombatSessionDomain.luau`, `EquipmentSessionDomain.luau`, `EquipmentRuntimeAdapter.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `WildHunter.csv` | `PASS 522/522 (69 files)` | *(uncommitted)* | `REVIEWED` |
+| `TASK-071` | `2026-12-15` | `Grok 4.7 High` | 필드 몹과 보스가 14슬롯 무기·방어구·악세서리를 직접 떨어뜨림. 매직 파인드가 확률(상한 75%)과 상위 등급 비중을 올리고, 가방 200칸이 넘으면 `EquipmentInventoryFull`. 전설 이상 무기·방어구도 1층 로비에 방송 | `EquipmentDropRules.luau`, `EquipmentSessionDomain.luau`, `EquipmentRuntimeAdapter.luau`, `DungeonRuntimeAdapter.luau`, `LobbyBroadcastRules.luau`, `ConstDataSheet.xlsx` | `PASS 529/529 (70 files)` | *(uncommitted)* | `REVIEWED` |
+| `TASK-072` | `2026-12-15` | `Grok 4.7 High` | 11종 하이브리드 장비 스탯을 전투·방치 런타임에 연결. 방어 K=250과 초과회복 보호막, 집중 차지/게이지/풀차지 +10%, 이동·회피 거리·벽 레이캐스트·회피 후 가속, 에너지 재생, 스킬 회복·슈퍼아머, 우리 골드·오프라인 캡, 더미 숙련·로비 무료 Special | `DamageRules.luau`, `PenIdleRules.luau`, `MasteryRules.luau`, `CombatActionFSM.luau`, `IdleSessionDomain.luau`, `CombatSessionDomain.luau`, `EquipmentRuntimeAdapter.luau`, `CombatRuntimeAdapter.luau`, `DungeonRuntimeAdapter.luau`, `IdleLoopAdapter.luau`, `CombatController.client.luau` | `PASS 541/541 (70 files)` | *(uncommitted)* | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
 
-- `[TASK-051]` 로비 Atmosphere `terrainMaterials`가 `Grass/Ground/Ground/Rock`에서 `LeafyGrass/Cobblestone/Ground/Rock`으로 바뀌었고, `LOBBY_FLOOR_PAINT.decorationEnabled = false`가 3D 잔디 장식을 끕니다. 던전 바이옴 재질 이름은 TASK-050 그대로입니다. `docs/GDD.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
-- `[TASK-052]` 로비 돌 재질이 `Cobblestone`에서 `Slate`로 바뀌었고, 생성 채움은 걸음면이 `originY`에 오도록 2스터드 아래로 내려갑니다. 프로브가 읽는 `topY` voxel 경계는 그대로입니다.
-- `[TASK-053]` 보스 장판 높이가 TASK-050의 `+0.18/+0.24`에서 걸음면 기준 `+0.65/+0.95`로 올라갔습니다. 판정 로직은 그대로입니다.
-- `[TASK-054]` 보스 투기장 터레인 캡을 반칸 채움 대신 꽉 찬 복셀 한 층으로 바꿨습니다. 바이옴 재질 이름은 그대로입니다.
-- `[TASK-055]` B1F–B3F 보스 투기장 재질이 `Rock`에서 `Limestone`으로 바뀌었습니다. Rock은 복셀이 평평해도 충돌면이 출렁입니다. `docs/GDD.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
-- `[TASK-056]` **REVIEW NEEDED** `docs/DATA_SCHEMA.md` 12절은 아직 `DungeonDataSheet.OriginY`를 적고 있습니다. 시트에서 `OriginY`를 제거했습니다. 추가 컬럼은 `EntryMode` (`Solo`/`Party`, 로더 별칭 `개인용`/`파티용`), `BossArenaDiameter` (지름, 기본 200), `PortalToBossDist` (기본 180)입니다. 15층 기본값은 전부 `Party` / `200` / `180`입니다. 로드된 층의 `originY`는 0이고, 실제 높이는 울타리 슬롯 `originY = -500 * slotIndex`입니다. 500스터드 덱 기준 입구 `z=210`, 보스 입구 `z=30`, 투기장 중심 `z=-84`, 반지름 `100`입니다. 지역 테두리는 터레인 복셀이 아니라 높이 30, 두께 10인 Part 4개입니다. 숲/이끼 바이옴은 Grass, 그 외는 Rock입니다. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
-- `[TASK-058]` 터레인 생성은 `flatTerrainCap`(맨 위 복셀 점유율 1)을 쓰지 않습니다. 그 캡은 걸음면을 약 2스터드 올립니다. 바닥은 `flatFillLayers`의 `0.5 / 1 / 0.5`만 사용하고 재질만 바꿉니다. 로비 돌 재질은 `Slate`에서 `Pavement`로 바뀌었습니다. 색은 `(164, 158, 146)` 그대로입니다. `Slate`는 복셀이 평평해도 충돌면이 약 0.7스터드 출렁입니다. 시트 값 `BossArenaDiameter = 150`, `PortalToBossDist = 180`, B1 `EntryMode = Solo`(나머지 층 `Party`)는 스프레드시트에 이미 있었고 이번 작업에서 시트를 되돌리지 않았습니다. 스테이지 1 터레인은 그 값 기준입니다. 입구 `z = 210`, 보스 입구 `z = 30`, 투기장 중심 `z = -59`, 반지름 `75`. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
-- `[TASK-057]` **REVIEW NEEDED** 던전 월드의 `floors` 키는 층 번호가 아니라 생성자 `userId`입니다. `playerFloor[userId]`는 콘텐츠 층 번호로 남고, `memberOwner[userId]`가 인스턴스 키입니다. 한 유저는 슬롯 Y를 하나만 쓰므로 다른 층을 생성하면 이전 인스턴스를 해산하고 다른 헌터는 로비로 돌아갑니다. 개인용은 정원 1, 파티용은 시트 `MaxPlayers`입니다. 선택 UI 버튼 문구는 `생성` / `참가`이고, 참가는 다른 유저의 파티 인스턴스에 빈 자리가 있을 때만 켜집니다. 로컬라이제이션 키가 294개에서 296개로 늘었습니다 (`Dungeon.CreateFloor.Btn`, `Dungeon.JoinFloor.Btn`).
-- `[TASK-061]` **REVIEW NEEDED** `DungeonRuntimeAdapter.applyPlayerMobCleave` 반환값이 `boolean`에서 `killedCount`(`number`, 실패/무타격은 `0`)로 바뀌었습니다. 기존 호출부는 반환값을 쓰지 않았고, `0`은 여전히 falsy입니다. 필드 몹 `CombatHitBroadcast`에 `isFieldMob = true`와 오버드라이브 플래그를 실었고, 보스 히트 브로드캐스트에도 같은 오버드라이브 플래그를 실었습니다. `docs/GDD.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
-- `[TASK-063]` **REVIEW NEEDED** 전투 게이지의 권위는 서버입니다. `CombatAction`에 `SpecialStart` (`{ attackSerial }`, RequestGate `0.25s`)가 추가되었고, 플레이어 속성 `CombatGauge`가 `syncBuffAttributes`로 게시됩니다. `CombatantState.specialPaidSerial`은 저장되지 않는 세션 필드이며 무기 교체/사망 시 `-1`로 돌아갑니다. Special 히트가 `startSpecial` 없이 오면 기존처럼 첫 적중 때 비용을 뗍니다. `docs/GDD.md` / `docs/ARCHITECTURE.md` / `docs/DATA_SCHEMA.md`는 수정하지 않았습니다.
-- `[TASK-064]` **REVIEW NEEDED** `WeaponMoveDataSheet`에서 Greatsword Tackle `Id=10110`을 삭제했고, 남은 `CancelToSlots`에서 `Tackle`을 뺐습니다. 시트 행 수는 34에서 33입니다. 기존 컬럼 `LifestealPct`를 유지했고 Special 행은 `0.1`입니다. `ConstDataSheet.LifestealMaxHealPctOfMaxHp=0.3`이 한 틱 회복 상한입니다. 로컬라이제이션 키 `Combat.Lifesteal.Popup` (`+{amount} HP`)을 사용합니다. `Combat.Tackle.Btn` 키는 시트에 남아 있습니다. `docs/GDD.md`는 아직 `C` Shoulder Tackle / 차지 단계 스킵을 적고 있고, `docs/DATA_SCHEMA.md` 4절은 `MoveSlot=Tackle`, `CancelToSlots`의 `Tackle`, `LifestealPct` 미기재 상태입니다. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ASSET_SPEC.md`는 수정하지 않았습니다. `AnimationContractRules` 클립 카탈로그의 `Player_Greatsword_Tackle_01`은 남겨 두었습니다.
-- `[TASK-065]` **REVIEW NEEDED** Special 흡수 기준이 스윙 계산 피해에서 **실제로 잃은 HP**로 바뀌었습니다. 필드 광역은 맞은 몬스터마다 `min(남은 HP, 들어온 피해)`를 합산합니다. 남은 HP 300에 피해 1000이면 회복 원값은 `300 * LifestealPct`입니다. 보스·로비 PVP도 같은 기준입니다. 훈련 더미는 HP가 없어 기존처럼 스윙 계산 피해를 씁니다. 필드 히트 브로드캐스트의 `appliedDamage`는 스윙 피해 숫자를 유지합니다. `docs/GDD.md` / `docs/DATA_SCHEMA.md`는 수정하지 않았습니다.
+- **[SYNCED 2026-12-15]** `TASK-051`~`TASK-065`의 모든 SSOT 변경분을 `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, `docs/UI_GUIDELINES.md`에 반영 완료:
+  - Smooth Terrain 단일 점유율 평면(`0.5/1/0.5`), `Terrain.Decoration = false`, 로비 `LeafyGrass`/`Pavement`/`Ground`, B1F–B3F 보스 원 `Limestone`, 보스 장판 높이(`+0.65/+0.95`), 4-Part 높이 30 테두리 (`ARCHITECTURE.md` §6).
+  - `DungeonDataSheet.xlsx` (`OriginY` 제거, `EntryMode`/`BossArenaDiameter`/`PortalToBossDist` 추가) 및 슬롯 인스턴스(`world.floors[ownerUserId]`, `-500 * slotIndex`, Create/Join UI) (`DATA_SCHEMA.md` §12, `GDD.md` §6.2, `ARCHITECTURE.md` §4).
+  - Combat Gauge 서버 권위(`SpecialStart`, `CombatGauge` 속성, `specialPaidSerial`), Overdrive 버프 속성/브로드캐스트, `applyPlayerMobCleave -> (killedCount, totalHpLost)` / `applyPlayerBossHit -> (accepted, hpLost)` (`ARCHITECTURE.md` §4).
+  - 대검 Tackle(`10110`, `C`, 모바일 버튼) 제거 및 Special `LifestealPct` 실제 HP 손실 합산 기준 + `LifestealMaxHealPctOfMaxHp=0.3` (`GDD.md` §4/§7, `DATA_SCHEMA.md` §1/§4, `ASSET_SPEC.md` §2/§6.2, `UI_GUIDELINES.md` §2/§5).
+- **[RESOLVED 2026-12-15 -> TASK-066]** `TASK-057` 슬롯 던전 런타임 버그 3건을 어댑터/클라이언트에서 수정:
+  1. `readFloor()`가 `entryMode`, `canJoin`, `joinOwnerUserId`(음수 정수 포함)를 보존하고, `0`/소수/`NaN`/`Inf`면 `canJoin = false`.
+  2. `applyPlayerBossHit`가 `pushFloor(ownerId)`를 호출해 같은 인스턴스의 헌터 HUD를 즉시 갱신. Heartbeat 루프는 원래 `occupiedFloors()`의 owner id를 넘기고 있음.
+  3. `JoinFloor`는 `readUserId`로 `ownerUserId`를 읽어 Studio Local Server 음수 `UserId`를 허용.
+- **[REVIEWED 2026-12-15 -> TASK-069]** Schema v5 / 14슬롯 정렬 리뷰 승인 (`IdleSessionDomain.cloneProfile` 깊은 복사 보강 및 `EquipmentTableLoader` Tier-1 정규화 모두 타당; `EquipInventoryMaxTotal=200` 상한 강제는 드랍 루프가 연결되는 `TASK-071`에서 처리):
+  1. `DATA_SCHEMA.md` §17 계약대로 `schemaVersion = 5`, `ProfileAffix`(최대 8줄, 단계 스탯은 정수 ≥ 1, `CritRate` ≤ 1), 마이그레이션 `#4`(`backwardsCompatible = false`)를 구현. 기존 v4 서버 데이터는 `migrateV4ToV5`가 `migrateV3ToV4`를 먼저 다시 실행(멱등).
+  2. 티켓 범위 밖 변경: `IdleSessionDomain.cloneProfile`이 `affixes`를 깊은 복사(없으면 틱/훈련 후 어픽스가 사라짐). `PlayerCombatContext`에 `defense`, `defenseDmgMult`, `stages` 추가(런타임 효과 연결은 `TASK-072`).
+  3. 시트의 `Bonus*`는 티어 반영 최종값. 로더가 `/1.5^(tier-1)`로 Tier-1 기준으로 정규화해 `fixedBaseOverrides`로 전달(이중 티어 스케일 방지). 어픽스가 없는 레거시 장비는 템플릿 × `Grade.EquipStatMult`로 계산.
+  4. `AccessoryDataSheet`에 Charm 3007/3008(드롭 가중치 18/6, 보스 101) 추가, 구 `Slot.*`/`Armor.*` 로컬라이징 키 일부 삭제, 신규 `Stat.*` 키 추가 (`299 → 312 keys`).
+  5. `ConstDataSheet`: `BaseCritRate=0.05`, `CritRateCap=0.80`, `DefenseConstantK=250`, `EquipInventoryMaxTotal=200`. `EquipInventoryMaxTotal`은 저장만 하고 강제하지 않음(소비처 없음).
+  6. 스킬 트리 키 리셋/환급은 하지 않음(`TASK-070`). 기본 치명타가 0 → 5%가 되어 기존 테스트 기대값을 갱신.
+- **[REVIEWED 2026-12-15 -> TASK-070]** 비중복 스킬 트리 개편 리뷰 승인 (`SkillTreeRules`, `CombatTableLoader`, `CombatActionFSM`, `CombatSessionDomain`, `EquipmentRuntimeAdapter`, `CombatRuntimeAdapter`, `CombatController` 순수 로직/어댑터 분리 및 `SkillLocked`·범위·돌진·쿨·피해·부위파괴·스턴 배율 연결 모두 정상):
+  1. `DATA_SCHEMA.md` §17의 구 `skillRanks` 환급은 `DataConfig.luau` 범위 외로 미적용(기존 세이브 `skillRanks["1"]`~`["12"]`가 새 노드에 매핑됨). 프리런치 개발 단계이므로 즉시 `schemaVersion=6`으로 올리지 않고 출시 전 프로필 정리/QA 시점에 일괄 처리 여부 결정.
+  2. `MagicFindPct`는 수정자로만 계산됨 — 드랍 루프 연결은 `TASK-071`에서 완료.
+  3. 로컬라이징 `312 → 320 keys`. 구 `SkillTree.*` / `SkillStat.*` 미사용 키 제거, `SkillTree.NimbleRoll.Name` / `SkillStat.DodgeCooldownReducePct` 유지.
+- **[REVIEWED 2026-12-15 -> TASK-071]** 디아블로 필드/보스 장비 드랍 리뷰 승인 (`EquipmentDropRules` 순수성·이중 티어 스케일 방지·`grantDroppedEquipment` 200칸 가방 상한·`LobbyBroadcastRules` 무기/방어구 방송·`DungeonRuntimeAdapter` 필드/보스 연동 모두 계약 일치):
+  1. `TASK-069`가 저장만 하던 가방 상한을 `grantDroppedEquipment`가 강제함. 합계가 200이면 `"EquipmentInventoryFull"`이고 프로필은 그대로다. 포획 케이지·재료·골드·헌터 경험치는 가방이 가득 차도 지급된다.
+  2. 새 자동 분해는 없다. 기존 `DismantleGear` / `DismantleGearByGrade`가 그대로다. 가득 찬 가방은 `EquipmentStateSync`에 `lastAction = "DiabloDrop"`, `inventoryFull = true`를 보낸다.
+  3. `LobbyBroadcastRules.DropKind`에 `"Weapon"` / `"Armor"`가 추가됨. 등급이 `LobbyDropBroadcastMinGrade` 이상인 무기·방어구·악세서리가 1층 로비에 방송된다.
+  4. 로더가 이미 `/1.5^(tier-1)`로 정규화한 `fixedBaseOverrides`는 그대로 어픽스 굴림에 넘긴다. 오버라이드가 없는 티어 2+ 시트 베이스만 같은 식으로 나눈다.
+- **[HOUSEKEEPING]** `TASK-066`에서 `ServerStorage.Prefabs` / `ReplicatedStorage.Animations`의 `"$ignoreUnknownInstances": true`를 복구했고 `Combat.Tackle.Btn` 키를 삭제함 (`299 keys`). `AnimationContractRules`의 `Player_Greatsword_Tackle_01`은 이번 범위 밖이며 레거시 클립 카탈로그에 남아 있음.
+- **[REVIEW NEEDED 2026-12-15 -> TASK-072]** 장비 11스탯 런타임 연결. `docs/ARCHITECTURE.md`에 플레이어 속성 동기화 대기 (`GDD.md` §4.1 / `DATA_SCHEMA.md` 수식은 그대로 사용):
+  1. 방어 경감은 `EquipmentAffixRules.computeDefenseMultiplier(defense, 250)`. 보스가 `applyBossImpactToPlayer`로 슈퍼아머/회피 피해를 정한 뒤, 그 결과와 필드 몹·로비 PVP 피해가 `applyIncomingDamageToPlayer(..., { alreadyCheatResolved = true })`로 방어와 8초 보호막을 적용한다. 치트 경감은 한 번만 적용한다.
+  2. 새 속성: `EquipDefense`, `MoveSpeedMult`, `MoveSpeedNonCombatBonus`, `EvadeDistMult`, `EvadePostHasteActive`, `FocusChargeReduce`, `DummyFreeSpecialActive`, `InCombat`(5초), `TempShield`, `ActiveDungeonFloor`(`0` = 1층 로비). `TempShield` HUD는 `TASK-073`.
+  3. `IdleLoopAdapter`는 `EquipmentRuntimeAdapter`를 함수 안에서만 require 한다. 접속 시 세션을 먼저 넣은 뒤 `resolveIdleBonuses`로 오프라인 골드 배율을 읽는다.
+  4. 로컬라이징 키 수는 `320` 그대로다. 저장 스키마는 바꾸지 않았다.
 
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
@@ -167,6 +193,13 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `TASK-063`: Studio에서 허공 평타/스킬은 게이지를 채우지 않아야 하고, 더미·몹·보스에 맞으면 차야 합니다. `Q`는 빗나가도 HUD 게이지가 바로 줄고, 서버 거절 시 바가 다시 서버 값으로 돌아와야 합니다. 무기 교체 후 게이지는 0이어야 합니다.
 - `TASK-064`: Studio에서 대검 `C`는 아무 동작도 하지 않아야 하고, 모바일 우측 하단은 Attack/Jump/Dodge/Skill1/Skill2/Special 6버튼만 보여야 합니다. 차지 중 `C`로 단계를 건너뛸 수 없고, Idle에서 LMB를 유지하면 Charge3까지 홀드 시간으로만 올라가야 합니다. `Q`가 더미·몹·보스에 맞으면 `+N HP`가 뜨고 HP가 회복되어야 하며, 빗나가거나 회피되면 회복이 없어야 합니다. 풀피에서는 회복이 보이지 않아야 합니다.
 - `TASK-065`: Studio에서 `Q`로 필드 몬스터 여러 마리를 치면 각 몬스터가 실제로 잃은 HP의 10%가 합산되어 회복되어야 합니다. 남은 HP 300인 몬스터에 1000 피해가 들어가면 회복 원값은 30이어야 합니다. 범위 안에 몬스터가 없으면 회복이 없어야 합니다. 보스·로비 PVP도 대상이 실제로 잃은 HP 기준이어야 합니다.
+- `TASK-066`: Local Server에서 한 명이 B2 파티를 `생성`하면 다른 클라이언트(음수 `UserId` 포함)의 `참가`가 켜져야 하고, 입장 후 보스 타격 즉시 HP/스턴/넉다운/파츠 HUD가 갱신되어야 합니다. `C` 태클 키 문자열은 없습니다. Rojo 동기화 후에도 Studio에 둔 Animations/Prefabs 인스턴스가 지워지지 않아야 합니다.
+- `TASK-067`: 평타 3타·풀차지·Skill2·Q가 빗나가면 HitEnd에 E/R/Q가 나가지 않고 리커버리까지 남습니다. 더미·필드 몹·보스·로비 대상에 맞으면 그 동작만 HitEnd에서 바로 캔슬됩니다. Skill1(E)은 빗나가도 HitEnd에 R/Q로 이어집니다. LeftShift 회피는 빗나가도 DodgeCancel에서 바로 나갑니다. 맞은 동작에서 캔슬로 넘어간 다음 동작이 빗나가면 그 동작은 다시 HitEnd 캔슬이 잠깁니다.
+- `TASK-068`: 어픽스 굴림은 순수 규칙만 있습니다. Studio에서 장비 옵션이 보이려면 `TASK-069`의 스키마/제작/드랍 연결과 `TASK-073` UI가 필요합니다.
+- `TASK-069`: 기존 세이브는 로드 시 v5로 올라가며 `UpperArm/LowerArm` 방어구는 `Belt/Bracers`, 착용 `EarringL`은 `Earring`으로 옮겨지고 `EarringR`은 해제만 됩니다(아이템은 인벤토리에 남음). 새로 제작·드랍한 장비는 `affixes`를 갖고, 장비 HUD는 `Belt/Bracers/Earring/Charm` 슬롯 키로 동작하지만 어픽스 표시·14슬롯 레이아웃은 `TASK-073`입니다. 방어/단계 스탯의 실제 전투·방치 효과는 `TASK-072` 전까지 수치만 계산됩니다. Studio에서 기본 치명타가 5%로 보이는지 확인하세요.
+- `TASK-070`: 새 헌터는 E/R이 잠겨 있다. 스킬 탭에서 헌터 Lv.2에 스킬 포인트 1로 E를 열고, Lv.4에 R을 연다. 잠긴 동안 HUD·모바일 E/R은 어둡고 `Lv.2` / `Lv.4`가 보이며 입력이 나가지 않는다. E 랭크는 돌진 거리를, R 랭크는 타격 범위를 늘리고, 각각 쿨과 그 동작의 피해만 올린다. 장비 공격력·치명·공속은 스킬 트리로 오르지 않는다. 예전에 찍어 둔 스킬 랭크는 같은 번호의 새 노드로 읽힌다(포인트 환급 없음).
+- `TASK-071`: 필드 몹을 잡으면 약 12%로 장비 1개가 떨어지고, 매직 파인드가 그 확률과 전설/신화 비중을 올린다(확률 상한 75%). 보스 처치 시 참가자마다 장비 2개가 확정으로 떨어진다. 무기+방어구+악세서리가 200개면 새 장비는 들어가지 않고, 포획 케이지와 재료는 그대로 받는다. 전설 이상 무기·방어구·악세서리는 1층 로비에 뜬다. 14슬롯 가방 UI는 `TASK-073`이다.
+- `TASK-072`: 방어가 있는 장비는 맞는 피해가 `K=250`으로 줄고, Special 초과회복은 최대 HP의 25%까지 8초 보호막이 된다. 집중 Lv.3은 풀차지와 오버드라이브 피해 +10%. 이동속도 Lv.3은 로비·비전투·PVP 꺼짐에서 추가 +10%. 회피 Lv.3은 구른 뒤 1.5초 동안 이동 +15%이고, 구르기는 벽에 붙지 않아야 한다. 에너지 Lv.3은 전투 중 초당 2. 스킬 회복 Lv.3 Special은 맞는 동안 슈퍼아머(피해 85%). 우리 골드 Lv.5는 오프라인 상한 15시간. 더미 숙련 Lv.5는 1층 로비, PVP 꺼짐, 자기 훈련 더미 16스터드 안에서만 게이지 0으로 Special이 나간다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

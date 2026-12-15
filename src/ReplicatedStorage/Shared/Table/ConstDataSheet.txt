@@ -36,3 +36,9 @@ FieldKillSkillCooldownReduceSec,0.5,number,Seconds reduced from Skill1 and Skill
 FieldMobHitstopSec,0.025,number,Short crisp hitstop cap in seconds for field normal mob hits (Boss retains full HitstopSec)
 FieldCleaveMaxTargetsWide,16,number,Max field normal mobs struck simultaneously by wide AoE skills (Skill2 and Special)
 LifestealMaxHealPctOfMaxHp,0.3,number,Max HP fraction (0..1) a single Special use may heal in total via LifestealPct (split evenly across its HitCount ticks)
+BaseCritRate,0.05,number,"Baseline hunter crit rate before gear, skill, and set bonuses"
+CritRateCap,0.8,number,Hard cap for final aggregated crit rate (0..1)
+DefenseConstantK,250,number,Defense diminishing-returns constant: dmgMult = K / (K + Defense)
+EquipInventoryMaxTotal,200,number,Max combined Weapon + Armor + Accessory instances stored in a profile
+FieldMobEquipDropChance,0.12,number,Chance a field mob kill rolls one equipment drop before Magic Find
+BossEquipDropCount,2,number,Equipment drops rolled for each hunter when a dungeon boss dies

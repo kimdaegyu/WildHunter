@@ -754,6 +754,115 @@ return function(t: any)
 		})
 		assert.equal(summed, 900)
 		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Special", summed, 0.1, false), 90)
+
+		local fresh = CombatSessionDomain.createState("Greatsword")
+		local lockedSkill = hit(fresh, {
+			moveSlot = "Skill1",
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 0,
+				skill1Unlocked = false,
+			},
+		})
+		assert.falsy(lockedSkill.accepted)
+		assert.equal(lockedSkill.reason, "SkillLocked")
+		assert.equal(lockedSkill.nextState.skill1CooldownEnd, fresh.skill1CooldownEnd)
+		local lockedSkill2 = hit(fresh, {
+			moveSlot = "Skill2",
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 0,
+				skill2Unlocked = false,
+			},
+		})
+		assert.equal(lockedSkill2.reason, "SkillLocked")
+		assert.equal(lockedSkill2.nextState.skill2CooldownEnd, fresh.skill2CooldownEnd)
+
+		local skillMove = data.configsByType.Greatsword.moves.Skill1
+		local plainSkill = hit(fresh, {
+			moveSlot = "Skill1",
+			critRoll = 0.9,
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 0,
+				useStarterWeaponFloor = false,
+				skill1Unlocked = true,
+			},
+		})
+		local boostedSkill = hit(fresh, {
+			moveSlot = "Skill1",
+			critRoll = 0.9,
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 0,
+				useStarterWeaponFloor = false,
+				skill1Unlocked = true,
+				skill1DamageMult = 1.5,
+			},
+		})
+		assert.truthy(plainSkill.accepted)
+		assert.truthy(boostedSkill.accepted)
+		assert.near(boostedSkill.damage, plainSkill.damage * 1.5, 1e-6)
+		assert.near(boostedSkill.damage, 100 * skillMove.motionValue * 1.5, 1e-4)
+
+		local skill2Move = data.configsByType.Greatsword.moves.Skill2
+		local baseRange = skill2Move.hitboxRange
+		local short = hit(fresh, {
+			moveSlot = "Skill2",
+			targetPos = { x = 0, z = baseRange + 0.2 },
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 0,
+				skill2Unlocked = true,
+				skill2RangeMult = 1,
+			},
+		})
+		assert.equal(short.reason, "OutOfRange")
+		local reached = hit(fresh, {
+			moveSlot = "Skill2",
+			targetPos = { x = 0, z = baseRange * 1.2 },
+			critRoll = 0.9,
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 0,
+				useStarterWeaponFloor = false,
+				skill2Unlocked = true,
+				skill2RangeMult = 1.2,
+				skill2DamageMult = 1.5,
+				stunMult = 1.25,
+				partBreakMult = 1.25,
+				skillStunMult = 1.4,
+				skillPartBreakMult = 1.4,
+			},
+		})
+		assert.truthy(reached.accepted, "expanded skill2 reach")
+		local beyond = hit(fresh, {
+			moveSlot = "Skill2",
+			targetPos = { x = 0, z = baseRange * 1.2 + 0.05 },
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 0,
+				skill2Unlocked = true,
+				skill2RangeMult = 1.2,
+			},
+		})
+		assert.equal(beyond.reason, "OutOfRange")
+		local plainSkill2 = hit(fresh, {
+			moveSlot = "Skill2",
+			critRoll = 0.9,
+			equipmentStats = {
+				totalDamage = 100,
+				criRate = 0,
+				useStarterWeaponFloor = false,
+				skill2Unlocked = true,
+				stunMult = 1.25,
+				partBreakMult = 1.25,
+			},
+		})
+		assert.near(reached.damage, plainSkill2.damage * 1.5, 1e-4)
+		assert.near(reached.stunDamage, skill2Move.stunDamage * 1.25 * 1.4, 1e-4)
+		assert.near(reached.partBreakDamage, reached.damage * skill2Move.partBreakMult * 1.25 * 1.4, 1e-4)
+		assert.near(plainSkill2.stunDamage, skill2Move.stunDamage * 1.25, 1e-4)
 		assert.equal(
 			CombatSessionDomain.computeSpecialLifesteal(
 				"Special",
@@ -763,5 +872,144 @@ return function(t: any)
 			),
 			30
 		)
+	end)
+
+	t.test("mitigates incoming damage with defense K=250 and spends overheal shield", function()
+		local open = CombatSessionDomain.resolvePlayerIncomingDamage(1000, 250, nil, nil, 1)
+		assert.equal(open.mitigatedDamage, 500)
+		assert.equal(open.hpDamage, 500)
+		assert.equal(open.shieldAbsorbed, 0)
+		assert.equal(open.nextShield, nil)
+
+		local shield = { amount = 200, expiresAt = 10 }
+		local partial = CombatSessionDomain.resolvePlayerIncomingDamage(1000, 250, 250, shield, 1)
+		assert.equal(partial.mitigatedDamage, 500)
+		assert.equal(partial.shieldAbsorbed, 200)
+		assert.equal(partial.hpDamage, 300)
+		assert.equal(partial.nextShield, nil)
+		assert.equal(shield.amount, 200)
+
+		local thick = { amount = 800, expiresAt = 9 }
+		local blocked = CombatSessionDomain.resolvePlayerIncomingDamage(1000, 250, 250, thick, 1)
+		assert.equal(blocked.shieldAbsorbed, 500)
+		assert.equal(blocked.hpDamage, 0)
+		assert.equal(blocked.nextShield.amount, 300)
+		assert.equal(blocked.nextShield.expiresAt, 9)
+
+		local expired =
+			CombatSessionDomain.resolvePlayerIncomingDamage(1000, 0, 250, { amount = 400, expiresAt = 8 }, 8)
+		assert.equal(expired.hpDamage, 1000)
+		assert.equal(expired.shieldAbsorbed, 0)
+		assert.equal(expired.nextShield, nil)
+
+		local kept = CombatSessionDomain.resolvePlayerIncomingDamage(0, 250, 250, thick, 1)
+		assert.equal(kept.hpDamage, 0)
+		assert.equal(kept.mitigatedDamage, 0)
+		assert.equal(kept.nextShield.amount, 800)
+		assert.equal(kept.nextShield.expiresAt, 9)
+		local ignored = CombatSessionDomain.resolvePlayerIncomingDamage(0 / 0, 10, 250, nil, 1)
+		assert.equal(ignored.hpDamage, 0)
+	end)
+
+	t.test("adds 10 percent focus damage on max charge and overdrive hits only", function()
+		local plainStats = {
+			totalDamage = 200,
+			criRate = 0,
+			useStarterWeaponFloor = false,
+			focusMaxPerkActive = false,
+		}
+		local perkStats = {
+			totalDamage = 200,
+			criRate = 0,
+			useStarterWeaponFloor = false,
+			focusMaxPerkActive = true,
+		}
+		local state = CombatSessionDomain.createState("Greatsword")
+		local normal = hit(state, { moveSlot = "Normal1", critRoll = 0.9, equipmentStats = plainStats })
+		local normalPerk = hit(state, { moveSlot = "Normal1", critRoll = 0.9, equipmentStats = perkStats })
+		assert.falsy(normal.fullChargeBuffApplied)
+		assert.equal(normalPerk.damage, normal.damage)
+		assert.equal(normalPerk.partBreakDamage, normal.partBreakDamage)
+
+		local charged = hit(state, { moveSlot = "Charge3", now = 10, critRoll = 0.9, equipmentStats = plainStats })
+		local chargedPerk = hit(state, { moveSlot = "Charge3", now = 10, critRoll = 0.9, equipmentStats = perkStats })
+		assert.equal(chargedPerk.damage, math.floor(charged.damage * 1.1 + 0.5))
+		assert.equal(chargedPerk.partBreakDamage, math.floor(charged.partBreakDamage * 1.1 + 0.5))
+
+		local follow =
+			hit(charged.nextState, { moveSlot = "Normal1", now = 11, critRoll = 0.9, equipmentStats = plainStats })
+		local followPerk =
+			hit(charged.nextState, { moveSlot = "Normal1", now = 11, critRoll = 0.9, equipmentStats = perkStats })
+		assert.truthy(follow.fullChargeBuffApplied)
+		assert.equal(followPerk.damage, math.floor(follow.damage * 1.1 + 0.5))
+		assert.equal(followPerk.partBreakDamage, math.floor(follow.partBreakDamage * 1.1 + 0.5))
+	end)
+
+	t.test("regenerates 2 energy per second only while the max perk is in combat", function()
+		local state = CombatSessionDomain.createState("Greatsword")
+		state.combatGauge = 10
+		local stepped = CombatSessionDomain.stepEnergyRegen(state, 100, true, true, 0.5)
+		assert.equal(stepped.combatGauge, 11)
+		assert.equal(state.combatGauge, 10)
+		local capped = CombatSessionDomain.stepEnergyRegen(stepped, 100, true, true, 100)
+		assert.equal(capped.combatGauge, 100)
+		local idle = CombatSessionDomain.stepEnergyRegen(state, 100, true, false, 1)
+		assert.equal(idle.combatGauge, 10)
+		local locked = CombatSessionDomain.stepEnergyRegen(state, 100, false, true, 1)
+		assert.equal(locked.combatGauge, 10)
+		local paused = CombatSessionDomain.stepEnergyRegen(state, 100, true, true, 0)
+		assert.equal(paused.combatGauge, 10)
+	end)
+
+	t.test("scales special healing and grants a capped 8 second overheal shield", function()
+		local scaled =
+			CombatSessionDomain.computeSpecialHealAndShield(1000, 0.1, false, 500, 1000, 0.3, 1, 1.2, false, nil, 4)
+		assert.near(scaled.hpHealed, 120, 1e-6)
+		assert.equal(scaled.shieldGranted, 0)
+		assert.equal(scaled.nextShield, nil)
+
+		local over =
+			CombatSessionDomain.computeSpecialHealAndShield(1000, 0.1, false, 950, 1000, 0.3, 1, 1.6, true, nil, 4)
+		assert.near(over.hpHealed, 50, 1e-6)
+		assert.near(over.shieldGranted, 55, 1e-6)
+		assert.near(over.nextShield.amount, 55, 1e-6)
+		assert.equal(over.nextShield.expiresAt, 12)
+
+		local existing = { amount = 200, expiresAt = 20 }
+		local stacked =
+			CombatSessionDomain.computeSpecialHealAndShield(1000, 0.1, false, 950, 1000, 0.3, 1, 1.6, true, existing, 4)
+		assert.near(stacked.shieldGranted, 50, 1e-6)
+		assert.near(stacked.nextShield.amount, 250, 1e-6)
+		assert.equal(stacked.nextShield.expiresAt, 12)
+		assert.equal(existing.amount, 200)
+
+		local flooded =
+			CombatSessionDomain.computeSpecialHealAndShield(100000, 1, false, 1000, 1000, 1, 1, 1.6, true, nil, 2)
+		assert.equal(flooded.hpHealed, 0)
+		assert.near(flooded.nextShield.amount, 250, 1e-6)
+		assert.equal(flooded.nextShield.expiresAt, 10)
+	end)
+
+	t.test("starts a free special at zero gauge and resolves the paid hit", function()
+		local broke = CombatSessionDomain.createState("Greatsword")
+		local denied = CombatSessionDomain.startSpecial(broke, data, 4, false)
+		assert.falsy(denied.accepted)
+		assert.equal(denied.reason, "InsufficientGauge")
+
+		local started = CombatSessionDomain.startSpecial(broke, data, 4, true)
+		assert.truthy(started.accepted)
+		assert.equal(started.nextState.combatGauge, 0)
+		assert.equal(started.nextState.specialPaidSerial, 4)
+		assert.equal(broke.combatGauge, 0)
+
+		local paid = hit(started.nextState, {
+			moveSlot = "Special",
+			attackSerial = 4,
+			hitIndex = 1,
+			critRoll = 0.9,
+		})
+		assert.truthy(paid.accepted)
+		assert.equal(paid.nextState.combatGauge, 0)
+		assert.equal(paid.nextState.specialPaidSerial, 4)
 	end)
 end

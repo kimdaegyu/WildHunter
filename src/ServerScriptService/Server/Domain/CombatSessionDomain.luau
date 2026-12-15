@@ -16,6 +16,9 @@ local SoftAimRules = if rulesFolder
 local DamageRules = if rulesFolder
 	then require(rulesFolder.DamageRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/DamageRules")
+local EquipmentAffixRules = if rulesFolder
+	then require(rulesFolder.EquipmentAffixRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/EquipmentAffixRules")
 local CombatTableLoader = if configFolder
 	then require(configFolder.CombatTableLoader)
 	else loadModule("../../../ReplicatedStorage/Shared/Config/CombatTableLoader")
@@ -39,6 +42,24 @@ export type CombatantState = {
 
 export type SpecialStartResult = { accepted: boolean, reason: string?, nextState: CombatantState }
 
+export type TempShieldState = {
+	amount: number,
+	expiresAt: number,
+}
+
+export type IncomingDamageResult = {
+	mitigatedDamage: number,
+	shieldAbsorbed: number,
+	hpDamage: number,
+	nextShield: TempShieldState?,
+}
+
+export type SpecialHealResult = {
+	hpHealed: number,
+	shieldGranted: number,
+	nextShield: TempShieldState?,
+}
+
 export type CombatEquipmentStats = {
 	totalDamage: number,
 	criRate: number,
@@ -47,6 +68,20 @@ export type CombatEquipmentStats = {
 	partBreakMult: number?,
 	gaugeGainMult: number?,
 	useStarterWeaponFloor: boolean?,
+	skill1Unlocked: boolean?,
+	skill2Unlocked: boolean?,
+	skill1DamageMult: number?,
+	skill2DamageMult: number?,
+	skill1CooldownMult: number?,
+	skill2CooldownMult: number?,
+	skill2RangeMult: number?,
+	skill1MoveDistMult: number?,
+	skillPartBreakMult: number?,
+	skillStunMult: number?,
+	focusMaxPerkActive: boolean?,
+	skillHealBonusMult: number?,
+	skillHealMaxPerkActive: boolean?,
+	energyGainMaxPerkActive: boolean?,
 }
 
 export type HitValidationInput = {
@@ -114,6 +149,58 @@ local function finiteNonNeg(value: number?, fallback: number): number
 		return fallback
 	end
 	return value :: number
+end
+
+local function optionalMult(value: number?, fallback: number): number
+	local mult = finiteNonNeg(value, fallback)
+	if mult <= 0 then
+		return fallback
+	end
+	return mult
+end
+
+local function finiteOr(value: number?, fallback: number): number
+	if not isFinite(value) then
+		return fallback
+	end
+	return value :: number
+end
+
+local function boostedTen(value: number): number
+	if not isFinite(value) or value <= 0 then
+		return 0
+	end
+	local scaled = value * 1.1
+	if not isFinite(scaled) or scaled <= 0 then
+		return 0
+	end
+	return math.floor(scaled + 0.5)
+end
+
+local function activeShield(shield: TempShieldState?, now: number): TempShieldState?
+	if shield == nil or not isFinite(shield.amount) or shield.amount <= 0 or not isFinite(shield.expiresAt) then
+		return nil
+	end
+	if not isFinite(now) or now >= shield.expiresAt then
+		return nil
+	end
+	return {
+		amount = shield.amount,
+		expiresAt = shield.expiresAt,
+	}
+end
+
+local function skillLocked(moveSlot: string, equipment: CombatEquipmentStats?): boolean
+	if equipment == nil then
+		return false
+	end
+	if moveSlot == "Skill1" then
+		return equipment.skill1Unlocked == false
+	end
+	if moveSlot == "Skill2" then
+		return equipment.skill2Unlocked == false
+	end
+	return false
 end
 
 local function finiteOutput(value: number): number
@@ -231,6 +318,136 @@ local function reject(state: CombatantState, reason: string): HitValidationResul
 	}
 end
 
+function CombatSessionDomain.resolvePlayerIncomingDamage(
+	rawDamage: number,
+	defense: number,
+	defenseConstantK: number?,
+	shield: TempShieldState?,
+	now: number
+): IncomingDamageResult
+	local kept = activeShield(shield, now)
+	if not isFinite(rawDamage) or rawDamage <= 0 then
+		return {
+			mitigatedDamage = 0,
+			shieldAbsorbed = 0,
+			hpDamage = 0,
+			nextShield = kept,
+		}
+	end
+	local constantK = if isFinite(defenseConstantK) and (defenseConstantK :: number) > 0 then defenseConstantK else 250
+	local mitigated =
+		math.max(1, math.floor(rawDamage * EquipmentAffixRules.computeDefenseMultiplier(defense, constantK) + 0.5))
+	if kept == nil then
+		return {
+			mitigatedDamage = mitigated,
+			shieldAbsorbed = 0,
+			hpDamage = mitigated,
+			nextShield = nil,
+		}
+	end
+	local absorbed = math.min(kept.amount, mitigated)
+	local remaining = kept.amount - absorbed
+	return {
+		mitigatedDamage = mitigated,
+		shieldAbsorbed = absorbed,
+		hpDamage = mitigated - absorbed,
+		nextShield = if remaining > 0 then { amount = remaining, expiresAt = kept.expiresAt } else nil,
+	}
+end
+
+function CombatSessionDomain.stepEnergyRegen(
+	state: CombatantState,
+	gaugeMax: number,
+	energyMaxPerkActive: boolean,
+	inCombat: boolean,
+	dt: number
+): CombatantState
+	local nextState = copyState(state)
+	if
+		energyMaxPerkActive ~= true
+		or inCombat ~= true
+		or not isFinite(dt)
+		or dt <= 0
+		or not isFinite(gaugeMax)
+		or gaugeMax <= 0
+	then
+		return nextState
+	end
+	local current = nextState.combatGauge
+	if not isFinite(current) or current < 0 then
+		current = 0
+	end
+	local gained = current + (2 * dt)
+	if not isFinite(gained) then
+		return nextState
+	end
+	nextState.combatGauge = math.clamp(gained, 0, gaugeMax)
+	return nextState
+end
+
+function CombatSessionDomain.computeSpecialHealAndShield(
+	actualHpLost: number,
+	lifestealPct: number?,
+	evaded: boolean?,
+	currentHp: number,
+	maxHp: number,
+	maxHealPctOfMaxHp: number,
+	hitCount: number,
+	skillHealBonusMult: number?,
+	maxPerkActive: boolean?,
+	existingShield: TempShieldState?,
+	now: number
+): SpecialHealResult
+	local healMult = math.max(1, finiteOr(skillHealBonusMult, 1))
+	local safeMaxHp = if isFinite(maxHp) and maxHp > 0 then maxHp else 0
+	local safeCurrent = if isFinite(currentHp) and currentHp > 0 then currentHp else 0
+	local hits = hitCount
+	if not isFinite(hits) or hits < 1 then
+		hits = 1
+	else
+		hits = math.max(1, math.floor(hits))
+	end
+	local baseRaw = CombatSessionDomain.computeSpecialLifesteal("Special", actualHpLost, lifestealPct, evaded)
+	local rawHeal = baseRaw * healMult
+	if not isFinite(rawHeal) or rawHeal < 0 then
+		rawHeal = 0
+	end
+	local pct = if isFinite(maxHealPctOfMaxHp) then math.clamp(maxHealPctOfMaxHp, 0, 1) else 0
+	local tickCap = (safeMaxHp * pct * healMult) / hits
+	if not isFinite(tickCap) or tickCap < 0 then
+		tickCap = 0
+	end
+	local cappedRaw = math.min(rawHeal, tickCap)
+	local missing = math.max(0, safeMaxHp - safeCurrent)
+	local hpHealed = math.min(cappedRaw, missing)
+	if not isFinite(hpHealed) or hpHealed < 0 then
+		hpHealed = 0
+	end
+	local kept = activeShield(existingShield, now)
+	local activeAmount = if kept ~= nil then kept.amount else 0
+	local shieldGranted = 0
+	local nextShield = kept
+	if maxPerkActive == true and cappedRaw > missing and safeMaxHp > 0 and isFinite(now) then
+		local overheal = cappedRaw - missing
+		local shieldCap = safeMaxHp * 0.25
+		local shieldAdd = overheal * 0.50
+		if not isFinite(shieldAdd) or shieldAdd < 0 then
+			shieldAdd = 0
+		end
+		local newAmount = math.min(shieldCap, activeAmount + shieldAdd)
+		if not isFinite(newAmount) or newAmount < 0 then
+			newAmount = 0
+		end
+		shieldGranted = math.max(0, newAmount - activeAmount)
+		nextShield = if newAmount > 0 then { amount = newAmount, expiresAt = now + 8.0 } else nil
+	end
+	return {
+		hpHealed = hpHealed,
+		shieldGranted = shieldGranted,
+		nextShield = nextShield,
+	}
+end
+
 function CombatSessionDomain.computeSpecialLifesteal(
 	moveSlot: string,
 	damage: number,
@@ -335,7 +552,8 @@ end
 function CombatSessionDomain.startSpecial(
 	state: CombatantState,
 	data: CombatTableLoader.LoadedCombatData,
-	attackSerial: number
+	attackSerial: number,
+	freeSpecial: boolean?
 ): SpecialStartResult
 	if not isFinite(attackSerial) then
 		return {
@@ -364,7 +582,8 @@ function CombatSessionDomain.startSpecial(
 	if not isFinite(cost) then
 		cost = 0
 	end
-	if state.combatGauge < cost then
+	local waived = freeSpecial == true
+	if not waived and state.combatGauge < cost then
 		return {
 			accepted = false,
 			reason = "InsufficientGauge",
@@ -372,7 +591,9 @@ function CombatSessionDomain.startSpecial(
 		}
 	end
 	local nextState = copyState(state)
-	nextState.combatGauge = math.max(0, state.combatGauge - cost)
+	if not waived then
+		nextState.combatGauge = math.max(0, state.combatGauge - cost)
+	end
 	nextState.specialPaidSerial = attackSerial
 	return {
 		accepted = true,
@@ -403,6 +624,9 @@ function CombatSessionDomain.validateAndResolveHit(
 	if move == nil then
 		return reject(state, "InvalidMove")
 	end
+	if skillLocked(moveSlot, input.equipmentStats) then
+		return reject(state, "SkillLocked")
+	end
 	if badPosition(input.attackerPos) or badPosition(input.targetPos) or not isFinite(input.now) then
 		return reject(state, "BadPosition")
 	end
@@ -410,7 +634,18 @@ function CombatSessionDomain.validateAndResolveHit(
 	local dx = input.attackerPos.x - input.targetPos.x
 	local dz = input.attackerPos.z - input.targetPos.z
 	local distance = math.sqrt(dx * dx + dz * dz)
-	if distance > CombatTableLoader.reachFor(weaponType) then
+	local reach = CombatTableLoader.reachFor(weaponType)
+	if moveSlot == "Skill2" then
+		local hitbox = move.hitboxRange
+		if isFinite(hitbox) and (hitbox :: number) > 0 then
+			local rangeMult = 1
+			if input.equipmentStats ~= nil then
+				rangeMult = optionalMult(input.equipmentStats.skill2RangeMult, 1)
+			end
+			reach = (hitbox :: number) * rangeMult
+		end
+	end
+	if distance > reach then
 		return reject(state, "OutOfRange")
 	end
 
@@ -487,6 +722,8 @@ function CombatSessionDomain.validateAndResolveHit(
 	local stunMult = 1
 	local partBreakStatMult = 1
 	local gaugeGainMult = config.modifiers.gaugeGainMult
+	local skillMotionMult = 1
+	local skillCooldownMult = 1
 	local equipment = input.equipmentStats
 	if equipment ~= nil then
 		local totalDamage = finiteNonNeg(equipment.totalDamage, 0)
@@ -498,9 +735,16 @@ function CombatSessionDomain.validateAndResolveHit(
 		idlePowerMultiplier = 1
 		effectiveCriRate = math.clamp(finiteNonNeg(equipment.criRate, 0), 0, 1)
 		critMultiplier = 1.5 + finiteNonNeg(equipment.critDamageAdd, 0)
-		stunMult = finiteNonNeg(equipment.stunMult, 1)
-		partBreakStatMult = finiteNonNeg(equipment.partBreakMult, 1)
+		stunMult = finiteNonNeg(equipment.stunMult, 1) * optionalMult(equipment.skillStunMult, 1)
+		partBreakStatMult = finiteNonNeg(equipment.partBreakMult, 1) * optionalMult(equipment.skillPartBreakMult, 1)
 		gaugeGainMult = finiteNonNeg(equipment.gaugeGainMult, config.modifiers.gaugeGainMult)
+		if moveSlot == "Skill1" then
+			skillMotionMult = optionalMult(equipment.skill1DamageMult, 1)
+			skillCooldownMult = optionalMult(equipment.skill1CooldownMult, 1)
+		elseif moveSlot == "Skill2" then
+			skillMotionMult = optionalMult(equipment.skill2DamageMult, 1)
+			skillCooldownMult = optionalMult(equipment.skill2CooldownMult, 1)
+		end
 	end
 	local critRoll = input.critRoll
 	local isCritical = isFinite(critRoll) and critRoll < effectiveCriRate
@@ -512,7 +756,7 @@ function CombatSessionDomain.validateAndResolveHit(
 	local tickScale = if useTicks and hitCount > 1 then hitCount else 1
 	local hit = DamageRules.calculateHit({
 		baseAttack = baseAttack,
-		motionValue = move.motionValue * chargeMult / tickScale,
+		motionValue = move.motionValue * chargeMult * skillMotionMult / tickScale,
 		idlePowerMultiplier = idlePowerMultiplier,
 		isCritical = isCritical,
 		critMultiplier = critMultiplier,
@@ -543,9 +787,9 @@ function CombatSessionDomain.validateAndResolveHit(
 			nextState.combatGauge = math.clamp(gained, 0, gaugeMax)
 		end
 		if moveSlot == "Skill1" then
-			nextState.skill1CooldownEnd = input.now + math.max(0, move.cooldownSec)
+			nextState.skill1CooldownEnd = input.now + math.max(0, move.cooldownSec * skillCooldownMult)
 		elseif moveSlot == "Skill2" then
-			nextState.skill2CooldownEnd = input.now + math.max(0, move.cooldownSec)
+			nextState.skill2CooldownEnd = input.now + math.max(0, move.cooldownSec * skillCooldownMult)
 		end
 	end
 	if useTicks then
@@ -614,6 +858,13 @@ function CombatSessionDomain.validateAndResolveHit(
 		nextState.fullChargeBuffUntil = 0
 		nextState.fullChargeBuffMult = 1
 		nextState.fullChargeBuffVfx = ""
+	end
+
+	if equipment ~= nil and equipment.focusMaxPerkActive == true and not hit.evaded then
+		if isMaxCharge or fullChargeBuffApplied then
+			damage = boostedTen(damage)
+			partBreakDamage = boostedTen(partBreakDamage)
+		end
 	end
 
 	local reportedMult = 1
