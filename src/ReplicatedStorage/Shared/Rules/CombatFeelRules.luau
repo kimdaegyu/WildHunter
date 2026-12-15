@@ -603,7 +603,6 @@ local SWING_SLOTS: { [string]: boolean } = {
 	Charge2 = true,
 	Charge3 = true,
 	Special = true,
-	Tackle = true,
 	Skill1 = true,
 	Skill2 = true,
 }
@@ -613,7 +612,6 @@ local HEAVY_SWING_SLOTS: { [string]: boolean } = {
 	Charge2 = true,
 	Charge3 = true,
 	Special = true,
-	Tackle = true,
 	Skill1 = true,
 	Skill2 = true,
 }
@@ -626,8 +624,8 @@ local WEAPON_SWING_SPEED: { [string]: number } = {
 }
 
 -- Returns pitch-shifted swing audio parameters for attack moveSlots, or nil for unknown/non-attack slots.
--- Supports: "Normal1", "Normal2", "Normal3", "Charge1", "Charge2", "Charge3", "Special", "Tackle", "Skill1", "Skill2".
--- Cue: "SwingHeavy" for Greatsword/Hammer or heavy slots (Normal3/Charge2/Charge3/Special/Tackle/Skill1/Skill2);
+-- Supports: "Normal1", "Normal2", "Normal3", "Charge1", "Charge2", "Charge3", "Special", "Skill1", "Skill2".
+-- Cue: "SwingHeavy" for Greatsword/Hammer or heavy slots (Normal3/Charge2/Charge3/Special/Skill1/Skill2);
 --      "SwingLight" otherwise (DualBlades/Staff on Normal1/Normal2/Charge1).
 -- Base playbackSpeed by weaponType (unknown -> Greatsword):
 --   Greatsword: 0.72, Hammer: 0.65, DualBlades: 1.28, Staff: 1.05.
@@ -637,7 +635,6 @@ local WEAPON_SWING_SPEED: { [string]: number } = {
 --   Charge1:   0.88x speed, volume 0.80
 --   Charge2:   0.82x speed, volume 0.88
 --   Charge3 / Special: 0.74x speed, volume 1.0
---   Tackle:    0.78x speed, volume 0.70
 --   Skill1:    0.86x speed, volume 0.85
 --   Skill2:    0.78x speed, volume 0.95
 -- Final playbackSpeed clamped to [0.68, 1.6]; volumeMult clamped to [0.2, 1.0].
@@ -663,9 +660,6 @@ function CombatFeelRules.getSwingAudioSpec(weaponType: string?, moveSlot: string
 	elseif moveSlot == "Charge3" or moveSlot == "Special" then
 		speedMult = 0.74
 		volumeMult = 1
-	elseif moveSlot == "Tackle" then
-		speedMult = 0.78
-		volumeMult = 0.7
 	elseif moveSlot == "Skill1" then
 		speedMult = 0.86
 		volumeMult = 0.85

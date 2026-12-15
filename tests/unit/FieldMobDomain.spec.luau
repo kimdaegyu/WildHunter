@@ -205,6 +205,8 @@ return function(t: any)
 		assert.equal(#wounded.hits, 1)
 		assert.equal(wounded.hits[1].mobId, 1)
 		assert.equal(wounded.hits[1].appliedDamage, 60)
+		assert.equal(wounded.hits[1].hpLost, 60)
+		assert.equal(wounded.totalHpLost, 60)
 		assert.falsy(wounded.hits[1].killed)
 		assert.equal(wounded.nextSwarm.mobs[1].hp, 60)
 		assert.equal(wounded.totalHunterExp, 0)
@@ -527,6 +529,8 @@ return function(t: any)
 		}, 80, scriptedRng({ 0.01, 0.01, 0.99 }))
 		assert.equal(#rewarded.hits, 1)
 		assert.equal(rewarded.hits[1].appliedDamage, 500)
+		assert.equal(rewarded.hits[1].hpLost, findMob(moss, 1).hp)
+		assert.equal(rewarded.totalHpLost, findMob(moss, 1).hp)
 		assert.truthy(rewarded.hits[1].killed)
 		assert.equal(rewarded.totalHunterExp, 15)
 		assert.deepEqual(rewarded.droppedEggIds, { 501 })
@@ -705,5 +709,48 @@ return function(t: any)
 		assert.equal(synthetic.matDrops[2].maxCount, 4)
 		assert.equal(synthetic.matDrops[4].minCount, 3)
 		assert.equal(synthetic.matDrops[4].maxCount, 1)
+	end)
+
+	t.test("records actual HP lost on overkill and sums it across hit mobs", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		local moss = isolate(swarm, { 1 }, 40, 40)
+		local remaining = findMob(moss, 1).hp
+		assert.truthy(remaining > 0)
+		assert.truthy(remaining < 1000)
+		local overkill = FieldMobDomain.applyPlayerCleave(moss, floorCfg, data, {
+			userId = 1,
+			attackerX = 40,
+			attackerZ = 40,
+			dirX = 0,
+			dirZ = 1,
+			range = 4,
+			halfAngleDeg = 180,
+			damage = 1000,
+			maxTargets = 1,
+		}, 10, zeroRng)
+		assert.equal(#overkill.hits, 1)
+		assert.equal(overkill.hits[1].appliedDamage, 1000)
+		assert.equal(overkill.hits[1].hpLost, remaining)
+		assert.equal(overkill.totalHpLost, remaining)
+		assert.equal(findMob(overkill.nextSwarm, 1).hp, 0)
+
+		local pack = isolate(swarm, { 1, 2 }, 0, 50)
+		findMob(pack, 1).hp = 300
+		findMob(pack, 2).hp = 400
+		local summed = FieldMobDomain.applyPlayerCleave(pack, floorCfg, data, {
+			userId = 1,
+			attackerX = 0,
+			attackerZ = 50,
+			dirX = 1,
+			dirZ = 0,
+			range = 40,
+			halfAngleDeg = 180,
+			damage = 1000,
+			maxTargets = 2,
+		}, 10, zeroRng)
+		assert.equal(#summed.hits, 2)
+		assert.equal(summed.hits[1].hpLost, 300)
+		assert.equal(summed.hits[2].hpLost, 400)
+		assert.equal(summed.totalHpLost, 700)
 	end)
 end

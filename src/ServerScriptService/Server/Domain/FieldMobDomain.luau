@@ -115,6 +115,7 @@ export type MobHitEntry = {
 	y: number,
 	z: number,
 	appliedDamage: number,
+	hpLost: number, -- actual HP removed this hit; overkill past remaining HP is ignored
 	killed: boolean,
 }
 
@@ -122,6 +123,7 @@ export type CleaveOutcome = {
 	nextSwarm: FloorMobSwarmState,
 	hits: { MobHitEntry },
 	killedCount: number,
+	totalHpLost: number, -- sum of hits[].hpLost
 	totalHunterExp: number,
 	totalGoldDrop: number,
 	droppedEggIds: { number },
@@ -262,6 +264,7 @@ local function emptyCleave(swarm: FloorMobSwarmState): CleaveOutcome
 		nextSwarm = copySwarm(swarm),
 		hits = {},
 		killedCount = 0,
+		totalHpLost = 0,
 		totalHunterExp = 0,
 		totalGoldDrop = 0,
 		droppedEggIds = {},
@@ -1374,6 +1377,7 @@ function FieldMobDomain.applyPlayerCleave(
 
 	local hits: { MobHitEntry } = {}
 	local killedCount = 0
+	local totalHpLost = 0
 	local totalHunterExp = 0
 	local totalGoldDrop = 0
 	local droppedEggIds: { number } = {}
@@ -1385,6 +1389,11 @@ function FieldMobDomain.applyPlayerCleave(
 		local chosen = candidates[hitIndex]
 		local mob = nextSwarm.mobs[chosen.index]
 		local previousHp = mob.hp
+		local hpLost = 0
+		if isFinite(previousHp) and previousHp > 0 and isFinite(cmd.damage) and cmd.damage > 0 then
+			hpLost = math.min(previousHp, cmd.damage)
+		end
+		totalHpLost += hpLost
 		mob.hp = previousHp - cmd.damage
 		local killed = mob.hp <= 0
 		if killed then
@@ -1422,6 +1431,7 @@ function FieldMobDomain.applyPlayerCleave(
 			y = mob.y,
 			z = mob.z,
 			appliedDamage = cmd.damage,
+			hpLost = hpLost,
 			killed = killed,
 		})
 	end
@@ -1447,6 +1457,7 @@ function FieldMobDomain.applyPlayerCleave(
 		nextSwarm = nextSwarm,
 		hits = hits,
 		killedCount = killedCount,
+		totalHpLost = totalHpLost,
 		totalHunterExp = totalHunterExp,
 		totalGoldDrop = totalGoldDrop,
 		droppedEggIds = droppedEggIds,

@@ -552,4 +552,216 @@ return function(t: any)
 		assert.equal(CombatSessionDomain.applyFieldKillCooldownReduce(cooling, 10, -2, 0.5).skill2CooldownEnd, 13)
 		assert.equal(CombatSessionDomain.applyFieldKillCooldownReduce(cooling, 10, 2, math.huge).skill1CooldownEnd, 14)
 	end)
+
+	t.test("charges Special on start, skips a second deduction, and keeps legacy on-hit spend", function()
+		local created = CombatSessionDomain.createState("Greatsword")
+		assert.equal(created.specialPaidSerial, -1)
+		local specialMove = data.configsByType.Greatsword.moves.Special
+		local cost = math.abs(specialMove.gaugeDelta)
+		assert.equal(cost, 100)
+
+		local charged = {
+			weaponType = "Greatsword" :: "Greatsword",
+			combatGauge = 100,
+			lastMoveAt = 0,
+			dodgeCooldownEnd = 0,
+			skill1CooldownEnd = 0,
+			skill2CooldownEnd = 0,
+			lastAttackSerial = 0,
+			consumedHitTicks = {},
+			fullChargeBuffUntil = 0,
+			fullChargeBuffMult = 1,
+			fullChargeBuffVfx = "",
+			specialPaidSerial = -1,
+		}
+		local started = CombatSessionDomain.startSpecial(charged, data, 7)
+		assert.truthy(started.accepted)
+		assert.equal(started.nextState.combatGauge, 0)
+		assert.equal(started.nextState.specialPaidSerial, 7)
+		assert.equal(charged.combatGauge, 100)
+		assert.equal(charged.specialPaidSerial, -1)
+
+		local repeated = CombatSessionDomain.startSpecial(started.nextState, data, 7)
+		assert.truthy(repeated.accepted)
+		assert.equal(repeated.nextState.combatGauge, 0)
+		assert.equal(repeated.nextState.specialPaidSerial, 7)
+
+		local dry = CombatSessionDomain.startSpecial(created, data, 3)
+		assert.falsy(dry.accepted)
+		assert.equal(dry.reason, "InsufficientGauge")
+		assert.equal(dry.nextState.combatGauge, 0)
+		assert.equal(dry.nextState.specialPaidSerial, -1)
+		assert.equal(created.combatGauge, 0)
+
+		local nan = 0 / 0
+		assert.equal(CombatSessionDomain.startSpecial(charged, data, nan).reason, "InvalidHitTick")
+		assert.equal(CombatSessionDomain.startSpecial(charged, data, math.huge).reason, "InvalidHitTick")
+		assert.equal(CombatSessionDomain.startSpecial(charged, data, -math.huge).reason, "InvalidHitTick")
+		assert.equal(charged.combatGauge, 100)
+
+		local paidHit = hit(started.nextState, {
+			moveSlot = "Special",
+			attackSerial = 7,
+			hitIndex = 1,
+			critRoll = 0.9,
+		})
+		assert.truthy(paidHit.accepted)
+		assert.equal(paidHit.nextState.combatGauge, 0)
+		assert.equal(paidHit.nextState.specialPaidSerial, 7)
+
+		local leftover = {
+			weaponType = "Greatsword" :: "Greatsword",
+			combatGauge = 40,
+			lastMoveAt = 0,
+			dodgeCooldownEnd = 0,
+			skill1CooldownEnd = 0,
+			skill2CooldownEnd = 0,
+			lastAttackSerial = 0,
+			consumedHitTicks = {},
+			fullChargeBuffUntil = 0,
+			fullChargeBuffMult = 1,
+			fullChargeBuffVfx = "",
+			specialPaidSerial = 11,
+		}
+		local paidWhileLow = hit(leftover, {
+			moveSlot = "Special",
+			attackSerial = 11,
+			hitIndex = 1,
+			critRoll = 0.9,
+		})
+		assert.truthy(paidWhileLow.accepted)
+		assert.equal(paidWhileLow.nextState.combatGauge, 40)
+
+		local otherSerial = hit(leftover, {
+			moveSlot = "Special",
+			attackSerial = 12,
+			hitIndex = 1,
+			critRoll = 0.9,
+		})
+		assert.falsy(otherSerial.accepted)
+		assert.equal(otherSerial.reason, "InsufficientGauge")
+		assert.equal(otherSerial.nextState.combatGauge, 40)
+
+		local whiffed = CombatSessionDomain.startSpecial(charged, data, 21)
+		assert.truthy(whiffed.accepted)
+		assert.equal(whiffed.nextState.combatGauge, 0)
+		assert.equal(whiffed.nextState.specialPaidSerial, 21)
+
+		local firstGain = hit(CombatSessionDomain.createState("Greatsword"), {
+			moveSlot = "Normal1",
+			attackSerial = 4,
+			hitIndex = 1,
+			critRoll = 0.9,
+		})
+		assert.truthy(firstGain.accepted)
+		local normal1 = data.configsByType.Greatsword.moves.Normal1
+		assert.equal(firstGain.nextState.combatGauge, normal1.gaugeDelta)
+		local laterTick = hit(firstGain.nextState, {
+			moveSlot = "Skill2",
+			attackSerial = 4,
+			hitIndex = 2,
+			critRoll = 0.9,
+		})
+		assert.truthy(laterTick.accepted)
+		assert.equal(laterTick.nextState.combatGauge, firstGain.nextState.combatGauge)
+		local evaded = hit(CombatSessionDomain.createState("Greatsword"), {
+			moveSlot = "Normal1",
+			attackSerial = 5,
+			hitIndex = 1,
+			targetHasIFrame = true,
+			critRoll = 0.9,
+		})
+		assert.truthy(evaded.accepted)
+		assert.truthy(evaded.evaded)
+		assert.equal(evaded.nextState.combatGauge, 0)
+
+		local legacyState = {
+			weaponType = "Greatsword" :: "Greatsword",
+			combatGauge = 100,
+			lastMoveAt = 1,
+			dodgeCooldownEnd = 2,
+			skill1CooldownEnd = 3,
+			skill2CooldownEnd = 4,
+		}
+		local legacy = hit(legacyState, { moveSlot = "Special", critRoll = 0.9 })
+		assert.truthy(legacy.accepted)
+		assert.equal(legacy.nextState.combatGauge, 0)
+		assert.equal(legacyState.combatGauge, 100)
+
+		local ok, swapped = CombatSessionDomain.switchWeapon(started.nextState, "Hammer")
+		assert.truthy(ok)
+		if type(swapped) == "table" then
+			assert.equal(swapped.specialPaidSerial, -1)
+			assert.equal(swapped.combatGauge, 0)
+		end
+		local sameOk, same = CombatSessionDomain.switchWeapon(started.nextState, "Greatsword")
+		assert.truthy(sameOk)
+		if type(same) == "table" then
+			assert.equal(same.specialPaidSerial, -1)
+		end
+	end)
+
+	t.test("computes Special lifesteal from dealt damage and ignores other slots", function()
+		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Special", 100, 0.1, false), 10)
+		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Special", 100, 0.1, true), 0)
+		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Normal1", 100, 0.1, false), 0)
+		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Special", 100, 0, false), 0)
+		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Special", 0, 0.1, false), 0)
+		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Special", 100, 0 / 0, false), 0)
+		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Special", 0 / 0, 0.1, false), 0)
+		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Special", 100, 1.5, false), 100)
+
+		local charged = {
+			weaponType = "Greatsword" :: "Greatsword",
+			combatGauge = 100,
+			lastMoveAt = 0,
+			dodgeCooldownEnd = 0,
+			skill1CooldownEnd = 0,
+			skill2CooldownEnd = 0,
+		}
+		local special = hit(charged, { moveSlot = "Special", critRoll = 0.9 })
+		assert.truthy(special.accepted)
+		assert.near(
+			special.lifestealHeal,
+			CombatSessionDomain.computeSpecialLifesteal("Special", special.damage, 0.1, special.evaded),
+			1e-9
+		)
+		assert.truthy(special.lifestealHeal > 0)
+		local normal = hit(CombatSessionDomain.createState("Greatsword"), { moveSlot = "Normal1", critRoll = 0.9 })
+		assert.equal(normal.lifestealHeal, 0)
+		local evaded = hit(charged, { moveSlot = "Special", targetHasIFrame = true, critRoll = 0.9 })
+		assert.truthy(evaded.accepted)
+		assert.equal(evaded.lifestealHeal, 0)
+		local rejected = hit(CombatSessionDomain.createState("Greatsword"), { moveSlot = "Special" })
+		assert.equal(rejected.lifestealHeal, 0)
+	end)
+
+	t.test("sums Special lifesteal from actual HP lost and ignores overkill", function()
+		assert.equal(CombatSessionDomain.actualHpLost(300, 1000), 300)
+		assert.equal(CombatSessionDomain.actualHpLost(1000, 300), 300)
+		assert.equal(CombatSessionDomain.actualHpLost(0, 1000), 0)
+		assert.equal(CombatSessionDomain.actualHpLost(300, 0), 0)
+		assert.equal(CombatSessionDomain.actualHpLost(300, -10), 0)
+		assert.equal(CombatSessionDomain.actualHpLost(0 / 0, 1000), 0)
+		assert.equal(CombatSessionDomain.actualHpLost(300, 0 / 0), 0)
+		assert.equal(CombatSessionDomain.sumActualHpLost({ 300, 400, 200 }), 900)
+		assert.equal(CombatSessionDomain.sumActualHpLost({ 300, 0, -5, 0 / 0 }), 300)
+		assert.equal(CombatSessionDomain.sumActualHpLost({}), 0)
+		local summed = CombatSessionDomain.sumActualHpLost({
+			CombatSessionDomain.actualHpLost(300, 1000),
+			CombatSessionDomain.actualHpLost(400, 1000),
+			CombatSessionDomain.actualHpLost(200, 1000),
+		})
+		assert.equal(summed, 900)
+		assert.equal(CombatSessionDomain.computeSpecialLifesteal("Special", summed, 0.1, false), 90)
+		assert.equal(
+			CombatSessionDomain.computeSpecialLifesteal(
+				"Special",
+				CombatSessionDomain.actualHpLost(300, 1000),
+				0.1,
+				false
+			),
+			30
+		)
+	end)
 end

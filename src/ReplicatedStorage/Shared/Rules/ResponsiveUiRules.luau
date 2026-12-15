@@ -55,7 +55,6 @@ export type MobileTouchButtonLayout = {
 	skill1: Rect,
 	skill2: Rect,
 	special: Rect,
-	tackle: Rect,
 }
 
 export type DungeonHudLayout = {
@@ -397,7 +396,7 @@ local function buttonFromBottomRight(touchPad: Rect, width: number, height: numb
 	}
 end
 
--- Returns all 7 right-thumb radial-arc buttons in virtual canvas coordinates,
+-- Returns all 6 right-thumb radial-arc buttons in virtual canvas coordinates,
 -- positioned relative to the provided touchPad Rect (expected 400 x 330).
 function ResponsiveUiRules.computeMobileTouchButtons(touchPad: Rect): MobileTouchButtonLayout
 	return {
@@ -407,7 +406,6 @@ function ResponsiveUiRules.computeMobileTouchButtons(touchPad: Rect): MobileTouc
 		dodge = buttonFromBottomRight(touchPad, 86, 86, 144, 14),
 		skill1 = buttonFromBottomRight(touchPad, 76, 76, 140, 122),
 		skill2 = buttonFromBottomRight(touchPad, 76, 76, 118, 218),
-		tackle = buttonFromBottomRight(touchPad, 72, 72, 246, 16),
 	}
 end
 

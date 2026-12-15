@@ -64,7 +64,7 @@ return function(t: any)
 				stored += 1
 			end
 			assert.equal(count, 8)
-			assert.equal(stored, if weaponType == "Greatsword" then 10 else 8)
+			assert.equal(stored, if weaponType == "Greatsword" then 9 else 8)
 		end
 
 		assert.equal(data.weaponsByType.Greatsword.baseDamage, 48)
@@ -76,7 +76,7 @@ return function(t: any)
 		assert.equal(data.configsByType.DualBlades.moves.Skill1.cooldownSec, 5)
 	end)
 
-	t.test("parses Greatsword Charge3 and Tackle MHW columns from the real sheets", function()
+	t.test("parses Greatsword Charge3, drops Tackle, and loads Special LifestealPct", function()
 		local data = CombatTableLoader.build(loadTables())
 		local moves = data.configsByType.Greatsword.moves
 		local charge3 = moves.Charge3
@@ -90,24 +90,22 @@ return function(t: any)
 		assert.equal(charge3.cameraShakePreset, "Ultra")
 		assert.equal(charge3.launchHeight, 5)
 
-		local tackle = moves.Tackle
-		assert.truthy(tackle ~= nil)
-		assert.equal(tackle.superArmorStartSec, 0.04)
-		assert.equal(tackle.superArmorEndSec, 0.4)
-		assert.equal(tackle.superArmorDmgMult, 0.5)
-		assert.equal(tackle.hitboxShape, "Box")
-		assert.equal(tackle.impactType, "Heavy")
-		assert.equal(tackle.cancelToSlots[1], "Dodge")
-		assert.equal(tackle.cancelToSlots[2], "ChargeStart")
-		assert.truthy(tackle.moveStartSec < tackle.moveEndSec and tackle.moveEndSec <= tackle.hitEndSec)
-
-		assert.equal(moves.Normal1.cancelToSlots[2], "Tackle")
+		assert.equal(moves.Tackle, nil)
+		assert.equal(moves.Normal1.cancelToSlots[1], "Dodge")
+		assert.equal(moves.Normal1.cancelToSlots[2], nil)
 		assert.equal(data.configsByType.Hammer.moves.Normal1.cancelToSlots[2], nil)
+		assert.equal(moves.Special.lifestealPct, 0.1)
+		assert.equal(moves.Normal1.lifestealPct, 0)
+		assert.equal(data.lifestealMaxHealPctOfMaxHp, 0.3)
 		for _, weaponType in WEAPON_TYPES do
+			assert.equal(data.configsByType[weaponType].moves.Special.lifestealPct, 0.1, weaponType)
 			for _, move in data.configsByType[weaponType].moves do
 				assert.truthy(move.moveStartSec >= 0, weaponType)
 				assert.truthy(move.moveStartSec < move.moveEndSec, weaponType)
 				assert.truthy(move.moveEndSec <= move.hitEndSec, weaponType)
+				for _, cancel in move.cancelToSlots do
+					assert.truthy(cancel ~= "Tackle", weaponType .. " " .. move.moveSlot)
+				end
 			end
 		end
 	end)
@@ -159,6 +157,7 @@ return function(t: any)
 		assert.equal(move.launchHeight, 0)
 		assert.equal(#move.cancelToSlots, 1)
 		assert.equal(move.cancelToSlots[1], "Dodge")
+		assert.equal(move.lifestealPct, 0)
 	end)
 
 	t.test("uses M2 defaults when optional combat consts are omitted", function()
@@ -173,6 +172,7 @@ return function(t: any)
 		assert.equal(config.dodgeIFrameEndSec, 0.32)
 		assert.equal(config.dodgeDurationSec, 0.45)
 		assert.equal(config.dodgeMoveDist, 11)
+		assert.equal(data.lifestealMaxHealPctOfMaxHp, 0.3)
 	end)
 
 	t.test("cleaveSpecFor returns weapon reach, finisher arcs, and a safe fallback", function()

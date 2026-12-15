@@ -190,6 +190,11 @@ local pressConsumed = false
 local heldInput: InputObject? = nil
 -- Multi-hit tick bookkeeping: one attackSerial per attack activation, hitIndex 1..move.hitCount per tick.
 local attackSerial = 0
+-- Packed so this LocalScript stays under Luau's 200 local-register limit.
+local gaugeSync = {
+	specialGraceUntil = 0,
+	graceArmed = false,
+}
 local lastSwingVisualSerial = -1
 -- Packed into one table so this LocalScript stays under Luau's 200 local-register limit.
 local audioState = {
@@ -967,6 +972,7 @@ local function resolveAnimation(clipName: string): Animation?
 end
 
 local processEvents: (events: { string }, slotAtStart: CombatActionFSM.MoveSlot?) -> ()
+local fireAction: (action: string, payload: { [string]: any }) -> ()
 local submit: (inputType: CombatActionFSM.InputType) -> ()
 local onHitWindow: (slot: CombatActionFSM.MoveSlot, serial: number, hitIndex: number) -> ()
 local applyHitstop: (hitstop: CombatFeelRules.HitstopSpec) -> ()
@@ -1329,9 +1335,6 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot, serial: number, hitIndex:
 	if root == nil then
 		return
 	end
-	if hitIndex == 1 then
-		fsmState = CombatActionFSM.applyGaugeOnHit(fsmState, config, slot)
-	end
 	local facing = fsmState.facing
 	local chargeDamageMult = fsmState.lastChargeDamageMult
 	local move = config.moves[slot]
@@ -1342,7 +1345,6 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot, serial: number, hitIndex:
 		and bossRoot ~= nil
 		and move ~= nil
 		and weaponType ~= "Staff"
-		and slot ~= "Tackle"
 		and startAtt ~= nil
 		and endAtt ~= nil
 	then
@@ -1362,7 +1364,7 @@ onHitWindow = function(slot: CombatActionFSM.MoveSlot, serial: number, hitIndex:
 		return
 	end
 	if boss ~= nil and bossRoot ~= nil then
-		-- Non-blade moves (Tackle / Staff / whitebox) fall back to the 3D strike volume immediately.
+		-- Non-blade moves (Staff / whitebox) fall back to the 3D strike volume immediately.
 		local strike = detectOverlappedBossPart(boss, bossRoot, root, Vector3.new(facing.x, 0, facing.z), move)
 		if strike.hit then
 			commitBossStrike(slot, serial, hitIndex, chargeDamageMult, move, strike)
@@ -1687,6 +1689,30 @@ local function playDummyAutoSwing()
 	playClip(clip, nil, if normal1 ~= nil then normal1.recoveryEndSec else nil, attackSpeedMult())
 end
 
+local function applyServerCombatGauge()
+	local raw = player:GetAttribute("CombatGauge")
+	if not isFiniteNumber(raw) then
+		return
+	end
+	local serverGauge = raw :: number
+	if gaugeSync.graceArmed and os.clock() < gaugeSync.specialGraceUntil and serverGauge > fsmState.combatGauge then
+		return
+	end
+	fsmState = CombatActionFSM.syncGaugeFromServer(fsmState, config, serverGauge)
+end
+
+local function expireSpecialGaugeGrace()
+	if not gaugeSync.graceArmed then
+		return
+	end
+	if os.clock() < gaugeSync.specialGraceUntil then
+		return
+	end
+	gaugeSync.graceArmed = false
+	gaugeSync.specialGraceUntil = 0
+	applyServerCombatGauge()
+end
+
 processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSlot?)
 	local slotNow = slotAtStart
 	for _, eventName in events do
@@ -1697,11 +1723,10 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 				slotNow = move.moveSlot
 				beginAttackTicks(move)
 				playClip(move.animClipName, move.moveSlot, move.recoveryEndSec, attackSpeedMult())
-				if slotName == "Tackle" then
-					local action = combatAction
-					if action ~= nil then
-						action:FireServer("Tackle", {})
-					end
+				if slotName == "Special" then
+					fireAction("SpecialStart", { attackSerial = attackSerial })
+					gaugeSync.specialGraceUntil = os.clock() + 0.5
+					gaugeSync.graceArmed = true
 				end
 			end
 		elseif string.sub(eventName, 1, 12) == "ChargeFlash:" then
@@ -1710,7 +1735,6 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 		elseif eventName == "ChargeOvercharged" then
 			Present.triggerChargeStageFeedback(3, true)
 		elseif eventName == "ChargeCancelled" then
-			-- Releasing the charge for a Tackle chains back into Charging if LMB is still held.
 			chargeArmed = false
 		elseif eventName == "SuperArmorStart" then
 			Present.popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_SuperArmor_Popup), C.AMBER_COLOR)
@@ -1875,6 +1899,9 @@ local function switchWeapon(nextWeapon: CombatActionFSM.WeaponType)
 	config = nextConfig
 	local facing = fsmState.facing
 	fsmState = CombatActionFSM.createInitial(facing, os.clock())
+	gaugeSync.graceArmed = false
+	gaugeSync.specialGraceUntil = 0
+	applyServerCombatGauge()
 	local switchedCharacter = player.Character
 	if switchedCharacter ~= nil then
 		VfxManager.setCharacterAura(switchedCharacter, nil)
@@ -1974,7 +2001,7 @@ local ccRemote: RemoteEvent? = if ccRemoteInstance ~= nil and ccRemoteInstance:I
 	then ccRemoteInstance
 	else nil
 
-local function fireAction(action: string, payload: { [string]: any })
+fireAction = function(action: string, payload: { [string]: any })
 	combatAction:FireServer(action, payload)
 end
 
@@ -2274,9 +2301,6 @@ end)
 local touchSkill2 = Hud.placeTouchButton("TouchSkill2", Hud.touchButtons.skill2, C.SKILLS[3].variant, function()
 	submit("Skill2")
 end)
-local touchTackle = Hud.placeTouchButton("TouchTackle", Hud.touchButtons.tackle, "Action", function()
-	submit("Tackle")
-end)
 
 function Hud.syncDefaultTouchJump(hideDefault: boolean)
 	local touchGui = playerGui:FindFirstChild("TouchGui")
@@ -2379,8 +2403,6 @@ function Hud.updateHud()
 			tick.Visible = false
 		end
 	end
-	touchTackle.root.Visible = config.moves.Tackle ~= nil
-
 	for _, chip in chips do
 		Hud.showVariant(chip.handle, if chip.weaponType == weaponType then "Reward" else "Neutral")
 	end
@@ -2423,7 +2445,6 @@ function Hud.updateHud()
 	touchSpecial:setText(Localization.getText(LocalizationKeys.Combat_Special_Btn))
 	touchSkill1:setText(Localization.getText(LocalizationKeys.Combat_Skill1_Btn))
 	touchSkill2:setText(Localization.getText(LocalizationKeys.Combat_Skill2_Btn))
-	touchTackle:setText(Localization.getText(LocalizationKeys.Combat_Tackle_Btn))
 end
 
 function Hud.applyInputMode(mode: InputMode.Mode)
@@ -2588,6 +2609,24 @@ local function onHitBroadcast(payload: unknown)
 		return
 	end
 	local body = payload :: { [string]: any }
+	if body.event == "Lifesteal" then
+		local amount = body.amount
+		if
+			body.attackerUserId == player.UserId
+			and type(amount) == "number"
+			and amount == amount
+			and amount > 0
+			and amount < math.huge
+		then
+			Present.popupAbovePlayer(
+				Localization.getText(LocalizationKeys.Combat_Lifesteal_Popup, nil, {
+					amount = tostring(math.floor(amount + 0.5)),
+				}),
+				C.CRIMSON_COLOR
+			)
+		end
+		return
+	end
 	if body.event == "FieldKillCooldown" then
 		local reduceSec = body.reduceSec
 		if
@@ -2860,6 +2899,8 @@ if ccRemote ~= nil then
 end
 Hud.track(player:GetAttributeChangedSignal("CarryingCage"):Connect(interruptAttackForCarry))
 Hud.track(player:GetAttributeChangedSignal("DummyAutoSwingSerial"):Connect(playDummyAutoSwing))
+Hud.track(player:GetAttributeChangedSignal("CombatGauge"):Connect(applyServerCombatGauge))
+applyServerCombatGauge()
 
 Hud.track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
@@ -2869,9 +2910,7 @@ Hud.track(UserInputService.InputBegan:Connect(function(input: InputObject, gameP
 		beginAttack(input)
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.C then
-		submit("Tackle")
-	elseif input.KeyCode == Enum.KeyCode.Q then
+	if input.KeyCode == Enum.KeyCode.Q then
 		submit("Special")
 	elseif input.KeyCode == Enum.KeyCode.E then
 		submit("Skill1")
@@ -2942,6 +2981,9 @@ Hud.track(player.CharacterAdded:Connect(function(character: Model)
 	forceIdleCombat()
 	audioState.observedBossModel = nil
 	audioState.lastObservedBossMarkerSeq = 0
+	gaugeSync.graceArmed = false
+	gaugeSync.specialGraceUntil = 0
+	applyServerCombatGauge()
 	Present.resetCameraOffset(character:FindFirstChildOfClass("Humanoid"))
 end))
 
@@ -3172,6 +3214,7 @@ function Present.applyBossSoftBody(
 end
 
 Hud.track(RunService.RenderStepped:Connect(function(dt: number)
+	expireSpecialGaugeGrace()
 	if dt ~= dt or dt < 0 then
 		dt = 0
 	elseif dt > 0.1 then
@@ -3254,9 +3297,7 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 		end
 	end
 	if attackHeld and not chargeArmed and not pressConsumed and ccState.canAct then
-		local chainingFromTackle = fsmState.phase == "Attacking" and fsmState.activeMove == "Tackle"
-		if (fsmState.phase == "Idle" or chainingFromTackle) and os.clock() - attackDownAt >= C.HOLD_SEC then
-			-- Hold LMB -> Tackle -> keep holding: the FSM buffers ChargeStart until the Tackle's combo window.
+		if fsmState.phase == "Idle" and os.clock() - attackDownAt >= C.HOLD_SEC then
 			submit("ChargeStart")
 			chargeArmed = fsmState.phase == "Charging"
 		end

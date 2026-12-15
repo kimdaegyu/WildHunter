@@ -558,10 +558,7 @@ return function(t: any)
 		assert.equal(originButtons.skill2.y, 36)
 		assert.equal(originButtons.skill2.w, 76)
 		assert.equal(originButtons.skill2.h, 76)
-		assert.equal(originButtons.tackle.x, 82)
-		assert.equal(originButtons.tackle.y, 242)
-		assert.equal(originButtons.tackle.w, 72)
-		assert.equal(originButtons.tackle.h, 72)
+		assert.equal(originButtons.tackle, nil)
 
 		for _, device in DEVICES do
 			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
@@ -579,7 +576,6 @@ return function(t: any)
 				{ name = "skill1", rect = buttons.skill1 },
 				{ name = "skill2", rect = buttons.skill2 },
 				{ name = "special", rect = buttons.special },
-				{ name = "tackle", rect = buttons.tackle },
 			}
 			local reserved = {
 				{ name = "topStatus", rect = lobby.topStatus },

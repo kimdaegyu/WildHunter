@@ -16,7 +16,6 @@ export type MoveSlot =
 	| "Charge1"
 	| "Charge2"
 	| "Charge3"
-	| "Tackle"
 	| "Special"
 	| "Skill1"
 	| "Skill2"
@@ -26,7 +25,6 @@ export type InputType =
 	| "ChargeStart"
 	| "ChargeRelease"
 	| "ChargeCancel"
-	| "Tackle"
 	| "Dodge"
 	| "Special"
 	| "Skill1"
@@ -72,6 +70,7 @@ export type MoveConfig = {
 	knockbackDist: number?,
 	launchHeight: number?,
 	cancelToSlots: { string }?,
+	lifestealPct: number?,
 }
 
 export type CombatConfig = {
@@ -319,9 +318,7 @@ local function enterAttack(
 	nextState.movedDistInPhase = 0
 	nextState.hasSuperArmor = false
 	nextState.superArmorDmgMult = 1
-	if slot ~= "Tackle" then
-		nextState.chargeStep = 0
-	end
+	nextState.chargeStep = 0
 	table.insert(events, "MoveStarted:" .. slot)
 	return nextState
 end
@@ -530,13 +527,6 @@ applyInput = function(
 		if inputType == "ChargeStart" then
 			return enterCharge(state), events
 		end
-		if inputType == "Tackle" then
-			if config.moves.Tackle == nil then
-				return copyState(state), events
-			end
-			local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
-			return enterAttack(state, "Tackle", facing, events), events
-		end
 		if inputType == "Dodge" then
 			if not dodgeReady(state) then
 				return copyState(state), events
@@ -588,16 +578,6 @@ applyInput = function(
 			end
 			local facing = SoftAimRules.normalize(desiredDir, state.facing)
 			return enterDodge(state, config, facing, events, true), events
-		end
-		if inputType == "Tackle" then
-			if config.moves.Tackle == nil then
-				return copyState(state), events
-			end
-			table.insert(events, "ChargeCancelled")
-			local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
-			local nextState = enterAttack(state, "Tackle", facing, events)
-			nextState.chargeStep = math.min(2, state.chargeStep + 1)
-			return nextState, events
 		end
 		if inputType == "ChargeRelease" then
 			local held = state.chargeElapsed + EPS
@@ -667,34 +647,6 @@ applyInput = function(
 				return storeBuffer(state, inputType, desiredDir), events
 			end
 		end
-		if
-			inputType == "Tackle"
-			and activeSlot ~= "Tackle"
-			and config.moves.Tackle ~= nil
-			and canCancelTo(move, "Tackle")
-		then
-			local tackleAt = scaled(move.dodgeCancelSec, config)
-			if force or state.phaseElapsed + EPS >= tackleAt then
-				local facing = aimFacing(state.facing, desiredDir, targets, aimConfig)
-				return enterAttack(state, "Tackle", facing, events), events
-			elseif state.phaseElapsed + EPS >= tackleAt - window then
-				return storeBuffer(state, inputType, desiredDir), events
-			end
-		end
-		if inputType == "ChargeStart" and activeSlot == "Tackle" and move.comboWindowSec > 0 then
-			local chargeAt = scaled(move.comboWindowSec, config)
-			if force or state.phaseElapsed + EPS >= chargeAt then
-				local leaving = copyState(state)
-				if leaving.hitActive then
-					table.insert(events, "HitEnd")
-					leaving.hitActive = false
-				end
-				table.insert(events, "MoveEnded")
-				return enterCharge(leaving), events
-			elseif state.phaseElapsed + EPS >= chargeAt - window then
-				return storeBuffer(state, inputType, desiredDir), events
-			end
-		end
 		if isSkillCancelInput(inputType) and canCancelTo(move, inputType) then
 			local cancelAt = scaled(move.hitEndSec, config)
 			local gateReached = force or state.phaseElapsed + EPS >= cancelAt
@@ -711,7 +663,6 @@ applyInput = function(
 		end
 		local recoveryAt = scaled(move.recoveryEndSec, config)
 		local bufferable = inputType == "NormalAttack"
-			or inputType == "Tackle"
 			or inputType == "Special"
 			or inputType == "Skill1"
 			or inputType == "Skill2"
@@ -786,23 +737,6 @@ local function bufferPlan(state: CombatState, config: CombatConfig, move: MoveCo
 		local dodgeAt = scaled(move.dodgeCancelSec, config)
 		if dodgeAt < recoveryAt - EPS then
 			return dodgeAt, "dodge"
-		end
-	end
-	if
-		buffered.inputType == "Tackle"
-		and activeSlot ~= "Tackle"
-		and config.moves.Tackle ~= nil
-		and canCancelTo(move, "Tackle")
-	then
-		local tackleAt = scaled(move.dodgeCancelSec, config)
-		if tackleAt < recoveryAt - EPS then
-			return tackleAt, "cancel"
-		end
-	end
-	if buffered.inputType == "ChargeStart" and activeSlot == "Tackle" and move.comboWindowSec > 0 then
-		local chargeAt = scaled(move.comboWindowSec, config)
-		if chargeAt < recoveryAt - EPS then
-			return chargeAt, "cancel"
 		end
 	end
 	if isSkillCancelInput(buffered.inputType) and canCancelTo(move, buffered.inputType) then
@@ -1121,6 +1055,24 @@ function CombatActionFSM.applyGaugeOnHit(state: CombatState, config: CombatConfi
 		gauge = config.gaugeMax
 	end
 	nextState.combatGauge = gauge
+	return nextState
+end
+
+function CombatActionFSM.syncGaugeFromServer(state: CombatState, config: CombatConfig, serverGauge: number): CombatState
+	local nextState = copyState(state)
+	if
+		type(serverGauge) ~= "number"
+		or serverGauge ~= serverGauge
+		or serverGauge >= math.huge
+		or serverGauge <= -math.huge
+	then
+		return nextState
+	end
+	local gaugeMax = config.gaugeMax
+	if type(gaugeMax) ~= "number" or gaugeMax ~= gaugeMax or gaugeMax < 0 or gaugeMax >= math.huge then
+		gaugeMax = 0
+	end
+	nextState.combatGauge = math.clamp(serverGauge, 0, gaugeMax)
 	return nextState
 end
 

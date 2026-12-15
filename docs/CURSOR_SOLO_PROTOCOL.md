@@ -107,10 +107,10 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ### 6.1 현재 상태 요약 (Latest State)
 - **Last Updated**: `2026-12-15`
 - **Last Verified Commit**: `40a845a` *(TASK-050~058는 아직 커밋하지 않음)*
-- **Latest Completed Task**: `TASK-062` (`TASK-050`~`TASK-062` 완료)
-- **Next Available Task ID**: `TASK-063`
-- **Latest `verify.ps1` Result**: `PASS 487/487 (67 files)`
-- **Localization Keys**: `296 keys`
+- **Latest Completed Task**: `TASK-065` (`TASK-050`~`TASK-065` 완료)
+- **Next Available Task ID**: `TASK-066`
+- **Latest `verify.ps1` Result**: `PASS 492/492 (67 files)`
+- **Localization Keys**: `300 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
 *(Cursor는 `TASK-050`부터 완료한 모든 티켓을 아래 표에 시간순으로 추가합니다.)*
@@ -130,6 +130,9 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-060` | `2026-12-15` | `Grok 4.7 High` | HitEnd 이후 스킬 캔슬, 풀차지 오버드라이브 버프, 광역 타격 상한 16, 필드 처치 시 스킬 쿨다운 감소를 순수 전투 코어에 넣음 | `CombatTableLoader.luau`, `CombatActionFSM.luau`, `CombatSessionDomain.luau`, 관련 unit spec 3개 | `PASS 482/482 (67 files)` | *(uncommitted)* | `PENDING` |
 | `TASK-061` | `2026-12-15` | `Grok 4.7 High` | 풀차지 오버드라이브 바디 VFX, Q 피니시 연출, Skill1 보스 소프트스톱, 필드 히트스톱/처치 쿨다운 동기화를 런타임에 연결 | `VfxContractRules.luau`, `CombatFeelRules.luau`, `VfxManager.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `DungeonRuntimeAdapter.luau`, 관련 unit spec 2개 | `PASS 485/485 (67 files)` | *(uncommitted)* | `PENDING` |
 | `TASK-062` | `2026-12-15` | `Grok 4.7 High` | 필드 몹을 5–7마리 팩으로 스폰하고, 팩 피격 시 근처 미피격 몹이 연쇄 어그로되며, 처치 시 클라이언트 넉백 텀블을 재생 | `FieldMobDomain.luau`, `FieldMobController.client.luau`, `FieldFarming.spec.luau` | `PASS 487/487 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-063` | `2026-12-15` | `Grok 4.7 High` | 전투 게이지는 적중 시에만 차고, Special(`Q`)은 사용 즉시 서버가 소모. 클라이언트는 로컬 예측 차감 후 `CombatGauge` 속성으로 서버 값을 따라감 | `CombatActionFSM.luau`, `CombatSessionDomain.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, 관련 unit spec 2개 | `PASS 489/489 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-064` | `2026-12-15` | `Grok 4.7 High` | 대검 태클(`10110`)과 `C`/모바일 태클 버튼을 제거하고, Special(`Q`)이 실제 피해의 `LifestealPct`만큼 HP를 흡수 | `WeaponMoveDataSheet.xlsx`, `CombatActionFSM.luau`, `CombatTableLoader.luau`, `CombatSessionDomain.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `ResponsiveUiRules.luau` | `PASS 490/490 (67 files)` | *(uncommitted)* | `PENDING` |
+| `TASK-065` | `2026-12-15` | `Grok 4.7 High` | Special(`Q`) 흡수를 대상이 실제로 잃은 HP 기준으로 바꾸고, 필드 광역은 몬스터별 HP 손실을 합산하며 남은 HP를 넘는 피해는 회복에서 뺌 | `CombatSessionDomain.luau`, `FieldMobDomain.luau`, `CombatRuntimeAdapter.luau`, `DungeonRuntimeAdapter.luau`, 관련 unit spec 2개 | `PASS 492/492 (67 files)` | *(uncommitted)* | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
@@ -143,6 +146,9 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `[TASK-058]` 터레인 생성은 `flatTerrainCap`(맨 위 복셀 점유율 1)을 쓰지 않습니다. 그 캡은 걸음면을 약 2스터드 올립니다. 바닥은 `flatFillLayers`의 `0.5 / 1 / 0.5`만 사용하고 재질만 바꿉니다. 로비 돌 재질은 `Slate`에서 `Pavement`로 바뀌었습니다. 색은 `(164, 158, 146)` 그대로입니다. `Slate`는 복셀이 평평해도 충돌면이 약 0.7스터드 출렁입니다. 시트 값 `BossArenaDiameter = 150`, `PortalToBossDist = 180`, B1 `EntryMode = Solo`(나머지 층 `Party`)는 스프레드시트에 이미 있었고 이번 작업에서 시트를 되돌리지 않았습니다. 스테이지 1 터레인은 그 값 기준입니다. 입구 `z = 210`, 보스 입구 `z = 30`, 투기장 중심 `z = -59`, 반지름 `75`. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
 - `[TASK-057]` **REVIEW NEEDED** 던전 월드의 `floors` 키는 층 번호가 아니라 생성자 `userId`입니다. `playerFloor[userId]`는 콘텐츠 층 번호로 남고, `memberOwner[userId]`가 인스턴스 키입니다. 한 유저는 슬롯 Y를 하나만 쓰므로 다른 층을 생성하면 이전 인스턴스를 해산하고 다른 헌터는 로비로 돌아갑니다. 개인용은 정원 1, 파티용은 시트 `MaxPlayers`입니다. 선택 UI 버튼 문구는 `생성` / `참가`이고, 참가는 다른 유저의 파티 인스턴스에 빈 자리가 있을 때만 켜집니다. 로컬라이제이션 키가 294개에서 296개로 늘었습니다 (`Dungeon.CreateFloor.Btn`, `Dungeon.JoinFloor.Btn`).
 - `[TASK-061]` **REVIEW NEEDED** `DungeonRuntimeAdapter.applyPlayerMobCleave` 반환값이 `boolean`에서 `killedCount`(`number`, 실패/무타격은 `0`)로 바뀌었습니다. 기존 호출부는 반환값을 쓰지 않았고, `0`은 여전히 falsy입니다. 필드 몹 `CombatHitBroadcast`에 `isFieldMob = true`와 오버드라이브 플래그를 실었고, 보스 히트 브로드캐스트에도 같은 오버드라이브 플래그를 실었습니다. `docs/GDD.md` / `docs/ARCHITECTURE.md`는 수정하지 않았습니다.
+- `[TASK-063]` **REVIEW NEEDED** 전투 게이지의 권위는 서버입니다. `CombatAction`에 `SpecialStart` (`{ attackSerial }`, RequestGate `0.25s`)가 추가되었고, 플레이어 속성 `CombatGauge`가 `syncBuffAttributes`로 게시됩니다. `CombatantState.specialPaidSerial`은 저장되지 않는 세션 필드이며 무기 교체/사망 시 `-1`로 돌아갑니다. Special 히트가 `startSpecial` 없이 오면 기존처럼 첫 적중 때 비용을 뗍니다. `docs/GDD.md` / `docs/ARCHITECTURE.md` / `docs/DATA_SCHEMA.md`는 수정하지 않았습니다.
+- `[TASK-064]` **REVIEW NEEDED** `WeaponMoveDataSheet`에서 Greatsword Tackle `Id=10110`을 삭제했고, 남은 `CancelToSlots`에서 `Tackle`을 뺐습니다. 시트 행 수는 34에서 33입니다. 기존 컬럼 `LifestealPct`를 유지했고 Special 행은 `0.1`입니다. `ConstDataSheet.LifestealMaxHealPctOfMaxHp=0.3`이 한 틱 회복 상한입니다. 로컬라이제이션 키 `Combat.Lifesteal.Popup` (`+{amount} HP`)을 사용합니다. `Combat.Tackle.Btn` 키는 시트에 남아 있습니다. `docs/GDD.md`는 아직 `C` Shoulder Tackle / 차지 단계 스킵을 적고 있고, `docs/DATA_SCHEMA.md` 4절은 `MoveSlot=Tackle`, `CancelToSlots`의 `Tackle`, `LifestealPct` 미기재 상태입니다. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ASSET_SPEC.md`는 수정하지 않았습니다. `AnimationContractRules` 클립 카탈로그의 `Player_Greatsword_Tackle_01`은 남겨 두었습니다.
+- `[TASK-065]` **REVIEW NEEDED** Special 흡수 기준이 스윙 계산 피해에서 **실제로 잃은 HP**로 바뀌었습니다. 필드 광역은 맞은 몬스터마다 `min(남은 HP, 들어온 피해)`를 합산합니다. 남은 HP 300에 피해 1000이면 회복 원값은 `300 * LifestealPct`입니다. 보스·로비 PVP도 같은 기준입니다. 훈련 더미는 HP가 없어 기존처럼 스윙 계산 피해를 씁니다. 필드 히트 브로드캐스트의 `appliedDamage`는 스윙 피해 숫자를 유지합니다. `docs/GDD.md` / `docs/DATA_SCHEMA.md`는 수정하지 않았습니다.
 
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
@@ -158,6 +164,9 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `TASK-060`: 순수 규칙만 반영됨. 런타임 VFX/히트스톱/필드 킬 쿨 동기화는 `TASK-061`에서 CombatController·CombatRuntimeAdapter에 연결해야 Studio에서 풀차지 버프와 HitEnd 스킬 캔슬이 보입니다.
 - `TASK-061`: Studio에서 Charge3 적중 후 무기별 바디 오라와 `OVERDRIVE xN!`가 보이는지, 버프 중 Q가 `OVERDRIVE FINISH!` + Ultra 셰이크인지 확인. 무기 교체/사망 시 오라가 바로 사라져야 합니다. 필드 광역 타격은 짧은 히트스톱이어야 하고, 처치 시 E/R 쿨다운이 바로 줄어야 합니다. 보스 앞에서 Skill1은 보스 앞에서 멈추고, 보스를 등지거나 필드에 보스가 없으면 18–22스터드를 그대로 이동해야 합니다. `Assets/VFX/VFX_Buff_Overdrive_*` 프리팹이 없어도 절차적 오라로 대체되며 경고는 없어야 합니다.
 - `TASK-062`: Studio에서 B1 필드 몹이 흩어지지 않고 팩으로 모여 있는지, 한 마리를 치면 근처 팩이 같이 추격하는지, 처치 시 시체가 플레이어 반대쪽으로 밀리며 기울어지는지 확인. Reduced VFX에서는 넉백 거리가 짧고 점프가 없어야 합니다. 리스폰 후에는 다시 똑바로 서야 합니다.
+- `TASK-063`: Studio에서 허공 평타/스킬은 게이지를 채우지 않아야 하고, 더미·몹·보스에 맞으면 차야 합니다. `Q`는 빗나가도 HUD 게이지가 바로 줄고, 서버 거절 시 바가 다시 서버 값으로 돌아와야 합니다. 무기 교체 후 게이지는 0이어야 합니다.
+- `TASK-064`: Studio에서 대검 `C`는 아무 동작도 하지 않아야 하고, 모바일 우측 하단은 Attack/Jump/Dodge/Skill1/Skill2/Special 6버튼만 보여야 합니다. 차지 중 `C`로 단계를 건너뛸 수 없고, Idle에서 LMB를 유지하면 Charge3까지 홀드 시간으로만 올라가야 합니다. `Q`가 더미·몹·보스에 맞으면 `+N HP`가 뜨고 HP가 회복되어야 하며, 빗나가거나 회피되면 회복이 없어야 합니다. 풀피에서는 회복이 보이지 않아야 합니다.
+- `TASK-065`: Studio에서 `Q`로 필드 몬스터 여러 마리를 치면 각 몬스터가 실제로 잃은 HP의 10%가 합산되어 회복되어야 합니다. 남은 HP 300인 몬스터에 1000 피해가 들어가면 회복 원값은 30이어야 합니다. 범위 안에 몬스터가 없으면 회복이 없어야 합니다. 보스·로비 PVP도 대상이 실제로 잃은 HP 기준이어야 합니다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

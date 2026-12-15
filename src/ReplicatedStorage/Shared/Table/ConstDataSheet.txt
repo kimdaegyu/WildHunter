@@ -35,3 +35,4 @@ TempSwarmTestCount,0,number,0 = normal DungeonDataSheet MobPool; 1..150 = Studio
 FieldKillSkillCooldownReduceSec,0.5,number,Seconds reduced from Skill1 and Skill2 remaining cooldown per field normal mob kill
 FieldMobHitstopSec,0.025,number,Short crisp hitstop cap in seconds for field normal mob hits (Boss retains full HitstopSec)
 FieldCleaveMaxTargetsWide,16,number,Max field normal mobs struck simultaneously by wide AoE skills (Skill2 and Special)
+LifestealMaxHealPctOfMaxHp,0.3,number,Max HP fraction (0..1) a single Special use may heal in total via LifestealPct (split evenly across its HitCount ticks)

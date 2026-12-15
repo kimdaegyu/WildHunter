@@ -487,11 +487,7 @@ return function(t: any)
 		assert.near(special.playbackSpeed, math.clamp(0.65 * 0.74, 0.68, 1.6), 1e-9)
 		assert.equal(special.volumeMult, 1)
 
-		local tackle = CombatFeelRules.getSwingAudioSpec("DualBlades", "Tackle")
-		assert.truthy(tackle ~= nil)
-		assert.equal(tackle.cueId, "SwingHeavy")
-		assert.near(tackle.playbackSpeed, math.min(1.6, 1.28 * 0.78), 1e-9)
-		assert.equal(tackle.volumeMult, 0.7)
+		assert.equal(CombatFeelRules.getSwingAudioSpec("DualBlades", "Tackle"), nil)
 
 		local skill1 = CombatFeelRules.getSwingAudioSpec("Greatsword", "Skill1")
 		assert.truthy(skill1 ~= nil)

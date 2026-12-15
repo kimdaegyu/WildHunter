@@ -101,7 +101,7 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `StunDamage` | number | `15` | Flat/scaled Stun accumulation |
 | `KnockdownDamage` | number | `20` | Knockdown accumulation |
 | `PartBreakMult` | number | `1.2` | Multiplier to PartBreakDamage |
-| `GaugeDelta` | number | `12` / `-100` | `+` builds Combat Gauge, `-` consumes |
+| `GaugeDelta` | number | `12` / `-100` | `+` builds Combat Gauge on the first **confirmed hit** of the attack (never on whiff); `-` is consumed the moment the move is used (`Special`, hit or whiff) |
 | `ChargeSec` | number | `0.8` | `0` for non-charge moves (sweet-spot full charge time) |
 | `CooldownSec` | number | `6.0` | Cooldown for Skill1/Skill2 |
 | `AttackMoveDist` | number | `6.5` | Studs moved forward during swing (Attack Movement) |

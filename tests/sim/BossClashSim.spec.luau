@@ -167,8 +167,8 @@ return function(t: any)
 		return (CombatActionFSM.submitInput(state, greatsword, "ChargeStart", FACING))
 	end
 
-	t.test("MHW combat tables: 34 moves, 4 boss patterns, 4 monsters with every precision column", function()
-		assert.equal(#weaponMoveRows, 34)
+	t.test("MHW combat tables: 33 moves, 4 boss patterns, 4 monsters with every precision column", function()
+		assert.equal(#weaponMoveRows, 33)
 		local shapes = setOf({ "Arc", "Box", "Line", "Sphere" })
 		local shakes = setOf({ "None", "Light", "Medium", "Heavy", "Ultra" })
 		local impacts = setOf({ "Light", "Heavy", "Launch", "Knockdown" })
@@ -195,12 +195,12 @@ return function(t: any)
 			for _ in config.moves do
 				count += 1
 			end
-			assert.equal(count, if weaponType == "Greatsword" then 10 else 8, weaponType)
+			assert.equal(count, if weaponType == "Greatsword" then 9 else 8, weaponType)
 		end
 		assert.equal(greatsword.moves.Charge3.chargeSec, 2.05)
 		assert.equal(greatsword.moves.Charge3.overchargeSec, 0.45)
 		assert.equal(greatsword.moves.Charge3.overchargeMult, 0.8)
-		assert.equal(greatsword.moves.Tackle.superArmorDmgMult, 0.5)
+		assert.equal(greatsword.moves.Tackle, nil)
 		assert.equal(greatsword.moves.Charge1.overchargeMult, 0.85)
 		assert.equal(greatsword.moves.Normal1.hitstopSec, 0.06)
 		assert.equal(combat.configsByType.DualBlades.moves.Normal1.hitstopSec, 0.03)
@@ -316,45 +316,44 @@ return function(t: any)
 		assert.truthy(swing(50).damage < full.damage * 2.01)
 	end)
 
-	t.test("Shoulder Tackle super-armor clashes with LungingBite and chains toward Charge3", function()
+	t.test("Greatsword Charge3 is hold-timed and LungingBite launches an unarmored hunter", function()
 		local lunge = patternByCode(patterns, "LungingBite")
 		local bossDamage = wyvern.baseDamage * lunge.damageMult
 		assert.equal(bossDamage, 123.5)
+		assert.equal(greatsword.moves.Tackle, nil)
 
-		local state = CombatActionFSM.step(charging(), greatsword, 0.1).state
-		local tackleState, tackleEvents = CombatActionFSM.submitInput(state, greatsword, "Tackle", FACING)
-		assert.equal(tackleState.activeMove, "Tackle")
-		assert.equal(tackleState.chargeStep, 1)
-		assert.truthy(hasEvent(tackleEvents, "ChargeCancelled"))
-		assert.truthy(hasEvent(tackleEvents, "MoveStarted:Tackle"))
+		local chargingState =
+			CombatActionFSM.submitInput(CombatActionFSM.createInitial(FACING, 0), greatsword, "ChargeStart", FACING)
+		local held = CombatActionFSM.step(chargingState, greatsword, greatsword.moves.Charge3.chargeSec).state
+		local slash, slashEvents = CombatActionFSM.submitInput(held, greatsword, "ChargeRelease", FACING)
+		assert.equal(slash.activeMove, "Charge3")
+		assert.truthy(hasEvent(slashEvents, "MoveStarted:Charge3"))
+		assert.equal(slash.chargeStep, 0)
 
-		local early = CombatActionFSM.step(tackleState, greatsword, 0.02)
-		assert.falsy(early.hasSuperArmor)
-		local armed = CombatActionFSM.step(early.state, greatsword, 0.03)
-		assert.truthy(armed.hasSuperArmor)
-		assert.equal(armed.superArmorDmgMult, 0.5)
-		assert.truthy(hasEvent(armed.events, "SuperArmorStart"))
+		local shortHold = CombatActionFSM.step(chargingState, greatsword, 0.7).state
+		assert.equal(CombatActionFSM.submitInput(shortHold, greatsword, "ChargeRelease", FACING).activeMove, "Charge1")
+		local midHold = CombatActionFSM.step(chargingState, greatsword, greatsword.moves.Charge2.chargeSec).state
+		assert.equal(CombatActionFSM.submitInput(midHold, greatsword, "ChargeRelease", FACING).activeMove, "Charge2")
 
-		local tackleHit =
+		local chargeHit =
 			CombatSessionDomain.validateAndResolveHit(CombatSessionDomain.createState("Greatsword"), combat, {
 				weaponType = "Greatsword",
-				moveSlot = "Tackle",
+				moveSlot = "Charge3",
 				attackerPos = { x = 0, z = 0 },
 				targetPos = { x = 0, z = 5 },
 				masteryPoints = 0,
 				now = 1,
 				critRoll = 1,
 			})
-		assert.truthy(tackleHit.accepted)
-		assert.equal(tackleHit.stunDamage, 42)
-		assert.equal(tackleHit.impactType, "Heavy")
+		assert.truthy(chargeHit.accepted)
+		assert.equal(chargeHit.lifestealHeal, 0)
 
 		local clash = CombatCcRules.resolveClash(CombatCcRules.createNone(), {
-			playerDamage = tackleHit.damage,
-			playerStunDamage = tackleHit.stunDamage,
+			playerDamage = chargeHit.damage,
+			playerStunDamage = chargeHit.stunDamage,
 			playerHasIFrame = false,
-			playerHasSuperArmor = armed.hasSuperArmor,
-			playerSuperArmorDmgMult = armed.superArmorDmgMult,
+			playerHasSuperArmor = false,
+			playerSuperArmorDmgMult = 1,
 			bossRawDamage = bossDamage,
 			bossImpactType = lunge.impactType,
 			bossKnockbackDist = lunge.knockbackDist,
@@ -362,88 +361,9 @@ return function(t: any)
 			bossDownDurationSec = lunge.downDurationSec,
 			bossImpactDir = FACING,
 		})
-		assert.truthy(clash.clashedWithSuperArmor)
-		assert.truthy(clash.playerHitLanded)
-		assert.equal(clash.playerOutcome.state.phase, "None")
-		assert.equal(clash.playerOutcome.appliedDamage, bossDamage * 0.5)
-		assert.equal(clash.playerStunDealt, 42)
-
-		local boss = freshWyvern()
-		local landed = bossHit(boss, clash.playerDamageDealt, clash.playerStunDealt, 0, 0, nil)
-		-- Tackle deals 42 stun; against AshWyvern's live stunThreshold (250), the first body hit builds stun cleanly,
-		-- and repeated body hits trigger Stun once accumulated stun reaches stunThreshold.
-		assert.falsy(landed.triggeredStun)
-		assert.equal(landed.state.stunAccum, clash.playerStunDealt)
-		assert.near(landed.state.hp, wyvern.baseHp - clash.playerDamageDealt, 1e-6)
-		local stunState = landed.state
-		local stunResult = landed
-		local hitsNeeded = math.ceil(wyvern.stunThreshold / clash.playerStunDealt)
-		for _ = 2, hitsNeeded do
-			stunResult = bossHit(stunState, clash.playerDamageDealt, clash.playerStunDealt, 0, 0, nil)
-			stunState = stunResult.state
-		end
-		assert.truthy(stunResult.triggeredStun)
-		assert.equal(stunResult.state.phase, "Stunned")
-		assert.equal(stunResult.state.stunAccum, 0)
-		assert.near(stunResult.state.stunThreshold, wyvern.stunThreshold * 1.25, 1e-6)
-
-		-- Super-armor persists to 0.40s; the Tackle still chains into Charging at the 0.36s window.
-		local atWindow = CombatActionFSM.step(armed.state, greatsword, 0.31)
-		assert.truthy(atWindow.hasSuperArmor)
-		local chained, chainEvents = CombatActionFSM.submitInput(atWindow.state, greatsword, "ChargeStart", FACING)
-		assert.equal(chained.phase, "Charging")
-		assert.equal(chained.chargeStep, 1)
-		assert.falsy(chained.hasSuperArmor)
-		assert.truthy(hasEvent(chainEvents, "MoveEnded"))
-
-		-- Once super-armor expires the same LungingBite launches the player.
-		local expired = CombatActionFSM.step(atWindow.state, greatsword, 0.08)
-		assert.falsy(expired.hasSuperArmor)
-		assert.truthy(hasEvent(expired.events, "SuperArmorEnd"))
-		local unprotected = CombatCcRules.resolveClash(CombatCcRules.createNone(), {
-			playerDamage = tackleHit.damage,
-			playerStunDamage = tackleHit.stunDamage,
-			playerHasIFrame = false,
-			playerHasSuperArmor = expired.hasSuperArmor,
-			playerSuperArmorDmgMult = expired.superArmorDmgMult,
-			bossRawDamage = bossDamage,
-			bossImpactType = lunge.impactType,
-			bossKnockbackDist = lunge.knockbackDist,
-			bossLaunchHeight = lunge.launchHeight,
-			bossDownDurationSec = lunge.downDurationSec,
-		})
-		assert.falsy(unprotected.playerHitLanded)
-		assert.equal(unprotected.playerOutcome.state.phase, "Launched")
-		assert.equal(unprotected.playerOutcome.appliedDamage, bossDamage)
-
-		-- Charge -> Tackle -> Charge -> Tackle -> Charge -> release = True Charged Slash after a short hold.
-		local second = CombatActionFSM.step(chained, greatsword, 0.7).state
-		local tackleTwo = CombatActionFSM.submitInput(second, greatsword, "Tackle", FACING)
-		assert.equal(tackleTwo.chargeStep, 2)
-		local tackleDone = CombatActionFSM.step(tackleTwo, greatsword, greatsword.moves.Tackle.comboWindowSec).state
-		local third = CombatActionFSM.submitInput(tackleDone, greatsword, "ChargeStart", FACING)
-		assert.equal(third.phase, "Charging")
-		assert.equal(third.chargeStep, 2)
-		local shortHold = CombatActionFSM.step(third, greatsword, 0.7).state
-		local slash = CombatActionFSM.submitInput(shortHold, greatsword, "ChargeRelease", FACING)
-		assert.equal(slash.activeMove, "Charge3")
-		assert.equal(slash.chargeStep, 0)
-		assert.falsy(slash.lastReleaseOvercharged)
-
-		-- One Tackle only promotes a short hold to Charge2; a hold below Charge1 stays a Normal1.
-		local single = CombatActionFSM.step(chained, greatsword, 0.7).state
-		assert.equal(CombatActionFSM.submitInput(single, greatsword, "ChargeRelease", FACING).activeMove, "Charge2")
-		local tooShort = CombatActionFSM.step(chained, greatsword, 0.3).state
-		assert.equal(CombatActionFSM.submitInput(tooShort, greatsword, "ChargeRelease", FACING).activeMove, "Normal1")
-
-		-- Tackle lunge covers its full 7 studs, and returning to Idle clears the chain.
-		local solo = CombatActionFSM.submitInput(CombatActionFSM.createInitial(FACING, 0), greatsword, "Tackle", FACING)
-		assert.equal(solo.chargeStep, 0)
-		local finished = CombatActionFSM.step(solo, greatsword, greatsword.moves.Tackle.recoveryEndSec)
-		assert.near(finished.displacement.z, 7, 1e-4)
-		assert.equal(finished.state.phase, "Idle")
-		assert.equal(finished.state.chargeStep, 0)
-		assert.falsy(finished.hasSuperArmor)
+		assert.falsy(clash.playerHitLanded)
+		assert.equal(clash.playerOutcome.state.phase, "Launched")
+		assert.equal(clash.playerOutcome.appliedDamage, bossDamage)
 	end)
 
 	t.test("Boss Enrage at 40% HP scales tempo 1.15x and BossHitStart damage 1.2x", function()

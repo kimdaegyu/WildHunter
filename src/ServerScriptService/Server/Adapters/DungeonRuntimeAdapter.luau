@@ -3850,30 +3850,30 @@ function DungeonRuntimeAdapter.getPlayerFloor(userId: number): number?
 	return current.playerFloor[userId]
 end
 
-function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerMobCleave): number
+function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerMobCleave): (number, number)
 	if IdleLoopAdapter.isCarryingCage(player.UserId) then
-		return 0
+		return 0, 0
 	end
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
-		return 0
+		return 0, 0
 	end
 	local ownerId = current.memberOwner[player.UserId]
 	local floorNumber = current.playerFloor[player.UserId]
 	if ownerId == nil or floorNumber == nil then
-		return 0
+		return 0, 0
 	end
 	local sourceCfg = data.floorsByNumber[floorNumber]
 	local runtime = current.floors[ownerId]
 	if sourceCfg == nil or runtime == nil then
-		return 0
+		return 0, 0
 	end
 	local floorCfg = table.clone(sourceCfg)
 	floorCfg.originY = runtime.originY
 	local swarm = ensureSwarm(ownerId)
 	if swarm == nil then
-		return 0
+		return 0, 0
 	end
 	local outcome = FieldMobDomain.applyPlayerCleave(
 		swarm,
@@ -3897,7 +3897,7 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	)
 	swarms[ownerId] = outcome.nextSwarm
 	if #outcome.hits == 0 then
-		return 0
+		return 0, 0
 	end
 
 	local remote = hitBroadcast()
@@ -3964,7 +3964,11 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	end
 
 	broadcastMobMotion(ownerId)
-	return outcome.killedCount
+	local totalHpLost = outcome.totalHpLost
+	if type(totalHpLost) ~= "number" or totalHpLost ~= totalHpLost or totalHpLost < 0 or totalHpLost >= math.huge then
+		totalHpLost = 0
+	end
+	return outcome.killedCount, totalHpLost
 end
 
 function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?, attackerPos: Vector3?): BossHitTarget?
@@ -4054,19 +4058,19 @@ local function broadcastBossDropsToLobby(
 	end
 end
 
-function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBossHit): boolean
+function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBossHit): (boolean, number)
 	if IdleLoopAdapter.isCarryingCage(player.UserId) then
-		return false
+		return false, 0
 	end
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
-		return false
+		return false, 0
 	end
 	local ownerId = current.memberOwner[player.UserId]
 	local floorNumber = current.playerFloor[player.UserId]
 	if ownerId == nil or floorNumber == nil then
-		return false
+		return false, 0
 	end
 	-- Weak point = the struck part's active multiplier (post-break if already broken) is at least 1.25x.
 	local isWeakPoint = false
@@ -4096,8 +4100,9 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 		partId = cmd.partId,
 	}, os.clock())
 	if not outcome.accepted then
-		return false
+		return false, 0
 	end
+	local previousHp = if runtimeForHit ~= nil then runtimeForHit.boss.hp else 0
 	world = outcome.nextWorld
 	local visual = floorModels[ownerId]
 	broadcastHit(player, cmd, outcome, visual, isWeakPoint)
@@ -4236,7 +4241,20 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 		end
 	end
 	pushFloor(floorNumber)
-	return true
+	local nextFloor = world.floors[ownerId]
+	local nextHp = if nextFloor ~= nil then nextFloor.boss.hp else previousHp
+	local hpLost = 0
+	if
+		type(previousHp) == "number"
+		and previousHp == previousHp
+		and previousHp < math.huge
+		and type(nextHp) == "number"
+		and nextHp == nextHp
+		and nextHp < math.huge
+	then
+		hpLost = math.max(0, previousHp - nextHp)
+	end
+	return true, hpLost
 end
 
 local function readAutoReturnDelay(consts: { TableData.Row }): number

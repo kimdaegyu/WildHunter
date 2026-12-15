@@ -175,7 +175,7 @@ Combat targets **Monster Hunter: World** tactile action feel — deliberate posi
 | **LeftShift** | Dodge (Roll) | Grants i-frames (`IFrameStart`..`IFrameEnd`); cooldown reduced via Skill Tree; cancels charge/recovery (`DodgeCancelSec`) |
 | **Space** | Jump | Native Roblox jump for terrain traversal, Dummy auto-train exit, and **future Boss jump-dodgeable shockwave/low-sweep patterns**. **Bidirectional Air-Lock**: no attacks, skills, tackle, or dodge while airborne; no jumping during active attack/charge/dodge/CC frames (prevents jump-cancel exploits) |
 | **C** | Shoulder Tackle | Greatsword super-armor counter & charge-step skip (`Charge1 -> Charge2 -> Charge3`) |
-| **Q** | Special Attack | Consumes **Combat Gauge** for signature burst/finisher; triggers enhanced **OVERDRIVE FINISH!** presentation when landed while Full-Charge Buff is active |
+| **Q** | Special Attack | Consumes **Combat Gauge** *(gauge is gained only on confirmed hits; it is spent the moment Q is used, hit or whiff — server-authoritative, `TASK-063`)* for signature burst/finisher; triggers enhanced **OVERDRIVE FINISH!** presentation when landed while Full-Charge Buff is active |
 | **E** | Active Skill 1 | Cooldown-based **long-range gap-closer / dash strike** (`18–22` studs melee; stops cleanly in front of Boss via Target Soft-Stop) |
 | **R** | Active Skill 2 | Cooldown-based **advancing multi-hit AoE cleave** (`15–18` studs, `HitCount = 2–3`, up to `16` field targets) |
 

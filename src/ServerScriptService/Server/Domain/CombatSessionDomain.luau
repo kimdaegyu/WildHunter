@@ -34,7 +34,10 @@ export type CombatantState = {
 	fullChargeBuffUntil: number, -- 0 when inactive
 	fullChargeBuffMult: number, -- 1 when inactive
 	fullChargeBuffVfx: string, -- "" when inactive
+	specialPaidSerial: number, -- -1 when no Special cost has been charged
 }
+
+export type SpecialStartResult = { accepted: boolean, reason: string?, nextState: CombatantState }
 
 export type CombatEquipmentStats = {
 	totalDamage: number,
@@ -83,6 +86,7 @@ export type HitValidationResult = {
 	fullChargeBuffUntil: number, -- expiry timestamp after resolving this hit (0 when inactive)
 	fullChargeBuffVfx: string, -- active VFX name after resolving this hit ("" when inactive)
 	isOverdriveFinish: boolean, -- true when moveSlot == "Special" and fullChargeBuffApplied == true
+	lifestealHeal: number, -- Special HP restore from resolved swing damage * LifestealPct (runtime uses actual HP lost)
 }
 
 local function isWeapon(value: string): boolean
@@ -96,7 +100,6 @@ local function isSlot(value: string): boolean
 		or value == "Charge1"
 		or value == "Charge2"
 		or value == "Charge3"
-		or value == "Tackle"
 		or value == "Special"
 		or value == "Skill1"
 		or value == "Skill2"
@@ -177,6 +180,14 @@ local function buffVfxOf(state: CombatantState): string
 	return value
 end
 
+local function paidSerialOf(state: CombatantState): number
+	local serial = state.specialPaidSerial
+	if type(serial) ~= "number" or serial ~= serial or serial >= math.huge or serial <= -math.huge then
+		return -1
+	end
+	return serial
+end
+
 local function copyState(state: CombatantState): CombatantState
 	return {
 		weaponType = state.weaponType,
@@ -190,6 +201,7 @@ local function copyState(state: CombatantState): CombatantState
 		fullChargeBuffUntil = buffUntilOf(state),
 		fullChargeBuffMult = buffMultOf(state),
 		fullChargeBuffVfx = buffVfxOf(state),
+		specialPaidSerial = paidSerialOf(state),
 	}
 end
 
@@ -215,7 +227,60 @@ local function reject(state: CombatantState, reason: string): HitValidationResul
 		fullChargeBuffUntil = 0,
 		fullChargeBuffVfx = "",
 		isOverdriveFinish = false,
+		lifestealHeal = 0,
 	}
+end
+
+function CombatSessionDomain.computeSpecialLifesteal(
+	moveSlot: string,
+	damage: number,
+	lifestealPct: number?,
+	evaded: boolean?
+): number
+	if moveSlot ~= "Special" or evaded == true then
+		return 0
+	end
+	if not isFinite(damage) or damage <= 0 then
+		return 0
+	end
+	local pct = lifestealPct
+	if not isFinite(pct) or (pct :: number) <= 0 then
+		return 0
+	end
+	pct = math.clamp(pct :: number, 0, 1)
+	local heal = damage * (pct :: number)
+	if not isFinite(heal) or heal <= 0 then
+		return 0
+	end
+	return heal
+end
+
+-- HP actually removed from a target. Overkill past remaining HP is ignored.
+function CombatSessionDomain.actualHpLost(remainingHp: number, incomingDamage: number): number
+	if not isFinite(remainingHp) or remainingHp <= 0 then
+		return 0
+	end
+	if not isFinite(incomingDamage) or incomingDamage <= 0 then
+		return 0
+	end
+	return math.min(remainingHp, incomingDamage)
+end
+
+-- Sum of finite HP-lost values greater than 0.
+function CombatSessionDomain.sumActualHpLost(values: { number }): number
+	if type(values) ~= "table" then
+		return 0
+	end
+	local total = 0
+	for _, value in values do
+		if isFinite(value) and value > 0 then
+			total += value
+		end
+	end
+	if not isFinite(total) or total <= 0 then
+		return 0
+	end
+	return total
 end
 
 local function badPosition(pos: SoftAimRules.Vec2?): boolean
@@ -242,6 +307,7 @@ function CombatSessionDomain.createState(weaponType: CombatActionFSM.WeaponType?
 		fullChargeBuffUntil = 0,
 		fullChargeBuffMult = 1,
 		fullChargeBuffVfx = "",
+		specialPaidSerial = -1,
 	}
 end
 
@@ -257,7 +323,62 @@ function CombatSessionDomain.switchWeapon(state: CombatantState, weaponType: str
 	nextState.fullChargeBuffUntil = 0
 	nextState.fullChargeBuffMult = 1
 	nextState.fullChargeBuffVfx = ""
+	nextState.specialPaidSerial = -1
 	return true, nextState
+end
+
+-- Charges the Special cost at the moment of use. Rejects with "InsufficientGauge" when
+-- state.combatGauge < |move.gaugeDelta|, "InvalidMove" when the weapon has no Special, and
+-- "InvalidHitTick" for non-finite attackSerial. On success: combatGauge -= cost (floor 0),
+-- specialPaidSerial = attackSerial. Re-sending the same attackSerial is a no-op accept
+-- (never double charges).
+function CombatSessionDomain.startSpecial(
+	state: CombatantState,
+	data: CombatTableLoader.LoadedCombatData,
+	attackSerial: number
+): SpecialStartResult
+	if not isFinite(attackSerial) then
+		return {
+			accepted = false,
+			reason = "InvalidHitTick",
+			nextState = copyState(state),
+		}
+	end
+	local config = data.configsByType[state.weaponType]
+	local move = if config ~= nil then config.moves.Special else nil
+	if move == nil then
+		return {
+			accepted = false,
+			reason = "InvalidMove",
+			nextState = copyState(state),
+		}
+	end
+	if paidSerialOf(state) == attackSerial then
+		return {
+			accepted = true,
+			reason = nil,
+			nextState = copyState(state),
+		}
+	end
+	local cost = math.abs(move.gaugeDelta)
+	if not isFinite(cost) then
+		cost = 0
+	end
+	if state.combatGauge < cost then
+		return {
+			accepted = false,
+			reason = "InsufficientGauge",
+			nextState = copyState(state),
+		}
+	end
+	local nextState = copyState(state)
+	nextState.combatGauge = math.max(0, state.combatGauge - cost)
+	nextState.specialPaidSerial = attackSerial
+	return {
+		accepted = true,
+		reason = nil,
+		nextState = nextState,
+	}
 end
 
 function CombatSessionDomain.validateAndResolveHit(
@@ -333,9 +454,10 @@ function CombatSessionDomain.validateAndResolveHit(
 		end
 	end
 	local continuingSerial = useTicks and serialOf(state) == (attackSerial :: number) and hasConsumedTick(state)
+	local specialAlreadyPaid = useTicks and moveSlot == "Special" and paidSerialOf(state) == (attackSerial :: number)
 
 	if not continuingSerial then
-		if moveSlot == "Special" then
+		if moveSlot == "Special" and not specialAlreadyPaid then
 			local cost = math.abs(move.gaugeDelta)
 			if state.combatGauge < cost then
 				return reject(state, "InsufficientGauge")
@@ -402,7 +524,9 @@ function CombatSessionDomain.validateAndResolveHit(
 	nextState.lastMoveAt = input.now
 	if not continuingSerial then
 		if move.gaugeDelta < 0 then
-			nextState.combatGauge = math.max(0, state.combatGauge - math.abs(move.gaugeDelta))
+			if not specialAlreadyPaid then
+				nextState.combatGauge = math.max(0, state.combatGauge - math.abs(move.gaugeDelta))
+			end
 		elseif not hit.evaded then
 			local gainMult = gaugeGainMult
 			if not isFinite(gainMult) or gainMult < 0 then
@@ -522,6 +646,7 @@ function CombatSessionDomain.validateAndResolveHit(
 		fullChargeBuffUntil = reportedUntil,
 		fullChargeBuffVfx = reportedVfx,
 		isOverdriveFinish = isOverdriveFinish,
+		lifestealHeal = CombatSessionDomain.computeSpecialLifesteal(moveSlot, damage, move.lifestealPct, hit.evaded),
 	}
 end
 

@@ -38,6 +38,7 @@ export type LoadedCombatData = {
 	fieldKillSkillCooldownReduceSec: number, -- ConstDataSheet.FieldKillSkillCooldownReduceSec, default 0.5
 	fieldMobHitstopSec: number, -- ConstDataSheet.FieldMobHitstopSec, default 0.025
 	fieldCleaveMaxTargetsWide: number, -- ConstDataSheet.FieldCleaveMaxTargetsWide, default 16
+	lifestealMaxHealPctOfMaxHp: number, -- ConstDataSheet.LifestealMaxHealPctOfMaxHp, default 0.3, clamp [0, 1]
 }
 
 export type CleaveSpec = {
@@ -56,7 +57,6 @@ local MOVE_SLOTS: { CombatActionFSM.MoveSlot } = {
 	"Charge1",
 	"Charge2",
 	"Charge3",
-	"Tackle",
 	"Special",
 	"Skill1",
 	"Skill2",
@@ -81,6 +81,7 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	FieldKillSkillCooldownReduceSec = 0.5,
 	FieldMobHitstopSec = 0.025,
 	FieldCleaveMaxTargetsWide = 16,
+	LifestealMaxHealPctOfMaxHp = 0.3,
 }
 
 local function isWeapon(value: string): boolean
@@ -393,6 +394,7 @@ function CombatTableLoader.build(
 					knockbackDist = readNonNegative(row, "KnockbackDist", 0),
 					launchHeight = readNonNegative(row, "LaunchHeight", 0),
 					cancelToSlots = readSlotList(row, "CancelToSlots"),
+					lifestealPct = math.clamp(readNonNegative(row, "LifestealPct", 0), 0, 1),
 				}
 			end
 		end
@@ -429,6 +431,7 @@ function CombatTableLoader.build(
 		fieldKillSkillCooldownReduceSec = constValue(tables.consts, "FieldKillSkillCooldownReduceSec"),
 		fieldMobHitstopSec = constValue(tables.consts, "FieldMobHitstopSec"),
 		fieldCleaveMaxTargetsWide = constValue(tables.consts, "FieldCleaveMaxTargetsWide"),
+		lifestealMaxHealPctOfMaxHp = math.clamp(constValue(tables.consts, "LifestealMaxHealPctOfMaxHp"), 0, 1),
 	}
 end
 

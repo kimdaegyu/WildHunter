@@ -32,7 +32,7 @@ return function(t: any)
 	t.test("manifest covers every weapon move, boss pattern, and monster prefab clip", function()
 		local manifest = clipSet()
 		local weaponRows = readRows("WeaponMoveDataSheet.txt")
-		assert.equal(#weaponRows, 34)
+		assert.equal(#weaponRows, 33)
 		for _, row in ipairs(weaponRows) do
 			assert.truthy(manifest[row.AnimClipName], "weapon clip " .. row.AnimClipName)
 		end

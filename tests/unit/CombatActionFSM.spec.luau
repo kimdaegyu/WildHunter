@@ -414,8 +414,8 @@ return function(t: any)
 	end)
 
 	t.test("cancels allowed skills at HitEndSec and keeps Normal1/Normal2 on recovery", function()
-		local cancelConfig = withMove(config, "Normal1", { cancelToSlots = { "Dodge", "Tackle" } })
-		cancelConfig = withMove(cancelConfig, "Normal2", { cancelToSlots = { "Dodge", "Tackle" } })
+		local cancelConfig = withMove(config, "Normal1", { cancelToSlots = { "Dodge" } })
+		cancelConfig = withMove(cancelConfig, "Normal2", { cancelToSlots = { "Dodge" } })
 		cancelConfig = withMove(cancelConfig, "Normal3", { cancelToSlots = { "Dodge", "Skill1", "Skill2", "Special" } })
 		cancelConfig = withMove(cancelConfig, "Charge2", { cancelToSlots = { "Dodge", "Skill1", "Skill2", "Special" } })
 		cancelConfig = withMove(cancelConfig, "Skill1", { cancelToSlots = { "Dodge", "Skill2", "Special" } })
@@ -517,5 +517,37 @@ return function(t: any)
 		local ignoredReduce = CombatActionFSM.reduceSkillCooldowns(cooling, 0 / 0)
 		assert.equal(ignoredReduce.skill1CooldownEnd, 14)
 		assert.equal(CombatActionFSM.reduceSkillCooldowns(cooling, 0).skill2CooldownEnd, 12)
+	end)
+
+	t.test("syncs combat gauge from the server without mutating the caller", function()
+		local state = CombatActionFSM.createInitial(dirZ(), 4)
+		state.combatGauge = 40
+		state.phase = "Attacking"
+		state.activeMove = "Normal1"
+		state.skill1CooldownEnd = 9
+		state.chargeStep = 2
+		local synced = CombatActionFSM.syncGaugeFromServer(state, config, 75)
+		assert.truthy(synced ~= state)
+		assert.equal(state.combatGauge, 40)
+		assert.equal(synced.combatGauge, 75)
+		assert.equal(synced.phase, "Attacking")
+		assert.equal(synced.activeMove, "Normal1")
+		assert.equal(synced.skill1CooldownEnd, 9)
+		assert.equal(synced.chargeStep, 2)
+		assert.near(synced.now, 4)
+		assert.near(synced.facing.z, 1)
+
+		assert.equal(CombatActionFSM.syncGaugeFromServer(state, config, -12).combatGauge, 0)
+		assert.equal(CombatActionFSM.syncGaugeFromServer(state, config, 140).combatGauge, 100)
+		assert.equal(CombatActionFSM.syncGaugeFromServer(state, config, 0).combatGauge, 0)
+		assert.equal(CombatActionFSM.syncGaugeFromServer(state, config, 100).combatGauge, 100)
+
+		local nan = 0 / 0
+		local ignoredNan = CombatActionFSM.syncGaugeFromServer(state, config, nan)
+		assert.equal(ignoredNan.combatGauge, 40)
+		assert.equal(CombatActionFSM.syncGaugeFromServer(state, config, math.huge).combatGauge, 40)
+		assert.equal(CombatActionFSM.syncGaugeFromServer(state, config, -math.huge).combatGauge, 40)
+		assert.equal(state.combatGauge, 40)
+		assert.equal(state.phase, "Attacking")
 	end)
 end

@@ -88,6 +88,7 @@ local LocalizationKeys = {
 	Combat_Evaded_Popup = "Combat.Evaded.Popup",
 	Combat_Gauge_Label = "Combat.Gauge.Label",
 	Combat_Jump_Btn = "Combat.Jump.Btn",
+	Combat_Lifesteal_Popup = "Combat.Lifesteal.Popup",
 	Combat_Overdrive_Popup = "Combat.Overdrive.Popup",
 	Combat_OverdriveFinish_Popup = "Combat.OverdriveFinish.Popup",
 	Combat_Skill1_Btn = "Combat.Skill1.Btn",

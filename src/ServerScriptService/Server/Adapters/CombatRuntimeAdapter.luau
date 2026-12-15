@@ -135,6 +135,18 @@ local function syncBuffAttributes(player: Player, state: CombatSessionDomain.Com
 		player:SetAttribute("FullChargeBuffMult", 1)
 		player:SetAttribute("FullChargeBuffVfx", "")
 	end
+	local gauge = 0
+	if state ~= nil then
+		local raw = state.combatGauge
+		if type(raw) == "number" and raw == raw and raw >= 0 and raw < math.huge then
+			gauge = raw
+		end
+	end
+	player:SetAttribute("CombatGauge", gauge)
+end
+
+local function resetSpecialPaidSerial(state: CombatSessionDomain.CombatantState)
+	state.specialPaidSerial = -1
 end
 
 local function clearCombatantBuff(state: CombatSessionDomain.CombatantState)
@@ -193,7 +205,6 @@ local function isSlot(value: string): boolean
 		or value == "Charge1"
 		or value == "Charge2"
 		or value == "Charge3"
-		or value == "Tackle"
 		or value == "Special"
 		or value == "Skill1"
 		or value == "Skill2"
@@ -547,6 +558,63 @@ local function ensureState(userId: number, weaponType: CombatActionFSM.WeaponTyp
 	return state
 end
 
+local function applySpecialLifesteal(
+	player: Player,
+	data: CombatTableLoader.LoadedCombatData,
+	weaponType: CombatActionFSM.WeaponType,
+	moveSlot: string,
+	dealtDamage: number,
+	evaded: boolean
+)
+	if moveSlot ~= "Special" then
+		return
+	end
+	local config = data.configsByType[weaponType]
+	local move = if config ~= nil then config.moves.Special else nil
+	if move == nil then
+		return
+	end
+	local raw = CombatSessionDomain.computeSpecialLifesteal(moveSlot, dealtDamage, move.lifestealPct, evaded)
+	if raw <= 0 then
+		return
+	end
+	local character = player.Character
+	local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
+	if humanoid == nil or humanoid.Health <= 0 then
+		return
+	end
+	local maxHp = humanoid.MaxHealth
+	if type(maxHp) ~= "number" or maxHp ~= maxHp or maxHp <= 0 or maxHp >= math.huge then
+		return
+	end
+	local maxPct = data.lifestealMaxHealPctOfMaxHp
+	if type(maxPct) ~= "number" or maxPct ~= maxPct or maxPct < 0 or maxPct >= math.huge then
+		maxPct = 0
+	end
+	maxPct = math.clamp(maxPct, 0, 1)
+	local hitCount = move.hitCount
+	if type(hitCount) ~= "number" or hitCount ~= hitCount or hitCount < 1 or hitCount >= math.huge then
+		hitCount = 1
+	else
+		hitCount = math.max(1, math.floor(hitCount))
+	end
+	local tickCap = (maxHp * maxPct) / hitCount
+	local missing = math.max(0, maxHp - humanoid.Health)
+	local heal = math.min(raw, tickCap, missing)
+	if heal <= 0 then
+		return
+	end
+	humanoid.Health = math.min(maxHp, humanoid.Health + heal)
+	local broadcast = hitEvent
+	if broadcast ~= nil then
+		broadcast:FireClient(player, {
+			event = "Lifesteal",
+			attackerUserId = player.UserId,
+			amount = heal,
+		})
+	end
+end
+
 local function onHitDummy(player: Player, payload: { [string]: any })
 	local data = combatData
 	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
@@ -611,6 +679,7 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 		flat = flat.Unit
 	end
 	local dealtDamage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage)
+	applySpecialLifesteal(player, data, state.weaponType, moveSlot, dealtDamage, result.evaded)
 	local broadcast = hitEvent
 	if broadcast ~= nil then
 		local triggered, buffMult, overdriveFinish = buffBroadcastFields(result)
@@ -731,8 +800,9 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		end
 	end
 	local triggered, buffMult, overdriveFinish = buffBroadcastFields(result)
-	dungeonAdapter().applyPlayerBossHit(player, {
-		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage),
+	local bossDealt = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage)
+	local bossAccepted, bossHpLost = dungeonAdapter().applyPlayerBossHit(player, {
+		damage = bossDealt,
 		stunDamage = result.stunDamage,
 		knockdownDamage = result.knockdownDamage,
 		partBreakDamage = result.partBreakDamage,
@@ -746,6 +816,10 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		fullChargeBuffMult = buffMult,
 		isOverdriveFinish = overdriveFinish,
 	})
+	if bossAccepted == true then
+		local lost = if type(bossHpLost) == "number" then bossHpLost else 0
+		applySpecialLifesteal(player, data, state.weaponType, moveSlot, lost, result.evaded)
+	end
 	syncBuffAttributes(player, result.nextState, now)
 end
 
@@ -828,7 +902,7 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 	local spec = CombatTableLoader.cleaveSpecFor(state.weaponType, slot, data.fieldCleaveMaxTargetsWide)
 	local dirX, dirZ = resolveFacing(payload, root)
 	local triggered, buffMult, overdriveFinish = buffBroadcastFields(result)
-	local killedCount = dungeonAdapter().applyPlayerMobCleave(player, {
+	local killedCount, totalHpLost = dungeonAdapter().applyPlayerMobCleave(player, {
 		attackerX = root.Position.X,
 		attackerZ = root.Position.Z,
 		dirX = dirX,
@@ -845,6 +919,8 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		fullChargeBuffMult = buffMult,
 		isOverdriveFinish = overdriveFinish,
 	})
+	local fieldHpLost = if type(totalHpLost) == "number" then totalHpLost else 0
+	applySpecialLifesteal(player, data, state.weaponType, slot, fieldHpLost, result.evaded)
 	if type(killedCount) ~= "number" or killedCount ~= killedCount or killedCount <= 0 then
 		return
 	end
@@ -1000,47 +1076,6 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 	}
 end
 
-local function onTackle(player: Player)
-	local data = combatData
-	if data == nil then
-		return
-	end
-	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
-	local weaponType: CombatActionFSM.WeaponType = if bridge ~= nil then bridge.weaponType else "Greatsword"
-	local config = data.configsByType[weaponType]
-	local move = if config ~= nil then config.moves.Tackle else nil
-	if config == nil or move == nil then
-		return
-	end
-	if IdleLoopAdapter.isCarryingCage(player.UserId) or not canPlayerAct(player.UserId) then
-		return
-	end
-	local rawStart = move.superArmorStartSec or 0
-	local rawEnd = move.superArmorEndSec or 0
-	if not isFiniteNumber(rawStart) or not isFiniteNumber(rawEnd) then
-		return
-	end
-	local speed = config.modifiers.attackSpeedMult
-	if not isFiniteNumber(speed) or speed <= 0 then
-		speed = 1
-	end
-	local saStart = math.max(0, rawStart) / speed
-	local saEnd = math.max(0, rawEnd) / speed
-	if saEnd <= saStart then
-		return
-	end
-	local dmgMult = move.superArmorDmgMult
-	if dmgMult == nil or not isFiniteNumber(dmgMult) then
-		dmgMult = 1
-	end
-	local now = os.clock()
-	superArmorByUser[player.UserId] = {
-		startAt = now + saStart,
-		endAt = now + saEnd,
-		dmgMult = math.clamp(dmgMult :: number, 0, 1),
-	}
-end
-
 local function readTargetUserId(value: unknown): number?
 	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge or value ~= math.floor(value) then
 		return nil
@@ -1160,13 +1195,23 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
 	attackUntil[player.UserId] = now + recovery
 	refreshWeaponVisual(player, now)
-	local pvpDamage = CheatRuntimeAdapter.resolveTakenDamage(
-		targetPlayer.UserId,
-		CheatRuntimeAdapter.resolveDealtDamage(player.UserId, pvpResult.damage)
-	)
+	local pvpDealt = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, pvpResult.damage)
+	local pvpDamage = CheatRuntimeAdapter.resolveTakenDamage(targetPlayer.UserId, pvpDealt)
+	local defenderHpBefore = defenderHumanoid.Health
 	if not pvpResult.evaded and pvpDamage > 0 then
 		defenderHumanoid:TakeDamage(pvpDamage)
 	end
+	local defenderHpAfter = defenderHumanoid.Health
+	local pvpHpLost = 0
+	if
+		type(defenderHpBefore) == "number"
+		and defenderHpBefore == defenderHpBefore
+		and type(defenderHpAfter) == "number"
+		and defenderHpAfter == defenderHpAfter
+	then
+		pvpHpLost = CombatSessionDomain.actualHpLost(defenderHpBefore, math.max(0, defenderHpBefore - defenderHpAfter))
+	end
+	applySpecialLifesteal(player, data, state.weaponType, slot, pvpHpLost, pvpResult.evaded)
 
 	local flat = Vector3.new(
 		defenderRoot.Position.X - attackerRoot.Position.X,
@@ -1202,6 +1247,27 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 		})
 	end
 	syncBuffAttributes(player, combatResult.nextState, now)
+end
+
+local function onSpecialStart(player: Player, payload: { [string]: any })
+	local data = combatData
+	if data == nil then
+		return
+	end
+	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+	local existing = states[player.UserId]
+	local weaponType: CombatActionFSM.WeaponType = "Greatsword"
+	if bridge ~= nil then
+		weaponType = bridge.weaponType
+	elseif existing ~= nil then
+		weaponType = existing.weaponType
+	end
+	local state = ensureState(player.UserId, weaponType)
+	local result = CombatSessionDomain.startSpecial(state, data, payload.attackSerial)
+	if result.accepted then
+		states[player.UserId] = result.nextState
+	end
+	syncBuffAttributes(player, states[player.UserId], os.clock())
 end
 
 local function onDodge(player: Player)
@@ -1275,9 +1341,7 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 	if action ~= "SwitchWeapon" and not canPlayerAct(player.UserId) then
 		return
 	end
-	if action == "Tackle" then
-		onTackle(player)
-	elseif action == "HitDummy" then
+	if action == "HitDummy" then
 		onHitDummy(player, body)
 	elseif action == "HitBoss" then
 		onHitBoss(player, body)
@@ -1289,6 +1353,8 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 		onSwitchWeapon(player, body)
 	elseif action == "Dodge" then
 		onDodge(player)
+	elseif action == "SpecialStart" then
+		onSpecialStart(player, body)
 	end
 end
 
@@ -1304,6 +1370,7 @@ local function watchPlayer(player: Player)
 		local state = states[player.UserId]
 		if state ~= nil then
 			clearCombatantBuff(state)
+			resetSpecialPaidSerial(state)
 		end
 		syncBuffAttributes(player, state, os.clock())
 		local humanoid = character:FindFirstChildOfClass("Humanoid")
@@ -1312,6 +1379,7 @@ local function watchPlayer(player: Player)
 				local dying = states[player.UserId]
 				if dying ~= nil then
 					clearCombatantBuff(dying)
+					resetSpecialPaidSerial(dying)
 				end
 				syncBuffAttributes(player, dying, os.clock())
 			end)
@@ -1332,6 +1400,7 @@ local function watchPlayer(player: Player)
 				local dying = states[player.UserId]
 				if dying ~= nil then
 					clearCombatantBuff(dying)
+					resetSpecialPaidSerial(dying)
 				end
 				syncBuffAttributes(player, dying, os.clock())
 			end)
@@ -1356,6 +1425,7 @@ local function forgetPlayer(player: Player)
 	player:SetAttribute("FullChargeBuffUntilServer", 0)
 	player:SetAttribute("FullChargeBuffMult", 1)
 	player:SetAttribute("FullChargeBuffVfx", "")
+	player:SetAttribute("CombatGauge", 0)
 	if requestGate ~= nil then
 		requestGate:forget(userId)
 	end
@@ -1382,7 +1452,7 @@ function CombatRuntimeAdapter.init()
 			HitMobs = HIT_ACTION_MIN_INTERVAL_SEC,
 			HitPlayer = 0.1,
 			Dodge = 0.25,
-			Tackle = 0.25,
+			SpecialStart = 0.25,
 		},
 		Capacity = 16,
 		RefillPerSecond = 10,
