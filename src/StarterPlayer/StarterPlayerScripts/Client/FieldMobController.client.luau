@@ -20,6 +20,7 @@ local MobCollisionRules = require(ReplicatedStorage.Shared.Rules.MobCollisionRul
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules)
 local MobMotionBuffer = require(ReplicatedStorage.Shared.Util.MobMotionBuffer)
 local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -223,6 +224,8 @@ local monsterPrefabs: { [number]: string } = {}
 local itemNames: { [number]: string } = {}
 local eggNames: { [number]: string } = {}
 local accessoryNames: { [number]: string } = {}
+local weaponNames: { [number]: string } = {}
+local armorNames: { [number]: string } = {}
 local gradeNames: { [number]: string } = {}
 
 local stale = Workspace:FindFirstChild("WildHunterFieldMobs")
@@ -275,6 +278,12 @@ for _, row in TableData.rows("EggDataSheet") do
 end
 for _, row in TableData.rows("AccessoryDataSheet") do
 	rememberName(accessoryNames, row)
+end
+for _, row in TableData.rows("WeaponDataSheet") do
+	rememberName(weaponNames, row)
+end
+for _, row in TableData.rows("ArmorPartDataSheet") do
+	rememberName(armorNames, row)
 end
 for _, row in TableData.rows("GradeDataSheet") do
 	rememberName(gradeNames, row)
@@ -1563,6 +1572,20 @@ local function appendEggs(lines: { LootLine }, value: unknown, key: string, colo
 	end
 end
 
+local function gearDropName(entry: EquipmentUiRules.GearDropDisplayEntry): string?
+	local explicitKey = entry.nameKey
+	if type(explicitKey) == "string" and explicitKey ~= "" then
+		return Localization.getText(explicitKey, player)
+	end
+	local nameMap = accessoryNames
+	if entry.category == "Weapon" then
+		nameMap = weaponNames
+	elseif entry.category == "Armor" then
+		nameMap = armorNames
+	end
+	return localizedName(nameMap, entry.templateId)
+end
+
 local function onLoot(payload: unknown)
 	if type(payload) ~= "table" then
 		return
@@ -1576,29 +1599,25 @@ local function onLoot(payload: unknown)
 	end
 	SoundManager.playCue("Reward")
 	local lines: { LootLine } = {}
-	if type(body.accessory) == "table" then
-		local accessory = body.accessory :: { [string]: any }
-		local templateId = readFinite(accessory.templateId)
-		local gradeId = readFinite(accessory.gradeId)
-		if
-			templateId ~= nil
-			and gradeId ~= nil
-			and templateId == math.floor(templateId)
-			and gradeId == math.floor(gradeId)
-		then
-			local gradeText = localizedName(gradeNames, math.floor(gradeId))
-			local accName = localizedName(accessoryNames, math.floor(templateId))
-			if gradeText ~= nil and accName ~= nil then
-				local style = UIThemeTokens.getGradeStyle(math.floor(gradeId))
-				table.insert(lines, {
-					text = Localization.getText(LocalizationKeys.Loot_AccessoryDrop, player, {
-						grade = gradeText,
-						name = accName,
-					}),
-					color = UITheme.color(style.textHex),
-				})
-			end
+	local gearEntries = EquipmentUiRules.extractGearDropEntries(body.droppedGear, body.accessory)
+	for _, entry in gearEntries do
+		local gradeText = localizedName(gradeNames, entry.gradeId)
+		local gearName = gearDropName(entry)
+		if gradeText ~= nil and gearName ~= nil then
+			table.insert(lines, {
+				text = Localization.getText(LocalizationKeys.Loot_GearDrop, player, {
+					grade = gradeText,
+					name = gearName,
+				}),
+				color = UITheme.color(UIThemeTokens.getGradeStyle(entry.gradeId).textHex),
+			})
 		end
+	end
+	if body.equipInventoryFull == true then
+		table.insert(lines, {
+			text = Localization.getText(LocalizationKeys.Loot_BagFull, player),
+			color = CRIMSON_COLOR,
+		})
 	end
 	appendEggs(lines, body.placedEggIds, LocalizationKeys.Loot_EggToPen, EMERALD_COLOR)
 	appendEggs(lines, body.penFullEggIds, LocalizationKeys.Loot_EggPenFull, AMBER_COLOR)

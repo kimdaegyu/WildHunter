@@ -12,6 +12,7 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules)
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
@@ -171,9 +172,13 @@ local connections: { RBXScriptConnection } = {}
 local itemNameKeys: { [number]: string } = {}
 local eggNameKeys: { [number]: string } = {}
 local accessoryNameKeys: { [number]: string } = {}
+local weaponNameKeys: { [number]: string } = {}
+local armorNameKeys: { [number]: string } = {}
 local gradeNameKeys: { [number]: string } = {}
 local rewardToastToken = 0
 local lastBossLoot: { [string]: any }? = nil
+local lastFieldLoot: { [string]: any }? = nil
+local rewardToastKind: "boss" | "field" = "boss"
 
 local function rememberName(map: { [number]: string }, row: { [string]: string })
 	local id = tonumber(row.Id)
@@ -191,6 +196,12 @@ for _, row in TableData.rows("EggDataSheet") do
 end
 for _, row in TableData.rows("AccessoryDataSheet") do
 	rememberName(accessoryNameKeys, row)
+end
+for _, row in TableData.rows("WeaponDataSheet") do
+	rememberName(weaponNameKeys, row)
+end
+for _, row in TableData.rows("ArmorPartDataSheet") do
+	rememberName(armorNameKeys, row)
 end
 for _, row in TableData.rows("GradeDataSheet") do
 	rememberName(gradeNameKeys, row)
@@ -1288,6 +1299,50 @@ local function appendEggRewards(parts: { string }, value: unknown)
 	end
 end
 
+local function dungeonGearName(entry: EquipmentUiRules.GearDropDisplayEntry): string?
+	local explicitKey = entry.nameKey
+	if type(explicitKey) == "string" and explicitKey ~= "" then
+		return Localization.getText(explicitKey, player)
+	end
+	local nameMap = accessoryNameKeys
+	if entry.category == "Weapon" then
+		nameMap = weaponNameKeys
+	elseif entry.category == "Armor" then
+		nameMap = armorNameKeys
+	end
+	return localizedLookup(nameMap, entry.templateId)
+end
+
+local function appendGearDropLines(parts: { string }, payload: { [string]: any })
+	local entries = EquipmentUiRules.extractGearDropEntries(payload.droppedGear, payload.accessory)
+	for _, entry in entries do
+		local gradeText = localizedLookup(gradeNameKeys, entry.gradeId)
+		local gearName = dungeonGearName(entry)
+		if gradeText ~= nil and gearName ~= nil then
+			appendRewardPart(
+				parts,
+				Localization.getText(LocalizationKeys.Loot_GearDrop, player, {
+					grade = gradeText,
+					name = gearName,
+				})
+			)
+		end
+	end
+end
+
+local function appendBagFullLine(parts: { string }, payload: { [string]: any })
+	if payload.equipInventoryFull == true then
+		appendRewardPart(parts, Localization.getText(LocalizationKeys.Loot_BagFull, player))
+	end
+end
+
+local function buildFieldLootSummary(payload: { [string]: any }): string
+	local parts: { string } = {}
+	appendGearDropLines(parts, payload)
+	appendBagFullLine(parts, payload)
+	return table.concat(parts, "  ·  ")
+end
+
 local function buildBossRewardSummary(payload: { [string]: any }): string
 	local parts: { string } = {}
 	local gold = readNumber(payload.gold)
@@ -1301,29 +1356,7 @@ local function buildBossRewardSummary(payload: { [string]: any }): string
 	if exp ~= nil and exp > 0 then
 		appendRewardPart(parts, Localization.getText(LocalizationKeys.Loot_ExpGain, player, { amount = exp }))
 	end
-	if type(payload.accessory) == "table" then
-		local accessory = payload.accessory :: { [string]: any }
-		local templateId = readNumber(accessory.templateId)
-		local gradeId = readNumber(accessory.gradeId)
-		if
-			templateId ~= nil
-			and gradeId ~= nil
-			and templateId == math.floor(templateId)
-			and gradeId == math.floor(gradeId)
-		then
-			local gradeText = localizedLookup(gradeNameKeys, math.floor(gradeId))
-			local accName = localizedLookup(accessoryNameKeys, math.floor(templateId))
-			if gradeText ~= nil and accName ~= nil then
-				appendRewardPart(
-					parts,
-					Localization.getText(LocalizationKeys.Loot_AccessoryDrop, player, {
-						grade = gradeText,
-						name = accName,
-					})
-				)
-			end
-		end
-	end
+	appendGearDropLines(parts, payload)
 	local carriedEggId = readNumber(payload.carriedEggId)
 	if carriedEggId ~= nil and carriedEggId > 0 and carriedEggId == math.floor(carriedEggId) then
 		local cageName = localizedLookup(eggNameKeys, math.floor(carriedEggId))
@@ -1354,12 +1387,15 @@ local function buildBossRewardSummary(payload: { [string]: any }): string
 			end
 		end
 	end
+	appendBagFullLine(parts, payload)
 	return table.concat(parts, "  ·  ")
 end
 
 local function hideBossRewardToast()
 	rewardToast.Visible = false
 	lastBossLoot = nil
+	lastFieldLoot = nil
+	rewardToastKind = "boss"
 end
 
 local function renderBossRewardToast(payload: { [string]: any })
@@ -1368,12 +1404,40 @@ local function renderBossRewardToast(payload: { [string]: any })
 	rewardToast.Visible = true
 end
 
+local function renderFieldLootToast(payload: { [string]: any })
+	local entries = EquipmentUiRules.extractGearDropEntries(payload.droppedGear, payload.accessory)
+	local highestGrade = select(2, EquipmentUiRules.shouldHighlightFieldLoot(entries, payload.equipInventoryFull, 3))
+	local titleKey = LocalizationKeys.Loot_FieldDropTitle
+	if payload.equipInventoryFull == true and highestGrade < 3 then
+		titleKey = LocalizationKeys.Loot_BagFull
+	end
+	rewardTitle.Text = Localization.getText(titleKey, player)
+	rewardSummary.Text = buildFieldLootSummary(payload)
+	rewardToast.Visible = true
+end
+
 local function showBossRewardToast(payload: { [string]: any })
 	rewardToastToken += 1
 	local token = rewardToastToken
+	rewardToastKind = "boss"
 	lastBossLoot = payload
+	lastFieldLoot = nil
 	renderBossRewardToast(payload)
 	task.delay(4.5, function()
+		if token == rewardToastToken then
+			hideBossRewardToast()
+		end
+	end)
+end
+
+local function showFieldLootToast(payload: { [string]: any })
+	rewardToastToken += 1
+	local token = rewardToastToken
+	rewardToastKind = "field"
+	lastFieldLoot = payload
+	lastBossLoot = nil
+	renderFieldLootToast(payload)
+	task.delay(2.5, function()
 		if token == rewardToastToken then
 			hideBossRewardToast()
 		end
@@ -1534,9 +1598,18 @@ local stopLocale = Localization.onChanged(function()
 	builtSignature = ""
 	render(true)
 	refreshCalloutText()
-	local loot = lastBossLoot
-	if loot ~= nil and rewardToast.Visible then
-		renderBossRewardToast(loot)
+	if rewardToast.Visible then
+		if rewardToastKind == "field" then
+			local fieldLoot = lastFieldLoot
+			if fieldLoot ~= nil then
+				renderFieldLootToast(fieldLoot)
+			end
+		else
+			local loot = lastBossLoot
+			if loot ~= nil then
+				renderBossRewardToast(loot)
+			end
+		end
 	end
 	local sync = latest
 	if sync ~= nil and sync.bossPreview ~= nil and previewModal:isOpen() then
@@ -1575,6 +1648,12 @@ if not cleaned and lootInstance ~= nil and lootInstance:IsA("RemoteEvent") then
 		end
 		if body.isBossKill == true then
 			showBossRewardToast(body)
+		else
+			local entries = EquipmentUiRules.extractGearDropEntries(body.droppedGear, body.accessory)
+			local highlight = EquipmentUiRules.shouldHighlightFieldLoot(entries, body.equipInventoryFull, 3)
+			if highlight and not (rewardToast.Visible and rewardToastKind == "boss") then
+				showFieldLootToast(body)
+			end
 		end
 	end))
 end

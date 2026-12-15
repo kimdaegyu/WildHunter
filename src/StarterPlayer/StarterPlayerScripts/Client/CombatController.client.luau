@@ -87,6 +87,8 @@ local C = {
 	DRAWN_RUN_ANIM_SPEED = 1.2,
 	CHARGE_STAGE_SLOTS = { "Charge1", "Charge2" } :: { CombatActionFSM.MoveSlot },
 	HUD = ResponsiveUiRules.COMBAT_HUD,
+	-- Stored on C so this LocalScript does not spend another local register.
+	EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules),
 	TEXT_COLOR = UITheme.color(UIThemeTokens.COLORS.TextPrimary),
 	GOLD_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentGold),
 	CYAN_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentCyan),
@@ -151,6 +153,12 @@ local Present = {}
 Present.jumpLocked = false
 Present.idleAction = nil :: RemoteEvent?
 local Hud = {}
+Hud.shieldPanel = nil :: Frame?
+Hud.shieldFill = nil :: Frame?
+Hud.shieldLabel = nil :: TextLabel?
+Hud.shieldHumanoid = nil :: Humanoid?
+Hud.shieldHealthConn = nil :: RBXScriptConnection?
+Hud.shieldChildConn = nil :: RBXScriptConnection?
 local playerGui = player:WaitForChild("PlayerGui")
 
 local function constNumber(rows: { { [string]: string } }, key: string, fallback: number): number
@@ -2249,6 +2257,132 @@ UITheme.applyPanelStyle(hotbar, {
 	rimColor = UITheme.color(UIThemeTokens.COLORS.StrokeRim),
 })
 
+function Hud.clearShieldWatch()
+	local healthConn = Hud.shieldHealthConn
+	Hud.shieldHealthConn = nil
+	if healthConn ~= nil then
+		healthConn:Disconnect()
+	end
+	local childConn = Hud.shieldChildConn
+	Hud.shieldChildConn = nil
+	if childConn ~= nil then
+		childConn:Disconnect()
+	end
+	Hud.shieldHumanoid = nil
+end
+
+function Hud.refreshShield()
+	local maxHp = 100
+	local watched = Hud.shieldHumanoid
+	if watched ~= nil and watched.Parent ~= nil then
+		maxHp = watched.MaxHealth
+	else
+		local currentHumanoid = currentBody()
+		if currentHumanoid ~= nil then
+			maxHp = currentHumanoid.MaxHealth
+		end
+	end
+	local state = C.EquipmentUiRules.computeShieldHudState(player:GetAttribute("TempShield"), maxHp, 0.25)
+	local panel = Hud.shieldPanel
+	if panel == nil then
+		return
+	end
+	panel.Visible = state.visible
+	local fill = Hud.shieldFill
+	if fill ~= nil then
+		fill.Size = UDim2.fromScale(state.fillRatio, 1)
+	end
+	local label = Hud.shieldLabel
+	if label ~= nil then
+		label.Text = Localization.getText(LocalizationKeys.Combat_Shield_Label, nil, {
+			amount = state.displayText,
+		})
+	end
+end
+
+function Hud.bindShieldCharacter(character: Model)
+	Hud.clearShieldWatch()
+	local function attach(humanoid: Humanoid)
+		local previous = Hud.shieldHealthConn
+		Hud.shieldHealthConn = nil
+		if previous ~= nil then
+			previous:Disconnect()
+		end
+		Hud.shieldHumanoid = humanoid
+		Hud.shieldHealthConn = humanoid:GetPropertyChangedSignal("MaxHealth"):Connect(function()
+			Hud.refreshShield()
+		end)
+		Hud.refreshShield()
+	end
+	local existing = character:FindFirstChildOfClass("Humanoid")
+	if existing ~= nil then
+		attach(existing)
+		return
+	end
+	Hud.shieldChildConn = character.ChildAdded:Connect(function(child: Instance)
+		if not child:IsA("Humanoid") then
+			return
+		end
+		local pending = Hud.shieldChildConn
+		Hud.shieldChildConn = nil
+		if pending ~= nil then
+			pending:Disconnect()
+		end
+		attach(child)
+	end)
+end
+
+function Hud.mountShieldBar()
+	local panel = Instance.new("Frame")
+	panel.Name = "ShieldPanel"
+	panel.AnchorPoint = Vector2.new(0.5, 1)
+	panel.Position = UDim2.new(0.5, 0, 1, -(C.HUD.bottomMargin + C.HUD.hotbarHeight + 8))
+	panel.Size = UDim2.fromOffset(320, 30)
+	panel.BackgroundColor3 = C.INSET_COLOR
+	panel.BorderSizePixel = 0
+	panel.Active = false
+	panel.Visible = false
+	panel.ClipsDescendants = true
+	panel.ZIndex = 3
+	UITheme.applyCorner(panel, UIThemeTokens.CORNERS.inset)
+	UITheme.applyStroke(panel, C.DARK_COLOR, UIThemeTokens.STROKES.rim, 0)
+
+	local fill = Instance.new("Frame")
+	fill.Name = "ShieldFill"
+	fill.BackgroundColor3 = UITheme.color("#38BDF8")
+	fill.BorderSizePixel = 0
+	fill.Active = false
+	fill.Size = UDim2.fromScale(0, 1)
+	fill.ZIndex = 3
+	UITheme.applyCorner(fill, UIThemeTokens.CORNERS.badge)
+	fill.Parent = panel
+
+	local label = Instance.new("TextLabel")
+	label.Name = "ShieldLabel"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBold
+	label.Text = ""
+	label.TextColor3 = C.TEXT_COLOR
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.ZIndex = 4
+	ResponsiveCanvas.fitText(label, 20, 20)
+	UITheme.applyStroke(label, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	label.Parent = panel
+	panel.Parent = root
+
+	Hud.shieldPanel = panel
+	Hud.shieldFill = fill
+	Hud.shieldLabel = label
+	Hud.refreshShield()
+end
+
+Hud.mountShieldBar()
+Hud.track(player:GetAttributeChangedSignal("TempShield"):Connect(function()
+	Hud.refreshShield()
+end))
+
 function Hud.styleHudLabel(
 	name: string,
 	position: UDim2,
@@ -2691,6 +2825,7 @@ Hud.updateHud()
 local stopLocale = Localization.onChanged(function()
 	textSignature = ""
 	Hud.updateHud()
+	Hud.refreshShield()
 end)
 
 -- Slows the active clip to hitstop.timeScale (meaty drag on weakpoints) plus freezes FSM/movement until it ends.
@@ -3204,7 +3339,11 @@ Hud.track(player.CharacterAdded:Connect(function(character: Model)
 	gaugeSync.specialGraceUntil = 0
 	applyServerCombatGauge()
 	Present.resetCameraOffset(character:FindFirstChildOfClass("Humanoid"))
+	Hud.bindShieldCharacter(character)
 end))
+if player.Character ~= nil then
+	Hud.bindShieldCharacter(player.Character)
+end
 
 function Present.readBossCoreRadius(boss: Model): number
 	local attribute = boss:GetAttribute("BossCoreRadius")
@@ -3622,6 +3761,7 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	Hud.clearShieldWatch()
 	player:SetAttribute("CombatDodging", false)
 	shownDodging = false
 	local cleanupHumanoid = currentBody()

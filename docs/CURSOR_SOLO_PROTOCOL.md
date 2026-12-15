@@ -10,9 +10,9 @@
 
 - **인계 시점**: `2026-12-14`
 - **기준 Git 커밋**: `40a845a` (`feat: ground skinned bosses and add field mob collision with kill rewards (TASK-048-049)`)
-- **최신 완료 티켓**: `TASK-073` (`TASK-050`~`TASK-065`, `TASK-068`~`TASK-073` Antigravity 리뷰 완료, `TASK-066`~`TASK-067` 리뷰 대기). 단독 작업 시작 기준은 `TASK-049` (`verify.ps1` → `PASS 469/469 (66 files)`, 로컬라이징 `294 keys`)
-- **현재 대기/진행 티켓**: 없음 (`TASK-066`~`TASK-073` `DONE`; `TASK-073`은 아직 커밋 전). 다음 신규 티켓은 `TASK-074`.
-- **다음 신규 티켓 번호**: `TASK-074`
+- **최신 완료 티켓**: `TASK-074` (`TASK-050`~`TASK-065`, `TASK-068`~`TASK-073` Antigravity 리뷰 완료, `TASK-066`~`TASK-067`·`TASK-074` 리뷰 대기). 단독 작업 시작 기준은 `TASK-049` (`verify.ps1` → `PASS 469/469 (66 files)`, 로컬라이징 `294 keys`)
+- **현재 대기/진행 티켓**: 없음 (`TASK-074` `DONE`, 커밋 전). 다음 신규 티켓은 `TASK-075`.
+- **다음 신규 티켓 번호**: `TASK-075`
 - **최근 환경 패치**: `TASK-066`에서 `default.project.json`의 `ServerStorage.Prefabs`와 `ReplicatedStorage.Animations`에 `"$ignoreUnknownInstances": true`를 넣음. `9abeff7`에 포함됨.
 
 ---
@@ -105,12 +105,12 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-15` *(`TASK-073` 구현 완료, 커밋 전; 마지막 커밋 `9abeff7`)*
-- **Last Verified Commit**: `9abeff7` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`; `TASK-073`은 워킹트리)*
-- **Latest Completed Task**: `TASK-073` (`TASK-050`~`TASK-073` 구현 완료; `TASK-068`~`TASK-073` Antigravity 리뷰 완료, `TASK-066`~`TASK-067` 리뷰 대기)
-- **Next Available Task ID**: `TASK-074`
-- **Latest `verify.ps1` Result**: `PASS 548/548 (72 files)`
-- **Localization Keys**: `357 keys`
+- **Last Updated**: `2026-12-15` *(`TASK-074` 구현 완료, 커밋 전; 마지막 커밋 `9abeff7`)*
+- **Last Verified Commit**: `9abeff7` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`; `TASK-073`~`TASK-074`는 워킹트리)*
+- **Latest Completed Task**: `TASK-074` (`TASK-050`~`TASK-074` 구현 완료; `TASK-068`~`TASK-073` Antigravity 리뷰 완료, `TASK-066`~`TASK-067`·`TASK-074` 리뷰 대기)
+- **Next Available Task ID**: `TASK-075`
+- **Latest `verify.ps1` Result**: `PASS 551/551 (72 files)`
+- **Localization Keys**: `361 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
 *(Cursor는 `TASK-050`부터 완료한 모든 티켓을 아래 표에 시간순으로 추가합니다.)*
@@ -141,6 +141,7 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-071` | `2026-12-15` | `Grok 4.7 High` | 필드 몹과 보스가 14슬롯 무기·방어구·악세서리를 직접 떨어뜨림. 매직 파인드가 확률(상한 75%)과 상위 등급 비중을 올리고, 가방 200칸이 넘으면 `EquipmentInventoryFull`. 전설 이상 무기·방어구도 1층 로비에 방송 | `EquipmentDropRules.luau`, `EquipmentSessionDomain.luau`, `EquipmentRuntimeAdapter.luau`, `DungeonRuntimeAdapter.luau`, `LobbyBroadcastRules.luau`, `ConstDataSheet.xlsx` | `PASS 529/529 (70 files)` | `9abeff7` | `REVIEWED` |
 | `TASK-072` | `2026-12-15` | `Grok 4.7 High` | 11종 하이브리드 장비 스탯을 전투·방치 런타임에 연결. 방어 K=250과 초과회복 보호막, 집중 차지/게이지/풀차지 +10%, 이동·회피 거리·벽 레이캐스트·회피 후 가속, 에너지 재생, 스킬 회복·슈퍼아머, 우리 골드·오프라인 캡, 더미 숙련·로비 무료 Special | `DamageRules.luau`, `PenIdleRules.luau`, `MasteryRules.luau`, `CombatActionFSM.luau`, `IdleSessionDomain.luau`, `CombatSessionDomain.luau`, `EquipmentRuntimeAdapter.luau`, `CombatRuntimeAdapter.luau`, `DungeonRuntimeAdapter.luau`, `IdleLoopAdapter.luau`, `CombatController.client.luau` | `PASS 541/541 (70 files)` | `9abeff7` | `REVIEWED` |
 | `TASK-073` | `2026-12-15` | `Grok 4.7 High` | 14슬롯 장비 HUD, 어픽스 잠금/분해 인스펙터, 11스탯 요약(`Lv.X/MAX`, MAX 퍽, `+N 초과`), E/R/유틸 스킬 탭. 단계 최대 레벨은 `resolveStageSummary`로 읽고, 드랍·방어·우리 골드 클램프는 시드 LCG 시뮬로 확인 | `EquipmentUiRules.luau`, `EquipmentUiRules.spec.luau`, `DiabloFarmingBalance.spec.luau`, `EquipmentHudController.client.luau`, `WildHunter.csv` | `PASS 548/548 (72 files)` | `pending` | `REVIEWED` |
+| `TASK-074` | `2026-12-15` | `Grok 4.7 High` | 하단 핫바 위에 TempShield 보호막 바를 띄우고, 필드/보스 전리품이 `droppedGear`의 무기·방어구·악세서리를 등급순으로 보여 준다. `droppedGear`가 있으면 레거시 accessory를 중복하지 않고, 가방이 가득 차거나 에픽 이상이면 경고/토스트를 띄운다 | `EquipmentUiRules.luau`, `EquipmentUiRules.spec.luau`, `CombatController.client.luau`, `FieldMobController.client.luau`, `DungeonHudController.client.luau`, `WildHunter.csv` | `PASS 551/551 (72 files)` | `pending` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
@@ -179,7 +180,8 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - **[REVIEWED & SYNCED 2026-12-15 -> TASK-068..073]** 14슬롯 하이브리드 장비 마일스톤(`TASK-068`~`TASK-073`) 전체 리뷰 승인 및 `docs/ARCHITECTURE.md` §4 SSOT 반영 완료 (Schema v5, `EquipmentAffixRules`/`EquipmentDropRules`/`EquipmentUiRules`, `applyIncomingDamageToPlayer`, 신규 16종 플레이어 속성 복제, `IdleLoopAdapter` 지연 `require`):
   1. `TASK-073`에서 `buildStageRows`는 없는 단계 행의 `maxLevel`을 `resolveStageSummary(statKey, 0)`에서 읽도록 처리해 `EquipmentAffixRules` 범위 외 수정 없이 깔끔하게 해결됨.
   2. 로컬라이징 `320 -> 357 keys` (`Equip.*` EN+KO 37키 추가, 누락/하드코딩 없음).
-  3. `TempShield` 전투 HUD 표시는 `CombatController` 범위 분리 원칙에 따라 차기 티켓(`TASK-074` 후보)으로 이월 유지.
+  3. `TempShield` 전투 HUD 표시는 `TASK-074`에서 `CombatController`에 연결함 (아래 로그).
+- **[NO SSOT DRIFT 2026-12-15 -> TASK-074]** 보호막 바와 `droppedGear` 콜아웃/토스트는 순수 `EquipmentUiRules`와 클라이언트 HUD만 변경. 서버 복제, 저장 스키마, Excel 시트는 그대로. 로컬라이징 `357 -> 361 keys` (`Combat.Shield.Label`, `Loot.GearDrop`, `Loot.BagFull`, `Loot.FieldDropTitle`). `docs/ARCHITECTURE.md`에 남아 있는 "TempShield HUD는 차기 티켓" 문장은 코드에서 해소됐고, 문서 반영은 Antigravity 리뷰 시점.
 
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
@@ -204,8 +206,9 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `TASK-069`: 기존 세이브는 로드 시 v5로 올라가며 `UpperArm/LowerArm` 방어구는 `Belt/Bracers`, 착용 `EarringL`은 `Earring`으로 옮겨지고 `EarringR`은 해제만 됩니다(아이템은 인벤토리에 남음). 새로 제작·드랍한 장비는 `affixes`를 갖고, 장비 HUD는 `Belt/Bracers/Earring/Charm` 슬롯 키로 동작하지만 어픽스 표시·14슬롯 레이아웃은 `TASK-073`입니다. 방어/단계 스탯의 실제 전투·방치 효과는 `TASK-072` 전까지 수치만 계산됩니다. Studio에서 기본 치명타가 5%로 보이는지 확인하세요.
 - `TASK-070`: 새 헌터는 E/R이 잠겨 있다. 스킬 탭에서 헌터 Lv.2에 스킬 포인트 1로 E를 열고, Lv.4에 R을 연다. 잠긴 동안 HUD·모바일 E/R은 어둡고 `Lv.2` / `Lv.4`가 보이며 입력이 나가지 않는다. E 랭크는 돌진 거리를, R 랭크는 타격 범위를 늘리고, 각각 쿨과 그 동작의 피해만 올린다. 장비 공격력·치명·공속은 스킬 트리로 오르지 않는다. 예전에 찍어 둔 스킬 랭크는 같은 번호의 새 노드로 읽힌다(포인트 환급 없음).
 - `TASK-071`: 필드 몹을 잡으면 약 12%로 장비 1개가 떨어지고, 매직 파인드가 그 확률과 전설/신화 비중을 올린다(확률 상한 75%). 보스 처치 시 참가자마다 장비 2개가 확정으로 떨어진다. 무기+방어구+악세서리가 200개면 새 장비는 들어가지 않고, 포획 케이지와 재료는 그대로 받는다. 전설 이상 무기·방어구·악세서리는 1층 로비에 뜬다. 14슬롯 가방 UI는 `TASK-073`이다.
-- `TASK-072`: 방어가 있는 장비는 맞는 피해가 `K=250`으로 줄고, Special 초과회복은 최대 HP의 25%까지 8초 보호막이 된다. 집중 Lv.3은 풀차지와 오버드라이브 피해 +10%. 이동속도 Lv.3은 로비·비전투·PVP 꺼짐에서 추가 +10%. 회피 Lv.3은 구른 뒤 1.5초 동안 이동 +15%이고, 구르기는 벽에 붙지 않아야 한다. 에너지 Lv.3은 전투 중 초당 2. 스킬 회복 Lv.3 Special은 맞는 동안 슈퍼아머(피해 85%). 우리 골드 Lv.5는 오프라인 상한 15시간. 더미 숙련 Lv.5는 1층 로비, PVP 꺼짐, 자기 훈련 더미 16스터드 안에서만 게이지 0으로 Special이 나간다. `TempShield` 숫자 HUD는 아직 없다.
-- `TASK-073`: 장비 창 왼쪽은 공격/치명(MAX)/체력/방어(DR%)와 세트 2/4·4/4, 그 아래 7개 단계 스탯(파이프, `Lv.X/MAX`, 에메랄드 MAX, 초과 시 붉은 `+N 초과`)과 14칸 장착 슬롯이다. 칸을 누르면 검사만 되고, 해제 버튼이나 오른쪽 검사창의 장착/해제가 끼고 뺀다. 오른쪽은 `N / 200`(90% 호박색, 100% 붉음), 전체/무기/방어구/장신구 필터, 희귀 이하 분해(전체가 아닐 때 그 분류, 전체면 선택한 아이템 분류 한 번만)이다. 카드 클릭은 선택만 한다. 잠금이거나 장착 중이면 분해가 꺼진다. 가방이 가득 차면 토스트가 뜨고, 분해 성공은 개수와 골드를 보여 준다. 스킬 탭은 스킬 1(E), 스킬 2(R), 헌터 유틸리티로 나뉘고, 헌터 레벨이 부족하면 `헌터 Lv.X`가 보인다. 전투 HUD의 보호막 숫자는 이 티켓에 없다.
+- `TASK-072`: 방어가 있는 장비는 맞는 피해가 `K=250`으로 줄고, Special 초과회복은 최대 HP의 25%까지 8초 보호막이 된다. 집중 Lv.3은 풀차지와 오버드라이브 피해 +10%. 이동속도 Lv.3은 로비·비전투·PVP 꺼짐에서 추가 +10%. 회피 Lv.3은 구른 뒤 1.5초 동안 이동 +15%이고, 구르기는 벽에 붙지 않아야 한다. 에너지 Lv.3은 전투 중 초당 2. 스킬 회복 Lv.3 Special은 맞는 동안 슈퍼아머(피해 85%). 우리 골드 Lv.5는 오프라인 상한 15시간. 더미 숙련 Lv.5는 1층 로비, PVP 꺼짐, 자기 훈련 더미 16스터드 안에서만 게이지 0으로 Special이 나간다. `TempShield` 숫자 HUD는 `TASK-074`이다.
+- `TASK-073`: 장비 창 왼쪽은 공격/치명(MAX)/체력/방어(DR%)와 세트 2/4·4/4, 그 아래 7개 단계 스탯(파이프, `Lv.X/MAX`, 에메랄드 MAX, 초과 시 붉은 `+N 초과`)과 14칸 장착 슬롯이다. 칸을 누르면 검사만 되고, 해제 버튼이나 오른쪽 검사창의 장착/해제가 끼고 뺀다. 오른쪽은 `N / 200`(90% 호박색, 100% 붉음), 전체/무기/방어구/장신구 필터, 희귀 이하 분해(전체가 아닐 때 그 분류, 전체면 선택한 아이템 분류 한 번만)이다. 카드 클릭은 선택만 한다. 잠금이거나 장착 중이면 분해가 꺼진다. 가방이 가득 차면 토스트가 뜨고, 분해 성공은 개수와 골드를 보여 준다. 스킬 탭은 스킬 1(E), 스킬 2(R), 헌터 유틸리티로 나뉘고, 헌터 레벨이 부족하면 `헌터 Lv.X`가 보인다. 전투 HUD의 보호막 숫자는 `TASK-074`이다.
+- `TASK-074`: Special 초과회복이 있으면 하단 핫바 바로 위에 청록 `보호막 +N`이 보이고, 0이 되면 사라진다. 핫바 크기와 우측 하단 터치 버튼은 그대로다. 필드 처치 시 무기·방어구·악세서리가 높은 등급부터 한 줄씩 뜨고, 보스 보상 토스트에도 같은 목록이 나온다. `droppedGear`가 있으면 예전 accessory 한 줄이 한 번 더 뜨면 안 된다. 에픽 이상이면 `희귀 장비 획득` 토스트(2.5초)가 뜨고, 가방이 가득 차면 `장비 가방 가득 참!`이 플로팅과 토스트에 보인다. 보스 보상 토스트가 떠 있는 동안에는 필드 토스트가 끼어들지 않는다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

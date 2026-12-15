@@ -356,3 +356,7 @@ Loading.ProgressPct,{pct}%,,,{pct}%
 Loot.GoldGain,+{amount} Gold,,,+{amount} 골드
 Loot.CageDrop,{name} Captured!,,,{name} 획득!
 Boss.Reward.Title,BOSS CLEAR REWARDS,,,보스 처치 보상
+Combat.Shield.Label,Shield +{amount},,,보호막 +{amount}
+Loot.GearDrop,[{grade}] {name},,,[{grade}] {name}
+Loot.BagFull,Equipment Bag Full!,,,장비 가방 가득 참!
+Loot.FieldDropTitle,Rare Gear Obtained,,,희귀 장비 획득

@@ -1,5 +1,6 @@
 --!strict
--- Pure HUD formatting for the 14-slot loadout: staged badges, continuous summary, affix order, skill branches.
+-- Pure HUD formatting for the 14-slot loadout: staged badges, continuous summary, affix order,
+-- skill branches, TempShield bar state, and gear-drop callouts.
 -- No Roblox globals. Stage caps come from EquipmentAffixRules.resolveStageSummary.
 
 local loadModule = require :: any
@@ -16,6 +17,21 @@ local EquipmentUiRules = {}
 export type StageBadgeStatus = "Inactive" | "Growing" | "Max" | "Excess"
 export type AffixDisplayKind = "Fixed" | "RandomContinuous" | "Staged"
 export type SkillBranchId = "Skill1" | "Skill2" | "Utility"
+export type GearCategory = "Weapon" | "Armor" | "Accessory"
+
+export type ShieldHudState = {
+	visible: boolean,
+	amount: number,
+	displayText: string,
+	fillRatio: number,
+}
+
+export type GearDropDisplayEntry = {
+	category: GearCategory,
+	templateId: number,
+	gradeId: number,
+	nameKey: string?,
+}
 
 export type StageDisplayRow = {
 	statKey: EquipmentAffixRules.StagedStatKey,
@@ -290,6 +306,186 @@ function EquipmentUiRules.sortAffixesForTooltip(affixes: { EquipmentAffixRules.A
 		})
 	end
 	return lines
+end
+
+local function readGearCategory(value: unknown): GearCategory?
+	if value == "Weapon" or value == "Armor" or value == "Accessory" then
+		return value
+	end
+	return nil
+end
+
+local function positiveInteger(value: unknown): number?
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge then
+		return nil
+	end
+	local floored = math.floor(value)
+	if floored ~= value then
+		return nil
+	end
+	return floored
+end
+
+local function clampedGrade(value: unknown): number?
+	if type(value) ~= "number" or value ~= value or value <= -math.huge or value >= math.huge then
+		return nil
+	end
+	return math.clamp(math.floor(value), 1, 5)
+end
+
+local function optionalNameKey(value: unknown): string?
+	if type(value) == "string" and value ~= "" then
+		return value
+	end
+	return nil
+end
+
+local function copyGearEntry(row: { [string]: any }, category: GearCategory): GearDropDisplayEntry?
+	local templateId = positiveInteger(row.templateId)
+	local gradeId = clampedGrade(row.gradeId)
+	if templateId == nil or gradeId == nil then
+		return nil
+	end
+	local entry: GearDropDisplayEntry = {
+		category = category,
+		templateId = templateId,
+		gradeId = gradeId,
+	}
+	local nameKey = optionalNameKey(row.nameKey)
+	if nameKey ~= nil then
+		entry.nameKey = nameKey
+	end
+	return entry
+end
+
+local function hiddenShield(): ShieldHudState
+	return {
+		visible = false,
+		amount = 0,
+		displayText = "0",
+		fillRatio = 0,
+	}
+end
+
+function EquipmentUiRules.computeShieldHudState(
+	tempShield: unknown,
+	maxHp: unknown,
+	maxShieldRatio: number?
+): ShieldHudState
+	if type(tempShield) ~= "number" or tempShield ~= tempShield or tempShield <= 0 or tempShield >= math.huge then
+		return hiddenShield()
+	end
+
+	local ratioCap = 0.25
+	if
+		type(maxShieldRatio) == "number"
+		and maxShieldRatio == maxShieldRatio
+		and maxShieldRatio > 0
+		and maxShieldRatio < math.huge
+	then
+		ratioCap = maxShieldRatio
+	end
+
+	local safeMaxHp = 100
+	if type(maxHp) == "number" and maxHp == maxHp and maxHp > 0 and maxHp < math.huge then
+		safeMaxHp = maxHp
+	end
+
+	local shieldCap = math.max(1, safeMaxHp * ratioCap)
+	local rounded = math.max(1, math.floor(tempShield + 0.5))
+	return {
+		visible = true,
+		amount = tempShield,
+		displayText = BigNumberRules.format(rounded),
+		fillRatio = math.clamp(tempShield / shieldCap, 0, 1),
+	}
+end
+
+type GearSortItem = {
+	entry: GearDropDisplayEntry,
+	index: number,
+}
+
+function EquipmentUiRules.extractGearDropEntries(
+	droppedGear: unknown,
+	legacyAccessory: unknown
+): { GearDropDisplayEntry }
+	local collected: { GearSortItem } = {}
+	if type(droppedGear) == "table" then
+		for index, raw in ipairs(droppedGear :: { any }) do
+			if type(raw) == "table" then
+				local row = raw :: { [string]: any }
+				local category = readGearCategory(row.category)
+				if category ~= nil then
+					local entry = copyGearEntry(row, category)
+					if entry ~= nil then
+						table.insert(collected, {
+							entry = entry,
+							index = index,
+						})
+					end
+				end
+			end
+		end
+	end
+
+	if #collected > 0 then
+		table.sort(collected, function(a: GearSortItem, b: GearSortItem): boolean
+			if a.entry.gradeId ~= b.entry.gradeId then
+				return a.entry.gradeId > b.entry.gradeId
+			end
+			return a.index < b.index
+		end)
+		local entries: { GearDropDisplayEntry } = {}
+		for _, item in collected do
+			table.insert(entries, item.entry)
+		end
+		return entries
+	end
+
+	if type(legacyAccessory) == "table" then
+		local legacy = copyGearEntry(legacyAccessory :: { [string]: any }, "Accessory")
+		if legacy ~= nil then
+			return { legacy }
+		end
+	end
+	return {}
+end
+
+function EquipmentUiRules.shouldHighlightFieldLoot(
+	entries: { GearDropDisplayEntry },
+	equipInventoryFull: unknown,
+	minHighlightGrade: number?
+): (boolean, number)
+	local highestGrade = 0
+	if type(entries) == "table" then
+		for _, entry in ipairs(entries) do
+			if type(entry) == "table" then
+				local gradeId = entry.gradeId
+				if
+					type(gradeId) == "number"
+					and gradeId == gradeId
+					and gradeId > highestGrade
+					and gradeId < math.huge
+				then
+					highestGrade = gradeId
+				end
+			end
+		end
+	end
+
+	local threshold = 3
+	if
+		type(minHighlightGrade) == "number"
+		and minHighlightGrade == minHighlightGrade
+		and minHighlightGrade > -math.huge
+		and minHighlightGrade < math.huge
+		and minHighlightGrade == math.floor(minHighlightGrade)
+	then
+		threshold = math.clamp(minHighlightGrade, 1, 5)
+	end
+
+	return equipInventoryFull == true or highestGrade >= threshold, highestGrade
 end
 
 function EquipmentUiRules.classifySkillBranch(statType: string): SkillBranchId

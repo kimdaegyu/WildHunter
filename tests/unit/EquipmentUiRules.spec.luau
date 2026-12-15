@@ -237,4 +237,264 @@ return function(t: any)
 		assert.equal(EquipmentUiRules.classifySkillBranch("AttackPower"), "Utility")
 		assert.equal(EquipmentUiRules.classifySkillBranch(""), "Utility")
 	end)
+
+	local function sameField(actual: any, expected: any)
+		if type(actual) == "number" and type(expected) == "number" and actual ~= actual and expected ~= expected then
+			return
+		end
+		assert.equal(actual, expected)
+	end
+
+	local function snapshotRows(rows: { any }): { any }
+		local copy = {}
+		for index, row in rows do
+			if type(row) == "table" then
+				local fields = {}
+				for key, value in row do
+					fields[key] = value
+				end
+				copy[index] = fields
+			else
+				copy[index] = row
+			end
+		end
+		return copy
+	end
+
+	t.test("hides a non-positive shield and formats a positive TempShield against MaxHP * ratio", function()
+		local hidden = {
+			visible = false,
+			amount = 0,
+			displayText = "0",
+			fillRatio = 0,
+		}
+		assert.deepEqual(EquipmentUiRules.computeShieldHudState(nil, 100, 0.25), hidden)
+		local invalid = { "12", false, {}, 0, -4, 0 / 0, math.huge, -math.huge }
+		for _, value in invalid do
+			assert.deepEqual(EquipmentUiRules.computeShieldHudState(value, 100, 0.25), hidden)
+		end
+		assert.equal(EquipmentUiRules.computeShieldHudState(10, 0, 0.25).visible, true)
+		assert.equal(EquipmentUiRules.computeShieldHudState(10, -50, math.huge).visible, true)
+		assert.equal(EquipmentUiRules.computeShieldHudState(10, 0 / 0, 0).visible, true)
+
+		local quarter = EquipmentUiRules.computeShieldHudState(10, 100, nil)
+		assert.equal(quarter.visible, true)
+		assert.equal(quarter.amount, 10)
+		assert.equal(quarter.displayText, "10")
+		assert.near(quarter.fillRatio, 10 / 25, 1e-9)
+
+		local full = EquipmentUiRules.computeShieldHudState(25, 100, 0.25)
+		assert.equal(full.displayText, BigNumberRules.format(25))
+		assert.near(full.fillRatio, 1, 1e-9)
+
+		local clamped = EquipmentUiRules.computeShieldHudState(50, 100, 0.25)
+		assert.equal(clamped.amount, 50)
+		assert.equal(clamped.displayText, "50")
+		assert.near(clamped.fillRatio, 1, 1e-9)
+
+		local rounded = EquipmentUiRules.computeShieldHudState(999.6, 10000, 0.25)
+		assert.equal(rounded.visible, true)
+		assert.equal(rounded.amount, 999.6)
+		assert.equal(rounded.displayText, BigNumberRules.format(1000))
+		assert.equal(rounded.displayText, "1K")
+		assert.near(rounded.fillRatio, 999.6 / 2500, 1e-9)
+
+		local tiny = EquipmentUiRules.computeShieldHudState(0.4, 100, 0.25)
+		assert.equal(tiny.visible, true)
+		assert.equal(tiny.displayText, "1")
+		assert.near(tiny.fillRatio, 0.4 / 25, 1e-9)
+
+		local customRatio = EquipmentUiRules.computeShieldHudState(50, 200, 0.5)
+		assert.near(customRatio.fillRatio, 0.5, 1e-9)
+		assert.equal(customRatio.displayText, "50")
+
+		local defaultRatio = EquipmentUiRules.computeShieldHudState(50, 200, nil)
+		assert.near(defaultRatio.fillRatio, 1, 1e-9)
+
+		local fallbackHp = EquipmentUiRules.computeShieldHudState(25, nil, nil)
+		assert.equal(fallbackHp.displayText, "25")
+		assert.near(fallbackHp.fillRatio, 1, 1e-9)
+
+		local tinyCap = EquipmentUiRules.computeShieldHudState(0.5, 100, 0.001)
+		assert.near(tinyCap.fillRatio, 0.5, 1e-9)
+		assert.equal(tinyCap.displayText, "1")
+	end)
+
+	t.test("extracts dropped gear by grade without duplicating a legacy accessory or mutating inputs", function()
+		local dropped = {
+			{ category = "Weapon", templateId = 1001, gradeId = 4, nameKey = "Weapon.A", uid = "w" },
+			{ category = "Armor", templateId = 2001, gradeId = 4, nameKey = "" },
+			"bad",
+			{ category = "Ring", templateId = 1, gradeId = 5 },
+			{ category = "Accessory", templateId = 1.5, gradeId = 5 },
+			{ category = "Accessory", templateId = 0, gradeId = 5 },
+			{ category = "Accessory", templateId = 3001, gradeId = 0 / 0 },
+			{ category = "Accessory", templateId = 3008, gradeId = 9.2, nameKey = "Accessory.Charm" },
+			{ category = "Weapon", templateId = 1004, gradeId = 0.2 },
+			{ category = "Armor", templateId = 2002, gradeId = 2.9, nameKey = "Armor.B" },
+		}
+		local legacy = { templateId = 3010, gradeId = 5, nameKey = "Accessory.Legacy", uid = "legacy" }
+		local droppedBefore = snapshotRows(dropped)
+		local legacyBefore = snapshotRows({ legacy })[1]
+
+		local entries = EquipmentUiRules.extractGearDropEntries(dropped, legacy)
+		assert.equal(#entries, 5)
+		assert.truthy(entries[1] ~= dropped[8])
+		assert.equal(entries[1].category, "Accessory")
+		assert.equal(entries[1].templateId, 3008)
+		assert.equal(entries[1].gradeId, 5)
+		assert.equal(entries[1].nameKey, "Accessory.Charm")
+		assert.equal(entries[2].category, "Weapon")
+		assert.equal(entries[2].templateId, 1001)
+		assert.equal(entries[2].gradeId, 4)
+		assert.equal(entries[2].nameKey, "Weapon.A")
+		assert.equal(entries[3].category, "Armor")
+		assert.equal(entries[3].templateId, 2001)
+		assert.equal(entries[3].gradeId, 4)
+		assert.equal(entries[3].nameKey, nil)
+		assert.equal(entries[4].category, "Armor")
+		assert.equal(entries[4].templateId, 2002)
+		assert.equal(entries[4].gradeId, 2)
+		assert.equal(entries[4].nameKey, "Armor.B")
+		assert.equal(entries[5].category, "Weapon")
+		assert.equal(entries[5].templateId, 1004)
+		assert.equal(entries[5].gradeId, 1)
+		assert.equal(entries[5].nameKey, nil)
+
+		assert.equal(#dropped, #droppedBefore)
+		for index, row in dropped do
+			local before = droppedBefore[index]
+			if type(row) == "table" then
+				sameField(row.category, before.category)
+				sameField(row.templateId, before.templateId)
+				sameField(row.gradeId, before.gradeId)
+				sameField(row.nameKey, before.nameKey)
+				sameField(row.uid, before.uid)
+			else
+				assert.equal(row, before)
+			end
+		end
+		assert.equal(legacy.templateId, legacyBefore.templateId)
+		assert.equal(legacy.gradeId, legacyBefore.gradeId)
+		assert.equal(legacy.nameKey, legacyBefore.nameKey)
+		assert.equal(legacy.uid, legacyBefore.uid)
+		assert.equal(legacy.category, nil)
+		dropped[1].gradeId = 1
+		legacy.templateId = 1
+		assert.equal(entries[2].gradeId, 4)
+		assert.equal(entries[2].templateId, 1001)
+
+		local ignored = EquipmentUiRules.extractGearDropEntries({
+			{ category = "Weapon", templateId = 1001, gradeId = 2 },
+		}, { templateId = 3010, gradeId = 5, nameKey = "Accessory.Legacy" })
+		assert.equal(#ignored, 1)
+		assert.equal(ignored[1].category, "Weapon")
+		assert.equal(ignored[1].templateId, 1001)
+		assert.equal(ignored[1].gradeId, 2)
+
+		local sameAccessory = {
+			{ category = "Accessory", templateId = 3001, gradeId = 3, nameKey = "Accessory.Same" },
+		}
+		local duplicated = EquipmentUiRules.extractGearDropEntries(sameAccessory, {
+			templateId = 3001,
+			gradeId = 3,
+			nameKey = "Accessory.Same",
+		})
+		assert.equal(#duplicated, 1)
+		assert.truthy(duplicated[1] ~= sameAccessory[1])
+		assert.equal(duplicated[1].templateId, 3001)
+
+		local fromLegacy = EquipmentUiRules.extractGearDropEntries(nil, {
+			templateId = 3004,
+			gradeId = 2.2,
+			nameKey = "Accessory.Fallback",
+		})
+		assert.equal(#fromLegacy, 1)
+		assert.equal(fromLegacy[1].category, "Accessory")
+		assert.equal(fromLegacy[1].templateId, 3004)
+		assert.equal(fromLegacy[1].gradeId, 2)
+		assert.equal(fromLegacy[1].nameKey, "Accessory.Fallback")
+		assert.truthy(fromLegacy[1] ~= nil)
+
+		local fromEmpty = EquipmentUiRules.extractGearDropEntries({}, {
+			templateId = 3005,
+			gradeId = 1,
+		})
+		assert.equal(#fromEmpty, 1)
+		assert.equal(fromEmpty[1].category, "Accessory")
+		assert.equal(fromEmpty[1].templateId, 3005)
+		assert.equal(fromEmpty[1].gradeId, 1)
+		assert.equal(fromEmpty[1].nameKey, nil)
+
+		local fromMalformed = EquipmentUiRules.extractGearDropEntries({
+			{ category = "Weapon" },
+			"nope",
+		}, { templateId = 8, gradeId = 4 })
+		assert.equal(#fromMalformed, 1)
+		assert.equal(fromMalformed[1].templateId, 8)
+		assert.equal(fromMalformed[1].gradeId, 4)
+
+		assert.equal(#EquipmentUiRules.extractGearDropEntries(nil, nil), 0)
+		assert.equal(#EquipmentUiRules.extractGearDropEntries({}, {}), 0)
+		assert.equal(#EquipmentUiRules.extractGearDropEntries("gear", { templateId = 0, gradeId = 3 }), 0)
+		assert.equal(#EquipmentUiRules.extractGearDropEntries(nil, { templateId = 4, gradeId = math.huge }), 0)
+	end)
+
+	t.test("highlights Epic+ field loot or a full equipment bag", function()
+		local common = {
+			{ category = "Weapon" :: "Weapon", templateId = 1, gradeId = 1 },
+			{ category = "Armor" :: "Armor", templateId = 2, gradeId = 2 },
+		}
+		local rareOnly, rareGrade = EquipmentUiRules.shouldHighlightFieldLoot(common, false, nil)
+		assert.equal(rareOnly, false)
+		assert.equal(rareGrade, 2)
+		local rareBag, rareBagGrade = EquipmentUiRules.shouldHighlightFieldLoot(common, true, 3)
+		assert.equal(rareBag, true)
+		assert.equal(rareBagGrade, 2)
+
+		local epic = {
+			{ category = "Accessory" :: "Accessory", templateId = 3, gradeId = 3 },
+			{ category = "Weapon" :: "Weapon", templateId = 4, gradeId = 1 },
+		}
+		local epicDrop, epicGrade = EquipmentUiRules.shouldHighlightFieldLoot(epic, false, nil)
+		assert.equal(epicDrop, true)
+		assert.equal(epicGrade, 3)
+		local mythic, mythicGrade = EquipmentUiRules.shouldHighlightFieldLoot({
+			{ category = "Armor" :: "Armor", templateId = 5, gradeId = 5 },
+		}, nil, 3)
+		assert.equal(mythic, true)
+		assert.equal(mythicGrade, 5)
+
+		local emptyFull, emptyGrade = EquipmentUiRules.shouldHighlightFieldLoot({}, true, nil)
+		assert.equal(emptyFull, true)
+		assert.equal(emptyGrade, 0)
+		local emptyQuiet, quietGrade = EquipmentUiRules.shouldHighlightFieldLoot({}, false, nil)
+		assert.equal(emptyQuiet, false)
+		assert.equal(quietGrade, 0)
+		local stringFull, stringGrade = EquipmentUiRules.shouldHighlightFieldLoot(common, "true", 3)
+		assert.equal(stringFull, false)
+		assert.equal(stringGrade, 2)
+
+		local belowLegend, belowGrade = EquipmentUiRules.shouldHighlightFieldLoot(epic, false, 4)
+		assert.equal(belowLegend, false)
+		assert.equal(belowGrade, 3)
+		local atLegend, legendGrade = EquipmentUiRules.shouldHighlightFieldLoot({
+			{ category = "Weapon" :: "Weapon", templateId = 6, gradeId = 4 },
+		}, false, 4)
+		assert.equal(atLegend, true)
+		assert.equal(legendGrade, 4)
+
+		local clampedLow, lowGrade = EquipmentUiRules.shouldHighlightFieldLoot(common, false, 0)
+		assert.equal(clampedLow, true)
+		assert.equal(lowGrade, 2)
+		local clampedHigh, highGrade = EquipmentUiRules.shouldHighlightFieldLoot(epic, false, 9)
+		assert.equal(clampedHigh, false)
+		assert.equal(highGrade, 3)
+		local fractional, fractionalGrade = EquipmentUiRules.shouldHighlightFieldLoot(common, false, 2.5)
+		assert.equal(fractional, false)
+		assert.equal(fractionalGrade, 2)
+		local missingEntries, missingGrade = EquipmentUiRules.shouldHighlightFieldLoot(nil :: any, false, nil)
+		assert.equal(missingEntries, false)
+		assert.equal(missingGrade, 0)
+	end)
 end
