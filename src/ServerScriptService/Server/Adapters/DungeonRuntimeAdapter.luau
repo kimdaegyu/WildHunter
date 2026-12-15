@@ -19,6 +19,7 @@ local BossDropPreviewRules = require(ReplicatedStorage.Shared.Rules.BossDropPrev
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
+local DungeonShrineRules = require(ReplicatedStorage.Shared.Rules.DungeonShrineRules)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
 local LobbyBroadcastRules = require(ReplicatedStorage.Shared.Rules.LobbyBroadcastRules)
 local DataConfig = require(script.Parent.Parent.Core.DataConfig)
@@ -54,7 +55,6 @@ local C = {
 	TAIL_SWEEP_SWAY_MULT = 2.4,
 	USE_TEMP_COMBAT_PREFABS = false,
 	LOBBY_RETURN = Vector3.new(0, 4, 28),
-	DEFAULT_AUTO_RETURN_DELAY_SEC = 3.0,
 	-- placeBoss looks along +Z; yaw convention: forward = (-sin yaw, -cos yaw).
 	BOSS_SPAWN_YAW = math.pi,
 	BOSS_TURN_RATE = 5,
@@ -218,6 +218,12 @@ type FloorVisual = {
 	targetRollDeg: number,
 	render: BossPoseRules.BossRenderTransform,
 	snapRenderPending: boolean,
+	lastBossResetSeq: number,
+	shrineState: DungeonShrineRules.ShrineState,
+	shrineCrystal: BasePart?,
+	shrineLight: PointLight?,
+	shrinePrompt: ProximityPrompt?,
+	shrineLabel: TextLabel?,
 }
 
 export type PlayerMobCleave = {
@@ -299,7 +305,6 @@ local floorModels: { [number]: FloorVisual } = {}
 local swarms: { [number]: FieldMobDomain.FloorMobSwarmState } = {}
 local pendingRespawn: { [number]: PendingRespawn } = {}
 local autoReturnTasks: { [number]: thread } = {}
-local autoReturnDelaySec = C.DEFAULT_AUTO_RETURN_DELAY_SEC
 local deathConnections: { [number]: RBXScriptConnection } = {}
 local characterConnections: { [number]: RBXScriptConnection } = {}
 local actionConnection: RBXScriptConnection? = nil
@@ -1710,6 +1715,7 @@ local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 			true
 		)
 	end
+	Present.buildBuffShrine(visual)
 end
 
 local function buildFloor(ownerUserId: number): FloorVisual?
@@ -1829,6 +1835,12 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 			rollDeg = 0,
 		},
 		snapRenderPending = false,
+		lastBossResetSeq = 0,
+		shrineState = DungeonShrineRules.createInitial(),
+		shrineCrystal = nil,
+		shrineLight = nil,
+		shrinePrompt = nil,
+		shrineLabel = nil,
 	}
 	buildBarrier(visual)
 	buildBoss(visual, runtime.floor)
@@ -1929,6 +1941,20 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 	}
 end
 
+function Present.ownerDisplayName(ownerUserId: number): string
+	local owner = Players:GetPlayerByUserId(ownerUserId)
+	if owner == nil then
+		return "Hunter"
+	end
+	if owner.DisplayName ~= "" then
+		return owner.DisplayName
+	end
+	if owner.Name ~= "" then
+		return owner.Name
+	end
+	return "Hunter"
+end
+
 local function buildPayload(userId: number, openSelector: boolean, openBossPreview: boolean?): { [string]: any }
 	local current = world
 	local data = dungeonData
@@ -1944,21 +1970,34 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 				then ownRuntime
 				elseif memberRuntime ~= nil and memberRuntime.floor == floorCfg.floor then memberRuntime
 				else nil
-			local joinOwner: number? = nil
-			local joinRuntime: DungeonRuntimeDomain.FloorRuntimeState? = nil
+			local openParties: { { [string]: any } } = {}
 			for ownerId, runtime in current.floors do
-				if runtime.floor == floorCfg.floor and runtime.entryMode == "Party" and ownerId ~= userId then
+				if
+					runtime.floor == floorCfg.floor
+					and runtime.entryMode == "Party"
+					and ownerId ~= userId
+					and runtime.bossCleared ~= true
+				then
 					local count = countPresent(runtime.session.dungeonPlayers)
-					if
-						count > 0
-						and count < runtime.session.maxPlayers
-						and (joinOwner == nil or ownerId < joinOwner)
-					then
-						joinOwner = ownerId
-						joinRuntime = runtime
+					if count > 0 and count < runtime.session.maxPlayers then
+						table.insert(openParties, {
+							ownerUserId = ownerId,
+							ownerName = Present.ownerDisplayName(ownerId),
+							playerCount = count,
+							maxPlayers = runtime.session.maxPlayers,
+							inBossBattle = runtime.session.barrierActive == true,
+						})
 					end
 				end
 			end
+			table.sort(openParties, function(a: { [string]: any }, b: { [string]: any }): boolean
+				return (a.ownerUserId :: number) < (b.ownerUserId :: number)
+			end)
+			local firstParty = openParties[1]
+			local joinOwner: number? = if firstParty ~= nil then firstParty.ownerUserId :: number else nil
+			local joinRuntime: DungeonRuntimeDomain.FloorRuntimeState? = if joinOwner ~= nil
+				then current.floors[joinOwner]
+				else nil
 			if showing == nil then
 				showing = joinRuntime
 			end
@@ -1967,7 +2006,7 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 			if showing ~= nil then
 				maxPlayers = if showing.entryMode == "Solo" then 1 else showing.session.maxPlayers
 			end
-			local canJoin = joinRuntime ~= nil and memberOwnerId ~= joinOwner
+			local canJoin = joinRuntime ~= nil and memberOwnerId ~= joinOwner and joinRuntime.bossCleared ~= true
 			table.insert(floors, {
 				floor = floorCfg.floor,
 				nameKey = floorCfg.nameKey,
@@ -1979,17 +2018,33 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 				bossAlive = showing ~= nil and showing.boss.phase ~= "Dead",
 				canJoin = canJoin,
 				joinOwnerUserId = if canJoin then joinOwner else nil,
+				openParties = openParties,
 			})
 		end
 	end
 	local activeFloor = if current ~= nil then current.playerFloor[userId] else nil
 	local inBossZone = false
 	local boss = nil
+	local instanceEntryMode: string? = nil
+	local isInstanceOwner = false
+	local canOpenToParty = false
+	local clearReturnRemainingSec = 0
 	if current ~= nil and activeFloor ~= nil then
 		local ownerId = current.memberOwner[userId]
 		local runtime = if ownerId ~= nil then current.floors[ownerId] else nil
 		if runtime ~= nil then
 			inBossZone = runtime.session.bossZonePlayers[userId] == true
+			instanceEntryMode = runtime.entryMode
+			isInstanceOwner = ownerId == userId
+			local activeFloorCfg = if data ~= nil then data.floorsByNumber[runtime.floor] else nil
+			canOpenToParty = isInstanceOwner
+				and runtime.entryMode == "Solo"
+				and activeFloorCfg ~= nil
+				and activeFloorCfg.entryMode == "Party"
+				and runtime.bossCleared ~= true
+			if runtime.bossCleared == true and runtime.clearReturnAt ~= nil then
+				clearReturnRemainingSec = math.max(0, runtime.clearReturnAt - os.clock())
+			end
 			if inBossZone or runtime.session.bossEncounterActive then
 				boss = bossHudFor(ownerId :: number, os.clock())
 			end
@@ -2000,6 +2055,10 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 		entryBlockReason = entryBlockReason,
 		activeFloor = activeFloor,
 		inBossZone = inBossZone,
+		instanceEntryMode = instanceEntryMode,
+		isInstanceOwner = isInstanceOwner,
+		canOpenToParty = canOpenToParty,
+		clearReturnRemainingSec = clearReturnRemainingSec,
 		openSelector = openSelector,
 		openBossPreview = openBossPreview == true,
 		bossPreview = if activeFloor ~= nil then bossPreviewByFloor[activeFloor] else nil,
@@ -2090,6 +2149,191 @@ local function isAlive(player: Player): boolean
 	end
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	return humanoid ~= nil and humanoid.Health > 0
+end
+
+function Present.clearShrineBuff(player: Player)
+	player:SetAttribute("ShrineAtkMult", 1)
+	player:SetAttribute("ShrineMoveSpeedBonus", 0)
+	player:SetAttribute("ShrineBuffUntilServer", 0)
+end
+
+function Present.applyShrineBuff(player: Player, atkMult: number, moveSpeedBonus: number, untilServer: number)
+	player:SetAttribute("ShrineAtkMult", atkMult)
+	player:SetAttribute("ShrineMoveSpeedBonus", moveSpeedBonus)
+	player:SetAttribute("ShrineBuffUntilServer", untilServer)
+end
+
+function Present.expireShrineBuff(player: Player)
+	local untilServer = player:GetAttribute("ShrineBuffUntilServer")
+	if type(untilServer) ~= "number" or untilServer <= 0 or untilServer ~= untilServer then
+		return
+	end
+	if Workspace:GetServerTimeNow() >= untilServer then
+		Present.clearShrineBuff(player)
+	end
+end
+
+function Present.onShrineTriggered(visual: FloorVisual, player: Player)
+	local current = world
+	local data = dungeonData
+	if current == nil or data == nil then
+		return
+	end
+	if current.memberOwner[player.UserId] ~= visual.ownerUserId or not isAlive(player) then
+		return
+	end
+	local result = DungeonShrineRules.activate(
+		visual.shrineState,
+		player.UserId,
+		os.clock(),
+		data.buffShrineDurationSec,
+		data.buffShrineAtkBonus,
+		data.buffShrineMoveSpeedBonus
+	)
+	local buff = result.buff
+	if not result.accepted or buff == nil then
+		return
+	end
+	visual.shrineState = result.nextState
+	local prompt = visual.shrinePrompt
+	if prompt ~= nil then
+		prompt.Enabled = false
+	end
+	local crystal = visual.shrineCrystal
+	if crystal ~= nil then
+		crystal.Material = Enum.Material.SmoothPlastic
+		crystal.Color = C.STONE_COLOR
+	end
+	local shrineLight = visual.shrineLight
+	if shrineLight ~= nil then
+		shrineLight.Enabled = false
+	end
+	local label = visual.shrineLabel
+	if label ~= nil then
+		label.Text = Localization.getText(LocalizationKeys.Dungeon_Shrine_Used)
+		label:SetAttribute("LocKey", LocalizationKeys.Dungeon_Shrine_Used)
+	end
+	local untilServer = Workspace:GetServerTimeNow() + data.buffShrineDurationSec
+	for memberId, ownerId in current.memberOwner do
+		if ownerId == visual.ownerUserId then
+			local member = Players:GetPlayerByUserId(memberId)
+			if member ~= nil then
+				Present.applyShrineBuff(member, buff.atkMult, buff.moveSpeedBonus, untilServer)
+			end
+		end
+	end
+end
+
+function Present.buildBuffShrine(visual: FloorVisual)
+	local layout = visual.layout
+	local pos = layout.rightShrinePos
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	local floorCfg = if runtime ~= nil and dungeonData ~= nil then dungeonData.floorsByNumber[runtime.floor] else nil
+	local listed = false
+	if floorCfg ~= nil then
+		for _, feature in floorCfg.sideFeatures do
+			if feature.kind == "BuffShrine" then
+				listed = true
+				break
+			end
+		end
+	end
+	if pos == nil or not (listed or pos ~= nil) then
+		return
+	end
+
+	local deckY = layout.originY
+	local shrineModel = PrefabRegistry.clone("Prop_DungeonBuffShrine", "Landmark")
+	local crystal: BasePart? = nil
+	local shrineLight: PointLight? = nil
+	if shrineModel ~= nil then
+		shrineModel.Name = "BuffShrine"
+		shrineModel:PivotTo(CFrame.new(pos.x, deckY, pos.z))
+		shrineModel.Parent = visual.model
+		local named = shrineModel:FindFirstChild("Crystal", true)
+		if named ~= nil and named:IsA("BasePart") then
+			crystal = named
+		else
+			crystal = firstBasePart(shrineModel)
+		end
+		local foundLight = shrineModel:FindFirstChildWhichIsA("PointLight", true)
+		if foundLight ~= nil and foundLight:IsA("PointLight") then
+			shrineLight = foundLight
+		end
+		if crystal == nil then
+			shrineModel:Destroy()
+			shrineModel = nil
+		end
+	end
+	if shrineModel == nil then
+		shrineModel = Instance.new("Model")
+		shrineModel.Name = "BuffShrine"
+		local pedestal = makePart(
+			"Pedestal",
+			Vector3.new(4, 2.2, 4),
+			CFrame.new(pos.x, deckY + 1.1, pos.z),
+			C.STONE_COLOR,
+			shrineModel,
+			true,
+			Enum.Material.Slate
+		)
+		local orb = makePart(
+			"Crystal",
+			Vector3.new(2.2, 2.4, 2.2),
+			CFrame.new(pos.x, deckY + 3.5, pos.z),
+			C.GOLD,
+			shrineModel,
+			false,
+			Enum.Material.Neon
+		)
+		orb.Shape = Enum.PartType.Ball
+		shrineModel.PrimaryPart = pedestal
+		shrineModel.Parent = visual.model
+		crystal = orb
+		shrineLight = Instance.new("PointLight")
+		shrineLight.Name = "ShrineLight"
+		shrineLight.Color = C.GOLD
+		shrineLight.Brightness = 2
+		shrineLight.Range = 18
+		shrineLight.Parent = orb
+	end
+	if crystal == nil then
+		return
+	end
+	if shrineLight == nil then
+		shrineLight = Instance.new("PointLight")
+		shrineLight.Name = "ShrineLight"
+		shrineLight.Color = C.GOLD
+		shrineLight.Brightness = 2
+		shrineLight.Range = 18
+		shrineLight.Parent = crystal
+	end
+
+	local label = attachStudBillboard(crystal, "ShrineName", 10, 2.4, LocalizationKeys.Dungeon_Shrine_Name)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "ActivateShrine"
+	prompt.ActionText = Localization.getText(LocalizationKeys.Prompt_ActivateShrine)
+	prompt.ObjectText = Localization.getText(LocalizationKeys.Dungeon_Shrine_Name)
+	prompt:SetAttribute("LocActionKey", LocalizationKeys.Prompt_ActivateShrine)
+	prompt:SetAttribute("LocObjectKey", LocalizationKeys.Dungeon_Shrine_Name)
+	prompt.MaxActivationDistance = 14
+	prompt.HoldDuration = 0
+	prompt.RequiresLineOfSight = false
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.Parent = crystal
+	table.insert(
+		landmarkPromptConnections,
+		prompt.Triggered:Connect(function(player: Player)
+			if player.Parent ~= nil then
+				Present.onShrineTriggered(visual, player)
+			end
+		end)
+	)
+	visual.shrineCrystal = crystal
+	visual.shrineLight = shrineLight
+	visual.shrinePrompt = prompt
+	visual.shrineLabel = label
 end
 
 function Present.clearTelegraph(visual: FloorVisual)
@@ -3182,6 +3426,31 @@ local function renderBossTransform(visual: FloorVisual, dt: number)
 	applyBossRenderTransform(visual)
 end
 
+function Present.resetBossVisual(visual: FloorVisual)
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	if runtime == nil then
+		return
+	end
+	visual.lastBossResetSeq = runtime.bossResetSeq
+	visual.bossX = visual.layout.bossSpawn.x
+	visual.bossZ = visual.layout.bossSpawn.z
+	visual.bossYaw = C.BOSS_SPAWN_YAW
+	visual.lastMovedDistInPattern = 0
+	visual.snapRenderPending = true
+	Present.clearTelegraph(visual)
+	Present.restoreBossPresentation(visual)
+	applyBossTint(visual, "None")
+	Present.presentBoss(visual, true)
+	if visual.bossModel ~= nil then
+		AnimationDriver.stop(visual.bossModel)
+		AnimationDriver.setSpeed(visual.bossModel, 1.0)
+		playBossClip(visual.bossModel, "Boss_AshWyvern_Idle")
+	end
+	updateBossTargets(visual, 0)
+	renderBossTransform(visual, 0)
+end
+
 local function refreshFloorVisual(visual: FloorVisual)
 	local current = world
 	if current == nil then
@@ -3190,6 +3459,9 @@ local function refreshFloorVisual(visual: FloorVisual)
 	local runtime = current.floors[visual.ownerUserId]
 	if runtime == nil then
 		return
+	end
+	if runtime.bossResetSeq ~= visual.lastBossResetSeq then
+		Present.resetBossVisual(visual)
 	end
 	local alive = runtime.boss.phase ~= "Dead"
 	applyBarrier(visual, runtime.session.barrierActive)
@@ -3277,6 +3549,15 @@ local function resolveZones()
 				local ok, nextWorld = DungeonRuntimeDomain.enterBossZone(world, data, snap.userId, now)
 				if ok then
 					world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
+					pushFloor(snap.floor)
+					local visual = floorModels[snap.floor]
+					if visual ~= nil then
+						local steppedRuntime = world.floors[snap.floor]
+						if steppedRuntime ~= nil and steppedRuntime.bossResetSeq ~= visual.lastBossResetSeq then
+							Present.resetBossVisual(visual)
+						end
+						refreshFloorVisual(visual)
+					end
 				elseif nextWorld == "BarrierLocked" then
 					local outside = DungeonLayoutRules.nearestDoorOutsidePos(snap.x, snap.z, layout)
 					placeCharacter(snap.player, outside.x, outside.y, outside.z)
@@ -3288,6 +3569,15 @@ local function resolveZones()
 					local ok, nextWorld = DungeonRuntimeDomain.leaveBossZone(world, data, snap.userId, now)
 					if ok then
 						world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
+						pushFloor(snap.floor)
+						local visual = floorModels[snap.floor]
+						if visual ~= nil then
+							local steppedRuntime = world.floors[snap.floor]
+							if steppedRuntime ~= nil and steppedRuntime.bossResetSeq ~= visual.lastBossResetSeq then
+								Present.resetBossVisual(visual)
+							end
+							refreshFloorVisual(visual)
+						end
 					end
 				end
 			end
@@ -3462,6 +3752,14 @@ local function stepFieldSwarm(ownerUserId: number, dt: number)
 	broadcastMobMotion(ownerUserId)
 end
 
+local function cancelAutoReturn(userId: number)
+	local pending = autoReturnTasks[userId]
+	if pending ~= nil then
+		autoReturnTasks[userId] = nil
+		task.cancel(pending)
+	end
+end
+
 local function stepFloor(ownerUserId: number, dt: number)
 	local data = dungeonData
 	local current = world
@@ -3496,7 +3794,31 @@ local function stepFloor(ownerUserId: number, dt: number)
 		return rng:NextNumber()
 	end)
 	world = nextWorld
+	for _, event in events do
+		if event.kind == "ClearReturnExpired" then
+			local dissolved, ejected = DungeonRuntimeDomain.dissolveInstance(world, ownerUserId)
+			world = dissolved
+			for _, userId in ejected do
+				cancelAutoReturn(userId)
+				pendingRespawn[userId] = nil
+				local player = Players:GetPlayerByUserId(userId)
+				if player ~= nil then
+					Present.clearShrineBuff(player)
+					local returnPos = IdleLoopAdapter.getLobbyReturnPosition(userId) or C.LOBBY_RETURN
+					placeCharacter(player, returnPos.X, returnPos.Y, returnPos.Z)
+					setActiveFloor(player, 0)
+				end
+			end
+			Present.releaseInstance(ownerUserId)
+			Present.syncRoster()
+			return
+		end
+	end
 	if visual ~= nil then
+		local steppedRuntime = world.floors[ownerUserId]
+		if steppedRuntime ~= nil and steppedRuntime.bossResetSeq ~= visual.lastBossResetSeq then
+			Present.resetBossVisual(visual)
+		end
 		for _, event in events do
 			Present.applyStepEvent(visual, event, now)
 		end
@@ -3508,6 +3830,17 @@ local function stepFloor(ownerUserId: number, dt: number)
 		pushFloor(ownerUserId)
 	end
 	stepFieldSwarm(ownerUserId, dt)
+	local stepped = world
+	if stepped ~= nil then
+		for memberId, memberOwnerId in stepped.memberOwner do
+			if memberOwnerId == ownerUserId then
+				local member = Players:GetPlayerByUserId(memberId)
+				if member ~= nil then
+					Present.expireShrineBuff(member)
+				end
+			end
+		end
+	end
 end
 
 local function onDied(player: Player)
@@ -3521,6 +3854,7 @@ local function onDied(player: Player)
 	if floorNumber == nil or ownerId == nil then
 		return
 	end
+	Present.clearShrineBuff(player)
 	local nextWorld, destination = DungeonRuntimeDomain.onPlayerDeath(current, data, player.UserId, os.clock())
 	world = nextWorld
 	if destination ~= nil then
@@ -3532,6 +3866,10 @@ local function onDied(player: Player)
 	end
 	local visual = floorModels[ownerId]
 	if visual ~= nil then
+		local steppedRuntime = world.floors[ownerId]
+		if steppedRuntime ~= nil and steppedRuntime.bossResetSeq ~= visual.lastBossResetSeq then
+			Present.resetBossVisual(visual)
+		end
 		refreshFloorVisual(visual)
 	end
 	pushFloor(ownerId)
@@ -3596,6 +3934,7 @@ local function watchPlayer(player: Player)
 	if characterConnections[player.UserId] ~= nil then
 		return
 	end
+	Present.clearShrineBuff(player)
 	setActiveFloor(player, 0)
 	characterConnections[player.UserId] = player.CharacterAdded:Connect(function(character)
 		onCharacterAdded(player, character)
@@ -3605,16 +3944,9 @@ local function watchPlayer(player: Player)
 	end
 end
 
-local function cancelAutoReturn(userId: number)
-	local pending = autoReturnTasks[userId]
-	if pending ~= nil then
-		autoReturnTasks[userId] = nil
-		task.cancel(pending)
-	end
-end
-
 local function forgetPlayer(player: Player)
 	local userId = player.UserId
+	Present.clearShrineBuff(player)
 	cancelAutoReturn(userId)
 	local data = dungeonData
 	local current = world
@@ -3643,7 +3975,12 @@ local function forgetPlayer(player: Player)
 	end
 end
 
-local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: number?)
+local function tryEnter(
+	player: Player,
+	floorNumber: number,
+	joinOwnerUserId: number?,
+	entryMode: DungeonTableLoader.DungeonEntryMode?
+)
 	local userId = player.UserId
 	if not IdleLoopAdapter.canEnterDungeon(userId) then
 		pushSync(player, false)
@@ -3674,26 +4011,36 @@ local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: nu
 			world = dissolved
 			Present.releaseInstance(userId)
 			for _, ejectedId in ejected do
-				if ejectedId ~= userId then
-					local other = Players:GetPlayerByUserId(ejectedId)
-					if other ~= nil then
-						setActiveFloor(other, 0)
-						local returnPos = IdleLoopAdapter.getLobbyReturnPosition(ejectedId) or C.LOBBY_RETURN
-						placeCharacter(other, returnPos.X, returnPos.Y, returnPos.Z)
-					end
+				local ejectedPlayer = Players:GetPlayerByUserId(ejectedId)
+				if ejectedPlayer ~= nil then
+					Present.clearShrineBuff(ejectedPlayer)
+				end
+				if ejectedId ~= userId and ejectedPlayer ~= nil then
+					setActiveFloor(ejectedPlayer, 0)
+					local returnPos = IdleLoopAdapter.getLobbyReturnPosition(ejectedId) or C.LOBBY_RETURN
+					placeCharacter(ejectedPlayer, returnPos.X, returnPos.Y, returnPos.Z)
 				end
 			end
 			current = world :: DungeonRuntimeDomain.DungeonWorldState
 		elseif current.memberOwner[userId] ~= nil and current.memberOwner[userId] ~= userId then
 			local visitedOwner = current.memberOwner[userId]
+			Present.clearShrineBuff(player)
 			world = DungeonRuntimeDomain.leaveFloor(current, data, userId, now)
 			if visitedOwner ~= nil and world.floors[visitedOwner] == nil then
 				Present.releaseInstance(visitedOwner)
 			end
 			current = world :: DungeonRuntimeDomain.DungeonWorldState
 		end
-		local ok, nextWorld =
-			DungeonRuntimeDomain.createInstance(current, data, userId, slotIndex, floorNumber, hunterLevel, now)
+		local ok, nextWorld = DungeonRuntimeDomain.createInstance(
+			current,
+			data,
+			userId,
+			slotIndex,
+			floorNumber,
+			hunterLevel,
+			now,
+			entryMode
+		)
 		if not ok or type(nextWorld) ~= "table" then
 			setActiveFloor(player, 0)
 			pushSync(player, false)
@@ -3701,6 +4048,7 @@ local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: nu
 		end
 		world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
 		pendingRespawn[userId] = nil
+		Present.clearShrineBuff(player)
 		local visual = ensureFloor(userId)
 		if visual ~= nil then
 			local entrance = visual.layout.dungeonEntrance
@@ -3717,6 +4065,7 @@ local function tryEnter(player: Player, floorNumber: number, joinOwnerUserId: nu
 		pushSync(player, false)
 		return
 	end
+	Present.clearShrineBuff(player)
 	local previousOwner = current.memberOwner[userId]
 	if previousOwner ~= nil then
 		world = DungeonRuntimeDomain.leaveFloor(current, data, userId, now)
@@ -3757,10 +4106,20 @@ local function tryLeave(player: Player)
 	if ownerId == nil then
 		return
 	end
+	Present.clearShrineBuff(player)
 	world = DungeonRuntimeDomain.leaveFloor(current, data, userId, os.clock())
 	pendingRespawn[userId] = nil
 	if world.floors[ownerId] == nil then
 		Present.releaseInstance(ownerId)
+	else
+		local visual = floorModels[ownerId]
+		if visual ~= nil then
+			local steppedRuntime = world.floors[ownerId]
+			if steppedRuntime ~= nil and steppedRuntime.bossResetSeq ~= visual.lastBossResetSeq then
+				Present.resetBossVisual(visual)
+			end
+			refreshFloorVisual(visual)
+		end
 	end
 	local returnPos = IdleLoopAdapter.getLobbyReturnPosition(userId) or C.LOBBY_RETURN
 	placeCharacter(player, returnPos.X, returnPos.Y, returnPos.Z)
@@ -3769,39 +4128,6 @@ local function tryLeave(player: Player)
 end
 
 returnToLobby = tryLeave
-
-local function carriedCageUid(userId: number): string?
-	local profile = IdleLoopAdapter.getProfile(userId)
-	local carrying = if profile ~= nil then profile.carryingCage else nil
-	return if carrying ~= nil then carrying.uid else nil
-end
-
-local function scheduleAutoReturn(player: Player, floorNumber: number)
-	local userId = player.UserId
-	local carryUid = carriedCageUid(userId)
-	if carryUid == nil then
-		return
-	end
-	cancelAutoReturn(userId)
-	-- The task is its own unique token, even across cancellation and rejoin.
-	autoReturnTasks[userId] = task.delay(autoReturnDelaySec, function()
-		if autoReturnTasks[userId] ~= coroutine.running() then
-			return
-		end
-		autoReturnTasks[userId] = nil
-		local current = world
-		if
-			player.Parent == Players
-			and Players:GetPlayerByUserId(userId) == player
-			and current ~= nil
-			and current.playerFloor[userId] == floorNumber
-			and IdleLoopAdapter.isCarryingCage(userId)
-			and carriedCageUid(userId) == carryUid
-		then
-			tryLeave(player)
-		end
-	end)
-end
 
 local function readFloor(value: unknown): number?
 	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge or value ~= math.floor(value) then
@@ -3835,7 +4161,23 @@ local function onDungeonAction(player: Player, action: unknown, payload: unknown
 	if action == "EnterFloor" or action == "CreateFloor" then
 		local floorNumber = readFloor(body.floor)
 		if floorNumber ~= nil then
-			tryEnter(player, floorNumber, nil)
+			local entryMode: DungeonTableLoader.DungeonEntryMode? = nil
+			if body.entryMode == "Solo" then
+				entryMode = "Solo"
+			elseif body.entryMode == "Party" then
+				entryMode = "Party"
+			end
+			tryEnter(player, floorNumber, nil, entryMode)
+		end
+	elseif action == "OpenToParty" then
+		local data = dungeonData
+		local current = world
+		if data ~= nil and current ~= nil then
+			local ok, nextWorld = DungeonRuntimeDomain.openInstanceToParty(current, data, player.UserId)
+			if ok and type(nextWorld) == "table" then
+				world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
+				Present.syncRoster()
+			end
 		end
 	elseif action == "JoinFloor" then
 		local floorNumber = readFloor(body.floor)
@@ -4368,7 +4710,6 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 						and IdleLoopAdapter.startCarryCage(userId, eggId, floorNumber)
 					then
 						carriedEggId = eggId
-						scheduleAutoReturn(recipient, floorNumber)
 					elseif IdleLoopAdapter.grantDroppedEgg(userId, eggId) then
 						table.insert(placedEggIds, eggId)
 					else
@@ -4435,18 +4776,6 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 		hpLost = math.max(0, previousHp - nextHp)
 	end
 	return true, hpLost
-end
-
-local function readAutoReturnDelay(consts: { TableData.Row }): number
-	for _, row in consts do
-		if row.Key == "CageCarryAutoReturnDelaySec" then
-			local value = tonumber(row.Value)
-			if value ~= nil and value >= 0 and value < math.huge then
-				return value
-			end
-		end
-	end
-	return C.DEFAULT_AUTO_RETURN_DELAY_SEC
 end
 
 local function readConstOptional(rows: { TableData.Row }, key: string, fallback: number): number
@@ -4546,7 +4875,6 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	end
 	started = true
 	local consts = TableData.rows("ConstDataSheet")
-	autoReturnDelaySec = readAutoReturnDelay(consts)
 	broadcastMinGrade = LobbyBroadcastRules.sanitizeMinGrade(readConstOptional(consts, "LobbyDropBroadcastMinGrade", 4))
 	C.USE_TEMP_COMBAT_PREFABS = readConstBoolean(consts, "UseTempCombatPrefabs", false)
 	cagePresentation = readDropPresentation("EggDataSheet")
@@ -4582,6 +4910,7 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		Actions = {
 			EnterFloor = 0.5,
 			CreateFloor = 0.5,
+			OpenToParty = 0.5,
 			JoinFloor = 0.5,
 			LeaveFloor = 0.5,
 			RequestSync = 0.4,

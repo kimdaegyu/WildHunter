@@ -129,13 +129,13 @@ Higher-grade Capture Cages use visibly sturdier construction materials and emit 
 
 ### 3.4 Training Dummy (목각인형) Auto-Training & Weapon Mastery
 - Positioned directly **in front of each player's Pen entrance** in the 1F Lobby.
-- **Auto-Training Zone (`DummyAutoRadiusStuds = 5` studs)**:
-  - Walking into the **5-stud circular zone** around the base of the owner's Training Dummy automatically snaps/faces the player toward the dummy and begins **continuous auto-attacking** (playing weapon swing animations + hit VFX/SFX).
+- **Auto-Training Zone (`DummyAutoRadiusStuds = 6` studs)**:
+  - Walking into the **6-stud circular zone** around the base of the owner's Training Dummy automatically snaps/faces the player toward the dummy and begins **continuous auto-attacking** (playing weapon swing animations + hit VFX/SFX).
   - Each auto-hit grants **Weapon Mastery** for the currently equipped weapon class (`Greatsword`, `Hammer`, `DualBlades`, `Staff`), permanently scaling its damage (`+N%`).
   - While auto-training, the HUD displays the live **Mastery gain per second** (`+X/s` / `+X%/s`).
 - **Jump-to-Exit (`Space`)**:
-  - Pressing **Space (Jump)** during auto-training immediately stops auto-attacking and **repositions the player 5 studs to the right of the Training Dummy** (`DummyExitOffsetRightStuds = 5`, relative to the dummy's facing right vector) so the player exits cleanly without re-triggering the 5-stud zone.
-- **Signboard Gold Upgrade (`DummyUpgradeSign`)**: A freestanding 3D signboard stands directly beside the Training Dummy (outside the 5-stud auto-train ring on the left `-X` side so it never blocks the `+X` Space-exit lane), displaying `Lv.X > Lv.Y` and a clickable **`SurfaceGui` Gold button** (Emerald/Crimson/MAX) to upgrade **Training Dummy Level** (higher Mastery gain per hit/second).
+  - Pressing **Space (Jump)** during auto-training immediately stops auto-attacking and **repositions the player 8 studs to the right of the Training Dummy** (`DummyExitOffsetRightStuds = 8`, relative to the dummy's facing right vector) so the player exits cleanly without re-triggering the 6-stud zone.
+- **Signboard Gold Upgrade (`DummyUpgradeSign`)**: A freestanding 3D signboard stands directly beside the Training Dummy (outside the 6-stud auto-train ring on the left `-X` side so it never blocks the `+X` Space-exit lane), displaying `Lv.X > Lv.Y` and a clickable **`SurfaceGui` Gold button** (Emerald/Crimson/MAX) to upgrade **Training Dummy Level** (higher Mastery gain per hit/second).
 
 ### 3.5 Hunter Level & Monster Rewards
 - Defeating dungeon mobs and bosses awards both **Hunter EXP** and **Gold** (`HunterExp`, `GoldDrop` in `MonsterDataSheet.xlsx`).
@@ -296,8 +296,8 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
   - **12 individual player plots** are arranged radially around `(0, 0)` at 30° intervals, each **facing inward toward `(0, 0)`**.
   - Tunable spatial parameters live in `ConstDataSheet.xlsx`:
     - `LobbyPlotCenterDist` (default `130` studs): distance from `(0, 0)` to each square plot's center.
-    - `LobbyPlotSideLength` (default `44` studs): side length of each square player Pen plot.
-    - `LobbyPlotDummyOffset` (default `28` studs): distance from the plot center toward `(0, 0)` where the **Training Dummy** stands in front of the Pen entrance, also **facing `(0, 0)`**.
+    - `LobbyPlotSideLength` (default `50` studs): side length of each square player Pen plot.
+    - `LobbyPlotDummyOffset` (default `34` studs): distance from the plot center toward `(0, 0)` where the **Training Dummy** stands in front of the Pen entrance, also **facing `(0, 0)`**.
   - Built from a **single master prefab (`PlayerPlotTemplate`)** cloned into all 12 computed CFrame slots at runtime.
 - **Opt-in PVP Zone**:
   - Each player has a **PVP On / Off** toggle.

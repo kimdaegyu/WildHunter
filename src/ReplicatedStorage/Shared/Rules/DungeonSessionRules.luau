@@ -142,12 +142,6 @@ local function scaledEntity(entity: ScaledEntity, playerCount: number, mult: num
 	}
 end
 
-local function refill(entity: ScaledEntity): ScaledEntity
-	local copy = copyEntity(entity)
-	copy.currentHp = copy.maxHp
-	return copy
-end
-
 local function copyState(state: DungeonSessionState): DungeonSessionState
 	return {
 		floor = state.floor,
@@ -170,7 +164,7 @@ local function unlockIfBossZoneEmpty(state: DungeonSessionState, wasInBossZone: 
 	state.barrierActive = false
 	state.bossEncounterActive = false
 	state.encounterParticipants = {}
-	state.bossScaling = refill(state.bossScaling)
+	state.bossScaling = freshEntity(state.bossScaling.baseMaxHp)
 end
 
 function DungeonSessionRules.getFloorOriginY(floor: number, sizeStuds: number?): number

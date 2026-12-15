@@ -43,6 +43,14 @@ local PART_KEYS: { [string]: string } = {
 	Wing = LocalizationKeys.Boss_Part_Wing,
 }
 
+type OpenPartyRow = {
+	ownerUserId: number,
+	ownerName: string,
+	playerCount: number,
+	maxPlayers: number,
+	inBossBattle: boolean,
+}
+
 type FloorRow = {
 	floor: number,
 	nameKey: string,
@@ -54,6 +62,7 @@ type FloorRow = {
 	bossAlive: boolean,
 	canJoin: boolean?,
 	joinOwnerUserId: number?,
+	openParties: { OpenPartyRow },
 }
 
 type BossPartRow = {
@@ -122,6 +131,10 @@ type DungeonSync = {
 	openSelector: boolean,
 	openBossPreview: boolean,
 	entryBlockReason: string?,
+	instanceEntryMode: string?,
+	isInstanceOwner: boolean,
+	canOpenToParty: boolean,
+	clearReturnRemainingSec: number,
 	floors: { FloorRow },
 	boss: BossHud?,
 	bossPreview: BossPreview?,
@@ -162,6 +175,8 @@ local strokeColor = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
 
 local latest: DungeonSync? = nil
 local builtSignature = ""
+local clearReturnUntil: number? = nil
+local clearReturnStamp = -1
 local cleaned = false
 local lastBgmKey: AudioZoneRules.BgmKey? = nil
 local pendingBgm: { activeFloor: number?, inBossZone: boolean?, bossPhase: string? }? = nil
@@ -233,6 +248,38 @@ local function readUserId(value: unknown): number?
 	return parsed
 end
 
+local function readOpenParties(value: unknown): { OpenPartyRow }
+	local list: { OpenPartyRow } = {}
+	if type(value) ~= "table" then
+		return list
+	end
+	for _, entry in value :: { any } do
+		if type(entry) == "table" then
+			local row = entry :: { [string]: any }
+			local ownerUserId = readUserId(row.ownerUserId)
+			local ownerName = readString(row.ownerName)
+			local playerCount = readNumber(row.playerCount)
+			local maxPlayers = readNumber(row.maxPlayers)
+			if
+				ownerUserId ~= nil
+				and ownerName ~= nil
+				and ownerName ~= ""
+				and playerCount ~= nil
+				and maxPlayers ~= nil
+			then
+				table.insert(list, {
+					ownerUserId = ownerUserId,
+					ownerName = ownerName,
+					playerCount = playerCount,
+					maxPlayers = maxPlayers,
+					inBossBattle = row.inBossBattle == true,
+				})
+			end
+		end
+	end
+	return list
+end
+
 local function readFloor(value: unknown): FloorRow?
 	if type(value) ~= "table" then
 		return nil
@@ -259,6 +306,7 @@ local function readFloor(value: unknown): FloorRow?
 		bossAlive = row.bossAlive == true,
 		canJoin = row.canJoin == true and joinOwnerUserId ~= nil,
 		joinOwnerUserId = if row.canJoin == true then joinOwnerUserId else nil,
+		openParties = readOpenParties(row.openParties),
 	}
 end
 
@@ -468,6 +516,11 @@ local function readSync(value: unknown): DungeonSync?
 		return a.floor < b.floor
 	end)
 	local activeFloor = readNumber(row.activeFloor)
+	local clearReturnRemainingSec = readNumber(row.clearReturnRemainingSec)
+	local instanceEntryMode: string? = nil
+	if row.instanceEntryMode == "Solo" or row.instanceEntryMode == "Party" then
+		instanceEntryMode = row.instanceEntryMode :: string
+	end
 	return {
 		hunterLevel = hunterLevel,
 		activeFloor = activeFloor,
@@ -475,6 +528,10 @@ local function readSync(value: unknown): DungeonSync?
 		openSelector = row.openSelector == true,
 		openBossPreview = row.openBossPreview == true,
 		entryBlockReason = readString(row.entryBlockReason),
+		instanceEntryMode = instanceEntryMode,
+		isInstanceOwner = row.isInstanceOwner == true,
+		canOpenToParty = row.canOpenToParty == true,
+		clearReturnRemainingSec = if clearReturnRemainingSec ~= nil then math.max(0, clearReturnRemainingSec) else 0,
 		floors = floors,
 		boss = readBoss(row.boss),
 		bossPreview = readBossPreview(row.bossPreview),
@@ -544,6 +601,42 @@ local menuButton = PopButton.create({
 	end,
 })
 menuButton.root.ZIndex = 6
+
+local openPartyButton = PopButton.create({
+	name = "OpenPartyButton",
+	parent = root,
+	anchorPoint = Vector2.new(0, 0),
+	position = UDim2.fromOffset(hud.topLeftMarginX + hud.topLeftWidth + 10, hud.topLeftMarginY),
+	size = UDim2.fromOffset(210, hud.topLeftHeight),
+	variant = "Primary",
+	maxTextSize = 24,
+	minTextSize = 20,
+	onActivated = function()
+		SoundManager.playCue("UiClick")
+		actionRemote:FireServer("OpenToParty", {})
+	end,
+})
+openPartyButton.root.Visible = false
+openPartyButton.root.ZIndex = 6
+
+local partyOpenBadge = Instance.new("TextLabel")
+partyOpenBadge.Name = "PartyOpenBadge"
+partyOpenBadge.AnchorPoint = Vector2.new(0, 0)
+partyOpenBadge.Position = UDim2.fromOffset(hud.topLeftMarginX + hud.topLeftWidth + 10, hud.topLeftMarginY)
+partyOpenBadge.Size = UDim2.fromOffset(210, hud.topLeftHeight)
+partyOpenBadge.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
+partyOpenBadge.BorderSizePixel = 0
+partyOpenBadge.Font = Enum.Font.GothamBold
+partyOpenBadge.Text = ""
+partyOpenBadge.TextColor3 = UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
+partyOpenBadge.TextXAlignment = Enum.TextXAlignment.Center
+partyOpenBadge.Active = false
+partyOpenBadge.Visible = false
+partyOpenBadge.ZIndex = 6
+ResponsiveCanvas.fitText(partyOpenBadge, 24, 20)
+UITheme.applyCorner(partyOpenBadge, UIThemeTokens.CORNERS.button)
+UITheme.applyStroke(partyOpenBadge, UITheme.color(UIThemeTokens.COLORS.AccentEmerald), UIThemeTokens.STROKES.outer, 0)
+partyOpenBadge.Parent = root
 
 modal = ModalShell.create({
 	name = "DungeonFloorSelector",
@@ -770,6 +863,32 @@ bossPanel.Visible = false
 bossPanel.ZIndex = 5
 UITheme.applyPanelStyle(bossPanel)
 bossPanel.Parent = root
+
+local clearReturnBanner = Instance.new("Frame")
+clearReturnBanner.Name = "ClearReturnBanner"
+clearReturnBanner.AnchorPoint = Vector2.new(0.5, 0)
+clearReturnBanner.Position = UDim2.new(0.5, 0, 0, hud.bossHudOffsetY + 12)
+clearReturnBanner.Size = UDim2.fromOffset(920, 72)
+clearReturnBanner.Visible = false
+clearReturnBanner.Active = false
+clearReturnBanner.ZIndex = 8
+UITheme.applyPanelStyle(clearReturnBanner, {
+	corner = UIThemeTokens.CORNERS.card,
+	rimColor = goldColor,
+})
+clearReturnBanner.Parent = root
+
+local clearReturnLabel = makeLabel(
+	clearReturnBanner,
+	"Message",
+	UDim2.fromOffset(18, 0),
+	UDim2.new(1, -36, 1, 0),
+	Enum.Font.GothamBlack,
+	28,
+	Enum.TextXAlignment.Center
+)
+clearReturnLabel.TextColor3 = goldColor
+clearReturnLabel.TextWrapped = true
 
 local bossName = makeLabel(
 	bossPanel,
@@ -1027,10 +1146,109 @@ local function clearRows()
 	table.clear(rowHosts)
 end
 
+local function addPartyCard(sync: DungeonSync, floor: FloorRow, party: OpenPartyRow, index: number)
+	local host = Instance.new("Frame")
+	host.Name = "OpenParty"
+	host.LayoutOrder = floor.floor * 100 + index
+	host.Size = UDim2.new(1, -8, 0, 68)
+	host.BackgroundTransparency = 1
+	host.BorderSizePixel = 0
+	host.ZIndex = 3
+	host.Parent = scroll
+	table.insert(rowHosts, host)
+
+	local card = Instance.new("Frame")
+	card.Name = "Card"
+	card.Position = UDim2.fromOffset(28, 0)
+	card.Size = UDim2.new(1, -28, 1, 0)
+	card.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
+	card.BorderSizePixel = 0
+	card.ZIndex = 3
+	UITheme.applyCorner(card, UIThemeTokens.CORNERS.card)
+	UITheme.applyStroke(card, strokeColor, UIThemeTokens.STROKES.outer, 0)
+	card.Parent = host
+
+	local nameWidth = if party.inBossBattle then -430 else -280
+	local nameLabel = makeLabel(
+		card,
+		"HostName",
+		UDim2.fromOffset(14, 0),
+		UDim2.new(1, nameWidth, 1, 0),
+		Enum.Font.GothamBold,
+		22,
+		Enum.TextXAlignment.Left
+	)
+	nameLabel.Text = Localization.getText(LocalizationKeys.Dungeon_HostMaster_Label, nil, {
+		name = party.ownerName,
+	})
+
+	if party.inBossBattle then
+		local tag = Instance.new("TextLabel")
+		tag.Name = "InBattle"
+		tag.AnchorPoint = Vector2.new(1, 0.5)
+		tag.Position = UDim2.new(1, -292, 0.5, 0)
+		tag.Size = UDim2.fromOffset(128, 32)
+		tag.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
+		tag.BorderSizePixel = 0
+		tag.Font = Enum.Font.GothamBold
+		tag.TextColor3 = crimsonColor
+		tag.TextXAlignment = Enum.TextXAlignment.Center
+		tag.Text = Localization.getText(LocalizationKeys.Dungeon_PartyInBattle_Tag)
+		tag.ZIndex = 4
+		ResponsiveCanvas.fitText(tag, 20, 20)
+		UITheme.applyCorner(tag, UIThemeTokens.CORNERS.badge)
+		UITheme.applyStroke(tag, crimsonColor, UIThemeTokens.STROKES.text, 0)
+		tag.Parent = card
+	end
+
+	local pill = Instance.new("TextLabel")
+	pill.Name = "Occupancy"
+	pill.AnchorPoint = Vector2.new(1, 0.5)
+	pill.Position = UDim2.new(1, -164, 0.5, 0)
+	pill.Size = UDim2.fromOffset(88, 32)
+	pill.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
+	pill.BorderSizePixel = 0
+	pill.Font = Enum.Font.GothamBold
+	pill.TextColor3 = textColor
+	pill.TextXAlignment = Enum.TextXAlignment.Center
+	pill.Text = string.format("%d/%d", math.floor(party.playerCount + 0.5), math.floor(party.maxPlayers + 0.5))
+	pill.ZIndex = 4
+	ResponsiveCanvas.fitText(pill, 20, 20)
+	UITheme.applyCorner(pill, UIThemeTokens.CORNERS.badge)
+	UITheme.applyStroke(pill, strokeColor, UIThemeTokens.STROKES.text, 0)
+	pill.Parent = card
+
+	local floorNumber = floor.floor
+	local ownerUserId = party.ownerUserId
+	local canJoin = sync.hunterLevel >= floor.unlockHunterLv and sync.entryBlockReason == nil
+	local joinButton = PopButton.create({
+		name = "Join",
+		parent = card,
+		anchorPoint = Vector2.new(1, 0.5),
+		position = UDim2.new(1, -12, 0.5, 0),
+		size = UDim2.fromOffset(140, 48),
+		variant = if canJoin then "Primary" else "Neutral",
+		text = Localization.getText(LocalizationKeys.Dungeon_JoinFloor_Btn),
+		maxTextSize = 22,
+		minTextSize = 20,
+		onActivated = function()
+			SoundManager.playCue("UiClick")
+			actionRemote:FireServer("JoinFloor", {
+				floor = floorNumber,
+				ownerUserId = ownerUserId,
+			})
+			modal:close()
+		end,
+	})
+	joinButton.root.ZIndex = 5
+	joinButton:setEnabled(canJoin)
+	table.insert(rowButtons, joinButton)
+end
+
 local function addRow(sync: DungeonSync, floor: FloorRow)
 	local host = Instance.new("Frame")
 	host.Name = "Floor" .. tostring(floor.floor)
-	host.LayoutOrder = floor.floor
+	host.LayoutOrder = floor.floor * 100
 	host.Size = UDim2.new(1, -8, 0, 96)
 	host.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
 	host.BorderSizePixel = 0
@@ -1085,71 +1303,71 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 	local locked = sync.hunterLevel < floor.unlockHunterLv
 	local floorNumber = floor.floor
 	local blocked = sync.entryBlockReason ~= nil
-	local createVariant: UIThemeTokens.ButtonVariant = "Primary"
-	local createEnabled = true
-	local createText = Localization.getText(LocalizationKeys.Dungeon_CreateFloor_Btn)
-	if blocked or locked then
-		createVariant = "Neutral"
-		createEnabled = false
-		if locked then
-			createText = Localization.getText(LocalizationKeys.Dungeon_LockedLv_Label, nil, {
-				level = floor.unlockHunterLv,
+	local createEnabled = not blocked and not locked
+	if locked then
+		nameLabel.Text = nameLabel.Text
+			.. "  "
+			.. Localization.getText(LocalizationKeys.Dungeon_LockedLv_Label, nil, {
+				level = math.floor(floor.unlockHunterLv + 0.5),
 			})
-		end
 	end
-	local createButton = PopButton.create({
-		name = "Create",
-		parent = host,
-		anchorPoint = Vector2.new(1, 0.5),
-		position = UDim2.new(1, -12, 0.5, 0),
-		size = UDim2.fromOffset(150, 56),
-		variant = createVariant,
-		text = createText,
-		maxTextSize = 24,
-		minTextSize = 18,
-		onActivated = function()
-			SoundManager.playCue("UiClick")
-			actionRemote:FireServer("CreateFloor", { floor = floorNumber })
-			modal:close()
-		end,
-	})
-	createButton.root.ZIndex = 5
-	createButton:setEnabled(createEnabled)
-	table.insert(rowButtons, createButton)
 
-	local joinOwner = floor.joinOwnerUserId
-	local canJoin = floor.canJoin == true and type(joinOwner) == "number" and not blocked and not locked
-	local joinButton = PopButton.create({
-		name = "Join",
-		parent = host,
-		anchorPoint = Vector2.new(1, 0.5),
-		position = UDim2.new(1, -174, 0.5, 0),
-		size = UDim2.fromOffset(150, 56),
-		variant = if canJoin then "Primary" else "Neutral",
-		text = Localization.getText(LocalizationKeys.Dungeon_JoinFloor_Btn),
-		maxTextSize = 24,
-		minTextSize = 18,
-		onActivated = function()
-			if type(joinOwner) ~= "number" then
-				return
-			end
-			SoundManager.playCue("UiClick")
-			actionRemote:FireServer("JoinFloor", { floor = floorNumber, ownerUserId = joinOwner })
-			modal:close()
-		end,
-	})
-	joinButton.root.ZIndex = 5
-	joinButton:setEnabled(canJoin)
-	table.insert(rowButtons, joinButton)
+	local function addStartButton(mode: "Solo" | "Party", offsetX: number)
+		local textKey = if mode == "Solo"
+			then LocalizationKeys.Dungeon_StartSolo_Btn
+			else LocalizationKeys.Dungeon_StartParty_Btn
+		local button = PopButton.create({
+			name = if mode == "Solo" then "StartSolo" else "StartParty",
+			parent = host,
+			anchorPoint = Vector2.new(1, 0.5),
+			position = UDim2.new(1, offsetX, 0.5, 0),
+			size = UDim2.fromOffset(150, 56),
+			variant = if createEnabled then "Primary" else "Neutral",
+			text = Localization.getText(textKey),
+			maxTextSize = 24,
+			minTextSize = 20,
+			onActivated = function()
+				SoundManager.playCue("UiClick")
+				actionRemote:FireServer("CreateFloor", {
+					floor = floorNumber,
+					entryMode = mode,
+				})
+				modal:close()
+			end,
+		})
+		button.root.ZIndex = 5
+		button:setEnabled(createEnabled)
+		table.insert(rowButtons, button)
+	end
+
+	if floor.entryMode == "Party" then
+		addStartButton("Solo", -174)
+		addStartButton("Party", -12)
+	else
+		addStartButton("Solo", -12)
+	end
+	for index, party in floor.openParties do
+		addPartyCard(sync, floor, party, index)
+	end
 end
 
 local function floorSignature(sync: DungeonSync): string
 	local chunks = { tostring(sync.hunterLevel), sync.entryBlockReason or "" }
 	for _, floor in sync.floors do
+		local partyBits = ""
+		for _, party in floor.openParties do
+			partyBits ..= string.format(
+				";%d:%s:%d:%s",
+				party.ownerUserId,
+				string.gsub(party.ownerName, "[|:;]", " "),
+				party.playerCount,
+				if party.inBossBattle then "1" else "0"
+			)
+		end
 		table.insert(
 			chunks,
 			string.format(
-				"%d:%d:%d:%d:%s:%s:%s:%s",
+				"%d:%d:%d:%d:%s:%s:%s:%s%s",
 				floor.floor,
 				floor.playerCount,
 				floor.unlockHunterLv,
@@ -1157,7 +1375,8 @@ local function floorSignature(sync: DungeonSync): string
 				floor.bossNameKey,
 				floor.entryMode or "",
 				if floor.canJoin == true then "1" else "0",
-				tostring(floor.joinOwnerUserId or 0)
+				tostring(floor.joinOwnerUserId or 0),
+				partyBits
 			)
 		)
 	end
@@ -1199,10 +1418,30 @@ local function phasePresentation(boss: BossHud): (string, Color3)
 	return "", mutedColor
 end
 
+local function renderClearReturn(sync: DungeonSync)
+	local remaining = 0
+	if sync.activeFloor ~= nil and clearReturnUntil ~= nil then
+		remaining = math.max(0, clearReturnUntil - os.clock())
+	end
+	if remaining <= 0 then
+		clearReturnBanner.Visible = false
+		return
+	end
+	-- bossHudOffsetY is the boss strip's top. Drop the banner below CarryCageBar while extracting.
+	local bossTopMarginY = hud.bossHudOffsetY
+	local y = if sync.entryBlockReason == "CarryingCage" then bossTopMarginY + 140 else bossTopMarginY + 12
+	clearReturnBanner.Position = UDim2.new(0.5, 0, 0, y)
+	clearReturnBanner.Visible = true
+	clearReturnLabel.Text = Localization.getText(LocalizationKeys.Dungeon_ClearReturn_Banner, nil, {
+		sec = math.max(1, math.ceil(remaining - 1e-4)),
+	})
+end
+
 local function renderBoss(sync: DungeonSync)
 	local boss = sync.boss
-	-- The carry bar occupies part of the boss panel's top-center space during extraction.
-	if boss == nil or sync.activeFloor == nil or sync.entryBlockReason == "CarryingCage" then
+	local clearReturnActive = sync.activeFloor ~= nil and clearReturnUntil ~= nil and os.clock() < clearReturnUntil
+	-- The carry bar and the clear-return banner occupy the boss panel's top-center space.
+	if boss == nil or sync.activeFloor == nil or sync.entryBlockReason == "CarryingCage" or clearReturnActive then
 		bossPanel.Visible = false
 		return
 	end
@@ -1255,10 +1494,28 @@ local function render(forceRows: boolean)
 		menuButton:setText(Localization.getText(LocalizationKeys.Dungeon_LeaveFloor_Btn))
 		menuButton:setEnabled(true)
 	end
+	local showOpen = sync ~= nil and sync.activeFloor ~= nil and sync.canOpenToParty == true
+	local showBadge = sync ~= nil and sync.activeFloor ~= nil and sync.instanceEntryMode == "Party"
+	openPartyButton:setText(Localization.getText(LocalizationKeys.Dungeon_OpenParty_Btn))
+	openPartyButton.root.Visible = showOpen
+	openPartyButton:setEnabled(showOpen)
+	partyOpenBadge.Text = Localization.getText(LocalizationKeys.Dungeon_PartyOpen_Badge)
+	partyOpenBadge.Visible = showBadge and not showOpen
 	if sync == nil then
 		bossPanel.Visible = false
+		clearReturnBanner.Visible = false
+		clearReturnUntil = nil
+		clearReturnStamp = -1
 		return
 	end
+	if sync.activeFloor == nil or sync.clearReturnRemainingSec <= 0 then
+		clearReturnUntil = nil
+		clearReturnStamp = -1
+	elseif clearReturnStamp ~= sync.clearReturnRemainingSec then
+		clearReturnStamp = sync.clearReturnRemainingSec
+		clearReturnUntil = os.clock() + sync.clearReturnRemainingSec
+	end
+	renderClearReturn(sync)
 	local signature = floorSignature(sync)
 	if forceRows or signature ~= builtSignature then
 		builtSignature = signature
@@ -1463,6 +1720,7 @@ local function cleanup()
 		slot.bar:destroy()
 	end
 	menuButton:destroy()
+	openPartyButton:destroy()
 	modal:destroy()
 	previewModal:destroy()
 	canvas.destroy()
@@ -1623,6 +1881,19 @@ end))
 
 render(true)
 syncBgm(nil, false, nil)
+task.spawn(function()
+	while not cleaned do
+		task.wait(0.25)
+		if cleaned then
+			break
+		end
+		local sync = latest
+		if sync ~= nil and sync.activeFloor ~= nil and clearReturnUntil ~= nil then
+			renderClearReturn(sync)
+			renderBoss(sync)
+		end
+	end
+end)
 track(player:GetAttributeChangedSignal("ClientAssetsLoaded"):Connect(function()
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return

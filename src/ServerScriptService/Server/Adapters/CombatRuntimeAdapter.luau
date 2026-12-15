@@ -11,6 +11,7 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local CombatTableLoader = require(ReplicatedStorage.Shared.Config.CombatTableLoader)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
+local DungeonShrineRules = require(ReplicatedStorage.Shared.Rules.DungeonShrineRules)
 local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
 local LobbyPvpRules = require(ReplicatedStorage.Shared.Rules.LobbyPvpRules)
@@ -957,7 +958,13 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		end
 	end
 	local triggered, buffMult, overdriveFinish = buffBroadcastFields(result)
-	local bossDealt = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage)
+	local shrineAtkMult = DungeonShrineRules.resolveActiveMultipliers(
+		player:GetAttribute("ShrineAtkMult"),
+		player:GetAttribute("ShrineMoveSpeedBonus"),
+		player:GetAttribute("ShrineBuffUntilServer"),
+		Workspace:GetServerTimeNow()
+	)
+	local bossDealt = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult)
 	local bossAccepted, bossHpLost = dungeonAdapter().applyPlayerBossHit(player, {
 		damage = bossDealt,
 		stunDamage = result.stunDamage,
@@ -1061,6 +1068,12 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 	local spec = CombatTableLoader.cleaveSpecFor(state.weaponType, slot, data.fieldCleaveMaxTargetsWide)
 	local dirX, dirZ = resolveFacing(payload, root)
 	local triggered, buffMult, overdriveFinish = buffBroadcastFields(result)
+	local shrineAtkMult = DungeonShrineRules.resolveActiveMultipliers(
+		player:GetAttribute("ShrineAtkMult"),
+		player:GetAttribute("ShrineMoveSpeedBonus"),
+		player:GetAttribute("ShrineBuffUntilServer"),
+		Workspace:GetServerTimeNow()
+	)
 	local killedCount, totalHpLost = dungeonAdapter().applyPlayerMobCleave(player, {
 		attackerX = root.Position.X,
 		attackerZ = root.Position.Z,
@@ -1075,7 +1088,7 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		),
 		halfAngleDeg = spec.halfAngleDeg,
 		maxTargets = spec.maxTargets,
-		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage),
+		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult),
 		isCritical = result.isCritical,
 		moveSlot = slot,
 		hitstopSec = result.hitstopSec,

@@ -89,6 +89,7 @@ local C = {
 	HUD = ResponsiveUiRules.COMBAT_HUD,
 	-- Stored on C so this LocalScript does not spend another local register.
 	EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules),
+	DungeonShrineRules = require(ReplicatedStorage.Shared.Rules.DungeonShrineRules),
 	TEXT_COLOR = UITheme.color(UIThemeTokens.COLORS.TextPrimary),
 	GOLD_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentGold),
 	CYAN_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentCyan),
@@ -159,6 +160,8 @@ Hud.shieldLabel = nil :: TextLabel?
 Hud.shieldHumanoid = nil :: Humanoid?
 Hud.shieldHealthConn = nil :: RBXScriptConnection?
 Hud.shieldChildConn = nil :: RBXScriptConnection?
+Hud.shrinePanel = nil :: Frame?
+Hud.shrineLabel = nil :: TextLabel?
 local playerGui = player:WaitForChild("PlayerGui")
 
 local function constNumber(rows: { { [string]: string } }, key: string, fallback: number): number
@@ -2020,7 +2023,13 @@ local function applyMovement(humanoid: Humanoid?, root: BasePart?, stepped: Comb
 			nonCombatBonus = bonusValue
 		end
 		local hasteBonus = if os.clock() < gaugeSync.evadeHasteUntil then 0.15 else 0
-		humanoid.WalkSpeed = 16 * (moveMult + nonCombatBonus + hasteBonus)
+		local _, shrineMoveBonus = C.DungeonShrineRules.resolveActiveMultipliers(
+			player:GetAttribute("ShrineAtkMult"),
+			player:GetAttribute("ShrineMoveSpeedBonus"),
+			player:GetAttribute("ShrineBuffUntilServer"),
+			Workspace:GetServerTimeNow()
+		)
+		humanoid.WalkSpeed = 16 * (moveMult + nonCombatBonus + hasteBonus + shrineMoveBonus)
 		humanoid.AutoRotate = true
 		return
 	end
@@ -2382,6 +2391,84 @@ Hud.mountShieldBar()
 Hud.track(player:GetAttributeChangedSignal("TempShield"):Connect(function()
 	Hud.refreshShield()
 end))
+
+function Hud.refreshShrineBuff()
+	local panel = Hud.shrinePanel
+	local label = Hud.shrineLabel
+	if panel == nil or label == nil then
+		return
+	end
+	local atkMult, moveBonus, remaining = C.DungeonShrineRules.resolveActiveMultipliers(
+		player:GetAttribute("ShrineAtkMult"),
+		player:GetAttribute("ShrineMoveSpeedBonus"),
+		player:GetAttribute("ShrineBuffUntilServer"),
+		Workspace:GetServerTimeNow()
+	)
+	local sec = math.ceil(remaining - 1e-4)
+	if remaining <= 0 or sec <= 0 then
+		panel.Visible = false
+		return
+	end
+	panel.Visible = true
+	label.Text = Localization.getText(LocalizationKeys.Combat_ShrineBuff_Label, nil, {
+		atk = tostring(math.floor((atkMult - 1) * 100 + 0.5)),
+		spd = tostring(math.floor(moveBonus * 100 + 0.5)),
+		sec = tostring(sec),
+	})
+end
+
+function Hud.mountShrineBuff()
+	local panel = Instance.new("Frame")
+	panel.Name = "ShrineBuffPanel"
+	panel.AnchorPoint = Vector2.new(0.5, 1)
+	panel.Position = UDim2.new(0.5, 0, 1, -(C.HUD.bottomMargin + C.HUD.hotbarHeight + 46))
+	panel.Size = UDim2.fromOffset(360, 30)
+	panel.BackgroundColor3 = C.INSET_COLOR
+	panel.BorderSizePixel = 0
+	panel.Active = false
+	panel.Visible = false
+	panel.ZIndex = 4
+	UITheme.applyCorner(panel, UIThemeTokens.CORNERS.inset)
+	UITheme.applyStroke(panel, C.GOLD_COLOR, UIThemeTokens.STROKES.rim, 0)
+
+	local label = Instance.new("TextLabel")
+	label.Name = "ShrineBuffLabel"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBold
+	label.Text = ""
+	label.TextColor3 = C.GOLD_COLOR
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.ZIndex = 5
+	ResponsiveCanvas.fitText(label, 20, 20)
+	UITheme.applyStroke(label, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	label.Parent = panel
+	panel.Parent = root
+
+	Hud.shrinePanel = panel
+	Hud.shrineLabel = label
+	Hud.refreshShrineBuff()
+end
+
+function Hud.unmountShrineBuff()
+	local panel = Hud.shrinePanel
+	Hud.shrinePanel = nil
+	Hud.shrineLabel = nil
+	if panel ~= nil then
+		panel:Destroy()
+	end
+end
+
+Hud.mountShrineBuff()
+function Hud.watchShrineAttribute(name: string)
+	Hud.track(player:GetAttributeChangedSignal(name):Connect(function()
+		Hud.refreshShrineBuff()
+	end))
+end
+Hud.watchShrineAttribute("ShrineAtkMult")
+Hud.watchShrineAttribute("ShrineMoveSpeedBonus")
+Hud.watchShrineAttribute("ShrineBuffUntilServer")
 
 function Hud.styleHudLabel(
 	name: string,
@@ -3573,6 +3660,7 @@ end
 
 Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 	Hud.applySkillTreeAttributes()
+	Hud.refreshShrineBuff()
 	expireSpecialGaugeGrace()
 	if dt ~= dt or dt < 0 then
 		dt = 0
@@ -3762,6 +3850,7 @@ local function cleanup()
 	end
 	cleaned = true
 	Hud.clearShieldWatch()
+	Hud.unmountShrineBuff()
 	player:SetAttribute("CombatDodging", false)
 	shownDodging = false
 	local cleanupHumanoid = currentBody()

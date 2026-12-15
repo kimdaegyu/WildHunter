@@ -41,10 +41,10 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 | `Type` | enum | `number` / `string` / `boolean` | Validation type |
 | `Desc` | string | `Max players in 1F Lobby` | Designer note |
 
-*Initial required keys*: `LobbyMaxPlayers=12`, `LobbyPlotCenterDist=130`, `LobbyPlotSideLength=44`, `LobbyPlotDummyOffset=28`, `DungeonMaxPlayers=4`, `DungeonSizeStuds=500`, `DungeonFloorCount=15`, `HpScaleDownDelaySec=10`, `OfflineGoldCapHours=12`, `BigNumberMaxCap=1e250`, `InputBufferWindowSec=0.2`, `SoftAimMaxAngleDeg=30`, `SoftAimMaxDist=18`, `BaseCritMultiplier=1.5`, `BaseDodgeCooldownSec=1.2`, `DodgeIFrameStartSec=0.05`, `DodgeIFrameEndSec=0.32`, `DodgeDurationSec=0.45`, `DodgeMoveDist=11`.
+*Initial required keys*: `LobbyMaxPlayers=12`, `LobbyPlotCenterDist=130`, `LobbyPlotSideLength=50`, `LobbyPlotDummyOffset=34`, `DungeonMaxPlayers=4`, `DungeonSizeStuds=500`, `DungeonFloorCount=15`, `HpScaleDownDelaySec=10`, `OfflineGoldCapHours=12`, `BigNumberMaxCap=1e250`, `InputBufferWindowSec=0.2`, `SoftAimMaxAngleDeg=30`, `SoftAimMaxDist=18`, `BaseCritMultiplier=1.5`, `BaseDodgeCooldownSec=1.2`, `DodgeIFrameStartSec=0.05`, `DodgeIFrameEndSec=0.32`, `DodgeDurationSec=0.45`, `DodgeMoveDist=11`.
 
 *V1 Production keys (Phase 0+ — add to `ConstDataSheet.xlsx` when Phase 1/2 tasks land)*:
-- **Training Dummy Auto-Train**: `DummyAutoRadiusStuds=5`, `DummyExitOffsetRightStuds=5`, `DummyAutoAttackIntervalSec=0.85`
+- **Training Dummy Auto-Train**: `DummyAutoRadiusStuds=6`, `DummyExitOffsetRightStuds=8`, `DummyAutoAttackIntervalSec=0.85`
 - **Capture Cage Carry & Inventory**: `CageCarryAutoReturnDelaySec=2.5`, `CageInventoryMaxSlots=20`
 - **Lobby Drop Broadcast**: `LobbyDropBroadcastMinGrade=4` *(4 = Legendary, 5 = Mythic)*
 - **Dismantle (분해) Refund Ratios**: `MonsterDismantleGoldSec=120` *(refunds `PenGoldPerSec × Grade.PenGoldMult × 120` Gold)*, `EquipDismantleGoldRatio=0.35`, `EquipDismantleMatRatio=0.50`, `AccessoryDismantleBaseGold=250` *(scaled by `Grade.EquipStatMult` and floor tier)*

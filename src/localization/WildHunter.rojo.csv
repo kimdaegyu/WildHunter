@@ -122,6 +122,13 @@ Dungeon.OpenMenu.Btn,Dungeons,,,던전
 Dungeon.LockedLv.Label,Requires Lv.{level},,,헌터 Lv.{level} 필요
 Dungeon.FloorFull.Label,Full ({count}/{max}),,,만원 ({count}/{max})
 Dungeon.PlayersCount.Label,{count}/{max} Hunters,,,{count}/{max} 헌터
+Dungeon.StartSolo.Btn,Solo,,,솔로 시작
+Dungeon.StartParty.Btn,Party,,,파티 시작
+Dungeon.HostMaster.Label,Master: {name},,,방장: {name}
+Dungeon.PartyInBattle.Tag,Boss Battle,,,보스전 중
+Dungeon.OpenParty.Btn,Open Party,,,파티 공개
+Dungeon.PartyOpen.Badge,Party Open,,,파티 공개중
+Dungeon.ClearReturn.Banner,Boss Defeated! Returning to Lobby in {sec}s,,,보스 처치! {sec}초 후 마을로 귀환합니다
 Boss.Hud.Stun,Stun,,,기절
 Boss.Hud.Knockdown,Down,,,다운
 Boss.Hud.PartBreak,Parts,,,부위 파괴
@@ -361,6 +368,10 @@ Loot.GoldGain,+{amount} Gold,,,+{amount} 골드
 Loot.CageDrop,{name} Captured!,,,{name} 획득!
 Boss.Reward.Title,BOSS CLEAR REWARDS,,,보스 처치 보상
 Combat.Shield.Label,Shield +{amount},,,보호막 +{amount}
+Combat.ShrineBuff.Label,Shrine +{atk}% ATK / +{spd}% SPD ({sec}s),,,제단 버프 공격+{atk}% · 이속+{spd}% ({sec}초)
+Dungeon.Shrine.Name,Buff Shrine,,,버프 제단
+Dungeon.Shrine.Used,Shrine Activated,,,활성화 완료
+Prompt.ActivateShrine,Activate Shrine,,,버프 받기
 Loot.GearDrop,[{grade}] {name},,,[{grade}] {name}
 Loot.BagFull,Equipment Bag Full!,,,장비 가방 가득 참!
 Loot.FieldDropTitle,Rare Gear Obtained,,,희귀 장비 획득

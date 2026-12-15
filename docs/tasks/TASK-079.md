@@ -3,7 +3,7 @@
 - **Owner**: Cursor (Implementation) / Antigravity (Spec & Review)
 - **Recommended Cursor Model**: `Grok 4.7 High`
 - **Fallback Escalation**: Escalate to `Claude Sonnet 5.5` only if `Grok 4.7 High` fails verification after 1 retry on a complex runtime bug.
-- **Status**: TODO
+- **Status**: DONE
 - **Pillar**: HackAndSlash / BossAction
 
 ## 1. Goal (1-2 sentences)
@@ -85,10 +85,11 @@ Rules & edge cases:
    - Otherwise returns `(math.clamp(finiteOr(atkMult, 1), 1, 2), math.clamp(finiteOr(moveSpeedBonus, 0), 0, 0.5), math.max(0, untilServer - nowServer))`.
 
 ### 4.2 Server Shrine Landmark & Attribute Replication (`DungeonRuntimeAdapter.luau` & `CombatRuntimeAdapter.luau`)
+*(Note: `DungeonRuntimeAdapter.luau` currently has ~177 main-chunk locals out of Luau's 200 limit — place new shrine helpers such as `Present.buildBuffShrine`, `Present.clearShrineBuff`, and `Present.applyShrineBuff` on the `Present` table so main-chunk locals stay <= 179.)*
 1. **3D Shrine Build (`DungeonRuntimeAdapter.luau`)**:
-   - Store `shrineState: DungeonShrineRules.ShrineState`, `shrineCrystal: BasePart?`, `shrineLight: PointLight?`, `shrinePrompt: ProximityPrompt?`, `shrineLabel: TextLabel?` on `FloorVisual`.
-   - In `buildZoneLandmarks(visual, hasTerrainFloor)`:
-     - Check whether the floor's `sideFeatures` includes a `"BuffShrine"` entry (or default to `visual.layout.rightShrinePos` if `sideFeatures` is present).
+   - Store `shrineState: DungeonShrineRules.ShrineState`, `shrineCrystal: BasePart?`, `shrineLight: PointLight?`, `shrinePrompt: ProximityPrompt?`, `shrineLabel: TextLabel?` on `FloorVisual` (init `shrineState = DungeonShrineRules.createInitial()` in `buildFloor`).
+   - Call `Present.buildBuffShrine(visual)` from `buildZoneLandmarks(visual, hasTerrainFloor)`:
+     - Check whether `floorCfg.sideFeatures` includes a `"BuffShrine"` entry (or place at `visual.layout.rightShrinePos` whenever `visual.layout.rightShrinePos ~= nil`).
      - Place `PrefabRegistry.clone("Prop_DungeonBuffShrine", "Landmark")` at `CFrame.new(pos.x, deckY, pos.z)`, or build a clean whitebox stone pedestal + floating neon gold crystal (`Color = C.GOLD`, `PointLight`) when no prefab is present.
      - Attach stud `BillboardGui` (`UDim2.fromScale(10, 2.4)`, `LocalizationKeys.Dungeon_Shrine_Name`) and `ProximityPrompt` (`E`, `MaxActivationDistance = 14`, `LocalizationKeys.Prompt_ActivateShrine`).
 2. **Activation & Party Buff Broadcast**:
@@ -100,20 +101,22 @@ Rules & edge cases:
        - Disable `shrinePrompt.Enabled = false`, dim `shrineCrystal` (`Material = Enum.Material.SmoothPlastic`, `Color = C.STONE_COLOR`, `shrineLight.Enabled = false`), update `shrineLabel` to `LocalizationKeys.Dungeon_Shrine_Used`.
        - Compute `untilServer = Workspace:GetServerTimeNow() + data.buffShrineDurationSec`.
        - For every member `uid` in `world.memberOwner` where `ownerId == visual.ownerUserId`: set Player attributes `ShrineAtkMult = result.buff.atkMult`, `ShrineMoveSpeedBonus = result.buff.moveSpeedBonus`, `ShrineBuffUntilServer = untilServer`.
-   - Clear attributes helper `clearShrineBuff(player)` (`ShrineAtkMult = 1`, `ShrineMoveSpeedBonus = 0`, `ShrineBuffUntilServer = 0`): call on `tryLeave`, `forgetPlayer`, `onDied`, instance dissolve, and `Players.PlayerAdded` init.
+   - Clear attributes helper `Present.clearShrineBuff(player)` (`ShrineAtkMult = 1`, `ShrineMoveSpeedBonus = 0`, `ShrineBuffUntilServer = 0`): call on `tryLeave`, `forgetPlayer`, `onDied`, `ClearReturnExpired` dissolve, `tryEnter` prior-instance dissolve/switch, and `Players.PlayerAdded` init.
 3. **Server Attack Damage Hook (`CombatRuntimeAdapter.luau`)**:
-   - In `resolveCombatEquipmentStats` (or right before passing `equipmentStats` into `CombatSessionDomain.validateAndResolveHit` for field mobs and boss hits):
+   - In `onHitBoss` (right before `CheatRuntimeAdapter.resolveDealtDamage(player.UserId, ...)`) and `onHitFieldMobs` (right before `CheatRuntimeAdapter.resolveDealtDamage(player.UserId, ...)`):
      - Call `local shrineAtkMult = DungeonShrineRules.resolveActiveMultipliers(player:GetAttribute("ShrineAtkMult"), player:GetAttribute("ShrineMoveSpeedBonus"), player:GetAttribute("ShrineBuffUntilServer"), Workspace:GetServerTimeNow())`.
-     - If `shrineAtkMult > 1`, clone `equipmentStats` (never mutate cached table!) and multiply `totalDamage *= shrineAtkMult` (and when `equipmentStats == nil`, pass a scaled attack override or multiply resolved hit damage before applying to mob/boss — keep Training Dummy in Lobby excluded since shrine buff is cleared on leaving dungeon).
+     - Pass `result.damage * shrineAtkMult` into `CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult)`.
+     - This cleanly scales both geared and starter (`equipmentStats == nil`) hunters without mutating any cached equipment table, and leaves Lobby `onHitDummy` / `onHitLobbyPlayer` untouched.
 
 ### 4.3 Client MoveSpeed & Buff Pill (`CombatController.client.luau`)
+*(Store `DungeonShrineRules` on `C` and shrine UI handles/functions on `Hud` so `CombatController.client.luau` stays well under Luau's 200 local limit.)*
 1. **WalkSpeed Integration**:
-   - Inside the existing WalkSpeed calculation (`humanoid.WalkSpeed = 16 * (...)`):
-     - Call `local _, shrineMoveBonus = DungeonShrineRules.resolveActiveMultipliers(player:GetAttribute("ShrineAtkMult"), player:GetAttribute("ShrineMoveSpeedBonus"), player:GetAttribute("ShrineBuffUntilServer"), Workspace:GetServerTimeNow())`.
+   - Inside the existing WalkSpeed calculation (`humanoid.WalkSpeed = 16 * (moveMult + nonCombatBonus + hasteBonus)`):
+     - Call `local _, shrineMoveBonus = C.DungeonShrineRules.resolveActiveMultipliers(player:GetAttribute("ShrineAtkMult"), player:GetAttribute("ShrineMoveSpeedBonus"), player:GetAttribute("ShrineBuffUntilServer"), Workspace:GetServerTimeNow())`.
      - Add `shrineMoveBonus` into the multiplier sum: `16 * (moveMult + nonCombatBonus + hasteBonus + shrineMoveBonus)`.
 2. **Compact Shrine Buff Badge**:
-   - Mount a compact gold-bordered pill inside `WildHunterCombatHud` (`ResponsiveCanvas`) directly above the `TempShield` slot (or cleanly anchored top-center below BossHud / above BottomHotbar without overlapping `TempShield` when both are visible: e.g. centered at `y = 1, -(C.HUD.bottomMargin + C.HUD.hotbarHeight + 46)`, size `360 × 30`, `Visible = false` when inactive).
-   - Displays `LocalizationKeys.Combat_ShrineBuff_Label` (`Shrine Buff +25% ATK / +20% SPD ({sec}s)` / `제단 버프 공격+25% · 이속+20% ({sec}초)`), updates countdown while active, hides automatically at `<= 0`s, and cleans up on `cleanup()`.
+   - Mount `Hud.mountShrineBuff()` inside `WildHunterCombatHud` (`ResponsiveCanvas`) directly above `ShieldPanel` (`AnchorPoint = Vector2.new(0.5, 1)`, `Position = UDim2.new(0.5, 0, 1, -(C.HUD.bottomMargin + C.HUD.hotbarHeight + 46))`, `Size = UDim2.fromOffset(360, 30)`, `Visible = false` when inactive) so it never overlaps `ShieldPanel` (`bottomMargin + hotbarHeight + 8`, height `30`) or the bottom-right mobile touch pad.
+   - Displays `LocalizationKeys.Combat_ShrineBuff_Label` (`Shrine +{atk}% ATK / +{spd}% SPD ({sec}s)` / `제단 버프 공격+{atk}% · 이속+{spd}% ({sec}초)`), refreshes on `ShrineAtkMult`/`ShrineMoveSpeedBonus`/`ShrineBuffUntilServer` attribute changes and ticks smoothly every frame/interval while active, hides automatically at `<= 0`s, and cleans up on `cleanup()`.
 3. **Localization (`src/localization/WildHunter.csv`)**:
    - Add EN (`Source`) + KO (`ko`) rows:
      - `Dungeon.Shrine.Name`: `Buff Shrine` / `버프 제단`
@@ -123,20 +126,27 @@ Rules & edge cases:
    - Run `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1`.
 
 ## 5. Acceptance Criteria (Automated Tests Only)
-- [ ] `tests/unit/DungeonShrineRules.spec.luau` verifies:
+- [x] `tests/unit/DungeonShrineRules.spec.luau` verifies:
   1. First `activate` succeeds with exact `atkMult = 1.25`, `moveSpeedBonus = 0.20`, `expiresAt = now + 60`, and does not mutate input state.
   2. Second `activate` is rejected with `"AlreadyActivated"`.
   3. `resolveActiveMultipliers` returns active clamped multipliers before expiry, and `(1, 0, 0)` at/after expiry or on `nil`/`NaN`/`Inf` attributes.
   4. Excessive inputs are safely clamped (`atkMult <= 2.0`, `moveSpeedBonus <= 0.50`).
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1` and `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` both exit 0 (`stylua` + `selene` + all Lune tests + localization audit).
-- [ ] Zero Roblox engine globals inside `Shared/Rules/DungeonShrineRules.luau`.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1` and `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` both exit 0 (`stylua` + `selene` + all Lune tests + localization audit).
+- [x] Zero Roblox engine globals inside `Shared/Rules/DungeonShrineRules.luau`.
+
+## 7. Completion Note
+- **Done**: `2026-12-15`, `Grok 4.7 High`. `verify.ps1` `PASS 572/572 (73 files)`. Localization `372 -> 376 keys`.
+- Pure `DungeonShrineRules` activates once (`atkMult = 1.25`, `moveSpeedBonus = 0.20`, `expiresAt = now + 60`), rejects a second activation and a non-finite clock or non-positive duration, and clamps excess bonuses to `atkMult <= 2` and `moveSpeedBonus <= 0.5`. `resolveActiveMultipliers` returns `(1, 0, 0)` at or after expiry and on nil/NaN/Inf timestamps.
+- `Present.buildBuffShrine` places `Prop_DungeonBuffShrine` (whitebox gold crystal fallback) at `layout.rightShrinePos`. One activation broadcasts `ShrineAtkMult`, `ShrineMoveSpeedBonus`, and `ShrineBuffUntilServer` to current instance members. Attributes clear on leave, death, dissolve, floor switch, join, PlayerAdded, and expiry. Adapter main-chunk locals are 178.
+- Field damage is `onHitMobs` (the field-mob hit path named `onHitFieldMobs` in the ticket) and `onHitBoss`, both before `resolveDealtDamage`. Lobby dummy and PVP hits are unchanged. WalkSpeed adds `ShrineMoveSpeedBonus`, and `Hud.mountShrineBuff` sits 8px above `ShieldPanel`.
+- Out of scope files were not edited (Excel sheets, `FieldMobDomain`, `DungeonRuntimeDomain`, `DungeonHudController`). `docs/ARCHITECTURE.md` already described this contract.
 
 ## 6. Cursor Handoff Prompt (Copy & Paste)
 > Select model: **`Grok 4.7 High`**
 ```text
 Read docs/tasks/TASK-079.md and implement strictly within its Scope & Files and Data Contracts.
 Do NOT modify anything listed under Out of Scope (no Excel sheets, FieldMobDomain, DungeonRuntimeDomain, or DungeonHudController edits).
-Create pure DungeonShrineRules + unit tests, spawn the one-time Right-lane Buff Shrine at layout.rightShrinePos in DungeonRuntimeAdapter, apply active ShrineAtkMult in CombatRuntimeAdapter and ShrineMoveSpeedBonus + countdown badge in CombatController without colliding with TempShield or the bottom-right mobile touch pad.
+Create pure DungeonShrineRules + unit tests, spawn the one-time Right-lane Buff Shrine at layout.rightShrinePos via Present methods in DungeonRuntimeAdapter (keep main-chunk locals <= 179 and clear shrine attributes on leave/death/dissolve/switch/join), multiply result.damage * shrineAtkMult in CombatRuntimeAdapter's onHitBoss & onHitFieldMobs before CheatRuntimeAdapter.resolveDealtDamage (leaving Lobby Dummy/PVP untouched), and wire ShrineMoveSpeedBonus + Hud.mountShrineBuff above ShieldPanel in CombatController without colliding with TempShield or the bottom-right mobile touch pad.
 After updating src/localization/WildHunter.csv, run `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1`.
 Then run `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` until exit 0, update TASK-079.md (Status -> DONE + Completion Note) and Section 6 of docs/CURSOR_SOLO_PROTOCOL.md, and report changed files and test summary concisely.
 ```

@@ -766,13 +766,8 @@ return function(t: any)
 		assert.equal(starterRemains, true)
 		assert.truthy(DataConfig.check(state.profile))
 
-		local leftOk, left = DungeonRuntimeDomain.leaveBossZone(state.world, dungeon, 1, state.now)
-		if not leftOk or type(left) ~= "table" then
-			fail("leave boss", left)
-		end
+		state.world = DungeonRuntimeDomain.leaveFloor(state.world, dungeon, 1, state.now)
 		state.now += 30
-		local respawned = DungeonRuntimeDomain.stepFloor(left, dungeon, 1, state.now, 30, {}, zeroRng)
-		state.world = respawned
 		defeatBoss()
 		assert.truthy(state.bossKills >= 2)
 

@@ -112,6 +112,9 @@ return function(t: any)
 		assert.equal(floorState.boss.maxHp, 4500)
 		assert.equal(floorState.session.bossScaling.baseMaxHp, 4500)
 		assert.equal(floorState.bossRespawnAt, nil)
+		assert.equal(floorState.bossCleared, false)
+		assert.equal(floorState.clearReturnAt, nil)
+		assert.equal(floorState.bossResetSeq, 0)
 		assert.equal(floorState.boss.parts.Tail.threshold, 1125)
 		assert.falsy(floorState.boss.parts.Tail.broken)
 		assert.equal(floorState.session.fieldMobScaling.baseMaxHp, 120)
@@ -198,47 +201,87 @@ return function(t: any)
 		assertUntouched(world, fullBefore)
 	end)
 
-	t.test("locks the arena on entry and keeps outsiders and participants inside", function()
+	t.test("keeps the arena open on entry and seals it only when the boss aggros", function()
 		local entered = mustWorld(enter(DungeonRuntimeDomain.createWorld(data), 1, 1, 1, 0))
 		local zoned = mustWorld(DungeonRuntimeDomain.enterBossZone(entered, data, 1, 0))
-		assert.truthy(zoned.floors[1].session.barrierActive)
-		assert.truthy(zoned.floors[1].session.bossEncounterActive)
-		assert.truthy(zoned.floors[1].session.encounterParticipants[1])
+		assert.truthy(zoned.floors[1].session.bossZonePlayers[1])
+		assert.falsy(zoned.floors[1].session.barrierActive)
+		assert.falsy(zoned.floors[1].session.bossEncounterActive)
+		assert.equal(next(zoned.floors[1].session.encounterParticipants), nil)
 		assert.equal(zoned.floors[1].boss.phase, "Idle")
 		assert.equal(zoned.floors[1].boss.hp, 4500)
 
 		local withSecond = mustWorld(enter(zoned, 2, 1, 1, 0))
-		local blockedOk, blockedReason = DungeonRuntimeDomain.enterBossZone(withSecond, data, 2, 0)
-		assert.falsy(blockedOk)
-		assert.equal(blockedReason, "BarrierLocked")
-		assert.falsy(withSecond.floors[1].session.bossZonePlayers[2])
+		local secondZoned = mustWorld(DungeonRuntimeDomain.enterBossZone(withSecond, data, 2, 0))
+		assert.falsy(secondZoned.floors[1].session.barrierActive)
+		assert.truthy(secondZoned.floors[1].session.bossZonePlayers[2])
+		local leftOk, left = DungeonRuntimeDomain.leaveBossZone(secondZoned, data, 2, 0)
+		assert.truthy(leftOk)
+		assert.falsy(left.floors[1].session.bossZonePlayers[2])
+		assert.truthy(left.floors[1].session.bossZonePlayers[1])
+		assert.falsy(left.floors[1].session.barrierActive)
 
 		local outsideOk, outsideReason = DungeonRuntimeDomain.enterBossZone(entered, data, 9, 0)
 		assert.falsy(outsideOk)
 		assert.equal(outsideReason, "NotInDungeon")
 
-		local leaveOk, leaveReason = DungeonRuntimeDomain.leaveBossZone(zoned, data, 1, 0)
-		assert.falsy(leaveOk)
-		assert.equal(leaveReason, "BarrierLocked")
-		assert.truthy(zoned.floors[1].session.bossZonePlayers[1])
+		local decoy, decoyEvents = DungeonRuntimeDomain.stepFloor(left, data, 1, 1, 0, {
+			{ userId = 99, distance = 10, alive = true },
+		}, zeroRng)
+		assert.equal(#decoyEvents, 0)
+		assert.falsy(decoy.floors[1].session.bossEncounterActive)
+
+		local far, farEvents = DungeonRuntimeDomain.stepFloor(decoy, data, 1, 2, 0, {
+			{ userId = 1, distance = 60, alive = true },
+		}, zeroRng)
+		assert.equal(#farEvents, 0)
+		assert.falsy(far.floors[1].session.barrierActive)
+		assert.falsy(far.floors[1].session.bossEncounterActive)
+
+		local near, nearEvents = DungeonRuntimeDomain.stepFloor(far, data, 1, 3, 0, {
+			{ userId = 1, distance = 40, alive = true },
+		}, zeroRng)
+		assert.equal(nearEvents[1].kind, "PatternStarted")
+		assert.truthy(near.floors[1].session.barrierActive)
+		assert.truthy(near.floors[1].session.bossEncounterActive)
+		assert.truthy(near.floors[1].session.encounterParticipants[1])
+		assert.falsy(near.floors[1].session.encounterParticipants[2])
+
+		local blockedOk, blockedReason = DungeonRuntimeDomain.enterBossZone(near, data, 2, 3)
+		assert.falsy(blockedOk)
+		assert.equal(blockedReason, "BarrierLocked")
+		local stayOk, stayReason = DungeonRuntimeDomain.leaveBossZone(near, data, 1, 3)
+		assert.falsy(stayOk)
+		assert.equal(stayReason, "BarrierLocked")
+		assert.truthy(near.floors[1].session.bossZonePlayers[1])
+	end)
+
+	t.test("seals the arena on a first strike inside the zone and rejects outside hits", function()
+		local entered = mustWorld(enter(DungeonRuntimeDomain.createWorld(data), 1, 1, 1, 0))
+		local zoned = mustWorld(DungeonRuntimeDomain.enterBossZone(entered, data, 1, 0))
+		local withSecond = mustWorld(enter(zoned, 2, 1, 1, 0))
+		local outsideHit = hit(withSecond, 2, 1, 80, 0, 0, 0, nil)
+		assert.falsy(outsideHit.accepted)
+		assert.equal(outsideHit.reason, "NotBossParticipant")
+		assert.equal(outsideHit.appliedHpDamage, 0)
+		assert.equal(withSecond.floors[1].boss.hp, 4500)
+		assert.falsy(withSecond.floors[1].session.barrierActive)
+
+		local landed = hit(withSecond, 1, 1, 80, 0, 0, 0, nil)
+		assert.truthy(landed.accepted)
+		assert.truthy(landed.appliedHpDamage > 0)
+		assert.truthy(landed.nextWorld.floors[1].session.barrierActive)
+		assert.truthy(landed.nextWorld.floors[1].session.bossEncounterActive)
+		assert.truthy(landed.nextWorld.floors[1].session.encounterParticipants[1])
+		assert.equal(landed.nextWorld.floors[1].boss.hp, 4500 - landed.appliedHpDamage)
 	end)
 
 	t.test("scales boss HP up immediately and down 10 seconds after a death or leave", function()
 		local fight = beginSolo(0)
-		local killed = hit(fight, 1, 0, 10000000, 0, 0, 0, nil)
-		assert.truthy(killed.bossKilled)
-		assert.falsy(killed.nextWorld.floors[1].session.barrierActive)
-		assert.truthy(killed.nextWorld.floors[1].session.bossZonePlayers[1])
+		fight.floors[1].boss.hp = 2250
+		fight.floors[1].session.bossScaling.currentHp = 2250
 
-		local respawned, respawnEvents = DungeonRuntimeDomain.stepFloor(killed.nextWorld, data, 1, 30, 0, {}, zeroRng)
-		assert.equal(respawnEvents[1].kind, "BossRespawned")
-		assert.equal(respawned.floors[1].boss.phase, "Idle")
-		assert.equal(respawned.floors[1].boss.hp, 4500)
-		assert.falsy(respawned.floors[1].session.bossEncounterActive)
-		respawned.floors[1].boss.hp = 2250
-		respawned.floors[1].session.bossScaling.currentHp = 2250
-
-		local joined = mustWorld(enter(respawned, 2, 1, 1, 1000))
+		local joined = mustWorld(enter(fight, 2, 1, 1, 1000))
 		joined = mustWorld(enter(joined, 3, 1, 1, 1000))
 		local beforeScale = clone(joined)
 		local scaled = mustWorld(DungeonRuntimeDomain.enterBossZone(joined, data, 2, 1000))
@@ -251,18 +294,27 @@ return function(t: any)
 		assert.near(scaling.currentHp, boss.hp)
 		assert.equal(scaling.effectivePlayerCount, 2)
 		assert.equal(scaling.pendingScaleDown, nil)
-		assert.truthy(scaled.floors[1].session.barrierActive)
-		assert.truthy(scaled.floors[1].session.encounterParticipants[1])
-		assert.truthy(scaled.floors[1].session.encounterParticipants[2])
+		assert.falsy(scaled.floors[1].session.barrierActive)
+		assert.falsy(scaled.floors[1].session.bossEncounterActive)
 
-		local lockedOk, lockedReason = DungeonRuntimeDomain.enterBossZone(scaled, data, 3, 1000)
+		local sealed, sealedEvents = DungeonRuntimeDomain.stepFloor(scaled, data, 1, 1000, 0, {
+			{ userId = 1, distance = 40, alive = true },
+			{ userId = 2, distance = 40, alive = true },
+		}, zeroRng)
+		assert.equal(sealedEvents[1].kind, "PatternStarted")
+		assert.truthy(sealed.floors[1].session.barrierActive)
+		assert.truthy(sealed.floors[1].session.encounterParticipants[1])
+		assert.truthy(sealed.floors[1].session.encounterParticipants[2])
+		assert.near(sealed.floors[1].boss.hp, 4500 * 1.7 * 0.5)
+
+		local lockedOk, lockedReason = DungeonRuntimeDomain.enterBossZone(sealed, data, 3, 1000)
 		assert.falsy(lockedOk)
 		assert.equal(lockedReason, "BarrierLocked")
-		local stayOk, stayReason = DungeonRuntimeDomain.leaveBossZone(scaled, data, 2, 1000)
+		local stayOk, stayReason = DungeonRuntimeDomain.leaveBossZone(sealed, data, 2, 1000)
 		assert.falsy(stayOk)
 		assert.equal(stayReason, "BarrierLocked")
 
-		local dead, destination = DungeonRuntimeDomain.onPlayerDeath(scaled, data, 2, 1000)
+		local dead, destination = DungeonRuntimeDomain.onPlayerDeath(sealed, data, 2, 1000)
 		assert.equal(destination, "BossEntrance")
 		assert.equal(dead.playerFloor[2], 1)
 		assert.truthy(dead.floors[1].session.dungeonPlayers[2])
@@ -286,10 +338,9 @@ return function(t: any)
 		assert.near(late.floors[1].boss.hp, 2250)
 		assert.equal(late.floors[1].session.bossScaling.pendingScaleDown, nil)
 		assert.equal(late.floors[1].session.bossScaling.effectivePlayerCount, 1)
-		assert.equal(late.floors[1].boss.phase, "Idle")
 		assert.near(dead.floors[1].boss.maxHp, 4500 * 1.7)
 
-		local left = DungeonRuntimeDomain.leaveFloor(scaled, data, 2, 1000)
+		local left = DungeonRuntimeDomain.leaveFloor(sealed, data, 2, 1000)
 		assert.equal(left.playerFloor[2], nil)
 		assert.falsy(left.floors[1].session.dungeonPlayers[2])
 		assert.equal(left.floors[1].threatByUserId[2], nil)
@@ -302,7 +353,7 @@ return function(t: any)
 		assert.near(leftLate.floors[1].boss.hp, 2250)
 	end)
 
-	t.test("applies all four damage channels, then respawns the boss on its timer", function()
+	t.test("applies all four damage channels, then clears the boss without respawning", function()
 		local fight = beginSolo(0)
 		local before = clone(fight)
 		local broken = hit(fight, 1, 1, 80, 250, 0, 1125, "Tail")
@@ -347,8 +398,9 @@ return function(t: any)
 		assert.deepEqual(killed.participantUserIds, { 1, 2 })
 		assert.equal(killed.nextWorld.floors[1].boss.phase, "Dead")
 		assert.equal(killed.nextWorld.floors[1].boss.hp, 0)
-		-- BossRespawnSec is 0 on the sheet, so the domain stamps respawn at the kill time until TASK-077.
-		assert.equal(killed.nextWorld.floors[1].bossRespawnAt, 12)
+		assert.equal(killed.nextWorld.floors[1].bossCleared, true)
+		assert.equal(killed.nextWorld.floors[1].bossRespawnAt, nil)
+		assert.equal(killed.nextWorld.floors[1].clearReturnAt, 22)
 		assert.falsy(killed.nextWorld.floors[1].session.barrierActive)
 		assert.falsy(killed.nextWorld.floors[1].session.bossEncounterActive)
 		assert.equal(next(killed.nextWorld.floors[1].session.encounterParticipants), nil)
@@ -361,41 +413,45 @@ return function(t: any)
 		assert.falsy(deadHit.accepted)
 		assert.equal(deadHit.reason, "BossDead")
 		assert.equal(deadHit.appliedHpDamage, 0)
-		local stranger = mustWorld(enter(killed.nextWorld, 4, 1, 1, 13))
-		local refused = hit(stranger, 4, 13, 10, 0, 0, 0, nil)
-		assert.equal(refused.reason, "BossDead")
+		local joinOk, joinReason = DungeonRuntimeDomain.joinInstance(killed.nextWorld, data, 4, 1, 1, 13)
+		assert.falsy(joinOk)
+		assert.equal(joinReason, "BossAlreadyCleared")
+		local created = mustWorld(enter(killed.nextWorld, 4, 1, 1, 13))
+		assert.equal(created.memberOwner[4], 4)
+		assert.falsy(created.floors[1].session.dungeonPlayers[4])
+		assert.equal(created.floors[1].boss.phase, "Dead")
+		assert.equal(created.floors[4].boss.phase, "Idle")
 		local missing = hit(fight, 99, 0, 10, 0, 0, 0, nil)
 		assert.equal(missing.reason, "NotInDungeon")
 		local bystander = mustWorld(enter(fight, 8, 1, 1, 0))
 		local sidelined = hit(bystander, 8, 0, 10, 0, 0, 0, nil)
 		assert.equal(sidelined.reason, "NotBossParticipant")
 
-		local earlyWorld, earlyEvents = DungeonRuntimeDomain.stepFloor(killed.nextWorld, data, 1, 11.99, 0, {
+		local earlyWorld, earlyEvents = DungeonRuntimeDomain.stepFloor(killed.nextWorld, data, 1, 21.99, 0, {
 			{ userId = 1, distance = 0, alive = true },
 		}, zeroRng)
 		assert.equal(#earlyEvents, 0)
 		assert.equal(earlyWorld.floors[1].boss.phase, "Dead")
-		assert.equal(earlyWorld.floors[1].bossRespawnAt, 12)
+		assert.equal(earlyWorld.floors[1].boss.hp, 0)
+		assert.equal(earlyWorld.floors[1].clearReturnAt, 22)
+		assert.equal(earlyWorld.floors[1].bossRespawnAt, nil)
 
-		local lateWorld, lateEvents = DungeonRuntimeDomain.stepFloor(killed.nextWorld, data, 1, 12, 0.5, {
+		local lateWorld, lateEvents = DungeonRuntimeDomain.stepFloor(killed.nextWorld, data, 1, 22, 0.5, {
 			{ userId = 1, distance = 0, alive = true },
 		}, zeroRng)
 		assert.equal(#lateEvents, 1)
-		assert.equal(lateEvents[1].kind, "BossRespawned")
+		assert.equal(lateEvents[1].kind, "ClearReturnExpired")
 		assert.equal(lateEvents[1].floor, 1)
-		assert.equal(lateWorld.floors[1].boss.phase, "Idle")
-		assert.equal(lateWorld.floors[1].boss.hp, 4500)
-		assert.equal(lateWorld.floors[1].boss.maxHp, 4500)
-		assert.falsy(lateWorld.floors[1].boss.parts.Tail.broken)
-		assert.equal(lateWorld.floors[1].boss.parts.Tail.threshold, 1125)
-		assert.equal(lateWorld.floors[1].boss.parts.Tail.accumulated, 0)
+		assert.equal(lateWorld.floors[1].boss.phase, "Dead")
+		assert.equal(lateWorld.floors[1].boss.hp, 0)
+		assert.equal(lateWorld.floors[1].clearReturnAt, nil)
 		assert.equal(lateWorld.floors[1].bossRespawnAt, nil)
-		assert.equal(lateWorld.floors[1].session.bossScaling.currentHp, 4500)
-		assert.falsy(lateWorld.floors[1].session.bossEncounterActive)
+		assert.truthy(lateWorld.floors[1].boss.parts.Tail.broken)
 
-		local relocked = mustWorld(DungeonRuntimeDomain.enterBossZone(lateWorld, data, 1, 12))
-		assert.truthy(relocked.floors[1].session.barrierActive)
-		assert.truthy(relocked.floors[1].session.encounterParticipants[1])
+		local again, againEvents = DungeonRuntimeDomain.stepFloor(lateWorld, data, 1, 42, 30, {}, zeroRng)
+		assert.equal(#againEvents, 0)
+		assert.equal(again.floors[1].boss.phase, "Dead")
+		assert.equal(again.floors[1].boss.hp, 0)
 	end)
 
 	t.test("resets the boss when the last hunter dies in the zone or leaves the floor", function()
@@ -413,6 +469,14 @@ return function(t: any)
 		assert.falsy(dead.floors[1].boss.parts.Tail.broken)
 		assert.equal(dead.floors[1].boss.parts.Tail.accumulated, 0)
 		assert.equal(dead.floors[1].threatByUserId[1], nil)
+		assert.equal(dead.floors[1].bossTargetUserId, nil)
+		assert.equal(dead.floors[1].bossRespawnAt, nil)
+		assert.equal(dead.floors[1].bossResetSeq, 1)
+		assert.equal(dead.floors[1].session.bossScaling.effectivePlayerCount, 1)
+		assert.equal(dead.floors[1].session.bossScaling.pendingScaleDown, nil)
+		assert.equal(dead.floors[1].session.bossScaling.maxHp, 4500)
+		assert.equal(dead.floors[1].session.bossScaling.currentHp, 4500)
+		assert.equal(next(dead.floors[1].patternCooldownUntil), nil)
 		assert.equal(dead.playerFloor[1], 1)
 		assert.truthy(dead.floors[1].session.dungeonPlayers[1])
 		assert.falsy(dead.floors[1].session.bossZonePlayers[1])
@@ -430,6 +494,19 @@ return function(t: any)
 		assert.equal(left.playerFloor[1], nil)
 		assert.equal(left.memberOwner[1], nil)
 		assert.equal(left.floors[1], nil)
+
+		local partnered = mustWorld(enter(cracked.nextWorld, 2, 1, 1, 4))
+		local departed = DungeonRuntimeDomain.leaveFloor(partnered, data, 1, 5)
+		assert.equal(departed.playerFloor[1], nil)
+		assert.equal(departed.playerFloor[2], 1)
+		assert.equal(departed.floors[1].bossResetSeq, 1)
+		assert.equal(departed.floors[1].boss.phase, "Idle")
+		assert.equal(departed.floors[1].boss.hp, 4500)
+		assert.equal(departed.floors[1].boss.maxHp, 4500)
+		assert.falsy(departed.floors[1].boss.parts.Tail.broken)
+		assert.falsy(departed.floors[1].session.barrierActive)
+		assert.equal(departed.floors[1].session.bossScaling.pendingScaleDown, nil)
+		assert.equal(departed.floors[1].threatByUserId[1], nil)
 	end)
 
 	t.test("picks a target and pattern, then fires hit markers on the pattern clock", function()
@@ -521,6 +598,9 @@ return function(t: any)
 
 	t.test("part breaks reward every encounter participant without counting as a kill", function()
 		local fight = beginSolo(0)
+		fight.floors[1].session.bossEncounterActive = true
+		fight.floors[1].session.barrierActive = true
+		fight.floors[1].session.encounterParticipants[1] = true
 		fight.floors[1].session.encounterParticipants[2] = true
 		local broken = hit(fight, 1, 1, 10, 0, 0, 1125, "Tail")
 		assert.truthy(broken.accepted)
@@ -621,5 +701,140 @@ return function(t: any)
 		assert.equal(dissolved.memberOwner[-2], nil)
 		assert.equal(dissolved.playerFloor[-1], nil)
 		assert.equal(dissolved.playerFloor[-2], nil)
+	end)
+
+	t.test("rescales unbroken part thresholds with party size and keeps break progress", function()
+		local fight = beginSolo(0)
+		fight.floors[1].boss.parts.Tail.accumulated = 500
+		local joined = mustWorld(enter(fight, 2, 1, 1, 1))
+		local scaled = mustWorld(DungeonRuntimeDomain.enterBossZone(joined, data, 2, 1))
+		local part = scaled.floors[1].boss.parts.Tail
+		local expected = math.max(1, math.floor(scaled.floors[1].boss.maxHp * 0.25 + 0.5))
+		assert.near(scaled.floors[1].boss.maxHp, 4500 * 1.7)
+		assert.equal(part.threshold, expected)
+		assert.falsy(part.broken)
+		assert.near(part.accumulated / part.threshold, 500 / 1125, 1e-6)
+
+		local brokenFight = beginSolo(0)
+		brokenFight.floors[1].boss.parts.Tail.accumulated = 1125
+		brokenFight.floors[1].boss.parts.Tail.broken = true
+		local brokenJoined = mustWorld(enter(brokenFight, 2, 1, 1, 1))
+		local brokenScaled = mustWorld(DungeonRuntimeDomain.enterBossZone(brokenJoined, data, 2, 1))
+		assert.equal(brokenScaled.floors[1].boss.parts.Tail.threshold, 1125)
+		assert.equal(brokenScaled.floors[1].boss.parts.Tail.accumulated, 1125)
+		assert.truthy(brokenScaled.floors[1].boss.parts.Tail.broken)
+	end)
+
+	t.test("respawns only a boss that was not cleared when a legacy timer elapses", function()
+		local fight = beginSolo(0)
+		fight.floors[1].boss.phase = "Dead"
+		fight.floors[1].boss.hp = 0
+		fight.floors[1].bossCleared = false
+		fight.floors[1].bossRespawnAt = 5
+		local early, earlyEvents = DungeonRuntimeDomain.stepFloor(fight, data, 1, 4.9, 0, {}, zeroRng)
+		assert.equal(#earlyEvents, 0)
+		assert.equal(early.floors[1].boss.phase, "Dead")
+
+		local late, lateEvents = DungeonRuntimeDomain.stepFloor(fight, data, 1, 5, 0, {}, zeroRng)
+		assert.equal(lateEvents[1].kind, "BossRespawned")
+		assert.equal(late.floors[1].boss.phase, "Idle")
+		assert.equal(late.floors[1].boss.hp, 4500)
+		assert.equal(late.floors[1].bossRespawnAt, nil)
+
+		local cleared = beginSolo(0)
+		cleared.floors[1].boss.phase = "Dead"
+		cleared.floors[1].boss.hp = 0
+		cleared.floors[1].bossCleared = true
+		cleared.floors[1].bossRespawnAt = 5
+		cleared.floors[1].clearReturnAt = 30
+		local held, heldEvents = DungeonRuntimeDomain.stepFloor(cleared, data, 1, 5, 0, {}, zeroRng)
+		assert.equal(#heldEvents, 0)
+		assert.equal(held.floors[1].boss.phase, "Dead")
+		assert.equal(held.floors[1].bossRespawnAt, 5)
+	end)
+
+	t.test("starts a party floor as solo and opens it during a boss barrier", function()
+		local solo = mustWorld(
+			DungeonRuntimeDomain.createInstance(DungeonRuntimeDomain.createWorld(data), data, 21, 1, 2, 2, 0, "Solo")
+		)
+		assert.equal(solo.floors[21].entryMode, "Solo")
+		assert.equal(solo.floors[21].session.maxPlayers, 1)
+		local rejectedOk, rejected = DungeonRuntimeDomain.joinInstance(solo, data, 22, 21, 2, 1)
+		assert.falsy(rejectedOk)
+		assert.equal(rejected, "SoloInstance")
+
+		local explicit = mustWorld(
+			DungeonRuntimeDomain.createInstance(DungeonRuntimeDomain.createWorld(data), data, 31, 1, 2, 2, 0, "Party")
+		)
+		assert.equal(explicit.floors[31].entryMode, "Party")
+		assert.equal(explicit.floors[31].session.maxPlayers, 4)
+
+		solo.floors[21].session.barrierActive = true
+		local opened = mustWorld(DungeonRuntimeDomain.openInstanceToParty(solo, data, 21))
+		assert.equal(solo.floors[21].entryMode, "Solo")
+		assert.equal(solo.floors[21].session.maxPlayers, 1)
+		assert.truthy(solo.floors[21].session.barrierActive)
+		assert.equal(opened.floors[21].entryMode, "Party")
+		assert.equal(opened.floors[21].session.maxPlayers, 4)
+		assert.truthy(opened.floors[21].session.barrierActive)
+
+		local joined = mustWorld(DungeonRuntimeDomain.joinInstance(opened, data, 22, 21, 2, 1))
+		assert.equal(joined.memberOwner[22], 21)
+		assert.equal(joined.playerFloor[22], 2)
+		assert.equal(flagCount(joined.floors[21].session.dungeonPlayers), 2)
+
+		local again = mustWorld(DungeonRuntimeDomain.openInstanceToParty(opened, data, 21))
+		assert.equal(again.floors[21].entryMode, "Party")
+		assert.equal(again.floors[21].session.maxPlayers, 4)
+		again.floors[21].session.maxPlayers = 1
+		assert.equal(opened.floors[21].session.maxPlayers, 4)
+	end)
+
+	t.test("rejects opening a solo floor, a non-owner, or a cleared boss to party", function()
+		local soloSheet = clone(data)
+		soloSheet.floorsByNumber[1].entryMode = "Solo"
+		soloSheet.floorList[1].entryMode = "Solo"
+		local b1 = mustWorld(
+			DungeonRuntimeDomain.createInstance(
+				DungeonRuntimeDomain.createWorld(soloSheet),
+				soloSheet,
+				4,
+				1,
+				1,
+				1,
+				0,
+				"Party"
+			)
+		)
+		assert.equal(b1.floors[4].entryMode, "Solo")
+		assert.equal(b1.floors[4].session.maxPlayers, 1)
+		local floorOk, floorReason = DungeonRuntimeDomain.openInstanceToParty(b1, soloSheet, 4)
+		assert.falsy(floorOk)
+		assert.equal(floorReason, "PartyNotSupported")
+		assert.equal(b1.floors[4].entryMode, "Solo")
+
+		local strangerOk, strangerReason = DungeonRuntimeDomain.openInstanceToParty(b1, soloSheet, 5)
+		assert.falsy(strangerOk)
+		assert.equal(strangerReason, "NotInstanceOwner")
+
+		local party = mustWorld(
+			DungeonRuntimeDomain.createInstance(DungeonRuntimeDomain.createWorld(data), data, 21, 1, 2, 2, 0, "Solo")
+		)
+		local opened = mustWorld(DungeonRuntimeDomain.openInstanceToParty(party, data, 21))
+		local joined = mustWorld(DungeonRuntimeDomain.joinInstance(opened, data, 22, 21, 2, 1))
+		local memberOk, memberReason = DungeonRuntimeDomain.openInstanceToParty(joined, data, 22)
+		assert.falsy(memberOk)
+		assert.equal(memberReason, "NotInstanceOwner")
+		assert.equal(joined.floors[21].entryMode, "Party")
+
+		local cleared = mustWorld(
+			DungeonRuntimeDomain.createInstance(DungeonRuntimeDomain.createWorld(data), data, 41, 2, 2, 2, 0, "Solo")
+		)
+		cleared.floors[41].bossCleared = true
+		local clearedOk, clearedReason = DungeonRuntimeDomain.openInstanceToParty(cleared, data, 41)
+		assert.falsy(clearedOk)
+		assert.equal(clearedReason, "BossAlreadyCleared")
+		assert.equal(cleared.floors[41].entryMode, "Solo")
+		assert.equal(cleared.floors[41].session.maxPlayers, 1)
 	end)
 end

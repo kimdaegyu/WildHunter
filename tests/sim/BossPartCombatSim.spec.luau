@@ -315,6 +315,9 @@ return function(t: any)
 		end
 
 		local fight = enterSolo()
+		fight.floors[1].session.bossEncounterActive = true
+		fight.floors[1].session.barrierActive = true
+		fight.floors[1].session.encounterParticipants[1] = true
 		fight.floors[1].session.encounterParticipants[2] = true
 		local broken = DungeonRuntimeDomain.applyBossHit(fight, dungeon, {
 			userId = 1,
