@@ -177,6 +177,43 @@ Equip.Err.NoMats,Not enough Materials,,,재료가 부족합니다
 Equip.Err.NoSkillPoints,Not enough Skill Points,,,스킬 포인트가 부족합니다
 Equip.Err.Prereq,Unlock prerequisite skill first,,,선행 스킬을 먼저 습득하세요
 Equip.Err.ActionFailed,Action failed,,,요청을 처리할 수 없습니다
+Equip.Err.InventoryFull,Bag is full,,,가방이 가득 찼습니다
+Equip.Err.NothingToDismantle,Nothing to dismantle,,,분해할 장비가 없습니다
+Equip.Stat.Defense,Defense {value},,,방어력 {value}
+Equip.Stat.DefenseDr,{name} {value} ({dr} DR),,,{name} {value} ({dr} 경감)
+Equip.Stat.Summary,{name} {value},,,{name} {value}
+Equip.Stat.CritSummary,{name} {pct},,,{name} {pct}
+Equip.Stat.CritCapTag,MAX,,,최대
+Equip.Stage.Level,Lv.{level}/{max},,,Lv.{level}/{max}
+Equip.Stage.MaxPerk,MAX,,,최대
+Equip.Stage.Excess,+{n} Excess,,,+{n} 초과
+Equip.Affix.FixedTag,[Fixed],,,[고정]
+Equip.Affix.FixedLine,{tag} {name} {value},,,{tag} {name} {value}
+Equip.Affix.Line,{name} {value},,,{name} {value}
+Equip.Affix.Points,+{n},,,+{n}
+Equip.Bag.Capacity,{count} / {max},,,{count} / {max}
+Equip.Btn.Lock,Lock,,,잠금
+Equip.Btn.Unlock,Unlock,,,잠금 해제
+Equip.Btn.Dismantle,Dismantle,,,분해
+Equip.Btn.DismantleRare,Dismantle <= Rare,,,희귀 이하 분해
+Equip.Filter.All,All,,,전체
+Equip.Filter.Weapon,Weapon,,,무기
+Equip.Filter.Armor,Armor,,,방어구
+Equip.Filter.Accessory,Accessory,,,장신구
+Equip.Section.Stats,Combat Stats,,,전투 능력치
+Equip.Section.Stages,Staged Bonuses,,,단계 보너스
+Equip.Set.Pair,{name} 2/4,,,{name} 2/4
+Equip.Set.Full,{name} 4/4,,,{name} 4/4
+Equip.SkillBranch.Skill1,Skill 1 (E),,,스킬 1 (E)
+Equip.SkillBranch.Skill2,Skill 2 (R),,,스킬 2 (R)
+Equip.SkillBranch.Utility,Hunter Utility,,,헌터 유틸리티
+Equip.Skill.HunterReq,Hunter Lv.{level},,,헌터 Lv.{level}
+Equip.Toast.Dismantled,Dismantled {count} ({gold}G),,,{count}개 분해 ({gold}G)
+Equip.Detail.SelectHint,Select gear to inspect,,,장비를 선택하면 상세가 표시됩니다
+Equip.Detail.Meta,{grade} · {slot} · {lock},,,{grade} · {slot} · {lock}
+Equip.Detail.Unlocked,Unlocked,,,잠금 없음
+Equip.Badge.Locked,Locked,,,잠김
+Equip.Slot.Ring,Ring,,,반지
 Slot.Head,Head,,,머리
 Slot.Torso,Torso,,,몸통
 Slot.Shoulder,Shoulder,,,어깨

@@ -15,6 +15,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local CraftingRules = require(ReplicatedStorage.Shared.Rules.CraftingRules)
+local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SkillTreeRules = require(ReplicatedStorage.Shared.Rules.SkillTreeRules)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -26,7 +27,10 @@ local SoundManager = require(script.Parent.Systems.SoundManager)
 local TOAST_SECONDS = 2.5
 local CARD_SIZE = UDim2.fromOffset(188, 220)
 local ARMOR_SLOTS = { "Head", "Shoulder", "Torso", "Bracers", "Hands", "Belt", "Legs", "Feet" }
-local ACCESSORY_EQUIP_SLOTS = { "RingL", "RingR", "Earring", "Charm", "Necklace" }
+local ACCESSORY_EQUIP_SLOTS = { "Necklace", "Earring", "RingL", "RingR", "Charm" }
+local HEADER_HEIGHT = 152
+local INSPECTOR_HEIGHT = 210
+local INVENTORY_TOP = HEADER_HEIGHT + INSPECTOR_HEIGHT + 16
 local MATERIAL_IDS = { 101, 102, 105 }
 
 local SLOT_KEYS: { [string]: string } = {
@@ -45,6 +49,20 @@ local SLOT_KEYS: { [string]: string } = {
 	Necklace = LocalizationKeys.Slot_Necklace,
 }
 
+local STAT_NAME_KEYS: { [string]: string } = {
+	AttackPower = LocalizationKeys.Stat_AttackPower,
+	CritRate = LocalizationKeys.Stat_CritRate,
+	MaxHP = LocalizationKeys.Stat_MaxHP,
+	Defense = LocalizationKeys.Stat_Defense,
+	Focus = LocalizationKeys.Stat_Focus,
+	MoveSpeed = LocalizationKeys.Stat_MoveSpeed,
+	EvadeDistance = LocalizationKeys.Stat_EvadeDistance,
+	EnergyGain = LocalizationKeys.Stat_EnergyGain,
+	SkillHealBonus = LocalizationKeys.Stat_SkillHealBonus,
+	EnclosureGoldRate = LocalizationKeys.Stat_EnclosureGoldRate,
+	DummyMasteryRate = LocalizationKeys.Stat_DummyMasteryRate,
+}
+
 local SKILL_STAT_KEYS: { [string]: string } = {
 	Skill1Unlock = LocalizationKeys.SkillStat_Skill1Unlock,
 	Skill1MoveDistPct = LocalizationKeys.SkillStat_Skill1MoveDistPct,
@@ -61,11 +79,21 @@ local SKILL_STAT_KEYS: { [string]: string } = {
 }
 
 type TabId = "Gear" | "Craft" | "Skills"
+type GearCategory = "Weapon" | "Armor" | "Accessory"
+type GearFilter = "All" | GearCategory
+
+type AffixView = {
+	statKey: string,
+	value: number,
+	isFixed: boolean,
+}
 
 type OwnedWeapon = {
 	uid: string,
 	templateId: number,
 	gradeId: number,
+	affixes: { AffixView },
+	locked: boolean,
 }
 
 type OwnedArmor = {
@@ -73,6 +101,8 @@ type OwnedArmor = {
 	templateId: number,
 	slot: string,
 	gradeId: number,
+	affixes: { AffixView },
+	locked: boolean,
 }
 
 type OwnedAccessory = {
@@ -83,6 +113,17 @@ type OwnedAccessory = {
 	damage: number,
 	hp: number,
 	criRate: number,
+	affixes: { AffixView },
+	locked: boolean,
+}
+
+type StageView = {
+	totalPoints: number,
+	maxLevel: number,
+	effectiveLevel: number,
+	excessPoints: number,
+	effectValue: number,
+	maxPerkActive: boolean,
 }
 
 type TotalView = {
@@ -90,6 +131,21 @@ type TotalView = {
 	hp: number,
 	criRate: number,
 	activeSets: { [number]: number },
+	defense: number,
+	defenseDmgMult: number,
+	stages: { [string]: StageView },
+}
+
+type InspectItem = {
+	category: GearCategory,
+	uid: string,
+	templateId: number,
+	gradeId: number,
+	slot: string,
+	locked: boolean,
+	affixes: { AffixView },
+	legacyText: string,
+	title: string,
 }
 
 type Snapshot = {
@@ -112,12 +168,19 @@ type CraftedView = {
 	gradeId: number,
 }
 
+type DismantleView = {
+	dismantledUids: { string },
+	goldGained: number,
+}
+
 type SyncView = {
 	snapshot: Snapshot,
 	lastAction: string,
 	ok: boolean,
 	reason: string?,
 	crafted: CraftedView?,
+	dismantleResult: DismantleView?,
+	inventoryFull: boolean,
 }
 
 type TextArgs = { [string]: string | number }
@@ -166,6 +229,22 @@ for _, row in TableData.rows("GradeDataSheet") do
 	local key = row.NameKey
 	if id ~= nil and id == math.floor(id) and id > 0 and type(key) == "string" and key ~= "" then
 		gradeNameKeys[id] = key
+	end
+end
+
+local inventoryMaxTotal = 200
+local critRateCap = 0.80
+for _, row in TableData.rows("ConstDataSheet") do
+	if row.Key == "EquipInventoryMaxTotal" then
+		local parsed = tonumber(row.Value)
+		if parsed ~= nil and parsed >= 1 and parsed < math.huge then
+			inventoryMaxTotal = math.floor(parsed)
+		end
+	elseif row.Key == "CritRateCap" then
+		local parsed = tonumber(row.Value)
+		if parsed ~= nil and parsed > 0 and parsed <= 1 then
+			critRateCap = parsed
+		end
 	end
 end
 
@@ -251,6 +330,48 @@ local function numericMap(source: { [string]: number }): { [number]: number }
 	return result
 end
 
+local function readAffixes(value: unknown): { AffixView }
+	local list: { AffixView } = {}
+	if type(value) ~= "table" then
+		return list
+	end
+	for _, raw in value :: { any } do
+		if type(raw) == "table" then
+			local row = raw :: { [string]: any }
+			local amount = readFinite(row.value)
+			if type(row.statKey) == "string" and row.statKey ~= "" and amount ~= nil then
+				table.insert(list, {
+					statKey = row.statKey,
+					value = amount,
+					isFixed = row.isFixed == true,
+				})
+			end
+		end
+	end
+	return list
+end
+
+local function readStages(value: unknown): { [string]: StageView }
+	local result: { [string]: StageView } = {}
+	if type(value) ~= "table" then
+		return result
+	end
+	for key, raw in value :: { [any]: any } do
+		if type(key) == "string" and key ~= "" and type(raw) == "table" then
+			local row = raw :: { [string]: any }
+			result[key] = {
+				totalPoints = readNonNegative(row.totalPoints, 0),
+				maxLevel = readNonNegative(row.maxLevel, 0),
+				effectiveLevel = readNonNegative(row.effectiveLevel, 0),
+				excessPoints = readNonNegative(row.excessPoints, 0),
+				effectValue = readNonNegative(row.effectValue, 0),
+				maxPerkActive = row.maxPerkActive == true,
+			}
+		end
+	end
+	return result
+end
+
 local function readWeapons(value: unknown): { OwnedWeapon }
 	local list: { OwnedWeapon } = {}
 	if type(value) ~= "table" then
@@ -266,6 +387,8 @@ local function readWeapons(value: unknown): { OwnedWeapon }
 					uid = row.uid,
 					templateId = templateId,
 					gradeId = gradeId,
+					affixes = readAffixes(row.affixes),
+					locked = row.locked == true,
 				})
 			end
 		end
@@ -295,6 +418,8 @@ local function readArmors(value: unknown): { OwnedArmor }
 					templateId = templateId,
 					slot = row.slot,
 					gradeId = gradeId,
+					affixes = readAffixes(row.affixes),
+					locked = row.locked == true,
 				})
 			end
 		end
@@ -327,6 +452,8 @@ local function readAccessories(value: unknown): { OwnedAccessory }
 					damage = readNonNegative(row.damage, 0),
 					hp = readNonNegative(row.hp, 0),
 					criRate = readNonNegative(row.criRate, 0),
+					affixes = readAffixes(row.affixes),
+					locked = row.locked == true,
 				})
 			end
 		end
@@ -338,19 +465,31 @@ local function readStats(value: unknown): TotalView
 	local damage = 0
 	local hp = 0
 	local criRate = 0
+	local defense = 0
+	local defenseDmgMult = 1
 	local activeSets: { [number]: number } = {}
+	local stages: { [string]: StageView } = {}
 	if type(value) == "table" then
 		local row = value :: { [string]: any }
 		damage = readNonNegative(row.damage, 0)
 		hp = readNonNegative(row.hp, 0)
 		criRate = readNonNegative(row.criRate, 0)
+		defense = readNonNegative(row.defense, 0)
+		local multiplier = readFinite(row.defenseDmgMult)
+		if multiplier ~= nil then
+			defenseDmgMult = math.clamp(multiplier, 0, 1)
+		end
 		activeSets = readActiveSets(row.activeSets)
+		stages = readStages(row.stages)
 	end
 	return {
 		damage = damage,
 		hp = hp,
 		criRate = criRate,
 		activeSets = activeSets,
+		defense = defense,
+		defenseDmgMult = defenseDmgMult,
+		stages = stages,
 	}
 end
 
@@ -394,6 +533,25 @@ local function readCrafted(value: unknown): CraftedView?
 	}
 end
 
+local function readDismantle(value: unknown): DismantleView?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	local uids: { string } = {}
+	if type(row.dismantledUids) == "table" then
+		for _, uid in row.dismantledUids :: { any } do
+			if type(uid) == "string" and uid ~= "" then
+				table.insert(uids, uid)
+			end
+		end
+	end
+	return {
+		dismantledUids = uids,
+		goldGained = readNonNegative(row.goldGained, 0),
+	}
+end
+
 local function readSync(payload: unknown): SyncView?
 	if type(payload) ~= "table" then
 		return nil
@@ -412,6 +570,8 @@ local function readSync(payload: unknown): SyncView?
 		ok = body.ok == true,
 		reason = if type(body.reason) == "string" then body.reason else nil,
 		crafted = crafted,
+		dismantleResult = readDismantle(body.dismantleResult),
+		inventoryFull = body.inventoryFull == true,
 	}
 end
 
@@ -442,7 +602,11 @@ local function joinDot(parts: { string }): string
 end
 
 local function errorKey(reason: string?): string
-	if reason == "HunterLevelTooLow" then
+	if reason == "EquipmentInventoryFull" then
+		return LocalizationKeys.Equip_Err_InventoryFull
+	elseif reason == "NothingToDismantle" then
+		return LocalizationKeys.Equip_Err_NothingToDismantle
+	elseif reason == "HunterLevelTooLow" then
 		return LocalizationKeys.Equip_Err_LowLevel
 	elseif reason == "InsufficientGold" then
 		return LocalizationKeys.Equip_Err_NoGold
@@ -672,7 +836,10 @@ local canvas = ResponsiveCanvas.create(playerGui, "EquipmentHud", {
 local cleaned = false
 local toastToken = 0
 local activeTab: TabId = "Gear"
+local gearFilter: GearFilter = "All"
+local selectedGear: { category: GearCategory, uid: string }? = nil
 local latest = readSnapshot(nil)
+local refreshGear: () -> () = function() end
 local connections: { RBXScriptConnection } = {}
 local dynamicConnections: { RBXScriptConnection } = {}
 local liveCards: { GradeCard.GradeCardHandle } = {}
@@ -684,6 +851,11 @@ local textMuted = UITheme.color(UIThemeTokens.COLORS.TextMuted)
 local strokeColor = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
 local cardColor = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
 local insetColor = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
+local accentEmerald = UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
+local accentCrimson = UITheme.color(UIThemeTokens.COLORS.AccentCrimson)
+local accentAmber = UITheme.color(UIThemeTokens.COLORS.AccentAmber)
+local affixSky = UITheme.color("#7DD3FC")
+local affixGold = UITheme.color("#FACC15")
 
 local modal = ModalShell.create({
 	name = "EquipmentModal",
@@ -850,7 +1022,40 @@ local equippedScroll = makeScroll(gearPage, "Equipped", UDim2.fromOffset(0, 0), 
 addList(equippedScroll, 6)
 addPadding(equippedScroll, 8)
 
-local inventoryScroll = makeScroll(gearPage, "Inventory", UDim2.fromOffset(432, 0), UDim2.new(1, -432, 1, 0))
+local rightColumn = Instance.new("Frame")
+rightColumn.Name = "InventoryColumn"
+rightColumn.BackgroundTransparency = 1
+rightColumn.BorderSizePixel = 0
+rightColumn.Position = UDim2.fromOffset(432, 0)
+rightColumn.Size = UDim2.new(1, -432, 1, 0)
+rightColumn.Active = false
+rightColumn.Parent = gearPage
+
+local gearHeader = Instance.new("Frame")
+gearHeader.Name = "InventoryHeader"
+gearHeader.BackgroundTransparency = 1
+gearHeader.BorderSizePixel = 0
+gearHeader.Size = UDim2.new(1, 0, 0, HEADER_HEIGHT)
+gearHeader.Active = false
+gearHeader.Parent = rightColumn
+addList(gearHeader, 8)
+addPadding(gearHeader, 4)
+
+local gearInspector = Instance.new("Frame")
+gearInspector.Name = "DetailInspector"
+gearInspector.BackgroundColor3 = cardColor
+gearInspector.BorderSizePixel = 0
+gearInspector.Position = UDim2.fromOffset(0, HEADER_HEIGHT + 8)
+gearInspector.Size = UDim2.new(1, 0, 0, INSPECTOR_HEIGHT)
+gearInspector.Active = false
+gearInspector.ClipsDescendants = true
+gearInspector.Parent = rightColumn
+UITheme.applyCorner(gearInspector, UIThemeTokens.CORNERS.inset)
+addList(gearInspector, 4)
+addPadding(gearInspector, 8)
+
+local inventoryScroll =
+	makeScroll(rightColumn, "Inventory", UDim2.fromOffset(0, INVENTORY_TOP), UDim2.new(1, 0, 1, -INVENTORY_TOP))
 local inventoryGrid = Instance.new("UIGridLayout")
 inventoryGrid.CellSize = CARD_SIZE
 inventoryGrid.CellPadding = UDim2.fromOffset(8, 8)
@@ -859,10 +1064,10 @@ inventoryGrid.Parent = inventoryScroll
 addPadding(inventoryScroll, 8)
 
 local emptyLabel = makeLabel(
-	gearPage,
+	rightColumn,
 	"EmptyInventory",
-	UDim2.fromOffset(448, 16),
-	UDim2.new(1, -464, 0, 64),
+	UDim2.fromOffset(12, INVENTORY_TOP + 12),
+	UDim2.new(1, -24, 0, 48),
 	22,
 	Enum.TextXAlignment.Left
 )
@@ -988,17 +1193,19 @@ local function addSlotRow(
 	slotName: string,
 	itemText: string,
 	gradeId: number?,
-	onActivated: (() -> ())?
+	locked: boolean,
+	onSelect: (() -> ())?,
+	onUnequip: (() -> ())?
 )
 	local row: GuiObject
-	if onActivated ~= nil then
+	if onSelect ~= nil then
 		local button = Instance.new("TextButton")
 		button.AutoButtonColor = false
 		button.Text = ""
 		button.Font = Enum.Font.GothamBold
 		button.Active = true
 		row = button
-		trackDynamic(button.Activated:Connect(onActivated))
+		trackDynamic(button.Activated:Connect(onSelect))
 	else
 		local label = Instance.new("Frame")
 		label.Active = false
@@ -1006,23 +1213,64 @@ local function addSlotRow(
 	end
 	row.Name = "SlotRow"
 	row.LayoutOrder = order
-	row.Size = UDim2.new(1, -8, 0, 46)
+	row.Size = UDim2.new(1, -8, 0, 56)
 	row.ZIndex = 4
 	paintRow(row)
+	if gradeId ~= nil then
+		local style = UIThemeTokens.getGradeStyle(gradeId)
+		UITheme.applyStroke(row, UITheme.color(style.borderHex), UIThemeTokens.STROKES.gradeBorder, 0)
+	end
 	row.Parent = parent
 
 	local slotText =
-		makeLabel(row, "Slot", UDim2.fromOffset(10, 0), UDim2.new(0.34, -10, 1, 0), 22, Enum.TextXAlignment.Left)
+		makeLabel(row, "Slot", UDim2.fromOffset(10, 0), UDim2.new(0.28, -8, 1, 0), 20, Enum.TextXAlignment.Left)
 	slotText.Text = slotName
 	slotText.TextColor3 = textMuted
 
-	local nameText =
-		makeLabel(row, "Item", UDim2.new(0.34, 0, 0, 0), UDim2.new(0.66, -10, 1, 0), 22, Enum.TextXAlignment.Right)
+	local actionWidth = if onUnequip ~= nil then 128 else 0
+	local lockWidth = if locked then 78 else 0
+	if locked then
+		local lockBadge = makeLabel(
+			row,
+			"LockBadge",
+			UDim2.new(0.28, 0, 0, 0),
+			UDim2.fromOffset(74, 56),
+			20,
+			Enum.TextXAlignment.Left
+		)
+		lockBadge.Text = tr(LocalizationKeys.Equip_Badge_Locked)
+		lockBadge.TextColor3 = accentAmber
+	end
+
+	local nameText = makeLabel(
+		row,
+		"Item",
+		UDim2.new(0.28, lockWidth, 0, 0),
+		UDim2.new(0.72, -(lockWidth + actionWidth + 12), 1, 0),
+		20,
+		Enum.TextXAlignment.Left
+	)
 	nameText.Text = itemText
 	if gradeId ~= nil then
 		nameText.TextColor3 = UITheme.color(UIThemeTokens.getGradeStyle(gradeId).textHex)
 	else
 		nameText.TextColor3 = textMuted
+	end
+
+	if onUnequip ~= nil then
+		local unequip = PopButton.create({
+			name = "Unequip",
+			parent = row,
+			size = UDim2.fromOffset(120, 40),
+			position = UDim2.new(1, -6, 0.5, 0),
+			anchorPoint = Vector2.new(1, 0.5),
+			variant = "Neutral",
+			text = tr(LocalizationKeys.Equip_Btn_Unequip),
+			maxTextSize = 20,
+			minTextSize = 20,
+			onActivated = onUnequip,
+		})
+		rememberButton(unequip)
 	end
 end
 
@@ -1091,8 +1339,341 @@ local function addActionRow(
 	rememberButton(button)
 end
 
+local function statName(statKey: string): string
+	local key = STAT_NAME_KEYS[statKey]
+	if key == nil then
+		return ""
+	end
+	return tr(key)
+end
+
+local function formatAffixValue(line: EquipmentUiRules.SortedAffixLine): string
+	if line.kind == "Staged" then
+		return tr(LocalizationKeys.Equip_Affix_Points, {
+			n = math.floor(line.value + 0.5),
+		})
+	end
+	if line.isPercent then
+		return string.format("%.1f%%", math.clamp(line.value * 100, 0, 100))
+	end
+	return BigNumberRules.format(math.max(line.value, 0))
+end
+
+local function queueRefresh()
+	task.defer(function()
+		if not cleaned then
+			refreshGear()
+		end
+	end)
+end
+
+local function chooseGear(category: GearCategory, uid: string)
+	selectedGear = {
+		category = category,
+		uid = uid,
+	}
+	SoundManager.playCue("UiClick")
+	queueRefresh()
+end
+
+local function addPlainLine(parent: Instance, order: number, text: string, color: Color3)
+	local label =
+		makeLabel(parent, "StatLine", UDim2.fromOffset(0, 0), UDim2.new(1, -8, 0, 32), 22, Enum.TextXAlignment.Left)
+	label.LayoutOrder = order
+	label.Text = text
+	label.TextColor3 = color
+end
+
+local function addStageRow(order: number, row: EquipmentUiRules.StageDisplayRow)
+	local frame = Instance.new("Frame")
+	frame.Name = "StageRow"
+	frame.LayoutOrder = order
+	frame.Size = UDim2.new(1, -8, 0, 58)
+	frame.BackgroundTransparency = 1
+	frame.BorderSizePixel = 0
+	frame.Active = false
+	frame.Parent = equippedScroll
+
+	local name =
+		makeLabel(frame, "Name", UDim2.fromOffset(0, 0), UDim2.new(0.58, 0, 0, 28), 20, Enum.TextXAlignment.Left)
+	name.Text = statName(row.statKey)
+	local level =
+		makeLabel(frame, "Level", UDim2.new(0.58, 0, 0, 0), UDim2.new(0.42, -4, 0, 28), 20, Enum.TextXAlignment.Right)
+	level.Text = tr(LocalizationKeys.Equip_Stage_Level, {
+		level = math.floor(row.effectiveLevel),
+		max = math.floor(row.maxLevel),
+	})
+
+	local pips =
+		makeLabel(frame, "Pips", UDim2.fromOffset(0, 28), UDim2.new(0.52, 0, 0, 28), 20, Enum.TextXAlignment.Left)
+	pips.Text = row.pipsText
+	if row.status == "Inactive" then
+		pips.TextColor3 = textMuted
+	elseif row.status == "Excess" then
+		pips.TextColor3 = accentCrimson
+	elseif row.status == "Max" then
+		pips.TextColor3 = accentEmerald
+	end
+
+	if row.maxPerkActive then
+		local perk = makeLabel(
+			frame,
+			"MaxPerk",
+			UDim2.new(0.52, 0, 0, 28),
+			UDim2.fromOffset(64, 28),
+			20,
+			Enum.TextXAlignment.Left
+		)
+		perk.Text = tr(LocalizationKeys.Equip_Stage_MaxPerk)
+		perk.TextColor3 = accentEmerald
+	end
+	if row.status == "Excess" then
+		local excess = makeLabel(
+			frame,
+			"Excess",
+			UDim2.new(0.52, 68, 0, 28),
+			UDim2.new(0.48, -72, 0, 28),
+			20,
+			Enum.TextXAlignment.Right
+		)
+		excess.Text = tr(LocalizationKeys.Equip_Stage_Excess, {
+			n = math.floor(row.excessPoints),
+		})
+		excess.TextColor3 = accentCrimson
+	end
+end
+
+local function setMilestoneText(activeSets: { [number]: number }): string
+	local ids: { number } = {}
+	for setId, count in activeSets do
+		if count >= 2 then
+			table.insert(ids, setId)
+		end
+	end
+	table.sort(ids)
+	local parts: { string } = {}
+	for _, setId in ids do
+		local entry = catalog.armorSetsById[setId]
+		local count = activeSets[setId]
+		if entry ~= nil and count ~= nil then
+			local key = if count >= 4 then LocalizationKeys.Equip_Set_Full else LocalizationKeys.Equip_Set_Pair
+			table.insert(parts, tr(key, { name = itemName(entry.nameKey) }))
+		end
+	end
+	if #parts == 0 then
+		return tr(LocalizationKeys.Equip_Stat_NoSets)
+	end
+	return table.concat(parts, "  ")
+end
+
+local function resolveInspect(snapshot: Snapshot): InspectItem?
+	local picked = selectedGear
+	if picked == nil then
+		return nil
+	end
+	if picked.category == "Weapon" then
+		local item = findWeapon(snapshot, picked.uid)
+		if item == nil then
+			selectedGear = nil
+			return nil
+		end
+		return {
+			category = "Weapon",
+			uid = item.uid,
+			templateId = item.templateId,
+			gradeId = item.gradeId,
+			slot = "Weapon",
+			locked = item.locked,
+			affixes = item.affixes,
+			legacyText = weaponStat(item.templateId),
+			title = weaponTitle(item.templateId),
+		}
+	elseif picked.category == "Armor" then
+		local item = findArmor(snapshot, picked.uid)
+		if item == nil then
+			selectedGear = nil
+			return nil
+		end
+		return {
+			category = "Armor",
+			uid = item.uid,
+			templateId = item.templateId,
+			gradeId = item.gradeId,
+			slot = item.slot,
+			locked = item.locked,
+			affixes = item.affixes,
+			legacyText = armorStat(item.templateId),
+			title = armorTitle(item.templateId),
+		}
+	end
+	local item = findAccessory(snapshot, picked.uid)
+	if item == nil then
+		selectedGear = nil
+		return nil
+	end
+	return {
+		category = "Accessory",
+		uid = item.uid,
+		templateId = item.templateId,
+		gradeId = item.gradeId,
+		slot = item.slot,
+		locked = item.locked,
+		affixes = item.affixes,
+		legacyText = accessoryStat(item),
+		title = accessoryTitle(item.templateId),
+	}
+end
+
+local function inspectSlotText(snapshot: Snapshot, item: InspectItem): string
+	if item.category == "Weapon" then
+		return tr(LocalizationKeys.Equip_Section_Weapon)
+	elseif item.category == "Armor" then
+		return slotLabel(item.slot)
+	end
+	local held = slotHolding(snapshot.equippedAccessories, item.uid)
+	if held ~= nil then
+		return slotLabel(held)
+	end
+	if item.slot == "Ring" then
+		return tr(LocalizationKeys.Equip_Slot_Ring)
+	end
+	return slotLabel(item.slot)
+end
+
+local function itemEquipped(snapshot: Snapshot, item: InspectItem): boolean
+	if item.category == "Weapon" then
+		return snapshot.equippedWeaponUid == item.uid
+	elseif item.category == "Armor" then
+		return snapshot.equippedArmor[item.slot] == item.uid
+	end
+	return slotHolding(snapshot.equippedAccessories, item.uid) ~= nil
+end
+
+local function toggleEquip(item: InspectItem)
+	if item.category == "Weapon" then
+		if latest.equippedWeaponUid == item.uid then
+			fireWeapon(nil)
+		else
+			fireWeapon(item.uid)
+		end
+		return
+	end
+	if item.category == "Armor" then
+		if latest.equippedArmor[item.slot] == item.uid then
+			fireArmor(item.slot, nil)
+		else
+			fireArmor(item.slot, item.uid)
+		end
+		return
+	end
+	local held = slotHolding(latest.equippedAccessories, item.uid)
+	if held ~= nil then
+		fireAccessory(held, nil)
+	else
+		fireAccessory(accessoryTarget(item.slot, latest.equippedAccessories), item.uid)
+	end
+end
+
+local function cardStat(equipped: boolean, locked: boolean, affixes: { AffixView }, legacy: string): string
+	local parts: { string } = {}
+	if equipped then
+		table.insert(parts, tr(LocalizationKeys.Equip_Btn_Equipped))
+	end
+	if locked then
+		table.insert(parts, tr(LocalizationKeys.Equip_Badge_Locked))
+	end
+	if not equipped then
+		local lines = EquipmentUiRules.sortAffixesForTooltip(affixes :: any)
+		if #lines > 0 then
+			local line = lines[1]
+			table.insert(
+				parts,
+				tr(LocalizationKeys.Equip_Affix_Line, {
+					name = statName(line.statKey),
+					value = formatAffixValue(line),
+				})
+			)
+		elseif legacy ~= "" then
+			table.insert(parts, legacy)
+		end
+	end
+	return joinDot(parts)
+end
+
 local function buildGear(snapshot: Snapshot)
+	local summary = EquipmentUiRules.formatContinuousSummary(snapshot.totalStats :: any, critRateCap)
 	local order = 1
+	addSection(equippedScroll, order, LocalizationKeys.Equip_Section_Stats)
+	order += 1
+	addPlainLine(
+		equippedScroll,
+		order,
+		tr(LocalizationKeys.Equip_Stat_Summary, {
+			name = statName("AttackPower"),
+			value = summary.attackText,
+		}),
+		textPrimary
+	)
+	order += 1
+	local critRow = Instance.new("Frame")
+	critRow.Name = "CritRow"
+	critRow.BackgroundTransparency = 1
+	critRow.BorderSizePixel = 0
+	critRow.LayoutOrder = order
+	critRow.Size = UDim2.new(1, -8, 0, 32)
+	critRow.Active = false
+	critRow.Parent = equippedScroll
+	local critValueLabel =
+		makeLabel(critRow, "Crit", UDim2.fromScale(0, 0), UDim2.new(1, -72, 1, 0), 22, Enum.TextXAlignment.Left)
+	critValueLabel.Text = tr(LocalizationKeys.Equip_Stat_CritSummary, {
+		name = statName("CritRate"),
+		pct = summary.critRatePctText,
+	})
+	if summary.critCapped then
+		local capTag = makeLabel(
+			critRow,
+			"CritCap",
+			UDim2.new(1, -68, 0, 0),
+			UDim2.fromOffset(64, 32),
+			20,
+			Enum.TextXAlignment.Right
+		)
+		capTag.Text = tr(LocalizationKeys.Equip_Stat_CritCapTag)
+		capTag.TextColor3 = accentEmerald
+	end
+	order += 1
+	addPlainLine(
+		equippedScroll,
+		order,
+		tr(LocalizationKeys.Equip_Stat_Summary, {
+			name = statName("MaxHP"),
+			value = summary.maxHpText,
+		}),
+		textPrimary
+	)
+	order += 1
+	addPlainLine(
+		equippedScroll,
+		order,
+		tr(LocalizationKeys.Equip_Stat_DefenseDr, {
+			name = statName("Defense"),
+			value = summary.defenseText,
+			dr = summary.defenseDrPctText,
+		}),
+		textPrimary
+	)
+	order += 1
+	addPlainLine(equippedScroll, order, setMilestoneText(snapshot.totalStats.activeSets), textMuted)
+
+	order += 1
+	addSection(equippedScroll, order, LocalizationKeys.Equip_Section_Stages)
+	local stageRows = EquipmentUiRules.buildStageRows(snapshot.totalStats.stages :: any)
+	for _, stage in stageRows do
+		order += 1
+		addStageRow(order, stage)
+	end
+
+	order += 1
 	addSection(equippedScroll, order, LocalizationKeys.Equip_Section_Weapon)
 	order += 1
 	local equippedWeapon = findWeapon(snapshot, snapshot.equippedWeaponUid)
@@ -1103,15 +1684,22 @@ local function buildGear(snapshot: Snapshot)
 			tr(LocalizationKeys.Equip_Section_Weapon),
 			tr(LocalizationKeys.Equip_Empty_Slot),
 			nil,
+			false,
+			nil,
 			nil
 		)
 	else
+		local weaponUid = equippedWeapon.uid
 		addSlotRow(
 			equippedScroll,
 			order,
 			tr(LocalizationKeys.Equip_Section_Weapon),
 			weaponTitle(equippedWeapon.templateId),
 			equippedWeapon.gradeId,
+			equippedWeapon.locked,
+			function()
+				chooseGear("Weapon", weaponUid)
+			end,
 			function()
 				fireWeapon(nil)
 			end
@@ -1126,12 +1714,24 @@ local function buildGear(snapshot: Snapshot)
 		local armor = findArmor(snapshot, equippedUid)
 		local slotName = slotLabel(slot)
 		if armor == nil then
-			addSlotRow(equippedScroll, order, slotName, tr(LocalizationKeys.Equip_Empty_Slot), nil, nil)
+			addSlotRow(equippedScroll, order, slotName, tr(LocalizationKeys.Equip_Empty_Slot), nil, false, nil, nil)
 		else
+			local armorUid = armor.uid
 			local armorSlot = armor.slot
-			addSlotRow(equippedScroll, order, slotName, armorTitle(armor.templateId), armor.gradeId, function()
-				fireArmor(armorSlot, nil)
-			end)
+			addSlotRow(
+				equippedScroll,
+				order,
+				slotName,
+				armorTitle(armor.templateId),
+				armor.gradeId,
+				armor.locked,
+				function()
+					chooseGear("Armor", armorUid)
+				end,
+				function()
+					fireArmor(armorSlot, nil)
+				end
+			)
 		end
 	end
 
@@ -1143,8 +1743,9 @@ local function buildGear(snapshot: Snapshot)
 		local accessory = findAccessory(snapshot, equippedUid)
 		local slotName = slotLabel(slot)
 		if accessory == nil then
-			addSlotRow(equippedScroll, order, slotName, tr(LocalizationKeys.Equip_Empty_Slot), nil, nil)
+			addSlotRow(equippedScroll, order, slotName, tr(LocalizationKeys.Equip_Empty_Slot), nil, false, nil, nil)
 		else
+			local accessoryUid = accessory.uid
 			local equipSlot = slot
 			addSlotRow(
 				equippedScroll,
@@ -1152,6 +1753,10 @@ local function buildGear(snapshot: Snapshot)
 				slotName,
 				accessoryTitle(accessory.templateId),
 				accessory.gradeId,
+				accessory.locked,
+				function()
+					chooseGear("Accessory", accessoryUid)
+				end,
 				function()
 					fireAccessory(equipSlot, nil)
 				end
@@ -1159,59 +1764,320 @@ local function buildGear(snapshot: Snapshot)
 		end
 	end
 
-	local cardOrder = 1
 	local ownedCount = #snapshot.weapons + #snapshot.armors + #snapshot.accessories
-	emptyLabel.Visible = ownedCount == 0
-	emptyLabel.Text = tr(LocalizationKeys.Equip_Empty_Inventory)
-	for _, weapon in snapshot.weapons do
-		local uid = weapon.uid
-		local equipped = snapshot.equippedWeaponUid == uid
-		local statText = if equipped then tr(LocalizationKeys.Equip_Btn_Equipped) else weaponStat(weapon.templateId)
-		addCard(cardOrder, weapon.gradeId, weaponTitle(weapon.templateId), statText, weapon.templateId, function()
-			if snapshot.equippedWeaponUid == uid then
-				fireWeapon(nil)
-			else
-				fireWeapon(uid)
+	local capacity =
+		makeLabel(gearHeader, "Capacity", UDim2.fromOffset(0, 0), UDim2.new(1, -8, 0, 32), 24, Enum.TextXAlignment.Left)
+	capacity.LayoutOrder = 1
+	capacity.Text = tr(LocalizationKeys.Equip_Bag_Capacity, {
+		count = ownedCount,
+		max = inventoryMaxTotal,
+	})
+	local fill = if inventoryMaxTotal > 0 then ownedCount / inventoryMaxTotal else 1
+	if fill >= 1 then
+		capacity.TextColor3 = accentCrimson
+	elseif fill >= 0.9 then
+		capacity.TextColor3 = accentAmber
+	end
+
+	local chipRow = Instance.new("Frame")
+	chipRow.Name = "Filters"
+	chipRow.BackgroundTransparency = 1
+	chipRow.BorderSizePixel = 0
+	chipRow.LayoutOrder = 2
+	chipRow.Size = UDim2.new(1, -8, 0, 48)
+	chipRow.Active = false
+	chipRow.Parent = gearHeader
+	local chipLayout = Instance.new("UIListLayout")
+	chipLayout.FillDirection = Enum.FillDirection.Horizontal
+	chipLayout.Padding = UDim.new(0, 8)
+	chipLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	chipLayout.Parent = chipRow
+	local filters: { { id: GearFilter, key: string, width: number } } = {
+		{ id = "All", key = LocalizationKeys.Equip_Filter_All, width = 100 },
+		{ id = "Weapon", key = LocalizationKeys.Equip_Filter_Weapon, width = 130 },
+		{ id = "Armor", key = LocalizationKeys.Equip_Filter_Armor, width = 120 },
+		{ id = "Accessory", key = LocalizationKeys.Equip_Filter_Accessory, width = 160 },
+	}
+	for index, filter in filters do
+		local filterId = filter.id
+		local chip = PopButton.create({
+			name = "Filter" .. filterId,
+			parent = chipRow,
+			size = UDim2.fromOffset(filter.width, 44),
+			layoutOrder = index,
+			variant = if gearFilter == filterId then "Action" else "Neutral",
+			text = tr(filter.key),
+			maxTextSize = 22,
+			minTextSize = 20,
+			onActivated = function()
+				if gearFilter == filterId then
+					return
+				end
+				gearFilter = filterId
+				SoundManager.playCue("UiClick")
+				queueRefresh()
+			end,
+		})
+		rememberButton(chip)
+	end
+
+	local inspected = resolveInspect(snapshot)
+	local batchCategory: GearCategory? = nil
+	if gearFilter ~= "All" then
+		batchCategory = gearFilter
+	elseif selectedGear ~= nil then
+		batchCategory = selectedGear.category
+	end
+	local batch = PopButton.create({
+		name = "DismantleRare",
+		parent = gearHeader,
+		size = UDim2.fromOffset(280, 48),
+		layoutOrder = 3,
+		variant = "Danger",
+		text = tr(LocalizationKeys.Equip_Btn_DismantleRare),
+		maxTextSize = 22,
+		minTextSize = 20,
+		onActivated = function()
+			local category = if gearFilter ~= "All"
+				then gearFilter
+				elseif selectedGear ~= nil then selectedGear.category
+				else nil
+			if category == nil or category == "All" then
+				return
 			end
+			SoundManager.playCue("UiClick")
+			fireAction("DismantleGearByGrade", {
+				category = category,
+				maxGradeId = 2,
+			})
+		end,
+	})
+	batch:setEnabled(batchCategory ~= nil)
+	rememberButton(batch)
+
+	local hint =
+		makeLabel(gearInspector, "Hint", UDim2.fromOffset(0, 0), UDim2.new(1, -8, 0, 32), 22, Enum.TextXAlignment.Left)
+	hint.LayoutOrder = 1
+	if inspected == nil then
+		hint.Text = tr(LocalizationKeys.Equip_Detail_SelectHint)
+		hint.TextColor3 = textMuted
+	else
+		hint.Text = inspected.title
+		hint.TextColor3 = UITheme.color(UIThemeTokens.getGradeStyle(inspected.gradeId).textHex)
+		local meta = makeLabel(
+			gearInspector,
+			"Meta",
+			UDim2.fromOffset(0, 0),
+			UDim2.new(1, -8, 0, 28),
+			20,
+			Enum.TextXAlignment.Left
+		)
+		meta.LayoutOrder = 2
+		meta.TextColor3 = textMuted
+		local lockText = if inspected.locked
+			then tr(LocalizationKeys.Equip_Badge_Locked)
+			else tr(LocalizationKeys.Equip_Detail_Unlocked)
+		meta.Text = tr(LocalizationKeys.Equip_Detail_Meta, {
+			grade = gradeLabel(inspected.gradeId),
+			slot = inspectSlotText(snapshot, inspected),
+			lock = lockText,
+		})
+		local lines = EquipmentUiRules.sortAffixesForTooltip(inspected.affixes :: any)
+		local affixScroll = makeScroll(gearInspector, "Affixes", UDim2.fromOffset(0, 0), UDim2.new(1, -8, 0, 64))
+		affixScroll.LayoutOrder = 3
+		affixScroll.BackgroundTransparency = 1
+		addList(affixScroll, 2)
+		if #lines == 0 then
+			local legacy = makeLabel(
+				affixScroll,
+				"Legacy",
+				UDim2.fromOffset(0, 0),
+				UDim2.new(1, -4, 0, 28),
+				20,
+				Enum.TextXAlignment.Left
+			)
+			legacy.Text = inspected.legacyText
+			legacy.TextColor3 = textMuted
+			legacy.LayoutOrder = 1
+		else
+			for lineIndex, line in lines do
+				local affix = makeLabel(
+					affixScroll,
+					"Affix",
+					UDim2.fromOffset(0, 0),
+					UDim2.new(1, -4, 0, 26),
+					20,
+					Enum.TextXAlignment.Left
+				)
+				affix.LayoutOrder = lineIndex
+				affix.TextColor3 = if line.kind == "Fixed"
+					then accentEmerald
+					elseif line.kind == "Staged" then affixGold
+					else affixSky
+				local valueText = formatAffixValue(line)
+				if line.kind == "Fixed" then
+					affix.Text = tr(LocalizationKeys.Equip_Affix_FixedLine, {
+						tag = tr(LocalizationKeys.Equip_Affix_FixedTag),
+						name = statName(line.statKey),
+						value = valueText,
+					})
+				else
+					affix.Text = tr(LocalizationKeys.Equip_Affix_Line, {
+						name = statName(line.statKey),
+						value = valueText,
+					})
+				end
+			end
+		end
+	end
+
+	local equippedNow = inspected ~= nil and itemEquipped(snapshot, inspected)
+	local actionRow = Instance.new("Frame")
+	actionRow.Name = "DetailActions"
+	actionRow.BackgroundTransparency = 1
+	actionRow.BorderSizePixel = 0
+	actionRow.LayoutOrder = 4
+	actionRow.Size = UDim2.new(1, -8, 0, 48)
+	actionRow.Active = false
+	actionRow.Parent = gearInspector
+	local actionLayout = Instance.new("UIListLayout")
+	actionLayout.FillDirection = Enum.FillDirection.Horizontal
+	actionLayout.Padding = UDim.new(0, 8)
+	actionLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	actionLayout.Parent = actionRow
+	local detail = inspected
+	local equipButton = PopButton.create({
+		name = "EquipToggle",
+		parent = actionRow,
+		size = UDim2.fromOffset(150, 44),
+		layoutOrder = 1,
+		variant = "Primary",
+		text = tr(if equippedNow then LocalizationKeys.Equip_Btn_Unequip else LocalizationKeys.Equip_Btn_Equip),
+		maxTextSize = 22,
+		minTextSize = 20,
+		onActivated = function()
+			if detail ~= nil then
+				toggleEquip(detail)
+			end
+		end,
+	})
+	equipButton:setEnabled(detail ~= nil)
+	rememberButton(equipButton)
+	local lockButton = PopButton.create({
+		name = "LockToggle",
+		parent = actionRow,
+		size = UDim2.fromOffset(150, 44),
+		layoutOrder = 2,
+		variant = "Neutral",
+		text = tr(
+			if detail ~= nil and detail.locked
+				then LocalizationKeys.Equip_Btn_Unlock
+				else LocalizationKeys.Equip_Btn_Lock
+		),
+		maxTextSize = 22,
+		minTextSize = 20,
+		onActivated = function()
+			if detail == nil then
+				return
+			end
+			SoundManager.playCue("UiClick")
+			fireAction("SetGearLocked", {
+				category = detail.category,
+				uid = detail.uid,
+				locked = not detail.locked,
+			})
+		end,
+	})
+	lockButton:setEnabled(detail ~= nil)
+	rememberButton(lockButton)
+	local canDismantle = detail ~= nil and not detail.locked and not equippedNow
+	local dismantleButton = PopButton.create({
+		name = "DismantleOne",
+		parent = actionRow,
+		size = UDim2.fromOffset(160, 44),
+		layoutOrder = 3,
+		variant = "Danger",
+		text = tr(LocalizationKeys.Equip_Btn_Dismantle),
+		maxTextSize = 22,
+		minTextSize = 20,
+		onActivated = function()
+			if detail == nil then
+				return
+			end
+			SoundManager.playCue("UiClick")
+			fireAction("DismantleGear", {
+				category = detail.category,
+				uids = { detail.uid },
+			})
+		end,
+	})
+	dismantleButton:setEnabled(canDismantle == true)
+	rememberButton(dismantleButton)
+
+	local cardOrder = 1
+	local shown = 0
+	local function showCard(
+		category: GearCategory,
+		uid: string,
+		gradeId: number,
+		title: string,
+		statText: string,
+		templateId: number
+	)
+		if gearFilter ~= "All" and gearFilter ~= category then
+			return
+		end
+		addCard(cardOrder, gradeId, title, statText, templateId, function()
+			chooseGear(category, uid)
 		end)
 		cardOrder += 1
+		shown += 1
+	end
+	for _, weapon in snapshot.weapons do
+		local uid = weapon.uid
+		showCard(
+			"Weapon",
+			uid,
+			weapon.gradeId,
+			weaponTitle(weapon.templateId),
+			cardStat(snapshot.equippedWeaponUid == uid, weapon.locked, weapon.affixes, weaponStat(weapon.templateId)),
+			weapon.templateId
+		)
 	end
 	for _, armor in snapshot.armors do
 		local uid = armor.uid
-		local armorSlot = armor.slot
-		local equipped = snapshot.equippedArmor[armorSlot] == uid
-		local statText = if equipped then tr(LocalizationKeys.Equip_Btn_Equipped) else armorStat(armor.templateId)
-		addCard(cardOrder, armor.gradeId, armorTitle(armor.templateId), statText, armor.templateId, function()
-			if latest.equippedArmor[armorSlot] == uid then
-				fireArmor(armorSlot, nil)
-			else
-				fireArmor(armorSlot, uid)
-			end
-		end)
-		cardOrder += 1
+		showCard(
+			"Armor",
+			uid,
+			armor.gradeId,
+			armorTitle(armor.templateId),
+			cardStat(
+				snapshot.equippedArmor[armor.slot] == uid,
+				armor.locked,
+				armor.affixes,
+				armorStat(armor.templateId)
+			),
+			armor.templateId
+		)
 	end
 	for _, accessory in snapshot.accessories do
 		local uid = accessory.uid
-		local kind = accessory.slot
-		local equipped = slotHolding(snapshot.equippedAccessories, uid) ~= nil
-		local statText = if equipped then tr(LocalizationKeys.Equip_Btn_Equipped) else accessoryStat(accessory)
-		addCard(
-			cardOrder,
+		showCard(
+			"Accessory",
+			uid,
 			accessory.gradeId,
 			accessoryTitle(accessory.templateId),
-			statText,
-			accessory.templateId,
-			function()
-				local held = slotHolding(latest.equippedAccessories, uid)
-				if held ~= nil then
-					fireAccessory(held, nil)
-				else
-					fireAccessory(accessoryTarget(kind, latest.equippedAccessories), uid)
-				end
-			end
+			cardStat(
+				slotHolding(snapshot.equippedAccessories, uid) ~= nil,
+				accessory.locked,
+				accessory.affixes,
+				accessoryStat(accessory)
+			),
+			accessory.templateId
 		)
-		cardOrder += 1
 	end
+	emptyLabel.Visible = shown == 0
+	emptyLabel.Text = tr(LocalizationKeys.Equip_Empty_Inventory)
 end
 
 local function buildCraft(snapshot: Snapshot)
@@ -1293,42 +2159,63 @@ local function buildSkills(snapshot: Snapshot)
 		gold = snapshot.gold,
 		ranks = ranks,
 	}
-	local order = 1
+	local grouped: { [EquipmentUiRules.SkillBranchId]: { EquipmentTableLoader.SkillNodeCatalogEntry } } = {
+		Skill1 = {},
+		Skill2 = {},
+		Utility = {},
+	}
 	for _, node in catalog.skillNodeList do
-		local nodeId = node.id
-		local rank = ranks[nodeId] or 0
-		local maxed = rank >= node.maxRank
-		local allowed = SkillTreeRules.canUpgrade(state, skillNodes, nodeId)
-		local cost = SkillTreeRules.getUpgradeCost(node, rank)
-		local costText: string
-		if node.costType == "SkillPoint" then
-			costText = tr(LocalizationKeys.Equip_Cost_SkillPoint, { amount = math.floor(cost) })
-		else
-			costText = tr(LocalizationKeys.Equip_Cost_Gold, { amount = BigNumberRules.format(cost) })
-		end
-		local detail = joinDot({
-			skillEffect(node, rank),
-			tr(LocalizationKeys.Equip_Rank_Label, { rank = rank, max = node.maxRank }),
-			costText,
-		})
-		local buttonText = if maxed
-			then tr(LocalizationKeys.Equip_Btn_Maxed)
-			else tr(LocalizationKeys.Equip_Btn_Upgrade)
-		addActionRow(
-			skillScroll,
-			order,
-			itemName(node.nameKey),
-			detail,
-			buttonText,
-			allowed == true and not maxed,
-			function()
-				if rank >= node.maxRank then
-					return
-				end
-				fireAction("UpgradeSkillNode", { nodeId = nodeId })
-			end
-		)
+		local branch = EquipmentUiRules.classifySkillBranch(node.statType)
+		table.insert(grouped[branch], node)
+	end
+	local sections: { { id: EquipmentUiRules.SkillBranchId, key: string } } = {
+		{ id = "Skill1", key = LocalizationKeys.Equip_SkillBranch_Skill1 },
+		{ id = "Skill2", key = LocalizationKeys.Equip_SkillBranch_Skill2 },
+		{ id = "Utility", key = LocalizationKeys.Equip_SkillBranch_Utility },
+	}
+	local order = 1
+	for _, section in sections do
+		addSection(skillScroll, order, section.key)
 		order += 1
+		for _, node in grouped[section.id] do
+			local nodeId = node.id
+			local rank = ranks[nodeId] or 0
+			local maxed = rank >= node.maxRank
+			local allowed = SkillTreeRules.canUpgrade(state, skillNodes, nodeId)
+			local cost = SkillTreeRules.getUpgradeCost(node, rank)
+			local costText: string
+			if node.costType == "SkillPoint" then
+				costText = tr(LocalizationKeys.Equip_Cost_SkillPoint, { amount = math.floor(cost) })
+			else
+				costText = tr(LocalizationKeys.Equip_Cost_Gold, { amount = BigNumberRules.format(cost) })
+			end
+			local parts: { string } = {}
+			local unlockLv = node.unlockHunterLv
+			if unlockLv ~= nil and snapshot.hunterLevel < unlockLv then
+				table.insert(parts, tr(LocalizationKeys.Equip_Skill_HunterReq, { level = math.floor(unlockLv) }))
+			end
+			table.insert(parts, skillEffect(node, rank))
+			table.insert(parts, tr(LocalizationKeys.Equip_Rank_Label, { rank = rank, max = node.maxRank }))
+			table.insert(parts, costText)
+			local buttonText = if maxed
+				then tr(LocalizationKeys.Equip_Btn_Maxed)
+				else tr(LocalizationKeys.Equip_Btn_Upgrade)
+			addActionRow(
+				skillScroll,
+				order,
+				itemName(node.nameKey),
+				joinDot(parts),
+				buttonText,
+				allowed == true and not maxed,
+				function()
+					if rank >= node.maxRank then
+						return
+					end
+					fireAction("UpgradeSkillNode", { nodeId = nodeId })
+				end
+			)
+			order += 1
+		end
 	end
 end
 
@@ -1346,9 +2233,27 @@ local function showToast(message: string, color: Color3)
 end
 
 local function presentToast(view: SyncView)
-	if not view.ok then
+	if not view.ok or view.inventoryFull then
 		SoundManager.playCue("UiError")
-		showToast(tr(errorKey(view.reason)), UITheme.color(UIThemeTokens.COLORS.AccentCrimson))
+		local messageKey = if view.inventoryFull
+			then LocalizationKeys.Equip_Err_InventoryFull
+			else errorKey(view.reason)
+		showToast(tr(messageKey), accentCrimson)
+		return
+	end
+	if view.lastAction == "DismantleGear" or view.lastAction == "DismantleGearByGrade" then
+		local result = view.dismantleResult
+		if result == nil or #result.dismantledUids == 0 then
+			return
+		end
+		SoundManager.playCue("Upgrade")
+		showToast(
+			tr(LocalizationKeys.Equip_Toast_Dismantled, {
+				count = #result.dismantledUids,
+				gold = BigNumberRules.format(result.goldGained),
+			}),
+			accentEmerald
+		)
 		return
 	end
 	if view.lastAction == "CraftWeapon" or view.lastAction == "CraftArmor" or view.lastAction == "UpgradeSkillNode" then
@@ -1416,6 +2321,8 @@ local function render()
 
 	clearDynamic()
 	wipe(equippedScroll)
+	wipe(gearHeader)
+	wipe(gearInspector)
 	wipe(inventoryScroll)
 	wipe(craftScroll)
 	wipe(skillScroll)
@@ -1431,6 +2338,8 @@ local function render()
 		buildSkills(snapshot)
 	end
 end
+
+refreshGear = render
 
 local function openMenu(tab: TabId)
 	if modal:isOpen() and activeTab == tab then
