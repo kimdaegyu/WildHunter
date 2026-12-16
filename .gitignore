@@ -15,3 +15,5 @@ Thumbs.db
 .lune-cache/
 outputs/
 tmp/
+__pycache__/
+*.pyc
