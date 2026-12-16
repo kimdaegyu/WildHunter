@@ -311,11 +311,16 @@ end
 function AnimationContractRules.computePlaybackSpeed(
 	trackLengthSec: number?,
 	targetDurationSec: number?,
-	speedMult: number?
+	speedMult: number?,
+	maxSpeed: number?
 ): number
 	local mult = 1
 	if type(speedMult) == "number" and isFinite(speedMult) and speedMult > 0 then
 		mult = speedMult
+	end
+	local cap = 4.0
+	if type(maxSpeed) == "number" and isFinite(maxSpeed) and maxSpeed >= 0.25 then
+		cap = maxSpeed
 	end
 	local speed = mult
 	if
@@ -328,7 +333,7 @@ function AnimationContractRules.computePlaybackSpeed(
 	then
 		speed = (trackLengthSec / targetDurationSec) * mult
 	end
-	return math.clamp(speed, 0.25, 4.0)
+	return math.clamp(speed, 0.25, cap)
 end
 
 -- MHW-style anticipation -> explosive cleave -> weighty recovery speed curve multiplier.

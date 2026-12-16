@@ -720,4 +720,25 @@ return function(t: any)
 		assert.equal(invalidReason, "InvalidMaxGrade")
 		assert.equal(relocked.gold, 40)
 	end)
+
+	t.test("resolves DummyAutoAttackAnimSpeedMult = 2 from ConstDataSheet and clamps invalid inputs", function()
+		assert.equal(DummyAutoTrainRules.DEFAULT_ATTACK_ANIM_SPEED_MULT, 2)
+		assert.equal(DummyAutoTrainRules.resolveAttackAnimSpeedMult(2), 2)
+		assert.equal(DummyAutoTrainRules.resolveAttackAnimSpeedMult(nil), 2)
+		assert.equal(DummyAutoTrainRules.resolveAttackAnimSpeedMult(0 / 0), 2)
+		assert.equal(DummyAutoTrainRules.resolveAttackAnimSpeedMult(-1), 2)
+		assert.equal(DummyAutoTrainRules.resolveAttackAnimSpeedMult(0.1), 0.25)
+		assert.equal(DummyAutoTrainRules.resolveAttackAnimSpeedMult(20), 6.0)
+
+		local found = false
+		for _, row in
+			CsvParser.parseRows(fs.readFile("src/ReplicatedStorage/Shared/Table/ConstDataSheet.txt") :: string)
+		do
+			if row.Key == "DummyAutoAttackAnimSpeedMult" then
+				found = true
+				assert.equal(tonumber(row.Value), 2)
+			end
+		end
+		assert.truthy(found)
+	end)
 end

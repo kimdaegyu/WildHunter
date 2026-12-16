@@ -3,6 +3,8 @@
 
 local DummyAutoTrainRules = {}
 
+DummyAutoTrainRules.DEFAULT_ATTACK_ANIM_SPEED_MULT = 2
+
 export type Vec3 = { x: number, y: number, z: number }
 export type Vec2 = { x: number, z: number }
 
@@ -92,6 +94,16 @@ function DummyAutoTrainRules.createState(): DummyAutoState
 		hitsTriggered = 0,
 		orbitAngleRad = 0,
 	}
+end
+
+function DummyAutoTrainRules.resolveAttackAnimSpeedMult(value: number?, fallback: number?): number
+	local defaultMult = if isFiniteNumber(fallback) and (fallback :: number) > 0
+		then math.clamp(fallback :: number, 0.25, 6.0)
+		else DummyAutoTrainRules.DEFAULT_ATTACK_ANIM_SPEED_MULT
+	if isFiniteNumber(value) and (value :: number) > 0 then
+		return math.clamp(value :: number, 0.25, 6.0)
+	end
+	return defaultMult
 end
 
 function DummyAutoTrainRules.resolveMasteryTickSec(config: DummyAutoConfig): number

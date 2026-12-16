@@ -200,6 +200,8 @@ type FloorVisual = {
 	bossRootY: number,
 	bossFootOffset: number,
 	bossLyingHalfHeight: number,
+	bossBoneSolePadding: number,
+	bossFootBones: { Bone },
 	bossZ: number,
 	bossYaw: number,
 	lastMovedDistInPattern: number,
@@ -1181,6 +1183,39 @@ local function adoptPrefab(
 	local footOffset = math.max(0.5, root.Position.Y - bodyMinY)
 	visual.bossFootOffset = footOffset
 	visual.bossLyingHalfHeight = measureLyingHalfHeight(model, bodyBoxSize, footOffset)
+	local footBones: { Bone } = {}
+	local solePadding = 0
+	if rigDesc ~= nil then
+		local seenBones: { [Bone]: boolean } = {}
+		local function addFootBone(candidate: Instance?)
+			if candidate ~= nil and candidate:IsA("Bone") and not seenBones[candidate] then
+				seenBones[candidate] = true
+				table.insert(footBones, candidate)
+			end
+		end
+		addFootBone((rigDesc :: any).LeftAnkle)
+		addFootBone((rigDesc :: any).RightAnkle)
+		for _, descendant in model:GetDescendants() do
+			if descendant:IsA("Bone") then
+				local lower = string.lower(descendant.Name)
+				if string.find(lower, "toe", 1, true) ~= nil or string.find(lower, "foot", 1, true) ~= nil then
+					addFootBone(descendant)
+				end
+			end
+		end
+		local restMinBoneY = math.huge
+		for _, bone in footBones do
+			local boneY = bone.WorldPosition.Y
+			if boneY < restMinBoneY then
+				restMinBoneY = boneY
+			end
+		end
+		if restMinBoneY < math.huge then
+			solePadding = math.max(0, restMinBoneY - bodyMinY)
+		end
+	end
+	visual.bossFootBones = footBones
+	visual.bossBoneSolePadding = solePadding
 	visual.bossRootY = visual.layout.originY + 0.06 + footOffset
 	visual.coreBodyParts, visual.pelvisPart = collectCoreTorsoParts(model)
 	visual.riggedBoss = hasRigJoints(model)
@@ -1812,6 +1847,8 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		bossRootY = layout.bossSpawn.y,
 		bossFootOffset = 0,
 		bossLyingHalfHeight = 0,
+		bossBoneSolePadding = 0,
+		bossFootBones = {},
 		bossZ = layout.bossSpawn.z,
 		bossYaw = C.BOSS_SPAWN_YAW,
 		lastMovedDistInPattern = 0,
@@ -3236,10 +3273,20 @@ local function measureAnimatedGroundSample(visual: FloorVisual): (number?, numbe
 					end
 				end
 			end
+			for _, bone in visual.bossFootBones do
+				if bone.Parent ~= nil then
+					local boneY = bone.TransformedWorldCFrame.Position.Y
+					if boneY < minLiveY then
+						minLiveY = boneY
+					end
+				end
+			end
 			if hips ~= nil and hips:IsA("Bone") then
 				isCollapsed = BossPoseRules.isTorsoCollapsed(hips.TransformedWorldCFrame.UpVector.Y)
 			end
-			local liveBottomOffset = if minLiveY < math.huge then rootY - minLiveY else nil
+			local liveBottomOffset = if minLiveY < math.huge
+				then (rootY - minLiveY) + visual.bossBoneSolePadding
+				else nil
 			local coreBottomOffset = if minCoreYBone < math.huge then rootY - minCoreYBone else nil
 			return liveBottomOffset, coreBottomOffset, isCollapsed
 		end
@@ -3379,8 +3426,18 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				)
 			elseif isSkinnedBoss then
 				local liveBottomOffset = measureAnimatedGroundSample(visual)
-				rootOffsetY =
-					BossPoseRules.resolveStandingGroundCorrectionY(boss.phase, visual.bossFootOffset, liveBottomOffset)
+				local isAerialJump = boss.activePattern ~= nil
+					and boss.activePattern.patternCategory == "LeapSlam"
+					and boss.phase == "Active"
+				local maxDropStuds = if isAerialJump
+					then 0
+					else math.max(0, visual.bossFootOffset - visual.bossLyingHalfHeight)
+				rootOffsetY = BossPoseRules.resolveStandingGroundCorrectionY(
+					boss.phase,
+					visual.bossFootOffset,
+					liveBottomOffset,
+					maxDropStuds
+				)
 			else
 				rootOffsetY = BossPoseRules.resolveAnimatedGroundOffsetY(
 					boss.phase,
@@ -3394,8 +3451,12 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		end
 	end
 
+	local floorSurfaceY = readTelegraphSurfaceY(visual.layout.originY, visual.bossX, visual.bossZ)
+	local baseBossRootY = if visual.bossFootOffset > 0
+		then floorSurfaceY + 0.02 + visual.bossFootOffset
+		else visual.bossRootY
 	visual.targetX = visual.bossX
-	visual.targetY = visual.bossRootY + rootOffsetY
+	visual.targetY = baseBossRootY + rootOffsetY
 	visual.targetZ = visual.bossZ
 	visual.targetYaw = visual.bossYaw
 	visual.targetPitchDeg = pitchDeg

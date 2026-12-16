@@ -75,6 +75,22 @@ export type CharacterAuraSpec = {
 	essential: boolean,
 }
 
+export type DummyTierRingSpec = {
+	tier: number, -- 3..10
+	ringDiameterStuds: number, -- baseRingDiameter + 2
+	intensity: number, -- (tier - 2) / 8 in (0, 1]
+	primaryColor: RgbColor,
+	secondaryColor: RgbColor,
+	riseHeightStuds: number,
+	particleCount: number,
+	emitterPoints: number,
+	ringThicknessStuds: number,
+	pillarCount: number,
+	hasDoubleRing: boolean,
+	durationSec: number,
+	minCooldownSec: number,
+}
+
 local WEAPON_TYPES: { [string]: boolean } = {
 	Greatsword = true,
 	Hammer = true,
@@ -626,6 +642,82 @@ function VfxContractRules.resolveCharacterAuraSpec(vfxName: string, reducedVfx: 
 		particleRate = if reducedVfx == true then 8 else 24,
 		fillTransparency = 0.78,
 		essential = true,
+	}
+end
+
+local DUMMY_TIER_PALETTE: { [number]: { primary: RgbColor, secondary: RgbColor } } = {
+	[3] = { primary = { r = 203, g = 213, b = 225 }, secondary = { r = 251, g = 191, b = 36 } },
+	[4] = { primary = { r = 251, g = 146, b = 60 }, secondary = { r = 254, g = 215, b = 170 } },
+	[5] = { primary = { r = 245, g = 158, b = 11 }, secondary = { r = 254, g = 240, b = 138 } },
+	[6] = { primary = { r = 239, g = 68, b = 68 }, secondary = { r = 252, g = 165, b = 165 } },
+	[7] = { primary = { r = 56, g = 189, b = 248 }, secondary = { r = 224, g = 242, b = 254 } },
+	[8] = { primary = { r = 16, g = 185, b = 129 }, secondary = { r = 167, g = 243, b = 208 } },
+	[9] = { primary = { r = 217, g = 70, b = 239 }, secondary = { r = 244, g = 63, b = 94 } },
+	[10] = { primary = { r = 250, g = 204, b = 21 }, secondary = { r = 255, g = 251, b = 235 } },
+}
+
+-- Upward ring VFX triggered when striking Training Dummy Lv.3..10.
+-- Spawns around a circle 2 studs wider in diameter than the base DummyAutoRing.
+-- Returns nil for Lv.1..2 or invalid dummyLevel.
+function VfxContractRules.resolveDummyTierRingSpec(
+	dummyLevel: number,
+	baseRingDiameterStuds: number?,
+	reducedVfx: boolean?
+): DummyTierRingSpec?
+	if type(dummyLevel) ~= "number" or not isFinite(dummyLevel) then
+		return nil
+	end
+	local tier = math.floor(dummyLevel)
+	if tier < 3 then
+		return nil
+	end
+	tier = math.clamp(tier, 3, 10)
+	local baseDiameter = 12
+	if type(baseRingDiameterStuds) == "number" and isFinite(baseRingDiameterStuds) and baseRingDiameterStuds > 0 then
+		baseDiameter = baseRingDiameterStuds
+	end
+	local ringDiameterStuds = baseDiameter + 2
+	local step = tier - 3 -- 0..7
+	local intensity = (tier - 2) / 8 -- 0.125 .. 1.0
+	local palette = DUMMY_TIER_PALETTE[tier] or DUMMY_TIER_PALETTE[3]
+
+	local riseHeightStuds = 4.5 + step * 1.0 -- 4.5 .. 11.5
+	local particleCount = 10 + step * 5 -- 10 .. 45
+	local emitterPoints = 6 + math.floor(step * 1.5) -- 6 .. 16
+	local ringThicknessStuds = 0.18 + step * 0.042 -- 0.18 .. 0.474
+	local pillarCount = 0
+	if tier >= 9 then
+		pillarCount = 8
+	elseif tier >= 7 then
+		pillarCount = 6
+	elseif tier >= 5 then
+		pillarCount = 4
+	end
+	local hasDoubleRing = tier >= 6
+	local durationSec = 0.45 + step * 0.05 -- 0.45 .. 0.80
+
+	if reducedVfx == true then
+		particleCount = math.max(4, math.floor(particleCount * 0.4))
+		emitterPoints = math.max(4, math.floor(emitterPoints * 0.5))
+		pillarCount = math.floor(pillarCount * 0.5)
+		hasDoubleRing = false
+		durationSec *= 0.8
+	end
+
+	return {
+		tier = tier,
+		ringDiameterStuds = ringDiameterStuds,
+		intensity = intensity,
+		primaryColor = copyColor(palette.primary),
+		secondaryColor = copyColor(palette.secondary),
+		riseHeightStuds = riseHeightStuds,
+		particleCount = particleCount,
+		emitterPoints = emitterPoints,
+		ringThicknessStuds = ringThicknessStuds,
+		pillarCount = pillarCount,
+		hasDoubleRing = hasDoubleRing,
+		durationSec = durationSec,
+		minCooldownSec = 0.2,
 	}
 end
 

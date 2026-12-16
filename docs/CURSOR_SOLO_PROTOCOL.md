@@ -105,11 +105,11 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-16` *(`TASK-092` 구현 완료, 커밋 전; 마지막 커밋 `4f2ec6a`)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-092`은 워킹트리)*
-- **Latest Completed Task**: `TASK-092` (`TASK-050`~`TASK-092` 구현 완료)
-- **Next Available Task ID**: `TASK-093`
-- **Latest `verify.ps1` Result**: `PASS 593/593 (74 files)`
+- **Last Updated**: `2026-12-16` *(`TASK-095` 구현 완료, 커밋 전. `DodgeMoveDist` 시트 값 `15`에 맞춰 전투 테스트를 고침)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-095`은 워킹트리)*
+- **Latest Completed Task**: `TASK-095` (`TASK-050`~`TASK-095` 구현 완료)
+- **Next Available Task ID**: `TASK-096`
+- **Latest `verify.ps1` Result**: `PASS 605/605 (74 files)` — `DodgeMoveDist` 시트 값 `15`에 맞춰 `CombatTableLoader.spec` / `CombatTimelines.spec`를 갱신. 로컬라이징 키 수는 그대로.
 - **Localization Keys**: `387 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
@@ -160,6 +160,9 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-090` | `2026-12-16` | `Grok 4.7 High` | 케이지 들기를 상체 고정 양손 포즈와 `UpperTorso` 용접으로 바꿨다. 우리 보스는 1.0배 직립 피벗·발 오프셋으로 걷고, 배회 범위는 몸 반지름과 벽 여백만큼 줄어든다 | `PenWorldRules.luau`, `AnimationContractRules.luau`, `PlayerCommon.model.json`, `IdleLoopAdapter.luau`, `MobR15AnimFallback.luau`, `CombatController.client.luau`, `PenWorldController.client.luau`, 관련 spec 2개 | `PASS 592/592 (74 files)` | `uncommitted` | `PENDING` |
 | `TASK-091` | `2026-12-16` | `Grok 4.7 High` | 우리 울타리를 10단계 `PenFence_Lv1..10`으로 1:1 매핑했다. 1–4·6·7·9는 열린 문이고, 5·8·10은 하단 Y=20인 아치다. 화이트박스에 단계별 장식과 절약된 조명·파티클을 넣었다 | `FacilityUpgradeDataSheet.xlsx`, `PenWorldRules.luau`, `PrefabContractRules.luau`, `LobbyWhiteboxAdapter.luau`, `PenWorldController.client.luau`, 관련 spec 3개 | `PASS 593/593 (74 files)` | `uncommitted` | `PENDING` |
 | `TASK-092` | `2026-12-16` | `Grok 4.7 High` | 테이밍된 우리 보스가 던전 전투 걷기 대신 곧은 이족보행 `Boss_Pen_Idle` / `Boss_Pen_Walk`를 재생한다. 상체는 숙이지 않고 팔은 옆에 늘어뜨린다 | `AnimationContractRules.luau`, `Boss.model.json`, `MobR15AnimFallback.luau`, `AnimationContractRules.spec.luau` | `PASS 593/593 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-093` | `2026-12-16` | `Grok 4.7 High` | 부화 케이지 타이머가 복제 전에 빠지지 않고 서버 시계로 줄어든다. 던전에서는 들기 행동 바를 숨기고 서버가 우리/가방 처리를 거절한다. 들기 높이는 0.3스터드 낮추고, 자동 훈련 배너는 없앴다 | `CageCarryRules.luau`, `PenWorldRules.luau`, `IdleLoopAdapter.luau`, `PenWorldController.client.luau`, `IdleHudController.client.luau`, `LobbySignboardController.client.luau`, 관련 spec 2개 | `PASS 605/605` *(TASK-093 통과. `DodgeMoveDist` 테스트를 시트 값 15에 맞춤)* | `uncommitted` | `PENDING` |
+| `TASK-094` | `2026-12-16` | `Grok 4.7 High` | 훈련 더미가 로비 중심을 보게 하고, 업그레이드 모델은 메시·텍스처가 끝난 뒤에만 커진다. 울타리 업그레이드 포프는 우리 전체를 덮는다 | `LobbyLayoutRules.luau`, `PenWorldRules.luau`, `LobbyWhiteboxAdapter.luau`, `VfxManager.luau`, `PenWorldController.client.luau`, 관련 spec 2개 | `PASS 605/605` *(TASK-094 통과. `DodgeMoveDist` 테스트를 시트 값 15에 맞춤)* | `uncommitted` | `PENDING` |
+| `TASK-095` | `2026-12-16` | `Grok 4.7 High` | 더미 프리로드가 Plugin 전용 `SurfaceAppearance.ColorMap`을 읽지 않아 로비 서버 부팅이 그 오류로 멈추지 않는다 | `LobbyWhiteboxAdapter.luau`, `PenWorldController.client.luau` | `PASS 605/605` *(TASK-095 통과. `DodgeMoveDist` 테스트를 시트 값 15에 맞춤)* | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
@@ -277,6 +280,7 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - **[REVIEW NEEDED 2026-12-16 -> TASK-092]** 우리 보스 이동은 던전 보스 클립과 분리했다. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `387` 그대로다. `docs/ASSET_SPEC.md`는 우리 보스가 `Boss_AshWyvern_Idle` / `Walk`를 쓴다고 남아 있을 수 있다.
   1. `resolvePenCompanionClips`의 보스는 이동 `Boss_Pen_Walk` → `Mob_R15_Move`, 대기 `Boss_Pen_Idle` → `Mob_R15_Idle`만 반환한다. `Boss_AshWyvern_Walk` / `Idle`은 우리에서 재생하지 않는다. 던전 전투 클립 목록은 그대로다.
   2. `Boss.model.json`에 `Boss_Pen_Idle` / `Boss_Pen_Walk`의 `AnimationId`는 비어 있다. Studio 폴백은 곧은 상체(`UpperTorso` pitch `2..4`, roll `0`)와 옆구리 팔 스윙이다. `TASK-090` 3번의 우리 클립 순서는 이 값으로 바뀌었다.
+- **[STUDIO ONLY 2026-12-16]** 훈련 더미 Lv1–2 재생성과 Lv1–10 `FrontYawDeg` / `VFX_Origin` / `UI_Overhead`는 place version 67에만 있다. `src/` 스키마·로컬라이징·DataStore는 바꾸지 않았다. 런타임은 이미 `FrontYawDeg`가 없으면 `FaceFrontAttachment.Position.Z > 0.05`일 때 180도를 쓴다.
 
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
@@ -323,6 +327,13 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `TASK-090`: 케이지를 들면 머리 위에서 흔들리지 않고 양팔이 고정된 채 다리만 걷는다. Studio에서는 게시된 들기 모션 대신 로컬 키프레임이 재생된다. 우리 안 보스는 눕거나 벽에 끼지 않고 1.0배로 서서 천천히 걷는다. 작은 동료는 이전처럼 패드 위에서 살짝 뜬다. 더미 간판 중심은 `12.5`다.
 - `TASK-091`: 우리를 올릴 때마다 울타리 프리팹이 `PenFence_Lv1`부터 `Lv10`까지 바뀐다. 프리팹이 없으면 화이트박스가 그 단계를 그린다. 1–4, 6, 7, 9단계는 문 위에 들보가 없고, 5·8·10단계는 바닥에서 20스터드 위에 아치가 있으며 그 아치는 충돌하지 않는다. 효과 줄이기를 켜면 스파크가 꺼지고, 멀리 있는 우리 불빛은 꺼진다.
 - `TASK-092`: 우리 안 보스는 던전에서처럼 숙이거나 발톱을 들지 않는다. 허리는 곧고, 팔은 몸 옆에 늘어뜨린 채 천천히 걷는다. 던전 Ash Wyvern 공격 모션은 그대로다. Studio에서는 `Boss_Pen_Idle` / `Boss_Pen_Walk` 키프레임이 재생되고, 라이브 ID는 `Boss.model.json`에 나중에 넣는다.
+- `TASK-093`: 부화 중인 케이지는 파츠가 늦게 복제돼도 머리 위 시간이 멈춘 채로 남지 않고 0.25초마다 줄어든다. 던전 안에서는 `우리에 넣기` / `가방에 보관` 바가 사라지고, 그 상태에서 서버에 보내도 프로필은 바뀌지 않는다. 로비로 돌아오면 바가 다시 보인다. 든 케이지는 손 위에 0.3스터드 더 낮게 붙는다. 자동 훈련 중 상단 배너는 없고, 시계 방향 궤도·숙련 `+X`·바닥 링·더미 카메라는 그대로다.
+- `TASK-094`: 훈련 더미 얼굴은 광장 중심을 본다. `FrontYawDeg`가 있으면 그 각도를 쓰고, 없으면 머리 `FaceFrontAttachment`가 `-Z`면 0, `+Z`면 180, `+X`면 90, `-X`면 -90이다. 더미를 올리면 새 모델은 텍스처가 올라오기 전에는 보이지 않고, 준비되면 작게 나타났다 커진다. 울타리를 올리면 우리 전체를 덮는 구름이 터지고, 아치 단계는 높이 22까지 가린다.
+- `TASK-095`: 로비 서버가 `SurfaceAppearance.ColorMap`을 읽다가 `lacking capability Plugin`으로 죽지 않는다. 더미 에셋 목록은 메시·텍스처 ID만 담고, 클라이언트는 `SurfaceAppearance` 인스턴스 자체를 프리로드한다.
+- Studio place version `67` (2026-12-16): `TrainingDummy_Lv1`(민무늬 참나무 과녁)와 `TrainingDummy_Lv2`(밧줄·삼베 과녁)를 다시 만들어 `ServerStorage.Prefabs`에 넣었다. 10종 모두 `VFX_Origin` / `UI_Overhead`가 있고, `FaceFrontAttachment`가 `-Z`면 `FrontYawDeg=0`, `+Z`면 `180`이다. `+Z`는 Lv6·Lv7·Lv9·Lv10. 관절은 Motor6D가 아니라 AnimationConstraint라 `Motor6DCount`는 0이다. 피격 스핀 코드는 아직 Motor6D를 찾는다.
+- Studio place version `68` (2026-12-16): `TrainingDummy_Lv5`를 나무 마네킹(가슴 과녁, 나무 관절, 가죽 패드, 청동 한쪽 어깨)으로 교체하고 높이 약 5.2에 나무 `Post`를 붙였다. `PrimaryPart.PivotOffset`은 10종 모두 항등이다. 정면 라인업에서 기존 `FrontYawDeg`(0 또는 180)가 이미 가슴/얼굴을 카메라로 향하게 해서 각도는 바꾸지 않았다. `CaptureCage_G1`~`G5`를 속이 빈 창살+받침대와 뼈 기둥·랜턴·자물쇠·뿔·해골·크리스탈로 만들어 `ServerStorage.Prefabs`에 넣었다. `CarryGrip`은 바닥, `UI_Overhead`는 꼭대기 +0.55다.
+- Studio place version `69` (2026-12-16): `CaptureCage_G4` 한가운데의 시안 `RuneBelt` 평면을 지웠다. G1–G5 `CarryGrip`은 바운딩박스 바닥, `UI_Overhead`는 꼭대기 +0.55다. `TrainingDummy_Lv5` 머리는 눈·코·입 없는 원목 블록이고, 양팔은 골반 쪽으로 내려 둔 A-Pose다.
+- Studio place version `69` (2026-12-16): `CaptureCage_G4` 한가운데의 시안 `RuneBelt` 평면을 지웠다. G1–G5 `CarryGrip`은 바운딩박스 바닥, `UI_Overhead`는 꼭대기 +0.55다. `TrainingDummy_Lv5` 머리는 눈·코·입 없는 원목 블록이고, 양팔은 골반 쪽으로 내려 둔 A-Pose다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

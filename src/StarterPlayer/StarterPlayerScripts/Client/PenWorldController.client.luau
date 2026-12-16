@@ -1,6 +1,7 @@
 --!strict
 -- Client-only companion motion and income feedback; the server owns all Pen state and earnings.
 
+local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -55,14 +56,19 @@ type Companion = {
 	bodyRadius: number,
 	isBoss: boolean,
 	rigged: boolean,
+	targetScale: number,
+	hatchPopElapsed: number?,
+	hatchPopDuration: number,
+	hatchPlayed: boolean,
 }
 type CageWatch = {
 	model: Model,
-	core: BasePart,
+	core: BasePart?,
 	label: TextLabel?,
 	nameLabel: TextLabel?,
 	timerLabel: TextLabel?,
 	progressFill: Frame?,
+	connections: Connections,
 }
 type Plot = {
 	model: Model,
@@ -76,6 +82,20 @@ type Plot = {
 	connections: Connections,
 	groundConnections: Connections,
 	dynamicConnections: Connections,
+	lastPenLevel: number,
+	lastDummyLevel: number,
+	dummyUpgradeToken: number,
+	dummyUpgradePending: boolean,
+	dummyConcealConn: RBXScriptConnection?,
+	dummyWatchConn: RBXScriptConnection?,
+	concealedDummy: Model?,
+	fenceUpgradeToken: number,
+	lastCompanionHatchAt: number,
+	activeDummyCloud: VfxManager.PoofCloudHandle?,
+	activeFenceCloud: VfxManager.PoofCloudHandle?,
+	lastDummyVisual: Model?,
+	lastFenceAssembly: Model?,
+	fenceRestore: (() -> ())?,
 }
 type Popup = {
 	anchor: Part,
@@ -146,7 +166,7 @@ local connections: Connections = {}
 local lobbyConnections: Connections = {}
 local lobby: Folder? = nil
 local ownedPlot: Plot? = nil
-local previousTier: number? = nil
+local warmedDummyTiers: { [number]: boolean } = {}
 local cleaned = false
 local random = Random.new()
 local wanderConfig = PenWorldRules.defaultWanderConfig()
@@ -207,12 +227,24 @@ local function isOwned(plot: Plot): boolean
 		and plot.model:GetAttribute("OwnerUserId") == player.UserId
 end
 
+local function readPlotDummyLevel(plot: Plot): number
+	local value = plot.model:GetAttribute("DummyLevel")
+	if type(value) == "number" and value == value and value > -math.huge and value < math.huge then
+		return value
+	end
+	return 1
+end
+
+local warmUpcomingDummyAssets: (number) -> ()
+
 local function setOwnedPlot(plot: Plot?)
 	if ownedPlot ~= plot then
 		ownedPlot = plot
-		previousTier = nil
 		goldTickAccum = 0
 		clearPopups()
+		if plot ~= nil then
+			warmUpcomingDummyAssets(readPlotDummyLevel(plot))
+		end
 	end
 end
 
@@ -340,6 +372,88 @@ local function stripUnsafe(model: Model)
 	end
 end
 
+local function stripPenBossTailParts(model: Model)
+	local doomedParts: { [Instance]: boolean } = {}
+	local doomed: { Instance } = {}
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			local breakId = descendant:GetAttribute("BreakPartId")
+			if
+				PenWorldRules.shouldStripPenBossPart(
+					descendant.Name,
+					if type(breakId) == "string" then breakId else nil
+				)
+			then
+				doomedParts[descendant] = true
+				table.insert(doomed, descendant)
+			end
+		end
+	end
+	if #doomed == 0 then
+		return
+	end
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("RigidConstraint") then
+			local a0 = descendant.Attachment0
+			local a1 = descendant.Attachment1
+			if
+				(a0 ~= nil and a0.Parent ~= nil and doomedParts[a0.Parent])
+				or (a1 ~= nil and a1.Parent ~= nil and doomedParts[a1.Parent])
+			then
+				table.insert(doomed, descendant)
+			end
+		elseif descendant:IsA("WeldConstraint") or descendant:IsA("JointInstance") then
+			local p0 = (descendant :: any).Part0
+			local p1 = (descendant :: any).Part1
+			if (p0 ~= nil and doomedParts[p0]) or (p1 ~= nil and doomedParts[p1]) then
+				table.insert(doomed, descendant)
+			end
+		end
+	end
+	for _, instance in doomed do
+		if instance.Parent ~= nil then
+			instance:Destroy()
+		end
+	end
+end
+
+local function easeOutBack(t: number): number
+	local alpha = math.clamp(t, 0, 1)
+	local c1 = 1.70158
+	local c3 = c1 + 1
+	return 1 + c3 * ((alpha - 1) ^ 3) + c1 * ((alpha - 1) ^ 2)
+end
+
+local function easeInQuad(t: number): number
+	local alpha = math.clamp(t, 0, 1)
+	return alpha * alpha
+end
+
+local function preloadModelWithBudget(model: Instance, minHoldSec: number, maxWaitSec: number)
+	local startedAt = os.clock()
+	local done = false
+	local assets: { Instance } = { model }
+	for _, desc in model:GetDescendants() do
+		if desc:IsA("MeshPart") or desc:IsA("SurfaceAppearance") or desc:IsA("Decal") or desc:IsA("Texture") then
+			table.insert(assets, desc)
+		end
+	end
+	task.spawn(function()
+		pcall(function()
+			ContentProvider:PreloadAsync(assets)
+		end)
+		done = true
+	end)
+	local deadline = startedAt + maxWaitSec
+	local minUntil = startedAt + minHoldSec
+	while os.clock() < deadline do
+		if done and os.clock() >= minUntil then
+			break
+		end
+		RunService.Heartbeat:Wait()
+	end
+end
+
 local function ensureAnimController(model: Model)
 	local controller = model:FindFirstChildWhichIsA("AnimationController")
 	if controller == nil then
@@ -384,7 +498,7 @@ local function findPrefabTemplate(prefabName: string): Model?
 end
 
 -- Replaces the whitebox cube with the mirrored monster prefab when one exists; otherwise nothing changes.
-local function refreshCompanionVisual(part: BasePart, companion: Companion)
+local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Companion)
 	clearCompanionVisual(part, companion)
 	local attribute = part:GetAttribute("PrefabName")
 	local prefabName = if type(attribute) == "string" then attribute else ""
@@ -393,12 +507,23 @@ local function refreshCompanionVisual(part: BasePart, companion: Companion)
 	companion.bodyRadius = 1.5
 	companion.isBoss = PrefabContractRules.inferCategory(prefabName) == "Boss"
 	companion.rigged = false
+	companion.targetScale = 1
+	companion.hatchPopElapsed = nil
 	local template = findPrefabTemplate(prefabName)
 	if template == nil then
 		return
 	end
 	local visual = template:Clone()
 	stripUnsafe(visual)
+	-- Item 15: Remove breakable Tail part from tamed Boss companions in 1F Pen before measuring bounds.
+	if companion.isBoss then
+		stripPenBossTailParts(visual)
+	end
+	local targetScale = visual:GetScale()
+	if targetScale ~= targetScale or targetScale <= 0 then
+		targetScale = 1
+	end
+	companion.targetScale = targetScale
 	local root = resolveVisualRoot(visual)
 	if root ~= nil then
 		root.PivotOffset = CFrame.identity
@@ -437,6 +562,32 @@ local function refreshCompanionVisual(part: BasePart, companion: Companion)
 	visual.Parent = fx
 	companion.visual = visual
 	part.LocalTransparencyModifier = 1
+
+	-- Item 11: Poof VFX + scale-up pop-in Tween when newly hatched from a Capture Cage.
+	local hatchedAt = part:GetAttribute("HatchedAt")
+	if
+		not companion.hatchPlayed
+		and PenWorldRules.isRecentHatch(
+			if type(hatchedAt) == "number" then hatchedAt else nil,
+			Workspace:GetServerTimeNow(),
+			4.0
+		)
+	then
+		companion.hatchPlayed = true
+		companion.hatchPopElapsed = 0
+		companion.hatchPopDuration = 0.52
+		plot.lastCompanionHatchAt = os.clock()
+		visual:ScaleTo(math.max(0.01, targetScale * 0.05))
+		local groundY = plot.model:GetPivot().Position.Y
+		local poofPos = Vector3.new(part.Position.X, groundY, part.Position.Z)
+		local poofRadius = math.clamp(companion.bodyRadius * 0.85, 2.2, 6.5)
+		local cloud = VfxManager.spawnPoofCloud(poofPos, poofRadius, Color3.fromRGB(255, 248, 224))
+		VfxManager.playAt("VFX_Cage_Open", CFrame.new(poofPos + Vector3.new(0, 1.0, 0)))
+		SoundManager.playCue("CageOpen", { position = poofPos })
+		task.delay(0.24, function()
+			cloud.fadeOut(0.42)
+		end)
+	end
 end
 
 local function untrackCompanion(plot: Plot, part: BasePart)
@@ -472,8 +623,11 @@ local function resolveCageCore(model: Model): BasePart?
 	return nil
 end
 
-local function isCageModel(model: Instance): boolean
-	return model:IsA("Model") and (model.Name == "CaptureCage" or resolveCageCore(model) ~= nil)
+local function isCageModel(inst: Instance): boolean
+	if not inst:IsA("Model") then
+		return false
+	end
+	return inst.Name == "CaptureCage" or type(inst:GetAttribute("CageUid")) == "string" or resolveCageCore(inst) ~= nil
 end
 
 local function resolveCageWidgets(model: Model): (TextLabel?, TextLabel?, TextLabel?, Frame?)
@@ -492,11 +646,6 @@ local function resolveCageWidgets(model: Model): (TextLabel?, TextLabel?, TextLa
 end
 
 local function bindCageWidgets(cage: CageWatch)
-	local hasTimer = cage.timerLabel ~= nil and cage.timerLabel.Parent ~= nil
-	local hasLegacy = cage.label ~= nil and cage.label.Parent ~= nil
-	if hasTimer or (hasLegacy and cage.nameLabel == nil) then
-		return
-	end
 	local legacy, nameLabel, timerLabel, fill = resolveCageWidgets(cage.model)
 	if nameLabel ~= nil then
 		cage.nameLabel = nameLabel
@@ -512,21 +661,58 @@ local function bindCageWidgets(cage: CageWatch)
 	end
 end
 
+local function widgetMissing(widget: Instance?): boolean
+	return widget == nil or widget.Parent == nil
+end
+
+local function readCageAttribute(cage: CageWatch, attributeName: string): any
+	local core = cage.core
+	if core ~= nil then
+		local value = core:GetAttribute(attributeName)
+		if value ~= nil then
+			return value
+		end
+	end
+	return cage.model:GetAttribute(attributeName)
+end
+
+local function readCageNumber(cage: CageWatch, attributeName: string): number?
+	local value = readCageAttribute(cage, attributeName)
+	if type(value) == "number" then
+		return value
+	end
+	return nil
+end
+
 local function writeCageTimer(cage: CageWatch)
 	if cage.model.Parent == nil then
 		return
 	end
-	if type(cage.core:GetAttribute("HatchReadyAt")) ~= "number" then
-		local resolved = resolveCageCore(cage.model)
-		if resolved ~= nil then
-			cage.core = resolved
-		end
+	if cage.core == nil or cage.core.Parent == nil then
+		cage.core = resolveCageCore(cage.model)
 	end
-	local readyAt = cage.core:GetAttribute("HatchReadyAt")
-	if type(readyAt) ~= "number" or readyAt ~= readyAt or readyAt >= math.huge then
-		return
+	if
+		widgetMissing(cage.nameLabel)
+		or widgetMissing(cage.timerLabel)
+		or widgetMissing(cage.progressFill)
+		or widgetMissing(cage.label)
+	then
+		bindCageWidgets(cage)
 	end
-	bindCageWidgets(cage)
+
+	local readyAt = readCageNumber(cage, "HatchReadyAt")
+	local placedAt = readCageNumber(cage, "HatchPlacedAt")
+	local durationAttr = readCageNumber(cage, "HatchDurationSec")
+	local syncedAt = readCageNumber(cage, "HatchSyncedAt")
+	local remainingAtSync = readCageNumber(cage, "HatchRemainingAtSync")
+	local now = Workspace:GetServerTimeNow()
+	local remaining = PenWorldRules.computeCageRemainingSeconds(readyAt, now, syncedAt, remainingAtSync)
+	local totalDuration = if durationAttr ~= nil and durationAttr > 0
+		then durationAttr
+		elseif readyAt ~= nil and placedAt ~= nil then math.max(1, readyAt - placedAt)
+		else 1
+	local progress = PenWorldRules.computeCageProgress(totalDuration, remaining)
+
 	local nameLabel = cage.nameLabel
 	local timerLabel = cage.timerLabel
 	local legacy = cage.label
@@ -539,35 +725,24 @@ local function writeCageTimer(cage: CageWatch)
 		return
 	end
 
-	local remaining = readyAt - Workspace:GetServerTimeNow()
-	local nameKeyAttr = cage.core:GetAttribute("EggNameKey")
+	local nameKeyAttr = readCageAttribute(cage, "EggNameKey")
 	local nameKey = if type(nameKeyAttr) == "string" then nameKeyAttr else ""
 	local nameText = if nameKey ~= "" then Localization.getText(nameKey, nil) else ""
 	if hasName and nameLabel ~= nil then
 		nameLabel.Text = nameText
 	end
 
-	local placedAt = cage.core:GetAttribute("HatchPlacedAt")
-	local now = Workspace:GetServerTimeNow()
-	local progress = 0
-	if type(placedAt) == "number" and placedAt == placedAt and placedAt < math.huge then
-		progress = math.clamp((now - placedAt) / math.max(1, readyAt - placedAt), 0, 1)
-	end
-
 	if remaining > 0 then
+		local timeText = PenWorldRules.formatRemainingTime(remaining)
 		if hasTimer and timerLabel ~= nil then
-			timerLabel.Text = PenWorldRules.formatRemainingTime(remaining)
+			timerLabel.Text = timeText
 			timerLabel.TextColor3 = Color3.fromRGB(251, 191, 36)
 		elseif hasLegacy and legacy ~= nil then
-			local timeText = PenWorldRules.formatRemainingTime(remaining)
 			if nameText ~= "" then
 				legacy.Text = nameText .. "\n" .. timeText
 			else
 				legacy.Text = timeText
 			end
-		end
-		if hasFill and fill ~= nil then
-			fill.Size = UDim2.fromScale(progress, 1)
 		end
 	else
 		local readyText = Localization.getText(LocalizationKeys.Common_Ready, nil)
@@ -581,31 +756,58 @@ local function writeCageTimer(cage: CageWatch)
 				legacy.Text = readyText
 			end
 		end
-		if hasFill and fill ~= nil then
-			fill.Size = UDim2.fromScale(1, 1)
-		end
 	end
+	if hasFill and fill ~= nil then
+		fill.Size = UDim2.fromScale(progress, 1)
+	end
+end
+
+local function relinkCage(plot: Plot, model: Model, watch: CageWatch)
+	if plot.cages[model] ~= watch then
+		return
+	end
+	watch.core = resolveCageCore(model)
+	bindCageWidgets(watch)
+	writeCageTimer(watch)
 end
 
 local function trackCage(plot: Plot, model: Model)
 	if plot.cages[model] ~= nil or not isCageModel(model) then
 		return
 	end
-	local core = resolveCageCore(model)
-	if core == nil then
-		return
-	end
 	local legacy, nameLabel, timerLabel, fill = resolveCageWidgets(model)
 	local watch: CageWatch = {
 		model = model,
-		core = core,
+		core = resolveCageCore(model),
 		label = legacy,
 		nameLabel = nameLabel,
 		timerLabel = timerLabel,
 		progressFill = fill,
+		connections = {},
 	}
 	plot.cages[model] = watch
+	table.insert(
+		watch.connections,
+		model.DescendantAdded:Connect(function()
+			relinkCage(plot, model, watch)
+		end)
+	)
+	table.insert(
+		watch.connections,
+		model:GetPropertyChangedSignal("PrimaryPart"):Connect(function()
+			relinkCage(plot, model, watch)
+		end)
+	)
 	writeCageTimer(watch)
+end
+
+local function untrackCage(plot: Plot, model: Model)
+	local watch = plot.cages[model]
+	if watch == nil then
+		return
+	end
+	disconnectAll(watch.connections)
+	plot.cages[model] = nil
 end
 
 local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
@@ -627,6 +829,10 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		bodyRadius = 1.5,
 		isBoss = false,
 		rigged = false,
+		targetScale = 1,
+		hatchPopElapsed = nil,
+		hatchPopDuration = 0.52,
+		hatchPlayed = false,
 	}
 	plot.companions[child] = companion
 	local function readUid()
@@ -643,11 +849,11 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 	companion.uidConnection = child:GetAttributeChangedSignal("CompanionUid"):Connect(readUid)
 	companion.prefabConnection = child:GetAttributeChangedSignal("PrefabName"):Connect(function()
 		if plot.companions[child] == companion then
-			refreshCompanionVisual(child, companion)
+			refreshCompanionVisual(plot, child, companion)
 		end
 	end)
 	readUid()
-	refreshCompanionVisual(child, companion)
+	refreshCompanionVisual(plot, child, companion)
 end
 
 local function clearDynamic(plot: Plot)
@@ -655,7 +861,13 @@ local function clearDynamic(plot: Plot)
 	for part in plot.companions do
 		untrackCompanion(plot, part)
 	end
-	table.clear(plot.cages)
+	local cages: { Model } = {}
+	for model in plot.cages do
+		table.insert(cages, model)
+	end
+	for _, model in cages do
+		untrackCage(plot, model)
+	end
 	plot.dynamic = nil
 end
 
@@ -693,7 +905,7 @@ local function refreshDynamic(plot: Plot)
 				return
 			end
 			if removed:IsA("Model") and (removed.Name == "CaptureCage" or plot.cages[removed] ~= nil) then
-				plot.cages[removed] = nil
+				untrackCage(plot, removed)
 				return
 			end
 			if removed:IsA("BasePart") and removed.Parent ~= dynamic then
@@ -743,12 +955,541 @@ local function applyFenceVfx(model: Model, reduced: boolean, nearby: boolean)
 	end
 end
 
+local revealDummyVisual: (Plot, Model?) -> ()
+
 local function untrackPlot(plot: Plot)
 	plots[plot.model] = nil
+	revealDummyVisual(plot, nil)
+	plot.dummyUpgradePending = false
+	if plot.dummyWatchConn ~= nil then
+		plot.dummyWatchConn:Disconnect()
+		plot.dummyWatchConn = nil
+	end
+	plot.dummyUpgradeToken += 1
+	plot.fenceUpgradeToken += 1
+	if plot.activeDummyCloud ~= nil then
+		plot.activeDummyCloud.destroy()
+		plot.activeDummyCloud = nil
+	end
+	if plot.activeFenceCloud ~= nil then
+		plot.activeFenceCloud.destroy()
+		plot.activeFenceCloud = nil
+	end
+	if plot.fenceRestore ~= nil then
+		plot.fenceRestore()
+		plot.fenceRestore = nil
+	end
 	disconnectAll(plot.connections)
 	disconnectAll(plot.groundConnections)
 	clearDynamic(plot)
 	plot.ground = nil
+end
+
+local function dummyGroundPosition(plot: Plot): Vector3
+	local ground = plot.model:FindFirstChild(GROUND_NAME)
+	if ground ~= nil and ground:IsA("BasePart") then
+		local anchor = ground:FindFirstChild("DummyAnchor")
+		if anchor ~= nil and anchor:IsA("Attachment") then
+			return anchor.WorldPosition
+		end
+	end
+	local ring = plot.model:FindFirstChild("DummyAutoRing", true)
+	if ring ~= nil and ring:IsA("BasePart") then
+		return ring.Position
+	end
+	local dummy = plot.model:FindFirstChild("TrainingDummy", true)
+	if dummy ~= nil and dummy:IsA("Model") then
+		local pivot = dummy:GetPivot().Position
+		return Vector3.new(pivot.X, plot.model:GetPivot().Position.Y, pivot.Z)
+	end
+	return plot.model:GetPivot().Position
+end
+
+local function seatScaledModelBottom(model: Model, groundY: number)
+	local ok, boxCf, boxSize = pcall(model.GetBoundingBox, model)
+	if not ok or typeof(boxCf) ~= "CFrame" or typeof(boxSize) ~= "Vector3" then
+		return
+	end
+	local bottomY = boxCf.Position.Y - boxSize.Y * 0.5
+	local dy = groundY - bottomY
+	if math.abs(dy) > 1e-4 then
+		model:PivotTo(model:GetPivot() + Vector3.new(0, dy, 0))
+	end
+end
+
+local function hideDummyPart(inst: Instance)
+	if inst:IsA("BasePart") then
+		inst.LocalTransparencyModifier = 1
+	end
+end
+
+local function concealDummyVisual(plot: Plot, visual: Model)
+	if plot.dummyConcealConn ~= nil then
+		plot.dummyConcealConn:Disconnect()
+		plot.dummyConcealConn = nil
+	end
+	for _, desc in visual:GetDescendants() do
+		hideDummyPart(desc)
+	end
+	plot.concealedDummy = visual
+	plot.dummyConcealConn = visual.DescendantAdded:Connect(hideDummyPart)
+end
+
+revealDummyVisual = function(plot: Plot, visual: Model?)
+	local target = if visual ~= nil then visual else plot.concealedDummy
+	if plot.dummyConcealConn ~= nil and (visual == nil or visual == plot.concealedDummy) then
+		plot.dummyConcealConn:Disconnect()
+		plot.dummyConcealConn = nil
+		plot.concealedDummy = nil
+	end
+	if target == nil then
+		return
+	end
+	for _, desc in target:GetDescendants() do
+		if desc:IsA("BasePart") and desc.Name ~= "HumanoidRootPart" then
+			desc.LocalTransparencyModifier = 0
+		end
+	end
+end
+
+local function shouldConcealDummy(plot: Plot, visual: Model): boolean
+	if plot.dummyUpgradePending then
+		return true
+	end
+	if plot.lastDummyVisual ~= nil and visual ~= plot.lastDummyVisual then
+		return true
+	end
+	local seq = plot.model:GetAttribute("DummyUpgradeSeq")
+	return type(seq) == "number" and seq > plot.lastDummyLevel
+end
+
+local function watchTrainingDummy(plot: Plot)
+	local dummy = plot.model:FindFirstChild("TrainingDummy", true)
+	if dummy == nil or not dummy:IsA("Model") then
+		return
+	end
+	if plot.dummyWatchConn ~= nil then
+		return
+	end
+	plot.dummyWatchConn = dummy.ChildAdded:Connect(function(child)
+		if not child:IsA("Model") or child.Name ~= "DummyPrefabVisual" then
+			return
+		end
+		if shouldConcealDummy(plot, child) then
+			concealDummyVisual(plot, child)
+		end
+	end)
+end
+
+local function countDummyReplication(visual: Model): (number, number, number)
+	local meshes = 0
+	local parts = 0
+	local surfaces = 0
+	for _, desc in visual:GetDescendants() do
+		if desc:IsA("MeshPart") then
+			meshes += 1
+		end
+		if desc:IsA("BasePart") then
+			parts += 1
+		end
+		if desc:IsA("SurfaceAppearance") or desc:IsA("Decal") or desc:IsA("Texture") then
+			surfaces += 1
+		end
+	end
+	return meshes, parts, surfaces
+end
+
+local function waitForDummyReplication(visual: Model, stillCurrent: () -> boolean)
+	local deadline = os.clock() + 2.5
+	local expectedMesh = visual:GetAttribute("ExpectedMeshCount")
+	local expectedParts = visual:GetAttribute("ExpectedBasePartCount")
+	local expectedSurfaces = visual:GetAttribute("ExpectedSurfaceCount")
+	local hasExpected = type(expectedMesh) == "number"
+		and type(expectedParts) == "number"
+		and type(expectedSurfaces) == "number"
+	local lastSignature = ""
+	local stableSince = os.clock()
+	while stillCurrent() and visual.Parent ~= nil and os.clock() < deadline do
+		local meshes, parts, surfaces = countDummyReplication(visual)
+		if
+			hasExpected
+			and meshes >= (expectedMesh :: number)
+			and parts >= (expectedParts :: number)
+			and surfaces >= (expectedSurfaces :: number)
+		then
+			return
+		end
+		local signature = tostring(meshes) .. ":" .. tostring(parts) .. ":" .. tostring(surfaces)
+		if signature ~= lastSignature then
+			lastSignature = signature
+			stableSince = os.clock()
+		elseif not hasExpected and os.clock() - stableSince >= 0.2 then
+			return
+		end
+		RunService.Heartbeat:Wait()
+	end
+end
+
+local function collectDummyPreloadTargets(visual: Model): { any }
+	local targets: { any } = { visual }
+	local seen: { [string]: boolean } = {}
+	local function addUri(uri: string)
+		if uri == "" or seen[uri] == true then
+			return
+		end
+		seen[uri] = true
+		table.insert(targets, uri)
+	end
+	for _, desc in visual:GetDescendants() do
+		if desc:IsA("MeshPart") then
+			table.insert(targets, desc)
+			addUri(desc.MeshId)
+			addUri(desc.TextureID)
+		elseif desc:IsA("SurfaceAppearance") then
+			table.insert(targets, desc)
+		elseif desc:IsA("Decal") or desc:IsA("Texture") then
+			table.insert(targets, desc)
+			addUri(desc.Texture)
+		end
+	end
+	return targets
+end
+
+local function preloadDummyAssets(visual: Model, minHoldSec: number, maxWaitSec: number, stillCurrent: () -> boolean)
+	local startedAt = os.clock()
+	local done = false
+	local targets = collectDummyPreloadTargets(visual)
+	task.spawn(function()
+		pcall(function()
+			ContentProvider:PreloadAsync(targets)
+		end)
+		done = true
+	end)
+	local deadline = startedAt + maxWaitSec
+	local minUntil = startedAt + minHoldSec
+	while stillCurrent() and os.clock() < deadline do
+		if done and os.clock() >= minUntil then
+			break
+		end
+		RunService.Heartbeat:Wait()
+	end
+	if stillCurrent() and visual.Parent ~= nil then
+		RunService.RenderStepped:Wait()
+		RunService.RenderStepped:Wait()
+	end
+end
+
+warmUpcomingDummyAssets = function(dummyLevel: number)
+	local currentLobby = lobby
+	if currentLobby == nil then
+		return
+	end
+	local level = if dummyLevel == dummyLevel then math.floor(dummyLevel) else 1
+	for offset = 1, 2 do
+		local nextLevel = level + offset
+		if nextLevel >= 1 and nextLevel <= 10 and warmedDummyTiers[nextLevel] ~= true then
+			local raw = currentLobby:GetAttribute("DummyAssets_Lv" .. tostring(nextLevel))
+			if type(raw) == "string" and raw ~= "" then
+				local ids: { string } = {}
+				for line in string.gmatch(raw, "[^\r\n]+") do
+					if line ~= "" then
+						table.insert(ids, line)
+					end
+				end
+				if #ids > 0 then
+					warmedDummyTiers[nextLevel] = true
+					task.spawn(function()
+						pcall(function()
+							ContentProvider:PreloadAsync(ids)
+						end)
+					end)
+				end
+			end
+		end
+	end
+end
+
+-- Item 6: Training Dummy upgrade transition: shrink -> Poof -> PreloadAsync -> Back.Out pop-in + Poof fadeOut.
+local function playDummyUpgradeTransition(plot: Plot)
+	plot.dummyUpgradePending = true
+	plot.dummyUpgradeToken += 1
+	local token = plot.dummyUpgradeToken
+	if plot.activeDummyCloud ~= nil then
+		plot.activeDummyCloud.destroy()
+		plot.activeDummyCloud = nil
+	end
+
+	local groundPos = dummyGroundPosition(plot)
+	local dummy = plot.model:FindFirstChild("TrainingDummy", true)
+	local prevVisual = plot.lastDummyVisual
+
+	-- Clone a lightweight local ghost of the previous dummy if it is still replicated so we can shrink it cleanly.
+	local ghost: Model? = nil
+	if prevVisual ~= nil and prevVisual.Parent ~= nil then
+		local prevArchivable = prevVisual.Archivable
+		prevVisual.Archivable = true
+		local ok, cloned = pcall(prevVisual.Clone, prevVisual)
+		prevVisual.Archivable = prevArchivable
+		if ok and cloned ~= nil and cloned:IsA("Model") then
+			for _, desc in cloned:GetDescendants() do
+				if desc:IsA("BasePart") then
+					desc.Anchored = true
+					desc.CanCollide = false
+					desc.CanTouch = false
+					desc.CanQuery = false
+				elseif desc:IsA("LuaSourceContainer") then
+					desc:Destroy()
+				end
+			end
+			cloned.Name = "DummyUpgradeGhost"
+			cloned.Parent = fx
+			ghost = cloned
+		end
+	end
+
+	task.spawn(function()
+		-- Phase 1: Shrink old dummy down before the poof.
+		if ghost ~= nil and ghost.Parent ~= nil then
+			local ghostBaseScale = ghost:GetScale()
+			local shrinkDur = 0.18
+			local elapsed = 0
+			while elapsed < shrinkDur and plot.dummyUpgradeToken == token and ghost.Parent ~= nil do
+				elapsed += RunService.Heartbeat:Wait()
+				local factor = math.max(0.05, 1 - 0.94 * easeInQuad(elapsed / shrinkDur))
+				ghost:ScaleTo(math.max(0.01, ghostBaseScale * factor))
+				seatScaledModelBottom(ghost, groundPos.Y)
+			end
+			if ghost.Parent ~= nil then
+				ghost:Destroy()
+			end
+		else
+			task.wait(0.08)
+		end
+		local function stillCurrent(): boolean
+			return plot.dummyUpgradeToken == token and plot.model.Parent ~= nil
+		end
+		if not stillCurrent() then
+			if plot.dummyUpgradeToken == token then
+				revealDummyVisual(plot, nil)
+				plot.dummyUpgradePending = false
+			end
+			return
+		end
+
+		-- Phase 2: Spawn persistent Poof cloud while waiting for the new tier model to replicate & load.
+		local cloud = VfxManager.spawnPoofCloud(groundPos, 3.6, Color3.fromRGB(255, 246, 224))
+		plot.activeDummyCloud = cloud
+		VfxManager.playAt("VFX_Facility_Upgrade", CFrame.new(groundPos))
+
+		local targetVisual: Model? = nil
+		local waitDeadline = os.clock() + 1.4
+		while os.clock() < waitDeadline and plot.dummyUpgradeToken == token do
+			if dummy == nil or dummy.Parent == nil then
+				dummy = plot.model:FindFirstChild("TrainingDummy", true)
+			end
+			local candidate = if dummy ~= nil then dummy:FindFirstChild("DummyPrefabVisual") else nil
+			if candidate ~= nil and candidate:IsA("Model") and candidate ~= prevVisual then
+				targetVisual = candidate
+				break
+			end
+			RunService.Heartbeat:Wait()
+		end
+		if targetVisual == nil and dummy ~= nil then
+			local fallback = dummy:FindFirstChild("DummyPrefabVisual")
+			if fallback ~= nil and fallback:IsA("Model") then
+				targetVisual = fallback
+			end
+		end
+
+		if targetVisual == nil or not stillCurrent() then
+			task.wait(0.35)
+			cloud.fadeOut(0.45)
+			if plot.activeDummyCloud == cloud then
+				plot.activeDummyCloud = nil
+			end
+			if plot.dummyUpgradeToken == token then
+				revealDummyVisual(plot, targetVisual)
+				plot.dummyUpgradePending = false
+			end
+			return
+		end
+
+		concealDummyVisual(plot, targetVisual)
+		plot.lastDummyVisual = targetVisual
+		targetVisual:SetAttribute("UpgradeAnimating", true)
+		local baseScale = targetVisual:GetScale()
+		if baseScale ~= baseScale or baseScale <= 0 then
+			baseScale = 1
+		end
+
+		waitForDummyReplication(targetVisual, stillCurrent)
+		preloadDummyAssets(targetVisual, 0.35, 5.5, stillCurrent)
+		if not stillCurrent() or targetVisual.Parent == nil then
+			if targetVisual.Parent ~= nil and plot.dummyUpgradeToken == token then
+				targetVisual:ScaleTo(baseScale)
+				seatScaledModelBottom(targetVisual, groundPos.Y)
+				revealDummyVisual(plot, targetVisual)
+				targetVisual:SetAttribute("UpgradeAnimating", nil)
+				plot.dummyUpgradePending = false
+			elseif plot.dummyUpgradeToken == token then
+				revealDummyVisual(plot, targetVisual)
+				plot.dummyUpgradePending = false
+			end
+			cloud.fadeOut(0.35)
+			return
+		end
+
+		-- Scale while still hidden, then reveal into the Back.Out pop.
+		targetVisual:ScaleTo(math.max(0.01, baseScale * 0.05))
+		seatScaledModelBottom(targetVisual, groundPos.Y)
+		revealDummyVisual(plot, targetVisual)
+		plot.dummyUpgradePending = false
+
+		cloud.fadeOut(0.48)
+		if plot.activeDummyCloud == cloud then
+			plot.activeDummyCloud = nil
+		end
+		local popDur = 0.38
+		local elapsed = 0
+		while elapsed < popDur and plot.dummyUpgradeToken == token and targetVisual.Parent ~= nil do
+			elapsed += RunService.Heartbeat:Wait()
+			local factor = math.max(0.05, 0.05 + 0.95 * easeOutBack(elapsed / popDur))
+			targetVisual:ScaleTo(math.max(0.01, baseScale * factor))
+			seatScaledModelBottom(targetVisual, groundPos.Y)
+		end
+		if targetVisual.Parent ~= nil then
+			targetVisual:ScaleTo(baseScale)
+			seatScaledModelBottom(targetVisual, groundPos.Y)
+			revealDummyVisual(plot, targetVisual)
+			targetVisual:SetAttribute("UpgradeAnimating", nil)
+		elseif plot.dummyUpgradeToken == token then
+			revealDummyVisual(plot, targetVisual)
+		end
+		if plot.dummyUpgradeToken == token then
+			plot.dummyUpgradePending = false
+		end
+	end)
+end
+
+-- Item 7: Pen Fence upgrade transition: perimeter Poof -> PreloadAsync -> CanCollide-safe Back.Out pop-in + Poof fadeOut.
+local function playFenceUpgradeTransition(plot: Plot)
+	plot.fenceUpgradeToken += 1
+	local token = plot.fenceUpgradeToken
+	if plot.fenceRestore ~= nil then
+		plot.fenceRestore()
+		plot.fenceRestore = nil
+	end
+	if plot.activeFenceCloud ~= nil then
+		plot.activeFenceCloud.destroy()
+		plot.activeFenceCloud = nil
+	end
+
+	local pivot = plot.model:GetPivot()
+	local sideAttr = plot.model:GetAttribute("PlotSideLength")
+	local depthAttr = plot.model:GetAttribute("PlotDepth")
+	local halfX = (if type(sideAttr) == "number" and sideAttr > 0 then sideAttr else 50) * 0.5
+	local halfZ = (if type(depthAttr) == "number" and depthAttr > 0 then depthAttr else 100) * 0.5
+	local tierAttr = plot.model:GetAttribute("PenLevel")
+	local nextTier = if type(tierAttr) == "number" then tierAttr else 1
+	local fenceSpec = PenWorldRules.getPenFenceTierSpec(nextTier)
+	local coverHeight = if fenceSpec.gateStyle == "TallArch" then 22 else fenceSpec.wallHeight
+
+	local cloud = VfxManager.spawnFenceUpgradePoof(pivot, halfX, halfZ, coverHeight, Color3.fromRGB(242, 238, 228))
+	plot.activeFenceCloud = cloud
+	VfxManager.playAt("VFX_Facility_Upgrade", pivot)
+	local prevAssembly = plot.lastFenceAssembly
+
+	task.spawn(function()
+		local assembly: Model? = nil
+		local waitDeadline = os.clock() + 1.4
+		while os.clock() < waitDeadline and plot.fenceUpgradeToken == token do
+			local candidate = plot.model:FindFirstChild("FenceAssembly")
+			if candidate ~= nil and candidate:IsA("Model") and candidate ~= prevAssembly then
+				assembly = candidate
+				break
+			end
+			RunService.Heartbeat:Wait()
+		end
+		if assembly == nil then
+			local fallback = plot.model:FindFirstChild("FenceAssembly")
+			if fallback ~= nil and fallback:IsA("Model") then
+				assembly = fallback
+			end
+		end
+		if assembly == nil or plot.fenceUpgradeToken ~= token then
+			task.wait(0.4)
+			cloud.fadeOut(0.5)
+			if plot.activeFenceCloud == cloud then
+				plot.activeFenceCloud = nil
+			end
+			return
+		end
+
+		plot.lastFenceAssembly = assembly
+		local baseScale = assembly:GetScale()
+		if baseScale ~= baseScale or baseScale <= 0 then
+			baseScale = 1
+		end
+		local basePivot = assembly:GetPivot()
+
+		-- Disable local wall collision during scale-up so players inside the pen are never flung.
+		local savedCollide: { [BasePart]: boolean } = {}
+		for _, desc in assembly:GetDescendants() do
+			if desc:IsA("BasePart") then
+				savedCollide[desc] = desc.CanCollide
+				desc.CanCollide = false
+			end
+		end
+		local restored = false
+		local function restoreFence()
+			if restored then
+				return
+			end
+			restored = true
+			if assembly ~= nil and assembly.Parent ~= nil then
+				assembly:ScaleTo(baseScale)
+				assembly:PivotTo(basePivot)
+			end
+			for part, canCollide in savedCollide do
+				if part.Parent ~= nil then
+					part.CanCollide = canCollide
+				end
+			end
+		end
+		plot.fenceRestore = restoreFence
+
+		assembly:ScaleTo(math.max(0.01, baseScale * 0.05))
+		assembly:PivotTo(basePivot)
+
+		-- Hold behind the perimeter Poof clouds while tier meshes/props preload.
+		preloadModelWithBudget(assembly, 0.42, 1.8)
+		if plot.fenceUpgradeToken ~= token or assembly.Parent == nil then
+			restoreFence()
+			if plot.fenceRestore == restoreFence then
+				plot.fenceRestore = nil
+			end
+			cloud.fadeOut(0.4)
+			return
+		end
+
+		cloud.fadeOut(0.5)
+		if plot.activeFenceCloud == cloud then
+			plot.activeFenceCloud = nil
+		end
+		local popDur = 0.45
+		local elapsed = 0
+		while elapsed < popDur and plot.fenceUpgradeToken == token and assembly.Parent ~= nil do
+			elapsed += RunService.Heartbeat:Wait()
+			local factor = math.max(0.05, 0.05 + 0.95 * easeOutBack(elapsed / popDur))
+			assembly:ScaleTo(math.max(0.01, baseScale * factor))
+			assembly:PivotTo(basePivot)
+		end
+		restoreFence()
+		if plot.fenceRestore == restoreFence then
+			plot.fenceRestore = nil
+		end
+		fenceVfxDirty = true
+	end)
 end
 
 local function trackPlot(currentLobby: Folder, child: Instance)
@@ -758,6 +1499,11 @@ local function trackPlot(currentLobby: Folder, child: Instance)
 	if plots[child] ~= nil then
 		return
 	end
+	local initialPenSeqAttr = child:GetAttribute("PenUpgradeSeq")
+	local initialDummySeqAttr = child:GetAttribute("DummyUpgradeSeq")
+	local initialDummy = child:FindFirstChild("TrainingDummy", true)
+	local initialDummyVisual = if initialDummy ~= nil then initialDummy:FindFirstChild("DummyPrefabVisual") else nil
+	local initialFence = child:FindFirstChild("FenceAssembly")
 	local plot: Plot = {
 		model = child,
 		ground = nil,
@@ -770,6 +1516,22 @@ local function trackPlot(currentLobby: Folder, child: Instance)
 		connections = {},
 		groundConnections = {},
 		dynamicConnections = {},
+		lastPenLevel = if type(initialPenSeqAttr) == "number" then initialPenSeqAttr else 0,
+		lastDummyLevel = if type(initialDummySeqAttr) == "number" then initialDummySeqAttr else 0,
+		dummyUpgradeToken = 0,
+		dummyUpgradePending = false,
+		dummyConcealConn = nil,
+		dummyWatchConn = nil,
+		concealedDummy = nil,
+		fenceUpgradeToken = 0,
+		lastCompanionHatchAt = 0,
+		activeDummyCloud = nil,
+		activeFenceCloud = nil,
+		lastDummyVisual = if initialDummyVisual ~= nil and initialDummyVisual:IsA("Model")
+			then initialDummyVisual
+			else nil,
+		lastFenceAssembly = if initialFence ~= nil and initialFence:IsA("Model") then initialFence else nil,
+		fenceRestore = nil,
 	}
 	plots[child] = plot
 	local function onPlotChildChanged(changed: Instance)
@@ -778,29 +1540,99 @@ local function trackPlot(currentLobby: Folder, child: Instance)
 				refreshDynamic(plot)
 			elseif changed.Name == GROUND_NAME or changed == plot.ground then
 				refreshGround(plot)
+			elseif changed.Name == "FenceAssembly" and changed:IsA("Model") then
+				fenceVfxDirty = true
+			elseif changed.Name == "TrainingDummy" then
+				watchTrainingDummy(plot)
 			end
 		end
 	end
 	table.insert(plot.connections, child.ChildAdded:Connect(onPlotChildChanged))
 	table.insert(plot.connections, child.ChildRemoved:Connect(onPlotChildChanged))
-	table.insert(plot.connections, child:GetAttributeChangedSignal("OwnerUserId"):Connect(refreshOwnedPlot))
 	table.insert(
 		plot.connections,
-		child:GetAttributeChangedSignal("PenVisualTier"):Connect(function()
-			local prevTier = previousTier
-			if ownedPlot ~= plot or not isOwned(plot) or prevTier == nil then
-				return
-			end
-			local nextTier = child:GetAttribute("PenVisualTier")
-			if type(nextTier) == "number" then
-				previousTier = nextTier
-				if nextTier > prevTier then
-					SoundManager.playCue("Upgrade")
-					VfxManager.playAt("VFX_Facility_Upgrade", plot.model:GetPivot())
-				end
+		child:GetAttributeChangedSignal("OwnerUserId"):Connect(function()
+			local penSeqAttr = child:GetAttribute("PenUpgradeSeq")
+			local dummySeqAttr = child:GetAttribute("DummyUpgradeSeq")
+			plot.lastPenLevel = if type(penSeqAttr) == "number" then penSeqAttr else 0
+			plot.lastDummyLevel = if type(dummySeqAttr) == "number" then dummySeqAttr else 0
+			refreshOwnedPlot()
+		end)
+	)
+	table.insert(
+		plot.connections,
+		child:GetAttributeChangedSignal("DummyLevel"):Connect(function()
+			if ownedPlot == plot then
+				warmUpcomingDummyAssets(readPlotDummyLevel(plot))
 			end
 		end)
 	)
+	table.insert(
+		plot.connections,
+		child:GetAttributeChangedSignal("PenUpgradeSeq"):Connect(function()
+			local nextSeq = child:GetAttribute("PenUpgradeSeq")
+			if type(nextSeq) ~= "number" then
+				return
+			end
+			local prev = plot.lastPenLevel
+			plot.lastPenLevel = nextSeq
+			if nextSeq > prev and child:GetAttribute("OwnerUserId") ~= 0 then
+				playFenceUpgradeTransition(plot)
+			end
+		end)
+	)
+	table.insert(
+		plot.connections,
+		child:GetAttributeChangedSignal("DummyUpgradeSeq"):Connect(function()
+			local nextSeq = child:GetAttribute("DummyUpgradeSeq")
+			if type(nextSeq) ~= "number" then
+				return
+			end
+			local prev = plot.lastDummyLevel
+			plot.lastDummyLevel = nextSeq
+			if nextSeq > prev and child:GetAttribute("OwnerUserId") ~= 0 then
+				plot.dummyUpgradePending = true
+				local dummyModel = child:FindFirstChild("TrainingDummy", true)
+				local liveVisual = if dummyModel ~= nil then dummyModel:FindFirstChild("DummyPrefabVisual") else nil
+				if liveVisual ~= nil and liveVisual:IsA("Model") and liveVisual ~= plot.lastDummyVisual then
+					concealDummyVisual(plot, liveVisual)
+				end
+				if liveVisual ~= nil and liveVisual:IsA("Model") then
+					plot.lastDummyVisual = liveVisual
+				end
+				playDummyUpgradeTransition(plot)
+			end
+		end)
+	)
+	-- Fallback poof for cages hatched directly into Inventory (when Pen slots are full).
+	table.insert(
+		plot.connections,
+		child:GetAttributeChangedSignal("LastHatchAt"):Connect(function()
+			local slot = child:GetAttribute("LastHatchSlot")
+			if type(slot) ~= "number" then
+				return
+			end
+			task.delay(0.18, function()
+				if plots[child] ~= plot then
+					return
+				end
+				if os.clock() - plot.lastCompanionHatchAt < 0.6 then
+					return
+				end
+				local pad = child:FindFirstChild("EggSlot_" .. tostring(slot), true)
+				if pad ~= nil and pad:IsA("BasePart") then
+					local poofPos = pad.Position
+					local cloud = VfxManager.spawnPoofCloud(poofPos, 2.8, Color3.fromRGB(255, 248, 224))
+					VfxManager.playAt("VFX_Cage_Open", CFrame.new(poofPos + Vector3.new(0, 1.0, 0)))
+					SoundManager.playCue("CageOpen", { position = poofPos })
+					task.delay(0.24, function()
+						cloud.fadeOut(0.42)
+					end)
+				end
+			end)
+		end)
+	)
+	watchTrainingDummy(plot)
 	refreshGround(plot)
 	refreshDynamic(plot)
 	refreshOwnedPlot()
@@ -880,13 +1712,46 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 			companion.bodyRadius,
 			WALL_CLEARANCE
 		)
-		local nextAgent = PenWorldRules.stepWanderAgent(agent, agentBounds, dt, rng, cfg)
+		local nextAgent = if companion.hatchPopElapsed ~= nil
+			then agent
+			else PenWorldRules.stepWanderAgent(agent, agentBounds, dt, rng, cfg)
 		companion.agent = nextAgent
 		part.CFrame = pivot
 			* CFrame.new(nextAgent.x, companion.baseHeight + nextAgent.bobY, nextAgent.z)
 			* CFrame.Angles(0, nextAgent.yaw, 0)
 		local visual = companion.visual
 		if visual ~= nil then
+			local popElapsed = companion.hatchPopElapsed
+			if popElapsed ~= nil then
+				popElapsed += dt
+				local duration = math.max(0.1, companion.hatchPopDuration)
+				local alpha = math.clamp(popElapsed / duration, 0, 1)
+				local factor = math.max(0.05, 0.05 + 0.95 * easeOutBack(alpha))
+				if alpha >= 1 then
+					companion.hatchPopElapsed = nil
+					visual:ScaleTo(companion.targetScale)
+					factor = 1
+				else
+					companion.hatchPopElapsed = popElapsed
+					visual:ScaleTo(math.max(0.01, companion.targetScale * factor))
+				end
+				-- Hold companion idle at hatch pad while growing to full size.
+				local scaledFoot = companion.footOffset * math.min(factor, 1)
+				visual:PivotTo(pivot * CFrame.new(agent.x, scaledFoot, agent.z) * CFrame.Angles(0, agent.yaw, 0))
+				local idleClips =
+					AnimationContractRules.resolvePenCompanionClips(companion.prefabName, companion.isBoss, false)
+				for _, clip in idleClips do
+					if
+						AnimationDriver.playClip(visual, clip, {
+							looped = AnimationContractRules.shouldLoopClip(clip),
+						})
+					then
+						break
+					end
+				end
+				continue
+			end
+
 			local groundY = if companion.rigged then companion.footOffset else companion.footOffset + nextAgent.bobY
 			if companion.footOffset > 0 or companion.rigged or companion.isBoss then
 				visual:PivotTo(
@@ -1004,18 +1869,15 @@ local function onHeartbeat(dt: number)
 		if refreshFenceVfx then
 			applyFenceVfx(model, reducedVfx, nearby)
 		end
-		if plot ~= owner then
-			if not nearby then
-				continue
-			end
-		elseif previousTier == nil then
-			-- The server assigns the owner before restoring their saved tier and first IdleDynamic.
-			local tier = model:GetAttribute("PenVisualTier")
-			if type(tier) == "number" then
-				previousTier = tier
-			end
+		if plot ~= owner and not nearby then
+			continue
 		end
 		if refreshCages then
+			for _, child in dynamic:GetChildren() do
+				if child:IsA("Model") and plot.cages[child] == nil then
+					trackCage(plot, child)
+				end
+			end
 			for _, cage in plot.cages do
 				writeCageTimer(cage)
 			end

@@ -200,7 +200,7 @@ return function(t: any)
 		assert.equal(constNumber(data.consts, "DodgeIFrameStartSec"), 0.05)
 		assert.equal(constNumber(data.consts, "DodgeIFrameEndSec"), 0.32)
 		assert.equal(constNumber(data.consts, "DodgeDurationSec"), 0.45)
-		assert.equal(constNumber(data.consts, "DodgeMoveDist"), 11)
+		assert.equal(constNumber(data.consts, "DodgeMoveDist"), 15)
 
 		local nodeCount = 0
 		for _, node in data.nodes do

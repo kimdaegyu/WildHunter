@@ -21,6 +21,8 @@ export type StoredCage = {
 
 export type EntryBlockReason = "CarryingCage" | "CageInventoryFull"
 
+export type CarryAnchorKind = "UpperTorso" | "Torso" | "HumanoidRootPart"
+
 local function isPositiveInt(value: any): boolean
 	return type(value) == "number" and value == value and value >= 1 and value % 1 == 0 and value < math.huge
 end
@@ -120,6 +122,20 @@ function CageCarryRules.canEnablePvp(
 	return entryPermission(carryingCage, cageInventory, maxSlots)
 end
 
+function CageCarryRules.shouldShowCarryActionBar(carryingCage: CarriedCage?, inDungeon: boolean): boolean
+	return carryingCage ~= nil and inDungeon ~= true
+end
+
+function CageCarryRules.canResolveCarriedCageAction(carryingCage: CarriedCage?, inDungeon: boolean): (boolean, string?)
+	if carryingCage == nil then
+		return false, "NoCarriedCage"
+	end
+	if inDungeon == true then
+		return false, "MustBeInLobby"
+	end
+	return true, nil
+end
+
 function CageCarryRules.startCarry(
 	currentCarried: CarriedCage?,
 	uid: string,
@@ -202,6 +218,25 @@ function CageCarryRules.takeStoredCage(
 	end
 	local taken = table.remove(snapshot, foundIndex)
 	return true, taken, snapshot, nil
+end
+
+-- Computes the Y offset from the carry anchor part so the cage's bottom CarryGrip rests
+-- directly on top of the character's raised palms (just above the top of the Head).
+function CageCarryRules.computeCarryHeightOffset(anchorKind: CarryAnchorKind, headTopLocalY: number?): number
+	local hasHeadTop = type(headTopLocalY) == "number"
+		and headTopLocalY == headTopLocalY
+		and headTopLocalY > 0
+		and headTopLocalY < math.huge
+	if anchorKind == "HumanoidRootPart" then
+		if hasHeadTop then
+			return math.clamp((headTopLocalY :: number) + 0.12, 2.55, 3.35)
+		end
+		return 3.05
+	end
+	if hasHeadTop then
+		return math.clamp((headTopLocalY :: number) + 0.12, 1.75, 2.35)
+	end
+	return 2.05
 end
 
 return CageCarryRules

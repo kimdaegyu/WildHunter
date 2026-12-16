@@ -16,6 +16,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local CageCarryRules = require(ReplicatedStorage.Shared.Rules.CageCarryRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -834,14 +835,23 @@ local function render()
 	})
 	placeButton:setText(Localization.getText(LocalizationKeys.Hud_PlaceEgg_Btn))
 	hatchButton:setText(Localization.getText(LocalizationKeys.Hud_HatchEgg_Btn))
+	local function isInDungeon(): boolean
+		local floor = player:GetAttribute("ActiveDungeonFloor")
+		if type(floor) ~= "number" then
+			floor = player:GetAttribute("ActiveFloor")
+		end
+		return type(floor) == "number" and floor == floor and floor > 0 and floor < math.huge
+	end
+
 	local pvpKey = if pvpEnabled then LocalizationKeys.Lobby_PvpOn_Label else LocalizationKeys.Lobby_PvpOff_Label
 	pvpButton:setText(Localization.getText(pvpKey))
 	local pvpLocked = current ~= nil and current.entryBlockReason ~= nil
 	-- Leave the button clickable while blocked so the server can explain why.
 	pvpButton:setVariant(if pvpEnabled then "Danger" elseif pvpLocked or current == nil then "Neutral" else "Action")
+	pvpButton.root.Visible = not isInDungeon()
 
 	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
-	carryBar.Visible = carried ~= nil
+	carryBar.Visible = CageCarryRules.shouldShowCarryActionBar(carried, isInDungeon())
 	if carried ~= nil then
 		carryLabel.Text = Localization.getText(LocalizationKeys.Carry_Banner_Label, nil, {
 			name = cageName(finite(carried.eggId, 0)),
@@ -927,9 +937,7 @@ local function acceptSnapshot(value: unknown)
 	end
 	prevIdleAudio = nextIdleAudio
 	local isCarryingCage = type(current.carryingCage) == "table"
-	if current.lastAction == "HatchEgg" and current.actionOk == true then
-		playVfxAtPlayerRoot("VFX_Cage_Open")
-	elseif wasCarryingCage and not isCarryingCage and current.lastAction == nil then
+	if wasCarryingCage and not isCarryingCage and current.lastAction == nil then
 		-- Carry ended without a player action: the dungeon auto-return sent the cage home.
 		playVfxAtPlayerRoot("VFX_CarryCage_AutoReturn")
 	end
@@ -943,6 +951,12 @@ local function acceptSnapshot(value: unknown)
 end
 
 track(stateEvent.OnClientEvent:Connect(acceptSnapshot))
+track(player:GetAttributeChangedSignal("ActiveDungeonFloor"):Connect(function()
+	render()
+end))
+track(player:GetAttributeChangedSignal("ActiveFloor"):Connect(function()
+	render()
+end))
 track(ProximityPromptService.PromptShown:Connect(function(prompt: ProximityPrompt)
 	local ownerId = prompt:GetAttribute("OwnerUserId")
 	if typeof(ownerId) == "number" and ownerId ~= player.UserId then
@@ -1054,44 +1068,58 @@ local function cleanup()
 end
 
 local cameraSnapped = false
-local function snapLobbyCamera()
+local cameraSnapSeq = 0
+local function snapLobbyCamera(): boolean
 	if cameraSnapped or cleaned then
-		return
+		return true
 	end
 	local floor = player:GetAttribute("ActiveDungeonFloor")
 	if type(floor) ~= "number" then
 		floor = player:GetAttribute("ActiveFloor")
 	end
 	if type(floor) == "number" and floor > 0 then
-		return
+		return false
 	end
 	local character = player.Character
 	if character == nil then
-		return
+		return false
 	end
 	local rootPart = character:FindFirstChild("HumanoidRootPart")
 	if rootPart == nil or not rootPart:IsA("BasePart") then
-		return
+		return false
+	end
+	-- Wait until the server finishes moving the character out of the central plaza (0, 0, 0).
+	if Vector3.new(rootPart.Position.X, 0, rootPart.Position.Z).Magnitude < 40 then
+		return false
 	end
 	local camera = Workspace.CurrentCamera
 	if camera == nil then
-		return
+		return false
 	end
 	local look = rootPart.CFrame.LookVector
 	local flat = Vector3.new(look.X, 0, look.Z)
 	if flat.Magnitude < 1e-3 then
-		return
+		return false
 	end
 	flat = flat.Unit
 	local focus = rootPart.Position + Vector3.new(0, 2.5, 0)
 	camera.CFrame = CFrame.lookAt(focus - flat * 14 + Vector3.new(0, 6, 0), focus + flat * 16)
 	cameraSnapped = true
+	return true
 end
 
 local function scheduleLobbyCameraSnap()
-	task.delay(0.2, function()
-		if not cleaned then
-			snapLobbyCamera()
+	cameraSnapSeq += 1
+	local seq = cameraSnapSeq
+	task.spawn(function()
+		for _ = 1, 20 do
+			task.wait(0.15)
+			if cleaned or cameraSnapped or cameraSnapSeq ~= seq then
+				return
+			end
+			if snapLobbyCamera() then
+				return
+			end
 		end
 	end)
 end

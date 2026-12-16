@@ -3,6 +3,7 @@
 local fs = require("@lune/fs")
 local serde = require("@lune/serde")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local CageCarryRules = require("../../src/ReplicatedStorage/Shared/Rules/CageCarryRules")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
 local DataConfig = require("../../src/ServerScriptService/Server/Core/DataConfig")
 local FieldMobDomain = require("../../src/ServerScriptService/Server/Domain/FieldMobDomain")
@@ -70,6 +71,46 @@ return function(t: any)
 		assert.deepEqual(snapshot.carryingCage, profile.carryingCage)
 		assert.deepEqual(snapshot.cageInventory, profile.cageInventory)
 	end
+
+	t.test("shows the carry action bar only in the lobby and rejects dungeon resolve", function()
+		local carried: CageCarryRules.CarriedCage = {
+			uid = "cage-1",
+			eggId = 1,
+			acquiredAt = 10,
+			sourceFloor = 1,
+		}
+		assert.equal(CageCarryRules.shouldShowCarryActionBar(carried, true), false)
+		assert.equal(CageCarryRules.shouldShowCarryActionBar(carried, false), true)
+		assert.equal(CageCarryRules.shouldShowCarryActionBar(nil, false), false)
+		assert.equal(CageCarryRules.shouldShowCarryActionBar(nil, true), false)
+
+		local missingOk, missingReason = CageCarryRules.canResolveCarriedCageAction(nil, false)
+		assert.equal(missingOk, false)
+		assert.equal(missingReason, "NoCarriedCage")
+		local nilDungeonOk, nilDungeonReason = CageCarryRules.canResolveCarriedCageAction(nil, true)
+		assert.equal(nilDungeonOk, false)
+		assert.equal(nilDungeonReason, "NoCarriedCage")
+		local dungeonOk, dungeonReason = CageCarryRules.canResolveCarriedCageAction(carried, true)
+		assert.equal(dungeonOk, false)
+		assert.equal(dungeonReason, "MustBeInLobby")
+		local lobbyOk, lobbyReason = CageCarryRules.canResolveCarriedCageAction(carried, false)
+		assert.equal(lobbyOk, true)
+		assert.equal(lobbyReason, nil)
+	end)
+
+	t.test("computes palm-flush overhead carry height offsets for each anchor kind", function()
+		assert.near(CageCarryRules.computeCarryHeightOffset("UpperTorso", nil), 2.05, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("Torso", nil), 2.05, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("HumanoidRootPart", nil), 3.05, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("UpperTorso", 1.9), 2.02, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("UpperTorso", 0 / 0), 2.05, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("UpperTorso", math.huge), 2.05, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("UpperTorso", 0.5), 1.75, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("UpperTorso", 5.0), 2.35, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("HumanoidRootPart", 2.9), 3.02, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("HumanoidRootPart", 1.0), 2.55, 1e-6)
+		assert.near(CageCarryRules.computeCarryHeightOffset("HumanoidRootPart", 9.0), 3.35, 1e-6)
+	end)
 
 	t.test("preserves boss carry through save and rejoin until placed in the Pen", function()
 		local profile = IdleSessionDomain.onJoin(DataConfig.default, config, 1000)

@@ -16,7 +16,7 @@ BaseDodgeCooldownSec,1.2,number,Base cooldown in seconds for LeftShift dodge rol
 DodgeIFrameStartSec,0.05,number,Time after dodge start when invulnerability frames open
 DodgeIFrameEndSec,0.32,number,Time after dodge start when invulnerability frames close
 DodgeDurationSec,0.45,number,Total dodge roll duration before returning to Idle
-DodgeMoveDist,11,number,Distance in studs traveled during a dodge roll
+DodgeMoveDist,15,number,Distance in studs traveled during a dodge roll
 LobbyPlotCenterDist,155,number,"Distance in studs from lobby origin (0,0) to each rectangular plot center (keeps front gate at 105 studs)"
 LobbyPlotSideLength,50,number,Front width in studs of each player plot (Pen width)
 LobbyPlotDummyOffset,59,number,"Distance in studs from plot center toward (0,0) to Training Dummy (155 - 59 = 96, 9 studs in front of gate)"
@@ -56,3 +56,4 @@ DummyAutoOrbitSpeedDegPerSec,45,number,Clockwise angular orbit speed in degrees/
 DummyAutoOrbitRadiusStuds,4.5,number,Common orbit radius in studs around Training Dummy for all weapons during auto-train
 DummyAutoMasteryTickSec,1,number,Fixed interval in seconds for silent Mastery accrual and UI popup during auto-train
 LobbyDummySignHeightY,12.5,number,Center height in studs of DummyUpgradeSign above PlotGround (board height 4.0 -> bottom at Y=10.5)
+DummyAutoAttackAnimSpeedMult,2,number,Animation playback speed multiplier during Training Dummy auto-training

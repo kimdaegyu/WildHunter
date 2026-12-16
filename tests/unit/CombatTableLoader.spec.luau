@@ -45,7 +45,7 @@ return function(t: any)
 			assert.equal(config.dodgeIFrameStartSec, 0.05)
 			assert.equal(config.dodgeIFrameEndSec, 0.32)
 			assert.equal(config.dodgeDurationSec, 0.45)
-			assert.equal(config.dodgeMoveDist, 11)
+			assert.equal(config.dodgeMoveDist, 15)
 			assert.equal(config.modifiers.attackSpeedMult, 1)
 			assert.equal(config.modifiers.gaugeGainMult, 1)
 

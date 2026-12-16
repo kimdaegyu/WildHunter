@@ -898,4 +898,12 @@ function CombatFeelRules.computeSoftStopMoveDist(
 	return remaining
 end
 
+function CombatFeelRules.isSwingSfxCue(cueId: string?): boolean
+	return cueId == "SwingLight" or cueId == "SwingHeavy"
+end
+
+function CombatFeelRules.shouldSuppressSwingAudio(isDummyAutoTraining: boolean, targetKind: string?): boolean
+	return isDummyAutoTraining == true or targetKind == "Dummy"
+end
+
 return CombatFeelRules

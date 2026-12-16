@@ -469,4 +469,112 @@ return function(t: any)
 		assert.equal(PenWorldRules.formatRemainingTime(125), "2:05")
 		assert.equal(PenWorldRules.formatRemainingTime(3661), "1:01:01")
 	end)
+
+	t.test("counts down a cage from the synced clock and falls back without freezing past zero", function()
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(1000, 110, 100, 30), 20)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(1000, 90, 100, 30), 30)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(1000, 200, 100, 30), 0)
+		assert.near(PenWorldRules.computeCageRemainingSeconds(1000, 100.5, 100, 8.2), 7.7, 1e-9)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(50, 20, nil, nil), 30)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(10, 25, nil, nil), 0)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(40, 10, 0, -5), 30)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(nil, nil, nil, nil), 0)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(0 / 0, 0 / 0, 0 / 0, 0 / 0), 0)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(math.huge, math.huge, math.huge, math.huge), 0)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(-math.huge, -math.huge, -math.huge, -math.huge), 0)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(40, nil, 10, 5), 0)
+		assert.equal(PenWorldRules.computeCageRemainingSeconds(80, 20, nil, 12), 60)
+	end)
+
+	t.test("clamps cage progress into 0..1 and treats a non-positive duration as finished only at zero", function()
+		assert.near(PenWorldRules.computeCageProgress(10, 4), 0.6, 1e-9)
+		assert.equal(PenWorldRules.computeCageProgress(10, 0), 1)
+		assert.equal(PenWorldRules.computeCageProgress(10, -3), 1)
+		assert.equal(PenWorldRules.computeCageProgress(10, 15), 0)
+		assert.equal(PenWorldRules.computeCageProgress(0, 0), 1)
+		assert.equal(PenWorldRules.computeCageProgress(0, 5), 0)
+		assert.equal(PenWorldRules.computeCageProgress(-4, 0), 1)
+		assert.equal(PenWorldRules.computeCageProgress(-4, 3), 0)
+		assert.equal(PenWorldRules.computeCageProgress(nil, 0), 1)
+		assert.equal(PenWorldRules.computeCageProgress(nil, 8), 0)
+		assert.equal(PenWorldRules.computeCageProgress(0 / 0, 0), 1)
+		assert.equal(PenWorldRules.computeCageProgress(0 / 0, 4), 0)
+		assert.equal(PenWorldRules.computeCageProgress(math.huge, 0), 1)
+		assert.equal(PenWorldRules.computeCageProgress(math.huge, 4), 0)
+		assert.equal(PenWorldRules.computeCageProgress(-math.huge, 1), 0)
+		assert.equal(PenWorldRules.computeCageProgress(10, nil), 1)
+		assert.equal(PenWorldRules.computeCageProgress(10, 0 / 0), 1)
+	end)
+
+	t.test("blankets a 50 by 100 pen with a full-enclosure upgrade poof", function()
+		local function assertPlan(
+			plan: PenWorldRules.FencePoofPlan,
+			minNodes: number,
+			maxNodes: number,
+			minEmitters: number,
+			maxEmitters: number,
+			minDiameter: number,
+			wallHeight: number
+		)
+			assert.truthy(#plan.nodes >= minNodes and #plan.nodes <= maxNodes)
+			assert.truthy(#plan.emitterOrigins >= minEmitters and #plan.emitterOrigins <= maxEmitters)
+			assert.truthy(plan.shockwaveDiameter > 100)
+			assert.near(plan.shockwaveDiameter, 120, 1e-6)
+			local posX = false
+			local negX = false
+			local posZ = false
+			local negZ = false
+			local high = false
+			for _, node in plan.nodes do
+				assert.truthy(node.diameter >= minDiameter)
+				assert.truthy(node.delaySec >= 0 and node.delaySec <= 0.14)
+				assert.truthy(node.toneIndex >= 1 and node.toneIndex <= 3)
+				if math.abs(node.x - 25) <= 1e-4 then
+					posX = true
+				end
+				if math.abs(node.x + 25) <= 1e-4 then
+					negX = true
+				end
+				if math.abs(node.z - 50) <= 1e-4 then
+					posZ = true
+				end
+				if math.abs(node.z + 50) <= 1e-4 then
+					negZ = true
+				end
+				if node.y > wallHeight * 0.5 then
+					high = true
+				end
+			end
+			assert.equal(posX, true)
+			assert.equal(negX, true)
+			assert.equal(posZ, true)
+			assert.equal(negZ, true)
+			assert.equal(high, true)
+		end
+
+		local full = PenWorldRules.buildFencePoofPlan(25, 50, 12, false)
+		assertPlan(full, 40, 68, 10, 16, 22, 12)
+		local reduced = PenWorldRules.buildFencePoofPlan(25, 50, 12, true)
+		assertPlan(reduced, 16, 28, 6, 8, 26, 12)
+		local fallback = PenWorldRules.buildFencePoofPlan(0 / 0, math.huge, nil, false)
+		assert.equal(fallback.shockwaveDiameter, 120)
+		assert.truthy(#fallback.nodes >= 40 and #fallback.nodes <= 68)
+	end)
+
+	t.test("strips tail parts from tamed pen bosses and detects recent hatches", function()
+		assert.equal(PenWorldRules.shouldStripPenBossPart("Tail", nil), true)
+		assert.equal(PenWorldRules.shouldStripPenBossPart("Part_Tail", nil), true)
+		assert.equal(PenWorldRules.shouldStripPenBossPart("tail_tip", nil), true)
+		assert.equal(PenWorldRules.shouldStripPenBossPart("MeshPart", "Tail"), true)
+		assert.equal(PenWorldRules.shouldStripPenBossPart("Head", "Head"), false)
+		assert.equal(PenWorldRules.shouldStripPenBossPart("UpperTorso", nil), false)
+		assert.equal(PenWorldRules.shouldStripPenBossPart(nil, nil), false)
+
+		assert.equal(PenWorldRules.isRecentHatch(100, 101.5, 4.0), true)
+		assert.equal(PenWorldRules.isRecentHatch(100, 104.0, 4.0), true)
+		assert.equal(PenWorldRules.isRecentHatch(100, 105.0, 4.0), false)
+		assert.equal(PenWorldRules.isRecentHatch(nil, 101.5, 4.0), false)
+		assert.equal(PenWorldRules.isRecentHatch(0, 1.0, 4.0), false)
+		assert.equal(PenWorldRules.isRecentHatch(0 / 0, 1.0, 4.0), false)
+	end)
 end

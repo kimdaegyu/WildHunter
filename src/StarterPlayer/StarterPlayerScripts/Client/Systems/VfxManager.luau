@@ -9,6 +9,7 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local InputMode = require(ReplicatedStorage.Core.InputMode)
+local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
 local ClientSettingsStore = require(script.Parent.ClientSettingsStore)
 
@@ -1419,6 +1420,451 @@ function VfxManager.setCharacterAura(character: Model, vfxName: string?)
 		return
 	end
 	buildCharacterAura(character, spec)
+end
+
+export type PoofCloudHandle = {
+	fadeOut: (durationSec: number?) -> (),
+	destroy: () -> (),
+}
+
+-- Item 10: Upward rising ring + perimeter particles + energy pillars for Training Dummy Lv.3..10.
+-- Spawns at `groundCenter` around a circle 2 studs wider in diameter than `baseRingDiameter`.
+function VfxManager.playDummyTierRingBurst(groundCenter: Vector3, baseRingDiameter: number, dummyLevel: number)
+	if not finiteVector(groundCenter) then
+		return
+	end
+	local reduced = ClientSettingsStore.get().reducedVfx
+	local spec = VfxContractRules.resolveDummyTierRingSpec(dummyLevel, baseRingDiameter, reduced)
+	if spec == nil then
+		return
+	end
+	local budget = currentBudget()
+	local now = os.clock()
+	if
+		VfxContractRules.shouldThrottleSpawn(
+			activeCount,
+			budget.maxConcurrentBursts,
+			lastSpawnAt["DummyTierRing"],
+			now,
+			spec.minCooldownSec
+		)
+	then
+		return
+	end
+	lastSpawnAt["DummyTierRing"] = now
+
+	local folder = getRuntimeFolder()
+	local primary = rgbColor(spec.primaryColor)
+	local secondary = rgbColor(spec.secondaryColor)
+	local radius = spec.ringDiameterStuds * 0.5
+	local created: { Instance } = {}
+
+	-- Build perimeter ring segments around radius R = (D + 2) / 2 so it forms an open glowing halo.
+	local segCount = math.clamp(spec.emitterPoints, 6, 16)
+	local segArcLen = (2 * math.pi * radius) / segCount * 1.08
+	local ringHost = Instance.new("Model")
+	ringHost.Name = "DummyTierRingVfx"
+	ringHost.Parent = folder
+	table.insert(created, ringHost)
+
+	local function spawnRingBand(yStart: number, riseDist: number, thickness: number, color: Color3, duration: number)
+		for i = 1, segCount do
+			local angle = (i - 1) * (2 * math.pi / segCount)
+			local cosA = math.cos(angle)
+			local sinA = math.sin(angle)
+			local seg = Instance.new("Part")
+			seg.Name = "RingSeg"
+			configureInertPart(seg)
+			seg.Material = Enum.Material.Neon
+			seg.Color = color
+			seg.Transparency = 0.18
+			seg.Size = Vector3.new(segArcLen, thickness, thickness)
+			local pos0 = groundCenter + Vector3.new(cosA * radius, yStart, sinA * radius)
+			local cf0 = CFrame.lookAt(pos0, groundCenter + Vector3.new(0, yStart, 0))
+			seg.CFrame = cf0
+			seg.Parent = ringHost
+			TweenService:Create(seg, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				CFrame = cf0 + Vector3.new(0, riseDist, 0),
+				Transparency = 1,
+				Size = Vector3.new(segArcLen * 1.06, thickness * 0.45, thickness * 0.45),
+			}):Play()
+		end
+	end
+
+	spawnRingBand(0.18, spec.riseHeightStuds, spec.ringThicknessStuds, primary, spec.durationSec)
+	if spec.hasDoubleRing then
+		spawnRingBand(
+			0.55,
+			spec.riseHeightStuds * 0.72,
+			spec.ringThicknessStuds * 0.75,
+			secondary,
+			spec.durationSec * 0.85
+		)
+	end
+
+	-- Rising perimeter particles emitted straight upward along the outer circle.
+	local perEmitterCount = math.max(1, math.floor(spec.particleCount / segCount + 0.5))
+	local particleHost = Instance.new("Part")
+	particleHost.Name = "DummyTierParticles"
+	configureInertPart(particleHost)
+	particleHost.Transparency = 1
+	particleHost.Size = Vector3.new(0.2, 0.2, 0.2)
+	particleHost.CFrame = CFrame.new(groundCenter)
+	particleHost.Parent = ringHost
+	for i = 1, segCount do
+		local angle = (i - 1) * (2 * math.pi / segCount)
+		local att = Instance.new("Attachment")
+		att.Position = Vector3.new(math.cos(angle) * radius, 0.15, math.sin(angle) * radius)
+		att.Parent = particleHost
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Color = ColorSequence.new(primary, secondary)
+		emitter.LightEmission = 0.85
+		emitter.Lifetime = NumberRange.new(spec.durationSec * 0.65, spec.durationSec)
+		emitter.Speed = NumberRange.new(spec.riseHeightStuds * 1.15, spec.riseHeightStuds * 1.65)
+		emitter.EmissionDirection = Enum.NormalId.Top
+		emitter.SpreadAngle = Vector2.new(8, 8)
+		emitter.Acceleration = Vector3.new(0, 8, 0)
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.28 + spec.intensity * 0.42),
+			NumberSequenceKeypoint.new(0.6, 0.42 + spec.intensity * 0.55),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		emitter.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.05),
+			NumberSequenceKeypoint.new(0.75, 0.35),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		emitter.Rate = 0
+		emitter.Parent = att
+		emitter:Emit(perEmitterCount)
+	end
+
+	-- Rising vertical energy pillars on higher dummy tiers (Lv.5..10).
+	if spec.pillarCount > 0 then
+		local pillarHeight = spec.riseHeightStuds * 0.85
+		local pillarWidth = 0.2 + spec.intensity * 0.28
+		for i = 1, spec.pillarCount do
+			local angle = (i - 1) * (2 * math.pi / spec.pillarCount) + math.pi / spec.pillarCount
+			local pillar = Instance.new("Part")
+			pillar.Name = "TierPillar"
+			configureInertPart(pillar)
+			pillar.Shape = Enum.PartType.Cylinder
+			pillar.Material = Enum.Material.Neon
+			pillar.Color = if i % 2 == 0 then secondary else primary
+			pillar.Transparency = 0.25
+			local px = groundCenter.X + math.cos(angle) * radius
+			local pz = groundCenter.Z + math.sin(angle) * radius
+			pillar.Size = Vector3.new(0.4, pillarWidth, pillarWidth)
+			pillar.CFrame = CFrame.new(px, groundCenter.Y + 0.2, pz) * CFrame.Angles(0, 0, math.rad(90))
+			pillar.Parent = ringHost
+			TweenService
+				:Create(
+					pillar,
+					TweenInfo.new(spec.durationSec * 0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+					{
+						Size = Vector3.new(pillarHeight, pillarWidth * 0.45, pillarWidth * 0.45),
+						CFrame = CFrame.new(px, groundCenter.Y + pillarHeight * 0.65, pz)
+							* CFrame.Angles(0, 0, math.rad(90)),
+						Transparency = 1,
+					}
+				)
+				:Play()
+		end
+	end
+
+	local burst: Burst = {
+		done = false,
+		release = function()
+			for _, inst in created do
+				if inst.Parent ~= nil then
+					inst:Destroy()
+				end
+			end
+		end,
+	}
+	activeBursts[burst] = true
+	activeCount += 1
+	task.delay(spec.durationSec + 0.3, function()
+		finishBurst(burst)
+	end)
+end
+
+-- Items 6, 7, 11: Persistent "Poof!" smoke cloud that stays visible while assets load and smoothly fades out on command.
+function VfxManager.spawnPoofCloud(
+	center: Vector3,
+	radiusStuds: number,
+	color: Color3?,
+	multiPoints: { Vector3 }?
+): PoofCloudHandle
+	local reduced = ClientSettingsStore.get().reducedVfx
+	local cloudColor = color or Color3.fromRGB(246, 242, 234)
+	local folder = getRuntimeFolder()
+	local host = Instance.new("Folder")
+	host.Name = "PoofCloudVfx"
+	host.Parent = folder
+
+	local points: { Vector3 } = if multiPoints ~= nil and #multiPoints > 0 then multiPoints else { center }
+	local puffsPerPoint = if reduced then 3 else (if #points > 1 then 4 else 7)
+	local puffParts: { BasePart } = {}
+	local emitters: { ParticleEmitter } = {}
+	local cleanedUp = false
+
+	for pIdx, origin in points do
+		if finiteVector(origin) then
+			local baseR = math.max(1.2, radiusStuds)
+			for i = 1, puffsPerPoint do
+				local angle = ((i - 1) / puffsPerPoint) * math.pi * 2 + pIdx * 0.7
+				local radial = if i == 1 then 0 else baseR * (0.35 + ((i % 3) * 0.22))
+				local lift = baseR * (0.25 + ((i % 2) * 0.35))
+				local targetDiam = baseR * (0.85 + ((i % 3) * 0.22))
+				local puff = Instance.new("Part")
+				puff.Name = "PoofPuff"
+				configureInertPart(puff)
+				puff.Shape = Enum.PartType.Ball
+				puff.Material = Enum.Material.SmoothPlastic
+				puff.Color = cloudColor
+				puff.Transparency = 0.08
+				local targetPos = origin + Vector3.new(math.cos(angle) * radial, lift, math.sin(angle) * radial)
+				puff.Size = Vector3.new(0.25, 0.25, 0.25)
+				puff.CFrame = CFrame.new(origin + Vector3.new(0, baseR * 0.2, 0))
+				puff.Parent = host
+				table.insert(puffParts, puff)
+
+				TweenService:Create(puff, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+					Size = Vector3.new(targetDiam, targetDiam, targetDiam),
+					CFrame = CFrame.new(targetPos),
+					Transparency = 0.14,
+				}):Play()
+			end
+
+			local sparkHost = Instance.new("Part")
+			sparkHost.Name = "PoofSparks"
+			configureInertPart(sparkHost)
+			sparkHost.Transparency = 1
+			sparkHost.Size = Vector3.new(0.2, 0.2, 0.2)
+			sparkHost.CFrame = CFrame.new(origin + Vector3.new(0, baseR * 0.35, 0))
+			sparkHost.Parent = host
+			local emitter = Instance.new("ParticleEmitter")
+			emitter.Color = ColorSequence.new(cloudColor, Color3.fromRGB(255, 240, 170))
+			emitter.LightEmission = 0.45
+			emitter.Lifetime = NumberRange.new(0.35, 0.65)
+			emitter.Speed = NumberRange.new(baseR * 1.4, baseR * 2.8)
+			emitter.SpreadAngle = Vector2.new(180, 180)
+			emitter.Drag = 3.5
+			emitter.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, math.clamp(baseR * 0.35, 0.5, 2.2)),
+				NumberSequenceKeypoint.new(1, 0),
+			})
+			emitter.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.1),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			emitter.Rate = 0
+			emitter.Parent = sparkHost
+			emitter:Emit(if reduced then 5 else (if #points > 1 then 8 else 16))
+			table.insert(emitters, emitter)
+		end
+	end
+
+	local function destroyCloud()
+		if cleanedUp then
+			return
+		end
+		cleanedUp = true
+		if host.Parent ~= nil then
+			host:Destroy()
+		end
+	end
+
+	local function fadeOut(durationSec: number?)
+		if cleanedUp then
+			return
+		end
+		local dur = if type(durationSec) == "number" and durationSec > 0 then durationSec else 0.42
+		for _, puff in puffParts do
+			if puff.Parent ~= nil then
+				TweenService:Create(puff, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Size = puff.Size * 1.35,
+					CFrame = puff.CFrame + Vector3.new(0, 1.4, 0),
+					Transparency = 1,
+				}):Play()
+			end
+		end
+		for _, emitter in emitters do
+			if emitter.Parent ~= nil then
+				emitter.Enabled = false
+			end
+		end
+		task.delay(dur + 0.15, destroyCloud)
+	end
+
+	-- Safety timeout so an orphaned cloud can never linger forever.
+	task.delay(6.0, destroyCloud)
+
+	return {
+		fadeOut = fadeOut,
+		destroy = destroyCloud,
+	}
+end
+
+local FENCE_POOF_TONES = {
+	Color3.fromRGB(255, 252, 244),
+	Color3.fromRGB(242, 238, 228),
+	Color3.fromRGB(224, 222, 218),
+}
+
+function VfxManager.spawnFenceUpgradePoof(
+	pivot: CFrame,
+	halfX: number,
+	halfZ: number,
+	wallHeight: number,
+	accentColor: Color3?
+): PoofCloudHandle
+	local reduced = ClientSettingsStore.get().reducedVfx
+	local plan = PenWorldRules.buildFencePoofPlan(halfX, halfZ, wallHeight, reduced)
+	local accent = accentColor or FENCE_POOF_TONES[1]
+	local runtime = getRuntimeFolder()
+	local host = Instance.new("Folder")
+	host.Name = "FenceUpgradePoofVfx"
+	host.Parent = runtime
+
+	local puffParts: { BasePart } = {}
+	local cleanedUp = false
+	for _, node in plan.nodes do
+		local tone = FENCE_POOF_TONES[node.toneIndex] or FENCE_POOF_TONES[1]
+		local puff = Instance.new("Part")
+		puff.Name = "FencePoofPuff"
+		puff.Shape = Enum.PartType.Ball
+		puff.Material = Enum.Material.SmoothPlastic
+		configureInertPart(puff)
+		puff.Color = tone
+		puff.CastShadow = false
+		local diameter = node.diameter
+		puff.Size = Vector3.new(diameter * 0.15, diameter * 0.15, diameter * 0.15)
+		puff.Transparency = 0.35
+		puff.CFrame = pivot * CFrame.new(node.x, node.y, node.z)
+		puff.Parent = host
+		table.insert(puffParts, puff)
+		local delaySec = node.delaySec
+		task.delay(delaySec, function()
+			if puff.Parent == nil then
+				return
+			end
+			TweenService:Create(puff, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+				Size = Vector3.new(diameter, diameter * 0.88, diameter),
+				Transparency = 0.04,
+			}):Play()
+		end)
+	end
+
+	for _, origin in plan.emitterOrigins do
+		local emitterHost = Instance.new("Part")
+		emitterHost.Name = "FencePoofEmit"
+		configureInertPart(emitterHost)
+		emitterHost.Transparency = 1
+		emitterHost.Size = Vector3.new(0.2, 0.2, 0.2)
+		emitterHost.CFrame = pivot * CFrame.new(origin.x, origin.y, origin.z)
+		emitterHost.Parent = host
+
+		local smoke = Instance.new("ParticleEmitter")
+		smoke.Name = "FenceSmoke"
+		smoke.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		smoke.Color = ColorSequence.new(FENCE_POOF_TONES[2], FENCE_POOF_TONES[3])
+		smoke.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 8),
+			NumberSequenceKeypoint.new(0.3, 14),
+			NumberSequenceKeypoint.new(1, 24),
+		})
+		smoke.Lifetime = NumberRange.new(0.9, 1.4)
+		smoke.Speed = NumberRange.new(6, 14)
+		smoke.EmissionDirection = Enum.NormalId.Top
+		smoke.Drag = 2.5
+		smoke.Acceleration = Vector3.new(0, 2.5, 0)
+		smoke.SpreadAngle = Vector2.new(24, 24)
+		smoke.Rate = 0
+		smoke.Parent = emitterHost
+		smoke:Emit(if reduced then 4 else 9)
+
+		local sparks = Instance.new("ParticleEmitter")
+		sparks.Name = "FenceSparks"
+		sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+		sparks.Color = ColorSequence.new(accent)
+		sparks.LightEmission = 0.85
+		sparks.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.4),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		sparks.Lifetime = NumberRange.new(0.45, 0.9)
+		sparks.Speed = NumberRange.new(8, 16)
+		sparks.SpreadAngle = Vector2.new(180, 180)
+		sparks.Rate = 0
+		sparks.Parent = emitterHost
+		sparks:Emit(if reduced then 3 else 6)
+	end
+
+	local shockwave = Instance.new("Part")
+	shockwave.Name = "FenceShockwave"
+	shockwave.Shape = Enum.PartType.Cylinder
+	shockwave.Material = Enum.Material.Neon
+	configureInertPart(shockwave)
+	shockwave.Color = accent
+	shockwave.Transparency = 0.2
+	local startDiameter = plan.shockwaveDiameter * 0.25
+	shockwave.Size = Vector3.new(0.18, startDiameter, startDiameter)
+	shockwave.CFrame = pivot * CFrame.new(0, 0.5, 0) * CFrame.Angles(0, 0, math.rad(90))
+	shockwave.Parent = host
+	TweenService:Create(shockwave, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(0.18, plan.shockwaveDiameter, plan.shockwaveDiameter),
+		Transparency = 1,
+	}):Play()
+
+	local function destroyCloud()
+		if cleanedUp then
+			return
+		end
+		cleanedUp = true
+		if host.Parent ~= nil then
+			host:Destroy()
+		end
+	end
+
+	local function fadeOut(durationSec: number?)
+		if cleanedUp then
+			return
+		end
+		local duration = if type(durationSec) == "number"
+				and durationSec == durationSec
+				and durationSec > 0
+			then durationSec
+			else 0.55
+		for index, puff in puffParts do
+			if puff.Parent ~= nil then
+				local stagger = (index % 5) * 0.03
+				task.delay(stagger, function()
+					if puff.Parent == nil then
+						return
+					end
+					local offset = puff.Position - pivot.Position
+					local flat = Vector3.new(offset.X, 0, offset.Z)
+					local outward = if flat.Magnitude > 0.1 then flat.Unit * (puff.Size.X * 0.12) else Vector3.zero
+					TweenService
+						:Create(puff, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+							Size = puff.Size * 1.28,
+							CFrame = puff.CFrame + Vector3.new(0, 4.5, 0) + outward,
+							Transparency = 1,
+						})
+						:Play()
+				end)
+			end
+		end
+		task.delay(duration + 0.25, destroyCloud)
+	end
+
+	task.delay(7.0, destroyCloud)
+	return {
+		fadeOut = fadeOut,
+		destroy = destroyCloud,
+	}
 end
 
 -- Re-applies Reduced VFX / input-mode budgets to live trails and cage auras.

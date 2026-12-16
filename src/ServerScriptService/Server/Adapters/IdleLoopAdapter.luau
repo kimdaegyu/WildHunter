@@ -5,6 +5,7 @@ local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
 
 local DataConfig = require(script.Parent.Parent.Core.DataConfig)
 local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
@@ -56,6 +57,7 @@ type Session = {
 	pendingSpawnUid: string?,
 	pendingSpawnSlot: number?,
 	characterConn: RBXScriptConnection?,
+	appearanceConn: RBXScriptConnection?,
 	carryAnchorConn: RBXScriptConnection?,
 	carryVisual: Model?,
 	closed: boolean,
@@ -74,6 +76,7 @@ local started = false
 local loopAlive = false
 local sessions: { [number]: Session } = {}
 local autoMasteryReadyAt: { [number]: number } = {}
+local lobbySpawnSeq: { [number]: number } = {}
 local equipmentRuntime: any = nil
 
 local function loadEquipmentAdapter(): any
@@ -529,6 +532,11 @@ local function buildCaptureCageVisual(
 	overhead.Name = "UI_Overhead"
 	overhead.Position = Vector3.new(0, 1.45, 0)
 	overhead.Parent = core
+
+	local carryGrip = Instance.new("Attachment")
+	carryGrip.Name = "CarryGrip"
+	carryGrip.Position = Vector3.new(0, -1.48, 0)
+	carryGrip.Parent = core
 	return core
 end
 
@@ -562,6 +570,14 @@ local function cagePlateAnchor(token: BasePart): (Instance, Vector3)
 		end
 	end
 	return token, Vector3.new(0, 2.6, 0)
+end
+
+local function applyHatchClock(target: Instance, placedAt: number, readyAt: number, now: number, syncedAt: number)
+	target:SetAttribute("HatchPlacedAt", placedAt)
+	target:SetAttribute("HatchReadyAt", readyAt)
+	target:SetAttribute("HatchDurationSec", math.max(1, readyAt - placedAt))
+	target:SetAttribute("HatchSyncedAt", syncedAt)
+	target:SetAttribute("HatchRemainingAtSync", math.max(0, readyAt - now))
 end
 
 local function addTextConstraint(label: TextLabel, maxTextSize: number)
@@ -680,18 +696,30 @@ local function clearCarryVisual(session: Session)
 	end
 end
 
+local function measureHeadTopLocalY(character: Model, anchor: BasePart): number?
+	local head = character:FindFirstChild("Head")
+	if head == nil or not head:IsA("BasePart") then
+		return nil
+	end
+	local localPos = anchor.CFrame:PointToObjectSpace(head.Position)
+	return localPos.Y + head.Size.Y * 0.5
+end
+
 local function carryAnchorOf(character: Model): (BasePart?, CFrame)
 	local upper = character:FindFirstChild("UpperTorso")
 	if upper ~= nil and upper:IsA("BasePart") then
-		return upper, CFrame.new(0, 3.6, 0)
+		local y = CageCarryRules.computeCarryHeightOffset("UpperTorso", measureHeadTopLocalY(character, upper))
+		return upper, CFrame.new(0, y, 0)
 	end
 	local torso = character:FindFirstChild("Torso")
 	if torso ~= nil and torso:IsA("BasePart") then
-		return torso, CFrame.new(0, 3.6, 0)
+		local y = CageCarryRules.computeCarryHeightOffset("Torso", measureHeadTopLocalY(character, torso))
+		return torso, CFrame.new(0, y, 0)
 	end
 	local root = character:FindFirstChild("HumanoidRootPart")
 	if root ~= nil and root:IsA("BasePart") then
-		return root, CFrame.new(0, 4.6, 0)
+		local y = CageCarryRules.computeCarryHeightOffset("HumanoidRootPart", measureHeadTopLocalY(character, root))
+		return root, CFrame.new(0, y, 0)
 	end
 	return nil, CFrame.identity
 end
@@ -741,10 +769,10 @@ local function syncCarryVisual(session: Session)
 	model:ScaleTo(0.65)
 	local target = anchor.CFrame * offset
 	model:PivotTo(target)
-	-- Authored prefabs align their CarryGrip to the overhead carry point; whitebox cages pivot on their core.
+	-- Align CarryGrip (bottom-center) straight onto the raised palms without inheriting attachment rotation.
 	local grip = model:FindFirstChild("CarryGrip", true)
 	if grip ~= nil and grip:IsA("Attachment") then
-		model:PivotTo(target * grip.WorldCFrame:ToObjectSpace(model:GetPivot()))
+		model:PivotTo(model:GetPivot() + (target.Position - grip.WorldPosition))
 	end
 	for _, part in model:GetDescendants() do
 		if part:IsA("BasePart") then
@@ -885,10 +913,10 @@ local function placeStarterEgg(session: Session)
 	end
 end
 
-local function hatchEgg(session: Session, eggUid: string?)
+local function hatchEgg(session: Session, eggUid: string?): boolean
 	local config = requireConfig()
 	if config == nil then
-		return
+		return false
 	end
 	local hatchedOk, nextProfile, monster, slotIndex = IdleSessionDomain.hatchEgg(
 		session.profile,
@@ -906,8 +934,30 @@ local function hatchEgg(session: Session, eggUid: string?)
 			session.pendingSpawnUid = monster.uid
 			session.pendingSpawnSlot = slotIndex
 		end
+		if type(slotIndex) == "number" and session.slotIndex ~= nil then
+			local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
+			if plot ~= nil then
+				plot:SetAttribute("LastHatchSlot", slotIndex)
+				plot:SetAttribute("LastHatchAt", Workspace:GetServerTimeNow())
+			end
+		end
 		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+		return true
 	end
+	return false
+end
+
+local function bumpPlotAttributeSeq(slotIndex: number?, attrName: string)
+	if slotIndex == nil then
+		return
+	end
+	local plot = LobbyWhiteboxAdapter.getPlot(slotIndex)
+	if plot == nil then
+		return
+	end
+	local current = plot:GetAttribute(attrName)
+	local nextSeq = if type(current) == "number" and current == current then math.floor(current) + 1 else 1
+	plot:SetAttribute(attrName, nextSeq)
 end
 
 local function upgradePen(session: Session): (boolean, string?)
@@ -917,6 +967,7 @@ local function upgradePen(session: Session): (boolean, string?)
 	end
 	local upgradedOk, nextOrReason = IdleSessionDomain.upgradePen(session.profile, config)
 	if upgradedOk and type(nextOrReason) == "table" then
+		bumpPlotAttributeSeq(session.slotIndex, "PenUpgradeSeq")
 		commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
 		return true, nil
 	end
@@ -930,6 +981,7 @@ local function upgradeDummy(session: Session): (boolean, string?)
 	end
 	local upgradedOk, nextOrReason = IdleSessionDomain.upgradeDummy(session.profile, config)
 	if upgradedOk and type(nextOrReason) == "table" then
+		bumpPlotAttributeSeq(session.slotIndex, "DummyUpgradeSeq")
 		commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
 		return true, nil
 	end
@@ -1155,8 +1207,12 @@ local function attachHatchPrompt(session: Session, core: BasePart, eggUid: strin
 			if session.closed or not gated(session, "HatchEgg") then
 				return
 			end
-			hatchEgg(session, eggUid)
-			pushState(session)
+			local ok = hatchEgg(session, eggUid)
+			pushState(session, {
+				action = "HatchEgg",
+				ok = ok,
+				changed = ok,
+			})
 		end
 	)
 	session.hatchConnections[eggUid] = connection
@@ -1281,9 +1337,13 @@ refreshVisuals = function(session: Session, now: number)
 			token:SetAttribute("EggId", egg.eggId)
 			token:SetAttribute("CageSlotIndex", slotNumber)
 			token:SetAttribute("EggNameKey", eggNames[egg.eggId] or "")
-			token:SetAttribute("HatchPlacedAt", egg.placedAt)
-			token:SetAttribute("HatchReadyAt", egg.hatchReadyAt)
 			token:SetAttribute("IsCageReady", ready)
+			local syncedAt = Workspace:GetServerTimeNow()
+			applyHatchClock(token, egg.placedAt, egg.hatchReadyAt, now, syncedAt)
+			local cageRoot = rootModelOf(token)
+			if cageRoot ~= nil then
+				applyHatchClock(cageRoot, egg.placedAt, egg.hatchReadyAt, now, syncedAt)
+			end
 			addCageCountdownPlate(
 				token,
 				eggLabel,
@@ -1310,12 +1370,13 @@ refreshVisuals = function(session: Session, now: number)
 			end
 		else
 			local spawnCf = companionSpreadCFrame(plot, index)
-			if spawnUid ~= nil and spawnSlot ~= nil and monster.uid == spawnUid then
+			local isNewHatch = spawnUid ~= nil and spawnSlot ~= nil and monster.uid == spawnUid
+			if isNewHatch then
 				local pad = findNamed(plot, "EggSlot_" .. tostring(spawnSlot))
 				if pad ~= nil and pad:IsA("BasePart") then
 					spawnCf = pad.CFrame + Vector3.new(0, COMPANION_BASE_HEIGHT, 0)
 				else
-					spawnCf = companionSpreadCFrame(plot, spawnSlot)
+					spawnCf = companionSpreadCFrame(plot, spawnSlot :: number)
 				end
 			end
 			spawnCf = clampCFrameToPen(plot, spawnCf)
@@ -1324,6 +1385,9 @@ refreshVisuals = function(session: Session, now: number)
 			token:SetAttribute("CompanionUid", monster.uid)
 			token:SetAttribute("MonsterId", monster.monsterId)
 			token:SetAttribute("GradeId", monster.gradeId)
+			if isNewHatch then
+				token:SetAttribute("HatchedAt", Workspace:GetServerTimeNow())
+			end
 			token:SetAttribute(
 				"GoldPerSec",
 				if config ~= nil then PenIdleRules.getMonsterGoldPerSec(monster, config.pen, penLevel) else 0
@@ -1394,6 +1458,11 @@ local function finalize(session: Session)
 		session.characterConn:Disconnect()
 		session.characterConn = nil
 	end
+	if session.appearanceConn ~= nil then
+		session.appearanceConn:Disconnect()
+		session.appearanceConn = nil
+	end
+	lobbySpawnSeq[session.userId] = nil
 	clearCarryVisual(session)
 	if session.player.Parent ~= nil then
 		session.player:SetAttribute("LobbyPvpEnabled", false)
@@ -1498,35 +1567,86 @@ local function isLobbyFloor(player: Player): boolean
 	return not (type(floor) == "number" and floor == floor and floor > 0 and floor < math.huge)
 end
 
-local function applyLobbySpawn(player: Player): boolean
+local function applyLobbySpawn(player: Player): (boolean, CFrame?)
 	if player.Parent == nil or not isLobbyFloor(player) then
-		return true
+		return true, nil
 	end
 	local cf = IdleLoopAdapter.getLobbyReturnCFrame(player.UserId)
 	if cf == nil then
-		return false
+		return false, nil
 	end
 	local character = player.Character
-	if character == nil then
-		return false
+	if character == nil or not character:IsDescendantOf(Workspace) then
+		return false, cf
 	end
 	local root = character:FindFirstChild("HumanoidRootPart")
 	if root == nil or not root:IsA("BasePart") then
-		return false
+		return false, cf
 	end
 	character:PivotTo(cf)
 	root.AssemblyLinearVelocity = Vector3.zero
 	root.AssemblyAngularVelocity = Vector3.zero
-	return true
+	return true, cf
 end
 
 local function teleportToLobbySpawn(player: Player)
-	if applyLobbySpawn(player) then
-		return
-	end
-	task.defer(function()
-		if player.Parent ~= nil then
-			applyLobbySpawn(player)
+	local userId = player.UserId
+	local seq = (lobbySpawnSeq[userId] or 0) + 1
+	lobbySpawnSeq[userId] = seq
+
+	task.spawn(function()
+		local deadline = os.clock() + 8
+		local character = player.Character
+		while
+			(character == nil or not character:IsDescendantOf(Workspace))
+			and player.Parent ~= nil
+			and lobbySpawnSeq[userId] == seq
+			and os.clock() < deadline
+		do
+			RunService.Heartbeat:Wait()
+			character = player.Character
+		end
+		if player.Parent == nil or lobbySpawnSeq[userId] ~= seq or character == nil then
+			return
+		end
+		local root = character:FindFirstChild("HumanoidRootPart")
+		if root == nil then
+			root = character:WaitForChild("HumanoidRootPart", 8)
+		end
+		if player.Parent == nil or lobbySpawnSeq[userId] ~= seq or root == nil or not root:IsA("BasePart") then
+			return
+		end
+
+		-- Wait one Heartbeat so Roblox's internal LoadCharacter/SpawnLocation placement finishes first.
+		RunService.Heartbeat:Wait()
+		if player.Parent == nil or lobbySpawnSeq[userId] ~= seq or not isLobbyFloor(player) then
+			return
+		end
+
+		local _, targetCf = applyLobbySpawn(player)
+		-- Re-verify over a short settle window in case appearance build or network ownership snaps back to origin.
+		for _ = 1, 4 do
+			task.wait(0.08)
+			if
+				player.Parent == nil
+				or lobbySpawnSeq[userId] ~= seq
+				or player.Character ~= character
+				or not isLobbyFloor(player)
+			then
+				return
+			end
+			if targetCf ~= nil then
+				local flatDistFromOrigin = Vector3.new(root.Position.X, 0, root.Position.Z).Magnitude
+				local distToTarget = (root.Position - targetCf.Position).Magnitude
+				if flatDistFromOrigin < 35 or distToTarget > 12 then
+					applyLobbySpawn(player)
+				end
+			else
+				local ok, resolvedCf = applyLobbySpawn(player)
+				if ok then
+					targetCf = resolvedCf
+				end
+			end
 		end
 	end)
 end
@@ -1604,6 +1724,19 @@ local function onPlayerAdded(player: Player)
 		session.dummyAutoTraining = false
 		syncCarryVisual(session)
 		teleportToLobbySpawn(player)
+	end)
+	session.appearanceConn = player.CharacterAppearanceLoaded:Connect(function()
+		if session.closed or not isLobbyFloor(player) then
+			return
+		end
+		local character = player.Character
+		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") then
+			local flatOriginDist = Vector3.new(root.Position.X, 0, root.Position.Z).Magnitude
+			if flatOriginDist < 35 then
+				teleportToLobbySpawn(player)
+			end
+		end
 	end)
 	syncCarryVisual(session)
 	teleportToLobbySpawn(player)
@@ -1753,8 +1886,21 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 				session.pendingSpawnUid = monster.uid
 				session.pendingSpawnSlot = hatchedSlot
 			end
+			if hatchedSlot ~= nil and session.slotIndex ~= nil then
+				local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
+				if plot ~= nil then
+					plot:SetAttribute("LastHatchSlot", hatchedSlot)
+					plot:SetAttribute("LastHatchAt", Workspace:GetServerTimeNow())
+				end
+			end
 			commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
 		end
+		feedback = {
+			action = "HatchEgg",
+			ok = hatchedOk,
+			reason = if not hatchedOk and type(nextProfile) == "string" then nextProfile else nil,
+			changed = hatchedOk,
+		}
 	elseif action == "UpgradePen" then
 		local ok, reason = upgradePen(session)
 		feedback = {
@@ -1786,38 +1932,64 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 			session.dummyAutoTraining = true
 		end
 	elseif action == "TogglePvp" then
-		local enabled = not session.pvpEnabled
-		local ok = true
-		local reason: CageCarryRules.EntryBlockReason? = nil
-		if enabled then
-			ok, reason = IdleLoopAdapter.canEnablePvp(session.userId)
+		if not isLobbyFloor(session.player) then
+			feedback = { action = action, ok = false, reason = "InDungeon" }
+		else
+			local enabled = not session.pvpEnabled
+			local ok = true
+			local reason: CageCarryRules.EntryBlockReason? = nil
+			if enabled then
+				ok, reason = IdleLoopAdapter.canEnablePvp(session.userId)
+			end
+			if ok then
+				setPvpEnabled(session, enabled)
+			end
+			feedback = { action = action, ok = ok, reason = reason }
 		end
-		if ok then
-			setPvpEnabled(session, enabled)
-		end
-		feedback = { action = action, ok = ok, reason = reason }
 	elseif action == "PlaceCarriedCage" or action == "StoreCarriedCage" or action == "PlaceStoredCage" then
 		local config = requireConfig()
 		if config == nil then
 			return
 		end
-		local ok: boolean
-		local nextOrReason: DataConfig.PlayerProfile | string
-		if action == "PlaceCarriedCage" then
-			ok, nextOrReason = IdleSessionDomain.placeCarriedCageInPen(session.profile, config, os.time())
-		elseif action == "StoreCarriedCage" then
-			ok, nextOrReason = IdleSessionDomain.storeCarriedCageInInventory(session.profile, config)
+		if action == "PlaceCarriedCage" or action == "StoreCarriedCage" then
+			local allowed, blockReason = CageCarryRules.canResolveCarriedCageAction(
+				session.profile.carryingCage,
+				not isLobbyFloor(session.player)
+			)
+			if not allowed then
+				feedback = { action = action, ok = false, reason = blockReason }
+			else
+				local ok: boolean
+				local nextOrReason: DataConfig.PlayerProfile | string
+				if action == "PlaceCarriedCage" then
+					ok, nextOrReason = IdleSessionDomain.placeCarriedCageInPen(session.profile, config, os.time())
+				else
+					ok, nextOrReason = IdleSessionDomain.storeCarriedCageInInventory(session.profile, config)
+				end
+				if ok and type(nextOrReason) == "table" then
+					commitProfile(session, nextOrReason)
+				end
+				feedback = {
+					action = action,
+					ok = ok,
+					reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+				}
+			end
 		else
 			local cageUid = readUid(payload.cageUid)
 			if cageUid == nil then
 				return
 			end
-			ok, nextOrReason = IdleSessionDomain.placeStoredCageInPen(session.profile, config, cageUid, os.time())
+			local ok, nextOrReason = IdleSessionDomain.placeStoredCageInPen(session.profile, config, cageUid, os.time())
+			if ok and type(nextOrReason) == "table" then
+				commitProfile(session, nextOrReason)
+			end
+			feedback = {
+				action = action,
+				ok = ok,
+				reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+			}
 		end
-		if ok and type(nextOrReason) == "table" then
-			commitProfile(session, nextOrReason)
-		end
-		feedback = { action = action, ok = ok, reason = if type(nextOrReason) == "string" then nextOrReason else nil }
 	elseif action == "AckOfflineReward" then
 		session.offlineAcked = true
 		session.offlineEarned = 0

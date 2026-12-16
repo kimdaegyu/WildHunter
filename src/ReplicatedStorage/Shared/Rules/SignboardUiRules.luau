@@ -15,6 +15,191 @@ export type SignboardUpgradeView = {
 	canClick: boolean,
 }
 
+export type RgbColor = {
+	r: number,
+	g: number,
+	b: number,
+}
+
+export type SignboardFrame3DMaterial = "SmoothPlastic" | "Wood" | "Metal" | "Neon"
+
+export type SignboardBorderStyle = {
+	tier: number,
+	outerColor: RgbColor,
+	innerColor: RgbColor,
+	gradientAccentColor: RgbColor,
+	outerThickness: number,
+	innerThickness: number,
+	hasDoubleRim: boolean,
+	hasCornerAccents: boolean,
+	hasGradient: boolean,
+	animateShimmer: boolean,
+	shimmerSpeedDegPerSec: number,
+	frame3DColor: RgbColor,
+	frame3DMaterial: SignboardFrame3DMaterial,
+}
+
+local function rgb(r: number, g: number, b: number): RgbColor
+	return { r = r, g = g, b = b }
+end
+
+local function copyRgb(color: RgbColor): RgbColor
+	return { r = color.r, g = color.g, b = color.b }
+end
+
+local BORDER_TIERS: { SignboardBorderStyle } = {
+	{
+		tier = 1,
+		outerColor = rgb(120, 96, 72),
+		innerColor = rgb(71, 85, 105),
+		gradientAccentColor = rgb(148, 122, 92),
+		outerThickness = 3,
+		innerThickness = 1.5,
+		hasDoubleRim = false,
+		hasCornerAccents = false,
+		hasGradient = false,
+		animateShimmer = false,
+		shimmerSpeedDegPerSec = 0,
+		frame3DColor = rgb(118, 90, 62),
+		frame3DMaterial = "Wood",
+	},
+	{
+		tier = 2,
+		outerColor = rgb(168, 126, 78),
+		innerColor = rgb(120, 94, 68),
+		gradientAccentColor = rgb(214, 174, 118),
+		outerThickness = 3.5,
+		innerThickness = 2,
+		hasDoubleRim = false,
+		hasCornerAccents = false,
+		hasGradient = false,
+		animateShimmer = false,
+		shimmerSpeedDegPerSec = 0,
+		frame3DColor = rgb(156, 114, 68),
+		frame3DMaterial = "Wood",
+	},
+	{
+		tier = 3,
+		outerColor = rgb(148, 163, 184),
+		innerColor = rgb(203, 213, 225),
+		gradientAccentColor = rgb(226, 232, 240),
+		outerThickness = 4,
+		innerThickness = 2,
+		hasDoubleRim = true,
+		hasCornerAccents = false,
+		hasGradient = false,
+		animateShimmer = false,
+		shimmerSpeedDegPerSec = 0,
+		frame3DColor = rgb(134, 148, 168),
+		frame3DMaterial = "Metal",
+	},
+	{
+		tier = 4,
+		outerColor = rgb(56, 189, 248),
+		innerColor = rgb(125, 211, 252),
+		gradientAccentColor = rgb(186, 230, 253),
+		outerThickness = 4.5,
+		innerThickness = 2.5,
+		hasDoubleRim = true,
+		hasCornerAccents = true,
+		hasGradient = false,
+		animateShimmer = false,
+		shimmerSpeedDegPerSec = 0,
+		frame3DColor = rgb(56, 166, 220),
+		frame3DMaterial = "Metal",
+	},
+	{
+		tier = 5,
+		outerColor = rgb(239, 68, 68),
+		innerColor = rgb(252, 165, 165),
+		gradientAccentColor = rgb(249, 115, 22),
+		outerThickness = 5,
+		innerThickness = 2.5,
+		hasDoubleRim = true,
+		hasCornerAccents = true,
+		hasGradient = true,
+		animateShimmer = false,
+		shimmerSpeedDegPerSec = 0,
+		frame3DColor = rgb(210, 48, 56),
+		frame3DMaterial = "Metal",
+	},
+	{
+		tier = 6,
+		outerColor = rgb(34, 211, 238),
+		innerColor = rgb(165, 243, 252),
+		gradientAccentColor = rgb(59, 130, 246),
+		outerThickness = 5.5,
+		innerThickness = 3,
+		hasDoubleRim = true,
+		hasCornerAccents = true,
+		hasGradient = true,
+		animateShimmer = false,
+		shimmerSpeedDegPerSec = 0,
+		frame3DColor = rgb(34, 198, 224),
+		frame3DMaterial = "Metal",
+	},
+	{
+		tier = 7,
+		outerColor = rgb(245, 158, 11),
+		innerColor = rgb(254, 240, 138),
+		gradientAccentColor = rgb(239, 68, 68),
+		outerThickness = 6,
+		innerThickness = 3,
+		hasDoubleRim = true,
+		hasCornerAccents = true,
+		hasGradient = true,
+		animateShimmer = true,
+		shimmerSpeedDegPerSec = 42,
+		frame3DColor = rgb(245, 158, 11),
+		frame3DMaterial = "Neon",
+	},
+	{
+		tier = 8,
+		outerColor = rgb(16, 185, 129),
+		innerColor = rgb(167, 243, 208),
+		gradientAccentColor = rgb(168, 85, 247),
+		outerThickness = 6.5,
+		innerThickness = 3.5,
+		hasDoubleRim = true,
+		hasCornerAccents = true,
+		hasGradient = true,
+		animateShimmer = true,
+		shimmerSpeedDegPerSec = 64,
+		frame3DColor = rgb(34, 211, 153),
+		frame3DMaterial = "Neon",
+	},
+	{
+		tier = 9,
+		outerColor = rgb(217, 70, 239),
+		innerColor = rgb(251, 113, 133),
+		gradientAccentColor = rgb(239, 68, 68),
+		outerThickness = 7,
+		innerThickness = 3.5,
+		hasDoubleRim = true,
+		hasCornerAccents = true,
+		hasGradient = true,
+		animateShimmer = true,
+		shimmerSpeedDegPerSec = 88,
+		frame3DColor = rgb(232, 62, 168),
+		frame3DMaterial = "Neon",
+	},
+	{
+		tier = 10,
+		outerColor = rgb(250, 204, 21),
+		innerColor = rgb(255, 251, 235),
+		gradientAccentColor = rgb(249, 115, 22),
+		outerThickness = 8,
+		innerThickness = 4,
+		hasDoubleRim = true,
+		hasCornerAccents = true,
+		hasGradient = true,
+		animateShimmer = true,
+		shimmerSpeedDegPerSec = 120,
+		frame3DColor = rgb(250, 204, 21),
+		frame3DMaterial = "Neon",
+	},
+}
+
 local ALLOWED_SIZES = { 100, 150, 180, 352, 420 }
 
 local function normalizeLevel(currentLevel: number): number
@@ -121,6 +306,27 @@ function SignboardUiRules.formatAvatarHeadshotUri(userId: number, sizePx: number
 		resolvedSize,
 		resolvedSize
 	)
+end
+
+function SignboardUiRules.resolveBorderStyle(level: number, reducedVfx: boolean?): SignboardBorderStyle
+	local tier = math.clamp(normalizeLevel(level), 1, #BORDER_TIERS)
+	local base = BORDER_TIERS[tier]
+	local animate = base.animateShimmer and reducedVfx ~= true
+	return {
+		tier = base.tier,
+		outerColor = copyRgb(base.outerColor),
+		innerColor = copyRgb(base.innerColor),
+		gradientAccentColor = copyRgb(base.gradientAccentColor),
+		outerThickness = base.outerThickness,
+		innerThickness = base.innerThickness,
+		hasDoubleRim = base.hasDoubleRim,
+		hasCornerAccents = base.hasCornerAccents,
+		hasGradient = base.hasGradient,
+		animateShimmer = animate,
+		shimmerSpeedDegPerSec = if animate then base.shimmerSpeedDegPerSec else 0,
+		frame3DColor = copyRgb(base.frame3DColor),
+		frame3DMaterial = base.frame3DMaterial,
+	}
 end
 
 return SignboardUiRules

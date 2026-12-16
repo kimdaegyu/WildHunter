@@ -132,4 +132,37 @@ return function(t: any)
 		local uri3 = SignboardUiRules.formatAvatarHeadshotUri(123, math.huge)
 		assert.truthy(string.find(uri3, "w=180&h=180"))
 	end)
+
+	t.test("resolveBorderStyle escalates thickness, ornaments, shimmer, and 3D material across Lv.1..10", function()
+		local prevThickness = 0
+		for lv = 1, 10 do
+			local style = SignboardUiRules.resolveBorderStyle(lv, false)
+			assert.equal(style.tier, lv)
+			assert.truthy(style.outerThickness > prevThickness)
+			prevThickness = style.outerThickness
+			assert.equal(style.hasDoubleRim, lv >= 3)
+			assert.equal(style.hasCornerAccents, lv >= 4)
+			assert.equal(style.hasGradient, lv >= 5)
+			assert.equal(style.animateShimmer, lv >= 7)
+			if lv >= 7 then
+				assert.truthy(style.shimmerSpeedDegPerSec > 0)
+				assert.equal(style.frame3DMaterial, "Neon")
+			elseif lv >= 3 then
+				assert.equal(style.frame3DMaterial, "Metal")
+			else
+				assert.equal(style.frame3DMaterial, "Wood")
+			end
+		end
+
+		-- Reduced VFX disables animated shimmer on high tiers.
+		local reduced = SignboardUiRules.resolveBorderStyle(10, true)
+		assert.equal(reduced.tier, 10)
+		assert.equal(reduced.animateShimmer, false)
+		assert.equal(reduced.shimmerSpeedDegPerSec, 0)
+
+		-- Invalid / out-of-range levels clamp cleanly.
+		assert.equal(SignboardUiRules.resolveBorderStyle(0 / 0, false).tier, 1)
+		assert.equal(SignboardUiRules.resolveBorderStyle(-5, false).tier, 1)
+		assert.equal(SignboardUiRules.resolveBorderStyle(99, false).tier, 10)
+	end)
 end

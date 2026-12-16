@@ -876,4 +876,22 @@ return function(t: any)
 			0
 		)
 	end)
+
+	t.test("standing ground correction drops crouched skinned bosses when maxDropStuds > 0", function()
+		-- Standing footOffset = 9.995, crouched liveBottomOffset = 6.224 -> drops -3.771 studs.
+		assert.near(BossPoseRules.resolveStandingGroundCorrectionY("Idle", 9.995, 6.224, 6.0), -3.771, 1e-6)
+		assert.near(BossPoseRules.resolveStandingGroundCorrectionY("Active", 9.995, 5.0, 6.0), -4.995, 1e-6)
+		-- Respects maxDropStuds clamp (and 0 during LeapSlam).
+		assert.near(BossPoseRules.resolveStandingGroundCorrectionY("Idle", 9.995, 2.0, 4.0), -4.0, 1e-6)
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Active", 9.995, 2.0, 0), 0)
+		-- Deadzone 0.25 prevents jitter.
+		assert.equal(BossPoseRules.resolveStandingGroundCorrectionY("Idle", 9.995, 9.8, 6.0), 0)
+		-- Swing SFX suppression helper for Training Dummy.
+		assert.equal(CombatFeelRules.isSwingSfxCue("SwingLight"), true)
+		assert.equal(CombatFeelRules.isSwingSfxCue("SwingHeavy"), true)
+		assert.equal(CombatFeelRules.isSwingSfxCue("DummyHit"), false)
+		assert.equal(CombatFeelRules.shouldSuppressSwingAudio(true, nil), true)
+		assert.equal(CombatFeelRules.shouldSuppressSwingAudio(false, "Dummy"), true)
+		assert.equal(CombatFeelRules.shouldSuppressSwingAudio(false, "Boss"), false)
+	end)
 end

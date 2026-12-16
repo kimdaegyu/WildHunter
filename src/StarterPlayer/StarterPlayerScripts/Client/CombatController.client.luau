@@ -91,6 +91,8 @@ local C = {
 	-- Stored on C so this LocalScript does not spend another local register.
 	EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules),
 	DungeonShrineRules = require(ReplicatedStorage.Shared.Rules.DungeonShrineRules),
+	LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules),
+	DummyAutoTrainRules = require(ReplicatedStorage.Shared.Rules.DummyAutoTrainRules),
 	TEXT_COLOR = UITheme.color(UIThemeTokens.COLORS.TextPrimary),
 	GOLD_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentGold),
 	CYAN_COLOR = UITheme.color(UIThemeTokens.COLORS.AccentCyan),
@@ -164,6 +166,7 @@ Hud.shieldHealthConn = nil :: RBXScriptConnection?
 Hud.shieldChildConn = nil :: RBXScriptConnection?
 Hud.shrinePanel = nil :: Frame?
 Hud.shrineLabel = nil :: TextLabel?
+Hud.dummyAnimSpeedMult = 2
 local playerGui = player:WaitForChild("PlayerGui")
 
 local function constNumber(rows: { { [string]: string } }, key: string, fallback: number): number
@@ -192,6 +195,8 @@ end
 
 local softAimAngle = constNumber(constRows, "SoftAimMaxAngleDeg", 30)
 local softAimDist = constNumber(constRows, "SoftAimMaxDist", 18)
+Hud.dummyAnimSpeedMult =
+	C.DummyAutoTrainRules.resolveAttackAnimSpeedMult(constNumber(constRows, "DummyAutoAttackAnimSpeedMult", 2), 2)
 local weaponType: CombatActionFSM.WeaponType = "Greatsword"
 local config: CombatActionFSM.CombatConfig = greatswordConfig
 local fsmState = CombatActionFSM.createInitial(nil, os.clock())
@@ -317,10 +322,10 @@ function Present.syncJumpLock(humanoid: Humanoid?)
 	end
 end
 
-local function findOwnDummy(): BasePart?
+local function findOwnDummyPlot(): (Model?, BasePart?)
 	local lobby = Workspace:FindFirstChild("WildHunterLobby")
 	if lobby == nil then
-		return nil
+		return nil, nil
 	end
 	for _, child in lobby:GetChildren() do
 		if child:IsA("Model") and child:GetAttribute("OwnerUserId") == player.UserId then
@@ -328,12 +333,41 @@ local function findOwnDummy(): BasePart?
 			if dummy ~= nil then
 				local rootPart = dummy:FindFirstChild("HumanoidRootPart")
 				if rootPart ~= nil and rootPart:IsA("BasePart") then
-					return rootPart
+					return child, rootPart
 				end
 			end
 		end
 	end
-	return nil
+	return nil, nil
+end
+
+local function findOwnDummy(): BasePart?
+	local _, rootPart = findOwnDummyPlot()
+	return rootPart
+end
+
+function Hud.playDummyTierVfx(plot: Model?, dummyPos: Vector3)
+	if plot == nil then
+		return
+	end
+	local rawLevel = plot:GetAttribute("DummyLevel")
+	local dummyLevel = if type(rawLevel) == "number" and rawLevel == rawLevel then math.floor(rawLevel) else 1
+	if dummyLevel < 3 then
+		return
+	end
+	local ring = plot:FindFirstChild("DummyAutoRing", true)
+	local groundCenter = Vector3.new(dummyPos.X, dummyPos.Y - 3, dummyPos.Z)
+	local baseDiameter = 12
+	if ring ~= nil and ring:IsA("BasePart") then
+		groundCenter = ring.Position
+		baseDiameter = math.max(ring.Size.Y, ring.Size.Z)
+	else
+		local radiusAttr = plot:GetAttribute("DummyAutoRadius")
+		if type(radiusAttr) == "number" and radiusAttr == radiusAttr and radiusAttr > 0 then
+			baseDiameter = radiusAttr * 2
+		end
+	end
+	VfxManager.playDummyTierRingBurst(groundCenter, baseDiameter, dummyLevel)
 end
 
 local function bumpDummyReact()
@@ -1564,9 +1598,13 @@ local function onMarker(name: string, param: string?, slot: CombatActionFSM.Move
 	elseif kind == "SFX" then
 		local cue = event.soundCue
 		if cue ~= nil and cue ~= "" then
-			SoundManager.playCue(cue)
+			local suppressSwing = CombatFeelRules.isSwingSfxCue(cue)
+				and CombatFeelRules.shouldSuppressSwingAudio(player:GetAttribute("DummyAutoTraining") == true, nil)
+			if not suppressSwing then
+				SoundManager.playCue(cue)
+			end
 			if slot ~= nil then
-				local isSwingCue = cue == "SwingLight" or cue == "SwingHeavy"
+				local isSwingCue = CombatFeelRules.isSwingSfxCue(cue)
 				local inAttackWindow = fsmState.phase == "Attacking"
 				if isSwingCue or inAttackWindow then
 					audioState.swingAudioSerial = attackSerial
@@ -1598,7 +1636,8 @@ playClip = function(
 	clipName: string,
 	slot: CombatActionFSM.MoveSlot?,
 	targetDurationSec: number?,
-	speedMult: number?
+	speedMult: number?,
+	maxSpeed: number?
 ): boolean
 	stopTrack()
 	clipSerial += 1
@@ -1617,7 +1656,8 @@ playClip = function(
 		end)
 		table.insert(markerConns, connection)
 	end
-	local initialSpeed = AnimationContractRules.computePlaybackSpeed(track.Length, targetDurationSec, speedMult)
+	local initialSpeed =
+		AnimationContractRules.computePlaybackSpeed(track.Length, targetDurationSec, speedMult, maxSpeed)
 	activeBaseTrackSpeed = initialSpeed
 	local curvedInitial = if slot ~= nil then desiredAttackTrackSpeed() else initialSpeed
 	lastAppliedTrackSpeed = curvedInitial
@@ -1630,7 +1670,7 @@ playClip = function(
 			end
 			if activeTrack == track and track.IsPlaying and track.Length > 0 then
 				activeBaseTrackSpeed =
-					AnimationContractRules.computePlaybackSpeed(track.Length, targetDurationSec, speedMult)
+					AnimationContractRules.computePlaybackSpeed(track.Length, targetDurationSec, speedMult, maxSpeed)
 				if not hitstopActive then
 					local nextSpeed = if slot ~= nil then desiredAttackTrackSpeed() else activeBaseTrackSpeed
 					lastAppliedTrackSpeed = nextSpeed
@@ -1743,7 +1783,13 @@ local function playDummyAutoSwing()
 		end
 		clip = normal1.animClipName
 	end
-	playClip(clip, nil, if normal1 ~= nil then normal1.recoveryEndSec else nil, attackSpeedMult())
+	playClip(
+		clip,
+		nil,
+		if normal1 ~= nil then normal1.recoveryEndSec else nil,
+		attackSpeedMult() * Hud.dummyAnimSpeedMult,
+		6.0
+	)
 end
 
 local function applyServerCombatGauge()
@@ -1825,6 +1871,9 @@ submit = function(inputType: CombatActionFSM.InputType)
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return
 	end
+	if inputType ~= "Dodge" and inputType ~= "ChargeCancel" and not Hud.canAttackNow() then
+		return
+	end
 	if Hud.skillInputLocked(inputType) then
 		return
 	end
@@ -1873,7 +1922,7 @@ local function submitDodge()
 end
 
 local function beginAttack(input: InputObject)
-	if player:GetAttribute("ClientAssetsLoaded") == false or player:GetAttribute("DummyAutoTraining") == true then
+	if player:GetAttribute("ClientAssetsLoaded") == false or not Hud.canAttackNow() then
 		return
 	end
 	local humanoid, rootPart = currentBody()
@@ -2177,6 +2226,23 @@ function Hud.focusChargeScale(): number
 	return math.max(0.50, 1 - math.min(reduce, 0.5))
 end
 
+function Hud.isInDungeon(): boolean
+	local floor = player:GetAttribute("ActiveDungeonFloor")
+	if type(floor) ~= "number" then
+		floor = player:GetAttribute("ActiveFloor")
+	end
+	return type(floor) == "number" and floor == floor and floor > 0 and floor < math.huge
+end
+
+function Hud.canAttackNow(): boolean
+	return C.LobbyLayoutRules.canPlayerAttack(
+		Hud.isInDungeon(),
+		player:GetAttribute("LobbyPvpEnabled") == true,
+		isCarryingCage(),
+		player:GetAttribute("DummyAutoTraining") == true
+	)
+end
+
 function Hud.syncEquipmentCombatConfig()
 	config.evadeDistanceMult = Hud.finiteAttr("EvadeDistMult", 1)
 	config.focusChargeReduce = Hud.nonNegAttr("FocusChargeReduce", 0)
@@ -2192,7 +2258,7 @@ function Hud.syncEquipmentCombatConfig()
 	end
 	config.freeSpecial = player:GetAttribute("DummyFreeSpecialActive") == true
 		and floorNumber == 0
-		and player:GetAttribute("LobbyPvpEnabled") ~= true
+		and player:GetAttribute("LobbyPvpEnabled") == true
 		and nearDummy
 end
 
@@ -3168,9 +3234,10 @@ local function onHitBroadcast(payload: unknown)
 		end
 	end
 	if isLocalAttacker then
-		local dummy = findOwnDummy()
+		local ownPlot, dummy = findOwnDummyPlot()
 		if dummy ~= nil and (dummy.Position - position).Magnitude <= C.DUMMY_HIT_VFX_RADIUS then
 			VfxManager.playAt("VFX_Dummy_HitSpark", hitCFrame)
+			Hud.playDummyTierVfx(ownPlot, dummy.Position)
 		end
 	end
 	local event: CombatFeelRules.FeedbackEvent = if isCrit then "CritHit" else "NormalHit"
@@ -3691,17 +3758,15 @@ local autoComboWeapon: CombatActionFSM.WeaponType? = nil
 local autoMoveActive = false
 local autoMoveElapsed = 0
 local autoHitFired = false
-local autoSwingFired = false
 
 local function resetAutoCombo()
 	autoComboIndex = 1
 	autoMoveActive = false
 	autoMoveElapsed = 0
 	autoHitFired = false
-	autoSwingFired = false
 end
 
-local function fireAutoDummyStrike(_move: CombatActionFSM.MoveConfig, dummyPos: Vector3)
+local function fireAutoDummyStrike(_move: CombatActionFSM.MoveConfig, plot: Model?, dummyPos: Vector3)
 	if autoHitFired then
 		return
 	end
@@ -3709,6 +3774,7 @@ local function fireAutoDummyStrike(_move: CombatActionFSM.MoveConfig, dummyPos: 
 	local cue: CombatFeelRules.SfxCueId = CombatFeelRules.resolveHitImpactCue("Dummy", false, nil, nil, false)
 	SoundManager.playCue(cue, { position = dummyPos })
 	VfxManager.playAt("VFX_Dummy_HitSpark", CFrame.new(dummyPos + Vector3.new(0, 1.2, 0)))
+	Hud.playDummyTierVfx(plot, dummyPos)
 	bumpDummyReact()
 end
 
@@ -3730,7 +3796,7 @@ local function stepDummyAutoCombo(dt: number)
 	if move == nil then
 		return
 	end
-	local speed = attackSpeedMult()
+	local speed = attackSpeedMult() * Hud.dummyAnimSpeedMult
 	if speed < 0.05 then
 		speed = 0.05
 	end
@@ -3738,8 +3804,7 @@ local function stepDummyAutoCombo(dt: number)
 		autoMoveActive = true
 		autoMoveElapsed = 0
 		autoHitFired = false
-		autoSwingFired = false
-		playClip(move.animClipName, nil, move.recoveryEndSec, speed)
+		playClip(move.animClipName, nil, move.recoveryEndSec, speed, 6.0)
 	end
 	local stepDt = dt
 	if stepDt ~= stepDt or stepDt < 0 then
@@ -3749,7 +3814,6 @@ local function stepDummyAutoCombo(dt: number)
 	end
 	autoMoveElapsed += stepDt
 	local hitAt = math.max(0, move.hitStartSec) / speed
-	local swingAt = CombatFeelRules.computeSwingCueTimeSec(move.hitStartSec, move.moveStartSec) / speed
 	local recoveryAt = math.max(hitAt, math.max(move.recoveryEndSec, 0.05) / speed)
 	local advanceAt = recoveryAt
 	if move.comboWindowSec > 0 then
@@ -3758,21 +3822,11 @@ local function stepDummyAutoCombo(dt: number)
 	if advanceAt <= 0 then
 		advanceAt = 0.05
 	end
-	local dummy = findOwnDummy()
+	local plot, dummy = findOwnDummyPlot()
 	local dummyPos = if dummy ~= nil then dummy.Position else nil
-	if not autoSwingFired and autoMoveElapsed >= swingAt and dummyPos ~= nil then
-		autoSwingFired = true
-		local swing = CombatFeelRules.getSwingAudioSpec(weaponType, slot)
-		if swing ~= nil then
-			SoundManager.playCue(swing.cueId, {
-				volumeMult = swing.volumeMult,
-				playbackSpeed = swing.playbackSpeed,
-				position = dummyPos,
-			})
-		end
-	end
+	-- Item 1: Do not play weapon swing SFX when striking the Training Dummy.
 	if dummyPos ~= nil and autoMoveElapsed >= hitAt then
-		fireAutoDummyStrike(move, dummyPos)
+		fireAutoDummyStrike(move, plot, dummyPos)
 	end
 	if autoMoveElapsed >= advanceAt then
 		autoComboIndex = (autoComboIndex % 3) + 1

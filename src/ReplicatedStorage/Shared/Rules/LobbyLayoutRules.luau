@@ -5,7 +5,7 @@
 local LobbyLayoutRules = {}
 
 LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y = 12.5
-LobbyLayoutRules.DEFAULT_DUMMY_FRONT_YAW_DEG = 180
+LobbyLayoutRules.DEFAULT_DUMMY_FRONT_YAW_DEG = 0
 
 export type Vec3 = { x: number, y: number, z: number }
 export type Vec2 = { x: number, z: number }
@@ -53,6 +53,10 @@ local function finite(value: number, fallback: number): number
 	return value
 end
 
+local function isFiniteNumber(value: number?): boolean
+	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
 local function wholeCount(value: number): number
 	local count = finite(value, 0)
 	if count < 1 then
@@ -68,7 +72,7 @@ local function eggLocalOffsets(width: number, depth: number, count: number): { V
 	if slots < 1 then
 		return {}
 	end
-	local x = -(width / 2 - 3.5)
+	local x = -(width / 2 - 4.5)
 	if slots == 1 then
 		return {
 			{ x = x, z = 0 },
@@ -297,6 +301,33 @@ function LobbyLayoutRules.resolveDummySignHeightY(value: number?): number
 	return value
 end
 
+function LobbyLayoutRules.inferDummyFrontYawDeg(
+	explicitFrontYawDeg: number?,
+	faceLocalX: number?,
+	faceLocalZ: number?
+): number
+	if isFiniteNumber(explicitFrontYawDeg) then
+		return explicitFrontYawDeg :: number
+	end
+	if isFiniteNumber(faceLocalX) and isFiniteNumber(faceLocalZ) then
+		local x = faceLocalX :: number
+		local z = faceLocalZ :: number
+		if math.sqrt(x * x + z * z) > 0.05 then
+			if math.abs(z) >= math.abs(x) then
+				if z <= 0 then
+					return 0
+				end
+				return 180
+			end
+			if x > 0 then
+				return 90
+			end
+			return -90
+		end
+	end
+	return LobbyLayoutRules.DEFAULT_DUMMY_FRONT_YAW_DEG
+end
+
 function LobbyLayoutRules.resolveDummyFrontYawRad(frontYawDeg: number?): number
 	local fallback = LobbyLayoutRules.DEFAULT_DUMMY_FRONT_YAW_DEG
 	if type(frontYawDeg) ~= "number" then
@@ -305,16 +336,32 @@ function LobbyLayoutRules.resolveDummyFrontYawRad(frontYawDeg: number?): number
 	return math.rad(finite(frontYawDeg, fallback))
 end
 
+function LobbyLayoutRules.canPlayerAttack(
+	inDungeon: boolean,
+	pvpEnabled: boolean,
+	carryingCage: boolean,
+	isDummyAutoTraining: boolean
+): boolean
+	if carryingCage == true or isDummyAutoTraining == true then
+		return false
+	end
+	if inDungeon == true then
+		return true
+	end
+	return pvpEnabled == true
+end
+
 function LobbyLayoutRules.shouldGripWeapon(
 	pvpEnabled: boolean,
 	isAttacking: boolean,
 	isDummyAutoTraining: boolean,
-	carryingCage: boolean
+	carryingCage: boolean,
+	inDungeon: boolean?
 ): boolean
 	if carryingCage == true then
 		return false
 	end
-	return pvpEnabled == true or isAttacking == true or isDummyAutoTraining == true
+	return inDungeon == true or pvpEnabled == true or isAttacking == true or isDummyAutoTraining == true
 end
 
 function LobbyLayoutRules.getWeaponAttachmentName(pvpEnabled: boolean): "WeaponGrip" | "WeaponSheath"

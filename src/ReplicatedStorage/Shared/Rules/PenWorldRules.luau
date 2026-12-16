@@ -74,6 +74,21 @@ export type GoldEarner = {
 	goldPerSec: number,
 }
 
+export type FencePoofNode = {
+	x: number,
+	y: number,
+	z: number,
+	diameter: number,
+	delaySec: number,
+	toneIndex: number,
+}
+
+export type FencePoofPlan = {
+	nodes: { FencePoofNode },
+	emitterOrigins: { { x: number, y: number, z: number } },
+	shockwaveDiameter: number,
+}
+
 export type GoldPopupSpec = {
 	uid: string,
 	x: number,
@@ -318,6 +333,39 @@ function PenWorldRules.formatRemainingTime(remainingSec: number): string
 	return string.format("%ds", total)
 end
 
+function PenWorldRules.computeCageRemainingSeconds(
+	readyAt: number?,
+	now: number?,
+	syncedAt: number?,
+	remainingAtSync: number?
+): number
+	if
+		BigNumberRules.isFinite(syncedAt)
+		and BigNumberRules.isFinite(remainingAtSync)
+		and BigNumberRules.isFinite(now)
+		and (remainingAtSync :: number) >= 0
+	then
+		local elapsed = math.max(0, (now :: number) - (syncedAt :: number))
+		return math.max(0, (remainingAtSync :: number) - elapsed)
+	end
+	if BigNumberRules.isFinite(readyAt) and BigNumberRules.isFinite(now) then
+		return math.max(0, (readyAt :: number) - (now :: number))
+	end
+	return 0
+end
+
+function PenWorldRules.computeCageProgress(totalDurationSec: number?, remainingSec: number?): number
+	if not BigNumberRules.isFinite(totalDurationSec) or (totalDurationSec :: number) <= 0 then
+		if BigNumberRules.isFinite(remainingSec) and (remainingSec :: number) <= 0 then
+			return 1
+		end
+		return 0
+	end
+	local finiteRemaining = if BigNumberRules.isFinite(remainingSec) then remainingSec :: number else 0
+	local progress = 1 - (math.max(0, finiteRemaining) / (totalDurationSec :: number))
+	return math.clamp(progress, 0, 1)
+end
+
 function PenWorldRules.resolvePenTier(penLevel: number, explicitPrefabName: string?): PenTierVisual
 	local level = math.clamp(math.floor(finiteOr(penLevel, 1)), 1, PenWorldRules.MAX_PEN_VISUAL_TIER)
 	local tier = level
@@ -521,6 +569,141 @@ function PenWorldRules.selectGoldPopups(
 			{ uid = entry.uid, x = entry.x, y = entry.y, z = entry.z, amount = entry.goldPerSec, aggregated = false }
 	end
 	return popups
+end
+
+function PenWorldRules.shouldStripPenBossPart(partName: string?, breakPartId: string?): boolean
+	if breakPartId == "Tail" then
+		return true
+	end
+	if type(partName) ~= "string" then
+		return false
+	end
+	local lower = string.lower(string.match(partName, "^%s*(.-)%s*$") or "")
+	if lower == "tail" or lower == "part_tail" or string.sub(lower, 1, 5) == "tail_" then
+		return true
+	end
+	return false
+end
+
+function PenWorldRules.isRecentHatch(hatchedAt: number?, now: number, windowSec: number?): boolean
+	if
+		type(hatchedAt) ~= "number"
+		or not BigNumberRules.isFinite(hatchedAt)
+		or hatchedAt <= 0
+		or type(now) ~= "number"
+		or not BigNumberRules.isFinite(now)
+	then
+		return false
+	end
+	local window = if type(windowSec) == "number"
+			and BigNumberRules.isFinite(windowSec)
+			and windowSec > 0
+		then windowSec
+		else 4.0
+	local age = now - hatchedAt
+	return age >= -1.0 and age <= window
+end
+
+local function appendFencePoofNode(nodes: { FencePoofNode }, x: number, y: number, z: number, reduced: boolean)
+	local index = #nodes
+	local diameter = if reduced then 26 + (index % 6) * 2 else 22 + (index % 7) * 2
+	table.insert(nodes, {
+		x = x,
+		y = y,
+		z = z,
+		diameter = diameter,
+		delaySec = (index % 8) * 0.02,
+		toneIndex = (index % 3) + 1,
+	})
+end
+
+local function addFencePoofEmitter(origins: { { x: number, y: number, z: number } }, x: number, y: number, z: number)
+	table.insert(origins, { x = x, y = y, z = z })
+end
+
+function PenWorldRules.buildFencePoofPlan(
+	halfX: number,
+	halfZ: number,
+	wallHeight: number,
+	reducedVfx: boolean
+): FencePoofPlan
+	local hx = math.clamp(finiteOr(halfX, 25), 8, 200)
+	local hz = math.clamp(finiteOr(halfZ, 50), 8, 200)
+	local wh = math.clamp(finiteOr(wallHeight, 12), 4, 40)
+	local reduced = reducedVfx == true
+	local nodes: { FencePoofNode } = {}
+	local emitterOrigins: { { x: number, y: number, z: number } } = {}
+
+	local function addPerimeter(y: number, zSteps: number, xSteps: number)
+		for step = 1, zSteps do
+			local z = -hz + (2 * hz) * (step / (zSteps + 1))
+			appendFencePoofNode(nodes, -hx, y, z, reduced)
+			appendFencePoofNode(nodes, hx, y, z, reduced)
+		end
+		for step = 1, xSteps do
+			local x = -hx + (2 * hx) * (step / (xSteps + 1))
+			appendFencePoofNode(nodes, x, y, -hz, reduced)
+			appendFencePoofNode(nodes, x, y, hz, reduced)
+		end
+		appendFencePoofNode(nodes, -hx, y, -hz, reduced)
+		appendFencePoofNode(nodes, hx, y, -hz, reduced)
+		appendFencePoofNode(nodes, -hx, y, hz, reduced)
+		appendFencePoofNode(nodes, hx, y, hz, reduced)
+	end
+
+	local function addMids(y: number)
+		appendFencePoofNode(nodes, -hx, y, 0, reduced)
+		appendFencePoofNode(nodes, hx, y, 0, reduced)
+		appendFencePoofNode(nodes, 0, y, -hz, reduced)
+		appendFencePoofNode(nodes, 0, y, hz, reduced)
+	end
+
+	local function addInterior(y: number)
+		appendFencePoofNode(nodes, 0, y, hz * 0.45, reduced)
+		appendFencePoofNode(nodes, 0, y, -hz * 0.45, reduced)
+		appendFencePoofNode(nodes, hx * 0.35, y, 0, reduced)
+		appendFencePoofNode(nodes, -hx * 0.35, y, 0, reduced)
+	end
+
+	if reduced then
+		addPerimeter(wh * 0.22, 0, 0)
+		addMids(wh * 0.22)
+		addPerimeter(wh * 1.05, 0, 0)
+		addMids(wh * 1.2)
+		addInterior(wh * 0.65)
+		addFencePoofEmitter(emitterOrigins, -hx, wh * 0.35, -hz)
+		addFencePoofEmitter(emitterOrigins, hx, wh * 0.35, -hz)
+		addFencePoofEmitter(emitterOrigins, -hx, wh * 0.35, hz)
+		addFencePoofEmitter(emitterOrigins, hx, wh * 0.35, hz)
+		addFencePoofEmitter(emitterOrigins, -hx, wh * 0.8, 0)
+		addFencePoofEmitter(emitterOrigins, hx, wh * 0.8, 0)
+		addFencePoofEmitter(emitterOrigins, 0, wh * 0.8, -hz)
+		addFencePoofEmitter(emitterOrigins, 0, wh * 0.5, 0)
+	else
+		addPerimeter(wh * 0.22, 6, 4)
+		addPerimeter(wh * 0.45, 6, 4)
+		addPerimeter(wh * 0.95, 0, 0)
+		addMids(wh * 1.2)
+		addInterior(wh * 0.65)
+		addFencePoofEmitter(emitterOrigins, -hx, wh * 0.3, -hz)
+		addFencePoofEmitter(emitterOrigins, hx, wh * 0.3, -hz)
+		addFencePoofEmitter(emitterOrigins, -hx, wh * 0.3, hz)
+		addFencePoofEmitter(emitterOrigins, hx, wh * 0.3, hz)
+		addFencePoofEmitter(emitterOrigins, -hx, wh * 0.55, 0)
+		addFencePoofEmitter(emitterOrigins, hx, wh * 0.55, 0)
+		addFencePoofEmitter(emitterOrigins, 0, wh * 0.55, -hz)
+		addFencePoofEmitter(emitterOrigins, 0, wh * 0.55, hz)
+		addFencePoofEmitter(emitterOrigins, 0, wh * 0.9, 0)
+		addFencePoofEmitter(emitterOrigins, -hx * 0.35, wh * 0.7, 0)
+		addFencePoofEmitter(emitterOrigins, hx * 0.35, wh * 0.7, 0)
+		addFencePoofEmitter(emitterOrigins, 0, wh * 1.05, 0)
+	end
+
+	return {
+		nodes = nodes,
+		emitterOrigins = emitterOrigins,
+		shockwaveDiameter = math.max(hx, hz) * 2.4,
+	}
 end
 
 return PenWorldRules

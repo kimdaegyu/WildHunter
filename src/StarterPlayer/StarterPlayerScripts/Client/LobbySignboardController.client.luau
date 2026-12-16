@@ -9,17 +9,14 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
-local InputMode = require(ReplicatedStorage.Core.InputMode)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
-local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local DummyAutoTrainRules = require(ReplicatedStorage.Shared.Rules.DummyAutoTrainRules)
 local DummyReactionRules = require(ReplicatedStorage.Shared.Rules.DummyReactionRules)
-local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
 local UITheme = require(script.Parent.UI.UITheme)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
@@ -203,11 +200,142 @@ local function watchForPlot()
 	end))
 end
 
+type SignBorderRig = {
+	outerStroke: UIStroke,
+	outerGradient: UIGradient,
+	innerRim: Frame,
+	innerStroke: UIStroke,
+	corners: { Frame },
+	shimmerSpeed: number,
+}
+
+local animatedBorders: { SignBorderRig } = {}
+
+local function rgb3(color: SignboardUiRules.RgbColor): Color3
+	return Color3.fromRGB(color.r, color.g, color.b)
+end
+
+local function buildSignBorderRig(panel: Frame): SignBorderRig
+	panel.Size = UDim2.new(1, -20, 1, -20)
+	panel.Position = UDim2.fromOffset(10, 10)
+	UITheme.applyPanelStyle(panel, {
+		corner = UIThemeTokens.CORNERS.panel,
+		rimColor = UITheme.color(UIThemeTokens.COLORS.StrokeRim),
+	})
+
+	local outerStroke = panel:FindFirstChild("ThemeStroke") :: UIStroke
+	outerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	outerStroke.BorderStrokePosition = Enum.BorderStrokePosition.Outer
+
+	local outerGradient = Instance.new("UIGradient")
+	outerGradient.Name = "BorderTierGradient"
+	outerGradient.Enabled = false
+	outerGradient.Parent = outerStroke
+
+	local existingRim = panel:FindFirstChild("Rim")
+	local innerRim: Frame
+	if existingRim ~= nil and existingRim:IsA("Frame") then
+		innerRim = existingRim
+	else
+		innerRim = Instance.new("Frame")
+		innerRim.Name = "Rim"
+		innerRim.BackgroundTransparency = 1
+		innerRim.BorderSizePixel = 0
+		innerRim.Parent = panel
+	end
+	innerRim.Size = UDim2.new(1, -12, 1, -12)
+	innerRim.Position = UDim2.fromOffset(6, 6)
+	innerRim.ZIndex = 1
+	local innerStroke = innerRim:FindFirstChild("ThemeStroke")
+	if innerStroke == nil or not innerStroke:IsA("UIStroke") then
+		innerStroke = UITheme.applyStroke(innerRim, Color3.fromRGB(148, 163, 184), 2, 0.15)
+	end
+	(innerStroke :: UIStroke).ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+	local corners: { Frame } = {}
+	local cornerSpecs = {
+		{ name = "CornerTL", pos = UDim2.new(0, 8, 0, 8), anchor = Vector2.new(0, 0) },
+		{ name = "CornerTR", pos = UDim2.new(1, -8, 0, 8), anchor = Vector2.new(1, 0) },
+		{ name = "CornerBL", pos = UDim2.new(0, 8, 1, -8), anchor = Vector2.new(0, 1) },
+		{ name = "CornerBR", pos = UDim2.new(1, -8, 1, -8), anchor = Vector2.new(1, 1) },
+	}
+	for _, spec in cornerSpecs do
+		local badge = Instance.new("Frame")
+		badge.Name = spec.name
+		badge.AnchorPoint = spec.anchor
+		badge.Position = spec.pos
+		badge.Size = UDim2.fromOffset(14, 14)
+		badge.Rotation = 45
+		badge.BorderSizePixel = 0
+		badge.ZIndex = 3
+		badge.Visible = false
+		badge.Parent = panel
+		UITheme.applyCorner(badge, 3)
+		UITheme.applyStroke(badge, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 1.5, 0)
+		table.insert(corners, badge)
+	end
+
+	local rig: SignBorderRig = {
+		outerStroke = outerStroke,
+		outerGradient = outerGradient,
+		innerRim = innerRim,
+		innerStroke = innerStroke :: UIStroke,
+		corners = corners,
+		shimmerSpeed = 0,
+	}
+	table.insert(animatedBorders, rig)
+	return rig
+end
+
+local function applySignBorderStyle(rig: SignBorderRig, level: number)
+	local style = SignboardUiRules.resolveBorderStyle(level, ClientSettingsStore.get().reducedVfx)
+	local outer = rgb3(style.outerColor)
+	local inner = rgb3(style.innerColor)
+	local accent = rgb3(style.gradientAccentColor)
+
+	rig.outerStroke.Thickness = style.outerThickness
+	rig.outerStroke.Transparency = 0
+	if style.hasGradient then
+		rig.outerStroke.Color = Color3.fromRGB(255, 255, 255)
+		rig.outerGradient.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, outer),
+			ColorSequenceKeypoint.new(0.5, inner),
+			ColorSequenceKeypoint.new(1, accent),
+		})
+		rig.outerGradient.Enabled = true
+	else
+		rig.outerStroke.Color = outer
+		rig.outerGradient.Enabled = false
+	end
+
+	rig.innerRim.Visible = true
+	rig.innerStroke.Color = inner
+	rig.innerStroke.Thickness = style.innerThickness
+	rig.innerStroke.Transparency = if style.hasDoubleRim then 0.08 else 0.55
+
+	local badgeSize = if style.tier >= 9 then 18 elseif style.tier >= 7 then 16 else 13
+	for _, badge in rig.corners do
+		badge.Visible = style.hasCornerAccents
+		badge.Size = UDim2.fromOffset(badgeSize, badgeSize)
+		badge.BackgroundColor3 = if style.tier >= 7 then inner else outer
+	end
+
+	rig.shimmerSpeed = style.shimmerSpeedDegPerSec
+end
+
+local function removeAnimatedBorder(rig: SignBorderRig)
+	for i = #animatedBorders, 1, -1 do
+		if animatedBorders[i] == rig then
+			table.remove(animatedBorders, i)
+		end
+	end
+end
+
 local function makeSurfaceSignboard(
 	signName: string,
 	titleKey: string,
 	actionName: string
-): (SurfaceGui, TextLabel, TextLabel, TextButton)
+): (SurfaceGui, TextLabel, TextLabel, TextButton, SignBorderRig)
 	local gui = Instance.new("SurfaceGui")
 	gui.Name = signName .. "Gui"
 	gui.Face = Enum.NormalId.Front
@@ -221,13 +349,10 @@ local function makeSurfaceSignboard(
 
 	local panel = Instance.new("Frame")
 	panel.Name = "Panel"
-	panel.Size = UDim2.fromScale(1, 1)
 	panel.BorderSizePixel = 0
 	panel.Parent = gui
-	UITheme.applyPanelStyle(panel, {
-		corner = UIThemeTokens.CORNERS.panel,
-		rimColor = UITheme.color(UIThemeTokens.COLORS.StrokeRim),
-	})
+	local borderRig = buildSignBorderRig(panel)
+	applySignBorderStyle(borderRig, 1)
 
 	local body = Instance.new("Frame")
 	body.Name = "Body"
@@ -334,12 +459,12 @@ local function makeSurfaceSignboard(
 		actionEvent:FireServer(actionName)
 	end)
 
-	return gui, title, levelLabel, button
+	return gui, title, levelLabel, button, borderRig
 end
 
-local penGui, penTitleLabel, penLevelLabel, penButton =
+local penGui, penTitleLabel, penLevelLabel, penButton, penBorderRig =
 	makeSurfaceSignboard("PenUpgrade", LocalizationKeys.Sign_PenUpgrade_Title, "UpgradePen")
-local dummyGui, dummyTitleLabel, dummyLevelLabel, dummyButton =
+local dummyGui, dummyTitleLabel, dummyLevelLabel, dummyButton, dummyBorderRig =
 	makeSurfaceSignboard("DummyUpgrade", LocalizationKeys.Sign_DummyUpgrade_Title, "UpgradeDummy")
 
 penGui.Parent = playerGui
@@ -349,14 +474,16 @@ type VisitorBoard = {
 	penGui: SurfaceGui,
 	penTitle: TextLabel,
 	penLevel: TextLabel,
+	penBorder: SignBorderRig,
 	dummyGui: SurfaceGui,
 	dummyTitle: TextLabel,
 	dummyLevel: TextLabel,
+	dummyBorder: SignBorderRig,
 }
 
 local visitorByPlot: { [Model]: VisitorBoard } = {}
 
-local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui, TextLabel, TextLabel)
+local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui, TextLabel, TextLabel, SignBorderRig)
 	local gui = Instance.new("SurfaceGui")
 	gui.Name = signName .. "VisitorGui"
 	gui.Face = Enum.NormalId.Front
@@ -370,13 +497,10 @@ local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui,
 
 	local panel = Instance.new("Frame")
 	panel.Name = "Panel"
-	panel.Size = UDim2.fromScale(1, 1)
 	panel.BorderSizePixel = 0
 	panel.Parent = gui
-	UITheme.applyPanelStyle(panel, {
-		corner = UIThemeTokens.CORNERS.panel,
-		rimColor = UITheme.color(UIThemeTokens.COLORS.StrokeRim),
-	})
+	local borderRig = buildSignBorderRig(panel)
+	applySignBorderStyle(borderRig, 1)
 
 	local body = Instance.new("Frame")
 	body.Name = "Body"
@@ -439,7 +563,7 @@ local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui,
 	levelConstraint.Parent = levelLabel
 	UITheme.applyStroke(levelLabel, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
 
-	return gui, title, levelLabel
+	return gui, title, levelLabel, borderRig
 end
 
 local function findDummyUpgradeAdornee(plot: Model): BasePart?
@@ -479,6 +603,8 @@ refreshVisitor = function(plot: Model)
 	board.dummyLevel.Text = Localization.getText(LocalizationKeys.Sign_OtherLevel, nil, {
 		level = dummyLevel,
 	})
+	applySignBorderStyle(board.penBorder, penLevel)
+	applySignBorderStyle(board.dummyBorder, dummyLevel)
 	local penSign = plot:FindFirstChild("PenUpgradeSign", true)
 	local dummyAdornee = findDummyUpgradeAdornee(plot)
 	if penSign ~= nil and penSign:IsA("BasePart") then
@@ -508,8 +634,9 @@ ensureVisitor = function(plot: Model)
 		refreshVisitor(plot)
 		return
 	end
-	local penVisitor, penTitle, penLevel = makeVisitorSign("PenUpgrade", LocalizationKeys.Sign_PenUpgrade_Title)
-	local dummyVisitor, dummyTitle, dummyLevel =
+	local penVisitor, penTitle, penLevel, penBorder =
+		makeVisitorSign("PenUpgrade", LocalizationKeys.Sign_PenUpgrade_Title)
+	local dummyVisitor, dummyTitle, dummyLevel, dummyBorder =
 		makeVisitorSign("DummyUpgrade", LocalizationKeys.Sign_DummyUpgrade_Title)
 	penVisitor.Parent = playerGui
 	dummyVisitor.Parent = playerGui
@@ -517,9 +644,11 @@ ensureVisitor = function(plot: Model)
 		penGui = penVisitor,
 		penTitle = penTitle,
 		penLevel = penLevel,
+		penBorder = penBorder,
 		dummyGui = dummyVisitor,
 		dummyTitle = dummyTitle,
 		dummyLevel = dummyLevel,
+		dummyBorder = dummyBorder,
 	}
 	refreshVisitor(plot)
 end
@@ -529,6 +658,8 @@ destroyVisitor = function(plot: Model)
 	if board == nil then
 		return
 	end
+	removeAnimatedBorder(board.penBorder)
+	removeAnimatedBorder(board.dummyBorder)
 	board.penGui:Destroy()
 	board.dummyGui:Destroy()
 	visitorByPlot[plot] = nil
@@ -601,6 +732,8 @@ local function updateSignboards()
 
 	applyButtonVariant(penButton, penView.buttonVariant)
 	applyButtonVariant(dummyButton, dummyView.buttonVariant)
+	applySignBorderStyle(penBorderRig, penLevel)
+	applySignBorderStyle(dummyBorderRig, dummyLevel)
 	refreshAllVisitors()
 end
 
@@ -652,55 +785,6 @@ watchForPlot()
 task.defer(attachSignboards)
 
 -- Dummy Auto-Train Loop
-local canvas = ResponsiveCanvas.create(playerGui, "WildHunterDummyAutoHud", {
-	displayOrder = 21,
-	resetOnSpawn = false,
-	replaceExisting = true,
-})
-local root = canvas.root
-
-local dummyBanner = Instance.new("Frame")
-dummyBanner.Name = "DummyAutoBanner"
-local layout = ResponsiveUiRules.computeLobbyHudLayout(ResponsiveUiRules.computeCanvas(1920, 1080))
-local bannerRect = layout.dummyAutoBanner
-dummyBanner.AnchorPoint = Vector2.new(0.5, 0)
-dummyBanner.Position = UDim2.new(0.5, 0, 0, bannerRect.y)
-dummyBanner.Size = UDim2.fromOffset(bannerRect.w, bannerRect.h)
-dummyBanner.BorderSizePixel = 0
-dummyBanner.Active = false
-dummyBanner.Visible = false
-dummyBanner.Parent = root
-UITheme.applyPanelStyle(dummyBanner, {
-	corner = UIThemeTokens.CORNERS.panel,
-	rimColor = UITheme.color(UIThemeTokens.COLORS.AccentCyan),
-})
-
-local bannerBody = Instance.new("Frame")
-bannerBody.Name = "Body"
-bannerBody.Size = UDim2.fromScale(1, 1)
-bannerBody.BackgroundTransparency = 1
-bannerBody.BorderSizePixel = 0
-bannerBody.Active = false
-bannerBody.ZIndex = 2
-bannerBody.Parent = dummyBanner
-
-local bannerPadding = Instance.new("UIPadding")
-bannerPadding.PaddingLeft = UDim.new(0, 16)
-bannerPadding.PaddingRight = UDim.new(0, 16)
-bannerPadding.Parent = bannerBody
-
-local bannerText = Instance.new("TextLabel")
-bannerText.Name = "BannerText"
-bannerText.Size = UDim2.fromScale(1, 1)
-bannerText.BackgroundTransparency = 1
-bannerText.Font = Enum.Font.GothamBlack
-bannerText.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
-bannerText.Text = ""
-bannerText.Parent = bannerBody
-
-ResponsiveCanvas.fitText(bannerText, 24, 12)
-UITheme.applyStroke(bannerText, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
-
 type Popup = {
 	part: Part,
 	gui: BillboardGui,
@@ -904,7 +988,6 @@ local function stopAutoTrain()
 	if autoState.isTraining then
 		autoState = DummyAutoTrainRules.createState()
 		player:SetAttribute("DummyAutoTraining", false)
-		dummyBanner.Visible = false
 	end
 	reportDummyAutoTrain(false)
 	local character = player.Character
@@ -1025,6 +1108,13 @@ local function applyDummyPose(dummy: Model, pose: DummyReactionRules.DummyPoseSa
 		restoreDummyMotors()
 		return
 	end
+	if animTarget:GetAttribute("UpgradeAnimating") == true then
+		if dummyMotorTarget == animTarget then
+			dummyMotorCache = nil
+			dummyMotorTarget = nil
+		end
+		return
+	end
 	local cache = ensureDummyMotors(animTarget)
 	if reactionUsesClip then
 		releaseDummyMotorPose(cache, animTarget)
@@ -1132,7 +1222,6 @@ local function triggerExit()
 	autoState = exitResult.state
 	reportDummyAutoTrain(false)
 	player:SetAttribute("DummyAutoTraining", false)
-	dummyBanner.Visible = false
 	setTrainingRing(false)
 	restoreCameraToPlayer()
 
@@ -1266,7 +1355,6 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 	reportDummyAutoTrain(autoState.isTraining)
 
 	player:SetAttribute("DummyAutoTraining", autoState.isTraining)
-	dummyBanner.Visible = autoState.isTraining
 	setTrainingRing(autoState.isTraining)
 
 	if autoState.isTraining then
@@ -1291,14 +1379,6 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 			else "Greatsword"
 		local masteryPerSec = if current ~= nil then finite(current.dummyMasteryPerSec, 0) else 0
 		local masteryPerHit = masteryPerSec * DummyAutoTrainRules.resolveMasteryTickSec(dummyAutoConfig)
-
-		local mode = InputMode.get()
-		local key = if mode == "Touch"
-			then LocalizationKeys.Hud_DummyAutoTrain_TouchBanner
-			else LocalizationKeys.Hud_DummyAutoTrain_Banner
-		bannerText.Text = Localization.getText(key, nil, {
-			rate = formatRate(masteryPerSec),
-		})
 
 		for _ = 1, result.hitCount do
 			actionEvent:FireServer("HitDummy", { weaponType = weaponType, autoTrain = true })
@@ -1326,6 +1406,11 @@ track(RunService.RenderStepped:Connect(function(dt: number)
 		dt = 0.25
 	end
 	stepDummyReaction(dt)
+	for _, rig in animatedBorders do
+		if rig.shimmerSpeed > 0 and rig.outerGradient.Enabled then
+			rig.outerGradient.Rotation = (rig.outerGradient.Rotation + rig.shimmerSpeed * dt) % 360
+		end
+	end
 end))
 
 local function cleanup()
@@ -1347,7 +1432,6 @@ local function cleanup()
 	for plot in visitorByPlot do
 		destroyVisitor(plot)
 	end
-	canvas.destroy()
 	if fxFolder.Parent ~= nil then
 		fxFolder:Destroy()
 	end

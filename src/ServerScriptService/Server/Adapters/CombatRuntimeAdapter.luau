@@ -538,11 +538,13 @@ local function refreshWeaponVisual(player: Player, now: number)
 		return
 	end
 	applyStyle(visual, bridge.weaponType)
+	local inDungeon = dungeonAdapter().getPlayerFloor(player.UserId) ~= nil
 	local gripping = LobbyLayoutRules.shouldGripWeapon(
 		bridge.pvpEnabled,
 		(attackUntil[player.UserId] or 0) > now,
 		bridge.dummyAutoTraining == true,
-		IdleLoopAdapter.isCarryingCage(player.UserId)
+		IdleLoopAdapter.isCarryingCage(player.UserId),
+		inDungeon
 	)
 	if player:GetAttribute("WeaponDrawn") ~= gripping then
 		player:SetAttribute("WeaponDrawn", gripping)
@@ -684,7 +686,7 @@ local function lobbyFreeSpecial(player: Player, ctx: EquipmentRuntimeAdapter.Pla
 		return false
 	end
 	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
-	if bridge == nil or bridge.pvpEnabled == true then
+	if bridge == nil or bridge.pvpEnabled ~= true then
 		return false
 	end
 	return withinOwnDummy(player)
@@ -1585,6 +1587,20 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 	end
 	if action ~= "SwitchWeapon" and not canPlayerAct(player.UserId) then
 		return
+	end
+	if action == "HitDummy" or action == "SpecialStart" then
+		local inDungeon = dungeonAdapter().getPlayerFloor(player.UserId) ~= nil
+		local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
+		if
+			not LobbyLayoutRules.canPlayerAttack(
+				inDungeon,
+				bridge ~= nil and bridge.pvpEnabled == true,
+				IdleLoopAdapter.isCarryingCage(player.UserId),
+				bridge ~= nil and bridge.dummyAutoTraining == true
+			)
+		then
+			return
+		end
 	end
 	if action == "HitDummy" then
 		onHitDummy(player, body)

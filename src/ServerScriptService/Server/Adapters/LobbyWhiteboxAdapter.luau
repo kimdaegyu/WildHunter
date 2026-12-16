@@ -1087,6 +1087,123 @@ local function getFenceMountFrame(plot: Model): CFrame
 	return plot:GetPivot()
 end
 
+local function resolve3DMaterial(name: SignboardUiRules.SignboardFrame3DMaterial): Enum.Material
+	if name == "Wood" then
+		return Enum.Material.Wood
+	elseif name == "Metal" then
+		return Enum.Material.Metal
+	elseif name == "Neon" then
+		return Enum.Material.Neon
+	end
+	return Enum.Material.SmoothPlastic
+end
+
+local function applySignboard3DFrame(plot: Model, signName: string, level: number)
+	local sign = plot:FindFirstChild(signName, true)
+	if sign == nil or not sign:IsA("BasePart") then
+		return
+	end
+	local style = SignboardUiRules.resolveBorderStyle(level, false)
+	local color = Color3.fromRGB(style.frame3DColor.r, style.frame3DColor.g, style.frame3DColor.b)
+	local material = resolve3DMaterial(style.frame3DMaterial)
+	local borderThick = 0.16 + (style.tier - 1) * 0.022
+	local depth = sign.Size.Z + 0.12
+	local halfW = sign.Size.X * 0.5
+	local halfH = sign.Size.Y * 0.5
+
+	local frameFolder = sign:FindFirstChild("SignBorderFrame")
+	if frameFolder == nil or not frameFolder:IsA("Folder") then
+		if frameFolder ~= nil then
+			frameFolder:Destroy()
+		end
+		local folder = Instance.new("Folder")
+		folder.Name = "SignBorderFrame"
+		folder.Parent = sign
+		frameFolder = folder
+	end
+	local folder = frameFolder :: Folder
+
+	local edges = {
+		{
+			name = "Top",
+			size = Vector3.new(sign.Size.X + borderThick * 2, borderThick, depth),
+			offset = CFrame.new(0, halfH + borderThick * 0.5, 0),
+		},
+		{
+			name = "Bottom",
+			size = Vector3.new(sign.Size.X + borderThick * 2, borderThick, depth),
+			offset = CFrame.new(0, -(halfH + borderThick * 0.5), 0),
+		},
+		{
+			name = "Left",
+			size = Vector3.new(borderThick, sign.Size.Y, depth),
+			offset = CFrame.new(-(halfW + borderThick * 0.5), 0, 0),
+		},
+		{
+			name = "Right",
+			size = Vector3.new(borderThick, sign.Size.Y, depth),
+			offset = CFrame.new(halfW + borderThick * 0.5, 0, 0),
+		},
+	}
+
+	for _, edge in edges do
+		local existing = folder:FindFirstChild(edge.name)
+		local strip: Part
+		if existing ~= nil and existing:IsA("Part") then
+			strip = existing
+		else
+			strip = Instance.new("Part")
+			strip.Name = edge.name
+			strip.Anchored = true
+			strip.CanCollide = false
+			strip.CanTouch = false
+			strip.CanQuery = false
+			strip.CastShadow = false
+			strip.TopSurface = Enum.SurfaceType.Smooth
+			strip.BottomSurface = Enum.SurfaceType.Smooth
+			strip.Parent = folder
+		end
+		strip.Size = edge.size
+		strip.CFrame = sign.CFrame * edge.offset
+		strip.Color = color
+		strip.Material = material
+	end
+
+	-- Corner jewel caps for Lv.4+ signboards.
+	local cornerSize = borderThick * 1.45
+	local corners = {
+		{ name = "CornerTL", x = -(halfW + borderThick * 0.5), y = halfH + borderThick * 0.5 },
+		{ name = "CornerTR", x = halfW + borderThick * 0.5, y = halfH + borderThick * 0.5 },
+		{ name = "CornerBL", x = -(halfW + borderThick * 0.5), y = -(halfH + borderThick * 0.5) },
+		{ name = "CornerBR", x = halfW + borderThick * 0.5, y = -(halfH + borderThick * 0.5) },
+	}
+	local accentColor = Color3.fromRGB(style.innerColor.r, style.innerColor.g, style.innerColor.b)
+	for _, corner in corners do
+		local existing = folder:FindFirstChild(corner.name)
+		if style.hasCornerAccents then
+			local cap: Part
+			if existing ~= nil and existing:IsA("Part") then
+				cap = existing
+			else
+				cap = Instance.new("Part")
+				cap.Name = corner.name
+				cap.Anchored = true
+				cap.CanCollide = false
+				cap.CanTouch = false
+				cap.CanQuery = false
+				cap.CastShadow = false
+				cap.Parent = folder
+			end
+			cap.Size = Vector3.new(cornerSize, cornerSize, depth + 0.08)
+			cap.CFrame = sign.CFrame * CFrame.new(corner.x, corner.y, 0)
+			cap.Color = accentColor
+			cap.Material = if style.tier >= 5 then Enum.Material.Neon else Enum.Material.Metal
+		elseif existing ~= nil then
+			existing:Destroy()
+		end
+	end
+end
+
 function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number, explicitPrefabName: string?)
 	local plot = plotsBySlot[slotIndex]
 	if plot == nil then
@@ -1108,6 +1225,7 @@ function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number
 		if currentTier ~= visual.tier then
 			plot:SetAttribute("PenVisualTier", visual.tier)
 		end
+		applySignboard3DFrame(plot, "PenUpgradeSign", penLevel)
 		return
 	end
 
@@ -1136,6 +1254,7 @@ function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number
 	plot:SetAttribute("PenLevel", penLevel)
 	plot:SetAttribute("PenPrefabName", visual.prefabName)
 	plot:SetAttribute("PenVisualTier", visual.tier)
+	applySignboard3DFrame(plot, "PenUpgradeSign", penLevel)
 end
 
 local function setDummyWhiteboxVisible(dummy: Model, visible: boolean)
@@ -1207,18 +1326,68 @@ local function prepareDummyVisual(visual: Model)
 	end
 end
 
-local function faceLobbyCenter(mountPos: Vector3): CFrame
+local function faceLobbyCenter(mountPos: Vector3, fallbackLook: Vector3?): CFrame
 	local target = Vector3.new(0, mountPos.Y, 0)
 	if (target - mountPos).Magnitude < 1e-3 then
-		return CFrame.new(mountPos)
+		local look = if fallbackLook ~= nil
+			then Vector3.new(fallbackLook.X, 0, fallbackLook.Z)
+			else Vector3.new(0, 0, -1)
+		if look.Magnitude < 1e-3 then
+			look = Vector3.new(0, 0, -1)
+		end
+		return CFrame.lookAt(mountPos, mountPos + look.Unit)
 	end
 	return CFrame.lookAt(mountPos, target)
 end
 
+local function orientWhiteboxDummyToLocalFront(dummy: Model)
+	local root = dummy:FindFirstChild("HumanoidRootPart", true)
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local look = root.CFrame.LookVector
+	local flat = Vector3.new(look.X, 0, look.Z)
+	if flat.Magnitude < 1e-4 then
+		return
+	end
+	flat = flat.Unit
+	local currentYaw = math.atan2(-flat.X, -flat.Z)
+	if math.abs(currentYaw) < 1e-3 then
+		return
+	end
+	local pivot = dummy:GetPivot()
+	local pos = pivot.Position
+	dummy:PivotTo(CFrame.new(pos) * CFrame.Angles(0, -currentYaw, 0) * (pivot - pos))
+	local post = dummy:FindFirstChild("Post", true)
+	if post ~= nil and post:IsA("BasePart") then
+		local postLook = post.CFrame.LookVector
+		local postFlat = Vector3.new(postLook.X, 0, postLook.Z)
+		if postFlat.Magnitude >= 1e-4 then
+			local postYaw = math.atan2(-postFlat.Unit.X, -postFlat.Unit.Z)
+			if math.abs(postYaw) >= 1e-3 then
+				post.CFrame = CFrame.new(post.Position) * CFrame.Angles(0, -postYaw, 0) * (post.CFrame - post.Position)
+			end
+		end
+	end
+end
+
 local function seatDummyVisual(visual: Model, mountFrame: CFrame)
 	local rawYaw = visual:GetAttribute("FrontYawDeg")
-	local yawRad = LobbyLayoutRules.resolveDummyFrontYawRad(if type(rawYaw) == "number" then rawYaw else nil)
+	local explicitYaw = if type(rawYaw) == "number" then rawYaw else nil
+	local faceX: number? = nil
+	local faceZ: number? = nil
+	local head = visual:FindFirstChild("Head", true)
+	local faceFront = if head ~= nil then head:FindFirstChild("FaceFrontAttachment") else nil
+	if faceFront ~= nil and faceFront:IsA("Attachment") then
+		faceX = faceFront.Position.X
+		faceZ = faceFront.Position.Z
+	end
+	local yawDeg = LobbyLayoutRules.inferDummyFrontYawDeg(explicitYaw, faceX, faceZ)
+	local yawRad = LobbyLayoutRules.resolveDummyFrontYawRad(yawDeg)
 	local facing = (mountFrame - mountFrame.Position) * CFrame.Angles(0, yawRad, 0)
+	if visual.PrimaryPart ~= nil then
+		visual.PrimaryPart.PivotOffset = CFrame.identity
+	end
 	visual:PivotTo(facing)
 	local boxCf, boxSize = visual:GetBoundingBox()
 	local bottom = Vector3.new(boxCf.Position.X, boxCf.Position.Y - boxSize.Y * 0.5, boxCf.Position.Z)
@@ -1226,18 +1395,19 @@ local function seatDummyVisual(visual: Model, mountFrame: CFrame)
 end
 
 local function getDummyMountFrame(plot: Model, dummy: Model): CFrame?
+	local fallbackLook = plot:GetPivot().LookVector
 	local ground = plot:FindFirstChild("PlotGround")
 	if ground ~= nil and ground:IsA("BasePart") then
 		local anchor = ground:FindFirstChild("DummyAnchor")
 		if anchor ~= nil and anchor:IsA("Attachment") then
-			return faceLobbyCenter(anchor.WorldPosition)
+			return faceLobbyCenter(anchor.WorldPosition, fallbackLook)
 		end
 	end
 	local root = dummy:FindFirstChild("HumanoidRootPart")
 	if root ~= nil and root:IsA("BasePart") then
 		-- Whitebox root floats 3 studs above the ground; drop the prefab onto the plot surface.
 		local groundPoint = Vector3.new(root.Position.X, plot:GetPivot().Position.Y, root.Position.Z)
-		return faceLobbyCenter(groundPoint)
+		return faceLobbyCenter(groundPoint, fallbackLook)
 	end
 	return nil
 end
@@ -1251,6 +1421,7 @@ function LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex: number, dummyLevel: nu
 		return
 	end
 	plot:SetAttribute("DummyLevel", dummyLevel)
+	applySignboard3DFrame(plot, "DummyUpgradeSign", dummyLevel)
 	local dummy = plot:FindFirstChild("TrainingDummy", true)
 	if dummy == nil or not dummy:IsA("Model") then
 		return
@@ -1275,6 +1446,24 @@ function LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex: number, dummyLevel: nu
 		visual.Name = DUMMY_VISUAL_NAME
 		prepareDummyVisual(visual)
 		seatDummyVisual(visual, mountFrame)
+		local expectedMeshParts = 0
+		local expectedBaseParts = 0
+		local expectedSurfaces = 0
+		for _, desc in visual:GetDescendants() do
+			if desc:IsA("MeshPart") then
+				expectedMeshParts += 1
+			end
+			if desc:IsA("BasePart") then
+				expectedBaseParts += 1
+			end
+			if desc:IsA("SurfaceAppearance") or desc:IsA("Decal") or desc:IsA("Texture") then
+				expectedSurfaces += 1
+			end
+		end
+		visual:SetAttribute("ExpectedMeshCount", expectedMeshParts)
+		visual:SetAttribute("ExpectedBasePartCount", expectedBaseParts)
+		visual:SetAttribute("ExpectedSurfaceCount", expectedSurfaces)
+		visual:SetAttribute("DummyTierLevel", dummyLevel)
 		visual.Parent = dummy
 		setDummyWhiteboxVisible(dummy, false)
 		dummy:SetAttribute(DUMMY_PREFAB_ATTRIBUTE, desired)
@@ -1353,6 +1542,14 @@ local function alignPlotToTerrain(clone: Model, groundY: number)
 	local dummySign = clone:FindFirstChild("DummyUpgradeSign", true)
 	if dummySign ~= nil and dummySign:IsA("BasePart") then
 		dummySign.CFrame = dummySign.CFrame + Vector3.new(0, deltaY, 0)
+		local frame = dummySign:FindFirstChild("SignBorderFrame")
+		if frame ~= nil then
+			for _, strip in frame:GetChildren() do
+				if strip:IsA("BasePart") then
+					strip.CFrame = strip.CFrame + Vector3.new(0, deltaY, 0)
+				end
+			end
+		end
 	end
 end
 
@@ -1388,6 +1585,9 @@ local function placePlot(
 	end
 	local trainingDummy = clone:FindFirstChild("TrainingDummy", true)
 	if trainingDummy ~= nil then
+		if trainingDummy:IsA("Model") then
+			orientWhiteboxDummyToLocalFront(trainingDummy)
+		end
 		local dummyRoot = trainingDummy:FindFirstChild("HumanoidRootPart", true)
 		if dummyRoot ~= nil and dummyRoot:IsA("BasePart") and dummyRoot:FindFirstChild("DummyUpgradeAnchor") == nil then
 			addAttachment(dummyRoot, "DummyUpgradeAnchor", Vector3.new(0, 5.4, 0))
@@ -1416,6 +1616,14 @@ local function placePlot(
 		ground.CastShadow = false
 	end
 
+	for index, offset in plot.eggLocalOffsets do
+		local pad = clone:FindFirstChild("EggSlot_" .. tostring(index), true)
+		if pad ~= nil and pad:IsA("BasePart") then
+			local rot = pad.CFrame - pad.CFrame.Position
+			pad.CFrame = CFrame.new(offset.x, pad.Position.Y, offset.z) * rot
+		end
+	end
+
 	local center = plot.plotCenter
 	local position = Vector3.new(center.x, center.y, center.z)
 	local lookTarget = Vector3.new(0, center.y, 0)
@@ -1431,6 +1639,8 @@ local function placePlot(
 	groupLegacyFence(clone)
 	plotsBySlot[plot.slotIndex] = clone
 	LobbyWhiteboxAdapter.setPlotPenTier(plot.slotIndex, 1, nil)
+	LobbyWhiteboxAdapter.setPlotDummyTier(plot.slotIndex, 1)
+	applySignboard3DFrame(clone, "DummyUpgradeSign", 1)
 	local parking = hiddenPlotsFolder
 	clone.Parent = if parking ~= nil then parking else folder
 end
@@ -1442,6 +1652,40 @@ local function findOwnerSign(plot: Model): BasePart?
 		end
 	end
 	return nil
+end
+
+local function addDummyAssetUri(seen: { [string]: boolean }, list: { string }, uri: string)
+	if uri == "" or seen[uri] == true then
+		return
+	end
+	seen[uri] = true
+	table.insert(list, uri)
+end
+
+local function publishDummyAssetCatalog(lobby: Folder)
+	local prefabs = ServerStorage:FindFirstChild("Prefabs")
+	if prefabs == nil then
+		return
+	end
+	for level = 1, 10 do
+		local prefab = prefabs:FindFirstChild(PrefabContractRules.resolveDummyPrefabName(level))
+		if prefab == nil then
+			continue
+		end
+		local seen: { [string]: boolean } = {}
+		local uris: { string } = {}
+		for _, desc in prefab:GetDescendants() do
+			if desc:IsA("MeshPart") then
+				addDummyAssetUri(seen, uris, desc.MeshId)
+				addDummyAssetUri(seen, uris, desc.TextureID)
+			elseif desc:IsA("Decal") or desc:IsA("Texture") then
+				addDummyAssetUri(seen, uris, desc.Texture)
+			end
+		end
+		if #uris > 0 then
+			lobby:SetAttribute("DummyAssets_Lv" .. tostring(level), table.concat(uris, "\n"))
+		end
+	end
 end
 
 function LobbyWhiteboxAdapter.init(): LobbyBoot
@@ -1470,6 +1714,7 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	lobbyFolder = folder
 	local hasTerrainFloor = TerrainFloorProbe.hasFloorAt(config.groundY or 0)
 	folder:SetAttribute("HasTerrainFloor", hasTerrainFloor)
+	publishDummyAssetCatalog(folder)
 	buildPlaza(folder, config, hasTerrainFloor)
 	buildPortal(folder, config.groundY or 0)
 

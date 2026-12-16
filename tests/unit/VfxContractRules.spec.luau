@@ -543,4 +543,33 @@ return function(t: any)
 		assert.equal(VfxContractRules.resolveCharacterAuraSpec("VFX_Nope", false), nil)
 		assert.equal(VfxContractRules.resolveCharacterAuraSpec(nil :: any, false), nil)
 	end)
+
+	t.test("resolveDummyTierRingSpec skips Lv.1..2 and escalates 2-stud-wider upward rings for Lv.3..10", function()
+		assert.equal(VfxContractRules.resolveDummyTierRingSpec(1, 12, false), nil)
+		assert.equal(VfxContractRules.resolveDummyTierRingSpec(2, 12, false), nil)
+		assert.equal(VfxContractRules.resolveDummyTierRingSpec(0, 12, false), nil)
+		assert.equal(VfxContractRules.resolveDummyTierRingSpec(0 / 0, 12, false), nil)
+
+		local prevParticles = 0
+		local prevHeight = 0
+		for lv = 3, 10 do
+			local spec = VfxContractRules.resolveDummyTierRingSpec(lv, 12, false)
+			assert.truthy(spec ~= nil)
+			local s = spec :: VfxContractRules.DummyTierRingSpec
+			assert.equal(s.tier, lv)
+			assert.equal(s.ringDiameterStuds, 14)
+			assert.truthy(s.particleCount > prevParticles)
+			assert.truthy(s.riseHeightStuds > prevHeight)
+			prevParticles = s.particleCount
+			prevHeight = s.riseHeightStuds
+			assert.equal(s.hasDoubleRing, lv >= 6)
+		end
+
+		local reduced = VfxContractRules.resolveDummyTierRingSpec(10, 12, true) :: VfxContractRules.DummyTierRingSpec
+		local full = VfxContractRules.resolveDummyTierRingSpec(10, 12, false) :: VfxContractRules.DummyTierRingSpec
+		assert.equal(reduced.ringDiameterStuds, 14)
+		assert.equal(reduced.hasDoubleRing, false)
+		assert.truthy(reduced.particleCount < full.particleCount)
+		assert.truthy(reduced.emitterPoints < full.emitterPoints)
+	end)
 end

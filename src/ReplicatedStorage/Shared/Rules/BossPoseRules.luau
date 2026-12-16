@@ -260,12 +260,16 @@ function BossPoseRules.resolveAnimatedGroundOffsetY(
 	return 0
 end
 
--- Returns a non-negative Y lift (>= 0) during standing/combat phases if live animated bones dip below the floor.
--- Deadzone = 0.25 studs prevents micro-jitter; clamped to [0, standingFootOffset].
+-- Returns a vertical Y correction during standing/combat phases:
+--   * Sinking below floor (liveBottomOffset > standingFootOffset + 0.25): lifts UP in [0, standingFootOffset].
+--   * Floating above floor when crouched (liveBottomOffset < standingFootOffset - 0.25) AND maxDropStuds > 0:
+--     lowers DOWN in [-clampedMaxDrop, 0] so hunched/crouched rigs stay flush above the floor.
+-- When maxDropStuds is omitted (nil) or <= 0, keeps legacy upward-only behavior.
 function BossPoseRules.resolveStandingGroundCorrectionY(
 	phase: string,
 	standingFootOffset: number,
-	liveBottomOffset: number?
+	liveBottomOffset: number?,
+	maxDropStuds: number?
 ): number
 	if phase == "KnockedDown" or phase == "Stunned" or phase == "Dead" then
 		return 0
@@ -276,11 +280,15 @@ function BossPoseRules.resolveStandingGroundCorrectionY(
 	if liveBottomOffset == nil or not isFinite(liveBottomOffset) then
 		return 0
 	end
-	local sink = liveBottomOffset - standingFootOffset
-	if sink <= 0.25 then
-		return 0
+	local delta = liveBottomOffset - standingFootOffset
+	if delta > 0.25 then
+		return math.clamp(delta, 0, standingFootOffset)
 	end
-	return math.clamp(sink, 0, standingFootOffset)
+	if delta < -0.25 and maxDropStuds ~= nil and isFinite(maxDropStuds) and maxDropStuds > 0 then
+		local cap = math.min(maxDropStuds, standingFootOffset * 0.75)
+		return math.clamp(delta, -cap, 0)
+	end
+	return 0
 end
 
 -- Returns (useFaceDownOverride, pitchDeg, rollDeg, rootOffsetY) for skinned HumanoidRigDescription bosses.
