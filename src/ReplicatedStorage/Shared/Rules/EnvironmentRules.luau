@@ -491,6 +491,25 @@ function EnvironmentRules.lobbyPenYardSize(penInnerHalfSize: number?, plotSideLe
 	return 38
 end
 
+local function lobbyYardSpan(innerHalf: number?, plotSpan: number?): number
+	if innerHalf ~= nil and isFinite(innerHalf) and innerHalf > 0 then
+		return innerHalf * 2
+	end
+	if plotSpan ~= nil and isFinite(plotSpan) and plotSpan > 0 then
+		return math.max(8, plotSpan - 6)
+	end
+	return 38
+end
+
+function EnvironmentRules.lobbyPenYardDimensions(
+	innerHalfWidth: number?,
+	innerHalfDepth: number?,
+	plotWidth: number?,
+	plotDepth: number?
+): (number, number)
+	return lobbyYardSpan(innerHalfWidth, plotWidth), lobbyYardSpan(innerHalfDepth, plotDepth)
+end
+
 function EnvironmentRules.borderMaterial(activeFloor: number?): string
 	local biomeId = EnvironmentRules.resolveBiomeId(activeFloor)
 	if biomeId == "ForestCavern" or biomeId == "MossyMire" then

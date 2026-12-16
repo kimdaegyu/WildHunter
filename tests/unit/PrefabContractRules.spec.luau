@@ -81,9 +81,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("manifest lists 27 unique Zone 1 prefabs with matching categories", function()
-		local manifest = PrefabContractRules.defaultZone1Manifest()
-		assert.equal(#manifest, 27)
+	t.test("manifest lists 32 unique Zone 1 prefabs with matching categories", function()
+		local manifest = PrefabContractRules.expectedManifest()
+		assert.equal(#manifest, 32)
 		local seen: { [string]: boolean } = {}
 		local counts: { [string]: number } = {}
 		for _, entry in ipairs(manifest) do
@@ -96,7 +96,7 @@ return function(t: any)
 		assert.deepEqual(counts, {
 			Weapon = 4,
 			MobWeapon = 1,
-			TrainingDummy = 5,
+			TrainingDummy = 10,
 			PenFence = 5,
 			CaptureCage = 5,
 			FieldMob = 3,
@@ -150,17 +150,27 @@ return function(t: any)
 		assert.equal(PrefabContractRules.resolveWeaponPrefabName("Unknown", nil), "Weapon_Greatsword_01")
 	end)
 
-	t.test("dummy tier boundaries and invalid levels", function()
+	t.test("dummy levels map 1:1 through 10 and invalid levels fall back", function()
+		local manifest = PrefabContractRules.expectedManifest()
+		local present: { [string]: boolean } = {}
+		for _, entry in ipairs(manifest) do
+			if entry.category == "TrainingDummy" then
+				present[entry.prefabName] = true
+			end
+		end
+		for level = 1, 10 do
+			local name = "TrainingDummy_Lv" .. tostring(level)
+			assert.truthy(present[name], name)
+			assert.equal(PrefabContractRules.resolveDummyPrefabName(level), name)
+		end
 		local cases: { { number | any } } = {
 			{ 1, "TrainingDummy_Lv1" },
-			{ 2, "TrainingDummy_Lv1" },
-			{ 3, "TrainingDummy_Lv2" },
-			{ 4, "TrainingDummy_Lv2" },
-			{ 5, "TrainingDummy_Lv3" },
-			{ 7, "TrainingDummy_Lv4" },
-			{ 8, "TrainingDummy_Lv4" },
-			{ 9, "TrainingDummy_Lv5" },
-			{ 999, "TrainingDummy_Lv5" },
+			{ 2, "TrainingDummy_Lv2" },
+			{ 5, "TrainingDummy_Lv5" },
+			{ 10, "TrainingDummy_Lv10" },
+			{ 10.9, "TrainingDummy_Lv10" },
+			{ 99, "TrainingDummy_Lv10" },
+			{ 999, "TrainingDummy_Lv10" },
 			{ HUGE, "TrainingDummy_Lv1" },
 			{ -HUGE, "TrainingDummy_Lv1" },
 			{ NAN, "TrainingDummy_Lv1" },

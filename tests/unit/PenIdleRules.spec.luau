@@ -588,4 +588,58 @@ return function(t: any)
 		assert.near(onlineEarned, baseRate * 1.1 * (2 * 3600), 1e-6)
 		assert.equal(online.lastGoldTickAt, 1000 + (2 * 3600))
 	end)
+
+	t.test("locks eight cage slots and refills only the slot that finished taming", function()
+		local config = baseConfig()
+		config.maxEggQueue = 8
+		local state = emptyState()
+		for index = 1, 3 do
+			local placedOk, placed = PenIdleRules.placeEgg(state, config, 501, "egg-" .. index, 0)
+			assert.truthy(placedOk)
+			assert.equal(placed.eggs[index].slotIndex, index)
+			state = placed
+		end
+
+		local legacyFree = PenIdleRules.assignFreeSlotIndex({
+			{ uid = "legacy-a", eggId = 501, placedAt = 0, hatchReadyAt = 1 },
+			{ uid = "legacy-b", eggId = 501, placedAt = 0, hatchReadyAt = 1 },
+			{ uid = "locked", eggId = 501, placedAt = 0, hatchReadyAt = 1, slotIndex = 3 },
+		}, 8)
+		assert.equal(legacyFree, 4)
+		local displaced = PenIdleRules.assignFreeSlotIndex({
+			{ uid = "legacy", eggId = 501, placedAt = 0, hatchReadyAt = 1 },
+			{ uid = "locked", eggId = 501, placedAt = 0, hatchReadyAt = 1, slotIndex = 1 },
+		}, 8)
+		assert.equal(displaced, 3)
+
+		local hatchedOk, hatched, _, hatchedSlot =
+			PenIdleRules.hatchEgg(state, config, "egg-1", "Inventory", "mon-1", 15, zeroRng)
+		assert.truthy(hatchedOk)
+		assert.equal(hatchedSlot, 1)
+		assert.equal(#hatched.eggs, 2)
+		assert.equal(hatched.eggs[1].uid, "egg-2")
+		assert.equal(hatched.eggs[1].slotIndex, 2)
+		assert.equal(hatched.eggs[2].uid, "egg-3")
+		assert.equal(hatched.eggs[2].slotIndex, 3)
+		assert.equal(state.eggs[1].slotIndex, 1)
+
+		local reusedOk, reused = PenIdleRules.placeEgg(hatched, config, 501, "egg-next", 15)
+		assert.truthy(reusedOk)
+		assert.equal(reused.eggs[3].slotIndex, 1)
+		assert.equal(reused.eggs[1].slotIndex, 2)
+		assert.equal(reused.eggs[2].slotIndex, 3)
+
+		local filled = emptyState()
+		for index = 1, 8 do
+			local filledOk, nextState = PenIdleRules.placeEgg(filled, config, 501, "full-" .. index, 0)
+			assert.truthy(filledOk)
+			assert.equal(nextState.eggs[index].slotIndex, index)
+			filled = nextState
+		end
+		local overflowOk, overflowReason = PenIdleRules.placeEgg(filled, config, 501, "full-9", 0)
+		assert.falsy(overflowOk)
+		assert.equal(overflowReason, "EggQueueFull")
+		assert.equal(#filled.eggs, 8)
+		assert.equal(PenIdleRules.assignFreeSlotIndex(filled.eggs, 8), nil)
+	end)
 end

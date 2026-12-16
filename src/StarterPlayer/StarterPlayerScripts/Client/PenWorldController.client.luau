@@ -32,6 +32,7 @@ local MAX_BOUND_NAME = "PenBoundsMax"
 local CULL_DISTANCE = 170
 local POPUP_COUNT = 24
 local GOLD_TICK_INTERVAL = 1.0
+local CAGE_TIMER_INTERVAL = 0.5
 local POPUP_LIFE = 0.95
 local FADE_START = 0.45
 local GOLD_OFFSET = Vector3.new(0, 2.2, 0)
@@ -48,12 +49,18 @@ type Companion = {
 	visual: Model?,
 	prefabName: string,
 }
+type CageWatch = {
+	model: Model,
+	core: BasePart,
+	label: TextLabel?,
+}
 type Plot = {
 	model: Model,
 	ground: BasePart?,
 	dynamic: Folder?,
 	bounds: PenWorldRules.RoamBounds,
 	companions: { [BasePart]: Companion },
+	cages: { [Model]: CageWatch },
 	connections: Connections,
 	groundConnections: Connections,
 	dynamicConnections: Connections,
@@ -120,6 +127,7 @@ fx.Parent = Workspace
 local activePopups = 0
 local popupAge = 0
 local goldTickAccum = 0
+local cageTimerAccum = 0
 local earners: { PenWorldRules.GoldEarner } = {}
 local plots: { [Model]: Plot } = {}
 local connections: Connections = {}
@@ -374,7 +382,89 @@ local function untrackCompanion(plot: Plot, part: BasePart)
 	end
 end
 
+local function resolveCageCore(model: Model): BasePart?
+	if model.Parent == nil then
+		return nil
+	end
+	local primary = model.PrimaryPart
+	if primary ~= nil and type(primary:GetAttribute("CageUid")) == "string" then
+		return primary
+	end
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("BasePart") and type(descendant:GetAttribute("CageUid")) == "string" then
+			return descendant
+		end
+	end
+	return if primary ~= nil then primary else nil
+end
+
+local function resolveCageLabel(model: Model): TextLabel?
+	local plate = model:FindFirstChild("Nameplate", true)
+	if plate ~= nil and plate:IsA("BillboardGui") then
+		local label = plate:FindFirstChild("Label")
+		if label ~= nil and label:IsA("TextLabel") then
+			return label
+		end
+	end
+	return nil
+end
+
+local function writeCageTimer(cage: CageWatch)
+	if cage.model.Parent == nil then
+		return
+	end
+	if type(cage.core:GetAttribute("HatchReadyAt")) ~= "number" then
+		local resolved = resolveCageCore(cage.model)
+		if resolved ~= nil then
+			cage.core = resolved
+		end
+	end
+	local readyAt = cage.core:GetAttribute("HatchReadyAt")
+	if type(readyAt) ~= "number" or readyAt ~= readyAt or readyAt >= math.huge then
+		return
+	end
+	if cage.label == nil or cage.label.Parent == nil then
+		cage.label = resolveCageLabel(cage.model)
+	end
+	local label = cage.label
+	if label == nil then
+		return
+	end
+	local remaining = readyAt - Workspace:GetServerTimeNow()
+	local nameKeyAttr = cage.core:GetAttribute("EggNameKey")
+	local nameKey = if type(nameKeyAttr) == "string" then nameKeyAttr else ""
+	local nameText = if nameKey ~= "" then Localization.getText(nameKey, nil) else ""
+	local timeText = if remaining > 0
+		then PenWorldRules.formatRemainingTime(remaining)
+		else Localization.getText(LocalizationKeys.Common_Ready, nil)
+	if nameText ~= "" then
+		label.Text = nameText .. "\n" .. timeText
+	else
+		label.Text = timeText
+	end
+end
+
+local function trackCage(plot: Plot, model: Model)
+	if model.Name ~= "CaptureCage" or plot.cages[model] ~= nil then
+		return
+	end
+	local core = resolveCageCore(model)
+	if core == nil then
+		return
+	end
+	local watch: CageWatch = {
+		model = model,
+		core = core,
+		label = resolveCageLabel(model),
+	}
+	plot.cages[model] = watch
+	writeCageTimer(watch)
+end
+
 local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
+	if child:IsA("Model") and child.Name == "CaptureCage" then
+		return
+	end
 	if not child:IsA("BasePart") or child.Parent ~= dynamic or plot.companions[child] ~= nil then
 		return
 	end
@@ -414,6 +504,7 @@ local function clearDynamic(plot: Plot)
 	for part in plot.companions do
 		untrackCompanion(plot, part)
 	end
+	table.clear(plot.cages)
 	plot.dynamic = nil
 end
 
@@ -434,21 +525,37 @@ local function refreshDynamic(plot: Plot)
 	table.insert(
 		plot.dynamicConnections,
 		dynamic.ChildAdded:Connect(function(added)
-			if plot.dynamic == dynamic then
-				trackCompanion(plot, dynamic, added)
+			if plot.dynamic ~= dynamic then
+				return
 			end
+			if added:IsA("Model") and added.Name == "CaptureCage" then
+				trackCage(plot, added)
+				return
+			end
+			trackCompanion(plot, dynamic, added)
 		end)
 	)
 	table.insert(
 		plot.dynamicConnections,
 		dynamic.ChildRemoved:Connect(function(removed)
-			if plot.dynamic == dynamic and removed:IsA("BasePart") and removed.Parent ~= dynamic then
+			if plot.dynamic ~= dynamic then
+				return
+			end
+			if removed:IsA("Model") and removed.Name == "CaptureCage" then
+				plot.cages[removed] = nil
+				return
+			end
+			if removed:IsA("BasePart") and removed.Parent ~= dynamic then
 				untrackCompanion(plot, removed)
 			end
 		end)
 	)
-	for _, part in dynamic:GetChildren() do
-		trackCompanion(plot, dynamic, part)
+	for _, added in dynamic:GetChildren() do
+		if added:IsA("Model") and added.Name == "CaptureCage" then
+			trackCage(plot, added)
+		else
+			trackCompanion(plot, dynamic, added)
+		end
 	end
 end
 
@@ -473,6 +580,7 @@ local function trackPlot(currentLobby: Folder, child: Instance)
 		dynamic = nil,
 		bounds = FALLBACK_BOUNDS,
 		companions = {},
+		cages = {},
 		connections = {},
 		groundConnections = {},
 		dynamicConnections = {},
@@ -565,6 +673,9 @@ end
 
 local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: number)
 	for part, companion in plot.companions do
+		if part.Name == "CaptureCage" then
+			continue
+		end
 		local uid = companion.uid
 		if uid == nil or part.Parent ~= dynamic then
 			continue
@@ -665,6 +776,14 @@ local function onHeartbeat(dt: number)
 		end
 	end
 
+	cageTimerAccum += dt
+	local refreshCages = cageTimerAccum >= CAGE_TIMER_INTERVAL
+	if refreshCages then
+		while cageTimerAccum >= CAGE_TIMER_INTERVAL do
+			cageTimerAccum -= CAGE_TIMER_INTERVAL
+		end
+	end
+
 	local view = viewPosition()
 	for model, plot in plots do
 		local ground = plot.ground
@@ -695,6 +814,11 @@ local function onHeartbeat(dt: number)
 				previousTier = tier
 			end
 		end
+		if refreshCages then
+			for _, cage in plot.cages do
+				writeCageTimer(cage)
+			end
+		end
 		stepCompanions(plot, dynamic, pivot, dt)
 	end
 
@@ -718,6 +842,11 @@ end
 local stopLocale = Localization.onChanged(function()
 	for index = 1, activePopups do
 		refreshPopupText(popups[index])
+	end
+	for _, plot in plots do
+		for _, cage in plot.cages do
+			writeCageTimer(cage)
+		end
 	end
 end)
 local stopSettings = ClientSettingsStore.onChanged(function(settings)

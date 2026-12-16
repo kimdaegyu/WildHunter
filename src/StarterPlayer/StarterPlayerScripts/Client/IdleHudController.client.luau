@@ -65,6 +65,7 @@ type IdleSnapshot = {
 	inventoryMonsters: { any }?,
 	pvpEnabled: boolean?,
 	offlineEarned: number?,
+	offlineElapsedSec: number?,
 	carryingCage: { uid: string, eggId: number, acquiredAt: number, sourceFloor: number }?,
 	cageInventory: { StoredCage }?,
 	cageInventoryMaxSlots: number?,
@@ -285,6 +286,81 @@ local bannerText = makeFitLabel(
 	Enum.TextXAlignment.Center
 )
 bannerText.TextWrapped = true
+
+local function formatOfflineDuration(seconds: number): string
+	local total = math.max(0, math.floor(finite(seconds, 0) + 0.5))
+	local hours = math.floor(total / 3600)
+	local minutes = math.floor((total % 3600) / 60)
+	local secs = total % 60
+	if hours > 0 then
+		return string.format("%dh %dm", hours, minutes)
+	end
+	if minutes > 0 then
+		return string.format("%dm %ds", minutes, secs)
+	end
+	return string.format("%ds", secs)
+end
+
+local offlineModal = ModalShell.create({
+	name = "OfflineRewardModal",
+	parent = root,
+	width = 560,
+	height = 380,
+	title = "",
+})
+offlineModal.backdrop.ZIndex = 60
+
+local offlineElapsedLabel = makeFitLabel(
+	"Elapsed",
+	offlineModal.content,
+	UDim2.new(1, 0, 0, 44),
+	28,
+	20,
+	textPrimary,
+	Enum.Font.GothamBold,
+	Enum.TextXAlignment.Center
+)
+offlineElapsedLabel.Position = UDim2.fromOffset(0, 12)
+
+local offlineGoldLabel = makeFitLabel(
+	"GoldEarned",
+	offlineModal.content,
+	UDim2.new(1, 0, 0, 84),
+	42,
+	24,
+	accentGold,
+	Enum.Font.GothamBlack,
+	Enum.TextXAlignment.Center
+)
+offlineGoldLabel.Position = UDim2.fromOffset(0, 68)
+
+local offlineRateLabel = makeFitLabel(
+	"RateNote",
+	offlineModal.content,
+	UDim2.new(1, 0, 0, 40),
+	24,
+	20,
+	textMuted,
+	Enum.Font.GothamBold,
+	Enum.TextXAlignment.Center
+)
+offlineRateLabel.Position = UDim2.fromOffset(0, 160)
+
+local offlineConfirm = PopButton.create({
+	name = "ConfirmOffline",
+	parent = offlineModal.content,
+	anchorPoint = Vector2.new(0.5, 1),
+	position = UDim2.new(0.5, 0, 1, -8),
+	size = UDim2.fromOffset(240, 56),
+	variant = "Primary",
+	maxTextSize = 28,
+	minTextSize = 20,
+	onActivated = function()
+		SoundManager.playCue("UiClick")
+		actionEvent:FireServer("AckOfflineReward")
+		offlineModal:close()
+	end,
+})
 
 local carryBar = Instance.new("Frame")
 carryBar.Name = "CarryCageBar"
@@ -609,6 +685,7 @@ local actionHandles: { PopButton.PopButtonHandle } = {
 	pvpButton,
 	carryPlaceButton,
 	carryStoreButton,
+	offlineConfirm,
 }
 
 local snapshot: IdleSnapshot? = nil
@@ -622,7 +699,7 @@ local function playVfxAtPlayerRoot(vfxName: string)
 		VfxManager.playAt(vfxName, rootPart.CFrame)
 	end
 end
-local offlineAmount = 0
+local offlineModalShown = false
 local feedbackKey: string? = nil
 local toastToken = 0
 local toastLatched = false
@@ -633,15 +710,28 @@ local function track(connection: RBXScriptConnection)
 	table.insert(connections, connection)
 end
 
+local function renderOfflineModal(current: IdleSnapshot?)
+	local elapsed = if current ~= nil then finite(current.offlineElapsedSec, 0) else 0
+	local earned = if current ~= nil then finite(current.offlineEarned, 0) else 0
+	local rate = if current ~= nil then finite(current.goldPerSec, 0) else 0
+	offlineModal:setTitle(Localization.getText(LocalizationKeys.Offline_Modal_Title))
+	offlineElapsedLabel.Text = Localization.getText(LocalizationKeys.Offline_Modal_Elapsed, nil, {
+		duration = formatOfflineDuration(elapsed),
+	})
+	offlineGoldLabel.Text = Localization.getText(LocalizationKeys.Offline_Modal_GoldEarned, nil, {
+		amount = BigNumberRules.format(earned),
+	})
+	offlineRateLabel.Text = Localization.getText(LocalizationKeys.Offline_Modal_RateNote, nil, {
+		rate = BigNumberRules.format(rate),
+	})
+	offlineConfirm:setText(Localization.getText(LocalizationKeys.Offline_Modal_Confirm))
+end
+
 local function renderBanner()
 	local key = feedbackKey
-	banner.Visible = key ~= nil or offlineAmount > 0
+	banner.Visible = key ~= nil
 	if key ~= nil then
 		bannerText.Text = Localization.getText(key)
-	elseif offlineAmount > 0 then
-		bannerText.Text = Localization.getText(LocalizationKeys.Common_OfflineReward, nil, {
-			amount = BigNumberRules.format(offlineAmount),
-		})
 	end
 end
 
@@ -761,20 +851,20 @@ local function render()
 	end
 	renderCageBag(current)
 	renderBanner()
+	if offlineModal:isOpen() then
+		renderOfflineModal(current)
+	end
 end
 
-local function showOffline(amount: number)
-	if amount <= 0 or toastLatched then
+local function showOfflineModal(current: IdleSnapshot)
+	local earned = finite(current.offlineEarned, 0)
+	if earned <= 0 or offlineModalShown then
 		return
 	end
+	offlineModalShown = true
 	toastLatched = true
-	offlineAmount = amount
-	task.delay(5, function()
-		if not cleaned then
-			offlineAmount = 0
-			renderBanner()
-		end
-	end)
+	renderOfflineModal(current)
+	offlineModal:open()
 end
 
 local function showCageFeedback(current: IdleSnapshot)
@@ -846,7 +936,7 @@ local function acceptSnapshot(value: unknown)
 	wasCarryingCage = isCarryingCage
 	local earned = finite(earnedRaw, 0)
 	if earned > 0 then
-		showOffline(earned)
+		showOfflineModal(current)
 	end
 	showCageFeedback(current)
 	render()
@@ -959,7 +1049,58 @@ local function cleanup()
 		removeBagRow(uid, row)
 	end
 	bagModal:destroy()
+	offlineModal:destroy()
 	canvas.destroy()
+end
+
+local cameraSnapped = false
+local function snapLobbyCamera()
+	if cameraSnapped or cleaned then
+		return
+	end
+	local floor = player:GetAttribute("ActiveDungeonFloor")
+	if type(floor) ~= "number" then
+		floor = player:GetAttribute("ActiveFloor")
+	end
+	if type(floor) == "number" and floor > 0 then
+		return
+	end
+	local character = player.Character
+	if character == nil then
+		return
+	end
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	if rootPart == nil or not rootPart:IsA("BasePart") then
+		return
+	end
+	local camera = Workspace.CurrentCamera
+	if camera == nil then
+		return
+	end
+	local look = rootPart.CFrame.LookVector
+	local flat = Vector3.new(look.X, 0, look.Z)
+	if flat.Magnitude < 1e-3 then
+		return
+	end
+	flat = flat.Unit
+	local focus = rootPart.Position + Vector3.new(0, 2.5, 0)
+	camera.CFrame = CFrame.lookAt(focus - flat * 14 + Vector3.new(0, 6, 0), focus + flat * 16)
+	cameraSnapped = true
+end
+
+local function scheduleLobbyCameraSnap()
+	task.delay(0.2, function()
+		if not cleaned then
+			snapLobbyCamera()
+		end
+	end)
+end
+
+track(player.CharacterAdded:Connect(function()
+	scheduleLobbyCameraSnap()
+end))
+if player.Character ~= nil then
+	scheduleLobbyCameraSnap()
 end
 
 script.Destroying:Connect(cleanup)

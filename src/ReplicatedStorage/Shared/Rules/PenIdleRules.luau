@@ -22,6 +22,7 @@ export type IncubatingEgg = {
 	eggId: number,
 	placedAt: number,
 	hatchReadyAt: number,
+	slotIndex: number?,
 }
 
 export type PenState = {
@@ -101,12 +102,107 @@ end
 local function cloneEggs(eggs: { IncubatingEgg }): { IncubatingEgg }
 	local copy: { IncubatingEgg } = {}
 	for _, egg in eggs do
-		table.insert(copy, {
+		local nextEgg: IncubatingEgg = {
 			uid = egg.uid,
 			eggId = egg.eggId,
 			placedAt = egg.placedAt,
 			hatchReadyAt = egg.hatchReadyAt,
-		})
+		}
+		if type(egg.slotIndex) == "number" then
+			nextEgg.slotIndex = egg.slotIndex
+		end
+		table.insert(copy, nextEgg)
+	end
+	return copy
+end
+
+local function slotLimit(maxEggQueue: number): number
+	if type(maxEggQueue) ~= "number" or maxEggQueue ~= maxEggQueue or maxEggQueue < 1 or maxEggQueue >= math.huge then
+		return 0
+	end
+	return math.floor(maxEggQueue)
+end
+
+local function readSlot(slot: number?, limit: number): number?
+	if type(slot) ~= "number" or slot ~= slot or slot % 1 ~= 0 or slot < 1 or slot > limit then
+		return nil
+	end
+	return slot
+end
+
+-- Explicit slots are claimed first. Legacy nil slots then take their array index, or the lowest free index.
+local function occupyEggSlots(eggs: { IncubatingEgg }, limit: number): { [number]: boolean }
+	local occupied: { [number]: boolean } = {}
+	if limit < 1 then
+		return occupied
+	end
+	local legacy: { number } = {}
+	for index, egg in eggs do
+		local slot = readSlot(egg.slotIndex, limit)
+		if slot ~= nil and occupied[slot] ~= true then
+			occupied[slot] = true
+		elseif egg.slotIndex == nil then
+			table.insert(legacy, index)
+		end
+	end
+	for _, index in legacy do
+		local claim: number? = nil
+		if index <= limit and occupied[index] ~= true then
+			claim = index
+		else
+			for candidate = 1, limit do
+				if occupied[candidate] ~= true then
+					claim = candidate
+					break
+				end
+			end
+		end
+		if claim ~= nil then
+			occupied[claim] = true
+		end
+	end
+	return occupied
+end
+
+function PenIdleRules.assignFreeSlotIndex(eggs: { IncubatingEgg }, maxEggQueue: number): number?
+	local limit = slotLimit(maxEggQueue)
+	local occupied = occupyEggSlots(eggs, limit)
+	for candidate = 1, limit do
+		if occupied[candidate] ~= true then
+			return candidate
+		end
+	end
+	return nil
+end
+
+function PenIdleRules.normalizeEggSlots(eggs: { IncubatingEgg }, maxEggQueue: number): { IncubatingEgg }
+	local limit = slotLimit(maxEggQueue)
+	local copy = cloneEggs(eggs)
+	local occupied: { [number]: boolean } = {}
+	for _, egg in copy do
+		local slot = readSlot(egg.slotIndex, limit)
+		if slot ~= nil and occupied[slot] ~= true then
+			occupied[slot] = true
+		end
+	end
+	for index, egg in copy do
+		if egg.slotIndex == nil then
+			local claim: number? = nil
+			if index <= limit and occupied[index] ~= true then
+				claim = index
+			else
+				for candidate = 1, limit do
+					if occupied[candidate] ~= true then
+						claim = candidate
+						break
+					end
+				end
+			end
+			if claim ~= nil then
+				egg.slotIndex = claim
+				occupied[claim] = true
+			end
+		end
 	end
 	return copy
 end
@@ -132,6 +228,10 @@ function PenIdleRules.placeEgg(
 	if #state.eggs >= config.maxEggQueue then
 		return false, "EggQueueFull"
 	end
+	local freeSlot = PenIdleRules.assignFreeSlotIndex(state.eggs, config.maxEggQueue)
+	if freeSlot == nil then
+		return false, "EggQueueFull"
+	end
 	local eggCfg = config.eggs[eggId]
 	if eggCfg == nil then
 		return false, "UnknownEgg"
@@ -148,6 +248,7 @@ function PenIdleRules.placeEgg(
 		eggId = eggId,
 		placedAt = now,
 		hatchReadyAt = now + (eggCfg.hatchSeconds / speed),
+		slotIndex = freeSlot,
 	})
 	return true, nextState
 end
@@ -164,7 +265,7 @@ function PenIdleRules.hatchEgg(
 	monsterUid: string,
 	now: number,
 	rng: () -> number
-): (boolean, PenState | string, MonsterInstance?)
+): (boolean, PenState | string, MonsterInstance?, number?)
 	local egg: IncubatingEgg? = nil
 	local eggIndex: number? = nil
 	for index, candidate in state.eggs do
@@ -175,26 +276,26 @@ function PenIdleRules.hatchEgg(
 		end
 	end
 	if egg == nil or eggIndex == nil then
-		return false, "EggNotFound", nil
+		return false, "EggNotFound", nil, nil
 	end
 	if not PenIdleRules.canHatch(egg, now) then
-		return false, "NotReady", nil
+		return false, "NotReady", nil, nil
 	end
 
 	local eggCfg = config.eggs[egg.eggId]
 	if eggCfg == nil then
-		return false, "UnknownEgg", nil
+		return false, "UnknownEgg", nil, nil
 	end
 	local levelCfg = config.penLevels[state.penLevel]
 	if levelCfg == nil then
-		return false, "UnknownPenLevel", nil
+		return false, "UnknownPenLevel", nil, nil
 	end
 	if destination ~= "Pen" and destination ~= "Inventory" then
-		return false, "InvalidDestination", nil
+		return false, "InvalidDestination", nil, nil
 	end
 	-- Capacity is checked before the roll so a full pen does not consume rng.
 	if destination == "Pen" and #state.deployedMonsters >= levelCfg.penSlots then
-		return false, "PenFull", nil
+		return false, "PenFull", nil, nil
 	end
 
 	local monsterId = WeightedRollRules.roll(eggCfg.monsterWeights, rng)
@@ -205,6 +306,7 @@ function PenIdleRules.hatchEgg(
 		gradeId = gradeId,
 	}
 
+	local hatchedSlot = egg.slotIndex
 	local nextState = cloneState(state)
 	table.remove(nextState.eggs, eggIndex)
 	if destination == "Pen" then
@@ -212,7 +314,7 @@ function PenIdleRules.hatchEgg(
 	else
 		table.insert(nextState.inventoryMonsters, monster)
 	end
-	return true, nextState, monster
+	return true, nextState, monster, hatchedSlot
 end
 
 function PenIdleRules.calculateGoldPerSec(state: PenState, config: PenConfig, goldBonusMult: number?): number

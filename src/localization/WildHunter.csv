@@ -375,3 +375,9 @@ Prompt.ActivateShrine,Activate Shrine,,,버프 받기
 Loot.GearDrop,[{grade}] {name},,,[{grade}] {name}
 Loot.BagFull,Equipment Bag Full!,,,장비 가방 가득 참!
 Loot.FieldDropTitle,Rare Gear Obtained,,,희귀 장비 획득
+Offline.Modal.Title,Offline Earnings,,,오프라인 보상
+Offline.Modal.Elapsed,Away for {duration},,,오프라인 경과: {duration}
+Offline.Modal.GoldEarned,+{amount} Gold Earned!,,,+{amount} 골드 획득!
+Offline.Modal.RateNote,Pen Income: +{rate}/s,,,현재 울타리 수익: +{rate}/초
+Offline.Modal.Confirm,OK,,,확인
+Sign.OtherLevel,Lv.{level},,,Lv.{level}

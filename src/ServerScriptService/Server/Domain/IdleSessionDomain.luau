@@ -72,6 +72,7 @@ export type IdleSnapshot = {
 	inventoryCount: number,
 	pvpEnabled: boolean,
 	offlineEarned: number,
+	offlineElapsedSec: number,
 	serverNow: number,
 	carryingCage: DataConfig.ProfileCarriedCage?,
 	cageInventory: { DataConfig.ProfileStoredCage },
@@ -134,12 +135,16 @@ end
 local function copyEggs(list: { any }): { DataConfig.ProfileEgg }
 	local copy: { DataConfig.ProfileEgg } = {}
 	for _, egg in list do
-		table.insert(copy, {
+		local nextEgg: DataConfig.ProfileEgg = {
 			uid = egg.uid,
 			eggId = egg.eggId,
 			placedAt = egg.placedAt,
 			hatchReadyAt = egg.hatchReadyAt,
-		})
+		}
+		if type(egg.slotIndex) == "number" then
+			nextEgg.slotIndex = egg.slotIndex
+		end
+		table.insert(copy, nextEgg)
 	end
 	return copy
 end
@@ -516,8 +521,29 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 			exitOffsetRightStuds = constOr(tables.consts, "DummyExitOffsetRightStuds", dummyAuto.exitOffsetRightStuds),
 			attackIntervalSec = constOr(tables.consts, "DummyAutoAttackIntervalSec", dummyAuto.attackIntervalSec),
 			reentryCooldownSec = dummyAuto.reentryCooldownSec,
+			orbitSpeedDegPerSec = constOr(tables.consts, "DummyAutoOrbitSpeedDegPerSec", 45),
+			orbitRadiusStuds = constOr(tables.consts, "DummyAutoOrbitRadiusStuds", 4.5),
+			masteryTickSec = constOr(tables.consts, "DummyAutoMasteryTickSec", 1),
 		},
 	}
+end
+
+local function offlineCapSeconds(config: IdleConfig, bonuses: IdleBonusOptions?): number
+	local mult = if bonuses ~= nil then bonuses.offlineCapMult else nil
+	return math.max(0, config.pen.offlineCapSeconds * safeMult(mult, 1))
+end
+
+local function cappedOfflineElapsed(lastActiveUnix: number, now: number, capSeconds: number): number
+	if
+		not (lastActiveUnix > 0 and type(now) == "number" and now == now and now < math.huge and now > lastActiveUnix)
+	then
+		return 0
+	end
+	local elapsed = now - lastActiveUnix
+	if elapsed ~= elapsed or elapsed >= math.huge then
+		return 0
+	end
+	return math.min(math.max(0, elapsed), math.max(0, capSeconds))
 end
 
 function IdleSessionDomain.onJoin(
@@ -525,8 +551,9 @@ function IdleSessionDomain.onJoin(
 	config: IdleConfig,
 	now: number,
 	bonuses: IdleBonusOptions?
-): (DataConfig.PlayerProfile, number)
+): (DataConfig.PlayerProfile, number, number)
 	local earned = 0
+	local elapsed = cappedOfflineElapsed(profile.lastActiveUnix, now, offlineCapSeconds(config, bonuses))
 	local nextProfile = IdleSessionDomain.cloneProfile(profile)
 	if profile.lastActiveUnix > 0 and type(now) == "number" and now == now and now > profile.lastActiveUnix then
 		local accrued, gained = PenIdleRules.accrueGold(
@@ -541,7 +568,10 @@ function IdleSessionDomain.onJoin(
 		earned = gained
 	end
 	nextProfile.lastActiveUnix = unixStamp(now)
-	return nextProfile, earned
+	nextProfile.penEggs = copyEggs(
+		PenIdleRules.normalizeEggSlots(nextProfile.penEggs :: { PenIdleRules.IncubatingEgg }, config.pen.maxEggQueue)
+	)
+	return nextProfile, earned, elapsed
 end
 
 function IdleSessionDomain.tick(
@@ -602,7 +632,12 @@ function IdleSessionDomain.hatchEgg(
 	monsterUid: string,
 	now: number,
 	rng: () -> number
-): (boolean, DataConfig.PlayerProfile | string, PenIdleRules.MonsterInstance?)
+): (
+	boolean,
+	DataConfig.PlayerProfile | string,
+	PenIdleRules.MonsterInstance?,
+	number?
+)
 	local stamp = finiteTime(now)
 	local resolvedUid = eggUid
 	if resolvedUid == nil then
@@ -614,7 +649,7 @@ function IdleSessionDomain.hatchEgg(
 		end
 	end
 	if resolvedUid == nil then
-		return false, "NoReadyEgg", nil
+		return false, "NoReadyEgg", nil, nil
 	end
 
 	local resolvedDestination = destination
@@ -624,12 +659,13 @@ function IdleSessionDomain.hatchEgg(
 		resolvedDestination = if #profile.penMonsters < slots then "Pen" else "Inventory"
 	end
 
-	local hatchedOk, hatchedOrReason, monster =
+	local hatchedOk, hatchedOrReason, monster, slotIndex =
 		PenIdleRules.hatchEgg(toPenState(profile), config.pen, resolvedUid, resolvedDestination, monsterUid, stamp, rng)
 	if not hatchedOk then
-		return false, failureReason(hatchedOrReason, "NotReady"), nil
+		return false, failureReason(hatchedOrReason, "NotReady"), nil, nil
 	end
-	return true, applyPen(profile, hatchedOrReason :: PenIdleRules.PenState), monster
+	local hatchedSlot = if type(slotIndex) == "number" then slotIndex else nil
+	return true, applyPen(profile, hatchedOrReason :: PenIdleRules.PenState), monster, hatchedSlot
 end
 
 function IdleSessionDomain.upgradePen(
@@ -942,7 +978,8 @@ function IdleSessionDomain.buildSnapshot(
 	pvpEnabled: boolean,
 	activeWeaponType: MasteryRules.WeaponType,
 	offlineEarned: number?,
-	bonuses: IdleBonusOptions?
+	bonuses: IdleBonusOptions?,
+	offlineElapsedSec: number?
 ): IdleSnapshot
 	local levelCfg = config.pen.penLevels[profile.penLevel]
 	local nextPenCfg = config.pen.penLevels[profile.penLevel + 1]
@@ -957,6 +994,15 @@ function IdleSessionDomain.buildSnapshot(
 		and offlineEarned < math.huge
 	then
 		earned = offlineEarned
+	end
+	local elapsedSec = 0
+	if
+		type(offlineElapsedSec) == "number"
+		and offlineElapsedSec == offlineElapsedSec
+		and offlineElapsedSec > 0
+		and offlineElapsedSec < math.huge
+	then
+		elapsedSec = offlineElapsedSec
 	end
 
 	return {
@@ -981,6 +1027,7 @@ function IdleSessionDomain.buildSnapshot(
 		inventoryCount = #profile.monsterInventory,
 		pvpEnabled = pvpEnabled,
 		offlineEarned = earned,
+		offlineElapsedSec = elapsedSec,
 		serverNow = finiteTime(now),
 		carryingCage = copyCarryingCage(profile.carryingCage),
 		cageInventory = copyCageInventory(profile.cageInventory),
@@ -992,7 +1039,7 @@ function IdleSessionDomain.buildSnapshot(
 		),
 		dummyMasteryPerSec = DummyAutoTrainRules.computeMasteryPerSec(
 			masteryPerHit,
-			config.dummyAuto.attackIntervalSec
+			DummyAutoTrainRules.resolveMasteryTickSec(config.dummyAuto)
 		) * safeMult(if bonuses ~= nil then bonuses.masteryBonusMult else nil, 1),
 	}
 end

@@ -11,7 +11,10 @@ export type LobbyLayoutConfig = {
 	maxPlayers: number,
 	plotCenterDist: number,
 	plotSideLength: number,
+	plotDepth: number?,
 	dummyOffset: number,
+	dummyLateralOffset: number?,
+	eggSlotCount: number?,
 	groundY: number?,
 }
 
@@ -24,6 +27,13 @@ export type PlotTransform = {
 	dummyFacing: Vec2,
 	eggLocalOffsets: { Vec2 },
 	penInnerHalfSize: number,
+	penInnerHalfWidth: number,
+	penInnerHalfDepth: number,
+}
+
+export type SpawnTransform = {
+	position: Vec3,
+	lookTarget: Vec3,
 }
 
 export type LobbySlotState = {
@@ -48,17 +58,30 @@ local function wholeCount(value: number): number
 	return math.floor(count)
 end
 
--- Positive local Z is deeper into the pen (away from the origin). Local -Z is the gate.
-local function eggLocalOffsets(innerHalf: number): { Vec2 }
-	local lateral = innerHalf * 0.45
-	local frontDepth = innerHalf * 0.25
-	local backDepth = innerHalf * 0.75
-	return {
-		{ x = -lateral, z = frontDepth },
-		{ x = lateral, z = frontDepth },
-		{ x = -lateral, z = backDepth },
-		{ x = lateral, z = backDepth },
-	}
+-- Local +X is viewer-left from the plaza. Local -Z is the gate (toward the origin).
+-- Cage pads hug the inner right wall in one line from the entrance (-Z) to the back (+Z).
+local function eggLocalOffsets(width: number, depth: number, count: number): { Vec2 }
+	local slots = wholeCount(count)
+	if slots < 1 then
+		return {}
+	end
+	local x = -(width / 2 - 3.5)
+	if slots == 1 then
+		return {
+			{ x = x, z = 0 },
+		}
+	end
+	local startZ = -(depth / 2) + 8
+	local endZ = depth / 2 - 8
+	local step = (endZ - startZ) / (slots - 1)
+	local offsets: { Vec2 } = {}
+	for index = 0, slots - 1 do
+		table.insert(offsets, {
+			x = x,
+			z = startZ + step * index,
+		})
+	end
+	return offsets
 end
 
 local function cloneState(state: LobbySlotState): LobbySlotState
@@ -87,9 +110,13 @@ function LobbyLayoutRules.computeAllPlots(config: LobbyLayoutConfig): { PlotTran
 	local radius = finite(config.plotCenterDist, 0)
 	local dummyOffset = finite(config.dummyOffset, 0)
 	local side = finite(config.plotSideLength, 0)
+	local depth = if config.plotDepth ~= nil then finite(config.plotDepth, side) else side
+	local lateral = if config.dummyLateralOffset ~= nil then finite(config.dummyLateralOffset, 0) else 0
+	local slotCount = if config.eggSlotCount ~= nil then config.eggSlotCount else 8
 	local groundY = if config.groundY ~= nil then finite(config.groundY, 0) else 0
-	local innerHalf = math.max(1, side / 2 - 3)
-	local nests = eggLocalOffsets(innerHalf)
+	local innerHalfWidth = math.max(1, side / 2 - 3)
+	local innerHalfDepth = math.max(1, depth / 2 - 3)
+	local nests = eggLocalOffsets(side, depth, slotCount)
 	local plots: { PlotTransform } = {}
 	local turn = if count > 0 then (2 * math.pi / count) else 0
 
@@ -99,6 +126,8 @@ function LobbyLayoutRules.computeAllPlots(config: LobbyLayoutConfig): { PlotTran
 		local sine = math.sin(angleRad)
 		local facingX = -cosine
 		local facingZ = -sine
+		local rightX = -facingZ
+		local rightZ = facingX
 		local offsets: { Vec2 } = {}
 		for _, offset in nests do
 			table.insert(offsets, {
@@ -119,40 +148,84 @@ function LobbyLayoutRules.computeAllPlots(config: LobbyLayoutConfig): { PlotTran
 				z = facingZ,
 			},
 			dummyPos = {
-				x = cosine * radius + facingX * dummyOffset,
+				x = cosine * radius + facingX * dummyOffset + rightX * lateral,
 				y = groundY,
-				z = sine * radius + facingZ * dummyOffset,
+				z = sine * radius + facingZ * dummyOffset + rightZ * lateral,
 			},
 			dummyFacing = {
 				x = facingX,
 				z = facingZ,
 			},
 			eggLocalOffsets = offsets,
-			penInnerHalfSize = innerHalf,
+			penInnerHalfSize = innerHalfWidth,
+			penInnerHalfWidth = innerHalfWidth,
+			penInnerHalfDepth = innerHalfDepth,
 		})
 	end
 
 	return plots
 end
 
-function LobbyLayoutRules.checkPlotsNonOverlapping(plots: { PlotTransform }, sideLength: number): boolean
-	local side = finite(sideLength, -1)
+function LobbyLayoutRules.checkPlotsNonOverlapping(plots: { PlotTransform }, width: number, depth: number?): boolean
+	local side = finite(width, -1)
 	if side < 0 then
 		return false
 	end
+	local span: number? = nil
+	if depth ~= nil then
+		span = finite(depth, -1)
+		if span < 0 then
+			return false
+		end
+	end
 	local minDistSq = side * side
 	for index = 1, #plots do
-		local origin = plots[index].plotCenter
+		local originPlot = plots[index]
+		local originX = originPlot.plotCenter.x
+		local originZ = originPlot.plotCenter.z
+		if span ~= nil then
+			originX += originPlot.facingToOrigin.x * (span / 2)
+			originZ += originPlot.facingToOrigin.z * (span / 2)
+		end
 		for other = index + 1, #plots do
-			local target = plots[other].plotCenter
-			local dx = origin.x - target.x
-			local dz = origin.z - target.z
+			local targetPlot = plots[other]
+			local targetX = targetPlot.plotCenter.x
+			local targetZ = targetPlot.plotCenter.z
+			if span ~= nil then
+				targetX += targetPlot.facingToOrigin.x * (span / 2)
+				targetZ += targetPlot.facingToOrigin.z * (span / 2)
+			end
+			local dx = originX - targetX
+			local dz = originZ - targetZ
 			if dx * dx + dz * dz <= minDistSq then
 				return false
 			end
 		end
 	end
 	return true
+end
+
+function LobbyLayoutRules.computeLobbySpawn(plot: PlotTransform, depth: number, exitOffsetStuds: number): SpawnTransform
+	local span = finite(depth, 0)
+	local offset = finite(exitOffsetStuds, 0)
+	local facingX = finite(plot.facingToOrigin.x, 0)
+	local facingZ = finite(plot.facingToOrigin.z, 0)
+	local rightX = -facingZ
+	local rightZ = facingX
+	local dummyY = finite(plot.dummyPos.y, 0)
+	local centerY = finite(plot.plotCenter.y, dummyY)
+	return {
+		position = {
+			x = finite(plot.dummyPos.x, 0) + rightX * offset,
+			y = dummyY,
+			z = finite(plot.dummyPos.z, 0) + rightZ * offset,
+		},
+		lookTarget = {
+			x = finite(plot.plotCenter.x, 0) + facingX * (span / 2),
+			y = centerY,
+			z = finite(plot.plotCenter.z, 0) + facingZ * (span / 2),
+		},
+	}
 end
 
 function LobbyLayoutRules.createState(maxPlayers: number): LobbySlotState

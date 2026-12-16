@@ -43,9 +43,16 @@ type Session = {
 	pvpEnabled: boolean,
 	activeWeaponType: MasteryRules.WeaponType,
 	offlineEarned: number,
+	offlineElapsedSec: number,
 	showOfflineUntil: number,
+	offlineAcked: boolean,
 	visualSignature: string?,
 	visualConnections: { RBXScriptConnection },
+	hatchConnections: { [string]: RBXScriptConnection },
+	appliedPenLevel: number?,
+	appliedDummyLevel: number?,
+	pendingSpawnUid: string?,
+	pendingSpawnSlot: number?,
 	characterConn: RBXScriptConnection?,
 	carryAnchorConn: RBXScriptConnection?,
 	carryVisual: Model?,
@@ -64,6 +71,7 @@ type ActionFeedback = {
 local started = false
 local loopAlive = false
 local sessions: { [number]: Session } = {}
+local autoMasteryReadyAt: { [number]: number } = {}
 local equipmentRuntime: any = nil
 
 local function loadEquipmentAdapter(): any
@@ -236,12 +244,12 @@ local function textFor(player: Player, key: string, args: { [string]: string | n
 	return Localization.getText(key, player, args)
 end
 
-local function addNameplate(parent: BasePart, text: string)
+local function addNameplate(parent: BasePart, text: string, studsOffset: Vector3?, maxDistance: number?)
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "Nameplate"
 	gui.Size = UDim2.fromScale(5.5, 1.5)
-	gui.StudsOffset = Vector3.new(0, 2.1, 0)
-	gui.MaxDistance = 65
+	gui.StudsOffset = if studsOffset ~= nil then studsOffset else Vector3.new(0, 2.1, 0)
+	gui.MaxDistance = if maxDistance ~= nil then maxDistance else 65
 	gui.LightInfluence = 0
 
 	local label = Instance.new("TextLabel")
@@ -686,16 +694,15 @@ local releasePending: (number) -> ()
 local refreshVisuals: (Session, number) -> ()
 local pushState: (Session, ActionFeedback?) -> ()
 
-local function offlineToSend(session: Session): number
-	if session.offlineEarned > 0 and os.clock() <= session.showOfflineUntil then
-		return session.offlineEarned
+local function offlineToSend(session: Session): (number, number)
+	if session.offlineAcked or session.offlineEarned <= 0 or os.clock() > session.showOfflineUntil then
+		return 0, 0
 	end
-	return 0
+	return session.offlineEarned, session.offlineElapsedSec
 end
 
 local function visualSignature(session: Session, now: number): string
 	local chunks = {
-		session.activeWeaponType,
 		tostring(session.profile.penLevel),
 		tostring(session.profile.dummyLevel),
 		tostring(#session.profile.penMonsters),
@@ -715,7 +722,15 @@ local function clearSessionVisuals(session: Session)
 		connection:Disconnect()
 	end
 	table.clear(session.visualConnections)
+	for uid, connection in session.hatchConnections do
+		connection:Disconnect()
+		session.hatchConnections[uid] = nil
+	end
 	session.visualSignature = nil
+	session.appliedPenLevel = nil
+	session.appliedDummyLevel = nil
+	session.pendingSpawnUid = nil
+	session.pendingSpawnSlot = nil
 	if session.slotIndex == nil then
 		return
 	end
@@ -742,7 +757,7 @@ local function hatchEgg(session: Session, eggUid: string?)
 	if config == nil then
 		return
 	end
-	local hatchedOk, nextProfile = IdleSessionDomain.hatchEgg(
+	local hatchedOk, nextProfile, monster, slotIndex = IdleSessionDomain.hatchEgg(
 		session.profile,
 		config,
 		eggUid,
@@ -754,6 +769,10 @@ local function hatchEgg(session: Session, eggUid: string?)
 		end
 	)
 	if hatchedOk and type(nextProfile) == "table" then
+		if monster ~= nil and type(slotIndex) == "number" then
+			session.pendingSpawnUid = monster.uid
+			session.pendingSpawnSlot = slotIndex
+		end
 		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
 	end
 end
@@ -832,6 +851,13 @@ local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType, a
 		if distSq > maxDistSq then
 			return
 		end
+		local tickSec = DummyAutoTrainRules.resolveMasteryTickSec(config.dummyAuto)
+		local now = os.clock()
+		local readyAt = autoMasteryReadyAt[session.userId]
+		if readyAt ~= nil and now + 0.05 < readyAt then
+			return
+		end
+		autoMasteryReadyAt[session.userId] = now + tickSec
 	end
 
 	local hitOk, nextProfile =
@@ -876,115 +902,301 @@ local function gated(session: Session, action: string): boolean
 	return requestGate:check(session.userId, action) == true
 end
 
+local function cageCoreOf(model: Model): BasePart?
+	local primary = model.PrimaryPart
+	if primary ~= nil and type(primary:GetAttribute("CageUid")) == "string" then
+		return primary
+	end
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			local uid = descendant:GetAttribute("CageUid")
+			if type(uid) == "string" and uid ~= "" then
+				return descendant
+			end
+		end
+	end
+	return primary
+end
+
+local function readCageUid(model: Model): string?
+	local core = cageCoreOf(model)
+	if core == nil then
+		return nil
+	end
+	local uid = core:GetAttribute("CageUid")
+	if type(uid) == "string" and uid ~= "" then
+		return uid
+	end
+	return nil
+end
+
+local function eggSlotNumber(egg: DataConfig.ProfileEgg, fallback: number): number
+	local slot = egg.slotIndex
+	if type(slot) == "number" and slot == slot and slot % 1 == 0 and slot >= 1 and slot <= 8 then
+		return slot
+	end
+	return fallback
+end
+
+local function cagePadCFrame(plot: Model, slotNumber: number): CFrame
+	local slot = findNamed(plot, "EggSlot_" .. tostring(slotNumber))
+	if slot ~= nil and slot:IsA("BasePart") then
+		return slot.CFrame
+	end
+	return plot:GetPivot() * CFrame.new((slotNumber - 2.5) * 4, 0, 4)
+end
+
+local function companionSpreadCFrame(plot: Model, index: number): CFrame
+	local column = (index - 1) % 4
+	local row = math.floor((index - 1) / 4)
+	return plot:GetPivot() * CFrame.new(-6 + column * 4, COMPANION_BASE_HEIGHT, 8 + row * 3.5)
+end
+
+local function clampCFrameToPen(plot: Model, cf: CFrame): CFrame
+	local ground = plot:FindFirstChild("PlotGround")
+	if ground == nil or not ground:IsA("BasePart") then
+		return cf
+	end
+	local minAtt = ground:FindFirstChild("PenBoundsMin")
+	local maxAtt = ground:FindFirstChild("PenBoundsMax")
+	if minAtt == nil or maxAtt == nil or not minAtt:IsA("Attachment") or not maxAtt:IsA("Attachment") then
+		return cf
+	end
+	local minPos = minAtt.WorldPosition
+	local maxPos = maxAtt.WorldPosition
+	local pos = cf.Position
+	local x = math.clamp(pos.X, math.min(minPos.X, maxPos.X), math.max(minPos.X, maxPos.X))
+	local z = math.clamp(pos.Z, math.min(minPos.Z, maxPos.Z), math.max(minPos.Z, maxPos.Z))
+	return cf + Vector3.new(x - pos.X, 0, z - pos.Z)
+end
+
+local function applyReadyGlow(core: BasePart)
+	if core:GetAttribute("ReadyGlowApplied") == true then
+		return
+	end
+	local light = core:FindFirstChild("CageLight")
+	if light ~= nil and light:IsA("PointLight") then
+		light.Brightness += 1.1
+		light.Range += 4
+	end
+	local vfx = core:FindFirstChild("VFX_Origin")
+	if vfx ~= nil and vfx:IsA("Attachment") then
+		local aura = vfx:FindFirstChild("Aura")
+		if aura ~= nil and aura:IsA("ParticleEmitter") then
+			aura.Rate += 12
+		else
+			local color = if light ~= nil and light:IsA("PointLight") then light.Color else DEFAULT_COLOR
+			addCageAura(vfx, 1, color, true)
+		end
+	end
+	core:SetAttribute("ReadyGlowApplied", true)
+end
+
+local function disconnectHatch(session: Session, uid: string)
+	local connection = session.hatchConnections[uid]
+	if connection ~= nil then
+		connection:Disconnect()
+		session.hatchConnections[uid] = nil
+	end
+end
+
+local function attachHatchPrompt(session: Session, core: BasePart, eggUid: string, objectText: string)
+	if session.hatchConnections[eggUid] ~= nil then
+		return
+	end
+	local existingPrompt = core:FindFirstChild("HatchPrompt")
+	if existingPrompt ~= nil then
+		existingPrompt:Destroy()
+	end
+	local connection = attachPrompt(
+		core,
+		"HatchPrompt",
+		textFor(session.player, LocalizationKeys.Prompt_HatchEgg),
+		objectText,
+		session.userId,
+		10,
+		function()
+			if session.closed or not gated(session, "HatchEgg") then
+				return
+			end
+			hatchEgg(session, eggUid)
+			pushState(session)
+		end
+	)
+	session.hatchConnections[eggUid] = connection
+end
+
+local function parentCageModel(token: BasePart, folder: Folder)
+	local cageModel = rootModelOf(token)
+	if cageModel ~= nil then
+		cageModel.Parent = folder
+	else
+		token.Parent = folder
+	end
+end
+
 refreshVisuals = function(session: Session, now: number)
-	if session.closed or session.slotIndex == nil then
+	local slotIndex = session.slotIndex
+	if session.closed or slotIndex == nil then
 		return
 	end
 	local signature = visualSignature(session, now)
 	if signature == session.visualSignature then
 		return
 	end
-	for _, connection in session.visualConnections do
-		connection:Disconnect()
-	end
-	table.clear(session.visualConnections)
-	local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
+	local plot = LobbyWhiteboxAdapter.getPlot(slotIndex)
 	if plot == nil then
 		return
 	end
 	local config = requireConfig()
 	local penLevel = session.profile.penLevel
-	local levelCfg = if config ~= nil then config.pen.penLevels[penLevel] else nil
-	LobbyWhiteboxAdapter.setPlotPenTier(
-		session.slotIndex,
-		penLevel,
-		if levelCfg ~= nil then levelCfg.penPrefabName else nil
-	)
-	LobbyWhiteboxAdapter.setPlotDummyTier(session.slotIndex, session.profile.dummyLevel)
+	local dummyLevel = session.profile.dummyLevel
+	local penLevelChanged = session.appliedPenLevel ~= penLevel
+	if penLevelChanged then
+		local levelCfg = if config ~= nil then config.pen.penLevels[penLevel] else nil
+		LobbyWhiteboxAdapter.setPlotPenTier(
+			slotIndex,
+			penLevel,
+			if levelCfg ~= nil then levelCfg.penPrefabName else nil
+		)
+		session.appliedPenLevel = penLevel
+	end
+	if session.appliedDummyLevel ~= dummyLevel then
+		LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex, dummyLevel)
+		session.appliedDummyLevel = dummyLevel
+	end
 
 	local existing = plot:FindFirstChild(DYNAMIC_FOLDER)
 	local folder: Folder
 	if existing ~= nil and existing:IsA("Folder") then
 		folder = existing
-		folder:ClearAllChildren()
 	else
+		if existing ~= nil then
+			existing:Destroy()
+		end
 		folder = Instance.new("Folder")
 		folder.Name = DYNAMIC_FOLDER
 		folder.Parent = plot
 	end
 
-	local player = session.player
-	for index, egg in session.profile.penEggs do
-		local slot = findNamed(plot, "EggSlot_" .. tostring(index))
-		local baseCFrame = if slot ~= nil and slot:IsA("BasePart")
-			then slot.CFrame
-			else plot:GetPivot() * CFrame.new((index - 2.5) * 4, 0, 4)
-		local gradeId = eggGrades[egg.eggId]
-		local color = if gradeId ~= nil then gradeColors[gradeId] or DEFAULT_COLOR else DEFAULT_COLOR
-		local ready = now >= egg.hatchReadyAt
-		local token =
-			buildCaptureCageVisual(if type(gradeId) == "number" then gradeId else 1, color, baseCFrame, ready, folder)
-		local eggKey = eggNames[egg.eggId]
-		local eggLabel = if eggKey ~= nil then textFor(player, eggKey) else ""
-		if ready and eggLabel ~= "" then
-			eggLabel = eggLabel .. "\n" .. textFor(player, LocalizationKeys.Common_Ready)
-		elseif ready then
-			eggLabel = textFor(player, LocalizationKeys.Common_Ready)
-		end
-		if eggLabel ~= "" then
-			addNameplate(token, eggLabel)
-		end
-		if ready then
-			local eggUid = egg.uid
-			local connection = attachPrompt(
-				token,
-				"HatchPrompt",
-				textFor(player, LocalizationKeys.Prompt_HatchEgg),
-				eggLabel,
-				session.userId,
-				10,
-				function()
-					if session.closed or not gated(session, "HatchEgg") then
-						return
-					end
-					hatchEgg(session, eggUid)
-					pushState(session)
+	local eggsByUid: { [string]: DataConfig.ProfileEgg } = {}
+	for _, egg in session.profile.penEggs do
+		eggsByUid[egg.uid] = egg
+	end
+	local monstersByUid: { [string]: DataConfig.ProfileMonster } = {}
+	for _, monster in session.profile.penMonsters do
+		monstersByUid[monster.uid] = monster
+	end
+
+	local cagesByUid: { [string]: Model } = {}
+	local companionsByUid: { [string]: BasePart } = {}
+	for _, child in folder:GetChildren() do
+		if child:IsA("Model") and child.Name == "CaptureCage" then
+			local uid = readCageUid(child)
+			if uid ~= nil and eggsByUid[uid] ~= nil and cagesByUid[uid] == nil then
+				cagesByUid[uid] = child
+			else
+				if uid ~= nil then
+					disconnectHatch(session, uid)
 				end
-			)
-			table.insert(session.visualConnections, connection)
+				child:Destroy()
+			end
+		elseif child:IsA("BasePart") and child.Name == "Companion" then
+			local uid = child:GetAttribute("CompanionUid")
+			if type(uid) == "string" and uid ~= "" and monstersByUid[uid] ~= nil and companionsByUid[uid] == nil then
+				companionsByUid[uid] = child
+			else
+				child:Destroy()
+			end
 		end
 	end
 
-	local pivot = plot:GetPivot()
-	for index, monster in session.profile.penMonsters do
-		local column = (index - 1) % 4
-		local row = math.floor((index - 1) / 4)
-		local color = gradeColors[monster.gradeId] or DEFAULT_COLOR
-		local token = makeTokenPart(
-			"Companion",
-			color,
-			Vector3.new(2.3, 2.3, 2.3),
-			pivot * CFrame.new(-6 + column * 4, COMPANION_BASE_HEIGHT, 8 + row * 3.5)
-		)
-		token:SetAttribute("CompanionUid", monster.uid)
-		token:SetAttribute("MonsterId", monster.monsterId)
-		token:SetAttribute("GradeId", monster.gradeId)
-		token:SetAttribute(
-			"GoldPerSec",
-			if config ~= nil then PenIdleRules.getMonsterGoldPerSec(monster, config.pen, penLevel) else 0
-		)
-		token:SetAttribute("BaseHeight", COMPANION_BASE_HEIGHT)
-		token:SetAttribute("PrefabName", monsterPrefabs[monster.monsterId] or "")
-		local monsterKey = monsterNames[monster.monsterId]
-		local gradeKey = gradeNames[monster.gradeId]
-		if monsterKey ~= nil then
-			local label = textFor(player, monsterKey)
-			if gradeKey ~= nil then
-				label = label .. "\n" .. textFor(player, gradeKey)
+	local player = session.player
+	local spawnUid = session.pendingSpawnUid
+	local spawnSlot = session.pendingSpawnSlot
+	session.pendingSpawnUid = nil
+	session.pendingSpawnSlot = nil
+
+	for index, egg in session.profile.penEggs do
+		local ready = now >= egg.hatchReadyAt
+		local slotNumber = eggSlotNumber(egg, index)
+		local kept = cagesByUid[egg.uid]
+		local eggKey = eggNames[egg.eggId]
+		local eggLabel = if eggKey ~= nil then textFor(player, eggKey) else ""
+		local objectText = if eggLabel ~= "" then eggLabel else textFor(player, LocalizationKeys.Common_Ready)
+		if kept ~= nil then
+			local core = cageCoreOf(kept)
+			if core ~= nil and core:GetAttribute("IsCageReady") ~= true and ready then
+				applyReadyGlow(core)
+				core:SetAttribute("IsCageReady", true)
+				attachHatchPrompt(session, core, egg.uid, objectText)
 			end
-			addNameplate(token, label)
+		else
+			local gradeId = eggGrades[egg.eggId]
+			local color = if gradeId ~= nil then gradeColors[gradeId] or DEFAULT_COLOR else DEFAULT_COLOR
+			local token = buildCaptureCageVisual(
+				if type(gradeId) == "number" then gradeId else 1,
+				color,
+				cagePadCFrame(plot, slotNumber),
+				ready,
+				nil
+			)
+			token:SetAttribute("CageUid", egg.uid)
+			token:SetAttribute("EggId", egg.eggId)
+			token:SetAttribute("CageSlotIndex", slotNumber)
+			token:SetAttribute("EggNameKey", eggNames[egg.eggId] or "")
+			token:SetAttribute("HatchReadyAt", egg.hatchReadyAt)
+			token:SetAttribute("IsCageReady", ready)
+			addNameplate(token, eggLabel, Vector3.new(0, 2.3, 0), 80)
+			parentCageModel(token, folder)
+			if ready then
+				attachHatchPrompt(session, token, egg.uid, objectText)
+			end
 		end
-		token.Parent = folder
+	end
+
+	for index, monster in session.profile.penMonsters do
+		local keptPart = companionsByUid[monster.uid]
+		if keptPart ~= nil then
+			if penLevelChanged then
+				keptPart:SetAttribute(
+					"GoldPerSec",
+					if config ~= nil then PenIdleRules.getMonsterGoldPerSec(monster, config.pen, penLevel) else 0
+				)
+			end
+		else
+			local spawnCf = companionSpreadCFrame(plot, index)
+			if spawnUid ~= nil and spawnSlot ~= nil and monster.uid == spawnUid then
+				local pad = findNamed(plot, "EggSlot_" .. tostring(spawnSlot))
+				if pad ~= nil and pad:IsA("BasePart") then
+					spawnCf = pad.CFrame + Vector3.new(0, COMPANION_BASE_HEIGHT, 0)
+				else
+					spawnCf = companionSpreadCFrame(plot, spawnSlot)
+				end
+			end
+			spawnCf = clampCFrameToPen(plot, spawnCf)
+			local color = gradeColors[monster.gradeId] or DEFAULT_COLOR
+			local token = makeTokenPart("Companion", color, Vector3.new(2.3, 2.3, 2.3), spawnCf)
+			token:SetAttribute("CompanionUid", monster.uid)
+			token:SetAttribute("MonsterId", monster.monsterId)
+			token:SetAttribute("GradeId", monster.gradeId)
+			token:SetAttribute(
+				"GoldPerSec",
+				if config ~= nil then PenIdleRules.getMonsterGoldPerSec(monster, config.pen, penLevel) else 0
+			)
+			token:SetAttribute("BaseHeight", COMPANION_BASE_HEIGHT)
+			token:SetAttribute("PrefabName", monsterPrefabs[monster.monsterId] or "")
+			local monsterKey = monsterNames[monster.monsterId]
+			local gradeKey = gradeNames[monster.gradeId]
+			if monsterKey ~= nil then
+				local label = textFor(player, monsterKey)
+				if gradeKey ~= nil then
+					label = label .. "\n" .. textFor(player, gradeKey)
+				end
+				addNameplate(token, label)
+			end
+			token.Parent = folder
+		end
 	end
 
 	session.visualSignature = signature
@@ -999,14 +1211,16 @@ pushState = function(session: Session, feedback: ActionFeedback?)
 		return
 	end
 	local now = os.time()
+	local offlineEarned, offlineElapsedSec = offlineToSend(session)
 	local snapshot = IdleSessionDomain.buildSnapshot(
 		session.profile,
 		config,
 		now,
 		session.pvpEnabled,
 		session.activeWeaponType,
-		offlineToSend(session),
-		idleBonuses(session.userId)
+		offlineEarned,
+		idleBonuses(session.userId),
+		offlineElapsedSec
 	)
 	local outgoing: { [string]: any } = snapshot :: any
 	if feedback ~= nil then
@@ -1062,6 +1276,7 @@ local function finalize(session: Session)
 		LobbyWhiteboxAdapter.setPlotOwner(slotIndex, nil, nil)
 	end
 	sessions[session.userId] = nil
+	autoMasteryReadyAt[session.userId] = nil
 	pendingSlots[session.userId] = nil
 	seen[session.userId] = nil
 end
@@ -1117,6 +1332,60 @@ local function notifySessionReady(player: Player)
 	end
 end
 
+local function sheetNumber(key: string, fallback: number): number
+	local rows = TableData.rows("ConstDataSheet")
+	for _, row in rows do
+		if row.Key == key then
+			local value = tonumber(row.Value)
+			if value ~= nil and value == value and value > -math.huge and value < math.huge then
+				return value
+			end
+		end
+	end
+	return fallback
+end
+
+local function isLobbyFloor(player: Player): boolean
+	local floor = player:GetAttribute("ActiveDungeonFloor")
+	if type(floor) ~= "number" then
+		floor = player:GetAttribute("ActiveFloor")
+	end
+	return not (type(floor) == "number" and floor == floor and floor > 0 and floor < math.huge)
+end
+
+local function applyLobbySpawn(player: Player): boolean
+	if player.Parent == nil or not isLobbyFloor(player) then
+		return true
+	end
+	local cf = IdleLoopAdapter.getLobbyReturnCFrame(player.UserId)
+	if cf == nil then
+		return false
+	end
+	local character = player.Character
+	if character == nil then
+		return false
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return false
+	end
+	character:PivotTo(cf)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	return true
+end
+
+local function teleportToLobbySpawn(player: Player)
+	if applyLobbySpawn(player) then
+		return
+	end
+	task.defer(function()
+		if player.Parent ~= nil then
+			applyLobbySpawn(player)
+		end
+	end)
+end
+
 local function onPlayerAdded(player: Player)
 	if seen[player.UserId] then
 		return
@@ -1162,23 +1431,35 @@ local function onPlayerAdded(player: Player)
 		pvpEnabled = slotState.pvpEnabledByUser[player.UserId] == true,
 		activeWeaponType = DEFAULT_WEAPON,
 		offlineEarned = 0,
+		offlineElapsedSec = 0,
 		showOfflineUntil = 0,
+		offlineAcked = false,
 		visualSignature = nil,
 		visualConnections = {},
+		hatchConnections = {},
+		appliedPenLevel = nil,
+		appliedDummyLevel = nil,
+		pendingSpawnUid = nil,
+		pendingSpawnSlot = nil,
 		closed = false,
 	}
 	sessions[player.UserId] = session
-	local joined, offlineEarned = IdleSessionDomain.onJoin(profile, config, os.time(), idleBonuses(player.UserId))
+	local joined, offlineEarned, offlineElapsedSec =
+		IdleSessionDomain.onJoin(profile, config, os.time(), idleBonuses(player.UserId))
 	session.profile = joined
 	session.offlineEarned = offlineEarned
-	session.showOfflineUntil = if offlineEarned > 0 then os.clock() + 6 else 0
+	session.offlineElapsedSec = if type(offlineElapsedSec) == "number" then offlineElapsedSec else 0
+	session.showOfflineUntil = if offlineEarned > 0 then os.clock() + 30 else 0
 	setPvpEnabled(session, session.pvpEnabled and entryBlockReason(joined) == nil)
 	session.characterConn = player.CharacterAdded:Connect(function()
-		if not session.closed then
-			syncCarryVisual(session)
+		if session.closed then
+			return
 		end
+		syncCarryVisual(session)
+		teleportToLobbySpawn(player)
 	end)
 	syncCarryVisual(session)
+	teleportToLobbySpawn(player)
 	if document ~= nil then
 		pcall(function()
 			document:SetCache(joined)
@@ -1266,7 +1547,7 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		if config == nil then
 			return
 		end
-		local hatchedOk, nextProfile = IdleSessionDomain.hatchEgg(
+		local hatchedOk, nextProfile, monster, hatchedSlot = IdleSessionDomain.hatchEgg(
 			session.profile,
 			config,
 			if type(eggUid) == "string" then eggUid else nil,
@@ -1278,6 +1559,10 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 			end
 		)
 		if hatchedOk and type(nextProfile) == "table" then
+			if monster ~= nil and hatchedSlot ~= nil then
+				session.pendingSpawnUid = monster.uid
+				session.pendingSpawnSlot = hatchedSlot
+			end
 			commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
 		end
 	elseif action == "UpgradePen" then
@@ -1336,6 +1621,10 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 			commitProfile(session, nextOrReason)
 		end
 		feedback = { action = action, ok = ok, reason = if type(nextOrReason) == "string" then nextOrReason else nil }
+	elseif action == "AckOfflineReward" then
+		session.offlineAcked = true
+		session.offlineEarned = 0
+		session.offlineElapsedSec = 0
 	elseif action == "ExitDummyTrain" then
 		if session.profile.carryingCage ~= nil then
 			return
@@ -1374,7 +1663,24 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		local config = requireConfig()
 		local exitOffset = if config ~= nil then config.dummyAuto.exitOffsetRightStuds else 5
 		local exitPos = DummyAutoTrainRules.computeExitPosition(dummyPos, dummyFacing, exitOffset)
-		root.CFrame = CFrame.new(exitPos.x, root.Position.Y, exitPos.z)
+		local depthAttr = plot:GetAttribute("PlotDepth")
+		local depth = 0
+		if
+			type(depthAttr) == "number"
+			and depthAttr == depthAttr
+			and depthAttr > -math.huge
+			and depthAttr < math.huge
+		then
+			depth = depthAttr
+		end
+		local gate = plotPivot.Position + plotPivot.LookVector * (depth * 0.5)
+		local origin = Vector3.new(exitPos.x, root.Position.Y, exitPos.z)
+		local look = Vector3.new(gate.X, origin.Y, gate.Z)
+		if (look - origin).Magnitude < 1e-3 then
+			root.CFrame = CFrame.new(origin)
+		else
+			root.CFrame = CFrame.lookAt(origin, look)
+		end
 		root.AssemblyLinearVelocity = Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
 	elseif action == "DeployMonster" then
 		local uid = readUid(payload.monsterUid)
@@ -1584,6 +1890,7 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			DismantleMonsters = 0.25,
 			DismantleMonstersByGrade = 0.35,
 			ExitDummyTrain = 0.25,
+			AckOfflineReward = 0.25,
 			PlaceCarriedCage = 0.25,
 			StoreCarriedCage = 0.25,
 			PlaceStoredCage = 0.25,
@@ -1772,14 +2079,49 @@ function IdleLoopAdapter.startCarryCage(userId: number, eggId: number, sourceFlo
 	return true
 end
 
-function IdleLoopAdapter.getLobbyReturnPosition(userId: number): Vector3?
+function IdleLoopAdapter.getLobbyReturnCFrame(userId: number): CFrame?
 	local session = sessions[userId]
 	local slotIndex = if session ~= nil and not session.closed then session.slotIndex else nil
 	if slotIndex == nil then
 		return nil
 	end
-	local plot = LobbyWhiteboxAdapter.getPlot(slotIndex)
-	return if plot ~= nil then (plot:GetPivot() * CFrame.new(0, 4, -24)).Position else nil
+	local side = sheetNumber("LobbyPlotSideLength", 50)
+	local depth = sheetNumber("LobbyPlotDepth", side)
+	local layout: LobbyLayoutRules.LobbyLayoutConfig = {
+		maxPlayers = math.max(slotIndex, sheetNumber("LobbyMaxPlayers", 12)),
+		plotCenterDist = sheetNumber("LobbyPlotCenterDist", 155),
+		plotSideLength = side,
+		plotDepth = depth,
+		dummyOffset = sheetNumber("LobbyPlotDummyOffset", 59),
+		dummyLateralOffset = sheetNumber("LobbyPlotDummyLateralOffset", 12),
+		groundY = 0,
+	}
+	local plot: LobbyLayoutRules.PlotTransform? = nil
+	for _, candidate in LobbyLayoutRules.computeAllPlots(layout) do
+		if candidate.slotIndex == slotIndex then
+			plot = candidate
+			break
+		end
+	end
+	if plot == nil then
+		return nil
+	end
+	local exitOffset = if idleConfig ~= nil
+		then idleConfig.dummyAuto.exitOffsetRightStuds
+		else sheetNumber("DummyExitOffsetRightStuds", -10)
+	local spawn = LobbyLayoutRules.computeLobbySpawn(plot, depth, exitOffset)
+	local height = (layout.groundY or 0) + 4
+	local origin = Vector3.new(spawn.position.x, height, spawn.position.z)
+	local look = Vector3.new(spawn.lookTarget.x, height, spawn.lookTarget.z)
+	if (origin - look).Magnitude < 1e-3 then
+		return CFrame.new(origin)
+	end
+	return CFrame.lookAt(origin, look)
+end
+
+function IdleLoopAdapter.getLobbyReturnPosition(userId: number): Vector3?
+	local cf = IdleLoopAdapter.getLobbyReturnCFrame(userId)
+	return if cf ~= nil then cf.Position else nil
 end
 
 function IdleLoopAdapter.grantDroppedEgg(userId: number, eggId: number): boolean

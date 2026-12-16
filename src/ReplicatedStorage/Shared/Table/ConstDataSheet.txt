@@ -10,18 +10,18 @@ InputBufferWindowSec,0.2,number,Attack/dodge input buffer window before combo/re
 SoftAimMaxAngleDeg,30,number,Maximum cone half-angle for soft aim assist
 SoftAimMaxDist,18,number,Maximum distance in studs for soft aim assist
 BaseCritMultiplier,1.5,number,Default critical hit damage multiplier
-PenEggMaxQueue,4,number,Max concurrent incubating eggs in a player Pen
+PenEggMaxQueue,8,number,Max concurrent incubating eggs in a player Pen
 MasteryDamagePctPerPoint,1,number,Weapon damage bonus percent per 1 Mastery point
 BaseDodgeCooldownSec,1.2,number,Base cooldown in seconds for LeftShift dodge roll
 DodgeIFrameStartSec,0.05,number,Time after dodge start when invulnerability frames open
 DodgeIFrameEndSec,0.32,number,Time after dodge start when invulnerability frames close
 DodgeDurationSec,0.45,number,Total dodge roll duration before returning to Idle
 DodgeMoveDist,11,number,Distance in studs traveled during a dodge roll
-LobbyPlotCenterDist,130,number,"Distance in studs from lobby origin (0,0) to each player plot center"
-LobbyPlotSideLength,50,number,Side length in studs of each square player plot (Pen area)
-LobbyPlotDummyOffset,34,number,"Distance in studs from player plot center toward (0,0) to Training Dummy"
+LobbyPlotCenterDist,155,number,"Distance in studs from lobby origin (0,0) to each rectangular plot center (keeps front gate at 105 studs)"
+LobbyPlotSideLength,50,number,Front width in studs of each player plot (Pen width)
+LobbyPlotDummyOffset,59,number,"Distance in studs from plot center toward (0,0) to Training Dummy (155 - 59 = 96, 9 studs in front of gate)"
 DummyAutoRadiusStuds,6,number,Auto-training trigger radius in studs around Training Dummy
-DummyExitOffsetRightStuds,8,number,Rightward exit offset in studs on Space exit from Dummy training
+DummyExitOffsetRightStuds,-10,number,"Signed offset along plot local +X from Training Dummy on exit (negative = viewer-right / gate side, local x = +2)"
 DummyAutoAttackIntervalSec,0.85,number,Seconds between automatic Training Dummy strikes
 CageCarryAutoReturnDelaySec,2.5,number,Seconds before auto-returning to 1F Lobby while carrying a Boss Capture Cage
 CageInventoryMaxSlots,20,number,Max Capture Cages stored in cageInventory before Dungeon/PVP entry lock
@@ -49,3 +49,9 @@ EliteEquipDropCount,1,number,Guaranteed equipment drops rolled for each Elite fi
 BuffShrineDurationSec,60,number,Seconds a Right-lane Buff Shrine party buff lasts
 BuffShrineAtkBonus,0.25,number,Attack bonus fraction granted by a Buff Shrine
 BuffShrineMoveSpeedBonus,0.2,number,Move speed bonus fraction granted by a Buff Shrine
+LobbyPlotDepth,100,number,"Radial depth in studs of each player plot (2x width, back wall at 205 studs)"
+LobbyPlotDummyLateralOffset,12,number,Lateral offset along plot local +X (viewer-left of gate) in studs for Training Dummy
+LobbyOwnerAvatarHeightY,24.75,number,Height in studs of OwnerAvatarAnchor above PlotGround (1.5x original 16.5)
+DummyAutoOrbitSpeedDegPerSec,45,number,Clockwise angular orbit speed in degrees/sec around Training Dummy during auto-train
+DummyAutoOrbitRadiusStuds,4.5,number,Common orbit radius in studs around Training Dummy for all weapons during auto-train
+DummyAutoMasteryTickSec,1,number,Fixed interval in seconds for silent Mastery accrual and UI popup during auto-train

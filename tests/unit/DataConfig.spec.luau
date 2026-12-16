@@ -217,4 +217,42 @@ return function(t: any)
 			weapon.affixes = "none"
 		end))
 	end)
+
+	t.test("accepts cage slotIndex 1 through 8 and legacy nil, and rejects invalid slots", function()
+		local function withSlot(slotIndex: any, omit: boolean?): any
+			local profile = freshProfile()
+			local egg: any = {
+				uid = "egg-1",
+				eggId = 501,
+				placedAt = 10,
+				hatchReadyAt = 40,
+			}
+			if omit ~= true then
+				egg.slotIndex = slotIndex
+			end
+			profile.penEggs = { egg }
+			return profile
+		end
+
+		assert.truthy(DataConfig.check(withSlot(nil, true)))
+		assert.truthy(DataConfig.check(withSlot(nil, false)))
+		for slot = 1, 8 do
+			assert.truthy(DataConfig.check(withSlot(slot)), "slot " .. tostring(slot))
+		end
+		assert.falsy(DataConfig.check(withSlot(0)))
+		assert.falsy(DataConfig.check(withSlot(9)))
+		assert.falsy(DataConfig.check(withSlot(1.5)))
+		assert.falsy(DataConfig.check(withSlot(0 / 0)))
+
+		local legacy = freshProfile()
+		legacy.schemaVersion = 1
+		legacy.penEggs = {
+			{ uid = "egg-keep", eggId = 501, placedAt = 3, hatchReadyAt = 9, slotIndex = 6 },
+		}
+		local migrated = DataConfig.migrations[4].migrate(DataConfig.migrations[1].migrate(legacy))
+		assert.equal(migrated.penEggs[1].uid, "egg-keep")
+		assert.equal(migrated.penEggs[1].slotIndex, 6)
+		assert.equal(legacy.penEggs[1].slotIndex, 6)
+		assert.truthy(DataConfig.check(migrated))
+	end)
 end

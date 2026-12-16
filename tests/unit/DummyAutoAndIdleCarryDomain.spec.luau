@@ -212,15 +212,16 @@ return function(t: any)
 		assert.equal(reentered.entered, true)
 
 		local jumped = DummyAutoTrainRules.exitByJump(burst.state, dummyPos, { x = 0, z = -1 }, 10, autoConfig)
+		assert.equal(autoConfig.reentryCooldownSec, 1)
 		assert.equal(jumped.exited, true)
 		assert.equal(jumped.state.isTraining, false)
 		assert.equal(jumped.state.attackTimerSec, 0)
 		assert.equal(jumped.state.hitsTriggered, 2)
-		near(jumped.state.cooldownUntilSec, 10.6)
+		assert.equal(jumped.state.cooldownUntilSec, 10 + autoConfig.reentryCooldownSec)
 		assert.equal(jumped.exitPosition.x, dummyPos.x + 5)
 		assert.equal(jumped.exitPosition.y, dummyPos.y)
 		assert.equal(jumped.exitPosition.z, dummyPos.z)
-		assert.equal(DummyAutoTrainRules.isInsideZone(jumped.exitPosition, dummyPos, 5), false)
+		assert.equal(DummyAutoTrainRules.isInsideZone(jumped.exitPosition, dummyPos, autoConfig.autoRadiusStuds), false)
 		assert.equal(burst.state.isTraining, true)
 
 		local idleJump = DummyAutoTrainRules.exitByJump(idle, dummyPos, { x = 0, z = -1 }, 10, autoConfig)
@@ -279,13 +280,28 @@ return function(t: any)
 			config.dummyAuto.attackIntervalSec,
 			constOrFallback(tables.consts, "DummyAutoAttackIntervalSec", 0.85)
 		)
-		assert.equal(config.dummyAuto.reentryCooldownSec, 0.6)
+		assert.equal(config.dummyAuto.reentryCooldownSec, 1)
+		assert.equal(
+			config.dummyAuto.orbitSpeedDegPerSec,
+			constOrFallback(tables.consts, "DummyAutoOrbitSpeedDegPerSec", 45)
+		)
+		assert.equal(
+			config.dummyAuto.orbitRadiusStuds,
+			constOrFallback(tables.consts, "DummyAutoOrbitRadiusStuds", 4.5)
+		)
+		assert.equal(config.dummyAuto.masteryTickSec, constOrFallback(tables.consts, "DummyAutoMasteryTickSec", 1))
+		assert.equal(config.dummyAuto.masteryTickSec, 1)
 		assert.equal(config.cageInventoryMaxSlots, 20)
 		assert.equal(config.monsterDismantleGoldSec, 120)
 
 		local perHit = config.mastery.dummyLevels[1].masteryPerHit
+		local masteryTick = DummyAutoTrainRules.resolveMasteryTickSec(config.dummyAuto)
 		local snapshot = IdleSessionDomain.buildSnapshot(DataConfig.default, config, 0, false, "Greatsword", nil)
-		near(snapshot.dummyMasteryPerSec, perHit / config.dummyAuto.attackIntervalSec)
+		near(snapshot.dummyMasteryPerSec, perHit / masteryTick)
+		for _, weaponName in { "Hammer", "DualBlades", "Staff" } do
+			local weaponSnap = IdleSessionDomain.buildSnapshot(DataConfig.default, config, 0, false, weaponName, nil)
+			near(weaponSnap.dummyMasteryPerSec, snapshot.dummyMasteryPerSec)
+		end
 		assert.equal(snapshot.carryingCage, nil)
 		assert.equal(#snapshot.cageInventory, 0)
 		assert.equal(snapshot.cageInventoryMaxSlots, config.cageInventoryMaxSlots)
@@ -315,9 +331,12 @@ return function(t: any)
 		assert.equal(tuned.dummyAuto.autoRadiusStuds, 8)
 		assert.equal(tuned.dummyAuto.exitOffsetRightStuds, 6)
 		assert.equal(tuned.dummyAuto.attackIntervalSec, 2)
-		assert.equal(tuned.dummyAuto.reentryCooldownSec, 0.6)
+		assert.equal(tuned.dummyAuto.reentryCooldownSec, 1)
+		assert.equal(tuned.dummyAuto.masteryTickSec, 1)
 		local tunedSnap = IdleSessionDomain.buildSnapshot(DataConfig.default, tuned, 0, false, "Staff", nil)
-		near(tunedSnap.dummyMasteryPerSec, perHit / 2)
+		near(tunedSnap.dummyMasteryPerSec, perHit / DummyAutoTrainRules.resolveMasteryTickSec(tuned.dummyAuto))
+		local tunedSword = IdleSessionDomain.buildSnapshot(DataConfig.default, tuned, 0, false, "Greatsword", nil)
+		near(tunedSword.dummyMasteryPerSec, tunedSnap.dummyMasteryPerSec)
 
 		local hunter = profile()
 		hunter.gold = 15
@@ -332,6 +351,98 @@ return function(t: any)
 		near(dismantled.gold, BigNumberRules.add(15, gained))
 		assert.equal(hunter.gold, 15)
 		assert.equal(#hunter.monsterInventory, 1)
+	end)
+
+	t.test("orbits clockwise inside the auto radius and leaves only on Space", function()
+		local origin = { x = 0, y = 3, z = 0 }
+		local radius = 4.5
+		local east = DummyAutoTrainRules.computeOrbitPosition(origin, 0, radius)
+		local south = DummyAutoTrainRules.computeOrbitPosition(origin, math.pi / 2, radius)
+		local west = DummyAutoTrainRules.computeOrbitPosition(origin, math.pi, radius)
+		local north = DummyAutoTrainRules.computeOrbitPosition(origin, math.pi * 1.5, radius)
+		near(east.x, radius)
+		near(east.z, 0)
+		near(south.x, 0)
+		near(south.z, radius)
+		near(west.x, -radius)
+		near(west.z, 0)
+		near(north.x, 0)
+		near(north.z, -radius)
+		assert.equal(east.y, origin.y)
+
+		local turned = DummyAutoTrainRules.stepOrbitAngle(0, 0.5, 90)
+		near(turned, math.rad(45))
+		local heldAngle = DummyAutoTrainRules.stepOrbitAngle(0.4, -1, 45)
+		assert.equal(heldAngle, 0.4)
+		local nanAngle = DummyAutoTrainRules.stepOrbitAngle(0.2, 0 / 0, 45)
+		assert.equal(nanAngle, 0.2)
+
+		local wide = DummyAutoTrainRules.resolveOrbitRadius({
+			autoRadiusStuds = 6,
+			exitOffsetRightStuds = 8,
+			attackIntervalSec = 0.85,
+			reentryCooldownSec = 0.6,
+			orbitRadiusStuds = 20,
+		})
+		near(wide, 5.5)
+		local fitted = DummyAutoTrainRules.resolveOrbitRadius({
+			autoRadiusStuds = 6,
+			exitOffsetRightStuds = 8,
+			attackIntervalSec = 0.85,
+			reentryCooldownSec = 0.6,
+			orbitRadiusStuds = 4.5,
+		})
+		near(fitted, 4.5)
+		local tight = DummyAutoTrainRules.resolveOrbitRadius({
+			autoRadiusStuds = 2,
+			exitOffsetRightStuds = 8,
+			attackIntervalSec = 0.85,
+			reentryCooldownSec = 0.6,
+			orbitRadiusStuds = 4.5,
+		})
+		near(tight, 1.5)
+		assert.truthy(wide < 6)
+		assert.truthy(fitted < 6)
+		assert.truthy(tight < 2)
+
+		local locked = {
+			autoRadiusStuds = 6,
+			exitOffsetRightStuds = 8,
+			attackIntervalSec = 0.2,
+			reentryCooldownSec = 0.6,
+			lockPositionWhileTraining = true,
+			orbitSpeedDegPerSec = 90,
+			orbitRadiusStuds = 4.5,
+			masteryTickSec = 1,
+		}
+		local approach = { x = dummyPos.x + 3, y = dummyPos.y, z = dummyPos.z }
+		local entered = DummyAutoTrainRules.step(DummyAutoTrainRules.createState(), approach, dummyPos, 0, 0, locked)
+		assert.equal(entered.entered, true)
+		assert.equal(entered.hitCount, 0)
+		near(entered.state.orbitAngleRad, math.atan2(0, 3))
+
+		local outside = { x = dummyPos.x + 40, y = dummyPos.y, z = dummyPos.z + 40 }
+		local still = DummyAutoTrainRules.step(entered.state, outside, dummyPos, 0.5, 1, locked)
+		assert.equal(still.state.isTraining, true)
+		assert.equal(still.hitCount, 0)
+		near(still.state.orbitAngleRad, math.rad(45))
+		local ticked = DummyAutoTrainRules.step(still.state, outside, dummyPos, 0.5, 1.5, locked)
+		assert.equal(ticked.state.isTraining, true)
+		assert.equal(ticked.hitCount, 1)
+		near(ticked.state.attackTimerSec, 0)
+
+		local jumped = DummyAutoTrainRules.exitByJump(ticked.state, dummyPos, { x = 0, z = -1 }, 2, locked)
+		assert.equal(jumped.exited, true)
+		assert.equal(jumped.state.isTraining, false)
+		assert.equal(DummyAutoTrainRules.isInsideZone(jumped.exitPosition, dummyPos, locked.autoRadiusStuds), false)
+
+		local perHit = config.mastery.dummyLevels[1].masteryPerHit
+		local fastInterval = DummyAutoTrainRules.computeMasteryPerSec(perHit, 0.2)
+		local silent = DummyAutoTrainRules.computeMasteryPerSec(perHit, 1)
+		assert.truthy(fastInterval > silent)
+		near(silent, perHit)
+		assert.equal(DummyAutoTrainRules.resolveMasteryTickSec(locked), 1)
+		assert.equal(DummyAutoTrainRules.resolveMasteryTickSec(autoConfig), autoConfig.attackIntervalSec)
 	end)
 
 	t.test("starts a carry that blocks dungeon and pvp until the cage is stored or placed", function()
@@ -443,7 +554,8 @@ return function(t: any)
 		assert.truthy(carrySnap.cageInventory ~= carrying.cageInventory)
 		near(
 			carrySnap.dummyMasteryPerSec,
-			config.mastery.dummyLevels[carrying.dummyLevel].masteryPerHit / config.dummyAuto.attackIntervalSec
+			config.mastery.dummyLevels[carrying.dummyLevel].masteryPerHit
+				/ DummyAutoTrainRules.resolveMasteryTickSec(config.dummyAuto)
 		)
 		local packedSnap = IdleSessionDomain.buildSnapshot(packed, config, 40, true, "Staff", nil)
 		assert.equal(packedSnap.entryBlockReason, "CageInventoryFull")

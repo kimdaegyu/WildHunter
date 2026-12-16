@@ -39,19 +39,26 @@ return function(t: any)
 			assert.near(dotTowardOrigin(plot.plotCenter, plot.dummyFacing), 1, 1e-9)
 			assert.equal(plot.dummyFacing.x, plot.facingToOrigin.x)
 			assert.equal(plot.dummyFacing.z, plot.facingToOrigin.z)
-			assert.equal(#plot.eggLocalOffsets, 4)
+			assert.equal(plot.penInnerHalfWidth, 19)
+			assert.equal(plot.penInnerHalfDepth, 19)
+			assert.equal(#plot.eggLocalOffsets, 8)
 			local seen: { [string]: boolean } = {}
+			local previousZ = -math.huge
 			for _, offset in plot.eggLocalOffsets do
+				assert.near(offset.x, -18.5)
 				assert.truthy(math.abs(offset.x) < plot.penInnerHalfSize)
 				assert.truthy(math.abs(offset.z) < plot.penInnerHalfSize)
-				assert.truthy(offset.z > 0)
+				assert.truthy(offset.z > previousZ)
+				previousZ = offset.z
 				seen[string.format("%.3f,%.3f", offset.x, offset.z)] = true
 			end
 			local unique = 0
 			for _ in seen do
 				unique += 1
 			end
-			assert.equal(unique, 4)
+			assert.equal(unique, 8)
+			assert.near(plot.eggLocalOffsets[1].z, -14)
+			assert.near(plot.eggLocalOffsets[8].z, 14)
 		end
 
 		local raised = LobbyLayoutRules.computeAllPlots({
@@ -63,6 +70,68 @@ return function(t: any)
 		})
 		assert.equal(raised[1].plotCenter.y, 5)
 		assert.equal(raised[1].dummyPos.y, 5)
+	end)
+
+	t.test("places a 50x100 pen with a left-shifted dummy, 8 wall cages, and a gate-facing spawn", function()
+		local expanded = {
+			maxPlayers = 12,
+			plotCenterDist = 155,
+			plotSideLength = 50,
+			plotDepth = 100,
+			dummyOffset = 59,
+			dummyLateralOffset = 12,
+			eggSlotCount = 8,
+			groundY = 0,
+		}
+		local plots = LobbyLayoutRules.computeAllPlots(expanded)
+		assert.equal(#plots, 12)
+		assert.truthy(LobbyLayoutRules.checkPlotsNonOverlapping(plots, 50, 100))
+		assert.truthy(LobbyLayoutRules.checkPlotsNonOverlapping(plots, 54, 100))
+		assert.falsy(LobbyLayoutRules.checkPlotsNonOverlapping(plots, 55, 100))
+		assert.falsy(LobbyLayoutRules.checkPlotsNonOverlapping({ plots[1], plots[1] }, 50, 100))
+		assert.falsy(LobbyLayoutRules.checkPlotsNonOverlapping(plots, 50, 0 / 0))
+
+		local expectedZ = { -42, -30, -18, -6, 6, 18, 30, 42 }
+		for _, plot in plots do
+			assert.equal(plot.penInnerHalfSize, 22)
+			assert.equal(plot.penInnerHalfWidth, 22)
+			assert.equal(plot.penInnerHalfDepth, 47)
+			assert.equal(#plot.eggLocalOffsets, 8)
+			local rightX = -plot.facingToOrigin.z
+			local rightZ = plot.facingToOrigin.x
+			local radialX = plot.dummyPos.x - plot.plotCenter.x
+			local radialZ = plot.dummyPos.z - plot.plotCenter.z
+			assert.near(radialX * plot.facingToOrigin.x + radialZ * plot.facingToOrigin.z, 59, 1e-6)
+			assert.near(radialX * rightX + radialZ * rightZ, 12, 1e-6)
+			for index, offset in plot.eggLocalOffsets do
+				assert.near(offset.x, -21.5)
+				assert.near(offset.z, expectedZ[index])
+			end
+
+			local spawn = LobbyLayoutRules.computeLobbySpawn(plot, 100, -8)
+			local spawnX = spawn.position.x - plot.plotCenter.x
+			local spawnZ = spawn.position.z - plot.plotCenter.z
+			local lookX = spawn.lookTarget.x - plot.plotCenter.x
+			local lookZ = spawn.lookTarget.z - plot.plotCenter.z
+			assert.near(spawnX * rightX + spawnZ * rightZ, 4, 1e-6)
+			assert.near(spawnX * plot.facingToOrigin.x + spawnZ * plot.facingToOrigin.z, 59, 1e-6)
+			assert.near(lookX * rightX + lookZ * rightZ, 0, 1e-6)
+			assert.near(lookX * plot.facingToOrigin.x + lookZ * plot.facingToOrigin.z, 50, 1e-6)
+			local intoX = spawn.lookTarget.x - spawn.position.x
+			local intoZ = spawn.lookTarget.z - spawn.position.z
+			assert.truthy(intoX * plot.facingToOrigin.x + intoZ * plot.facingToOrigin.z < 0)
+		end
+
+		local first = plots[1]
+		assert.near(first.plotCenter.x, 155)
+		assert.near(first.plotCenter.z, 0)
+		assert.near(first.dummyPos.x, 96)
+		assert.near(first.dummyPos.z, -12)
+		local spawn = LobbyLayoutRules.computeLobbySpawn(first, 100, -8)
+		assert.near(spawn.position.x, 96)
+		assert.near(spawn.position.z, -4)
+		assert.near(spawn.lookTarget.x, 105)
+		assert.near(spawn.lookTarget.z, 0)
 	end)
 
 	t.test("rejects overlapping plots and a duplicated center", function()

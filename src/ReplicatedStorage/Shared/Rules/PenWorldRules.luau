@@ -112,6 +112,33 @@ function PenWorldRules.defaultWanderConfig(): WanderConfig
 	return table.clone(DEFAULT_WANDER)
 end
 
+function PenWorldRules.formatRemainingTime(remainingSec: number): string
+	if
+		type(remainingSec) ~= "number"
+		or remainingSec ~= remainingSec
+		or remainingSec <= 0
+		or remainingSec >= math.huge
+	then
+		return ""
+	end
+	local total = math.ceil(remainingSec)
+	if total ~= total or total <= 0 or total >= math.huge then
+		return ""
+	end
+	if total >= 3600 then
+		local hours = math.floor(total / 3600)
+		local minutes = math.floor((total % 3600) / 60)
+		local seconds = total % 60
+		return string.format("%d:%02d:%02d", hours, minutes, seconds)
+	end
+	if total >= 60 then
+		local minutes = math.floor(total / 60)
+		local seconds = total % 60
+		return string.format("%d:%02d", minutes, seconds)
+	end
+	return string.format("%ds", total)
+end
+
 function PenWorldRules.resolvePenTier(penLevel: number, explicitPrefabName: string?): PenTierVisual
 	local level = math.max(1, math.floor(finiteOr(penLevel, 1)))
 	local tier = math.min(5, math.floor((level - 1) / 2) + 1)

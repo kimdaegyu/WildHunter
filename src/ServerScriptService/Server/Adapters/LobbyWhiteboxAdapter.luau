@@ -38,7 +38,6 @@ local PORTAL_RADIUS = 16
 
 local PLAZA_COLOR = Color3.fromRGB(86, 92, 102)
 local GROUND_COLOR = Color3.fromRGB(106, 138, 78)
-local SIGN_COLOR = Color3.fromRGB(92, 64, 42)
 local NEST_COLOR = Color3.fromRGB(214, 196, 150)
 local DUMMY_COLOR = Color3.fromRGB(186, 150, 96)
 local PORTAL_COLOR = Color3.fromRGB(88, 196, 255)
@@ -57,7 +56,25 @@ local CITADEL_RUNE = Color3.fromRGB(239, 68, 68)
 
 local DUMMY_VISUAL_NAME = "DummyPrefabVisual"
 local DUMMY_PREFAB_ATTRIBUTE = "DummyPrefabName"
-local DUMMY_WHITEBOX_PARTS = { "Post", "Body", "Head" }
+local DUMMY_WHITEBOX_PARTS = {
+	"Post",
+	"HumanoidRootPart",
+	"LowerTorso",
+	"UpperTorso",
+	"Head",
+	"LeftUpperArm",
+	"LeftLowerArm",
+	"LeftHand",
+	"RightUpperArm",
+	"RightLowerArm",
+	"RightHand",
+	"LeftUpperLeg",
+	"LeftLowerLeg",
+	"LeftFoot",
+	"RightUpperLeg",
+	"RightLowerLeg",
+	"RightFoot",
+}
 local DUMMY_WHITEBOX_ALPHA_ATTRIBUTE = "WhiteboxTransparency"
 
 local plotsBySlot: { [number]: Model } = {}
@@ -130,21 +147,22 @@ local function fenceGateWidth(side: number): number
 	return math.clamp(side * 0.28, 4, side * 0.5)
 end
 
-local function buildWhiteboxFenceTier(side: number, tier: number): Model
+local function buildWhiteboxFenceTier(width: number, depth: number, tier: number): Model
 	local assembly = Instance.new("Model")
 	assembly.Name = FENCE_ASSEMBLY_NAME
 	assembly.WorldPivot = CFrame.new()
 
 	local style = FENCE_TIERS[tier]
-	local half = side / 2
+	local halfX = width / 2
+	local halfZ = depth / 2
 	local thick = WALL_THICKNESS
 	local height = style.height
-	local gateWidth = fenceGateWidth(side)
-	local segment = (side - gateWidth) / 2
+	local gateWidth = fenceGateWidth(width)
+	local segment = (width - gateWidth) / 2
 	local segmentX = (gateWidth + segment) / 2
-	local edge = half - thick / 2
-	-- Leave the stable OwnerSign face clear of taller gate beams and front trim.
-	local frontZ = -edge + (if tier > 1 then 0.5 else 0)
+	local edgeX = halfX - thick / 2
+	local edgeZ = halfZ - thick / 2
+	local frontZ = -edgeZ + (if tier > 1 then 0.5 else 0)
 
 	local function addFence(
 		name: string,
@@ -165,13 +183,13 @@ local function buildWhiteboxFenceTier(side: number, tier: number): Model
 		})
 	end
 
-	local function addWall(name: string, x: number, z: number, width: number, depth: number)
-		addFence(name, Vector3.new(width, height, depth), Vector3.new(x, height / 2, z))
+	local function addWall(name: string, x: number, z: number, spanX: number, spanZ: number)
+		addFence(name, Vector3.new(spanX, height, spanZ), Vector3.new(x, height / 2, z))
 		if tier == 2 then
 			local trimSize = Vector3.new(
-				width + (if width == thick then 0.3 else 0),
+				spanX + (if spanX == thick then 0.3 else 0),
 				0.32,
-				depth + (if depth == thick then 0.3 else 0)
+				spanZ + (if spanZ == thick then 0.3 else 0)
 			)
 			addFence(
 				name .. "LowerTrim",
@@ -192,9 +210,9 @@ local function buildWhiteboxFenceTier(side: number, tier: number): Model
 		end
 	end
 
-	addWall("FenceBack", 0, edge, side, thick)
-	addWall("FenceLeft", -edge, 0, thick, side)
-	addWall("FenceRight", edge, 0, thick, side)
+	addWall("FenceBack", 0, edgeZ, width, thick)
+	addWall("FenceLeft", -edgeX, 0, thick, depth)
+	addWall("FenceRight", edgeX, 0, thick, depth)
 	addWall("FenceFrontLeft", -segmentX, frontZ, segment, thick)
 	addWall("FenceFrontRight", segmentX, frontZ, segment, thick)
 
@@ -215,9 +233,10 @@ local function buildWhiteboxFenceTier(side: number, tier: number): Model
 	if tier >= 2 then
 		local pillarWidth = if tier == 2 then 2.2 elseif tier == 3 then 3.2 elseif tier == 4 then 2.8 else 4
 		local pillarHeight = height + (if tier >= 3 then 1.6 else 0.6)
-		local corner = half - pillarWidth / 2 - 0.28
-		for _, x in { -corner, corner } do
-			for _, z in { -corner, corner } do
+		local cornerX = halfX - pillarWidth / 2 - 0.28
+		local cornerZ = halfZ - pillarWidth / 2 - 0.28
+		for _, x in { -cornerX, cornerX } do
+			for _, z in { -cornerZ, cornerZ } do
 				addFence(
 					"CornerPillar",
 					Vector3.new(pillarWidth, pillarHeight, pillarWidth),
@@ -304,55 +323,15 @@ local function addLocalizedBillboard(
 	gui.Parent = parent
 end
 
-local function addOwnerGuis(sign: BasePart)
-	local surface = Instance.new("SurfaceGui")
-	surface.Name = "OwnerSurface"
-	surface.Face = Enum.NormalId.Front
-	surface.CanvasSize = Vector2.new(320, 120)
-	surface.Parent = sign
-
-	local surfaceLabel = Instance.new("TextLabel")
-	surfaceLabel.Name = "OwnerName"
-	surfaceLabel.BackgroundTransparency = 0.35
-	surfaceLabel.BackgroundColor3 = Color3.fromRGB(32, 24, 18)
-	surfaceLabel.Size = UDim2.fromScale(1, 1)
-	surfaceLabel.Font = Enum.Font.GothamBold
-	surfaceLabel.TextScaled = true
-	surfaceLabel.TextColor3 = Color3.fromRGB(255, 244, 220)
-	surfaceLabel.Text = ""
-	surfaceLabel.Parent = surface
-
-	local billboard = Instance.new("BillboardGui")
-	billboard.Name = "OwnerBillboard"
-	billboard.Size = UDim2.fromScale(7.5, 1.6)
-	billboard.StudsOffset = Vector3.new(0, 2.2, 0)
-	billboard.MaxDistance = 80
-	billboard.Parent = sign
-
-	local billboardLabel = Instance.new("TextLabel")
-	billboardLabel.Name = "OwnerName"
-	billboardLabel.BackgroundTransparency = 1
-	billboardLabel.Size = UDim2.fromScale(1, 1)
-	billboardLabel.Font = Enum.Font.GothamBold
-	billboardLabel.TextScaled = true
-	billboardLabel.TextColor3 = Color3.fromRGB(255, 244, 220)
-	billboardLabel.TextStrokeTransparency = 0.45
-	billboardLabel.Text = ""
-	billboardLabel.Parent = billboard
-
-	local constraint = Instance.new("UITextSizeConstraint")
-	constraint.MaxTextSize = 32
-	constraint.Parent = billboardLabel
-end
-
-local function buildTrainingDummy(model: Model, dummyOffset: number)
+local function buildTrainingDummy(model: Model, dummyOffset: number, lateral: number)
 	local dummy = Instance.new("Model")
 	dummy.Name = "TrainingDummy"
+	local origin = CFrame.new(lateral, 3, -dummyOffset)
 
 	local root = makePart({
 		name = "HumanoidRootPart",
 		size = Vector3.new(2, 2, 1),
-		cframe = CFrame.new(0, 3, -dummyOffset),
+		cframe = origin,
 		color = DUMMY_COLOR,
 		parent = dummy,
 		transparency = 1,
@@ -360,80 +339,148 @@ local function buildTrainingDummy(model: Model, dummyOffset: number)
 	})
 	dummy.PrimaryPart = root
 	addAttachment(root, "DummyAnchor", Vector3.new(0, 0, 0))
+	addAttachment(root, "DummyUpgradeAnchor", Vector3.new(0, 5.4, 0))
 
 	makePart({
 		name = "Post",
-		size = Vector3.new(1.2, 1.6, 1.2),
-		cframe = CFrame.new(0, 0.8, -dummyOffset),
+		size = Vector3.new(1.6, 0.45, 1.6),
+		cframe = CFrame.new(lateral, 0.225, -dummyOffset),
 		color = DUMMY_COLOR,
 		material = Enum.Material.Wood,
 		parent = dummy,
 		canCollide = false,
 	})
-	makePart({
-		name = "Body",
-		size = Vector3.new(2.4, 3.2, 1.4),
-		cframe = CFrame.new(0, 3.2, -dummyOffset),
-		color = DUMMY_COLOR,
-		material = Enum.Material.Wood,
-		parent = dummy,
-		canCollide = false,
-	})
-	local head = makePart({
-		name = "Head",
-		size = Vector3.new(1.6, 1.6, 1.6),
-		cframe = CFrame.new(0, 5.4, -dummyOffset),
-		color = DUMMY_COLOR,
-		material = Enum.Material.Wood,
-		shape = Enum.PartType.Ball,
-		parent = dummy,
-		canCollide = false,
-	})
-	addLocalizedBillboard(head, "DummyName", LocalizationKeys.Lobby_TrainingDummy_Name, Vector3.new(0, 1.6, 0))
+
+	local parts: { [string]: BasePart } = {
+		HumanoidRootPart = root,
+	}
+	local function addLimb(name: string, size: Vector3, offset: Vector3, shape: Enum.PartType?)
+		local part = Instance.new("Part")
+		part.Name = name
+		part.Size = size
+		part.CFrame = origin * CFrame.new(offset)
+		part.Color = DUMMY_COLOR
+		part.Material = Enum.Material.Wood
+		part.TopSurface = Enum.SurfaceType.Smooth
+		part.BottomSurface = Enum.SurfaceType.Smooth
+		part.Anchored = true
+		part.CanCollide = false
+		part.Massless = true
+		if shape ~= nil then
+			part.Shape = shape
+		end
+		part.Parent = dummy
+		parts[name] = part
+	end
+
+	addLimb("LowerTorso", Vector3.new(1.6, 0.7, 0.9), Vector3.new(0, -0.15, 0), nil)
+	addLimb("UpperTorso", Vector3.new(1.8, 1.15, 1), Vector3.new(0, 0.8, 0), nil)
+	addLimb("Head", Vector3.new(1.3, 1.3, 1.3), Vector3.new(0, 1.9, 0), Enum.PartType.Ball)
+	addLimb("LeftUpperArm", Vector3.new(0.55, 1.05, 0.55), Vector3.new(-1.15, 0.9, 0), nil)
+	addLimb("LeftLowerArm", Vector3.new(0.5, 0.95, 0.5), Vector3.new(-1.15, -0.1, 0), nil)
+	addLimb("LeftHand", Vector3.new(0.45, 0.35, 0.55), Vector3.new(-1.15, -0.72, 0), nil)
+	addLimb("RightUpperArm", Vector3.new(0.55, 1.05, 0.55), Vector3.new(1.15, 0.9, 0), nil)
+	addLimb("RightLowerArm", Vector3.new(0.5, 0.95, 0.5), Vector3.new(1.15, -0.1, 0), nil)
+	addLimb("RightHand", Vector3.new(0.45, 0.35, 0.55), Vector3.new(1.15, -0.72, 0), nil)
+	addLimb("LeftUpperLeg", Vector3.new(0.6, 1.15, 0.6), Vector3.new(-0.42, -1.05, 0), nil)
+	addLimb("LeftLowerLeg", Vector3.new(0.55, 1.05, 0.55), Vector3.new(-0.42, -2.1, 0), nil)
+	addLimb("LeftFoot", Vector3.new(0.55, 0.3, 0.9), Vector3.new(-0.42, -2.72, 0.12), nil)
+	addLimb("RightUpperLeg", Vector3.new(0.6, 1.15, 0.6), Vector3.new(0.42, -1.05, 0), nil)
+	addLimb("RightLowerLeg", Vector3.new(0.55, 1.05, 0.55), Vector3.new(0.42, -2.1, 0), nil)
+	addLimb("RightFoot", Vector3.new(0.55, 0.3, 0.9), Vector3.new(0.42, -2.72, 0.12), nil)
+
+	local function bindMotor(name: string, part0Name: string, part1Name: string)
+		local part0 = parts[part0Name]
+		local part1 = parts[part1Name]
+		local joint = Instance.new("Motor6D")
+		joint.Name = name
+		joint.Part0 = part0
+		joint.Part1 = part1
+		joint.C0 = part0.CFrame:ToObjectSpace(part1.CFrame)
+		joint.C1 = CFrame.identity
+		joint.Parent = part0
+	end
+
+	bindMotor("Root", "HumanoidRootPart", "LowerTorso")
+	bindMotor("Waist", "LowerTorso", "UpperTorso")
+	bindMotor("Neck", "UpperTorso", "Head")
+	bindMotor("LeftShoulder", "UpperTorso", "LeftUpperArm")
+	bindMotor("LeftElbow", "LeftUpperArm", "LeftLowerArm")
+	bindMotor("LeftWrist", "LeftLowerArm", "LeftHand")
+	bindMotor("RightShoulder", "UpperTorso", "RightUpperArm")
+	bindMotor("RightElbow", "RightUpperArm", "RightLowerArm")
+	bindMotor("RightWrist", "RightLowerArm", "RightHand")
+	bindMotor("LeftHip", "LowerTorso", "LeftUpperLeg")
+	bindMotor("LeftKnee", "LeftUpperLeg", "LeftLowerLeg")
+	bindMotor("LeftAnkle", "LeftLowerLeg", "LeftFoot")
+	bindMotor("RightHip", "LowerTorso", "RightUpperLeg")
+	bindMotor("RightKnee", "RightUpperLeg", "RightLowerLeg")
+	bindMotor("RightAnkle", "RightLowerLeg", "RightFoot")
+
+	for name, part in parts do
+		if name ~= "HumanoidRootPart" then
+			part.Anchored = false
+		end
+	end
+
+	local animController = Instance.new("AnimationController")
+	animController.Name = "AnimationController"
+	animController.Parent = dummy
+	local animator = Instance.new("Animator")
+	animator.Parent = animController
+
 	dummy.Parent = model
 end
 
 local function buildWhiteboxTemplate(
 	config: LobbyLayoutRules.LobbyLayoutConfig,
 	eggOffsets: { LobbyLayoutRules.Vec2 },
-	autoRadius: number
+	autoRadius: number,
+	avatarHeightY: number
 ): Model
 	local model = Instance.new("Model")
 	local side = config.plotSideLength
-	local half = side / 2
+	local depth = if config.plotDepth ~= nil then config.plotDepth else side
+	local lateral = if config.dummyLateralOffset ~= nil then config.dummyLateralOffset else 0
+	local halfX = side / 2
+	local halfZ = depth / 2
 	local thick = WALL_THICKNESS
 	local gateWidth = fenceGateWidth(side)
-	local frontZ = -half + thick / 2
+	local frontZ = -halfZ + thick / 2
 
 	local ground = makePart({
 		name = "PlotGround",
-		size = Vector3.new(side, 1, side),
+		size = Vector3.new(side, 1, depth),
 		cframe = CFrame.new(0, -0.5, 0),
 		color = GROUND_COLOR,
 		material = Enum.Material.Grass,
 		parent = model,
 	})
 	model.PrimaryPart = ground
+	ground.PivotOffset = CFrame.new(0, 0.5, 0)
 	model:SetAttribute("PlotSideLength", side)
+	model:SetAttribute("PlotDepth", depth)
+	model:SetAttribute("DummyLateralOffset", lateral)
 	model:SetAttribute("PenLevel", 1)
+	model:SetAttribute("DummyLevel", 1)
 	model:SetAttribute("PenVisualTier", 1)
 	model:SetAttribute("PenPrefabName", DEFAULT_FENCE_PREFAB)
 	addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, 0.5, 0))
-	buildWhiteboxFenceTier(side, 1).Parent = model
-	addAttachment(ground, "PenBoundsMin", Vector3.new(-half, 0.5, -half))
-	addAttachment(ground, "PenBoundsMax", Vector3.new(half, 0.5, half))
-	addAttachment(ground, "DummyAnchor", Vector3.new(0, 0.5, -config.dummyOffset))
+	buildWhiteboxFenceTier(side, depth, 1).Parent = model
+	addAttachment(ground, "PenBoundsMin", Vector3.new(-halfX, 0.5, -halfZ))
+	addAttachment(ground, "PenBoundsMax", Vector3.new(halfX, 0.5, halfZ))
+	addAttachment(ground, "DummyAnchor", Vector3.new(lateral, 0.5, -config.dummyOffset))
 
-	-- OwnerAvatarAnchor + OwnerAvatarBillboard (high above Pen center)
+	-- Owner profile floats over the front third of the pen. OwnerSign is not created.
 	local avatarAnchor = Instance.new("Attachment")
 	avatarAnchor.Name = "OwnerAvatarAnchor"
-	avatarAnchor.Position = Vector3.new(0, 16.5, 0)
+	avatarAnchor.Position = Vector3.new(0, avatarHeightY, -depth / 6)
 	avatarAnchor.Parent = ground
 
 	local avatarBillboard = Instance.new("BillboardGui")
 	avatarBillboard.Name = "OwnerAvatarBillboard"
 	avatarBillboard.Size = UDim2.fromScale(8.5, 10.5)
-	avatarBillboard.MaxDistance = 180
+	avatarBillboard.MaxDistance = 260
 	avatarBillboard.LightInfluence = 0
 	avatarBillboard.AlwaysOnTop = false
 	avatarBillboard.Enabled = false
@@ -506,33 +553,12 @@ local function buildWhiteboxTemplate(
 	})
 	addAttachment(penSign, "PenUpgradeSign", Vector3.new(0, 0, 0))
 
-	-- DummyUpgradePost + DummyUpgradeSign (6.8 studs to -X of TrainingDummy)
-	makePart({
-		name = "DummyUpgradePost",
-		size = Vector3.new(0.7, 2.2, 0.7),
-		cframe = CFrame.new(-6.8, 1.1, -config.dummyOffset),
-		color = SIGN_COLOR,
-		material = Enum.Material.Wood,
-		parent = model,
-		canCollide = false,
-	})
-
-	local dummySign = makePart({
-		name = "DummyUpgradeSign",
-		size = Vector3.new(5.8, 3.6, 0.5),
-		cframe = CFrame.new(-6.8, 3.6, -config.dummyOffset),
-		color = Color3.fromRGB(20, 27, 45),
-		material = Enum.Material.SmoothPlastic,
-		parent = model,
-		canCollide = false,
-	})
-	addAttachment(dummySign, "DummyUpgradeSign", Vector3.new(0, 0, 0))
-
-	-- DummyAutoRing (5-stud circular zone around TrainingDummy)
+	-- DummyAutoRing stays centered on the shifted Training Dummy.
+	-- Thickness is the cylinder's local X; a 90° Z roll lays that axis on world Y.
 	makePart({
 		name = "DummyAutoRing",
-		size = Vector3.new(0.12, autoRadius * 2, autoRadius * 2),
-		cframe = CFrame.new(0, 0.08, -config.dummyOffset) * CFrame.Angles(0, 0, math.rad(90)),
+		size = Vector3.new(0.06, autoRadius * 2, autoRadius * 2),
+		cframe = CFrame.new(lateral, 0.04, -config.dummyOffset) * CFrame.Angles(0, 0, math.rad(90)),
 		color = Color3.fromRGB(6, 182, 212),
 		material = Enum.Material.Neon,
 		parent = model,
@@ -554,18 +580,7 @@ local function buildWhiteboxTemplate(
 		addAttachment(pad, "EggSlot_" .. tostring(index), Vector3.new(0, 0.2, 0))
 	end
 
-	local sign = makePart({
-		name = "OwnerSign",
-		size = Vector3.new(math.min(gateWidth + 2, side * 0.6), 2.2, thick),
-		cframe = CFrame.new(0, FENCE_TIERS[1].height + 1.1, frontZ),
-		color = SIGN_COLOR,
-		material = Enum.Material.Wood,
-		parent = model,
-		canCollide = false,
-	})
-	addAttachment(sign, "OwnerSign", Vector3.new(0, 0, 0))
-	addOwnerGuis(sign)
-	buildTrainingDummy(model, config.dummyOffset)
+	buildTrainingDummy(model, config.dummyOffset, lateral)
 
 	model.WorldPivot = CFrame.new(0, 0, 0)
 	return model
@@ -753,8 +768,10 @@ function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number
 		end
 	else
 		local side = plot:GetAttribute("PlotSideLength")
-		assembly =
-			buildWhiteboxFenceTier(if type(side) == "number" then side else DEFAULT_PLOT_SIDE_LENGTH, visual.tier)
+		local depthAttr = plot:GetAttribute("PlotDepth")
+		local width = if type(side) == "number" then side else DEFAULT_PLOT_SIDE_LENGTH
+		local depth = if type(depthAttr) == "number" then depthAttr else width
+		assembly = buildWhiteboxFenceTier(width, depth, visual.tier)
 	end
 	-- The authored PrimaryPart pivot (including PivotOffset) or whitebox origin meets the ground mount.
 	assembly:PivotTo(getFenceMountFrame(plot))
@@ -787,6 +804,65 @@ local function setDummyWhiteboxVisible(dummy: Model, visible: boolean)
 	end
 end
 
+local function prepareDummyVisual(visual: Model)
+	local doomed: { Instance } = {}
+	for _, descendant in visual:GetDescendants() do
+		if descendant:IsA("Humanoid") or descendant:IsA("LuaSourceContainer") then
+			table.insert(doomed, descendant)
+		end
+	end
+	for _, instance in doomed do
+		instance:Destroy()
+	end
+
+	local rigged = visual:FindFirstChildWhichIsA("Motor6D", true) ~= nil
+	local root = visual.PrimaryPart
+	if root == nil then
+		local found = visual:FindFirstChild("HumanoidRootPart", true)
+		if found ~= nil and found:IsA("BasePart") then
+			root = found
+		end
+	end
+	if rigged then
+		local controller = visual:FindFirstChildWhichIsA("AnimationController")
+		if controller == nil then
+			controller = Instance.new("AnimationController")
+			controller.Name = "AnimationController"
+			controller.Parent = visual
+		end
+		if controller:FindFirstChildWhichIsA("Animator") == nil then
+			local animator = Instance.new("Animator")
+			animator.Parent = controller
+		end
+	end
+
+	local articulate = rigged and root ~= nil
+	for _, descendant in visual:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.CanCollide = false
+			descendant.CanTouch = false
+			descendant.CanQuery = false
+			if articulate then
+				local hold = descendant == root or descendant.Name == "Post"
+				descendant.Anchored = hold
+				if not hold then
+					descendant.Massless = true
+				end
+			else
+				descendant.Anchored = true
+			end
+		end
+	end
+end
+
+local function seatDummyVisual(visual: Model, mountFrame: CFrame)
+	local facing = mountFrame - mountFrame.Position
+	visual:PivotTo(facing)
+	local boxCf, boxSize = visual:GetBoundingBox()
+	local bottom = Vector3.new(boxCf.Position.X, boxCf.Position.Y - boxSize.Y * 0.5, boxCf.Position.Z)
+	visual:PivotTo(visual:GetPivot() + (mountFrame.Position - bottom))
+end
+
 local function getDummyMountFrame(plot: Model, dummy: Model): CFrame?
 	local ground = plot:FindFirstChild("PlotGround")
 	if ground ~= nil and ground:IsA("BasePart") then
@@ -804,13 +880,15 @@ local function getDummyMountFrame(plot: Model, dummy: Model): CFrame?
 	return nil
 end
 
--- Swaps the visible training dummy for TrainingDummy_Lv1..5 when authored; the whitebox dummy keeps the
--- TrainingDummy model, HumanoidRootPart, DummyAnchor and DummyName so 5-stud auto-train keeps working.
+-- Swaps the visible training dummy for TrainingDummy_Lv1..10 when authored. The whitebox
+-- TrainingDummy model and its HumanoidRootPart anchors stay so auto-train, camera, and the
+-- overhead upgrade board keep working.
 function LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex: number, dummyLevel: number)
 	local plot = plotsBySlot[slotIndex]
 	if plot == nil then
 		return
 	end
+	plot:SetAttribute("DummyLevel", dummyLevel)
 	local dummy = plot:FindFirstChild("TrainingDummy", true)
 	if dummy == nil or not dummy:IsA("Model") then
 		return
@@ -829,16 +907,12 @@ function LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex: number, dummyLevel: nu
 	end
 	local mountFrame = if desired ~= "" then getDummyMountFrame(plot, dummy) else nil
 	local visual = if mountFrame ~= nil
-		then PrefabRegistry.clone(desired, "TrainingDummy", { anchored = true })
+		then PrefabRegistry.clone(desired, "TrainingDummy", { anchored = false })
 		else nil
 	if visual ~= nil and mountFrame ~= nil then
 		visual.Name = DUMMY_VISUAL_NAME
-		for _, descendant in visual:GetDescendants() do
-			if descendant:IsA("BasePart") then
-				descendant.CanCollide = false
-			end
-		end
-		visual:PivotTo(mountFrame)
+		prepareDummyVisual(visual)
+		seatDummyVisual(visual, mountFrame)
 		visual.Parent = dummy
 		setDummyWhiteboxVisible(dummy, false)
 		dummy:SetAttribute(DUMMY_PREFAB_ATTRIBUTE, desired)
@@ -878,23 +952,78 @@ local function groupLegacyFence(plot: Model)
 	end
 end
 
+local function alignPlotToTerrain(clone: Model, groundY: number)
+	local ring = clone:FindFirstChild("DummyAutoRing", true)
+	if ring == nil or not ring:IsA("BasePart") then
+		return
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { Workspace.Terrain }
+	local hit = Workspace:Raycast(Vector3.new(ring.Position.X, 12, ring.Position.Z), Vector3.new(0, -24, 0), params)
+	if hit == nil then
+		return
+	end
+	local surfaceY = math.clamp(hit.Position.Y, groundY - 3, groundY + 3)
+	local deltaY = surfaceY - groundY
+	ring.CFrame = ring.CFrame + Vector3.new(0, (surfaceY + 0.04) - ring.Position.Y, 0)
+
+	local dummy = clone:FindFirstChild("TrainingDummy", true)
+	if dummy ~= nil then
+		local root = dummy:FindFirstChild("HumanoidRootPart")
+		if root ~= nil and root:IsA("BasePart") then
+			root.CFrame = root.CFrame + Vector3.new(0, deltaY, 0)
+		end
+		local post = dummy:FindFirstChild("Post")
+		if post ~= nil and post:IsA("BasePart") then
+			post.CFrame = post.CFrame + Vector3.new(0, deltaY, 0)
+		end
+	end
+
+	local ground = clone:FindFirstChild("PlotGround")
+	if ground ~= nil then
+		local anchor = ground:FindFirstChild("DummyAnchor")
+		if anchor ~= nil and anchor:IsA("Attachment") then
+			anchor.Position = anchor.Position + Vector3.new(0, deltaY, 0)
+		end
+	end
+end
+
 local function placePlot(
 	template: Model,
 	folder: Folder,
 	plot: LobbyLayoutRules.PlotTransform,
-	side: number,
+	config: LobbyLayoutRules.LobbyLayoutConfig,
 	autoRadius: number,
 	hasTerrainFloor: boolean
 )
+	local side = config.plotSideLength
+	local depth = if config.plotDepth ~= nil then config.plotDepth else side
+	local lateral = if config.dummyLateralOffset ~= nil then config.dummyLateralOffset else 0
 	local clone = template:Clone()
 	clone.Name = string.format("Plot_%02d", plot.slotIndex)
 	clone:SetAttribute("SlotIndex", plot.slotIndex)
 	clone:SetAttribute("OwnerUserId", 0)
+	clone:SetAttribute("DummyLevel", 1)
 	clone:SetAttribute("DummyAutoRadius", autoRadius)
 	clone:SetAttribute("PlotSideLength", side)
+	clone:SetAttribute("PlotDepth", depth)
+	clone:SetAttribute("DummyLateralOffset", lateral)
 	local ground = clone:FindFirstChild("PlotGround")
-	if ground ~= nil and ground:IsA("BasePart") and ground:FindFirstChild(FENCE_MOUNT_NAME) == nil then
-		addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, ground.Size.Y / 2, 0))
+	if ground ~= nil and ground:IsA("BasePart") then
+		if ground:FindFirstChild(FENCE_MOUNT_NAME) == nil then
+			addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, ground.Size.Y / 2, 0))
+		end
+		if ground.PivotOffset == CFrame.identity then
+			ground.PivotOffset = CFrame.new(0, 0.5, 0)
+		end
+	end
+	local trainingDummy = clone:FindFirstChild("TrainingDummy", true)
+	if trainingDummy ~= nil then
+		local dummyRoot = trainingDummy:FindFirstChild("HumanoidRootPart", true)
+		if dummyRoot ~= nil and dummyRoot:IsA("BasePart") and dummyRoot:FindFirstChild("DummyUpgradeAnchor") == nil then
+			addAttachment(dummyRoot, "DummyUpgradeAnchor", Vector3.new(0, 5.4, 0))
+		end
 	end
 	if hasTerrainFloor and ground ~= nil and ground:IsA("BasePart") then
 		ground.Transparency = 1
@@ -909,6 +1038,10 @@ local function placePlot(
 		clone:PivotTo(CFrame.new(position))
 	else
 		clone:PivotTo(CFrame.lookAt(position, lookTarget))
+	end
+	local groundY = if config.groundY ~= nil then config.groundY else 0
+	if hasTerrainFloor then
+		alignPlotToTerrain(clone, groundY)
 	end
 	groupLegacyFence(clone)
 	plotsBySlot[plot.slotIndex] = clone
@@ -930,14 +1063,18 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	table.clear(fencePrefabsBySlot)
 
 	local rows = TableData.rows("ConstDataSheet")
+	local side = readConst(rows, "LobbyPlotSideLength")
 	local config: LobbyLayoutRules.LobbyLayoutConfig = {
 		maxPlayers = readConst(rows, "LobbyMaxPlayers"),
 		plotCenterDist = readConst(rows, "LobbyPlotCenterDist"),
-		plotSideLength = readConst(rows, "LobbyPlotSideLength"),
+		plotSideLength = side,
+		plotDepth = readConstOptional(rows, "LobbyPlotDepth", side),
 		dummyOffset = readConst(rows, "LobbyPlotDummyOffset"),
+		dummyLateralOffset = readConstOptional(rows, "LobbyPlotDummyLateralOffset", 0),
 		groundY = 0,
 	}
 	local autoRadius = readConstOptional(rows, "DummyAutoRadiusStuds", 5)
+	local avatarHeightY = readConstOptional(rows, "LobbyOwnerAvatarHeightY", 24.75)
 	local plots = LobbyLayoutRules.computeAllPlots(config)
 	local folder = ensureLobbyFolder()
 	local hasTerrainFloor = TerrainFloorProbe.hasFloorAt(config.groundY or 0)
@@ -952,13 +1089,13 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 		template = existingTemplate
 	else
 		local eggOffsets = if plots[1] ~= nil then plots[1].eggLocalOffsets else {}
-		template = buildWhiteboxTemplate(config, eggOffsets, autoRadius)
+		template = buildWhiteboxTemplate(config, eggOffsets, autoRadius, avatarHeightY)
 		template.Name = TEMPLATE_NAME
 		template.Parent = prefabs
 	end
 
 	for _, plot in plots do
-		placePlot(template, folder, plot, config.plotSideLength, autoRadius, hasTerrainFloor)
+		placePlot(template, folder, plot, config, autoRadius, hasTerrainFloor)
 	end
 	folder:SetAttribute("LobbyMaxPlayers", config.maxPlayers)
 
@@ -982,16 +1119,11 @@ function LobbyWhiteboxAdapter.setPlotOwner(slotIndex: number, userId: number?, d
 		LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex, 1)
 	end
 
-	-- Update OwnerSign
-	local labelText = if ownerId ~= 0 and displayName ~= nil then displayName else ""
-	local sign = findOwnerSign(plot)
-	if sign ~= nil then
-		for _, descendant in sign:GetDescendants() do
-			if descendant:IsA("TextLabel") and descendant.Name == "OwnerName" then
-				descendant.Text = labelText
-			end
-		end
+	local legacySign = findOwnerSign(plot)
+	if legacySign ~= nil then
+		legacySign:Destroy()
 	end
+	local labelText = if ownerId ~= 0 and displayName ~= nil then displayName else ""
 
 	-- Update OwnerAvatarBillboard
 	local ground = plot:FindFirstChild("PlotGround")

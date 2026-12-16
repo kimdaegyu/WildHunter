@@ -334,6 +334,15 @@ local function findOwnDummy(): BasePart?
 	return nil
 end
 
+local function bumpDummyReact()
+	local serial = player:GetAttribute("DummyHitReactSerial")
+	local nextSerial = 1
+	if type(serial) == "number" and serial == serial and serial > -math.huge and serial < math.huge then
+		nextSerial = serial + 1
+	end
+	player:SetAttribute("DummyHitReactSerial", nextSerial)
+end
+
 local function flatDistance(a: Vector3, b: Vector3): number
 	local dx = a.X - b.X
 	local dz = a.Z - b.Z
@@ -1211,6 +1220,7 @@ local function resolveNonBossTargets(
 	then
 		triggerPredictedImpact(slot, move, dummy.Position, "Normal", false)
 		markLocalHitConnected(serial)
+		bumpDummyReact()
 		action:FireServer("HitDummy", {
 			moveSlot = slot,
 			chargeDamageMult = chargeDamageMult,
@@ -1854,7 +1864,7 @@ local function submitDodge()
 end
 
 local function beginAttack(input: InputObject)
-	if player:GetAttribute("ClientAssetsLoaded") == false then
+	if player:GetAttribute("ClientAssetsLoaded") == false or player:GetAttribute("DummyAutoTraining") == true then
 		return
 	end
 	local humanoid, rootPart = currentBody()
@@ -1996,6 +2006,13 @@ end
 
 local function applyMovement(humanoid: Humanoid?, root: BasePart?, stepped: CombatActionFSM.StepResult, dt: number)
 	if humanoid == nil or root == nil then
+		return
+	end
+	if player:GetAttribute("DummyAutoTraining") == true then
+		humanoid.WalkSpeed = 0
+		humanoid.AutoRotate = false
+		local velocity = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
 		return
 	end
 	if stepped.canFreeMove then
@@ -2731,10 +2748,12 @@ end
 
 function Hud.tryTouchJump()
 	if player:GetAttribute("DummyAutoTraining") == true then
-		local idleAction = Present.idleAction
-		if idleAction ~= nil and idleAction:IsA("RemoteEvent") then
-			idleAction:FireServer("ExitDummyTrain")
+		local serial = player:GetAttribute("DummyAutoExitRequestSerial")
+		local nextSerial = 1
+		if type(serial) == "number" and serial == serial and serial > -math.huge and serial < math.huge then
+			nextSerial = serial + 1
 		end
+		player:SetAttribute("DummyAutoExitRequestSerial", nextSerial)
 		local trainingHumanoid = currentBody()
 		if trainingHumanoid ~= nil then
 			trainingHumanoid.Jump = true
@@ -3658,6 +3677,101 @@ function Present.applyBossSoftBody(
 	rootPart.AssemblyLinearVelocity = Vector3.new(vx, velocity.Y, vz)
 end
 
+local AUTO_COMBO_SLOTS: { CombatActionFSM.MoveSlot } = { "Normal1", "Normal2", "Normal3" }
+local autoComboIndex = 1
+local autoComboWeapon: CombatActionFSM.WeaponType? = nil
+local autoMoveActive = false
+local autoMoveElapsed = 0
+local autoHitFired = false
+local autoSwingFired = false
+
+local function resetAutoCombo()
+	autoComboIndex = 1
+	autoMoveActive = false
+	autoMoveElapsed = 0
+	autoHitFired = false
+	autoSwingFired = false
+end
+
+local function fireAutoDummyStrike(move: CombatActionFSM.MoveConfig, dummyPos: Vector3)
+	if autoHitFired then
+		return
+	end
+	autoHitFired = true
+	local cue: CombatFeelRules.SfxCueId = if move.impactType == "Heavy" then "HitHeavy" else "HitLight"
+	SoundManager.playCue(cue, { position = dummyPos })
+	VfxManager.playAt("VFX_Dummy_HitSpark", CFrame.new(dummyPos + Vector3.new(0, 1.2, 0)))
+	bumpDummyReact()
+end
+
+local function stepDummyAutoCombo(dt: number)
+	if player:GetAttribute("DummyAutoTraining") ~= true or isCarryingCage() then
+		if autoMoveActive or autoComboWeapon ~= nil then
+			resetAutoCombo()
+			autoComboWeapon = nil
+			stopTrack()
+		end
+		return
+	end
+	if autoComboWeapon ~= weaponType then
+		autoComboWeapon = weaponType
+		resetAutoCombo()
+	end
+	local slot = AUTO_COMBO_SLOTS[autoComboIndex]
+	local move = config.moves[slot]
+	if move == nil then
+		return
+	end
+	local speed = attackSpeedMult()
+	if speed < 0.05 then
+		speed = 0.05
+	end
+	if not autoMoveActive then
+		autoMoveActive = true
+		autoMoveElapsed = 0
+		autoHitFired = false
+		autoSwingFired = false
+		playClip(move.animClipName, nil, move.recoveryEndSec, speed)
+	end
+	local stepDt = dt
+	if stepDt ~= stepDt or stepDt < 0 then
+		stepDt = 0
+	elseif stepDt > 0.1 then
+		stepDt = 0.1
+	end
+	autoMoveElapsed += stepDt
+	local hitAt = math.max(0, move.hitStartSec) / speed
+	local swingAt = CombatFeelRules.computeSwingCueTimeSec(move.hitStartSec, move.moveStartSec) / speed
+	local recoveryAt = math.max(hitAt, math.max(move.recoveryEndSec, 0.05) / speed)
+	local advanceAt = recoveryAt
+	if move.comboWindowSec > 0 then
+		advanceAt = math.max(hitAt, move.comboWindowSec / speed)
+	end
+	if advanceAt <= 0 then
+		advanceAt = 0.05
+	end
+	local dummy = findOwnDummy()
+	local dummyPos = if dummy ~= nil then dummy.Position else nil
+	if not autoSwingFired and autoMoveElapsed >= swingAt and dummyPos ~= nil then
+		autoSwingFired = true
+		local swing = CombatFeelRules.getSwingAudioSpec(weaponType, slot)
+		if swing ~= nil then
+			SoundManager.playCue(swing.cueId, {
+				volumeMult = swing.volumeMult,
+				playbackSpeed = swing.playbackSpeed,
+				position = dummyPos,
+			})
+		end
+	end
+	if dummyPos ~= nil and autoMoveElapsed >= hitAt then
+		fireAutoDummyStrike(move, dummyPos)
+	end
+	if autoMoveElapsed >= advanceAt then
+		autoComboIndex = (autoComboIndex % 3) + 1
+		autoMoveActive = false
+	end
+end
+
 Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 	Hud.applySkillTreeAttributes()
 	Hud.refreshShrineBuff()
@@ -3667,6 +3781,7 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 	elseif dt > 0.1 then
 		dt = 0.1
 	end
+	stepDummyAutoCombo(dt)
 	if hitstopActive and os.clock() >= hitstopUntil then
 		hitstopActive = false
 		if activeTrack ~= nil and activeTrack.IsPlaying then

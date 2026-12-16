@@ -129,7 +129,7 @@ local function tierFromLevel(level: number): number
 	return math.clamp(math.floor((sanitizeLevel(level) - 1) / 2) + 1, 1, 5)
 end
 
-function PrefabContractRules.defaultZone1Manifest(): { ManifestEntry }
+function PrefabContractRules.expectedManifest(): { ManifestEntry }
 	local manifest: { ManifestEntry } = {}
 	local function add(prefabName: string, category: PrefabCategory)
 		table.insert(manifest, {
@@ -143,8 +143,8 @@ function PrefabContractRules.defaultZone1Manifest(): { ManifestEntry }
 		add("UserWeapon/" .. WEAPON_PREFABS[weaponType], "Weapon")
 	end
 	add("MonsterWeapon/Sword1", "MobWeapon")
-	for tier = 1, 5 do
-		add("TrainingDummy_Lv" .. tier, "TrainingDummy")
+	for level = 1, 10 do
+		add("TrainingDummy_Lv" .. level, "TrainingDummy")
 	end
 	for tier = 1, 5 do
 		add("PenFence_Lv" .. tier, "PenFence")
@@ -160,6 +160,10 @@ function PrefabContractRules.defaultZone1Manifest(): { ManifestEntry }
 	add("Prop_BossEntranceGate", "Landmark")
 	add("Prop_BossArenaBarrier", "Landmark")
 	return manifest
+end
+
+function PrefabContractRules.defaultZone1Manifest(): { ManifestEntry }
+	return PrefabContractRules.expectedManifest()
 end
 
 function PrefabContractRules.inferCategory(prefabName: string): PrefabCategory?
@@ -208,7 +212,8 @@ function PrefabContractRules.resolveWeaponPrefabPath(weaponType: string, explici
 end
 
 function PrefabContractRules.resolveDummyPrefabName(dummyLevel: number): string
-	return "TrainingDummy_Lv" .. tierFromLevel(dummyLevel)
+	local level = if isFinite(dummyLevel) and dummyLevel >= 1 then math.clamp(math.floor(dummyLevel), 1, 10) else 1
+	return "TrainingDummy_Lv" .. level
 end
 
 function PrefabContractRules.resolvePenFencePrefabName(penLevel: number, explicitPrefabName: string?): string

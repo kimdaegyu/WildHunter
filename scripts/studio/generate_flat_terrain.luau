@@ -134,6 +134,16 @@ local function penYardSize(plot: any, sideLength: number): number
 	return 38
 end
 
+local function penYardExtents(plot: any, width: number, depth: number): (number, number)
+	local halfW = if type(plot) == "table" then (plot.penInnerHalfWidth or plot.penInnerHalfSize) else nil
+	local halfD = if type(plot) == "table" then (plot.penInnerHalfDepth or plot.penInnerHalfSize) else nil
+	if EnvironmentRules ~= nil and type(EnvironmentRules.lobbyPenYardDimensions) == "function" then
+		return EnvironmentRules.lobbyPenYardDimensions(halfW, halfD, width, depth)
+	end
+	local yard = penYardSize(plot, width)
+	return yard, yard
+end
+
 local function colorFromRgb(color: any, fallback: Color3): Color3
 	if type(color) ~= "table" then
 		return fallback
@@ -188,27 +198,41 @@ end
 local function fallbackPlots(): { any }
 	local plots = {}
 	local count = 12
-	local radius = 130
-	local dummyRadius = 102
+	local radius = 155
+	local dummyOffset = 59
+	local lateral = 12
 	for slotIndex = 1, count do
 		local angleRad = (slotIndex - 1) * (2 * math.pi / count)
 		local cosine = math.cos(angleRad)
 		local sine = math.sin(angleRad)
+		local facingX = -cosine
+		local facingZ = -sine
+		local rightX = -facingZ
+		local rightZ = facingX
 		table.insert(plots, {
 			plotCenter = { x = cosine * radius, z = sine * radius },
-			dummyPos = { x = cosine * dummyRadius, z = sine * dummyRadius },
+			dummyPos = {
+				x = cosine * radius + facingX * dummyOffset + rightX * lateral,
+				z = sine * radius + facingZ * dummyOffset + rightZ * lateral,
+			},
+			penInnerHalfWidth = 22,
+			penInnerHalfDepth = 47,
 		})
 	end
 	return plots
 end
 
 local function lobbyPlots(): { any }
+	local side = readConst("LobbyPlotSideLength", 50)
+	local depth = readConst("LobbyPlotDepth", side)
 	if LobbyLayoutRules ~= nil and type(LobbyLayoutRules.computeAllPlots) == "function" then
 		return LobbyLayoutRules.computeAllPlots({
 			maxPlayers = readConst("LobbyMaxPlayers", 12),
-			plotCenterDist = readConst("LobbyPlotCenterDist", 130),
-			plotSideLength = readConst("LobbyPlotSideLength", 44),
-			dummyOffset = readConst("LobbyPlotDummyOffset", 28),
+			plotCenterDist = readConst("LobbyPlotCenterDist", 155),
+			plotSideLength = side,
+			plotDepth = depth,
+			dummyOffset = readConst("LobbyPlotDummyOffset", 59),
+			dummyLateralOffset = readConst("LobbyPlotDummyLateralOffset", 12),
 			groundY = 0,
 		})
 	end
@@ -410,7 +434,8 @@ local function buildLobby()
 	local plazaRadius = finiteOr(paint.plazaRadius, 75)
 	local pathHalf = finiteOr(paint.pathWidth, 12) * 0.5
 	local dummyRadius = finiteOr(paint.dummyPadRadius, 10)
-	local sideLength = readConst("LobbyPlotSideLength", 44)
+	local sideLength = readConst("LobbyPlotSideLength", 50)
+	local plotDepth = readConst("LobbyPlotDepth", sideLength)
 	local plots = lobbyPlots()
 	writeFlatDeck(0, function(x: number, z: number): Enum.Material
 		local material = lawn
@@ -428,8 +453,9 @@ local function buildLobby()
 			if type(center) == "table" then
 				local cx = finiteOr(center.x, 0)
 				local cz = finiteOr(center.z, 0)
-				local yard = penYardSize(plot, sideLength)
-				local half = yard * 0.5
+				local yardW, yardD = penYardExtents(plot, sideLength, plotDepth)
+				local halfW = yardW * 0.5
+				local halfD = yardD * 0.5
 				local facingX = -cx
 				local facingZ = -cz
 				local facingLen = math.sqrt(facingX * facingX + facingZ * facingZ)
@@ -440,7 +466,7 @@ local function buildLobby()
 					local dz = z - cz
 					local localZ = dx * facingX + dz * facingZ
 					local localX = dx * facingZ + dz * -facingX
-					if math.abs(localX) <= half and math.abs(localZ) <= half then
+					if math.abs(localX) <= halfW and math.abs(localZ) <= halfD then
 						material = dirt
 					end
 				end

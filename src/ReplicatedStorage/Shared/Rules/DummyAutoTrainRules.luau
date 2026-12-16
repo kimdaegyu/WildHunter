@@ -9,8 +9,12 @@ export type Vec2 = { x: number, z: number }
 export type DummyAutoConfig = {
 	autoRadiusStuds: number,
 	exitOffsetRightStuds: number,
-	attackIntervalSec: number,
+	attackIntervalSec: number, -- legacy / fallback mastery tick interval
 	reentryCooldownSec: number,
+	orbitSpeedDegPerSec: number?, -- default 45 (clockwise when viewed from +Y)
+	orbitRadiusStuds: number?, -- default 4.5 (clamped <= autoRadiusStuds - 0.5)
+	masteryTickSec: number?, -- default 1.0 when attackIntervalSec is also unusable
+	lockPositionWhileTraining: boolean?,
 }
 
 export type DummyAutoState = {
@@ -18,6 +22,7 @@ export type DummyAutoState = {
 	attackTimerSec: number,
 	cooldownUntilSec: number,
 	hitsTriggered: number,
+	orbitAngleRad: number,
 }
 
 export type StepResult = {
@@ -64,6 +69,7 @@ local function cloneState(state: DummyAutoState): DummyAutoState
 		attackTimerSec = nonNegativeFinite(state.attackTimerSec),
 		cooldownUntilSec = finiteOrZero(state.cooldownUntilSec),
 		hitsTriggered = nonNegativeFinite(state.hitsTriggered),
+		orbitAngleRad = finiteOrZero(state.orbitAngleRad),
 	}
 end
 
@@ -72,7 +78,9 @@ function DummyAutoTrainRules.defaultConfig(): DummyAutoConfig
 		autoRadiusStuds = 5,
 		exitOffsetRightStuds = 5,
 		attackIntervalSec = 0.85,
-		reentryCooldownSec = 0.60,
+		reentryCooldownSec = 1.0,
+		orbitSpeedDegPerSec = 45,
+		orbitRadiusStuds = 4.5,
 	}
 end
 
@@ -82,7 +90,75 @@ function DummyAutoTrainRules.createState(): DummyAutoState
 		attackTimerSec = 0,
 		cooldownUntilSec = 0,
 		hitsTriggered = 0,
+		orbitAngleRad = 0,
 	}
+end
+
+function DummyAutoTrainRules.resolveMasteryTickSec(config: DummyAutoConfig): number
+	if config ~= nil and isFiniteNumber(config.masteryTickSec) and (config.masteryTickSec :: number) > 0 then
+		return config.masteryTickSec :: number
+	end
+	if config ~= nil and isFiniteNumber(config.attackIntervalSec) and config.attackIntervalSec > 0 then
+		return config.attackIntervalSec
+	end
+	return 1
+end
+
+function DummyAutoTrainRules.resolveOrbitRadius(config: DummyAutoConfig): number
+	local autoRadius = 5
+	if config ~= nil and isFiniteNumber(config.autoRadiusStuds) and config.autoRadiusStuds > 0 then
+		autoRadius = config.autoRadiusStuds
+	end
+	local requested = 4.5
+	if config ~= nil and isFiniteNumber(config.orbitRadiusStuds) and (config.orbitRadiusStuds :: number) > 0 then
+		requested = config.orbitRadiusStuds :: number
+	end
+	local cap = math.max(1.5, autoRadius - 0.5)
+	return math.min(requested, cap)
+end
+
+function DummyAutoTrainRules.stepOrbitAngle(angleRad: number, dt: number, orbitSpeedDegPerSec: number?): number
+	local angle = if isFiniteNumber(angleRad) then angleRad else 0
+	local speed = 45
+	if isFiniteNumber(orbitSpeedDegPerSec) then
+		speed = orbitSpeedDegPerSec :: number
+	end
+	local nextAngle = angle + math.rad(speed) * clampDt(dt)
+	if not isFiniteNumber(nextAngle) then
+		return angle
+	end
+	return nextAngle
+end
+
+function DummyAutoTrainRules.computeOrbitPosition(dummyPos: Vec3, angleRad: number, radius: number): Vec3
+	local x = 0
+	local y = 0
+	local z = 0
+	if type(dummyPos) == "table" then
+		x = finiteOrZero(dummyPos.x)
+		y = finiteOrZero(dummyPos.y)
+		z = finiteOrZero(dummyPos.z)
+	end
+	local angle = if isFiniteNumber(angleRad) then angleRad else 0
+	local orbitRadius = if isFiniteNumber(radius) then radius else 0
+	return {
+		x = x + math.cos(angle) * orbitRadius,
+		y = y,
+		z = z + math.sin(angle) * orbitRadius,
+	}
+end
+
+local function entryOrbitAngle(playerPos: Vec3, dummyPos: Vec3): number
+	if type(playerPos) ~= "table" or type(dummyPos) ~= "table" then
+		return 0
+	end
+	local dx = finiteOrZero(playerPos.x) - finiteOrZero(dummyPos.x)
+	local dz = finiteOrZero(playerPos.z) - finiteOrZero(dummyPos.z)
+	local angle = math.atan2(dz, dx)
+	if not isFiniteNumber(angle) then
+		return 0
+	end
+	return angle
 end
 
 function DummyAutoTrainRules.isInsideZone(playerPos: Vec3, dummyPos: Vec3, radiusStuds: number): boolean
@@ -173,6 +249,7 @@ function DummyAutoTrainRules.step(
 		if isFiniteNumber(nowSec) and nowSec >= cooldownUntil and inside then
 			nextState.isTraining = true
 			nextState.attackTimerSec = 0
+			nextState.orbitAngleRad = entryOrbitAngle(playerPos, dummyPos)
 			return {
 				state = nextState,
 				entered = true,
@@ -186,7 +263,8 @@ function DummyAutoTrainRules.step(
 		}
 	end
 
-	if not DummyAutoTrainRules.isInsideZone(playerPos, dummyPos, config.autoRadiusStuds) then
+	local locked = config.lockPositionWhileTraining == true
+	if not locked and not DummyAutoTrainRules.isInsideZone(playerPos, dummyPos, config.autoRadiusStuds) then
 		nextState.isTraining = false
 		nextState.attackTimerSec = 0
 		return {
@@ -196,8 +274,13 @@ function DummyAutoTrainRules.step(
 		}
 	end
 
+	if locked then
+		nextState.orbitAngleRad =
+			DummyAutoTrainRules.stepOrbitAngle(nextState.orbitAngleRad, dt, config.orbitSpeedDegPerSec)
+	end
+
 	local timer = nextState.attackTimerSec + clampDt(dt)
-	local interval = config.attackIntervalSec
+	local interval = DummyAutoTrainRules.resolveMasteryTickSec(config)
 	local hitCount = 0
 	if isFiniteNumber(interval) and interval > 0 and isFiniteNumber(timer) then
 		local rawHits = math.floor(timer / interval)

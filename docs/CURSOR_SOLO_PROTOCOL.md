@@ -105,12 +105,12 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-15` *(`TASK-079` 구현 완료, 커밋 전; 마지막 커밋 `4f2ec6a`)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`·`TASK-078`·`TASK-079`는 워킹트리)*
-- **Latest Completed Task**: `TASK-079` (`TASK-050`~`TASK-079` 구현 완료; `TASK-068`~`TASK-079` Antigravity 리뷰 완료, `TASK-066`~`TASK-067` 리뷰 대기)
-- **Next Available Task ID**: `TASK-080`
-- **Latest `verify.ps1` Result**: `PASS 572/572 (73 files)`
-- **Localization Keys**: `376 keys`
+- **Last Updated**: `2026-12-16` *(`TASK-084` 구현 완료, 커밋 전; 마지막 커밋 `4f2ec6a`)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-084`은 워킹트리)*
+- **Latest Completed Task**: `TASK-084` (`TASK-050`~`TASK-084` 구현 완료)
+- **Next Available Task ID**: `TASK-085`
+- **Latest `verify.ps1` Result**: `PASS 582/582 (74 files)`
+- **Localization Keys**: `382 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
 *(Cursor는 `TASK-050`부터 완료한 모든 티켓을 아래 표에 시간순으로 추가합니다.)*
@@ -147,6 +147,11 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-077` | `2026-12-15` | `Grok 4.7 High` | 보스 문은 투기장 입장만으로는 닫히지 않고, 투기장 안 사냥꾼이 어그로 반경 안에 들거나 먼저 맞출 때 봉인된다. 전멸·이탈은 보스를 1인 풀피로 스폰에 되돌리고, 처치 후에는 리스폰 없이 10초 뒤 전원(케이지 포함)이 로비로 돌아간다 | `DungeonSessionRules.luau`, `DungeonRuntimeDomain.luau`, `DungeonRuntimeAdapter.luau`, `DungeonSessionRules.spec.luau`, `DungeonRuntimeDomain.spec.luau`, `BossPartCombatSim.spec.luau`, `Zone1EconomyBalance.spec.luau` | `PASS 566/566 (72 files)` | `uncommitted` | `REVIEWED` |
 | `TASK-078` | `2026-12-15` | `Grok 4.7 High` | 파티 가능 층은 솔로/파티로 만들고, 솔로는 보스 봉인 중에도 파티로 연다. 처치 후·비소유자·솔로 전용 층은 거절한다. 선택창에 방장 닉네임 하위 행과 10초 귀환 배너를 띄운다 | `DungeonRuntimeDomain.luau`, `DungeonRuntimeAdapter.luau`, `DungeonHudController.client.luau`, `WildHunter.csv`, `DungeonRuntimeDomain.spec.luau` | `PASS 568/568 (72 files)` | `uncommitted` | `REVIEWED` |
 | `TASK-079` | `2026-12-15` | `Grok 4.7 High` | 우측 길 버프 제단을 인스턴스당 1회만 켜고, 그 인스턴스의 헌터에게 60초 동안 공격 +25%와 이동 +20%를 준다. 나가기·사망·해산·층 전환·참가·만료 때 속성을 지운다. 필드/보스 피해와 이동속도·하단 배지에만 연결한다 | `DungeonShrineRules.luau`, `DungeonShrineRules.spec.luau`, `DungeonRuntimeAdapter.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `WildHunter.csv` | `PASS 572/572 (73 files)` | `uncommitted` | `REVIEWED` |
+| `TASK-080` | `2026-12-16` | `Grok 4.7 High` | 1F 울타리를 50×100으로 늘리고 우리 8칸을 오른쪽 벽에 일렬로 둔다. 더미와 업그레이드 간판을 입구 왼쪽 12스터드로 옮기고, 주인 프로필만 1.5배 높인다. 스폰·던전 귀환은 훈련장 출구에서 울타리를 보게 하고, 오프라인 골드는 확인 모달로 연다 | `LobbyLayoutRules.luau`, `EnvironmentRules.luau`, `LobbyWhiteboxAdapter.luau`, `IdleLoopAdapter.luau`, `DungeonRuntimeAdapter.luau`, `IdleSessionDomain.luau`, `LobbySignboardController.client.luau`, `IdleHudController.client.luau`, `ConstDataSheet.xlsx`, `WildHunter.csv` | `PASS 574/574 (73 files)` | `uncommitted` | `PENDING` |
+| `TASK-081` | `2026-12-16` | `Grok 4.7 High` | 훈련 더미를 R15 목각 리그로 바꾸고 머리 위 이름을 뺐다. 자동 훈련은 시계 방향 궤도에서 무기 LMB 콤보와 피격 스핀을 재생하고, 숙련도는 1초마다 소리 없이 오른다. 바닥 링은 훈련 중 호박색이다 | `DummyReactionRules.luau`, `DummyAutoTrainRules.luau`, `LobbyWhiteboxAdapter.luau`, `IdleSessionDomain.luau`, `IdleLoopAdapter.luau`, `LobbySignboardController.client.luau`, `CombatController.client.luau`, `ConstDataSheet.xlsx` | `PASS 578/578 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-082` | `2026-12-16` | `Grok 4.7 High` | 우리 케이지 큐를 8칸으로 늘리고 `slotIndex`를 부화 전까지 고정했다. 머리 위 테이밍 시간은 클라이언트가 0.5초마다 그리고, 동료는 uid로 맞춰 부화·업그레이드 때 위치가 초기화되지 않는다. 갓 부화한 동료는 그 케이지 패드에서 나온다 | `PenIdleRules.luau`, `PenWorldRules.luau`, `DataConfig.luau`, `IdleSessionDomain.luau`, `IdleLoopAdapter.luau`, `PenWorldController.client.luau`, `ConstDataSheet.xlsx` | `PASS 582/582 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-083` | `2026-12-16` | `Grok 4.7 High` | 더미 링과 목각을 걸음면에 붙이고, Space 퇴장 후 WASD가 링으로 되돌아가지 않게 했다. 훈련 중 카메라는 더미를 보고, 업그레이드 간판은 머리 위 빌보드다. HUD 부화도 열린 케이지 패드에서 동료를 낸다 | `DummyAutoTrainRules.luau`, `LobbyWhiteboxAdapter.luau`, `IdleLoopAdapter.luau`, `LobbySignboardController.client.luau`, `CombatController.client.luau` | `PASS 582/582 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-084` | `2026-12-16` | `Grok 4.7 High` | 훈련 더미 프리팹을 `TrainingDummy_Lv1..10`으로 늘리고 레벨과 1:1로 맞췄다. 장착한 R15는 뿌리와 받침대만 고정해 피격 스핀이 `DummyPrefabVisual`의 Motor6D를 돌린다 | `PrefabContractRules.luau`, `LobbyWhiteboxAdapter.luau`, `LobbySignboardController.client.luau`, `PrefabContractRules.spec.luau` | `PASS 582/582 (74 files)` | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
@@ -209,6 +214,29 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
   2. `Present.buildBuffShrine`은 `sideFeatures`의 `BuffShrine` 또는 `layout.rightShrinePos`에 `Prop_DungeonBuffShrine`을 두고, 프리팹이 없으면 돌 좌대와 금색 크리스탈로 대체한다. 프롬프트 거리는 14. 한 번 켜면 그 시점의 인스턴스 멤버에게만 `ShrineAtkMult` / `ShrineMoveSpeedBonus` / `ShrineBuffUntilServer`(`GetServerTimeNow() + 60`)를 준다. 늦게 들어온 헌터는 받지 않는다.
   3. 속성은 `tryLeave`, `onDied`, `forgetPlayer`, `ClearReturnExpired` 해산, `tryEnter`의 해산·층 전환·참가, `PlayerAdded`(`watchPlayer`), 그리고 `stepFloor` 만료에서 `1 / 0 / 0`으로 지운다. 어댑터 메인 청크 로컬은 178이다.
   4. 피해 배율은 `onHitBoss`와 필드 경로 `onHitMobs`(티켓의 `onHitFieldMobs`)에서 `resolveDealtDamage` 앞에만 곱한다. 로비 더미와 PVP는 그대로다. 이동속도는 자유 이동 합에 `ShrineMoveSpeedBonus`를 더하고, 배지는 `ShieldPanel`보다 8px 위(`hotbarHeight + 46`, 360×30)에 둔다. 우측 하단 터치 영역에는 넣지 않았다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-080]** 1F 로비 플롯이 정사각형 50에서 방사형 `50×100`으로 바뀌었다. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ASSET_SPEC.md`는 아직 이전 튜닝(`LobbyPlotCenterDist=130` 또는 동기화 후 거리, `LobbyPlotDummyOffset=34`, `DummyExitOffsetRightStuds=8`, 정사각 우리)을 가리킨다. 코드·시트 기준값은 아래와 같다. DataStore 스키마는 바꾸지 않았고 `PenEggMaxQueue`는 4다.
+  1. `LobbyPlotCenterDist=155`, `LobbyPlotSideLength=50`, `LobbyPlotDepth=100`, `LobbyPlotDummyOffset=59`, `LobbyPlotDummyLateralOffset=12`, `LobbyOwnerAvatarHeightY=24.75`. `TASK-080`의 출구는 `-8`이었고, 사용자가 `DummyExitOffsetRightStuds=-10`(로컬 x = +2)으로 확정했다. 앞문은 원점으로부터 105스터드, 뒷벽은 205스터드.
+  2. 케이지 패드 8개는 순수 레이아웃의 벽 정렬 오프셋이다. 저장 큐 상한·`slotIndex` 잠금·타이머·동료 로밍 diff는 `TASK-082`. R15 더미·피격 스핀·시계 방향 궤도 공격·`DummyName` 제거는 `TASK-081`.
+  3. `IdleSnapshot`에 `offlineElapsedSec`가 추가됐다. 골드는 기존처럼 접속 즉시 `profile.gold`에 반영되고, 모달은 그 스냅샷을 확인용으로만 연다. 로컬라이징 `376 -> 382 keys`.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-081]** 훈련 더미 자동 훈련이 무기 타격 속도와 분리됐다. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ASSET_SPEC.md`에는 아직 `DummyAutoAttackIntervalSec=0.85` 타격당 숙련과 `'Training Dummy'` 빌보드, 박스 더미가 남아 있다. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `382` 그대로다 (`Lobby.TrainingDummy.Name`은 더 이상 머리 위에 쓰지 않는다).
+  1. 새 상수: `DummyAutoOrbitSpeedDegPerSec=45`, `DummyAutoOrbitRadiusStuds=4.5`, `DummyAutoMasteryTickSec=1`. `dummyMasteryPerSec`는 `masteryPerHit / masteryTickSec`이다. `DummyAutoAttackIntervalSec`는 `masteryTickSec`가 없을 때만 폴백이다.
+  2. 화이트박스 더미는 Humanoid 없이 `AnimationController` + R15 `Motor6D`다. 피격 연출은 `DummyHitReactSerial`로 `Dummy_HitSpin_01..03`을 먼저 찾고, 클립이 없으면 `DummyReactionRules`가 `Motor6D.Transform`을 돌린다.
+  3. 자동 훈련 중 WASD는 잠기고 Space/점프로만 나간다. 무기 LMB 콤보는 시각·효과음만 재생하고 `AttackMoveDist` 전진은 억제한다. 숙련 `HitDummy`는 1초에 한 번, 효과음 없이 뜬다. 링은 대기 시 시안, 훈련 중 `RGB(251, 191, 36)` / 투명도 `0.55`.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-082]** `PenEggMaxQueue`가 4에서 8로 올랐다. `docs/GDD.md` / `docs/DATA_SCHEMA.md` / `docs/ASSET_SPEC.md`는 아직 큐 4와 `EggSlot_1..4`를 가리킨다. DataStore `schemaVersion`은 5 그대로다. 로컬라이징 키 수는 `382` 그대로다.
+  1. `ProfileEgg.slotIndex`는 선택 필드다. `1..8`과 `nil`(레거시)은 `DataConfig.check`를 통과하고, `0` / `9` / `1.5` / `NaN`은 거절된다. 배치 시 가장 낮은 빈 슬롯을 한 번만 넣고, 다른 케이지가 부화해도 남은 `slotIndex`는 바뀌지 않는다. 접속 시 `slotIndex == nil`인 저장분은 배열 순서로 빈 슬롯에 고정된다.
+  2. 케이지 코어에 `CageUid`, `EggId`, `CageSlotIndex`, `EggNameKey`, `HatchReadyAt`, `IsCageReady`를 둔다. 남은 시간 문구는 클라이언트가 `Workspace:GetServerTimeNow()`로 0.5초마다 갱신한다. 서버는 초마다 텍스트를 복제하지 않는다.
+  3. `IdleDynamic`은 더 이상 `ClearAllChildren`으로 비우지 않는다. 케이지는 `egg.uid`, 동료는 `monster.uid`로 맞춘다. 기존 동료의 `CFrame`은 유지하고, 우리 레벨이 바뀔 때만 `GoldPerSec`를 고친다. 방금 부화한 동료만 `EggSlot_<slotIndex>`에서 시작한다. 플롯 기하와 R15 더미 궤도는 건드리지 않았다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-083]** 훈련장 바닥·퇴장·카메라·머리 위 간판. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `382` 그대로다. 플롯 크기 `50×100`과 R15 스핀 곡선은 그대로다.
+  1. `PlotGround.PivotOffset = (0, 0.5, 0)`이라 `PivotTo(Y=0)`이 바닥 윗면을 `Y=0`에 둔다. `DummyAutoRing`은 두께 `0.06`, 로컬 `Y=0.04`. 터레인이 있으면 링 중심을 `surfaceY+0.04`로 내리고, `HumanoidRootPart`·`Post`·`PlotGround.DummyAnchor`를 `deltaY`만큼 내린다.
+  2. `WildHunterDummyAutoMoveLock`을 제거했다. 재입장 기본 쿨다운은 `0.60`에서 `1.0`이다. 시트 키는 없다. Space와 터치 Jump는 이동 벡터를 지우고 울타리 문을 보게 한 뒤 `ExitDummyTrain`을 보낸다.
+  3. 훈련 중 `CameraType`은 `Custom`이고 `CameraSubject`만 더미 `HumanoidRootPart`로 바뀐다. 퇴장·사망 후 리스폰·케이지 들기·정리 때 살아있는 플레이어 `Humanoid`로 되돌린다.
+  4. 땅의 `DummyUpgradePost` / `DummyUpgradeSign`은 새 화이트박스에 없다. 주인 빌보드는 `UDim2.fromScale(6.6, 3.8)`, 방문자는 `fromScale(5.6, 2.4)`이고 `HumanoidRootPart.DummyUpgradeAnchor` `(0, 5.4, 0)`에 붙는다. 우리 업그레이드 간판은 `SurfaceGui` 그대로다. 숙련 팝업은 `+1.8`에서 시작해 `1.6`만 오른다.
+  5. HUD `HatchEgg`도 `pendingSpawnUid` / `pendingSpawnSlot`을 `commitProfile` 전에 넣는다.
+  6. 사용자가 `DummyExitOffsetRightStuds=-10`을 확정했다. 더미 횡오프셋 12에서 로컬 x는 `+2`다. 시트 설명, 키가 없을 때의 폴백, `Zone1EconomyBalance` 기대값이 모두 `-10`이다. `docs/GDD.md`와 `docs/DATA_SCHEMA.md`는 아직 `8`을 가리킨다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-084]** 훈련 더미 프리팹이 5단계 묶음에서 `TrainingDummy_Lv1..10` 1:1로 바뀌었다. Zone 1 매니페스트는 27개에서 32개다. `PenFence_Lv1..5`와 케이지 등급은 그대로다. DataStore 스키마와 로컬라이징 키 수(`382`)는 바꾸지 않았다. `docs/ASSET_SPEC.md`는 아직 더미 5단계를 가리킬 수 있다.
+  1. `resolveDummyPrefabName`은 `1..10`을 그대로 쓰고, `0` / 음수 / `NaN` / `Inf`는 `TrainingDummy_Lv1`, `11` 이상은 `TrainingDummy_Lv10`이다. 우리 울타리는 기존 2레벨당 1티어를 유지한다.
+  2. 프리팹이 있으면 `{ anchored = false }`로 복제한다. `Humanoid`와 스크립트를 지우고, `Motor6D`가 있으면 `AnimationController` + `Animator`를 둔다. 뿌리와 `Post`만 고정하고 나머지 파트는 `Anchored = false`, `Massless = true`, 충돌 쿼리를 끈다. 발바닥은 `DummyAnchor` 높이에 맞춘다.
+  3. 화이트박스 `HumanoidRootPart`의 `DummyAnchor` / `DummyUpgradeAnchor`는 남긴다. 피격 스핀 클립과 `Motor6D.Transform`은 `DummyPrefabVisual`이 있으면 그 모델을 돌린다.
 
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
@@ -241,7 +269,12 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `TASK-077`: 보스 투기장에 들어가기만 해서는 세 문이 닫히지 않는다. 투기장 안의 사냥꾼이 보스 48스터드 안에 들어오면 그 순간 문이 닫히고 보스가 공격한다. 그 전에 투기장 안에서 먼저 때려도 문이 닫히고, 투기장 밖에서의 타격은 들어가지 않는다. 봉인 중 전원이 죽거나 나가면 보스가 스폰 자리로 즉시 돌아가 1인 풀피 `Idle`이 되고 문이 열린다. 보스를 잡으면 다시 나타나지 않고, 새 참가는 거절된다. 10초 뒤 케이지를 든 사람을 포함해 전원 로비로 돌아간다. 케이지 전용 짧은 자동 귀환은 없다. 10초 카운트 HUD는 `TASK-078`.
 - `TASK-078`: B1은 `솔로 시작`만 있고, B2–B15는 `솔로 시작`과 `파티 시작`이 있다. 솔로로 들어간 파티 층은 왼쪽 위 `파티 공개`로 봉인 중에도 파티가 되며, 이후 `파티 공개중`이 보인다. 처치 후에는 그 버튼이 없다. 로비 선택창에서 각 열린 파티는 층 행 바로 아래에 `방장: 닉네임`, 인원, `참가`로 뜨고, 보스전 중이면 `보스전 중`이 붙는다. 보스 처치 후 상단 중앙에 `보스 처치! N초 후 마을로 귀환합니다`가 0.25초마다 줄고, 케이지를 들고 있으면 그 바 아래로 내려가며 보스 HUD는 숨는다. 우측 하단 터치 영역에는 버튼을 두지 않았다.
 - `TASK-079`: 우측 길 중간 제단을 `E`로 한 번만 켤 수 있다. 켜면 크리스탈이 돌색으로 꺼지고, 그 인스턴스에 있던 헌터의 필드/보스 공격이 60초 동안 +25%, 이동이 +20%가 된다. 핫바 위 보호막 바 바로 위에 `제단 버프 공격+25% · 이속+20% (N초)`가 줄다가 사라진다. 죽거나, 로비로 나가거나, 다른 층으로 바꾸거나, 나중에 참가한 헌터는 버프가 없다. 로비 훈련 더미와 PVP 피해는 오르지 않는다. 우측 하단 터치 버튼과 겹치지 않는다.
-- 로비 플롯 상수 `LobbyPlotSideLength=50`, `LobbyPlotDummyOffset=34`, `DummyAutoRadiusStuds=6`, `DummyExitOffsetRightStuds=8`는 사용자 의도 튜닝으로 확정 및 SSOT 문서 동기화 완료(2026-12-15). Studio에서 1F 터레인 재생성 시(`generate_flat_terrain.luau`) 새 50×50 우리 크기와 34스터드 더미 마당이 반영되는지 확인.
+- 로비 플롯 상수 `LobbyPlotSideLength=50`, `LobbyPlotDummyOffset=34`, `DummyAutoRadiusStuds=6`, `DummyExitOffsetRightStuds=8`는 2026-12-15 사용자 튜닝이었다. `TASK-080`이 이를 `50×100`, 중심 155, 더미 오프셋 59, 횡오프셋 12, 출구 -8로 대체했고, 사용자가 출구를 `-10`(로컬 x = +2)으로 확정했다.
+- `TASK-080`: 플레이 전에 예전에 저장된 `ServerStorage.Prefabs.PlayerPlotTemplate`가 있으면 지워야 50×100 화이트박스가 다시 만들어진다. 그다음 Command Bar에서 `scripts/studio/generate_flat_terrain.luau`를 실행하면 흙 마당이 가로 44·세로 94, 더미 패드는 문 왼쪽이다. 접속·리스폰·던전 귀환은 훈련장 출구에서 자기 울타리를 본다. 오프라인 골드가 있으면 상단 토스트 대신 확인 모달이 한 번 뜬다. 다른 플레이어 간판은 멀리서도 보이고 클릭되지 않는다. 목각 인형 R15·궤도 공격은 `TASK-081`, 케이지 8큐·슬롯 잠금·타이머는 `TASK-082`.
+- `TASK-081`: `PlayerPlotTemplate`를 지운 뒤 다시 플레이해야 R15 목각 더미가 생긴다. 머리 위 `Training Dummy` 글자는 없다. 링 안으로 들어가면 시계 방향으로 돌며 장착 무기 평타가 나가고, 더미는 1→2→3 피격 스핀을 한다. WASD는 무시되고 Space/점프로만 빠져나온다. 숙련 `+X`는 1초에 한 번, 타격음 없이 뜬다. 링은 훈련 중 호박색이었다가 나오면 시안으로 돌아간다. `Dummy_HitSpin_01..03` 클립이 없으면 관절 Transform으로 같은 동작을 한다.
+- `TASK-082`: 우리에 케이지를 8개까지 둘 수 있다. 하나 부화해도 나머지 케이지는 같은 패드에 남고, 다음 케이지는 빈 패드를 채운다. 부화 중인 케이지 위에 이름과 남은 시간이 0.5초마다 줄고, 끝나면 `Ready` / `준비 완료`가 보인다. 이미 돌아다니던 동료는 케이지 부화나 우리·더미 업그레이드 때 줄 맞추기로 되돌아가지 않는다. 방금 부화해 우리에 나온 동료만 그 케이지 앞에서 걷기 시작한다.
+- `TASK-083`: `PlayerPlotTemplate`를 지운 뒤 다시 플레이해야 링이 바닥에 붙고 땅 간판이 사라진다. 링 안으로 들어가면 카메라가 더미를 보고, Space나 터치 Jump로 나오면 플레이어를 다시 본다. 빠져나온 뒤 1초 안에는 링으로 다시 들어가지 않고, 누르고 있던 WASD가 캐릭터를 링 안으로 밀지 않아야 한다. 업그레이드 글자는 더미 머리 위에 떠 있고, 궤도 무기가 판을 뚫지 않는다. HUD에서 부화한 동료는 그 케이지 앞에서 걷기 시작한다.
+- `TASK-084`: `ServerStorage`에 `TrainingDummy_Lv1`부터 `TrainingDummy_Lv10`이 있으면 더미 레벨과 같은 모델이 바닥에 붙는다. 팔다리는 고정되지 않아 맞으면 스핀한다. 프리팹이 없으면 흰 목각이 그대로 보인다. 업그레이드해도 머리 위 간판과 카메라 기준은 흰 더미의 `HumanoidRootPart`에 남는다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

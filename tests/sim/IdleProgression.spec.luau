@@ -122,7 +122,7 @@ return function(t: any)
 		assert.truthy(#data.hunterRows > 0)
 		assert.equal(data.grades[5].penGoldMult / data.grades[1].penGoldMult, 20)
 		assert.equal(tonumber(data.consts.OfflineGoldCapHours), 12)
-		assert.equal(tonumber(data.consts.PenEggMaxQueue), 4)
+		assert.equal(tonumber(data.consts.PenEggMaxQueue), 8)
 		assert.equal(tonumber(data.consts.MasteryDamagePctPerPoint), 1)
 		assert.equal(tonumber(data.consts.BigNumberMaxCap), BigNumberRules.MAX_CAP)
 

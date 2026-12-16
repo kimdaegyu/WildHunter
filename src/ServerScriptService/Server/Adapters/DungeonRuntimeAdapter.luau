@@ -2114,6 +2114,25 @@ local function placeCharacter(player: Player, x: number, y: number, z: number)
 	root.AssemblyAngularVelocity = Vector3.zero
 end
 
+local function placeLobbyReturn(player: Player)
+	local cf = IdleLoopAdapter.getLobbyReturnCFrame(player.UserId)
+	if cf ~= nil then
+		local character = player.Character
+		if character == nil then
+			return
+		end
+		local root = character:FindFirstChild("HumanoidRootPart")
+		if root == nil or not root:IsA("BasePart") then
+			return
+		end
+		character:PivotTo(cf)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		return
+	end
+	placeCharacter(player, C.LOBBY_RETURN.X, C.LOBBY_RETURN.Y, C.LOBBY_RETURN.Z)
+end
+
 -- Arrival and death respawn look north, down the path toward the field and the boss gate.
 local function placeFacingNorth(player: Player, x: number, y: number, z: number)
 	local character = player.Character
@@ -3804,8 +3823,7 @@ local function stepFloor(ownerUserId: number, dt: number)
 				local player = Players:GetPlayerByUserId(userId)
 				if player ~= nil then
 					Present.clearShrineBuff(player)
-					local returnPos = IdleLoopAdapter.getLobbyReturnPosition(userId) or C.LOBBY_RETURN
-					placeCharacter(player, returnPos.X, returnPos.Y, returnPos.Z)
+					placeLobbyReturn(player)
 					setActiveFloor(player, 0)
 				end
 			end
@@ -4017,8 +4035,7 @@ local function tryEnter(
 				end
 				if ejectedId ~= userId and ejectedPlayer ~= nil then
 					setActiveFloor(ejectedPlayer, 0)
-					local returnPos = IdleLoopAdapter.getLobbyReturnPosition(ejectedId) or C.LOBBY_RETURN
-					placeCharacter(ejectedPlayer, returnPos.X, returnPos.Y, returnPos.Z)
+					placeLobbyReturn(ejectedPlayer)
 				end
 			end
 			current = world :: DungeonRuntimeDomain.DungeonWorldState
@@ -4121,8 +4138,7 @@ local function tryLeave(player: Player)
 			refreshFloorVisual(visual)
 		end
 	end
-	local returnPos = IdleLoopAdapter.getLobbyReturnPosition(userId) or C.LOBBY_RETURN
-	placeCharacter(player, returnPos.X, returnPos.Y, returnPos.Z)
+	placeLobbyReturn(player)
 	setActiveFloor(player, 0)
 	Present.syncRoster()
 end

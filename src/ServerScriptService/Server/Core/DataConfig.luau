@@ -34,6 +34,7 @@ export type ProfileEgg = {
 	eggId: number,
 	placedAt: number,
 	hatchReadyAt: number,
+	slotIndex: number?,
 }
 
 export type WeaponMastery = {
@@ -322,6 +323,7 @@ local function isEggEntry(value: any): boolean
 		and isPositiveInt(value.eggId)
 		and isTimestamp(value.placedAt)
 		and isTimestamp(value.hatchReadyAt)
+		and (value.slotIndex == nil or (isPositiveInt(value.slotIndex) and value.slotIndex <= 8))
 end
 
 local function isWeaponEntry(value: any): boolean
@@ -481,12 +483,16 @@ local function copyEggList(value: any): { ProfileEgg }
 	end
 	for _, egg in ipairs(value) do
 		if type(egg) == "table" then
-			table.insert(copy, {
+			local eggCopy: ProfileEgg = {
 				uid = egg.uid,
 				eggId = egg.eggId,
 				placedAt = egg.placedAt,
 				hatchReadyAt = egg.hatchReadyAt,
-			})
+			}
+			if type(egg.slotIndex) == "number" then
+				eggCopy.slotIndex = egg.slotIndex
+			end
+			table.insert(copy, eggCopy)
 		end
 	end
 	return copy

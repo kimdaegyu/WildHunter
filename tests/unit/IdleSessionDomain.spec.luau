@@ -99,6 +99,8 @@ return function(t: any)
 
 		local snapshot = IdleSessionDomain.buildSnapshot(DataConfig.default, config, 0, false, "Greatsword", nil)
 		assert.equal(snapshot.goldPerSec, 0)
+		assert.equal(snapshot.offlineEarned, 0)
+		assert.equal(snapshot.offlineElapsedSec, 0)
 		assert.equal(snapshot.nextPenCost, config.pen.penLevels[2].upgradeGoldCost)
 		assert.equal(snapshot.nextDummyCost, config.mastery.dummyLevels[2].upgradeGoldCost)
 		assert.equal(snapshot.inventoryCount, 0)
@@ -118,22 +120,33 @@ return function(t: any)
 		}
 		local before = stamp(profile)
 		local returnedAt = 1_000_000 + (48 * 3600)
-		local nextProfile, earned = IdleSessionDomain.onJoin(profile, config, returnedAt)
+		local nextProfile, earned, elapsed = IdleSessionDomain.onJoin(profile, config, returnedAt)
 		assertUntouched(profile, before)
 		local capped = monsterGps * (12 * 3600)
 		local uncapped = monsterGps * (48 * 3600)
 		assert.near(earned, capped, math.max(1e-4, math.abs(capped) * 1e-9))
 		assert.truthy(earned < uncapped)
+		assert.equal(elapsed, 12 * 3600)
 		assert.near(nextProfile.gold, 10 + capped, math.max(1e-4, math.abs(capped) * 1e-9))
 		assert.equal(nextProfile.lastActiveUnix, returnedAt)
 		assertValid(nextProfile)
+		local offlineSnap =
+			IdleSessionDomain.buildSnapshot(nextProfile, config, returnedAt, false, "Greatsword", earned, nil, elapsed)
+		assert.near(offlineSnap.offlineEarned, capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		assert.equal(offlineSnap.offlineElapsedSec, 12 * 3600)
+		assert.near(offlineSnap.gold, 10 + capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		local shortAt = 1_000_000 + 90 * 60
+		local _, shortEarned, shortElapsed = IdleSessionDomain.onJoin(profile, config, shortAt)
+		assert.equal(shortElapsed, 90 * 60)
+		assert.near(shortEarned, monsterGps * shortElapsed, math.max(1e-4, math.abs(monsterGps * shortElapsed) * 1e-9))
 
 		local fresh = IdleSessionDomain.cloneProfile(DataConfig.default)
 		fresh.penMonsters = {
 			{ uid = "new", monsterId = 1, gradeId = 1 },
 		}
-		local joined, freshEarned = IdleSessionDomain.onJoin(fresh, config, 48 * 3600)
+		local joined, freshEarned, freshElapsed = IdleSessionDomain.onJoin(fresh, config, 48 * 3600)
 		assert.equal(freshEarned, 0)
+		assert.equal(freshElapsed, 0)
 		assert.equal(joined.gold, 0)
 		assert.equal(joined.lastActiveUnix, 48 * 3600)
 		assert.equal(fresh.lastActiveUnix, 0)
@@ -185,12 +198,21 @@ return function(t: any)
 			current = placed
 		end
 
-		local fullBefore = stamp(current)
+		local queued = current
+		for index = slots + 1, config.pen.maxEggQueue do
+			local queuedOk, queuedProfile =
+				IdleSessionDomain.placeEgg(queued, config, config.starterEggId, "egg-q-" .. index, placedAt)
+			assert.truthy(queuedOk)
+			queued = queuedProfile
+		end
+		assert.equal(#queued.penEggs, config.pen.maxEggQueue)
+		assert.equal(#current.penEggs, slots)
+		local fullBefore = stamp(queued)
 		local fullOk, fullReason =
-			IdleSessionDomain.placeEgg(current, config, config.starterEggId, "egg-extra", placedAt)
+			IdleSessionDomain.placeEgg(queued, config, config.starterEggId, "egg-extra", placedAt)
 		assert.falsy(fullOk)
 		assert.equal(fullReason, "EggQueueFull")
-		assertUntouched(current, fullBefore)
+		assertUntouched(queued, fullBefore)
 
 		local readyAt = current.penEggs[1].hatchReadyAt
 		local earlyBefore = stamp(current)
@@ -495,10 +517,23 @@ return function(t: any)
 			masteryBonusMult = 1.5,
 		}
 		local returnedAt = 1_000_000 + (48 * 3600)
-		local nextProfile, earned = IdleSessionDomain.onJoin(profile, config, returnedAt, bonuses)
+		local nextProfile, earned, elapsed = IdleSessionDomain.onJoin(profile, config, returnedAt, bonuses)
 		local capped = monsterGps * 1.5 * (12 * 3600 * 1.25)
 		assert.near(earned, capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		assert.equal(elapsed, 12 * 3600 * 1.25)
 		assert.near(nextProfile.gold, 10 + capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		local boostedSnap = IdleSessionDomain.buildSnapshot(
+			nextProfile,
+			config,
+			returnedAt,
+			false,
+			"Greatsword",
+			earned,
+			bonuses,
+			elapsed
+		)
+		assert.equal(boostedSnap.offlineElapsedSec, 12 * 3600 * 1.25)
+		assert.near(boostedSnap.offlineEarned, capped, math.max(1e-4, math.abs(capped) * 1e-9))
 
 		local snapshot =
 			IdleSessionDomain.buildSnapshot(nextProfile, config, returnedAt, false, "Greatsword", 0, bonuses)
@@ -518,9 +553,64 @@ return function(t: any)
 
 		local masterySnap =
 			IdleSessionDomain.buildSnapshot(afterHit, config, returnedAt, false, "Greatsword", nil, bonuses)
-		local basePerSec = DummyAutoTrainRules.computeMasteryPerSec(baseHit, config.dummyAuto.attackIntervalSec)
+		local basePerSec = DummyAutoTrainRules.computeMasteryPerSec(
+			baseHit,
+			DummyAutoTrainRules.resolveMasteryTickSec(config.dummyAuto)
+		)
 		assert.near(masterySnap.dummyMasteryPerSec, basePerSec * 1.5, 1e-6)
 		local unboosted = IdleSessionDomain.buildSnapshot(afterHit, config, returnedAt, false, "Greatsword", nil)
 		assert.near(unboosted.dummyMasteryPerSec, basePerSec, 1e-6)
+	end)
+
+	t.test("assigns legacy cage slots on join and keeps the others when one cage hatches", function()
+		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		profile.lastActiveUnix = 0
+		profile.penEggs = {
+			{ uid = "legacy-a", eggId = config.starterEggId, placedAt = 10, hatchReadyAt = 99999 },
+			{ uid = "locked-b", eggId = config.starterEggId, placedAt = 10, hatchReadyAt = 99999, slotIndex = 3 },
+			{ uid = "legacy-c", eggId = config.starterEggId, placedAt = 10, hatchReadyAt = 99999 },
+		}
+		local joined = IdleSessionDomain.onJoin(profile, config, 20)
+		assert.equal(profile.penEggs[1].slotIndex, nil)
+		assert.equal(profile.penEggs[3].slotIndex, nil)
+		assert.equal(joined.penEggs[1].uid, "legacy-a")
+		assert.equal(joined.penEggs[1].slotIndex, 1)
+		assert.equal(joined.penEggs[2].uid, "locked-b")
+		assert.equal(joined.penEggs[2].slotIndex, 3)
+		assert.equal(joined.penEggs[3].uid, "legacy-c")
+		assert.equal(joined.penEggs[3].slotIndex, 2)
+		assertValid(joined)
+
+		local cloned = IdleSessionDomain.cloneProfile(joined)
+		assert.equal(cloned.penEggs[2].slotIndex, 3)
+		cloned.penEggs[2].slotIndex = 8
+		assert.equal(joined.penEggs[2].slotIndex, 3)
+
+		local current = IdleSessionDomain.onJoin(DataConfig.default, config, 100)
+		for index = 1, 3 do
+			local placedOk, placed =
+				IdleSessionDomain.placeEgg(current, config, config.starterEggId, "egg-" .. index, 100)
+			assert.truthy(placedOk)
+			current = placed
+		end
+		assert.equal(current.penEggs[1].slotIndex, 1)
+		assert.equal(current.penEggs[2].slotIndex, 2)
+		assert.equal(current.penEggs[3].slotIndex, 3)
+		local readyAt = current.penEggs[1].hatchReadyAt
+		local hatchedOk, hatched, monster, slotIndex =
+			IdleSessionDomain.hatchEgg(current, config, "egg-1", "Inventory", "mon-1", readyAt, zeroRng)
+		assert.truthy(hatchedOk)
+		assert.equal(monster.uid, "mon-1")
+		assert.equal(slotIndex, 1)
+		assert.equal(#hatched.penEggs, 2)
+		assert.equal(hatched.penEggs[1].slotIndex, 2)
+		assert.equal(hatched.penEggs[2].slotIndex, 3)
+		assert.equal(current.penEggs[2].slotIndex, 2)
+		assert.equal(current.penEggs[3].slotIndex, 3)
+		local reusedOk, reused = IdleSessionDomain.placeEgg(hatched, config, config.starterEggId, "egg-next", readyAt)
+		assert.truthy(reusedOk)
+		assert.equal(reused.penEggs[3].slotIndex, 1)
+		assert.equal(reused.penEggs[1].slotIndex, 2)
+		assertValid(reused)
 	end)
 end
