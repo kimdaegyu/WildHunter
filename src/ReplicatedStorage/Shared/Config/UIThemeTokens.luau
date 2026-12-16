@@ -11,7 +11,9 @@ export type RgbTuple = {
 }
 
 export type ButtonVariant = "Primary" | "Reward" | "Action" | "Danger" | "Neutral"
-export type BarVariant = "PlayerHp" | "BossHp" | "CombatGauge" | "Stun" | "PartBreak"
+export type BarVariant = "PlayerHp" | "BossHp" | "CombatGauge" | "Stun" | "PartBreak" | "HunterExp"
+
+export type OrbVariant = "Health" | "Greatsword" | "Hammer" | "DualBlades" | "Staff"
 
 export type ButtonPalette = {
 	top: string,
@@ -25,6 +27,21 @@ export type BarPalette = {
 	left: string,
 	right: string,
 	border: string,
+}
+
+export type OrbPalette = {
+	top: string,
+	mid: string,
+	bottom: string,
+	glow: string,
+}
+
+export type PvpBadgePalette = {
+	top: string,
+	mid: string,
+	bottom: string,
+	rim: string,
+	iconTint: string,
 }
 
 export type GradeStyle = {
@@ -107,6 +124,7 @@ local BARS = table.freeze({
 	CombatGauge = barPalette("#0E7490", "#67E8F9", "#06B6D4"),
 	Stun = barPalette("#D97706", "#FFB800", "#334155"),
 	PartBreak = barPalette("#EA580C", "#FB923C", "#334155"),
+	HunterExp = barPalette("#D97706", "#FDE047", "#78350F"),
 })
 
 local BAR_LOOKUP: { [string]: BarPalette } = {
@@ -115,7 +133,55 @@ local BAR_LOOKUP: { [string]: BarPalette } = {
 	CombatGauge = BARS.CombatGauge,
 	Stun = BARS.Stun,
 	PartBreak = BARS.PartBreak,
+	HunterExp = BARS.HunterExp,
 }
+
+local function orbPalette(top: string, mid: string, bottom: string, glow: string): OrbPalette
+	return table.freeze({
+		top = top,
+		mid = mid,
+		bottom = bottom,
+		glow = glow,
+	})
+end
+
+local ORBS = table.freeze({
+	Health = orbPalette("#FCA5A5", "#EF4444", "#991B1B", "#DC2626"),
+	Greatsword = orbPalette("#FDBA74", "#F97316", "#B91C1C", "#EF4444"),
+	Hammer = orbPalette("#FEF08A", "#F59E0B", "#B45309", "#FDE047"),
+	DualBlades = orbPalette("#67E8F9", "#06B6D4", "#0E7490", "#38BDF8"),
+	Staff = orbPalette("#D8B4FE", "#A855F7", "#6B21A8", "#C084FC"),
+})
+
+local ORB_LOOKUP: { [string]: OrbPalette } = {
+	Health = ORBS.Health,
+	Greatsword = ORBS.Greatsword,
+	Hammer = ORBS.Hammer,
+	DualBlades = ORBS.DualBlades,
+	Staff = ORBS.Staff,
+}
+
+local WEAPON_ORB_LOOKUP: { [string]: OrbPalette } = {
+	Greatsword = ORBS.Greatsword,
+	Hammer = ORBS.Hammer,
+	DualBlades = ORBS.DualBlades,
+	Staff = ORBS.Staff,
+}
+
+local function pvpBadgePalette(top: string, mid: string, bottom: string, rim: string, iconTint: string): PvpBadgePalette
+	return table.freeze({
+		top = top,
+		mid = mid,
+		bottom = bottom,
+		rim = rim,
+		iconTint = iconTint,
+	})
+end
+
+local PVP_BADGE = table.freeze({
+	Off = pvpBadgePalette("#475569", "#334155", "#1E293B", "#64748B", "#CBD5E1"),
+	On = pvpBadgePalette("#FCA5A5", "#EF4444", "#991B1B", "#F87171", "#FFFFFF"),
+})
 
 local function gradeStyle(gradeId: number, code: string, borderHex: string, textHex: string): GradeStyle
 	return table.freeze({
@@ -207,11 +273,39 @@ function UIThemeTokens.getBarPalette(variant: string): BarPalette
 	return palette
 end
 
+function UIThemeTokens.getOrbPalette(variant: string): OrbPalette
+	local palette = ORB_LOOKUP[variant]
+	if palette == nil then
+		return ORBS.Health
+	end
+	return palette
+end
+
+function UIThemeTokens.getWeaponEnergyOrbPalette(weaponType: string?): OrbPalette
+	if type(weaponType) ~= "string" then
+		return ORBS.Greatsword
+	end
+	local palette = WEAPON_ORB_LOOKUP[weaponType]
+	if palette == nil then
+		return ORBS.Greatsword
+	end
+	return palette
+end
+
+function UIThemeTokens.getPvpBadgePalette(enabled: boolean): PvpBadgePalette
+	if enabled == true then
+		return PVP_BADGE.On
+	end
+	return PVP_BADGE.Off
+end
+
 UIThemeTokens.COLORS = COLORS
 UIThemeTokens.CORNERS = CORNERS
 UIThemeTokens.STROKES = STROKES
 UIThemeTokens.BUTTONS = BUTTONS
 UIThemeTokens.BARS = BARS
+UIThemeTokens.ORBS = ORBS
+UIThemeTokens.PVP_BADGE = PVP_BADGE
 UIThemeTokens.GRADES = GRADE_STYLES
 
 return UIThemeTokens

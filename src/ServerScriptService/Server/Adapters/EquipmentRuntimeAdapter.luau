@@ -18,6 +18,7 @@ local CombatSessionDomain = require(script.Parent.Parent.Domain.CombatSessionDom
 local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
 local EquipmentSessionDomain = require(script.Parent.Parent.Domain.EquipmentSessionDomain)
 local EquipmentDropRules = require(ReplicatedStorage.Shared.Rules.EquipmentDropRules)
+local HunterLevelRules = require(ReplicatedStorage.Shared.Rules.HunterLevelRules)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
 
@@ -587,6 +588,36 @@ function EquipmentRuntimeAdapter.grantMaterials(
 	return true
 end
 
+local function syncHunterProgressAttributes(
+	player: Player,
+	hunterLevel: number,
+	hunterExp: number,
+	hunterLevelsById: { [number]: HunterLevelRules.HunterLevelConfig }
+)
+	local level = 1
+	if
+		type(hunterLevel) == "number"
+		and hunterLevel == hunterLevel
+		and hunterLevel > -math.huge
+		and hunterLevel < math.huge
+	then
+		level = math.max(1, math.floor(hunterLevel))
+	end
+	local exp = 0
+	if type(hunterExp) == "number" and hunterExp == hunterExp and hunterExp > -math.huge and hunterExp < math.huge then
+		exp = math.max(0, hunterExp)
+	end
+	player:SetAttribute("HunterLevel", level)
+	player:SetAttribute("HunterExp", exp)
+	local currentCfg = hunterLevelsById[level]
+	local nextCfg = hunterLevelsById[level + 1]
+	local required = 0
+	if currentCfg ~= nil and nextCfg ~= nil and currentCfg.requiredExp > 0 then
+		required = currentCfg.requiredExp
+	end
+	player:SetAttribute("HunterExpRequired", required)
+end
+
 function EquipmentRuntimeAdapter.grantHunterExp(userId: number, amount: number): (boolean, number, number)
 	local data = equipmentData
 	local profile = IdleLoopAdapter.getProfile(userId)
@@ -597,6 +628,10 @@ function EquipmentRuntimeAdapter.grantHunterExp(userId: number, amount: number):
 		return false, profile.hunterLevel, profile.hunterExp
 	end
 	if amount == 0 then
+		local idlePlayer = Players:GetPlayerByUserId(userId)
+		if idlePlayer ~= nil then
+			syncHunterProgressAttributes(idlePlayer, profile.hunterLevel, profile.hunterExp, data.hunterLevelsByLevel)
+		end
 		return true, profile.hunterLevel, profile.hunterExp
 	end
 	local nextProfile, levelsGained = EquipmentSessionDomain.grantHunterExp(profile, data, amount)
@@ -604,10 +639,16 @@ function EquipmentRuntimeAdapter.grantHunterExp(userId: number, amount: number):
 		return false, profile.hunterLevel, profile.hunterExp
 	end
 	EquipmentRuntimeAdapter.pushState(userId)
-	if levelsGained > 0 then
-		local player = Players:GetPlayerByUserId(userId)
-		if player ~= nil then
-			applyHumanoidHealth(player, player.Character, false)
+	local grantedPlayer = Players:GetPlayerByUserId(userId)
+	if grantedPlayer ~= nil then
+		syncHunterProgressAttributes(
+			grantedPlayer,
+			nextProfile.hunterLevel,
+			nextProfile.hunterExp,
+			data.hunterLevelsByLevel
+		)
+		if levelsGained > 0 then
+			applyHumanoidHealth(grantedPlayer, grantedPlayer.Character, false)
 		end
 	end
 	return true, nextProfile.hunterLevel, nextProfile.hunterExp
@@ -1232,6 +1273,11 @@ function EquipmentRuntimeAdapter.init()
 	actionConnection = actionEvent.OnServerEvent:Connect(onEquipmentAction)
 	sessionReadyDisconnect = IdleLoopAdapter.onSessionReady(function(player: Player)
 		applyHumanoidHealth(player, player.Character, false)
+		local loaded = equipmentData
+		local profile = IdleLoopAdapter.getProfile(player.UserId)
+		if loaded ~= nil and profile ~= nil then
+			syncHunterProgressAttributes(player, profile.hunterLevel, profile.hunterExp, loaded.hunterLevelsByLevel)
+		end
 		EquipmentRuntimeAdapter.pushState(player.UserId)
 	end)
 	addedConnection = Players.PlayerAdded:Connect(watchPlayer)

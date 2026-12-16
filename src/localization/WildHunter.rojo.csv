@@ -386,3 +386,45 @@ Offline.Modal.GoldEarned,+{amount} Gold Earned!,,,+{amount} 골드 획득!
 Offline.Modal.RateNote,Pen Income: +{rate}/s,,,현재 울타리 수익: +{rate}/초
 Offline.Modal.Confirm,OK,,,확인
 Sign.OtherLevel,Lv.{level},,,Lv.{level}
+Item.HudIconSettings.Name,Settings Icon,,,설정 아이콘
+Item.HudIconSettings.Desc,TopBar settings gear icon.,,,상단 바 설정 톱니 아이콘입니다.
+Item.HudIconEquipment.Name,Equipment Icon,,,장비 아이콘
+Item.HudIconEquipment.Desc,Left rail equipment icon.,,,좌측 장비 메뉴 아이콘입니다.
+Item.HudIconCraft.Name,Craft Icon,,,제작 아이콘
+Item.HudIconCraft.Desc,Left rail crafting anvil icon.,,,좌측 제작 모루 아이콘입니다.
+Item.HudIconSkills.Name,Skills Icon,,,스킬 아이콘
+Item.HudIconSkills.Desc,Left rail skill tome icon.,,,좌측 스킬북 아이콘입니다.
+Item.HudIconBeasts.Name,Beasts Icon,,,야수 아이콘
+Item.HudIconBeasts.Desc,Right rail beast paw icon.,,,우측 야수 발바닥 아이콘입니다.
+Item.HudIconFriendBonus.Name,Friend Bonus Icon,,,친구 보너스 아이콘
+Item.HudIconFriendBonus.Desc,Bottom-left server friend bonus icon.,,,좌하단 친구 보너스 아이콘입니다.
+Item.HudIconMastery.Name,Mastery Icon,,,숙련도 아이콘
+Item.HudIconMastery.Desc,Bottom-left weapon mastery icon.,,,좌하단 무기 숙련도 아이콘입니다.
+Item.HudIconGold.Name,Gold Stack Icon,,,골드 스택 아이콘
+Item.HudIconGold.Desc,Bottom-left stacked gold coins icon.,,,좌하단 골드 동전 아이콘입니다.
+Item.HudIconSkillSpecial.Name,Special Skill Icon,,,스페셜 스킬 아이콘
+Item.HudIconSkillSpecial.Desc,Diablo HUD Q Special skill icon.,,,하단 HUD Q 스페셜 스킬 아이콘입니다.
+Item.HudIconSkill1.Name,Skill 1 Icon,,,스킬 1 아이콘
+Item.HudIconSkill1.Desc,Diablo HUD E Skill 1 dash icon.,,,하단 HUD E 스킬 1 돌진 아이콘입니다.
+Item.HudIconSkill2.Name,Skill 2 Icon,,,스킬 2 아이콘
+Item.HudIconSkill2.Desc,Diablo HUD R Skill 2 cleave icon.,,,하단 HUD R 스킬 2 회전 베기 아이콘입니다.
+Item.HudIconSkillDodge.Name,Dodge Icon,,,회피 아이콘
+Item.HudIconSkillDodge.Desc,Diablo HUD Shift dodge boot icon.,,,하단 HUD Shift 회피 부츠 아이콘입니다.
+Item.HudIconPvp.Name,PVP Toggle Icon,,,PVP 토글 아이콘
+Item.HudIconPvp.Desc,Lobby PVP crossed-swords toggle icon.,,,로비 PVP 교차검 토글 아이콘입니다.
+Item.HudIconAttack.Name,Touch Attack Icon,,,터치 공격 아이콘
+Item.HudIconAttack.Desc,Mobile right-thumb attack sword icon.,,,모바일 우하단 공격 검 아이콘입니다.
+Item.HudIconJump.Name,Touch Jump Icon,,,터치 점프 아이콘
+Item.HudIconJump.Desc,Mobile right-thumb jump arrow icon.,,,모바일 우하단 점프 화살표 아이콘입니다.
+Item.HudOrbHealth.Name,HP Orb Texture,,,HP 구슬 텍스처
+Item.HudOrbHealth.Desc,Circular crimson liquid texture for HP orb.,,,HP 구슬용 원형 붉은 액체 텍스처입니다.
+Item.HudOrbGreatsword.Name,Greatsword Orb Texture,,,대검 에너지 구슬 텍스처
+Item.HudOrbGreatsword.Desc,Circular fiery liquid texture for Greatsword energy orb.,,,대검 에너지 구슬용 원형 화염 텍스처입니다.
+Item.HudOrbHammer.Name,Hammer Orb Texture,,,해머 에너지 구슬 텍스처
+Item.HudOrbHammer.Desc,Circular molten gold liquid texture for Hammer energy orb.,,,해머 에너지 구슬용 원형 황금 텍스처입니다.
+Item.HudOrbDualBlades.Name,DualBlades Orb Texture,,,쌍검 에너지 구슬 텍스처
+Item.HudOrbDualBlades.Desc,Circular cyan liquid texture for DualBlades energy orb.,,,쌍검 에너지 구슬용 원형 시안 텍스처입니다.
+Item.HudOrbStaff.Name,Staff Orb Texture,,,마법봉 에너지 구슬 텍스처
+Item.HudOrbStaff.Desc,Circular arcane violet liquid texture for Staff energy orb.,,,마법봉 에너지 구슬용 원형 비전 보라 텍스처입니다.
+Item.HudOrbGlassOverlay.Name,Orb Glass Overlay,,,구슬 유리 오버레이
+Item.HudOrbGlassOverlay.Desc,Circular glass specular highlight and bezel ring overlay.,,,구슬 광택 하이라이트 및 베젤 링 오버레이입니다.

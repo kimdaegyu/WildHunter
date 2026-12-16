@@ -1,10 +1,11 @@
 --!strict
--- Top-left Beasts button and the centered Pen Beast Roster modal.
+-- Mid-right icon-only Beasts button and the centered Pen Beast Roster modal.
 -- Every player-facing string comes from LocalizationKeys. Visuals use Style 1 UITheme.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local MonsterIconUtil = require(ReplicatedStorage.Core.MonsterIconUtil)
@@ -457,12 +458,14 @@ local modal: ModalShell.ModalShellHandle
 local menuButton = PopButton.create({
 	name = "BeastsMenu",
 	parent = root,
-	anchorPoint = Vector2.new(0, 0),
-	position = UDim2.fromOffset(hud.topLeftMarginX, hud.topLeftMarginY),
-	size = UDim2.fromOffset(hud.topLeftWidth, hud.topLeftHeight),
+	anchorPoint = Vector2.new(1, 0.5),
+	position = UDim2.new(1, -hud.edgeMargin, hud.anchorScaleY, 0),
+	size = UDim2.fromOffset(hud.buttonSize, hud.buttonSize),
 	variant = "Reward",
+	text = "",
 	maxTextSize = 28,
 	minTextSize = 20,
+	cornerRadius = UIThemeTokens.CORNERS.button,
 	onActivated = function()
 		if modal:isOpen() then
 			modal:close()
@@ -473,6 +476,67 @@ local menuButton = PopButton.create({
 	end,
 })
 menuButton.root.ZIndex = 6
+menuButton.button.TextTransparency = 1
+menuButton.button.AutoLocalize = false
+
+local pawPadding = menuButton.button:FindFirstChildOfClass("UIPadding")
+if pawPadding ~= nil and pawPadding:IsA("UIPadding") then
+	pawPadding.PaddingTop = UDim.new(0, 10)
+	pawPadding.PaddingBottom = UDim.new(0, 10)
+	pawPadding.PaddingLeft = UDim.new(0, 10)
+	pawPadding.PaddingRight = UDim.new(0, 10)
+end
+
+local pawEmblem = Instance.new("Frame")
+pawEmblem.Name = "PawEmblem"
+pawEmblem.BackgroundTransparency = 1
+pawEmblem.BorderSizePixel = 0
+pawEmblem.Size = UDim2.fromScale(1, 1)
+pawEmblem.Active = false
+pawEmblem.ZIndex = 4
+pawEmblem.Parent = menuButton.button
+
+local pawInk = Color3.fromRGB(62, 36, 16)
+local function addPawPad(name: string, position: UDim2, size: UDim2)
+	local pad = Instance.new("Frame")
+	pad.Name = name
+	pad.AnchorPoint = Vector2.new(0.5, 0.5)
+	pad.Position = position
+	pad.Size = size
+	pad.BackgroundColor3 = pawInk
+	pad.BorderSizePixel = 0
+	pad.Active = false
+	pad.ZIndex = 5
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(1, 0)
+	corner.Parent = pad
+	pad.Parent = pawEmblem
+end
+
+addPawPad("ToeLeft", UDim2.fromScale(0.24, 0.32), UDim2.fromScale(0.22, 0.22))
+addPawPad("ToeMidLeft", UDim2.fromScale(0.42, 0.18), UDim2.fromScale(0.22, 0.22))
+addPawPad("ToeMidRight", UDim2.fromScale(0.62, 0.18), UDim2.fromScale(0.22, 0.22))
+addPawPad("ToeRight", UDim2.fromScale(0.80, 0.32), UDim2.fromScale(0.22, 0.22))
+addPawPad("Palm", UDim2.fromScale(0.50, 0.64), UDim2.fromScale(0.48, 0.40))
+
+local beastsHost = menuButton.button.Parent
+if beastsHost == nil then
+	beastsHost = menuButton.button
+end
+local beastsIcon = Instance.new("ImageLabel")
+beastsIcon.Name = "BeastsIcon"
+beastsIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+beastsIcon.Position = UDim2.fromScale(0.5, 0.5)
+beastsIcon.Size = UDim2.fromOffset(64, 64)
+beastsIcon.BackgroundTransparency = 1
+beastsIcon.BorderSizePixel = 0
+beastsIcon.ScaleType = Enum.ScaleType.Fit
+beastsIcon.Active = false
+beastsIcon.ZIndex = 6
+beastsIcon.Parent = beastsHost
+local beastsAtlas = HudIconUtil.applyIcon(beastsIcon, HudIconUtil.Ids.Beasts)
+beastsIcon.Visible = beastsAtlas
+pawEmblem.Visible = not beastsAtlas
 
 modal = ModalShell.create({
 	name = "PenBeastRoster",
@@ -875,7 +939,6 @@ local function buildCards(snapshot: PenSnapshot)
 end
 
 local function paintChrome(deployedCount: number, slotMax: number, bagCount: number, goldPerSec: number)
-	menuButton:setText(tr(LocalizationKeys.Menu_Beasts_Btn))
 	autoButton:setText(tr(LocalizationKeys.Pen_Btn_AutoBest))
 	cancelSwapButton:setText(tr(LocalizationKeys.Pen_Btn_CancelSwap))
 	modal:setTitle(tr(LocalizationKeys.Pen_Modal_Title))

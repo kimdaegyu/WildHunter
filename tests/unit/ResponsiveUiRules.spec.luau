@@ -43,8 +43,8 @@ return function(t: any)
 		assert.near(uhd.scale, 2.0, 1e-4)
 		assert.near(iphone.scale, 390 / 1080, 1e-4)
 
-		-- A 74-design-px top bar occupies the exact same percentage of screen height on all four!
-		local barDesignH = ResponsiveUiRules.LOBBY_HUD.topStatusHeight
+		-- A 52-design-px offline banner occupies the exact same percentage of screen height on all four.
+		local barDesignH = ResponsiveUiRules.LOBBY_HUD.offlineBannerHeight
 		assert.near((barDesignH * fhd.scale) / fhd.safeHeight, barDesignH / 1080, 1e-4)
 		assert.near((barDesignH * qhd.scale) / qhd.safeHeight, barDesignH / 1080, 1e-4)
 		assert.near((barDesignH * uhd.scale) / uhd.safeHeight, barDesignH / 1080, 1e-4)
@@ -93,9 +93,9 @@ return function(t: any)
 			local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
 			local carry = lobby.carryBar
 			assert.near(carry.x + carry.w / 2, m.virtualWidth / 2, 1e-4, device.name)
-			assert.equal(carry.y, 160, device.name)
+			assert.equal(carry.y, 76, device.name)
 			assert.equal(carry.y, lobby.dummyAutoBanner.y, device.name)
-			assert.equal(carry.w, 680, device.name)
+			assert.equal(carry.w, 720, device.name)
 			assert.equal(carry.h, 62, device.name)
 			assert.truthy(ResponsiveUiRules.rectInsideCanvas(carry, m.virtualWidth, m.virtualHeight), device.name)
 			local reserved = {
@@ -126,8 +126,18 @@ return function(t: any)
 				and inner.y + inner.h <= outer.y + outer.h + eps
 		end
 
-		assert.truthy(ResponsiveUiRules.COMBAT_HUD.hotbarWidth <= 680)
-		assert.truthy(ResponsiveUiRules.COMBAT_HUD.hotbarHeight <= 116)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.bottomMargin, 14)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.hotbarWidth, 664)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.hotbarHeight, 144)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.pcBarWidth, 664)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.pcBarHeight, 144)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchBarWidth, 540)
+		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchBarHeight, 132)
+		assert.equal(ResponsiveUiRules.EQUIPMENT_HUD.leftRailWidth, 252)
+		assert.truthy(ResponsiveUiRules.COMBAT_HUD.pcBarWidth <= 664)
+		assert.truthy(ResponsiveUiRules.COMBAT_HUD.pcBarHeight <= 146)
+		assert.truthy(ResponsiveUiRules.COMBAT_HUD.touchBarWidth <= 540)
+		assert.truthy(ResponsiveUiRules.COMBAT_HUD.touchBarHeight <= 138)
 
 		for _, device in DEVICES do
 			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
@@ -261,7 +271,10 @@ return function(t: any)
 		end
 	end)
 
-	t.test("places the pen roster button under Dungeons and centers the roster modal", function()
+	t.test("places the pen roster button at mid-right and centers the roster modal", function()
+		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.edgeMargin, 24)
+		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.anchorScaleY, 0.4)
+		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.buttonSize, 88)
 		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.topLeftMarginX, 24)
 		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.topLeftMarginY, 82)
 		assert.equal(ResponsiveUiRules.PEN_ROSTER_HUD.topLeftWidth, 220)
@@ -274,11 +287,12 @@ return function(t: any)
 		local m = ResponsiveUiRules.computeCanvas(1920, 1080)
 		local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
 		local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
-		assert.near(pen.openButton.x, 24, 1e-4)
-		assert.near(pen.openButton.y, 82, 1e-4)
-		assert.near(pen.openButton.w, 220, 1e-4)
-		assert.near(pen.openButton.h, 56, 1e-4)
-		assert.near(pen.openButton.y, dungeon.topLeftAction.y + dungeon.topLeftAction.h + 12, 1e-4)
+		assert.near(pen.openButton.x, 1920 - 24 - 88, 1e-4)
+		assert.near(pen.openButton.y, 1080 * 0.4 - 44, 1e-4)
+		assert.near(pen.openButton.w, 88, 1e-4)
+		assert.near(pen.openButton.h, 88, 1e-4)
+		assert.truthy(pen.openButton.y + pen.openButton.h < 1080 * 0.66)
+		assert.falsy(ResponsiveUiRules.rectsOverlap(pen.openButton, dungeon.topLeftAction))
 		assert.near(pen.rosterModal.w, 1240, 1e-4)
 		assert.near(pen.rosterModal.h, 820, 1e-4)
 		assert.near(pen.rosterModal.x, (1920 - 1240) / 2, 1e-4)
@@ -351,7 +365,10 @@ return function(t: any)
 		end
 	end)
 
-	t.test("places the settings button at the top-right and centers the settings modal", function()
+	t.test("places the settings gear at the top-left and centers the settings modal", function()
+		assert.equal(ResponsiveUiRules.SETTINGS_HUD.topLeftReserveWidth, 220)
+		assert.equal(ResponsiveUiRules.SETTINGS_HUD.topLeftMarginY, 10)
+		assert.equal(ResponsiveUiRules.SETTINGS_HUD.buttonSize, 56)
 		assert.equal(ResponsiveUiRules.SETTINGS_HUD.topRightMarginX, 24)
 		assert.equal(ResponsiveUiRules.SETTINGS_HUD.topRightMarginY, 14)
 		assert.equal(ResponsiveUiRules.SETTINGS_HUD.topRightWidth, 220)
@@ -365,13 +382,12 @@ return function(t: any)
 		local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
 		local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
 		local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
-		assert.near(settings.openButton.x, 1920 - 24 - 220, 1e-4)
-		assert.near(settings.openButton.y, 14, 1e-4)
-		assert.near(settings.openButton.w, 220, 1e-4)
+		assert.near(settings.openButton.x, 220, 1e-4)
+		assert.near(settings.openButton.y, 10, 1e-4)
+		assert.near(settings.openButton.w, 56, 1e-4)
 		assert.near(settings.openButton.h, 56, 1e-4)
-		assert.near(settings.openButton.y, dungeon.topLeftAction.y, 1e-4)
-		assert.near(settings.openButton.h, dungeon.topLeftAction.h, 1e-4)
-		assert.near(settings.openButton.x + settings.openButton.w, 1920 - dungeon.topLeftAction.x, 1e-4)
+		assert.truthy(settings.openButton.y + settings.openButton.h <= dungeon.topLeftAction.y)
+		assert.falsy(ResponsiveUiRules.rectsOverlap(settings.openButton, dungeon.topLeftAction))
 		assert.truthy(settings.openButton.y + settings.openButton.h <= lobby.rightActionRail.y)
 		assert.near(settings.settingsModal.w, 760, 1e-4)
 		assert.near(settings.settingsModal.h, 680, 1e-4)
@@ -653,6 +669,184 @@ return function(t: any)
 							.. " = "
 							.. tostring(clearance)
 					)
+				end
+			end
+		end
+	end)
+
+	t.test("keeps Keyboard and Touch Option B HUD rects inside the canvas with zero overlap", function()
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.topLeftMarginX, 24)
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.topLeftMarginY, 78)
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.topLeftWidth, 220)
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.topLeftHeight, 56)
+		assert.equal(ResponsiveUiRules.MOBILE_THUMBSTICK.width, 200)
+		assert.equal(ResponsiveUiRules.MOBILE_THUMBSTICK.height, 200)
+		assert.equal(ResponsiveUiRules.LOBBY_HUD.cageBagGap, 8)
+
+		local function assertSeparated(
+			deviceName: string,
+			label: string,
+			rects: { { name: string, rect: ResponsiveUiRules.Rect } },
+			canvasW: number,
+			canvasH: number
+		)
+			for _, entry in rects do
+				assert.truthy(
+					ResponsiveUiRules.rectInsideCanvas(entry.rect, canvasW, canvasH),
+					deviceName .. " " .. label .. " inside: " .. entry.name
+				)
+			end
+			for i = 1, #rects do
+				for j = i + 1, #rects do
+					local leftName = rects[i].name
+					local rightName = rects[j].name
+					local statsAndThumbstick = (leftName == "bottomLeftStats" and rightName == "thumbstick")
+						or (leftName == "thumbstick" and rightName == "bottomLeftStats")
+					if not statsAndThumbstick then
+						assert.falsy(
+							ResponsiveUiRules.rectsOverlap(rects[i].rect, rects[j].rect),
+							deviceName .. " " .. label .. " overlap: " .. leftName .. " vs " .. rightName
+						)
+					end
+				end
+			end
+		end
+
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+			local equipment = ResponsiveUiRules.computeEquipmentHudLayout(m)
+			local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
+			local settings = ResponsiveUiRules.computeSettingsHudLayout(m)
+			local thumbstick = {
+				x = 0,
+				y = m.virtualHeight - ResponsiveUiRules.MOBILE_THUMBSTICK.height,
+				w = ResponsiveUiRules.MOBILE_THUMBSTICK.width,
+				h = ResponsiveUiRules.MOBILE_THUMBSTICK.height,
+			}
+
+			assert.near(settings.openButton.x, 220, 1e-4, device.name)
+			assert.near(settings.openButton.y, 10, 1e-4, device.name)
+			assert.near(settings.openButton.w, 56, 1e-4, device.name)
+			assert.near(settings.openButton.h, 56, 1e-4, device.name)
+			assert.near(dungeon.topLeftAction.y, 78, 1e-4, device.name)
+			assert.near(pen.openButton.x, m.virtualWidth - 24 - 88, 1e-4, device.name)
+			assert.near(pen.openButton.y, m.virtualHeight * 0.4 - 44, 1e-4, device.name)
+			assert.truthy(pen.openButton.y + pen.openButton.h < m.virtualHeight * 0.66, device.name .. " beasts")
+			assert.truthy(
+				lobby.rightActionRail.y + lobby.rightActionRail.h < m.virtualHeight * 0.66,
+				device.name .. " cage bag"
+			)
+			assert.near(
+				lobby.rightActionRail.y,
+				pen.openButton.y + pen.openButton.h + ResponsiveUiRules.LOBBY_HUD.cageBagGap,
+				1e-4,
+				device.name
+			)
+			assert.near(lobby.offlineBanner.y, 14, 1e-4, device.name)
+			assert.near(lobby.carryBar.y, 76, 1e-4, device.name)
+			assert.near(lobby.dummyAutoBanner.y, 76, 1e-4, device.name)
+			assert.equal(lobby.topStatus.w, 0, device.name)
+			assert.equal(lobby.topStatus.h, 0, device.name)
+
+			for _, modeName in { "Keyboard", "Touch" } do
+				local touch = modeName == "Touch"
+				local combat = if touch
+					then ResponsiveUiRules.computeCombatHudLayout(m, "Touch")
+					else ResponsiveUiRules.computeCombatHudLayout(m, "Keyboard")
+				local stats = ResponsiveUiRules.computeBottomLeftStatsRect(m, touch)
+				local expectedW = if touch
+					then ResponsiveUiRules.COMBAT_HUD.touchBarWidth
+					else ResponsiveUiRules.COMBAT_HUD.pcBarWidth
+				local expectedH = if touch
+					then ResponsiveUiRules.COMBAT_HUD.touchBarHeight
+					else ResponsiveUiRules.COMBAT_HUD.pcBarHeight
+				assert.near(combat.bottomHotbar.w, expectedW, 1e-4, device.name .. " " .. modeName)
+				assert.near(combat.bottomHotbar.h, expectedH, 1e-4, device.name .. " " .. modeName)
+				assert.near(
+					combat.bottomHotbar.y + combat.bottomHotbar.h,
+					m.virtualHeight - ResponsiveUiRules.COMBAT_HUD.bottomMargin,
+					1e-4,
+					device.name .. " " .. modeName
+				)
+				assert.near(stats.x, ResponsiveUiRules.LOBBY_HUD.edgeMargin, 1e-4, device.name .. " " .. modeName)
+				assert.falsy(
+					ResponsiveUiRules.rectsOverlap(stats, equipment.leftMenuRail),
+					device.name .. " " .. modeName .. " stats vs left rail"
+				)
+				if touch then
+					local orbSize = 124
+					local bar = combat.bottomHotbar
+					local hpOrb = {
+						x = bar.x,
+						y = bar.y + (bar.h - orbSize) * 0.5,
+						w = orbSize,
+						h = orbSize,
+					}
+					assert.truthy(
+						ResponsiveUiRules.rectInsideCanvas(hpOrb, m.virtualWidth, m.virtualHeight),
+						device.name .. " hp orb inside"
+					)
+					assert.falsy(
+						ResponsiveUiRules.rectsOverlap(stats, hpOrb),
+						device.name .. " stats vs compact hp orb"
+					)
+				end
+				assert.near(stats.w, ResponsiveUiRules.LOBBY_HUD.goldCardWidth, 1e-4, device.name)
+				assert.near(stats.h, ResponsiveUiRules.LOBBY_HUD.goldCardHeight, 1e-4, device.name)
+
+				local persistent = {
+					{ name = "bottomHotbar", rect = combat.bottomHotbar },
+					{ name = "settings", rect = settings.openButton },
+					{ name = "beasts", rect = pen.openButton },
+					{ name = "bottomLeftStats", rect = stats },
+					{ name = "cageBag", rect = lobby.rightActionRail },
+					{ name = "dungeonTopLeft", rect = dungeon.topLeftAction },
+					{ name = "leftMenuRail", rect = equipment.leftMenuRail },
+					{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
+				}
+				if touch then
+					table.insert(persistent, { name = "thumbstick", rect = thumbstick })
+				end
+				assertSeparated(device.name, modeName, persistent, m.virtualWidth, m.virtualHeight)
+
+				if touch then
+					local buttons = ResponsiveUiRules.computeMobileTouchButtons(combat.touchPad)
+					local siblings = {
+						{ name = "touchPad", rect = combat.touchPad },
+						{ name = "bottomHotbar", rect = combat.bottomHotbar },
+						{ name = "settings", rect = settings.openButton },
+						{ name = "beasts", rect = pen.openButton },
+						{ name = "bottomLeftStats", rect = stats },
+						{ name = "cageBag", rect = lobby.rightActionRail },
+						{ name = "thumbstick", rect = thumbstick },
+						{ name = "dungeonTopLeft", rect = dungeon.topLeftAction },
+						{ name = "leftMenuRail", rect = equipment.leftMenuRail },
+					}
+					assertSeparated(device.name, "TouchPad", siblings, m.virtualWidth, m.virtualHeight)
+					local buttonList = {
+						{ name = "attack", rect = buttons.attack },
+						{ name = "jump", rect = buttons.jump },
+						{ name = "dodge", rect = buttons.dodge },
+						{ name = "skill1", rect = buttons.skill1 },
+						{ name = "skill2", rect = buttons.skill2 },
+						{ name = "special", rect = buttons.special },
+					}
+					for _, button in buttonList do
+						assert.truthy(
+							ResponsiveUiRules.rectInsideCanvas(button.rect, m.virtualWidth, m.virtualHeight),
+							device.name .. " inside: " .. button.name
+						)
+						for _, zone in siblings do
+							if zone.name ~= "touchPad" then
+								assert.falsy(
+									ResponsiveUiRules.rectsOverlap(button.rect, zone.rect),
+									device.name .. " overlap: " .. button.name .. " vs " .. zone.name
+								)
+							end
+						end
+					end
 				end
 			end
 		end

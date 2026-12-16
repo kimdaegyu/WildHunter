@@ -7,7 +7,8 @@ local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
-local ItemIconUtil = require(ReplicatedStorage.Core.ItemIconUtil)
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
+local InputMode = require(ReplicatedStorage.Core.InputMode)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
@@ -17,6 +18,7 @@ local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local CageCarryRules = require(ReplicatedStorage.Shared.Rules.CageCarryRules)
+local DiabloHudRules = require(ReplicatedStorage.Shared.Rules.DiabloHudRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -26,7 +28,6 @@ local PopButton = require(script.Parent.UI.Components.PopButton)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 local VfxManager = require(script.Parent.Systems.VfxManager)
 
-local GOLD_ITEM_ID = 1
 local LOBBY_NAME = "WildHunterLobby"
 local LAYOUT = ResponsiveUiRules.LOBBY_HUD
 
@@ -34,13 +35,6 @@ local CARRY_FAILURE_KEYS: { [string]: string } = {
 	CarryingCage = LocalizationKeys.EntryBlock_CarryingCage,
 	CageInventoryFull = LocalizationKeys.EntryBlock_CageInventoryFull,
 	EggQueueFull = LocalizationKeys.Carry_Err_PenQueueFull,
-}
-
-local WEAPON_NAME_KEYS: { [string]: string } = {
-	Greatsword = LocalizationKeys.Weapon_IronGreatsword_Name,
-	Hammer = LocalizationKeys.Weapon_IronHammer_Name,
-	DualBlades = LocalizationKeys.Weapon_TwinIronDaggers_Name,
-	Staff = LocalizationKeys.Weapon_OakStaff_Name,
 }
 
 type StoredCage = {
@@ -85,7 +79,6 @@ type BagRow = {
 local textPrimary = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
 local textMuted = UITheme.color(UIThemeTokens.COLORS.TextMuted)
 local accentGold = UITheme.color(UIThemeTokens.COLORS.AccentGold)
-local accentCyan = UITheme.color(UIThemeTokens.COLORS.AccentCyan)
 local strokeDark = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
 local strokeRim = UITheme.color(UIThemeTokens.COLORS.StrokeRim)
 local rewardGold = UITheme.color(UIThemeTokens.BUTTONS.Reward.top)
@@ -204,58 +197,7 @@ local function addBody(parent: Frame): Frame
 	return body
 end
 
--- 1. Top-Center Compact Status Strip (leaves center 3D view wide open on Mobile & PC)
-local topCard = Instance.new("Frame")
-topCard.Name = "TopStatusStrip"
-topCard.AnchorPoint = Vector2.new(0.5, 0)
-topCard.Position = UDim2.new(0.5, 0, 0, LAYOUT.topMargin)
-topCard.Size = UDim2.fromOffset(LAYOUT.topStatusWidth, LAYOUT.topStatusHeight)
-topCard.Active = false
-topCard.Parent = root
-UITheme.applyPanelStyle(topCard, {
-	corner = UIThemeTokens.CORNERS.panel,
-	rimColor = strokeRim,
-})
-
-local topBody = addBody(topCard)
-
-local topPadding = Instance.new("UIPadding")
-topPadding.PaddingTop = UDim.new(0, 8)
-topPadding.PaddingBottom = UDim.new(0, 8)
-topPadding.PaddingLeft = UDim.new(0, 18)
-topPadding.PaddingRight = UDim.new(0, 18)
-topPadding.Parent = topBody
-
-local topGrid = Instance.new("UIGridLayout")
-topGrid.CellSize = UDim2.new(0.333, -8, 0.5, -2)
-topGrid.CellPadding = UDim2.fromOffset(10, 4)
-topGrid.FillDirection = Enum.FillDirection.Horizontal
-topGrid.HorizontalAlignment = Enum.HorizontalAlignment.Center
-topGrid.VerticalAlignment = Enum.VerticalAlignment.Center
-topGrid.SortOrder = Enum.SortOrder.LayoutOrder
-topGrid.Parent = topBody
-
-local function makeStatChip(name: string, order: number, color: Color3): TextLabel
-	local label = makeFitLabel(
-		name,
-		topBody,
-		UDim2.fromScale(1, 1),
-		24,
-		10,
-		color,
-		Enum.Font.GothamBold,
-		Enum.TextXAlignment.Center
-	)
-	label.LayoutOrder = order
-	return label
-end
-
-local penLabel = makeStatChip("PenLevel", 1, textPrimary)
-local dummyLabel = makeStatChip("DummyLevel", 2, textPrimary)
-local masteryLabel = makeStatChip("Mastery", 3, accentGold)
-local eggLabel = makeStatChip("EggQueue", 4, accentCyan)
-local slotLabel = makeStatChip("PenSlots", 5, textMuted)
-
+-- Top-center stays empty except transient banners. Offline toast sits on LOBBY_HUD.topMargin (y = 14).
 -- 2. Top-Center Offline Reward Toast Banner (Hunter Gold ribbon)
 local banner = Instance.new("Frame")
 banner.Name = "OfflineReward"
@@ -386,15 +328,15 @@ local carryBody = addBody(carryBar)
 local carryLabel = makeFitLabel(
 	"CarriedCage",
 	carryBody,
-	UDim2.new(1, -348, 1, 0),
-	24,
-	20,
+	UDim2.new(1, -372, 1, 0),
+	22,
+	6,
 	textPrimary,
 	Enum.Font.GothamBold,
 	Enum.TextXAlignment.Left
 )
 carryLabel.Position = UDim2.fromOffset(14, 0)
-carryLabel.TextWrapped = true
+carryLabel.TextWrapped = false
 
 local function sendCageAction(action: string, payload: { cageUid: string }?)
 	SoundManager.playCue("UiClick")
@@ -412,157 +354,184 @@ local function makeCarryButton(
 		parent = carryBody,
 		anchorPoint = Vector2.new(1, 0),
 		position = UDim2.new(1, rightOffset, 0, 7),
-		size = UDim2.fromOffset(152, 43),
+		size = UDim2.fromOffset(168, 44),
 		variant = variant,
-		maxTextSize = 24,
-		minTextSize = 20,
+		maxTextSize = 22,
+		minTextSize = 6,
 		onActivated = function()
 			sendCageAction(action)
 		end,
 	})
 end
 
-local carryPlaceButton = makeCarryButton("PlaceInPen", -170, "Primary", "PlaceCarriedCage")
-local carryStoreButton = makeCarryButton("StoreInBag", -10, "Action", "StoreCarriedCage")
+local carryPlaceButton = makeCarryButton("PlaceInPen", -182, "Primary", "PlaceCarriedCage")
+local carryStoreButton = makeCarryButton("StoreInBag", -8, "Action", "StoreCarriedCage")
 
--- 3. Bottom-Left Currency Card
-local goldCard = Instance.new("Frame")
-goldCard.Name = "BottomLeftGold"
-goldCard.AnchorPoint = Vector2.new(0, 1)
-goldCard.Position = UDim2.new(0, LAYOUT.edgeMargin, 1, -LAYOUT.bottomMargin)
-goldCard.Size = UDim2.fromOffset(LAYOUT.goldCardWidth, LAYOUT.goldCardHeight)
-goldCard.Active = false
-goldCard.Parent = root
-UITheme.applyPanelStyle(goldCard, {
-	corner = UIThemeTokens.CORNERS.panel,
-	rimColor = strokeRim,
-})
+-- 3. Borderless bottom-left icon + number stack. Position comes from computeBottomLeftStatsRect.
+local STAT_ROW = 54
+local STAT_ICON = 52
+local friendSky = Color3.fromRGB(103, 232, 249)
+local masteryAccent = Color3.fromRGB(232, 121, 249)
+local friendGreen = UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
 
-local goldBody = addBody(goldCard)
+local statsRoot = Instance.new("Frame")
+statsRoot.Name = "BottomLeftStats"
+statsRoot.BackgroundTransparency = 1
+statsRoot.BorderSizePixel = 0
+statsRoot.Active = false
+statsRoot.AnchorPoint = Vector2.new(0, 0)
+statsRoot.Parent = root
 
-local goldPadding = Instance.new("UIPadding")
-goldPadding.PaddingTop = UDim.new(0, 10)
-goldPadding.PaddingBottom = UDim.new(0, 10)
-goldPadding.PaddingLeft = UDim.new(0, 12)
-goldPadding.PaddingRight = UDim.new(0, 16)
-goldPadding.Parent = goldBody
+local statsLayout = Instance.new("UIListLayout")
+statsLayout.FillDirection = Enum.FillDirection.Vertical
+statsLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+statsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+statsLayout.Padding = UDim.new(0, 6)
+statsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+statsLayout.Parent = statsRoot
 
-local goldLayout = Instance.new("UIListLayout")
-goldLayout.FillDirection = Enum.FillDirection.Horizontal
-goldLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-goldLayout.Padding = UDim.new(0, 14)
-goldLayout.SortOrder = Enum.SortOrder.LayoutOrder
-goldLayout.Parent = goldBody
+local function addDot(parent: Instance, name: string, position: UDim2, size: UDim2, color: Color3)
+	local dot = Instance.new("Frame")
+	dot.Name = name
+	dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	dot.Position = position
+	dot.Size = size
+	dot.BackgroundColor3 = color
+	dot.BorderSizePixel = 0
+	dot.Active = false
+	dot.ZIndex = 3
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(1, 0)
+	corner.Parent = dot
+	dot.Parent = parent
+end
 
-local iconFrame = Instance.new("Frame")
-iconFrame.Name = "GoldIconFrame"
-iconFrame.LayoutOrder = 1
-iconFrame.Size = UDim2.fromOffset(70, 70)
-iconFrame.BorderSizePixel = 0
-iconFrame.Active = false
-iconFrame.Parent = goldBody
-UITheme.applyVerticalGradient(iconFrame, reward.top, reward.mid, reward.bottom)
-UITheme.applyCorner(iconFrame, UIThemeTokens.CORNERS.inset)
-UITheme.applyStroke(iconFrame, strokeDark, UIThemeTokens.STROKES.outer, 0)
+local function makeStatRow(
+	name: string,
+	order: number,
+	valueColor: Color3,
+	maxTextSize: number
+): (Frame, Frame, TextLabel)
+	local row = Instance.new("Frame")
+	row.Name = name
+	row.BackgroundTransparency = 1
+	row.BorderSizePixel = 0
+	row.Size = UDim2.new(1, 0, 0, STAT_ROW)
+	row.LayoutOrder = order
+	row.Active = false
+	row.ZIndex = 2
+	row.Parent = statsRoot
+
+	local icon = Instance.new("Frame")
+	icon.Name = "Icon"
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.Size = UDim2.fromOffset(STAT_ICON, STAT_ICON)
+	icon.Active = false
+	icon.Parent = row
+
+	local value = makeFitLabel(
+		"Value",
+		row,
+		UDim2.new(1, -(STAT_ICON + 8), 1, 0),
+		maxTextSize,
+		20,
+		valueColor,
+		Enum.Font.GothamBlack,
+		Enum.TextXAlignment.Left
+	)
+	value.Position = UDim2.fromOffset(STAT_ICON + 8, 0)
+	return row, icon, value
+end
+
+local friendRow, friendIcon, friendReadout = makeStatRow("FriendBonusRow", 1, friendSky, 32)
+friendRow.Visible = false
+addDot(friendIcon, "HeadA", UDim2.fromScale(0.34, 0.32), UDim2.fromOffset(14, 14), friendGreen)
+addDot(friendIcon, "BodyA", UDim2.fromScale(0.32, 0.72), UDim2.fromOffset(18, 16), friendGreen)
+addDot(friendIcon, "HeadB", UDim2.fromScale(0.68, 0.30), UDim2.fromOffset(14, 14), friendSky)
+addDot(friendIcon, "BodyB", UDim2.fromScale(0.70, 0.72), UDim2.fromOffset(18, 16), friendSky)
+
+local masteryRow, masteryIcon, masteryReadout = makeStatRow("WeaponMasteryRow", 2, masteryAccent, 34)
+local function addBlade(rotation: number)
+	local blade = Instance.new("Frame")
+	blade.Name = "Blade"
+	blade.AnchorPoint = Vector2.new(0.5, 0.5)
+	blade.Position = UDim2.fromScale(0.5, 0.5)
+	blade.Size = UDim2.fromOffset(6, 28)
+	blade.Rotation = rotation
+	blade.BackgroundColor3 = masteryAccent
+	blade.BorderSizePixel = 0
+	blade.Active = false
+	blade.ZIndex = 3
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(1, 0)
+	corner.Parent = blade
+	blade.Parent = masteryIcon
+end
+addBlade(-42)
+addBlade(42)
+masteryRow.Visible = true
+
+local function mountStatHudIcon(host: Frame, iconId: number)
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "HudIcon"
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromScale(0.5, 0.5)
+	icon.Size = UDim2.fromOffset(52, 52)
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.ZIndex = 4
+	icon.Parent = host
+	local applied = HudIconUtil.applyIcon(icon, iconId)
+	icon.Visible = applied
+	if not applied then
+		return
+	end
+	for _, child in host:GetChildren() do
+		if child ~= icon and child:IsA("GuiObject") then
+			child.Visible = false
+		end
+	end
+end
+
+mountStatHudIcon(friendIcon, HudIconUtil.Ids.FriendBonus)
+mountStatHudIcon(masteryIcon, HudIconUtil.Ids.Mastery)
+
+local goldRow, goldIconHost, goldAmount = makeStatRow("GoldRow", 3, rewardGold, 38)
+goldRow.Visible = true
 
 local goldIcon = Instance.new("ImageLabel")
 goldIcon.Name = "GoldIcon"
+goldIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+goldIcon.Position = UDim2.fromScale(0.5, 0.5)
 goldIcon.BackgroundTransparency = 1
-goldIcon.Size = UDim2.fromScale(1, 1)
+goldIcon.BorderSizePixel = 0
+goldIcon.Size = UDim2.fromOffset(52, 52)
 goldIcon.ScaleType = Enum.ScaleType.Fit
-goldIcon.Parent = iconFrame
-UITheme.applyCorner(goldIcon, UIThemeTokens.CORNERS.inset)
+goldIcon.Active = false
+goldIcon.ZIndex = 4
+goldIcon.Parent = goldIconHost
 
-local goldBadge = Instance.new("TextLabel")
-goldBadge.Name = "GoldBadge"
-goldBadge.BackgroundTransparency = 1
-goldBadge.Size = UDim2.fromScale(1, 1)
-goldBadge.Font = Enum.Font.GothamBlack
-goldBadge.TextColor3 = strokeDark
-goldBadge.Text = ""
-goldBadge.Visible = false
-ResponsiveCanvas.fitText(goldBadge, 24, 10)
-goldBadge.Parent = iconFrame
-
-local goldTextFrame = Instance.new("Frame")
-goldTextFrame.Name = "GoldText"
-goldTextFrame.LayoutOrder = 2
-goldTextFrame.Size = UDim2.new(1, -84, 1, 0)
-goldTextFrame.BackgroundTransparency = 1
-goldTextFrame.Active = false
-goldTextFrame.Parent = goldBody
-
-local goldTextLayout = Instance.new("UIListLayout")
-goldTextLayout.FillDirection = Enum.FillDirection.Vertical
-goldTextLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-goldTextLayout.Padding = UDim.new(0, 2)
-goldTextLayout.SortOrder = Enum.SortOrder.LayoutOrder
-goldTextLayout.Parent = goldTextFrame
-
-local goldAmount = makeFitLabel(
-	"GoldAmount",
-	goldTextFrame,
-	UDim2.new(1, 0, 0, 44),
-	38,
-	14,
-	rewardGold,
-	Enum.Font.GothamBlack,
-	Enum.TextXAlignment.Left
-)
-goldAmount.LayoutOrder = 1
-
-local goldRate = makeFitLabel(
-	"GoldRate",
-	goldTextFrame,
-	UDim2.new(1, 0, 0, 26),
-	24,
-	10,
-	textMuted,
-	Enum.Font.GothamBold,
-	Enum.TextXAlignment.Left
-)
-goldRate.LayoutOrder = 2
-
--- 4. Right-Middle Action Rail (stays above Bottom-Right Mobile Jump/Combat Touch zone)
-local actionBar = Instance.new("Frame")
-actionBar.Name = "RightActionRail"
-actionBar.AnchorPoint = Vector2.new(1, 0.5)
-actionBar.Position = UDim2.new(1, -LAYOUT.edgeMargin, LAYOUT.actionRailAnchorY, 0)
-actionBar.Size = UDim2.fromOffset(LAYOUT.actionRailWidth, LAYOUT.actionRailHeight)
-actionBar.BackgroundTransparency = 1
-actionBar.Active = false
-actionBar.Parent = root
-
-local actionLayout = Instance.new("UIListLayout")
-actionLayout.FillDirection = Enum.FillDirection.Vertical
-actionLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-actionLayout.Padding = UDim.new(0, LAYOUT.actionButtonGap)
-actionLayout.SortOrder = Enum.SortOrder.LayoutOrder
-actionLayout.Parent = actionBar
-
-local buttonSize = UDim2.new(1, 0, 0, LAYOUT.actionButtonHeight)
-
-local function makeAction(
-	parent: Instance,
-	name: string,
-	order: number,
-	variant: UIThemeTokens.ButtonVariant,
-	actionName: string
-): PopButton.PopButtonHandle
-	return PopButton.create({
-		name = name,
-		parent = parent,
-		size = buttonSize,
-		layoutOrder = order,
-		variant = variant,
-		maxTextSize = 24,
-		minTextSize = 11,
-		onActivated = function()
-			SoundManager.playCue("UiClick")
-			actionEvent:FireServer(actionName)
-		end,
-	})
-end
+local coinEmblem = Instance.new("Frame")
+coinEmblem.Name = "CoinEmblem"
+coinEmblem.AnchorPoint = Vector2.new(0.5, 0.5)
+coinEmblem.Position = UDim2.fromScale(0.5, 0.5)
+coinEmblem.Size = UDim2.fromOffset(36, 36)
+coinEmblem.BorderSizePixel = 0
+coinEmblem.Active = false
+coinEmblem.Visible = false
+coinEmblem.ZIndex = 2
+coinEmblem.Parent = goldIconHost
+local goldAtlas = HudIconUtil.applyIcon(goldIcon, HudIconUtil.Ids.Gold)
+goldIcon.Visible = goldAtlas
+coinEmblem.Visible = not goldAtlas
+UITheme.applyVerticalGradient(coinEmblem, reward.top, reward.mid, reward.bottom)
+local coinCorner = Instance.new("UICorner")
+coinCorner.CornerRadius = UDim.new(1, 0)
+coinCorner.Parent = coinEmblem
+UITheme.applyStroke(coinEmblem, strokeDark, UIThemeTokens.STROKES.rim, 0)
 
 local bagModal = ModalShell.create({
 	name = "CageBag",
@@ -648,25 +617,19 @@ local function makeBagRow(uid: string): BagRow
 	return { host = host, label = label, place = place }
 end
 
--- Share the existing Place Cage rail slot; there is no new persistent HUD zone.
-local placeActions = Instance.new("Frame")
-placeActions.Name = "PlaceCageActions"
-placeActions.LayoutOrder = 1
-placeActions.Size = buttonSize
-placeActions.BackgroundTransparency = 1
-placeActions.Parent = actionBar
-
-local placeButton = makeAction(placeActions, "PlaceEgg", 1, "Primary", "PlaceStarterEgg")
-placeButton.button.TextWrapped = true
+-- Cage bag sits directly under the mid-right Beasts button, and only while cages are stored.
+local penHud = ResponsiveUiRules.PEN_ROSTER_HUD
 local bagButton = PopButton.create({
 	name = "OpenCageBag",
-	parent = placeActions,
+	parent = root,
 	anchorPoint = Vector2.new(1, 0),
-	position = UDim2.fromScale(1, 0),
-	size = UDim2.new(0.5, -4, 1, 0),
+	position = UDim2.new(1, -LAYOUT.edgeMargin, penHud.anchorScaleY, penHud.buttonSize * 0.5 + LAYOUT.cageBagGap),
+	size = UDim2.fromOffset(LAYOUT.actionRailWidth, LAYOUT.actionRailHeight),
 	variant = "Action",
-	maxTextSize = 24,
-	minTextSize = 20,
+	text = "",
+	maxTextSize = 28,
+	minTextSize = 16,
+	cornerRadius = UIThemeTokens.CORNERS.button,
 	onActivated = function()
 		if not bagModal:isOpen() then
 			bagModal:open()
@@ -674,16 +637,61 @@ local bagButton = PopButton.create({
 		end
 	end,
 })
-bagButton.button.TextWrapped = true
 bagButton.root.Visible = false
-local hatchButton = makeAction(actionBar, "HatchEgg", 2, "Reward", "HatchEgg")
-local pvpButton = makeAction(actionBar, "TogglePvp", 3, "Neutral", "TogglePvp")
+bagButton.root.ZIndex = 6
+bagButton.button.TextTransparency = 1
+bagButton.button.AutoLocalize = false
+
+local bagFacePadding = bagButton.button:FindFirstChildOfClass("UIPadding")
+if bagFacePadding ~= nil and bagFacePadding:IsA("UIPadding") then
+	bagFacePadding.PaddingTop = UDim.new(0, 8)
+	bagFacePadding.PaddingBottom = UDim.new(0, 6)
+	bagFacePadding.PaddingLeft = UDim.new(0, 8)
+	bagFacePadding.PaddingRight = UDim.new(0, 8)
+end
+
+local bagMark = Instance.new("Frame")
+bagMark.Name = "CageMark"
+bagMark.AnchorPoint = Vector2.new(0.5, 0)
+bagMark.Position = UDim2.new(0.5, 0, 0, 2)
+bagMark.Size = UDim2.fromOffset(28, 18)
+bagMark.BackgroundTransparency = 1
+bagMark.BorderSizePixel = 0
+bagMark.Active = false
+bagMark.ZIndex = 4
+bagMark.Parent = bagButton.button
+for barIndex = 0, 2 do
+	local bar = Instance.new("Frame")
+	bar.Name = "Bar"
+	bar.Position = UDim2.fromOffset(0, barIndex * 7)
+	bar.Size = UDim2.new(1, 0, 0, 3)
+	bar.BackgroundColor3 = Color3.new(1, 1, 1)
+	bar.BorderSizePixel = 0
+	bar.Active = false
+	bar.ZIndex = 4
+	local barCorner = Instance.new("UICorner")
+	barCorner.CornerRadius = UDim.new(1, 0)
+	barCorner.Parent = bar
+	bar.Parent = bagMark
+end
+
+local bagCount = makeFitLabel(
+	"Count",
+	bagButton.button,
+	UDim2.new(1, 0, 0, 28),
+	28,
+	16,
+	Color3.new(1, 1, 1),
+	Enum.Font.GothamBlack,
+	Enum.TextXAlignment.Center
+)
+bagCount.AnchorPoint = Vector2.new(0.5, 1)
+bagCount.Position = UDim2.new(0.5, 0, 1, 0)
+bagCount.ZIndex = 5
+bagCount.Text = "0"
 
 local actionHandles: { PopButton.PopButtonHandle } = {
-	placeButton,
 	bagButton,
-	hatchButton,
-	pvpButton,
 	carryPlaceButton,
 	carryStoreButton,
 	offlineConfirm,
@@ -769,9 +777,8 @@ local function renderCageBag(current: IdleSnapshot?)
 	end
 	local hasStoredCage = count > 0
 	local title = Localization.getText(LocalizationKeys.Carry_Bag_Title)
-	placeButton.root.Size = if hasStoredCage then UDim2.new(0.5, -4, 1, 0) else UDim2.fromScale(1, 1)
 	bagButton.root.Visible = hasStoredCage
-	bagButton:setText(title)
+	bagCount.Text = tostring(count)
 	bagModal:setTitle(title)
 	bagModal:setBadge(Localization.getText(LocalizationKeys.Hud_EggQueue, nil, {
 		count = count,
@@ -783,58 +790,25 @@ local function renderCageBag(current: IdleSnapshot?)
 end
 
 local function render()
-	local iconApplied = ItemIconUtil.apply(goldIcon, GOLD_ITEM_ID)
-	goldBadge.Visible = not iconApplied
-	goldBadge.Text = Localization.getText(LocalizationKeys.Item_Gold_Name)
-
 	local current = snapshot
 	local gold = if current ~= nil then finite(current.gold, 0) else 0
-	local perSec = if current ~= nil then finite(current.goldPerSec, 0) else 0
-	local penLevel = if current ~= nil then finite(current.penLevel, 1) else 1
-	local dummyLevel = if current ~= nil then finite(current.dummyLevel, 1) else 1
-	local eggCount = if current ~= nil and type(current.eggs) == "table" then #current.eggs else 0
-	local eggMax = if current ~= nil then finite(current.maxEggQueue, 0) else 0
-	local slotCount = if current ~= nil and type(current.deployedMonsters) == "table"
-		then #current.deployedMonsters
-		else 0
-	local slotMax = if current ~= nil then finite(current.penSlotsMax, 0) else 0
 	local weaponType = if current ~= nil and type(current.activeWeaponType) == "string"
 		then current.activeWeaponType
 		else "Greatsword"
 	local masteryMap = if current ~= nil and type(current.masteryByWeapon) == "table"
 		then current.masteryByWeapon
 		else nil
-	local masteryValue = if masteryMap ~= nil then finite(masteryMap[weaponType], 0) else 0
-	local pvpEnabled = current ~= nil and current.pvpEnabled == true
+	local masteryPoints = if masteryMap ~= nil then finite(masteryMap[weaponType], 0) else 0
+	local rawFriendCount = player:GetAttribute("FriendCountInServer")
+	local friendBonus =
+		DiabloHudRules.computeFriendBonus(if type(rawFriendCount) == "number" then rawFriendCount else nil)
+	friendRow.Visible = friendBonus.visible
+	if friendBonus.visible then
+		friendReadout.Text = friendBonus.text
+	end
+	masteryReadout.Text = formatPct(masteryPoints * masteryPercentPerPoint) .. "%"
+	goldAmount.Text = BigNumberRules.format(gold)
 
-	goldAmount.Text = Localization.getText(LocalizationKeys.Common_GoldAmount, nil, {
-		amount = BigNumberRules.format(gold),
-	})
-	goldRate.Text = Localization.getText(LocalizationKeys.Hud_GoldPerSec, nil, {
-		amount = BigNumberRules.format(perSec),
-	})
-	penLabel.Text = Localization.getText(LocalizationKeys.Hud_PenLevel, nil, {
-		level = math.floor(penLevel),
-	})
-	dummyLabel.Text = Localization.getText(LocalizationKeys.Hud_DummyLevel, nil, {
-		level = math.floor(dummyLevel),
-	})
-	local weaponKey = WEAPON_NAME_KEYS[weaponType]
-	local weaponText = if weaponKey ~= nil then Localization.getText(weaponKey) else ""
-	local masteryText = Localization.getText(LocalizationKeys.Hud_Mastery, nil, {
-		pct = formatPct(masteryValue * masteryPercentPerPoint),
-	})
-	masteryLabel.Text = if weaponText ~= "" then weaponText .. " " .. masteryText else masteryText
-	eggLabel.Text = Localization.getText(LocalizationKeys.Hud_EggQueue, nil, {
-		count = eggCount,
-		max = math.floor(eggMax),
-	})
-	slotLabel.Text = Localization.getText(LocalizationKeys.Hud_PenSlots, nil, {
-		count = slotCount,
-		max = math.floor(slotMax),
-	})
-	placeButton:setText(Localization.getText(LocalizationKeys.Hud_PlaceEgg_Btn))
-	hatchButton:setText(Localization.getText(LocalizationKeys.Hud_HatchEgg_Btn))
 	local function isInDungeon(): boolean
 		local floor = player:GetAttribute("ActiveDungeonFloor")
 		if type(floor) ~= "number" then
@@ -842,13 +816,6 @@ local function render()
 		end
 		return type(floor) == "number" and floor == floor and floor > 0 and floor < math.huge
 	end
-
-	local pvpKey = if pvpEnabled then LocalizationKeys.Lobby_PvpOn_Label else LocalizationKeys.Lobby_PvpOff_Label
-	pvpButton:setText(Localization.getText(pvpKey))
-	local pvpLocked = current ~= nil and current.entryBlockReason ~= nil
-	-- Leave the button clickable while blocked so the server can explain why.
-	pvpButton:setVariant(if pvpEnabled then "Danger" elseif pvpLocked or current == nil then "Neutral" else "Action")
-	pvpButton.root.Visible = not isInDungeon()
 
 	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
 	carryBar.Visible = CageCarryRules.shouldShowCarryActionBar(carried, isInDungeon())
@@ -957,6 +924,9 @@ end))
 track(player:GetAttributeChangedSignal("ActiveFloor"):Connect(function()
 	render()
 end))
+track(player:GetAttributeChangedSignal("FriendCountInServer"):Connect(function()
+	render()
+end))
 track(ProximityPromptService.PromptShown:Connect(function(prompt: ProximityPrompt)
 	local ownerId = prompt:GetAttribute("OwnerUserId")
 	if typeof(ownerId) == "number" and ownerId ~= player.UserId then
@@ -1034,11 +1004,22 @@ stopVfxSettings = ClientSettingsStore.onChanged(function(nextSettings)
 	VfxManager.refreshSettings()
 end)
 
+local stopStatsResize: (() -> ())? = nil
+local stopInputMode: (() -> ())? = nil
+
 local function cleanup()
 	if cleaned then
 		return
 	end
 	cleaned = true
+	if stopStatsResize ~= nil then
+		stopStatsResize()
+		stopStatsResize = nil
+	end
+	if stopInputMode ~= nil then
+		stopInputMode()
+		stopInputMode = nil
+	end
 	stopLocale()
 	if stopVfxSettings ~= nil then
 		stopVfxSettings()
@@ -1130,6 +1111,23 @@ end))
 if player.Character ~= nil then
 	scheduleLobbyCameraSnap()
 end
+
+local function placeBottomLeftStats(touch: boolean)
+	if cleaned then
+		return
+	end
+	local rect = ResponsiveUiRules.computeBottomLeftStatsRect(canvas.getMetrics(), touch)
+	statsRoot.Position = UDim2.fromOffset(rect.x, rect.y)
+	statsRoot.Size = UDim2.fromOffset(rect.w, rect.h)
+end
+
+stopStatsResize = canvas.onResized(function()
+	placeBottomLeftStats(InputMode.get() == "Touch")
+end)
+stopInputMode = InputMode.onChanged(function(mode: InputMode.Mode)
+	placeBottomLeftStats(mode == "Touch")
+end)
+placeBottomLeftStats(InputMode.get() == "Touch")
 
 script.Destroying:Connect(cleanup)
 render()

@@ -6,6 +6,8 @@ local ResponsiveUiRules = {}
 
 export type AspectClass = "Ultrawide" | "Wide" | "Standard" | "Portrait"
 
+export type InputLayoutMode = "Keyboard" | "Touch"
+
 export type ScaleConfig = {
 	designWidth: number?,
 	designHeight: number?,
@@ -39,6 +41,7 @@ export type LobbyHudLayout = {
 	dummyAutoBanner: Rect,
 	carryBar: Rect,
 	bottomLeftGold: Rect,
+	bottomLeftStats: Rect,
 	rightActionRail: Rect,
 	mobileJumpZone: Rect,
 }
@@ -90,20 +93,22 @@ ResponsiveUiRules.LOBBY_HUD = {
 	topMargin = 14,
 	edgeMargin = 24,
 	bottomMargin = 20,
-	topStatusWidth = 860,
-	topStatusHeight = 74,
+	topStatusWidth = 0,
+	topStatusHeight = 0,
 	offlineBannerWidth = 640,
 	offlineBannerHeight = 52,
-	offlineBannerGap = 10,
-	goldCardWidth = 360,
-	goldCardHeight = 94,
-	actionRailWidth = 288,
-	actionRailHeight = 202,
+	offlineBannerGap = 0,
+	goldCardWidth = 260,
+	goldCardHeight = 178,
+	touchStatsMarginX = 236,
+	actionRailWidth = 88,
+	actionRailHeight = 88,
 	actionRailAnchorY = 0.43,
+	cageBagGap = 8,
 	dummyAutoBannerGap = 10,
 	dummyAutoBannerWidth = 520,
 	dummyAutoBannerHeight = 48,
-	carryBarWidth = 680,
+	carryBarWidth = 720,
 	carryBarHeight = 62,
 	actionButtonHeight = 62,
 	actionButtonGap = 8,
@@ -113,9 +118,13 @@ ResponsiveUiRules.LOBBY_HUD = {
 
 -- Bottom-center combat cluster and the Bottom-Right touch pad (inside the jump zone).
 ResponsiveUiRules.COMBAT_HUD = {
-	bottomMargin = 18,
-	hotbarWidth = 680,
-	hotbarHeight = 116,
+	bottomMargin = 14,
+	hotbarWidth = 664,
+	hotbarHeight = 144,
+	pcBarWidth = 664,
+	pcBarHeight = 144,
+	touchBarWidth = 540,
+	touchBarHeight = 132,
 	touchPadWidth = 400,
 	touchPadHeight = 330,
 	touchPadMarginX = 20,
@@ -125,7 +134,7 @@ ResponsiveUiRules.COMBAT_HUD = {
 -- Top-left dungeon action, top-center boss gauges, and the centered floor modal.
 ResponsiveUiRules.DUNGEON_HUD = {
 	topLeftMarginX = 24,
-	topLeftMarginY = 14,
+	topLeftMarginY = 78,
 	topLeftWidth = 220,
 	topLeftHeight = 56,
 	bossHudOffsetY = 98,
@@ -141,7 +150,7 @@ ResponsiveUiRules.DUNGEON_HUD = {
 -- Left-middle equipment menu rail and the centered loadout modal.
 ResponsiveUiRules.EQUIPMENT_HUD = {
 	edgeMargin = 24,
-	leftRailWidth = 220,
+	leftRailWidth = 252,
 	leftRailHeight = 224, -- 3 PopButtons (62px) + 2 gaps (8px) + top/bottom padding (22px)
 	leftRailAnchorY = 0.46,
 	leftButtonHeight = 62,
@@ -150,26 +159,37 @@ ResponsiveUiRules.EQUIPMENT_HUD = {
 	modalHeight = 820, -- <= 860 safe box
 }
 
--- Top-left Beasts menu button directly beneath DUNGEON_HUD.topLeftAction (y = 14..70),
--- plus the centered Pen Beast Roster modal (<= 1280 x 860 safe box).
+-- Mid-right icon-only Beasts button (anchor (1, 0.5) at 40% height), plus the centered roster modal.
+-- Legacy topLeft* fields stay so the current PenRoster button keeps compiling until TASK-097.
 ResponsiveUiRules.PEN_ROSTER_HUD = {
+	edgeMargin = 24,
+	anchorScaleY = 0.4,
+	buttonSize = 88,
 	topLeftMarginX = 24,
-	topLeftMarginY = 82, -- 12px gap below DungeonHud topLeftAction (14 + 56 + 12)
+	topLeftMarginY = 82,
 	topLeftWidth = 220,
 	topLeftHeight = 56,
 	modalWidth = 1240,
 	modalHeight = 820,
 }
 
--- Top-right Settings button symmetric with DUNGEON_HUD.topLeftAction (y = 14..70),
--- well above LOBBY_HUD.rightActionRail (y >= 258 on 1080h), plus centered 760x680 modal.
+-- Circular Settings gear just right of the Roblox Unibar, plus the centered 760x680 modal.
+-- Legacy topRight* fields stay so the current Settings button keeps compiling until TASK-097.
 ResponsiveUiRules.SETTINGS_HUD = {
+	topLeftReserveWidth = 220,
+	topLeftMarginY = 10,
+	buttonSize = 56,
 	topRightMarginX = 24,
 	topRightMarginY = 14,
 	topRightWidth = 220,
 	topRightHeight = 56,
 	modalWidth = 760,
 	modalHeight = 680,
+}
+
+ResponsiveUiRules.MOBILE_THUMBSTICK = {
+	width = 200,
+	height = 200,
 }
 
 local function finitePositive(value: number?, fallback: number): number
@@ -258,6 +278,42 @@ function ResponsiveUiRules.rectInsideCanvas(r: Rect, canvasW: number, canvasH: n
 	return r.x >= -eps and r.y >= -eps and r.x + r.w <= canvasW + eps and r.y + r.h <= canvasH + eps
 end
 
+local function beastsOpenButtonRect(canvasW: number, canvasH: number): Rect
+	local cfg = ResponsiveUiRules.PEN_ROSTER_HUD
+	return ResponsiveUiRules.resolveAnchoredRect(
+		canvasW,
+		canvasH,
+		1,
+		0.5,
+		1,
+		-cfg.edgeMargin,
+		cfg.anchorScaleY,
+		0,
+		cfg.buttonSize,
+		cfg.buttonSize
+	)
+end
+
+function ResponsiveUiRules.computeBottomLeftStatsRect(metrics: CanvasMetrics, isTouchMode: boolean): Rect
+	local cfg = ResponsiveUiRules.LOBBY_HUD
+	local marginX = cfg.edgeMargin
+	if isTouchMode ~= true and isTouchMode ~= false then
+		marginX = cfg.edgeMargin
+	end
+	return ResponsiveUiRules.resolveAnchoredRect(
+		metrics.virtualWidth,
+		metrics.virtualHeight,
+		0,
+		1,
+		0,
+		marginX,
+		1,
+		-cfg.bottomMargin,
+		cfg.goldCardWidth,
+		cfg.goldCardHeight
+	)
+end
+
 function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyHudLayout
 	local cfg = ResponsiveUiRules.LOBBY_HUD
 	local w = metrics.virtualWidth
@@ -304,30 +360,14 @@ function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyH
 		cfg.dummyAutoBannerWidth,
 		cfg.dummyAutoBannerHeight
 	)
-	local bottomLeftGold = ResponsiveUiRules.resolveAnchoredRect(
-		w,
-		h,
-		0,
-		1,
-		0,
-		cfg.edgeMargin,
-		1,
-		-cfg.bottomMargin,
-		cfg.goldCardWidth,
-		cfg.goldCardHeight
-	)
-	local rightActionRail = ResponsiveUiRules.resolveAnchoredRect(
-		w,
-		h,
-		1,
-		0.5,
-		1,
-		-cfg.edgeMargin,
-		cfg.actionRailAnchorY,
-		0,
-		cfg.actionRailWidth,
-		cfg.actionRailHeight
-	)
+	local bottomLeftStats = ResponsiveUiRules.computeBottomLeftStatsRect(metrics, false)
+	local beasts = beastsOpenButtonRect(w, h)
+	local rightActionRail = {
+		x = beasts.x + beasts.w - cfg.actionRailWidth,
+		y = beasts.y + beasts.h + cfg.cageBagGap,
+		w = cfg.actionRailWidth,
+		h = cfg.actionRailHeight,
+	}
 	local mobileJumpZone =
 		ResponsiveUiRules.resolveAnchoredRect(w, h, 1, 1, 1, 0, 1, 0, cfg.mobileJumpWidth, cfg.mobileJumpHeight)
 
@@ -347,28 +387,22 @@ function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyH
 			cfg.carryBarWidth,
 			cfg.carryBarHeight
 		),
-		bottomLeftGold = bottomLeftGold,
+		bottomLeftGold = bottomLeftStats,
+		bottomLeftStats = bottomLeftStats,
 		rightActionRail = rightActionRail,
 		mobileJumpZone = mobileJumpZone,
 	}
 end
 
-function ResponsiveUiRules.computeCombatHudLayout(metrics: CanvasMetrics): CombatHudLayout
+function ResponsiveUiRules.computeCombatHudLayout(metrics: CanvasMetrics, mode: InputLayoutMode?): CombatHudLayout
 	local cfg = ResponsiveUiRules.COMBAT_HUD
 	local w = metrics.virtualWidth
 	local h = metrics.virtualHeight
-	local bottomHotbar = ResponsiveUiRules.resolveAnchoredRect(
-		w,
-		h,
-		0.5,
-		1,
-		0.5,
-		0,
-		1,
-		-cfg.bottomMargin,
-		cfg.hotbarWidth,
-		cfg.hotbarHeight
-	)
+	local useTouch = mode == "Touch"
+	local barWidth = if useTouch then cfg.touchBarWidth else cfg.pcBarWidth
+	local barHeight = if useTouch then cfg.touchBarHeight else cfg.pcBarHeight
+	local bottomHotbar =
+		ResponsiveUiRules.resolveAnchoredRect(w, h, 0.5, 1, 0.5, 0, 1, -cfg.bottomMargin, barWidth, barHeight)
 	local touchPad = ResponsiveUiRules.resolveAnchoredRect(
 		w,
 		h,
@@ -502,18 +536,7 @@ function ResponsiveUiRules.computePenRosterHudLayout(metrics: CanvasMetrics): Pe
 	local w = metrics.virtualWidth
 	local h = metrics.virtualHeight
 	return {
-		openButton = ResponsiveUiRules.resolveAnchoredRect(
-			w,
-			h,
-			0,
-			0,
-			0,
-			cfg.topLeftMarginX,
-			0,
-			cfg.topLeftMarginY,
-			cfg.topLeftWidth,
-			cfg.topLeftHeight
-		),
+		openButton = beastsOpenButtonRect(w, h),
 		rosterModal = ResponsiveUiRules.resolveAnchoredRect(
 			w,
 			h,
@@ -534,18 +557,12 @@ function ResponsiveUiRules.computeSettingsHudLayout(metrics: CanvasMetrics): Set
 	local w = metrics.virtualWidth
 	local h = metrics.virtualHeight
 	return {
-		openButton = ResponsiveUiRules.resolveAnchoredRect(
-			w,
-			h,
-			1,
-			0,
-			1,
-			-cfg.topRightMarginX,
-			0,
-			cfg.topRightMarginY,
-			cfg.topRightWidth,
-			cfg.topRightHeight
-		),
+		openButton = {
+			x = cfg.topLeftReserveWidth,
+			y = cfg.topLeftMarginY,
+			w = cfg.buttonSize,
+			h = cfg.buttonSize,
+		},
 		settingsModal = ResponsiveUiRules.resolveAnchoredRect(
 			w,
 			h,

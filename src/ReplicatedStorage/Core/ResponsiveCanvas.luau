@@ -47,7 +47,7 @@ function ResponsiveCanvas.fitText(label: TextLabel | TextButton, maxDesignSize: 
 
 	local existing = label:FindFirstChildOfClass("UITextSizeConstraint")
 	local constraint = existing or Instance.new("UITextSizeConstraint")
-	constraint.MinTextSize = minDesignSize or 10
+	constraint.MinTextSize = math.clamp(minDesignSize or 6, 4, 8)
 	constraint.MaxTextSize = maxDesignSize
 	constraint.Parent = label
 end

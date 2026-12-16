@@ -1130,26 +1130,12 @@ local function waitForDummyReplication(visual: Model, stillCurrent: () -> boolea
 	end
 end
 
-local function collectDummyPreloadTargets(visual: Model): { any }
-	local targets: { any } = { visual }
-	local seen: { [string]: boolean } = {}
-	local function addUri(uri: string)
-		if uri == "" or seen[uri] == true then
-			return
-		end
-		seen[uri] = true
-		table.insert(targets, uri)
-	end
+local function collectDummyPreloadTargets(visual: Model): { Instance }
+	-- Pass Instances (not raw MeshId strings) so ContentProvider resolves Mesh vs Image asset types cleanly.
+	local targets: { Instance } = { visual }
 	for _, desc in visual:GetDescendants() do
-		if desc:IsA("MeshPart") then
+		if desc:IsA("MeshPart") or desc:IsA("SurfaceAppearance") or desc:IsA("Decal") or desc:IsA("Texture") then
 			table.insert(targets, desc)
-			addUri(desc.MeshId)
-			addUri(desc.TextureID)
-		elseif desc:IsA("SurfaceAppearance") then
-			table.insert(targets, desc)
-		elseif desc:IsA("Decal") or desc:IsA("Texture") then
-			table.insert(targets, desc)
-			addUri(desc.Texture)
 		end
 	end
 	return targets

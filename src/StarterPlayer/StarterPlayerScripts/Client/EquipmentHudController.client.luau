@@ -5,6 +5,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local ItemIconUtil = require(ReplicatedStorage.Core.ItemIconUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
@@ -2367,7 +2368,7 @@ gearMenu = PopButton.create({
 	layoutOrder = 1,
 	variant = "Primary",
 	maxTextSize = 26,
-	minTextSize = 20,
+	minTextSize = 8,
 	onActivated = function()
 		openMenu("Gear")
 	end,
@@ -2379,7 +2380,7 @@ craftMenu = PopButton.create({
 	layoutOrder = 2,
 	variant = "Action",
 	maxTextSize = 26,
-	minTextSize = 20,
+	minTextSize = 8,
 	onActivated = function()
 		openMenu("Craft")
 	end,
@@ -2391,11 +2392,43 @@ skillMenu = PopButton.create({
 	layoutOrder = 3,
 	variant = "Reward",
 	maxTextSize = 26,
-	minTextSize = 20,
+	minTextSize = 8,
 	onActivated = function()
 		openMenu("Skills")
 	end,
 })
+
+local function mountRailIcon(handle: PopButton.PopButtonHandle, iconId: number)
+	local host = handle.button.Parent
+	if host == nil then
+		return
+	end
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "RailIcon"
+	icon.AnchorPoint = Vector2.new(0, 0.5)
+	icon.Position = UDim2.new(0, 10, 0.5, 0)
+	icon.Size = UDim2.fromOffset(44, 44)
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.ZIndex = 5
+	icon.Parent = host
+	local applied = HudIconUtil.applyIcon(icon, iconId)
+	icon.Visible = applied
+	if not applied then
+		return
+	end
+	local padding = handle.button:FindFirstChildOfClass("UIPadding")
+	if padding ~= nil and padding:IsA("UIPadding") then
+		padding.PaddingLeft = UDim.new(0, 58)
+	end
+	handle.button.TextXAlignment = Enum.TextXAlignment.Left
+end
+
+mountRailIcon(gearMenu, HudIconUtil.Ids.Equipment)
+mountRailIcon(craftMenu, HudIconUtil.Ids.Craft)
+mountRailIcon(skillMenu, HudIconUtil.Ids.Skills)
 
 local tabSize = UDim2.fromOffset(176, 52)
 gearTab = PopButton.create({

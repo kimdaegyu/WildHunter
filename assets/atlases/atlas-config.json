@@ -4,6 +4,8 @@
       "name": "ItemIcons",
       "sheet": "src/ReplicatedStorage/Shared/Table/ItemDataSheet.xlsx",
       "idColumn": "Id",
+      "filterColumn": "Category",
+      "excludeValues": ["HudIcon"],
       "sourceDir": "assets/atlases/ItemIcons/source",
       "outputDir": "assets/atlases/ItemIcons/pages",
       "slotsLuau": "src/ReplicatedStorage/Core/Atlases/ItemIconsSlots.luau",
@@ -42,6 +44,21 @@
       "grid": 16,
       "padding": 2,
       "optional": true
+    },
+    {
+      "name": "HudIcons",
+      "sheet": "src/ReplicatedStorage/Shared/Table/ItemDataSheet.xlsx",
+      "idColumn": "Id",
+      "filterColumn": "Category",
+      "filterValues": ["HudIcon"],
+      "sourceDir": "assets/atlases/HudIcons/source",
+      "outputDir": "assets/atlases/HudIcons/pages",
+      "slotsLuau": "src/ReplicatedStorage/Core/Atlases/HudIconsSlots.luau",
+      "pagesLuau": "src/ReplicatedStorage/Core/Atlases/HudIconsPages.luau",
+      "cellSize": 128,
+      "grid": 8,
+      "padding": 4,
+      "optional": false
     }
   ]
 }

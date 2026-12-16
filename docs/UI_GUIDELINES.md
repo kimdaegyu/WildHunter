@@ -36,21 +36,23 @@ Instead, **ALL 2D UIs MUST mount inside `ReplicatedStorage.Core.ResponsiveCanvas
 
 ---
 
-## 2. Canonical HUD Layout Zones (Edge-Anchored Inside `CanvasRoot`)
+## 2. Canonical HUD Layout Zones (Edge-Anchored Inside `CanvasRoot` + `TopbarSafeInsets`)
 
-Always anchor persistent HUD zones to screen edges/corners using **Scale-based positions + design-pixel margins** inside `CanvasRoot`:
+Always anchor persistent HUD zones to screen edges/corners using **Scale-based positions + design-pixel margins** inside `CanvasRoot`, and place Roblox-TopBar-aligned circular controls inside a dedicated `ScreenInsets = Enum.ScreenInsets.TopbarSafeInsets` container so they sit cleanly beside Roblox's native TopBar icons (`[Roblox] [=] [Chat]`) without overlap on any device:
 
-| Zone | `AnchorPoint` | `Position` (in `CanvasRoot`) | Purpose | Touch/Mobile Rule |
+| Zone | `AnchorPoint` | `Position` (in `CanvasRoot` / TopBar) | Purpose | Touch/Mobile & Windowed Rule |
 |---|---|---|---|---|
-| **Top-Center** | `(0.5, 0)` | `UDim2.new(0.5, 0, 0, 14)` | Compact status strip (Lv, Mastery, Cages, Pen), Boss HP bar, temporary Toast/Offline banner | Keep height `<= 90` design px (`<= 8.3%` of height) so center 3D view stays wide open |
-| **Left-Middle Rail** | `(0, 0.5)` | `UDim2.new(0, 24, 0.46, 0)` | Primary menu buttons (Shop, Index, Equipment, Skill Tree) | Keep bottom edge above `Y = 0.68` to clear mobile thumbstick |
-| **Bottom-Left** | `(0, 1)` | `UDim2.new(0, 24, 1, -20)` | Primary currency display (`Gold`, `+Gold/s`, `Gems`) — compact & non-interactive | Keep compact (`<= 320 × 96` design px) and `Active = false` so touch drag passes through |
-| **Right-Middle Rail** | `(1, 0.5)` | `UDim2.new(1, -24, 0.43, 0)` | Quick actions (Lobby actions, Cage/Beast/Craft shortcuts, PVP toggle) | **MUST end above `Y = 0.66`** so it NEVER overlaps the Mobile Jump / Combat Touch buttons! |
-| **Bottom-Right (Reserved)** | `(1, 1)` | `UDim2.new(1, -20, 1, -18)` | **Mobile Ergonomic Two-Hand Touch Zone** (`440 × 356` reserved jump/combat zone; `400 × 330` `TouchCombatPad`, `Y >= 0.66`, `X >= 0.72`) | NEVER place non-combat lobby buttons here! Houses the 6-button right-thumb radial arc (`Attack` anchor + `Jump`, `Dodge`, `Skill1`, `Skill2`, `Special` with `>= 12px` gutters; `Tackle` removed in `TASK-064`) while suppressing Roblox's duplicate default `TouchJumpButton` when `InputMode.get() == "Touch"` |
-| **Bottom-Center** | `(0.5, 1)` | `UDim2.new(0.5, 0, 1, -18)` | Weapon/Skill hotbar & Combat Gauge bar | Keep height `<= 120` design px and width `<= 680` design px |
-| **Center Modal** | `(0.5, 0.5)` | `UDim2.fromScale(0.5, 0.5)` | Shops, Workbench, Equipment, Boss Settlement modals | Max safe box `1280 × 860` design px (fits inside guaranteed `1920 × 1080` minimum virtual bounds on every device!) |
+| **Top-Left (TopBar Strip)** | `(0, 0.5)` | `TopbarSafeInsets` (`UDim2.new(0, 10, 0.5, 0)`) | Circular dark **Settings gear icon button** (`44×44` native TopBar scale; icon-only, no text). **No Dungeon button in Lobby** (enter Dungeons exclusively via the 1F Lobby center portal). Inside Dungeon (`activeFloor ~= nil`), `Return to Lobby` + `OpenParty` render cleanly below the TopBar safe margin (`y >= 72`). | Automatically tracks Roblox Unibar width/height across Mobile notch, Tablet, 1080p/4K PC, and Windowed mode |
+| **Top-Center** | `(0.5, 0)` | `UDim2.new(0.5, 0, 0, 14)` | **Default EMPTY in Lobby** (open sky; old Pen/Dummy/Mastery top bar removed). Used strictly for transient banners (Offline Reward toast, Dummy Auto-Train banner, Carry Cage bar) and **Dungeon Boss 4-Axis HUD** while in Boss Arena. | Transient banners & Boss HUD stay `<= 134` design px below top margin |
+| **Top-Right** | — | *(Empty)* | Reserved open space (Settings button moved to Top-Left TopBar strip). | Keeps top-right clear for Roblox leaderboard/chat/camera view |
+| **Left-Middle Rail** | `(0, 0.5)` | `UDim2.new(0, 24, 0.44, 0)` | Primary menu buttons (`Equipment`, `Craft`, `Skills`). | Keep bottom edge above `Y = 0.66` to clear mobile movement thumbstick |
+| **Right-Middle Rail** | `(1, 0.5)` | `UDim2.new(1, -24, 0.42, 0)` | Single square **icon-only `Beasts` button** (`88×88` design px, warm orange-gold with beast paw emblem, zero text label; `Place Cage` / `Tame Beast` removed; `PVP` moved to Bottom-Center HUD). Optional conditional `CageBag` icon button appears below `Beasts` ONLY when `#cageInventory > 0`. | **MUST end above `Y = 0.66`** so it NEVER overlaps the Bottom-Right Mobile Touch Combat Pad |
+| **Bottom-Left** | `(0, 1)` | `UDim2.new(0, 24, 1, -20)` *(PC)* / clear of thumbstick *(Mobile)* | Borderless floating **Icon + Number** 3-row stat stack (no heavy panel background, `Active = false` for touch passthrough): ① **Friend Bonus** (`+10%..+30%`, visible ONLY when Roblox friends are in the same server; UI structure ready), ② **Weapon Mastery** (equipped weapon icon + `2.16K%`), ③ **Gold** (coin icon + `4.7M` — no `"Gold"` text, no `+Gold/s` subtext). | Compact (`<= 280 × 174` design px), `Active = false`; on Mobile (`Touch`) shifts right of the left thumbstick or keeps clean non-blocking passthrough without overlapping the HP Orb |
+| **Bottom-Center (Diablo-Style Action HUD)** | `(0.5, 1)` | `UDim2.new(0.5, 0, 1, -14)` | **Dual-Orb Action HUD** (weapon 1–4 swap buttons, weapon name caption, and charging gauge removed — weapon changes solely via `Equipment` modal): **Left Red HP Orb** (liquid bottom-to-top fill, no inner text) → **Hunter Level diamond badge** (at left end of EXP bar) + **10-segment golden Hunter EXP bar** → **4 Skill Slots** (`Q` Special radiant when full, `E` Skill1 with cooldown sweep + `X.Xs`, `R` Skill2 with cooldown sweep, `Shift` Dodge with cooldown sweep) → **Right 4-Weapon-Colored Special Energy Orb** (no inner text) + **Lobby-only circular `PVP` ON/OFF toggle button** tucked at the bottom-left edge of the Energy Orb. | **Mobile Option B (Zero-Duplication Action Layout)**: On `InputMode == "Touch"`, hide the 4 duplicate skill slots inside the Bottom-Center HUD so the bar collapses into a compact **HP Orb + Lv/EXP Bridge + Energy Orb (+Lobby PVP)** (`<= 520 × 138` design px), giving maximum horizontal clearance between the left thumbstick and right-thumb 6-button `TouchCombatPad`. On `Keyboard`, full width `<= 780 × 146` design px. |
+| **Bottom-Right (Reserved)** | `(1, 1)` | `UDim2.new(1, -20, 1, -18)` | **Mobile Ergonomic Two-Hand Touch Zone** (`440 × 356` reserved jump/combat zone; `400 × 330` `TouchCombatPad`, `Y >= 0.66`, `X >= 0.72`) | NEVER place non-combat lobby buttons here! Houses the 6-button right-thumb radial arc (`Attack` anchor + `Jump`, `Dodge`, `Skill1`, `Skill2`, `Special` with `>= 12px` gutters, synced cooldown sweeps & `Special` full-gauge glow) while suppressing Roblox's duplicate default `TouchJumpButton` when `InputMode.get() == "Touch"` |
+| **Center Modal** | `(0.5, 0.5)` | `UDim2.fromScale(0.5, 0.5)` | Shops, Workbench, Equipment, Beasts Roster, Floor Selector, Boss Settlement, Settings modals | Max safe box `1280 × 860` design px (fits inside guaranteed `1920 × 1080` minimum virtual bounds on every device!) |
 
-> **Anti-Overlap Invariant**: Every HUD zone rectangle inside `1920 × 1080` MUST be verified non-overlapping in Lune unit tests (`ResponsiveUiRules.rectsOverlap`) across Mobile (`667×375`, `844×390`), Tablet (`1024×768`), Windowed PC (`960×540`, `800×600`), and Desktop (`1920×1080`, `2560×1440`, `3840×2160`).
+> **Anti-Overlap Invariant**: Every HUD zone rectangle inside `1920 × 1080` (both PC `Keyboard` full Diablo bar and Mobile `Touch` compact Diablo bar + 6-button `TouchCombatPad`) MUST be verified non-overlapping in Lune unit tests (`ResponsiveUiRules.rectsOverlap`) across Mobile (`667×375`, `844×390`, `915×412`), Tablet (`1024×768`), Windowed PC (`960×540`, `800×600`, `700×700`), and Desktop (`1920×1080`, `2560×1440`, `3840×2160`).
 
 ---
 
@@ -66,6 +68,8 @@ Because mobile scales down to `~0.35×` of `1920 × 1080`, desktop-web font size
 | Secondary Label / Badge | `20 – 24` | `7.5 – 9 px` (minimum `20` design px!) |
 
 - **Mandatory Localization Overflow Guard**: Use `ResponsiveCanvas.fitText(label, maxDesignSize, minDesignSize?)` (`TextScaled = true` + `UITextSizeConstraint`) on every localized `TextLabel` / `TextButton` so English, Korean, and future languages (`ja`, `es`, `pt`, `de`) shrink gracefully instead of clipping or overflowing containers.
+  - **Mobile `MinTextSize` Pitfall**: Roblox evaluates `UITextSizeConstraint.MinTextSize` in **final screen pixels** (after `UIScale`), NOT virtual design pixels. Never pass `minDesignSize >= 18` on buttons/badges that must shrink on `~0.36×` phones — use `8–10` so `TextScaled` never overflows horizontally on mobile (`"Equipment"` -> `"Equi"`).
+- **Default Roblox CoreGui Health Bar**: Disabled via `StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)` because the Diablo-style Bottom-Center Red HP Orb is the canonical player health display in both Lobby and Dungeons.
 - Always set `AutoLocalize = false` on labels driven by `ReplicatedStorage.Core.Localization`.
 
 ---
@@ -84,9 +88,9 @@ Because mobile scales down to `~0.35×` of `1920 × 1080`, desktop-web font size
 
 ## 5. Input Mode Adaptation (`ReplicatedStorage.Core.InputMode`)
 
-- Use `InputMode.get()` / `InputMode.onChanged` (ported from `KDefenceSimulator`) to switch input hints and combat touch buttons cleanly:
-  - `"Keyboard"`: Show PC keybind badges (`LMB`, `Shift`, `Space`, `Q`, `E`, `R`), hide combat touch buttons.
-  - `"Touch"`: Show ergonomic two-hand combat touch pad in Bottom-Right safe zone (left thumbstick + right-thumb radial arc with dedicated `Jump` button; hides Roblox default `TouchJumpButton`); hide PC keybind hints.
+- Use `InputMode.get()` / `InputMode.onChanged` (ported from `KDefenceSimulator`) to switch input hints, Bottom-Center Diablo HUD mode, and combat touch buttons cleanly:
+  - `"Keyboard"`: Show full Bottom-Center Diablo HUD (HP Orb + Lv/EXP + `Q / E / R / Shift` skill slots with PC keycaps + Weapon Energy Orb + Lobby PVP round toggle); hide Bottom-Right `TouchCombatPad`.
+  - `"Touch"` (**Option B Zero-Duplication Action Layout**): Collapse Bottom-Center Diablo HUD to compact status mode (HP Orb + Lv/EXP bridge + Weapon Energy Orb + Lobby PVP round toggle — hiding the 4 duplicate center skill slots); show ergonomic two-hand `TouchCombatPad` in Bottom-Right safe zone (left thumbstick + right-thumb 6-button radial arc with `Attack`, `Jump`, `Dodge`, `Skill1`, `Skill2`, `Special` and cooldown/full-gauge feedback; hides Roblox default `TouchJumpButton`); hide PC keycap badges.
   - `"Gamepad"`: Show Gamepad prompts when connected.
 - Never judge PC vs Mobile solely from `UserInputService.TouchEnabled` (touchscreen laptops report `TouchEnabled = true`!).
 
@@ -126,7 +130,24 @@ Card borders, grade pills, and glow strokes MUST stay 100% synced with `src/Repl
 | `4` | `Legendary` | `#F59E0B` | `#FCD34D` |
 | `5` | `Mythic` | `#EF4444` | `#FCA5A5` |
 
-### 6.3 Shape, Depth & Motion Rules (`1920 × 1080` Design Units)
+### 6.3 Diablo-Style Dual-Orb & Weapon Energy Tokens (`UIThemeTokens.ORBS`)
+
+All bottom-center orb fills, highlights, glows, and Lobby PVP toggle states MUST come from `UIThemeTokens`:
+
+| Role / WeaponType | Top Highlight Hex | Mid Liquid Hex | Deep Base Hex | Active Glow / Rim Hex |
+|---|---|---|---|---|
+| **HP Orb (`Health`)** | `#FCA5A5` | `#EF4444` | `#991B1B` | `#DC2626` |
+| **Greatsword (`Greatsword`)** | `#FDBA74` | `#F97316` | `#B91C1C` | `#EF4444` |
+| **Hammer (`Hammer`)** | `#FEF08A` | `#F59E0B` | `#B45309` | `#FDE047` |
+| **DualBlades (`DualBlades`)** | `#67E8F9` | `#06B6D4` | `#0E7490` | `#38BDF8` |
+| **Staff (`Staff`)** | `#D8B4FE` | `#A855F7` | `#6B21A8` | `#C084FC` |
+| **Lobby PVP `OFF`** | `#475569` | `#334155` | `#1E293B` | `#64748B` |
+| **Lobby PVP `ON`** | `#FCA5A5` | `#EF4444` | `#991B1B` | `#F87171` |
+
+- **Orb Display Rule**: HP and Special Energy orbs display **clean liquid fill only** (bottom-to-top fill ratio `0..1`, inner specular gloss, full-gauge rim pulse) — **no overlaid numeric text inside orbs**.
+- **Hunter Level & EXP Bar**: Gold-rimmed dark slate diamond Level badge anchored at the **left end** of a 10-segment golden EXP bar (`#F59E0B` → `#FDE047`).
+
+### 6.4 Shape, Depth & Motion Rules (`1920 × 1080` Design Units)
 
 - **Corners (`UICorner`)**: Modal `22px`, Button/Card/HUD Panel `16px`, Inner Card/Pill `12px`, Badge/Keycap `8px`.
 - **Strokes (`UIStroke`)**: Outer dark contour `3px` (`#090D16`), inner rim `2px` (`#334155`), text contour `2px` (`#090D16`).

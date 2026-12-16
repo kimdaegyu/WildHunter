@@ -2,6 +2,7 @@
 -- Dungeon floor selector and boss 4-axis HUD on the shared 1920x1080 canvas.
 -- Every player-facing string comes from LocalizationKeys. Visuals use Style 1 UITheme.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -15,6 +16,7 @@ local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules)
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
+local DiabloHudRules = require(ReplicatedStorage.Shared.Rules.DiabloHudRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local CameraShakeDriver = require(script.Parent.Systems.CameraShakeDriver)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -585,7 +587,7 @@ local menuButton = PopButton.create({
 	size = UDim2.fromOffset(hud.topLeftWidth, hud.topLeftHeight),
 	variant = "Action",
 	maxTextSize = 28,
-	minTextSize = 20,
+	minTextSize = 6,
 	onActivated = function()
 		local sync = latest
 		if sync == nil or sync.activeFloor == nil then
@@ -601,6 +603,8 @@ local menuButton = PopButton.create({
 	end,
 })
 menuButton.root.ZIndex = 6
+-- Lobby entry is the 1F portal. This button is Return to Lobby only.
+menuButton.root.Visible = false
 
 local openPartyButton = PopButton.create({
 	name = "OpenPartyButton",
@@ -610,7 +614,7 @@ local openPartyButton = PopButton.create({
 	size = UDim2.fromOffset(210, hud.topLeftHeight),
 	variant = "Primary",
 	maxTextSize = 24,
-	minTextSize = 20,
+	minTextSize = 6,
 	onActivated = function()
 		SoundManager.playCue("UiClick")
 		actionRemote:FireServer("OpenToParty", {})
@@ -618,6 +622,18 @@ local openPartyButton = PopButton.create({
 })
 openPartyButton.root.Visible = false
 openPartyButton.root.ZIndex = 6
+
+local function loosenTopButton(handle: PopButton.PopButtonHandle)
+	handle.button.TextWrapped = false
+	local padding = handle.button:FindFirstChildOfClass("UIPadding")
+	if padding ~= nil then
+		padding.PaddingLeft = UDim.new(0, 14)
+		padding.PaddingRight = UDim.new(0, 14)
+	end
+end
+
+loosenTopButton(menuButton)
+loosenTopButton(openPartyButton)
 
 local partyOpenBadge = Instance.new("TextLabel")
 partyOpenBadge.Name = "PartyOpenBadge"
@@ -633,10 +649,31 @@ partyOpenBadge.TextXAlignment = Enum.TextXAlignment.Center
 partyOpenBadge.Active = false
 partyOpenBadge.Visible = false
 partyOpenBadge.ZIndex = 6
-ResponsiveCanvas.fitText(partyOpenBadge, 24, 20)
+partyOpenBadge.TextWrapped = false
+ResponsiveCanvas.fitText(partyOpenBadge, 24, 6)
+local partyBadgePad = Instance.new("UIPadding")
+partyBadgePad.PaddingLeft = UDim.new(0, 14)
+partyBadgePad.PaddingRight = UDim.new(0, 14)
+partyBadgePad.Parent = partyOpenBadge
 UITheme.applyCorner(partyOpenBadge, UIThemeTokens.CORNERS.button)
 UITheme.applyStroke(partyOpenBadge, UITheme.color(UIThemeTokens.COLORS.AccentEmerald), UIThemeTokens.STROKES.outer, 0)
 partyOpenBadge.Parent = root
+
+local function placeDungeonTop()
+	local metrics = canvas.getMetrics()
+	local safeY =
+		DiabloHudRules.computeSafeTopbarDesignY(GuiService.TopbarInset.Max.Y, metrics.scale, hud.topLeftMarginY, 10)
+	menuButton.root.Position = UDim2.fromOffset(hud.topLeftMarginX, safeY)
+	local partyX = hud.topLeftMarginX + hud.topLeftWidth + 10
+	openPartyButton.root.Position = UDim2.fromOffset(partyX, safeY)
+	partyOpenBadge.Position = UDim2.fromOffset(partyX, safeY)
+end
+
+local stopTopbarLayout = canvas.onResized(function()
+	placeDungeonTop()
+end)
+track(GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(placeDungeonTop))
+placeDungeonTop()
 
 modal = ModalShell.create({
 	name = "DungeonFloorSelector",
@@ -887,8 +924,11 @@ local clearReturnLabel = makeLabel(
 	28,
 	Enum.TextXAlignment.Center
 )
+clearReturnLabel.Position = UDim2.fromOffset(14, 0)
+clearReturnLabel.Size = UDim2.new(1, -28, 1, 0)
 clearReturnLabel.TextColor3 = goldColor
-clearReturnLabel.TextWrapped = true
+clearReturnLabel.TextWrapped = false
+ResponsiveCanvas.fitText(clearReturnLabel, 28, 6)
 
 local bossName = makeLabel(
 	bossPanel,
@@ -1485,7 +1525,9 @@ local function render(forceRows: boolean)
 	local scrollInset = if warningKey ~= nil then ENTRY_WARNING_HEIGHT + ENTRY_WARNING_GAP else 0
 	scroll.Position = UDim2.fromOffset(0, scrollInset)
 	scroll.Size = UDim2.new(1, 0, 1, -scrollInset)
-	if sync == nil or sync.activeFloor == nil then
+	local inDungeon = sync ~= nil and sync.activeFloor ~= nil
+	menuButton.root.Visible = inDungeon
+	if not inDungeon then
 		menuButton:setVariant("Action")
 		menuButton:setText(Localization.getText(LocalizationKeys.Dungeon_OpenMenu_Btn))
 		menuButton:setEnabled(true)
@@ -1706,6 +1748,7 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	stopTopbarLayout()
 	hideCallout()
 	hideBossRewardToast()
 	for _, connection in connections do

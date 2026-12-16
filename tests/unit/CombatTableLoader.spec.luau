@@ -171,7 +171,7 @@ return function(t: any)
 		assert.equal(config.dodgeIFrameStartSec, 0.05)
 		assert.equal(config.dodgeIFrameEndSec, 0.32)
 		assert.equal(config.dodgeDurationSec, 0.45)
-		assert.equal(config.dodgeMoveDist, 11)
+		assert.equal(config.dodgeMoveDist, 15)
 		assert.equal(data.lifestealMaxHealPctOfMaxHp, 0.3)
 	end)
 

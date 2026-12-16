@@ -3,6 +3,7 @@
 local AtlasLayoutRules = require("../../src/ReplicatedStorage/Core/AtlasLayoutRules")
 local BigNumberRules = require("../../src/ReplicatedStorage/Shared/Rules/BigNumberRules")
 local DataConfig = require("../../src/ServerScriptService/Server/Core/DataConfig")
+local HudIconsSlots = require("../../src/ReplicatedStorage/Core/Atlases/HudIconsSlots")
 local ItemIconsSlots = require("../../src/ReplicatedStorage/Core/Atlases/ItemIconsSlots")
 
 return function(t: any)
@@ -56,6 +57,26 @@ return function(t: any)
 			assert.equal(cell.imageUrl, "")
 		end
 		assert.equal(AtlasLayoutRules.computeCell(ItemIconsSlots, {}, 99999), nil)
+	end)
+
+	t.test("maps HudIcons 9001 through 9021 onto slots 0 through 20", function()
+		assert.equal(HudIconsSlots.CellSize, 128)
+		assert.equal(HudIconsSlots.Grid, 8)
+		assert.equal(HudIconsSlots.Padding, 4)
+		for id = 9001, 9021 do
+			local slotIndex = HudIconsSlots.Slots[id]
+			assert.equal(slotIndex, id - 9001)
+			local cell = AtlasLayoutRules.computeCell(HudIconsSlots, { [1] = 1 }, id)
+			assert.truthy(cell ~= nil)
+			if cell then
+				assert.equal(cell.slotIndex, id - 9001)
+				assert.equal(cell.sizeX, 128)
+				assert.equal(cell.sizeY, 128)
+				assert.equal(cell.hasAtlas, true)
+			end
+		end
+		assert.equal(AtlasLayoutRules.computeCell(HudIconsSlots, {}, 9000), nil)
+		assert.equal(AtlasLayoutRules.computeCell(HudIconsSlots, {}, 9022), nil)
 	end)
 
 	t.test("validates DataConfig default profile and rejects corrupted values", function()

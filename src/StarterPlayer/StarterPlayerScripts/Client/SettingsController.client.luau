@@ -1,10 +1,12 @@
 --!strict
--- Top-right Settings button and the centered game-settings modal.
+-- TopBar gear button and the centered game-settings modal.
 -- Every player-facing string comes from LocalizationKeys. Visuals use Style 1 UITheme.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
@@ -54,25 +56,171 @@ local function tr(key: string): string
 end
 
 local modal: ModalShell.ModalShellHandle
-local menuButton = own(PopButton.create({
-	name = "SettingsMenu",
-	parent = root,
-	anchorPoint = Vector2.new(1, 0),
-	position = UDim2.new(1, -hud.topRightMarginX, 0, hud.topRightMarginY),
-	size = UDim2.fromOffset(hud.topRightWidth, hud.topRightHeight),
-	variant = "Neutral",
-	maxTextSize = 28,
-	minTextSize = 20,
-	onActivated = function()
-		if modal:isOpen() then
-			modal:close()
-		else
-			modal:open()
-			SoundManager.playCue("UiOpen")
-		end
-	end,
-}))
-menuButton.root.ZIndex = 6
+
+local existingTopbar = playerGui:FindFirstChild("WildHunterSettingsTopbar")
+if existingTopbar ~= nil then
+	existingTopbar:Destroy()
+end
+
+local topbarGui = Instance.new("ScreenGui")
+topbarGui.Name = "WildHunterSettingsTopbar"
+topbarGui.ScreenInsets = Enum.ScreenInsets.TopbarSafeInsets
+topbarGui.ResetOnSpawn = false
+topbarGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+topbarGui.DisplayOrder = 26
+topbarGui.Parent = playerGui
+
+local gearButton = Instance.new("TextButton")
+gearButton.Name = "SettingsGear"
+gearButton.AnchorPoint = Vector2.new(0, 1)
+gearButton.Position = UDim2.new(0, 8, 1, -2)
+gearButton.Size = UDim2.fromOffset(44, 44)
+gearButton.BackgroundColor3 = Color3.fromRGB(15, 20, 30)
+gearButton.BackgroundTransparency = 0.15
+gearButton.BorderSizePixel = 0
+gearButton.AutoButtonColor = false
+gearButton.AutoLocalize = false
+gearButton.Text = ""
+gearButton.ZIndex = 2
+gearButton.Parent = topbarGui
+
+local gearCorner = Instance.new("UICorner")
+gearCorner.CornerRadius = UDim.new(1, 0)
+gearCorner.Parent = gearButton
+UITheme.applyStroke(gearButton, strokeColor, 1.5, 0.35)
+
+local gearHost = Instance.new("Frame")
+gearHost.Name = "GearEmblem"
+gearHost.AnchorPoint = Vector2.new(0.5, 0.5)
+gearHost.Position = UDim2.fromScale(0.5, 0.5)
+gearHost.Size = UDim2.fromOffset(22, 22)
+gearHost.BackgroundTransparency = 1
+gearHost.BorderSizePixel = 0
+gearHost.Active = false
+gearHost.ZIndex = 3
+gearHost.Parent = gearButton
+
+for toothIndex = 0, 7 do
+	local tooth = Instance.new("Frame")
+	tooth.Name = "Tooth"
+	tooth.AnchorPoint = Vector2.new(0.5, 0.5)
+	tooth.Position = UDim2.fromScale(0.5, 0.5)
+	tooth.Size = UDim2.fromOffset(4, 22)
+	tooth.Rotation = toothIndex * 45
+	tooth.BackgroundColor3 = Color3.new(1, 1, 1)
+	tooth.BorderSizePixel = 0
+	tooth.Active = false
+	tooth.ZIndex = 3
+	local toothCorner = Instance.new("UICorner")
+	toothCorner.CornerRadius = UDim.new(1, 0)
+	toothCorner.Parent = tooth
+	tooth.Parent = gearHost
+end
+
+local gearDisc = Instance.new("Frame")
+gearDisc.Name = "Disc"
+gearDisc.AnchorPoint = Vector2.new(0.5, 0.5)
+gearDisc.Position = UDim2.fromScale(0.5, 0.5)
+gearDisc.Size = UDim2.fromOffset(14, 14)
+gearDisc.BackgroundColor3 = Color3.new(1, 1, 1)
+gearDisc.BorderSizePixel = 0
+gearDisc.Active = false
+gearDisc.ZIndex = 4
+local discCorner = Instance.new("UICorner")
+discCorner.CornerRadius = UDim.new(1, 0)
+discCorner.Parent = gearDisc
+gearDisc.Parent = gearHost
+
+local gearHole = Instance.new("Frame")
+gearHole.Name = "Hole"
+gearHole.AnchorPoint = Vector2.new(0.5, 0.5)
+gearHole.Position = UDim2.fromScale(0.5, 0.5)
+gearHole.Size = UDim2.fromOffset(7, 7)
+gearHole.BackgroundColor3 = Color3.fromRGB(15, 20, 30)
+gearHole.BackgroundTransparency = 0.15
+gearHole.BorderSizePixel = 0
+gearHole.Active = false
+gearHole.ZIndex = 5
+local holeCorner = Instance.new("UICorner")
+holeCorner.CornerRadius = UDim.new(1, 0)
+holeCorner.Parent = gearHole
+gearHole.Parent = gearHost
+
+local gearIcon = Instance.new("ImageLabel")
+gearIcon.Name = "SettingsIcon"
+gearIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+gearIcon.Position = UDim2.fromScale(0.5, 0.5)
+gearIcon.Size = UDim2.fromOffset(30, 30)
+gearIcon.BackgroundTransparency = 1
+gearIcon.BorderSizePixel = 0
+gearIcon.ScaleType = Enum.ScaleType.Fit
+gearIcon.Active = false
+gearIcon.ZIndex = 6
+gearIcon.Parent = gearButton
+local gearAtlas = HudIconUtil.applyIcon(gearIcon, HudIconUtil.Ids.Settings)
+gearIcon.Visible = gearAtlas
+gearHost.Visible = not gearAtlas
+
+local gearPressed = false
+local gearHovered = false
+local topbarConnections: { RBXScriptConnection } = {}
+
+local function paintGear()
+	local transparency = if gearPressed then 0.35 elseif gearHovered then 0 else 0.15
+	gearButton.BackgroundTransparency = transparency
+	gearHole.BackgroundTransparency = transparency
+end
+
+local function trackTopbar(connection: RBXScriptConnection)
+	table.insert(topbarConnections, connection)
+end
+
+local function layoutGear()
+	local height = topbarGui.AbsoluteSize.Y
+	if height > 96 then
+		local inset = GuiService.TopbarInset
+		local bottomY = if inset.Max.Y >= 44 then inset.Max.Y else 58
+		gearButton.AnchorPoint = Vector2.new(0, 0)
+		gearButton.Position = UDim2.fromOffset(math.max(inset.Min.X, 168) + 8, bottomY - 44 - 2)
+		return
+	end
+	gearButton.AnchorPoint = Vector2.new(0, 1)
+	gearButton.Position = UDim2.new(0, 8, 1, -2)
+end
+
+trackTopbar(topbarGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutGear))
+trackTopbar(GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(layoutGear))
+layoutGear()
+
+local function toggleSettings()
+	if modal:isOpen() then
+		modal:close()
+	else
+		modal:open()
+		SoundManager.playCue("UiOpen")
+	end
+end
+
+trackTopbar(gearButton.MouseEnter:Connect(function()
+	gearHovered = true
+	if not gearPressed then
+		paintGear()
+	end
+end))
+trackTopbar(gearButton.MouseLeave:Connect(function()
+	gearHovered = false
+	gearPressed = false
+	paintGear()
+end))
+trackTopbar(gearButton.MouseButton1Down:Connect(function()
+	gearPressed = true
+	paintGear()
+end))
+trackTopbar(gearButton.MouseButton1Up:Connect(function()
+	gearPressed = false
+	paintGear()
+end))
+trackTopbar(gearButton.Activated:Connect(toggleSettings))
 
 modal = ModalShell.create({
 	name = "SettingsModal",
@@ -297,7 +445,6 @@ local function refresh()
 		return
 	end
 	local settings = ClientSettingsStore.get()
-	menuButton:setText(tr(LocalizationKeys.Menu_Settings_Btn))
 	modal:setTitle(tr(LocalizationKeys.Settings_Modal_Title))
 	sfxLabel.Text = tr(LocalizationKeys.Settings_SfxVolume_Label)
 	bgmLabel.Text = tr(LocalizationKeys.Settings_BgmVolume_Label)
@@ -331,6 +478,13 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	for _, connection in topbarConnections do
+		connection:Disconnect()
+	end
+	table.clear(topbarConnections)
+	if topbarGui.Parent ~= nil then
+		topbarGui:Destroy()
+	end
 	stopSettings()
 	stopLocale()
 	for _, handle in liveButtons do
@@ -342,4 +496,9 @@ local function cleanup()
 	SoundManager.cleanup()
 end
 
+trackTopbar(topbarGui.AncestryChanged:Connect(function(_, parent)
+	if parent == nil then
+		cleanup()
+	end
+end))
 script.Destroying:Connect(cleanup)

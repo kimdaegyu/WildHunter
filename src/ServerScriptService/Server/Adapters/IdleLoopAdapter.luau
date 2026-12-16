@@ -179,6 +179,36 @@ local function readSheetNumber(row: { [string]: string }, key: string): number?
 	return value
 end
 
+local function syncHunterProgressAttributes(
+	player: Player,
+	hunterLevel: number,
+	hunterExp: number,
+	hunterLevelsById: { [number]: HunterLevelRules.HunterLevelConfig }
+)
+	local level = 1
+	if
+		type(hunterLevel) == "number"
+		and hunterLevel == hunterLevel
+		and hunterLevel > -math.huge
+		and hunterLevel < math.huge
+	then
+		level = math.max(1, math.floor(hunterLevel))
+	end
+	local exp = 0
+	if type(hunterExp) == "number" and hunterExp == hunterExp and hunterExp > -math.huge and hunterExp < math.huge then
+		exp = math.max(0, hunterExp)
+	end
+	player:SetAttribute("HunterLevel", level)
+	player:SetAttribute("HunterExp", exp)
+	local currentCfg = hunterLevelsById[level]
+	local nextCfg = hunterLevelsById[level + 1]
+	local required = 0
+	if currentCfg ~= nil and nextCfg ~= nil and currentCfg.requiredExp > 0 then
+		required = currentCfg.requiredExp
+	end
+	player:SetAttribute("HunterExpRequired", required)
+end
+
 local function loadHunterLevels()
 	table.clear(hunterLevels)
 	for _, row in TableData.rows("HunterLevelDataSheet") do
@@ -1713,6 +1743,7 @@ local function onPlayerAdded(player: Player)
 	local joined, offlineEarned, offlineElapsedSec =
 		IdleSessionDomain.onJoin(profile, config, os.time(), idleBonuses(player.UserId))
 	session.profile = joined
+	syncHunterProgressAttributes(player, joined.hunterLevel, joined.hunterExp, hunterLevels)
 	session.offlineEarned = offlineEarned
 	session.offlineElapsedSec = if type(offlineElapsedSec) == "number" then offlineElapsedSec else 0
 	session.showOfflineUntil = if offlineEarned > 0 then os.clock() + 30 else 0
@@ -2623,6 +2654,9 @@ function IdleLoopAdapter.grantHunterExp(userId: number, amount: number): (boolea
 	nextProfile.skillPoints = wholeNumber(gained.state.skillPoints, 0)
 	commitProfile(session, nextProfile)
 	pushState(session)
+	if session.player.Parent ~= nil then
+		syncHunterProgressAttributes(session.player, nextProfile.hunterLevel, nextProfile.hunterExp, hunterLevels)
+	end
 	return true, nextProfile.hunterLevel, nextProfile.hunterExp
 end
 

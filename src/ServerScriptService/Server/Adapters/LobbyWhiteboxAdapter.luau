@@ -1676,7 +1676,9 @@ local function publishDummyAssetCatalog(lobby: Folder)
 		local uris: { string } = {}
 		for _, desc in prefab:GetDescendants() do
 			if desc:IsA("MeshPart") then
-				addDummyAssetUri(seen, uris, desc.MeshId)
+				-- ContentProvider:PreloadAsync treats raw URI strings as Image assets; never include MeshId strings.
+				-- SurfaceAppearance ColorMap/MetalnessMap/NormalMap/RoughnessMap require the Plugin capability
+				-- and throw on the server. The client preloads the SurfaceAppearance instance itself.
 				addDummyAssetUri(seen, uris, desc.TextureID)
 			elseif desc:IsA("Decal") or desc:IsA("Texture") then
 				addDummyAssetUri(seen, uris, desc.Texture)

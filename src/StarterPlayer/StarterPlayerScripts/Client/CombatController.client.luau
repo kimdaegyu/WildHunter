@@ -10,6 +10,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local InputMode = require(ReplicatedStorage.Core.InputMode)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
@@ -33,8 +34,9 @@ local MobR15AnimFallback = require(script.Parent.Systems.MobR15AnimFallback)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 local VfxManager = require(script.Parent.Systems.VfxManager)
 local UITheme = require(script.Parent.UI.UITheme)
+local DiabloHudBar = require(script.Parent.UI.Components.DiabloHudBar)
+local DiabloHudRules = require(ReplicatedStorage.Shared.Rules.DiabloHudRules)
 local PopButton = require(script.Parent.UI.Components.PopButton)
-local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
 
 type SkillBind = {
 	input: CombatActionFSM.InputType,
@@ -71,22 +73,12 @@ local C = {
 	DUMMY_HIT_VFX_RADIUS = 8,
 	POPUP_LIFE = 0.75,
 	PREDICTED_HIT_WINDOW_SEC = 0.35,
-	WEAPONS = { "Greatsword", "Hammer", "DualBlades", "Staff" } :: { CombatActionFSM.WeaponType },
-	WEAPON_KEYS = {
-		Greatsword = LocalizationKeys.Weapon_IronGreatsword_Name,
-		Hammer = LocalizationKeys.Weapon_IronHammer_Name,
-		DualBlades = LocalizationKeys.Weapon_TwinIronDaggers_Name,
-		Staff = LocalizationKeys.Weapon_OakStaff_Name,
-	} :: { [CombatActionFSM.WeaponType]: string },
-	WEAPON_BADGES = { "1", "2", "3", "4" },
-	WEAPON_KEYS_CODES = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four },
 	CHARGE_FLASH_SEC = 0.14,
 	FALLBACK_BOSS_CORE_RADIUS = 4.8,
 	BOSS_SOFT_BODY_MAX_DY = 18,
 	BOSS_SOFT_BODY_BLEND_RATE = 24,
 	BOSS_FADE_REBUILD_SEC = 1,
 	DRAWN_RUN_ANIM_SPEED = 1.2,
-	CHARGE_STAGE_SLOTS = { "Charge1", "Charge2" } :: { CombatActionFSM.MoveSlot },
 	HUD = ResponsiveUiRules.COMBAT_HUD,
 	-- Stored on C so this LocalScript does not spend another local register.
 	EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules),
@@ -164,6 +156,9 @@ Hud.shieldLabel = nil :: TextLabel?
 Hud.shieldHumanoid = nil :: Humanoid?
 Hud.shieldHealthConn = nil :: RBXScriptConnection?
 Hud.shieldChildConn = nil :: RBXScriptConnection?
+Hud.hpHealthConn = nil :: RBXScriptConnection?
+Hud.hpMaxConn = nil :: RBXScriptConnection?
+Hud.hpChildConn = nil :: RBXScriptConnection?
 Hud.shrinePanel = nil :: Frame?
 Hud.shrineLabel = nil :: TextLabel?
 Hud.dummyAnimSpeedMult = 2
@@ -257,7 +252,6 @@ local predictedHitExpireAt = 0
 local markerConns: { RBXScriptConnection } = {}
 local combatAction: RemoteEvent? = nil
 local animationCache: { [string]: Animation } = {}
-local textSignature = ""
 local bossFadeModel: Model? = nil
 local bossFadeParts: { BasePart } = {}
 local bossFadeAlpha = 0
@@ -2028,7 +2022,6 @@ local function switchWeapon(nextWeapon: CombatActionFSM.WeaponType)
 	pressConsumed = false
 	heldInput = nil
 	stopTrack()
-	textSignature = ""
 	audioState.pendingSwingSlot = nil
 	audioState.pendingSwingCueSec = nil
 end
@@ -2181,7 +2174,6 @@ local canvas = ResponsiveCanvas.create(playerGui, "WildHunterCombatHud", {
 	replaceExisting = true,
 })
 local root = canvas.root
-local keyBadges: { TextLabel } = {}
 local popHandles: { PopButton.PopButtonHandle } = {}
 local shownVariant: { [Frame]: UIThemeTokens.ButtonVariant } = {}
 local connections: { RBXScriptConnection } = {}
@@ -2308,7 +2300,7 @@ function Hud.addLockLabel(parent: Instance): TextLabel
 	label.Text = ""
 	label.Visible = false
 	label.ZIndex = 6
-	ResponsiveCanvas.fitText(label, 14, 12)
+	ResponsiveCanvas.fitText(label, 14, 8)
 	UITheme.applyStroke(label, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
 	label.Parent = parent
 	return label
@@ -2321,42 +2313,6 @@ function Hud.showVariant(handle: PopButton.PopButtonHandle, variant: UIThemeToke
 	shownVariant[handle.root] = variant
 	handle:setVariant(variant)
 end
-
-function Hud.addBadge(parent: Instance, text: string): TextLabel
-	local badge = Instance.new("TextLabel")
-	badge.Name = "KeyBadge"
-	badge.AnchorPoint = Vector2.new(1, 0)
-	badge.Position = UDim2.new(1, -4, 0, 4)
-	badge.Size = UDim2.fromOffset(40, 20)
-	badge.BackgroundColor3 = C.INSET_COLOR
-	badge.BorderSizePixel = 0
-	badge.Font = Enum.Font.GothamBold
-	badge.Text = text
-	badge.TextColor3 = C.GOLD_COLOR
-	badge.Visible = InputMode.get() == "Keyboard"
-	badge.ZIndex = 3
-	ResponsiveCanvas.fitText(badge, 20, 20)
-	UITheme.applyCorner(badge, UIThemeTokens.CORNERS.badge)
-	local badgeStroke = UITheme.applyStroke(badge, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
-	badgeStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	badge.Parent = parent
-	table.insert(keyBadges, badge)
-	return badge
-end
-
-local hotbar = Instance.new("Frame")
-hotbar.Name = "BottomHotbar"
-hotbar.AnchorPoint = Vector2.new(0.5, 1)
-hotbar.Position = UDim2.new(0.5, 0, 1, -C.HUD.bottomMargin)
-hotbar.Size = UDim2.fromOffset(C.HUD.hotbarWidth, C.HUD.hotbarHeight)
-hotbar.BorderSizePixel = 0
-hotbar.Active = false
-hotbar.ZIndex = 2
-hotbar.Parent = root
-UITheme.applyPanelStyle(hotbar, {
-	corner = UIThemeTokens.CORNERS.panel,
-	rimColor = UITheme.color(UIThemeTokens.COLORS.StrokeRim),
-})
 
 function Hud.clearShieldWatch()
 	local healthConn = Hud.shieldHealthConn
@@ -2562,159 +2518,197 @@ Hud.watchShrineAttribute("ShrineAtkMult")
 Hud.watchShrineAttribute("ShrineMoveSpeedBonus")
 Hud.watchShrineAttribute("ShrineBuffUntilServer")
 
-function Hud.styleHudLabel(
-	name: string,
-	position: UDim2,
-	size: UDim2,
-	color: Color3,
-	alignX: Enum.TextXAlignment
-): TextLabel
-	local label = Instance.new("TextLabel")
-	label.Name = name
-	label.BackgroundTransparency = 1
-	label.Position = position
-	label.Size = size
-	label.Font = Enum.Font.GothamBold
-	label.TextXAlignment = alignX
-	label.TextYAlignment = Enum.TextYAlignment.Center
-	label.TextColor3 = color
-	label.Text = ""
-	label.ZIndex = 3
-	ResponsiveCanvas.fitText(label, 20, 20)
-	UITheme.applyStroke(label, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
-	label.Parent = hotbar
-	return label
-end
-
-local weaponCaption = Hud.styleHudLabel(
-	"WeaponCaption",
-	UDim2.fromOffset(12, 6),
-	UDim2.fromOffset(240, 24),
-	C.TEXT_COLOR,
-	Enum.TextXAlignment.Left
-)
-
-local gaugeLabel = Hud.styleHudLabel(
-	"GaugeLabel",
-	UDim2.fromOffset(260, 6),
-	UDim2.fromOffset(200, 24),
-	C.CYAN_COLOR,
-	Enum.TextXAlignment.Left
-)
-Hud.addBadge(gaugeLabel, "LMB")
-
-local chargeLabel = Hud.styleHudLabel(
-	"ChargeLabel",
-	UDim2.fromOffset(470, 6),
-	UDim2.fromOffset(198, 24),
-	C.GOLD_COLOR,
-	Enum.TextXAlignment.Right
-)
-chargeLabel.Visible = false
-Hud.addBadge(chargeLabel, "Shift")
-
-local gaugeBar = ProgressBar.create({
-	name = "GaugeBar",
-	parent = hotbar,
-	position = UDim2.fromOffset(12, 34),
-	size = UDim2.fromOffset(C.HUD.hotbarWidth - 24, 16),
-	variant = "CombatGauge",
-	initialRatio = 0,
-})
-local chargeBar = ProgressBar.create({
-	name = "ChargeBar",
-	parent = hotbar,
-	position = UDim2.fromOffset(12, 54),
-	size = UDim2.fromOffset(C.HUD.hotbarWidth - 24, 10),
-	variant = "Stun",
-	initialRatio = 0,
-})
-
--- Stage markers (Charge1/Charge2) on the 3-stage bar. Charge3 is the bar's goal.
-local chargeTicks: { Frame } = {}
-for index, _ in C.CHARGE_STAGE_SLOTS do
-	local tick = Instance.new("Frame")
-	tick.Name = "ChargeTick" .. tostring(index)
-	tick.AnchorPoint = Vector2.new(0.5, 0)
-	tick.Size = UDim2.new(0, 3, 1, 0)
-	tick.BackgroundColor3 = C.GOLD_COLOR
-	tick.BorderSizePixel = 0
-	tick.ZIndex = 4
-	tick.Visible = false
-	tick.Parent = chargeBar.root
-	table.insert(chargeTicks, tick)
-end
-
-type WeaponChip = {
-	weaponType: CombatActionFSM.WeaponType,
-	handle: PopButton.PopButtonHandle,
-}
-
-local chips: { WeaponChip } = {}
-local chipWidth = 88
-local chipGap = 6
-local chipRowWidth = #C.WEAPONS * chipWidth + #C.SKILLS * chipWidth + (#C.WEAPONS + #C.SKILLS - 1) * chipGap
-local chipStart = math.floor((C.HUD.hotbarWidth - chipRowWidth) / 2)
-
-for index, weaponName in C.WEAPONS do
-	local captured = weaponName
-	local handle = Hud.ownButton(
-		PopButton.create({
-			name = weaponName,
-			parent = hotbar,
-			position = UDim2.fromOffset(chipStart + (index - 1) * (chipWidth + chipGap), 68),
-			size = UDim2.fromOffset(chipWidth, 40),
-			variant = "Neutral",
-			maxTextSize = 22,
-			minTextSize = 20,
-			onActivated = function()
-				switchWeapon(captured)
-				fireAction("SwitchWeapon", { weaponType = captured })
-			end,
-		}),
-		"Neutral"
-	)
-	local badgeText = C.WEAPON_BADGES[index]
-	if badgeText ~= nil then
-		Hud.addBadge(handle.root, badgeText)
+function Hud.activateSkill(slotId: DiabloHudRules.DiabloSkillSlotId)
+	if slotId == "Dodge" then
+		submitDodge()
+		return
 	end
-	table.insert(chips, { weaponType = weaponName, handle = handle })
+	submit(slotId)
 end
 
-type SkillButton = {
-	input: CombatActionFSM.InputType,
-	key: string,
-	handle: PopButton.PopButtonHandle,
-	variant: UIThemeTokens.ButtonVariant,
-	lockLabel: TextLabel?,
-}
+function Hud.fireTogglePvp()
+	local remote = Present.idleAction
+	if remote == nil or not remote:IsA("RemoteEvent") then
+		local folder = ReplicatedStorage:FindFirstChild(RemoteNames.Folder)
+		local found = if folder ~= nil then folder:FindFirstChild(RemoteNames.IdleAction) else nil
+		if found ~= nil and found:IsA("RemoteEvent") then
+			Present.idleAction = found
+			remote = found
+		else
+			return
+		end
+	end
+	remote:FireServer("TogglePvp")
+end
 
-local skillButtons: { SkillButton } = {}
-for index, skill in C.SKILLS do
-	local captured = skill.input
-	local handle = Hud.ownButton(
-		PopButton.create({
-			name = skill.input,
-			parent = hotbar,
-			position = UDim2.fromOffset(chipStart + (#C.WEAPONS + index - 1) * (chipWidth + chipGap), 68),
-			size = UDim2.fromOffset(chipWidth, 40),
-			variant = skill.variant,
-			maxTextSize = 22,
-			minTextSize = 20,
-			onActivated = function()
-				submit(captured)
-			end,
-		}),
-		skill.variant
+Hud.diablo = nil :: DiabloHudBar.DiabloHudBarHandle?
+Hud.diablo = DiabloHudBar.create({
+	parent = root,
+	onSkillActivated = function(slotId: DiabloHudRules.DiabloSkillSlotId)
+		Hud.activateSkill(slotId)
+	end,
+	onPvpToggled = function()
+		Hud.fireTogglePvp()
+	end,
+})
+
+function Hud.clearHumanoidHealth()
+	local healthConn = Hud.hpHealthConn
+	Hud.hpHealthConn = nil
+	if healthConn ~= nil then
+		healthConn:Disconnect()
+	end
+	local maxConn = Hud.hpMaxConn
+	Hud.hpMaxConn = nil
+	if maxConn ~= nil then
+		maxConn:Disconnect()
+	end
+end
+
+function Hud.clearHpWatch()
+	Hud.clearHumanoidHealth()
+	local childConn = Hud.hpChildConn
+	Hud.hpChildConn = nil
+	if childConn ~= nil then
+		childConn:Disconnect()
+	end
+end
+
+function Hud.pushHealth(humanoid: Humanoid)
+	local bar = Hud.diablo
+	if bar == nil then
+		return
+	end
+	local hp = humanoid.Health
+	local maxHp = humanoid.MaxHealth
+	if hp ~= hp or hp <= -math.huge or hp >= math.huge then
+		hp = 0
+	end
+	if maxHp ~= maxHp or maxHp <= -math.huge or maxHp >= math.huge then
+		maxHp = 0
+	end
+	bar:setHealth(hp, maxHp)
+end
+
+function Hud.attachHumanoidHealth(humanoid: Humanoid)
+	Hud.clearHumanoidHealth()
+	Hud.hpHealthConn = humanoid.HealthChanged:Connect(function()
+		Hud.pushHealth(humanoid)
+	end)
+	Hud.hpMaxConn = humanoid:GetPropertyChangedSignal("MaxHealth"):Connect(function()
+		Hud.pushHealth(humanoid)
+	end)
+	Hud.pushHealth(humanoid)
+end
+
+function Hud.bindHealthCharacter(character: Model)
+	Hud.clearHpWatch()
+	local existing = character:FindFirstChildOfClass("Humanoid")
+	if existing ~= nil then
+		Hud.attachHumanoidHealth(existing)
+	end
+	Hud.hpChildConn = character.ChildAdded:Connect(function(child: Instance)
+		if child:IsA("Humanoid") then
+			Hud.attachHumanoidHealth(child)
+		end
+	end)
+end
+
+function Hud.readProgress(name: string, fallback: number): number
+	local value = player:GetAttribute(name)
+	if type(value) ~= "number" or value ~= value or value <= -math.huge or value >= math.huge then
+		return fallback
+	end
+	return value
+end
+
+function Hud.pushHunterProgress()
+	local bar = Hud.diablo
+	if bar == nil then
+		return
+	end
+	bar:setHunterProgress(
+		Hud.readProgress("HunterLevel", 1),
+		Hud.readProgress("HunterExp", 0),
+		Hud.readProgress("HunterExpRequired", 0)
 	)
-	Hud.addBadge(handle.root, skill.badge)
-	table.insert(skillButtons, {
-		input = skill.input,
-		key = skill.key,
-		handle = handle,
-		variant = skill.variant,
-		lockLabel = if skill.input == "Skill1" or skill.input == "Skill2" then Hud.addLockLabel(handle.root) else nil,
-	})
+end
+
+function Hud.readLobbyFloor(): number?
+	local floor = player:GetAttribute("ActiveDungeonFloor")
+	if type(floor) ~= "number" or floor ~= floor or floor <= -math.huge or floor >= math.huge then
+		floor = player:GetAttribute("ActiveFloor")
+	end
+	if type(floor) ~= "number" or floor ~= floor or floor <= -math.huge or floor >= math.huge then
+		return nil
+	end
+	return floor
+end
+
+function Hud.pushLobbyPvp()
+	local bar = Hud.diablo
+	if bar == nil then
+		return
+	end
+	bar:setLobbyPvpState(
+		DiabloHudRules.computeLobbyPvpButton(
+			Hud.readLobbyFloor(),
+			player:GetAttribute("LobbyPvpEnabled") == true,
+			player:GetAttribute("CarryingCage") == true,
+			nil
+		)
+	)
+end
+
+function Hud.watchHudAttribute(name: string, callback: () -> ())
+	Hud.track(player:GetAttributeChangedSignal(name):Connect(callback))
+end
+
+Hud.pushHunterProgress()
+Hud.watchHudAttribute("HunterLevel", Hud.pushHunterProgress)
+Hud.watchHudAttribute("HunterExp", Hud.pushHunterProgress)
+Hud.watchHudAttribute("HunterExpRequired", Hud.pushHunterProgress)
+Hud.pushLobbyPvp()
+Hud.watchHudAttribute("ActiveFloor", Hud.pushLobbyPvp)
+Hud.watchHudAttribute("ActiveDungeonFloor", Hud.pushLobbyPvp)
+Hud.watchHudAttribute("LobbyPvpEnabled", Hud.pushLobbyPvp)
+Hud.watchHudAttribute("CarryingCage", Hud.pushLobbyPvp)
+
+function Hud.bindEquippedWeapon()
+	local idleState = remotes:FindFirstChild(RemoteNames.IdleStateSync)
+	if idleState == nil or not idleState:IsA("RemoteEvent") then
+		return
+	end
+	Hud.track(idleState.OnClientEvent:Connect(function(payload: unknown)
+		if type(payload) ~= "table" then
+			return
+		end
+		local nextWeapon = (payload :: { [string]: any }).activeWeaponType
+		if
+			nextWeapon == "Greatsword"
+			or nextWeapon == "Hammer"
+			or nextWeapon == "DualBlades"
+			or nextWeapon == "Staff"
+		then
+			switchWeapon(nextWeapon)
+		end
+	end))
+end
+
+Hud.bindEquippedWeapon()
+
+function Hud.placeStatusChips()
+	local touch = InputMode.get() == "Touch"
+	local barHeight = if touch then C.HUD.touchBarHeight else C.HUD.pcBarHeight
+	local base = C.HUD.bottomMargin + barHeight
+	local shield = Hud.shieldPanel
+	if shield ~= nil then
+		shield.Position = UDim2.new(0.5, 0, 1, -(base + 8))
+	end
+	local shrine = Hud.shrinePanel
+	if shrine ~= nil then
+		shrine.Position = UDim2.new(0.5, 0, 1, -(base + 46))
+	end
 end
 
 local touchPad = Instance.new("Frame")
@@ -2745,7 +2739,7 @@ function Hud.makeTouchButton(
 			size = UDim2.fromOffset(size.X, size.Y),
 			variant = variant,
 			maxTextSize = 22,
-			minTextSize = 20,
+			minTextSize = 8,
 			onActivated = onActivated,
 		}),
 		variant
@@ -2776,6 +2770,72 @@ Hud.touchButtons = ResponsiveUiRules.computeMobileTouchButtons({
 	h = C.HUD.touchPadHeight,
 })
 
+local touchAtlasButtons: { TextButton } = {}
+
+local function mountTouchIcon(handle: PopButton.PopButtonHandle, iconId: number)
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "HudIcon"
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromScale(0.5, 0.5)
+	local iconPx = 58
+	local iconName = handle.root.Name
+	if iconName == "Attack" then
+		iconPx = 84
+	elseif iconName == "Jump" or iconName == "Dodge" then
+		iconPx = 64
+	elseif iconName == "TouchSpecial" then
+		iconPx = 62
+	end
+	icon.Size = UDim2.fromOffset(iconPx, iconPx)
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.ZIndex = 4
+	icon.Parent = handle.button
+	local applied = HudIconUtil.applyIcon(icon, iconId)
+	icon.Visible = applied
+	if not applied then
+		return
+	end
+	handle:setText("")
+	handle.button.TextTransparency = 1
+	handle.button:SetAttribute("HudIconOnly", true)
+	local textStroke = handle.button:FindFirstChild("ThemeStroke")
+	if textStroke ~= nil and textStroke:IsA("UIStroke") then
+		textStroke.Transparency = 1
+	end
+	local function roundGui(gui: Instance?)
+		if gui == nil then
+			return
+		end
+		local corner = gui:FindFirstChildOfClass("UICorner")
+		if corner == nil or not corner:IsA("UICorner") then
+			local created = Instance.new("UICorner")
+			created.Parent = gui
+			corner = created
+		end
+		if corner ~= nil and corner:IsA("UICorner") then
+			corner.CornerRadius = UDim.new(1, 0)
+		end
+	end
+	roundGui(handle.root)
+	roundGui(handle.root:FindFirstChild("Lip"))
+	local mover = handle.button.Parent
+	if mover ~= nil then
+		roundGui(mover:FindFirstChild("Face"))
+	end
+	roundGui(handle.button)
+	local padding = handle.button:FindFirstChildOfClass("UIPadding")
+	if padding ~= nil and padding:IsA("UIPadding") then
+		padding.PaddingTop = UDim.new(0, 0)
+		padding.PaddingBottom = UDim.new(0, 0)
+		padding.PaddingLeft = UDim.new(0, 0)
+		padding.PaddingRight = UDim.new(0, 0)
+	end
+	table.insert(touchAtlasButtons, handle.button)
+end
+
 local attackButton = Hud.placeTouchButton("Attack", Hud.touchButtons.attack, "Danger", nil)
 local dodgeButton = Hud.placeTouchButton("Dodge", Hud.touchButtons.dodge, "Action", function()
 	submitDodge()
@@ -2792,6 +2852,12 @@ end)
 local touchSkill2 = Hud.placeTouchButton("TouchSkill2", Hud.touchButtons.skill2, C.SKILLS[3].variant, function()
 	submit("Skill2")
 end)
+mountTouchIcon(attackButton, HudIconUtil.Ids.Attack)
+mountTouchIcon(Hud.touchJump, HudIconUtil.Ids.Jump)
+mountTouchIcon(touchSpecial, HudIconUtil.Ids.SkillSpecial)
+mountTouchIcon(touchSkill1, HudIconUtil.Ids.Skill1)
+mountTouchIcon(touchSkill2, HudIconUtil.Ids.Skill2)
+mountTouchIcon(dodgeButton, HudIconUtil.Ids.SkillDodge)
 Hud.touchLockLabels = {
 	Skill1 = Hud.addLockLabel(touchSkill1.root),
 	Skill2 = Hud.addLockLabel(touchSkill2.root),
@@ -2863,15 +2929,128 @@ Hud.track(attackButton.button.InputEnded:Connect(function(input: InputObject)
 	end
 end))
 
-function Hud.remainRatio(readyAt: number, duration: number): number
-	if duration <= 0 then
-		return 0
+type TouchSlotFeedback = {
+	curtain: Frame,
+	timer: TextLabel,
+	glow: UIStroke,
+}
+
+Hud.touchSlots = {} :: { [string]: TouchSlotFeedback }
+
+function Hud.attachTouchFeedback(name: string, handle: PopButton.PopButtonHandle)
+	local curtain = Instance.new("Frame")
+	curtain.Name = "CooldownCurtain"
+	curtain.Size = UDim2.fromScale(1, 0)
+	curtain.BackgroundColor3 = C.DARK_COLOR
+	curtain.BackgroundTransparency = 0.32
+	curtain.BorderSizePixel = 0
+	curtain.Active = false
+	curtain.Visible = false
+	curtain.ZIndex = 6
+	curtain.Parent = handle.button
+
+	local timer = Instance.new("TextLabel")
+	timer.Name = "CooldownText"
+	timer.BackgroundTransparency = 1
+	timer.Size = UDim2.fromScale(1, 1)
+	timer.Font = Enum.Font.GothamBlack
+	timer.Text = ""
+	timer.TextColor3 = C.TEXT_COLOR
+	timer.Visible = false
+	timer.ZIndex = 7
+	ResponsiveCanvas.fitText(timer, 22, 8)
+	UITheme.applyStroke(timer, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	timer.Parent = handle.button
+
+	local glow = Instance.new("UIStroke")
+	glow.Name = "FullGaugeGlow"
+	glow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	glow.Thickness = 3.5
+	glow.Enabled = false
+	glow.Parent = handle.root
+
+	local slots = Hud.touchSlots
+	if slots ~= nil then
+		slots[name] = {
+			curtain = curtain,
+			timer = timer,
+			glow = glow,
+		}
 	end
+end
+
+Hud.attachTouchFeedback("Special", touchSpecial)
+Hud.attachTouchFeedback("Skill1", touchSkill1)
+Hud.attachTouchFeedback("Skill2", touchSkill2)
+Hud.attachTouchFeedback("Dodge", dodgeButton)
+
+function Hud.paintTouchSlot(name: string, snapshot: DiabloHudRules.SkillSlotSnapshot, glow: boolean, glowColor: Color3)
+	local slots = Hud.touchSlots
+	local slot = if slots ~= nil then slots[name] else nil
+	if slot == nil then
+		return
+	end
+	local ratio = if snapshot.isUnlocked then snapshot.cooldownRatio else 0
+	slot.curtain.Size = UDim2.fromScale(1, ratio)
+	slot.curtain.Visible = ratio > 0
+	local text = if snapshot.isUnlocked then snapshot.cooldownText else ""
+	slot.timer.Visible = text ~= ""
+	if text ~= "" and slot.timer.Text ~= text then
+		slot.timer.Text = text
+	end
+	slot.glow.Enabled = glow
+	if glow then
+		slot.glow.Color = glowColor
+	end
+end
+
+function Hud.cooldownRemaining(readyAt: number): number
 	local remain = readyAt - fsmState.now
-	if remain <= 0 then
+	if remain ~= remain or remain <= 0 or remain >= math.huge then
 		return 0
 	end
-	return math.clamp(remain / duration, 0, 1)
+	return remain
+end
+
+function Hud.scaledCooldown(base: number, mult: number?): number
+	if type(base) ~= "number" or base ~= base or base <= 0 or base >= math.huge then
+		return 0
+	end
+	local scale = 1
+	if type(mult) == "number" and mult == mult and mult > 0 and mult < math.huge then
+		scale = mult
+	end
+	return base * scale
+end
+
+function Hud.showLock(label: TextLabel?, unlockLevel: number?)
+	if label == nil then
+		return
+	end
+	label.Visible = unlockLevel ~= nil
+	if unlockLevel ~= nil then
+		label.Text = Localization.getText(LocalizationKeys.Equip_Req_Level, player, { level = unlockLevel })
+	end
+end
+
+function Hud.refreshTouchLabels()
+	local function paint(handle: PopButton.PopButtonHandle, key: string)
+		if handle.button:GetAttribute("HudIconOnly") == true then
+			handle:setText("")
+			return
+		end
+		handle:setText(Localization.getText(key))
+	end
+	paint(attackButton, LocalizationKeys.Combat_Attack_Btn)
+	paint(dodgeButton, LocalizationKeys.Combat_Dodge_Btn)
+	paint(Hud.touchJump, LocalizationKeys.Combat_Jump_Btn)
+	paint(touchSpecial, LocalizationKeys.Combat_Special_Btn)
+	paint(touchSkill1, LocalizationKeys.Combat_Skill1_Btn)
+	paint(touchSkill2, LocalizationKeys.Combat_Skill2_Btn)
+	for _, button in touchAtlasButtons do
+		button.Text = ""
+		button.TextTransparency = 1
+	end
 end
 
 local cleaned = false
@@ -2880,115 +3059,91 @@ function Hud.updateHud()
 	if cleaned then
 		return
 	end
-	local maxGauge = config.gaugeMax
-	local gaugeRatio = if maxGauge > 0 then math.clamp(fsmState.combatGauge / maxGauge, 0, 1) else 0
-	gaugeBar:setRatio(gaugeRatio, true)
-	local chargeMove = config.moves.Charge3 or config.moves.Charge2
-	local chargeMult = config.modifiers.chargeTimeMult
-	local chargeGoal = if chargeMove ~= nil
-		then math.max(chargeMove.chargeSec * chargeMult * Hud.focusChargeScale(), 0.05)
-		else 1
-	local chargeRatio = if fsmState.phase == "Charging"
-		then math.clamp(fsmState.chargeElapsed / chargeGoal, 0, 1)
-		else 0
-	chargeBar:setRatio(chargeRatio, true)
-	chargeLabel.Visible = fsmState.phase == "Charging"
-	for index, tick in chargeTicks do
-		local stageMove = config.moves[C.CHARGE_STAGE_SLOTS[index]]
-		if stageMove ~= nil and chargeMove ~= nil and chargeGoal > 0 then
-			tick.Visible = true
-			tick.Position = UDim2.fromScale(math.clamp(stageMove.chargeSec * chargeMult / chargeGoal, 0, 1), 0)
-		else
-			tick.Visible = false
-		end
+	if Hud.coreHealthHidden ~= true then
+		Hud.coreHealthHidden = true
+		task.spawn(function()
+			local starterGui = game:GetService("StarterGui")
+			for _ = 1, 10 do
+				local ok = pcall(function()
+					starterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
+				end)
+				if ok then
+					break
+				end
+				task.wait(0.25)
+			end
+		end)
 	end
-	for _, chip in chips do
-		Hud.showVariant(chip.handle, if chip.weaponType == weaponType then "Reward" else "Neutral")
+	local maxGauge = config.gaugeMax
+	local gauge = fsmState.combatGauge
+	local bar = Hud.diablo
+	if bar ~= nil then
+		bar:setEnergy(gauge, maxGauge, weaponType)
 	end
 	local skill1 = config.moves.Skill1
 	local skill2 = config.moves.Skill2
-	local function cooldownDuration(move: CombatActionFSM.MoveConfig?, mult: number?): number
-		if move == nil then
-			return 0
-		end
-		local duration = move.cooldownSec
-		if type(mult) == "number" and mult == mult and mult > 0 and mult < math.huge then
-			duration *= mult
-		end
-		return duration
+	local skill1Lock = Hud.lockLevel("Skill1")
+	local skill2Lock = Hud.lockLevel("Skill2")
+	local special = DiabloHudRules.computeSkillSlot({
+		slotId = "Special",
+		isUnlocked = true,
+		gaugeCurrent = gauge,
+		gaugeMax = maxGauge,
+	})
+	local skill1Snap = DiabloHudRules.computeSkillSlot({
+		slotId = "Skill1",
+		cooldownRemainingSec = if skill1Lock ~= nil then 0 else Hud.cooldownRemaining(fsmState.skill1CooldownEnd),
+		cooldownTotalSec = if skill1 ~= nil
+			then Hud.scaledCooldown(skill1.cooldownSec, config.modifiers.skill1CooldownMult)
+			else 0,
+		isUnlocked = skill1Lock == nil,
+		unlockLevel = skill1Lock,
+	})
+	local skill2Snap = DiabloHudRules.computeSkillSlot({
+		slotId = "Skill2",
+		cooldownRemainingSec = if skill2Lock ~= nil then 0 else Hud.cooldownRemaining(fsmState.skill2CooldownEnd),
+		cooldownTotalSec = if skill2 ~= nil
+			then Hud.scaledCooldown(skill2.cooldownSec, config.modifiers.skill2CooldownMult)
+			else 0,
+		isUnlocked = skill2Lock == nil,
+		unlockLevel = skill2Lock,
+	})
+	local dodgeSnap = DiabloHudRules.computeSkillSlot({
+		slotId = "Dodge",
+		cooldownRemainingSec = Hud.cooldownRemaining(fsmState.dodgeCooldownEnd),
+		cooldownTotalSec = Hud.scaledCooldown(config.baseDodgeCooldownSec, config.modifiers.dodgeCooldownMult),
+		isUnlocked = true,
+	})
+	if bar ~= nil then
+		bar:setSkillSlot(special)
+		bar:setSkillSlot(skill1Snap)
+		bar:setSkillSlot(skill2Snap)
+		bar:setSkillSlot(dodgeSnap)
 	end
-	local function showLock(label: TextLabel?, unlockLevel: number?)
-		if label == nil then
-			return
-		end
-		label.Visible = unlockLevel ~= nil
-		if unlockLevel ~= nil then
-			label.Text = Localization.getText(LocalizationKeys.Equip_Req_Level, player, { level = unlockLevel })
-		end
-	end
-	for _, skill in skillButtons do
-		local unlockLevel = Hud.lockLevel(skill.input)
-		local ratio = 0
-		if unlockLevel == nil and skill.input == "Skill1" then
-			ratio = Hud.remainRatio(
-				fsmState.skill1CooldownEnd,
-				cooldownDuration(skill1, config.modifiers.skill1CooldownMult)
-			)
-		elseif unlockLevel == nil and skill.input == "Skill2" then
-			ratio = Hud.remainRatio(
-				fsmState.skill2CooldownEnd,
-				cooldownDuration(skill2, config.modifiers.skill2CooldownMult)
-			)
-		end
-		Hud.showVariant(skill.handle, if unlockLevel ~= nil or ratio > 0 then "Neutral" else skill.variant)
-		showLock(skill.lockLabel, unlockLevel)
-	end
-	local touchSkill1Lock = Hud.lockLevel("Skill1")
-	local touchSkill2Lock = Hud.lockLevel("Skill2")
-	Hud.showVariant(touchSkill1, if touchSkill1Lock ~= nil then "Neutral" else C.SKILLS[2].variant)
-	Hud.showVariant(touchSkill2, if touchSkill2Lock ~= nil then "Neutral" else C.SKILLS[3].variant)
+	local glow = UITheme.color(UIThemeTokens.getWeaponEnergyOrbPalette(weaponType).glow)
+	Hud.paintTouchSlot("Special", special, special.isSpecialFull, glow)
+	Hud.paintTouchSlot("Skill1", skill1Snap, false, glow)
+	Hud.paintTouchSlot("Skill2", skill2Snap, false, glow)
+	Hud.paintTouchSlot("Dodge", dodgeSnap, false, glow)
+	Hud.showVariant(touchSpecial, if special.isSpecialFull then "Reward" else C.SKILLS[1].variant)
+	Hud.showVariant(touchSkill1, if skill1Lock ~= nil then "Neutral" else C.SKILLS[2].variant)
+	Hud.showVariant(touchSkill2, if skill2Lock ~= nil then "Neutral" else C.SKILLS[3].variant)
+	Hud.showVariant(dodgeButton, if dodgeSnap.cooldownRatio > 0 then "Neutral" else "Action")
 	local touchLocks = Hud.touchLockLabels
 	if touchLocks ~= nil then
-		showLock(touchLocks.Skill1, touchSkill1Lock)
-		showLock(touchLocks.Skill2, touchSkill2Lock)
+		Hud.showLock(touchLocks.Skill1, skill1Lock)
+		Hud.showLock(touchLocks.Skill2, skill2Lock)
 	end
-	local dodgeRatio = Hud.remainRatio(fsmState.dodgeCooldownEnd, config.baseDodgeCooldownSec)
-	Hud.showVariant(dodgeButton, if dodgeRatio > 0 then "Neutral" else "Action")
-
-	local signature = weaponType .. "|" .. tostring(math.floor(fsmState.combatGauge + 0.5)) .. "|" .. fsmState.phase
-	if signature == textSignature then
-		return
-	end
-	textSignature = signature
-	weaponCaption.Text = Localization.getText(LocalizationKeys.Combat_WeaponSwitch_Btn)
-		.. "  "
-		.. Localization.getText(C.WEAPON_KEYS[weaponType])
-	gaugeLabel.Text = Localization.getText(LocalizationKeys.Combat_Gauge_Label, nil, {
-		current = math.floor(fsmState.combatGauge + 0.5),
-		max = math.floor(maxGauge + 0.5),
-	})
-	chargeLabel.Text = Localization.getText(LocalizationKeys.Combat_Charge_Label)
-	for _, chip in chips do
-		chip.handle:setText(Localization.getText(C.WEAPON_KEYS[chip.weaponType]))
-	end
-	for _, skill in skillButtons do
-		skill.handle:setText(Localization.getText(skill.key))
-	end
-	attackButton:setText(Localization.getText(LocalizationKeys.Combat_Attack_Btn))
-	dodgeButton:setText(Localization.getText(LocalizationKeys.Combat_Dodge_Btn))
-	Hud.touchJump:setText(Localization.getText(LocalizationKeys.Combat_Jump_Btn))
-	touchSpecial:setText(Localization.getText(LocalizationKeys.Combat_Special_Btn))
-	touchSkill1:setText(Localization.getText(LocalizationKeys.Combat_Skill1_Btn))
-	touchSkill2:setText(Localization.getText(LocalizationKeys.Combat_Skill2_Btn))
 end
 
 function Hud.applyInputMode(mode: InputMode.Mode)
 	touchPad.Visible = mode == "Touch"
 	Hud.syncDefaultTouchJump(mode == "Touch")
-	local showKeys = mode == "Keyboard"
-	for _, badge in keyBadges do
-		badge.Visible = showKeys
+	local bar = Hud.diablo
+	if bar ~= nil then
+		bar:setInputMode(mode)
 	end
+	Hud.placeStatusChips()
 end
 
 local stopInputMode = InputMode.onChanged(Hud.applyInputMode)
@@ -3001,10 +3156,11 @@ Hud.track(playerGui.ChildAdded:Connect(function(child: Instance)
 		Hud.bindTouchGui(child)
 	end
 end))
+Hud.refreshTouchLabels()
 Hud.updateHud()
 
 local stopLocale = Localization.onChanged(function()
-	textSignature = ""
+	Hud.refreshTouchLabels()
 	Hud.updateHud()
 	Hud.refreshShield()
 end)
@@ -3452,15 +3608,6 @@ Hud.track(UserInputService.InputBegan:Connect(function(input: InputObject, gameP
 		submit("Skill1")
 	elseif input.KeyCode == Enum.KeyCode.R then
 		submit("Skill2")
-	else
-		for index, code in C.WEAPON_KEYS_CODES do
-			if input.KeyCode == code then
-				local nextWeapon = C.WEAPONS[index]
-				switchWeapon(nextWeapon)
-				fireAction("SwitchWeapon", { weaponType = nextWeapon })
-				return
-			end
-		end
 	end
 end))
 
@@ -3521,9 +3668,11 @@ Hud.track(player.CharacterAdded:Connect(function(character: Model)
 	applyServerCombatGauge()
 	Present.resetCameraOffset(character:FindFirstChildOfClass("Humanoid"))
 	Hud.bindShieldCharacter(character)
+	Hud.bindHealthCharacter(character)
 end))
 if player.Character ~= nil then
 	Hud.bindShieldCharacter(player.Character)
+	Hud.bindHealthCharacter(player.Character)
 end
 
 function Present.readBossCoreRadius(boss: Model): number
@@ -4027,6 +4176,12 @@ local function cleanup()
 	end
 	cleaned = true
 	Hud.clearShieldWatch()
+	Hud.clearHpWatch()
+	local diablo = Hud.diablo
+	Hud.diablo = nil
+	if diablo ~= nil then
+		diablo:destroy()
+	end
 	Hud.unmountShrineBuff()
 	player:SetAttribute("CombatDodging", false)
 	shownDodging = false
@@ -4057,8 +4212,6 @@ local function cleanup()
 		handle:destroy()
 	end
 	table.clear(popHandles)
-	gaugeBar:destroy()
-	chargeBar:destroy()
 	canvas.destroy()
 	if iframeHighlight ~= nil then
 		iframeHighlight:Destroy()

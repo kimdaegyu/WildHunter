@@ -105,11 +105,11 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-16` *(`TASK-095` 구현 완료, 커밋 전. `DodgeMoveDist` 시트 값 `15`에 맞춰 전투 테스트를 고침)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-095`은 워킹트리)*
-- **Latest Completed Task**: `TASK-095` (`TASK-050`~`TASK-095` 구현 완료)
-- **Next Available Task ID**: `TASK-096`
-- **Latest `verify.ps1` Result**: `PASS 605/605 (74 files)` — `DodgeMoveDist` 시트 값 `15`에 맞춰 `CombatTableLoader.spec` / `CombatTimelines.spec`를 갱신. 로컬라이징 키 수는 그대로.
+- **Last Updated**: `2026-12-16` *(`TASK-101` 구현 완료, 커밋 전. 오브 정지, 글자 축소 하한, 세로 베벨 경험치 바, PC 바 664)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-101`은 워킹트리)*
+- **Latest Completed Task**: `TASK-101` (`TASK-050`~`TASK-101` 구현 완료)
+- **Next Available Task ID**: `TASK-102`
+- **Latest `verify.ps1` Result**: `PASS 621/621 (75 files)` — 웨이브 오프셋 0, PC 바 664, 운반 바 720. 로컬라이징 키 수는 그대로.
 - **Localization Keys**: `387 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
@@ -163,6 +163,12 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-093` | `2026-12-16` | `Grok 4.7 High` | 부화 케이지 타이머가 복제 전에 빠지지 않고 서버 시계로 줄어든다. 던전에서는 들기 행동 바를 숨기고 서버가 우리/가방 처리를 거절한다. 들기 높이는 0.3스터드 낮추고, 자동 훈련 배너는 없앴다 | `CageCarryRules.luau`, `PenWorldRules.luau`, `IdleLoopAdapter.luau`, `PenWorldController.client.luau`, `IdleHudController.client.luau`, `LobbySignboardController.client.luau`, 관련 spec 2개 | `PASS 605/605` *(TASK-093 통과. `DodgeMoveDist` 테스트를 시트 값 15에 맞춤)* | `uncommitted` | `PENDING` |
 | `TASK-094` | `2026-12-16` | `Grok 4.7 High` | 훈련 더미가 로비 중심을 보게 하고, 업그레이드 모델은 메시·텍스처가 끝난 뒤에만 커진다. 울타리 업그레이드 포프는 우리 전체를 덮는다 | `LobbyLayoutRules.luau`, `PenWorldRules.luau`, `LobbyWhiteboxAdapter.luau`, `VfxManager.luau`, `PenWorldController.client.luau`, 관련 spec 2개 | `PASS 605/605` *(TASK-094 통과. `DodgeMoveDist` 테스트를 시트 값 15에 맞춤)* | `uncommitted` | `PENDING` |
 | `TASK-095` | `2026-12-16` | `Grok 4.7 High` | 더미 프리로드가 Plugin 전용 `SurfaceAppearance.ColorMap`을 읽지 않아 로비 서버 부팅이 그 오류로 멈추지 않는다 | `LobbyWhiteboxAdapter.luau`, `PenWorldController.client.luau` | `PASS 605/605` *(TASK-095 통과. `DodgeMoveDist` 테스트를 시트 값 15에 맞춤)* | `uncommitted` | `PENDING` |
+| `TASK-096` | `2026-12-16` | `Grok 4.7 High` | Diablo HUD 순수 규칙을 넣었다. 오브·PVP 색, 10칸 헌터 경험치, 스킬 쿨 문자, 로비 PVP, 친구 보너스. 설정 기어는 좌상단, Beasts는 우측 중앙, 터치 Option B 바는 500×132. 클라이언트 배선은 `TASK-097`/`TASK-098` | `UIThemeTokens.luau`, `ResponsiveUiRules.luau`, `DiabloHudRules.luau`, 관련 spec 3개 | `PASS 615/615 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-097` | `2026-12-16` | `Grok 4.7 High` | 로비 던전 버튼을 숨기고, 설정은 탑바 원형 기어, Beasts는 우측 중앙 88 발바닥 버튼으로 옮겼다. Place/Tame/PVP 레일을 빼고, 좌하단은 친구 보너스·숙련·골드 숫자 스택이다. 전투 오브 HUD는 `TASK-098` | `DungeonHudController.client.luau`, `SettingsController.client.luau`, `PenRosterController.client.luau`, `IdleHudController.client.luau` | `PASS 615/615 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-098` | `2026-12-16` | `Grok 4.7 High` | 하단 핫바(무기 1–4, 무기 이름, 차지 바)를 Diablo 양 오브 HUD로 바꿨다. 터치에서는 스킬 칸을 숨기고 기존 6버튼 패드에 쿨다운을 그린다. 헌터 레벨/경험치 속성은 로비 입장과 경험치 지급 때 복제된다 | `DiabloHudBar.luau`, `CombatController.client.luau`, `IdleLoopAdapter.luau`, `EquipmentRuntimeAdapter.luau` | `PASS 615/615 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-099` | `2026-12-16` | `Grok 4.7 High` | HudIcons `9001..9021`을 `HudIconUtil`로 HUD에 연결했다. 설정 기어는 탑바 스트립에 두고, HP/에너지 오브는 `UIGradient` 원형 마스크로 채우며, PVP는 에너지 오브 안쪽에 둔다. 아틀라스가 없으면 기존 벡터 아이콘이 남는다 | `HudIconUtil.luau`, `DiabloHudRules.luau`, `DiabloHudBar.luau`, `SettingsController.client.luau`, `EquipmentHudController.client.luau`, `PenRosterController.client.luau`, `IdleHudController.client.luau`, `CombatController.client.luau` | `PASS 618/618 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-100` | `2026-12-16` | `Grok 4.7 High` | 설정 기어를 탑바 버튼 하단에 맞추고, 하단 HUD에 Deep Slate 하우징과 이징 게이지·피해 잔상·메니스커스를 넣었다. 기어·발바닥을 제외한 HUD 아이콘을 120%로 키우고, 모바일 터치는 아이콘만 있는 원형 버튼이다. 기본 HP 바는 끈다 | `ResponsiveUiRules.luau`, `DiabloHudRules.luau`, `DiabloHudBar.luau`, `SettingsController.client.luau`, `DungeonHudController.client.luau`, `EquipmentHudController.client.luau`, `IdleHudController.client.luau`, `CombatController.client.luau` | `PASS 621/621 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-101` | `2026-12-16` | `Grok 4.7 High` | HP/에너지가 가만히 있을 때 오브가 출렁이지 않는다. `fitText` 화면 픽셀 하한을 8로 묶어 운반 바와 로비 복귀 글자가 잘리지 않게 했다. 경험치 바는 세로 베벨이고 PC 전투 바는 664로 스킬에 붙는다 | `ResponsiveCanvas.luau`, `ResponsiveUiRules.luau`, `DiabloHudRules.luau`, `DiabloHudBar.luau`, `IdleHudController.client.luau`, `DungeonHudController.client.luau` | `PASS 621/621 (75 files)` | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
@@ -281,10 +287,12 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
   1. `resolvePenCompanionClips`의 보스는 이동 `Boss_Pen_Walk` → `Mob_R15_Move`, 대기 `Boss_Pen_Idle` → `Mob_R15_Idle`만 반환한다. `Boss_AshWyvern_Walk` / `Idle`은 우리에서 재생하지 않는다. 던전 전투 클립 목록은 그대로다.
   2. `Boss.model.json`에 `Boss_Pen_Idle` / `Boss_Pen_Walk`의 `AnimationId`는 비어 있다. Studio 폴백은 곧은 상체(`UpperTorso` pitch `2..4`, roll `0`)와 옆구리 팔 스윙이다. `TASK-090` 3번의 우리 클립 순서는 이 값으로 바뀌었다.
 - **[STUDIO ONLY 2026-12-16]** 훈련 더미 Lv1–2 재생성과 Lv1–10 `FrontYawDeg` / `VFX_Origin` / `UI_Overhead`는 place version 67에만 있다. `src/` 스키마·로컬라이징·DataStore는 바꾸지 않았다. 런타임은 이미 `FrontYawDeg`가 없으면 `FaceFrontAttachment.Position.Z > 0.05`일 때 180도를 쓴다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-096]** Diablo HUD 순수 계약이 `UIThemeTokens` / `ResponsiveUiRules` / `DiabloHudRules`에 들어갔다. `docs/UI_GUIDELINES.md` §2·§6.3이 이미 그 레이아웃과 오브 색을 적고 있다. DataStore 스키마와 로컬라이징 키 수(`387`)는 바꾸지 않았다. 화면 배선은 `TASK-097`(로비·설정·Beasts·좌하단 스탯)과 `TASK-098`(하단 오브 HUD)이다.
 
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
 
+- `TASK-096`: 레이아웃 상수만 바뀌고 클라이언트는 아직 옛 앵커를 읽는다. Studio에서 보면 상단 상태 카드 높이가 0이고, 오프라인 배너는 `y = 14`, 들기/더미 배너는 `y = 76`, 던전 좌상단 버튼은 `y = 78`, 전투 핫바는 `760×144`, 좌하단 골드 카드는 `260×164`, 우측 레일은 `88×88`이라 기존 3버튼이 눌려 보인다. 설정 기어와 Beasts의 실제 이동은 `TASK-097`, 오브 HUD는 `TASK-098`이다.
 - Studio Command Bar에서 `scripts/studio/generate_flat_terrain.luau`를 다시 실행해야 높이와 돌 재질이 반영됩니다. 기대 결과: 로비 걸음면 `Y=0`, B1 걸음면 `Y=-500`, 중앙 돌 원 반지름 75, 재질 `Slate (164, 158, 146)`, 잔디 `LeafyGrass`, 우리 안 `Ground`. `Terrain.Decoration`은 꺼진 상태입니다.
 - `TASK-053` 사용자 Studio 확인 완료 (2026-12-14): 보스 스킬 피해 범위 장판이 바닥에 정상 표시됨.
 - `TASK-054`: `generate_flat_terrain.luau`를 다시 실행하면 B1 보스 투기장 바닥이 `Y=-500` 한 평면이 됩니다. 그 위에 스킬 장판이 끊기지 않아야 합니다. Studio가 연결되어 있지 않아 이번 세션에서는 라이브 맵에 직접 적용하지 못했습니다.
@@ -334,6 +342,11 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - Studio place version `68` (2026-12-16): `TrainingDummy_Lv5`를 나무 마네킹(가슴 과녁, 나무 관절, 가죽 패드, 청동 한쪽 어깨)으로 교체하고 높이 약 5.2에 나무 `Post`를 붙였다. `PrimaryPart.PivotOffset`은 10종 모두 항등이다. 정면 라인업에서 기존 `FrontYawDeg`(0 또는 180)가 이미 가슴/얼굴을 카메라로 향하게 해서 각도는 바꾸지 않았다. `CaptureCage_G1`~`G5`를 속이 빈 창살+받침대와 뼈 기둥·랜턴·자물쇠·뿔·해골·크리스탈로 만들어 `ServerStorage.Prefabs`에 넣었다. `CarryGrip`은 바닥, `UI_Overhead`는 꼭대기 +0.55다.
 - Studio place version `69` (2026-12-16): `CaptureCage_G4` 한가운데의 시안 `RuneBelt` 평면을 지웠다. G1–G5 `CarryGrip`은 바운딩박스 바닥, `UI_Overhead`는 꼭대기 +0.55다. `TrainingDummy_Lv5` 머리는 눈·코·입 없는 원목 블록이고, 양팔은 골반 쪽으로 내려 둔 A-Pose다.
 - Studio place version `69` (2026-12-16): `CaptureCage_G4` 한가운데의 시안 `RuneBelt` 평면을 지웠다. G1–G5 `CarryGrip`은 바운딩박스 바닥, `UI_Overhead`는 꼭대기 +0.55다. `TrainingDummy_Lv5` 머리는 눈·코·입 없는 원목 블록이고, 양팔은 골반 쪽으로 내려 둔 A-Pose다.
+- `TASK-097`: 로비에는 던전 버튼이 없고, 설정 기어는 로블록스 탑바 바로 오른쪽에 있다. Beasts는 화면 오른쪽 중앙의 정사각 발바닥 버튼이고, 보관 케이지가 있을 때만 그 아래에 가방 개수가 나온다. 좌하단은 테두리 없는 숫자 3줄(친구 보너스는 0명이면 숨김, 숙련 `0%`, 골드 `0`)이다. 하단 중앙 오브·PVP는 아직 `TASK-098`.
+- `TASK-098`: 하단 중앙은 HP 오브, 레벨 다이아몬드, 10칸 경험치, Q/E/R/Shift, 무기색 에너지 오브, 로비 원형 PVP다. 터치에서는 가운데 스킬 칸이 사라지고 오른쪽 6버튼에 같은 쿨이 보인다. 무기 1–4 키는 없다. 헌터 레벨 속성은 세션 시작과 경험치 지급 때 붙는다. 던전 층 속성은 `ActiveDungeonFloor`다.
+- `TASK-099`: 설정 기어는 로블록스 탑바 높이 안에 44×44로 붙고 화면 한가운데로 떨어지지 않는다. HP/에너지 오브는 사각형으로 튀어나오지 않고 아래부터 원형으로 찬다. PVP는 에너지 오브 왼쪽 아래에 있고 화면 밖으로 잘리지 않는다. 아틀라스 AssetId가 있으면 기어, 좌측 레일, Beasts, 좌하단 3줄, Q/E/R/Shift, 모바일 6버튼에 스프라이트가 보인다. 쿨다운 숫자(`2.4s`)는 스킬 아이콘 위에 하얗게 보인다.
+- `TASK-100`: 설정 기어 밑변은 `[Roblox]`/`[Chat]`과 같다(44×44, 아이콘 30). Beasts 발바닥은 64 그대로다. 하단 바는 양 오브 사이를 둥근 Deep Slate 판이 잇고, HP는 맞으면 잔상이 0.28초 남으며 수면 하이라이트가 출렁인다. 에너지가 가득 차면 Q 테두리가 숨쉰다. 좌측 레일 글자는 `Equipment`/`Craft`/`Skills`가 잘리지 않는다. 던전 `로비로`는 휴대폰에서 `[Roblox]` 아래에 있다. 우측 상단 기본 HP 바는 없다. 모바일 6버튼은 글자 없이 원형 아이콘이다.
+- `TASK-101`: HP/에너지 수치가 그대로면 오브 수면이 멈춰 있다. 맞거나 차면 이징·잔상·테두리 맥박은 남는다. 경험치 10칸은 가로 줄무늬가 아니라 한 줄의 세로 금색 베벨이다. PC에서 Q와 쉬프트는 양 오브와 약 25px 간격이다. `Carrying: Wyvern Capture Cage`, `Place in Pen`, `Store in Bag`, `Returning to Lobby`가 휴대폰에서도 잘리지 않는다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

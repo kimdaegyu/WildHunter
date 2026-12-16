@@ -121,6 +121,7 @@ return function(t: any)
 		expectBar("CombatGauge", "#0E7490", "#67E8F9", "#06B6D4")
 		expectBar("Stun", "#D97706", "#FFB800", "#334155")
 		expectBar("PartBreak", "#EA580C", "#FB923C", "#334155")
+		expectBar("HunterExp", "#D97706", "#FDE047", "#78350F")
 
 		assert.equal(#UIThemeTokens.GRADES, 5)
 		for _, style in ipairs(UIThemeTokens.GRADES) do
@@ -168,5 +169,68 @@ return function(t: any)
 		assert.deepEqual(UIThemeTokens.getBarPalette("Unknown"), UIThemeTokens.BARS.PlayerHp)
 		assert.equal(UIThemeTokens.getButtonPalette("Primary").top, "#4ADE80")
 		assert.equal(UIThemeTokens.getBarPalette("BossHp").left, "#B91C1C")
+		assert.deepEqual(UIThemeTokens.getOrbPalette("Unknown"), UIThemeTokens.ORBS.Health)
+		assert.deepEqual(UIThemeTokens.getWeaponEnergyOrbPalette(nil), UIThemeTokens.ORBS.Greatsword)
+		assert.deepEqual(UIThemeTokens.getWeaponEnergyOrbPalette("Bow"), UIThemeTokens.ORBS.Greatsword)
+		assert.deepEqual(UIThemeTokens.getWeaponEnergyOrbPalette("Health"), UIThemeTokens.ORBS.Greatsword)
+		assert.deepEqual(UIThemeTokens.getPvpBadgePalette(false), UIThemeTokens.PVP_BADGE.Off)
+	end)
+
+	t.test("orb and lobby pvp palettes match the confirmed hex tokens", function()
+		local function expectOrb(name: string, top: string, mid: string, bottom: string, glow: string)
+			local palette = UIThemeTokens.getOrbPalette(name)
+			assert.equal(palette.top, top, name)
+			assert.equal(palette.mid, mid, name)
+			assert.equal(palette.bottom, bottom, name)
+			assert.equal(palette.glow, glow, name)
+			expectRgb(top)
+			expectRgb(mid)
+			expectRgb(bottom)
+			expectRgb(glow)
+		end
+
+		expectOrb("Health", "#FCA5A5", "#EF4444", "#991B1B", "#DC2626")
+		expectOrb("Greatsword", "#FDBA74", "#F97316", "#B91C1C", "#EF4444")
+		expectOrb("Hammer", "#FEF08A", "#F59E0B", "#B45309", "#FDE047")
+		expectOrb("DualBlades", "#67E8F9", "#06B6D4", "#0E7490", "#38BDF8")
+		expectOrb("Staff", "#D8B4FE", "#A855F7", "#6B21A8", "#C084FC")
+		assert.deepEqual(UIThemeTokens.getOrbPalette("Health"), UIThemeTokens.ORBS.Health)
+		assert.deepEqual(UIThemeTokens.getOrbPalette("Greatsword"), UIThemeTokens.ORBS.Greatsword)
+		assert.deepEqual(UIThemeTokens.getOrbPalette("Hammer"), UIThemeTokens.ORBS.Hammer)
+		assert.deepEqual(UIThemeTokens.getOrbPalette("DualBlades"), UIThemeTokens.ORBS.DualBlades)
+		assert.deepEqual(UIThemeTokens.getOrbPalette("Staff"), UIThemeTokens.ORBS.Staff)
+
+		assert.deepEqual(UIThemeTokens.getWeaponEnergyOrbPalette("Greatsword"), UIThemeTokens.ORBS.Greatsword)
+		assert.deepEqual(UIThemeTokens.getWeaponEnergyOrbPalette("Hammer"), UIThemeTokens.ORBS.Hammer)
+		assert.deepEqual(UIThemeTokens.getWeaponEnergyOrbPalette("DualBlades"), UIThemeTokens.ORBS.DualBlades)
+		assert.deepEqual(UIThemeTokens.getWeaponEnergyOrbPalette("Staff"), UIThemeTokens.ORBS.Staff)
+
+		local function expectPvp(
+			enabled: boolean,
+			name: string,
+			top: string,
+			mid: string,
+			bottom: string,
+			rim: string,
+			iconTint: string
+		)
+			local palette = UIThemeTokens.getPvpBadgePalette(enabled)
+			assert.equal(palette.top, top, name)
+			assert.equal(palette.mid, mid, name)
+			assert.equal(palette.bottom, bottom, name)
+			assert.equal(palette.rim, rim, name)
+			assert.equal(palette.iconTint, iconTint, name)
+			expectRgb(top)
+			expectRgb(mid)
+			expectRgb(bottom)
+			expectRgb(rim)
+			expectRgb(iconTint)
+		end
+
+		expectPvp(false, "Off", "#475569", "#334155", "#1E293B", "#64748B", "#CBD5E1")
+		expectPvp(true, "On", "#FCA5A5", "#EF4444", "#991B1B", "#F87171", "#FFFFFF")
+		assert.equal(UIThemeTokens.BARS.HunterExp.left, "#D97706")
+		assert.equal(UIThemeTokens.BARS.HunterExp.right, "#FDE047")
+		assert.equal(UIThemeTokens.BARS.HunterExp.border, "#78350F")
 	end)
 end

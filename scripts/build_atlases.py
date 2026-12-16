@@ -16,7 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "assets" / "atlases" / "atlas-config.json"
 
 
-def load_ids_from_excel(sheet: Path, id_column: str) -> list[int]:
+def load_ids_from_excel(
+    sheet: Path,
+    id_column: str,
+    filter_column: str | None = None,
+    filter_values: set[str] | None = None,
+    exclude_values: set[str] | None = None,
+) -> list[int]:
     if not sheet.exists():
         return []
     book = load_workbook(sheet, read_only=True, data_only=True)
@@ -26,10 +32,21 @@ def load_ids_from_excel(sheet: Path, id_column: str) -> list[int]:
         if header.count(id_column) != 1:
             raise ValueError(f"{sheet.name}: expected exactly one '{id_column}' column in row 1")
         col = header.index(id_column)
+        fcol: int | None = None
+        if filter_column is not None:
+            if header.count(filter_column) != 1:
+                raise ValueError(f"{sheet.name}: expected exactly one '{filter_column}' column in row 1")
+            fcol = header.index(filter_column)
         ids: set[int] = set()
         for line, row in enumerate(rows, 2):
             if all(v is None for v in row):
                 continue
+            if fcol is not None:
+                raw_filter = "" if row[fcol] is None else str(row[fcol]).strip()
+                if filter_values is not None and raw_filter not in filter_values:
+                    continue
+                if exclude_values is not None and raw_filter in exclude_values:
+                    continue
             value = row[col]
             if type(value) is not int or not 0 < value < 2**53 or value in ids:
                 raise ValueError(f"{sheet.name} row {line}: invalid or duplicate {id_column} {value!r}")
@@ -61,11 +78,18 @@ def sheet_entries(entry: dict) -> list[str]:
     return raw
 
 
-def load_combined_ids(name: str, sheets: list[Path], id_column: str) -> list[int]:
+def load_combined_ids(
+    name: str,
+    sheets: list[Path],
+    id_column: str,
+    filter_column: str | None = None,
+    filter_values: set[str] | None = None,
+    exclude_values: set[str] | None = None,
+) -> list[int]:
     """Merge sorted IDs across sheets; any ID shared by two sheets is an explicit error."""
     owner: dict[int, str] = {}
     for sheet in sheets:
-        for entity_id in load_ids_from_excel(sheet, id_column):
+        for entity_id in load_ids_from_excel(sheet, id_column, filter_column, filter_values, exclude_values):
             if entity_id in owner:
                 raise ValueError(
                     f"[Atlas:{name}] duplicate {id_column} {entity_id} in {owner[entity_id]} and {sheet.name}"
@@ -118,6 +142,11 @@ def build_category(entry: dict) -> None:
     sheets = [ROOT / label for label in sheet_labels]
     sheet_label = ", ".join(sheet_labels)
     id_column: str = entry.get("idColumn", "Id")
+    filter_column: str | None = entry.get("filterColumn")
+    raw_filter_values = entry.get("filterValues")
+    raw_exclude_values = entry.get("excludeValues")
+    filter_values: set[str] | None = set(raw_filter_values) if raw_filter_values is not None else None
+    exclude_values: set[str] | None = set(raw_exclude_values) if raw_exclude_values is not None else None
     source_dir = ROOT / entry["sourceDir"]
     output_dir = ROOT / entry["outputDir"]
     slots_path = ROOT / entry["slotsLuau"]
@@ -140,7 +169,7 @@ def build_category(entry: dict) -> None:
             missing = [str(sheet) for sheet in sheets if not sheet.exists()]
             raise ValueError(f"[Atlas:{name}] missing sheet: {', '.join(missing)}")
 
-    ids = load_combined_ids(name, existing, id_column)
+    ids = load_combined_ids(name, existing, id_column, filter_column, filter_values, exclude_values)
     if not ids:
         write_slots_manifest(slots_path, name, cell, grid, padding, [])
         print(f"[Atlas:{name}] 0 entries in {sheet_label}; wrote empty slots manifest")
