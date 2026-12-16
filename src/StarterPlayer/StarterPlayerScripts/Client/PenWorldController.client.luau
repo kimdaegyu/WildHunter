@@ -30,9 +30,12 @@ local GROUND_NAME = "PlotGround"
 local MIN_BOUND_NAME = "PenBoundsMin"
 local MAX_BOUND_NAME = "PenBoundsMax"
 local CULL_DISTANCE = 170
+local WALL_CLEARANCE = 2.5
+local RAW_FALLBACK_MIN = { x = -22, z = -22 }
+local RAW_FALLBACK_MAX = { x = 22, z = 22 }
 local POPUP_COUNT = 24
 local GOLD_TICK_INTERVAL = 1.0
-local CAGE_TIMER_INTERVAL = 0.5
+local CAGE_TIMER_INTERVAL = 0.25
 local POPUP_LIFE = 0.95
 local FADE_START = 0.45
 local GOLD_OFFSET = Vector3.new(0, 2.2, 0)
@@ -48,17 +51,26 @@ type Companion = {
 	-- Local-only monster prefab clone; the whitebox cube stays server-side and is just hidden locally.
 	visual: Model?,
 	prefabName: string,
+	footOffset: number,
+	bodyRadius: number,
+	isBoss: boolean,
+	rigged: boolean,
 }
 type CageWatch = {
 	model: Model,
 	core: BasePart,
 	label: TextLabel?,
+	nameLabel: TextLabel?,
+	timerLabel: TextLabel?,
+	progressFill: Frame?,
 }
 type Plot = {
 	model: Model,
 	ground: BasePart?,
 	dynamic: Folder?,
 	bounds: PenWorldRules.RoamBounds,
+	rawBoundsMin: PenWorldRules.Vec2,
+	rawBoundsMax: PenWorldRules.Vec2,
 	companions: { [BasePart]: Companion },
 	cages: { [Model]: CageWatch },
 	connections: Connections,
@@ -138,6 +150,7 @@ local previousTier: number? = nil
 local cleaned = false
 local random = Random.new()
 local wanderConfig = PenWorldRules.defaultWanderConfig()
+local bossWanderConfig = PenWorldRules.bossWanderConfig()
 local dungeonData = DungeonTableLoader.build({
 	consts = TableData.rows("ConstDataSheet"),
 	dungeons = TableData.rows("DungeonDataSheet"),
@@ -225,8 +238,12 @@ local function updateBounds(plot: Plot)
 		local pivot = plot.model:GetPivot()
 		local lo = pivot:PointToObjectSpace(min.WorldPosition)
 		local hi = pivot:PointToObjectSpace(max.WorldPosition)
-		plot.bounds = PenWorldRules.computeRoamBounds({ x = lo.X, z = lo.Z }, { x = hi.X, z = hi.Z })
+		plot.rawBoundsMin = { x = lo.X, z = lo.Z }
+		plot.rawBoundsMax = { x = hi.X, z = hi.Z }
+		plot.bounds = PenWorldRules.computeRoamBounds(plot.rawBoundsMin, plot.rawBoundsMax)
 	else
+		plot.rawBoundsMin = RAW_FALLBACK_MIN
+		plot.rawBoundsMax = RAW_FALLBACK_MAX
 		plot.bounds = FALLBACK_BOUNDS
 	end
 end
@@ -255,8 +272,45 @@ local function refreshGround(plot: Plot)
 end
 
 local function isRigged(model: Model): boolean
-	return model:FindFirstChildWhichIsA("AnimationController") ~= nil
+	return model:FindFirstChildWhichIsA("AnimationController", true) ~= nil
 		or model:FindFirstChildWhichIsA("Motor6D", true) ~= nil
+		or model:FindFirstChildWhichIsA("HumanoidRigDescription", true) ~= nil
+		or model:FindFirstChildWhichIsA("Bone", true) ~= nil
+end
+
+local function resolveVisualRoot(visual: Model): BasePart?
+	if visual.PrimaryPart ~= nil then
+		return visual.PrimaryPart
+	end
+	local named = visual:FindFirstChild("HumanoidRootPart", true)
+	if named ~= nil and named:IsA("BasePart") then
+		return named
+	end
+	local boneMesh: MeshPart? = nil
+	local largest: BasePart? = nil
+	local largestVolume = -1
+	for _, descendant in visual:GetDescendants() do
+		if descendant:IsA("MeshPart") and boneMesh == nil then
+			for _, child in descendant:GetDescendants() do
+				if child:IsA("Bone") then
+					boneMesh = descendant
+					break
+				end
+			end
+		end
+		if descendant:IsA("BasePart") then
+			local size = descendant.Size
+			local volume = size.X * size.Y * size.Z
+			if volume > largestVolume then
+				largestVolume = volume
+				largest = descendant
+			end
+		end
+	end
+	if boneMesh ~= nil then
+		return boneMesh
+	end
+	return largest
 end
 
 local function findPath(root: Instance?, path: string): Instance?
@@ -313,7 +367,9 @@ local function findPrefabTemplate(prefabName: string): Model?
 		return nil
 	end
 	local prefabs = ReplicatedStorage:FindFirstChild(PREFABS_NAME)
-	local path = PrefabContractRules.resolveCombatPrefabPath("FieldMob", prefabName, useTempCombatPrefabs)
+	local category = PrefabContractRules.inferCategory(prefabName)
+	local combatCategory = if category == "Boss" then "Boss" else "FieldMob"
+	local path = PrefabContractRules.resolveCombatPrefabPath(combatCategory, prefabName, useTempCombatPrefabs)
 	local template = findPath(prefabs, path)
 	if template == nil then
 		local fallbackPath = PrefabContractRules.resolveStageFallbackPath(path)
@@ -332,23 +388,38 @@ local function refreshCompanionVisual(part: BasePart, companion: Companion)
 	clearCompanionVisual(part, companion)
 	local attribute = part:GetAttribute("PrefabName")
 	local prefabName = if type(attribute) == "string" then attribute else ""
+	companion.prefabName = prefabName
+	companion.footOffset = 0
+	companion.bodyRadius = 1.5
+	companion.isBoss = PrefabContractRules.inferCategory(prefabName) == "Boss"
+	companion.rigged = false
 	local template = findPrefabTemplate(prefabName)
 	if template == nil then
 		return
 	end
 	local visual = template:Clone()
 	stripUnsafe(visual)
-	-- Rigged prefabs keep only the root anchored so Motor6D joints can animate the limbs freely.
-	local root = visual.PrimaryPart
-	if root == nil then
-		local found = visual:FindFirstChild("HumanoidRootPart", true)
-		root = if found ~= nil and found:IsA("BasePart") then found else nil
+	local root = resolveVisualRoot(visual)
+	if root ~= nil then
+		root.PivotOffset = CFrame.identity
+		visual.PrimaryPart = root
+		visual.WorldPivot = root.CFrame
+		visual:PivotTo(CFrame.new(0, 0, 0))
+		local ok, boxCf, boxSize = pcall(visual.GetBoundingBox, visual)
+		local bodyMinY = root.Position.Y - 0.5
+		local horizontal = 1.5
+		if ok and typeof(boxCf) == "CFrame" and typeof(boxSize) == "Vector3" then
+			bodyMinY = boxCf.Position.Y - boxSize.Y * 0.5
+			horizontal = math.max(boxSize.X, boxSize.Z) * 0.5 * 1.1
+		end
+		companion.footOffset = math.max(0.5, root.Position.Y - bodyMinY)
+		companion.bodyRadius = math.max(1.5, horizontal)
 	end
-	if root ~= nil and isRigged(visual) then
+	local rigged = root ~= nil and isRigged(visual)
+	companion.rigged = rigged
+	if rigged then
 		ensureAnimController(visual)
 	end
-	-- Without a root to hold the rig in place every part stays anchored (legacy behavior).
-	local rigged = root ~= nil and isRigged(visual)
 	for _, descendant in visual:GetDescendants() do
 		if descendant:IsA("BasePart") then
 			descendant.Anchored = not rigged or descendant == root
@@ -360,9 +431,9 @@ local function refreshCompanionVisual(part: BasePart, companion: Companion)
 			descendant.CanQuery = false
 		end
 	end
-	companion.prefabName = if type(attribute) == "string" then attribute else ""
 	visual.Name = "CompanionVisual"
-	visual:PivotTo(part.CFrame * CFrame.new(0, -companion.baseHeight, 0))
+	local lift = if root ~= nil then companion.footOffset - companion.baseHeight else -companion.baseHeight
+	visual:PivotTo(part.CFrame * CFrame.new(0, lift, 0))
 	visual.Parent = fx
 	companion.visual = visual
 	part.LocalTransparencyModifier = 1
@@ -395,18 +466,50 @@ local function resolveCageCore(model: Model): BasePart?
 			return descendant
 		end
 	end
-	return if primary ~= nil then primary else nil
-end
-
-local function resolveCageLabel(model: Model): TextLabel?
-	local plate = model:FindFirstChild("Nameplate", true)
-	if plate ~= nil and plate:IsA("BillboardGui") then
-		local label = plate:FindFirstChild("Label")
-		if label ~= nil and label:IsA("TextLabel") then
-			return label
-		end
+	if model.Name == "CaptureCage" then
+		return primary
 	end
 	return nil
+end
+
+local function isCageModel(model: Instance): boolean
+	return model:IsA("Model") and (model.Name == "CaptureCage" or resolveCageCore(model) ~= nil)
+end
+
+local function resolveCageWidgets(model: Model): (TextLabel?, TextLabel?, TextLabel?, Frame?)
+	local plate = model:FindFirstChild("Nameplate", true)
+	if plate == nil or not plate:IsA("BillboardGui") then
+		return nil, nil, nil, nil
+	end
+	local legacy = plate:FindFirstChild("Label", true)
+	local nameLabel = plate:FindFirstChild("NameLabel", true)
+	local timerLabel = plate:FindFirstChild("TimerLabel", true)
+	local fill = plate:FindFirstChild("ProgressFill", true)
+	return if legacy ~= nil and legacy:IsA("TextLabel") then legacy else nil,
+		if nameLabel ~= nil and nameLabel:IsA("TextLabel") then nameLabel else nil,
+		if timerLabel ~= nil and timerLabel:IsA("TextLabel") then timerLabel else nil,
+		if fill ~= nil and fill:IsA("Frame") then fill else nil
+end
+
+local function bindCageWidgets(cage: CageWatch)
+	local hasTimer = cage.timerLabel ~= nil and cage.timerLabel.Parent ~= nil
+	local hasLegacy = cage.label ~= nil and cage.label.Parent ~= nil
+	if hasTimer or (hasLegacy and cage.nameLabel == nil) then
+		return
+	end
+	local legacy, nameLabel, timerLabel, fill = resolveCageWidgets(cage.model)
+	if nameLabel ~= nil then
+		cage.nameLabel = nameLabel
+	end
+	if timerLabel ~= nil then
+		cage.timerLabel = timerLabel
+	end
+	if fill ~= nil then
+		cage.progressFill = fill
+	end
+	if legacy ~= nil then
+		cage.label = legacy
+	end
 end
 
 local function writeCageTimer(cage: CageWatch)
@@ -423,46 +526,90 @@ local function writeCageTimer(cage: CageWatch)
 	if type(readyAt) ~= "number" or readyAt ~= readyAt or readyAt >= math.huge then
 		return
 	end
-	if cage.label == nil or cage.label.Parent == nil then
-		cage.label = resolveCageLabel(cage.model)
-	end
-	local label = cage.label
-	if label == nil then
+	bindCageWidgets(cage)
+	local nameLabel = cage.nameLabel
+	local timerLabel = cage.timerLabel
+	local legacy = cage.label
+	local fill = cage.progressFill
+	local hasTimer = timerLabel ~= nil and timerLabel.Parent ~= nil
+	local hasLegacy = legacy ~= nil and legacy.Parent ~= nil
+	local hasName = nameLabel ~= nil and nameLabel.Parent ~= nil
+	local hasFill = fill ~= nil and fill.Parent ~= nil
+	if not hasTimer and not hasLegacy and not hasName and not hasFill then
 		return
 	end
+
 	local remaining = readyAt - Workspace:GetServerTimeNow()
 	local nameKeyAttr = cage.core:GetAttribute("EggNameKey")
 	local nameKey = if type(nameKeyAttr) == "string" then nameKeyAttr else ""
 	local nameText = if nameKey ~= "" then Localization.getText(nameKey, nil) else ""
-	local timeText = if remaining > 0
-		then PenWorldRules.formatRemainingTime(remaining)
-		else Localization.getText(LocalizationKeys.Common_Ready, nil)
-	if nameText ~= "" then
-		label.Text = nameText .. "\n" .. timeText
+	if hasName and nameLabel ~= nil then
+		nameLabel.Text = nameText
+	end
+
+	local placedAt = cage.core:GetAttribute("HatchPlacedAt")
+	local now = Workspace:GetServerTimeNow()
+	local progress = 0
+	if type(placedAt) == "number" and placedAt == placedAt and placedAt < math.huge then
+		progress = math.clamp((now - placedAt) / math.max(1, readyAt - placedAt), 0, 1)
+	end
+
+	if remaining > 0 then
+		if hasTimer and timerLabel ~= nil then
+			timerLabel.Text = PenWorldRules.formatRemainingTime(remaining)
+			timerLabel.TextColor3 = Color3.fromRGB(251, 191, 36)
+		elseif hasLegacy and legacy ~= nil then
+			local timeText = PenWorldRules.formatRemainingTime(remaining)
+			if nameText ~= "" then
+				legacy.Text = nameText .. "\n" .. timeText
+			else
+				legacy.Text = timeText
+			end
+		end
+		if hasFill and fill ~= nil then
+			fill.Size = UDim2.fromScale(progress, 1)
+		end
 	else
-		label.Text = timeText
+		local readyText = Localization.getText(LocalizationKeys.Common_Ready, nil)
+		if hasTimer and timerLabel ~= nil then
+			timerLabel.Text = readyText
+			timerLabel.TextColor3 = Color3.fromRGB(52, 211, 153)
+		elseif hasLegacy and legacy ~= nil then
+			if nameText ~= "" then
+				legacy.Text = nameText .. "\n" .. readyText
+			else
+				legacy.Text = readyText
+			end
+		end
+		if hasFill and fill ~= nil then
+			fill.Size = UDim2.fromScale(1, 1)
+		end
 	end
 end
 
 local function trackCage(plot: Plot, model: Model)
-	if model.Name ~= "CaptureCage" or plot.cages[model] ~= nil then
+	if plot.cages[model] ~= nil or not isCageModel(model) then
 		return
 	end
 	local core = resolveCageCore(model)
 	if core == nil then
 		return
 	end
+	local legacy, nameLabel, timerLabel, fill = resolveCageWidgets(model)
 	local watch: CageWatch = {
 		model = model,
 		core = core,
-		label = resolveCageLabel(model),
+		label = legacy,
+		nameLabel = nameLabel,
+		timerLabel = timerLabel,
+		progressFill = fill,
 	}
 	plot.cages[model] = watch
 	writeCageTimer(watch)
 end
 
 local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
-	if child:IsA("Model") and child.Name == "CaptureCage" then
+	if isCageModel(child) then
 		return
 	end
 	if not child:IsA("BasePart") or child.Parent ~= dynamic or plot.companions[child] ~= nil then
@@ -476,6 +623,10 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		prefabConnection = nil,
 		visual = nil,
 		prefabName = "",
+		footOffset = 0,
+		bodyRadius = 1.5,
+		isBoss = false,
+		rigged = false,
 	}
 	plot.companions[child] = companion
 	local function readUid()
@@ -528,7 +679,7 @@ local function refreshDynamic(plot: Plot)
 			if plot.dynamic ~= dynamic then
 				return
 			end
-			if added:IsA("Model") and added.Name == "CaptureCage" then
+			if isCageModel(added) then
 				trackCage(plot, added)
 				return
 			end
@@ -541,7 +692,7 @@ local function refreshDynamic(plot: Plot)
 			if plot.dynamic ~= dynamic then
 				return
 			end
-			if removed:IsA("Model") and removed.Name == "CaptureCage" then
+			if removed:IsA("Model") and (removed.Name == "CaptureCage" or plot.cages[removed] ~= nil) then
 				plot.cages[removed] = nil
 				return
 			end
@@ -551,10 +702,43 @@ local function refreshDynamic(plot: Plot)
 		end)
 	)
 	for _, added in dynamic:GetChildren() do
-		if added:IsA("Model") and added.Name == "CaptureCage" then
+		if isCageModel(added) then
 			trackCage(plot, added)
 		else
 			trackCompanion(plot, dynamic, added)
+		end
+	end
+end
+
+local fenceVfxDirty = true
+
+local function applyFenceVfx(model: Model, reduced: boolean, nearby: boolean)
+	local assembly = model:FindFirstChild("FenceAssembly")
+	if assembly == nil then
+		return
+	end
+	for _, descendant in assembly:GetDescendants() do
+		if descendant:IsA("ParticleEmitter") and descendant:GetAttribute("PenFenceVfx") == true then
+			local stored = descendant:GetAttribute("BaseVfxRate")
+			local baseRate = if type(stored) == "number"
+					and stored == stored
+					and stored > -math.huge
+					and stored < math.huge
+				then stored
+				else descendant.Rate
+			if type(stored) ~= "number" then
+				descendant:SetAttribute("BaseVfxRate", baseRate)
+			end
+			local spark = string.find(descendant.Name, "Spark", 1, true) ~= nil
+			descendant.Enabled = nearby and not (reduced and spark)
+			descendant.Rate = if reduced then baseRate * 0.25 else baseRate
+		elseif descendant:IsA("PointLight") or descendant:IsA("SpotLight") then
+			descendant.Enabled = nearby
+			descendant.Shadows = false
+		elseif
+			descendant:IsA("BasePart") and (descendant.Name == "RuneCrystal" or descendant.Name == "SearchlightCone")
+		then
+			descendant.LocalTransparencyModifier = if nearby then 0 else 1
 		end
 	end
 end
@@ -579,6 +763,8 @@ local function trackPlot(currentLobby: Folder, child: Instance)
 		ground = nil,
 		dynamic = nil,
 		bounds = FALLBACK_BOUNDS,
+		rawBoundsMin = RAW_FALLBACK_MIN,
+		rawBoundsMax = RAW_FALLBACK_MAX,
 		companions = {},
 		cages = {},
 		connections = {},
@@ -680,30 +866,38 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 		if uid == nil or part.Parent ~= dynamic then
 			continue
 		end
+		local cfg = if companion.isBoss then bossWanderConfig else wanderConfig
 		local agent = companion.agent
 		if agent == nil then
 			local p = pivot:PointToObjectSpace(part.Position)
 			local height = part:GetAttribute("BaseHeight")
 			companion.baseHeight = if type(height) == "number" and BigNumberRules.isFinite(height) then height else 1.5
-			agent = PenWorldRules.createWanderAgent(uid, { x = p.X, z = p.Z }, rng, wanderConfig)
+			agent = PenWorldRules.createWanderAgent(uid, { x = p.X, z = p.Z }, rng, cfg)
 		end
-		local nextAgent = PenWorldRules.stepWanderAgent(agent, plot.bounds, dt, rng, wanderConfig)
+		local agentBounds = PenWorldRules.computeAgentRoamBounds(
+			plot.rawBoundsMin,
+			plot.rawBoundsMax,
+			companion.bodyRadius,
+			WALL_CLEARANCE
+		)
+		local nextAgent = PenWorldRules.stepWanderAgent(agent, agentBounds, dt, rng, cfg)
 		companion.agent = nextAgent
 		part.CFrame = pivot
 			* CFrame.new(nextAgent.x, companion.baseHeight + nextAgent.bobY, nextAgent.z)
 			* CFrame.Angles(0, nextAgent.yaw, 0)
 		local visual = companion.visual
 		if visual ~= nil then
-			-- Prefab origins sit on the ground, so drop the cube's hover height.
-			visual:PivotTo(part.CFrame * CFrame.new(0, -(companion.baseHeight + nextAgent.bobY), 0))
+			local groundY = if companion.rigged then companion.footOffset else companion.footOffset + nextAgent.bobY
+			if companion.footOffset > 0 or companion.rigged or companion.isBoss then
+				visual:PivotTo(
+					pivot * CFrame.new(nextAgent.x, groundY, nextAgent.z) * CFrame.Angles(0, nextAgent.yaw, 0)
+				)
+			else
+				visual:PivotTo(part.CFrame * CFrame.new(0, -(companion.baseHeight + nextAgent.bobY), 0))
+			end
 			local moving = nextAgent.state == "Walk"
-			local clips = AnimationContractRules.resolveMobClipCandidates(
-				companion.prefabName,
-				if moving then "Walk" else "Idle",
-				moving,
-				nil,
-				nil
-			)
+			local clips =
+				AnimationContractRules.resolvePenCompanionClips(companion.prefabName, companion.isBoss, moving)
 			local played = false
 			for _, clip in clips do
 				if
@@ -785,6 +979,9 @@ local function onHeartbeat(dt: number)
 	end
 
 	local view = viewPosition()
+	local reducedVfx = ClientSettingsStore.get().reducedVfx
+	local refreshFenceVfx = refreshCages or fenceVfxDirty
+	fenceVfxDirty = false
 	for model, plot in plots do
 		local ground = plot.ground
 		local dynamic = plot.dynamic
@@ -799,12 +996,16 @@ local function onHeartbeat(dt: number)
 			continue
 		end
 		local pivot = model:GetPivot()
-		if plot ~= owner then
-			if view == nil then
-				continue
-			end
+		local nearby = plot == owner
+		if not nearby and view ~= nil then
 			local offset = pivot.Position - view
-			if offset:Dot(offset) > CULL_DISTANCE * CULL_DISTANCE then
+			nearby = offset:Dot(offset) <= CULL_DISTANCE * CULL_DISTANCE
+		end
+		if refreshFenceVfx then
+			applyFenceVfx(model, reducedVfx, nearby)
+		end
+		if plot ~= owner then
+			if not nearby then
 				continue
 			end
 		elseif previousTier == nil then
@@ -850,6 +1051,7 @@ local stopLocale = Localization.onChanged(function()
 	end
 end)
 local stopSettings = ClientSettingsStore.onChanged(function(settings)
+	fenceVfxDirty = true
 	if not settings.showDamageText then
 		clearPopups()
 	end

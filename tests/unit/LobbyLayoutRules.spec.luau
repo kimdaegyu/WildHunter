@@ -1,5 +1,7 @@
 --!strict
 
+local fs = require("@lune/fs")
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local LobbyLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/LobbyLayoutRules")
 
 local CONFIG = {
@@ -197,5 +199,63 @@ return function(t: any)
 		state = LobbyLayoutRules.releaseSlot(state, 20)
 		assert.falsy(LobbyLayoutRules.canPvpDamage(state, 10, 20))
 		assert.equal(state.pvpEnabledByUser[20], nil)
+	end)
+
+	t.test("grips a weapon for PVP, attacks, or dummy auto-train unless a cage is carried", function()
+		local flags = { false, true }
+		for _, carryingCage in flags do
+			for _, pvpEnabled in flags do
+				for _, isAttacking in flags do
+					for _, isDummyAutoTraining in flags do
+						local gripped = LobbyLayoutRules.shouldGripWeapon(
+							pvpEnabled,
+							isAttacking,
+							isDummyAutoTraining,
+							carryingCage
+						)
+						local expected = (not carryingCage) and (pvpEnabled or isAttacking or isDummyAutoTraining)
+						assert.equal(gripped, expected)
+					end
+				end
+			end
+		end
+		assert.equal(LobbyLayoutRules.shouldGripWeapon(false, false, true, false), true)
+		assert.equal(LobbyLayoutRules.shouldGripWeapon(false, false, false, false), false)
+		assert.equal(LobbyLayoutRules.shouldGripWeapon(true, false, false, false), true)
+		assert.equal(LobbyLayoutRules.shouldGripWeapon(true, true, true, true), false)
+	end)
+
+	t.test("resolves dummy sign height and reads LobbyDummySignHeightY as 12.5", function()
+		assert.equal(LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y, 12.5)
+		assert.equal(LobbyLayoutRules.resolveDummySignHeightY(nil), 12.5)
+		assert.equal(LobbyLayoutRules.resolveDummySignHeightY(0), 12.5)
+		assert.equal(LobbyLayoutRules.resolveDummySignHeightY(-5), 12.5)
+		assert.equal(LobbyLayoutRules.resolveDummySignHeightY(0 / 0), 12.5)
+		assert.equal(LobbyLayoutRules.resolveDummySignHeightY(math.huge), 12.5)
+		assert.equal(LobbyLayoutRules.resolveDummySignHeightY(-math.huge), 12.5)
+		assert.equal(LobbyLayoutRules.resolveDummySignHeightY(12.5), 12.5)
+		assert.equal(LobbyLayoutRules.resolveDummySignHeightY(9), 9)
+
+		local rows = CsvParser.parseRows(fs.readFile("src/ReplicatedStorage/Shared/Table/ConstDataSheet.txt") :: string)
+		local found = false
+		for _, row in rows do
+			if row.Key == "LobbyDummySignHeightY" then
+				found = true
+				assert.equal(tonumber(row.Value), 12.5)
+			end
+		end
+		assert.truthy(found)
+	end)
+
+	t.test("resolves dummy front yaw toward lobby center, including non-finite fallbacks", function()
+		assert.equal(LobbyLayoutRules.DEFAULT_DUMMY_FRONT_YAW_DEG, 180)
+		assert.near(LobbyLayoutRules.resolveDummyFrontYawRad(nil), math.pi, 1e-9)
+		assert.near(LobbyLayoutRules.resolveDummyFrontYawRad(0 / 0), math.pi, 1e-9)
+		assert.near(LobbyLayoutRules.resolveDummyFrontYawRad(math.huge), math.pi, 1e-9)
+		assert.near(LobbyLayoutRules.resolveDummyFrontYawRad(-math.huge), math.pi, 1e-9)
+		assert.equal(LobbyLayoutRules.resolveDummyFrontYawRad(0), 0)
+		assert.near(LobbyLayoutRules.resolveDummyFrontYawRad(90), math.pi / 2, 1e-9)
+		assert.near(LobbyLayoutRules.resolveDummyFrontYawRad(-180), -math.pi, 1e-9)
+		assert.near(LobbyLayoutRules.resolveDummyFrontYawRad(180), math.pi, 1e-9)
 	end)
 end

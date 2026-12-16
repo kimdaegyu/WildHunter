@@ -84,8 +84,12 @@ return function(t: any)
 		)
 		local stage3, pose3 = DummyReactionRules.step(armed3, stage3Time)
 		assert.equal(stage3.activeStage, 3)
-		near(pose3.upperTorso.pitch, -35)
+		near(pose3.lowerTorso.pitch, 0)
+		near(pose3.lowerTorso.yaw, 180)
+		near(pose3.upperTorso.pitch, 0)
 		near(pose3.upperTorso.yaw, 360)
+		near(pose3.head.pitch, 0)
+		near(pose3.head.yaw, 120)
 		assert.truthy(pose3.leftUpperArm.pitch < -60)
 		assert.truthy(pose3.rightUpperArm.pitch < -60)
 
@@ -123,5 +127,56 @@ return function(t: any)
 		local idleStep, idlePose = DummyReactionRules.step(finished, 0 / 0)
 		assert.equal(idleStep.activeStage, nil)
 		assert.equal(angleSum(idlePose), 0)
+	end)
+
+	t.test("spins upright through every stage and settles to a zero pose", function()
+		local function assertUpright(pose: DummyReactionRules.DummyPoseSample)
+			for _, joint in { pose.lowerTorso, pose.upperTorso, pose.head } do
+				assert.equal(joint.pitch, 0)
+				assert.equal(joint.roll, 0)
+				assert.truthy(joint.yaw == joint.yaw and math.abs(joint.yaw) <= 720)
+			end
+		end
+
+		local function armStage(stageIndex: number)
+			local state = DummyReactionRules.createState()
+			for _ = 1, stageIndex do
+				state = DummyReactionRules.triggerHit(state)
+			end
+			return state
+		end
+
+		local fractions = { 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9 }
+		for stageIndex = 1, 3 do
+			local armed = armStage(stageIndex)
+			local peakFraction = if stageIndex == 3
+				then DummyReactionRules.STAGGER_PEAK_FRACTION
+				else DummyReactionRules.SPIN_PEAK_FRACTION
+			local samples = table.clone(fractions)
+			table.insert(samples, peakFraction)
+			for _, fraction in samples do
+				local _, pose = DummyReactionRules.step(armed, armed.durationSec * fraction)
+				assertUpright(pose)
+			end
+			local _, settled = DummyReactionRules.step(armed, armed.durationSec)
+			assert.equal(angleSum(settled), 0)
+			assertUpright(settled)
+		end
+
+		local peak = select(2, DummyReactionRules.step(armStage(3), 0.65 * DummyReactionRules.STAGGER_PEAK_FRACTION))
+		near(peak.lowerTorso.yaw, 180)
+		near(peak.upperTorso.yaw, 360)
+		assert.truthy(peak.leftUpperArm.pitch < -60)
+		assert.truthy(peak.rightUpperArm.pitch < -60)
+
+		local badArmed = armStage(1)
+		local _, nanPose = DummyReactionRules.step(badArmed, 0 / 0)
+		assertUpright(nanPose)
+		local _, hugePose = DummyReactionRules.step(badArmed, math.huge)
+		assertUpright(hugePose)
+		local _, negHugePose = DummyReactionRules.step(badArmed, -math.huge)
+		assertUpright(negHugePose)
+		local _, negativePose = DummyReactionRules.step(badArmed, -1)
+		assertUpright(negativePose)
 	end)
 end

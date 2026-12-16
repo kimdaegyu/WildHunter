@@ -23,6 +23,14 @@ local function numberField(row: { [string]: string }, key: string): number
 	return value
 end
 
+local function optionalNumberField(row: { [string]: string }, key: string): number?
+	local raw = row[key]
+	if raw == nil or raw == "" then
+		return nil
+	end
+	return numberField(row, key)
+end
+
 local function loadEconomy()
 	local gradeRows = readRows("GradeDataSheet.txt")
 	local constRows = readRows("ConstDataSheet.txt")
@@ -48,7 +56,7 @@ local function loadEconomy()
 		local id = numberField(row, "Id")
 		monsters[id] = {
 			penGoldPerSec = numberField(row, "PenGoldPerSec"),
-			eggDropId = numberField(row, "EggDropId"),
+			eggDropId = optionalNumberField(row, "EggDropId"),
 		}
 		monsterIds[id] = true
 	end
@@ -140,7 +148,9 @@ return function(t: any)
 		end
 
 		for monsterId, monster in data.monsters do
-			assert.truthy(data.eggIds[monster.eggDropId], "egg drop " .. tostring(monsterId))
+			if monster.eggDropId ~= nil then
+				assert.truthy(data.eggIds[monster.eggDropId], "egg drop " .. tostring(monsterId))
+			end
 		end
 
 		assert.truthy(data.penLevels[1] ~= nil and data.penLevels[1].penSlots >= 1)

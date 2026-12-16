@@ -270,6 +270,7 @@ end
 local RESULT_KEYS: { [string]: string } = {
 	ResetDone = LocalizationKeys.Cheat_Result_ResetDone,
 	ZeroState = LocalizationKeys.Cheat_Result_ZeroState,
+	GoldSet = LocalizationKeys.Cheat_Result_GoldSet,
 	InvalidParam = LocalizationKeys.Cheat_Result_InvalidParam,
 	NotAllowed = LocalizationKeys.Cheat_Result_NotAllowed,
 	Failed = LocalizationKeys.Cheat_Result_Failed,
@@ -323,6 +324,10 @@ table.insert(
 			args = {
 				deal = if type(data.deal) == "number" then data.deal else 0,
 				take = if type(data.take) == "number" then data.take else 0,
+			}
+		elseif code == "GoldSet" then
+			args = {
+				gold = if type(data.gold) == "number" then data.gold else 0,
 			}
 		end
 		statusLabel.TextColor3 = if data.ok == true then emeraldColor else crimsonColor

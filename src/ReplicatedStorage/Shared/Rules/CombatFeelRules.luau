@@ -15,6 +15,7 @@ export type SfxCueId =
 	"HitLight"
 	| "HitHeavy"
 	| "HitCrit"
+	| "DummyHit"
 	| "Dodge"
 	| "Evade"
 	| "BossTelegraph"
@@ -171,6 +172,7 @@ local SFX_POLICIES: { [string]: SfxCuePolicy } = {
 	BossSlam = { cueId = "BossSlam", rowId = 31, priority = 78, cooldownSec = 0.15, volumeScale = 0.95 },
 	BossRoar = { cueId = "BossRoar", rowId = 32, priority = 82, cooldownSec = 0.35, volumeScale = 0.90 },
 	Footstep = { cueId = "Footstep", rowId = 33, priority = 12, cooldownSec = 0.14, volumeScale = 0.32 },
+	DummyHit = { cueId = "DummyHit", rowId = 34, priority = 30, cooldownSec = 0.06, volumeScale = 0.72 },
 }
 
 local function isFinite(value: number): boolean
@@ -421,6 +423,36 @@ function CombatFeelRules.getSfxPolicy(cueId: SfxCueId): SfxCuePolicy?
 		cooldownSec = policy.cooldownSec,
 		volumeScale = policy.volumeScale,
 	}
+end
+
+-- Training Dummy strikes always use DummyHit. Other targets keep the existing crit / zone / move split.
+function CombatFeelRules.resolveHitImpactCue(
+	targetKind: string?,
+	isCrit: boolean,
+	moveSlot: string?,
+	hitZone: string?,
+	isBroken: boolean?
+): SfxCueId
+	if targetKind == "Dummy" then
+		return "DummyHit"
+	end
+	if isCrit == true then
+		return "HitCrit"
+	end
+	if hitZone == "Armored" and isBroken ~= true then
+		return "HitLight"
+	end
+	if
+		moveSlot == "Charge1"
+		or moveSlot == "Charge2"
+		or moveSlot == "Charge3"
+		or moveSlot == "Special"
+		or hitZone == "Weak"
+		or (hitZone == "Armored" and isBroken == true)
+	then
+		return "HitHeavy"
+	end
+	return "HitLight"
 end
 
 local function cloneShake(current: ActiveShake?): ActiveShake?

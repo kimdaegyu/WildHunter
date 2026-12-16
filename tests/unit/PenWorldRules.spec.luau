@@ -72,16 +72,60 @@ return function(t: any)
 		assertInRange(z, roamBounds.minZ, roamBounds.maxZ, label .. " Z")
 	end
 
-	t.test("floors finite levels and resolves all five default visual tiers", function()
-		local expectedTiers = { 1, 1, 2, 2, 3, 3, 4, 4, 5, 5 }
-		for level, tier in expectedTiers do
-			assert.deepEqual(PenWorldRules.resolvePenTier(level), { tier = tier, prefabName = "PenFence_Lv" .. tier })
-			assert.equal(PenWorldRules.resolvePenTier(level + 0.99).tier, tier)
+	t.test("floors finite levels and resolves pen fences 1:1 through tier 10", function()
+		for level = 1, 10 do
+			assert.deepEqual(PenWorldRules.resolvePenTier(level), {
+				tier = level,
+				prefabName = "PenFence_Lv" .. level,
+			})
+			assert.equal(PenWorldRules.resolvePenTier(level + 0.99).tier, level)
 		end
-		assert.deepEqual(PenWorldRules.resolvePenTier(1e308), { tier = 5, prefabName = "PenFence_Lv5" })
+		assert.deepEqual(PenWorldRules.resolvePenTier(1e308), { tier = 10, prefabName = "PenFence_Lv10" })
+		assert.deepEqual(PenWorldRules.resolvePenTier(11), { tier = 10, prefabName = "PenFence_Lv10" })
 		for _, invalid in { 0.99, -10, NAN, math.huge, -math.huge } do
 			assert.deepEqual(PenWorldRules.resolvePenTier(invalid), { tier = 1, prefabName = "PenFence_Lv1" })
 		end
+	end)
+
+	t.test("every fence tier is an open gate or a 20-stud arch", function()
+		local openTiers = { 1, 2, 3, 4, 6, 7, 9 }
+		local openSet: { [number]: boolean } = {}
+		for _, tier in openTiers do
+			openSet[tier] = true
+		end
+		for tier = 1, PenWorldRules.MAX_PEN_VISUAL_TIER do
+			local spec = PenWorldRules.getPenFenceTierSpec(tier)
+			assert.equal(spec.tier, tier)
+			assert.equal(spec.prefabName, "PenFence_Lv" .. tier)
+			assert.truthy(spec.wallHeight > 0)
+			if openSet[tier] then
+				assert.equal(spec.gateStyle, "OpenTop")
+				assert.equal(spec.gateClearanceY, nil)
+			else
+				assert.equal(spec.gateStyle, "TallArch")
+				assert.truthy(
+					spec.gateClearanceY ~= nil and spec.gateClearanceY >= PenWorldRules.GATE_MIN_CLEARANCE_STUDS
+				)
+			end
+		end
+		assert.equal(PenWorldRules.getPenFenceTierSpec(3).hasTorches, true)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(5).hasNeonTrim, true)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(5).gateClearanceY, 20)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(6).hasElectricFence, true)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(7).hasSearchlights, true)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(7).hasElectricFence, true)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(8).hasRuneCrystals, true)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(8).gateClearanceY, 20)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(9).hasHologramBarrier, true)
+		local citadel = PenWorldRules.getPenFenceTierSpec(10)
+		assert.equal(citadel.hasSearchlights, true)
+		assert.equal(citadel.hasRuneCrystals, true)
+		assert.equal(citadel.hasHologramBarrier, true)
+		assert.equal(citadel.hasCitadelGoldTrim, true)
+		assert.equal(citadel.gateClearanceY, 20)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(0).tier, 1)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(99).tier, 10)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(NAN).prefabName, "PenFence_Lv1")
 	end)
 
 	t.test("trims explicit prefab names and applies only trailing numeric level suffixes", function()
@@ -89,11 +133,11 @@ return function(t: any)
 		local cases = {
 			{ level = 1, name = "\t Rune Keep_Lv04 \r\n", tier = 4, prefabName = "Rune Keep_Lv04" },
 			{ level = 9, name = "Keep_Lv0", tier = 1, prefabName = "Keep_Lv0" },
-			{ level = 1, name = "Keep_Lv99", tier = 5, prefabName = "Keep_Lv99" },
-			{ level = 1, name = hugeSuffixName, tier = 5, prefabName = hugeSuffixName },
-			{ level = 5, name = "Keep_Lv2_Alternate", tier = 3, prefabName = "Keep_Lv2_Alternate" },
-			{ level = 7, name = "  Custom Keep  ", tier = 4, prefabName = "Custom Keep" },
-			{ level = 3, name = " \t\r\n", tier = 2, prefabName = "PenFence_Lv2" },
+			{ level = 1, name = "Keep_Lv99", tier = 10, prefabName = "Keep_Lv99" },
+			{ level = 1, name = hugeSuffixName, tier = 10, prefabName = hugeSuffixName },
+			{ level = 5, name = "Keep_Lv2_Alternate", tier = 5, prefabName = "Keep_Lv2_Alternate" },
+			{ level = 7, name = "  Custom Keep  ", tier = 7, prefabName = "Custom Keep" },
+			{ level = 3, name = " \t\r\n", tier = 3, prefabName = "PenFence_Lv3" },
 		}
 		for _, case in cases do
 			assert.deepEqual(
@@ -353,7 +397,7 @@ return function(t: any)
 		assert.equal(config.mastery.dummyLevels[3].masteryPerHit, 2.1)
 		assert.deepEqual(
 			PenWorldRules.resolvePenTier(3, level.penPrefabName),
-			{ tier = 2, prefabName = "PenFence_Lv2" }
+			{ tier = 3, prefabName = "PenFence_Lv3" }
 		)
 	end)
 
@@ -368,6 +412,51 @@ return function(t: any)
 		local custom = config.pen.penLevels[3].penPrefabName
 		assert.equal(custom, "Rune Keep_Lv4")
 		assert.deepEqual(PenWorldRules.resolvePenTier(3, custom), { tier = 4, prefabName = "Rune Keep_Lv4" })
+	end)
+
+	t.test("insets roam bounds by body radius plus wall clearance", function()
+		local plotMin = { x = -25, z = -50 }
+		local plotMax = { x = 25, z = 50 }
+		assert.deepEqual(PenWorldRules.computeAgentRoamBounds(plotMin, plotMax, 10, 2.5), {
+			minX = -12.5,
+			maxX = 12.5,
+			minZ = -37.5,
+			maxZ = 37.5,
+		})
+		assert.deepEqual(
+			PenWorldRules.computeAgentRoamBounds({ x = -24, z = -24 }, { x = 24, z = 24 }, nil, nil),
+			PenWorldRules.computeRoamBounds({ x = -24, z = -24 }, { x = 24, z = 24 })
+		)
+		local collapsed = PenWorldRules.computeAgentRoamBounds({ x = -4, z = -3 }, { x = 4, z = 3 }, 20, 5)
+		assert.equal(collapsed.minX, 0)
+		assert.equal(collapsed.maxX, 0)
+		assert.equal(collapsed.minZ, 0)
+		assert.equal(collapsed.maxZ, 0)
+		assert.deepEqual(PenWorldRules.computeAgentRoamBounds({ x = -10, z = -10 }, { x = 10, z = 10 }, -4, 0 / 0), {
+			minX = -8,
+			maxX = 8,
+			minZ = -8,
+			maxZ = 8,
+		})
+		assert.deepEqual(
+			PenWorldRules.computeAgentRoamBounds({ x = 0 / 0, z = math.huge }, { x = 8, z = 8 }, math.huge, -3),
+			{ minX = 1.5, maxX = 6.5, minZ = 1.5, maxZ = 6.5 }
+		)
+	end)
+
+	t.test("boss wander stays slower and does not hop", function()
+		assert.deepEqual(PenWorldRules.bossWanderConfig(), {
+			walkSpeedMin = 3.2,
+			walkSpeedMax = 5.0,
+			idleSecMin = 1.8,
+			idleSecMax = 4.0,
+			minStepDist = 6.0,
+			arrivalRadius = 1.0,
+			bobAmplitude = 0,
+			bobFrequency = 9.0,
+			turnRateRad = 4.2,
+			maxDt = 0.25,
+		})
 	end)
 
 	t.test("formats a taming countdown by rounding up and hiding non-positive times", function()

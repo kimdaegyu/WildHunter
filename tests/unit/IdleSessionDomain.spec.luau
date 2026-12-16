@@ -613,4 +613,28 @@ return function(t: any)
 		assert.equal(reused.penEggs[1].slotIndex, 2)
 		assertValid(reused)
 	end)
+
+	t.test("setGold replaces gold without mutating the input profile", function()
+		local BigNumberRules = require("../../src/ReplicatedStorage/Shared/Rules/BigNumberRules")
+		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		profile.gold = 40
+		local before = stamp(profile)
+
+		local zeroOk, cleared = IdleSessionDomain.setGold(profile, 0)
+		assert.truthy(zeroOk)
+		assert.equal((cleared :: any).gold, 0)
+		assertUntouched(profile, before)
+		assertValid(cleared)
+
+		local capOk, capped = IdleSessionDomain.setGold(profile, BigNumberRules.MAX_CAP)
+		assert.truthy(capOk)
+		assert.equal((capped :: any).gold, BigNumberRules.MAX_CAP)
+		assert.equal(profile.gold, 40)
+		assertValid(capped)
+
+		assert.falsy((IdleSessionDomain.setGold(profile, -1)))
+		assert.falsy((IdleSessionDomain.setGold(profile, math.huge)))
+		assert.falsy((IdleSessionDomain.setGold(profile, 0 / 0)))
+		assert.falsy((IdleSessionDomain.setGold(profile, BigNumberRules.MAX_CAP * 2)))
+	end)
 end

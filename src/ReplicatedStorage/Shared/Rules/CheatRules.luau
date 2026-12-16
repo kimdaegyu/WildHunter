@@ -2,9 +2,12 @@
 -- Pure Studio-only developer cheat catalog and parameter rules. No Roblox globals.
 -- The client panel renders `catalog()`; the server re-validates every payload with the same functions.
 
+local loadModule = require :: any
+local BigNumberRules = if script then require((script.Parent :: any).BigNumberRules) else loadModule("./BigNumberRules")
+
 local CheatRules = {}
 
-export type CheatId = "ResetAccountData" | "ZeroDamage"
+export type CheatId = "ResetAccountData" | "ZeroDamage" | "SetGold"
 
 export type CheatDef = {
 	id: CheatId,
@@ -31,9 +34,17 @@ export type ResetSpec = {
 	startingGold: number,
 }
 
+export type SetGoldMode = "Set" | "Add"
+
+export type SetGoldSpec = {
+	amount: number,
+	mode: SetGoldMode,
+}
+
 CheatRules.RESET_CONFIRM_WORD = "RESET"
 CheatRules.MAX_PARAM_LENGTH = 32
 CheatRules.MAX_STARTING_GOLD = 1e18
+CheatRules.MAX_GOLD = BigNumberRules.MAX_CAP
 
 -- Fresh table every call so UI code can never mutate the shared catalog.
 function CheatRules.catalog(): { CheatDef }
@@ -55,6 +66,15 @@ function CheatRules.catalog(): { CheatDef }
 			param2LabelKey = "Cheat.ZeroDamage.P2",
 			param1Default = "2",
 			param2Default = "1",
+		},
+		{
+			id = "SetGold",
+			nameKey = "Cheat.SetGold.Name",
+			descKey = "Cheat.SetGold.Desc",
+			param1LabelKey = "Cheat.SetGold.P1",
+			param2LabelKey = "Cheat.SetGold.P2",
+			param1Default = "",
+			param2Default = "0",
 		},
 	}
 end
@@ -119,6 +139,37 @@ function CheatRules.parseResetAccountData(param1: unknown, param2: unknown): (bo
 		gold = parsed
 	end
 	return true, nil, { startingGold = gold }
+end
+
+-- Param 1 is the gold amount. Param 2 defaults to set (`0`). Add (`1`) requires a strictly positive amount.
+function CheatRules.parseSetGold(param1: unknown, param2: unknown): (boolean, string?, SetGoldSpec?)
+	local amountText = readParam(param1)
+	local modeText = readParam(param2)
+	if amountText == nil or modeText == nil or amountText == "" then
+		return false, "InvalidParam", nil
+	end
+	if modeText == "" then
+		modeText = "0"
+	end
+
+	local amount = tonumber(amountText)
+	if amount == nil or not isFinite(amount) or amount < 0 or amount > CheatRules.MAX_GOLD then
+		return false, "InvalidParam", nil
+	end
+
+	local mode: SetGoldMode
+	if modeText == "0" or modeText == "set" or modeText == "s" then
+		mode = "Set"
+	elseif modeText == "1" or modeText == "add" or modeText == "a" then
+		if amount <= 0 then
+			return false, "InvalidParam", nil
+		end
+		mode = "Add"
+	else
+		return false, "InvalidParam", nil
+	end
+
+	return true, nil, { amount = amount, mode = mode }
 end
 
 function CheatRules.parseZeroDamage(param1: unknown, param2: unknown): (boolean, string?, ZeroDamageSpec?)

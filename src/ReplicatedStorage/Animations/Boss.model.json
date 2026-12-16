@@ -77,6 +77,20 @@
       "Properties": {
         "AnimationId": ""
       }
+    },
+    {
+      "Name": "Boss_Pen_Idle",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://83397572104305"
+      }
+    },
+    {
+      "Name": "Boss_Pen_Walk",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://130029680591901"
+      }
     }
   ]
 }

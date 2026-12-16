@@ -31,7 +31,6 @@ local STAGE_DURATION: { [number]: number } = {
 local SPIN_PEAK_FRACTION = 0.34
 local STAGGER_PEAK_FRACTION = 0.28
 local SPIN_YAW_DEG = 360
-local STAGGER_PITCH_DEG = 35
 local ARM_FLARE_DEG = 52
 local ARM_THROW_PITCH_DEG = 120
 local MAX_ABS_DEG = 720
@@ -137,7 +136,7 @@ local function samplePose(stage: ReactionStage, elapsedSec: number, durationSec:
 		return {
 			lowerTorso = euler(0, yaw, 0),
 			upperTorso = euler(0, yaw, 0),
-			head = euler(8 * lagged, -SPIN_YAW_DEG * lagged * 0.55, 0),
+			head = euler(0, -SPIN_YAW_DEG * lagged * 0.55, 0),
 			leftUpperArm = euler(-12 * envelope, 0, -flare),
 			rightUpperArm = euler(-12 * envelope, 0, flare),
 		}
@@ -145,9 +144,9 @@ local function samplePose(stage: ReactionStage, elapsedSec: number, durationSec:
 	local envelope = spinEnvelope(t, STAGGER_PEAK_FRACTION, 5.5)
 	local throwPitch = -ARM_THROW_PITCH_DEG * envelope
 	return {
-		lowerTorso = euler(-8 * envelope, 140 * envelope, 0),
-		upperTorso = euler(-STAGGER_PITCH_DEG * envelope, SPIN_YAW_DEG * envelope, 0),
-		head = euler(-22 * envelope, 80 * envelope, 0),
+		lowerTorso = euler(0, 180 * envelope, 0),
+		upperTorso = euler(0, SPIN_YAW_DEG * envelope, 0),
+		head = euler(0, 120 * envelope, 0),
 		leftUpperArm = euler(throwPitch, 0, 28 * envelope),
 		rightUpperArm = euler(throwPitch, 0, -28 * envelope),
 	}

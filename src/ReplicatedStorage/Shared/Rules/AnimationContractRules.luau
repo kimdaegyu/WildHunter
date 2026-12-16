@@ -281,6 +281,21 @@ function AnimationContractRules.resolveMobClipCandidates(
 	return clips
 end
 
+function AnimationContractRules.resolvePenCompanionClips(
+	_prefabName: string,
+	isBoss: boolean,
+	isMoving: boolean
+): { string }
+	if isBoss == true then
+		if isMoving == true then
+			return { "Boss_Pen_Walk", "Mob_R15_Move" }
+		end
+		return { "Boss_Pen_Idle", "Mob_R15_Idle" }
+	end
+	local state = if isMoving == true then "Walk" else "Idle"
+	return AnimationContractRules.resolveMobClipCandidates(_prefabName, state, isMoving, nil, nil)
+end
+
 function AnimationContractRules.shouldLoopClip(clipName: string?): boolean
 	if type(clipName) ~= "string" or clipName == "" then
 		return false
@@ -444,6 +459,8 @@ function AnimationContractRules.defaultZone1Clips(): { string }
 	for _, suffix in ipairs(BOSS_CLIP_SUFFIXES) do
 		table.insert(clips, DEFAULT_BOSS_PREFIX .. suffix)
 	end
+	table.insert(clips, "Boss_Pen_Idle")
+	table.insert(clips, "Boss_Pen_Walk")
 	table.insert(clips, "Mob_R15_Idle")
 	table.insert(clips, "Mob_R15_Move")
 	table.insert(clips, "Mob_R15_Attack_Melee")

@@ -22,6 +22,23 @@ export type PenTierVisual = {
 	prefabName: string,
 }
 
+export type PenFenceGateStyle = "OpenTop" | "TallArch"
+
+export type PenFenceTierSpec = {
+	tier: number,
+	prefabName: string,
+	wallHeight: number,
+	gateStyle: PenFenceGateStyle,
+	gateClearanceY: number?,
+	hasTorches: boolean,
+	hasNeonTrim: boolean,
+	hasElectricFence: boolean,
+	hasSearchlights: boolean,
+	hasRuneCrystals: boolean,
+	hasHologramBarrier: boolean,
+	hasCitadelGoldTrim: boolean,
+}
+
 export type WanderConfig = {
 	walkSpeedMin: number,
 	walkSpeedMax: number,
@@ -78,7 +95,165 @@ local DEFAULT_WANDER: WanderConfig = {
 	turnRateRad = 7.5,
 	maxDt = 0.25,
 }
+local BOSS_WANDER: WanderConfig = {
+	walkSpeedMin = 3.2,
+	walkSpeedMax = 5.0,
+	idleSecMin = 1.8,
+	idleSecMax = 4.0,
+	minStepDist = 6.0,
+	arrivalRadius = 1.0,
+	bobAmplitude = 0,
+	bobFrequency = 9.0,
+	turnRateRad = 4.2,
+	maxDt = 0.25,
+}
 local MAX_ROLL = 1 - 2 ^ -53
+
+PenWorldRules.MAX_PEN_VISUAL_TIER = 10
+PenWorldRules.GATE_MIN_CLEARANCE_STUDS = 20
+
+local FENCE_TIER_SPECS: { PenFenceTierSpec } = {
+	{
+		tier = 1,
+		prefabName = "PenFence_Lv1",
+		wallHeight = 6.5,
+		gateStyle = "OpenTop",
+		gateClearanceY = nil,
+		hasTorches = false,
+		hasNeonTrim = false,
+		hasElectricFence = false,
+		hasSearchlights = false,
+		hasRuneCrystals = false,
+		hasHologramBarrier = false,
+		hasCitadelGoldTrim = false,
+	},
+	{
+		tier = 2,
+		prefabName = "PenFence_Lv2",
+		wallHeight = 7.5,
+		gateStyle = "OpenTop",
+		gateClearanceY = nil,
+		hasTorches = false,
+		hasNeonTrim = false,
+		hasElectricFence = false,
+		hasSearchlights = false,
+		hasRuneCrystals = false,
+		hasHologramBarrier = false,
+		hasCitadelGoldTrim = false,
+	},
+	{
+		tier = 3,
+		prefabName = "PenFence_Lv3",
+		wallHeight = 8.5,
+		gateStyle = "OpenTop",
+		gateClearanceY = nil,
+		hasTorches = true,
+		hasNeonTrim = false,
+		hasElectricFence = false,
+		hasSearchlights = false,
+		hasRuneCrystals = false,
+		hasHologramBarrier = false,
+		hasCitadelGoldTrim = false,
+	},
+	{
+		tier = 4,
+		prefabName = "PenFence_Lv4",
+		wallHeight = 9.5,
+		gateStyle = "OpenTop",
+		gateClearanceY = nil,
+		hasTorches = false,
+		hasNeonTrim = false,
+		hasElectricFence = false,
+		hasSearchlights = false,
+		hasRuneCrystals = false,
+		hasHologramBarrier = false,
+		hasCitadelGoldTrim = false,
+	},
+	{
+		tier = 5,
+		prefabName = "PenFence_Lv5",
+		wallHeight = 10.0,
+		gateStyle = "TallArch",
+		gateClearanceY = 20.0,
+		hasTorches = false,
+		hasNeonTrim = true,
+		hasElectricFence = false,
+		hasSearchlights = false,
+		hasRuneCrystals = false,
+		hasHologramBarrier = false,
+		hasCitadelGoldTrim = false,
+	},
+	{
+		tier = 6,
+		prefabName = "PenFence_Lv6",
+		wallHeight = 10.5,
+		gateStyle = "OpenTop",
+		gateClearanceY = nil,
+		hasTorches = false,
+		hasNeonTrim = false,
+		hasElectricFence = true,
+		hasSearchlights = false,
+		hasRuneCrystals = false,
+		hasHologramBarrier = false,
+		hasCitadelGoldTrim = false,
+	},
+	{
+		tier = 7,
+		prefabName = "PenFence_Lv7",
+		wallHeight = 11.5,
+		gateStyle = "OpenTop",
+		gateClearanceY = nil,
+		hasTorches = false,
+		hasNeonTrim = false,
+		hasElectricFence = true,
+		hasSearchlights = true,
+		hasRuneCrystals = false,
+		hasHologramBarrier = false,
+		hasCitadelGoldTrim = false,
+	},
+	{
+		tier = 8,
+		prefabName = "PenFence_Lv8",
+		wallHeight = 11.5,
+		gateStyle = "TallArch",
+		gateClearanceY = 20.0,
+		hasTorches = false,
+		hasNeonTrim = false,
+		hasElectricFence = false,
+		hasSearchlights = false,
+		hasRuneCrystals = true,
+		hasHologramBarrier = false,
+		hasCitadelGoldTrim = false,
+	},
+	{
+		tier = 9,
+		prefabName = "PenFence_Lv9",
+		wallHeight = 12.5,
+		gateStyle = "OpenTop",
+		gateClearanceY = nil,
+		hasTorches = false,
+		hasNeonTrim = false,
+		hasElectricFence = false,
+		hasSearchlights = false,
+		hasRuneCrystals = false,
+		hasHologramBarrier = true,
+		hasCitadelGoldTrim = false,
+	},
+	{
+		tier = 10,
+		prefabName = "PenFence_Lv10",
+		wallHeight = 13.5,
+		gateStyle = "TallArch",
+		gateClearanceY = 20.0,
+		hasTorches = false,
+		hasNeonTrim = false,
+		hasElectricFence = false,
+		hasSearchlights = true,
+		hasRuneCrystals = true,
+		hasHologramBarrier = true,
+		hasCitadelGoldTrim = true,
+	},
+}
 
 local function finiteOr(value: number?, fallback: number): number
 	if value ~= nil and BigNumberRules.isFinite(value) then
@@ -112,6 +287,10 @@ function PenWorldRules.defaultWanderConfig(): WanderConfig
 	return table.clone(DEFAULT_WANDER)
 end
 
+function PenWorldRules.bossWanderConfig(): WanderConfig
+	return table.clone(BOSS_WANDER)
+end
+
 function PenWorldRules.formatRemainingTime(remainingSec: number): string
 	if
 		type(remainingSec) ~= "number"
@@ -140,15 +319,17 @@ function PenWorldRules.formatRemainingTime(remainingSec: number): string
 end
 
 function PenWorldRules.resolvePenTier(penLevel: number, explicitPrefabName: string?): PenTierVisual
-	local level = math.max(1, math.floor(finiteOr(penLevel, 1)))
-	local tier = math.min(5, math.floor((level - 1) / 2) + 1)
+	local level = math.clamp(math.floor(finiteOr(penLevel, 1)), 1, PenWorldRules.MAX_PEN_VISUAL_TIER)
+	local tier = level
 	if type(explicitPrefabName) == "string" then
 		local trimmed = string.match(explicitPrefabName, "^%s*(.-)%s*$")
 		if trimmed ~= nil and trimmed ~= "" then
 			local suffix = string.match(trimmed, "_Lv(%d+)$")
 			local explicitTier = if suffix ~= nil then tonumber(suffix) else nil
 			return {
-				tier = if explicitTier ~= nil then math.clamp(explicitTier, 1, 5) else tier,
+				tier = if explicitTier ~= nil
+					then math.clamp(explicitTier, 1, PenWorldRules.MAX_PEN_VISUAL_TIER)
+					else tier,
 				prefabName = trimmed,
 			}
 		end
@@ -156,8 +337,27 @@ function PenWorldRules.resolvePenTier(penLevel: number, explicitPrefabName: stri
 	return { tier = tier, prefabName = "PenFence_Lv" .. tostring(tier) }
 end
 
+function PenWorldRules.getPenFenceTierSpec(tier: number): PenFenceTierSpec
+	local index = math.clamp(math.floor(finiteOr(tier, 1)), 1, PenWorldRules.MAX_PEN_VISUAL_TIER)
+	return table.clone(FENCE_TIER_SPECS[index])
+end
+
 function PenWorldRules.computeRoamBounds(boundsMin: Vec2, boundsMax: Vec2, wallMargin: number?): RoamBounds
 	local margin = math.max(0, finiteOr(wallMargin, 3.5))
+	local minX, maxX = shrinkAxis(finiteOr(boundsMin.x, 0), finiteOr(boundsMax.x, 0), margin)
+	local minZ, maxZ = shrinkAxis(finiteOr(boundsMin.z, 0), finiteOr(boundsMax.z, 0), margin)
+	return { minX = minX, maxX = maxX, minZ = minZ, maxZ = maxZ }
+end
+
+function PenWorldRules.computeAgentRoamBounds(
+	boundsMin: Vec2,
+	boundsMax: Vec2,
+	bodyRadius: number?,
+	wallClearance: number?
+): RoamBounds
+	local radius = math.max(0, finiteOr(bodyRadius, 1.5))
+	local clearance = math.max(0, finiteOr(wallClearance, 2.0))
+	local margin = radius + clearance
 	local minX, maxX = shrinkAxis(finiteOr(boundsMin.x, 0), finiteOr(boundsMax.x, 0), margin)
 	local minZ, maxZ = shrinkAxis(finiteOr(boundsMin.z, 0), finiteOr(boundsMax.z, 0), margin)
 	return { minX = minX, maxX = maxX, minZ = minZ, maxZ = maxZ }

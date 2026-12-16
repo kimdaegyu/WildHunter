@@ -609,6 +609,25 @@ function IdleSessionDomain.grantGold(
 	return true, nextProfile
 end
 
+-- Replaces gold. `0` and `BigNumberRules.MAX_CAP` are valid. The input profile is never mutated.
+function IdleSessionDomain.setGold(
+	profile: DataConfig.PlayerProfile,
+	amount: number
+): (boolean, DataConfig.PlayerProfile | string)
+	if
+		type(amount) ~= "number"
+		or amount ~= amount
+		or amount < 0
+		or amount >= math.huge
+		or amount > BigNumberRules.MAX_CAP
+	then
+		return false, "InvalidAmount"
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	nextProfile.gold = amount
+	return true, nextProfile
+end
+
 function IdleSessionDomain.placeEgg(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig,

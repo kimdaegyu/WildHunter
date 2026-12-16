@@ -2,6 +2,7 @@
 -- Stage-1 lobby whitebox. Clones ServerStorage.Prefabs.PlayerPlotTemplate when a Tripo
 -- prefab is present (Stage-2); otherwise builds one anchored plot and clones it 12 times.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
@@ -25,6 +26,7 @@ export type LobbyBoot = {
 }
 
 local LOBBY_FOLDER_NAME = "WildHunterLobby"
+local HIDDEN_PLOTS_NAME = "WildHunterHiddenPlots"
 local TEMPLATE_NAME = "PlayerPlotTemplate"
 local PORTAL_NAME = "Lobby_DungeonPortal"
 
@@ -43,16 +45,31 @@ local DUMMY_COLOR = Color3.fromRGB(186, 150, 96)
 local PORTAL_COLOR = Color3.fromRGB(88, 196, 255)
 local PIT_COLOR = Color3.fromRGB(18, 24, 36)
 
-local FENCE_TIERS = {
-	{ height = 6, color = Color3.fromRGB(120, 86, 54), material = Enum.Material.Wood },
-	{ height = 6.6, color = Color3.fromRGB(94, 62, 36), material = Enum.Material.WoodPlanks },
-	{ height = 7.2, color = Color3.fromRGB(72, 80, 96), material = Enum.Material.Metal },
-	{ height = 8, color = Color3.fromRGB(214, 202, 178), material = Enum.Material.Slate },
-	{ height = 8.8, color = Color3.fromRGB(46, 38, 54), material = Enum.Material.Basalt },
+local FENCE_WALL_STYLE = {
+	{ color = Color3.fromRGB(120, 86, 54), material = Enum.Material.Wood },
+	{ color = Color3.fromRGB(94, 62, 36), material = Enum.Material.WoodPlanks },
+	{ color = Color3.fromRGB(108, 106, 100), material = Enum.Material.Slate },
+	{ color = Color3.fromRGB(132, 128, 118), material = Enum.Material.Limestone },
+	{ color = Color3.fromRGB(32, 28, 36), material = Enum.Material.Basalt },
+	{ color = Color3.fromRGB(92, 100, 110), material = Enum.Material.Metal },
+	{ color = Color3.fromRGB(74, 78, 82), material = Enum.Material.DiamondPlate },
+	{ color = Color3.fromRGB(36, 28, 40), material = Enum.Material.Slate },
+	{ color = Color3.fromRGB(28, 32, 40), material = Enum.Material.Metal },
+	{ color = Color3.fromRGB(24, 22, 30), material = Enum.Material.Basalt },
 }
-local IRON_TRIM = Color3.fromRGB(78, 86, 98)
-local BONE_RUNE = Color3.fromRGB(245, 158, 11)
-local CITADEL_RUNE = Color3.fromRGB(239, 68, 68)
+local FENCE_CRIMSON = Color3.fromRGB(220, 36, 48)
+local FENCE_GOLD = Color3.fromRGB(212, 168, 64)
+local FENCE_HAZARD = Color3.fromRGB(230, 180, 24)
+local FENCE_IRON = Color3.fromRGB(48, 52, 60)
+local OPEN_GATE_PILLAR_EXTRA = {
+	[1] = 2.0,
+	[2] = 2.4,
+	[3] = 2.8,
+	[4] = 3.2,
+	[6] = 2.6,
+	[7] = 3.0,
+	[9] = 3.5,
+}
 
 local DUMMY_VISUAL_NAME = "DummyPrefabVisual"
 local DUMMY_PREFAB_ATTRIBUTE = "DummyPrefabName"
@@ -79,6 +96,8 @@ local DUMMY_WHITEBOX_ALPHA_ATTRIBUTE = "WhiteboxTransparency"
 
 local plotsBySlot: { [number]: Model } = {}
 local fencePrefabsBySlot: { [number]: boolean } = {}
+local lobbyFolder: Folder? = nil
+local hiddenPlotsFolder: Folder? = nil
 
 type PartSpec = {
 	name: string,
@@ -148,21 +167,23 @@ local function fenceGateWidth(side: number): number
 end
 
 local function buildWhiteboxFenceTier(width: number, depth: number, tier: number): Model
+	local spec = PenWorldRules.getPenFenceTierSpec(tier)
+	local style = FENCE_WALL_STYLE[spec.tier]
 	local assembly = Instance.new("Model")
 	assembly.Name = FENCE_ASSEMBLY_NAME
 	assembly.WorldPivot = CFrame.new()
 
-	local style = FENCE_TIERS[tier]
 	local halfX = width / 2
 	local halfZ = depth / 2
 	local thick = WALL_THICKNESS
-	local height = style.height
+	local height = spec.wallHeight
 	local gateWidth = fenceGateWidth(width)
 	local segment = (width - gateWidth) / 2
 	local segmentX = (gateWidth + segment) / 2
 	local edgeX = halfX - thick / 2
 	local edgeZ = halfZ - thick / 2
-	local frontZ = -edgeZ + (if tier > 1 then 0.5 else 0)
+	local frontZ = -edgeZ
+	local lightsLeft = 4
 
 	local function addFence(
 		name: string,
@@ -172,7 +193,7 @@ local function buildWhiteboxFenceTier(width: number, depth: number, tier: number
 		material: Enum.Material?,
 		canCollide: boolean?
 	): Part
-		return makePart({
+		local part = makePart({
 			name = name,
 			size = size,
 			cframe = CFrame.new(position),
@@ -181,109 +202,412 @@ local function buildWhiteboxFenceTier(width: number, depth: number, tier: number
 			parent = assembly,
 			canCollide = canCollide,
 		})
+		if canCollide == false then
+			part.CanTouch = false
+			part.CanQuery = false
+			part.CastShadow = false
+		end
+		return part
 	end
 
-	local function addWall(name: string, x: number, z: number, spanX: number, spanZ: number)
-		addFence(name, Vector3.new(spanX, height, spanZ), Vector3.new(x, height / 2, z))
-		if tier == 2 then
-			local trimSize = Vector3.new(
-				spanX + (if spanX == thick then 0.3 else 0),
-				0.32,
-				spanZ + (if spanZ == thick then 0.3 else 0)
-			)
+	local function addEmitter(parent: BasePart, name: string, rate: number, color: Color3)
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Name = name
+		emitter.Rate = rate
+		emitter.Lifetime = NumberRange.new(0.35, 0.9)
+		emitter.Speed = NumberRange.new(0.4, 2.4)
+		emitter.LightEmission = 0.7
+		emitter.Size = NumberSequence.new(0.35)
+		emitter.Color = ColorSequence.new(color)
+		emitter:SetAttribute("PenFenceVfx", true)
+		emitter:SetAttribute("BaseVfxRate", rate)
+		emitter.Parent = parent
+	end
+
+	local function addPointLight(parent: BasePart, color: Color3, brightness: number, range: number)
+		if lightsLeft <= 0 then
+			return
+		end
+		lightsLeft -= 1
+		local light = Instance.new("PointLight")
+		light.Color = color
+		light.Brightness = brightness
+		light.Range = range
+		light.Shadows = false
+		light.Parent = parent
+	end
+
+	local function addSpotLight(parent: BasePart, color: Color3)
+		if lightsLeft <= 0 then
+			return
+		end
+		lightsLeft -= 1
+		local light = Instance.new("SpotLight")
+		light.Color = color
+		light.Brightness = 2
+		light.Range = 28
+		light.Angle = 48
+		light.Face = Enum.NormalId.Bottom
+		light.Shadows = false
+		light.Parent = parent
+	end
+
+	addFence("FenceBack", Vector3.new(width, height, thick), Vector3.new(0, height / 2, edgeZ))
+	addFence("FenceLeft", Vector3.new(thick, height, depth), Vector3.new(-edgeX, height / 2, 0))
+	addFence("FenceRight", Vector3.new(thick, height, depth), Vector3.new(edgeX, height / 2, 0))
+	addFence("FenceFrontLeft", Vector3.new(segment, height, thick), Vector3.new(-segmentX, height / 2, frontZ))
+	addFence("FenceFrontRight", Vector3.new(segment, height, thick), Vector3.new(segmentX, height / 2, frontZ))
+
+	local pillarWidth = if spec.tier >= 9 then 3.4 elseif spec.tier >= 4 then 2.6 else 2.2
+	local pillarExtra = if spec.tier >= 10 then 8 elseif spec.tier >= 9 then 6.5 else 1.4
+	local pillarHeight = height + pillarExtra
+	local cornerX = halfX - pillarWidth / 2 - 0.2
+	local cornerZ = halfZ - pillarWidth / 2 - 0.2
+	local corners = {
+		Vector3.new(-cornerX, 0, -cornerZ),
+		Vector3.new(cornerX, 0, -cornerZ),
+		Vector3.new(-cornerX, 0, cornerZ),
+		Vector3.new(cornerX, 0, cornerZ),
+	}
+	for _, corner in corners do
+		local pillar = addFence(
+			"CornerPillar",
+			Vector3.new(pillarWidth, pillarHeight, pillarWidth),
+			Vector3.new(corner.X, pillarHeight / 2, corner.Z)
+		)
+		if spec.tier >= 3 then
 			addFence(
-				name .. "LowerTrim",
-				trimSize,
-				Vector3.new(x, height * 0.25, z),
-				IRON_TRIM,
-				Enum.Material.Metal,
-				false
-			)
-			addFence(
-				name .. "UpperTrim",
-				trimSize,
-				Vector3.new(x, height * 0.78, z),
-				IRON_TRIM,
-				Enum.Material.Metal,
+				"CornerCap",
+				Vector3.new(pillarWidth + 0.45, 0.5, pillarWidth + 0.45),
+				Vector3.new(corner.X, pillarHeight + 0.25, corner.Z),
+				style.color,
+				style.material,
 				false
 			)
 		end
-	end
-
-	addWall("FenceBack", 0, edgeZ, width, thick)
-	addWall("FenceLeft", -edgeX, 0, thick, depth)
-	addWall("FenceRight", edgeX, 0, thick, depth)
-	addWall("FenceFrontLeft", -segmentX, frontZ, segment, thick)
-	addWall("FenceFrontRight", segmentX, frontZ, segment, thick)
-
-	local lintelHeight = if tier >= 3 then 2.2 else 1.4
-	local lintelDepth = if tier >= 3 then 1.8 else thick
-	local lintelWidth = gateWidth + (if tier >= 3 then 2.4 else 0)
-	local lintel = addFence(
-		"FenceLintel",
-		Vector3.new(lintelWidth, lintelHeight, lintelDepth),
-		Vector3.new(0, height - lintelHeight / 2, frontZ)
-	)
-	if tier >= 3 then
-		for _, x in { -gateWidth / 2 - 0.7, gateWidth / 2 + 0.7 } do
-			addFence("GateJamb", Vector3.new(1.4, height, 1.8), Vector3.new(x, height / 2, frontZ))
+		if spec.hasTorches then
+			local torch = addFence(
+				"CornerTorch",
+				Vector3.new(0.45, 0.7, 0.45),
+				Vector3.new(corner.X, pillarHeight + 0.85, corner.Z),
+				FENCE_IRON,
+				Enum.Material.Metal,
+				false
+			)
+			addEmitter(torch, "TorchFlame", 8, Color3.fromRGB(255, 150, 48))
+			addPointLight(torch, Color3.fromRGB(255, 170, 70), 1.2, 14)
 		end
-	end
-
-	if tier >= 2 then
-		local pillarWidth = if tier == 2 then 2.2 elseif tier == 3 then 3.2 elseif tier == 4 then 2.8 else 4
-		local pillarHeight = height + (if tier >= 3 then 1.6 else 0.6)
-		local cornerX = halfX - pillarWidth / 2 - 0.28
-		local cornerZ = halfZ - pillarWidth / 2 - 0.28
-		for _, x in { -cornerX, cornerX } do
-			for _, z in { -cornerZ, cornerZ } do
-				addFence(
-					"CornerPillar",
-					Vector3.new(pillarWidth, pillarHeight, pillarWidth),
-					Vector3.new(x, pillarHeight / 2, z)
-				)
-				if tier >= 3 then
-					local capWidth = pillarWidth + 0.5
-					addFence(
-						"CornerCap",
-						Vector3.new(capWidth, 0.55, capWidth),
-						Vector3.new(x, pillarHeight + 0.275, z)
-					)
-				end
-				if tier == 4 then
-					for _, face in { -1, 1 } do
-						addFence(
-							"BoneRuneInlay",
-							Vector3.new(0.35, 3.2, 0.1),
-							Vector3.new(x, pillarHeight * 0.6, z + face * (pillarWidth / 2 + 0.04)),
-							BONE_RUNE,
-							Enum.Material.Neon,
-							false
-						)
-					end
-				elseif tier == 5 then
-					for _, y in { pillarHeight * 0.45, pillarHeight * 0.8 } do
-						addFence(
-							"CitadelRuneBand",
-							Vector3.new(pillarWidth + 0.2, 0.25, pillarWidth + 0.2),
-							Vector3.new(x, y, z),
-							CITADEL_RUNE,
-							Enum.Material.Neon,
-							false
-						)
-					end
-				end
+		if spec.hasNeonTrim then
+			addFence(
+				"NeonSlit",
+				Vector3.new(0.18, pillarHeight * 0.55, 0.18),
+				Vector3.new(corner.X, pillarHeight * 0.55, corner.Z + pillarWidth / 2),
+				FENCE_CRIMSON,
+				Enum.Material.Neon,
+				false
+			)
+		end
+		if spec.hasSearchlights then
+			local lamp = addFence(
+				"Searchlight",
+				Vector3.new(1.1, 0.45, 1.1),
+				Vector3.new(corner.X, pillarHeight + 0.7, corner.Z),
+				FENCE_IRON,
+				Enum.Material.Metal,
+				false
+			)
+			addSpotLight(lamp, FENCE_CRIMSON)
+			addFence(
+				"SearchlightCone",
+				Vector3.new(1.6, 3.2, 1.6),
+				Vector3.new(corner.X, pillarHeight - 1.2, corner.Z),
+				FENCE_CRIMSON,
+				Enum.Material.Neon,
+				false
+			).Transparency =
+				0.72
+		end
+		if spec.hasRuneCrystals then
+			local crystal = addFence(
+				"RuneCrystal",
+				Vector3.new(0.9, 2.4, 0.9),
+				Vector3.new(corner.X, pillarHeight + 1.8, corner.Z),
+				FENCE_CRIMSON,
+				Enum.Material.Neon,
+				false
+			)
+			crystal.Transparency = 0.12
+			addEmitter(crystal, "ArcaneSpark", 6, FENCE_CRIMSON)
+			if not spec.hasSearchlights then
+				addPointLight(crystal, FENCE_CRIMSON, 1.3, 16)
 			end
 		end
+		if spec.tier == 6 then
+			local beacon = addFence(
+				"Beacon",
+				Vector3.new(0.55, 0.55, 0.55),
+				Vector3.new(corner.X, pillarHeight + 0.7, corner.Z),
+				FENCE_CRIMSON,
+				Enum.Material.Neon,
+				false
+			)
+			addPointLight(beacon, FENCE_CRIMSON, 1.1, 12)
+		end
+		if spec.hasCitadelGoldTrim then
+			addFence(
+				"GoldBand",
+				Vector3.new(pillarWidth + 0.2, 0.28, pillarWidth + 0.2),
+				Vector3.new(corner.X, pillarHeight * 0.72, corner.Z),
+				FENCE_GOLD,
+				Enum.Material.Neon,
+				false
+			)
+		end
+		pillar.Name = "CornerPillar"
 	end
 
-	if tier == 5 then
-		local light = Instance.new("PointLight")
-		light.Color = CITADEL_RUNE
-		light.Brightness = 1.4
-		light.Range = 18
-		light.Shadows = false
-		light.Parent = lintel
+	if spec.gateStyle == "OpenTop" then
+		local extra = OPEN_GATE_PILLAR_EXTRA[spec.tier] or 2.5
+		local gateHeight = height + extra
+		local gateWidthStuds = if spec.tier >= 7 then 2.2 else 1.6
+		local leftX = -(gateWidth / 2 + gateWidthStuds / 2)
+		local rightX = gateWidth / 2 + gateWidthStuds / 2
+		addFence(
+			"GatePillarLeft",
+			Vector3.new(gateWidthStuds, gateHeight, gateWidthStuds),
+			Vector3.new(leftX, gateHeight / 2, frontZ)
+		)
+		addFence(
+			"GatePillarRight",
+			Vector3.new(gateWidthStuds, gateHeight, gateWidthStuds),
+			Vector3.new(rightX, gateHeight / 2, frontZ)
+		)
+		addFence(
+			"GateCap",
+			Vector3.new(gateWidthStuds + 0.4, 0.4, gateWidthStuds + 0.4),
+			Vector3.new(leftX, gateHeight + 0.2, frontZ),
+			style.color,
+			style.material,
+			false
+		)
+		addFence(
+			"GateCap",
+			Vector3.new(gateWidthStuds + 0.4, 0.4, gateWidthStuds + 0.4),
+			Vector3.new(rightX, gateHeight + 0.2, frontZ),
+			style.color,
+			style.material,
+			false
+		)
+		if spec.tier == 4 then
+			local brazier = addFence(
+				"EntryBrazier",
+				Vector3.new(1.1, 0.45, 1.1),
+				Vector3.new(leftX, gateHeight + 0.7, frontZ),
+				FENCE_IRON,
+				Enum.Material.Metal,
+				false
+			)
+			addEmitter(brazier, "BrazierFlame", 7, Color3.fromRGB(255, 140, 40))
+			addPointLight(brazier, Color3.fromRGB(255, 150, 60), 1.1, 12)
+		end
+	else
+		local jambHeight = 22.5
+		local jambWidth = 2.2
+		local lintelHeight = 2.5
+		addFence(
+			"GateJamb",
+			Vector3.new(jambWidth, jambHeight, 2.2),
+			Vector3.new(-(gateWidth / 2 + jambWidth / 2), jambHeight / 2, frontZ)
+		)
+		addFence(
+			"GateJamb",
+			Vector3.new(jambWidth, jambHeight, 2.2),
+			Vector3.new(gateWidth / 2 + jambWidth / 2, jambHeight / 2, frontZ)
+		)
+		local lintel = addFence(
+			"FenceLintel",
+			Vector3.new(gateWidth + jambWidth * 2, lintelHeight, 2.4),
+			Vector3.new(0, PenWorldRules.GATE_MIN_CLEARANCE_STUDS + lintelHeight / 2, frontZ),
+			if spec.hasCitadelGoldTrim then FENCE_GOLD else style.color,
+			if spec.hasCitadelGoldTrim then Enum.Material.Metal else style.material,
+			false
+		)
+		addFence(
+			"ArchCrown",
+			Vector3.new(gateWidth + jambWidth, 1.2, 1.6),
+			Vector3.new(0, PenWorldRules.GATE_MIN_CLEARANCE_STUDS + lintelHeight + 0.7, frontZ),
+			if spec.hasCitadelGoldTrim then FENCE_GOLD else FENCE_CRIMSON,
+			Enum.Material.Neon,
+			false
+		)
+		if spec.hasNeonTrim then
+			addPointLight(lintel, FENCE_CRIMSON, 1.4, 18)
+		end
+		if spec.hasRuneCrystals then
+			addEmitter(lintel, "PortalAura", 5, FENCE_CRIMSON)
+		end
+		if spec.hasCitadelGoldTrim then
+			addEmitter(lintel, "GoldSpark", 8, FENCE_GOLD)
+		end
+	end
+
+	if spec.tier <= 2 then
+		for _, y in { height * 0.35, height * 0.72 } do
+			addFence(
+				"TimberRail",
+				Vector3.new(width, 0.32, thick + 0.25),
+				Vector3.new(0, y, edgeZ),
+				style.color,
+				Enum.Material.Wood,
+				false
+			)
+			addFence(
+				"TimberRail",
+				Vector3.new(thick + 0.25, 0.32, depth),
+				Vector3.new(-edgeX, y, 0),
+				style.color,
+				Enum.Material.Wood,
+				false
+			)
+			addFence(
+				"TimberRail",
+				Vector3.new(thick + 0.25, 0.32, depth),
+				Vector3.new(edgeX, y, 0),
+				style.color,
+				Enum.Material.Wood,
+				false
+			)
+		end
+	end
+	if spec.tier == 2 then
+		addFence(
+			"CrossBrace",
+			Vector3.new(0.35, height * 0.7, thick + 0.2),
+			Vector3.new(-width * 0.22, height * 0.5, edgeZ),
+			style.color,
+			Enum.Material.Wood,
+			false
+		)
+		addFence(
+			"CrossBrace",
+			Vector3.new(0.35, height * 0.7, thick + 0.2),
+			Vector3.new(width * 0.22, height * 0.5, edgeZ),
+			style.color,
+			Enum.Material.Wood,
+			false
+		)
+	end
+	if spec.tier == 3 then
+		addFence(
+			"StoneCurb",
+			Vector3.new(width, 1.1, thick + 0.4),
+			Vector3.new(0, 0.55, edgeZ),
+			style.color,
+			Enum.Material.Slate,
+			false
+		)
+		addFence(
+			"IronRail",
+			Vector3.new(width - pillarWidth, 0.18, 0.18),
+			Vector3.new(0, height * 0.82, edgeZ),
+			FENCE_IRON,
+			Enum.Material.Metal,
+			false
+		)
+	end
+	if spec.tier == 4 then
+		local merlonSpan = math.max(4, math.floor(width / 8))
+		for index = 0, merlonSpan do
+			local x = -width / 2 + (index / merlonSpan) * width
+			addFence(
+				"Crenel",
+				Vector3.new(1.4, 0.9, thick + 0.2),
+				Vector3.new(x, height + 0.45, edgeZ),
+				style.color,
+				style.material,
+				false
+			)
+		end
+	end
+	if spec.hasElectricFence then
+		local wire = addFence(
+			"ElectricWire",
+			Vector3.new(width - pillarWidth, 0.16, 0.16),
+			Vector3.new(0, height + 0.35, edgeZ),
+			FENCE_CRIMSON,
+			Enum.Material.Neon,
+			false
+		)
+		addEmitter(wire, "ElectricSpark", 10, FENCE_CRIMSON)
+		addFence(
+			"ElectricWire",
+			Vector3.new(0.16, 0.16, depth - pillarWidth),
+			Vector3.new(-edgeX, height + 0.35, 0),
+			FENCE_CRIMSON,
+			Enum.Material.Neon,
+			false
+		)
+	end
+	if spec.tier == 7 then
+		addFence(
+			"HazardTrim",
+			Vector3.new(width, 0.35, thick + 0.15),
+			Vector3.new(0, 1.2, edgeZ),
+			FENCE_HAZARD,
+			Enum.Material.Neon,
+			false
+		)
+	end
+	if spec.hasHologramBarrier then
+		local panelHeight = 2.4
+		local panelY = height - panelHeight / 2 - 0.3
+		local hologram = addFence(
+			"HologramBarrier",
+			Vector3.new(width - pillarWidth * 2, panelHeight, 0.2),
+			Vector3.new(0, panelY, edgeZ),
+			if spec.hasCitadelGoldTrim then FENCE_GOLD else FENCE_CRIMSON,
+			Enum.Material.Neon,
+			false
+		)
+		hologram.Transparency = 0.55
+		addFence(
+			"HologramBarrier",
+			Vector3.new(0.2, panelHeight, depth - pillarWidth * 2),
+			Vector3.new(-edgeX, panelY, 0),
+			if spec.hasCitadelGoldTrim then FENCE_GOLD else FENCE_CRIMSON,
+			Enum.Material.Neon,
+			false
+		).Transparency =
+			0.55
+		addFence(
+			"HologramBarrier",
+			Vector3.new(0.2, panelHeight, depth - pillarWidth * 2),
+			Vector3.new(edgeX, panelY, 0),
+			if spec.hasCitadelGoldTrim then FENCE_GOLD else FENCE_CRIMSON,
+			Enum.Material.Neon,
+			false
+		).Transparency =
+			0.55
+	end
+	if spec.tier == 8 then
+		addFence(
+			"RuneStrip",
+			Vector3.new(width - pillarWidth, 0.22, 0.12),
+			Vector3.new(0, height * 0.62, edgeZ),
+			FENCE_CRIMSON,
+			Enum.Material.Neon,
+			false
+		)
+	end
+	if spec.tier == 9 then
+		addFence(
+			"NeonAccent",
+			Vector3.new(width - pillarWidth, 0.16, 0.12),
+			Vector3.new(0, height * 0.84, edgeZ),
+			FENCE_CRIMSON,
+			Enum.Material.Neon,
+			false
+		)
 	end
 
 	return assembly
@@ -384,10 +708,10 @@ local function buildTrainingDummy(model: Model, dummyOffset: number, lateral: nu
 	addLimb("RightHand", Vector3.new(0.45, 0.35, 0.55), Vector3.new(1.15, -0.72, 0), nil)
 	addLimb("LeftUpperLeg", Vector3.new(0.6, 1.15, 0.6), Vector3.new(-0.42, -1.05, 0), nil)
 	addLimb("LeftLowerLeg", Vector3.new(0.55, 1.05, 0.55), Vector3.new(-0.42, -2.1, 0), nil)
-	addLimb("LeftFoot", Vector3.new(0.55, 0.3, 0.9), Vector3.new(-0.42, -2.72, 0.12), nil)
+	addLimb("LeftFoot", Vector3.new(0.55, 0.3, 0.9), Vector3.new(-0.42, -2.72, -0.12), nil)
 	addLimb("RightUpperLeg", Vector3.new(0.6, 1.15, 0.6), Vector3.new(0.42, -1.05, 0), nil)
 	addLimb("RightLowerLeg", Vector3.new(0.55, 1.05, 0.55), Vector3.new(0.42, -2.1, 0), nil)
-	addLimb("RightFoot", Vector3.new(0.55, 0.3, 0.9), Vector3.new(0.42, -2.72, 0.12), nil)
+	addLimb("RightFoot", Vector3.new(0.55, 0.3, 0.9), Vector3.new(0.42, -2.72, -0.12), nil)
 
 	local function bindMotor(name: string, part0Name: string, part1Name: string)
 		local part0 = parts[part0Name]
@@ -436,7 +760,8 @@ local function buildWhiteboxTemplate(
 	config: LobbyLayoutRules.LobbyLayoutConfig,
 	eggOffsets: { LobbyLayoutRules.Vec2 },
 	autoRadius: number,
-	avatarHeightY: number
+	avatarHeightY: number,
+	dummySignHeightY: number
 ): Model
 	local model = Instance.new("Model")
 	local side = config.plotSideLength
@@ -582,6 +907,18 @@ local function buildWhiteboxTemplate(
 
 	buildTrainingDummy(model, config.dummyOffset, lateral)
 
+	-- Rectangular board above the dummy head. A 4-stud board centered at 12.5 bottoms at Y=10.5.
+	local dummySign = makePart({
+		name = "DummyUpgradeSign",
+		size = Vector3.new(6.8, 4, 0.45),
+		cframe = CFrame.new(lateral, dummySignHeightY, -config.dummyOffset),
+		color = Color3.fromRGB(20, 27, 45),
+		material = Enum.Material.SmoothPlastic,
+		parent = model,
+		canCollide = false,
+	})
+	addAttachment(dummySign, "DummyUpgradeSign", Vector3.new(0, 0, 0))
+
 	model.WorldPivot = CFrame.new(0, 0, 0)
 	return model
 end
@@ -706,6 +1043,21 @@ local function ensureFolder(parent: Instance, name: string): Instance
 		return folder
 	end
 	return existing
+end
+
+local function ensureHiddenPlotsFolder(): Folder
+	local existing = ServerStorage:FindFirstChild(HIDDEN_PLOTS_NAME)
+	if existing ~= nil and existing:IsA("Folder") then
+		existing:ClearAllChildren()
+		return existing
+	end
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = HIDDEN_PLOTS_NAME
+	folder.Parent = ServerStorage
+	return folder
 end
 
 local function ensureLobbyFolder(): Folder
@@ -855,8 +1207,18 @@ local function prepareDummyVisual(visual: Model)
 	end
 end
 
+local function faceLobbyCenter(mountPos: Vector3): CFrame
+	local target = Vector3.new(0, mountPos.Y, 0)
+	if (target - mountPos).Magnitude < 1e-3 then
+		return CFrame.new(mountPos)
+	end
+	return CFrame.lookAt(mountPos, target)
+end
+
 local function seatDummyVisual(visual: Model, mountFrame: CFrame)
-	local facing = mountFrame - mountFrame.Position
+	local rawYaw = visual:GetAttribute("FrontYawDeg")
+	local yawRad = LobbyLayoutRules.resolveDummyFrontYawRad(if type(rawYaw) == "number" then rawYaw else nil)
+	local facing = (mountFrame - mountFrame.Position) * CFrame.Angles(0, yawRad, 0)
 	visual:PivotTo(facing)
 	local boxCf, boxSize = visual:GetBoundingBox()
 	local bottom = Vector3.new(boxCf.Position.X, boxCf.Position.Y - boxSize.Y * 0.5, boxCf.Position.Z)
@@ -868,14 +1230,14 @@ local function getDummyMountFrame(plot: Model, dummy: Model): CFrame?
 	if ground ~= nil and ground:IsA("BasePart") then
 		local anchor = ground:FindFirstChild("DummyAnchor")
 		if anchor ~= nil and anchor:IsA("Attachment") then
-			return anchor.WorldCFrame
+			return faceLobbyCenter(anchor.WorldPosition)
 		end
 	end
 	local root = dummy:FindFirstChild("HumanoidRootPart")
 	if root ~= nil and root:IsA("BasePart") then
 		-- Whitebox root floats 3 studs above the ground; drop the prefab onto the plot surface.
 		local groundPoint = Vector3.new(root.Position.X, plot:GetPivot().Position.Y, root.Position.Z)
-		return CFrame.new(groundPoint) * (root.CFrame - root.Position)
+		return faceLobbyCenter(groundPoint)
 	end
 	return nil
 end
@@ -987,6 +1349,11 @@ local function alignPlotToTerrain(clone: Model, groundY: number)
 			anchor.Position = anchor.Position + Vector3.new(0, deltaY, 0)
 		end
 	end
+
+	local dummySign = clone:FindFirstChild("DummyUpgradeSign", true)
+	if dummySign ~= nil and dummySign:IsA("BasePart") then
+		dummySign.CFrame = dummySign.CFrame + Vector3.new(0, deltaY, 0)
+	end
 end
 
 local function placePlot(
@@ -995,7 +1362,8 @@ local function placePlot(
 	plot: LobbyLayoutRules.PlotTransform,
 	config: LobbyLayoutRules.LobbyLayoutConfig,
 	autoRadius: number,
-	hasTerrainFloor: boolean
+	hasTerrainFloor: boolean,
+	dummySignHeightY: number
 )
 	local side = config.plotSideLength
 	local depth = if config.plotDepth ~= nil then config.plotDepth else side
@@ -1025,6 +1393,23 @@ local function placePlot(
 			addAttachment(dummyRoot, "DummyUpgradeAnchor", Vector3.new(0, 5.4, 0))
 		end
 	end
+	local existingDummySign = clone:FindFirstChild("DummyUpgradeSign", true)
+	if existingDummySign ~= nil and existingDummySign:IsA("BasePart") then
+		local pos = existingDummySign.Position
+		existingDummySign.CFrame = CFrame.new(pos.X, dummySignHeightY, pos.Z)
+			* (existingDummySign.CFrame - existingDummySign.CFrame.Position)
+	else
+		local dummySign = makePart({
+			name = "DummyUpgradeSign",
+			size = Vector3.new(6.8, 4, 0.45),
+			cframe = CFrame.new(lateral, dummySignHeightY, -config.dummyOffset),
+			color = Color3.fromRGB(20, 27, 45),
+			material = Enum.Material.SmoothPlastic,
+			parent = clone,
+			canCollide = false,
+		})
+		addAttachment(dummySign, "DummyUpgradeSign", Vector3.new(0, 0, 0))
+	end
 	if hasTerrainFloor and ground ~= nil and ground:IsA("BasePart") then
 		ground.Transparency = 1
 		ground.CanCollide = false
@@ -1046,7 +1431,8 @@ local function placePlot(
 	groupLegacyFence(clone)
 	plotsBySlot[plot.slotIndex] = clone
 	LobbyWhiteboxAdapter.setPlotPenTier(plot.slotIndex, 1, nil)
-	clone.Parent = folder
+	local parking = hiddenPlotsFolder
+	clone.Parent = if parking ~= nil then parking else folder
 end
 
 local function findOwnerSign(plot: Model): BasePart?
@@ -1061,6 +1447,7 @@ end
 function LobbyWhiteboxAdapter.init(): LobbyBoot
 	table.clear(plotsBySlot)
 	table.clear(fencePrefabsBySlot)
+	hiddenPlotsFolder = ensureHiddenPlotsFolder()
 
 	local rows = TableData.rows("ConstDataSheet")
 	local side = readConst(rows, "LobbyPlotSideLength")
@@ -1075,8 +1462,12 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	}
 	local autoRadius = readConstOptional(rows, "DummyAutoRadiusStuds", 5)
 	local avatarHeightY = readConstOptional(rows, "LobbyOwnerAvatarHeightY", 24.75)
+	local dummySignHeightY = LobbyLayoutRules.resolveDummySignHeightY(
+		readConstOptional(rows, "LobbyDummySignHeightY", LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y)
+	)
 	local plots = LobbyLayoutRules.computeAllPlots(config)
 	local folder = ensureLobbyFolder()
+	lobbyFolder = folder
 	local hasTerrainFloor = TerrainFloorProbe.hasFloorAt(config.groundY or 0)
 	folder:SetAttribute("HasTerrainFloor", hasTerrainFloor)
 	buildPlaza(folder, config, hasTerrainFloor)
@@ -1089,13 +1480,13 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 		template = existingTemplate
 	else
 		local eggOffsets = if plots[1] ~= nil then plots[1].eggLocalOffsets else {}
-		template = buildWhiteboxTemplate(config, eggOffsets, autoRadius, avatarHeightY)
+		template = buildWhiteboxTemplate(config, eggOffsets, autoRadius, avatarHeightY, dummySignHeightY)
 		template.Name = TEMPLATE_NAME
 		template.Parent = prefabs
 	end
 
 	for _, plot in plots do
-		placePlot(template, folder, plot, config, autoRadius, hasTerrainFloor)
+		placePlot(template, folder, plot, config, autoRadius, hasTerrainFloor, dummySignHeightY)
 	end
 	folder:SetAttribute("LobbyMaxPlayers", config.maxPlayers)
 
@@ -1103,6 +1494,41 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 		folder = folder,
 		maxPlayers = config.maxPlayers,
 	}
+end
+
+local function readPlotSpan(plot: Model): (number, number)
+	local sideAttr = plot:GetAttribute("PlotSideLength")
+	local depthAttr = plot:GetAttribute("PlotDepth")
+	local side = if type(sideAttr) == "number" then sideAttr else 0
+	local depth = if type(depthAttr) == "number" then depthAttr else side
+	return side, depth
+end
+
+local function nudgeIntrudersOutOfPlot(plot: Model, ownerId: number)
+	local side, depth = readPlotSpan(plot)
+	if side <= 0 or depth <= 0 then
+		return
+	end
+	local pivot = plot:GetPivot()
+	local limitX = side / 2 + 2
+	local limitZ = depth / 2 + 2
+	local exitCf = pivot * CFrame.new(0, 3, -depth / 2 - 10)
+	for _, player in Players:GetPlayers() do
+		if player.UserId ~= ownerId then
+			local character = player.Character
+			if character ~= nil then
+				local root = character:FindFirstChild("HumanoidRootPart")
+				if root ~= nil and root:IsA("BasePart") then
+					local localPos = pivot:PointToObjectSpace(root.Position)
+					if math.abs(localPos.X) <= limitX and math.abs(localPos.Z) <= limitZ then
+						character:PivotTo(exitCf)
+						root.AssemblyLinearVelocity = Vector3.zero
+						root.AssemblyAngularVelocity = Vector3.zero
+					end
+				end
+			end
+		end
+	end
 end
 
 function LobbyWhiteboxAdapter.setPlotOwner(slotIndex: number, userId: number?, displayName: string?)
@@ -1125,45 +1551,49 @@ function LobbyWhiteboxAdapter.setPlotOwner(slotIndex: number, userId: number?, d
 	end
 	local labelText = if ownerId ~= 0 and displayName ~= nil then displayName else ""
 
-	-- Update OwnerAvatarBillboard
 	local ground = plot:FindFirstChild("PlotGround")
-	if ground == nil then
-		return
-	end
-	local anchor = ground:FindFirstChild("OwnerAvatarAnchor")
-	if anchor == nil then
-		return
-	end
-	local billboard = anchor:FindFirstChild("OwnerAvatarBillboard")
-	if billboard == nil or not billboard:IsA("BillboardGui") then
-		return
+	local anchor = if ground ~= nil then ground:FindFirstChild("OwnerAvatarAnchor") else nil
+	local billboard = if anchor ~= nil then anchor:FindFirstChild("OwnerAvatarBillboard") else nil
+	if billboard ~= nil and billboard:IsA("BillboardGui") then
+		if ownerId > 0 then
+			billboard.Enabled = true
+			local circle = billboard:FindFirstChild("AvatarCircle")
+			if circle ~= nil then
+				local image = circle:FindFirstChild("AvatarImage")
+				if image ~= nil and image:IsA("ImageLabel") then
+					image.Image = SignboardUiRules.formatAvatarHeadshotUri(ownerId)
+				end
+			end
+			local nameLabel = billboard:FindFirstChild("OwnerName")
+			if nameLabel ~= nil and nameLabel:IsA("TextLabel") then
+				nameLabel.Text = labelText
+			end
+		else
+			billboard.Enabled = false
+			local circle = billboard:FindFirstChild("AvatarCircle")
+			if circle ~= nil then
+				local image = circle:FindFirstChild("AvatarImage")
+				if image ~= nil and image:IsA("ImageLabel") then
+					image.Image = ""
+				end
+			end
+			local nameLabel = billboard:FindFirstChild("OwnerName")
+			if nameLabel ~= nil and nameLabel:IsA("TextLabel") then
+				nameLabel.Text = ""
+			end
+		end
 	end
 
 	if ownerId > 0 then
-		billboard.Enabled = true
-		local circle = billboard:FindFirstChild("AvatarCircle")
-		if circle ~= nil then
-			local image = circle:FindFirstChild("AvatarImage")
-			if image ~= nil and image:IsA("ImageLabel") then
-				image.Image = SignboardUiRules.formatAvatarHeadshotUri(ownerId)
-			end
+		local lobby = lobbyFolder
+		if lobby ~= nil and plot.Parent ~= lobby then
+			plot.Parent = lobby
 		end
-		local nameLabel = billboard:FindFirstChild("OwnerName")
-		if nameLabel ~= nil and nameLabel:IsA("TextLabel") then
-			nameLabel.Text = labelText
-		end
+		nudgeIntrudersOutOfPlot(plot, ownerId)
 	else
-		billboard.Enabled = false
-		local circle = billboard:FindFirstChild("AvatarCircle")
-		if circle ~= nil then
-			local image = circle:FindFirstChild("AvatarImage")
-			if image ~= nil and image:IsA("ImageLabel") then
-				image.Image = ""
-			end
-		end
-		local nameLabel = billboard:FindFirstChild("OwnerName")
-		if nameLabel ~= nil and nameLabel:IsA("TextLabel") then
-			nameLabel.Text = ""
+		local hidden = hiddenPlotsFolder
+		if hidden ~= nil then
+			plot.Parent = hidden
 		end
 	end
 end

@@ -86,9 +86,9 @@ return function(t: any)
 		end
 	end)
 
-	t.test("manifest has 73 unique clips with the documented group sizes", function()
+	t.test("manifest has 79 unique clips with the documented group sizes", function()
 		local clips = AnimationContractRules.defaultZone1Clips()
-		assert.equal(#clips, 77)
+		assert.equal(#clips, 79)
 		local seen: { [string]: boolean } = {}
 		for _, clip in ipairs(clips) do
 			assert.falsy(seen[clip], "duplicate " .. clip)
@@ -103,12 +103,14 @@ return function(t: any)
 			"Boss_AshWyvern_HitFlinch",
 			"Boss_AshWyvern_PartBreak",
 			"Boss_AshWyvern_Death",
+			"Boss_Pen_Idle",
+			"Boss_Pen_Walk",
 		}) do
 			assert.truthy(seen[clip], clip)
 		end
 		-- Callers may mutate the returned list without poisoning the next call.
 		table.insert(clips, "Extra")
-		assert.equal(#AnimationContractRules.defaultZone1Clips(), 77)
+		assert.equal(#AnimationContractRules.defaultZone1Clips(), 79)
 	end)
 
 	t.test("all 14 standard markers parse to their own kind", function()
@@ -494,7 +496,7 @@ return function(t: any)
 
 		local all = AnimationContractRules.validateClipRegistry({}, AnimationContractRules.defaultZone1Clips())
 		assert.falsy(all.valid)
-		assert.equal(#all.missing, 77)
+		assert.equal(#all.missing, 79)
 	end)
 
 	t.test("non-finite numbers never leak into marker stages", function()
@@ -519,5 +521,38 @@ return function(t: any)
 		assert.equal(AnimationContractRules.computeAttackSpeedCurveMult("Staff", 0.2, 0.18, 0.30, 0.54), 1)
 		assert.equal(AnimationContractRules.computeAttackSpeedCurveMult("Greatsword", NAN, 0.34, 0.54, 1.02), 1)
 		assert.equal(AnimationContractRules.computeAttackSpeedCurveMult("Greatsword", 0.2, 0.54, 0.34, 1.02), 1)
+	end)
+
+	t.test("resolvePenCompanionClips prefers upright boss clips and keeps field order", function()
+		local function contains(clips: { string }, name: string): boolean
+			for _, clip in clips do
+				if clip == name then
+					return true
+				end
+			end
+			return false
+		end
+		local walking = AnimationContractRules.resolvePenCompanionClips("Stage1/Boss", true, true)
+		local standing = AnimationContractRules.resolvePenCompanionClips("Stage1/Boss", true, false)
+		assert.deepEqual(walking, { "Boss_Pen_Walk", "Mob_R15_Move" })
+		assert.deepEqual(standing, { "Boss_Pen_Idle", "Mob_R15_Idle" })
+		assert.falsy(contains(walking, "Boss_AshWyvern_Walk"))
+		assert.falsy(contains(standing, "Boss_AshWyvern_Idle"))
+		assert.deepEqual(AnimationContractRules.resolvePenCompanionClips("Boss_FrostWyrm", true, true), {
+			"Boss_Pen_Walk",
+			"Mob_R15_Move",
+		})
+		assert.deepEqual(AnimationContractRules.resolvePenCompanionClips("Boss_FrostWyrm", true, false), {
+			"Boss_Pen_Idle",
+			"Mob_R15_Idle",
+		})
+		assert.deepEqual(AnimationContractRules.resolvePenCompanionClips("Mob_MossSlime", false, true), {
+			"Mob_MossSlime_Walk",
+			"Mob_R15_Move",
+		})
+		assert.deepEqual(AnimationContractRules.resolvePenCompanionClips("Mob_MossSlime", false, false), {
+			"Mob_MossSlime_Idle",
+			"Mob_R15_Idle",
+		})
 	end)
 end

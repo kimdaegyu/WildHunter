@@ -55,3 +55,4 @@ LobbyOwnerAvatarHeightY,24.75,number,Height in studs of OwnerAvatarAnchor above 
 DummyAutoOrbitSpeedDegPerSec,45,number,Clockwise angular orbit speed in degrees/sec around Training Dummy during auto-train
 DummyAutoOrbitRadiusStuds,4.5,number,Common orbit radius in studs around Training Dummy for all weapons during auto-train
 DummyAutoMasteryTickSec,1,number,Fixed interval in seconds for silent Mastery accrual and UI popup during auto-train
+LobbyDummySignHeightY,12.5,number,Center height in studs of DummyUpgradeSign above PlotGround (board height 4.0 -> bottom at Y=10.5)

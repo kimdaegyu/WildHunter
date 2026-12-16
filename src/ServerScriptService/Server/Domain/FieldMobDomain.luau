@@ -1490,7 +1490,13 @@ function FieldMobDomain.rollMonsterDrops(
 	local droppedEggIds: { number } = {}
 	local droppedItems: { ItemDrop } = {}
 	local eggChance = monster.eggDropChance
-	if monster.eggDropId ~= nil and isFinite(eggChance) and eggChance > 0 and rng() < eggChance then
+	if
+		monster.isBoss == true
+		and monster.eggDropId ~= nil
+		and isFinite(eggChance)
+		and eggChance > 0
+		and rng() < eggChance
+	then
 		table.insert(droppedEggIds, monster.eggDropId)
 	end
 	local matDrops = monster.matDrops

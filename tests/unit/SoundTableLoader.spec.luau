@@ -33,6 +33,7 @@ local REQUIRED_KEYS = {
 	"BossSlam",
 	"BossRoar",
 	"Footstep",
+	"DummyHit",
 	"Common",
 }
 
@@ -421,7 +422,7 @@ return function(t: any)
 			assert.equal(row.Enabled, true)
 		end
 
-		for _, soundKey in { "BossSwing", "BossSlam", "BossRoar", "Footstep" } do
+		for _, soundKey in { "BossSwing", "BossSlam", "BossRoar", "Footstep", "DummyHit" } do
 			local row = SoundTableLoader.resolve(catalog, soundKey)
 			if row == nil then
 				error("missing sound key " .. soundKey)

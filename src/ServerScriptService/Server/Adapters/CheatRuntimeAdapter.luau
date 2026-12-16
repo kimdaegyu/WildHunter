@@ -22,6 +22,7 @@ export type CheatResult = {
 	code: string,
 	deal: number?,
 	take: number?,
+	gold: number?,
 }
 
 local started = false
@@ -108,6 +109,24 @@ local function runResetAccountData(player: Player, param1: unknown, param2: unkn
 	return { cheatId = "ResetAccountData", ok = true, code = "ResetDone" }
 end
 
+local function runSetGold(player: Player, param1: unknown, param2: unknown): CheatResult
+	local valid, reason, spec = CheatRules.parseSetGold(param1, param2)
+	if not valid or spec == nil then
+		return { cheatId = "SetGold", ok = false, code = reason or "InvalidParam" }
+	end
+	local applied = if spec.mode == "Add"
+		then IdleLoopAdapter.grantGold(player.UserId, spec.amount)
+		else IdleLoopAdapter.setGold(player.UserId, spec.amount)
+	if applied ~= true then
+		return { cheatId = "SetGold", ok = false, code = "Failed" }
+	end
+	local profile = IdleLoopAdapter.getProfile(player.UserId)
+	if profile == nil then
+		return { cheatId = "SetGold", ok = false, code = "Failed" }
+	end
+	return { cheatId = "SetGold", ok = true, code = "GoldSet", gold = profile.gold }
+end
+
 local function runZeroDamage(player: Player, param1: unknown, param2: unknown): CheatResult
 	local valid, reason, spec = CheatRules.parseZeroDamage(param1, param2)
 	if not valid or spec == nil then
@@ -137,8 +156,12 @@ local function onCheatAction(player: Player, cheatId: unknown, param1: unknown, 
 	local ok, result = pcall(function(): CheatResult
 		if def.id == "ResetAccountData" then
 			return runResetAccountData(player, param1, param2)
+		elseif def.id == "SetGold" then
+			return runSetGold(player, param1, param2)
+		elseif def.id == "ZeroDamage" then
+			return runZeroDamage(player, param1, param2)
 		end
-		return runZeroDamage(player, param1, param2)
+		return { cheatId = def.id, ok = false, code = "Failed" }
 	end)
 	if ok then
 		reply(player, result)
@@ -187,6 +210,7 @@ function CheatRuntimeAdapter.init()
 		Actions = {
 			ResetAccountData = 1.0,
 			ZeroDamage = 0.15,
+			SetGold = 0.25,
 		},
 		Capacity = 6,
 		RefillPerSecond = 3,

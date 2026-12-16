@@ -17,6 +17,7 @@ local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules
 local HunterLevelRules = require(ReplicatedStorage.Shared.Rules.HunterLevelRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
+local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
@@ -41,6 +42,7 @@ type Session = {
 	profile: DataConfig.PlayerProfile,
 	document: any?,
 	pvpEnabled: boolean,
+	dummyAutoTraining: boolean,
 	activeWeaponType: MasteryRules.WeaponType,
 	offlineEarned: number,
 	offlineElapsedSec: number,
@@ -433,6 +435,7 @@ local function buildCaptureCageVisual(
 	if clone ~= nil then
 		local primary = clone.PrimaryPart
 		if primary ~= nil then
+			clone.Name = "CaptureCage"
 			clone:PivotTo(baseCFrame * CFrame.new(0, 1.5, 0))
 			clone.Parent = hostParent
 			return primary
@@ -542,6 +545,120 @@ local function rootModelOf(part: BasePart): Model?
 	return top
 end
 
+local function cagePlateAnchor(token: BasePart): (Instance, Vector3)
+	local model = rootModelOf(token)
+	if model ~= nil then
+		local overhead = model:FindFirstChild("UI_Overhead", true)
+		if overhead ~= nil and overhead:IsA("Attachment") then
+			return overhead, Vector3.new(0, 1, 0)
+		end
+		local ok, boxCf, boxSize = pcall(model.GetBoundingBox, model)
+		if ok and typeof(boxCf) == "CFrame" and typeof(boxSize) == "Vector3" then
+			local lift = boxCf.Position.Y + boxSize.Y / 2 - token.Position.Y + 1.35
+			if lift ~= lift or lift >= math.huge or lift < 2.6 then
+				lift = 2.6
+			end
+			return token, Vector3.new(0, lift, 0)
+		end
+	end
+	return token, Vector3.new(0, 2.6, 0)
+end
+
+local function addTextConstraint(label: TextLabel, maxTextSize: number)
+	local constraint = Instance.new("UITextSizeConstraint")
+	constraint.MaxTextSize = maxTextSize
+	constraint.Parent = label
+end
+
+local function addCageCountdownPlate(
+	token: BasePart,
+	eggLabel: string,
+	readyText: string,
+	now: number,
+	placedAt: number,
+	readyAt: number
+)
+	local parent, studsOffset = cagePlateAnchor(token)
+	local remaining = readyAt - now
+	local incubating = remaining > 0
+	local progress = if incubating then math.clamp((now - placedAt) / math.max(1, readyAt - placedAt), 0, 1) else 1
+	local timerColor = if incubating then Color3.fromRGB(251, 191, 36) else Color3.fromRGB(34, 197, 94)
+	local fillColor = if incubating then Color3.fromRGB(34, 211, 238) else timerColor
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "Nameplate"
+	gui.Size = UDim2.fromScale(6.2, 2.2)
+	gui.StudsOffset = studsOffset
+	gui.MaxDistance = 90
+	gui.LightInfluence = 0
+	gui.AlwaysOnTop = false
+
+	local backdrop = Instance.new("Frame")
+	backdrop.Name = "Backdrop"
+	backdrop.Size = UDim2.fromScale(1, 1)
+	backdrop.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+	backdrop.BackgroundTransparency = 0.25
+	backdrop.BorderSizePixel = 0
+	backdrop.Parent = gui
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0.12, 0)
+	corner.Parent = backdrop
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(148, 163, 184)
+	stroke.Thickness = 1.5
+	stroke.Transparency = 0.35
+	stroke.Parent = backdrop
+
+	local nameLabel = Instance.new("TextLabel")
+	nameLabel.Name = "NameLabel"
+	nameLabel.BackgroundTransparency = 1
+	nameLabel.BorderSizePixel = 0
+	nameLabel.Position = UDim2.fromScale(0, 0)
+	nameLabel.Size = UDim2.fromScale(1, 0.42)
+	nameLabel.Font = Enum.Font.GothamBold
+	nameLabel.TextScaled = true
+	nameLabel.TextColor3 = Color3.fromRGB(241, 245, 249)
+	nameLabel.Text = eggLabel
+	nameLabel.AutoLocalize = false
+	nameLabel.Parent = backdrop
+	addTextConstraint(nameLabel, 24)
+
+	local timerLabel = Instance.new("TextLabel")
+	timerLabel.Name = "TimerLabel"
+	timerLabel.BackgroundTransparency = 1
+	timerLabel.BorderSizePixel = 0
+	timerLabel.Position = UDim2.fromScale(0, 0.42)
+	timerLabel.Size = UDim2.fromScale(1, 0.38)
+	timerLabel.Font = Enum.Font.GothamBlack
+	timerLabel.TextScaled = true
+	timerLabel.TextColor3 = timerColor
+	timerLabel.Text = if incubating then PenWorldRules.formatRemainingTime(remaining) else readyText
+	timerLabel.AutoLocalize = false
+	timerLabel.Parent = backdrop
+	addTextConstraint(timerLabel, 28)
+
+	local progressBg = Instance.new("Frame")
+	progressBg.Name = "ProgressBg"
+	progressBg.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+	progressBg.BackgroundTransparency = 0.1
+	progressBg.BorderSizePixel = 0
+	progressBg.Position = UDim2.fromScale(0.06, 0.84)
+	progressBg.Size = UDim2.fromScale(0.88, 0.14)
+	progressBg.ClipsDescendants = true
+	progressBg.Parent = backdrop
+
+	local progressFill = Instance.new("Frame")
+	progressFill.Name = "ProgressFill"
+	progressFill.BackgroundColor3 = fillColor
+	progressFill.BorderSizePixel = 0
+	progressFill.Size = UDim2.fromScale(progress, 1)
+	progressFill.Parent = progressBg
+
+	gui.Parent = parent
+end
+
 local function requireConfig(): IdleSessionDomain.IdleConfig?
 	return idleConfig
 end
@@ -563,6 +680,22 @@ local function clearCarryVisual(session: Session)
 	end
 end
 
+local function carryAnchorOf(character: Model): (BasePart?, CFrame)
+	local upper = character:FindFirstChild("UpperTorso")
+	if upper ~= nil and upper:IsA("BasePart") then
+		return upper, CFrame.new(0, 3.6, 0)
+	end
+	local torso = character:FindFirstChild("Torso")
+	if torso ~= nil and torso:IsA("BasePart") then
+		return torso, CFrame.new(0, 3.6, 0)
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root ~= nil and root:IsA("BasePart") then
+		return root, CFrame.new(0, 4.6, 0)
+	end
+	return nil, CFrame.identity
+end
+
 local function syncCarryVisual(session: Session)
 	clearCarryVisual(session)
 	local carried = session.profile.carryingCage
@@ -581,17 +714,15 @@ local function syncCarryVisual(session: Session)
 		return
 	end
 
-	local head = character:FindFirstChild("Head")
-	local useHead = head ~= nil and head:IsA("BasePart")
-	local anchor = if useHead then head else character:FindFirstChild("HumanoidRootPart")
-	if anchor == nil or not anchor:IsA("BasePart") then
+	local anchor, offset = carryAnchorOf(character)
+	if anchor == nil then
 		-- CharacterAdded can fire before the rig's parts are available.
 		session.carryAnchorConn = character.ChildAdded:Connect(function(child)
 			if
 				not session.closed
 				and player.Character == character
 				and child:IsA("BasePart")
-				and (child.Name == "Head" or child.Name == "HumanoidRootPart")
+				and (child.Name == "UpperTorso" or child.Name == "Torso" or child.Name == "HumanoidRootPart")
 			then
 				syncCarryVisual(session)
 			end
@@ -608,7 +739,6 @@ local function syncCarryVisual(session: Session)
 	end
 	model.Name = "CarriedCaptureCage"
 	model:ScaleTo(0.65)
-	local offset = CFrame.new(0, if useHead then 2.4 else 4.2, 0)
 	local target = anchor.CFrame * offset
 	model:PivotTo(target)
 	-- Authored prefabs align their CarryGrip to the overhead carry point; whitebox cages pivot on their core.
@@ -669,6 +799,9 @@ local function commitProfile(session: Session, nextProfile: DataConfig.PlayerPro
 	end
 	local previousCarry = previousProfile.carryingCage
 	local nextCarry = nextProfile.carryingCage
+	if nextCarry ~= nil then
+		session.dummyAutoTraining = false
+	end
 	local previousUid = if previousCarry ~= nil then previousCarry.uid else nil
 	local nextUid = if nextCarry ~= nil then nextCarry.uid else nil
 	local reason = entryBlockReason(nextProfile)
@@ -864,6 +997,9 @@ local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType, a
 		IdleSessionDomain.hitDummy(session.profile, config, weaponType, idleBonuses(session.userId))
 	if hitOk and type(nextProfile) == "table" then
 		session.activeWeaponType = weaponType
+		if autoTrain == true then
+			session.dummyAutoTraining = true
+		end
 		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
 	end
 end
@@ -1145,9 +1281,17 @@ refreshVisuals = function(session: Session, now: number)
 			token:SetAttribute("EggId", egg.eggId)
 			token:SetAttribute("CageSlotIndex", slotNumber)
 			token:SetAttribute("EggNameKey", eggNames[egg.eggId] or "")
+			token:SetAttribute("HatchPlacedAt", egg.placedAt)
 			token:SetAttribute("HatchReadyAt", egg.hatchReadyAt)
 			token:SetAttribute("IsCageReady", ready)
-			addNameplate(token, eggLabel, Vector3.new(0, 2.3, 0), 80)
+			addCageCountdownPlate(
+				token,
+				eggLabel,
+				textFor(player, LocalizationKeys.Common_Ready),
+				now,
+				egg.placedAt,
+				egg.hatchReadyAt
+			)
 			parentCageModel(token, folder)
 			if ready then
 				attachHatchPrompt(session, token, egg.uid, objectText)
@@ -1244,6 +1388,7 @@ local function finalize(session: Session)
 	if session.closed then
 		return
 	end
+	session.dummyAutoTraining = false
 	session.closed = true
 	if session.characterConn ~= nil then
 		session.characterConn:Disconnect()
@@ -1429,6 +1574,7 @@ local function onPlayerAdded(player: Player)
 		profile = profile,
 		document = document,
 		pvpEnabled = slotState.pvpEnabledByUser[player.UserId] == true,
+		dummyAutoTraining = false,
 		activeWeaponType = DEFAULT_WEAPON,
 		offlineEarned = 0,
 		offlineElapsedSec = 0,
@@ -1455,6 +1601,7 @@ local function onPlayerAdded(player: Player)
 		if session.closed then
 			return
 		end
+		session.dummyAutoTraining = false
 		syncCarryVisual(session)
 		teleportToLobbySpawn(player)
 	end)
@@ -1530,6 +1677,49 @@ local function readWeapon(value: unknown): MasteryRules.WeaponType?
 	return value :: MasteryRules.WeaponType
 end
 
+local function isNearOwnDummy(session: Session, padding: number): boolean
+	local player = session.player
+	if player.Parent == nil then
+		return false
+	end
+	local character = player.Character
+	if character == nil then
+		return false
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return false
+	end
+	local slotIndex = session.slotIndex
+	if slotIndex == nil then
+		return false
+	end
+	local plot = LobbyWhiteboxAdapter.getPlot(slotIndex)
+	if plot == nil then
+		return false
+	end
+	local dummy = findNamed(plot, "TrainingDummy")
+	if dummy == nil then
+		return false
+	end
+	local dummyRoot = dummy.PrimaryPart or dummy:FindFirstChild("Body")
+	if dummyRoot == nil or not dummyRoot:IsA("BasePart") then
+		return false
+	end
+	local config = requireConfig()
+	local fallbackRadius = if config ~= nil then config.dummyAuto.autoRadiusStuds else 5
+	local dummyRadius = plot:GetAttribute("DummyAutoRadius")
+	local radius = if type(dummyRadius) == "number"
+			and dummyRadius == dummyRadius
+			and dummyRadius > 0
+		then dummyRadius
+		else fallbackRadius
+	local dx = root.Position.X - dummyRoot.Position.X
+	local dz = root.Position.Z - dummyRoot.Position.Z
+	local limit = radius + padding
+	return dx * dx + dz * dz <= limit * limit
+end
+
 local function applyRemote(session: Session, action: string, payload: { [string]: any })
 	local feedback: ActionFeedback? = nil
 	if action == "PlaceStarterEgg" then
@@ -1588,6 +1778,13 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		end
 		local autoTrain = payload.autoTrain == true
 		hitDummy(session, weaponType, autoTrain)
+	elseif action == "SetDummyAutoTrain" then
+		local active = payload.active == true
+		if not active then
+			session.dummyAutoTraining = false
+		elseif session.profile.carryingCage == nil and isNearOwnDummy(session, 4) then
+			session.dummyAutoTraining = true
+		end
 	elseif action == "TogglePvp" then
 		local enabled = not session.pvpEnabled
 		local ok = true
@@ -1626,6 +1823,7 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		session.offlineEarned = 0
 		session.offlineElapsedSec = 0
 	elseif action == "ExitDummyTrain" then
+		session.dummyAutoTraining = false
 		if session.profile.carryingCage ~= nil then
 			return
 		end
@@ -1890,6 +2088,7 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			DismantleMonsters = 0.25,
 			DismantleMonstersByGrade = 0.35,
 			ExitDummyTrain = 0.25,
+			SetDummyAutoTrain = 0.15,
 			AckOfflineReward = 0.25,
 			PlaceCarriedCage = 0.25,
 			StoreCarriedCage = 0.25,
@@ -1988,6 +2187,7 @@ end
 export type CombatBridge = {
 	weaponType: MasteryRules.WeaponType,
 	pvpEnabled: boolean,
+	dummyAutoTraining: boolean,
 	slotIndex: number?,
 }
 
@@ -1999,6 +2199,7 @@ function IdleLoopAdapter.getCombatBridge(userId: number): CombatBridge?
 	return {
 		weaponType = session.activeWeaponType,
 		pvpEnabled = session.pvpEnabled,
+		dummyAutoTraining = session.dummyAutoTraining == true,
 		slotIndex = session.slotIndex,
 	}
 end
@@ -2061,6 +2262,14 @@ end
 function IdleLoopAdapter.isCarryingCage(userId: number): boolean
 	local session = sessions[userId]
 	return session ~= nil and not session.closed and session.profile.carryingCage ~= nil
+end
+
+function IdleLoopAdapter.clearDummyAutoTraining(userId: number)
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return
+	end
+	session.dummyAutoTraining = false
 end
 
 function IdleLoopAdapter.startCarryCage(userId: number, eggId: number, sourceFloor: number): boolean
@@ -2205,6 +2414,20 @@ function IdleLoopAdapter.grantGold(userId: number, amount: number): boolean
 	end
 	local granted, nextOrReason = IdleSessionDomain.grantGold(session.profile, amount)
 	if not granted or type(nextOrReason) ~= "table" then
+		return false
+	end
+	commitProfile(session, nextOrReason)
+	pushState(session)
+	return true
+end
+
+function IdleLoopAdapter.setGold(userId: number, amount: number): boolean
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return false
+	end
+	local replaced, nextOrReason = IdleSessionDomain.setGold(session.profile, amount)
+	if not replaced or type(nextOrReason) ~= "table" then
 		return false
 	end
 	commitProfile(session, nextOrReason)

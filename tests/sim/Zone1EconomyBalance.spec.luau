@@ -323,7 +323,7 @@ return function(t: any)
 		end
 		local idle = loadIdle(legacyFacilities)
 		assert.equal(idle.pen.penLevels[1].penPrefabName, nil)
-		assert.equal(idle.pen.penLevels[2].penPrefabName, "PenFence_Lv1")
+		assert.equal(idle.pen.penLevels[2].penPrefabName, "PenFence_Lv2")
 	end)
 
 	t.test("simulates the 5, 15, and 30 minute Zone 1 hunt and tame loop", function()

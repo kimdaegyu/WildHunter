@@ -544,7 +544,7 @@ return function(t: any)
 		assert.equal(failed.killedCount, 1)
 		assert.equal(failed.totalHunterExp, 15)
 		assert.equal(#failed.droppedEggIds, 0)
-		assert.equal(#failed.droppedItems, 0)
+		assert.deepEqual(failed.droppedItems, { { itemId = 101, count = 2 } })
 		assert.equal(findMob(failed.nextSwarm, 1).state, "Dead")
 		assert.equal(findMob(failed.nextSwarm, 1).respawnAt, 85)
 		assert.equal(findMob(failed.nextSwarm, 1).hp, 0)
@@ -565,8 +565,8 @@ return function(t: any)
 		assert.equal(rewarded.totalHpLost, findMob(moss, 1).hp)
 		assert.truthy(rewarded.hits[1].killed)
 		assert.equal(rewarded.totalHunterExp, 15)
-		assert.deepEqual(rewarded.droppedEggIds, { 501 })
-		assert.deepEqual(rewarded.droppedItems, { { itemId = 101, count = 2 } })
+		assert.deepEqual(rewarded.droppedEggIds, {})
+		assert.deepEqual(rewarded.droppedItems, { { itemId = 101, count = 1 } })
 
 		local boars = isolate(swarm, { 11, 12 }, 0, 50)
 		local looted = FieldMobDomain.applyPlayerCleave(boars, floorCfg, data, {
@@ -582,10 +582,10 @@ return function(t: any)
 		}, 90, scriptedRng({ 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0 }))
 		assert.equal(looted.killedCount, 2)
 		assert.equal(looted.totalHunterExp, 56)
-		assert.deepEqual(looted.droppedEggIds, { 501, 501 })
+		assert.deepEqual(looted.droppedEggIds, {})
 		assert.deepEqual(looted.droppedItems, {
-			{ itemId = 101, count = 4 },
-			{ itemId = 102, count = 2 },
+			{ itemId = 101, count = 2 },
+			{ itemId = 102, count = 1 },
 		})
 		assert.equal(looted.hits[1].mobId, 11)
 		assert.equal(looted.hits[2].mobId, 12)
@@ -693,10 +693,16 @@ return function(t: any)
 		local high = FieldMobDomain.rollMonsterDrops(wyvern, function()
 			return 0.9375
 		end)
-		assert.equal(#high.droppedEggIds, 0)
+		assert.deepEqual(high.droppedEggIds, { 503 })
 		assert.deepEqual(high.droppedItems, {
 			{ itemId = 101, count = 8 },
 		})
+		local guaranteed = FieldMobDomain.rollMonsterDrops(wyvern, function()
+			return 0.999999
+		end)
+		assert.equal(wyvern.isBoss, true)
+		assert.equal(wyvern.eggDropChance, 1)
+		assert.deepEqual(guaranteed.droppedEggIds, { 503 })
 		assert.equal(wyvern.eggDropId, eggDropId)
 		assert.equal(wyvern.eggDropChance, eggDropChance)
 		assert.equal(wyvern.matDrops, drops)
@@ -741,6 +747,62 @@ return function(t: any)
 		assert.equal(synthetic.matDrops[2].maxCount, 4)
 		assert.equal(synthetic.matDrops[4].minCount, 3)
 		assert.equal(synthetic.matDrops[4].maxCount, 1)
+
+		local normalWithEgg = {
+			id = 901,
+			nameKey = "Test.Normal",
+			isBoss = false,
+			baseHp = 10,
+			baseDamage = 1,
+			hunterExp = 1,
+			stunThreshold = 0,
+			knockdownThreshold = 0,
+			eggDropId = 501,
+			eggDropChance = 1,
+			matDrops = {},
+			prefabName = "Test",
+		}
+		local eliteWithEgg = {
+			id = 902,
+			nameKey = "Test.Elite",
+			isBoss = false,
+			baseHp = 10,
+			baseDamage = 1,
+			hunterExp = 1,
+			stunThreshold = 0,
+			knockdownThreshold = 0,
+			eggDropId = 502,
+			eggDropChance = 0.9,
+			matDrops = {},
+			prefabName = "Test",
+		}
+		local normalRoll = FieldMobDomain.rollMonsterDrops(normalWithEgg, function()
+			return 0
+		end)
+		local eliteRoll = FieldMobDomain.rollMonsterDrops(eliteWithEgg, function()
+			return 0
+		end)
+		assert.equal(#normalRoll.droppedEggIds, 0)
+		assert.equal(#eliteRoll.droppedEggIds, 0)
+
+		local bossCage = {
+			id = 903,
+			nameKey = "Test.Boss",
+			isBoss = true,
+			baseHp = 10,
+			baseDamage = 1,
+			hunterExp = 1,
+			stunThreshold = 0,
+			knockdownThreshold = 0,
+			eggDropId = 503,
+			eggDropChance = 1,
+			matDrops = {},
+			prefabName = "Test",
+		}
+		local alwaysCage = FieldMobDomain.rollMonsterDrops(bossCage, function()
+			return 0.999999
+		end)
+		assert.deepEqual(alwaysCage.droppedEggIds, { 503 })
 	end)
 
 	t.test("records actual HP lost on overkill and sums it across hit mobs", function()

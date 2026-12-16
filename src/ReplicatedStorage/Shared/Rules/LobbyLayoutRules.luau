@@ -4,6 +4,9 @@
 
 local LobbyLayoutRules = {}
 
+LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y = 12.5
+LobbyLayoutRules.DEFAULT_DUMMY_FRONT_YAW_DEG = 180
+
 export type Vec3 = { x: number, y: number, z: number }
 export type Vec2 = { x: number, z: number }
 
@@ -285,6 +288,33 @@ function LobbyLayoutRules.canPvpDamage(state: LobbySlotState, attackerUserId: nu
 		return false
 	end
 	return state.pvpEnabledByUser[attackerUserId] == true and state.pvpEnabledByUser[targetUserId] == true
+end
+
+function LobbyLayoutRules.resolveDummySignHeightY(value: number?): number
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge or value <= -math.huge then
+		return LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y
+	end
+	return value
+end
+
+function LobbyLayoutRules.resolveDummyFrontYawRad(frontYawDeg: number?): number
+	local fallback = LobbyLayoutRules.DEFAULT_DUMMY_FRONT_YAW_DEG
+	if type(frontYawDeg) ~= "number" then
+		return math.rad(fallback)
+	end
+	return math.rad(finite(frontYawDeg, fallback))
+end
+
+function LobbyLayoutRules.shouldGripWeapon(
+	pvpEnabled: boolean,
+	isAttacking: boolean,
+	isDummyAutoTraining: boolean,
+	carryingCage: boolean
+): boolean
+	if carryingCage == true then
+		return false
+	end
+	return pvpEnabled == true or isAttacking == true or isDummyAutoTraining == true
 end
 
 function LobbyLayoutRules.getWeaponAttachmentName(pvpEnabled: boolean): "WeaponGrip" | "WeaponSheath"

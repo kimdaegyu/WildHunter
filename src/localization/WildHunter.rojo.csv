@@ -351,6 +351,11 @@ Cheat.ZeroDamage.Name,Damage Fixed to 0,,,데미지 0 고정
 Cheat.ZeroDamage.Desc,Pins damage to 0 for testing. Mode 0 = damage I deal / 1 = damage I take (also immune to CC) / 2 = both. Enable 1 = on / 0 = off.,,,테스트용으로 데미지를 0으로 고정합니다. 대상 0 = 내가 주는 데미지 / 1 = 내가 받는 데미지 (CC 면역 포함) / 2 = 둘 다. 활성화 1 = 켜기 / 0 = 끄기.
 Cheat.ZeroDamage.P1,Mode (0 deal / 1 take / 2 both),,,대상 (0 주는 / 1 받는 / 2 둘 다)
 Cheat.ZeroDamage.P2,Enable (1 on / 0 off),,,활성화 (1 켜기 / 0 끄기)
+Cheat.SetGold.Name,Set Gold,,,골드 수량 변경
+Cheat.SetGold.Desc,Sets your gold. Mode 0 = replace with this amount / 1 = add this amount. Setting allows 0. Maximum is 1e250.,,,골드를 이 수량으로 맞추거나 더합니다. 대상 0 = 설정 / 1 = 추가. 설정은 0도 됩니다. 상한은 1e250입니다.
+Cheat.SetGold.P1,Gold amount,,,골드 수량
+Cheat.SetGold.P2,Mode (0 set / 1 add),,,대상 (0 설정 / 1 추가)
+Cheat.Result.GoldSet,Gold is now {gold}.,,,현재 골드: {gold}
 Cheat.Result.ResetDone,Account data reset.,,,계정 데이터를 초기화했습니다.
 Cheat.Result.ZeroState,Zero damage - deal {deal} / take {take} (1 = on),,,데미지 0 고정 - 주는 {deal} / 받는 {take} (1 = 켜짐)
 Cheat.Result.InvalidParam,Invalid parameter.,,,파라미터가 올바르지 않습니다.

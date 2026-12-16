@@ -105,12 +105,12 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-16` *(`TASK-084` 구현 완료, 커밋 전; 마지막 커밋 `4f2ec6a`)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-084`은 워킹트리)*
-- **Latest Completed Task**: `TASK-084` (`TASK-050`~`TASK-084` 구현 완료)
-- **Next Available Task ID**: `TASK-085`
-- **Latest `verify.ps1` Result**: `PASS 582/582 (74 files)`
-- **Localization Keys**: `382 keys`
+- **Last Updated**: `2026-12-16` *(`TASK-092` 구현 완료, 커밋 전; 마지막 커밋 `4f2ec6a`)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-092`은 워킹트리)*
+- **Latest Completed Task**: `TASK-092` (`TASK-050`~`TASK-092` 구현 완료)
+- **Next Available Task ID**: `TASK-093`
+- **Latest `verify.ps1` Result**: `PASS 593/593 (74 files)`
+- **Localization Keys**: `387 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
 *(Cursor는 `TASK-050`부터 완료한 모든 티켓을 아래 표에 시간순으로 추가합니다.)*
@@ -152,6 +152,14 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-082` | `2026-12-16` | `Grok 4.7 High` | 우리 케이지 큐를 8칸으로 늘리고 `slotIndex`를 부화 전까지 고정했다. 머리 위 테이밍 시간은 클라이언트가 0.5초마다 그리고, 동료는 uid로 맞춰 부화·업그레이드 때 위치가 초기화되지 않는다. 갓 부화한 동료는 그 케이지 패드에서 나온다 | `PenIdleRules.luau`, `PenWorldRules.luau`, `DataConfig.luau`, `IdleSessionDomain.luau`, `IdleLoopAdapter.luau`, `PenWorldController.client.luau`, `ConstDataSheet.xlsx` | `PASS 582/582 (74 files)` | `uncommitted` | `PENDING` |
 | `TASK-083` | `2026-12-16` | `Grok 4.7 High` | 더미 링과 목각을 걸음면에 붙이고, Space 퇴장 후 WASD가 링으로 되돌아가지 않게 했다. 훈련 중 카메라는 더미를 보고, 업그레이드 간판은 머리 위 빌보드다. HUD 부화도 열린 케이지 패드에서 동료를 낸다 | `DummyAutoTrainRules.luau`, `LobbyWhiteboxAdapter.luau`, `IdleLoopAdapter.luau`, `LobbySignboardController.client.luau`, `CombatController.client.luau` | `PASS 582/582 (74 files)` | `uncommitted` | `PENDING` |
 | `TASK-084` | `2026-12-16` | `Grok 4.7 High` | 훈련 더미 프리팹을 `TrainingDummy_Lv1..10`으로 늘리고 레벨과 1:1로 맞췄다. 장착한 R15는 뿌리와 받침대만 고정해 피격 스핀이 `DummyPrefabVisual`의 Motor6D를 돌린다 | `PrefabContractRules.luau`, `LobbyWhiteboxAdapter.luau`, `LobbySignboardController.client.luau`, `PrefabContractRules.spec.luau` | `PASS 582/582 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-085` | `2026-12-16` | `Grok 4.7 High` | 더미 업그레이드 간판을 머리 위 3D 판 + 고정 크기 SurfaceGui로 바꿨다. 피격 스핀은 Motor6D.C0로 돌리고, 대검 등 각도를 눕혔으며, 자동 훈련 중 무기를 손에 쥔다 | `LobbyLayoutRules.luau`, `LobbyWhiteboxAdapter.luau`, `IdleLoopAdapter.luau`, `CombatRuntimeAdapter.luau`, `LobbySignboardController.client.luau`, `LobbyLayoutRules.spec.luau` | `PASS 583/583 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-086` | `2026-12-16` | `Grok 4.7 High` | 더미 피격 스핀 3단계를 곧게 세우고, 간판 글자 크기를 되돌렸으며, `LobbyDummySignHeightY=12.5`로 더미 간판을 높였다 | `DummyReactionRules.luau`, `LobbyLayoutRules.luau`, `LobbyWhiteboxAdapter.luau`, `LobbySignboardController.client.luau`, `ConstDataSheet.xlsx`, 관련 spec 2개 | `PASS 585/585 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-087` | `2026-12-16` | `Grok 4.7 High` | 등 칼집을 오른쪽으로 옮기고, 훈련 더미 정면이 로비 중심을 보게 했으며, 더미 타격음을 `DummyHit`(Id 34)로 분리했다 | `SoundDataSheet.xlsx`, `CombatFeelRules.luau`, `LobbyLayoutRules.luau`, `CombatRuntimeAdapter.luau`, `LobbyWhiteboxAdapter.luau`, `CombatController.client.luau`, 관련 spec 3개 | `PASS 587/587 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-088` | `2026-12-16` | `Grok 4.7 High` | 스튜디오 F7 치트에 골드 수량 변경을 추가했다. 대상 0은 골드를 그 수량으로 맞추고(0 허용), 대상 1은 기존 `grantGold`로 더한다. 상한은 `1e250` | `CheatRules.luau`, `IdleSessionDomain.luau`, `IdleLoopAdapter.luau`, `CheatRuntimeAdapter.luau`, `CheatController.client.luau`, `WildHunter.csv` | `PASS 589/589 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-089` | `2026-12-16` | `Grok 4.7 High` | 빈 로비 플롯을 `ServerStorage`에 숨기고, 포획 케이지 머리 위 타이머를 0.25초 카운트다운·진행 바로 고쳤다. 일반·엘리트 몹의 케이지 드랍은 0%이고 보스만 100%다 | `MonsterDataSheet.xlsx`, `FieldMobDomain.luau`, `LobbyWhiteboxAdapter.luau`, `IdleLoopAdapter.luau`, `PenWorldController.client.luau`, 관련 spec 4개 | `PASS 589/589 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-090` | `2026-12-16` | `Grok 4.7 High` | 케이지 들기를 상체 고정 양손 포즈와 `UpperTorso` 용접으로 바꿨다. 우리 보스는 1.0배 직립 피벗·발 오프셋으로 걷고, 배회 범위는 몸 반지름과 벽 여백만큼 줄어든다 | `PenWorldRules.luau`, `AnimationContractRules.luau`, `PlayerCommon.model.json`, `IdleLoopAdapter.luau`, `MobR15AnimFallback.luau`, `CombatController.client.luau`, `PenWorldController.client.luau`, 관련 spec 2개 | `PASS 592/592 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-091` | `2026-12-16` | `Grok 4.7 High` | 우리 울타리를 10단계 `PenFence_Lv1..10`으로 1:1 매핑했다. 1–4·6·7·9는 열린 문이고, 5·8·10은 하단 Y=20인 아치다. 화이트박스에 단계별 장식과 절약된 조명·파티클을 넣었다 | `FacilityUpgradeDataSheet.xlsx`, `PenWorldRules.luau`, `PrefabContractRules.luau`, `LobbyWhiteboxAdapter.luau`, `PenWorldController.client.luau`, 관련 spec 3개 | `PASS 593/593 (74 files)` | `uncommitted` | `PENDING` |
+| `TASK-092` | `2026-12-16` | `Grok 4.7 High` | 테이밍된 우리 보스가 던전 전투 걷기 대신 곧은 이족보행 `Boss_Pen_Idle` / `Boss_Pen_Walk`를 재생한다. 상체는 숙이지 않고 팔은 옆에 늘어뜨린다 | `AnimationContractRules.luau`, `Boss.model.json`, `MobR15AnimFallback.luau`, `AnimationContractRules.spec.luau` | `PASS 593/593 (74 files)` | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
@@ -236,7 +244,39 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - **[REVIEW NEEDED 2026-12-16 -> TASK-084]** 훈련 더미 프리팹이 5단계 묶음에서 `TrainingDummy_Lv1..10` 1:1로 바뀌었다. Zone 1 매니페스트는 27개에서 32개다. `PenFence_Lv1..5`와 케이지 등급은 그대로다. DataStore 스키마와 로컬라이징 키 수(`382`)는 바꾸지 않았다. `docs/ASSET_SPEC.md`는 아직 더미 5단계를 가리킬 수 있다.
   1. `resolveDummyPrefabName`은 `1..10`을 그대로 쓰고, `0` / 음수 / `NaN` / `Inf`는 `TrainingDummy_Lv1`, `11` 이상은 `TrainingDummy_Lv10`이다. 우리 울타리는 기존 2레벨당 1티어를 유지한다.
   2. 프리팹이 있으면 `{ anchored = false }`로 복제한다. `Humanoid`와 스크립트를 지우고, `Motor6D`가 있으면 `AnimationController` + `Animator`를 둔다. 뿌리와 `Post`만 고정하고 나머지 파트는 `Anchored = false`, `Massless = true`, 충돌 쿼리를 끈다. 발바닥은 `DummyAnchor` 높이에 맞춘다.
-  3. 화이트박스 `HumanoidRootPart`의 `DummyAnchor` / `DummyUpgradeAnchor`는 남긴다. 피격 스핀 클립과 `Motor6D.Transform`은 `DummyPrefabVisual`이 있으면 그 모델을 돌린다.
+  3. 화이트박스 `HumanoidRootPart`의 `DummyAnchor` / `DummyUpgradeAnchor`는 남긴다. 피격 스핀 클립과 `Motor6D.Transform`은 `DummyPrefabVisual`이 있으면 그 모델을 돌린다. (`TASK-085`가 절차 스핀을 `Motor6D.C0`로 바꿨다.)
+- **[REVIEW NEEDED 2026-12-16 -> TASK-085]** 훈련 더미 머리 위 간판·피격 스핀·등 칼집·자동 훈련 무기 그립. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `382` 그대로다. `docs/ASSET_SPEC.md` / `docs/GDD.md`는 아직 빌보드 간판과 `Motor6D.Transform` 피격 스핀을 가리킬 수 있다.
+  1. `DummyUpgradeSign`은 앵커된 파트 `6.8×4×0.45`, 중심 `(lateral, 8.6, -dummyOffset)`이다. 바닥 기둥은 없다. 터레인 `deltaY`만큼 더미와 같이 움직인다. 주인 `SurfaceGui`는 `FixedSize` `560×320`, 방문자는 `560×260`이고 줄바꿈하지 않는다. 숙련 팝업은 `+1.4`에서 시작해 `1.4`만 오른다.
+  2. 절차 피격 스핀은 `RenderStepped`에서 `Root` / `Waist` / `Neck` / `LeftShoulder` / `RightShoulder`의 `C0`만 돌린다. 클립이 재생되면 `C0`를 원래 값으로 되돌린다. 관절이 없는 `DummyPrefabVisual`은 피벗을 돌린다.
+  3. `WeaponSheath` 기본값은 `CFrame.new(0.85, 0.72, 0.72) * CFrame.Angles(0, 0, math.rad(112))`이다.
+  4. `shouldGripWeapon`은 케이지를 들면 항상 등이다. 그 외 PVP, 공격 중, 더미 자동 훈련 중 하나면 손이다. `session.dummyAutoTraining`은 저장하지 않는다. `SetDummyAutoTrain` 쿨다운은 `0.15`초이고, 켤 때는 자기 더미 `(autoRadius + 4)` 안이어야 한다. 끄기·`ExitDummyTrain`·케이지·리스폰·세션 종료가 끈다. `clearDummyAutoTraining`은 던전 입장에서 부를 수 있게 열어 두었고, 던전 어댑터는 이번 범위 밖이다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-086]** 더미 피격은 3단계 모두 허리·가슴·머리가 기울지 않고 Yaw만 돈다. 간판 글자는 `480×300` `TextScaled`로 되돌렸다. `LobbyDummySignHeightY=12.5`가 더미 간판 중심 높이다. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `382` 그대로다.
+  1. 3단계 피크는 하체 yaw `180`, 상체 yaw `360`, 팔 pitch `-120`이다. 관절 없는 `DummyPrefabVisual`도 yaw만 피벗한다.
+  2. 주인·방문 간판 모두 `CanvasSize 480×300`이고 `TextWrapped = false`는 없다. 제목/레벨/버튼 최대 글자는 `44` / `38` / `36`이다.
+  3. 저장된 `PlayerPlotTemplate`의 `DummyUpgradeSign`도 배치 때 Y만 `12.5`로 맞추고, 터레인 `deltaY`는 그대로 더한다. 판 높이 4라 바닥은 `Y=10.5`다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-087]** 등 칼집·더미 정면·더미 전용 타격음. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `382` 그대로다. `docs/DATA_SCHEMA.md` §16 전투 키 목록에 `DummyHit`가 아직 없다. `TASK-085`에 적힌 `WeaponSheath` `(0.85, 0.72, 0.72)`는 아래 값으로 바뀌었다.
+  1. `WeaponSheath` 기본값은 `CFrame.new(1.55, 0.85, 0.72) * CFrame.Angles(0, 0, math.rad(112))`이다. `WeaponGrip`은 그대로다.
+  2. 더미 마운트는 `CFrame.lookAt`으로 `(0, mountY, 0)`을 본다. `generate_avatar` 정면(`+Z`)은 `FrontYawDeg` 기본 `180`(`math.pi`)을 더해 로비 중심을 향한다. 화이트박스 발은 `Z = -0.12`다.
+  3. `SoundDataSheet` Id `34` `DummyHit`는 `Combat` / `World3D` / `rbxassetid://9118614058` / 볼륨 `0.72` / 피치 `1.35–1.52`이다. 더미 자동 훈련·로컬 예측·`targetKind = "Dummy"` 방송은 항상 이 큐를 쓴다. 치명타여도 `HitCrit`로 바꾸지 않는다. 스윙음은 그대로다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-088]** 스튜디오 전용 치트가 2종에서 3종이 됐다. DataStore 스키마는 바꾸지 않았다. 로컬라이징 `382 -> 387` keys (`Cheat.SetGold.Name/Desc/P1/P2`, `Cheat.Result.GoldSet`).
+  1. `SetGold` 파라미터 1은 골드 수량이다. 비어 있거나 숫자가 아니거나 음수·NaN·Inf·`1e250` 초과는 `InvalidParam`.
+  2. 파라미터 2 기본값은 설정(`0` / `set` / `s`)이다. `0`도 그대로 기록한다. 추가(`1` / `add` / `a`)는 0보다 큰 수량만 `grantGold`로 더한다.
+  3. 성공 코드는 `GoldSet`이고 상태 줄은 반영된 현재 골드를 보여 준다. 쿨다운은 `0.25`초. 스튜디오가 아니면 `NotAllowed`.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-089]** 빈 1F 플롯을 숨기고, 포획 케이지는 보스만 100% 떨어지게 바꿨다. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `387` 그대로다. `docs/GDD.md` / `docs/DATA_SCHEMA.md`는 아직 필드 몹 케이지 확률과 보스 `35%`를 가리킬 수 있다.
+  1. 주인 없는 `Plot_01..12`는 `ServerStorage/WildHunterHiddenPlots`에 있다. `setPlotOwner`가 `userId > 0`이면 `Workspace.WildHunterLobby`로 올리고, 울타리 발자국 안의 다른 플레이어는 정면 광장 쪽으로 민다. `0`이면 우리·더미를 1단계로 되돌리고 다시 숨긴다. `getPlot`은 부모가 어디든 같은 모델을 반환한다.
+  2. 복제된 `CaptureCage_G1..G5`의 이름은 `CaptureCage`다. 머리 위 `BillboardGui`는 `UDim2.fromScale(6.2, 2.2)`이고 이름·타이머·진행 바가 있다. `UI_Overhead`가 있으면 `StudsOffset (0, 1, 0)`이다. 클라이언트는 `0.25`초마다 `HatchPlacedAt` / `HatchReadyAt`으로 갱신한다. `TASK-082`의 `0.5`초 간격은 이 값으로 바뀌었다.
+  3. `IsBoss = FALSE`인 `1, 2, 3, 11, 12, 13`은 `EggDropId`가 비어 있고 `EggDropChance = 0`이다. `101` Ash Wyvern는 `EggDropId = 503`, `EggDropChance = 1`이다. `rollMonsterDrops`는 `isBoss == true`가 아니면 시트에 확률이 있어도 케이지를 넣지 않는다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-090]** 케이지 들기 포즈와 우리 보스 직립 배회. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `387` 그대로다. `docs/ASSET_SPEC.md` / `docs/GDD.md`는 이미 고정 들기 포즈를 가리킨다. 검증 직전 `LobbyDummySignHeightY`가 `10`으로 어긋나 있어 `TASK-086` 계약인 `12.5`로 되돌렸다.
+  1. 케이지 용접은 `Head`가 아니다. `UpperTorso` 또는 R6 `Torso`는 `(0, 3.6, 0)`, `HumanoidRootPart`는 `(0, 4.6, 0)`. 스케일은 `0.65`. `Player_CarryCage_Idle` / `Walk`의 게시 `AnimationId`는 비어 있고, Studio는 `LocalMonsterKFS`의 상체 고정 키프레임을 쓴다. 걷기 상체는 대기와 같고 다리는 `0.68`초 루프다.
+  2. 우리 보스는 `ScaleTo`하지 않는다. 피벗 오프셋을 항등으로 맞춘 뒤 원점에서 바운딩 박스를 재고, 발 오프셋과 `bodyRadius = max(1.5, max(X,Z) * 0.5 * 1.1)`을 저장한다. 리그면 루트만 고정한다. 배회 여백은 `bodyRadius + 2.5`. 보스 걷기 속도는 `3.2–5.0`, 보빙 진폭은 `0`.
+  3. `resolvePenCompanionClips`는 보스 이동에 `Boss_AshWyvern_Walk` 다음 `Mob_R15_Move`, 대기에 `Boss_AshWyvern_Idle` 다음 `Mob_R15_Idle`을 둔다. 프리팹 이름이 `Boss_`로 시작하면 그 접두 클립을 사이에 넣는다. `Boss.model.json`의 해당 `AnimationId`는 원래 비어 있다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-091]** 우리 울타리 10단계와 20스터드 출입. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `387` 그대로다. 비용·슬롯·골드 배율·부화 속도·더미 행은 그대로다. 만든 3D 메시는 `docs/prompts/CURSOR_MCP_PEN_FENCE_10TIERS.md` 쪽이다.
+  1. `Pen` 레벨 `1..10`의 `PenPrefabName`은 `PenFence_Lv1..10`이다. `resolvePenTier`와 `resolvePenFencePrefabName`은 `1..10`으로 클램프한다. 접미 `_LvN`이 있으면 그 숫자를 `1..10`으로 자른다.
+  2. 열린 문 `1, 2, 3, 4, 6, 7, 9`에는 `FenceLintel`이 없다. 아치 `5, 8, 10`은 문설주 높이 `22.5`, 인방 바닥 `Y = 20`, 인방 `CanCollide = false`다. 벽 높이는 `6.5`부터 `13.5`다.
+  3. 조명은 울타리당 최대 4개이고 `Shadows = false`다. 파티클은 `PenFenceVfx`와 `BaseVfxRate`를 가진다. 줄인 효과는 스파크를 끄고 나머지 비율을 `0.25`로 둔다. `170`스터드 밖에서는 파티클과 조명을 끈다. 업그레이드 사운드·`VFX_Facility_Upgrade`는 `PenVisualTier`가 오를 때 그대로다.
+- **[REVIEW NEEDED 2026-12-16 -> TASK-092]** 우리 보스 이동은 던전 보스 클립과 분리했다. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 수는 `387` 그대로다. `docs/ASSET_SPEC.md`는 우리 보스가 `Boss_AshWyvern_Idle` / `Walk`를 쓴다고 남아 있을 수 있다.
+  1. `resolvePenCompanionClips`의 보스는 이동 `Boss_Pen_Walk` → `Mob_R15_Move`, 대기 `Boss_Pen_Idle` → `Mob_R15_Idle`만 반환한다. `Boss_AshWyvern_Walk` / `Idle`은 우리에서 재생하지 않는다. 던전 전투 클립 목록은 그대로다.
+  2. `Boss.model.json`에 `Boss_Pen_Idle` / `Boss_Pen_Walk`의 `AnimationId`는 비어 있다. Studio 폴백은 곧은 상체(`UpperTorso` pitch `2..4`, roll `0`)와 옆구리 팔 스윙이다. `TASK-090` 3번의 우리 클립 순서는 이 값으로 바뀌었다.
 
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
@@ -275,6 +315,14 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `TASK-082`: 우리에 케이지를 8개까지 둘 수 있다. 하나 부화해도 나머지 케이지는 같은 패드에 남고, 다음 케이지는 빈 패드를 채운다. 부화 중인 케이지 위에 이름과 남은 시간이 0.5초마다 줄고, 끝나면 `Ready` / `준비 완료`가 보인다. 이미 돌아다니던 동료는 케이지 부화나 우리·더미 업그레이드 때 줄 맞추기로 되돌아가지 않는다. 방금 부화해 우리에 나온 동료만 그 케이지 앞에서 걷기 시작한다.
 - `TASK-083`: `PlayerPlotTemplate`를 지운 뒤 다시 플레이해야 링이 바닥에 붙고 땅 간판이 사라진다. 링 안으로 들어가면 카메라가 더미를 보고, Space나 터치 Jump로 나오면 플레이어를 다시 본다. 빠져나온 뒤 1초 안에는 링으로 다시 들어가지 않고, 누르고 있던 WASD가 캐릭터를 링 안으로 밀지 않아야 한다. 업그레이드 글자는 더미 머리 위에 떠 있고, 궤도 무기가 판을 뚫지 않는다. HUD에서 부화한 동료는 그 케이지 앞에서 걷기 시작한다.
 - `TASK-084`: `ServerStorage`에 `TrainingDummy_Lv1`부터 `TrainingDummy_Lv10`이 있으면 더미 레벨과 같은 모델이 바닥에 붙는다. 팔다리는 고정되지 않아 맞으면 스핀한다. 프리팹이 없으면 흰 목각이 그대로 보인다. 업그레이드해도 머리 위 간판과 카메라 기준은 흰 더미의 `HumanoidRootPart`에 남는다.
+- `TASK-085`: 더미 머리 위에 가로로 긴 남색 판이 떠 있고, 글자는 멀리서도 세 줄로 유지되며 줄바꿈되지 않는다. 맞을 때마다 목각이 눈에 띄게 한 바퀴 돈다. 등에 꽂힌 대검 끝이 땅에 닿지 않는다. 링 안에서 자동 훈련하면 무기가 손으로 오고, Space로 나오거나 케이지를 들면 다시 등으로 간다. PVP가 켜져 있으면 훈련을 끝내도 손에 남는다. 예전에 저장된 `PlayerPlotTemplate`에도 판을 붙여 두었으므로, 판만 보려면 템플릿을 지우지 않아도 된다.
+- `TASK-086`: 더미는 맞을 때 뒤로 숙여지지 않고 곧게 선 채로 돈다. 우리·더미 간판 글자는 다시 크고 굵다. 더미 간판은 이전보다 높이 떠 있고, 저장된 플롯 템플릿이 있어도 그 높이로 맞춰진다.
+- `TASK-087`: 등에 꽂힌 대검이 왼쪽 어깨 밖으로 치우치지 않고 등 한가운데에 걸쳐 있다. 훈련 더미 얼굴과 가슴판은 광장 `(0, 0, 0)`을 본다. 더미를 때리면 `HitLight`/`HitHeavy`/`HitCrit` 대신 짧은 나무 타격음(`DummyHit`)이 나고, 무기 스윙음은 그대로다. 같은 타격의 로컬 예측과 서버 방송이 겹쳐 두 번 나지 않아야 한다. 옆 플레이어는 3D 위치에서 그 소리를 듣는다.
+- `TASK-088`: Studio에서 F7 치트 패널에 `골드 수량 변경`이 세 번째 카드로 보여야 한다. 수량만 입력하고 실행하면 그 골드로 바뀌고, 대상을 `1`로 두면 그만큼 더해진다. `0`으로 설정하면 골드가 0이 된다. 음수나 빈 칸은 거절된다. 스튜디오가 아닌 곳에서는 패널이 없다.
+- `TASK-089`: 혼자 접속하면 자기 플롯만 보이고, 빈 슬롯의 울타리·더미·링·패드·간판은 없어야 한다. 다른 사람이 그 자리에 서 있으면 플롯이 나타날 때 정면 광장 밖으로 밀린다. 나가면 그 플롯이 다시 사라진다. 부화 중인 케이지 위에 이름, 남은 시간, 진행 바가 0.25초마다 줄고, 끝나면 초록 `Ready`와 가득 찬 바가 된다. 프리팹 케이지(`CaptureCage_G4` 등)도 같다. 필드 일반·엘리트 몹은 케이지를 떨어뜨리지 않고, Ash Wyvern만 매번 `503`을 떨어뜨린다. 새 플레이어는 여전히 케이지 0개로 시작한다.
+- `TASK-090`: 케이지를 들면 머리 위에서 흔들리지 않고 양팔이 고정된 채 다리만 걷는다. Studio에서는 게시된 들기 모션 대신 로컬 키프레임이 재생된다. 우리 안 보스는 눕거나 벽에 끼지 않고 1.0배로 서서 천천히 걷는다. 작은 동료는 이전처럼 패드 위에서 살짝 뜬다. 더미 간판 중심은 `12.5`다.
+- `TASK-091`: 우리를 올릴 때마다 울타리 프리팹이 `PenFence_Lv1`부터 `Lv10`까지 바뀐다. 프리팹이 없으면 화이트박스가 그 단계를 그린다. 1–4, 6, 7, 9단계는 문 위에 들보가 없고, 5·8·10단계는 바닥에서 20스터드 위에 아치가 있으며 그 아치는 충돌하지 않는다. 효과 줄이기를 켜면 스파크가 꺼지고, 멀리 있는 우리 불빛은 꺼진다.
+- `TASK-092`: 우리 안 보스는 던전에서처럼 숙이거나 발톱을 들지 않는다. 허리는 곧고, 팔은 몸 옆에 늘어뜨린 채 천천히 걷는다. 던전 Ash Wyvern 공격 모션은 그대로다. Studio에서는 `Boss_Pen_Idle` / `Boss_Pen_Walk` 키프레임이 재생되고, 라이브 ID는 `Boss.model.json`에 나중에 넣는다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

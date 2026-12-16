@@ -252,10 +252,6 @@ return function(t: any)
 		local hunterExp = 0
 		local eggCount = 0
 		local materialCount = 0
-		local allowedEggs = {
-			[moss.eggDropId] = true,
-			[boar.eggDropId] = true,
-		}
 		local damage = math.max(moss.baseHp, boar.baseHp)
 		for _cycle = 1, 8 do
 			if kills >= 20 then
@@ -280,10 +276,7 @@ return function(t: any)
 			end
 			kills += outcome.killedCount
 			hunterExp += outcome.totalHunterExp
-			for _, eggId in outcome.droppedEggIds do
-				assert.equal(allowedEggs[eggId], true)
-				eggCount += 1
-			end
+			eggCount += #outcome.droppedEggIds
 			for _, item in outcome.droppedItems do
 				assert.truthy(item.count > 0)
 				materialCount += item.count
@@ -300,7 +293,7 @@ return function(t: any)
 		assert.truthy(kills >= 20)
 		assert.truthy(hunterExp > 0)
 		assert.truthy(materialCount > 0)
-		assert.truthy(eggCount > 0)
+		assert.equal(eggCount, 0)
 		assert.deepEqual(spawned, spawnedSnapshot)
 	end)
 

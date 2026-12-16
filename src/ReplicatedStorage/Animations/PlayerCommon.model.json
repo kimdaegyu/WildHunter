@@ -54,14 +54,14 @@
       "Name": "Player_CarryCage_Idle",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://123103416655292"
+        "AnimationId": "rbxassetid://73931896669120"
       }
     },
     {
       "Name": "Player_CarryCage_Walk",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://75893084248008"
+        "AnimationId": "rbxassetid://78599123040305"
       }
     }
   ]

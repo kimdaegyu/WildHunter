@@ -118,17 +118,6 @@ local function trimmed(value: string?): string?
 	return text
 end
 
-local function sanitizeLevel(level: number): number
-	if not isFinite(level) or level < 1 then
-		return 1
-	end
-	return math.floor(level)
-end
-
-local function tierFromLevel(level: number): number
-	return math.clamp(math.floor((sanitizeLevel(level) - 1) / 2) + 1, 1, 5)
-end
-
 function PrefabContractRules.expectedManifest(): { ManifestEntry }
 	local manifest: { ManifestEntry } = {}
 	local function add(prefabName: string, category: PrefabCategory)
@@ -146,7 +135,7 @@ function PrefabContractRules.expectedManifest(): { ManifestEntry }
 	for level = 1, 10 do
 		add("TrainingDummy_Lv" .. level, "TrainingDummy")
 	end
-	for tier = 1, 5 do
+	for tier = 1, 10 do
 		add("PenFence_Lv" .. tier, "PenFence")
 	end
 	for grade = 1, 5 do
@@ -221,7 +210,8 @@ function PrefabContractRules.resolvePenFencePrefabName(penLevel: number, explici
 	if explicit ~= nil then
 		return explicit
 	end
-	return "PenFence_Lv" .. tierFromLevel(penLevel)
+	local level = if isFinite(penLevel) then math.clamp(math.floor(penLevel), 1, 10) else 1
+	return "PenFence_Lv" .. tostring(level)
 end
 
 function PrefabContractRules.resolveCagePrefabName(gradeId: number): string

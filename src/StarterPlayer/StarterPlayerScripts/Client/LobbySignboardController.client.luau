@@ -67,6 +67,15 @@ local snapshot: IdleSnapshot? = nil
 local ownedPlot: Model? = nil
 local dummyAutoConfig = DummyAutoTrainRules.defaultConfig()
 local autoState = DummyAutoTrainRules.createState()
+local lastReportedAutoTrain = false
+
+local function reportDummyAutoTrain(active: boolean)
+	if lastReportedAutoTrain == active then
+		return
+	end
+	lastReportedAutoTrain = active
+	actionEvent:FireServer("SetDummyAutoTrain", { active = active })
+end
 local connections: { RBXScriptConnection } = {}
 local cleaned = false
 local savedWalkSpeed: number? = nil
@@ -250,6 +259,7 @@ local function makeSurfaceSignboard(
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBlack
 	title.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
+	title.TextSize = 44
 	title.TextScaled = true
 	title.AutoLocalize = false
 	title.Text = Localization.getText(titleKey)
@@ -269,6 +279,7 @@ local function makeSurfaceSignboard(
 	levelLabel.BackgroundTransparency = 1
 	levelLabel.Font = Enum.Font.GothamBold
 	levelLabel.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextMuted)
+	levelLabel.TextSize = 38
 	levelLabel.TextScaled = true
 	levelLabel.AutoLocalize = false
 	levelLabel.Text = ""
@@ -287,6 +298,7 @@ local function makeSurfaceSignboard(
 	button.Size = UDim2.new(1, 0, 0, 80)
 	button.BorderSizePixel = 0
 	button.Font = Enum.Font.GothamBlack
+	button.TextSize = 36
 	button.TextScaled = true
 	button.AutoLocalize = false
 	button.Text = ""
@@ -325,132 +337,10 @@ local function makeSurfaceSignboard(
 	return gui, title, levelLabel, button
 end
 
-local function makeDummyUpgradeBillboard(): (BillboardGui, TextLabel, TextLabel, TextButton)
-	local gui = Instance.new("BillboardGui")
-	gui.Name = "DummyUpgradeGui"
-	gui.Size = UDim2.fromScale(6.6, 3.8)
-	gui.StudsOffset = Vector3.new(0, 0, 0)
-	gui.MaxDistance = 200
-	gui.LightInfluence = 0
-	gui.AlwaysOnTop = false
-	gui.Active = true
-	gui.ResetOnSpawn = false
-	gui.Enabled = false
-
-	local panel = Instance.new("Frame")
-	panel.Name = "Panel"
-	panel.Size = UDim2.fromScale(1, 1)
-	panel.BorderSizePixel = 0
-	panel.Parent = gui
-	UITheme.applyPanelStyle(panel, {
-		corner = UIThemeTokens.CORNERS.panel,
-		rimColor = UITheme.color(UIThemeTokens.COLORS.StrokeRim),
-	})
-
-	local body = Instance.new("Frame")
-	body.Name = "Body"
-	body.Size = UDim2.fromScale(1, 1)
-	body.BackgroundTransparency = 1
-	body.BorderSizePixel = 0
-	body.ZIndex = 2
-	body.Parent = panel
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 20)
-	padding.PaddingBottom = UDim.new(0, 20)
-	padding.PaddingLeft = UDim.new(0, 24)
-	padding.PaddingRight = UDim.new(0, 24)
-	padding.Parent = body
-
-	local layout = Instance.new("UIListLayout")
-	layout.FillDirection = Enum.FillDirection.Vertical
-	layout.VerticalAlignment = Enum.VerticalAlignment.Center
-	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	layout.Padding = UDim.new(0, 12)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = body
-
-	local title = Instance.new("TextLabel")
-	title.Name = "Title"
-	title.LayoutOrder = 1
-	title.Size = UDim2.new(1, 0, 0, 52)
-	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
-	title.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
-	title.TextScaled = true
-	title.AutoLocalize = false
-	title.Text = Localization.getText(LocalizationKeys.Sign_DummyUpgrade_Title)
-	title.Parent = body
-
-	local titleConstraint = Instance.new("UITextSizeConstraint")
-	titleConstraint.MaxTextSize = 44
-	titleConstraint.MinTextSize = 14
-	titleConstraint.Parent = title
-	UITheme.applyStroke(title, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
-
-	local levelLabel = Instance.new("TextLabel")
-	levelLabel.Name = "LevelLabel"
-	levelLabel.LayoutOrder = 2
-	levelLabel.Size = UDim2.new(1, 0, 0, 46)
-	levelLabel.BackgroundTransparency = 1
-	levelLabel.Font = Enum.Font.GothamBold
-	levelLabel.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextMuted)
-	levelLabel.TextScaled = true
-	levelLabel.AutoLocalize = false
-	levelLabel.Text = ""
-	levelLabel.Parent = body
-
-	local levelConstraint = Instance.new("UITextSizeConstraint")
-	levelConstraint.MaxTextSize = 38
-	levelConstraint.MinTextSize = 12
-	levelConstraint.Parent = levelLabel
-	UITheme.applyStroke(levelLabel, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
-
-	local button = Instance.new("TextButton")
-	button.Name = "UpgradeButton"
-	button.LayoutOrder = 3
-	button.Size = UDim2.new(1, 0, 0, 80)
-	button.BorderSizePixel = 0
-	button.Font = Enum.Font.GothamBlack
-	button.TextScaled = true
-	button.AutoLocalize = false
-	button.Text = ""
-	button.Active = true
-	button.Parent = body
-
-	local buttonConstraint = Instance.new("UITextSizeConstraint")
-	buttonConstraint.MaxTextSize = 36
-	buttonConstraint.MinTextSize = 12
-	buttonConstraint.Parent = button
-	UITheme.applyCorner(button, UIThemeTokens.CORNERS.button)
-	UITheme.applyStroke(button, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.outer, 0)
-
-	local lastClick = 0
-	button.Activated:Connect(function()
-		local now = os.clock()
-		if now - lastClick < 0.2 then
-			return
-		end
-		lastClick = now
-		local current = snapshot
-		if current == nil then
-			return
-		end
-		local level = finite(current.dummyLevel, 1)
-		local view = SignboardUiRules.evaluateUpgrade(level, finite(current.gold, 0), current.nextDummyCost)
-		if not view.canClick then
-			return
-		end
-		SoundManager.playCue("UiClick")
-		actionEvent:FireServer("UpgradeDummy")
-	end)
-
-	return gui, title, levelLabel, button
-end
-
 local penGui, penTitleLabel, penLevelLabel, penButton =
 	makeSurfaceSignboard("PenUpgrade", LocalizationKeys.Sign_PenUpgrade_Title, "UpgradePen")
-local dummyGui, dummyTitleLabel, dummyLevelLabel, dummyButton = makeDummyUpgradeBillboard()
+local dummyGui, dummyTitleLabel, dummyLevelLabel, dummyButton =
+	makeSurfaceSignboard("DummyUpgrade", LocalizationKeys.Sign_DummyUpgrade_Title, "UpgradeDummy")
 
 penGui.Parent = playerGui
 dummyGui.Parent = playerGui
@@ -459,7 +349,7 @@ type VisitorBoard = {
 	penGui: SurfaceGui,
 	penTitle: TextLabel,
 	penLevel: TextLabel,
-	dummyGui: BillboardGui,
+	dummyGui: SurfaceGui,
 	dummyTitle: TextLabel,
 	dummyLevel: TextLabel,
 }
@@ -518,6 +408,7 @@ local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui,
 	title.BackgroundTransparency = 1
 	title.Font = Enum.Font.GothamBlack
 	title.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
+	title.TextSize = 44
 	title.TextScaled = true
 	title.AutoLocalize = false
 	title.Text = Localization.getText(titleKey)
@@ -536,6 +427,7 @@ local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui,
 	levelLabel.BackgroundTransparency = 1
 	levelLabel.Font = Enum.Font.GothamBold
 	levelLabel.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextMuted)
+	levelLabel.TextSize = 38
 	levelLabel.TextScaled = true
 	levelLabel.AutoLocalize = false
 	levelLabel.Text = ""
@@ -550,104 +442,15 @@ local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui,
 	return gui, title, levelLabel
 end
 
-local function makeVisitorDummyBillboard(): (BillboardGui, TextLabel, TextLabel)
-	local gui = Instance.new("BillboardGui")
-	gui.Name = "DummyUpgradeVisitorGui"
-	gui.Size = UDim2.fromScale(5.6, 2.4)
-	gui.StudsOffset = Vector3.new(0, 0, 0)
-	gui.MaxDistance = 200
-	gui.LightInfluence = 0
-	gui.AlwaysOnTop = false
-	gui.Active = false
-	gui.ResetOnSpawn = false
-	gui.Enabled = false
-
-	local panel = Instance.new("Frame")
-	panel.Name = "Panel"
-	panel.Size = UDim2.fromScale(1, 1)
-	panel.BorderSizePixel = 0
-	panel.Parent = gui
-	UITheme.applyPanelStyle(panel, {
-		corner = UIThemeTokens.CORNERS.panel,
-		rimColor = UITheme.color(UIThemeTokens.COLORS.StrokeRim),
-	})
-
-	local body = Instance.new("Frame")
-	body.Name = "Body"
-	body.Size = UDim2.fromScale(1, 1)
-	body.BackgroundTransparency = 1
-	body.BorderSizePixel = 0
-	body.ZIndex = 2
-	body.Parent = panel
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 28)
-	padding.PaddingBottom = UDim.new(0, 28)
-	padding.PaddingLeft = UDim.new(0, 24)
-	padding.PaddingRight = UDim.new(0, 24)
-	padding.Parent = body
-
-	local layout = Instance.new("UIListLayout")
-	layout.FillDirection = Enum.FillDirection.Vertical
-	layout.VerticalAlignment = Enum.VerticalAlignment.Center
-	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	layout.Padding = UDim.new(0, 16)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = body
-
-	local title = Instance.new("TextLabel")
-	title.Name = "Title"
-	title.LayoutOrder = 1
-	title.Size = UDim2.new(1, 0, 0, 64)
-	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
-	title.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
-	title.TextScaled = true
-	title.AutoLocalize = false
-	title.Text = Localization.getText(LocalizationKeys.Sign_DummyUpgrade_Title)
-	title.Parent = body
-
-	local titleConstraint = Instance.new("UITextSizeConstraint")
-	titleConstraint.MaxTextSize = 44
-	titleConstraint.MinTextSize = 16
-	titleConstraint.Parent = title
-	UITheme.applyStroke(title, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
-
-	local levelLabel = Instance.new("TextLabel")
-	levelLabel.Name = "LevelLabel"
-	levelLabel.LayoutOrder = 2
-	levelLabel.Size = UDim2.new(1, 0, 0, 52)
-	levelLabel.BackgroundTransparency = 1
-	levelLabel.Font = Enum.Font.GothamBold
-	levelLabel.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextMuted)
-	levelLabel.TextScaled = true
-	levelLabel.AutoLocalize = false
-	levelLabel.Text = ""
-	levelLabel.Parent = body
-
-	local levelConstraint = Instance.new("UITextSizeConstraint")
-	levelConstraint.MaxTextSize = 38
-	levelConstraint.MinTextSize = 14
-	levelConstraint.Parent = levelLabel
-	UITheme.applyStroke(levelLabel, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
-
-	return gui, title, levelLabel
-end
-
-local function findDummyUpgradeAdornee(plot: Model): Instance?
-	local dummy = plot:FindFirstChild("TrainingDummy", true)
-	if dummy ~= nil then
-		local root = dummy:FindFirstChild("HumanoidRootPart", true)
-		if root ~= nil then
-			local anchor = root:FindFirstChild("DummyUpgradeAnchor")
-			if anchor ~= nil and anchor:IsA("Attachment") then
-				return anchor
-			end
-		end
+local function findDummyUpgradeAdornee(plot: Model): BasePart?
+	local sign = plot:FindFirstChild("DummyUpgradeSign", true)
+	if sign ~= nil and sign:IsA("BasePart") then
+		return sign
 	end
-	local legacy = plot:FindFirstChild("DummyUpgradeSign", true)
-	if legacy ~= nil and legacy:IsA("BasePart") then
-		return legacy
+	for _, descendant in plot:GetDescendants() do
+		if descendant.Name == "DummyUpgradeSign" and descendant:IsA("BasePart") then
+			return descendant
+		end
 	end
 	return nil
 end
@@ -706,7 +509,8 @@ ensureVisitor = function(plot: Model)
 		return
 	end
 	local penVisitor, penTitle, penLevel = makeVisitorSign("PenUpgrade", LocalizationKeys.Sign_PenUpgrade_Title)
-	local dummyVisitor, dummyTitle, dummyLevel = makeVisitorDummyBillboard()
+	local dummyVisitor, dummyTitle, dummyLevel =
+		makeVisitorSign("DummyUpgrade", LocalizationKeys.Sign_DummyUpgrade_Title)
 	penVisitor.Parent = playerGui
 	dummyVisitor.Parent = playerGui
 	visitorByPlot[plot] = {
@@ -1013,7 +817,7 @@ local function updatePopups(now: number)
 				popup.active = false
 				popup.part.Parent = nil
 			else
-				popup.part.Position = popup.base + Vector3.new(0, alpha * 1.6, 0)
+				popup.part.Position = popup.base + Vector3.new(0, alpha * 1.4, 0)
 				popup.label.TextTransparency = math.clamp((alpha - 0.5) / 0.5, 0, 1)
 			end
 		end
@@ -1102,6 +906,7 @@ local function stopAutoTrain()
 		player:SetAttribute("DummyAutoTraining", false)
 		dummyBanner.Visible = false
 	end
+	reportDummyAutoTrain(false)
 	local character = player.Character
 	local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
 	restoreCameraToPlayer()
@@ -1129,20 +934,112 @@ local function resolveDummyAnimTarget(dummy: Model): Model
 	return dummy
 end
 
+type DummyMotorEntry = {
+	motor: Motor6D,
+	baseC0: CFrame,
+}
+
+type DummyMotorCache = {
+	motors: { [string]: DummyMotorEntry },
+	matched: number,
+	basePivot: CFrame,
+	pivoted: boolean,
+}
+
+local dummyMotorCache: DummyMotorCache? = nil
+local dummyMotorTarget: Model? = nil
+
+local function isDummySpinJoint(name: string): boolean
+	return name == "Root" or name == "Waist" or name == "Neck" or name == "LeftShoulder" or name == "RightShoulder"
+end
+
+local function eulerForJoint(
+	pose: DummyReactionRules.DummyPoseSample,
+	jointName: string
+): DummyReactionRules.JointEulerDeg
+	if jointName == "Root" then
+		return pose.lowerTorso
+	elseif jointName == "Waist" then
+		return pose.upperTorso
+	elseif jointName == "Neck" then
+		return pose.head
+	elseif jointName == "LeftShoulder" then
+		return pose.leftUpperArm
+	end
+	return pose.rightUpperArm
+end
+
+local function releaseDummyMotorPose(cache: DummyMotorCache, animTarget: Model)
+	for _, entry in cache.motors do
+		if entry.motor.Parent ~= nil then
+			entry.motor.C0 = entry.baseC0
+		end
+	end
+	if cache.pivoted and animTarget.Parent ~= nil then
+		animTarget:PivotTo(cache.basePivot)
+		cache.pivoted = false
+	end
+end
+
+local function restoreDummyMotors()
+	local cache = dummyMotorCache
+	local target = dummyMotorTarget
+	dummyMotorCache = nil
+	dummyMotorTarget = nil
+	if cache ~= nil and target ~= nil then
+		releaseDummyMotorPose(cache, target)
+	end
+end
+
+local function ensureDummyMotors(animTarget: Model): DummyMotorCache
+	local existing = dummyMotorCache
+	if existing ~= nil and dummyMotorTarget == animTarget then
+		return existing
+	end
+	restoreDummyMotors()
+	local motors: { [string]: DummyMotorEntry } = {}
+	local matched = 0
+	for _, desc in animTarget:GetDescendants() do
+		if desc:IsA("Motor6D") and isDummySpinJoint(desc.Name) and motors[desc.Name] == nil then
+			motors[desc.Name] = {
+				motor = desc,
+				baseC0 = desc.C0,
+			}
+			matched += 1
+		end
+	end
+	local created: DummyMotorCache = {
+		motors = motors,
+		matched = matched,
+		basePivot = animTarget:GetPivot(),
+		pivoted = false,
+	}
+	dummyMotorCache = created
+	dummyMotorTarget = animTarget
+	return created
+end
+
 local function applyDummyPose(dummy: Model, pose: DummyReactionRules.DummyPoseSample)
 	local animTarget = resolveDummyAnimTarget(dummy)
-	local joints = {
-		{ name = "Root", euler = pose.lowerTorso },
-		{ name = "Waist", euler = pose.upperTorso },
-		{ name = "Neck", euler = pose.head },
-		{ name = "LeftShoulder", euler = pose.leftUpperArm },
-		{ name = "RightShoulder", euler = pose.rightUpperArm },
-	}
-	for _, joint in joints do
-		local motor = animTarget:FindFirstChild(joint.name, true)
-		if motor ~= nil and motor:IsA("Motor6D") then
-			local euler = joint.euler
-			motor.Transform = CFrame.Angles(math.rad(euler.pitch), math.rad(euler.yaw), math.rad(euler.roll))
+	if animTarget.Parent == nil then
+		restoreDummyMotors()
+		return
+	end
+	local cache = ensureDummyMotors(animTarget)
+	if reactionUsesClip then
+		releaseDummyMotorPose(cache, animTarget)
+		return
+	end
+	if cache.matched == 0 and animTarget.Name == "DummyPrefabVisual" then
+		animTarget:PivotTo(cache.basePivot * CFrame.Angles(0, math.rad(pose.upperTorso.yaw), 0))
+		cache.pivoted = true
+		return
+	end
+	for name, entry in cache.motors do
+		if entry.motor.Parent ~= nil then
+			local euler = eulerForJoint(pose, name)
+			entry.motor.C0 = entry.baseC0
+				* CFrame.Angles(math.rad(euler.pitch), math.rad(euler.yaw), math.rad(euler.roll))
 		end
 	end
 end
@@ -1185,14 +1082,14 @@ local function stepDummyReaction(dt: number)
 	end
 	local pose: DummyReactionRules.DummyPoseSample
 	reactionState, pose = DummyReactionRules.step(reactionState, dt)
-	if dummy == nil then
+	if dummy == nil or animTarget == nil or animTarget.Parent == nil then
+		restoreDummyMotors()
 		return
 	end
 	if reactionUsesClip then
+		applyDummyPose(dummy, pose)
 		if reactionState.activeStage == nil then
-			if animTarget ~= nil then
-				AnimationDriver.stop(animTarget, 0.05)
-			end
+			AnimationDriver.stop(animTarget, 0.05)
 			reactionUsesClip = false
 			applyDummyPose(dummy, pose)
 		end
@@ -1233,6 +1130,7 @@ local function triggerExit()
 	end
 
 	autoState = exitResult.state
+	reportDummyAutoTrain(false)
 	player:SetAttribute("DummyAutoTraining", false)
 	dummyBanner.Visible = false
 	setTrainingRing(false)
@@ -1365,6 +1263,7 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 
 	local result = DummyAutoTrainRules.step(autoState, playerPos, dummyPos, dt, os.clock(), dummyAutoConfig)
 	autoState = result.state
+	reportDummyAutoTrain(autoState.isTraining)
 
 	player:SetAttribute("DummyAutoTraining", autoState.isTraining)
 	dummyBanner.Visible = autoState.isTraining
@@ -1403,7 +1302,7 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 
 		for _ = 1, result.hitCount do
 			actionEvent:FireServer("HitDummy", { weaponType = weaponType, autoTrain = true })
-			showMasteryPopup(dummyRoot.Position + Vector3.new(0, 1.8, 0), masteryPerHit)
+			showMasteryPopup(dummyRoot.Position + Vector3.new(0, 1.4, 0), masteryPerHit)
 		end
 	else
 		restoreTrainingMovement(humanoid)
@@ -1420,7 +1319,7 @@ do
 	end
 end
 
-track(RunService.Heartbeat:Connect(function(dt: number)
+track(RunService.RenderStepped:Connect(function(dt: number)
 	if dt ~= dt or dt < 0 then
 		dt = 0
 	elseif dt > 0.25 then
@@ -1436,6 +1335,8 @@ local function cleanup()
 	cleaned = true
 	stopLocale()
 	stopAutoTrain()
+	reportDummyAutoTrain(false)
+	restoreDummyMotors()
 	ContextActionService:UnbindAction("WildHunterDummyAutoExit")
 	for _, connection in connections do
 		connection:Disconnect()

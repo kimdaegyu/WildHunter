@@ -36,6 +36,7 @@ local CUES = {
 	"HitLight",
 	"HitHeavy",
 	"HitCrit",
+	"DummyHit",
 	"Dodge",
 	"Evade",
 	"BossTelegraph",
@@ -235,6 +236,7 @@ return function(t: any)
 		assert.equal(seen[31], true)
 		assert.equal(seen[32], true)
 		assert.equal(seen[33], true)
+		assert.equal(seen[34], true)
 		assert.deepEqual(byCue.SwingLight, {
 			cueId = "SwingLight",
 			rowId = 27,
@@ -284,6 +286,13 @@ return function(t: any)
 			cooldownSec = 0.14,
 			volumeScale = 0.32,
 		})
+		assert.deepEqual(byCue.DummyHit, {
+			cueId = "DummyHit",
+			rowId = 34,
+			priority = 30,
+			cooldownSec = 0.06,
+			volumeScale = 0.72,
+		})
 		for _, cueId in HIT_CUES do
 			assert.truthy(byCue[cueId].cooldownSec >= 0.04, cueId)
 		end
@@ -296,6 +305,48 @@ return function(t: any)
 		assert.truthy(byCue.CageOpen.priority > byCue.Dodge.priority)
 		assert.truthy(byCue.HitLight.priority > byCue.UiClick.priority)
 		assert.equal(CombatFeelRules.getSfxPolicy("NotACue" :: any), nil)
+		assert.equal(CombatFeelRules.getSfxPolicy("DummyHit").cueId, "DummyHit")
+	end)
+
+	t.test("dummy hits always use DummyHit and other targets keep the existing impact split", function()
+		local dummyCases = {
+			{ nil, false, nil, false },
+			{ "Normal1", false, "Normal", false },
+			{ "Normal3", false, "Normal", false },
+			{ "Charge1", false, "Normal", false },
+			{ "Charge2", false, "Armored", false },
+			{ "Charge3", true, "Weak", true },
+			{ "Special", true, "Weak", true },
+			{ "Skill1", false, "Armored", true },
+		}
+		for _, case in dummyCases do
+			assert.equal(
+				CombatFeelRules.resolveHitImpactCue(
+					"Dummy",
+					case[2] :: boolean,
+					case[1] :: string?,
+					case[3] :: string?,
+					case[4] :: boolean?
+				),
+				"DummyHit"
+			)
+		end
+		assert.equal(CombatFeelRules.resolveHitImpactCue("Dummy", true, "Charge3", "Weak", true), "DummyHit")
+
+		assert.equal(CombatFeelRules.resolveHitImpactCue(nil, true, "Normal1", "Normal", false), "HitCrit")
+		assert.equal(CombatFeelRules.resolveHitImpactCue("Boss", true, "Charge3", "Weak", true), "HitCrit")
+		assert.equal(CombatFeelRules.resolveHitImpactCue("Mob", true, nil, "Armored", false), "HitCrit")
+		assert.equal(CombatFeelRules.resolveHitImpactCue(nil, false, "Normal1", "Armored", false), "HitLight")
+		assert.equal(CombatFeelRules.resolveHitImpactCue("Boss", false, "Charge3", "Armored", false), "HitLight")
+		assert.equal(CombatFeelRules.resolveHitImpactCue(nil, false, "Special", "Armored", nil), "HitLight")
+		assert.equal(CombatFeelRules.resolveHitImpactCue(nil, false, "Normal1", "Weak", false), "HitHeavy")
+		assert.equal(CombatFeelRules.resolveHitImpactCue("Mob", false, "Charge1", "Normal", false), "HitHeavy")
+		assert.equal(CombatFeelRules.resolveHitImpactCue("Boss", false, "Charge2", "Normal", false), "HitHeavy")
+		assert.equal(CombatFeelRules.resolveHitImpactCue(nil, false, "Charge3", "Normal", false), "HitHeavy")
+		assert.equal(CombatFeelRules.resolveHitImpactCue("Mob", false, "Special", "Normal", false), "HitHeavy")
+		assert.equal(CombatFeelRules.resolveHitImpactCue(nil, false, "Normal2", "Armored", true), "HitHeavy")
+		assert.equal(CombatFeelRules.resolveHitImpactCue("Boss", false, "Normal1", "Normal", false), "HitLight")
+		assert.equal(CombatFeelRules.resolveHitImpactCue(nil, false, nil, nil, nil), "HitLight")
 	end)
 
 	t.test("hit-zone hitstop differentiates Weak, Normal, Armored, and broken Armored", function()

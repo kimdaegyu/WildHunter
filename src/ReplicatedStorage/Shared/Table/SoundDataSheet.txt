@@ -26,4 +26,5 @@ Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMa
 31,BossSlam,Combat,World3D,rbxassetid://9125403433,0.95,0.88,0.96,0,0.15,2,78,20,150,0,0.1,2.2,1,보스 도약 내려찍기·지진 충격음 (ProSoundEffects Boom Impact Deep)
 32,BossRoar,Combat,World3D,rbxassetid://9118614058,0.9,0.68,0.76,0,0.35,1,82,22,160,0.04,0.15,2,1,보스 포효·분노 함성음 (추후 전용 포효 에셋 교체 가능)
 33,Footstep,Combat,World3D,rbxassetid://9117969584,0.32,1.25,1.42,0,0.14,3,12,8,60,0,0.05,0.45,1,플레이어·보스 발소리 공용 큐 (추후 전용 발소리 에셋 교체 가능)
+34,DummyHit,Combat,World3D,rbxassetid://9120888980,0.72,1.35,1.52,0,0.06,3,30,10,75,0,0.06,0.8,1,목각인형 전용 타격음 (추후 전용 목재 타격 에셋으로 AssetId 교체 가능)
 99,Common,System,Global2D,rbxassetid://9113651789,0.5,1,1,0,0.08,2,10,0,0,0,0.08,1.5,1,개별 에셋 로드 실패 시 공용 폴백 사운드 (ProSoundEffects Button Push 15)

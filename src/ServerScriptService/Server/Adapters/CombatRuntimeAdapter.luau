@@ -449,7 +449,7 @@ local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponTy
 		character,
 		"WeaponSheath",
 		{ "UpperTorso", "Torso" },
-		CFrame.new(0.75, 0.95, 0.9) * CFrame.Angles(0, 0, math.rad(145))
+		CFrame.new(1.55, 0.85, 0.72) * CFrame.Angles(0, 0, math.rad(112))
 	)
 	if grip == nil or sheath == nil then
 		return nil
@@ -538,8 +538,12 @@ local function refreshWeaponVisual(player: Player, now: number)
 		return
 	end
 	applyStyle(visual, bridge.weaponType)
-	local gripping = not IdleLoopAdapter.isCarryingCage(player.UserId)
-		and (bridge.pvpEnabled or (attackUntil[player.UserId] or 0) > now)
+	local gripping = LobbyLayoutRules.shouldGripWeapon(
+		bridge.pvpEnabled,
+		(attackUntil[player.UserId] or 0) > now,
+		bridge.dummyAutoTraining == true,
+		IdleLoopAdapter.isCarryingCage(player.UserId)
+	)
 	if player:GetAttribute("WeaponDrawn") ~= gripping then
 		player:SetAttribute("WeaponDrawn", gripping)
 	end
@@ -855,6 +859,7 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 			fullChargeBuffTriggered = triggered,
 			fullChargeBuffMult = buffMult,
 			isOverdriveFinish = overdriveFinish,
+			targetKind = "Dummy",
 		})
 	end
 	syncBuffAttributes(player, result.nextState, os.clock())

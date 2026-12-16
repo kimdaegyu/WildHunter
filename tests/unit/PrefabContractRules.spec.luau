@@ -81,9 +81,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("manifest lists 32 unique Zone 1 prefabs with matching categories", function()
+	t.test("manifest lists 37 unique Zone 1 prefabs with matching categories", function()
 		local manifest = PrefabContractRules.expectedManifest()
-		assert.equal(#manifest, 32)
+		assert.equal(#manifest, 37)
 		local seen: { [string]: boolean } = {}
 		local counts: { [string]: number } = {}
 		for _, entry in ipairs(manifest) do
@@ -97,7 +97,7 @@ return function(t: any)
 			Weapon = 4,
 			MobWeapon = 1,
 			TrainingDummy = 10,
-			PenFence = 5,
+			PenFence = 10,
 			CaptureCage = 5,
 			FieldMob = 3,
 			Boss = 1,
@@ -133,10 +133,12 @@ return function(t: any)
 			if row.FacilityType == "Pen" then
 				penRows += 1
 				expect(row.PenPrefabName, "PenFence", "FacilityUpgradeDataSheet")
+				local level = math.clamp(math.floor(tonumber(row.Level) :: number), 1, 10)
 				assert.equal(
-					PrefabContractRules.resolvePenFencePrefabName(tonumber(row.Level) :: number, nil),
-					"PenFence_Lv" .. math.min(5, math.floor((tonumber(row.Level) :: number - 1) / 2) + 1)
+					PrefabContractRules.resolvePenFencePrefabName(level, nil),
+					"PenFence_Lv" .. tostring(level)
 				)
+				assert.equal(row.PenPrefabName, "PenFence_Lv" .. tostring(level))
 			end
 		end
 		assert.truthy(penRows > 0)
@@ -182,13 +184,16 @@ return function(t: any)
 		end
 	end)
 
-	t.test("pen fence names use tiers unless an explicit name is given", function()
-		assert.equal(PrefabContractRules.resolvePenFencePrefabName(1, nil), "PenFence_Lv1")
-		assert.equal(PrefabContractRules.resolvePenFencePrefabName(6, nil), "PenFence_Lv3")
-		assert.equal(PrefabContractRules.resolvePenFencePrefabName(999, nil), "PenFence_Lv5")
+	t.test("pen fence names map 1:1 through 10 unless an explicit name is given", function()
+		for level = 1, 10 do
+			assert.equal(PrefabContractRules.resolvePenFencePrefabName(level, nil), "PenFence_Lv" .. tostring(level))
+		end
+		assert.equal(PrefabContractRules.resolvePenFencePrefabName(6, nil), "PenFence_Lv6")
+		assert.equal(PrefabContractRules.resolvePenFencePrefabName(10.9, nil), "PenFence_Lv10")
+		assert.equal(PrefabContractRules.resolvePenFencePrefabName(999, nil), "PenFence_Lv10")
 		assert.equal(PrefabContractRules.resolvePenFencePrefabName(NAN, nil), "PenFence_Lv1")
 		assert.equal(PrefabContractRules.resolvePenFencePrefabName(-5, ""), "PenFence_Lv1")
-		assert.equal(PrefabContractRules.resolvePenFencePrefabName(9, "   "), "PenFence_Lv5")
+		assert.equal(PrefabContractRules.resolvePenFencePrefabName(9, "   "), "PenFence_Lv9")
 		assert.equal(PrefabContractRules.resolvePenFencePrefabName(9, " PenFence_Lv2 "), "PenFence_Lv2")
 	end)
 

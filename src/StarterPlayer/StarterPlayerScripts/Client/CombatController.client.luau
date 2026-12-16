@@ -29,6 +29,7 @@ local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRul
 local SoftAimRules = require(ReplicatedStorage.Shared.Rules.SoftAimRules)
 local CameraShakeDriver = require(script.Parent.Systems.CameraShakeDriver)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
+local MobR15AnimFallback = require(script.Parent.Systems.MobR15AnimFallback)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 local VfxManager = require(script.Parent.Systems.VfxManager)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -150,6 +151,7 @@ type ActiveBladeSweep = {
 }
 
 local player = Players.LocalPlayer
+MobR15AnimFallback.init()
 local Present = {}
 Present.jumpLocked = false
 Present.idleAction = nil :: RemoteEvent?
@@ -931,6 +933,29 @@ local function currentAnimator(): Animator?
 	return created
 end
 
+local function animationFromLocalKfs(folderName: string, clipName: string): Animation?
+	local localFolder = ReplicatedStorage:FindFirstChild(folderName)
+	if localFolder == nil then
+		return nil
+	end
+	local kfs = localFolder:FindFirstChild(clipName, true)
+	if kfs == nil or not kfs:IsA("KeyframeSequence") then
+		return nil
+	end
+	local ok, hashId = pcall(function()
+		return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs)
+	end)
+	if not ok or type(hashId) ~= "string" or hashId == "" then
+		return nil
+	end
+	local anim = Instance.new("Animation")
+	anim.Name = clipName
+	anim.AnimationId = hashId
+	anim.Parent = script
+	animationCache["__localKFS:" .. clipName] = anim
+	return anim
+end
+
 local function resolveAnimation(clipName: string): Animation?
 	if clipName == "" then
 		return nil
@@ -940,22 +965,13 @@ local function resolveAnimation(clipName: string): Animation?
 		if cachedLocal ~= nil then
 			return cachedLocal
 		end
-		local localFolder = ReplicatedStorage:FindFirstChild("LocalGreatswordKFS")
-		if localFolder ~= nil then
-			local kfs = localFolder:FindFirstChild(clipName, true)
-			if kfs ~= nil and kfs:IsA("KeyframeSequence") then
-				local ok, hashId = pcall(function()
-					return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs)
-				end)
-				if ok and type(hashId) == "string" and hashId ~= "" then
-					local anim = Instance.new("Animation")
-					anim.Name = clipName
-					anim.AnimationId = hashId
-					anim.Parent = script
-					animationCache["__localKFS:" .. clipName] = anim
-					return anim
-				end
-			end
+		local greatsword = animationFromLocalKfs("LocalGreatswordKFS", clipName)
+		if greatsword ~= nil then
+			return greatsword
+		end
+		local monster = animationFromLocalKfs("LocalMonsterKFS", clipName)
+		if monster ~= nil then
+			return monster
 		end
 	end
 	local folder = ReplicatedStorage:FindFirstChild("Animations")
@@ -1042,7 +1058,8 @@ local function triggerPredictedImpact(
 	contactPos: Vector3,
 	hitZone: "Weak" | "Normal" | "Armored",
 	isBroken: boolean,
-	isFieldMob: boolean?
+	isFieldMob: boolean?,
+	targetKind: string?
 )
 	local settings = ClientSettingsStore.get()
 	local effectiveWeak = hitZone == "Weak" or (hitZone == "Armored" and isBroken)
@@ -1069,16 +1086,8 @@ local function triggerPredictedImpact(
 		CameraShakeDriver.triggerFovPunch(preset)
 	end
 	VfxManager.playAt(VfxContractRules.resolveHitVfx(false, effectiveWeak, false), CFrame.new(contactPos))
-	local cue: CombatFeelRules.SfxCueId = if hitZone == "Armored" and not isBroken
-		then "HitLight"
-		elseif
-			slot == "Charge1"
-			or slot == "Charge2"
-			or slot == "Charge3"
-			or slot == "Special"
-			or effectiveWeak
-		then "HitHeavy"
-		else "HitLight"
+	local cue: CombatFeelRules.SfxCueId =
+		CombatFeelRules.resolveHitImpactCue(targetKind, false, slot, hitZone, isBroken)
 	SoundManager.playCue(cue, { volumeMult = 1.0, position = contactPos })
 	audioState.lastLocalImpactAt = os.clock()
 	predictedHitPending += 1
@@ -1218,7 +1227,7 @@ local function resolveNonBossTargets(
 		and math.abs(dummy.Position.Y - root.Position.Y) <= 80
 		and withinReach(root.Position, dummy.Position)
 	then
-		triggerPredictedImpact(slot, move, dummy.Position, "Normal", false)
+		triggerPredictedImpact(slot, move, dummy.Position, "Normal", false, false, "Dummy")
 		markLocalHitConnected(serial)
 		bumpDummyReact()
 		action:FireServer("HitDummy", {
@@ -3166,19 +3175,18 @@ local function onHitBroadcast(payload: unknown)
 	end
 	local event: CombatFeelRules.FeedbackEvent = if isCrit then "CritHit" else "NormalHit"
 	local moveSlot = body.moveSlot
-	local cue: CombatFeelRules.SfxCueId = if isCrit
-		then "HitCrit"
-		elseif
-			moveSlot == "Charge1"
-			or moveSlot == "Charge2"
-			or moveSlot == "Charge3"
-			or moveSlot == "Special"
-		then "HitHeavy"
-		else "HitLight"
+	local isDummyTarget = body.targetKind == "Dummy"
+	local cue: CombatFeelRules.SfxCueId = CombatFeelRules.resolveHitImpactCue(
+		if isDummyTarget then "Dummy" else nil,
+		isCrit,
+		if type(moveSlot) == "string" then moveSlot else nil,
+		nil,
+		nil
+	)
 	if
 		CombatFeelRules.shouldPlayBroadcastHitSfx(
 			isLocalAttacker,
-			isCrit,
+			if isDummyTarget then false else isCrit,
 			alreadyPredicted,
 			audioState.lastLocalImpactAt,
 			os.clock()
@@ -3693,12 +3701,12 @@ local function resetAutoCombo()
 	autoSwingFired = false
 end
 
-local function fireAutoDummyStrike(move: CombatActionFSM.MoveConfig, dummyPos: Vector3)
+local function fireAutoDummyStrike(_move: CombatActionFSM.MoveConfig, dummyPos: Vector3)
 	if autoHitFired then
 		return
 	end
 	autoHitFired = true
-	local cue: CombatFeelRules.SfxCueId = if move.impactType == "Heavy" then "HitHeavy" else "HitLight"
+	local cue: CombatFeelRules.SfxCueId = CombatFeelRules.resolveHitImpactCue("Dummy", false, nil, nil, false)
 	SoundManager.playCue(cue, { position = dummyPos })
 	VfxManager.playAt("VFX_Dummy_HitSpark", CFrame.new(dummyPos + Vector3.new(0, 1.2, 0)))
 	bumpDummyReact()
