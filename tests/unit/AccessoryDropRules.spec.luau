@@ -6,7 +6,7 @@ local EquipmentAffixRules = require("../../src/ReplicatedStorage/Shared/Rules/Eq
 return function(t: any)
 	local assert = t.assert
 
-	local SLOTS = { "Ring", "Earring", "Necklace", "Charm" }
+	local SLOTS = { "Ring", "Earring", "Necklace" }
 
 	local function template(slot: string, gradeId: number, tier: number?)
 		return {
@@ -96,10 +96,14 @@ return function(t: any)
 			local identity = EquipmentAffixRules.getSlotIdentity(slot)
 			assert.truthy(identity ~= nil)
 			local allowed: { [string]: boolean } = {}
+			for _, statKey in (identity :: any).fixed do
+				allowed[statKey] = true
+			end
 			for _, statKey in (identity :: any).random do
 				allowed[statKey] = true
 			end
 			for gradeId = 1, 5 do
+				local profile = EquipmentAffixRules.getGradeProfile(gradeId)
 				local ok, drop = AccessoryDropRules.rollBossDrop(
 					101,
 					{ template(slot, gradeId) },
@@ -112,17 +116,20 @@ return function(t: any)
 				assert.equal(drop.slot, slot)
 				assert.equal(drop.gradeId, gradeId)
 				assert.truthy(drop.affixes ~= nil)
-				assert.equal(#drop.affixes, EquipmentAffixRules.getGradeProfile(gradeId).randomAffixCount)
+				assert.equal(#drop.affixes, #identity.fixed + math.min(profile.randomAffixCount, #identity.random))
 
 				local seen: { [string]: boolean } = {}
 				local damage, hp, criRate = 0, 0, 0
+				local fixedCount = 0
 				for _, entry in drop.affixes do
 					assert.truthy(allowed[entry.statKey] == true, slot .. " rolled " .. entry.statKey)
 					assert.falsy(seen[entry.statKey])
 					seen[entry.statKey] = true
-					assert.equal(entry.isFixed, false)
 					assert.truthy(EquipmentAffixRules.isValidStatKey(entry.statKey))
 					assert.truthy(entry.value > 0)
+					if entry.isFixed == true then
+						fixedCount += 1
+					end
 					if EquipmentAffixRules.isStagedStat(entry.statKey) then
 						assert.equal(entry.value % 1, 0)
 					end
@@ -135,6 +142,7 @@ return function(t: any)
 						hp += entry.value
 					end
 				end
+				assert.equal(fixedCount, #identity.fixed)
 				-- Legacy mirrors equal the continuous totals carried by the affixes.
 				assert.equal(drop.damage, damage)
 				assert.equal(drop.hp, hp)
@@ -154,12 +162,12 @@ return function(t: any)
 		assert.equal(ok, true)
 		assert.equal(drop.gradeId, 5)
 		assert.equal(drop.templateId, 3001)
-		-- Zero RNG draws every Ring affix in pool order with minimum rolls: 8 * 4.5 attack, 0.02 * 2 crit.
+		-- Zero RNG draws the fixed AttackPower line, then the three Ring random stats in pool order.
 		assert.deepEqual(drop.affixes, {
-			{ statKey = "AttackPower", value = 36, isFixed = false },
+			{ statKey = "AttackPower", value = 36, isFixed = true },
 			{ statKey = "CritRate", value = 0.04, isFixed = false },
-			{ statKey = "MoveSpeed", value = 2, isFixed = false },
 			{ statKey = "EnclosureGoldRate", value = 2, isFixed = false },
+			{ statKey = "DummyMasteryRate", value = 2, isFixed = false },
 		})
 		assert.equal(drop.damage, 36)
 		assert.equal(drop.hp, 0)
@@ -180,21 +188,52 @@ return function(t: any)
 		assert.equal(defaulted.damage, 36)
 	end)
 
-	t.test("scales continuous affixes with the template tier and rolls Charm as staged only", function()
+	t.test("scales continuous affixes with the template tier and never drops Charm", function()
 		local _, tier1 = AccessoryDropRules.rollBossDrop(101, { template("Necklace", 1, 1) }, {}, "t1", zeroRng())
 		local _, tier3 = AccessoryDropRules.rollBossDrop(101, { template("Necklace", 1, 3) }, {}, "t3", zeroRng())
-		-- 8 * 1.5^(3-1) = 18.
+		-- Fixed AttackPower minimum 8, times 1.5^(tier-1).
 		assert.equal(tier1.damage, 8)
 		assert.equal(tier3.damage, 18)
 
-		local ok, charm = AccessoryDropRules.rollBossDrop(101, { template("Charm", 5) }, {}, "charm", seeded(7))
-		assert.equal(ok, true)
-		assert.equal(charm.damage, 0)
-		assert.equal(charm.hp, 0)
-		assert.equal(charm.criRate, 0)
-		for _, entry in charm.affixes do
-			assert.truthy(EquipmentAffixRules.isStagedStat(entry.statKey))
-		end
+		local charm = template("Charm", 4)
+		charm.id = 3007
+		charm.isShopOnly = true
+		charm.dropWeight = 0
+		charm.sourceBossId = 0
+		local shopRing = template("Ring", 4)
+		shopRing.id = 3099
+		shopRing.isShopOnly = true
+		shopRing.dropWeight = 50
+		local ok, reason = AccessoryDropRules.rollBossDrop(101, { charm, shopRing }, {}, "charm", seeded(7))
+		assert.equal(ok, false)
+		assert.equal(reason, "NoBossDropPool")
+		assert.deepEqual(EquipmentAffixRules.createCharmAffixes(), {
+			{ statKey = "EnclosureGoldRate", value = 2, isFixed = true },
+			{ statKey = "DummyMasteryRate", value = 2, isFixed = true },
+			{ statKey = "MythicDropDouble", value = 1, isFixed = true },
+		})
+	end)
+
+	t.test("doubles the rolled mythic grade weight when the charm perk is active", function()
+		local weights = {
+			{ id = 1, weight = 50 },
+			{ id = 2, weight = 30 },
+			{ id = 3, weight = 14 },
+			{ id = 4, weight = 5 },
+			{ id = 5, weight = 1 },
+		}
+		local row = template("Ring", 1)
+		row.gradeWeights = weights
+		local _, plain = AccessoryDropRules.rollBossDrop(101, { row }, {}, "plain", function()
+			return 0.985
+		end)
+		local _, doubled = AccessoryDropRules.rollBossDrop(101, { row }, {}, "doubled", function()
+			return 0.985
+		end, true)
+		assert.equal(plain.gradeId, 4)
+		assert.equal(doubled.gradeId, 5)
+		assert.equal(weights[1].weight, 50)
+		assert.equal(weights[5].weight, 1)
 	end)
 
 	t.test("is deterministic for a fixed rng and consumes no rng without a pool", function()

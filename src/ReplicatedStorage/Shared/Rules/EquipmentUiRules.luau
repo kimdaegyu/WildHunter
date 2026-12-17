@@ -1,6 +1,6 @@
 --!strict
 -- Pure HUD formatting for the 14-slot loadout: staged badges, continuous summary, affix order,
--- skill branches, TempShield bar state, and gear-drop callouts.
+-- inline center-inspector diffs, Auto Best scoring, skill branches, TempShield, and gear-drop callouts.
 -- No Roblox globals. Stage caps come from EquipmentAffixRules.resolveStageSummary.
 
 local loadModule = require :: any
@@ -31,6 +31,59 @@ export type GearDropDisplayEntry = {
 	templateId: number,
 	gradeId: number,
 	nameKey: string?,
+}
+
+export type RingSlotChoice = "RingL" | "RingR"
+
+export type GearSummaryItem = {
+	uid: string,
+	category: GearCategory,
+	templateId: number,
+	slot: string,
+	gradeId: number,
+	tier: number?,
+	setId: number?,
+	affixes: { EquipmentAffixRules.AffixEntry },
+}
+
+export type DiffDirection = "Up" | "Down" | "Same"
+
+export type InlineAffixDiffRow = {
+	statKey: string,
+	candidateValue: number,
+	equippedValue: number,
+	delta: number,
+	direction: DiffDirection,
+	isFixed: boolean,
+	isStaged: boolean,
+	isPercent: boolean,
+	stageBeforeLv: number?,
+	stageAfterLv: number?,
+	stageMaxLv: number?,
+	stageAfterExcess: number?,
+}
+
+export type SetTierChange = "Gain4" | "Lose4" | "Gain2" | "Lose2" | "None"
+
+export type SetDeltaPreview = {
+	setId: number,
+	beforeCount: number,
+	afterCount: number,
+	tierChange: SetTierChange,
+}
+
+export type InlineCompareResult = {
+	targetSlot: string,
+	compareEquippedUid: string?,
+	isSameItem: boolean,
+	rows: { InlineAffixDiffRow },
+	setChanges: { SetDeltaPreview },
+}
+
+export type BestLoadoutUids = {
+	weaponUid: string?,
+	armorBySlot: { [string]: string },
+	accessoryBySlot: { [string]: string },
 }
 
 export type StageDisplayRow = {
@@ -72,6 +125,7 @@ local STAGED_ORDER: { EquipmentAffixRules.StagedStatKey } = table.freeze({
 	"SkillHealBonus",
 	"EnclosureGoldRate",
 	"DummyMasteryRate",
+	"MythicDropDouble",
 })
 
 local CANONICAL_ORDER: { [string]: number } = table.freeze({
@@ -86,7 +140,30 @@ local CANONICAL_ORDER: { [string]: number } = table.freeze({
 	SkillHealBonus = 9,
 	EnclosureGoldRate = 10,
 	DummyMasteryRate = 11,
+	MythicDropDouble = 12,
 })
+
+local ARMOR_SLOTS: { [string]: boolean } = {
+	Head = true,
+	Shoulder = true,
+	Torso = true,
+	Bracers = true,
+	Hands = true,
+	Belt = true,
+	Legs = true,
+	Feet = true,
+}
+
+local ARMOR_SLOT_ORDER: { string } = {
+	"Head",
+	"Shoulder",
+	"Torso",
+	"Bracers",
+	"Hands",
+	"Belt",
+	"Legs",
+	"Feet",
+}
 
 local UNKNOWN_ORDER = 1000
 
@@ -486,6 +563,488 @@ function EquipmentUiRules.shouldHighlightFieldLoot(
 	end
 
 	return equipInventoryFull == true or highestGrade >= threshold, highestGrade
+end
+
+local function readEquippedMap(equippedBySlot: { [string]: GearSummaryItem? }?): { [string]: GearSummaryItem? }
+	if type(equippedBySlot) == "table" then
+		return equippedBySlot
+	end
+	return {}
+end
+
+local function sumAffix(affixes: { EquipmentAffixRules.AffixEntry }?, statKey: string?): number
+	if type(affixes) ~= "table" or type(statKey) ~= "string" then
+		return 0
+	end
+	local total = 0
+	for _, entry in affixes do
+		if type(entry) == "table" and entry.statKey == statKey then
+			total += finiteNumber(entry.value, 0)
+		end
+	end
+	return total
+end
+
+local function itemGrade(item: GearSummaryItem?): number
+	if item == nil then
+		return 0
+	end
+	return finiteNumber(item.gradeId, 0)
+end
+
+local function positiveSetId(value: unknown): number?
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge then
+		return nil
+	end
+	local floored = math.floor(value)
+	if floored ~= value then
+		return nil
+	end
+	return floored
+end
+
+local function setCount(activeSets: { [number]: number }?, setId: number): number
+	if type(activeSets) ~= "table" then
+		return 0
+	end
+	local count = activeSets[setId]
+	if type(count) ~= "number" or count ~= count or count <= 0 or count >= math.huge then
+		return 0
+	end
+	return math.floor(count)
+end
+
+local function classifySetTier(beforeCount: number, afterCount: number): SetTierChange
+	local had4 = beforeCount >= 4
+	local has4 = afterCount >= 4
+	if has4 and not had4 then
+		return "Gain4"
+	end
+	if had4 and not has4 then
+		return "Lose4"
+	end
+	local had2 = beforeCount >= 2
+	local has2 = afterCount >= 2
+	if has2 and not had2 then
+		return "Gain2"
+	end
+	if had2 and not has2 then
+		return "Lose2"
+	end
+	return "None"
+end
+
+local function diffDirection(delta: number): (number, DiffDirection)
+	if delta > 1e-9 then
+		return delta, "Up"
+	end
+	if delta < -1e-9 then
+		return delta, "Down"
+	end
+	return 0, "Same"
+end
+
+function EquipmentUiRules.resolveCompareTargetSlot(
+	candidate: GearSummaryItem,
+	equippedBySlot: { [string]: GearSummaryItem? },
+	preferredRingSlot: RingSlotChoice?
+): string
+	if type(candidate) ~= "table" then
+		return ""
+	end
+	if candidate.category == "Weapon" then
+		return "Weapon"
+	end
+	if candidate.slot ~= "Ring" then
+		if type(candidate.slot) == "string" then
+			return candidate.slot
+		end
+		return ""
+	end
+	if preferredRingSlot == "RingL" or preferredRingSlot == "RingR" then
+		return preferredRingSlot
+	end
+
+	local equipped = readEquippedMap(equippedBySlot)
+	local leftRing = equipped.RingL
+	local rightRing = equipped.RingR
+	if leftRing == nil then
+		return "RingL"
+	end
+	if rightRing == nil then
+		return "RingR"
+	end
+
+	local leftGrade = itemGrade(leftRing)
+	local rightGrade = itemGrade(rightRing)
+	if leftGrade ~= rightGrade then
+		if leftGrade < rightGrade then
+			return "RingL"
+		end
+		return "RingR"
+	end
+
+	local leftAttack = sumAffix(leftRing.affixes, "AttackPower")
+	local rightAttack = sumAffix(rightRing.affixes, "AttackPower")
+	if leftAttack ~= rightAttack then
+		if leftAttack < rightAttack then
+			return "RingL"
+		end
+		return "RingR"
+	end
+	return "RingR"
+end
+
+type AffixBucket = {
+	value: number,
+	isFixed: boolean,
+	index: number,
+}
+
+local function absorbAffixes(
+	affixes: { EquipmentAffixRules.AffixEntry }?,
+	into: { [string]: AffixBucket },
+	nextIndex: number
+): number
+	if type(affixes) ~= "table" then
+		return nextIndex
+	end
+	for _, entry in affixes do
+		if type(entry) == "table" then
+			local statKey = entry.statKey
+			local value = entry.value
+			if
+				type(statKey) == "string"
+				and statKey ~= ""
+				and type(value) == "number"
+				and value == value
+				and value > -math.huge
+				and value < math.huge
+			then
+				local bucket = into[statKey]
+				if bucket == nil then
+					bucket = {
+						value = 0,
+						isFixed = false,
+						index = nextIndex,
+					}
+					into[statKey] = bucket
+					nextIndex += 1
+				end
+				bucket.value += value
+				if entry.isFixed == true then
+					bucket.isFixed = true
+				end
+			end
+		end
+	end
+	return nextIndex
+end
+
+local function stageTotal(stages: EquipmentStatsRules.StageMap?, statKey: string): number
+	if type(stages) ~= "table" then
+		return 0
+	end
+	local summary = stages[statKey :: EquipmentAffixRules.StagedStatKey]
+	if type(summary) ~= "table" then
+		return 0
+	end
+	return nonNegative(summary.totalPoints, 0)
+end
+
+local function stageLevel(
+	stages: EquipmentStatsRules.StageMap?,
+	statKey: string,
+	totalPoints: number,
+	maxLevel: number
+): number
+	if type(stages) == "table" then
+		local summary = stages[statKey :: EquipmentAffixRules.StagedStatKey]
+		if type(summary) == "table" then
+			return nonNegative(summary.effectiveLevel, math.min(totalPoints, maxLevel))
+		end
+	end
+	return math.min(totalPoints, maxLevel)
+end
+
+function EquipmentUiRules.computeInlineDiff(
+	candidate: GearSummaryItem,
+	equippedBySlot: { [string]: GearSummaryItem? },
+	currentStages: EquipmentStatsRules.StageMap?,
+	currentActiveSets: { [number]: number }?,
+	preferredRingSlot: RingSlotChoice?
+): InlineCompareResult
+	local targetSlot = EquipmentUiRules.resolveCompareTargetSlot(candidate, equippedBySlot, preferredRingSlot)
+	local equippedMap = readEquippedMap(equippedBySlot)
+	local equipped = equippedMap[targetSlot]
+	local compareEquippedUid: string? = nil
+	if equipped ~= nil and type(equipped.uid) == "string" and equipped.uid ~= "" then
+		compareEquippedUid = equipped.uid
+	end
+	local isSameItem = compareEquippedUid ~= nil and type(candidate) == "table" and candidate.uid == compareEquippedUid
+
+	local candidateBuckets: { [string]: AffixBucket } = {}
+	local equippedBuckets: { [string]: AffixBucket } = {}
+	local candidateAffixes = if type(candidate) == "table" then candidate.affixes else nil
+	local equippedAffixes = if equipped ~= nil then equipped.affixes else nil
+	absorbAffixes(candidateAffixes, candidateBuckets, 1)
+	absorbAffixes(equippedAffixes, equippedBuckets, 1)
+
+	local keys: { [string]: boolean } = {}
+	for statKey in candidateBuckets do
+		keys[statKey] = true
+	end
+	for statKey in equippedBuckets do
+		keys[statKey] = true
+	end
+
+	type DiffSortRow = {
+		row: InlineAffixDiffRow,
+		group: number,
+		order: number,
+		index: number,
+	}
+	local sortable: { DiffSortRow } = {}
+	for statKey in keys do
+		local candidateBucket = candidateBuckets[statKey]
+		local equippedBucket = equippedBuckets[statKey]
+		local candidateValue = if candidateBucket ~= nil then candidateBucket.value else 0
+		local equippedValue = if equippedBucket ~= nil then equippedBucket.value else 0
+		local isFixed = false
+		local seenIndex = 1000000
+		if candidateBucket ~= nil then
+			isFixed = candidateBucket.isFixed
+			seenIndex = candidateBucket.index
+		elseif equippedBucket ~= nil then
+			isFixed = equippedBucket.isFixed
+			seenIndex = equippedBucket.index
+		end
+		local delta, direction = diffDirection(candidateValue - equippedValue)
+		local isStaged = EquipmentAffixRules.isStagedStat(statKey)
+		local _, group = affixGroup(statKey, isFixed)
+		local row: InlineAffixDiffRow = {
+			statKey = statKey,
+			candidateValue = candidateValue,
+			equippedValue = equippedValue,
+			delta = delta,
+			direction = direction,
+			isFixed = isFixed,
+			isStaged = isStaged,
+			isPercent = statKey == "CritRate",
+		}
+		if isStaged then
+			local maxLevel =
+				EquipmentAffixRules.resolveStageSummary(statKey :: EquipmentAffixRules.StagedStatKey, 0).maxLevel
+			local beforePoints = stageTotal(currentStages, statKey)
+			local afterPoints = math.max(0, beforePoints - equippedValue + candidateValue)
+			row.stageBeforeLv = stageLevel(currentStages, statKey, beforePoints, maxLevel)
+			row.stageAfterLv = math.min(afterPoints, maxLevel)
+			row.stageMaxLv = maxLevel
+			row.stageAfterExcess = math.max(0, afterPoints - maxLevel)
+		end
+		table.insert(sortable, {
+			row = row,
+			group = group,
+			order = CANONICAL_ORDER[statKey] or UNKNOWN_ORDER,
+			index = seenIndex,
+		})
+	end
+	table.sort(sortable, function(a: DiffSortRow, b: DiffSortRow): boolean
+		if a.group ~= b.group then
+			return a.group < b.group
+		end
+		if a.order ~= b.order then
+			return a.order < b.order
+		end
+		if a.row.statKey ~= b.row.statKey then
+			return a.row.statKey < b.row.statKey
+		end
+		return a.index < b.index
+	end)
+	local rows: { InlineAffixDiffRow } = {}
+	for _, item in sortable do
+		table.insert(rows, item.row)
+	end
+
+	local setChanges: { SetDeltaPreview } = {}
+	if type(candidate) == "table" and candidate.category == "Armor" then
+		local candidateSet = positiveSetId(candidate.setId)
+		local equippedSet = if equipped ~= nil then positiveSetId(equipped.setId) else nil
+		local function pushSet(setId: number, removing: boolean, adding: boolean)
+			local beforeCount = setCount(currentActiveSets, setId)
+			local afterCount = beforeCount
+			if removing then
+				afterCount -= 1
+			end
+			if adding then
+				afterCount += 1
+			end
+			if afterCount < 0 then
+				afterCount = 0
+			end
+			table.insert(setChanges, {
+				setId = setId,
+				beforeCount = beforeCount,
+				afterCount = afterCount,
+				tierChange = classifySetTier(beforeCount, afterCount),
+			})
+		end
+		if candidateSet ~= nil then
+			pushSet(candidateSet, equippedSet == candidateSet, true)
+		end
+		if equippedSet ~= nil and equippedSet ~= candidateSet then
+			pushSet(equippedSet, true, false)
+		end
+	end
+
+	return {
+		targetSlot = targetSlot,
+		compareEquippedUid = compareEquippedUid,
+		isSameItem = isSameItem,
+		rows = rows,
+		setChanges = setChanges,
+	}
+end
+
+type ScoredGear = {
+	uid: string,
+	gradeId: number,
+	tier: number,
+	primary: number,
+	index: number,
+}
+
+local function primaryContinuousKey(item: GearSummaryItem): string?
+	if item.category == "Weapon" or item.slot == "Weapon" then
+		return "AttackPower"
+	end
+	if item.slot == "Necklace" or item.slot == "Earring" or item.slot == "Ring" then
+		return "AttackPower"
+	end
+	if item.category == "Armor" or ARMOR_SLOTS[item.slot] == true then
+		return "MaxHP"
+	end
+	return nil
+end
+
+local function scoreGear(item: any, index: number): ScoredGear?
+	if type(item) ~= "table" then
+		return nil
+	end
+	local uid = item.uid
+	if type(uid) ~= "string" or uid == "" then
+		return nil
+	end
+	local gear = item :: GearSummaryItem
+	return {
+		uid = uid,
+		gradeId = nonNegative(gear.gradeId, 0),
+		tier = nonNegative(gear.tier, 0),
+		primary = sumAffix(gear.affixes, primaryContinuousKey(gear)),
+		index = index,
+	}
+end
+
+local function betterGear(a: ScoredGear, b: ScoredGear): boolean
+	if a.gradeId ~= b.gradeId then
+		return a.gradeId > b.gradeId
+	end
+	if a.tier ~= b.tier then
+		return a.tier > b.tier
+	end
+	if a.primary ~= b.primary then
+		return a.primary > b.primary
+	end
+	if a.uid ~= b.uid then
+		return a.uid < b.uid
+	end
+	return a.index < b.index
+end
+
+local function collectScores(list: { GearSummaryItem }?, accept: (GearSummaryItem) -> boolean): { ScoredGear }
+	local scored: { ScoredGear } = {}
+	if type(list) ~= "table" then
+		return scored
+	end
+	for index, item in ipairs(list) do
+		if type(item) == "table" and accept(item) then
+			local row = scoreGear(item, index)
+			if row ~= nil then
+				table.insert(scored, row)
+			end
+		end
+	end
+	return scored
+end
+
+local function bestUid(scored: { ScoredGear }): string?
+	if #scored == 0 then
+		return nil
+	end
+	table.sort(scored, betterGear)
+	return scored[1].uid
+end
+
+local function topDistinctUids(scored: { ScoredGear }, limit: number): { string }
+	table.sort(scored, betterGear)
+	local picked: { string } = {}
+	local seen: { [string]: boolean } = {}
+	for _, row in scored do
+		if seen[row.uid] ~= true then
+			seen[row.uid] = true
+			table.insert(picked, row.uid)
+			if #picked >= limit then
+				break
+			end
+		end
+	end
+	return picked
+end
+
+function EquipmentUiRules.pickBestLoadoutUids(
+	weapons: { GearSummaryItem },
+	armors: { GearSummaryItem },
+	accessories: { GearSummaryItem }
+): BestLoadoutUids
+	local armorBySlot: { [string]: string } = {}
+	for _, slot in ARMOR_SLOT_ORDER do
+		local scored = collectScores(armors, function(item: GearSummaryItem): boolean
+			return item.category == "Armor" and item.slot == slot
+		end)
+		local uid = bestUid(scored)
+		if uid ~= nil then
+			armorBySlot[slot] = uid
+		end
+	end
+
+	local accessoryBySlot: { [string]: string } = {}
+	for _, slot in { "Necklace", "Earring", "Charm" } do
+		local scored = collectScores(accessories, function(item: GearSummaryItem): boolean
+			return item.category == "Accessory" and item.slot == slot
+		end)
+		local uid = bestUid(scored)
+		if uid ~= nil then
+			accessoryBySlot[slot] = uid
+		end
+	end
+	local rings = collectScores(accessories, function(item: GearSummaryItem): boolean
+		return item.category == "Accessory" and item.slot == "Ring"
+	end)
+	local topRings = topDistinctUids(rings, 2)
+	if topRings[1] ~= nil then
+		accessoryBySlot.RingL = topRings[1]
+	end
+	if topRings[2] ~= nil then
+		accessoryBySlot.RingR = topRings[2]
+	end
+
+	return {
+		weaponUid = bestUid(collectScores(weapons, function(item: GearSummaryItem): boolean
+			return item.category == "Weapon" or item.slot == "Weapon"
+		end)),
+		armorBySlot = armorBySlot,
+		accessoryBySlot = accessoryBySlot,
+	}
 end
 
 function EquipmentUiRules.classifySkillBranch(statType: string): SkillBranchId

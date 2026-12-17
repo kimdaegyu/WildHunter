@@ -1,5 +1,5 @@
 --!strict
--- Hybrid 11-stat affix rolls: 13-slot identity, 5-grade lines, and staged-stat clamps.
+-- Hybrid 12-stat affix rolls: 13-slot identity, 5-grade lines, and staged-stat clamps.
 -- Pure Luau. Pass `rng: () -> number` in; this module never reads Roblox globals.
 
 local EquipmentAffixRules = {}
@@ -13,6 +13,7 @@ export type StagedStatKey =
 	| "SkillHealBonus"
 	| "EnclosureGoldRate"
 	| "DummyMasteryRate"
+	| "MythicDropDouble"
 export type EquipmentStatKey = ContinuousStatKey | StagedStatKey
 
 export type GearSlot14 =
@@ -87,6 +88,11 @@ export type DefenseConfig = {
 	constantK: number?,
 }
 
+export type WeightEntry = {
+	id: number,
+	weight: number,
+}
+
 export type AggregatedHybridStats = {
 	attackPower: number,
 	critRate: number,
@@ -130,6 +136,7 @@ local STAGED_SET: { [string]: boolean } = {
 	SkillHealBonus = true,
 	EnclosureGoldRate = true,
 	DummyMasteryRate = true,
+	MythicDropDouble = true,
 }
 
 local COMBAT_STAGED: { [string]: boolean } = {
@@ -152,49 +159,50 @@ local FLAT_CONTINUOUS: { [string]: boolean } = {
 }
 
 local STAGE_SPECS: { [string]: StageSpec } = {
-	Focus = { maxLevel = 3, effects = { 0.10, 0.20, 0.30 } },
-	MoveSpeed = { maxLevel = 3, effects = { 0.06, 0.12, 0.18 } },
-	EvadeDistance = { maxLevel = 3, effects = { 0.15, 0.30, 0.45 } },
-	EnergyGain = { maxLevel = 3, effects = { 0.15, 0.30, 0.45 } },
-	SkillHealBonus = { maxLevel = 3, effects = { 0.20, 0.40, 0.60 } },
+	Focus = { maxLevel = 5, effects = { 0.06, 0.12, 0.18, 0.24, 0.30 } },
+	MoveSpeed = { maxLevel = 5, effects = { 0.036, 0.072, 0.108, 0.144, 0.18 } },
+	EvadeDistance = { maxLevel = 5, effects = { 0.09, 0.18, 0.27, 0.36, 0.45 } },
+	EnergyGain = { maxLevel = 5, effects = { 0.09, 0.18, 0.27, 0.36, 0.45 } },
+	SkillHealBonus = { maxLevel = 5, effects = { 0.12, 0.24, 0.36, 0.48, 0.60 } },
 	EnclosureGoldRate = { maxLevel = 5, effects = { 0.10, 0.20, 0.30, 0.40, 0.50 } },
 	DummyMasteryRate = { maxLevel = 5, effects = { 0.10, 0.20, 0.30, 0.40, 0.50 } },
+	MythicDropDouble = { maxLevel = 1, effects = { 2.0 } },
 }
 
-local FOCUS_DUAL_BLADES_GAUGE = { 0.15, 0.30, 0.45 }
+local FOCUS_DUAL_BLADES_GAUGE = { 0.09, 0.18, 0.27, 0.36, 0.45 }
 
 local GRADE_PROFILES: { GradeAffixProfile } = {
 	{
 		gradeId = 1,
-		randomAffixCount = 1,
+		randomAffixCount = 0,
 		combatStagedPoints = 0,
-		productionStagedPoints = 1,
+		productionStagedPoints = 0,
 		continuousGradeMult = 1.0,
 	},
 	{
 		gradeId = 2,
-		randomAffixCount = 1,
-		combatStagedPoints = 1,
-		productionStagedPoints = 1,
+		randomAffixCount = 0,
+		combatStagedPoints = 0,
+		productionStagedPoints = 0,
 		continuousGradeMult = 1.35,
 	},
 	{
 		gradeId = 3,
-		randomAffixCount = 2,
+		randomAffixCount = 1,
 		combatStagedPoints = 1,
 		productionStagedPoints = 1,
 		continuousGradeMult = 1.85,
 	},
 	{
 		gradeId = 4,
-		randomAffixCount = 3,
+		randomAffixCount = 2,
 		combatStagedPoints = 2,
 		productionStagedPoints = 2,
 		continuousGradeMult = 2.75,
 	},
 	{
 		gradeId = 5,
-		randomAffixCount = 4,
+		randomAffixCount = 3,
 		combatStagedPoints = 2,
 		productionStagedPoints = 2,
 		continuousGradeMult = 4.5,
@@ -207,60 +215,52 @@ local SLOT_IDENTITY: { [string]: SlotIdentity } = {
 		random = { "CritRate", "Focus", "EnergyGain" },
 	},
 	Head = {
-		fixed = { "Defense" },
-		random = { "CritRate", "Focus", "MaxHP" },
+		fixed = { "MaxHP" },
+		random = { "Defense", "EnergyGain", "SkillHealBonus" },
 	},
 	Shoulder = {
-		fixed = { "Defense" },
-		random = { "AttackPower", "Focus", "MaxHP" },
+		fixed = { "MaxHP" },
+		random = { "Defense", "EvadeDistance", "EnergyGain" },
 	},
 	Torso = {
-		fixed = { "MaxHP", "Defense" },
-		random = { "SkillHealBonus" },
+		fixed = { "MaxHP" },
+		random = { "Defense", "EvadeDistance", "SkillHealBonus" },
 	},
 	Bracers = {
-		fixed = {},
-		random = { "MaxHP", "Defense", "EvadeDistance", "EnergyGain", "DummyMasteryRate" },
+		fixed = { "MaxHP" },
+		random = { "Defense", "Focus", "EnergyGain" },
 	},
 	Hands = {
-		fixed = { "AttackPower" },
-		random = { "CritRate", "Focus", "MaxHP", "Defense" },
+		fixed = { "MaxHP" },
+		random = { "Defense", "Focus", "SkillHealBonus" },
 	},
 	Belt = {
-		fixed = {},
-		random = { "MaxHP", "Defense", "EnergyGain", "SkillHealBonus" },
+		fixed = { "MaxHP" },
+		random = { "Defense", "MoveSpeed", "SkillHealBonus" },
 	},
 	Legs = {
-		fixed = { "MaxHP", "Defense" },
-		random = { "MoveSpeed", "EvadeDistance" },
+		fixed = { "MaxHP" },
+		random = { "Defense", "MoveSpeed", "EvadeDistance" },
 	},
 	Feet = {
-		fixed = { "MoveSpeed" },
-		random = { "MaxHP", "Defense", "EvadeDistance" },
+		fixed = { "MaxHP" },
+		random = { "Defense", "MoveSpeed", "EvadeDistance" },
 	},
 	Necklace = {
-		fixed = {},
-		random = {
-			"AttackPower",
-			"CritRate",
-			"MaxHP",
-			"EnergyGain",
-			"SkillHealBonus",
-			"EnclosureGoldRate",
-			"DummyMasteryRate",
-		},
+		fixed = { "AttackPower" },
+		random = { "CritRate", "EnclosureGoldRate", "DummyMasteryRate" },
 	},
 	Earring = {
-		fixed = {},
-		random = { "EnergyGain", "SkillHealBonus", "EnclosureGoldRate", "DummyMasteryRate" },
+		fixed = { "AttackPower" },
+		random = { "CritRate", "EnclosureGoldRate", "DummyMasteryRate" },
 	},
 	Ring = {
-		fixed = {},
-		random = { "AttackPower", "CritRate", "MoveSpeed", "EnclosureGoldRate" },
+		fixed = { "AttackPower" },
+		random = { "CritRate", "EnclosureGoldRate", "DummyMasteryRate" },
 	},
 	Charm = {
-		fixed = {},
-		random = { "Focus", "MoveSpeed", "EvadeDistance", "EnclosureGoldRate", "DummyMasteryRate" },
+		fixed = { "EnclosureGoldRate", "DummyMasteryRate", "MythicDropDouble" },
+		random = {},
 	},
 }
 
@@ -505,7 +505,6 @@ end
 
 local function stagedPointValue(statKey: string, profile: GradeAffixProfile, isFixed: boolean): number
 	if isFixed then
-		-- Feet MoveSpeed is fixed, so Common boots still grant +1 (not the combat 0).
 		return profile.productionStagedPoints
 	end
 	if PRODUCTION_STAGED[statKey] then
@@ -640,6 +639,14 @@ function EquipmentAffixRules.getGradeProfile(gradeId: number): GradeAffixProfile
 	return copyProfile(GRADE_PROFILES[clampGradeId(gradeId)])
 end
 
+function EquipmentAffixRules.createCharmAffixes(): { AffixEntry }
+	return {
+		{ statKey = "EnclosureGoldRate", value = 2, isFixed = true },
+		{ statKey = "DummyMasteryRate", value = 2, isFixed = true },
+		{ statKey = "MythicDropDouble", value = 1, isFixed = true },
+	}
+end
+
 function EquipmentAffixRules.rollAffixes(input: RollAffixesInput, rng: () -> number): { AffixEntry }
 	if type(input) ~= "table" then
 		return {}
@@ -648,6 +655,10 @@ function EquipmentAffixRules.rollAffixes(input: RollAffixesInput, rng: () -> num
 	if slot == nil then
 		return {}
 	end
+	if slot == "Charm" then
+		return EquipmentAffixRules.createCharmAffixes()
+	end
+
 	local identity = SLOT_IDENTITY[slot]
 	local profile = EquipmentAffixRules.getGradeProfile((input :: any).gradeId)
 	local tier = clampTier((input :: any).tier)
@@ -698,6 +709,64 @@ function EquipmentAffixRules.rollAffixes(input: RollAffixesInput, rng: () -> num
 
 	applyOverflow(result, profile.randomAffixCount - #drawn)
 	return result
+end
+
+local function cloneWeight(entry: WeightEntry, weight: number): WeightEntry
+	return {
+		id = entry.id,
+		weight = weight,
+	}
+end
+
+function EquipmentAffixRules.applyMythicDoubleWeights(
+	entries: { WeightEntry },
+	mythicDoubleActive: boolean?
+): { WeightEntry }
+	local copy: { WeightEntry } = {}
+	if type(entries) ~= "table" then
+		return copy
+	end
+	for index = 1, #entries do
+		copy[index] = entries[index]
+	end
+	if mythicDoubleActive ~= true then
+		return copy
+	end
+
+	local mythicIndex: number? = nil
+	local commonIndex: number? = nil
+	local mythicWeight: number? = nil
+	local commonWeight: number? = nil
+	for index = 1, #copy do
+		local entry = copy[index]
+		if type(entry) == "table" then
+			if entry.id == 5 and mythicIndex == nil then
+				mythicIndex = index
+				mythicWeight = entry.weight
+			elseif entry.id == 1 and commonIndex == nil then
+				commonIndex = index
+				commonWeight = entry.weight
+			end
+		end
+	end
+	if mythicIndex == nil or not isFiniteNumber(mythicWeight) or (mythicWeight :: number) <= 0 then
+		return copy
+	end
+
+	local delta = 0
+	if commonIndex ~= nil and isFiniteNumber(commonWeight) and (commonWeight :: number) > 0 then
+		delta = math.min(mythicWeight :: number, commonWeight :: number)
+	end
+	if delta <= 0 then
+		return copy
+	end
+
+	local mythicEntry = copy[mythicIndex]
+	copy[mythicIndex] = cloneWeight(mythicEntry, (mythicWeight :: number) + delta)
+	if commonIndex ~= nil then
+		copy[commonIndex] = cloneWeight(copy[commonIndex], (commonWeight :: number) - delta)
+	end
+	return copy
 end
 
 function EquipmentAffixRules.computeDefenseMultiplier(defense: number, constantK: number?): number
@@ -881,6 +950,10 @@ function EquipmentAffixRules.aggregateAffixes(
 			DummyMasteryRate = EquipmentAffixRules.resolveStageSummary(
 				"DummyMasteryRate",
 				points.DummyMasteryRate or 0
+			),
+			MythicDropDouble = EquipmentAffixRules.resolveStageSummary(
+				"MythicDropDouble",
+				points.MythicDropDouble or 0
 			),
 		},
 	}

@@ -28,6 +28,8 @@ export type AccessoryTemplate = {
 	hpMax: number,
 	criRateMin: number,
 	criRateMax: number,
+	isShopOnly: boolean?,
+	vfxEffectId: string?,
 }
 
 export type AccessoryInstance = {
@@ -62,18 +64,23 @@ local function mirrorTotals(affixes: { EquipmentAffixRules.AffixEntry }): (numbe
 	return damage, hp, criRate
 end
 
+local function isExcludedFromDrops(template: AccessoryTemplate): boolean
+	return template.slot == "Charm" or template.isShopOnly == true or template.dropWeight <= 0
+end
+
 function AccessoryDropRules.rollBossDrop(
 	bossId: number,
 	templates: { AccessoryTemplate },
 	gradeStatMultById: { [number]: number },
 	uid: string,
-	rng: () -> number
+	rng: () -> number,
+	mythicDoubleActive: boolean?
 ): (boolean, AccessoryInstance | string)
 	local entries: { WeightedRollRules.WeightedEntry } = {}
 	local templateById: { [number]: AccessoryTemplate } = {}
 	for index = 1, #templates do
 		local template = templates[index]
-		if template.sourceBossId == bossId and template.dropWeight > 0 then
+		if template.sourceBossId == bossId and not isExcludedFromDrops(template) then
 			table.insert(entries, {
 				id = template.id,
 				weight = template.dropWeight,
@@ -90,7 +97,8 @@ function AccessoryDropRules.rollBossDrop(
 	if template == nil then
 		return false, "NoBossDropPool"
 	end
-	local gradeId = WeightedRollRules.roll(template.gradeWeights, rng)
+	local gradeWeights = EquipmentAffixRules.applyMythicDoubleWeights(template.gradeWeights, mythicDoubleActive)
+	local gradeId = WeightedRollRules.roll(gradeWeights, rng)
 	local affixes = EquipmentAffixRules.rollAffixes({
 		slot = template.slot,
 		gradeId = gradeId,

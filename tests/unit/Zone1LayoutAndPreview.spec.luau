@@ -204,10 +204,12 @@ return function(t: any)
 		assert.equal(preview.materials[3].itemId, 105)
 		assert.equal(preview.materials[3].chancePct, 65)
 
-		assert.equal(#preview.accessories, 8)
+		assert.equal(#preview.accessories, 6)
 		local share = 0
 		for _, accessory in preview.accessories do
 			share += accessory.dropSharePct
+			assert.truthy(accessory.accessoryId >= 3001 and accessory.accessoryId <= 3006)
+			assert.equal(accessory.slot == "Charm", false)
 		end
 		assert.truthy(math.abs(share - 100) <= 0.5)
 		assert.truthy(preview.accessories[1].accessoryId < preview.accessories[2].accessoryId)

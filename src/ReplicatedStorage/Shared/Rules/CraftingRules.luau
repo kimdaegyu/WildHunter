@@ -150,13 +150,14 @@ end
 local function rollGrade(
 	recipeWeights: { WeightedRollRules.WeightedEntry },
 	defaultGradeWeights: { WeightedRollRules.WeightedEntry },
-	rng: () -> number
+	rng: () -> number,
+	mythicDoubleActive: boolean?
 ): number
 	local weights = recipeWeights
 	if weights == nil or #weights == 0 then
 		weights = defaultGradeWeights
 	end
-	return WeightedRollRules.roll(weights, rng)
+	return WeightedRollRules.roll(EquipmentAffixRules.applyMythicDoubleWeights(weights, mythicDoubleActive), rng)
 end
 
 local function rollGearAffixes(
@@ -182,14 +183,15 @@ function CraftingRules.craftWeapon(
 	defaultGradeWeights: { WeightedRollRules.WeightedEntry },
 	uid: string,
 	rng: () -> number,
-	gradeStatMultById: { [number]: number }?
+	gradeStatMultById: { [number]: number }?,
+	mythicDoubleActive: boolean?
 ): (boolean, CraftWalletState | string, WeaponInstance?)
 	local affordable, reason = CraftingRules.canCraft(wallet, recipe.craftHunterLv, recipe.craftGold, recipe.craftMats)
 	if not affordable then
 		return false, reason or "InsufficientMaterials", nil
 	end
 
-	local gradeId = rollGrade(recipe.craftGradeWeights, defaultGradeWeights, rng)
+	local gradeId = rollGrade(recipe.craftGradeWeights, defaultGradeWeights, rng, mythicDoubleActive)
 	local nextWallet = spendWallet(wallet, recipe.craftGold, recipe.craftMats)
 	return true,
 		nextWallet,
@@ -215,14 +217,15 @@ function CraftingRules.craftArmor(
 	defaultGradeWeights: { WeightedRollRules.WeightedEntry },
 	uid: string,
 	rng: () -> number,
-	gradeStatMultById: { [number]: number }?
+	gradeStatMultById: { [number]: number }?,
+	mythicDoubleActive: boolean?
 ): (boolean, CraftWalletState | string, ArmorInstance?)
 	local affordable, reason = CraftingRules.canCraft(wallet, recipe.unlockHunterLv, recipe.craftGold, recipe.craftMats)
 	if not affordable then
 		return false, reason or "InsufficientMaterials", nil
 	end
 
-	local gradeId = rollGrade(recipe.craftGradeWeights, defaultGradeWeights, rng)
+	local gradeId = rollGrade(recipe.craftGradeWeights, defaultGradeWeights, rng, mythicDoubleActive)
 	local nextWallet = spendWallet(wallet, recipe.craftGold, recipe.craftMats)
 	return true,
 		nextWallet,

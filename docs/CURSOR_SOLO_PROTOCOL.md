@@ -105,11 +105,11 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-16` *(`TASK-101` 구현 완료, 커밋 전. 오브 정지, 글자 축소 하한, 세로 베벨 경험치 바, PC 바 664)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-101`은 워킹트리)*
-- **Latest Completed Task**: `TASK-101` (`TASK-050`~`TASK-101` 구현 완료)
-- **Next Available Task ID**: `TASK-102`
-- **Latest `verify.ps1` Result**: `PASS 621/621 (75 files)` — 웨이브 오프셋 0, PC 바 664, 운반 바 720. 로컬라이징 키 수는 그대로.
+- **Last Updated**: `2026-12-17` *(`TASK-104` 구현 완료, 커밋 전. 풀세이프 장비 3열 UI와 HUD 자동 숨김. EquipIcons 페이지 1 AssetId `129371615818049`)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-104`은 워킹트리)*
+- **Latest Completed Task**: `TASK-104` (`TASK-050`~`TASK-104` 구현 완료)
+- **Next Available Task ID**: `TASK-105`
+- **Latest `verify.ps1` Result**: `PASS 629/629 (75 files)` — 풀세이프 장비 UI, `FullSafeModalOpen` HUD 숨김, EquipIcons AssetId 바인딩. 로컬라이징 키 수는 그대로.
 - **Localization Keys**: `387 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
@@ -169,10 +169,14 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-099` | `2026-12-16` | `Grok 4.7 High` | HudIcons `9001..9021`을 `HudIconUtil`로 HUD에 연결했다. 설정 기어는 탑바 스트립에 두고, HP/에너지 오브는 `UIGradient` 원형 마스크로 채우며, PVP는 에너지 오브 안쪽에 둔다. 아틀라스가 없으면 기존 벡터 아이콘이 남는다 | `HudIconUtil.luau`, `DiabloHudRules.luau`, `DiabloHudBar.luau`, `SettingsController.client.luau`, `EquipmentHudController.client.luau`, `PenRosterController.client.luau`, `IdleHudController.client.luau`, `CombatController.client.luau` | `PASS 618/618 (75 files)` | `uncommitted` | `PENDING` |
 | `TASK-100` | `2026-12-16` | `Grok 4.7 High` | 설정 기어를 탑바 버튼 하단에 맞추고, 하단 HUD에 Deep Slate 하우징과 이징 게이지·피해 잔상·메니스커스를 넣었다. 기어·발바닥을 제외한 HUD 아이콘을 120%로 키우고, 모바일 터치는 아이콘만 있는 원형 버튼이다. 기본 HP 바는 끈다 | `ResponsiveUiRules.luau`, `DiabloHudRules.luau`, `DiabloHudBar.luau`, `SettingsController.client.luau`, `DungeonHudController.client.luau`, `EquipmentHudController.client.luau`, `IdleHudController.client.luau`, `CombatController.client.luau` | `PASS 621/621 (75 files)` | `uncommitted` | `PENDING` |
 | `TASK-101` | `2026-12-16` | `Grok 4.7 High` | HP/에너지가 가만히 있을 때 오브가 출렁이지 않는다. `fitText` 화면 픽셀 하한을 8로 묶어 운반 바와 로비 복귀 글자가 잘리지 않게 했다. 경험치 바는 세로 베벨이고 PC 전투 바는 664로 스킬에 붙는다 | `ResponsiveCanvas.luau`, `ResponsiveUiRules.luau`, `DiabloHudRules.luau`, `DiabloHudBar.luau`, `IdleHudController.client.luau`, `DungeonHudController.client.luau` | `PASS 621/621 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-102` | `2026-12-17` | `Grok 4.7 High` | 12스탯 v2 슬롯 매트릭스, 등급별 랜덤 어픽스 0/0/1/2/3, 전투 단계 Max Lv.5, Charm 고정 3줄과 드랍 제외, Mythic 가중치를 Common에서 옮겨 2배. 제작과 보스 악세서리 지급은 `mythicDoubleActive`를 넘긴다 | `EquipmentAffixRules.luau`, `EquipmentTableLoader.luau`, `AccessoryDropRules.luau`, `EquipmentDropRules.luau`, `CraftingRules.luau`, `EquipmentStatsRules.luau`, `EquipmentSessionDomain.luau` | `PASS 624/624 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-103` | `2026-12-17` | `Grok 4.7 High` | 풀세이프 3열 장비 UI의 인라인 비교, `RingL`/`RingR` 대상, 단계 스킬·세트 증감, Auto Best 점수를 순수 규칙으로 넣음. 좌·중앙 열은 비율 고정이고 가방 열은 20:9에서 5–6칸으로 늘어난다. 클라이언트 배선은 `TASK-104` | `EquipmentUiRules.luau`, `ResponsiveUiRules.luau`, 관련 spec 2개 | `PASS 629/629 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-104` | `2026-12-17` | `Grok 4.7 High` | 장비 창을 풀세이프 3열로 바꾸고, 열리는 동안 `FullSafeModalOpen`으로 좌측 레일·좌하단 재화·Diablo HUD·터치 패드·던전 HUD·야수 버튼을 숨김. 설정 기어는 그대로. EquipIcons 페이지 1 AssetId `129371615818049` | `EquipIconsPages.luau`, `EquipmentHudController.client.luau`, `IdleHudController.client.luau`, `CombatController.client.luau`, `DungeonHudController.client.luau`, `PenRosterController.client.luau` | `PASS 629/629 (75 files)` | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
 
+- **[REVIEW NEEDED 2026-12-17 -> TASK-102]** 필드/보스 장비 드랍의 `mythicDoubleActive`는 `EquipmentRuntimeAdapter.rollGear`가 아직 넘기지 않는다. `CombatSessionDomain`에는 드랍 호출이 없고, 제작과 `grantBossAccessoryDrop`만 플래그를 전달한다. Charm은 슬롯/`dropWeight <= 0`으로 드랍 풀에서 빠진다. 라이브 필드 드랍에 Mythic x2를 켜려면 어댑터 한 곳을 이어서 연결해야 한다.
 - **[SYNCED 2026-12-15]** `TASK-051`~`TASK-065`의 모든 SSOT 변경분을 `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, `docs/UI_GUIDELINES.md`에 반영 완료:
   - Smooth Terrain 단일 점유율 평면(`0.5/1/0.5`), `Terrain.Decoration = false`, 로비 `LeafyGrass`/`Pavement`/`Ground`, B1F–B3F 보스 원 `Limestone`, 보스 장판 높이(`+0.65/+0.95`), 4-Part 높이 30 테두리 (`ARCHITECTURE.md` §6).
   - `DungeonDataSheet.xlsx` (`OriginY` 제거, `EntryMode`/`BossArenaDiameter`/`PortalToBossDist` 추가) 및 슬롯 인스턴스(`world.floors[ownerUserId]`, `-500 * slotIndex`, Create/Join UI) (`DATA_SCHEMA.md` §12, `GDD.md` §6.2, `ARCHITECTURE.md` §4).
@@ -292,6 +296,7 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
 
+- `TASK-104`: 장비 버튼이 풀세이프 3열 창을 연다. 골드·가방 `N / 200`, Equipment/Craft/Skills 색이 유지되고, 칸과 가방 타일은 1:1 아틀라스다. 창이 열려 있는 동안 좌측 레일, 좌하단 재화, 케이지 가방, Diablo 바, 터치 전투 패드, 던전 HUD, 야수 버튼이 숨고 설정 기어는 남는다. 닫기·ESC·바깥 클릭·리스폰이 속성을 끈다. Studio 플레이 확인은 이번 세션에서 하지 않았다. AssetId `129371615818049`.
 - `TASK-096`: 레이아웃 상수만 바뀌고 클라이언트는 아직 옛 앵커를 읽는다. Studio에서 보면 상단 상태 카드 높이가 0이고, 오프라인 배너는 `y = 14`, 들기/더미 배너는 `y = 76`, 던전 좌상단 버튼은 `y = 78`, 전투 핫바는 `760×144`, 좌하단 골드 카드는 `260×164`, 우측 레일은 `88×88`이라 기존 3버튼이 눌려 보인다. 설정 기어와 Beasts의 실제 이동은 `TASK-097`, 오브 HUD는 `TASK-098`이다.
 - Studio Command Bar에서 `scripts/studio/generate_flat_terrain.luau`를 다시 실행해야 높이와 돌 재질이 반영됩니다. 기대 결과: 로비 걸음면 `Y=0`, B1 걸음면 `Y=-500`, 중앙 돌 원 반지름 75, 재질 `Slate (164, 158, 146)`, 잔디 `LeafyGrass`, 우리 안 `Ground`. `Terrain.Decoration`은 꺼진 상태입니다.
 - `TASK-053` 사용자 Studio 확인 완료 (2026-12-14): 보스 스킬 피해 범위 장판이 바닥에 정상 표시됨.

@@ -963,6 +963,11 @@ local function paintChrome(deployedCount: number, slotMax: number, bagCount: num
 	inventoryEmpty.Visible = bagCount == 0
 end
 
+local function syncRosterChrome()
+	local hidden = player:GetAttribute("FullSafeModalOpen") == true
+	menuButton.root.Visible = not hidden
+end
+
 render = function()
 	if cleaned then
 		return
@@ -980,6 +985,7 @@ render = function()
 			builtSignature = "empty"
 			clearCards()
 		end
+		syncRosterChrome()
 		return
 	end
 
@@ -997,11 +1003,13 @@ render = function()
 
 	local signature = rosterSignature(snapshot)
 	if signature == builtSignature then
+		syncRosterChrome()
 		return
 	end
 	builtSignature = signature
 	clearCards()
 	buildCards(snapshot)
+	syncRosterChrome()
 end
 
 local function cleanup()
@@ -1041,6 +1049,12 @@ stopLocale = Localization.onChanged(function()
 	render()
 end)
 track(script.Destroying:Connect(cleanup))
+track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
+	if player:GetAttribute("FullSafeModalOpen") == true and modal:isOpen() then
+		modal:close()
+	end
+	render()
+end))
 
 applyLayout(false)
 render()

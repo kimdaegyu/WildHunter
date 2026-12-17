@@ -378,4 +378,20 @@ function EquipmentStatsRules.computeTotalStats(input: TotalStatsInput): TotalSta
 	}
 end
 
+function EquipmentStatsRules.hasMythicDropDouble(totalStats: TotalStats?): boolean
+	if type(totalStats) ~= "table" then
+		return false
+	end
+	local stages = (totalStats :: any).stages
+	if type(stages) ~= "table" then
+		return false
+	end
+	local stage = stages.MythicDropDouble
+	if type(stage) ~= "table" then
+		return false
+	end
+	local level = stage.effectiveLevel
+	return type(level) == "number" and level == level and level >= 1 and level < math.huge
+end
+
 return EquipmentStatsRules

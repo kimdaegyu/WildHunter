@@ -82,6 +82,21 @@ export type SettingsHudLayout = {
 	settingsModal: Rect,
 }
 
+export type FullSafeModalLayout = {
+	modalWidth: number,
+	modalHeight: number,
+	headerHeight: number,
+	leftColWidth: number,
+	centerColWidth: number,
+	rightColWidth: number,
+	bagColumns: number,
+	bagTileSize: number,
+	stagedRowHeight: number,
+	stagedTitleSize: number,
+	stagedDescSize: number,
+	scrollBarThickness: number,
+}
+
 ResponsiveUiRules.DESIGN_WIDTH = 1920
 ResponsiveUiRules.DESIGN_HEIGHT = 1080
 ResponsiveUiRules.DEFAULT_MIN_SCALE = 0.2
@@ -575,6 +590,43 @@ function ResponsiveUiRules.computeSettingsHudLayout(metrics: CanvasMetrics): Set
 			cfg.modalWidth,
 			cfg.modalHeight
 		),
+	}
+end
+
+function ResponsiveUiRules.computeFullSafeModalLayout(
+	virtualW: number,
+	virtualH: number,
+	isTouch: boolean?
+): FullSafeModalLayout
+	local width = finitePositive(virtualW, ResponsiveUiRules.DESIGN_WIDTH)
+	local height = finitePositive(virtualH, ResponsiveUiRules.DESIGN_HEIGHT)
+	local touch = isTouch == true
+	local marginX = 14
+	local marginY = 14
+	local colGap = 14
+	local bodyPad = 14
+	local modalWidth = math.max(1200, width - marginX * 2)
+	local modalHeight = math.max(820, height - marginY * 2)
+	local innerW = modalWidth - bodyPad * 2 - colGap * 2
+	local leftColWidth = math.clamp(math.floor(modalHeight * 0.62), 560, 660)
+	local centerColWidth = math.clamp(math.floor(modalHeight * 0.48), 460, 540)
+	local rightColWidth = math.max(380, innerW - leftColWidth - centerColWidth)
+	local targetStep = if touch then 152 else 142
+	local bagColumns = math.clamp(math.floor((rightColWidth - 24 + 12) / targetStep), 3, 6)
+	local bagTileSize = math.floor((rightColWidth - 24 - (bagColumns - 1) * 12) / bagColumns)
+	return {
+		modalWidth = modalWidth,
+		modalHeight = modalHeight,
+		headerHeight = 84,
+		leftColWidth = leftColWidth,
+		centerColWidth = centerColWidth,
+		rightColWidth = rightColWidth,
+		bagColumns = bagColumns,
+		bagTileSize = bagTileSize,
+		stagedRowHeight = if touch then 104 else 74,
+		stagedTitleSize = if touch then 28 else 24,
+		stagedDescSize = if touch then 24 else 20,
+		scrollBarThickness = 0,
 	}
 end
 

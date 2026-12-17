@@ -33,7 +33,6 @@ local EQUIP_SLOTS = {
 	"Earring",
 	"RingL",
 	"RingR",
-	"Charm",
 }
 
 local function readRows(fileName: string): { { [string]: string } }
@@ -310,6 +309,10 @@ return function(t: any)
 						assert.truthy(isFinite(affix.value), affix.statKey)
 					end
 				end
+				if entry.drop.accessory ~= nil then
+					assert.equal(entry.drop.accessory.slot == "Charm", false)
+					assert.truthy(entry.drop.templateId < 3007 or entry.drop.templateId > 3008)
+				end
 			end
 		end
 
@@ -497,10 +500,10 @@ return function(t: any)
 				armor = {
 					Head = wyvern(2101, "Head", defenseShares[1], 250, 0),
 					Shoulder = wyvern(2103, "Shoulder", defenseShares[2], 250, 0),
-					Torso = wyvern(2102, "Torso", defenseShares[3], 250, 2),
+					Torso = wyvern(2102, "Torso", defenseShares[3], 250, 3),
 					Bracers = wyvern(2106, "Bracers", defenseShares[4], 250, 0),
 					Hands = wyvern(2104, "Hands", defenseShares[5], 250, 0),
-					Belt = wyvern(2105, "Belt", defenseShares[6], 250, 1),
+					Belt = wyvern(2105, "Belt", defenseShares[6], 250, 2),
 					Legs = wyvern(2107, "Legs", defenseShares[7], 250, 0),
 					Feet = wyvern(2108, "Feet", defenseShares[8], 250, 0),
 				},
@@ -521,7 +524,8 @@ return function(t: any)
 			assert.truthy(legendary.hp > starter.hp)
 
 			local healStage = legendary.stages.SkillHealBonus
-			assert.equal(healStage.effectiveLevel, 3)
+			assert.equal(healStage.effectiveLevel, 5)
+			assert.equal(healStage.maxLevel, 5)
 			assert.equal(healStage.maxPerkActive, true)
 			assert.near(healStage.effectValue, 0.60, 1e-9)
 			local healMult = 1 + healStage.effectValue

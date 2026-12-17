@@ -428,3 +428,17 @@ Item.HudOrbStaff.Name,Staff Orb Texture,,,마법봉 에너지 구슬 텍스처
 Item.HudOrbStaff.Desc,Circular arcane violet liquid texture for Staff energy orb.,,,마법봉 에너지 구슬용 원형 비전 보라 텍스처입니다.
 Item.HudOrbGlassOverlay.Name,Orb Glass Overlay,,,구슬 유리 오버레이
 Item.HudOrbGlassOverlay.Desc,Circular glass specular highlight and bezel ring overlay.,,,구슬 광택 하이라이트 및 베젤 링 오버레이입니다.
+Stat.MythicDropDouble,Mythic Drop x2,Equipment stat label,,신화 확률 2배
+Stat.MythicDropDouble.Desc,Doubles Mythic roll chance (deducted from Common),Charm exclusive stat description,,신화 등급 확률 2배 (증가분만큼 일반 확률 감소)
+Equip.Tab.Inspector,Inspector,Equipment center pane toggle,,상세·비교
+Equip.Tab.AllStats,All Stats,Equipment center pane toggle,,전체 스탯
+Equip.Btn.AutoBest,Auto Best,Equipment inventory quick action,,최강 자동장착
+Equip.Btn.BatchDismantle,Batch Dismantle,Equipment inventory quick action,,일괄 분해
+Equip.Label.StagedSkills,Staged Skills,All Stats section header,,단계형 스킬
+Equip.Label.MaxPerk,MAX PERK,Staged skill max perk badge,,MAX 특전
+Equip.Label.CharmShopOnly,Shop Exclusive · Legendary,Charm slot badge,,상점 전용 · 전설 고정
+Equip.Compare.VsRingL,vs Ring L,Ring comparison toggle,,반지 L 비교
+Equip.Compare.VsRingR,vs Ring R,Ring comparison toggle,,반지 R 비교
+Equip.Compare.NoEquipped,Empty Slot,Comparison target when unequipped,,비어 있는 슬롯
+Equip.Compare.SetChange,{name}: {before}/4 -> {after}/4,Inline set count preview,,{name}: {before}/4 -> {after}/4
+Equip.Sort.Grade,Grade,Inventory sort button,,등급순

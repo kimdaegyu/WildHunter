@@ -1164,7 +1164,7 @@ local function showCallout(eventName: string, partId: string?)
 	calloutLabel.Text = calloutText(style.key)
 	calloutLabel.TextColor3 = style.color
 	calloutStroke.Color = style.color
-	calloutPill.Visible = true
+	calloutPill.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
 	task.delay(style.durationSec or CALLOUT_SEC, function()
 		if cleaned or token ~= calloutToken then
 			return
@@ -1471,7 +1471,7 @@ local function renderClearReturn(sync: DungeonSync)
 	local bossTopMarginY = hud.bossHudOffsetY
 	local y = if sync.entryBlockReason == "CarryingCage" then bossTopMarginY + 140 else bossTopMarginY + 12
 	clearReturnBanner.Position = UDim2.new(0.5, 0, 0, y)
-	clearReturnBanner.Visible = true
+	clearReturnBanner.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
 	clearReturnLabel.Text = Localization.getText(LocalizationKeys.Dungeon_ClearReturn_Banner, nil, {
 		sec = math.max(1, math.ceil(remaining - 1e-4)),
 	})
@@ -1485,7 +1485,7 @@ local function renderBoss(sync: DungeonSync)
 		bossPanel.Visible = false
 		return
 	end
-	bossPanel.Visible = true
+	bossPanel.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
 	bossName.Text = Localization.getText(boss.nameKey)
 	hpLabel.Text = formatPair(boss.hp, boss.maxHp)
 	local phaseText, phaseColor = phasePresentation(boss)
@@ -1548,6 +1548,14 @@ local function render(forceRows: boolean)
 		clearReturnBanner.Visible = false
 		clearReturnUntil = nil
 		clearReturnStamp = -1
+		if player:GetAttribute("FullSafeModalOpen") == true then
+			menuButton.root.Visible = false
+			openPartyButton.root.Visible = false
+			partyOpenBadge.Visible = false
+			entryWarning.Visible = false
+			calloutPill.Visible = false
+			rewardToast.Visible = false
+		end
 		return
 	end
 	if sync.activeFloor == nil or sync.clearReturnRemainingSec <= 0 then
@@ -1567,6 +1575,16 @@ local function render(forceRows: boolean)
 		end
 	end
 	renderBoss(sync)
+	if player:GetAttribute("FullSafeModalOpen") == true then
+		menuButton.root.Visible = false
+		openPartyButton.root.Visible = false
+		partyOpenBadge.Visible = false
+		bossPanel.Visible = false
+		clearReturnBanner.Visible = false
+		calloutPill.Visible = false
+		entryWarning.Visible = false
+		rewardToast.Visible = false
+	end
 end
 
 local function localizedLookup(map: { [number]: string }, id: number): string?
@@ -1700,7 +1718,7 @@ end
 local function renderBossRewardToast(payload: { [string]: any })
 	rewardTitle.Text = Localization.getText(LocalizationKeys.Boss_Reward_Title, player)
 	rewardSummary.Text = buildBossRewardSummary(payload)
-	rewardToast.Visible = true
+	rewardToast.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
 end
 
 local function renderFieldLootToast(payload: { [string]: any })
@@ -1712,7 +1730,7 @@ local function renderFieldLootToast(payload: { [string]: any })
 	end
 	rewardTitle.Text = Localization.getText(titleKey, player)
 	rewardSummary.Text = buildFieldLootSummary(payload)
-	rewardToast.Visible = true
+	rewardToast.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
 end
 
 local function showBossRewardToast(payload: { [string]: any })
@@ -1937,6 +1955,17 @@ task.spawn(function()
 		end
 	end
 end)
+track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
+	if player:GetAttribute("FullSafeModalOpen") == true then
+		if modal:isOpen() then
+			modal:close()
+		end
+		if previewModal:isOpen() then
+			previewModal:close()
+		end
+	end
+	render(false)
+end))
 track(player:GetAttributeChangedSignal("ClientAssetsLoaded"):Connect(function()
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return

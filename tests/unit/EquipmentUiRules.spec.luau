@@ -11,7 +11,7 @@ return function(t: any)
 		return EquipmentAffixRules.resolveStageSummary(statKey, points)
 	end
 
-	t.test("builds seven stage rows in canonical order with every badge state and pips", function()
+	t.test("builds eight stage rows in canonical order with every badge state and pips", function()
 		assert.deepEqual(EquipmentUiRules.STAGED_ORDER, {
 			"Focus",
 			"MoveSpeed",
@@ -20,53 +20,60 @@ return function(t: any)
 			"SkillHealBonus",
 			"EnclosureGoldRate",
 			"DummyMasteryRate",
+			"MythicDropDouble",
 		})
 
 		local empty = EquipmentUiRules.buildStageRows(nil)
-		assert.equal(#empty, 7)
+		assert.equal(#empty, 8)
 		assert.equal(empty[1].statKey, "Focus")
 		assert.equal(empty[1].status, "Inactive")
-		assert.equal(empty[1].maxLevel, 3)
+		assert.equal(empty[1].maxLevel, 5)
 		assert.equal(empty[1].effectiveLevel, 0)
 		assert.equal(empty[1].totalPoints, 0)
 		assert.equal(empty[1].excessPoints, 0)
 		assert.equal(empty[1].effectValue, 0)
 		assert.equal(empty[1].maxPerkActive, false)
-		assert.equal(empty[1].pipsText, "□ □ □")
+		assert.equal(empty[1].pipsText, "□ □ □ □ □")
 		assert.equal(empty[6].statKey, "EnclosureGoldRate")
 		assert.equal(empty[6].maxLevel, 5)
 		assert.equal(empty[6].pipsText, "□ □ □ □ □")
 		assert.equal(empty[7].statKey, "DummyMasteryRate")
 		assert.equal(empty[7].status, "Inactive")
+		assert.equal(empty[8].statKey, "MythicDropDouble")
+		assert.equal(empty[8].status, "Inactive")
+		assert.equal(empty[8].maxLevel, 1)
+		assert.equal(empty[8].effectiveLevel, 0)
+		assert.equal(empty[8].pipsText, "□")
 
 		local rows = EquipmentUiRules.buildStageRows({
 			MoveSpeed = stage("MoveSpeed", 2),
 			EnergyGain = stage("EnergyGain", 3),
 			EnclosureGoldRate = stage("EnclosureGoldRate", 8),
+			MythicDropDouble = stage("MythicDropDouble", 2),
 		})
-		assert.equal(#rows, 7)
+		assert.equal(#rows, 8)
 		for index, statKey in EquipmentUiRules.STAGED_ORDER do
 			assert.equal(rows[index].statKey, statKey)
 		end
 
 		assert.equal(rows[1].status, "Inactive")
-		assert.equal(rows[1].pipsText, "□ □ □")
+		assert.equal(rows[1].pipsText, "□ □ □ □ □")
 
 		assert.equal(rows[2].status, "Growing")
 		assert.equal(rows[2].effectiveLevel, 2)
-		assert.equal(rows[2].maxLevel, 3)
+		assert.equal(rows[2].maxLevel, 5)
 		assert.equal(rows[2].excessPoints, 0)
 		assert.equal(rows[2].maxPerkActive, false)
-		assert.equal(rows[2].pipsText, "■ ■ □")
+		assert.equal(rows[2].pipsText, "■ ■ □ □ □")
 
 		assert.equal(rows[3].status, "Inactive")
-		assert.equal(rows[4].status, "Max")
+		assert.equal(rows[4].status, "Growing")
 		assert.equal(rows[4].effectiveLevel, 3)
-		assert.equal(rows[4].maxLevel, 3)
+		assert.equal(rows[4].maxLevel, 5)
 		assert.equal(rows[4].excessPoints, 0)
-		assert.equal(rows[4].maxPerkActive, true)
-		assert.equal(rows[4].effectValue, 0.45)
-		assert.equal(rows[4].pipsText, "■ ■ ■")
+		assert.equal(rows[4].maxPerkActive, false)
+		assert.equal(rows[4].effectValue, 0.27)
+		assert.equal(rows[4].pipsText, "■ ■ ■ □ □")
 
 		assert.equal(rows[5].status, "Inactive")
 		assert.equal(rows[6].status, "Excess")
@@ -78,6 +85,15 @@ return function(t: any)
 		assert.equal(rows[6].maxPerkActive, true)
 		assert.equal(rows[6].pipsText, "■ ■ ■ ■ ■")
 		assert.equal(rows[7].status, "Inactive")
+		assert.equal(rows[8].statKey, "MythicDropDouble")
+		assert.equal(rows[8].status, "Excess")
+		assert.equal(rows[8].effectiveLevel, 1)
+		assert.equal(rows[8].maxLevel, 1)
+		assert.equal(rows[8].totalPoints, 2)
+		assert.equal(rows[8].excessPoints, 1)
+		assert.equal(rows[8].effectValue, 2)
+		assert.equal(rows[8].maxPerkActive, true)
+		assert.equal(rows[8].pipsText, "■")
 	end)
 
 	t.test("formats continuous attack, hp, defense DR, and the crit cap badge", function()
@@ -496,5 +512,409 @@ return function(t: any)
 		local missingEntries, missingGrade = EquipmentUiRules.shouldHighlightFieldLoot(nil :: any, false, nil)
 		assert.equal(missingEntries, false)
 		assert.equal(missingGrade, 0)
+	end)
+
+	local function line(statKey: string, value: number, isFixed: boolean): EquipmentAffixRules.AffixEntry
+		return {
+			statKey = statKey :: EquipmentAffixRules.EquipmentStatKey,
+			value = value,
+			isFixed = isFixed,
+		}
+	end
+
+	local function gear(
+		uid: string,
+		category: EquipmentUiRules.GearCategory,
+		slot: string,
+		gradeId: number,
+		affixes: { EquipmentAffixRules.AffixEntry },
+		tier: number?,
+		setId: number?
+	): EquipmentUiRules.GearSummaryItem
+		return {
+			uid = uid,
+			category = category,
+			templateId = 1,
+			slot = slot,
+			gradeId = gradeId,
+			tier = tier,
+			setId = setId,
+			affixes = affixes,
+		}
+	end
+
+	local function findRow(
+		rows: { EquipmentUiRules.InlineAffixDiffRow },
+		statKey: string
+	): EquipmentUiRules.InlineAffixDiffRow?
+		for _, row in rows do
+			if row.statKey == statKey then
+				return row
+			end
+		end
+		return nil
+	end
+
+	local function findSet(
+		changes: { EquipmentUiRules.SetDeltaPreview },
+		setId: number
+	): EquipmentUiRules.SetDeltaPreview?
+		for _, change in changes do
+			if change.setId == setId then
+				return change
+			end
+		end
+		return nil
+	end
+
+	t.test("resolves compare slots for weapons, armor, charms, and both rings", function()
+		local weapon = gear("w", "Weapon", "Head", 1, {}, nil, nil)
+		assert.equal(EquipmentUiRules.resolveCompareTargetSlot(weapon, {}, nil), "Weapon")
+
+		local head = gear("h", "Armor", "Head", 2, {}, nil, 11)
+		assert.equal(EquipmentUiRules.resolveCompareTargetSlot(head, {}, nil), "Head")
+		local charm = gear("c", "Accessory", "Charm", 4, {}, nil, nil)
+		assert.equal(EquipmentUiRules.resolveCompareTargetSlot(charm, {}, nil), "Charm")
+		local earring = gear("e", "Accessory", "Earring", 2, {}, nil, nil)
+		assert.equal(EquipmentUiRules.resolveCompareTargetSlot(earring, {}, nil), "Earring")
+
+		local ring = gear("bag", "Accessory", "Ring", 5, { line("AttackPower", 99, true) }, 1, nil)
+		assert.equal(EquipmentUiRules.resolveCompareTargetSlot(ring, {}, nil), "RingL")
+		assert.equal(
+			EquipmentUiRules.resolveCompareTargetSlot(ring, {
+				RingL = gear("left", "Accessory", "Ring", 1, {}, nil, nil),
+			}, nil),
+			"RingR"
+		)
+		assert.equal(EquipmentUiRules.resolveCompareTargetSlot(ring, {}, "RingR"), "RingR")
+		assert.equal(
+			EquipmentUiRules.resolveCompareTargetSlot(ring, {
+				RingL = nil,
+				RingR = gear("right", "Accessory", "Ring", 5, {}, nil, nil),
+			}, "RingR"),
+			"RingR"
+		)
+
+		local lowGradeLeft = gear("left", "Accessory", "Ring", 2, { line("AttackPower", 500, true) }, nil, nil)
+		local highGradeRight = gear("right", "Accessory", "Ring", 4, { line("AttackPower", 1, true) }, nil, nil)
+		assert.equal(
+			EquipmentUiRules.resolveCompareTargetSlot(ring, {
+				RingL = lowGradeLeft,
+				RingR = highGradeRight,
+			}, nil),
+			"RingL"
+		)
+		assert.equal(
+			EquipmentUiRules.resolveCompareTargetSlot(ring, {
+				RingL = lowGradeLeft,
+				RingR = highGradeRight,
+			}, "RingR"),
+			"RingR"
+		)
+
+		local tiedLeft = gear("left", "Accessory", "Ring", 3, {
+			line("AttackPower", 10, true),
+			line("AttackPower", 5, false),
+		}, nil, nil)
+		local tiedRight = gear("right", "Accessory", "Ring", 3, { line("AttackPower", 20, true) }, nil, nil)
+		assert.equal(
+			EquipmentUiRules.resolveCompareTargetSlot(ring, {
+				RingL = tiedLeft,
+				RingR = tiedRight,
+			}, nil),
+			"RingL"
+		)
+
+		local equalRight = gear("right", "Accessory", "Ring", 3, { line("AttackPower", 15, true) }, nil, nil)
+		assert.equal(
+			EquipmentUiRules.resolveCompareTargetSlot(ring, {
+				RingL = tiedLeft,
+				RingR = equalRight,
+			}, nil),
+			"RingR"
+		)
+		assert.equal(lowGradeLeft.gradeId, 2)
+		assert.equal(tiedLeft.affixes[1].value, 10)
+	end)
+
+	t.test("diffs continuous up down and same rows, lost affixes, and staged level changes", function()
+		local candidate = gear("next", "Weapon", "Weapon", 4, {
+			line("CritRate", 0.10, true),
+			line("MythicDropDouble", 1, true),
+			line("AttackPower", 30, false),
+			line("AttackPower", 9, false),
+			line("MaxHP", 15, false),
+			line("Focus", 3, false),
+		}, 2, nil)
+		local equipped = gear("worn", "Weapon", "Weapon", 2, {
+			line("CritRate", 0.10, true),
+			line("AttackPower", 20, false),
+			line("Defense", 12, false),
+			line("Focus", 1, false),
+		}, 1, nil)
+		local beforeAffix = candidate.affixes[3].value
+		local diff = EquipmentUiRules.computeInlineDiff(candidate, { Weapon = equipped }, {
+			Focus = stage("Focus", 5),
+			MythicDropDouble = stage("MythicDropDouble", 0),
+		}, nil, nil)
+
+		assert.equal(diff.targetSlot, "Weapon")
+		assert.equal(diff.compareEquippedUid, "worn")
+		assert.equal(diff.isSameItem, false)
+		assert.equal(#diff.setChanges, 0)
+		assert.equal(candidate.affixes[3].value, beforeAffix)
+		assert.deepEqual({
+			diff.rows[1].statKey,
+			diff.rows[2].statKey,
+			diff.rows[3].statKey,
+			diff.rows[4].statKey,
+			diff.rows[5].statKey,
+			diff.rows[6].statKey,
+		}, {
+			"CritRate",
+			"MythicDropDouble",
+			"AttackPower",
+			"MaxHP",
+			"Defense",
+			"Focus",
+		})
+
+		local crit = findRow(diff.rows, "CritRate")
+		assert.truthy(crit)
+		assert.equal(crit.direction, "Same")
+		assert.equal(crit.delta, 0)
+		assert.equal(crit.candidateValue, 0.10)
+		assert.equal(crit.equippedValue, 0.10)
+		assert.equal(crit.isPercent, true)
+		assert.equal(crit.isFixed, true)
+		assert.equal(crit.isStaged, false)
+		assert.equal(crit.stageAfterLv, nil)
+
+		local attack = findRow(diff.rows, "AttackPower")
+		assert.truthy(attack)
+		assert.equal(attack.candidateValue, 39)
+		assert.equal(attack.equippedValue, 20)
+		assert.equal(attack.delta, 19)
+		assert.equal(attack.direction, "Up")
+		assert.equal(attack.isFixed, false)
+		assert.equal(attack.isPercent, false)
+
+		local hp = findRow(diff.rows, "MaxHP")
+		assert.truthy(hp)
+		assert.equal(hp.candidateValue, 15)
+		assert.equal(hp.equippedValue, 0)
+		assert.equal(hp.delta, 15)
+		assert.equal(hp.direction, "Up")
+
+		local defense = findRow(diff.rows, "Defense")
+		assert.truthy(defense)
+		assert.equal(defense.candidateValue, 0)
+		assert.equal(defense.equippedValue, 12)
+		assert.equal(defense.delta, -12)
+		assert.equal(defense.direction, "Down")
+
+		local focus = findRow(diff.rows, "Focus")
+		assert.truthy(focus)
+		assert.equal(focus.isStaged, true)
+		assert.equal(focus.candidateValue, 3)
+		assert.equal(focus.equippedValue, 1)
+		assert.equal(focus.delta, 2)
+		assert.equal(focus.direction, "Up")
+		assert.equal(focus.stageBeforeLv, 5)
+		assert.equal(focus.stageAfterLv, 5)
+		assert.equal(focus.stageMaxLv, 5)
+		assert.equal(focus.stageAfterExcess, 2)
+
+		local mythic = findRow(diff.rows, "MythicDropDouble")
+		assert.truthy(mythic)
+		assert.equal(mythic.isFixed, true)
+		assert.equal(mythic.isStaged, true)
+		assert.equal(mythic.direction, "Up")
+		assert.equal(mythic.delta, 1)
+		assert.equal(mythic.stageBeforeLv, 0)
+		assert.equal(mythic.stageAfterLv, 1)
+		assert.equal(mythic.stageMaxLv, 1)
+		assert.equal(mythic.stageAfterExcess, 0)
+
+		local same = EquipmentUiRules.computeInlineDiff(equipped, { Weapon = equipped }, {
+			Focus = stage("Focus", 1),
+		}, nil, nil)
+		assert.equal(same.isSameItem, true)
+		assert.equal(same.compareEquippedUid, "worn")
+		for _, row in same.rows do
+			assert.equal(row.direction, "Same")
+			assert.equal(row.delta, 0)
+		end
+		local sameFocus = findRow(same.rows, "Focus")
+		assert.truthy(sameFocus)
+		assert.equal(sameFocus.stageBeforeLv, 1)
+		assert.equal(sameFocus.stageAfterLv, 1)
+		assert.equal(sameFocus.stageAfterExcess, 0)
+	end)
+
+	t.test("previews armor set gains and losses across 2-piece and 4-piece thresholds", function()
+		local swap = EquipmentUiRules.computeInlineDiff(
+			gear("bone", "Armor", "Head", 4, { line("MaxHP", 40, true) }, 2, 22),
+			{
+				Head = gear("ash", "Armor", "Head", 3, { line("MaxHP", 20, true) }, 1, 11),
+			},
+			nil,
+			{ [11] = 4, [22] = 3 },
+			nil
+		)
+		assert.equal(swap.targetSlot, "Head")
+		assert.equal(#swap.setChanges, 2)
+		local gained = findSet(swap.setChanges, 22)
+		local lost = findSet(swap.setChanges, 11)
+		assert.truthy(gained)
+		assert.truthy(lost)
+		assert.equal(swap.setChanges[1].setId, 22)
+		assert.equal(gained.beforeCount, 3)
+		assert.equal(gained.afterCount, 4)
+		assert.equal(gained.tierChange, "Gain4")
+		assert.equal(lost.beforeCount, 4)
+		assert.equal(lost.afterCount, 3)
+		assert.equal(lost.tierChange, "Lose4")
+
+		local gain2 = EquipmentUiRules.computeInlineDiff(
+			gear("new", "Armor", "Feet", 2, {}, 1, 44),
+			{},
+			nil,
+			{ [44] = 1 },
+			nil
+		)
+		assert.equal(#gain2.setChanges, 1)
+		assert.equal(gain2.setChanges[1].beforeCount, 1)
+		assert.equal(gain2.setChanges[1].afterCount, 2)
+		assert.equal(gain2.setChanges[1].tierChange, "Gain2")
+
+		local lose2 = EquipmentUiRules.computeInlineDiff(gear("other", "Armor", "Legs", 1, {}, 1, 99), {
+			Legs = gear("old", "Armor", "Legs", 2, {}, 1, 33),
+		}, nil, { [33] = 2 }, nil)
+		assert.equal(#lose2.setChanges, 2)
+		local dropped = findSet(lose2.setChanges, 33)
+		local added = findSet(lose2.setChanges, 99)
+		assert.truthy(dropped)
+		assert.truthy(added)
+		assert.equal(dropped.tierChange, "Lose2")
+		assert.equal(dropped.beforeCount, 2)
+		assert.equal(dropped.afterCount, 1)
+		assert.equal(added.tierChange, "None")
+		assert.equal(added.beforeCount, 0)
+		assert.equal(added.afterCount, 1)
+
+		local held = EquipmentUiRules.computeInlineDiff(gear("same-set", "Armor", "Torso", 3, {}, 1, 11), {
+			Torso = gear("worn-set", "Armor", "Torso", 2, {}, 1, 11),
+		}, nil, { [11] = 4 }, nil)
+		assert.equal(#held.setChanges, 1)
+		assert.equal(held.setChanges[1].beforeCount, 4)
+		assert.equal(held.setChanges[1].afterCount, 4)
+		assert.equal(held.setChanges[1].tierChange, "None")
+
+		local complete = EquipmentUiRules.computeInlineDiff(gear("finish", "Armor", "Hands", 5, {}, 3, 22), {
+			Hands = gear("stray", "Armor", "Hands", 1, {}, 1, 55),
+		}, nil, { [11] = 4, [22] = 3, [55] = 1 }, nil)
+		local finished = findSet(complete.setChanges, 22)
+		local stray = findSet(complete.setChanges, 55)
+		assert.truthy(finished)
+		assert.truthy(stray)
+		assert.equal(finished.tierChange, "Gain4")
+		assert.equal(finished.afterCount, 4)
+		assert.equal(stray.tierChange, "None")
+		assert.equal(stray.afterCount, 0)
+		assert.equal(findSet(complete.setChanges, 11), nil)
+
+		local weaponSet = EquipmentUiRules.computeInlineDiff(
+			gear("w", "Weapon", "Weapon", 5, {}, 1, 11),
+			{},
+			nil,
+			{ [11] = 3 },
+			nil
+		)
+		assert.equal(#weaponSet.setChanges, 0)
+	end)
+
+	t.test("picks a deterministic best loadout with two distinct rings and uid tie-breaks", function()
+		local function ids(list: { EquipmentUiRules.GearSummaryItem }): { string }
+			local copy = {}
+			for index, item in list do
+				copy[index] = item.uid
+			end
+			return copy
+		end
+
+		local weapons = {
+			gear("w-low", "Weapon", "Weapon", 4, { line("AttackPower", 999, true), line("MaxHP", 1, false) }, 9, nil),
+			gear("w-tier", "Weapon", "Weapon", 5, { line("AttackPower", 1, true), line("MaxHP", 500, false) }, 2, nil),
+			gear("w-atk", "Weapon", "Weapon", 5, { line("AttackPower", 40, true) }, 1, nil),
+		}
+		local armors = {
+			gear("head-b", "Armor", "Head", 3, { line("MaxHP", 10, true), line("AttackPower", 500, false) }, 1, 1),
+			gear("head-a", "Armor", "Head", 3, { line("MaxHP", 10, true), line("AttackPower", 1, false) }, 1, 1),
+			gear("head-hp", "Armor", "Head", 3, { line("MaxHP", 40, true), line("AttackPower", 1, false) }, 1, 1),
+			gear("feet", "Armor", "Feet", 2, { line("MaxHP", 8, true) }, 1, 2),
+		}
+		local accessories = {
+			gear("ring-z", "Accessory", "Ring", 4, { line("AttackPower", 100, true) }, 9, nil),
+			gear("ring-b", "Accessory", "Ring", 5, { line("AttackPower", 20, true) }, 1, nil),
+			gear("ring-b", "Accessory", "Ring", 1, { line("AttackPower", 1, true) }, 1, nil),
+			gear("ring-a", "Accessory", "Ring", 5, { line("AttackPower", 10, true) }, 1, nil),
+			gear("neck", "Accessory", "Necklace", 3, { line("AttackPower", 12, true) }, 1, nil),
+			gear("ear-b", "Accessory", "Earring", 4, { line("AttackPower", 5, true) }, 1, nil),
+			gear("ear-a", "Accessory", "Earring", 4, { line("AttackPower", 5, true) }, 1, nil),
+			gear("charm-b", "Accessory", "Charm", 4, {
+				line("EnclosureGoldRate", 2, true),
+				line("DummyMasteryRate", 2, true),
+			}, 1, nil),
+			gear("charm-a", "Accessory", "Charm", 5, {
+				line("EnclosureGoldRate", 2, true),
+				line("MythicDropDouble", 1, true),
+			}, 1, nil),
+		}
+		local weaponOrder = ids(weapons)
+		local best = EquipmentUiRules.pickBestLoadoutUids(weapons, armors, accessories)
+		assert.deepEqual(ids(weapons), weaponOrder)
+		assert.equal(best.weaponUid, "w-tier")
+		assert.equal(best.armorBySlot.Head, "head-hp")
+		assert.equal(best.armorBySlot.Feet, "feet")
+		assert.equal(best.armorBySlot.Torso, nil)
+		assert.equal(best.accessoryBySlot.RingL, "ring-b")
+		assert.equal(best.accessoryBySlot.RingR, "ring-a")
+		assert.equal(best.accessoryBySlot.Necklace, "neck")
+		assert.equal(best.accessoryBySlot.Earring, "ear-a")
+		assert.equal(best.accessoryBySlot.Charm, "charm-a")
+
+		local tiedHeads = {
+			gear("head-b", "Armor", "Head", 3, { line("MaxHP", 10, true) }, 1, nil),
+			gear("head-a", "Armor", "Head", 3, { line("MaxHP", 10, true) }, 1, nil),
+		}
+		local tied = EquipmentUiRules.pickBestLoadoutUids({}, tiedHeads, {
+			gear("only-ring", "Accessory", "Ring", 2, { line("AttackPower", 4, true) }, 1, nil),
+		})
+		assert.equal(tied.weaponUid, nil)
+		assert.equal(tied.armorBySlot.Head, "head-a")
+		assert.equal(tied.accessoryBySlot.RingL, "only-ring")
+		assert.equal(tied.accessoryBySlot.RingR, nil)
+		assert.equal(tied.accessoryBySlot.Charm, nil)
+
+		local reversed = EquipmentUiRules.pickBestLoadoutUids({
+			weapons[3],
+			weapons[1],
+			weapons[2],
+		}, {
+			armors[2],
+			armors[4],
+			armors[1],
+			armors[3],
+		}, {
+			accessories[4],
+			accessories[1],
+			accessories[3],
+			accessories[2],
+		})
+		assert.equal(reversed.weaponUid, "w-tier")
+		assert.equal(reversed.armorBySlot.Head, "head-hp")
+		assert.equal(reversed.accessoryBySlot.RingL, "ring-b")
+		assert.equal(reversed.accessoryBySlot.RingR, "ring-a")
 	end)
 end

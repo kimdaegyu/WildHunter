@@ -88,7 +88,7 @@ A single **5-Grade** hierarchy applies consistently across **Tamed Pen Beasts**,
 
 - **Tamed Pen Beasts**: When the player opens a ready Capture Cage to claim/tame it, both the beast species and its **Grade (1–5)** are rolled. Grade multiplies passive Gold/sec (`PenGoldPerSec × Grade.PenGoldMult`) and drives visual aura/UI framing.
 - **Weapons & Armor (Field/Boss Drops + Target Crafting Reroll)**: Dungeon field mobs and bosses directly drop 5-Grade Weapons, Armor parts, and Accessories with Diablo-style rolled affixes (Slot Identity). Crafting remains available as a **target-slot reroll / pity sink** consuming Gold and dismantled materials to roll a specific slot/set piece with fresh Grade (1–5) and affixes.
-- **Accessories (5 Slots: Necklace, Earring, Ring1, Ring2, Charm)**: Dropped primarily from Dungeon Bosses (and rare field elites) with rolled **Grade (1–5)** plus Slot Identity continuous & staged affixes.
+- **Accessories (4 Drop Slots + 1 BM Exclusive Charm)**: `Necklace`, `Earring`, `RingL`, `RingR` drop from Dungeon Bosses / rare field elites with rolled **Grade (1–5)** (`AttackPower` fixed + up to 3 random affixes). **`Charm` does NOT drop or craft** — it is a **Shop/BM-exclusive Legendary (`GradeId = 4`) fixed item** carrying `EnclosureGoldRate`, `DummyMasteryRate`, `MythicDropDouble` (plus future cosmetic body aura VFX).
 - **Instance Storage**: Tamed beasts, weapons, armor parts, and accessories are stored as individual instances carrying `{ uid, templateId, gradeId, fixedStats, affixes, locked }` (Schema v5).
 
 ### 3.3 Pen (울타리), Tiered Capture Cages & Beast Dismantling
@@ -149,28 +149,29 @@ Higher-grade Capture Cages use visibly sturdier construction materials and emit 
 
 ## 4. Combat, Weapons, Skills & Action Feel
 
-### 4.1 Hybrid 11-Stat Equipment Architecture (Diablo Vertical + MHW Breakpoints)
-Equipment across all **14 slots** rolls stats from two complementary systems so vertical farming dopamine never breaks Monster Hunter action pacing or idle economy balance:
+### 4.1 Hybrid 12-Stat Equipment Architecture (Diablo Vertical + MHW Breakpoints)
+Equipment across all **14 slots** rolls stats from two complementary systems so vertical farming dopamine never breaks Monster Hunter action pacing or idle economy balance *(SSOT matrix: `docs/Equipment_Slot_Stat_Matrix.xlsx`)*:
 
 1. **Continuous Stats (4 — Diablo Vertical Scaling)**:
    | StatKey | UI Label | Formula / Cap | Role |
    |---|---|---|---|
-   | `AttackPower` | 공격력 | `FinalAtk = (BaseAtk + Sum(EquipAtk)) * Set/BuffMult * MasteryMult` (no cap) | Core vertical DPS axis across boss tiers |
-   | `CritRate` | 치명타 확률 | `math.min(0.05 + Sum(CritRate), 0.80)` (base 5%, **80% cap**, fixed `1.5x` crit multiplier) | Multi-slot farming chase without guaranteeing 100% flat crits |
-   | `MaxHP` | 최대 체력 | `BaseHP + Sum(EquipHP)` (no cap; preserves HP ratio on equip) | Primary survivability pool against boss heavy attacks |
-   | `Defense` | 방어력 | `DmgMult = K / (K + Defense)` (`K = 250`; diminishing returns, no invincibility) | Boosts Effective HP (EHP) and value of every HP restored via `Special` lifesteal |
+   | `AttackPower` | 공격력 | `FinalAtk = (BaseAtk + Sum(EquipAtk)) * Set/BuffMult * MasteryMult` (no cap) | Fixed stat on `Weapon` and 4 drop Accessories (`Necklace`/`Earring`/`RingL`/`RingR`) |
+   | `CritRate` | 치명타 확률 | `math.min(0.05 + Sum(CritRate), 0.80)` (base 5%, **80% cap**, fixed `1.5x` crit multiplier) | Random pool on `Weapon` & 4 drop Accessories |
+   | `MaxHP` | 최대 체력 | `BaseHP + Sum(EquipHP)` (no cap; preserves HP ratio on equip) | Fixed stat on all **8 Armor parts** |
+   | `Defense` | 방어력 | `DmgMult = K / (K + Defense)` (`K = 250`; diminishing returns, no invincibility) | Random pool on all **8 Armor parts** |
 
-2. **Staged Level Stats (7 — MHW Point-Sum Breakpoints with Clamping)**:
-   Equipped gear points sum per `StatKey` and clamp at `MaxLv` (`effectiveLv = math.min(sumPts, maxLv)`). Excess points (`sumPts > maxLv`) display `"+N 초과"` in red in the HUD to encourage slot optimization.
+2. **Staged Level Stats (8 — MHW Point-Sum Breakpoints with Clamping)**:
+   Equipped gear points sum per `StatKey` and clamp at `MaxLv` (`effectiveLv = math.min(sumPts, maxLv)`). Excess points (`sumPts > maxLv`) display `"+N 초과"` in red in the HUD to encourage slot optimization. Combat staged stats were expanded from `Max Lv.3 -> Max Lv.5` with per-level scaling reduced by `3/5` (preserving identical Lv.5 max totals):
    | StatKey | Max Lv | Per-Level Effect | MAX Level Perk (특전) | Point Range (by Grade) |
    |---|---|---|---|---|
-   | `Focus` | `3` | GS/Hammer/Staff charge time `-10% / -20% / -30%`; DualBlades gauge gain `+15% / +30% / +45%` | Full-charge / empowered attack damage `+10%` | Rare–Epic `+1` / Legendary–Mythic `+2` |
-   | `MoveSpeed` | `3` | Move speed `+6% / +12% / +18%` (`WalkSpeed = 16 * (1 + bonus)`) | Non-combat (1F Lobby) extra move speed `+10%` | Rare–Epic `+1` / Legendary–Mythic `+2` |
-   | `EvadeDistance` | `3` | Dodge roll distance `+15% / +30% / +45%` (fixed anim duration + wall raycast) | `+15%` move speed for `1.5s` after dodge | Rare–Epic `+1` / Legendary–Mythic `+2` |
-   | `EnergyGain` | `3` | Normal/charge hit gauge gain `+15% / +30% / +45%` | Passive `+2` Combat Gauge/sec while in combat | Rare–Epic `+1` / Legendary–Mythic `+2` |
-   | `SkillHealBonus` | `3` | `Special (Q)` lifesteal heal `+20% / +40% / +60%` | Super-Armor during `Special` cast + `50%` of overheal converts to temporary Shield (up to `25% MaxHP`, `8s`) | Rare–Epic `+1` / Legendary–Mythic `+2` |
-   | `EnclosureGoldRate` | `5` | 1F Pen Gold/sec `+10%` per level (max `+50%`) | Offline Gold accumulation cap `+25%` (`12h -> 15h`) | Common–Epic `+1` / Legendary–Mythic `+2` |
-   | `DummyMasteryRate` | `5` | Training Dummy mastery gain `+10%` per level (max `+50%`) | `Special (Q)` costs `0` gauge when practicing on owned Training Dummy in 1F Lobby (PVP Off) | Common–Epic `+1` / Legendary–Mythic `+2` |
+   | `Focus` | `5` | GS/Hammer/Staff charge time `-6% / -12% / -18% / -24% / -30%`; DualBlades gauge gain `+9% / +18% / +27% / +36% / +45%` | Full-charge / empowered attack damage `+10%` | Epic `+1` / Legendary–Mythic `+2` |
+   | `MoveSpeed` | `5` | Move speed `+3.6% / +7.2% / +10.8% / +14.4% / +18%` (`WalkSpeed = 16 * (1 + bonus)`) | Non-combat (1F Lobby) extra move speed `+10%` | Epic `+1` / Legendary–Mythic `+2` |
+   | `EvadeDistance` | `5` | Dodge roll distance `+9% / +18% / +27% / +36% / +45%` (fixed anim duration + wall raycast) | `+15%` move speed for `1.5s` after dodge | Epic `+1` / Legendary–Mythic `+2` |
+   | `EnergyGain` | `5` | Normal/charge hit gauge gain `+9% / +18% / +27% / +36% / +45%` | Passive `+2` Combat Gauge/sec while in combat | Epic `+1` / Legendary–Mythic `+2` |
+   | `SkillHealBonus` | `5` | `Special (Q)` lifesteal heal `+12% / +24% / +36% / +48% / +60%` | Super-Armor during `Special` cast + `50%` of overheal converts to temporary Shield (up to `25% MaxHP`, `8s`) | Epic `+1` / Legendary–Mythic `+2` |
+   | `EnclosureGoldRate` | `5` | 1F Pen Gold/sec `+10% / +20% / +30% / +40% / +50%` | Offline Gold accumulation cap `+25%` (`12h -> 15h`) | Epic `+1` / Legendary–Mythic `+2` (Charm fixed `+2`) |
+   | `DummyMasteryRate` | `5` | Training Dummy mastery gain `+10% / +20% / +30% / +40% / +50%` | `Special (Q)` costs `0` gauge when practicing on owned Training Dummy in 1F Lobby (PVP Off) | Epic `+1` / Legendary–Mythic `+2` (Charm fixed `+2`) |
+   | `MythicDropDouble` | `1` | **Charm Exclusive (BM Legendary fixed)**: Doubles `Mythic (Grade 5)` roll probability; exact Mythic probability increase is deducted from `Common (Grade 1)` (`delta = min(w5, w1); w5' = w5 + delta; w1' = w1 - delta`) | Always active at Lv.1 while Charm is equipped | Charm fixed `+1` |
 
 ### 4.2 Four Weapon Archetypes (Monster Hunter: World Action Benchmark)
 Combat targets **Monster Hunter: World** tactile action feel — deliberate positioning, head-sniping weak points from the ground, mutually charging clashes, heavy hitstop, and risk-reward charge/burst windows.
@@ -261,17 +262,17 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
 | Category | Slots (Total 14) | Acquisition | Grade, Affixes & Special Mechanics |
 |---|---|---|---|
 | **Weapons** | **1 Slot**: `Weapon` (4 weapon classes) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | Fixed `AttackPower`; Random pool (`CritRate`, `Focus`, `EnergyGain`); separate Mastery per weapon class |
-| **Armor** | **8 Parts**: `Head` (투구), `Shoulder` (어깨), `Torso` (갑옷), `Bracers` (손목), `Hands` (장갑), `Belt` (허리), `Legs` (하의), `Feet` (신발) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | Slot Identity fixed/random pools; **2-Set & 4-Set Bonuses** (`4+4` or `4+2+2` hybrid builds retained!) |
-| **Accessories** | **5 Slots**: `Necklace` (목걸이), `Earring` (귀걸이), `RingL` (반지1), `RingR` (반지2), `Charm` (부적) | **Boss Drop (Primary)** + rare field drop + **Target Crafting Reroll** | Houses combat & production staged stats (`EnclosureGoldRate`, `DummyMasteryRate`); `Charm` acts as the staged-point puzzle finisher slot |
+| **Armor** | **8 Parts**: `Head` (투구), `Shoulder` (어깨), `Torso` (갑옷), `Bracers` (손목), `Hands` (장갑), `Belt` (허리), `Legs` (하의), `Feet` (신발) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | All 8 parts: Fixed `MaxHP` + Random pool (`Defense` + 2 combat staged stats per slot); **2-Set & 4-Set Bonuses** (`4+4` or `4+2+2` hybrid builds retained!) |
+| **Accessories** | **4 Drop Slots**: `Necklace`, `Earring`, `RingL`, `RingR` + **1 BM Slot**: `Charm` | **4 Drop Slots**: Boss Drop (Primary) + rare field drop + Target Crafting Reroll · **`Charm`**: **BM / Shop Exclusive** (never drops) | Drop slots: Fixed `AttackPower` + Random pool (`CritRate`, `EnclosureGoldRate`, `DummyMasteryRate`). `Charm`: Legendary (`GradeId = 4`) fixed, Fixed 3 stats (`EnclosureGoldRate +2`, `DummyMasteryRate +2`, `MythicDropDouble +1`), 0 random affixes, plus future cosmetic body VFX (`VfxEffectId`) |
 
-### 5.0 Grade Affix Scaling & Slot Identity Rules
-- **Random Affix Count & Staged Points by 5-Grade**:
-  - `1 Common`: `1` random affix (`+1` staged pt for production stats only; combat staged stats appear from `Rare+`), `1.0x` continuous stat mult.
-  - `2 Rare`: `1` random affix (`+1` staged pt), `1.35x` continuous stat mult.
-  - `3 Epic`: `2` random affixes (`+1` staged pt), `1.85x` continuous stat mult.
-  - `4 Legendary`: **`3` random affixes (`+2` staged pts)**, `2.75x` continuous stat mult.
-  - `5 Mythic`: **`4` random affixes (`+2` staged pts)**, **`4.5x` highest continuous stat mult**.
-- **Slot Pool Overflow Rule**: If a gear piece's grade grants more random affix rolls than the slot's distinct eligible random stat pool (e.g., `Torso` has 1 random stat `SkillHealBonus`, `Legs` has 2), every eligible random stat is granted once without duplicates and each remaining roll converts into a bonus roll (`+30%` of base tier roll) stacked onto the slot's primary fixed continuous stat (`AttackPower` / `MaxHP` / `Defense`).
+### 5.0 Grade Affix Scaling & Slot Identity Rules (v2 Confirmed Matrix)
+- **Every standard slot (13 drop/craft slots) has exactly `1 Fixed Stat` + `3 Eligible Random Stats`** *(exact pool match for Mythic's 3 random rolls with zero overflow)*:
+  - `1 Common`: **`0` random affixes** (Fixed stat only), `1.0x` continuous stat mult.
+  - `2 Rare`: **`0` random affixes** (Fixed stat only), `1.35x` continuous stat mult.
+  - `3 Epic`: **`1` random affix** (`+1` staged pt), `1.85x` continuous stat mult.
+  - `4 Legendary`: **`2` random affixes** (`+2` staged pts), `2.75x` continuous stat mult.
+  - `5 Mythic`: **`3` random affixes** (`+2` staged pts — draws all 3 slot-pool stats without duplicates), **`4.5x` highest continuous stat mult**.
+- **Charm (BM Exclusive — Never Drops)**: Always instantiated at `GradeId = 4 (Legendary)` with fixed affixes `{ EnclosureGoldRate +2, DummyMasteryRate +2, MythicDropDouble +1 }` and `0` random affixes. Excluded from field/boss drop tables (`IsShopOnly = TRUE`, `DropWeight = 0`).
 - **Role of Target Crafting (디아블로식 보정 장치)**: Field/Boss drops drive core farming loops; players dismantle unwanted gear into materials + Gold and spend them at the Forge to **target-craft a specific slot/set piece** with freshly rolled Grade (1–5) and affixes.
 
 ### 5.1 Production Inventory Structure

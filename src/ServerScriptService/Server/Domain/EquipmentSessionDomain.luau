@@ -538,6 +538,24 @@ function EquipmentSessionDomain.grantHunterExp(
 	return nextProfile, progress.levelsGained, progress.skillPointsGained
 end
 
+local function equippedWeaponType(profile: DataConfig.PlayerProfile): CraftingRules.WeaponType
+	if type(profile.equippedWeaponUid) == "string" then
+		local equipped = findWeapon(profile, profile.equippedWeaponUid)
+		if equipped ~= nil then
+			return equipped.weaponType
+		end
+	end
+	return "Greatsword"
+end
+
+local function mythicDoubleActive(
+	profile: DataConfig.PlayerProfile,
+	data: EquipmentTableLoader.LoadedEquipmentData
+): boolean
+	local resolved = EquipmentSessionDomain.resolveCombatStats(profile, data, equippedWeaponType(profile), 0, nil)
+	return EquipmentStatsRules.hasMythicDropDouble(resolved.totalStats)
+end
+
 function EquipmentSessionDomain.craftWeapon(
 	profile: DataConfig.PlayerProfile,
 	data: EquipmentTableLoader.LoadedEquipmentData,
@@ -556,7 +574,7 @@ function EquipmentSessionDomain.craftWeapon(
 		hunterLevel = profile.hunterLevel,
 		gold = profile.gold,
 		materials = numericMaterials(profile.materials),
-	}, entry.recipe, data.defaultGradeWeights, uid, rng, data.gradeStatMultById)
+	}, entry.recipe, data.defaultGradeWeights, uid, rng, data.gradeStatMultById, mythicDoubleActive(profile, data))
 	if not ok or created == nil or type(walletOrReason) ~= "table" then
 		return false, failureReason(walletOrReason, "InsufficientMaterials"), nil
 	end
@@ -587,7 +605,7 @@ function EquipmentSessionDomain.craftArmor(
 		hunterLevel = profile.hunterLevel,
 		gold = profile.gold,
 		materials = numericMaterials(profile.materials),
-	}, entry.recipe, data.defaultGradeWeights, uid, rng, data.gradeStatMultById)
+	}, entry.recipe, data.defaultGradeWeights, uid, rng, data.gradeStatMultById, mythicDoubleActive(profile, data))
 	if not ok or created == nil or type(walletOrReason) ~= "table" then
 		return false, failureReason(walletOrReason, "InsufficientMaterials"), nil
 	end
@@ -614,8 +632,14 @@ function EquipmentSessionDomain.grantBossAccessoryDrop(
 	if type(uid) ~= "string" or uid == "" then
 		return false, "InvalidUid", nil
 	end
-	local ok, droppedOrReason =
-		AccessoryDropRules.rollBossDrop(bossMonsterId, data.accessoryTemplates, data.gradeStatMultById, uid, rng)
+	local ok, droppedOrReason = AccessoryDropRules.rollBossDrop(
+		bossMonsterId,
+		data.accessoryTemplates,
+		data.gradeStatMultById,
+		uid,
+		rng,
+		mythicDoubleActive(profile, data)
+	)
 	if not ok or type(droppedOrReason) ~= "table" then
 		return false, failureReason(droppedOrReason, "NoBossDropPool"), nil
 	end

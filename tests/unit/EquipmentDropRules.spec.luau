@@ -190,13 +190,50 @@ return function(t: any)
 
 		local charmDrop = EquipmentDropRules.rollDrop(input, "c", queue({ 0.9, 0, 0.75 }))
 		assert.truthy(charmDrop and charmDrop.accessory)
-		assert.equal(charmDrop.accessory.slot, "Charm")
-		assert.equal(charmDrop.templateId, 308)
-		assertIdentity(assert, charmDrop.accessory.affixes, "Charm")
-		local charmDamage, charmHp, charmCrit = mirrored(charmDrop.accessory.affixes)
-		assert.equal(charmDrop.accessory.damage, charmDamage)
-		assert.equal(charmDrop.accessory.hp, charmHp)
-		assert.equal(charmDrop.accessory.criRate, charmCrit)
+		assert.equal(charmDrop.accessory.slot, "Ring")
+		assert.equal(charmDrop.templateId, 301)
+		assertIdentity(assert, charmDrop.accessory.affixes, "Ring")
+		local shopOnly = {
+			id = 309,
+			slot = "Earring",
+			tier = 1,
+			sourceBossId = 101,
+			dropWeight = 80,
+			isShopOnly = true,
+			nameKey = "Acc.Shop",
+		}
+		local zeroWeight = {
+			id = 310,
+			slot = "Necklace",
+			tier = 1,
+			sourceBossId = 101,
+			dropWeight = 0,
+			nameKey = "Acc.Zero",
+		}
+		local filtered = {
+			source = "Boss" :: "Boss",
+			floor = 3,
+			bossId = 101,
+			weaponTemplates = {},
+			armorTemplates = {},
+			accessoryTemplates = { ring, charm, shopOnly, zeroWeight },
+			gradeStatMultById = GRADES,
+		}
+		for step = 0, 10 do
+			local dropped = EquipmentDropRules.rollDrop(filtered, "filter", always(step / 10))
+			assert.truthy(dropped and dropped.accessory)
+			assert.equal(dropped.accessory.slot, "Ring")
+			assert.equal(dropped.templateId, 301)
+		end
+		local onlyCharm = {
+			source = "Boss" :: "Boss",
+			floor = 1,
+			weaponTemplates = {},
+			armorTemplates = {},
+			accessoryTemplates = { charm },
+			gradeStatMultById = GRADES,
+		}
+		assert.equal(EquipmentDropRules.rollDrop(onlyCharm, "none", always(0)), nil)
 
 		local ringDrop = EquipmentDropRules.rollDrop(input, "r", queue({ 0.9, 0, 0.1 }))
 		assert.equal(ringDrop.accessory.slot, "Ring")
@@ -294,8 +331,9 @@ return function(t: any)
 		local expectedDefense = math.floor((40 / scale) * 0.9 * scale + 0.5)
 		assert.equal(fixedValue(rawArmor.armor.affixes, "MaxHP"), expectedHp)
 		assert.equal(fixedValue(normArmor.armor.affixes, "MaxHP"), expectedHp)
-		assert.equal(fixedValue(rawArmor.armor.affixes, "Defense"), expectedDefense)
-		assert.equal(fixedValue(normArmor.armor.affixes, "Defense"), expectedDefense)
+		assert.equal(fixedValue(rawArmor.armor.affixes, "Defense"), nil)
+		assert.equal(fixedValue(normArmor.armor.affixes, "Defense"), nil)
+		assert.truthy(expectedDefense > 0)
 		assert.truthy(expectedHp < math.floor(raw * 0.9 * scale + 0.5))
 	end)
 
@@ -361,5 +399,21 @@ return function(t: any)
 		local fallback = EquipmentDropRules.rollDrop(onlyHigh, "fallback", always(0))
 		assert.equal(fallback.templateId, 1)
 		assert.equal(template.tier, 5)
+	end)
+
+	t.test("mythic drop double shifts boss grade weight from common to mythic", function()
+		local input = {
+			source = "Boss" :: "Boss",
+			floor = 1,
+			weaponTemplates = { weaponTemplate(1, 1, 40, { AttackPower = 40 }) },
+			armorTemplates = {},
+			accessoryTemplates = {},
+			gradeStatMultById = GRADES,
+		}
+		local plain = EquipmentDropRules.rollDrop(input, "plain", always(0.90))
+		input.mythicDoubleActive = true
+		local doubled = EquipmentDropRules.rollDrop(input, "doubled", always(0.90))
+		assert.equal(plain.gradeId, 4)
+		assert.equal(doubled.gradeId, 5)
 	end)
 end

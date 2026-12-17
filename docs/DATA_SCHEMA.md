@@ -202,17 +202,19 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 
 ---
 
-### 8. `AccessoryDataSheet.xlsx` (5 Slots: Necklace, Earring, Ring1/2, Charm — `TASK-068..069`)
+### 8. `AccessoryDataSheet.xlsx` (4 Drop Slots + BM-Exclusive Charm — `TASK-068..069`, `TASK-102`)
 | Column | Type | Example | Notes |
 |---|---|---|---|
-| `Id` | int (PK) | `3001` | Accessory template ID |
-| `Slot` | enum | `Necklace` / `Earring` / `Ring` / `Charm` | `Ring` fits `RingL`/`RingR`; `Earring` fits single `Earring` slot; `Charm` fits `Charm` (staged skill-point finisher slot) |
+| `Id` | int (PK) | `3001` | Accessory template ID (maps 1:1 to `EquipIcons` atlas) |
+| `Slot` | enum | `Necklace` / `Earring` / `Ring` / `Charm` | `Ring` fits `RingL`/`RingR`; `Necklace` & `Earring` & `Ring` drop with fixed `AttackPower` + 0..3 random affixes; `Charm` is **BM/Shop-exclusive** (`GradeId = 4` Legendary fixed, fixed `EnclosureGoldRate +2` / `DummyMasteryRate +2` / `MythicDropDouble +1`, 0 random) |
 | `NameKey` | locKey | `Acc.WyvernRing.Name` | Localization key |
 | `Tier` | int | `1` | Progression tier for affix scaling (default `1` if omitted) |
-| `GradeWeights` | list | `1:45;2:30;3:15;4:8;5:2` | `GradeId:Weight` rolled on drop / target craft |
-| `SourceBossId` | int (FK) | `101` | Links to `MonsterDataSheet.Id` |
-| `DropWeight` | number | `25` | Relative drop weight among boss's accessory pool |
+| `GradeWeights` | list | `1:45;2:30;3:15;4:8;5:2` | `GradeId:Weight` rolled on drop / target craft (`4:100` for `Charm`) |
+| `SourceBossId` | int (FK) | `101` / `0` | Links to `MonsterDataSheet.Id` (`0` for `IsShopOnly = TRUE` Charm rows) |
+| `DropWeight` | number | `25` / `0` | Relative drop weight among boss's accessory pool (`0` for `IsShopOnly = TRUE` Charm rows — never drops) |
 | `DamageMin` .. `CriRateMax` | number | — | Legacy roll bounds retained for backwards compatibility; Schema v5 instances store rolled `affixes` directly |
+| `IsShopOnly` | boolean | `FALSE` / `TRUE` | `TRUE` excludes template from all field/boss drop pools (used by BM-exclusive `Charm` rows `3007`..`3008`) |
+| `VfxEffectId` | string | `VFX_Charm_AshAura` | Cosmetic body aura VFX identifier granted while equipping BM `Charm` (`""` for standard accessories) |
 
 ---
 

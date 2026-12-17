@@ -21,6 +21,7 @@ return function(t: any)
 		SkillHealBonus = true,
 		EnclosureGoldRate = true,
 		DummyMasteryRate = true,
+		MythicDropDouble = true,
 	}
 
 	local CONTINUOUS = {
@@ -36,60 +37,52 @@ return function(t: any)
 			random = { "CritRate", "Focus", "EnergyGain" },
 		},
 		Head = {
-			fixed = { "Defense" },
-			random = { "CritRate", "Focus", "MaxHP" },
+			fixed = { "MaxHP" },
+			random = { "Defense", "EnergyGain", "SkillHealBonus" },
 		},
 		Shoulder = {
-			fixed = { "Defense" },
-			random = { "AttackPower", "Focus", "MaxHP" },
+			fixed = { "MaxHP" },
+			random = { "Defense", "EvadeDistance", "EnergyGain" },
 		},
 		Torso = {
-			fixed = { "MaxHP", "Defense" },
-			random = { "SkillHealBonus" },
+			fixed = { "MaxHP" },
+			random = { "Defense", "EvadeDistance", "SkillHealBonus" },
 		},
 		Bracers = {
-			fixed = {},
-			random = { "MaxHP", "Defense", "EvadeDistance", "EnergyGain", "DummyMasteryRate" },
+			fixed = { "MaxHP" },
+			random = { "Defense", "Focus", "EnergyGain" },
 		},
 		Hands = {
-			fixed = { "AttackPower" },
-			random = { "CritRate", "Focus", "MaxHP", "Defense" },
+			fixed = { "MaxHP" },
+			random = { "Defense", "Focus", "SkillHealBonus" },
 		},
 		Belt = {
-			fixed = {},
-			random = { "MaxHP", "Defense", "EnergyGain", "SkillHealBonus" },
+			fixed = { "MaxHP" },
+			random = { "Defense", "MoveSpeed", "SkillHealBonus" },
 		},
 		Legs = {
-			fixed = { "MaxHP", "Defense" },
-			random = { "MoveSpeed", "EvadeDistance" },
+			fixed = { "MaxHP" },
+			random = { "Defense", "MoveSpeed", "EvadeDistance" },
 		},
 		Feet = {
-			fixed = { "MoveSpeed" },
-			random = { "MaxHP", "Defense", "EvadeDistance" },
+			fixed = { "MaxHP" },
+			random = { "Defense", "MoveSpeed", "EvadeDistance" },
 		},
 		Necklace = {
-			fixed = {},
-			random = {
-				"AttackPower",
-				"CritRate",
-				"MaxHP",
-				"EnergyGain",
-				"SkillHealBonus",
-				"EnclosureGoldRate",
-				"DummyMasteryRate",
-			},
+			fixed = { "AttackPower" },
+			random = { "CritRate", "EnclosureGoldRate", "DummyMasteryRate" },
 		},
 		Earring = {
-			fixed = {},
-			random = { "EnergyGain", "SkillHealBonus", "EnclosureGoldRate", "DummyMasteryRate" },
+			fixed = { "AttackPower" },
+			random = { "CritRate", "EnclosureGoldRate", "DummyMasteryRate" },
 		},
 		Ring = {
-			fixed = {},
-			random = { "AttackPower", "CritRate", "MoveSpeed", "EnclosureGoldRate" },
+			fixed = { "AttackPower" },
+			random = { "CritRate", "EnclosureGoldRate", "DummyMasteryRate" },
 		},
 		Charm = {
-			fixed = {},
-			random = { "Focus", "MoveSpeed", "EvadeDistance", "EnclosureGoldRate", "DummyMasteryRate" },
+			fixed = { "EnclosureGoldRate", "DummyMasteryRate", "MythicDropDouble" },
+			random = {},
 		},
 	}
 
@@ -110,13 +103,14 @@ return function(t: any)
 	}
 
 	local STAGE_CASES = {
-		{ statKey = "Focus", maxLevel = 3, effects = { 0.10, 0.20, 0.30 } },
-		{ statKey = "MoveSpeed", maxLevel = 3, effects = { 0.06, 0.12, 0.18 } },
-		{ statKey = "EvadeDistance", maxLevel = 3, effects = { 0.15, 0.30, 0.45 } },
-		{ statKey = "EnergyGain", maxLevel = 3, effects = { 0.15, 0.30, 0.45 } },
-		{ statKey = "SkillHealBonus", maxLevel = 3, effects = { 0.20, 0.40, 0.60 } },
+		{ statKey = "Focus", maxLevel = 5, effects = { 0.06, 0.12, 0.18, 0.24, 0.30 } },
+		{ statKey = "MoveSpeed", maxLevel = 5, effects = { 0.036, 0.072, 0.108, 0.144, 0.18 } },
+		{ statKey = "EvadeDistance", maxLevel = 5, effects = { 0.09, 0.18, 0.27, 0.36, 0.45 } },
+		{ statKey = "EnergyGain", maxLevel = 5, effects = { 0.09, 0.18, 0.27, 0.36, 0.45 } },
+		{ statKey = "SkillHealBonus", maxLevel = 5, effects = { 0.12, 0.24, 0.36, 0.48, 0.60 } },
 		{ statKey = "EnclosureGoldRate", maxLevel = 5, effects = { 0.10, 0.20, 0.30, 0.40, 0.50 } },
 		{ statKey = "DummyMasteryRate", maxLevel = 5, effects = { 0.10, 0.20, 0.30, 0.40, 0.50 } },
+		{ statKey = "MythicDropDouble", maxLevel = 1, effects = { 2.0 } },
 	}
 
 	local function zeroRng(): () -> number
@@ -219,6 +213,7 @@ return function(t: any)
 			"SkillHealBonus",
 			"EnclosureGoldRate",
 			"DummyMasteryRate",
+			"MythicDropDouble",
 		}
 		for _, statKey in statKeys do
 			assert.truthy(EquipmentAffixRules.isValidStatKey(statKey))
@@ -250,35 +245,35 @@ return function(t: any)
 
 		assert.deepEqual(EquipmentAffixRules.getGradeProfile(1), {
 			gradeId = 1,
-			randomAffixCount = 1,
+			randomAffixCount = 0,
 			combatStagedPoints = 0,
-			productionStagedPoints = 1,
+			productionStagedPoints = 0,
 			continuousGradeMult = 1.0,
 		})
 		assert.deepEqual(EquipmentAffixRules.getGradeProfile(2), {
 			gradeId = 2,
-			randomAffixCount = 1,
-			combatStagedPoints = 1,
-			productionStagedPoints = 1,
+			randomAffixCount = 0,
+			combatStagedPoints = 0,
+			productionStagedPoints = 0,
 			continuousGradeMult = 1.35,
 		})
 		assert.deepEqual(EquipmentAffixRules.getGradeProfile(3), {
 			gradeId = 3,
-			randomAffixCount = 2,
+			randomAffixCount = 1,
 			combatStagedPoints = 1,
 			productionStagedPoints = 1,
 			continuousGradeMult = 1.85,
 		})
 		assert.deepEqual(EquipmentAffixRules.getGradeProfile(4), {
 			gradeId = 4,
-			randomAffixCount = 3,
+			randomAffixCount = 2,
 			combatStagedPoints = 2,
 			productionStagedPoints = 2,
 			continuousGradeMult = 2.75,
 		})
 		assert.deepEqual(EquipmentAffixRules.getGradeProfile(5), {
 			gradeId = 5,
-			randomAffixCount = 4,
+			randomAffixCount = 3,
 			combatStagedPoints = 2,
 			productionStagedPoints = 2,
 			continuousGradeMult = 4.5,
@@ -292,13 +287,23 @@ return function(t: any)
 		local profile = EquipmentAffixRules.getGradeProfile(5)
 		profile.randomAffixCount = 9
 		profile.continuousGradeMult = 99
-		assert.equal(EquipmentAffixRules.getGradeProfile(5).randomAffixCount, 4)
+		assert.equal(EquipmentAffixRules.getGradeProfile(5).randomAffixCount, 3)
 		assert.equal(EquipmentAffixRules.getGradeProfile(5).continuousGradeMult, 4.5)
 	end)
 
 	t.test("keeps every roll inside its slot pool at every grade", function()
 		local units = { 0, 0.17, 0.5, 0.83, 0.999 }
 		for _, slot in ROLL_SLOTS do
+			if slot == "Charm" then
+				for gradeId = 1, 5 do
+					assert.deepEqual(roll(slot, gradeId, 1, constRng(0.5)), EquipmentAffixRules.createCharmAffixes())
+					assert.deepEqual(
+						roll(slot, gradeId, 3, cyclingRng(gradeId)),
+						EquipmentAffixRules.createCharmAffixes()
+					)
+				end
+				continue
+			end
 			local identity = EXPECTED_IDENTITY[slot]
 			local allowed = {}
 			for index = 1, #identity.fixed do
@@ -381,71 +386,71 @@ return function(t: any)
 		assert.equal(commonWeapon[1].statKey, "AttackPower")
 		assert.equal(commonWeapon[1].value, 25)
 		assert.equal(commonWeapon[1].isFixed, true)
-		assert.equal(commonWeapon[2].statKey, "CritRate")
-		assert.near(commonWeapon[2].value, 0.02, 1e-6)
-		assert.equal(findStat(commonWeapon, "Focus"), nil)
-		assert.equal(findStat(commonWeapon, "EnergyGain"), nil)
+		assert.equal(#commonWeapon, 1)
 
 		local highWeapon = roll("Weapon", 1, 1, constRng(1))
+		assert.equal(#highWeapon, 1)
 		assert.equal(highWeapon[1].value, 32)
-		assert.near(highWeapon[2].value, 0.05, 1e-4)
 
 		assert.equal(roll("Weapon", 1, 2, zeroRng())[1].value, 38)
 		assert.equal(roll("Weapon", 1, 3, zeroRng())[1].value, 56)
 		assert.equal(roll("Weapon", 1, 2.9, zeroRng())[1].value, 38)
-		assert.near(roll("Weapon", 1, 4, zeroRng())[2].value, 0.02, 1e-6)
+		assert.equal(#roll("Weapon", 1, 4, zeroRng()), 1)
 		assert.equal(roll("Weapon", 1, 4, zeroRng())[1].value, 84)
 
-		local rareFocus = roll("Weapon", 2, 1, scripted({ 0, 0.5 }))
-		assert.equal(rareFocus[1].value, 34)
-		assert.equal(rareFocus[2].statKey, "Focus")
-		assert.equal(rareFocus[2].value, 1)
-		assert.equal(rareFocus[2].isFixed, false)
+		local rareWeapon = roll("Weapon", 2, 1, scripted({ 0, 0.5 }))
+		assert.equal(#rareWeapon, 1)
+		assert.equal(rareWeapon[1].value, 34)
+		assert.equal(rareWeapon[1].isFixed, true)
 
 		local epicWeapon = roll("Weapon", 3, 1, zeroRng())
 		assert.equal(epicWeapon[1].value, 46)
-		assert.equal(#epicWeapon, 3)
+		assert.equal(#epicWeapon, 2)
 		assert.equal(epicWeapon[2].statKey, "CritRate")
 		assert.near(epicWeapon[2].value, 0.03, 1e-6)
-		assert.equal(epicWeapon[3].statKey, "Focus")
-		assert.equal(epicWeapon[3].value, 1)
 
 		local legendaryWeapon = roll("Weapon", 4, 1, zeroRng())
 		assert.equal(legendaryWeapon[1].value, 69)
-		assert.equal(#legendaryWeapon, 4)
+		assert.equal(#legendaryWeapon, 3)
 		assert.near(findStat(legendaryWeapon, "CritRate").value, 0.035, 1e-6)
 		assert.equal(findStat(legendaryWeapon, "Focus").value, 2)
-		assert.equal(findStat(legendaryWeapon, "EnergyGain").value, 2)
+		assert.equal(findStat(legendaryWeapon, "EnergyGain"), nil)
+
+		local mythicWeapon = roll("Weapon", 5, 1, zeroRng())
+		assert.equal(#mythicWeapon, 4)
+		assert.equal(mythicWeapon[1].value, 113)
+		assert.near(findStat(mythicWeapon, "CritRate").value, 0.04, 1e-6)
+		assert.equal(findStat(mythicWeapon, "Focus").value, 2)
+		assert.equal(findStat(mythicWeapon, "EnergyGain").value, 2)
 
 		local hands = {}
-		local expectedHandsAttack = { 8, 11, 15, 22, 36 }
+		local expectedHandsHp = { 75, 101, 139, 206, 338 }
 		for gradeId = 1, 5 do
 			hands[gradeId] = roll("Hands", gradeId, 1, zeroRng())
-			assert.equal(hands[gradeId][1].statKey, "AttackPower")
-			assert.equal(hands[gradeId][1].value, expectedHandsAttack[gradeId])
+			assert.equal(hands[gradeId][1].statKey, "MaxHP")
+			assert.equal(hands[gradeId][1].value, expectedHandsHp[gradeId])
 			assert.equal(hands[gradeId][1].isFixed, true)
 		end
-		assert.equal(#hands[5], 5)
-		assert.near(findStat(hands[5], "CritRate").value, 0.04, 1e-6)
-		assert.equal(findStat(hands[5], "Focus").value, 2)
-		assert.equal(findStat(hands[5], "MaxHP").value, 203)
+		assert.equal(#hands[5], 4)
 		assert.equal(findStat(hands[5], "Defense").value, 54)
+		assert.equal(findStat(hands[5], "Focus").value, 2)
+		assert.equal(findStat(hands[5], "SkillHealBonus").value, 2)
 
 		local overridden = roll("Hands", 5, 1, zeroRng(), {
 			gradeStatMultById = { [5] = 2 },
 		})
-		assert.equal(overridden[1].value, 16)
-		assert.near(findStat(overridden, "CritRate").value, 0.04, 1e-6)
-		assert.equal(findStat(overridden, "MaxHP").value, 90)
+		assert.equal(overridden[1].statKey, "MaxHP")
+		assert.equal(overridden[1].value, 150)
+		assert.equal(findStat(overridden, "Focus").value, 2)
 
 		local ignored = roll("Hands", 5, 1, zeroRng(), {
 			gradeStatMultById = { [5] = 0 / 0 },
 		})
-		assert.equal(ignored[1].value, 36)
+		assert.equal(ignored[1].value, 338)
 		local negativeMult = roll("Hands", 5, 1, zeroRng(), {
 			gradeStatMultById = { [5] = -4 },
 		})
-		assert.equal(negativeMult[1].value, 36)
+		assert.equal(negativeMult[1].value, 338)
 
 		local weaponBase = roll("Weapon", 1, 1, zeroRng(), {
 			fixedBaseOverrides = { AttackPower = 100 },
@@ -464,51 +469,51 @@ return function(t: any)
 		local shoulder = roll("Shoulder", 1, 1, zeroRng(), {
 			fixedBaseOverrides = { AttackPower = 100 },
 		})
-		assert.equal(findStat(shoulder, "Defense").value, 20)
-		assert.equal(findStat(shoulder, "AttackPower").value, 8)
+		assert.equal(#shoulder, 1)
+		assert.equal(shoulder[1].statKey, "MaxHP")
+		assert.equal(shoulder[1].value, 75)
 
 		local headHp = roll("Head", 1, 1, scripted({ 0, 0.5, 0 }))
-		assert.equal(findStat(headHp, "Defense").value, 20)
-		assert.equal(findStat(headHp, "MaxHP").value, 45)
-		assert.equal(findStat(headHp, "Focus"), nil)
+		assert.deepEqual(headHp, {
+			{ statKey = "MaxHP", value = 75, isFixed = true },
+		})
 
-		local earringCommon = roll("Earring", 1, 1, zeroRng())
-		assert.deepEqual(earringCommon, {
-			{ statKey = "EnclosureGoldRate", value = 1, isFixed = false },
+		assert.deepEqual(roll("Earring", 1, 1, zeroRng()), {
+			{ statKey = "AttackPower", value = 8, isFixed = true },
 		})
 		assert.deepEqual(roll("Earring", 2, 1, zeroRng()), {
-			{ statKey = "EnergyGain", value = 1, isFixed = false },
+			{ statKey = "AttackPower", value = 11, isFixed = true },
 		})
 		assert.deepEqual(roll("Earring", 3, 1, zeroRng()), {
-			{ statKey = "EnergyGain", value = 1, isFixed = false },
-			{ statKey = "SkillHealBonus", value = 1, isFixed = false },
+			{ statKey = "AttackPower", value = 15, isFixed = true },
+			{ statKey = "CritRate", value = 0.03, isFixed = false },
 		})
 		assert.deepEqual(roll("Earring", 4, 1, zeroRng()), {
-			{ statKey = "EnergyGain", value = 2, isFixed = false },
-			{ statKey = "SkillHealBonus", value = 2, isFixed = false },
+			{ statKey = "AttackPower", value = 22, isFixed = true },
+			{ statKey = "CritRate", value = 0.035, isFixed = false },
 			{ statKey = "EnclosureGoldRate", value = 2, isFixed = false },
 		})
 		assert.deepEqual(roll("Earring", 5, 1, zeroRng()), {
-			{ statKey = "EnergyGain", value = 2, isFixed = false },
-			{ statKey = "SkillHealBonus", value = 2, isFixed = false },
+			{ statKey = "AttackPower", value = 36, isFixed = true },
+			{ statKey = "CritRate", value = 0.04, isFixed = false },
 			{ statKey = "EnclosureGoldRate", value = 2, isFixed = false },
 			{ statKey = "DummyMasteryRate", value = 2, isFixed = false },
 		})
 
 		local commonBoots = roll("Feet", 1, 1, zeroRng())
-		assert.equal(commonBoots[1].statKey, "MoveSpeed")
-		assert.equal(commonBoots[1].value, 1)
-		assert.equal(commonBoots[1].isFixed, true)
-		assert.equal(commonBoots[2].statKey, "MaxHP")
-		assert.equal(commonBoots[2].value, 45)
-		assert.equal(findStat(commonBoots, "EvadeDistance"), nil)
-		assert.equal(roll("Feet", 4, 1, zeroRng())[1].value, 2)
-		assert.equal(roll("Feet", 5, 1, zeroRng())[1].value, 2)
+		assert.deepEqual(commonBoots, {
+			{ statKey = "MaxHP", value = 75, isFixed = true },
+		})
+		local legendaryBoots = roll("Feet", 4, 1, zeroRng())
+		assert.equal(legendaryBoots[1].statKey, "MaxHP")
+		assert.equal(legendaryBoots[1].value, 206)
+		assert.equal(findStat(legendaryBoots, "MoveSpeed").value, 2)
+		assert.equal(roll("Feet", 5, 1, zeroRng())[1].value, 338)
 
 		local torsoCommon = roll("Torso", 1, 1, zeroRng())
-		assert.equal(findStat(torsoCommon, "SkillHealBonus").value, 1)
-		assert.equal(findStat(torsoCommon, "MaxHP").value, 75)
-		assert.equal(findStat(torsoCommon, "Defense").value, 20)
+		assert.deepEqual(torsoCommon, {
+			{ statKey = "MaxHP", value = 75, isFixed = true },
+		})
 
 		assert.deepEqual(roll("Cape", 5, 9, zeroRng()), {})
 		local ringL = roll("RingL", 3, 2, cyclingRng(1))
@@ -517,70 +522,37 @@ return function(t: any)
 		assert.deepEqual(roll("RingR", 5, 1, zeroRng()), roll("Ring", 5, 1, zeroRng()))
 	end)
 
-	t.test("turns leftover legendary and mythic rolls into fixed-stat overflow", function()
-		local torsoLegendary = roll("Torso", 4, 1, zeroRng())
-		assert.equal(#torsoLegendary, 3)
-		assert.equal(findStat(torsoLegendary, "MaxHP").value, 268)
-		assert.equal(findStat(torsoLegendary, "Defense").value, 72)
-		assert.equal(findStat(torsoLegendary, "SkillHealBonus").value, 2)
-		assert.equal(findStat(torsoLegendary, "MaxHP").isFixed, true)
+	t.test("mythic matches each 3-stat random pool once with no duplicate lines", function()
+		for _, slot in ROLL_SLOTS do
+			if slot == "Charm" then
+				continue
+			end
+			local identity = EXPECTED_IDENTITY[slot]
+			local affixes = roll(slot, 5, 1, zeroRng())
+			assert.equal(#identity.fixed, 1)
+			assert.equal(#identity.random, 3)
+			assert.equal(#affixes, 4)
+			local seen = {}
+			for _, statKey in identity.random do
+				local entry = findStat(affixes, statKey)
+				assert.truthy(entry ~= nil, slot .. " missing " .. statKey)
+				assert.equal(entry.isFixed, false)
+				assert.falsy(seen[statKey])
+				seen[statKey] = true
+			end
+		end
 
-		local torsoMythic = roll("Torso", 5, 1, zeroRng())
-		assert.equal(#torsoMythic, 3)
-		assert.equal(findStat(torsoMythic, "MaxHP").value, 540)
-		assert.equal(findStat(torsoMythic, "Defense").value, 117)
-		assert.equal(findStat(torsoMythic, "SkillHealBonus").value, 2)
-
-		local torsoEpic = roll("Torso", 3, 1, zeroRng())
-		assert.equal(findStat(torsoEpic, "MaxHP").value, 181)
-		assert.equal(findStat(torsoEpic, "Defense").value, 37)
-		assert.equal(findStat(torsoEpic, "SkillHealBonus").value, 1)
-
-		local legsLegendary = roll("Legs", 4, 1, zeroRng())
-		assert.equal(#legsLegendary, 4)
-		assert.equal(findStat(legsLegendary, "MaxHP").value, 268)
-		assert.equal(findStat(legsLegendary, "Defense").value, 55)
-		assert.equal(findStat(legsLegendary, "MoveSpeed").value, 2)
-		assert.equal(findStat(legsLegendary, "EvadeDistance").value, 2)
-
-		local legsMythic = roll("Legs", 5, 1, zeroRng())
-		assert.equal(#legsMythic, 4)
-		assert.equal(findStat(legsMythic, "MaxHP").value, 439)
-		assert.equal(findStat(legsMythic, "Defense").value, 117)
-		assert.equal(findStat(legsMythic, "MoveSpeed").value, 2)
-		assert.equal(findStat(legsMythic, "EvadeDistance").value, 2)
-
-		local weaponLegendary = roll("Weapon", 4, 1, zeroRng())
-		assert.equal(findStat(weaponLegendary, "AttackPower").value, 69)
-		local weaponMythic = roll("Weapon", 5, 1, zeroRng())
-		assert.equal(#weaponMythic, 4)
-		assert.equal(findStat(weaponMythic, "AttackPower").value, 147)
-		assert.equal(findStat(weaponMythic, "Focus").value, 2)
-		assert.equal(findStat(weaponMythic, "EnergyGain").value, 2)
-		assert.near(findStat(weaponMythic, "CritRate").value, 0.04, 1e-6)
-
-		local headLegendary = roll("Head", 4, 1, zeroRng())
-		assert.equal(#headLegendary, 4)
-		assert.equal(findStat(headLegendary, "Defense").value, 55)
-		assert.equal(findStat(headLegendary, "MaxHP").value, 124)
-		assert.equal(findStat(headLegendary, "Focus").value, 2)
-
-		local headMythic = roll("Head", 5, 1, zeroRng())
-		assert.equal(#headMythic, 4)
-		assert.equal(findStat(headMythic, "Defense").value, 117)
-		assert.equal(findStat(headMythic, "MaxHP").value, 203)
-		assert.equal(findStat(headMythic, "Focus").value, 2)
-		assert.near(findStat(headMythic, "CritRate").value, 0.04, 1e-6)
-
-		local feetMythic = roll("Feet", 5, 1, zeroRng())
-		assert.equal(#feetMythic, 4)
-		assert.equal(findStat(feetMythic, "MoveSpeed").value, 2)
-		assert.equal(findStat(feetMythic, "MaxHP").value, 203)
-		assert.equal(findStat(feetMythic, "Defense").value, 54)
-		assert.equal(findStat(feetMythic, "EvadeDistance").value, 2)
+		local mutated = EquipmentAffixRules.createCharmAffixes()
+		mutated[1].value = 9
+		mutated[3].statKey = "Focus"
+		local fresh = EquipmentAffixRules.createCharmAffixes()
+		assert.equal(fresh[1].value, 2)
+		assert.equal(fresh[2].value, 2)
+		assert.equal(fresh[3].statKey, "MythicDropDouble")
+		assert.equal(fresh[3].value, 1)
 	end)
 
-	t.test("clamps all seven staged stats and reports Focus gauge bonus", function()
+	t.test("clamps combat staged stats at max level 5 and MythicDropDouble at level 1", function()
 		for _, spec in STAGE_CASES do
 			local empty = EquipmentAffixRules.resolveStageSummary(spec.statKey, 0)
 			assert.equal(empty.statKey, spec.statKey)
@@ -622,10 +594,12 @@ return function(t: any)
 		assert.equal(fractional.maxPerkActive, true)
 
 		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(0), 0, 1e-9)
-		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(1), 0.15, 1e-9)
-		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(2), 0.30, 1e-9)
-		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(3), 0.45, 1e-9)
-		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(4), 0.45, 1e-9)
+		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(1), 0.09, 1e-9)
+		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(2), 0.18, 1e-9)
+		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(3), 0.27, 1e-9)
+		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(4), 0.36, 1e-9)
+		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(5), 0.45, 1e-9)
+		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(6), 0.45, 1e-9)
 		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(-2), 0, 1e-9)
 		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(0 / 0), 0, 1e-9)
 	end)
@@ -648,6 +622,8 @@ return function(t: any)
 		assert.near(empty.defenseDmgMult, 1, 1e-9)
 		assert.equal(empty.stages.Focus.effectiveLevel, 0)
 		assert.equal(empty.stages.DummyMasteryRate.maxLevel, 5)
+		assert.equal(empty.stages.MythicDropDouble.maxLevel, 1)
+		assert.equal(empty.stages.MythicDropDouble.effectiveLevel, 0)
 		assert.equal(empty.stages.SkillHealBonus.maxPerkActive, false)
 
 		local critLists = {}
@@ -711,16 +687,25 @@ return function(t: any)
 			{ { statKey = "Focus", value = 2 }, { statKey = "EnclosureGoldRate", value = 3 } },
 		}, 0, 0)
 		assert.equal(stacked.stages.Focus.totalPoints, 4)
-		assert.equal(stacked.stages.Focus.effectiveLevel, 3)
-		assert.equal(stacked.stages.Focus.excessPoints, 1)
-		assert.equal(stacked.stages.Focus.maxPerkActive, true)
-		assert.near(stacked.stages.Focus.effectValue, 0.30, 1e-9)
+		assert.equal(stacked.stages.Focus.effectiveLevel, 4)
+		assert.equal(stacked.stages.Focus.excessPoints, 0)
+		assert.equal(stacked.stages.Focus.maxPerkActive, false)
+		assert.near(stacked.stages.Focus.effectValue, 0.24, 1e-9)
 		assert.equal(stacked.stages.EnclosureGoldRate.totalPoints, 6)
 		assert.equal(stacked.stages.EnclosureGoldRate.effectiveLevel, 5)
 		assert.equal(stacked.stages.EnclosureGoldRate.excessPoints, 1)
 		assert.equal(stacked.stages.EnclosureGoldRate.maxPerkActive, true)
 		assert.near(stacked.stages.EnclosureGoldRate.effectValue, 0.50, 1e-9)
-		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(stacked.stages.Focus.effectiveLevel), 0.45, 1e-9)
+		assert.near(EquipmentAffixRules.getFocusDualBladesGaugeBonus(stacked.stages.Focus.effectiveLevel), 0.36, 1e-9)
+		local doubled = EquipmentAffixRules.aggregateAffixes({
+			{ { statKey = "MythicDropDouble", value = 1 } },
+			{ { statKey = "MythicDropDouble", value = 1 } },
+		}, 0, 0)
+		assert.equal(doubled.stages.MythicDropDouble.totalPoints, 2)
+		assert.equal(doubled.stages.MythicDropDouble.effectiveLevel, 1)
+		assert.equal(doubled.stages.MythicDropDouble.excessPoints, 1)
+		assert.equal(doubled.stages.MythicDropDouble.maxPerkActive, true)
+		assert.near(doubled.stages.MythicDropDouble.effectValue, 2.0, 1e-9)
 	end)
 
 	t.test("stays deterministic and does not mutate caller tables", function()
@@ -756,9 +741,10 @@ return function(t: any)
 			gradeId = 5,
 			tier = 1,
 			gradeStatMultById = table.freeze({ [5] = 2 }),
-			fixedBaseOverrides = table.freeze({ AttackPower = 80 }),
+			fixedBaseOverrides = table.freeze({ MaxHP = 80 }),
 		})
 		local frozenRoll = EquipmentAffixRules.rollAffixes(frozen :: any, zeroRng())
+		assert.equal(frozenRoll[1].statKey, "MaxHP")
 		assert.equal(frozenRoll[1].value, 144)
 
 		local entry = { statKey = "AttackPower", value = 10, isFixed = true }
@@ -779,8 +765,8 @@ return function(t: any)
 				return 0 / 0
 			end
 		)
+		assert.equal(#bad, 1)
 		assert.equal(bad[1].value, 25)
-		assert.near(bad[2].value, 0.02, 1e-6)
 		for index = 1, #bad do
 			assert.truthy(isFinite(bad[index].value))
 		end
@@ -789,7 +775,7 @@ return function(t: any)
 		assert.equal(infTier[1].value, 25)
 		local hugeTier = roll("Weapon", 5, 10000, zeroRng())
 		assert.truthy(isFinite(hugeTier[1].value))
-		assert.truthy(hugeTier[1].value >= 147)
+		assert.truthy(hugeTier[1].value >= 113)
 
 		local messy = EquipmentAffixRules.rollAffixes(
 			{
@@ -805,5 +791,55 @@ return function(t: any)
 		for index = 1, #messy do
 			assert.truthy(isFinite(messy[index].value))
 		end
+	end)
+
+	t.test("doubles mythic weight by taking the same amount from common", function()
+		local source = {
+			{ id = 1, weight = 50 },
+			{ id = 2, weight = 30 },
+			{ id = 3, weight = 14 },
+			{ id = 4, weight = 5 },
+			{ id = 5, weight = 1 },
+		}
+		local doubled = EquipmentAffixRules.applyMythicDoubleWeights(source, true)
+		assert.deepEqual(doubled, {
+			{ id = 1, weight = 49 },
+			{ id = 2, weight = 30 },
+			{ id = 3, weight = 14 },
+			{ id = 4, weight = 5 },
+			{ id = 5, weight = 2 },
+		})
+		assert.equal(source[1].weight, 50)
+		assert.equal(source[5].weight, 1)
+		assert.equal(doubled[1] ~= source[1], true)
+
+		local clamped = EquipmentAffixRules.applyMythicDoubleWeights({
+			{ id = 1, weight = 2 },
+			{ id = 5, weight = 10 },
+		}, true)
+		assert.deepEqual(clamped, {
+			{ id = 1, weight = 0 },
+			{ id = 5, weight = 12 },
+		})
+		local sum = 0
+		for _, entry in clamped do
+			assert.truthy(entry.weight >= 0)
+			sum += entry.weight
+		end
+		assert.equal(sum, 12)
+
+		local untouched = EquipmentAffixRules.applyMythicDoubleWeights(source, false)
+		assert.equal(untouched ~= source, true)
+		assert.equal(untouched[1], source[1])
+		assert.equal(untouched[5].weight, 1)
+
+		local mythicOnly = {
+			{ id = 5, weight = 4 },
+			{ id = 3, weight = 6 },
+		}
+		local noCommon = EquipmentAffixRules.applyMythicDoubleWeights(mythicOnly, true)
+		assert.equal(noCommon[1], mythicOnly[1])
+		assert.equal(noCommon[1].weight, 4)
+		assert.equal(noCommon[2].weight, 6)
 	end)
 end

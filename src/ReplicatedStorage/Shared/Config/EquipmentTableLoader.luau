@@ -216,6 +216,24 @@ local function normalizedBase(value: number, tier: number): number
 	return value / (TIER_GROWTH ^ (tier - 1))
 end
 
+local function readShopOnly(row: { [string]: string }, slot: string): boolean
+	local raw = row.IsShopOnly
+	if type(raw) ~= "string" or string.match(raw, "%S") == nil then
+		return slot == "Charm"
+	end
+	local trimmed = string.match(raw, "^%s*(.-)%s*$") or raw
+	return string.upper(trimmed) == "TRUE"
+end
+
+local function readVfxEffectId(row: { [string]: string }): string
+	local raw = row.VfxEffectId
+	if type(raw) ~= "string" then
+		return ""
+	end
+	local trimmed = string.match(raw, "^%s*(.-)%s*$")
+	return trimmed or ""
+end
+
 local function nonEmpty(value: any): string?
 	if type(value) == "string" and value ~= "" then
 		return value
@@ -354,6 +372,7 @@ local function parseArmor(row: { [string]: string }): ArmorCatalogEntry?
 		return nil
 	end
 	local typedSlot = slot :: CraftingRules.ArmorSlot
+	-- Every armor slot's fixed stat is MaxHP, so BonusHP is the fixed-base override on all 8 parts.
 	local overrides: { [string]: number } = {}
 	if bonusHP > 0 then
 		overrides.MaxHP = normalizedBase(bonusHP, tier)
@@ -422,7 +441,10 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 	end
 	local id = readPositiveInt(row, "Id")
 	local tier = readOptionalPositiveInt(row, "Tier", 1)
-	local sourceBossId = readPositiveInt(row, "SourceBossId")
+	local isShopOnly = readShopOnly(row, slot)
+	local sourceBossId = if isShopOnly
+		then readNonNegativeInt(row, "SourceBossId")
+		else readPositiveInt(row, "SourceBossId")
 	local dropWeight = readFinite(row, "DropWeight")
 	local damageMin = readFinite(row, "DamageMin")
 	local damageMax = readFinite(row, "DamageMax")
@@ -430,12 +452,12 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 	local hpMax = readFinite(row, "HPMax")
 	local criRateMin = readFinite(row, "CriRateMin")
 	local criRateMax = readFinite(row, "CriRateMax")
+	local weightRejected = dropWeight == nil or (if isShopOnly then dropWeight < 0 else dropWeight <= 0)
 	if
 		id == nil
 		or tier == nil
 		or sourceBossId == nil
-		or dropWeight == nil
-		or dropWeight <= 0
+		or weightRejected
 		or damageMin == nil
 		or damageMax == nil
 		or hpMin == nil
@@ -455,7 +477,7 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 		nameKey = nameKey,
 		tier = tier,
 		sourceBossId = sourceBossId,
-		dropWeight = dropWeight,
+		dropWeight = dropWeight :: number,
 		gradeWeights = gradeWeights,
 		damageMin = damageMin,
 		damageMax = damageMax,
@@ -463,6 +485,8 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 		hpMax = hpMax,
 		criRateMin = criRateMin,
 		criRateMax = criRateMax,
+		isShopOnly = isShopOnly,
+		vfxEffectId = readVfxEffectId(row),
 	}
 end
 

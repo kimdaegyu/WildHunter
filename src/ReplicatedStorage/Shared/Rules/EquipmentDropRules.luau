@@ -47,6 +47,7 @@ export type AccessoryDropTemplate = {
 	sourceBossId: number,
 	dropWeight: number,
 	nameKey: string?,
+	isShopOnly: boolean?,
 }
 
 export type DropRollInput = {
@@ -60,6 +61,7 @@ export type DropRollInput = {
 	armorTemplates: { ArmorDropTemplate },
 	accessoryTemplates: { AccessoryDropTemplate },
 	gradeStatMultById: { [number]: number },
+	mythicDoubleActive: boolean?,
 }
 
 export type DroppedGear = {
@@ -157,7 +159,17 @@ local function usable(template: any, category: DroppedGearCategory): boolean
 			and ARMOR_SLOTS[template.slot] == true
 			and positiveId(template.setId) ~= nil
 	end
-	return type(template.slot) == "string" and ACCESSORY_SLOTS[template.slot] == true
+	if type(template.slot) ~= "string" or ACCESSORY_SLOTS[template.slot] ~= true then
+		return false
+	end
+	if template.slot == "Charm" or template.isShopOnly == true then
+		return false
+	end
+	local dropWeight = template.dropWeight
+	if type(dropWeight) == "number" and dropWeight <= 0 then
+		return false
+	end
+	return true
 end
 
 local function sourceList(input: any, category: DroppedGearCategory): { any }
@@ -206,7 +218,11 @@ local function categoryWeights(source: DropSource, pools: { [string]: { any } })
 	return entries
 end
 
-local function gradeEntries(source: DropSource, magicFind: number): { WeightedRollRules.WeightedEntry }
+local function gradeEntries(
+	source: DropSource,
+	magicFind: number,
+	mythicDoubleActive: boolean?
+): { WeightedRollRules.WeightedEntry }
 	local base = if source == "Boss" then BOSS_GRADE else FIELD_GRADE
 	local entries: { WeightedRollRules.WeightedEntry } = {}
 	for grade = 1, 5 do
@@ -219,7 +235,7 @@ local function gradeEntries(source: DropSource, magicFind: number): { WeightedRo
 			weight = weight,
 		})
 	end
-	return entries
+	return EquipmentAffixRules.applyMythicDoubleWeights(entries, mythicDoubleActive)
 end
 
 local function normalizeBase(value: any, tier: number): number?
@@ -339,6 +355,7 @@ local function rollOnce(input: any, uid: string, rng: () -> number): DroppedGear
 	end
 
 	local magicFind = magicFindOf(if type(input) == "table" then input.magicFindBonus else 0)
+	local mythicDoubleActive = type(input) == "table" and input.mythicDoubleActive == true
 	local guaranteed = type(input) == "table" and input.guaranteed == true
 	if source == "FieldMob" and not guaranteed then
 		local base = FIELD_CHANCE
@@ -352,7 +369,7 @@ local function rollOnce(input: any, uid: string, rng: () -> number): DroppedGear
 	end
 
 	local category = CATEGORIES[WeightedRollRules.roll(categories, rng)]
-	local gradeId = WeightedRollRules.roll(gradeEntries(source, magicFind), rng)
+	local gradeId = WeightedRollRules.roll(gradeEntries(source, magicFind, mythicDoubleActive), rng)
 	local bossId = if type(input) == "table" then positiveId(input.bossId) else nil
 	local template = pickTemplate(pools[category], category, bossId, rng)
 	local tier = templateTier(template)

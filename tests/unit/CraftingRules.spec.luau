@@ -303,23 +303,23 @@ return function(t: any)
 			end
 		end
 
-		-- Zero RNG on a grade 1 Head: fixed Defense = override 30 * 1.0 tier * 1.0 grade; custom grade mult 2 doubles it.
+		-- Zero RNG on a grade 1 Head: fixed MaxHP = override 30 * 0.9; custom grade mult 2 doubles it.
 		local zero = function()
 			return 0
 		end
 		local state = wallet(5, 1000, {})
 		local _, _, plain = CraftingRules.craftArmor(
 			state,
-			armorRecipe("Head", 1, { Defense = 30 }),
+			armorRecipe("Head", 1, { MaxHP = 30 }),
 			{ { id = 1, weight = 1 } },
 			"plain",
 			zero
 		)
-		assert.equal(plain.affixes[1].statKey, "Defense")
+		assert.equal(plain.affixes[1].statKey, "MaxHP")
 		assert.equal(plain.affixes[1].value, 27)
 		local _, _, tiered = CraftingRules.craftArmor(
 			state,
-			armorRecipe("Head", 3, { Defense = 30 }),
+			armorRecipe("Head", 3, { MaxHP = 30 }),
 			{ { id = 1, weight = 1 } },
 			"tiered",
 			zero
@@ -328,13 +328,30 @@ return function(t: any)
 		assert.equal(tiered.affixes[1].value, 61)
 		local _, _, boosted = CraftingRules.craftArmor(
 			state,
-			armorRecipe("Head", 1, { Defense = 30 }),
+			armorRecipe("Head", 1, { MaxHP = 30 }),
 			{ { id = 1, weight = 1 } },
 			"boosted",
 			zero,
 			{ [1] = 2 }
 		)
 		assert.equal(boosted.affixes[1].value, 54)
+		local mythicRecipe = weaponRecipe({
+			{ id = 1, weight = 50 },
+			{ id = 2, weight = 30 },
+			{ id = 3, weight = 14 },
+			{ id = 4, weight = 5 },
+			{ id = 5, weight = 1 },
+		})
+		mythicRecipe.craftMats = {}
+		mythicRecipe.craftGold = 0
+		local _, _, mythicCraft = CraftingRules.craftWeapon(state, mythicRecipe, {}, "w-mythic-plain", function()
+			return 0.985
+		end)
+		local _, _, mythicDoubled = CraftingRules.craftWeapon(state, mythicRecipe, {}, "w-mythic-double", function()
+			return 0.985
+		end, nil, true)
+		assert.equal(mythicCraft.gradeId, 4)
+		assert.equal(mythicDoubled.gradeId, 5)
 	end)
 
 	t.test("failed crafts roll no affixes and the legacy craft signature still works", function()

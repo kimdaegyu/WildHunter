@@ -5,6 +5,7 @@ local fs = require("@lune/fs")
 local AccessoryDropRules = require("../../src/ReplicatedStorage/Shared/Rules/AccessoryDropRules")
 local CraftingRules = require("../../src/ReplicatedStorage/Shared/Rules/CraftingRules")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local EquipmentAffixRules = require("../../src/ReplicatedStorage/Shared/Rules/EquipmentAffixRules")
 local EquipmentStatsRules = require("../../src/ReplicatedStorage/Shared/Rules/EquipmentStatsRules")
 local HunterLevelRules = require("../../src/ReplicatedStorage/Shared/Rules/HunterLevelRules")
 local WeightedRollRules = require("../../src/ReplicatedStorage/Shared/Rules/WeightedRollRules")
@@ -13,13 +14,12 @@ local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
 local ARMOR_SLOTS = { "Head", "Shoulder", "Torso", "Bracers", "Hands", "Belt", "Legs", "Feet" }
 local BONE_PARTS = { 2001, 2002, 2003, 2004 }
 local ASH_PARTS = { 2105, 2106, 2107, 2108 }
--- Boss 101 drop template -> equip slot for the 14-slot accessory loadout (Ring, Ring, Earring, Necklace, Charm).
+-- Boss 101 drop template -> equip slot. Charm 3007 is BM shop-only and is equipped from createCharmAffixes.
 local ACCESSORY_PLAN = {
 	{ templateId = 3001, equipSlot = "RingL" },
 	{ templateId = 3002, equipSlot = "RingR" },
 	{ templateId = 3003, equipSlot = "Earring" },
 	{ templateId = 3005, equipSlot = "Necklace" },
-	{ templateId = 3007, equipSlot = "Charm" },
 }
 local TIER_GROWTH = 1.5
 
@@ -279,8 +279,17 @@ return function(t: any)
 		end
 		assert.truthy(charmCount >= 2, "Charm templates")
 		for _, accessory in data.accessories do
-			assert.truthy(data.bosses[accessory.sourceBossId], "boss " .. tostring(accessory.sourceBossId))
-			assert.truthy(accessory.dropWeight > 0)
+			local shopCharm = accessory.slot == "Charm" or accessory.dropWeight <= 0 or accessory.sourceBossId == 0
+			if shopCharm then
+				assert.equal(accessory.slot, "Charm")
+				assert.equal(accessory.sourceBossId, 0)
+				assert.equal(accessory.dropWeight, 0)
+				assert.equal(accessory.gradeWeights[1].id, 4)
+				assert.equal(accessory.gradeWeights[1].weight, 100)
+			else
+				assert.truthy(data.bosses[accessory.sourceBossId], "boss " .. tostring(accessory.sourceBossId))
+				assert.truthy(accessory.dropWeight > 0)
+			end
 			for _, entry in accessory.gradeWeights do
 				assert.truthy(data.gradeIds[entry.id], "accessory grade " .. tostring(entry.id))
 			end
@@ -303,7 +312,7 @@ return function(t: any)
 		local rng = queueRng({
 			sampleForId(dropWeights, 3001),
 			sampleForId(template.gradeWeights, 5),
-			-- Mythic Ring: four distinct random affixes drawn in pool order, then AttackPower and CritRate rolls.
+			-- Mythic Ring: fixed AttackPower, then CritRate / EnclosureGoldRate / DummyMasteryRate.
 			0,
 			0,
 			0,
@@ -321,8 +330,8 @@ return function(t: any)
 		assert.equal(drop.damage, math.floor(8 * mult + 0.5))
 		assert.equal(drop.hp, 0)
 		assert.near(drop.criRate, 0.02 * (1 + 0.25 * 4), 1e-6)
-		assert.equal(affixTotal(drop, "MoveSpeed"), 2)
 		assert.equal(affixTotal(drop, "EnclosureGoldRate"), 2)
+		assert.equal(affixTotal(drop, "DummyMasteryRate"), 2)
 	end)
 
 	t.test("grows from a starter common build into a mythic hybrid with boss accessories", function()
@@ -409,7 +418,7 @@ return function(t: any)
 		local commonWeapon = craftWeapon(1001, 1, "starter-greatsword")
 		local starter = statsFor(1, { weapon = commonWeapon, armor = {}, accessories = {} })
 		local starterHp, starterDamage = HunterLevelRules.getBaseStats(1, data.hunterLevels)
-		-- Common weapon at zero RNG: fixed AttackPower = sheet BaseDamage * 0.9, plus one random CritRate line.
+		-- Common weapon at zero RNG: fixed AttackPower = sheet BaseDamage * 0.9, and no random line.
 		assert.deepEqual(
 			commonWeapon.affixes[1],
 			{ statKey = "AttackPower", value = math.floor(data.weapons[1001].baseDamage * 0.9 + 0.5), isFixed = true }
@@ -500,17 +509,29 @@ return function(t: any)
 			assert.equal(drop.templateId, plan.templateId)
 			assert.equal(drop.gradeId, 1)
 			assert.equal(#drop.affixes, 1)
+			assert.equal(drop.affixes[1].isFixed, true)
 			equipped[plan.equipSlot] = drop
 		end
+		equipped.Charm = {
+			uid = "acc-3007",
+			templateId = 3007,
+			slot = "Charm",
+			gradeId = 4,
+			affixes = EquipmentAffixRules.createCharmAffixes(),
+			damage = 0,
+			hp = 0,
+			criRate = 0,
+		}
 
 		local loadout = { weapon = mythicWeapon, armor = hybridArmor, accessories = equipped }
 		local valid, reason = EquipmentStatsRules.validateLoadout(loadout)
 		assert.equal(valid, true)
 		assert.equal(reason, nil)
 		local crowned = statsFor(5, loadout)
-		-- Zero-RNG Common accessories: Ring/Ring/Necklace roll AttackPower (+8 each); Earring/Charm roll Enclosure (+1).
-		assert.truthy(crowned.damage >= hybrid.damage + 24)
+		-- Grade 1 rings, earring, and necklace each add fixed AttackPower 8. Charm adds Enclosure +2.
+		assert.truthy(crowned.damage >= hybrid.damage + 32)
 		assert.equal(crowned.stages.EnclosureGoldRate.totalPoints, 2)
+		assert.equal(crowned.stages.MythicDropDouble.effectiveLevel, 1)
 		assert.truthy(crowned.hp >= hybrid.hp)
 		assert.truthy(crowned.criRate >= hybrid.criRate)
 		assert.truthy(crowned.damage == crowned.damage and crowned.damage < math.huge)

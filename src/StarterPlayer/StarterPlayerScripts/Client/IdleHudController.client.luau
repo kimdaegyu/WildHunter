@@ -831,6 +831,13 @@ local function render()
 	if offlineModal:isOpen() then
 		renderOfflineModal(current)
 	end
+	if player:GetAttribute("FullSafeModalOpen") == true then
+		statsRoot.Visible = false
+		bagButton.root.Visible = false
+		carryBar.Visible = false
+		banner.Visible = false
+		friendRow.Visible = false
+	end
 end
 
 local function showOfflineModal(current: IdleSnapshot)
@@ -925,6 +932,17 @@ track(player:GetAttributeChangedSignal("ActiveFloor"):Connect(function()
 	render()
 end))
 track(player:GetAttributeChangedSignal("FriendCountInServer"):Connect(function()
+	render()
+end))
+track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
+	if player:GetAttribute("FullSafeModalOpen") == true then
+		if bagModal:isOpen() then
+			bagModal:close()
+		end
+		if offlineModal:isOpen() then
+			offlineModal:close()
+		end
+	end
 	render()
 end))
 track(ProximityPromptService.PromptShown:Connect(function(prompt: ProximityPrompt)

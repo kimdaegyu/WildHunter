@@ -2344,7 +2344,7 @@ function Hud.refreshShield()
 	if panel == nil then
 		return
 	end
-	panel.Visible = state.visible
+	panel.Visible = state.visible and player:GetAttribute("FullSafeModalOpen") ~= true
 	local fill = Hud.shieldFill
 	if fill ~= nil then
 		fill.Size = UDim2.fromScale(state.fillRatio, 1)
@@ -2457,7 +2457,7 @@ function Hud.refreshShrineBuff()
 		panel.Visible = false
 		return
 	end
-	panel.Visible = true
+	panel.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
 	label.Text = Localization.getText(LocalizationKeys.Combat_ShrineBuff_Label, nil, {
 		atk = tostring(math.floor((atkMult - 1) * 100 + 0.5)),
 		spd = tostring(math.floor(moveBonus * 100 + 0.5)),
@@ -3137,16 +3137,23 @@ function Hud.updateHud()
 end
 
 function Hud.applyInputMode(mode: InputMode.Mode)
-	touchPad.Visible = mode == "Touch"
+	local fullSafe = player:GetAttribute("FullSafeModalOpen") == true
+	touchPad.Visible = mode == "Touch" and not fullSafe
 	Hud.syncDefaultTouchJump(mode == "Touch")
 	local bar = Hud.diablo
 	if bar ~= nil then
 		bar:setInputMode(mode)
+		bar.root.Visible = not fullSafe
 	end
 	Hud.placeStatusChips()
 end
 
 local stopInputMode = InputMode.onChanged(Hud.applyInputMode)
+Hud.track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
+	Hud.applyInputMode(InputMode.get())
+	Hud.refreshShield()
+	Hud.refreshShrineBuff()
+end))
 Hud.applyInputMode(InputMode.get())
 if playerGui:FindFirstChild("TouchGui") ~= nil then
 	Hud.bindTouchGui(playerGui:FindFirstChild("TouchGui") :: Instance)

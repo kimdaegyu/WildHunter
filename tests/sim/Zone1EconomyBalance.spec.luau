@@ -197,8 +197,16 @@ return function(t: any)
 		end
 		for _, row in accessoryRows do
 			assertGrades(row.GradeWeights, row.NameKey)
-			assert.equal(monsters[tonumber(row.SourceBossId) or 0] ~= nil, true, row.NameKey)
-			assert.truthy((tonumber(row.DropWeight) or 0) > 0)
+			local shopOnly = string.upper(row.IsShopOnly or "") == "TRUE"
+			if shopOnly then
+				assert.equal(row.Slot, "Charm", row.NameKey)
+				assert.equal(tonumber(row.SourceBossId), 0, row.NameKey)
+				assert.equal(tonumber(row.DropWeight), 0, row.NameKey)
+				assert.equal(row.GradeWeights, "4:100", row.NameKey)
+			else
+				assert.equal(monsters[tonumber(row.SourceBossId) or 0] ~= nil, true, row.NameKey)
+				assert.truthy((tonumber(row.DropWeight) or 0) > 0)
+			end
 		end
 		for _, row in eggRows do
 			for _, entry in weightEntries(row.MonsterWeights) do
