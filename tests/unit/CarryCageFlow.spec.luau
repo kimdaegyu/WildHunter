@@ -196,4 +196,116 @@ return function(t: any)
 		assert.equal(DataConfig.check(unlocked), true)
 		assertEntry(unlocked, nil)
 	end)
+
+	t.test("keeps a pre-rolled grade from carry through bag, pen, and hatch", function()
+		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		local startedOk, started = IdleSessionDomain.startCarryCage(profile, config, "mythic-cage", 501, 1000, 3, 5)
+		assert.equal(startedOk, true)
+		local carrying = started :: DataConfig.PlayerProfile
+		assert.equal((carrying.carryingCage :: any).rolledGradeId, 5)
+		assert.equal(DataConfig.default.schemaVersion, 5)
+		assert.equal(carrying.schemaVersion, 5)
+		assert.equal(DataConfig.check(carrying), true)
+
+		local saved = serde.decode("json", serde.encode("json", carrying))
+		assert.equal(DataConfig.check(saved), true)
+		assert.equal(saved.carryingCage.rolledGradeId, 5)
+
+		local storedOk, storedOrReason = IdleSessionDomain.storeCarriedCageInInventory(carrying, config)
+		assert.equal(storedOk, true)
+		local stored = storedOrReason :: DataConfig.PlayerProfile
+		assert.equal(stored.cageInventory[1].rolledGradeId, 5)
+
+		local placedOk, placedOrReason = IdleSessionDomain.placeStoredCageInPen(stored, config, "mythic-cage", 1000)
+		assert.equal(placedOk, true)
+		local placed = placedOrReason :: DataConfig.PlayerProfile
+		assert.equal(placed.penEggs[1].rolledGradeId, 5)
+		assert.equal(placed.penEggs[1].eggId, 501)
+
+		local calls = 0
+		local hatchOk, _, monster, slotIndex, destination, eggId = IdleSessionDomain.hatchEgg(
+			placed,
+			config,
+			"mythic-cage",
+			"Pen",
+			"beast-1",
+			placed.penEggs[1].hatchReadyAt,
+			function()
+				calls += 1
+				return 0
+			end
+		)
+		assert.equal(hatchOk, true)
+		assert.equal(calls, 1)
+		assert.equal((monster :: any).gradeId, 5)
+		assert.equal((monster :: any).uid, "beast-1")
+		assert.equal(eggId, 501)
+		assert.equal(destination, "Pen")
+		assert.equal(type(slotIndex), "number")
+		assert.equal(DataConfig.check(_), true)
+	end)
+
+	t.test("legacy cages without a rolled grade still roll grade weights at hatch", function()
+		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		local placedOk, placedOrReason = IdleSessionDomain.placeEgg(profile, config, 501, "legacy-egg", 1000)
+		assert.equal(placedOk, true)
+		local placed = placedOrReason :: DataConfig.PlayerProfile
+		assert.equal(placed.penEggs[1].rolledGradeId, nil)
+		local calls = 0
+		local hatchOk, _, monster = IdleSessionDomain.hatchEgg(
+			placed,
+			config,
+			"legacy-egg",
+			"Inventory",
+			"beast-legacy",
+			placed.penEggs[1].hatchReadyAt,
+			function()
+				calls += 1
+				if calls == 1 then
+					return 0
+				end
+				return 0.999
+			end
+		)
+		assert.equal(hatchOk, true)
+		assert.equal(calls, 2)
+		assert.equal((monster :: any).monsterId, 1)
+		assert.equal((monster :: any).gradeId, 5)
+	end)
+
+	t.test("rejects invalid rolled grades and clamps the visual grade", function()
+		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		local cases = { 0, 6, 1.5, 0 / 0, math.huge }
+		for _, bad in cases do
+			local carryOk, carryReason = IdleSessionDomain.startCarryCage(profile, config, "bad", 501, 10, 1, bad)
+			assert.equal(carryOk, false)
+			assert.equal(carryReason, "InvalidGradeId")
+			local placeOk, placeReason = IdleSessionDomain.placeEgg(profile, config, 501, "bad-egg", 10, bad)
+			assert.equal(placeOk, false)
+			assert.equal(placeReason, "InvalidGradeId")
+		end
+		assert.equal(profile.carryingCage, nil)
+		assert.equal(#profile.penEggs, 0)
+
+		assert.equal(CageCarryRules.resolveCageVisualGrade(5, 1), 5)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(nil, 4), 4)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(nil, nil), 1)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(nil, 0), 1)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(nil, 6), 5)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(nil, 1.5), 1)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(nil, 4.8), 4)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(nil, 0 / 0), 1)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(nil, math.huge), 1)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(1.5, 3), 3)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(0, 2), 2)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(6, 2), 2)
+		assert.equal(CageCarryRules.resolveCageVisualGrade(4, 0 / 0), 4)
+
+		local source = fs.readFile("src/StarterPlayer/StarterPlayerScripts/Client/Systems/VfxManager.luau")
+		assert.truthy(string.find(source, "Color3.fromRGB(184, 192, 204)", 1, true) ~= nil)
+		assert.truthy(string.find(source, "Color3.fromRGB(59, 130, 246)", 1, true) ~= nil)
+		assert.truthy(string.find(source, "Color3.fromRGB(168, 85, 247)", 1, true) ~= nil)
+		assert.truthy(string.find(source, "Color3.fromRGB(245, 158, 11)", 1, true) ~= nil)
+		assert.truthy(string.find(source, "Color3.fromRGB(239, 68, 68)", 1, true) ~= nil)
+	end)
 end

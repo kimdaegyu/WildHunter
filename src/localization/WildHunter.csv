@@ -355,7 +355,15 @@ Cheat.SetGold.Name,Set Gold,,,골드 수량 변경
 Cheat.SetGold.Desc,Sets your gold. Mode 0 = replace with this amount / 1 = add this amount. Setting allows 0. Maximum is 1e250.,,,골드를 이 수량으로 맞추거나 더합니다. 대상 0 = 설정 / 1 = 추가. 설정은 0도 됩니다. 상한은 1e250입니다.
 Cheat.SetGold.P1,Gold amount,,,골드 수량
 Cheat.SetGold.P2,Mode (0 set / 1 add),,,대상 (0 설정 / 1 추가)
+Cheat.GrantBossCage.Name,Grant Boss Capture Cage,,,보스 포획 케이지 지급
+Cheat.GrantBossCage.Desc,Puts that floor's boss Capture Cage in your hands. This is the same state as clearing the boss and returning to the lobby. Dungeon id is the floor number (1-15).,,,던전 보스를 클리어하고 로비로 돌아왔을 때처럼 그 층 보스의 포획 케이지를 들고 있는 상태로 지급합니다. 던전 Id는 층 번호(1-15)입니다.
+Cheat.GrantBossCage.P1,Dungeon Id (floor 1-15),,,던전 Id (1-15층)
+Cheat.GrantBossCage.P2,Unused,,,사용 안 함
 Cheat.Result.GoldSet,Gold is now {gold}.,,,현재 골드: {gold}
+Cheat.Result.CageGranted,Carrying the floor {floor} Capture Cage ({egg}).,,,{floor}층 포획 케이지를 들고 있습니다 ({egg}).
+Cheat.Result.UnknownDungeon,That dungeon does not exist.,,,없는 던전입니다.
+Cheat.Result.NoCageDrop,That dungeon's boss does not drop a Capture Cage.,,,이 던전 보스는 포획 케이지를 떨어뜨리지 않습니다.
+Cheat.Result.AlreadyCarrying,You are already carrying a Capture Cage.,,,이미 포획 케이지를 들고 있습니다.
 Cheat.Result.ResetDone,Account data reset.,,,계정 데이터를 초기화했습니다.
 Cheat.Result.ZeroState,Zero damage - deal {deal} / take {take} (1 = on),,,데미지 0 고정 - 주는 {deal} / 받는 {take} (1 = 켜짐)
 Cheat.Result.InvalidParam,Invalid parameter.,,,파라미터가 올바르지 않습니다.
@@ -546,3 +554,61 @@ SkillUi.Toast.Reset,All skills reset ({points} SP refunded),,,스킬 초기화 �
 SkillUi.Err.InDungeon,Skills can only be modified in the Lobby,,,로비에서만 스킬을 변경할 수 있습니다
 SkillUi.HubLabel,Lv {level},,,Lv {level}
 SkillUi.SelectPrompt,Select a skill node to inspect,,,스킬 노드를 선택해 확인하세요
+Item.HudCageG1.Name,Common Wood Cage Icon,,,일반 나무 케이지 아이콘
+Item.HudCageG1.Desc,Common grade Capture Cage HUD icon,,,일반 등급 포획 케이지 HUD 아이콘
+Item.HudCageG2.Name,Rare Iron Cage Icon,,,희귀 철제 케이지 아이콘
+Item.HudCageG2.Desc,Rare grade Capture Cage HUD icon,,,희귀 등급 포획 케이지 HUD 아이콘
+Item.HudCageG3.Name,Epic Forged Cage Icon,,,영웅 강화 철제 케이지 아이콘
+Item.HudCageG3.Desc,Epic grade Capture Cage HUD icon,,,영웅 등급 포획 케이지 HUD 아이콘
+Item.HudCageG4.Name,Legendary Bone-Rune Cage Icon,,,전설 뼈·룬 케이지 아이콘
+Item.HudCageG4.Desc,Legendary grade Capture Cage HUD icon,,,전설 등급 포획 케이지 HUD 아이콘
+Item.HudCageG5.Name,Mythic Sovereign Cage Icon,,,신화 군주 케이지 아이콘
+Item.HudCageG5.Desc,Mythic grade Capture Cage HUD icon,,,신화 등급 포획 케이지 HUD 아이콘
+Item.HudUiCageTab.Name,Cages Tab Icon,,,케이지 탭 아이콘
+Item.HudUiCageTab.Desc,Capture Cages tab HUD icon,,,포획 케이지 탭 HUD 아이콘
+Pen.Tab.Beasts,Beasts,,,야수
+Pen.Tab.Cages,Cages,,,케이지
+Pen.Header.DeployedPill,{deployed} / {max} Deployed,,,배치 {deployed} / {max}
+Pen.Header.PenCagesPill,Pen Cages {count} / {max},,,울타리 케이지 {count} / {max}
+Pen.Header.BagPill,Bag {count} / {max},,,가방 {count} / {max}
+Pen.Header.PenLevelPill,Pen Lv.{level} · ×{mult},,,울타리 Lv.{level} · ×{mult}
+Pen.Sort.GoldDesc,Gold/s ↓,,,수익순 ↓
+Pen.Sort.GradeDesc,Grade ↓,,,등급순 ↓
+Pen.Status.Deployed,Deployed,,,배치 중
+Pen.Status.Storage,In Storage,,,보관 중
+Pen.Inspector.Title,BEAST INSPECTOR,,,야수 상세 정보
+Pen.Inspector.IncomeBreakdown,INCOME BREAKDOWN,,,수익 구성
+Pen.Inspector.PenIncome,Pen Income,,,울타리 수익
+Pen.Inspector.BaseRate,Base Rate,,,기본 수익
+Pen.Inspector.GradeMult,Grade Multiplier,,,등급 배율
+Pen.Inspector.PenBonus,Pen Bonus,,,울타리 보너스
+Pen.Inspector.CompareLowest,vs Lowest Deployed ({name}),,,최저 배치 야수 대비 ({name})
+Pen.Inspector.EmptyPrompt,Select a beast to inspect,,,야수를 선택해 상세 정보를 확인하세요
+Pen.Btn.Dismantle,Dismantle,,,분해
+Pen.Btn.DismantleGold,Dismantle (+{amount}G),,,분해 (+{amount}G)
+Pen.Btn.BatchDismantle,Batch Dismantle,,,일괄 분해
+Pen.Popup.BatchTitle,Batch Dismantle Beasts,,,보관 야수 일괄 분해
+Pen.Popup.BatchBody,Dismantle all unlocked stored beasts up to the selected grade for Gold?,,,선택한 등급 이하의 잠금 해제된 보관 야수를 모두 분해해 골드를 획득할까요?
+Pen.Popup.BatchUpTo,Up to {grade} ({count} · +{amount}G),,,{grade} 이하 ({count}마리 · +{amount}G)
+Pen.Toast.Locked,Beast locked,,,야수를 잠갔습니다
+Pen.Toast.Unlocked,Beast unlocked,,,야수 잠금을 해제했습니다
+Pen.Toast.Dismantled,Dismantled {count} beast(s) for +{amount}G!,,,야수 {count}마리 분해 완료 (+{amount}G)
+Pen.Err.LockedBeast,Unlock this beast before dismantling,,,잠긴 야수는 분해할 수 없습니다
+Pen.Err.NothingToDismantle,No unlocked stored beasts to dismantle,,,분해할 수 있는 보관 야수가 없습니다
+Pen.Cages.Section.Incubating,INCUBATING IN PEN ({count}/{max}),,,울타리 부화 중 ({count}/{max})
+Pen.Cages.Section.Bag,CAGE BAG ({count}/{max}),,,보관 중인 케이지 ({count}/{max})
+Pen.Cages.Empty.Bag,No Capture Cages in bag. Defeat Dungeon Bosses to capture wild beasts!,,,보관 중인 포획 케이지가 없습니다. 던전 보스를 처치해 야수를 포획하세요!
+Pen.Cages.Inspector.Title,CAGE DETAILS,,,케이지 상세 정보
+Pen.Cages.Inspector.GradeInside,{grade} Beast Inside,,,{grade} 등급 야수
+Pen.Cages.Inspector.GuaranteedGrade,Guaranteed Grade,,,확정 등급
+Pen.Cages.Inspector.GradeMult,{grade} (×{mult} Gold/s),,,{grade} (수익 ×{mult})
+Pen.Cages.Inspector.TameTime,Tame Time,,,길들이기 시간
+Pen.Cages.Inspector.TameTimeValue,{duration} (×{speed} Pen),,,{duration} (울타리 ×{speed})
+Pen.Cages.Inspector.PossibleBeasts,POSSIBLE BEASTS,,,출현 가능 야수
+Pen.Cages.Inspector.SlotsNote,{count} / {max} Pen Cage Slots Used,,,울타리 케이지 슬롯 {count} / {max} 사용 중
+Pen.Cages.Inspector.EmptyPrompt,Select a Capture Cage to inspect,,,포획 케이지를 선택해 상세 정보를 확인하세요
+Carry.Banner.LabelGraded,Carrying: [{grade}] {name},,,운반 중: [{grade}] {name}
+Cutscene.Cage.TamedTitle,TAMED!,,,길들이기 성공!
+Cutscene.Cage.BeastLine,{grade} · {name},,,{grade} · {name}
+Cutscene.Cage.DestPen,Deployed to Pen · +{amount}/s,,,울타리 배치 완료 · +{amount}/초
+Cutscene.Cage.DestStorage,Sent to Storage · +{amount}/s,,,보관함 이동 · +{amount}/초

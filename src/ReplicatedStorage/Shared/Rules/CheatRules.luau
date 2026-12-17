@@ -7,7 +7,7 @@ local BigNumberRules = if script then require((script.Parent :: any).BigNumberRu
 
 local CheatRules = {}
 
-export type CheatId = "ResetAccountData" | "ZeroDamage" | "SetGold"
+export type CheatId = "ResetAccountData" | "ZeroDamage" | "SetGold" | "GrantBossCage"
 
 export type CheatDef = {
 	id: CheatId,
@@ -41,10 +41,32 @@ export type SetGoldSpec = {
 	mode: SetGoldMode,
 }
 
+export type GrantBossCageSpec = {
+	floor: number,
+}
+
+-- Narrow slices of the dungeon floor / boss monster rows. The adapter fills these from the live sheets.
+export type BossCageFloor = {
+	bossMonsterId: number,
+}
+
+export type BossCageMonster = {
+	eggDropId: number?,
+	eggDropChance: number,
+}
+
+export type BossCageGrant = {
+	eggId: number,
+	sourceFloor: number,
+}
+
 CheatRules.RESET_CONFIRM_WORD = "RESET"
 CheatRules.MAX_PARAM_LENGTH = 32
 CheatRules.MAX_STARTING_GOLD = 1e18
 CheatRules.MAX_GOLD = BigNumberRules.MAX_CAP
+-- Matches CageCarryRules.startCarry, which rejects sourceFloor outside 1..15.
+CheatRules.MIN_DUNGEON_FLOOR = 1
+CheatRules.MAX_DUNGEON_FLOOR = 15
 
 -- Fresh table every call so UI code can never mutate the shared catalog.
 function CheatRules.catalog(): { CheatDef }
@@ -75,6 +97,15 @@ function CheatRules.catalog(): { CheatDef }
 			param2LabelKey = "Cheat.SetGold.P2",
 			param1Default = "",
 			param2Default = "0",
+		},
+		{
+			id = "GrantBossCage",
+			nameKey = "Cheat.GrantBossCage.Name",
+			descKey = "Cheat.GrantBossCage.Desc",
+			param1LabelKey = "Cheat.GrantBossCage.P1",
+			param2LabelKey = "Cheat.GrantBossCage.P2",
+			param1Default = "1",
+			param2Default = "",
 		},
 	}
 end
@@ -170,6 +201,62 @@ function CheatRules.parseSetGold(param1: unknown, param2: unknown): (boolean, st
 	end
 
 	return true, nil, { amount = amount, mode = mode }
+end
+
+-- Param 1 is the dungeon floor id (1-15). Param 2 is unused so a leftover panel value cannot reject the grant.
+function CheatRules.parseGrantBossCage(param1: unknown, _param2: unknown): (boolean, string?, GrantBossCageSpec?)
+	local floorText = readParam(param1)
+	if floorText == nil or floorText == "" then
+		return false, "InvalidParam", nil
+	end
+	local floor = tonumber(floorText)
+	if
+		floor == nil
+		or not isFinite(floor)
+		or floor ~= math.floor(floor)
+		or floor < CheatRules.MIN_DUNGEON_FLOOR
+		or floor > CheatRules.MAX_DUNGEON_FLOOR
+	then
+		return false, "InvalidParam", nil
+	end
+	return true, nil, { floor = floor }
+end
+
+-- Always grants the boss cage when the floor's boss is configured to drop one. Skips the live drop roll.
+function CheatRules.resolveBossCageGrant(
+	floor: number,
+	floorsByNumber: { [number]: BossCageFloor },
+	monstersById: { [number]: BossCageMonster }
+): (boolean, string?, BossCageGrant?)
+	if
+		type(floor) ~= "number"
+		or not isFinite(floor)
+		or floor ~= math.floor(floor)
+		or floor < CheatRules.MIN_DUNGEON_FLOOR
+		or floor > CheatRules.MAX_DUNGEON_FLOOR
+	then
+		return false, "InvalidParam", nil
+	end
+	local floorCfg = floorsByNumber[floor]
+	if floorCfg == nil or type(floorCfg.bossMonsterId) ~= "number" then
+		return false, "UnknownDungeon", nil
+	end
+	local monster = monstersById[floorCfg.bossMonsterId]
+	local eggId = if monster ~= nil then monster.eggDropId else nil
+	local chance = if monster ~= nil then monster.eggDropChance else nil
+	if
+		monster == nil
+		or type(eggId) ~= "number"
+		or not isFinite(eggId)
+		or eggId ~= math.floor(eggId)
+		or eggId <= 0
+		or type(chance) ~= "number"
+		or not isFinite(chance)
+		or chance <= 0
+	then
+		return false, "NoCageDrop", nil
+	end
+	return true, nil, { eggId = eggId, sourceFloor = floor }
 end
 
 function CheatRules.parseZeroDamage(param1: unknown, param2: unknown): (boolean, string?, ZeroDamageSpec?)

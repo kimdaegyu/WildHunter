@@ -166,8 +166,8 @@ return function(t: any)
 		assert.deepEqual(drop.affixes, {
 			{ statKey = "AttackPower", value = 36, isFixed = true },
 			{ statKey = "CritRate", value = 0.04, isFixed = false },
-			{ statKey = "EnclosureGoldRate", value = 2, isFixed = false },
-			{ statKey = "DummyMasteryRate", value = 2, isFixed = false },
+			{ statKey = "EnclosureGoldRate", value = 1, isFixed = false },
+			{ statKey = "DummyMasteryRate", value = 1, isFixed = false },
 		})
 		assert.equal(drop.damage, 36)
 		assert.equal(drop.hp, 0)
@@ -208,8 +208,8 @@ return function(t: any)
 		assert.equal(ok, false)
 		assert.equal(reason, "NoBossDropPool")
 		assert.deepEqual(EquipmentAffixRules.createCharmAffixes(), {
-			{ statKey = "EnclosureGoldRate", value = 2, isFixed = true },
-			{ statKey = "DummyMasteryRate", value = 2, isFixed = true },
+			{ statKey = "EnclosureGoldRate", value = 1, isFixed = true },
+			{ statKey = "DummyMasteryRate", value = 1, isFixed = true },
 			{ statKey = "MythicDropDouble", value = 1, isFixed = true },
 		})
 	end)

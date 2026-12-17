@@ -1,53 +1,57 @@
 --!strict
--- Mid-right icon-only Beasts button and the centered Pen Beast Roster modal.
--- Every player-facing string comes from LocalizationKeys. Visuals use Style 1 UITheme.
+-- Mid-right Beasts button and the full-safe Beasts / Cages modal.
+-- UI widgets live in PenModalView so this script stays under Luau's 200 local-register limit.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 
 local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
-local MonsterIconUtil = require(ReplicatedStorage.Core.MonsterIconUtil)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
-local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local CageCarryRules = require(ReplicatedStorage.Shared.Rules.CageCarryRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
+local PenUiRules = require(ReplicatedStorage.Shared.Rules.PenUiRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
+local WeightedRollRules = require(ReplicatedStorage.Shared.Rules.WeightedRollRules)
 local UITheme = require(script.Parent.UI.UITheme)
-local GradeCard = require(script.Parent.UI.Components.GradeCard)
-local ModalShell = require(script.Parent.UI.Components.ModalShell)
+local PenModalView = require(script.Parent.UI.PenModalView)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 
-local TOAST_SECONDS = 2.5
-local RELEASE_CONFIRM_SECONDS = 4
-local SUMMARY_HEIGHT = 68
-local BANNER_HEIGHT = 46
-local SECTION_GAP = 8
-local CARD_WIDTH = 200
-local CARD_HEIGHT = 278
-local GRADE_CARD_HEIGHT = 222
-local ACTION_HEIGHT = 46
-local ACTION_GAP = 8
+local OPEN_ATTR = "FullSafeModalOpen"
+local OWNER_ATTR = "FullSafeModalOwner"
+local OWNER_PEN = "Pen"
 
 type Beast = PenIdleRules.MonsterInstance
-
+type Cage = CageCarryRules.StoredCage
+type Egg = PenIdleRules.IncubatingEgg
+type TextArgs = { [string]: string | number }
 type PenSnapshot = {
 	penLevel: number,
 	penSlotsMax: number,
 	goldPerSec: number,
+	maxEggQueue: number,
+	cageInventoryMaxSlots: number,
+	serverNow: number,
 	deployedMonsters: { Beast },
 	inventoryMonsters: { Beast },
+	eggs: { Egg },
+	cageInventory: { Cage },
 	lastAction: string?,
 	actionOk: boolean?,
 	actionReason: string?,
 	actionChanged: boolean?,
+	goldGained: number?,
+	dismantledCount: number?,
 }
-
-type TextArgs = { [string]: string | number }
+type GradeInfo = { nameKey: string, colorHex: string, mult: number }
+type EggInfo = { nameKey: string, gradeId: number, hatchSeconds: number, weights: { WeightedRollRules.WeightedEntry } }
 
 local player = Players.LocalPlayer
 if player == nil then
@@ -84,17 +88,12 @@ local canvas = ResponsiveCanvas.create(playerGui, "WildHunterPenRosterHud", {
 local root = canvas.root
 local hud = ResponsiveUiRules.PEN_ROSTER_HUD
 
-local textPrimary = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
-local textMuted = UITheme.color(UIThemeTokens.COLORS.TextMuted)
-local accentEmerald = UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
-local accentCrimson = UITheme.color(UIThemeTokens.COLORS.AccentCrimson)
-local accentAmber = UITheme.color(UIThemeTokens.COLORS.AccentAmber)
-local accentGold = UITheme.color(UIThemeTokens.COLORS.AccentGold)
-local strokeColor = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
-local insetColor = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
-
-local monsterNameKeys: { [number]: string } = {}
-local gradeNameKeys: { [number]: string } = {}
+local monsterNames: { [number]: string } = {}
+local grades: { [number]: GradeInfo } = {}
+local eggInfo: { [number]: EggInfo } = {}
+local eggGradeFallback: { [number]: number } = {}
+local penConfig: PenIdleRules.PenConfig
+local dismantleGoldSec = 120
 
 local function sheetNumber(row: { [string]: string }, key: string): number?
 	local parsed = tonumber(row[key])
@@ -112,15 +111,30 @@ local function sheetId(row: { [string]: string }, key: string): number?
 	return parsed
 end
 
-local function rememberName(map: { [number]: string }, row: { [string]: string }, id: number?)
-	if id ~= nil and type(row.NameKey) == "string" and row.NameKey ~= "" then
-		map[id] = row.NameKey
+local function readConst(key: string, fallback: number): number
+	for _, row in TableData.rows("ConstDataSheet") do
+		if row.Key == key then
+			local parsed = tonumber(row.Value)
+			if parsed ~= nil and parsed == parsed and parsed > -math.huge and parsed < math.huge then
+				return parsed
+			end
+		end
 	end
+	return fallback
 end
 
-local function buildPenConfig(): PenIdleRules.PenConfig
-	local grades: { [number]: { penGoldMult: number, defaultRollWeight: number } } = {}
+local function buildConfig()
+	local gradeRows: { [number]: { penGoldMult: number, defaultRollWeight: number } } = {}
 	local monsters: { [number]: { penGoldPerSec: number } } = {}
+	local eggs: {
+		[number]: {
+			hatchSeconds: number,
+			monsterWeights: { WeightedRollRules.WeightedEntry },
+			gradeWeights: { WeightedRollRules.WeightedEntry },
+			gradeId: number?,
+		},
+	} =
+		{}
 	local penLevels: {
 		[number]: {
 			upgradeGoldCost: number,
@@ -130,31 +144,48 @@ local function buildPenConfig(): PenIdleRules.PenConfig
 		},
 	} =
 		{}
-
 	for _, row in TableData.rows("GradeDataSheet") do
 		local id = sheetId(row, "Id")
 		local mult = if id ~= nil then sheetNumber(row, "PenGoldMult") else nil
-		rememberName(gradeNameKeys, row, id)
 		if id ~= nil and mult ~= nil then
 			local weight = sheetNumber(row, "DefaultRollWeight")
-			grades[id] = {
-				penGoldMult = mult,
-				defaultRollWeight = if weight ~= nil then weight else 0,
-			}
+			gradeRows[id] = { penGoldMult = mult, defaultRollWeight = if weight ~= nil then weight else 0 }
+			local hex = row.ColorHex
+			if type(hex) ~= "string" or string.sub(hex, 1, 1) ~= "#" then
+				hex = "#B8C0CC"
+			end
+			grades[id] = { nameKey = row.NameKey, colorHex = hex, mult = mult }
 		end
 	end
-
 	for _, row in TableData.rows("MonsterDataSheet") do
 		local id = sheetId(row, "Id")
 		local rate = if id ~= nil then sheetNumber(row, "PenGoldPerSec") else nil
-		rememberName(monsterNameKeys, row, id)
 		if id ~= nil and rate ~= nil then
-			monsters[id] = {
-				penGoldPerSec = rate,
-			}
+			monsters[id] = { penGoldPerSec = rate }
+			if row.NameKey ~= "" then
+				monsterNames[id] = row.NameKey
+			end
 		end
 	end
-
+	for _, row in TableData.rows("EggDataSheet") do
+		local id = sheetId(row, "Id")
+		local hatch = if id ~= nil then sheetNumber(row, "HatchSeconds") else nil
+		local gradeId = if id ~= nil then sheetId(row, "GradeId") else nil
+		if id ~= nil and hatch ~= nil then
+			local weights =
+				WeightedRollRules.parseWeightList(if row.MonsterWeights ~= nil then row.MonsterWeights else "")
+			eggs[id] = { hatchSeconds = hatch, monsterWeights = weights, gradeWeights = {}, gradeId = gradeId }
+			eggInfo[id] = {
+				nameKey = row.NameKey,
+				gradeId = if gradeId ~= nil then gradeId else 1,
+				hatchSeconds = hatch,
+				weights = weights,
+			}
+			if gradeId ~= nil then
+				eggGradeFallback[id] = gradeId
+			end
+		end
+	end
 	for _, row in TableData.rows("FacilityUpgradeDataSheet") do
 		if row.FacilityType == "Pen" then
 			local level = sheetId(row, "Level")
@@ -172,36 +203,18 @@ local function buildPenConfig(): PenIdleRules.PenConfig
 			end
 		end
 	end
-
-	return {
-		maxEggQueue = 0,
+	dismantleGoldSec = readConst("MonsterDismantleGoldSec", 120)
+	penConfig = {
+		maxEggQueue = readConst("PenEggMaxQueue", 8),
 		offlineCapSeconds = 0,
-		grades = grades,
+		grades = gradeRows,
 		monsters = monsters,
-		eggs = {},
+		eggs = eggs,
 		penLevels = penLevels,
 	}
 end
 
-local penConfig = buildPenConfig()
-
-local latest: PenSnapshot? = nil
-local builtSignature = ""
-local cleaned = false
-local swapDeployedUid: string? = nil
-local confirmReleaseUid: string? = nil
-local confirmToken = 0
-local toastToken = 0
-local connections: { RBXScriptConnection } = {}
-local cardButtons: { PopButton.PopButtonHandle } = {}
-local cardHandles: { GradeCard.GradeCardHandle } = {}
-local cardHosts: { Frame } = {}
-local stopLocale: (() -> ())? = nil
-local render: () -> ()
-
-local function track(connection: RBXScriptConnection)
-	table.insert(connections, connection)
-end
+buildConfig()
 
 local function tr(key: string, args: TextArgs?): string
 	return Localization.getText(key, player, args)
@@ -233,11 +246,11 @@ local function readBeast(value: unknown): Beast?
 	if type(uid) ~= "string" or uid == "" or monsterId == nil or gradeId == nil then
 		return nil
 	end
-	return {
-		uid = uid,
-		monsterId = monsterId,
-		gradeId = gradeId,
-	}
+	local beast: Beast = { uid = uid, monsterId = monsterId, gradeId = gradeId }
+	if type(row.locked) == "boolean" then
+		beast.locked = row.locked
+	end
+	return beast
 end
 
 local function readBeasts(value: unknown): { Beast }
@@ -254,6 +267,80 @@ local function readBeasts(value: unknown): { Beast }
 	return list
 end
 
+local function readEgg(value: unknown): Egg?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	local uid = row.uid
+	local eggId = readInt(row.eggId)
+	local placedAt = readFinite(row.placedAt)
+	local hatchReadyAt = readFinite(row.hatchReadyAt)
+	if type(uid) ~= "string" or uid == "" or eggId == nil or placedAt == nil or hatchReadyAt == nil then
+		return nil
+	end
+	local egg: Egg = { uid = uid, eggId = eggId, placedAt = placedAt, hatchReadyAt = hatchReadyAt }
+	local slotIndex = readInt(row.slotIndex)
+	if slotIndex ~= nil then
+		egg.slotIndex = slotIndex
+	end
+	local rolled = readInt(row.rolledGradeId)
+	if rolled ~= nil then
+		egg.rolledGradeId = rolled
+	end
+	return egg
+end
+
+local function readEggs(value: unknown): { Egg }
+	local list: { Egg } = {}
+	if type(value) ~= "table" then
+		return list
+	end
+	for _, entry in value :: { any } do
+		local egg = readEgg(entry)
+		if egg ~= nil then
+			table.insert(list, egg)
+		end
+	end
+	return list
+end
+
+local function readCage(value: unknown): Cage?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	local uid = row.uid
+	local eggId = readInt(row.eggId)
+	local acquiredAt = readFinite(row.acquiredAt)
+	if type(uid) ~= "string" or uid == "" or eggId == nil then
+		return nil
+	end
+	local cage: Cage = { uid = uid, eggId = eggId, acquiredAt = if acquiredAt ~= nil then acquiredAt else 0 }
+	if type(row.locked) == "boolean" then
+		cage.locked = row.locked
+	end
+	local rolled = readInt(row.rolledGradeId)
+	if rolled ~= nil then
+		cage.rolledGradeId = rolled
+	end
+	return cage
+end
+
+local function readCages(value: unknown): { Cage }
+	local list: { Cage } = {}
+	if type(value) ~= "table" then
+		return list
+	end
+	for _, entry in value :: { any } do
+		local cage = readCage(entry)
+		if cage ~= nil then
+			table.insert(list, cage)
+		end
+	end
+	return list
+end
+
 local function readSnapshot(value: unknown): PenSnapshot?
 	if type(value) ~= "table" then
 		return nil
@@ -265,29 +352,113 @@ local function readSnapshot(value: unknown): PenSnapshot?
 	if penLevel == nil or penSlotsMax == nil or goldPerSec == nil then
 		return nil
 	end
+	local queue = readFinite(row.maxEggQueue)
+	local bagMax = readFinite(row.cageInventoryMaxSlots)
+	local now = readFinite(row.serverNow)
 	return {
-		penLevel = math.floor(penLevel),
+		penLevel = math.max(1, math.floor(penLevel)),
 		penSlotsMax = math.max(0, math.floor(penSlotsMax)),
 		goldPerSec = goldPerSec,
+		maxEggQueue = if queue ~= nil then math.max(0, math.floor(queue)) else math.floor(penConfig.maxEggQueue),
+		cageInventoryMaxSlots = if bagMax ~= nil
+			then math.max(0, math.floor(bagMax))
+			else readConst("CageInventoryMaxSlots", 20),
+		serverNow = if now ~= nil then now else 0,
 		deployedMonsters = readBeasts(row.deployedMonsters),
 		inventoryMonsters = readBeasts(row.inventoryMonsters),
+		eggs = readEggs(row.eggs),
+		cageInventory = readCages(row.cageInventory),
 		lastAction = if type(row.lastAction) == "string" then row.lastAction else nil,
 		actionOk = if type(row.actionOk) == "boolean" then row.actionOk else nil,
 		actionReason = if type(row.actionReason) == "string" then row.actionReason else nil,
 		actionChanged = if type(row.actionChanged) == "boolean" then row.actionChanged else nil,
+		goldGained = readFinite(row.goldGained),
+		dismantledCount = readFinite(row.dismantledCount),
 	}
 end
 
-local function hasUid(list: { Beast }, uid: string): boolean
-	for _, beast in list do
-		if beast.uid == uid then
-			return true
-		end
-	end
-	return false
+local state = {
+	open = false,
+	tab = "Beasts" :: PenUiRules.PenTabId,
+	beastSort = "GoldDesc" :: PenUiRules.BeastSortMode,
+	cageSort = "GradeDesc" :: PenUiRules.CageSortMode,
+	selectedBeast = nil :: string?,
+	selectedCage = nil :: string?,
+	swapUid = nil :: string?,
+	batchOpen = false,
+	latest = nil :: PenSnapshot?,
+	clockOs = os.clock(),
+	clockServer = 0,
+	cleaned = false,
+}
+
+local connections: { RBXScriptConnection } = {}
+local function track(connection: RBXScriptConnection)
+	table.insert(connections, connection)
 end
 
-local function findBeast(list: { Beast }, uid: string): Beast?
+local function serverNow(): number
+	return state.clockServer + (os.clock() - state.clockOs)
+end
+
+local function anchorClock(snapshot: PenSnapshot)
+	state.clockServer = snapshot.serverNow
+	state.clockOs = os.clock()
+end
+
+local function formatMult(value: number): string
+	if value >= 10 then
+		return string.format("%.1f", value)
+	end
+	return string.format("%.2f", value)
+end
+
+local function clockText(seconds: number): string
+	local total = math.max(0, math.floor(seconds + 0.5))
+	return string.format("%d:%02d", math.floor(total / 60), total % 60)
+end
+
+local function durationText(seconds: number): string
+	local total = math.max(0, math.floor(seconds + 0.5))
+	return string.format("%dm %02ds", math.floor(total / 60), total % 60)
+end
+
+local function monsterTitle(beast: Beast): string
+	local key = monsterNames[beast.monsterId]
+	if key == nil or key == "" then
+		return ""
+	end
+	return tr(key)
+end
+
+local function gradeTitle(gradeId: number): string
+	local info = grades[gradeId]
+	if info == nil or info.nameKey == "" then
+		return ""
+	end
+	return tr(info.nameKey)
+end
+
+local function gradeHex(gradeId: number): string
+	local info = grades[gradeId]
+	if info == nil then
+		return "#B8C0CC"
+	end
+	return info.colorHex
+end
+
+local function goldOf(beast: Beast, penLevel: number): number
+	return PenIdleRules.getMonsterGoldPerSec(beast, penConfig, penLevel)
+end
+
+local function goldText(beast: Beast, penLevel: number): string
+	return tr(LocalizationKeys.Hud_GoldPerSec, { amount = BigNumberRules.format(goldOf(beast, penLevel)) })
+end
+
+local function findBeast(list: { Beast }, uid: string?): Beast?
+	if uid == nil then
+		return nil
+	end
 	for _, beast in list do
 		if beast.uid == uid then
 			return beast
@@ -296,765 +467,922 @@ local function findBeast(list: { Beast }, uid: string): Beast?
 	return nil
 end
 
-local function monsterTitle(beast: Beast): string
-	local key = monsterNameKeys[beast.monsterId]
-	if key == nil then
-		return ""
+local function deployedMap(list: { Beast }): { [string]: boolean }
+	local map: { [string]: boolean } = {}
+	for _, beast in list do
+		map[beast.uid] = true
 	end
-	return tr(key)
+	return map
 end
 
-local function gradeTitle(gradeId: number): string
-	local key = gradeNameKeys[gradeId]
-	if key == nil then
-		return ""
+local function hatchSpeed(penLevel: number): number
+	local level = penConfig.penLevels[penLevel]
+	if level == nil or type(level.penHatchSpeedMult) ~= "number" then
+		return 1
 	end
-	return tr(key)
+	return level.penHatchSpeedMult
 end
 
-local function goldLabel(beast: Beast, penLevel: number): string
-	local rate = PenIdleRules.getMonsterGoldPerSec(beast, penConfig, penLevel)
-	return tr(LocalizationKeys.Hud_GoldPerSec, {
-		amount = BigNumberRules.format(rate),
-	})
+local function penGoldMult(penLevel: number): number
+	local level = penConfig.penLevels[penLevel]
+	if level == nil or type(level.penGoldMult) ~= "number" then
+		return 1
+	end
+	return level.penGoldMult
 end
 
-local function sortedInventory(list: { Beast }, penLevel: number): { Beast }
-	local copy: { Beast } = table.create(#list)
-	for index, beast in list do
-		copy[index] = beast
-	end
-	table.sort(copy, function(a: Beast, b: Beast): boolean
-		local goldA = PenIdleRules.getMonsterGoldPerSec(a, penConfig, penLevel)
-		local goldB = PenIdleRules.getMonsterGoldPerSec(b, penConfig, penLevel)
-		if goldA ~= goldB then
-			return goldA > goldB
+local function readyCount(snapshot: PenSnapshot): number
+	local now = serverNow()
+	local ready = 0
+	for _, egg in snapshot.eggs do
+		if egg.hatchReadyAt <= now then
+			ready += 1
 		end
-		if a.gradeId ~= b.gradeId then
-			return a.gradeId > b.gradeId
-		end
-		if a.monsterId ~= b.monsterId then
-			return a.monsterId > b.monsterId
-		end
-		return a.uid < b.uid
-	end)
-	return copy
-end
-
-local function rosterSignature(snapshot: PenSnapshot): string
-	local parts = {
-		tostring(snapshot.penLevel),
-		tostring(snapshot.penSlotsMax),
-		Localization.currentLocale(),
-		if swapDeployedUid ~= nil then swapDeployedUid else "",
-		if confirmReleaseUid ~= nil then confirmReleaseUid else "",
-	}
-	for _, beast in snapshot.deployedMonsters do
-		table.insert(parts, "D:" .. beast.uid .. ":" .. tostring(beast.monsterId) .. ":" .. tostring(beast.gradeId))
 	end
-	for _, beast in snapshot.inventoryMonsters do
-		table.insert(parts, "I:" .. beast.uid .. ":" .. tostring(beast.monsterId) .. ":" .. tostring(beast.gradeId))
-	end
-	return table.concat(parts, "|")
+	return ready
 end
 
-local function makeLabel(
-	parent: Instance,
-	name: string,
-	position: UDim2,
-	size: UDim2,
-	font: Enum.Font,
-	maxSize: number,
-	xAlign: Enum.TextXAlignment
-): TextLabel
-	local label = Instance.new("TextLabel")
-	label.Name = name
-	label.BackgroundTransparency = 1
-	label.BorderSizePixel = 0
-	label.Position = position
-	label.Size = size
-	label.Font = font
-	label.Text = ""
-	label.TextXAlignment = xAlign
-	label.TextYAlignment = Enum.TextYAlignment.Center
-	label.TextColor3 = textPrimary
-	label.ZIndex = 4
-	ResponsiveCanvas.fitText(label, maxSize, 20)
-	UITheme.applyStroke(label, strokeColor, UIThemeTokens.STROKES.text, 0)
-	label.Parent = parent
-	return label
-end
-
-local function makeScroll(parent: Instance, name: string): ScrollingFrame
-	local scroll = Instance.new("ScrollingFrame")
-	scroll.Name = name
-	scroll.BackgroundColor3 = insetColor
-	scroll.BorderSizePixel = 0
-	scroll.Position = UDim2.fromOffset(0, 40)
-	scroll.Size = UDim2.new(1, 0, 1, -40)
-	scroll.CanvasSize = UDim2.fromOffset(0, 0)
-	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	scroll.ScrollingDirection = Enum.ScrollingDirection.Y
-	scroll.ScrollBarThickness = 8
-	scroll.ScrollBarImageColor3 = UITheme.color(UIThemeTokens.COLORS.StrokeRim)
-	scroll.ZIndex = 3
-	UITheme.applyCorner(scroll, UIThemeTokens.CORNERS.inset)
-	scroll.Parent = parent
-
-	local grid = Instance.new("UIGridLayout")
-	grid.CellSize = UDim2.fromOffset(CARD_WIDTH, CARD_HEIGHT)
-	grid.CellPadding = UDim2.fromOffset(10, 10)
-	grid.FillDirection = Enum.FillDirection.Horizontal
-	grid.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	grid.SortOrder = Enum.SortOrder.LayoutOrder
-	grid.Parent = scroll
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 8)
-	padding.PaddingBottom = UDim.new(0, 8)
-	padding.PaddingLeft = UDim.new(0, 8)
-	padding.PaddingRight = UDim.new(0, 8)
-	padding.Parent = scroll
-	return scroll
-end
-
-local function makeSection(parent: Instance, name: string): (Frame, TextLabel, TextLabel, ScrollingFrame)
-	local section = Instance.new("Frame")
-	section.Name = name
-	section.BackgroundTransparency = 1
-	section.BorderSizePixel = 0
-	section.ClipsDescendants = true
-	section.ZIndex = 2
-	section.Parent = parent
-
-	local header = makeLabel(
-		section,
-		"Header",
-		UDim2.fromOffset(0, 0),
-		UDim2.new(1, 0, 0, 34),
-		Enum.Font.GothamBlack,
-		26,
-		Enum.TextXAlignment.Left
-	)
-	local empty = makeLabel(
-		section,
-		"Empty",
-		UDim2.fromOffset(8, 48),
-		UDim2.new(1, -16, 1, -56),
-		Enum.Font.GothamBold,
-		22,
-		Enum.TextXAlignment.Center
-	)
-	empty.TextColor3 = textMuted
-	empty.TextWrapped = true
-	empty.Visible = false
-	empty.ZIndex = 6
-
-	local scroll = makeScroll(section, "Cards")
-	return section, header, empty, scroll
-end
-
-local modal: ModalShell.ModalShellHandle
 local menuButton = PopButton.create({
-	name = "BeastsMenu",
+	name = "OpenBeasts",
 	parent = root,
 	anchorPoint = Vector2.new(1, 0.5),
 	position = UDim2.new(1, -hud.edgeMargin, hud.anchorScaleY, 0),
 	size = UDim2.fromOffset(hud.buttonSize, hud.buttonSize),
 	variant = "Reward",
 	text = "",
-	maxTextSize = 28,
-	minTextSize = 20,
-	cornerRadius = UIThemeTokens.CORNERS.button,
+	maxTextSize = 20,
+	minTextSize = 8,
 	onActivated = function()
-		if modal:isOpen() then
-			modal:close()
-		else
-			modal:open()
-			SoundManager.playCue("UiOpen")
-		end
+		-- Wired after setOpen exists.
 	end,
 })
-menuButton.root.ZIndex = 6
-menuButton.button.TextTransparency = 1
 menuButton.button.AutoLocalize = false
-
-local pawPadding = menuButton.button:FindFirstChildOfClass("UIPadding")
-if pawPadding ~= nil and pawPadding:IsA("UIPadding") then
-	pawPadding.PaddingTop = UDim.new(0, 10)
-	pawPadding.PaddingBottom = UDim.new(0, 10)
-	pawPadding.PaddingLeft = UDim.new(0, 10)
-	pawPadding.PaddingRight = UDim.new(0, 10)
-end
-
-local pawEmblem = Instance.new("Frame")
-pawEmblem.Name = "PawEmblem"
-pawEmblem.BackgroundTransparency = 1
-pawEmblem.BorderSizePixel = 0
-pawEmblem.Size = UDim2.fromScale(1, 1)
-pawEmblem.Active = false
-pawEmblem.ZIndex = 4
-pawEmblem.Parent = menuButton.button
-
-local pawInk = Color3.fromRGB(62, 36, 16)
-local function addPawPad(name: string, position: UDim2, size: UDim2)
-	local pad = Instance.new("Frame")
-	pad.Name = name
-	pad.AnchorPoint = Vector2.new(0.5, 0.5)
-	pad.Position = position
-	pad.Size = size
-	pad.BackgroundColor3 = pawInk
-	pad.BorderSizePixel = 0
-	pad.Active = false
-	pad.ZIndex = 5
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(1, 0)
-	corner.Parent = pad
-	pad.Parent = pawEmblem
-end
-
-addPawPad("ToeLeft", UDim2.fromScale(0.24, 0.32), UDim2.fromScale(0.22, 0.22))
-addPawPad("ToeMidLeft", UDim2.fromScale(0.42, 0.18), UDim2.fromScale(0.22, 0.22))
-addPawPad("ToeMidRight", UDim2.fromScale(0.62, 0.18), UDim2.fromScale(0.22, 0.22))
-addPawPad("ToeRight", UDim2.fromScale(0.80, 0.32), UDim2.fromScale(0.22, 0.22))
-addPawPad("Palm", UDim2.fromScale(0.50, 0.64), UDim2.fromScale(0.48, 0.40))
-
-local beastsHost = menuButton.button.Parent
-if beastsHost == nil then
-	beastsHost = menuButton.button
-end
 local beastsIcon = Instance.new("ImageLabel")
-beastsIcon.Name = "BeastsIcon"
+beastsIcon.Name = "Icon"
+beastsIcon.BackgroundTransparency = 1
 beastsIcon.AnchorPoint = Vector2.new(0.5, 0.5)
 beastsIcon.Position = UDim2.fromScale(0.5, 0.5)
-beastsIcon.Size = UDim2.fromOffset(64, 64)
-beastsIcon.BackgroundTransparency = 1
-beastsIcon.BorderSizePixel = 0
+beastsIcon.Size = UDim2.fromOffset(52, 52)
 beastsIcon.ScaleType = Enum.ScaleType.Fit
-beastsIcon.Active = false
 beastsIcon.ZIndex = 6
-beastsIcon.Parent = beastsHost
-local beastsAtlas = HudIconUtil.applyIcon(beastsIcon, HudIconUtil.Ids.Beasts)
-beastsIcon.Visible = beastsAtlas
-pawEmblem.Visible = not beastsAtlas
+beastsIcon.Parent = menuButton.button
+HudIconUtil.applyIcon(beastsIcon, HudIconUtil.Ids.Beasts)
 
-modal = ModalShell.create({
-	name = "PenBeastRoster",
-	parent = root,
-	width = hud.modalWidth,
-	height = hud.modalHeight,
-	title = "",
-	badgeText = "",
-	onClose = function()
-		SoundManager.playCue("UiClose")
-		if cleaned or (swapDeployedUid == nil and confirmReleaseUid == nil) then
-			return
-		end
-		swapDeployedUid = nil
-		confirmReleaseUid = nil
-		confirmToken += 1
-		render()
-	end,
-})
-local modalContent = modal.content
+local countPill = Instance.new("Frame")
+countPill.Name = "CageCount"
+countPill.AnchorPoint = Vector2.new(1, 0)
+countPill.Position = UDim2.new(1, 6, 0, -4)
+countPill.AutomaticSize = Enum.AutomaticSize.X
+countPill.Size = UDim2.fromOffset(22, 22)
+countPill.BackgroundColor3 = UITheme.color("#22D3EE")
+countPill.BorderSizePixel = 0
+countPill.Visible = false
+countPill.ZIndex = 8
+countPill.Parent = menuButton.root
+UITheme.applyCorner(countPill, 11)
+local countPad = Instance.new("UIPadding")
+countPad.PaddingLeft = UDim.new(0, 5)
+countPad.PaddingRight = UDim.new(0, 5)
+countPad.Parent = countPill
+local countLabel = Instance.new("TextLabel")
+countLabel.Name = "Value"
+countLabel.BackgroundTransparency = 1
+countLabel.Size = UDim2.new(0, 12, 1, 0)
+countLabel.AutomaticSize = Enum.AutomaticSize.X
+countLabel.Font = Enum.Font.GothamBold
+countLabel.TextSize = 14
+countLabel.TextColor3 = Color3.new(1, 1, 1)
+countLabel.Text = ""
+countLabel.AutoLocalize = false
+countLabel.ZIndex = 9
+countLabel.Parent = countPill
+local readyDot = Instance.new("Frame")
+readyDot.Name = "Ready"
+readyDot.AnchorPoint = Vector2.new(1, 0)
+readyDot.Position = UDim2.new(1, 4, 0, -2)
+readyDot.Size = UDim2.fromOffset(16, 16)
+readyDot.BackgroundColor3 = UITheme.color("#22C55E")
+readyDot.BorderSizePixel = 0
+readyDot.Visible = false
+readyDot.ZIndex = 8
+readyDot.Parent = menuButton.root
+UITheme.applyCorner(readyDot, 8)
+local readyStroke = Instance.new("UIStroke")
+readyStroke.Color = UITheme.color("#090D16")
+readyStroke.Thickness = 2
+readyStroke.Parent = readyDot
 
-local summary = Instance.new("Frame")
-summary.Name = "Summary"
-summary.BackgroundTransparency = 1
-summary.BorderSizePixel = 0
-summary.Size = UDim2.new(1, 0, 0, SUMMARY_HEIGHT)
-summary.ZIndex = 5
-summary.Parent = modalContent
+local function syncButton()
+	local modalOpen = player:GetAttribute(OPEN_ATTR) == true
+	menuButton.root.Visible = not modalOpen
+end
 
-local incomeLabel = makeLabel(
-	summary,
-	"Income",
-	UDim2.fromOffset(0, 0),
-	UDim2.fromOffset(400, SUMMARY_HEIGHT),
-	Enum.Font.GothamBold,
-	28,
-	Enum.TextXAlignment.Left
-)
-
-local toastPill = Instance.new("Frame")
-toastPill.Name = "Toast"
-toastPill.AnchorPoint = Vector2.new(0.5, 0.5)
-toastPill.Position = UDim2.fromScale(0.5, 0.5)
-toastPill.Size = UDim2.fromOffset(360, 40)
-toastPill.BackgroundColor3 = insetColor
-toastPill.BorderSizePixel = 0
-toastPill.Visible = false
-toastPill.ZIndex = 6
-UITheme.applyCorner(toastPill, UIThemeTokens.CORNERS.badge)
-UITheme.applyStroke(toastPill, strokeColor, UIThemeTokens.STROKES.rim, 0)
-toastPill.Parent = summary
-
-local toastLabel = makeLabel(
-	toastPill,
-	"ToastLabel",
-	UDim2.fromOffset(8, 0),
-	UDim2.new(1, -16, 1, 0),
-	Enum.Font.GothamBold,
-	22,
-	Enum.TextXAlignment.Center
-)
-toastLabel.ZIndex = 7
-
-local autoButton = PopButton.create({
-	name = "AutoBest",
-	parent = summary,
-	anchorPoint = Vector2.new(1, 0.5),
-	position = UDim2.new(1, 0, 0.5, 0),
-	size = UDim2.fromOffset(220, 52),
-	variant = "Action",
-	maxTextSize = 26,
-	minTextSize = 20,
-	onActivated = function()
-		SoundManager.playCue("UiClick")
-		actionRemote:FireServer("AutoDeployBest")
-	end,
-})
-autoButton.root.ZIndex = 6
-
-local swapBanner = Instance.new("Frame")
-swapBanner.Name = "SwapBanner"
-swapBanner.BackgroundColor3 = insetColor
-swapBanner.BorderSizePixel = 0
-swapBanner.Visible = false
-swapBanner.ZIndex = 4
-UITheme.applyCorner(swapBanner, UIThemeTokens.CORNERS.inset)
-UITheme.applyStroke(swapBanner, strokeColor, UIThemeTokens.STROKES.rim, 0)
-swapBanner.Parent = modalContent
-
-local swapLabel = makeLabel(
-	swapBanner,
-	"SwapLabel",
-	UDim2.fromOffset(12, 0),
-	UDim2.new(1, -236, 1, 0),
-	Enum.Font.GothamBold,
-	22,
-	Enum.TextXAlignment.Left
-)
-
-local cancelSwapButton = PopButton.create({
-	name = "CancelSwap",
-	parent = swapBanner,
-	anchorPoint = Vector2.new(1, 0.5),
-	position = UDim2.new(1, -6, 0.5, 0),
-	size = UDim2.fromOffset(210, 40),
-	variant = "Neutral",
-	maxTextSize = 22,
-	minTextSize = 20,
-	onActivated = function()
-		SoundManager.playCue("UiClick")
-		if swapDeployedUid == nil then
-			return
-		end
-		swapDeployedUid = nil
-		render()
-	end,
-})
-cancelSwapButton.root.ZIndex = 5
-
-local deployedSection, deployedHeader, deployedEmpty, deployedScroll = makeSection(modalContent, "Deployed")
-local inventorySection, inventoryHeader, inventoryEmpty, inventoryScroll = makeSection(modalContent, "Inventory")
-local layoutBanner: boolean? = nil
-
-local function applyLayout(showBanner: boolean)
-	swapBanner.Visible = showBanner
-	if layoutBanner == showBanner then
-		return
+local function syncBadge()
+	local snapshot = state.latest
+	local stored = if snapshot ~= nil then #snapshot.cageInventory else 0
+	local cap = if snapshot ~= nil then snapshot.cageInventoryMaxSlots else 0
+	local ready = if snapshot ~= nil then readyCount(snapshot) else 0
+	local badge = PenUiRules.computeHudBadge(stored, cap, ready)
+	countPill.Visible = badge.kind == "CageCount" or badge.kind == "CageFull"
+	readyDot.Visible = badge.kind == "ReadyDot"
+	if badge.kind == "CageFull" then
+		countPill.BackgroundColor3 = UITheme.color("#EF4444")
+	else
+		countPill.BackgroundColor3 = UITheme.color("#22D3EE")
 	end
-	layoutBanner = showBanner
-	swapBanner.Position = UDim2.fromOffset(0, SUMMARY_HEIGHT + SECTION_GAP)
-	swapBanner.Size = UDim2.new(1, 0, 0, BANNER_HEIGHT)
-	local bannerSpace = if showBanner then BANNER_HEIGHT + SECTION_GAP else 0
-	local top = SUMMARY_HEIGHT + SECTION_GAP + bannerSpace
-	local gap = SECTION_GAP
-	deployedSection.Position = UDim2.fromOffset(0, top)
-	deployedSection.Size = UDim2.new(1, 0, 0.42, -0.42 * (top + gap))
-	inventorySection.Position = UDim2.new(0, 0, 0.42, 0.58 * top + 0.58 * gap)
-	inventorySection.Size = UDim2.new(1, 0, 0.58, -0.58 * (top + gap))
+	countLabel.Text = tostring(badge.count)
 end
 
-local function showToast(message: string, color: Color3)
-	toastToken += 1
-	local token = toastToken
-	toastLabel.Text = message
-	toastLabel.TextColor3 = color
-	toastPill.Visible = true
-	task.delay(TOAST_SECONDS, function()
-		if token ~= toastToken or cleaned then
-			return
-		end
-		toastPill.Visible = false
-	end)
+local function fire(action: string, payload: { [string]: any }?)
+	SoundManager.playCue("UiClick")
+	if payload ~= nil then
+		actionRemote:FireServer(action, payload)
+	else
+		actionRemote:FireServer(action)
+	end
 end
+
+local setOpen: (boolean) -> ()
+local refresh: () -> ()
+
+local function buildSlots(snapshot: PenSnapshot?): { PenModalView.EggSlotModel }
+	local queue = if snapshot ~= nil then snapshot.maxEggQueue else math.floor(penConfig.maxEggQueue)
+	local slots: { PenModalView.EggSlotModel } = table.create(queue)
+	local byIndex: { [number]: Egg } = {}
+	local overflow: { Egg } = {}
+	if snapshot ~= nil then
+		for _, egg in snapshot.eggs do
+			local index = egg.slotIndex
+			if index ~= nil and index >= 1 and index <= queue and byIndex[index] == nil then
+				byIndex[index] = egg
+			else
+				table.insert(overflow, egg)
+			end
+		end
+	end
+	local now = serverNow()
+	local spare = 1
+	for index = 1, queue do
+		local egg = byIndex[index]
+		if egg == nil then
+			egg = overflow[spare]
+			spare += 1
+		end
+		if egg == nil then
+			slots[index] = { occupied = false, countdown = "", ready = false, progress = 0 }
+		else
+			local remaining = math.max(0, egg.hatchReadyAt - now)
+			local span = math.max(0, egg.hatchReadyAt - egg.placedAt)
+			local progress = if span <= 0 then 1 else math.clamp(1 - remaining / span, 0, 1)
+			local ready = remaining <= 0
+			local info = eggInfo[egg.eggId]
+			local fallback = if info ~= nil then info.gradeId else eggGradeFallback[egg.eggId]
+			slots[index] = {
+				occupied = true,
+				gradeId = CageCarryRules.resolveCageVisualGrade(egg.rolledGradeId, fallback),
+				countdown = if ready
+					then string.upper(tr(LocalizationKeys.Common_Ready)) .. "!"
+					else clockText(remaining),
+				ready = ready,
+				progress = progress,
+				uid = egg.uid,
+			}
+		end
+	end
+	return slots
+end
+
+local function shellLayout(): (ResponsiveUiRules.FullSafeModalLayout, PenUiRules.PenModalColumns)
+	local metrics = canvas.getMetrics()
+	local scale = if metrics.scale > 0 then metrics.scale else 1
+	local topInset = GuiService:GetGuiInset().Y / scale
+	local shell = ResponsiveUiRules.computeFullSafeModalLayout(
+		metrics.virtualWidth,
+		metrics.virtualHeight,
+		metrics.isCompact == true,
+		topInset
+	)
+	local columns = PenUiRules.computeModalColumns(shell.modalWidth, shell.modalHeight, metrics.isCompact == true)
+	return shell, columns
+end
+
+local function emptyBeastInspector()
+	return {
+		empty = true,
+		emptyText = tr(LocalizationKeys.Pen_Inspector_EmptyPrompt),
+		monsterId = 0,
+		gradeId = 0,
+		name = "",
+		gradeText = "",
+		gradeColor = "#B8C0CC",
+		statusText = "",
+		deployed = false,
+		locked = false,
+		incomeTitle = "",
+		rows = {},
+		showCompare = false,
+		compareLabel = "",
+		compareValue = "",
+		compareColor = "#94A3B8",
+		leftText = "",
+		leftVariant = "Neutral",
+		leftAction = "",
+		leftEnabled = false,
+		rightText = "",
+		rightVariant = "Neutral",
+		rightAction = "",
+		rightEnabled = false,
+	}
+end
+
+local function emptyCageInspector()
+	return {
+		empty = true,
+		emptyText = tr(LocalizationKeys.Pen_Cages_Inspector_EmptyPrompt),
+		gradeId = 0,
+		name = "",
+		gradeText = "",
+		gradeColor = "#B8C0CC",
+		insideText = "",
+		detailsTitle = "",
+		guaranteedLabel = "",
+		guaranteedValue = "",
+		tameLabel = "",
+		tameValue = "",
+		possibleTitle = "",
+		possible = {},
+		placeText = "",
+		placeEnabled = false,
+		slotsNote = "",
+	}
+end
+
+local function beastTiles(list: { Beast }, penLevel: number, selected: string?): { PenModalView.BeastTileModel }
+	local tiles: { PenModalView.BeastTileModel } = {}
+	for _, beast in list do
+		table.insert(tiles, {
+			uid = beast.uid,
+			monsterId = beast.monsterId,
+			gradeId = beast.gradeId,
+			name = monsterTitle(beast),
+			goldText = goldText(beast, penLevel),
+			locked = beast.locked == true,
+			selected = beast.uid == selected,
+		})
+	end
+	return tiles
+end
+
+local function buildBeastInspector(snapshot: PenSnapshot, beast: Beast?, deployed: boolean)
+	if beast == nil then
+		return emptyBeastInspector()
+	end
+	local level = snapshot.penLevel
+	local base = 0
+	local monsterCfg = penConfig.monsters[beast.monsterId]
+	if monsterCfg ~= nil then
+		base = monsterCfg.penGoldPerSec
+	end
+	local gradeMult = 1
+	local gradeCfg = penConfig.grades[beast.gradeId]
+	if gradeCfg ~= nil then
+		gradeMult = gradeCfg.penGoldMult
+	end
+	local penMult = penGoldMult(level)
+	local income = goldOf(beast, level)
+	local full = #snapshot.deployedMonsters >= snapshot.penSlotsMax and snapshot.penSlotsMax > 0
+	local lowest = PenUiRules.findLowestDeployed(snapshot.deployedMonsters, penConfig, level)
+	local showCompare = not deployed and full and lowest ~= nil
+	local compareLabel = ""
+	local compareValue = ""
+	local compareColor = "#94A3B8"
+	if showCompare and lowest ~= nil then
+		local diff = income - goldOf(lowest, level)
+		local absText = BigNumberRules.format(math.abs(diff))
+		compareValue = if diff > 0 then "+" .. absText else if diff < 0 then "-" .. absText else absText
+		compareColor = if diff > 0 then "#22C55E" else if diff < 0 then "#EF4444" else "#94A3B8"
+		compareLabel = tr(LocalizationKeys.Pen_Inspector_CompareLowest, { name = monsterTitle(lowest) })
+	end
+	local locked = beast.locked == true
+	local leftText = tr(LocalizationKeys.Pen_Btn_Deploy)
+	local leftVariant = "Primary"
+	local leftAction = "Deploy"
+	if deployed then
+		leftText = tr(LocalizationKeys.Pen_Btn_Recall)
+		leftVariant = "Neutral"
+		leftAction = "Recall"
+	elseif state.swapUid ~= nil then
+		leftText = tr(LocalizationKeys.Pen_Btn_Swap)
+		leftVariant = "Action"
+		leftAction = "Swap"
+	elseif full then
+		leftText = tr(LocalizationKeys.Pen_Btn_Swap)
+		leftVariant = "Action"
+		leftAction = "SwapLowest"
+	end
+	local refundCount, refundGold = PenUiRules.computeDismantlePreview(
+		{ beast },
+		{},
+		beast.gradeId,
+		penConfig,
+		dismantleGoldSec
+	)
+	local rightText = tr(LocalizationKeys.Pen_Btn_Swap)
+	local rightVariant = "Action"
+	local rightAction = "SwapEnter"
+	local rightEnabled = true
+	if not deployed then
+		rightText = if locked
+			then tr(LocalizationKeys.Pen_Btn_Dismantle)
+			else tr(LocalizationKeys.Pen_Btn_DismantleGold, { amount = BigNumberRules.format(refundGold) })
+		rightVariant = "Danger"
+		rightAction = "Dismantle"
+		rightEnabled = not locked and refundCount > 0
+	end
+	return {
+		empty = false,
+		emptyText = tr(LocalizationKeys.Pen_Inspector_EmptyPrompt),
+		uid = beast.uid,
+		monsterId = beast.monsterId,
+		gradeId = beast.gradeId,
+		name = monsterTitle(beast),
+		gradeText = gradeTitle(beast.gradeId),
+		gradeColor = gradeHex(beast.gradeId),
+		statusText = if deployed
+			then tr(LocalizationKeys.Pen_Status_Deployed)
+			else tr(LocalizationKeys.Pen_Status_Storage),
+		deployed = deployed,
+		locked = locked,
+		incomeTitle = tr(LocalizationKeys.Pen_Inspector_IncomeBreakdown),
+		rows = {
+			{
+				label = tr(LocalizationKeys.Pen_Inspector_PenIncome),
+				value = tr(LocalizationKeys.Hud_GoldPerSec, { amount = BigNumberRules.format(income) }),
+				valueColor = "#F5C451",
+				iconId = HudIconUtil.Ids.Gold,
+			},
+			{
+				label = tr(LocalizationKeys.Pen_Inspector_BaseRate),
+				value = BigNumberRules.format(base) .. "/s",
+				valueColor = "#E8EEF7",
+				iconId = HudIconUtil.Ids.StatEnclosureGoldRate,
+			},
+			{
+				label = tr(LocalizationKeys.Pen_Inspector_GradeMult),
+				value = "×" .. formatMult(gradeMult) .. " (" .. gradeTitle(beast.gradeId) .. ")",
+				valueColor = gradeHex(beast.gradeId),
+				iconId = 0,
+			},
+			{
+				label = tr(LocalizationKeys.Pen_Inspector_PenBonus),
+				value = tr(LocalizationKeys.Pen_Header_PenLevelPill, { level = level, mult = formatMult(penMult) }),
+				valueColor = "#E8EEF7",
+				iconId = 0,
+			},
+		},
+		showCompare = showCompare,
+		compareLabel = compareLabel,
+		compareValue = compareValue,
+		compareColor = compareColor,
+		leftText = leftText,
+		leftVariant = leftVariant,
+		leftAction = leftAction,
+		leftEnabled = true,
+		rightText = rightText,
+		rightVariant = rightVariant,
+		rightAction = rightAction,
+		rightEnabled = rightEnabled,
+	}
+end
+
+local function buildCageInspector(snapshot: PenSnapshot, cage: Cage?)
+	if cage == nil then
+		return emptyCageInspector()
+	end
+	local info = eggInfo[cage.eggId]
+	local fallback = if info ~= nil then info.gradeId else eggGradeFallback[cage.eggId]
+	local visual = CageCarryRules.resolveCageVisualGrade(cage.rolledGradeId, fallback)
+	local speed = hatchSpeed(snapshot.penLevel)
+	local baseHatch = if info ~= nil then info.hatchSeconds else 0
+	local tame = PenUiRules.computeEffectiveTameSeconds(baseHatch, speed)
+	local possible: { PenModalView.PossibleBeastModel } = {}
+	local weights = if info ~= nil then info.weights else {}
+	for _, entry in PenUiRules.computePossibleBeasts(weights) do
+		local key = monsterNames[entry.monsterId]
+		table.insert(possible, {
+			monsterId = entry.monsterId,
+			name = if key ~= nil and key ~= "" then tr(key) else "",
+			pctText = string.format("%.1f%%", entry.probabilityPct),
+		})
+	end
+	local gradeName = gradeTitle(visual)
+	local gradeMult = if grades[visual] ~= nil then grades[visual].mult else 1
+	local queueFull = #snapshot.eggs >= snapshot.maxEggQueue
+	return {
+		empty = false,
+		emptyText = tr(LocalizationKeys.Pen_Cages_Inspector_EmptyPrompt),
+		uid = cage.uid,
+		gradeId = visual,
+		name = if info ~= nil and info.nameKey ~= "" then tr(info.nameKey) else "",
+		gradeText = gradeName,
+		gradeColor = gradeHex(visual),
+		insideText = tr(LocalizationKeys.Pen_Cages_Inspector_GradeInside, { grade = gradeName }),
+		detailsTitle = tr(LocalizationKeys.Pen_Cages_Inspector_Title),
+		guaranteedLabel = tr(LocalizationKeys.Pen_Cages_Inspector_GuaranteedGrade),
+		guaranteedValue = tr(LocalizationKeys.Pen_Cages_Inspector_GradeMult, {
+			grade = gradeName,
+			mult = formatMult(gradeMult),
+		}),
+		tameLabel = tr(LocalizationKeys.Pen_Cages_Inspector_TameTime),
+		tameValue = tr(LocalizationKeys.Pen_Cages_Inspector_TameTimeValue, {
+			duration = durationText(tame),
+			speed = formatMult(speed),
+		}),
+		possibleTitle = tr(LocalizationKeys.Pen_Cages_Inspector_PossibleBeasts),
+		possible = possible,
+		placeText = tr(LocalizationKeys.Carry_Btn_PlacePen),
+		placeEnabled = not queueFull,
+		slotsNote = tr(LocalizationKeys.Pen_Cages_Inspector_SlotsNote, {
+			count = #snapshot.eggs,
+			max = snapshot.maxEggQueue,
+		}),
+	}
+end
+
+local function buildModel(): PenModalView.PenModalModel
+	local snapshot = state.latest
+	local shell, columns = shellLayout()
+	local deployed = if snapshot ~= nil then snapshot.deployedMonsters else {}
+	local storageSource = if snapshot ~= nil then snapshot.inventoryMonsters else {}
+	local cages = if snapshot ~= nil then snapshot.cageInventory else {}
+	local penLevel = if snapshot ~= nil then snapshot.penLevel else 1
+	local sortedStorage = PenUiRules.sortBeasts(storageSource, penConfig, penLevel, state.beastSort)
+	local sortedCages = PenUiRules.sortStoredCages(cages, eggGradeFallback, state.cageSort)
+	local selectedBeast = findBeast(deployed, state.selectedBeast) or findBeast(sortedStorage, state.selectedBeast)
+	if selectedBeast == nil then
+		selectedBeast = deployed[1] or sortedStorage[1]
+	end
+	state.selectedBeast = if selectedBeast ~= nil then selectedBeast.uid else nil
+	local selectedCage: Cage? = nil
+	for _, cage in sortedCages do
+		if cage.uid == state.selectedCage then
+			selectedCage = cage
+			break
+		end
+	end
+	if selectedCage == nil then
+		selectedCage = sortedCages[1]
+	end
+	state.selectedCage = if selectedCage ~= nil then selectedCage.uid else nil
+	local slotMax = if snapshot ~= nil then snapshot.penSlotsMax else 0
+	local queueMax = if snapshot ~= nil then snapshot.maxEggQueue else math.floor(penConfig.maxEggQueue)
+	local bagMax = if snapshot ~= nil then snapshot.cageInventoryMaxSlots else readConst("CageInventoryMaxSlots", 20)
+	local storageCells = if #sortedStorage > 0 then #sortedStorage + 1 else 0
+	local bagCells = 0
+	if #sortedCages > 0 then
+		bagCells = math.min(bagMax, math.max(#sortedCages, columns.cageColumns * 2))
+	end
+	local swapBeast = findBeast(deployed, state.swapUid)
+	local swapText = if swapBeast ~= nil
+		then tr(LocalizationKeys.Pen_SwapBanner_Label, { name = monsterTitle(swapBeast) })
+		else nil
+	local stored = #cages
+	local badge = PenUiRules.computeHudBadge(stored, bagMax, 0)
+	local choices: { PenModalView.ChoiceModel } = {}
+	for gradeId = 1, 4 do
+		local count, gold = PenUiRules.computeDismantlePreview(
+			storageSource,
+			deployedMap(deployed),
+			gradeId,
+			penConfig,
+			dismantleGoldSec
+		)
+		table.insert(choices, {
+			gradeId = gradeId,
+			text = tr(LocalizationKeys.Pen_Popup_BatchUpTo, {
+				grade = gradeTitle(gradeId),
+				count = count,
+				amount = BigNumberRules.format(gold),
+			}),
+			enabled = count > 0,
+		})
+	end
+	local inspectingDeployed = findBeast(deployed, state.selectedBeast) ~= nil
+	local levelMult = penGoldMult(penLevel)
+	return {
+		open = state.open,
+		tab = state.tab,
+		layout = {
+			modalTop = shell.modalTop,
+			modalWidth = shell.modalWidth,
+			modalHeight = shell.modalHeight,
+			leftWidth = columns.leftWidth,
+			rightWidth = columns.rightWidth,
+			gap = columns.gap,
+			beastTile = columns.beastTileSize,
+			beastColumns = columns.beastColumns,
+			cageTile = columns.cageTileSize,
+			cageColumns = columns.cageColumns,
+			incubatingSlot = columns.incubatingSlotSize,
+		},
+		header = {
+			beastsText = tr(LocalizationKeys.Pen_Tab_Beasts),
+			cagesText = tr(LocalizationKeys.Pen_Tab_Cages),
+			cageBadge = if stored > 0 then tostring(stored) else nil,
+			cageBadgeFull = badge.kind == "CageFull",
+			goldText = tr(LocalizationKeys.Hud_GoldPerSec, {
+				amount = BigNumberRules.format(if snapshot ~= nil then snapshot.goldPerSec else 0),
+			}),
+			deployedText = tr(LocalizationKeys.Pen_Header_DeployedPill, {
+				deployed = #deployed,
+				max = slotMax,
+			}),
+			penCagesText = tr(LocalizationKeys.Pen_Header_PenCagesPill, {
+				count = if snapshot ~= nil then #snapshot.eggs else 0,
+				max = queueMax,
+			}),
+			bagText = tr(LocalizationKeys.Pen_Header_BagPill, { count = stored, max = bagMax }),
+		},
+		beasts = {
+			deployedTitle = tr(LocalizationKeys.Pen_Section_Deployed, { count = #deployed, max = slotMax }),
+			penLevelText = tr(
+				LocalizationKeys.Pen_Header_PenLevelPill,
+				{ level = penLevel, mult = formatMult(levelMult) }
+			),
+			autoBestText = tr(LocalizationKeys.Pen_Btn_AutoBest),
+			storageTitle = tr(LocalizationKeys.Pen_Section_Inventory, { count = #sortedStorage }),
+			sortText = if state.beastSort == "GradeDesc"
+				then tr(LocalizationKeys.Pen_Sort_GradeDesc)
+				else tr(LocalizationKeys.Pen_Sort_GoldDesc),
+			batchText = tr(LocalizationKeys.Pen_Btn_BatchDismantle),
+			emptyStorage = tr(LocalizationKeys.Pen_Empty_Inventory),
+			swapText = swapText,
+			cancelSwapText = tr(LocalizationKeys.Pen_Btn_CancelSwap),
+			deployed = beastTiles(deployed, penLevel, state.selectedBeast),
+			slotCount = slotMax,
+			storage = beastTiles(sortedStorage, penLevel, state.selectedBeast),
+			storageCells = storageCells,
+		},
+		cages = {
+			incubatingTitle = tr(LocalizationKeys.Pen_Cages_Section_Incubating, {
+				count = if snapshot ~= nil then #snapshot.eggs else 0,
+				max = queueMax,
+			}),
+			bagTitle = tr(LocalizationKeys.Pen_Cages_Section_Bag, { count = stored, max = bagMax }),
+			sortText = tr(LocalizationKeys.Pen_Sort_GradeDesc),
+			sortNewest = state.cageSort == "NewestDesc",
+			emptyBag = tr(LocalizationKeys.Pen_Cages_Empty_Bag),
+			slots = buildSlots(snapshot),
+			bag = (function(): { PenModalView.CageTileModel }
+				local tiles: { PenModalView.CageTileModel } = {}
+				for _, cage in sortedCages do
+					local info = eggInfo[cage.eggId]
+					local fallback = if info ~= nil then info.gradeId else eggGradeFallback[cage.eggId]
+					local visual = CageCarryRules.resolveCageVisualGrade(cage.rolledGradeId, fallback)
+					table.insert(tiles, {
+						uid = cage.uid,
+						gradeId = visual,
+						gradeText = gradeTitle(visual),
+						gradeColor = gradeHex(visual),
+						selected = cage.uid == state.selectedCage,
+					})
+				end
+				return tiles
+			end)(),
+			bagCells = bagCells,
+		},
+		beastInspector = buildBeastInspector(snapshot or {
+			penLevel = penLevel,
+			penSlotsMax = slotMax,
+			goldPerSec = 0,
+			maxEggQueue = queueMax,
+			cageInventoryMaxSlots = bagMax,
+			serverNow = 0,
+			deployedMonsters = deployed,
+			inventoryMonsters = storageSource,
+			eggs = {},
+			cageInventory = cages,
+		}, selectedBeast, inspectingDeployed),
+		cageInspector = if snapshot ~= nil then buildCageInspector(snapshot, selectedCage) else emptyCageInspector(),
+		batch = {
+			open = state.batchOpen,
+			title = tr(LocalizationKeys.Pen_Popup_BatchTitle),
+			body = tr(LocalizationKeys.Pen_Popup_BatchBody),
+			choices = choices,
+		},
+	}
+end
+
+local view: PenModalView.PenModalHandle
 
 local function presentToast(snapshot: PenSnapshot)
 	local action = snapshot.lastAction
-	if type(action) == "string" and snapshot.actionOk ~= true then
-		SoundManager.playCue("UiError")
-	end
-	if type(action) ~= "string" then
+	if action == nil then
 		return
+	end
+	if snapshot.actionOk ~= true then
+		SoundManager.playCue("UiError")
 	end
 	local ok = snapshot.actionOk == true
 	local message: string? = nil
-	local color = textPrimary
+	local color = "#E8EEF7"
 	if action == "DeployMonster" and ok then
 		message = tr(LocalizationKeys.Pen_Toast_Deployed)
-		color = accentEmerald
+		color = "#22C55E"
 	elseif action == "DeployMonster" and snapshot.actionReason == "PenFull" then
 		message = tr(LocalizationKeys.Pen_Err_PenFull)
-		color = accentCrimson
+		color = "#EF4444"
 	elseif action == "RecallMonster" and ok then
 		message = tr(LocalizationKeys.Pen_Toast_Recalled)
-		color = accentEmerald
+		color = "#22C55E"
 	elseif action == "SwapMonster" and ok then
-		swapDeployedUid = nil
+		state.swapUid = nil
 		message = tr(LocalizationKeys.Pen_Toast_Swapped)
-		color = accentEmerald
+		color = "#22C55E"
 	elseif action == "AutoDeployBest" and ok and snapshot.actionChanged == true then
 		message = tr(LocalizationKeys.Pen_Toast_AutoBestApplied)
-		color = accentEmerald
+		color = "#22C55E"
 	elseif action == "AutoDeployBest" and ok then
 		message = tr(LocalizationKeys.Pen_Toast_AutoBestNoChange)
-		color = accentAmber
-	elseif action == "ReleaseMonster" and ok then
-		confirmReleaseUid = nil
-		confirmToken += 1
-		message = tr(LocalizationKeys.Pen_Toast_Released)
-		color = accentEmerald
+		color = "#F59E0B"
+	elseif action == "SetMonsterLocked" and ok then
+		local beast = findBeast(snapshot.deployedMonsters, state.selectedBeast)
+			or findBeast(snapshot.inventoryMonsters, state.selectedBeast)
+		local locked = beast ~= nil and beast.locked == true
+		message = if locked then tr(LocalizationKeys.Pen_Toast_Locked) else tr(LocalizationKeys.Pen_Toast_Unlocked)
+		color = "#E8EEF7"
+	elseif (action == "DismantleMonsters" or action == "DismantleMonstersByGrade") and ok then
+		state.batchOpen = false
+		message = tr(LocalizationKeys.Pen_Toast_Dismantled, {
+			count = math.floor(snapshot.dismantledCount or 0),
+			amount = BigNumberRules.format(snapshot.goldGained or 0),
+		})
+		color = "#22C55E"
+	elseif snapshot.actionReason == "LockedBeast" then
+		message = tr(LocalizationKeys.Pen_Err_LockedBeast)
+		color = "#EF4444"
+	elseif snapshot.actionReason == "NothingToDismantle" then
+		message = tr(LocalizationKeys.Pen_Err_NothingToDismantle)
+		color = "#F59E0B"
 	elseif not ok then
 		message = tr(LocalizationKeys.Pen_Err_ActionFailed)
-		color = accentCrimson
+		color = "#EF4444"
 	end
-	if message ~= nil then
-		showToast(message, color)
-	end
-end
-
-local function clearStale(snapshot: PenSnapshot)
-	if swapDeployedUid ~= nil and not hasUid(snapshot.deployedMonsters, swapDeployedUid) then
-		swapDeployedUid = nil
-	end
-	if confirmReleaseUid ~= nil and not hasUid(snapshot.inventoryMonsters, confirmReleaseUid) then
-		confirmReleaseUid = nil
-		confirmToken += 1
+	if message ~= nil and state.open then
+		view:showToast(message, color)
 	end
 end
 
-local function clearCards()
-	for _, button in cardButtons do
-		button:destroy()
+local function onAction(action: string, uid: string)
+	local snapshot = state.latest
+	if action == "CancelSwap" then
+		state.swapUid = nil
+		SoundManager.playCue("UiClick")
+		refresh()
+		return
 	end
-	table.clear(cardButtons)
-	for _, card in cardHandles do
-		card:destroy()
-	end
-	table.clear(cardHandles)
-	for _, host in cardHosts do
-		if host.Parent ~= nil then
-			host:Destroy()
+	if action == "Recall" then
+		fire("RecallMonster", { monsterUid = uid })
+	elseif action == "Deploy" then
+		fire("DeployMonster", { monsterUid = uid })
+	elseif action == "SwapEnter" or (action == "Swap" and state.swapUid == nil) then
+		state.swapUid = uid
+		SoundManager.playCue("UiClick")
+		refresh()
+	elseif action == "Swap" and state.swapUid ~= nil then
+		fire("SwapMonster", { deployedUid = state.swapUid, inventoryUid = uid })
+	elseif action == "SwapLowest" and snapshot ~= nil then
+		local lowest = PenUiRules.findLowestDeployed(snapshot.deployedMonsters, penConfig, snapshot.penLevel)
+		if lowest ~= nil then
+			fire("SwapMonster", { deployedUid = lowest.uid, inventoryUid = uid })
 		end
-	end
-	table.clear(cardHosts)
-end
-
-local function deferRender()
-	task.defer(function()
-		if not cleaned then
-			render()
-		end
-	end)
-end
-
-local function armRelease(uid: string)
-	confirmReleaseUid = uid
-	confirmToken += 1
-	local token = confirmToken
-	task.delay(RELEASE_CONFIRM_SECONDS, function()
-		if cleaned or token ~= confirmToken or confirmReleaseUid ~= uid then
+	elseif action == "Dismantle" then
+		local beast = if snapshot ~= nil
+			then findBeast(snapshot.inventoryMonsters, uid) or findBeast(snapshot.deployedMonsters, uid)
+			else nil
+		if beast ~= nil and beast.locked == true then
+			SoundManager.playCue("UiError")
+			view:showToast(tr(LocalizationKeys.Pen_Err_LockedBeast), "#EF4444")
 			return
 		end
-		confirmReleaseUid = nil
-		render()
-	end)
-	deferRender()
+		fire("DismantleMonsters", { monsterUids = { uid } })
+	elseif action == "Place" then
+		fire("PlaceStoredCage", { cageUid = uid })
+	end
 end
 
-local function rememberButton(button: PopButton.PopButtonHandle)
-	button.root.ZIndex = 5
-	table.insert(cardButtons, button)
-end
-
-local function makeActionButton(
-	parent: Frame,
-	name: string,
-	slotIndex: number,
-	slotCount: number,
-	variant: UIThemeTokens.ButtonVariant,
-	text: string,
-	onActivated: () -> ()
-)
-	local width = if slotCount <= 1 then CARD_WIDTH else 96
-	local x = if slotCount <= 1 then 0 else (slotIndex - 1) * (width + ACTION_GAP)
-	local button = PopButton.create({
-		name = name,
-		parent = parent,
-		position = UDim2.fromOffset(x, 0),
-		size = UDim2.fromOffset(width, ACTION_HEIGHT),
-		variant = variant,
-		text = text,
-		maxTextSize = 22,
-		minTextSize = 20,
-		onActivated = onActivated,
-	})
-	rememberButton(button)
-end
-
-local function addBeastCard(
-	parent: ScrollingFrame,
-	beast: Beast,
-	snapshot: PenSnapshot,
-	order: number,
-	deployed: boolean
-)
-	local host = Instance.new("Frame")
-	host.Name = "BeastCard"
-	host.BackgroundTransparency = 1
-	host.BorderSizePixel = 0
-	host.Size = UDim2.fromOffset(CARD_WIDTH, CARD_HEIGHT)
-	host.LayoutOrder = order
-	host.Parent = parent
-	table.insert(cardHosts, host)
-
-	local selected = deployed and swapDeployedUid == beast.uid
-	if selected then
-		UITheme.applyStroke(host, accentGold, UIThemeTokens.STROKES.gradeBorder, 0)
-	end
-
-	local card = GradeCard.create({
-		name = "Card",
-		parent = host,
-		size = UDim2.fromOffset(CARD_WIDTH, GRADE_CARD_HEIGHT),
-		gradeId = beast.gradeId,
-		gradeLabel = gradeTitle(beast.gradeId),
-		title = monsterTitle(beast),
-		statText = goldLabel(beast, snapshot.penLevel),
-	})
-	MonsterIconUtil.apply(card.iconImage, beast.monsterId)
-	table.insert(cardHandles, card)
-
-	local actions = Instance.new("Frame")
-	actions.Name = "Actions"
-	actions.BackgroundTransparency = 1
-	actions.BorderSizePixel = 0
-	actions.Position = UDim2.fromOffset(0, GRADE_CARD_HEIGHT + 6)
-	actions.Size = UDim2.fromOffset(CARD_WIDTH, ACTION_HEIGHT)
-	actions.ZIndex = 5
-	actions.Parent = host
-
-	local monsterUid = beast.uid
-	if deployed then
-		local swappingThis = swapDeployedUid == monsterUid
-		local showSwap = swappingThis or #snapshot.inventoryMonsters > 0
-		local slotCount = if showSwap then 2 else 1
-		makeActionButton(actions, "Recall", 1, slotCount, "Neutral", tr(LocalizationKeys.Pen_Btn_Recall), function()
-			SoundManager.playCue("UiClick")
-			actionRemote:FireServer("RecallMonster", {
-				monsterUid = monsterUid,
-			})
-		end)
-		if showSwap then
-			local swapVariant: UIThemeTokens.ButtonVariant = if swappingThis then "Danger" else "Action"
-			local swapText = if swappingThis
-				then tr(LocalizationKeys.Pen_Btn_CancelSwap)
-				else tr(LocalizationKeys.Pen_Btn_Swap)
-			makeActionButton(actions, "Swap", 2, slotCount, swapVariant, swapText, function()
-				SoundManager.playCue("UiClick")
-				if swappingThis then
-					swapDeployedUid = nil
-				else
-					swapDeployedUid = monsterUid
-				end
-				deferRender()
-			end)
-		end
-		return
-	end
-
-	if swapDeployedUid ~= nil then
-		local deployedUid = swapDeployedUid
-		makeActionButton(actions, "Swap", 1, 1, "Primary", tr(LocalizationKeys.Pen_Btn_Swap), function()
-			SoundManager.playCue("UiClick")
-			actionRemote:FireServer("SwapMonster", {
-				deployedUid = deployedUid,
-				inventoryUid = monsterUid,
-			})
-		end)
-		return
-	end
-
-	local penFull = #snapshot.deployedMonsters >= snapshot.penSlotsMax
-	local deployVariant: UIThemeTokens.ButtonVariant = if penFull then "Neutral" else "Primary"
-	local confirming = confirmReleaseUid == monsterUid
-	makeActionButton(actions, "Deploy", 1, 2, deployVariant, tr(LocalizationKeys.Pen_Btn_Deploy), function()
+view = PenModalView.create(root, {
+	onClose = function()
+		setOpen(false)
+	end,
+	onTab = function(tab: PenModalView.PenTabId)
+		state.tab = tab
 		SoundManager.playCue("UiClick")
-		actionRemote:FireServer("DeployMonster", {
-			monsterUid = monsterUid,
-		})
-	end)
-	local releaseText = if confirming
-		then tr(LocalizationKeys.Pen_Btn_ConfirmRelease)
-		else tr(LocalizationKeys.Pen_Btn_Release)
-	local releaseSent = false
-	makeActionButton(actions, "Release", 2, 2, "Danger", releaseText, function()
+		refresh()
+	end,
+	onBeastSort = function()
+		state.beastSort = if state.beastSort == "GoldDesc" then "GradeDesc" else "GoldDesc"
 		SoundManager.playCue("UiClick")
-		if confirming then
-			if releaseSent then
-				return
-			end
-			releaseSent = true
-			confirmReleaseUid = nil
-			confirmToken += 1
-			actionRemote:FireServer("ReleaseMonster", {
-				monsterUid = monsterUid,
-			})
-		else
-			armRelease(monsterUid)
+		refresh()
+	end,
+	onCageSort = function()
+		state.cageSort = if state.cageSort == "GradeDesc" then "NewestDesc" else "GradeDesc"
+		SoundManager.playCue("UiClick")
+		refresh()
+	end,
+	onAutoBest = function()
+		fire("AutoDeployBest")
+	end,
+	onBatchOpen = function()
+		state.batchOpen = true
+		SoundManager.playCue("UiClick")
+		refresh()
+	end,
+	onBatchClose = function()
+		state.batchOpen = false
+		SoundManager.playCue("UiClick")
+		refresh()
+	end,
+	onBatchGrade = function(gradeId: number)
+		local snapshot = state.latest
+		if snapshot == nil then
+			return
 		end
-	end)
-end
+		local count = PenUiRules.computeDismantlePreview(
+			snapshot.inventoryMonsters,
+			deployedMap(snapshot.deployedMonsters),
+			gradeId,
+			penConfig,
+			dismantleGoldSec
+		)
+		if count <= 0 then
+			SoundManager.playCue("UiError")
+			view:showToast(tr(LocalizationKeys.Pen_Err_NothingToDismantle), "#F59E0B")
+			return
+		end
+		fire("DismantleMonstersByGrade", { maxGradeId = gradeId })
+	end,
+	onSelectBeast = function(uid: string)
+		state.selectedBeast = uid
+		SoundManager.playCue("UiClick")
+		refresh()
+	end,
+	onSelectCage = function(uid: string)
+		state.selectedCage = uid
+		SoundManager.playCue("UiClick")
+		refresh()
+	end,
+	onAction = onAction,
+	onToggleLock = function(uid: string, locked: boolean)
+		fire("SetMonsterLocked", { monsterUid = uid, locked = locked })
+	end,
+})
 
-local function buildCards(snapshot: PenSnapshot)
-	for index, beast in snapshot.deployedMonsters do
-		addBeastCard(deployedScroll, beast, snapshot, index, true)
-	end
-	local stored = sortedInventory(snapshot.inventoryMonsters, snapshot.penLevel)
-	for index, beast in stored do
-		addBeastCard(inventoryScroll, beast, snapshot, index, false)
-	end
-end
-
-local function paintChrome(deployedCount: number, slotMax: number, bagCount: number, goldPerSec: number)
-	autoButton:setText(tr(LocalizationKeys.Pen_Btn_AutoBest))
-	cancelSwapButton:setText(tr(LocalizationKeys.Pen_Btn_CancelSwap))
-	modal:setTitle(tr(LocalizationKeys.Pen_Modal_Title))
-	modal:setBadge(tr(LocalizationKeys.Pen_Modal_Badge, {
-		deployed = deployedCount,
-		max = slotMax,
-		bag = bagCount,
-	}))
-	incomeLabel.Text = tr(LocalizationKeys.Pen_Summary_GoldRate, {
-		amount = BigNumberRules.format(goldPerSec),
-	})
-	deployedHeader.Text = tr(LocalizationKeys.Pen_Section_Deployed, {
-		count = deployedCount,
-		max = slotMax,
-	})
-	inventoryHeader.Text = tr(LocalizationKeys.Pen_Section_Inventory, {
-		count = bagCount,
-	})
-	deployedEmpty.Text = tr(LocalizationKeys.Pen_Empty_Deployed)
-	inventoryEmpty.Text = tr(LocalizationKeys.Pen_Empty_Inventory)
-	deployedEmpty.Visible = deployedCount == 0
-	inventoryEmpty.Visible = bagCount == 0
-end
-
-local function syncRosterChrome()
-	local hidden = player:GetAttribute("FullSafeModalOpen") == true
-	menuButton.root.Visible = not hidden
-end
-
-render = function()
-	if cleaned then
+function setOpen(open: boolean)
+	if state.cleaned then
 		return
 	end
-	local snapshot = latest
-	if snapshot == nil then
-		if swapDeployedUid ~= nil or confirmReleaseUid ~= nil then
-			swapDeployedUid = nil
-			confirmReleaseUid = nil
-			confirmToken += 1
+	if open then
+		if state.open then
+			return
 		end
-		applyLayout(false)
-		paintChrome(0, 0, 0, 0)
-		if builtSignature ~= "empty" then
-			builtSignature = "empty"
-			clearCards()
-		end
-		syncRosterChrome()
+		local snapshot = state.latest
+		state.tab = PenUiRules.resolveDefaultTab(
+			if snapshot ~= nil then #snapshot.deployedMonsters else 0,
+			if snapshot ~= nil then #snapshot.inventoryMonsters else 0,
+			if snapshot ~= nil then #snapshot.cageInventory else 0
+		)
+		state.open = true
+		state.batchOpen = false
+		player:SetAttribute(OWNER_ATTR, OWNER_PEN)
+		player:SetAttribute(OPEN_ATTR, true)
+		syncButton()
+		view:apply(buildModel())
+		SoundManager.playCue("UiOpen")
 		return
 	end
-
-	clearStale(snapshot)
-	local showBanner = swapDeployedUid ~= nil
-	applyLayout(showBanner)
-	if showBanner and swapDeployedUid ~= nil then
-		local selected = findBeast(snapshot.deployedMonsters, swapDeployedUid)
-		local name = if selected ~= nil then monsterTitle(selected) else ""
-		swapLabel.Text = tr(LocalizationKeys.Pen_SwapBanner_Label, {
-			name = name,
-		})
+	state.open = false
+	state.batchOpen = false
+	state.swapUid = nil
+	view:apply(buildModel())
+	if player:GetAttribute(OWNER_ATTR) == OWNER_PEN then
+		player:SetAttribute(OWNER_ATTR, nil)
+		player:SetAttribute(OPEN_ATTR, false)
 	end
-	paintChrome(#snapshot.deployedMonsters, snapshot.penSlotsMax, #snapshot.inventoryMonsters, snapshot.goldPerSec)
+	syncButton()
+	SoundManager.playCue("UiClose")
+end
 
-	local signature = rosterSignature(snapshot)
-	if signature == builtSignature then
-		syncRosterChrome()
+function refresh()
+	if state.cleaned or not state.open then
+		syncBadge()
+		syncButton()
 		return
 	end
-	builtSignature = signature
-	clearCards()
-	buildCards(snapshot)
-	syncRosterChrome()
+	view:apply(buildModel())
+	syncBadge()
+end
+
+menuButton.button.Activated:Connect(function()
+	if not state.open then
+		setOpen(true)
+	end
+end)
+
+local function hideForOtherOwner()
+	local owner = player:GetAttribute(OWNER_ATTR)
+	if owner ~= OWNER_PEN and state.open then
+		state.open = false
+		state.batchOpen = false
+		state.swapUid = nil
+		view:apply(buildModel())
+		syncButton()
+	end
 end
 
 local function cleanup()
-	if cleaned then
+	if state.cleaned then
 		return
 	end
-	cleaned = true
-	toastToken += 1
-	confirmToken += 1
-	local stop = stopLocale
-	stopLocale = nil
-	if stop ~= nil then
-		stop()
+	state.cleaned = true
+	if player:GetAttribute(OWNER_ATTR) == OWNER_PEN then
+		player:SetAttribute(OWNER_ATTR, nil)
+		player:SetAttribute(OPEN_ATTR, false)
 	end
 	for _, connection in connections do
 		connection:Disconnect()
 	end
 	table.clear(connections)
-	clearCards()
+	view:destroy()
 	menuButton:destroy()
-	autoButton:destroy()
-	cancelSwapButton:destroy()
-	modal:destroy()
 	canvas.destroy()
 end
 
 track(stateRemote.OnClientEvent:Connect(function(payload: unknown)
 	local snapshot = readSnapshot(payload)
-	if snapshot == nil or cleaned then
+	if snapshot == nil or state.cleaned then
 		return
 	end
-	latest = snapshot
-	presentToast(snapshot)
-	render()
-end))
-stopLocale = Localization.onChanged(function()
-	render()
-end)
-track(script.Destroying:Connect(cleanup))
-track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
-	if player:GetAttribute("FullSafeModalOpen") == true and modal:isOpen() then
-		modal:close()
+	state.latest = snapshot
+	anchorClock(snapshot)
+	if state.swapUid ~= nil and findBeast(snapshot.deployedMonsters, state.swapUid) == nil then
+		state.swapUid = nil
 	end
-	render()
+	syncBadge()
+	if snapshot.lastAction ~= nil and state.open then
+		presentToast(snapshot)
+	end
+	if state.open then
+		view:apply(buildModel())
+	end
+end))
+track(player:GetAttributeChangedSignal(OWNER_ATTR):Connect(hideForOtherOwner))
+track(player:GetAttributeChangedSignal(OPEN_ATTR):Connect(syncButton))
+track(UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+	if processed or not state.open then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.Escape then
+		if state.batchOpen then
+			state.batchOpen = false
+			refresh()
+		else
+			setOpen(false)
+		end
+	end
+end))
+track(canvas.onResized(function()
+	if state.open then
+		refresh()
+	end
+end))
+local stopLocale = Localization.onChanged(function()
+	if state.open then
+		refresh()
+	end
+	syncBadge()
+end)
+track(script.Destroying:Connect(function()
+	local stop = stopLocale
+	stopLocale = nil
+	if stop ~= nil then
+		stop()
+	end
+	cleanup()
 end))
 
-applyLayout(false)
-render()
+task.spawn(function()
+	while not state.cleaned do
+		task.wait(0.25)
+		if state.cleaned then
+			break
+		end
+		syncBadge()
+		if state.open then
+			view:setCountdowns(buildSlots(state.latest))
+		end
+	end
+end)
+
+syncBadge()
+syncButton()

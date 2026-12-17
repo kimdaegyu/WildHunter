@@ -63,6 +63,15 @@ type Session = {
 	closed: boolean,
 }
 
+type HatchedResult = {
+	uid: string,
+	monsterId: number,
+	gradeId: number,
+	eggId: number,
+	slotIndex: number?,
+	destination: PenIdleRules.HatchDestination,
+}
+
 type ActionFeedback = {
 	action: string,
 	ok: boolean,
@@ -70,6 +79,7 @@ type ActionFeedback = {
 	changed: boolean?,
 	goldGained: number?,
 	dismantledCount: number?,
+	hatchedResult: HatchedResult?,
 }
 
 local started = false
@@ -455,6 +465,46 @@ local function addCageAura(attachment: Attachment, grade: number, gradeColor: Co
 	aura.Parent = attachment
 end
 
+local function findNamedClass(root: Instance, name: string, className: string): Instance?
+	for _, descendant in root:GetDescendants() do
+		if descendant.Name == name and descendant:IsA(className) then
+			return descendant
+		end
+	end
+	return nil
+end
+
+local function ensureGradePresentation(model: Model, core: BasePart, grade: number, gradeColor: Color3, ready: boolean)
+	core:SetAttribute("CageGradeId", grade)
+	model:SetAttribute("CageGradeId", grade)
+
+	local origin = findNamedClass(model, "VFX_Origin", "Attachment")
+	local vfx: Attachment
+	if origin ~= nil and origin:IsA("Attachment") then
+		vfx = origin
+	else
+		local created = Instance.new("Attachment")
+		created.Name = "VFX_Origin"
+		created.Parent = core
+		vfx = created
+	end
+	if findNamedClass(vfx, "Smoke", "ParticleEmitter") == nil then
+		addCageSmoke(vfx, grade, gradeColor)
+	end
+	if (grade >= 2 or ready) and findNamedClass(vfx, "Aura", "ParticleEmitter") == nil then
+		addCageAura(vfx, grade, gradeColor, ready)
+	end
+	if findNamedClass(model, "CageLight", "PointLight") == nil then
+		local light = Instance.new("PointLight")
+		light.Name = "CageLight"
+		light.Color = gradeColor
+		light.Brightness = 0.35 + grade * 0.35 + (if ready then 1.1 else 0)
+		light.Range = 4 + grade * 1.6 + (if ready then 4 else 0)
+		light.Shadows = false
+		light.Parent = core
+	end
+end
+
 local function buildCaptureCageVisual(
 	gradeId: number,
 	gradeColor: Color3,
@@ -470,6 +520,7 @@ local function buildCaptureCageVisual(
 		if primary ~= nil then
 			clone.Name = "CaptureCage"
 			clone:PivotTo(baseCFrame * CFrame.new(0, 1.5, 0))
+			ensureGradePresentation(clone, primary, grade, gradeColor, ready)
 			clone.Parent = hostParent
 			return primary
 		end
@@ -567,6 +618,7 @@ local function buildCaptureCageVisual(
 	carryGrip.Name = "CarryGrip"
 	carryGrip.Position = Vector3.new(0, -1.48, 0)
 	carryGrip.Parent = core
+	ensureGradePresentation(model, core, grade, gradeColor, ready)
 	return core
 end
 
@@ -622,7 +674,8 @@ local function addCageCountdownPlate(
 	readyText: string,
 	now: number,
 	placedAt: number,
-	readyAt: number
+	readyAt: number,
+	gradeColor: Color3?
 )
 	local parent, studsOffset = cagePlateAnchor(token)
 	local remaining = readyAt - now
@@ -652,7 +705,7 @@ local function addCageCountdownPlate(
 	corner.Parent = backdrop
 
 	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(148, 163, 184)
+	stroke.Color = gradeColor or Color3.fromRGB(148, 163, 184)
 	stroke.Thickness = 1.5
 	stroke.Transparency = 0.35
 	stroke.Parent = backdrop
@@ -665,7 +718,7 @@ local function addCageCountdownPlate(
 	nameLabel.Size = UDim2.fromScale(1, 0.42)
 	nameLabel.Font = Enum.Font.GothamBold
 	nameLabel.TextScaled = true
-	nameLabel.TextColor3 = Color3.fromRGB(241, 245, 249)
+	nameLabel.TextColor3 = gradeColor or Color3.fromRGB(241, 245, 249)
 	nameLabel.Text = eggLabel
 	nameLabel.AutoLocalize = false
 	nameLabel.Parent = backdrop
@@ -788,7 +841,7 @@ local function syncCarryVisual(session: Session)
 		return
 	end
 
-	local grade = clampCageGrade(eggGrades[carried.eggId] or 1)
+	local grade = CageCarryRules.resolveCageVisualGrade(carried.rolledGradeId, eggGrades[carried.eggId])
 	local core = buildCaptureCageVisual(grade, gradeColors[grade] or DEFAULT_COLOR, CFrame.identity, false, nil)
 	local model = rootModelOf(core)
 	if model == nil then
@@ -931,50 +984,81 @@ local function clearSessionVisuals(session: Session)
 	end
 end
 
+local function rollAcquisitionGrade(config: IdleSessionDomain.IdleConfig, eggId: number): number
+	return IdleSessionDomain.rollCageGrade(eggId, config, function()
+		return rng:NextNumber()
+	end)
+end
+
 local function placeStarterEgg(session: Session)
 	local config = requireConfig()
 	if config == nil then
 		return
 	end
-	local placedOk, nextProfile =
-		IdleSessionDomain.placeEgg(session.profile, config, config.starterEggId, newUid("egg"), os.time())
+	local placedOk, nextProfile = IdleSessionDomain.placeEgg(
+		session.profile,
+		config,
+		config.starterEggId,
+		newUid("egg"),
+		os.time(),
+		rollAcquisitionGrade(config, config.starterEggId)
+	)
 	if placedOk and type(nextProfile) == "table" then
 		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
 	end
 end
 
-local function hatchEgg(session: Session, eggUid: string?): boolean
+local function hatchEgg(
+	session: Session,
+	eggUid: string?,
+	destination: PenIdleRules.HatchDestination?
+): (boolean, string?, HatchedResult?)
 	local config = requireConfig()
 	if config == nil then
-		return false
+		return false, nil, nil
 	end
-	local hatchedOk, nextProfile, monster, slotIndex = IdleSessionDomain.hatchEgg(
+	local hatchedOk, nextProfile, monster, slotIndex, hatchedDestination, eggId = IdleSessionDomain.hatchEgg(
 		session.profile,
 		config,
 		eggUid,
-		nil,
+		destination,
 		newUid("monster"),
 		os.time(),
 		function()
 			return rng:NextNumber()
 		end
 	)
-	if hatchedOk and type(nextProfile) == "table" then
-		if monster ~= nil and type(slotIndex) == "number" then
-			session.pendingSpawnUid = monster.uid
-			session.pendingSpawnSlot = slotIndex
-		end
-		if type(slotIndex) == "number" and session.slotIndex ~= nil then
-			local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
-			if plot ~= nil then
-				plot:SetAttribute("LastHatchSlot", slotIndex)
-				plot:SetAttribute("LastHatchAt", Workspace:GetServerTimeNow())
-			end
-		end
-		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
-		return true
+	if not (hatchedOk and type(nextProfile) == "table") then
+		return false, if type(nextProfile) == "string" then nextProfile else nil, nil
 	end
-	return false
+	if monster ~= nil and type(slotIndex) == "number" then
+		session.pendingSpawnUid = monster.uid
+		session.pendingSpawnSlot = slotIndex
+	end
+	if type(slotIndex) == "number" and session.slotIndex ~= nil then
+		local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
+		if plot ~= nil then
+			plot:SetAttribute("LastHatchSlot", slotIndex)
+			plot:SetAttribute("LastHatchAt", Workspace:GetServerTimeNow())
+		end
+	end
+	commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
+	local result: HatchedResult? = nil
+	if
+		monster ~= nil
+		and type(eggId) == "number"
+		and (hatchedDestination == "Pen" or hatchedDestination == "Inventory")
+	then
+		result = {
+			uid = monster.uid,
+			monsterId = monster.monsterId,
+			gradeId = monster.gradeId,
+			eggId = eggId,
+			slotIndex = if type(slotIndex) == "number" then slotIndex else nil,
+			destination = hatchedDestination,
+		}
+	end
+	return true, nil, result
 end
 
 local function bumpPlotAttributeSeq(slotIndex: number?, attrName: string)
@@ -1237,11 +1321,12 @@ local function attachHatchPrompt(session: Session, core: BasePart, eggUid: strin
 			if session.closed or not gated(session, "HatchEgg") then
 				return
 			end
-			local ok = hatchEgg(session, eggUid)
+			local ok, _reason, hatchedResult = hatchEgg(session, eggUid, nil)
 			pushState(session, {
 				action = "HatchEgg",
 				ok = ok,
 				changed = ok,
+				hatchedResult = if ok then hatchedResult else nil,
 			})
 		end
 	)
@@ -1354,15 +1439,9 @@ refreshVisuals = function(session: Session, now: number)
 				attachHatchPrompt(session, core, egg.uid, objectText)
 			end
 		else
-			local gradeId = eggGrades[egg.eggId]
-			local color = if gradeId ~= nil then gradeColors[gradeId] or DEFAULT_COLOR else DEFAULT_COLOR
-			local token = buildCaptureCageVisual(
-				if type(gradeId) == "number" then gradeId else 1,
-				color,
-				cagePadCFrame(plot, slotNumber),
-				ready,
-				nil
-			)
+			local gradeId = CageCarryRules.resolveCageVisualGrade(egg.rolledGradeId, eggGrades[egg.eggId])
+			local color = gradeColors[gradeId] or DEFAULT_COLOR
+			local token = buildCaptureCageVisual(gradeId, color, cagePadCFrame(plot, slotNumber), ready, nil)
 			token:SetAttribute("CageUid", egg.uid)
 			token:SetAttribute("EggId", egg.eggId)
 			token:SetAttribute("CageSlotIndex", slotNumber)
@@ -1380,7 +1459,8 @@ refreshVisuals = function(session: Session, now: number)
 				textFor(player, LocalizationKeys.Common_Ready),
 				now,
 				egg.placedAt,
-				egg.hatchReadyAt
+				egg.hatchReadyAt,
+				color
 			)
 			parentCageModel(token, folder)
 			if ready then
@@ -1468,6 +1548,9 @@ pushState = function(session: Session, feedback: ActionFeedback?)
 		outgoing.actionChanged = feedback.changed
 		outgoing.goldGained = feedback.goldGained
 		outgoing.dismantledCount = feedback.dismantledCount
+		if feedback.hatchedResult ~= nil then
+			outgoing.hatchedResult = feedback.hatchedResult
+		end
 	end
 	idleStateEvent:FireClient(session.player, outgoing)
 	task.defer(function()
@@ -1897,40 +1980,18 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		if destination ~= nil and destination ~= "Pen" and destination ~= "Inventory" then
 			return
 		end
-		local config = requireConfig()
-		if config == nil then
-			return
+		local resolvedDestination: PenIdleRules.HatchDestination? = nil
+		if destination == "Pen" or destination == "Inventory" then
+			resolvedDestination = destination
 		end
-		local hatchedOk, nextProfile, monster, hatchedSlot = IdleSessionDomain.hatchEgg(
-			session.profile,
-			config,
-			if type(eggUid) == "string" then eggUid else nil,
-			if destination == "Pen" or destination == "Inventory" then destination else nil,
-			newUid("monster"),
-			os.time(),
-			function()
-				return rng:NextNumber()
-			end
-		)
-		if hatchedOk and type(nextProfile) == "table" then
-			if monster ~= nil and hatchedSlot ~= nil then
-				session.pendingSpawnUid = monster.uid
-				session.pendingSpawnSlot = hatchedSlot
-			end
-			if hatchedSlot ~= nil and session.slotIndex ~= nil then
-				local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
-				if plot ~= nil then
-					plot:SetAttribute("LastHatchSlot", hatchedSlot)
-					plot:SetAttribute("LastHatchAt", Workspace:GetServerTimeNow())
-				end
-			end
-			commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
-		end
+		local hatchedOk, reason, hatchedResult =
+			hatchEgg(session, if type(eggUid) == "string" then eggUid else nil, resolvedDestination)
 		feedback = {
 			action = "HatchEgg",
 			ok = hatchedOk,
-			reason = if not hatchedOk and type(nextProfile) == "string" then nextProfile else nil,
+			reason = if not hatchedOk then reason else nil,
 			changed = hatchedOk,
+			hatchedResult = if hatchedOk then hatchedResult else nil,
 		}
 	elseif action == "UpgradePen" then
 		local ok, reason = upgradePen(session)
@@ -2481,8 +2542,15 @@ function IdleLoopAdapter.startCarryCage(userId: number, eggId: number, sourceFlo
 	if session == nil or session.closed or session.player.Parent == nil or config == nil then
 		return false
 	end
-	local ok, nextProfile =
-		IdleSessionDomain.startCarryCage(session.profile, config, newUid("cage"), eggId, os.time(), sourceFloor)
+	local ok, nextProfile = IdleSessionDomain.startCarryCage(
+		session.profile,
+		config,
+		newUid("cage"),
+		eggId,
+		os.time(),
+		sourceFloor,
+		rollAcquisitionGrade(config, eggId)
+	)
 	if not ok or type(nextProfile) ~= "table" then
 		return false
 	end
@@ -2545,8 +2613,14 @@ function IdleLoopAdapter.grantDroppedEgg(userId: number, eggId: number): boolean
 	if type(eggId) ~= "number" or eggId ~= eggId or eggId <= 0 or eggId >= math.huge or eggId ~= math.floor(eggId) then
 		return false
 	end
-	local placedOk, placedOrReason =
-		IdleSessionDomain.placeEgg(session.profile, config, eggId, newUid("egg"), os.time())
+	local placedOk, placedOrReason = IdleSessionDomain.placeEgg(
+		session.profile,
+		config,
+		eggId,
+		newUid("egg"),
+		os.time(),
+		rollAcquisitionGrade(config, eggId)
+	)
 	if placedOk ~= true or type(placedOrReason) ~= "table" then
 		return false
 	end

@@ -196,15 +196,15 @@ local GRADE_PROFILES: { GradeAffixProfile } = {
 	{
 		gradeId = 4,
 		randomAffixCount = 2,
-		combatStagedPoints = 2,
-		productionStagedPoints = 2,
+		combatStagedPoints = 1,
+		productionStagedPoints = 1,
 		continuousGradeMult = 2.75,
 	},
 	{
 		gradeId = 5,
 		randomAffixCount = 3,
-		combatStagedPoints = 2,
-		productionStagedPoints = 2,
+		combatStagedPoints = 1,
+		productionStagedPoints = 1,
 		continuousGradeMult = 4.5,
 	},
 }
@@ -504,11 +504,11 @@ local function rollCrit(gradeId: number, rng: () -> number): number
 end
 
 local function stagedPointValue(statKey: string, profile: GradeAffixProfile, isFixed: boolean): number
-	if isFixed then
-		return profile.productionStagedPoints
-	end
-	if PRODUCTION_STAGED[statKey] then
-		return profile.productionStagedPoints
+	if isFixed or PRODUCTION_STAGED[statKey] then
+		if profile.productionStagedPoints > 0 then
+			return profile.productionStagedPoints
+		end
+		return 1
 	end
 	if profile.combatStagedPoints > 0 then
 		return profile.combatStagedPoints
@@ -641,8 +641,8 @@ end
 
 function EquipmentAffixRules.createCharmAffixes(): { AffixEntry }
 	return {
-		{ statKey = "EnclosureGoldRate", value = 2, isFixed = true },
-		{ statKey = "DummyMasteryRate", value = 2, isFixed = true },
+		{ statKey = "EnclosureGoldRate", value = 1, isFixed = true },
+		{ statKey = "DummyMasteryRate", value = 1, isFixed = true },
 		{ statKey = "MythicDropDouble", value = 1, isFixed = true },
 	}
 end

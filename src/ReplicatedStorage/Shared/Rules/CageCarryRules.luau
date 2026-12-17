@@ -10,6 +10,7 @@ export type CarriedCage = {
 	eggId: number,
 	acquiredAt: number,
 	sourceFloor: number,
+	rolledGradeId: number?,
 }
 
 export type StoredCage = {
@@ -17,6 +18,7 @@ export type StoredCage = {
 	eggId: number,
 	acquiredAt: number,
 	locked: boolean?,
+	rolledGradeId: number?,
 }
 
 export type EntryBlockReason = "CarryingCage" | "CageInventoryFull"
@@ -25,6 +27,31 @@ export type CarryAnchorKind = "UpperTorso" | "Torso" | "HumanoidRootPart"
 
 local function isPositiveInt(value: any): boolean
 	return type(value) == "number" and value == value and value >= 1 and value % 1 == 0 and value < math.huge
+end
+
+local function isRolledGradeId(value: any): boolean
+	return type(value) == "number"
+		and value == value
+		and value % 1 == 0
+		and value >= 1
+		and value <= 5
+		and value < math.huge
+end
+
+-- Rolled grade wins. An invalid roll falls through to the sheet grade, then Common.
+function CageCarryRules.resolveCageVisualGrade(rolledGradeId: number?, fallbackGradeId: number?): number
+	if isRolledGradeId(rolledGradeId) then
+		return rolledGradeId :: number
+	end
+	if
+		type(fallbackGradeId) ~= "number"
+		or fallbackGradeId ~= fallbackGradeId
+		or fallbackGradeId <= -math.huge
+		or fallbackGradeId >= math.huge
+	then
+		return 1
+	end
+	return math.clamp(math.floor(fallbackGradeId), 1, 5)
 end
 
 local function isTimestamp(value: any): boolean
@@ -43,6 +70,9 @@ local function copyStored(cage: any): StoredCage
 	}
 	if type(cage.locked) == "boolean" then
 		stored.locked = cage.locked
+	end
+	if isRolledGradeId(cage.rolledGradeId) then
+		stored.rolledGradeId = cage.rolledGradeId
 	end
 	return stored
 end
@@ -141,7 +171,8 @@ function CageCarryRules.startCarry(
 	uid: string,
 	eggId: number,
 	acquiredAt: number,
-	sourceFloor: number
+	sourceFloor: number,
+	rolledGradeId: number?
 ): (boolean, CarriedCage?, string?)
 	if currentCarried ~= nil then
 		return false, nil, "AlreadyCarryingCage"
@@ -158,12 +189,19 @@ function CageCarryRules.startCarry(
 	if not isTimestamp(acquiredAt) then
 		return false, nil, "InvalidAcquiredAt"
 	end
-	return true, {
+	if rolledGradeId ~= nil and not isRolledGradeId(rolledGradeId) then
+		return false, nil, "InvalidGradeId"
+	end
+	local carried: CarriedCage = {
 		uid = uid,
 		eggId = eggId,
 		acquiredAt = acquiredAt,
 		sourceFloor = sourceFloor,
-	}, nil
+	}
+	if isRolledGradeId(rolledGradeId) then
+		carried.rolledGradeId = rolledGradeId
+	end
+	return true, carried, nil
 end
 
 function CageCarryRules.storeCarriedCage(
@@ -190,11 +228,15 @@ function CageCarryRules.storeCarriedCage(
 	if not isTimestamp(carryingCage.acquiredAt) then
 		return false, snapshot, "InvalidAcquiredAt"
 	end
-	table.insert(snapshot, {
+	local stored: StoredCage = {
 		uid = carryingCage.uid,
 		eggId = carryingCage.eggId,
 		acquiredAt = carryingCage.acquiredAt,
-	})
+	}
+	if isRolledGradeId(carryingCage.rolledGradeId) then
+		stored.rolledGradeId = carryingCage.rolledGradeId
+	end
+	table.insert(snapshot, stored)
 	return true, snapshot, nil
 end
 

@@ -7,17 +7,19 @@ local NAN = 0 / 0
 return function(t: any)
 	local assert = t.assert
 
-	t.test("catalog lists the three cheats with unique ids and fresh tables", function()
+	t.test("catalog lists the four cheats with unique ids and fresh tables", function()
 		local first = CheatRules.catalog()
-		assert.equal(#first, 3)
+		assert.equal(#first, 4)
 		assert.equal(first[1].id, "ResetAccountData")
 		assert.equal(first[2].id, "ZeroDamage")
 		assert.equal(first[3].id, "SetGold")
+		assert.equal(first[4].id, "GrantBossCage")
 		first[1].id = "ZeroDamage" :: any
 		local second = CheatRules.catalog()
 		assert.equal(second[1].id, "ResetAccountData")
 		assert.truthy(CheatRules.find("ZeroDamage") ~= nil)
 		assert.truthy(CheatRules.find("SetGold") ~= nil)
+		assert.truthy(CheatRules.find("GrantBossCage") ~= nil)
 		assert.falsy(CheatRules.find("Nope"))
 		assert.falsy(CheatRules.find(12))
 	end)
@@ -72,6 +74,76 @@ return function(t: any)
 		assert.falsy((CheatRules.parseSetGold("100", "2")))
 		assert.falsy((CheatRules.parseSetGold({}, "0")))
 		assert.falsy((CheatRules.parseSetGold(string.rep("1", 40), "0")))
+	end)
+
+	t.test("grant boss cage parses a dungeon floor and ignores the second parameter", function()
+		local ok, reason, spec = CheatRules.parseGrantBossCage("  3 ", "leftover")
+		assert.truthy(ok)
+		assert.equal(reason, nil)
+		assert.deepEqual(spec, { floor = 3 })
+
+		local edgeOk, _, edgeSpec = CheatRules.parseGrantBossCage(15, {})
+		assert.truthy(edgeOk)
+		assert.equal((edgeSpec :: any).floor, 15)
+
+		local oneOk, _, oneSpec = CheatRules.parseGrantBossCage("01", "")
+		assert.truthy(oneOk)
+		assert.equal((oneSpec :: any).floor, 1)
+
+		assert.falsy((CheatRules.parseGrantBossCage("", "")))
+		assert.falsy((CheatRules.parseGrantBossCage("0", "")))
+		assert.falsy((CheatRules.parseGrantBossCage("16", "")))
+		assert.falsy((CheatRules.parseGrantBossCage("1.5", "")))
+		assert.falsy((CheatRules.parseGrantBossCage("-1", "")))
+		assert.falsy((CheatRules.parseGrantBossCage("b1", "")))
+		assert.falsy((CheatRules.parseGrantBossCage(NAN, "")))
+		assert.falsy((CheatRules.parseGrantBossCage(math.huge, "")))
+		assert.falsy((CheatRules.parseGrantBossCage({}, "")))
+		assert.falsy((CheatRules.parseGrantBossCage(string.rep("1", 40), "")))
+	end)
+
+	t.test("resolve boss cage grant skips the drop roll and rejects floors without a cage", function()
+		local floors = {
+			[1] = { bossMonsterId = 101 },
+			[2] = { bossMonsterId = 202 },
+			[3] = { bossMonsterId = 303 },
+			[4] = { bossMonsterId = 404 },
+		}
+		local monsters = {
+			[101] = { eggDropId = 503, eggDropChance = 1 },
+			[202] = { eggDropId = 501, eggDropChance = 0.35 },
+			[303] = { eggDropId = nil, eggDropChance = 1 },
+			[404] = { eggDropId = 502, eggDropChance = 0 },
+		}
+
+		local ok, reason, grant = CheatRules.resolveBossCageGrant(1, floors, monsters)
+		assert.truthy(ok)
+		assert.equal(reason, nil)
+		assert.deepEqual(grant, { eggId = 503, sourceFloor = 1 })
+
+		local partialOk, _, partial = CheatRules.resolveBossCageGrant(2, floors, monsters)
+		assert.truthy(partialOk)
+		assert.deepEqual(partial, { eggId = 501, sourceFloor = 2 })
+
+		local missingOk, missingReason = CheatRules.resolveBossCageGrant(9, floors, monsters)
+		assert.falsy(missingOk)
+		assert.equal(missingReason, "UnknownDungeon")
+
+		local noEggOk, noEggReason = CheatRules.resolveBossCageGrant(3, floors, monsters)
+		assert.falsy(noEggOk)
+		assert.equal(noEggReason, "NoCageDrop")
+
+		local zeroOk, zeroReason = CheatRules.resolveBossCageGrant(4, floors, monsters)
+		assert.falsy(zeroOk)
+		assert.equal(zeroReason, "NoCageDrop")
+
+		local goneOk, goneReason = CheatRules.resolveBossCageGrant(1, { [1] = { bossMonsterId = 999 } }, monsters)
+		assert.falsy(goneOk)
+		assert.equal(goneReason, "NoCageDrop")
+
+		local badOk, badReason = CheatRules.resolveBossCageGrant(0, floors, monsters)
+		assert.falsy(badOk)
+		assert.equal(badReason, "InvalidParam")
 	end)
 
 	t.test("zero damage parses mode and toggle with defaults", function()

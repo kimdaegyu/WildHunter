@@ -105,12 +105,12 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-17` *(`TASK-111` 구현 완료, 커밋 전. 스킬 보드 기능 버그(SP 0, PC가 모바일 레이아웃, 모바일 빔 축소)를 고치고 승인 목업에 맞춰 다시 그렸다.)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-111`은 워킹트리)*
-- **Latest Completed Task**: `TASK-111` (`TASK-050`~`TASK-111` 구현 완료)*
-- **Next Available Task ID**: `TASK-112`
-- **Latest `verify.ps1` Result**: `PASS 651/651 (76 files)` — `TASK-111` 스킬 보드 버그 수정과 목업 오버홀. `EquipmentHudController.client.luau`는 `luau.compile` 통과(최상위 `local` 문 191개, 로컬 레지스터 초과 없음). 로컬라이징 키 수는 그대로.
-- **Localization Keys**: `387 keys`
+- **Last Updated**: `2026-12-18` *(`TASK-115` 구현 완료, 커밋 전. 포획 케이지 개봉 2.25초 컷신. HUD/입력 잠금, 카메라, 3박 워블, 포프와 등급 공개.)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-114`은 워킹트리)*
+- **Latest Completed Task**: `TASK-115` (`TASK-050`~`TASK-115` 구현 완료)*
+- **Next Available Task ID**: `TASK-116`
+- **Latest `verify.ps1` Result**: `PASS 673/673 (78 files)` — `TASK-115` 케이지 개봉 컷신. 로컬라이징 키는 `555 keys` 그대로다.
+- **Localization Keys**: `555 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
 *(Cursor는 `TASK-050`부터 완료한 모든 티켓을 아래 표에 시간순으로 추가합니다.)*
@@ -179,10 +179,18 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-109` | `2026-12-17` | `Grok 4.7 High` | 스킬 트리를 5허브 13노드로 바꿨다. 스킬 포인트는 Lv 1–99 합으로 다시 계산하고, E는 Lv 5, R은 Lv 10에 자동 해금된다. 피해/체력은 `(기본+장비) * (1 + 세트% + 스킬%)`이고, 적용/초기화는 로비에서만 된다. 삭제된 노드 포인트는 로드 때 환불된다 | `SkillTreeRules.luau`, `HunterLevelRules.luau`, `EquipmentStatsRules.luau`, `EquipmentSessionDomain.luau`, `EquipmentRuntimeAdapter.luau`, `DataConfig.luau` | `PASS 641/641 (75 files)` | `uncommitted` | `PENDING` |
 | `TASK-110` | `2026-12-17` | `Grok 4.7 High` | 스킬 탭 스크롤 목록을 5허브 13노드 고정 보드로 바꿨다. PC는 오른쪽 인스펙터, 모바일은 하단 탭 서랍이다. 임시 증감, 적용/전체 초기화 확인, 던전 읽기 전용, 남은 SP 빨간 점을 붙였다. 서버·시트·Gear/Craft 레이아웃은 그대로다 | `SkillTreeUiRules.luau`, `SkillTreeView.luau`, `EquipmentHudController.client.luau`, `SkillTreeUiRules.spec.luau` | `PASS 647/647 (76 files)` | `uncommitted` | `PENDING` |
 | `TASK-111` | `2026-12-17` | `Claude Sonnet 5.5` | 스킬 보드 버그를 고쳤다. 핸들 메서드가 `self` 없이 선언돼 `tree:sync(...)`가 인자를 한 칸씩 밀어 SP가 0으로 보이고 PC가 모바일 레이아웃으로 열리던 것이 근본 원인이다. PC/모바일은 `canvas.getMetrics().isCompact`로 고른다. 모바일 빔은 Scale 좌표로 다시 계산한다. `draftRank`를 라벨에 보여주고 서랍은 `Active=true`다. 헤더에 `Lv. X`와 `SP: free / total` 필을 붙였다. 서버는 `RequestSync`에서도 SP를 맞춘다 | `SkillTreeView.luau`, `EquipmentHudController.client.luau`, `SkillTreeUiRules.luau`, `EquipmentSessionDomain.luau`, `EquipmentRuntimeAdapter.luau`, `SkillTreeUiRules.spec.luau`, `EquipmentSessionDomain.spec.luau` | `PASS 651/651 (76 files)` | `uncommitted` | `PENDING` |
+| `TASK-112` | `2026-12-18` | `Grok 4.7 High` | F7 치트에 던전 층 번호로 그 층 보스 포획 케이지를 든 상태로 지급하는 `GrantBossCage`를 넣었다. 확률 굴림은 건너뛰고, 이미 들고 있으면 우리나 가방에 넣지 않는다 | `CheatRules.luau`, `CheatRuntimeAdapter.luau`, `CheatController.client.luau`, `WildHunter.csv`, `CheatRules.spec.luau` | `PASS 653/653 (76 files)` | `uncommitted` | `PENDING` |
+| `TASK-113` | `2026-12-18` | `Grok 4.7 High` | 포획 케이지를 얻는 순간 `rolledGradeId`(1..5)를 굴려 DataStore v5 선택 필드로 남긴다. 들기·가방·우리·부화까지 그 등급을 쓰고, 3D 케이지 연기/오라/조명/이름판과 `HatchEgg`의 `hatchedResult`에 연결한다 | `CageCarryRules.luau`, `PenIdleRules.luau`, `DataConfig.luau`, `IdleSessionDomain.luau`, `IdleLoopAdapter.luau`, `PenWorldController.client.luau`, `VfxManager.luau`, `CarryCageFlow.spec.luau`, `IdleSessionDomain.spec.luau` | `PASS 657/657 (76 files)` | `uncommitted` | `PENDING` |
+| `TASK-114` | `2026-12-18` | `Grok 4.7 High` | 우측 중앙 Beasts 버튼 하나로 풀세이프 Beasts/Cages 모달을 연다. 케이지 가방 버튼은 없애고, 들기 바는 등급 케이지 아이콘을 쓴다. 장비 창과 `FullSafeModalOwner`로 서로 닫힌다 | `PenUiRules.luau`, `PenModalView.luau`, `PenRosterController.client.luau`, `IdleHudController.client.luau`, `EquipmentHudController.client.luau`, `HudIconsPages.luau`, `MonsterIconsPages.luau`, `HudIconUtil.luau`, `ResponsiveUiRules.luau`, 관련 spec 2개 | `PASS 665/665 (77 files)` | `uncommitted` | `PENDING` |
+| `TASK-115` | `2026-12-18` | `Grok 4.7 High` | 준비된 포획 케이지를 열면 2.25초 컷신이 돈다. HUD와 이동/전투 입력을 잠그고, 카메라를 들이민 뒤 3박 워블과 등급 포프로 야수를 공개하고 카메라를 되돌린다. 워치독, 던전 입장, 리스폰, 스크립트 제거 때 잠금을 푼다 | `CageHatchCutsceneRules.luau`, `CageHatchCutsceneDriver.luau`, `PenWorldController.client.luau`, `CombatController.client.luau`, `SettingsController.client.luau`, `CageHatchCutsceneRules.spec.luau` | `PASS 673/673 (78 files)` | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
 
+- **[CODED 2026-12-18 -> TASK-115]** 클라이언트 전용. 서버, Excel, `WildHunter.csv`, 펜 모달은 바꾸지 않았다. 로컬라이징 키는 `555` 그대로다. 컷신 동안 `FullSafeModalOwner = "Cutscene"`, `FullSafeModalOpen = true`, `InputLockedByCutscene = true`. 끝나면 소유자가 아직 `"Cutscene"`일 때만 모달 속성을 지운다. 순수 타임라인은 `CageHatchCutsceneRules` (`Approach -> Wobble -> PopReveal -> Settle -> Done`, 기본 2.25초, 워치독 `duration + 1.25`).
+- **[CODED 2026-12-18 -> TASK-114]** 클라이언트 전용. 서버·Excel·`WildHunter.csv`·컷신(`TASK-115`)은 바꾸지 않았다. 로컬라이징 키는 `555` 그대로다. HudIcons 페이지 1 AssetId `115604129778515` (56스프라이트, `9001..9056`). MonsterIcons 페이지 1 AssetId `132524347497614` (초상 `1, 2, 3, 101`). `FullSafeModalOwner`는 `"Equipment"` | `"Pen"` | `"Cutscene"` | nil 이고, 닫을 때는 현재 소유자일 때만 `FullSafeModalOpen`을 끈다. 케이지 가방 정렬의 Newest 모드는 `Pen.Sort.GradeDesc` 문구를 그대로 쓰고 버튼을 시안으로 칠한다. `Pen.Sort.NewestDesc` 키는 없다.
+- **[CODED 2026-12-18 -> TASK-113]** `schemaVersion`은 5다. `ProfileCarriedCage`, `ProfileStoredCage`, `ProfileEgg`에 선택 필드 `rolledGradeId`(`1..5` 또는 nil)를 넣었다. `0` / `6` / `NaN` / 소수는 `DataConfig.check`가 거절한다. 획득 시 `rollCageGrade`로 굴리고, `rolledGradeId == nil`인 레거시 알만 부화 때 `gradeWeights`를 다시 굴린다. `HatchEgg` 성공 시 `IdleStateSync.hatchedResult`에 `{ uid, monsterId, gradeId, eggId, slotIndex, destination }`를 붙인다. `DATA_SCHEMA.md`에는 아직 반영하지 않았다.
+- **[CODED 2026-12-18 -> TASK-112]** 스튜디오 치트 `GrantBossCage`가 던전 층(`1`–`15`)의 보스 `eggDropId`를 `carryingCage`로 넣는다. 드랍 굴림은 하지 않고, `eggDropChance <= 0`이거나 알이 없으면 지급하지 않는다. 이미 들고 있으면 `AlreadyCarrying`이며 우리·가방으로 넘기지 않는다. DataStore 스키마는 바꾸지 않았다. 로컬라이징 키 8개(`Cheat.GrantBossCage.*`, `Cheat.Result.CageGranted` / `UnknownDungeon` / `NoCageDrop` / `AlreadyCarrying`)를 추가했다. 동기화 결과는 `555 keys`다.
 - **[CODED 2026-12-17 -> TASK-111]** 스키마·시트·로컬라이징 키는 바꾸지 않았다. `SkillTreeViewHandle` 메서드는 `self`를 받는다(`:` 호출 규약). `SkillTreeUiRules`에 `getLayoutPos`, `resolveTotalEarnedPoints`, `buildConstellation(..., isMobile)`이 생겼다. `EquipmentSessionDomain`은 레벨 표가 비면 `max(1, hunterLevel)`로 총 SP를 잡고, `RequestSync`는 응답 전에 `reconcileSkillState`를 커밋한다. 모바일 서랍 Y 밴드는 `0.18 / 0.43 / 0.66`이다.
 - **[CODED 2026-12-17 -> TASK-110]** 스킬 트리는 클라이언트 고정 보드로 그린다. 스키마·서버 `ApplySkillTree`/`ResetSkillTree`·로컬라이징 키는 바꾸지 않았다. 저장 랭크는 문자열 키 맵(`{ ["13"] = 5 }`)으로 적용하고, 던전(`ActiveFloor > 0`)에서는 초안을 버리고 읽기 전용이다.
 - **[CODED 2026-12-17 -> TASK-109]** 신규 프로필 `skillPoints` 기본값은 `1`이다 (`schemaVersion` 5 유지, 필드 삭제 없음). 남은 SP는 `sum(SkillPointsReward for 1..hunterLevel) - spent`로 맞추고, 삭제된 `Skill1Unlock`/`Skill2Unlock`/`MagicFindPct` 랭크는 세션 준비 때 버린 뒤 환불한다. `MagicFindPct`는 스킬 트리에서 빠졌고 `magicFindBonus`는 `0`이다. `ApplySkillTree`/`ResetSkillTree`는 던전 안이면 `InDungeon`이다. 고정 보드 GUI는 `TASK-110`. `DATA_SCHEMA.md` §5/§15 초안은 이 티켓 시작 전부터 워킹트리에 있었고 여기서 다시 고치지 않았다.
@@ -310,6 +318,8 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
 
+- `TASK-114`: 우측 중앙 88×88 Beasts 버튼 하나만 남고, 케이지 가방 버튼은 없다. 배지는 가방 수(가득이면 빨강), 없으면 부화 완료 초록 점이다. 모달은 TopBar 아래 슬레이트 헤더와 Beasts/Cages 탭이다. 들기 바 왼쪽은 44×44 등급 케이지 아이콘이고 문구는 `Carrying: [{grade}] {name}`이다. 장비 창과 야수 창은 하나를 열면 다른 쪽이 닫힌다. HudIcons `115604129778515`, MonsterIcons `132524347497614`. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
+- `TASK-112`: Studio F7에서 `Grant Boss Capture Cage`에 던전 Id `1`을 넣고 실행하면 로비에서 Ash Wyvern 포획 케이지(`503`)를 손에 든 상태가 되어야 한다. 이미 들고 있으면 실패하고 우리에 넣지 않는다. 없는 층이나 케이지가 없는 보스는 지급하지 않는다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-111`: Studio 실기에서 확인할 것. PC 1080p는 터치 입력이어도 오른쪽 인스펙터가 보인다. 폰 크기(짧은 변 500px 이하)에서만 하단 바와 서랍이 나온다. Lv 1 신규 계정은 `Free SP: 1`, 헤더는 `SP: 1 / 1`이고 `+`가 눌린다. 모바일 빔은 허브와 노드 중심에 맞아야 하고, 서랍은 맨 아래 노드 라벨을 가리지 않아야 한다. 스킬 탭에서는 Gold/Bag 필이 숨고 Gear/Craft에서 돌아온다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-110`: 스킬 탭은 스크롤 없이 5개 허브(Lv 1/5/10/15/35)와 13개 노드가 한 화면에 보인다. PC는 오른쪽에서 `-`/`+`로 임시 랭크를 바꾸고 `APPLY (N)`이 금색 테두리로 켜진다. 모바일은 노드를 눌러야 하단 서랍이 열리고, 빈 보드를 누르면 닫힌다. `RESET ALL`과 닫기/탭 전환의 미적용 초안은 확인 팝업이 있다. 던전 안에서는 상단 배너가 뜨고 변경 버튼이 꺼진다. 왼쪽 Skills 버튼 우측 상단 점은 찍을 수 있는 SP가 있을 때만 보인다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-106`: 장비 창 순수 레이아웃은 TopBar 아래 84px에서 시작한다. 세트 보너스는 기본으로 꺼져 있고, 서버 `AutoEquipBest` 한 요청이 같은 무기 타입으로 14슬롯을 채운다. 장비 HUD는 아직 그 액션을 보내지 않으며 화면 좌표도 `TASK-107`에서 연결한다. Studio 플레이 확인은 이번 세션에서 하지 않았다.

@@ -28,3 +28,5 @@ Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMa
 33,Footstep,Combat,World3D,rbxassetid://9117969584,0.32,1.25,1.42,0,0.14,3,12,8,60,0,0.05,0.45,1,플레이어·보스 발소리 공용 큐 (추후 전용 발소리 에셋 교체 가능)
 34,DummyHit,Combat,World3D,rbxassetid://9120888980,0.72,1.35,1.52,0,0.06,3,30,10,75,0,0.06,0.8,1,목각인형 전용 타격음 (추후 전용 목재 타격 에셋으로 AssetId 교체 가능)
 99,Common,System,Global2D,rbxassetid://9113651789,0.5,1,1,0,0.08,2,10,0,0,0,0.08,1.5,1,개별 에셋 로드 실패 시 공용 폴백 사운드 (ProSoundEffects Button Push 15)
+35,CageWobble,System,Global2D,rbxassetid://9120888980,0.68,0.95,1.28,0,0.06,2,52,0,0,0,0.06,0.6,1,포획 케이지 개봉 컷신 흔들림(워블) 효과음
+36,CageRevealHigh,System,Global2D,rbxassetid://9119902088,0.9,1.08,1.14,0,0.15,2,62,0,0,0,0.12,2,1,전설/신화 등급 야수 케이지 개봉 팡파르 효과음

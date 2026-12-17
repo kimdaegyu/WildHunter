@@ -64,7 +64,21 @@ local HudIconUtil = {
 		UiLock = 9048,
 		UiUnlock = 9049,
 		UiCloseX = 9050,
+		CageG1 = 9051,
+		CageG2 = 9052,
+		CageG3 = 9053,
+		CageG4 = 9054,
+		CageG5 = 9055,
+		UiCageTab = 9056,
 	}),
+	-- Capture Cage grade 1..5 -> HudIcons sprite. Index 0 is unused.
+	CageIconByGrade = table.freeze({
+		[1] = 9051,
+		[2] = 9052,
+		[3] = 9053,
+		[4] = 9054,
+		[5] = 9055,
+	} :: { [number]: number }),
 	-- Equipment slot id -> faded empty-slot silhouette (RingL / RingR share the Ring silhouette).
 	EmptySlotBySlot = table.freeze({
 		Weapon = 9022,

@@ -382,11 +382,13 @@ function ResponsiveUiRules.computeLobbyHudLayout(metrics: CanvasMetrics): LobbyH
 	)
 	local bottomLeftStats = ResponsiveUiRules.computeBottomLeftStatsRect(metrics, false)
 	local beasts = beastsOpenButtonRect(w, h)
+	-- One mid-right Beasts button. The separate cage-bag button is gone; this legacy rect
+	-- stays equal to that button so older overlap checks still describe a single control.
 	local rightActionRail = {
-		x = beasts.x + beasts.w - cfg.actionRailWidth,
-		y = beasts.y + beasts.h + cfg.cageBagGap,
-		w = cfg.actionRailWidth,
-		h = cfg.actionRailHeight,
+		x = beasts.x,
+		y = beasts.y,
+		w = beasts.w,
+		h = beasts.h,
 	}
 	local mobileJumpZone =
 		ResponsiveUiRules.resolveAnchoredRect(w, h, 1, 1, 1, 0, 1, 0, cfg.mobileJumpWidth, cfg.mobileJumpHeight)

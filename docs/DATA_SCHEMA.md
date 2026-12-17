@@ -238,7 +238,7 @@ Aligned strictly with `docs/Equipment_Slot_Stat_Matrix.xlsx`: legacy `DamageMin.
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Id` | int (PK) | `3001` | Accessory template ID (maps 1:1 to `EquipIcons` atlas) |
-| `Slot` | enum | `Necklace` / `Earring` / `Ring` / `Charm` | `Ring` fits `RingL`/`RingR`; `Necklace`/`Earring`/`Ring` drop with fixed `AttackPower`; `Charm` is **BM/Shop-exclusive** (`GradeId = 4` Legendary fixed, fixed `EnclosureGoldRate +2` / `DummyMasteryRate +2` / `MythicDropDouble +1`, 0 random) |
+| `Slot` | enum | `Necklace` / `Earring` / `Ring` / `Charm` | `Ring` fits `RingL`/`RingR`; `Necklace`/`Earring`/`Ring` drop with fixed `AttackPower`; `Charm` is **BM/Shop-exclusive** (`GradeId = 4` Legendary fixed, fixed `EnclosureGoldRate +1` / `DummyMasteryRate +1` / `MythicDropDouble +1`, 0 random) |
 | `NameKey` | locKey | `Acc.WyvernRing.Name` | Localization key |
 | `Tier` | int | `1` | Progression tier for random affix scaling |
 | `BaseAttackPower` | number | `20` / `0` | Fixed stat `AttackPower` base at Grade 1 (`0` for `Charm`) |

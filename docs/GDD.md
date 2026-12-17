@@ -164,13 +164,13 @@ Equipment across all **14 slots** rolls stats from two complementary systems so 
    Equipped gear points sum per `StatKey` and clamp at `MaxLv` (`effectiveLv = math.min(sumPts, maxLv)`). Excess points (`sumPts > maxLv`) display `"+N 초과"` in red in the HUD to encourage slot optimization. Combat staged stats were expanded from `Max Lv.3 -> Max Lv.5` with per-level scaling reduced by `3/5` (preserving identical Lv.5 max totals):
    | StatKey | Max Lv | Per-Level Effect | MAX Level Perk (특전) | Point Range (by Grade) |
    |---|---|---|---|---|
-   | `Focus` | `5` | GS/Hammer/Staff charge time `-6% / -12% / -18% / -24% / -30%`; DualBlades gauge gain `+9% / +18% / +27% / +36% / +45%` | Full-charge / empowered attack damage `+10%` | Epic `+1` / Legendary–Mythic `+2` |
-   | `MoveSpeed` | `5` | Move speed `+3.6% / +7.2% / +10.8% / +14.4% / +18%` (`WalkSpeed = 16 * (1 + bonus)`) | Non-combat (1F Lobby) extra move speed `+10%` | Epic `+1` / Legendary–Mythic `+2` |
-   | `EvadeDistance` | `5` | Dodge roll distance `+9% / +18% / +27% / +36% / +45%` (fixed anim duration + wall raycast) | `+15%` move speed for `1.5s` after dodge | Epic `+1` / Legendary–Mythic `+2` |
-   | `EnergyGain` | `5` | Normal/charge hit gauge gain `+9% / +18% / +27% / +36% / +45%` | Passive `+2` Combat Gauge/sec while in combat | Epic `+1` / Legendary–Mythic `+2` |
-   | `SkillHealBonus` | `5` | `Special (Q)` lifesteal heal `+12% / +24% / +36% / +48% / +60%` | Super-Armor during `Special` cast + `50%` of overheal converts to temporary Shield (up to `25% MaxHP`, `8s`) | Epic `+1` / Legendary–Mythic `+2` |
-   | `EnclosureGoldRate` | `5` | 1F Pen Gold/sec `+10% / +20% / +30% / +40% / +50%` | Offline Gold accumulation cap `+25%` (`12h -> 15h`) | Epic `+1` / Legendary–Mythic `+2` (Charm fixed `+2`) |
-   | `DummyMasteryRate` | `5` | Training Dummy mastery gain `+10% / +20% / +30% / +40% / +50%` | `Special (Q)` costs `0` gauge when practicing on owned Training Dummy in 1F Lobby (PVP Off) | Epic `+1` / Legendary–Mythic `+2` (Charm fixed `+2`) |
+   | `Focus` | `5` | GS/Hammer/Staff charge time `-6% / -12% / -18% / -24% / -30%`; DualBlades gauge gain `+9% / +18% / +27% / +36% / +45%` | Full-charge / empowered attack damage `+10%` | Epic–Mythic `+1` (always `+1`) |
+   | `MoveSpeed` | `5` | Move speed `+3.6% / +7.2% / +10.8% / +14.4% / +18%` (`WalkSpeed = 16 * (1 + bonus)`) | Non-combat (1F Lobby) extra move speed `+10%` | Epic–Mythic `+1` (always `+1`) |
+   | `EvadeDistance` | `5` | Dodge roll distance `+9% / +18% / +27% / +36% / +45%` (fixed anim duration + wall raycast) | `+15%` move speed for `1.5s` after dodge | Epic–Mythic `+1` (always `+1`) |
+   | `EnergyGain` | `5` | Normal/charge hit gauge gain `+9% / +18% / +27% / +36% / +45%` | Passive `+2` Combat Gauge/sec while in combat | Epic–Mythic `+1` (always `+1`) |
+   | `SkillHealBonus` | `5` | `Special (Q)` lifesteal heal `+12% / +24% / +36% / +48% / +60%` | Super-Armor during `Special` cast + `50%` of overheal converts to temporary Shield (up to `25% MaxHP`, `8s`) | Epic–Mythic `+1` (always `+1`) |
+   | `EnclosureGoldRate` | `5` | 1F Pen Gold/sec `+10% / +20% / +30% / +40% / +50%` | Offline Gold accumulation cap `+25%` (`12h -> 15h`) | Epic–Mythic `+1` (Charm fixed `+1`) |
+   | `DummyMasteryRate` | `5` | Training Dummy mastery gain `+10% / +20% / +30% / +40% / +50%` | `Special (Q)` costs `0` gauge when practicing on owned Training Dummy in 1F Lobby (PVP Off) | Epic–Mythic `+1` (Charm fixed `+1`) |
    | `MythicDropDouble` | `1` | **Charm Exclusive (BM Legendary fixed)**: Doubles `Mythic (Grade 5)` roll probability; exact Mythic probability increase is deducted from `Common (Grade 1)` (`delta = min(w5, w1); w5' = w5 + delta; w1' = w1 - delta`) | Always active at Lv.1 while Charm is equipped | Charm fixed `+1` |
 
 ### 4.2 Four Weapon Archetypes (Monster Hunter: World Action Benchmark)
@@ -263,16 +263,16 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
 |---|---|---|---|
 | **Weapons** | **1 Slot**: `Weapon` (4 weapon classes) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | Fixed `AttackPower`; Random pool (`CritRate`, `Focus`, `EnergyGain`); separate Mastery per weapon class |
 | **Armor** | **8 Parts**: `Head` (투구), `Shoulder` (어깨), `Torso` (갑옷), `Bracers` (손목), `Hands` (장갑), `Belt` (허리), `Legs` (하의), `Feet` (신발) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | All 8 parts: Fixed `MaxHP` + Random pool (`Defense` + 2 combat staged stats per slot); *(2/4-Set bonuses & UI badges temporarily deferred in V1 to keep equipment UX simple; `ArmorSetDataSheet` retained for future activation)* |
-| **Accessories** | **4 Drop Slots**: `Necklace`, `Earring`, `RingL`, `RingR` + **1 BM Slot**: `Charm` | **4 Drop Slots**: Boss Drop (Primary) + rare field drop + Target Crafting Reroll · **`Charm`**: **BM / Shop Exclusive** (never drops) | Drop slots: Fixed `AttackPower` + Random pool (`CritRate`, `EnclosureGoldRate`, `DummyMasteryRate`). `Charm`: Legendary (`GradeId = 4`) fixed, Fixed 3 stats (`EnclosureGoldRate +2`, `DummyMasteryRate +2`, `MythicDropDouble +1`), 0 random affixes, plus future cosmetic body VFX (`VfxEffectId`) |
+| **Accessories** | **4 Drop Slots**: `Necklace`, `Earring`, `RingL`, `RingR` + **1 BM Slot**: `Charm` | **4 Drop Slots**: Boss Drop (Primary) + rare field drop + Target Crafting Reroll · **`Charm`**: **BM / Shop Exclusive** (never drops) | Drop slots: Fixed `AttackPower` + Random pool (`CritRate`, `EnclosureGoldRate`, `DummyMasteryRate`). `Charm`: Legendary (`GradeId = 4`) fixed, Fixed 3 stats (`EnclosureGoldRate +1`, `DummyMasteryRate +1`, `MythicDropDouble +1`), 0 random affixes, plus future cosmetic body VFX (`VfxEffectId`) |
 
 ### 5.0 Grade Affix Scaling & Slot Identity Rules (v2 Confirmed Matrix)
 - **Every standard slot (13 drop/craft slots) has exactly `1 Fixed Stat` + `3 Eligible Random Stats`** *(exact pool match for Mythic's 3 random rolls with zero overflow)*:
   - `1 Common`: **`0` random affixes** (Fixed stat only), `1.0x` continuous stat mult.
   - `2 Rare`: **`0` random affixes** (Fixed stat only), `1.35x` continuous stat mult.
   - `3 Epic`: **`1` random affix** (`+1` staged pt), `1.85x` continuous stat mult.
-  - `4 Legendary`: **`2` random affixes** (`+2` staged pts), `2.75x` continuous stat mult.
-  - `5 Mythic`: **`3` random affixes** (`+2` staged pts — draws all 3 slot-pool stats without duplicates), **`4.5x` highest continuous stat mult**.
-- **Charm (BM Exclusive — Never Drops)**: Always instantiated at `GradeId = 4 (Legendary)` with fixed affixes `{ EnclosureGoldRate +2, DummyMasteryRate +2, MythicDropDouble +1 }` and `0` random affixes. Excluded from field/boss drop tables (`IsShopOnly = TRUE`, `DropWeight = 0`).
+  - `4 Legendary`: **`2` random affixes** (`+1` staged pt), `2.75x` continuous stat mult.
+  - `5 Mythic`: **`3` random affixes** (`+1` staged pt — draws all 3 slot-pool stats without duplicates), **`4.5x` highest continuous stat mult**.
+- **Charm (BM Exclusive — Never Drops)**: Always instantiated at `GradeId = 4 (Legendary)` with fixed affixes `{ EnclosureGoldRate +1, DummyMasteryRate +1, MythicDropDouble +1 }` and `0` random affixes. Excluded from field/boss drop tables (`IsShopOnly = TRUE`, `DropWeight = 0`).
 - **Starter Weapon on Account Creation (`WeaponItemDataSheet.xlsx`, `Id = 1000`)**: Every newly created hunter account starts with **`Novice Greatsword` (`Id = 1000`, `GradeId = 1 Common`, fixed `AttackPower = 18`, 0 random affixes)** already stored in `profile.weapons` (`uid = "starter_weapon_1000"`) and equipped in `profile.equippedWeaponUid` so players immediately enter combat/training with a real inventory item (`IsStarter = TRUE`, `CanDrop = FALSE`, `CanCraft = FALSE`).
 - **Role of Target Crafting (디아블로식 보정 장치)**: Field/Boss drops drive core farming loops; players dismantle unwanted gear into materials + Gold and spend them at the Forge to **target-craft a specific slot/set piece** with freshly rolled Grade (1–5) and affixes.
 

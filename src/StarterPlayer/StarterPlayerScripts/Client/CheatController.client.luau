@@ -68,7 +68,7 @@ local modal = ModalShell.create({
 	name = "CheatModal",
 	parent = root,
 	width = 960,
-	height = 700,
+	height = 860,
 	title = tr(LocalizationKeys.Cheat_Panel_Title),
 	badgeText = "F7",
 	onClose = function()
@@ -271,6 +271,10 @@ local RESULT_KEYS: { [string]: string } = {
 	ResetDone = LocalizationKeys.Cheat_Result_ResetDone,
 	ZeroState = LocalizationKeys.Cheat_Result_ZeroState,
 	GoldSet = LocalizationKeys.Cheat_Result_GoldSet,
+	CageGranted = LocalizationKeys.Cheat_Result_CageGranted,
+	UnknownDungeon = LocalizationKeys.Cheat_Result_UnknownDungeon,
+	NoCageDrop = LocalizationKeys.Cheat_Result_NoCageDrop,
+	AlreadyCarrying = LocalizationKeys.Cheat_Result_AlreadyCarrying,
 	InvalidParam = LocalizationKeys.Cheat_Result_InvalidParam,
 	NotAllowed = LocalizationKeys.Cheat_Result_NotAllowed,
 	Failed = LocalizationKeys.Cheat_Result_Failed,
@@ -328,6 +332,11 @@ table.insert(
 		elseif code == "GoldSet" then
 			args = {
 				gold = if type(data.gold) == "number" then data.gold else 0,
+			}
+		elseif code == "CageGranted" then
+			args = {
+				floor = if type(data.floor) == "number" then data.floor else 0,
+				egg = if type(data.eggId) == "number" then data.eggId else 0,
 			}
 		end
 		statusLabel.TextColor3 = if data.ok == true then emeraldColor else crimsonColor

@@ -54,3 +54,9 @@ Id,Code,NameKey,DescKey,Category,GradeId
 9048,HUD_UI_LOCK,Item.HudUiLock.Name,Item.HudUiLock.Desc,HudIcon,1
 9049,HUD_UI_UNLOCK,Item.HudUiUnlock.Name,Item.HudUiUnlock.Desc,HudIcon,1
 9050,HUD_UI_CLOSE_X,Item.HudUiCloseX.Name,Item.HudUiCloseX.Desc,HudIcon,1
+9051,HUD_CAGE_G1,Item.HudCageG1.Name,Item.HudCageG1.Desc,HudIcon,1
+9052,HUD_CAGE_G2,Item.HudCageG2.Name,Item.HudCageG2.Desc,HudIcon,2
+9053,HUD_CAGE_G3,Item.HudCageG3.Name,Item.HudCageG3.Desc,HudIcon,3
+9054,HUD_CAGE_G4,Item.HudCageG4.Name,Item.HudCageG4.Desc,HudIcon,4
+9055,HUD_CAGE_G5,Item.HudCageG5.Name,Item.HudCageG5.Desc,HudIcon,5
+9056,HUD_UI_CAGE_TAB,Item.HudUiCageTab.Name,Item.HudUiCageTab.Desc,HudIcon,1

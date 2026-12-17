@@ -306,7 +306,10 @@ function Present.syncJumpLock(humanoid: Humanoid?)
 	if humanoid == nil then
 		return
 	end
-	local shouldLockJump = fsmState.phase ~= "Idle" or ccState.phase ~= "None" or hitstopActive
+	local shouldLockJump = player:GetAttribute("InputLockedByCutscene") == true
+		or fsmState.phase ~= "Idle"
+		or ccState.phase ~= "None"
+		or hitstopActive
 	if shouldLockJump then
 		humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
 		humanoid.Jump = false
@@ -1866,6 +1869,9 @@ submit = function(inputType: CombatActionFSM.InputType)
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return
 	end
+	if player:GetAttribute("InputLockedByCutscene") == true then
+		return
+	end
 	if inputType ~= "Dodge" and inputType ~= "ChargeCancel" and not Hud.canAttackNow() then
 		return
 	end
@@ -1899,6 +1905,9 @@ local function submitDodge()
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return
 	end
+	if player:GetAttribute("InputLockedByCutscene") == true then
+		return
+	end
 	local humanoid, rootPart = currentBody()
 	if Present.isAirborne(humanoid, rootPart) then
 		return
@@ -1917,6 +1926,9 @@ local function submitDodge()
 end
 
 local function beginAttack(input: InputObject)
+	if player:GetAttribute("InputLockedByCutscene") == true then
+		return
+	end
 	if player:GetAttribute("ClientAssetsLoaded") == false or not Hud.canAttackNow() then
 		return
 	end
@@ -2058,6 +2070,14 @@ end
 
 local function applyMovement(humanoid: Humanoid?, root: BasePart?, stepped: CombatActionFSM.StepResult, dt: number)
 	if humanoid == nil or root == nil then
+		return
+	end
+	if player:GetAttribute("InputLockedByCutscene") == true then
+		humanoid.WalkSpeed = 0
+		humanoid.AutoRotate = false
+		humanoid.Jump = false
+		local velocity = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
 		return
 	end
 	if player:GetAttribute("DummyAutoTraining") == true then
@@ -3603,6 +3623,9 @@ Hud.track(player:GetAttributeChangedSignal("CombatGauge"):Connect(applyServerCom
 applyServerCombatGauge()
 
 Hud.track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+	if player:GetAttribute("InputLockedByCutscene") == true then
+		return
+	end
 	if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
 		return
 	end
@@ -3628,6 +3651,9 @@ end))
 ContextActionService:BindActionAtPriority(
 	"WildHunterCombatDodge",
 	function(_actionName: string, state: Enum.UserInputState, _input: InputObject)
+		if player:GetAttribute("InputLockedByCutscene") == true then
+			return Enum.ContextActionResult.Sink
+		end
 		if player:GetAttribute("DummyAutoTraining") == true then
 			return Enum.ContextActionResult.Pass
 		end
@@ -4013,6 +4039,27 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 		flashHighlight.Enabled = false
 	end
 	local humanoid, rootPart = currentBody()
+	if player:GetAttribute("InputLockedByCutscene") == true then
+		attackHeld = false
+		chargeArmed = false
+		pressConsumed = false
+		heldInput = nil
+		if humanoid ~= nil then
+			humanoid.WalkSpeed = 0
+			humanoid.Jump = false
+		end
+		if rootPart ~= nil then
+			local velocity = rootPart.AssemblyLinearVelocity
+			rootPart.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
+		end
+		if fsmState.phase ~= "Idle" then
+			forceIdleCombat()
+			fsmState.phase = "Idle"
+			fsmState.activeMove = nil
+			fsmState.buffered = nil
+			fsmState.hitActive = false
+		end
+	end
 	Present.syncJumpLock(humanoid)
 	if attackHeld and Present.isAirborne(humanoid, rootPart) then
 		attackHeld = false

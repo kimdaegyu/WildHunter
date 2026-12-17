@@ -13,11 +13,14 @@ local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableLoader)
+local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
+local CageHatchCutsceneDriver = require(script.Parent.Systems.CageHatchCutsceneDriver)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local MobR15AnimFallback = require(script.Parent.Systems.MobR15AnimFallback)
 local SoundManager = require(script.Parent.Systems.SoundManager)
@@ -60,6 +63,9 @@ type Companion = {
 	hatchPopElapsed: number?,
 	hatchPopDuration: number,
 	hatchPlayed: boolean,
+	cutsceneHold: boolean,
+	cutscenePosing: boolean,
+	legacyPoofPlayed: boolean,
 }
 type CageWatch = {
 	model: Model,
@@ -168,6 +174,19 @@ local lobby: Folder? = nil
 local ownedPlot: Plot? = nil
 local warmedDummyTiers: { [number]: boolean } = {}
 local cleaned = false
+type HatchClaim = {
+	uid: string,
+	monsterId: number,
+	gradeId: number,
+	slotIndex: number?,
+	destination: "Pen" | "Inventory",
+	finished: boolean,
+}
+local activeHatch: HatchClaim? = nil
+local releasedHatchUids: { [string]: boolean } = {}
+local cutscenePlayedUids: { [string]: boolean } = {}
+local legacyReleaseTokens: { [string]: number } = {}
+local hiddenCageParts: { { part: BasePart, modifier: number } } = {}
 local random = Random.new()
 local wanderConfig = PenWorldRules.defaultWanderConfig()
 local bossWanderConfig = PenWorldRules.bossWanderConfig()
@@ -497,6 +516,141 @@ local function findPrefabTemplate(prefabName: string): Model?
 	return nil
 end
 
+local function concealCompanion(companion: Companion)
+	local visual = companion.visual
+	if visual == nil then
+		return
+	end
+	for _, descendant in visual:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.LocalTransparencyModifier = 1
+		end
+	end
+end
+
+local function showCompanion(companion: Companion)
+	local visual = companion.visual
+	if visual == nil then
+		return
+	end
+	for _, descendant in visual:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.LocalTransparencyModifier = 0
+		end
+	end
+end
+
+local function hatchIsRecent(part: BasePart): boolean
+	local hatchedAt = part:GetAttribute("HatchedAt")
+	return PenWorldRules.isRecentHatch(
+		if type(hatchedAt) == "number" then hatchedAt else nil,
+		Workspace:GetServerTimeNow(),
+		4
+	)
+end
+
+local function shouldHoldFreshHatch(plot: Plot, part: BasePart, companion: Companion): boolean
+	if not isOwned(plot) then
+		return false
+	end
+	if activeHatch ~= nil and not activeHatch.finished and activeHatch.destination == "Pen" then
+		if companion.uid == activeHatch.uid then
+			return true
+		end
+	end
+	if companion.uid ~= nil and releasedHatchUids[companion.uid] == true then
+		return false
+	end
+	if companion.uid ~= nil and cutscenePlayedUids[companion.uid] == true then
+		return false
+	end
+	return hatchIsRecent(part)
+end
+
+local function findCompanion(uid: string): (Plot?, BasePart?, Companion?)
+	for _, plot in plots do
+		for part, companion in plot.companions do
+			if companion.uid == uid then
+				return plot, part, companion
+			end
+		end
+	end
+	return nil, nil, nil
+end
+
+local function playLegacyHatchPoof(plot: Plot, part: BasePart, companion: Companion)
+	if companion.legacyPoofPlayed then
+		return
+	end
+	companion.legacyPoofPlayed = true
+	companion.hatchPopElapsed = 0
+	companion.hatchPopDuration = 0.52
+	local visual = companion.visual
+	if visual ~= nil then
+		visual:ScaleTo(math.max(0.01, companion.targetScale * 0.05))
+	end
+	plot.lastCompanionHatchAt = os.clock()
+	local groundY = plot.model:GetPivot().Position.Y
+	local poofPos = Vector3.new(part.Position.X, groundY, part.Position.Z)
+	local cloud = VfxManager.spawnPoofCloud(poofPos, 2.8, Color3.fromRGB(255, 248, 224))
+	VfxManager.playAt("VFX_Cage_Open", CFrame.new(poofPos + Vector3.new(0, 1.0, 0)))
+	SoundManager.playCue("CageOpen", { position = poofPos })
+	task.delay(0.24, function()
+		cloud.fadeOut(0.42)
+	end)
+end
+
+local function releaseHeldCompanion(uid: string, playLegacy: boolean)
+	releasedHatchUids[uid] = true
+	local plot, part, companion = findCompanion(uid)
+	if plot == nil or part == nil or companion == nil then
+		return
+	end
+	companion.cutsceneHold = false
+	companion.cutscenePosing = false
+	part.LocalTransparencyModifier = if companion.visual ~= nil then 1 else 0
+	showCompanion(companion)
+	if playLegacy then
+		playLegacyHatchPoof(plot, part, companion)
+	end
+end
+
+local function armLegacyRelease(uid: string)
+	if activeHatch ~= nil and activeHatch.uid == uid and not activeHatch.finished then
+		return
+	end
+	if releasedHatchUids[uid] == true then
+		return
+	end
+	local token = (legacyReleaseTokens[uid] or 0) + 1
+	legacyReleaseTokens[uid] = token
+	task.delay(0.75, function()
+		if cleaned or legacyReleaseTokens[uid] ~= token or releasedHatchUids[uid] == true then
+			return
+		end
+		if activeHatch ~= nil and activeHatch.uid == uid and not activeHatch.finished then
+			return
+		end
+		releaseHeldCompanion(uid, true)
+	end)
+end
+
+local function cancelLegacyRelease(uid: string)
+	legacyReleaseTokens[uid] = (legacyReleaseTokens[uid] or 0) + 1
+end
+
+local function holdCompanionNow(part: BasePart, companion: Companion)
+	companion.cutsceneHold = true
+	companion.hatchPlayed = true
+	companion.cutscenePosing = false
+	companion.hatchPopElapsed = nil
+	part.LocalTransparencyModifier = 1
+	concealCompanion(companion)
+	if companion.uid ~= nil then
+		armLegacyRelease(companion.uid)
+	end
+end
+
 -- Replaces the whitebox cube with the mirrored monster prefab when one exists; otherwise nothing changes.
 local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Companion)
 	clearCompanionVisual(part, companion)
@@ -511,6 +665,9 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 	companion.hatchPopElapsed = nil
 	local template = findPrefabTemplate(prefabName)
 	if template == nil then
+		if shouldHoldFreshHatch(plot, part, companion) then
+			holdCompanionNow(part, companion)
+		end
 		return
 	end
 	local visual = template:Clone()
@@ -562,6 +719,11 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 	visual.Parent = fx
 	companion.visual = visual
 	part.LocalTransparencyModifier = 1
+
+	if shouldHoldFreshHatch(plot, part, companion) then
+		holdCompanionNow(part, companion)
+		return
+	end
 
 	-- Item 11: Poof VFX + scale-up pop-in Tween when newly hatched from a Capture Cage.
 	local hatchedAt = part:GetAttribute("HatchedAt")
@@ -684,6 +846,119 @@ local function readCageNumber(cage: CageWatch, attributeName: string): number?
 	return nil
 end
 
+local function colorFromHex(hex: string): Color3
+	local red = tonumber(string.sub(hex, 2, 3), 16) or 184
+	local green = tonumber(string.sub(hex, 4, 5), 16) or 192
+	local blue = tonumber(string.sub(hex, 6, 7), 16) or 204
+	return Color3.fromRGB(red, green, blue)
+end
+
+local CAGE_GRADE_COLORS: { [number]: Color3 } = {}
+for _, row in TableData.rows("GradeDataSheet") do
+	local gradeId = tonumber(row.Id)
+	if gradeId ~= nil and type(row.ColorHex) == "string" then
+		CAGE_GRADE_COLORS[gradeId] = colorFromHex(row.ColorHex)
+	end
+end
+
+local MONSTER_NAME_KEYS: { [string]: string } = {}
+local MONSTER_PREFABS: { [number]: string } = {}
+local GRADE_NAME_KEYS: { [number]: string } = {}
+local PEN_GOLD_CONFIG: PenIdleRules.PenConfig = {
+	maxEggQueue = 8,
+	offlineCapSeconds = 0,
+	grades = {},
+	monsters = {},
+	eggs = {},
+	penLevels = {},
+}
+local HATCH_CUTSCENE_SEC = 2.25
+
+local function sheetNumber(row: { [string]: string }, key: string): number?
+	local parsed = tonumber(row[key])
+	if parsed == nil or parsed ~= parsed or parsed >= math.huge or parsed <= -math.huge then
+		return nil
+	end
+	return parsed
+end
+
+for _, row in TableData.rows("GradeDataSheet") do
+	local id = sheetNumber(row, "Id")
+	local mult = if id ~= nil then sheetNumber(row, "PenGoldMult") else nil
+	if id ~= nil and mult ~= nil then
+		local weight = sheetNumber(row, "DefaultRollWeight")
+		local gradeId = math.floor(id)
+		PEN_GOLD_CONFIG.grades[gradeId] = {
+			penGoldMult = mult,
+			defaultRollWeight = if weight ~= nil then weight else 0,
+		}
+		if row.NameKey ~= nil and row.NameKey ~= "" then
+			GRADE_NAME_KEYS[gradeId] = row.NameKey
+		end
+	end
+end
+for _, row in TableData.rows("MonsterDataSheet") do
+	local id = sheetNumber(row, "Id")
+	local rate = if id ~= nil then sheetNumber(row, "PenGoldPerSec") else nil
+	if id ~= nil and rate ~= nil then
+		local monsterId = math.floor(id)
+		PEN_GOLD_CONFIG.monsters[monsterId] = { penGoldPerSec = rate }
+		if row.NameKey ~= nil and row.NameKey ~= "" then
+			MONSTER_NAME_KEYS[tostring(monsterId)] = row.NameKey
+		end
+		if row.PrefabName ~= nil and row.PrefabName ~= "" then
+			MONSTER_PREFABS[monsterId] = row.PrefabName
+		end
+	end
+end
+for _, row in TableData.rows("FacilityUpgradeDataSheet") do
+	if row.FacilityType == "Pen" then
+		local level = sheetNumber(row, "Level")
+		local cost = if level ~= nil then sheetNumber(row, "UpgradeGoldCost") else nil
+		local slots = if level ~= nil then sheetNumber(row, "PenSlots") else nil
+		local goldMult = if level ~= nil then sheetNumber(row, "PenGoldMult") else nil
+		local hatchMult = if level ~= nil then sheetNumber(row, "PenHatchSpeedMult") else nil
+		if level ~= nil and cost ~= nil and slots ~= nil and goldMult ~= nil and hatchMult ~= nil then
+			PEN_GOLD_CONFIG.penLevels[math.floor(level)] = {
+				upgradeGoldCost = cost,
+				penSlots = slots,
+				penGoldMult = goldMult,
+				penHatchSpeedMult = hatchMult,
+			}
+		end
+	end
+end
+for _, row in TableData.rows("ConstDataSheet") do
+	if row.Key == "CageHatchCutsceneDurationSec" then
+		local parsed = tonumber(row.Value)
+		if parsed ~= nil and parsed == parsed and parsed > 0 and parsed < math.huge then
+			HATCH_CUTSCENE_SEC = parsed
+		end
+	end
+end
+
+local function applyCageGradeTint(cage: CageWatch)
+	local gradeId = readCageNumber(cage, "CageGradeId")
+	if gradeId == nil or gradeId ~= gradeId or gradeId % 1 ~= 0 or gradeId < 1 or gradeId > 5 then
+		return
+	end
+	local color = CAGE_GRADE_COLORS[gradeId]
+	if color == nil then
+		return
+	end
+	local plate = cage.model:FindFirstChild("Nameplate", true)
+	if plate ~= nil then
+		local stroke = plate:FindFirstChildWhichIsA("UIStroke", true)
+		if stroke ~= nil then
+			stroke.Color = color
+		end
+	end
+	local nameLabel = cage.nameLabel
+	if nameLabel ~= nil and nameLabel.Parent ~= nil then
+		nameLabel.TextColor3 = color
+	end
+end
+
 local function writeCageTimer(cage: CageWatch)
 	if cage.model.Parent == nil then
 		return
@@ -760,6 +1035,7 @@ local function writeCageTimer(cage: CageWatch)
 	if hasFill and fill ~= nil then
 		fill.Size = UDim2.fromScale(progress, 1)
 	end
+	applyCageGradeTint(cage)
 end
 
 local function relinkCage(plot: Plot, model: Model, watch: CageWatch)
@@ -833,6 +1109,9 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		hatchPopElapsed = nil,
 		hatchPopDuration = 0.52,
 		hatchPlayed = false,
+		cutsceneHold = false,
+		cutscenePosing = false,
+		legacyPoofPlayed = false,
 	}
 	plot.companions[child] = companion
 	local function readUid()
@@ -1598,8 +1877,11 @@ local function trackPlot(currentLobby: Folder, child: Instance)
 			if type(slot) ~= "number" then
 				return
 			end
-			task.delay(0.18, function()
-				if plots[child] ~= plot then
+			task.delay(0.45, function()
+				if plots[child] ~= plot or CageHatchCutsceneDriver.isPlaying() then
+					return
+				end
+				if activeHatch ~= nil and not activeHatch.finished and activeHatch.slotIndex == slot then
 					return
 				end
 				if os.clock() - plot.lastCompanionHatchAt < 0.6 then
@@ -1678,6 +1960,13 @@ end
 local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: number)
 	for part, companion in plot.companions do
 		if part.Name == "CaptureCage" then
+			continue
+		end
+		if companion.cutsceneHold then
+			part.LocalTransparencyModifier = 1
+			if not companion.cutscenePosing then
+				concealCompanion(companion)
+			end
 			continue
 		end
 		local uid = companion.uid
@@ -1798,6 +2087,217 @@ local function emitGoldTick(plot: Plot, dynamic: Folder, age: number)
 	end
 end
 
+local function restoreHiddenCages()
+	for _, entry in hiddenCageParts do
+		if entry.part.Parent ~= nil then
+			entry.part.LocalTransparencyModifier = entry.modifier
+		end
+	end
+	table.clear(hiddenCageParts)
+end
+
+local function hidePlotCages(plot: Plot)
+	restoreHiddenCages()
+	for model in plot.cages do
+		for _, descendant in model:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				table.insert(hiddenCageParts, {
+					part = descendant,
+					modifier = descendant.LocalTransparencyModifier,
+				})
+				descendant.LocalTransparencyModifier = 1
+			end
+		end
+	end
+end
+
+local function localized(key: string?): string
+	if key == nil or key == "" then
+		return ""
+	end
+	return Localization.getText(key)
+end
+
+local function cutsceneForward(plot: Plot, padPos: Vector3): Vector3
+	local pivot = plot.model:GetPivot()
+	local interior = Vector3.new(pivot.RightVector.X, 0, pivot.RightVector.Z)
+	local towardGate = Vector3.new(pivot.LookVector.X, 0, pivot.LookVector.Z)
+	if interior.Magnitude > 0.05 then
+		interior = interior.Unit
+	else
+		interior = Vector3.zero
+	end
+	if towardGate.Magnitude > 0.05 then
+		towardGate = towardGate.Unit
+	else
+		towardGate = Vector3.zero
+	end
+	local mixed = interior * 0.82 + towardGate * 0.4
+	if mixed.Magnitude < 0.2 then
+		local character = player.Character
+		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") then
+			local toPlayer = Vector3.new(root.Position.X - padPos.X, 0, root.Position.Z - padPos.Z)
+			if toPlayer.Magnitude > 1 then
+				return toPlayer.Unit
+			end
+		end
+		return Vector3.new(0, 0, -1)
+	end
+	return mixed.Unit
+end
+
+local function poseForUid(uid: string): CageHatchCutsceneDriver.BeastPose?
+	local _plot, part, companion = findCompanion(uid)
+	if part == nil or companion == nil or companion.visual == nil then
+		return nil
+	end
+	companion.cutsceneHold = true
+	companion.cutscenePosing = true
+	companion.hatchPlayed = true
+	companion.hatchPopElapsed = nil
+	part.LocalTransparencyModifier = 1
+	showCompanion(companion)
+	local visual = companion.visual
+	if visual == nil then
+		return nil
+	end
+	pcall(function()
+		visual:ScaleTo(math.max(0.01, companion.targetScale * 0.05))
+	end)
+	return {
+		model = visual,
+		footOffset = math.max(0.5, companion.footOffset),
+		baseScale = if companion.targetScale > 0 then companion.targetScale else 1,
+	}
+end
+
+local function finishHatchClaim(uid: string)
+	if activeHatch ~= nil and activeHatch.uid == uid then
+		activeHatch.finished = true
+	end
+	restoreHiddenCages()
+	releaseHeldCompanion(uid, false)
+end
+
+local function startHatchCutscene(claim: HatchClaim)
+	refreshOwnedPlot()
+	local plot = ownedPlot
+	if plot == nil or not isOwned(plot) then
+		return
+	end
+	cutscenePlayedUids[claim.uid] = true
+	activeHatch = claim
+	cancelLegacyRelease(claim.uid)
+	local _foundPlot, part, companion = findCompanion(claim.uid)
+	if part ~= nil and companion ~= nil then
+		holdCompanionNow(part, companion)
+	end
+	clearPopups()
+	hidePlotCages(plot)
+	plot.lastCompanionHatchAt = os.clock()
+
+	local pad: BasePart? = nil
+	if claim.slotIndex ~= nil then
+		local found = plot.model:FindFirstChild("EggSlot_" .. tostring(math.floor(claim.slotIndex)), true)
+		if found ~= nil and found:IsA("BasePart") then
+			pad = found
+		end
+	end
+	local padCf = if pad ~= nil then pad.CFrame else plot.model:GetPivot()
+	local gradeId = math.clamp(math.floor(claim.gradeId), 1, 5)
+	local monsterId = math.floor(claim.monsterId)
+	local gradeColor = CAGE_GRADE_COLORS[gradeId] or Color3.fromRGB(184, 192, 204)
+	local penLevelAttr = plot.model:GetAttribute("PenLevel")
+	local penLevel = if type(penLevelAttr) == "number" and penLevelAttr >= 1 then math.floor(penLevelAttr) else 1
+	local goldPerSec = PenIdleRules.getMonsterGoldPerSec({
+		uid = claim.uid,
+		monsterId = monsterId,
+		gradeId = gradeId,
+	}, PEN_GOLD_CONFIG, penLevel)
+	local amount = BigNumberRules.format(goldPerSec, 2)
+	local destKey = if claim.destination == "Pen"
+		then LocalizationKeys.Cutscene_Cage_DestPen
+		else LocalizationKeys.Cutscene_Cage_DestStorage
+	local uid = claim.uid
+	CageHatchCutsceneDriver.play({
+		padCFrame = padCf,
+		gradeId = gradeId,
+		prefabName = MONSTER_PREFABS[monsterId] or "",
+		gradeColor = gradeColor,
+		destination = claim.destination,
+		durationSec = HATCH_CUTSCENE_SEC,
+		cameraForward = cutsceneForward(plot, padCf.Position),
+		billboardRoot = plot.model,
+		useTempPrefabs = useTempCombatPrefabs == true,
+		captionTitle = Localization.getText(LocalizationKeys.Cutscene_Cage_TamedTitle),
+		captionBeast = Localization.getText(LocalizationKeys.Cutscene_Cage_BeastLine, nil, {
+			grade = localized(GRADE_NAME_KEYS[gradeId]),
+			name = localized(MONSTER_NAME_KEYS[tostring(monsterId)]),
+		}),
+		captionDest = Localization.getText(destKey, nil, { amount = amount }),
+		onReveal = function(): CageHatchCutsceneDriver.BeastPose?
+			if claim.destination ~= "Pen" then
+				return nil
+			end
+			return poseForUid(uid)
+		end,
+		onFinish = function()
+			finishHatchClaim(uid)
+		end,
+	})
+end
+
+local function readHatchClaim(payload: unknown): HatchClaim?
+	if typeof(payload) ~= "table" then
+		return nil
+	end
+	local row = payload :: { [string]: any }
+	if row.lastAction ~= "HatchEgg" or row.actionOk ~= true or typeof(row.hatchedResult) ~= "table" then
+		return nil
+	end
+	local result = row.hatchedResult :: { [string]: any }
+	local uid = result.uid
+	local monsterId = result.monsterId
+	local gradeId = result.gradeId
+	local destination = result.destination
+	if type(uid) ~= "string" or uid == "" then
+		return nil
+	end
+	if type(monsterId) ~= "number" or monsterId ~= monsterId then
+		return nil
+	end
+	if type(gradeId) ~= "number" or gradeId ~= gradeId then
+		return nil
+	end
+	if destination ~= "Pen" and destination ~= "Inventory" then
+		return nil
+	end
+	local slot = result.slotIndex
+	return {
+		uid = uid,
+		monsterId = monsterId,
+		gradeId = gradeId,
+		slotIndex = if type(slot) == "number" and slot == slot then slot else nil,
+		destination = destination,
+		finished = false,
+	}
+end
+
+local function onIdleState(payload: unknown)
+	if cleaned then
+		return
+	end
+	local claim = readHatchClaim(payload)
+	if claim == nil or cutscenePlayedUids[claim.uid] == true then
+		return
+	end
+	if activeHatch ~= nil and activeHatch.uid == claim.uid and not activeHatch.finished then
+		return
+	end
+	startHatchCutscene(claim)
+end
+
 local function onHeartbeat(dt: number)
 	if cleaned or dt ~= dt or dt <= 0 or dt == math.huge then
 		return
@@ -1876,13 +2376,25 @@ local function onHeartbeat(dt: number)
 	if goldTickAccum >= GOLD_TICK_INTERVAL * 2 then
 		goldTickAccum = GOLD_TICK_INTERVAL + goldTickAccum % GOLD_TICK_INTERVAL
 	end
-	while goldTickAccum >= GOLD_TICK_INTERVAL do
-		goldTickAccum -= GOLD_TICK_INTERVAL
-		if goldTickAccum < POPUP_LIFE and owner ~= nil then
-			local dynamic = owner.dynamic
-			local ground = owner.ground
-			if dynamic ~= nil and dynamic.Parent == owner.model and ground ~= nil and ground.Parent == owner.model then
-				emitGoldTick(owner, dynamic, goldTickAccum)
+	if player:GetAttribute("InputLockedByCutscene") == true then
+		if activePopups > 0 then
+			clearPopups()
+		end
+		goldTickAccum = 0
+	else
+		while goldTickAccum >= GOLD_TICK_INTERVAL do
+			goldTickAccum -= GOLD_TICK_INTERVAL
+			if goldTickAccum < POPUP_LIFE and owner ~= nil then
+				local dynamic = owner.dynamic
+				local ground = owner.ground
+				if
+					dynamic ~= nil
+					and dynamic.Parent == owner.model
+					and ground ~= nil
+					and ground.Parent == owner.model
+				then
+					emitGoldTick(owner, dynamic, goldTickAccum)
+				end
 			end
 		end
 	end
@@ -1910,6 +2422,8 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	CageHatchCutsceneDriver.finish()
+	restoreHiddenCages()
 	disconnectAll(connections)
 	stopLocale()
 	stopSettings()
@@ -1936,5 +2450,21 @@ table.insert(connections, script.Destroying:Connect(cleanup))
 table.insert(connections, Workspace.ChildAdded:Connect(onWorkspaceChildChanged))
 table.insert(connections, Workspace.ChildRemoved:Connect(onWorkspaceChildChanged))
 table.insert(connections, RunService.Heartbeat:Connect(onHeartbeat))
+task.spawn(function()
+	local folder = ReplicatedStorage:WaitForChild(RemoteNames.Folder, 30)
+	if cleaned or folder == nil then
+		return
+	end
+	local idleState = folder:WaitForChild(RemoteNames.IdleStateSync, 30)
+	if cleaned or idleState == nil or not idleState:IsA("RemoteEvent") then
+		return
+	end
+	local connection = idleState.OnClientEvent:Connect(onIdleState)
+	if cleaned then
+		connection:Disconnect()
+		return
+	end
+	table.insert(connections, connection)
+end)
 refreshLobby()
 Localization.preloadAsync()

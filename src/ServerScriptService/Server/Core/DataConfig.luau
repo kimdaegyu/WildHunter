@@ -35,6 +35,7 @@ export type ProfileEgg = {
 	placedAt: number,
 	hatchReadyAt: number,
 	slotIndex: number?,
+	rolledGradeId: number?,
 }
 
 export type WeaponMastery = {
@@ -80,6 +81,7 @@ export type ProfileCarriedCage = {
 	eggId: number,
 	acquiredAt: number,
 	sourceFloor: number,
+	rolledGradeId: number?,
 }
 
 export type ProfileStoredCage = {
@@ -87,6 +89,7 @@ export type ProfileStoredCage = {
 	eggId: number,
 	acquiredAt: number,
 	locked: boolean?,
+	rolledGradeId: number?,
 }
 
 export type ProfileSettings = {
@@ -324,6 +327,7 @@ local function isEggEntry(value: any): boolean
 		and isTimestamp(value.placedAt)
 		and isTimestamp(value.hatchReadyAt)
 		and (value.slotIndex == nil or (isPositiveInt(value.slotIndex) and value.slotIndex <= 8))
+		and (value.rolledGradeId == nil or isGradeId(value.rolledGradeId))
 end
 
 local function isWeaponEntry(value: any): boolean
@@ -388,6 +392,7 @@ local function isCarriedCage(value: any): boolean
 		and isPositiveInt(value.eggId)
 		and isTimestamp(value.acquiredAt)
 		and isSourceFloor(value.sourceFloor)
+		and (value.rolledGradeId == nil or isGradeId(value.rolledGradeId))
 end
 
 local function isStoredCage(value: any): boolean
@@ -399,6 +404,7 @@ local function isStoredCage(value: any): boolean
 		and isPositiveInt(value.eggId)
 		and isTimestamp(value.acquiredAt)
 		and (value.locked == nil or type(value.locked) == "boolean")
+		and (value.rolledGradeId == nil or isGradeId(value.rolledGradeId))
 end
 
 local function isEntryList(value: any, checkEntry: (any) -> boolean): boolean
@@ -491,6 +497,9 @@ local function copyEggList(value: any): { ProfileEgg }
 			}
 			if type(egg.slotIndex) == "number" then
 				eggCopy.slotIndex = egg.slotIndex
+			end
+			if isGradeId(egg.rolledGradeId) then
+				eggCopy.rolledGradeId = egg.rolledGradeId
 			end
 			table.insert(copy, eggCopy)
 		end
@@ -667,12 +676,16 @@ local function copyValidCarriedCage(value: any): ProfileCarriedCage?
 	if type(value) ~= "table" or not isCarriedCage(value) then
 		return nil
 	end
-	return {
+	local carried: ProfileCarriedCage = {
 		uid = value.uid,
 		eggId = value.eggId,
 		acquiredAt = value.acquiredAt,
 		sourceFloor = value.sourceFloor,
 	}
+	if isGradeId(value.rolledGradeId) then
+		carried.rolledGradeId = value.rolledGradeId
+	end
+	return carried
 end
 
 local function copyValidCageInventory(value: any): { ProfileStoredCage }
@@ -688,6 +701,9 @@ local function copyValidCageInventory(value: any): { ProfileStoredCage }
 		}
 		if type(cage.locked) == "boolean" then
 			stored.locked = cage.locked
+		end
+		if isGradeId(cage.rolledGradeId) then
+			stored.rolledGradeId = cage.rolledGradeId
 		end
 		table.insert(copy, stored)
 	end

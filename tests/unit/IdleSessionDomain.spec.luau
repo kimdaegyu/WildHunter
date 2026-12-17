@@ -637,4 +637,146 @@ return function(t: any)
 		assert.falsy((IdleSessionDomain.setGold(profile, 0 / 0)))
 		assert.falsy((IdleSessionDomain.setGold(profile, BigNumberRules.MAX_CAP * 2)))
 	end)
+
+	t.test("rolls cage grade once and keeps it through carry, bag, pen, and hatch", function()
+		assert.equal(DataConfig.default.schemaVersion, 5)
+		assert.equal(
+			IdleSessionDomain.rollCageGrade(501, config, function()
+				return 0
+			end),
+			1
+		)
+		assert.equal(
+			IdleSessionDomain.rollCageGrade(501, config, function()
+				return 0.999
+			end),
+			5
+		)
+		assert.equal(
+			IdleSessionDomain.rollCageGrade(999999, config, function()
+				return 0
+			end),
+			1
+		)
+
+		local emptyWeights = {
+			pen = {
+				eggs = {
+					[7] = {
+						hatchSeconds = 1,
+						monsterWeights = {},
+						gradeWeights = {},
+						gradeId = 4,
+					},
+					[8] = {
+						hatchSeconds = 1,
+						monsterWeights = {},
+						gradeWeights = {},
+					},
+				},
+			},
+		}
+		assert.equal(
+			IdleSessionDomain.rollCageGrade(7, emptyWeights :: any, function()
+				return 0
+			end),
+			4
+		)
+		assert.equal(
+			IdleSessionDomain.rollCageGrade(8, emptyWeights :: any, function()
+				return 0
+			end),
+			1
+		)
+
+		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		local carryOk, carryingOrReason = IdleSessionDomain.startCarryCage(profile, config, "carry-g4", 501, 50, 2, 4)
+		assert.equal(carryOk, true)
+		local carrying = carryingOrReason :: DataConfig.PlayerProfile
+		local directOk, directOrReason = IdleSessionDomain.placeCarriedCageInPen(carrying, config, 50)
+		assert.equal(directOk, true)
+		local direct = directOrReason :: DataConfig.PlayerProfile
+		assert.equal(direct.penEggs[1].rolledGradeId, 4)
+		assert.equal(direct.schemaVersion, 5)
+		local directHatchOk, _, directMonster = IdleSessionDomain.hatchEgg(
+			direct,
+			config,
+			"carry-g4",
+			"Inventory",
+			"direct-beast",
+			direct.penEggs[1].hatchReadyAt,
+			function()
+				return 0
+			end
+		)
+		assert.equal(directHatchOk, true)
+		assert.equal((directMonster :: any).gradeId, 4)
+
+		local againOk, again = IdleSessionDomain.startCarryCage(profile, config, "bag-g3", 503, 60, 4, 3)
+		assert.equal(againOk, true)
+		local bagCarry = again :: DataConfig.PlayerProfile
+		local storeOk, storedOrReason = IdleSessionDomain.storeCarriedCageInInventory(bagCarry, config)
+		assert.equal(storeOk, true)
+		local stored = storedOrReason :: DataConfig.PlayerProfile
+		assert.equal(stored.cageInventory[1].rolledGradeId, 3)
+		local bagPlaceOk, bagPlaced = IdleSessionDomain.placeStoredCageInPen(stored, config, "bag-g3", 60)
+		assert.equal(bagPlaceOk, true)
+		local bagPen = bagPlaced :: DataConfig.PlayerProfile
+		local snapshot = IdleSessionDomain.buildSnapshot(bagPen, config, 60, false, "Greatsword", nil)
+		assert.equal(snapshot.eggs[1].rolledGradeId, 3)
+		assert.equal(IdleSessionDomain.cloneProfile(bagPen).penEggs[1].rolledGradeId, 3)
+		local bagHatchOk, _, bagMonster, _, bagDestination, bagEggId = IdleSessionDomain.hatchEgg(
+			bagPen,
+			config,
+			"bag-g3",
+			"Pen",
+			"bag-beast",
+			bagPen.penEggs[1].hatchReadyAt,
+			function()
+				return 0.99
+			end
+		)
+		assert.equal(bagHatchOk, true)
+		assert.equal((bagMonster :: any).gradeId, 3)
+		assert.equal(bagDestination, "Pen")
+		assert.equal(bagEggId, 503)
+
+		local function checked(rolled: any): boolean
+			local sample = IdleSessionDomain.cloneProfile(DataConfig.default)
+			sample.carryingCage = {
+				uid = "grade-check",
+				eggId = 501,
+				acquiredAt = 1,
+				sourceFloor = 1,
+				rolledGradeId = rolled,
+			}
+			sample.cageInventory = {
+				{
+					uid = "stored-check",
+					eggId = 501,
+					acquiredAt = 1,
+					rolledGradeId = rolled,
+				},
+			}
+			sample.penEggs = {
+				{
+					uid = "egg-check",
+					eggId = 501,
+					placedAt = 1,
+					hatchReadyAt = 2,
+					slotIndex = 1,
+					rolledGradeId = rolled,
+				},
+			}
+			local valid = DataConfig.check(sample)
+			return valid == true
+		end
+		assert.equal(checked(nil), true)
+		assert.equal(checked(1), true)
+		assert.equal(checked(5), true)
+		assert.equal(checked(0), false)
+		assert.equal(checked(6), false)
+		assert.equal(checked(1.5), false)
+		assert.equal(checked(0 / 0), false)
+	end)
 end

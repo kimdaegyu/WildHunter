@@ -57,3 +57,4 @@ DummyAutoOrbitRadiusStuds,4.5,number,Common orbit radius in studs around Trainin
 DummyAutoMasteryTickSec,1,number,Fixed interval in seconds for silent Mastery accrual and UI popup during auto-train
 LobbyDummySignHeightY,12.5,number,Center height in studs of DummyUpgradeSign above PlotGround (board height 4.0 -> bottom at Y=10.5)
 DummyAutoAttackAnimSpeedMult,2,number,Animation playback speed multiplier during Training Dummy auto-training
+CageHatchCutsceneDurationSec,2.25,number,"Total duration in seconds of the Capture Cage hatch cutscene (UI hide, camera move, wobble, pop reveal, return)"

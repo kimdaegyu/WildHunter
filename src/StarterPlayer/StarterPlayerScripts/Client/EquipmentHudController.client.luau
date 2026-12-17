@@ -29,6 +29,8 @@ local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local TOAST_SECONDS = 2.5
 local FULL_SAFE_ATTR = "FullSafeModalOpen"
+local FULL_SAFE_OWNER_ATTR = "FullSafeModalOwner"
+local FULL_SAFE_OWNER = "Equipment"
 local ARMOR_SLOTS = { "Head", "Shoulder", "Torso", "Bracers", "Hands", "Belt", "Legs", "Feet" }
 local ACCESSORY_EQUIP_SLOTS = { "Necklace", "Earring", "RingL", "RingR", "Charm" }
 local MATERIAL_IDS = { 101, 102, 105 }
@@ -1568,8 +1570,23 @@ end
 local function setModalOpen(open: boolean)
 	modalOpen = open
 	backdrop.Visible = open
-	player:SetAttribute(FULL_SAFE_ATTR, open)
+	if open then
+		player:SetAttribute(FULL_SAFE_OWNER_ATTR, FULL_SAFE_OWNER)
+		player:SetAttribute(FULL_SAFE_ATTR, true)
+	elseif player:GetAttribute(FULL_SAFE_OWNER_ATTR) == FULL_SAFE_OWNER then
+		player:SetAttribute(FULL_SAFE_OWNER_ATTR, nil)
+		player:SetAttribute(FULL_SAFE_ATTR, false)
+	end
 	syncRail()
+end
+
+local function hideForOtherOwner()
+	local owner = player:GetAttribute(FULL_SAFE_OWNER_ATTR)
+	if owner ~= nil and owner ~= FULL_SAFE_OWNER and modalOpen then
+		modalOpen = false
+		backdrop.Visible = false
+		syncRail()
+	end
 end
 
 -- Re-derives every size that depends on the live canvas / safe area. Positions of the window stay anchored
@@ -3464,7 +3481,10 @@ local function cleanup()
 		tree:destroy()
 	end
 	skillTreeView = nil
-	player:SetAttribute(FULL_SAFE_ATTR, false)
+	if player:GetAttribute(FULL_SAFE_OWNER_ATTR) == FULL_SAFE_OWNER then
+		player:SetAttribute(FULL_SAFE_OWNER_ATTR, nil)
+		player:SetAttribute(FULL_SAFE_ATTR, false)
+	end
 	closeButton:destroy()
 	gearMenu:destroy()
 	craftMenu:destroy()
@@ -3698,10 +3718,20 @@ track(backdrop.InputBegan:Connect(function(input: InputObject)
 	end
 end))
 track(player:GetAttributeChangedSignal(FULL_SAFE_ATTR):Connect(syncRail))
+track(player:GetAttributeChangedSignal(FULL_SAFE_OWNER_ATTR):Connect(hideForOtherOwner))
 track(player.CharacterAdded:Connect(function()
+	if player:GetAttribute(FULL_SAFE_OWNER_ATTR) ~= FULL_SAFE_OWNER then
+		if modalOpen then
+			modalOpen = false
+			backdrop.Visible = false
+			syncRail()
+		end
+		return
+	end
 	if modalOpen then
 		modal:close()
 	else
+		player:SetAttribute(FULL_SAFE_OWNER_ATTR, nil)
 		player:SetAttribute(FULL_SAFE_ATTR, false)
 	end
 end))
@@ -3740,7 +3770,10 @@ if idleRemote ~= nil and idleRemote:IsA("RemoteEvent") then
 	end))
 end
 
-player:SetAttribute(FULL_SAFE_ATTR, false)
+if player:GetAttribute(FULL_SAFE_OWNER_ATTR) == nil or player:GetAttribute(FULL_SAFE_OWNER_ATTR) == FULL_SAFE_OWNER then
+	player:SetAttribute(FULL_SAFE_OWNER_ATTR, nil)
+	player:SetAttribute(FULL_SAFE_ATTR, false)
+end
 applyShellLayout()
 render()
 actionRemote:FireServer("RequestSync")

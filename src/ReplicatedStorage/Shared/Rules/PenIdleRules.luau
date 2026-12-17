@@ -23,6 +23,7 @@ export type IncubatingEgg = {
 	placedAt: number,
 	hatchReadyAt: number,
 	slotIndex: number?,
+	rolledGradeId: number?,
 }
 
 export type PenState = {
@@ -54,6 +55,7 @@ export type PenConfig = {
 			hatchSeconds: number,
 			monsterWeights: { WeightedRollRules.WeightedEntry },
 			gradeWeights: { WeightedRollRules.WeightedEntry },
+			gradeId: number?,
 		},
 	},
 	penLevels: { [number]: PenLevelConfig },
@@ -90,6 +92,15 @@ local function invalidUid(uid: any): boolean
 	return type(uid) ~= "string" or uid == ""
 end
 
+local function isRolledGradeId(value: any): boolean
+	return type(value) == "number"
+		and value == value
+		and value % 1 == 0
+		and value >= 1
+		and value <= 5
+		and value < math.huge
+end
+
 local function findMonster(monsters: { MonsterInstance }, uid: string): number?
 	for index, monster in monsters do
 		if monster.uid == uid then
@@ -110,6 +121,9 @@ local function cloneEggs(eggs: { IncubatingEgg }): { IncubatingEgg }
 		}
 		if type(egg.slotIndex) == "number" then
 			nextEgg.slotIndex = egg.slotIndex
+		end
+		if isRolledGradeId(egg.rolledGradeId) then
+			nextEgg.rolledGradeId = egg.rolledGradeId
 		end
 		table.insert(copy, nextEgg)
 	end
@@ -223,7 +237,8 @@ function PenIdleRules.placeEgg(
 	config: PenConfig,
 	eggId: number,
 	eggUid: string,
-	now: number
+	now: number,
+	rolledGradeId: number?
 ): (boolean, PenState | string)
 	if #state.eggs >= config.maxEggQueue then
 		return false, "EggQueueFull"
@@ -240,16 +255,23 @@ function PenIdleRules.placeEgg(
 	if levelCfg == nil then
 		return false, "UnknownPenLevel"
 	end
+	if rolledGradeId ~= nil and not isRolledGradeId(rolledGradeId) then
+		return false, "InvalidGradeId"
+	end
 
 	local speed = math.max(0.1, levelCfg.penHatchSpeedMult)
 	local nextState = cloneState(state)
-	table.insert(nextState.eggs, {
+	local placedEgg: IncubatingEgg = {
 		uid = eggUid,
 		eggId = eggId,
 		placedAt = now,
 		hatchReadyAt = now + (eggCfg.hatchSeconds / speed),
 		slotIndex = freeSlot,
-	})
+	}
+	if isRolledGradeId(rolledGradeId) then
+		placedEgg.rolledGradeId = rolledGradeId
+	end
+	table.insert(nextState.eggs, placedEgg)
 	return true, nextState
 end
 
@@ -299,7 +321,10 @@ function PenIdleRules.hatchEgg(
 	end
 
 	local monsterId = WeightedRollRules.roll(eggCfg.monsterWeights, rng)
-	local gradeId = WeightedRollRules.roll(eggCfg.gradeWeights, rng)
+	-- Acquisition already rolled the beast grade. Legacy saves with no roll still use the sheet weights.
+	local gradeId = if isRolledGradeId(egg.rolledGradeId)
+		then egg.rolledGradeId :: number
+		else WeightedRollRules.roll(eggCfg.gradeWeights, rng)
 	local monster: MonsterInstance = {
 		uid = monsterUid,
 		monsterId = monsterId,

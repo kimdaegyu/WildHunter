@@ -175,6 +175,13 @@ local function trackTopbar(connection: RBXScriptConnection)
 	table.insert(topbarConnections, connection)
 end
 
+local function syncCutsceneChrome()
+	local hide = player:GetAttribute("FullSafeModalOwner") == "Cutscene"
+	topbarGui.Enabled = not hide
+	gearButton.Visible = not hide
+	canvas.screenGui.Enabled = not hide
+end
+
 local function layoutGear()
 	local height = topbarGui.AbsoluteSize.Y
 	if height > 96 then
@@ -472,6 +479,8 @@ local stopLocale = Localization.onChanged(function()
 	refresh()
 end)
 refresh()
+syncCutsceneChrome()
+trackTopbar(player:GetAttributeChangedSignal("FullSafeModalOwner"):Connect(syncCutsceneChrome))
 
 local function cleanup()
 	if cleaned then

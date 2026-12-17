@@ -310,7 +310,6 @@ return function(t: any)
 			local buttonReserved = {
 				{ name = "topStatus", rect = lobby.topStatus },
 				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
-				{ name = "rightActionRail", rect = lobby.rightActionRail },
 				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
 				{ name = "bottomHotbar", rect = combat.bottomHotbar },
 				{ name = "touchPad", rect = combat.touchPad },
@@ -734,15 +733,13 @@ return function(t: any)
 			assert.near(pen.openButton.x, m.virtualWidth - 24 - 88, 1e-4, device.name)
 			assert.near(pen.openButton.y, m.virtualHeight * 0.4 - 44, 1e-4, device.name)
 			assert.truthy(pen.openButton.y + pen.openButton.h < m.virtualHeight * 0.66, device.name .. " beasts")
+			assert.near(lobby.rightActionRail.x, pen.openButton.x, 1e-4, device.name .. " unified rail")
+			assert.near(lobby.rightActionRail.y, pen.openButton.y, 1e-4, device.name .. " unified rail")
+			assert.near(lobby.rightActionRail.w, pen.openButton.w, 1e-4, device.name .. " unified rail")
+			assert.near(lobby.rightActionRail.h, pen.openButton.h, 1e-4, device.name .. " unified rail")
 			assert.truthy(
 				lobby.rightActionRail.y + lobby.rightActionRail.h < m.virtualHeight * 0.66,
-				device.name .. " cage bag"
-			)
-			assert.near(
-				lobby.rightActionRail.y,
-				pen.openButton.y + pen.openButton.h + ResponsiveUiRules.LOBBY_HUD.cageBagGap,
-				1e-4,
-				device.name
+				device.name .. " unified beasts"
 			)
 			assert.near(lobby.offlineBanner.y, 14, 1e-4, device.name)
 			assert.near(lobby.carryBar.y, 76, 1e-4, device.name)
@@ -801,7 +798,6 @@ return function(t: any)
 					{ name = "settings", rect = settings.openButton },
 					{ name = "beasts", rect = pen.openButton },
 					{ name = "bottomLeftStats", rect = stats },
-					{ name = "cageBag", rect = lobby.rightActionRail },
 					{ name = "dungeonTopLeft", rect = dungeon.topLeftAction },
 					{ name = "leftMenuRail", rect = equipment.leftMenuRail },
 					{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
@@ -819,7 +815,6 @@ return function(t: any)
 						{ name = "settings", rect = settings.openButton },
 						{ name = "beasts", rect = pen.openButton },
 						{ name = "bottomLeftStats", rect = stats },
-						{ name = "cageBag", rect = lobby.rightActionRail },
 						{ name = "thumbstick", rect = thumbstick },
 						{ name = "dungeonTopLeft", rect = dungeon.topLeftAction },
 						{ name = "leftMenuRail", rect = equipment.leftMenuRail },

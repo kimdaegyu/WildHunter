@@ -132,6 +132,15 @@ local function copyMonsters(list: { any }): { DataConfig.ProfileMonster }
 	return copy
 end
 
+local function isRolledGradeId(value: any): boolean
+	return type(value) == "number"
+		and value == value
+		and value % 1 == 0
+		and value >= 1
+		and value <= 5
+		and value < math.huge
+end
+
 local function copyEggs(list: { any }): { DataConfig.ProfileEgg }
 	local copy: { DataConfig.ProfileEgg } = {}
 	for _, egg in list do
@@ -143,6 +152,9 @@ local function copyEggs(list: { any }): { DataConfig.ProfileEgg }
 		}
 		if type(egg.slotIndex) == "number" then
 			nextEgg.slotIndex = egg.slotIndex
+		end
+		if isRolledGradeId(egg.rolledGradeId) then
+			nextEgg.rolledGradeId = egg.rolledGradeId
 		end
 		table.insert(copy, nextEgg)
 	end
@@ -284,12 +296,16 @@ local function copyCarryingCage(value: any): DataConfig.ProfileCarriedCage?
 	if type(value) ~= "table" then
 		return nil
 	end
-	return {
+	local carried: DataConfig.ProfileCarriedCage = {
 		uid = value.uid,
 		eggId = value.eggId,
 		acquiredAt = value.acquiredAt,
 		sourceFloor = value.sourceFloor,
 	}
+	if isRolledGradeId(value.rolledGradeId) then
+		carried.rolledGradeId = value.rolledGradeId
+	end
+	return carried
 end
 
 local function copyCageInventory(list: any): { DataConfig.ProfileStoredCage }
@@ -306,6 +322,9 @@ local function copyCageInventory(list: any): { DataConfig.ProfileStoredCage }
 			}
 			if type(cage.locked) == "boolean" then
 				stored.locked = cage.locked
+			end
+			if isRolledGradeId(cage.rolledGradeId) then
+				stored.rolledGradeId = cage.rolledGradeId
 			end
 			table.insert(copy, stored)
 		end
@@ -452,6 +471,7 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 			hatchSeconds: number,
 			monsterWeights: { WeightedRollRules.WeightedEntry },
 			gradeWeights: { WeightedRollRules.WeightedEntry },
+			gradeId: number,
 		},
 	} =
 		{}
@@ -463,6 +483,7 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 			hatchSeconds = numberField(row, "HatchSeconds"),
 			monsterWeights = parseWeights(row.MonsterWeights),
 			gradeWeights = parseWeights(row.MonsterGradeWeights),
+			gradeId = numberField(row, "GradeId"),
 		}
 		if row.NameKey == FOREST_EGG_KEY then
 			starterEggId = eggId
@@ -633,10 +654,11 @@ function IdleSessionDomain.placeEgg(
 	config: IdleConfig,
 	eggId: number,
 	eggUid: string,
-	now: number
+	now: number,
+	rolledGradeId: number?
 ): (boolean, DataConfig.PlayerProfile | string)
 	local placedOk, placedOrReason =
-		PenIdleRules.placeEgg(toPenState(profile), config.pen, eggId, eggUid, finiteTime(now))
+		PenIdleRules.placeEgg(toPenState(profile), config.pen, eggId, eggUid, finiteTime(now), rolledGradeId)
 	if not placedOk then
 		return false, failureReason(placedOrReason, "UnknownEgg")
 	end
@@ -655,14 +677,25 @@ function IdleSessionDomain.hatchEgg(
 	boolean,
 	DataConfig.PlayerProfile | string,
 	PenIdleRules.MonsterInstance?,
+	number?,
+	PenIdleRules.HatchDestination?,
 	number?
 )
 	local stamp = finiteTime(now)
 	local resolvedUid = eggUid
+	local resolvedEggId: number? = nil
 	if resolvedUid == nil then
 		for _, egg in profile.penEggs do
 			if PenIdleRules.canHatch(egg, stamp) then
 				resolvedUid = egg.uid
+				resolvedEggId = egg.eggId
+				break
+			end
+		end
+	else
+		for _, egg in profile.penEggs do
+			if egg.uid == resolvedUid then
+				resolvedEggId = egg.eggId
 				break
 			end
 		end
@@ -684,7 +717,16 @@ function IdleSessionDomain.hatchEgg(
 		return false, failureReason(hatchedOrReason, "NotReady"), nil, nil
 	end
 	local hatchedSlot = if type(slotIndex) == "number" then slotIndex else nil
-	return true, applyPen(profile, hatchedOrReason :: PenIdleRules.PenState), monster, hatchedSlot
+	local hatchedDestination: PenIdleRules.HatchDestination? = if resolvedDestination == "Pen"
+			or resolvedDestination == "Inventory"
+		then resolvedDestination
+		else nil
+	return true,
+		applyPen(profile, hatchedOrReason :: PenIdleRules.PenState),
+		monster,
+		hatchedSlot,
+		hatchedDestination,
+		resolvedEggId
 end
 
 function IdleSessionDomain.upgradePen(
@@ -838,19 +880,36 @@ function IdleSessionDomain.canEnablePvp(
 	return CageCarryRules.canEnablePvp(profile.carryingCage, profile.cageInventory, config.cageInventoryMaxSlots)
 end
 
+function IdleSessionDomain.rollCageGrade(eggId: number, config: IdleConfig, rng: () -> number): number
+	local eggCfg = config.pen.eggs[eggId]
+	if eggCfg == nil then
+		return 1
+	end
+	local weights = eggCfg.gradeWeights
+	if type(weights) == "table" and #weights > 0 then
+		local rolled = WeightedRollRules.roll(weights, rng)
+		if isRolledGradeId(rolled) then
+			return rolled
+		end
+		return CageCarryRules.resolveCageVisualGrade(nil, rolled)
+	end
+	return CageCarryRules.resolveCageVisualGrade(nil, eggCfg.gradeId)
+end
+
 function IdleSessionDomain.startCarryCage(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig,
 	uid: string,
 	eggId: number,
 	acquiredAt: number,
-	sourceFloor: number
+	sourceFloor: number,
+	rolledGradeId: number?
 ): (boolean, DataConfig.PlayerProfile | string)
 	if config.pen.eggs[eggId] == nil then
 		return false, "UnknownEgg"
 	end
 	local startedOk, carried, reason =
-		CageCarryRules.startCarry(profile.carryingCage, uid, eggId, acquiredAt, sourceFloor)
+		CageCarryRules.startCarry(profile.carryingCage, uid, eggId, acquiredAt, sourceFloor, rolledGradeId)
 	if not startedOk or carried == nil then
 		return false, failureReason(reason, "AlreadyCarryingCage")
 	end
@@ -868,8 +927,14 @@ function IdleSessionDomain.placeCarriedCageInPen(
 	if carried == nil then
 		return false, "NoCarriedCage"
 	end
-	local placedOk, placedOrReason =
-		PenIdleRules.placeEgg(toPenState(profile), config.pen, carried.eggId, carried.uid, finiteTime(now))
+	local placedOk, placedOrReason = PenIdleRules.placeEgg(
+		toPenState(profile),
+		config.pen,
+		carried.eggId,
+		carried.uid,
+		finiteTime(now),
+		carried.rolledGradeId
+	)
 	if not placedOk then
 		return false, failureReason(placedOrReason, "EggQueueFull")
 	end
@@ -903,8 +968,14 @@ function IdleSessionDomain.placeStoredCageInPen(
 	if not takenOk or taken == nil then
 		return false, failureReason(reason, "CageNotFound")
 	end
-	local placedOk, placedOrReason =
-		PenIdleRules.placeEgg(toPenState(profile), config.pen, taken.eggId, taken.uid, finiteTime(now))
+	local placedOk, placedOrReason = PenIdleRules.placeEgg(
+		toPenState(profile),
+		config.pen,
+		taken.eggId,
+		taken.uid,
+		finiteTime(now),
+		taken.rolledGradeId
+	)
 	if not placedOk then
 		return false, failureReason(placedOrReason, "EggQueueFull")
 	end

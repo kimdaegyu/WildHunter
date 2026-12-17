@@ -7,7 +7,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local DataConfig = require(script.Parent.Parent.Core.DataConfig)
+local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableLoader)
 local CheatRules = require(ReplicatedStorage.Shared.Rules.CheatRules)
 local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
@@ -23,6 +25,8 @@ export type CheatResult = {
 	deal: number?,
 	take: number?,
 	gold: number?,
+	floor: number?,
+	eggId: number?,
 }
 
 local started = false
@@ -32,6 +36,11 @@ local resultEvent: RemoteEvent? = nil
 local actionConnection: RBXScriptConnection? = nil
 local removingConnection: RBXScriptConnection? = nil
 local zeroStates: { [number]: CheatRules.ZeroDamageState } = {}
+local bossCageSources: {
+	floors: { [number]: CheatRules.BossCageFloor },
+	monsters: { [number]: CheatRules.BossCageMonster },
+}? =
+	nil
 
 local function ensureRemote(parent: Instance, name: string): RemoteEvent
 	local existing = parent:FindFirstChild(name)
@@ -127,6 +136,67 @@ local function runSetGold(player: Player, param1: unknown, param2: unknown): Che
 	return { cheatId = "SetGold", ok = true, code = "GoldSet", gold = profile.gold }
 end
 
+local function loadBossCageSources(): {
+	floors: { [number]: CheatRules.BossCageFloor },
+	monsters: { [number]: CheatRules.BossCageMonster },
+}
+	local cached = bossCageSources
+	if cached ~= nil then
+		return cached
+	end
+	local data = DungeonTableLoader.build({
+		consts = TableData.rows("ConstDataSheet"),
+		dungeons = TableData.rows("DungeonDataSheet"),
+		monsters = TableData.rows("MonsterDataSheet"),
+		bossParts = TableData.rows("BossPartDataSheet"),
+		bossPatterns = TableData.rows("BossPatternDataSheet"),
+		mobWeapons = TableData.rows("MobWeaponDataSheet"),
+	})
+	local floors: { [number]: CheatRules.BossCageFloor } = {}
+	for floor, cfg in data.floorsByNumber do
+		floors[floor] = { bossMonsterId = cfg.bossMonsterId }
+	end
+	local monsters: { [number]: CheatRules.BossCageMonster } = {}
+	for monsterId, monster in data.monstersById do
+		monsters[monsterId] = {
+			eggDropId = monster.eggDropId,
+			eggDropChance = monster.eggDropChance,
+		}
+	end
+	local loaded = { floors = floors, monsters = monsters }
+	bossCageSources = loaded
+	return loaded
+end
+
+local function runGrantBossCage(player: Player, param1: unknown, param2: unknown): CheatResult
+	local valid, reason, spec = CheatRules.parseGrantBossCage(param1, param2)
+	if not valid or spec == nil then
+		return { cheatId = "GrantBossCage", ok = false, code = reason or "InvalidParam" }
+	end
+	local sources = loadBossCageSources()
+	local grantOk, grantReason, grant = CheatRules.resolveBossCageGrant(spec.floor, sources.floors, sources.monsters)
+	if not grantOk or grant == nil then
+		return { cheatId = "GrantBossCage", ok = false, code = grantReason or "Failed" }
+	end
+	local profile = IdleLoopAdapter.getProfile(player.UserId)
+	if profile == nil then
+		return { cheatId = "GrantBossCage", ok = false, code = "Failed" }
+	end
+	if profile.carryingCage ~= nil then
+		return { cheatId = "GrantBossCage", ok = false, code = "AlreadyCarrying" }
+	end
+	if IdleLoopAdapter.startCarryCage(player.UserId, grant.eggId, grant.sourceFloor) ~= true then
+		return { cheatId = "GrantBossCage", ok = false, code = "Failed" }
+	end
+	return {
+		cheatId = "GrantBossCage",
+		ok = true,
+		code = "CageGranted",
+		floor = grant.sourceFloor,
+		eggId = grant.eggId,
+	}
+end
+
 local function runZeroDamage(player: Player, param1: unknown, param2: unknown): CheatResult
 	local valid, reason, spec = CheatRules.parseZeroDamage(param1, param2)
 	if not valid or spec == nil then
@@ -158,6 +228,8 @@ local function onCheatAction(player: Player, cheatId: unknown, param1: unknown, 
 			return runResetAccountData(player, param1, param2)
 		elseif def.id == "SetGold" then
 			return runSetGold(player, param1, param2)
+		elseif def.id == "GrantBossCage" then
+			return runGrantBossCage(player, param1, param2)
 		elseif def.id == "ZeroDamage" then
 			return runZeroDamage(player, param1, param2)
 		end
@@ -196,6 +268,7 @@ function CheatRuntimeAdapter.stop()
 		removingConnection = nil
 	end
 	table.clear(zeroStates)
+	bossCageSources = nil
 	started = false
 end
 
@@ -211,6 +284,7 @@ function CheatRuntimeAdapter.init()
 			ResetAccountData = 1.0,
 			ZeroDamage = 0.15,
 			SetGold = 0.25,
+			GrantBossCage = 0.4,
 		},
 		Capacity = 6,
 		RefillPerSecond = 3,

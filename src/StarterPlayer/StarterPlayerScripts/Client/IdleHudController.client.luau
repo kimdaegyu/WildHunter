@@ -23,6 +23,7 @@ local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRul
 local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local UITheme = require(script.Parent.UI.UITheme)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
+local GradeCard = require(script.Parent.UI.Components.GradeCard)
 local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local SoundManager = require(script.Parent.Systems.SoundManager)
@@ -61,19 +62,13 @@ type IdleSnapshot = {
 	pvpEnabled: boolean?,
 	offlineEarned: number?,
 	offlineElapsedSec: number?,
-	carryingCage: { uid: string, eggId: number, acquiredAt: number, sourceFloor: number }?,
+	carryingCage: { uid: string, eggId: number, acquiredAt: number, sourceFloor: number, rolledGradeId: number? }?,
 	cageInventory: { StoredCage }?,
 	cageInventoryMaxSlots: number?,
 	entryBlockReason: string?,
 	lastAction: string?,
 	actionOk: boolean?,
 	actionReason: string?,
-}
-
-type BagRow = {
-	host: Frame,
-	label: TextLabel,
-	place: PopButton.PopButtonHandle,
 }
 
 local textPrimary = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
@@ -126,10 +121,22 @@ end
 local masteryPercentPerPoint = readMasteryPercent()
 
 local cageNameKeys: { [number]: string } = {}
+local eggGradeById: { [number]: number } = {}
+local gradeNameKeys: { [number]: string } = {}
 for _, row in TableData.rows("EggDataSheet") do
 	local id = tonumber(row.Id)
 	if id ~= nil and row.NameKey ~= nil and row.NameKey ~= "" then
 		cageNameKeys[id] = row.NameKey
+	end
+	local gradeId = tonumber(row.GradeId)
+	if id ~= nil and gradeId ~= nil then
+		eggGradeById[id] = gradeId
+	end
+end
+for _, row in TableData.rows("GradeDataSheet") do
+	local id = tonumber(row.Id)
+	if id ~= nil and row.NameKey ~= nil and row.NameKey ~= "" then
+		gradeNameKeys[id] = row.NameKey
 	end
 end
 
@@ -335,8 +342,17 @@ local carryLabel = makeFitLabel(
 	Enum.Font.GothamBold,
 	Enum.TextXAlignment.Left
 )
-carryLabel.Position = UDim2.fromOffset(14, 0)
+carryLabel.Position = UDim2.fromOffset(64, 0)
+carryLabel.Size = UDim2.new(1, -422, 1, 0)
 carryLabel.TextWrapped = false
+local carrySlot = GradeCard.createSlot({
+	name = "CarryGrade",
+	parent = carryBody,
+	size = UDim2.fromOffset(44, 44),
+	gradeId = 1,
+})
+carrySlot.root.Position = UDim2.fromOffset(10, 9)
+carrySlot.root.ZIndex = 4
 
 local function sendCageAction(action: string, payload: { cageUid: string }?)
 	SoundManager.playCue("UiClick")
@@ -533,165 +549,7 @@ coinCorner.CornerRadius = UDim.new(1, 0)
 coinCorner.Parent = coinEmblem
 UITheme.applyStroke(coinEmblem, strokeDark, UIThemeTokens.STROKES.rim, 0)
 
-local bagModal = ModalShell.create({
-	name = "CageBag",
-	parent = root,
-	width = 760,
-	height = 560,
-	title = "",
-	onClose = function()
-		SoundManager.playCue("UiClose")
-	end,
-})
-
-local bagScroll = Instance.new("ScrollingFrame")
-bagScroll.Name = "StoredCages"
-bagScroll.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
-bagScroll.BorderSizePixel = 0
-bagScroll.Size = UDim2.fromScale(1, 1)
-bagScroll.CanvasSize = UDim2.new()
-bagScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-bagScroll.ScrollBarThickness = 8
-bagScroll.ScrollingDirection = Enum.ScrollingDirection.Y
-bagScroll.ZIndex = 3
-UITheme.applyCorner(bagScroll, UIThemeTokens.CORNERS.inset)
-bagScroll.Parent = bagModal.content
-
-local bagPadding = Instance.new("UIPadding")
-bagPadding.PaddingTop = UDim.new(0, 8)
-bagPadding.PaddingBottom = UDim.new(0, 8)
-bagPadding.PaddingLeft = UDim.new(0, 8)
-bagPadding.PaddingRight = UDim.new(0, 16)
-bagPadding.Parent = bagScroll
-
-local bagList = Instance.new("UIListLayout")
-bagList.Padding = UDim.new(0, 8)
-bagList.SortOrder = Enum.SortOrder.LayoutOrder
-bagList.Parent = bagScroll
-
-local bagRows: { [string]: BagRow } = {}
-
-local function removeBagRow(uid: string, row: BagRow)
-	row.place:destroy()
-	row.host:Destroy()
-	bagRows[uid] = nil
-end
-
-local function makeBagRow(uid: string): BagRow
-	local host = Instance.new("Frame")
-	host.Name = "StoredCage"
-	host.Size = UDim2.new(1, 0, 0, 68)
-	host.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
-	host.BorderSizePixel = 0
-	host.ZIndex = 3
-	UITheme.applyCorner(host, UIThemeTokens.CORNERS.card)
-	UITheme.applyStroke(host, strokeDark, UIThemeTokens.STROKES.outer, 0)
-	host.Parent = bagScroll
-
-	local label = makeFitLabel(
-		"CageName",
-		host,
-		UDim2.new(1, -206, 1, 0),
-		26,
-		20,
-		textPrimary,
-		Enum.Font.GothamBold,
-		Enum.TextXAlignment.Left
-	)
-	label.Position = UDim2.fromOffset(14, 0)
-	label.TextWrapped = true
-
-	local place = PopButton.create({
-		name = "PlaceStoredCage",
-		parent = host,
-		anchorPoint = Vector2.new(1, 0),
-		position = UDim2.new(1, -8, 0, 8),
-		size = UDim2.fromOffset(176, 46),
-		variant = "Primary",
-		maxTextSize = 24,
-		minTextSize = 20,
-		onActivated = function()
-			sendCageAction("PlaceStoredCage", { cageUid = uid })
-		end,
-	})
-	return { host = host, label = label, place = place }
-end
-
--- Cage bag sits directly under the mid-right Beasts button, and only while cages are stored.
-local penHud = ResponsiveUiRules.PEN_ROSTER_HUD
-local bagButton = PopButton.create({
-	name = "OpenCageBag",
-	parent = root,
-	anchorPoint = Vector2.new(1, 0),
-	position = UDim2.new(1, -LAYOUT.edgeMargin, penHud.anchorScaleY, penHud.buttonSize * 0.5 + LAYOUT.cageBagGap),
-	size = UDim2.fromOffset(LAYOUT.actionRailWidth, LAYOUT.actionRailHeight),
-	variant = "Action",
-	text = "",
-	maxTextSize = 28,
-	minTextSize = 16,
-	cornerRadius = UIThemeTokens.CORNERS.button,
-	onActivated = function()
-		if not bagModal:isOpen() then
-			bagModal:open()
-			SoundManager.playCue("UiOpen")
-		end
-	end,
-})
-bagButton.root.Visible = false
-bagButton.root.ZIndex = 6
-bagButton.button.TextTransparency = 1
-bagButton.button.AutoLocalize = false
-
-local bagFacePadding = bagButton.button:FindFirstChildOfClass("UIPadding")
-if bagFacePadding ~= nil and bagFacePadding:IsA("UIPadding") then
-	bagFacePadding.PaddingTop = UDim.new(0, 8)
-	bagFacePadding.PaddingBottom = UDim.new(0, 6)
-	bagFacePadding.PaddingLeft = UDim.new(0, 8)
-	bagFacePadding.PaddingRight = UDim.new(0, 8)
-end
-
-local bagMark = Instance.new("Frame")
-bagMark.Name = "CageMark"
-bagMark.AnchorPoint = Vector2.new(0.5, 0)
-bagMark.Position = UDim2.new(0.5, 0, 0, 2)
-bagMark.Size = UDim2.fromOffset(28, 18)
-bagMark.BackgroundTransparency = 1
-bagMark.BorderSizePixel = 0
-bagMark.Active = false
-bagMark.ZIndex = 4
-bagMark.Parent = bagButton.button
-for barIndex = 0, 2 do
-	local bar = Instance.new("Frame")
-	bar.Name = "Bar"
-	bar.Position = UDim2.fromOffset(0, barIndex * 7)
-	bar.Size = UDim2.new(1, 0, 0, 3)
-	bar.BackgroundColor3 = Color3.new(1, 1, 1)
-	bar.BorderSizePixel = 0
-	bar.Active = false
-	bar.ZIndex = 4
-	local barCorner = Instance.new("UICorner")
-	barCorner.CornerRadius = UDim.new(1, 0)
-	barCorner.Parent = bar
-	bar.Parent = bagMark
-end
-
-local bagCount = makeFitLabel(
-	"Count",
-	bagButton.button,
-	UDim2.new(1, 0, 0, 28),
-	28,
-	16,
-	Color3.new(1, 1, 1),
-	Enum.Font.GothamBlack,
-	Enum.TextXAlignment.Center
-)
-bagCount.AnchorPoint = Vector2.new(0.5, 1)
-bagCount.Position = UDim2.new(0.5, 0, 1, 0)
-bagCount.ZIndex = 5
-bagCount.Text = "0"
-
 local actionHandles: { PopButton.PopButtonHandle } = {
-	bagButton,
 	carryPlaceButton,
 	carryStoreButton,
 	offlineConfirm,
@@ -744,51 +602,6 @@ local function renderBanner()
 	end
 end
 
-local function renderCageBag(current: IdleSnapshot?)
-	local inventory = if current ~= nil and type(current.cageInventory) == "table" then current.cageInventory else {}
-	local present: { [string]: boolean } = {}
-	local placeText = Localization.getText(LocalizationKeys.Carry_Btn_PlacePen)
-	local count = 0
-	for _, cage in inventory do
-		if
-			type(cage) == "table"
-			and type(cage.uid) == "string"
-			and cage.uid ~= ""
-			and finite(cage.eggId, 0) > 0
-			and not present[cage.uid]
-		then
-			local uid = cage.uid
-			present[uid] = true
-			count += 1
-			local row = bagRows[uid]
-			if row == nil then
-				row = makeBagRow(uid)
-				bagRows[uid] = row
-			end
-			row.host.LayoutOrder = count
-			row.label.Text = cageName(cage.eggId)
-			row.place:setText(placeText)
-		end
-	end
-	for uid, row in bagRows do
-		if not present[uid] then
-			removeBagRow(uid, row)
-		end
-	end
-	local hasStoredCage = count > 0
-	local title = Localization.getText(LocalizationKeys.Carry_Bag_Title)
-	bagButton.root.Visible = hasStoredCage
-	bagCount.Text = tostring(count)
-	bagModal:setTitle(title)
-	bagModal:setBadge(Localization.getText(LocalizationKeys.Hud_EggQueue, nil, {
-		count = count,
-		max = if current ~= nil then finite(current.cageInventoryMaxSlots, count) else count,
-	}))
-	if not hasStoredCage and bagModal:isOpen() then
-		bagModal:close()
-	end
-end
-
 local function render()
 	local current = snapshot
 	local gold = if current ~= nil then finite(current.gold, 0) else 0
@@ -820,20 +633,28 @@ local function render()
 	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
 	carryBar.Visible = CageCarryRules.shouldShowCarryActionBar(carried, isInDungeon())
 	if carried ~= nil then
-		carryLabel.Text = Localization.getText(LocalizationKeys.Carry_Banner_Label, nil, {
-			name = cageName(finite(carried.eggId, 0)),
+		local eggId = finite(carried.eggId, 0)
+		local rolled = if type(carried.rolledGradeId) == "number" then carried.rolledGradeId else nil
+		local visual = CageCarryRules.resolveCageVisualGrade(rolled, eggGradeById[eggId])
+		UITheme.applySkin(carrySlot.root, UITheme.gradeSkinKey(visual))
+		local iconId = HudIconUtil.CageIconByGrade[visual]
+		if iconId ~= nil then
+			HudIconUtil.applyIcon(carrySlot.iconImage, iconId)
+		end
+		local gradeKey = gradeNameKeys[visual]
+		carryLabel.Text = Localization.getText(LocalizationKeys.Carry_Banner_LabelGraded, nil, {
+			grade = if gradeKey ~= nil then Localization.getText(gradeKey) else "",
+			name = cageName(eggId),
 		})
 		carryPlaceButton:setText(Localization.getText(LocalizationKeys.Carry_Btn_PlacePen))
 		carryStoreButton:setText(Localization.getText(LocalizationKeys.Carry_Btn_StoreBag))
 	end
-	renderCageBag(current)
 	renderBanner()
 	if offlineModal:isOpen() then
 		renderOfflineModal(current)
 	end
 	if player:GetAttribute("FullSafeModalOpen") == true then
 		statsRoot.Visible = false
-		bagButton.root.Visible = false
 		carryBar.Visible = false
 		banner.Visible = false
 		friendRow.Visible = false
@@ -936,9 +757,6 @@ track(player:GetAttributeChangedSignal("FriendCountInServer"):Connect(function()
 end))
 track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
 	if player:GetAttribute("FullSafeModalOpen") == true then
-		if bagModal:isOpen() then
-			bagModal:close()
-		end
 		if offlineModal:isOpen() then
 			offlineModal:close()
 		end
@@ -1058,10 +876,7 @@ local function cleanup()
 	for _, handle in actionHandles do
 		handle:destroy()
 	end
-	for uid, row in bagRows do
-		removeBagRow(uid, row)
-	end
-	bagModal:destroy()
+	carrySlot:destroy()
 	offlineModal:destroy()
 	canvas.destroy()
 end

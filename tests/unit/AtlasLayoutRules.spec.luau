@@ -59,11 +59,11 @@ return function(t: any)
 		assert.equal(AtlasLayoutRules.computeCell(ItemIconsSlots, {}, 99999), nil)
 	end)
 
-	t.test("maps HudIcons 9001 through 9050 onto slots 0 through 49", function()
+	t.test("maps HudIcons 9001 through 9056 onto slots 0 through 55", function()
 		assert.equal(HudIconsSlots.CellSize, 128)
 		assert.equal(HudIconsSlots.Grid, 8)
 		assert.equal(HudIconsSlots.Padding, 4)
-		for id = 9001, 9050 do
+		for id = 9001, 9056 do
 			local slotIndex = HudIconsSlots.Slots[id]
 			assert.equal(slotIndex, id - 9001)
 			local cell = AtlasLayoutRules.computeCell(HudIconsSlots, { [1] = 1 }, id)
@@ -76,7 +76,7 @@ return function(t: any)
 			end
 		end
 		assert.equal(AtlasLayoutRules.computeCell(HudIconsSlots, {}, 9000), nil)
-		assert.equal(AtlasLayoutRules.computeCell(HudIconsSlots, {}, 9051), nil)
+		assert.equal(AtlasLayoutRules.computeCell(HudIconsSlots, {}, 9057), nil)
 	end)
 
 	t.test("validates DataConfig default profile and rejects corrupted values", function()

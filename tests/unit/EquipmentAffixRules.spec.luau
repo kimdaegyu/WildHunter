@@ -267,15 +267,15 @@ return function(t: any)
 		assert.deepEqual(EquipmentAffixRules.getGradeProfile(4), {
 			gradeId = 4,
 			randomAffixCount = 2,
-			combatStagedPoints = 2,
-			productionStagedPoints = 2,
+			combatStagedPoints = 1,
+			productionStagedPoints = 1,
 			continuousGradeMult = 2.75,
 		})
 		assert.deepEqual(EquipmentAffixRules.getGradeProfile(5), {
 			gradeId = 5,
 			randomAffixCount = 3,
-			combatStagedPoints = 2,
-			productionStagedPoints = 2,
+			combatStagedPoints = 1,
+			productionStagedPoints = 1,
 			continuousGradeMult = 4.5,
 		})
 		assert.equal(EquipmentAffixRules.getGradeProfile(0).gradeId, 1)
@@ -353,8 +353,7 @@ return function(t: any)
 							end
 
 							if STAGED[entry.statKey] then
-								local expectedPoints = if gradeId >= 4 then 2 else 1
-								assert.equal(entry.value, expectedPoints)
+								assert.equal(entry.value, 1)
 							elseif entry.statKey == "CritRate" then
 								assert.truthy(entry.value >= 0.01 and entry.value <= 0.25)
 							else
@@ -413,15 +412,15 @@ return function(t: any)
 		assert.equal(legendaryWeapon[1].value, 69)
 		assert.equal(#legendaryWeapon, 3)
 		assert.near(findStat(legendaryWeapon, "CritRate").value, 0.035, 1e-6)
-		assert.equal(findStat(legendaryWeapon, "Focus").value, 2)
+		assert.equal(findStat(legendaryWeapon, "Focus").value, 1)
 		assert.equal(findStat(legendaryWeapon, "EnergyGain"), nil)
 
 		local mythicWeapon = roll("Weapon", 5, 1, zeroRng())
 		assert.equal(#mythicWeapon, 4)
 		assert.equal(mythicWeapon[1].value, 113)
 		assert.near(findStat(mythicWeapon, "CritRate").value, 0.04, 1e-6)
-		assert.equal(findStat(mythicWeapon, "Focus").value, 2)
-		assert.equal(findStat(mythicWeapon, "EnergyGain").value, 2)
+		assert.equal(findStat(mythicWeapon, "Focus").value, 1)
+		assert.equal(findStat(mythicWeapon, "EnergyGain").value, 1)
 
 		local hands = {}
 		local expectedHandsHp = { 75, 101, 139, 206, 338 }
@@ -433,15 +432,15 @@ return function(t: any)
 		end
 		assert.equal(#hands[5], 4)
 		assert.equal(findStat(hands[5], "Defense").value, 54)
-		assert.equal(findStat(hands[5], "Focus").value, 2)
-		assert.equal(findStat(hands[5], "SkillHealBonus").value, 2)
+		assert.equal(findStat(hands[5], "Focus").value, 1)
+		assert.equal(findStat(hands[5], "SkillHealBonus").value, 1)
 
 		local overridden = roll("Hands", 5, 1, zeroRng(), {
 			gradeStatMultById = { [5] = 2 },
 		})
 		assert.equal(overridden[1].statKey, "MaxHP")
 		assert.equal(overridden[1].value, 150)
-		assert.equal(findStat(overridden, "Focus").value, 2)
+		assert.equal(findStat(overridden, "Focus").value, 1)
 
 		local ignored = roll("Hands", 5, 1, zeroRng(), {
 			gradeStatMultById = { [5] = 0 / 0 },
@@ -491,13 +490,13 @@ return function(t: any)
 		assert.deepEqual(roll("Earring", 4, 1, zeroRng()), {
 			{ statKey = "AttackPower", value = 22, isFixed = true },
 			{ statKey = "CritRate", value = 0.035, isFixed = false },
-			{ statKey = "EnclosureGoldRate", value = 2, isFixed = false },
+			{ statKey = "EnclosureGoldRate", value = 1, isFixed = false },
 		})
 		assert.deepEqual(roll("Earring", 5, 1, zeroRng()), {
 			{ statKey = "AttackPower", value = 36, isFixed = true },
 			{ statKey = "CritRate", value = 0.04, isFixed = false },
-			{ statKey = "EnclosureGoldRate", value = 2, isFixed = false },
-			{ statKey = "DummyMasteryRate", value = 2, isFixed = false },
+			{ statKey = "EnclosureGoldRate", value = 1, isFixed = false },
+			{ statKey = "DummyMasteryRate", value = 1, isFixed = false },
 		})
 
 		local commonBoots = roll("Feet", 1, 1, zeroRng())
@@ -507,7 +506,7 @@ return function(t: any)
 		local legendaryBoots = roll("Feet", 4, 1, zeroRng())
 		assert.equal(legendaryBoots[1].statKey, "MaxHP")
 		assert.equal(legendaryBoots[1].value, 206)
-		assert.equal(findStat(legendaryBoots, "MoveSpeed").value, 2)
+		assert.equal(findStat(legendaryBoots, "MoveSpeed").value, 1)
 		assert.equal(roll("Feet", 5, 1, zeroRng())[1].value, 338)
 
 		local torsoCommon = roll("Torso", 1, 1, zeroRng())
@@ -546,8 +545,8 @@ return function(t: any)
 		mutated[1].value = 9
 		mutated[3].statKey = "Focus"
 		local fresh = EquipmentAffixRules.createCharmAffixes()
-		assert.equal(fresh[1].value, 2)
-		assert.equal(fresh[2].value, 2)
+		assert.equal(fresh[1].value, 1)
+		assert.equal(fresh[2].value, 1)
 		assert.equal(fresh[3].statKey, "MythicDropDouble")
 		assert.equal(fresh[3].value, 1)
 	end)

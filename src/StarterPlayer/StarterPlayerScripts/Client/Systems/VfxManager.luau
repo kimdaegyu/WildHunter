@@ -170,11 +170,11 @@ local PRESETS: { [string]: Preset } = {
 }
 
 local GRADE_COLORS: { Color3 } = {
-	Color3.fromRGB(190, 190, 190),
-	Color3.fromRGB(110, 220, 120),
-	Color3.fromRGB(90, 160, 255),
-	Color3.fromRGB(190, 110, 255),
-	Color3.fromRGB(255, 190, 60),
+	Color3.fromRGB(184, 192, 204), -- GradeDataSheet #B8C0CC
+	Color3.fromRGB(59, 130, 246), -- GradeDataSheet #3B82F6
+	Color3.fromRGB(168, 85, 247), -- GradeDataSheet #A855F7
+	Color3.fromRGB(245, 158, 11), -- GradeDataSheet #F59E0B
+	Color3.fromRGB(239, 68, 68), -- GradeDataSheet #EF4444
 }
 
 local TRAIL_COLORS: { [string]: Color3 } = {
