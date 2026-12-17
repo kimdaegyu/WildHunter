@@ -97,6 +97,11 @@ return function(t: any)
 		assert.truthy(DataConfig.check(migrated))
 	end)
 
+	t.test("starts a new hunter with one skill point", function()
+		assert.equal(DataConfig.default.skillPoints, 1)
+		assert.equal(DataConfig.check(DataConfig.default), true)
+	end)
+
 	t.test("migrates v1 through v5 and is idempotent on already-migrated data", function()
 		local legacy: any = freshProfile()
 		legacy.schemaVersion = 1

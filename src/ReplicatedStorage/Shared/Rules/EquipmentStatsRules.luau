@@ -65,6 +65,9 @@ export type TotalStatsInput = {
 	gradeStatMultById: { [number]: number },
 	armorSets: { [number]: ArmorSetConfig },
 	skillDamageMult: number?,
+	skillHpMult: number?,
+	skillDamagePctAdd: number?,
+	skillHpPctAdd: number?,
 	skillCriRateAdd: number?,
 	masteryDamageMult: number?,
 	baseCritRate: number?,
@@ -352,12 +355,23 @@ function EquipmentStatsRules.computeTotalStats(input: TotalStatsInput): TotalSta
 		criRate = critCap
 	end
 
-	local skillMult = optionalMultiplier(input.skillDamageMult)
 	local masteryMult = optionalMultiplier(input.masteryDamageMult)
-	local damage = BigNumberRules.mul(aggregated.attackPower, 1 + bonuses.damagePct)
-	damage = BigNumberRules.mul(damage, skillMult)
+	local damage: number
+	if isFiniteNumber(input.skillDamagePctAdd) then
+		local damageScale = math.max(0, 1 + bonuses.damagePct + (input.skillDamagePctAdd :: number))
+		damage = BigNumberRules.mul(aggregated.attackPower, damageScale)
+	else
+		local skillMult = optionalMultiplier(input.skillDamageMult)
+		damage = BigNumberRules.mul(aggregated.attackPower, 1 + bonuses.damagePct)
+		damage = BigNumberRules.mul(damage, skillMult)
+	end
 	damage = BigNumberRules.mul(damage, masteryMult)
-	local hpScale = aggregated.maxHP * (1 + bonuses.hpPct)
+	local hpScale: number
+	if isFiniteNumber(input.skillHpPctAdd) then
+		hpScale = aggregated.maxHP * math.max(0, 1 + bonuses.hpPct + (input.skillHpPctAdd :: number))
+	else
+		hpScale = aggregated.maxHP * (1 + bonuses.hpPct) * optionalMultiplier(input.skillHpMult)
+	end
 	local hp = math.floor(hpScale + 0.5)
 	if not isFiniteNumber(hp) or hp < 0 then
 		hp = 0

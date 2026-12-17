@@ -16,7 +16,7 @@ local EquipmentUiRules = {}
 
 export type StageBadgeStatus = "Inactive" | "Growing" | "Max" | "Excess"
 export type AffixDisplayKind = "Fixed" | "RandomContinuous" | "Staged"
-export type SkillBranchId = "Skill1" | "Skill2" | "Utility"
+export type SkillBranchId = "Core" | "Skill1" | "Skill2" | "Utility"
 export type GearCategory = "Weapon" | "Armor" | "Accessory"
 
 export type ShieldHudState = {
@@ -1068,6 +1068,9 @@ function EquipmentUiRules.pickBestLoadoutUids(
 end
 
 function EquipmentUiRules.classifySkillBranch(statType: string): SkillBranchId
+	if statType == "BaseDamagePct" or statType == "BaseHPPct" then
+		return "Core"
+	end
 	if
 		statType == "Skill1Unlock"
 		or statType == "Skill1MoveDistPct"

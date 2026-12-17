@@ -10,18 +10,17 @@ local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
 local MOVE_SLOTS = { "Normal1", "Normal2", "Normal3", "Charge1", "Charge2", "Special", "Skill1", "Skill2" }
 local WEAPON_TYPES = { "Greatsword", "Hammer", "DualBlades", "Staff" }
 local STAT_TYPES = {
-	Skill1Unlock = true,
+	BaseDamagePct = true,
+	BaseHPPct = true,
 	Skill1MoveDistPct = true,
 	Skill1CooldownReducePct = true,
 	Skill1DamagePct = true,
-	Skill2Unlock = true,
 	Skill2RangePct = true,
 	Skill2CooldownReducePct = true,
 	Skill2DamagePct = true,
 	DodgeCooldownReducePct = true,
 	PartBreakPct = true,
 	StunPct = true,
-	MagicFindPct = true,
 }
 local EQUIPMENT_STATS = {
 	AttackPower = true,
@@ -162,7 +161,7 @@ return function(t: any)
 	t.test("loads four weapons, 33 moves, and M2 combat constants", function()
 		assert.equal(#data.weaponRows, 4)
 		assert.equal(#data.moveRows, 33)
-		assert.equal(#data.skillRows, 12)
+		assert.equal(#data.skillRows, 13)
 		for _, weaponType in WEAPON_TYPES do
 			assert.truthy(data.weapons[weaponType] ~= nil, weaponType)
 			local slots = data.movesByWeapon[weaponType]
@@ -209,35 +208,49 @@ return function(t: any)
 			assert.truthy(STAT_TYPES[node.statType] == true, node.statType)
 			assert.equal(EQUIPMENT_STATS[node.statType], nil)
 		end
-		assert.equal(nodeCount, 12)
+		assert.equal(nodeCount, 13)
+		local totalRanks = 0
+		for _, node in data.nodes do
+			assert.equal(node.maxRank, 10)
+			assert.equal(node.prereqNodeId, 0)
+			totalRanks += node.maxRank
+		end
+		assert.equal(totalRanks, 130)
 		local low, lowReason =
-			SkillTreeRules.canUpgrade({ hunterLevel = 1, skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 1)
+			SkillTreeRules.canUpgrade({ hunterLevel = 4, skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 4)
 		assert.falsy(low)
 		assert.equal(lowReason, "HunterLevelTooLow")
-		local blocked, reason =
-			SkillTreeRules.canUpgrade({ hunterLevel = 2, skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 2)
-		assert.falsy(blocked)
-		assert.equal(reason, "MissingPrerequisite")
 		local bought, ranked =
-			SkillTreeRules.upgrade({ hunterLevel = 2, skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 1)
+			SkillTreeRules.upgrade({ hunterLevel = 5, skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 4)
 		assert.truthy(bought)
-		local unlocked = SkillTreeRules.computeModifiers(ranked.ranks, data.nodes, "Greatsword")
-		local staff = SkillTreeRules.computeModifiers(ranked.ranks, data.nodes, "Staff")
-		assert.equal(unlocked.skill1Unlocked, true)
-		assert.equal(staff.skill1Unlocked, true)
-		assert.equal(unlocked.attackSpeedMult, 1)
-		assert.equal(unlocked.damageMult, 1)
-		assert.equal(unlocked.criRateAdd, 0)
+		local at4 = SkillTreeRules.computeModifiers({}, data.nodes, "Greatsword", 4)
+		local at5 = SkillTreeRules.computeModifiers({}, data.nodes, "Greatsword", 5)
+		local at9 = SkillTreeRules.computeModifiers({}, data.nodes, "Staff", 9)
+		local at10 = SkillTreeRules.computeModifiers(ranked.ranks, data.nodes, "Greatsword", 10)
+		assert.equal(at4.skill1Unlocked, false)
+		assert.equal(at4.skill2Unlocked, false)
+		assert.equal(at5.skill1Unlocked, true)
+		assert.equal(at5.skill2Unlocked, false)
+		assert.equal(at9.skill2Unlocked, false)
+		assert.equal(at10.skill1Unlocked, true)
+		assert.equal(at10.skill2Unlocked, true)
+		assert.equal(at10.attackSpeedMult, 1)
+		assert.equal(at10.magicFindBonus, 0)
+		assert.equal(at10.criRateAdd, 0)
 		local maxed = {}
 		for id, node in data.nodes do
 			maxed[id] = node.maxRank
 		end
-		local full = SkillTreeRules.computeModifiers(maxed, data.nodes, "DualBlades")
+		local full = SkillTreeRules.computeModifiers(maxed, data.nodes, "DualBlades", 99)
 		assert.equal(full.attackSpeedMult, 1)
 		assert.equal(full.chargeTimeMult, 1)
-		assert.equal(full.damageMult, 1)
+		assert.near(full.damageMult, 1.35, 1e-9)
+		assert.near(full.hpMult, 1.35, 1e-9)
+		assert.near(full.baseDamagePct, 0.35, 1e-9)
+		assert.near(full.baseHpPct, 0.35, 1e-9)
 		assert.equal(full.criRateAdd, 0)
 		assert.equal(full.gaugeGainMult, 1)
+		assert.equal(full.magicFindBonus, 0)
 		assert.truthy(full.skill1CooldownMult >= 0.65)
 		assert.truthy(full.skill1MoveDistMult <= 1.35)
 		assert.truthy(full.skill2RangeMult <= 1.30)

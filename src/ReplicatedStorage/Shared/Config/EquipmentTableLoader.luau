@@ -148,18 +148,23 @@ local SKILL_SCOPES: { [string]: boolean } = {
 }
 
 local SKILL_STATS: { [string]: boolean } = {
-	Skill1Unlock = true,
+	BaseDamagePct = true,
+	BaseHPPct = true,
 	Skill1MoveDistPct = true,
 	Skill1CooldownReducePct = true,
 	Skill1DamagePct = true,
-	Skill2Unlock = true,
 	Skill2RangePct = true,
 	Skill2CooldownReducePct = true,
 	Skill2DamagePct = true,
 	DodgeCooldownReducePct = true,
 	PartBreakPct = true,
 	StunPct = true,
-	MagicFindPct = true,
+}
+
+local NODE_SHAPES: { [string]: boolean } = {
+	Circle = true,
+	Square = true,
+	Diamond = true,
 }
 
 local COST_TYPES: { [string]: boolean } = {
@@ -279,6 +284,21 @@ local function readOptionalFinite(row: { [string]: string }, key: string, defaul
 		return default
 	end
 	return readFinite(row, key)
+end
+
+local function readNodeShape(row: { [string]: string }): string?
+	local raw = row.NodeShape
+	if type(raw) ~= "string" or raw == "" then
+		return "Circle"
+	end
+	local trimmed = string.match(raw, "^%s*(.-)%s*$") or raw
+	if trimmed == "" then
+		return "Circle"
+	end
+	if NODE_SHAPES[trimmed] == true then
+		return trimmed
+	end
+	return nil
 end
 
 local function nonEmpty(value: any): string?
@@ -566,6 +586,11 @@ local function parseSkillNode(row: { [string]: string }): SkillNodeCatalogEntry?
 	local unlockHunterLv = readOptionalPositiveInt(row, "UnlockHunterLv", 1)
 	local baseCost = readNonNegative(row, "BaseCost")
 	local costGrowth = readFinite(row, "CostGrowth")
+	local tier = readOptionalPositiveInt(row, "Tier", 1)
+	local nodeShape = readNodeShape(row)
+	local posX = readOptionalFinite(row, "PosX", 0.5)
+	local posY = readOptionalFinite(row, "PosY", 0.5)
+	local iconId = readOptionalPositiveInt(row, "IconId", 9004)
 	if
 		id == nil
 		or valuePerRank == nil
@@ -574,6 +599,11 @@ local function parseSkillNode(row: { [string]: string }): SkillNodeCatalogEntry?
 		or unlockHunterLv == nil
 		or baseCost == nil
 		or costGrowth == nil
+		or tier == nil
+		or nodeShape == nil
+		or posX == nil
+		or posY == nil
+		or iconId == nil
 	then
 		return nil
 	end
@@ -589,6 +619,11 @@ local function parseSkillNode(row: { [string]: string }): SkillNodeCatalogEntry?
 		costType = costType :: "Gold" | "SkillPoint",
 		baseCost = baseCost,
 		costGrowth = costGrowth,
+		tier = tier,
+		nodeShape = nodeShape :: SkillTreeRules.NodeShape,
+		posX = math.clamp(posX, 0, 1),
+		posY = math.clamp(posY, 0, 1),
+		iconId = iconId,
 	}
 end
 

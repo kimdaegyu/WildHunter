@@ -23,6 +23,7 @@ local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationC
 local BossHitboxRules = require(ReplicatedStorage.Shared.Rules.BossHitboxRules)
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
+local SkillTreeRules = require(ReplicatedStorage.Shared.Rules.SkillTreeRules)
 local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
@@ -2278,10 +2279,10 @@ end
 
 function Hud.lockLevel(inputType: CombatActionFSM.InputType): number?
 	if inputType == "Skill1" and player:GetAttribute("Skill1Unlocked") == false then
-		return 2
+		return SkillTreeRules.SKILL1_UNLOCK_LEVEL
 	end
 	if inputType == "Skill2" and player:GetAttribute("Skill2Unlocked") == false then
-		return 4
+		return SkillTreeRules.SKILL2_UNLOCK_LEVEL
 	end
 	return nil
 end

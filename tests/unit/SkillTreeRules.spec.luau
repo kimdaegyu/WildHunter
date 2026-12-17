@@ -258,7 +258,7 @@ return function(t: any)
 		assert.near(mods.skill1DamageMult, 1.50)
 		assert.near(mods.partBreakMult, 1.40)
 		assert.near(mods.stunMult, 1.40)
-		assert.near(mods.magicFindBonus, 0.50)
+		assert.equal(mods.magicFindBonus, 0)
 		assert.equal(mods.attackSpeedMult, 1)
 		assert.equal(mods.chargeTimeMult, 1)
 		assert.equal(mods.damageMult, 1)
@@ -289,5 +289,113 @@ return function(t: any)
 		assert.equal(mods.partBreakMult, 1)
 		assert.equal(mods.stunMult, 1)
 		assert.equal(mods.magicFindBonus, 0)
+		assert.equal(mods.hpMult, 1)
+		assert.equal(mods.baseDamagePct, 0)
+		assert.equal(mods.baseHpPct, 0)
+	end)
+
+	t.test("auto-unlocks skill 1 at level 5 and skill 2 at level 10", function()
+		assert.equal(SkillTreeRules.SKILL1_UNLOCK_LEVEL, 5)
+		assert.equal(SkillTreeRules.SKILL2_UNLOCK_LEVEL, 10)
+		local nodes = {
+			[13] = node(13, "All", "BaseDamagePct", 0.01, 10, 0, "SkillPoint", 1, 1, 1),
+			[15] = node(15, "All", "BaseDamagePct", 0.025, 10, 0, "SkillPoint", 1, 1, 35),
+			[14] = node(14, "All", "BaseHPPct", 0.01, 10, 0, "SkillPoint", 1, 1, 1),
+			[16] = node(16, "All", "BaseHPPct", 0.025, 10, 0, "SkillPoint", 1, 1, 35),
+		}
+		local below = SkillTreeRules.computeModifiers({}, nodes, "Greatsword", 4)
+		assert.equal(below.skill1Unlocked, false)
+		assert.equal(below.skill2Unlocked, false)
+		assert.equal(below.damageMult, 1)
+		local skill1 = SkillTreeRules.computeModifiers({}, nodes, "Staff", 5)
+		assert.equal(skill1.skill1Unlocked, true)
+		assert.equal(skill1.skill2Unlocked, false)
+		local skill2 =
+			SkillTreeRules.computeModifiers({ [13] = 10, [15] = 10, [14] = 10, [16] = 10 }, nodes, "Hammer", 10)
+		assert.equal(skill2.skill1Unlocked, true)
+		assert.equal(skill2.skill2Unlocked, true)
+		assert.near(skill2.baseDamagePct, 0.35, 1e-9)
+		assert.near(skill2.baseHpPct, 0.35, 1e-9)
+		assert.near(skill2.damageMult, 1.35, 1e-9)
+		assert.near(skill2.hpMult, 1.35, 1e-9)
+		assert.equal(skill2.magicFindBonus, 0)
+		local legacy = SkillTreeRules.computeModifiers({ [1] = 1 }, starterNodes(), "DualBlades")
+		assert.equal(legacy.skill1Unlocked, true)
+		assert.equal(legacy.skill2Unlocked, false)
+	end)
+
+	t.test("reconciles deleted nodes, clamps ranks, and refunds points to the earned total", function()
+		local nodes = {
+			[4] = node(4, "All", "Skill1DamagePct", 0.06, 10, 0, "SkillPoint", 1, 1, 5),
+			[13] = node(13, "All", "BaseDamagePct", 0.01, 10, 0, "SkillPoint", 1, 1, 1),
+			[16] = node(16, "All", "BaseHPPct", 0.025, 10, 0, "SkillPoint", 1, 1, 35),
+		}
+		local reconciled = SkillTreeRules.reconcileRanks({
+			[1] = 1,
+			[5] = 1,
+			[12] = 3,
+			[13] = 12,
+			[4] = 2,
+			[16] = 10,
+			[9] = 0,
+		}, nodes, 10, 10)
+		assert.equal(reconciled.changed, true)
+		assert.equal(reconciled.ranks[1], nil)
+		assert.equal(reconciled.ranks[5], nil)
+		assert.equal(reconciled.ranks[12], nil)
+		assert.equal(reconciled.ranks[16], nil)
+		assert.equal(reconciled.ranks[13], 8)
+		assert.equal(reconciled.ranks[4], 2)
+		assert.equal(reconciled.spentPoints, 10)
+		assert.equal(reconciled.remainingPoints, 0)
+		assert.equal(reconciled.spentPoints + reconciled.remainingPoints, 10)
+	end)
+
+	t.test("rejects illegal snapshots and resets every rank", function()
+		local nodes = {
+			[2] = node(2, "All", "Skill1MoveDistPct", 0.035, 10, 13, "SkillPoint", 1, 1, 5),
+			[13] = node(13, "All", "BaseDamagePct", 0.01, 10, 0, "SkillPoint", 1, 1, 1),
+		}
+		local payloadOk, payloadReason = SkillTreeRules.applySnapshot(5, 5, nodes, nil :: any)
+		assert.equal(payloadOk, false)
+		assert.equal(payloadReason, "InvalidPayload")
+		local unknownOk, unknownReason = SkillTreeRules.applySnapshot(5, 5, nodes, { [1] = 1 })
+		assert.equal(unknownOk, false)
+		assert.equal(unknownReason, "UnknownNode")
+		local negativeOk, negativeReason = SkillTreeRules.applySnapshot(5, 5, nodes, { [13] = -1 })
+		assert.equal(negativeOk, false)
+		assert.equal(negativeReason, "InvalidRank")
+		local floatOk, floatReason = SkillTreeRules.applySnapshot(5, 5, nodes, { [13] = 1.5 })
+		assert.equal(floatOk, false)
+		assert.equal(floatReason, "InvalidRank")
+		local nanOk, nanReason = SkillTreeRules.applySnapshot(5, 5, nodes, { [13] = 0 / 0 })
+		assert.equal(nanOk, false)
+		assert.equal(nanReason, "InvalidRank")
+		local infOk, infReason = SkillTreeRules.applySnapshot(5, 5, nodes, { [13] = math.huge })
+		assert.equal(infOk, false)
+		assert.equal(infReason, "InvalidRank")
+		local levelOk, levelReason = SkillTreeRules.applySnapshot(4, 4, nodes, { [2] = 1, [13] = 1 })
+		assert.equal(levelOk, false)
+		assert.equal(levelReason, "HunterLevelTooLow")
+		local maxOk, maxReason = SkillTreeRules.applySnapshot(5, 20, nodes, { [13] = 11 })
+		assert.equal(maxOk, false)
+		assert.equal(maxReason, "MaxRank")
+		local prereqOk, prereqReason = SkillTreeRules.applySnapshot(5, 5, nodes, { [2] = 1 })
+		assert.equal(prereqOk, false)
+		assert.equal(prereqReason, "MissingPrerequisite")
+		local pointsOk, pointsReason = SkillTreeRules.applySnapshot(5, 5, nodes, { [13] = 6 })
+		assert.equal(pointsOk, false)
+		assert.equal(pointsReason, "InsufficientSkillPoints")
+		local appliedOk, applied = SkillTreeRules.applySnapshot(5, 5, nodes, { [13] = 2, [2] = 0 })
+		assert.equal(appliedOk, true)
+		assert.equal(applied.ranks[13], 2)
+		assert.equal(applied.ranks[2], nil)
+		assert.equal(applied.spentPoints, 2)
+		assert.equal(applied.remainingPoints, 3)
+		local reset = SkillTreeRules.resetRanks(5)
+		assert.equal(next(reset.ranks), nil)
+		assert.equal(reset.spentPoints, 0)
+		assert.equal(reset.remainingPoints, 5)
+		assert.equal(reset.changed, true)
 	end)
 end

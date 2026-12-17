@@ -100,6 +100,33 @@ return function(t: any)
 		assert.equal(capped.state.hunterExp, 45)
 	end)
 
+	t.test("sums earned skill points from level 1 through the floored hunter level", function()
+		local levels = {}
+		for level = 1, 99 do
+			levels[level] = row(level, 10, 10, 1, 1)
+		end
+		assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(1, levels), 1)
+		assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(5, levels), 5)
+		assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(99, levels), 99)
+		assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(0, levels), 1)
+		assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(2.9, levels), 2)
+		assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(0 / 0, levels), 1)
+
+		local gapped = {
+			[1] = row(1, 10, 10, 1, 4),
+			[2] = row(2, 10, 10, 1, 0 / 0),
+			[3] = row(3, 10, 10, 1, 9),
+		}
+		assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(3, gapped), 4)
+
+		local missing = {
+			[1] = row(1, 10, 10, 1, 2),
+			[2] = row(2, 10, 10, 1, 3),
+			[4] = row(4, 10, 10, 1, 8),
+		}
+		assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(4, missing), 5)
+	end)
+
 	t.test("reads base stats and falls back to level 1", function()
 		local levels = curve()
 		local hp, damage = HunterLevelRules.getBaseStats(4, levels)

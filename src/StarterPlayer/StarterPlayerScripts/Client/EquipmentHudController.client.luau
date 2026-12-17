@@ -20,8 +20,9 @@ local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local CraftingRules = require(ReplicatedStorage.Shared.Rules.CraftingRules)
 local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
-local SkillTreeRules = require(ReplicatedStorage.Shared.Rules.SkillTreeRules)
+local SkillTreeUiRules = require(ReplicatedStorage.Shared.Rules.SkillTreeUiRules)
 local UITheme = require(script.Parent.UI.UITheme)
+local SkillTreeView = require(script.Parent.UI.SkillTreeView)
 local GradeCard = require(script.Parent.UI.Components.GradeCard)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local SoundManager = require(script.Parent.Systems.SoundManager)
@@ -61,21 +62,6 @@ local STAT_NAME_KEYS: { [string]: string } = {
 	EnclosureGoldRate = LocalizationKeys.Stat_EnclosureGoldRate,
 	DummyMasteryRate = LocalizationKeys.Stat_DummyMasteryRate,
 	MythicDropDouble = LocalizationKeys.Stat_MythicDropDouble,
-}
-
-local SKILL_STAT_KEYS: { [string]: string } = {
-	Skill1Unlock = LocalizationKeys.SkillStat_Skill1Unlock,
-	Skill1MoveDistPct = LocalizationKeys.SkillStat_Skill1MoveDistPct,
-	Skill1CooldownReducePct = LocalizationKeys.SkillStat_Skill1CooldownReducePct,
-	Skill1DamagePct = LocalizationKeys.SkillStat_Skill1DamagePct,
-	Skill2Unlock = LocalizationKeys.SkillStat_Skill2Unlock,
-	Skill2RangePct = LocalizationKeys.SkillStat_Skill2RangePct,
-	Skill2CooldownReducePct = LocalizationKeys.SkillStat_Skill2CooldownReducePct,
-	Skill2DamagePct = LocalizationKeys.SkillStat_Skill2DamagePct,
-	DodgeCooldownReducePct = LocalizationKeys.SkillStat_DodgeCooldownReducePct,
-	PartBreakPct = LocalizationKeys.SkillStat_PartBreakPct,
-	StunPct = LocalizationKeys.SkillStat_StunPct,
-	MagicFindPct = LocalizationKeys.SkillStat_MagicFindPct,
 }
 
 type TabId = "Gear" | "Craft" | "Skills"
@@ -182,6 +168,7 @@ type SyncView = {
 	crafted: CraftedView?,
 	dismantleResult: DismantleView?,
 	inventoryFull: boolean,
+	refundedSkillPoints: number?,
 }
 
 type TextArgs = { [string]: string | number }
@@ -222,7 +209,7 @@ local catalog = EquipmentTableLoader.build({
 	hunterLevels = TableData.rows("HunterLevelDataSheet"),
 	items = TableData.rows("ItemDataSheet"),
 })
-local skillNodes = catalog.skillNodesById :: { [number]: SkillTreeRules.SkillNodeConfig }
+local skillNodes = catalog.skillNodesById
 
 local gradeNameKeys: { [number]: string } = {}
 for _, row in TableData.rows("GradeDataSheet") do
@@ -583,6 +570,12 @@ do
 			crafted = crafted,
 			dismantleResult = readDismantle(body.dismantleResult),
 			inventoryFull = body.inventoryFull == true,
+			refundedSkillPoints = if type(body.refundedSkillPoints) == "number"
+					and body.refundedSkillPoints == body.refundedSkillPoints
+					and body.refundedSkillPoints > -math.huge
+					and body.refundedSkillPoints < math.huge
+				then body.refundedSkillPoints
+				else nil,
 		}
 	end
 end
@@ -628,6 +621,8 @@ local function errorKey(reason: string?): string
 		return LocalizationKeys.Equip_Err_NoSkillPoints
 	elseif reason == "MissingPrerequisite" then
 		return LocalizationKeys.Equip_Err_Prereq
+	elseif reason == "InDungeon" then
+		return LocalizationKeys.SkillUi_Err_InDungeon
 	end
 	return LocalizationKeys.Equip_Err_ActionFailed
 end
@@ -788,16 +783,6 @@ local function accessoryStat(accessory: OwnedAccessory): string
 	})
 end
 
-local function skillEffect(node: SkillTreeRules.SkillNodeConfig, rank: number): string
-	local key = SKILL_STAT_KEYS[node.statType]
-	if key == nil then
-		return ""
-	end
-	return tr(key, {
-		pct = formatPct(node.valuePerRank * math.max(1, rank)),
-	})
-end
-
 local function matLine(materials: { [number]: number }, costs: { CraftingRules.MaterialCost }): string
 	local parts: { string } = {}
 	for _, cost in costs do
@@ -878,6 +863,8 @@ local COLOR = {
 }
 
 local modalOpen = false
+local skillTreeView: SkillTreeView.SkillTreeViewHandle? = nil
+local skillPointBadge: Frame? = nil
 
 local rail = Instance.new("Frame")
 rail.Name = "LeftMenuRail"
@@ -1028,6 +1015,12 @@ local function computeShellLayout(): ResponsiveUiRules.FullSafeModalLayout
 	)
 end
 
+-- The Skills board switches to its phone layout by physical screen size, never by input mode: InputMode reports
+-- "Touch" on touchscreen laptops and after Studio's device emulator, which put 1080p PCs into the phone layout.
+local function isCompactSkillLayout(): boolean
+	return canvas.getMetrics().isCompact == true
+end
+
 local shellLayout = computeShellLayout()
 
 local backdrop = Instance.new("Frame")
@@ -1090,6 +1083,72 @@ tabLayout.Parent = tabHost
 
 local capacityLabel = makePill(shellHeader, "CapacityPill", HudIconUtil.Ids.UiBag, 190, 76)
 local goldLabel = makePill(shellHeader, "GoldPill", HudIconUtil.Ids.Gold, 200, 276)
+
+-- Skills tab header: `Lv. X` + `SP: free / total` replace the Gold / Bag pills while the tab is active.
+local skillHeader: {
+	levelPill: GuiObject,
+	levelLabel: TextLabel,
+	spPill: GuiObject,
+	spLabel: TextLabel,
+	refresh: () -> (),
+	enter: () -> (),
+} =
+	{} :: any
+do
+	local spLabel = makePill(shellHeader, "SkillSpPill", HudIconUtil.Ids.Gold, 230, 76)
+	local levelLabel = makePill(shellHeader, "SkillLevelPill", 0, 132, 316)
+	spLabel.TextColor3 = UITheme.color("#FDE047")
+	levelLabel.TextColor3 = UITheme.color("#F8FAFC")
+	levelLabel.TextXAlignment = Enum.TextXAlignment.Center
+	levelLabel.Position = UDim2.fromOffset(10, 0)
+	levelLabel.Size = UDim2.new(1, -20, 1, 0)
+	local levelPill = levelLabel.Parent :: GuiObject
+	local levelIcon = levelPill:FindFirstChild("Icon")
+	if levelIcon ~= nil and levelIcon:IsA("GuiObject") then
+		levelIcon.Visible = false
+	end
+	local spPill = spLabel.Parent :: GuiObject
+	levelPill.Visible = false
+	spPill.Visible = false
+	skillHeader.levelPill = levelPill
+	skillHeader.levelLabel = levelLabel
+	skillHeader.spPill = spPill
+	skillHeader.spLabel = spLabel
+
+	skillHeader.refresh = function()
+		local onSkills = activeTab == "Skills"
+		levelPill.Visible = onSkills
+		spPill.Visible = onSkills
+		local bagPill = capacityLabel.Parent :: GuiObject
+		local goldPill = goldLabel.Parent :: GuiObject
+		bagPill.Visible = not onSkills
+		goldPill.Visible = not onSkills
+		if not onSkills then
+			return
+		end
+		local level = latest.hunterLevel
+		local free = latest.skillPoints
+		local total = latest.skillPoints
+		local tree = skillTreeView
+		if tree ~= nil then
+			level, free, total = tree:getSummary()
+		end
+		levelLabel.Text = tr(LocalizationKeys.Equip_Req_Level, { level = level })
+		spLabel.Text = tr(LocalizationKeys.SkillUi_SpSummary, { free = free, total = total })
+	end
+
+	-- Called whenever the Skills tab becomes active: re-pick PC vs phone layout and pull a fresh server snapshot
+	-- if the cached one still looks un-reconciled (no SP and nothing invested).
+	skillHeader.enter = function()
+		local tree = skillTreeView
+		if tree ~= nil then
+			tree:setLayoutMode(isCompactSkillLayout())
+		end
+		if latest.skillPoints <= 0 and next(latest.skillRanks) == nil then
+			actionRemote:FireServer("RequestSync")
+		end
+	end
+end
 
 local shellBody = Instance.new("Frame")
 shellBody.Name = "Body"
@@ -1494,9 +1553,6 @@ skillPage.Visible = false
 skillPage.Active = false
 skillPage.Parent = pages
 
-local skillScroll = makeScroll(skillPage, "Nodes", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1))
-addList(skillScroll, 8)
-
 local function pointInside(gui: GuiObject, x: number, y: number): boolean
 	local origin = gui.AbsolutePosition
 	local size = gui.AbsoluteSize
@@ -1583,9 +1639,28 @@ local modal = {
 		end
 	end,
 	close = function(_self: any)
-		if modalOpen then
-			setModalOpen(false)
-			SoundManager.playCue("UiClose")
+		if not modalOpen then
+			return
+		end
+		local tree = skillTreeView
+		if activeTab == "Skills" and tree ~= nil and tree:isDirty() then
+			tree:requestDiscardConfirm(function()
+				if modalOpen then
+					setModalOpen(false)
+					SoundManager.playCue("UiClose")
+				end
+			end)
+			return
+		end
+		setModalOpen(false)
+		SoundManager.playCue("UiClose")
+	end,
+	confirmIfSkillDirty = function(_self: any, proceed: () -> ())
+		local tree = skillTreeView
+		if activeTab == "Skills" and tree ~= nil and tree:isDirty() then
+			tree:requestDiscardConfirm(proceed)
+		else
+			proceed()
 		end
 	end,
 	isOpen = function(_self: any): boolean
@@ -1780,18 +1855,6 @@ end
 local function fireAutoEquipBest()
 	SoundManager.playCue("UiClick")
 	fireAction("AutoEquipBest", {})
-end
-
-local function addSection(parent: Instance, order: number, key: string, color: Color3)
-	local label = makeSectionHeader(
-		parent,
-		"Section",
-		UDim2.fromOffset(0, 0),
-		UDim2.new(1, -8, 0, METRICS.sectionHeader + 6),
-		color
-	)
-	label.LayoutOrder = order
-	label.Text = UITheme.sectionText(tr(key))
 end
 
 local function addActionRow(
@@ -2988,77 +3051,25 @@ local function buildCraft(snapshot: Snapshot)
 	end
 end
 
-local function buildSkills(snapshot: Snapshot)
-	local ranks = numericMap(snapshot.skillRanks)
-	local state: SkillTreeRules.SkillTreeState = {
-		hunterLevel = snapshot.hunterLevel,
-		skillPoints = snapshot.skillPoints,
-		gold = snapshot.gold,
-		ranks = ranks,
-	}
-	local grouped: { [EquipmentUiRules.SkillBranchId]: { EquipmentTableLoader.SkillNodeCatalogEntry } } = {
-		Skill1 = {},
-		Skill2 = {},
-		Utility = {},
-	}
-	for _, node in catalog.skillNodeList do
-		local branch = EquipmentUiRules.classifySkillBranch(node.statType)
-		table.insert(grouped[branch], node)
-	end
-	local sections: { { id: EquipmentUiRules.SkillBranchId, key: string } } = {
-		{ id = "Skill1", key = LocalizationKeys.Equip_SkillBranch_Skill1 },
-		{ id = "Skill2", key = LocalizationKeys.Equip_SkillBranch_Skill2 },
-		{ id = "Utility", key = LocalizationKeys.Equip_SkillBranch_Utility },
-	}
-	local order = 1
-	for _, section in sections do
-		addSection(
-			skillScroll,
-			order,
-			section.key,
-			if section.id == "Utility" then COLOR.skillHeaderColor else COLOR.sectionColor
-		)
-		order += 1
-		for _, node in grouped[section.id] do
-			local nodeId = node.id
-			local rank = ranks[nodeId] or 0
-			local maxed = rank >= node.maxRank
-			local allowed = SkillTreeRules.canUpgrade(state, skillNodes, nodeId)
-			local cost = SkillTreeRules.getUpgradeCost(node, rank)
-			local costText: string
-			if node.costType == "SkillPoint" then
-				costText = tr(LocalizationKeys.Equip_Cost_SkillPoint, { amount = math.floor(cost) })
-			else
-				costText = tr(LocalizationKeys.Equip_Cost_Gold, { amount = BigNumberRules.format(cost) })
-			end
-			local parts: { string } = {}
-			local unlockLv = node.unlockHunterLv
-			if unlockLv ~= nil and snapshot.hunterLevel < unlockLv then
-				table.insert(parts, tr(LocalizationKeys.Equip_Skill_HunterReq, { level = math.floor(unlockLv) }))
-			end
-			table.insert(parts, skillEffect(node, rank))
-			table.insert(parts, tr(LocalizationKeys.Equip_Rank_Label, { rank = rank, max = node.maxRank }))
-			table.insert(parts, costText)
-			local buttonText = if maxed
-				then tr(LocalizationKeys.Equip_Btn_Maxed)
-				else tr(LocalizationKeys.Equip_Btn_Upgrade)
-			addActionRow(
-				skillScroll,
-				order,
-				itemName(node.nameKey),
-				joinDot(parts),
-				buttonText,
-				allowed == true and not maxed,
-				function()
-					if rank >= node.maxRank then
-						return
-					end
-					fireAction("UpgradeSkillNode", { nodeId = nodeId })
-				end
-			)
-			order += 1
-		end
-	end
+local function inDungeonNow(): boolean
+	local floorId = player:GetAttribute("ActiveFloor")
+	return type(floorId) == "number" and floorId > 0
+end
+
+do
+	local tree = SkillTreeView.create(skillPage, catalog, {
+		onApply = function(ranksPayload: { [string]: number })
+			fireAction("ApplySkillTree", { ranks = ranksPayload })
+		end,
+		onReset = function()
+			fireAction("ResetSkillTree", {})
+		end,
+		onSummary = function()
+			skillHeader.refresh()
+		end,
+	})
+	tree:setLayoutMode(isCompactSkillLayout())
+	skillTreeView = tree
 end
 
 local function showToast(message: string, color: Color3)
@@ -3096,6 +3107,29 @@ local function presentToast(view: SyncView)
 			}),
 			COLOR.accentEmerald
 		)
+		return
+	end
+	if view.lastAction == "ApplySkillTree" then
+		SoundManager.playCue("Upgrade")
+		showToast(tr(LocalizationKeys.SkillUi_Toast_Applied), COLOR.accentEmerald)
+		local tree = skillTreeView
+		if tree ~= nil then
+			tree:sync(view.snapshot, inDungeonNow(), true)
+		end
+		return
+	end
+	if view.lastAction == "ResetSkillTree" then
+		SoundManager.playCue("Upgrade")
+		showToast(
+			tr(LocalizationKeys.SkillUi_Toast_Reset, {
+				points = view.refundedSkillPoints or 0,
+			}),
+			COLOR.accentEmerald
+		)
+		local tree = skillTreeView
+		if tree ~= nil then
+			tree:sync(view.snapshot, inDungeonNow(), true)
+		end
 		return
 	end
 	if view.lastAction == "CraftWeapon" or view.lastAction == "CraftArmor" or view.lastAction == "UpgradeSkillNode" then
@@ -3179,18 +3213,29 @@ local function render()
 	wipe(ui.bagScroll)
 	wipe(ui.utilityHost)
 	wipe(craftScroll)
-	wipe(skillScroll)
 	ui.emptyLabel.Visible = false
 	gearPage.Visible = activeTab == "Gear"
 	craftPage.Visible = activeTab == "Craft"
 	skillPage.Visible = activeTab == "Skills"
+	local badge = skillPointBadge
+	if badge ~= nil then
+		badge.Visible = SkillTreeUiRules.hasSpendablePoints(
+			snapshot.hunterLevel,
+			snapshot.skillPoints,
+			numericMap(snapshot.skillRanks),
+			skillNodes
+		)
+	end
 	if activeTab == "Gear" then
 		buildGear(snapshot)
 	elseif activeTab == "Craft" then
 		buildCraft(snapshot)
-	else
-		buildSkills(snapshot)
 	end
+	local tree = skillTreeView
+	if activeTab == "Skills" and tree ~= nil then
+		tree:sync(snapshot, inDungeonNow(), false)
+	end
+	skillHeader.refresh()
 
 	local tiles = 0
 	for _, child in ui.bagScroll:GetChildren() do
@@ -3213,18 +3258,38 @@ local function openMenu(tab: TabId)
 		modal:close()
 		return
 	end
-	activeTab = tab
-	render()
-	if not modal:isOpen() then
-		modal:open()
-		SoundManager.playCue("UiOpen")
+	local function proceed()
+		activeTab = tab
+		if tab == "Skills" then
+			skillHeader.enter()
+		end
+		render()
+		if not modal:isOpen() then
+			modal:open()
+			SoundManager.playCue("UiOpen")
+		end
+	end
+	if modal:isOpen() and activeTab == "Skills" and tab ~= "Skills" then
+		modal:confirmIfSkillDirty(proceed)
+	else
+		proceed()
 	end
 end
 
 local function selectTab(tab: TabId)
-	SoundManager.playCue("UiClick")
-	activeTab = tab
-	render()
+	local function proceed()
+		SoundManager.playCue("UiClick")
+		activeTab = tab
+		if tab == "Skills" then
+			skillHeader.enter()
+		end
+		render()
+	end
+	if activeTab == "Skills" and tab ~= "Skills" then
+		modal:confirmIfSkillDirty(proceed)
+	else
+		proceed()
+	end
 end
 
 gearMenu = PopButton.create({
@@ -3295,6 +3360,27 @@ end
 mountRailIcon(gearMenu, HudIconUtil.Ids.Equipment)
 mountRailIcon(craftMenu, HudIconUtil.Ids.Craft)
 mountRailIcon(skillMenu, HudIconUtil.Ids.Skills)
+
+do
+	local badge = Instance.new("Frame")
+	badge.Name = "SkillPointBadge"
+	badge.AnchorPoint = Vector2.new(1, 0)
+	badge.Position = UDim2.new(1, 2, 0, -2)
+	badge.Size = UDim2.fromOffset(14, 14)
+	badge.BackgroundColor3 = COLOR.accentCrimson
+	badge.BorderSizePixel = 0
+	badge.Visible = false
+	badge.ZIndex = 8
+	badge.Parent = skillMenu.root
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(1, 0)
+	corner.Parent = badge
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = UITheme.color("#090D16")
+	stroke.Thickness = 2
+	stroke.Parent = badge
+	skillPointBadge = badge
+end
 
 local tabSize = UDim2.fromOffset(176, 52)
 gearTab = PopButton.create({
@@ -3373,6 +3459,11 @@ local function cleanup()
 		stopMode()
 	end
 	clearDynamic()
+	local tree = skillTreeView
+	if tree ~= nil then
+		tree:destroy()
+	end
+	skillTreeView = nil
 	player:SetAttribute(FULL_SAFE_ATTR, false)
 	closeButton:destroy()
 	gearMenu:destroy()
@@ -3566,16 +3657,31 @@ end)
 track(script.Destroying:Connect(cleanup))
 track(canvas.onResized(function()
 	applyShellLayout()
+	local tree = skillTreeView
+	if tree ~= nil then
+		tree:setLayoutMode(isCompactSkillLayout())
+	end
 	if modalOpen and not cleaned then
 		render()
 	end
 end))
 stopInputMode = InputMode.onChanged(function()
 	applyShellLayout()
+	local tree = skillTreeView
+	if tree ~= nil then
+		tree:setLayoutMode(isCompactSkillLayout())
+	end
 	if modalOpen and not cleaned then
 		render()
 	end
 end)
+track(player:GetAttributeChangedSignal("ActiveFloor"):Connect(function()
+	local tree = skillTreeView
+	if cleaned or tree == nil then
+		return
+	end
+	tree:sync(latest, inDungeonNow(), false)
+end))
 track(UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 	if processed or not modalOpen then
 		return

@@ -237,10 +237,14 @@ return function(t: any)
 		assert.equal(#EquipmentUiRules.sortAffixesForTooltip({}), 0)
 	end)
 
-	t.test("classifies all twelve skill-tree stat types into E, R, and utility", function()
+	t.test("classifies skill-tree stat types into core, E, R, and utility", function()
+		local core = { "BaseDamagePct", "BaseHPPct" }
 		local skill1 = { "Skill1Unlock", "Skill1MoveDistPct", "Skill1CooldownReducePct", "Skill1DamagePct" }
 		local skill2 = { "Skill2Unlock", "Skill2RangePct", "Skill2CooldownReducePct", "Skill2DamagePct" }
 		local utility = { "DodgeCooldownReducePct", "PartBreakPct", "StunPct", "MagicFindPct" }
+		for _, statType in core do
+			assert.equal(EquipmentUiRules.classifySkillBranch(statType), "Core")
+		end
 		for _, statType in skill1 do
 			assert.equal(EquipmentUiRules.classifySkillBranch(statType), "Skill1")
 		end

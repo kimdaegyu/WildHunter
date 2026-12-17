@@ -279,6 +279,9 @@ local function copyModifiers(modifiers: SkillTreeRules.CombatModifiers): SkillTr
 		partBreakMult = modifiers.partBreakMult,
 		stunMult = modifiers.stunMult,
 		magicFindBonus = modifiers.magicFindBonus,
+		hpMult = modifiers.hpMult,
+		baseDamagePct = modifiers.baseDamagePct,
+		baseHpPct = modifiers.baseHpPct,
 	}
 end
 
@@ -898,6 +901,82 @@ function EquipmentSessionDomain.autoEquipBest(
 	return true, nextProfile, snapshot
 end
 
+-- Lv 1+ profiles never collapse to 0 earned SP, even if the level table failed to load.
+local function totalEarnedSkillPoints(
+	profile: DataConfig.PlayerProfile,
+	data: EquipmentTableLoader.LoadedEquipmentData
+): number
+	local total = HunterLevelRules.getTotalEarnedSkillPoints(profile.hunterLevel, data.hunterLevelsByLevel)
+	if total <= 0 and next(data.hunterLevelsByLevel) == nil then
+		local level = profile.hunterLevel
+		if type(level) ~= "number" or level ~= level or level < 1 or level >= math.huge then
+			level = 1
+		end
+		return math.max(1, math.floor(level))
+	end
+	return total
+end
+
+function EquipmentSessionDomain.reconcileSkillState(
+	profile: DataConfig.PlayerProfile,
+	data: EquipmentTableLoader.LoadedEquipmentData
+): (DataConfig.PlayerProfile, boolean)
+	local totalEarned = totalEarnedSkillPoints(profile, data)
+	local reconciled = SkillTreeRules.reconcileRanks(
+		numericRanks(profile.skillRanks),
+		data.skillNodesById :: { [number]: SkillTreeRules.SkillNodeConfig },
+		profile.hunterLevel,
+		totalEarned
+	)
+	if reconciled.changed or profile.skillPoints ~= reconciled.remainingPoints then
+		local nextProfile = cloneProfile(profile)
+		nextProfile.skillRanks = stringRanks(reconciled.ranks)
+		nextProfile.skillPoints = reconciled.remainingPoints
+		return nextProfile, true
+	end
+	return profile, false
+end
+
+function EquipmentSessionDomain.applySkillTree(
+	profile: DataConfig.PlayerProfile,
+	data: EquipmentTableLoader.LoadedEquipmentData,
+	proposedRanks: { [number]: number }
+): (boolean, DataConfig.PlayerProfile | string)
+	local totalEarned = totalEarnedSkillPoints(profile, data)
+	local applied, result = SkillTreeRules.applySnapshot(
+		profile.hunterLevel,
+		totalEarned,
+		data.skillNodesById :: { [number]: SkillTreeRules.SkillNodeConfig },
+		proposedRanks
+	)
+	if not applied or type(result) ~= "table" then
+		return false, failureReason(result, "InvalidPayload")
+	end
+	local snapshot = result :: SkillTreeRules.ReconciledSkillTree
+	local nextProfile = cloneProfile(profile)
+	nextProfile.skillRanks = stringRanks(snapshot.ranks)
+	nextProfile.skillPoints = snapshot.remainingPoints
+	return true, nextProfile
+end
+
+function EquipmentSessionDomain.resetSkillTree(
+	profile: DataConfig.PlayerProfile,
+	data: EquipmentTableLoader.LoadedEquipmentData
+): (boolean, DataConfig.PlayerProfile | string, number)
+	local totalEarned = totalEarnedSkillPoints(profile, data)
+	local reconciled = SkillTreeRules.reconcileRanks(
+		numericRanks(profile.skillRanks),
+		data.skillNodesById :: { [number]: SkillTreeRules.SkillNodeConfig },
+		profile.hunterLevel,
+		totalEarned
+	)
+	local reset = SkillTreeRules.resetRanks(totalEarned)
+	local nextProfile = cloneProfile(profile)
+	nextProfile.skillRanks = {}
+	nextProfile.skillPoints = reset.remainingPoints
+	return true, nextProfile, reconciled.spentPoints
+end
+
 function EquipmentSessionDomain.upgradeSkillNode(
 	profile: DataConfig.PlayerProfile,
 	data: EquipmentTableLoader.LoadedEquipmentData,
@@ -969,7 +1048,8 @@ function EquipmentSessionDomain.resolveCombatStats(
 	local skillModifiers = SkillTreeRules.computeModifiers(
 		numericRanks(profile.skillRanks),
 		data.skillNodesById :: { [number]: SkillTreeRules.SkillNodeConfig },
-		activeWeaponType
+		activeWeaponType,
+		profile.hunterLevel
 	)
 	local masteryPoints = 0
 	local storedMastery = (profile.weaponMastery :: any)[activeWeaponType]
@@ -991,7 +1071,8 @@ function EquipmentSessionDomain.resolveCombatStats(
 		armorTemplates = data.armorTemplatesById,
 		gradeStatMultById = data.gradeStatMultById,
 		armorSets = data.armorSetsById,
-		skillDamageMult = skillModifiers.damageMult,
+		skillDamagePctAdd = skillModifiers.baseDamagePct,
+		skillHpPctAdd = skillModifiers.baseHpPct,
 		skillCriRateAdd = skillModifiers.criRateAdd,
 		masteryDamageMult = masteryDamageMult,
 		baseCritRate = if statOptions ~= nil then statOptions.baseCritRate else nil,
@@ -1013,9 +1094,10 @@ function EquipmentSessionDomain.buildSnapshot(
 	masteryDamagePctPerPoint: number,
 	statOptions: StatOptions?
 ): EquipmentSnapshot
-	local copy = cloneProfile(profile)
+	local reconciled = EquipmentSessionDomain.reconcileSkillState(profile, data)
+	local copy = cloneProfile(reconciled)
 	local resolved = EquipmentSessionDomain.resolveCombatStats(
-		profile,
+		reconciled,
 		data,
 		activeWeaponType,
 		masteryDamagePctPerPoint,

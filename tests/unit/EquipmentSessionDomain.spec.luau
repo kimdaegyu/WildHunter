@@ -90,7 +90,7 @@ return function(t: any)
 	t.test("accepts the v5 default and migrates a v1 profile without dropping saved fields", function()
 		assert.equal(DataConfig.default.schemaVersion, 5)
 		assert.equal(DataConfig.default.settings, nil)
-		assert.equal(DataConfig.default.skillPoints, 0)
+		assert.equal(DataConfig.default.skillPoints, 1)
 		assertChecked(DataConfig.default)
 		assert.equal(DataConfig.migrations[1].backwardsCompatible, false)
 
@@ -379,9 +379,9 @@ return function(t: any)
 		assert.equal(pointsGained, 1)
 		assert.equal(leveled.hunterLevel, 2)
 		assert.equal(leveled.hunterExp, 0)
-		assert.equal(leveled.skillPoints, 1)
+		assert.equal(leveled.skillPoints, 2)
 		assert.equal(profile.hunterLevel, 1)
-		assert.equal(profile.skillPoints, 0)
+		assert.equal(profile.skillPoints, 1)
 		assertChecked(leveled)
 
 		local ignored, ignoredLevels, ignoredPoints = EquipmentSessionDomain.grantHunterExp(profile, data, nan)
@@ -729,7 +729,7 @@ return function(t: any)
 		assert.near(otherWeapon.totalStats.damage, 15 + starterAttack, 1e-6)
 
 		local unknownLevel = freshProfile()
-		unknownLevel.hunterLevel = 99
+		unknownLevel.hunterLevel = 100
 		local fallback = EquipmentSessionDomain.resolveCombatStats(unknownLevel, data, "Greatsword", 1)
 		assert.near(
 			fallback.totalStats.damage,
@@ -751,75 +751,121 @@ return function(t: any)
 		assert.equal(current.materials["101"], nil)
 	end)
 
-	t.test("spends skill points on a prerequisite chain and applies the modifiers immediately", function()
+	t.test("derives skill points, auto-unlocks skills, and applies option B percents", function()
 		local profile = freshProfile()
-		profile.skillPoints = 2
-		profile.hunterLevel = 1
-		assert.equal(data.skillNodesById[1].statType, "Skill1Unlock")
-		assert.equal(data.skillNodesById[1].unlockHunterLv, 2)
-		assert.equal(data.skillNodesById[2].prereqNodeId, 1)
-		assert.equal(data.skillNodesById[5].unlockHunterLv, 4)
-		local lowOk, lowReason = EquipmentSessionDomain.upgradeSkillNode(profile, data, 1)
+		assert.equal(profile.skillPoints, 1)
+		assert.equal(data.skillNodesById[13].statType, "BaseDamagePct")
+		assert.equal(data.skillNodesById[13].unlockHunterLv, 1)
+		assert.equal(data.skillNodesById[2].prereqNodeId, 0)
+		assert.equal(data.skillNodesById[4].unlockHunterLv, 5)
+		local lowOk, lowReason = EquipmentSessionDomain.upgradeSkillNode(profile, data, 4)
 		assert.equal(lowOk, false)
 		assert.equal(lowReason, "HunterLevelTooLow")
-		assert.equal(profile.skillPoints, 2)
-		assert.equal(profile.skillRanks["1"], nil)
-
-		profile.hunterLevel = 2
-		local blockedOk, blockedReason = EquipmentSessionDomain.upgradeSkillNode(profile, data, 2)
-		assert.equal(blockedOk, false)
-		assert.equal(blockedReason, "MissingPrerequisite")
+		assert.equal(profile.skillRanks["4"], nil)
 
 		local broke = freshProfile()
-		broke.hunterLevel = 2
-		local brokeOk, brokeReason = EquipmentSessionDomain.upgradeSkillNode(broke, data, 1)
+		broke.skillPoints = 0
+		local brokeOk, brokeReason = EquipmentSessionDomain.upgradeSkillNode(broke, data, 13)
 		assert.equal(brokeOk, false)
 		assert.equal(brokeReason, "InsufficientSkillPoints")
 
-		local firstOk, withFirst = EquipmentSessionDomain.upgradeSkillNode(profile, data, 1)
+		local firstOk, withFirst = EquipmentSessionDomain.upgradeSkillNode(profile, data, 13)
 		assert.equal(firstOk, true)
-		assert.equal(withFirst.skillPoints, 1)
-		assert.equal(withFirst.hunterLevel, 2)
-		assert.equal(withFirst.skillRanks["1"], 1)
-		assert.equal(withFirst.gold, 0)
-		assert.equal(profile.skillPoints, 2)
-		assert.equal(profile.skillRanks["1"], nil)
+		assert.equal(withFirst.skillPoints, 0)
+		assert.equal(withFirst.skillRanks["13"], 1)
+		assert.equal(profile.skillPoints, 1)
+		assert.equal(profile.skillRanks["13"], nil)
 		assertChecked(withFirst)
 
-		local secondOk, withSecond = EquipmentSessionDomain.upgradeSkillNode(withFirst, data, 2)
-		assert.equal(secondOk, true)
-		assert.equal(withSecond.skillPoints, 0)
-		assert.equal(withSecond.skillRanks["1"], 1)
-		assert.equal(withSecond.skillRanks["2"], 1)
-		assert.equal(withFirst.skillPoints, 1)
-		assert.equal(withFirst.skillRanks["2"], nil)
-		assertChecked(withSecond)
+		local legacy = freshProfile()
+		legacy.hunterLevel = 10
+		legacy.skillPoints = 0
+		legacy.skillRanks = { ["1"] = 1, ["5"] = 1, ["12"] = 3, ["13"] = 12, ["4"] = 2, ["16"] = 10 }
+		local reconciled, changed = EquipmentSessionDomain.reconcileSkillState(legacy, data)
+		assert.equal(changed, true)
+		assert.equal(reconciled.skillRanks["1"], nil)
+		assert.equal(reconciled.skillRanks["5"], nil)
+		assert.equal(reconciled.skillRanks["12"], nil)
+		assert.equal(reconciled.skillRanks["16"], nil)
+		assert.equal(reconciled.skillRanks["13"], 8)
+		assert.equal(reconciled.skillRanks["4"], 2)
+		assert.equal(reconciled.skillPoints, 0)
+		assert.equal(legacy.skillRanks["1"], 1)
+		assert.equal(legacy.skillPoints, 0)
+		assertChecked(reconciled)
 
-		local skill2Ok, skill2Reason = EquipmentSessionDomain.upgradeSkillNode(withSecond, data, 5)
-		assert.equal(skill2Ok, false)
-		assert.equal(skill2Reason, "HunterLevelTooLow")
+		-- A missing level table must never collapse a Lv 1+ profile to 0 earned SP.
+		local noLevels = table.clone(data)
+		noLevels.hunterLevelsByLevel = {}
+		local fresh = freshProfile()
+		fresh.hunterLevel = 1
+		fresh.skillPoints = 0
+		fresh.skillRanks = {}
+		local seeded, seededChanged = EquipmentSessionDomain.reconcileSkillState(fresh, noLevels)
+		assert.equal(seededChanged, true)
+		assert.equal(seeded.skillPoints, 1)
+		assert.equal(fresh.skillPoints, 0)
+		assertChecked(seeded)
 
-		local before = EquipmentSessionDomain.resolveCombatStats(profile, data, "Greatsword", 1)
-		local after = EquipmentSessionDomain.resolveCombatStats(withSecond, data, "Greatsword", 1)
-		assert.equal(before.skillModifiers.damageMult, 1)
-		assert.equal(before.skillModifiers.criRateAdd, 0)
-		assert.equal(before.skillModifiers.skill1Unlocked, false)
-		assert.equal(after.skillModifiers.damageMult, 1)
-		assert.equal(after.skillModifiers.criRateAdd, 0)
-		assert.equal(after.skillModifiers.skill1Unlocked, true)
-		assert.near(after.skillModifiers.skill1MoveDistMult, 1 + data.skillNodesById[2].valuePerRank, 1e-9)
-		assert.near(after.totalStats.damage, before.totalStats.damage, 1e-6)
-		assert.near(after.totalStats.criRate, before.totalStats.criRate, 1e-9)
+		local resetOk, resetProfile, refunded = EquipmentSessionDomain.resetSkillTree(reconciled, data)
+		assert.equal(resetOk, true)
+		assert.equal(refunded, 10)
+		assert.equal(next(resetProfile.skillRanks), nil)
+		assert.equal(resetProfile.skillPoints, 10)
+		assert.equal(reconciled.skillRanks["13"], 8)
 
-		local snapshot = EquipmentSessionDomain.buildSnapshot(withSecond, data, "Greatsword", 1)
+		local tooManyOk, tooManyReason = EquipmentSessionDomain.applySkillTree(resetProfile, data, { [13] = 11 })
+		assert.equal(tooManyOk, false)
+		assert.equal(tooManyReason, "MaxRank")
+		local shortOk, shortReason = EquipmentSessionDomain.applySkillTree(resetProfile, data, { [13] = 6, [15] = 10 })
+		assert.equal(shortOk, false)
+		assert.equal(shortReason, "HunterLevelTooLow")
+
+		local partial = freshProfile()
+		partial.hunterLevel = 5
+		local partialOk, partialProfile = EquipmentSessionDomain.applySkillTree(partial, data, { [13] = 5 })
+		assert.equal(partialOk, true)
+		local partialStats = EquipmentSessionDomain.resolveCombatStats(partialProfile, data, "Greatsword", 0)
+		local partialAttack = data.hunterLevelsByLevel[5].baseDamage + DataConfig.STARTER_WEAPON_BASE_ATK
+		assert.near(partialStats.skillModifiers.baseDamagePct, 0.05, 1e-9)
+		assert.near(partialStats.totalStats.damage, partialAttack * 1.05, 1e-6)
+		assert.equal(partialStats.skillModifiers.skill1Unlocked, true)
+		assert.equal(partialStats.skillModifiers.skill2Unlocked, false)
+		assert.equal(partialStats.skillModifiers.magicFindBonus, 0)
+
+		local maxed = freshProfile()
+		maxed.hunterLevel = 40
+		local maxOk, maxProfile = EquipmentSessionDomain.applySkillTree(maxed, data, {
+			[13] = 10,
+			[15] = 10,
+			[14] = 10,
+			[16] = 10,
+		})
+		assert.equal(maxOk, true)
+		local maxStats = EquipmentSessionDomain.resolveCombatStats(maxProfile, data, "Greatsword", 0)
+		local maxAttack = data.hunterLevelsByLevel[40].baseDamage + DataConfig.STARTER_WEAPON_BASE_ATK
+		local maxHp = data.hunterLevelsByLevel[40].baseHP
+		assert.near(maxStats.skillModifiers.baseDamagePct, 0.35, 1e-9)
+		assert.near(maxStats.skillModifiers.baseHpPct, 0.35, 1e-9)
+		assert.near(maxStats.totalStats.damage, maxAttack * 1.35, 1e-4)
+		assert.equal(maxStats.totalStats.hp, math.floor(maxHp * 1.35 + 0.5))
+		assert.equal(maxStats.skillModifiers.skill1Unlocked, true)
+		assert.equal(maxStats.skillModifiers.skill2Unlocked, true)
+		assert.equal(maxProfile.skillPoints, 0)
+
+		local bare = EquipmentSessionDomain.resolveCombatStats(freshProfile(), data, "Greatsword", 0)
+		local bareAttack = data.hunterLevelsByLevel[1].baseDamage + DataConfig.STARTER_WEAPON_BASE_ATK
+		assert.near(bare.totalStats.damage, bareAttack, 1e-6)
+		assert.equal(bare.skillModifiers.skill1Unlocked, false)
+
+		legacy.skillPoints = 99
+		local snapshot = EquipmentSessionDomain.buildSnapshot(legacy, data, "Greatsword", 0)
 		assert.equal(snapshot.skillPoints, 0)
-		assert.equal(snapshot.skillRanks["1"], 1)
-		assert.equal(snapshot.skillRanks["2"], 1)
-		assert.equal(snapshot.skillModifiers.skill1Unlocked, true)
-		assert.near(snapshot.skillModifiers.skill1MoveDistMult, after.skillModifiers.skill1MoveDistMult, 1e-9)
-		assert.near(snapshot.totalStats.damage, after.totalStats.damage, 1e-9)
-		snapshot.skillRanks["1"] = 9
-		assert.equal(withSecond.skillRanks["1"], 1)
+		assert.equal(snapshot.skillRanks["13"], 8)
+		assert.equal(snapshot.skillRanks["4"], 2)
+		assert.equal(legacy.skillPoints, 99)
+		snapshot.skillRanks["13"] = 1
+		assert.equal(legacy.skillRanks["13"], 12)
 	end)
 
 	t.test("does not mutate the input profile from any equipment operation", function()
@@ -880,7 +926,7 @@ return function(t: any)
 		assert.equal(profile.equippedArmor, armorRef)
 		assert.equal(profile.equippedAccessories, accessoryRef)
 		assert.equal(DataConfig.default.gold, 0)
-		assert.equal(DataConfig.default.skillPoints, 0)
+		assert.equal(DataConfig.default.skillPoints, 1)
 		assert.equal(next(DataConfig.default.materials), nil)
 	end)
 

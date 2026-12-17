@@ -3,6 +3,7 @@
 local fs = require("@lune/fs")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local EquipmentTableLoader = require("../../src/ReplicatedStorage/Shared/Config/EquipmentTableLoader")
+local HunterLevelRules = require("../../src/ReplicatedStorage/Shared/Rules/HunterLevelRules")
 
 local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
 
@@ -168,22 +169,40 @@ return function(t: any)
 			assert.equal(data.accessoriesById[3007].fixedBaseOverrides, nil)
 			assert.equal(countMap(data.accessoriesById), 8)
 
-			assert.equal(#data.skillNodeList, 12)
-			assert.equal(data.skillNodeList[1].id, 1)
-			assert.equal(data.skillNodeList[12].id, 12)
-			assert.equal(data.skillNodesById[1].nameKey, "SkillTree.Skill1Unlock.Name")
-			assert.equal(data.skillNodesById[1].statType, "Skill1Unlock")
-			assert.equal(data.skillNodesById[1].valuePerRank, 1)
-			assert.equal(data.skillNodesById[1].prereqNodeId, 0)
-			assert.equal(data.skillNodesById[1].unlockHunterLv, 2)
-			assert.equal(data.skillNodesById[1].weaponType, "All")
-			assert.equal(data.skillNodesById[2].prereqNodeId, 1)
+			assert.equal(#data.skillNodeList, 13)
+			assert.equal(data.skillNodeList[1].id, 2)
+			assert.equal(data.skillNodeList[13].id, 16)
+			assert.equal(data.skillNodesById[13].nameKey, "SkillTree.BaseDamage1.Name")
+			assert.equal(data.skillNodesById[13].statType, "BaseDamagePct")
+			assert.equal(data.skillNodesById[13].valuePerRank, 0.01)
+			assert.equal(data.skillNodesById[13].maxRank, 10)
+			assert.equal(data.skillNodesById[13].prereqNodeId, 0)
+			assert.equal(data.skillNodesById[13].unlockHunterLv, 1)
+			assert.equal(data.skillNodesById[13].tier, 1)
+			assert.equal(data.skillNodesById[13].nodeShape, "Circle")
+			assert.equal(data.skillNodesById[13].posX, 0.08)
+			assert.equal(data.skillNodesById[13].posY, 0.22)
+			assert.equal(data.skillNodesById[13].iconId, 9035)
+			assert.equal(data.skillNodesById[13].weaponType, "All")
+			assert.equal(data.skillNodesById[2].prereqNodeId, 0)
 			assert.equal(data.skillNodesById[2].statType, "Skill1MoveDistPct")
-			assert.equal(data.skillNodesById[5].statType, "Skill2Unlock")
-			assert.equal(data.skillNodesById[5].unlockHunterLv, 4)
-			assert.equal(data.skillNodesById[12].weaponType, "All")
-			assert.equal(data.skillNodesById[12].statType, "MagicFindPct")
-			assert.equal(countMap(data.skillNodesById), 12)
+			assert.equal(data.skillNodesById[4].nodeShape, "Square")
+			assert.equal(data.skillNodesById[4].tier, 2)
+			assert.equal(data.skillNodesById[9].nodeShape, "Diamond")
+			assert.equal(data.skillNodesById[15].statType, "BaseDamagePct")
+			assert.equal(data.skillNodesById[15].valuePerRank, 0.025)
+			assert.equal(data.skillNodesById[16].statType, "BaseHPPct")
+			assert.equal(data.skillNodesById[1], nil)
+			assert.equal(data.skillNodesById[5], nil)
+			assert.equal(data.skillNodesById[12], nil)
+			local totalRanks = 0
+			for _, node in data.skillNodesById do
+				assert.equal(node.prereqNodeId, 0)
+				assert.equal(node.maxRank, 10)
+				totalRanks += node.maxRank
+			end
+			assert.equal(totalRanks, 130)
+			assert.equal(countMap(data.skillNodesById), 13)
 
 			assert.equal(data.gradeStatMultById[1], 1)
 			assert.equal(data.gradeStatMultById[2], 1.35)
@@ -204,8 +223,14 @@ return function(t: any)
 			assert.equal(data.hunterLevelsByLevel[2].skillPointsReward, 1)
 			assert.equal(data.hunterLevelsByLevel[15].baseHP, 830)
 			assert.equal(data.hunterLevelsByLevel[15].baseDamage, 99)
-			assert.equal(data.hunterLevelsByLevel[15].skillPointsReward, 2)
-			assert.equal(countMap(data.hunterLevelsByLevel), 15)
+			assert.equal(data.hunterLevelsByLevel[15].skillPointsReward, 1)
+			assert.equal(data.hunterLevelsByLevel[99].baseHP, 4610)
+			assert.equal(data.hunterLevelsByLevel[99].baseDamage, 603)
+			assert.equal(data.hunterLevelsByLevel[99].skillPointsReward, 1)
+			assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(1, data.hunterLevelsByLevel), 1)
+			assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(5, data.hunterLevelsByLevel), 5)
+			assert.equal(HunterLevelRules.getTotalEarnedSkillPoints(99, data.hunterLevelsByLevel), 99)
+			assert.equal(countMap(data.hunterLevelsByLevel), 99)
 
 			assert.equal(countMap(data.itemsById), 55)
 			assert.equal(data.itemsById[1].code, "GOLD")
@@ -370,6 +395,46 @@ return function(t: any)
 			BaseCost = "1",
 			CostGrowth = "1",
 		})
+		table.insert(tables.skillTree, {
+			Id = "20",
+			WeaponType = "All",
+			NameKey = "SkillTree.BaseDamage1.Name",
+			StatType = "BaseDamagePct",
+			ValuePerRank = "0.01",
+			MaxRank = "10",
+			PrereqNodeId = "0",
+			UnlockHunterLv = "1",
+			CostType = "SkillPoint",
+			BaseCost = "1",
+			CostGrowth = "1",
+			PosX = "1.4",
+			PosY = "-0.2",
+		})
+		table.insert(tables.skillTree, {
+			Id = "21",
+			WeaponType = "All",
+			NameKey = "SkillTree.BaseDamage1.Name",
+			StatType = "BaseDamagePct",
+			ValuePerRank = "0.01",
+			MaxRank = "10",
+			PrereqNodeId = "0",
+			CostType = "SkillPoint",
+			BaseCost = "1",
+			CostGrowth = "1",
+			NodeShape = "Triangle",
+		})
+		table.insert(tables.skillTree, {
+			Id = "22",
+			WeaponType = "All",
+			NameKey = "SkillTree.Skill1Unlock.Name",
+			StatType = "Skill1Unlock",
+			ValuePerRank = "1",
+			MaxRank = "1",
+			PrereqNodeId = "0",
+			CostType = "SkillPoint",
+			BaseCost = "1",
+			CostGrowth = "1",
+		})
 		table.insert(tables.grades, {
 			Id = "nope",
 			EquipStatMult = "1",
@@ -393,7 +458,14 @@ return function(t: any)
 		assert.equal(#data.accessoryTemplates, 8)
 		assert.equal(data.skillNodesById[90], nil)
 		assert.equal(data.skillNodesById[91], nil)
-		assert.equal(#data.skillNodeList, 12)
+		assert.equal(data.skillNodesById[21], nil)
+		assert.equal(data.skillNodesById[22], nil)
+		assert.equal(data.skillNodesById[20].tier, 1)
+		assert.equal(data.skillNodesById[20].nodeShape, "Circle")
+		assert.equal(data.skillNodesById[20].posX, 1)
+		assert.equal(data.skillNodesById[20].posY, 0)
+		assert.equal(data.skillNodesById[20].iconId, 9004)
+		assert.equal(#data.skillNodeList, 14)
 		assert.equal(countMap(data.gradeStatMultById), 5)
 	end)
 end

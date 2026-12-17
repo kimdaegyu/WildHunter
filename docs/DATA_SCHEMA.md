@@ -175,20 +175,30 @@ Master catalog for **all individual weapon items** (multiple tiers/variants per 
 
 ---
 
-### 5. `SkillTreeDataSheet.xlsx` (Non-Overlapping Active Skill Unlock & Specialization — `TASK-070`)
+### 5. `SkillTreeDataSheet.xlsx` (5-Hub 13-Node Fixed-Board Skill Tree — `TASK-109` / `TASK-110`)
+- **Zero Prerequisites**: `PrereqNodeId = 0` for all 13 nodes; progression gates solely on `UnlockHunterLv` (`1 / 5 / 10 / 15 / 35`).
+- **Auto-Unlocked Active Skills**: `Skill 1 (E)` auto-unlocks at **Hunter Lv 5**, and `Skill 2 (R)` auto-unlocks at **Hunter Lv 10** (`Skill1Unlock` / `Skill2Unlock` nodes removed). `MagicFindPct` removed (moved to BM).
+- **Point Economy**: All 13 nodes have `MaxRank = 10` (`130` total ranks across 5 hubs) vs `99` total Skill Points at max Hunter Level `99` (`Lv 1` starts with `1` SP, `+1` SP per level `2..99`).
+- **Option B Stat Formula**: `BaseDamagePct` (`Attack Mastery I/II`) and `BaseHPPct` (`Vitality Mastery I/II`) scale combined `(HunterBase + GearFlat)` additively (`1 + SetPct + SkillPct`).
+
 | Column | Type | Example | Notes |
 |---|---|---|---|
-| `Id` | int (PK) | `1` | Node ID |
-| `WeaponType` | enum | `All` *(primary)* / `Greatsword` / `Hammer` / `DualBlades` / `Staff` | Default `All` so hunters freely swap dropped weapons without re-unlocking skills |
-| `NameKey` | locKey | `SkillTree.Skill1Unlock.Name` | Localization key |
-| `StatType` | enum | `Skill1Unlock` / `Skill1MoveDistPct` / `Skill1CooldownReducePct` / `Skill1DamagePct` / `Skill2Unlock` / `Skill2RangePct` / `Skill2CooldownReducePct` / `Skill2DamagePct` / `DodgeCooldownReducePct` / `PartBreakPct` / `StunPct` / `MagicFindPct` | Zero overlap with the 11 equipment stats (`AttackPower`, `CritRate`, `Focus`, `MaxHP`, `Defense`, `MoveSpeed`, `EvadeDistance`, `EnergyGain`, `SkillHealBonus`, `EnclosureGoldRate`, `DummyMasteryRate`) |
-| `ValuePerRank` | number | `0.06` | Effect per rank (`1` for unlock nodes) |
-| `MaxRank` | int | `5` | Max node rank (`1` for unlock nodes) |
-| `PrereqNodeId` | int | `0` | `0` = root node (e.g., `Skill1MoveDistPct` requires `Skill1Unlock`) |
-| `UnlockHunterLv` | int | `2` | Required Hunter Level (`1` default if omitted; `Skill1Unlock=2`, `Skill2Unlock=4`) |
-| `CostType` | enum | `Gold` / `SkillPoint` | Upgrade currency |
+| `Id` | int (PK) | `13` | Stable Node ID (`2,3,4,6,7,8,9,10,11,13,14,15,16`) |
+| `WeaponType` | enum | `All` *(primary)* / `Greatsword` / `Hammer` / `DualBlades` / `Staff` | Default `All` so hunters freely swap weapons without losing investments |
+| `NameKey` | locKey | `SkillTree.BaseDamage1.Name` | Localization key (`en-us` + `ko`) |
+| `StatType` | enum | `BaseDamagePct` / `BaseHPPct` / `Skill1DamagePct` / `Skill1MoveDistPct` / `Skill1CooldownReducePct` / `Skill2DamagePct` / `Skill2RangePct` / `Skill2CooldownReducePct` / `DodgeCooldownReducePct` / `PartBreakPct` / `StunPct` | Drives `SkillTreeRules.computeModifiers` (no `MagicFindPct`, no `Skill1/2Unlock`) |
+| `ValuePerRank` | number | `0.01` / `0.025` / `0.06` | Additive effect per rank |
+| `MaxRank` | int | `10` | Max node rank (`10` across all 13 nodes = `130` total ranks) |
+| `PrereqNodeId` | int | `0` | `0` for all nodes (no cross-node prerequisite chains) |
+| `UnlockHunterLv` | int | `1` / `5` / `10` / `15` / `35` | Level hub unlock threshold |
+| `CostType` | enum | `SkillPoint` / `Gold` | Upgrade currency (`SkillPoint` for all 13 nodes) |
 | `BaseCost` | number | `1` | Rank 1 cost |
 | `CostGrowth` | number | `1` | Cost multiplier per rank |
+| `Tier` | int | `1` .. `5` | Level Hub group (`1=Lv1`, `2=Lv5`, `3=Lv10`, `4=Lv15`, `5=Lv35`) |
+| `NodeShape` | enum | `Circle` / `Square` / `Diamond` | Visual frame shape (`Circle`=Core/Sub, `Square`=Skill1/2 DMG, `Diamond`=Utility/Boss) |
+| `PosX` | number | `0.08` .. `0.92` | Normalized X (`0..1`) on the fixed constellation board |
+| `PosY` | number | `0.22` / `0.78` | Normalized Y (`0..1`) on the fixed constellation board (central spine at `Y = 0.50`) |
+| `IconId` | int | `9035` | Atlas icon ID (`HudIcons` placeholder now; swappable to future `SkillIcons` atlas with zero UI code change) |
 
 ---
 
@@ -401,14 +411,18 @@ Bosses use the `HumanoidRigDescription` single-skinned-mesh rig (`docs/ASSET_SPE
 
 ---
 
-### 15. `HunterLevelDataSheet.xlsx`
+### 15. `HunterLevelDataSheet.xlsx` (Lv 1..99 — `TASK-109`)
+- **Max Level**: `99` (`RequiredExp(lv) = round(100 * lv^2.35)`, strictly monotonic safe integers from `100` to `4,894,887`).
+- **Linear Base Stat Growth**: `BaseHP = 200 + (lv - 1) * 45` (`200` → `4,610`), `BaseDamage = 15 + (lv - 1) * 6` (`15` → `603`).
+- **Skill Points**: `SkillPointsReward = 1` on EVERY level `1..99`. New Lv 1 profiles start with `1` SP; total earned SP is derived cleanly as `sum(SkillPointsReward for 1..hunterLevel)` (`99` SP at Lv 99).
+
 | Column | Type | Example | Notes |
 |---|---|---|---|
-| `Level` | int (PK) | `1` .. `100` | Hunter Level |
-| `RequiredExp` | number | `100` | EXP needed for next level |
-| `BaseHP` | number | `200` | Hunter base HP |
-| `BaseDamage` | number | `10` | Hunter base Damage |
-| `SkillPointsReward` | int | `1` | Skill Tree points granted on level up |
+| `Level` | int (PK) | `1` .. `99` | Hunter Level |
+| `RequiredExp` | int | `100` .. `4894887` | EXP needed for next level (strictly monotonic positive int) |
+| `BaseHP` | number | `200` .. `4610` | Hunter base HP before `(Base + Gear) * (1 + Skill%)` |
+| `BaseDamage` | number | `15` .. `603` | Hunter base Damage before `(Base + Gear) * (1 + Skill%)` |
+| `SkillPointsReward` | int | `1` | Skill Tree points granted per level (`1` on all rows `1..99`) |
 
 ---
 

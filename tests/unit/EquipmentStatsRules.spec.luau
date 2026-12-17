@@ -659,4 +659,60 @@ return function(t: any)
 		assert.near(stats.criRate, 0.175, 1e-9)
 		assert.deepEqual(stats.activeSets, { [1] = 4, [2] = 2, [3] = 2 })
 	end)
+
+	t.test("option B multiplies base plus gear by one plus set percent plus skill percent", function()
+		local loadout = emptyLoadout()
+		loadout.weapon = {
+			uid = "weapon",
+			templateId = 9,
+			weaponType = "Greatsword",
+			gradeId = 1,
+		}
+		loadout.armor.Head = armorPiece("h", 1, "Head", 1, 1)
+		loadout.armor.Torso = armorPiece("t", 2, "Torso", 1, 1)
+		local function stats(skillDamage: number?, skillHp: number?, legacyDamage: number?)
+			return EquipmentStatsRules.computeTotalStats({
+				hunterBaseDamage = 100,
+				hunterBaseHP = 200,
+				loadout = loadout,
+				weaponTemplates = { [9] = { baseDamage = 50, baseCriRate = 0 } },
+				armorTemplates = {
+					[1] = { bonusDamage = 10, bonusHP = 40, bonusCriRate = 0 },
+					[2] = { bonusDamage = 0, bonusHP = 60, bonusCriRate = 0 },
+				},
+				gradeStatMultById = { [1] = 1 },
+				armorSets = {
+					[1] = { id = 1, set2Stat = "DamagePct", set2Value = 0.10, set4Stat = "HPPct", set4Value = 0.20 },
+				},
+				enableSetBonuses = true,
+				skillDamagePctAdd = skillDamage,
+				skillHpPctAdd = skillHp,
+				skillDamageMult = legacyDamage,
+			})
+		end
+		local attack = 160
+		local hp = 300
+		local rank0 = stats(0, 0, 9)
+		assert.near(rank0.damage, attack * 1.10, 1e-6)
+		assert.equal(rank0.hp, hp)
+		local partial = stats(0.05, 0.10, nil)
+		assert.near(partial.damage, attack * (1 + 0.10 + 0.05), 1e-6)
+		assert.equal(partial.hp, math.floor(hp * 1.10 + 0.5))
+		local maxed = stats(0.35, 0.35, nil)
+		assert.near(maxed.damage, attack * (1 + 0.10 + 0.35), 1e-6)
+		assert.equal(maxed.hp, math.floor(hp * 1.35 + 0.5))
+		local legacy = EquipmentStatsRules.computeTotalStats({
+			hunterBaseDamage = 100,
+			hunterBaseHP = 200,
+			loadout = emptyLoadout(),
+			weaponTemplates = {},
+			armorTemplates = {},
+			gradeStatMultById = {},
+			armorSets = {},
+			skillDamageMult = 2,
+			skillHpMult = 2,
+		})
+		assert.equal(legacy.damage, 200)
+		assert.equal(legacy.hp, 400)
+	end)
 end

@@ -175,11 +175,47 @@ local function readPayload(value: unknown): { [string]: any }?
 	return value :: { [string]: any }
 end
 
+local function dungeonAdapter(): any
+	return (require :: any)(script.Parent.DungeonRuntimeAdapter)
+end
+
+local function isInDungeon(userId: number): boolean
+	return dungeonAdapter().getPlayerFloor(userId) ~= nil
+end
+
 local function readPositiveInt(value: unknown): number?
 	if type(value) ~= "number" or value ~= value or value < 1 or value >= math.huge or value ~= math.floor(value) then
 		return nil
 	end
 	return value
+end
+
+local function readSkillRankMap(value: unknown): { [number]: number }?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local parsed: { [number]: number } = {}
+	local count = 0
+	for key, rank in value do
+		count += 1
+		if count > 64 then
+			return nil
+		end
+		local nodeId: number? = nil
+		if type(key) == "number" then
+			nodeId = key
+		elseif type(key) == "string" then
+			nodeId = tonumber(key)
+		end
+		if nodeId == nil or nodeId ~= nodeId or nodeId < 1 or nodeId >= math.huge or nodeId ~= math.floor(nodeId) then
+			return nil
+		end
+		if type(rank) ~= "number" or rank ~= rank or rank < 0 or rank >= math.huge or rank ~= math.floor(rank) then
+			return nil
+		end
+		parsed[nodeId] = rank
+	end
+	return parsed
 end
 
 local function readOptionalUid(value: unknown): (boolean, string?)
@@ -361,7 +397,8 @@ local function fireResult(
 	reason: string?,
 	craftedWeapon: DataConfig.ProfileWeapon?,
 	craftedArmor: DataConfig.ProfileArmor?,
-	dismantleResult: EquipmentSessionDomain.GearDismantleResult?
+	dismantleResult: EquipmentSessionDomain.GearDismantleResult?,
+	extra: { [string]: any }?
 )
 	local remote = stateEvent
 	if remote == nil or player.Parent == nil then
@@ -393,6 +430,11 @@ local function fireResult(
 	end
 	if dismantleResult ~= nil then
 		payload.dismantleResult = dismantleResult
+	end
+	if extra ~= nil then
+		for key, value in extra do
+			payload[key] = value
+		end
 	end
 	remote:FireClient(player, payload)
 end
@@ -750,22 +792,8 @@ local function loadDropTemplates(data: EquipmentTableLoader.LoadedEquipmentData)
 	dropTuning.accessories = accessories
 end
 
-local function playerMagicFind(userId: number, profile: DataConfig.PlayerProfile): number
-	local data = equipmentData
-	if data == nil then
-		return 0
-	end
-	local bonus = EquipmentSessionDomain.resolveCombatStats(
-		profile,
-		data,
-		activeWeaponType(userId),
-		masteryPct,
-		statOptions
-	).skillModifiers.magicFindBonus
-	if type(bonus) ~= "number" or bonus ~= bonus or bonus <= 0 or bonus >= math.huge then
-		return 0
-	end
-	return bonus
+local function playerMagicFind(_userId: number, _profile: DataConfig.PlayerProfile): number
+	return 0
 end
 
 local function toGranted(dropped: EquipmentDropRules.DroppedGear): GrantedGearDrop
@@ -1085,6 +1113,10 @@ local function onEquipAccessory(player: Player, body: { [string]: any })
 end
 
 local function onUpgradeSkill(player: Player, body: { [string]: any })
+	if isInDungeon(player.UserId) then
+		fail(player, "UpgradeSkillNode", "InDungeon")
+		return
+	end
 	local data = equipmentData
 	local nodeId = readPositiveInt(body.nodeId)
 	if data == nil or nodeId == nil then
@@ -1108,6 +1140,62 @@ local function onUpgradeSkill(player: Player, body: { [string]: any })
 	end
 	applyHumanoidHealth(player, player.Character, false)
 	fireResult(player, "UpgradeSkillNode", true, nil, nil, nil)
+end
+
+local function onApplySkillTree(player: Player, body: { [string]: any })
+	if isInDungeon(player.UserId) then
+		fail(player, "ApplySkillTree", "InDungeon")
+		return
+	end
+	local data = equipmentData
+	local profile = IdleLoopAdapter.getProfile(player.UserId)
+	if data == nil or profile == nil then
+		fail(player, "ApplySkillTree", "NoSession")
+		return
+	end
+	local parsed = readSkillRankMap(body.ranks)
+	if parsed == nil then
+		fail(player, "ApplySkillTree", "InvalidRank")
+		return
+	end
+	local appliedOk, nextOrReason = EquipmentSessionDomain.applySkillTree(profile, data, parsed)
+	if not appliedOk or type(nextOrReason) ~= "table" then
+		local reason = if type(nextOrReason) == "string" then nextOrReason else "InvalidPayload"
+		fail(player, "ApplySkillTree", reason)
+		return
+	end
+	if not commitProfile(player.UserId, nextOrReason :: DataConfig.PlayerProfile) then
+		fail(player, "ApplySkillTree", "InvalidProfile")
+		return
+	end
+	applyHumanoidHealth(player, player.Character, false)
+	fireResult(player, "ApplySkillTree", true, nil, nil, nil)
+end
+
+local function onResetSkillTree(player: Player)
+	if isInDungeon(player.UserId) then
+		fail(player, "ResetSkillTree", "InDungeon")
+		return
+	end
+	local data = equipmentData
+	local profile = IdleLoopAdapter.getProfile(player.UserId)
+	if data == nil or profile == nil then
+		fail(player, "ResetSkillTree", "NoSession")
+		return
+	end
+	local resetOk, nextOrReason, refunded = EquipmentSessionDomain.resetSkillTree(profile, data)
+	if not resetOk or type(nextOrReason) ~= "table" then
+		local reason = if type(nextOrReason) == "string" then nextOrReason else "ResetFailed"
+		fail(player, "ResetSkillTree", reason)
+		return
+	end
+	if not commitProfile(player.UserId, nextOrReason :: DataConfig.PlayerProfile) then
+		fail(player, "ResetSkillTree", "InvalidProfile")
+		return
+	end
+	applyHumanoidHealth(player, player.Character, false)
+	local refund = if type(refunded) == "number" then refunded else 0
+	fireResult(player, "ResetSkillTree", true, nil, nil, nil, nil, { refundedSkillPoints = refund })
 end
 
 local function onGearAction(player: Player, action: string, body: { [string]: any })
@@ -1236,6 +1324,14 @@ local function onEquipmentAction(player: Player, action: unknown, payload: unkno
 		return
 	end
 	if action == "RequestSync" then
+		local loaded = equipmentData
+		local profile = IdleLoopAdapter.getProfile(player.UserId)
+		if loaded ~= nil and profile ~= nil then
+			local reconciled, changed = EquipmentSessionDomain.reconcileSkillState(profile, loaded)
+			if changed then
+				commitProfile(player.UserId, reconciled)
+			end
+		end
 		fireResult(player, action, true, nil, nil, nil)
 	elseif action == "CraftWeapon" then
 		onCraftWeapon(player, body)
@@ -1251,6 +1347,10 @@ local function onEquipmentAction(player: Player, action: unknown, payload: unkno
 		onAutoEquipBest(player)
 	elseif action == "UpgradeSkillNode" then
 		onUpgradeSkill(player, body)
+	elseif action == "ApplySkillTree" then
+		onApplySkillTree(player, body)
+	elseif action == "ResetSkillTree" then
+		onResetSkillTree(player)
 	elseif action == "SetGearLocked" or action == "DismantleGear" or action == "DismantleGearByGrade" then
 		onGearAction(player, action, body)
 	end
@@ -1326,6 +1426,8 @@ function EquipmentRuntimeAdapter.init()
 			EquipAccessory = 0.2,
 			AutoEquipBest = 0.35,
 			UpgradeSkillNode = 0.25,
+			ApplySkillTree = 0.25,
+			ResetSkillTree = 0.35,
 			SetGearLocked = 0.15,
 			DismantleGear = 0.25,
 			DismantleGearByGrade = 0.35,
@@ -1344,6 +1446,10 @@ function EquipmentRuntimeAdapter.init()
 			local ensured = DataConfig.ensureStarterWeapon(profile)
 			if ensured ~= profile and commitProfile(player.UserId, ensured) then
 				profile = ensured
+			end
+			local reconciled, changed = EquipmentSessionDomain.reconcileSkillState(profile, loaded)
+			if changed and commitProfile(player.UserId, reconciled) then
+				profile = reconciled
 			end
 			syncHunterProgressAttributes(player, profile.hunterLevel, profile.hunterExp, loaded.hunterLevelsByLevel)
 		end

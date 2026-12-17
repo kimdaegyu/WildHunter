@@ -167,9 +167,11 @@ return function(t: any)
 			assert.truthy(requiredExp > previousExp)
 			assert.truthy(numberField(row, "BaseHP") > 0)
 			assert.truthy(numberField(row, "BaseDamage") > 0)
+			assert.equal(numberField(row, "SkillPointsReward"), 1)
 			previousLevel = level
 			previousExp = requiredExp
 		end
+		assert.equal(previousLevel, 99)
 	end)
 
 	t.test("grows gold monotonically and affords the first pen and dummy upgrades before 2 minutes", function()

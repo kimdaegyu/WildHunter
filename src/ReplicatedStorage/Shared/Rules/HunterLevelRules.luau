@@ -108,6 +108,33 @@ function HunterLevelRules.addExp(
 	}
 end
 
+function HunterLevelRules.getTotalEarnedSkillPoints(
+	hunterLevel: number,
+	levelsById: { [number]: HunterLevelConfig }
+): number
+	local level = hunterLevel
+	if not isFiniteNumber(level) then
+		level = 1
+	end
+	level = math.floor(level)
+	if level < 1 then
+		level = 1
+	end
+	local total = 0
+	for current = 1, level do
+		local row = levelsById[current]
+		if row == nil then
+			break
+		end
+		local reward = row.skillPointsReward
+		if not isFiniteNumber(reward) then
+			break
+		end
+		total += reward
+	end
+	return total
+end
+
 function HunterLevelRules.getBaseStats(
 	hunterLevel: number,
 	levelsById: { [number]: HunterLevelConfig }

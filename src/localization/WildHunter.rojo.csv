@@ -508,3 +508,41 @@ Item.HudUiUnlock.Name,Unlock Icon,HudIcon atlas entry,,잠금 해제
 Item.HudUiUnlock.Desc,Unlock Icon icon,HudIcon atlas entry,,잠금 해제 아이콘
 Item.HudUiCloseX.Name,Close Icon,HudIcon atlas entry,,닫기
 Item.HudUiCloseX.Desc,Close Icon icon,HudIcon atlas entry,,닫기 아이콘
+SkillTree.BaseDamage1.Name,Attack Mastery I,,,공격력 수련 I
+SkillTree.BaseHP1.Name,Vitality Mastery I,,,생명력 수련 I
+SkillTree.BaseDamage2.Name,Attack Mastery II,,,공격력 수련 II
+SkillTree.BaseHP2.Name,Vitality Mastery II,,,생명력 수련 II
+SkillStat.BaseDamagePct,Attack Power +{pct}%,,,공격력 +{pct}%
+SkillStat.BaseHPPct,Max HP +{pct}%,,,최대 체력 +{pct}%
+SkillUi.Title,Skill Tree,,,스킬트리
+SkillUi.SpSummary,SP: {free} / {total},,,SP: {free} / {total}
+SkillUi.UsedPill,Used: {used},,,사용: {used}
+SkillUi.PendingPill,Pending: +{pending},,,임시: +{pending}
+SkillUi.FreeSpPill,Free SP: {free},,,남은 SP: {free}
+SkillUi.RankBadge,Rank {rank} / {max},,,랭크 {rank} / {max}
+SkillUi.DraftDelta,+{delta} Draft,,,+{delta} 임시
+SkillUi.DraftDeltaNeg,{delta} Draft,,,{delta} 임시
+SkillUi.UnlockAt,Unlocks at Hunter Lv. {level},,,헌터 Lv.{level} 해금
+SkillUi.UnlockedAt,Lv.{level} Unlocked,,,Lv.{level} 해금됨
+SkillUi.CurrentEffect,Current Effect,,,현재 효과
+SkillUi.DraftPreview,Draft Preview,,,적용 미리보기
+SkillUi.NextRank,Next Rank ({rank}/{max}),,,다음 랭크 ({rank}/{max})
+SkillUi.MaxRankReached,Max Rank Reached,,,최대 랭크 달성
+SkillUi.CostSp,Cost: {amount} SP,,,비용: {amount} SP
+SkillUi.LobbyOnlyHint,Free Reset · Lobby Only,,,무료 초기화 · 로비 전용
+SkillUi.DungeonReadOnlyBanner,Skills can only be changed in the Lobby,,,로비에서만 스킬을 변경할 수 있습니다
+SkillUi.Btn.ResetAll,RESET ALL,,,전체 초기화
+SkillUi.Btn.Apply,APPLY,,,적용
+SkillUi.Btn.ApplyCount,APPLY ({count}),,,적용 ({count})
+SkillUi.Btn.Confirm,Confirm,,,확인
+SkillUi.Btn.Cancel,Cancel,,,취소
+SkillUi.Btn.Discard,Discard,,,적용 안 함
+SkillUi.Popup.ResetTitle,Reset All Skills?,,,모든 스킬을 초기화할까요?
+SkillUi.Popup.ResetBody,Free reset in Lobby. Refund {points} SP?,,,로비에서 무료 초기화됩니다. {points} SP를 돌려받습니다.
+SkillUi.Popup.DiscardTitle,Unsaved Skill Changes,,,미적용 스킬 변경사항
+SkillUi.Popup.DiscardBody,Close without applying your draft changes?,,,변경된 스킬을 적용하지 않고 닫으시겠습니까?
+SkillUi.Toast.Applied,Skill tree applied!,,,스킬트리가 적용되었습니다!
+SkillUi.Toast.Reset,All skills reset ({points} SP refunded),,,스킬 초기화 완료 ({points} SP 반환)
+SkillUi.Err.InDungeon,Skills can only be modified in the Lobby,,,로비에서만 스킬을 변경할 수 있습니다
+SkillUi.HubLabel,Lv {level},,,Lv {level}
+SkillUi.SelectPrompt,Select a skill node to inspect,,,스킬 노드를 선택해 확인하세요

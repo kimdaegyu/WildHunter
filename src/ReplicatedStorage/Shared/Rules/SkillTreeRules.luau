@@ -6,10 +6,16 @@
 
 local SkillTreeRules = {}
 
+SkillTreeRules.SKILL1_UNLOCK_LEVEL = 5
+SkillTreeRules.SKILL2_UNLOCK_LEVEL = 10
+
 export type WeaponType = "Greatsword" | "Hammer" | "DualBlades" | "Staff"
 export type ScopeType = "All" | WeaponType
+export type NodeShape = "Circle" | "Square" | "Diamond"
 export type StatType =
-	"Skill1Unlock"
+	"BaseDamagePct"
+	| "BaseHPPct"
+	| "Skill1Unlock"
 	| "Skill1MoveDistPct"
 	| "Skill1CooldownReducePct"
 	| "Skill1DamagePct"
@@ -33,6 +39,18 @@ export type SkillNodeConfig = {
 	costType: "Gold" | "SkillPoint",
 	baseCost: number,
 	costGrowth: number,
+	tier: number?,
+	nodeShape: NodeShape?,
+	posX: number?,
+	posY: number?,
+	iconId: number?,
+}
+
+export type ReconciledSkillTree = {
+	ranks: { [number]: number },
+	spentPoints: number,
+	remainingPoints: number,
+	changed: boolean,
 }
 
 export type SkillTreeState = {
@@ -60,9 +78,14 @@ export type CombatModifiers = {
 	partBreakMult: number,
 	stunMult: number,
 	magicFindBonus: number,
+	hpMult: number,
+	baseDamagePct: number,
+	baseHpPct: number,
 }
 
 local STAT_TYPES: { [string]: boolean } = {
+	BaseDamagePct = true,
+	BaseHPPct = true,
 	Skill1Unlock = true,
 	Skill1MoveDistPct = true,
 	Skill1CooldownReducePct = true,
@@ -187,9 +210,12 @@ end
 function SkillTreeRules.computeModifiers(
 	ranks: { [number]: number },
 	nodes: { [number]: SkillNodeConfig },
-	weaponType: WeaponType
+	weaponType: WeaponType,
+	hunterLevel: number?
 ): CombatModifiers
 	local sums: { [string]: number } = {
+		BaseDamagePct = 0,
+		BaseHPPct = 0,
 		Skill1Unlock = 0,
 		Skill1MoveDistPct = 0,
 		Skill1CooldownReducePct = 0,
@@ -240,15 +266,25 @@ function SkillTreeRules.computeModifiers(
 	if not isFinite(stun) then
 		stun = 1
 	end
-	local magicFind = sums.MagicFindPct
-	if not isFinite(magicFind) or magicFind < 0 then
-		magicFind = 0
+	if isFinite(hunterLevel) then
+		local level = hunterLevel :: number
+		skill1Unlocked = level >= SkillTreeRules.SKILL1_UNLOCK_LEVEL
+		skill2Unlocked = level >= SkillTreeRules.SKILL2_UNLOCK_LEVEL
+	end
+
+	local baseDamagePct = sums.BaseDamagePct
+	if not isFinite(baseDamagePct) then
+		baseDamagePct = 0
+	end
+	local baseHpPct = sums.BaseHPPct
+	if not isFinite(baseHpPct) then
+		baseHpPct = 0
 	end
 
 	return {
 		attackSpeedMult = 1,
 		chargeTimeMult = 1,
-		damageMult = 1,
+		damageMult = clampFinite(1 + baseDamagePct, 1, 5, 1),
 		criRateAdd = 0,
 		gaugeGainMult = 1,
 		dodgeCooldownMult = math.max(0.30, dodge),
@@ -262,7 +298,191 @@ function SkillTreeRules.computeModifiers(
 		skill2DamageMult = clampFinite(1 + sums.Skill2DamagePct, 1, 2, 1),
 		partBreakMult = partBreak,
 		stunMult = stun,
-		magicFindBonus = magicFind,
+		magicFindBonus = 0,
+		hpMult = clampFinite(1 + baseHpPct, 1, 5, 1),
+		baseDamagePct = baseDamagePct,
+		baseHpPct = baseHpPct,
+	}
+end
+
+local function earnedBudget(totalEarnedPoints: number): number
+	if not isFinite(totalEarnedPoints) then
+		return 0
+	end
+	return math.max(0, math.floor(totalEarnedPoints))
+end
+
+local function nodeRankCost(node: SkillNodeConfig, rank: number): number
+	local total = 0
+	for step = 0, rank - 1 do
+		local cost = SkillTreeRules.getUpgradeCost(node, step)
+		if isFinite(cost) and cost > 0 then
+			total += cost
+		end
+	end
+	return total
+end
+
+local function sortedNumericIds(map: { [any]: any }): { number }
+	local ids: { number } = {}
+	for key in map do
+		if type(key) == "number" and isFinite(key) then
+			table.insert(ids, key)
+		end
+	end
+	table.sort(ids)
+	return ids
+end
+
+function SkillTreeRules.reconcileRanks(
+	rawRanks: { [number]: number },
+	nodes: { [number]: SkillNodeConfig },
+	hunterLevel: number,
+	totalEarnedPoints: number
+): ReconciledSkillTree
+	local level = if isFinite(hunterLevel) then math.floor(hunterLevel) else 1
+	local budget = if isFinite(totalEarnedPoints) then totalEarnedPoints else 0
+	local clean: { [number]: number } = {}
+	local spent = 0
+	local changed = false
+
+	for _, nodeId in sortedNumericIds(rawRanks) do
+		local node = nodes[nodeId]
+		local rank = rawRanks[nodeId]
+		if node == nil or type(rank) ~= "number" or not isFinite(rank) or rank <= 0 then
+			changed = true
+			continue
+		end
+		local whole = math.floor(rank)
+		if whole ~= rank or whole < 1 then
+			changed = true
+		end
+		if whole < 1 then
+			continue
+		end
+		if level < requiredHunterLevel(node) then
+			changed = true
+			continue
+		end
+		if whole > node.maxRank then
+			whole = node.maxRank
+			changed = true
+		end
+		if whole < 1 then
+			changed = true
+			continue
+		end
+		clean[nodeId] = whole
+		spent += nodeRankCost(node, whole)
+	end
+
+	for key in rawRanks do
+		if type(key) ~= "number" then
+			changed = true
+			break
+		end
+	end
+
+	if spent > budget then
+		changed = true
+		local ids = sortedNumericIds(clean)
+		local index = #ids
+		while spent > budget and index >= 1 do
+			local nodeId = ids[index]
+			local node = nodes[nodeId]
+			local rank = clean[nodeId]
+			if node == nil or rank == nil or rank <= 0 then
+				index -= 1
+				continue
+			end
+			local lastCost = SkillTreeRules.getUpgradeCost(node, rank - 1)
+			if not isFinite(lastCost) or lastCost < 0 then
+				lastCost = 0
+			end
+			rank -= 1
+			spent -= lastCost
+			if spent < 0 then
+				spent = 0
+			end
+			if rank <= 0 then
+				clean[nodeId] = nil
+				index -= 1
+			else
+				clean[nodeId] = rank
+			end
+		end
+	end
+
+	return {
+		ranks = clean,
+		spentPoints = spent,
+		remainingPoints = math.max(0, budget - spent),
+		changed = changed,
+	}
+end
+
+function SkillTreeRules.applySnapshot(
+	hunterLevel: number,
+	totalEarnedPoints: number,
+	nodes: { [number]: SkillNodeConfig },
+	proposedRanks: { [number]: number }
+): (boolean, ReconciledSkillTree | string)
+	if type(proposedRanks) ~= "table" then
+		return false, "InvalidPayload"
+	end
+	for key in proposedRanks do
+		if type(key) ~= "number" then
+			return false, "UnknownNode"
+		end
+	end
+
+	local level = if isFinite(hunterLevel) then math.floor(hunterLevel) else 0
+	local clean: { [number]: number } = {}
+	local totalCost = 0
+	for _, nodeId in sortedNumericIds(proposedRanks) do
+		local node = nodes[nodeId]
+		if node == nil then
+			return false, "UnknownNode"
+		end
+		local rank = proposedRanks[nodeId]
+		if type(rank) ~= "number" or not isFinite(rank) or rank < 0 or rank % 1 ~= 0 then
+			return false, "InvalidRank"
+		end
+		if rank == 0 then
+			continue
+		end
+		if rank > node.maxRank then
+			return false, "MaxRank"
+		end
+		if level < requiredHunterLevel(node) then
+			return false, "HunterLevelTooLow"
+		end
+		if node.prereqNodeId > 0 and (proposedRanks[node.prereqNodeId] or 0) < 1 then
+			return false, "MissingPrerequisite"
+		end
+		clean[nodeId] = rank
+		totalCost += nodeRankCost(node, rank)
+	end
+
+	local budget = earnedBudget(totalEarnedPoints)
+	if totalCost > budget then
+		return false, "InsufficientSkillPoints"
+	end
+	return true,
+		{
+			ranks = clean,
+			spentPoints = totalCost,
+			remainingPoints = budget - totalCost,
+			changed = true,
+		}
+end
+
+function SkillTreeRules.resetRanks(totalEarnedPoints: number): ReconciledSkillTree
+	return {
+		ranks = {},
+		spentPoints = 0,
+		remainingPoints = earnedBudget(totalEarnedPoints),
+		changed = true,
 	}
 end
 
