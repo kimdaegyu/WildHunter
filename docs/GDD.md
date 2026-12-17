@@ -262,7 +262,7 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
 | Category | Slots (Total 14) | Acquisition | Grade, Affixes & Special Mechanics |
 |---|---|---|---|
 | **Weapons** | **1 Slot**: `Weapon` (4 weapon classes) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | Fixed `AttackPower`; Random pool (`CritRate`, `Focus`, `EnergyGain`); separate Mastery per weapon class |
-| **Armor** | **8 Parts**: `Head` (투구), `Shoulder` (어깨), `Torso` (갑옷), `Bracers` (손목), `Hands` (장갑), `Belt` (허리), `Legs` (하의), `Feet` (신발) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | All 8 parts: Fixed `MaxHP` + Random pool (`Defense` + 2 combat staged stats per slot); **2-Set & 4-Set Bonuses** (`4+4` or `4+2+2` hybrid builds retained!) |
+| **Armor** | **8 Parts**: `Head` (투구), `Shoulder` (어깨), `Torso` (갑옷), `Bracers` (손목), `Hands` (장갑), `Belt` (허리), `Legs` (하의), `Feet` (신발) | **Field/Boss Drop (Primary)** + **Target Crafting Reroll** | All 8 parts: Fixed `MaxHP` + Random pool (`Defense` + 2 combat staged stats per slot); *(2/4-Set bonuses & UI badges temporarily deferred in V1 to keep equipment UX simple; `ArmorSetDataSheet` retained for future activation)* |
 | **Accessories** | **4 Drop Slots**: `Necklace`, `Earring`, `RingL`, `RingR` + **1 BM Slot**: `Charm` | **4 Drop Slots**: Boss Drop (Primary) + rare field drop + Target Crafting Reroll · **`Charm`**: **BM / Shop Exclusive** (never drops) | Drop slots: Fixed `AttackPower` + Random pool (`CritRate`, `EnclosureGoldRate`, `DummyMasteryRate`). `Charm`: Legendary (`GradeId = 4`) fixed, Fixed 3 stats (`EnclosureGoldRate +2`, `DummyMasteryRate +2`, `MythicDropDouble +1`), 0 random affixes, plus future cosmetic body VFX (`VfxEffectId`) |
 
 ### 5.0 Grade Affix Scaling & Slot Identity Rules (v2 Confirmed Matrix)
@@ -273,6 +273,7 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
   - `4 Legendary`: **`2` random affixes** (`+2` staged pts), `2.75x` continuous stat mult.
   - `5 Mythic`: **`3` random affixes** (`+2` staged pts — draws all 3 slot-pool stats without duplicates), **`4.5x` highest continuous stat mult**.
 - **Charm (BM Exclusive — Never Drops)**: Always instantiated at `GradeId = 4 (Legendary)` with fixed affixes `{ EnclosureGoldRate +2, DummyMasteryRate +2, MythicDropDouble +1 }` and `0` random affixes. Excluded from field/boss drop tables (`IsShopOnly = TRUE`, `DropWeight = 0`).
+- **Starter Weapon on Account Creation (`WeaponItemDataSheet.xlsx`, `Id = 1000`)**: Every newly created hunter account starts with **`Novice Greatsword` (`Id = 1000`, `GradeId = 1 Common`, fixed `AttackPower = 18`, 0 random affixes)** already stored in `profile.weapons` (`uid = "starter_weapon_1000"`) and equipped in `profile.equippedWeaponUid` so players immediately enter combat/training with a real inventory item (`IsStarter = TRUE`, `CanDrop = FALSE`, `CanCraft = FALSE`).
 - **Role of Target Crafting (디아블로식 보정 장치)**: Field/Boss drops drive core farming loops; players dismantle unwanted gear into materials + Gold and spend them at the Forge to **target-craft a specific slot/set piece** with freshly rolled Grade (1–5) and affixes.
 
 ### 5.1 Production Inventory Structure

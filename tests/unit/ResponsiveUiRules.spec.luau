@@ -873,10 +873,11 @@ return function(t: any)
 			)
 			assert.equal(layout.headerHeight, 84)
 			assert.equal(layout.scrollBarThickness, 0)
+			assert.truthy(layout.modalTop >= 84)
 			assert.truthy(layout.bagColumns >= 3 and layout.bagColumns <= 6)
 			assert.truthy(layout.bagTileSize >= 100)
-			assert.truthy(layout.leftColWidth >= 560 and layout.leftColWidth <= 660)
-			assert.truthy(layout.centerColWidth >= 460 and layout.centerColWidth <= 540)
+			assert.truthy(layout.leftColWidth >= 540 and layout.leftColWidth <= 640)
+			assert.truthy(layout.centerColWidth >= 460 and layout.centerColWidth <= 530)
 			assert.truthy(layout.rightColWidth >= 380)
 			local used = layout.bagColumns * layout.bagTileSize + (layout.bagColumns - 1) * 12
 			assert.truthy(used <= layout.rightColWidth - 24 + 1e-4)
@@ -884,21 +885,23 @@ return function(t: any)
 
 		local desktop = ResponsiveUiRules.computeFullSafeModalLayout(1920, 1080, false)
 		fits(desktop)
-		assert.equal(desktop.modalWidth, 1892)
-		assert.equal(desktop.modalHeight, 1052)
-		assert.equal(desktop.leftColWidth, 652)
-		assert.equal(desktop.centerColWidth, 504)
-		assert.equal(desktop.rightColWidth, 680)
-		assert.equal(desktop.bagColumns, 4)
-		assert.equal(desktop.bagTileSize, 155)
+		assert.equal(desktop.modalTop, 84)
+		assert.equal(desktop.modalWidth, 1888)
+		assert.equal(desktop.modalHeight, 980)
+		assert.equal(desktop.modalTop + desktop.modalHeight, 1080 - 16)
+		assert.equal(desktop.leftColWidth, 588)
+		assert.equal(desktop.centerColWidth, 490)
+		assert.equal(desktop.rightColWidth, 754)
+		assert.equal(desktop.bagColumns, 5)
+		assert.equal(desktop.bagTileSize, 136)
 		assert.equal(desktop.stagedRowHeight, 74)
 		assert.equal(desktop.stagedTitleSize, 24)
 		assert.equal(desktop.stagedDescSize, 20)
 
 		local touchDesktop = ResponsiveUiRules.computeFullSafeModalLayout(1920, 1080, true)
 		fits(touchDesktop)
-		assert.equal(touchDesktop.leftColWidth, desktop.leftColWidth)
-		assert.equal(touchDesktop.centerColWidth, desktop.centerColWidth)
+		assert.equal(touchDesktop.modalTop, 84)
+		assert.equal(touchDesktop.modalTop + touchDesktop.modalHeight, 1080 - 20)
 		assert.equal(touchDesktop.bagColumns, 4)
 		assert.equal(touchDesktop.stagedRowHeight, 104)
 		assert.equal(touchDesktop.stagedTitleSize, 28)
@@ -912,8 +915,8 @@ return function(t: any)
 		fits(widerMobile)
 		assert.truthy(wideMobile.bagColumns >= 5)
 		assert.truthy(widerMobile.bagColumns >= 5)
-		assert.equal(wideMobile.leftColWidth, desktop.leftColWidth)
-		assert.equal(wideMobile.centerColWidth, desktop.centerColWidth)
+		assert.equal(wideMobile.leftColWidth, touchDesktop.leftColWidth)
+		assert.equal(wideMobile.centerColWidth, touchDesktop.centerColWidth)
 		assert.truthy(wideMobile.rightColWidth > desktop.rightColWidth)
 		assert.truthy(widerMobile.rightColWidth > wideMobile.rightColWidth)
 
@@ -923,8 +926,11 @@ return function(t: any)
 		fits(tabletTouch)
 		assert.truthy(tablet.bagColumns == 3 or tablet.bagColumns == 4)
 		assert.truthy(tabletTouch.bagColumns == 3 or tabletTouch.bagColumns == 4)
-		assert.equal(tablet.leftColWidth, 660)
-		assert.equal(tablet.centerColWidth, 540)
+		assert.equal(tablet.leftColWidth, 640)
+		assert.equal(tablet.centerColWidth, 530)
+		assert.equal(tablet.modalTop, 84)
+		assert.equal(tablet.modalTop + tablet.modalHeight, 1440 - 16)
+		assert.equal(tabletTouch.modalTop + tabletTouch.modalHeight, 1440 - 20)
 
 		local devices = {
 			{ name = "Phone 844", w = 844, h = 390, touch = true, wide = true },
@@ -940,6 +946,12 @@ return function(t: any)
 			local layout =
 				ResponsiveUiRules.computeFullSafeModalLayout(canvas.virtualWidth, canvas.virtualHeight, device.touch)
 			fits(layout)
+			local bottomMargin = if device.touch then 20 else 16
+			assert.truthy(layout.modalTop >= 84, device.name)
+			assert.truthy(
+				layout.modalTop + layout.modalHeight <= canvas.virtualHeight - bottomMargin + 1e-6,
+				device.name
+			)
 			if device.wide then
 				assert.truthy(layout.bagColumns >= 5, device.name)
 				assert.truthy(layout.stagedTitleSize >= 24, device.name)
@@ -950,10 +962,33 @@ return function(t: any)
 				assert.truthy(layout.bagColumns == 3 or layout.bagColumns == 4, device.name)
 			end
 			if device.name == "1080p" or device.name == "Windowed" or device.name == "1440p" or device.name == "4K" then
-				assert.equal(layout.bagColumns, 4)
+				assert.equal(layout.bagColumns, 5)
 				assert.deepEqual(layout, desktop)
 			end
 		end
+
+		local rawDevices = {
+			{ name = "Phone 844", w = 844, h = 390, touch = true },
+			{ name = "Phone 874", w = 874, h = 402, touch = true },
+			{ name = "Tablet", w = 1024, h = 768, touch = true },
+			{ name = "Windowed", w = 960, h = 540, touch = false },
+			{ name = "1080p", w = 1920, h = 1080, touch = false },
+			{ name = "4K", w = 3840, h = 2160, touch = false },
+		}
+		for _, device in rawDevices do
+			local layout = ResponsiveUiRules.computeFullSafeModalLayout(device.w, device.h, device.touch)
+			local bottomMargin = if device.touch then 20 else 16
+			assert.truthy(layout.modalTop >= 84, device.name)
+			assert.truthy(layout.modalTop + layout.modalHeight <= device.h - bottomMargin + 1e-6, device.name)
+		end
+
+		local raised = ResponsiveUiRules.computeFullSafeModalLayout(1920, 1080, false, 100)
+		assert.equal(raised.modalTop, 112)
+		assert.equal(raised.modalTop + raised.modalHeight, 1080 - 16)
+		assert.truthy(raised.modalHeight < desktop.modalHeight)
+		local ignoredInset = ResponsiveUiRules.computeFullSafeModalLayout(1920, 1080, false, 10)
+		assert.equal(ignoredInset.modalTop, 84)
+		assert.deepEqual(ignoredInset, desktop)
 
 		local invalid = ResponsiveUiRules.computeFullSafeModalLayout(0, 0, nil)
 		assert.deepEqual(invalid, desktop)

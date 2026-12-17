@@ -16,7 +16,7 @@ powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1
 
 ---
 
-## Sheet Catalog (18 Core Tables)
+## Sheet Catalog (19 Core Tables)
 
 ### 0. `GradeDataSheet.xlsx` (Unified 5-Grade Master)
 Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts)**, and **Accessories (5 Slots)**.
@@ -86,24 +86,45 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 
 ---
 
-### 3. `WeaponDataSheet.xlsx`
+### 3. `WeaponDataSheet.xlsx` (4 Weapon-Class Combat Archetype Definitions)
+Stores the **4 weapon-class representative combat specs** (`Greatsword`, `Hammer`, `DualBlades`, `Staff` — 1 row per class) consumed by `CombatTableLoader` (`GaugeMax`, `FullChargeBuffMult/Sec/Vfx`, fallback `ModelAssetId`). Individual equippable/craftable/droppable weapons live in **`WeaponItemDataSheet.xlsx`** (§3.1).
+
 | Column | Type | Example | Notes |
 |---|---|---|---|
-| `Id` | int (PK) | `1001` | Weapon ID |
-| `WeaponType` | enum | `Greatsword` / `Hammer` / `DualBlades` / `Staff` | Determines mastery pool & move set |
+| `Id` | int (PK) | `1001` | Class archetype ID (`1001..1004`) |
+| `WeaponType` | enum | `Greatsword` / `Hammer` / `DualBlades` / `Staff` | Unique weapon class key (1 row per class) |
 | `NameKey` | locKey | `Weapon.IronGreatsword.Name` | Localization key |
-| `Tier` | int | `1` | Progression tier |
-| `CraftGradeWeights` | list | `1:50;2:30;3:14;4:5;5:1` | `GradeId:Weight` rolled on craft (blank -> fallback to `GradeDataSheet.DefaultRollWeight`) |
-| `BaseDamage` | number | `45` | Base weapon attack (multiplied by rolled `Grade.EquipStatMult`) |
-| `BaseCriRate` | number | `0.08` | Base crit rate (`0.0`–`1.0`) |
+| `Tier` | int | `1` | Baseline class tier |
+| `CraftGradeWeights` | list | `1:50;2:30;3:14;4:5;5:1` | Legacy/fallback grade weights |
+| `BaseDamage` | number | `48` | Class combat fallback base damage |
+| `BaseCriRate` | number | `0.08` | Class combat fallback crit |
 | `GaugeMax` | number | `100` | Combat Gauge cap |
-| `CraftHunterLv` | int | `1` | Required Hunter Level |
-| `CraftGold` | number | `500` | Gold cost |
-| `CraftMats` | list | `101:5;102:2` | `ItemId:Count` semicolon list |
-| `ModelAssetId` | string | `Weapon_Greatsword_01` | Prefab in `ServerStorage.Prefabs.UserWeapon` (auto-prefixed `UserWeapon/` unless already a path) |
-| `FullChargeBuffMult` | number | `1.5` | Damage multiplier applied to subsequent hits after landing a Max-Charge hit (`1.0` = disabled; default `1.0` if omitted) |
-| `FullChargeBuffSec` | number | `4.5` | Duration in seconds of the Full-Charge empower buff (`0` = disabled; refreshes on re-trigger) |
-| `FullChargeBuffVfx` | string | `VFX_Buff_Overdrive_Greatsword` | Character body aura VFX identifier spawned on the hunter's torso/root while the Full-Charge buff is active (`""` = none) |
+| `CraftHunterLv` / `CraftGold` / `CraftMats` | — | — | Legacy fields retained for `CombatTableLoader` backwards compatibility |
+| `ModelAssetId` | string | `Weapon_Greatsword_01` | Fallback prefab in `ServerStorage.Prefabs.UserWeapon` |
+| `FullChargeBuffMult` | number | `1.5` | Damage multiplier applied to subsequent hits after landing a Max-Charge hit (`1.0` = disabled) |
+| `FullChargeBuffSec` | number | `4.5` | Duration in seconds of the Full-Charge empower buff (`0` = disabled) |
+| `FullChargeBuffVfx` | string | `VFX_Buff_Overdrive_Greatsword` | Character body aura VFX identifier while Full-Charge buff is active (`""` = none) |
+
+---
+
+### 3.1 `WeaponItemDataSheet.xlsx` (Equippable Weapon Item Catalog — `TASK-105`, Atlas: `EquipIcons`)
+Master catalog for **all individual weapon items** (multiple tiers/variants per `WeaponType`), aligned strictly with `docs/Equipment_Slot_Stat_Matrix.xlsx` (1 Fixed stat `AttackPower` + 0..3 random affixes by Grade):
+
+| Column | Type | Example | Notes |
+|---|---|---|---|
+| `Id` | int (PK) | `1000` / `1001` / `1101` | Unique Weapon Item ID (maps 1:1 to `EquipIcons` atlas) |
+| `WeaponType` | enum | `Greatsword` / `Hammer` / `DualBlades` / `Staff` | Links to `WeaponDataSheet` & `WeaponMoveDataSheet` for moveset/mastery |
+| `NameKey` | locKey | `WeaponItem.StarterGreatsword.Name` | Auto-synced to `WildHunter.csv` |
+| `Tier` | int | `1` / `2` | Progression tier (scales random affix ranges) |
+| `BaseAttackPower` | number | `18` / `48` / `82` | Fixed stat `AttackPower` base at Grade 1 (scaled by `Grade.EquipStatMult`) |
+| `CraftGradeWeights` | list | `1:50;2:30;3:14;4:5;5:1` | `GradeId:Weight` rolled on craft (`1:100` for Starter `1000`) |
+| `CraftHunterLv` | int | `1` | Required Hunter Level for target crafting |
+| `CraftGold` | number | `250` | Target crafting Gold cost (`0` for Starter) |
+| `CraftMats` | list | `101:4;102:2` | `ItemId:Count` semicolon list (`""` for Starter) |
+| `ModelAssetId` | string | `Weapon_Greatsword_01` | 3D prefab in `ServerStorage.Prefabs.UserWeapon` |
+| `IsStarter` | boolean | `TRUE` / `FALSE` | `TRUE` (`Id=1000` Novice Greatsword): granted in inventory & equipped on account creation |
+| `CanDrop` | boolean | `TRUE` / `FALSE` | `FALSE` excludes item from field/boss drop pools (Starter `1000` = `FALSE`) |
+| `CanCraft` | boolean | `TRUE` / `FALSE` | `FALSE` excludes item from Forge crafting list (Starter `1000` = `FALSE`) |
 
 ---
 
@@ -171,22 +192,21 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 
 ---
 
-### 6. `ArmorPartDataSheet.xlsx` (8 Parts — Slot Identity `TASK-068..069`)
+### 6. `ArmorPartDataSheet.xlsx` (8 Parts — Fixed `MaxHP` Only, `TASK-068..069`, `TASK-105`)
+Aligned strictly with `docs/Equipment_Slot_Stat_Matrix.xlsx`: all 8 armor parts carry **1 Fixed stat (`MaxHP`)** via `BaseMaxHP` and roll `Defense` + 2 combat staged stats from the random pool (legacy `BonusDefense` / `BonusDamage` / `BonusCriRate` columns removed).
+
 | Column | Type | Example | Notes |
 |---|---|---|---|
-| `Id` | int (PK) | `2001` | Part ID |
-| `Slot` | enum | `Head` / `Shoulder` / `Torso` / `Bracers` / `Hands` / `Belt` / `Legs` / `Feet` | Exact 8 armor parts (`Bracers` replaces legacy `LowerArm`; `Belt` replaces legacy `UpperArm`) |
+| `Id` | int (PK) | `2001` | Part ID (maps 1:1 to `EquipIcons` atlas) |
+| `Slot` | enum | `Head` / `Shoulder` / `Torso` / `Bracers` / `Hands` / `Belt` / `Legs` / `Feet` | Exact 8 armor parts |
 | `SetId` | int (FK) | `1` | Links to `ArmorSetDataSheet.Id` |
 | `NameKey` | locKey | `Armor.BoneHead.Name` | Localization key |
-| `Tier` | int | `1` | Progression tier (used to scale Diablo affix ranges; default `1` if omitted) |
+| `Tier` | int | `1` | Progression tier (scales random affix ranges) |
 | `UnlockHunterLv` | int | `3` | Hunter Level required for target crafting |
 | `CraftGradeWeights` | list | `1:50;2:30;3:14;4:5;5:1` | `GradeId:Weight` rolled on target craft / drop |
-| `BonusHP` | number | `120` | Base HP template reference (for fixed `MaxHP` slots: `Torso`, `Legs`) |
-| `BonusDefense` | number | `35` | Base Defense template reference (for fixed `Defense` slots: `Head`, `Shoulder`, `Torso`, `Legs`; optional fallback derived from `BonusHP` if omitted) |
-| `BonusDamage` | number | `15` | Base AttackPower reference (for fixed `AttackPower` slot: `Hands`) |
-| `BonusCriRate` | number | `0.01` | Legacy/reference crit value |
-| `CraftGold` | number | `800` | Target crafting Gold cost |
-| `CraftMats` | list | `101:4;105:1` | `ItemId:Count` (materials refunded by Dismantle) |
+| `BaseMaxHP` | number | `90` | Fixed stat `MaxHP` base at Grade 1 (scaled by `Grade.EquipStatMult`) |
+| `CraftGold` | number | `220` | Target crafting Gold cost |
+| `CraftMats` | list | `101:3;102:1` | `ItemId:Count` (materials refunded by Dismantle) |
 
 ---
 
@@ -202,18 +222,20 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
 
 ---
 
-### 8. `AccessoryDataSheet.xlsx` (4 Drop Slots + BM-Exclusive Charm — `TASK-068..069`, `TASK-102`)
+### 8. `AccessoryDataSheet.xlsx` (4 Drop Slots Fixed `AttackPower` + BM-Exclusive Charm — `TASK-102`, `TASK-105`)
+Aligned strictly with `docs/Equipment_Slot_Stat_Matrix.xlsx`: legacy `DamageMin..CriRateMax` range columns removed; droppable accessories carry **1 Fixed stat (`AttackPower`)** via `BaseAttackPower` and roll `CritRate` / `EnclosureGoldRate` / `DummyMasteryRate` by Grade.
+
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Id` | int (PK) | `3001` | Accessory template ID (maps 1:1 to `EquipIcons` atlas) |
-| `Slot` | enum | `Necklace` / `Earring` / `Ring` / `Charm` | `Ring` fits `RingL`/`RingR`; `Necklace` & `Earring` & `Ring` drop with fixed `AttackPower` + 0..3 random affixes; `Charm` is **BM/Shop-exclusive** (`GradeId = 4` Legendary fixed, fixed `EnclosureGoldRate +2` / `DummyMasteryRate +2` / `MythicDropDouble +1`, 0 random) |
+| `Slot` | enum | `Necklace` / `Earring` / `Ring` / `Charm` | `Ring` fits `RingL`/`RingR`; `Necklace`/`Earring`/`Ring` drop with fixed `AttackPower`; `Charm` is **BM/Shop-exclusive** (`GradeId = 4` Legendary fixed, fixed `EnclosureGoldRate +2` / `DummyMasteryRate +2` / `MythicDropDouble +1`, 0 random) |
 | `NameKey` | locKey | `Acc.WyvernRing.Name` | Localization key |
-| `Tier` | int | `1` | Progression tier for affix scaling (default `1` if omitted) |
-| `GradeWeights` | list | `1:45;2:30;3:15;4:8;5:2` | `GradeId:Weight` rolled on drop / target craft (`4:100` for `Charm`) |
+| `Tier` | int | `1` | Progression tier for random affix scaling |
+| `BaseAttackPower` | number | `20` / `0` | Fixed stat `AttackPower` base at Grade 1 (`0` for `Charm`) |
+| `GradeWeights` | list | `1:40;2:30;3:18;4:9;5:3` | `GradeId:Weight` rolled on drop (`4:100` for `Charm`) |
 | `SourceBossId` | int (FK) | `101` / `0` | Links to `MonsterDataSheet.Id` (`0` for `IsShopOnly = TRUE` Charm rows) |
-| `DropWeight` | number | `25` / `0` | Relative drop weight among boss's accessory pool (`0` for `IsShopOnly = TRUE` Charm rows — never drops) |
-| `DamageMin` .. `CriRateMax` | number | — | Legacy roll bounds retained for backwards compatibility; Schema v5 instances store rolled `affixes` directly |
-| `IsShopOnly` | boolean | `FALSE` / `TRUE` | `TRUE` excludes template from all field/boss drop pools (used by BM-exclusive `Charm` rows `3007`..`3008`) |
+| `DropWeight` | number | `24` / `0` | Relative drop weight among boss's accessory pool (`0` for `IsShopOnly = TRUE` Charm rows — never drops) |
+| `IsShopOnly` | boolean | `FALSE` / `TRUE` | `TRUE` excludes template from all field/boss drop pools (`3007`..`3008`) |
 | `VfxEffectId` | string | `VFX_Charm_AshAura` | Cosmetic body aura VFX identifier granted while equipping BM `Charm` (`""` for standard accessories) |
 
 ---

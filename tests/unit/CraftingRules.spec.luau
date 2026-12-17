@@ -354,6 +354,33 @@ return function(t: any)
 		assert.equal(mythicDoubled.gradeId, 5)
 	end)
 
+	t.test("rejects a starter or non-craftable weapon before spending or rolling", function()
+		local state = wallet(5, 1000, { [101] = 10, [102] = 5, [105] = 1 })
+		local calls = 0
+		local rng = function()
+			calls += 1
+			return 0
+		end
+		local blocked = weaponRecipe(gradeWeights())
+		blocked.canCraft = false
+		local ok, reason, instance = CraftingRules.craftWeapon(state, blocked, {}, "w-block", rng)
+		assert.equal(ok, false)
+		assert.equal(reason, "NotCraftable")
+		assert.equal(instance, nil)
+		assert.equal(calls, 0)
+		assert.equal(state.gold, 1000)
+		assert.equal(state.materials[101], 10)
+
+		local starter = weaponRecipe(gradeWeights())
+		starter.isStarter = true
+		local starterOk, starterReason, starterWeapon = CraftingRules.craftWeapon(state, starter, {}, "w-starter", rng)
+		assert.equal(starterOk, false)
+		assert.equal(starterReason, "NotCraftable")
+		assert.equal(starterWeapon, nil)
+		assert.equal(calls, 0)
+		assert.equal(state.gold, 1000)
+	end)
+
 	t.test("failed crafts roll no affixes and the legacy craft signature still works", function()
 		local rng, calls = countingRng(0)
 		local ok, reason, weapon =

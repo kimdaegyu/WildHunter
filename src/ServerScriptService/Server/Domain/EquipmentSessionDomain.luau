@@ -17,6 +17,9 @@ local CraftingRules = if sharedRoot
 local EquipmentStatsRules = if sharedRoot
 	then require(sharedRoot.Rules.EquipmentStatsRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/EquipmentStatsRules")
+local EquipmentUiRules = if sharedRoot
+	then require(sharedRoot.Rules.EquipmentUiRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/EquipmentUiRules")
 local AccessoryDropRules = if sharedRoot
 	then require(sharedRoot.Rules.AccessoryDropRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/AccessoryDropRules")
@@ -93,6 +96,7 @@ export type StatOptions = {
 	baseCritRate: number?,
 	critRateCap: number?,
 	defenseConstantK: number?,
+	enableSetBonuses: boolean?,
 }
 
 local function isPositiveInt(value: any): boolean
@@ -755,6 +759,145 @@ function EquipmentSessionDomain.equipAccessory(
 	return true, nextProfile
 end
 
+local ACCESSORY_BEST_SLOTS = { "Necklace", "Earring", "RingL", "RingR", "Charm" }
+
+local function readTier(entry: any): number
+	if type(entry) ~= "table" or type(entry.tier) ~= "number" then
+		return 0
+	end
+	local tier = entry.tier
+	if tier ~= tier or tier < 0 or tier >= math.huge then
+		return 0
+	end
+	return tier
+end
+
+function EquipmentSessionDomain.autoEquipBest(
+	profile: DataConfig.PlayerProfile,
+	catalog: EquipmentTableLoader.LoadedEquipmentData,
+	statOptions: StatOptions?
+): (boolean, DataConfig.PlayerProfile | string, EquipmentSnapshot?)
+	if
+		type(profile) ~= "table"
+		or type(profile.weapons) ~= "table"
+		or type(profile.armors) ~= "table"
+		or type(profile.accessories) ~= "table"
+		or type(catalog) ~= "table"
+	then
+		return false, "InvalidProfile", nil
+	end
+
+	local preferredWeaponType: string? = nil
+	if type(profile.equippedWeaponUid) == "string" then
+		local equippedWeapon = findWeapon(profile, profile.equippedWeaponUid)
+		if equippedWeapon ~= nil then
+			preferredWeaponType = equippedWeapon.weaponType
+		end
+	end
+
+	local weapons: { EquipmentUiRules.GearSummaryItem } = {}
+	local weaponsById = if type(catalog.weaponsById) == "table" then catalog.weaponsById else {}
+	for _, weapon in profile.weapons do
+		if type(weapon) == "table" and type(weapon.uid) == "string" and weapon.uid ~= "" then
+			local affixes = if type(weapon.affixes) == "table" then weapon.affixes else {}
+			table.insert(weapons, {
+				uid = weapon.uid,
+				category = "Weapon",
+				templateId = weapon.templateId,
+				slot = "Weapon",
+				gradeId = weapon.gradeId,
+				tier = readTier(weaponsById[weapon.templateId]),
+				weaponType = weapon.weaponType,
+				affixes = affixes :: any,
+			})
+		end
+	end
+
+	local armors: { EquipmentUiRules.GearSummaryItem } = {}
+	local armorsById = if type(catalog.armorsById) == "table" then catalog.armorsById else {}
+	for _, piece in profile.armors do
+		if type(piece) == "table" and type(piece.uid) == "string" and piece.uid ~= "" then
+			local affixes = if type(piece.affixes) == "table" then piece.affixes else {}
+			table.insert(armors, {
+				uid = piece.uid,
+				category = "Armor",
+				templateId = piece.templateId,
+				slot = piece.slot,
+				gradeId = piece.gradeId,
+				tier = readTier(armorsById[piece.templateId]),
+				setId = piece.setId,
+				affixes = affixes :: any,
+			})
+		end
+	end
+
+	local accessories: { EquipmentUiRules.GearSummaryItem } = {}
+	local accessoriesById = if type(catalog.accessoriesById) == "table" then catalog.accessoriesById else {}
+	for _, item in profile.accessories do
+		if type(item) == "table" and type(item.uid) == "string" and item.uid ~= "" then
+			local affixes = if type(item.affixes) == "table" then item.affixes else {}
+			table.insert(accessories, {
+				uid = item.uid,
+				category = "Accessory",
+				templateId = item.templateId,
+				slot = item.slot,
+				gradeId = item.gradeId,
+				tier = readTier(accessoriesById[item.templateId]),
+				affixes = affixes :: any,
+			})
+		end
+	end
+
+	local best = EquipmentUiRules.pickBestLoadoutUids(weapons, armors, accessories, preferredWeaponType)
+	local nextProfile = cloneProfile(profile)
+	if type(best.weaponUid) == "string" and findWeapon(nextProfile, best.weaponUid) ~= nil then
+		nextProfile.equippedWeaponUid = best.weaponUid
+	end
+	for slot, uid in best.armorBySlot do
+		if type(slot) == "string" and type(uid) == "string" then
+			local piece = findArmor(nextProfile, uid)
+			if piece ~= nil and piece.slot == slot then
+				nextProfile.equippedArmor[slot] = uid
+			end
+		end
+	end
+
+	local assignedAccessory: { [string]: string } = {}
+	for _, slot in ACCESSORY_BEST_SLOTS do
+		local uid = best.accessoryBySlot[slot]
+		if type(uid) == "string" then
+			local item = findAccessory(nextProfile, uid)
+			if
+				item ~= nil
+				and EquipmentStatsRules.canEquipAccessoryInSlot(slot :: EquipmentStatsRules.AccessoryEquipSlot, item)
+			then
+				assignedAccessory[slot] = uid
+				nextProfile.equippedAccessories[slot] = uid
+			end
+		end
+	end
+	for slot, uid in nextProfile.equippedAccessories do
+		if type(uid) == "string" and assignedAccessory[slot] ~= uid then
+			for _, assignedUid in assignedAccessory do
+				if assignedUid == uid then
+					nextProfile.equippedAccessories[slot] = nil
+					break
+				end
+			end
+		end
+	end
+
+	local resolved =
+		EquipmentSessionDomain.resolveCombatStats(nextProfile, catalog, equippedWeaponType(nextProfile), 0, statOptions)
+	local valid, reason = EquipmentStatsRules.validateLoadout(resolved.loadout)
+	if not valid then
+		return false, if type(reason) == "string" then reason else "InvalidLoadout", nil
+	end
+	local snapshot =
+		EquipmentSessionDomain.buildSnapshot(nextProfile, catalog, equippedWeaponType(nextProfile), 0, statOptions)
+	return true, nextProfile, snapshot
+end
+
 function EquipmentSessionDomain.upgradeSkillNode(
 	profile: DataConfig.PlayerProfile,
 	data: EquipmentTableLoader.LoadedEquipmentData,
@@ -854,6 +997,7 @@ function EquipmentSessionDomain.resolveCombatStats(
 		baseCritRate = if statOptions ~= nil then statOptions.baseCritRate else nil,
 		critRateCap = if statOptions ~= nil then statOptions.critRateCap else nil,
 		defenseConstantK = if statOptions ~= nil then statOptions.defenseConstantK else nil,
+		enableSetBonuses = if statOptions ~= nil then statOptions.enableSetBonuses else nil,
 	})
 	return {
 		loadout = loadout,

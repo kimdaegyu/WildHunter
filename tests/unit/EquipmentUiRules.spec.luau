@@ -753,7 +753,7 @@ return function(t: any)
 	end)
 
 	t.test("previews armor set gains and losses across 2-piece and 4-piece thresholds", function()
-		local swap = EquipmentUiRules.computeInlineDiff(
+		local deferred = EquipmentUiRules.computeInlineDiff(
 			gear("bone", "Armor", "Head", 4, { line("MaxHP", 40, true) }, 2, 22),
 			{
 				Head = gear("ash", "Armor", "Head", 3, { line("MaxHP", 20, true) }, 1, 11),
@@ -761,6 +761,18 @@ return function(t: any)
 			nil,
 			{ [11] = 4, [22] = 3 },
 			nil
+		)
+		assert.equal(#deferred.setChanges, 0)
+
+		local swap = EquipmentUiRules.computeInlineDiff(
+			gear("bone", "Armor", "Head", 4, { line("MaxHP", 40, true) }, 2, 22),
+			{
+				Head = gear("ash", "Armor", "Head", 3, { line("MaxHP", 20, true) }, 1, 11),
+			},
+			nil,
+			{ [11] = 4, [22] = 3 },
+			nil,
+			true
 		)
 		assert.equal(swap.targetSlot, "Head")
 		assert.equal(#swap.setChanges, 2)
@@ -781,7 +793,8 @@ return function(t: any)
 			{},
 			nil,
 			{ [44] = 1 },
-			nil
+			nil,
+			true
 		)
 		assert.equal(#gain2.setChanges, 1)
 		assert.equal(gain2.setChanges[1].beforeCount, 1)
@@ -790,7 +803,7 @@ return function(t: any)
 
 		local lose2 = EquipmentUiRules.computeInlineDiff(gear("other", "Armor", "Legs", 1, {}, 1, 99), {
 			Legs = gear("old", "Armor", "Legs", 2, {}, 1, 33),
-		}, nil, { [33] = 2 }, nil)
+		}, nil, { [33] = 2 }, nil, true)
 		assert.equal(#lose2.setChanges, 2)
 		local dropped = findSet(lose2.setChanges, 33)
 		local added = findSet(lose2.setChanges, 99)
@@ -805,7 +818,7 @@ return function(t: any)
 
 		local held = EquipmentUiRules.computeInlineDiff(gear("same-set", "Armor", "Torso", 3, {}, 1, 11), {
 			Torso = gear("worn-set", "Armor", "Torso", 2, {}, 1, 11),
-		}, nil, { [11] = 4 }, nil)
+		}, nil, { [11] = 4 }, nil, true)
 		assert.equal(#held.setChanges, 1)
 		assert.equal(held.setChanges[1].beforeCount, 4)
 		assert.equal(held.setChanges[1].afterCount, 4)
@@ -813,7 +826,7 @@ return function(t: any)
 
 		local complete = EquipmentUiRules.computeInlineDiff(gear("finish", "Armor", "Hands", 5, {}, 3, 22), {
 			Hands = gear("stray", "Armor", "Hands", 1, {}, 1, 55),
-		}, nil, { [11] = 4, [22] = 3, [55] = 1 }, nil)
+		}, nil, { [11] = 4, [22] = 3, [55] = 1 }, nil, true)
 		local finished = findSet(complete.setChanges, 22)
 		local stray = findSet(complete.setChanges, 55)
 		assert.truthy(finished)
@@ -916,5 +929,16 @@ return function(t: any)
 		assert.equal(reversed.armorBySlot.Head, "head-hp")
 		assert.equal(reversed.accessoryBySlot.RingL, "ring-b")
 		assert.equal(reversed.accessoryBySlot.RingR, "ring-a")
+
+		local greatsword = gear("gs", "Weapon", "Weapon", 3, { line("AttackPower", 10, true) }, 1, nil)
+		greatsword.weaponType = "Greatsword"
+		local hammer = gear("ham", "Weapon", "Weapon", 5, { line("AttackPower", 500, true) }, 9, nil)
+		hammer.weaponType = "Hammer"
+		local kept = EquipmentUiRules.pickBestLoadoutUids({ hammer, greatsword }, {}, {}, "Greatsword")
+		assert.equal(kept.weaponUid, "gs")
+		local open = EquipmentUiRules.pickBestLoadoutUids({ hammer, greatsword }, {}, {}, nil)
+		assert.equal(open.weaponUid, "ham")
+		local unmatched = EquipmentUiRules.pickBestLoadoutUids({ hammer, greatsword }, {}, {}, "Staff")
+		assert.equal(unmatched.weaponUid, "ham")
 	end)
 end

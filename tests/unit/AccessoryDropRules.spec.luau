@@ -241,4 +241,22 @@ return function(t: any)
 		local _, second = AccessoryDropRules.rollBossDrop(101, { template("Necklace", 4) }, {}, "a", seeded(42))
 		assert.deepEqual(first, second)
 	end)
+
+	t.test("uses BaseAttackPower as the fixed AttackPower scaled by grade", function()
+		local ring = template("Ring", 1, 1)
+		ring.baseAttackPower = 20
+		ring.fixedBaseOverrides = { AttackPower = 20 }
+		local _, common = AccessoryDropRules.rollBossDrop(101, { ring }, { [1] = 1 }, "common", zeroRng())
+		assert.equal(common.damage, 18)
+		assert.deepEqual(common.affixes[1], { statKey = "AttackPower", value = 18, isFixed = true })
+
+		local mythicRing = template("Ring", 5, 1)
+		mythicRing.baseAttackPower = 20
+		mythicRing.fixedBaseOverrides = { AttackPower = 20 }
+		local _, mythic = AccessoryDropRules.rollBossDrop(101, { mythicRing }, { [5] = 4.5 }, "mythic", zeroRng())
+		assert.equal(mythic.gradeId, 5)
+		assert.equal(mythic.damage, 81)
+		assert.equal(mythic.affixes[1].value, 81)
+		assert.equal(mythic.affixes[1].isFixed, true)
+	end)
 end

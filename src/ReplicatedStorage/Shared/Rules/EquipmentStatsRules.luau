@@ -2,7 +2,8 @@
 -- Loadout validation and the unified hunter / weapon / armor / accessory hybrid stat resolver (14 slots).
 -- Gear with rolled `affixes` is aggregated through EquipmentAffixRules; legacy gear (no affixes) falls back to
 -- its fixed catalog template stats so migrated saves never drop to 0.
--- Set bonuses apply once at 2 pieces and once at 4 pieces, including 4+4 and 4+2+2 hybrids.
+-- Set bonuses apply once at 2 pieces and once at 4 pieces, including 4+4 and 4+2+2 hybrids,
+-- only when `enableSetBonuses == true`. V1 leaves them off so BH/AW bonuses stay deferred.
 -- Damage multipliers go through BigNumberRules so mastery scales stay finite up to 1e250.
 
 local loadModule = require :: any
@@ -69,6 +70,7 @@ export type TotalStatsInput = {
 	baseCritRate: number?,
 	critRateCap: number?,
 	defenseConstantK: number?,
+	enableSetBonuses: boolean?,
 }
 
 export type StageMap = { [EquipmentAffixRules.StagedStatKey]: EquipmentAffixRules.StageSummary }
@@ -273,7 +275,10 @@ end
 
 function EquipmentStatsRules.computeTotalStats(input: TotalStatsInput): TotalStats
 	local loadout = input.loadout
-	local activeSets = EquipmentStatsRules.resolveSetCounts(loadout.armor)
+	local activeSets: { [number]: number } = {}
+	if input.enableSetBonuses == true then
+		activeSets = EquipmentStatsRules.resolveSetCounts(loadout.armor)
+	end
 	local bonuses = collectSetBonuses(activeSets, input.armorSets)
 
 	local flatDamage = finiteOrZero(input.hunterBaseDamage)

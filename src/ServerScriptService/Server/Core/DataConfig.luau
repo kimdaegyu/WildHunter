@@ -785,7 +785,35 @@ local function migrateV4ToV5(data: any): any
 	return nextData
 end
 
+local STARTER_WEAPON_UID = "starter_weapon_1000"
+local STARTER_WEAPON_TEMPLATE_ID = 1000
+local STARTER_WEAPON_BASE_ATK = 18
+
+local function createStarterWeapon(): ProfileWeapon
+	return {
+		uid = STARTER_WEAPON_UID,
+		templateId = STARTER_WEAPON_TEMPLATE_ID,
+		weaponType = "Greatsword",
+		gradeId = 1,
+		affixes = { { statKey = "AttackPower", value = STARTER_WEAPON_BASE_ATK, isFixed = true } },
+		locked = false,
+	}
+end
+
+local function ensureStarterWeapon(profile: PlayerProfile): PlayerProfile
+	if #profile.weapons == 0 and profile.equippedWeaponUid == nil then
+		local nextProfile = table.clone(profile)
+		nextProfile.weapons = { createStarterWeapon() }
+		nextProfile.equippedWeaponUid = STARTER_WEAPON_UID
+		return nextProfile
+	end
+	return profile
+end
+
 local DataConfig = {
+	STARTER_WEAPON_UID = STARTER_WEAPON_UID,
+	STARTER_WEAPON_TEMPLATE_ID = STARTER_WEAPON_TEMPLATE_ID,
+	STARTER_WEAPON_BASE_ATK = STARTER_WEAPON_BASE_ATK,
 	storeName = "WildHunter_Player_v1",
 	studioScope = "studio",
 	liveScope = "live",
@@ -813,10 +841,10 @@ local DataConfig = {
 		skillPoints = 0,
 		materials = {},
 		skillRanks = {},
-		weapons = {},
+		weapons = { createStarterWeapon() },
 		armors = {},
 		accessories = {},
-		equippedWeaponUid = nil,
+		equippedWeaponUid = STARTER_WEAPON_UID,
 		equippedArmor = {},
 		equippedAccessories = {},
 		settings = nil,
@@ -874,5 +902,13 @@ local DataConfig = {
 		},
 	},
 }
+
+function DataConfig.createStarterWeapon(): ProfileWeapon
+	return createStarterWeapon()
+end
+
+function DataConfig.ensureStarterWeapon(profile: PlayerProfile): PlayerProfile
+	return ensureStarterWeapon(profile)
+end
 
 return DataConfig

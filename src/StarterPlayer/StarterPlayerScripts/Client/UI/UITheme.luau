@@ -3,6 +3,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local UiSkinAssets = require(ReplicatedStorage.Core.UiSkinAssets)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 
 local UITheme = {}
@@ -13,7 +14,37 @@ export type PanelStyleOptions = {
 	transparency: number?,
 }
 
+export type SkinKey = UiSkinAssets.SkinKey
+export type PanelKind = "Modal" | "Card" | "Inset"
+
 local WHITE = Color3.new(1, 1, 1)
+
+-- Mockup palette (1920x1080 design units). Header slate is intentionally NOT the legacy gold ribbon.
+UITheme.HEADER_HEX = "#151E32"
+UITheme.HEADER_RULE_HEX = "#090D16"
+UITheme.SECTION_HEX = "#94A3B8"
+UITheme.SECTION_ACCESSORY_HEX = "#C084FC"
+UITheme.SECTION_SKILL_HEX = "#67E8F9"
+UITheme.EQUIPPED_BADGE_HEX = "#22C55E"
+
+-- Flat fallback look used when a 9-Slice asset is missing (not uploaded / offline).
+local FALLBACK_LOOK: { [string]: { fill: string, stroke: string, corner: number } } = {
+	PanelModal = { fill = "#141B2D", stroke = "#090D16", corner = UIThemeTokens.CORNERS.modal },
+	PanelCard = { fill = "#1E293B", stroke = "#090D16", corner = UIThemeTokens.CORNERS.card },
+	PanelInset = { fill = "#0F172A", stroke = "#334155", corner = UIThemeTokens.CORNERS.inset },
+	BtnPrimary = { fill = "#22C55E", stroke = "#090D16", corner = UIThemeTokens.CORNERS.button },
+	BtnAction = { fill = "#06B6D4", stroke = "#090D16", corner = UIThemeTokens.CORNERS.button },
+	BtnReward = { fill = "#FFB800", stroke = "#090D16", corner = UIThemeTokens.CORNERS.button },
+	BtnDanger = { fill = "#EF4444", stroke = "#090D16", corner = UIThemeTokens.CORNERS.button },
+	BtnNeutral = { fill = "#334155", stroke = "#090D16", corner = UIThemeTokens.CORNERS.button },
+	SlotEmpty = { fill = "#0F172A", stroke = "#334155", corner = UIThemeTokens.CORNERS.inset },
+	SlotGrade1 = { fill = "#0F172A", stroke = "#B8C0CC", corner = UIThemeTokens.CORNERS.inset },
+	SlotGrade2 = { fill = "#0F172A", stroke = "#3B82F6", corner = UIThemeTokens.CORNERS.inset },
+	SlotGrade3 = { fill = "#0F172A", stroke = "#A855F7", corner = UIThemeTokens.CORNERS.inset },
+	SlotGrade4 = { fill = "#0F172A", stroke = "#F59E0B", corner = UIThemeTokens.CORNERS.inset },
+	SlotGrade5 = { fill = "#0F172A", stroke = "#EF4444", corner = UIThemeTokens.CORNERS.inset },
+	SlotSelected = { fill = "#FFFFFF", stroke = "#FDE047", corner = UIThemeTokens.CORNERS.inset },
+}
 
 function UITheme.color(hex: string): Color3
 	if type(hex) ~= "string" then
@@ -135,6 +166,111 @@ function UITheme.applyGlossOverlay(parent: GuiObject, radius: number, topTranspa
 	})
 	fade.Parent = gloss
 	return gloss
+end
+
+local FALLBACK_CORNER_NAME = "SkinFallbackCorner"
+local FALLBACK_STROKE_NAME = "SkinFallbackStroke"
+
+local function clearSkinFallback(image: Instance)
+	local corner = image:FindFirstChild(FALLBACK_CORNER_NAME)
+	if corner ~= nil then
+		corner:Destroy()
+	end
+	local stroke = image:FindFirstChild(FALLBACK_STROKE_NAME)
+	if stroke ~= nil then
+		stroke:Destroy()
+	end
+end
+
+-- Paints a 9-Slice skin on an ImageLabel / ImageButton. Returns false when the skin asset is unavailable and a flat
+-- fallback (fill + corner + stroke) was applied instead, so UI stays readable offline.
+function UITheme.applySkin(image: ImageLabel | ImageButton, key: SkinKey): boolean
+	local gui = image :: ImageLabel
+	local info = UiSkinAssets.get(key)
+	if info ~= nil then
+		clearSkinFallback(gui)
+		gui.Image = info.image
+		gui.ImageRectOffset = Vector2.zero
+		gui.ImageRectSize = Vector2.zero
+		gui.ScaleType = Enum.ScaleType.Slice
+		gui.SliceCenter = info.sliceCenter
+		gui.SliceScale = info.sliceScale
+		gui.BackgroundTransparency = 1
+		gui.BorderSizePixel = 0
+		return true
+	end
+
+	local look = FALLBACK_LOOK[key]
+	gui.Image = ""
+	gui.BorderSizePixel = 0
+	if look == nil then
+		gui.BackgroundTransparency = 1
+		return false
+	end
+	gui.BackgroundColor3 = UITheme.color(look.fill)
+	gui.BackgroundTransparency = if key == "SlotSelected" then 1 else 0
+	local corner = gui:FindFirstChild(FALLBACK_CORNER_NAME)
+	if corner == nil then
+		local created = UITheme.applyCorner(gui, look.corner)
+		created.Name = FALLBACK_CORNER_NAME
+	end
+	local stroke = gui:FindFirstChild(FALLBACK_STROKE_NAME)
+	if stroke == nil then
+		local created = UITheme.applyStroke(gui, UITheme.color(look.stroke), 2, 0)
+		created.Name = FALLBACK_STROKE_NAME
+		created.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	else
+		local existingStroke = stroke :: UIStroke
+		existingStroke.Color = UITheme.color(look.stroke)
+	end
+	return false
+end
+
+function UITheme.hasSkin(key: SkinKey): boolean
+	return UiSkinAssets.get(key) ~= nil
+end
+
+function UITheme.skinKeyForPanel(kind: PanelKind): SkinKey
+	if kind == "Modal" then
+		return "PanelModal"
+	elseif kind == "Card" then
+		return "PanelCard"
+	end
+	return "PanelInset"
+end
+
+function UITheme.gradeSkinKey(gradeId: number?): SkinKey
+	return UiSkinAssets.gradeSkinKey(gradeId)
+end
+
+function UITheme.buttonSkinKey(variant: string): SkinKey
+	return UiSkinAssets.buttonSkinKey(variant)
+end
+
+-- 9-Slice container (PanelModal / PanelCard / PanelInset). Caller sets Size / Position.
+function UITheme.createPanel(kind: PanelKind, name: string, parent: Instance?): ImageLabel
+	local panel = Instance.new("ImageLabel")
+	panel.Name = name
+	panel.Active = false
+	UITheme.applySkin(panel, UITheme.skinKeyForPanel(kind))
+	panel.Parent = parent
+	return panel
+end
+
+-- Square 9-Slice slot frame tinted by 5-grade (nil / 0 = empty slot).
+function UITheme.createSlotFrame(name: string, parent: Instance?, gradeId: number?): ImageLabel
+	local frame = Instance.new("ImageLabel")
+	frame.Name = name
+	frame.Active = false
+	local key: SkinKey = if gradeId ~= nil and gradeId >= 1 then UITheme.gradeSkinKey(gradeId) else "SlotEmpty"
+	UITheme.applySkin(frame, key)
+	frame.Parent = parent
+	return frame
+end
+
+-- Uppercase section header label (20px Bold slate by default). Korean strings are unaffected by upper().
+function UITheme.sectionText(text: string): string
+	return string.upper(text)
 end
 
 return UITheme

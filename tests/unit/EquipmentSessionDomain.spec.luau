@@ -16,7 +16,7 @@ end
 
 local function loadEquipmentTables()
 	return {
-		weapons = readRows("WeaponDataSheet.txt"),
+		weapons = readRows("WeaponItemDataSheet.txt"),
 		armorParts = readRows("ArmorPartDataSheet.txt"),
 		armorSets = readRows("ArmorSetDataSheet.txt"),
 		accessories = readRows("AccessoryDataSheet.txt"),
@@ -441,7 +441,7 @@ return function(t: any)
 		assert.equal(matReason, "InsufficientMaterials")
 		assert.equal(matCalls(), 0)
 		assert.equal(poorMats.gold, 250)
-		assert.equal(#poorMats.weapons, 0)
+		assert.equal(#poorMats.weapons, 1)
 
 		local unknownOk, unknownReason = EquipmentSessionDomain.craftWeapon(poorMats, data, 9999, "w-x", scriptedRng(0))
 		assert.equal(unknownOk, false)
@@ -449,6 +449,11 @@ return function(t: any)
 		local uidOk, uidReason = EquipmentSessionDomain.craftWeapon(poorMats, data, 1001, "", scriptedRng(0))
 		assert.equal(uidOk, false)
 		assert.equal(uidReason, "InvalidUid")
+		local starterOk, starterReason =
+			EquipmentSessionDomain.craftWeapon(poorMats, data, 1000, "starter", scriptedRng(0))
+		assert.equal(starterOk, false)
+		assert.equal(starterReason, "NotCraftable")
+		assert.equal(#poorMats.weapons, 1)
 
 		local funded = freshProfile()
 		funded.gold = 500
@@ -463,15 +468,16 @@ return function(t: any)
 		-- Grade 1 Greatsword at zero RNG: fixed AttackPower = 48 * 0.9 (min jitter) = 43, and no random affix.
 		assert.deepEqual(weapon.affixes[1], { statKey = "AttackPower", value = 43, isFixed = true })
 		assert.equal(#weapon.affixes, 1)
-		assert.deepEqual(crafted.weapons[1].affixes, weapon.affixes)
+		assert.deepEqual(crafted.weapons[2].affixes, weapon.affixes)
 		assert.equal(crafted.gold, 250)
 		assert.equal(crafted.materials["101"], 4)
 		assert.equal(crafted.materials["102"], 2)
 		assert.equal(crafted.materials["105"], 1)
-		assert.equal(#crafted.weapons, 1)
+		assert.equal(#crafted.weapons, 2)
+		assert.equal(crafted.weapons[1].templateId, 1000)
 		assert.equal(funded.gold, 500)
 		assert.equal(funded.materials["101"], 8)
-		assert.equal(#funded.weapons, 0)
+		assert.equal(#funded.weapons, 1)
 		assertChecked(crafted)
 
 		local mythicRng = scriptedRng(0.999)
@@ -484,7 +490,7 @@ return function(t: any)
 		assert.equal(mythicProfile.materials["101"], nil)
 		assert.equal(mythicProfile.materials["102"], nil)
 		assert.equal(mythicProfile.materials["105"], 1)
-		assert.equal(#mythicProfile.weapons, 2)
+		assert.equal(#mythicProfile.weapons, 3)
 		assertChecked(mythicProfile)
 
 		local armorFunded = freshProfile()
@@ -517,9 +523,9 @@ return function(t: any)
 		assert.equal(dropped.templateId, 3001)
 		assert.equal(dropped.slot, "Ring")
 		assert.equal(dropped.gradeId, 1)
-		-- Zero RNG: fixed Ring AttackPower at its minimum. Shop charms are not in the pool.
-		assert.deepEqual(dropped.affixes, { { statKey = "AttackPower", value = 8, isFixed = true } })
-		assert.equal(dropped.damage, 8)
+		-- Zero RNG: BaseAttackPower 20 * 0.9 jitter. Shop charms are not in the pool.
+		assert.deepEqual(dropped.affixes, { { statKey = "AttackPower", value = 18, isFixed = true } })
+		assert.equal(dropped.damage, 18)
 		assert.equal(dropped.hp, 0)
 		assert.equal(dropped.criRate, 0)
 		assert.deepEqual(droppedProfile.accessories[1].affixes, dropped.affixes)
@@ -543,6 +549,7 @@ return function(t: any)
 		profile.weapons = {
 			{ uid = "w-1", templateId = 1001, weaponType = "Greatsword", gradeId = 1 },
 		}
+		profile.equippedWeaponUid = nil
 		profile.armors = {
 			{ uid = "bone-head", templateId = 2001, slot = "Head", setId = 1, gradeId = 1 },
 			{ uid = "bone-torso", templateId = 2002, slot = "Torso", setId = 1, gradeId = 1 },
@@ -661,7 +668,10 @@ return function(t: any)
 		assert.equal(profile.equippedArmor.Head, nil)
 		current = bare
 
-		local resolved = EquipmentSessionDomain.resolveCombatStats(current, data, "Greatsword", 1)
+		local deferred = EquipmentSessionDomain.resolveCombatStats(current, data, "Greatsword", 1)
+		local resolved = EquipmentSessionDomain.resolveCombatStats(current, data, "Greatsword", 1, {
+			enableSetBonuses = true,
+		})
 		assert.equal(resolved.totalStats.activeSets[1], 4)
 		assert.equal(resolved.totalStats.activeSets[2], 4)
 		assert.equal(data.armorSetsById[1].set2Value, 0.12)
@@ -678,20 +688,25 @@ return function(t: any)
 			flatHp += template.bonusHP * mult
 			flatCri += template.bonusCriRate * mult
 		end
-		assert.equal(flatDamage, 126)
+		assert.equal(flatDamage, data.hunterLevelsByLevel[1].baseDamage)
 		assert.equal(flatHp, 1174)
+		assert.deepEqual(deferred.totalStats.activeSets, {})
+		assert.near(deferred.totalStats.damage, flatDamage, 1e-6)
+		assert.near(deferred.totalStats.criRate, 0.05 + flatCri, 1e-9)
+		assert.equal(deferred.totalStats.partBreakMult, 1)
+		assert.equal(deferred.totalStats.stunMult, 1)
 		local damagePct = data.armorSetsById[1].set2Value + data.armorSetsById[2].set4Value
 		assert.near(resolved.totalStats.damage, flatDamage * (1 + damagePct), 1e-6)
 		assert.equal(resolved.totalStats.hp, 1174)
 		-- 0.05 base crit + legacy template crit + the Ash Wyvern 2-piece CriRateAdd.
 		assert.near(resolved.totalStats.criRate, 0.05 + flatCri + data.armorSetsById[2].set2Value, 1e-9)
-		-- Legacy gear (no affixes) resolves Defense from the sheet BonusDefense column.
+		-- Cleaned armor sheets carry MaxHP only, so unaffixed parts add no Defense.
 		local flatDefense = 0
 		for _, piece in current.armors do
 			flatDefense += data.armorTemplatesById[piece.templateId].bonusDefense * data.gradeStatMultById[piece.gradeId]
 		end
-		assert.truthy(flatDefense > 0)
-		assert.equal(resolved.totalStats.defense, flatDefense)
+		assert.equal(flatDefense, 0)
+		assert.equal(resolved.totalStats.defense, 0)
 		assert.near(resolved.totalStats.partBreakMult, 1 + data.armorSetsById[1].set4Value, 1e-9)
 		assert.equal(resolved.totalStats.stunMult, 1)
 		assert.equal(resolved.totalStats.critDamageAdd, 0)
@@ -707,18 +722,25 @@ return function(t: any)
 
 		local mastered = freshProfile()
 		mastered.weaponMastery.Greatsword = 10
+		local starterAttack = DataConfig.STARTER_WEAPON_BASE_ATK
 		local masteryStats = EquipmentSessionDomain.resolveCombatStats(mastered, data, "Greatsword", 1)
-		assert.near(masteryStats.totalStats.damage, 15 * 1.1, 1e-6)
+		assert.near(masteryStats.totalStats.damage, (15 + starterAttack) * 1.1, 1e-6)
 		local otherWeapon = EquipmentSessionDomain.resolveCombatStats(mastered, data, "Hammer", 1)
-		assert.near(otherWeapon.totalStats.damage, 15, 1e-6)
+		assert.near(otherWeapon.totalStats.damage, 15 + starterAttack, 1e-6)
 
 		local unknownLevel = freshProfile()
 		unknownLevel.hunterLevel = 99
 		local fallback = EquipmentSessionDomain.resolveCombatStats(unknownLevel, data, "Greatsword", 1)
-		assert.near(fallback.totalStats.damage, data.hunterLevelsByLevel[1].baseDamage, 1e-6)
+		assert.near(
+			fallback.totalStats.damage,
+			data.hunterLevelsByLevel[1].baseDamage + DataConfig.STARTER_WEAPON_BASE_ATK,
+			1e-6
+		)
 		assert.equal(fallback.totalStats.hp, data.hunterLevelsByLevel[1].baseHP)
 
-		local snapshot = EquipmentSessionDomain.buildSnapshot(current, data, "Greatsword", 1)
+		local snapshot = EquipmentSessionDomain.buildSnapshot(current, data, "Greatsword", 1, {
+			enableSetBonuses = true,
+		})
 		assert.near(snapshot.totalStats.damage, resolved.totalStats.damage, 1e-9)
 		assert.equal(snapshot.totalStats.activeSets[1], 4)
 		assert.equal(snapshot.equippedArmor.Head, "bone-head")
@@ -808,6 +830,7 @@ return function(t: any)
 		profile.weapons = {
 			{ uid = "w-1", templateId = 1001, weaponType = "Greatsword", gradeId = 1 },
 		}
+		profile.equippedWeaponUid = nil
 		local materialsRef = profile.materials
 		local weaponsRef = profile.weapons
 		local ranksRef = profile.skillRanks
@@ -863,6 +886,8 @@ return function(t: any)
 
 	t.test("grants dropped gear under the inventory cap and rejects a full bag", function()
 		local profile = freshProfile()
+		profile.weapons = {}
+		profile.equippedWeaponUid = nil
 		local weaponsRef = profile.weapons
 		local affix = { statKey = "AttackPower", value = 12, isFixed = true }
 		local dropped = {
@@ -936,6 +961,8 @@ return function(t: any)
 		assert.equal(#(nextProfile :: any).accessories, 0)
 
 		local full = freshProfile()
+		full.weapons = {}
+		full.equippedWeaponUid = nil
 		for index = 1, 200 do
 			table.insert(full.weapons, {
 				uid = "fill-" .. tostring(index),
@@ -952,6 +979,8 @@ return function(t: any)
 		assert.equal(full.weapons[200].uid, "fill-200")
 
 		local almost = freshProfile()
+		almost.weapons = {}
+		almost.equippedWeaponUid = nil
 		table.insert(almost.weapons, full.weapons[1])
 		table.insert(almost.armors, (withArmor :: any).armors[1])
 		local oneLeft, lastProfile = EquipmentSessionDomain.grantDroppedEquipment(almost, dropped :: any, 3)
@@ -962,5 +991,104 @@ return function(t: any)
 		assert.falsy(blocked)
 		assert.equal(blockedReason, "EquipmentInventoryFull")
 		assert.equal(#almost.weapons, 1)
+	end)
+
+	t.test("autoEquipBest fills every slot in one call and keeps the equipped weapon type", function()
+		local data = EquipmentTableLoader.build(loadEquipmentTables())
+		local profile = freshProfile()
+		profile.weapons = {
+			{
+				uid = "gs-low",
+				templateId = 1001,
+				weaponType = "Greatsword",
+				gradeId = 1,
+			},
+			{
+				uid = "gs-high",
+				templateId = 1101,
+				weaponType = "Greatsword",
+				gradeId = 4,
+			},
+			{
+				uid = "hammer-best",
+				templateId = 1102,
+				weaponType = "Hammer",
+				gradeId = 5,
+			},
+		}
+		profile.equippedWeaponUid = "gs-low"
+		profile.armors = {
+			{ uid = "head-low", templateId = 2001, slot = "Head", setId = 1, gradeId = 1 },
+			{ uid = "head-high", templateId = 2001, slot = "Head", setId = 1, gradeId = 5 },
+			{ uid = "torso", templateId = 2002, slot = "Torso", setId = 1, gradeId = 2 },
+			{ uid = "shoulder", templateId = 2003, slot = "Shoulder", setId = 1, gradeId = 2 },
+			{ uid = "hands", templateId = 2004, slot = "Hands", setId = 1, gradeId = 2 },
+			{ uid = "belt", templateId = 2005, slot = "Belt", setId = 1, gradeId = 2 },
+			{ uid = "bracers", templateId = 2006, slot = "Bracers", setId = 1, gradeId = 2 },
+			{ uid = "legs", templateId = 2007, slot = "Legs", setId = 1, gradeId = 2 },
+			{ uid = "feet", templateId = 2008, slot = "Feet", setId = 1, gradeId = 2 },
+		}
+		profile.accessories = {
+			{ uid = "ring-common", templateId = 3001, slot = "Ring", gradeId = 1, damage = 4, hp = 0, criRate = 0 },
+			{ uid = "ring-epic", templateId = 3001, slot = "Ring", gradeId = 4, damage = 12, hp = 0, criRate = 0 },
+			{ uid = "ring-mythic", templateId = 3001, slot = "Ring", gradeId = 5, damage = 20, hp = 0, criRate = 0 },
+			{ uid = "ear-low", templateId = 3003, slot = "Earring", gradeId = 1, damage = 2, hp = 0, criRate = 0 },
+			{ uid = "ear-high", templateId = 3003, slot = "Earring", gradeId = 4, damage = 8, hp = 0, criRate = 0 },
+			{ uid = "neck", templateId = 3005, slot = "Necklace", gradeId = 3, damage = 6, hp = 0, criRate = 0 },
+			{
+				uid = "charm",
+				templateId = 3007,
+				slot = "Charm",
+				gradeId = 4,
+				affixes = {
+					{ statKey = "Focus", value = 1, isFixed = false },
+					{ statKey = "DummyMasteryRate", value = 1, isFixed = false },
+				},
+			},
+		}
+		profile.equippedAccessories = { RingR = "ring-mythic" }
+		assertChecked(profile)
+
+		local ok, nextOrReason, snapshot = EquipmentSessionDomain.autoEquipBest(profile, data, nil)
+		assert.equal(ok, true)
+		assert.truthy(type(nextOrReason) == "table")
+		local nextProfile = nextOrReason :: any
+		assert.equal(profile.equippedWeaponUid, "gs-low")
+		assert.equal(profile.equippedArmor.Head, nil)
+		assert.equal(nextProfile.equippedWeaponUid, "gs-high")
+		assert.equal(nextProfile.equippedArmor.Head, "head-high")
+		assert.equal(nextProfile.equippedArmor.Torso, "torso")
+		assert.equal(nextProfile.equippedArmor.Shoulder, "shoulder")
+		assert.equal(nextProfile.equippedArmor.Hands, "hands")
+		assert.equal(nextProfile.equippedArmor.Belt, "belt")
+		assert.equal(nextProfile.equippedArmor.Bracers, "bracers")
+		assert.equal(nextProfile.equippedArmor.Legs, "legs")
+		assert.equal(nextProfile.equippedArmor.Feet, "feet")
+		assert.equal(nextProfile.equippedAccessories.Necklace, "neck")
+		assert.equal(nextProfile.equippedAccessories.Earring, "ear-high")
+		assert.equal(nextProfile.equippedAccessories.RingL, "ring-mythic")
+		assert.equal(nextProfile.equippedAccessories.RingR, "ring-epic")
+		assert.equal(nextProfile.equippedAccessories.Charm, "charm")
+		assert.equal(nextProfile.equippedAccessories.RingR ~= "ring-mythic", true)
+		assertChecked(nextProfile)
+		assert.truthy(snapshot ~= nil)
+		assert.equal(snapshot.equippedWeaponUid, "gs-high")
+		assert.equal(snapshot.equippedArmor.Head, "head-high")
+		assert.equal(snapshot.equippedAccessories.RingL, "ring-mythic")
+		assert.deepEqual(snapshot.totalStats.activeSets, {})
+
+		local againOk, againProfile = EquipmentSessionDomain.autoEquipBest(nextProfile, data, nil)
+		assert.equal(againOk, true)
+		assert.equal((againProfile :: any).equippedWeaponUid, "gs-high")
+		assert.equal((againProfile :: any).equippedArmor.Head, "head-high")
+
+		local bare = freshProfile()
+		bare.weapons = profile.weapons
+		bare.equippedWeaponUid = nil
+		bare.armors = {}
+		bare.accessories = {}
+		local openOk, openProfile = EquipmentSessionDomain.autoEquipBest(bare, data, nil)
+		assert.equal(openOk, true)
+		assert.equal((openProfile :: any).equippedWeaponUid, "hammer-best")
 	end)
 end

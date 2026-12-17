@@ -711,6 +711,8 @@ local function loadDropTemplates(data: EquipmentTableLoader.LoadedEquipmentData)
 			tier = entry.tier,
 			baseDamage = entry.baseDamage,
 			nameKey = entry.nameKey,
+			canDrop = entry.canDrop,
+			isStarter = entry.isStarter,
 			fixedBaseOverrides = entry.recipe.fixedBaseOverrides,
 		})
 	end
@@ -738,6 +740,9 @@ local function loadDropTemplates(data: EquipmentTableLoader.LoadedEquipmentData)
 			sourceBossId = entry.sourceBossId,
 			dropWeight = entry.dropWeight,
 			nameKey = if catalog ~= nil then catalog.nameKey else nil,
+			baseAttackPower = entry.baseAttackPower,
+			fixedBaseOverrides = entry.fixedBaseOverrides,
+			isShopOnly = entry.isShopOnly,
 		})
 	end
 	dropTuning.weapons = weapons
@@ -1161,6 +1166,63 @@ local function onGearAction(player: Player, action: string, body: { [string]: an
 	end
 end
 
+local function refreshEquippedPresentation(player: Player)
+	local character = player.Character
+	if character == nil then
+		return
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid ~= nil then
+		local moveMult = player:GetAttribute("MoveSpeedMult")
+		local bonus = player:GetAttribute("MoveSpeedNonCombatBonus")
+		local move = if type(moveMult) == "number"
+				and moveMult == moveMult
+				and moveMult < math.huge
+			then moveMult
+			else 1
+		local extra = if type(bonus) == "number" and bonus == bonus and bonus < math.huge then bonus else 0
+		humanoid.WalkSpeed = 16 * math.max(0, move + extra)
+	end
+	-- Drop the cached 3D weapon so the combat visual scan rebuilds it from the new template.
+	local held = character:FindFirstChild("EquippedWeapon")
+	if held ~= nil then
+		held:Destroy()
+	end
+end
+
+local function onAutoEquipBest(player: Player)
+	local data = equipmentData
+	if data == nil then
+		fail(player, "AutoEquipBest", "NoSession")
+		return
+	end
+	local profile = IdleLoopAdapter.getProfile(player.UserId)
+	if profile == nil then
+		fail(player, "AutoEquipBest", "NoSession")
+		return
+	end
+	local equippedOk, nextOrReason = EquipmentSessionDomain.autoEquipBest(profile, data, statOptions)
+	if not equippedOk or type(nextOrReason) ~= "table" then
+		local reason = if type(nextOrReason) == "string" then nextOrReason else "EquipFailed"
+		fail(player, "AutoEquipBest", reason)
+		return
+	end
+	local nextProfile = nextOrReason :: DataConfig.PlayerProfile
+	if not commitProfile(player.UserId, nextProfile) then
+		fail(player, "AutoEquipBest", "InvalidProfile")
+		return
+	end
+	if type(nextProfile.equippedWeaponUid) == "string" then
+		local equipped = findWeapon(nextProfile, nextProfile.equippedWeaponUid)
+		if equipped ~= nil then
+			IdleLoopAdapter.setActiveWeapon(player.UserId, equipped.weaponType)
+		end
+	end
+	applyHumanoidHealth(player, player.Character, false)
+	refreshEquippedPresentation(player)
+	fireResult(player, "AutoEquipBest", true, nil, nil, nil)
+end
+
 local function onEquipmentAction(player: Player, action: unknown, payload: unknown)
 	if player.Parent == nil or type(action) ~= "string" or requestGate == nil then
 		return
@@ -1185,6 +1247,8 @@ local function onEquipmentAction(player: Player, action: unknown, payload: unkno
 		onEquipArmor(player, body)
 	elseif action == "EquipAccessory" then
 		onEquipAccessory(player, body)
+	elseif action == "AutoEquipBest" then
+		onAutoEquipBest(player)
 	elseif action == "UpgradeSkillNode" then
 		onUpgradeSkill(player, body)
 	elseif action == "SetGearLocked" or action == "DismantleGear" or action == "DismantleGearByGrade" then
@@ -1232,7 +1296,7 @@ function EquipmentRuntimeAdapter.init()
 	statOptions = readStatOptions(constRows)
 	loadDropTuning(constRows)
 	local data = EquipmentTableLoader.build({
-		weapons = TableData.rows("WeaponDataSheet"),
+		weapons = TableData.rows("WeaponItemDataSheet"),
 		armorParts = TableData.rows("ArmorPartDataSheet"),
 		armorSets = TableData.rows("ArmorSetDataSheet"),
 		accessories = TableData.rows("AccessoryDataSheet"),
@@ -1260,6 +1324,7 @@ function EquipmentRuntimeAdapter.init()
 			EquipWeapon = 0.2,
 			EquipArmor = 0.2,
 			EquipAccessory = 0.2,
+			AutoEquipBest = 0.35,
 			UpgradeSkillNode = 0.25,
 			SetGearLocked = 0.15,
 			DismantleGear = 0.25,
@@ -1276,6 +1341,10 @@ function EquipmentRuntimeAdapter.init()
 		local loaded = equipmentData
 		local profile = IdleLoopAdapter.getProfile(player.UserId)
 		if loaded ~= nil and profile ~= nil then
+			local ensured = DataConfig.ensureStarterWeapon(profile)
+			if ensured ~= profile and commitProfile(player.UserId, ensured) then
+				profile = ensured
+			end
 			syncHunterProgressAttributes(player, profile.hunterLevel, profile.hunterExp, loaded.hunterLevelsByLevel)
 		end
 		EquipmentRuntimeAdapter.pushState(player.UserId)

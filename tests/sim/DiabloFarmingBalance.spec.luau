@@ -70,7 +70,7 @@ end
 
 local function loadEquipment()
 	return EquipmentTableLoader.build({
-		weapons = readRows("WeaponDataSheet.txt"),
+		weapons = readRows("WeaponItemDataSheet.txt"),
 		armorParts = readRows("ArmorPartDataSheet.txt"),
 		armorSets = readRows("ArmorSetDataSheet.txt"),
 		accessories = readRows("AccessoryDataSheet.txt"),
@@ -90,6 +90,8 @@ local function dropTemplates(data: EquipmentTableLoader.LoadedEquipmentData)
 			tier = entry.tier,
 			baseDamage = entry.baseDamage,
 			nameKey = entry.nameKey,
+			canDrop = entry.canDrop,
+			isStarter = entry.isStarter,
 			fixedBaseOverrides = entry.recipe.fixedBaseOverrides,
 		})
 	end
@@ -514,8 +516,8 @@ return function(t: any)
 			assert.truthy(legendary.defenseDmgMult >= 0.25)
 			assert.truthy(legendary.defenseDmgMult > 0)
 			assert.truthy(legendary.defenseDmgMult < 1)
-			assert.truthy(starter.defenseDmgMult >= 0.25)
-			assert.truthy(starter.defenseDmgMult < 1)
+			assert.equal(starter.defense, 0)
+			assert.equal(starter.defenseDmgMult, 1)
 			assert.near(legendary.defenseDmgMult, defenseK / (defenseK + legendary.defense), 1e-9)
 			local starterEhp = starter.hp / starter.defenseDmgMult
 			local legendaryEhp = legendary.hp / legendary.defenseDmgMult

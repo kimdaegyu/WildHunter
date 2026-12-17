@@ -416,4 +416,72 @@ return function(t: any)
 		assert.equal(plain.gradeId, 4)
 		assert.equal(doubled.gradeId, 5)
 	end)
+
+	t.test("skips starter weapons and scales accessory AttackPower from BaseAttackPower", function()
+		local starter = weaponTemplate(1000, 1, 18, { AttackPower = 18 })
+		starter.canDrop = false
+		starter.isStarter = true
+		local onlyStarter = {
+			source = "Boss" :: "Boss",
+			floor = 1,
+			weaponTemplates = { starter },
+			armorTemplates = {},
+			accessoryTemplates = {},
+			gradeStatMultById = { [1] = 1, [5] = 4.5 },
+		}
+		assert.equal(EquipmentDropRules.rollDrop(onlyStarter, "none", always(0)), nil)
+
+		local iron = weaponTemplate(1001, 1, 48, { AttackPower = 48 })
+		iron.canDrop = true
+		local mixed = {
+			source = "FieldMob" :: "FieldMob",
+			floor = 1,
+			guaranteed = true,
+			weaponTemplates = { starter, iron },
+			armorTemplates = {},
+			accessoryTemplates = {},
+			gradeStatMultById = { [1] = 1 },
+		}
+		for step = 0, 19 do
+			local dropped = EquipmentDropRules.rollDrop(mixed, "iron", always(step / 20))
+			assert.truthy(dropped ~= nil)
+			assert.equal(dropped.templateId, 1001)
+			assert.equal(dropped.weapon.templateId, 1001)
+		end
+
+		local ring = {
+			id = 3001,
+			slot = "Ring",
+			tier = 1,
+			sourceBossId = 101,
+			dropWeight = 24,
+			nameKey = "Acc.AshFangRing.Name",
+			baseAttackPower = 20,
+			fixedBaseOverrides = { AttackPower = 20 },
+		}
+		local accessoryDrop = EquipmentDropRules.rollDrop({
+			source = "Boss",
+			floor = 1,
+			bossId = 101,
+			weaponTemplates = {},
+			armorTemplates = {},
+			accessoryTemplates = { ring },
+			gradeStatMultById = { [1] = 1, [2] = 1.35, [3] = 1.85, [4] = 2.75, [5] = 4.5 },
+		}, "ring-1", always(0))
+		assert.equal(accessoryDrop.category, "Accessory")
+		assert.equal(accessoryDrop.gradeId, 1)
+		assert.equal(fixedValue(accessoryDrop.accessory.affixes, "AttackPower"), 18)
+
+		local mythic = EquipmentDropRules.rollDrop({
+			source = "Boss",
+			floor = 1,
+			bossId = 101,
+			weaponTemplates = {},
+			armorTemplates = {},
+			accessoryTemplates = { ring },
+			gradeStatMultById = { [1] = 1, [2] = 1.35, [3] = 1.85, [4] = 2.75, [5] = 4.5 },
+		}, "ring-5", queue({ 0, 0.95, 0, 0 }))
+		assert.equal(mythic.gradeId, 5)
+		assert.equal(fixedValue(mythic.accessory.affixes, "AttackPower"), 81)
+	end)
 end

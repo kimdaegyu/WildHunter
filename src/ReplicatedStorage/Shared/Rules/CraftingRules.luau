@@ -37,6 +37,8 @@ export type WeaponRecipe = {
 	craftGold: number,
 	craftMats: { MaterialCost },
 	craftGradeWeights: { WeightedRollRules.WeightedEntry },
+	canCraft: boolean?,
+	isStarter: boolean?,
 }
 
 export type ArmorRecipe = {
@@ -186,6 +188,9 @@ function CraftingRules.craftWeapon(
 	gradeStatMultById: { [number]: number }?,
 	mythicDoubleActive: boolean?
 ): (boolean, CraftWalletState | string, WeaponInstance?)
+	if recipe.canCraft == false or recipe.isStarter == true then
+		return false, "NotCraftable", nil
+	end
 	local affordable, reason = CraftingRules.canCraft(wallet, recipe.craftHunterLv, recipe.craftGold, recipe.craftMats)
 	if not affordable then
 		return false, reason or "InsufficientMaterials", nil

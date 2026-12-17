@@ -83,6 +83,7 @@ export type SettingsHudLayout = {
 }
 
 export type FullSafeModalLayout = {
+	modalTop: number,
 	modalWidth: number,
 	modalHeight: number,
 	headerHeight: number,
@@ -212,6 +213,10 @@ local function finitePositive(value: number?, fallback: number): number
 		return value
 	end
 	return fallback
+end
+
+local function isFinitePositive(value: number?): boolean
+	return type(value) == "number" and value == value and value > 0 and value < math.huge
 end
 
 local function classifyAspect(aspectRatio: number): AspectClass
@@ -596,25 +601,40 @@ end
 function ResponsiveUiRules.computeFullSafeModalLayout(
 	virtualW: number,
 	virtualH: number,
-	isTouch: boolean?
+	isTouch: boolean?,
+	topInsetDesignPx: number?
 ): FullSafeModalLayout
 	local width = finitePositive(virtualW, ResponsiveUiRules.DESIGN_WIDTH)
 	local height = finitePositive(virtualH, ResponsiveUiRules.DESIGN_HEIGHT)
 	local touch = isTouch == true
-	local marginX = 14
-	local marginY = 14
+	-- DeviceSafeInsets does not include the Roblox TopBar. 84 design px clears it on 1080p, 4K, tablet, and phone.
+	local DEFAULT_TOPBAR_DESIGN_PX = 84
+	local reportedTop = if isFinitePositive(topInsetDesignPx) then math.ceil(topInsetDesignPx :: number) + 12 else 0
+	local topSafe = math.max(DEFAULT_TOPBAR_DESIGN_PX, reportedTop)
+	local bottomMargin = if touch then 20 else 16
+	local marginX = 16
 	local colGap = 14
 	local bodyPad = 14
-	local modalWidth = math.max(1200, width - marginX * 2)
-	local modalHeight = math.max(820, height - marginY * 2)
+	local modalTop = topSafe
+	local availableHeight = math.floor(height - topSafe - bottomMargin)
+	if availableHeight < 0 then
+		availableHeight = 0
+	end
+	-- Prefer at least 700px, but never draw through the bottom margin when the canvas is shorter than that.
+	local modalHeight = math.max(700, availableHeight)
+	if modalTop + modalHeight > height - bottomMargin then
+		modalHeight = availableHeight
+	end
+	local modalWidth = math.max(1200, math.floor(width - marginX * 2))
 	local innerW = modalWidth - bodyPad * 2 - colGap * 2
-	local leftColWidth = math.clamp(math.floor(modalHeight * 0.62), 560, 660)
-	local centerColWidth = math.clamp(math.floor(modalHeight * 0.48), 460, 540)
+	local leftColWidth = math.clamp(math.floor(modalHeight * 0.60), 540, 640)
+	local centerColWidth = math.clamp(math.floor(modalHeight * 0.50), 460, 530)
 	local rightColWidth = math.max(380, innerW - leftColWidth - centerColWidth)
 	local targetStep = if touch then 152 else 142
 	local bagColumns = math.clamp(math.floor((rightColWidth - 24 + 12) / targetStep), 3, 6)
 	local bagTileSize = math.floor((rightColWidth - 24 - (bagColumns - 1) * 12) / bagColumns)
 	return {
+		modalTop = modalTop,
 		modalWidth = modalWidth,
 		modalHeight = modalHeight,
 		headerHeight = 84,

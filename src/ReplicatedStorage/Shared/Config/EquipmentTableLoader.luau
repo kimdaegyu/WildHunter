@@ -43,6 +43,8 @@ export type WeaponCatalogEntry = {
 	baseCriRate: number,
 	gaugeMax: number,
 	modelAssetId: string,
+	isStarter: boolean,
+	canDrop: boolean,
 	recipe: CraftingRules.WeaponRecipe,
 }
 
@@ -65,6 +67,7 @@ export type ArmorSetCatalogEntry = EquipmentStatsRules.ArmorSetConfig & {
 
 export type AccessoryCatalogEntry = AccessoryDropRules.AccessoryTemplate & {
 	nameKey: string,
+	baseAttackPower: number,
 }
 
 export type SkillNodeCatalogEntry = SkillTreeRules.SkillNodeConfig & {
@@ -234,6 +237,50 @@ local function readVfxEffectId(row: { [string]: string }): string
 	return trimmed or ""
 end
 
+local function readExplicitTrue(row: { [string]: string }, key: string): boolean
+	local raw = row[key]
+	if type(raw) ~= "string" or string.match(raw, "%S") == nil then
+		return false
+	end
+	local trimmed = string.match(raw, "^%s*(.-)%s*$") or raw
+	return string.upper(trimmed) == "TRUE"
+end
+
+-- Missing column defaults to eligible. An explicit FALSE, or a starter row, opts out.
+local function readEligibleFlag(row: { [string]: string }, key: string, isStarter: boolean): boolean
+	if isStarter then
+		return false
+	end
+	local raw = row[key]
+	if type(raw) ~= "string" or string.match(raw, "%S") == nil then
+		return true
+	end
+	local trimmed = string.match(raw, "^%s*(.-)%s*$") or raw
+	return string.upper(trimmed) ~= "FALSE"
+end
+
+local function readPreferredNonNegative(row: { [string]: string }, primary: string, fallback: string?): number?
+	local primaryRaw = row[primary]
+	if primaryRaw ~= nil and primaryRaw ~= "" then
+		return readNonNegative(row, primary)
+	end
+	if fallback ~= nil then
+		local fallbackRaw = row[fallback]
+		if fallbackRaw ~= nil and fallbackRaw ~= "" then
+			return readNonNegative(row, fallback)
+		end
+	end
+	return nil
+end
+
+local function readOptionalFinite(row: { [string]: string }, key: string, default: number): number?
+	local raw = row[key]
+	if raw == nil or raw == "" then
+		return default
+	end
+	return readFinite(row, key)
+end
+
 local function nonEmpty(value: any): string?
 	if type(value) == "string" and value ~= "" then
 		return value
@@ -294,11 +341,14 @@ local function parseWeapon(row: { [string]: string }): WeaponCatalogEntry?
 	end
 	local id = readPositiveInt(row, "Id")
 	local tier = readPositiveInt(row, "Tier")
-	local baseDamage = readNonNegative(row, "BaseDamage")
-	local baseCriRate = readNonNegative(row, "BaseCriRate")
-	local gaugeMax = readNonNegative(row, "GaugeMax")
+	local baseDamage = readPreferredNonNegative(row, "BaseAttackPower", "BaseDamage")
+	local baseCriRate = readOptionalNonNegative(row, "BaseCriRate", 0)
+	local gaugeMax = readOptionalNonNegative(row, "GaugeMax", 100)
 	local craftHunterLv = readPositiveInt(row, "CraftHunterLv")
 	local craftGold = readNonNegative(row, "CraftGold")
+	local isStarter = readExplicitTrue(row, "IsStarter")
+	local canDrop = readEligibleFlag(row, "CanDrop", isStarter)
+	local canCraft = readEligibleFlag(row, "CanCraft", isStarter)
 	if
 		id == nil
 		or tier == nil
@@ -325,10 +375,14 @@ local function parseWeapon(row: { [string]: string }): WeaponCatalogEntry?
 		baseCriRate = baseCriRate,
 		gaugeMax = gaugeMax,
 		modelAssetId = modelAssetId,
+		isStarter = isStarter,
+		canDrop = canDrop,
 		recipe = {
 			id = id,
 			weaponType = typedWeapon,
 			tier = tier,
+			isStarter = isStarter,
+			canCraft = canCraft,
 			fixedBaseOverrides = if baseDamage > 0 then { AttackPower = normalizedBase(baseDamage, tier) } else nil,
 			craftHunterLv = craftHunterLv,
 			craftGold = craftGold,
@@ -348,10 +402,10 @@ local function parseArmor(row: { [string]: string }): ArmorCatalogEntry?
 	local setId = readPositiveInt(row, "SetId")
 	local tier = readOptionalPositiveInt(row, "Tier", 1)
 	local unlockHunterLv = readPositiveInt(row, "UnlockHunterLv")
-	local bonusHP = readNonNegative(row, "BonusHP")
+	local bonusHP = readPreferredNonNegative(row, "BaseMaxHP", "BonusHP")
 	local bonusDefense = readOptionalNonNegative(row, "BonusDefense", 0)
-	local bonusDamage = readNonNegative(row, "BonusDamage")
-	local bonusCriRate = readNonNegative(row, "BonusCriRate")
+	local bonusDamage = readOptionalNonNegative(row, "BonusDamage", 0)
+	local bonusCriRate = readOptionalNonNegative(row, "BonusCriRate", 0)
 	local craftGold = readNonNegative(row, "CraftGold")
 	if
 		id == nil
@@ -372,17 +426,7 @@ local function parseArmor(row: { [string]: string }): ArmorCatalogEntry?
 		return nil
 	end
 	local typedSlot = slot :: CraftingRules.ArmorSlot
-	-- Every armor slot's fixed stat is MaxHP, so BonusHP is the fixed-base override on all 8 parts.
-	local overrides: { [string]: number } = {}
-	if bonusHP > 0 then
-		overrides.MaxHP = normalizedBase(bonusHP, tier)
-	end
-	if bonusDefense > 0 then
-		overrides.Defense = normalizedBase(bonusDefense, tier)
-	end
-	if bonusDamage > 0 then
-		overrides.AttackPower = normalizedBase(bonusDamage, tier)
-	end
+	-- Every armor slot's only fixed stat is MaxHP. Legacy defense/damage columns stay optional and are not overrides.
 	return {
 		id = id,
 		slot = typedSlot,
@@ -398,7 +442,7 @@ local function parseArmor(row: { [string]: string }): ArmorCatalogEntry?
 			slot = typedSlot,
 			setId = setId,
 			tier = tier,
-			fixedBaseOverrides = overrides :: any,
+			fixedBaseOverrides = if bonusHP > 0 then { MaxHP = normalizedBase(bonusHP, tier) } else nil,
 			unlockHunterLv = unlockHunterLv,
 			craftGold = craftGold,
 			craftMats = craftMats,
@@ -446,18 +490,26 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 		then readNonNegativeInt(row, "SourceBossId")
 		else readPositiveInt(row, "SourceBossId")
 	local dropWeight = readFinite(row, "DropWeight")
-	local damageMin = readFinite(row, "DamageMin")
-	local damageMax = readFinite(row, "DamageMax")
-	local hpMin = readFinite(row, "HPMin")
-	local hpMax = readFinite(row, "HPMax")
-	local criRateMin = readFinite(row, "CriRateMin")
-	local criRateMax = readFinite(row, "CriRateMax")
+	local baseAttackPower = readPreferredNonNegative(row, "BaseAttackPower", "DamageMin")
+	if baseAttackPower == nil and (row.BaseAttackPower == nil or row.BaseAttackPower == "") then
+		local legacy = row.DamageMin
+		if legacy == nil or legacy == "" then
+			baseAttackPower = 0
+		end
+	end
+	local damageMin = readOptionalFinite(row, "DamageMin", 0)
+	local damageMax = readOptionalFinite(row, "DamageMax", 0)
+	local hpMin = readOptionalFinite(row, "HPMin", 0)
+	local hpMax = readOptionalFinite(row, "HPMax", 0)
+	local criRateMin = readOptionalFinite(row, "CriRateMin", 0)
+	local criRateMax = readOptionalFinite(row, "CriRateMax", 0)
 	local weightRejected = dropWeight == nil or (if isShopOnly then dropWeight < 0 else dropWeight <= 0)
 	if
 		id == nil
 		or tier == nil
 		or sourceBossId == nil
 		or weightRejected
+		or baseAttackPower == nil
 		or damageMin == nil
 		or damageMax == nil
 		or hpMin == nil
@@ -471,9 +523,13 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 	if gradeWeights == nil then
 		return nil
 	end
+	local typedSlot = slot :: AccessoryDropRules.AccessoryTemplateSlot
+	local attackOverride = if typedSlot ~= "Charm" and baseAttackPower > 0
+		then normalizedBase(baseAttackPower, tier)
+		else nil
 	return {
 		id = id,
-		slot = slot :: AccessoryDropRules.AccessoryTemplateSlot,
+		slot = typedSlot,
 		nameKey = nameKey,
 		tier = tier,
 		sourceBossId = sourceBossId,
@@ -485,6 +541,8 @@ local function parseAccessory(row: { [string]: string }): AccessoryCatalogEntry?
 		hpMax = hpMax,
 		criRateMin = criRateMin,
 		criRateMax = criRateMax,
+		baseAttackPower = baseAttackPower,
+		fixedBaseOverrides = if attackOverride ~= nil then { AttackPower = attackOverride } else nil,
 		isShopOnly = isShopOnly,
 		vfxEffectId = readVfxEffectId(row),
 	}

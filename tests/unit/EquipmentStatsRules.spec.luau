@@ -165,10 +165,23 @@ return function(t: any)
 			RingL = accessory("ring-a", "Ring", 3, 4, 0.0625),
 			RingR = accessory("ring-b", "Ring", 7, 6, 0.0625),
 		}
-		local stats = EquipmentStatsRules.computeTotalStats(inputFor(loadout, {
+		local input = inputFor(loadout, {
 			[1] = { id = 1, set2Stat = "DamagePct", set2Value = 0.25, set4Stat = "PartBreakPct", set4Value = 0.5 },
 			[2] = { id = 2, set2Stat = "CriRateAdd", set2Value = 0.125, set4Stat = "StunPct", set4Value = 0.25 },
-		}, 2, 2, 4, 0.125))
+		}, 2, 2, 4, 0.125)
+		local deferred = EquipmentStatsRules.computeTotalStats(input)
+		assert.deepEqual(deferred.activeSets, {})
+		assert.equal(deferred.damage, 448)
+		assert.equal(deferred.hp, 190)
+		assert.near(deferred.criRate, 0.675, 1e-9)
+		assert.equal(deferred.partBreakMult, 1)
+		assert.equal(deferred.stunMult, 1)
+		assert.equal(deferred.critDamageAdd, 0)
+		assert.equal(deferred.dodgeCooldownReduceAdd, 0)
+		input.enableSetBonuses = false
+		assert.deepEqual(EquipmentStatsRules.computeTotalStats(input).activeSets, {})
+		input.enableSetBonuses = true
+		local stats = EquipmentStatsRules.computeTotalStats(input)
 
 		-- Flat damage 10 + 20 + 16 + 10 = 56. (1 + 0.25) * 2 * 4 = 560.
 		-- Crit: 0.05 base + 0.25 weapon + 0.125 armor + 0.125 accessories + 0.125 set + 0.125 skill = 0.80 cap.
@@ -214,6 +227,7 @@ return function(t: any)
 					set4Value = 0.5,
 				},
 			},
+			enableSetBonuses = true,
 		})
 		assert.equal(stats.damage, 125)
 		assert.equal(stats.hp, 420)
@@ -248,6 +262,7 @@ return function(t: any)
 			armorTemplates = { [1] = { bonusDamage = 0, bonusHP = 0, bonusCriRate = 0 } },
 			gradeStatMultById = { [1] = 1 },
 			armorSets = sets,
+			enableSetBonuses = true,
 		})
 		assert.equal(partial.damage, 10)
 		assert.equal(partial.partBreakMult, 1)
@@ -270,6 +285,7 @@ return function(t: any)
 			armorTemplates = { [1] = { bonusDamage = 0, bonusHP = 0, bonusCriRate = 0 } },
 			gradeStatMultById = { [1] = 1 },
 			armorSets = sets,
+			enableSetBonuses = true,
 		})
 		assert.equal(complete.critDamageAdd, 0.5)
 		assert.equal(complete.dodgeCooldownReduceAdd, 0.25)
@@ -460,7 +476,7 @@ return function(t: any)
 		assert.near(stats.stages.EnclosureGoldRate.effectValue, 0.20, 1e-9)
 		assert.equal(stats.stages.DummyMasteryRate.totalPoints, 2)
 		assert.equal(stats.stages.DummyMasteryRate.maxLevel, 5)
-		assert.deepEqual(stats.activeSets, { [1] = 8 })
+		assert.deepEqual(stats.activeSets, {})
 	end)
 
 	t.test("clamps staged stats at their stage cap and reports excess points", function()
@@ -595,10 +611,12 @@ return function(t: any)
 		end
 		local loadout: any = emptyLoadout()
 		loadout.armor = armor
-		local stats = EquipmentStatsRules.computeTotalStats(plainInput(loadout, {
+		local rolledInput = plainInput(loadout, {
 			[1] = { id = 1, set2Stat = "DamagePct", set2Value = 0.25, set4Stat = "PartBreakPct", set4Value = 0.5 },
 			[2] = { id = 2, set2Stat = "CriRateAdd", set2Value = 0.125, set4Stat = "StunPct", set4Value = 0.25 },
-		}))
+		})
+		rolledInput.enableSetBonuses = true
+		local stats = EquipmentStatsRules.computeTotalStats(rolledInput)
 		-- (10 hunter + 8 * 10) * 1.25 set-1 damage.
 		assert.equal(stats.damage, 112.5)
 		assert.equal(stats.partBreakMult, 1.5)
@@ -618,7 +636,7 @@ return function(t: any)
 		end
 		local loadout: any = emptyLoadout()
 		loadout.armor = armor
-		local stats = EquipmentStatsRules.computeTotalStats(plainInput(loadout, {
+		local rolledInput = plainInput(loadout, {
 			[1] = { id = 1, set2Stat = "DamagePct", set2Value = 0.25, set4Stat = "PartBreakPct", set4Value = 0.5 },
 			[2] = { id = 2, set2Stat = "HPPct", set2Value = 0.5, set4Stat = "StunPct", set4Value = 0.25 },
 			[3] = {
@@ -628,7 +646,9 @@ return function(t: any)
 				set4Stat = "CritDamageAdd",
 				set4Value = 0.5,
 			},
-		}))
+		})
+		rolledInput.enableSetBonuses = true
+		local stats = EquipmentStatsRules.computeTotalStats(rolledInput)
 		-- (100 hunter + 8 * 10) * 1.5 = 270 HP; Defense stays unscaled by sets.
 		assert.equal(stats.hp, 270)
 		assert.equal(stats.defense, 40)

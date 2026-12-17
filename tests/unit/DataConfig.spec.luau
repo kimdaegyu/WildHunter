@@ -255,4 +255,50 @@ return function(t: any)
 		assert.equal(legacy.penEggs[1].slotIndex, 6)
 		assert.truthy(DataConfig.check(migrated))
 	end)
+
+	t.test("equips the starter greatsword by default and only fills an empty profile", function()
+		assert.equal(DataConfig.STARTER_WEAPON_UID, "starter_weapon_1000")
+		assert.equal(DataConfig.STARTER_WEAPON_TEMPLATE_ID, 1000)
+		assert.equal(DataConfig.STARTER_WEAPON_BASE_ATK, 18)
+		assert.equal(#DataConfig.default.weapons, 1)
+		assert.equal(DataConfig.default.equippedWeaponUid, DataConfig.STARTER_WEAPON_UID)
+		assert.equal(DataConfig.default.weapons[1].uid, DataConfig.STARTER_WEAPON_UID)
+		assert.equal(DataConfig.default.weapons[1].templateId, 1000)
+		assert.equal(DataConfig.default.weapons[1].weaponType, "Greatsword")
+		assert.equal(DataConfig.default.weapons[1].gradeId, 1)
+		assert.equal(DataConfig.default.weapons[1].locked, false)
+		assert.deepEqual(DataConfig.default.weapons[1].affixes, {
+			{ statKey = "AttackPower", value = 18, isFixed = true },
+		})
+		assert.truthy(DataConfig.check(DataConfig.default))
+
+		local minted = DataConfig.createStarterWeapon()
+		assert.truthy(minted ~= DataConfig.default.weapons[1])
+		assert.truthy(minted.affixes ~= DataConfig.default.weapons[1].affixes)
+		minted.affixes[1].value = 1
+		assert.equal(DataConfig.default.weapons[1].affixes[1].value, 18)
+
+		local owned = freshProfile()
+		assert.equal(DataConfig.ensureStarterWeapon(owned), owned)
+		assert.equal(#owned.weapons, 1)
+
+		local empty = freshProfile()
+		empty.weapons = {}
+		empty.equippedWeaponUid = nil
+		local granted = DataConfig.ensureStarterWeapon(empty)
+		assert.truthy(granted ~= empty)
+		assert.equal(#empty.weapons, 0)
+		assert.equal(empty.equippedWeaponUid, nil)
+		assert.equal(granted.weapons[1].templateId, 1000)
+		assert.equal(granted.weapons[1].affixes[1].value, 18)
+		assert.equal(granted.equippedWeaponUid, DataConfig.STARTER_WEAPON_UID)
+		assert.equal(granted.weaponMastery, empty.weaponMastery)
+		assert.truthy(DataConfig.check(granted))
+
+		local dangling = freshProfile()
+		dangling.weapons = {}
+		dangling.equippedWeaponUid = "kept"
+		assert.equal(DataConfig.ensureStarterWeapon(dangling), dangling)
+		assert.equal(#dangling.weapons, 0)
+	end)
 end

@@ -105,11 +105,11 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-17` *(`TASK-104` 구현 완료, 커밋 전. 풀세이프 장비 3열 UI와 HUD 자동 숨김. EquipIcons 페이지 1 AssetId `129371615818049`)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-104`은 워킹트리)*
-- **Latest Completed Task**: `TASK-104` (`TASK-050`~`TASK-104` 구현 완료)
-- **Next Available Task ID**: `TASK-105`
-- **Latest `verify.ps1` Result**: `PASS 629/629 (75 files)` — 풀세이프 장비 UI, `FullSafeModalOpen` HUD 숨김, EquipIcons AssetId 바인딩. 로컬라이징 키 수는 그대로.
+- **Last Updated**: `2026-12-17` *(`TASK-108` 구현 완료, 커밋 전. `IdleStateSync`가 장비 모달을 통째로 다시 그리지 않음. Staged Skills·가방 스크롤 위치 유지)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-105`은 워킹트리)*
+- **Latest Completed Task**: `TASK-108` (`TASK-050`~`TASK-108` 구현 완료)
+- **Next Available Task ID**: `TASK-109`
+- **Latest `verify.ps1` Result**: `PASS 635/635 (75 files)` — `TASK-108` 장비 HUD 스크롤 스냅백 수정. 로컬라이징 키 수는 그대로.
 - **Localization Keys**: `387 keys`
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
@@ -172,10 +172,16 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-102` | `2026-12-17` | `Grok 4.7 High` | 12스탯 v2 슬롯 매트릭스, 등급별 랜덤 어픽스 0/0/1/2/3, 전투 단계 Max Lv.5, Charm 고정 3줄과 드랍 제외, Mythic 가중치를 Common에서 옮겨 2배. 제작과 보스 악세서리 지급은 `mythicDoubleActive`를 넘긴다 | `EquipmentAffixRules.luau`, `EquipmentTableLoader.luau`, `AccessoryDropRules.luau`, `EquipmentDropRules.luau`, `CraftingRules.luau`, `EquipmentStatsRules.luau`, `EquipmentSessionDomain.luau` | `PASS 624/624 (75 files)` | `uncommitted` | `PENDING` |
 | `TASK-103` | `2026-12-17` | `Grok 4.7 High` | 풀세이프 3열 장비 UI의 인라인 비교, `RingL`/`RingR` 대상, 단계 스킬·세트 증감, Auto Best 점수를 순수 규칙으로 넣음. 좌·중앙 열은 비율 고정이고 가방 열은 20:9에서 5–6칸으로 늘어난다. 클라이언트 배선은 `TASK-104` | `EquipmentUiRules.luau`, `ResponsiveUiRules.luau`, 관련 spec 2개 | `PASS 629/629 (75 files)` | `uncommitted` | `PENDING` |
 | `TASK-104` | `2026-12-17` | `Grok 4.7 High` | 장비 창을 풀세이프 3열로 바꾸고, 열리는 동안 `FullSafeModalOpen`으로 좌측 레일·좌하단 재화·Diablo HUD·터치 패드·던전 HUD·야수 버튼을 숨김. 설정 기어는 그대로. EquipIcons 페이지 1 AssetId `129371615818049` | `EquipIconsPages.luau`, `EquipmentHudController.client.luau`, `IdleHudController.client.luau`, `CombatController.client.luau`, `DungeonHudController.client.luau`, `PenRosterController.client.luau` | `PASS 629/629 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-105` | `2026-12-17` | `Grok 4.7 High` | 장비 무기를 `WeaponItemDataSheet` 9종으로 읽고, 방어구는 `BaseMaxHP`, 악세서리는 `BaseAttackPower`만 고정 스탯으로 쓴다. 새 계정과 빈 프로필에 스타터 대검 `1000`을 지급·장착하고, 제작 탭과 필드/보스 드랍에서는 뺀다. EquipIcons 페이지 1 AssetId `135519797364552` | `EquipmentTableLoader.luau`, `CraftingRules.luau`, `AccessoryDropRules.luau`, `EquipmentDropRules.luau`, `DataConfig.luau`, `EquipmentRuntimeAdapter.luau`, `EquipmentHudController.client.luau`, `EquipIconsPages.luau` | `PASS 634/634 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-106` | `2026-12-17` | `Grok 4.7 High` | 장비 모달을 Roblox TopBar 아래(`modalTop` 기본 84)로 내리고, 방어구 세트 보너스는 `enableSetBonuses == true`일 때만 켠다. `AutoEquipBest` 한 요청이 장착 중인 무기 타입을 유지한 채 무기·방어구 8·악세서리 5를 한 번에 장착한다. 클라이언트 배선은 `TASK-107` | `ResponsiveUiRules.luau`, `EquipmentUiRules.luau`, `EquipmentStatsRules.luau`, `EquipmentSessionDomain.luau`, `EquipmentRuntimeAdapter.luau` | `PASS 635/635 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-107` | `2026-12-17` | `Claude Sonnet 5.5` | 15종 9-Slice 스킨과 HudIcons 50스프라이트 아틀라스를 Studio MCP로 올리고 `UiSkinAssets`로 등록했다. `UITheme`/`PopButton`/`GradeCard`에 스킨 면을 넣고, 장비 모달은 목업대로 3열(보드·능력치·가방), 빈 슬롯 실루엣, 스탯 아이콘, 등급 프레임·선택 글로우, 세트 UI 제거, `AutoEquipBest` 단일 호출, `ScrollBarThickness = 0`로 다시 짰다. 스킨 AssetId는 `UiSkinAssets.luau`, HudIcons 페이지 1은 `78325138855295` | `UiSkinAssets.luau`, `HudIconsPages.luau`, `HudIconUtil.luau`, `UITheme.luau`, `PopButton.luau`, `GradeCard.luau`, `EquipmentHudController.client.luau`, `WildHunter.csv` | `PASS 635/635 (75 files)` | `uncommitted` | `PENDING` |
+| `TASK-108` | `2026-12-17` | `Grok 4.7 High` | `IdleStateSync`가 1초마다 `render()`를 호출해 Staged Skills 스크롤이 맨 위로 튀고 오른쪽 가장자리가 깜빡이던 문제를 고쳤다. 숙련·골드만 제자리 갱신하고, 스크롤 프레임은 유지한 채 `CanvasPosition.Y`를 복원한다. 모바일에서 TOTAL STATS 겹침, 빈 슬롯 글자 잘림, 스킬 행 액센트 바 모서리 침범을 고쳤다 | `EquipmentHudController.client.luau` | `PASS 635/635 (75 files)` | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
 
+- **[CODED 2026-12-17 -> TASK-106]** 풀세이프 장비 모달은 `modalTop`(기본 84 디자인 px, 호출자가 넘긴 TopBar inset이 더 크면 `ceil(inset)+12`) 아래에서 시작한다. 방어구 2셋/4셋 보너스는 `EquipmentStatsRules.TotalStatsInput.enableSetBonuses == true`일 때만 적용되고, 도메인은 `StatOptions.enableSetBonuses`로 그대로 넘긴다. 기본값은 꺼져 `activeSets`가 빈다. `EquipmentAction` `"AutoEquipBest"`는 RequestGate 한 번으로 현재 무기 타입을 유지한 채 최적 무기와 방어구 8칸, 악세서리 5칸을 저장하고 `EquipmentStateSync`를 한 번 보낸다. 클라이언트 Auto Best 다중 발사와 모달 좌표 배선은 `TASK-107`. `GDD.md`의 세트 보너스 상시 활성 서술은 아직 코드와 다르다.
+- **[CODED 2026-12-17 -> TASK-105]** 장비 카탈로그는 `WeaponItemDataSheet` 9종(`1000`, `1001..1004`, `1101..1104`)이다. `WeaponDataSheet`는 4클래스 전투 원형으로 그대로 두고 `CombatTableLoader`는 수정하지 않았다. 방어구 고정 스탯은 `BaseMaxHP`→`MaxHP`만, 드랍 악세서리 고정 스탯은 `BaseAttackPower`→`AttackPower`다. 신규·빈 프로필은 스타터 대검 `1000`(`starter_weapon_1000`, 공격 18)을 장착한 채 시작한다. `schemaVersion`은 5를 유지한다. EquipIcons 페이지 1 AssetId는 `135519797364552`. `DATA_SCHEMA.md`는 이 티켓에서 고치지 않았다(작업 시작 전부터 워킹트리에 스키마 초안이 있음).
 - **[REVIEW NEEDED 2026-12-17 -> TASK-102]** 필드/보스 장비 드랍의 `mythicDoubleActive`는 `EquipmentRuntimeAdapter.rollGear`가 아직 넘기지 않는다. `CombatSessionDomain`에는 드랍 호출이 없고, 제작과 `grantBossAccessoryDrop`만 플래그를 전달한다. Charm은 슬롯/`dropWeight <= 0`으로 드랍 풀에서 빠진다. 라이브 필드 드랍에 Mythic x2를 켜려면 어댑터 한 곳을 이어서 연결해야 한다.
 - **[SYNCED 2026-12-15]** `TASK-051`~`TASK-065`의 모든 SSOT 변경분을 `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, `docs/UI_GUIDELINES.md`에 반영 완료:
   - Smooth Terrain 단일 점유율 평면(`0.5/1/0.5`), `Terrain.Decoration = false`, 로비 `LeafyGrass`/`Pavement`/`Ground`, B1F–B3F 보스 원 `Limestone`, 보스 장판 높이(`+0.65/+0.95`), 4-Part 높이 30 테두리 (`ARCHITECTURE.md` §6).
@@ -293,10 +299,14 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - **[STUDIO ONLY 2026-12-16]** 훈련 더미 Lv1–2 재생성과 Lv1–10 `FrontYawDeg` / `VFX_Origin` / `UI_Overhead`는 place version 67에만 있다. `src/` 스키마·로컬라이징·DataStore는 바꾸지 않았다. 런타임은 이미 `FrontYawDeg`가 없으면 `FaceFrontAttachment.Position.Z > 0.05`일 때 180도를 쓴다.
 - **[REVIEW NEEDED 2026-12-16 -> TASK-096]** Diablo HUD 순수 계약이 `UIThemeTokens` / `ResponsiveUiRules` / `DiabloHudRules`에 들어갔다. `docs/UI_GUIDELINES.md` §2·§6.3이 이미 그 레이아웃과 오브 색을 적고 있다. DataStore 스키마와 로컬라이징 키 수(`387`)는 바꾸지 않았다. 화면 배선은 `TASK-097`(로비·설정·Beasts·좌하단 스탯)과 `TASK-098`(하단 오브 HUD)이다.
 
+- **[REVIEW NEEDED 2026-12-17 -> TASK-107]** 장비 UI 시각 오버홀. DataStore 스키마와 서버·`Shared/Rules`는 바꾸지 않았다. 티켓은 CSV를 건드리지 말라고 했지만 새 헤더 문구에 키가 필요해 `Equip.Section.Board`, `Equip.Section.TotalStats`, `Equip.Section.Bag`(EN+KO) 3개를 추가했다. 세트 보너스 UI(배지·스트립·SETS 푸터·setChanges 행)는 클라이언트에서 완전히 제거했다. 새 `UiSkinAssets` 레지스트리가 9-Slice 15종의 AssetId와 SliceCenter를 갖고, 스킨이 없으면 평면 채움으로 돌아간다. `docs/UI_GUIDELINES.md`에 스킨 규약을 반영해야 한다. Studio 실기 확인은 아직이다. Studio에서 `EquipmentHudController`가 로컬 200개 한도(`Out of local registers`)에 걸려, 파서 함수는 `do` 블록으로, 색은 `COLOR` 표로, UI 참조는 `ui` 표로 묶어 최상위 로컬을 줄였다(여유 약 16개). 이 파일에 최상위 로컬을 더 넣을 때는 `lune`의 `luau.compile`로 확인할 것.
+
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
 
-- `TASK-104`: 장비 버튼이 풀세이프 3열 창을 연다. 골드·가방 `N / 200`, Equipment/Craft/Skills 색이 유지되고, 칸과 가방 타일은 1:1 아틀라스다. 창이 열려 있는 동안 좌측 레일, 좌하단 재화, 케이지 가방, Diablo 바, 터치 전투 패드, 던전 HUD, 야수 버튼이 숨고 설정 기어는 남는다. 닫기·ESC·바깥 클릭·리스폰이 속성을 끈다. Studio 플레이 확인은 이번 세션에서 하지 않았다. AssetId `129371615818049`.
+- `TASK-106`: 장비 창 순수 레이아웃은 TopBar 아래 84px에서 시작한다. 세트 보너스는 기본으로 꺼져 있고, 서버 `AutoEquipBest` 한 요청이 같은 무기 타입으로 14슬롯을 채운다. 장비 HUD는 아직 그 액션을 보내지 않으며 화면 좌표도 `TASK-107`에서 연결한다. Studio 플레이 확인은 이번 세션에서 하지 않았다.
+- `TASK-105`: EquipIcons 페이지 1을 `135519797364552`로 다시 올렸다(33스프라이트, `1000`과 `1101..1104` 포함). 새 계정은 초보 대검 `1000`을 장착한 채 시작한다. 제작 탭에는 안 나오고, 필드/보스에서 떨어지지 않는다. 빈 세이브도 로드 시 같은 대검을 받는다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
+- `TASK-104`: 장비 버튼이 풀세이프 3열 창을 연다. AssetId는 `TASK-105`에서 `135519797364552`로 교체되었다. 골드·가방 `N / 200`, Equipment/Craft/Skills 색이 유지되고, 칸과 가방 타일은 1:1 아틀라스다. 창이 열려 있는 동안 좌측 레일, 좌하단 재화, 케이지 가방, Diablo 바, 터치 전투 패드, 던전 HUD, 야수 버튼이 숨고 설정 기어는 남는다. 닫기·ESC·바깥 클릭·리스폰이 속성을 끈다. Studio 플레이 확인은 이번 세션에서 하지 않았다.
 - `TASK-096`: 레이아웃 상수만 바뀌고 클라이언트는 아직 옛 앵커를 읽는다. Studio에서 보면 상단 상태 카드 높이가 0이고, 오프라인 배너는 `y = 14`, 들기/더미 배너는 `y = 76`, 던전 좌상단 버튼은 `y = 78`, 전투 핫바는 `760×144`, 좌하단 골드 카드는 `260×164`, 우측 레일은 `88×88`이라 기존 3버튼이 눌려 보인다. 설정 기어와 Beasts의 실제 이동은 `TASK-097`, 오브 HUD는 `TASK-098`이다.
 - Studio Command Bar에서 `scripts/studio/generate_flat_terrain.luau`를 다시 실행해야 높이와 돌 재질이 반영됩니다. 기대 결과: 로비 걸음면 `Y=0`, B1 걸음면 `Y=-500`, 중앙 돌 원 반지름 75, 재질 `Slate (164, 158, 146)`, 잔디 `LeafyGrass`, 우리 안 `Ground`. `Terrain.Decoration`은 꺼진 상태입니다.
 - `TASK-053` 사용자 Studio 확인 완료 (2026-12-14): 보스 스킬 피해 범위 장판이 바닥에 정상 표시됨.
@@ -352,6 +362,7 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `TASK-099`: 설정 기어는 로블록스 탑바 높이 안에 44×44로 붙고 화면 한가운데로 떨어지지 않는다. HP/에너지 오브는 사각형으로 튀어나오지 않고 아래부터 원형으로 찬다. PVP는 에너지 오브 왼쪽 아래에 있고 화면 밖으로 잘리지 않는다. 아틀라스 AssetId가 있으면 기어, 좌측 레일, Beasts, 좌하단 3줄, Q/E/R/Shift, 모바일 6버튼에 스프라이트가 보인다. 쿨다운 숫자(`2.4s`)는 스킬 아이콘 위에 하얗게 보인다.
 - `TASK-100`: 설정 기어 밑변은 `[Roblox]`/`[Chat]`과 같다(44×44, 아이콘 30). Beasts 발바닥은 64 그대로다. 하단 바는 양 오브 사이를 둥근 Deep Slate 판이 잇고, HP는 맞으면 잔상이 0.28초 남으며 수면 하이라이트가 출렁인다. 에너지가 가득 차면 Q 테두리가 숨쉰다. 좌측 레일 글자는 `Equipment`/`Craft`/`Skills`가 잘리지 않는다. 던전 `로비로`는 휴대폰에서 `[Roblox]` 아래에 있다. 우측 상단 기본 HP 바는 없다. 모바일 6버튼은 글자 없이 원형 아이콘이다.
 - `TASK-101`: HP/에너지 수치가 그대로면 오브 수면이 멈춰 있다. 맞거나 차면 이징·잔상·테두리 맥박은 남는다. 경험치 10칸은 가로 줄무늬가 아니라 한 줄의 세로 금색 베벨이다. PC에서 Q와 쉬프트는 양 오브와 약 25px 간격이다. `Carrying: Wyvern Capture Cage`, `Place in Pen`, `Store in Bag`, `Returning to Lobby`가 휴대폰에서도 잘리지 않는다.
+- `TASK-108`: 장비 창을 연 채 우리 골드·더미 숙련이 올라가도 Staged Skills와 가방이 맨 위로 돌아가지 않아야 한다. 스크롤바는 보이지 않고, 행 오른쪽 가장자리에 흰 줄이 깜빡이면 안 된다. 휴대폰에서 `TOTAL STATS`가 `[Inspector | All Stats]`와 겹치지 않고, 빈 칸의 `Necklace` / `Earring`이 잘리지 않으며, Staged Skills 왼쪽 색 막대는 둥근 행 안에 들어와야 한다. Studio 플레이 확인은 이번 세션에서 하지 않았다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

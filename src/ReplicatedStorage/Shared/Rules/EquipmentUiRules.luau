@@ -43,6 +43,7 @@ export type GearSummaryItem = {
 	gradeId: number,
 	tier: number?,
 	setId: number?,
+	weaponType: string?,
 	affixes: { EquipmentAffixRules.AffixEntry },
 }
 
@@ -772,7 +773,8 @@ function EquipmentUiRules.computeInlineDiff(
 	equippedBySlot: { [string]: GearSummaryItem? },
 	currentStages: EquipmentStatsRules.StageMap?,
 	currentActiveSets: { [number]: number }?,
-	preferredRingSlot: RingSlotChoice?
+	preferredRingSlot: RingSlotChoice?,
+	enableSetBonuses: boolean?
 ): InlineCompareResult
 	local targetSlot = EquipmentUiRules.resolveCompareTargetSlot(candidate, equippedBySlot, preferredRingSlot)
 	local equippedMap = readEquippedMap(equippedBySlot)
@@ -867,7 +869,7 @@ function EquipmentUiRules.computeInlineDiff(
 	end
 
 	local setChanges: { SetDeltaPreview } = {}
-	if type(candidate) == "table" and candidate.category == "Armor" then
+	if enableSetBonuses == true and type(candidate) == "table" and candidate.category == "Armor" then
 		local candidateSet = positiveSetId(candidate.setId)
 		local equippedSet = if equipped ~= nil then positiveSetId(equipped.setId) else nil
 		local function pushSet(setId: number, removing: boolean, adding: boolean)
@@ -1004,8 +1006,19 @@ end
 function EquipmentUiRules.pickBestLoadoutUids(
 	weapons: { GearSummaryItem },
 	armors: { GearSummaryItem },
-	accessories: { GearSummaryItem }
+	accessories: { GearSummaryItem },
+	preferredWeaponType: string?
 ): BestLoadoutUids
+	local restrictWeaponType: string? = nil
+	if type(preferredWeaponType) == "string" and type(weapons) == "table" then
+		for _, item in ipairs(weapons) do
+			if type(item) == "table" and item.weaponType == preferredWeaponType then
+				restrictWeaponType = preferredWeaponType
+				break
+			end
+		end
+	end
+
 	local armorBySlot: { [string]: string } = {}
 	for _, slot in ARMOR_SLOT_ORDER do
 		local scored = collectScores(armors, function(item: GearSummaryItem): boolean
@@ -1040,7 +1053,14 @@ function EquipmentUiRules.pickBestLoadoutUids(
 
 	return {
 		weaponUid = bestUid(collectScores(weapons, function(item: GearSummaryItem): boolean
-			return item.category == "Weapon" or item.slot == "Weapon"
+			local isWeapon = item.category == "Weapon" or item.slot == "Weapon"
+			if not isWeapon then
+				return false
+			end
+			if restrictWeaponType ~= nil and item.weaponType ~= restrictWeaponType then
+				return false
+			end
+			return true
 		end)),
 		armorBySlot = armorBySlot,
 		accessoryBySlot = accessoryBySlot,

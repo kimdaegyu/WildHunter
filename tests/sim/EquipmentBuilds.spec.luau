@@ -113,16 +113,30 @@ local function loadM3()
 		}
 	end
 
+	local function optionalNumber(row: { [string]: string }, key: string, default: number): number
+		local raw = row[key]
+		if raw == nil or raw == "" then
+			return default
+		end
+		return numberField(row, key)
+	end
+
 	local weapons = {}
-	for _, row in readRows("WeaponDataSheet.txt") do
+	for _, row in readRows("WeaponItemDataSheet.txt") do
 		local id = numberField(row, "Id")
+		local tier = numberField(row, "Tier")
+		local attack = numberField(row, "BaseAttackPower")
+		local scale = TIER_GROWTH ^ (tier - 1)
+		local isStarter = string.upper(row.IsStarter or "") == "TRUE"
 		weapons[id] = {
 			id = id,
 			weaponType = row.WeaponType,
-			tier = numberField(row, "Tier"),
-			fixedBaseOverrides = { AttackPower = numberField(row, "BaseDamage") },
-			baseDamage = numberField(row, "BaseDamage"),
-			baseCriRate = numberField(row, "BaseCriRate"),
+			tier = tier,
+			fixedBaseOverrides = if attack > 0 then { AttackPower = attack / scale } else nil,
+			baseDamage = attack,
+			baseCriRate = optionalNumber(row, "BaseCriRate", 0),
+			isStarter = isStarter,
+			canCraft = not isStarter and string.upper(row.CanCraft or "TRUE") ~= "FALSE",
 			craftHunterLv = numberField(row, "CraftHunterLv"),
 			craftGold = numberField(row, "CraftGold"),
 			craftMats = CraftingRules.parseMaterialList(row.CraftMats),
@@ -147,21 +161,18 @@ local function loadM3()
 		local id = numberField(row, "Id")
 		local tier = numberField(row, "Tier")
 		local scale = TIER_GROWTH ^ (tier - 1)
+		local baseMaxHP = numberField(row, "BaseMaxHP")
 		armorParts[id] = {
 			id = id,
 			slot = row.Slot,
 			setId = numberField(row, "SetId"),
 			tier = tier,
-			fixedBaseOverrides = {
-				MaxHP = numberField(row, "BonusHP") / scale,
-				Defense = numberField(row, "BonusDefense") / scale,
-				AttackPower = numberField(row, "BonusDamage") / scale,
-			},
+			fixedBaseOverrides = if baseMaxHP > 0 then { MaxHP = baseMaxHP / scale } else nil,
 			unlockHunterLv = numberField(row, "UnlockHunterLv"),
-			bonusHP = numberField(row, "BonusHP"),
-			bonusDefense = numberField(row, "BonusDefense"),
-			bonusDamage = numberField(row, "BonusDamage"),
-			bonusCriRate = numberField(row, "BonusCriRate"),
+			bonusHP = baseMaxHP,
+			bonusDefense = 0,
+			bonusDamage = 0,
+			bonusCriRate = 0,
 			craftGold = numberField(row, "CraftGold"),
 			craftMats = CraftingRules.parseMaterialList(row.CraftMats),
 			craftGradeWeights = WeightedRollRules.parseWeightList(row.CraftGradeWeights),
@@ -170,19 +181,27 @@ local function loadM3()
 
 	local accessories = {}
 	for _, row in readRows("AccessoryDataSheet.txt") do
+		local tier = numberField(row, "Tier")
+		local scale = TIER_GROWTH ^ (tier - 1)
+		local baseAttackPower = optionalNumber(row, "BaseAttackPower", 0)
+		local slot = row.Slot
 		table.insert(accessories, {
 			id = numberField(row, "Id"),
-			slot = row.Slot,
-			tier = numberField(row, "Tier"),
+			slot = slot,
+			tier = tier,
 			sourceBossId = numberField(row, "SourceBossId"),
 			dropWeight = numberField(row, "DropWeight"),
 			gradeWeights = WeightedRollRules.parseWeightList(row.GradeWeights),
-			damageMin = numberField(row, "DamageMin"),
-			damageMax = numberField(row, "DamageMax"),
-			hpMin = numberField(row, "HPMin"),
-			hpMax = numberField(row, "HPMax"),
-			criRateMin = numberField(row, "CriRateMin"),
-			criRateMax = numberField(row, "CriRateMax"),
+			baseAttackPower = baseAttackPower,
+			fixedBaseOverrides = if slot ~= "Charm" and baseAttackPower > 0
+				then { AttackPower = baseAttackPower / scale }
+				else nil,
+			damageMin = 0,
+			damageMax = 0,
+			hpMin = 0,
+			hpMax = 0,
+			criRateMin = 0,
+			criRateMax = 0,
 		})
 	end
 
@@ -327,7 +346,7 @@ return function(t: any)
 		assert.equal(drop.slot, "Ring")
 		local mult = data.grades[5].equipStatMult
 		assert.equal(#drop.affixes, 4)
-		assert.equal(drop.damage, math.floor(8 * mult + 0.5))
+		assert.equal(drop.damage, math.floor(template.baseAttackPower * 0.9 * mult + 0.5))
 		assert.equal(drop.hp, 0)
 		assert.near(drop.criRate, 0.02 * (1 + 0.25 * 4), 1e-6)
 		assert.equal(affixTotal(drop, "EnclosureGoldRate"), 2)
@@ -364,6 +383,7 @@ return function(t: any)
 				armorTemplates = armorTemplates,
 				gradeStatMultById = gradeMults,
 				armorSets = data.armorSets,
+				enableSetBonuses = true,
 			})
 		end
 
@@ -418,7 +438,7 @@ return function(t: any)
 		local commonWeapon = craftWeapon(1001, 1, "starter-greatsword")
 		local starter = statsFor(1, { weapon = commonWeapon, armor = {}, accessories = {} })
 		local starterHp, starterDamage = HunterLevelRules.getBaseStats(1, data.hunterLevels)
-		-- Common weapon at zero RNG: fixed AttackPower = sheet BaseDamage * 0.9, and no random line.
+		-- Common weapon at zero RNG: fixed AttackPower = sheet BaseAttackPower * 0.9, and no random line.
 		assert.deepEqual(
 			commonWeapon.affixes[1],
 			{ statKey = "AttackPower", value = math.floor(data.weapons[1001].baseDamage * 0.9 + 0.5), isFixed = true }
@@ -528,7 +548,7 @@ return function(t: any)
 		assert.equal(valid, true)
 		assert.equal(reason, nil)
 		local crowned = statsFor(5, loadout)
-		-- Grade 1 rings, earring, and necklace each add fixed AttackPower 8. Charm adds Enclosure +2.
+		-- Grade 1 rings, earring, and necklace each add BaseAttackPower * 0.9. Charm adds Enclosure +2.
 		assert.truthy(crowned.damage >= hybrid.damage + 32)
 		assert.equal(crowned.stages.EnclosureGoldRate.totalPoints, 2)
 		assert.equal(crowned.stages.MythicDropDouble.effectiveLevel, 1)

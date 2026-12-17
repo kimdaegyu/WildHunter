@@ -442,3 +442,69 @@ Equip.Compare.VsRingR,vs Ring R,Ring comparison toggle,,반지 R 비교
 Equip.Compare.NoEquipped,Empty Slot,Comparison target when unequipped,,비어 있는 슬롯
 Equip.Compare.SetChange,{name}: {before}/4 -> {after}/4,Inline set count preview,,{name}: {before}/4 -> {after}/4
 Equip.Sort.Grade,Grade,Inventory sort button,,등급순
+Equip.Section.Board,Equipped 14-Slot Board,Equipment modal column 1 header,,장착 14슬롯 보드
+Equip.Section.TotalStats,Total Stats,Equipment modal column 2 header,,전체 능력치
+Equip.Section.Bag,Inventory Bag,Equipment modal column 3 header,,인벤토리 가방
+WeaponItem.StarterGreatsword.Name,Novice Greatsword,Starter weapon granted on account creation,,초보자 대검
+WeaponItem.AshWyvernGreatsword.Name,Ash Wyvern Greatsword,Tier 2 weapon name,,애쉬 와이번 대검
+WeaponItem.AshWyvernHammer.Name,Ash Wyvern Hammer,Tier 2 weapon name,,애쉬 와이번 해머
+WeaponItem.AshWyvernDualBlades.Name,Ash Wyvern Dual Blades,Tier 2 weapon name,,애쉬 와이번 쌍검
+WeaponItem.AshWyvernStaff.Name,Ash Wyvern Staff,Tier 2 weapon name,,애쉬 와이번 마법봉
+Item.HudSlotEmptyWeapon.Name,Empty Weapon Slot,HudIcon atlas entry,,빈 무기 슬롯
+Item.HudSlotEmptyWeapon.Desc,Empty Weapon Slot icon,HudIcon atlas entry,,빈 무기 슬롯 아이콘
+Item.HudSlotEmptyHead.Name,Empty Head Slot,HudIcon atlas entry,,빈 투구 슬롯
+Item.HudSlotEmptyHead.Desc,Empty Head Slot icon,HudIcon atlas entry,,빈 투구 슬롯 아이콘
+Item.HudSlotEmptyShoulder.Name,Empty Shoulder Slot,HudIcon atlas entry,,빈 어깨 슬롯
+Item.HudSlotEmptyShoulder.Desc,Empty Shoulder Slot icon,HudIcon atlas entry,,빈 어깨 슬롯 아이콘
+Item.HudSlotEmptyTorso.Name,Empty Torso Slot,HudIcon atlas entry,,빈 갑옷 슬롯
+Item.HudSlotEmptyTorso.Desc,Empty Torso Slot icon,HudIcon atlas entry,,빈 갑옷 슬롯 아이콘
+Item.HudSlotEmptyBracers.Name,Empty Bracers Slot,HudIcon atlas entry,,빈 손목 슬롯
+Item.HudSlotEmptyBracers.Desc,Empty Bracers Slot icon,HudIcon atlas entry,,빈 손목 슬롯 아이콘
+Item.HudSlotEmptyHands.Name,Empty Hands Slot,HudIcon atlas entry,,빈 장갑 슬롯
+Item.HudSlotEmptyHands.Desc,Empty Hands Slot icon,HudIcon atlas entry,,빈 장갑 슬롯 아이콘
+Item.HudSlotEmptyBelt.Name,Empty Belt Slot,HudIcon atlas entry,,빈 허리 슬롯
+Item.HudSlotEmptyBelt.Desc,Empty Belt Slot icon,HudIcon atlas entry,,빈 허리 슬롯 아이콘
+Item.HudSlotEmptyLegs.Name,Empty Legs Slot,HudIcon atlas entry,,빈 하의 슬롯
+Item.HudSlotEmptyLegs.Desc,Empty Legs Slot icon,HudIcon atlas entry,,빈 하의 슬롯 아이콘
+Item.HudSlotEmptyFeet.Name,Empty Feet Slot,HudIcon atlas entry,,빈 신발 슬롯
+Item.HudSlotEmptyFeet.Desc,Empty Feet Slot icon,HudIcon atlas entry,,빈 신발 슬롯 아이콘
+Item.HudSlotEmptyNecklace.Name,Empty Necklace Slot,HudIcon atlas entry,,빈 목걸이 슬롯
+Item.HudSlotEmptyNecklace.Desc,Empty Necklace Slot icon,HudIcon atlas entry,,빈 목걸이 슬롯 아이콘
+Item.HudSlotEmptyEarring.Name,Empty Earring Slot,HudIcon atlas entry,,빈 귀걸이 슬롯
+Item.HudSlotEmptyEarring.Desc,Empty Earring Slot icon,HudIcon atlas entry,,빈 귀걸이 슬롯 아이콘
+Item.HudSlotEmptyRing.Name,Empty Ring Slot,HudIcon atlas entry,,빈 반지 슬롯
+Item.HudSlotEmptyRing.Desc,Empty Ring Slot icon,HudIcon atlas entry,,빈 반지 슬롯 아이콘
+Item.HudSlotEmptyCharm.Name,Empty Charm Slot,HudIcon atlas entry,,빈 부적 슬롯
+Item.HudSlotEmptyCharm.Desc,Empty Charm Slot icon,HudIcon atlas entry,,빈 부적 슬롯 아이콘
+Item.HudStatAtk.Name,Attack Stat,HudIcon atlas entry,,공격력 스탯
+Item.HudStatAtk.Desc,Attack Stat icon,HudIcon atlas entry,,공격력 스탯 아이콘
+Item.HudStatCrit.Name,Crit Stat,HudIcon atlas entry,,치명타 스탯
+Item.HudStatCrit.Desc,Crit Stat icon,HudIcon atlas entry,,치명타 스탯 아이콘
+Item.HudStatHp.Name,Max HP Stat,HudIcon atlas entry,,최대 체력 스탯
+Item.HudStatHp.Desc,Max HP Stat icon,HudIcon atlas entry,,최대 체력 스탯 아이콘
+Item.HudStatDef.Name,Defense Stat,HudIcon atlas entry,,방어력 스탯
+Item.HudStatDef.Desc,Defense Stat icon,HudIcon atlas entry,,방어력 스탯 아이콘
+Item.HudStatFocus.Name,Focus Stat,HudIcon atlas entry,,집중 스탯
+Item.HudStatFocus.Desc,Focus Stat icon,HudIcon atlas entry,,집중 스탯 아이콘
+Item.HudStatMoveSpeed.Name,Move Speed Stat,HudIcon atlas entry,,이동속도 스탯
+Item.HudStatMoveSpeed.Desc,Move Speed Stat icon,HudIcon atlas entry,,이동속도 스탯 아이콘
+Item.HudStatEvade.Name,Evade Distance Stat,HudIcon atlas entry,,회피거리 스탯
+Item.HudStatEvade.Desc,Evade Distance Stat icon,HudIcon atlas entry,,회피거리 스탯 아이콘
+Item.HudStatEnergy.Name,Energy Gain Stat,HudIcon atlas entry,,에너지 수급 스탯
+Item.HudStatEnergy.Desc,Energy Gain Stat icon,HudIcon atlas entry,,에너지 수급 스탯 아이콘
+Item.HudStatHeal.Name,Skill Heal Stat,HudIcon atlas entry,,스킬 회복 스탯
+Item.HudStatHeal.Desc,Skill Heal Stat icon,HudIcon atlas entry,,스킬 회복 스탯 아이콘
+Item.HudStatPenGold.Name,Pen Gold Stat,HudIcon atlas entry,,울타리 골드 스탯
+Item.HudStatPenGold.Desc,Pen Gold Stat icon,HudIcon atlas entry,,울타리 골드 스탯 아이콘
+Item.HudStatDummyMastery.Name,Dummy Mastery Stat,HudIcon atlas entry,,허수아비 숙련 스탯
+Item.HudStatDummyMastery.Desc,Dummy Mastery Stat icon,HudIcon atlas entry,,허수아비 숙련 스탯 아이콘
+Item.HudStatMythicX2.Name,Mythic Drop x2 Stat,HudIcon atlas entry,,신화 확률 2배 스탯
+Item.HudStatMythicX2.Desc,Mythic Drop x2 Stat icon,HudIcon atlas entry,,신화 확률 2배 스탯 아이콘
+Item.HudUiBag.Name,Bag Icon,HudIcon atlas entry,,가방
+Item.HudUiBag.Desc,Bag Icon icon,HudIcon atlas entry,,가방 아이콘
+Item.HudUiLock.Name,Lock Icon,HudIcon atlas entry,,잠금
+Item.HudUiLock.Desc,Lock Icon icon,HudIcon atlas entry,,잠금 아이콘
+Item.HudUiUnlock.Name,Unlock Icon,HudIcon atlas entry,,잠금 해제
+Item.HudUiUnlock.Desc,Unlock Icon icon,HudIcon atlas entry,,잠금 해제 아이콘
+Item.HudUiCloseX.Name,Close Icon,HudIcon atlas entry,,닫기
+Item.HudUiCloseX.Desc,Close Icon icon,HudIcon atlas entry,,닫기 아이콘

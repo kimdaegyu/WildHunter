@@ -299,4 +299,16 @@ return function(t: any)
 		assert.equal(cleaned.materials[1].chancePct, 100)
 		assert.equal(cleaned.materials[1].minCount, -2)
 	end)
+
+	t.test("droppable accessories carry BaseAttackPower and charms stay at zero", function()
+		for _, row in readRows("AccessoryDataSheet.txt") do
+			local attack = tonumber(row.BaseAttackPower)
+			assert.truthy(attack ~= nil, row.NameKey)
+			if row.Slot == "Charm" then
+				assert.equal(attack, 0, row.NameKey)
+			else
+				assert.truthy(attack ~= nil and attack > 0, row.NameKey)
+			end
+		end
+	end)
 end

@@ -28,6 +28,8 @@ export type AccessoryTemplate = {
 	hpMax: number,
 	criRateMin: number,
 	criRateMax: number,
+	baseAttackPower: number?,
+	fixedBaseOverrides: { [EquipmentAffixRules.ContinuousStatKey]: number }?,
 	isShopOnly: boolean?,
 	vfxEffectId: string?,
 }
@@ -104,6 +106,7 @@ function AccessoryDropRules.rollBossDrop(
 		gradeId = gradeId,
 		tier = template.tier or 1,
 		gradeStatMultById = gradeStatMultById,
+		fixedBaseOverrides = template.fixedBaseOverrides,
 	}, rng)
 	local damage, hp, criRate = mirrorTotals(affixes)
 

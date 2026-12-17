@@ -25,6 +25,8 @@ export type WeaponDropTemplate = {
 	tier: number,
 	baseDamage: number,
 	nameKey: string?,
+	canDrop: boolean?,
+	isStarter: boolean?,
 	fixedBaseOverrides: { [EquipmentAffixRules.ContinuousStatKey]: number }?,
 }
 
@@ -47,6 +49,8 @@ export type AccessoryDropTemplate = {
 	sourceBossId: number,
 	dropWeight: number,
 	nameKey: string?,
+	baseAttackPower: number?,
+	fixedBaseOverrides: { [EquipmentAffixRules.ContinuousStatKey]: number }?,
 	isShopOnly: boolean?,
 }
 
@@ -152,6 +156,9 @@ local function usable(template: any, category: DroppedGearCategory): boolean
 		return false
 	end
 	if category == "Weapon" then
+		if template.canDrop == false or template.isStarter == true then
+			return false
+		end
 		return type(template.weaponType) == "string" and WEAPON_TYPES[template.weaponType] == true
 	end
 	if category == "Armor" then

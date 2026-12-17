@@ -5,7 +5,9 @@
       "sheet": "src/ReplicatedStorage/Shared/Table/ItemDataSheet.xlsx",
       "idColumn": "Id",
       "filterColumn": "Category",
-      "excludeValues": ["HudIcon"],
+      "excludeValues": [
+        "HudIcon"
+      ],
       "sourceDir": "assets/atlases/ItemIcons/source",
       "outputDir": "assets/atlases/ItemIcons/pages",
       "slotsLuau": "src/ReplicatedStorage/Core/Atlases/ItemIconsSlots.luau",
@@ -31,7 +33,7 @@
     {
       "name": "EquipIcons",
       "sheets": [
-        "src/ReplicatedStorage/Shared/Table/WeaponDataSheet.xlsx",
+        "src/ReplicatedStorage/Shared/Table/WeaponItemDataSheet.xlsx",
         "src/ReplicatedStorage/Shared/Table/ArmorPartDataSheet.xlsx",
         "src/ReplicatedStorage/Shared/Table/AccessoryDataSheet.xlsx"
       ],
@@ -50,7 +52,9 @@
       "sheet": "src/ReplicatedStorage/Shared/Table/ItemDataSheet.xlsx",
       "idColumn": "Id",
       "filterColumn": "Category",
-      "filterValues": ["HudIcon"],
+      "filterValues": [
+        "HudIcon"
+      ],
       "sourceDir": "assets/atlases/HudIcons/source",
       "outputDir": "assets/atlases/HudIcons/pages",
       "slotsLuau": "src/ReplicatedStorage/Core/Atlases/HudIconsSlots.luau",

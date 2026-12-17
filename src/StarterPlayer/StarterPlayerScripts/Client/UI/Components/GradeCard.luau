@@ -1,8 +1,11 @@
 --!strict
--- 5-grade item / egg / pet slot. Labels are passed in by the caller.
+-- 5-grade item / egg / pet slot rendered on crisp 9-Slice skins (SlotGrade1..5 / SlotEmpty / SlotSelected).
+-- Labels are passed in by the caller. `create` is the tall pet/egg card; `createSlot` is the square gear tile.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local EquipIconUtil = require(ReplicatedStorage.Core.EquipIconUtil)
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local UITheme = require(script.Parent.Parent.UITheme)
@@ -30,27 +33,255 @@ export type GradeCardHandle = {
 	destroy: (self: GradeCardHandle) -> (),
 }
 
+export type SlotTileOptions = {
+	name: string,
+	parent: Instance,
+	size: UDim2?,
+	layoutOrder: number?,
+	-- Keep the tile 1:1 (UIAspectRatioConstraint) inside grid / list layouts.
+	square: boolean?,
+	-- nil or 0 renders the empty slot frame.
+	gradeId: number?,
+	-- EquipIconUtil sprite id (weapon / armor / accessory template id) for occupied slots.
+	templateId: number?,
+	-- HudIconUtil.EmptySlotBySlot id: faded silhouette shown when the slot is empty.
+	emptyIconId: number?,
+	-- Tiny muted caption under the silhouette so players recognise every empty slot.
+	slotLabel: string?,
+	selected: boolean?,
+	equipped: boolean?,
+	locked: boolean?,
+	onActivated: (() -> ())?,
+}
+
+export type SlotTileHandle = {
+	root: ImageButton,
+	iconImage: ImageLabel,
+	setSelected: (self: SlotTileHandle, selected: boolean) -> (),
+	destroy: (self: SlotTileHandle) -> (),
+}
+
 local PADDING = 12
 local BADGE_HEIGHT = 28
 local TITLE_HEIGHT = 28
 local STAT_HEIGHT = 24
 
+local OCCUPIED_ICON_SCALE = 0.74
+local EMPTY_ICON_SCALE = 0.6
+local EMPTY_ICON_TRANSPARENCY = 0.25
+local HOVER_TRANSPARENCY = 0.88
+local BADGE_SCALE = 0.3
+
+local function newBadgeBase(parent: GuiObject, name: string, anchorX: number): Frame
+	local badge = Instance.new("Frame")
+	badge.Name = name
+	badge.AnchorPoint = Vector2.new(anchorX, 0)
+	badge.Size = UDim2.fromScale(BADGE_SCALE, BADGE_SCALE)
+	badge.BorderSizePixel = 0
+	badge.Active = false
+	badge.ZIndex = 8
+	local ratio = Instance.new("UIAspectRatioConstraint")
+	ratio.AspectRatio = 1
+	ratio.Parent = badge
+	badge.Parent = parent
+	return badge
+end
+
+function GradeCard.createSlot(options: SlotTileOptions): SlotTileHandle
+	local destroyed = false
+	local connections: { RBXScriptConnection } = {}
+	local occupied = options.gradeId ~= nil and options.gradeId >= 1
+
+	local root = Instance.new("ImageButton")
+	root.Name = options.name
+	root.Size = if options.size ~= nil then options.size else UDim2.fromOffset(96, 96)
+	root.AutoButtonColor = false
+	root.Active = options.onActivated ~= nil
+	root.BorderSizePixel = 0
+	if options.layoutOrder ~= nil then
+		root.LayoutOrder = options.layoutOrder
+	end
+	local frameKey: UITheme.SkinKey = if occupied then UITheme.gradeSkinKey(options.gradeId) else "SlotEmpty"
+	UITheme.applySkin(root, frameKey)
+	if options.square == true then
+		local ratio = Instance.new("UIAspectRatioConstraint")
+		ratio.AspectRatio = 1
+		ratio.Parent = root
+	end
+
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "Icon"
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.ZIndex = 3
+	local iconRatio = Instance.new("UIAspectRatioConstraint")
+	iconRatio.AspectRatio = 1
+	iconRatio.Parent = icon
+
+	if occupied then
+		icon.Position = UDim2.fromScale(0.5, 0.5)
+		icon.Size = UDim2.fromScale(OCCUPIED_ICON_SCALE, OCCUPIED_ICON_SCALE)
+		if options.templateId == nil or not EquipIconUtil.apply(icon, options.templateId) then
+			icon.Image = ""
+		end
+	else
+		local hasLabel = options.slotLabel ~= nil and options.slotLabel ~= ""
+		icon.Position = UDim2.fromScale(0.5, if hasLabel then 0.44 else 0.5)
+		icon.Size = UDim2.fromScale(EMPTY_ICON_SCALE, EMPTY_ICON_SCALE)
+		if options.emptyIconId == nil or not HudIconUtil.applyIcon(icon, options.emptyIconId) then
+			icon.Image = ""
+		end
+		icon.ImageTransparency = EMPTY_ICON_TRANSPARENCY
+	end
+	icon.Parent = root
+
+	if not occupied and options.slotLabel ~= nil and options.slotLabel ~= "" then
+		local caption = Instance.new("TextLabel")
+		caption.Name = "SlotLabel"
+		caption.AnchorPoint = Vector2.new(0.5, 1)
+		caption.Position = UDim2.fromScale(0.5, 0.94)
+		caption.Size = UDim2.fromScale(0.86, 0.2)
+		caption.BackgroundTransparency = 1
+		caption.Font = Enum.Font.GothamBold
+		caption.Text = options.slotLabel
+		caption.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextMuted)
+		caption.TextTransparency = 0.15
+		caption.TextXAlignment = Enum.TextXAlignment.Center
+		caption.TextYAlignment = Enum.TextYAlignment.Center
+		caption.Active = false
+		caption.ZIndex = 4
+		ResponsiveCanvas.fitText(caption, 16, 8)
+		caption.Parent = root
+	end
+
+	local hover = Instance.new("Frame")
+	hover.Name = "Hover"
+	hover.Size = UDim2.fromScale(1, 1)
+	hover.BackgroundColor3 = Color3.new(1, 1, 1)
+	hover.BackgroundTransparency = 1
+	hover.BorderSizePixel = 0
+	hover.Active = false
+	hover.ZIndex = 5
+	UITheme.applyCorner(hover, UIThemeTokens.CORNERS.inset)
+	hover.Parent = root
+
+	local selectedRing = Instance.new("ImageLabel")
+	selectedRing.Name = "Selected"
+	selectedRing.Size = UDim2.fromScale(1, 1)
+	selectedRing.BorderSizePixel = 0
+	selectedRing.Active = false
+	selectedRing.ZIndex = 7
+	UITheme.applySkin(selectedRing, "SlotSelected")
+	selectedRing.Visible = options.selected == true
+	selectedRing.Parent = root
+
+	local equipped = options.equipped == true and occupied
+	local locked = options.locked == true and occupied
+	if equipped then
+		local badge = newBadgeBase(root, "EquippedBadge", 1)
+		badge.Position = UDim2.fromScale(0.97, 0.03)
+		badge.BackgroundColor3 = UITheme.color(UITheme.EQUIPPED_BADGE_HEX)
+		UITheme.applyCorner(badge, 6)
+		UITheme.applyStroke(badge, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 2, 0)
+		local letter = Instance.new("TextLabel")
+		letter.Name = "Letter"
+		letter.Size = UDim2.fromScale(1, 1)
+		letter.BackgroundTransparency = 1
+		letter.Font = Enum.Font.GothamBlack
+		letter.Text = "E"
+		letter.TextColor3 = Color3.new(1, 1, 1)
+		letter.TextXAlignment = Enum.TextXAlignment.Center
+		letter.TextYAlignment = Enum.TextYAlignment.Center
+		letter.Active = false
+		letter.ZIndex = 9
+		ResponsiveCanvas.fitText(letter, 18, 8)
+		letter.Parent = badge
+	end
+	if locked then
+		local lockBadge = newBadgeBase(root, "LockBadge", 1)
+		lockBadge.BackgroundTransparency = 1
+		-- Offset beside the "E" badge when the item is both equipped and locked.
+		lockBadge.Position = UDim2.fromScale(if equipped then 0.97 - BADGE_SCALE - 0.02 else 0.97, 0.03)
+		local lockIcon = Instance.new("ImageLabel")
+		lockIcon.Name = "LockIcon"
+		lockIcon.Size = UDim2.fromScale(1, 1)
+		lockIcon.BackgroundTransparency = 1
+		lockIcon.BorderSizePixel = 0
+		lockIcon.ScaleType = Enum.ScaleType.Fit
+		lockIcon.Active = false
+		lockIcon.ZIndex = 9
+		if HudIconUtil.applyIcon(lockIcon, HudIconUtil.Ids.UiLock) then
+			lockIcon.Parent = lockBadge
+		else
+			lockIcon:Destroy()
+			lockBadge:Destroy()
+		end
+	end
+
+	if options.onActivated ~= nil then
+		local activated = options.onActivated
+		table.insert(
+			connections,
+			root.MouseEnter:Connect(function()
+				if not destroyed then
+					hover.BackgroundTransparency = HOVER_TRANSPARENCY
+				end
+			end)
+		)
+		table.insert(
+			connections,
+			root.MouseLeave:Connect(function()
+				if not destroyed then
+					hover.BackgroundTransparency = 1
+				end
+			end)
+		)
+		table.insert(
+			connections,
+			root.Activated:Connect(function()
+				if not destroyed then
+					activated()
+				end
+			end)
+		)
+	end
+
+	root.Parent = options.parent
+
+	return {
+		root = root,
+		iconImage = icon,
+		setSelected = function(_self: SlotTileHandle, selected: boolean)
+			selectedRing.Visible = selected
+		end,
+		destroy = function(_self: SlotTileHandle)
+			if destroyed then
+				return
+			end
+			destroyed = true
+			for _, connection in connections do
+				connection:Disconnect()
+			end
+			table.clear(connections)
+			if root.Parent ~= nil then
+				root:Destroy()
+			end
+		end,
+	}
+end
+
 function GradeCard.create(options: GradeCardOptions): GradeCardHandle
 	local destroyed = false
 	local connections: { RBXScriptConnection } = {}
 
-	local root = Instance.new("Frame")
-	root.Name = options.name
+	local root = UITheme.createSlotFrame(options.name, nil, options.gradeId)
 	root.Size = if options.size ~= nil then options.size else UDim2.fromOffset(220, 280)
-	root.BorderSizePixel = 0
-	root.Active = false
 	if options.layoutOrder ~= nil then
 		root.LayoutOrder = options.layoutOrder
 	end
-	UITheme.applyVerticalGradient(root, UIThemeTokens.COLORS.SurfacePanelTop, nil, UIThemeTokens.COLORS.SurfaceCard)
-	UITheme.applyCorner(root, UIThemeTokens.CORNERS.card)
-	local borderStroke =
-		UITheme.applyStroke(root, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.gradeBorder, 0)
 
 	local badge = Instance.new("Frame")
 	badge.Name = "GradeBadge"
@@ -141,9 +372,8 @@ function GradeCard.create(options: GradeCardOptions): GradeCardHandle
 
 	local function applyGrade(gradeId: number, gradeLabel: string)
 		local style = UIThemeTokens.getGradeStyle(gradeId)
-		local borderColor = UITheme.color(style.borderHex)
-		borderStroke.Color = borderColor
-		badgeStroke.Color = borderColor
+		UITheme.applySkin(root, UITheme.gradeSkinKey(gradeId))
+		badgeStroke.Color = UITheme.color(style.borderHex)
 		badgeLabel.TextColor3 = UITheme.color(style.textHex)
 		badgeLabel.Text = gradeLabel
 	end

@@ -31,12 +31,18 @@ export type PopButtonHandle = {
 	setText: (self: PopButtonHandle, text: string) -> (),
 	setVariant: (self: PopButtonHandle, variant: UIThemeTokens.ButtonVariant) -> (),
 	setEnabled: (self: PopButtonHandle, enabled: boolean) -> (),
+	-- Visually mutes an inactive tab without disabling it.
+	setDimmed: (self: PopButtonHandle, dimmed: boolean) -> (),
 	destroy: (self: PopButtonHandle) -> (),
 }
 
 local LIP_OFFSET = 5
-local PRESS_OFFSET = 3
-local HOVER_OFFSET = -2
+local PRESS_OFFSET = 2
+local HOVER_OFFSET = -1
+local SKIN_TEXT_PADDING_BOTTOM = 10
+local LEGACY_TEXT_PADDING_BOTTOM = 4
+local DISABLED_SKIN_COLOR = Color3.fromRGB(150, 150, 160)
+local DIMMED_SKIN_COLOR = Color3.fromRGB(165, 170, 180)
 local PRESS_SECONDS = 0.07
 local HOVER_SECONDS = 0.08
 
@@ -63,6 +69,7 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 	end
 
 	local enabled = true
+	local dimmed = false
 	local pressed = false
 	local hovering = false
 	local destroyed = false
@@ -115,6 +122,16 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 	UITheme.applyStroke(face, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.outer, 0)
 	UITheme.applyGlossOverlay(face, radius, 0.72)
 
+	-- Crisp 9-Slice skin face. The legacy gradient face above is only shown when the skin asset is unavailable.
+	local skinFace = Instance.new("ImageLabel")
+	skinFace.Name = "SkinFace"
+	skinFace.Size = UDim2.fromScale(1, 1)
+	skinFace.BackgroundTransparency = 1
+	skinFace.BorderSizePixel = 0
+	skinFace.Active = false
+	skinFace.Visible = false
+	skinFace.ZIndex = 1
+
 	local button = Instance.new("TextButton")
 	button.Name = "Button"
 	button.Size = UDim2.fromScale(1, 1)
@@ -136,10 +153,21 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 	padding.PaddingRight = UDim.new(0, 12)
 	padding.Parent = button
 
+	local skinned = false
+
 	local function applyPalette(variantName: string)
 		local palette = UIThemeTokens.getButtonPalette(variantName)
-		lip.BackgroundColor3 = UITheme.color(palette.lip)
 		button.TextColor3 = UITheme.color(palette.text)
+		local skinKey = UITheme.buttonSkinKey(variantName)
+		skinned = UITheme.hasSkin(skinKey)
+		if skinned then
+			UITheme.applySkin(skinFace, skinKey)
+		end
+		skinFace.Visible = skinned
+		face.Visible = not skinned
+		lip.Visible = not skinned
+		padding.PaddingBottom = UDim.new(0, if skinned then SKIN_TEXT_PADDING_BOTTOM else LEGACY_TEXT_PADDING_BOTTOM)
+		lip.BackgroundColor3 = UITheme.color(palette.lip)
 		UITheme.applyVerticalGradient(face, palette.top, palette.mid, palette.bottom)
 	end
 
@@ -246,6 +274,7 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 	)
 
 	face.Parent = mover
+	skinFace.Parent = mover
 	button.Parent = mover
 	lip.Parent = root
 	mover.Parent = root
@@ -272,7 +301,20 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 			local transparency = if isEnabled then 0 else 0.45
 			face.BackgroundTransparency = transparency
 			lip.BackgroundTransparency = transparency
+			skinFace.ImageTransparency = if isEnabled then 0 else 0.3
+			skinFace.ImageColor3 = if not isEnabled
+				then DISABLED_SKIN_COLOR
+				elseif dimmed then DIMMED_SKIN_COLOR
+				else Color3.new(1, 1, 1)
 			button.TextTransparency = transparency
+		end,
+		setDimmed = function(_self: PopButtonHandle, isDimmed: boolean)
+			dimmed = isDimmed
+			if not enabled then
+				return
+			end
+			skinFace.ImageColor3 = if isDimmed then DIMMED_SKIN_COLOR else Color3.new(1, 1, 1)
+			button.TextTransparency = if isDimmed then 0.2 else 0
 		end,
 		destroy = function(_self: PopButtonHandle)
 			if destroyed then

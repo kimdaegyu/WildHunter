@@ -63,7 +63,7 @@ return function(t: any)
 	local monsterRows = readRows("MonsterDataSheet.txt")
 	local facilityRows = readRows("FacilityUpgradeDataSheet.txt")
 	local gradeRows = readRows("GradeDataSheet.txt")
-	local weaponRows = readRows("WeaponDataSheet.txt")
+	local weaponRows = readRows("WeaponItemDataSheet.txt")
 	local armorRows = readRows("ArmorPartDataSheet.txt")
 	local accessoryRows = readRows("AccessoryDataSheet.txt")
 	local eggRows = readRows("EggDataSheet.txt")
@@ -582,12 +582,16 @@ return function(t: any)
 
 		local readyMid = farmUntil(900, function()
 			spend(4, 4, { 2001, 2002, 2003, 2004 })
-			local resolved =
-				EquipmentSessionDomain.resolveCombatStats(state.profile, equipment, "Greatsword", masteryPct)
+			local equippedBone = 0
+			for _, slot in { "Head", "Torso", "Shoulder", "Hands" } do
+				if type(state.profile.equippedArmor[slot]) == "string" then
+					equippedBone += 1
+				end
+			end
 			return state.profile.penLevel >= 4
 				and state.profile.dummyLevel >= 4
 				and state.profile.hunterLevel >= 3
-				and (resolved.totalStats.activeSets[1] or 0) >= 4
+				and equippedBone >= 4
 		end)
 		if state.now < 900 then
 			tick(900)
