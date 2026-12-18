@@ -9,18 +9,29 @@
   3. **Skill-Based Boss Hunting**: Monster Hunter-style boss combat (telegraphs, i-frame dodges, weak points, 4 damage axes & part breaks).
 
 ## Role Split & File Handoff
-- **Antigravity (Orchestration / Design / Harness / Review)**: Owns `docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, data sheet schemas, and issues compact, formula-explicit tickets in `docs/tasks/TASK-XXX.md` so Cursor can execute cleanly with minimal tokens.
-- **Cursor (Coding / Implementation)**: Reads a single `docs/tasks/TASK-XXX.md`, implements `src/` + `tests/`, and passes `scripts/verify.ps1` before handoff.
+- **Orchestrator (`Antigravity` or `Codex`)**: Owns `docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, data sheet schemas, issues compact, formula-explicit tickets in `docs/tasks/TASK-XXX.md`, reviews diffs, and handles occasional code or Studio MCP work.
+- **Implementer (`Cursor`, or `Codex` when delegated a ticket)**: Reads a single `docs/tasks/TASK-XXX.md`, implements `src/` + `tests/` (plus `Roblox_Studio` MCP / Rojo work when requested by the ticket), and passes `scripts/verify.ps1` before handoff. Enforce **1 ticket = 1 active agent** (never edit the working tree concurrently from two agents).
+- **Lightweight Handoff (`docs/HANDOFF.md`)**: Update `docs/HANDOFF.md` **ONLY** when switching orchestrators (`Antigravity ↔ Codex`) or when recording an unresolved SSOT doc drift / Studio watchlist item — never update it on routine tickets (`git log` + `docs/tasks/` are the history).
 - **Cursor Model Tier Policy (Token Conservation — Mandatory)**:
   - **Default (`Grok 4.7 High`)**: Use for all standard tickets — pure-Luau rules/domain, UI, VFX/SFX, Excel/content plumbing, and single-ticket server/client adapter changes whose contracts and formulas are explicitly specified in `docs/tasks/TASK-XXX.md`.
   - **Escalation Only (`Claude Sonnet 5.5`)**: Reserve strictly for genuinely high-risk work: (1) DataStore session-lock / save-migration concurrency bugs, (2) complex multi-actor server-client desync or race-condition debugging, or (3) cross-system architecture refactors / retries where `Grok 4.7 High` already failed verification. Never recommend `Claude Sonnet 5.5` out of caution when a tighter spec lets `Grok 4.7 High` finish cleanly.
-- **Standardized Cursor Handoff**: Every `docs/tasks/TASK-XXX.md` MUST include a copy-pasteable `Cursor Handoff Prompt` block (following `docs/tasks/TASK-TEMPLATE.md`) naming the ticket path, recommended model, verification command, and `Out of Scope` guard.
+- **Standardized Handoff Prompt**: Every `docs/tasks/TASK-XXX.md` MUST include a copy-pasteable `Handoff Prompt` block (following `docs/tasks/TASK-TEMPLATE.md`) naming the ticket path, recommended model, verification command, and `Out of Scope` guard.
 - **Keep sessions short**: Hand off via task files and test outputs, never by pasting long chat logs.
 
 ## Architecture Non-Negotiables
 - **Pure Logic Core + Thin Roblox Adapter**:
-  - `src/ReplicatedStorage/Shared/Rules/`, `src/ReplicatedStorage/Core/CsvParser.luau`, `AtlasLayoutRules.luau`, `src/ServerScriptService/Server/Domain/`: 100% pure Luau (**NO** `game`, `workspace`, `RunService`, `Players`, or Instance calls). Inject RNG/clock/state as arguments.
-  - `src/ServerScriptService/Server/Adapters/`, `src/StarterPlayer/StarterPlayerScripts/Client/`: Thin Roblox glue.
+  - `src/ReplicatedStorage/Shared/Rules/`, `src/ReplicatedStorage/Core/CsvParser.luau`, `AtlasLayoutRules.luau`, `src/ServerScriptService/Server/Domain/`: 100% pure Luau (**NO** `game`, `workspace`, `RunService`, `Players`, `os.time()`, `math.random()`, `task.wait()`, or Instance calls). Inject RNG/clock/state as arguments.
+  - **Sibling Module Dual-Import (Roblox + Lune — Critical)**: When a pure rule/domain module imports a sibling pure module, NEVER call `require("./Sibling")` unconditionally (passes Lune tests but crashes Roblox Studio). ALWAYS use:
+    ```luau
+    local loadModule = require :: any
+    local Sibling = if script then require((script.Parent :: any).Sibling) else loadModule("./Sibling")
+    ```
+  - `src/ServerScriptService/Server/Adapters/`, `src/StarterPlayer/StarterPlayerScripts/Client/`: Thin Roblox glue. Validate Remote payload types, finite numbers (`val == val and math.abs(val) ~= math.huge`), and rate limits at the Remote boundary. Every `RBXScriptConnection`, spawned task, or temporary `Instance` MUST have explicit cleanup on `PlayerRemoving` / despawn.
+- **Rojo, Studio & Save Compatibility Guardrails**:
+  - Never remove `"$ignoreUnknownInstances": true` in `default.project.json` (`ServerStorage.Prefabs`, `ReplicatedStorage.Animations`).
+  - Place Studio Command Bar / MCP utility scripts strictly under `scripts/studio/` (never under `src/`).
+  - Never delete or rename existing DataStore fields in `PlayerStore` / `DataConfig`; only add backward-compatible optional fields.
+  - Never hand-edit generated files (`src/localization/WildHunter.rojo.csv`, `src/ReplicatedStorage/Core/LocalizationKeys.luau`, `src/ReplicatedStorage/Shared/Table/*.txt`); edit `WildHunter.csv` or `*.xlsx` and run `scripts/sync-content.ps1`.
 - **Core Foundation (Ported from `CoreTemplate`)**:
   - Save: `ServerScriptService.Server.Core.PlayerStore` (`DocumentService v1.2.2` in `ServerStorage.Packages.DocumentService`).
   - Localization: `ReplicatedStorage.Core.Localization` + `LocalizationKeys` (`WildHunterStrings`).
@@ -38,21 +49,25 @@
   - Follow `docs/UI_GUIDELINES.md` and skill `responsive-roblox-ui` for all UI work.
 - Always use `--!strict` at the top of Luau files. Never hardcode animation timings; bind to Keyframe Markers in `docs/ASSET_SPEC.md`.
 
-## Testing & Verification Policy (AI Agent)
-- AI agents verify **ONLY via automated tests & static/content checks** — never launch/automate Roblox Studio.
-- Content sync (after editing `.xlsx`, `.csv`, or atlas PNGs):
+## Testing, Studio MCP & Verification Policy (AI Agent)
+- **Automated Verification Gate**: Code changes are verified via `scripts/verify.ps1` (exit code `0` required before finishing a ticket). Use `Roblox_Studio` MCP (`execute_luau`, `screen_capture`, `save_place`, etc.) only when the user or ticket explicitly requests Studio prefab/scene/visual work; do not launch Studio for routine pure-Luau or script-only tickets.
+- **Content sync** (after editing `.xlsx`, `.csv`, or atlas PNGs — use `-TablesOnly` / `-LocalizationOnly` / `-AtlasesOnly` when only one changed):
   ```powershell
   powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1
   ```
-- Single verification command (`stylua` + `selene` + Excel/Localization checks + `lune` tests):
+- **Fast iteration loop** (skip Excel/CSV re-checks while iterating on code):
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Filter <keyword> -SkipContentCheck
+  ```
+- **Final full gate** (run once before handoff — `stylua` + `selene` + Excel/Localization checks + all `lune` tests):
   ```powershell
   powershell -ExecutionPolicy Bypass -File scripts/verify.ps1
   ```
-- Fast targeted test: `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Filter <keyword>`
+- **Lune Test Convention**: Place unit tests in `tests/unit/<Module>.spec.luau` and simulations in `tests/sim/<Topic>.spec.luau`, returning `function(t)` with `t.test` / `t.assert` and deterministic injected clocks/RNG. When extending large spec files (30KB+), read only the relevant section/tail instead of loading the entire file.
 
 ## Reference Reuse Policy (`D:\KDefenceSimulator`)
 - **NEVER scan `D:\KDefenceSimulator` blindly**. Read `docs/kds-index.md` first and open only exact paths needed.
 
 ## Key Docs & On-Demand Skills
-- Docs: `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/UI_GUIDELINES.md`, `docs/ASSET_SPEC.md`, `docs/kds-index.md`, `docs/tasks/TASK-TEMPLATE.md`
+- Docs: `docs/HANDOFF.md`, `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/UI_GUIDELINES.md`, `docs/ASSET_SPEC.md`, `docs/kds-index.md`, `docs/tasks/TASK-TEMPLATE.md`
 - Skills (`.agents/skills/`): `task-spec-writer`, `kds-harvester`, `luau-tdd-runner`, `asset-integration-spec`, `content-pipeline`, `game-balance-sim`, `responsive-roblox-ui`

@@ -1,16 +1,16 @@
 ---
-description: Preserves WildHunter's Antigravity-centered harness and keeps docs/CURSOR_SOLO_PROTOCOL.md updated during Cursor solo sessions.
-alwaysApply: true
+description: Lightweight WildHunter multi-agent handoff boundary (Antigravity / Codex / Cursor).
+globs:
+  - "docs/HANDOFF.md"
+  - "docs/tasks/TASK-*.md"
+alwaysApply: false
 ---
 
-# Antigravity Harness Preservation & Handoff Rule
+# WildHunter Multi-Agent Handoff Rule
 
-When working solo in Cursor without Antigravity:
-
-1. **Read & Update Handoff Ledger**: Check `docs/CURSOR_SOLO_PROTOCOL.md` (Section 6) before starting, and update Section 6 (`6.1`–`6.4`) right after every completed task so Antigravity can seamlessly resume later.
-2. **Ticket-First (`TASK-XXX.md`)**: Before editing code for any non-trivial change, create `docs/tasks/TASK-XXX.md` from `docs/tasks/TASK-TEMPLATE.md` using the next available ID, mark `Owner: Cursor (Solo — Antigravity Review Pending)`, and flip `Status` to `DONE` upon completion.
-3. **Architecture & Harness Boundaries**:
-   - Keep `Shared/Rules/` and `Server/Domain/` 100% pure `--!strict` Luau (zero Roblox globals, deterministic injected clock/RNG).
-   - Never hardcode UI strings (use `WildHunter.csv` + `LocalizationKeys`), keep `ResponsiveCanvas` (`1920x1080`) and stud-based `BillboardGui`, and never remove `"$ignoreUnknownInstances": true` in `default.project.json`.
-   - Do not rewrite `docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/DATA_SCHEMA.md`, `docs/ASSET_SPEC.md`, `AGENTS.md`, or weaken `scripts/verify.ps1`; log any schema/design drift in `docs/CURSOR_SOLO_PROTOCOL.md` Section 6.3 for Antigravity review.
-4. **Mandatory Verification Gate**: Run `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1` (if `.xlsx`/`.csv`/atlases changed) and `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` until exit `0`. Never `git push` without explicit user instruction.
+1. **Ticket-Scoped Execution**: Follow `AGENTS.md` and the assigned `docs/tasks/TASK-XXX.md` (`Scope & Files`, `Out of Scope`, `Data Contracts`, `Acceptance Criteria`).
+2. **Do NOT Update Handoff on Routine Tickets**: Leave `docs/HANDOFF.md` untouched for normal ticket work (`git log` + `docs/tasks/` track history). Update `docs/HANDOFF.md` only when switching orchestrators (`Antigravity ↔ Codex`) or when leaving an unresolved SSOT doc drift / Studio watchlist item.
+3. **Verification Loop (Token-Conserving)**:
+   - Iterate with `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Filter <keyword> -SkipContentCheck`.
+   - Run `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1` only if `.xlsx` / `.csv` / atlases changed (use `-TablesOnly` / `-LocalizationOnly` / `-AtlasesOnly` when applicable).
+   - Finish with one full `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` (exit code `0` required). Never `git push` without explicit user instruction.

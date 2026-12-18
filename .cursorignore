@@ -1,0 +1,21 @@
+# Exclude large binary, archived, vendored, and auto-generated files from AI indexing/search
+Concept/
+assets/
+docs/archive/
+docs/prompts/
+docs/tasks/archive/
+
+# Roblox & Rojo build / binary files
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+*.xlsx
+sourcemap.json
+
+# Vendored packages
+src/ServerStorage/Packages/
+
+# Auto-generated content outputs (edit WildHunter.csv or *.xlsx and run sync-content.ps1)
+src/localization/WildHunter.rojo.csv
+src/ReplicatedStorage/Shared/Table/*.txt

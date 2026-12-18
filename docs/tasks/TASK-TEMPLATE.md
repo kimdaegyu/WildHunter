@@ -1,6 +1,6 @@
 # TASK-XXX: <Short Imperative Title>
 
-- **Owner**: Cursor (Implementation) / Antigravity (Spec & Review)
+- **Owner**: Cursor (Implementation) / Antigravity or Codex (Spec & Review)
 - **Recommended Cursor Model**: `Grok 4.7 High` *(mandatory default to conserve third-party tokens — works for all pure-logic, UI, VFX/SFX, and formula-specified adapter tickets; escalate to `Claude Sonnet 5.5` ONLY for DataStore session-lock/migration races, tricky multi-actor desync debugging, or deep cross-system refactors)*
 - **Fallback Escalation**: Escalate to `Claude Sonnet 5.5` only if `Grok 4.7 High` fails verification after 1 retry on a complex runtime bug.
 - **Status**: TODO | IN_PROGRESS | REVIEW | DONE
@@ -35,10 +35,10 @@
 - [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0 (`stylua` + `selene` + `lune`).
 - [ ] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
 
-## 6. Cursor Handoff Prompt (Copy & Paste)
-> Select model: **`Grok 4.7 High`** *(or the escalated model above if specified)*
+## 6. Handoff Prompt (Copy & Paste)
+> Select model: **`Grok 4.7 High`** *(or the escalated model above if specified; also works directly in local Codex)*
 ```text
 Read docs/tasks/TASK-XXX.md and implement strictly within its Scope & Files and Data Contracts.
-Do NOT modify anything listed under Out of Scope.
-Run `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` (or the ticket's targeted `-Filter`) until exit 0, then report changed files and test summary concisely.
+Do NOT modify anything listed under Out of Scope. Do NOT update docs/HANDOFF.md unless adding an unresolved SSOT drift or Studio watchlist item.
+Iterate with `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Filter <keyword> -SkipContentCheck`, then run full `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` once until exit 0. Report changed files and test summary concisely.
 ```
