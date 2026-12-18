@@ -585,6 +585,22 @@ function PenWorldRules.shouldStripPenBossPart(partName: string?, breakPartId: st
 	return false
 end
 
+local function isFiniteNumber(value: any): boolean
+	return type(value) == "number" and value == value and math.abs(value) < math.huge
+end
+
+-- Only a real upgrade hides the incoming dummy model. Initial save load (Lv.1 -> Lv.N) and vacate
+-- resets swap the model without raising DummyUpgradeSeq, so they must stay visible.
+function PenWorldRules.shouldConcealDummyVisual(upgradePending: boolean, nextSeq: number?, lastSeq: number): boolean
+	if upgradePending == true then
+		return true
+	end
+	if isFiniteNumber(nextSeq) and isFiniteNumber(lastSeq) then
+		return (nextSeq :: number) > lastSeq
+	end
+	return false
+end
+
 function PenWorldRules.isRecentHatch(hatchedAt: number?, now: number, windowSec: number?): boolean
 	if
 		type(hatchedAt) ~= "number"

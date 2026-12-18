@@ -9,21 +9,20 @@ local TutorialRules = require("../../src/ReplicatedStorage/Shared/Rules/Tutorial
 return function(t: any)
 	local assert = t.assert
 
-	t.test("accent plate top is the walk plane and grass sits 0.08 studs below it", function()
+	t.test("accent plate top is the walk plane and grass sits 0.22 studs below it", function()
 		local accent = LegoTerrainRules.computePlateElevation(0, true)
 		assert.equal(accent.topY, 0.0)
-		assert.equal(accent.thickness, 0.2)
-		assert.equal(accent.centerY, -0.1)
+		assert.equal(accent.thickness, 0.4)
+		assert.equal(accent.centerY, -0.2)
 
 		local grass = LegoTerrainRules.computePlateElevation(0, false)
-		assert.equal(grass.topY, -0.08)
+		assert.equal(grass.topY, -0.22)
 		assert.equal(grass.thickness, 1.0)
-		assert.equal(grass.centerY, -0.58)
+		assert.equal(grass.centerY, -0.72)
 
 		local gap = accent.topY - grass.topY
-		assert.equal(gap, 0.08)
-		assert.truthy(gap >= 0.08)
-		assert.truthy(gap <= 0.1)
+		assert.equal(gap, 0.22)
+		assert.truthy(gap >= 0.22)
 		assert.equal(accent.centerY, accent.topY - accent.thickness * 0.5)
 		assert.equal(grass.centerY, grass.topY - grass.thickness * 0.5)
 	end)
@@ -31,20 +30,20 @@ return function(t: any)
 	t.test("shifts both plates with originY and treats non-finite origin as zero", function()
 		local accent = LegoTerrainRules.computePlateElevation(-500, true)
 		assert.equal(accent.topY, -500)
-		assert.equal(accent.centerY, -500.1)
-		assert.equal(accent.thickness, 0.2)
+		assert.equal(accent.centerY, -500.2)
+		assert.equal(accent.thickness, 0.4)
 
 		local grass = LegoTerrainRules.computePlateElevation(10, false)
-		assert.near(grass.topY, 9.92)
-		assert.near(grass.centerY, 9.42)
+		assert.near(grass.topY, 9.78)
+		assert.near(grass.centerY, 9.28)
 		assert.equal(grass.thickness, 1)
 
 		local nanAccent = LegoTerrainRules.computePlateElevation(0 / 0, true)
 		assert.equal(nanAccent.topY, 0)
-		assert.equal(nanAccent.centerY, -0.1)
+		assert.equal(nanAccent.centerY, -0.2)
 		local hugeGrass = LegoTerrainRules.computePlateElevation(math.huge, false)
-		assert.equal(hugeGrass.topY, -0.08)
-		assert.equal(hugeGrass.centerY, -0.58)
+		assert.equal(hugeGrass.topY, -0.22)
+		assert.equal(hugeGrass.centerY, -0.72)
 	end)
 
 	t.test("parseHexColor accepts #RRGGBB and RRGGBB and falls back without throwing", function()
@@ -96,9 +95,9 @@ return function(t: any)
 		assert.equal(spec.worldSize, 520)
 		assert.equal(spec.plazaRadius, 75)
 		assert.equal(spec.pathWidth, 12)
-		assert.equal(spec.dummyPadRadius, 10)
+		assert.equal(spec.dummyPadRadius, 9)
 		assert.equal(spec.studTileSizeStuds, 4)
-		assert.equal(spec.grassTopY, -0.10)
+		assert.equal(spec.grassTopY, -0.30)
 		assert.equal(spec.grassThickness, 2.6)
 		assert.equal(spec.accentTopY, 0)
 		assert.equal(spec.accentThickness, 0.4)
@@ -134,14 +133,20 @@ return function(t: any)
 	t.test("dungeon plates keep one walk plane and the island slab dips under the water", function()
 		local accent = LegoTerrainRules.dungeonSurface(0, "Accent")
 		assert.equal(accent.topY, 0)
-		assert.equal(accent.thickness, 0.2)
-		assert.near(accent.centerY, -0.1)
+		assert.equal(accent.thickness, 0.4)
+		assert.near(accent.centerY, -0.2)
+
+		local path = LegoTerrainRules.dungeonSurface(0, "AccentPath")
+		assert.near(path.topY, -0.04)
+		assert.equal(path.thickness, 0.36)
+		assert.near(path.centerY, -0.22)
 
 		local island = LegoTerrainRules.dungeonSurface(0, "Island")
-		assert.near(island.topY, -0.08)
+		assert.near(island.topY, -0.22)
 		assert.equal(island.thickness, 2.6)
-		assert.near(island.centerY, -1.38)
+		assert.near(island.centerY, -1.52)
 		assert.truthy(island.centerY - island.thickness * 0.5 < -2.2)
+		assert.truthy(accent.topY > path.topY and path.topY > island.topY)
 
 		local water = LegoTerrainRules.dungeonSurface(-500, "Water")
 		assert.near(water.topY, -502.2)
@@ -149,11 +154,120 @@ return function(t: any)
 		assert.near(water.centerY, -502.45)
 		assert.equal(LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE, 2200)
 
+		local lobby = LegoTerrainRules.getLobbyLegoSpec(0)
+		local pathTop = LegoTerrainRules.LOBBY_PATH_TOP_OFFSET
+		assert.near(lobby.accentTopY - pathTop, 0.05, 1e-9)
+		assert.near(pathTop - lobby.grassTopY, 0.25, 1e-9)
+		assert.near(lobby.accentTopY - lobby.grassTopY, 0.30, 1e-9)
+		assert.equal(LegoTerrainRules.LOBBY_PATH_THICKNESS, 0.35)
+		local waterPlane = LegoTerrainRules.dungeonSurface(0, "Water")
+		assert.truthy(island.topY > waterPlane.topY)
+		assert.near(island.centerY - island.thickness * 0.5, -2.82, 1e-6)
+
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant(nil), "Classic")
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant(""), "Classic")
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant("Nope"), "Classic")
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant(" WideCenter "), "WideCenter")
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant("TwinBridge"), "TwinBridge")
+	end)
+
+	t.test("lobby grass is a 5x5 grid of non-overlapping 104 stud tiles", function()
+		local tiles = LegoTerrainRules.computeLobbyGrassTiles(520, 5)
+		assert.equal(#tiles, 25)
+		local minX, maxX = math.huge, -math.huge
+		local minZ, maxZ = math.huge, -math.huge
+		for index, tile in tiles do
+			assert.equal(tile.sizeX, 104)
+			assert.equal(tile.sizeZ, 104)
+			assert.equal(tile.sizeX % 4, 0)
+			assert.equal(tile.name, string.format("GrassFloor_%02d", index))
+			minX = math.min(minX, tile.centerX - tile.sizeX * 0.5)
+			maxX = math.max(maxX, tile.centerX + tile.sizeX * 0.5)
+			minZ = math.min(minZ, tile.centerZ - tile.sizeZ * 0.5)
+			maxZ = math.max(maxZ, tile.centerZ + tile.sizeZ * 0.5)
+			for other = 1, index - 1 do
+				local previous = tiles[other]
+				local overlapX = math.min(tile.centerX + tile.sizeX * 0.5, previous.centerX + previous.sizeX * 0.5)
+					- math.max(tile.centerX - tile.sizeX * 0.5, previous.centerX - previous.sizeX * 0.5)
+				local overlapZ = math.min(tile.centerZ + tile.sizeZ * 0.5, previous.centerZ + previous.sizeZ * 0.5)
+					- math.max(tile.centerZ - tile.sizeZ * 0.5, previous.centerZ - previous.sizeZ * 0.5)
+				assert.truthy(overlapX <= 1e-6 or overlapZ <= 1e-6, tile.name)
+			end
+		end
+		assert.near(minX, -260, 1e-6)
+		assert.near(maxX, 260, 1e-6)
+		assert.near(minZ, -260, 1e-6)
+		assert.near(maxZ, 260, 1e-6)
+		assert.equal(#LegoTerrainRules.computeLobbyGrassTiles(nil, nil), 25)
+	end)
+
+	t.test("material variant names are the canonical MaterialService entries", function()
+		assert.equal(LegoTerrainRules.LEGO_STUD_MATERIAL_VARIANT, "WildHunterLegoStuds")
+		assert.equal(LegoTerrainRules.CARTOON_WATER_MATERIAL_VARIANT, "WildHunterCartoonWater")
+	end)
+
+	t.test("dummy dirt pad is a 14 stud interior plus four rim strips covering an 18 stud square", function()
+		local tiles = LegoTerrainRules.computeDummyDirtPadTiles(16, -59, 0)
+		assert.equal(#tiles, 5)
+		local tan, rim = 0, 0
+		for _, tile in tiles do
+			assert.truthy(tile.kind == "Tan" or tile.kind == "Rim", tile.name)
+			if tile.kind == "Tan" then
+				tan += 1
+				assert.equal(tile.name, "PadInterior")
+				assert.equal(tile.sizeX, 14)
+				assert.equal(tile.sizeZ, 14)
+				assert.equal(tile.centerX, 16)
+				assert.equal(tile.centerZ, -59)
+			else
+				rim += 1
+			end
+		end
+		assert.equal(tan, 1)
+		assert.equal(rim, 4)
+		local area = 0
+		local minX, maxX = math.huge, -math.huge
+		local minZ, maxZ = math.huge, -math.huge
+		for index, tile in tiles do
+			assert.equal(tile.topY, 0)
+			assert.equal(tile.sizeY, 0.4)
+			assert.near(tile.centerY, -0.2, 1e-9)
+			area += tile.sizeX * tile.sizeZ
+			minX = math.min(minX, tile.centerX - tile.sizeX * 0.5)
+			maxX = math.max(maxX, tile.centerX + tile.sizeX * 0.5)
+			minZ = math.min(minZ, tile.centerZ - tile.sizeZ * 0.5)
+			maxZ = math.max(maxZ, tile.centerZ + tile.sizeZ * 0.5)
+			for other = 1, index - 1 do
+				local previous = tiles[other]
+				local overlapX = math.min(tile.centerX + tile.sizeX * 0.5, previous.centerX + previous.sizeX * 0.5)
+					- math.max(tile.centerX - tile.sizeX * 0.5, previous.centerX - previous.sizeX * 0.5)
+				local overlapZ = math.min(tile.centerZ + tile.sizeZ * 0.5, previous.centerZ + previous.sizeZ * 0.5)
+					- math.max(tile.centerZ - tile.sizeZ * 0.5, previous.centerZ - previous.sizeZ * 0.5)
+				assert.truthy(overlapX <= 1e-6 or overlapZ <= 1e-6, tile.name)
+			end
+		end
+		assert.equal(area, 324)
+		assert.near(minX, 7, 1e-6)
+		assert.near(maxX, 25, 1e-6)
+		assert.near(minZ, -68, 1e-6)
+		assert.near(maxZ, -50, 1e-6)
+		assert.truthy(minX >= 7)
+		for _, tile in tiles do
+			assert.truthy(tile.name ~= "PadCenter" and (tile.kind :: string) ~= "Center", tile.name)
+		end
+	end)
+
+	t.test("dungeon props sit on the lowered island slab", function()
+		local layout = DungeonLayoutRules.computeFloorLayout(1, -500, 500, {
+			bossArenaDiameter = 150,
+			portalToBossDist = 180,
+		})
+		local map = LegoTerrainRules.computeDungeonWalkableMap(layout, "Classic")
+		local props = LegoTerrainRules.computeDungeonPropPlacements(layout, map)
+		assert.truthy(#props > 0)
+		for _, prop in props do
+			assert.near(prop.y, map.originY - 0.22, 1e-6)
+		end
 	end)
 
 	t.test("water tiles fit engine limits and join at a full repeat across both axes", function()
@@ -369,7 +483,7 @@ return function(t: any)
 			for _, prop in props do
 				kinds[prop.kind] = true
 				assert.truthy(prop.scale > 0)
-				assert.near(prop.y, -500.08)
+				assert.near(prop.y, -500.22)
 				assert.truthy(math.abs(prop.x) >= 198 and math.abs(prop.x) <= 214)
 				assert.truthy(LegoTerrainRules.isWalkablePoint(prop.x, prop.z, map, 4))
 				assert.falsy(DungeonLayoutRules.isInWarpSafeZone(prop.x, prop.z, layout))

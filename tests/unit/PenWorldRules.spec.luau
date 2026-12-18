@@ -72,6 +72,26 @@ return function(t: any)
 		assertInRange(z, roamBounds.minZ, roamBounds.maxZ, label .. " Z")
 	end
 
+	t.test("conceals the incoming dummy only for a real upgrade, never for save load or vacate reset", function()
+		-- Upgrade in flight or a raised seq.
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(true, nil, 0), true)
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(true, 3, 3), true)
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, 2, 1), true)
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, 1, 0), true)
+		-- Initial save load Lv.1 -> Lv.N: seq is unchanged or missing.
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, nil, 0), false)
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, 0, 0), false)
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, 5, 5), false)
+		-- Vacate reset Lv.N -> Lv.1: seq goes back or stays.
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, 0, 4), false)
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, -1, 0), false)
+		-- Non-finite inputs never conceal.
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, NAN, 0), false)
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, 1, NAN), false)
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, math.huge, 0), false)
+		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, 1, -math.huge), false)
+	end)
+
 	t.test("floors finite levels and resolves pen fences 1:1 through tier 10", function()
 		for level = 1, 10 do
 			assert.deepEqual(PenWorldRules.resolvePenTier(level), {

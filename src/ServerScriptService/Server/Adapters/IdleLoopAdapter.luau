@@ -2601,7 +2601,7 @@ function IdleLoopAdapter.getLobbyReturnCFrame(userId: number): CFrame?
 		plotSideLength = side,
 		plotDepth = depth,
 		dummyOffset = sheetNumber("LobbyPlotDummyOffset", 59),
-		dummyLateralOffset = sheetNumber("LobbyPlotDummyLateralOffset", 12),
+		dummyLateralOffset = sheetNumber("LobbyPlotDummyLateralOffset", 16),
 		groundY = 0,
 	}
 	local plot: LobbyLayoutRules.PlotTransform? = nil
@@ -2616,7 +2616,7 @@ function IdleLoopAdapter.getLobbyReturnCFrame(userId: number): CFrame?
 	end
 	local exitOffset = if idleConfig ~= nil
 		then idleConfig.dummyAuto.exitOffsetRightStuds
-		else sheetNumber("DummyExitOffsetRightStuds", -10)
+		else sheetNumber("DummyExitOffsetRightStuds", -14)
 	local spawn = LobbyLayoutRules.computeLobbySpawn(plot, depth, exitOffset)
 	local height = (layout.groundY or 0) + 4
 	local origin = Vector3.new(spawn.position.x, height, spawn.position.z)

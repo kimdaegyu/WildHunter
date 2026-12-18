@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
+local LegoMaterialUtil = require(ReplicatedStorage.Core.LegoMaterialUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
@@ -27,7 +28,6 @@ export type LobbyBoot = {
 }
 
 local LOBBY_FOLDER_NAME = "WildHunterLobby"
-local HIDDEN_PLOTS_NAME = "WildHunterHiddenPlots"
 local TEMPLATE_NAME = "PlayerPlotTemplate"
 local PORTAL_NAME = "Lobby_DungeonPortal"
 
@@ -97,7 +97,6 @@ local DUMMY_WHITEBOX_ALPHA_ATTRIBUTE = "WhiteboxTransparency"
 local plotsBySlot: { [number]: Model } = {}
 local fencePrefabsBySlot: { [number]: boolean } = {}
 local lobbyFolder: Folder? = nil
-local hiddenPlotsFolder: Folder? = nil
 
 type PartSpec = {
 	name: string,
@@ -150,27 +149,10 @@ local function rgbColor(color: LegoTerrainRules.RgbColor): Color3
 end
 
 local function applyLegoWalkSurface(part: BasePart, textureId: string)
-	part.Material = Enum.Material.SmoothPlastic
 	part.Anchored = true
 	part.CanCollide = true
 	part.CanQuery = true
-	local existing = part:FindFirstChild("LegoStuds")
-	if LegoTerrainRules.isValidAssetUri(textureId) then
-		part.TopSurface = Enum.SurfaceType.Smooth
-		local texture = if existing ~= nil and existing:IsA("Texture") then existing else Instance.new("Texture")
-		texture.Name = "LegoStuds"
-		texture.Face = Enum.NormalId.Top
-		texture.Texture = textureId
-		texture.StudsPerTileU = LegoTerrainRules.DEFAULT_STUD_TILE_STUDS
-		texture.StudsPerTileV = LegoTerrainRules.DEFAULT_STUD_TILE_STUDS
-		texture.Color3 = part.Color
-		texture.Parent = part
-	else
-		if existing ~= nil then
-			existing:Destroy()
-		end
-		part.TopSurface = Enum.SurfaceType.Studs
-	end
+	LegoMaterialUtil.applyLegoStuds(part, textureId)
 end
 
 local function pinAttachmentToTop(ground: BasePart, name: string)
@@ -178,15 +160,6 @@ local function pinAttachmentToTop(ground: BasePart, name: string)
 	if attachment ~= nil and attachment:IsA("Attachment") then
 		attachment.Position = Vector3.new(attachment.Position.X, ground.Size.Y * 0.5, attachment.Position.Z)
 	end
-end
-
--- Leave a stud between the 20-stud rim and the radial path (local X [-6, 6]).
-local function dummyPadCenterX(lateral: number): number
-	local minCenter = 6 + 1 + 10
-	if lateral >= minCenter then
-		return lateral
-	end
-	return minCenter
 end
 
 local function setPlotFloorVisible(root: Instance, visible: boolean)
@@ -235,27 +208,71 @@ local function ensureDummyDirtPad(model: Model, lateral: number, dummyOffset: nu
 	local spec = LegoTerrainRules.getLobbyLegoSpec(0)
 	local pad = Instance.new("Model")
 	pad.Name = "DummyDirtPad"
-	local centerX = dummyPadCenterX(lateral)
-	local centerZ = -dummyOffset
 	local dirt = rgbColor(spec.colors.dirt)
 	local rim = rgbColor(spec.colors.dirtRim)
-	local pieces = {
-		{ name = "PadRim", size = Vector3.new(20, 0.14, 20), top = -0.06, color = rim },
-		{ name = "PadTan", size = Vector3.new(16, 0.18, 16), top = -0.02, color = dirt },
-		{ name = "PadCenter", size = Vector3.new(12, 0.20, 12), top = 0, color = Color3.fromRGB(231, 191, 131) },
-	}
-	for _, piece in pieces do
+	for _, piece in LegoTerrainRules.computeDummyDirtPadTiles(lateral, -dummyOffset, 0) do
+		local color = if piece.kind == "Rim" then rim else dirt
 		local part = makePart({
 			name = piece.name,
-			size = piece.size,
-			cframe = CFrame.new(centerX, piece.top - piece.size.Y / 2, centerZ),
-			color = piece.color,
+			size = Vector3.new(piece.sizeX, piece.sizeY, piece.sizeZ),
+			cframe = CFrame.new(piece.centerX, piece.centerY, piece.centerZ),
+			color = color,
 			material = Enum.Material.SmoothPlastic,
 			parent = pad,
+			transparency = 0,
 		})
 		applyLegoWalkSurface(part, textureId)
 	end
 	pad.Parent = model
+end
+
+local function setSignAndFrameTransparency(sign: Instance?, transparency: number)
+	if sign == nil then
+		return
+	end
+	if sign:IsA("BasePart") then
+		sign.Transparency = transparency
+	end
+	local frame = sign:FindFirstChild("SignBorderFrame")
+	if frame == nil then
+		return
+	end
+	for _, desc in frame:GetDescendants() do
+		if desc:IsA("BasePart") then
+			desc.Transparency = transparency
+		end
+	end
+end
+
+local function setPlotInteractiveVisualsVisible(plot: Model, occupied: boolean)
+	local signAlpha = if occupied then 0 else 1
+	setSignAndFrameTransparency(plot:FindFirstChild("PenUpgradeSign", true), signAlpha)
+	setSignAndFrameTransparency(plot:FindFirstChild("DummyUpgradeSign", true), signAlpha)
+	local ring = plot:FindFirstChild("DummyAutoRing", true)
+	if ring ~= nil and ring:IsA("BasePart") then
+		ring.Transparency = if occupied then 0.72 else 1
+	end
+end
+
+local function plotIsOccupied(plot: Model): boolean
+	local ownerId = plot:GetAttribute("OwnerUserId")
+	return type(ownerId) == "number" and ownerId > 0
+end
+
+local function recenterTrainingDummy(dummy: Instance, lateral: number, localZ: number)
+	local root = dummy:FindFirstChild("HumanoidRootPart", true)
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local delta = Vector3.new(lateral - root.Position.X, 0, localZ - root.Position.Z)
+	if math.abs(delta.X) < 1e-6 and math.abs(delta.Z) < 1e-6 then
+		return
+	end
+	for _, desc in dummy:GetDescendants() do
+		if desc:IsA("BasePart") then
+			desc.CFrame = desc.CFrame + delta
+		end
+	end
 end
 
 local function addAttachment(parent: BasePart, name: string, position: Vector3)
@@ -1156,7 +1173,7 @@ local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 		pit,
 		"PortalName",
 		LocalizationKeys.Lobby_DungeonPortal_Name,
-		Vector3.new(0, 6, 0),
+		Vector3.new(0, 12, 0),
 		UDim2.fromScale(12, 2.6)
 	)
 
@@ -1172,21 +1189,6 @@ local function ensureFolder(parent: Instance, name: string): Instance
 		return folder
 	end
 	return existing
-end
-
-local function ensureHiddenPlotsFolder(): Folder
-	local existing = ServerStorage:FindFirstChild(HIDDEN_PLOTS_NAME)
-	if existing ~= nil and existing:IsA("Folder") then
-		existing:ClearAllChildren()
-		return existing
-	end
-	if existing ~= nil then
-		existing:Destroy()
-	end
-	local folder = Instance.new("Folder")
-	folder.Name = HIDDEN_PLOTS_NAME
-	folder.Parent = ServerStorage
-	return folder
 end
 
 local function ensureLobbyFolder(): Folder
@@ -1331,6 +1333,7 @@ local function applySignboard3DFrame(plot: Model, signName: string, level: numbe
 			existing:Destroy()
 		end
 	end
+	setPlotInteractiveVisualsVisible(plot, plotIsOccupied(plot))
 end
 
 function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number, explicitPrefabName: string?)
@@ -1721,7 +1724,10 @@ local function placePlot(
 		pinAttachmentToTop(ground, FENCE_MOUNT_NAME)
 		pinAttachmentToTop(ground, "PenBoundsMin")
 		pinAttachmentToTop(ground, "PenBoundsMax")
-		pinAttachmentToTop(ground, "DummyAnchor")
+		local anchor = ground:FindFirstChild("DummyAnchor")
+		if anchor ~= nil and anchor:IsA("Attachment") then
+			anchor.Position = Vector3.new(lateral, ground.Size.Y * 0.5, -config.dummyOffset)
+		end
 	end
 	ensureDummyDirtPad(clone, lateral, config.dummyOffset, studTextureId)
 	local trainingDummy = clone:FindFirstChild("TrainingDummy", true)
@@ -1729,16 +1735,19 @@ local function placePlot(
 		if trainingDummy:IsA("Model") then
 			orientWhiteboxDummyToLocalFront(trainingDummy)
 		end
+		recenterTrainingDummy(trainingDummy, lateral, -config.dummyOffset)
 		local dummyRoot = trainingDummy:FindFirstChild("HumanoidRootPart", true)
 		if dummyRoot ~= nil and dummyRoot:IsA("BasePart") and dummyRoot:FindFirstChild("DummyUpgradeAnchor") == nil then
 			addAttachment(dummyRoot, "DummyUpgradeAnchor", Vector3.new(0, 5.4, 0))
 		end
 	end
+	local autoRing = clone:FindFirstChild("DummyAutoRing", true)
+	if autoRing ~= nil and autoRing:IsA("BasePart") then
+		autoRing.CFrame = CFrame.new(lateral, 0.04, -config.dummyOffset) * CFrame.Angles(0, 0, math.rad(90))
+	end
 	local existingDummySign = clone:FindFirstChild("DummyUpgradeSign", true)
 	if existingDummySign ~= nil and existingDummySign:IsA("BasePart") then
-		local pos = existingDummySign.Position
-		existingDummySign.CFrame = CFrame.new(pos.X, dummySignHeightY, pos.Z)
-			* (existingDummySign.CFrame - existingDummySign.CFrame.Position)
+		existingDummySign.CFrame = CFrame.new(lateral, dummySignHeightY, -config.dummyOffset)
 	else
 		local dummySign = makePart({
 			name = "DummyUpgradeSign",
@@ -1793,8 +1802,8 @@ local function placePlot(
 	LobbyWhiteboxAdapter.setPlotPenTier(plot.slotIndex, 1, nil)
 	LobbyWhiteboxAdapter.setPlotDummyTier(plot.slotIndex, 1)
 	applySignboard3DFrame(clone, "DummyUpgradeSign", 1)
-	local parking = hiddenPlotsFolder
-	clone.Parent = if parking ~= nil then parking else folder
+	clone.Parent = folder
+	setPlotInteractiveVisualsVisible(clone, false)
 end
 
 local function findOwnerSign(plot: Model): BasePart?
@@ -1845,7 +1854,10 @@ end
 function LobbyWhiteboxAdapter.init(): LobbyBoot
 	table.clear(plotsBySlot)
 	table.clear(fencePrefabsBySlot)
-	hiddenPlotsFolder = ensureHiddenPlotsFolder()
+	local staleHidden = ServerStorage:FindFirstChild("WildHunterHiddenPlots")
+	if staleHidden ~= nil then
+		staleHidden:Destroy()
+	end
 
 	local rows = TableData.rows("ConstDataSheet")
 	local side = readConst(rows, "LobbyPlotSideLength")
@@ -1996,18 +2008,14 @@ function LobbyWhiteboxAdapter.setPlotOwner(slotIndex: number, userId: number?, d
 		end
 	end
 
-	if ownerId > 0 then
-		local lobby = lobbyFolder
-		if lobby ~= nil and plot.Parent ~= lobby then
-			plot.Parent = lobby
-		end
-		nudgeIntrudersOutOfPlot(plot, ownerId)
-	else
-		local hidden = hiddenPlotsFolder
-		if hidden ~= nil then
-			plot.Parent = hidden
-		end
+	local lobby = lobbyFolder
+	if lobby ~= nil and plot.Parent ~= lobby then
+		plot.Parent = lobby
 	end
+	if ownerId > 0 then
+		nudgeIntrudersOutOfPlot(plot, ownerId)
+	end
+	setPlotInteractiveVisualsVisible(plot, ownerId > 0)
 end
 
 function LobbyWhiteboxAdapter.getPlot(slotIndex: number): Model?

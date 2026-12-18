@@ -1331,15 +1331,10 @@ revealDummyVisual = function(plot: Plot, visual: Model?)
 	end
 end
 
-local function shouldConcealDummy(plot: Plot, visual: Model): boolean
-	if plot.dummyUpgradePending then
-		return true
-	end
-	if plot.lastDummyVisual ~= nil and visual ~= plot.lastDummyVisual then
-		return true
-	end
-	local seq = plot.model:GetAttribute("DummyUpgradeSeq")
-	return type(seq) == "number" and seq > plot.lastDummyLevel
+local function shouldConcealDummy(plot: Plot): boolean
+	local seqAttr = plot.model:GetAttribute("DummyUpgradeSeq")
+	local nextSeq = if type(seqAttr) == "number" then seqAttr else nil
+	return PenWorldRules.shouldConcealDummyVisual(plot.dummyUpgradePending, nextSeq, plot.lastDummyLevel)
 end
 
 local function watchTrainingDummy(plot: Plot)
@@ -1354,8 +1349,12 @@ local function watchTrainingDummy(plot: Plot)
 		if not child:IsA("Model") or child.Name ~= "DummyPrefabVisual" then
 			return
 		end
-		if shouldConcealDummy(plot, child) then
+		if shouldConcealDummy(plot) then
 			concealDummyVisual(plot, child)
+		else
+			-- Save-load / vacate swaps change the model without an upgrade; keep the owner's dummy visible.
+			plot.lastDummyVisual = child
+			revealDummyVisual(plot, child)
 		end
 	end)
 end
@@ -1821,6 +1820,16 @@ local function trackPlot(currentLobby: Folder, child: Instance)
 			local dummySeqAttr = child:GetAttribute("DummyUpgradeSeq")
 			plot.lastPenLevel = if type(penSeqAttr) == "number" then penSeqAttr else 0
 			plot.lastDummyLevel = if type(dummySeqAttr) == "number" then dummySeqAttr else 0
+			-- New owner or vacate: nothing is mid-upgrade, so never leave a dummy concealed.
+			plot.dummyUpgradePending = false
+			revealDummyVisual(plot, nil)
+			local dummyModel = child:FindFirstChild("TrainingDummy", true)
+			local liveVisual = if dummyModel ~= nil then dummyModel:FindFirstChild("DummyPrefabVisual") else nil
+			if liveVisual ~= nil and liveVisual:IsA("Model") then
+				plot.lastDummyVisual = liveVisual
+				revealDummyVisual(plot, liveVisual)
+			end
+			watchTrainingDummy(plot)
 			refreshOwnedPlot()
 		end)
 	)
@@ -1901,6 +1910,9 @@ local function trackPlot(currentLobby: Folder, child: Instance)
 		end)
 	)
 	watchTrainingDummy(plot)
+	if initialDummyVisual ~= nil and initialDummyVisual:IsA("Model") then
+		revealDummyVisual(plot, initialDummyVisual)
+	end
 	refreshGround(plot)
 	refreshDynamic(plot)
 	refreshOwnedPlot()

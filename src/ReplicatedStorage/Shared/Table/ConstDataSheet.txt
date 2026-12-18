@@ -21,7 +21,7 @@ LobbyPlotCenterDist,155,number,"Distance in studs from lobby origin (0,0) to eac
 LobbyPlotSideLength,50,number,Front width in studs of each player plot (Pen width)
 LobbyPlotDummyOffset,59,number,"Distance in studs from plot center toward (0,0) to Training Dummy (155 - 59 = 96, 9 studs in front of gate)"
 DummyAutoRadiusStuds,6,number,Auto-training trigger radius in studs around Training Dummy
-DummyExitOffsetRightStuds,-10,number,"Signed offset along plot local +X from Training Dummy on exit (negative = viewer-right / gate side, local x = +2)"
+DummyExitOffsetRightStuds,-14,number,"Signed offset along plot local +X from Training Dummy on exit (negative = viewer-right / gate side, local x = +2)"
 DummyAutoAttackIntervalSec,0.85,number,Seconds between automatic Training Dummy strikes
 CageCarryAutoReturnDelaySec,2.5,number,Seconds before auto-returning to 1F Lobby while carrying a Boss Capture Cage
 CageInventoryMaxSlots,20,number,Max Capture Cages stored in cageInventory before Dungeon/PVP entry lock
@@ -50,7 +50,7 @@ BuffShrineDurationSec,60,number,Seconds a Right-lane Buff Shrine party buff last
 BuffShrineAtkBonus,0.25,number,Attack bonus fraction granted by a Buff Shrine
 BuffShrineMoveSpeedBonus,0.2,number,Move speed bonus fraction granted by a Buff Shrine
 LobbyPlotDepth,100,number,"Radial depth in studs of each player plot (2x width, back wall at 205 studs)"
-LobbyPlotDummyLateralOffset,12,number,Lateral offset along plot local +X (viewer-left of gate) in studs for Training Dummy
+LobbyPlotDummyLateralOffset,16,number,Lateral offset along plot local +X (viewer-left of gate) in studs for Training Dummy
 LobbyOwnerAvatarHeightY,24.75,number,Height in studs of OwnerAvatarAnchor above PlotGround (1.5x original 16.5)
 DummyAutoOrbitSpeedDegPerSec,45,number,Clockwise angular orbit speed in degrees/sec around Training Dummy during auto-train
 DummyAutoOrbitRadiusStuds,4.5,number,Common orbit radius in studs around Training Dummy for all weapons during auto-train

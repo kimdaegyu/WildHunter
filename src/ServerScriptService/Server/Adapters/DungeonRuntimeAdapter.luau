@@ -1387,21 +1387,15 @@ function Present.islandPalette(
 	}
 end
 
-function Present.tileFace(part: BasePart, face: Enum.NormalId, id: string, water: boolean?)
-	local tile = if water then LegoTerrainRules.DEFAULT_WATER_TILE_STUDS else LegoTerrainRules.DEFAULT_STUD_TILE_STUDS
-	local texture = Instance.new("Texture")
+-- Native MaterialVariant surface (no overlay Texture, so no depth-bias bleed-through). `face` is kept
+-- for call-site compatibility; a variant covers every face of the part.
+function Present.tileFace(part: BasePart, _face: Enum.NormalId, id: string, water: boolean?)
+	local LegoMaterialUtil = require(ReplicatedStorage.Core.LegoMaterialUtil)
 	if water then
-		-- Keep huge water textures behind the solid island at oblique camera angles.
-		part.Transparency = math.max(0.01, part.Transparency)
-		texture.ZIndex = 0
+		LegoMaterialUtil.applyCartoonWater(part, id)
+	else
+		LegoMaterialUtil.applyLegoStuds(part, id)
 	end
-	texture.Name = if water then "CartoonWater" else "LegoStuds"
-	texture.Face = face
-	texture.Texture = id
-	texture.StudsPerTileU = tile
-	texture.StudsPerTileV = tile
-	texture.Color3 = part.Color
-	texture.Parent = part
 end
 
 function Present.brick(
@@ -1912,10 +1906,12 @@ function Present.buildCoast(
 			)
 			tile.CastShadow = false
 			if palette.volcanic then
+				-- Neon lava keeps its own material; a SmoothPlastic variant cannot apply to it.
 				tile.Material = Enum.Material.Neon
 				tile.Transparency = 0.35
+			else
+				Present.tileFace(tile, Enum.NormalId.Top, palette.waves, true)
 			end
-			Present.tileFace(tile, Enum.NormalId.Top, palette.waves, true)
 		end
 	end
 	water.Parent = model
@@ -1942,7 +1938,7 @@ function Present.buildCoast(
 			local offset = (i - (count + 1) / 2) * width
 			local cap = cf * CFrame.new(offset, (wall.sizeY + height) / 2, 0)
 			local color = if palette.green and segment % 5 == 0
-				then Color3.fromRGB(76, 172, 72)
+				then Color3.fromRGB(92, 134, 102)
 				else palette.wall:Lerp(Color3.new(1, 1, 1), 0.15)
 			Present.brick(model, "LegoWallCourse", cap, Vector3.new(width, height, wall.sizeZ - 0.2), color, palette)
 			-- Keep the middle of each foundation clear for a lantern base at +3.2.
@@ -1996,7 +1992,7 @@ function Present.buildLegoIsland(
 
 	for _, block in map.rects do
 		local island = block.kind == "CenterLane" or block.kind == "LeftLane" or block.kind == "RightLane"
-		local surface = LegoTerrainRules.dungeonSurface(originY, if island then "Island" else "Accent")
+		local surface = LegoTerrainRules.dungeonSurface(originY, if island then "Island" else "AccentPath")
 		local spanX = math.max(1, block.maxX - block.minX)
 		local spanZ = math.max(1, block.maxZ - block.minZ)
 		local plate = makePart(
@@ -2053,6 +2049,7 @@ function Present.buildTutorialLegoMap(model: Model, layout: DungeonLayoutRules.F
 
 	Present.tileFace(grass, Enum.NormalId.Top, palette.studs)
 	local accent = LegoTerrainRules.dungeonSurface(originY, "Accent")
+	local approach = LegoTerrainRules.dungeonSurface(originY, "AccentPath")
 	local arena = makeDisc(
 		"BossArenaPlate",
 		Vector3.new(layout.bossArenaCenter.x, accent.centerY, layout.bossArenaCenter.z),
@@ -2067,12 +2064,12 @@ function Present.buildTutorialLegoMap(model: Model, layout: DungeonLayoutRules.F
 	arena.Material = Enum.Material.SmoothPlastic
 	Present.tileFace(arena, Enum.NormalId.Right, palette.studs)
 
-	local startZ = layout.bossGatePos.z
+	local startZ = layout.bossGatePos.z - 2
 	local endZ = layout.dungeonEntrance.z - 7
 	local path = makePart(
 		"SouthApproach",
-		Vector3.new(16, accent.thickness, endZ - startZ),
-		CFrame.new(0, accent.centerY, (startZ + endZ) / 2),
+		Vector3.new(16, approach.thickness, endZ - startZ),
+		CFrame.new(0, approach.centerY, (startZ + endZ) / 2),
 		palette.path,
 		model,
 		true,
@@ -2082,8 +2079,8 @@ function Present.buildTutorialLegoMap(model: Model, layout: DungeonLayoutRules.F
 	Present.tileFace(path, Enum.NormalId.Top, palette.studs)
 	local pad = makePart(
 		"TutorialSpawnPad",
-		Vector3.new(14, accent.thickness, 14),
-		CFrame.new(layout.dungeonEntrance.x, accent.centerY, layout.dungeonEntrance.z),
+		Vector3.new(14, approach.thickness, 14),
+		CFrame.new(layout.dungeonEntrance.x, approach.centerY, layout.dungeonEntrance.z),
 		palette.path,
 		model,
 		true,

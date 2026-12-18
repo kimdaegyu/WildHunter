@@ -225,6 +225,52 @@ return function(t: any)
 		assert.equal(LobbyLayoutRules.shouldGripWeapon(true, true, true, true), false)
 	end)
 
+	t.test("ConstDataSheet centers the dummy at local X +16 and the lobby spawn at local X +2", function()
+		local rows = CsvParser.parseRows(fs.readFile("src/ReplicatedStorage/Shared/Table/ConstDataSheet.txt") :: string)
+		local lateral: number? = nil
+		local exitOffset: number? = nil
+		local depth = 100
+		local dummyOffset = 59
+		local centerDist = 155
+		local side = 50
+		for _, row in rows do
+			if row.Key == "LobbyPlotDummyLateralOffset" then
+				lateral = tonumber(row.Value)
+			elseif row.Key == "DummyExitOffsetRightStuds" then
+				exitOffset = tonumber(row.Value)
+			elseif row.Key == "LobbyPlotDepth" then
+				depth = tonumber(row.Value) or depth
+			elseif row.Key == "LobbyPlotDummyOffset" then
+				dummyOffset = tonumber(row.Value) or dummyOffset
+			elseif row.Key == "LobbyPlotCenterDist" then
+				centerDist = tonumber(row.Value) or centerDist
+			elseif row.Key == "LobbyPlotSideLength" then
+				side = tonumber(row.Value) or side
+			end
+		end
+		assert.equal(lateral, 16)
+		assert.equal(exitOffset, -14)
+		local plots = LobbyLayoutRules.computeAllPlots({
+			maxPlayers = 12,
+			plotCenterDist = centerDist,
+			plotSideLength = side,
+			plotDepth = depth,
+			dummyOffset = dummyOffset,
+			dummyLateralOffset = lateral,
+			groundY = 0,
+		})
+		local plot = plots[1]
+		local rightX = -plot.facingToOrigin.z
+		local rightZ = plot.facingToOrigin.x
+		local radialX = plot.dummyPos.x - plot.plotCenter.x
+		local radialZ = plot.dummyPos.z - plot.plotCenter.z
+		assert.near(radialX * rightX + radialZ * rightZ, 16, 1e-6)
+		local spawn = LobbyLayoutRules.computeLobbySpawn(plot, depth, exitOffset :: number)
+		local spawnX = spawn.position.x - plot.plotCenter.x
+		local spawnZ = spawn.position.z - plot.plotCenter.z
+		assert.near(spawnX * rightX + spawnZ * rightZ, 2, 1e-6)
+	end)
+
 	t.test("resolves dummy sign height and reads LobbyDummySignHeightY as 12.5", function()
 		assert.equal(LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y, 12.5)
 		assert.equal(LobbyLayoutRules.resolveDummySignHeightY(nil), 12.5)

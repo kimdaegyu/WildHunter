@@ -10,8 +10,9 @@ assert(spec.worldSize == 520 and rules.waterTileSpans, "Sync TASK-126 terrain ru
 
 local MAP_NAME = "WildHunterLobbyMap"
 local ACCENT_CENTER_Y = spec.accentTopY - spec.accentThickness / 2
-local PATH_INNER = spec.plazaRadius
-local PATH_OUTER = 104.5
+local PATH_CENTER_Y = rules.LOBBY_PATH_TOP_OFFSET - rules.LOBBY_PATH_THICKNESS / 2
+local PATH_INNER = 73.0
+local PATH_OUTER = 106.0
 local PATH_COUNT = 12
 
 local function rgb(color: rules.RgbColor): Color3
@@ -19,6 +20,7 @@ local function rgb(color: rules.RgbColor): Color3
 end
 
 local TableData = require(ReplicatedStorage.Core.TableData)
+local LegoMaterialUtil = require(ReplicatedStorage.Core.LegoMaterialUtil)
 
 local function constString(key: string, fallback: string): string
 	if TableData == nil or type(TableData.rows) ~= "function" then
@@ -49,23 +51,16 @@ local function place(parent: Instance, name: string, cf: CFrame)
 	model.Parent = parent
 end
 
-local function textureFace(part: Part, face: Enum.NormalId, water: boolean?)
-	local tile = if water then rules.DEFAULT_WATER_TILE_STUDS else spec.studTileSizeStuds
-	-- At oblique aerial angles the opaque Texture depth bias can draw water over
-	-- grass and grass over paths. Sort the overlays separately without lifting floors.
-	local accent = part.Name == "CenterPlaza" or part.Name:match("^RadialPath_") ~= nil
-	if water or accent then
-		part.Transparency = 0.01
+-- Native MaterialVariants (MaterialService) instead of overlay Textures: zero depth bias at any distance.
+local studsReady, waterReady = LegoMaterialUtil.ensureVariants(STUD_TEXTURE_ID, WATER_TEXTURE_ID)
+assert(studsReady and waterReady, "Lego/water texture ids must be valid rbxassetid uris")
+
+local function surface(part: Part, water: boolean?)
+	if water then
+		LegoMaterialUtil.applyCartoonWater(part, WATER_TEXTURE_ID)
+	else
+		LegoMaterialUtil.applyLegoStuds(part, STUD_TEXTURE_ID)
 	end
-	local texture = Instance.new("Texture")
-	texture.ZIndex = if water then 0 elseif accent then 2 else 1
-	texture.Name = if water then "CartoonWater" else "LegoStuds"
-	texture.Face = face
-	texture.Texture = if water then WATER_TEXTURE_ID else STUD_TEXTURE_ID
-	texture.StudsPerTileU = tile
-	texture.StudsPerTileV = tile
-	texture.Color3 = part.Color
-	texture.Parent = part
 end
 
 local function makeBlock(
@@ -95,15 +90,19 @@ end
 
 local function buildGrass(map: Model)
 	local centerY = spec.grassTopY - spec.grassThickness / 2
-	local grass = makeBlock(
-		map,
-		"GrassFloor",
-		Vector3.new(spec.worldSize, spec.grassThickness, spec.worldSize),
-		CFrame.new(0, centerY, 0),
-		rgb(spec.colors.grass),
-		true
-	)
-	textureFace(grass, Enum.NormalId.Top)
+	for _, tile in rules.computeLobbyGrassTiles(spec.worldSize, 5) do
+		local grass = makeBlock(
+			map,
+			tile.name,
+			Vector3.new(tile.sizeX, spec.grassThickness, tile.sizeZ),
+			CFrame.new(tile.centerX, centerY, tile.centerZ),
+			rgb(spec.colors.grass),
+			true
+		)
+		grass.CanCollide = true
+		grass.CanQuery = true
+		surface(grass)
+	end
 end
 
 local function buildPlaza(map: Model)
@@ -116,7 +115,7 @@ local function buildPlaza(map: Model)
 		true
 	)
 	plaza.Shape = Enum.PartType.Cylinder
-	textureFace(plaza, Enum.NormalId.Right)
+	surface(plaza)
 	local preview = Instance.new("Model")
 	preview.Name = "PortalPreview"
 	place(preview, "Env_PortalAltar", CFrame.identity)
@@ -142,31 +141,31 @@ local function buildPaths(map: Model)
 		local path = makeBlock(
 			map,
 			string.format("RadialPath_%02d", index),
-			Vector3.new(spec.pathWidth, spec.accentThickness, length),
-			CFrame.lookAt(radial * mid + Vector3.new(0, ACCENT_CENTER_Y, 0), Vector3.new(0, ACCENT_CENTER_Y, 0)),
+			Vector3.new(spec.pathWidth, rules.LOBBY_PATH_THICKNESS, length),
+			CFrame.lookAt(radial * mid + Vector3.new(0, PATH_CENTER_Y, 0), Vector3.new(0, PATH_CENTER_Y, 0)),
 			rgb(spec.colors.path),
 			true
 		)
-		textureFace(path, Enum.NormalId.Top)
+		surface(path)
 	end
 end
 
 local function buildWater(map: Model)
 	local water = Instance.new("Model")
 	water.Name = "WaterPlane"
-	local surface = rules.dungeonSurface(0, "Water")
+	local plane = rules.dungeonSurface(0, "Water")
 	local spans = rules.waterTileSpans()
 	for _, x in spans do
 		for _, z in spans do
 			local tile = makeBlock(
 				water,
 				"WaterTile",
-				Vector3.new(x.size, surface.thickness, z.size),
-				CFrame.new(x.center, surface.centerY, z.center),
+				Vector3.new(x.size, plane.thickness, z.size),
+				CFrame.new(x.center, plane.centerY, z.center),
 				Color3.fromRGB(56, 198, 244),
 				false
 			)
-			textureFace(tile, Enum.NormalId.Top, true)
+			surface(tile, true)
 		end
 	end
 	water.Parent = map
@@ -174,11 +173,7 @@ end
 
 local function brick(parent: Model, name: string, cf: CFrame, size: Vector3, color: Color3)
 	local part = makeBlock(parent, name, size, cf, color, true)
-	for _, face in
-		{ Enum.NormalId.Top, Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left, Enum.NormalId.Right }
-	do
-		textureFace(part, face)
-	end
+	surface(part)
 end
 
 local function buildSide(index: number): Model
@@ -192,7 +187,7 @@ local function buildSide(index: number): Model
 		local cf = rotation * CFrame.new(-half + (i - 0.5) * length, 0, half - 2)
 		local color = if i % 2 == 0 then Color3.fromRGB(139, 151, 168) else Color3.fromRGB(158, 172, 186)
 		brick(side, "LegoWall", cf * CFrame.new(0, -0.55, 0), Vector3.new(length, 4.1, 4), color)
-		local capColor = if i % 5 == 0 then Color3.fromRGB(76, 172, 72) else Color3.fromRGB(184, 194, 204)
+		local capColor = if i % 5 == 0 then Color3.fromRGB(92, 134, 102) else Color3.fromRGB(184, 194, 204)
 		brick(side, "LegoWallCap", cf * CFrame.new(0, 2.35, 0), Vector3.new(length, 1.7, 3.6), capColor)
 		if i % 2 == 0 then
 			brick(side, "Merlon", cf * CFrame.new(0, 4.1, 0), Vector3.new(6, 1.8, 3.2), color)

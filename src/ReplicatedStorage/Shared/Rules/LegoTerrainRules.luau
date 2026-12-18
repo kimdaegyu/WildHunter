@@ -1,5 +1,5 @@
 --!strict
--- Pure Lego walk-plane contract. Lobby grass is 0.10 below accents, dungeon grass 0.08.
+-- Pure Lego walk-plane contract. Lobby grass is 0.30 below accents, dungeon island is 0.22.
 -- Dungeon floors use the 3-lane island from DungeonLayoutRules plus a water moat. Zero Roblox globals.
 
 local loadModule = require :: any
@@ -88,12 +88,44 @@ export type DungeonWalkableMap = {
 	waterWalls: { LegoWallBlock },
 }
 
-export type DungeonSurfaceKind = "Island" | "Accent" | "Water"
+export type GridTile2D = {
+	name: string,
+	centerX: number,
+	centerZ: number,
+	sizeX: number,
+	sizeZ: number,
+}
 
-LegoTerrainRules.BASE_GRASS_TOP_OFFSET = -0.08
+export type DummyPadTile = {
+	name: string,
+	kind: "Tan" | "Rim",
+	centerX: number,
+	centerY: number,
+	centerZ: number,
+	sizeX: number,
+	sizeY: number,
+	sizeZ: number,
+	topY: number,
+}
+
+export type DungeonSurfaceKind = "Island" | "AccentPath" | "Accent" | "Water"
+
+-- Canonical MaterialService variant names. Native materials draw in the opaque pass,
+-- so they have none of the overlay Texture depth bias that bled through at distance.
+LegoTerrainRules.LEGO_STUD_MATERIAL_VARIANT = "WildHunterLegoStuds"
+LegoTerrainRules.CARTOON_WATER_MATERIAL_VARIANT = "WildHunterCartoonWater"
+
+LegoTerrainRules.LOBBY_GRASS_TOP_OFFSET = -0.30
+LegoTerrainRules.LOBBY_PATH_TOP_OFFSET = -0.05
+LegoTerrainRules.LOBBY_PATH_THICKNESS = 0.35
+LegoTerrainRules.LOBBY_ACCENT_TOP_OFFSET = 0.0
+LegoTerrainRules.LOBBY_ACCENT_THICKNESS = 0.40
+
+LegoTerrainRules.BASE_GRASS_TOP_OFFSET = -0.22
+LegoTerrainRules.ACCENT_PATH_TOP_OFFSET = -0.04
 LegoTerrainRules.ACCENT_PLATE_TOP_OFFSET = 0.0
 LegoTerrainRules.BASE_GRASS_THICKNESS = 1.0
-LegoTerrainRules.ACCENT_PLATE_THICKNESS = 0.2
+LegoTerrainRules.ACCENT_PLATE_THICKNESS = 0.40
 LegoTerrainRules.DEFAULT_STUD_TILE_STUDS = 4
 LegoTerrainRules.DEFAULT_WATER_TILE_STUDS = 24
 LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE = 2200
@@ -186,13 +218,13 @@ function LegoTerrainRules.getLobbyLegoSpec(originY: number?): LobbyLegoSpec
 	local origin = finiteOr(originY, 0)
 	return {
 		worldSize = 520,
-		grassTopY = origin - 0.10,
+		grassTopY = origin + LegoTerrainRules.LOBBY_GRASS_TOP_OFFSET,
 		grassThickness = 2.6,
-		accentTopY = origin,
-		accentThickness = 0.4,
+		accentTopY = origin + LegoTerrainRules.LOBBY_ACCENT_TOP_OFFSET,
+		accentThickness = LegoTerrainRules.LOBBY_ACCENT_THICKNESS,
 		plazaRadius = 75,
 		pathWidth = 12,
-		dummyPadRadius = 10,
+		dummyPadRadius = 9,
 		studTileSizeStuds = LegoTerrainRules.DEFAULT_STUD_TILE_STUDS,
 		mountainInnerRadius = 288,
 		mountainOuterRadius = 586,
@@ -271,11 +303,14 @@ end
 
 function LegoTerrainRules.dungeonSurface(originY: number, kind: DungeonSurfaceKind): PlateElevation
 	local origin = finiteOr(originY, 0)
-	local topOffset = 0
+	local topOffset = LegoTerrainRules.ACCENT_PLATE_TOP_OFFSET
 	local thickness = LegoTerrainRules.ACCENT_PLATE_THICKNESS
 	if kind == "Island" then
-		topOffset = -0.08
+		topOffset = LegoTerrainRules.BASE_GRASS_TOP_OFFSET
 		thickness = 2.6
+	elseif kind == "AccentPath" then
+		topOffset = LegoTerrainRules.ACCENT_PATH_TOP_OFFSET
+		thickness = 0.36
 	elseif kind == "Water" then
 		topOffset = -2.2
 		thickness = 0.5
@@ -285,6 +320,69 @@ function LegoTerrainRules.dungeonSurface(originY: number, kind: DungeonSurfaceKi
 		topY = topY,
 		centerY = topY - thickness * 0.5,
 		thickness = thickness,
+	}
+end
+
+function LegoTerrainRules.computeLobbyGrassTiles(worldSize: number?, gridCount: number?): { GridTile2D }
+	local world = finiteOr(worldSize, 520)
+	if world <= 0 then
+		world = 520
+	end
+	local count = 5
+	if gridCount ~= nil and isFinite(gridCount) and gridCount >= 1 then
+		count = math.max(1, math.floor(gridCount))
+	end
+	local tile = world / count
+	local half = world * 0.5
+	local tiles: { GridTile2D } = {}
+	local index = 0
+	for row = 0, count - 1 do
+		for col = 0, count - 1 do
+			index += 1
+			table.insert(tiles, {
+				name = string.format("GrassFloor_%02d", index),
+				centerX = -half + (col + 0.5) * tile,
+				centerZ = -half + (row + 0.5) * tile,
+				sizeX = tile,
+				sizeZ = tile,
+			})
+		end
+	end
+	return tiles
+end
+
+function LegoTerrainRules.computeDummyDirtPadTiles(centerX: number, centerZ: number, originY: number?): { DummyPadTile }
+	local origin = finiteOr(originY, 0)
+	local cx = finiteOr(centerX, 0)
+	local cz = finiteOr(centerZ, 0)
+	local thickness = 0.40
+	local centerY = origin - thickness * 0.5
+	local function tile(
+		name: string,
+		kind: "Tan" | "Rim",
+		offsetX: number,
+		offsetZ: number,
+		sizeX: number,
+		sizeZ: number
+	): DummyPadTile
+		return {
+			name = name,
+			kind = kind,
+			centerX = cx + offsetX,
+			centerY = centerY,
+			centerZ = cz + offsetZ,
+			sizeX = sizeX,
+			sizeY = thickness,
+			sizeZ = sizeZ,
+			topY = origin,
+		}
+	end
+	return {
+		tile("PadInterior", "Tan", 0, 0, 14, 14),
+		tile("PadRimN", "Rim", 0, -8, 18, 2),
+		tile("PadRimS", "Rim", 0, 8, 18, 2),
+		tile("PadRimW", "Rim", -8, 0, 2, 14),
+		tile("PadRimE", "Rim", 8, 0, 2, 14),
 	}
 end
 
@@ -750,7 +848,7 @@ function LegoTerrainRules.computeDungeonPropPlacements(
 				table.insert(placements, {
 					kind = kinds[(i + side) % 4 + 1],
 					x = x,
-					y = map.originY - 0.08,
+					y = map.originY + LegoTerrainRules.BASE_GRASS_TOP_OFFSET,
 					z = z,
 					yawRad = side * i * 2.4,
 					scale = 0.85 + (i * 3 % 7) * 0.05,

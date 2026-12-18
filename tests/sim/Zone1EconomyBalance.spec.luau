@@ -122,7 +122,7 @@ return function(t: any)
 	t.test("keeps the Zone 1 balance sheets internally consistent", function()
 		local expected = {
 			DummyAutoRadiusStuds = 6,
-			DummyExitOffsetRightStuds = -10,
+			DummyExitOffsetRightStuds = -14,
 			DummyAutoAttackIntervalSec = 0.85,
 			CageCarryAutoReturnDelaySec = 2.5,
 			CageInventoryMaxSlots = 20,
