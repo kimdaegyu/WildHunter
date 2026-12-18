@@ -180,9 +180,9 @@ local function pinAttachmentToTop(ground: BasePart, name: string)
 	end
 end
 
--- Path strips occupy local X [-6, 6]. Keep the 18-stud pad on the dummy side of that lane.
+-- Leave a stud between the 20-stud rim and the radial path (local X [-6, 6]).
 local function dummyPadCenterX(lateral: number): number
-	local minCenter = 6 + 1 + 9
+	local minCenter = 6 + 1 + 10
 	if lateral >= minCenter then
 		return lateral
 	end
@@ -233,7 +233,6 @@ local function ensureDummyDirtPad(model: Model, lateral: number, dummyOffset: nu
 		previous:Destroy()
 	end
 	local spec = LegoTerrainRules.getLobbyLegoSpec(0)
-	local plate = LegoTerrainRules.computePlateElevation(0, true)
 	local pad = Instance.new("Model")
 	pad.Name = "DummyDirtPad"
 	local centerX = dummyPadCenterX(lateral)
@@ -241,17 +240,15 @@ local function ensureDummyDirtPad(model: Model, lateral: number, dummyOffset: nu
 	local dirt = rgbColor(spec.colors.dirt)
 	local rim = rgbColor(spec.colors.dirtRim)
 	local pieces = {
-		{ name = "PadCenter", size = Vector3.new(14, plate.thickness, 14), x = centerX, z = centerZ, color = dirt },
-		{ name = "PadRimWest", size = Vector3.new(2, plate.thickness, 18), x = centerX - 8, z = centerZ, color = rim },
-		{ name = "PadRimEast", size = Vector3.new(2, plate.thickness, 18), x = centerX + 8, z = centerZ, color = rim },
-		{ name = "PadRimNorth", size = Vector3.new(14, plate.thickness, 2), x = centerX, z = centerZ + 8, color = rim },
-		{ name = "PadRimSouth", size = Vector3.new(14, plate.thickness, 2), x = centerX, z = centerZ - 8, color = rim },
+		{ name = "PadRim", size = Vector3.new(20, 0.14, 20), top = -0.06, color = rim },
+		{ name = "PadTan", size = Vector3.new(16, 0.18, 16), top = -0.02, color = dirt },
+		{ name = "PadCenter", size = Vector3.new(12, 0.20, 12), top = 0, color = Color3.fromRGB(231, 191, 131) },
 	}
 	for _, piece in pieces do
 		local part = makePart({
 			name = piece.name,
 			size = piece.size,
-			cframe = CFrame.new(piece.x, plate.centerY, piece.z),
+			cframe = CFrame.new(centerX, piece.top - piece.size.Y / 2, centerZ),
 			color = piece.color,
 			material = Enum.Material.SmoothPlastic,
 			parent = pad,
@@ -1102,6 +1099,21 @@ end
 local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 	local portal = Instance.new("Model")
 	portal.Name = PORTAL_NAME
+	local prefabs = ServerStorage:FindFirstChild("Prefabs")
+	local env = prefabs and prefabs:FindFirstChild("Environment")
+	local template = env and env:FindFirstChild("Env_PortalAltar")
+	local hasAltar = template ~= nil and template:IsA("Model")
+	if template and template:IsA("Model") then
+		local altar = template:Clone()
+		altar:PivotTo(CFrame.new(0, groundY, 0))
+		altar.Parent = portal
+		-- The authored lobby shows the altar in Edit; only the interactive copy survives at runtime.
+		local map = Workspace:FindFirstChild("WildHunterLobbyMap")
+		local preview = map and map:FindFirstChild("PortalPreview")
+		if preview then
+			preview:Destroy()
+		end
+	end
 
 	-- Thickness stays 0.08. The bottom is held 0.08 above the accent walk plane so the dark disc
 	-- does not share a face with CenterPlaza (the same lip grass uses under every accent plate).
@@ -1109,7 +1121,7 @@ local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 	local pitCenterY = if legoMap then groundY + 0.08 + 0.04 else groundY + 0.2
 	local pit = makePart({
 		name = "PortalPit",
-		size = Vector3.new(pitThickness, PORTAL_RADIUS * 2.2, PORTAL_RADIUS * 2.2),
+		size = Vector3.new(pitThickness, PORTAL_RADIUS * 2, PORTAL_RADIUS * 2),
 		cframe = CFrame.new(0, pitCenterY, 0) * CFrame.Angles(0, 0, math.rad(90)),
 		color = PIT_COLOR,
 		material = Enum.Material.Slate,
@@ -1121,10 +1133,12 @@ local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 	local chord = 2 * PORTAL_RADIUS * math.sin(math.pi / PORTAL_SEGMENTS)
 	for index = 1, PORTAL_SEGMENTS do
 		local angle = (index - 1) * (2 * math.pi / PORTAL_SEGMENTS)
-		local position = Vector3.new(math.cos(angle) * PORTAL_RADIUS, groundY + 1.2, math.sin(angle) * PORTAL_RADIUS)
+		local radius = if hasAltar then PORTAL_RADIUS - 1.3 else PORTAL_RADIUS
+		local position =
+			Vector3.new(math.cos(angle) * radius, groundY + (if hasAltar then 0.22 else 1.2), math.sin(angle) * radius)
 		makePart({
 			name = "RingSegment",
-			size = Vector3.new(chord * 1.08, 2.2, 1.8),
+			size = if hasAltar then Vector3.new(chord, 0.12, 0.5) else Vector3.new(chord * 1.08, 2.2, 1.8),
 			cframe = CFrame.lookAt(position, Vector3.new(0, position.Y, 0)),
 			color = PORTAL_COLOR,
 			material = Enum.Material.Neon,

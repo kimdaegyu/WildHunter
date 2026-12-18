@@ -44,7 +44,7 @@ local C = {
 	SYNC_SEC = 0.5,
 	BOSS_HIT_RADIUS = 8,
 	ARENA_PERIMETER_SEGMENTS = 36,
-	ARENA_WALL_HEIGHT = 22,
+	ARENA_WALL_HEIGHT = 13,
 	DOOR_SEAL_OPEN_TRANSPARENCY = 0.92,
 	BARRIER_PREFAB_NAME = "Prop_BossArenaBarrier",
 	PART_ORDER = { "Tail" },
@@ -1342,7 +1342,87 @@ local function buildBoss(visual: FloorVisual, floorNumber: number)
 	end
 end
 
-local function buildBarrier(visual: FloorVisual)
+type IslandPalette = {
+	floor: Color3,
+	path: Color3,
+	wall: Color3,
+	water: Color3,
+	mountain: Color3,
+	volcanic: boolean,
+	green: boolean,
+	studs: string,
+	waves: string,
+}
+
+function Present.islandPalette(
+	layout: DungeonLayoutRules.FloorLayout,
+	cfg: DungeonTableLoader.FloorConfig?
+): IslandPalette
+	local biome = EnvironmentRules.resolveBiomeId(layout.floor)
+	local function rgb(hex: string?, fallback: string): Color3
+		local color =
+			LegoTerrainRules.parseHexColor(hex, LegoTerrainRules.parseHexColor(fallback, { r = 0, g = 0, b = 0 }))
+		return Color3.fromRGB(color.r, color.g, color.b)
+	end
+	local studs, waves = "rbxassetid://76344608851675", "rbxassetid://112673744194176"
+	for _, row in TableData.rows("ConstDataSheet") do
+		if LegoTerrainRules.isValidAssetUri(row.Value) then
+			if row.Key == "LegoStudTextureId" then
+				studs = row.Value
+			elseif row.Key == "CartoonWaterTextureId" then
+				waves = row.Value
+			end
+		end
+	end
+	return {
+		floor = rgb(cfg and cfg.floorColorHex, "#49BA4E"),
+		path = rgb(cfg and cfg.pathAccentColorHex, "#C79B68"),
+		wall = rgb(cfg and cfg.wallColorHex, "#A9B4C2"),
+		water = rgb(cfg and cfg.waterColorHex, "#38C6F4"),
+		mountain = rgb(cfg and cfg.mountainColorHex, "#3EA654"),
+		volcanic = biome == "VolcanicDepths",
+		green = biome == "ForestCavern" or biome == "MossyMire",
+		studs = studs,
+		waves = waves,
+	}
+end
+
+function Present.tileFace(part: BasePart, face: Enum.NormalId, id: string, water: boolean?)
+	local tile = if water then LegoTerrainRules.DEFAULT_WATER_TILE_STUDS else LegoTerrainRules.DEFAULT_STUD_TILE_STUDS
+	local texture = Instance.new("Texture")
+	if water then
+		-- Keep huge water textures behind the solid island at oblique camera angles.
+		part.Transparency = math.max(0.01, part.Transparency)
+		texture.ZIndex = 0
+	end
+	texture.Name = if water then "CartoonWater" else "LegoStuds"
+	texture.Face = face
+	texture.Texture = id
+	texture.StudsPerTileU = tile
+	texture.StudsPerTileV = tile
+	texture.Color3 = part.Color
+	texture.Parent = part
+end
+
+function Present.brick(
+	parent: Model,
+	name: string,
+	cf: CFrame,
+	size: Vector3,
+	color: Color3,
+	palette: IslandPalette
+): Part
+	local part = makePart(name, size, cf, color, parent, true)
+	part.CanQuery = true
+	for _, face in
+		{ Enum.NormalId.Top, Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left, Enum.NormalId.Right }
+	do
+		Present.tileFace(part, face, palette.studs)
+	end
+	return part
+end
+
+local function buildBarrier(visual: FloorVisual, palette: IslandPalette, scenery: Model)
 	local layout = visual.layout
 	local center = layout.bossArenaCenter
 	local segments = DungeonLayoutRules.computeArenaPerimeter(layout, C.ARENA_PERIMETER_SEGMENTS, C.ARENA_WALL_HEIGHT)
@@ -1364,29 +1444,48 @@ local function buildBarrier(visual: FloorVisual)
 		prefab.Parent = visual.model
 	end
 	local hasPrefab = prefab ~= nil
+	local wallIndex = 0
 	for _, segment in segments do
 		local placed = CFrame.lookAt(
 			Vector3.new(segment.center.x, segment.center.y, segment.center.z),
 			Vector3.new(center.x, segment.center.y, center.z)
 		)
 		if segment.kind == "Wall" then
-			local wall = makePart(
+			wallIndex += 1
+			local wall = Present.brick(
+				scenery,
 				segment.name,
-				Vector3.new(segment.sizeX, segment.sizeY, segment.sizeZ),
 				placed,
-				C.STONE_COLOR,
-				visual.model,
-				true,
-				Enum.Material.Rock
+				Vector3.new(segment.sizeX, segment.sizeY, segment.sizeZ),
+				palette.wall,
+				palette
 			)
-			wall.Transparency = 0
-			wall.CanQuery = false
 			table.insert(visual.arenaWallParts, wall)
+			if wallIndex % 2 == 0 then
+				Present.brick(
+					scenery,
+					"ArenaBattlement",
+					placed * CFrame.new(0, segment.sizeY / 2 + 1, 0),
+					Vector3.new(segment.sizeX * 0.65, 2, segment.sizeZ + 0.6),
+					palette.wall:Lerp(Color3.new(1, 1, 1), 0.18),
+					palette
+				)
+			end
+			local extension = makePart(
+				"ArenaSafety",
+				Vector3.new(segment.sizeX, 24, segment.sizeZ),
+				placed * CFrame.new(0, segment.sizeY / 2 + 12, 0),
+				palette.wall,
+				visual.model,
+				true
+			)
+			extension.Transparency = 1
+			extension.CastShadow = false
 		else
 			local seal = makePart(
 				segment.name,
-				Vector3.new(segment.sizeX, segment.sizeY, segment.sizeZ),
-				placed,
+				Vector3.new(segment.sizeX, 24, segment.sizeZ),
+				placed * CFrame.new(0, (24 - segment.sizeY) / 2, 0),
 				C.CYAN,
 				visual.model,
 				false
@@ -1559,6 +1658,24 @@ local function landmarkModel(prefabName: string, pivot: CFrame, parent: Instance
 	return model
 end
 
+function Present.buildBossGates(visual: FloorVisual, tutorial: boolean, scenery: Model)
+	for _, doorway in visual.layout.bossDoorways do
+		local center = Vector3.new(doorway.center.x, visual.layout.originY, doorway.center.z)
+		local outward = Vector3.new(math.cos(doorway.angleRad), 0, math.sin(doorway.angleRad))
+		local gate = landmarkModel("Prop_BossEntranceGate", CFrame.lookAt(center, center + outward), scenery)
+		if doorway.id ~= "South" then
+			gate.Name = "Prop_BossEntranceGate_" .. doorway.id
+		elseif not tutorial then
+			local host = firstBasePart(gate)
+			if host then
+				visual.gateStatusLabel =
+					attachStudBillboard(host, "BossGateStatus", 14, 3, LocalizationKeys.Boss_Gate_StatusReady)
+				trackGateSignGui(visual, visual.gateStatusLabel)
+			end
+		end
+	end
+end
+
 local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 	local layout = visual.layout
 	local deckY = layout.originY
@@ -1694,36 +1811,6 @@ local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 			true
 		)
 	end
-	local gatePos = layout.bossGatePos
-	local bossGate = landmarkModel("Prop_BossEntranceGate", CFrame.new(gatePos.x, gatePos.y, gatePos.z), parent)
-	local gateHost = firstBasePart(bossGate)
-	if gateHost ~= nil then
-		visual.gateStatusLabel =
-			attachStudBillboard(gateHost, "BossGateStatus", 14, 3, LocalizationKeys.Boss_Gate_StatusReady)
-		trackGateSignGui(visual, visual.gateStatusLabel)
-	end
-
-	for _, doorway in layout.bossDoorways do
-		if doorway.id ~= "South" then
-			local outX = math.cos(doorway.angleRad)
-			local outZ = math.sin(doorway.angleRad)
-			local archPos = Vector3.new(doorway.center.x + outX * 2, deckY, doorway.center.z + outZ * 2)
-			local sideArch = landmarkModel(
-				"Prop_BossEntranceGate",
-				CFrame.lookAt(archPos, archPos + Vector3.new(outX, 0, outZ)),
-				parent
-			)
-			sideArch.Name = "Prop_BossEntranceGate_" .. doorway.id
-			for _, descendant in sideArch:GetDescendants() do
-				if descendant:IsA("BasePart") then
-					descendant.CanCollide = false
-					descendant.CanQuery = false
-					descendant.CanTouch = false
-				end
-			end
-		end
-	end
-
 	local signPos = layout.bossInfoSignPos
 	local signOrigin = Vector3.new(signPos.x, deckY + 4.2, signPos.z)
 	local sign = makePart(
@@ -1770,83 +1857,142 @@ local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 	Present.buildBuffShrine(visual)
 end
 
+function Present.placeEnvironment(model: Model, name: string, pivot: CFrame, palette: IslandPalette, scale: number?)
+	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local folder = prefabs and prefabs:FindFirstChild("Environment")
+	local source = folder and folder:FindFirstChild(name)
+	if not source or not source:IsA("Model") then
+		return
+	end
+	local clone = source:Clone()
+	if scale then
+		clone:ScaleTo(clone:GetScale() * scale)
+	end
+	clone:PivotTo(pivot)
+	for _, mesh in clone:GetDescendants() do
+		if mesh:IsA("MeshPart") then
+			local kind = mesh:GetAttribute("MountainPartKind")
+			if kind == "Hill" then
+				mesh.Color = palette.mountain
+			elseif kind == "Canopy" or kind == "Moss" then
+				mesh.Color = if palette.volcanic
+					then Color3.fromRGB(54, 54, 36)
+					else palette.mountain:Lerp(Color3.new(), 0.22)
+			elseif kind == "Rock" or kind == "Boulder" then
+				mesh.Color = palette.wall:Lerp(palette.mountain, if kind == "Rock" then 0.22 else 0.4)
+			elseif kind == "Snow" and palette.volcanic then
+				mesh.Color = Color3.fromRGB(217, 91, 38)
+				mesh.Material = Enum.Material.Neon
+			end
+		end
+	end
+	clone.Parent = model
+end
+
+function Present.buildCoast(
+	model: Model,
+	originY: number,
+	walls: { LegoTerrainRules.LegoWallBlock },
+	palette: IslandPalette,
+	ring: string
+)
+	local surface = LegoTerrainRules.dungeonSurface(originY, "Water")
+	local water = Instance.new("Model")
+	water.Name = "WaterPlane"
+	local spans = LegoTerrainRules.waterTileSpans()
+	for _, x in spans do
+		for _, z in spans do
+			local tile = makePart(
+				"WaterTile",
+				Vector3.new(x.size, surface.thickness, z.size),
+				CFrame.new(x.center, surface.centerY, z.center),
+				palette.water,
+				water,
+				false
+			)
+			tile.CastShadow = false
+			if palette.volcanic then
+				tile.Material = Enum.Material.Neon
+				tile.Transparency = 0.35
+			end
+			Present.tileFace(tile, Enum.NormalId.Top, palette.waves, true)
+		end
+	end
+	water.Parent = model
+	Present.placeEnvironment(model, ring, CFrame.new(0, originY, 0), palette)
+
+	local segment = 0
+	for _, wall in walls do
+		local cf = CFrame.new(wall.centerX, wall.centerY, wall.centerZ) * CFrame.Angles(0, wall.yawRad, 0)
+		local size = Vector3.new(wall.sizeX, wall.sizeY, wall.sizeZ)
+		if wall.isSafetyBarrier then
+			local safety = makePart(wall.name, size, cf, palette.wall, model, true)
+			safety.CanQuery = true
+			safety.Transparency = 1
+			safety.CastShadow = false
+			continue
+		end
+		Present.brick(model, wall.name, cf, size, palette.wall, palette)
+		local top = wall.centerY + wall.sizeY / 2
+		local height = originY + 3.2 - top
+		local count = math.ceil(wall.sizeX / 18)
+		local width = wall.sizeX / count
+		for i = 1, count do
+			segment += 1
+			local offset = (i - (count + 1) / 2) * width
+			local cap = cf * CFrame.new(offset, (wall.sizeY + height) / 2, 0)
+			local color = if palette.green and segment % 5 == 0
+				then Color3.fromRGB(76, 172, 72)
+				else palette.wall:Lerp(Color3.new(1, 1, 1), 0.15)
+			Present.brick(model, "LegoWallCourse", cap, Vector3.new(width, height, wall.sizeZ - 0.2), color, palette)
+			-- Keep the middle of each foundation clear for a lantern base at +3.2.
+			if segment % 2 == 0 and width >= 5 then
+				local side = if offset > 0 then 1 else -1
+				Present.brick(
+					model,
+					"LegoWallMerlon",
+					cap * CFrame.new(side * width * 0.32, height / 2 + 0.6, 0),
+					Vector3.new(width * 0.32, 1.2, wall.sizeZ),
+					palette.wall,
+					palette
+				)
+			end
+		end
+	end
+	for _, spot in LegoTerrainRules.computeWallLanternPositions(walls) do
+		Present.placeEnvironment(
+			model,
+			"Env_LegoLanternPost",
+			CFrame.new(spot.x, spot.y, spot.z) * CFrame.Angles(0, spot.yawRad, 0),
+			palette
+		)
+	end
+end
+
 function Present.buildLegoIsland(
 	model: Model,
 	layout: DungeonLayoutRules.FloorLayout,
-	floorCfg: DungeonTableLoader.FloorConfig?
+	palette: IslandPalette,
+	variant: string?
 )
 	local originY = layout.originY
-	local variant = if floorCfg ~= nil then floorCfg.layoutVariant else "Classic"
 	local map = LegoTerrainRules.computeDungeonWalkableMap(layout, variant)
-	local forest = {
-		floor = "#49BA4E",
-		path = "#C79B68",
-		wall = "#A9B4C2",
-		water = "#38C6F4",
-		mountain = "#3EA654",
+	Present.buildCoast(model, originY, map.waterWalls, palette, "LowPoly_MountainRing_500")
+	local names = {
+		PineTreeA = "Env_PineTree_A",
+		PineTreeB = "Env_PineTree_B",
+		BoulderA = "Env_BoulderCluster_A",
+		BoulderB = "Env_BoulderCluster_B",
 	}
-	local function rgb(hex: string, fallbackHex: string): Color3
-		local parsed =
-			LegoTerrainRules.parseHexColor(hex, LegoTerrainRules.parseHexColor(fallbackHex, { r = 0, g = 0, b = 0 }))
-		return Color3.fromRGB(parsed.r, parsed.g, parsed.b)
+	for _, prop in LegoTerrainRules.computeDungeonPropPlacements(layout, map) do
+		Present.placeEnvironment(
+			model,
+			names[prop.kind],
+			CFrame.new(prop.x, prop.y, prop.z) * CFrame.Angles(0, prop.yawRad, 0),
+			palette,
+			prop.scale
+		)
 	end
-	local floorHex = if floorCfg ~= nil then floorCfg.floorColorHex else forest.floor
-	local pathHex = if floorCfg ~= nil then floorCfg.pathAccentColorHex else forest.path
-	local wallHex = if floorCfg ~= nil then floorCfg.wallColorHex else forest.wall
-	local waterHex = if floorCfg ~= nil then floorCfg.waterColorHex else forest.water
-	local mountainHex = if floorCfg ~= nil then floorCfg.mountainColorHex else forest.mountain
-	local floorColor = rgb(floorHex, forest.floor)
-	local pathColor = rgb(pathHex, forest.path)
-	local wallColor = rgb(wallHex, forest.wall)
-	local waterColor = rgb(waterHex, forest.water)
-	local mountainColor = rgb(mountainHex, forest.mountain)
-
-	local function constText(key: string, fallback: string): string
-		for _, row in TableData.rows("ConstDataSheet") do
-			if row.Key == key and type(row.Value) == "string" and row.Value ~= "" then
-				return row.Value
-			end
-		end
-		return fallback
-	end
-	local studTextureId = constText("LegoStudTextureId", "rbxassetid://76344608851675")
-	local waterTextureId = constText("CartoonWaterTextureId", "rbxassetid://112673744194176")
-
-	local function applyTopTexture(part: BasePart, textureId: string, tile: number)
-		if not LegoTerrainRules.isValidAssetUri(textureId) then
-			part.TopSurface = Enum.SurfaceType.Studs
-			return
-		end
-		local texture = Instance.new("Texture")
-		texture.Name = if tile >= 20 then "CartoonWater" else "LegoStuds"
-		texture.Face = Enum.NormalId.Top
-		texture.Texture = textureId
-		texture.StudsPerTileU = tile
-		texture.StudsPerTileV = tile
-		texture.Color3 = part.Color
-		texture.Parent = part
-	end
-
-	local waterSurface = LegoTerrainRules.dungeonSurface(originY, "Water")
-	local waterKey = string.upper(waterHex)
-	local lava = waterKey == "#F06424" or waterKey == "F06424"
-	local water = makePart(
-		"WaterPlane",
-		Vector3.new(
-			LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE,
-			waterSurface.thickness,
-			LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE
-		),
-		CFrame.new(0, waterSurface.centerY, 0),
-		waterColor,
-		model,
-		false,
-		if lava then Enum.Material.Neon else Enum.Material.SmoothPlastic
-	)
-	water.CanCollide = false
-	water.CanQuery = false
-	water.Transparency = if lava then 0.35 else 0
-	applyTopTexture(water, waterTextureId, LegoTerrainRules.DEFAULT_WATER_TILE_STUDS)
 
 	for _, block in map.rects do
 		local island = block.kind == "CenterLane" or block.kind == "LeftLane" or block.kind == "RightLane"
@@ -1857,14 +2003,14 @@ function Present.buildLegoIsland(
 			block.id,
 			Vector3.new(spanX, surface.thickness, spanZ),
 			CFrame.new((block.minX + block.maxX) * 0.5, surface.centerY, (block.minZ + block.maxZ) * 0.5),
-			if island then floorColor else pathColor,
+			if island then palette.floor else palette.path,
 			model,
 			true,
 			Enum.Material.SmoothPlastic
 		)
 		plate.CanQuery = true
 		plate.CanCollide = true
-		applyTopTexture(plate, studTextureId, LegoTerrainRules.DEFAULT_STUD_TILE_STUDS)
+		Present.tileFace(plate, Enum.NormalId.Top, palette.studs)
 	end
 
 	local accent = LegoTerrainRules.dungeonSurface(originY, "Accent")
@@ -1872,7 +2018,7 @@ function Present.buildLegoIsland(
 		"BossArenaPlate",
 		Vector3.new(map.bossArenaCenterX, accent.centerY, map.bossArenaCenterZ),
 		map.bossArenaRadius,
-		pathColor,
+		palette.path,
 		model,
 		accent.thickness,
 		true
@@ -1880,62 +2026,24 @@ function Present.buildLegoIsland(
 	arena.CanQuery = true
 	arena.CanCollide = true
 	arena.Material = Enum.Material.SmoothPlastic
-	applyTopTexture(arena, studTextureId, LegoTerrainRules.DEFAULT_STUD_TILE_STUDS)
-
-	for _, wall in map.waterWalls do
-		local yaw = if wall.yawRad == wall.yawRad then wall.yawRad else 0
-		local part = makePart(
-			wall.name,
-			Vector3.new(wall.sizeX, wall.sizeY, wall.sizeZ),
-			CFrame.new(wall.centerX, wall.centerY, wall.centerZ) * CFrame.Angles(0, yaw, 0),
-			wallColor,
-			model,
-			true,
-			Enum.Material.SmoothPlastic
-		)
-		part.CanQuery = true
-		part.CanCollide = true
-		if wall.isSafetyBarrier then
-			part.Transparency = 1
-			part.CastShadow = false
-		end
-	end
-
-	local storage = game:GetService("ServerStorage")
-	local prefabs = storage:FindFirstChild("Prefabs")
-	local maps = if prefabs ~= nil then prefabs:FindFirstChild("Maps") else nil
-	local template = if maps ~= nil then maps:FindFirstChild("MountainRing_500") else nil
-	if template ~= nil and template:IsA("Model") then
-		local clone = template:Clone()
-		clone.Name = "MountainRing"
-		clone:PivotTo(CFrame.new(0, originY, 0))
-		for _, descendant in clone:GetDescendants() do
-			if descendant:IsA("BasePart") then
-				descendant.Anchored = true
-				descendant.CanCollide = false
-				descendant.CanQuery = false
-				descendant.CastShadow = false
-				if descendant:GetAttribute("MountainPartKind") == "Hill" then
-					descendant.Color = mountainColor
-				end
-			end
-		end
-		clone.Parent = model
-	end
+	Present.tileFace(arena, Enum.NormalId.Right, palette.studs)
 end
 
-function Present.buildTutorialMap(model: Model, layout: DungeonLayoutRules.FloorLayout)
+function Present.buildTutorialLegoMap(model: Model, layout: DungeonLayoutRules.FloorLayout, palette: IslandPalette)
 	local originY = layout.originY
-	local grassColor = Color3.fromRGB(73, 186, 78)
-	local stoneColor = Color3.fromRGB(150, 144, 136)
-	local pathColor = Color3.fromRGB(199, 155, 104)
-	local wallColor = Color3.fromRGB(169, 180, 194)
-	local grassTopY = originY - 0.08
+	Present.buildCoast(
+		model,
+		originY,
+		LegoTerrainRules.computeTutorialWalls(layout),
+		palette,
+		"LowPoly_MountainRing_200"
+	)
+	local island = LegoTerrainRules.dungeonSurface(originY, "Island")
 	local grass = makePart(
 		"TutorialGrass",
-		Vector3.new(204, 1, 204),
-		CFrame.new(0, grassTopY - 0.5, 0),
-		grassColor,
+		Vector3.new(layout.sizeStuds, island.thickness, layout.sizeStuds),
+		CFrame.new(0, island.centerY, 0),
+		palette.floor,
 		model,
 		true,
 		Enum.Material.SmoothPlastic
@@ -1943,143 +2051,69 @@ function Present.buildTutorialMap(model: Model, layout: DungeonLayoutRules.Floor
 	grass.CanCollide = true
 	grass.CanQuery = true
 
-	local function studTextureId(): string
-		for _, row in TableData.rows("ConstDataSheet") do
-			if row.Key == "LegoStudTextureId" and type(row.Value) == "string" and row.Value ~= "" then
-				return row.Value
-			end
-		end
-		return "rbxassetid://76344608851675"
-	end
-
-	local function applyStuds(part: BasePart, tile: number)
-		local textureId = studTextureId()
-		if not LegoTerrainRules.isValidAssetUri(textureId) then
-			part.TopSurface = Enum.SurfaceType.Studs
-			return
-		end
-		local texture = Instance.new("Texture")
-		texture.Name = "LegoStuds"
-		texture.Face = Enum.NormalId.Top
-		texture.Texture = textureId
-		texture.StudsPerTileU = tile
-		texture.StudsPerTileV = tile
-		texture.Color3 = part.Color
-		texture.Parent = part
-	end
-
-	applyStuds(grass, 2)
-
-	local accentCenterY = originY - 0.1
+	Present.tileFace(grass, Enum.NormalId.Top, palette.studs)
+	local accent = LegoTerrainRules.dungeonSurface(originY, "Accent")
 	local arena = makeDisc(
 		"BossArenaPlate",
-		Vector3.new(layout.bossArenaCenter.x, accentCenterY, layout.bossArenaCenter.z),
+		Vector3.new(layout.bossArenaCenter.x, accent.centerY, layout.bossArenaCenter.z),
 		layout.bossArenaRadius,
-		stoneColor,
+		palette.wall,
 		model,
-		0.2,
+		accent.thickness,
 		true
 	)
 	arena.CanCollide = true
 	arena.CanQuery = true
 	arena.Material = Enum.Material.SmoothPlastic
-	applyStuds(arena, 2)
+	Present.tileFace(arena, Enum.NormalId.Right, palette.studs)
 
+	local startZ = layout.bossGatePos.z
+	local endZ = layout.dungeonEntrance.z - 7
 	local path = makePart(
 		"SouthApproach",
-		Vector3.new(16, 0.2, 36),
-		CFrame.new(0, accentCenterY, 54),
-		pathColor,
+		Vector3.new(16, accent.thickness, endZ - startZ),
+		CFrame.new(0, accent.centerY, (startZ + endZ) / 2),
+		palette.path,
 		model,
 		true,
 		Enum.Material.SmoothPlastic
 	)
 	path.CanQuery = true
-	applyStuds(path, 2)
+	Present.tileFace(path, Enum.NormalId.Top, palette.studs)
 	local pad = makePart(
 		"TutorialSpawnPad",
-		Vector3.new(14, 0.2, 14),
-		CFrame.new(layout.dungeonEntrance.x, accentCenterY, layout.dungeonEntrance.z),
-		pathColor,
+		Vector3.new(14, accent.thickness, 14),
+		CFrame.new(layout.dungeonEntrance.x, accent.centerY, layout.dungeonEntrance.z),
+		palette.path,
 		model,
 		true,
 		Enum.Material.SmoothPlastic
 	)
 	pad.CanQuery = true
-	applyStuds(pad, 2)
-
-	local heights = { 3.2, 4.2, 5.0 }
-	local function steppedEdge(name: string, alongX: boolean, fixed: number, from: number, to: number)
-		local span = to - from
-		local cursor = 0
-		local index = 0
-		while cursor < span - 7.99 do
-			local piece = math.min(12, span - cursor)
-			if piece < 8 then
-				break
-			end
-			index += 1
-			local height = heights[(index * 7) % 3 + 1]
-			local along = from + cursor + piece * 0.5
-			local center = if alongX
-				then Vector3.new(along, originY - 2.5 + height * 0.5, fixed)
-				else Vector3.new(fixed, originY - 2.5 + height * 0.5, along)
-			local size = if alongX then Vector3.new(piece, height, 2.6) else Vector3.new(2.6, height, piece)
-			local brick = makePart(
-				string.format("%s_%03d", name, index),
-				size,
-				CFrame.new(center),
-				wallColor,
-				model,
-				true,
-				Enum.Material.SmoothPlastic
-			)
-			brick.CanQuery = true
-			cursor += piece
+	Present.tileFace(pad, Enum.NormalId.Top, palette.studs)
+	for _, side in { -1, 1 } do
+		for _, z in { -85, 84 } do
+			local tree = if side == 1 then "Env_PineTree_A" else "Env_PineTree_B"
+			local rock = if z > 0 then "Env_BoulderCluster_A" else "Env_BoulderCluster_B"
+			Present.placeEnvironment(model, tree, CFrame.new(side * 86, island.topY, z), palette)
+			Present.placeEnvironment(model, rock, CFrame.new(side * 75, island.topY, z), palette)
 		end
 	end
+end
 
-	local inset = 96.6
-	steppedEdge("LegoWallNorth", true, -inset, -inset, inset)
-	steppedEdge("LegoWallSouth", true, inset, -inset, inset)
-	steppedEdge("LegoWallEast", false, inset, -inset, inset)
-	steppedEdge("LegoWallWest", false, -inset, -inset, inset)
-
-	local function safetyWall(name: string, position: Vector3, size: Vector3)
-		local wall = makePart(name, size, CFrame.new(position), wallColor, model, true, Enum.Material.SmoothPlastic)
-		wall.Transparency = 1
-		wall.CastShadow = false
-		wall.CanCollide = true
-		wall.CanQuery = true
+function Present.runeFrame(model: Model, name: string, center: CFrame, width: number, depth: number, color: Color3)
+	local frame = Instance.new("Model")
+	frame.Name = name
+	local function edge(size: Vector3, offset: CFrame)
+		local line = makePart("Rune", size, center * offset, color, frame, false, Enum.Material.Neon)
+		line.Transparency = 0.45
+		line.CastShadow = false
 	end
-
-	local safetyY = originY + 15
-	safetyWall("SafetyNorth", Vector3.new(0, safetyY, -100), Vector3.new(204, 30, 2))
-	safetyWall("SafetySouth", Vector3.new(0, safetyY, 100), Vector3.new(204, 30, 2))
-	safetyWall("SafetyEast", Vector3.new(100, safetyY, 0), Vector3.new(2, 30, 204))
-	safetyWall("SafetyWest", Vector3.new(-100, safetyY, 0), Vector3.new(2, 30, 204))
-
-	local storage = game:GetService("ServerStorage")
-	local prefabs = storage:FindFirstChild("Prefabs")
-	local maps = if prefabs ~= nil then prefabs:FindFirstChild("Maps") else nil
-	local template = if maps ~= nil then maps:FindFirstChild("MountainRing_200") else nil
-	if template ~= nil and template:IsA("Model") then
-		local clone = template:Clone()
-		clone.Name = "MountainRing"
-		clone:PivotTo(CFrame.new(0, originY, 0))
-		for _, descendant in clone:GetDescendants() do
-			if descendant:IsA("BasePart") then
-				descendant.Anchored = true
-				descendant.CanCollide = false
-				descendant.CanQuery = false
-				descendant.CastShadow = false
-				if descendant:GetAttribute("MountainPartKind") == "Hill" then
-					descendant.Color = Color3.fromRGB(62, 166, 84)
-				end
-			end
-		end
-		clone.Parent = model
+	for _, sign in { -1, 1 } do
+		edge(Vector3.new(width, 0.08, 0.5), CFrame.new(0, 0, sign * (depth / 2 - 0.25)))
+		edge(Vector3.new(0.5, 0.08, depth - 1), CFrame.new(sign * (width / 2 - 0.25), 0, 0))
 	end
+	frame.Parent = model
 end
 
 local function buildFloor(ownerUserId: number): FloorVisual?
@@ -2102,8 +2136,15 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	local hasLegoMap = true
 	model:SetAttribute("HasLegoMap", hasLegoMap)
 	local tutorial = runtime.isTutorial == true
+	local loaded = dungeonData
+	local cfg = if loaded and not tutorial then loaded.floorsByNumber[runtime.floor] else nil
+	local palette = Present.islandPalette(layout, cfg)
+	local scenery = Instance.new("Model")
+	scenery.Name = "LegoEnvironment"
+	scenery:SetAttribute("EnvironmentOriginY", layout.originY)
+	scenery:AddTag("WildHunterEnvironment")
 	if tutorial then
-		Present.buildTutorialMap(model, layout)
+		Present.buildTutorialLegoMap(scenery, layout, palette)
 	else
 		if not hasLegoMap then
 			local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
@@ -2144,29 +2185,26 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 				)
 			end
 		end
-		local loaded = dungeonData
-		local paletteCfg = if loaded ~= nil then loaded.floorsByNumber[runtime.floor] else nil
-		Present.buildLegoIsland(model, layout, paletteCfg)
-		makePart(
+		Present.buildLegoIsland(scenery, layout, palette, cfg and cfg.layoutVariant)
+		Present.runeFrame(
+			scenery,
 			"DungeonEntrancePad",
-			Vector3.new(14, 0.35, 14),
-			CFrame.new(layout.dungeonEntrance.x, layout.originY + 0.25, layout.dungeonEntrance.z),
-			C.EMERALD,
-			model,
-			false,
-			Enum.Material.Neon
+			CFrame.new(layout.dungeonEntrance.x, layout.originY, layout.dungeonEntrance.z),
+			14,
+			14,
+			C.EMERALD
 		)
-		makePart(
+		Present.runeFrame(
+			scenery,
 			"BossEntranceGate",
-			Vector3.new(16, 0.4, 10),
-			CFrame.new(layout.bossEntrance.x, layout.originY + 0.3, layout.bossEntrance.z),
-			C.AMBER,
-			model,
-			false,
-			Enum.Material.Neon
+			CFrame.new(layout.bossEntrance.x, layout.originY, layout.bossEntrance.z),
+			16,
+			10,
+			C.AMBER
 		)
 	end
 
+	scenery.Parent = model
 	local visual: FloorVisual = {
 		model = model,
 		ownerUserId = ownerUserId,
@@ -2226,7 +2264,8 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		shrinePrompt = nil,
 		shrineLabel = nil,
 	}
-	buildBarrier(visual)
+	buildBarrier(visual, palette, scenery)
+	Present.buildBossGates(visual, tutorial, scenery)
 	buildBoss(visual, runtime.floor)
 	if not tutorial then
 		buildZoneLandmarks(visual, hasTerrainFloor or hasLegoMap)

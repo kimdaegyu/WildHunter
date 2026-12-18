@@ -4,6 +4,7 @@ local fs = require("@lune/fs")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
 local LegoTerrainRules = require("../../src/ReplicatedStorage/Shared/Rules/LegoTerrainRules")
+local TutorialRules = require("../../src/ReplicatedStorage/Shared/Rules/TutorialRules")
 
 return function(t: any)
 	local assert = t.assert
@@ -89,24 +90,25 @@ return function(t: any)
 	t.test("lobby mountain ring starts outside the 12-plot back wall", function()
 		local spec = LegoTerrainRules.getLobbyLegoSpec(0)
 		assert.truthy(spec.mountainInnerRadius > 240)
-		assert.equal(spec.mountainInnerRadius, 258)
-		assert.equal(spec.mountainOuterRadius, 355)
+		assert.equal(spec.mountainInnerRadius, 288)
+		assert.equal(spec.mountainOuterRadius, 586)
 		assert.truthy(spec.mountainOuterRadius > spec.mountainInnerRadius)
-		assert.equal(spec.worldSize, 500)
+		assert.equal(spec.worldSize, 520)
 		assert.equal(spec.plazaRadius, 75)
 		assert.equal(spec.pathWidth, 12)
 		assert.equal(spec.dummyPadRadius, 10)
-		assert.equal(spec.studTileSizeStuds, 8)
-		assert.equal(spec.grassTopY, -0.08)
+		assert.equal(spec.studTileSizeStuds, 4)
+		assert.equal(spec.grassTopY, -0.10)
+		assert.equal(spec.grassThickness, 2.6)
 		assert.equal(spec.accentTopY, 0)
-		assert.equal(spec.accentThickness, 0.2)
+		assert.equal(spec.accentThickness, 0.4)
 		assert.equal(spec.colors.grass.r, 72)
 		assert.equal(spec.colors.grass.g, 186)
 		assert.equal(spec.colors.grass.b, 74)
 		assert.equal(spec.colors.dirt.r, 188)
 		assert.equal(spec.colors.dirtRim.g, 108)
 		assert.equal(spec.colors.mountainRock.b, 168)
-		assert.equal(LegoTerrainRules.DEFAULT_STUD_TILE_STUDS, 8)
+		assert.equal(LegoTerrainRules.DEFAULT_STUD_TILE_STUDS, 4)
 		assert.equal(LegoTerrainRules.DEFAULT_WATER_TILE_STUDS, 24)
 
 		local shifted = LegoTerrainRules.getLobbyLegoSpec(nil)
@@ -145,13 +147,42 @@ return function(t: any)
 		assert.near(water.topY, -502.2)
 		assert.equal(water.thickness, 0.5)
 		assert.near(water.centerY, -502.45)
-		assert.equal(LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE, 560)
+		assert.equal(LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE, 2200)
 
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant(nil), "Classic")
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant(""), "Classic")
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant("Nope"), "Classic")
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant(" WideCenter "), "WideCenter")
 		assert.equal(LegoTerrainRules.normalizeLayoutVariant("TwinBridge"), "TwinBridge")
+	end)
+
+	t.test("water tiles fit engine limits and join at a full repeat across both axes", function()
+		local spans = LegoTerrainRules.waterTileSpans()
+		local edge = -1100
+		for i, span in spans do
+			assert.truthy(span.size > 0 and span.size <= 2048)
+			assert.near(span.center - span.size / 2, edge)
+			edge += span.size
+			if i < #spans then
+				assert.equal(span.size % 24, 0)
+			end
+		end
+		assert.near(edge, 1100)
+	end)
+
+	t.test("tutorial walls protect the four square edges without crossing the boss approach", function()
+		local walls = LegoTerrainRules.computeTutorialWalls(TutorialRules.toFloorLayout(-500))
+		local barriers = 0
+		for _, wall in walls do
+			assert.near(math.max(math.abs(wall.centerX), math.abs(wall.centerZ)), 99.9)
+			if wall.isSafetyBarrier then
+				barriers += 1
+				assert.equal(wall.sizeX, 200)
+				assert.equal(wall.sizeY, 30)
+			end
+		end
+		assert.equal(barriers, 4)
+		assert.truthy(#LegoTerrainRules.computeWallLanternPositions(walls) > 0)
 	end)
 
 	local VARIANTS = { "Classic", "NarrowCenter", "WideCenter", "TwinBridge", "PinchedGate" }
@@ -230,7 +261,7 @@ return function(t: any)
 					heights[wall.sizeY] = true
 					assert.truthy(wall.sizeY == 3.2 or wall.sizeY == 4.2 or wall.sizeY == 5.0)
 					assert.near(wall.centerY - wall.sizeY * 0.5, map.originY - 2.5)
-					assert.truthy(wall.sizeX >= 8 and wall.sizeX <= 12)
+					assert.truthy(wall.sizeX > 0 and wall.sizeX <= 36)
 					local covered = false
 					for _, barrier in map.waterWalls do
 						if LegoTerrainRules.wallBarrierCovers(barrier, wall) then
@@ -241,7 +272,7 @@ return function(t: any)
 					assert.truthy(covered, wall.name)
 				end
 			end
-			assert.truthy(visible > 0)
+			assert.truthy(visible > 0 and visible <= 180)
 			local distinct = 0
 			for _ in heights do
 				distinct += 1
@@ -251,6 +282,109 @@ return function(t: any)
 				LegoTerrainRules.estimateDungeonInstanceParts(map) <= LegoTerrainRules.DUNGEON_PART_BUDGET,
 				string.format("%s parts %d", variant, LegoTerrainRules.estimateDungeonInstanceParts(map))
 			)
+		end)
+
+		t.test(variant .. " every safety run has continuous masonry including side coasts and canals", function()
+			local map = LegoTerrainRules.computeDungeonWalkableMap(standardLayout(-500), variant)
+			local function covered(x: number, z: number, safety: boolean)
+				for _, w in map.waterWalls do
+					if w.isSafetyBarrier == safety then
+						local dx, dz = x - w.centerX, z - w.centerZ
+						local c, s = math.cos(w.yawRad), math.sin(w.yawRad)
+						if
+							math.abs(dx * c - dz * s) <= w.sizeX / 2 + 1e-4
+							and math.abs(dx * s + dz * c) <= w.sizeZ / 2 + 1e-4
+						then
+							return true
+						end
+					end
+				end
+				return false
+			end
+			for _, wall in map.waterWalls do
+				if wall.isSafetyBarrier then
+					local n = math.ceil(wall.sizeX)
+					for i = 0, n do
+						local d = (i / n - 0.5) * wall.sizeX
+						assert.truthy(
+							covered(
+								wall.centerX + d * math.cos(wall.yawRad),
+								wall.centerZ - d * math.sin(wall.yawRad),
+								false
+							),
+							wall.name
+						)
+					end
+				end
+			end
+			for _, rect in map.rects do
+				if rect.kind == "LeftLane" or rect.kind == "RightLane" then
+					local mid = (rect.minX + rect.maxX) / 2
+					for _, safety in { true, false } do
+						assert.truthy(covered(mid, rect.minZ, safety))
+						assert.truthy(covered(mid, rect.maxZ, safety))
+						assert.truthy(covered(rect.minX, 100, safety))
+						assert.truthy(covered(rect.maxX, 100, safety))
+					end
+				end
+			end
+		end)
+
+		t.test(variant .. " lanterns are spaced on supported wall tops outside the arena and entry zones", function()
+			local layout = standardLayout(-500)
+			local map = LegoTerrainRules.computeDungeonWalkableMap(layout, variant)
+			local spots = LegoTerrainRules.computeWallLanternPositions(map.waterWalls)
+			assert.equal(#spots, 22)
+			assert.equal(#LegoTerrainRules.computeWallLanternPositions(map.waterWalls, 50, 5), 5)
+			assert.equal(#LegoTerrainRules.computeWallLanternPositions(map.waterWalls, 38, 0), 0)
+			for i, spot in spots do
+				assert.near(spot.y, -496.8)
+				assert.truthy(LegoTerrainRules.isWalkablePoint(spot.x, spot.z, map))
+				assert.falsy(DungeonLayoutRules.isSafeFromFieldMobs(spot.x, spot.z, layout))
+				local supported = false
+				for _, wall in map.waterWalls do
+					if
+						not wall.isSafetyBarrier
+						and wall.centerX == spot.x
+						and wall.centerZ == spot.z
+						and wall.yawRad == spot.yawRad
+					then
+						supported = true
+					end
+				end
+				assert.truthy(supported)
+				for j = 1, i - 1 do
+					assert.truthy((spot.x - spots[j].x) ^ 2 + (spot.z - spots[j].z) ^ 2 >= 38 ^ 2)
+				end
+			end
+		end)
+
+		t.test(variant .. " deterministic props stay on outer grass away from lanes, bridges and safe zones", function()
+			local layout = standardLayout(-500)
+			local map = LegoTerrainRules.computeDungeonWalkableMap(layout, variant)
+			local props = LegoTerrainRules.computeDungeonPropPlacements(layout, map)
+			assert.truthy(#props >= 16 and #props <= 24)
+			assert.deepEqual(props, LegoTerrainRules.computeDungeonPropPlacements(layout, map))
+			local kinds = {}
+			for _, prop in props do
+				kinds[prop.kind] = true
+				assert.truthy(prop.scale > 0)
+				assert.near(prop.y, -500.08)
+				assert.truthy(math.abs(prop.x) >= 198 and math.abs(prop.x) <= 214)
+				assert.truthy(LegoTerrainRules.isWalkablePoint(prop.x, prop.z, map, 4))
+				assert.falsy(DungeonLayoutRules.isInWarpSafeZone(prop.x, prop.z, layout))
+				assert.falsy(DungeonLayoutRules.isInBossEntranceZone(prop.x, prop.z, layout))
+				assert.truthy(
+					(prop.x - map.bossArenaCenterX) ^ 2 + (prop.z - map.bossArenaCenterZ) ^ 2
+						> (map.bossArenaRadius + 10) ^ 2
+				)
+				for _, rect in map.rects do
+					if rect.kind == "Bridge" or rect.kind == "CenterLane" then
+						assert.truthy(prop.x < rect.minX - 4 or prop.x > rect.maxX + 4)
+					end
+				end
+			end
+			assert.truthy(kinds.PineTreeA and kinds.PineTreeB and kinds.BoulderA and kinds.BoulderB)
 		end)
 	end
 

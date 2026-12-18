@@ -1,12 +1,15 @@
 --!strict
 -- Client Lighting/Atmosphere presets keyed by DungeonStateSync.activeFloor.
--- Tweens biome changes and disables SunRays when Reduced VFX is on.
+-- Tweens biome changes and disables SunRays and Bloom when Reduced VFX is on.
 
+local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 
@@ -18,8 +21,6 @@ local connections: { RBXScriptConnection } = {}
 local activeTweens: { Tween } = {}
 local cleaned = false
 local currentBiomeId: EnvironmentRules.BiomeId? = nil
-local atmosphere: Atmosphere
-local sunRays: SunRaysEffect
 
 local function track(connection: RBXScriptConnection)
 	table.insert(connections, connection)
@@ -29,36 +30,31 @@ local function rgb(color: EnvironmentRules.ColorRgb): Color3
 	return Color3.fromRGB(color.r, color.g, color.b)
 end
 
-local function ensureAtmosphere(): Atmosphere
-	local existing = Lighting:FindFirstChild(ATMOSPHERE_NAME)
-	if existing ~= nil and existing:IsA("Atmosphere") then
+local function ensureEffect(name: string, className: string): Instance
+	local existing = Lighting:FindFirstChild(name)
+	if existing ~= nil and existing:IsA(className) then
 		return existing
 	end
 	if existing ~= nil then
 		existing:Destroy()
 	end
-	local created = Instance.new("Atmosphere")
-	created.Name = ATMOSPHERE_NAME
+	local created = Instance.new(className)
+	created.Name = name
 	created.Parent = Lighting
 	return created
 end
 
-local function ensureSunRays(): SunRaysEffect
-	local existing = Lighting:FindFirstChild(SUN_RAYS_NAME)
-	if existing ~= nil and existing:IsA("SunRaysEffect") then
-		return existing
-	end
-	if existing ~= nil then
-		existing:Destroy()
-	end
-	local created = Instance.new("SunRaysEffect")
-	created.Name = SUN_RAYS_NAME
-	created.Parent = Lighting
-	return created
-end
-
-atmosphere = ensureAtmosphere()
-sunRays = ensureSunRays()
+local atmosphere = ensureEffect(ATMOSPHERE_NAME, "Atmosphere") :: Atmosphere
+local sunRays = ensureEffect(SUN_RAYS_NAME, "SunRaysEffect") :: SunRaysEffect
+local bloom = ensureEffect("WildHunterBloom", "BloomEffect") :: BloomEffect
+bloom.Intensity = 0.32
+bloom.Size = 18
+bloom.Threshold = 1.15
+local correction = ensureEffect("WildHunterColorCorrection", "ColorCorrectionEffect") :: ColorCorrectionEffect
+correction.Saturation = 0.14
+correction.Contrast = 0.06
+correction.Brightness = 0.02
+correction.Enabled = true
 
 local function cancelTweens()
 	for _, tween in activeTweens do
@@ -73,14 +69,16 @@ local function playTween(instance: Instance, goals: { [string]: any })
 	tween:Play()
 end
 
-local function applySunRaysEnabled()
-	sunRays.Enabled = not ClientSettingsStore.get().reducedVfx
+local function applyEffectSettings()
+	local enabled = not ClientSettingsStore.get().reducedVfx
+	sunRays.Enabled = enabled
+	bloom.Enabled = enabled
 end
 
 local function applyPreset(activeFloor: number?, animate: boolean)
 	local preset = EnvironmentRules.getAtmospherePreset(activeFloor)
 	if currentBiomeId == preset.biomeId and animate then
-		applySunRaysEnabled()
+		applyEffectSettings()
 		return
 	end
 	currentBiomeId = preset.biomeId
@@ -121,7 +119,53 @@ local function applyPreset(activeFloor: number?, animate: boolean)
 		sunRays.Intensity = preset.sunRaysIntensity
 		sunRays.Spread = preset.sunRaysSpread
 	end
-	applySunRaysEnabled()
+	applyEffectSettings()
+end
+
+-- Slots stack vertically. An adjacent 2200-stud water plane otherwise fills the sky.
+-- Filter static scenery only; never move server floors or change gameplay collision.
+local ENVIRONMENT_TAG = "WildHunterEnvironment"
+local halfStride = math.abs(assert(DungeonLayoutRules.originYForSlot(1))) / 2
+local hidden: { [Instance]: RBXScriptConnection } = {}
+local inDungeon = false
+
+local function setSceneryHidden(item: Instance, hide: boolean)
+	if item:IsA("BasePart") or item:IsA("Texture") then
+		item.LocalTransparencyModifier = if hide then 1 else 0
+	elseif item:IsA("PointLight") then
+		item.Enabled = not hide
+	end
+end
+
+local function showScenery(root: Instance)
+	local connection = hidden[root]
+	if connection then
+		connection:Disconnect()
+		hidden[root] = nil
+		for _, item in root:GetDescendants() do
+			setSceneryHidden(item, false)
+		end
+	end
+end
+
+local function syncScenery()
+	local character = Players.LocalPlayer.Character
+	local playerY = if inDungeon and character then character:GetPivot().Y else 0
+	for _, root in CollectionService:GetTagged(ENVIRONMENT_TAG) do
+		local originY = root:GetAttribute("EnvironmentOriginY")
+		if type(originY) == "number" and math.abs(playerY - originY) > halfStride then
+			if not hidden[root] then
+				hidden[root] = root.DescendantAdded:Connect(function(item)
+					setSceneryHidden(item, true)
+				end)
+				for _, item in root:GetDescendants() do
+					setSceneryHidden(item, true)
+				end
+			end
+		else
+			showScenery(root)
+		end
+	end
 end
 
 local function onDungeonSync(payload: any)
@@ -129,6 +173,8 @@ local function onDungeonSync(payload: any)
 	if type(payload) == "table" and type(payload.activeFloor) == "number" then
 		activeFloor = payload.activeFloor
 	end
+	inDungeon = activeFloor ~= nil and activeFloor > 0
+	syncScenery()
 	applyPreset(activeFloor, true)
 end
 
@@ -144,14 +190,18 @@ local function cleanup()
 		connection:Disconnect()
 	end
 	table.clear(connections)
+	for root in hidden do
+		showScenery(root)
+	end
 	if stopSettings ~= nil then
 		stopSettings()
 	end
 end
 
-stopSettings = ClientSettingsStore.onChanged(function()
-	applySunRaysEnabled()
-end)
+stopSettings = ClientSettingsStore.onChanged(applyEffectSettings)
+track(CollectionService:GetInstanceAddedSignal(ENVIRONMENT_TAG):Connect(syncScenery))
+track(CollectionService:GetInstanceRemovedSignal(ENVIRONMENT_TAG):Connect(showScenery))
+syncScenery()
 
 applyPreset(nil, true)
 

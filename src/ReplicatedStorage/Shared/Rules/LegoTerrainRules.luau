@@ -1,5 +1,5 @@
 --!strict
--- Pure Lego walk-plane contract. The 1F lobby keeps accent plates 0.08 studs above the grass.
+-- Pure Lego walk-plane contract. Lobby grass is 0.10 below accents, dungeon grass 0.08.
 -- Dungeon floors use the 3-lane island from DungeonLayoutRules plus a water moat. Zero Roblox globals.
 
 local loadModule = require :: any
@@ -63,6 +63,17 @@ export type LegoWallBlock = {
 	sizeZ: number,
 	yawRad: number,
 	isSafetyBarrier: boolean,
+	lanternEligible: boolean?,
+}
+
+export type LanternSpot = { x: number, y: number, z: number, yawRad: number }
+export type PropPlacement = {
+	kind: "PineTreeA" | "PineTreeB" | "BoulderA" | "BoulderB",
+	x: number,
+	y: number,
+	z: number,
+	yawRad: number,
+	scale: number,
 }
 
 export type DungeonWalkableMap = {
@@ -83,11 +94,11 @@ LegoTerrainRules.BASE_GRASS_TOP_OFFSET = -0.08
 LegoTerrainRules.ACCENT_PLATE_TOP_OFFSET = 0.0
 LegoTerrainRules.BASE_GRASS_THICKNESS = 1.0
 LegoTerrainRules.ACCENT_PLATE_THICKNESS = 0.2
-LegoTerrainRules.DEFAULT_STUD_TILE_STUDS = 8
+LegoTerrainRules.DEFAULT_STUD_TILE_STUDS = 4
 LegoTerrainRules.DEFAULT_WATER_TILE_STUDS = 24
-LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE = 560
+LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE = 2200
 LegoTerrainRules.DUNGEON_PART_BUDGET = 240
-LegoTerrainRules.MOUNTAIN_RING_PART_BUDGET = 80
+LegoTerrainRules.MOUNTAIN_RING_PART_BUDGET = 6
 
 local function isFinite(value: number): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
@@ -173,20 +184,18 @@ end
 
 function LegoTerrainRules.getLobbyLegoSpec(originY: number?): LobbyLegoSpec
 	local origin = finiteOr(originY, 0)
-	local grass = LegoTerrainRules.computePlateElevation(origin, false)
-	local accent = LegoTerrainRules.computePlateElevation(origin, true)
 	return {
-		worldSize = 500,
-		grassTopY = grass.topY,
-		grassThickness = grass.thickness,
-		accentTopY = accent.topY,
-		accentThickness = accent.thickness,
+		worldSize = 520,
+		grassTopY = origin - 0.10,
+		grassThickness = 2.6,
+		accentTopY = origin,
+		accentThickness = 0.4,
 		plazaRadius = 75,
 		pathWidth = 12,
 		dummyPadRadius = 10,
 		studTileSizeStuds = LegoTerrainRules.DEFAULT_STUD_TILE_STUDS,
-		mountainInnerRadius = 258,
-		mountainOuterRadius = 355,
+		mountainInnerRadius = 288,
+		mountainOuterRadius = 586,
 		colors = {
 			grass = rgb(72, 186, 74),
 			plaza = rgb(182, 178, 168),
@@ -228,7 +237,7 @@ local CANAL_MIN = 22
 local BRIDGE_HALF_Z = 14
 local WALL_THICKNESS = 2.6
 local WALL_HEIGHTS = { 3.2, 4.2, 5.0 }
-local VISIBLE_CAP = 72
+local VISIBLE_CAP = 180
 local SAFETY_HEIGHT = 30
 
 local function rect(id: string, kind: RectKind, minX: number, maxX: number, minZ: number, maxZ: number): Rect2D
@@ -276,6 +285,17 @@ function LegoTerrainRules.dungeonSurface(originY: number, kind: DungeonSurfaceKi
 		topY = topY,
 		centerY = topY - thickness * 0.5,
 		thickness = thickness,
+	}
+end
+
+-- Split both axes at a whole texture repeat. Single Parts clamp at 2048 studs.
+function LegoTerrainRules.waterTileSpans(): { { center: number, size: number } }
+	local half = LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE / 2
+	local tile = LegoTerrainRules.DEFAULT_WATER_TILE_STUDS
+	local split = math.ceil(half / tile) * tile - half
+	return {
+		{ center = (split - half) / 2, size = half + split },
+		{ center = (split + half) / 2, size = half - split },
 	}
 end
 
@@ -530,8 +550,9 @@ local function emitRun(
 	tx /= span
 	tz /= span
 	local yawRad = math.atan2(-tz, tx)
-	local midX = (run.x0 + run.x1) * 0.5 + run.nx * (WALL_THICKNESS * 0.5)
-	local midZ = (run.z0 + run.z1) * 0.5 + run.nz * (WALL_THICKNESS * 0.5)
+	-- Straddle the edge so lantern feet are supported on the walkable side.
+	local midX = (run.x0 + run.x1) * 0.5 - run.nx * 0.1
+	local midZ = (run.z0 + run.z1) * 0.5 - run.nz * 0.1
 	state.safety += 1
 	pushWall(
 		walls,
@@ -545,32 +566,64 @@ local function emitRun(
 		yawRad,
 		true
 	)
-	if run.priority > 2 or state.segment >= VISIBLE_CAP then
-		return
-	end
 	local cursor = 0
-	while cursor < span - 7.99 and state.segment < VISIBLE_CAP do
+	while cursor < span - 1e-4 do
 		local remain = span - cursor
-		local piece = math.min(12, remain)
-		if piece < 8 then
-			break
-		end
+		local piece = math.min(18, remain)
 		local along = cursor + piece * 0.5
 		local height = WALL_HEIGHTS[(state.segment * 7) % 3 + 1]
 		state.segment += 1
 		pushWall(
 			walls,
 			string.format("LegoWall_%03d", state.segment),
-			run.x0 + tx * along + run.nx * (WALL_THICKNESS * 0.5),
+			run.x0 + tx * along - run.nx * 0.1,
 			originY - 2.5 + height * 0.5,
-			run.z0 + tz * along + run.nz * (WALL_THICKNESS * 0.5),
+			run.z0 + tz * along - run.nz * 0.1,
 			piece,
 			height,
 			WALL_THICKNESS,
 			yawRad,
 			false
 		)
+		walls[#walls].lanternEligible = run.priority ~= 3
 		cursor += piece
+	end
+end
+
+-- A 3,400+ stud coast cannot fit 180 individual 18-stud bricks. Join pairs on the
+-- same straight foundation, shortest returns first; the upper course keeps its joints.
+local function joinFoundations(walls: { LegoWallBlock }, excess: number)
+	local pairsByLength = {}
+	local previous: number? = nil
+	for i, wall in walls do
+		if wall.isSafetyBarrier then
+			previous = nil
+		elseif previous then
+			table.insert(pairsByLength, { index = previous, length = walls[previous].sizeX + wall.sizeX })
+			previous = nil
+		else
+			previous = i
+		end
+	end
+	table.sort(pairsByLength, function(a, b)
+		if a.length == b.length then
+			return a.index < b.index
+		end
+		return a.length < b.length
+	end)
+	local remove = {}
+	for i = 1, math.min(excess, #pairsByLength) do
+		local index = pairsByLength[i].index
+		local first, second = walls[index], walls[index + 1]
+		first.centerX += math.cos(first.yawRad) * second.sizeX / 2
+		first.centerZ -= math.sin(first.yawRad) * second.sizeX / 2
+		first.sizeX += second.sizeX
+		remove[index + 1] = true
+	end
+	for i = #walls, 1, -1 do
+		if remove[i] then
+			table.remove(walls, i)
+		end
 	end
 end
 
@@ -613,7 +666,99 @@ function LegoTerrainRules.computeSteppedBorderWalls(map: DungeonWalkableMap): { 
 	for _, run in runs do
 		emitRun(walls, run, finiteOr(map.originY, 0), state)
 	end
+	-- Structural budget: safety runs, rects, arena, four water tiles and the six ring meshes.
+	local reserved = state.safety + #map.rects + 5 + LegoTerrainRules.MOUNTAIN_RING_PART_BUDGET
+	local limit = math.min(VISIBLE_CAP, LegoTerrainRules.DUNGEON_PART_BUDGET - reserved)
+	if state.segment > limit then
+		joinFoundations(walls, state.segment - limit)
+	end
+	for _, wall in walls do
+		if not wall.isSafetyBarrier then
+			local dx, dz = wall.centerX - map.bossArenaCenterX, wall.centerZ - map.bossArenaCenterZ
+			wall.lanternEligible = wall.lanternEligible
+				and wall.sizeX >= 4
+				and dx * dx + dz * dz > (map.bossArenaRadius + 10) ^ 2
+				and (math.abs(wall.centerX) > 24 or map.worldSize == 200)
+		end
+	end
 	return walls
+end
+
+function LegoTerrainRules.computeWallLanternPositions(
+	walls: { LegoWallBlock },
+	spacingStuds: number?,
+	maxCount: number?
+): { LanternSpot }
+	local spacing = math.max(0, finiteOr(spacingStuds, 38))
+	local limit = math.max(0, math.floor(finiteOr(maxCount, 22)))
+	local spots: { LanternSpot } = {}
+	-- Farthest-first sampling distributes a limited number of lights across all coasts.
+	local nearest = {}
+	for i, wall in walls do
+		if not wall.isSafetyBarrier and wall.lanternEligible ~= false then
+			nearest[i] = math.huge
+		end
+	end
+	while #spots < limit do
+		local best, distance = 0, -1
+		for i, wall in walls do
+			local d = nearest[i]
+			if d then
+				local last = spots[#spots]
+				if last then
+					d = math.min(d, (last.x - wall.centerX) ^ 2 + (last.z - wall.centerZ) ^ 2)
+					nearest[i] = d
+				end
+				if d >= spacing * spacing and d > distance then
+					best, distance = i, d
+				end
+			end
+		end
+		if best == 0 then
+			break
+		end
+		nearest[best] = nil
+		local wall = walls[best]
+		table.insert(spots, {
+			x = wall.centerX,
+			z = wall.centerZ,
+			yawRad = wall.yawRad,
+			y = wall.centerY - wall.sizeY / 2 + 2.5 + 3.2,
+		})
+	end
+	return spots
+end
+
+function LegoTerrainRules.computeDungeonPropPlacements(
+	layout: DungeonLayoutRules.FloorLayout,
+	map: DungeonWalkableMap
+): { PropPlacement }
+	local placements: { PropPlacement } = {}
+	local kinds: { "PineTreeA" | "PineTreeB" | "BoulderA" | "BoulderB" } =
+		{ "PineTreeA", "BoulderB", "PineTreeB", "BoulderA" }
+	-- Side lanes end at |x|=222; the center paths and both sets of bridges stay well inboard.
+	for _, side in { -1, 1 } do
+		for i, z in { -201, -178, -131, -95, -41, 3, 37, 84, 126, 169, 205 } do
+			local x = side * (198 + (i * 7 + side * 3) % 17)
+			local dx, dz = x - map.bossArenaCenterX, z - map.bossArenaCenterZ
+			if
+				LegoTerrainRules.isWalkablePoint(x, z, map, 4)
+				and dx * dx + dz * dz > (map.bossArenaRadius + 10) ^ 2
+				and not DungeonLayoutRules.isInWarpSafeZone(x, z, layout)
+				and not DungeonLayoutRules.isInBossEntranceZone(x, z, layout)
+			then
+				table.insert(placements, {
+					kind = kinds[(i + side) % 4 + 1],
+					x = x,
+					y = map.originY - 0.08,
+					z = z,
+					yawRad = side * i * 2.4,
+					scale = 0.85 + (i * 3 % 7) * 0.05,
+				})
+			end
+		end
+	end
+	return placements
 end
 
 function LegoTerrainRules.wallBarrierCovers(barrier: LegoWallBlock, brick: LegoWallBlock): boolean
@@ -640,7 +785,22 @@ function LegoTerrainRules.estimateDungeonInstanceParts(map: DungeonWalkableMap, 
 	end
 	local rectCount = if type(map.rects) == "table" then #map.rects else 0
 	local wallCount = if type(map.waterWalls) == "table" then #map.waterWalls else 0
-	return wallCount + rectCount + 2 + math.floor(mountains)
+	return wallCount + rectCount + 5 + math.floor(mountains)
+end
+
+function LegoTerrainRules.computeTutorialWalls(layout: DungeonLayoutRules.FloorLayout): { LegoWallBlock }
+	local half = layout.sizeStuds / 2
+	return LegoTerrainRules.computeSteppedBorderWalls({
+		originY = layout.originY,
+		worldSize = layout.sizeStuds,
+		variant = "Classic",
+		rects = { rect("TutorialGrass", "StartPlaza", -half, half, -half, half) },
+		bossArenaCenterX = layout.bossArenaCenter.x,
+		bossArenaCenterZ = layout.bossArenaCenter.z,
+		bossArenaRadius = layout.bossArenaRadius,
+		waterLevelY = layout.originY - 2.2,
+		waterWalls = {},
+	})
 end
 
 local function bridgeOuter(sideInner: number, doorwayX: number): number
