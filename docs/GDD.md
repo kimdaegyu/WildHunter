@@ -25,11 +25,14 @@
 3. **Concept C — Hack-and-Slash Swarm vs Boss Gate**:
    - Hunter unleashing a wide AoE cleave through 15+ dungeon mobs with glowing loot and Capture Cages flying out, while the Boss Arena barrier glows ominously ahead.
 
-### 1.3 Art Direction, Animal Dungeon Escalation & Seal-Purification Framing
+### 1.3 Worldview ("Gymnimals"), Art Direction & Animal Dungeon Escalation
+- **Core Worldview — Gymnimals (`Gym + Animals`)**:
+  - **Concept**: Buff, gym-obsessed anthropomorphic animals (**Gymnimals**) have taken over the underground gyms and gotten ridiculously cocky — **knock them down to recruit them as your 1F Gym/Pen Partners!**
+  - **Instant Readability**: Even an 8-year-old instantly understands `Gym + Animal` through dumbbells, bench presses, muscle flexing, and comedic KO dizzy-star cutscenes.
 - **Visual Silhouette & Contrast**:
   - **Field Mobs & Purified Pen Companions**: Cute, appealing **Zootopia-inspired bipedal anthropomorphic animals** (`3.5`-head Pixar/Disney 3D proportions, charming non-grotesque shapes, symmetrical compact ears/tails suited for Roblox R15 rigging).
-  - **Dungeon Bosses (Frenzied Beast-Mutation Form)**: Corrupted by glowing **Seal / Restraint VFX** (`Head` orbiting laurel/rune crown, `Back` X-chains/rune plates, `Tail` shackle ring + mist) that bulk up their upper torso, shoulders, and forearms into a **hunched gorilla-walk beast silhouette** — keeping a cute-yet-mighty face (optional smooth non-grotesque small horns) while making grounded R15 head-sniping natural.
-  - **Purification Framing**: Combat breaks the boss's 3 restraint seals (`Head` / `Back` / `Tail`) to weaken its frenzy and purify it; once tamed via Capture Cage, the purified companion roams the 1F Lobby Pen in its adorable bipedal form.
+  - **Dungeon Bosses (Gymnimal Boss Form)**: Bulky, heavy-shouldered, heavy-armed muscle beasts working out with **gym props (dumbbells / bench press)** before combat begins! Once encountered, they flex arrogantly (`~2.0s` Intro Cutscene) and enter combat; upon defeat, they flip backward into a comedic starfish KO with spinning dizzy stars (`~2.2s` Defeat Cutscene, see `docs/BOSS_CUTSCENE_CONTI.md`) before dropping a guaranteed Capture Cage to join your 1F Pen.
+  - **Tail Break**: Combat breaks the boss's `Tail` for bonus drops; once tamed via Capture Cage, the recruited partner roams the 1F Lobby Pen generating Gold.
 - **Per-Floor Animal Theme Escalation (B1F–B15F)**:
   - Each floor focuses on one iconic animal species with distinct mob silhouettes + a frenzied giant beast boss, escalating in perceived power and scale as players descend:
     - **B1F (Floor 1)**: **Rabbit / Hare** (토끼 — 3 cute bipedal rabbit field mobs + Frenzied Giant Beast-Rabbit Boss; retains legacy internal prefab/sheet IDs `Mob_MossSlime`, `Mob_FangBoar`, `Mob_CaveStalker`, `Boss_AshWyvern` for zero-break compatibility)

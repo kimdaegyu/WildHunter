@@ -2954,6 +2954,9 @@ type TouchSlotFeedback = {
 	curtain: Frame,
 	timer: TextLabel,
 	glow: UIStroke,
+	lockOverlay: Frame,
+	lockLabel: TextLabel,
+	unlockGlowUntil: number,
 }
 
 Hud.touchSlots = {} :: { [string]: TouchSlotFeedback }
@@ -2990,12 +2993,45 @@ function Hud.attachTouchFeedback(name: string, handle: PopButton.PopButtonHandle
 	glow.Enabled = false
 	glow.Parent = handle.root
 
+	local lockOverlay = Instance.new("Frame")
+	lockOverlay.Name = "LockOverlay"
+	lockOverlay.Size = UDim2.fromScale(1, 1)
+	lockOverlay.BackgroundColor3 = C.DARK_COLOR
+	lockOverlay.BackgroundTransparency = 0.32
+	lockOverlay.BorderSizePixel = 0
+	lockOverlay.Active = false
+	lockOverlay.Visible = false
+	lockOverlay.ZIndex = 8
+	UITheme.applyCorner(lockOverlay, UIThemeTokens.CORNERS.button)
+	lockOverlay.Parent = handle.button
+
+	local lockLabel = Instance.new("TextLabel")
+	lockLabel.Name = "LockLevel"
+	lockLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	lockLabel.Position = UDim2.fromScale(0.5, 0.5)
+	lockLabel.Size = UDim2.new(1, -6, 0, 26)
+	lockLabel.BackgroundTransparency = 1
+	lockLabel.BorderSizePixel = 0
+	lockLabel.Font = Enum.Font.GothamBlack
+	lockLabel.Text = ""
+	lockLabel.TextColor3 = C.GOLD_COLOR
+	lockLabel.TextXAlignment = Enum.TextXAlignment.Center
+	lockLabel.TextYAlignment = Enum.TextYAlignment.Center
+	lockLabel.Visible = false
+	lockLabel.ZIndex = 9
+	ResponsiveCanvas.fitText(lockLabel, 22, 8)
+	UITheme.applyStroke(lockLabel, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	lockLabel.Parent = lockOverlay
+
 	local slots = Hud.touchSlots
 	if slots ~= nil then
 		slots[name] = {
 			curtain = curtain,
 			timer = timer,
 			glow = glow,
+			lockOverlay = lockOverlay,
+			lockLabel = lockLabel,
+			unlockGlowUntil = 0,
 		}
 	end
 end
@@ -3019,9 +3055,72 @@ function Hud.paintTouchSlot(name: string, snapshot: DiabloHudRules.SkillSlotSnap
 	if text ~= "" and slot.timer.Text ~= text then
 		slot.timer.Text = text
 	end
-	slot.glow.Enabled = glow
-	if glow then
-		slot.glow.Color = glowColor
+	local pulsing = os.clock() < slot.unlockGlowUntil
+	if pulsing then
+		slot.glow.Enabled = true
+		slot.glow.Color = UITheme.color("#FDE047")
+		slot.glow.Thickness = 4.5
+	else
+		slot.glow.Enabled = glow
+		slot.glow.Thickness = 3.5
+		if glow then
+			slot.glow.Color = glowColor
+		end
+	end
+	if snapshot.isUnlocked then
+		slot.lockOverlay.Visible = false
+		slot.lockLabel.Visible = false
+	else
+		slot.lockOverlay.Visible = true
+		slot.lockLabel.Visible = true
+		local level = if type(snapshot.unlockLevel) == "number" then snapshot.unlockLevel else 1
+		local lockText = Localization.getText(LocalizationKeys.Equip_Req_Level, player, { level = level })
+		if slot.lockLabel.Text ~= lockText then
+			slot.lockLabel.Text = lockText
+		end
+	end
+end
+
+function Hud.playTouchUnlockFx(slotId: string, reducedVfx: boolean)
+	local slots = Hud.touchSlots
+	local slot = if slots ~= nil then slots[slotId] else nil
+	if slot == nil then
+		return
+	end
+	slot.lockOverlay.Visible = false
+	slot.lockLabel.Visible = false
+	local host = slot.lockOverlay.Parent
+	if host == nil or not host:IsA("GuiObject") then
+		return
+	end
+	local flash = Instance.new("Frame")
+	flash.Name = "UnlockFlash"
+	flash.Size = UDim2.fromScale(1, 1)
+	flash.BackgroundColor3 = UITheme.color("#FEF08A")
+	flash.BackgroundTransparency = 0.15
+	flash.BorderSizePixel = 0
+	flash.Active = false
+	flash.ZIndex = 10
+	UITheme.applyCorner(flash, UIThemeTokens.CORNERS.button)
+	flash.Parent = host
+	local tweenService = game:GetService("TweenService")
+	local fade = tweenService:Create(
+		flash,
+		TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ BackgroundTransparency = 1 }
+	)
+	fade.Completed:Connect(function()
+		if flash.Parent ~= nil then
+			flash:Destroy()
+		end
+	end)
+	fade:Play()
+	slot.glow.Color = UITheme.color("#FDE047")
+	slot.glow.Thickness = 4.5
+	slot.glow.Enabled = true
+	slot.unlockGlowUntil = os.clock() + 0.6
+	if reducedVfx then
+		return
 	end
 end
 
@@ -3152,8 +3251,29 @@ function Hud.updateHud()
 	Hud.showVariant(dodgeButton, if dodgeSnap.cooldownRatio > 0 then "Neutral" else "Action")
 	local touchLocks = Hud.touchLockLabels
 	if touchLocks ~= nil then
-		Hud.showLock(touchLocks.Skill1, skill1Lock)
-		Hud.showLock(touchLocks.Skill2, skill2Lock)
+		Hud.showLock(touchLocks.Skill1, nil)
+		Hud.showLock(touchLocks.Skill2, nil)
+	end
+	local skill1Attr = player:GetAttribute("Skill1Unlocked")
+	local skill2Attr = player:GetAttribute("Skill2Unlocked")
+	if type(skill1Attr) == "boolean" or type(skill2Attr) == "boolean" then
+		local nextUnlocks: DiabloHudRules.SkillUnlockMap = {
+			Skill1 = skill1Lock == nil,
+			Skill2 = skill2Lock == nil,
+		}
+		local prevUnlocks: DiabloHudRules.SkillUnlockMap? = Hud.prevSkillUnlocks
+		local unlockedNow = DiabloHudRules.detectSkillUnlockTransitions(prevUnlocks, nextUnlocks)
+		Hud.prevSkillUnlocks = nextUnlocks
+		if #unlockedNow > 0 then
+			SoundManager.playCue("SkillUnlock")
+			local reducedVfx = ClientSettingsStore.get().reducedVfx
+			for _, slotId in unlockedNow do
+				if bar ~= nil then
+					bar:playSkillUnlockFx(slotId, reducedVfx)
+				end
+				Hud.playTouchUnlockFx(slotId, reducedVfx)
+			end
+		end
 	end
 end
 
@@ -3184,6 +3304,8 @@ Hud.track(playerGui.ChildAdded:Connect(function(child: Instance)
 		Hud.bindTouchGui(child)
 	end
 end))
+Hud.watchHudAttribute("Skill1Unlocked", Hud.updateHud)
+Hud.watchHudAttribute("Skill2Unlocked", Hud.updateHud)
 Hud.refreshTouchLabels()
 Hud.updateHud()
 
@@ -3935,25 +4057,36 @@ function Present.applyBossSoftBody(
 	rootPart.AssemblyLinearVelocity = Vector3.new(vx, velocity.Y, vz)
 end
 
-local AUTO_COMBO_SLOTS: { CombatActionFSM.MoveSlot } = { "Normal1", "Normal2", "Normal3" }
-local autoComboIndex = 1
-local autoComboWeapon: CombatActionFSM.WeaponType? = nil
-local autoMoveActive = false
-local autoMoveElapsed = 0
-local autoHitFired = false
+-- One table so this LocalScript stays under Luau's 200 local-register limit.
+local autoCombo: {
+	slots: { CombatActionFSM.MoveSlot },
+	index: number,
+	weapon: CombatActionFSM.WeaponType?,
+	active: boolean,
+	elapsed: number,
+	hitFired: boolean,
+} =
+	{
+		slots = { "Normal1", "Normal2", "Normal3" },
+		index = 1,
+		weapon = nil,
+		active = false,
+		elapsed = 0,
+		hitFired = false,
+	}
 
 local function resetAutoCombo()
-	autoComboIndex = 1
-	autoMoveActive = false
-	autoMoveElapsed = 0
-	autoHitFired = false
+	autoCombo.index = 1
+	autoCombo.active = false
+	autoCombo.elapsed = 0
+	autoCombo.hitFired = false
 end
 
 local function fireAutoDummyStrike(_move: CombatActionFSM.MoveConfig, plot: Model?, dummyPos: Vector3)
-	if autoHitFired then
+	if autoCombo.hitFired then
 		return
 	end
-	autoHitFired = true
+	autoCombo.hitFired = true
 	local cue: CombatFeelRules.SfxCueId = CombatFeelRules.resolveHitImpactCue("Dummy", false, nil, nil, false)
 	SoundManager.playCue(cue, { position = dummyPos })
 	VfxManager.playAt("VFX_Dummy_HitSpark", CFrame.new(dummyPos + Vector3.new(0, 1.2, 0)))
@@ -3963,18 +4096,18 @@ end
 
 local function stepDummyAutoCombo(dt: number)
 	if player:GetAttribute("DummyAutoTraining") ~= true or isCarryingCage() then
-		if autoMoveActive or autoComboWeapon ~= nil then
+		if autoCombo.active or autoCombo.weapon ~= nil then
 			resetAutoCombo()
-			autoComboWeapon = nil
+			autoCombo.weapon = nil
 			stopTrack()
 		end
 		return
 	end
-	if autoComboWeapon ~= weaponType then
-		autoComboWeapon = weaponType
+	if autoCombo.weapon ~= weaponType then
+		autoCombo.weapon = weaponType
 		resetAutoCombo()
 	end
-	local slot = AUTO_COMBO_SLOTS[autoComboIndex]
+	local slot = autoCombo.slots[autoCombo.index]
 	local move = config.moves[slot]
 	if move == nil then
 		return
@@ -3983,10 +4116,10 @@ local function stepDummyAutoCombo(dt: number)
 	if speed < 0.05 then
 		speed = 0.05
 	end
-	if not autoMoveActive then
-		autoMoveActive = true
-		autoMoveElapsed = 0
-		autoHitFired = false
+	if not autoCombo.active then
+		autoCombo.active = true
+		autoCombo.elapsed = 0
+		autoCombo.hitFired = false
 		playClip(move.animClipName, nil, move.recoveryEndSec, speed, 6.0)
 	end
 	local stepDt = dt
@@ -3995,7 +4128,7 @@ local function stepDummyAutoCombo(dt: number)
 	elseif stepDt > 0.1 then
 		stepDt = 0.1
 	end
-	autoMoveElapsed += stepDt
+	autoCombo.elapsed += stepDt
 	local hitAt = math.max(0, move.hitStartSec) / speed
 	local recoveryAt = math.max(hitAt, math.max(move.recoveryEndSec, 0.05) / speed)
 	local advanceAt = recoveryAt
@@ -4008,12 +4141,12 @@ local function stepDummyAutoCombo(dt: number)
 	local plot, dummy = findOwnDummyPlot()
 	local dummyPos = if dummy ~= nil then dummy.Position else nil
 	-- Item 1: Do not play weapon swing SFX when striking the Training Dummy.
-	if dummyPos ~= nil and autoMoveElapsed >= hitAt then
+	if dummyPos ~= nil and autoCombo.elapsed >= hitAt then
 		fireAutoDummyStrike(move, plot, dummyPos)
 	end
-	if autoMoveElapsed >= advanceAt then
-		autoComboIndex = (autoComboIndex % 3) + 1
-		autoMoveActive = false
+	if autoCombo.elapsed >= advanceAt then
+		autoCombo.index = (autoCombo.index % 3) + 1
+		autoCombo.active = false
 	end
 end
 

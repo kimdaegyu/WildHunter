@@ -653,6 +653,7 @@ local function render()
 	if offlineModal:isOpen() then
 		renderOfflineModal(current)
 	end
+	statsRoot.Visible = true
 	if player:GetAttribute("FullSafeModalOpen") == true then
 		statsRoot.Visible = false
 		carryBar.Visible = false

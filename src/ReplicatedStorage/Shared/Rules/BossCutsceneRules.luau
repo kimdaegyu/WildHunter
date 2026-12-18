@@ -1,0 +1,339 @@
+--!strict
+-- Gymnimals boss intro / defeat cutscene timing.
+-- 100% pure Luau: no Roblox globals. Elapsed time is an argument.
+
+local BossCutsceneRules = {}
+
+export type BossCutsceneKind = "Intro" | "Defeat"
+export type GymWorkoutRoutine = "DumbbellCurl" | "BenchPress"
+export type IntroBeat = "PushIn" | "HeroArc" | "Return"
+export type DefeatBeat = "CutIn" | "FallBack" | "DizzyCloseUp" | "Return"
+
+export type IntroShotSample = {
+	beat: IntroBeat,
+	progress: number,
+	cameraDistance: number,
+	cameraHeightOffset: number,
+	arcAngleDeg: number,
+	fov: number,
+	returnBlend: number,
+	letterboxAlpha: number,
+	bannerAlpha: number,
+	shouldTriggerRoar: boolean,
+	shouldTriggerShake: boolean,
+	finished: boolean,
+}
+
+export type DefeatShotSample = {
+	beat: DefeatBeat,
+	progress: number,
+	cameraDistance: number,
+	cameraHeightOffset: number,
+	orbitAngleDeg: number,
+	fov: number,
+	returnBlend: number,
+	letterboxAlpha: number,
+	bannerAlpha: number,
+	fallPitchDeg: number,
+	bounceOffsetY: number,
+	dizzyActive: boolean,
+	shouldTriggerCrash: boolean,
+	shouldTriggerDizzySfx: boolean,
+	finished: boolean,
+}
+
+export type DizzyStarPoint = {
+	x: number,
+	y: number,
+	z: number,
+	spinDeg: number,
+}
+
+local INTRO_DURATION_SEC = 2.0
+local DEFEAT_DURATION_SEC = 2.2
+local INTRO_FREEZE_SEC = 2.2
+local DIZZY_VFX_LIFETIME_SEC = 3.6
+
+BossCutsceneRules.INTRO_DURATION_SEC = INTRO_DURATION_SEC
+BossCutsceneRules.DEFEAT_DURATION_SEC = DEFEAT_DURATION_SEC
+BossCutsceneRules.INTRO_FREEZE_SEC = INTRO_FREEZE_SEC
+BossCutsceneRules.DIZZY_VFX_LIFETIME_SEC = DIZZY_VFX_LIFETIME_SEC
+
+local INTRO_PUSH_END = 0.35
+local INTRO_HERO_END = 1.45
+local INTRO_BANNER_END = 0.55
+local INTRO_ROAR_AT = 0.48
+local INTRO_SHAKE_AT = 0.52
+
+local DEFEAT_CUT_END = 0.20
+local DEFEAT_FALL_END = 0.98
+local DEFEAT_DIZZY_END = 1.85
+local DEFEAT_CRASH_AT = 0.85
+local DEFEAT_BOUNCE_WINDOW = 0.13
+local DEFEAT_BANNER_END = 1.15
+local DEFEAT_DIZZY_SFX_AT = 1.00
+local PITCH_WINDOW = 0.65
+
+local function finite(value: number?): boolean
+	return type(value) == "number" and value == value and value < math.huge and value > -math.huge
+end
+
+local function positiveDuration(value: number?, fallback: number): number
+	if finite(value) and (value :: number) > 0 then
+		return value :: number
+	end
+	return fallback
+end
+
+local function smoothstep(t: number): number
+	local x = math.clamp(t, 0, 1)
+	return x * x * (3 - 2 * x)
+end
+
+local function cubicOut(t: number): number
+	local x = math.clamp(t, 0, 1)
+	local inv = 1 - x
+	return 1 - inv * inv * inv
+end
+
+local function lerp(a: number, b: number, t: number): number
+	return a + (b - a) * t
+end
+
+local function canonicalTime(elapsedSec: number, durationSec: number, canonicalDuration: number): (number, boolean)
+	local elapsed = 0
+	if type(elapsedSec) == "number" and elapsedSec == elapsedSec then
+		if elapsedSec >= math.huge then
+			elapsed = durationSec
+		else
+			elapsed = math.clamp(elapsedSec, 0, durationSec)
+		end
+	end
+	local finished = elapsed >= durationSec
+	local span = if durationSec > 0 then durationSec else canonicalDuration
+	return (elapsed / span) * canonicalDuration, finished
+end
+
+function BossCutsceneRules.resolveGymWorkoutRoutine(floorNumber: number): GymWorkoutRoutine
+	if not finite(floorNumber) or floorNumber <= 0 then
+		return "DumbbellCurl"
+	end
+	if math.floor(floorNumber) % 2 == 0 then
+		return "BenchPress"
+	end
+	return "DumbbellCurl"
+end
+
+function BossCutsceneRules.resolveGymWorkoutClipName(routine: GymWorkoutRoutine): string
+	if routine == "BenchPress" then
+		return "Boss_Gym_Idle_BenchPress"
+	end
+	return "Boss_Gym_Idle_DumbbellCurl"
+end
+
+function BossCutsceneRules.resolveCutsceneClipName(kind: BossCutsceneKind): string
+	if kind == "Defeat" then
+		return "Boss_Gym_Defeat_FallBack"
+	end
+	return "Boss_Gym_Intro_Flex"
+end
+
+function BossCutsceneRules.shouldPlayIntroCutscene(
+	wasInBossZone: boolean,
+	isInBossZone: boolean,
+	bossAlive: boolean,
+	seenResetSeq: number?,
+	currentResetSeq: number
+): boolean
+	if isInBossZone ~= true or bossAlive ~= true or wasInBossZone == true then
+		return false
+	end
+	if not finite(currentResetSeq) then
+		return false
+	end
+	return seenResetSeq ~= currentResetSeq
+end
+
+function BossCutsceneRules.shouldPlayDefeatCutscene(
+	isInBossZone: boolean,
+	wasBossAlive: boolean,
+	isBossAlive: boolean
+): boolean
+	return isInBossZone == true and wasBossAlive == true and isBossAlive == false
+end
+
+function BossCutsceneRules.evaluateIntroShot(elapsedSec: number, durationSec: number?): IntroShotSample
+	local duration = positiveDuration(durationSec, INTRO_DURATION_SEC)
+	local t, finished = canonicalTime(elapsedSec, duration, INTRO_DURATION_SEC)
+	local beat: IntroBeat = "Return"
+	local progress = 1
+	local distance = 13
+	local height = -1.5
+	local arc = 16
+	local fov = 48
+	local letterbox = 1
+	local banner = 1
+	local blend = 0
+
+	if t < INTRO_PUSH_END then
+		beat = "PushIn"
+		progress = if INTRO_PUSH_END > 0 then t / INTRO_PUSH_END else 1
+		local eased = smoothstep(progress)
+		distance = lerp(24, 13, eased)
+		height = lerp(2.0, -1.5, eased)
+		fov = lerp(70, 48, eased)
+		arc = -16
+		letterbox = eased
+		banner = 0
+	elseif t < INTRO_HERO_END then
+		beat = "HeroArc"
+		local span = INTRO_HERO_END - INTRO_PUSH_END
+		progress = if span > 0 then (t - INTRO_PUSH_END) / span else 1
+		arc = lerp(-16, 16, smoothstep(progress))
+		if t >= INTRO_BANNER_END then
+			banner = 1
+		else
+			local bannerSpan = INTRO_BANNER_END - INTRO_PUSH_END
+			banner = smoothstep(if bannerSpan > 0 then (t - INTRO_PUSH_END) / bannerSpan else 1)
+		end
+	else
+		local span = INTRO_DURATION_SEC - INTRO_HERO_END
+		progress = if span > 0 then math.clamp((t - INTRO_HERO_END) / span, 0, 1) else 1
+		blend = cubicOut(progress)
+		fov = lerp(48, 70, blend)
+		letterbox = 1 - blend
+		banner = 1 - blend
+	end
+
+	return {
+		beat = beat,
+		progress = progress,
+		cameraDistance = distance,
+		cameraHeightOffset = height,
+		arcAngleDeg = arc,
+		fov = fov,
+		returnBlend = blend,
+		letterboxAlpha = letterbox,
+		bannerAlpha = banner,
+		shouldTriggerRoar = t >= INTRO_ROAR_AT,
+		shouldTriggerShake = t >= INTRO_SHAKE_AT,
+		finished = finished,
+	}
+end
+
+function BossCutsceneRules.evaluateDefeatShot(elapsedSec: number, durationSec: number?): DefeatShotSample
+	local duration = positiveDuration(durationSec, DEFEAT_DURATION_SEC)
+	local t, finished = canonicalTime(elapsedSec, duration, DEFEAT_DURATION_SEC)
+	local beat: DefeatBeat = "Return"
+	local progress = 1
+	local distance = 11
+	local height = 4.6
+	local orbit = 6
+	local fov = 44
+	local letterbox = 1
+	local banner = 1
+	local blend = 0
+	local fallPitch = -88
+	local bounce = 0
+
+	if t < DEFEAT_CUT_END then
+		beat = "CutIn"
+		progress = if DEFEAT_CUT_END > 0 then t / DEFEAT_CUT_END else 1
+		distance = 15
+		height = 1.5
+		orbit = 32
+		fov = 54
+		letterbox = smoothstep(progress)
+		banner = 0
+		fallPitch = 0
+	elseif t < DEFEAT_FALL_END then
+		beat = "FallBack"
+		local span = DEFEAT_FALL_END - DEFEAT_CUT_END
+		progress = if span > 0 then (t - DEFEAT_CUT_END) / span else 1
+		local eased = smoothstep(progress)
+		distance = 15
+		height = lerp(1.5, 5.0, eased)
+		orbit = lerp(32, 18, eased)
+		fov = lerp(54, 48, eased)
+		local pitchT = math.clamp((t - DEFEAT_CUT_END) / PITCH_WINDOW, 0, 1)
+		fallPitch = -88 * pitchT * pitchT
+		if t >= DEFEAT_CRASH_AT then
+			bounce = math.sin(((t - DEFEAT_CRASH_AT) / DEFEAT_BOUNCE_WINDOW) * math.pi) * 0.9
+		end
+		banner = 0
+	elseif t < DEFEAT_DIZZY_END then
+		beat = "DizzyCloseUp"
+		local span = DEFEAT_DIZZY_END - DEFEAT_FALL_END
+		progress = if span > 0 then (t - DEFEAT_FALL_END) / span else 1
+		local eased = smoothstep(progress)
+		distance = lerp(15, 11, eased)
+		height = 4.6
+		orbit = lerp(18, 6, eased)
+		fov = lerp(48, 44, eased)
+		if t >= DEFEAT_BANNER_END then
+			banner = 1
+		else
+			local bannerSpan = DEFEAT_BANNER_END - DEFEAT_FALL_END
+			banner = smoothstep(if bannerSpan > 0 then (t - DEFEAT_FALL_END) / bannerSpan else 1)
+		end
+	else
+		local span = DEFEAT_DURATION_SEC - DEFEAT_DIZZY_END
+		progress = if span > 0 then math.clamp((t - DEFEAT_DIZZY_END) / span, 0, 1) else 1
+		blend = cubicOut(progress)
+		letterbox = 1 - blend
+		banner = 1 - blend
+		distance = 11
+		height = 4.6
+		orbit = 6
+		fov = 44
+	end
+
+	return {
+		beat = beat,
+		progress = progress,
+		cameraDistance = distance,
+		cameraHeightOffset = height,
+		orbitAngleDeg = orbit,
+		fov = fov,
+		returnBlend = blend,
+		letterboxAlpha = letterbox,
+		bannerAlpha = banner,
+		fallPitchDeg = fallPitch,
+		bounceOffsetY = bounce,
+		dizzyActive = t >= DEFEAT_FALL_END,
+		shouldTriggerCrash = t >= DEFEAT_CRASH_AT,
+		shouldTriggerDizzySfx = t >= DEFEAT_DIZZY_SFX_AT,
+		finished = finished,
+	}
+end
+
+function BossCutsceneRules.computeDizzyStarOffset(
+	elapsedSec: number,
+	starIndex: number,
+	totalStars: number,
+	radiusStuds: number?
+): DizzyStarPoint
+	local elapsed = if finite(elapsedSec) then elapsedSec else 0
+	local index = if finite(starIndex) then starIndex else 1
+	local count = 1
+	if finite(totalStars) then
+		count = math.max(1, math.floor(totalStars))
+	end
+	local radius = 2.4
+	if finite(radiusStuds) and (radiusStuds :: number) > 0 then
+		radius = radiusStuds :: number
+	end
+	local angle = elapsed * math.rad(240) + (index - 1) * ((math.pi * 2) / count)
+	local spin = (elapsed * 360 + index * 72) % 360
+	if spin < 0 then
+		spin += 360
+	end
+	return {
+		x = math.cos(angle) * radius,
+		y = math.sin(elapsed * 7 + index * 1.3) * 0.35,
+		z = math.sin(angle) * radius,
+		spinDeg = spin,
+	}
+end
+
+return BossCutsceneRules

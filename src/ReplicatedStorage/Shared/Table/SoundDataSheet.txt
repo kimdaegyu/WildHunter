@@ -30,3 +30,7 @@ Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMa
 99,Common,System,Global2D,rbxassetid://9113651789,0.5,1,1,0,0.08,2,10,0,0,0,0.08,1.5,1,개별 에셋 로드 실패 시 공용 폴백 사운드 (ProSoundEffects Button Push 15)
 35,CageWobble,System,Global2D,rbxassetid://9120888980,0.68,0.95,1.28,0,0.06,2,52,0,0,0,0.06,0.6,1,포획 케이지 개봉 컷신 흔들림(워블) 효과음
 36,CageRevealHigh,System,Global2D,rbxassetid://9119902088,0.9,1.08,1.14,0,0.15,2,62,0,0,0,0.12,2,1,전설/신화 등급 야수 케이지 개봉 팡파르 효과음
+37,SkillUnlock,UI,Global2D,rbxassetid://9125641003,0.85,1.18,1.24,0,0.15,2,65,0,0,0,0.1,2,1,헌터 레벨 상승으로 Skill1/Skill2 언락 시 반짝임 효과음
+38,BossIntroWhoosh,System,Global2D,rbxassetid://9120697984,0.85,0.85,0.92,0,0.2,1,90,0,0,0,0.1,2,1,보스 최초 조우 컷신 카메라 클로즈업 스우시 효과음
+39,BossDefeatCrash,System,Global2D,rbxassetid://9125403433,0.95,0.78,0.85,0,0.2,1,92,0,0,0,0.12,2.5,1,보스 처치 컷신 뒤로 발라당 대자 충돌 효과음
+40,BossDizzySpin,System,Global2D,rbxassetid://9119902088,0.75,1.25,1.35,0,0.2,1,88,0,0,0,0.12,2,1,보스 처치 컷신 머리 위 뺑뺑이 별 회전 효과음

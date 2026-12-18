@@ -777,8 +777,36 @@ track(stateEvent.OnClientEvent:Connect(function(payload: unknown)
 	updateSignboards()
 end))
 
+local dummyExit: {
+	gui: BillboardGui?,
+	button: TextButton?,
+	nextClickAt: number,
+} = {
+	gui = nil,
+	button = nil,
+	nextClickAt = 0,
+}
+
+local function syncDummyExitButton(dummyRoot: BasePart?)
+	local gui = dummyExit.gui
+	if gui == nil then
+		return
+	end
+	if autoState.isTraining == true and dummyRoot ~= nil and player:GetAttribute("FullSafeModalOpen") ~= true then
+		gui.Adornee = dummyRoot
+		gui.Enabled = true
+	else
+		gui.Enabled = false
+		gui.Adornee = nil
+	end
+end
+
 local stopLocale = Localization.onChanged(function()
 	updateSignboards()
+	local exitButton = dummyExit.button
+	if exitButton ~= nil then
+		exitButton.Text = Localization.getText(LocalizationKeys.Dummy_Auto_ExitBtn)
+	end
 end)
 
 watchForPlot()
@@ -995,6 +1023,7 @@ local function stopAutoTrain()
 	restoreCameraToPlayer()
 	restoreTrainingMovement(humanoid)
 	setTrainingRing(false)
+	syncDummyExitButton(nil)
 end
 
 local function findOwnedDummy(): Model?
@@ -1194,20 +1223,37 @@ track(player:GetAttributeChangedSignal("CarryingCage"):Connect(function()
 	end
 end))
 
+track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
+	local rootPart: BasePart? = nil
+	local plot = ownedPlot
+	if plot ~= nil then
+		local dummy = plot:FindFirstChild("TrainingDummy", true)
+		local part = if dummy ~= nil then (dummy.PrimaryPart or dummy:FindFirstChild("Body")) else nil
+		if part ~= nil and part:IsA("BasePart") then
+			rootPart = part
+		end
+	end
+	syncDummyExitButton(rootPart)
+end))
+
 local function triggerExit()
 	if isCarryingCage() or not autoState.isTraining then
+		syncDummyExitButton(nil)
 		return
 	end
 	local plot = ownedPlot
 	if plot == nil then
+		syncDummyExitButton(nil)
 		return
 	end
 	local dummy = plot:FindFirstChild("TrainingDummy", true)
 	if dummy == nil then
+		syncDummyExitButton(nil)
 		return
 	end
 	local dummyRoot = dummy.PrimaryPart or dummy:FindFirstChild("Body")
 	if dummyRoot == nil or not dummyRoot:IsA("BasePart") then
+		syncDummyExitButton(nil)
 		return
 	end
 	local dummyPos = { x = dummyRoot.Position.X, y = dummyRoot.Position.Y, z = dummyRoot.Position.Z }
@@ -1216,6 +1262,7 @@ local function triggerExit()
 
 	local exitResult = DummyAutoTrainRules.exitByJump(autoState, dummyPos, dummyFacing, os.clock(), dummyAutoConfig)
 	if not exitResult.exited or exitResult.exitPosition == nil then
+		syncDummyExitButton(dummyRoot)
 		return
 	end
 
@@ -1224,6 +1271,7 @@ local function triggerExit()
 	player:SetAttribute("DummyAutoTraining", false)
 	setTrainingRing(false)
 	restoreCameraToPlayer()
+	syncDummyExitButton(dummyRoot)
 
 	local character = player.Character
 	local exitHumanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
@@ -1255,6 +1303,65 @@ local function triggerExit()
 	charRoot.AssemblyLinearVelocity = Vector3.new(0, charRoot.AssemblyLinearVelocity.Y, 0)
 	actionEvent:FireServer("ExitDummyTrain")
 end
+
+local function mountDummyExitGui()
+	if dummyExit.gui ~= nil then
+		return
+	end
+	local danger = UIThemeTokens.BUTTONS.Danger
+	local strokeDark = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "DummyAutoExitGui"
+	gui.ResetOnSpawn = false
+	gui.AlwaysOnTop = true
+	gui.Active = true
+	gui.LightInfluence = 0
+	gui.MaxDistance = 80
+	gui.Size = UDim2.fromScale(4.6, 1.5)
+	gui.StudsOffsetWorldSpace = Vector3.new(0, -3.2, 0)
+	gui.Enabled = false
+	gui.Parent = playerGui
+
+	local btn = Instance.new("TextButton")
+	btn.Name = "ExitButton"
+	btn.Size = UDim2.fromScale(1, 1)
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.AutoLocalize = false
+	btn.Font = Enum.Font.GothamBlack
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.TextScaled = true
+	btn.TextXAlignment = Enum.TextXAlignment.Center
+	btn.TextYAlignment = Enum.TextYAlignment.Center
+	btn.Text = Localization.getText(LocalizationKeys.Dummy_Auto_ExitBtn)
+	btn.Parent = gui
+	UITheme.applyVerticalGradient(btn, danger.top, danger.mid, danger.bottom)
+	UITheme.applyCorner(btn, 12)
+	local borderStroke = UITheme.applyStroke(btn, strokeDark, 3, 0)
+	borderStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	local textConstraint = Instance.new("UITextSizeConstraint")
+	textConstraint.MinTextSize = 12
+	textConstraint.MaxTextSize = 36
+	textConstraint.Parent = btn
+	local textStroke = UITheme.applyStroke(btn, strokeDark, 2, 0)
+	textStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	btn.Activated:Connect(function()
+		local now = os.clock()
+		if now < dummyExit.nextClickAt then
+			return
+		end
+		dummyExit.nextClickAt = now + 0.2
+		if autoState.isTraining then
+			SoundManager.playCue("UiClick")
+			triggerExit()
+		end
+	end)
+
+	dummyExit.gui = gui
+	dummyExit.button = btn
+end
+
+mountDummyExitGui()
 
 ContextActionService:BindActionAtPriority(
 	"WildHunterDummyAutoExit",
@@ -1302,6 +1409,7 @@ end))
 track(RunService.Heartbeat:Connect(function(dt: number)
 	if isCarryingCage() then
 		stopAutoTrain()
+		syncDummyExitButton(nil)
 		updatePopups(os.clock())
 		return
 	end
@@ -1314,6 +1422,7 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 	local character = player.Character
 	if character == nil then
 		stopAutoTrain()
+		syncDummyExitButton(nil)
 		updatePopups(os.clock())
 		return
 	end
@@ -1322,6 +1431,7 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 	local charRoot = character:FindFirstChild("HumanoidRootPart")
 	if humanoid == nil or humanoid.Health <= 0 or charRoot == nil or not charRoot:IsA("BasePart") then
 		stopAutoTrain()
+		syncDummyExitButton(nil)
 		updatePopups(os.clock())
 		return
 	end
@@ -1329,6 +1439,7 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 	local plot = ownedPlot
 	if plot == nil then
 		stopAutoTrain()
+		syncDummyExitButton(nil)
 		updatePopups(os.clock())
 		return
 	end
@@ -1336,6 +1447,7 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 	local dummy = plot:FindFirstChild("TrainingDummy", true)
 	if dummy == nil then
 		stopAutoTrain()
+		syncDummyExitButton(nil)
 		updatePopups(os.clock())
 		return
 	end
@@ -1343,6 +1455,7 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 	local dummyRoot = dummy.PrimaryPart or dummy:FindFirstChild("Body")
 	if dummyRoot == nil or not dummyRoot:IsA("BasePart") then
 		stopAutoTrain()
+		syncDummyExitButton(nil)
 		updatePopups(os.clock())
 		return
 	end
@@ -1389,6 +1502,7 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 		restoreCameraToPlayer()
 	end
 
+	syncDummyExitButton(dummyRoot)
 	updatePopups(os.clock())
 end))
 
@@ -1427,6 +1541,12 @@ local function cleanup()
 		connection:Disconnect()
 	end
 	table.clear(connections)
+	local exitGui = dummyExit.gui
+	dummyExit.gui = nil
+	dummyExit.button = nil
+	if exitGui ~= nil then
+		exitGui:Destroy()
+	end
 	penGui:Destroy()
 	dummyGui:Destroy()
 	for plot in visitorByPlot do

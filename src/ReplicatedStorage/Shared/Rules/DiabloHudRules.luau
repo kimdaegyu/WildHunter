@@ -7,6 +7,11 @@ local DiabloHudRules = {}
 export type WeaponOrbType = "Greatsword" | "Hammer" | "DualBlades" | "Staff"
 export type DiabloSkillSlotId = "Special" | "Skill1" | "Skill2" | "Dodge"
 
+export type SkillUnlockMap = {
+	Skill1: boolean?,
+	Skill2: boolean?,
+}
+
 export type SkillSlotSnapshot = {
 	slotId: DiabloSkillSlotId,
 	keycap: string,
@@ -342,6 +347,23 @@ end
 
 function DiabloHudRules.shouldShowCenterSkillSlots(inputMode: string): boolean
 	return inputMode ~= "Touch"
+end
+
+function DiabloHudRules.detectSkillUnlockTransitions(
+	prev: SkillUnlockMap?,
+	nextState: SkillUnlockMap
+): { DiabloSkillSlotId }
+	if prev == nil or type(prev) ~= "table" or type(nextState) ~= "table" then
+		return {}
+	end
+	local unlocked: { DiabloSkillSlotId } = {}
+	if prev.Skill1 == false and nextState.Skill1 == true then
+		table.insert(unlocked, "Skill1")
+	end
+	if prev.Skill2 == false and nextState.Skill2 == true then
+		table.insert(unlocked, "Skill2")
+	end
+	return unlocked
 end
 
 return DiabloHudRules

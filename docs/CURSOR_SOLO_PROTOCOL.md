@@ -105,12 +105,12 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-18` *(`TASK-115` 구현 완료, 커밋 전. 포획 케이지 개봉 2.25초 컷신. HUD/입력 잠금, 카메라, 3박 워블, 포프와 등급 공개.)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-114`은 워킹트리)*
-- **Latest Completed Task**: `TASK-115` (`TASK-050`~`TASK-115` 구현 완료)*
-- **Next Available Task ID**: `TASK-116`
-- **Latest `verify.ps1` Result**: `PASS 673/673 (78 files)` — `TASK-115` 케이지 개봉 컷신. 로컬라이징 키는 `555 keys` 그대로다.
-- **Localization Keys**: `555 keys`
+- **Last Updated**: `2026-12-18` *(`TASK-120` 구현 완료, 커밋 전. 짐니멀 헬스 소품·공통 R15 클립.)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-119`은 워킹트리)*
+- **Latest Completed Task**: `TASK-120` (`TASK-050`~`TASK-120` 구현 완료.)*
+- **Next Available Task ID**: `TASK-121`
+- **Latest `verify.ps1` Result**: `PASS 684/684 (79 files)` — `TASK-120` 헬스 소품·공통 R15 클립 4종. 이 티켓은 로컬라이징 파일을 수정하지 않았다.
+- **Localization Keys**: `614 keys` *(워킹트리 CSV. 이 티켓은 키를 추가하지 않았다.)*
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
 *(Cursor는 `TASK-050`부터 완료한 모든 티켓을 아래 표에 시간순으로 추가합니다.)*
@@ -183,10 +183,20 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-113` | `2026-12-18` | `Grok 4.7 High` | 포획 케이지를 얻는 순간 `rolledGradeId`(1..5)를 굴려 DataStore v5 선택 필드로 남긴다. 들기·가방·우리·부화까지 그 등급을 쓰고, 3D 케이지 연기/오라/조명/이름판과 `HatchEgg`의 `hatchedResult`에 연결한다 | `CageCarryRules.luau`, `PenIdleRules.luau`, `DataConfig.luau`, `IdleSessionDomain.luau`, `IdleLoopAdapter.luau`, `PenWorldController.client.luau`, `VfxManager.luau`, `CarryCageFlow.spec.luau`, `IdleSessionDomain.spec.luau` | `PASS 657/657 (76 files)` | `uncommitted` | `PENDING` |
 | `TASK-114` | `2026-12-18` | `Grok 4.7 High` | 우측 중앙 Beasts 버튼 하나로 풀세이프 Beasts/Cages 모달을 연다. 케이지 가방 버튼은 없애고, 들기 바는 등급 케이지 아이콘을 쓴다. 장비 창과 `FullSafeModalOwner`로 서로 닫힌다 | `PenUiRules.luau`, `PenModalView.luau`, `PenRosterController.client.luau`, `IdleHudController.client.luau`, `EquipmentHudController.client.luau`, `HudIconsPages.luau`, `MonsterIconsPages.luau`, `HudIconUtil.luau`, `ResponsiveUiRules.luau`, 관련 spec 2개 | `PASS 665/665 (77 files)` | `uncommitted` | `PENDING` |
 | `TASK-115` | `2026-12-18` | `Grok 4.7 High` | 준비된 포획 케이지를 열면 2.25초 컷신이 돈다. HUD와 이동/전투 입력을 잠그고, 카메라를 들이민 뒤 3박 워블과 등급 포프로 야수를 공개하고 카메라를 되돌린다. 워치독, 던전 입장, 리스폰, 스크립트 제거 때 잠금을 푼다 | `CageHatchCutsceneRules.luau`, `CageHatchCutsceneDriver.luau`, `PenWorldController.client.luau`, `CombatController.client.luau`, `SettingsController.client.luau`, `CageHatchCutsceneRules.spec.luau` | `PASS 673/673 (78 files)` | `uncommitted` | `PENDING` |
+| `TASK-116` | `2026-12-18` | `Grok 4.7 High` | 펜 모달 Beasts/Cages를 목업에 맞췄다. 타일 그리드가 한 칸 일찍 줄바꿈되지 않고, 탭·골드·수입 아이콘이 글자와 겹치지 않는다. 등급/상태 칩과 부화 `READY!` 알약이 모바일에서 잘리지 않는다 | `PenUiRules.luau`, `PenModalView.luau`, `PenRosterController.client.luau`, `PenUiRules.spec.luau` | `PASS 674/674 (78 files)` | `uncommitted` | `PENDING` |
+| `TASK-117` | `2026-12-18` | `Grok 4.7 High` | 장비/풀세이프 창을 닫아도 좌하단 스탯이 다시 보인다. 잠긴 E/R은 어두운 오버레이와 `Lv.N`이고, 해금 순간 반짝임과 `SkillUnlock`이 난다. 자동 훈련 중 더미 아래에 Exit 빌보드가 있다 | `IdleHudController.client.luau`, `DiabloHudRules.luau`, `DiabloHudBar.luau`, `CombatController.client.luau`, `LobbySignboardController.client.luau`, `DiabloHudRules.spec.luau` | `PASS 675/675 (78 files)` | `uncommitted` | `PENDING` |
+| `TASK-118` | `2026-12-18` | `Grok 4.7 High` | 첫 입장 로딩이 UI 스킨과 아이콘 아틀라스를 소리 다음, 애니메이션 전에 미리 읽는다. 스킬 탭은 패널 스킨이 준비된 뒤에 열리고, 닫기·다른 탭은 늦게 도착한 콜백이 창을 다시 열지 못하게 한다 | `PreloadRules.luau`, `PreloadRules.spec.luau`, `UiAssetPreloader.luau`, `LoadingScreen.client.luau`, `EquipmentHudController.client.luau` | `PASS 677/677 (78 files)` | `uncommitted` | `PENDING` |
+| `TASK-119` | `2026-12-18` | `Grok 4.7 High` | 보스가 전투 전 홀/짝 층 헬스 Idle을 하고, 첫 입장 2.2초 동안 공격이 멈춘다. 2.0초 인트로와 2.2초 KO 넘어짐 컷신이 카메라·레터박스·뺑뺑이 별을 재생한 뒤 잠금을 되돌린다 | `BossCutsceneRules.luau`, `BossCutsceneDriver.luau`, `DungeonRuntimeDomain.luau`, `DungeonRuntimeAdapter.luau`, `DungeonHudController.client.luau` | `PASS 684/684 (79 files)` | `uncommitted` | `PENDING` |
+| `TASK-120` | `2026-12-18` | `Grok 4.7 High` | 짐니멀 아령·벤치 프리팹과 공통 R15 헬스/컷신 클립 4종을 Studio에 만들고 `Boss.model.json`에 등록했다. 클립 목록은 83개다 | `Boss.model.json`, `AnimationContractRules.luau`, `AnimationContractRules.spec.luau` | `PASS 684/684 (79 files)` | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
 
+- **[CODED 2026-12-18 -> TASK-120]** Studio Edit에서 `Prop_GymDumbbell` / `Prop_GymBenchPress`를 구웠고, 공통 R15 클립 4개의 `rbxassetid`를 `Boss.model.json`에 넣었다. `defaultZone1Clips`가 그 4개를 포함해 79에서 83이 되었다. 플레이 모드 확인은 하지 않았다. Excel, `WildHunter.csv`, `LocalizationKeys.luau`는 바꾸지 않았다.
+- **[CODED 2026-12-18 -> TASK-119]** 보스 아레나에 헬스 Idle과 인트로/KO 컷신을 넣었다. `bossIntroFreezeUntil = now + 2.2`는 첫 유휴 입장에서만 서고, 그 동안 패턴 선택만 멈춘다. `DungeonStateSync.boss.resetSeq`를 추가했다. `CORPSE_TOTAL_SEC`는 3.6이다. 프리팹·클립이 없으면 화이트박스 아령/벤치와 프로시저럴 넘어짐으로 동작한다. Excel, `WildHunter.csv`, `LocalizationKeys.luau`는 바꾸지 않았다. Studio 실기 확인은 아직이다.
+- **[CODED 2026-12-18 -> TASK-118]** 첫 입장 로딩에 UI 단계를 넣었다. `PreloadRules.computeProgress`는 `uiDone`/`uiTotal`을 생략하면 기존 0.70/0.30이고, 넘기면 0.45/0.30/0.25다. `UiAssetPreloader`가 `UiSkinAssets`와 Hud/Equip/Item/Monster 아틀라스를 읽고, `PanelModal`/`PanelCard`/`PanelInset`를 먼저 프리로드한다. 스킬 탭은 `ensurePanelSkinsLoaded(1.5)` 뒤에 연다. Excel, `WildHunter.csv`, `LocalizationKeys.luau`는 바꾸지 않았다. `Loading.Stage.Ui`는 이미 들어 있던 키를 쓴다. Studio 실기 확인은 아직이다.
+- **[CODED 2026-12-18 -> TASK-117]** 클라이언트 전용. 서버, Excel, `WildHunter.csv`, `LocalizationKeys.luau`, 로딩/프리로드, 장비 HUD, 보스/던전 파일은 바꾸지 않았다. `FullSafeModalOpen`이 꺼지면 `statsRoot.Visible`을 다시 켠다. 스킬 언락 감지는 `DiabloHudRules.detectSkillUnlockTransitions` (`false -> true`만, 초기 `prev == nil`은 빈 목록). `CombatController`의 더미 자동 콤보 상태는 로컬 200 한도를 넘지 않도록 `autoCombo` 테이블 하나에 묶었다. Studio 실기 확인은 아직이다.
+- **[CODED 2026-12-18 -> TASK-116]** 클라이언트 전용. 서버, Excel, `WildHunter.csv`, `LocalizationKeys.luau`, 컷신, 장비 HUD는 바꾸지 않았다. 케이지 정렬 Newest는 작업 전에 이미 들어 있던 `Pen.Sort.NewestDesc`를 쓴다. `TASK-114` 원장의 "그 키는 없다"는 그 한 줄로 대체된다. 타일 열은 좌측 인셋 40px를 빼고, 야수 칸은 모달 높이로, 부화 칸은 132px로 상한한다. Studio 실기 확인은 아직이다.
 - **[CODED 2026-12-18 -> TASK-115]** 클라이언트 전용. 서버, Excel, `WildHunter.csv`, 펜 모달은 바꾸지 않았다. 로컬라이징 키는 `555` 그대로다. 컷신 동안 `FullSafeModalOwner = "Cutscene"`, `FullSafeModalOpen = true`, `InputLockedByCutscene = true`. 끝나면 소유자가 아직 `"Cutscene"`일 때만 모달 속성을 지운다. 순수 타임라인은 `CageHatchCutsceneRules` (`Approach -> Wobble -> PopReveal -> Settle -> Done`, 기본 2.25초, 워치독 `duration + 1.25`).
 - **[CODED 2026-12-18 -> TASK-114]** 클라이언트 전용. 서버·Excel·`WildHunter.csv`·컷신(`TASK-115`)은 바꾸지 않았다. 로컬라이징 키는 `555` 그대로다. HudIcons 페이지 1 AssetId `115604129778515` (56스프라이트, `9001..9056`). MonsterIcons 페이지 1 AssetId `132524347497614` (초상 `1, 2, 3, 101`). `FullSafeModalOwner`는 `"Equipment"` | `"Pen"` | `"Cutscene"` | nil 이고, 닫을 때는 현재 소유자일 때만 `FullSafeModalOpen`을 끈다. 케이지 가방 정렬의 Newest 모드는 `Pen.Sort.GradeDesc` 문구를 그대로 쓰고 버튼을 시안으로 칠한다. `Pen.Sort.NewestDesc` 키는 없다.
 - **[CODED 2026-12-18 -> TASK-113]** `schemaVersion`은 5다. `ProfileCarriedCage`, `ProfileStoredCage`, `ProfileEgg`에 선택 필드 `rolledGradeId`(`1..5` 또는 nil)를 넣었다. `0` / `6` / `NaN` / 소수는 `DataConfig.check`가 거절한다. 획득 시 `rollCageGrade`로 굴리고, `rolledGradeId == nil`인 레거시 알만 부화 때 `gradeWeights`를 다시 굴린다. `HatchEgg` 성공 시 `IdleStateSync.hatchedResult`에 `{ uid, monsterId, gradeId, eggId, slotIndex, destination }`를 붙인다. `DATA_SCHEMA.md`에는 아직 반영하지 않았다.
@@ -318,6 +328,10 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
 
+- `TASK-120`: Studio Edit에서 저장한 클라우드 버전 78. `ServerStorage/Prefabs/Prop_GymDumbbell`(Handle, `GymPropGrip`)과 `Prop_GymBenchPress`(바닥 Y=0)가 있다. 클립은 `Boss_Gym_Idle_DumbbellCurl` `74300405366588`, `Boss_Gym_Idle_BenchPress` `135157438926600`, `Boss_Gym_Intro_Flex` `114998436495204`, `Boss_Gym_Defeat_FallBack` `124260347745807`. 이름 붙은 KeyframeSequence 사본은 `ServerStorage/GeneratedGymAnimations`. 플레이 모드 확인은 하지 않았다.
+- `TASK-118`: 첫 입장 로딩 문구가 소리 다음에 `Loading UI assets (n/n)...` / `UI 리소스 로딩 중 (n/n)...`을 보여주고, 그 다음 애니메이션으로 넘어가야 한다. 스킬 창을 열면 배경 프레임이 노드보다 늦게 뜨지 않아야 한다. 로딩을 건너뛴 상태에서는 스킬 탭이 최대 1.5초 기다린 뒤 열리고, 그 사이에 닫거나 Gear/Craft로 바꾸면 창이 다시 열리면 안 된다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
+- `TASK-117`: 장비/야수 풀세이프 창을 닫으면 좌하단 숙련·골드가 다시 보여야 한다. 헌터 레벨이 낮으면 E/R(터치 Skill1/Skill2) 아이콘 위에 어두운 막과 `Lv.N`이 있고, 레벨이 오르면 막이 사라지며 반짝임과 `SkillUnlock`이 한 번 난다. 자동 훈련 중 더미 발밑 `Exit` / `나가기`를 누르면 훈련이 끝난다. 풀세이프 창이 열려 있으면 그 버튼은 숨는다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
+- `TASK-116`: Beasts/Cages 모달에서 탭 아이콘이 글자 위에 겹치지 않아야 하고, 골드 알약과 수입 내역 아이콘도 라벨과 떨어져 있어야 한다. 배치 카드는 한 줄과 `+Gold/s`가 잘리지 않고, 보관/가방 빈 칸은 행 끝에 한 칸만 남지 않는다. 부화 완료 칸은 진행 바 대신 초록 `READY!`다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-114`: 우측 중앙 88×88 Beasts 버튼 하나만 남고, 케이지 가방 버튼은 없다. 배지는 가방 수(가득이면 빨강), 없으면 부화 완료 초록 점이다. 모달은 TopBar 아래 슬레이트 헤더와 Beasts/Cages 탭이다. 들기 바 왼쪽은 44×44 등급 케이지 아이콘이고 문구는 `Carrying: [{grade}] {name}`이다. 장비 창과 야수 창은 하나를 열면 다른 쪽이 닫힌다. HudIcons `115604129778515`, MonsterIcons `132524347497614`. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-112`: Studio F7에서 `Grant Boss Capture Cage`에 던전 Id `1`을 넣고 실행하면 로비에서 Ash Wyvern 포획 케이지(`503`)를 손에 든 상태가 되어야 한다. 이미 들고 있으면 실패하고 우리에 넣지 않는다. 없는 층이나 케이지가 없는 보스는 지급하지 않는다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-111`: Studio 실기에서 확인할 것. PC 1080p는 터치 입력이어도 오른쪽 인스펙터가 보인다. 폰 크기(짧은 변 500px 이하)에서만 하단 바와 서랍이 나온다. Lv 1 신규 계정은 `Free SP: 1`, 헤더는 `SP: 1 / 1`이고 `+`가 눌린다. 모바일 빔은 허브와 노드 중심에 맞아야 하고, 서랍은 맨 아래 노드 라벨을 가리지 않아야 한다. 스킬 탭에서는 Gold/Bag 필이 숨고 Gear/Craft에서 돌아온다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.

@@ -363,4 +363,74 @@ return function(t: any)
 		assert.equal(DiabloHudRules.shouldShowCenterSkillSlots(""), true)
 		assert.equal(DiabloHudRules.shouldShowCenterSkillSlots("touch"), true)
 	end)
+
+	t.test("detectSkillUnlockTransitions fires only on false-to-true after a previous state", function()
+		assert.deepEqual(DiabloHudRules.detectSkillUnlockTransitions(nil, { Skill1 = true, Skill2 = true }), {})
+		assert.deepEqual(
+			DiabloHudRules.detectSkillUnlockTransitions(
+				{ Skill1 = false, Skill2 = false },
+				{ Skill1 = true, Skill2 = false }
+			),
+			{ "Skill1" }
+		)
+		assert.deepEqual(
+			DiabloHudRules.detectSkillUnlockTransitions(
+				{ Skill1 = true, Skill2 = false },
+				{ Skill1 = true, Skill2 = true }
+			),
+			{ "Skill2" }
+		)
+		assert.deepEqual(
+			DiabloHudRules.detectSkillUnlockTransitions(
+				{ Skill1 = false, Skill2 = false },
+				{ Skill1 = true, Skill2 = true }
+			),
+			{ "Skill1", "Skill2" }
+		)
+		assert.deepEqual(
+			DiabloHudRules.detectSkillUnlockTransitions(
+				{ Skill1 = true, Skill2 = true },
+				{ Skill1 = false, Skill2 = true }
+			),
+			{}
+		)
+		assert.deepEqual(
+			DiabloHudRules.detectSkillUnlockTransitions(
+				{ Skill1 = nil, Skill2 = false },
+				{ Skill1 = true, Skill2 = false }
+			),
+			{}
+		)
+		assert.deepEqual(
+			DiabloHudRules.detectSkillUnlockTransitions(
+				{ Skill1 = true, Skill2 = true },
+				{ Skill1 = true, Skill2 = true }
+			),
+			{}
+		)
+		assert.deepEqual(
+			DiabloHudRules.detectSkillUnlockTransitions(
+				{ Skill1 = false, Skill2 = false },
+				{ Skill1 = false, Skill2 = false }
+			),
+			{}
+		)
+		assert.deepEqual(
+			DiabloHudRules.detectSkillUnlockTransitions(
+				{ Skill1 = true, Skill2 = false },
+				{ Skill1 = false, Skill2 = false }
+			),
+			{}
+		)
+
+		local prev = { Skill1 = false, Skill2 = false }
+		local nextState = { Skill1 = true, Skill2 = false }
+		assert.deepEqual(DiabloHudRules.detectSkillUnlockTransitions(prev, nextState), { "Skill1" })
+		assert.equal(prev.Skill1, false)
+		assert.equal(prev.Skill2, false)
+		assert.equal(nextState.Skill1, true)
+		assert.equal(nextState.Skill2, false)
+		assert.deepEqual(DiabloHudRules.detectSkillUnlockTransitions("bad" :: any, nextState), {})
+		assert.deepEqual(DiabloHudRules.detectSkillUnlockTransitions(prev, "bad" :: any), {})
+	end)
 end

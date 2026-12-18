@@ -574,6 +574,7 @@ Pen.Header.BagPill,Bag {count} / {max},,,가방 {count} / {max}
 Pen.Header.PenLevelPill,Pen Lv.{level} · ×{mult},,,울타리 Lv.{level} · ×{mult}
 Pen.Sort.GoldDesc,Gold/s ↓,,,수익순 ↓
 Pen.Sort.GradeDesc,Grade ↓,,,등급순 ↓
+Pen.Sort.NewestDesc,Newest ↓,,,최신순 ↓
 Pen.Status.Deployed,Deployed,,,배치 중
 Pen.Status.Storage,In Storage,,,보관 중
 Pen.Inspector.Title,BEAST INSPECTOR,,,야수 상세 정보
@@ -612,3 +613,9 @@ Cutscene.Cage.TamedTitle,TAMED!,,,길들이기 성공!
 Cutscene.Cage.BeastLine,{grade} · {name},,,{grade} · {name}
 Cutscene.Cage.DestPen,Deployed to Pen · +{amount}/s,,,울타리 배치 완료 · +{amount}/초
 Cutscene.Cage.DestStorage,Sent to Storage · +{amount}/s,,,보관함 이동 · +{amount}/초
+Loading.Stage.Ui,Loading UI assets ({done}/{total})...,,,UI 리소스 로딩 중 ({done}/{total})...
+Dummy.Auto.ExitBtn,Exit,,,나가기
+Cutscene.Boss.IntroTag,GYMNIMAL BOSS,,,짐니멀 보스
+Cutscene.Boss.IntroSub,Flexing on your turf! Knock 'em out to recruit!,,,헬스장을 점령했다! 꺾어서 파트너로 영입하자!
+Cutscene.Boss.DefeatTitle,KNOCKED OUT!,,,완전 KO!
+Cutscene.Boss.DefeatSub,Ready to become your Gym Partner!,,,이제 내 헬스 파트너가 될 시간!

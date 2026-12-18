@@ -1,0 +1,1001 @@
+--!strict
+-- Gymnimals boss intro (2.0s) and KO fall-back (2.2s) cutscenes.
+-- Locks input and HUD, then restores every lock even if the boss or character disappears.
+
+local ContextActionService = game:GetService("ContextActionService")
+local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local Localization = require(ReplicatedStorage.Core.Localization)
+local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
+local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
+local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local BossCutsceneRules = require(ReplicatedStorage.Shared.Rules.BossCutsceneRules)
+local CameraShakeDriver = require(script.Parent.CameraShakeDriver)
+local ClientSettingsStore = require(script.Parent.ClientSettingsStore)
+local SoundManager = require(script.Parent.SoundManager)
+local UITheme = require(script.Parent.Parent.UI.UITheme)
+
+local BossCutsceneDriver = {}
+
+export type IntroRequest = {
+	bossModel: Model,
+	bossName: string,
+	durationSec: number?,
+	onFinish: (() -> ())?,
+}
+
+export type DefeatRequest = {
+	bossModel: Model,
+	bossName: string,
+	durationSec: number?,
+	onFinish: (() -> ())?,
+}
+
+type ShotKind = "Intro" | "Defeat"
+
+type BillboardState = {
+	gui: BillboardGui,
+	enabled: boolean,
+}
+
+type Shot = {
+	kind: ShotKind,
+	token: number,
+	bossModel: Model,
+	bossName: string,
+	durationSec: number,
+	onFinish: (() -> ())?,
+	startedAt: number,
+	finished: boolean,
+	reducedVfx: boolean,
+	cameraShake: boolean,
+	savedCameraType: Enum.CameraType,
+	savedFov: number,
+	savedCFrame: CFrame,
+	savedPrompts: boolean,
+	savedWalkSpeed: number?,
+	controls: any,
+	connections: { RBXScriptConnection },
+	billboards: { BillboardState },
+	host: Folder,
+	canvas: ResponsiveCanvas.CanvasHandle?,
+	topBar: Frame?,
+	bottomBar: Frame?,
+	banner: CanvasGroup?,
+	forward: Vector3,
+	fallForward: Vector3?,
+	roared: boolean,
+	shaken: boolean,
+	crashed: boolean,
+	dizzySfx: boolean,
+	dust: BasePart?,
+	dustBorn: number?,
+	dizzyFolder: Folder?,
+	dizzyStartedAt: number?,
+	procedural: boolean,
+	shakeAmp: number,
+	shakeDuration: number,
+	shakeUntil: number,
+}
+
+type LingerVfx = {
+	folder: Folder,
+	boss: Model,
+	startedAt: number,
+}
+
+local K = {
+	SINK_ACTION = "WildHunterBossCutsceneSink",
+	RENDER_NAME = "WildHunterBossCutscene",
+	RENDER_PRIORITY = Enum.RenderPriority.Camera.Value + 50,
+	LETTERBOX = 0.1,
+	STAR_COLOR = Color3.fromRGB(253, 224, 71),
+	HALO_COLOR = Color3.fromRGB(186, 230, 253),
+	INTRO_SHAKE_AMP = 0.35,
+	INTRO_SHAKE_SEC = 0.25,
+	CRASH_SHAKE_AMP = 0.65,
+	CRASH_SHAKE_SEC = 0.30,
+	WATCHDOG_PAD = 1.25,
+}
+
+local SINK_INPUTS = {
+	Enum.KeyCode.W,
+	Enum.KeyCode.A,
+	Enum.KeyCode.S,
+	Enum.KeyCode.D,
+	Enum.KeyCode.Space,
+	Enum.KeyCode.Up,
+	Enum.KeyCode.Down,
+	Enum.KeyCode.Left,
+	Enum.KeyCode.Right,
+	Enum.KeyCode.E,
+	Enum.KeyCode.Q,
+	Enum.KeyCode.R,
+	Enum.KeyCode.LeftShift,
+	Enum.KeyCode.ButtonA,
+	Enum.KeyCode.ButtonB,
+	Enum.KeyCode.ButtonX,
+	Enum.KeyCode.ButtonY,
+	Enum.KeyCode.ButtonR2,
+	Enum.KeyCode.ButtonL2,
+	Enum.KeyCode.Thumbstick1,
+	Enum.UserInputType.MouseButton1,
+	Enum.UserInputType.MouseButton2,
+}
+
+local player = Players.LocalPlayer
+local activeShot: Shot? = nil
+local lingerVfx: LingerVfx? = nil
+local nextToken = 0
+local renderBound = false
+
+local function finiteNumber(value: number?): boolean
+	return type(value) == "number" and value == value and value < math.huge and value > -math.huge
+end
+
+local function sinkInput(): Enum.ContextActionResult
+	return Enum.ContextActionResult.Sink
+end
+
+local function playerControls(): any?
+	local ok, controls = pcall(function()
+		local scripts = player:FindFirstChild("PlayerScripts")
+		if scripts == nil then
+			return nil
+		end
+		local moduleScript = scripts:FindFirstChild("PlayerModule")
+		if moduleScript == nil or not moduleScript:IsA("ModuleScript") then
+			return nil
+		end
+		local playerModule = require(moduleScript :: ModuleScript)
+		return playerModule:GetControls()
+	end)
+	if ok then
+		return controls
+	end
+	return nil
+end
+
+local function setControlsEnabled(controls: any, enabled: boolean)
+	if controls == nil then
+		return
+	end
+	pcall(function()
+		if enabled then
+			controls:Enable()
+		else
+			controls:Disable()
+		end
+	end)
+end
+
+local function freezeBody(shot: Shot)
+	local character = player.Character
+	if character == nil then
+		return
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if humanoid ~= nil then
+		if shot.savedWalkSpeed == nil then
+			shot.savedWalkSpeed = humanoid.WalkSpeed
+		end
+		humanoid.WalkSpeed = 0
+		humanoid.Jump = false
+	end
+	if root ~= nil and root:IsA("BasePart") then
+		local velocity = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(0, velocity.Y, 0)
+	end
+end
+
+local function restoreBody(shot: Shot)
+	local character = player.Character
+	if character == nil then
+		return
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid ~= nil and shot.savedWalkSpeed ~= nil then
+		humanoid.WalkSpeed = shot.savedWalkSpeed
+	end
+end
+
+local function disconnectAll(list: { RBXScriptConnection })
+	for _, connection in list do
+		connection:Disconnect()
+	end
+	table.clear(list)
+end
+
+local function resolvedDuration(kind: ShotKind, requested: number?): number
+	local fallback = if kind == "Intro"
+		then BossCutsceneRules.INTRO_DURATION_SEC
+		else BossCutsceneRules.DEFEAT_DURATION_SEC
+	if finiteNumber(requested) and (requested :: number) > 0 then
+		return requested :: number
+	end
+	return fallback
+end
+
+local function flatForward(root: BasePart): Vector3
+	local look = root.CFrame.LookVector
+	local flat = Vector3.new(look.X, 0, look.Z)
+	if flat.Magnitude > 0.05 then
+		return flat.Unit
+	end
+	return Vector3.new(0, 0, -1)
+end
+
+local function bossRoot(model: Model): BasePart?
+	local primary = model.PrimaryPart
+	if primary ~= nil then
+		return primary
+	end
+	local found = model:FindFirstChild("HumanoidRootPart", true)
+	if found ~= nil and found:IsA("BasePart") then
+		return found
+	end
+	return nil
+end
+
+local function bossForward(model: Model): Vector3
+	local root = bossRoot(model)
+	if root ~= nil then
+		return flatForward(root)
+	end
+	local look = model:GetPivot().LookVector
+	local flat = Vector3.new(look.X, 0, look.Z)
+	if flat.Magnitude > 0.05 then
+		return flat.Unit
+	end
+	return Vector3.new(0, 0, -1)
+end
+
+local function rotateY(forward: Vector3, radians: number): Vector3
+	local cosine = math.cos(radians)
+	local sine = math.sin(radians)
+	return Vector3.new(forward.X * cosine - forward.Z * sine, 0, forward.X * sine + forward.Z * cosine)
+end
+
+local function chestPosition(model: Model): Vector3
+	local upper = model:FindFirstChild("UpperTorso", true)
+	if upper ~= nil and upper:IsA("BasePart") then
+		return upper.Position
+	end
+	local torso = model:FindFirstChild("Torso", true)
+	if torso ~= nil and torso:IsA("BasePart") then
+		return torso.Position
+	end
+	local root = bossRoot(model)
+	if root ~= nil then
+		return root.Position + Vector3.new(0, 1.4, 0)
+	end
+	return model:GetPivot().Position + Vector3.new(0, 2, 0)
+end
+
+local function headPosition(model: Model): Vector3
+	local head = model:FindFirstChild("Head", true)
+	if head ~= nil and head:IsA("BasePart") then
+		return head.Position + Vector3.new(0, 2.6, 0)
+	end
+	if head ~= nil and head:IsA("Bone") then
+		return head.TransformedWorldCFrame.Position + Vector3.new(0, 2.6, 0)
+	end
+	local root = bossRoot(model)
+	if root ~= nil then
+		return root.Position + Vector3.new(0, 2.6, 0)
+	end
+	return model:GetPivot().Position + Vector3.new(0, 2.6, 0)
+end
+
+local function cameraShot(chest: Vector3, forward: Vector3, distance: number, height: number, angleDeg: number): CFrame
+	local dir = rotateY(forward, math.rad(angleDeg))
+	if dir.Magnitude < 0.05 then
+		dir = Vector3.new(0, 0, -1)
+	else
+		dir = dir.Unit
+	end
+	local eye = chest + dir * distance + Vector3.new(0, height, 0)
+	return CFrame.lookAt(eye, chest)
+end
+
+local function defeatClipPlaying(model: Model): boolean
+	if model:GetAttribute("BossAnimClip") ~= "Boss_Gym_Defeat_FallBack" then
+		return false
+	end
+	local animator = model:FindFirstChildWhichIsA("Animator", true)
+	if animator == nil or not animator:IsA("Animator") then
+		return false
+	end
+	for _, track in animator:GetPlayingAnimationTracks() do
+		local animation = track.Animation
+		if track.IsPlaying and animation ~= nil and animation.Name == "Boss_Gym_Defeat_FallBack" then
+			return true
+		end
+	end
+	return false
+end
+
+local function hideBossBillboards(shot: Shot)
+	for _, descendant in shot.bossModel:GetDescendants() do
+		if descendant:IsA("BillboardGui") then
+			table.insert(shot.billboards, { gui = descendant, enabled = descendant.Enabled })
+			descendant.Enabled = false
+		end
+	end
+end
+
+local function restoreBossBillboards(shot: Shot)
+	for _, state in shot.billboards do
+		if state.gui.Parent ~= nil then
+			state.gui.Enabled = state.enabled
+		end
+	end
+	table.clear(shot.billboards)
+end
+
+local function makePart(name: string, parent: Instance, color: Color3, size: Vector3): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Size = size
+	part.Color = color
+	part.Material = Enum.Material.Neon
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Parent = parent
+	return part
+end
+
+local function spawnDizzyFolder(): Folder
+	local folder = Instance.new("Folder")
+	folder.Name = "VFX_Boss_DizzyStars"
+	for index = 1, 5 do
+		local bar = makePart("Star" .. tostring(index) .. "A", folder, K.STAR_COLOR, Vector3.new(1.15, 0.14, 0.14))
+		bar.Name = "Star" .. tostring(index) .. "A"
+		local cross = makePart("Star" .. tostring(index) .. "B", folder, K.STAR_COLOR, Vector3.new(1.15, 0.14, 0.14))
+		cross.Name = "Star" .. tostring(index) .. "B"
+	end
+	local halo = makePart("Halo", folder, K.HALO_COLOR, Vector3.new(0.12, 4.8, 4.8))
+	halo.Shape = Enum.PartType.Cylinder
+	halo.Transparency = 0.28
+	folder.Parent = Workspace
+	return folder
+end
+
+local function layoutDizzy(folder: Folder, boss: Model, startedAt: number, now: number): boolean
+	if folder.Parent == nil or boss.Parent == nil then
+		return false
+	end
+	local elapsed = math.max(0, now - startedAt)
+	local origin = headPosition(boss)
+	for index = 1, 5 do
+		local point = BossCutsceneRules.computeDizzyStarOffset(elapsed, index, 5, 2.4)
+		local position = origin + Vector3.new(point.x, point.y, point.z)
+		local spin = CFrame.Angles(0, math.rad(point.spinDeg), math.rad(45))
+		local bar = folder:FindFirstChild("Star" .. tostring(index) .. "A")
+		local cross = folder:FindFirstChild("Star" .. tostring(index) .. "B")
+		if bar ~= nil and bar:IsA("BasePart") then
+			bar.CFrame = CFrame.new(position) * spin
+		end
+		if cross ~= nil and cross:IsA("BasePart") then
+			cross.CFrame = CFrame.new(position) * spin * CFrame.Angles(0, 0, math.rad(90))
+		end
+	end
+	local halo = folder:FindFirstChild("Halo")
+	if halo ~= nil and halo:IsA("BasePart") then
+		halo.CFrame = CFrame.new(origin + Vector3.new(0, 0.2, 0))
+			* CFrame.Angles(math.rad(68), math.rad(elapsed * 80), math.rad(16))
+	end
+	return true
+end
+
+local function destroyFolder(folder: Folder?)
+	if folder ~= nil and folder.Parent ~= nil then
+		folder:Destroy()
+	end
+end
+
+local function clearLinger()
+	local linger = lingerVfx
+	lingerVfx = nil
+	if linger ~= nil then
+		destroyFolder(linger.folder)
+	end
+end
+
+local function addText(
+	parent: Instance,
+	name: string,
+	text: string,
+	color: Color3,
+	order: number,
+	height: number,
+	maxSize: number
+)
+	local label = Instance.new("TextLabel")
+	label.Name = name
+	label.LayoutOrder = order
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.new(1, 0, 0, height)
+	label.Font = Enum.Font.GothamBold
+	label.Text = text
+	label.TextColor3 = color
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.AutoLocalize = false
+	label.ZIndex = 6
+	ResponsiveCanvas.fitText(label, maxSize, 20)
+	label.Parent = parent
+	return label
+end
+
+local function buildOverlay(shot: Shot)
+	local playerGui = player:FindFirstChild("PlayerGui")
+	if playerGui == nil then
+		playerGui = player:WaitForChild("PlayerGui")
+	end
+	local canvas = ResponsiveCanvas.create(playerGui, "WildHunterBossCutscene", {
+		displayOrder = 80,
+		resetOnSpawn = false,
+		replaceExisting = true,
+	})
+	shot.canvas = canvas
+	local root = canvas.root
+
+	local function bar(name: string): Frame
+		local frame = Instance.new("Frame")
+		frame.Name = name
+		frame.BackgroundColor3 = Color3.new(0, 0, 0)
+		frame.BorderSizePixel = 0
+		frame.Active = false
+		frame.ZIndex = 2
+		frame.Parent = root
+		return frame
+	end
+
+	local top = bar("LetterboxTop")
+	top.AnchorPoint = Vector2.new(0, 0)
+	top.Size = UDim2.fromScale(1, K.LETTERBOX)
+	shot.topBar = top
+	local bottom = bar("LetterboxBottom")
+	bottom.AnchorPoint = Vector2.new(0, 1)
+	bottom.Size = UDim2.fromScale(1, K.LETTERBOX)
+	shot.bottomBar = bottom
+
+	local banner = Instance.new("CanvasGroup")
+	banner.Name = if shot.kind == "Intro" then "IntroBanner" else "DefeatBanner"
+	banner.AnchorPoint = Vector2.new(0.5, 1)
+	banner.Position = UDim2.new(0.5, 0, 0.88, 0)
+	banner.Size = UDim2.fromOffset(860, 176)
+	banner.BackgroundTransparency = 1
+	banner.GroupTransparency = 1
+	banner.ZIndex = 5
+	banner.Parent = root
+	shot.banner = banner
+
+	local panel = UITheme.createPanel("Modal", "BannerPanel", banner)
+	panel.Size = UDim2.fromScale(1, 1)
+	panel.ZIndex = 5
+	local gold = UITheme.color(UIThemeTokens.COLORS.AccentGold)
+	local stroke = panel:FindFirstChildOfClass("UIStroke") or UITheme.applyStroke(panel, gold, 3, 0)
+	stroke.Color = gold
+	stroke.Thickness = 3
+	stroke.Transparency = 0
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 16)
+	padding.PaddingBottom = UDim.new(0, 16)
+	padding.PaddingLeft = UDim.new(0, 28)
+	padding.PaddingRight = UDim.new(0, 28)
+	padding.Parent = panel
+
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Vertical
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.Padding = UDim.new(0, 4)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = panel
+
+	local muted = UITheme.color(UIThemeTokens.COLORS.TextMuted)
+	local primary = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
+	local crimson = UITheme.color(UIThemeTokens.COLORS.AccentCrimson)
+	if shot.kind == "Intro" then
+		local pill = Instance.new("Frame")
+		pill.Name = "IntroTag"
+		pill.LayoutOrder = 1
+		pill.BackgroundColor3 = gold
+		pill.Size = UDim2.fromOffset(420, 36)
+		pill.ZIndex = 6
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(1, 0)
+		corner.Parent = pill
+		pill.Parent = panel
+		local tag = addText(
+			pill,
+			"Tag",
+			Localization.getText(LocalizationKeys.Cutscene_Boss_IntroTag, player),
+			Color3.fromRGB(28, 20, 6),
+			1,
+			36,
+			22
+		)
+		tag.Size = UDim2.fromScale(1, 1)
+		addText(panel, "BossName", shot.bossName, primary, 2, 52, 40)
+		addText(
+			panel,
+			"Subtitle",
+			Localization.getText(LocalizationKeys.Cutscene_Boss_IntroSub, player),
+			muted,
+			3,
+			36,
+			22
+		)
+	else
+		addText(
+			panel,
+			"Title",
+			Localization.getText(LocalizationKeys.Cutscene_Boss_DefeatTitle, player),
+			crimson,
+			1,
+			56,
+			42
+		)
+		addText(
+			panel,
+			"Subtitle",
+			Localization.getText(LocalizationKeys.Cutscene_Boss_DefeatSub, player),
+			gold,
+			2,
+			36,
+			22
+		)
+	end
+end
+
+local function updateLetterbox(shot: Shot, letterboxAlpha: number, bannerAlpha: number)
+	local alpha = math.clamp(letterboxAlpha, 0, 1)
+	local top = shot.topBar
+	local bottom = shot.bottomBar
+	if top ~= nil then
+		top.Position = UDim2.fromScale(0, -K.LETTERBOX * (1 - alpha))
+		top.BackgroundTransparency = 1 - alpha
+	end
+	if bottom ~= nil then
+		bottom.Position = UDim2.fromScale(0, 1 + K.LETTERBOX * (1 - alpha))
+		bottom.BackgroundTransparency = 1 - alpha
+	end
+	local banner = shot.banner
+	if banner ~= nil then
+		banner.GroupTransparency = 1 - math.clamp(bannerAlpha, 0, 1)
+	end
+end
+
+local function shakeOffset(shot: Shot, now: number): Vector3
+	if shot.cameraShake ~= true or now >= shot.shakeUntil or shot.shakeDuration <= 0 then
+		return Vector3.zero
+	end
+	local remain = (shot.shakeUntil - now) / shot.shakeDuration
+	local wave = math.sin(now * 46)
+	return Vector3.new(wave * shot.shakeAmp * remain, math.cos(now * 33) * shot.shakeAmp * 0.4 * remain, 0)
+end
+
+local function applyCamera(shot: Shot, bossCf: CFrame, fov: number, blend: number, now: number)
+	local camera = Workspace.CurrentCamera
+	if camera == nil then
+		return
+	end
+	local blended = bossCf:Lerp(shot.savedCFrame, math.clamp(blend, 0, 1))
+	local blendedFov = fov + (shot.savedFov - fov) * math.clamp(blend, 0, 1)
+	camera.CameraType = Enum.CameraType.Scriptable
+	camera.CFrame = CFrame.new(shakeOffset(shot, now)) * blended
+	camera.FieldOfView = blendedFov
+end
+
+local function triggerShake(
+	shot: Shot,
+	now: number,
+	amplitude: number,
+	duration: number,
+	event: "BossStun" | "BossKnockdown"
+)
+	if shot.cameraShake ~= true then
+		CameraShakeDriver.trigger(event)
+		return
+	end
+	local amp = if shot.reducedVfx then amplitude * 0.45 else amplitude
+	shot.shakeAmp = amp
+	shot.shakeDuration = duration
+	shot.shakeUntil = now + duration
+	CameraShakeDriver.trigger(event)
+end
+
+local function impactPoint(model: Model): Vector3
+	local origin = chestPosition(model)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { model }
+	local hit = Workspace:Raycast(origin, Vector3.new(0, -40, 0), params)
+	if hit ~= nil then
+		return hit.Position
+	end
+	local root = bossRoot(model)
+	if root ~= nil then
+		return Vector3.new(root.Position.X, root.Position.Y - 3, root.Position.Z)
+	end
+	return origin
+end
+
+local function spawnDust(shot: Shot, now: number)
+	if shot.reducedVfx or shot.dust ~= nil then
+		return
+	end
+	local dust = makePart("VFX_Boss_DefeatDust", shot.host, Color3.new(1, 1, 1), Vector3.new(0.12, 2, 2))
+	dust.Shape = Enum.PartType.Cylinder
+	dust.Transparency = 0.15
+	dust.CFrame = CFrame.new(impactPoint(shot.bossModel)) * CFrame.Angles(0, 0, math.rad(90))
+	shot.dust = dust
+	shot.dustBorn = now
+end
+
+local function stepDust(shot: Shot, now: number)
+	local dust = shot.dust
+	local born = shot.dustBorn
+	if dust == nil or born == nil then
+		return
+	end
+	local alpha = math.clamp((now - born) / 0.35, 0, 1)
+	local diameter = 2 + alpha * 18
+	dust.Size = Vector3.new(0.12, diameter, diameter)
+	dust.Transparency = 0.15 + alpha * 0.85
+	if alpha >= 1 and dust.Parent ~= nil then
+		dust:Destroy()
+		shot.dust = nil
+	end
+end
+
+local function restoreProceduralFall(shot: Shot)
+	if not shot.procedural or shot.fallForward == nil then
+		return
+	end
+	local root = bossRoot(shot.bossModel)
+	if root == nil or shot.bossModel.Parent == nil then
+		return
+	end
+	local position = root.Position
+	local forward = shot.fallForward :: Vector3
+	root.CFrame = CFrame.lookAt(position, position + forward)
+end
+
+local function applyProceduralFall(shot: Shot, pitchDeg: number, bounceY: number)
+	if defeatClipPlaying(shot.bossModel) then
+		if shot.procedural then
+			restoreProceduralFall(shot)
+			shot.procedural = false
+		end
+		return
+	end
+	local root = bossRoot(shot.bossModel)
+	if root == nil then
+		return
+	end
+	if shot.fallForward == nil then
+		shot.fallForward = flatForward(root)
+	end
+	local forward = shot.fallForward :: Vector3
+	local position = root.Position + Vector3.new(0, bounceY, 0)
+	root.CFrame = CFrame.lookAt(position, position + forward) * CFrame.Angles(math.rad(pitchDeg), 0, 0)
+	shot.procedural = true
+end
+
+local function releaseLocks(shot: Shot)
+	disconnectAll(shot.connections)
+	pcall(function()
+		ContextActionService:UnbindAction(K.SINK_ACTION)
+	end)
+	setControlsEnabled(shot.controls, true)
+	ProximityPromptService.Enabled = shot.savedPrompts
+	restoreBody(shot)
+	restoreBossBillboards(shot)
+	restoreProceduralFall(shot)
+	local camera = Workspace.CurrentCamera
+	if camera ~= nil then
+		camera.FieldOfView = shot.savedFov
+		camera.CFrame = shot.savedCFrame
+		camera.CameraType = shot.savedCameraType
+	end
+	if shot.canvas ~= nil then
+		shot.canvas.destroy()
+		shot.canvas = nil
+	end
+	if shot.host.Parent ~= nil then
+		shot.host:Destroy()
+	end
+	player:SetAttribute("BossCutsceneActive", false)
+	player:SetAttribute("InputLockedByCutscene", false)
+	if player:GetAttribute("FullSafeModalOwner") == "Cutscene" then
+		player:SetAttribute("FullSafeModalOwner", nil)
+		player:SetAttribute("FullSafeModalOpen", false)
+	end
+end
+
+local function finishShot(shot: Shot, keepDizzy: boolean)
+	if shot.finished then
+		return
+	end
+	shot.finished = true
+	if activeShot == shot then
+		activeShot = nil
+	end
+	if keepDizzy and shot.dizzyFolder ~= nil and shot.dizzyStartedAt ~= nil and shot.bossModel.Parent ~= nil then
+		lingerVfx = {
+			folder = shot.dizzyFolder,
+			boss = shot.bossModel,
+			startedAt = shot.dizzyStartedAt,
+		}
+		shot.dizzyFolder = nil
+	else
+		destroyFolder(shot.dizzyFolder)
+		shot.dizzyFolder = nil
+	end
+	releaseLocks(shot)
+	local callback = shot.onFinish
+	if callback ~= nil then
+		callback()
+	end
+end
+
+local function stepLinger(now: number)
+	local linger = lingerVfx
+	if linger == nil then
+		return
+	end
+	local alive = layoutDizzy(linger.folder, linger.boss, linger.startedAt, now)
+	local expired = now - linger.startedAt >= BossCutsceneRules.DIZZY_VFX_LIFETIME_SEC
+	if not alive or expired then
+		clearLinger()
+	end
+end
+
+local function ensureDizzy(shot: Shot, now: number)
+	if shot.dizzyFolder == nil then
+		shot.dizzyFolder = spawnDizzyFolder()
+		shot.dizzyStartedAt = now
+	end
+	local folder = shot.dizzyFolder
+	local started = shot.dizzyStartedAt
+	if folder ~= nil and started ~= nil then
+		layoutDizzy(folder, shot.bossModel, started, now)
+	end
+end
+
+local function stepShot(shot: Shot, now: number)
+	if shot.finished then
+		return
+	end
+	if shot.bossModel.Parent == nil then
+		finishShot(shot, false)
+		return
+	end
+	freezeBody(shot)
+	local elapsed = now - shot.startedAt
+	local chest = chestPosition(shot.bossModel)
+	if shot.kind == "Intro" then
+		local sample = BossCutsceneRules.evaluateIntroShot(elapsed, shot.durationSec)
+		updateLetterbox(shot, sample.letterboxAlpha, sample.bannerAlpha)
+		local bossCf =
+			cameraShot(chest, shot.forward, sample.cameraDistance, sample.cameraHeightOffset, sample.arcAngleDeg)
+		applyCamera(shot, bossCf, sample.fov, sample.returnBlend, now)
+		if sample.shouldTriggerRoar and not shot.roared then
+			shot.roared = true
+			SoundManager.playCue("BossRoar")
+		end
+		if sample.shouldTriggerShake and not shot.shaken then
+			shot.shaken = true
+			triggerShake(shot, now, K.INTRO_SHAKE_AMP, K.INTRO_SHAKE_SEC, "BossStun")
+		end
+		if sample.finished or elapsed >= shot.durationSec then
+			finishShot(shot, false)
+		end
+	else
+		local sample = BossCutsceneRules.evaluateDefeatShot(elapsed, shot.durationSec)
+		updateLetterbox(shot, sample.letterboxAlpha, sample.bannerAlpha)
+		local bossCf =
+			cameraShot(chest, shot.forward, sample.cameraDistance, sample.cameraHeightOffset, -sample.orbitAngleDeg)
+		applyCamera(shot, bossCf, sample.fov, sample.returnBlend, now)
+		applyProceduralFall(shot, sample.fallPitchDeg, sample.bounceOffsetY)
+		if sample.shouldTriggerCrash and not shot.crashed then
+			shot.crashed = true
+			SoundManager.playCue("BossDefeatCrash")
+			triggerShake(shot, now, K.CRASH_SHAKE_AMP, K.CRASH_SHAKE_SEC, "BossKnockdown")
+			spawnDust(shot, now)
+		end
+		stepDust(shot, now)
+		if sample.dizzyActive then
+			ensureDizzy(shot, now)
+		end
+		if sample.shouldTriggerDizzySfx and not shot.dizzySfx then
+			shot.dizzySfx = true
+			SoundManager.playCue("BossDizzySpin")
+		end
+		if sample.finished or elapsed >= shot.durationSec then
+			finishShot(shot, true)
+		end
+	end
+end
+
+local function releaseRender()
+	if activeShot == nil and lingerVfx == nil and renderBound then
+		renderBound = false
+		pcall(function()
+			RunService:UnbindFromRenderStep(K.RENDER_NAME)
+		end)
+	end
+end
+
+local function onRender()
+	local now = os.clock()
+	local shot = activeShot
+	if shot ~= nil then
+		stepShot(shot, now)
+	end
+	stepLinger(now)
+	releaseRender()
+end
+
+local function ensureRender()
+	if renderBound then
+		return
+	end
+	renderBound = true
+	RunService:BindToRenderStep(K.RENDER_NAME, K.RENDER_PRIORITY, onRender)
+end
+
+local function bindShot(shot: Shot)
+	ContextActionService:BindActionAtPriority(K.SINK_ACTION, function()
+		return sinkInput()
+	end, false, Enum.ContextActionPriority.High.Value + 50, table.unpack(SINK_INPUTS))
+	table.insert(
+		shot.connections,
+		player.CharacterRemoving:Connect(function()
+			finishShot(shot, false)
+			clearLinger()
+		end)
+	)
+	table.insert(
+		shot.connections,
+		shot.bossModel.AncestryChanged:Connect(function()
+			if shot.bossModel.Parent == nil then
+				finishShot(shot, false)
+			end
+		end)
+	)
+	ensureRender()
+	task.delay(shot.durationSec + K.WATCHDOG_PAD, function()
+		if activeShot == shot then
+			finishShot(shot, shot.kind == "Defeat")
+		end
+	end)
+end
+
+local function beginShot(
+	kind: ShotKind,
+	model: Model,
+	bossName: string,
+	durationSec: number?,
+	onFinish: (() -> ())?
+): boolean
+	if model.Parent == nil then
+		return false
+	end
+	if activeShot ~= nil then
+		finishShot(activeShot, false)
+	end
+	clearLinger()
+	local settings = ClientSettingsStore.get()
+	local camera = Workspace.CurrentCamera
+	local savedType = Enum.CameraType.Custom
+	local savedFov = 70
+	local savedCFrame = CFrame.new(chestPosition(model) + Vector3.new(0, 6, 18), chestPosition(model))
+	if camera ~= nil then
+		savedType = camera.CameraType
+		savedFov = if finiteNumber(camera.FieldOfView) then camera.FieldOfView else 70
+		savedCFrame = camera.CFrame
+	end
+	nextToken += 1
+	local host = Instance.new("Folder")
+	host.Name = "BossCutscene"
+	host.Parent = Workspace
+	local shot: Shot = {
+		kind = kind,
+		token = nextToken,
+		bossModel = model,
+		bossName = bossName,
+		durationSec = resolvedDuration(kind, durationSec),
+		onFinish = onFinish,
+		startedAt = os.clock(),
+		finished = false,
+		reducedVfx = settings.reducedVfx == true,
+		cameraShake = settings.cameraShake ~= false,
+		savedCameraType = savedType,
+		savedFov = savedFov,
+		savedCFrame = savedCFrame,
+		savedPrompts = ProximityPromptService.Enabled,
+		savedWalkSpeed = nil,
+		controls = playerControls(),
+		connections = {},
+		billboards = {},
+		host = host,
+		canvas = nil,
+		topBar = nil,
+		bottomBar = nil,
+		banner = nil,
+		forward = bossForward(model),
+		fallForward = nil,
+		roared = false,
+		shaken = false,
+		crashed = false,
+		dizzySfx = false,
+		dust = nil,
+		dustBorn = nil,
+		dizzyFolder = nil,
+		dizzyStartedAt = nil,
+		procedural = false,
+		shakeAmp = 0,
+		shakeDuration = 0,
+		shakeUntil = 0,
+	}
+	activeShot = shot
+	player:SetAttribute("FullSafeModalOwner", "Cutscene")
+	player:SetAttribute("FullSafeModalOpen", true)
+	player:SetAttribute("BossCutsceneActive", true)
+	player:SetAttribute("InputLockedByCutscene", true)
+	setControlsEnabled(shot.controls, false)
+	ProximityPromptService.Enabled = false
+	freezeBody(shot)
+	hideBossBillboards(shot)
+	buildOverlay(shot)
+	if kind == "Intro" then
+		SoundManager.playCue("BossIntroWhoosh")
+	end
+	bindShot(shot)
+	stepShot(shot, os.clock())
+	return true
+end
+
+function BossCutsceneDriver.isActive(): boolean
+	return activeShot ~= nil
+end
+
+function BossCutsceneDriver.playIntro(request: IntroRequest): boolean
+	local model = request.bossModel
+	if typeof(model) ~= "Instance" or not model:IsA("Model") then
+		return false
+	end
+	return beginShot("Intro", model, request.bossName, request.durationSec, request.onFinish)
+end
+
+function BossCutsceneDriver.playDefeat(request: DefeatRequest): boolean
+	local model = request.bossModel
+	if typeof(model) ~= "Instance" or not model:IsA("Model") then
+		return false
+	end
+	return beginShot("Defeat", model, request.bossName, request.durationSec, request.onFinish)
+end
+
+function BossCutsceneDriver.cancel()
+	local shot = activeShot
+	if shot ~= nil then
+		finishShot(shot, false)
+	end
+	clearLinger()
+	releaseRender()
+end
+
+return BossCutsceneDriver

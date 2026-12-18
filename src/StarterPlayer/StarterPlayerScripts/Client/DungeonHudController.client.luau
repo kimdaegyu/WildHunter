@@ -15,6 +15,7 @@ local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules)
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
+local BossCutsceneRules = require(ReplicatedStorage.Shared.Rules.BossCutsceneRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local DiabloHudRules = require(ReplicatedStorage.Shared.Rules.DiabloHudRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
@@ -23,6 +24,7 @@ local UITheme = require(script.Parent.UI.UITheme)
 local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local ProgressBar = require(script.Parent.UI.Components.ProgressBar)
+local BossCutsceneDriver = require(script.Parent.Systems.BossCutsceneDriver)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 local VfxManager = require(script.Parent.Systems.VfxManager)
 
@@ -87,6 +89,7 @@ type BossHud = {
 	knockdownThreshold: number,
 	barrierActive: boolean,
 	respawnRemainingSec: number,
+	resetSeq: number,
 	parts: { BossPartRow },
 }
 
@@ -196,6 +199,9 @@ local rewardToastToken = 0
 local lastBossLoot: { [string]: any }? = nil
 local lastFieldLoot: { [string]: any }? = nil
 local rewardToastKind: "boss" | "field" = "boss"
+local wasInBossZone = false
+local wasBossAlive = false
+local seenIntroResetSeqByFloor: { [number]: number } = {}
 
 local function rememberName(map: { [number]: string }, row: { [string]: string })
 	local id = tonumber(row.Id)
@@ -382,6 +388,7 @@ local function readBoss(value: unknown): BossHud?
 		knockdownThreshold = knockdownThreshold,
 		barrierActive = row.barrierActive == true,
 		respawnRemainingSec = respawnRemainingSec,
+		resetSeq = readNumber(row.resetSeq) or 0,
 		parts = parts,
 	}
 end
@@ -1780,6 +1787,7 @@ local function cleanup()
 	for _, slot in partSlots do
 		slot.bar:destroy()
 	end
+	BossCutsceneDriver.cancel()
 	menuButton:destroy()
 	openPartyButton:destroy()
 	modal:destroy()
@@ -1847,6 +1855,77 @@ end
 local floorBaselineKnown = false
 local lastActiveFloor: number? = nil
 
+local function findFloorBossModel(floorNumber: number): Model?
+	local folder = game:GetService("Workspace"):FindFirstChild("WildHunterDungeons")
+	if folder == nil then
+		return nil
+	end
+	local character = player.Character
+	local rootPart = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	local origin = if rootPart ~= nil and rootPart:IsA("BasePart") then rootPart.Position else nil
+	local best: Model? = nil
+	local bestDistance = math.huge
+	for _, child in folder:GetChildren() do
+		if child:IsA("Model") and child:GetAttribute("Floor") == floorNumber then
+			for _, descendant in child:GetDescendants() do
+				if descendant:IsA("Model") and descendant:GetAttribute("IsBoss") == true then
+					if origin == nil then
+						return descendant
+					end
+					local distance = (descendant:GetPivot().Position - origin).Magnitude
+					if distance < bestDistance then
+						bestDistance = distance
+						best = descendant
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function bossIsAlive(boss: BossHud?): boolean
+	return boss ~= nil and boss.hp > 0 and boss.phase ~= "Dead"
+end
+
+local function syncBossCutscenes(parsed: DungeonSync)
+	local floor = parsed.activeFloor
+	local boss = parsed.boss
+	local nextAlive = bossIsAlive(boss)
+	local nextZone = parsed.inBossZone
+	local resetSeq = if boss ~= nil then boss.resetSeq else 0
+	local seen = if floor ~= nil then seenIntroResetSeqByFloor[floor] else nil
+	if
+		floor ~= nil
+		and boss ~= nil
+		and BossCutsceneRules.shouldPlayIntroCutscene(wasInBossZone, nextZone, nextAlive, seen, resetSeq)
+	then
+		seenIntroResetSeqByFloor[floor] = resetSeq
+		local model = findFloorBossModel(floor)
+		if model ~= nil then
+			BossCutsceneDriver.playIntro({
+				bossModel = model,
+				bossName = Localization.getText(boss.nameKey, player),
+			})
+		end
+	end
+	if
+		floor ~= nil
+		and boss ~= nil
+		and BossCutsceneRules.shouldPlayDefeatCutscene(nextZone, wasBossAlive, nextAlive)
+	then
+		local model = findFloorBossModel(floor)
+		if model ~= nil then
+			BossCutsceneDriver.playDefeat({
+				bossModel = model,
+				bossName = Localization.getText(boss.nameKey, player),
+			})
+		end
+	end
+	wasInBossZone = nextZone
+	wasBossAlive = nextAlive
+end
+
 -- Entering a floor or returning to the 1F Lobby plays a warp portal burst at the player's root.
 local function playWarpOnFloorChange(activeFloor: number?)
 	local changed = floorBaselineKnown and activeFloor ~= lastActiveFloor
@@ -1868,6 +1947,7 @@ track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 		return
 	end
 	latest = parsed
+	syncBossCutscenes(parsed)
 	playWarpOnFloorChange(parsed.activeFloor)
 	local bossPhase: string? = nil
 	if parsed.boss ~= nil then

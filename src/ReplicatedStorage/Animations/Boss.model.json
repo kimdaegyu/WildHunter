@@ -91,6 +91,34 @@
       "Properties": {
         "AnimationId": "rbxassetid://130029680591901"
       }
+    },
+    {
+      "Name": "Boss_Gym_Idle_DumbbellCurl",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://74300405366588"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Idle_BenchPress",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://135157438926600"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Intro_Flex",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://114998436495204"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Defeat_FallBack",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://124260347745807"
+      }
     }
   ]
 }

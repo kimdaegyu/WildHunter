@@ -3,6 +3,7 @@
 local fs = require("@lune/fs")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+local BossCutsceneRules = require("../../src/ReplicatedStorage/Shared/Rules/BossCutsceneRules")
 local DungeonRuntimeDomain = require("../../src/ServerScriptService/Server/Domain/DungeonRuntimeDomain")
 
 local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
@@ -511,6 +512,7 @@ return function(t: any)
 
 	t.test("picks a target and pattern, then fires hit markers on the pattern clock", function()
 		local fight = beginSolo(0)
+		fight.floors[1].bossIntroFreezeUntil = nil
 		fight.floors[1].threatByUserId[2] = 500
 		local rolls = { 0.5, 0 }
 		local index = 0
@@ -536,7 +538,9 @@ return function(t: any)
 		assert.equal(#quietEvents, 0)
 		assert.equal(quiet.floors[1].boss.phase, "Idle")
 
-		local started, startedEvents = DungeonRuntimeDomain.stepFloor(beginSolo(0), data, 1, 0, 0, {
+		local armed = beginSolo(0)
+		armed.floors[1].bossIntroFreezeUntil = nil
+		local started, startedEvents = DungeonRuntimeDomain.stepFloor(armed, data, 1, 0, 0, {
 			{ userId = 1, distance = 0, alive = true },
 		}, zeroRng)
 		assert.equal(startedEvents[1].kind, "PatternStarted")
@@ -836,5 +840,70 @@ return function(t: any)
 		assert.equal(clearedReason, "BossAlreadyCleared")
 		assert.equal(cleared.floors[41].entryMode, "Solo")
 		assert.equal(cleared.floors[41].session.maxPlayers, 1)
+	end)
+
+	t.test("freezes boss attacks for 2.2s on the first idle boss-zone entry", function()
+		local function patternStarted(events): boolean
+			for _, event in events do
+				if event.kind == "PatternStarted" then
+					return true
+				end
+			end
+			return false
+		end
+
+		local zoned = beginSolo(0)
+		local freezeUntil = zoned.floors[1].bossIntroFreezeUntil
+		assert.near(freezeUntil, BossCutsceneRules.INTRO_FREEZE_SEC, 1e-6)
+		local before = clone(zoned)
+		local candidate = { { userId = 1, distance = 0, alive = true } }
+
+		local frozen, frozenEvents = DungeonRuntimeDomain.stepFloor(zoned, data, 1, 0, 0, candidate, zeroRng)
+		assert.falsy(patternStarted(frozenEvents))
+		assert.equal(frozen.floors[1].boss.phase, "Idle")
+		assert.near(frozen.floors[1].bossIntroFreezeUntil, freezeUntil, 1e-6)
+		assertUntouched(zoned, before)
+
+		local held, heldEvents =
+			DungeonRuntimeDomain.stepFloor(frozen, data, 1, freezeUntil - 0.01, 0, candidate, zeroRng)
+		assert.falsy(patternStarted(heldEvents))
+		assert.equal(held.floors[1].boss.phase, "Idle")
+		assert.near(held.floors[1].bossIntroFreezeUntil, freezeUntil, 1e-6)
+
+		local released, releasedEvents =
+			DungeonRuntimeDomain.stepFloor(held, data, 1, freezeUntil, 0, candidate, zeroRng)
+		assert.truthy(patternStarted(releasedEvents))
+		assert.equal(releasedEvents[1].kind, "PatternStarted")
+		assert.equal(released.floors[1].boss.phase, "Telegraph")
+		assert.equal(released.floors[1].bossIntroFreezeUntil, nil)
+
+		local withSecond = mustWorld(enter(zoned, 2, 1, 1, 0.4))
+		local second = mustWorld(DungeonRuntimeDomain.enterBossZone(withSecond, data, 2, 0.4))
+		assert.near(second.floors[1].bossIntroFreezeUntil, freezeUntil, 1e-6)
+
+		local deadEntered = mustWorld(enter(DungeonRuntimeDomain.createWorld(data), 1, 1, 1, 5))
+		deadEntered.floors[1].boss.hp = 0
+		local deadZone = mustWorld(DungeonRuntimeDomain.enterBossZone(deadEntered, data, 1, 5))
+		assert.equal(deadZone.floors[1].bossIntroFreezeUntil, nil)
+
+		local resetting = beginSolo(4)
+		resetting.floors[1].session.bossEncounterActive = true
+		resetting.floors[1].session.barrierActive = false
+		resetting.floors[1].bossIntroFreezeUntil = 50
+		local leftOk, left = DungeonRuntimeDomain.leaveBossZone(resetting, data, 1, 4)
+		assert.truthy(leftOk)
+		assert.equal(left.floors[1].bossResetSeq, 1)
+		assert.equal(left.floors[1].bossIntroFreezeUntil, nil)
+
+		local respawn = beginSolo(0)
+		respawn.floors[1].boss.phase = "Dead"
+		respawn.floors[1].boss.hp = 0
+		respawn.floors[1].bossCleared = false
+		respawn.floors[1].bossRespawnAt = 5
+		respawn.floors[1].bossIntroFreezeUntil = 99
+		local late, lateEvents = DungeonRuntimeDomain.stepFloor(respawn, data, 1, 5, 0, {}, zeroRng)
+		assert.equal(lateEvents[1].kind, "BossRespawned")
+		assert.equal(late.floors[1].bossIntroFreezeUntil, nil)
+		assert.equal(late.floors[1].boss.phase, "Idle")
 	end)
 end

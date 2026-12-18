@@ -22,6 +22,9 @@ local TargetSelectionRules = if rulesFolder
 local DungeonTableLoader = if configFolder
 	then require(configFolder.DungeonTableLoader)
 	else loadModule("../../../ReplicatedStorage/Shared/Config/DungeonTableLoader")
+local BossCutsceneRules = if rulesFolder
+	then require(rulesFolder.BossCutsceneRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossCutsceneRules")
 
 local DungeonRuntimeDomain = {}
 
@@ -37,6 +40,7 @@ export type FloorRuntimeState = {
 	bossCleared: boolean,
 	clearReturnAt: number?,
 	bossResetSeq: number,
+	bossIntroFreezeUntil: number?,
 	threatByUserId: { [number]: number },
 	patternCooldownUntil: { [number]: number },
 }
@@ -259,6 +263,7 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		bossCleared = floorState.bossCleared == true,
 		clearReturnAt = floorState.clearReturnAt,
 		bossResetSeq = floorState.bossResetSeq,
+		bossIntroFreezeUntil = floorState.bossIntroFreezeUntil,
 		threatByUserId = copyThreat(floorState.threatByUserId),
 		patternCooldownUntil = copyThreat(floorState.patternCooldownUntil),
 	}
@@ -392,6 +397,7 @@ local function resetEncounterBoss(
 	floorState.bossTargetUserId = nil
 	floorState.bossRespawnAt = nil
 	floorState.bossResetSeq += 1
+	floorState.bossIntroFreezeUntil = nil
 end
 
 local function bossAggroRadius(monster: DungeonTableLoader.MonsterConfig?): number
@@ -834,6 +840,17 @@ function DungeonRuntimeDomain.enterBossZone(
 	local nextFloor = nextWorld.floors[ownerId]
 	nextFloor.session = session
 	nextFloor.boss = syncBossHp(runtime.boss, session.bossScaling, bossPartConfigs(data, floorCfg.bossMonsterId))
+	if
+		not runtime.bossCleared
+		and runtime.boss.hp > 0
+		and not runtime.session.bossEncounterActive
+		and countFlags(runtime.session.bossZonePlayers) == 0
+		and now == now
+		and now < math.huge
+		and now > -math.huge
+	then
+		nextFloor.bossIntroFreezeUntil = now + BossCutsceneRules.INTRO_FREEZE_SEC
+	end
 	return true, nextWorld
 end
 
@@ -1040,6 +1057,7 @@ function DungeonRuntimeDomain.stepFloor(
 		nextFloor.bossTargetUserId = nil
 		nextFloor.bossRespawnAt = nil
 		nextFloor.patternCooldownUntil = {}
+		nextFloor.bossIntroFreezeUntil = nil
 		table.insert(events, {
 			floor = floorNumber,
 			kind = "BossRespawned",
@@ -1069,8 +1087,23 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 	end
 
+	local freezeUntil = nextFloor.bossIntroFreezeUntil
+	local introFrozen = false
+	if
+		type(freezeUntil) == "number"
+		and freezeUntil == freezeUntil
+		and freezeUntil < math.huge
+		and freezeUntil > -math.huge
+	then
+		if now < freezeUntil then
+			introFrozen = true
+		else
+			nextFloor.bossIntroFreezeUntil = nil
+		end
+	end
+
 	local brokenParts = brokenPartFlags(boss)
-	if session.bossEncounterActive and boss.phase == "Idle" and #candidates > 0 then
+	if not introFrozen and session.bossEncounterActive and boss.phase == "Idle" and #candidates > 0 then
 		local patterns = data.bossPatternsByMonsterId[floorCfg.bossMonsterId] or {}
 		local targetCandidates: { TargetSelectionRules.TargetCandidate } = {}
 		for _, candidate in candidates do

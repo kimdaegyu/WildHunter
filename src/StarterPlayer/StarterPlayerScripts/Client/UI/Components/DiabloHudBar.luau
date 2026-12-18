@@ -29,6 +29,11 @@ export type DiabloHudBarHandle = {
 	setEnergy: (self: DiabloHudBarHandle, currentGauge: number, maxGauge: number, weaponType: string) -> (),
 	setHunterProgress: (self: DiabloHudBarHandle, hunterLevel: number, hunterExp: number, requiredExp: number) -> (),
 	setSkillSlot: (self: DiabloHudBarHandle, snapshot: DiabloHudRules.SkillSlotSnapshot) -> (),
+	playSkillUnlockFx: (
+		self: DiabloHudBarHandle,
+		slotId: DiabloHudRules.DiabloSkillSlotId,
+		reducedVfx: boolean?
+	) -> (),
 	setLobbyPvpState: (self: DiabloHudBarHandle, state: DiabloHudRules.LobbyPvpButtonState) -> (),
 	destroy: (self: DiabloHudBarHandle) -> (),
 }
@@ -54,7 +59,9 @@ type SkillSlotView = {
 	iconParts: { Frame },
 	curtain: Frame,
 	timer: TextLabel,
+	lockOverlay: Frame,
 	lock: TextLabel,
+	slotScale: UIScale,
 	keycap: TextLabel,
 	style: string,
 }
@@ -645,21 +652,40 @@ local function makeSkillSlot(slotId: DiabloHudRules.DiabloSkillSlotId, index: nu
 	UITheme.applyStroke(timer, color(COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
 	timer.Parent = button
 
+	local lockOverlay = Instance.new("Frame")
+	lockOverlay.Name = "LockOverlay"
+	lockOverlay.Size = UDim2.fromScale(1, 1)
+	lockOverlay.BackgroundColor3 = color(COLORS.StrokeDark)
+	lockOverlay.BackgroundTransparency = 0.32
+	lockOverlay.BorderSizePixel = 0
+	lockOverlay.Active = false
+	lockOverlay.Visible = false
+	lockOverlay.ZIndex = 7
+	UITheme.applyCorner(lockOverlay, UIThemeTokens.CORNERS.inset)
+	lockOverlay.Parent = button
+
 	local lock = Instance.new("TextLabel")
 	lock.Name = "LockTag"
 	lock.AnchorPoint = Vector2.new(0.5, 0.5)
-	lock.Position = UDim2.fromScale(0.5, 0.72)
-	lock.Size = UDim2.new(1, -8, 0, 20)
+	lock.Position = UDim2.fromScale(0.5, 0.5)
+	lock.Size = UDim2.new(1, -6, 0, 28)
 	lock.BackgroundTransparency = 1
+	lock.BorderSizePixel = 0
 	lock.Font = Enum.Font.GothamBlack
 	lock.Text = ""
 	lock.TextColor3 = color(COLORS.AccentGold)
 	lock.TextXAlignment = Enum.TextXAlignment.Center
+	lock.TextYAlignment = Enum.TextYAlignment.Center
 	lock.Visible = false
 	lock.ZIndex = 8
-	ResponsiveCanvas.fitText(lock, 18, 12)
+	ResponsiveCanvas.fitText(lock, 22, 10)
 	UITheme.applyStroke(lock, color(COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
-	lock.Parent = button
+	lock.Parent = lockOverlay
+
+	local slotScale = Instance.new("UIScale")
+	slotScale.Name = "UnlockScale"
+	slotScale.Scale = 1
+	slotScale.Parent = button
 
 	local seed = DiabloHudRules.computeSkillSlot({
 		slotId = slotId,
@@ -690,7 +716,9 @@ local function makeSkillSlot(slotId: DiabloHudRules.DiabloSkillSlotId, index: nu
 		iconParts = iconParts,
 		curtain = curtain,
 		timer = timer,
+		lockOverlay = lockOverlay,
 		lock = lock,
+		slotScale = slotScale,
 		keycap = keycap,
 		style = "",
 	}
@@ -770,7 +798,6 @@ local function applySlotStyle(view: SkillSlotView, snapshot: DiabloHudRules.Skil
 		return
 	end
 	view.style = nextStyle
-	local dim = if snapshot.isUnlocked then 0 else 0.45
 	if nextStyle == "full" then
 		local reward = UIThemeTokens.BUTTONS.Reward
 		UITheme.applyVerticalGradient(view.face, reward.top, reward.mid, reward.bottom)
@@ -782,12 +809,12 @@ local function applySlotStyle(view: SkillSlotView, snapshot: DiabloHudRules.Skil
 	else
 		clearGradient(view.face)
 		view.face.BackgroundColor3 = color(COLORS.SurfacePanel)
-		view.face.BackgroundTransparency = dim
+		view.face.BackgroundTransparency = 0
 		view.stroke.Color = color(COLORS.StrokeDark)
 		view.stroke.Thickness = UIThemeTokens.STROKES.outer
-		view.stroke.Transparency = dim
+		view.stroke.Transparency = 0
 		local iconHex = if snapshot.isUnlocked then COLORS.TextPrimary else COLORS.TextMuted
-		tintParts(view.iconParts, iconHex, dim)
+		tintParts(view.iconParts, iconHex, 0)
 	end
 end
 
@@ -1105,14 +1132,104 @@ function DiabloHudBar.create(config: DiabloHudBarConfig): DiabloHudBarHandle
 			view.timer.Text = snapshot.cooldownText
 		end
 		if snapshot.isUnlocked then
+			view.lockOverlay.Visible = false
 			view.lock.Visible = false
 		else
+			view.lockOverlay.Visible = true
 			view.lock.Visible = true
 			local level = if type(snapshot.unlockLevel) == "number" then snapshot.unlockLevel else 1
 			local lockText = Localization.getText(LocalizationKeys.Equip_Req_Level, nil, { level = level })
 			if view.lock.Text ~= lockText then
 				view.lock.Text = lockText
 			end
+		end
+	end
+
+	function api.playSkillUnlockFx(
+		_self: DiabloHudBarHandle,
+		slotId: DiabloHudRules.DiabloSkillSlotId,
+		reducedVfx: boolean?
+	)
+		if destroyed then
+			return
+		end
+		local view = slots[slotId]
+		if view == nil then
+			return
+		end
+		view.lockOverlay.Visible = false
+		view.lock.Visible = false
+		view.slotScale.Scale = 1
+		local punch = TweenService:Create(
+			view.slotScale,
+			TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, true),
+			{ Scale = 1.18 }
+		)
+		punch:Play()
+
+		local flash = Instance.new("Frame")
+		flash.Name = "UnlockFlash"
+		flash.Size = UDim2.fromScale(1, 1)
+		flash.BackgroundColor3 = color("#FEF08A")
+		flash.BackgroundTransparency = 0.15
+		flash.BorderSizePixel = 0
+		flash.Active = false
+		flash.ZIndex = 10
+		UITheme.applyCorner(flash, UIThemeTokens.CORNERS.inset)
+		flash.Parent = view.button
+		local fade = TweenService:Create(
+			flash,
+			TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ BackgroundTransparency = 1 }
+		)
+		fade.Completed:Connect(function()
+			if flash.Parent ~= nil then
+				flash:Destroy()
+			end
+		end)
+		fade:Play()
+
+		view.stroke.Color = color("#FDE047")
+		view.stroke.Thickness = 4.5
+		task.delay(0.60, function()
+			if destroyed then
+				return
+			end
+			if view.style ~= "full" then
+				view.stroke.Color = color(COLORS.StrokeDark)
+				view.stroke.Thickness = UIThemeTokens.STROKES.outer
+			end
+		end)
+
+		if reducedVfx == true then
+			return
+		end
+		for index = 0, 5 do
+			local spark = Instance.new("Frame")
+			spark.Name = "UnlockSpark"
+			spark.AnchorPoint = Vector2.new(0.5, 0.5)
+			spark.Position = UDim2.fromScale(0.5, 0.5)
+			spark.Size = UDim2.fromOffset(12, 12)
+			spark.Rotation = 45
+			spark.BackgroundColor3 = if index % 2 == 0 then color("#FEF08A") else color("#FFFFFF")
+			spark.BorderSizePixel = 0
+			spark.Active = false
+			spark.ZIndex = 11
+			spark.Parent = view.button
+			local angle = math.rad(index * 60)
+			local distance = 32 + (index % 3) * 5
+			local burst =
+				TweenService:Create(spark, TweenInfo.new(0.58, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Position = UDim2.new(0.5, math.cos(angle) * distance, 0.5, math.sin(angle) * distance),
+					Size = UDim2.fromOffset(2, 2),
+					BackgroundTransparency = 1,
+				})
+			burst.Completed:Connect(function()
+				if spark.Parent ~= nil then
+					spark:Destroy()
+				end
+			end)
+			burst:Play()
 		end
 	end
 

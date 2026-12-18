@@ -96,8 +96,11 @@ return function(t: any)
 
 		local compact = PenUiRules.computeModalColumns(1600, 900, true)
 		assert.equal(compact.gap, 10)
-		assert.equal(compact.beastColumns, 4)
 		assert.equal(compact.leftWidth + compact.gap + compact.rightWidth, 1600 - 28)
+		local compactSpan = compact.beastColumns * compact.beastTileSize + (compact.beastColumns - 1) * 8
+		assert.truthy(compactSpan <= compact.leftWidth - 36)
+		assert.truthy(compact.beastTileSize <= 176)
+		assert.truthy(compact.incubatingSlotSize <= 132)
 
 		local empty = PenUiRules.computeModalColumns(0, -20, false)
 		assert.equal(empty.leftWidth, 0)
@@ -105,6 +108,25 @@ return function(t: any)
 		assert.equal(empty.beastColumns, 1)
 		assert.equal(empty.beastTileSize, 1)
 		assert.equal(empty.incubatingSlotSize, 1)
+	end)
+
+	t.test("keeps pen tiles inside the inset on PC, phone, and compact windows", function()
+		local function assertViewport(modalWidth: number, modalHeight: number, isCompact: boolean)
+			local layout = PenUiRules.computeModalColumns(modalWidth, modalHeight, isCompact)
+			local tileSpan = layout.beastColumns * layout.beastTileSize + (layout.beastColumns - 1) * 8
+			assert.truthy(tileSpan <= layout.leftWidth - 36)
+			local slotSpan = 8 * layout.incubatingSlotSize + 7 * 8
+			assert.truthy(slotSpan <= layout.leftWidth - 36)
+			assert.truthy(layout.beastTileSize <= 176)
+			assert.truthy(layout.incubatingSlotSize <= 132)
+			local rowBudget = math.floor((modalHeight - 106) * 0.48)
+			assert.truthy(84 + (layout.beastTileSize + 30) <= rowBudget)
+		end
+
+		assertViewport(1888, 980, false)
+		assertViewport(2305, 976, true)
+		assertViewport(1888, 976, true)
+		assertViewport(1200, 700, false)
 	end)
 
 	t.test("sorts beasts by gold or grade without mutating the caller list", function()
@@ -158,12 +180,13 @@ return function(t: any)
 		assert.equal(PenUiRules.computeEffectiveTameSeconds(-5, 2), 0)
 
 		local rows = PenUiRules.computePossibleBeasts({
-			{ id = 101, weight = 70 },
 			{ id = 3, weight = 30 },
+			{ id = 101, weight = 70 },
 		})
 		assert.equal(#rows, 2)
 		assert.equal(rows[1].monsterId, 101)
 		assert.near(rows[1].probabilityPct, 70, 1e-6)
+		assert.equal(rows[2].monsterId, 3)
 		assert.near(rows[2].probabilityPct, 30, 1e-6)
 
 		local thirds = PenUiRules.computePossibleBeasts({

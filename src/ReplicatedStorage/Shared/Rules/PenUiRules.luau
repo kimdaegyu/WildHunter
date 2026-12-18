@@ -40,6 +40,8 @@ export type PenModalColumns = {
 }
 
 local BODY_PAD = 14
+-- 10*2 card inset + 8*2 scroll padding + 4 slack so UIGridLayout never wraps to columns-1.
+local INSET_INNER_PAD = 40
 local TILE_GAP = 8
 local INCUBATING_SLOTS = 8
 
@@ -109,29 +111,34 @@ function PenUiRules.computeModalColumns(modalWidth: number, modalHeight: number,
 	local height = finiteNonNegative(modalHeight)
 	local gap = if isCompact == true then 10 else 14
 	local inner = math.max(0, width - BODY_PAD * 2)
-	if width == 0 then
-		inner = math.min(inner, height)
-	end
 	local content = math.max(0, inner - gap)
 	local leftWidth = math.floor(content * 0.66)
 	local rightWidth = content - leftWidth
-	local available = math.max(0, leftWidth - 16 * 2)
+	local available = math.max(0, leftWidth - INSET_INNER_PAD)
+
+	local bodyHeight = math.max(0, height - 104)
+	local maxTileByHeight = if bodyHeight > 0 then math.clamp(math.floor(bodyHeight * 0.21), 112, 168) else 168
+	local maxTile = if isCompact == true then math.min(maxTileByHeight, 176) else maxTileByHeight
+
 	local beastColumns = 1
+	local beastTileSize = 1
 	if available > 0 then
-		beastColumns = if isCompact == true then 4 else math.clamp(math.floor((available + TILE_GAP) / 112), 4, 6)
+		local minCols = math.ceil((available + TILE_GAP) / (maxTile + TILE_GAP))
+		local colCap = if isCompact == true then 8 else 7
+		beastColumns = math.clamp(minCols, 4, colCap)
+		local beastSpan = math.max(0, available - (beastColumns - 1) * TILE_GAP)
+		beastTileSize = math.max(1, math.min(maxTile, math.floor(beastSpan / beastColumns)))
 	end
-	local beastSpan = math.max(0, available - (beastColumns - 1) * TILE_GAP)
-	local beastTileSize = math.floor(beastSpan / beastColumns)
-	if beastTileSize < 1 then
-		beastTileSize = 1
-	end
+
 	local cageColumns = beastColumns
 	local cageTileSize = beastTileSize
+
 	local incubatingSpan = math.max(0, available - (INCUBATING_SLOTS - 1) * TILE_GAP)
-	local incubatingSlotSize = math.floor(incubatingSpan / INCUBATING_SLOTS)
-	if incubatingSlotSize < 1 then
-		incubatingSlotSize = 1
-	end
+	local maxIncubating = if bodyHeight > 0 then math.clamp(math.floor(bodyHeight * 0.16), 72, 132) else 132
+	local incubatingSlotSize = if available > 0
+		then math.max(1, math.min(maxIncubating, math.floor(incubatingSpan / INCUBATING_SLOTS)))
+		else 1
+
 	return {
 		leftWidth = leftWidth,
 		rightWidth = rightWidth,
@@ -310,6 +317,12 @@ function PenUiRules.computePossibleBeasts(monsterWeights: { WeightedRollRules.We
 			})
 		end
 	end
+	table.sort(result, function(a: PossibleBeastEntry, b: PossibleBeastEntry): boolean
+		if a.probabilityPct ~= b.probabilityPct then
+			return a.probabilityPct > b.probabilityPct
+		end
+		return a.monsterId < b.monsterId
+	end)
 	return result
 end
 

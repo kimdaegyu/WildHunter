@@ -254,12 +254,15 @@ local audioDone = 0
 local audioTotal = 0
 local animDone = 0
 local animTotal = 0
+local uiDone = 0
+local uiTotal = 0
 
 local Localization: any = nil
 local LocalizationKeys: any = nil
 local LoadingScreenConfig: any = nil
 local PreloadRules: any = nil
 local SoundPreloader: any = nil
+local UiAssetPreloader: any = nil
 local ResponsiveUiRules: any = nil
 local AnimationContractRules: any = nil
 
@@ -308,7 +311,7 @@ end
 local function applyProgress()
 	local snapshot
 	if PreloadRules ~= nil then
-		snapshot = PreloadRules.computeProgress(audioDone, audioTotal, animDone, animTotal)
+		snapshot = PreloadRules.computeProgress(audioDone, audioTotal, animDone, animTotal, uiDone, uiTotal)
 	else
 		snapshot = {
 			ratio = 0,
@@ -326,6 +329,12 @@ local function applyProgress()
 		stageText = localized(key, "Loading sound effects ({done}/{total})...", {
 			done = audioDone,
 			total = audioTotal,
+		})
+	elseif snapshot.stage == "Ui" then
+		local key = if LocalizationKeys ~= nil then LocalizationKeys.Loading_Stage_Ui else nil
+		stageText = localized(key, "Loading UI assets ({done}/{total})...", {
+			done = uiDone,
+			total = uiTotal,
 		})
 	elseif snapshot.stage == "Animations" then
 		local key = if LocalizationKeys ~= nil then LocalizationKeys.Loading_Stage_Animations else nil
@@ -460,6 +469,7 @@ pcall(function()
 		local localizationModule = waitForChild(core, "Localization")
 		local keysModule = waitForChild(core, "LocalizationKeys")
 		local preloaderModule = waitForChild(core, "SoundPreloader")
+		local uiPreloaderModule = waitForChild(core, "UiAssetPreloader")
 		if localizationModule ~= nil then
 			local ok, loaded = pcall(require, localizationModule)
 			if ok then
@@ -476,6 +486,12 @@ pcall(function()
 			local ok, loaded = pcall(require, preloaderModule)
 			if ok then
 				SoundPreloader = loaded
+			end
+		end
+		if uiPreloaderModule ~= nil then
+			local ok, loaded = pcall(require, uiPreloaderModule)
+			if ok then
+				UiAssetPreloader = loaded
 			end
 		end
 	end
@@ -547,10 +563,25 @@ pcall(function()
 		Localization.onChanged(applyLocalizedChrome)
 	end
 
+	if UiAssetPreloader ~= nil and type(UiAssetPreloader.collectAllAssetIds) == "function" then
+		local ok, ids = pcall(UiAssetPreloader.collectAllAssetIds)
+		if ok and type(ids) == "table" then
+			uiTotal = #ids
+		end
+	end
+
 	if SoundPreloader ~= nil then
 		SoundPreloader.preloadAllAsync(function(done: number, total: number)
 			audioDone = done
 			audioTotal = total
+			applyProgress()
+		end, timeoutSec, batchSize)
+	end
+
+	if UiAssetPreloader ~= nil and not isTimedOut() then
+		UiAssetPreloader.preloadAllAsync(function(done: number, total: number)
+			uiDone = done
+			uiTotal = total
 			applyProgress()
 		end, timeoutSec, batchSize)
 	end
@@ -569,6 +600,7 @@ while os.clock() - startedAt < minDisplaySec and not isTimedOut() do
 end
 
 audioDone = math.max(audioDone, audioTotal)
+uiDone = math.max(uiDone, uiTotal)
 animDone = math.max(animDone, animTotal)
 applyProgress()
 localPlayer:SetAttribute("ClientAssetsLoaded", true)

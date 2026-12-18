@@ -726,6 +726,7 @@ local function beastTiles(list: { Beast }, penLevel: number, selected: string?):
 			gradeId = beast.gradeId,
 			name = monsterTitle(beast),
 			goldText = goldText(beast, penLevel),
+			gradeColor = gradeHex(beast.gradeId),
 			locked = beast.locked == true,
 			selected = beast.uid == selected,
 		})
@@ -836,7 +837,7 @@ local function buildBeastInspector(snapshot: PenSnapshot, beast: Beast?, deploye
 			{
 				label = tr(LocalizationKeys.Pen_Inspector_PenBonus),
 				value = tr(LocalizationKeys.Pen_Header_PenLevelPill, { level = level, mult = formatMult(penMult) }),
-				valueColor = "#E8EEF7",
+				valueColor = "#22C55E",
 				iconId = 0,
 			},
 		},
@@ -869,10 +870,13 @@ local function buildCageInspector(snapshot: PenSnapshot, cage: Cage?)
 	local weights = if info ~= nil then info.weights else {}
 	for _, entry in PenUiRules.computePossibleBeasts(weights) do
 		local key = monsterNames[entry.monsterId]
+		local pctText = if math.abs(entry.probabilityPct - math.floor(entry.probabilityPct + 0.5)) < 0.05
+			then string.format("%d%%", math.floor(entry.probabilityPct + 0.5))
+			else string.format("%.1f%%", entry.probabilityPct)
 		table.insert(possible, {
 			monsterId = entry.monsterId,
 			name = if key ~= nil and key ~= "" then tr(key) else "",
-			pctText = string.format("%.1f%%", entry.probabilityPct),
+			pctText = pctText,
 		})
 	end
 	local gradeName = gradeTitle(visual)
@@ -937,10 +941,14 @@ local function buildModel(): PenModalView.PenModalModel
 	local slotMax = if snapshot ~= nil then snapshot.penSlotsMax else 0
 	local queueMax = if snapshot ~= nil then snapshot.maxEggQueue else math.floor(penConfig.maxEggQueue)
 	local bagMax = if snapshot ~= nil then snapshot.cageInventoryMaxSlots else readConst("CageInventoryMaxSlots", 20)
-	local storageCells = if #sortedStorage > 0 then #sortedStorage + 1 else 0
+	local beastCols = math.max(1, columns.beastColumns)
+	local storageCells = if #sortedStorage > 0
+		then math.max(beastCols, math.ceil(#sortedStorage / beastCols) * beastCols)
+		else 0
+	local cageCols = math.max(1, columns.cageColumns)
 	local bagCells = 0
 	if #sortedCages > 0 then
-		bagCells = math.min(bagMax, math.max(#sortedCages, columns.cageColumns * 2))
+		bagCells = math.min(bagMax, math.max(2, math.ceil(#sortedCages / cageCols)) * cageCols)
 	end
 	local swapBeast = findBeast(deployed, state.swapUid)
 	local swapText = if swapBeast ~= nil
@@ -1029,7 +1037,9 @@ local function buildModel(): PenModalView.PenModalModel
 				max = queueMax,
 			}),
 			bagTitle = tr(LocalizationKeys.Pen_Cages_Section_Bag, { count = stored, max = bagMax }),
-			sortText = tr(LocalizationKeys.Pen_Sort_GradeDesc),
+			sortText = if state.cageSort == "NewestDesc"
+				then tr(LocalizationKeys.Pen_Sort_NewestDesc)
+				else tr(LocalizationKeys.Pen_Sort_GradeDesc),
 			sortNewest = state.cageSort == "NewestDesc",
 			emptyBag = tr(LocalizationKeys.Pen_Cages_Empty_Bag),
 			slots = buildSlots(snapshot),

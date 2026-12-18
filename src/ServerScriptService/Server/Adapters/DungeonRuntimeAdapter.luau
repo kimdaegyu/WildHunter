@@ -60,7 +60,7 @@ local C = {
 	BOSS_TURN_RATE = 5,
 	TINT_STRENGTH = 0.35,
 	BOSS_CLIP_MARKERS = { "Telegraph", "HitStart", "HitEnd", "MoveStart", "MoveEnd", "SFX" },
-	BOSS_LOOPED_CLIP_SUFFIXES = { "_Idle", "_Walk", "_Loop" },
+	BOSS_LOOPED_CLIP_SUFFIXES = { "_Idle", "_Walk", "_Loop", "_DumbbellCurl", "_BenchPress" },
 	CRIMSON = Color3.fromRGB(239, 68, 68),
 	BARRIER_ACTIVE_COLOR = Color3.fromRGB(72, 24, 52),
 	CYAN = Color3.fromRGB(6, 182, 212),
@@ -93,7 +93,8 @@ local C = {
 	TELEGRAPH_HIT_TRANSPARENCY = 0.12,
 	CORPSE_HOLD_SEC = 2.6,
 	CORPSE_FADE_SEC = 0.9,
-	CORPSE_TOTAL_SEC = 3.5,
+	-- Kept at least 3.6s so the 2.2s KO cutscene still has a body to play on.
+	CORPSE_TOTAL_SEC = 3.6,
 	DEATH_SLOWMO_SEC = 0.55,
 	DEATH_SLOWMO_SPEED = 0.22,
 	SEVERED_TAIL_LIFETIME_SEC = 12,
@@ -221,6 +222,8 @@ type FloorVisual = {
 	render: BossPoseRules.BossRenderTransform,
 	snapRenderPending: boolean,
 	lastBossResetSeq: number,
+	gymProp: Model?,
+	gymRoutine: string?,
 	shrineState: DungeonShrineRules.ShrineState,
 	shrineCrystal: BasePart?,
 	shrineLight: PointLight?,
@@ -1873,6 +1876,8 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		},
 		snapRenderPending = false,
 		lastBossResetSeq = 0,
+		gymProp = nil,
+		gymRoutine = nil,
 		shrineState = DungeonShrineRules.createInitial(),
 		shrineCrystal = nil,
 		shrineLight = nil,
@@ -1903,6 +1908,10 @@ function Present.releaseInstance(ownerUserId: number)
 	if existing ~= nil then
 		Present.clearTelegraph(existing)
 		Present.clearSeveredDebris(existing)
+		if existing.gymProp ~= nil then
+			existing.gymProp:Destroy()
+			existing.gymProp = nil
+		end
 		if existing.bossModel ~= nil then
 			AnimationDriver.cleanup(existing.bossModel)
 		end
@@ -1975,6 +1984,7 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 		barrierActive = runtime.session.barrierActive,
 		respawnRemainingSec = remaining,
 		parts = parts,
+		resetSeq = runtime.bossResetSeq,
 	}
 end
 
@@ -3159,7 +3169,7 @@ local function isLoopedBossClip(clipName: string): boolean
 end
 
 -- Plays the pose clip (idle fallback for partially authored rigs). Returns true while a clip is animating the boss.
-local function playBossClip(model: Model, clipName: string, targetDurationSec: number?): boolean
+local function playBossClip(model: Model, clipName: string, targetDurationSec: number?, fallbacks: { string }?): boolean
 	local function play(name: string): boolean
 		return AnimationDriver.playClip(model, name, {
 			looped = isLoopedBossClip(name),
@@ -3173,6 +3183,13 @@ local function playBossClip(model: Model, clipName: string, targetDurationSec: n
 	end
 	if play(clipName) then
 		return true
+	end
+	if fallbacks ~= nil then
+		for _, name in fallbacks do
+			if name ~= clipName and play(name) then
+				return true
+			end
+		end
 	end
 	local prefix = model.Name .. "_"
 	if string.sub(clipName, 1, #prefix) == prefix then
@@ -3321,6 +3338,257 @@ local function applyBossRenderTransform(visual: FloorVisual)
 	end
 end
 
+function Present.gymCutsceneRules(): any
+	local cached = (Present :: any).gymRulesCached
+	if cached == nil then
+		cached = require(ReplicatedStorage.Shared.Rules.BossCutsceneRules);
+		(Present :: any).gymRulesCached = cached
+	end
+	return cached
+end
+
+function Present.prepareGymProp(prop: Model, anchored: boolean)
+	if prop.PrimaryPart == nil then
+		local primary = prop:FindFirstChildWhichIsA("BasePart", true)
+		if primary ~= nil then
+			prop.PrimaryPart = primary
+		end
+	end
+	for _, descendant in prop:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.CanCollide = false
+			descendant.CanQuery = false
+			descendant.CanTouch = false
+			descendant.Massless = true
+			descendant.Anchored = anchored
+		end
+	end
+end
+
+function Present.buildWhiteboxDumbbell(): Model
+	local model = Instance.new("Model")
+	model.Name = "Prop_GymDumbbell"
+	local iron = Color3.fromRGB(36, 38, 44)
+	local steel = Color3.fromRGB(176, 180, 188)
+	local handle =
+		makePart("Handle", Vector3.new(1.45, 0.22, 0.22), CFrame.new(), steel, model, false, Enum.Material.Metal)
+	handle.Shape = Enum.PartType.Cylinder
+	makePart("HeadL", Vector3.new(0.38, 0.72, 0.72), CFrame.new(-0.82, 0, 0), iron, model, false, Enum.Material.Metal)
+	makePart("HeadR", Vector3.new(0.38, 0.72, 0.72), CFrame.new(0.82, 0, 0), iron, model, false, Enum.Material.Metal)
+	model.PrimaryPart = handle
+	Present.prepareGymProp(model, true)
+	return model
+end
+
+function Present.buildWhiteboxBench(): Model
+	local model = Instance.new("Model")
+	model.Name = "Prop_GymBenchPress"
+	local iron = Color3.fromRGB(36, 38, 44)
+	local pad = Color3.fromRGB(58, 66, 82)
+	local steel = Color3.fromRGB(186, 190, 198)
+	local bench = makePart(
+		"BenchPad",
+		Vector3.new(1.7, 0.28, 4.4),
+		CFrame.new(0, 1.05, 0),
+		pad,
+		model,
+		false,
+		Enum.Material.SmoothPlastic
+	)
+	makePart(
+		"LegL",
+		Vector3.new(0.28, 1.05, 0.28),
+		CFrame.new(-0.55, 0.52, -1.5),
+		iron,
+		model,
+		false,
+		Enum.Material.Metal
+	)
+	makePart(
+		"LegR",
+		Vector3.new(0.28, 1.05, 0.28),
+		CFrame.new(0.55, 0.52, -1.5),
+		iron,
+		model,
+		false,
+		Enum.Material.Metal
+	)
+	makePart(
+		"LegFL",
+		Vector3.new(0.28, 1.05, 0.28),
+		CFrame.new(-0.55, 0.52, 1.5),
+		iron,
+		model,
+		false,
+		Enum.Material.Metal
+	)
+	makePart(
+		"LegFR",
+		Vector3.new(0.28, 1.05, 0.28),
+		CFrame.new(0.55, 0.52, 1.5),
+		iron,
+		model,
+		false,
+		Enum.Material.Metal
+	)
+	local bar = makePart(
+		"Barbell",
+		Vector3.new(3.4, 0.18, 0.18),
+		CFrame.new(0, 1.85, 0.2),
+		steel,
+		model,
+		false,
+		Enum.Material.Metal
+	)
+	bar.Shape = Enum.PartType.Cylinder
+	makePart(
+		"PlateL",
+		Vector3.new(0.28, 0.9, 0.9),
+		CFrame.new(-1.35, 1.85, 0.2),
+		iron,
+		model,
+		false,
+		Enum.Material.Metal
+	)
+	makePart(
+		"PlateR",
+		Vector3.new(0.28, 0.9, 0.9),
+		CFrame.new(1.35, 1.85, 0.2),
+		iron,
+		model,
+		false,
+		Enum.Material.Metal
+	)
+	model.PrimaryPart = bench
+	Present.prepareGymProp(model, true)
+	return model
+end
+
+function Present.acquireGymProp(routine: string): Model
+	local prefabName = if routine == "BenchPress" then "Prop_GymBenchPress" else "Prop_GymDumbbell"
+	local cloned = PrefabRegistry.clone(prefabName)
+	if cloned ~= nil then
+		cloned.Name = prefabName
+		Present.prepareGymProp(cloned, true)
+		return cloned
+	end
+	if routine == "BenchPress" then
+		return Present.buildWhiteboxBench()
+	end
+	return Present.buildWhiteboxDumbbell()
+end
+
+function Present.findGymGrip(model: Model): BasePart?
+	for _, name in { "RightHand", "LeftHand", "RightLowerArm", "Right Arm" } do
+		local inst = model:FindFirstChild(name, true)
+		if inst ~= nil and inst:IsA("BasePart") then
+			return inst
+		end
+	end
+	for _, name in { "GymPropGrip", "RightGripAttachment" } do
+		local inst = model:FindFirstChild(name, true)
+		if inst ~= nil and inst:IsA("BasePart") then
+			return inst
+		end
+		if inst ~= nil and inst:IsA("Attachment") and inst.Parent ~= nil and inst.Parent:IsA("BasePart") then
+			return inst.Parent
+		end
+	end
+	return nil
+end
+
+function Present.setBossGymPropVisible(visual: FloorVisual, visible: boolean)
+	local prop = visual.gymProp
+	if prop == nil then
+		return
+	end
+	if not visible then
+		prop.Parent = nil
+		return
+	end
+	Present.placeBossGymProp(visual)
+end
+
+function Present.placeBossGymProp(visual: FloorVisual)
+	local prop = visual.gymProp
+	local boss = visual.bossModel
+	if prop == nil or boss == nil then
+		return
+	end
+	if visual.gymRoutine == "BenchPress" then
+		local spawn = visual.layout.bossSpawn
+		prop.Parent = visual.model
+		prop:PivotTo(CFrame.new(spawn.x, visual.layout.originY, spawn.z) * CFrame.Angles(0, visual.bossYaw, 0))
+		return
+	end
+	local grip = Present.findGymGrip(boss) or visual.bossRoot
+	prop.Parent = boss
+	if grip == nil then
+		return
+	end
+	prop:PivotTo(grip.CFrame * CFrame.new(0, -0.55, 0))
+	local handle = prop.PrimaryPart or prop:FindFirstChildWhichIsA("BasePart", true)
+	if handle ~= nil and prop:GetAttribute("GymWelded") ~= true then
+		local weld = Instance.new("WeldConstraint")
+		weld.Name = "GymPropWeld"
+		weld.Part0 = grip
+		weld.Part1 = handle
+		weld.Parent = handle
+		prop:SetAttribute("GymWelded", true)
+		for _, part in prop:GetDescendants() do
+			if part:IsA("BasePart") then
+				part.Anchored = false
+				part.Massless = true
+				part.CanCollide = false
+			end
+		end
+	end
+end
+
+function Present.showBossGymProp(visual: FloorVisual, routine: string)
+	if visual.gymProp ~= nil and visual.gymRoutine ~= routine then
+		visual.gymProp:Destroy()
+		visual.gymProp = nil
+		visual.gymRoutine = nil
+	end
+	if visual.gymProp == nil then
+		visual.gymProp = Present.acquireGymProp(routine)
+		visual.gymRoutine = routine
+	end
+	if visual.gymProp ~= nil and visual.gymProp.Parent == nil then
+		Present.placeBossGymProp(visual)
+	end
+end
+
+function Present.resolveGymBossClip(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	poseClip: string
+): (string, { string }?)
+	local rules = Present.gymCutsceneRules()
+	local boss = runtime.boss
+	local preCombat = boss.hp > 0 and boss.phase == "Idle" and runtime.session.bossEncounterActive ~= true
+	local now = os.clock()
+	local freezeUntil = runtime.bossIntroFreezeUntil
+	local frozen = preCombat and type(freezeUntil) == "number" and freezeUntil == freezeUntil and now < freezeUntil
+	if frozen then
+		Present.setBossGymPropVisible(visual, false)
+		return rules.resolveCutsceneClipName("Intro"), { "Boss_AshWyvern_Roar_Enrage", "Boss_AshWyvern_Idle" }
+	end
+	if preCombat then
+		local routine = rules.resolveGymWorkoutRoutine(runtime.floor)
+		Present.showBossGymProp(visual, routine)
+		return rules.resolveGymWorkoutClipName(routine), { "Boss_AshWyvern_Idle" }
+	end
+	if runtime.session.bossEncounterActive == true or boss.phase == "Dead" then
+		Present.setBossGymPropVisible(visual, false)
+	end
+	if boss.phase == "Dead" then
+		return rules.resolveCutsceneClipName("Defeat"), { poseClip, "Boss_AshWyvern_Death", "Boss_AshWyvern_Idle" }
+	end
+	return poseClip, nil
+end
+
 -- Steps the boss' upright logical transform (turn + MHW lunge, 10Hz domain tick), layers the phase pose on top and
 -- stores the result in visual.target*. The smoothed 60Hz render happens in renderBossTransform.
 local function updateBossTargets(visual: FloorVisual, dt: number)
@@ -3374,9 +3642,10 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 
 	local patternClip = if boss.activePattern ~= nil then boss.activePattern.animClipName else nil
 	local pose = BossPoseRules.resolveBossPose(boss.phase, boss.isEnraged, model.Name, patternClip)
+	local gymClip, gymFallbacks = Present.resolveGymBossClip(visual, runtime, pose.animClipName)
 	model:SetAttribute("BossPhase", boss.phase)
 	model:SetAttribute("IsEnraged", boss.isEnraged == true)
-	model:SetAttribute("BossAnimClip", pose.animClipName)
+	model:SetAttribute("BossAnimClip", gymClip)
 	model:SetAttribute("BossStatusTint", pose.statusTint)
 	applyBossTint(visual, pose.statusTint)
 
@@ -3389,7 +3658,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	elseif boss.phase == "PartBreak" or boss.phase == "Flinch" then
 		targetDuration = boss.statusDuration
 	end
-	local animated = playBossClip(model, pose.animClipName, targetDuration)
+	local animated = playBossClip(model, gymClip, targetDuration, gymFallbacks)
 	local useTilt = AnimationContractRules.shouldUseWhiteboxTilt(animated)
 	local isSkinnedBoss = model:FindFirstChildOfClass("HumanoidRigDescription") ~= nil
 	local rootOffsetY: number

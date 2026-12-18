@@ -86,9 +86,9 @@ return function(t: any)
 		end
 	end)
 
-	t.test("manifest has 79 unique clips with the documented group sizes", function()
+	t.test("manifest has 83 unique clips with the documented group sizes", function()
 		local clips = AnimationContractRules.defaultZone1Clips()
-		assert.equal(#clips, 79)
+		assert.equal(#clips, 83)
 		local seen: { [string]: boolean } = {}
 		for _, clip in ipairs(clips) do
 			assert.falsy(seen[clip], "duplicate " .. clip)
@@ -105,12 +105,16 @@ return function(t: any)
 			"Boss_AshWyvern_Death",
 			"Boss_Pen_Idle",
 			"Boss_Pen_Walk",
+			"Boss_Gym_Idle_DumbbellCurl",
+			"Boss_Gym_Idle_BenchPress",
+			"Boss_Gym_Intro_Flex",
+			"Boss_Gym_Defeat_FallBack",
 		}) do
 			assert.truthy(seen[clip], clip)
 		end
 		-- Callers may mutate the returned list without poisoning the next call.
 		table.insert(clips, "Extra")
-		assert.equal(#AnimationContractRules.defaultZone1Clips(), 79)
+		assert.equal(#AnimationContractRules.defaultZone1Clips(), 83)
 	end)
 
 	t.test("all 14 standard markers parse to their own kind", function()
@@ -498,7 +502,7 @@ return function(t: any)
 
 		local all = AnimationContractRules.validateClipRegistry({}, AnimationContractRules.defaultZone1Clips())
 		assert.falsy(all.valid)
-		assert.equal(#all.missing, 79)
+		assert.equal(#all.missing, 83)
 	end)
 
 	t.test("non-finite numbers never leak into marker stages", function()

@@ -225,7 +225,24 @@ function AnimationContractRules.shouldUseWhiteboxTilt(hasActiveAnimTrack: boolea
 	return not (hasActiveAnimTrack == true)
 end
 
-local LOOP_CLIP_SUFFIXES = { "_Idle", "_Run", "_Walk", "_Move", "_Loop", "_Knockdown", "_ChargeHold" }
+local LOOP_CLIP_SUFFIXES = {
+	"_Idle",
+	"_Run",
+	"_Walk",
+	"_Move",
+	"_Loop",
+	"_Knockdown",
+	"_ChargeHold",
+	"_DumbbellCurl",
+	"_BenchPress",
+}
+
+AnimationContractRules.GYM_BOSS_CLIPS = table.freeze({
+	DumbbellCurl = "Boss_Gym_Idle_DumbbellCurl",
+	BenchPress = "Boss_Gym_Idle_BenchPress",
+	IntroFlex = "Boss_Gym_Intro_Flex",
+	DefeatFallBack = "Boss_Gym_Defeat_FallBack",
+})
 
 export type MobAnimOverrides = {
 	idleAnimClip: string?,
@@ -466,6 +483,10 @@ function AnimationContractRules.defaultZone1Clips(): { string }
 	end
 	table.insert(clips, "Boss_Pen_Idle")
 	table.insert(clips, "Boss_Pen_Walk")
+	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.DumbbellCurl)
+	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.BenchPress)
+	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.IntroFlex)
+	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.DefeatFallBack)
 	table.insert(clips, "Mob_R15_Idle")
 	table.insert(clips, "Mob_R15_Move")
 	table.insert(clips, "Mob_R15_Attack_Melee")

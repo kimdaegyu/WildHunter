@@ -26,6 +26,7 @@ local SkillTreeView = require(script.Parent.UI.SkillTreeView)
 local GradeCard = require(script.Parent.UI.Components.GradeCard)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local SoundManager = require(script.Parent.Systems.SoundManager)
+local UiAssetPreloader = require(ReplicatedStorage.Core.UiAssetPreloader)
 
 local TOAST_SECONDS = 2.5
 local FULL_SAFE_ATTR = "FullSafeModalOpen"
@@ -1567,7 +1568,12 @@ local function syncRail()
 	end
 end
 
+local skillOpenSeq = 0
+
 local function setModalOpen(open: boolean)
+	if not open then
+		skillOpenSeq += 1
+	end
 	modalOpen = open
 	backdrop.Visible = open
 	if open then
@@ -1582,10 +1588,13 @@ end
 
 local function hideForOtherOwner()
 	local owner = player:GetAttribute(FULL_SAFE_OWNER_ATTR)
-	if owner ~= nil and owner ~= FULL_SAFE_OWNER and modalOpen then
-		modalOpen = false
-		backdrop.Visible = false
-		syncRail()
+	if owner ~= nil and owner ~= FULL_SAFE_OWNER then
+		skillOpenSeq += 1
+		if modalOpen then
+			modalOpen = false
+			backdrop.Visible = false
+			syncRail()
+		end
 	end
 end
 
@@ -3270,6 +3279,21 @@ end
 
 refreshGear = render
 
+local function runWhenPanelSkinsReady(callback: () -> ())
+	skillOpenSeq += 1
+	local seq = skillOpenSeq
+	if UiAssetPreloader.isPanelSkinsLoaded() then
+		callback()
+		return
+	end
+	task.spawn(function()
+		UiAssetPreloader.ensurePanelSkinsLoaded(1.5)
+		if seq == skillOpenSeq then
+			callback()
+		end
+	end)
+end
+
 local function openMenu(tab: TabId)
 	if modal:isOpen() and activeTab == tab then
 		modal:close()
@@ -3286,7 +3310,12 @@ local function openMenu(tab: TabId)
 			SoundManager.playCue("UiOpen")
 		end
 	end
-	if modal:isOpen() and activeTab == "Skills" and tab ~= "Skills" then
+	if tab == "Skills" then
+		runWhenPanelSkinsReady(proceed)
+		return
+	end
+	skillOpenSeq += 1
+	if modal:isOpen() and activeTab == "Skills" then
 		modal:confirmIfSkillDirty(proceed)
 	else
 		proceed()
@@ -3302,7 +3331,12 @@ local function selectTab(tab: TabId)
 		end
 		render()
 	end
-	if activeTab == "Skills" and tab ~= "Skills" then
+	if tab == "Skills" then
+		runWhenPanelSkinsReady(proceed)
+		return
+	end
+	skillOpenSeq += 1
+	if activeTab == "Skills" then
 		modal:confirmIfSkillDirty(proceed)
 	else
 		proceed()
