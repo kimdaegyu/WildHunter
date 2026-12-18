@@ -27,7 +27,6 @@ local DataConfig = require(script.Parent.Parent.Core.DataConfig)
 local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
-local TerrainFloorProbe = require(script.Parent.Parent.Core.TerrainFloorProbe)
 local DungeonRuntimeDomain = require(script.Parent.Parent.Domain.DungeonRuntimeDomain)
 local FieldMobDomain = require(script.Parent.Parent.Domain.FieldMobDomain)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
@@ -1670,28 +1669,12 @@ function Present.buildBossGates(visual: FloorVisual, tutorial: boolean, scenery:
 	end
 end
 
-local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
+local function buildZoneLandmarks(visual: FloorVisual)
 	local layout = visual.layout
 	local deckY = layout.originY
 	local parent = visual.model
-	local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
 
 	local warp = layout.dungeonEntrance
-	if not hasTerrainFloor then
-		makeDisc(
-			"WarpSafePad",
-			Vector3.new(
-				warp.x,
-				EnvironmentRules.computeSlabCenterY(deckY, layers.safePadTopOffset, layers.safePadThickness),
-				warp.z
-			),
-			layout.warpSafeRadius,
-			C.EMERALD,
-			parent,
-			layers.safePadThickness,
-			true
-		)
-	end
 	local warpPivot = CFrame.new(warp.x, deckY, warp.z)
 	local warpGate = landmarkModel("Prop_DungeonWarpGate", warpPivot, parent)
 	local warpHost = firstBasePart(warpGate)
@@ -1711,67 +1694,6 @@ local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 	end
 
 	local zone = layout.fieldHuntZone
-	local width = math.max(1, zone.maxX - zone.minX)
-	local depth = math.max(1, zone.maxZ - zone.minZ)
-	if not hasTerrainFloor then
-		makePart(
-			"FieldHuntSlab",
-			Vector3.new(width, layers.fieldHuntThickness, depth),
-			CFrame.new(
-				(zone.minX + zone.maxX) * 0.5,
-				EnvironmentRules.computeSlabCenterY(deckY, layers.fieldHuntTopOffset, layers.fieldHuntThickness),
-				(zone.minZ + zone.maxZ) * 0.5
-			),
-			C.FIELD_COLOR,
-			parent,
-			true,
-			Enum.Material.Slate
-		)
-	end
-	local pathLength = math.max(1, math.abs(layout.guidePathEnd.z - layout.guidePathStart.z))
-	local pathMidZ = (layout.guidePathStart.z + layout.guidePathEnd.z) * 0.5
-	if not hasTerrainFloor then
-		makePart(
-			"GuidePath",
-			Vector3.new(8, layers.guidePathThickness, pathLength),
-			CFrame.new(
-				0,
-				EnvironmentRules.computeSlabCenterY(deckY, layers.guidePathTopOffset, layers.guidePathThickness),
-				pathMidZ
-			),
-			C.GUIDE_COLOR,
-			parent,
-			true,
-			Enum.Material.Cobblestone
-		)
-		local function layLane(laneId: DungeonLayoutRules.DungeonLaneId, laneName: string)
-			local lanePoints = layout.laneWaypoints[laneId]
-			local pathY =
-				EnvironmentRules.computeSlabCenterY(deckY, layers.guidePathTopOffset, layers.guidePathThickness)
-			for segmentIndex = 1, #lanePoints - 1 do
-				local fromPoint = lanePoints[segmentIndex]
-				local toPoint = lanePoints[segmentIndex + 1]
-				local deltaX = toPoint.x - fromPoint.x
-				local deltaZ = toPoint.z - fromPoint.z
-				local span = math.sqrt(deltaX * deltaX + deltaZ * deltaZ)
-				if span >= 0.5 then
-					local midX = (fromPoint.x + toPoint.x) * 0.5
-					local midZ = (fromPoint.z + toPoint.z) * 0.5
-					makePart(
-						string.format("GuidePath_%s_%02d", laneName, segmentIndex),
-						Vector3.new(8, layers.guidePathThickness, span),
-						CFrame.lookAt(Vector3.new(midX, pathY, midZ), Vector3.new(midX + deltaX, pathY, midZ + deltaZ)),
-						C.GUIDE_COLOR,
-						parent,
-						true,
-						Enum.Material.Cobblestone
-					)
-				end
-			end
-		end
-		layLane("Left", "Left")
-		layLane("Right", "Right")
-	end
 	local corners = {
 		Vector3.new(zone.minX, zone.minZ),
 		Vector3.new(zone.maxX, zone.minZ),
@@ -1789,22 +1711,6 @@ local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 		)
 	end
 
-	local entrance = layout.bossEntrance
-	if not hasTerrainFloor then
-		makeDisc(
-			"BossEntrancePad",
-			Vector3.new(
-				entrance.x,
-				EnvironmentRules.computeSlabCenterY(deckY, layers.safePadTopOffset, layers.safePadThickness),
-				entrance.z
-			),
-			layout.bossEntranceSafeRadius,
-			C.AMBER,
-			parent,
-			layers.safePadThickness,
-			true
-		)
-	end
 	local signPos = layout.bossInfoSignPos
 	local signOrigin = Vector3.new(signPos.x, deckY + 4.2, signPos.z)
 	local sign = makePart(
@@ -1832,22 +1738,6 @@ local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 		end
 	)
 
-	local arena = layout.bossArenaCenter
-	if not hasTerrainFloor then
-		makeDisc(
-			"BossArenaPlate",
-			Vector3.new(
-				arena.x,
-				EnvironmentRules.computeSlabCenterY(deckY, layers.bossArenaTopOffset, layers.bossArenaThickness),
-				arena.z
-			),
-			layout.bossArenaRadius,
-			C.STONE_COLOR,
-			parent,
-			layers.bossArenaThickness,
-			true
-		)
-	end
 	Present.buildBuffShrine(visual)
 end
 
@@ -2128,10 +2018,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	model.Name = string.format("Instance_%d", ownerUserId)
 	model:SetAttribute("Floor", runtime.floor)
 	model:SetAttribute("OwnerUserId", ownerUserId)
-	local hasTerrainFloor = TerrainFloorProbe.hasFloorAt(layout.originY)
-	model:SetAttribute("HasTerrainFloor", hasTerrainFloor)
-	local hasLegoMap = true
-	model:SetAttribute("HasLegoMap", hasLegoMap)
+	model:SetAttribute("HasLegoMap", true)
 	local tutorial = runtime.isTutorial == true
 	local loaded = dungeonData
 	local cfg = if loaded and not tutorial then loaded.floorsByNumber[runtime.floor] else nil
@@ -2143,45 +2030,6 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	if tutorial then
 		Present.buildTutorialLegoMap(scenery, layout, palette)
 	else
-		if not hasLegoMap then
-			local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
-			local deckCenterY = if hasTerrainFloor
-				then layout.originY - 2.0
-				else EnvironmentRules.computeSlabCenterY(
-					layout.originY,
-					layers.deckTopOffset,
-					layers.deckThickness
-				)
-			local deck = makePart(
-				"Deck",
-				Vector3.new(layout.sizeStuds, layers.deckThickness, layout.sizeStuds),
-				CFrame.new(0, deckCenterY, 0),
-				C.DECK_COLOR,
-				model,
-				true,
-				Enum.Material.Slate
-			)
-			if hasTerrainFloor then
-				deck.Transparency = 1
-				deck.CanCollide = true
-				deck.CanQuery = false
-				deck.CanTouch = false
-			end
-			local borderMaterialName = EnvironmentRules.borderMaterial(runtime.floor)
-			local borderMaterial = if borderMaterialName == "Grass" then Enum.Material.Grass else Enum.Material.Rock
-			local borderColor = if borderMaterialName == "Grass" then C.BORDER_GRASS else C.STONE_COLOR
-			for _, wall in DungeonLayoutRules.computeBorderWalls(layout) do
-				makePart(
-					wall.name,
-					Vector3.new(wall.sizeX, wall.sizeY, wall.sizeZ),
-					CFrame.new(wall.center.x, wall.center.y, wall.center.z),
-					borderColor,
-					model,
-					true,
-					borderMaterial
-				)
-			end
-		end
 		Present.buildLegoIsland(scenery, layout, palette, cfg and cfg.layoutVariant)
 		Present.runeFrame(
 			scenery,
@@ -2265,7 +2113,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	Present.buildBossGates(visual, tutorial, scenery)
 	buildBoss(visual, runtime.floor)
 	if not tutorial then
-		buildZoneLandmarks(visual, hasTerrainFloor or hasLegoMap)
+		buildZoneLandmarks(visual)
 	end
 	model.Parent = folder
 	floorModels[ownerUserId] = visual
@@ -3282,17 +3130,8 @@ function Present.applyTelegraphFillLook(telegraph: TelegraphVisual, progress: nu
 	end
 end
 
-local function readTelegraphSurfaceY(floorY: number, x: number, z: number, hasLegoMap: boolean?): number
-	if hasLegoMap == true then
-		return floorY
-	end
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { Workspace.Terrain }
-	params.IgnoreWater = true
-	local hit = Workspace:Raycast(Vector3.new(x, floorY + 8, z), Vector3.new(0, -16, 0), params)
-	local hitY = if hit ~= nil then hit.Position.Y else nil
-	return EnvironmentRules.resolveTelegraphSurfaceY(floorY, hitY)
+local function readTelegraphSurfaceY(floorY: number): number
+	return EnvironmentRules.resolveTelegraphSurfaceY(floorY, nil)
 end
 
 function Present.layoutTelegraphVisual(visual: FloorVisual, telegraph: TelegraphVisual, progress: number)
@@ -3402,12 +3241,7 @@ function Present.spawnTelegraph(visual: FloorVisual, patternCode: string, target
 		active = false,
 		fillProgress = 0,
 		segmentCount = #segments,
-		surfaceY = readTelegraphSurfaceY(
-			visual.layout.originY,
-			origin.X,
-			origin.Z,
-			visual.model:GetAttribute("HasLegoMap") == true
-		),
+		surfaceY = readTelegraphSurfaceY(visual.layout.originY),
 	}
 	visual.telegraph = telegraph
 	Present.layoutTelegraphVisual(visual, telegraph, 0)
@@ -4433,12 +4267,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		end
 	end
 
-	local hasLegoMap = visual.model:GetAttribute("HasLegoMap") == true
-	local floorSurfaceY = readTelegraphSurfaceY(visual.layout.originY, visual.bossX, visual.bossZ, hasLegoMap)
-	local baseBossRootY = if hasLegoMap
-		then floorSurfaceY + 0.02 + visual.bossFootOffset
-		elseif visual.bossFootOffset > 0 then floorSurfaceY + 0.02 + visual.bossFootOffset
-		else visual.bossRootY
+	local floorSurfaceY = readTelegraphSurfaceY(visual.layout.originY)
+	local baseBossRootY = floorSurfaceY + 0.02 + visual.bossFootOffset
 	visual.targetX = visual.bossX
 	visual.targetY = baseBossRootY + rootOffsetY
 	visual.targetZ = visual.bossZ

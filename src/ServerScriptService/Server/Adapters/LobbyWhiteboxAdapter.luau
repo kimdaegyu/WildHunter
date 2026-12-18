@@ -1048,9 +1048,9 @@ local function buildWhiteboxTemplate(
 	return model
 end
 
-local function buildPlaza(folder: Folder, config: LobbyLayoutRules.LobbyLayoutConfig, hasTerrainFloor: boolean)
+local function buildPlaza(folder: Folder, config: LobbyLayoutRules.LobbyLayoutConfig, hasLegoMap: boolean)
 	local groundY = config.groundY or 0
-	if hasTerrainFloor then
+	if hasLegoMap then
 		local half = EnvironmentRules.DEFAULT_WORLD_SIZE * 0.5
 		local thick = 4
 		local height = 28
@@ -1635,65 +1635,13 @@ local function groupLegacyFence(plot: Model)
 	end
 end
 
-local function alignPlotToTerrain(clone: Model, groundY: number)
-	local ring = clone:FindFirstChild("DummyAutoRing", true)
-	if ring == nil or not ring:IsA("BasePart") then
-		return
-	end
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { Workspace.Terrain }
-	local hit = Workspace:Raycast(Vector3.new(ring.Position.X, 12, ring.Position.Z), Vector3.new(0, -24, 0), params)
-	if hit == nil then
-		return
-	end
-	local surfaceY = math.clamp(hit.Position.Y, groundY - 3, groundY + 3)
-	local deltaY = surfaceY - groundY
-	ring.CFrame = ring.CFrame + Vector3.new(0, (surfaceY + 0.04) - ring.Position.Y, 0)
-
-	local dummy = clone:FindFirstChild("TrainingDummy", true)
-	if dummy ~= nil then
-		local root = dummy:FindFirstChild("HumanoidRootPart")
-		if root ~= nil and root:IsA("BasePart") then
-			root.CFrame = root.CFrame + Vector3.new(0, deltaY, 0)
-		end
-		local post = dummy:FindFirstChild("Post")
-		if post ~= nil and post:IsA("BasePart") then
-			post.CFrame = post.CFrame + Vector3.new(0, deltaY, 0)
-		end
-	end
-
-	local ground = clone:FindFirstChild("PlotGround")
-	if ground ~= nil then
-		local anchor = ground:FindFirstChild("DummyAnchor")
-		if anchor ~= nil and anchor:IsA("Attachment") then
-			anchor.Position = anchor.Position + Vector3.new(0, deltaY, 0)
-		end
-	end
-
-	local dummySign = clone:FindFirstChild("DummyUpgradeSign", true)
-	if dummySign ~= nil and dummySign:IsA("BasePart") then
-		dummySign.CFrame = dummySign.CFrame + Vector3.new(0, deltaY, 0)
-		local frame = dummySign:FindFirstChild("SignBorderFrame")
-		if frame ~= nil then
-			for _, strip in frame:GetChildren() do
-				if strip:IsA("BasePart") then
-					strip.CFrame = strip.CFrame + Vector3.new(0, deltaY, 0)
-				end
-			end
-		end
-	end
-end
-
 local function placePlot(
 	template: Model,
 	folder: Folder,
 	plot: LobbyLayoutRules.PlotTransform,
 	config: LobbyLayoutRules.LobbyLayoutConfig,
 	autoRadius: number,
-	hasTerrainFloor: boolean,
 	dummySignHeightY: number,
-	hasLegoMap: boolean,
 	studTextureId: string
 )
 	local side = config.plotSideLength
@@ -1760,21 +1708,14 @@ local function placePlot(
 		})
 		addAttachment(dummySign, "DummyUpgradeSign", Vector3.new(0, 0, 0))
 	end
-	local showLegoFloor = hasLegoMap or not hasTerrainFloor
 	if ground ~= nil and ground:IsA("BasePart") then
-		if showLegoFloor then
-			ground.Transparency = 0
-			ground.CanCollide = true
-			ground.CanQuery = true
-		else
-			ground.Transparency = 1
-			ground.CanCollide = false
-			ground.CastShadow = false
-		end
+		ground.Transparency = 0
+		ground.CanCollide = true
+		ground.CanQuery = true
 	end
 	local dirtPad = clone:FindFirstChild("DummyDirtPad")
 	if dirtPad ~= nil then
-		setPlotFloorVisible(dirtPad, showLegoFloor)
+		setPlotFloorVisible(dirtPad, true)
 	end
 
 	for index, offset in plot.eggLocalOffsets do
@@ -1792,10 +1733,6 @@ local function placePlot(
 		clone:PivotTo(CFrame.new(position))
 	else
 		clone:PivotTo(CFrame.lookAt(position, lookTarget))
-	end
-	local groundY = if config.groundY ~= nil then config.groundY else 0
-	if hasTerrainFloor and not hasLegoMap then
-		alignPlotToTerrain(clone, groundY)
 	end
 	groupLegacyFence(clone)
 	plotsBySlot[plot.slotIndex] = clone
@@ -1880,11 +1817,9 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	local folder = ensureLobbyFolder()
 	lobbyFolder = folder
 	local hasLegoMap = TerrainFloorProbe.hasLegoLobbyMap()
-	local hasTerrainFloor = TerrainFloorProbe.hasFloorAt(config.groundY or 0)
-	folder:SetAttribute("HasTerrainFloor", hasTerrainFloor)
 	folder:SetAttribute("HasLegoLobbyMap", hasLegoMap)
 	publishDummyAssetCatalog(folder)
-	buildPlaza(folder, config, hasTerrainFloor)
+	buildPlaza(folder, config, hasLegoMap)
 	buildPortal(folder, config.groundY or 0, hasLegoMap)
 
 	local prefabs = ensureFolder(ServerStorage, "Prefabs")
@@ -1900,17 +1835,7 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	end
 
 	for _, plot in plots do
-		placePlot(
-			template,
-			folder,
-			plot,
-			config,
-			autoRadius,
-			hasTerrainFloor,
-			dummySignHeightY,
-			hasLegoMap,
-			studTextureId
-		)
+		placePlot(template, folder, plot, config, autoRadius, dummySignHeightY, studTextureId)
 	end
 	folder:SetAttribute("LobbyMaxPlayers", config.maxPlayers)
 
