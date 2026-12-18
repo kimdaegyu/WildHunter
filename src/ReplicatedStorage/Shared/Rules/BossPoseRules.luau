@@ -260,6 +260,36 @@ function BossPoseRules.resolveAnimatedGroundOffsetY(
 	return 0
 end
 
+-- Root Y correction for an authored Dead fall-back clip.
+-- nil or non-finite bone depth returns 0 so frame 0 never blind-drops underground.
+-- A sinking back/limb lifts up (clamped to standingFootOffset). A body floating
+-- more than 0.20 studs above the soles lowers gently, never past the back surface.
+function BossPoseRules.resolveDeadFallBackGroundOffsetY(
+	standingFootOffset: number,
+	lowestBoneDepth: number?,
+	surfaceThickness: number?
+): number
+	if not isFinite(standingFootOffset) or standingFootOffset <= 0 then
+		return 0
+	end
+	if lowestBoneDepth == nil or not isFinite(lowestBoneDepth) then
+		return 0
+	end
+	local thickness = 0
+	if surfaceThickness ~= nil and isFinite(surfaceThickness) and surfaceThickness > 0 then
+		thickness = surfaceThickness
+	end
+	local delta = (lowestBoneDepth + thickness) - standingFootOffset
+	if delta > 0 then
+		return math.clamp(delta, 0, standingFootOffset)
+	end
+	if delta < -0.20 then
+		local maxDrop = math.max(0, standingFootOffset - math.max(0.6, thickness))
+		return math.clamp(delta, -maxDrop, 0)
+	end
+	return 0
+end
+
 -- Returns a vertical Y correction during standing/combat phases:
 --   * Sinking below floor (liveBottomOffset > standingFootOffset + 0.25): lifts UP in [0, standingFootOffset].
 --   * Floating above floor when crouched (liveBottomOffset < standingFootOffset - 0.25) AND maxDropStuds > 0:
@@ -310,6 +340,43 @@ function BossPoseRules.resolveSkinnedKnockdownPose(
 	local clampedLying = math.clamp(rawLying, math.min(standingFootOffset, MIN_GROUND_HALF_HEIGHT), standingFootOffset)
 	local rootOffsetY = clampedLying - standingFootOffset
 	return true, 90, 0, rootOffsetY
+end
+
+-- Comedic backward starfish KO fall-back pose for Dead phase (elapsedSec since death).
+-- applyBossRenderTransform applies CFrame.Angles(-math.rad(pitchDeg), 0, 0), so pitchDeg = -88 tilts +Y (head)
+-- backward onto +Z while -Z (face/chest) faces +Y (sky), resting cleanly on top of the floor without burying.
+function BossPoseRules.resolveSkinnedDeadFallBackPose(
+	elapsedSec: number,
+	standingFootOffset: number,
+	lyingHalfHeight: number?
+): (number, number)
+	local elapsed = if isFinite(elapsedSec) and elapsedSec > 0 then elapsedSec else 0
+	local hasFoot = isFinite(standingFootOffset) and standingFootOffset > 0
+	local targetLyingOffset = 0
+	if hasFoot then
+		local rawLying = positiveOr(lyingHalfHeight, standingFootOffset * DEFAULT_LYING_HEIGHT_RATIO)
+		local minBack = math.min(standingFootOffset, math.max(MIN_GROUND_HALF_HEIGHT, 1.35))
+		local clampedLying = math.clamp(rawLying, minBack, standingFootOffset)
+		targetLyingOffset = clampedLying - standingFootOffset
+	end
+
+	local FALL_START = 0.15
+	local FALL_END = 0.85
+	local BOUNCE_END = 1.05
+	if elapsed < FALL_START then
+		return 0, 0
+	end
+	if elapsed < FALL_END then
+		local t = math.clamp((elapsed - FALL_START) / (FALL_END - FALL_START), 0, 1)
+		local eased = t * t
+		return -88 * eased, targetLyingOffset * eased
+	end
+	if elapsed < BOUNCE_END then
+		local bt = math.clamp((elapsed - FALL_END) / (BOUNCE_END - FALL_END), 0, 1)
+		local bounce = math.sin(bt * math.pi) * 0.7
+		return -88, targetLyingOffset + bounce
+	end
+	return -88, targetLyingOffset
 end
 
 local function pose(

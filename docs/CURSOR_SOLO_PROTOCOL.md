@@ -105,11 +105,11 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-18` *(`TASK-120` 구현 완료, 커밋 전. 짐니멀 헬스 소품·공통 R15 클립.)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-119`은 워킹트리)*
-- **Latest Completed Task**: `TASK-120` (`TASK-050`~`TASK-120` 구현 완료.)*
-- **Next Available Task ID**: `TASK-121`
-- **Latest `verify.ps1` Result**: `PASS 684/684 (79 files)` — `TASK-120` 헬스 소품·공통 R15 클립 4종. 이 티켓은 로컬라이징 파일을 수정하지 않았다.
+- **Last Updated**: `2026-12-18` *(`TASK-122` 구현 완료, 커밋 전. 아령 손목 동기·KO 바닥 밀착·더미 나가기 버튼.)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-122`은 워킹트리)*
+- **Latest Completed Task**: `TASK-122` (`TASK-050`~`TASK-122` 구현 완료.)*
+- **Next Available Task ID**: `TASK-123`
+- **Latest `verify.ps1` Result**: `PASS 690/690 (80 files)` — `TASK-122` 스킨 아령 클라이언트 본 동기, KO 넘어짐 바닥 밀착, 훈련 더미 나가기 화면 버튼. 이 티켓은 로컬라이징 파일을 수정하지 않았다.
 - **Localization Keys**: `614 keys` *(워킹트리 CSV. 이 티켓은 키를 추가하지 않았다.)*
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
@@ -188,10 +188,14 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-118` | `2026-12-18` | `Grok 4.7 High` | 첫 입장 로딩이 UI 스킨과 아이콘 아틀라스를 소리 다음, 애니메이션 전에 미리 읽는다. 스킬 탭은 패널 스킨이 준비된 뒤에 열리고, 닫기·다른 탭은 늦게 도착한 콜백이 창을 다시 열지 못하게 한다 | `PreloadRules.luau`, `PreloadRules.spec.luau`, `UiAssetPreloader.luau`, `LoadingScreen.client.luau`, `EquipmentHudController.client.luau` | `PASS 677/677 (78 files)` | `uncommitted` | `PENDING` |
 | `TASK-119` | `2026-12-18` | `Grok 4.7 High` | 보스가 전투 전 홀/짝 층 헬스 Idle을 하고, 첫 입장 2.2초 동안 공격이 멈춘다. 2.0초 인트로와 2.2초 KO 넘어짐 컷신이 카메라·레터박스·뺑뺑이 별을 재생한 뒤 잠금을 되돌린다 | `BossCutsceneRules.luau`, `BossCutsceneDriver.luau`, `DungeonRuntimeDomain.luau`, `DungeonRuntimeAdapter.luau`, `DungeonHudController.client.luau` | `PASS 684/684 (79 files)` | `uncommitted` | `PENDING` |
 | `TASK-120` | `2026-12-18` | `Grok 4.7 High` | 짐니멀 아령·벤치 프리팹과 공통 R15 헬스/컷신 클립 4종을 Studio에 만들고 `Boss.model.json`에 등록했다. 클립 목록은 83개다 | `Boss.model.json`, `AnimationContractRules.luau`, `AnimationContractRules.spec.luau` | `PASS 684/684 (79 files)` | `uncommitted` | `PENDING` |
+| `TASK-121` | `2026-12-18` | `Grok 4.7 High` | 보스 인트로를 `3.20s` 얼굴 클로즈업(`FaceHold` 1.20s, 프리즈 3.4s)으로 늘리고, 스킨 본 양손에 아령을 `RigidConstraint`로 단다. 문턱 입장 3.5스터드 보정, 머리 위 뺑뺑이, 층 빌보드 숨김 | `BossCutsceneRules.luau`, `DungeonRuntimeAdapter.luau`, `BossCutsceneDriver.luau`, `BossCutsceneRules.spec.luau`, `DungeonRuntimeDomain.spec.luau` | `PASS 685/685 (79 files)` | `uncommitted` | `PENDING` |
+| `TASK-122` | `2026-12-18` | `Grok 4.7 High` | 스킨 보스 아령을 키워 클라이언트 손목 본에 60fps로 붙인다. KO 넘어짐은 프레임 0에 바닥 밑으로 꺼지지 않고 등을 바닥에 붙인 채 멈춘다. 훈련 더미 나가기 버튼은 노란 링 아래, Diablo HUD 위의 화면 버튼이다 | `BossPoseRules.luau`, `ResponsiveUiRules.luau`, `DungeonRuntimeAdapter.luau`, `BossCutsceneDriver.luau`, `DungeonHudController.client.luau`, `LobbySignboardController.client.luau`, 관련 spec 2개 | `PASS 690/690 (80 files)` | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
 
+- **[CODED 2026-12-18 -> TASK-122]** 스킨 보스 `Dead`는 `resolveDeadFallBackGroundOffsetY`만 쓴다. 본 깊이가 없으면 0이라 프레임 0에 떨어지지 않는다. `Boss_Gym_Defeat_FallBack`은 1.0배속이고 끝 프레임에서 속도 0으로 눕는다. 아령은 보스 키에 비례해 커지고 `GymHandSide`로 고정·`Anchored`이며, 던전 층에 있는 동안 클라이언트가 `RightWrist`/`LeftWrist`에 `RenderStepped`로 맞춘다. KO 컷신은 이름에 Loot/Popup이 든 임시 `BillboardGui`도 숨긴다. 훈련 더미 Exit는 `DummyAutoExitHud`의 Danger `PopButton` (`236×68` PC / `216×64` Touch)이다. `BossCutsceneRules` 인트로 3.2초, Excel, `WildHunter.csv`는 바꾸지 않았다. Studio 실기 확인은 아직이다.
+- **[CODED 2026-12-18 -> TASK-121]** 보스 인트로가 `3.20s`다 (`PushIn` 0.45, `HeroArc` 0.90, `FaceHold` 1.20, `Return` 0.65). `bossIntroFreezeUntil = now + 3.4`. `computeFaceCloseUpFraming`이 키에 맞춰 시선·거리를 잡는다. 아령은 `HumanoidRigDescription` / `*Hand*` 본 / R15 파트의 양손에 `RigidConstraint`(`GymPropGrip`)로 달리고, 인트로 처음 `0.30s`만 보인 뒤 숨는다. 문턱에서 들어온 헌터는 아레나 중심 쪽으로 `3.5` 스터드 들어간다. 컷신 카메라는 `HeadBase`를 보고, 층 폴더의 `BillboardGui`는 컷신 동안 꺼진다. `DungeonRuntimeDomain.luau`는 그대로다. Excel, `WildHunter.csv`, `LocalizationKeys.luau`는 바꾸지 않았다. Studio 실기 확인은 아직이다. `TASK-122`가 아령 장착을 앵커 고정 + 클라이언트 본 동기로 바꿨다.
 - **[CODED 2026-12-18 -> TASK-120]** Studio Edit에서 `Prop_GymDumbbell` / `Prop_GymBenchPress`를 구웠고, 공통 R15 클립 4개의 `rbxassetid`를 `Boss.model.json`에 넣었다. `defaultZone1Clips`가 그 4개를 포함해 79에서 83이 되었다. 플레이 모드 확인은 하지 않았다. Excel, `WildHunter.csv`, `LocalizationKeys.luau`는 바꾸지 않았다.
 - **[CODED 2026-12-18 -> TASK-119]** 보스 아레나에 헬스 Idle과 인트로/KO 컷신을 넣었다. `bossIntroFreezeUntil = now + 2.2`는 첫 유휴 입장에서만 서고, 그 동안 패턴 선택만 멈춘다. `DungeonStateSync.boss.resetSeq`를 추가했다. `CORPSE_TOTAL_SEC`는 3.6이다. 프리팹·클립이 없으면 화이트박스 아령/벤치와 프로시저럴 넘어짐으로 동작한다. Excel, `WildHunter.csv`, `LocalizationKeys.luau`는 바꾸지 않았다. Studio 실기 확인은 아직이다.
 - **[CODED 2026-12-18 -> TASK-118]** 첫 입장 로딩에 UI 단계를 넣었다. `PreloadRules.computeProgress`는 `uiDone`/`uiTotal`을 생략하면 기존 0.70/0.30이고, 넘기면 0.45/0.30/0.25다. `UiAssetPreloader`가 `UiSkinAssets`와 Hud/Equip/Item/Monster 아틀라스를 읽고, `PanelModal`/`PanelCard`/`PanelInset`를 먼저 프리로드한다. 스킬 탭은 `ensurePanelSkinsLoaded(1.5)` 뒤에 연다. Excel, `WildHunter.csv`, `LocalizationKeys.luau`는 바꾸지 않았다. `Loading.Stage.Ui`는 이미 들어 있던 키를 쓴다. Studio 실기 확인은 아직이다.
@@ -328,6 +332,8 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
 
+- `TASK-122`: 보스 양손 아령이 주먹 밖으로 보이고 컬 중에 손목 본을 따라가야 한다. KO 때 등이 바닥 아래로 묻히지 않고 누운 자세로 멈춰야 한다. 컷신 중 떠 있는 전리품 빌보드는 숨는다. 자동 훈련 나가기 버튼은 캐릭터 가슴이 아니라 노란 링과 하단 HUD 사이에 있어야 한다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
+- `TASK-121`: 보스 문턱에 들어서면 양손 아령이 `0.30s` 보이다가 사라지고, 얼굴이 잘리지 않은 `3.20s` 클로즈업 뒤에 문 상인방 밖이 아니라 보스 쪽으로 카메라가 돌아와야 한다. KO 뺑뺑이 별은 스킨 머리 위에 떠야 하고, 층 빌보드는 컷신 동안 안 보여야 한다. 아령의 물리 장착은 `TASK-122`에서 클라이언트 본 동기로 바뀌었다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-120`: Studio Edit에서 저장한 클라우드 버전 78. `ServerStorage/Prefabs/Prop_GymDumbbell`(Handle, `GymPropGrip`)과 `Prop_GymBenchPress`(바닥 Y=0)가 있다. 클립은 `Boss_Gym_Idle_DumbbellCurl` `74300405366588`, `Boss_Gym_Idle_BenchPress` `135157438926600`, `Boss_Gym_Intro_Flex` `114998436495204`, `Boss_Gym_Defeat_FallBack` `124260347745807`. 이름 붙은 KeyframeSequence 사본은 `ServerStorage/GeneratedGymAnimations`. 플레이 모드 확인은 하지 않았다.
 - `TASK-118`: 첫 입장 로딩 문구가 소리 다음에 `Loading UI assets (n/n)...` / `UI 리소스 로딩 중 (n/n)...`을 보여주고, 그 다음 애니메이션으로 넘어가야 한다. 스킬 창을 열면 배경 프레임이 노드보다 늦게 뜨지 않아야 한다. 로딩을 건너뛴 상태에서는 스킬 탭이 최대 1.5초 기다린 뒤 열리고, 그 사이에 닫거나 Gear/Craft로 바꾸면 창이 다시 열리면 안 된다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-117`: 장비/야수 풀세이프 창을 닫으면 좌하단 숙련·골드가 다시 보여야 한다. 헌터 레벨이 낮으면 E/R(터치 Skill1/Skill2) 아이콘 위에 어두운 막과 `Lv.N`이 있고, 레벨이 오르면 막이 사라지며 반짝임과 `SkillUnlock`이 한 번 난다. 자동 훈련 중 더미 발밑 `Exit` / `나가기`를 누르면 훈련이 끝난다. 풀세이프 창이 열려 있으면 그 버튼은 숨는다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.

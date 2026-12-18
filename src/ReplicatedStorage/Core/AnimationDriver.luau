@@ -3,6 +3,7 @@
 -- model's Animator, and forwards standard Keyframe Markers as parsed events. Whitebox-safe: missing clips or
 -- unrigged models make playClip return false without warnings so legacy whitebox behavior stays untouched.
 
+local ContentProvider = game:GetService("ContentProvider")
 local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -598,6 +599,53 @@ function AnimationDriver.getActiveClip(model: Model): string?
 	end
 	local state = getState(model)
 	return if state ~= nil then state.clipName else nil
+end
+
+-- True when the model has already been asked to play `clipName` (including a finished one-shot), so callers
+-- know not to fall back to Idle after a death or one-shot clip finishes.
+function AnimationDriver.hasClipState(model: Model, clipName: string): boolean
+	local state = getState(model)
+	return state ~= nil and state.clipName == clipName and state.track ~= nil
+end
+
+-- Warms Roblox's animation cache and the model's Animator for the given clips in the background so the first
+-- playback has track.Length > 0 immediately (no first-run miss on freeze/speed checks).
+function AnimationDriver.preloadClipsAsync(clipNames: { string }, model: Model?)
+	local animations: { Animation } = {}
+	local seen: { [Animation]: boolean } = {}
+	for _, clipName in clipNames do
+		local anim = AnimationDriver.resolveAnimation(clipName)
+		if model ~= nil then
+			local retargeted = resolveRetargetedAnimation(model, clipName)
+			if retargeted ~= nil then
+				anim = retargeted
+			end
+		end
+		if anim ~= nil and not seen[anim] then
+			seen[anim] = true
+			table.insert(animations, anim)
+		end
+	end
+	if #animations == 0 then
+		return
+	end
+	task.spawn(function()
+		pcall(function()
+			ContentProvider:PreloadAsync(animations)
+		end)
+		if model == nil or not model:IsDescendantOf(Workspace) then
+			return
+		end
+		local animator = AnimationDriver.ensureAnimator(model)
+		if animator == nil then
+			return
+		end
+		for _, anim in animations do
+			pcall(function()
+				animator:LoadAnimation(anim)
+			end)
+		end
+	end)
 end
 
 function AnimationDriver.cleanup(model: Model)

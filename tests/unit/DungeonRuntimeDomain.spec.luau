@@ -239,7 +239,8 @@ return function(t: any)
 		assert.falsy(far.floors[1].session.barrierActive)
 		assert.falsy(far.floors[1].session.bossEncounterActive)
 
-		local near, nearEvents = DungeonRuntimeDomain.stepFloor(far, data, 1, 3, 0, {
+		local nearAt = BossCutsceneRules.INTRO_FREEZE_SEC
+		local near, nearEvents = DungeonRuntimeDomain.stepFloor(far, data, 1, nearAt, 0, {
 			{ userId = 1, distance = 40, alive = true },
 		}, zeroRng)
 		assert.equal(nearEvents[1].kind, "PatternStarted")
@@ -248,10 +249,10 @@ return function(t: any)
 		assert.truthy(near.floors[1].session.encounterParticipants[1])
 		assert.falsy(near.floors[1].session.encounterParticipants[2])
 
-		local blockedOk, blockedReason = DungeonRuntimeDomain.enterBossZone(near, data, 2, 3)
+		local blockedOk, blockedReason = DungeonRuntimeDomain.enterBossZone(near, data, 2, nearAt)
 		assert.falsy(blockedOk)
 		assert.equal(blockedReason, "BarrierLocked")
-		local stayOk, stayReason = DungeonRuntimeDomain.leaveBossZone(near, data, 1, 3)
+		local stayOk, stayReason = DungeonRuntimeDomain.leaveBossZone(near, data, 1, nearAt)
 		assert.falsy(stayOk)
 		assert.equal(stayReason, "BarrierLocked")
 		assert.truthy(near.floors[1].session.bossZonePlayers[1])
@@ -842,7 +843,7 @@ return function(t: any)
 		assert.equal(cleared.floors[41].session.maxPlayers, 1)
 	end)
 
-	t.test("freezes boss attacks for 2.2s on the first idle boss-zone entry", function()
+	t.test("freezes boss attacks for 3.4s on the first idle boss-zone entry", function()
 		local function patternStarted(events): boolean
 			for _, event in events do
 				if event.kind == "PatternStarted" then

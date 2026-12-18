@@ -1673,7 +1673,25 @@ local function onLoot(payload: unknown)
 	end
 	if #lines > 0 then
 		local origin = if isBossKill then Vector3.new(x, y, z) else Vector3.new(x, y + 3, z)
-		showLootLines(origin, lines, if isBossKill then BOSS_LOOT_LIFE else LOOT_LIFE)
+		local life = if isBossKill then BOSS_LOOT_LIFE else LOOT_LIFE
+		if isBossKill then
+			-- Defer boss loot floating text until after the KO fall-back cutscene finishes so it never covers the boss.
+			task.spawn(function()
+				local waitUntil = os.clock() + 0.18
+				while not cleaned and os.clock() < waitUntil and player:GetAttribute("BossCutsceneActive") ~= true do
+					task.wait(0.03)
+				end
+				local deadline = os.clock() + 3.6
+				while not cleaned and os.clock() < deadline and player:GetAttribute("BossCutsceneActive") == true do
+					task.wait(0.05)
+				end
+				if not cleaned then
+					showLootLines(origin, lines, life)
+				end
+			end)
+		else
+			showLootLines(origin, lines, life)
+		end
 	end
 end
 

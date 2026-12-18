@@ -652,4 +652,21 @@ function ResponsiveUiRules.computeFullSafeModalLayout(
 	}
 end
 
+-- Enlarged Training Dummy Exit button, centered under the yellow ring and above the Diablo HUD bar.
+function ResponsiveUiRules.computeDummyExitButtonRect(metrics: CanvasMetrics, isTouch: boolean): Rect
+	local hud = ResponsiveUiRules.COMBAT_HUD
+	local w = if isTouch then 216 else 236
+	local h = if isTouch then 64 else 68
+	local barHeight = if isTouch then hud.touchBarHeight else hud.pcBarHeight
+	local gapAboveHud = if isTouch then 88 else 104
+	local x = math.floor((metrics.virtualWidth - w) * 0.5)
+	local y = math.max(120, math.floor(metrics.virtualHeight - hud.bottomMargin - barHeight - gapAboveHud - h))
+	return {
+		x = x,
+		y = y,
+		w = w,
+		h = h,
+	}
+end
+
 return ResponsiveUiRules

@@ -61,6 +61,13 @@ local C = {
 	TINT_STRENGTH = 0.35,
 	BOSS_CLIP_MARKERS = { "Telegraph", "HitStart", "HitEnd", "MoveStart", "MoveEnd", "SFX" },
 	BOSS_LOOPED_CLIP_SUFFIXES = { "_Idle", "_Walk", "_Loop", "_DumbbellCurl", "_BenchPress" },
+	BOSS_PRELOAD_CLIPS = {
+		"Boss_Gym_Idle_DumbbellCurl",
+		"Boss_Gym_Idle_BenchPress",
+		"Boss_Gym_Intro_Flex",
+		"Boss_Gym_Defeat_FallBack",
+		"Boss_AshWyvern_Death",
+	},
 	CRIMSON = Color3.fromRGB(239, 68, 68),
 	BARRIER_ACTIVE_COLOR = Color3.fromRGB(72, 24, 52),
 	CYAN = Color3.fromRGB(6, 182, 212),
@@ -91,10 +98,10 @@ local C = {
 	TELEGRAPH_FILL_START_TRANSPARENCY = 0.54,
 	TELEGRAPH_FILL_END_TRANSPARENCY = 0.24,
 	TELEGRAPH_HIT_TRANSPARENCY = 0.12,
-	CORPSE_HOLD_SEC = 2.6,
-	CORPSE_FADE_SEC = 0.9,
-	-- Kept at least 3.6s so the 2.2s KO cutscene still has a body to play on.
-	CORPSE_TOTAL_SEC = 3.6,
+	CORPSE_HOLD_SEC = 3.4,
+	CORPSE_FADE_SEC = 1.0,
+	-- Kept at least 4.4s so the 2.6s KO cutscene and post-KO dizzy linger always have a lying body.
+	CORPSE_TOTAL_SEC = 4.4,
 	DEATH_SLOWMO_SEC = 0.55,
 	DEATH_SLOWMO_SPEED = 0.22,
 	SEVERED_TAIL_LIFETIME_SEC = 12,
@@ -222,7 +229,8 @@ type FloorVisual = {
 	render: BossPoseRules.BossRenderTransform,
 	snapRenderPending: boolean,
 	lastBossResetSeq: number,
-	gymProp: Model?,
+	gymProps: { Model },
+	gymPropHideAt: number?,
 	gymRoutine: string?,
 	shrineState: DungeonShrineRules.ShrineState,
 	shrineCrystal: BasePart?,
@@ -1292,6 +1300,7 @@ local function adoptPrefab(
 	visual.bossModel = model
 	placeBoss(model, root, visual.layout, visual.bossRootY)
 	snapBossRenderState(visual)
+	AnimationDriver.preloadClipsAsync(C.BOSS_PRELOAD_CLIPS, model)
 	for _, descendant in model:GetDescendants() do
 		if descendant:IsA("MeshPart") then
 			-- Back-face culled holes appear at Blender tail-split / Avatar Setup seams otherwise.
@@ -1876,7 +1885,8 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		},
 		snapRenderPending = false,
 		lastBossResetSeq = 0,
-		gymProp = nil,
+		gymProps = {},
+		gymPropHideAt = nil,
 		gymRoutine = nil,
 		shrineState = DungeonShrineRules.createInitial(),
 		shrineCrystal = nil,
@@ -1908,10 +1918,11 @@ function Present.releaseInstance(ownerUserId: number)
 	if existing ~= nil then
 		Present.clearTelegraph(existing)
 		Present.clearSeveredDebris(existing)
-		if existing.gymProp ~= nil then
-			existing.gymProp:Destroy()
-			existing.gymProp = nil
+		for _, prop in existing.gymProps do
+			prop:Destroy()
 		end
+		table.clear(existing.gymProps)
+		existing.gymPropHideAt = nil
 		if existing.bossModel ~= nil then
 			AnimationDriver.cleanup(existing.bossModel)
 		end
@@ -2598,15 +2609,44 @@ function Present.beginBossDeathPresentation(visual: FloorVisual, now: number)
 end
 
 function Present.applyDeathAnimSpeed(visual: FloorVisual, now: number)
-	if visual.bossModel == nil or visual.bossDiedAt == nil then
+	local model = visual.bossModel
+	if model == nil or visual.bossDiedAt == nil then
+		return
+	end
+	-- The authored Boss_Gym_Defeat_FallBack already flips the rig onto its back on the floor;
+	-- play at 1.35x so it lands smoothly inside the KO cutscene, then freeze on the final spread-eagle frame.
+	if model:GetAttribute("BossAnimClip") == "Boss_Gym_Defeat_FallBack" then
+		visual.deathSlowMoActive = false
+		local elapsed = now - visual.bossDiedAt
+		local animator = model:FindFirstChildWhichIsA("Animator", true)
+		local froze = false
+		if animator ~= nil then
+			for _, track in animator:GetPlayingAnimationTracks() do
+				local animation = track.Animation
+				if animation ~= nil and animation.Name == "Boss_Gym_Defeat_FallBack" then
+					track.Looped = false
+					local reachedEnd = track.Length > 0 and track.TimePosition >= track.Length - 0.18
+					local coldLoadFallback = track.Length <= 0 and elapsed >= 1.25
+					if reachedEnd or coldLoadFallback then
+						track:AdjustSpeed(0)
+						froze = true
+					else
+						track:AdjustSpeed(1.35)
+					end
+				end
+			end
+		end
+		if not froze then
+			AnimationDriver.setSpeed(model, 1.35)
+		end
 		return
 	end
 	local elapsed = now - visual.bossDiedAt
 	if visual.deathSlowMoActive and elapsed >= C.DEATH_SLOWMO_SEC then
 		visual.deathSlowMoActive = false
-		AnimationDriver.setSpeed(visual.bossModel, 1.0)
+		AnimationDriver.setSpeed(model, 1.0)
 	elseif visual.deathSlowMoActive then
-		AnimationDriver.setSpeed(visual.bossModel, C.DEATH_SLOWMO_SPEED)
+		AnimationDriver.setSpeed(model, C.DEATH_SLOWMO_SPEED)
 	end
 end
 
@@ -3181,12 +3221,12 @@ local function playBossClip(model: Model, clipName: string, targetDurationSec: n
 			end,
 		})
 	end
-	if play(clipName) then
+	if play(clipName) or AnimationDriver.hasClipState(model, clipName) then
 		return true
 	end
 	if fallbacks ~= nil then
 		for _, name in fallbacks do
-			if name ~= clipName and play(name) then
+			if name ~= clipName and (play(name) or AnimationDriver.hasClipState(model, name)) then
 				return true
 			end
 		end
@@ -3314,6 +3354,50 @@ local function measureAnimatedGroundSample(visual: FloorVisual): (number?, numbe
 	return liveBottomOffset, coreBottomOffset, isCollapsed
 end
 
+-- Depth of the lowest animated bone under the root during a Dead fall-back.
+-- nil when the skinned rig has no readable bones, so the caller does not plunge on frame 0.
+function Present.measureBossDeadLowestBoneDepth(visual: FloorVisual): number?
+	local model = visual.bossModel
+	local root = visual.bossRoot
+	if model == nil or root == nil then
+		return nil
+	end
+	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
+	if rigDesc == nil then
+		return nil
+	end
+	local rootY = root.Position.Y
+	if rootY ~= rootY or rootY <= -math.huge or rootY >= math.huge then
+		return nil
+	end
+	local minBoneY = math.huge
+	local function consider(bone: any)
+		if typeof(bone) == "Instance" and bone:IsA("Bone") then
+			local boneY = bone.TransformedWorldCFrame.Position.Y
+			if boneY == boneY and boneY > -math.huge and boneY < minBoneY then
+				minBoneY = boneY
+			end
+		end
+	end
+	for _, boneName in { "Root", "Chest", "HeadBase", "LeftShoulder", "RightShoulder", "LeftAnkle", "RightAnkle" } do
+		local ok, bone = pcall(function()
+			return (rigDesc :: any)[boneName]
+		end)
+		if ok then
+			consider(bone)
+		end
+	end
+	for _, bone in visual.bossFootBones do
+		if bone.Parent ~= nil then
+			consider(bone)
+		end
+	end
+	if minBoneY >= math.huge then
+		return nil
+	end
+	return rootY - minBoneY
+end
+
 -- Writes visual.render onto the boss Instances. Rigged bosses only move the anchored HumanoidRootPart so PivotTo
 -- never stomps animated limb poses.
 local function applyBossRenderTransform(visual: FloorVisual)
@@ -3369,12 +3453,12 @@ function Present.buildWhiteboxDumbbell(): Model
 	local model = Instance.new("Model")
 	model.Name = "Prop_GymDumbbell"
 	local iron = Color3.fromRGB(36, 38, 44)
-	local steel = Color3.fromRGB(176, 180, 188)
+	local gold = Color3.fromRGB(244, 180, 42)
 	local handle =
-		makePart("Handle", Vector3.new(1.45, 0.22, 0.22), CFrame.new(), steel, model, false, Enum.Material.Metal)
+		makePart("Handle", Vector3.new(2.6, 0.36, 0.36), CFrame.new(), iron, model, false, Enum.Material.Metal)
 	handle.Shape = Enum.PartType.Cylinder
-	makePart("HeadL", Vector3.new(0.38, 0.72, 0.72), CFrame.new(-0.82, 0, 0), iron, model, false, Enum.Material.Metal)
-	makePart("HeadR", Vector3.new(0.38, 0.72, 0.72), CFrame.new(0.82, 0, 0), iron, model, false, Enum.Material.Metal)
+	makePart("HeadL", Vector3.new(0.85, 1.35, 1.35), CFrame.new(-1.3, 0, 0), gold, model, false, Enum.Material.Metal)
+	makePart("HeadR", Vector3.new(0.85, 1.35, 1.35), CFrame.new(1.3, 0, 0), gold, model, false, Enum.Material.Metal)
 	model.PrimaryPart = handle
 	Present.prepareGymProp(model, true)
 	return model
@@ -3478,85 +3562,305 @@ function Present.acquireGymProp(routine: string): Model
 	return Present.buildWhiteboxDumbbell()
 end
 
-function Present.findGymGrip(model: Model): BasePart?
-	for _, name in { "RightHand", "LeftHand", "RightLowerArm", "Right Arm" } do
-		local inst = model:FindFirstChild(name, true)
-		if inst ~= nil and inst:IsA("BasePart") then
-			return inst
-		end
-	end
-	for _, name in { "GymPropGrip", "RightGripAttachment" } do
-		local inst = model:FindFirstChild(name, true)
-		if inst ~= nil and inst:IsA("BasePart") then
-			return inst
-		end
-		if inst ~= nil and inst:IsA("Attachment") and inst.Parent ~= nil and inst.Parent:IsA("BasePart") then
-			return inst.Parent
+function Present.resolveRigAnchor(rigDesc: Instance, propNames: { string }): Attachment?
+	for _, propName in propNames do
+		local ok, value = pcall(function()
+			return (rigDesc :: any)[propName]
+		end)
+		if ok and typeof(value) == "Instance" and (value:IsA("Bone") or value:IsA("Attachment")) then
+			return value :: Attachment
 		end
 	end
 	return nil
 end
 
-function Present.setBossGymPropVisible(visual: FloorVisual, visible: boolean)
-	local prop = visual.gymProp
-	if prop == nil then
+function Present.findHandBone(model: Model, side: string): Bone?
+	local token = if side == "Right" then "righthand" else "lefthand"
+	local alt = if side == "Right" then "hand_r" else "hand_l"
+	local function isPrimary(lower: string): boolean
+		if string.sub(lower, -#token) ~= token then
+			return false
+		end
+		if #lower == #token then
+			return true
+		end
+		local mark = string.sub(lower, -#token - 1, -#token - 1)
+		return mark == ":" or mark == "_" or mark == "."
+	end
+	local primary: Bone? = nil
+	local loose: Bone? = nil
+	local altBone: Bone? = nil
+	for _, descendant in model:GetDescendants() do
+		if descendant:IsA("Bone") then
+			local lower = string.lower(descendant.Name)
+			if primary == nil and isPrimary(lower) then
+				primary = descendant
+			elseif loose == nil and string.find(lower, token, 1, true) ~= nil then
+				loose = descendant
+			elseif altBone == nil and string.find(lower, alt, 1, true) ~= nil then
+				altBone = descendant
+			end
+		end
+	end
+	return primary or loose or altBone
+end
+
+function Present.findHandPartMount(model: Model, side: string): Attachment?
+	local names = if side == "Right" then { "RightHand", "Right Arm" } else { "LeftHand", "Left Arm" }
+	local part: BasePart? = nil
+	for _, name in names do
+		local found = model:FindFirstChild(name, true)
+		if found ~= nil and found:IsA("BasePart") then
+			part = found
+			break
+		end
+	end
+	if part == nil then
+		return nil
+	end
+	local existing = part:FindFirstChild("GymHandMount")
+	if existing ~= nil and existing:IsA("Attachment") then
+		return existing
+	end
+	local gripName = if side == "Right" then "RightGripAttachment" else "LeftGripAttachment"
+	local grip = part:FindFirstChild(gripName)
+	local mount = Instance.new("Attachment")
+	mount.Name = "GymHandMount"
+	mount.CFrame = if grip ~= nil and grip:IsA("Attachment") then grip.CFrame else CFrame.new(0, -0.35, 0)
+	mount.Parent = part
+	return mount
+end
+
+function Present.findGymHandAnchors(model: Model): { Attachment }
+	local anchors: { Attachment } = {}
+	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
+	for _, side in { "Right", "Left" } do
+		local rigNames = if side == "Right"
+			then { "RightHand", "RightWrist", "RightElbow" }
+			else { "LeftHand", "LeftWrist", "LeftElbow" }
+		local anchor: Attachment? = nil
+		if rigDesc ~= nil then
+			anchor = Present.resolveRigAnchor(rigDesc, rigNames)
+		end
+		if anchor == nil then
+			local bone = Present.findHandBone(model, side)
+			if bone ~= nil then
+				anchor = bone :: Attachment
+			end
+		end
+		if anchor == nil then
+			anchor = Present.findHandPartMount(model, side)
+		end
+		if anchor ~= nil then
+			table.insert(anchors, anchor)
+		end
+	end
+	return anchors
+end
+
+function Present.gymPropHandle(prop: Model): BasePart?
+	local primary = prop.PrimaryPart
+	if primary ~= nil then
+		return primary
+	end
+	local named = prop:FindFirstChild("Handle", true)
+	if named ~= nil and named:IsA("BasePart") then
+		prop.PrimaryPart = named
+		return named
+	end
+	local anyPart = prop:FindFirstChildWhichIsA("BasePart", true)
+	if anyPart ~= nil then
+		prop.PrimaryPart = anyPart
+		return anyPart
+	end
+	return nil
+end
+
+function Present.prepareDumbbellHandle(prop: Model): BasePart?
+	local handle = Present.gymPropHandle(prop)
+	if handle == nil then
+		return nil
+	end
+	for _, descendant in prop:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.CanCollide = false
+			descendant.CanQuery = false
+			descendant.CanTouch = false
+			descendant.Massless = true
+			if descendant ~= handle then
+				local existing = descendant:FindFirstChild("GymPartWeld")
+				if existing == nil or not existing:IsA("WeldConstraint") then
+					local weld = Instance.new("WeldConstraint")
+					weld.Name = "GymPartWeld"
+					weld.Part0 = handle
+					weld.Part1 = descendant
+					weld.Parent = descendant
+				end
+			end
+		end
+	end
+	local staleWeld = handle:FindFirstChild("GymPropWeld")
+	if staleWeld ~= nil then
+		staleWeld:Destroy()
+	end
+	local staleRigid = handle:FindFirstChild("GymPropRigid")
+	if staleRigid ~= nil then
+		staleRigid:Destroy()
+	end
+	return handle
+end
+
+function Present.releaseDumbbellParts(prop: Model)
+	Present.prepareGymProp(prop, true)
+	for _, descendant in prop:GetDescendants() do
+		if descendant:IsA("WeldConstraint") or descendant:IsA("RigidConstraint") then
+			local pullsOutside = false
+			if descendant:IsA("WeldConstraint") then
+				local part0 = descendant.Part0
+				local part1 = descendant.Part1
+				pullsOutside = (part0 ~= nil and not part0:IsDescendantOf(prop))
+					or (part1 ~= nil and not part1:IsDescendantOf(prop))
+			else
+				local attachment0 = descendant.Attachment0
+				local attachment1 = descendant.Attachment1
+				pullsOutside = (attachment0 ~= nil and not attachment0:IsDescendantOf(prop))
+					or (attachment1 ~= nil and not attachment1:IsDescendantOf(prop))
+			end
+			if pullsOutside or descendant.Name == "GymPropWeld" or descendant.Name == "GymPropRigid" then
+				descendant:Destroy()
+			end
+		end
+	end
+end
+
+function Present.ensureGymPropGrip(handle: BasePart): Attachment
+	local grip = handle:FindFirstChild("GymPropGrip")
+	if grip ~= nil and grip:IsA("Attachment") then
+		return grip
+	end
+	if grip ~= nil then
+		grip:Destroy()
+	end
+	local created = Instance.new("Attachment")
+	created.Name = "GymPropGrip"
+	created.CFrame = CFrame.identity
+	created.Parent = handle
+	return created
+end
+
+function Present.scaleGymDumbbell(prop: Model, visual: FloorVisual)
+	if prop:GetAttribute("GymScaled") == true then
 		return
 	end
+	Present.gymPropHandle(prop)
+	local footOffset = visual.bossFootOffset
+	local bossHeight = if footOffset > 0 then footOffset * 2 else 11
+	local targetWidth = math.clamp(bossHeight * 0.44, 4.4, 6.2)
+	local currentWidth = 2.4
+	local ok, extents = pcall(function()
+		return prop:GetExtentsSize()
+	end)
+	if ok and typeof(extents) == "Vector3" then
+		local span = math.max(extents.X, extents.Y, extents.Z)
+		if span > 0.2 then
+			currentWidth = span
+		end
+	end
+	local factor = math.clamp(targetWidth / currentWidth, 1.0, 3.2)
+	prop:ScaleTo(prop:GetScale() * factor)
+	prop:SetAttribute("GymScaled", true)
+end
+
+function Present.tagAnchoredDumbbell(prop: Model, side: string)
+	Present.gymPropHandle(prop)
+	Present.releaseDumbbellParts(prop)
+	prop.Name = if side == "Left" then "Prop_GymDumbbell_Left" else "Prop_GymDumbbell_Right"
+	prop:SetAttribute("GymHandSide", if side == "Left" then "Left" else "Right")
+	prop:SetAttribute("GymPropVisible", true)
+end
+
+function Present.mountDumbbellToAnchor(prop: Model, boss: Model, anchor: Attachment, side: string)
+	Present.tagAnchoredDumbbell(prop, side)
+	prop.Parent = boss
+	local worldCf = if anchor:IsA("Bone") then anchor.TransformedWorldCFrame else anchor.WorldCFrame
+	prop:PivotTo(worldCf * CFrame.new(0, -0.35, 0))
+end
+
+function Present.mountDumbbellToRoot(prop: Model, boss: Model, root: BasePart, side: string)
+	Present.tagAnchoredDumbbell(prop, side)
+	prop.Parent = boss
+	local mirror = if side == "Left" then -2.2 else 2.2
+	prop:PivotTo(root.CFrame * CFrame.new(mirror, 0.5, -1.6))
+end
+
+function Present.clearGymProps(visual: FloorVisual)
+	for _, prop in visual.gymProps do
+		prop:Destroy()
+	end
+	table.clear(visual.gymProps)
+	visual.gymRoutine = nil
+end
+
+function Present.setBossGymPropVisible(visual: FloorVisual, visible: boolean)
 	if not visible then
-		prop.Parent = nil
+		for _, prop in visual.gymProps do
+			prop:SetAttribute("GymPropVisible", false)
+			prop.Parent = nil
+		end
 		return
 	end
 	Present.placeBossGymProp(visual)
 end
 
 function Present.placeBossGymProp(visual: FloorVisual)
-	local prop = visual.gymProp
 	local boss = visual.bossModel
-	if prop == nil or boss == nil then
+	if boss == nil or #visual.gymProps == 0 then
 		return
 	end
 	if visual.gymRoutine == "BenchPress" then
+		local prop = visual.gymProps[1]
 		local spawn = visual.layout.bossSpawn
 		prop.Parent = visual.model
 		prop:PivotTo(CFrame.new(spawn.x, visual.layout.originY, spawn.z) * CFrame.Angles(0, visual.bossYaw, 0))
 		return
 	end
-	local grip = Present.findGymGrip(boss) or visual.bossRoot
-	prop.Parent = boss
-	if grip == nil then
-		return
-	end
-	prop:PivotTo(grip.CFrame * CFrame.new(0, -0.55, 0))
-	local handle = prop.PrimaryPart or prop:FindFirstChildWhichIsA("BasePart", true)
-	if handle ~= nil and prop:GetAttribute("GymWelded") ~= true then
-		local weld = Instance.new("WeldConstraint")
-		weld.Name = "GymPropWeld"
-		weld.Part0 = grip
-		weld.Part1 = handle
-		weld.Parent = handle
-		prop:SetAttribute("GymWelded", true)
-		for _, part in prop:GetDescendants() do
-			if part:IsA("BasePart") then
-				part.Anchored = false
-				part.Massless = true
-				part.CanCollide = false
-			end
+	local anchors = Present.findGymHandAnchors(boss)
+	for index, prop in visual.gymProps do
+		local side = if index == 2 then "Left" else "Right"
+		Present.scaleGymDumbbell(prop, visual)
+		local anchor = anchors[index]
+		if anchor ~= nil then
+			Present.mountDumbbellToAnchor(prop, boss, anchor, side)
+		elseif visual.bossRoot ~= nil then
+			Present.mountDumbbellToRoot(prop, boss, visual.bossRoot, side)
 		end
 	end
 end
 
 function Present.showBossGymProp(visual: FloorVisual, routine: string)
-	if visual.gymProp ~= nil and visual.gymRoutine ~= routine then
-		visual.gymProp:Destroy()
-		visual.gymProp = nil
-		visual.gymRoutine = nil
+	if visual.gymRoutine ~= routine then
+		Present.clearGymProps(visual)
 	end
-	if visual.gymProp == nil then
-		visual.gymProp = Present.acquireGymProp(routine)
+	if #visual.gymProps == 0 then
 		visual.gymRoutine = routine
+		if routine == "BenchPress" then
+			table.insert(visual.gymProps, Present.acquireGymProp(routine))
+		else
+			local boss = visual.bossModel
+			local count = 1
+			if boss ~= nil then
+				count = math.max(1, #Present.findGymHandAnchors(boss))
+			end
+			for _ = 1, count do
+				table.insert(visual.gymProps, Present.acquireGymProp("DumbbellCurl"))
+			end
+		end
 	end
-	if visual.gymProp ~= nil and visual.gymProp.Parent == nil then
-		Present.placeBossGymProp(visual)
+	for _, prop in visual.gymProps do
+		if prop.Parent == nil then
+			Present.placeBossGymProp(visual)
+			return
+		end
 	end
 end
 
@@ -3570,21 +3874,30 @@ function Present.resolveGymBossClip(
 	local preCombat = boss.hp > 0 and boss.phase == "Idle" and runtime.session.bossEncounterActive ~= true
 	local now = os.clock()
 	local freezeUntil = runtime.bossIntroFreezeUntil
-	local frozen = preCombat and type(freezeUntil) == "number" and freezeUntil == freezeUntil and now < freezeUntil
-	if frozen then
-		Present.setBossGymPropVisible(visual, false)
+	local hasBossZonePlayer = countPresent(runtime.session.bossZonePlayers) > 0
+	if
+		preCombat
+		and type(freezeUntil) == "number"
+		and (freezeUntil :: number) == freezeUntil
+		and now < (freezeUntil :: number)
+	then
+		-- Keep dumbbells firmly in both hands throughout the intro flex cutscene!
+		visual.gymPropHideAt = freezeUntil :: number
+		Present.showBossGymProp(visual, rules.resolveGymWorkoutRoutine(runtime.floor))
 		return rules.resolveCutsceneClipName("Intro"), { "Boss_AshWyvern_Roar_Enrage", "Boss_AshWyvern_Idle" }
 	end
-	if preCombat then
+	visual.gymPropHideAt = nil
+	if preCombat and not hasBossZonePlayer then
 		local routine = rules.resolveGymWorkoutRoutine(runtime.floor)
 		Present.showBossGymProp(visual, routine)
 		return rules.resolveGymWorkoutClipName(routine), { "Boss_AshWyvern_Idle" }
 	end
-	if runtime.session.bossEncounterActive == true or boss.phase == "Dead" then
+	if hasBossZonePlayer or runtime.session.bossEncounterActive == true or boss.phase == "Dead" then
 		Present.setBossGymPropVisible(visual, false)
 	end
 	if boss.phase == "Dead" then
-		return rules.resolveCutsceneClipName("Defeat"), { poseClip, "Boss_AshWyvern_Death", "Boss_AshWyvern_Idle" }
+		-- Never fall back to standing Idle once the boss is dead.
+		return rules.resolveCutsceneClipName("Defeat"), { poseClip, "Boss_AshWyvern_Death" }
 	end
 	return poseClip, nil
 end
@@ -3665,9 +3978,19 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	local pitchDeg: number
 	local rollDeg: number
 	if useTilt then
-		rootOffsetY = pose.rootOffsetY
-		pitchDeg = pose.pitchDeg
-		rollDeg = pose.rollDeg
+		if boss.phase == "Dead" then
+			local diedElapsed = if visual.bossDiedAt ~= nil then math.max(0, os.clock() - visual.bossDiedAt) else 0
+			pitchDeg, rootOffsetY = BossPoseRules.resolveSkinnedDeadFallBackPose(
+				diedElapsed,
+				visual.bossFootOffset,
+				visual.bossLyingHalfHeight
+			)
+			rollDeg = 0
+		else
+			rootOffsetY = pose.rootOffsetY
+			pitchDeg = pose.pitchDeg
+			rollDeg = pose.rollDeg
+		end
 	else
 		pitchDeg = 0
 		rollDeg = 0
@@ -3683,7 +4006,16 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			end
 		end
 		if not usedFaceDown then
-			if boss.phase == "KnockedDown" or boss.phase == "Stunned" or boss.phase == "Dead" then
+			if boss.phase == "Dead" and isSkinnedBoss then
+				-- Authored Boss_Gym_Defeat_FallBack already rotates -90 deg backward and lowers Hips onto the floor.
+				-- Keep pitchDeg = 0 (no double 180-deg flip!) and ONLY lift UP if any bone + back surface dips below floor.
+				local lowestDepth = Present.measureBossDeadLowestBoneDepth(visual)
+				local surfaceThickness = math.max(visual.bossBoneSolePadding, visual.bossLyingHalfHeight * 0.65, 1.2)
+				rootOffsetY = math.max(
+					0,
+					BossPoseRules.resolveDeadFallBackGroundOffsetY(visual.bossFootOffset, lowestDepth, surfaceThickness)
+				)
+			elseif boss.phase == "KnockedDown" or boss.phase == "Stunned" or boss.phase == "Dead" then
 				local liveBottomOffset, coreBottomOffset, isTorsoCollapsed = measureAnimatedGroundSample(visual)
 				rootOffsetY = BossPoseRules.resolveAnimatedGroundOffsetY(
 					boss.phase,
@@ -3860,6 +4192,35 @@ local function occupiedFloors(): { number }
 	return list
 end
 
+function Present.nudgeDoorwayEntrant(player: Player, layout: DungeonLayoutRules.FloorLayout)
+	local root = playerRoot(player)
+	local character = player.Character
+	if root == nil or character == nil then
+		return
+	end
+	local center = layout.bossArenaCenter
+	local dx = root.Position.X - center.x
+	local dz = root.Position.Z - center.z
+	local dist = math.sqrt(dx * dx + dz * dz)
+	if dist <= layout.bossArenaRadius - 3.5 or dist < 1e-3 then
+		return
+	end
+	local y = root.Position.Y
+	local eye = Vector3.new(root.Position.X - (dx / dist) * 3.5, y, root.Position.Z - (dz / dist) * 3.5)
+	local spawn = layout.bossSpawn
+	local look = Vector3.new(spawn.x, y, spawn.z)
+	if (look - eye).Magnitude < 0.05 then
+		look = Vector3.new(center.x, y, center.z)
+	end
+	if (look - eye).Magnitude < 0.05 then
+		character:PivotTo(CFrame.new(eye))
+	else
+		character:PivotTo(CFrame.lookAt(eye, look))
+	end
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+end
+
 local function resolveZones()
 	local current = world
 	local data = dungeonData
@@ -3898,6 +4259,7 @@ local function resolveZones()
 				local ok, nextWorld = DungeonRuntimeDomain.enterBossZone(world, data, snap.userId, now)
 				if ok then
 					world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
+					Present.nudgeDoorwayEntrant(snap.player, layout)
 					pushFloor(snap.floor)
 					local visual = floorModels[snap.floor]
 					if visual ~= nil then
@@ -5220,6 +5582,7 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		return
 	end
 	started = true
+	AnimationDriver.preloadClipsAsync(C.BOSS_PRELOAD_CLIPS, nil)
 	local consts = TableData.rows("ConstDataSheet")
 	broadcastMinGrade = LobbyBroadcastRules.sanitizeMinGrade(readConstOptional(consts, "LobbyDropBroadcastMinGrade", 4))
 	C.USE_TEMP_COMBAT_PREFABS = readConstBoolean(consts, "UseTempCombatPrefabs", false)

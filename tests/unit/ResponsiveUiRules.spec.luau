@@ -988,4 +988,43 @@ return function(t: any)
 		local invalid = ResponsiveUiRules.computeFullSafeModalLayout(0, 0, nil)
 		assert.deepEqual(invalid, desktop)
 	end)
+
+	t.test("places the training dummy exit button under the ring and above the Diablo HUD", function()
+		local hud = ResponsiveUiRules.COMBAT_HUD
+
+		local function assertClearOfHud(
+			rect: ResponsiveUiRules.Rect,
+			metrics: ResponsiveUiRules.CanvasMetrics,
+			touch: boolean
+		)
+			local barHeight = if touch then hud.touchBarHeight else hud.pcBarHeight
+			assert.truthy(rect.x >= 0)
+			assert.truthy(rect.y >= 120)
+			assert.truthy(rect.x + rect.w <= metrics.virtualWidth + 1e-4)
+			assert.truthy(rect.y + rect.h <= metrics.virtualHeight + 1e-4)
+			assert.near(rect.x + rect.w * 0.5, metrics.virtualWidth * 0.5, 0.51)
+			assert.truthy(rect.y + rect.h <= metrics.virtualHeight - hud.bottomMargin - barHeight - 80)
+		end
+
+		local pc = ResponsiveUiRules.computeCanvas(1920, 1080)
+		local pcRect = ResponsiveUiRules.computeDummyExitButtonRect(pc, false)
+		assert.equal(pcRect.w, 236)
+		assert.equal(pcRect.h, 68)
+		assert.equal(pcRect.x, math.floor((1920 - 236) * 0.5))
+		assert.equal(pcRect.y, 1080 - hud.bottomMargin - hud.pcBarHeight - 104 - 68)
+		assert.truthy(pcRect.y + pcRect.h <= 1080 - 16 - 140 - 80)
+		assertClearOfHud(pcRect, pc, false)
+
+		local touch = ResponsiveUiRules.computeCanvas(2305, 976)
+		local touchRect = ResponsiveUiRules.computeDummyExitButtonRect(touch, true)
+		assert.equal(touchRect.w, 216)
+		assert.equal(touchRect.h, 64)
+		assertClearOfHud(touchRect, touch, true)
+
+		local windowed = ResponsiveUiRules.computeCanvas(1280, 720)
+		local windowedRect = ResponsiveUiRules.computeDummyExitButtonRect(windowed, false)
+		assert.equal(windowedRect.w, 236)
+		assert.equal(windowedRect.h, 68)
+		assertClearOfHud(windowedRect, windowed, false)
+	end)
 end

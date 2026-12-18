@@ -1,5 +1,5 @@
 --!strict
--- Gymnimals boss intro (2.0s) and KO fall-back (2.2s) cutscenes.
+-- Gymnimals boss intro (3.20s face close-up) and KO fall-back (2.2s) cutscenes.
 -- Locks input and HUD, then restores every lock even if the boss or character disappears.
 
 local ContextActionService = game:GetService("ContextActionService")
@@ -277,19 +277,87 @@ local function chestPosition(model: Model): Vector3
 	return model:GetPivot().Position + Vector3.new(0, 2, 0)
 end
 
+local function readRigBone(rigDesc: Instance, propName: string): Bone?
+	local ok, value = pcall(function()
+		return (rigDesc :: any)[propName]
+	end)
+	if ok and typeof(value) == "Instance" and value:IsA("Bone") then
+		return value :: Bone
+	end
+	return nil
+end
+
+local function measureBossBox(model: Model): (CFrame, Vector3)
+	local ok, cf, size = pcall(function()
+		return model:GetBoundingBox()
+	end)
+	if ok and typeof(cf) == "CFrame" and typeof(size) == "Vector3" then
+		return cf :: CFrame, size :: Vector3
+	end
+	return model:GetPivot(), Vector3.new(4, 10, 4)
+end
+
+local function findHeadPartOrBone(model: Model): Vector3?
+	local headPart: BasePart? = nil
+	local primaryBone: Bone? = nil
+	local tipBone: Bone? = nil
+	for _, descendant in model:GetDescendants() do
+		if headPart == nil and descendant:IsA("BasePart") and descendant.Name == "Head" then
+			headPart = descendant
+		elseif descendant:IsA("Bone") then
+			local lower = string.lower(descendant.Name)
+			if string.find(lower, "head", 1, true) ~= nil then
+				local isTip = string.find(lower, "top", 1, true) ~= nil or string.find(lower, "end", 1, true) ~= nil
+				if not isTip and primaryBone == nil then
+					primaryBone = descendant
+				elseif tipBone == nil then
+					tipBone = descendant
+				end
+			end
+		end
+	end
+	if headPart ~= nil then
+		return headPart.Position
+	end
+	local bone = primaryBone or tipBone
+	if bone ~= nil then
+		return bone.TransformedWorldCFrame.Position
+	end
+	return nil
+end
+
+local function resolveBossHeadAndHeight(model: Model): (Vector3, number)
+	local boxCf, boxSize = measureBossBox(model)
+	local bossHeight = math.clamp(boxSize.Y, 4.0, 28.0)
+	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
+	if rigDesc ~= nil then
+		local bone = readRigBone(rigDesc, "HeadBase") or readRigBone(rigDesc, "Head")
+		if bone ~= nil then
+			return bone.TransformedWorldCFrame.Position + Vector3.new(0, bossHeight * 0.06, 0), bossHeight
+		end
+	end
+	local scanned = findHeadPartOrBone(model)
+	if scanned ~= nil then
+		return scanned, bossHeight
+	end
+	return Vector3.new(boxCf.Position.X, boxCf.Position.Y + boxSize.Y * 0.34, boxCf.Position.Z), bossHeight
+end
+
 local function headPosition(model: Model): Vector3
-	local head = model:FindFirstChild("Head", true)
-	if head ~= nil and head:IsA("BasePart") then
-		return head.Position + Vector3.new(0, 2.6, 0)
+	local headPos, bossHeight = resolveBossHeadAndHeight(model)
+	return headPos + Vector3.new(0, math.clamp(bossHeight * 0.2, 1.8, 2.8), 0)
+end
+
+local function defeatFocusPosition(model: Model): (Vector3, number)
+	local headPos, bossHeight = resolveBossHeadAndHeight(model)
+	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
+	if rigDesc ~= nil then
+		local chestBone = readRigBone(rigDesc, "Chest") or readRigBone(rigDesc, "Root")
+		if chestBone ~= nil then
+			return chestBone.TransformedWorldCFrame.Position:Lerp(headPos, 0.45), bossHeight
+		end
 	end
-	if head ~= nil and head:IsA("Bone") then
-		return head.TransformedWorldCFrame.Position + Vector3.new(0, 2.6, 0)
-	end
-	local root = bossRoot(model)
-	if root ~= nil then
-		return root.Position + Vector3.new(0, 2.6, 0)
-	end
-	return model:GetPivot().Position + Vector3.new(0, 2.6, 0)
+	return chestPosition(model):Lerp(headPos, 0.35), bossHeight
 end
 
 local function cameraShot(chest: Vector3, forward: Vector3, distance: number, height: number, angleDeg: number): CFrame
@@ -321,10 +389,45 @@ local function defeatClipPlaying(model: Model): boolean
 end
 
 local function hideBossBillboards(shot: Shot)
-	for _, descendant in shot.bossModel:GetDescendants() do
-		if descendant:IsA("BillboardGui") then
-			table.insert(shot.billboards, { gui = descendant, enabled = descendant.Enabled })
-			descendant.Enabled = false
+	local seen: { [BillboardGui]: boolean } = {}
+	local function remember(gui: BillboardGui)
+		if seen[gui] then
+			return
+		end
+		seen[gui] = true
+		table.insert(shot.billboards, { gui = gui, enabled = gui.Enabled })
+		gui.Enabled = false
+	end
+	local function hideIn(root: Instance)
+		if root:IsA("BillboardGui") then
+			remember(root)
+		end
+		for _, descendant in root:GetDescendants() do
+			if descendant:IsA("BillboardGui") then
+				remember(descendant)
+			end
+		end
+	end
+	local function isLootPopupName(name: string): boolean
+		local lower = string.lower(name)
+		return string.find(lower, "loot", 1, true) ~= nil or string.find(lower, "popup", 1, true) ~= nil
+	end
+
+	hideIn(shot.bossModel.Parent or shot.bossModel)
+	if shot.kind ~= "Defeat" then
+		return
+	end
+	for _, child in Workspace:GetChildren() do
+		if isLootPopupName(child.Name) then
+			hideIn(child)
+		end
+	end
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	if playerGui ~= nil then
+		for _, child in playerGui:GetChildren() do
+			if isLootPopupName(child.Name) then
+				hideIn(child)
+			end
 		end
 	end
 end
@@ -775,6 +878,64 @@ local function ensureDizzy(shot: Shot, now: number)
 	end
 end
 
+local function returnGameplayCFrame(model: Model, lookTarget: Vector3): CFrame?
+	local character = player.Character
+	if character == nil then
+		return nil
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return nil
+	end
+	local rootPos = root.Position
+	local away = Vector3.new(rootPos.X - lookTarget.X, 0, rootPos.Z - lookTarget.Z)
+	if away.Magnitude < 0.05 then
+		local forward = bossForward(model)
+		away = Vector3.new(-forward.X, 0, -forward.Z)
+	end
+	if away.Magnitude < 0.05 then
+		away = Vector3.new(0, 0, 1)
+	else
+		away = away.Unit
+	end
+	local eye = rootPos + away * 11 + Vector3.new(0, 5.5, 0)
+	if (eye - lookTarget).Magnitude < 0.05 then
+		return nil
+	end
+	return CFrame.lookAt(eye, lookTarget)
+end
+
+local function stepIntro(shot: Shot, elapsed: number, now: number)
+	BossCutsceneDriver.syncBossGymProps(shot.bossModel)
+	local sample = BossCutsceneRules.evaluateIntroShot(elapsed, shot.durationSec)
+	updateLetterbox(shot, sample.letterboxAlpha, sample.bannerAlpha)
+	local facePos, bossHeight = resolveBossHeadAndHeight(shot.bossModel)
+	local framing = BossCutsceneRules.computeFaceCloseUpFraming(bossHeight)
+	local lookTarget = facePos + Vector3.new(0, framing.lookOffsetY, 0)
+	local scale = sample.cameraDistance / 11.5
+	local dist = framing.baseDistance * scale
+	local eyeOffsetY = framing.eyeHeightOffset + (sample.cameraHeightOffset + 0.25)
+	local bossCf = cameraShot(lookTarget, shot.forward, dist, eyeOffsetY, sample.arcAngleDeg)
+	if sample.returnBlend > 0 then
+		local returnCf = returnGameplayCFrame(shot.bossModel, lookTarget)
+		if returnCf ~= nil then
+			shot.savedCFrame = returnCf
+		end
+	end
+	applyCamera(shot, bossCf, sample.fov, sample.returnBlend, now)
+	if sample.shouldTriggerRoar and not shot.roared then
+		shot.roared = true
+		SoundManager.playCue("BossRoar")
+	end
+	if sample.shouldTriggerShake and not shot.shaken then
+		shot.shaken = true
+		triggerShake(shot, now, K.INTRO_SHAKE_AMP, K.INTRO_SHAKE_SEC, "BossStun")
+	end
+	if sample.finished or elapsed >= shot.durationSec then
+		finishShot(shot, false)
+	end
+end
+
 local function stepShot(shot: Shot, now: number)
 	if shot.finished then
 		return
@@ -785,48 +946,39 @@ local function stepShot(shot: Shot, now: number)
 	end
 	freezeBody(shot)
 	local elapsed = now - shot.startedAt
-	local chest = chestPosition(shot.bossModel)
 	if shot.kind == "Intro" then
-		local sample = BossCutsceneRules.evaluateIntroShot(elapsed, shot.durationSec)
-		updateLetterbox(shot, sample.letterboxAlpha, sample.bannerAlpha)
-		local bossCf =
-			cameraShot(chest, shot.forward, sample.cameraDistance, sample.cameraHeightOffset, sample.arcAngleDeg)
-		applyCamera(shot, bossCf, sample.fov, sample.returnBlend, now)
-		if sample.shouldTriggerRoar and not shot.roared then
-			shot.roared = true
-			SoundManager.playCue("BossRoar")
-		end
-		if sample.shouldTriggerShake and not shot.shaken then
-			shot.shaken = true
-			triggerShake(shot, now, K.INTRO_SHAKE_AMP, K.INTRO_SHAKE_SEC, "BossStun")
-		end
-		if sample.finished or elapsed >= shot.durationSec then
-			finishShot(shot, false)
-		end
-	else
-		local sample = BossCutsceneRules.evaluateDefeatShot(elapsed, shot.durationSec)
-		updateLetterbox(shot, sample.letterboxAlpha, sample.bannerAlpha)
-		local bossCf =
-			cameraShot(chest, shot.forward, sample.cameraDistance, sample.cameraHeightOffset, -sample.orbitAngleDeg)
-		applyCamera(shot, bossCf, sample.fov, sample.returnBlend, now)
+		stepIntro(shot, elapsed, now)
+		return
+	end
+	local focusPos, bossHeight = defeatFocusPosition(shot.bossModel)
+	local sample = BossCutsceneRules.evaluateDefeatShot(elapsed, shot.durationSec)
+	updateLetterbox(shot, sample.letterboxAlpha, sample.bannerAlpha)
+	local distScale = math.clamp(bossHeight / 11.0, 0.85, 1.55)
+	local dist = sample.cameraDistance * distScale
+	local eyeHeight = sample.cameraHeightOffset * math.clamp(bossHeight / 10.5, 0.85, 1.4)
+	local bossCf = cameraShot(focusPos, shot.forward, dist, eyeHeight, -sample.orbitAngleDeg)
+	applyCamera(shot, bossCf, sample.fov, sample.returnBlend, now)
+	-- Server drives skinned/animated bosses backward to -88 deg via BossPoseRules.resolveSkinnedDeadFallBackPose.
+	-- Only run local procedural tilt as a fallback for unrigged whitebox bosses.
+	if shot.bossModel:FindFirstChildOfClass("HumanoidRigDescription") == nil then
 		applyProceduralFall(shot, sample.fallPitchDeg, sample.bounceOffsetY)
-		if sample.shouldTriggerCrash and not shot.crashed then
-			shot.crashed = true
-			SoundManager.playCue("BossDefeatCrash")
-			triggerShake(shot, now, K.CRASH_SHAKE_AMP, K.CRASH_SHAKE_SEC, "BossKnockdown")
-			spawnDust(shot, now)
-		end
-		stepDust(shot, now)
-		if sample.dizzyActive then
-			ensureDizzy(shot, now)
-		end
-		if sample.shouldTriggerDizzySfx and not shot.dizzySfx then
-			shot.dizzySfx = true
-			SoundManager.playCue("BossDizzySpin")
-		end
-		if sample.finished or elapsed >= shot.durationSec then
-			finishShot(shot, true)
-		end
+	end
+	if sample.shouldTriggerCrash and not shot.crashed then
+		shot.crashed = true
+		SoundManager.playCue("BossDefeatCrash")
+		triggerShake(shot, now, K.CRASH_SHAKE_AMP, K.CRASH_SHAKE_SEC, "BossKnockdown")
+		spawnDust(shot, now)
+	end
+	stepDust(shot, now)
+	if sample.dizzyActive then
+		ensureDizzy(shot, now)
+	end
+	if sample.shouldTriggerDizzySfx and not shot.dizzySfx then
+		shot.dizzySfx = true
+		SoundManager.playCue("BossDizzySpin")
+	end
+	if sample.finished or elapsed >= shot.durationSec then
+		finishShot(shot, true)
 	end
 end
 
@@ -967,6 +1119,225 @@ local function beginShot(
 	bindShot(shot)
 	stepShot(shot, os.clock())
 	return true
+end
+
+type HandGripRig = {
+	anchor: Instance,
+	middle: Bone?,
+	index: Bone?,
+	pinky: Bone?,
+}
+
+local gymSync: {
+	boss: Model?,
+	conn: RBXScriptConnection?,
+	right: HandGripRig?,
+	left: HandGripRig?,
+	handsFor: Model?,
+} =
+	{
+		boss = nil,
+		conn = nil,
+		right = nil,
+		left = nil,
+		handsFor = nil,
+	}
+
+local function findFingerBone(hand: Instance, token: string): Bone?
+	local first: Bone? = nil
+	for _, child in hand:GetChildren() do
+		if child:IsA("Bone") then
+			local lower = string.lower(child.Name)
+			if string.find(lower, token, 1, true) ~= nil then
+				return child
+			end
+			if first == nil and string.find(lower, "thumb", 1, true) == nil then
+				first = child
+			end
+		end
+	end
+	return if token == "middle" then first else nil
+end
+
+local function resolveGymHand(model: Model, side: string): HandGripRig?
+	local anchor: Instance? = nil
+	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
+	if rigDesc ~= nil then
+		local wristName = if side == "Left" then "LeftWrist" else "RightWrist"
+		local ok, wrist = pcall(function()
+			return (rigDesc :: any)[wristName]
+		end)
+		if ok and typeof(wrist) == "Instance" and (wrist:IsA("Bone") or wrist:IsA("BasePart")) then
+			anchor = wrist
+		end
+	end
+	if anchor == nil then
+		local token = if side == "Left" then "lefthand" else "righthand"
+		for _, descendant in model:GetDescendants() do
+			if descendant:IsA("Bone") and string.find(string.lower(descendant.Name), token, 1, true) ~= nil then
+				anchor = descendant
+				break
+			end
+		end
+	end
+	if anchor == nil then
+		local partName = if side == "Left" then "LeftHand" else "RightHand"
+		local part = model:FindFirstChild(partName, true)
+		if part ~= nil and part:IsA("BasePart") then
+			anchor = part
+		end
+	end
+	if anchor == nil then
+		return nil
+	end
+	return {
+		anchor = anchor,
+		middle = findFingerBone(anchor, "middle"),
+		index = findFingerBone(anchor, "index"),
+		pinky = findFingerBone(anchor, "pinky"),
+	}
+end
+
+local function handWorldCFrame(rig: HandGripRig): CFrame?
+	local anchor = rig.anchor
+	if anchor:IsA("Bone") then
+		local baseCf = anchor.TransformedWorldCFrame
+		local middle = rig.middle
+		if middle ~= nil and middle.Parent ~= nil then
+			local wristPos = baseCf.Position
+			local middlePos = middle.TransformedWorldCFrame.Position
+			local fingerVec = middlePos - wristPos
+			if fingerVec.Magnitude > 0.05 then
+				-- Place the dumbbell bar squarely in the center of the closed fist (78% from wrist toward middle knuckle).
+				local palmCenter = wristPos + fingerVec * 0.78
+				local indexBone = rig.index
+				local pinkyBone = rig.pinky
+				if indexBone ~= nil and indexBone.Parent ~= nil and pinkyBone ~= nil and pinkyBone.Parent ~= nil then
+					local across = indexBone.TransformedWorldCFrame.Position - pinkyBone.TransformedWorldCFrame.Position
+					if across.Magnitude > 0.05 then
+						-- Dumbbell Handle cylinder runs along local +X, which aligns across the palm (Index <-> Pinky).
+						local barAxis = across.Unit
+						local fwd = fingerVec.Unit
+						local upRaw = barAxis:Cross(fwd)
+						if upRaw.Magnitude > 0.05 then
+							local up = upRaw.Unit
+							local orthoFwd = up:Cross(barAxis).Unit
+							return CFrame.fromMatrix(palmCenter, barAxis, up, -orthoFwd)
+						end
+					end
+				end
+				return CFrame.new(palmCenter) * baseCf.Rotation
+			end
+		end
+		return baseCf * CFrame.new(0, 0.25, 0)
+	end
+	if anchor:IsA("BasePart") then
+		return anchor.CFrame * CFrame.new(0, -0.2, 0)
+	end
+	if anchor:IsA("Attachment") then
+		return anchor.WorldCFrame
+	end
+	return nil
+end
+
+local function pivotDumbbellToHand(prop: Model, rig: HandGripRig)
+	if prop.Parent == nil or prop:GetAttribute("GymPropVisible") == false then
+		return
+	end
+	local palmCf = handWorldCFrame(rig)
+	if palmCf == nil then
+		return
+	end
+	local handle = prop.PrimaryPart
+	if handle == nil or not handle:IsA("BasePart") then
+		local named = prop:FindFirstChild("Handle", true)
+		if named ~= nil and named:IsA("BasePart") then
+			prop.PrimaryPart = named
+			handle = named
+		end
+	end
+	local gripOffset = CFrame.identity
+	if handle ~= nil and handle:IsA("BasePart") then
+		local grip = handle:FindFirstChild("GymPropGrip")
+		if grip ~= nil and grip:IsA("Attachment") then
+			gripOffset = grip.CFrame
+		end
+	end
+	prop:PivotTo(palmCf * gripOffset:Inverse())
+end
+
+function BossCutsceneDriver.syncBossGymProps(bossModel: Model?)
+	if bossModel == nil or bossModel.Parent == nil then
+		return
+	end
+	local rightProp: Model? = nil
+	local leftProp: Model? = nil
+	for _, child in bossModel:GetChildren() do
+		if child:IsA("Model") then
+			local side = child:GetAttribute("GymHandSide")
+			if side == "Right" then
+				rightProp = child
+			elseif side == "Left" then
+				leftProp = child
+			end
+		end
+	end
+	if rightProp == nil and leftProp == nil then
+		return
+	end
+	local rightCached = gymSync.right
+	local leftCached = gymSync.left
+	if gymSync.handsFor ~= bossModel or rightCached == nil or rightCached.anchor.Parent == nil then
+		gymSync.handsFor = bossModel
+		gymSync.right = resolveGymHand(bossModel, "Right")
+		gymSync.left = resolveGymHand(bossModel, "Left")
+	elseif leftCached == nil or leftCached.anchor.Parent == nil then
+		gymSync.left = resolveGymHand(bossModel, "Left")
+	end
+	local rightRig = gymSync.right
+	local leftRig = gymSync.left
+	if rightProp ~= nil and rightRig ~= nil then
+		pivotDumbbellToHand(rightProp, rightRig)
+	end
+	if leftProp ~= nil and leftRig ~= nil then
+		pivotDumbbellToHand(leftProp, leftRig)
+	end
+end
+
+local function stopGymSync()
+	local conn = gymSync.conn
+	gymSync.conn = nil
+	if conn ~= nil then
+		conn:Disconnect()
+	end
+end
+
+function BossCutsceneDriver.setTrackedBoss(bossModel: Model?)
+	local nextBoss: Model? = nil
+	if bossModel ~= nil and typeof(bossModel) == "Instance" and bossModel:IsA("Model") then
+		nextBoss = bossModel
+	end
+	if gymSync.boss == nextBoss then
+		if nextBoss ~= nil and gymSync.conn == nil then
+			gymSync.conn = RunService.RenderStepped:Connect(function()
+				BossCutsceneDriver.syncBossGymProps(gymSync.boss)
+			end)
+		end
+		return
+	end
+	gymSync.boss = nextBoss
+	gymSync.handsFor = nil
+	gymSync.right = nil
+	gymSync.left = nil
+	if nextBoss == nil then
+		stopGymSync()
+		return
+	end
+	if gymSync.conn == nil then
+		gymSync.conn = RunService.RenderStepped:Connect(function()
+			BossCutsceneDriver.syncBossGymProps(gymSync.boss)
+		end)
+	end
 end
 
 function BossCutsceneDriver.isActive(): boolean

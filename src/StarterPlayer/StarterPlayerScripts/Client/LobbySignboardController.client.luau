@@ -18,7 +18,11 @@ local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local DummyAutoTrainRules = require(ReplicatedStorage.Shared.Rules.DummyAutoTrainRules)
 local DummyReactionRules = require(ReplicatedStorage.Shared.Rules.DummyReactionRules)
 local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
+local InputMode = require(ReplicatedStorage.Core.InputMode)
+local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
+local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local UITheme = require(script.Parent.UI.UITheme)
+local PopButton = require(script.Parent.UI.Components.PopButton)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 
@@ -778,34 +782,44 @@ track(stateEvent.OnClientEvent:Connect(function(payload: unknown)
 end))
 
 local dummyExit: {
-	gui: BillboardGui?,
-	button: TextButton?,
+	canvas: ResponsiveCanvas.CanvasHandle?,
+	button: PopButton.PopButtonHandle?,
 	nextClickAt: number,
-} = {
-	gui = nil,
-	button = nil,
-	nextClickAt = 0,
-}
+	stopResize: (() -> ())?,
+	stopInput: (() -> ())?,
+} =
+	{
+		canvas = nil,
+		button = nil,
+		nextClickAt = 0,
+		stopResize = nil,
+		stopInput = nil,
+	}
 
-local function syncDummyExitButton(dummyRoot: BasePart?)
-	local gui = dummyExit.gui
-	if gui == nil then
+local function layoutDummyExitButton()
+	local canvas = dummyExit.canvas
+	local handle = dummyExit.button
+	if canvas == nil or handle == nil then
 		return
 	end
-	if autoState.isTraining == true and dummyRoot ~= nil and player:GetAttribute("FullSafeModalOpen") ~= true then
-		gui.Adornee = dummyRoot
-		gui.Enabled = true
-	else
-		gui.Enabled = false
-		gui.Adornee = nil
+	local rect = ResponsiveUiRules.computeDummyExitButtonRect(canvas.getMetrics(), InputMode.get() == "Touch")
+	handle.root.Position = UDim2.fromOffset(rect.x, rect.y)
+	handle.root.Size = UDim2.fromOffset(rect.w, rect.h)
+end
+
+local function syncDummyExitButton(_dummyRoot: BasePart?)
+	local handle = dummyExit.button
+	if handle == nil then
+		return
 	end
+	handle.root.Visible = autoState.isTraining == true and player:GetAttribute("FullSafeModalOpen") ~= true
 end
 
 local stopLocale = Localization.onChanged(function()
 	updateSignboards()
 	local exitButton = dummyExit.button
 	if exitButton ~= nil then
-		exitButton.Text = Localization.getText(LocalizationKeys.Dummy_Auto_ExitBtn)
+		exitButton:setText(Localization.getText(LocalizationKeys.Dummy_Auto_ExitBtn))
 	end
 end)
 
@@ -1305,60 +1319,45 @@ local function triggerExit()
 end
 
 local function mountDummyExitGui()
-	if dummyExit.gui ~= nil then
+	if dummyExit.canvas ~= nil then
 		return
 	end
-	local danger = UIThemeTokens.BUTTONS.Danger
-	local strokeDark = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
-	local gui = Instance.new("BillboardGui")
-	gui.Name = "DummyAutoExitGui"
-	gui.ResetOnSpawn = false
-	gui.AlwaysOnTop = true
-	gui.Active = true
-	gui.LightInfluence = 0
-	gui.MaxDistance = 80
-	gui.Size = UDim2.fromScale(4.6, 1.5)
-	gui.StudsOffsetWorldSpace = Vector3.new(0, -3.2, 0)
-	gui.Enabled = false
-	gui.Parent = playerGui
-
-	local btn = Instance.new("TextButton")
-	btn.Name = "ExitButton"
-	btn.Size = UDim2.fromScale(1, 1)
-	btn.BorderSizePixel = 0
-	btn.AutoButtonColor = false
-	btn.AutoLocalize = false
-	btn.Font = Enum.Font.GothamBlack
-	btn.TextColor3 = Color3.new(1, 1, 1)
-	btn.TextScaled = true
-	btn.TextXAlignment = Enum.TextXAlignment.Center
-	btn.TextYAlignment = Enum.TextYAlignment.Center
-	btn.Text = Localization.getText(LocalizationKeys.Dummy_Auto_ExitBtn)
-	btn.Parent = gui
-	UITheme.applyVerticalGradient(btn, danger.top, danger.mid, danger.bottom)
-	UITheme.applyCorner(btn, 12)
-	local borderStroke = UITheme.applyStroke(btn, strokeDark, 3, 0)
-	borderStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	local textConstraint = Instance.new("UITextSizeConstraint")
-	textConstraint.MinTextSize = 12
-	textConstraint.MaxTextSize = 36
-	textConstraint.Parent = btn
-	local textStroke = UITheme.applyStroke(btn, strokeDark, 2, 0)
-	textStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
-	btn.Activated:Connect(function()
-		local now = os.clock()
-		if now < dummyExit.nextClickAt then
-			return
-		end
-		dummyExit.nextClickAt = now + 0.2
-		if autoState.isTraining then
-			SoundManager.playCue("UiClick")
-			triggerExit()
-		end
+	local exitCanvas = ResponsiveCanvas.create(playerGui, "DummyAutoExitHud", {
+		displayOrder = 25,
+		resetOnSpawn = false,
+		replaceExisting = true,
+	})
+	local handle = PopButton.create({
+		name = "DummyAutoExitButton",
+		parent = exitCanvas.root,
+		size = UDim2.fromOffset(236, 68),
+		position = UDim2.fromOffset(0, 0),
+		variant = "Danger",
+		text = Localization.getText(LocalizationKeys.Dummy_Auto_ExitBtn),
+		maxTextSize = 32,
+		minTextSize = 14,
+		onActivated = function()
+			local now = os.clock()
+			if now < dummyExit.nextClickAt then
+				return
+			end
+			dummyExit.nextClickAt = now + 0.2
+			if autoState.isTraining then
+				SoundManager.playCue("UiClick")
+				triggerExit()
+			end
+		end,
+	})
+	handle.root.Visible = false
+	dummyExit.canvas = exitCanvas
+	dummyExit.button = handle
+	dummyExit.stopResize = exitCanvas.onResized(function()
+		layoutDummyExitButton()
 	end)
-
-	dummyExit.gui = gui
-	dummyExit.button = btn
+	dummyExit.stopInput = InputMode.onChanged(function()
+		layoutDummyExitButton()
+	end)
+	layoutDummyExitButton()
 end
 
 mountDummyExitGui()
@@ -1541,11 +1540,25 @@ local function cleanup()
 		connection:Disconnect()
 	end
 	table.clear(connections)
-	local exitGui = dummyExit.gui
-	dummyExit.gui = nil
+	local stopResize = dummyExit.stopResize
+	local stopInput = dummyExit.stopInput
+	dummyExit.stopResize = nil
+	dummyExit.stopInput = nil
+	if stopResize ~= nil then
+		stopResize()
+	end
+	if stopInput ~= nil then
+		stopInput()
+	end
+	local exitButton = dummyExit.button
+	local exitCanvas = dummyExit.canvas
 	dummyExit.button = nil
-	if exitGui ~= nil then
-		exitGui:Destroy()
+	dummyExit.canvas = nil
+	if exitButton ~= nil then
+		exitButton:destroy()
+	end
+	if exitCanvas ~= nil then
+		exitCanvas.destroy()
 	end
 	penGui:Destroy()
 	dummyGui:Destroy()

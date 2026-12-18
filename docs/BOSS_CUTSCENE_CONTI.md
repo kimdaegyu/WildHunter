@@ -26,21 +26,22 @@
 
 ---
 
-## 2. Cutscene A — Boss First Encounter Intro (`~2.00s`)
+## 2. Cutscene A — Boss First Encounter Intro (`~3.20s`, Face Close-Up Focus)
 
 ### Trigger Condition
-- 플레이어가 보스 아레나에 진입(`inBossZone: false -> true`)했고, 해당 보스가 살아있으며(`bossAlive == true`), 해당 층 보스전(현재 `bossResetSeq`)에서 **로컬 플레이어가 아직 인트로 컷신을 보지 않았을 때** 1회 재생.
-- **서버 안전장치 (`IntroFreeze`)**: 보스가 비전투 상태였다가 플레이어가 진입해 최초 조우가 발생하면 서버는 `2.20s` 동안 보스 공격 AI를 일시 정지(`introFreezeUntil = now + 2.20`)하고, 컷신 중 플레이어가 억울하게 피격당하지 않도록 보호한다.
+- 플레이어가 보스 아레나 입구 문을 통과해 진입(`inBossZone: false -> true`)했고, 해당 보스가 살아있으며(`bossAlive == true`), 해당 층 보스전(현재 `bossResetSeq`)에서 **로컬 플레이어가 아직 인트로 컷신을 보지 않았을 때** 1회 재생.
+- **서버 안전장치 (`IntroFreeze`)**: 보스가 비전투 상태였다가 플레이어가 진입해 최초 조우가 발생하면 서버는 **`3.40s`** 동안 보스 공격 AI를 일시 정지(`introFreezeUntil = now + 3.40`)하고, 플레이어가 문틀 경계에 걸쳐 있으면 아레나 안쪽 3.5 studs로 부드럽게 들여보내 복귀 시 카메라가 문 상인방에 가리지 않도록 보장한다.
+- **얼굴 클로즈업 체류 시간 레퍼런스 (타 게임 표준)**: Monster Hunter / Elden Ring / Roblox 액션 RPG 보스 인트로 기준, 고속 줌인(`0.45s`) 후 **얼굴 클로즈업 구간을 약 `2.10s` (`0.90s` 아크 포효 + `1.20s` 얼굴 밀착 홀드)** 유지해야 플레이어가 보스의 표정·근육 플렉스·하단 타이틀 배너를 충분히 인지하고 몰입할 수 있다.
 
-### Timeline Conti (`0.00s` – `2.00s`)
+### Timeline Conti (`0.00s` – `3.20s`)
 
 | Time | Beat | Camera Move & FOV | Boss Action & VFX | Audio (SFX) | UI / Input |
 |---|---|---|---|---|---|
-| `0.00s` | **Lock & Push-In Start** | `CameraType = Scriptable`. 플레이어 현재 시점에서 보스 정면 `24` studs 거리로 즉시 스냅 후 빠르게 줌인 시작 (`FOV 70 → 50`). | 헬스 Idle 종료, 아령/소품 해제(페이드아웃). 보스가 플레이어 방향으로 몸을 돌림. | `BossIntroWhoosh` | 유저 입력/이동/점프 완전 잠금 (`PlayerModule:Disable()` + `ContextActionService` Sink). HUD 숨김 (`FullSafeModalOpen` 유사 전용 속성 `BossCutsceneActive = true`). 상·하 검은 시네마틱 레터박스(`10%` 높이) 슬라이드 인. |
-| `0.35s` | **Low-Angle Hero Sweep** | 보스 정면 로우앵글(`거리 13 studs`, 눈높이 `-2 studs` 아래서 올려다봄, `FOV 48`)에서 좌 `-16°` → 우 `+16°`로 부드럽게 호(Arc) 궤도 이동. | **`Boss_Gym_Intro_Flex`** 재생 (양팔 이두근 펌핑 & 거만한 포효; 미등록 시 `Boss_AshWyvern_Roar_Enrage` → 프로시저럴 펌핑/스케일 펄스 폴백). 보스 주변에 황금 땀방울/기합 스파크 버스트. | `0.50s` `BossRoar` | 하단 중앙에 짐니멀 타이틀 배너 팝인: **`GYMNIMAL BOSS`** 배지 + 보스 이름(대형) + 서브라인(`"헬스장을 점령했다! 꺾어서 파트너로 영입하자!"`). |
-| `0.55s` | **Flex Impact Shake** | 순간 미세 임팩트 셰이크(`amplitude 0.35`, `0.25s`, `reducedVfx`/`cameraShake` 설정 존중). | 보스 플렉스 정점(가슴 팽창/포효). | — | 배너 유지. |
-| `1.45s` | **Whip-Back Return** | 보스 클로즈업에서 원래 저장된 플레이어 전투 카메라(`savedCFrame`, `savedFov`)로 Cubic Out 보간 복귀 (`0.55s`). | 전투 기본 스탠스(`Idle`)로 블렌드 전환. | — | 타이틀 배너 페이드아웃 + 레터박스 퇴장. |
-| `2.00s` | **Cleanup & Combat Start** | `CameraType = savedCameraType`, `FOV = savedFov` 완전 복원. | 보스 정상 전투 시작. | — | 모든 입력/이동/HUD/ProximityPrompt 즉시 복원 (`BossCutsceneActive = false`). |
+| `0.00s` | **Lock & Push-In Start** | `CameraType = Scriptable`. `HumanoidRigDescription.HeadBase` (얼굴 본) 기준 정면 줌인 시작 (`distanceScale 1.75 → 1.00`, `FOV 70 → 46`). | `0.00s ~ 0.30s`까지 양손 아령 유지 → `0.30s`에 아령 해제 후 플레이어 쪽으로 시선 고정. | `BossIntroWhoosh` | 유저 입력/이동/점프 완전 잠금 (`PlayerModule:Disable()` + `ContextActionService` Sink). HUD 및 해당 층 내 모든 `BillboardGui` 숨김 (`FullSafeModalOwner = "Cutscene"`). 상·하 검은 레터박스(`10%`) 슬라이드 인. |
+| `0.45s` | **Face Arc & Flex (`0.90s`)** | **보스 얼굴 중심**(`lookTarget = facePos - (0, bossHeight * 0.04, 0)`, 눈높이 수평~살짝 아래 `-0.25`)으로 `-12° → +6°` 완만한 호 궤도 회전 (`FOV 46`). 얼굴과 토끼 귀 전체가 프레임 상단 1/3에 완벽히 수납. | **`Boss_Gym_Intro_Flex`** 재생 (양팔 이두근 펌핑 & 거만한 포효). `0.55s` 포효 정점에 미세 임팩트 셰이크(`amplitude 0.35`, `0.25s`). | `0.55s` `BossRoar` | 하단 중앙에 짐니멀 타이틀 배너 팝인: **`GYMNIMAL BOSS`** 배지 + 보스 이름 + 서브라인. |
+| `1.35s` | **Face Close-Up Hold (`1.20s`)** | 얼굴에 살짝 더 밀착(`distanceScale 1.00 → 0.88`, `FOV 46 → 42`, `+6° → +10°` 천천히 호흡 드리프트)하며 **약 1.2초간 얼굴 클로즈업 유지**. | 보스 거만한 표정/포효 여운 유지. | — | 타이틀 배너 선명하게 유지 (유저가 텍스트와 표정을 충분히 감상). |
+| `2.55s` | **Smooth Return (`0.65s`)** | 보스 얼굴 클로즈업에서 플레이어 등 뒤 전투 카메라로 Cubic Out 보간 복귀 (`FOV 42 → 70`). | 전투 기본 스탠스(`Idle`)로 블렌드 전환. | — | 타이틀 배너 페이드아웃 + 레터박스 퇴장. |
+| `3.20s` | **Cleanup & Combat Start** | `CameraType`, `FOV` 완전 복원. | `0.20s` 뒤 보스 정상 전투 시작. | — | 모든 입력/이동/HUD/Billboard/ProximityPrompt 즉시 복원. |
 
 ---
 

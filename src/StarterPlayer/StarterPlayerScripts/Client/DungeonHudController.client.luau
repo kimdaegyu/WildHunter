@@ -1788,6 +1788,7 @@ local function cleanup()
 		slot.bar:destroy()
 	end
 	BossCutsceneDriver.cancel()
+	BossCutsceneDriver.setTrackedBoss(nil)
 	menuButton:destroy()
 	openPartyButton:destroy()
 	modal:destroy()
@@ -1948,6 +1949,11 @@ track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 	end
 	latest = parsed
 	syncBossCutscenes(parsed)
+	if parsed.activeFloor ~= nil then
+		BossCutsceneDriver.setTrackedBoss(findFloorBossModel(parsed.activeFloor))
+	else
+		BossCutsceneDriver.setTrackedBoss(nil)
+	end
 	playWarpOnFloorChange(parsed.activeFloor)
 	local bossPhase: string? = nil
 	if parsed.boss ~= nil then
@@ -2029,6 +2035,12 @@ task.spawn(function()
 			break
 		end
 		local sync = latest
+		local activeFloor = if sync ~= nil then sync.activeFloor else nil
+		if activeFloor ~= nil then
+			BossCutsceneDriver.setTrackedBoss(findFloorBossModel(activeFloor))
+		else
+			BossCutsceneDriver.setTrackedBoss(nil)
+		end
 		if sync ~= nil and sync.activeFloor ~= nil and clearReturnUntil ~= nil then
 			renderClearReturn(sync)
 			renderBoss(sync)

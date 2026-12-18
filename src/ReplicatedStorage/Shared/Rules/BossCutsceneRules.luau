@@ -6,7 +6,7 @@ local BossCutsceneRules = {}
 
 export type BossCutsceneKind = "Intro" | "Defeat"
 export type GymWorkoutRoutine = "DumbbellCurl" | "BenchPress"
-export type IntroBeat = "PushIn" | "HeroArc" | "Return"
+export type IntroBeat = "PushIn" | "HeroArc" | "FaceHold" | "Return"
 export type DefeatBeat = "CutIn" | "FallBack" | "DizzyCloseUp" | "Return"
 
 export type IntroShotSample = {
@@ -49,25 +49,35 @@ export type DizzyStarPoint = {
 	spinDeg: number,
 }
 
-local INTRO_DURATION_SEC = 2.0
-local DEFEAT_DURATION_SEC = 2.2
-local INTRO_FREEZE_SEC = 2.2
-local DIZZY_VFX_LIFETIME_SEC = 3.6
+export type FaceFramingSpec = {
+	lookOffsetY: number, -- vertical offset from face center (slightly below eyes so ears + shoulders + banner fit)
+	baseDistance: number, -- studs in front of face during HeroArc
+	holdDistance: number, -- closer studs during FaceHold
+	eyeHeightOffset: number, -- camera eye Y offset relative to look target (near eye-level / gentle hero tilt)
+}
+
+local INTRO_DURATION_SEC = 3.2
+local DEFEAT_DURATION_SEC = 2.6
+local INTRO_FREEZE_SEC = 3.4
+local DIZZY_VFX_LIFETIME_SEC = 4.2
 
 BossCutsceneRules.INTRO_DURATION_SEC = INTRO_DURATION_SEC
 BossCutsceneRules.DEFEAT_DURATION_SEC = DEFEAT_DURATION_SEC
 BossCutsceneRules.INTRO_FREEZE_SEC = INTRO_FREEZE_SEC
 BossCutsceneRules.DIZZY_VFX_LIFETIME_SEC = DIZZY_VFX_LIFETIME_SEC
 
-local INTRO_PUSH_END = 0.35
-local INTRO_HERO_END = 1.45
-local INTRO_BANNER_END = 0.55
-local INTRO_ROAR_AT = 0.48
-local INTRO_SHAKE_AT = 0.52
+local INTRO_PUSH_END = 0.45
+local INTRO_HERO_END = 1.35
+local INTRO_FACE_END = 2.55
+local INTRO_BANNER_END = 0.70
+local INTRO_ROAR_AT = 0.55
+local INTRO_SHAKE_AT = 0.60
+local INTRO_FACE_DIST_FROM = 11.5
+local INTRO_FACE_DIST_TO = 10.0
 
 local DEFEAT_CUT_END = 0.20
 local DEFEAT_FALL_END = 0.98
-local DEFEAT_DIZZY_END = 1.85
+local DEFEAT_DIZZY_END = 2.15
 local DEFEAT_CRASH_AT = 0.85
 local DEFEAT_BOUNCE_WINDOW = 0.13
 local DEFEAT_BANNER_END = 1.15
@@ -162,15 +172,28 @@ function BossCutsceneRules.shouldPlayDefeatCutscene(
 	return isInBossZone == true and wasBossAlive == true and isBossAlive == false
 end
 
+function BossCutsceneRules.computeFaceCloseUpFraming(bossHeightStuds: number?): FaceFramingSpec
+	local height = 10.0
+	if finite(bossHeightStuds) and (bossHeightStuds :: number) > 0 then
+		height = math.clamp(bossHeightStuds :: number, 4.0, 28.0)
+	end
+	return {
+		lookOffsetY = -height * 0.05,
+		baseDistance = math.clamp(height * 0.92, 8.5, 16.0),
+		holdDistance = math.clamp(height * 0.80, 7.5, 14.0),
+		eyeHeightOffset = math.clamp(-height * 0.025, -0.45, 0),
+	}
+end
+
 function BossCutsceneRules.evaluateIntroShot(elapsedSec: number, durationSec: number?): IntroShotSample
 	local duration = positiveDuration(durationSec, INTRO_DURATION_SEC)
 	local t, finished = canonicalTime(elapsedSec, duration, INTRO_DURATION_SEC)
 	local beat: IntroBeat = "Return"
 	local progress = 1
-	local distance = 13
-	local height = -1.5
-	local arc = 16
-	local fov = 48
+	local distance = INTRO_FACE_DIST_TO
+	local height = 0
+	local arc = 10
+	local fov = 42
 	local letterbox = 1
 	local banner = 1
 	local blend = 0
@@ -179,28 +202,46 @@ function BossCutsceneRules.evaluateIntroShot(elapsedSec: number, durationSec: nu
 		beat = "PushIn"
 		progress = if INTRO_PUSH_END > 0 then t / INTRO_PUSH_END else 1
 		local eased = smoothstep(progress)
-		distance = lerp(24, 13, eased)
-		height = lerp(2.0, -1.5, eased)
-		fov = lerp(70, 48, eased)
-		arc = -16
+		distance = lerp(22.0, INTRO_FACE_DIST_FROM, eased)
+		height = lerp(1.2, -0.25, eased)
+		fov = lerp(70, 46, eased)
+		arc = -12
 		letterbox = eased
 		banner = 0
 	elseif t < INTRO_HERO_END then
 		beat = "HeroArc"
 		local span = INTRO_HERO_END - INTRO_PUSH_END
 		progress = if span > 0 then (t - INTRO_PUSH_END) / span else 1
-		arc = lerp(-16, 16, smoothstep(progress))
+		distance = INTRO_FACE_DIST_FROM
+		height = -0.25
+		arc = lerp(-12, 6, smoothstep(progress))
+		fov = 46
+		letterbox = 1
 		if t >= INTRO_BANNER_END then
 			banner = 1
 		else
 			local bannerSpan = INTRO_BANNER_END - INTRO_PUSH_END
 			banner = smoothstep(if bannerSpan > 0 then (t - INTRO_PUSH_END) / bannerSpan else 1)
 		end
+	elseif t < INTRO_FACE_END then
+		beat = "FaceHold"
+		local span = INTRO_FACE_END - INTRO_HERO_END
+		progress = if span > 0 then (t - INTRO_HERO_END) / span else 1
+		local eased = smoothstep(progress)
+		distance = lerp(INTRO_FACE_DIST_FROM, INTRO_FACE_DIST_TO, eased)
+		height = lerp(-0.25, 0, eased)
+		arc = lerp(6, 10, eased)
+		fov = lerp(46, 42, eased)
+		letterbox = 1
+		banner = 1
 	else
-		local span = INTRO_DURATION_SEC - INTRO_HERO_END
-		progress = if span > 0 then math.clamp((t - INTRO_HERO_END) / span, 0, 1) else 1
+		local span = INTRO_DURATION_SEC - INTRO_FACE_END
+		progress = if span > 0 then math.clamp((t - INTRO_FACE_END) / span, 0, 1) else 1
 		blend = cubicOut(progress)
-		fov = lerp(48, 70, blend)
+		distance = INTRO_FACE_DIST_TO
+		height = 0
+		arc = 10
+		fov = lerp(42, 70, blend)
 		letterbox = 1 - blend
 		banner = 1 - blend
 	end
