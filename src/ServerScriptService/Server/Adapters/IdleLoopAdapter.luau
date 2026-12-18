@@ -1831,16 +1831,22 @@ local function onPlayerAdded(player: Player)
 	session.offlineElapsedSec = if type(offlineElapsedSec) == "number" then offlineElapsedSec else 0
 	session.showOfflineUntil = if offlineEarned > 0 then os.clock() + 30 else 0
 	setPvpEnabled(session, session.pvpEnabled and entryBlockReason(joined) == nil)
+	if IdleLoopAdapter.needsTutorial(player.UserId) then
+		player:SetAttribute("TutorialActive", true)
+	end
 	session.characterConn = player.CharacterAdded:Connect(function()
 		if session.closed then
 			return
 		end
 		session.dummyAutoTraining = false
 		syncCarryVisual(session)
+		if player:GetAttribute("TutorialActive") == true then
+			return
+		end
 		teleportToLobbySpawn(player)
 	end)
 	session.appearanceConn = player.CharacterAppearanceLoaded:Connect(function()
-		if session.closed or not isLobbyFloor(player) then
+		if session.closed or player:GetAttribute("TutorialActive") == true or not isLobbyFloor(player) then
 			return
 		end
 		local character = player.Character
@@ -1853,7 +1859,9 @@ local function onPlayerAdded(player: Player)
 		end
 	end)
 	syncCarryVisual(session)
-	teleportToLobbySpawn(player)
+	if player:GetAttribute("TutorialActive") ~= true then
+		teleportToLobbySpawn(player)
+	end
 	if document ~= nil then
 		pcall(function()
 			document:SetCache(joined)
@@ -2526,6 +2534,26 @@ end
 function IdleLoopAdapter.isCarryingCage(userId: number): boolean
 	local session = sessions[userId]
 	return session ~= nil and not session.closed and session.profile.carryingCage ~= nil
+end
+
+function IdleLoopAdapter.needsTutorial(userId: number): boolean
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return false
+	end
+	return not DataConfig.isTutorialCompleted(session.profile)
+end
+
+function IdleLoopAdapter.markTutorialCompleted(userId: number)
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(session.profile)
+	nextProfile.tutorialCompleted = true
+	commitProfile(session, nextProfile)
+	session.player:SetAttribute("TutorialActive", false)
+	pushState(session)
 end
 
 function IdleLoopAdapter.clearDummyAutoTraining(userId: number)

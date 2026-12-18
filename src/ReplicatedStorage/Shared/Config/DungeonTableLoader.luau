@@ -8,6 +8,9 @@ local BossCombatFSM = if rulesFolder then require(rulesFolder.BossCombatFSM) els
 local DungeonSessionRules = if rulesFolder
 	then require(rulesFolder.DungeonSessionRules)
 	else loadModule("../Rules/DungeonSessionRules")
+local LegoTerrainRules = if rulesFolder
+	then require(rulesFolder.LegoTerrainRules)
+	else loadModule("../Rules/LegoTerrainRules")
 
 local DungeonTableLoader = {}
 
@@ -108,6 +111,12 @@ export type FloorConfig = {
 	bossMonsterId: number,
 	bossRespawnSec: number,
 	hpMults: DungeonSessionRules.HpMultipliers,
+	floorColorHex: string,
+	pathAccentColorHex: string,
+	wallColorHex: string,
+	waterColorHex: string,
+	mountainColorHex: string,
+	layoutVariant: string,
 }
 
 export type MonsterConfig = {
@@ -183,6 +192,11 @@ local FALLBACK_DURATION_SEC = 0.6
 local FALLBACK_HIT_RADIUS = 2.5
 local FALLBACK_HIT_ANGLE_DEG = 120
 local FALLBACK_PROJECTILE_COLOR = "#F59E0B"
+local FOREST_FLOOR_COLOR = "#49BA4E"
+local FOREST_PATH_COLOR = "#C79B68"
+local FOREST_WALL_COLOR = "#A9B4C2"
+local FOREST_WATER_COLOR = "#38C6F4"
+local FOREST_MOUNTAIN_COLOR = "#3EA654"
 
 local function readNumber(row: { [string]: string }, key: string): number?
 	local raw = row[key]
@@ -231,6 +245,25 @@ local function constBool(rows: { { [string]: string } }, key: string, fallback: 
 				end
 			end
 		end
+	end
+	return fallback
+end
+
+local function readHexColor(row: { [string]: string }, key: string, fallback: string): string
+	local value = readText(row, key)
+	if value == nil then
+		return fallback
+	end
+	local trimmed = string.match(value, "^%s*(.-)%s*$") or ""
+	local body = trimmed
+	if string.sub(body, 1, 1) == "#" then
+		body = string.sub(body, 2)
+	end
+	if #body == 6 and string.match(body, "^[0-9A-Fa-f]+$") ~= nil then
+		if string.sub(trimmed, 1, 1) == "#" then
+			return trimmed
+		end
+		return "#" .. body
 	end
 	return fallback
 end
@@ -727,6 +760,12 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 					[3] = if hp3 ~= nil then hp3 else 1,
 					[4] = if hp4 ~= nil then hp4 else 1,
 				},
+				floorColorHex = readHexColor(row, "FloorColorHex", FOREST_FLOOR_COLOR),
+				pathAccentColorHex = readHexColor(row, "PathAccentColorHex", FOREST_PATH_COLOR),
+				wallColorHex = readHexColor(row, "WallColorHex", FOREST_WALL_COLOR),
+				waterColorHex = readHexColor(row, "WaterColorHex", FOREST_WATER_COLOR),
+				mountainColorHex = readHexColor(row, "MountainColorHex", FOREST_MOUNTAIN_COLOR),
+				layoutVariant = LegoTerrainRules.normalizeLayoutVariant(readText(row, "LayoutVariant")),
 			}
 		end
 	end

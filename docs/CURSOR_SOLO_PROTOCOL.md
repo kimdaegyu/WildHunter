@@ -105,11 +105,11 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ## 6. 실시간 작업 원장 (Handoff Ledger — Cursor가 매 작업 후 갱신)
 
 ### 6.1 현재 상태 요약 (Latest State)
-- **Last Updated**: `2026-12-18` *(`TASK-122` 구현 완료, 커밋 전. 아령 손목 동기·KO 바닥 밀착·더미 나가기 버튼.)*
-- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-122`은 워킹트리)*
-- **Latest Completed Task**: `TASK-122` (`TASK-050`~`TASK-122` 구현 완료.)*
-- **Next Available Task ID**: `TASK-123`
-- **Latest `verify.ps1` Result**: `PASS 690/690 (80 files)` — `TASK-122` 스킨 아령 클라이언트 본 동기, KO 넘어짐 바닥 밀착, 훈련 더미 나가기 화면 버튼. 이 티켓은 로컬라이징 파일을 수정하지 않았다.
+- **Last Updated**: `2026-12-18` *(`TASK-125` 구현 완료, 커밋 전. 첫 입장 200×200 튜토리얼 보스 투기장, `tutorialCompleted` 스키마 v5 선택 필드.)*
+- **Last Verified Commit**: `4f2ec6a` *(TASK-050~058: `0b0fd19`, TASK-059~062: `9161594`, TASK-063~065: `467402b`, TASK-066~072: `9abeff7`, TASK-073: `9bd02a9`, TASK-074: `090edd4`, TASK-075~076: `4f2ec6a`; `TASK-077`~`TASK-125`은 워킹트리)*
+- **Latest Completed Task**: `TASK-125` (`TASK-050`~`TASK-125` 구현 완료.)*
+- **Next Available Task ID**: `TASK-126`
+- **Latest `verify.ps1` Result**: `PASS 710/710 (82 files)` — `TASK-125` 첫 입장 튜토리얼 투기장, 보스 HP `0.35`, 피해 `0.45`, 처치 후 케이지 `503` 자동 귀환. 이 티켓은 로컬라이징 파일을 수정하지 않았다.
 - **Localization Keys**: `614 keys` *(워킹트리 CSV. 이 티켓은 키를 추가하지 않았다.)*
 
 ### 6.2 완료 티켓 원장 (Solo Completed Tasks)
@@ -190,10 +190,16 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 | `TASK-120` | `2026-12-18` | `Grok 4.7 High` | 짐니멀 아령·벤치 프리팹과 공통 R15 헬스/컷신 클립 4종을 Studio에 만들고 `Boss.model.json`에 등록했다. 클립 목록은 83개다 | `Boss.model.json`, `AnimationContractRules.luau`, `AnimationContractRules.spec.luau` | `PASS 684/684 (79 files)` | `uncommitted` | `PENDING` |
 | `TASK-121` | `2026-12-18` | `Grok 4.7 High` | 보스 인트로를 `3.20s` 얼굴 클로즈업(`FaceHold` 1.20s, 프리즈 3.4s)으로 늘리고, 스킨 본 양손에 아령을 `RigidConstraint`로 단다. 문턱 입장 3.5스터드 보정, 머리 위 뺑뺑이, 층 빌보드 숨김 | `BossCutsceneRules.luau`, `DungeonRuntimeAdapter.luau`, `BossCutsceneDriver.luau`, `BossCutsceneRules.spec.luau`, `DungeonRuntimeDomain.spec.luau` | `PASS 685/685 (79 files)` | `uncommitted` | `PENDING` |
 | `TASK-122` | `2026-12-18` | `Grok 4.7 High` | 스킨 보스 아령을 키워 클라이언트 손목 본에 60fps로 붙인다. KO 넘어짐은 프레임 0에 바닥 밑으로 꺼지지 않고 등을 바닥에 붙인 채 멈춘다. 훈련 더미 나가기 버튼은 노란 링 아래, Diablo HUD 위의 화면 버튼이다 | `BossPoseRules.luau`, `ResponsiveUiRules.luau`, `DungeonRuntimeAdapter.luau`, `BossCutsceneDriver.luau`, `DungeonHudController.client.luau`, `LobbySignboardController.client.luau`, 관련 spec 2개 | `PASS 690/690 (80 files)` | `uncommitted` | `PENDING` |
+| `TASK-123` | `2026-12-18` | `Grok 4.7 High` | 1F 로비 스무스 터레인을 걷어 내고 레고 잔디·광장·방사 길과 바깥 언덕 링을 파츠로 넣었다. 악센트 상단면은 `originY`, 잔디 상단면은 `originY - 0.08`이다. 빈 플롯은 흙 바닥까지 같이 숨는다 | `LegoTerrainRules.luau`, `TerrainFloorProbe.luau`, `LobbyWhiteboxAdapter.luau`, `build_lego_lobby.luau`, `ConstDataSheet.xlsx`, `LegoTerrainRules.spec.luau` | `PASS 697/697 (81 files)` | `uncommitted` | `PENDING` |
+| `TASK-124` | `2026-12-18` | `Grok 4.7 High` | B1–B15를 5종 레고 섬으로 바꿨다. 운하와 바깥 물은 못 걷고, 필드 몹은 길 위로만 클램프된다. 장판은 걸음면 위 `0.12`/`0.18`이다. 외곽 산맥 프리팹 2종을 Studio에 넣었다 | `DungeonDataSheet.xlsx`, `DungeonTableLoader.luau`, `LegoTerrainRules.luau`, `EnvironmentRules.luau`, `FieldMobDomain.luau`, `DungeonRuntimeAdapter.luau`, `FieldMobController.client.luau`, `build_mountain_rings.luau` | `PASS 705/705 (81 files)` | `uncommitted` | `PENDING` |
+| `TASK-125` | `2026-12-18` | `Grok 4.7 High` | 신규 계정은 1층 로비 대신 200×200 솔로 튜토리얼 투기장에서 남문 앞을 본다. 보스 HP는 `0.35`, 패턴 피해는 `0.45`다. 처치하면 `tutorialCompleted`를 저장하고 케이지 `503`을 든 뒤 우리 앞으로 돌아간다 | `TutorialRules.luau`, `DataConfig.luau`, `IdleSessionDomain.luau`, `DungeonRuntimeDomain.luau`, `IdleLoopAdapter.luau`, `DungeonRuntimeAdapter.luau` | `PASS 710/710 (82 files)` | `uncommitted` | `PENDING` |
 
 ### 6.3 SSOT / 스키마 / 아키텍처 변경 로그 (Drift & Review Queue)
 *(Antigravity 복귀 시 `GDD.md`, `ARCHITECTURE.md`, `DATA_SCHEMA.md`, `ASSET_SPEC.md`, `PlayerStore` 등에 반영하거나 리뷰해야 할 사항을 기록합니다.)*
 
+- **[CODED 2026-12-18 -> TASK-125]** `PlayerProfile.tutorialCompleted: boolean?`를 스키마 v5에 선택 필드로 넣었다. 버전은 그대로다. `nil`은 예전 세이브이고, `check`는 `nil | boolean`만 받는다. `IdleSessionDomain.cloneProfile`이 이 필드를 복사한다. 안 그러면 다음 방치 틱이 플래그를 지운다. `DATA_SCHEMA.md`에는 아직 없다. 신규 프로필은 `false`라 첫 입장 시 슬롯 Y의 200×200 튜토리얼로 간다. 보스 HP는 `floor(baseHp * 0.35)`, 패턴 피해는 `0.45`다. 필드 몹·제단·귀환 문은 없다. 처치 시 케이지 `503`을 들고 `CageCarryAutoReturnDelaySec` 뒤 우리 앞으로 돌아간다. 로컬라이징 키는 추가하지 않았다.
+- **[CODED 2026-12-18 -> TASK-124]** B1–B15 걸음면은 `LegoTerrainRules.computeDungeonWalkableMap`이다. `DungeonDataSheet`에 `FloorColorHex`, `PathAccentColorHex`, `WallColorHex`, `WaterColorHex`, `MountainColorHex`, `LayoutVariant` 6열을 넣었다. 잘못된 색·변종은 Forest/`Classic`으로 돌아간다. 섬 상단면은 `originY - 0.08`, 악센트는 `originY`, 물은 `originY - 2.2`다. `HasLegoMap`이면 레거시 Deck·사각 테두리를 만들지 않고, 장판 오프셋은 `0.12`/`0.18`, 보스 발은 `floorY + 0.02 + bossFootOffset`이다. 필드 몹 홈은 자기 길 위로만 붙고, 풀 홈은 사냥 구역 안이다. 클라이언트 `PARK_Y`는 `-20000`이다. `DATA_SCHEMA.md`에는 새 열을 적지 않았다. 로컬라이징 키는 추가하지 않았다. Studio place version `82`. `ServerStorage/Prefabs/Maps/MountainRing_500`은 46파트, `MountainRing_200`은 32파트다. Smooth Terrain은 비었다.
+- **[CODED 2026-12-18 -> TASK-123]** 1F 걸음면은 `LegoTerrainRules`다. 악센트 평판은 `topY = originY`, `thickness = 0.2`, `centerY = originY - 0.1`. 잔디는 `topY = originY - 0.08`, `thickness = 1`, `centerY = originY - 0.58`. `ConstDataSheet`에 문자열 `LegoStudTextureId=rbxassetid://76344608851675`, `CartoonWaterTextureId=rbxassetid://112673744194176`를 넣었다. `TerrainFloorProbe`는 `WildHunterLobbyMap` 또는 `AuthoredLegoFloorY`가 있으면 터레인 복셀보다 먼저 바닥으로 본다. 레고 맵이 있으면 플롯 흙은 불투명하게 두고 `alignPlotToTerrain`은 호출하지 않는다. 방사 길은 `r=75..104.5`라 광장·플롯과 면을 공유하지 않는다. 포탈 구덩이는 두께 `0.08`이고 바닥이 걸음면보다 `0.08` 위다. `DATA_SCHEMA.md`에는 아직 상수 2개를 적지 않았다. Studio place version `80`. 로컬라이징 파일은 바꾸지 않았다.
 - **[CODED 2026-12-18 -> TASK-122]** 스킨 보스 `Dead`는 `resolveDeadFallBackGroundOffsetY`만 쓴다. 본 깊이가 없으면 0이라 프레임 0에 떨어지지 않는다. `Boss_Gym_Defeat_FallBack`은 1.0배속이고 끝 프레임에서 속도 0으로 눕는다. 아령은 보스 키에 비례해 커지고 `GymHandSide`로 고정·`Anchored`이며, 던전 층에 있는 동안 클라이언트가 `RightWrist`/`LeftWrist`에 `RenderStepped`로 맞춘다. KO 컷신은 이름에 Loot/Popup이 든 임시 `BillboardGui`도 숨긴다. 훈련 더미 Exit는 `DummyAutoExitHud`의 Danger `PopButton` (`236×68` PC / `216×64` Touch)이다. `BossCutsceneRules` 인트로 3.2초, Excel, `WildHunter.csv`는 바꾸지 않았다. Studio 실기 확인은 아직이다.
 - **[CODED 2026-12-18 -> TASK-121]** 보스 인트로가 `3.20s`다 (`PushIn` 0.45, `HeroArc` 0.90, `FaceHold` 1.20, `Return` 0.65). `bossIntroFreezeUntil = now + 3.4`. `computeFaceCloseUpFraming`이 키에 맞춰 시선·거리를 잡는다. 아령은 `HumanoidRigDescription` / `*Hand*` 본 / R15 파트의 양손에 `RigidConstraint`(`GymPropGrip`)로 달리고, 인트로 처음 `0.30s`만 보인 뒤 숨는다. 문턱에서 들어온 헌터는 아레나 중심 쪽으로 `3.5` 스터드 들어간다. 컷신 카메라는 `HeadBase`를 보고, 층 폴더의 `BillboardGui`는 컷신 동안 꺼진다. `DungeonRuntimeDomain.luau`는 그대로다. Excel, `WildHunter.csv`, `LocalizationKeys.luau`는 바꾸지 않았다. Studio 실기 확인은 아직이다. `TASK-122`가 아령 장착을 앵커 고정 + 클라이언트 본 동기로 바꿨다.
 - **[CODED 2026-12-18 -> TASK-120]** Studio Edit에서 `Prop_GymDumbbell` / `Prop_GymBenchPress`를 구웠고, 공통 R15 클립 4개의 `rbxassetid`를 `Boss.model.json`에 넣었다. `defaultZone1Clips`가 그 4개를 포함해 79에서 83이 되었다. 플레이 모드 확인은 하지 않았다. Excel, `WildHunter.csv`, `LocalizationKeys.luau`는 바꾸지 않았다.
@@ -332,6 +338,7 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 ### 6.4 Studio 실기 테스트 메모 / 미해결 이슈 / 다음 작업 큐
 *(사용자가 Roblox Studio에서 확인한 피드백, 밸런스 조정 메모, 아직 티켓화하지 않은 다음 작업 후보를 기록합니다.)*
 
+- `TASK-125`: 새 계정은 1층 로비가 아니라 슬롯 높이의 200×200 잔디 위에 서고, 정면(북쪽)에 보스가 있어야 한다. 남문까지 약 16스터드다. 죽으면 같은 자리로 풀피로 돌아온다. 보스를 쓰러뜨리면 포획 케이지 `503`을 들고 자기 우리 앞으로 돌아간다. 다시 들어오면 튜토리얼은 반복되지 않는다. `ServerStorage/Prefabs/Maps/MountainRing_200`이 있으면 바깥 언덕이 보인다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-122`: 보스 양손 아령이 주먹 밖으로 보이고 컬 중에 손목 본을 따라가야 한다. KO 때 등이 바닥 아래로 묻히지 않고 누운 자세로 멈춰야 한다. 컷신 중 떠 있는 전리품 빌보드는 숨는다. 자동 훈련 나가기 버튼은 캐릭터 가슴이 아니라 노란 링과 하단 HUD 사이에 있어야 한다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-121`: 보스 문턱에 들어서면 양손 아령이 `0.30s` 보이다가 사라지고, 얼굴이 잘리지 않은 `3.20s` 클로즈업 뒤에 문 상인방 밖이 아니라 보스 쪽으로 카메라가 돌아와야 한다. KO 뺑뺑이 별은 스킨 머리 위에 떠야 하고, 층 빌보드는 컷신 동안 안 보여야 한다. 아령의 물리 장착은 `TASK-122`에서 클라이언트 본 동기로 바뀌었다. 이번 세션에서는 Studio 플레이 확인을 하지 않았다.
 - `TASK-120`: Studio Edit에서 저장한 클라우드 버전 78. `ServerStorage/Prefabs/Prop_GymDumbbell`(Handle, `GymPropGrip`)과 `Prop_GymBenchPress`(바닥 Y=0)가 있다. 클립은 `Boss_Gym_Idle_DumbbellCurl` `74300405366588`, `Boss_Gym_Idle_BenchPress` `135157438926600`, `Boss_Gym_Intro_Flex` `114998436495204`, `Boss_Gym_Defeat_FallBack` `124260347745807`. 이름 붙은 KeyframeSequence 사본은 `ServerStorage/GeneratedGymAnimations`. 플레이 모드 확인은 하지 않았다.
@@ -401,6 +408,8 @@ Cursor는 아래 **설계 SSOT 영역**을 임의로 대규모 개편하지 않�
 - `TASK-100`: 설정 기어 밑변은 `[Roblox]`/`[Chat]`과 같다(44×44, 아이콘 30). Beasts 발바닥은 64 그대로다. 하단 바는 양 오브 사이를 둥근 Deep Slate 판이 잇고, HP는 맞으면 잔상이 0.28초 남으며 수면 하이라이트가 출렁인다. 에너지가 가득 차면 Q 테두리가 숨쉰다. 좌측 레일 글자는 `Equipment`/`Craft`/`Skills`가 잘리지 않는다. 던전 `로비로`는 휴대폰에서 `[Roblox]` 아래에 있다. 우측 상단 기본 HP 바는 없다. 모바일 6버튼은 글자 없이 원형 아이콘이다.
 - `TASK-101`: HP/에너지 수치가 그대로면 오브 수면이 멈춰 있다. 맞거나 차면 이징·잔상·테두리 맥박은 남는다. 경험치 10칸은 가로 줄무늬가 아니라 한 줄의 세로 금색 베벨이다. PC에서 Q와 쉬프트는 양 오브와 약 25px 간격이다. `Carrying: Wyvern Capture Cage`, `Place in Pen`, `Store in Bag`, `Returning to Lobby`가 휴대폰에서도 잘리지 않는다.
 - `TASK-108`: 장비 창을 연 채 우리 골드·더미 숙련이 올라가도 Staged Skills와 가방이 맨 위로 돌아가지 않아야 한다. 스크롤바는 보이지 않고, 행 오른쪽 가장자리에 흰 줄이 깜빡이면 안 된다. 휴대폰에서 `TOTAL STATS`가 `[Inspector | All Stats]`와 겹치지 않고, 빈 칸의 `Necklace` / `Earring`이 잘리지 않으며, Staged Skills 왼쪽 색 막대는 둥근 행 안에 들어와야 한다. Studio 플레이 확인은 이번 세션에서 하지 않았다.
+- `TASK-123`: 1F 로비 바닥은 초록 레고 스터드이고, 가운데는 밝은 돌 원과 12갈래 길이다. 잔디 상단면은 돌보다 0.08스터드 낮다. 바깥은 초록 경사와 눈 덮인 회색 쐐기 봉우리다. 플레이스 버전 `80`. 빈 플롯의 흙 바닥은 울타리와 함께 `ServerStorage`에 숨고, 차지한 플롯만 흙 평판이 보인다. `TASK-124`가 남은 Smooth Terrain을 비웠다.
+- `TASK-124`: Studio place version `82`. `ServerStorage/Prefabs/Maps/MountainRing_500`(46)과 `MountainRing_200`(32)이 있고, 사각 데크 `[-260,+260]` / `[-105,+105]` 밖이다. Smooth Terrain은 비었다. 플레이 모드로 던전 섬·운하·몹 클램프는 확인하지 않았다.
 - *(이후 Studio 테스트 중 발견된 버그나 아이디어는 여기에 1줄씩 추가)*
 
 ---

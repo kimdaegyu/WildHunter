@@ -19,6 +19,7 @@ local BossDropPreviewRules = require(ReplicatedStorage.Shared.Rules.BossDropPrev
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
+local LegoTerrainRules = require(ReplicatedStorage.Shared.Rules.LegoTerrainRules)
 local DungeonShrineRules = require(ReplicatedStorage.Shared.Rules.DungeonShrineRules)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
 local LobbyBroadcastRules = require(ReplicatedStorage.Shared.Rules.LobbyBroadcastRules)
@@ -121,6 +122,7 @@ local C = {
 }
 
 local Present = {}
+Present.tutorialRules = require(ReplicatedStorage.Shared.Rules.TutorialRules)
 
 type BreakFxPart = {
 	part: BasePart,
@@ -457,6 +459,9 @@ local function layoutFor(ownerUserId: number): DungeonLayoutRules.FloorLayout?
 	local runtime = current.floors[ownerUserId]
 	if runtime == nil then
 		return nil
+	end
+	if runtime.isTutorial == true then
+		return Present.tutorialRules.toFloorLayout(runtime.originY)
 	end
 	local floorCfg = data.floorsByNumber[runtime.floor]
 	if floorCfg == nil then
@@ -1765,6 +1770,318 @@ local function buildZoneLandmarks(visual: FloorVisual, hasTerrainFloor: boolean)
 	Present.buildBuffShrine(visual)
 end
 
+function Present.buildLegoIsland(
+	model: Model,
+	layout: DungeonLayoutRules.FloorLayout,
+	floorCfg: DungeonTableLoader.FloorConfig?
+)
+	local originY = layout.originY
+	local variant = if floorCfg ~= nil then floorCfg.layoutVariant else "Classic"
+	local map = LegoTerrainRules.computeDungeonWalkableMap(layout, variant)
+	local forest = {
+		floor = "#49BA4E",
+		path = "#C79B68",
+		wall = "#A9B4C2",
+		water = "#38C6F4",
+		mountain = "#3EA654",
+	}
+	local function rgb(hex: string, fallbackHex: string): Color3
+		local parsed =
+			LegoTerrainRules.parseHexColor(hex, LegoTerrainRules.parseHexColor(fallbackHex, { r = 0, g = 0, b = 0 }))
+		return Color3.fromRGB(parsed.r, parsed.g, parsed.b)
+	end
+	local floorHex = if floorCfg ~= nil then floorCfg.floorColorHex else forest.floor
+	local pathHex = if floorCfg ~= nil then floorCfg.pathAccentColorHex else forest.path
+	local wallHex = if floorCfg ~= nil then floorCfg.wallColorHex else forest.wall
+	local waterHex = if floorCfg ~= nil then floorCfg.waterColorHex else forest.water
+	local mountainHex = if floorCfg ~= nil then floorCfg.mountainColorHex else forest.mountain
+	local floorColor = rgb(floorHex, forest.floor)
+	local pathColor = rgb(pathHex, forest.path)
+	local wallColor = rgb(wallHex, forest.wall)
+	local waterColor = rgb(waterHex, forest.water)
+	local mountainColor = rgb(mountainHex, forest.mountain)
+
+	local function constText(key: string, fallback: string): string
+		for _, row in TableData.rows("ConstDataSheet") do
+			if row.Key == key and type(row.Value) == "string" and row.Value ~= "" then
+				return row.Value
+			end
+		end
+		return fallback
+	end
+	local studTextureId = constText("LegoStudTextureId", "rbxassetid://76344608851675")
+	local waterTextureId = constText("CartoonWaterTextureId", "rbxassetid://112673744194176")
+
+	local function applyTopTexture(part: BasePart, textureId: string, tile: number)
+		if not LegoTerrainRules.isValidAssetUri(textureId) then
+			part.TopSurface = Enum.SurfaceType.Studs
+			return
+		end
+		local texture = Instance.new("Texture")
+		texture.Name = if tile >= 20 then "CartoonWater" else "LegoStuds"
+		texture.Face = Enum.NormalId.Top
+		texture.Texture = textureId
+		texture.StudsPerTileU = tile
+		texture.StudsPerTileV = tile
+		texture.Color3 = part.Color
+		texture.Parent = part
+	end
+
+	local waterSurface = LegoTerrainRules.dungeonSurface(originY, "Water")
+	local waterKey = string.upper(waterHex)
+	local lava = waterKey == "#F06424" or waterKey == "F06424"
+	local water = makePart(
+		"WaterPlane",
+		Vector3.new(
+			LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE,
+			waterSurface.thickness,
+			LegoTerrainRules.DUNGEON_WATER_PLANE_SIZE
+		),
+		CFrame.new(0, waterSurface.centerY, 0),
+		waterColor,
+		model,
+		false,
+		if lava then Enum.Material.Neon else Enum.Material.SmoothPlastic
+	)
+	water.CanCollide = false
+	water.CanQuery = false
+	water.Transparency = if lava then 0.35 else 0
+	applyTopTexture(water, waterTextureId, LegoTerrainRules.DEFAULT_WATER_TILE_STUDS)
+
+	for _, block in map.rects do
+		local island = block.kind == "CenterLane" or block.kind == "LeftLane" or block.kind == "RightLane"
+		local surface = LegoTerrainRules.dungeonSurface(originY, if island then "Island" else "Accent")
+		local spanX = math.max(1, block.maxX - block.minX)
+		local spanZ = math.max(1, block.maxZ - block.minZ)
+		local plate = makePart(
+			block.id,
+			Vector3.new(spanX, surface.thickness, spanZ),
+			CFrame.new((block.minX + block.maxX) * 0.5, surface.centerY, (block.minZ + block.maxZ) * 0.5),
+			if island then floorColor else pathColor,
+			model,
+			true,
+			Enum.Material.SmoothPlastic
+		)
+		plate.CanQuery = true
+		plate.CanCollide = true
+		applyTopTexture(plate, studTextureId, LegoTerrainRules.DEFAULT_STUD_TILE_STUDS)
+	end
+
+	local accent = LegoTerrainRules.dungeonSurface(originY, "Accent")
+	local arena = makeDisc(
+		"BossArenaPlate",
+		Vector3.new(map.bossArenaCenterX, accent.centerY, map.bossArenaCenterZ),
+		map.bossArenaRadius,
+		pathColor,
+		model,
+		accent.thickness,
+		true
+	)
+	arena.CanQuery = true
+	arena.CanCollide = true
+	arena.Material = Enum.Material.SmoothPlastic
+	applyTopTexture(arena, studTextureId, LegoTerrainRules.DEFAULT_STUD_TILE_STUDS)
+
+	for _, wall in map.waterWalls do
+		local yaw = if wall.yawRad == wall.yawRad then wall.yawRad else 0
+		local part = makePart(
+			wall.name,
+			Vector3.new(wall.sizeX, wall.sizeY, wall.sizeZ),
+			CFrame.new(wall.centerX, wall.centerY, wall.centerZ) * CFrame.Angles(0, yaw, 0),
+			wallColor,
+			model,
+			true,
+			Enum.Material.SmoothPlastic
+		)
+		part.CanQuery = true
+		part.CanCollide = true
+		if wall.isSafetyBarrier then
+			part.Transparency = 1
+			part.CastShadow = false
+		end
+	end
+
+	local storage = game:GetService("ServerStorage")
+	local prefabs = storage:FindFirstChild("Prefabs")
+	local maps = if prefabs ~= nil then prefabs:FindFirstChild("Maps") else nil
+	local template = if maps ~= nil then maps:FindFirstChild("MountainRing_500") else nil
+	if template ~= nil and template:IsA("Model") then
+		local clone = template:Clone()
+		clone.Name = "MountainRing"
+		clone:PivotTo(CFrame.new(0, originY, 0))
+		for _, descendant in clone:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				descendant.Anchored = true
+				descendant.CanCollide = false
+				descendant.CanQuery = false
+				descendant.CastShadow = false
+				if descendant:GetAttribute("MountainPartKind") == "Hill" then
+					descendant.Color = mountainColor
+				end
+			end
+		end
+		clone.Parent = model
+	end
+end
+
+function Present.buildTutorialMap(model: Model, layout: DungeonLayoutRules.FloorLayout)
+	local originY = layout.originY
+	local grassColor = Color3.fromRGB(73, 186, 78)
+	local stoneColor = Color3.fromRGB(150, 144, 136)
+	local pathColor = Color3.fromRGB(199, 155, 104)
+	local wallColor = Color3.fromRGB(169, 180, 194)
+	local grassTopY = originY - 0.08
+	local grass = makePart(
+		"TutorialGrass",
+		Vector3.new(204, 1, 204),
+		CFrame.new(0, grassTopY - 0.5, 0),
+		grassColor,
+		model,
+		true,
+		Enum.Material.SmoothPlastic
+	)
+	grass.CanCollide = true
+	grass.CanQuery = true
+
+	local function studTextureId(): string
+		for _, row in TableData.rows("ConstDataSheet") do
+			if row.Key == "LegoStudTextureId" and type(row.Value) == "string" and row.Value ~= "" then
+				return row.Value
+			end
+		end
+		return "rbxassetid://76344608851675"
+	end
+
+	local function applyStuds(part: BasePart, tile: number)
+		local textureId = studTextureId()
+		if not LegoTerrainRules.isValidAssetUri(textureId) then
+			part.TopSurface = Enum.SurfaceType.Studs
+			return
+		end
+		local texture = Instance.new("Texture")
+		texture.Name = "LegoStuds"
+		texture.Face = Enum.NormalId.Top
+		texture.Texture = textureId
+		texture.StudsPerTileU = tile
+		texture.StudsPerTileV = tile
+		texture.Color3 = part.Color
+		texture.Parent = part
+	end
+
+	applyStuds(grass, 2)
+
+	local accentCenterY = originY - 0.1
+	local arena = makeDisc(
+		"BossArenaPlate",
+		Vector3.new(layout.bossArenaCenter.x, accentCenterY, layout.bossArenaCenter.z),
+		layout.bossArenaRadius,
+		stoneColor,
+		model,
+		0.2,
+		true
+	)
+	arena.CanCollide = true
+	arena.CanQuery = true
+	arena.Material = Enum.Material.SmoothPlastic
+	applyStuds(arena, 2)
+
+	local path = makePart(
+		"SouthApproach",
+		Vector3.new(16, 0.2, 36),
+		CFrame.new(0, accentCenterY, 54),
+		pathColor,
+		model,
+		true,
+		Enum.Material.SmoothPlastic
+	)
+	path.CanQuery = true
+	applyStuds(path, 2)
+	local pad = makePart(
+		"TutorialSpawnPad",
+		Vector3.new(14, 0.2, 14),
+		CFrame.new(layout.dungeonEntrance.x, accentCenterY, layout.dungeonEntrance.z),
+		pathColor,
+		model,
+		true,
+		Enum.Material.SmoothPlastic
+	)
+	pad.CanQuery = true
+	applyStuds(pad, 2)
+
+	local heights = { 3.2, 4.2, 5.0 }
+	local function steppedEdge(name: string, alongX: boolean, fixed: number, from: number, to: number)
+		local span = to - from
+		local cursor = 0
+		local index = 0
+		while cursor < span - 7.99 do
+			local piece = math.min(12, span - cursor)
+			if piece < 8 then
+				break
+			end
+			index += 1
+			local height = heights[(index * 7) % 3 + 1]
+			local along = from + cursor + piece * 0.5
+			local center = if alongX
+				then Vector3.new(along, originY - 2.5 + height * 0.5, fixed)
+				else Vector3.new(fixed, originY - 2.5 + height * 0.5, along)
+			local size = if alongX then Vector3.new(piece, height, 2.6) else Vector3.new(2.6, height, piece)
+			local brick = makePart(
+				string.format("%s_%03d", name, index),
+				size,
+				CFrame.new(center),
+				wallColor,
+				model,
+				true,
+				Enum.Material.SmoothPlastic
+			)
+			brick.CanQuery = true
+			cursor += piece
+		end
+	end
+
+	local inset = 96.6
+	steppedEdge("LegoWallNorth", true, -inset, -inset, inset)
+	steppedEdge("LegoWallSouth", true, inset, -inset, inset)
+	steppedEdge("LegoWallEast", false, inset, -inset, inset)
+	steppedEdge("LegoWallWest", false, -inset, -inset, inset)
+
+	local function safetyWall(name: string, position: Vector3, size: Vector3)
+		local wall = makePart(name, size, CFrame.new(position), wallColor, model, true, Enum.Material.SmoothPlastic)
+		wall.Transparency = 1
+		wall.CastShadow = false
+		wall.CanCollide = true
+		wall.CanQuery = true
+	end
+
+	local safetyY = originY + 15
+	safetyWall("SafetyNorth", Vector3.new(0, safetyY, -100), Vector3.new(204, 30, 2))
+	safetyWall("SafetySouth", Vector3.new(0, safetyY, 100), Vector3.new(204, 30, 2))
+	safetyWall("SafetyEast", Vector3.new(100, safetyY, 0), Vector3.new(2, 30, 204))
+	safetyWall("SafetyWest", Vector3.new(-100, safetyY, 0), Vector3.new(2, 30, 204))
+
+	local storage = game:GetService("ServerStorage")
+	local prefabs = storage:FindFirstChild("Prefabs")
+	local maps = if prefabs ~= nil then prefabs:FindFirstChild("Maps") else nil
+	local template = if maps ~= nil then maps:FindFirstChild("MountainRing_200") else nil
+	if template ~= nil and template:IsA("Model") then
+		local clone = template:Clone()
+		clone.Name = "MountainRing"
+		clone:PivotTo(CFrame.new(0, originY, 0))
+		for _, descendant in clone:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				descendant.Anchored = true
+				descendant.CanCollide = false
+				descendant.CanQuery = false
+				descendant.CastShadow = false
+				if descendant:GetAttribute("MountainPartKind") == "Hill" then
+					descendant.Color = Color3.fromRGB(62, 166, 84)
+				end
+			end
+		end
+		clone.Parent = model
+	end
+end
+
 local function buildFloor(ownerUserId: number): FloorVisual?
 	local current = world
 	local runtime = if current ~= nil then current.floors[ownerUserId] else nil
@@ -1782,58 +2099,73 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	model:SetAttribute("OwnerUserId", ownerUserId)
 	local hasTerrainFloor = TerrainFloorProbe.hasFloorAt(layout.originY)
 	model:SetAttribute("HasTerrainFloor", hasTerrainFloor)
-
-	local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
-	local deckCenterY = if hasTerrainFloor
-		then layout.originY - 2.0
-		else EnvironmentRules.computeSlabCenterY(layout.originY, layers.deckTopOffset, layers.deckThickness)
-	local deck = makePart(
-		"Deck",
-		Vector3.new(layout.sizeStuds, layers.deckThickness, layout.sizeStuds),
-		CFrame.new(0, deckCenterY, 0),
-		C.DECK_COLOR,
-		model,
-		true,
-		Enum.Material.Slate
-	)
-	if hasTerrainFloor then
-		deck.Transparency = 1
-		deck.CanCollide = true
-		deck.CanQuery = false
-		deck.CanTouch = false
-	end
-	local borderMaterialName = EnvironmentRules.borderMaterial(runtime.floor)
-	local borderMaterial = if borderMaterialName == "Grass" then Enum.Material.Grass else Enum.Material.Rock
-	local borderColor = if borderMaterialName == "Grass" then C.BORDER_GRASS else C.STONE_COLOR
-	for _, wall in DungeonLayoutRules.computeBorderWalls(layout) do
+	local hasLegoMap = true
+	model:SetAttribute("HasLegoMap", hasLegoMap)
+	local tutorial = runtime.isTutorial == true
+	if tutorial then
+		Present.buildTutorialMap(model, layout)
+	else
+		if not hasLegoMap then
+			local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
+			local deckCenterY = if hasTerrainFloor
+				then layout.originY - 2.0
+				else EnvironmentRules.computeSlabCenterY(
+					layout.originY,
+					layers.deckTopOffset,
+					layers.deckThickness
+				)
+			local deck = makePart(
+				"Deck",
+				Vector3.new(layout.sizeStuds, layers.deckThickness, layout.sizeStuds),
+				CFrame.new(0, deckCenterY, 0),
+				C.DECK_COLOR,
+				model,
+				true,
+				Enum.Material.Slate
+			)
+			if hasTerrainFloor then
+				deck.Transparency = 1
+				deck.CanCollide = true
+				deck.CanQuery = false
+				deck.CanTouch = false
+			end
+			local borderMaterialName = EnvironmentRules.borderMaterial(runtime.floor)
+			local borderMaterial = if borderMaterialName == "Grass" then Enum.Material.Grass else Enum.Material.Rock
+			local borderColor = if borderMaterialName == "Grass" then C.BORDER_GRASS else C.STONE_COLOR
+			for _, wall in DungeonLayoutRules.computeBorderWalls(layout) do
+				makePart(
+					wall.name,
+					Vector3.new(wall.sizeX, wall.sizeY, wall.sizeZ),
+					CFrame.new(wall.center.x, wall.center.y, wall.center.z),
+					borderColor,
+					model,
+					true,
+					borderMaterial
+				)
+			end
+		end
+		local loaded = dungeonData
+		local paletteCfg = if loaded ~= nil then loaded.floorsByNumber[runtime.floor] else nil
+		Present.buildLegoIsland(model, layout, paletteCfg)
 		makePart(
-			wall.name,
-			Vector3.new(wall.sizeX, wall.sizeY, wall.sizeZ),
-			CFrame.new(wall.center.x, wall.center.y, wall.center.z),
-			borderColor,
+			"DungeonEntrancePad",
+			Vector3.new(14, 0.35, 14),
+			CFrame.new(layout.dungeonEntrance.x, layout.originY + 0.25, layout.dungeonEntrance.z),
+			C.EMERALD,
 			model,
-			true,
-			borderMaterial
+			false,
+			Enum.Material.Neon
+		)
+		makePart(
+			"BossEntranceGate",
+			Vector3.new(16, 0.4, 10),
+			CFrame.new(layout.bossEntrance.x, layout.originY + 0.3, layout.bossEntrance.z),
+			C.AMBER,
+			model,
+			false,
+			Enum.Material.Neon
 		)
 	end
-	makePart(
-		"DungeonEntrancePad",
-		Vector3.new(14, 0.35, 14),
-		CFrame.new(layout.dungeonEntrance.x, layout.originY + 0.25, layout.dungeonEntrance.z),
-		C.EMERALD,
-		model,
-		false,
-		Enum.Material.Neon
-	)
-	makePart(
-		"BossEntranceGate",
-		Vector3.new(16, 0.4, 10),
-		CFrame.new(layout.bossEntrance.x, layout.originY + 0.3, layout.bossEntrance.z),
-		C.AMBER,
-		model,
-		false,
-		Enum.Material.Neon
-	)
 
 	local visual: FloorVisual = {
 		model = model,
@@ -1896,7 +2228,9 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	}
 	buildBarrier(visual)
 	buildBoss(visual, runtime.floor)
-	buildZoneLandmarks(visual, hasTerrainFloor)
+	if not tutorial then
+		buildZoneLandmarks(visual, hasTerrainFloor or hasLegoMap)
+	end
 	model.Parent = folder
 	floorModels[ownerUserId] = visual
 	return visual
@@ -2912,7 +3246,10 @@ function Present.applyTelegraphFillLook(telegraph: TelegraphVisual, progress: nu
 	end
 end
 
-local function readTelegraphSurfaceY(floorY: number, x: number, z: number): number
+local function readTelegraphSurfaceY(floorY: number, x: number, z: number, hasLegoMap: boolean?): number
+	if hasLegoMap == true then
+		return floorY
+	end
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = { Workspace.Terrain }
@@ -3029,7 +3366,12 @@ function Present.spawnTelegraph(visual: FloorVisual, patternCode: string, target
 		active = false,
 		fillProgress = 0,
 		segmentCount = #segments,
-		surfaceY = readTelegraphSurfaceY(visual.layout.originY, origin.X, origin.Z),
+		surfaceY = readTelegraphSurfaceY(
+			visual.layout.originY,
+			origin.X,
+			origin.Z,
+			visual.model:GetAttribute("HasLegoMap") == true
+		),
 	}
 	visual.telegraph = telegraph
 	Present.layoutTelegraphVisual(visual, telegraph, 0)
@@ -3063,6 +3405,9 @@ function Present.damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomai
 	local runtime = current.floors[visual.ownerUserId]
 	if runtime == nil then
 		return
+	end
+	if runtime.isTutorial == true then
+		damage = damage * Present.tutorialRules.BOSS_DAMAGE_MULT
 	end
 	local combat = loadCombatAdapter()
 	local routeImpact = combat.applyBossImpactToPlayer
@@ -4052,9 +4397,11 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		end
 	end
 
-	local floorSurfaceY = readTelegraphSurfaceY(visual.layout.originY, visual.bossX, visual.bossZ)
-	local baseBossRootY = if visual.bossFootOffset > 0
+	local hasLegoMap = visual.model:GetAttribute("HasLegoMap") == true
+	local floorSurfaceY = readTelegraphSurfaceY(visual.layout.originY, visual.bossX, visual.bossZ, hasLegoMap)
+	local baseBossRootY = if hasLegoMap
 		then floorSurfaceY + 0.02 + visual.bossFootOffset
+		elseif visual.bossFootOffset > 0 then floorSurfaceY + 0.02 + visual.bossFootOffset
 		else visual.bossRootY
 	visual.targetX = visual.bossX
 	visual.targetY = baseBossRootY + rootOffsetY
@@ -4303,7 +4650,7 @@ local function ensureSwarm(ownerUserId: number): FieldMobDomain.FloorMobSwarmSta
 		return nil
 	end
 	local runtime = current.floors[ownerUserId]
-	if runtime == nil then
+	if runtime == nil or runtime.isTutorial == true then
 		return nil
 	end
 	local sourceCfg = data.floorsByNumber[runtime.floor]
@@ -4565,9 +4912,17 @@ local function onDied(player: Player)
 		return
 	end
 	Present.clearShrineBuff(player)
+	local runtime = current.floors[ownerId]
+	local tutorialDeath = runtime ~= nil and runtime.isTutorial == true
 	local nextWorld, destination = DungeonRuntimeDomain.onPlayerDeath(current, data, player.UserId, os.clock())
 	world = nextWorld
-	if destination ~= nil then
+	if tutorialDeath then
+		pendingRespawn[player.UserId] = {
+			floor = 1,
+			ownerUserId = ownerId,
+			destination = "TutorialStart",
+		}
+	elseif destination ~= nil then
 		pendingRespawn[player.UserId] = {
 			floor = floorNumber,
 			ownerUserId = ownerId,
@@ -4636,6 +4991,12 @@ local function onCharacterAdded(player: Player, character: Model)
 		character:PivotTo(CFrame.lookAt(origin, origin + Vector3.new(0, 0, -1)))
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
+		if pending.destination == "TutorialStart" then
+			local humanoid = character:FindFirstChildOfClass("Humanoid")
+			if humanoid ~= nil then
+				humanoid.Health = humanoid.MaxHealth
+			end
+		end
 		pendingRespawn[player.UserId] = nil
 	end)
 end
@@ -5399,6 +5760,11 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 			local accessory: DataConfig.ProfileAccessory? = nil
 			local droppedGear: { EquipmentRuntimeAdapter.GrantedGearDrop } = {}
 			local equipInventoryFull = false
+			local tutorialKill = runtimeForHit ~= nil and runtimeForHit.isTutorial == true
+			if tutorialKill then
+				IdleLoopAdapter.markTutorialCompleted(userId)
+			end
+			local eggIds: { number } = {}
 			if bossMonster ~= nil then
 				local rolled = FieldMobDomain.rollMonsterDrops(bossMonster, function()
 					return rng:NextNumber()
@@ -5410,20 +5776,54 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 						warn("[Dungeon] EquipmentRuntimeAdapter.grantMaterials failed for userId=" .. tostring(userId))
 					end
 				end
-				for _, eggId in rolled.droppedEggIds do
-					if
-						carriedEggId == nil
-						and recipient ~= nil
-						and recipient.Parent == Players
-						and IdleLoopAdapter.startCarryCage(userId, eggId, floorNumber)
-					then
-						carriedEggId = eggId
-					elseif IdleLoopAdapter.grantDroppedEgg(userId, eggId) then
-						table.insert(placedEggIds, eggId)
-					else
-						table.insert(penFullEggIds, eggId)
+				eggIds = rolled.droppedEggIds
+			end
+			if tutorialKill then
+				eggIds = { Present.tutorialRules.GUARANTEED_CAGE_EGG_ID }
+			end
+			for _, eggId in eggIds do
+				if
+					carriedEggId == nil
+					and recipient ~= nil
+					and recipient.Parent == Players
+					and IdleLoopAdapter.startCarryCage(userId, eggId, floorNumber)
+				then
+					carriedEggId = eggId
+				elseif IdleLoopAdapter.grantDroppedEgg(userId, eggId) then
+					table.insert(placedEggIds, eggId)
+				else
+					table.insert(penFullEggIds, eggId)
+				end
+			end
+			if tutorialKill and carriedEggId ~= nil then
+				local delaySec = 2.5
+				for _, row in TableData.rows("ConstDataSheet") do
+					if row.Key == "CageCarryAutoReturnDelaySec" then
+						local parsed = tonumber(row.Value)
+						if parsed ~= nil and parsed == parsed and parsed >= 0 and parsed < math.huge then
+							delaySec = parsed
+						end
 					end
 				end
+				cancelAutoReturn(userId)
+				local token = task.delay(delaySec, function()
+					if autoReturnTasks[userId] ~= token then
+						return
+					end
+					autoReturnTasks[userId] = nil
+					local target = Players:GetPlayerByUserId(userId)
+					local currentWorld = world
+					if target == nil or target.Parent == nil or currentWorld == nil then
+						return
+					end
+					if currentWorld.playerFloor[userId] == nil or not IdleLoopAdapter.isCarryingCage(userId) then
+						return
+					end
+					if returnToLobby ~= nil then
+						returnToLobby(target)
+					end
+				end)
+				autoReturnTasks[userId] = token
 			end
 			if floorCfg ~= nil then
 				droppedGear, equipInventoryFull =
@@ -5577,6 +5977,91 @@ local function buildBossPreviews()
 	end
 end
 
+function Present.startTutorialFor(player: Player)
+	if player.Parent ~= Players or not IdleLoopAdapter.needsTutorial(player.UserId) then
+		return
+	end
+	local data = dungeonData
+	local current = world
+	if data == nil or current == nil then
+		return
+	end
+	local userId = player.UserId
+	local existing = current.floors[userId]
+	if existing ~= nil and existing.isTutorial ~= true then
+		return
+	end
+	if current.memberOwner[userId] ~= nil and current.memberOwner[userId] ~= userId then
+		return
+	end
+	player:SetAttribute("TutorialActive", true)
+	if existing == nil then
+		local slotIndex = IdleLoopAdapter.getSlotIndex(userId)
+		if slotIndex == nil then
+			return
+		end
+		local ok, nextWorld = DungeonRuntimeDomain.createTutorialInstance(current, data, userId, slotIndex, os.clock())
+		if not ok or type(nextWorld) ~= "table" then
+			return
+		end
+		world = nextWorld
+	end
+	pendingRespawn[userId] = nil
+	local visual = ensureFloor(userId)
+	setActiveFloor(player, 1)
+	if visual == nil then
+		return
+	end
+	local entrance = visual.layout.dungeonEntrance
+	local boss = visual.layout.bossSpawn
+	task.spawn(function()
+		local deadline = os.clock() + 8
+		local character = player.Character
+		while
+			(character == nil or not character:IsDescendantOf(Workspace))
+			and player.Parent == Players
+			and player:GetAttribute("TutorialActive") == true
+			and os.clock() < deadline
+		do
+			RunService.Heartbeat:Wait()
+			character = player.Character
+		end
+		if player.Parent ~= Players or character == nil or player:GetAttribute("TutorialActive") ~= true then
+			return
+		end
+		local root = character:FindFirstChild("HumanoidRootPart")
+		if root == nil then
+			root = character:WaitForChild("HumanoidRootPart", 8)
+		end
+		if
+			player.Parent ~= Players
+			or player.Character ~= character
+			or root == nil
+			or not root:IsA("BasePart")
+			or player:GetAttribute("TutorialActive") ~= true
+		then
+			return
+		end
+		RunService.Heartbeat:Wait()
+		if
+			player.Parent ~= Players
+			or player.Character ~= character
+			or player:GetAttribute("TutorialActive") ~= true
+		then
+			return
+		end
+		local origin = Vector3.new(entrance.x, entrance.y, entrance.z)
+		local focus = Vector3.new(boss.x, entrance.y, boss.z)
+		if (focus - origin).Magnitude < 0.05 then
+			focus = origin + Vector3.new(0, 0, -1)
+		end
+		character:PivotTo(CFrame.lookAt(origin, focus))
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end)
+	Present.syncRoster()
+end
+
 function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	if started then
 		return
@@ -5683,7 +6168,10 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 
 	-- Idle starts before Dungeon, so subscribe after the Dungeon remotes are ready
 	-- and replay current state for players who loaded before subscription.
-	entryBlockDisconnect = IdleLoopAdapter.onEntryBlockChanged(function(player)
+	local sessionReadyDisconnect = IdleLoopAdapter.onSessionReady(function(player)
+		Present.startTutorialFor(player)
+	end)
+	local entryDisconnect = IdleLoopAdapter.onEntryBlockChanged(function(player)
 		if player.Parent ~= Players then
 			return
 		end
@@ -5692,6 +6180,10 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		end
 		pushSync(player, false)
 	end)
+	entryBlockDisconnect = function()
+		sessionReadyDisconnect()
+		entryDisconnect()
+	end
 	for _, player in Players:GetPlayers() do
 		pushSync(player, false)
 	end

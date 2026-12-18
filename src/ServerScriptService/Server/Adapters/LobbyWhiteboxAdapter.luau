@@ -11,6 +11,7 @@ local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
+local LegoTerrainRules = require(ReplicatedStorage.Shared.Rules.LegoTerrainRules)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
@@ -39,7 +40,6 @@ local PORTAL_SEGMENTS = 20
 local PORTAL_RADIUS = 16
 
 local PLAZA_COLOR = Color3.fromRGB(86, 92, 102)
-local GROUND_COLOR = Color3.fromRGB(106, 138, 78)
 local NEST_COLOR = Color3.fromRGB(214, 196, 150)
 local DUMMY_COLOR = Color3.fromRGB(186, 150, 96)
 local PORTAL_COLOR = Color3.fromRGB(88, 196, 255)
@@ -136,6 +136,78 @@ local function readConstOptional(rows: { { [string]: string } }, key: string, fa
 	return fallback
 end
 
+local function readConstString(rows: { { [string]: string } }, key: string): string
+	for _, row in rows do
+		if row.Key == key and type(row.Value) == "string" then
+			return row.Value
+		end
+	end
+	return ""
+end
+
+local function rgbColor(color: LegoTerrainRules.RgbColor): Color3
+	return Color3.fromRGB(color.r, color.g, color.b)
+end
+
+local function applyLegoWalkSurface(part: BasePart, textureId: string)
+	part.Material = Enum.Material.SmoothPlastic
+	part.Anchored = true
+	part.CanCollide = true
+	part.CanQuery = true
+	local existing = part:FindFirstChild("LegoStuds")
+	if LegoTerrainRules.isValidAssetUri(textureId) then
+		part.TopSurface = Enum.SurfaceType.Smooth
+		local texture = if existing ~= nil and existing:IsA("Texture") then existing else Instance.new("Texture")
+		texture.Name = "LegoStuds"
+		texture.Face = Enum.NormalId.Top
+		texture.Texture = textureId
+		texture.StudsPerTileU = LegoTerrainRules.DEFAULT_STUD_TILE_STUDS
+		texture.StudsPerTileV = LegoTerrainRules.DEFAULT_STUD_TILE_STUDS
+		texture.Color3 = part.Color
+		texture.Parent = part
+	else
+		if existing ~= nil then
+			existing:Destroy()
+		end
+		part.TopSurface = Enum.SurfaceType.Studs
+	end
+end
+
+local function pinAttachmentToTop(ground: BasePart, name: string)
+	local attachment = ground:FindFirstChild(name)
+	if attachment ~= nil and attachment:IsA("Attachment") then
+		attachment.Position = Vector3.new(attachment.Position.X, ground.Size.Y * 0.5, attachment.Position.Z)
+	end
+end
+
+-- Path strips occupy local X [-6, 6]. Keep the 18-stud pad on the dummy side of that lane.
+local function dummyPadCenterX(lateral: number): number
+	local minCenter = 6 + 1 + 9
+	if lateral >= minCenter then
+		return lateral
+	end
+	return minCenter
+end
+
+local function setPlotFloorVisible(root: Instance, visible: boolean)
+	local function apply(part: BasePart)
+		part.Transparency = if visible then 0 else 1
+		part.CanCollide = visible
+		part.CanQuery = visible
+		if not visible then
+			part.CastShadow = false
+		end
+	end
+	if root:IsA("BasePart") then
+		apply(root)
+	end
+	for _, desc in root:GetDescendants() do
+		if desc:IsA("BasePart") then
+			apply(desc)
+		end
+	end
+end
+
 local function makePart(spec: PartSpec): Part
 	local part = Instance.new("Part")
 	part.Name = spec.name
@@ -153,6 +225,40 @@ local function makePart(spec: PartSpec): Part
 	part.CanCollide = if spec.canCollide == nil then true else spec.canCollide
 	part.Parent = spec.parent
 	return part
+end
+
+local function ensureDummyDirtPad(model: Model, lateral: number, dummyOffset: number, textureId: string)
+	local previous = model:FindFirstChild("DummyDirtPad")
+	if previous ~= nil then
+		previous:Destroy()
+	end
+	local spec = LegoTerrainRules.getLobbyLegoSpec(0)
+	local plate = LegoTerrainRules.computePlateElevation(0, true)
+	local pad = Instance.new("Model")
+	pad.Name = "DummyDirtPad"
+	local centerX = dummyPadCenterX(lateral)
+	local centerZ = -dummyOffset
+	local dirt = rgbColor(spec.colors.dirt)
+	local rim = rgbColor(spec.colors.dirtRim)
+	local pieces = {
+		{ name = "PadCenter", size = Vector3.new(14, plate.thickness, 14), x = centerX, z = centerZ, color = dirt },
+		{ name = "PadRimWest", size = Vector3.new(2, plate.thickness, 18), x = centerX - 8, z = centerZ, color = rim },
+		{ name = "PadRimEast", size = Vector3.new(2, plate.thickness, 18), x = centerX + 8, z = centerZ, color = rim },
+		{ name = "PadRimNorth", size = Vector3.new(14, plate.thickness, 2), x = centerX, z = centerZ + 8, color = rim },
+		{ name = "PadRimSouth", size = Vector3.new(14, plate.thickness, 2), x = centerX, z = centerZ - 8, color = rim },
+	}
+	for _, piece in pieces do
+		local part = makePart({
+			name = piece.name,
+			size = piece.size,
+			cframe = CFrame.new(piece.x, plate.centerY, piece.z),
+			color = piece.color,
+			material = Enum.Material.SmoothPlastic,
+			parent = pad,
+		})
+		applyLegoWalkSurface(part, textureId)
+	end
+	pad.Parent = model
 end
 
 local function addAttachment(parent: BasePart, name: string, position: Vector3)
@@ -761,7 +867,8 @@ local function buildWhiteboxTemplate(
 	eggOffsets: { LobbyLayoutRules.Vec2 },
 	autoRadius: number,
 	avatarHeightY: number,
-	dummySignHeightY: number
+	dummySignHeightY: number,
+	studTextureId: string
 ): Model
 	local model = Instance.new("Model")
 	local side = config.plotSideLength
@@ -772,17 +879,20 @@ local function buildWhiteboxTemplate(
 	local thick = WALL_THICKNESS
 	local gateWidth = fenceGateWidth(side)
 	local frontZ = -halfZ + thick / 2
+	local plate = LegoTerrainRules.computePlateElevation(0, true)
+	local topLocal = plate.thickness * 0.5
 
 	local ground = makePart({
 		name = "PlotGround",
-		size = Vector3.new(side, 1, depth),
-		cframe = CFrame.new(0, -0.5, 0),
-		color = GROUND_COLOR,
-		material = Enum.Material.Grass,
+		size = Vector3.new(side, plate.thickness, depth),
+		cframe = CFrame.new(0, plate.centerY, 0),
+		color = rgbColor(LegoTerrainRules.getLobbyLegoSpec(0).colors.dirt),
+		material = Enum.Material.SmoothPlastic,
 		parent = model,
 	})
+	applyLegoWalkSurface(ground, studTextureId)
 	model.PrimaryPart = ground
-	ground.PivotOffset = CFrame.new(0, 0.5, 0)
+	ground.PivotOffset = CFrame.new(0, topLocal, 0)
 	model:SetAttribute("PlotSideLength", side)
 	model:SetAttribute("PlotDepth", depth)
 	model:SetAttribute("DummyLateralOffset", lateral)
@@ -790,11 +900,12 @@ local function buildWhiteboxTemplate(
 	model:SetAttribute("DummyLevel", 1)
 	model:SetAttribute("PenVisualTier", 1)
 	model:SetAttribute("PenPrefabName", DEFAULT_FENCE_PREFAB)
-	addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, 0.5, 0))
+	addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, topLocal, 0))
 	buildWhiteboxFenceTier(side, depth, 1).Parent = model
-	addAttachment(ground, "PenBoundsMin", Vector3.new(-halfX, 0.5, -halfZ))
-	addAttachment(ground, "PenBoundsMax", Vector3.new(halfX, 0.5, halfZ))
-	addAttachment(ground, "DummyAnchor", Vector3.new(lateral, 0.5, -config.dummyOffset))
+	addAttachment(ground, "PenBoundsMin", Vector3.new(-halfX, topLocal, -halfZ))
+	addAttachment(ground, "PenBoundsMax", Vector3.new(halfX, topLocal, halfZ))
+	addAttachment(ground, "DummyAnchor", Vector3.new(lateral, topLocal, -config.dummyOffset))
+	ensureDummyDirtPad(model, lateral, config.dummyOffset, studTextureId)
 
 	-- Owner profile floats over the front third of the pen. OwnerSign is not created.
 	local avatarAnchor = Instance.new("Attachment")
@@ -988,14 +1099,18 @@ local function buildPlaza(folder: Folder, config: LobbyLayoutRules.LobbyLayoutCo
 	})
 end
 
-local function buildPortal(folder: Folder, groundY: number)
+local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 	local portal = Instance.new("Model")
 	portal.Name = PORTAL_NAME
 
+	-- Thickness stays 0.08. The bottom is held 0.08 above the accent walk plane so the dark disc
+	-- does not share a face with CenterPlaza (the same lip grass uses under every accent plate).
+	local pitThickness = if legoMap then 0.08 else 0.35
+	local pitCenterY = if legoMap then groundY + 0.08 + 0.04 else groundY + 0.2
 	local pit = makePart({
 		name = "PortalPit",
-		size = Vector3.new(0.35, PORTAL_RADIUS * 2.2, PORTAL_RADIUS * 2.2),
-		cframe = CFrame.new(0, groundY + 0.2, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		size = Vector3.new(pitThickness, PORTAL_RADIUS * 2.2, PORTAL_RADIUS * 2.2),
+		cframe = CFrame.new(0, pitCenterY, 0) * CFrame.Angles(0, 0, math.rad(90)),
 		color = PIT_COLOR,
 		material = Enum.Material.Slate,
 		shape = Enum.PartType.Cylinder,
@@ -1560,7 +1675,9 @@ local function placePlot(
 	config: LobbyLayoutRules.LobbyLayoutConfig,
 	autoRadius: number,
 	hasTerrainFloor: boolean,
-	dummySignHeightY: number
+	dummySignHeightY: number,
+	hasLegoMap: boolean,
+	studTextureId: string
 )
 	local side = config.plotSideLength
 	local depth = if config.plotDepth ~= nil then config.plotDepth else side
@@ -1576,13 +1693,23 @@ local function placePlot(
 	clone:SetAttribute("DummyLateralOffset", lateral)
 	local ground = clone:FindFirstChild("PlotGround")
 	if ground ~= nil and ground:IsA("BasePart") then
+		local plate = LegoTerrainRules.computePlateElevation(0, true)
+		local rotation = ground.CFrame - ground.CFrame.Position
+		local topY = ground.Position.Y + ground.Size.Y * 0.5
+		ground.Size = Vector3.new(side, plate.thickness, depth)
+		ground.CFrame = CFrame.new(ground.Position.X, topY - plate.thickness * 0.5, ground.Position.Z) * rotation
+		ground.Color = rgbColor(LegoTerrainRules.getLobbyLegoSpec(0).colors.dirt)
+		ground.PivotOffset = CFrame.new(0, plate.thickness * 0.5, 0)
+		applyLegoWalkSurface(ground, studTextureId)
 		if ground:FindFirstChild(FENCE_MOUNT_NAME) == nil then
-			addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, ground.Size.Y / 2, 0))
+			addAttachment(ground, FENCE_MOUNT_NAME, Vector3.new(0, ground.Size.Y * 0.5, 0))
 		end
-		if ground.PivotOffset == CFrame.identity then
-			ground.PivotOffset = CFrame.new(0, 0.5, 0)
-		end
+		pinAttachmentToTop(ground, FENCE_MOUNT_NAME)
+		pinAttachmentToTop(ground, "PenBoundsMin")
+		pinAttachmentToTop(ground, "PenBoundsMax")
+		pinAttachmentToTop(ground, "DummyAnchor")
 	end
+	ensureDummyDirtPad(clone, lateral, config.dummyOffset, studTextureId)
 	local trainingDummy = clone:FindFirstChild("TrainingDummy", true)
 	if trainingDummy ~= nil then
 		if trainingDummy:IsA("Model") then
@@ -1610,10 +1737,21 @@ local function placePlot(
 		})
 		addAttachment(dummySign, "DummyUpgradeSign", Vector3.new(0, 0, 0))
 	end
-	if hasTerrainFloor and ground ~= nil and ground:IsA("BasePart") then
-		ground.Transparency = 1
-		ground.CanCollide = false
-		ground.CastShadow = false
+	local showLegoFloor = hasLegoMap or not hasTerrainFloor
+	if ground ~= nil and ground:IsA("BasePart") then
+		if showLegoFloor then
+			ground.Transparency = 0
+			ground.CanCollide = true
+			ground.CanQuery = true
+		else
+			ground.Transparency = 1
+			ground.CanCollide = false
+			ground.CastShadow = false
+		end
+	end
+	local dirtPad = clone:FindFirstChild("DummyDirtPad")
+	if dirtPad ~= nil then
+		setPlotFloorVisible(dirtPad, showLegoFloor)
 	end
 
 	for index, offset in plot.eggLocalOffsets do
@@ -1633,7 +1771,7 @@ local function placePlot(
 		clone:PivotTo(CFrame.lookAt(position, lookTarget))
 	end
 	local groundY = if config.groundY ~= nil then config.groundY else 0
-	if hasTerrainFloor then
+	if hasTerrainFloor and not hasLegoMap then
 		alignPlotToTerrain(clone, groundY)
 	end
 	groupLegacyFence(clone)
@@ -1711,14 +1849,17 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	local dummySignHeightY = LobbyLayoutRules.resolveDummySignHeightY(
 		readConstOptional(rows, "LobbyDummySignHeightY", LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y)
 	)
+	local studTextureId = readConstString(rows, "LegoStudTextureId")
 	local plots = LobbyLayoutRules.computeAllPlots(config)
 	local folder = ensureLobbyFolder()
 	lobbyFolder = folder
+	local hasLegoMap = TerrainFloorProbe.hasLegoLobbyMap()
 	local hasTerrainFloor = TerrainFloorProbe.hasFloorAt(config.groundY or 0)
 	folder:SetAttribute("HasTerrainFloor", hasTerrainFloor)
+	folder:SetAttribute("HasLegoLobbyMap", hasLegoMap)
 	publishDummyAssetCatalog(folder)
 	buildPlaza(folder, config, hasTerrainFloor)
-	buildPortal(folder, config.groundY or 0)
+	buildPortal(folder, config.groundY or 0, hasLegoMap)
 
 	local prefabs = ensureFolder(ServerStorage, "Prefabs")
 	local existingTemplate = prefabs:FindFirstChild(TEMPLATE_NAME)
@@ -1727,13 +1868,23 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 		template = existingTemplate
 	else
 		local eggOffsets = if plots[1] ~= nil then plots[1].eggLocalOffsets else {}
-		template = buildWhiteboxTemplate(config, eggOffsets, autoRadius, avatarHeightY, dummySignHeightY)
+		template = buildWhiteboxTemplate(config, eggOffsets, autoRadius, avatarHeightY, dummySignHeightY, studTextureId)
 		template.Name = TEMPLATE_NAME
 		template.Parent = prefabs
 	end
 
 	for _, plot in plots do
-		placePlot(template, folder, plot, config, autoRadius, hasTerrainFloor, dummySignHeightY)
+		placePlot(
+			template,
+			folder,
+			plot,
+			config,
+			autoRadius,
+			hasTerrainFloor,
+			dummySignHeightY,
+			hasLegoMap,
+			studTextureId
+		)
 	end
 	folder:SetAttribute("LobbyMaxPlayers", config.maxPlayers)
 

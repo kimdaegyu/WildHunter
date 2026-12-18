@@ -47,6 +47,46 @@ return function(t: any)
 			assert.equal(floorCfg.hpMults[3], 2.4)
 			assert.equal(floorCfg.hpMults[4], 3.2)
 			assert.equal(data.floorsByNumber[index], floorCfg)
+			local variants = {
+				"Classic",
+				"NarrowCenter",
+				"WideCenter",
+				"TwinBridge",
+				"PinchedGate",
+				"Classic",
+				"NarrowCenter",
+				"WideCenter",
+				"TwinBridge",
+				"PinchedGate",
+				"Classic",
+				"NarrowCenter",
+				"WideCenter",
+				"TwinBridge",
+				"PinchedGate",
+			}
+			local floorHex, pathHex, wallHex, waterHex, mountainHex
+			if index <= 3 then
+				floorHex, pathHex, wallHex, waterHex, mountainHex =
+					"#49BA4E", "#C79B68", "#A9B4C2", "#38C6F4", "#3EA654"
+			elseif index <= 6 then
+				floorHex, pathHex, wallHex, waterHex, mountainHex =
+					"#3E9958", "#8F7A54", "#84948C", "#2AA89A", "#2D6E4E"
+			elseif index <= 9 then
+				floorHex, pathHex, wallHex, waterHex, mountainHex =
+					"#D9B468", "#B87A4B", "#B59876", "#3AB4D8", "#B86B43"
+			elseif index <= 12 then
+				floorHex, pathHex, wallHex, waterHex, mountainHex =
+					"#4A4348", "#6E5852", "#5C545E", "#F06424", "#4A3432"
+			else
+				floorHex, pathHex, wallHex, waterHex, mountainHex =
+					"#DCE8F5", "#9EC2E0", "#B2C6DB", "#60B4F0", "#8BAAC8"
+			end
+			assert.equal(floorCfg.floorColorHex, floorHex)
+			assert.equal(floorCfg.pathAccentColorHex, pathHex)
+			assert.equal(floorCfg.wallColorHex, wallHex)
+			assert.equal(floorCfg.waterColorHex, waterHex)
+			assert.equal(floorCfg.mountainColorHex, mountainHex)
+			assert.equal(floorCfg.layoutVariant, variants[index])
 		end
 
 		local floor1 = data.floorList[1]
@@ -188,6 +228,9 @@ return function(t: any)
 					UnlockHunterLv = "1",
 					OriginY = "-123",
 					EntryMode = "개인용",
+					FloorColorHex = "nope",
+					PathAccentColorHex = "",
+					LayoutVariant = "Sideways",
 					BossArenaDiameter = "80",
 					PortalToBossDist = "40",
 					MaxPlayers = "4",
@@ -299,6 +342,14 @@ return function(t: any)
 		assert.equal(data.floorList[1].entryMode, "Solo")
 		assert.equal(data.floorList[1].bossArenaDiameter, 80)
 		assert.equal(data.floorList[1].portalToBossDist, 40)
+		assert.equal(data.floorList[1].layoutVariant, "Classic")
+		assert.equal(data.floorList[1].floorColorHex, "#49BA4E")
+		assert.equal(data.floorList[1].pathAccentColorHex, "#C79B68")
+		assert.equal(data.floorList[1].wallColorHex, "#A9B4C2")
+		assert.equal(data.floorList[1].waterColorHex, "#38C6F4")
+		assert.equal(data.floorList[1].mountainColorHex, "#3EA654")
+		assert.equal(data.floorList[2].layoutVariant, "Classic")
+		assert.equal(data.floorList[2].floorColorHex, "#49BA4E")
 		assert.equal(#data.floorList[1].mobPool, 0)
 		assert.equal(#data.floorList[1].lanePacks, 0)
 		assert.equal(#data.floorList[1].sideFeatures, 0)

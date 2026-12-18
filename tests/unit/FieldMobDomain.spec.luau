@@ -4,6 +4,7 @@ local fs = require("@lune/fs")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
+local LegoTerrainRules = require("../../src/ReplicatedStorage/Shared/Rules/LegoTerrainRules")
 local MobMotionCodec = require("../../src/ReplicatedStorage/Shared/Util/MobMotionCodec")
 local FieldMobDomain = require("../../src/ServerScriptService/Server/Domain/FieldMobDomain")
 
@@ -1165,5 +1166,66 @@ return function(t: any)
 		end
 		assert.truthy(hitElite)
 		assert.truthy(hitNormal)
+	end)
+
+	t.test("pack homes and chase steps stay off the water canals", function()
+		local layout =
+			DungeonLayoutRules.computeFloorLayout(sheetFloor.floor, sheetFloor.originY, data.dungeonSizeStuds, {
+				bossArenaDiameter = sheetFloor.bossArenaDiameter,
+				portalToBossDist = sheetFloor.portalToBossDist,
+			})
+		local map = LegoTerrainRules.computeDungeonWalkableMap(layout, sheetFloor.layoutVariant)
+		local swarm = FieldMobDomain.createFloorSwarm(sheetFloor, data)
+		local players = {}
+		for _, pack in swarm.packs do
+			assert.truthy(LegoTerrainRules.isWalkablePoint(pack.anchorX, pack.anchorZ, map, 2.5))
+			assert.falsy(DungeonLayoutRules.isInsideBossArena(pack.anchorX, pack.anchorZ, layout))
+			table.insert(players, {
+				userId = pack.packId,
+				x = pack.anchorX,
+				z = pack.anchorZ,
+				alive = true,
+			})
+		end
+		local stepped = FieldMobDomain.stepSwarm(swarm, sheetFloor, data, players, 1, 0.2, zeroRng)
+		assert.truthy(#stepped.mobs > 0)
+		for _, mob in stepped.mobs do
+			assert.truthy(LegoTerrainRules.isWalkablePoint(mob.homeX, mob.homeZ, map, 2.5))
+			assert.truthy(LegoTerrainRules.isWalkablePoint(mob.x, mob.z, map, 2.0))
+		end
+
+		local leftInner = 0
+		local centerEdge = 0
+		for _, block in map.rects do
+			if block.kind == "LeftLane" then
+				leftInner = block.maxX
+			elseif block.kind == "CenterLane" and (centerEdge == 0 or block.minX < centerEdge) then
+				centerEdge = block.minX
+			end
+		end
+		local canalX = (leftInner + centerEdge) * 0.5
+		local canalZ = 100
+		assert.falsy(LegoTerrainRules.isWalkablePoint(canalX, canalZ, map))
+		local probe = stepped.mobs[1]
+		probe.x = canalX
+		probe.z = canalZ
+		probe.state = "Chase"
+		local owner = players[1]
+		local pulled = FieldMobDomain.stepSwarm(stepped, sheetFloor, data, { owner }, 2, 0, zeroRng)
+		local moved = findMob(pulled, probe.mobId)
+		assert.truthy(LegoTerrainRules.isWalkablePoint(moved.x, moved.z, map, 2.0))
+		assert.falsy(LegoTerrainRules.isWalkablePoint(canalX, canalZ, map))
+
+		local current = pulled
+		for _step = 1, 12 do
+			current = FieldMobDomain.stepSwarm(current, sheetFloor, data, {
+				{ userId = 99, x = canalX, z = canalZ, alive = true },
+			}, 3 + _step, 0.5, zeroRng)
+			for _, mob in current.mobs do
+				if mob.alive then
+					assert.truthy(LegoTerrainRules.isWalkablePoint(mob.x, mob.z, map, 2.0))
+				end
+			end
+		end
 	end)
 end

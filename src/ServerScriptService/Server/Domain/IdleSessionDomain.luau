@@ -364,6 +364,10 @@ function IdleSessionDomain.cloneProfile(profile: DataConfig.PlayerProfile): Data
 		settings = copySettings(profile.settings),
 		carryingCage = copyCarryingCage(profile.carryingCage),
 		cageInventory = copyCageInventory(profile.cageInventory),
+		tutorialCompleted = if profile.tutorialCompleted == true
+			then true
+			elseif profile.tutorialCompleted == false then false
+			else nil,
 	}
 end
 

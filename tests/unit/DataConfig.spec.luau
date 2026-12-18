@@ -306,4 +306,52 @@ return function(t: any)
 		assert.equal(DataConfig.ensureStarterWeapon(dangling), dangling)
 		assert.equal(#dangling.weapons, 0)
 	end)
+
+	t.test("tutorialCompleted stays optional on schema v5 and tracks who still needs the arena", function()
+		assert.equal(DataConfig.default.schemaVersion, 5)
+		assert.equal(DataConfig.default.tutorialCompleted, false)
+		assert.equal(DataConfig.isTutorialCompleted(DataConfig.default), false)
+		assert.truthy(DataConfig.check(DataConfig.default))
+
+		local fresh = freshProfile()
+		fresh.tutorialCompleted = nil
+		assert.truthy(DataConfig.check(fresh))
+		assert.equal(DataConfig.isTutorialCompleted(fresh), false)
+
+		fresh.tutorialCompleted = false
+		assert.truthy(DataConfig.check(fresh))
+		assert.equal(DataConfig.isTutorialCompleted(fresh), false)
+
+		fresh.tutorialCompleted = true
+		assert.truthy(DataConfig.check(fresh))
+		assert.equal(DataConfig.isTutorialCompleted(fresh), true)
+
+		fresh.tutorialCompleted = nil
+		fresh.highestBossId = 1
+		assert.equal(DataConfig.isTutorialCompleted(fresh), true)
+		fresh.highestBossId = 0
+		fresh.penMonsters = { { uid = "beast", monsterId = 101, gradeId = 1 } }
+		assert.equal(DataConfig.isTutorialCompleted(fresh), true)
+		fresh.penMonsters = {}
+		fresh.penEggs = {
+			{ uid = "cage", eggId = 503, placedAt = 1, hatchReadyAt = 2 },
+		}
+		assert.equal(DataConfig.isTutorialCompleted(fresh), true)
+		fresh.penEggs = {}
+		fresh.carryingCage = { uid = "carry", eggId = 503, acquiredAt = 1, sourceFloor = 1 }
+		assert.equal(DataConfig.isTutorialCompleted(fresh), true)
+
+		for _, invalid in { 0, "yes", {} } do
+			local rejected = freshProfile()
+			rejected.tutorialCompleted = invalid
+			assert.falsy(DataConfig.check(rejected))
+		end
+
+		local legacy = freshProfile()
+		legacy.schemaVersion = 1
+		legacy.tutorialCompleted = nil
+		local migrated = migrateV4(DataConfig.migrations[1].migrate(legacy))
+		assert.equal(migrated.schemaVersion, 5)
+		assert.truthy(DataConfig.check(migrated))
+	end)
 end

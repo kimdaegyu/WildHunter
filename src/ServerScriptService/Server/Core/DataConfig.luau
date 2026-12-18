@@ -12,6 +12,9 @@ local loadModule = require :: any
 local EquipmentAffixRules = if script
 	then require((script.Parent.Parent.Parent.Parent :: any).ReplicatedStorage.Shared.Rules.EquipmentAffixRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/EquipmentAffixRules")
+local TutorialRules = if script
+	then require((script.Parent.Parent.Parent.Parent :: any).ReplicatedStorage.Shared.Rules.TutorialRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/TutorialRules")
 
 local CURRENCY_MAX = 1e250
 local MAX_AFFIXES = 8
@@ -128,6 +131,7 @@ export type PlayerProfile = {
 	settings: ProfileSettings?,
 	carryingCage: ProfileCarriedCage?,
 	cageInventory: { ProfileStoredCage },
+	tutorialCompleted: boolean?,
 }
 
 local WEAPON_TYPES = { "Greatsword", "Hammer", "DualBlades", "Staff" }
@@ -433,6 +437,17 @@ end
 
 local function isOptionalString(value: any): boolean
 	return value == nil or type(value) == "string"
+end
+
+local function isOptionalBoolean(value: any): boolean
+	return value == nil or type(value) == "boolean"
+end
+
+local function listCount(value: any): number
+	if type(value) ~= "table" then
+		return 0
+	end
+	return #value
 end
 
 local function copyNumber(value: any, fallback: number): number
@@ -866,6 +881,7 @@ local DataConfig = {
 		settings = nil,
 		carryingCage = nil,
 		cageInventory = {},
+		tutorialCompleted = false,
 	} :: PlayerProfile,
 	check = function(value: any): (boolean, any)
 		if type(value) ~= "table" then
@@ -897,6 +913,7 @@ local DataConfig = {
 			and isOptionalSettings(value.settings)
 			and isCarriedCage(value.carryingCage)
 			and isEntryList(value.cageInventory, isStoredCage)
+			and isOptionalBoolean(value.tutorialCompleted)
 		return valid, value
 	end,
 	migrations = {
@@ -925,6 +942,16 @@ end
 
 function DataConfig.ensureStarterWeapon(profile: PlayerProfile): PlayerProfile
 	return ensureStarterWeapon(profile)
+end
+
+function DataConfig.isTutorialCompleted(profile: PlayerProfile): boolean
+	return not TutorialRules.shouldEnterTutorial(
+		profile.tutorialCompleted,
+		profile.highestBossId,
+		listCount(profile.penMonsters),
+		listCount(profile.penEggs),
+		profile.carryingCage ~= nil
+	)
 end
 
 return DataConfig

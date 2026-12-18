@@ -25,6 +25,9 @@ local DungeonTableLoader = if configFolder
 local BossCutsceneRules = if rulesFolder
 	then require(rulesFolder.BossCutsceneRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossCutsceneRules")
+local TutorialRules = if rulesFolder
+	then require(rulesFolder.TutorialRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/TutorialRules")
 
 local DungeonRuntimeDomain = {}
 
@@ -43,6 +46,7 @@ export type FloorRuntimeState = {
 	bossIntroFreezeUntil: number?,
 	threatByUserId: { [number]: number },
 	patternCooldownUntil: { [number]: number },
+	isTutorial: boolean?,
 }
 
 export type DungeonWorldState = {
@@ -266,6 +270,7 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		bossIntroFreezeUntil = floorState.bossIntroFreezeUntil,
 		threatByUserId = copyThreat(floorState.threatByUserId),
 		patternCooldownUntil = copyThreat(floorState.patternCooldownUntil),
+		isTutorial = if floorState.isTutorial == true then true else nil,
 	}
 end
 
@@ -630,6 +635,50 @@ function DungeonRuntimeDomain.createInstance(
 	nextWorld.floors[userId] = runtime
 	nextWorld.memberOwner[userId] = userId
 	nextWorld.playerFloor[userId] = floorNumber
+	return true, nextWorld
+end
+
+function DungeonRuntimeDomain.createTutorialInstance(
+	world: DungeonWorldState,
+	data: DungeonTableLoader.LoadedDungeonData,
+	userId: number,
+	slotIndex: number,
+	now: number
+): (boolean, DungeonWorldState | string)
+	local floorCfg = data.floorsByNumber[1]
+	if floorCfg == nil then
+		return false, "InvalidFloor"
+	end
+	local originY = DungeonLayoutRules.originYForSlot(slotIndex)
+	if originY == nil then
+		return false, "InvalidSlot"
+	end
+	if world.memberOwner[userId] ~= nil or world.floors[userId] ~= nil then
+		return false, "AlreadyInDungeon"
+	end
+
+	local nextWorld = copyWorld(world)
+	local runtime = makeRuntime(data, floorCfg, userId, originY, "Solo", 1)
+	runtime.isTutorial = true
+	local joined = DungeonSessionRules.joinDungeon(runtime.session, userId, now, floorCfg.hpMults)
+	if type(joined) == "string" then
+		return false, joined
+	end
+	runtime.session = joined
+	local monster = data.monstersById[floorCfg.bossMonsterId]
+	local baseHp = if monster ~= nil then monster.baseHp else 1
+	local scaledHp = math.max(1, math.floor(baseHp * TutorialRules.BOSS_HP_MULT))
+	runtime.session.bossScaling.baseMaxHp = scaledHp
+	runtime.session.bossScaling.maxHp = scaledHp
+	runtime.session.bossScaling.currentHp = scaledHp
+	runtime.session.fieldMobScaling.baseMaxHp = 0
+	runtime.session.fieldMobScaling.maxHp = 0
+	runtime.session.fieldMobScaling.currentHp = 0
+	runtime.boss = freshBoss(data, floorCfg.bossMonsterId, scaledHp)
+	runtime.boss.phase = "Idle"
+	nextWorld.floors[userId] = runtime
+	nextWorld.memberOwner[userId] = userId
+	nextWorld.playerFloor[userId] = floorCfg.floor
 	return true, nextWorld
 end
 

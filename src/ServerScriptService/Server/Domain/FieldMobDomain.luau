@@ -11,6 +11,9 @@ local utilFolder = if gameRoot then gameRoot.ReplicatedStorage.Shared.Util else 
 local DungeonLayoutRules = if rulesFolder
 	then require(rulesFolder.DungeonLayoutRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
+local LegoTerrainRules = if rulesFolder
+	then require(rulesFolder.LegoTerrainRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/LegoTerrainRules")
 local BigNumberRules = if rulesFolder
 	then require(rulesFolder.BigNumberRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BigNumberRules")
@@ -493,6 +496,13 @@ end
 
 local HOME_SNAP = 0.25
 local MIN_HOME_GAP = 4.5
+local SPAWN_WALK_MARGIN = 2.5
+local MOVE_WALK_MARGIN = 2.0
+local f32Scratch = buffer.create(4)
+local function snapF32(value: number): number
+	buffer.writef32(f32Scratch, 0, value)
+	return buffer.readf32(f32Scratch, 0)
+end
 
 local function snapHome(value: number): number
 	return math.floor(value / HOME_SNAP + 0.5) * HOME_SNAP
@@ -1160,6 +1170,19 @@ local function makeMob(
 	}
 end
 
+local anchorClear: (x: number, z: number, layout: DungeonLayoutRules.FloorLayout) -> boolean
+local walkableMapFor: (
+	floorCfg: DungeonTableLoader.FloorConfig,
+	layout: DungeonLayoutRules.FloorLayout
+) -> LegoTerrainRules.DungeonWalkableMap
+local clampLanePoint: (
+	x: number,
+	z: number,
+	map: LegoTerrainRules.DungeonWalkableMap,
+	layout: DungeonLayoutRules.FloorLayout,
+	lane: string?
+) -> (number, number)
+
 local function spawnFromPool(
 	floorCfg: DungeonTableLoader.FloorConfig,
 	data: DungeonTableLoader.LoadedDungeonData,
@@ -1178,12 +1201,54 @@ local function spawnFromPool(
 
 	local homes = collectPackHomes(layout, #monsterIds)
 	local homeCount = #homes
+	local map = walkableMapFor(floorCfg, layout)
+	local placed: { { x: number, z: number } } = {}
+	local gapLimit = (MIN_HOME_GAP - 0.05) * (MIN_HOME_GAP - 0.05)
+	local function farEnough(x: number, z: number): boolean
+		for _, home in placed do
+			local dx = home.x - x
+			local dz = home.z - z
+			if dx * dx + dz * dz < gapLimit then
+				return false
+			end
+		end
+		return true
+	end
+	local function onPoolLand(px: number, pz: number): boolean
+		return LegoTerrainRules.isWalkablePoint(px, pz, map, SPAWN_WALK_MARGIN)
+			and DungeonLayoutRules.isInFieldHuntZone(px, pz, layout)
+			and not DungeonLayoutRules.isSafeFromFieldMobs(px, pz, layout)
+	end
+	local function settleHome(x: number, z: number): (number, number)
+		local cx, cz = clampLanePoint(x, z, map, layout, nil)
+		if onPoolLand(cx, cz) and farEnough(cx, cz) then
+			return cx, cz
+		end
+		for radius = 5, 80, 5 do
+			for step = 0, 15 do
+				local angle = (step / 16) * math.pi * 2
+				local sx = x + math.cos(angle) * radius
+				local sz = z + math.sin(angle) * radius
+				local qx, qz = snapF32(sx), snapF32(sz)
+				if onPoolLand(qx, qz) and farEnough(qx, qz) then
+					return qx, qz
+				end
+				local wx, wz = clampLanePoint(sx, sz, map, layout, nil)
+				if onPoolLand(wx, wz) and farEnough(wx, wz) then
+					return wx, wz
+				end
+			end
+		end
+		return cx, cz
+	end
 	local mobs: { FieldMobState } = {}
 	for index, monsterId in monsterIds do
 		local monster = data.monstersById[monsterId]
 		local home = if homeCount > 0 then homes[((index - 1) % homeCount) + 1] else { x = 0, z = 0 }
+		local homeX, homeZ = settleHome(home.x, home.z)
+		table.insert(placed, { x = homeX, z = homeZ })
 		if monster ~= nil then
-			table.insert(mobs, makeMob(index, monster, home.x, home.z, floorCfg.originY, 1))
+			table.insert(mobs, makeMob(index, monster, homeX, homeZ, floorCfg.originY, 1))
 		end
 	end
 
@@ -1232,11 +1297,150 @@ local function packHasElite(
 	return false
 end
 
-local function anchorClear(x: number, z: number, layout: DungeonLayoutRules.FloorLayout): boolean
+function anchorClear(x: number, z: number, layout: DungeonLayoutRules.FloorLayout): boolean
 	if DungeonLayoutRules.isInsideBossArena(x, z, layout) then
 		return false
 	end
 	return not DungeonLayoutRules.isNearBossDoorway(x, z, layout, 10)
+end
+
+function walkableMapFor(
+	floorCfg: DungeonTableLoader.FloorConfig,
+	layout: DungeonLayoutRules.FloorLayout
+): LegoTerrainRules.DungeonWalkableMap
+	return LegoTerrainRules.computeDungeonWalkableMap(layout, floorCfg.layoutVariant, false)
+end
+
+local function preferredLaneKinds(lane: string): { string }
+	if lane == "Left" then
+		return { "LeftLane", "Bridge", "StartPlaza" }
+	elseif lane == "Right" then
+		return { "RightLane", "Bridge", "StartPlaza" }
+	end
+	return { "CenterLane", "Bridge", "StartPlaza" }
+end
+
+local function projectToKinds(
+	x: number,
+	z: number,
+	map: LegoTerrainRules.DungeonWalkableMap,
+	kinds: { string },
+	margin: number
+): (number?, number?)
+	local bestX: number? = nil
+	local bestZ: number? = nil
+	local bestDist = math.huge
+	for _, block in map.rects do
+		local matched = false
+		for _, kind in kinds do
+			if block.kind == kind then
+				matched = true
+				break
+			end
+		end
+		if matched then
+			local minX = block.minX + margin
+			local maxX = block.maxX - margin
+			local minZ = block.minZ + margin
+			local maxZ = block.maxZ - margin
+			if minX <= maxX and minZ <= maxZ then
+				local cx = math.clamp(x, minX, maxX)
+				local cz = math.clamp(z, minZ, maxZ)
+				local dx = cx - x
+				local dz = cz - z
+				local dist = dx * dx + dz * dz
+				if dist < bestDist then
+					bestDist = dist
+					bestX = cx
+					bestZ = cz
+				end
+			end
+		end
+	end
+	return bestX, bestZ
+end
+
+function clampLanePoint(
+	x: number,
+	z: number,
+	map: LegoTerrainRules.DungeonWalkableMap,
+	layout: DungeonLayoutRules.FloorLayout,
+	lane: string?
+): (number, number)
+	local function acceptable(px: number, pz: number, legacy: boolean): boolean
+		if not LegoTerrainRules.isWalkablePoint(px, pz, map, SPAWN_WALK_MARGIN) then
+			return false
+		end
+		if not anchorClear(px, pz, layout) then
+			return false
+		end
+		if legacy and not isLegacyHome(px, pz, layout) then
+			return false
+		end
+		return true
+	end
+	local legacy = lane == nil
+	if acceptable(x, z, legacy) then
+		return x, z
+	end
+	if lane ~= nil then
+		local px, pz = projectToKinds(x, z, map, preferredLaneKinds(lane), SPAWN_WALK_MARGIN)
+		if px ~= nil and pz ~= nil and acceptable(px, pz, false) then
+			return snapF32(px), snapF32(pz)
+		end
+	end
+	local cx, cz = LegoTerrainRules.clampToWalkable(x, z, map, SPAWN_WALK_MARGIN)
+	if acceptable(cx, cz, legacy) then
+		return snapF32(cx), snapF32(cz)
+	end
+	for radius = 4, 48, 4 do
+		for step = 0, 11 do
+			local angle = (step / 12) * math.pi * 2
+			local sx = x + math.cos(angle) * radius
+			local sz = z + math.sin(angle) * radius
+			local wx, wz = LegoTerrainRules.clampToWalkable(sx, sz, map, SPAWN_WALK_MARGIN)
+			if acceptable(wx, wz, legacy) then
+				return snapF32(wx), snapF32(wz)
+			end
+		end
+	end
+	if LegoTerrainRules.isWalkablePoint(cx, cz, map, SPAWN_WALK_MARGIN) then
+		return snapF32(cx), snapF32(cz)
+	end
+	return x, z
+end
+
+local function clampMobToLand(
+	mob: FieldMobState,
+	map: LegoTerrainRules.DungeonWalkableMap,
+	layout: DungeonLayoutRules.FloorLayout
+)
+	if LegoTerrainRules.isWalkablePoint(mob.x, mob.z, map, MOVE_WALK_MARGIN) then
+		return
+	end
+	local cx, cz = LegoTerrainRules.clampToWalkable(mob.x, mob.z, map, MOVE_WALK_MARGIN)
+	if DungeonLayoutRules.isInsideBossArena(cx, cz, layout) then
+		local center = layout.bossArenaCenter
+		local minDist = layout.bossArenaRadius + ARENA_EXCLUSION_PADDING
+		local dx = mob.x - center.x
+		local dz = mob.z - center.z
+		local dist = math.sqrt(dx * dx + dz * dz)
+		if dist <= 1e-8 then
+			dx = 0
+			dz = 1
+			dist = 1
+		end
+		local pushedX = center.x + (dx / dist) * minDist
+		local pushedZ = center.z + (dz / dist) * minDist
+		cx, cz = LegoTerrainRules.clampToWalkable(pushedX, pushedZ, map, MOVE_WALK_MARGIN)
+	end
+	if
+		LegoTerrainRules.isWalkablePoint(cx, cz, map, MOVE_WALK_MARGIN)
+		and not DungeonLayoutRules.isInsideBossArena(cx, cz, layout)
+	then
+		mob.x = cx
+		mob.z = cz
+	end
 end
 
 local function resolveAnchor(
@@ -1277,6 +1481,7 @@ local function createLazySwarm(
 	data: DungeonTableLoader.LoadedDungeonData
 ): FloorMobSwarmState
 	local layout = layoutForFloor(floorCfg, data)
+	local map = walkableMapFor(floorCfg, layout)
 	local specs = floorCfg.lanePacks
 	local laneCount: { [string]: number } = {
 		Center = 0,
@@ -1296,6 +1501,7 @@ local function createLazySwarm(
 			lateral = if spec.order % 2 == 1 then PACK_LATERAL_STUDS else -PACK_LATERAL_STUDS
 		end
 		local anchorX, anchorZ = resolveAnchor(layout, spec.lane, resolvedPathT(spec, total), lateral)
+		anchorX, anchorZ = clampLanePoint(anchorX, anchorZ, map, layout, spec.lane)
 		local spawns: { DungeonTableLoader.MobSpawnEntry } = {}
 		for _, entry in spec.spawns do
 			table.insert(spawns, {
@@ -1396,7 +1602,8 @@ local function materializePack(
 	swarm: FloorMobSwarmState,
 	floorCfg: DungeonTableLoader.FloorConfig,
 	data: DungeonTableLoader.LoadedDungeonData,
-	layout: DungeonLayoutRules.FloorLayout
+	layout: DungeonLayoutRules.FloorLayout,
+	map: LegoTerrainRules.DungeonWalkableMap
 )
 	local total = 0
 	for _, entry in pack.spawns do
@@ -1416,9 +1623,10 @@ local function materializePack(
 			for _spawn = 1, count do
 				slot += 1
 				local home = placePackMob(pack.anchorX, pack.anchorZ, slot, total, layout, radius)
+				local homeX, homeZ = clampLanePoint(home.x, home.z, map, layout, pack.lane)
 				local mobId = swarm.nextMobId
 				swarm.nextMobId = mobId + 1
-				table.insert(swarm.mobs, makeMob(mobId, monster, home.x, home.z, floorCfg.originY, swarm.hpMultiplier))
+				table.insert(swarm.mobs, makeMob(mobId, monster, homeX, homeZ, floorCfg.originY, swarm.hpMultiplier))
 				table.insert(pack.mobIds, mobId)
 			end
 		end
@@ -1433,11 +1641,12 @@ local function updatePackLifecycles(
 	floorCfg: DungeonTableLoader.FloorConfig,
 	data: DungeonTableLoader.LoadedDungeonData,
 	players: { FieldPlayerInput },
-	layout: DungeonLayoutRules.FloorLayout
+	layout: DungeonLayoutRules.FloorLayout,
+	map: LegoTerrainRules.DungeonWalkableMap
 )
 	for _, pack in swarm.packs do
 		if pack.lifecycle == "Pending" and anyPlayerWithin(players, pack.anchorX, pack.anchorZ, pack.triggerRadius) then
-			materializePack(pack, swarm, floorCfg, data, layout)
+			materializePack(pack, swarm, floorCfg, data, layout, map)
 		end
 		if pack.lifecycle == "Active" then
 			local indexed = mobById(swarm.mobs)
@@ -1562,10 +1771,11 @@ function FieldMobDomain.stepSwarm(
 ): (FloorMobSwarmState, { MobAttackEvent }, { MobProjectileEvent })
 	local stepDt = if isFinite(dt) then math.clamp(dt, 0, 0.5) else 0
 	local layout = layoutForFloor(floorCfg, data)
+	local map = walkableMapFor(floorCfg, layout)
 	local nextSwarm = copySwarm(swarm)
 	local attacks: { MobAttackEvent } = {}
 	local projectileEvents: { MobProjectileEvent } = {}
-	updatePackLifecycles(nextSwarm, floorCfg, data, players, layout)
+	updatePackLifecycles(nextSwarm, floorCfg, data, players, layout, map)
 	local sleeping = sleepingMobIds(nextSwarm)
 
 	for _, mob in nextSwarm.mobs do
@@ -1686,6 +1896,7 @@ function FieldMobDomain.stepSwarm(
 	for _, mob in nextSwarm.mobs do
 		if mob.alive and sleeping[mob.mobId] ~= true then
 			clampAliveMob(mob, layout)
+			clampMobToLand(mob, map, layout)
 		end
 	end
 	stepProjectiles(nextSwarm, players, layout, now, stepDt, attacks, projectileEvents)

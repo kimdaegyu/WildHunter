@@ -8,6 +8,10 @@ local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules
 
 local TerrainFloorProbe = {}
 
+local LOBBY_MAP_NAME = "WildHunterLobbyMap"
+local DUNGEON_FOLDER_NAME = "WildHunterDungeons"
+local AUTHORED_FLOOR_ATTRIBUTE = "AuthoredLegoFloorY"
+
 local SAMPLE_POINTS = {
 	{ x = 0, z = 0 },
 	{ x = -120, z = 0 },
@@ -21,7 +25,39 @@ local function snapVoxel(value: number): number
 	return math.floor(value / voxel) * voxel
 end
 
+local function isFinite(value: number): boolean
+	return value == value and value > -math.huge and value < math.huge
+end
+
+local function childHasAuthoredFloor(parent: Instance, originY: number): boolean
+	for _, child in parent:GetChildren() do
+		local attrY = child:GetAttribute(AUTHORED_FLOOR_ATTRIBUTE)
+		if type(attrY) == "number" and isFinite(attrY) and math.abs(attrY - originY) <= 1 then
+			return true
+		end
+	end
+	return false
+end
+
+function TerrainFloorProbe.hasLegoLobbyMap(): boolean
+	return Workspace:FindFirstChild(LOBBY_MAP_NAME) ~= nil
+end
+
 function TerrainFloorProbe.hasFloorAt(originY: number): boolean
+	if type(originY) ~= "number" or not isFinite(originY) then
+		originY = 0
+	end
+	if math.abs(originY) <= 1 and Workspace:FindFirstChild(LOBBY_MAP_NAME) ~= nil then
+		return true
+	end
+	if childHasAuthoredFloor(Workspace, originY) then
+		return true
+	end
+	local dungeons = Workspace:FindFirstChild(DUNGEON_FOLDER_NAME)
+	if dungeons ~= nil and childHasAuthoredFloor(dungeons, originY) then
+		return true
+	end
+
 	local terrain = Workspace.Terrain
 	local voxel = EnvironmentRules.TERRAIN_VOXEL_SIZE
 	local topY = EnvironmentRules.computeTerrainSlabBox(originY).topY

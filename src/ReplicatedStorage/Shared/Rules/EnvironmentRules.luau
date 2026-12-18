@@ -83,10 +83,10 @@ EnvironmentRules.DUNGEON_FLOOR_LAYERS = {
 	bossArenaThickness = 0.04,
 	safePadTopOffset = 0.12,
 	safePadThickness = 0.04,
-	-- Clearance above the walk surface so neon markers are not buried in Smooth Terrain.
-	telegraphBaseTopOffset = 0.65,
+	-- Flush with the flat Lego walk plane. The old 0.65/0.95 offsets floated above Smooth Terrain.
+	telegraphBaseTopOffset = 0.12,
 	telegraphBaseThickness = 0.18,
-	telegraphFillTopOffset = 0.95,
+	telegraphFillTopOffset = 0.18,
 	telegraphFillThickness = 0.18,
 }
 

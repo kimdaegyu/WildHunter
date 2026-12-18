@@ -58,3 +58,5 @@ DummyAutoMasteryTickSec,1,number,Fixed interval in seconds for silent Mastery ac
 LobbyDummySignHeightY,12.5,number,Center height in studs of DummyUpgradeSign above PlotGround (board height 4.0 -> bottom at Y=10.5)
 DummyAutoAttackAnimSpeedMult,2,number,Animation playback speed multiplier during Training Dummy auto-training
 CageHatchCutsceneDurationSec,2.25,number,"Total duration in seconds of the Capture Cage hatch cutscene (UI hide, camera move, wobble, pop reveal, return)"
+LegoStudTextureId,rbxassetid://76344608851675,string,2x2 alternating Lego stud checkerboard texture URI
+CartoonWaterTextureId,rbxassetid://112673744194176,string,Seamless stylized cartoon water ripple texture URI
