@@ -17,7 +17,7 @@ from mathutils import Vector, Matrix, Euler
 OUT_DIR = r"d:\WildHunter\assets\meshes\env"
 PREVIEW_DIR = r"C:\Users\user\.gemini\antigravity\brain\61dded08-5f98-4798-8e6e-71725ac3fd28\scratch"
 os.makedirs(OUT_DIR, exist_ok=True)
-os.makedirs(PREVIEW_DIR, exist_ok=True)
+
 
 
 # ---------------------------------------------------------------------------
@@ -1159,6 +1159,7 @@ def render_props_showcase():
 
 
 def main():
+    os.makedirs(PREVIEW_DIR, exist_ok=True)
     print("=== WildHunter Low-Poly 3D Environment Pack Generation ===")
 
     # 1. 500x500 Mountain Ring (Lobby & B1F-B15F Dungeons) + previews

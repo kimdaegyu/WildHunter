@@ -139,7 +139,8 @@ local function buildPlaza(map: Model)
 
 	local preview = Instance.new("Model")
 	preview.Name = "PortalPreview"
-	place(preview, "Env_PortalAltar", CFrame.identity)
+	local fountain = env:FindFirstChild("Env_Lobby_BluePortalFountain")
+	place(preview, if fountain and fountain:IsA("Model") then fountain.Name else "Env_PortalAltar", CFrame.identity)
 	local pit = makeBlock(
 		preview,
 		"PortalPit",
@@ -255,6 +256,7 @@ map:AddTag("WildHunterEnvironment")
 buildGrass(map)
 buildPlaza(map)
 buildPaths(map)
+place(map, "Env_Lobby_GuildPavilion", CFrame.new(0, spec.grassTopY, -236), true)
 buildWater(map)
 place(map, "LowPoly_MountainRing_500", CFrame.identity)
 local sides = {}

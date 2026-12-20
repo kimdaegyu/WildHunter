@@ -1928,10 +1928,20 @@ function Present.buildLegoIsland(
 		BoulderA = "Env_BoulderCluster_A",
 		BoulderB = "Env_BoulderCluster_B",
 	}
-	for _, prop in LegoTerrainRules.computeDungeonPropPlacements(layout, map) do
+	local crown = LegoTerrainRules.crownPosition(layout.floor, map)
+	if crown then
 		Present.placeEnvironment(
 			model,
-			names[prop.kind],
+			"Env_B15_PomeranianCrownMonument",
+			CFrame.new(crown.x, crown.y, crown.z),
+			palette
+		)
+	end
+	for _, prop in LegoTerrainRules.computeDungeonPropPlacements(layout, map, palette.biome) do
+		local prefab = prop.prefab
+		Present.placeEnvironment(
+			model,
+			if prefab and Present.environmentSource(prefab) then prefab else names[prop.kind],
 			CFrame.new(prop.x, prop.y, prop.z) * CFrame.Angles(0, prop.yawRad, 0),
 			palette,
 			prop.scale
@@ -1973,6 +1983,26 @@ function Present.buildLegoIsland(
 	end
 	Present.placeGymRacks(model, layout, palette)
 	Present.placeArenaLandmarks(model, layout, palette)
+
+	-- One top decal across all slabs. Parent to scenery for floor teardown.
+	local rune = LegoTerrainRules.arenaRune(palette.biome, originY, map.bossArenaRadius)
+	if rune then
+		local carrier = makePart(
+			"ArenaRune",
+			Vector3.new(rune.size, 0.1, rune.size),
+			CFrame.new(map.bossArenaCenterX, rune.topY - 0.05, map.bossArenaCenterZ) * CFrame.Angles(0, math.pi, 0),
+			Color3.new(1, 1, 1),
+			model,
+			false
+		)
+		carrier.Transparency = 1
+		carrier.CastShadow = false
+		local decal = Instance.new("Decal")
+		decal.Face = Enum.NormalId.Top
+		decal.Texture = rune.texture
+		decal.Transparency = rune.transparency
+		decal.Parent = carrier
+	end
 
 	local shape = layout.bossArenaShape or "Circle"
 	if shape == "Circle" then

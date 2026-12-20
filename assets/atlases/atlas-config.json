@@ -63,6 +63,23 @@
       "grid": 8,
       "padding": 4,
       "optional": false
+    },
+    {
+      "name": "GymMotifs",
+      "staticIds": [
+        7,
+        8,
+        9,
+        10
+      ],
+      "sourceDir": "assets/atlases/GymMotifs/source",
+      "outputDir": "assets/atlases/GymMotifs/pages",
+      "slotsLuau": "src/ReplicatedStorage/Core/Atlases/GymMotifsSlots.luau",
+      "pagesLuau": "src/ReplicatedStorage/Core/Atlases/GymMotifsPages.luau",
+      "cellSize": 128,
+      "grid": 8,
+      "padding": 4,
+      "optional": false
     }
   ]
 }

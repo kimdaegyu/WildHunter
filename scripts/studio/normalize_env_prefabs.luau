@@ -116,6 +116,55 @@ local function configure(mesh: MeshPart, style: Style, ring: boolean)
 	end
 end
 
+-- Batch 4/5 GLBs use WHnn_RRGGBB[Material] on both object and mesh.
+-- Validate all present imports before modifying any existing prefab.
+local landmarks = {
+	Env_Mire_Props = { count = 9, height = 12.3 },
+	Env_Canyon_Props = { count = 7, height = 15.85 },
+	Env_Volcanic_Props = { count = 4, height = 16.1966 },
+	Env_Frost_Props = { count = 6, height = 18.3154 },
+	Env_Lobby_BluePortalFountain = { count = 6, height = 9.7004 },
+	Env_Lobby_GuildPavilion = { count = 8, height = 27.55 },
+	Env_B15_PomeranianCrownMonument = { count = 11, height = 28.8 },
+}
+local finishes: { [string]: Enum.Material } =
+	{ [""] = mat.SmoothPlastic, Neon = mat.Neon, Metal = mat.Metal, Ice = mat.Ice }
+local landmarkPlans = {}
+for name, spec in landmarks do
+	local root = env:FindFirstChild(name)
+	if not root then
+		continue
+	end
+	assert(root:IsA("Model"), "Import with Single Mesh OFF: " .. name)
+	local meshes: { [MeshPart]: Style } = {}
+	local seen: { [number]: boolean } = {}
+	local count = 0
+	for _, mesh in root:GetDescendants() do
+		if mesh:IsA("MeshPart") then
+			local node: Instance? = mesh
+			local tag = ""
+			while node and node ~= root do
+				tag = string.match(node.Name, "WH%d%d_%x%x%x%x%x%x%a*") or ""
+				if tag ~= "" then
+					break
+				end
+				node = node.Parent
+			end
+			local index = tonumber(string.sub(tag, 3, 4))
+			assert(index and index >= 1 and index <= spec.count and not seen[index], mesh:GetFullName())
+			assert(string.match(mesh.MeshId, "^rbxassetid://[1-9]%d*$"), "Import with Upload ON: " .. name)
+			seen[index] = true
+			count += 1
+			meshes[mesh] = {
+				color = Color3.fromHex(string.sub(tag, 6, 11)),
+				material = assert(finishes[string.sub(tag, 12)], tag),
+			}
+		end
+	end
+	assert(count == spec.count, "Incomplete environment import: " .. name)
+	table.insert(landmarkPlans, { model = root, height = spec.height, meshes = meshes })
+end
+
 local plans = {}
 for _, group in groups do
 	local matches = {}
@@ -152,6 +201,23 @@ for _, group in groups do
 end
 
 local summary = {}
+for _, plan in landmarkPlans do
+	local model = plan.model
+	model.PrimaryPart = nil
+	-- All exported nodes share axes. Studio imports the faces toward -Z.
+	-- Recover the mesh frame on every run so the +Z correction never accumulates.
+	local reference = assert(model:FindFirstChildWhichIsA("MeshPart", true))
+	model.WorldPivot = CFrame.new(model:GetPivot().Position) * reference.CFrame.Rotation
+	model:PivotTo(CFrame.Angles(0, math.pi, 0))
+	local _, initial = model:GetBoundingBox()
+	model:ScaleTo(model:GetScale() * plan.height / initial.Y)
+	for mesh, style in plan.meshes do
+		configure(mesh, style, false)
+	end
+	local cf, size = model:GetBoundingBox()
+	model.WorldPivot = CFrame.new(cf.X, cf.Y - size.Y / 2, cf.Z)
+	table.insert(summary, string.format("%s: %.2f x %.2f x %.2f", model.Name, size.X, size.Y, size.Z))
+end
 for _, plan in plans do
 	local model = plan.match.model
 	model.Name = plan.name

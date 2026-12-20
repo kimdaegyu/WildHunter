@@ -138,9 +138,16 @@ def write_slots_manifest(slots_path: Path, name: str, cell: int, grid: int, padd
 
 def build_category(entry: dict) -> None:
     name: str = entry["name"]
-    sheet_labels = sheet_entries(entry)
+    # Fixed art-only sets have no inventory rows. Never mint gameplay items for them.
+    static = entry.get("staticIds")
+    if static is not None:
+        if ("sheet" in entry or "sheets" in entry or not isinstance(static, list) or not static
+                or any(type(i) is not int or not 0 < i < 2**53 for i in static)
+                or len(set(static)) != len(static)):
+            raise ValueError(f"[Atlas:{name}] expected unique positive staticIds without sheets")
+    sheet_labels = sheet_entries(entry) if static is None else []
     sheets = [ROOT / label for label in sheet_labels]
-    sheet_label = ", ".join(sheet_labels)
+    sheet_label = ", ".join(sheet_labels) or "staticIds"
     id_column: str = entry.get("idColumn", "Id")
     filter_column: str | None = entry.get("filterColumn")
     raw_filter_values = entry.get("filterValues")
@@ -169,7 +176,9 @@ def build_category(entry: dict) -> None:
             missing = [str(sheet) for sheet in sheets if not sheet.exists()]
             raise ValueError(f"[Atlas:{name}] missing sheet: {', '.join(missing)}")
 
-    ids = load_combined_ids(name, existing, id_column, filter_column, filter_values, exclude_values)
+    ids = sorted(static) if static is not None else load_combined_ids(
+        name, existing, id_column, filter_column, filter_values, exclude_values
+    )
     if not ids:
         write_slots_manifest(slots_path, name, cell, grid, padding, [])
         print(f"[Atlas:{name}] 0 entries in {sheet_label}; wrote empty slots manifest")

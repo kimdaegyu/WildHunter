@@ -308,6 +308,77 @@ return function(t: any)
 		})
 	end
 
+	t.test("biome clusters replace only perimeter pines and preserve forest fallback", function()
+		local layout = standardLayout(-500)
+		local map = LegoTerrainRules.computeDungeonWalkableMap(layout, "Classic")
+		local original = LegoTerrainRules.computeDungeonPropPlacements(layout, map)
+		for _, biome in { "ForestCavern", "unknown" } do
+			assert.deepEqual(original, LegoTerrainRules.computeDungeonPropPlacements(layout, map, biome))
+		end
+		for biome, name in
+			{
+				MossyMire = "Env_Mire_Props",
+				SunlitCanyon = "Env_Canyon_Props",
+				VolcanicDepths = "Env_Volcanic_Props",
+				FrostAbyss = "Env_Frost_Props",
+			}
+		do
+			local props = LegoTerrainRules.computeDungeonPropPlacements(layout, map, biome)
+			assert.equal(#props, #original)
+			local count = 0
+			for i, prop in props do
+				if string.find(prop.kind, "Pine") then
+					count += 1
+					assert.equal(prop.prefab, name)
+					assert.equal(prop.x, original[i].x)
+					assert.equal(prop.z, original[i].z)
+					assert.truthy(math.abs(prop.x) + 10 * prop.scale <= 222)
+					assert.truthy(math.sin(prop.yawRad) * prop.x < 0)
+				else
+					assert.deepEqual(prop, original[i])
+				end
+			end
+			assert.truthy(count > 0)
+		end
+	end)
+
+	t.test("crown sits beyond the rear rim only on B15F", function()
+		local layout = standardLayout(-500)
+		local map = LegoTerrainRules.computeDungeonWalkableMap(layout, "PinchedGate")
+		assert.equal(LegoTerrainRules.crownPosition(14, map), nil)
+		assert.equal(LegoTerrainRules.crownPosition(16, map), nil)
+		local spot = LegoTerrainRules.crownPosition(15, map)
+		assert.truthy(spot)
+		if spot then
+			assert.equal(spot.x, map.bossArenaCenterX)
+			assert.near(spot.y, map.waterLevelY - 0.25)
+			assert.truthy(spot.z + 9 < map.bossArenaCenterZ - map.bossArenaRadius)
+		end
+	end)
+
+	t.test("arena rune fits inside each arena and leaves the tutorial untouched", function()
+		local seen = {}
+		for _, biome in { "ForestCavern", "MossyMire", "SunlitCanyon", "VolcanicDepths", "FrostAbyss" } do
+			local rune = LegoTerrainRules.arenaRune(biome, -500, 75)
+			assert.truthy(rune)
+			if rune then
+				assert.near(rune.topY, -499.99)
+				assert.near(rune.size, 138)
+				assert.truthy(rune.transparency >= 0.45 and rune.transparency <= 0.76)
+				assert.truthy(LegoTerrainRules.isValidAssetUri(rune.texture))
+				assert.falsy(seen[rune.texture])
+				seen[rune.texture] = true
+			end
+		end
+		for _, biome in { "Lobby", "Tutorial", "unknown" } do
+			assert.equal(LegoTerrainRules.arenaRune(biome, 0, 75), nil)
+		end
+		for _, r in { 0, -1, math.huge, 0 / 0 } do
+			assert.equal(LegoTerrainRules.arenaRune("MossyMire", 0, r), nil)
+		end
+		assert.equal(LegoTerrainRules.arenaRune("MossyMire", math.huge, 75), nil)
+	end)
+
 	t.test("biome surface matrix uses native bases and only matching role variants", function()
 		local bases = {
 			Lobby = { "Grass", "Cobblestone", "Limestone", "WoodPlanks", "Limestone" },

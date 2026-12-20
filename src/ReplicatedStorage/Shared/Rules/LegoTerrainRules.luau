@@ -77,6 +77,7 @@ export type LegoWallBlock = {
 
 export type LanternSpot = { x: number, y: number, z: number, yawRad: number }
 export type PropPlacement = {
+	prefab: string?,
 	kind: "PineTreeA" | "PineTreeB" | "BoulderA" | "BoulderB",
 	x: number,
 	y: number,
@@ -973,9 +974,53 @@ function LegoTerrainRules.computeWallLanternPositions(
 	return spots
 end
 
+local RUNES: { [string]: string } = {
+	ForestCavern = "rbxassetid://135511423268385",
+	MossyMire = "rbxassetid://83555020558126",
+	SunlitCanyon = "rbxassetid://79372395063174",
+	VolcanicDepths = "rbxassetid://103065683423678",
+	FrostAbyss = "rbxassetid://121590507060994",
+}
+
+-- Match the contrast of the five floor materials under Studio lighting.
+local RUNE_TRANSPARENCY: { [string]: number } = { SunlitCanyon = 0.76, VolcanicDepths = 0.48, FrostAbyss = 0.45 }
+
+function LegoTerrainRules.arenaRune(
+	biome: string,
+	originY: number,
+	radius: number
+): { texture: string, size: number, topY: number, transparency: number }?
+	local texture = RUNES[biome]
+	if not texture or not isFinite(originY) or not isFinite(radius) or radius <= 0 then
+		return nil
+	end
+	return {
+		texture = texture,
+		size = radius * 1.84,
+		topY = originY + 0.01,
+		transparency = RUNE_TRANSPARENCY[biome] or 0.65,
+	}
+end
+
+local CLUSTERS: { [string]: string } = {
+	MossyMire = "Env_Mire_Props",
+	SunlitCanyon = "Env_Canyon_Props",
+	VolcanicDepths = "Env_Volcanic_Props",
+	FrostAbyss = "Env_Frost_Props",
+}
+
+function LegoTerrainRules.crownPosition(floor: number, map: DungeonWalkableMap): { x: number, y: number, z: number }?
+	if floor ~= 15 then
+		return nil
+	end
+	-- Half-depth 9, with 7 studs for the rear parapet. Sink the ice foot into the canal.
+	return { x = map.bossArenaCenterX, y = map.waterLevelY - 0.25, z = map.bossArenaCenterZ - map.bossArenaRadius - 16 }
+end
+
 function LegoTerrainRules.computeDungeonPropPlacements(
 	layout: DungeonLayoutRules.FloorLayout,
-	map: DungeonWalkableMap
+	map: DungeonWalkableMap,
+	biomeId: string?
 ): { PropPlacement }
 	local placements: { PropPlacement } = {}
 	local kinds: { "PineTreeA" | "PineTreeB" | "BoulderA" | "BoulderB" } =
@@ -991,13 +1036,18 @@ function LegoTerrainRules.computeDungeonPropPlacements(
 				and not DungeonLayoutRules.isInWarpSafeZone(x, z, layout)
 				and not DungeonLayoutRules.isInBossEntranceZone(x, z, layout)
 			then
+				local kind = kinds[(i + side) % 4 + 1]
+				local prefab = if kind == "PineTreeA" or kind == "PineTreeB" then CLUSTERS[biomeId or FOREST] else nil
+				local scale = 0.85 + (i * 3 % 7) * 0.05
 				table.insert(placements, {
-					kind = kinds[(i + side) % 4 + 1],
+					kind = kind,
+					prefab = prefab,
 					x = x,
 					y = map.originY + LegoTerrainRules.BASE_GRASS_TOP_OFFSET,
 					z = z,
-					yawRad = side * i * 2.4,
-					scale = 0.85 + (i * 3 % 7) * 0.05,
+					yawRad = if prefab then -side * math.pi / 2 + (i % 3 - 1) * 0.22 else side * i * 2.4,
+					-- Largest cluster footprint fits a 10-stud radius.
+					scale = if prefab then math.min(scale, (222 - math.abs(x)) / 10) else scale,
 				})
 			end
 		end

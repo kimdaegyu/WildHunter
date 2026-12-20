@@ -1118,7 +1118,10 @@ local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 	portal.Name = PORTAL_NAME
 	local prefabs = ServerStorage:FindFirstChild("Prefabs")
 	local env = prefabs and prefabs:FindFirstChild("Environment")
-	local template = env and env:FindFirstChild("Env_PortalAltar")
+	local fountain = env and env:FindFirstChild("Env_Lobby_BluePortalFountain")
+	local template = if fountain and fountain:IsA("Model")
+		then fountain
+		else env and env:FindFirstChild("Env_PortalAltar")
 	local hasAltar = template ~= nil and template:IsA("Model")
 	if template and template:IsA("Model") then
 		local altar = template:Clone()
