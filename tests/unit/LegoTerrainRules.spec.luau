@@ -308,6 +308,131 @@ return function(t: any)
 		})
 	end
 
+	t.test("gym racks face inward and clear the spawn and doors in both arena sizes", function()
+		for _, layout in { standardLayout(-500), TutorialRules.toFloorLayout(-200) } do
+			local racks = LegoTerrainRules.computeArenaGymRackPlacements(layout)
+			assert.equal(#racks, 2)
+			local center = layout.bossArenaCenter
+			for i, spot in racks do
+				local dx, dz = spot.x - center.x, spot.z - center.z
+				local radius = math.sqrt(dx * dx + dz * dz)
+				assert.equal(spot.kind, "GymRack")
+				assert.equal(spot.y, layout.originY)
+				assert.truthy(dz < 0 and (if i == 1 then dx > 0 else dx < 0))
+				assert.truthy(math.abs(radius - (layout.bossArenaRadius - 12)) < 1e-6)
+				assert.truthy(math.abs(math.sin(spot.yawRad) - dx / radius) < 1e-6)
+				assert.truthy(math.abs(math.cos(spot.yawRad) - dz / radius) < 1e-6)
+				for _, door in layout.bossDoorways do
+					assert.truthy(
+						(spot.x - door.center.x) ^ 2 + (spot.z - door.center.z) ^ 2 > (door.widthStuds / 2 + 6) ^ 2
+					)
+				end
+				assert.truthy((spot.x - layout.bossSpawn.x) ^ 2 + (spot.z - layout.bossSpawn.z) ^ 2 > 36)
+			end
+		end
+	end)
+
+	for _, variant in
+		{
+			"Classic",
+			"NarrowCenter",
+			"WideCenter",
+			"TwinBridge",
+			"PinchedGate",
+			"SteppingIsles",
+			"SunkenCourtyard",
+			"ZigZagCauseway",
+			"RingSanctuary",
+		}
+	do
+		t.test(variant .. " centers timber tiles on every bridge travel axis", function()
+			local map = LegoTerrainRules.computeDungeonWalkableMap(standardLayout(-500), variant)
+			local spots = LegoTerrainRules.computeBridgeDecorPlacements(map)
+			local index = 0
+			for _, b in map.rects do
+				if b.kind ~= "Bridge" then
+					continue
+				end
+				local w, d = b.maxX - b.minX, b.maxZ - b.minZ
+				local horizontal = string.match(b.id, "WestBridge") or string.match(b.id, "EastBridge") or w > d
+				local scale = math.clamp((if horizontal then d else w) / 16, 1, 1.5)
+				local count = math.max(1, math.round((if horizontal then w else d) / (18 * scale)))
+				for i = 1, count do
+					index += 1
+					local spot = spots[index]
+					local offset = (i - (count + 1) / 2) * 18 * scale
+					assert.equal(spot.y, map.originY + 0.04)
+					assert.equal(spot.scale, scale)
+					assert.equal(spot.yawRad, if horizontal then math.pi / 2 else 0)
+					assert.truthy(math.abs(spot.x - (b.minX + b.maxX) / 2 - (if horizontal then offset else 0)) < 1e-6)
+					assert.truthy(math.abs(spot.z - (b.minZ + b.maxZ) / 2 - (if horizontal then 0 else offset)) < 1e-6)
+				end
+			end
+			assert.truthy(index > 0)
+			assert.equal(#spots, index)
+		end)
+		t.test(variant .. " connects every lane and gate within budget for each arena", function()
+			assert.equal(LegoTerrainRules.normalizeLayoutVariant(variant), variant)
+			for _, shape in { "Circle", "Octagon", "SquareCourt" } do
+				local layout =
+					DungeonLayoutRules.computeFloorLayout(1, -500, 500, { bossArenaDiameter = 150, arenaShape = shape })
+				local map = LegoTerrainRules.computeDungeonWalkableMap(layout, variant)
+				assert.equal(map.bossArenaShape, shape)
+				local function check(x: number, z: number)
+					assert.truthy(
+						LegoTerrainRules.isWalkablePoint(x, z, map),
+						string.format("%s %.2f %.2f", shape, x, z)
+					)
+				end
+				check(0, layout.dungeonEntrance.z)
+				for lane in layout.laneWaypoints do
+					for i = 0, 400 do
+						local p = DungeonLayoutRules.sampleLanePoint(layout, lane, i / 400)
+						assert.equal(p.y, -500)
+						check(p.x, p.z)
+					end
+				end
+				for _, door in layout.bossDoorways do
+					local endpoint = DungeonLayoutRules.sampleLanePoint(layout, door.lane, 1)
+					for step = 0, 40 do
+						local f = step / 40
+						check(
+							endpoint.x + (door.center.x - endpoint.x) * f,
+							endpoint.z + (door.center.z - endpoint.z) * f
+						)
+					end
+				end
+				for _, block in map.rects do
+					if block.kind == "Bridge" then
+						check((block.minX + block.maxX) / 2, (block.minZ + block.maxZ) / 2)
+					end
+				end
+				for _, sign in { -1, 1 } do
+					assert.falsy(LegoTerrainRules.isWalkablePoint(sign * 80, 100, map))
+				end
+				local parts = LegoTerrainRules.estimateDungeonInstanceParts(map)
+				assert.truthy(parts <= 240, shape .. " parts " .. parts)
+			end
+		end)
+	end
+
+	t.test("polygon clamps respect inset faces and diagonal corners", function()
+		for _, shape in { "Octagon", "SquareCourt" } do
+			local layout = standardLayout(0)
+			layout.bossArenaShape = shape
+			local map = LegoTerrainRules.computeDungeonWalkableMap(layout, "SunkenCourtyard", false)
+			local z = map.bossArenaCenterZ
+			local r = map.bossArenaRadius - 2
+			assert.equal(LegoTerrainRules.isWalkablePoint(r, z - r, map, 2), shape == "SquareCourt")
+			assert.truthy(LegoTerrainRules.isWalkablePoint(r, z - 25, map, 2))
+			local x1, z1 = LegoTerrainRules.clampToWalkable(75, z - 75, map, 2)
+			local expected = if shape == "Octagon" then r / math.sqrt(2) else r
+			assert.near(x1, expected, 1e-6)
+			assert.near(z1, z - expected, 1e-6)
+			assert.truthy(LegoTerrainRules.isWalkablePoint(x1, z1, map, 2))
+		end
+	end)
+
 	for _, variant in VARIANTS do
 		t.test(variant .. " island keeps lanes walkable and canals blocked", function()
 			local layout = standardLayout(0)

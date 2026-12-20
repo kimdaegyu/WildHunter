@@ -267,7 +267,7 @@ local function auditModel(model: Model): AuditEntry
 end
 
 local function isStageFolderName(name: string): boolean
-	return string.match(name, "^Stage%d+$") ~= nil
+	return string.match(name, "^Stage%d+$") ~= nil or name == "Tutorial"
 end
 
 local function ensureMirrorSubfolder(mirrorFolder: Instance, name: string): Folder

@@ -1,7 +1,16 @@
 --!strict
 
+local fs = require("@lune/fs")
+
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
+local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+local PrefabContractRules = require("../../src/ReplicatedStorage/Shared/Rules/PrefabContractRules")
 local TutorialRules = require("../../src/ReplicatedStorage/Shared/Rules/TutorialRules")
+
+local function readRows(sheetName: string): { { [string]: string } }
+	return CsvParser.parseRows(fs.readFile("src/ReplicatedStorage/Shared/Table/" .. sheetName .. ".txt"))
+end
 
 local function insideSquare(x: number, z: number, half: number): boolean
 	return math.abs(x) <= half and math.abs(z) <= half
@@ -61,5 +70,35 @@ return function(t: any)
 		assert.equal(TutorialRules.shouldEnterTutorial(nil, 0, 1, 0, false), false)
 		assert.equal(TutorialRules.shouldEnterTutorial(nil, 0, 0, 1, false), false)
 		assert.equal(TutorialRules.shouldEnterTutorial(nil, 0, 0, 0, true), false)
+	end)
+
+	t.test("resolveBossMonsterId selects Buff Chick (100) for tutorial and preserves floor boss otherwise", function()
+		assert.equal(TutorialRules.BOSS_MONSTER_ID, 100)
+		assert.equal(TutorialRules.resolveBossMonsterId(true, 101, true), 100)
+		assert.equal(TutorialRules.resolveBossMonsterId(true, 101, false), 101)
+		assert.equal(TutorialRules.resolveBossMonsterId(false, 101, true), 101)
+		assert.equal(TutorialRules.resolveBossMonsterId(nil, 101, true), 101)
+		assert.equal(PrefabContractRules.inferCategory("Tutorial/Boss"), "Boss")
+	end)
+
+	t.test("serialized tables define TutorialBoss (Id=100, Tutorial/Boss) with Tail break and 4 patterns", function()
+		local data = DungeonTableLoader.build({
+			consts = readRows("ConstDataSheet"),
+			dungeons = readRows("DungeonDataSheet"),
+			monsters = readRows("MonsterDataSheet"),
+			bossParts = readRows("BossPartDataSheet"),
+			bossPatterns = readRows("BossPatternDataSheet"),
+			mobWeapons = readRows("MobWeaponDataSheet"),
+		})
+		local chick = data.monstersById[100]
+		assert.truthy(chick ~= nil)
+		assert.equal(chick.isBoss, true)
+		assert.equal(chick.nameKey, "Monster.BuffChick.Name")
+		assert.equal(chick.prefabName, "Tutorial/Boss")
+		local parts = data.bossPartsByMonsterId[100]
+		assert.truthy(parts ~= nil and #parts == 1)
+		assert.equal(parts[1].breakPartId, "Tail")
+		local patterns = data.bossPatternsByMonsterId[100]
+		assert.truthy(patterns ~= nil and #patterns == 4)
 	end)
 end

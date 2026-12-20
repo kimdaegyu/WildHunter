@@ -27,19 +27,21 @@
 
 ### 1.3 Worldview ("Gymnimals"), Art Direction & Animal Dungeon Escalation
 - **Core Worldview — Gymnimals (`Gym + Animals`)**:
-  - **Concept**: Buff, gym-obsessed anthropomorphic animals (**Gymnimals**) have taken over the underground gyms and gotten ridiculously cocky — **knock them down to recruit them as your 1F Gym/Pen Partners!**
-  - **Instant Readability**: Even an 8-year-old instantly understands `Gym + Animal` through dumbbells, bench presses, muscle flexing, and comedic KO dizzy-star cutscenes.
-- **Visual Silhouette & Contrast**:
-  - **Field Mobs & Purified Pen Companions**: Cute, appealing **Zootopia-inspired bipedal anthropomorphic animals** (`3.5`-head Pixar/Disney 3D proportions, charming non-grotesque shapes, symmetrical compact ears/tails suited for Roblox R15 rigging).
-  - **Dungeon Bosses (Gymnimal Boss Form)**: Bulky, heavy-shouldered, heavy-armed muscle beasts working out with **gym props (dumbbells / bench press)** before combat begins! Once encountered, they flex arrogantly (`~2.0s` Intro Cutscene) and enter combat; upon defeat, they flip backward into a comedic starfish KO with spinning dizzy stars (`~2.2s` Defeat Cutscene, see `docs/BOSS_CUTSCENE_CONTI.md`) before dropping a guaranteed Capture Cage to join your 1F Pen.
-  - **Tail Break**: Combat breaks the boss's `Tail` for bonus drops; once tamed via Capture Cage, the recruited partner roams the 1F Lobby Pen generating Gold.
-- **Per-Floor Animal Theme Escalation (B1F–B15F)**:
-  - Each floor focuses on one iconic animal species with distinct mob silhouettes + a frenzied giant beast boss, escalating in perceived power and scale as players descend:
-    - **B1F (Floor 1)**: **Rabbit / Hare** (토끼 — 3 cute bipedal rabbit field mobs + Frenzied Giant Beast-Rabbit Boss; retains legacy internal prefab/sheet IDs `Mob_MossSlime`, `Mob_FangBoar`, `Mob_CaveStalker`, `Boss_AshWyvern` for zero-break compatibility)
-    - **B2F (Floor 2)**: **Fox / Cat** (여우 / 고양이)
-    - **B3F (Floor 3)**: **Dog / Wolf** (강아지 / 늑대)
-    - **B4F (Floor 4)**: **Boar / Bull** (멧돼지 / 소)
-    - **B5F+ (Floor 5+)**: **Bear / Tiger / Lion** and deeper mythic beast tiers (곰 / 호랑이 / 사자 등)
+  - **Concept**: Buff, gym-obsessed anthropomorphic animals (**Gymnimals**) discovered dumbbells, worked out obsessively, began worshipping raw muscle, and grew insanely arrogant — **the bigger their arrogance grew, the bigger their tail grew!**
+  - **Purification & Partner Message**: Knock them down and **break their oversized tail** — once the tail disappears, their arrogance vanishes too, turning them into friendly, talkative **1F Gym Partners** who pursue **balanced, harmonious fitness suited to each life**.
+  - **Instant Readability & Core Design Motifs**: Even an 8-year-old instantly understands `Gym + Animal` through **Dumbbells (`덤벨`)** and **Protein Powder (`단백질 파우더`)** — our core recurring motifs for icons, 2D art, banners, buff shrines, and boss gym props.
+  - **Visual Style Anchor**: `docs/references/env_style_reference.jpg` (`배경시안.png`) — bright sunlit stylized Roblox fantasy kingdom, flat walkable surfaces (`originY`), crisp stone colosseums with red dumbbell banners, sparkling canals, timber bridges, and alpine backdrops.
+- **Visual Silhouette & Character Production Contract**:
+  - **Tutorial Boss — `Buff Chick` (`근육 병아리`, ref: `docs/references/buff_chick_tutorial_boss.jpg`)**: Tiny serious chick head on a gigantic 500kg yellow muscular upper body, cracked eggshell shorts, tiny stick legs (*"Skipped Leg Day"*). Tuned with **high HP & low ATK** to safely teach basic attacks, dodging, charge attacks, and post-charge overdrive buff.
+  - **Field Mobs (`Normal1..3`)**: Cute bipedal R15 animal mobs built via Roblox Studio plugin **`RigWrap`**, dressed with official **585×559 px Classic Clothing (`Shirts.png` + `Pants.png`)** templates (ref: `docs/references/stage1_mob1_shirts_585x559.png`, `stage1_mob1_pants_585x559.png`), wielding weapons built via **Roblox Studio MCP**, strictly matching `ServerStorage.Prefabs.Stage1` format.
+  - **Dungeon Bosses (Gymnimal Boss Form)**: Bulky gorilla-proportioned muscle beasts working out with **gym props (dumbbells / bench press)** before combat (`~3.2s` Intro Cutscene, `~2.2s` comedic starfish KO + dizzy stars, see `docs/BOSS_CUTSCENE_CONTI.md`). Modeled **without a tail in Tripo3D** from watertight 3-view A-pose renders (ref: `docs/references/stage1_boss_front/right/back.jpg`), then fitted with a **breakable `Tail` attached inside Roblox Studio** (`RigidConstraint` to `Hips` bone).
+- **Per-Floor Animal Theme Escalation (Tutorial + B1F–B15F, Master Sheet: `docs/Dungeon_Art_Production_Master.xlsx`)**:
+  - **Tutorial**: **근육 병아리 (`Buff Chick`)** — Sunny Starter Outdoor Gym Ring
+  - **Zone 1 (`ForestCavern`, B1F–B3F)**: **B1F 토끼 (`Rabbit`)** → **B2F 여우 (`Fox`)** → **B3F 늑대 (`Wolf`)** *(B1F retains legacy internal sheet IDs `Mob_MossSlime`/`FangBoar`/`CaveStalker`/`Boss_AshWyvern` for DataStore compatibility)*
+  - **Zone 2 (`MossyMire`, B4F–B6F)**: **B4F 멧돼지 (`Boar`)** → **B5F 악어 (`Crocodile`)** → **B6F 고릴라 (`Gorilla`)**
+  - **Zone 3 (`SunlitCanyon`, B7F–B9F)**: **B7F 황소 (`Bull`)** → **B8F 호랑이 (`Tiger`)** → **B9F 사자 (`Lion King`)**
+  - **Zone 4 (`VolcanicDepths`, B10F–B12F)**: **B10F 용암 코뿔소 (`Magma Rhino`)** → **B11F 불꽃 곰 (`Inferno Bear`)** → **B12F 화염 드래곤 (`Magma Dragon`)**
+  - **Zone 5 (`FrostAbyss`, B13F–B15F)**: **B13F 북극곰 (`Frost Polar Bear`)** → **B14F 빙하 매머드 (`Glacier Mammoth`)** → **B15F 귀여운 포메라니안 강아지 (`Supreme Cute Pomeranian` — gap-moe ultra-strong final boss!)**
 
 ---
 

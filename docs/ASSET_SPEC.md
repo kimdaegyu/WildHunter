@@ -11,19 +11,25 @@ This contract bridges external 3D/animation tools (**Tripo**, **NoCapMoCap**) an
 | Boss Monster | 8,000 – 18,000 | 1024×1024 | Root collider + per-part `CanQuery = true` hitboxes |
 | Weapon / Capture Cage / Companion | 800 – 3,000 | 512×512 | Non-colliding visual mesh |
 
-### Art Direction & ComfyUI -> Tripo 3D -> Blender -> Roblox R15 Pipeline
-- **Character Theme & Proportion Split**:
-  - **Field Normal Mobs & Purified Pen Companions**: Cute, appealing **Zootopia-inspired bipedal anthropomorphic animals** (`3.5`-head Pixar/Disney 3D proportions). Non-animated appendages (ears, short tails) MUST be **compact, balanced length, and strictly left-right symmetrical** so Roblox R15 Auto-Setup succeeds cleanly (ears are unrelated to part breaks).
-  - **Dungeon Bosses (Frenzied Beast-Mutation Form)**: Same animal theme escalated into a **chunky, heavy-shouldered, heavy-armed bipedal beast** (preserving a cute-yet-mighty non-grotesque face; optional small smooth horns on select bosses) so **hunched gorilla-walk animations** read naturally.
-  - **B1F–B5F+ Animal Escalation**: `B1F Rabbit` -> `B2F Fox/Cat` -> `B3F Dog/Wolf` -> `B4F Boar/Bull` -> `B5F+ Bear/Tiger/Lion`.
-- **ComfyUI Concept & Multi-View Generation (RTX 5060 8GB SDXL)**:
-  - **Normal Field Mobs**: Generate **1 single front-facing symmetrical A-Pose (`1024×1024`)** concept directly (`--r15-pose`, arms angled ~40° down) -> feed directly into Tripo 3D. Author the `128×128` `MonsterIcons` portrait **separately** using `01_concept.png` as IP-Adapter reference.
-  - **Dungeon Bosses**: Generate **1 clean front-facing symmetrical A-Pose (`1024×1024`, NO restraint rings/chains baked into the mesh)** -> then use that front image as **IP-Adapter reference + OpenPose skeletons** to generate **Side (`02_side.png`, `1024×1024`)** and **Back (`03_back.png`, `1024×1024`)** individually (never crammed into one low-res turnaround sheet) -> feed Front/Side/Back into Tripo 3D Multi-View.
-- **Tripo 3D -> Blender Tail Split -> Roblox Avatar Auto-Setup (Mandatory for Tailed R15 Models)**:
-  1. Generate unified `.glb` in Tripo 3D (for clean shared UV/texture between body and tail).
-  2. Open in **Blender** -> Edit Mode -> select tail vertices -> `P` (`Separate by Selection`) -> close torso hole (`F`) -> export **Body** and **Tail** separately. *(Never run Avatar Auto-Setup with a protruding tail attached; Auto-Setup tears the tail across `LowerTorso` and upper legs.)*
-  3. Run **Roblox Studio Avatar > Auto-Setup (R15)** on the **Body only**, then delete the default `Animate` script.
-  4. Import the **Tail** `MeshPart` (`Anchored = false`, `CanCollide = false`, `Massless = true`) and attach to `LowerTorso` via `Motor6D` (for procedural sway/swing) or `WeldConstraint` (for short compact tails).
+### Art Direction & Active Asset Pipeline (`Codex/Antigravity 2D` -> `Tripo3D` / `RigWrap` / `Blender MCP` -> `Roblox Studio`)
+- **Visual Style & Master Production Workbook**:
+  - Environment & Lighting Target: `docs/references/env_style_reference.jpg` (`배경시안.png`) + `docs/DUNGEON_ART_BIBLE.md`.
+  - Complete prompts & tracking for Lobby, Tutorial (`Buff Chick`), and `Stage1`..`Stage15` (ending at `B15F Cute Pomeranian`): `docs/Dungeon_Art_Production_Master.xlsx`.
+  - Core Icon & Prop Motifs: **Dumbbell (`덤벨`)** & **Protein Powder (`단백질 파우더`)**.
+  - **Prefab Storage Format**: Strictly maintain `ServerStorage.Prefabs.Stage1` (`Normal1`, `Normal2`, `Normal3`, `Boss`) across `Tutorial` and `Stage1`..`Stage15`.
+- **Dungeon Bosses (`Codex 2D Turnaround` -> `Tripo3D Tailless` -> `Studio Tail Attach`)**:
+  1. Generate **3 clean orthographic views (`front`, `right`, `back`)** on a plain neutral gray background using the locked watertight A-pose formula (ref: `docs/references/stage1_boss_front/right/back.jpg`): gorilla/gymnimal muscular proportions, painted tribal markings instead of overlapping straps/armor, tight warrior shorts, **NO weapon, NO tail**.
+  2. Model **WITHOUT tail** in **Tripo3D** Multi-View → import into Roblox Studio as skinned `MeshPart` + `HumanoidRigDescription` + `AnimationController(Animator)` (`ServerStorage.Prefabs.StageX/Boss`).
+  3. Attach the breakable **`Tail`** separately inside **Roblox Studio** (`Anchored = false`, `CanCollide = false`, `CanQuery = true`, `Massless = true`, `RigidConstraint` to `Hips` bone). *(Zero manual Blender tail-splitting needed!)*
+- **Field Normal Mobs (`RigWrap R15` + `Head.Helmet` + `585×559 Classic Clothing` + `Studio MCP Weapons`)**:
+  1. Build Humanoid-less R15 mob characters via Roblox Studio plugin **`RigWrap`** (`ServerStorage.Prefabs.StageX/Normal1..3`, matching `ServerStorage.Prefabs.Stage1/Normal1`).
+  2. **Animal Head (`Head.Helmet` Contract)**: Set `Model.Head.Transparency = 1.0` (hidden R15 base head), generate a stylized 3D animal head `Helmet` `MeshPart` (`2D → Tripo3D → Blender MCP` normalized to `~1.8–2.2` studs, `Anchored = false`, `CanCollide = false`, `CanQuery = false`, `Massless = true`), parent it under `Head` as **`Head.Helmet`**, and weld via `WeldConstraint` (`Part0 = Head`, `Part1 = Helmet`) using **Roblox Studio MCP**. *(Stages may share 1 species `Helmet` across `Normal1..3` or add headband/helm tier variants.)*
+  3. Author official Roblox **Classic Clothing `585×559` px** templates (`Shirts.png` + `Pants.png`; ref: `docs/references/stage1_mob1_shirts_585x559.png`, `stage1_mob1_pants_585x559.png`) via **Codex (GPT-6.3 Astra)** / Antigravity.
+  4. Build mob weapons via **Roblox Studio MCP** (attached to `RightHand` via `WeaponGrip` or `MobWeaponDataSheet.xlsx` offsets).
+- **3D Environment Props (`Tripo3D` + `Blender MCP` Only — Zero Manual Blender Sculpting)**:
+  - Hero landmarks (gates, buff shrines, elite totems, biome trees/crystals, lobby fountain/pavilion): 2D reference → `Tripo3D` → automated **`Blender MCP`** normalization (bottom-center pivot, 1:1 stud scale, decimate ≤ 4–6k tris, clean material tint prep).
+  - Modular bridges, arena wall segments, and mountain rings: generated procedurally via **`Blender MCP`**.
+  - Flat walk floors & canals: `Roblox Part` + baked `MaterialService` **`MaterialVariant`** tiles (strict `WALK_SURFACE_Y = originY`).
 
 ### Standard Model Hierarchy & Attachments
 Every combat-capable Model MUST follow:

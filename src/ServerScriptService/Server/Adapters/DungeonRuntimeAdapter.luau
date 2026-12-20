@@ -469,6 +469,7 @@ local function layoutFor(ownerUserId: number): DungeonLayoutRules.FloorLayout?
 	return DungeonLayoutRules.computeFloorLayout(runtime.floor, runtime.originY, data.dungeonSizeStuds, {
 		bossArenaDiameter = floorCfg.bossArenaDiameter,
 		portalToBossDist = floorCfg.portalToBossDist,
+		arenaShape = floorCfg.arenaShape,
 	})
 end
 
@@ -1317,7 +1318,19 @@ local function adoptPrefab(
 	return model
 end
 
-local function buildBoss(visual: FloorVisual, floorNumber: number)
+local function resolveRuntimeBossMonsterId(
+	data: DungeonTableLoader.LoadedDungeonData,
+	floorCfg: DungeonTableLoader.FloorConfig,
+	isTutorial: boolean?
+): number
+	return Present.tutorialRules.resolveBossMonsterId(
+		isTutorial,
+		floorCfg.bossMonsterId,
+		data.monstersById[Present.tutorialRules.BOSS_MONSTER_ID] ~= nil
+	)
+end
+
+local function buildBoss(visual: FloorVisual, floorNumber: number, isTutorial: boolean?)
 	local data = dungeonData
 	if data == nil then
 		return
@@ -1326,11 +1339,12 @@ local function buildBoss(visual: FloorVisual, floorNumber: number)
 	if floorCfg == nil then
 		return
 	end
-	local monster = data.monstersById[floorCfg.bossMonsterId]
+	local bossMonsterId = resolveRuntimeBossMonsterId(data, floorCfg, isTutorial)
+	local monster = data.monstersById[bossMonsterId]
 	if monster == nil then
 		return
 	end
-	local parts = data.bossPartsByMonsterId[floorCfg.bossMonsterId] or {}
+	local parts = data.bossPartsByMonsterId[bossMonsterId] or {}
 	local resolvedPath =
 		PrefabContractRules.resolveCombatPrefabPath("Boss", monster.prefabName, C.USE_TEMP_COMBAT_PREFABS)
 	local prefab = PrefabRegistry.clone(resolvedPath, "Boss")
@@ -1439,10 +1453,10 @@ local function buildBarrier(visual: FloorVisual, palette: IslandPalette, scenery
 	local hasPrefab = prefab ~= nil
 	local wallIndex = 0
 	for _, segment in segments do
-		local placed = CFrame.lookAt(
-			Vector3.new(segment.center.x, segment.center.y, segment.center.z),
-			Vector3.new(center.x, segment.center.y, center.z)
-		)
+		-- Split doorway halves share the face normal even when their centers are offset.
+		local outward = Vector3.new(math.cos(segment.angleRad), 0, math.sin(segment.angleRad))
+		local pos = Vector3.new(segment.center.x, segment.center.y, segment.center.z)
+		local placed = CFrame.lookAt(pos, pos - outward)
 		if segment.kind == "Wall" then
 			wallIndex += 1
 			local wall = Present.brick(
@@ -1669,10 +1683,13 @@ function Present.buildBossGates(visual: FloorVisual, tutorial: boolean, scenery:
 	end
 end
 
-local function buildZoneLandmarks(visual: FloorVisual)
+local function buildZoneLandmarks(visual: FloorVisual, palette: IslandPalette)
 	local layout = visual.layout
 	local deckY = layout.originY
 	local parent = visual.model
+
+	local elite = layout.leftElitePos
+	Present.placeEnvironment(parent, "Env_EliteTotem_Dumbbell", CFrame.new(elite.x, deckY, elite.z), palette)
 
 	local warp = layout.dungeonEntrance
 	local warpPivot = CFrame.new(warp.x, deckY, warp.z)
@@ -1741,11 +1758,16 @@ local function buildZoneLandmarks(visual: FloorVisual)
 	Present.buildBuffShrine(visual)
 end
 
-function Present.placeEnvironment(model: Model, name: string, pivot: CFrame, palette: IslandPalette, scale: number?)
+function Present.environmentSource(name: string): Model?
 	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
 	local folder = prefabs and prefabs:FindFirstChild("Environment")
 	local source = folder and folder:FindFirstChild(name)
-	if not source or not source:IsA("Model") then
+	return if source and source:IsA("Model") then source else nil
+end
+
+function Present.placeEnvironment(model: Model, name: string, pivot: CFrame, palette: IslandPalette, scale: number?)
+	local source = Present.environmentSource(name)
+	if not source then
 		return
 	end
 	local clone = source:Clone()
@@ -1855,11 +1877,23 @@ function Present.buildCoast(
 	end
 end
 
+function Present.placeGymRacks(model: Model, layout: DungeonLayoutRules.FloorLayout, palette: IslandPalette)
+	for _, spot in LegoTerrainRules.computeArenaGymRackPlacements(layout) do
+		Present.placeEnvironment(
+			model,
+			"Env_GymRack_Props",
+			CFrame.new(spot.x, spot.y, spot.z) * CFrame.Angles(0, spot.yawRad, 0),
+			palette
+		)
+	end
+end
+
 function Present.buildLegoIsland(
 	model: Model,
 	layout: DungeonLayoutRules.FloorLayout,
 	palette: IslandPalette,
-	variant: string?
+	variant: string?,
+	bridgeStyle: string?
 )
 	local originY = layout.originY
 	local map = LegoTerrainRules.computeDungeonWalkableMap(layout, variant)
@@ -1900,22 +1934,62 @@ function Present.buildLegoIsland(
 	end
 
 	local accent = LegoTerrainRules.dungeonSurface(originY, "Accent")
-	local arena = makeDisc(
-		"BossArenaPlate",
-		Vector3.new(map.bossArenaCenterX, accent.centerY, map.bossArenaCenterZ),
-		map.bossArenaRadius,
-		palette.path,
-		model,
-		accent.thickness,
-		true
-	)
-	arena.CanQuery = true
-	arena.CanCollide = true
-	arena.Material = Enum.Material.SmoothPlastic
-	Present.tileFace(arena, Enum.NormalId.Right, palette.studs)
+	local prefabName = if bridgeStyle then "Env_Bridge_" .. bridgeStyle else "Env_Bridge_Zone1_Timber"
+	if not Present.environmentSource(prefabName) then
+		prefabName = "Env_Bridge_Zone1_Timber"
+	end
+	for _, spot in LegoTerrainRules.computeBridgeDecorPlacements(map) do
+		Present.placeEnvironment(
+			model,
+			prefabName,
+			CFrame.new(spot.x, spot.y, spot.z) * CFrame.Angles(0, spot.yawRad, 0),
+			palette,
+			spot.scale
+		)
+	end
+	Present.placeGymRacks(model, layout, palette)
+
+	local shape = layout.bossArenaShape or "Circle"
+	if shape == "Circle" then
+		local arena = makeDisc(
+			"BossArenaPlate",
+			Vector3.new(map.bossArenaCenterX, accent.centerY, map.bossArenaCenterZ),
+			map.bossArenaRadius,
+			palette.path,
+			model,
+			accent.thickness,
+			true
+		)
+		arena.CanQuery = true
+		arena.CanCollide = true
+		arena.Material = Enum.Material.SmoothPlastic
+		Present.tileFace(arena, Enum.NormalId.Right, palette.studs)
+	else
+		local r = map.bossArenaRadius
+		local octagon = shape == "Octagon"
+		local depth = if octagon then 2 * r * (math.sqrt(2) - 1) else 2 * r
+		for i = 1, (if octagon then 4 else 1) do
+			-- Separate overlapping slab tops just enough to prevent z-fighting.
+			local pivot = CFrame.new(map.bossArenaCenterX, accent.centerY - (i - 1) * 0.008, map.bossArenaCenterZ)
+				* CFrame.Angles(0, (i - 1) * math.pi * 0.25, 0)
+			local arena = makePart(
+				"BossArenaPlate",
+				Vector3.new(r * 2, accent.thickness, depth),
+				pivot,
+				palette.path,
+				model,
+				true,
+				Enum.Material.SmoothPlastic
+			)
+			arena.CanQuery = true
+			arena.CanCollide = true
+			Present.tileFace(arena, Enum.NormalId.Top, palette.studs)
+		end
+	end
 end
 
 function Present.buildTutorialLegoMap(model: Model, layout: DungeonLayoutRules.FloorLayout, palette: IslandPalette)
+	Present.placeGymRacks(model, layout, palette)
 	local originY = layout.originY
 	Present.buildCoast(
 		model,
@@ -2030,7 +2104,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	if tutorial then
 		Present.buildTutorialLegoMap(scenery, layout, palette)
 	else
-		Present.buildLegoIsland(scenery, layout, palette, cfg and cfg.layoutVariant)
+		Present.buildLegoIsland(scenery, layout, palette, cfg and cfg.layoutVariant, cfg and cfg.bridgeStyle)
 		Present.runeFrame(
 			scenery,
 			"DungeonEntrancePad",
@@ -2111,9 +2185,9 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	}
 	buildBarrier(visual, palette, scenery)
 	Present.buildBossGates(visual, tutorial, scenery)
-	buildBoss(visual, runtime.floor)
+	buildBoss(visual, runtime.floor, tutorial)
 	if not tutorial then
-		buildZoneLandmarks(visual)
+		buildZoneLandmarks(visual, palette)
 	end
 	model.Parent = folder
 	floorModels[ownerUserId] = visual
@@ -2181,7 +2255,8 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 	if runtime == nil or floorCfg == nil then
 		return nil
 	end
-	local monster = data.monstersById[floorCfg.bossMonsterId]
+	local bossMonsterId = resolveRuntimeBossMonsterId(data, floorCfg, runtime.isTutorial)
+	local monster = data.monstersById[bossMonsterId]
 	local parts = {}
 	for _, partId in C.PART_ORDER do
 		local part = runtime.boss.parts[partId]
@@ -2200,7 +2275,7 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 		remaining = math.max(0, runtime.bossRespawnAt - now)
 	end
 	return {
-		monsterId = floorCfg.bossMonsterId,
+		monsterId = bossMonsterId,
 		nameKey = if monster ~= nil then monster.nameKey else LocalizationKeys.Monster_AshWyvern_Name,
 		phase = runtime.boss.phase,
 		isEnraged = runtime.boss.isEnraged == true,
@@ -2539,20 +2614,22 @@ function Present.buildBuffShrine(visual: FloorVisual)
 	end
 
 	local deckY = layout.originY
-	local shrineModel = PrefabRegistry.clone("Prop_DungeonBuffShrine", "Landmark")
+	local protein = Present.environmentSource("Env_BuffShrine_Protein")
+	local shrineModel = if protein then protein:Clone() else PrefabRegistry.clone("Prop_DungeonBuffShrine", "Landmark")
 	local crystal: BasePart? = nil
 	local shrineLight: PointLight? = nil
 	if shrineModel ~= nil then
 		shrineModel.Name = "BuffShrine"
 		shrineModel:PivotTo(CFrame.new(pos.x, deckY, pos.z))
 		shrineModel.Parent = visual.model
-		local named = shrineModel:FindFirstChild("Crystal", true)
+		local named = shrineModel:FindFirstChild(if protein then "ProteinShrine_07_CyanEnergyGlow" else "Crystal", true)
 		if named ~= nil and named:IsA("BasePart") then
 			crystal = named
 		else
 			crystal = firstBasePart(shrineModel)
 		end
-		local foundLight = shrineModel:FindFirstChildWhichIsA("PointLight", true)
+		local foundLight = (protein and crystal and crystal:FindFirstChildWhichIsA("PointLight", true))
+			or shrineModel:FindFirstChildWhichIsA("PointLight", true)
 		if foundLight ~= nil and foundLight:IsA("PointLight") then
 			shrineLight = foundLight
 		end
@@ -2942,7 +3019,11 @@ function Present.targetPosition(userId: number?): Vector3?
 	return root.Position
 end
 
-function Present.findPattern(floorNumber: number, patternCode: string): BossCombatFSM.BossPatternConfig?
+function Present.findPattern(
+	floorNumber: number,
+	patternCode: string,
+	isTutorial: boolean?
+): BossCombatFSM.BossPatternConfig?
 	local data = dungeonData
 	if data == nil then
 		return nil
@@ -2951,7 +3032,8 @@ function Present.findPattern(floorNumber: number, patternCode: string): BossComb
 	if floorCfg == nil then
 		return nil
 	end
-	local patterns = data.bossPatternsByMonsterId[floorCfg.bossMonsterId]
+	local bossMonsterId = resolveRuntimeBossMonsterId(data, floorCfg, isTutorial)
+	local patterns = data.bossPatternsByMonsterId[bossMonsterId]
 	if patterns == nil then
 		return nil
 	end
@@ -3192,11 +3274,12 @@ end
 function Present.spawnTelegraph(visual: FloorVisual, patternCode: string, targetUserId: number?)
 	Present.clearTelegraph(visual)
 	local origin = Vector3.new(visual.bossX, visual.layout.bossSpawn.y, visual.bossZ)
-	local pattern = Present.findPattern(visual.layout.floor, patternCode)
-	local spec =
-		BossPoseRules.telegraphSpecForPattern(if pattern ~= nil then pattern else { patternCode = patternCode })
 	local current = world
 	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	local pattern =
+		Present.findPattern(visual.layout.floor, patternCode, if runtime ~= nil then runtime.isTutorial else nil)
+	local spec =
+		BossPoseRules.telegraphSpecForPattern(if pattern ~= nil then pattern else { patternCode = patternCode })
 	if pattern ~= nil and pattern.hitboxRange ~= nil and runtime ~= nil then
 		-- Breaking Head/Back visibly shrinks the reach of the patterns it weakens (e.g. LungingBite, AshRoarSlam).
 		local effective = BossCombatFSM.resolvePatternEffectiveStats(pattern, Present.brokenPartFlags(runtime.boss))
@@ -3256,8 +3339,14 @@ function Present.damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomai
 	telegraph.active = true
 	telegraph.fillProgress = 1
 	-- Honor the weakened reach resolved by the domain at HitStart (a part may have broken mid-telegraph).
+	local currentForPattern = world
+	local runtimeForPattern = if currentForPattern ~= nil then currentForPattern.floors[visual.ownerUserId] else nil
 	local pattern = if event.patternCode ~= nil
-		then Present.findPattern(visual.layout.floor, event.patternCode)
+		then Present.findPattern(
+			visual.layout.floor,
+			event.patternCode,
+			if runtimeForPattern ~= nil then runtimeForPattern.isTutorial else nil
+		)
 		else nil
 	if pattern ~= nil and pattern.hitboxRange ~= nil and event.effectiveHitboxRange ~= nil then
 		local resolved =
@@ -5530,7 +5619,8 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	local floorCfgForHit = data.floorsByNumber[floorNumber]
 	local runtimeForHit = current.floors[ownerId]
 	if cmd.partId ~= nil and floorCfgForHit ~= nil and runtimeForHit ~= nil then
-		local partList = data.bossPartsByMonsterId[floorCfgForHit.bossMonsterId]
+		local hitBossId = resolveRuntimeBossMonsterId(data, floorCfgForHit, runtimeForHit.isTutorial)
+		local partList = data.bossPartsByMonsterId[hitBossId]
 		local runtimePart = runtimeForHit.boss.parts[cmd.partId]
 		local alreadyBroken = runtimePart ~= nil and runtimePart.broken == true
 		for _, partConfig in partList or {} do
@@ -5601,7 +5691,14 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	end
 	if outcome.bossKilled then
 		local floorCfg = data.floorsByNumber[floorNumber]
-		local bossMonster = if floorCfg ~= nil then data.monstersById[floorCfg.bossMonsterId] else nil
+		local bossMonsterId = if floorCfg ~= nil
+			then resolveRuntimeBossMonsterId(
+				data,
+				floorCfg,
+				if runtimeForHit ~= nil then runtimeForHit.isTutorial else nil
+			)
+			else nil
+		local bossMonster = if bossMonsterId ~= nil then data.monstersById[bossMonsterId] else nil
 		local recipients = outcome.participantUserIds
 		if #recipients == 0 then
 			recipients = { player.UserId }

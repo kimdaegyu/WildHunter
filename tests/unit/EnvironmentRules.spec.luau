@@ -7,6 +7,53 @@ local NAN = 0 / 0
 return function(t: any)
 	local assert = t.assert
 
+	t.test("lighting tiers repeat across all floors and default safely", function()
+		local tier = EnvironmentRules.resolveLightingTier
+		assert.equal(tier(nil), 1)
+		for _, f in { 0, -1, NAN, math.huge, -math.huge } do
+			assert.equal(tier(f), 1)
+		end
+		for f = 1, 15 do
+			assert.equal(tier(f + 0.5), (f - 1) % 3 + 1)
+			assert.equal(tier(f), (f - 1) % 3 + 1)
+		end
+	end)
+
+	t.test("tier adjustments clamp and isolate all preset colors", function()
+		local base = EnvironmentRules.getAtmospherePreset(1)
+		local apply = EnvironmentRules.applyLightingTier
+		for _, tier in { 1, NAN, -10, math.huge } do
+			local copy = apply(base, tier)
+			assert.truthy(copy ~= base)
+			for key, value in base :: any do
+				local other = (copy :: any)[key]
+				if type(value) == "table" then
+					assert.truthy(other ~= value)
+					for channel, v in value do
+						assert.equal(other[channel], v)
+					end
+				else
+					assert.equal(other, value)
+				end
+			end
+		end
+		local mid = apply(base, 2.9)
+		local deep = apply(base, 99)
+		assert.equal(mid.clockTime, base.clockTime + 1.1)
+		assert.equal(mid.brightness, base.brightness * 0.92)
+		assert.equal(mid.density, base.density + 0.04)
+		assert.equal(mid.haze, base.haze + 0.2)
+		assert.equal(mid.glare, base.glare)
+		assert.equal(deep.clockTime, base.clockTime + 2)
+		assert.equal(deep.brightness, base.brightness * 0.84)
+		assert.equal(deep.density, base.density + 0.08)
+		assert.equal(deep.haze, base.haze + 0.4)
+		assert.equal(deep.glare, base.glare + 0.1)
+		deep.color.r = -1
+		assert.truthy(base.color.r >= 0)
+		assert.equal(apply(EnvironmentRules.getAtmospherePreset(15), 3).clockTime, 22)
+	end)
+
 	t.test("keeps telegraph and lobby floor layers ordered and sized", function()
 		local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
 		assert.truthy(layers.telegraphFillTopOffset > layers.telegraphBaseTopOffset)

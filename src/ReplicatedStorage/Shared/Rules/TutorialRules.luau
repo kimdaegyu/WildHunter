@@ -30,9 +30,21 @@ export type TutorialLayout = {
 
 TutorialRules.WALKABLE_SIZE_STUDS = 200
 TutorialRules.BOSS_ARENA_RADIUS = 62
+TutorialRules.BOSS_MONSTER_ID = 100
 TutorialRules.BOSS_HP_MULT = 0.35
 TutorialRules.BOSS_DAMAGE_MULT = 0.45
 TutorialRules.GUARANTEED_CAGE_EGG_ID = 503
+
+function TutorialRules.resolveBossMonsterId(
+	isTutorial: boolean?,
+	floorBossMonsterId: number,
+	hasTutorialMonster: boolean?
+): number
+	if isTutorial == true and hasTutorialMonster ~= false then
+		return TutorialRules.BOSS_MONSTER_ID
+	end
+	return floorBossMonsterId
+end
 
 local ARENA_CENTER_Z = -24
 local PLAYER_SPAWN_Z = 54

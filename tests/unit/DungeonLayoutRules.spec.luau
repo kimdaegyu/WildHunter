@@ -9,6 +9,68 @@ end
 return function(t: any)
 	local assert = t.assert
 
+	t.test("arena faces share an apothem and leave all three openings clear", function()
+		local rules = DungeonLayoutRules
+		assert.equal(rules.normalizeArenaShape(nil), "Circle")
+		assert.equal(rules.normalizeArenaShape("octagon"), "Circle")
+		assert.equal(rules.normalizeArenaShape(" "), "Circle")
+		for _, shape in { "Circle", "SquareCourt", "Octagon" } do
+			assert.equal(rules.normalizeArenaShape(" " .. shape .. " "), shape)
+			local layout = rules.computeFloorLayout(1, 0, 500, { arenaShape = shape })
+			assert.equal(layout.bossArenaShape, shape)
+			local z = layout.bossArenaCenter.z
+			local r = layout.bossArenaRadius - 1
+			assert.truthy(rules.isInsideBossArena(r, z, layout))
+			assert.truthy(rules.isInsideBossArena(0.7 * r, z + 0.7 * r, layout))
+			assert.equal(rules.isInsideBossArena(r, z + r, layout), shape == "SquareCourt")
+			assert.equal(rules.isInsideBossArena(r, z + 0.4 * r, layout), shape ~= "Circle")
+			assert.falsy(rules.isInsideBossArena(r + 1, z, layout))
+			assert.falsy(rules.isInsideBossArena(0 / 0, z, layout))
+			local segments = rules.computeArenaPerimeterSegments(layout, 36, 22)
+			local walls, doors, angle = 0, 0, -1
+			for _, seg in segments do
+				assert.truthy(seg.angleRad >= angle)
+				angle = seg.angleRad
+				assert.truthy(seg.sizeX > 0)
+				if seg.kind == "Wall" then
+					walls += 1
+					assert.equal(seg.name, string.format("ArenaWall_%02d", walls))
+				else
+					doors += 1
+				end
+			end
+			assert.equal(doors, 3)
+			assert.equal(walls, if shape == "Circle" then 33 elseif shape == "Octagon" then 11 else 7)
+			for _, door in layout.bossDoorways do
+				local found = false
+				local halves = 0
+				for _, seg in segments do
+					if seg.name == "ArenaDoor_" .. door.id then
+						found = true
+						assert.near(seg.sizeX, door.widthStuds + 1.5)
+					elseif seg.kind == "Wall" and seg.angleRad == door.angleRad then
+						local offset = math.abs(
+							(seg.center.z - door.center.z) * math.cos(door.angleRad)
+								- (seg.center.x - door.center.x) * math.sin(door.angleRad)
+						)
+						assert.near(offset - seg.sizeX / 2, door.widthStuds / 2, 1e-6)
+						halves += 1
+					end
+				end
+				assert.truthy(found)
+				if shape ~= "Circle" then
+					assert.equal(halves, 2)
+				end
+			end
+			if shape ~= "Circle" then
+				layout.bossArenaRadius = 5
+				assert.equal(#rules.computeArenaPerimeterSegments(layout), if shape == "Octagon" then 8 else 4)
+			end
+			layout.bossArenaRadius = 0 / 0
+			assert.equal(#rules.computeArenaPerimeterSegments(layout), 0)
+		end
+	end)
+
 	t.test("places B1F entrances and the AshWyvern arena inside the 500-stud deck", function()
 		local layout = DungeonLayoutRules.computeFloorLayout(1, -500, 500)
 		local half = layout.sizeStuds * 0.5
@@ -285,11 +347,11 @@ return function(t: any)
 		assert.equal(leftLane[1].x, -28)
 		assert.equal(leftLane[1].z, 196)
 		assert.equal(leftLane[2].x, -165)
-		assert.equal(leftLane[2].z, 162)
+		assert.equal(leftLane[2].z, 210)
 		assert.equal(leftLane[3].x, -175)
 		assert.equal(leftLane[3].z, 63)
 		assert.equal(leftLane[4].x, -165)
-		assert.equal(leftLane[4].z, -46)
+		assert.equal(leftLane[4].z, -84)
 		assert.equal(leftLane[5].x, -124)
 		assert.equal(leftLane[5].z, -84)
 		for index = 1, #leftLane do

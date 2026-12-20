@@ -5,6 +5,9 @@
 local loadModule = require :: any
 local rulesFolder = if script then (script.Parent.Parent :: any).Rules else nil
 local BossCombatFSM = if rulesFolder then require(rulesFolder.BossCombatFSM) else loadModule("../Rules/BossCombatFSM")
+local DungeonLayoutRules = if rulesFolder
+	then require(rulesFolder.DungeonLayoutRules)
+	else loadModule("../Rules/DungeonLayoutRules")
 local DungeonSessionRules = if rulesFolder
 	then require(rulesFolder.DungeonSessionRules)
 	else loadModule("../Rules/DungeonSessionRules")
@@ -117,6 +120,10 @@ export type FloorConfig = {
 	waterColorHex: string,
 	mountainColorHex: string,
 	layoutVariant: string,
+	arenaShape: DungeonLayoutRules.ArenaShapeId,
+	bridgeStyle: string,
+	lightingTier: number,
+	floorMatVariant: string,
 }
 
 export type MonsterConfig = {
@@ -216,6 +223,11 @@ local function readText(row: { [string]: string }, key: string): string?
 		return nil
 	end
 	return value
+end
+
+local function trimmedText(row: { [string]: string }, key: string, fallback: string): string
+	local value = readText(row, key)
+	return if value then string.match(value, "^%s*(%S.-)%s*$") or fallback else fallback
 end
 
 local function constValue(rows: { { [string]: string } }, key: string): number
@@ -765,6 +777,10 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				wallColorHex = readHexColor(row, "WallColorHex", FOREST_WALL_COLOR),
 				waterColorHex = readHexColor(row, "WaterColorHex", FOREST_WATER_COLOR),
 				mountainColorHex = readHexColor(row, "MountainColorHex", FOREST_MOUNTAIN_COLOR),
+				arenaShape = DungeonLayoutRules.normalizeArenaShape(readText(row, "ArenaShape")),
+				bridgeStyle = trimmedText(row, "BridgeStyle", "TimberBridge"),
+				lightingTier = math.clamp(math.floor(readNumber(row, "LightingTier") or 1), 1, 3),
+				floorMatVariant = trimmedText(row, "FloorMatVariant", LegoTerrainRules.LEGO_STUD_MATERIAL_VARIANT),
 				layoutVariant = LegoTerrainRules.normalizeLayoutVariant(readText(row, "LayoutVariant")),
 			}
 		end

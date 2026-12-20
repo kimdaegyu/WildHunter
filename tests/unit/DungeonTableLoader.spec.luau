@@ -24,12 +24,47 @@ end
 return function(t: any)
 	local assert = t.assert
 
+	t.test("trims art fields and bounds lighting tiers", function()
+		local tables = loadTables()
+		for i, raw in { "-2", "8", "NaN", "2.9" } do
+			local row = tables.dungeons[i]
+			row.LightingTier = raw
+			row.ArenaShape = " Octagon "
+			row.FloorMatVariant = " Test "
+			row.BridgeStyle = " Rope "
+		end
+		local floors = DungeonTableLoader.build(tables).floorList
+		for i, tier in { 1, 3, 1, 2 } do
+			assert.equal(floors[i].lightingTier, tier)
+			assert.equal(floors[i].arenaShape, "Octagon")
+			assert.equal(floors[i].floorMatVariant, "Test")
+			assert.equal(floors[i].bridgeStyle, "Rope")
+		end
+	end)
+
 	t.test("loads all 15 floors, AshWyvern parts, and patterns from the real sheets", function()
 		local data = DungeonTableLoader.build(loadTables())
 		assert.equal(data.scaleDownDelaySec, 10)
 		assert.equal(data.dungeonSizeStuds, 500)
 		assert.equal(#data.floorList, 15)
 
+		local expected = {
+			{ "Classic", "Circle", "TimberBridge", 1, "WH_ForestGrass" },
+			{ "NarrowCenter", "Circle", "BambooBridge", 2, "WH_ForestGrass" },
+			{ "WideCenter", "Octagon", "MossStoneBridge", 3, "WH_DeepForest" },
+			{ "TwinBridge", "Circle", "RottedPlankBridge", 1, "WH_MireMoss" },
+			{ "SteppingIsles", "SquareCourt", "SunkenStoneBridge", 2, "WH_MireMoss" },
+			{ "RingSanctuary", "Octagon", "VineStoneBridge", 3, "WH_JungleRuins" },
+			{ "ZigZagCauseway", "Circle", "RopeCanyonBridge", 1, "WH_CanyonSand" },
+			{ "SunkenCourtyard", "SquareCourt", "SandstoneArchBridge", 2, "WH_CanyonSand" },
+			{ "TwinBridge", "Octagon", "GoldenColosseumBridge", 3, "WH_GoldSandstone" },
+			{ "PinchedGate", "Octagon", "IronChainBridge", 1, "WH_BasaltTile" },
+			{ "ZigZagCauseway", "SquareCourt", "ObsidianForgeBridge", 2, "WH_BasaltTile" },
+			{ "RingSanctuary", "Circle", "BoneChainBridge", 3, "WH_VolcanicCracks" },
+			{ "SteppingIsles", "Circle", "IcePlankBridge", 1, "WH_SnowStuds" },
+			{ "SunkenCourtyard", "SquareCourt", "CrystalArchBridge", 2, "WH_SnowStuds" },
+			{ "PinchedGate", "Octagon", "RoyalCrystalBridge", 3, "WH_RoyalIceTile" },
+		}
 		for index, floorCfg in data.floorList do
 			assert.equal(floorCfg.floor, index)
 			assert.equal(floorCfg.originY, 0)
@@ -47,23 +82,6 @@ return function(t: any)
 			assert.equal(floorCfg.hpMults[3], 2.4)
 			assert.equal(floorCfg.hpMults[4], 3.2)
 			assert.equal(data.floorsByNumber[index], floorCfg)
-			local variants = {
-				"Classic",
-				"NarrowCenter",
-				"WideCenter",
-				"TwinBridge",
-				"PinchedGate",
-				"Classic",
-				"NarrowCenter",
-				"WideCenter",
-				"TwinBridge",
-				"PinchedGate",
-				"Classic",
-				"NarrowCenter",
-				"WideCenter",
-				"TwinBridge",
-				"PinchedGate",
-			}
 			local floorHex, pathHex, wallHex, waterHex, mountainHex
 			if index <= 3 then
 				floorHex, pathHex, wallHex, waterHex, mountainHex =
@@ -86,7 +104,12 @@ return function(t: any)
 			assert.equal(floorCfg.wallColorHex, wallHex)
 			assert.equal(floorCfg.waterColorHex, waterHex)
 			assert.equal(floorCfg.mountainColorHex, mountainHex)
-			assert.equal(floorCfg.layoutVariant, variants[index])
+			local row = expected[index]
+			assert.equal(floorCfg.layoutVariant, row[1])
+			assert.equal(floorCfg.arenaShape, row[2])
+			assert.equal(floorCfg.bridgeStyle, row[3])
+			assert.equal(floorCfg.lightingTier, row[4])
+			assert.equal(floorCfg.floorMatVariant, row[5])
 		end
 
 		local floor1 = data.floorList[1]
@@ -342,6 +365,10 @@ return function(t: any)
 		assert.equal(data.floorList[1].entryMode, "Solo")
 		assert.equal(data.floorList[1].bossArenaDiameter, 80)
 		assert.equal(data.floorList[1].portalToBossDist, 40)
+		assert.equal(data.floorList[1].arenaShape, "Circle")
+		assert.equal(data.floorList[1].bridgeStyle, "TimberBridge")
+		assert.equal(data.floorList[1].lightingTier, 1)
+		assert.equal(data.floorList[1].floorMatVariant, "WildHunterLegoStuds")
 		assert.equal(data.floorList[1].layoutVariant, "Classic")
 		assert.equal(data.floorList[1].floorColorHex, "#49BA4E")
 		assert.equal(data.floorList[1].pathAccentColorHex, "#C79B68")

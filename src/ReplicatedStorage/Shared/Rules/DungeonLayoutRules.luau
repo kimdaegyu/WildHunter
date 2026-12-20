@@ -11,6 +11,7 @@ export type Vec3 = {
 }
 
 export type DungeonLaneId = "Center" | "Left" | "Right"
+export type ArenaShapeId = "Circle" | "Octagon" | "SquareCourt"
 export type BossDoorwayId = "South" | "West" | "East"
 
 export type BossArenaDoorway = {
@@ -50,6 +51,7 @@ export type FloorLayout = {
 	dungeonEntrance: Vec3,
 	bossArenaCenter: Vec3,
 	bossArenaRadius: number,
+	bossArenaShape: ArenaShapeId,
 	bossEntrance: Vec3,
 	bossSpawn: Vec3,
 	warpSafeRadius: number,
@@ -67,6 +69,7 @@ export type FloorLayout = {
 
 export type LayoutOptions = {
 	bossArenaDiameter: number?,
+	arenaShape: ArenaShapeId?,
 	portalToBossDist: number?,
 }
 
@@ -303,7 +306,15 @@ function DungeonLayoutRules.sampleLanePoint(
 	return { x = x, y = y, z = z }
 end
 
-function DungeonLayoutRules.computeArenaPerimeter(
+function DungeonLayoutRules.normalizeArenaShape(raw: string?): ArenaShapeId
+	local shape = if type(raw) == "string" then string.match(raw, "^%s*(.-)%s*$") else nil
+	if shape == "SquareCourt" or shape == "Octagon" then
+		return shape
+	end
+	return "Circle"
+end
+
+function DungeonLayoutRules.computeArenaPerimeterSegments(
 	layout: FloorLayout,
 	segmentCount: number?,
 	wallHeight: number?
@@ -332,7 +343,8 @@ function DungeonLayoutRules.computeArenaPerimeter(
 		doorwayId: BossDoorwayId?,
 		angle: number,
 		sizeX: number,
-		sizeZ: number
+		sizeZ: number,
+		offset: number?
 	)
 		table.insert(segments, {
 			name = name,
@@ -340,9 +352,9 @@ function DungeonLayoutRules.computeArenaPerimeter(
 			doorwayId = doorwayId,
 			angleRad = angle,
 			center = {
-				x = arenaCenter.x + math.cos(angle) * radius,
+				x = arenaCenter.x + math.cos(angle) * radius - math.sin(angle) * (offset or 0),
 				y = midY,
-				z = arenaCenter.z + math.sin(angle) * radius,
+				z = arenaCenter.z + math.sin(angle) * radius + math.cos(angle) * (offset or 0),
 			},
 			sizeX = sizeX,
 			sizeY = height,
@@ -350,93 +362,130 @@ function DungeonLayoutRules.computeArenaPerimeter(
 		})
 	end
 
-	-- Inflated chords overlap their neighbors by ~8% and stop flush with each doorway arc.
-	local function inflatedHalf(step: number): number
-		return math.atan(ARENA_CHORD_SCALE * math.sin(step * 0.5))
-	end
+	local function emitCircle()
+		-- Inflated chords overlap their neighbors by ~8% and stop flush with each doorway arc.
+		local function inflatedHalf(step: number): number
+			return math.atan(ARENA_CHORD_SCALE * math.sin(step * 0.5))
+		end
 
-	local function emitArc(a0: number, a1: number)
-		local arc = a1 - a0
-		if arc <= 1e-5 then
-			return
-		end
-		local pieces = math.max(1, math.floor(arc / baseStep + 0.5))
-		if pieces == 1 then
-			local sizeX = 2 * radius * math.tan(arc * 0.5)
-			pushSegment("ArenaWall", "Wall", nil, (a0 + a1) * 0.5, sizeX, ARENA_WALL_THICKNESS)
-			return
-		end
-		local step = arc / (pieces + (ARENA_CHORD_SCALE - 1))
-		local guard = 0
-		while guard < 10 do
-			guard += 1
-			local covered = (pieces - 1) * step + 2 * inflatedHalf(step)
-			if covered <= 1e-9 then
-				break
+		local function emitArc(a0: number, a1: number)
+			local arc = a1 - a0
+			if arc <= 1e-5 then
+				return
 			end
-			local nextStep = step * arc / covered
-			if math.abs(nextStep - step) <= 1e-9 then
-				step = nextStep
-				break
+			local pieces = math.max(1, math.floor(arc / baseStep + 0.5))
+			if pieces == 1 then
+				local sizeX = 2 * radius * math.tan(arc * 0.5)
+				pushSegment("ArenaWall", "Wall", nil, (a0 + a1) * 0.5, sizeX, ARENA_WALL_THICKNESS)
+				return
 			end
-			step = nextStep
-		end
-		local halfCov = inflatedHalf(step)
-		local sizeX = 2 * radius * math.sin(step * 0.5) * ARENA_CHORD_SCALE
-		for piece = 1, pieces do
-			pushSegment("ArenaWall", "Wall", nil, a0 + halfCov + (piece - 1) * step, sizeX, ARENA_WALL_THICKNESS)
-		end
-	end
-
-	local function doorHalfAngle(width: number): number
-		local ratio = (width * 0.5) / math.max(1, radius)
-		return math.asin(math.clamp(ratio, 0, 0.9))
-	end
-
-	local gaps: { { start: number, stop: number } } = {}
-	for _, door in layout.bossDoorways do
-		if isFinite(door.angleRad) and isFinite(door.widthStuds) and door.widthStuds > 0 then
-			local half = doorHalfAngle(door.widthStuds)
-			local startAngle = door.angleRad - half
-			local stopAngle = door.angleRad + half
-			if startAngle < 0 then
-				table.insert(gaps, { start = startAngle + tau, stop = tau })
-				table.insert(gaps, { start = 0, stop = stopAngle })
-			elseif stopAngle > tau then
-				table.insert(gaps, { start = startAngle, stop = tau })
-				table.insert(gaps, { start = 0, stop = stopAngle - tau })
-			else
-				table.insert(gaps, { start = startAngle, stop = stopAngle })
-			end
-		end
-	end
-	table.sort(gaps, function(a, b)
-		return a.start < b.start
-	end)
-	local merged: { { start: number, stop: number } } = {}
-	for _, gap in gaps do
-		if gap.stop > gap.start then
-			local last = merged[#merged]
-			if last ~= nil and gap.start <= last.stop + 1e-9 then
-				if gap.stop > last.stop then
-					last.stop = gap.stop
+			local step = arc / (pieces + (ARENA_CHORD_SCALE - 1))
+			local guard = 0
+			while guard < 10 do
+				guard += 1
+				local covered = (pieces - 1) * step + 2 * inflatedHalf(step)
+				if covered <= 1e-9 then
+					break
 				end
-			else
-				table.insert(merged, { start = gap.start, stop = gap.stop })
+				local nextStep = step * arc / covered
+				if math.abs(nextStep - step) <= 1e-9 then
+					step = nextStep
+					break
+				end
+				step = nextStep
+			end
+			local halfCov = inflatedHalf(step)
+			local sizeX = 2 * radius * math.sin(step * 0.5) * ARENA_CHORD_SCALE
+			for piece = 1, pieces do
+				pushSegment("ArenaWall", "Wall", nil, a0 + halfCov + (piece - 1) * step, sizeX, ARENA_WALL_THICKNESS)
 			end
 		end
-	end
-	local cursor = 0
-	for _, gap in merged do
-		if gap.start > cursor + 1e-8 then
-			emitArc(cursor, gap.start)
+
+		local function doorHalfAngle(width: number): number
+			local ratio = (width * 0.5) / math.max(1, radius)
+			return math.asin(math.clamp(ratio, 0, 0.9))
 		end
-		if gap.stop > cursor then
-			cursor = gap.stop
+
+		local gaps: { { start: number, stop: number } } = {}
+		for _, door in layout.bossDoorways do
+			if isFinite(door.angleRad) and isFinite(door.widthStuds) and door.widthStuds > 0 then
+				local half = doorHalfAngle(door.widthStuds)
+				local startAngle = door.angleRad - half
+				local stopAngle = door.angleRad + half
+				if startAngle < 0 then
+					table.insert(gaps, { start = startAngle + tau, stop = tau })
+					table.insert(gaps, { start = 0, stop = stopAngle })
+				elseif stopAngle > tau then
+					table.insert(gaps, { start = startAngle, stop = tau })
+					table.insert(gaps, { start = 0, stop = stopAngle - tau })
+				else
+					table.insert(gaps, { start = startAngle, stop = stopAngle })
+				end
+			end
+		end
+		table.sort(gaps, function(a, b)
+			return a.start < b.start
+		end)
+		local merged: { { start: number, stop: number } } = {}
+		for _, gap in gaps do
+			if gap.stop > gap.start then
+				local last = merged[#merged]
+				if last ~= nil and gap.start <= last.stop + 1e-9 then
+					if gap.stop > last.stop then
+						last.stop = gap.stop
+					end
+				else
+					table.insert(merged, { start = gap.start, stop = gap.stop })
+				end
+			end
+		end
+		local cursor = 0
+		for _, gap in merged do
+			if gap.start > cursor + 1e-8 then
+				emitArc(cursor, gap.start)
+			end
+			if gap.stop > cursor then
+				cursor = gap.stop
+			end
+		end
+		if cursor < tau - 1e-8 then
+			emitArc(cursor, tau)
 		end
 	end
-	if cursor < tau - 1e-8 then
-		emitArc(cursor, tau)
+
+	local shape = layout.bossArenaShape
+	if shape == "SquareCourt" or shape == "Octagon" then
+		local edges = if shape == "SquareCourt" then 4 else 8
+		local halfEdge = if edges == 4 then radius else radius * (math.sqrt(2) - 1)
+		for i = 0, edges - 1 do
+			local angle = i * tau / edges
+			local halfGap = 0
+			for _, door in layout.bossDoorways do
+				if door.angleRad == angle then
+					halfGap = (
+						if isFinite(door.widthStuds) and door.widthStuds > 0 then door.widthStuds else DOOR_WIDTH_STUDS
+					) / 2
+					break
+				end
+			end
+			if halfGap == 0 then
+				pushSegment("ArenaWall", "Wall", nil, angle, 2 * halfEdge, ARENA_WALL_THICKNESS)
+			elseif halfGap < halfEdge then
+				for _, sign in { -1, 1 } do
+					pushSegment(
+						"ArenaWall",
+						"Wall",
+						nil,
+						angle,
+						halfEdge - halfGap,
+						ARENA_WALL_THICKNESS,
+						sign * (halfEdge + halfGap) / 2
+					)
+				end
+			end
+		end
+	else
+		emitCircle()
 	end
 
 	for _, door in layout.bossDoorways do
@@ -468,6 +517,9 @@ function DungeonLayoutRules.computeArenaPerimeter(
 	end
 	return segments
 end
+
+-- Existing runtime callers use the original name.
+DungeonLayoutRules.computeArenaPerimeter = DungeonLayoutRules.computeArenaPerimeterSegments
 
 function DungeonLayoutRules.nearestDoorOutsidePos(x: number, z: number, layout: FloorLayout): Vec3
 	if not isFinite(x) or not isFinite(z) then
@@ -586,11 +638,12 @@ function DungeonLayoutRules.computeFloorLayout(
 		waypoint(arenaX, portalZ - 28),
 		waypoint(arenaX, entranceZ + 18),
 	}
+	-- Turn over the bridge decks so interpolated points never cut across the canals.
 	local leftLane = {
 		waypoint(-28, portalZ - 14),
-		waypoint(-sideX, portalZ - 48),
+		waypoint(-sideX, portalZ),
 		waypoint(-sideX - 10, (portalZ + arenaZ) * 0.5),
-		waypoint(-sideX, arenaZ + 38),
+		waypoint(-sideX, arenaZ),
 		waypoint(arenaX - radius - 24, arenaZ),
 	}
 	local rightLane: { Vec3 } = {}
@@ -626,6 +679,7 @@ function DungeonLayoutRules.computeFloorLayout(
 		dungeonEntrance = { x = 0, y = deckY + 4, z = portalZ },
 		bossArenaCenter = { x = arenaX, y = deckY, z = arenaZ },
 		bossArenaRadius = radius,
+		bossArenaShape = DungeonLayoutRules.normalizeArenaShape(if options then options.arenaShape else nil),
 		bossEntrance = { x = 0, y = deckY + 4, z = entranceZ },
 		bossSpawn = { x = 0, y = deckY + 4, z = arenaZ - spawnInset },
 		warpSafeRadius = WARP_SAFE_RADIUS,
@@ -697,6 +751,16 @@ function DungeonLayoutRules.computeBorderWalls(layout: FloorLayout): { BorderWal
 	}
 end
 
+local INV_SQRT2 = 0.7071067811865476
+
+function DungeonLayoutRules.containsArenaOffset(shape: ArenaShapeId?, dx: number, dz: number, inner: number): boolean
+	if shape == "SquareCourt" or shape == "Octagon" then
+		local x, z = math.abs(dx), math.abs(dz)
+		return x <= inner and z <= inner and (shape == "SquareCourt" or (x + z) * INV_SQRT2 <= inner)
+	end
+	return dx * dx + dz * dz <= inner * inner
+end
+
 function DungeonLayoutRules.isInsideBossArena(x: number, z: number, layout: FloorLayout): boolean
 	if not isFinite(x) or not isFinite(z) then
 		return false
@@ -711,7 +775,7 @@ function DungeonLayoutRules.isInsideBossArena(x: number, z: number, layout: Floo
 	end
 	local dx = x - center.x
 	local dz = z - center.z
-	return dx * dx + dz * dz <= inner * inner
+	return DungeonLayoutRules.containsArenaOffset(layout.bossArenaShape, dx, dz, inner)
 end
 
 local function inCircle(x: number, z: number, centerX: number, centerZ: number, radius: number): boolean

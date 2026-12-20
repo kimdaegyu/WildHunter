@@ -424,6 +424,7 @@ local LocalizationKeys = {
 	Menu_Settings_Btn = "Menu.Settings.Btn",
 	Menu_Skills_Btn = "Menu.Skills.Btn",
 	Monster_AshWyvern_Name = "Monster.AshWyvern.Name",
+	Monster_BuffChick_Name = "Monster.BuffChick.Name",
 	Monster_CaveStalker_Name = "Monster.CaveStalker.Name",
 	Monster_EliteCaveStalker_Name = "Monster.EliteCaveStalker.Name",
 	Monster_EliteFangBoar_Name = "Monster.EliteFangBoar.Name",

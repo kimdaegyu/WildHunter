@@ -199,6 +199,174 @@ maps.Parent = prefabs
 mirror(env.LowPoly_MountainRing_500, maps, "MountainRing_500")
 mirror(env.LowPoly_MountainRing_200, maps, "MountainRing_200")
 mirror(env.Env_BossColosseumGate, prefabs, "Prop_BossEntranceGate")
+
+type SlotSpec = {
+	suffix: string,
+	tag: string,
+	color: Color3,
+	material: Enum.Material,
+	light: Color3?,
+	brightness: number?,
+	range: number?,
+}
+local slottedPrefabs: { { modelName: string, pivotOffsetY: number, slots: { SlotSpec } } } = {
+	{
+		modelName = "Env_Bridge_Zone1_Timber",
+		pivotOffsetY = 1.5,
+		slots = {
+			{ suffix = "", tag = "Bridge_01_Walnut", color = rgb(116, 62, 42), material = mat.SmoothPlastic },
+			{ suffix = "2", tag = "Bridge_02_Sunwood", color = rgb(231, 153, 73), material = mat.SmoothPlastic },
+			{ suffix = "3", tag = "Bridge_03_Oak", color = rgb(190, 101, 48), material = mat.SmoothPlastic },
+			{ suffix = "4", tag = "Bridge_04_Honey", color = rgb(244, 172, 86), material = mat.SmoothPlastic },
+			{ suffix = "5", tag = "Bridge_05_Amber", color = rgb(215, 130, 60), material = mat.SmoothPlastic },
+			{ suffix = "6", tag = "Bridge_06_Iron", color = rgb(42, 53, 75), material = mat.Metal },
+			{ suffix = "7", tag = "Bridge_07_Granite", color = rgb(149, 165, 193), material = mat.SmoothPlastic },
+			{ suffix = "8", tag = "Bridge_08_Limestone", color = rgb(205, 216, 227), material = mat.SmoothPlastic },
+			{ suffix = "9", tag = "Bridge_09_Gold", color = rgb(255, 181, 42), material = mat.Metal },
+			{ suffix = "10", tag = "Bridge_10_Scarlet", color = rgb(243, 46, 67), material = mat.SmoothPlastic },
+			{ suffix = "11", tag = "Bridge_11_Ivory", color = rgb(255, 243, 210), material = mat.SmoothPlastic },
+			{ suffix = "12", tag = "Bridge_12_Rope", color = rgb(234, 163, 77), material = mat.SmoothPlastic },
+		},
+	},
+	{
+		modelName = "Env_GymRack_Props",
+		pivotOffsetY = 0.0,
+		slots = {
+			{ suffix = "", tag = "GymRack_01_Walnut", color = rgb(116, 62, 42), material = mat.SmoothPlastic },
+			{ suffix = "2", tag = "GymRack_02_Iron", color = rgb(42, 53, 75), material = mat.Metal },
+			{ suffix = "3", tag = "GymRack_03_Gold", color = rgb(255, 181, 42), material = mat.Metal },
+			{ suffix = "4", tag = "GymRack_04_Oak", color = rgb(190, 101, 48), material = mat.SmoothPlastic },
+			{ suffix = "5", tag = "GymRack_05_Sunwood", color = rgb(231, 153, 73), material = mat.SmoothPlastic },
+			{ suffix = "6", tag = "GymRack_06_Honey", color = rgb(244, 172, 86), material = mat.SmoothPlastic },
+			{ suffix = "7", tag = "GymRack_07_Silver", color = rgb(194, 212, 229), material = mat.Metal },
+			{ suffix = "8", tag = "GymRack_08_Gunmetal", color = rgb(69, 85, 114), material = mat.Metal },
+			{ suffix = "9", tag = "GymRack_09_Scarlet", color = rgb(243, 46, 67), material = mat.SmoothPlastic },
+			{ suffix = "10", tag = "GymRack_10_Steel", color = rgb(133, 155, 183), material = mat.Metal },
+			{ suffix = "11", tag = "GymRack_11_Jade", color = rgb(27, 197, 176), material = mat.SmoothPlastic },
+		},
+	},
+	{
+		modelName = "Env_EliteTotem_Dumbbell",
+		pivotOffsetY = 0.0,
+		slots = {
+			{
+				suffix = "",
+				tag = "EliteDumbbell_01_StoneSlate",
+				color = rgb(82, 89, 113),
+				material = mat.SmoothPlastic,
+			},
+			{
+				suffix = "2",
+				tag = "EliteDumbbell_02_StoneGranite",
+				color = rgb(136, 145, 171),
+				material = mat.SmoothPlastic,
+			},
+			{
+				suffix = "3",
+				tag = "EliteDumbbell_03_StoneCap",
+				color = rgb(209, 206, 201),
+				material = mat.SmoothPlastic,
+			},
+			{ suffix = "4", tag = "EliteDumbbell_04_ForgedIron", color = rgb(57, 54, 75), material = mat.Metal },
+			{ suffix = "5", tag = "EliteDumbbell_05_PedestalGlow", color = rgb(255, 53, 109), material = mat.Neon },
+			{ suffix = "6", tag = "EliteDumbbell_06_BrushedSilver", color = rgb(210, 234, 255), material = mat.Metal },
+			{ suffix = "7", tag = "EliteDumbbell_07_CrimsonEnamel", color = rgb(225, 26, 64), material = mat.Metal },
+			{ suffix = "8", tag = "EliteDumbbell_08_OxbloodShadow", color = rgb(129, 20, 55), material = mat.Metal },
+			{ suffix = "9", tag = "EliteDumbbell_09_ScarletBevel", color = rgb(255, 74, 89), material = mat.Metal },
+			{
+				suffix = "10",
+				tag = "EliteDumbbell_10_CrimsonGlow",
+				color = rgb(255, 37, 93),
+				material = mat.Neon,
+				light = rgb(255, 55, 110),
+				brightness = 2.0,
+				range = 28,
+			},
+		},
+	},
+	{
+		modelName = "Env_BuffShrine_Protein",
+		pivotOffsetY = 0.0,
+		slots = {
+			{
+				suffix = "",
+				tag = "ProteinShrine_01_StoneSlate",
+				color = rgb(82, 89, 113),
+				material = mat.SmoothPlastic,
+			},
+			{
+				suffix = "2",
+				tag = "ProteinShrine_02_StoneGranite",
+				color = rgb(136, 145, 171),
+				material = mat.SmoothPlastic,
+			},
+			{
+				suffix = "3",
+				tag = "ProteinShrine_03_StoneCap",
+				color = rgb(209, 206, 201),
+				material = mat.SmoothPlastic,
+			},
+			{ suffix = "4", tag = "ProteinShrine_04_ForgedIron", color = rgb(57, 54, 75), material = mat.Metal },
+			{ suffix = "5", tag = "ProteinShrine_05_PedestalGlow", color = rgb(31, 246, 255), material = mat.Neon },
+			{ suffix = "6", tag = "ProteinShrine_06_BrushedSilver", color = rgb(210, 234, 255), material = mat.Metal },
+			{
+				suffix = "7",
+				tag = "ProteinShrine_07_CyanEnergyGlow",
+				color = rgb(37, 247, 255),
+				material = mat.Neon,
+				light = rgb(40, 238, 255),
+				brightness = 2.0,
+				range = 28,
+			},
+			{
+				suffix = "8",
+				tag = "ProteinShrine_08_LiquidTurquoise",
+				color = rgb(0, 220, 253),
+				material = mat.SmoothPlastic,
+			},
+			{
+				suffix = "9",
+				tag = "ProteinShrine_09_LiquidAzure",
+				color = rgb(0, 85, 203),
+				material = mat.SmoothPlastic,
+			},
+			{ suffix = "10", tag = "ProteinShrine_10_LidGold", color = rgb(255, 168, 33), material = mat.Metal },
+			{ suffix = "11", tag = "ProteinShrine_11_GoldEdge", color = rgb(255, 223, 112), material = mat.Metal },
+			{ suffix = "12", tag = "ProteinShrine_12_GoldShadow", color = rgb(167, 84, 25), material = mat.Metal },
+		},
+	},
+}
+
+for _, entry in slottedPrefabs do
+	local model = env:FindFirstChild(entry.modelName)
+	if model and model:IsA("Model") then
+		for _, slot in entry.slots do
+			local mesh = model:FindFirstChild(entry.modelName .. slot.suffix) or model:FindFirstChild(slot.tag)
+			if mesh and mesh:IsA("MeshPart") then
+				mesh.Name = slot.tag
+				mesh.Color = slot.color
+				mesh.Material = slot.material
+				mesh.Anchored = true
+				mesh.CanCollide = false
+				mesh.CanQuery = false
+				mesh.CanTouch = false
+				if slot.light then
+					local pl = mesh:FindFirstChildOfClass("PointLight") or Instance.new("PointLight")
+					pl.Color = slot.light
+					pl.Brightness = assert(slot.brightness)
+					pl.Range = assert(slot.range)
+					pl.Shadows = false
+					pl.Enabled = true
+					pl.Parent = mesh
+				end
+			end
+		end
+		local cf, size = model:GetBoundingBox()
+		model.WorldPivot = CFrame.new(cf.X, cf.Y - size.Y * 0.5 + entry.pivotOffsetY, cf.Z)
+		table.insert(summary, string.format("%s: %.2f x %.2f x %.2f", model.Name, size.X, size.Y, size.Z))
+	end
+end
+
 game:GetService("ChangeHistoryService"):SetWaypoint("Normalize WildHunter environment prefabs")
 print(table.concat(summary, "\n"))
 return summary

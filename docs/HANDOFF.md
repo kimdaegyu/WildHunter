@@ -6,31 +6,35 @@
 ---
 
 ## 1. Current Snapshot
-- **Last Updated**: `2026-12-19`
-- **Latest Commit (`origin/main`)**: `db5eb7c` (`TASK-129`)
-- **Latest Completed Ticket**: `TASK-129`
+- **Last Updated**: `2026-12-20`
+- **Latest Verified Code Commit**: `db5eb7c` (`TASK-129` Smooth Terrain 레거시 제거 완료, `PASS 729/729 (82 files, 668ms)`)
+- **Latest Completed Ticket**: `TASK-129` (`DONE`)
 - **Next Ticket ID**: `TASK-130`
-- **Latest `verify.ps1`**: `PASS 729/729 (82 files)` | Localization: `614 keys`
+- **Active Milestone**: **로비 · 튜토리얼 · B1F~B15F 던전 디자인 다양화 & 아트 퀄리티 업** (`docs/DUNGEON_ART_BIBLE.md` + `docs/Dungeon_Art_Production_Master.xlsx` + `docs/references/*`)
 
 ---
 
-## 2. Open SSOT Doc Sync Queue (Code Ahead of Docs)
-*(필요 시 일괄 문서 동기화 대상 — 코드 구현은 이미 완료됨)*
-- **`docs/DATA_SCHEMA.md`**: Schema v5 선택 필드 추가분 (`TASK-113` `rolledGradeId`, `TASK-125` `tutorialCompleted: boolean?`), `WeaponItemDataSheet` 9종 (`TASK-105`), `DungeonDataSheet` 바이옴 6열 (`TASK-124`), 8칸 케이지 큐 (`TASK-082`).
-- **`docs/GDD.md`**: 1F 로비 플롯 `50×100` & 더미 로컬 `X=+16` / 출구 `-14` (`TASK-080`, `TASK-127`), 12스탯 장비 v2 (`TASK-102`), 5허브 13노드 스킬 트리 (`TASK-109`), 레고 섬 지형 및 튜토리얼 보스전 (`TASK-123`~`128`).
-- **`docs/ASSET_SPEC.md`**: `TrainingDummy_Lv1..10` (`TASK-084`), `PenFence_Lv1..10` (`TASK-091`), Gym 보스 소품·클립 4종 (`TASK-120`), 저폴리 환경 프리팹 9종 (`TASK-126`), `MaterialService` 레고/물 `MaterialVariant` (`TASK-128`).
+## 2. Active Art & Codex (GPT-6.3 Astra) Kickoff State
+- **SSOT 확정 완료 (2026-12-20)**: `AGENTS.md`, `docs/GDD.md`, `docs/ASSET_SPEC.md`, `docs/DUNGEON_ART_BIBLE.md`, `docs/Dungeon_Art_Production_Master.xlsx` 동기화 완료.
+  - 세계관: **Gymnimals** (덤벨 발견 → 근육 숭배·거만함으로 거대해진 꼬리 → 꼬리를 꺾어 조화로운 헬스 파트너 영입). 핵심 소재: **덤벨 & 단백질 파우더**.
+  - 라인업: `Tutorial = 근육 병아리(Buff Chick)`, `B1F = 토끼` ~ `B15F = 귀여운 포메라니안 강아지(Supreme Cute Pomeranian)`.
+  - 제작 파이프라인: 보스(`2D 3면 무꼬리 → Tripo3D → Studio 꼬리 부착`), 일반몹(`RigWrap R15 + 585×559 Classic Clothing + Studio MCP 무기`), 환경(`Blender MCP 전용 + Tripo3D + Studio MaterialVariant`, 평지 유지).
+- **다음 즉시 실행 (Phase 1 & 2)**:
+  1. **Codex (GPT-6.3 Astra)**로 `docs/Dungeon_Art_Production_Master.xlsx` 시트 기반 2D 컨셉 시안(Tutorial + Zone 2~5 배경 5장, Tutorial 근육 병아리 3면 A-Pose, 공용 덤벨/단백질 파우더 아이콘·배너, Stage1 일반몹 2~3 `585×559` 의상) 생성.
+  2. **`TASK-130`** 티켓 발급: `DungeonDataSheet.xlsx` + `LegoTerrainRules.luau` + `DungeonLayoutRules.luau`에 3갈래 길 확장 레이아웃(`SteppingIsles`, `SunkenCourtyard`, `ZigZagCauseway`, `RingSanctuary`) 및 보스 아레나 3종 실루엣(`Circle`, `Octagon`, `SquareCourt`) 순수 로직 추가.
 
 ---
 
-## 3. Active Studio / Rojo Watchlist
-- **`TASK-128` MaterialVariant & Rojo**: `WildHunterLegoStuds` / `WildHunterCartoonWater`는 `scripts/studio/build_lego_lobby.luau`로 `MaterialService`에 구워 저장됨(`MaterialVariant.ColorMap`은 Plugin 전용이라 런타임 쓰기 불가). Studio place v86에서 Rojo 재연결 시 `LegoTerrainRules`, `LegoMaterialUtil` 매핑 확인 필요.
-- **미리보기/실기 확인 대기**: 최근 UI·컷신·레고 지형(`TASK-110`~`128`) 변경분은 필요 시 Studio Playtest로 최종 확인.
+## 3. Open SSOT Doc Sync Queue & Studio Watchlist
+- **`docs/DATA_SCHEMA.md`**: Schema v5 선택 필드(`TASK-113` `rolledGradeId`, `TASK-125` `tutorialCompleted`), `WeaponItemDataSheet` 9종, `DungeonDataSheet` 바이옴 열, 8칸 케이지 큐 추후 일괄 반영.
+- **`TASK-128` MaterialVariant & Rojo**: `WildHunterLegoStuds`/`WildHunterCartoonWater`는 `build_lego_lobby.luau`로 `MaterialService`에 구워 저장(place v86). Rojo 재연결 시 `LegoTerrainRules`/`LegoMaterialUtil` 매핑 확인.
+- **SFX 보류**: `stable-audio-open-1.0` 퀄리티 부족으로 보류(파이프라인 스크립트는 보존).
 
 ---
 
-## 4. Agent Switch Prompt (Antigravity ↔ Codex)
+## 4. Agent Switch Prompt (`Antigravity ↔ Codex`)
 ```text
-Read AGENTS.md and docs/HANDOFF.md, then check `git log -n 5 --oneline`.
-Continue orchestration/ticket issuance from Next Ticket ID (or implement the requested ticket strictly within Scope & Files and run scripts/verify.ps1).
-Update docs/HANDOFF.md ONLY when handing off to another agent or adding a new SSOT/Studio watchlist item.
+Read AGENTS.md, docs/HANDOFF.md, and docs/DUNGEON_ART_BIBLE.md (master asset table: docs/Dungeon_Art_Production_Master.xlsx, references: docs/references/).
+Follow the active Gymnimals art pipeline (tailless Tripo3D bosses + Studio tail, RigWrap + 585x559 mobs + MCP weapons, Blender MCP only, flat walk planes).
+Check `git log -n 5 --oneline` and proceed from the next step. Update docs/HANDOFF.md ONLY on agent switch or new SSOT/Studio watchlist items.
 ```

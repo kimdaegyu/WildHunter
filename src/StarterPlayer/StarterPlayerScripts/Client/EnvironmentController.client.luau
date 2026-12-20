@@ -20,7 +20,7 @@ local SUN_RAYS_NAME = "WildHunterSunRays"
 local connections: { RBXScriptConnection } = {}
 local activeTweens: { Tween } = {}
 local cleaned = false
-local currentBiomeId: EnvironmentRules.BiomeId? = nil
+local currentPresetKey: string? = nil
 
 local function track(connection: RBXScriptConnection)
 	table.insert(connections, connection)
@@ -76,12 +76,14 @@ local function applyEffectSettings()
 end
 
 local function applyPreset(activeFloor: number?, animate: boolean)
-	local preset = EnvironmentRules.getAtmospherePreset(activeFloor)
-	if currentBiomeId == preset.biomeId and animate then
+	local tier = EnvironmentRules.resolveLightingTier(activeFloor)
+	local preset = EnvironmentRules.applyLightingTier(EnvironmentRules.getAtmospherePreset(activeFloor), tier)
+	local key = preset.biomeId .. ":" .. tostring(tier)
+	if currentPresetKey == key and animate then
 		applyEffectSettings()
 		return
 	end
-	currentBiomeId = preset.biomeId
+	currentPresetKey = key
 	cancelTweens()
 	local lightingGoals = {
 		ClockTime = preset.clockTime,

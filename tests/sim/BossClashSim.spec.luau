@@ -207,7 +207,7 @@ return function(t: any)
 		assert.equal(greatsword.moves.Special.hitstopSec, 0.11)
 
 		local patternRows = readRows("BossPatternDataSheet.txt")
-		assert.equal(#patternRows, 4)
+		assert.equal(#patternRows, 8)
 		for _, row in patternRows do
 			for _, column in BOSS_MHW_COLUMNS do
 				assert.truthy(row[column] ~= nil, row.PatternCode .. " " .. column)
@@ -227,7 +227,7 @@ return function(t: any)
 		assert.equal(patternByCode(patterns, "AshRoarSlam").cameraShakePreset, "Ultra")
 
 		local monsterRows = readRows("MonsterDataSheet.txt")
-		assert.equal(#monsterRows, 7)
+		assert.equal(#monsterRows, 8)
 		for _, row in monsterRows do
 			for _, column in MONSTER_MHW_COLUMNS do
 				assert.truthy(row[column] ~= nil and row[column] ~= "", row.Id .. " " .. column)

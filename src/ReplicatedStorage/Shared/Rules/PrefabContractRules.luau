@@ -144,6 +144,7 @@ function PrefabContractRules.expectedManifest(): { ManifestEntry }
 	add("Stage1/Normal1", "FieldMob")
 	add("Stage1/Normal2", "FieldMob")
 	add("Stage1/Normal3", "FieldMob")
+	add("Tutorial/Boss", "Boss")
 	add("Stage1/Boss", "Boss")
 	add("Prop_DungeonWarpGate", "Landmark")
 	add("Prop_BossEntranceGate", "Landmark")
@@ -165,7 +166,7 @@ function PrefabContractRules.inferCategory(prefabName: string): PrefabCategory?
 	if string.match(prefabName, "^MonsterWeapon/") ~= nil then
 		return "MobWeapon"
 	end
-	if string.match(prefabName, "^Stage%d+/Boss") ~= nil then
+	if string.match(prefabName, "^Stage%d+/Boss") ~= nil or string.match(prefabName, "^Tutorial/Boss") ~= nil then
 		return "Boss"
 	end
 	if string.match(prefabName, "^Stage%d+/Normal") ~= nil or string.match(prefabName, "^Stage%d+/Mob_") ~= nil then

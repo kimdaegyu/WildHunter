@@ -207,6 +207,32 @@ function EnvironmentRules.resolveBiomeId(activeFloor: number?): BiomeId
 	return "FrostAbyss"
 end
 
+function EnvironmentRules.resolveLightingTier(activeFloor: number?): number
+	if activeFloor == nil or not isFinite(activeFloor) or activeFloor <= 0 then
+		return 1
+	end
+	local f = math.floor(activeFloor)
+	return ((f - 1) % 3) + 1
+end
+
+function EnvironmentRules.applyLightingTier(preset: AtmospherePreset, lightingTier: number?): AtmospherePreset
+	local result = copyPreset(preset)
+	local tier = math.clamp(math.floor(finiteOr(lightingTier or 1, 1)), 1, 3)
+	if tier == 2 then
+		result.clockTime = math.clamp(preset.clockTime + 1.1, 6, 22)
+		result.brightness = math.max(0.8, preset.brightness * 0.92)
+		result.density = math.clamp(preset.density + 0.04, 0, 0.75)
+		result.haze = math.clamp(preset.haze + 0.2, 0, 4)
+	elseif tier == 3 then
+		result.clockTime = math.clamp(preset.clockTime + 2, 6, 22)
+		result.brightness = math.max(0.7, preset.brightness * 0.84)
+		result.density = math.clamp(preset.density + 0.08, 0, 0.75)
+		result.haze = math.clamp(preset.haze + 0.4, 0, 4)
+		result.glare = math.clamp(preset.glare + 0.1, 0, 1)
+	end
+	return result
+end
+
 function EnvironmentRules.getAtmospherePreset(activeFloor: number?): AtmospherePreset
 	local biomeId = EnvironmentRules.resolveBiomeId(activeFloor)
 	return copyPreset(PRESETS[biomeId])

@@ -3,13 +3,21 @@
 ## Project Identity
 - **Game Title**: `HUNT & TAME: Wild Beasts` (Internal codebase: `WildHunter`)
 - **Repository**: `https://github.com/kimdaegyu/WildHunter` (default branch: `main`; never push without explicit user instruction)
-- **Three Pillars** (Roblox global action-idle RPG):
+- **Three Pillars** (Roblox global action-idle RPG — **`Gymnimals` Worldview**):
+  - **Core Lore & Motifs**: Animals discovered dumbbells, got obsessed with muscles, and grew arrogant — their **tails grew huge in proportion to their arrogance**. Break their tail to shatter their arrogance and recruit them as talkative, balanced-fitness 1F Pen partners! Core visual motifs for icons & 2D art: **Dumbbell (`덤벨`)** & **Protein Powder (`단백질 파우더`)**.
   1. **Hunt, Capture & Tame Idle Growth**: Capture wild beasts in tiered Capture Cages (Wood → Iron → Beast Bone & Rune with grade aura/smoke through the bars), tame & raise 5-Grade companions in 1F Pen for continuous idle Gold (up to `10^200`) + Training Dummy weapon mastery.
-  2. **Hack-and-Slash Field**: Fast Diablo-style mob-clearing across vertical B1F–B15F dungeons (4 players/floor).
-  3. **Skill-Based Boss Hunting**: Monster Hunter-style boss combat (telegraphs, i-frame dodges, weak points, 4 damage axes & part breaks).
+  2. **Hack-and-Slash Field**: Fast Diablo-style mob-clearing across vertical B1F–B15F flat-walk-plane dungeons (4 players/floor) + Tutorial `Buff Chick` (`근육 병아리`) arena; B15F final boss = `Cute Pomeranian` (`귀여운 포메라니안`).
+  3. **Skill-Based Boss Hunting**: Monster Hunter-style boss combat (telegraphs, i-frame dodges, weak points, 4 damage axes & **Tail-Only part break**).
 
 ## Role Split & File Handoff
-- **Orchestrator (`Antigravity` or `Codex`)**: Owns `docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, data sheet schemas, issues compact, formula-explicit tickets in `docs/tasks/TASK-XXX.md`, reviews diffs, and handles occasional code or Studio MCP work.
+- **Orchestrator (`Antigravity` or `Codex`)**: Owns `docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, `docs/DUNGEON_ART_BIBLE.md`, `docs/Dungeon_Art_Production_Master.xlsx`, data sheet schemas, issues compact, formula-explicit tickets in `docs/tasks/TASK-XXX.md`, reviews diffs, and handles occasional code or Studio MCP work.
+- **Active Art / 3D / 2D Routing (`Codex / GPT-6.3 Astra` + `Tripo3D` + `Blender MCP` + `RigWrap`)**:
+  - **Use `Codex (GPT-6.3 Astra)` actively** for tasks where Astra 6.3 excels: 2D art/icons/585×559 Classic Clothing templates/background mockups, `Blender MCP` procedural 3D environment generation & Tripo `.glb` normalization (developer NEVER edits Blender manually), and 3D lighting/visual quality polish.
+  - **Character & Mob Asset Contract**:
+    - **Bosses**: Generate watertight **tailless** A-pose Front/Right/Back renders → model **without tail** in `Tripo3D` → attach breakable `Tail` inside Roblox Studio (`RigidConstraint` to `Hips` bone).
+    - **Field Mobs (`Normal1..3`)**: Create R15 rigs via Roblox Studio plugin **`RigWrap`**, dress with official **585×559 px Classic Clothing (`Shirts.png` / `Pants.png`)**, and build mob weapons via **Roblox Studio MCP**.
+    - **Prefab Format**: Strictly preserve `ServerStorage.Prefabs.Stage1` hierarchy for all stages (`Tutorial`, `Stage1`..`Stage15`).
+  - **Master Art Workbook**: Track all stage lineups, prompts, common/dedicated 3D & 2D assets in `docs/Dungeon_Art_Production_Master.xlsx` (visual refs in `docs/references/`).
 - **Implementer (`Cursor`, or `Codex` when delegated a ticket)**: Reads a single `docs/tasks/TASK-XXX.md`, implements `src/` + `tests/` (plus `Roblox_Studio` MCP / Rojo work when requested by the ticket), and passes `scripts/verify.ps1` before handoff. Enforce **1 ticket = 1 active agent** (never edit the working tree concurrently from two agents).
 - **Lightweight Handoff (`docs/HANDOFF.md`)**: Update `docs/HANDOFF.md` **ONLY** when switching orchestrators (`Antigravity ↔ Codex`) or when recording an unresolved SSOT doc drift / Studio watchlist item — never update it on routine tickets (`git log` + `docs/tasks/` are the history).
 - **Cursor Model Tier Policy (Token Conservation — Mandatory)**:
@@ -69,5 +77,5 @@
 - **NEVER scan `D:\KDefenceSimulator` blindly**. Read `docs/kds-index.md` first and open only exact paths needed.
 
 ## Key Docs & On-Demand Skills
-- Docs: `docs/HANDOFF.md`, `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/UI_GUIDELINES.md`, `docs/ASSET_SPEC.md`, `docs/kds-index.md`, `docs/tasks/TASK-TEMPLATE.md`
+- Docs: `docs/HANDOFF.md`, `docs/GDD.md`, `docs/DATA_SCHEMA.md`, `docs/ARCHITECTURE.md`, `docs/UI_GUIDELINES.md`, `docs/ASSET_SPEC.md`, `docs/DUNGEON_ART_BIBLE.md`, `docs/Dungeon_Art_Production_Master.xlsx`, `docs/kds-index.md`, `docs/tasks/TASK-TEMPLATE.md`
 - Skills (`.agents/skills/`): `task-spec-writer`, `kds-harvester`, `luau-tdd-runner`, `asset-integration-spec`, `content-pipeline`, `game-balance-sim`, `responsive-roblox-ui`

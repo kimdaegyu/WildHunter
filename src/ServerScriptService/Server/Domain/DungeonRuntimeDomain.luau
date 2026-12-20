@@ -381,6 +381,18 @@ local function syncBossHp(
 	return copy
 end
 
+local function resolveBossMonsterId(
+	data: DungeonTableLoader.LoadedDungeonData,
+	floorCfg: DungeonTableLoader.FloorConfig,
+	isTutorial: boolean?
+): number
+	return TutorialRules.resolveBossMonsterId(
+		isTutorial,
+		floorCfg.bossMonsterId,
+		data.monstersById[TutorialRules.BOSS_MONSTER_ID] ~= nil
+	)
+end
+
 local function resetEncounterBoss(
 	floorState: FloorRuntimeState,
 	data: DungeonTableLoader.LoadedDungeonData,
@@ -395,8 +407,9 @@ local function resetEncounterBoss(
 		effectivePlayerCount = 1,
 		pendingScaleDown = nil,
 	}
+	local bossMonsterId = resolveBossMonsterId(data, floorCfg, floorState.isTutorial)
 	floorState.session = session
-	floorState.boss = freshBoss(data, floorCfg.bossMonsterId, baseHp)
+	floorState.boss = freshBoss(data, bossMonsterId, baseHp)
 	floorState.threatByUserId = {}
 	floorState.patternCooldownUntil = {}
 	floorState.bossTargetUserId = nil
@@ -665,7 +678,8 @@ function DungeonRuntimeDomain.createTutorialInstance(
 		return false, joined
 	end
 	runtime.session = joined
-	local monster = data.monstersById[floorCfg.bossMonsterId]
+	local bossMonsterId = resolveBossMonsterId(data, floorCfg, true)
+	local monster = data.monstersById[bossMonsterId]
 	local baseHp = if monster ~= nil then monster.baseHp else 1
 	local scaledHp = math.max(1, math.floor(baseHp * TutorialRules.BOSS_HP_MULT))
 	runtime.session.bossScaling.baseMaxHp = scaledHp
@@ -674,7 +688,7 @@ function DungeonRuntimeDomain.createTutorialInstance(
 	runtime.session.fieldMobScaling.baseMaxHp = 0
 	runtime.session.fieldMobScaling.maxHp = 0
 	runtime.session.fieldMobScaling.currentHp = 0
-	runtime.boss = freshBoss(data, floorCfg.bossMonsterId, scaledHp)
+	runtime.boss = freshBoss(data, bossMonsterId, scaledHp)
 	runtime.boss.phase = "Idle"
 	nextWorld.floors[userId] = runtime
 	nextWorld.memberOwner[userId] = userId
@@ -858,8 +872,8 @@ function DungeonRuntimeDomain.leaveFloor(
 	if not runtime.bossCleared and zoneShouldReset(wasActive, wasInZone, nextSession) then
 		resetEncounterBoss(nextFloor, data, floorCfg)
 	else
-		nextFloor.boss =
-			syncBossHp(runtime.boss, nextSession.bossScaling, bossPartConfigs(data, floorCfg.bossMonsterId))
+		local bossMonsterId = resolveBossMonsterId(data, floorCfg, runtime.isTutorial)
+		nextFloor.boss = syncBossHp(runtime.boss, nextSession.bossScaling, bossPartConfigs(data, bossMonsterId))
 	end
 	return nextWorld
 end
@@ -887,8 +901,9 @@ function DungeonRuntimeDomain.enterBossZone(
 	local session = entered :: DungeonSessionRules.DungeonSessionState
 	local nextWorld = copyWorld(world)
 	local nextFloor = nextWorld.floors[ownerId]
+	local bossMonsterId = resolveBossMonsterId(data, floorCfg, runtime.isTutorial)
 	nextFloor.session = session
-	nextFloor.boss = syncBossHp(runtime.boss, session.bossScaling, bossPartConfigs(data, floorCfg.bossMonsterId))
+	nextFloor.boss = syncBossHp(runtime.boss, session.bossScaling, bossPartConfigs(data, bossMonsterId))
 	if
 		not runtime.bossCleared
 		and runtime.boss.hp > 0
@@ -932,7 +947,8 @@ function DungeonRuntimeDomain.leaveBossZone(
 	if not runtime.bossCleared and zoneShouldReset(wasActive, wasInZone, session) then
 		resetEncounterBoss(nextFloor, data, floorCfg)
 	else
-		nextFloor.boss = syncBossHp(runtime.boss, session.bossScaling, bossPartConfigs(data, floorCfg.bossMonsterId))
+		local bossMonsterId = resolveBossMonsterId(data, floorCfg, runtime.isTutorial)
+		nextFloor.boss = syncBossHp(runtime.boss, session.bossScaling, bossPartConfigs(data, bossMonsterId))
 		nextFloor.threatByUserId[userId] = nil
 		if nextFloor.bossTargetUserId == userId then
 			nextFloor.bossTargetUserId = nil
@@ -972,14 +988,15 @@ function DungeonRuntimeDomain.applyBossHit(
 		return rejectedHit(world, "NotBossParticipant")
 	end
 
-	local monster = data.monstersById[floorCfg.bossMonsterId]
+	local bossMonsterId = resolveBossMonsterId(data, floorCfg, runtime.isTutorial)
+	local monster = data.monstersById[bossMonsterId]
 	local hitResult = BossCombatFSM.applyHit(runtime.boss, {
 		damage = cmd.damage,
 		stunDamage = cmd.stunDamage,
 		knockdownDamage = cmd.knockdownDamage,
 		partBreakDamage = cmd.partBreakDamage,
 		partId = cmd.partId,
-	}, partsById(data, floorCfg.bossMonsterId))
+	}, partsById(data, bossMonsterId))
 
 	local nextWorld = copyWorld(world)
 	local nextFloor = nextWorld.floors[ownerId]
@@ -1062,8 +1079,8 @@ function DungeonRuntimeDomain.onPlayerDeath(
 	if not runtime.bossCleared and zoneShouldReset(wasActive, wasInZone, nextSession) then
 		resetEncounterBoss(nextFloor, data, floorCfg)
 	else
-		nextFloor.boss =
-			syncBossHp(runtime.boss, nextSession.bossScaling, bossPartConfigs(data, floorCfg.bossMonsterId))
+		local bossMonsterId = resolveBossMonsterId(data, floorCfg, runtime.isTutorial)
+		nextFloor.boss = syncBossHp(runtime.boss, nextSession.bossScaling, bossPartConfigs(data, bossMonsterId))
 	end
 	return nextWorld, destination
 end
@@ -1087,6 +1104,7 @@ function DungeonRuntimeDomain.stepFloor(
 		return copyWorld(world), {}
 	end
 
+	local bossMonsterId = resolveBossMonsterId(data, floorCfg, runtime.isTutorial)
 	local events: { FloorStepEvent } = {}
 	local nextWorld = copyWorld(world)
 	local nextFloor = nextWorld.floors[ownerUserId]
@@ -1102,7 +1120,7 @@ function DungeonRuntimeDomain.stepFloor(
 	then
 		session = copySession(session)
 		session.bossScaling.currentHp = session.bossScaling.maxHp
-		boss = freshBoss(data, floorCfg.bossMonsterId, session.bossScaling.maxHp)
+		boss = freshBoss(data, bossMonsterId, session.bossScaling.maxHp)
 		nextFloor.bossTargetUserId = nil
 		nextFloor.bossRespawnAt = nil
 		nextFloor.patternCooldownUntil = {}
@@ -1112,11 +1130,11 @@ function DungeonRuntimeDomain.stepFloor(
 			kind = "BossRespawned",
 		})
 	elseif session.bossScaling.maxHp ~= oldScaling.maxHp or session.bossScaling.currentHp ~= oldScaling.currentHp then
-		boss = syncBossHp(boss, session.bossScaling, bossPartConfigs(data, floorCfg.bossMonsterId))
+		boss = syncBossHp(boss, session.bossScaling, bossPartConfigs(data, bossMonsterId))
 	end
 
 	if not runtime.bossCleared and boss.phase ~= "Dead" and not session.bossEncounterActive then
-		local aggro = bossAggroRadius(data.monstersById[floorCfg.bossMonsterId])
+		local aggro = bossAggroRadius(data.monstersById[bossMonsterId])
 		local engaged = false
 		for _, candidate in candidates do
 			if
@@ -1153,7 +1171,7 @@ function DungeonRuntimeDomain.stepFloor(
 
 	local brokenParts = brokenPartFlags(boss)
 	if not introFrozen and session.bossEncounterActive and boss.phase == "Idle" and #candidates > 0 then
-		local patterns = data.bossPatternsByMonsterId[floorCfg.bossMonsterId] or {}
+		local patterns = data.bossPatternsByMonsterId[bossMonsterId] or {}
 		local targetCandidates: { TargetSelectionRules.TargetCandidate } = {}
 		for _, candidate in candidates do
 			table.insert(targetCandidates, {
@@ -1196,7 +1214,7 @@ function DungeonRuntimeDomain.stepFloor(
 
 	local activePattern = boss.activePattern
 	local stepped, fsmEvents = BossCombatFSM.step(boss, dt)
-	local monster = data.monstersById[floorCfg.bossMonsterId]
+	local monster = data.monstersById[bossMonsterId]
 	local baseDamage = if monster ~= nil then monster.baseDamage else 0
 	for _, eventName in fsmEvents do
 		if eventName == "HitStart" then

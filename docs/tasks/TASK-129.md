@@ -3,7 +3,7 @@
 - **Owner**: Cursor (Implementation) / Antigravity or Codex (Spec & Review)
 - **Recommended Cursor Model**: `Grok 4.7 High` *(standard pure-logic + dead-code cleanup with exact symbol lists and adapter touchpoints specified below)*
 - **Fallback Escalation**: Escalate to `Claude Sonnet 5.5` only if `Grok 4.7 High` fails verification after 1 retry.
-- **Status**: TODO
+- **Status**: DONE *(Reviewed & verified on commit `db5eb7c` — `PASS 729/729 (82 files, 655ms)`)*
 - **Pillar**: Infra
 
 ## 1. Goal (1-2 sentences)

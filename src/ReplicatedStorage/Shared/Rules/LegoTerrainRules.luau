@@ -40,7 +40,16 @@ export type LobbyLegoSpec = {
 	},
 }
 
-export type LayoutVariantId = "Classic" | "NarrowCenter" | "WideCenter" | "TwinBridge" | "PinchedGate"
+export type LayoutVariantId =
+	"Classic"
+	| "NarrowCenter"
+	| "WideCenter"
+	| "TwinBridge"
+	| "PinchedGate"
+	| "SteppingIsles"
+	| "SunkenCourtyard"
+	| "ZigZagCauseway"
+	| "RingSanctuary"
 
 export type RectKind = "StartPlaza" | "CenterLane" | "LeftLane" | "RightLane" | "Bridge"
 
@@ -84,6 +93,7 @@ export type DungeonWalkableMap = {
 	bossArenaCenterX: number,
 	bossArenaCenterZ: number,
 	bossArenaRadius: number,
+	bossArenaShape: DungeonLayoutRules.ArenaShapeId?,
 	waterLevelY: number,
 	waterWalls: { LegoWallBlock },
 }
@@ -246,6 +256,10 @@ local VARIANTS: { [string]: LayoutVariantId } = {
 	WideCenter = "WideCenter",
 	TwinBridge = "TwinBridge",
 	PinchedGate = "PinchedGate",
+	SteppingIsles = "SteppingIsles",
+	SunkenCourtyard = "SunkenCourtyard",
+	ZigZagCauseway = "ZigZagCauseway",
+	RingSanctuary = "RingSanctuary",
 }
 
 local CENTER_HALF: { [LayoutVariantId]: number } = {
@@ -254,6 +268,10 @@ local CENTER_HALF: { [LayoutVariantId]: number } = {
 	WideCenter = 66,
 	TwinBridge = 52,
 	PinchedGate = 58,
+	SteppingIsles = 48,
+	SunkenCourtyard = 70,
+	ZigZagCauseway = 46,
+	RingSanctuary = 52,
 }
 
 -- Inner edge of the side islands. Narrow centers keep a wider moat so the gap stays >= 22.
@@ -263,6 +281,10 @@ local SIDE_INNER: { [LayoutVariantId]: number } = {
 	WideCenter = 90,
 	TwinBridge = 98,
 	PinchedGate = 94,
+	SteppingIsles = 100,
+	SunkenCourtyard = 114,
+	ZigZagCauseway = 98,
+	RingSanctuary = 104,
 }
 
 local CANAL_MIN = 22
@@ -415,7 +437,7 @@ local function arenaContains(map: DungeonWalkableMap, x: number, z: number, marg
 	end
 	local dx = x - map.bossArenaCenterX
 	local dz = z - map.bossArenaCenterZ
-	return dx * dx + dz * dz <= radius * radius + 1e-3
+	return DungeonLayoutRules.containsArenaOffset(map.bossArenaShape, dx, dz, radius)
 end
 
 function LegoTerrainRules.isWalkablePoint(x: number, z: number, map: DungeonWalkableMap, margin: number?): boolean
@@ -499,13 +521,23 @@ function LegoTerrainRules.clampToWalkable(
 	if radius > 0 then
 		local dx = x - map.bossArenaCenterX
 		local dz = z - map.bossArenaCenterZ
-		local dist = math.sqrt(dx * dx + dz * dz)
-		if dist <= radius then
-			consider(x, z)
-		elseif dist > 1e-8 then
-			consider(map.bossArenaCenterX + dx / dist * radius, map.bossArenaCenterZ + dz / dist * radius)
+		-- Keep roundoff from putting projected points just outside a face.
+		local r = radius * (1 - 1e-12)
+		if map.bossArenaShape == "SquareCourt" or map.bossArenaShape == "Octagon" then
+			local ax, az = math.abs(dx), math.abs(dz)
+			local px, pz = math.min(ax, r), math.min(az, r)
+			if map.bossArenaShape == "Octagon" and px + pz > r * math.sqrt(2) then
+				-- Project the original point onto the diagonal, bounded by its two vertices.
+				local sum = r * math.sqrt(2)
+				px = math.clamp((ax - az + sum) / 2, sum - r, r)
+				pz = sum - px
+			end
+			consider(map.bossArenaCenterX + math.sign(dx) * px, map.bossArenaCenterZ + math.sign(dz) * pz)
 		else
-			consider(map.bossArenaCenterX, map.bossArenaCenterZ)
+			local dist = math.sqrt(dx * dx + dz * dz)
+			if dist > 0 then
+				consider(map.bossArenaCenterX + dx / dist * r, map.bossArenaCenterZ + dz / dist * r)
+			end
 		end
 	end
 	if bestDist == math.huge and inset > 0 then
@@ -637,6 +669,7 @@ local function emitRun(
 	walls: { LegoWallBlock },
 	run: EdgeRun,
 	originY: number,
+	brickLength: number,
 	state: { safety: number, segment: number }
 )
 	local tx = run.x1 - run.x0
@@ -667,7 +700,7 @@ local function emitRun(
 	local cursor = 0
 	while cursor < span - 1e-4 do
 		local remain = span - cursor
-		local piece = math.min(18, remain)
+		local piece = math.min(brickLength, remain)
 		local along = cursor + piece * 0.5
 		local height = WALL_HEIGHTS[(state.segment * 7) % 3 + 1]
 		state.segment += 1
@@ -736,10 +769,15 @@ function LegoTerrainRules.computeSteppedBorderWalls(map: DungeonWalkableMap): { 
 	end
 	local radius = map.bossArenaRadius
 	if isFinite(radius) and radius > 4 then
-		local samples = 20
+		local samples = if map.bossArenaShape == "SquareCourt"
+			then 4
+			elseif map.bossArenaShape == "Octagon" then 8
+			else 20
+		local offset = if samples == 20 then 0 else math.pi / samples
+		radius /= math.cos(offset)
 		for index = 0, samples - 1 do
-			local a0 = (index / samples) * math.pi * 2
-			local a1 = ((index + 1) / samples) * math.pi * 2
+			local a0 = (index / samples) * math.pi * 2 - offset
+			local a1 = ((index + 1) / samples) * math.pi * 2 - offset
 			local am = (a0 + a1) * 0.5
 			addEdge(
 				runs,
@@ -760,13 +798,26 @@ function LegoTerrainRules.computeSteppedBorderWalls(map: DungeonWalkableMap): { 
 		end
 		return a.length > b.length
 	end)
+	-- Reserve one safety barrier per run, the decks, arena, water and mountain ring.
+	local reserved = #runs + #map.rects + 5 + LegoTerrainRules.MOUNTAIN_RING_PART_BUDGET
+	local limit = math.min(VISIBLE_CAP, LegoTerrainRules.DUNGEON_PART_BUDGET - reserved)
+	-- Short island returns cannot be joined across corners. Lengthen bricks only
+	-- when even joining every available pair would exceed the visible budget.
+	local brickLength = 18
+	while #runs <= limit do
+		local joinedCount = 0
+		for _, run in runs do
+			joinedCount += math.ceil(run.length / (2 * brickLength))
+		end
+		if joinedCount <= limit then
+			break
+		end
+		brickLength += 2
+	end
 	local state = { safety = 0, segment = 0 }
 	for _, run in runs do
-		emitRun(walls, run, finiteOr(map.originY, 0), state)
+		emitRun(walls, run, finiteOr(map.originY, 0), brickLength, state)
 	end
-	-- Structural budget: safety runs, rects, arena, four water tiles and the six ring meshes.
-	local reserved = state.safety + #map.rects + 5 + LegoTerrainRules.MOUNTAIN_RING_PART_BUDGET
-	local limit = math.min(VISIBLE_CAP, LegoTerrainRules.DUNGEON_PART_BUDGET - reserved)
 	if state.segment > limit then
 		joinFoundations(walls, state.segment - limit)
 	end
@@ -896,6 +947,7 @@ function LegoTerrainRules.computeTutorialWalls(layout: DungeonLayoutRules.FloorL
 		bossArenaCenterX = layout.bossArenaCenter.x,
 		bossArenaCenterZ = layout.bossArenaCenter.z,
 		bossArenaRadius = layout.bossArenaRadius,
+		bossArenaShape = layout.bossArenaShape,
 		waterLevelY = layout.originY - 2.2,
 		waterWalls = {},
 	})
@@ -907,6 +959,54 @@ local function bridgeOuter(sideInner: number, doorwayX: number): number
 		outer = doorwayX + 20
 	end
 	return outer
+end
+
+export type BridgeDecorPlacement = { x: number, y: number, z: number, yawRad: number, scale: number }
+export type ArenaDecorPlacement = { kind: "GymRack", x: number, y: number, z: number, yawRad: number }
+
+function LegoTerrainRules.computeBridgeDecorPlacements(map: DungeonWalkableMap): { BridgeDecorPlacement }
+	local spots: { BridgeDecorPlacement } = {}
+	for _, block in map.rects do
+		if block.kind ~= "Bridge" then
+			continue
+		end
+		local spanX = block.maxX - block.minX
+		local spanZ = block.maxZ - block.minZ
+		local alongX = string.find(block.id, "WestBridge", 1, true) ~= nil
+			or string.find(block.id, "EastBridge", 1, true) ~= nil
+			or spanX > spanZ
+		local travelLen = if alongX then spanX else spanZ
+		local crossLen = if alongX then spanZ else spanX
+		local scale = math.clamp(crossLen / 16, 1, 1.5)
+		local tileLen = 18 * scale
+		local count = math.max(1, math.floor(travelLen / tileLen + 0.5))
+		for i = 1, count do
+			local offset = (i - (count + 1) * 0.5) * tileLen
+			table.insert(spots, {
+				x = (block.minX + block.maxX) * 0.5 + (if alongX then offset else 0),
+				y = map.originY + 0.04,
+				z = (block.minZ + block.maxZ) * 0.5 + (if alongX then 0 else offset),
+				yawRad = if alongX then math.pi * 0.5 else 0,
+				scale = scale,
+			})
+		end
+	end
+	return spots
+end
+
+function LegoTerrainRules.computeArenaGymRackPlacements(layout: DungeonLayoutRules.FloorLayout): { ArenaDecorPlacement }
+	local spots: { ArenaDecorPlacement } = {}
+	local center = layout.bossArenaCenter
+	local r = math.max(12, layout.bossArenaRadius - 12)
+	for _, angle in { -math.pi * 0.28, -math.pi * 0.72 } do
+		local dx, dz = math.cos(angle) * r, math.sin(angle) * r
+		-- Local -Z faces back toward the center.
+		table.insert(
+			spots,
+			{ kind = "GymRack", x = center.x + dx, y = layout.originY, z = center.z + dz, yawRad = math.atan2(dx, dz) }
+		)
+	end
+	return spots
 end
 
 function LegoTerrainRules.computeDungeonWalkableMap(
@@ -945,7 +1045,8 @@ function LegoTerrainRules.computeDungeonWalkableMap(
 		sideInner = centerHalf + CANAL_MIN
 	end
 	local doorwayX = math.max(8, radius - 4)
-	local outer = bridgeOuter(sideInner, doorwayX)
+	local outer = bridgeOuter(if resolved == "ZigZagCauseway" then 116 else sideInner, doorwayX)
+	local bridgeHalf = if resolved == "SunkenCourtyard" then 16 else BRIDGE_HALF_Z
 	local centerMinZ = arenaZ + radius - 4
 	local centerMaxZ = portalZ - 26
 	if centerMaxZ < centerMinZ + 8 then
@@ -954,7 +1055,48 @@ function LegoTerrainRules.computeDungeonWalkableMap(
 	local laneMinZ = -216
 	local laneMaxZ = portalZ + 20
 	local rects: { Rect2D } = {}
-	if resolved == "PinchedGate" then
+	local function islands(
+		prefix: string,
+		kind: RectKind,
+		minX: number,
+		maxX: number,
+		minZ: number,
+		maxZ: number,
+		north: number,
+		south: number,
+		halfWidth: number
+	)
+		local mid = (minX + maxX) / 2
+		table.insert(rects, rect(prefix .. "North", kind, minX, maxX, minZ, north - 9))
+		table.insert(rects, rect(prefix .. "Mid", kind, minX, maxX, north + 9, south - 9))
+		table.insert(rects, rect(prefix .. "South", kind, minX, maxX, south + 9, maxZ))
+		for index, seam in { north, south } do
+			local name = if index == 1 then "North" else "South"
+			table.insert(
+				rects,
+				rect(prefix .. name .. "Bridge", "Bridge", mid - halfWidth, mid + halfWidth, seam - 11, seam + 11)
+			)
+		end
+	end
+	local third = (centerMaxZ - centerMinZ) / 3
+	if resolved == "SteppingIsles" and third > 18 then
+		islands(
+			"Center",
+			"CenterLane",
+			-centerHalf,
+			centerHalf,
+			centerMinZ,
+			centerMaxZ,
+			centerMinZ + third,
+			centerMaxZ - third,
+			18
+		)
+	elseif resolved == "RingSanctuary" then
+		local north, south = centerMinZ + third, centerMaxZ - third
+		table.insert(rects, rect("CenterSouth", "CenterLane", -48, 48, south, centerMaxZ))
+		table.insert(rects, rect("CenterSanctuaryHub", "CenterLane", -64, 64, north - 2, south + 2))
+		table.insert(rects, rect("CenterNorth", "CenterLane", -48, 48, centerMinZ, north))
+	elseif resolved == "PinchedGate" then
 		local neckMax = math.min(centerMaxZ, centerMinZ + 52)
 		local bodyMin = math.min(centerMaxZ - 8, centerMinZ + 48)
 		table.insert(rects, rect("CenterLaneNeck", "CenterLane", -24, 24, centerMinZ, neckMax))
@@ -962,16 +1104,49 @@ function LegoTerrainRules.computeDungeonWalkableMap(
 	else
 		table.insert(rects, rect("CenterLane", "CenterLane", -centerHalf, centerHalf, centerMinZ, centerMaxZ))
 	end
-	table.insert(rects, rect("LeftLane", "LeftLane", -222, -sideInner, laneMinZ, laneMaxZ))
-	table.insert(rects, rect("RightLane", "RightLane", sideInner, 222, laneMinZ, laneMaxZ))
+	for _, sign in { -1, 1 } do
+		local prefix = if sign < 0 then "Left" else "Right"
+		local kind: RectKind = if sign < 0 then "LeftLane" else "RightLane"
+		local function flank(suffix: string, inner: number, edge: number, minZ: number, maxZ: number)
+			table.insert(
+				rects,
+				rect(
+					prefix .. suffix,
+					kind,
+					math.min(sign * inner, sign * edge),
+					math.max(sign * inner, sign * edge),
+					minZ,
+					maxZ
+				)
+			)
+		end
+		if resolved == "SteppingIsles" then
+			-- Keep the north water gap beyond the boss bridge and the other near the lane midpoint.
+			islands(
+				prefix,
+				kind,
+				if sign < 0 then -222 else sideInner,
+				if sign < 0 then -sideInner else 222,
+				laneMinZ,
+				laneMaxZ,
+				(laneMinZ + arenaZ) / 2,
+				(portalZ + arenaZ) / 2,
+				14
+			)
+		elseif resolved == "ZigZagCauseway" then
+			local span = (laneMaxZ - laneMinZ) / 3
+			flank("North", 116, 222, laneMinZ, laneMinZ + span + 8)
+			flank("Mid", sideInner, 198, laneMinZ + span - 8, laneMaxZ - span + 8)
+			flank("South", 116, 222, laneMaxZ - span - 8, laneMaxZ)
+		else
+			flank("Lane", sideInner, 222, laneMinZ, laneMaxZ)
+		end
+	end
 	table.insert(rects, rect("StartPlaza", "StartPlaza", -32, 32, portalZ - 30, portalZ + 22))
 	local westShift = if resolved == "TwinBridge" then -10 else 0
 	local eastShift = if resolved == "TwinBridge" then 10 else 0
-	table.insert(
-		rects,
-		rect("StartWestBridge", "Bridge", -outer, -32, portalZ - BRIDGE_HALF_Z, portalZ + BRIDGE_HALF_Z)
-	)
-	table.insert(rects, rect("StartEastBridge", "Bridge", 32, outer, portalZ - BRIDGE_HALF_Z, portalZ + BRIDGE_HALF_Z))
+	table.insert(rects, rect("StartWestBridge", "Bridge", -outer, -32, portalZ - bridgeHalf, portalZ + bridgeHalf))
+	table.insert(rects, rect("StartEastBridge", "Bridge", 32, outer, portalZ - bridgeHalf, portalZ + bridgeHalf))
 	table.insert(
 		rects,
 		rect(
@@ -979,8 +1154,8 @@ function LegoTerrainRules.computeDungeonWalkableMap(
 			"Bridge",
 			-outer,
 			arenaX - doorwayX,
-			arenaZ - BRIDGE_HALF_Z + westShift,
-			arenaZ + BRIDGE_HALF_Z + westShift
+			arenaZ - bridgeHalf + westShift,
+			arenaZ + bridgeHalf + westShift
 		)
 	)
 	table.insert(
@@ -990,8 +1165,8 @@ function LegoTerrainRules.computeDungeonWalkableMap(
 			"Bridge",
 			arenaX + doorwayX,
 			outer,
-			arenaZ - BRIDGE_HALF_Z + eastShift,
-			arenaZ + BRIDGE_HALF_Z + eastShift
+			arenaZ - bridgeHalf + eastShift,
+			arenaZ + bridgeHalf + eastShift
 		)
 	)
 	local map: DungeonWalkableMap = {
@@ -1002,6 +1177,9 @@ function LegoTerrainRules.computeDungeonWalkableMap(
 		bossArenaCenterX = arenaX,
 		bossArenaCenterZ = arenaZ,
 		bossArenaRadius = radius,
+		bossArenaShape = DungeonLayoutRules.normalizeArenaShape(
+			if type(layout) == "table" then layout.bossArenaShape else nil
+		),
 		waterLevelY = originY - 2.2,
 		waterWalls = {},
 	}
