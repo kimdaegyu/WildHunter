@@ -9,15 +9,10 @@ local spec = rules.getLobbyLegoSpec(0)
 assert(spec.worldSize == 520 and rules.waterTileSpans, "Sync TASK-126 terrain rules before building")
 
 local MAP_NAME = "WildHunterLobbyMap"
-local ACCENT_CENTER_Y = spec.accentTopY - spec.accentThickness / 2
 local PATH_CENTER_Y = rules.LOBBY_PATH_TOP_OFFSET - rules.LOBBY_PATH_THICKNESS / 2
 local PATH_INNER = 73.0
 local PATH_OUTER = 106.0
 local PATH_COUNT = 12
-
-local function rgb(color: rules.RgbColor): Color3
-	return Color3.fromRGB(color.r, color.g, color.b)
-end
 
 local TableData = require(ReplicatedStorage.Core.TableData)
 local LegoMaterialUtil = require(ReplicatedStorage.Core.LegoMaterialUtil)
@@ -40,27 +35,21 @@ local function constString(key: string, fallback: string): string
 	return fallback
 end
 
-local STUD_TEXTURE_ID = constString("LegoStudTextureId", "rbxassetid://76344608851675")
 local WATER_TEXTURE_ID = constString("CartoonWaterTextureId", "rbxassetid://112673744194176")
 
-local function place(parent: Instance, name: string, cf: CFrame)
+local function place(parent: Instance, name: string, cf: CFrame, optional: boolean?)
 	local source = env:FindFirstChild(name)
+	if optional and not (source and source:IsA("Model")) then
+		return
+	end
 	assert(source and source:IsA("Model"), "Normalize environment first: " .. name)
 	local model = source:Clone()
 	model:PivotTo(cf)
 	model.Parent = parent
 end
 
--- Native MaterialVariants (MaterialService) instead of overlay Textures: zero depth bias at any distance.
-local studsReady, waterReady = LegoMaterialUtil.ensureVariants(STUD_TEXTURE_ID, WATER_TEXTURE_ID)
-assert(studsReady and waterReady, "Lego/water texture ids must be valid rbxassetid uris")
-
-local function surface(part: Part, water: boolean?)
-	if water then
-		LegoMaterialUtil.applyCartoonWater(part, WATER_TEXTURE_ID)
-	else
-		LegoMaterialUtil.applyLegoStuds(part, STUD_TEXTURE_ID)
-	end
+local function surface(part: Part, role: rules.SurfaceRole)
+	LegoMaterialUtil.applyBiomeSurface(part, rules.resolveSurfaceMaterial("Lobby", role))
 end
 
 local function makeBlock(
@@ -96,26 +85,58 @@ local function buildGrass(map: Model)
 			tile.name,
 			Vector3.new(tile.sizeX, spec.grassThickness, tile.sizeZ),
 			CFrame.new(tile.centerX, centerY, tile.centerZ),
-			rgb(spec.colors.grass),
+			Color3.fromRGB(152, 232, 126),
 			true
 		)
 		grass.CanCollide = true
 		grass.CanQuery = true
-		surface(grass)
+		surface(grass, "Ground")
 	end
 end
 
 local function buildPlaza(map: Model)
-	local plaza = makeBlock(
-		map,
-		"CenterPlaza",
-		Vector3.new(spec.accentThickness, 2 * spec.plazaRadius, 2 * spec.plazaRadius),
-		CFrame.new(0, ACCENT_CENTER_Y, 0) * CFrame.Angles(0, 0, math.pi / 2),
-		rgb(spec.colors.plaza),
-		true
+	local stone = Color3.fromRGB(242, 236, 224)
+	local trim = Color3.fromRGB(220, 212, 196)
+	local function disc(
+		name: string,
+		radius: number,
+		thickness: number,
+		topY: number,
+		color: Color3,
+		role: rules.SurfaceRole,
+		walkable: boolean
 	)
-	plaza.Shape = Enum.PartType.Cylinder
-	surface(plaza)
+		local part = makeBlock(
+			map,
+			name,
+			Vector3.new(thickness, 2 * radius, 2 * radius),
+			CFrame.new(0, topY - thickness / 2, 0) * CFrame.Angles(0, 0, math.pi / 2),
+			color,
+			walkable
+		)
+		part.Shape = Enum.PartType.Cylinder
+		surface(part, role)
+	end
+	disc("CenterPlaza", spec.plazaRadius, spec.accentThickness, spec.accentTopY, stone, "Arena", true)
+	-- Overlapping discs expose only the outer 1.2 studs of each trim, with distinct top heights.
+	disc("PlazaOuterRim", 76.2, 0.06, spec.accentTopY - 0.04, trim, "Path", false)
+	disc("PlazaInnerRing", 36, 0.06, spec.accentTopY + 0.03, trim, "Path", false)
+	disc("PlazaStoneInset", 34.8, 0.06, spec.accentTopY + 0.05, stone, "Arena", false)
+
+	local center = Vector3.new(0, spec.accentTopY, 0)
+	local function post(name: string, radius: number, angle: number)
+		local position = center + Vector3.new(math.cos(angle), 0, math.sin(angle)) * radius
+		place(map, name, CFrame.lookAt(position, center), true)
+	end
+	for i = 1, PATH_COUNT do
+		local angle = (i - 0.5) * 2 * math.pi / PATH_COUNT
+		post("Env_GymBannerPost", 71, angle)
+		if i % 2 == 0 then
+			-- Leave room for the banner base within the same radial gap.
+			post("Env_BrazierPillar", 69, angle + math.rad(6))
+		end
+	end
+
 	local preview = Instance.new("Model")
 	preview.Name = "PortalPreview"
 	place(preview, "Env_PortalAltar", CFrame.identity)
@@ -143,10 +164,10 @@ local function buildPaths(map: Model)
 			string.format("RadialPath_%02d", index),
 			Vector3.new(spec.pathWidth, rules.LOBBY_PATH_THICKNESS, length),
 			CFrame.lookAt(radial * mid + Vector3.new(0, PATH_CENTER_Y, 0), Vector3.new(0, PATH_CENTER_Y, 0)),
-			rgb(spec.colors.path),
+			Color3.fromRGB(220, 212, 196),
 			true
 		)
-		surface(path)
+		surface(path, "Path")
 	end
 end
 
@@ -165,7 +186,7 @@ local function buildWater(map: Model)
 				Color3.fromRGB(56, 198, 244),
 				false
 			)
-			surface(tile, true)
+			LegoMaterialUtil.applyCartoonWater(tile, WATER_TEXTURE_ID)
 		end
 	end
 	water.Parent = map
@@ -173,7 +194,7 @@ end
 
 local function brick(parent: Model, name: string, cf: CFrame, size: Vector3, color: Color3)
 	local part = makeBlock(parent, name, size, cf, color, true)
-	surface(part)
+	surface(part, "Wall")
 end
 
 local function buildSide(index: number): Model
@@ -252,8 +273,7 @@ for _, side in sides do
 end
 game:GetService("ChangeHistoryService"):SetWaypoint("Build WildHunter Lego lobby")
 return string.format(
-	"WildHunterLobbyMap: %d descendants, stud tile %d, water %d",
+	"WildHunterLobbyMap: %d descendants, water %d",
 	#map:GetDescendants(),
-	spec.studTileSizeStuds,
 	rules.DUNGEON_WATER_PLANE_SIZE
 )

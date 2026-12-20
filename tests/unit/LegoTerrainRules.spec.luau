@@ -308,6 +308,112 @@ return function(t: any)
 		})
 	end
 
+	t.test("biome surface matrix uses native bases and only matching role variants", function()
+		local bases = {
+			Lobby = { "Grass", "Cobblestone", "Limestone", "WoodPlanks", "Limestone" },
+			WH_ForestGrass = { "Grass", "Sand", "Sandstone", "Ground", "Limestone" },
+			WH_DeepForest = { "LeafyGrass", "Cobblestone", "Sandstone", "Ground", "Limestone" },
+			WH_MireMoss = { "LeafyGrass", "Cobblestone", "Slate", "Mud", "Rock" },
+			WH_JungleRuins = { "Ground", "Cobblestone", "Slate", "Mud", "Cobblestone" },
+			WH_CanyonSand = { "Sand", "Sandstone", "Sandstone", "Sand", "Sandstone" },
+			WH_GoldSandstone = { "Sandstone", "Limestone", "Limestone", "Sand", "Sandstone" },
+			WH_BasaltTile = { "Basalt", "Slate", "Basalt", "Basalt", "Basalt" },
+			WH_VolcanicCracks = { "Basalt", "Slate", "Slate", "Basalt", "Rock" },
+			WH_SnowStuds = { "Snow", "Limestone", "Glacier", "Snow", "Glacier" },
+			WH_RoyalIceTile = { "Glacier", "Ice", "Snow", "Snow", "Glacier" },
+		}
+		local lobby = { "WH_LobbyGrass", "WH_LobbyPath", "WH_LobbyPlaza", "WH_LobbyDirt" }
+		local roles: { LegoTerrainRules.SurfaceRole } = { "Ground", "Path", "Arena", "Dirt", "Wall" }
+		for i, role in roles do
+			for key, row in bases do
+				local spec = LegoTerrainRules.resolveSurfaceMaterial(" " .. key .. " ", role)
+				assert.equal(spec.baseMaterial, row[i])
+				assert.equal(spec.materialVariant, if key == "Lobby" then lobby[i] elseif i == 1 then key else nil)
+				assert.truthy(spec.materialVariant ~= "WildHunterLegoStuds")
+			end
+			for _, spec in
+				{
+					LegoTerrainRules.resolveSurfaceMaterial(nil, role),
+					LegoTerrainRules.resolveSurfaceMaterial("", role),
+					LegoTerrainRules.resolveSurfaceMaterial("WildHunterLegoStuds", role),
+				}
+			do
+				assert.equal(spec.baseMaterial, bases.WH_ForestGrass[i])
+				assert.equal(spec.materialVariant, nil)
+			end
+		end
+		assert.equal(LegoTerrainRules.resolveSurfaceMaterial(" WH_Custom ", nil :: any).materialVariant, "WH_Custom")
+		assert.equal(LegoTerrainRules.resolveSurfaceMaterial("Lobby", "Other" :: any).materialVariant, "WH_LobbyGrass")
+	end)
+
+	t.test("bridge styles override biome and gates and banner cloth follow biome", function()
+		local biomes =
+			{ "ForestCavern", "MossyMire", "SunlitCanyon", "VolcanicDepths", "FrostAbyss", "Lobby", "Unknown" }
+		local bridges = {
+			"Env_Bridge_Zone1_Timber",
+			"Env_Bridge_Zone2_MossStone",
+			"Env_Bridge_Zone3_RopeSandstone",
+			"Env_Bridge_Zone4_IronChain",
+			"Env_Bridge_Zone5_CrystalArch",
+		}
+		local gates = {
+			"Env_BossColosseumGate",
+			"Env_BossGate_Zone2_Mire",
+			"Env_BossGate_Zone3_Canyon",
+			"Env_BossGate_Zone4_Volcanic",
+			"Env_BossGate_Zone5_Frost",
+		}
+		local colors = { { 235, 46, 64 }, { 34, 168, 126 }, { 204, 44, 52 }, { 224, 88, 24 }, { 34, 96, 212 } }
+		local rows = CsvParser.parseRows(fs.readFile("src/ReplicatedStorage/Shared/Table/DungeonDataSheet.txt"))
+		assert.equal(#rows, 15)
+		for _, row in rows do
+			local floor = tonumber(row.Floor) :: number
+			local zone = math.ceil(floor / 3)
+			local expected = bridges[if floor == 3 then 2 else zone]
+			assert.equal(LegoTerrainRules.resolveBridgePrefabName(biomes[zone], row.BridgeStyle), expected)
+			assert.equal(LegoTerrainRules.resolveBridgePrefabName(nil, string.upper(row.BridgeStyle)), expected)
+		end
+		for i, biome in biomes do
+			local zone = if i <= 5 then i else 1
+			assert.equal(LegoTerrainRules.resolveBridgePrefabName(biome, "unknown"), bridges[zone])
+			assert.equal(LegoTerrainRules.resolveBossGatePrefabName(biome), gates[zone])
+			local color = LegoTerrainRules.resolveBannerClothColor(biome)
+			for j, v in { color.r, color.g, color.b } do
+				assert.equal(v, colors[zone][j])
+				assert.truthy(v >= 0 and v <= 255)
+			end
+		end
+		assert.equal(LegoTerrainRules.resolveBridgePrefabName(nil, nil), bridges[1])
+		assert.equal(LegoTerrainRules.resolveBossGatePrefabName(nil), gates[1])
+	end)
+
+	t.test("arena landmarks stay on the walk plane and clear doors and racks", function()
+		for _, layout in { standardLayout(-500), TutorialRules.toFloorLayout(-200) } do
+			local racks = LegoTerrainRules.computeArenaGymRackPlacements(layout)
+			local pillars, banners = 0, 0
+			for _, spot in LegoTerrainRules.computeArenaLandmarkPlacements(layout) do
+				if spot.kind == "BrazierPillar" then
+					pillars += 1
+				else
+					assert.equal(spot.kind, "GymBanner")
+					banners += 1
+				end
+				assert.equal(spot.y, layout.originY)
+				for _, v in { spot.x, spot.y, spot.z, spot.yawRad } do
+					assert.truthy(math.abs(v) < math.huge)
+				end
+				for _, door in layout.bossDoorways do
+					assert.truthy((spot.x - door.center.x) ^ 2 + (spot.z - door.center.z) ^ 2 >= 144)
+				end
+				for _, rack in racks do
+					assert.truthy((spot.x - rack.x) ^ 2 + (spot.z - rack.z) ^ 2 > 36)
+				end
+			end
+			assert.equal(pillars, 2 * #layout.bossDoorways)
+			assert.equal(banners, if layout.sizeStuds >= 300 then 6 else 4)
+		end
+	end)
+
 	t.test("gym racks face inward and clear the spawn and doors in both arena sizes", function()
 		for _, layout in { standardLayout(-500), TutorialRules.toFloorLayout(-200) } do
 			local racks = LegoTerrainRules.computeArenaGymRackPlacements(layout)

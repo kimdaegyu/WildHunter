@@ -148,11 +148,11 @@ local function rgbColor(color: LegoTerrainRules.RgbColor): Color3
 	return Color3.fromRGB(color.r, color.g, color.b)
 end
 
-local function applyLegoWalkSurface(part: BasePart, textureId: string)
+local function applyLegoWalkSurface(part: BasePart, _textureId: string)
 	part.Anchored = true
 	part.CanCollide = true
 	part.CanQuery = true
-	LegoMaterialUtil.applyLegoStuds(part, textureId)
+	LegoMaterialUtil.applyBiomeSurface(part, LegoTerrainRules.resolveSurfaceMaterial("Lobby", "Dirt"))
 end
 
 local function pinAttachmentToTop(ground: BasePart, name: string)

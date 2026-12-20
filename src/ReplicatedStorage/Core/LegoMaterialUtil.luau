@@ -78,6 +78,25 @@ local function clearLegacyTextures(part: BasePart)
 	end
 end
 
+function LegoMaterialUtil.applyBiomeSurface(part: BasePart, spec: LegoTerrainRules.SurfaceMaterialSpec)
+	clearLegacyTextures(part)
+	local ok, material = pcall(function()
+		return (Enum.Material :: any)[spec.baseMaterial]
+	end)
+	local baseMat = if ok and typeof(material) == "EnumItem" then material else Enum.Material.SmoothPlastic
+	part.Material = baseMat
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.Transparency = 0
+	local name = spec.materialVariant
+	local variant = if name and name ~= "" then MaterialService:FindFirstChild(name) else nil
+	part.MaterialVariant = if variant
+			and variant:IsA("MaterialVariant")
+			and variant.BaseMaterial == baseMat
+		then variant.Name
+		else ""
+end
+
 local function applyVariant(part: BasePart, variantName: string, ready: boolean)
 	clearLegacyTextures(part)
 	part.Material = Enum.Material.SmoothPlastic

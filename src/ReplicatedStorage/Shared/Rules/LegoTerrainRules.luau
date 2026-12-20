@@ -175,6 +175,101 @@ local function rgb(r: number, g: number, b: number): RgbColor
 	return { r = r, g = g, b = b }
 end
 
+export type SurfaceRole = "Ground" | "Path" | "Arena" | "Wall" | "Dirt"
+export type SurfaceMaterialSpec = { baseMaterial: string, materialVariant: string? }
+export type ArenaLandmarkKind = "GymBanner" | "BrazierPillar"
+export type ArenaLandmarkPlacement = { kind: ArenaLandmarkKind, x: number, y: number, z: number, yawRad: number }
+
+local SURFACES: { [string]: { [string]: string } } = {
+	Lobby = { Ground = "Grass", Path = "Cobblestone", Arena = "Limestone", Dirt = "WoodPlanks", Wall = "Limestone" },
+	WH_ForestGrass = { Ground = "Grass", Path = "Sand", Arena = "Sandstone", Dirt = "Ground", Wall = "Limestone" },
+	WH_DeepForest = {
+		Ground = "LeafyGrass",
+		Path = "Cobblestone",
+		Arena = "Sandstone",
+		Dirt = "Ground",
+		Wall = "Limestone",
+	},
+	WH_MireMoss = { Ground = "LeafyGrass", Path = "Cobblestone", Arena = "Slate", Dirt = "Mud", Wall = "Rock" },
+	WH_JungleRuins = { Ground = "Ground", Path = "Cobblestone", Arena = "Slate", Dirt = "Mud", Wall = "Cobblestone" },
+	WH_CanyonSand = { Ground = "Sand", Path = "Sandstone", Arena = "Sandstone", Dirt = "Sand", Wall = "Sandstone" },
+	WH_GoldSandstone = {
+		Ground = "Sandstone",
+		Path = "Limestone",
+		Arena = "Limestone",
+		Dirt = "Sand",
+		Wall = "Sandstone",
+	},
+	WH_BasaltTile = { Ground = "Basalt", Path = "Slate", Arena = "Basalt", Dirt = "Basalt", Wall = "Basalt" },
+	WH_VolcanicCracks = { Ground = "Basalt", Path = "Slate", Arena = "Slate", Dirt = "Basalt", Wall = "Rock" },
+	WH_SnowStuds = { Ground = "Snow", Path = "Limestone", Arena = "Glacier", Dirt = "Snow", Wall = "Glacier" },
+	WH_RoyalIceTile = { Ground = "Glacier", Path = "Ice", Arena = "Snow", Dirt = "Snow", Wall = "Glacier" },
+}
+local LOBBY_VARIANTS: { [string]: string } =
+	{ Ground = "WH_LobbyGrass", Path = "WH_LobbyPath", Arena = "WH_LobbyPlaza", Dirt = "WH_LobbyDirt" }
+
+function LegoTerrainRules.resolveSurfaceMaterial(floorMatVariant: string?, role: SurfaceRole): SurfaceMaterialSpec
+	local key = string.match(floorMatVariant or "", "^%s*(.-)%s*$") or ""
+	local row = SURFACES[key] or SURFACES.WH_ForestGrass
+	local resolved = if row[role] then role else "Ground"
+	local variant: string? = nil
+	if key == "Lobby" then
+		variant = LOBBY_VARIANTS[resolved]
+	elseif resolved == "Ground" and string.sub(key, 1, 3) == "WH_" then
+		variant = key
+	end
+	return { baseMaterial = row[resolved], materialVariant = variant }
+end
+
+local FOREST = "ForestCavern"
+local BRIDGES: { [string]: string } = {
+	ForestCavern = "Env_Bridge_Zone1_Timber",
+	MossyMire = "Env_Bridge_Zone2_MossStone",
+	SunlitCanyon = "Env_Bridge_Zone3_RopeSandstone",
+	VolcanicDepths = "Env_Bridge_Zone4_IronChain",
+	FrostAbyss = "Env_Bridge_Zone5_CrystalArch",
+}
+local BRIDGE_STYLES = {
+	{ biome = "MossyMire", keywords = { "moss", "sunken", "vine", "rotted" } },
+	{ biome = "SunlitCanyon", keywords = { "rope", "sandstone", "canyon", "golden" } },
+	{ biome = "VolcanicDepths", keywords = { "iron", "obsidian", "bone" } },
+	{ biome = "FrostAbyss", keywords = { "ice", "crystal", "royal" } },
+	{ biome = FOREST, keywords = { "timber", "bamboo" } },
+}
+local GATES: { [string]: string } = {
+	MossyMire = "Env_BossGate_Zone2_Mire",
+	SunlitCanyon = "Env_BossGate_Zone3_Canyon",
+	VolcanicDepths = "Env_BossGate_Zone4_Volcanic",
+	FrostAbyss = "Env_BossGate_Zone5_Frost",
+}
+local BANNER_COLORS: { [string]: RgbColor } = {
+	ForestCavern = rgb(235, 46, 64),
+	MossyMire = rgb(34, 168, 126),
+	SunlitCanyon = rgb(204, 44, 52),
+	VolcanicDepths = rgb(224, 88, 24),
+	FrostAbyss = rgb(34, 96, 212),
+}
+
+function LegoTerrainRules.resolveBridgePrefabName(biomeId: string?, bridgeStyle: string?): string
+	local style = string.lower(bridgeStyle or "")
+	for _, group in BRIDGE_STYLES do
+		for _, keyword in group.keywords do
+			if string.find(style, keyword, 1, true) then
+				return BRIDGES[group.biome]
+			end
+		end
+	end
+	return BRIDGES[biomeId or FOREST] or BRIDGES.ForestCavern
+end
+
+function LegoTerrainRules.resolveBossGatePrefabName(biomeId: string?): string
+	return GATES[biomeId or FOREST] or "Env_BossColosseumGate"
+end
+
+function LegoTerrainRules.resolveBannerClothColor(biomeId: string?): RgbColor
+	return copyRgb(BANNER_COLORS[biomeId or FOREST] or BANNER_COLORS.ForestCavern)
+end
+
 function LegoTerrainRules.computePlateElevation(originY: number, isAccentPlate: boolean): PlateElevation
 	local origin = finiteOr(originY, 0)
 	if isAccentPlate == true then
@@ -992,6 +1087,43 @@ function LegoTerrainRules.computeBridgeDecorPlacements(map: DungeonWalkableMap):
 		end
 	end
 	return spots
+end
+
+function LegoTerrainRules.computeArenaLandmarkPlacements(
+	layout: DungeonLayoutRules.FloorLayout
+): { ArenaLandmarkPlacement }
+	local placements: { ArenaLandmarkPlacement } = {}
+	local y = finiteOr(layout.originY, 0)
+	local function add(kind: ArenaLandmarkKind, x: number, z: number, yawRad: number)
+		table.insert(
+			placements,
+			{ kind = kind, x = finiteOr(x, 0), y = y, z = finiteOr(z, 0), yawRad = finiteOr(yawRad, 0) }
+		)
+	end
+	for _, door in layout.bossDoorways do
+		local nx, nz = math.cos(door.angleRad), math.sin(door.angleRad)
+		for _, lateral in { -15.5, 15.5 } do
+			add(
+				"BrazierPillar",
+				door.center.x + 7.5 * nx - lateral * nz,
+				door.center.z + 7.5 * nz + lateral * nx,
+				math.atan2(-nx, -nz)
+			)
+		end
+	end
+	local center = layout.bossArenaCenter
+	local radius = math.max(14, layout.bossArenaRadius - 5.5)
+	for _, fraction in { 0.25, 0.75, -0.42, -0.58 } do
+		local dx, dz = radius * math.cos(fraction * math.pi), radius * math.sin(fraction * math.pi)
+		add("GymBanner", center.x + dx, center.z + dz, math.atan2(dx, dz))
+	end
+	local entrance = layout.dungeonEntrance
+	if entrance and layout.sizeStuds >= 300 then
+		for _, offset in { -16, 16 } do
+			add("GymBanner", entrance.x + offset, entrance.z - 12, math.pi)
+		end
+	end
+	return placements
 end
 
 function LegoTerrainRules.computeArenaGymRackPlacements(layout: DungeonLayoutRules.FloorLayout): { ArenaDecorPlacement }
