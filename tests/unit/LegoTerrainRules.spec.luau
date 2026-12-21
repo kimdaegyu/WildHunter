@@ -257,19 +257,6 @@ return function(t: any)
 		end
 	end)
 
-	t.test("dungeon props sit on the lowered island slab", function()
-		local layout = DungeonLayoutRules.computeFloorLayout(1, -500, 500, {
-			bossArenaDiameter = 150,
-			portalToBossDist = 180,
-		})
-		local map = LegoTerrainRules.computeDungeonWalkableMap(layout, "Classic")
-		local props = LegoTerrainRules.computeDungeonPropPlacements(layout, map)
-		assert.truthy(#props > 0)
-		for _, prop in props do
-			assert.near(prop.y, map.originY - 0.22, 1e-6)
-		end
-	end)
-
 	t.test("water tiles fit engine limits and join at a full repeat across both axes", function()
 		local spans = LegoTerrainRules.waterTileSpans()
 		local edge = -1100
@@ -307,40 +294,6 @@ return function(t: any)
 			portalToBossDist = 180,
 		})
 	end
-
-	t.test("biome clusters replace only perimeter pines and preserve forest fallback", function()
-		local layout = standardLayout(-500)
-		local map = LegoTerrainRules.computeDungeonWalkableMap(layout, "Classic")
-		local original = LegoTerrainRules.computeDungeonPropPlacements(layout, map)
-		for _, biome in { "ForestCavern", "unknown" } do
-			assert.deepEqual(original, LegoTerrainRules.computeDungeonPropPlacements(layout, map, biome))
-		end
-		for biome, name in
-			{
-				MossyMire = "Env_Mire_Props",
-				SunlitCanyon = "Env_Canyon_Props",
-				VolcanicDepths = "Env_Volcanic_Props",
-				FrostAbyss = "Env_Frost_Props",
-			}
-		do
-			local props = LegoTerrainRules.computeDungeonPropPlacements(layout, map, biome)
-			assert.equal(#props, #original)
-			local count = 0
-			for i, prop in props do
-				if string.find(prop.kind, "Pine") then
-					count += 1
-					assert.equal(prop.prefab, name)
-					assert.equal(prop.x, original[i].x)
-					assert.equal(prop.z, original[i].z)
-					assert.truthy(math.abs(prop.x) + 10 * prop.scale <= 222)
-					assert.truthy(math.sin(prop.yawRad) * prop.x < 0)
-				else
-					assert.deepEqual(prop, original[i])
-				end
-			end
-			assert.truthy(count > 0)
-		end
-	end)
 
 	t.test("crown sits beyond the rear rim only on B15F", function()
 		local layout = standardLayout(-500)
@@ -522,32 +475,6 @@ return function(t: any)
 			"RingSanctuary",
 		}
 	do
-		t.test(variant .. " centers timber tiles on every bridge travel axis", function()
-			local map = LegoTerrainRules.computeDungeonWalkableMap(standardLayout(-500), variant)
-			local spots = LegoTerrainRules.computeBridgeDecorPlacements(map)
-			local index = 0
-			for _, b in map.rects do
-				if b.kind ~= "Bridge" then
-					continue
-				end
-				local w, d = b.maxX - b.minX, b.maxZ - b.minZ
-				local horizontal = string.match(b.id, "WestBridge") or string.match(b.id, "EastBridge") or w > d
-				local scale = math.clamp((if horizontal then d else w) / 16, 1, 1.5)
-				local count = math.max(1, math.round((if horizontal then w else d) / (18 * scale)))
-				for i = 1, count do
-					index += 1
-					local spot = spots[index]
-					local offset = (i - (count + 1) / 2) * 18 * scale
-					assert.equal(spot.y, map.originY + 0.04)
-					assert.equal(spot.scale, scale)
-					assert.equal(spot.yawRad, if horizontal then math.pi / 2 else 0)
-					assert.truthy(math.abs(spot.x - (b.minX + b.maxX) / 2 - (if horizontal then offset else 0)) < 1e-6)
-					assert.truthy(math.abs(spot.z - (b.minZ + b.maxZ) / 2 - (if horizontal then 0 else offset)) < 1e-6)
-				end
-			end
-			assert.truthy(index > 0)
-			assert.equal(#spots, index)
-		end)
 		t.test(variant .. " connects every lane and gate within budget for each arena", function()
 			assert.equal(LegoTerrainRules.normalizeLayoutVariant(variant), variant)
 			for _, shape in { "Circle", "Octagon", "SquareCourt" } do
@@ -634,25 +561,28 @@ return function(t: any)
 				end
 			end
 
-			local leftInner = 0
-			local centerEdge = 0
+			-- There can be multiple slices with the same lane kind. Compare
+			-- the two banks on the same cross section, not the last named plate.
+			local canalZ = 100
+			local leftInner = -math.huge
+			local centerEdge = math.huge
 			local minBridge = math.huge
 			for _, block in map.rects do
-				if block.kind == "LeftLane" then
-					leftInner = block.maxX
-				elseif block.kind == "CenterLane" and (centerEdge == 0 or block.minX < centerEdge) then
-					centerEdge = block.minX
+				if block.kind == "LeftLane" and block.minZ <= canalZ and block.maxZ >= canalZ then
+					leftInner = math.max(leftInner, block.maxX)
+				elseif block.kind == "CenterLane" and block.minZ <= canalZ and block.maxZ >= canalZ then
+					centerEdge = math.min(centerEdge, block.minX)
 				elseif block.kind == "Bridge" then
 					local spanX = block.maxX - block.minX
 					local spanZ = block.maxZ - block.minZ
 					minBridge = math.min(minBridge, spanX, spanZ)
 				end
 			end
+			assert.truthy(leftInner > -math.huge and centerEdge < math.huge)
 			assert.truthy(leftInner - centerEdge <= -22, variant .. " canal")
 			assert.truthy(minBridge >= 20, variant .. " bridge")
 
 			local canalX = (leftInner + centerEdge) * 0.5
-			local canalZ = 100
 			assert.falsy(LegoTerrainRules.isWalkablePoint(canalX, canalZ, map))
 			assert.falsy(LegoTerrainRules.isWalkablePoint(-canalX, canalZ, map))
 			assert.falsy(LegoTerrainRules.isWalkablePoint(0, -245, map))
@@ -733,17 +663,32 @@ return function(t: any)
 					end
 				end
 			end
+			-- A split plate's end can be an interior seam. Only exposed ends and
+			-- the two banks actually present at Z=100 need masonry and safety.
+			local banks = 0
 			for _, rect in map.rects do
 				if rect.kind == "LeftLane" or rect.kind == "RightLane" then
 					local mid = (rect.minX + rect.maxX) / 2
 					for _, safety in { true, false } do
-						assert.truthy(covered(mid, rect.minZ, safety))
-						assert.truthy(covered(mid, rect.maxZ, safety))
-						assert.truthy(covered(rect.minX, 100, safety))
-						assert.truthy(covered(rect.maxX, 100, safety))
+						assert.equal(
+							covered(mid, rect.minZ, safety),
+							not LegoTerrainRules.isWalkablePoint(mid, rect.minZ - 0.1, map)
+						)
+						assert.equal(
+							covered(mid, rect.maxZ, safety),
+							not LegoTerrainRules.isWalkablePoint(mid, rect.maxZ + 0.1, map)
+						)
+						if rect.minZ < 100 and rect.maxZ > 100 then
+							assert.truthy(covered(rect.minX, 100, safety))
+							assert.truthy(covered(rect.maxX, 100, safety))
+							if safety then
+								banks += 1
+							end
+						end
 					end
 				end
 			end
+			assert.equal(banks, 2)
 		end)
 
 		t.test(variant .. " lanterns are spaced on supported wall tops outside the arena and entry zones", function()
@@ -773,34 +718,6 @@ return function(t: any)
 					assert.truthy((spot.x - spots[j].x) ^ 2 + (spot.z - spots[j].z) ^ 2 >= 38 ^ 2)
 				end
 			end
-		end)
-
-		t.test(variant .. " deterministic props stay on outer grass away from lanes, bridges and safe zones", function()
-			local layout = standardLayout(-500)
-			local map = LegoTerrainRules.computeDungeonWalkableMap(layout, variant)
-			local props = LegoTerrainRules.computeDungeonPropPlacements(layout, map)
-			assert.truthy(#props >= 16 and #props <= 24)
-			assert.deepEqual(props, LegoTerrainRules.computeDungeonPropPlacements(layout, map))
-			local kinds = {}
-			for _, prop in props do
-				kinds[prop.kind] = true
-				assert.truthy(prop.scale > 0)
-				assert.near(prop.y, -500.22)
-				assert.truthy(math.abs(prop.x) >= 198 and math.abs(prop.x) <= 214)
-				assert.truthy(LegoTerrainRules.isWalkablePoint(prop.x, prop.z, map, 4))
-				assert.falsy(DungeonLayoutRules.isInWarpSafeZone(prop.x, prop.z, layout))
-				assert.falsy(DungeonLayoutRules.isInBossEntranceZone(prop.x, prop.z, layout))
-				assert.truthy(
-					(prop.x - map.bossArenaCenterX) ^ 2 + (prop.z - map.bossArenaCenterZ) ^ 2
-						> (map.bossArenaRadius + 10) ^ 2
-				)
-				for _, rect in map.rects do
-					if rect.kind == "Bridge" or rect.kind == "CenterLane" then
-						assert.truthy(prop.x < rect.minX - 4 or prop.x > rect.maxX + 4)
-					end
-				end
-			end
-			assert.truthy(kinds.PineTreeA and kinds.PineTreeB and kinds.BoulderA and kinds.BoulderB)
 		end)
 	end
 

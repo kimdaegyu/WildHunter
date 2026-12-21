@@ -21,6 +21,8 @@ local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
 local LegoMaterialUtil = require(ReplicatedStorage.Core.LegoMaterialUtil)
 local LegoTerrainRules = require(ReplicatedStorage.Shared.Rules.LegoTerrainRules)
+local EnvironmentPlacementRules = require(ReplicatedStorage.Shared.Rules.EnvironmentPlacementRules)
+local EnvironmentProfiles = require(ReplicatedStorage.Shared.Config.EnvironmentProfiles)
 local DungeonShrineRules = require(ReplicatedStorage.Shared.Rules.DungeonShrineRules)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
 local LobbyBroadcastRules = require(ReplicatedStorage.Shared.Rules.LobbyBroadcastRules)
@@ -1658,6 +1660,41 @@ local function landmarkModel(prefabName: string, pivot: CFrame, parent: Instance
 	return model
 end
 
+-- The clone is the weak key. Retain only the final transform and surviving
+-- profile indices for collider attachment, never a reference back to scenery.
+Present.sceneryProfiles = setmetatable({}, { __mode = "k" })
+
+function Present.recordScenery(clone: Model, name: string, scale: number)
+	local cf = clone:GetPivot()
+	local _, yaw = cf:ToOrientation()
+	local pose = { x = cf.X, y = cf.Y, z = cf.Z, yaw = yaw, scale = scale }
+	local skip = {} :: { [number]: boolean }
+	if EnvironmentProfiles.get(name) then
+		Present.sceneryProfiles[clone] = {
+			name = name,
+			pose = pose,
+			-- The measured models have two full-length rail boxes. Paved joints
+			-- keep both intact. A landing has no model and never enters this table.
+			skip = skip,
+		}
+	end
+	local collider = Present.sceneryCollider
+	if collider == nil then
+		collider = require(script.Parent.SceneryCollider)
+		Present.sceneryCollider = collider
+	end
+	collider.attach(clone, name, pose, skip)
+end
+
+function Present.limitLight(clone: Model, range: number, brightness: number)
+	for _, light in clone:GetDescendants() do
+		if light:IsA("PointLight") or light:IsA("SpotLight") or light:IsA("SurfaceLight") then
+			light.Range = math.min(light.Range, range)
+			light.Brightness = math.min(light.Brightness, brightness)
+		end
+	end
+end
+
 function Present.placeGate(sourceName: string, propName: string, pivot: CFrame, parent: Model): Model
 	local source = Present.environmentSource(sourceName)
 	if not source then
@@ -1666,6 +1703,7 @@ function Present.placeGate(sourceName: string, propName: string, pivot: CFrame, 
 	local gate = source:Clone()
 	gate.Name = propName
 	gate:PivotTo(pivot)
+	Present.recordScenery(gate, sourceName, 1)
 	gate.Parent = parent
 	return gate
 end
@@ -1679,6 +1717,26 @@ function Present.buildBossGates(visual: FloorVisual, tutorial: boolean, scenery:
 		local outward = Vector3.new(math.cos(doorway.angleRad), 0, math.sin(doorway.angleRad))
 		local gate =
 			Present.placeGate(gatePrefabName, "Prop_BossEntranceGate", CFrame.lookAt(center, center + outward), scenery)
+		if not tutorial then
+			Present.limitLight(gate, 20, 0.85)
+			-- Side piers can extend beyond the curved arena and the staggered
+			-- abutment. Support only the two solid feet down to the waterline.
+			local profile = EnvironmentProfiles.get(gatePrefabName)
+			if doorway.id ~= "South" and profile and Present.sceneryProfiles[gate] then
+				for _, foot in profile.boxes do
+					local foundation = makePart(
+						"GateFooting",
+						Vector3.new(foot.w + 0.5, 2.6, foot.d + 0.5),
+						gate:GetPivot() * CFrame.new(foot.x, -1.305, foot.z),
+						Color3.fromRGB(78, 80, 89),
+						scenery,
+						false,
+						Enum.Material.Slate
+					)
+					foundation.CastShadow = false
+				end
+			end
+		end
 		if doorway.id ~= "South" then
 			gate.Name = "Prop_BossEntranceGate_" .. doorway.id
 		elseif not tutorial then
@@ -1774,10 +1832,16 @@ function Present.environmentSource(name: string): Model?
 	return if source and source:IsA("Model") then source else nil
 end
 
-function Present.placeEnvironment(model: Model, name: string, pivot: CFrame, palette: IslandPalette, scale: number?)
+function Present.placeEnvironment(
+	model: Model,
+	name: string,
+	pivot: CFrame,
+	palette: IslandPalette,
+	scale: number?
+): Model?
 	local source = Present.environmentSource(name)
 	if not source then
-		return
+		return nil
 	end
 	local clone = source:Clone()
 	if scale then
@@ -1804,7 +1868,9 @@ function Present.placeEnvironment(model: Model, name: string, pivot: CFrame, pal
 			end
 		end
 	end
+	Present.recordScenery(clone, name, scale or 1)
 	clone.Parent = model
+	return clone
 end
 
 function Present.buildCoast(
@@ -1900,16 +1966,91 @@ function Present.placeGymRacks(model: Model, layout: DungeonLayoutRules.FloorLay
 	end
 end
 
-function Present.placeArenaLandmarks(model: Model, layout: DungeonLayoutRules.FloorLayout, palette: IslandPalette)
-	for _, spot in LegoTerrainRules.computeArenaLandmarkPlacements(layout) do
+function Present.placeArenaLandmarks(
+	model: Model,
+	layout: DungeonLayoutRules.FloorLayout,
+	palette: IslandPalette,
+	map: LegoTerrainRules.DungeonWalkableMap?
+)
+	for _, spot in LegoTerrainRules.computeArenaLandmarkPlacements(layout, map) do
 		local name = if spot.kind == "GymBanner" then "Env_GymBannerPost" else "Env_BrazierPillar"
-		Present.placeEnvironment(
+		local clone = Present.placeEnvironment(
 			model,
 			name,
 			CFrame.new(spot.x, spot.y, spot.z) * CFrame.Angles(0, spot.yawRad, 0),
 			palette
 		)
+		if map and clone and spot.kind == "BrazierPillar" then
+			Present.limitLight(clone, 11, 0.7)
+		end
 	end
+end
+
+function Present.renderCrossing(
+	model: Model,
+	plate: Part,
+	spots: { EnvironmentPlacementRules.Placement },
+	palette: IslandPalette
+)
+	local first = spots[1]
+	local profile = EnvironmentProfiles.get(first.name)
+	if not profile or not profile.span or not profile.deckWidth then
+		return
+	end
+	local across = first.pose.yaw == math.pi / 2
+	local length = if across then plate.Size.X else plate.Size.Z
+	local width = if across then plate.Size.Z else plate.Size.X
+	local top = plate.Position.Y + plate.Size.Y / 2
+	local pivot = CFrame.new(plate.Position.X, top, plate.Position.Z) * CFrame.Angles(0, first.pose.yaw, 0)
+	local deckWidth = (profile.deckWidth :: number) * first.pose.scale
+	local group = Instance.new("Model")
+	group.Name = plate.Name .. "_Finish"
+	local function pave(name: string, from: number, to: number, w: number, level: number, color: Color3)
+		if to - from < 0.01 then
+			return
+		end
+		local p = makePart(
+			name,
+			Vector3.new(w, 0.28, to - from),
+			pivot * CFrame.new(0, level - 0.14, (from + to) / 2),
+			color,
+			group,
+			false
+		)
+		p.CastShadow = false
+		Present.applySurface(p, palette, "Path")
+	end
+	-- A recessed sill closes the sides and the slits between planks. Only
+	-- uncovered lengths get flush paving. Leave the collision/query slab intact.
+	pave("Sill", -length / 2, length / 2, width, -0.085, palette.wall:Lerp(palette.path, 0.25))
+	if first.kind == "Landing" then
+		pivot = CFrame.new(first.pose.x, top, first.pose.z) * CFrame.Angles(0, first.pose.yaw, 0)
+		-- Low contrasting end stones mark both edges of a short crossing.
+		local endColor = palette.path:Lerp(palette.wall, 0.4)
+		local endLength = math.min(1.6, length / 4)
+		pave("EndStone", -length / 2, -length / 2 + endLength, deckWidth, 0, endColor)
+		pave("EndStone", length / 2 - endLength, length / 2, deckWidth, 0, endColor)
+		length -= 2 * endLength
+	end
+	local cursor = -length / 2
+	for _, spot in spots do
+		if spot.kind == "Bridge" then
+			local p = spot.pose
+			local cf = CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.yaw, 0)
+			local center = pivot:PointToObjectSpace(cf.Position).Z
+			local half = (profile.span :: number) * p.scale / 2
+			pave("Landing", cursor, center - half, deckWidth, 0, palette.path)
+			if not Present.placeEnvironment(group, spot.name, cf, palette, p.scale) then
+				group:Destroy()
+				return
+			end
+			cursor = center + half
+		end
+	end
+	pave("Landing", cursor, length / 2, deckWidth, 0, palette.path)
+	plate.Transparency = 1
+	plate.CastShadow = false
+	group.Parent = model
 end
 
 function Present.buildLegoIsland(
@@ -1922,12 +2063,7 @@ function Present.buildLegoIsland(
 	local originY = layout.originY
 	local map = LegoTerrainRules.computeDungeonWalkableMap(layout, variant)
 	Present.buildCoast(model, originY, map.waterWalls, palette, "LowPoly_MountainRing_500")
-	local names = {
-		PineTreeA = "Env_PineTree_A",
-		PineTreeB = "Env_PineTree_B",
-		BoulderA = "Env_BoulderCluster_A",
-		BoulderB = "Env_BoulderCluster_B",
-	}
+	local plates: { [string]: Part } = {}
 	local crown = LegoTerrainRules.crownPosition(layout.floor, map)
 	if crown then
 		Present.placeEnvironment(
@@ -1937,17 +2073,6 @@ function Present.buildLegoIsland(
 			palette
 		)
 	end
-	for _, prop in LegoTerrainRules.computeDungeonPropPlacements(layout, map, palette.biome) do
-		local prefab = prop.prefab
-		Present.placeEnvironment(
-			model,
-			if prefab and Present.environmentSource(prefab) then prefab else names[prop.kind],
-			CFrame.new(prop.x, prop.y, prop.z) * CFrame.Angles(0, prop.yawRad, 0),
-			palette,
-			prop.scale
-		)
-	end
-
 	for _, block in map.rects do
 		local island = block.kind == "CenterLane" or block.kind == "LeftLane" or block.kind == "RightLane"
 		local surface = LegoTerrainRules.dungeonSurface(originY, if island then "Island" else "AccentPath")
@@ -1965,24 +2090,49 @@ function Present.buildLegoIsland(
 		plate.CanQuery = true
 		plate.CanCollide = true
 		Present.applySurface(plate, palette, if island then "Ground" else "Path")
+		if block.kind == "Bridge" then
+			plates[block.id] = plate
+		end
 	end
+
+	-- One opaque detail layer on the plates. Tutorial never calls this.
+	-- GroundDetails is a direct child, so destroying scenery removes it. No loop or connection.
+	local BiomePathRules = require(ReplicatedStorage.Shared.Rules.BiomePathRules)
+	local GroundPatchRenderer = require(script.Parent.GroundPatchRenderer)
+	local patches = BiomePathRules.plan(layout, map)
+	GroundPatchRenderer.render(model, patches, palette.floorMatVariant, {
+		Path = palette.path,
+		Rim = palette.floor:Lerp(palette.path, 0.45),
+		Patch = palette.floor:Lerp(palette.path, 0.22),
+	})
 
 	local accent = LegoTerrainRules.dungeonSurface(originY, "Accent")
 	local prefabName = LegoTerrainRules.resolveBridgePrefabName(palette.biome, bridgeStyle)
 	if not Present.environmentSource(prefabName) then
-		prefabName = "Env_Bridge_Zone1_Timber"
+		local timber = LegoTerrainRules.resolveBridgePrefabName(nil, nil)
+		prefabName = if Present.environmentSource(timber) then timber else ""
 	end
-	for _, spot in LegoTerrainRules.computeBridgeDecorPlacements(map) do
-		Present.placeEnvironment(
-			model,
-			prefabName,
-			CFrame.new(spot.x, spot.y, spot.z) * CFrame.Angles(0, spot.yawRad, 0),
-			palette,
-			spot.scale
-		)
+	local crossings: { [string]: { EnvironmentPlacementRules.Placement } } = {}
+	for _, spot in EnvironmentPlacementRules.plan(layout, map, prefabName, patches) do
+		if spot.kind == "Prop" then
+			local p = spot.pose
+			Present.placeEnvironment(
+				model,
+				spot.name,
+				CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.yaw, 0),
+				palette,
+				p.scale
+			)
+		else
+			crossings[spot.id] = crossings[spot.id] or {}
+			table.insert(crossings[spot.id], spot)
+		end
+	end
+	for id, spots in crossings do
+		Present.renderCrossing(model, plates[id], spots, palette)
 	end
 	Present.placeGymRacks(model, layout, palette)
-	Present.placeArenaLandmarks(model, layout, palette)
+	Present.placeArenaLandmarks(model, layout, palette, map)
 
 	-- One top decal across all slabs. Parent to scenery for floor teardown.
 	local rune = LegoTerrainRules.arenaRune(palette.biome, originY, map.bossArenaRadius)
@@ -2677,6 +2827,9 @@ function Present.buildBuffShrine(visual: FloorVisual)
 	if shrineModel ~= nil then
 		shrineModel.Name = "BuffShrine"
 		shrineModel:PivotTo(CFrame.new(pos.x, deckY, pos.z))
+		if protein then
+			Present.recordScenery(shrineModel, "Env_BuffShrine_Protein", 1)
+		end
 		shrineModel.Parent = visual.model
 		local named = shrineModel:FindFirstChild(if protein then "ProteinShrine_07_CyanEnergyGlow" else "Crystal", true)
 		if named ~= nil and named:IsA("BasePart") then

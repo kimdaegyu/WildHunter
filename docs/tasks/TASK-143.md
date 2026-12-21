@@ -2,7 +2,7 @@
 
 - **Owner** Cursor (Codex 검토)
 - **Recommended Cursor Model** `Grok 4.7 High`
-- **Status** TODO
+- **Status** DONE. verify 833/833, BiomePathRules 5/5.
 - **Pillar** HackAndSlash
 - **순서** [TASK-142](TASK-142.md) 완료 후 · [배경 개선 계획](../ENVIRONMENT_UPGRADE.md)
 
@@ -27,9 +27,14 @@ TASK-128, 132, 138, 142. `Present.buildLegoIsland` 및 `LegoMaterialUtil.applyBi
 - scenery가 파괴되면 함께 제거한다. 프레임 루프나 개별 이벤트 연결 없음. Tutorial 생성 경로는 호출하지 않는다.
 
 ## 5. Acceptance Criteria
-- [ ] 층별 계획 크기와 한 조각당 한 Part 산정, 기본 높이·두께·회전 후 꼭짓점 기대값을 Lune으로 검사한다.
-- [ ] 기존 판·룬·벽 예산 회귀 없음. Instance 속성과 재생성은 TASK-149 현장 검수 대상으로 명시한다.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+- [x] 층별 계획 크기와 한 조각당 한 Part 산정, 기본 높이·두께·회전 후 꼭짓점 기대값을 Lune으로 검사한다.
+- [x] 기존 판·룬·벽 예산 회귀 없음. Instance 속성과 재생성은 TASK-149 현장 검수 대상으로 명시한다.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+
+### 완료 기록
+- `GroundPatchRenderer.render`가 호출마다 부모 직속 `GroundDetails` 하나를 교체한다. Disc는 두께축이 Y인 Cylinder, Strip은 Part, Wedge는 삼각면이 수평인 WedgePart이고 중심 Y는 `topY - thickness/2`다.
+- `Present.buildLegoIsland`가 물리 판을 만든 직후 `BiomePathRules.plan`을 한 번 그린다. Path는 `palette.path`, Rim은 `floor:Lerp(path, 0.45)`, Patch는 `floor:Lerp(path, 0.22)`. 재질은 Ground/Path resolver에 맡기고, 없는 MaterialVariant는 네이티브 재질로 남긴다. 튜토리얼 경로는 호출하지 않는다. scenery가 파괴되면 장식도 함께 사라진다.
+- Instance 속성·재생성·화면 겹침은 [TASK-149](TASK-149.md) 현장 검수 대상이다. 판·룬·벽 예산 산식은 바꾸지 않았다.
 
 ## 6. Handoff Prompt (Copy & Paste)
 ```text

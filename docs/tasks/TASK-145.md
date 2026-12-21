@@ -2,7 +2,7 @@
 
 - **Owner** Cursor (Codex 검토)
 - **Recommended Cursor Model** `Grok 4.7 High`
-- **Status** TODO
+- **Status** DONE. verify 823/823, SceneryBoxRules 5/5.
 - **Pillar** HackAndSlash
 - **순서** [TASK-144](TASK-144.md) 완료 후 · [배경 개선 계획](../ENVIRONMENT_UPGRADE.md)
 
@@ -29,9 +29,15 @@ TASK-137·140·144, `CombatController.client.luau`의 회피 Raycast, `TerrainFl
 - 미등록 모델은 빈 결과와 개발용 1회 진단을 반환한다. 유효한 고형물 누락은 검수 실패다. 프로필 단위 3개 상한, 기존 충돌체 중복 금지. 모델 삭제 시 동시 제거. Touched나 매 프레임 위치 보정 없음.
 
 ## 5. Acceptance Criteria
-- [ ] 순수 테스트로 skip 대상 제외 후 개수, 에셋의 양 기둥 사이 통행, 분수 사용 영역, 음수 층, 미등록·축소 모델을 검증한다. 필요 시 필터 함수만 `src/ReplicatedStorage/Shared/Rules/SceneryBoxRules.luau`에 추가한다.
-- [ ] 모델 1개당 0~3개, 동일 입력으로 박스 목록이 동일하고 장식용 바닥에는 0개다. 실제 관통·회피 검증은 TASK-149에서 한다.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+- [x] 순수 테스트로 skip 대상 제외 후 개수, 에셋의 양 기둥 사이 통행, 분수 사용 영역, 음수 층, 미등록·축소 모델을 검증한다. 필요 시 필터 함수만 `src/ReplicatedStorage/Shared/Rules/SceneryBoxRules.luau`에 추가한다.
+- [x] 모델 1개당 0~3개, 동일 입력으로 박스 목록이 동일하고 장식용 바닥에는 0개다. 실제 관통·회피 검증은 TASK-149에서 한다.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+
+### 완료 기록
+- `SceneryBoxRules.keptBoxes`가 skip 인덱스를 제외한 고형 박스만 남긴다. 게이트 양 기둥 사이, 다리 난간 사이, 분수 중앙·PortalPit, 제단 사용점은 열린 채로 유지된다.
+- `SceneryCollider.attach`가 모델 직속 `SceneryColliders`를 멱등 교체한다. 박스는 Anchored, Transparency 1, CanCollide, CanQuery이며 CanTouch는 끈다. 시각 메시는 비충돌을 유지한다.
+- `Present.recordScenery`가 ScaleTo/PivotTo 이후 던전 장식·게이트·제단에 박스를 붙인다. 로비 런타임 분수와 대체 제단도 같은 모듈을 쓴다. 빌드된 로비 배치는 TASK-146이 동일 모듈을 사용한다.
+- 실제 캐릭터 관통·회피·성능은 [TASK-149](TASK-149.md) 현장 검수 대상이다.
 
 ## 6. Handoff Prompt (Copy & Paste)
 ```text

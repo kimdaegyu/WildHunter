@@ -274,6 +274,22 @@ return function(t: any)
 		return nil, nil
 	end
 
+	local function blocked(map: LegoTerrainRules.DungeonWalkableMap, x: number, z: number): boolean
+		for _, w in map.waterWalls do
+			if w.isSafetyBarrier then
+				local dx, dz = x - w.centerX, z - w.centerZ
+				local c, s = math.cos(w.yawRad), math.sin(w.yawRad)
+				if
+					math.abs(dx * c - dz * s) <= w.sizeX / 2 + 1e-4
+					and math.abs(dx * s + dz * c) <= w.sizeZ / 2 + 1e-4
+				then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
 	local function assertSharedEdges(map: LegoTerrainRules.DungeonWalkableMap, floor: number, originY: number)
 		local function contact(
 			first: LegoTerrainRules.Rect2D,
@@ -304,6 +320,13 @@ return function(t: any)
 				seamZ
 			)
 			assert.truthy(LegoTerrainRules.isWalkablePoint(seamX, seamZ, map), label)
+			if spanHi - spanLo >= 6 then
+				assert.falsy(blocked(map, seamX, seamZ), label .. " internal wall")
+				assert.truthy(LegoTerrainRules.isWalkablePoint(seamX, seamZ, map, 2.5), label .. " spawn margin")
+				local cx, cz = LegoTerrainRules.clampToWalkable(seamX, seamZ, map, 2)
+				assert.equal(cx, seamX, label .. " move X")
+				assert.equal(cz, seamZ, label .. " move Z")
+			end
 			local leftX = seamX
 			local leftZ = seamZ
 			local rightX = seamX
@@ -344,6 +367,73 @@ return function(t: any)
 					contact(second, first, nil, second.maxZ)
 				end
 			end
+		end
+	end
+
+	local function checkCoasts(map: LegoTerrainRules.DungeonWalkableMap, layout: DungeonLayoutRules.FloorLayout)
+		local label = "B" .. layout.floor .. " " .. map.variant
+		-- Floor zero preserves the pre-reshape variant and its existing cutouts.
+		local original = table.clone(layout)
+		original.floor = 0
+		local before = LegoTerrainRules.computeDungeonWalkableMap(original, map.variant, false)
+		for _, side in { -1, 1 } do
+			local kind = if side < 0 then "LeftLane" else "RightLane"
+			local innerChanged, outerChanged = false, false
+			for _, r in map.rects do
+				if r.kind ~= kind then
+					continue
+				end
+				local inner, outer = if side < 0 then -r.maxX else r.minX, if side < 0 then -r.minX else r.maxX
+				assert.truthy(outer <= 222 and r.minZ >= -216 and r.maxZ <= 230, label .. " moat")
+				for _, old in before.rects do
+					if old.kind == kind and old.minZ < r.maxZ and old.maxZ > r.minZ then
+						local oldInner = if side < 0 then -old.maxX else old.minX
+						local oldOuter = if side < 0 then -old.minX else old.maxX
+						innerChanged = innerChanged or inner >= oldInner + 6
+						outerChanged = outerChanged or outer <= oldOuter - 4
+					end
+				end
+				for _, center in map.rects do
+					if center.kind ~= "CenterLane" then
+						continue
+					end
+					local lo, hi = math.max(r.minZ, center.minZ), math.min(r.maxZ, center.maxZ)
+					if hi > lo then
+						local bank = if side < 0 then -center.minX else center.maxX
+						assert.truthy(inner - bank >= 22, label .. " canal width")
+						assert.falsy(
+							LegoTerrainRules.isWalkablePoint(side * (inner + bank) / 2, (lo + hi) / 2, map),
+							label .. " canal"
+						)
+					end
+				end
+			end
+			assert.truthy(innerChanged and outerChanged, label .. " both edges " .. kind)
+		end
+		for _, door in layout.bossDoorways do
+			for i = 0, 14 do
+				local x = door.center.x + math.cos(door.angleRad) * i
+				local z = door.center.z + math.sin(door.angleRad) * i
+				assert.falsy(blocked(map, x, z), label .. " " .. door.id .. " door")
+			end
+		end
+		-- Probe each exposed side of each plate, including returns shorter than four studs.
+		-- The arena uses its own curved rim, checked at the three doors above.
+		local function edge(x: number, z: number, nx: number, nz: number, length: number)
+			local n = math.ceil(length)
+			for i = 1, n do
+				local d = length * (i - 0.5) / n
+				local px, pz = x + math.abs(nz) * d, z + math.abs(nx) * d
+				if not LegoTerrainRules.isWalkablePoint(px + nx * 0.01, pz + nz * 0.01, map) then
+					assert.truthy(blocked(map, px, pz), string.format("%s safety %.2f %.2f", label, px, pz))
+				end
+			end
+		end
+		for _, r in map.rects do
+			edge(r.minX, r.minZ, -1, 0, r.maxZ - r.minZ)
+			edge(r.maxX, r.minZ, 1, 0, r.maxZ - r.minZ)
+			edge(r.minX, r.minZ, 0, -1, r.maxX - r.minX)
+			edge(r.minX, r.maxZ, 0, 1, r.maxX - r.minX)
 		end
 	end
 
@@ -425,6 +515,9 @@ return function(t: any)
 		requireReach(full, east.outsidePos, east.center, floor, originY, "Door-East")
 
 		assertSharedEdges(full, floor, originY)
+		if originY == SLOT_HEIGHTS[1] then
+			checkCoasts(full, layout)
+		end
 
 		local bridgeId = "StartWestBridge"
 		local found = false

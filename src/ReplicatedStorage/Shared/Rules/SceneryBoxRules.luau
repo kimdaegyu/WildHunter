@@ -137,4 +137,21 @@ function SceneryBoxRules.allowed(boxes: { Box }, reserved: { Box }, clearance: n
 	return true
 end
 
+-- Drop skip[index] boxes. Indices stay aligned with the source profile list.
+function SceneryBoxRules.keptBoxes(boxes: { Box }, skip: { [number]: boolean }?): { Box }
+	if type(boxes) ~= "table" then
+		return {}
+	end
+	local kept: { Box } = {}
+	for index, box in boxes do
+		if type(skip) == "table" and skip[index] == true then
+			continue
+		end
+		if validBox(box) then
+			table.insert(kept, box)
+		end
+	end
+	return kept
+end
+
 return SceneryBoxRules

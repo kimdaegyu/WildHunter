@@ -19,6 +19,7 @@ local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContrac
 local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
 local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
 local TerrainFloorProbe = require(script.Parent.Parent.Core.TerrainFloorProbe)
+local SceneryCollider = require(script.Parent.SceneryCollider)
 
 local LobbyWhiteboxAdapter = {}
 
@@ -1126,6 +1127,15 @@ local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 	if template and template:IsA("Model") then
 		local altar = template:Clone()
 		altar:PivotTo(CFrame.new(0, groundY, 0))
+		local cf = altar:GetPivot()
+		local _, yaw = cf:ToOrientation()
+		SceneryCollider.attach(altar, template.Name, {
+			x = cf.X,
+			y = cf.Y,
+			z = cf.Z,
+			yaw = yaw,
+			scale = 1,
+		})
 		altar.Parent = portal
 		-- The authored lobby shows the altar in Edit; only the interactive copy survives at runtime.
 		local map = Workspace:FindFirstChild("WildHunterLobbyMap")

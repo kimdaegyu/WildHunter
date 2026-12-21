@@ -3,6 +3,9 @@
 -- Dungeon floors use the 3-lane island from DungeonLayoutRules plus a water moat. Zero Roblox globals.
 
 local loadModule = require :: any
+local BiomeShoreRules = if script
+	then require((script.Parent :: any).BiomeShoreRules)
+	else loadModule("./BiomeShoreRules")
 local DungeonLayoutRules = if script
 	then require((script.Parent :: any).DungeonLayoutRules)
 	else loadModule("./DungeonLayoutRules")
@@ -76,16 +79,6 @@ export type LegoWallBlock = {
 }
 
 export type LanternSpot = { x: number, y: number, z: number, yawRad: number }
-export type PropPlacement = {
-	prefab: string?,
-	kind: "PineTreeA" | "PineTreeB" | "BoulderA" | "BoulderB",
-	x: number,
-	y: number,
-	z: number,
-	yawRad: number,
-	scale: number,
-}
-
 export type DungeonWalkableMap = {
 	originY: number,
 	worldSize: number,
@@ -536,6 +529,30 @@ local function arenaContains(map: DungeonWalkableMap, x: number, z: number, marg
 	return DungeonLayoutRules.containsArenaOffset(map.bossArenaShape, dx, dz, radius)
 end
 
+-- A positive mob margin belongs to the outside of the union, not to each tile.
+-- Only run this sweep for a point inside the plates that missed the fast inset test.
+local function coversFootprint(rects: { Rect2D }, x: number, z: number, inset: number): boolean
+	local row = z - inset
+	while row < z + inset - 1e-4 do
+		local edge = x - inset
+		local nextRow = z + inset
+		while edge < x + inset - 1e-4 do
+			local start = edge
+			for _, b in rects do
+				if b.minZ <= row and b.maxZ > row and b.minX <= edge and b.maxX > edge then
+					edge = b.maxX
+					nextRow = math.min(nextRow, b.maxZ)
+				end
+			end
+			if edge == start then
+				return false
+			end
+		end
+		row = nextRow
+	end
+	return true
+end
+
 function LegoTerrainRules.isWalkablePoint(x: number, z: number, map: DungeonWalkableMap, margin: number?): boolean
 	if not isFinite(x) or not isFinite(z) or type(map) ~= "table" then
 		return false
@@ -546,10 +563,17 @@ function LegoTerrainRules.isWalkablePoint(x: number, z: number, map: DungeonWalk
 	end
 	local rects = map.rects
 	if type(rects) == "table" then
+		local inside = false
 		for _, block in rects do
 			if rectContains(block, x, z, inset) then
 				return true
 			end
+			if inset > 0 and not inside then
+				inside = rectContains(block, x, z, 0)
+			end
+		end
+		if inside and coversFootprint(rects, x, z, inset) then
+			return true
 		end
 	end
 	return arenaContains(map, x, z, inset)
@@ -667,55 +691,95 @@ local function addEdge(
 	local dx = x1 - x0
 	local dz = z1 - z0
 	local length = math.sqrt(dx * dx + dz * dz)
-	if length < 4 then
+	if length < 1e-4 then
 		return
 	end
-	local tx = dx / length
-	local tz = dz / length
-	local leftX = -tz
-	local leftZ = tx
-	if leftX * nx + leftZ * nz < 0 then
-		x0, x1 = x1, x0
-		z0, z1 = z1, z0
-		tx = -tx
-		tz = -tz
+	local tx, tz = dx / length, dz / length
+	if -tz * nx + tx * nz < 0 then
+		x0, z0 = x1, z1
+		tx, tz = -tx, -tz
 	end
-	local steps = math.max(1, math.floor(length / 2))
-	local step = length / steps
-	local runStart: number? = nil
-	local function closeRun(endIndex: number)
-		if runStart == nil then
-			return
+
+	-- Subtract covered intervals from the edge itself. Sampling every two studs
+	-- used to drop short returns and could leave wall stubs across a landing.
+	local covered = {}
+	local function cover(lo: number, hi: number)
+		lo, hi = math.max(0, lo), math.min(length, hi)
+		if hi > lo then
+			table.insert(covered, { lo = lo, hi = hi })
 		end
-		local s0 = (runStart - 1) * step
-		local s1 = endIndex * step
-		if s1 - s0 >= 4 then
-			table.insert(runs, {
-				x0 = x0 + tx * s0,
-				z0 = z0 + tz * s0,
-				x1 = x0 + tx * s1,
-				z1 = z0 + tz * s1,
+	end
+	local function interval(p: number, dir: number, lo: number, hi: number): (number, number)
+		if math.abs(dir) < 1e-8 then
+			if p < lo or p > hi then
+				return 1, 0
+			end
+			return 0, length
+		end
+		local a, b = (lo - p) / dir, (hi - p) / dir
+		return math.min(a, b), math.max(a, b)
+	end
+	local px, pz = x0 + nx * 1e-5, z0 + nz * 1e-5
+	for _, b in map.rects do
+		local ax, bx = interval(px, tx, b.minX, b.maxX)
+		local az, bz = interval(pz, tz, b.minZ, b.maxZ)
+		cover(math.max(ax, az), math.min(bx, bz))
+	end
+	-- Straight plate edges can also terminate inside the round/polygonal arena.
+	local radius = map.bossArenaRadius
+	if priority ~= 3 and radius > 0 then
+		local cx, cz = map.bossArenaCenterX - px, map.bossArenaCenterZ - pz
+		local normal = math.abs(cx * nx + cz * nz)
+		if normal <= radius then
+			local along = cx * tx + cz * tz
+			local half = if map.bossArenaShape == "SquareCourt"
+				then radius
+				elseif map.bossArenaShape == "Octagon" then math.min(radius, radius * math.sqrt(2) - normal)
+				else math.sqrt(radius * radius - normal * normal)
+			cover(along - half, along + half)
+		end
+	end
+	table.sort(covered, function(a, b)
+		return a.lo < b.lo
+	end)
+	local cursor = 0
+	local function emit(stop: number)
+		if stop - cursor > 1e-4 then
+			local run = {
+				x0 = x0 + tx * cursor,
+				z0 = z0 + tz * cursor,
+				x1 = x0 + tx * stop,
+				z1 = z0 + tz * stop,
 				nx = nx,
 				nz = nz,
 				priority = priority,
-				length = s1 - s0,
-			})
-		end
-		runStart = nil
-	end
-	for index = 1, steps do
-		local distance = (index - 0.5) * step
-		local probeX = x0 + tx * distance + nx * 1.8
-		local probeZ = z0 + tz * distance + nz * 1.8
-		if not LegoTerrainRules.isWalkablePoint(probeX, probeZ, map, 0) then
-			if runStart == nil then
-				runStart = index
+				length = stop - cursor,
+			}
+			-- Adjacent slices can share a straight bank. Retain its full length
+			-- with a single barrier, never merging across a corner or an opening.
+			for i = #runs, 1, -1 do
+				local other = runs[i]
+				if other.nx ~= nx or other.nz ~= nz or other.priority ~= priority then
+					continue
+				end
+				if other.x1 == run.x0 and other.z1 == run.z0 then
+					run.x0, run.z0 = other.x0, other.z0
+				elseif other.x0 == run.x1 and other.z0 == run.z1 then
+					run.x1, run.z1 = other.x1, other.z1
+				else
+					continue
+				end
+				run.length += other.length
+				table.remove(runs, i)
 			end
-		else
-			closeRun(index - 1)
+			table.insert(runs, run)
 		end
 	end
-	closeRun(steps)
+	for _, cut in covered do
+		emit(cut.lo)
+		cursor = math.max(cursor, cut.hi)
+	end
+	emit(length)
 end
 
 local function addRectEdges(runs: { EdgeRun }, map: DungeonWalkableMap, block: Rect2D)
@@ -771,7 +835,7 @@ local function emitRun(
 	local tx = run.x1 - run.x0
 	local tz = run.z1 - run.z0
 	local span = math.sqrt(tx * tx + tz * tz)
-	if span < 4 then
+	if span < 1e-4 then
 		return
 	end
 	tx /= span
@@ -924,6 +988,8 @@ function LegoTerrainRules.computeSteppedBorderWalls(map: DungeonWalkableMap): { 
 				and wall.sizeX >= 4
 				and dx * dx + dz * dz > (map.bossArenaRadius + 10) ^ 2
 				and (math.abs(wall.centerX) > 24 or map.worldSize == 200)
+				-- Gate and brazier lights already cover the side approaches.
+				and (map.worldSize == 200 or math.abs(math.abs(dx) - map.bossArenaRadius) > 32 or math.abs(dz) > 28)
 		end
 	end
 	return walls
@@ -1002,57 +1068,12 @@ function LegoTerrainRules.arenaRune(
 	}
 end
 
-local CLUSTERS: { [string]: string } = {
-	MossyMire = "Env_Mire_Props",
-	SunlitCanyon = "Env_Canyon_Props",
-	VolcanicDepths = "Env_Volcanic_Props",
-	FrostAbyss = "Env_Frost_Props",
-}
-
 function LegoTerrainRules.crownPosition(floor: number, map: DungeonWalkableMap): { x: number, y: number, z: number }?
 	if floor ~= 15 then
 		return nil
 	end
 	-- Half-depth 9, with 7 studs for the rear parapet. Sink the ice foot into the canal.
 	return { x = map.bossArenaCenterX, y = map.waterLevelY - 0.25, z = map.bossArenaCenterZ - map.bossArenaRadius - 16 }
-end
-
-function LegoTerrainRules.computeDungeonPropPlacements(
-	layout: DungeonLayoutRules.FloorLayout,
-	map: DungeonWalkableMap,
-	biomeId: string?
-): { PropPlacement }
-	local placements: { PropPlacement } = {}
-	local kinds: { "PineTreeA" | "PineTreeB" | "BoulderA" | "BoulderB" } =
-		{ "PineTreeA", "BoulderB", "PineTreeB", "BoulderA" }
-	-- Side lanes end at |x|=222; the center paths and both sets of bridges stay well inboard.
-	for _, side in { -1, 1 } do
-		for i, z in { -201, -178, -131, -95, -41, 3, 37, 84, 126, 169, 205 } do
-			local x = side * (198 + (i * 7 + side * 3) % 17)
-			local dx, dz = x - map.bossArenaCenterX, z - map.bossArenaCenterZ
-			if
-				LegoTerrainRules.isWalkablePoint(x, z, map, 4)
-				and dx * dx + dz * dz > (map.bossArenaRadius + 10) ^ 2
-				and not DungeonLayoutRules.isInWarpSafeZone(x, z, layout)
-				and not DungeonLayoutRules.isInBossEntranceZone(x, z, layout)
-			then
-				local kind = kinds[(i + side) % 4 + 1]
-				local prefab = if kind == "PineTreeA" or kind == "PineTreeB" then CLUSTERS[biomeId or FOREST] else nil
-				local scale = 0.85 + (i * 3 % 7) * 0.05
-				table.insert(placements, {
-					kind = kind,
-					prefab = prefab,
-					x = x,
-					y = map.originY + LegoTerrainRules.BASE_GRASS_TOP_OFFSET,
-					z = z,
-					yawRad = if prefab then -side * math.pi / 2 + (i % 3 - 1) * 0.22 else side * i * 2.4,
-					-- Largest cluster footprint fits a 10-stud radius.
-					scale = if prefab then math.min(scale, (222 - math.abs(x)) / 10) else scale,
-				})
-			end
-		end
-	end
-	return placements
 end
 
 function LegoTerrainRules.wallBarrierCovers(barrier: LegoWallBlock, brick: LegoWallBlock): boolean
@@ -1106,41 +1127,11 @@ local function bridgeOuter(sideInner: number, doorwayX: number): number
 	return outer
 end
 
-export type BridgeDecorPlacement = { x: number, y: number, z: number, yawRad: number, scale: number }
 export type ArenaDecorPlacement = { kind: "GymRack", x: number, y: number, z: number, yawRad: number }
 
-function LegoTerrainRules.computeBridgeDecorPlacements(map: DungeonWalkableMap): { BridgeDecorPlacement }
-	local spots: { BridgeDecorPlacement } = {}
-	for _, block in map.rects do
-		if block.kind ~= "Bridge" then
-			continue
-		end
-		local spanX = block.maxX - block.minX
-		local spanZ = block.maxZ - block.minZ
-		local alongX = string.find(block.id, "WestBridge", 1, true) ~= nil
-			or string.find(block.id, "EastBridge", 1, true) ~= nil
-			or spanX > spanZ
-		local travelLen = if alongX then spanX else spanZ
-		local crossLen = if alongX then spanZ else spanX
-		local scale = math.clamp(crossLen / 16, 1, 1.5)
-		local tileLen = 18 * scale
-		local count = math.max(1, math.floor(travelLen / tileLen + 0.5))
-		for i = 1, count do
-			local offset = (i - (count + 1) * 0.5) * tileLen
-			table.insert(spots, {
-				x = (block.minX + block.maxX) * 0.5 + (if alongX then offset else 0),
-				y = map.originY + 0.04,
-				z = (block.minZ + block.maxZ) * 0.5 + (if alongX then 0 else offset),
-				yawRad = if alongX then math.pi * 0.5 else 0,
-				scale = scale,
-			})
-		end
-	end
-	return spots
-end
-
 function LegoTerrainRules.computeArenaLandmarkPlacements(
-	layout: DungeonLayoutRules.FloorLayout
+	layout: DungeonLayoutRules.FloorLayout,
+	map: DungeonWalkableMap?
 ): { ArenaLandmarkPlacement }
 	local placements: { ArenaLandmarkPlacement } = {}
 	local y = finiteOr(layout.originY, 0)
@@ -1152,13 +1143,27 @@ function LegoTerrainRules.computeArenaLandmarkPlacements(
 	end
 	for _, door in layout.bossDoorways do
 		local nx, nz = math.cos(door.angleRad), math.sin(door.angleRad)
-		for _, lateral in { -15.5, 15.5 } do
-			add(
-				"BrazierPillar",
-				door.center.x + 7.5 * nx - lateral * nz,
-				door.center.z + 7.5 * nz + lateral * nx,
-				math.atan2(-nx, -nz)
-			)
+		-- Dungeon flames flank the far bank, clear of the gate footings and rails.
+		-- Keep the original arena layout for the separate tutorial.
+		local x, z = door.center.x, door.center.z
+		local offset = if map then 12 else 7.5
+		local lateral = 15.5
+		if map and door.id ~= "South" then
+			for _, bridge in map.rects do
+				if bridge.id == "Boss" .. door.id .. "Bridge" then
+					x = if door.id == "West" then bridge.minX else bridge.maxX
+					z = (bridge.minZ + bridge.maxZ) / 2
+					lateral = (bridge.maxZ - bridge.minZ) / 2 + 5
+					offset = 9
+					break
+				end
+			end
+		end
+		for _, side in { -lateral, lateral } do
+			add("BrazierPillar", x + offset * nx - side * nz, z + offset * nz + side * nx, math.atan2(-nx, -nz))
+			if map then
+				placements[#placements].y = LegoTerrainRules.dungeonSurface(map.originY, "Island").topY
+			end
 		end
 	end
 	local center = layout.bossArenaCenter
@@ -1351,6 +1356,10 @@ function LegoTerrainRules.computeDungeonWalkableMap(
 			arenaZ + bridgeHalf + eastShift
 		)
 	)
+	-- The 200-stud tutorial shares B1's floor number but has a separate square map.
+	if type(layout) == "table" and worldSize ~= 200 then
+		rects = BiomeShoreRules.reshape(layout.floor, resolved, rects)
+	end
 	local map: DungeonWalkableMap = {
 		originY = originY,
 		worldSize = worldSize,

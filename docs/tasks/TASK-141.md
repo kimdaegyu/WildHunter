@@ -2,7 +2,7 @@
 
 - **Owner** Codex
 - **Recommended Model** `Codex`
-- **Status** TODO
+- **Status** DONE. verify 828/828, BiomeShoreRules 12/12, EnvironmentRoutes 32/32.
 - **Pillar** HackAndSlash
 - **순서** [TASK-140](TASK-140.md) 완료 후 · [배경 개선 계획](../ENVIRONMENT_UPGRADE.md)
 
@@ -29,9 +29,14 @@
 - 안전벽 생성, isWalkablePoint/clampToWalkable, 실제 육지 판과 몹 이동에 같은 결과를 공급한다. 새 맵에 맞게 기존 `computeDungeonPropPlacements`의 해안 샘플을 보정하되 최종 장식은 TASK-144가 맡는다. 예산이 부족하면 인접 단면을 병합한다. 안전벽 삭제 금지.
 
 ## 5. Acceptance Criteria
-- [ ] 동일 Classic 입력으로 각 Zone 대표 층을 비교할 때 육지 단면이 5종이다. 실제 15층에서 안쪽·바깥쪽 수변이 모두 달라지고 두 운하와 외곽 해자가 유지된다.
-- [ ] TASK-136 전 구간, 9×3 호환 조합, FieldMobDomain, 안전벽·지형 240 예산 통과. 기존 ID를 참조하는 테스트는 동등한 공간 판정으로 교체하고 근거를 기록한다.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+- [x] 동일 Classic 입력으로 각 Zone 대표 층을 비교할 때 육지 단면이 5종이다. 실제 15층에서 안쪽·바깥쪽 수변이 모두 달라지고 두 운하와 외곽 해자가 유지된다.
+- [x] TASK-136 전 구간, 9×3 호환 조합, FieldMobDomain, 안전벽·지형 240 예산 통과. 기존 ID를 참조하는 테스트는 동등한 공간 판정으로 교체하고 근거를 기록한다.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+
+### 완료 기록
+- 5개 Zone × 9개 variant × 3개 arena에서 시작 광장과 다리의 ID·경계 보존, 판 중복 없음, 추정치 240 이하를 검증했다. 분할 섬은 같은 섬의 외곽을 한 직선으로 합치고 수로 쪽 굴곡은 유지했다.
+- 레인 하나가 여러 판으로 나뉘므로 단일 판의 끝과 고정 X값을 사용하던 검사를 같은 Z의 양쪽 물가, 외부에 노출된 변, 프롭 반경 안의 해안선으로 교체했다. 공통 변은 몹 여백 2.5에서도 통과하며 수로 틈은 통과하지 않는지 검사했다.
+- 실제 15층 두 슬롯의 3개 경로와 문을 확인했다. LegoTerrainRules 60/60, FieldMobDomain 12/12. Studio 배치와 현장 시각 검수는 이번 범위에서 제외했다.
 
 ## 6. Handoff Prompt (Copy & Paste)
 ```text
