@@ -1,0 +1,1227 @@
+{
+  "counts": [
+    "BasePart",
+    "MeshPart",
+    "CanCollide",
+    "enabled Light",
+    "Texture.Transparency < 1"
+  ],
+  "server": [
+    {
+      "hrp": [
+        96,
+        2.921142578125,
+        -2
+      ],
+      "floor": 0,
+      "plots": [
+        1154,
+        209,
+        208,
+        9,
+        0
+      ],
+      "workspace": [
+        1881,
+        640,
+        499,
+        63,
+        0
+      ],
+      "originY": 0,
+      "map": [
+        703,
+        410,
+        286,
+        54,
+        0
+      ]
+    },
+    {
+      "hrp": [
+        0,
+        -497.068359375,
+        210
+      ],
+      "floor": 1,
+      "workspace": [
+        2961,
+        1019,
+        1135,
+        98,
+        0
+      ],
+      "originY": -500,
+      "map": [
+        965,
+        349,
+        603,
+        31,
+        0
+      ]
+    },
+    {
+      "hrp": [
+        0,
+        -497.068359375,
+        210
+      ],
+      "floor": 4,
+      "workspace": [
+        3039,
+        1094,
+        1135,
+        98,
+        0
+      ],
+      "originY": -500,
+      "map": [
+        1040,
+        424,
+        603,
+        31,
+        0
+      ]
+    },
+    {
+      "hrp": [
+        0,
+        -497.068359375,
+        210
+      ],
+      "floor": 7,
+      "workspace": [
+        3054,
+        1097,
+        1150,
+        98,
+        0
+      ],
+      "originY": -500,
+      "map": [
+        1058,
+        427,
+        618,
+        31,
+        0
+      ]
+    },
+    {
+      "hrp": [
+        0,
+        -497.068359375,
+        210
+      ],
+      "floor": 10,
+      "workspace": [
+        2921,
+        1025,
+        1086,
+        98,
+        0
+      ],
+      "originY": -500,
+      "map": [
+        944,
+        355,
+        576,
+        31,
+        0
+      ]
+    },
+    {
+      "hrp": [
+        0,
+        -497.068359375,
+        210
+      ],
+      "floor": 13,
+      "workspace": [
+        3174,
+        1114,
+        1253,
+        98,
+        0
+      ],
+      "originY": -500,
+      "map": [
+        1178,
+        444,
+        721,
+        31,
+        0
+      ]
+    },
+    {
+      "hrp": [
+        0,
+        -497.068359375,
+        210
+      ],
+      "floor": 5,
+      "workspace": [
+        3160,
+        1136,
+        1217,
+        98,
+        0
+      ],
+      "originY": -500,
+      "map": [
+        1190,
+        466,
+        711,
+        31,
+        0
+      ]
+    }
+  ],
+  "captures": [
+    {
+      "image": "lobby-edit-top.jpg",
+      "position": [
+        0,
+        420,
+        0.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        0
+      ],
+      "PrimitivesCount": 2493,
+      "FrameTime": 0.017247699201107025,
+      "map": [
+        710,
+        416,
+        286,
+        54,
+        0
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "RenderGPUFrameTime": 0.0006321599939838052,
+      "InstanceCount": 71644,
+      "SceneTriangleCount": 64903,
+      "cf": [
+        0,
+        420,
+        0.10000000149011612,
+        -1,
+        0,
+        0,
+        0,
+        -0.00023809522099327296,
+        0.9999999403953552,
+        0,
+        0.9999999403953552,
+        0.00023809522099327296
+      ],
+      "SceneDrawcallCount": 58,
+      "workspace": [
+        712,
+        416,
+        288,
+        54,
+        0
+      ],
+      "fov": 70,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "res": [
+        1206,
+        585
+      ],
+      "RenderCPUFrameTime": 0.0026805999223142862,
+      "quality": "Enum.QualityLevel.Automatic",
+      "target": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "image": "lobby-edit-view.jpg",
+      "position": [
+        0,
+        11,
+        48
+      ],
+      "lookAt": [
+        0,
+        3,
+        0
+      ],
+      "PrimitivesCount": 2493,
+      "FrameTime": 0.01562230009585619,
+      "map": [
+        710,
+        416,
+        286,
+        54,
+        0
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "RenderGPUFrameTime": 0.00042748800478875637,
+      "InstanceCount": 71644,
+      "SceneTriangleCount": 65132,
+      "cf": [
+        0,
+        11,
+        48,
+        1,
+        0,
+        0,
+        0,
+        0.986393928527832,
+        0.16439898312091827,
+        0,
+        -0.16439898312091827,
+        0.986393928527832
+      ],
+      "SceneDrawcallCount": 62,
+      "workspace": [
+        712,
+        416,
+        288,
+        54,
+        0
+      ],
+      "fov": 70,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "res": [
+        1206,
+        585
+      ],
+      "RenderCPUFrameTime": 0.0027882999274879694,
+      "quality": "Enum.QualityLevel.Automatic",
+      "target": [
+        0,
+        3,
+        0
+      ]
+    },
+    {
+      "image": "lobby-play-top.jpg",
+      "position": [
+        0,
+        420,
+        0.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        0
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 181,
+      "cf": [
+        0,
+        420,
+        0.10000000149011612,
+        1,
+        0,
+        0,
+        0,
+        0.00023809522099327296,
+        0.9999999403953552,
+        0,
+        -0.9999999403953552,
+        0.00023809522099327296
+      ],
+      "workspace": [
+        1950,
+        683,
+        499,
+        63,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 2926,
+      "floor": 0,
+      "plots": [
+        1154,
+        209,
+        208,
+        9,
+        0
+      ],
+      "medianMs": 16.75640046596527,
+      "RenderGPUFrameTime": 0.000914623960852623,
+      "InstanceCount": 96918,
+      "map": [
+        703,
+        410,
+        286,
+        54,
+        0
+      ],
+      "SceneTriangleCount": 853107,
+      "FrameTime": 0.019538499414920807,
+      "p95ms": 18.598899245262146,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": 0,
+      "RenderCPUFrameTime": 0.0026772001292556524,
+      "hrp": [
+        96,
+        2.9212265014648438,
+        -2
+      ],
+      "target": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "image": "lobby-play-view.jpg",
+      "position": [
+        0,
+        11,
+        48
+      ],
+      "lookAt": [
+        0,
+        3,
+        0
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 152,
+      "cf": [
+        0,
+        11,
+        48,
+        0.9999999403953552,
+        0,
+        0,
+        0,
+        0.9863938689231873,
+        0.16439898312091827,
+        0,
+        -0.16439896821975708,
+        0.986393928527832
+      ],
+      "workspace": [
+        1950,
+        683,
+        499,
+        63,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 2926,
+      "floor": 0,
+      "plots": [
+        1154,
+        209,
+        208,
+        9,
+        0
+      ],
+      "medianMs": 16.497500240802765,
+      "RenderGPUFrameTime": 0.0012567680096253753,
+      "InstanceCount": 96918,
+      "map": [
+        703,
+        410,
+        286,
+        54,
+        0
+      ],
+      "SceneTriangleCount": 672293,
+      "FrameTime": 0.016185399144887924,
+      "p95ms": 18.456200137734413,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": 0,
+      "RenderCPUFrameTime": 0.002765399869531393,
+      "hrp": [
+        96,
+        2.9212265014648438,
+        -2
+      ],
+      "target": [
+        0,
+        3,
+        0
+      ]
+    },
+    {
+      "image": "b1-top.jpg",
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 148,
+      "cf": [
+        0,
+        -55,
+        45.099998474121094,
+        1,
+        0,
+        0,
+        0,
+        0.00022471565171144903,
+        0.9999998807907104,
+        0,
+        -0.9999998807907104,
+        0.00022471565171144903
+      ],
+      "workspace": [
+        3354,
+        1368,
+        1135,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 4330,
+      "floor": 1,
+      "medianMs": 16.637299209833145,
+      "RenderGPUFrameTime": 0.0020362238865345716,
+      "InstanceCount": 101815,
+      "map": [
+        965,
+        349,
+        603,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 173764,
+      "FrameTime": 0.0167177002876997,
+      "p95ms": 18.418200314044952,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.00270059984177351,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -500,
+        45
+      ]
+    },
+    {
+      "image": "b1-view.jpg",
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 122,
+      "cf": [
+        8,
+        -491,
+        205,
+        0.9805806279182434,
+        -0.03316901996731758,
+        0.1932908445596695,
+        0,
+        0.9855936765670776,
+        0.16912949085235596,
+        -0.1961161196231842,
+        -0.1658450961112976,
+        0.9664542078971863
+      ],
+      "workspace": [
+        3354,
+        1368,
+        1135,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 4330,
+      "floor": 1,
+      "medianMs": 16.722900792956352,
+      "RenderGPUFrameTime": 0.002100096084177494,
+      "InstanceCount": 101799,
+      "map": [
+        965,
+        349,
+        603,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 128454,
+      "FrameTime": 0.017398100346326828,
+      "p95ms": 17.803799360990524,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.0026688999496400356,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -498,
+        165
+      ]
+    },
+    {
+      "image": "b4-top.jpg",
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 155,
+      "cf": [
+        0,
+        -55,
+        45.099998474121094,
+        1,
+        0,
+        0,
+        0,
+        0.00022471565171144903,
+        0.9999998807907104,
+        0,
+        -0.9999998807907104,
+        0.00022471565171144903
+      ],
+      "workspace": [
+        3864,
+        1851,
+        1135,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 4840,
+      "floor": 4,
+      "medianMs": 16.73699915409088,
+      "RenderGPUFrameTime": 0.0008099520346149802,
+      "InstanceCount": 106483,
+      "map": [
+        1040,
+        424,
+        603,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 228080,
+      "FrameTime": 0.016374699771404266,
+      "p95ms": 18.330300226807594,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.002814800012856722,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -500,
+        45
+      ]
+    },
+    {
+      "image": "b4-view.jpg",
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 131,
+      "cf": [
+        8,
+        -491,
+        205,
+        0.9805806279182434,
+        -0.03316901996731758,
+        0.1932908445596695,
+        0,
+        0.9855936765670776,
+        0.16912949085235596,
+        -0.1961161196231842,
+        -0.1658450961112976,
+        0.9664542078971863
+      ],
+      "workspace": [
+        3864,
+        1851,
+        1135,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 4840,
+      "floor": 4,
+      "medianMs": 16.56769961118698,
+      "RenderGPUFrameTime": 0.0009786880109459162,
+      "InstanceCount": 106467,
+      "map": [
+        1040,
+        424,
+        603,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 169836,
+      "FrameTime": 0.01700820028781891,
+      "p95ms": 18.790800124406815,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.0027962999884039164,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -498,
+        165
+      ]
+    },
+    {
+      "image": "b7-top.jpg",
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 157,
+      "cf": [
+        0,
+        -55,
+        45.099998474121094,
+        1,
+        0,
+        0,
+        0,
+        0.00022471565171144903,
+        0.9999998807907104,
+        0,
+        -0.9999998807907104,
+        0.00022471565171144903
+      ],
+      "workspace": [
+        4311,
+        2262,
+        1150,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 5287,
+      "floor": 7,
+      "medianMs": 16.815099865198135,
+      "RenderGPUFrameTime": 0.0008451520116068423,
+      "InstanceCount": 110999,
+      "map": [
+        1058,
+        427,
+        618,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 244831,
+      "FrameTime": 0.017559099942445755,
+      "p95ms": 18.30429956316948,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.0031767000909894705,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -500,
+        45
+      ]
+    },
+    {
+      "image": "b7-view.jpg",
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 136,
+      "cf": [
+        8,
+        -491,
+        205,
+        0.9805806279182434,
+        -0.03316901996731758,
+        0.1932908445596695,
+        0,
+        0.9855936765670776,
+        0.16912949085235596,
+        -0.1961161196231842,
+        -0.1658450961112976,
+        0.9664542078971863
+      ],
+      "workspace": [
+        4311,
+        2262,
+        1150,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 5287,
+      "floor": 7,
+      "medianMs": 16.792800277471542,
+      "RenderGPUFrameTime": 0.002192511921748519,
+      "InstanceCount": 110983,
+      "map": [
+        1058,
+        427,
+        618,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 167224,
+      "FrameTime": 0.017167599871754646,
+      "p95ms": 17.835499718785286,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.0030503999441862106,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -498,
+        165
+      ]
+    },
+    {
+      "image": "b10-top.jpg",
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 145,
+      "cf": [
+        0,
+        -55,
+        45.099998474121094,
+        1,
+        0,
+        0,
+        0,
+        0.00022471565171144903,
+        0.9999998807907104,
+        0,
+        -0.9999998807907104,
+        0.00022471565171144903
+      ],
+      "workspace": [
+        4520,
+        2496,
+        1086,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 5496,
+      "floor": 10,
+      "medianMs": 16.725199297070503,
+      "RenderGPUFrameTime": 0.0009574079886078835,
+      "InstanceCount": 114279,
+      "map": [
+        944,
+        355,
+        576,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 213497,
+      "FrameTime": 0.01689869910478592,
+      "p95ms": 17.86080002784729,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.007868500426411629,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -500,
+        45
+      ]
+    },
+    {
+      "image": "b10-view.jpg",
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 123,
+      "cf": [
+        8,
+        -491,
+        205,
+        0.9805806279182434,
+        -0.03316901996731758,
+        0.1932908445596695,
+        0,
+        0.9855936765670776,
+        0.16912949085235596,
+        -0.1961161196231842,
+        -0.1658450961112976,
+        0.9664542078971863
+      ],
+      "workspace": [
+        4520,
+        2496,
+        1086,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 5496,
+      "floor": 10,
+      "medianMs": 16.50179922580719,
+      "RenderGPUFrameTime": 0.0007898560143075883,
+      "InstanceCount": 114263,
+      "map": [
+        944,
+        355,
+        576,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 151726,
+      "FrameTime": 0.016402099281549454,
+      "p95ms": 18.315600231289864,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.002920200116932392,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -498,
+        165
+      ]
+    },
+    {
+      "image": "b13-top.jpg",
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 155,
+      "cf": [
+        0,
+        -55,
+        45.099998474121094,
+        1,
+        0,
+        0,
+        0,
+        0.00022471565171144903,
+        0.9999998807907104,
+        0,
+        -0.9999998807907104,
+        0.00022471565171144903
+      ],
+      "workspace": [
+        5205,
+        2993,
+        1253,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 6181,
+      "floor": 13,
+      "medianMs": 16.676800325512886,
+      "RenderGPUFrameTime": 0.0022953920997679234,
+      "InstanceCount": 119105,
+      "map": [
+        1178,
+        444,
+        721,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 241398,
+      "FrameTime": 0.017023999243974686,
+      "p95ms": 18.12859997153282,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.003125400049611926,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -500,
+        45
+      ]
+    },
+    {
+      "image": "b13-view.jpg",
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 136,
+      "cf": [
+        8,
+        -491,
+        205,
+        0.9805806279182434,
+        -0.03316901996731758,
+        0.1932908445596695,
+        0,
+        0.9855936765670776,
+        0.16912949085235596,
+        -0.1961161196231842,
+        -0.1658450961112976,
+        0.9664542078971863
+      ],
+      "workspace": [
+        5205,
+        2993,
+        1253,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 6181,
+      "floor": 13,
+      "medianMs": 16.574200242757797,
+      "RenderGPUFrameTime": 0.000872928008902818,
+      "InstanceCount": 119089,
+      "map": [
+        1178,
+        444,
+        721,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 179408,
+      "FrameTime": 0.016450699418783188,
+      "p95ms": 18.33849959075451,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.0030988999642431736,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -498,
+        165
+      ]
+    },
+    {
+      "image": "b5-bridge.jpg",
+      "position": [
+        12,
+        22,
+        151
+      ],
+      "lookAt": [
+        0,
+        0,
+        126.6667
+      ],
+      "editQuality": "Enum.QualityLevel.Automatic",
+      "SceneDrawcallCount": 125,
+      "cf": [
+        12,
+        -478,
+        151,
+        0.8968706130981445,
+        -0.27856937050819397,
+        0.3435435891151428,
+        0,
+        0.7767330408096313,
+        0.6298298835754395,
+        -0.4422930181026459,
+        -0.5648759007453918,
+        0.6966290473937988
+      ],
+      "workspace": [
+        5623,
+        3423,
+        1217,
+        44,
+        0
+      ],
+      "res": [
+        1206,
+        585
+      ],
+      "quality": "Enum.QualityLevel.Automatic",
+      "PrimitivesCount": 6599,
+      "floor": 5,
+      "medianMs": 16.485700383782387,
+      "RenderGPUFrameTime": 0.0009614080190658569,
+      "InstanceCount": 123638,
+      "map": [
+        1190,
+        466,
+        711,
+        31,
+        0
+      ],
+      "SceneTriangleCount": 138458,
+      "FrameTime": 0.016317399218678474,
+      "p95ms": 18.338199704885483,
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "fov": 70,
+      "originY": -500,
+      "RenderCPUFrameTime": 0.0031598000787198544,
+      "hrp": [
+        0,
+        -497.0688171386719,
+        210
+      ],
+      "target": [
+        0,
+        -500,
+        126.6667
+      ]
+    }
+  ]
+}

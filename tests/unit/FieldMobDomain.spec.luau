@@ -160,12 +160,14 @@ return function(t: any)
 		local poolSnapshot = {
 			{ monsterId = floorCfg.mobPool[1].monsterId, count = floorCfg.mobPool[1].count },
 			{ monsterId = floorCfg.mobPool[2].monsterId, count = floorCfg.mobPool[2].count },
+			{ monsterId = floorCfg.mobPool[3].monsterId, count = floorCfg.mobPool[3].count },
 		}
 		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
-		assert.equal(#floorCfg.mobPool, 2)
+		assert.equal(#floorCfg.mobPool, 3)
 		assert.equal(floorCfg.mobPool[1].monsterId, poolSnapshot[1].monsterId)
 		assert.equal(floorCfg.mobPool[1].count, poolSnapshot[1].count)
 		assert.equal(floorCfg.mobPool[2].count, poolSnapshot[2].count)
+		assert.equal(floorCfg.mobPool[3].count, poolSnapshot[3].count)
 
 		assert.equal(swarm.floor, 1)
 		assert.equal(swarm.hpMultiplier, 1)
@@ -175,10 +177,12 @@ return function(t: any)
 		local entrance = layout.dungeonEntrance
 		for index, mob in swarm.mobs do
 			assert.equal(mob.mobId, index)
-			assert.equal(mob.monsterId, if index <= 10 then 1 else 2)
+			local expectedId = if index <= 6 then 1 elseif index <= 12 then 2 else 3
+			local expectedHp = if expectedId == 1 then 120 elseif expectedId == 2 then 240 else 420
+			assert.equal(mob.monsterId, expectedId)
 			assert.equal(mob.hp, mob.maxHp)
 			assert.equal(mob.maxHp, mob.baseMaxHp)
-			assert.equal(mob.baseMaxHp, if mob.monsterId == 1 then 120 else 240)
+			assert.equal(mob.baseMaxHp, expectedHp)
 			assert.truthy(mob.alive)
 			assert.equal(mob.state, "Idle")
 			assert.equal(mob.y, floorCfg.originY + 3)
@@ -246,11 +250,11 @@ return function(t: any)
 		assert.equal(#wounded.droppedEggIds, 0)
 		assert.equal(#wounded.droppedItems, 0)
 
-		local boar = wounded.nextSwarm.mobs[16]
+		local stalker = wounded.nextSwarm.mobs[16]
 		local killed = FieldMobDomain.applyPlayerCleave(wounded.nextSwarm, floorCfg, data, {
 			userId = 1,
-			attackerX = boar.x,
-			attackerZ = boar.z,
+			attackerX = stalker.x,
+			attackerZ = stalker.z,
 			dirX = 0,
 			dirZ = 1,
 			range = 1,
@@ -271,8 +275,8 @@ return function(t: any)
 		assert.equal(scaled.mobs[2].maxHp, 204)
 		assert.equal(scaled.mobs[2].hp, 204)
 		assert.equal(scaled.mobs[16].hp, 0)
-		assert.equal(scaled.mobs[16].maxHp, 408)
-		assert.equal(scaled.mobs[16].baseMaxHp, 240)
+		assert.equal(scaled.mobs[16].maxHp, 714)
+		assert.equal(scaled.mobs[16].baseMaxHp, 420)
 		assert.falsy(scaled.mobs[16].alive)
 
 		local scaledBefore = cloneSwarm(scaled)
@@ -281,7 +285,7 @@ return function(t: any)
 		assert.equal(restored.mobs[1].maxHp, 120)
 		assert.equal(restored.mobs[1].hp, 60)
 		assert.equal(restored.mobs[16].hp, 0)
-		assert.equal(restored.mobs[16].maxHp, 240)
+		assert.equal(restored.mobs[16].maxHp, 420)
 		assert.deepEqual(killed.nextSwarm, killedBefore)
 		assert.deepEqual(scaled, scaledBefore)
 

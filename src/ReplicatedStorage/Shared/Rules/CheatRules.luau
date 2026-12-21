@@ -7,7 +7,7 @@ local BigNumberRules = if script then require((script.Parent :: any).BigNumberRu
 
 local CheatRules = {}
 
-export type CheatId = "ResetAccountData" | "ZeroDamage" | "SetGold" | "GrantBossCage"
+export type CheatId = "ResetAccountData" | "ZeroDamage" | "SetGold" | "GrantBossCage" | "SetHunterLevel"
 
 export type CheatDef = {
 	id: CheatId,
@@ -45,6 +45,10 @@ export type GrantBossCageSpec = {
 	floor: number,
 }
 
+export type SetHunterLevelSpec = {
+	level: number,
+}
+
 -- Narrow slices of the dungeon floor / boss monster rows. The adapter fills these from the live sheets.
 export type BossCageFloor = {
 	bossMonsterId: number,
@@ -67,6 +71,9 @@ CheatRules.MAX_GOLD = BigNumberRules.MAX_CAP
 -- Matches CageCarryRules.startCarry, which rejects sourceFloor outside 1..15.
 CheatRules.MIN_DUNGEON_FLOOR = 1
 CheatRules.MAX_DUNGEON_FLOOR = 15
+-- Parser cap. The live sheet still has to contain the row or the grant is rejected.
+CheatRules.MIN_HUNTER_LEVEL = 1
+CheatRules.MAX_HUNTER_LEVEL = 999
 
 -- Fresh table every call so UI code can never mutate the shared catalog.
 function CheatRules.catalog(): { CheatDef }
@@ -104,6 +111,15 @@ function CheatRules.catalog(): { CheatDef }
 			descKey = "Cheat.GrantBossCage.Desc",
 			param1LabelKey = "Cheat.GrantBossCage.P1",
 			param2LabelKey = "Cheat.GrantBossCage.P2",
+			param1Default = "1",
+			param2Default = "",
+		},
+		{
+			id = "SetHunterLevel",
+			nameKey = "Cheat.SetHunterLevel.Name",
+			descKey = "Cheat.SetHunterLevel.Desc",
+			param1LabelKey = "Cheat.SetHunterLevel.P1",
+			param2LabelKey = "Cheat.SetHunterLevel.P2",
 			param1Default = "1",
 			param2Default = "",
 		},
@@ -201,6 +217,25 @@ function CheatRules.parseSetGold(param1: unknown, param2: unknown): (boolean, st
 	end
 
 	return true, nil, { amount = amount, mode = mode }
+end
+
+-- Param 1 is the hunter level. Param 2 is unused so a leftover panel value cannot reject the grant.
+function CheatRules.parseSetHunterLevel(param1: unknown, _param2: unknown): (boolean, string?, SetHunterLevelSpec?)
+	local levelText = readParam(param1)
+	if levelText == nil or levelText == "" then
+		return false, "InvalidParam", nil
+	end
+	local level = tonumber(levelText)
+	if
+		level == nil
+		or not isFinite(level)
+		or level ~= math.floor(level)
+		or level < CheatRules.MIN_HUNTER_LEVEL
+		or level > CheatRules.MAX_HUNTER_LEVEL
+	then
+		return false, "InvalidParam", nil
+	end
+	return true, nil, { level = level }
 end
 
 -- Param 1 is the dungeon floor id (1-15). Param 2 is unused so a leftover panel value cannot reject the grant.

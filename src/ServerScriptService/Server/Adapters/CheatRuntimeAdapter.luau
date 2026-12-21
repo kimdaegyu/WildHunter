@@ -27,6 +27,7 @@ export type CheatResult = {
 	gold: number?,
 	floor: number?,
 	eggId: number?,
+	level: number?,
 }
 
 local started = false
@@ -197,6 +198,18 @@ local function runGrantBossCage(player: Player, param1: unknown, param2: unknown
 	}
 end
 
+local function runSetHunterLevel(player: Player, param1: unknown, param2: unknown): CheatResult
+	local valid, reason, spec = CheatRules.parseSetHunterLevel(param1, param2)
+	if not valid or spec == nil then
+		return { cheatId = "SetHunterLevel", ok = false, code = reason or "InvalidParam" }
+	end
+	local applied, code, level = EquipmentRuntimeAdapter.setHunterLevel(player.UserId, spec.level)
+	if not applied or level == nil then
+		return { cheatId = "SetHunterLevel", ok = false, code = code }
+	end
+	return { cheatId = "SetHunterLevel", ok = true, code = "HunterLevelSet", level = level }
+end
+
 local function runZeroDamage(player: Player, param1: unknown, param2: unknown): CheatResult
 	local valid, reason, spec = CheatRules.parseZeroDamage(param1, param2)
 	if not valid or spec == nil then
@@ -230,6 +243,8 @@ local function onCheatAction(player: Player, cheatId: unknown, param1: unknown, 
 			return runSetGold(player, param1, param2)
 		elseif def.id == "GrantBossCage" then
 			return runGrantBossCage(player, param1, param2)
+		elseif def.id == "SetHunterLevel" then
+			return runSetHunterLevel(player, param1, param2)
 		elseif def.id == "ZeroDamage" then
 			return runZeroDamage(player, param1, param2)
 		end
@@ -285,6 +300,7 @@ function CheatRuntimeAdapter.init()
 			ZeroDamage = 0.15,
 			SetGold = 0.25,
 			GrantBossCage = 0.4,
+			SetHunterLevel = 0.25,
 		},
 		Capacity = 6,
 		RefillPerSecond = 3,

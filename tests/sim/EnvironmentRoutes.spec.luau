@@ -1,0 +1,541 @@
+--!strict
+-- TASK-136: lock B1F–B15F route connectivity and the terrain part budget before shore edits.
+-- Grid search uses the union of plates. Insetting each plate by its own margin would open a gap
+-- along a shared edge and report a false disconnect.
+
+local fs = require("@lune/fs")
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
+local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+local LegoTerrainRules = require("../../src/ReplicatedStorage/Shared/Rules/LegoTerrainRules")
+
+local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
+local GRID = 2
+local SLOT_HEIGHTS = { -500, -1500 }
+local EXPECTED_VARIANTS = {
+	"Classic",
+	"NarrowCenter",
+	"WideCenter",
+	"TwinBridge",
+	"PinchedGate",
+	"SteppingIsles",
+	"SunkenCourtyard",
+	"ZigZagCauseway",
+	"RingSanctuary",
+}
+local EXPECTED_ARENAS = { "Circle", "Octagon", "SquareCourt" }
+
+local function readRows(fileName: string): { { [string]: string } }
+	local content = fs.readFile(TABLE_ROOT .. fileName) :: string
+	return CsvParser.parseRows(content)
+end
+
+local function loadTables()
+	return {
+		consts = readRows("ConstDataSheet.txt"),
+		dungeons = readRows("DungeonDataSheet.txt"),
+		monsters = readRows("MonsterDataSheet.txt"),
+		bossParts = readRows("BossPartDataSheet.txt"),
+		bossPatterns = readRows("BossPatternDataSheet.txt"),
+	}
+end
+
+local function gridIndex(value: number): number
+	return math.round(value / GRID)
+end
+
+local function cacheKey(x: number, z: number): number
+	return math.round(x * 2) * 8192 + math.round(z * 2)
+end
+
+local function reachable(
+	map: LegoTerrainRules.DungeonWalkableMap,
+	from: DungeonLayoutRules.Vec3,
+	to: DungeonLayoutRules.Vec3
+): boolean
+	local cache: { [number]: boolean } = {}
+	local function occupied(x: number, z: number): boolean
+		local key = cacheKey(x, z)
+		local hit = cache[key]
+		if hit ~= nil then
+			return hit
+		end
+		local value = LegoTerrainRules.isWalkablePoint(x, z, map)
+		cache[key] = value
+		return value
+	end
+
+	local function nearestCell(point: DungeonLayoutRules.Vec3): (number?, number?)
+		local ix = gridIndex(point.x)
+		local iz = gridIndex(point.z)
+		local bestIx: number? = nil
+		local bestIz: number? = nil
+		local bestDist = math.huge
+		for dx = -1, 1 do
+			for dz = -1, 1 do
+				local cx = (ix + dx) * GRID
+				local cz = (iz + dz) * GRID
+				if occupied(cx, cz) then
+					local dist = (cx - point.x) ^ 2 + (cz - point.z) ^ 2
+					if dist < bestDist then
+						bestDist = dist
+						bestIx = ix + dx
+						bestIz = iz + dz
+					end
+				end
+			end
+		end
+		return bestIx, bestIz
+	end
+
+	local sx, sz = nearestCell(from)
+	local gx, gz = nearestCell(to)
+	if sx == nil or sz == nil or gx == nil or gz == nil then
+		return false
+	end
+	if sx == gx and sz == gz then
+		return true
+	end
+
+	local visited: { [number]: boolean } = {}
+	local function mark(ix: number, iz: number): number
+		return ix * 8192 + iz
+	end
+	local qx = { sx }
+	local qz = { sz }
+	visited[mark(sx, sz)] = true
+	local head = 1
+	while head <= #qx do
+		local ix = qx[head]
+		local iz = qz[head]
+		head += 1
+		local ax = ix * GRID
+		local az = iz * GRID
+		local neighbors = { ix + 1, iz, ix - 1, iz, ix, iz + 1, ix, iz - 1 }
+		for step = 0, 3 do
+			local jx = neighbors[step * 2 + 1]
+			local jz = neighbors[step * 2 + 2]
+			local id = mark(jx, jz)
+			if visited[id] ~= true then
+				visited[id] = true
+				local bx = jx * GRID
+				local bz = jz * GRID
+				if occupied(bx, bz) and occupied((ax + bx) * 0.5, (az + bz) * 0.5) then
+					if jx == gx and jz == gz then
+						return true
+					end
+					table.insert(qx, jx)
+					table.insert(qz, jz)
+				end
+			end
+		end
+	end
+	return false
+end
+
+return function(t: any)
+	local assert = t.assert
+	local data = DungeonTableLoader.build(loadTables())
+	local byFloor: { [number]: DungeonTableLoader.FloorConfig } = {}
+	for _, row in data.floorList do
+		byFloor[row.floor] = row
+	end
+
+	local function layoutOptions(row: DungeonTableLoader.FloorConfig): DungeonLayoutRules.LayoutOptions
+		return {
+			bossArenaDiameter = row.bossArenaDiameter,
+			portalToBossDist = row.portalToBossDist,
+			arenaShape = row.arenaShape,
+		}
+	end
+
+	local function buildLayout(row: DungeonTableLoader.FloorConfig, originY: number): DungeonLayoutRules.FloorLayout
+		return DungeonLayoutRules.computeFloorLayout(row.floor, originY, 500, layoutOptions(row))
+	end
+
+	local function cloneMap(
+		map: LegoTerrainRules.DungeonWalkableMap,
+		rects: { LegoTerrainRules.Rect2D },
+		arenaRadius: number
+	): LegoTerrainRules.DungeonWalkableMap
+		return {
+			originY = map.originY,
+			worldSize = map.worldSize,
+			variant = map.variant,
+			rects = rects,
+			bossArenaCenterX = map.bossArenaCenterX,
+			bossArenaCenterZ = map.bossArenaCenterZ,
+			bossArenaRadius = arenaRadius,
+			bossArenaShape = map.bossArenaShape,
+			waterLevelY = map.waterLevelY,
+			waterWalls = {},
+		}
+	end
+
+	local function filterLane(
+		map: LegoTerrainRules.DungeonWalkableMap,
+		laneKind: LegoTerrainRules.RectKind,
+		tokens: { string }
+	): LegoTerrainRules.DungeonWalkableMap
+		local rects: { LegoTerrainRules.Rect2D } = {}
+		for _, block in map.rects do
+			local keep = block.kind == "StartPlaza" or block.kind == laneKind
+			if not keep and block.kind == "Bridge" then
+				for _, token in tokens do
+					if string.find(block.id, token, 1, true) ~= nil then
+						keep = true
+						break
+					end
+				end
+			end
+			if keep then
+				table.insert(rects, block)
+			end
+		end
+		-- Arena interior is omitted so a route cannot cut across the boss floor.
+		return cloneMap(map, rects, 0)
+	end
+
+	local function doorway(
+		layout: DungeonLayoutRules.FloorLayout,
+		id: DungeonLayoutRules.BossDoorwayId
+	): DungeonLayoutRules.BossArenaDoorway
+		for _, door in layout.bossDoorways do
+			if door.id == id then
+				return door
+			end
+		end
+		error("missing doorway " .. id, 2)
+	end
+
+	local function routeLabel(
+		floor: number,
+		originY: number,
+		segment: string,
+		from: DungeonLayoutRules.Vec3,
+		to: DungeonLayoutRules.Vec3
+	): string
+		return string.format(
+			"floor %d slot %.0f %s (%.2f, %.2f) -> (%.2f, %.2f)",
+			floor,
+			originY,
+			segment,
+			from.x,
+			from.z,
+			to.x,
+			to.z
+		)
+	end
+
+	local function requireReach(
+		map: LegoTerrainRules.DungeonWalkableMap,
+		from: DungeonLayoutRules.Vec3,
+		to: DungeonLayoutRules.Vec3,
+		floor: number,
+		originY: number,
+		segment: string
+	)
+		assert.truthy(reachable(map, from, to), routeLabel(floor, originY, segment, from, to))
+	end
+
+	local function requireLine(
+		map: LegoTerrainRules.DungeonWalkableMap,
+		from: DungeonLayoutRules.Vec3,
+		to: DungeonLayoutRules.Vec3,
+		floor: number,
+		originY: number,
+		segment: string
+	)
+		local dx = to.x - from.x
+		local dz = to.z - from.z
+		local length = math.sqrt(dx * dx + dz * dz)
+		local steps = math.max(1, math.ceil(length / GRID))
+		for step = 0, steps do
+			local factor = step / steps
+			local x = from.x + dx * factor
+			local z = from.z + dz * factor
+			assert.truthy(
+				LegoTerrainRules.isWalkablePoint(x, z, map),
+				string.format("floor %d slot %.0f %s line (%.2f, %.2f)", floor, originY, segment, x, z)
+			)
+		end
+	end
+
+	local function nearlyEqual(a: number, b: number): boolean
+		return math.abs(a - b) <= 1e-4
+	end
+
+	local function sharedSpan(a0: number, a1: number, b0: number, b1: number): (number?, number?)
+		local lo = math.max(a0, b0)
+		local hi = math.min(a1, b1)
+		if hi - lo >= GRID then
+			return lo, hi
+		end
+		return nil, nil
+	end
+
+	local function assertSharedEdges(map: LegoTerrainRules.DungeonWalkableMap, floor: number, originY: number)
+		local function contact(
+			first: LegoTerrainRules.Rect2D,
+			second: LegoTerrainRules.Rect2D,
+			edgeX: number?,
+			edgeZ: number?
+		)
+			local spanLo: number? = nil
+			local spanHi: number? = nil
+			if edgeX ~= nil then
+				spanLo, spanHi = sharedSpan(first.minZ, first.maxZ, second.minZ, second.maxZ)
+			else
+				spanLo, spanHi = sharedSpan(first.minX, first.maxX, second.minX, second.maxX)
+			end
+			if spanLo == nil or spanHi == nil or edgeX == nil and edgeZ == nil then
+				return
+			end
+			local mid = (spanLo + spanHi) * 0.5
+			local seamX = if edgeX ~= nil then edgeX else mid
+			local seamZ = if edgeZ ~= nil then edgeZ else mid
+			local label = string.format(
+				"floor %d slot %.0f shared %s|%s (%.2f, %.2f)",
+				floor,
+				originY,
+				first.id,
+				second.id,
+				seamX,
+				seamZ
+			)
+			assert.truthy(LegoTerrainRules.isWalkablePoint(seamX, seamZ, map), label)
+			local leftX = seamX
+			local leftZ = seamZ
+			local rightX = seamX
+			local rightZ = seamZ
+			if edgeX ~= nil then
+				leftX = seamX - 1
+				rightX = seamX + 1
+			else
+				leftZ = seamZ - 1
+				rightZ = seamZ + 1
+			end
+			assert.truthy(LegoTerrainRules.isWalkablePoint(leftX, leftZ, map), label .. " inward")
+			assert.truthy(LegoTerrainRules.isWalkablePoint(rightX, rightZ, map), label .. " inward")
+			local lix, liz = gridIndex(leftX), gridIndex(leftZ)
+			local rix, riz = gridIndex(rightX), gridIndex(rightZ)
+			local adjacent = math.abs(lix - rix) + math.abs(liz - riz) <= 1
+			assert.truthy(adjacent, label .. " grid")
+			if lix ~= rix or liz ~= riz then
+				assert.truthy(
+					LegoTerrainRules.isWalkablePoint((leftX + rightX) * 0.5, (leftZ + rightZ) * 0.5, map),
+					label .. " step"
+				)
+			end
+		end
+
+		local rects = map.rects
+		for index, first in rects do
+			for other = index + 1, #rects do
+				local second = rects[other]
+				if nearlyEqual(first.maxX, second.minX) then
+					contact(first, second, first.maxX, nil)
+				elseif nearlyEqual(second.maxX, first.minX) then
+					contact(second, first, second.maxX, nil)
+				end
+				if nearlyEqual(first.maxZ, second.minZ) then
+					contact(first, second, nil, first.maxZ)
+				elseif nearlyEqual(second.maxZ, first.minZ) then
+					contact(second, first, nil, second.maxZ)
+				end
+			end
+		end
+	end
+
+	local function checkFloor(floor: number, originY: number)
+		local row = byFloor[floor]
+		assert.truthy(row, "missing floor " .. tostring(floor))
+		if row == nil then
+			return
+		end
+		local layout = buildLayout(row, originY)
+		assert.equal(layout.floor, floor, "floor number")
+		assert.equal(layout.originY, originY, "slot height")
+		local full = LegoTerrainRules.computeDungeonWalkableMap(layout, row.layoutVariant, true)
+		local bare = LegoTerrainRules.computeDungeonWalkableMap(layout, row.layoutVariant, false)
+		assert.equal(full.variant, row.layoutVariant)
+		assert.equal(bare.variant, row.layoutVariant)
+		assert.equal(full.bossArenaShape, row.arenaShape)
+		assert.deepEqual(full.rects, bare.rects, string.format("floor %d slot %.0f walls", floor, originY))
+		assert.equal(full.bossArenaCenterX, bare.bossArenaCenterX)
+		assert.equal(full.bossArenaCenterZ, bare.bossArenaCenterZ)
+		assert.equal(full.bossArenaRadius, bare.bossArenaRadius)
+		assert.equal(#bare.waterWalls, 0)
+		assert.truthy(#full.waterWalls > 0, string.format("floor %d walls", floor))
+		local parts = LegoTerrainRules.estimateDungeonInstanceParts(full)
+		assert.truthy(parts <= 240, string.format("floor %d slot %.0f parts %d", floor, originY, parts))
+
+		for _, side in { -1, 1 } do
+			local canalX = side * 80
+			local canalZ = 100
+			assert.falsy(
+				LegoTerrainRules.isWalkablePoint(canalX, canalZ, full),
+				string.format("floor %d canal (%.1f, %.1f)", floor, canalX, canalZ)
+			)
+			local clampedX, clampedZ = LegoTerrainRules.clampToWalkable(canalX, canalZ, full)
+			assert.truthy(
+				LegoTerrainRules.isWalkablePoint(clampedX, clampedZ, full),
+				string.format("floor %d clamp (%.2f, %.2f)", floor, clampedX, clampedZ)
+			)
+		end
+
+		local entrance = layout.dungeonEntrance
+		local south = doorway(layout, "South")
+		local west = doorway(layout, "West")
+		local east = doorway(layout, "East")
+		local centerMap = filterLane(full, "CenterLane", { "Center" })
+		local leftMap = filterLane(full, "LeftLane", { "West", "Left" })
+		local rightMap = filterLane(full, "RightLane", { "East", "Right" })
+
+		requireReach(centerMap, entrance, south.outsidePos, floor, originY, "Center-South")
+		requireReach(leftMap, entrance, layout.leftElitePos, floor, originY, "Left-Elite")
+		requireReach(leftMap, layout.leftElitePos, west.outsidePos, floor, originY, "Left-West")
+		requireReach(rightMap, entrance, layout.rightShrinePos, floor, originY, "Right-Shrine")
+		requireReach(rightMap, layout.rightShrinePos, east.outsidePos, floor, originY, "Right-East")
+		assert.falsy(
+			reachable(centerMap, entrance, west.outsidePos),
+			routeLabel(floor, originY, "Center detour", entrance, west.outsidePos)
+		)
+		assert.falsy(
+			reachable(leftMap, entrance, east.outsidePos),
+			routeLabel(floor, originY, "Left detour", entrance, east.outsidePos)
+		)
+		assert.falsy(
+			reachable(rightMap, entrance, west.outsidePos),
+			routeLabel(floor, originY, "Right detour", entrance, west.outsidePos)
+		)
+
+		local lanes: { DungeonLayoutRules.DungeonLaneId } = { "Center", "Left", "Right" }
+		for _, lane in lanes do
+			local points = layout.laneWaypoints[lane]
+			for index = 1, #points - 1 do
+				requireLine(full, points[index], points[index + 1], floor, originY, lane .. "-segment")
+			end
+		end
+		requireLine(full, south.outsidePos, south.center, floor, originY, "Door-South")
+		requireLine(full, west.outsidePos, west.center, floor, originY, "Door-West")
+		requireLine(full, east.outsidePos, east.center, floor, originY, "Door-East")
+		requireReach(full, south.outsidePos, south.center, floor, originY, "Door-South")
+		requireReach(full, west.outsidePos, west.center, floor, originY, "Door-West")
+		requireReach(full, east.outsidePos, east.center, floor, originY, "Door-East")
+
+		assertSharedEdges(full, floor, originY)
+
+		local bridgeId = "StartWestBridge"
+		local found = false
+		for _, block in leftMap.rects do
+			if block.id == bridgeId then
+				found = true
+				assert.equal(block.kind, "Bridge")
+			end
+		end
+		assert.truthy(found, string.format("floor %d missing %s", floor, bridgeId))
+		local kept: { LegoTerrainRules.Rect2D } = {}
+		for _, block in leftMap.rects do
+			if block.id ~= bridgeId then
+				table.insert(kept, block)
+			end
+		end
+		local severed = cloneMap(leftMap, kept, 0)
+		assert.truthy(LegoTerrainRules.isWalkablePoint(entrance.x, entrance.z, severed))
+		assert.truthy(LegoTerrainRules.isWalkablePoint(layout.leftElitePos.x, layout.leftElitePos.z, severed))
+		assert.falsy(
+			reachable(severed, entrance, layout.leftElitePos),
+			string.format("floor %d slot %.0f Left-Elite stayed open without %s", floor, originY, bridgeId)
+		)
+	end
+
+	t.test("real sheets include 15 floors, 9 variants, and 3 arenas", function()
+		assert.equal(data.dungeonSizeStuds, 500)
+		assert.equal(LegoTerrainRules.DUNGEON_PART_BUDGET, 240)
+		assert.equal(#data.floorList, 15)
+		local variants: { [string]: boolean } = {}
+		local arenas: { [string]: boolean } = {}
+		for index, row in data.floorList do
+			assert.equal(row.floor, index)
+			variants[row.layoutVariant] = true
+			arenas[row.arenaShape] = true
+		end
+		for _, variant in EXPECTED_VARIANTS do
+			assert.truthy(variants[variant], variant)
+		end
+		for _, shape in EXPECTED_ARENAS do
+			assert.truthy(arenas[shape], shape)
+		end
+		local variantCount = 0
+		local arenaCount = 0
+		for _ in variants do
+			variantCount += 1
+		end
+		for _ in arenas do
+			arenaCount += 1
+		end
+		assert.equal(variantCount, #EXPECTED_VARIANTS)
+		assert.equal(arenaCount, #EXPECTED_ARENAS)
+	end)
+
+	t.test("walkable XZ matches at slots -500 and -1500 with or without walls", function()
+		for _, row in data.floorList do
+			local low = buildLayout(row, -500)
+			local high = buildLayout(row, -1500)
+			assert.equal(low.floor, row.floor)
+			assert.equal(high.floor, row.floor)
+			assert.equal(low.originY, -500)
+			assert.equal(high.originY, -1500)
+			local function samePoint(a: DungeonLayoutRules.Vec3, b: DungeonLayoutRules.Vec3, label: string)
+				assert.equal(a.x, b.x, label)
+				assert.equal(a.z, b.z, label)
+				assert.equal(b.y - a.y, -1000, label)
+			end
+			samePoint(low.dungeonEntrance, high.dungeonEntrance, "entrance")
+			samePoint(low.leftElitePos, high.leftElitePos, "left elite")
+			samePoint(low.rightShrinePos, high.rightShrinePos, "right shrine")
+			samePoint(low.bossArenaCenter, high.bossArenaCenter, "arena")
+			assert.equal(#low.bossDoorways, #high.bossDoorways)
+			for index, door in low.bossDoorways do
+				local other = high.bossDoorways[index]
+				assert.equal(door.id, other.id)
+				samePoint(door.center, other.center, door.id)
+				samePoint(door.outsidePos, other.outsidePos, door.id .. " outside")
+			end
+			for _, lane in { "Center", "Left", "Right" } do
+				local laneId: DungeonLayoutRules.DungeonLaneId = lane :: DungeonLayoutRules.DungeonLaneId
+				local points = low.laneWaypoints[laneId]
+				local otherPoints = high.laneWaypoints[laneId]
+				assert.equal(#points, #otherPoints, lane)
+				for index, point in points do
+					samePoint(point, otherPoints[index], lane)
+				end
+			end
+
+			local lowBare = LegoTerrainRules.computeDungeonWalkableMap(low, row.layoutVariant, false)
+			local highBare = LegoTerrainRules.computeDungeonWalkableMap(high, row.layoutVariant, false)
+			local label = string.format("floor %d bare", row.floor)
+			assert.deepEqual(lowBare.rects, highBare.rects, label)
+			assert.equal(lowBare.bossArenaCenterX, highBare.bossArenaCenterX, label)
+			assert.equal(lowBare.bossArenaCenterZ, highBare.bossArenaCenterZ, label)
+			assert.equal(lowBare.bossArenaRadius, highBare.bossArenaRadius, label)
+			assert.equal(lowBare.bossArenaShape, highBare.bossArenaShape, label)
+			assert.equal(lowBare.variant, highBare.variant, label)
+			assert.equal(lowBare.worldSize, highBare.worldSize, label)
+			assert.equal(#lowBare.waterWalls, 0, label)
+			assert.equal(#highBare.waterWalls, 0, label)
+			assert.equal(lowBare.originY, -500, label)
+			assert.equal(highBare.originY, -1500, label)
+			assert.equal(highBare.waterLevelY - lowBare.waterLevelY, -1000, label)
+		end
+	end)
+
+	for _, originY in SLOT_HEIGHTS do
+		for _, row in data.floorList do
+			t.test(string.format("B%d slot %d keeps its three routes", row.floor, originY), function()
+				checkFloor(row.floor, originY)
+			end)
+		end
+	end
+end

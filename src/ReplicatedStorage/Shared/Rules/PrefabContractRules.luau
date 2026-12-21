@@ -141,9 +141,11 @@ function PrefabContractRules.expectedManifest(): { ManifestEntry }
 	for grade = 1, 5 do
 		add("CaptureCage_G" .. grade, "CaptureCage")
 	end
-	add("Stage1/Normal1", "FieldMob")
-	add("Stage1/Normal2", "FieldMob")
-	add("Stage1/Normal3", "FieldMob")
+	for stage = 1, 15 do
+		add("Stage" .. stage .. "/Normal1", "FieldMob")
+		add("Stage" .. stage .. "/Normal2", "FieldMob")
+		add("Stage" .. stage .. "/Normal3", "FieldMob")
+	end
 	add("Tutorial/Boss", "Boss")
 	add("Stage1/Boss", "Boss")
 	add("Prop_DungeonWarpGate", "Landmark")

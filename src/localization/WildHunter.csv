@@ -359,6 +359,12 @@ Cheat.GrantBossCage.Name,Grant Boss Capture Cage,,,보스 포획 케이지 지�
 Cheat.GrantBossCage.Desc,Puts that floor's boss Capture Cage in your hands. This is the same state as clearing the boss and returning to the lobby. Dungeon id is the floor number (1-15).,,,던전 보스를 클리어하고 로비로 돌아왔을 때처럼 그 층 보스의 포획 케이지를 들고 있는 상태로 지급합니다. 던전 Id는 층 번호(1-15)입니다.
 Cheat.GrantBossCage.P1,Dungeon Id (floor 1-15),,,던전 Id (1-15층)
 Cheat.GrantBossCage.P2,Unused,,,사용 안 함
+Cheat.SetHunterLevel.Name,Set Hunter Level,,,헌터 레벨 변경
+Cheat.SetHunterLevel.Desc,Sets your hunter level to this value. Experience toward the next level becomes 0 and skill points are recalculated for that level.,,,헌터 레벨을 이 값으로 맞춥니다. 다음 레벨까지 경험치는 0이 되고 스킬 포인트는 그 레벨 기준으로 다시 계산됩니다.
+Cheat.SetHunterLevel.P1,Hunter level,,,헌터 레벨
+Cheat.SetHunterLevel.P2,Unused,,,사용 안 함
+Cheat.Result.HunterLevelSet,Hunter level is now {level}.,,,헌터 레벨: {level}
+Cheat.Result.UnknownLevel,That hunter level does not exist.,,,없는 헌터 레벨입니다.
 Cheat.Result.GoldSet,Gold is now {gold}.,,,현재 골드: {gold}
 Cheat.Result.CageGranted,Carrying the floor {floor} Capture Cage ({egg}).,,,{floor}층 포획 케이지를 들고 있습니다 ({egg}).
 Cheat.Result.UnknownDungeon,That dungeon does not exist.,,,없는 던전입니다.
@@ -620,3 +626,59 @@ Cutscene.Boss.IntroSub,Flexing on your turf! Knock 'em out to recruit!,,,헬스�
 Cutscene.Boss.DefeatTitle,KNOCKED OUT!,,,완전 KO!
 Cutscene.Boss.DefeatSub,Ready to become your Gym Partner!,,,이제 내 헬스 파트너가 될 시간!
 Monster.BuffChick.Name,Buff Chick,,,근육 병아리
+Monster.Stage2Normal1.Name,Bamboo Fox Runner,,,숲 여우 단검병
+Monster.Stage2Normal2.Name,Rope-Gym Fox,,,로프 휩 여우
+Monster.Stage2Normal3.Name,Bamboo-Spear Fox,,,대나무 창 여우
+Monster.Stage2Elite.Name,Elite Bamboo-Spear Fox,,,정예 대나무 창 여우
+Monster.Stage3Normal1.Name,Gray Wolf Striker,,,회색 늑대 추격병
+Monster.Stage3Normal2.Name,Log-Hammer Wolf,,,원목 해머 늑대
+Monster.Stage3Normal3.Name,Iron-Pack Wolf Guard,,,철갑 늑대 수호병
+Monster.Stage3Elite.Name,Elite Iron-Pack Wolf Guard,,,정예 철갑 늑대 수호병
+Monster.Stage4Normal1.Name,Mire Boar Charger,,,늪 멧돼지 돌격병
+Monster.Stage4Normal2.Name,Tusk-Axe Boar,,,엄니 도끼 멧돼지
+Monster.Stage4Normal3.Name,Log-Wall Boar,,,통나무 방패 멧돼지
+Monster.Stage4Elite.Name,Elite Log-Wall Boar,,,정예 통나무 방패 멧돼지
+Monster.Stage5Normal1.Name,Marsh Croc Scout,,,습지 악어 척후병
+Monster.Stage5Normal2.Name,Ruin-Club Croc,,,석재 곤봉 악어
+Monster.Stage5Normal3.Name,Scale-Guard Croc,,,비늘 방패 악어
+Monster.Stage5Elite.Name,Elite Scale-Guard Croc,,,정예 비늘 방패 악어
+Monster.Stage6Normal1.Name,Vine Gorilla Brawler,,,덩굴 고릴라 투사
+Monster.Stage6Normal2.Name,Stone-Bar Gorilla,,,돌바벨 고릴라
+Monster.Stage6Normal3.Name,Ruin-Totem Gorilla,,,고대 유적 고릴라
+Monster.Stage6Elite.Name,Elite Ruin-Totem Gorilla,,,정예 고대 유적 고릴라
+Monster.Stage7Normal1.Name,Canyon Bull Lancer,,,사막 황소 창병
+Monster.Stage7Normal2.Name,Matador Bull Brawler,,,붉은 망토 황소
+Monster.Stage7Normal3.Name,Sandstone-Blade Bull,,,사암 대검 황소
+Monster.Stage7Elite.Name,Elite Sandstone-Blade Bull,,,정예 사암 대검 황소
+Monster.Stage8Normal1.Name,Canyon Tiger Boxer,,,협곡 호랑이 권투사
+Monster.Stage8Normal2.Name,Twin-Bell Tiger,,,쌍덤벨 호랑이
+Monster.Stage8Normal3.Name,Sun-Guard Tiger,,,금빛 갑옷 호랑이
+Monster.Stage8Elite.Name,Elite Sun-Guard Tiger,,,정예 금빛 갑옷 호랑이
+Monster.Stage9Normal1.Name,Solar Lion Gladiator,,,태양 사자 검투사
+Monster.Stage9Normal2.Name,Gilded-Mace Lion,,,황금 철퇴 사자
+Monster.Stage9Normal3.Name,Royal Guard Lion,,,왕실 근위 사자
+Monster.Stage9Elite.Name,Elite Royal Guard Lion,,,정예 왕실 근위 사자
+Monster.Stage10Normal1.Name,Ash Rhino Scout,,,재 코뿔소 척후병
+Monster.Stage10Normal2.Name,Forge-Hammer Rhino,,,강철 해머 코뿔소
+Monster.Stage10Normal3.Name,Magma-Guard Rhino,,,용암 방패 코뿔소
+Monster.Stage10Elite.Name,Elite Magma-Guard Rhino,,,정예 용암 방패 코뿔소
+Monster.Stage11Normal1.Name,Ember Bear Brawler,,,화염 곰 투사
+Monster.Stage11Normal2.Name,Anvil-Mace Bear,,,모루 철퇴 곰
+Monster.Stage11Normal3.Name,Obsidian-Plate Bear,,,흑요석 중갑 곰
+Monster.Stage11Elite.Name,Elite Obsidian-Plate Bear,,,정예 흑요석 중갑 곰
+Monster.Stage12Normal1.Name,Drake-Kin Scout,,,용인 화염 정찰병
+Monster.Stage12Normal2.Name,Magma-Blade Drake,,,용암 대검 용인
+Monster.Stage12Normal3.Name,Obsidian Drake Guard,,,흑요석 용인 수호자
+Monster.Stage12Elite.Name,Elite Obsidian Drake Guard,,,정예 흑요석 용인 수호자
+Monster.Stage13Normal1.Name,Snow Bear Scout,,,설원 북극곰 척후병
+Monster.Stage13Normal2.Name,Ice-Bell Bear,,,얼음 아령 북극곰
+Monster.Stage13Normal3.Name,Glacier-Wall Bear,,,빙벽 방패 북극곰
+Monster.Stage13Elite.Name,Elite Glacier-Wall Bear,,,정예 빙벽 방패 북극곰
+Monster.Stage14Normal1.Name,Frost Mammoth Brawler,,,서리 매머드 투사
+Monster.Stage14Normal2.Name,Glacier-Mace Mammoth,,,빙하 철퇴 매머드
+Monster.Stage14Normal3.Name,Ivory-Plate Mammoth,,,상아 중갑 매머드
+Monster.Stage14Elite.Name,Elite Ivory-Plate Mammoth,,,정예 상아 중갑 매머드
+Monster.Stage15Normal1.Name,Fluffy Pom Squire,,,솜털 포메 호위병
+Monster.Stage15Normal2.Name,Gold-Bell Pom Brawler,,,황금 덤벨 포메 투사
+Monster.Stage15Normal3.Name,Protein Knight Pom,,,프로틴 기사 포메
+Monster.Stage15Elite.Name,Elite Protein Knight Pom,,,정예 프로틴 기사 포메

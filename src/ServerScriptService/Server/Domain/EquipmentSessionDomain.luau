@@ -545,6 +545,31 @@ function EquipmentSessionDomain.grantHunterExp(
 	return nextProfile, progress.levelsGained, progress.skillPointsGained
 end
 
+function EquipmentSessionDomain.setHunterLevel(
+	profile: DataConfig.PlayerProfile,
+	data: EquipmentTableLoader.LoadedEquipmentData,
+	level: number
+): (boolean, DataConfig.PlayerProfile | string)
+	if
+		type(level) ~= "number"
+		or level ~= level
+		or level <= -math.huge
+		or level >= math.huge
+		or level ~= math.floor(level)
+		or level < 1
+	then
+		return false, "InvalidParam"
+	end
+	if data.hunterLevelsByLevel[level] == nil then
+		return false, "UnknownLevel"
+	end
+	local nextProfile = cloneProfile(profile)
+	nextProfile.hunterLevel = level
+	nextProfile.hunterExp = 0
+	local reconciled = EquipmentSessionDomain.reconcileSkillState(nextProfile, data)
+	return true, reconciled
+end
+
 local function equippedWeaponType(profile: DataConfig.PlayerProfile): CraftingRules.WeaponType
 	if type(profile.equippedWeaponUid) == "string" then
 		local equipped = findWeapon(profile, profile.equippedWeaponUid)

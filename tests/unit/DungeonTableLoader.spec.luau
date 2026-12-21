@@ -113,21 +113,26 @@ return function(t: any)
 		end
 
 		local floor1 = data.floorList[1]
-		assert.equal(#floor1.mobPool, 2)
+		assert.equal(#floor1.mobPool, 3)
 		assert.equal(floor1.mobPool[1].monsterId, 1)
-		assert.equal(floor1.mobPool[1].count, 10)
+		assert.equal(floor1.mobPool[1].count, 6)
 		assert.equal(floor1.mobPool[2].monsterId, 2)
 		assert.equal(floor1.mobPool[2].count, 6)
+		assert.equal(floor1.mobPool[3].monsterId, 3)
+		assert.equal(floor1.mobPool[3].count, 4)
 
 		local floor3 = data.floorList[3]
-		assert.equal(floor3.mobPool[1].monsterId, 2)
-		assert.equal(floor3.mobPool[1].count, 10)
-		assert.equal(floor3.mobPool[2].monsterId, 3)
-		assert.equal(floor3.mobPool[2].count, 8)
+		assert.equal(#floor3.mobPool, 3)
+		assert.equal(floor3.mobPool[1].monsterId, 301)
+		assert.equal(floor3.mobPool[1].count, 6)
+		assert.equal(floor3.mobPool[2].monsterId, 302)
+		assert.equal(floor3.mobPool[2].count, 6)
+		assert.equal(floor3.mobPool[3].monsterId, 303)
+		assert.equal(floor3.mobPool[3].count, 6)
 
 		local floor6 = data.floorList[6]
 		assert.equal(#floor6.mobPool, 3)
-		assert.equal(floor6.mobPool[3].monsterId, 3)
+		assert.equal(floor6.mobPool[3].monsterId, 603)
 		assert.equal(floor6.mobPool[3].count, 10)
 
 		local moss = data.monstersById[1]
@@ -506,31 +511,70 @@ return function(t: any)
 			assert.equal(left[1].order, 1)
 			assert.equal(left[3].order, 3)
 			for _, pack in center do
-				assert.falsy(hasSpawn(pack, 11))
-				assert.falsy(hasSpawn(pack, 12))
-				assert.falsy(hasSpawn(pack, 13))
+				for _, entry in pack.spawns do
+					local mob = data.monstersById[entry.monsterId]
+					assert.falsy(mob ~= nil and mob.isElite)
+				end
 			end
 			for _, pack in right do
-				assert.falsy(hasSpawn(pack, 11))
-				assert.falsy(hasSpawn(pack, 12))
-				assert.falsy(hasSpawn(pack, 13))
+				for _, entry in pack.spawns do
+					local mob = data.monstersById[entry.monsterId]
+					assert.falsy(mob ~= nil and mob.isElite)
+				end
 			end
 
-			local eliteId = if floorCfg.floor <= 2 then 11 elseif floorCfg.floor <= 5 then 12 else 13
+			local eliteByFloor: { [number]: number } = {
+				[1] = 11,
+				[2] = 211,
+				[3] = 311,
+				[4] = 411,
+				[5] = 511,
+				[6] = 611,
+				[7] = 711,
+				[8] = 811,
+				[9] = 911,
+				[10] = 1011,
+				[11] = 1111,
+				[12] = 1211,
+				[13] = 1311,
+				[14] = 1411,
+				[15] = 1511,
+			}
+			local eliteId = eliteByFloor[floorCfg.floor] or 13
 			assert.truthy(hasSpawn(left[3], eliteId))
 			assert.equal(left[3].spawns[1].count, 1)
+		end
+
+		for stage = 1, 15 do
+			local stageFloor = data.floorList[stage]
+			local seenPrefabs: { [string]: boolean } = {}
+			for _, pack in stageFloor.lanePacks do
+				for _, entry in pack.spawns do
+					local monster = data.monstersById[entry.monsterId]
+					assert.truthy(monster ~= nil, "missing monster " .. tostring(entry.monsterId))
+					assert.truthy(
+						string.sub(monster.prefabName, 1, #("Stage" .. stage .. "/")) == "Stage" .. stage .. "/",
+						"floor " .. stage .. " unexpected prefab " .. monster.prefabName
+					)
+					seenPrefabs[monster.prefabName] = true
+				end
+			end
+			for n = 1, 3 do
+				local expectedPrefab = "Stage" .. stage .. "/Normal" .. n
+				assert.truthy(seenPrefabs[expectedPrefab], "floor " .. stage .. " missing " .. expectedPrefab)
+			end
 		end
 
 		local floorOneLeft = packsOn(data.floorList[1], "Left")
 		assert.equal(floorOneLeft[3].spawns[1].monsterId, 11)
 		assert.equal(floorOneLeft[3].spawns[2].monsterId, 1)
-		assert.equal(floorOneLeft[3].spawns[2].count, 4)
+		assert.equal(floorOneLeft[3].spawns[2].count, 3)
 		assert.equal(data.floorList[1].mobPool[1].monsterId, 1)
-		assert.equal(data.floorList[1].mobPool[1].count, 10)
-		assert.equal(data.floorList[3].mobPool[1].monsterId, 2)
-		assert.equal(data.floorList[3].mobPool[2].count, 8)
+		assert.equal(data.floorList[1].mobPool[1].count, 6)
+		assert.equal(data.floorList[3].mobPool[1].monsterId, 301)
+		assert.equal(data.floorList[3].mobPool[2].count, 6)
 		assert.equal(#data.floorList[6].mobPool, 3)
-		assert.equal(data.floorList[6].mobPool[3].monsterId, 3)
+		assert.equal(data.floorList[6].mobPool[3].monsterId, 603)
 		assert.equal(data.floorList[6].mobPool[3].count, 10)
 	end)
 

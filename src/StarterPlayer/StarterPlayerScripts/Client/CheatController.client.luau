@@ -275,6 +275,8 @@ local RESULT_KEYS: { [string]: string } = {
 	UnknownDungeon = LocalizationKeys.Cheat_Result_UnknownDungeon,
 	NoCageDrop = LocalizationKeys.Cheat_Result_NoCageDrop,
 	AlreadyCarrying = LocalizationKeys.Cheat_Result_AlreadyCarrying,
+	HunterLevelSet = LocalizationKeys.Cheat_Result_HunterLevelSet,
+	UnknownLevel = LocalizationKeys.Cheat_Result_UnknownLevel,
 	InvalidParam = LocalizationKeys.Cheat_Result_InvalidParam,
 	NotAllowed = LocalizationKeys.Cheat_Result_NotAllowed,
 	Failed = LocalizationKeys.Cheat_Result_Failed,
@@ -337,6 +339,10 @@ table.insert(
 			args = {
 				floor = if type(data.floor) == "number" then data.floor else 0,
 				egg = if type(data.eggId) == "number" then data.eggId else 0,
+			}
+		elseif code == "HunterLevelSet" then
+			args = {
+				level = if type(data.level) == "number" then data.level else 0,
 			}
 		end
 		statusLabel.TextColor3 = if data.ok == true then emeraldColor else crimsonColor

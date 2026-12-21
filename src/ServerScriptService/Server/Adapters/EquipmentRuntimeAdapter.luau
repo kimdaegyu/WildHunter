@@ -696,6 +696,31 @@ function EquipmentRuntimeAdapter.grantHunterExp(userId: number, amount: number):
 	return true, nextProfile.hunterLevel, nextProfile.hunterExp
 end
 
+function EquipmentRuntimeAdapter.setHunterLevel(userId: number, level: number): (boolean, string, number?)
+	local data = equipmentData
+	local profile = IdleLoopAdapter.getProfile(userId)
+	if data == nil or profile == nil then
+		return false, "Failed", nil
+	end
+	local replaced, nextOrReason = EquipmentSessionDomain.setHunterLevel(profile, data, level)
+	if not replaced or type(nextOrReason) ~= "table" then
+		local reason = if type(nextOrReason) == "string" then nextOrReason else "Failed"
+		return false, reason, nil
+	end
+	if not commitProfile(userId, nextOrReason) then
+		return false, "Failed", nil
+	end
+	EquipmentRuntimeAdapter.pushState(userId)
+	local player = Players:GetPlayerByUserId(userId)
+	if player ~= nil then
+		syncHunterProgressAttributes(player, nextOrReason.hunterLevel, nextOrReason.hunterExp, data.hunterLevelsByLevel)
+		if nextOrReason.hunterLevel ~= profile.hunterLevel then
+			applyHumanoidHealth(player, player.Character, false)
+		end
+	end
+	return true, "HunterLevelSet", nextOrReason.hunterLevel
+end
+
 function EquipmentRuntimeAdapter.grantBossAccessory(
 	userId: number,
 	bossMonsterId: number

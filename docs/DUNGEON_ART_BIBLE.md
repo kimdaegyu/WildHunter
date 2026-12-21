@@ -30,6 +30,8 @@
 
 ## 3. 3-Lane Diversification & Boss Arena Architecture (Flat Plane)
 
+> 로비와 Zone 1~5의 지형·포장·교량·충돌·수면 작업은 [배경 개선 계획과 TASK-136~149](ENVIRONMENT_UPGRADE.md)를 따른다.
+
 ### 3.1 3갈래 길 연결 토폴로지 & 성격별 시그니처 (B1F–B15F 필수 불변 규칙)
 *(참조: `docs/references/dungeon_layout_topology.png`, `docs/references/dungeon_3lane_flow.jpg` — 튜토리얼 단독 아레나 제외 전 층 공통)*
 - **하단 중앙 단일 시작지점 (`Start Plaza`)**: 3갈래 출구(좌·중·우)가 **시작지점과 물리적으로 직접 연결**(단절·끊김 금지).
@@ -38,7 +40,7 @@
 - **우측 (`Right` — 장거리 버프 제단 우회로)**: 시작지점 우측에서 동쪽으로 뻗어 외곽 우측을 돌아 보스 아레나 **동문(East Gate)**으로 진입 + `Env_BuffShrine_Protein` + **단백질 제단 성소**.
 - **이동불가 수로/용암/빙하**: 중앙 통로와 좌/우 통로 사이를 가르는 **내부 운하 2줄** + 전체를 감싸는 **외곽 해자** + 360° **외곽 산악 지형**.
 
-### 3.2 평면 3갈래 레이아웃 7종 (`LayoutVariant`)
+### 3.2 평면 3갈래 레이아웃 9종 (`LayoutVariant`)
 1. `Classic` *(B1F)*: 표준 3섬 + 직선 목교
 2. `NarrowCenter` *(B2F)*: 좁은 중앙 돌파로 + 넓은 좌우 사냥 섬
 3. `WideCenter` *(B3F)*: 넓은 중앙 광장 + 날렵한 외곽 우회로

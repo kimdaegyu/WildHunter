@@ -121,7 +121,7 @@ return function(t: any)
 		assert.equal(floorState.session.fieldMobScaling.baseMaxHp, 120)
 
 		local third = mustWorld(enter(DungeonRuntimeDomain.createWorld(data), 3, 3, 3, 0))
-		assert.equal(third.floors[3].session.fieldMobScaling.baseMaxHp, 240)
+		assert.equal(third.floors[3].session.fieldMobScaling.baseMaxHp, 260)
 		assert.equal(third.floors[3].floor, 3)
 
 		local bareFloor = {

@@ -391,6 +391,42 @@ return function(t: any)
 		assert.equal(profile.hunterExp, 0)
 	end)
 
+	t.test("setHunterLevel replaces the level, clears exp, and reconciles skill points", function()
+		local profile = freshProfile()
+		profile.hunterExp = 40
+		local raisedOk, raised = EquipmentSessionDomain.setHunterLevel(profile, data, 15)
+		assert.equal(raisedOk, true)
+		assert.equal(type(raised), "table")
+		local raisedProfile = raised :: DataConfig.PlayerProfile
+		assert.equal(raisedProfile.hunterLevel, 15)
+		assert.equal(raisedProfile.hunterExp, 0)
+		assert.equal(raisedProfile.skillPoints, 15)
+		assert.equal(profile.hunterLevel, 1)
+		assert.equal(profile.hunterExp, 40)
+		assertChecked(raisedProfile)
+
+		raisedProfile.skillRanks = { ["4"] = 2, ["13"] = 1 }
+		local droppedOk, dropped = EquipmentSessionDomain.setHunterLevel(raisedProfile, data, 1)
+		assert.equal(droppedOk, true)
+		local droppedProfile = dropped :: DataConfig.PlayerProfile
+		assert.equal(droppedProfile.hunterLevel, 1)
+		assert.equal(droppedProfile.hunterExp, 0)
+		assert.equal(droppedProfile.skillRanks["4"], nil)
+		assert.equal(droppedProfile.skillRanks["13"], 1)
+		assert.equal(droppedProfile.skillPoints, 0)
+		assert.equal(raisedProfile.hunterLevel, 15)
+		assertChecked(droppedProfile)
+
+		local missingOk, missingReason = EquipmentSessionDomain.setHunterLevel(profile, data, 100)
+		assert.equal(missingOk, false)
+		assert.equal(missingReason, "UnknownLevel")
+		assert.equal(profile.hunterLevel, 1)
+
+		local badOk, badReason = EquipmentSessionDomain.setHunterLevel(profile, data, 1.5)
+		assert.equal(badOk, false)
+		assert.equal(badReason, "InvalidParam")
+	end)
+
 	t.test("crafts weapons and armor only when the wallet can pay, and rolls boss accessories", function()
 		local weaponRecipe = data.weaponsById[1001].recipe
 		assert.equal(weaponRecipe.craftGold, 250)
