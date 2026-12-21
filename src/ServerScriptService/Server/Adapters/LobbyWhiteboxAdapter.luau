@@ -1137,12 +1137,20 @@ local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 			scale = 1,
 		})
 		altar.Parent = portal
-		-- The authored lobby shows the altar in Edit; only the interactive copy survives at runtime.
+	end
+
+	-- Garden paths and colliders live on the authored map. Replace only
+	-- its preview, even when the runtime portal needs the bare ring fallback.
+	if legoMap then
 		local map = Workspace:FindFirstChild("WildHunterLobbyMap")
 		local preview = map and map:FindFirstChild("PortalPreview")
-		if preview then
+		if preview and preview:IsA("Model") then
 			preview:Destroy()
 		end
+	end
+	local previous = folder:FindFirstChild(PORTAL_NAME)
+	if previous and previous:IsA("Model") then
+		previous:Destroy()
 	end
 
 	-- Thickness stays 0.08. The bottom is held 0.08 above the accent walk plane so the dark disc
@@ -1801,15 +1809,10 @@ local function publishDummyAssetCatalog(lobby: Folder)
 	end
 end
 
-function LobbyWhiteboxAdapter.init(): LobbyBoot
-	table.clear(plotsBySlot)
-	table.clear(fencePrefabsBySlot)
-	local staleHidden = ServerStorage:FindFirstChild("WildHunterHiddenPlots")
-	if staleHidden ~= nil then
-		staleHidden:Destroy()
-	end
-
-	local rows = TableData.rows("ConstDataSheet")
+-- Edit and Play must reserve the same plot, dummy and return positions.
+function LobbyWhiteboxAdapter.readLayoutConfig(
+	rows: { { [string]: string } }
+): (LobbyLayoutRules.LobbyLayoutConfig, number)
 	local side = readConst(rows, "LobbyPlotSideLength")
 	local config: LobbyLayoutRules.LobbyLayoutConfig = {
 		maxPlayers = readConst(rows, "LobbyMaxPlayers"),
@@ -1820,6 +1823,19 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 		dummyLateralOffset = readConstOptional(rows, "LobbyPlotDummyLateralOffset", 0),
 		groundY = 0,
 	}
+	return config, readConstOptional(rows, "DummyExitOffsetRightStuds", -14)
+end
+
+function LobbyWhiteboxAdapter.init(): LobbyBoot
+	table.clear(plotsBySlot)
+	table.clear(fencePrefabsBySlot)
+	local staleHidden = ServerStorage:FindFirstChild("WildHunterHiddenPlots")
+	if staleHidden ~= nil then
+		staleHidden:Destroy()
+	end
+
+	local rows = TableData.rows("ConstDataSheet")
+	local config = LobbyWhiteboxAdapter.readLayoutConfig(rows)
 	local autoRadius = readConstOptional(rows, "DummyAutoRadiusStuds", 5)
 	local avatarHeightY = readConstOptional(rows, "LobbyOwnerAvatarHeightY", 24.75)
 	local dummySignHeightY = LobbyLayoutRules.resolveDummySignHeightY(

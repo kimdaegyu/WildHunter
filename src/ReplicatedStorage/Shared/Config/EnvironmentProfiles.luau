@@ -91,6 +91,7 @@ local profiles: { [string]: Profile } = {
 		},
 	},
 
+	Env_Lobby_GardenPlanter = { boxes = { box(0, 1.25, 0, 8, 2.5, 8) } },
 	Env_BrazierPillar = { boxes = { box(0, 3.6, 0, 4.3, 7.2, 4.3) } },
 	Env_GymBannerPost = {
 		boxes = {

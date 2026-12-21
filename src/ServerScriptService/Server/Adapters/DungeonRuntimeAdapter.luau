@@ -2306,6 +2306,8 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	local scenery = Instance.new("Model")
 	scenery.Name = "LegoEnvironment"
 	scenery:SetAttribute("EnvironmentOriginY", layout.originY)
+	scenery:SetAttribute("EnvironmentBiome", if tutorial then "Tutorial" else palette.biome)
+	scenery:SetAttribute("EnvironmentTutorial", tutorial)
 	scenery:AddTag("WildHunterEnvironment")
 	if tutorial then
 		Present.buildTutorialLegoMap(scenery, layout, palette)

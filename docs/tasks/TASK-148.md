@@ -2,7 +2,7 @@
 
 - **Owner** Cursor (Codex 검토)
 - **Recommended Cursor Model** `Grok 4.7 High`
-- **Status** TODO
+- **Status** DONE. verify 834/834, WaterFlowRules 7/7.
 - **Pillar** HackAndSlash
 - **순서** [TASK-147](TASK-147.md) 완료 후 · [배경 개선 계획](../ENVIRONMENT_UPGRADE.md)
 
@@ -28,9 +28,15 @@ TASK-147, `Present.buildCoast`·`WildHunterEnvironment` 태그, `LegoMaterialUti
 - 같은 루트·설정 동기화는 중복 생성을 막고 늦게 들어오는 타일도 등록한다. 리스폰·태그 해제·층 이동·설정 변경·스크립트 종료 시 기존 연결과 자체 Texture만 회수한다. `ClientSettingsStore.get().reducedVfx`가 켜지면 갱신 0개다.
 
 ## 5. Acceptance Criteria
-- [ ] Lune에서 활성→숨김→재활성·축소·용암 상태별 타일 수×레이어 수(8/0/8/0/4), 시간차에 따른 이동량을 검증한다.
-- [ ] 기존 설정·조명·태그 수명 테스트 통과. 실제 경계·가림과 정리 여부는 TASK-149에서 검수한다.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+- [x] Lune에서 활성→숨김→재활성·축소·용암 상태별 타일 수×레이어 수(8/0/8/0/4), 시간차에 따른 이동량을 검증한다.
+- [x] 기존 설정·조명·태그 수명 테스트 통과. 실제 경계·가림과 정리 여부는 TASK-149에서 검수한다.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+
+### 완료 기록
+- `WaterFlowController.bind`가 보이는 `WaterPlane/WaterTile` 윗면에만 로컬 Texture를 붙인다. 일반 물은 2장, 용암은 Neon·주황을 유지한 채 1장이다. MaterialVariant는 유지하고, 로드 실패 시 Texture를 걷어 정적 바탕으로 돌아간다.
+- `EnvironmentController.syncScenery`가 현재 슬롯의 보이는 루트 1개만 넘긴다. 로비는 `EnvironmentOriginY == 0`, 던전은 `EnvironmentBiome`, 튜토리얼은 `EnvironmentTutorial`로 구분한다. 갱신은 Heartbeat 1개, 20Hz, `os.clock` 기준 공통 시간이다.
+- 서버는 `LegoEnvironment`에 `EnvironmentBiome`과 `EnvironmentTutorial`만 기록한다. 수면 높이·용암 재질·조명 설정은 바꾸지 않았다.
+- 전체 검증 92개 파일 834/834 통과, 종료 코드 0. 실제 경계·가림·정리와 모바일 성능은 [TASK-149](TASK-149.md)에서 확인한다. Studio 게시와 git push는 하지 않았다.
 
 ## 6. Handoff Prompt (Copy & Paste)
 ```text

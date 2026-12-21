@@ -5,14 +5,19 @@ local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local env = game:GetService("ServerStorage").Prefabs.Environment
 local rules = require(ReplicatedStorage.Shared.Rules.LegoTerrainRules)
+local Garden = require(ReplicatedStorage.Shared.Rules.LobbyGardenRules)
+local adapters = game:GetService("ServerScriptService").Server.Adapters
+local GroundPatchRenderer = require(adapters.GroundPatchRenderer)
+local SceneryCollider = require(adapters.SceneryCollider)
+local LobbyWhiteboxAdapter = require(adapters.LobbyWhiteboxAdapter)
 local spec = rules.getLobbyLegoSpec(0)
 assert(spec.worldSize == 520 and rules.waterTileSpans, "Sync TASK-126 terrain rules before building")
 
 local MAP_NAME = "WildHunterLobbyMap"
 local PATH_CENTER_Y = rules.LOBBY_PATH_TOP_OFFSET - rules.LOBBY_PATH_THICKNESS / 2
-local PATH_INNER = 73.0
-local PATH_OUTER = 106.0
-local PATH_COUNT = 12
+local PATH_INNER = Garden.PATH_INNER
+local PATH_OUTER = Garden.PATH_OUTER
+local PATH_COUNT = Garden.PATH_COUNT
 
 local TableData = require(ReplicatedStorage.Core.TableData)
 local LegoMaterialUtil = require(ReplicatedStorage.Core.LegoMaterialUtil)
@@ -37,14 +42,21 @@ end
 
 local WATER_TEXTURE_ID = constString("CartoonWaterTextureId", "rbxassetid://112673744194176")
 
-local function place(parent: Instance, name: string, cf: CFrame, optional: boolean?)
+local function place(parent: Instance, name: string, cf: CFrame, optional: boolean?, scale: number?)
 	local source = env:FindFirstChild(name)
 	if optional and not (source and source:IsA("Model")) then
 		return
 	end
 	assert(source and source:IsA("Model"), "Normalize environment first: " .. name)
 	local model = source:Clone()
+	if scale then
+		model:ScaleTo(model:GetScale() * scale)
+	end
 	model:PivotTo(cf)
+	if name ~= "LowPoly_MountainRing_500" then
+		local _, yaw = cf:ToOrientation()
+		SceneryCollider.attach(model, name, { x = cf.X, y = cf.Y, z = cf.Z, yaw = yaw, scale = scale or 1 })
+	end
 	model.Parent = parent
 end
 
@@ -168,8 +180,111 @@ local function buildPaths(map: Model)
 			Color3.fromRGB(220, 212, 196),
 			true
 		)
-		surface(path, "Path")
+		-- Preserve the full continuous floor for movement and ground queries.
+		-- The opaque garden pieces provide the rounded visible outline.
+		path.Transparency = 1
+		path.CastShadow = false
 	end
+end
+
+local function buildFlowers(parent: Model, prop: Garden.Prop, cf: CFrame)
+	local pot = prop.name == "Env_Lobby_GardenPlanter"
+	local model = Instance.new("Model")
+	model.Name = prop.name
+	model.WorldPivot = CFrame.identity
+	local function disc(name: string, r: number, y: number, h: number, color: Color3)
+		local p = makeBlock(
+			model,
+			name,
+			Vector3.new(h, r * 2, r * 2),
+			CFrame.new(0, y, 0) * CFrame.Angles(0, 0, math.pi / 2),
+			color,
+			false
+		)
+		p.Shape = Enum.PartType.Cylinder
+		surface(p, if name == "Soil" then "Dirt" else "Arena")
+	end
+	local cream = Color3.fromRGB(255, 237, 192)
+	local gold = Color3.fromRGB(255, 178, 51)
+	local leaf = Color3.fromRGB(43, 133, 66)
+	local lime = Color3.fromRGB(137, 203, 60)
+	local soilY = if pot then 2.48 else 0.09
+	if pot then
+		disc("Foot", 3.65, 0.24, 0.48, cream)
+		disc("Bowl", 3.48, 1.23, 1.5, Color3.fromRGB(190, 100, 63))
+		disc("Band", 3.66, 1.88, 0.24, gold)
+		disc("Lip", 4, 2.25, 0.5, cream)
+		disc("Soil", 3.44, 2.51, 0.1, Color3.fromRGB(108, 72, 42))
+	end
+	-- Broad low leaves, with taller grass only inside the raised bowls.
+	for i = 1, 9 do
+		local angle = i * math.pi * 2 / 9
+		local height = if pot then 1.7 + i % 3 * 0.52 else 0.85 + i % 3 * 0.24
+		local pivot = CFrame.Angles(0, angle, 0) * CFrame.new(0, soilY + height * 0.29, 2.1) * CFrame.Angles(0.7, 0, 0)
+		makeBlock(model, "Leaf", Vector3.new(1.35, height, 0.75), pivot, if i % 2 == 0 then lime else leaf, false)
+	end
+	local colors =
+		{ Color3.fromRGB(255, 93, 87), cream, Color3.fromRGB(245, 136, 187), cream, Color3.fromRGB(255, 112, 53) }
+	for i, color in colors do
+		local a = i * math.pi * 2 / #colors
+		local ring = if pot then 1.42 else 1.91
+		local height = if pot then 1.65 + (i % 3) * 0.34 else 0.87 + (i % 3) * 0.16
+		local base = CFrame.Angles(0, a, 0) * CFrame.new(0, soilY, ring)
+		makeBlock(model, "Stem", Vector3.new(0.34, height, 0.34), base * CFrame.new(0, height / 2, 0), leaf, false)
+		local head = base * CFrame.new(0, height, 0) * CFrame.Angles(0.38, 0, 0.12)
+		for j = 0, 1 do
+			makeBlock(
+				model,
+				"Petals",
+				Vector3.new(1.75, 0.32, 0.78),
+				head * CFrame.Angles(0, j * math.pi / 2, 0),
+				color,
+				false
+			)
+		end
+		makeBlock(model, "Pollen", Vector3.new(0.7, 0.34, 0.7), head * CFrame.new(0, 0.21, 0), gold, false)
+	end
+	model:ScaleTo(prop.pose.scale)
+	model:PivotTo(cf)
+	if pot then
+		assert(SceneryCollider.attach(model, prop.name, prop.pose) == 1, "Sync the lobby planter profile")
+	end
+	model.Parent = parent
+end
+
+local function buildGarden(map: Model)
+	local config, exitOffset = LobbyWhiteboxAdapter.readLayoutConfig(TableData.rows("ConstDataSheet"))
+	assert(config.maxPlayers == PATH_COUNT, "Lobby path count must match the plot sheet")
+	local garden = Garden.plan(config, exitOffset)
+	-- Extend the paving edges down to the grass without moving the walk plane.
+	for _, patch in garden.patches do
+		if patch.role ~= "Patch" then
+			patch.thickness = patch.topY - spec.grassTopY
+		end
+	end
+	local details = GroundPatchRenderer.render(map, garden.patches, "Lobby", {
+		Path = Color3.fromRGB(225, 211, 182),
+		Rim = Color3.fromRGB(253, 237, 199),
+		Patch = Color3.fromRGB(91, 182, 82),
+	})
+	-- The shared renderer defaults rims to grass. Inlays here use plaza stone.
+	for _, part in details:GetChildren() do
+		if part.Name == "Rim" and part:IsA("Part") then
+			surface(part, "Arena")
+		end
+	end
+	local beds = Instance.new("Model")
+	beds.Name = "LobbyGarden"
+	for _, prop in garden.props do
+		local p = prop.pose
+		local cf = CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.yaw, 0)
+		if prop.name == "Env_Lobby_GardenPlanter" or prop.name == "Env_Lobby_FlowerBed" then
+			buildFlowers(beds, prop, cf)
+		else
+			place(beds, prop.name, cf, false, p.scale)
+		end
+	end
+	beds.Parent = map
 end
 
 local function buildWater(map: Model)
@@ -256,23 +371,21 @@ map:AddTag("WildHunterEnvironment")
 buildGrass(map)
 buildPlaza(map)
 buildPaths(map)
+buildGarden(map)
 place(map, "Env_Lobby_GuildPavilion", CFrame.new(0, spec.grassTopY, -236), true)
 buildWater(map)
 place(map, "LowPoly_MountainRing_500", CFrame.identity)
-local sides = {}
 for i = 1, 4 do
-	table.insert(sides, buildSide(i))
+	buildSide(i).Parent = map
 	task.wait()
 end
-local previous = Workspace:FindFirstChild(MAP_NAME)
-if previous then
-	previous:Destroy()
+-- Complete the new map before replacing the prior authored model.
+for _, previous in Workspace:GetChildren() do
+	if previous.Name == MAP_NAME and previous:IsA("Model") and previous:GetAttribute("AuthoredLegoFloorY") ~= nil then
+		previous:Destroy()
+	end
 end
 map.Parent = Workspace
-for _, side in sides do
-	side.Parent = map
-	task.wait()
-end
 game:GetService("ChangeHistoryService"):SetWaypoint("Build WildHunter Lego lobby")
 return string.format(
 	"WildHunterLobbyMap: %d descendants, water %d",

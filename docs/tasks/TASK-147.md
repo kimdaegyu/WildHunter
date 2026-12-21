@@ -2,7 +2,7 @@
 
 - **Owner** Cursor (Codex 검토)
 - **Recommended Cursor Model** `Grok 4.7 High`
-- **Status** TODO
+- **Status** DONE. verify 832/832, WaterFlowRules 5/5.
 - **Pillar** HackAndSlash
 - **순서** [TASK-146](TASK-146.md) 완료 후 · [배경 개선 계획](../ENVIRONMENT_UPGRADE.md)
 
@@ -25,9 +25,15 @@ Texture 생성·업로드, 재질 변경, 프레임 이벤트 연결. 공통으�
 - `offsetU=(u*timeSec−startU)%period`, V도 동일하다. 공통 기준에서 무늬 위상은 (localUV−offset)/period의 소수부로 비교한다. 잘못된 period, 비유한 인수·음수 시간은 (0,0)으로 처리한다. 실제 Top 면의 방향은 어댑터에서 변환한다.
 
 ## 5. Acceptance Criteria
-- [ ] 실제 waterTileSpans 경계 양쪽에서 두 레이어의 위상 차 ≤ 1e-5. 0초·5초·1시간, 음수 방향과 주기 경계, 30/60fps 동일 시각을 비교한다.
-- [ ] 정상 물 2층, 용암 1층, 축소·미등록 0층이고 NaN·Inf·0 주기를 처리한다.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+- [x] 실제 waterTileSpans 경계 양쪽에서 두 레이어의 위상 차 ≤ 1e-5. 0초·5초·1시간, 음수 방향과 주기 경계, 30/60fps 동일 시각을 비교한다.
+- [x] 정상 물 2층, 용암 1층, 축소·미등록 0층이고 NaN·Inf·0 주기를 처리한다.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
+
+### 완료 기록
+- `WaterFlowRules.layers`가 로비·숲·늪·협곡·빙하에 물 2층을, 용암에 저속 1층을 반환한다. ReducedVfx, 튜토리얼, 미등록 바이옴은 빈 목록이다. 속도 배율은 `u`·`v`에만 곱한다.
+- `WaterFlowRules.offset`은 `(u*timeSec−startU)%period`로 타일 모서리 위상을 맞춘다. 잘못된 주기, 비유한 인수, 음수 시간은 `(0,0)`이다.
+- 실제 `waterTileSpans` 2×2 경계에서 0초·5초·1시간, 음수 흐름, 주기 경계, 30/60fps 동일 시각의 위상 차를 검사했다. Texture 적용과 프레임 갱신은 [TASK-148](TASK-148.md)에서 한다.
+- 전체 검증 92개 파일 832/832 통과, 종료 코드 0. Studio 게시와 git push는 하지 않았다.
 
 ## 6. Handoff Prompt (Copy & Paste)
 ```text

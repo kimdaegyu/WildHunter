@@ -12,6 +12,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
+local WaterFlowController = require(script.Parent.WaterFlowController)
 
 local TWEEN_INFO = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local ATMOSPHERE_NAME = "WildHunterAtmosphere"
@@ -130,6 +131,27 @@ local ENVIRONMENT_TAG = "WildHunterEnvironment"
 local halfStride = math.abs(assert(DungeonLayoutRules.originYForSlot(1))) / 2
 local hidden: { [Instance]: RBXScriptConnection } = {}
 local inDungeon = false
+local stopWater: (() -> ())? = nil
+
+local function resolveWaterBiome(root: Instance): string
+	local originY = root:GetAttribute("EnvironmentOriginY")
+	if type(originY) == "number" and originY == 0 then
+		return "Lobby"
+	end
+	if root:GetAttribute("EnvironmentTutorial") == true then
+		return "Tutorial"
+	end
+	local biome = root:GetAttribute("EnvironmentBiome")
+	if type(biome) == "string" then
+		return biome
+	end
+	return ""
+end
+
+local function syncWater(visibleRoot: Instance?)
+	local biome = if visibleRoot ~= nil then resolveWaterBiome(visibleRoot) else ""
+	stopWater = WaterFlowController.bind(visibleRoot, biome, ClientSettingsStore.get().reducedVfx)
+end
 
 local function setSceneryHidden(item: Instance, hide: boolean)
 	if item:IsA("BasePart") or item:IsA("Texture") then
@@ -153,6 +175,7 @@ end
 local function syncScenery()
 	local character = Players.LocalPlayer.Character
 	local playerY = if inDungeon and character then character:GetPivot().Y else 0
+	local visibleRoot: Instance? = nil
 	for _, root in CollectionService:GetTagged(ENVIRONMENT_TAG) do
 		local originY = root:GetAttribute("EnvironmentOriginY")
 		if type(originY) == "number" and math.abs(playerY - originY) > halfStride then
@@ -166,8 +189,12 @@ local function syncScenery()
 			end
 		else
 			showScenery(root)
+			if visibleRoot == nil then
+				visibleRoot = root
+			end
 		end
 	end
+	syncWater(visibleRoot)
 end
 
 local function onDungeonSync(payload: any)
@@ -195,14 +222,30 @@ local function cleanup()
 	for root in hidden do
 		showScenery(root)
 	end
+	if stopWater ~= nil then
+		stopWater()
+		stopWater = nil
+	end
 	if stopSettings ~= nil then
 		stopSettings()
 	end
 end
 
-stopSettings = ClientSettingsStore.onChanged(applyEffectSettings)
+local function onSettingsChanged()
+	applyEffectSettings()
+	syncScenery()
+end
+
+stopSettings = ClientSettingsStore.onChanged(onSettingsChanged)
 track(CollectionService:GetInstanceAddedSignal(ENVIRONMENT_TAG):Connect(syncScenery))
-track(CollectionService:GetInstanceRemovedSignal(ENVIRONMENT_TAG):Connect(showScenery))
+track(CollectionService:GetInstanceRemovedSignal(ENVIRONMENT_TAG):Connect(function(root)
+	showScenery(root)
+	syncScenery()
+end))
+track(Players.LocalPlayer.CharacterAdded:Connect(syncScenery))
+track(Players.LocalPlayer.CharacterRemoving:Connect(function()
+	syncWater(nil)
+end))
 syncScenery()
 
 applyPreset(nil, true)
