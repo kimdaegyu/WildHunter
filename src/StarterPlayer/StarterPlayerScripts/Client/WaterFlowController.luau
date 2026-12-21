@@ -22,7 +22,6 @@ local LAYER_TINT = {
 local LAVA_TINT = Color3.fromRGB(255, 148, 72)
 
 type TileFlow = {
-	part: BasePart,
 	startU: number,
 	startV: number,
 	textures: { Texture },
@@ -31,21 +30,18 @@ type TileFlow = {
 type Session = {
 	root: Instance,
 	biome: string,
-	reduced: boolean,
 	layers: { WaterFlowRules.Layer },
-	tiles: { TileFlow },
+	tiles: { [BasePart]: TileFlow },
 	connections: { RBXScriptConnection },
 	cleanup: () -> (),
 	textureId: string,
-	ready: boolean,
-	failed: boolean,
-	token: number,
+	probe: Texture?,
+	pending: thread?,
 	startedAt: number,
 	accum: number,
 }
 
 local session: Session? = nil
-local nextToken = 0
 
 local function readTextureId(): string
 	local ok, rows = pcall(function()
@@ -95,33 +91,24 @@ local function isWaterTile(item: Instance): boolean
 	return parent ~= nil and parent.Name == "WaterPlane"
 end
 
-local function destroyOwnTextures(part: BasePart)
-	for _, child in part:GetChildren() do
-		if child:IsA("Texture") and string.sub(child.Name, 1, #TEXTURE_PREFIX) == TEXTURE_PREFIX then
-			child:Destroy()
-		end
-	end
-end
-
-local function applyOffsets(current: Session, timeSec: number)
+local function applyOffsets(current: Session)
+	local elapsed = os.clock() - current.startedAt
 	for _, tile in current.tiles do
-		if tile.part.Parent ~= nil then
-			for index, texture in tile.textures do
-				local layer = current.layers[index]
-				if layer ~= nil and texture.Parent ~= nil then
-					local offsetU, offsetV = WaterFlowRules.offset(layer, timeSec, tile.startU, tile.startV)
-					texture.OffsetStudsU = offsetU
-					texture.OffsetStudsV = offsetV
-				end
-			end
+		for index, texture in tile.textures do
+			local u, v = WaterFlowRules.offset(current.layers[index], elapsed, tile.startU, tile.startV)
+			texture.OffsetStudsU = u
+			texture.OffsetStudsV = v
 		end
 	end
 end
 
-local function attachTileTextures(current: Session, tile: TileFlow)
-	if not current.ready or current.failed or #tile.textures > 0 then
+local function registerTile(current: Session, part: BasePart)
+	if current.tiles[part] then
 		return
 	end
+	local u, v = topFaceStart(part)
+	local tile: TileFlow = { startU = u, startV = v, textures = {} }
+	current.tiles[part] = tile
 	local lava = current.biome == "VolcanicDepths"
 	for index, layer in current.layers do
 		local texture = Instance.new("Texture")
@@ -133,41 +120,18 @@ local function attachTileTextures(current: Session, tile: TileFlow)
 		texture.Transparency = layer.alpha
 		texture.Color3 = if lava then LAVA_TINT else LAYER_TINT[index] or LAYER_TINT[1]
 		texture.ZIndex = index
-		texture.Parent = tile.part
+		texture.Parent = part
 		table.insert(tile.textures, texture)
 	end
-	applyOffsets(current, math.max(0, os.clock() - current.startedAt))
+	applyOffsets(current)
 end
 
-local function findTile(current: Session, part: BasePart): TileFlow?
-	for _, tile in current.tiles do
-		if tile.part == part then
-			return tile
-		end
-	end
-	return nil
-end
-
-local function registerTile(current: Session, part: BasePart)
-	if findTile(current, part) ~= nil then
-		return
-	end
-	destroyOwnTextures(part)
-	local startU, startV = topFaceStart(part)
-	local tile: TileFlow = {
-		part = part,
-		startU = startU,
-		startV = startV,
-		textures = {},
-	}
-	table.insert(current.tiles, tile)
-	attachTileTextures(current, tile)
-end
-
-local function collectTiles(current: Session)
-	for _, item in current.root:GetDescendants() do
-		if isWaterTile(item) then
-			registerTile(current, item :: BasePart)
+local function removeTile(current: Session, part: BasePart)
+	local tile = current.tiles[part]
+	if tile then
+		current.tiles[part] = nil
+		for _, texture in tile.textures do
+			texture:Destroy()
 		end
 	end
 end
@@ -178,96 +142,27 @@ local function stopSession()
 		return
 	end
 	session = nil
+	if current.pending then
+		task.cancel(current.pending)
+	end
+	if current.probe then
+		current.probe:Destroy()
+	end
 	for _, connection in current.connections do
 		connection:Disconnect()
 	end
 	table.clear(current.connections)
-	for _, tile in current.tiles do
-		for _, texture in tile.textures do
-			if texture.Parent ~= nil then
-				texture:Destroy()
-			end
-		end
-		table.clear(tile.textures)
-		if tile.part.Parent ~= nil then
-			destroyOwnTextures(tile.part)
-		end
+	for part in current.tiles do
+		removeTile(current, part)
 	end
-	table.clear(current.tiles)
 end
 
-local function preload(current: Session)
-	local token = current.token
-	task.spawn(function()
-		local fetchStatus: Enum.AssetFetchStatus? = nil
-		local ok = pcall(function()
-			ContentProvider:PreloadAsync({ current.textureId }, function(_, status)
-				fetchStatus = status
-			end)
-		end)
-		if session ~= current or current.token ~= token then
-			return
-		end
-		if not ok or fetchStatus == Enum.AssetFetchStatus.Failure or fetchStatus == Enum.AssetFetchStatus.TimedOut then
-			current.failed = true
-			current.ready = false
-			for _, tile in current.tiles do
-				for _, texture in tile.textures do
-					if texture.Parent ~= nil then
-						texture:Destroy()
-					end
-				end
-				table.clear(tile.textures)
-				if tile.part.Parent ~= nil then
-					destroyOwnTextures(tile.part)
-				end
-			end
-			return
-		end
-		current.ready = true
-		for _, tile in current.tiles do
-			attachTileTextures(current, tile)
-		end
-	end)
-end
-
-function WaterFlowController.bind(root: Instance?, biome: string, reduced: boolean): () -> ()
-	local layers = if type(biome) == "string" then WaterFlowRules.layers(biome, reduced == true) else {}
-	if session ~= nil and session.root == root and session.biome == biome and session.reduced == (reduced == true) then
-		return session.cleanup
-	end
-
-	stopSession()
-
-	if root == nil or reduced == true or #layers == 0 then
-		return function() end
-	end
-
-	nextToken += 1
-	local current: Session
-	local function cleanup()
-		if session == current then
-			stopSession()
+local function activate(current: Session)
+	for _, item in current.root:GetDescendants() do
+		if isWaterTile(item) then
+			registerTile(current, item :: BasePart)
 		end
 	end
-	current = {
-		root = root,
-		biome = biome,
-		reduced = reduced == true,
-		layers = layers,
-		tiles = {},
-		connections = {},
-		cleanup = cleanup,
-		textureId = readTextureId(),
-		ready = false,
-		failed = false,
-		token = nextToken,
-		startedAt = os.clock(),
-		accum = 0,
-	}
-	session = current
-
-	collectTiles(current)
 	table.insert(
 		current.connections,
 		current.root.DescendantAdded:Connect(function(item)
@@ -278,18 +173,76 @@ function WaterFlowController.bind(root: Instance?, biome: string, reduced: boole
 	)
 	table.insert(
 		current.connections,
-		RunService.Heartbeat:Connect(function(dt)
-			if session ~= current or not current.ready or current.failed then
-				return
+		current.root.DescendantRemoving:Connect(function(item)
+			if item:IsA("BasePart") then
+				removeTile(current, item)
 			end
-			current.accum += dt
-			if current.accum < UPDATE_INTERVAL then
-				return
-			end
-			current.accum -= UPDATE_INTERVAL * math.floor(current.accum / UPDATE_INTERVAL)
-			applyOffsets(current, math.max(0, os.clock() - current.startedAt))
 		end)
 	)
+	table.insert(
+		current.connections,
+		RunService.Heartbeat:Connect(function(dt)
+			current.accum += dt
+			if current.accum >= UPDATE_INTERVAL then
+				current.accum %= UPDATE_INTERVAL
+				applyOffsets(current)
+			end
+		end)
+	)
+end
+
+local function preload(current: Session)
+	-- Preload the image as a Texture. A bare URI can report Failure for the same asset.
+	local probe = Instance.new("Texture")
+	probe.Texture = current.textureId
+	current.probe = probe
+	current.pending = task.defer(function()
+		local loaded = false
+		local ok = pcall(function()
+			ContentProvider:PreloadAsync({ probe }, function(_, status)
+				loaded = status == Enum.AssetFetchStatus.Success
+			end)
+		end)
+		current.pending = nil
+		current.probe = nil
+		probe:Destroy()
+		if session == current and ok and loaded then
+			activate(current)
+		end
+	end)
+end
+
+function WaterFlowController.bind(root: Instance?, biome: string, reduced: boolean): () -> ()
+	if session ~= nil and not reduced and session.root == root and session.biome == biome then
+		return session.cleanup
+	end
+
+	stopSession()
+	local layers = WaterFlowRules.layers(biome, reduced)
+	if root == nil or #layers == 0 then
+		return function() end
+	end
+
+	local current: Session
+	local function cleanup()
+		if session == current then
+			stopSession()
+		end
+	end
+	current = {
+		root = root,
+		biome = biome,
+		layers = layers,
+		tiles = {},
+		connections = {},
+		cleanup = cleanup,
+		textureId = readTextureId(),
+		probe = nil,
+		pending = nil,
+		startedAt = os.clock(),
+		accum = 0,
+	}
+	session = current
 	preload(current)
 	return cleanup
 end

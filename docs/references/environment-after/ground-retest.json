@@ -1,0 +1,177 @@
+{
+  "studioGalaxyA06": true,
+  "totals": {
+    "tests": 20025,
+    "patches": 588,
+    "rims": 220,
+    "miss": 0,
+    "invalid": 0
+  },
+  "floors": [
+    {
+      "floor": 1,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 2,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 3,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 4,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 5,
+      "invalid": 0,
+      "rims": 25,
+      "models": 1,
+      "patches": 59,
+      "tests": 2078,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 6,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 7,
+      "invalid": 0,
+      "rims": 14,
+      "models": 1,
+      "patches": 38,
+      "tests": 1289,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 8,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 9,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 10,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 11,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 12,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 13,
+      "invalid": 0,
+      "rims": 25,
+      "models": 1,
+      "patches": 59,
+      "tests": 2078,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 14,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    },
+    {
+      "floor": 15,
+      "invalid": 0,
+      "rims": 13,
+      "models": 1,
+      "patches": 36,
+      "tests": 1215,
+      "miss": 0,
+      "examples": [],
+      "wedge": 1
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 - **Owner** Cursor (Codex 검토)
 - **Recommended Cursor Model** `Grok 4.7 High`
-- **Status** DONE. verify 834/834, WaterFlowRules 7/7.
+- **Status** DONE · WaterFlowRules 9/9 및 [TASK-149 수면 재검수](../ENVIRONMENT_REVIEW.md#water) 통과.
 - **Pillar** HackAndSlash
 - **순서** [TASK-147](TASK-147.md) 완료 후 · [배경 개선 계획](../ENVIRONMENT_UPGRADE.md)
 
@@ -33,10 +33,13 @@ TASK-147, `Present.buildCoast`·`WildHunterEnvironment` 태그, `LegoMaterialUti
 - [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` 종료 코드 0. 순수 모듈에 엔진 전역 접근 없음.
 
 ### 완료 기록
+- 2026-12-21 재검증에서 WaterFlowRules 9/9, 전체 92개 파일 837/837 통과. `scripts/verify.ps1` 종료 코드 0.
+- 재개 후 같은 `CartoonWaterTextureId`로 Play에서 비교했다. `PreloadAsync`에 URI만 넘기면 Failure, Texture를 넘기면 Success였다. 로드 확인용 Texture를 생성해 성공한 세션에만 리스너를 연결한다. 전환 시 대기 작업과 임시 객체를 회수하고 타일 이탈 시 해당 타일의 레이어만 제거한다.
+- 기존 7건에 실제 컨트롤러를 실행하는 Lune 테스트 2건을 추가했다. 로드 실패·시간 초과·취소, 중복 바인딩, 늦은 타일, 20Hz, 기존 텍스처 보존과 연결 해제를 검증한다.
 - `WaterFlowController.bind`가 보이는 `WaterPlane/WaterTile` 윗면에만 로컬 Texture를 붙인다. 일반 물은 2장, 용암은 Neon·주황을 유지한 채 1장이다. MaterialVariant는 유지하고, 로드 실패 시 Texture를 걷어 정적 바탕으로 돌아간다.
 - `EnvironmentController.syncScenery`가 현재 슬롯의 보이는 루트 1개만 넘긴다. 로비는 `EnvironmentOriginY == 0`, 던전은 `EnvironmentBiome`, 튜토리얼은 `EnvironmentTutorial`로 구분한다. 갱신은 Heartbeat 1개, 20Hz, `os.clock` 기준 공통 시간이다.
 - 서버는 `LegoEnvironment`에 `EnvironmentBiome`과 `EnvironmentTutorial`만 기록한다. 수면 높이·용암 재질·조명 설정은 바꾸지 않았다.
-- 전체 검증 92개 파일 834/834 통과, 종료 코드 0. 실제 경계·가림·정리와 모바일 성능은 [TASK-149](TASK-149.md)에서 확인한다. Studio 게시와 git push는 하지 않았다.
+- Play에서 로비 및 15층 일반 물 8개·용암 4개, 숨은 환경 0개, 효과 축소 8→0→8을 확인했다. 로비·B1·B10F에서 각각 5초간 텍스처당 U 오프셋 100회 갱신을 관측했다. Studio 게시와 git push는 하지 않았다.
 
 ## 6. Handoff Prompt (Copy & Paste)
 ```text

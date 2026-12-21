@@ -3,6 +3,9 @@
 local WaterFlowRules = require("../../src/ReplicatedStorage/Shared/Rules/WaterFlowRules")
 local LegoTerrainRules = require("../../src/ReplicatedStorage/Shared/Rules/LegoTerrainRules")
 local EnvironmentRules = require("../../src/ReplicatedStorage/Shared/Rules/EnvironmentRules")
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local roblox = require("@lune/roblox")
 
 local NAN = 0 / 0
 local INF = math.huge
@@ -16,8 +19,178 @@ local SPEED = {
 	FrostAbyss = 0.35,
 }
 
+-- Exercise the actual client adapter with Lune instances and a deterministic scheduler.
+-- Studio resolved the same image as Failure for a URI and Success for a Texture.
+local function fixture()
+	local function signal()
+		local listeners = {}
+		local function connect(_, fn)
+			listeners[fn] = true
+			return {
+				Disconnect = function()
+					listeners[fn] = nil
+				end,
+			}
+		end
+		return {
+			Connect = connect,
+			fire = function(value)
+				for fn in listeners do
+					fn(value)
+				end
+			end,
+			count = function()
+				local n = 0
+				for _ in listeners do
+					n += 1
+				end
+				return n
+			end,
+		}
+	end
+	local plane = roblox.Instance.new("Model")
+	plane.Name = "WaterPlane"
+	for _, x in LegoTerrainRules.waterTileSpans() do
+		for _, z in LegoTerrainRules.waterTileSpans() do
+			local part = roblox.Instance.new("Part")
+			part.Name = "WaterTile"
+			part.Size = roblox.Vector3.new(x.size, 1, z.size)
+			part.CFrame = roblox.CFrame.new(x.center, 0, z.center)
+			part.Parent = plane
+		end
+	end
+	-- Reuse the same userdata for discovery and events, as Studio does. Lune
+	-- wraps a fresh userdata on each GetChildren call, even for the same part.
+	local tiles = plane:GetChildren()
+	local root = {
+		DescendantAdded = signal(),
+		DescendantRemoving = signal(),
+		GetDescendants = function()
+			return tiles
+		end,
+	}
+	local heartbeat = signal()
+	local status = roblox.Enum.AssetFetchStatus
+	local uri = "rbxassetid://123456789"
+	local state = { result = status.Success, now = 0, loads = 0 }
+	local services = {
+		ReplicatedStorage = {
+			Shared = { Rules = { WaterFlowRules = WaterFlowRules, LegoTerrainRules = LegoTerrainRules } },
+			Core = {
+				TableData = {
+					rows = function()
+						return { { Key = "CartoonWaterTextureId", Value = uri } }
+					end,
+				},
+			},
+		},
+		RunService = { Heartbeat = heartbeat },
+		ContentProvider = {
+			PreloadAsync = function(_, items, callback)
+				state.loads += 1
+				local item = items[1]
+				local typed = typeof(item) == "Instance" and item:IsA("Texture") and item.Texture == uri
+				callback(uri, if typed then state.result else status.Failure)
+			end,
+		},
+	}
+	local pending = {}
+	local function enqueue(fn)
+		local thread = coroutine.create(fn)
+		table.insert(pending, thread)
+		return thread
+	end
+	local function flush()
+		for _, thread in pending do
+			if coroutine.status(thread) == "suspended" then
+				assert(coroutine.resume(thread))
+			end
+		end
+		table.clear(pending)
+	end
+	local env = {
+		game = {
+			GetService = function(_, name)
+				return services[name]
+			end,
+		},
+		require = function(module)
+			return module
+		end,
+		os = {
+			clock = function()
+				return state.now
+			end,
+		},
+		task = { spawn = enqueue, defer = enqueue, cancel = coroutine.close },
+		Instance = roblox.Instance,
+		Enum = roblox.Enum,
+		Vector3 = roblox.Vector3,
+		Color3 = roblox.Color3,
+	}
+	local source = fs.readFile("src/StarterPlayer/StarterPlayerScripts/Client/WaterFlowController.luau")
+	local controller = luau.load(source, { environment = env, injectGlobals = true })()
+	return controller, root, plane, state, flush, heartbeat
+end
+
 return function(t: any)
 	local assert = t.assert
+
+	t.test("client preloads a Texture, updates at 20 Hz and releases its own objects", function()
+		local controller, root, plane, state, flush, heartbeat = fixture()
+		local part = root:GetDescendants()[1]
+		local other = roblox.Instance.new("Texture")
+		other.Name = "Unrelated"
+		other.Parent = part
+		local stop = controller.bind(root, "Lobby", false)
+		flush()
+		assert.equal(#plane:GetDescendants(), 4 + 8 + 1)
+		assert.equal(controller.bind(root, "Lobby", false), stop)
+		assert.equal(state.loads, 1)
+		assert.equal(heartbeat.count(), 1)
+		local flow = part:FindFirstChild("WildHunterWaterFlow1")
+		local initial = flow.OffsetStudsU
+		state.now = 0.04
+		heartbeat.fire(0.04)
+		assert.equal(flow.OffsetStudsU, initial)
+		state.now = 0.05
+		heartbeat.fire(0.01)
+		assert.near((flow.OffsetStudsU - initial) % 24, 0.05 * 0.48, 1e-5)
+		root.DescendantRemoving.fire(part)
+		assert.equal(#part:GetChildren(), 1)
+		root.DescendantAdded.fire(part)
+		root.DescendantAdded.fire(part)
+		assert.equal(#part:GetChildren(), 3)
+		controller.bind(root, "VolcanicDepths", false)
+		stop()
+		flush()
+		assert.equal(#plane:GetDescendants(), 4 + 4 + 1)
+		assert.equal(heartbeat.count(), 1)
+		controller.bind(root, "VolcanicDepths", true)
+		assert.equal(#plane:GetDescendants(), 4 + 1)
+		assert.equal(heartbeat.count(), 0)
+		assert.equal(root.DescendantAdded.count() + root.DescendantRemoving.count(), 0)
+		plane:Destroy()
+	end)
+
+	t.test("failed and cancelled water loads never start a frame loop", function()
+		local controller, root, plane, state, flush, heartbeat = fixture()
+		for _, status in { roblox.Enum.AssetFetchStatus.Failure, roblox.Enum.AssetFetchStatus.TimedOut } do
+			state.result = status
+			local stop = controller.bind(root, "Lobby", false)
+			flush()
+			assert.equal(heartbeat.count(), 0)
+			assert.equal(#plane:GetDescendants(), 4)
+			stop()
+		end
+		state.result = roblox.Enum.AssetFetchStatus.Success
+		local stop = controller.bind(root, "Lobby", false)
+		stop()
+		flush()
+		assert.equal(heartbeat.count(), 0)
+		assert.equal(#plane:GetDescendants(), 4)
+		plane:Destroy()
+	end)
 
 	local function frac(value: number): number
 		return value - math.floor(value)

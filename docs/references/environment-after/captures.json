@@ -1,0 +1,614 @@
+{
+  "place": 94325734099221,
+  "players": 1,
+  "editQuality": "Automatic",
+  "views": {
+    "lobby-play-top": {
+      "position": [
+        0,
+        420,
+        0.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        0
+      ],
+      "originY": 0,
+      "floor": 0,
+      "root": "96, 2.9212265014648438, -2",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "0, 420, 0.100000001, 1, 0, -0, -0, 0.000238095221, 0.99999994, 0, -0.99999994, 0.000238095221",
+      "p95ms": 18.252499401569366,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 185,
+      "triangles": 850487
+    },
+    "lobby-play-view": {
+      "position": [
+        0,
+        11,
+        48
+      ],
+      "lookAt": [
+        0,
+        3,
+        0
+      ],
+      "originY": 0,
+      "floor": 0,
+      "root": "96, 2.9212265014648438, -2",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "0, 11, 48, 0.99999994, 0, -0, -0, 0.986393869, 0.164398983, 0, -0.164398968, 0.986393929",
+      "p95ms": 17.70780049264431,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 170,
+      "triangles": 676465
+    },
+    "b1-top": {
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "originY": -500,
+      "floor": 1,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "0, -55, 45.0999985, 1, 0, -0, -0, 0.000224715652, 0.999999881, 0, -0.999999881, 0.000224715652",
+      "p95ms": 18.33369955420494,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 151,
+      "triangles": 172032
+    },
+    "b1-view": {
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "originY": -500,
+      "floor": 1,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "8, -491, 205, 0.980580628, -0.03316902, 0.193290845, 0, 0.985593677, 0.169129491, -0.19611612, -0.165845096, 0.966454208",
+      "p95ms": 18.17210018634796,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 113,
+      "triangles": 128212
+    },
+    "b4-top": {
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "originY": -500,
+      "floor": 4,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "0, -55, 45.0999985, 1, 0, -0, -0, 0.000224715652, 0.999999881, 0, -0.999999881, 0.000224715652",
+      "p95ms": 18.223799765110016,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 158,
+      "triangles": 243678
+    },
+    "b4-view": {
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "originY": -500,
+      "floor": 4,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "8, -491, 205, 0.980580628, -0.03316902, 0.193290845, 0, 0.985593677, 0.169129491, -0.19611612, -0.165845096, 0.966454208",
+      "p95ms": 18.448300659656525,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 125,
+      "triangles": 180240
+    },
+    "b7-top": {
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "originY": -500,
+      "floor": 7,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "0, -55, 45.0999985, 1, 0, -0, -0, 0.000224715652, 0.999999881, 0, -0.999999881, 0.000224715652",
+      "p95ms": 18.004199489951134,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 160,
+      "triangles": 250529
+    },
+    "b7-view": {
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "originY": -500,
+      "floor": 7,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "8, -491, 205, 0.980580628, -0.03316902, 0.193290845, 0, 0.985593677, 0.169129491, -0.19611612, -0.165845096, 0.966454208",
+      "p95ms": 17.891600728034973,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 136,
+      "triangles": 194676
+    },
+    "b10-top": {
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "originY": -500,
+      "floor": 10,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "0, -55, 45.0999985, 1, 0, -0, -0, 0.000224715652, 0.999999881, 0, -0.999999881, 0.000224715652",
+      "p95ms": 18.219999969005585,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 147,
+      "triangles": 199867
+    },
+    "b10-view": {
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "originY": -500,
+      "floor": 10,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "8, -491, 205, 0.980580628, -0.03316902, 0.193290845, 0, 0.985593677, 0.169129491, -0.19611612, -0.165845096, 0.966454208",
+      "p95ms": 18.854599446058273,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 117,
+      "triangles": 154676
+    },
+    "b13-top": {
+      "position": [
+        0,
+        445,
+        45.1
+      ],
+      "lookAt": [
+        0,
+        0,
+        45
+      ],
+      "originY": -500,
+      "floor": 13,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "0, -55, 45.0999985, 1, 0, -0, -0, 0.000224715652, 0.999999881, 0, -0.999999881, 0.000224715652",
+      "p95ms": 18.571799620985985,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 158,
+      "triangles": 235380
+    },
+    "b13-view": {
+      "position": [
+        8,
+        9,
+        205
+      ],
+      "lookAt": [
+        0,
+        2,
+        165
+      ],
+      "originY": -500,
+      "floor": 13,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "8, -491, 205, 0.980580628, -0.03316902, 0.193290845, 0, 0.985593677, 0.169129491, -0.19611612, -0.165845096, 0.966454208",
+      "p95ms": 18.85239966213703,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 127,
+      "triangles": 176680
+    },
+    "b1-bridge": {
+      "position": [
+        66,
+        34,
+        243
+      ],
+      "lookAt": [
+        64,
+        0,
+        210
+      ],
+      "originY": -500,
+      "floor": 1,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "66, -466, 243, 0.998168528, -0.0433714725, 0.0421730764, 0, 0.697132528, 0.71694231, -0.0604950637, -0.71562928, 0.695855737",
+      "p95ms": 18.475500866770744,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 107,
+      "triangles": 115043
+    },
+    "b4-bridge": {
+      "position": [
+        66,
+        34,
+        243
+      ],
+      "lookAt": [
+        64,
+        0,
+        210
+      ],
+      "originY": -500,
+      "floor": 4,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "66, -466, 243, 0.998168528, -0.0433714725, 0.0421730764, 0, 0.697132528, 0.71694231, -0.0604950637, -0.71562928, 0.695855737",
+      "p95ms": 18.003199249505997,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 112,
+      "triangles": 152019
+    },
+    "b5-bridge": {
+      "position": [
+        12,
+        22,
+        151
+      ],
+      "lookAt": [
+        0,
+        0,
+        126.6667
+      ],
+      "originY": -500,
+      "floor": 5,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "12, -478, 151, 0.896870613, -0.278569371, 0.343543589, 0, 0.776733041, 0.629829884, -0.442293018, -0.564875901, 0.696629047",
+      "p95ms": 18.02860014140606,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 117,
+      "triangles": 141960
+    },
+    "b7-bridge": {
+      "position": [
+        66,
+        34,
+        243
+      ],
+      "lookAt": [
+        64,
+        0,
+        210
+      ],
+      "originY": -500,
+      "floor": 7,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "66, -466, 243, 0.998168528, -0.0433714725, 0.0421730764, 0, 0.697132528, 0.71694231, -0.0604950637, -0.71562928, 0.695855737",
+      "p95ms": 18.116099759936333,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 111,
+      "triangles": 150311
+    },
+    "b10-bridge": {
+      "position": [
+        66,
+        34,
+        243
+      ],
+      "lookAt": [
+        64,
+        0,
+        210
+      ],
+      "originY": -500,
+      "floor": 10,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "66, -466, 243, 0.998168528, -0.0433714725, 0.0421730764, 0, 0.697132528, 0.71694231, -0.0604950637, -0.71562928, 0.695855737",
+      "p95ms": 17.955899238586426,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 106,
+      "triangles": 142309
+    },
+    "b13-bridge": {
+      "position": [
+        66,
+        34,
+        243
+      ],
+      "lookAt": [
+        64,
+        0,
+        210
+      ],
+      "originY": -500,
+      "floor": 13,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "66, -466, 243, 0.998168528, -0.0433714725, 0.0421730764, 0, 0.697132528, 0.71694231, -0.0604950637, -0.71562928, 0.695855737",
+      "p95ms": 19.783299416303635,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 111,
+      "triangles": 151899
+    },
+    "b13-island": {
+      "position": [
+        12,
+        22,
+        151
+      ],
+      "lookAt": [
+        0,
+        0,
+        126.6667
+      ],
+      "originY": -500,
+      "floor": 13,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "12, -478, 151, 0.896870613, -0.278569371, 0.343543589, 0, 0.776733041, 0.629829884, -0.442293018, -0.564875901, 0.696629047",
+      "p95ms": 18.494900315999985,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 126,
+      "triangles": 151981
+    },
+    "b15-crown": {
+      "position": [
+        0,
+        26,
+        -44
+      ],
+      "lookAt": [
+        0,
+        11,
+        -150
+      ],
+      "originY": -500,
+      "floor": 15,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "0, -474, -44, 1, 0, -0, -0, 0.990135372, 0.140113503, 0, -0.140113503, 0.990135372",
+      "p95ms": 18.60320009291172,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 68,
+      "triangles": 65133
+    },
+    "b1-water-0": {
+      "position": [
+        73,
+        14,
+        119
+      ],
+      "lookAt": [
+        75,
+        -2,
+        103
+      ],
+      "originY": -500,
+      "floor": 1,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "73, -486, 119, 0.992277861, 0.0873651952, -0.0880450904, -0, 0.709842205, 0.704360723, 0.124034733, -0.698921561, 0.704360723",
+      "p95ms": 18.195299431681633,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 24,
+      "triangles": 24581
+    },
+    "b10-water-0": {
+      "position": [
+        73,
+        14,
+        119
+      ],
+      "lookAt": [
+        75,
+        -2,
+        103
+      ],
+      "originY": -500,
+      "floor": 10,
+      "root": "0, -497.0688171386719, 210",
+      "saved": "Enum.SavedQualitySetting.Automatic",
+      "quality": "Enum.QualityLevel.Automatic",
+      "camera": "73, -486, 119, 0.992277861, 0.0873651952, -0.0880450904, -0, 0.709842205, 0.704360723, 0.124034733, -0.698921561, 0.704360723",
+      "p95ms": 18.359100446105003,
+      "fov": 70,
+      "viewport": "1206, 585",
+      "fixed": true,
+      "draw": 33,
+      "triangles": 37706
+    }
+  },
+  "additionalViews": {
+    "b1-water-5": "b1-water-0",
+    "b10-water-5": "b10-water-0",
+    "lobby-edit-top": "lobby-play-top",
+    "lobby-edit-view": "lobby-play-view",
+    "lobby-a06": "lobby-play-view"
+  },
+  "performance": {
+    "view": "lobby-play-view",
+    "warmupSecondsPerRun": 10,
+    "sampleSeconds": 30,
+    "pc": [
+      {
+        "p95ms": 18.258199095726013,
+        "floor": 0,
+        "elapsed": 30.001401499997883,
+        "fixed": true,
+        "viewport": "1206, 585",
+        "n": 1801
+      },
+      {
+        "p95ms": 18.238799646496773,
+        "floor": 0,
+        "elapsed": 30.003451600001426,
+        "fixed": true,
+        "viewport": "1206, 585",
+        "n": 1801
+      },
+      {
+        "p95ms": 18.33520084619522,
+        "floor": 0,
+        "elapsed": 30.000828600001114,
+        "fixed": true,
+        "viewport": "1206, 585",
+        "n": 1801
+      }
+    ],
+    "studioGalaxyA06": [
+      {
+        "p95ms": 18.338799476623535,
+        "floor": 0,
+        "elapsed": 30.000885199995537,
+        "fixed": true,
+        "viewport": "705, 338",
+        "n": 1801
+      },
+      {
+        "p95ms": 18.323499709367752,
+        "floor": 0,
+        "elapsed": 30.003050400002394,
+        "fixed": true,
+        "viewport": "705, 338",
+        "n": 1801
+      },
+      {
+        "p95ms": 18.349599093198776,
+        "floor": 0,
+        "elapsed": 30.001342100003967,
+        "fixed": true,
+        "viewport": "705, 338",
+        "n": 1801
+      }
+    ],
+    "simulator": {
+      "1": "samsung_galaxy_a06",
+      "2": {
+        "memory-mode": "Not simulated",
+        "graphics-play-quality": "1",
+        "memory-load": "Low",
+        "graphics-mode": "Selected device",
+        "graphics-quality": "1",
+        "memory-tier": "4 GB"
+      },
+      "3": "705, 338",
+      "4": "Enum.QualityLevel.Level01",
+      "5": "Enum.QualityLevel.Level01",
+      "6": "Enum.SavedQualitySetting.QualityLevel1"
+    }
+  }
+}

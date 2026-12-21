@@ -1,0 +1,2364 @@
+{
+  "lobby": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 73,
+        "meshes": 716,
+        "flowTextures": 0,
+        "colliders": 697,
+        "parts": 2700
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 199,
+      "position": "96, 2.9212265014648438, -2",
+      "floor": 0,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        }
+      ],
+      "players": 1,
+      "tiles": 4
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 73,
+        "meshes": 673,
+        "flowTextures": 0,
+        "colliders": 697,
+        "parts": 2631
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 199,
+      "position": "96, 2.921142578125, -2",
+      "floor": 0,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        }
+      ],
+      "players": 1,
+      "tiles": 4
+    }
+  },
+  "b1": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 1421,
+        "flowTextures": 0,
+        "colliders": 1506,
+        "parts": 4353
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 359,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 1,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 369,
+            "flowTextures": 0,
+            "colliders": 772,
+            "parts": 1210
+          },
+          "biome": "ForestCavern"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1072,
+        "flowTextures": 0,
+        "colliders": 1506,
+        "parts": 3960
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 359,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 1,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 369,
+            "flowTextures": 0,
+            "colliders": 772,
+            "parts": 1210
+          },
+          "biome": "ForestCavern"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b2": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 1867,
+        "flowTextures": 0,
+        "colliders": 1495,
+        "parts": 4811
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 358,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_075"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 2,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 407,
+            "flowTextures": 0,
+            "colliders": 761,
+            "parts": 1231
+          },
+          "biome": "ForestCavern"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1110,
+        "flowTextures": 0,
+        "colliders": 1495,
+        "parts": 3984
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 358,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_075"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 2,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 407,
+            "flowTextures": 0,
+            "colliders": 761,
+            "parts": 1231
+          },
+          "biome": "ForestCavern"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b3": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 2121,
+        "flowTextures": 0,
+        "colliders": 1447,
+        "parts": 5038
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 360,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_075"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_069"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 3,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 355,
+            "flowTextures": 0,
+            "colliders": 735,
+            "parts": 1159
+          },
+          "biome": "ForestCavern"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1058,
+        "flowTextures": 0,
+        "colliders": 1447,
+        "parts": 3887
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 360,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_075"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_069"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 3,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 355,
+            "flowTextures": 0,
+            "colliders": 735,
+            "parts": 1159
+          },
+          "biome": "ForestCavern"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b4": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 2680,
+        "flowTextures": 0,
+        "colliders": 1553,
+        "parts": 5730
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 391,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 4,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 506,
+            "flowTextures": 0,
+            "colliders": 819,
+            "parts": 1394
+          },
+          "biome": "MossyMire"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1209,
+        "flowTextures": 0,
+        "colliders": 1553,
+        "parts": 4147
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 391,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 4,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 506,
+            "flowTextures": 0,
+            "colliders": 819,
+            "parts": 1394
+          },
+          "biome": "MossyMire"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b5": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 3140,
+        "flowTextures": 0,
+        "colliders": 1606,
+        "parts": 6311
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 406,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 5,
+      "patches": 59,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 558,
+            "flowTextures": 0,
+            "colliders": 898,
+            "parts": 1572
+          },
+          "biome": "MossyMire"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1261,
+        "flowTextures": 0,
+        "colliders": 1606,
+        "parts": 4296
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 406,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 5,
+      "patches": 59,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 558,
+            "flowTextures": 0,
+            "colliders": 898,
+            "parts": 1572
+          },
+          "biome": "MossyMire"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b6": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 3501,
+        "flowTextures": 0,
+        "colliders": 1476,
+        "parts": 6522
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 388,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 6,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 511,
+            "flowTextures": 0,
+            "colliders": 764,
+            "parts": 1344
+          },
+          "biome": "MossyMire"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1214,
+        "flowTextures": 0,
+        "colliders": 1476,
+        "parts": 4075
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 388,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 6,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 511,
+            "flowTextures": 0,
+            "colliders": 764,
+            "parts": 1344
+          },
+          "biome": "MossyMire"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b7": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 3945,
+        "flowTextures": 0,
+        "colliders": 1608,
+        "parts": 7119
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 416,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 1,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_051"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 7,
+      "patches": 38,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 547,
+            "flowTextures": 0,
+            "colliders": 874,
+            "parts": 1490
+          },
+          "biome": "SunlitCanyon"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1250,
+        "flowTextures": 0,
+        "colliders": 1608,
+        "parts": 4240
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 416,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 1,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_051"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 7,
+      "patches": 38,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 547,
+            "flowTextures": 0,
+            "colliders": 874,
+            "parts": 1490
+          },
+          "biome": "SunlitCanyon"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b8": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 4282,
+        "flowTextures": 0,
+        "colliders": 1458,
+        "parts": 7331
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 377,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "StartEastBridge_Finish.Env_Bridge_Zone3_RopeSandstone.SceneryColliders.Box_2"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 1,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "StartWestBridge_Finish.Env_Bridge_Zone3_RopeSandstone.SceneryColliders.Box_2"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 8,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 476,
+            "flowTextures": 0,
+            "colliders": 750,
+            "parts": 1293
+          },
+          "biome": "SunlitCanyon"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1179,
+        "flowTextures": 0,
+        "colliders": 1458,
+        "parts": 4020
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 377,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "StartEastBridge_Finish.Env_Bridge_Zone3_RopeSandstone.SceneryColliders.Box_2"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 1,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "StartWestBridge_Finish.Env_Bridge_Zone3_RopeSandstone.SceneryColliders.Box_2"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 8,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 476,
+            "flowTextures": 0,
+            "colliders": 750,
+            "parts": 1293
+          },
+          "biome": "SunlitCanyon"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b9": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 4697,
+        "flowTextures": 0,
+        "colliders": 1488,
+        "parts": 7799
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 394,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_081"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 1,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 9,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 483,
+            "flowTextures": 0,
+            "colliders": 776,
+            "parts": 1328
+          },
+          "biome": "SunlitCanyon"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1186,
+        "flowTextures": 0,
+        "colliders": 1488,
+        "parts": 4056
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 394,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_081"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 1,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 9,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 483,
+            "flowTextures": 0,
+            "colliders": 776,
+            "parts": 1328
+          },
+          "biome": "SunlitCanyon"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b10": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 4885,
+        "flowTextures": 0,
+        "colliders": 1467,
+        "parts": 8005
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 376,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 10,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 365,
+            "flowTextures": 0,
+            "colliders": 755,
+            "parts": 1189
+          },
+          "biome": "VolcanicDepths"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1068,
+        "flowTextures": 0,
+        "colliders": 1467,
+        "parts": 3920
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 376,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 10,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 365,
+            "flowTextures": 0,
+            "colliders": 755,
+            "parts": 1189
+          },
+          "biome": "VolcanicDepths"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b11": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 5321,
+        "flowTextures": 0,
+        "colliders": 1543,
+        "parts": 8534
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 378,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "Safety_020"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_069"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 11,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 393,
+            "flowTextures": 0,
+            "colliders": 835,
+            "parts": 1293
+          },
+          "biome": "VolcanicDepths"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1096,
+        "flowTextures": 0,
+        "colliders": 1543,
+        "parts": 4017
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 378,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "Safety_020"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_069"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 11,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 393,
+            "flowTextures": 0,
+            "colliders": 835,
+            "parts": 1293
+          },
+          "biome": "VolcanicDepths"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b12": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 5685,
+        "flowTextures": 0,
+        "colliders": 1516,
+        "parts": 8902
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 361,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 12,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 349,
+            "flowTextures": 0,
+            "colliders": 782,
+            "parts": 1200
+          },
+          "biome": "VolcanicDepths"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1052,
+        "flowTextures": 0,
+        "colliders": 1516,
+        "parts": 3953
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 361,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 12,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 349,
+            "flowTextures": 0,
+            "colliders": 782,
+            "parts": 1200
+          },
+          "biome": "VolcanicDepths"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b13": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 6224,
+        "flowTextures": 0,
+        "colliders": 1661,
+        "parts": 9654
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 418,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_027"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 13,
+      "patches": 59,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 480,
+            "flowTextures": 0,
+            "colliders": 927,
+            "parts": 1523
+          },
+          "biome": "FrostAbyss"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1183,
+        "flowTextures": 0,
+        "colliders": 1661,
+        "parts": 4273
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 418,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_027"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWallCourse"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 13,
+      "patches": 59,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 480,
+            "flowTextures": 0,
+            "colliders": 927,
+            "parts": 1523
+          },
+          "biome": "FrostAbyss"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b14": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 6612,
+        "flowTextures": 0,
+        "colliders": 1458,
+        "parts": 9815
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 384,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "StartEastBridge_Finish.Env_Bridge_Zone5_CrystalArch.SceneryColliders.Box_2"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "StartWestBridge_Finish.Env_Bridge_Zone5_CrystalArch.SceneryColliders.Box_2"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 14,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 460,
+            "flowTextures": 0,
+            "colliders": 750,
+            "parts": 1275
+          },
+          "biome": "FrostAbyss"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1163,
+        "flowTextures": 0,
+        "colliders": 1458,
+        "parts": 4002
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 384,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "StartEastBridge_Finish.Env_Bridge_Zone5_CrystalArch.SceneryColliders.Box_2"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "StartWestBridge_Finish.Env_Bridge_Zone5_CrystalArch.SceneryColliders.Box_2"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 14,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 460,
+            "flowTextures": 0,
+            "colliders": 750,
+            "parts": 1275
+          },
+          "biome": "FrostAbyss"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  },
+  "b15": {
+    "Client": {
+      "textures": [],
+      "total": {
+        "lights": 54,
+        "meshes": 6937,
+        "flowTextures": 0,
+        "colliders": 1497,
+        "parts": 10198
+      },
+      "side": "Client",
+      "violations": 0,
+      "boxes": 408,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_069"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_075"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 15,
+      "patches": 36,
+      "position": "0, -497.0688171386719, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 0,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 479,
+            "flowTextures": 0,
+            "colliders": 785,
+            "parts": 1333
+          },
+          "biome": "FrostAbyss"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    },
+    "Server": {
+      "textures": [],
+      "total": {
+        "lights": 108,
+        "meshes": 1182,
+        "flowTextures": 0,
+        "colliders": 1497,
+        "parts": 4061
+      },
+      "side": "Server",
+      "violations": 0,
+      "boxes": 408,
+      "routes": {
+        "Right": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_069"
+          ],
+          "n": 222
+        },
+        "Center": {
+          "missing": 0,
+          "obstacles": [],
+          "n": 68
+        },
+        "Left": {
+          "missing": 0,
+          "obstacles": [
+            "LegoWall_075"
+          ],
+          "n": 222
+        }
+      },
+      "floor": 15,
+      "patches": 36,
+      "position": "0, -497.068359375, 210",
+      "players": 1,
+      "roots": [
+        {
+          "originY": 0,
+          "path": "Workspace.WildHunterLobbyMap",
+          "counts": {
+            "lights": 54,
+            "meshes": 426,
+            "flowTextures": 0,
+            "colliders": 482,
+            "parts": 1263
+          }
+        },
+        {
+          "path": "Workspace.WildHunterLobby",
+          "counts": {
+            "lights": 19,
+            "meshes": 226,
+            "flowTextures": 0,
+            "colliders": 211,
+            "parts": 1345
+          }
+        },
+        {
+          "originY": -500,
+          "path": "Workspace.WildHunterDungeons.Instance_<owner>.LegoEnvironment",
+          "counts": {
+            "lights": 31,
+            "meshes": 479,
+            "flowTextures": 0,
+            "colliders": 785,
+            "parts": 1333
+          },
+          "biome": "FrostAbyss"
+        }
+      ],
+      "tiles": 8,
+      "legacy": 240
+    }
+  }
+}

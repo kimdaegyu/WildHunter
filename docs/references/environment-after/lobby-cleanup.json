@@ -1,0 +1,432 @@
+{
+  "floor": 1,
+  "players": 1,
+  "notes": "Initial lobby sample followed by five returns. Cold samples at +1.1 s. Warm samples in pairs at +1.1 and +3.1 s. Roots omit player character name, totals include it. Pool = WildHunterFieldMobs.",
+  "cold": [
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 8879,
+      "outsidePool": 8879,
+      "partsOutside": 2700,
+      "awake": 0,
+      "mobs": [],
+      "roots": {
+        "WildHunterLobby": 1345,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69
+      },
+      "floor": 0,
+      "parts": 2700
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "outsidePool": 8883,
+      "partsOutside": 2702,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "outsidePool": 8883,
+      "partsOutside": 2702,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "outsidePool": 8883,
+      "partsOutside": 2702,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "outsidePool": 8883,
+      "partsOutside": 2702,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "outsidePool": 8883,
+      "partsOutside": 2702,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    }
+  ],
+  "warm": [
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12282,
+      "vfx": [],
+      "partsOutside": 2700,
+      "outsidePool": 8880,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3024
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "vfx": [
+        "VfxCarrier",
+        "VfxRing"
+      ],
+      "partsOutside": 2702,
+      "outsidePool": 8883,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12282,
+      "vfx": [],
+      "partsOutside": 2700,
+      "outsidePool": 8880,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3024
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "vfx": [
+        "VfxCarrier",
+        "VfxRing"
+      ],
+      "partsOutside": 2702,
+      "outsidePool": 8883,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12282,
+      "vfx": [],
+      "partsOutside": 2700,
+      "outsidePool": 8880,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3024
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "vfx": [
+        "VfxCarrier",
+        "VfxRing"
+      ],
+      "partsOutside": 2702,
+      "outsidePool": 8883,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12282,
+      "vfx": [],
+      "partsOutside": 2700,
+      "outsidePool": 8880,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3024
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "vfx": [
+        "VfxCarrier",
+        "VfxRing"
+      ],
+      "partsOutside": 2702,
+      "outsidePool": 8883,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12282,
+      "vfx": [],
+      "partsOutside": 2700,
+      "outsidePool": 8880,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3024
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12285,
+      "vfx": [
+        "VfxCarrier",
+        "VfxRing"
+      ],
+      "partsOutside": 2702,
+      "outsidePool": 8883,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterClientVfx": 2,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3026
+    },
+    {
+      "flow": 8,
+      "tiles": 4,
+      "areas": 0,
+      "boxes": 199,
+      "instances": 12282,
+      "vfx": [],
+      "partsOutside": 2700,
+      "outsidePool": 8880,
+      "awake": 0,
+      "mobs": {
+        "Stage1_Normal2": 4,
+        "Stage1_Normal1": 14
+      },
+      "roots": {
+        "WildHunterLobby": 1345,
+        "Terrain": 1,
+        "WildHunterLobbyMap": 1263,
+        "PenWorldFx": 69,
+        "WildHunterFieldMobs": 324
+      },
+      "floor": 0,
+      "parts": 3024
+    }
+  ]
+}

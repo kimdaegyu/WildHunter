@@ -1,0 +1,119 @@
+{
+  "place": 94325734099221,
+  "players": 1,
+  "warmupSecondsEach": 10,
+  "secondsEach": 30,
+  "metric": "Stats.FrameTime, nearest-rank p95, ms",
+  "pc": {
+    "config": {
+      "1": "default",
+      "2": {
+        "memory-mode": "Not simulated",
+        "graphics-play-quality": "Automatic",
+        "memory-load": "Low",
+        "graphics-mode": "Selected device",
+        "graphics-quality": "Automatic",
+        "memory-tier": "16 GB"
+      },
+      "3": "1206, 545",
+      "4": "Enum.QualityLevel.Automatic",
+      "5": "Enum.QualityLevel.Automatic",
+      "6": "Enum.SavedQualitySetting.Automatic"
+    },
+    "runs": [
+      {
+        "p95ms": 18.336499109864235,
+        "floor": 0,
+        "elapsed": 30.001170399998955,
+        "fixed": true,
+        "viewport": "1206, 545",
+        "n": 1801
+      },
+      {
+        "p95ms": 18.273500725626945,
+        "floor": 0,
+        "elapsed": 30.000550400000066,
+        "fixed": true,
+        "viewport": "1206, 545",
+        "n": 1801
+      },
+      {
+        "p95ms": 18.237300217151642,
+        "floor": 0,
+        "elapsed": 30.001773100004357,
+        "fixed": true,
+        "viewport": "1206, 545",
+        "n": 1801
+      }
+    ]
+  },
+  "studioGalaxyA06": {
+    "config": {
+      "1": "samsung_galaxy_a06",
+      "2": {
+        "memory-mode": "Not simulated",
+        "graphics-play-quality": "1",
+        "memory-load": "Low",
+        "graphics-mode": "Selected device",
+        "graphics-quality": "1",
+        "memory-tier": "4 GB"
+      },
+      "3": "705, 338",
+      "4": "Enum.QualityLevel.Level01",
+      "5": "Enum.QualityLevel.Level01",
+      "6": "Enum.SavedQualitySetting.QualityLevel1"
+    },
+    "runs": [
+      {
+        "p95ms": 18.371200188994408,
+        "floor": 0,
+        "elapsed": 30.003111799996987,
+        "fixed": true,
+        "viewport": "705, 338",
+        "n": 1801
+      },
+      {
+        "p95ms": 18.43010075390339,
+        "floor": 0,
+        "elapsed": 30.00081710000086,
+        "fixed": true,
+        "viewport": "705, 338",
+        "n": 1801
+      },
+      {
+        "p95ms": 18.389500677585602,
+        "floor": 0,
+        "elapsed": 30.00063890000456,
+        "fixed": true,
+        "viewport": "705, 338",
+        "n": 1801
+      }
+    ],
+    "after": {
+      "camera": "0, 11, 48, 0.99999994, 0, -0, -0, 0.986393869, 0.164398983, 0, -0.164398968, 0.986393929",
+      "sample": {
+        "other": 0,
+        "floor": 0,
+        "active": 8,
+        "hidden": 0,
+        "biome": "Lobby",
+        "top": true,
+        "layers": [
+          2,
+          2,
+          2,
+          2
+        ],
+        "seam": 0.0000019073486328125,
+        "material": {
+          "SmoothPlastic": "WildHunterCartoonWater"
+        },
+        "client": 8,
+        "tiles": 4
+      },
+      "fov": 70,
+      "root": "96, 2.9212265014648438, -2",
+      "streaming": false
+    }
+  }
+}

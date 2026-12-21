@@ -1,7 +1,53 @@
 --!strict
--- Run in Studio Edit. Read only: never parent, clone, pivot or rescale an import.
+-- Read only. Edit returns prefab bounds. Play returns counts for this DataModel only.
 -- Filter by name prefix for clients with a small output buffer.
 local prefix = ""
+type Counts = { parts: number, meshes: number, colliders: number, lights: number, flowTextures: number }
+
+local function count(root: Instance): Counts
+	local result = { parts = 0, meshes = 0, colliders = 0, lights = 0, flowTextures = 0 }
+	local function visit(item: Instance)
+		if item:IsA("BasePart") then
+			result.parts += 1
+			if item:IsA("MeshPart") then
+				result.meshes += 1
+			end
+			if item.CanCollide then
+				result.colliders += 1
+			end
+		elseif item:IsA("Light") and item.Enabled then
+			result.lights += 1
+		elseif item:IsA("Texture") and item.Transparency < 1 and item.Name:match("^WildHunterWaterFlow") then
+			result.flowTextures += 1
+		end
+	end
+	visit(root)
+	for _, item in root:GetDescendants() do
+		visit(item)
+	end
+	return result
+end
+
+local run = game:GetService("RunService")
+if run:IsRunning() then
+	local roots = {}
+	for _, root in workspace:GetDescendants() do
+		if root.Name == "LegoEnvironment" or root.Name == "WildHunterLobbyMap" or root.Name == "WildHunterLobby" then
+			table.insert(roots, {
+				path = root:GetFullName(),
+				originY = root:GetAttribute("EnvironmentOriginY"),
+				biome = root:GetAttribute("EnvironmentBiome"),
+				counts = count(root),
+			})
+		end
+	end
+	return game:GetService("HttpService"):JSONEncode({
+		side = if run:IsClient() then "Client" else "Server",
+		roots = roots,
+		total = count(workspace),
+	})
+end
+
 local environment = game:GetService("ServerStorage"):WaitForChild("Prefabs"):WaitForChild("Environment")
 
 local function rounded(...: number): { number }

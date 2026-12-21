@@ -1,5 +1,5 @@
 --!strict
--- TASK-136: lock B1F–B15F route connectivity and the terrain part budget before shore edits.
+-- TASK-136/149: check the routes and the decoration plan on the same B1F–B15F maps.
 -- Grid search uses the union of plates. Insetting each plate by its own margin would open a gap
 -- along a shared edge and report a false disconnect.
 
@@ -8,6 +8,13 @@ local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
 local LegoTerrainRules = require("../../src/ReplicatedStorage/Shared/Rules/LegoTerrainRules")
+local Profiles = require("../../src/ReplicatedStorage/Shared/Config/EnvironmentProfiles")
+local Paths = require("../../src/ReplicatedStorage/Shared/Rules/BiomePathRules")
+local Environment = require("../../src/ReplicatedStorage/Shared/Rules/EnvironmentRules")
+local Placements = require("../../src/ReplicatedStorage/Shared/Rules/EnvironmentPlacementRules")
+local Boxes = require("../../src/ReplicatedStorage/Shared/Rules/SceneryBoxRules")
+local Water = require("../../src/ReplicatedStorage/Shared/Rules/WaterFlowRules")
+local Garden = require("../../src/ReplicatedStorage/Shared/Rules/LobbyGardenRules")
 
 local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
 local GRID = 2
@@ -437,6 +444,163 @@ return function(t: any)
 		end
 	end
 
+	local function checkWater(biome: string)
+		local spans = LegoTerrainRules.waterTileSpans()
+		local layers = Water.layers(biome, false)
+		assert.equal(#spans, 2)
+		assert.equal(#layers, if biome == "VolcanicDepths" then 1 else 2, biome)
+		assert.truthy(#spans * #spans * #layers <= 8, biome)
+		assert.equal(#Water.layers(biome, true), 0, biome)
+		for _, layer in layers do
+			for _, x in spans do
+				for _, z in spans do
+					local u, v = x.center - x.size / 2, z.center - z.size / 2
+					local a, b = Water.offset(layer, 0, u, v)
+					local c, d = Water.offset(layer, 5, u, v)
+					assert.truthy(c >= 0 and c < layer.period and d >= 0 and d < layer.period, biome)
+					assert.truthy(a ~= c or b ~= d, biome .. " stationary")
+					assert.near(c, (5 * layer.u - u) % layer.period, 1e-6)
+					assert.near(d, (5 * layer.v - v) % layer.period, 1e-6)
+				end
+			end
+		end
+	end
+
+	local function checkPlan(
+		row: DungeonTableLoader.FloorConfig,
+		layout: DungeonLayoutRules.FloorLayout,
+		map: LegoTerrainRules.DungeonWalkableMap
+	)
+		local label = string.format("B%d slot %d ", layout.floor, map.originY)
+		local biome = Environment.resolveBiomeId(layout.floor)
+		checkWater(biome)
+		local function point(x: number, y: number, z: number)
+			assert.truthy(math.abs(x) <= map.worldSize / 2 and math.abs(z) <= map.worldSize / 2, label .. "XZ")
+			assert.truthy(math.abs(y - map.originY) < 10, label .. "Y")
+		end
+		local reserved: { Boxes.Box } = {}
+		local function reserve(p: DungeonLayoutRules.Vec3, r: number)
+			table.insert(reserved, { x = p.x, y = p.y, z = p.z, w = 2 * r, h = 1, d = 2 * r, yaw = 0 })
+		end
+		reserve(layout.dungeonEntrance, layout.warpSafeRadius)
+		reserve(layout.bossEntrance, layout.bossEntranceSafeRadius)
+		reserve(layout.bossArenaCenter, layout.bossArenaRadius + 12)
+		reserve(layout.leftElitePos, 16)
+		reserve(layout.rightShrinePos, 16)
+		for _, door in layout.bossDoorways do
+			reserve(door.outsidePos, door.widthStuds / 2 + 4)
+		end
+		-- Reserve the pack corridor along each segment, including both end caps.
+		for _, lane in layout.laneWaypoints do
+			for i = 2, #lane do
+				local a, b = lane[i - 1], lane[i]
+				local dx, dz = b.x - a.x, b.z - a.z
+				local diameter = 2 * (14 + 12) -- lateral pack offset + home radius
+				table.insert(reserved, {
+					x = (a.x + b.x) / 2,
+					y = map.originY,
+					z = (a.z + b.z) / 2,
+					w = diameter,
+					h = 1,
+					d = math.sqrt(dx * dx + dz * dz) + diameter,
+					yaw = math.atan2(dx, dz),
+				})
+			end
+		end
+		local rects: { [string]: LegoTerrainRules.Rect2D } = {}
+		for _, r in map.rects do
+			assert.truthy(r.id ~= "" and rects[r.id] == nil, label .. "duplicate " .. r.id)
+			rects[r.id] = r
+			point(r.minX, map.originY, r.minZ)
+			point(r.maxX, map.originY, r.maxZ)
+			assert.truthy(r.minX < r.maxX and r.minZ < r.maxZ, label .. r.id)
+			if r.kind == "Bridge" then
+				table.insert(reserved, {
+					x = (r.minX + r.maxX) / 2,
+					y = map.originY,
+					z = (r.minZ + r.maxZ) / 2,
+					w = r.maxX - r.minX,
+					h = 1,
+					d = r.maxZ - r.minZ,
+					yaw = 0,
+				})
+			end
+		end
+
+		-- Decorative plates are outside the legacy terrain estimator.
+		local patches = Paths.plan(layout, map)
+		assert.truthy(#patches > 0 and #patches <= 72, label .. "patches " .. #patches)
+		for _, p in patches do
+			point(p.x, p.topY, p.z)
+			assert.truthy(p.w > 0 and p.d > 0 and p.w + p.d + math.abs(p.yaw) < math.huge, label .. "patch")
+			if p.role ~= "Patch" then
+				table.insert(reserved, { x = p.x, y = p.topY, z = p.z, w = p.w, h = 1, d = p.d, yaw = p.yaw })
+			end
+		end
+		local name = LegoTerrainRules.resolveBridgePrefabName(biome, row.bridgeStyle)
+		local props: { [string]: boolean } = {}
+		local crossings: { [string]: number } = {}
+		for _, spot in Placements.plan(layout, map, name, patches) do
+			local id, pose = spot.id, spot.pose
+			point(pose.x, pose.y, pose.z)
+			assert.truthy(pose.scale > 0 and pose.scale + math.abs(pose.yaw) < math.huge, label .. id)
+			if spot.kind ~= "Prop" then
+				local r = rects[id]
+				assert.truthy(r and r.kind == "Bridge", label .. id)
+				local alongX = id:match("^Start") or id:match("^Boss")
+				assert.near(pose.yaw, if alongX then math.pi / 2 else 0, 1e-6, label .. id)
+				assert.equal(spot.name, name)
+				-- Multiple spans share a crossing ID. Each must advance along the route.
+				local at = if alongX then pose.x else pose.z
+				assert.truthy(at > (crossings[id] or -math.huge), label .. "duplicate span " .. id)
+				crossings[id] = at
+				if spot.kind == "Landing" then
+					continue
+				end
+			end
+			local boxes = Boxes.worldBoxes(Profiles.get(spot.name), pose)
+			assert.truthy(#boxes > 0 and #boxes <= 3, label .. id .. " boxes")
+			for _, box in boxes do
+				point(box.x, box.y, box.z)
+			end
+			if spot.kind == "Prop" then
+				assert.truthy(id ~= "" and not props[id] and not rects[id], label .. "duplicate " .. id)
+				props[id] = true
+				assert.truthy(Boxes.allowed(boxes, reserved, 2), label .. "reserved " .. id)
+				for _, box in boxes do
+					table.insert(reserved, box)
+				end
+			end
+		end
+		assert.truthy(next(props) ~= nil, label .. "no props")
+		for id, r in rects do
+			if r.kind == "Bridge" then
+				assert.truthy(crossings[id], label .. "missing " .. id)
+			end
+		end
+	end
+
+	t.test("lobby garden and active water have separate budgets", function()
+		local values: { [string]: number } = {}
+		for _, row in readRows("ConstDataSheet.txt") do
+			local n = tonumber(row.Value)
+			if n then
+				values[row.Key] = n
+			end
+		end
+		local plan = Garden.plan({
+			maxPlayers = values.LobbyMaxPlayers,
+			plotCenterDist = values.LobbyPlotCenterDist,
+			plotSideLength = values.LobbyPlotSideLength,
+			plotDepth = values.LobbyPlotDepth,
+			dummyOffset = values.LobbyPlotDummyOffset,
+			dummyLateralOffset = values.LobbyPlotDummyLateralOffset,
+			groundY = 0,
+		}, values.DummyExitOffsetRightStuds)
+		assert.truthy(#plan.patches > 0 and #plan.patches <= 96)
+		checkWater("Lobby")
+	end)
+
 	local function checkFloor(floor: number, originY: number)
 		local row = byFloor[floor]
 		assert.truthy(row, "missing floor " .. tostring(floor))
@@ -459,6 +623,7 @@ return function(t: any)
 		assert.truthy(#full.waterWalls > 0, string.format("floor %d walls", floor))
 		local parts = LegoTerrainRules.estimateDungeonInstanceParts(full)
 		assert.truthy(parts <= 240, string.format("floor %d slot %.0f parts %d", floor, originY, parts))
+		checkPlan(row, layout, full)
 
 		for _, side in { -1, 1 } do
 			local canalX = side * 80

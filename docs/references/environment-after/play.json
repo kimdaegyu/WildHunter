@@ -1,0 +1,362 @@
+{
+  "rounds": [
+    {
+      "flow": 0,
+      "floor": 0,
+      "tiles": 4,
+      "areas": 0,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410
+      },
+      "boxes": 199,
+      "parts": 9112
+    },
+    {
+      "flow": 0,
+      "floor": 1,
+      "tiles": 8,
+      "areas": 1,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410,
+        "WildHunterDungeons": 1329
+      },
+      "boxes": 359,
+      "parts": 10441
+    },
+    {
+      "flow": 0,
+      "floor": 0,
+      "tiles": 4,
+      "areas": 0,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410
+      },
+      "boxes": 199,
+      "parts": 9112
+    },
+    {
+      "flow": 0,
+      "floor": 1,
+      "tiles": 8,
+      "areas": 1,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410,
+        "WildHunterDungeons": 1329
+      },
+      "boxes": 359,
+      "parts": 10441
+    },
+    {
+      "flow": 0,
+      "floor": 0,
+      "tiles": 4,
+      "areas": 0,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410
+      },
+      "boxes": 199,
+      "parts": 9112
+    },
+    {
+      "flow": 0,
+      "floor": 1,
+      "tiles": 8,
+      "areas": 1,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410,
+        "WildHunterDungeons": 1329
+      },
+      "boxes": 359,
+      "parts": 10441
+    },
+    {
+      "flow": 0,
+      "floor": 0,
+      "tiles": 4,
+      "areas": 0,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410
+      },
+      "boxes": 199,
+      "parts": 9112
+    },
+    {
+      "flow": 0,
+      "floor": 1,
+      "tiles": 8,
+      "areas": 1,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410,
+        "WildHunterDungeons": 1329
+      },
+      "boxes": 359,
+      "parts": 10441
+    },
+    {
+      "flow": 0,
+      "floor": 0,
+      "tiles": 4,
+      "areas": 0,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410
+      },
+      "boxes": 199,
+      "parts": 9112
+    },
+    {
+      "flow": 0,
+      "floor": 1,
+      "tiles": 8,
+      "areas": 1,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410,
+        "WildHunterDungeons": 1329
+      },
+      "boxes": 359,
+      "parts": 10441
+    },
+    {
+      "flow": 0,
+      "floor": 0,
+      "tiles": 4,
+      "areas": 0,
+      "roots": {
+        "WildHunterLobby": 1345,
+        "WildHunterLobbyMap": 1263,
+        "WildHunterFieldMobs": 6410
+      },
+      "boxes": 199,
+      "parts": 9112
+    }
+  ],
+  "preload": {
+    "asset": "rbxassetid://112673744194176",
+    "lobbyFetchStatus": "Success",
+    "b1PreloadCallback": "Failure"
+  },
+  "bossCamera": {
+    "position": [
+      0,
+      -436,
+      24
+    ],
+    "lookAt": [
+      0,
+      -500,
+      -48
+    ]
+  },
+  "toggleResult": [
+    {
+      "textures": 0,
+      "reduced": true,
+      "accepted": true
+    },
+    {
+      "textures": 0,
+      "reduced": false,
+      "accepted": true
+    }
+  ],
+  "combat": {
+    "at": "-3.838303804397583, -497.7085876464844, 124.63233947753906",
+    "telegraph": false,
+    "after": {
+      "ArenaDoor_East": false,
+      "ArenaDoor_West": false,
+      "ArenaDoor_South": false
+    },
+    "hp": 0,
+    "first": {
+      "ArenaDoor_East": false,
+      "ArenaDoor_West": false,
+      "ArenaDoor_South": false
+    },
+    "entrance": {
+      "target": "0, 0, 31",
+      "distance": 94.90606689453125,
+      "health": 0,
+      "position": "-3.810553550720215, -496.7720031738281, 125.82953643798828"
+    },
+    "inside": {
+      "target": "0, 0, -33",
+      "distance": 157.94992065429688,
+      "health": 0,
+      "position": "-3.76444411277771, -497.6877746582031, 124.90504455566406"
+    }
+  },
+  "combatServer": {
+    "at": "-6.70740270614624, -499.7246398925781, 121.8585433959961",
+    "telegraph": false,
+    "doors": {
+      "ArenaDoor_East": false,
+      "ArenaDoor_West": false,
+      "ArenaDoor_South": false
+    },
+    "floor": 15
+  },
+  "boss1": {
+    "a": {
+      "target": "0, 0, -36",
+      "distance": 19.08084487915039,
+      "health": 3067,
+      "position": "0, -497.02880859375, -16.91915512084961"
+    },
+    "telegraph": false,
+    "after": {
+      "ArenaDoor_East": false,
+      "ArenaDoor_West": false,
+      "ArenaDoor_South": false
+    },
+    "at": "0, -497.02880859375, -16.91915512084961",
+    "hp": 3067,
+    "before": {
+      "ArenaDoor_East": false,
+      "ArenaDoor_West": false,
+      "ArenaDoor_South": false
+    }
+  },
+  "boss1Server": {
+    "at": "0, -497.029296875, -16.9189453125",
+    "telegraph": false,
+    "doors": {
+      "ArenaDoor_East": false,
+      "ArenaDoor_West": false,
+      "ArenaDoor_South": false
+    },
+    "floor": 1
+  },
+  "attack": {
+    "a": {
+      "target": "0, 0, -68",
+      "distance": 8.59942626953125,
+      "health": 3021,
+      "position": "-8.580697059631348, -497.02880859375, -67.4327621459961"
+    },
+    "telegraph": true,
+    "after": {
+      "ArenaDoor_East": true,
+      "ArenaDoor_West": true,
+      "ArenaDoor_South": true
+    },
+    "hp": 3067,
+    "at": "-8.646332740783691, -497.02880859375, -67.43754577636719"
+  },
+  "attackServer": {
+    "at": "-15.7705078125, -497.029296875, -64.9052734375",
+    "telegraph": false,
+    "doors": {
+      "ArenaDoor_East": true,
+      "ArenaDoor_West": true,
+      "ArenaDoor_South": true
+    },
+    "floor": 1
+  },
+  "gap8": [
+    [
+      97,
+      "CenterLane_2",
+      -500.2200012207031
+    ],
+    [
+      97.9,
+      "CenterLane_2",
+      -500.2200012207031
+    ],
+    [
+      97.99,
+      "CenterLane_2",
+      -500.2200012207031
+    ],
+    [
+      98,
+      "none"
+    ],
+    [
+      98.01,
+      "CenterLane_3",
+      -500.2200012207031
+    ],
+    [
+      98.1,
+      "CenterLane_3",
+      -500.2200012207031
+    ],
+    [
+      99,
+      "CenterLane_3",
+      -500.2200012207031
+    ],
+    [
+      -1,
+      196,
+      "Box_2",
+      "-71.79142761230469, -498, 201.24000549316406"
+    ],
+    [
+      -1,
+      210,
+      "clear"
+    ],
+    [
+      1,
+      196,
+      "Box_2",
+      "71.79142761230469, -498, 201.24000549316406"
+    ],
+    [
+      1,
+      210,
+      "clear"
+    ]
+  ],
+  "walk8": [
+    {
+      "target": "112, 0, 210",
+      "distance": 0.6657791137695312,
+      "health": 3067,
+      "position": "111.33422088623047, -497.0688171386719, 210.00003051757812"
+    },
+    {
+      "target": "65, 0, 210",
+      "distance": 0.7964273691177368,
+      "health": 3012.511474609375,
+      "position": "65.7930679321289, -497.0688171386719, 210.0730743408203"
+    },
+    {
+      "target": "65, 0, 174",
+      "distance": 31.05023193359375,
+      "health": 2799.045166015625,
+      "position": "65.38948059082031, -497.0688171386719, 205.04779052734375"
+    }
+  ],
+  "reset1": {
+    "telegraph": false,
+    "doors": {
+      "ArenaDoor_East": false,
+      "ArenaDoor_West": false,
+      "ArenaDoor_South": false
+    },
+    "position": "-1.2505552149377763e-11, -497.0688171386719, 210"
+  }
+}
