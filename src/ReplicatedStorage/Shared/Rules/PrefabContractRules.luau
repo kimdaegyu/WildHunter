@@ -147,7 +147,9 @@ function PrefabContractRules.expectedManifest(): { ManifestEntry }
 		add("Stage" .. stage .. "/Normal3", "FieldMob")
 	end
 	add("Tutorial/Boss", "Boss")
-	add("Stage1/Boss", "Boss")
+	for stage = 1, 13 do
+		add("Stage" .. stage .. "/Boss", "Boss")
+	end
 	add("Prop_DungeonWarpGate", "Landmark")
 	add("Prop_BossEntranceGate", "Landmark")
 	add("Prop_BossArenaBarrier", "Landmark")

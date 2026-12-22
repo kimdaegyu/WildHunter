@@ -74,7 +74,18 @@ return function(t: any)
 			assert.equal(floorCfg.unlockHunterLv, index)
 			assert.equal(floorCfg.maxPlayers, 4)
 			assert.equal(floorCfg.mobRespawnSec, 0)
-			assert.equal(floorCfg.bossMonsterId, 101)
+			local expectedBossId = if index <= 13 then 100 + index else 101
+			assert.equal(floorCfg.bossMonsterId, expectedBossId)
+			local bossRow = data.monstersById[expectedBossId]
+			assert.truthy(bossRow ~= nil and bossRow.isBoss, "missing boss row " .. tostring(expectedBossId))
+			assert.truthy(
+				#(data.bossPartsByMonsterId[expectedBossId] or {}) >= 1,
+				"missing boss parts " .. tostring(expectedBossId)
+			)
+			assert.truthy(
+				#(data.bossPatternsByMonsterId[expectedBossId] or {}) >= 4,
+				"missing boss patterns " .. tostring(expectedBossId)
+			)
 			assert.equal(floorCfg.bossRespawnSec, 0)
 			assert.equal(floorCfg.nameKey, "Dungeon.Floor" .. tostring(index) .. ".Name")
 			assert.equal(floorCfg.hpMults[1], 1)

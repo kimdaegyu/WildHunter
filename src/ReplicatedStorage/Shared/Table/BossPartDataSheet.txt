@@ -1,3 +1,15 @@
 Id,MonsterId,BreakPartId,HitZone,HitZoneMult,BreakThresholdRatio,BreakRewardItemId,BreakRewardCount,BrokenHitZoneMult,StunMult,KnockdownMult,PartBreakFlinchSec,BreakFxStyle,BreakRewardDrops,TailType,TailColorHex,TailAccentColorHex,TailScale
 1,101,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Round,#CECED3,#FFFFFF,1
 2,100,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Round,#F7BF36,#FFE590,1
+3,102,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,CurlUp,#E36624,#FFF2DF,1
+4,103,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Droop,#777F8A,#25272E,1
+5,104,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,CurlUp,#734730,#391E1E,1
+6,105,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Straight,#347A53,#94BB58,1
+7,106,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Round,#44404F,#75D284,1
+8,107,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Droop,#744129,#291A16,1
+9,108,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,CurlUp,#E98722,#261D1A,1
+10,109,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Droop,#D4A042,#804520,1
+11,110,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Straight,#443E43,#FF6126,1
+12,111,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Round,#863827,#FFA83C,1
+13,112,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Straight,#A32528,#FF9335,1
+14,113,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Round,#E5F4FF,#FFFFFF,1

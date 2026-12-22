@@ -196,6 +196,87 @@ return function(t: any)
 		PenCollisionRules.resolve({ makeBody(0, 0, 1) }, {})
 	end)
 
+	t.test("larger monster pushes past smaller monster without being deflected", function()
+		local big = makeBody(0, 0, 2.0)
+		big.size = 6.0
+		big.order = 5
+		local small = makeBody(1.0, 0, 1.0)
+		small.size = 4.0
+		small.order = 1
+
+		PenCollisionRules.resolve({ big, small }, {})
+
+		assert.near(big.x, 0, 1e-6)
+		assert.near(big.z, 0, 1e-6)
+		assert.near(dist(big.x, big.z, small.x, small.z), pairMinDist(big, small), 1e-6)
+		assert.truthy(small.x > 1.0)
+	end)
+
+	t.test("equal-size monsters give priority to the earlier-created monster", function()
+		local older = makeBody(0, 0, 2.0)
+		older.size = 5.0
+		older.order = 1
+		local newer = makeBody(1.0, 0, 2.0)
+		newer.size = 5.0
+		newer.order = 2
+
+		PenCollisionRules.resolve({ older, newer }, {})
+
+		assert.near(older.x, 0, 1e-6)
+		assert.near(older.z, 0, 1e-6)
+		assert.near(dist(older.x, older.z, newer.x, newer.z), pairMinDist(older, newer), 1e-6)
+		assert.truthy(newer.x > 1.0)
+	end)
+
+	t.test("smooth per-frame yielding lets a moving dominant monster slide past without jitter", function()
+		local dominant = makeBody(0, 0, 2.0)
+		dominant.size = 6.0
+		dominant.order = 1
+		dominant.dirX = 0
+		dominant.dirZ = 1
+		dominant.moving = true
+
+		local yielding = makeBody(0.05, 2.5, 1.5)
+		yielding.size = 4.0
+		yielding.order = 2
+
+		local dt = 1 / 60
+		local prevDist = dist(dominant.x, dominant.z, yielding.x, yielding.z)
+		local lateralShift = 0
+		for _ = 1, 60 do
+			dominant.z += 4.0 * dt
+			local beforeX = yielding.x
+			PenCollisionRules.resolveSmooth({ dominant, yielding }, {}, dt)
+			lateralShift += math.abs(yielding.x - beforeX)
+			-- Dominant monster keeps straight line untouched.
+			assert.near(dominant.x, 0, 1e-6)
+			-- Yielding step per frame is bounded (no sudden teleport pop).
+			assert.truthy(math.abs(yielding.x - beforeX) <= PenCollisionRules.MAX_SMOOTH_SPEED * dt + 1e-5)
+		end
+		-- Yielding monster glided sideways out of the lane while dominant passed cleanly.
+		assert.truthy(lateralShift > 0.5)
+		assert.truthy(dominant.z > yielding.z)
+		assert.truthy(prevDist > 0)
+	end)
+
+	t.test("steerTarget routes lower-priority walkers around higher-priority monsters only", function()
+		local big = makeBody(0, 5, 2.0)
+		big.size = 6.0
+		big.order = 1
+		local small = makeBody(0, 0, 1.5)
+		small.size = 4.0
+		small.order = 2
+
+		-- Small walking straight through big gets steered laterally around big.
+		local sx, _ = PenCollisionRules.steerTarget(2, { big, small }, {}, 0, 12)
+		assert.truthy(math.abs(sx) > 1.5)
+
+		-- Big walking straight through small keeps its direct target.
+		local bx, bz = PenCollisionRules.steerTarget(1, { big, small }, {}, 0, -5)
+		assert.near(bx, 0, 1e-6)
+		assert.near(bz, -5, 1e-6)
+	end)
+
 	t.test("rules module stays pure Luau with strict mode and no Roblox globals", function()
 		local source = fs.readFile("src/ReplicatedStorage/Shared/Rules/PenCollisionRules.luau") :: string
 		assert.equal(string.sub(source, 1, 9), "--!strict")

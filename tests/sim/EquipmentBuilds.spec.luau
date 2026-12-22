@@ -499,7 +499,9 @@ return function(t: any)
 
 		local dropWeights = {}
 		for _, accessory in data.accessories do
-			table.insert(dropWeights, { id = accessory.id, weight = accessory.dropWeight })
+			if accessory.sourceBossId == 101 then
+				table.insert(dropWeights, { id = accessory.id, weight = accessory.dropWeight })
+			end
 		end
 		local samples = {}
 		for _, plan in ACCESSORY_PLAN do

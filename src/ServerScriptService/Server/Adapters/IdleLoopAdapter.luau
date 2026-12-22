@@ -18,6 +18,7 @@ local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules
 local HunterLevelRules = require(ReplicatedStorage.Shared.Rules.HunterLevelRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
+local PenWorkoutRules = require(ReplicatedStorage.Shared.Rules.PenWorkoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
@@ -87,6 +88,7 @@ local loopAlive = false
 local sessions: { [number]: Session } = {}
 local autoMasteryReadyAt: { [number]: number } = {}
 local lobbySpawnSeq: { [number]: number } = {}
+local companionSpawnOrder = 0
 local equipmentRuntime: any = nil
 
 local function loadEquipmentAdapter(): any
@@ -1250,10 +1252,20 @@ local function cagePadCFrame(plot: Model, slotNumber: number): CFrame
 	return plot:GetPivot() * CFrame.new((slotNumber - 2.5) * 4, 0, 4)
 end
 
-local function companionSpreadCFrame(plot: Model, index: number): CFrame
-	local column = (index - 1) % 4
-	local row = math.floor((index - 1) / 4)
-	return plot:GetPivot() * CFrame.new(-6 + column * 4, COMPANION_BASE_HEIGHT, 8 + row * 3.5)
+local function readPlotDim(plot: Model, name: string, fallback: number): number
+	local attr = plot:GetAttribute(name)
+	if type(attr) == "number" and attr == attr and attr > 0 and attr < math.huge then
+		return attr
+	end
+	return fallback
+end
+
+local function companionSpreadCFrame(plot: Model, index: number, totalCount: number?): CFrame
+	local side = readPlotDim(plot, "PlotSideLength", 50)
+	local depth = readPlotDim(plot, "PlotDepth", 130)
+	local track = PenWorkoutRules.buildPatrolTrack(side, depth)
+	local x, z, yaw = PenWorkoutRules.spawnPointOnTrack(track, index, totalCount or 1)
+	return plot:GetPivot() * CFrame.new(x, COMPANION_BASE_HEIGHT, z) * CFrame.Angles(0, yaw, 0)
 end
 
 local function clampCFrameToPen(plot: Model, cf: CFrame): CFrame
@@ -1366,7 +1378,8 @@ refreshVisuals = function(session: Session, now: number)
 		LobbyWhiteboxAdapter.setPlotPenTier(
 			slotIndex,
 			penLevel,
-			if levelCfg ~= nil then levelCfg.penPrefabName else nil
+			if levelCfg ~= nil then levelCfg.penPrefabName else nil,
+			if levelCfg ~= nil then levelCfg.penSlots else nil
 		)
 		session.appliedPenLevel = penLevel
 	end
@@ -1484,19 +1497,21 @@ refreshVisuals = function(session: Session, now: number)
 				)
 			end
 		else
-			local spawnCf = companionSpreadCFrame(plot, index)
+			local spawnCf = companionSpreadCFrame(plot, index, #session.profile.penMonsters)
 			local isNewHatch = spawnUid ~= nil and spawnSlot ~= nil and monster.uid == spawnUid
 			if isNewHatch then
 				local pad = findNamed(plot, "EggSlot_" .. tostring(spawnSlot))
 				if pad ~= nil and pad:IsA("BasePart") then
 					spawnCf = pad.CFrame + Vector3.new(0, COMPANION_BASE_HEIGHT, 0)
 				else
-					spawnCf = companionSpreadCFrame(plot, spawnSlot :: number)
+					spawnCf = companionSpreadCFrame(plot, spawnSlot :: number, #session.profile.penMonsters)
 				end
 			end
 			spawnCf = clampCFrameToPen(plot, spawnCf)
 			local color = gradeColors[monster.gradeId] or DEFAULT_COLOR
 			local token = makeTokenPart("Companion", color, Vector3.new(2.3, 2.3, 2.3), spawnCf)
+			companionSpawnOrder += 1
+			token:SetAttribute("SpawnOrder", companionSpawnOrder)
 			token:SetAttribute("CompanionUid", monster.uid)
 			token:SetAttribute("MonsterId", monster.monsterId)
 			token:SetAttribute("GradeId", monster.gradeId)

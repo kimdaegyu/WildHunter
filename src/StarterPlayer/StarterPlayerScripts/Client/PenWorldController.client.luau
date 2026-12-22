@@ -18,6 +18,7 @@ local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
+local PenWorkoutRules = require(ReplicatedStorage.Shared.Rules.PenWorkoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local CageHatchCutsceneDriver = require(script.Parent.Systems.CageHatchCutsceneDriver)
@@ -67,6 +68,7 @@ type Companion = {
 	cutsceneHold: boolean,
 	cutscenePosing: boolean,
 	legacyPoofPlayed: boolean,
+	spawnSeq: number,
 }
 type CageWatch = {
 	model: Model,
@@ -164,6 +166,7 @@ end
 fx.Parent = Workspace
 
 local activePopups = 0
+local nextCompanionSpawnSeq = 0
 local popupAge = 0
 local goldTickAccum = 0
 local cageTimerAccum = 0
@@ -1096,6 +1099,7 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 	if not child:IsA("BasePart") or child.Parent ~= dynamic or plot.companions[child] ~= nil then
 		return
 	end
+	nextCompanionSpawnSeq += 1
 	local companion: Companion = {
 		uid = nil,
 		agent = nil,
@@ -1115,6 +1119,7 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		cutsceneHold = false,
 		cutscenePosing = false,
 		legacyPoofPlayed = false,
+		spawnSeq = nextCompanionSpawnSeq,
 	}
 	plot.companions[child] = companion
 	local function readUid()
@@ -1975,7 +1980,14 @@ end
 
 local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: number)
 	local now = workspace:GetServerTimeNow()
-	local gym = Gym.prepare(plot, pivot, now, WALL_CLEARANCE)
+	local prevPosByPart: { [BasePart]: { x: number, z: number } } = {}
+	for part, companion in plot.companions do
+		local agent = companion.agent
+		if agent ~= nil then
+			prevPosByPart[part] = { x = agent.x, z = agent.z }
+		end
+	end
+	local gym = Gym.prepare(plot, pivot, now, dt, WALL_CLEARANCE)
 	for part, companion in plot.companions do
 		if part.Name == "CaptureCage" then
 			continue
@@ -2060,7 +2072,11 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 			if Gym.animate(gym, part, visual, zone, now) then
 				continue
 			end
-			local moving = nextAgent.state == "Walk"
+			local prev = prevPosByPart[part]
+			local movedDist = if prev ~= nil
+				then math.sqrt((nextAgent.x - prev.x) ^ 2 + (nextAgent.z - prev.z) ^ 2)
+				else 0
+			local moving = PenWorkoutRules.isVisuallyMoving(nextAgent.state, movedDist, dt)
 			local clips =
 				AnimationContractRules.resolvePenCompanionClips(companion.prefabName, companion.isBoss, moving)
 			local played = false

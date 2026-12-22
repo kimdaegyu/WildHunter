@@ -133,7 +133,7 @@ return function(t: any)
 			assert.equal(data.armorSetsById[2].set4Stat, "DamagePct")
 			assert.equal(data.armorSetsById[2].set4Value, 0.25)
 
-			assert.equal(#data.accessoryTemplates, 8)
+			assert.equal(#data.accessoryTemplates, 44)
 			assert.equal(data.accessoryTemplates[1].id, 3001)
 			assert.equal(data.accessoryTemplates[6].id, 3006)
 			assert.equal(data.accessoryTemplates[7].id, 3007)
@@ -167,7 +167,16 @@ return function(t: any)
 			assert.near(data.accessoriesById[3006].fixedBaseOverrides.AttackPower, 44 / 1.5, 1e-9)
 			assert.equal(data.accessoriesById[3007].baseAttackPower, 0)
 			assert.equal(data.accessoriesById[3007].fixedBaseOverrides, nil)
-			assert.equal(countMap(data.accessoriesById), 8)
+			assert.equal(countMap(data.accessoriesById), 44)
+			for bossId = 102, 113 do
+				local matched = 0
+				for _, acc in data.accessoryTemplates do
+					if acc.sourceBossId == bossId and not acc.isShopOnly and acc.dropWeight > 0 then
+						matched += 1
+					end
+				end
+				assert.equal(matched, 3, "boss " .. tostring(bossId) .. " accessories")
+			end
 
 			assert.equal(#data.skillNodeList, 13)
 			assert.equal(data.skillNodeList[1].id, 2)
@@ -459,7 +468,7 @@ return function(t: any)
 		assert.equal(countMap(data.armorSetsById), 2)
 		assert.equal(data.accessoriesById[9006], nil)
 		assert.equal(data.accessoriesById[9007], nil)
-		assert.equal(#data.accessoryTemplates, 8)
+		assert.equal(#data.accessoryTemplates, 44)
 		assert.equal(data.skillNodesById[90], nil)
 		assert.equal(data.skillNodesById[91], nil)
 		assert.equal(data.skillNodesById[21], nil)

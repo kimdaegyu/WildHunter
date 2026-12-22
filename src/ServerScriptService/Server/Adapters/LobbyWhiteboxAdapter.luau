@@ -14,6 +14,7 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
 local LegoTerrainRules = require(ReplicatedStorage.Shared.Rules.LegoTerrainRules)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
+local PenWorkoutRules = require(ReplicatedStorage.Shared.Rules.PenWorkoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
@@ -1357,11 +1358,42 @@ local function applySignboard3DFrame(plot: Model, signName: string, level: numbe
 	setPlotInteractiveVisualsVisible(plot, plotIsOccupied(plot))
 end
 
-function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number, explicitPrefabName: string?)
+local function isFiniteNumber(value: any): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function lookupPenSlots(penLevel: number): number
+	for _, row in TableData.rows("FacilityUpgradeDataSheet") do
+		if row.FacilityType == "Pen" and tonumber(row.Level) == penLevel then
+			local slots = tonumber(row.PenSlots)
+			if slots ~= nil and isFiniteNumber(slots) then
+				return slots
+			end
+		end
+	end
+	return 4
+end
+
+local function resolvePenSlots(penLevel: number, penSlots: number?): number
+	if isFiniteNumber(penSlots) and (penSlots :: number) >= 0 then
+		return penSlots :: number
+	end
+	return lookupPenSlots(penLevel)
+end
+
+function LobbyWhiteboxAdapter.setPlotPenTier(
+	slotIndex: number,
+	penLevel: number,
+	explicitPrefabName: string?,
+	penSlots: number?
+)
 	local plot = plotsBySlot[slotIndex]
 	if plot == nil then
 		return
 	end
+
+	local slots = resolvePenSlots(penLevel, penSlots)
+	plot:SetAttribute("PenSlots", math.floor(slots))
 
 	local visual = PenWorldRules.resolvePenTier(penLevel, explicitPrefabName)
 	local current = plot:FindFirstChild(FENCE_ASSEMBLY_NAME)
@@ -1718,11 +1750,25 @@ local function placePlot(
 			end
 		end
 		-- Local +X is viewer-left when looking from the door into the pen.
-		for index, fraction in { -0.33, -0.11, 0.11, 0.33 } do
-			addAttachment(ground, "PenWorkout_Dumbbell" .. index, Vector3.new(side * 0.29, top, depth * fraction))
+		for _, child in ground:GetChildren() do
+			local name = child.Name
+			if
+				string.sub(name, 1, 19) == "PenWorkout_Dumbbell"
+				or string.sub(name, 1, 16) == "PenWorkout_Squat"
+				or string.sub(name, 1, 18) == "PenWorkout_Station"
+			then
+				child:Destroy()
+			end
 		end
-		for index, fraction in { -0.225, 0, 0.225 } do
-			addAttachment(ground, "PenWorkout_Squat" .. index, Vector3.new(-side * 0.13, top, depth * fraction))
+		for _, station in PenWorkoutRules.buildStations(side, depth) do
+			local attachmentName = "PenWorkout_Station" .. tostring(station.id)
+			addAttachment(ground, attachmentName, Vector3.new(station.x, top, station.z))
+			local attachment = ground:FindFirstChild(attachmentName)
+			if attachment ~= nil then
+				attachment:SetAttribute("StationId", station.id)
+				attachment:SetAttribute("StationKind", station.kind)
+				attachment:SetAttribute("StationYaw", station.yaw)
+			end
 		end
 		local anchor = ground:FindFirstChild("DummyAnchor")
 		if anchor ~= nil and anchor:IsA("Attachment") then

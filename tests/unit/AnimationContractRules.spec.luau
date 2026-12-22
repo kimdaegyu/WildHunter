@@ -37,7 +37,7 @@ return function(t: any)
 			assert.truthy(manifest[row.AnimClipName], "weapon clip " .. row.AnimClipName)
 		end
 		local patternRows = readRows("BossPatternDataSheet.txt")
-		assert.equal(#patternRows, 8)
+		assert.equal(#patternRows, 56)
 		for _, row in ipairs(patternRows) do
 			assert.truthy(manifest[row.AnimClipName], "boss clip " .. row.AnimClipName)
 		end

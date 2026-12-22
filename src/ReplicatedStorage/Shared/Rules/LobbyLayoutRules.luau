@@ -66,7 +66,7 @@ local function wholeCount(value: number): number
 end
 
 -- Local +X is viewer-left from the plaza. Local -Z is the gate (toward the origin).
--- Cage pads hug the inner right wall in one line from the entrance (-Z) to the back (+Z).
+-- Cage pads pack tightly along the inner -X wall from the entrance (-Z).
 local function eggLocalOffsets(width: number, depth: number, count: number): { Vec2 }
 	local slots = wholeCount(count)
 	if slots < 1 then
@@ -78,9 +78,11 @@ local function eggLocalOffsets(width: number, depth: number, count: number): { V
 			{ x = x, z = 0 },
 		}
 	end
-	local startZ = -(depth / 2) + 8
-	local endZ = startZ + math.min(depth, 100) - 16
-	local step = (endZ - startZ) / (slots - 1)
+	local marginZ = 6
+	local startZ = -(depth / 2) + marginZ
+	local maxSpan = math.max(0, depth - marginZ * 2)
+	local desiredPitch = 5.2
+	local step = math.min(desiredPitch, maxSpan / (slots - 1))
 	local offsets: { Vec2 } = {}
 	for index = 0, slots - 1 do
 		table.insert(offsets, {

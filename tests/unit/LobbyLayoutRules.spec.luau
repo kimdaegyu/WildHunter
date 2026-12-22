@@ -59,8 +59,10 @@ return function(t: any)
 				unique += 1
 			end
 			assert.equal(unique, 8)
-			assert.near(plot.eggLocalOffsets[1].z, -14)
-			assert.near(plot.eggLocalOffsets[8].z, 14)
+			assert.near(plot.eggLocalOffsets[1].z, -16)
+			assert.near(plot.eggLocalOffsets[8].z, 16)
+			assert.near(plot.eggLocalOffsets[2].z - plot.eggLocalOffsets[1].z, 32 / 7)
+			assert.truthy(math.abs(plot.eggLocalOffsets[8].z) < plot.penInnerHalfDepth)
 		end
 
 		local raised = LobbyLayoutRules.computeAllPlots({
@@ -93,7 +95,7 @@ return function(t: any)
 		assert.falsy(LobbyLayoutRules.checkPlotsNonOverlapping({ plots[1], plots[1] }, 50, 100))
 		assert.falsy(LobbyLayoutRules.checkPlotsNonOverlapping(plots, 50, 0 / 0))
 
-		local expectedZ = { -42, -30, -18, -6, 6, 18, 30, 42 }
+		local expectedZ = { -44, -38.8, -33.6, -28.4, -23.2, -18.0, -12.8, -7.6 }
 		for _, plot in plots do
 			assert.equal(plot.penInnerHalfSize, 22)
 			assert.equal(plot.penInnerHalfWidth, 22)
@@ -134,6 +136,28 @@ return function(t: any)
 		assert.near(spawn.position.z, -4)
 		assert.near(spawn.lookTarget.x, 105)
 		assert.near(spawn.lookTarget.z, 0)
+	end)
+
+	t.test("packs 8 cages tightly along the -X wall of a 50x130 pen", function()
+		local plots = LobbyLayoutRules.computeAllPlots({
+			maxPlayers = 12,
+			plotCenterDist = 155,
+			plotSideLength = 50,
+			plotDepth = 130,
+			dummyOffset = 59,
+			eggSlotCount = 8,
+		})
+		local expectedZ = { -59.0, -53.8, -48.6, -43.4, -38.2, -33.0, -27.8, -22.6 }
+		for _, plot in plots do
+			assert.equal(#plot.eggLocalOffsets, 8)
+			assert.equal(plot.penInnerHalfDepth, 62)
+			for index, offset in plot.eggLocalOffsets do
+				assert.near(offset.x, -20.5)
+				assert.near(offset.z, expectedZ[index])
+			end
+			assert.near(plot.eggLocalOffsets[8].z + 2, -20.6)
+			assert.truthy(plot.eggLocalOffsets[8].z + 2 < 64)
+		end
 	end)
 
 	t.test("rejects overlapping plots and a duplicated center", function()

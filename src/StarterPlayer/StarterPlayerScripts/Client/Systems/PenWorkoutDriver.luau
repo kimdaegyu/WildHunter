@@ -7,8 +7,66 @@ local Pen = require(RS.Shared.Rules.PenWorldRules)
 local Grip = require(script.Parent.BossCutsceneDriver)
 local Sound = require(script.Parent.SoundManager)
 local Gym = {}
+local ENABLE_COMPANION_COLLISION = true
 local plots: { [Model]: any } = {}
 local active: { [Model]: any } = {}
+
+type SquatRest = {
+	axes: { [string]: Vector3 },
+	hipRight: Vector3,
+	hipUp: Vector3,
+	hipBack: Vector3,
+	aL: Rules.Vec3,
+	bL: Rules.Vec3,
+	aR: Rules.Vec3?,
+	bR: Rules.Vec3?,
+}
+
+local function toRuleVec3(v: Vector3): Rules.Vec3
+	return { x = v.X, y = v.Y, z = v.Z }
+end
+
+local function isFiniteNumber(value: any): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function slimCollisionRadius(bodyRadius: number, isBoss: boolean): number
+	local cap = if isBoss then Rules.BOSS_COLLISION_RADIUS else Rules.MOB_COLLISION_RADIUS
+	local safeRadius = if isFiniteNumber(bodyRadius) then bodyRadius else 0.5
+	return math.min(math.max(0.5, safeRadius * 0.45), cap)
+end
+
+local function readPlotDim(plot: any, name: string, fallback: number): number
+	local attr = plot.model and plot.model:GetAttribute(name)
+	if isFiniteNumber(attr) and attr > 0 then
+		return attr
+	end
+	return fallback
+end
+
+local function setPairHidden(pair: any, hidden: boolean)
+	if type(pair) ~= "table" then
+		return
+	end
+	for _, prop in pair do
+		if prop.Parent then
+			for _, p in prop:GetDescendants() do
+				if p:IsA("BasePart") then
+					p.LocalTransparencyModifier = if hidden then 1 else 0
+				end
+			end
+		end
+	end
+end
+
+local function destroyPair(pair: any)
+	if type(pair) ~= "table" then
+		return
+	end
+	for _, prop in pair do
+		prop:Destroy()
+	end
+end
 
 function Gym.release(visual: Model)
 	local state = active[visual]
@@ -19,15 +77,7 @@ function Gym.release(visual: Model)
 	for _, part in state.weights do
 		part:Destroy()
 	end
-	for _, prop in state.ground do
-		if prop.Parent then
-			for _, p in prop:GetDescendants() do
-				if p:IsA("BasePart") then
-					p.LocalTransparencyModifier = 0
-				end
-			end
-		end
-	end
+	setPairHidden(state.ground, false)
 	for _, bone in state.bones do
 		bone.Transform = CFrame.identity
 	end
@@ -47,75 +97,111 @@ function Gym.clear(plot: any)
 	end
 end
 
+local function hideHeldGround()
+	for _, held in active do
+		if held.ground ~= nil then
+			setPairHidden(held.ground, true)
+		end
+	end
+end
+
+local function syncUnlockedEquipment(state: any, plot: any, pivot: CFrame)
+	local unlockedCount = Rules.unlockedStationCount(plot.model:GetAttribute("PenSlots") or 4)
+	if state.unlockedCount == unlockedCount then
+		hideHeldGround()
+		return
+	end
+	state.unlockedCount = unlockedCount
+	local template = RS:FindFirstChild("PenDumbbell")
+	for id = 1, Rules.MAX_STATIONS do
+		local zone = state.zones[id]
+		local wantsDumbbell = zone ~= nil and zone.kind == "Dumbbell" and id <= unlockedCount
+		if wantsDumbbell then
+			if state.ground[id] == nil and template ~= nil and template:IsA("Model") then
+				local pair = {}
+				for _, sideOffset in { -1, 1 } do
+					local prop = template:Clone()
+					prop:PivotTo(
+						pivot * CFrame.new(zone.x, 0.76, zone.z + sideOffset * 2.4) * CFrame.Angles(0, zone.yaw, 0)
+					)
+					prop.Parent = state.folder
+					table.insert(pair, prop)
+				end
+				state.ground[id] = pair
+			end
+		elseif state.ground[id] ~= nil then
+			destroyPair(state.ground[id])
+			state.ground[id] = nil
+		end
+	end
+	hideHeldGround()
+end
+
 local function build(plot: any, pivot: CFrame): any
 	local template = RS:FindFirstChild("PenDumbbell")
 	if not template or not template:IsA("Model") then
 		return nil
 	end
 	local zones = {}
-	for i = 1, 7 do
-		local key = if i <= 4 then "PenWorkout_Dumbbell" .. i else "PenWorkout_Squat" .. (i - 4)
-		local anchor = plot.ground:FindFirstChild(key)
+	for i = 1, Rules.MAX_STATIONS do
+		local anchor = plot.ground:FindFirstChild("PenWorkout_Station" .. i)
 		if not anchor or not anchor:IsA("Attachment") then
 			return nil
 		end
 		local p = pivot:PointToObjectSpace(anchor.WorldPosition)
-		zones[i] = { x = p.X, z = p.Z, radius = 5.0 }
+		local kindAttr = anchor:GetAttribute("StationKind")
+		local yawAttr = anchor:GetAttribute("StationYaw")
+		local kind = if kindAttr == "Dumbbell" or kindAttr == "Squat" then kindAttr else Rules.stationKind(i)
+		local yaw = if isFiniteNumber(yawAttr) then yawAttr else 0
+		local row = if kind == "Squat" then "Center" elseif p.X >= 0 then "Top" else "Bottom"
+		zones[i] = {
+			id = i,
+			kind = kind,
+			row = row,
+			x = p.X,
+			z = p.Z,
+			yaw = yaw,
+			radius = Rules.STATION_RADIUS,
+		}
 	end
 	local folder = Instance.new("Folder")
 	folder.Name = "GymEquipment"
 	folder.Parent = plot.model
-	local ground = {}
-	for i = 1, 4 do
-		local pair = {}
-		for _, side in { -1, 1 } do
-			local prop = template:Clone()
-			prop:PivotTo(
-				pivot * CFrame.new(zones[i].x, 0.76, zones[i].z + side * 2.4) * CFrame.Angles(0, math.pi / 2, 0)
-			)
-			prop.Parent = folder
-			table.insert(pair, prop)
-		end
-		ground[i] = pair
-	end
-	local state = { folder = folder, ground = ground, zones = zones, nextSolve = 0, base = plot.ground }
+	local side = readPlotDim(plot, "PlotSideLength", 50)
+	local depth = readPlotDim(plot, "PlotDepth", 130)
+	local state = {
+		folder = folder,
+		ground = {},
+		zones = zones,
+		track = Rules.buildPatrolTrack(side, depth),
+		laneTracks = {},
+		base = plot.ground,
+		bodies = {},
+		indexByPart = {},
+		isBossByPart = {},
+		activeZones = {},
+		unlockedCount = nil,
+		arrivedByPart = {},
+		seenPart = {},
+	}
 	plots[plot.model] = state
+	syncUnlockedEquipment(state, plot, pivot)
 	return state
 end
 
--- Project a destination out of a blocked circle, and steer around obstacles on approach.
-local function steer(agent: any, zones: any, own: number?, radius: number)
-	local tx, tz = agent.targetX, agent.targetZ
-	local nearest = math.huge
-	local outX, outZ = tx, tz
-	for i, z in zones do
-		if i == own then
-			continue
-		end
-		local dx, dz = z.x - agent.x, z.z - agent.z
-		local vx, vz = tx - agent.x, tz - agent.z
-		local len = math.sqrt(vx * vx + vz * vz)
-		if len < 0.01 then
-			break
-		end
-		local along = (dx * vx + dz * vz) / len
-		local cross = (dx * vz - dz * vx) / len
-		local gap = z.radius + radius * 0.75 + 0.6
-		if along > 0 and along <= len + gap and math.abs(cross) < gap and along < nearest then
-			nearest = along
-			-- Prefer the central aisle between columns for vertical routes.
-			local side = if cross >= 0 then 1 else -1
-			if math.abs(vz) > math.abs(vx) then
-				side = if (z.x - 4) * vz > 0 then 1 else -1
-			end
-			outX = z.x - side * vz / len * gap
-			outZ = z.z + side * vx / len * gap
-		end
+local function readSpawnOrder(part: BasePart, comp: any): number
+	local attr = part:GetAttribute("SpawnOrder")
+	if type(attr) == "number" and attr == attr and attr > -math.huge and attr < math.huge then
+		return attr
 	end
-	return outX, outZ
+	local seq = comp.spawnSeq
+	if type(seq) == "number" and seq == seq and seq > -math.huge and seq < math.huge then
+		return seq
+	end
+	return math.huge
 end
 
-function Gym.prepare(plot: any, pivot: CFrame, now: number, clearance: number): any
+function Gym.prepare(plot: any, pivot: CFrame, now: number, dt: number, clearance: number): any
 	local state = plots[plot.model]
 	if state and (state.base ~= plot.ground or not state.folder.Parent) then
 		Gym.clear(plot)
@@ -124,55 +210,188 @@ function Gym.prepare(plot: any, pivot: CFrame, now: number, clearance: number): 
 	if not state then
 		state = build(plot, pivot)
 	end
-	if not state or now < state.nextSolve then
-		return state
+	if not state then
+		return nil
 	end
-	state.nextSolve = now + 0.1
-	local bodies = {}
-	local agents = {}
+
+	syncUnlockedEquipment(state, plot, pivot)
+
+	if state.arrivedByPart == nil then
+		state.arrivedByPart = {}
+	end
+	if state.seenPart == nil then
+		state.seenPart = {}
+	end
+	for part in state.arrivedByPart do
+		if plot.companions[part] == nil then
+			state.arrivedByPart[part] = nil
+		end
+	end
+	for part in state.seenPart do
+		if plot.companions[part] == nil then
+			state.seenPart[part] = nil
+		end
+	end
+
+	local entries: { { part: BasePart, comp: any, order: number, uid: string } } = {}
 	for part, c in plot.companions do
 		local agent = c.agent
 		if not agent or c.cutsceneHold or c.hatchPopElapsed then
 			continue
 		end
-		local zone = part:GetAttribute("GymPoint")
-		local fixed = zone
-			and now >= (part:GetAttribute("GymStart") or math.huge)
-			and now < (part:GetAttribute("GymEnd") or 0)
-		local b = Pen.computeAgentRoamBounds(plot.rawBoundsMin, plot.rawBoundsMax, c.bodyRadius, clearance)
-		local radius = math.min(c.bodyRadius, if c.isBoss then 6.4 else 3.5)
-		if fixed then
-			agent.x = state.zones[zone].x
-			agent.z = state.zones[zone].z
+		local gymStart = part:GetAttribute("GymStart")
+		if state.arrivedByPart[part] ~= nil and state.arrivedByPart[part] ~= gymStart then
+			state.arrivedByPart[part] = nil
 		end
-		table.insert(bodies, {
+		table.insert(entries, {
+			part = part,
+			comp = c,
+			order = readSpawnOrder(part, c),
+			uid = tostring(c.uid or ""),
+		})
+	end
+	table.sort(entries, function(a, b)
+		if a.order ~= b.order then
+			return a.order < b.order
+		end
+		return a.uid < b.uid
+	end)
+
+	local unlockedCount = state.unlockedCount or 0
+	local occupiedSquats: { [number]: boolean } = {}
+	local bodies: { Collision.Body } = {}
+	local agents = {}
+	local indexByPart: { [BasePart]: number } = {}
+	local isBossByPart: { [BasePart]: boolean } = {}
+	for i, entry in entries do
+		local part = entry.part
+		local c = entry.comp
+		local agent = c.agent
+		local zone = part:GetAttribute("GymPoint")
+		local zoneId = if isFiniteNumber(zone) then zone else nil
+		local gymStart = part:GetAttribute("GymStart")
+		local gymEnd = part:GetAttribute("GymEnd") or 0
+		local fixed = zoneId ~= nil
+			and isFiniteNumber(gymStart)
+			and now < gymEnd
+			and state.arrivedByPart[part] == gymStart
+		local b = Pen.computeAgentRoamBounds(plot.rawBoundsMin, plot.rawBoundsMax, c.bodyRadius, clearance)
+		local radius = slimCollisionRadius(c.bodyRadius, c.isBoss == true)
+		if fixed and zoneId ~= nil and state.zones[zoneId] then
+			agent.x = state.zones[zoneId].x
+			agent.z = state.zones[zoneId].z
+			if state.zones[zoneId].kind == "Squat" then
+				occupiedSquats[zoneId] = true
+			end
+		end
+		local allowOwnZone = fixed == true
+		if not allowOwnZone and zoneId ~= nil and state.zones[zoneId] ~= nil and state.track ~= nil then
+			local _, _, _, directEntry =
+				Rules.approachStep(state.track, state.zones[zoneId], agent.x, agent.z, Rules.PATROL_LOOKAHEAD)
+			allowOwnZone = directEntry
+		end
+		local dirX = 0
+		local dirZ = 0
+		local moving = not fixed and agent.state == "Walk"
+		if moving then
+			local vx = agent.targetX - agent.x
+			local vz = agent.targetZ - agent.z
+			local vLen = math.sqrt(vx * vx + vz * vz)
+			if vLen > 1e-4 then
+				dirX = vx / vLen
+				dirZ = vz / vLen
+			end
+		end
+		bodies[i] = {
 			x = agent.x,
 			z = agent.z,
 			radius = radius,
+			size = c.bodyRadius,
+			order = entry.order,
 			fixed = fixed == true,
 			minX = b.minX,
 			maxX = b.maxX,
 			minZ = b.minZ,
 			maxZ = b.maxZ,
-			zone = zone,
-		})
-		table.insert(agents, agent)
-		if not zone and agent.state == "Walk" then
-			for _, z in state.zones do
-				if (agent.targetX - z.x) ^ 2 + (agent.targetZ - z.z) ^ 2 < (radius * 0.75 + z.radius) ^ 2 then
-					agent.state = "Idle"
-					agent.waitRemaining = 0.1
-					break
-				end
+			zone = if allowOwnZone then zoneId else nil,
+			dirX = dirX,
+			dirZ = dirZ,
+			moving = moving,
+		}
+		agents[i] = agent
+		indexByPart[part] = i
+		isBossByPart[part] = c.isBoss == true
+	end
+
+	local activeZones: { [number]: Collision.Zone } = {}
+	for id = 1, Rules.MAX_STATIONS do
+		local zone = state.zones[id]
+		if
+			zone ~= nil
+			and ((zone.kind == "Dumbbell" and id <= unlockedCount) or (zone.kind == "Squat" and occupiedSquats[id]))
+		then
+			activeZones[id] = { x = zone.x, z = zone.z, radius = zone.radius }
+		end
+	end
+
+	if ENABLE_COMPANION_COLLISION then
+		Collision.resolveSmooth(bodies, activeZones, dt)
+		for i, b in bodies do
+			agents[i].x = b.x
+			agents[i].z = b.z
+		end
+	end
+	state.bodies = bodies
+	state.indexByPart = indexByPart
+	state.isBossByPart = isBossByPart
+	state.activeZones = activeZones
+	return state
+end
+
+local function steerAndStep(
+	state: any,
+	part: BasePart,
+	agent: any,
+	bounds: any,
+	dt: number,
+	rng: () -> number,
+	cfg: any,
+	radius: number,
+	own: number?,
+	isBoss: boolean?
+): any
+	local tx, tz = agent.targetX, agent.targetZ
+	local walking = agent.state == "Walk"
+	if ENABLE_COMPANION_COLLISION then
+		local zones = if state then state.activeZones or state.zones else nil
+		if state and walking and zones then
+			local selfIndex = state.indexByPart and state.indexByPart[part]
+			if selfIndex ~= nil and state.bodies then
+				agent.targetX, agent.targetZ =
+					Collision.steerTarget(selfIndex, state.bodies, zones, agent.targetX, agent.targetZ)
+			else
+				local tempBody: Collision.Body = {
+					x = agent.x,
+					z = agent.z,
+					radius = slimCollisionRadius(radius, isBoss == true),
+					fixed = false,
+					minX = bounds.minX,
+					maxX = bounds.maxX,
+					minZ = bounds.minZ,
+					maxZ = bounds.maxZ,
+					zone = own,
+				}
+				agent.targetX, agent.targetZ =
+					Collision.steerTarget(1, { tempBody }, zones, agent.targetX, agent.targetZ)
 			end
 		end
 	end
-	Collision.resolve(bodies, state.zones)
-	for i, b in bodies do
-		agents[i].x = b.x
-		agents[i].z = b.z
+	local nextAgent = Pen.stepWanderAgent(agent, bounds, dt, rng, cfg)
+	if walking then
+		nextAgent.targetX = tx
+		nextAgent.targetZ = tz
 	end
-	return state
+	return nextAgent
 end
 
 function Gym.move(
@@ -188,75 +407,172 @@ function Gym.move(
 ): (any, number?)
 	local own = part:GetAttribute("GymPoint")
 	local start = part:GetAttribute("GymStart")
-	local zone = state and state.zones[own]
-	if zone and start and now < (part:GetAttribute("GymEnd") or 0) then
-		if now >= start then
+	local zoneId = if isFiniteNumber(own) then own else nil
+	local zone = state and zoneId and state.zones[zoneId]
+	local gymEnd = part:GetAttribute("GymEnd") or 0
+	local isBoss = state ~= nil and state.isBossByPart ~= nil and state.isBossByPart[part] == true
+	if zone and start and now < gymEnd then
+		if state.arrivedByPart == nil then
+			state.arrivedByPart = {}
+		end
+		if state.seenPart == nil then
+			state.seenPart = {}
+		end
+		local alreadyArrived = state.arrivedByPart[part] == start
+		if not alreadyArrived and isFiniteNumber(start) and (now - start) > 25 and state.seenPart[part] ~= true then
+			alreadyArrived = true
+		end
+		if alreadyArrived then
+			state.arrivedByPart[part] = start
 			agent.x = zone.x
 			agent.z = zone.z
-			agent.yaw = if own <= 4 then math.pi / 2 else 0
+			agent.yaw = zone.yaw
 			agent.bobY = 0
 			agent.state = "Idle"
 			agent.waitRemaining = 0
-			return agent, own
+			state.seenPart[part] = true
+			return agent, zoneId
 		end
-		agent.targetX = zone.x
-		agent.targetZ = zone.z
-		agent.state = "Walk"
-		local distance = math.sqrt((agent.x - zone.x) ^ 2 + (agent.z - zone.z) ^ 2)
-		agent.speed = math.clamp(distance / math.max(0.1, start - now - 1), 4, 12)
-		if distance < 1 then
+		local tx, tz, remainingDist, directEntry = zone.x, zone.z, 0, true
+		if state.track then
+			tx, tz, remainingDist, directEntry =
+				Rules.approachStep(state.track, zone, agent.x, agent.z, Rules.PATROL_LOOKAHEAD)
+		else
+			remainingDist = math.sqrt((agent.x - zone.x) ^ 2 + (agent.z - zone.z) ^ 2)
+		end
+		if directEntry and remainingDist <= 1.2 then
+			state.arrivedByPart[part] = start
+			agent.x = zone.x
+			agent.z = zone.z
+			agent.yaw = zone.yaw
+			agent.bobY = 0
 			agent.state = "Idle"
-			agent.waitRemaining = 2
+			agent.waitRemaining = 0
+			state.seenPart[part] = true
+			return agent, zoneId
 		end
-	else
-		own = nil
+		agent.targetX = tx
+		agent.targetZ = tz
+		agent.state = "Walk"
+		agent.waitRemaining = 0
+		agent.speed = Rules.UNIFORM_WALK_SPEED
+		local nextAgent =
+			steerAndStep(state, part, agent, bounds, dt, rng, cfg, radius, if directEntry then zoneId else nil, isBoss)
+		nextAgent.state = "Walk"
+		nextAgent.waitRemaining = 0
+		state.seenPart[part] = true
+		return nextAgent, nil
 	end
-	local tx, tz = agent.targetX, agent.targetZ
-	local walking = agent.state == "Walk"
-	if state and walking then
-		agent.targetX, agent.targetZ = steer(agent, state.zones, own, math.min(radius, 6.4))
+
+	if state and state.arrivedByPart then
+		state.arrivedByPart[part] = nil
 	end
-	local nextAgent = Pen.stepWanderAgent(agent, bounds, dt, rng, cfg)
-	if walking then
-		nextAgent.targetX = tx
-		nextAgent.targetZ = tz
+
+	if state and state.track then
+		local key = tostring(part:GetAttribute("CompanionUid") or part.Name)
+		if state.laneTracks == nil then
+			state.laneTracks = {}
+		end
+		local laneTrack = state.laneTracks[key]
+		if laneTrack == nil then
+			laneTrack = Rules.computeLaneTrack(state.track, Rules.laneOffsetForKey(key))
+			state.laneTracks[key] = laneTrack
+		end
+		local tx, tz = Rules.nextClockwiseTarget(laneTrack, agent.x, agent.z, Rules.PATROL_LOOKAHEAD)
+		agent.targetX = tx
+		agent.targetZ = tz
+		agent.state = "Walk"
+		agent.waitRemaining = 0
+		agent.speed = Rules.UNIFORM_WALK_SPEED
+		local nextAgent = steerAndStep(state, part, agent, bounds, dt, rng, cfg, radius, nil, isBoss)
+		nextAgent.state = "Walk"
+		nextAgent.waitRemaining = 0
+		if state.seenPart == nil then
+			state.seenPart = {}
+		end
+		state.seenPart[part] = true
+		return nextAgent, nil
+	end
+
+	local nextAgent = steerAndStep(state, part, agent, bounds, dt, rng, cfg, radius, nil, isBoss)
+	if state then
+		if state.seenPart == nil then
+			state.seenPart = {}
+		end
+		state.seenPart[part] = true
 	end
 	return nextAgent, nil
 end
 
--- Procedural articulated squat on the imported Mixamo skeleton. Keep the planted ankle fixed.
-local function squat(bones: any, frame: CFrame, u: number)
-	local bend = math.sin(math.pi * u) ^ 2
-	local thigh = math.rad(62) * bend
-	local shin = math.rad(34) * bend
-	local right = frame.RightVector
-	local function rotate(name: string, angle: number)
-		local b = bones[name]
-		if b then
-			b.Transform = CFrame.fromAxisAngle(b.WorldCFrame:VectorToObjectSpace(right), angle)
+-- Calibrate rest-pose local leg vectors and bone axes ONCE after zeroing transforms so
+-- subsequent squat frames never read back already-transformed bone positions.
+local function calibrateSquatRest(bones: any, restFrame: CFrame): SquatRest?
+	local hip = bones.Hips
+	local upperL = bones.LeftUpLeg
+	local kneeL = bones.LeftLeg
+	local footL = bones.LeftFoot
+	if not hip or not upperL or not kneeL or not footL then
+		return nil
+	end
+
+	local rightWorld = restFrame.RightVector
+	local axes: { [string]: Vector3 } = {}
+	for name, b in bones do
+		local localAxis = b.WorldCFrame:VectorToObjectSpace(rightWorld)
+		if localAxis.Magnitude > 1e-6 then
+			axes[name] = localAxis.Unit
 		end
 	end
-	local hip = bones.Hips
-	local upper = bones.LeftUpLeg
-	local knee = bones.LeftLeg
-	local foot = bones.LeftFoot
-	if not hip or not upper or not knee or not foot then
+
+	local aL = toRuleVec3(restFrame:VectorToObjectSpace(kneeL.WorldPosition - upperL.WorldPosition))
+	local bL = toRuleVec3(restFrame:VectorToObjectSpace(footL.WorldPosition - kneeL.WorldPosition))
+	local aR: Rules.Vec3? = nil
+	local bR: Rules.Vec3? = nil
+	if bones.RightUpLeg and bones.RightLeg and bones.RightFoot then
+		aR = toRuleVec3(restFrame:VectorToObjectSpace(bones.RightLeg.WorldPosition - bones.RightUpLeg.WorldPosition))
+		bR = toRuleVec3(restFrame:VectorToObjectSpace(bones.RightFoot.WorldPosition - bones.RightLeg.WorldPosition))
+	end
+
+	return {
+		axes = axes,
+		hipRight = hip.WorldCFrame:VectorToObjectSpace(restFrame.RightVector),
+		hipUp = hip.WorldCFrame:VectorToObjectSpace(restFrame.UpVector),
+		hipBack = hip.WorldCFrame:VectorToObjectSpace(-restFrame.LookVector),
+		aL = aL,
+		bL = bL,
+		aR = aR,
+		bR = bR,
+	}
+end
+
+-- Procedural articulated squat driven strictly from cached rest kinematics.
+local function squat(bones: any, rest: SquatRest?, u: number)
+	if not rest then
 		return
 	end
-	local a = knee.WorldPosition - upper.WorldPosition
-	local b = foot.WorldPosition - knee.WorldPosition
-	local shift = a
-		+ b
-		- CFrame.fromAxisAngle(right, thigh):VectorToWorldSpace(a)
-		- CFrame.fromAxisAngle(right, -shin):VectorToWorldSpace(b)
-	hip.Transform = CFrame.new(hip.WorldCFrame:VectorToObjectSpace(shift))
-	rotate("Spine", -0.47 * bend)
+	local hip = bones.Hips
+	if not hip then
+		return
+	end
+
+	local pose = Rules.squatPose(u, rest.aL, rest.bL, rest.aR, rest.bR)
+	hip.Transform = CFrame.new(rest.hipRight * pose.hipX + rest.hipUp * pose.hipY + rest.hipBack * pose.hipZ)
+
+	local function rotate(name: string, angle: number)
+		local b = bones[name]
+		local axis = rest.axes[name]
+		if b and axis then
+			b.Transform = CFrame.fromAxisAngle(axis, angle)
+		end
+	end
+
+	rotate("Spine", pose.spineAngle)
 	for _, side in { "Left", "Right" } do
-		rotate(side .. "UpLeg", thigh)
-		rotate(side .. "Leg", -thigh - shin)
-		rotate(side .. "Foot", shin)
-		rotate(side .. "Arm", 0.55 + 1.05 * bend)
-		rotate(side .. "ForeArm", 0.65)
+		rotate(side .. "UpLeg", pose.thighAngle)
+		rotate(side .. "Leg", -pose.thighAngle - pose.shinAngle)
+		rotate(side .. "Foot", pose.shinAngle)
+		rotate(side .. "Arm", pose.armAngle)
+		rotate(side .. "ForeArm", pose.foreArmAngle)
 	end
 end
 
@@ -271,20 +587,25 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 	end
 	local start = part:GetAttribute("GymStart")
 	local period = part:GetAttribute("GymPeriod")
-	local reps = part:GetAttribute("GymReps")
 	local clip = part:GetAttribute("GymClip")
-	if not start or not period or not reps or not clip then
+	if not start or not period or not clip then
 		return false
 	end
-	local phase, rep, u = Rules.phase(now, start, period, reps)
+	local duration = part:GetAttribute("GymDuration")
+	if not isFiniteNumber(duration) or duration <= 0 then
+		duration = (part:GetAttribute("GymEnd") or 0) - start
+	end
+	local phase, rep, u = Rules.phase(now, start, period, duration)
 	if phase ~= "Exercise" then
 		Gym.release(model)
 		return false
 	end
+	local station = state.zones[zone]
+	local isDumbbell = station ~= nil and station.kind == "Dumbbell"
 	if not s then
 		s = { zone = zone, start = start, weights = {}, ground = {}, bones = {}, last = 0 }
 		active[model] = s
-		if zone <= 4 then
+		if isDumbbell then
 			local template = RS:FindFirstChild("PenDumbbell")
 			if not template or not template:IsA("Model") then
 				Gym.release(model)
@@ -303,20 +624,24 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 				return false
 			end
 			s.ground = state.ground[zone]
-			for _, prop in s.ground do
-				for _, p in prop:GetDescendants() do
-					if p:IsA("BasePart") then
-						p.LocalTransparencyModifier = 1
+			setPairHidden(s.ground, true)
+		elseif not Animation.playClip(model, clip, { looped = true, targetDurationSec = period }) then
+			Animation.stop(model, 0)
+			local animator = model:FindFirstChildWhichIsA("Animator", true)
+			if animator then
+				for _, track in animator:GetPlayingAnimationTracks() do
+					track:Stop(0)
+				end
+			end
+			for _, bone in model:GetDescendants() do
+				if bone:IsA("Bone") then
+					bone.Transform = CFrame.identity
+					if bone.Name:match("mixamorig:") then
+						s.bones[bone.Name:gsub("^.*:", "")] = bone
 					end
 				end
 			end
-		elseif not Animation.playClip(model, clip, { looped = true, targetDurationSec = period }) then
-			Animation.stop(model, 0)
-			for _, bone in model:GetDescendants() do
-				if bone:IsA("Bone") and bone.Name:match("mixamorig:") then
-					s.bones[bone.Name:gsub("^.*:", "")] = bone
-				end
-			end
+			s.squatRest = calibrateSquatRest(s.bones, model:GetPivot())
 			s.procedural = true
 		end
 	end
@@ -324,7 +649,7 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 		return false
 	end
 	if s.procedural then
-		squat(s.bones, model:GetPivot(), u)
+		squat(s.bones, s.squatRest, u)
 	else
 		Animation.syncLoop(model, u)
 		if s.bind then

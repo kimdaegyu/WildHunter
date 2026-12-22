@@ -40,7 +40,7 @@
     ```
   - `src/ServerScriptService/Server/Adapters/`, `src/StarterPlayer/StarterPlayerScripts/Client/`: Thin Roblox glue. Validate Remote payload types, finite numbers (`val == val and math.abs(val) ~= math.huge`), and rate limits at the Remote boundary. Every `RBXScriptConnection`, spawned task, or temporary `Instance` MUST have explicit cleanup on `PlayerRemoving` / despawn.
 - **Rojo, Studio & Save Compatibility Guardrails**:
-  - Never remove `"$ignoreUnknownInstances": true` in `default.project.json` (`ServerStorage.Prefabs`, `ReplicatedStorage.Animations`).
+  - Never remove `"$ignoreUnknownInstances": true` in `default.project.json` (`ServerStorage`, `ReplicatedStorage.Animations`), and never re-map `ServerStorage.Prefabs` in Rojo (`ServerStorage.Prefabs` is managed exclusively in Roblox Studio Cloud Place so Rojo reconnects cannot delete or overwrite Studio 3D prefabs).
   - Place Studio Command Bar / MCP utility scripts strictly under `scripts/studio/` (never under `src/`).
   - Never delete or rename existing DataStore fields in `PlayerStore` / `DataConfig`; only add backward-compatible optional fields.
   - Never hand-edit generated files (`src/localization/WildHunter.rojo.csv`, `src/ReplicatedStorage/Core/LocalizationKeys.luau`, `src/ReplicatedStorage/Shared/Table/*.txt`); edit `WildHunter.csv` or `*.xlsx` and run `scripts/sync-content.ps1`.

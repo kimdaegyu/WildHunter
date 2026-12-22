@@ -44,12 +44,9 @@
     },
     "ServerStorage": {
       "$className": "ServerStorage",
+      "$ignoreUnknownInstances": true,
       "Packages": {
         "$path": "src/ServerStorage/Packages"
-      },
-      "Prefabs": {
-        "$path": "src/ServerStorage/Prefabs",
-        "$ignoreUnknownInstances": true
       }
     },
     "StarterPlayer": {

@@ -40,5 +40,6 @@
 ```text
 Read docs/tasks/TASK-XXX.md and implement strictly within its Scope & Files and Data Contracts.
 Do NOT modify anything listed under Out of Scope. Do NOT update docs/HANDOFF.md unless adding an unresolved SSOT drift or Studio watchlist item.
-Iterate with `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Filter <keyword> -SkipContentCheck`, then run full `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` once until exit 0. Report changed files and test summary concisely.
+Iterate with `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Filter <keyword> -SkipContentCheck`, then run full `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` once until exit 0.
+On `scripts/verify.ps1` exit 0, update `Status` in `docs/tasks/TASK-XXX.md` to `DONE` (with pass totals). Report changed files, exit code, and test totals concisely.
 ```

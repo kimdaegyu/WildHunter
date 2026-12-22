@@ -684,3 +684,63 @@ Monster.Stage15Normal1.Name,Fluffy Pom Squire,,,솜털 포메 호위병
 Monster.Stage15Normal2.Name,Gold-Bell Pom Brawler,,,황금 덤벨 포메 투사
 Monster.Stage15Normal3.Name,Protein Knight Pom,,,프로틴 기사 포메
 Monster.Stage15Elite.Name,Elite Protein Knight Pom,,,정예 프로틴 기사 포메
+Monster.Stage2Boss.Name,Crimson Striker Fox,,,민첩 캣타워 여우
+Egg.Stage2Boss.Name,Crimson Striker Fox Capture Cage,,,민첩 캣타워 여우 포획 케이지
+Acc.Stage2Ring.Name,Crimson Striker Fox Ring,,,민첩 캣타워 여우 반지
+Acc.Stage2Earring.Name,Crimson Striker Fox Earring,,,민첩 캣타워 여우 귀걸이
+Acc.Stage2Necklace.Name,Crimson Striker Fox Necklace,,,민첩 캣타워 여우 목걸이
+Monster.Stage3Boss.Name,Timberfang Alpha Wolf,,,바벨 송곳니 늑대
+Egg.Stage3Boss.Name,Timberfang Alpha Wolf Capture Cage,,,바벨 송곳니 늑대 포획 케이지
+Acc.Stage3Ring.Name,Timberfang Alpha Wolf Ring,,,바벨 송곳니 늑대 반지
+Acc.Stage3Earring.Name,Timberfang Alpha Wolf Earring,,,바벨 송곳니 늑대 귀걸이
+Acc.Stage3Necklace.Name,Timberfang Alpha Wolf Necklace,,,바벨 송곳니 늑대 목걸이
+Monster.Stage4Boss.Name,MireTusk War Boar,,,진흙 바벨 멧돼지
+Egg.Stage4Boss.Name,MireTusk War Boar Capture Cage,,,진흙 바벨 멧돼지 포획 케이지
+Acc.Stage4Ring.Name,MireTusk War Boar Ring,,,진흙 바벨 멧돼지 반지
+Acc.Stage4Earring.Name,MireTusk War Boar Earring,,,진흙 바벨 멧돼지 귀걸이
+Acc.Stage4Necklace.Name,MireTusk War Boar Necklace,,,진흙 바벨 멧돼지 목걸이
+Monster.Stage5Boss.Name,Sunken Jaw Crocodile,,,수중 신전 악어
+Egg.Stage5Boss.Name,Sunken Jaw Crocodile Capture Cage,,,수중 신전 악어 포획 케이지
+Acc.Stage5Ring.Name,Sunken Jaw Crocodile Ring,,,수중 신전 악어 반지
+Acc.Stage5Earring.Name,Sunken Jaw Crocodile Earring,,,수중 신전 악어 귀걸이
+Acc.Stage5Necklace.Name,Sunken Jaw Crocodile Necklace,,,수중 신전 악어 목걸이
+Monster.Stage6Boss.Name,Silverback Ruin Gorilla,,,정글 돌덤벨 고릴라
+Egg.Stage6Boss.Name,Silverback Ruin Gorilla Capture Cage,,,정글 돌덤벨 고릴라 포획 케이지
+Acc.Stage6Ring.Name,Silverback Ruin Gorilla Ring,,,정글 돌덤벨 고릴라 반지
+Acc.Stage6Earring.Name,Silverback Ruin Gorilla Earring,,,정글 돌덤벨 고릴라 귀걸이
+Acc.Stage6Necklace.Name,Silverback Ruin Gorilla Necklace,,,정글 돌덤벨 고릴라 목걸이
+Monster.Stage7Boss.Name,Canyonhorn Matador Bull,,,투우 협곡 황소
+Egg.Stage7Boss.Name,Canyonhorn Matador Bull Capture Cage,,,투우 협곡 황소 포획 케이지
+Acc.Stage7Ring.Name,Canyonhorn Matador Bull Ring,,,투우 협곡 황소 반지
+Acc.Stage7Earring.Name,Canyonhorn Matador Bull Earring,,,투우 협곡 황소 귀걸이
+Acc.Stage7Necklace.Name,Canyonhorn Matador Bull Necklace,,,투우 협곡 황소 목걸이
+Monster.Stage8Boss.Name,Sunstripe Brawler Tiger,,,태양 사원 호랑이
+Egg.Stage8Boss.Name,Sunstripe Brawler Tiger Capture Cage,,,태양 사원 호랑이 포획 케이지
+Acc.Stage8Ring.Name,Sunstripe Brawler Tiger Ring,,,태양 사원 호랑이 반지
+Acc.Stage8Earring.Name,Sunstripe Brawler Tiger Earring,,,태양 사원 호랑이 귀걸이
+Acc.Stage8Necklace.Name,Sunstripe Brawler Tiger Necklace,,,태양 사원 호랑이 목걸이
+Monster.Stage9Boss.Name,Colosseum Champion Lion,,,황금 콜로세움 사자왕
+Egg.Stage9Boss.Name,Colosseum Champion Lion Capture Cage,,,황금 콜로세움 사자왕 포획 케이지
+Acc.Stage9Ring.Name,Colosseum Champion Lion Ring,,,황금 콜로세움 사자왕 반지
+Acc.Stage9Earring.Name,Colosseum Champion Lion Earring,,,황금 콜로세움 사자왕 귀걸이
+Acc.Stage9Necklace.Name,Colosseum Champion Lion Necklace,,,황금 콜로세움 사자왕 목걸이
+Monster.Stage10Boss.Name,Obsidian Forge Rhino,,,흑요석 용광로 코뿔소
+Egg.Stage10Boss.Name,Obsidian Forge Rhino Capture Cage,,,흑요석 용광로 코뿔소 포획 케이지
+Acc.Stage10Ring.Name,Obsidian Forge Rhino Ring,,,흑요석 용광로 코뿔소 반지
+Acc.Stage10Earring.Name,Obsidian Forge Rhino Earring,,,흑요석 용광로 코뿔소 귀걸이
+Acc.Stage10Necklace.Name,Obsidian Forge Rhino Necklace,,,흑요석 용광로 코뿔소 목걸이
+Monster.Stage11Boss.Name,Inferno Anvil Bear,,,대장간 벤치 불꽃곰
+Egg.Stage11Boss.Name,Inferno Anvil Bear Capture Cage,,,대장간 벤치 불꽃곰 포획 케이지
+Acc.Stage11Ring.Name,Inferno Anvil Bear Ring,,,대장간 벤치 불꽃곰 반지
+Acc.Stage11Earring.Name,Inferno Anvil Bear Earring,,,대장간 벤치 불꽃곰 귀걸이
+Acc.Stage11Necklace.Name,Inferno Anvil Bear Necklace,,,대장간 벤치 불꽃곰 목걸이
+Monster.Stage12Boss.Name,Caldera Muscle Dragon,,,화구 제단 화염드래곤
+Egg.Stage12Boss.Name,Caldera Muscle Dragon Capture Cage,,,화구 제단 화염드래곤 포획 케이지
+Acc.Stage12Ring.Name,Caldera Muscle Dragon Ring,,,화구 제단 화염드래곤 반지
+Acc.Stage12Earring.Name,Caldera Muscle Dragon Earring,,,화구 제단 화염드래곤 귀걸이
+Acc.Stage12Necklace.Name,Caldera Muscle Dragon Necklace,,,화구 제단 화염드래곤 목걸이
+Monster.Stage13Boss.Name,Glacier Curl Polar Bear,,,빙판 덤벨 북극곰
+Egg.Stage13Boss.Name,Glacier Curl Polar Bear Capture Cage,,,빙판 덤벨 북극곰 포획 케이지
+Acc.Stage13Ring.Name,Glacier Curl Polar Bear Ring,,,빙판 덤벨 북극곰 반지
+Acc.Stage13Earring.Name,Glacier Curl Polar Bear Earring,,,빙판 덤벨 북극곰 귀걸이
+Acc.Stage13Necklace.Name,Glacier Curl Polar Bear Necklace,,,빙판 덤벨 북극곰 목걸이
