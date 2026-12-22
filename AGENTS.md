@@ -18,11 +18,15 @@
     - **Field Mobs (`Normal1..3`)**: Create R15 rigs via Roblox Studio plugin **`RigWrap`**, dress with official **585×559 px Classic Clothing (`Shirts.png` / `Pants.png`)**, and build mob weapons via **Roblox Studio MCP**.
     - **Prefab Format**: Strictly preserve `ServerStorage.Prefabs.Stage1` hierarchy for all stages (`Tutorial`, `Stage1`..`Stage15`).
   - **Master Art Workbook**: Track all stage lineups, prompts, common/dedicated 3D & 2D assets in `docs/Dungeon_Art_Production_Master.xlsx` (visual refs in `docs/references/`).
-- **Implementer (`Cursor`, or `Codex` when delegated a ticket)**: Reads a single `docs/tasks/TASK-XXX.md`, implements `src/` + `tests/` (plus `Roblox_Studio` MCP / Rojo work when requested by the ticket), and passes `scripts/verify.ps1` before handoff. Enforce **1 ticket = 1 active agent** (never edit the working tree concurrently from two agents).
+- **Implementation ownership**: Assign one owner per `docs/tasks/TASK-XXX.md` using the routing rules below. Split mixed work into sequential tickets. Enforce **1 ticket = 1 active agent** and never allow two agents to edit the same working tree concurrently.
 - **Lightweight Handoff (`docs/HANDOFF.md`)**: Update `docs/HANDOFF.md` **ONLY** when switching orchestrators (`Antigravity ↔ Codex`) or when recording an unresolved SSOT doc drift / Studio watchlist item — never update it on routine tickets (`git log` + `docs/tasks/` are the history).
-- **Cursor Model Tier Policy (Token Conservation — Mandatory)**:
-  - **Default (`Grok 4.7 High`)**: Use for all standard tickets — pure-Luau rules/domain, UI, VFX/SFX, Excel/content plumbing, and single-ticket server/client adapter changes whose contracts and formulas are explicitly specified in `docs/tasks/TASK-XXX.md`.
-  - **Escalation Only (`Claude Sonnet 5.5`)**: Reserve strictly for genuinely high-risk work: (1) DataStore session-lock / save-migration concurrency bugs, (2) complex multi-actor server-client desync or race-condition debugging, or (3) cross-system architecture refactors / retries where `Grok 4.7 High` already failed verification. Never recommend `Claude Sonnet 5.5` out of caution when a tighter spec lets `Grok 4.7 High` finish cleanly.
+- **Mandatory implementation routing** (takes precedence over older model recommendations in ticket templates and skills):
+  - **Routine code — Cursor CLI, `Grok 4.7 High`**. Codex directly invokes the local CLI from the repository root for standard Luau rules, UI code, VFX/SFX wiring, content plumbing, scoped adapter changes and their tests. Use the actual ticket path in the command below. The user does not need to open Cursor or relay the prompt.
+    ```powershell
+    cursor-agent --model grok-4.7-high --print --auto-review "Implement docs/tasks/TASK-XXX.md only. Follow AGENTS.md, respect Out of Scope, run scripts/verify.ps1 and report changed files, exit code and test totals. Leave high-token review to the user."
+    ```
+    Wait for the CLI to finish, review its diff and check the verification result. If the CLI or requested model is unavailable, report the blocker before changing the assigned model or owner.
+  - **Complex implementation and visual work — Codex**. Codex directly handles cross-system changes, concurrency, save migrations, multiplayer desync, difficult debugging, all 2D/3D asset creation and edits, textures, lighting, scene layout and object placement. Assign these tickets to Codex even when placement is implemented in code.
 - **Standardized Handoff Prompt**: Every `docs/tasks/TASK-XXX.md` MUST include a copy-pasteable `Handoff Prompt` block (following `docs/tasks/TASK-TEMPLATE.md`) naming the ticket path, recommended model, verification command, and `Out of Scope` guard.
 - **Keep sessions short**: Hand off via task files and test outputs, never by pasting long chat logs.
 
@@ -58,6 +62,8 @@
 - Always use `--!strict` at the top of Luau files. Never hardcode animation timings; bind to Keyframe Markers in `docs/ASSET_SPEC.md`.
 
 ## Testing, Studio MCP & Verification Policy (AI Agent)
+- **Token-efficient review**: Both implementers perform code-level verification, including focused diff review, deterministic tests and the full automated gate below. Keep output concise. Reuse a successful full run on the same code and content, and rerun it after further changes.
+- **Ask the user to perform high-token checks**: Leave extensive Studio playthroughs, repeated screenshots or video comparisons, multi-device visual sweeps and multiplayer playtests to the user unless they explicitly ask the agent to run them. Give the user a short checklist with locations, actions and expected results. Record these checks as pending, separately from automated results. This applies to verification and does not prevent requested Studio implementation work.
 - **Automated Verification Gate**: Code changes are verified via `scripts/verify.ps1` (exit code `0` required before finishing a ticket). Use `Roblox_Studio` MCP (`execute_luau`, `screen_capture`, `save_place`, etc.) only when the user or ticket explicitly requests Studio prefab/scene/visual work; do not launch Studio for routine pure-Luau or script-only tickets.
 - **Content sync** (after editing `.xlsx`, `.csv`, or atlas PNGs — use `-TablesOnly` / `-LocalizationOnly` / `-AtlasesOnly` when only one changed):
   ```powershell

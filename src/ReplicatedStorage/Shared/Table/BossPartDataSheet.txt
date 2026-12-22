@@ -1,3 +1,3 @@
-Id,MonsterId,BreakPartId,HitZone,HitZoneMult,BreakThresholdRatio,BreakRewardItemId,BreakRewardCount,BrokenHitZoneMult,StunMult,KnockdownMult,PartBreakFlinchSec,BreakFxStyle,BreakRewardDrops
-1,101,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0
-2,100,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0
+Id,MonsterId,BreakPartId,HitZone,HitZoneMult,BreakThresholdRatio,BreakRewardItemId,BreakRewardCount,BrokenHitZoneMult,StunMult,KnockdownMult,PartBreakFlinchSec,BreakFxStyle,BreakRewardDrops,TailType,TailColorHex,TailAccentColorHex,TailScale
+1,101,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Round,#CECED3,#FFFFFF,1
+2,100,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Round,#F7BF36,#FFE590,1

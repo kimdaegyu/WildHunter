@@ -118,16 +118,16 @@ local PRESETS: { [BiomeId]: AtmospherePreset } = {
 	},
 	VolcanicDepths = {
 		biomeId = "VolcanicDepths",
-		clockTime = 18.2,
-		brightness = 1.6,
-		ambient = rgb(110, 68, 56),
-		outdoorAmbient = rgb(138, 86, 68),
-		density = 0.38,
-		offset = 0.08,
-		color = rgb(216, 118, 78),
-		decay = rgb(128, 48, 36),
-		glare = 0.3,
-		haze = 2.2,
+		clockTime = 12,
+		brightness = 2.5,
+		ambient = rgb(138, 117, 112),
+		outdoorAmbient = rgb(166, 141, 129),
+		density = 0.25,
+		offset = 0.12,
+		color = rgb(232, 179, 145),
+		decay = rgb(155, 88, 65),
+		glare = 0.12,
+		haze = 1.35,
 		sunRaysIntensity = 0.05,
 		sunRaysSpread = 0.75,
 	},
@@ -229,6 +229,13 @@ function EnvironmentRules.applyLightingTier(preset: AtmospherePreset, lightingTi
 		result.density = math.clamp(preset.density + 0.08, 0, 0.75)
 		result.haze = math.clamp(preset.haze + 0.4, 0, 4)
 		result.glare = math.clamp(preset.glare + 0.1, 0, 1)
+	end
+	-- Keep the volcanic floor in daylight, including the deepest lighting tier.
+	if preset.biomeId == "VolcanicDepths" then
+		result.clockTime = preset.clockTime
+	elseif preset.biomeId == "MossyMire" or preset.biomeId == "SunlitCanyon" then
+		-- Late tiers were pushing daylight biomes past sunset.
+		result.clockTime = math.min(result.clockTime, 16.8)
 	end
 	return result
 end

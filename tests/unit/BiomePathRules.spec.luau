@@ -434,7 +434,7 @@ return function(t: any)
 			local _, map = build(floor, "TwinBridge", shape)
 			local west = findRect(map, "BossWestBridge") :: LegoTerrainRules.Rect2D
 			local east = findRect(map, "BossEastBridge") :: LegoTerrainRules.Rect2D
-			assert.near((east.minZ + east.maxZ) * 0.5 - (west.minZ + west.maxZ) * 0.5, 20, 1e-6)
+			assert.near((east.minZ + east.maxZ) * 0.5 - (west.minZ + west.maxZ) * 0.5, 0, 1e-6)
 		end
 	end)
 

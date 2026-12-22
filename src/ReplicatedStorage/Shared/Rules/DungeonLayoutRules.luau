@@ -317,7 +317,8 @@ end
 function DungeonLayoutRules.computeArenaPerimeterSegments(
 	layout: FloorLayout,
 	segmentCount: number?,
-	wallHeight: number?
+	wallHeight: number?,
+	pierOffset: number?
 ): { ArenaPerimeterSegment }
 	local radius = layout.bossArenaRadius
 	local arenaCenter = layout.bossArenaCenter
@@ -360,6 +361,16 @@ function DungeonLayoutRules.computeArenaPerimeterSegments(
 			sizeY = height,
 			sizeZ = sizeZ,
 		})
+	end
+
+	-- End the wall inside each physical pier. The seal shares that opening,
+	-- while targeting, spawn positions and the tutorial keep their own widths.
+	local function opening(door: BossArenaDoorway): number
+		local width = if isFinite(door.widthStuds) and door.widthStuds > 0 then door.widthStuds else DOOR_WIDTH_STUDS
+		if pierOffset and isFinite(pierOffset) and pierOffset > 0 and pierOffset < radius * (math.sqrt(2) - 1) then
+			return math.max(width, 2 * pierOffset)
+		end
+		return width
 	end
 
 	local function emitCircle()
@@ -409,7 +420,7 @@ function DungeonLayoutRules.computeArenaPerimeterSegments(
 		local gaps: { { start: number, stop: number } } = {}
 		for _, door in layout.bossDoorways do
 			if isFinite(door.angleRad) and isFinite(door.widthStuds) and door.widthStuds > 0 then
-				local half = doorHalfAngle(door.widthStuds)
+				local half = doorHalfAngle(opening(door))
 				local startAngle = door.angleRad - half
 				local stopAngle = door.angleRad + half
 				if startAngle < 0 then
@@ -462,9 +473,7 @@ function DungeonLayoutRules.computeArenaPerimeterSegments(
 			local halfGap = 0
 			for _, door in layout.bossDoorways do
 				if door.angleRad == angle then
-					halfGap = (
-						if isFinite(door.widthStuds) and door.widthStuds > 0 then door.widthStuds else DOOR_WIDTH_STUDS
-					) / 2
+					halfGap = opening(door) / 2
 					break
 				end
 			end
@@ -490,10 +499,7 @@ function DungeonLayoutRules.computeArenaPerimeterSegments(
 
 	for _, door in layout.bossDoorways do
 		if isFinite(door.angleRad) then
-			local width = DOOR_WIDTH_STUDS
-			if isFinite(door.widthStuds) and door.widthStuds > 0 then
-				width = door.widthStuds
-			end
+			local width = opening(door)
 			pushSegment(
 				"ArenaDoor_" .. door.id,
 				"Door",
@@ -691,7 +697,7 @@ function DungeonLayoutRules.computeFloorLayout(
 		},
 		bossEntranceSafeRadius = BOSS_ENTRANCE_SAFE_RADIUS,
 		bossGatePos = { x = 0, y = deckY, z = arenaZ + radius + 2 },
-		bossInfoSignPos = { x = -14, y = deckY, z = arenaZ + radius + 12 },
+		bossInfoSignPos = { x = -11, y = deckY, z = arenaZ + radius + 22 },
 		guidePathStart = { x = 0, y = deckY, z = portalZ - 18 },
 		guidePathEnd = { x = 0, y = deckY, z = entranceZ + 12 },
 		bossDoorways = {

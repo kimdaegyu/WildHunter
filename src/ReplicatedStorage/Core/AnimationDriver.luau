@@ -568,6 +568,18 @@ function AnimationDriver.playClip(model: Model, clipName: string, options: PlayO
 	return true
 end
 
+-- Correct late joins and drift without restarting the loop every frame.
+function AnimationDriver.syncLoop(model: Model, phase: number)
+	local state = getState(model)
+	local track = state and state.track
+	if track and track.IsPlaying and track.Length > 0 then
+		local delta = math.abs(track.TimePosition / track.Length - phase)
+		if math.min(delta, 1 - delta) > 0.05 then
+			track.TimePosition = phase * track.Length
+		end
+	end
+end
+
 function AnimationDriver.setSpeed(model: Model, speed: number)
 	local state = getState(model)
 	if state == nil or state.track == nil then

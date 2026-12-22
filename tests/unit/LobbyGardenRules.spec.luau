@@ -138,7 +138,7 @@ return function(t: any)
 
 	t.test("a displaced return point reserves its new location and moves the whole cluster", function()
 		local alternate = table.clone(config)
-		alternate.dummyOffset = 70
+		alternate.dummyOffset = config.plotCenterDist - 85
 		alternate.dummyLateralOffset = 0
 		local relocated = Garden.plan(alternate, -9)
 		local before = Garden.plan(alternate, 0)

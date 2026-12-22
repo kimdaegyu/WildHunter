@@ -573,7 +573,8 @@ local function detectOverlappedBossPart(
 		}
 	end
 	-- Body fallback: root / torso inside reach (the server clamps to the boss body radius as well).
-	local reach = CombatTableLoader.reachFor(weaponType) + C.BOSS_BODY_RADIUS
+	local reach = CombatTableLoader.reachFor(weaponType)
+		+ C.BOSS_BODY_RADIUS * (bossRoot:GetAttribute("BossScale") or 1)
 	if flatDistance(root.Position, bossRoot.Position) <= reach then
 		return {
 			partId = nil,
@@ -2115,8 +2116,7 @@ local function applyMovement(humanoid: Humanoid?, root: BasePart?, stepped: Comb
 		local _, shrineMoveBonus = C.DungeonShrineRules.resolveActiveMultipliers(
 			player:GetAttribute("ShrineAtkMult"),
 			player:GetAttribute("ShrineMoveSpeedBonus"),
-			player:GetAttribute("ShrineBuffUntilServer"),
-			Workspace:GetServerTimeNow()
+			player:GetAttribute("ShrineBuffActive")
 		)
 		humanoid.WalkSpeed = 16 * (moveMult + nonCombatBonus + hasteBonus + shrineMoveBonus)
 		humanoid.AutoRotate = true
@@ -2467,14 +2467,12 @@ function Hud.refreshShrineBuff()
 	if panel == nil or label == nil then
 		return
 	end
-	local atkMult, moveBonus, remaining = C.DungeonShrineRules.resolveActiveMultipliers(
+	local atkMult, moveBonus, active = C.DungeonShrineRules.resolveActiveMultipliers(
 		player:GetAttribute("ShrineAtkMult"),
 		player:GetAttribute("ShrineMoveSpeedBonus"),
-		player:GetAttribute("ShrineBuffUntilServer"),
-		Workspace:GetServerTimeNow()
+		player:GetAttribute("ShrineBuffActive")
 	)
-	local sec = math.ceil(remaining - 1e-4)
-	if remaining <= 0 or sec <= 0 then
+	if active ~= true then
 		panel.Visible = false
 		return
 	end
@@ -2482,7 +2480,6 @@ function Hud.refreshShrineBuff()
 	label.Text = Localization.getText(LocalizationKeys.Combat_ShrineBuff_Label, nil, {
 		atk = tostring(math.floor((atkMult - 1) * 100 + 0.5)),
 		spd = tostring(math.floor(moveBonus * 100 + 0.5)),
-		sec = tostring(sec),
 	})
 end
 
@@ -2537,7 +2534,7 @@ function Hud.watchShrineAttribute(name: string)
 end
 Hud.watchShrineAttribute("ShrineAtkMult")
 Hud.watchShrineAttribute("ShrineMoveSpeedBonus")
-Hud.watchShrineAttribute("ShrineBuffUntilServer")
+Hud.watchShrineAttribute("ShrineBuffActive")
 
 function Hud.activateSkill(slotId: DiabloHudRules.DiabloSkillSlotId)
 	if slotId == "Dodge" then
@@ -3313,6 +3310,7 @@ local stopLocale = Localization.onChanged(function()
 	Hud.refreshTouchLabels()
 	Hud.updateHud()
 	Hud.refreshShield()
+	Hud.refreshShrineBuff()
 end)
 
 -- Slows the active clip to hitstop.timeScale (meaty drag on weakpoints) plus freezes FSM/movement until it ends.
@@ -4152,7 +4150,6 @@ end
 
 Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 	Hud.applySkillTreeAttributes()
-	Hud.refreshShrineBuff()
 	expireSpecialGaugeGrace()
 	if dt ~= dt or dt < 0 then
 		dt = 0

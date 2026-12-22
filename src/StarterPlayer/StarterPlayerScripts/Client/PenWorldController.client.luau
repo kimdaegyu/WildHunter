@@ -23,6 +23,7 @@ local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContrac
 local CageHatchCutsceneDriver = require(script.Parent.Systems.CageHatchCutsceneDriver)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local MobR15AnimFallback = require(script.Parent.Systems.MobR15AnimFallback)
+local Gym = require(script.Parent.Systems.PenWorkoutDriver)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 local VfxManager = require(script.Parent.Systems.VfxManager)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -489,6 +490,7 @@ local function clearCompanionVisual(part: BasePart, companion: Companion)
 	local visual = companion.visual
 	companion.visual = nil
 	if visual ~= nil then
+		Gym.release(visual)
 		AnimationDriver.cleanup(visual)
 		visual:Destroy()
 	end
@@ -675,6 +677,7 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 	-- Item 15: Remove breakable Tail part from tamed Boss companions in 1F Pen before measuring bounds.
 	if companion.isBoss then
 		stripPenBossTailParts(visual)
+		require(ReplicatedStorage.Core.BossVisual).applyPen(visual, prefabName, part:GetAttribute("GradeId") or 1)
 	end
 	local targetScale = visual:GetScale()
 	if targetScale ~= targetScale or targetScale <= 0 then
@@ -1136,6 +1139,7 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 end
 
 local function clearDynamic(plot: Plot)
+	Gym.clear(plot)
 	disconnectAll(plot.dynamicConnections)
 	for part in plot.companions do
 		untrackCompanion(plot, part)
@@ -1970,11 +1974,16 @@ local function viewPosition(): Vector3?
 end
 
 local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: number)
+	local now = workspace:GetServerTimeNow()
+	local gym = Gym.prepare(plot, pivot, now, WALL_CLEARANCE)
 	for part, companion in plot.companions do
 		if part.Name == "CaptureCage" then
 			continue
 		end
 		if companion.cutsceneHold then
+			if companion.visual then
+				Gym.release(companion.visual)
+			end
 			part.LocalTransparencyModifier = 1
 			if not companion.cutscenePosing then
 				concealCompanion(companion)
@@ -1999,9 +2008,10 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 			companion.bodyRadius,
 			WALL_CLEARANCE
 		)
-		local nextAgent = if companion.hatchPopElapsed ~= nil
-			then agent
-			else PenWorldRules.stepWanderAgent(agent, agentBounds, dt, rng, cfg)
+		local nextAgent, zone = agent, nil
+		if companion.hatchPopElapsed == nil then
+			nextAgent, zone = Gym.move(gym, part, agent, agentBounds, dt, rng, cfg, now, companion.bodyRadius)
+		end
 		companion.agent = nextAgent
 		part.CFrame = pivot
 			* CFrame.new(nextAgent.x, companion.baseHeight + nextAgent.bobY, nextAgent.z)
@@ -2046,6 +2056,9 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 				)
 			else
 				visual:PivotTo(part.CFrame * CFrame.new(0, -(companion.baseHeight + nextAgent.bobY), 0))
+			end
+			if Gym.animate(gym, part, visual, zone, now) then
+				continue
 			end
 			local moving = nextAgent.state == "Walk"
 			local clips =
@@ -2368,6 +2381,7 @@ local function onHeartbeat(dt: number)
 			applyFenceVfx(model, reducedVfx, nearby)
 		end
 		if plot ~= owner and not nearby then
+			Gym.clear(plot)
 			continue
 		end
 		if refreshCages then

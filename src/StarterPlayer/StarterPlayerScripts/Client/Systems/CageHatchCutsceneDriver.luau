@@ -370,6 +370,9 @@ local function measureFoot(model: Model): (number, number)
 	if root == nil or not root:IsA("BasePart") then
 		return 1.6, scale
 	end
+	if model:GetAttribute("BossScale") then
+		root.PivotOffset = CFrame.identity
+	end
 	model.PrimaryPart = root
 	local ok, boxCf, boxSize = pcall(model.GetBoundingBox, model)
 	if ok and typeof(boxCf) == "CFrame" and typeof(boxSize) == "Vector3" then
@@ -454,11 +457,13 @@ local function playBeastIdle(model: Model, prefabName: string)
 	end
 end
 
-local function heroCFrame(request: CutsceneRequest): CFrame
+local function heroCFrame(request: CutsceneRequest, revealHeight: number, fov: number): CFrame
 	local padPos = request.padCFrame.Position
 	local forward = flatUnit(request.cameraForward or request.padCFrame.LookVector, Vector3.new(0, 0, -1))
-	local eye = padPos + forward * 11 + Vector3.new(0, 3.8, 0)
-	local look = padPos + Vector3.new(0, 2.2, 0)
+	local focus = math.max(2.2, revealHeight * 0.52)
+	local distance = math.max(11, revealHeight * 0.68 / math.tan(math.rad(fov * 0.5)))
+	local eye = padPos + forward * distance + Vector3.new(0, focus + 1.6, 0)
+	local look = padPos + Vector3.new(0, focus, 0)
 	return CFrame.lookAt(eye, look)
 end
 
@@ -693,6 +698,7 @@ end
 local function spawnShowcase(shot: Shot)
 	local model = cloneBeast(shot.request.prefabName, shot.request.useTempPrefabs, shot.gradeColor)
 	model.Parent = shot.host
+	require(ReplicatedStorage.Core.BossVisual).applyPen(model, shot.request.prefabName, shot.gradeId)
 	local foot, scale = measureFoot(model)
 	adoptBeast(shot, { model = model, footOffset = foot, baseScale = scale }, true)
 end
@@ -770,7 +776,11 @@ local function applyCamera(shot: Shot, sample: CageHatchCutsceneRules.CutsceneSa
 		return shot.request.padCFrame.Position + Vector3.new(0, 3.8, 11)
 	end
 	camera.CameraType = Enum.CameraType.Scriptable
-	local blended = followCFrame(shot):Lerp(heroCFrame(shot.request), sample.cameraBlendIn)
+	local pose = shot.beast
+	local height = if pose and pose.model:GetAttribute("BossScale")
+		then pose.footOffset * 2 * math.min(sample.beastScale, 1.1)
+		else 0
+	local blended = followCFrame(shot):Lerp(heroCFrame(shot.request, height, sample.cameraFov), sample.cameraBlendIn)
 	local now = os.clock()
 	if now < shot.jitterUntil then
 		local amp = (shot.jitterUntil - now) * 0.45

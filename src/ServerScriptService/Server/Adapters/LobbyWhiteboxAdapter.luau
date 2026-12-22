@@ -1097,7 +1097,7 @@ local function buildPlaza(folder: Folder, config: LobbyLayoutRules.LobbyLayoutCo
 	end
 
 	-- Reach the outer plot edge so a blank baseplate has no floor gap around the plaza.
-	local radius = config.plotCenterDist + config.plotSideLength
+	local radius = config.plotCenterDist + (config.plotDepth or config.plotSideLength) / 2
 	local layers = EnvironmentRules.LOBBY_FLOOR_LAYERS
 	makePart({
 		name = "Lobby_Plaza",
@@ -1386,6 +1386,23 @@ function LobbyWhiteboxAdapter.setPlotPenTier(slotIndex: number, penLevel: number
 	local usedPrefab = assembly ~= nil
 	if assembly ~= nil then
 		assembly.Name = FENCE_ASSEMBLY_NAME
+		-- Fit a fresh tier clone. Preserve doorway, towers and end cap detail.
+		local authored = assembly:FindFirstChild("FenceLeft", true)
+		local depth = plot:GetAttribute("PlotDepth")
+		if authored and authored:IsA("BasePart") and type(depth) == "number" then
+			local delta = depth - authored.Size.Z
+			local frame = assembly:GetPivot()
+			for _, piece in assembly:GetDescendants() do
+				if piece:IsA("BasePart") and piece ~= assembly.PrimaryPart then
+					local cf = frame:ToObjectSpace(piece.CFrame)
+					if piece.Size.Z > 75 and math.abs(cf.LookVector.Z) > 0.99 then
+						piece.Size += Vector3.new(0, 0, delta)
+					else
+						piece.CFrame = frame * (cf + Vector3.new(0, 0, math.clamp(cf.Z / 40, -1, 1) * delta / 2))
+					end
+				end
+			end
+		end
 		if assembly.PrimaryPart == nil then
 			warn(visual.prefabName .. " has no PrimaryPart; using the model pivot for FenceMount")
 		end
@@ -1693,6 +1710,20 @@ local function placePlot(
 		pinAttachmentToTop(ground, FENCE_MOUNT_NAME)
 		pinAttachmentToTop(ground, "PenBoundsMin")
 		pinAttachmentToTop(ground, "PenBoundsMax")
+		local top = ground.Size.Y / 2
+		for _, sign in { -1, 1 } do
+			local bound = ground:FindFirstChild(if sign < 0 then "PenBoundsMin" else "PenBoundsMax")
+			if bound and bound:IsA("Attachment") then
+				bound.Position = Vector3.new(side * sign / 2, top, depth * sign / 2)
+			end
+		end
+		-- Local +X is viewer-left when looking from the door into the pen.
+		for index, fraction in { -0.33, -0.11, 0.11, 0.33 } do
+			addAttachment(ground, "PenWorkout_Dumbbell" .. index, Vector3.new(side * 0.29, top, depth * fraction))
+		end
+		for index, fraction in { -0.225, 0, 0.225 } do
+			addAttachment(ground, "PenWorkout_Squat" .. index, Vector3.new(-side * 0.13, top, depth * fraction))
+		end
 		local anchor = ground:FindFirstChild("DummyAnchor")
 		if anchor ~= nil and anchor:IsA("Attachment") then
 			anchor.Position = Vector3.new(lateral, ground.Size.Y * 0.5, -config.dummyOffset)

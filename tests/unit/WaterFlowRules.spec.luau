@@ -246,8 +246,8 @@ return function(t: any)
 							for _, worldV in samples do
 								local leftPhaseU = phase(seamU - left.minU, leftOffU, layer.period)
 								local rightPhaseU = phase(seamU - right.minU, rightOffU, layer.period)
-								local leftPhaseV = phase(worldV - left.minV, leftOffV, layer.period)
-								local rightPhaseV = phase(worldV - right.minV, rightOffV, layer.period)
+								local leftPhaseV = phase(worldV - left.minV, leftOffV, layer.periodV or layer.period)
+								local rightPhaseV = phase(worldV - right.minV, rightOffV, layer.periodV or layer.period)
 								assert.truthy(phaseDelta(leftPhaseU, rightPhaseU) <= 1e-5, "U seam phase")
 								assert.truthy(phaseDelta(leftPhaseV, rightPhaseV) <= 1e-5, "V seam phase")
 							end
@@ -266,8 +266,8 @@ return function(t: any)
 							for _, worldU in samples do
 								local nearPhaseU = phase(worldU - near.minU, nearOffU, layer.period)
 								local farPhaseU = phase(worldU - far.minU, farOffU, layer.period)
-								local nearPhaseV = phase(seamV - near.minV, nearOffV, layer.period)
-								local farPhaseV = phase(seamV - far.minV, farOffV, layer.period)
+								local nearPhaseV = phase(seamV - near.minV, nearOffV, layer.periodV or layer.period)
+								local farPhaseV = phase(seamV - far.minV, farOffV, layer.periodV or layer.period)
 								assert.truthy(phaseDelta(nearPhaseU, farPhaseU) <= 1e-5, "U seam phase")
 								assert.truthy(phaseDelta(nearPhaseV, farPhaseV) <= 1e-5, "V seam phase")
 							end
@@ -283,14 +283,14 @@ return function(t: any)
 			local layers = WaterFlowRules.layers(biome, false)
 			assert.equal(#layers, 2)
 			local speed = SPEED[biome]
-			assert.near(layers[1].period, 24, 1e-9)
+			assert.near(layers[1].period, if biome == "Lobby" then 24 else 34, 1e-9)
 			assert.near(layers[1].u, 0.8 * speed, 1e-9)
 			assert.near(layers[1].v, 0.32 * speed, 1e-9)
-			assert.near(layers[1].alpha, 0.74, 1e-9)
-			assert.near(layers[2].period, 36, 1e-9)
+			assert.near(layers[1].alpha, if biome == "Lobby" then 0.74 else 0.84, 1e-9)
+			assert.near(layers[2].period, if biome == "Lobby" then 36 else 57, 1e-9)
 			assert.near(layers[2].u, -0.27 * speed, 1e-9)
 			assert.near(layers[2].v, 0.48 * speed, 1e-9)
-			assert.near(layers[2].alpha, 0.86, 1e-9)
+			assert.near(layers[2].alpha, if biome == "Lobby" then 0.86 else 0.91, 1e-9)
 			assert.equal(#WaterFlowRules.layers(biome, true), 0)
 		end
 
@@ -340,7 +340,7 @@ return function(t: any)
 
 		local offsetU, offsetV = WaterFlowRules.offset(layer, 0, startU, startV)
 		assert.truthy(offsetU >= 0 and offsetU < period)
-		assert.truthy(offsetV >= 0 and offsetV < period)
+		assert.truthy(offsetV >= 0 and offsetV < (layer.periodV or period))
 
 		local exactU = (layer.u * 5 - startU) % period
 		local atPeriodU = WaterFlowRules.offset(layer, 5, startU, startV)
@@ -383,6 +383,7 @@ return function(t: any)
 		local layer = WaterFlowRules.layers("ForestCavern", false)[1]
 		local cases = {
 			{ period = 0, u = 0.8, v = 0.32, alpha = 0.74 },
+			{ period = 24, periodV = 0, u = 0.8, v = 0.32, alpha = 0.74 },
 			{ period = -24, u = 0.8, v = 0.32, alpha = 0.74 },
 			{ period = NAN, u = 0.8, v = 0.32, alpha = 0.74 },
 			{ period = INF, u = 0.8, v = 0.32, alpha = 0.74 },
@@ -447,9 +448,17 @@ return function(t: any)
 			local u5, v5 = WaterFlowRules.offset(layer, 5, startU, startV)
 			local u1h, v1h = WaterFlowRules.offset(layer, 3600, startU, startV)
 			assert.near((u5 - u0) % layer.period, (layer.u * 5) % layer.period, 1e-5)
-			assert.near((v5 - v0) % layer.period, (layer.v * 5) % layer.period, 1e-5)
+			assert.near(
+				(v5 - v0) % (layer.periodV or layer.period),
+				(layer.v * 5) % (layer.periodV or layer.period),
+				1e-5
+			)
 			assert.near((u1h - u0) % layer.period, (layer.u * 3600) % layer.period, 1e-4)
-			assert.near((v1h - v0) % layer.period, (layer.v * 3600) % layer.period, 1e-4)
+			assert.near(
+				(v1h - v0) % (layer.periodV or layer.period),
+				(layer.v * 3600) % (layer.periodV or layer.period),
+				1e-4
+			)
 			assert.truthy(math.abs(u5 - u0) > 1e-6 or math.abs((layer.u * 5) % layer.period) <= 1e-6)
 		end
 	end)

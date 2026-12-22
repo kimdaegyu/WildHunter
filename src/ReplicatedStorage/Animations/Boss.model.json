@@ -100,10 +100,10 @@
       }
     },
     {
-      "Name": "Boss_Gym_Idle_BenchPress",
+      "Name": "Boss_Gym_Idle_Squat",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://135157438926600"
+        "AnimationId": ""
       }
     },
     {

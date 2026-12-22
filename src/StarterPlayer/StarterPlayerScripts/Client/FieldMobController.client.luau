@@ -15,6 +15,7 @@ local DungeonTableLoader = require(ReplicatedStorage.Shared.Config.DungeonTableL
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
+local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
 local FieldMobLodRules = require(ReplicatedStorage.Shared.Rules.FieldMobLodRules)
 local MobCollisionRules = require(ReplicatedStorage.Shared.Rules.MobCollisionRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
@@ -262,6 +263,16 @@ local dungeonData = DungeonTableLoader.build({
 	bossPatterns = TableData.rows("BossPatternDataSheet"),
 	mobWeapons = TableData.rows("MobWeaponDataSheet"),
 })
+-- Protection and collision use the same XZ boundaries as server aggro.
+-- Slot elevation never changes the footprint.
+local layouts: { [number]: DungeonLayoutRules.FloorLayout } = {}
+for floor, cfg in dungeonData.floorsByNumber do
+	layouts[floor] = DungeonLayoutRules.computeFloorLayout(floor, 0, dungeonData.dungeonSizeStuds, {
+		bossArenaDiameter = cfg.bossArenaDiameter,
+		portalToBossDist = cfg.portalToBossDist,
+		arenaShape = cfg.arenaShape,
+	})
+end
 local useTempCombatPrefabs = dungeonData.useTempCombatPrefabs
 for monsterId, monster in dungeonData.monstersById do
 	monsterNames[monsterId] = monster.nameKey
@@ -1457,7 +1468,9 @@ local function renderMobs(dt: number)
 		Workspace:BulkMoveTo(moveRoots, moveCFrames, Enum.BulkMoveMode.FireCFrameChanged)
 	end
 	if playerRoot ~= nil and playerPos ~= nil and nearbyCount > 0 then
+		local layout = layouts[activeFloor]
 		local allowPassThrough = player:GetAttribute("CombatDodging") == true
+			or (layout ~= nil and DungeonLayoutRules.isSafeFromFieldMobs(playerPos.X, playerPos.Z, layout))
 		local nextX, nextZ, pushed, nx, nz = MobCollisionRules.resolvePlayerMobPushout(
 			playerPos.X,
 			playerPos.Z,

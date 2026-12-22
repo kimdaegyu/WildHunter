@@ -173,7 +173,8 @@ return function(t: any)
 				if block.kind ~= "Bridge" then
 					continue
 				end
-				local alongX = block.id == "StartWestBridge"
+				local alongX = block.id == "RearBridge"
+					or block.id == "StartWestBridge"
 					or block.id == "StartEastBridge"
 					or block.id == "BossWestBridge"
 					or block.id == "BossEastBridge"
@@ -221,7 +222,7 @@ return function(t: any)
 				assert.truthy(#westFit > 0 and #eastFit > 0)
 				assert.near(westFit[1].z, ((west :: any).minZ + (west :: any).maxZ) * 0.5, 1e-6)
 				assert.near(eastFit[1].z, ((east :: any).minZ + (east :: any).maxZ) * 0.5, 1e-6)
-				assert.near(eastFit[1].z - westFit[1].z, 20, 1e-6)
+				assert.near(eastFit[1].z - westFit[1].z, 0, 1e-6)
 				twinChecked = true
 			end
 		end

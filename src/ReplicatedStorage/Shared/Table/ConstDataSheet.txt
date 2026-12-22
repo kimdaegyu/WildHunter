@@ -17,9 +17,9 @@ DodgeIFrameStartSec,0.05,number,Time after dodge start when invulnerability fram
 DodgeIFrameEndSec,0.32,number,Time after dodge start when invulnerability frames close
 DodgeDurationSec,0.45,number,Total dodge roll duration before returning to Idle
 DodgeMoveDist,15,number,Distance in studs traveled during a dodge roll
-LobbyPlotCenterDist,155,number,"Distance in studs from lobby origin (0,0) to each rectangular plot center (keeps front gate at 105 studs)"
+LobbyPlotCenterDist,170,number,"Radial center, keeping gate at 105"
 LobbyPlotSideLength,50,number,Front width in studs of each player plot (Pen width)
-LobbyPlotDummyOffset,59,number,"Distance in studs from plot center toward (0,0) to Training Dummy (155 - 59 = 96, 9 studs in front of gate)"
+LobbyPlotDummyOffset,74,number,Radial offset to training dummy at 96
 DummyAutoRadiusStuds,6,number,Auto-training trigger radius in studs around Training Dummy
 DummyExitOffsetRightStuds,-14,number,"Signed offset along plot local +X from Training Dummy on exit (negative = viewer-right / gate side, local x = +2)"
 DummyAutoAttackIntervalSec,0.85,number,Seconds between automatic Training Dummy strikes
@@ -49,7 +49,7 @@ EliteEquipDropCount,1,number,Guaranteed equipment drops rolled for each Elite fi
 BuffShrineDurationSec,60,number,Seconds a Right-lane Buff Shrine party buff lasts
 BuffShrineAtkBonus,0.25,number,Attack bonus fraction granted by a Buff Shrine
 BuffShrineMoveSpeedBonus,0.2,number,Move speed bonus fraction granted by a Buff Shrine
-LobbyPlotDepth,100,number,"Radial depth in studs of each player plot (2x width, back wall at 205 studs)"
+LobbyPlotDepth,130,number,"Radial depth, entrance 105 and rear wall 235"
 LobbyPlotDummyLateralOffset,16,number,Lateral offset along plot local +X (viewer-left of gate) in studs for Training Dummy
 LobbyOwnerAvatarHeightY,24.75,number,Height in studs of OwnerAvatarAnchor above PlotGround (1.5x original 16.5)
 DummyAutoOrbitSpeedDegPerSec,45,number,Clockwise angular orbit speed in degrees/sec around Training Dummy during auto-train
@@ -60,3 +60,4 @@ DummyAutoAttackAnimSpeedMult,2,number,Animation playback speed multiplier during
 CageHatchCutsceneDurationSec,2.25,number,"Total duration in seconds of the Capture Cage hatch cutscene (UI hide, camera move, wobble, pop reveal, return)"
 LegoStudTextureId,rbxassetid://76344608851675,string,2x2 alternating Lego stud checkerboard texture URI
 CartoonWaterTextureId,rbxassetid://112673744194176,string,Seamless stylized cartoon water ripple texture URI
+TutorialBossScale,0.75,number,Tutorial boss multiplier on authored scale

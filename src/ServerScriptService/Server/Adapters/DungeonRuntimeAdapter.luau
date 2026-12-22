@@ -63,10 +63,9 @@ local C = {
 	BOSS_TURN_RATE = 5,
 	TINT_STRENGTH = 0.35,
 	BOSS_CLIP_MARKERS = { "Telegraph", "HitStart", "HitEnd", "MoveStart", "MoveEnd", "SFX" },
-	BOSS_LOOPED_CLIP_SUFFIXES = { "_Idle", "_Walk", "_Loop", "_DumbbellCurl", "_BenchPress" },
+	BOSS_LOOPED_CLIP_SUFFIXES = { "_Idle", "_Walk", "_Loop", "_DumbbellCurl" },
 	BOSS_PRELOAD_CLIPS = {
 		"Boss_Gym_Idle_DumbbellCurl",
-		"Boss_Gym_Idle_BenchPress",
 		"Boss_Gym_Intro_Flex",
 		"Boss_Gym_Defeat_FallBack",
 		"Boss_AshWyvern_Death",
@@ -76,7 +75,6 @@ local C = {
 	CYAN = Color3.fromRGB(6, 182, 212),
 	DECK_COLOR = Color3.fromRGB(58, 64, 74),
 	WALL_COLOR = Color3.fromRGB(42, 46, 54),
-	EMERALD = Color3.fromRGB(34, 197, 94),
 	AMBER = Color3.fromRGB(245, 158, 11),
 	BODY_COLOR = Color3.fromRGB(72, 64, 58),
 	HEAD_COLOR = Color3.fromRGB(92, 78, 68),
@@ -825,7 +823,7 @@ local function rememberBreak(visual: FloorVisual, part: BasePart, partId: string
 		baseTransparency = part.Transparency,
 		baseCanQuery = part.CanQuery,
 		wasBroken = false,
-		fx = if config ~= nil then attachBreakFx(part, config) else nil,
+		fx = if config and not part.Name:match("^Tail_") then attachBreakFx(part, config) else nil,
 	}
 	table.insert(entries :: { BreakVisual }, entry)
 end
@@ -1187,6 +1185,7 @@ local function adoptPrefab(
 		model:Destroy()
 		return buildWhiteboxBoss(visual, monster, parts)
 	end
+	root:SetAttribute("BossScale", model:GetAttribute("BossScale"))
 	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
 	local animCtrl = model:FindFirstChildWhichIsA("AnimationController")
 	-- Tripo/GLB skinned meshes often carry a -90° X PivotOffset; reset before measuring or placing.
@@ -1197,6 +1196,7 @@ local function adoptPrefab(
 	end
 	-- Measure the rigged body bounds before attaching BreakFx so feet sit flush on BossArenaPlate at any Scale.
 	local bodyBoxCf, bodyBoxSize = model:GetBoundingBox()
+	model:SetAttribute("GymBodyHeight", bodyBoxSize.Y)
 	local bodyMinY = bodyBoxCf.Position.Y - bodyBoxSize.Y * 0.5
 	local bodyMaxY = bodyBoxCf.Position.Y + bodyBoxSize.Y * 0.5
 	local footOffset = math.max(0.5, root.Position.Y - bodyMinY)
@@ -1352,6 +1352,7 @@ local function buildBoss(visual: FloorVisual, floorNumber: number, isTutorial: b
 		PrefabContractRules.resolveCombatPrefabPath("Boss", monster.prefabName, C.USE_TEMP_COMBAT_PREFABS)
 	local prefab = PrefabRegistry.clone(resolvedPath, "Boss")
 	if prefab ~= nil then
+		require(ReplicatedStorage.Core.BossVisual).applyArena(prefab, floorNumber, isTutorial == true, bossMonsterId)
 		adoptPrefab(visual, prefab, monster, parts)
 	else
 		buildWhiteboxBoss(visual, monster, parts)
@@ -1427,7 +1428,13 @@ end
 local function buildBarrier(visual: FloorVisual, palette: IslandPalette, scenery: Model)
 	local layout = visual.layout
 	local center = layout.bossArenaCenter
-	local segments = DungeonLayoutRules.computeArenaPerimeter(layout, C.ARENA_PERIMETER_SEGMENTS, C.ARENA_WALL_HEIGHT)
+	local gateName = LegoTerrainRules.resolveBossGatePrefabName(palette.biome)
+	local profile = if not scenery:GetAttribute("EnvironmentTutorial") and Present.environmentSource(gateName)
+		then EnvironmentProfiles.get(gateName)
+		else nil
+	local pier = if profile and profile.boxes[1] then math.abs(profile.boxes[1].x) else nil
+	local segments =
+		DungeonLayoutRules.computeArenaPerimeter(layout, C.ARENA_PERIMETER_SEGMENTS, C.ARENA_WALL_HEIGHT, pier)
 	-- Authored barrier prefab is the sealed-door visual. Rock segments stay solid at every doorway gap.
 	local prefab = PrefabRegistry.clone(C.BARRIER_PREFAB_NAME, "Landmark", { anchored = true })
 	if prefab ~= nil then
@@ -1540,10 +1547,19 @@ local function firstBasePart(root: Instance): BasePart?
 	return nil
 end
 
-local function attachStudBillboard(host: BasePart, name: string, studsW: number, studsH: number, key: string): TextLabel
+local function attachStudBillboard(
+	host: BasePart,
+	name: string,
+	studsW: number,
+	studsH: number,
+	key: string,
+	worldAnchor: Vector3?
+): TextLabel
 	local attachment = Instance.new("Attachment")
 	attachment.Name = name .. "Anchor"
-	attachment.Position = Vector3.new(0, host.Size.Y * 0.5 + 1.2, 0)
+	attachment.Position = if worldAnchor
+		then host.CFrame:PointToObjectSpace(worldAnchor)
+		else Vector3.new(0, host.Size.Y * 0.5 + 1.2, 0)
 	attachment.Parent = host
 
 	local gui = Instance.new("BillboardGui")
@@ -1715,11 +1731,13 @@ function Present.buildBossGates(visual: FloorVisual, tutorial: boolean, scenery:
 	for _, doorway in visual.layout.bossDoorways do
 		local center = Vector3.new(doorway.center.x, visual.layout.originY, doorway.center.z)
 		local outward = Vector3.new(math.cos(doorway.angleRad), 0, math.sin(doorway.angleRad))
+		-- The decorated facade of the Zone 2–5 imports faces local +Z.
+		local facade = if gatePrefabName == "Env_BossColosseumGate" then outward else -outward
 		local gate =
-			Present.placeGate(gatePrefabName, "Prop_BossEntranceGate", CFrame.lookAt(center, center + outward), scenery)
+			Present.placeGate(gatePrefabName, "Prop_BossEntranceGate", CFrame.lookAt(center, center + facade), scenery)
 		if not tutorial then
 			Present.limitLight(gate, 20, 0.85)
-			-- Side piers can extend beyond the curved arena and the staggered
+			-- Side piers can extend beyond the curved arena and the narrow
 			-- abutment. Support only the two solid feet down to the waterline.
 			local profile = EnvironmentProfiles.get(gatePrefabName)
 			if doorway.id ~= "South" and profile and Present.sceneryProfiles[gate] then
@@ -1742,8 +1760,16 @@ function Present.buildBossGates(visual: FloorVisual, tutorial: boolean, scenery:
 		elseif not tutorial then
 			local host = firstBasePart(gate)
 			if host then
-				visual.gateStatusLabel =
-					attachStudBillboard(host, "BossGateStatus", 14, 3, LocalizationKeys.Boss_Gate_StatusReady)
+				local bounds, size = gate:GetBoundingBox()
+				local aboveCrest = Vector3.new(center.X, bounds.Position.Y + size.Y / 2 + 3.5, center.Z)
+				visual.gateStatusLabel = attachStudBillboard(
+					host,
+					"BossGateStatus",
+					14,
+					3,
+					LocalizationKeys.Boss_Gate_StatusReady,
+					aboveCrest
+				)
 				trackGateSignGui(visual, visual.gateStatusLabel)
 			end
 		end
@@ -1764,17 +1790,6 @@ local function buildZoneLandmarks(visual: FloorVisual, palette: IslandPalette)
 	local warpHost = firstBasePart(warpGate)
 	if warpHost ~= nil then
 		attachStudBillboard(warpHost, "WarpArrivalSign", 12, 2.8, LocalizationKeys.Dungeon_Zone_WarpArrival)
-		attachZonePrompt(
-			warpHost,
-			"Prompt_ReturnLobby",
-			LocalizationKeys.Prompt_ReturnLobby,
-			LocalizationKeys.Dungeon_Zone_WarpArrival,
-			function(player: Player)
-				if returnToLobby ~= nil then
-					returnToLobby(player)
-				end
-			end
-		)
 	end
 
 	local zone = layout.fieldHuntZone
@@ -1796,16 +1811,23 @@ local function buildZoneLandmarks(visual: FloorVisual, palette: IslandPalette)
 	end
 
 	local signPos = layout.bossInfoSignPos
-	local signOrigin = Vector3.new(signPos.x, deckY + 4.2, signPos.z)
-	local sign = makePart(
-		"BossInfoSign",
-		Vector3.new(7.5, 8.4, 0.7),
-		CFrame.lookAt(signOrigin, signOrigin + Vector3.new(0, 0, 1)),
-		C.AMBER,
-		parent,
-		false,
-		Enum.Material.Wood
-	)
+	local signFrame = CFrame.new(signPos.x, deckY + 4, signPos.z)
+	local wood = Color3.fromRGB(79, 46, 32)
+	local sign =
+		makePart("BossInfoSign", Vector3.new(6.4, 3.5, 0.55), signFrame, wood, parent, false, Enum.Material.Wood)
+	local function trim(size: Vector3, x: number, y: number, z: number, color: Color3)
+		local piece = makePart("SignDetail", size, signFrame * CFrame.new(x, y, z), color, sign, false)
+		piece.CastShadow = false
+	end
+	-- The dumbbell faces the approach (+Z). Keep all decoration non-queryable.
+	local ivory = Color3.fromRGB(255, 225, 151)
+	for _, side in { -1, 1 } do
+		trim(Vector3.new(0.55, 6.25, 0.55), 2.55 * side, -1.05, -0.38, wood)
+		trim(Vector3.new(6.6, 0.18, 0.7), 0, 1.7 * side, 0, C.AMBER)
+		trim(Vector3.new(0.55, 1.85, 0.15), 1.38 * side, 0, 0.35, ivory)
+		trim(Vector3.new(0.34, 1.1, 0.15), 1.91 * side, 0, 0.35, C.AMBER)
+	end
+	trim(Vector3.new(2.25, 0.38, 0.15), 0, 0, 0.35, ivory)
 	trackGateSignGui(
 		visual,
 		attachStudBillboard(sign, "BossInfoSignLabel", 10, 2.4, LocalizationKeys.Prompt_InspectBossGate)
@@ -1899,8 +1921,14 @@ function Present.buildCoast(
 				-- Neon lava keeps its own material; a SmoothPlastic variant cannot apply to it.
 				tile.Material = Enum.Material.Neon
 				tile.Transparency = 0.35
-			else
+			elseif model:GetAttribute("EnvironmentTutorial") then
 				Present.tileFace(tile, Enum.NormalId.Top, palette.waves, true)
+			else
+				-- Do not bake the bright caustic grid into the opaque base as
+				-- well as both animated layers. Keep a quiet surface at low FX.
+				tile.Material = Enum.Material.SmoothPlastic
+				tile.Color = palette.water:Lerp(Color3.fromRGB(20, 81, 110), 0.38)
+				tile.Reflectance = 0.035
 			end
 		end
 	end
@@ -1986,73 +2014,6 @@ function Present.placeArenaLandmarks(
 	end
 end
 
-function Present.renderCrossing(
-	model: Model,
-	plate: Part,
-	spots: { EnvironmentPlacementRules.Placement },
-	palette: IslandPalette
-)
-	local first = spots[1]
-	local profile = EnvironmentProfiles.get(first.name)
-	if not profile or not profile.span or not profile.deckWidth then
-		return
-	end
-	local across = first.pose.yaw == math.pi / 2
-	local length = if across then plate.Size.X else plate.Size.Z
-	local width = if across then plate.Size.Z else plate.Size.X
-	local top = plate.Position.Y + plate.Size.Y / 2
-	local pivot = CFrame.new(plate.Position.X, top, plate.Position.Z) * CFrame.Angles(0, first.pose.yaw, 0)
-	local deckWidth = (profile.deckWidth :: number) * first.pose.scale
-	local group = Instance.new("Model")
-	group.Name = plate.Name .. "_Finish"
-	local function pave(name: string, from: number, to: number, w: number, level: number, color: Color3)
-		if to - from < 0.01 then
-			return
-		end
-		local p = makePart(
-			name,
-			Vector3.new(w, 0.28, to - from),
-			pivot * CFrame.new(0, level - 0.14, (from + to) / 2),
-			color,
-			group,
-			false
-		)
-		p.CastShadow = false
-		Present.applySurface(p, palette, "Path")
-	end
-	-- A recessed sill closes the sides and the slits between planks. Only
-	-- uncovered lengths get flush paving. Leave the collision/query slab intact.
-	pave("Sill", -length / 2, length / 2, width, -0.085, palette.wall:Lerp(palette.path, 0.25))
-	if first.kind == "Landing" then
-		pivot = CFrame.new(first.pose.x, top, first.pose.z) * CFrame.Angles(0, first.pose.yaw, 0)
-		-- Low contrasting end stones mark both edges of a short crossing.
-		local endColor = palette.path:Lerp(palette.wall, 0.4)
-		local endLength = math.min(1.6, length / 4)
-		pave("EndStone", -length / 2, -length / 2 + endLength, deckWidth, 0, endColor)
-		pave("EndStone", length / 2 - endLength, length / 2, deckWidth, 0, endColor)
-		length -= 2 * endLength
-	end
-	local cursor = -length / 2
-	for _, spot in spots do
-		if spot.kind == "Bridge" then
-			local p = spot.pose
-			local cf = CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.yaw, 0)
-			local center = pivot:PointToObjectSpace(cf.Position).Z
-			local half = (profile.span :: number) * p.scale / 2
-			pave("Landing", cursor, center - half, deckWidth, 0, palette.path)
-			if not Present.placeEnvironment(group, spot.name, cf, palette, p.scale) then
-				group:Destroy()
-				return
-			end
-			cursor = center + half
-		end
-	end
-	pave("Landing", cursor, length / 2, deckWidth, 0, palette.path)
-	plate.Transparency = 1
-	plate.CastShadow = false
-	group.Parent = model
-end
-
 function Present.buildLegoIsland(
 	model: Model,
 	layout: DungeonLayoutRules.FloorLayout,
@@ -2063,7 +2024,7 @@ function Present.buildLegoIsland(
 	local originY = layout.originY
 	local map = LegoTerrainRules.computeDungeonWalkableMap(layout, variant)
 	Present.buildCoast(model, originY, map.waterWalls, palette, "LowPoly_MountainRing_500")
-	local plates: { [string]: Part } = {}
+	local deck = LegoTerrainRules.bridgeSurface(palette.biome, bridgeStyle)
 	local crown = LegoTerrainRules.crownPosition(layout.floor, map)
 	if crown then
 		Present.placeEnvironment(
@@ -2089,9 +2050,11 @@ function Present.buildLegoIsland(
 		)
 		plate.CanQuery = true
 		plate.CanCollide = true
-		Present.applySurface(plate, palette, if island then "Ground" else "Path")
 		if block.kind == "Bridge" then
-			plates[block.id] = plate
+			LegoMaterialUtil.applyBiomeSurface(plate, deck)
+			plate.Color = palette.path:Lerp(palette.wall, 0.22)
+		else
+			Present.applySurface(plate, palette, if island then "Ground" else "Path")
 		end
 	end
 
@@ -2107,29 +2070,15 @@ function Present.buildLegoIsland(
 	})
 
 	local accent = LegoTerrainRules.dungeonSurface(originY, "Accent")
-	local prefabName = LegoTerrainRules.resolveBridgePrefabName(palette.biome, bridgeStyle)
-	if not Present.environmentSource(prefabName) then
-		local timber = LegoTerrainRules.resolveBridgePrefabName(nil, nil)
-		prefabName = if Present.environmentSource(timber) then timber else ""
-	end
-	local crossings: { [string]: { EnvironmentPlacementRules.Placement } } = {}
-	for _, spot in EnvironmentPlacementRules.plan(layout, map, prefabName, patches) do
-		if spot.kind == "Prop" then
-			local p = spot.pose
-			Present.placeEnvironment(
-				model,
-				spot.name,
-				CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.yaw, 0),
-				palette,
-				p.scale
-			)
-		else
-			crossings[spot.id] = crossings[spot.id] or {}
-			table.insert(crossings[spot.id], spot)
-		end
-	end
-	for id, spots in crossings do
-		Present.renderCrossing(model, plates[id], spots, palette)
+	for _, spot in EnvironmentPlacementRules.plan(layout, map, patches) do
+		local p = spot.pose
+		Present.placeEnvironment(
+			model,
+			spot.name,
+			CFrame.new(p.x, p.y, p.z) * CFrame.Angles(0, p.yaw, 0),
+			palette,
+			p.scale
+		)
 	end
 	Present.placeGymRacks(model, layout, palette)
 	Present.placeArenaLandmarks(model, layout, palette, map)
@@ -2268,21 +2217,6 @@ function Present.buildTutorialLegoMap(model: Model, layout: DungeonLayoutRules.F
 	end
 end
 
-function Present.runeFrame(model: Model, name: string, center: CFrame, width: number, depth: number, color: Color3)
-	local frame = Instance.new("Model")
-	frame.Name = name
-	local function edge(size: Vector3, offset: CFrame)
-		local line = makePart("Rune", size, center * offset, color, frame, false, Enum.Material.Neon)
-		line.Transparency = 0.45
-		line.CastShadow = false
-	end
-	for _, sign in { -1, 1 } do
-		edge(Vector3.new(width, 0.08, 0.5), CFrame.new(0, 0, sign * (depth / 2 - 0.25)))
-		edge(Vector3.new(0.5, 0.08, depth - 1), CFrame.new(sign * (width / 2 - 0.25), 0, 0))
-	end
-	frame.Parent = model
-end
-
 local function buildFloor(ownerUserId: number): FloorVisual?
 	local current = world
 	local runtime = if current ~= nil then current.floors[ownerUserId] else nil
@@ -2296,6 +2230,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 	end
 	local model = Instance.new("Model")
 	model.Name = string.format("Instance_%d", ownerUserId)
+	model:SetAttribute("EncounterId", game:GetService("HttpService"):GenerateGUID(false))
 	model:SetAttribute("Floor", runtime.floor)
 	model:SetAttribute("OwnerUserId", ownerUserId)
 	model:SetAttribute("HasLegoMap", true)
@@ -2313,22 +2248,6 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		Present.buildTutorialLegoMap(scenery, layout, palette)
 	else
 		Present.buildLegoIsland(scenery, layout, palette, cfg and cfg.layoutVariant, cfg and cfg.bridgeStyle)
-		Present.runeFrame(
-			scenery,
-			"DungeonEntrancePad",
-			CFrame.new(layout.dungeonEntrance.x, layout.originY, layout.dungeonEntrance.z),
-			14,
-			14,
-			C.EMERALD
-		)
-		Present.runeFrame(
-			scenery,
-			"BossEntranceGate",
-			CFrame.new(layout.bossEntrance.x, layout.originY, layout.bossEntrance.z),
-			16,
-			10,
-			C.AMBER
-		)
 	end
 
 	scenery.Parent = model
@@ -2497,6 +2416,15 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 		respawnRemainingSec = remaining,
 		parts = parts,
 		resetSeq = runtime.bossResetSeq,
+		encounterId = if floorModels[ownerUserId]
+			then floorModels[ownerUserId].model:GetAttribute("EncounterId")
+			else nil,
+		introEpoch = if runtime.bossIntroFreezeUntil
+			then Workspace:GetServerTimeNow()
+				+ runtime.bossIntroFreezeUntil
+				- now
+				- Present.gymCutsceneRules().INTRO_FREEZE_SEC
+			else nil,
 	}
 end
 
@@ -2732,22 +2660,27 @@ end
 function Present.clearShrineBuff(player: Player)
 	player:SetAttribute("ShrineAtkMult", 1)
 	player:SetAttribute("ShrineMoveSpeedBonus", 0)
-	player:SetAttribute("ShrineBuffUntilServer", 0)
+	player:SetAttribute("ShrineBuffActive", false)
 end
 
-function Present.applyShrineBuff(player: Player, atkMult: number, moveSpeedBonus: number, untilServer: number)
+function Present.applyShrineBuff(player: Player, atkMult: number, moveSpeedBonus: number)
 	player:SetAttribute("ShrineAtkMult", atkMult)
 	player:SetAttribute("ShrineMoveSpeedBonus", moveSpeedBonus)
-	player:SetAttribute("ShrineBuffUntilServer", untilServer)
+	player:SetAttribute("ShrineBuffActive", true)
 end
 
-function Present.expireShrineBuff(player: Player)
-	local untilServer = player:GetAttribute("ShrineBuffUntilServer")
-	if type(untilServer) ~= "number" or untilServer <= 0 or untilServer ~= untilServer then
+function Present.clearInstanceShrineBuffs(ownerUserId: number)
+	local current = world
+	if current == nil then
 		return
 	end
-	if Workspace:GetServerTimeNow() >= untilServer then
-		Present.clearShrineBuff(player)
+	for memberId, memberOwnerId in current.memberOwner do
+		if memberOwnerId == ownerUserId then
+			local member = Players:GetPlayerByUserId(memberId)
+			if member ~= nil then
+				Present.clearShrineBuff(member)
+			end
+		end
 	end
 end
 
@@ -2760,11 +2693,14 @@ function Present.onShrineTriggered(visual: FloorVisual, player: Player)
 	if current.memberOwner[player.UserId] ~= visual.ownerUserId or not isAlive(player) then
 		return
 	end
+	local runtime = current.floors[visual.ownerUserId]
+	if runtime == nil or runtime.bossCleared == true then
+		return
+	end
 	local result = DungeonShrineRules.activate(
 		visual.shrineState,
 		player.UserId,
 		os.clock(),
-		data.buffShrineDurationSec,
 		data.buffShrineAtkBonus,
 		data.buffShrineMoveSpeedBonus
 	)
@@ -2791,12 +2727,11 @@ function Present.onShrineTriggered(visual: FloorVisual, player: Player)
 		label.Text = Localization.getText(LocalizationKeys.Dungeon_Shrine_Used)
 		label:SetAttribute("LocKey", LocalizationKeys.Dungeon_Shrine_Used)
 	end
-	local untilServer = Workspace:GetServerTimeNow() + data.buffShrineDurationSec
 	for memberId, ownerId in current.memberOwner do
 		if ownerId == visual.ownerUserId then
 			local member = Players:GetPlayerByUserId(memberId)
 			if member ~= nil then
-				Present.applyShrineBuff(member, buff.atkMult, buff.moveSpeedBonus, untilServer)
+				Present.applyShrineBuff(member, buff.atkMult, buff.moveSpeedBonus)
 			end
 		end
 	end
@@ -2893,7 +2828,9 @@ function Present.buildBuffShrine(visual: FloorVisual)
 		shrineLight.Parent = crystal
 	end
 
-	local label = attachStudBillboard(crystal, "ShrineName", 10, 2.4, LocalizationKeys.Dungeon_Shrine_Name)
+	local bounds, size = shrineModel:GetBoundingBox()
+	local aboveShrine = bounds.Position + Vector3.new(0, size.Y / 2 + 2, 0)
+	local label = attachStudBillboard(crystal, "ShrineName", 10, 2.4, LocalizationKeys.Dungeon_Shrine_Name, aboveShrine)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "ActivateShrine"
 	prompt.ActionText = Localization.getText(LocalizationKeys.Prompt_ActivateShrine)
@@ -3018,11 +2955,11 @@ function Present.stripSeveredClone(clone: BasePart)
 	clone:SetAttribute("PartBroken", nil)
 end
 
-function Present.spawnSeveredTail(visual: FloorVisual, entry: BreakVisual)
+function Present.spawnSeveredTail(visual: FloorVisual, entry: BreakVisual, previous: BasePart?): BasePart?
 	local clone = entry.part:Clone()
 	if not clone:IsA("BasePart") then
 		clone:Destroy()
-		return
+		return previous
 	end
 	clone.Name = "SeveredTail"
 	Present.stripSeveredClone(clone)
@@ -3044,13 +2981,21 @@ function Present.spawnSeveredTail(visual: FloorVisual, entry: BreakVisual)
 		visual.bossX,
 		visual.bossZ
 	)
-	clone.AssemblyLinearVelocity = Vector3.new(vx, vy, vz)
-	clone.AssemblyAngularVelocity = Vector3.new(2.5, 4.0, -2.0)
+	if previous then
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = previous
+		weld.Part1 = clone
+		weld.Parent = clone
+	else
+		clone.AssemblyLinearVelocity = Vector3.new(vx, vy, vz)
+		clone.AssemblyAngularVelocity = Vector3.new(2.5, 4.0, -2.0)
+	end
 	table.insert(visual.severedDebris, {
 		part = clone,
 		spawnedAt = os.clock(),
 		baseTransparency = entry.baseTransparency,
 	})
+	return previous or clone
 end
 
 function Present.updateSeveredDebris(visual: FloorVisual, now: number)
@@ -3164,9 +3109,10 @@ function Present.reconcileBreaks(visual: FloorVisual, boss: DungeonRuntimeDomain
 		local runtime = boss.boss.parts[partId]
 		local broken = runtime ~= nil and runtime.broken == true
 		local hideMesh = BossPoseRules.shouldHideBrokenPartMesh(partId, broken)
+		local bundle: BasePart? = nil
 		for _, entry in entries do
 			if alive and partId == "Tail" and broken and not entry.wasBroken then
-				Present.spawnSeveredTail(visual, entry)
+				bundle = Present.spawnSeveredTail(visual, entry, bundle)
 			end
 			entry.wasBroken = broken
 			entry.part.Transparency =
@@ -3727,7 +3673,7 @@ end
 local function playBossClip(model: Model, clipName: string, targetDurationSec: number?, fallbacks: { string }?): boolean
 	local function play(name: string): boolean
 		return AnimationDriver.playClip(model, name, {
-			looped = isLoopedBossClip(name),
+			looped = name == model:GetAttribute("PreCombatClip") or isLoopedBossClip(name),
 			priority = Enum.AnimationPriority.Action,
 			targetDurationSec = targetDurationSec,
 			markers = C.BOSS_CLIP_MARKERS,
@@ -3979,100 +3925,13 @@ function Present.buildWhiteboxDumbbell(): Model
 	return model
 end
 
-function Present.buildWhiteboxBench(): Model
-	local model = Instance.new("Model")
-	model.Name = "Prop_GymBenchPress"
-	local iron = Color3.fromRGB(36, 38, 44)
-	local pad = Color3.fromRGB(58, 66, 82)
-	local steel = Color3.fromRGB(186, 190, 198)
-	local bench = makePart(
-		"BenchPad",
-		Vector3.new(1.7, 0.28, 4.4),
-		CFrame.new(0, 1.05, 0),
-		pad,
-		model,
-		false,
-		Enum.Material.SmoothPlastic
-	)
-	makePart(
-		"LegL",
-		Vector3.new(0.28, 1.05, 0.28),
-		CFrame.new(-0.55, 0.52, -1.5),
-		iron,
-		model,
-		false,
-		Enum.Material.Metal
-	)
-	makePart(
-		"LegR",
-		Vector3.new(0.28, 1.05, 0.28),
-		CFrame.new(0.55, 0.52, -1.5),
-		iron,
-		model,
-		false,
-		Enum.Material.Metal
-	)
-	makePart(
-		"LegFL",
-		Vector3.new(0.28, 1.05, 0.28),
-		CFrame.new(-0.55, 0.52, 1.5),
-		iron,
-		model,
-		false,
-		Enum.Material.Metal
-	)
-	makePart(
-		"LegFR",
-		Vector3.new(0.28, 1.05, 0.28),
-		CFrame.new(0.55, 0.52, 1.5),
-		iron,
-		model,
-		false,
-		Enum.Material.Metal
-	)
-	local bar = makePart(
-		"Barbell",
-		Vector3.new(3.4, 0.18, 0.18),
-		CFrame.new(0, 1.85, 0.2),
-		steel,
-		model,
-		false,
-		Enum.Material.Metal
-	)
-	bar.Shape = Enum.PartType.Cylinder
-	makePart(
-		"PlateL",
-		Vector3.new(0.28, 0.9, 0.9),
-		CFrame.new(-1.35, 1.85, 0.2),
-		iron,
-		model,
-		false,
-		Enum.Material.Metal
-	)
-	makePart(
-		"PlateR",
-		Vector3.new(0.28, 0.9, 0.9),
-		CFrame.new(1.35, 1.85, 0.2),
-		iron,
-		model,
-		false,
-		Enum.Material.Metal
-	)
-	model.PrimaryPart = bench
-	Present.prepareGymProp(model, true)
-	return model
-end
-
-function Present.acquireGymProp(routine: string): Model
-	local prefabName = if routine == "BenchPress" then "Prop_GymBenchPress" else "Prop_GymDumbbell"
+function Present.acquireGymProp(): Model
+	local prefabName = "Prop_GymDumbbell"
 	local cloned = PrefabRegistry.clone(prefabName)
 	if cloned ~= nil then
 		cloned.Name = prefabName
 		Present.prepareGymProp(cloned, true)
 		return cloned
-	end
-	if routine == "BenchPress" then
-		return Present.buildWhiteboxBench()
 	end
 	return Present.buildWhiteboxDumbbell()
 end
@@ -4268,9 +4127,7 @@ function Present.scaleGymDumbbell(prop: Model, visual: FloorVisual)
 		return
 	end
 	Present.gymPropHandle(prop)
-	local footOffset = visual.bossFootOffset
-	local bossHeight = if footOffset > 0 then footOffset * 2 else 11
-	local targetWidth = math.clamp(bossHeight * 0.44, 4.4, 6.2)
+	local targetWidth = 4.84 * (if visual.bossModel then visual.bossModel:GetAttribute("BossScale") or 1 else 1)
 	local currentWidth = 2.4
 	local ok, extents = pcall(function()
 		return prop:GetExtentsSize()
@@ -4281,7 +4138,7 @@ function Present.scaleGymDumbbell(prop: Model, visual: FloorVisual)
 			currentWidth = span
 		end
 	end
-	local factor = math.clamp(targetWidth / currentWidth, 1.0, 3.2)
+	local factor = targetWidth / currentWidth
 	prop:ScaleTo(prop:GetScale() * factor)
 	prop:SetAttribute("GymScaled", true)
 end
@@ -4332,13 +4189,6 @@ function Present.placeBossGymProp(visual: FloorVisual)
 	if boss == nil or #visual.gymProps == 0 then
 		return
 	end
-	if visual.gymRoutine == "BenchPress" then
-		local prop = visual.gymProps[1]
-		local spawn = visual.layout.bossSpawn
-		prop.Parent = visual.model
-		prop:PivotTo(CFrame.new(spawn.x, visual.layout.originY, spawn.z) * CFrame.Angles(0, visual.bossYaw, 0))
-		return
-	end
 	local anchors = Present.findGymHandAnchors(boss)
 	for index, prop in visual.gymProps do
 		local side = if index == 2 then "Left" else "Right"
@@ -4358,17 +4208,8 @@ function Present.showBossGymProp(visual: FloorVisual, routine: string)
 	end
 	if #visual.gymProps == 0 then
 		visual.gymRoutine = routine
-		if routine == "BenchPress" then
-			table.insert(visual.gymProps, Present.acquireGymProp(routine))
-		else
-			local boss = visual.bossModel
-			local count = 1
-			if boss ~= nil then
-				count = math.max(1, #Present.findGymHandAnchors(boss))
-			end
-			for _ = 1, count do
-				table.insert(visual.gymProps, Present.acquireGymProp("DumbbellCurl"))
-			end
+		for _ = 1, 2 do
+			table.insert(visual.gymProps, Present.acquireGymProp())
 		end
 	end
 	for _, prop in visual.gymProps do
@@ -4377,6 +4218,39 @@ function Present.showBossGymProp(visual: FloorVisual, routine: string)
 			return
 		end
 	end
+end
+
+Present.gymRandom = Random.new()
+Present.lastGymClip = {} :: { [string]: string }
+function Present.gymVariant(visual: FloorVisual, situation: string, seq: number, fallback: string): string
+	local model = visual.bossModel
+	if not model then
+		return fallback
+	end
+	if model:GetAttribute(situation .. "Seq") ~= seq then
+		local row = Present.gymCutsceneRules().select(
+			TableData.rows("BossCutsceneDataSheet"),
+			TableData.rows("BossAnimationDataSheet"),
+			situation,
+			Present.gymRandom:NextNumber(),
+			model:GetAttribute(situation .. "Clip") or Present.lastGymClip[situation]
+		)
+		if row then
+			Present.lastGymClip[situation] = row.AnimClip
+		end
+		model:SetAttribute(situation .. "Seq", seq)
+		model:SetAttribute(situation .. "Clip", if row then row.AnimClip else fallback)
+		model:SetAttribute(situation .. "Sfx", if row then row.SfxCue else nil)
+		model:SetAttribute(situation .. "Prop", if row then row.PropType else "DualDumbbell")
+	end
+	if situation ~= "BossDefeat" then
+		if model:GetAttribute(situation .. "Prop") == "DualDumbbell" then
+			Present.showBossGymProp(visual, "DumbbellCurl")
+		else
+			Present.setBossGymPropVisible(visual, false)
+		end
+	end
+	return model:GetAttribute(situation .. "Clip")
 end
 
 function Present.resolveGymBossClip(
@@ -4391,28 +4265,30 @@ function Present.resolveGymBossClip(
 	local freezeUntil = runtime.bossIntroFreezeUntil
 	local hasBossZonePlayer = countPresent(runtime.session.bossZonePlayers) > 0
 	if
-		preCombat
+		boss.hp > 0
+		and boss.phase == "Idle"
 		and type(freezeUntil) == "number"
 		and (freezeUntil :: number) == freezeUntil
 		and now < (freezeUntil :: number)
 	then
 		-- Keep dumbbells firmly in both hands throughout the intro flex cutscene!
 		visual.gymPropHideAt = freezeUntil :: number
-		Present.showBossGymProp(visual, rules.resolveGymWorkoutRoutine(runtime.floor))
-		return rules.resolveCutsceneClipName("Intro"), { "Boss_AshWyvern_Roar_Enrage", "Boss_AshWyvern_Idle" }
+		return Present.gymVariant(visual, "BossEnter", runtime.bossResetSeq, rules.resolveCutsceneClipName("Intro")),
+			{ "Boss_AshWyvern_Roar_Enrage", "Boss_AshWyvern_Idle" }
 	end
 	visual.gymPropHideAt = nil
 	if preCombat and not hasBossZonePlayer then
 		local routine = rules.resolveGymWorkoutRoutine(runtime.floor)
-		Present.showBossGymProp(visual, routine)
-		return rules.resolveGymWorkoutClipName(routine), { "Boss_AshWyvern_Idle" }
+		return Present.gymVariant(visual, "PreCombat", runtime.bossResetSeq, rules.resolveGymWorkoutClipName(routine)),
+			{ "Boss_AshWyvern_Idle" }
 	end
 	if hasBossZonePlayer or runtime.session.bossEncounterActive == true or boss.phase == "Dead" then
 		Present.setBossGymPropVisible(visual, false)
 	end
 	if boss.phase == "Dead" then
 		-- Never fall back to standing Idle once the boss is dead.
-		return rules.resolveCutsceneClipName("Defeat"), { poseClip, "Boss_AshWyvern_Death" }
+		return Present.gymVariant(visual, "BossDefeat", runtime.bossResetSeq, rules.resolveCutsceneClipName("Defeat")),
+			{ poseClip, "Boss_AshWyvern_Death" }
 	end
 	return poseClip, nil
 end
@@ -5053,17 +4929,6 @@ local function stepFloor(ownerUserId: number, dt: number)
 		pushFloor(ownerUserId)
 	end
 	stepFieldSwarm(ownerUserId, dt)
-	local stepped = world
-	if stepped ~= nil then
-		for memberId, memberOwnerId in stepped.memberOwner do
-			if memberOwnerId == ownerUserId then
-				local member = Players:GetPlayerByUserId(memberId)
-				if member ~= nil then
-					Present.expireShrineBuff(member)
-				end
-			end
-		end
-	end
 end
 
 local function onDied(player: Player)
@@ -5077,7 +4942,6 @@ local function onDied(player: Player)
 	if floorNumber == nil or ownerId == nil then
 		return
 	end
-	Present.clearShrineBuff(player)
 	local runtime = current.floors[ownerId]
 	local tutorialDeath = runtime ~= nil and runtime.isTutorial == true
 	local nextWorld, destination = DungeonRuntimeDomain.onPlayerDeath(current, data, player.UserId, os.clock())
@@ -5749,7 +5613,8 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?,
 		floor = runtime.floor,
 		pos = visual.bossRoot.Position,
 		hitPos = hitPos,
-		bossRadius = C.BOSS_HIT_RADIUS,
+		bossRadius = C.BOSS_HIT_RADIUS
+			* (if visual.bossModel then visual.bossModel:GetAttribute("BossScale") or 1 else 1),
 	}
 end
 
@@ -5858,6 +5723,10 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	end
 	local previousHp = if runtimeForHit ~= nil then runtimeForHit.boss.hp else 0
 	world = outcome.nextWorld
+	local clearedFloor = outcome.nextWorld.floors[ownerId]
+	if outcome.bossKilled == true and clearedFloor ~= nil and clearedFloor.bossCleared == true then
+		Present.clearInstanceShrineBuffs(ownerId)
+	end
 	local visual = floorModels[ownerId]
 	broadcastHit(player, cmd, outcome, visual, isWeakPoint)
 	if visual ~= nil then
@@ -6237,6 +6106,8 @@ function Present.startTutorialFor(player: Player)
 end
 
 function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
+	local ensureGymTails = require(script.Parent.GymTailAssets)
+	ensureGymTails()
 	if started then
 		return
 	end

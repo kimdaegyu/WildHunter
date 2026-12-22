@@ -90,6 +90,8 @@ type BossHud = {
 	barrierActive: boolean,
 	respawnRemainingSec: number,
 	resetSeq: number,
+	encounterId: string?,
+	introEpoch: number?,
 	parts: { BossPartRow },
 }
 
@@ -199,9 +201,8 @@ local rewardToastToken = 0
 local lastBossLoot: { [string]: any }? = nil
 local lastFieldLoot: { [string]: any }? = nil
 local rewardToastKind: "boss" | "field" = "boss"
-local wasInBossZone = false
 local wasBossAlive = false
-local seenIntroResetSeqByFloor: { [number]: number } = {}
+local lastIntro: string? = nil
 
 local function rememberName(map: { [number]: string }, row: { [string]: string })
 	local id = tonumber(row.Id)
@@ -389,6 +390,8 @@ local function readBoss(value: unknown): BossHud?
 		barrierActive = row.barrierActive == true,
 		respawnRemainingSec = respawnRemainingSec,
 		resetSeq = readNumber(row.resetSeq) or 0,
+		encounterId = readString(row.encounterId),
+		introEpoch = readNumber(row.introEpoch),
 		parts = parts,
 	}
 end
@@ -1856,7 +1859,7 @@ end
 local floorBaselineKnown = false
 local lastActiveFloor: number? = nil
 
-local function findFloorBossModel(floorNumber: number): Model?
+local function findFloorBossModel(floorNumber: number, encounterId: string?): Model?
 	local folder = game:GetService("Workspace"):FindFirstChild("WildHunterDungeons")
 	if folder == nil then
 		return nil
@@ -1867,7 +1870,11 @@ local function findFloorBossModel(floorNumber: number): Model?
 	local best: Model? = nil
 	local bestDistance = math.huge
 	for _, child in folder:GetChildren() do
-		if child:IsA("Model") and child:GetAttribute("Floor") == floorNumber then
+		if
+			child:IsA("Model")
+			and child:GetAttribute("Floor") == floorNumber
+			and (not encounterId or child:GetAttribute("EncounterId") == encounterId)
+		then
 			for _, descendant in child:GetDescendants() do
 				if descendant:IsA("Model") and descendant:GetAttribute("IsBoss") == true then
 					if origin == nil then
@@ -1895,19 +1902,21 @@ local function syncBossCutscenes(parsed: DungeonSync)
 	local nextAlive = bossIsAlive(boss)
 	local nextZone = parsed.inBossZone
 	local resetSeq = if boss ~= nil then boss.resetSeq else 0
-	local seen = if floor ~= nil then seenIntroResetSeqByFloor[floor] else nil
-	if
-		floor ~= nil
-		and boss ~= nil
-		and BossCutsceneRules.shouldPlayIntroCutscene(wasInBossZone, nextZone, nextAlive, seen, resetSeq)
-	then
-		seenIntroResetSeqByFloor[floor] = resetSeq
-		local model = findFloorBossModel(floor)
-		if model ~= nil then
-			BossCutsceneDriver.playIntro({
-				bossModel = model,
-				bossName = Localization.getText(boss.nameKey, player),
-			})
+	if floor and boss and nextZone and nextAlive and boss.encounterId and boss.introEpoch then
+		local key = boss.encounterId .. "/" .. resetSeq
+		local elapsed = math.max(0, workspace:GetServerTimeNow() - boss.introEpoch)
+		if key ~= lastIntro and elapsed < BossCutsceneRules.INTRO_DURATION_SEC then
+			local model = findFloorBossModel(floor, boss.encounterId)
+			if
+				model
+				and BossCutsceneDriver.playIntro({
+					bossModel = model,
+					bossName = Localization.getText(boss.nameKey, player),
+					elapsedSec = elapsed,
+				})
+			then
+				lastIntro = key
+			end
 		end
 	end
 	if
@@ -1915,7 +1924,7 @@ local function syncBossCutscenes(parsed: DungeonSync)
 		and boss ~= nil
 		and BossCutsceneRules.shouldPlayDefeatCutscene(nextZone, wasBossAlive, nextAlive)
 	then
-		local model = findFloorBossModel(floor)
+		local model = findFloorBossModel(floor, boss.encounterId)
 		if model ~= nil then
 			BossCutsceneDriver.playDefeat({
 				bossModel = model,
@@ -1923,7 +1932,6 @@ local function syncBossCutscenes(parsed: DungeonSync)
 			})
 		end
 	end
-	wasInBossZone = nextZone
 	wasBossAlive = nextAlive
 end
 
@@ -1950,7 +1958,9 @@ track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 	latest = parsed
 	syncBossCutscenes(parsed)
 	if parsed.activeFloor ~= nil then
-		BossCutsceneDriver.setTrackedBoss(findFloorBossModel(parsed.activeFloor))
+		BossCutsceneDriver.setTrackedBoss(
+			findFloorBossModel(parsed.activeFloor, if parsed.boss then parsed.boss.encounterId else nil)
+		)
 	else
 		BossCutsceneDriver.setTrackedBoss(nil)
 	end
@@ -2037,7 +2047,9 @@ task.spawn(function()
 		local sync = latest
 		local activeFloor = if sync ~= nil then sync.activeFloor else nil
 		if activeFloor ~= nil then
-			BossCutsceneDriver.setTrackedBoss(findFloorBossModel(activeFloor))
+			BossCutsceneDriver.setTrackedBoss(
+				findFloorBossModel(activeFloor, if sync and sync.boss then sync.boss.encounterId else nil)
+			)
 		else
 			BossCutsceneDriver.setTrackedBoss(nil)
 		end

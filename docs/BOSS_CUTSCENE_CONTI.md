@@ -9,27 +9,14 @@
 
 플레이어가 보스 아레나에서 전투를 시작하기 전(`bossEncounterActive == false` 및 `boss.phase == "Idle"` & `boss.hp > 0`)에는 보스가 전투 대기 자세 대신 **헬스 운동 Idle 루틴**을 수행한다.
 
-### 1.1 Workout Routines & Common R15 Resources
-모든 층(`B1F–B15F`) 보스 리깅(`HumanoidRigDescription` / R15)이 공통 재사용할 수 있도록 2종의 헬스 루틴과 소품을 정의한다.
+### 1.1 공통 덤벨 연출
 
-| Routine ID | Animation Clip (`ReplicatedStorage/Animations/Boss/`) | Prop Prefab (`ServerStorage/Prefabs/`) | Mount / Placement | Loop Spec |
-|---|---|---|---|---|
-| `DumbbellCurl` | `Boss_Gym_Idle_DumbbellCurl` | `Prop_GymDumbbell` (양손 또는 오른손) | `RightHand` / `LeftHand` (Bone/Part `GymPropGrip` 또는 `RightGripAttachment`) | `2.4s` 부드러운 사인 커브 이징 루프 (시작=끝 포즈 일치, 끊김 제로) |
-| `BenchPress` | `Boss_Gym_Idle_BenchPress` | `Prop_GymBenchPress` (벤치 + 바벨) | 보스 스폰 위치(`bossSpawn`) 바닥 정렬 + 바벨 손/가슴 동기화 | `2.6s` 부드러운 왕복 루프 (하강 1.2s → 잠깐 정지 0.2s → 푸시업 1.2s) |
-
-- **Floor Routine Selection (Pure Rule)**: `BossCutsceneRules.resolveGymWorkoutRoutine(floorNumber)`:
-  - 홀수 층(`B1F, B3F, ...`): `"DumbbellCurl"` (아령 이두근 컬 — 기본)
-  - 짝수 층(`B2F, B4F, ...`): `"BenchPress"` (벤치프레스)
-- **Prop Lifecycle**:
-  - 전투 시작 전(`bossEncounterActive == false`, `bossAlive == true`): 보스 모델에 헬스 소품 표시/장착 + `Boss_Gym_Idle_<Routine>` 클립 재생 (클립 미등록 시 프로시저럴/기본 Idle 안전 폴백).
-  - 전투 시작 / 최초 조우 컷신 진입 시: 들고 있던 아령을 바닥으로 툭 내려놓거나(또는 페이드 아웃 0.35s) 치우고 전투 태세로 전환. 보스 리셋/리스폰 시 다시 복원.
-
----
+튜토리얼과 B1~B15는 모두 양손에 `Prop_GymDumbbell`을 든다. 대기 시 `Boss_Gym_Idle_DumbbellCurl`을 반복하고 첫 입장 시 덤벨을 계속 든 채 `Boss_Gym_Intro_Flex`를 재생한다. 전투가 시작되면 소품을 숨긴다. 대기와 등장 동작은 BossCutsceneDataSheet의 상황별 그룹과 BossAnimationDataSheet의 가중치로 선택한다.
 
 ## 2. Cutscene A — Boss First Encounter Intro (`~3.20s`, Face Close-Up Focus)
 
 ### Trigger Condition
-- 플레이어가 보스 아레나 입구 문을 통과해 진입(`inBossZone: false -> true`)했고, 해당 보스가 살아있으며(`bossAlive == true`), 해당 층 보스전(현재 `bossResetSeq`)에서 **로컬 플레이어가 아직 인트로 컷신을 보지 않았을 때** 1회 재생.
+- 플레이어가 보스 아레나 입구 문을 통과해 진입(`inBossZone: false -> true`)했고, 해당 보스가 살아있으며(`bossAlive == true`), 해당 인스턴스와 보스 리셋 회차(`encounterId`, `resetSeq`)에서 **로컬 플레이어가 아직 인트로 컷신을 보지 않았을 때** 1회 재생.
 - **서버 안전장치 (`IntroFreeze`)**: 보스가 비전투 상태였다가 플레이어가 진입해 최초 조우가 발생하면 서버는 **`3.40s`** 동안 보스 공격 AI를 일시 정지(`introFreezeUntil = now + 3.40`)하고, 플레이어가 문틀 경계에 걸쳐 있으면 아레나 안쪽 3.5 studs로 부드럽게 들여보내 복귀 시 카메라가 문 상인방에 가리지 않도록 보장한다.
 - **얼굴 클로즈업 체류 시간 레퍼런스 (타 게임 표준)**: Monster Hunter / Elden Ring / Roblox 액션 RPG 보스 인트로 기준, 고속 줌인(`0.45s`) 후 **얼굴 클로즈업 구간을 약 `2.10s` (`0.90s` 아크 포효 + `1.20s` 얼굴 밀착 홀드)** 유지해야 플레이어가 보스의 표정·근육 플렉스·하단 타이틀 배너를 충분히 인지하고 몰입할 수 있다.
 
@@ -71,9 +58,7 @@
 | Category | Exact Name / Path | Production Method | Fallback if Missing |
 |---|---|---|---|
 | **3D Prop** | `ServerStorage/Prefabs/Prop_GymDumbbell` | Roblox Studio MCP (`generate_procedural_model`) | 코드 화이트박스 흑철 육각 아령 조립 |
-| **3D Prop** | `ServerStorage/Prefabs/Prop_GymBenchPress` | Roblox Studio MCP (`generate_procedural_model`) | 코드 화이트박스 벤치+바벨 프레임 조립 |
 | **R15 Anim** | `ReplicatedStorage/Animations/Boss/Boss_Gym_Idle_DumbbellCurl` | Roblox Studio MCP (`generate_animation`, R15 공통) | `Boss_AshWyvern_Idle` + 프로시저럴 상체 리듬 |
-| **R15 Anim** | `ReplicatedStorage/Animations/Boss/Boss_Gym_Idle_BenchPress` | Roblox Studio MCP (`generate_animation`, R15 공통) | `Boss_AshWyvern_Idle` |
 | **R15 Anim** | `ReplicatedStorage/Animations/Boss/Boss_Gym_Intro_Flex` | Roblox Studio MCP (`generate_animation`, R15 공통) | `Boss_AshWyvern_Roar_Enrage` / 프로시저럴 펌핑 |
 | **R15 Anim** | `ReplicatedStorage/Animations/Boss/Boss_Gym_Defeat_FallBack` | Roblox Studio MCP (`generate_animation`, R15 공통) | 프로시저럴 뒤로 발라당(-88°) + 대자 바운스 |
 | **VFX** | `VFX_Boss_DizzyStars` (머리 위 뺑뺑이 별 + 나선 링) | `VfxManager` / `BossCutsceneDriver` 네이티브 3D 파트+Billboard 별 궤도 | 동일 (100% 코드 네이티브로 즉시 고품질 구현) |

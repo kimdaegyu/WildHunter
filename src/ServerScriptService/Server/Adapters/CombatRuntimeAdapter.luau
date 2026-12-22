@@ -968,8 +968,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	local shrineAtkMult = DungeonShrineRules.resolveActiveMultipliers(
 		player:GetAttribute("ShrineAtkMult"),
 		player:GetAttribute("ShrineMoveSpeedBonus"),
-		player:GetAttribute("ShrineBuffUntilServer"),
-		Workspace:GetServerTimeNow()
+		player:GetAttribute("ShrineBuffActive")
 	)
 	local bossDealt = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult)
 	local bossAccepted, bossHpLost = dungeonAdapter().applyPlayerBossHit(player, {
@@ -1078,8 +1077,7 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 	local shrineAtkMult = DungeonShrineRules.resolveActiveMultipliers(
 		player:GetAttribute("ShrineAtkMult"),
 		player:GetAttribute("ShrineMoveSpeedBonus"),
-		player:GetAttribute("ShrineBuffUntilServer"),
-		Workspace:GetServerTimeNow()
+		player:GetAttribute("ShrineBuffActive")
 	)
 	local killedCount, totalHpLost = dungeonAdapter().applyPlayerMobCleave(player, {
 		attackerX = root.Position.X,

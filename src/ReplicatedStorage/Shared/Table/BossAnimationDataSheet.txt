@@ -1,0 +1,5 @@
+Id,AnimationGroup,AnimClip,PropType,SfxCue,Weight,CycleSec
+1,DumbbellIdle,Boss_Gym_Idle_DumbbellCurl,DualDumbbell,BossSwing,100,2.4
+2,DumbbellIntro,Boss_Gym_Intro_Flex,DualDumbbell,BossRoar,100,0
+3,Defeat,Boss_Gym_Defeat_FallBack,None,BossDefeatCrash,100,0
+4,Squat,Boss_Gym_Idle_Squat,None,BossSwing,100,2

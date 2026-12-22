@@ -25,6 +25,7 @@ export type Fit = {
 }
 
 local AXES: { [string]: "X" | "Z" } = {
+	RearBridge = "X",
 	StartWestBridge = "X",
 	StartEastBridge = "X",
 	BossWestBridge = "X",

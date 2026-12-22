@@ -6,6 +6,7 @@ local WaterFlowRules = {}
 
 export type Layer = {
 	period: number,
+	periodV: number?,
 	u: number,
 	v: number,
 	alpha: number,
@@ -13,6 +14,9 @@ export type Layer = {
 
 local WATER_A: Layer = { period = 24, u = 0.8, v = 0.32, alpha = 0.74 }
 local WATER_B: Layer = { period = 36, u = -0.27, v = 0.48, alpha = 0.86 }
+-- Unequal, non-harmonic wave lengths break the square grid on large canals.
+local RIPPLE: Layer = { period = 34, periodV = 19, u = 0.8, v = 0.32, alpha = 0.84 }
+local SWELL: Layer = { period = 57, periodV = 31, u = -0.27, v = 0.48, alpha = 0.91 }
 local LAVA: Layer = { period = 36, u = 0.12, v = 0.06, alpha = 0.9 }
 
 local WATER_SPEED: { [string]: number } = {
@@ -30,6 +34,7 @@ end
 local function copyLayer(source: Layer, speed: number): Layer
 	return {
 		period = source.period,
+		periodV = source.periodV,
 		u = source.u * speed,
 		v = source.v * speed,
 		alpha = source.alpha,
@@ -47,7 +52,10 @@ function WaterFlowRules.layers(biome: string, reduced: boolean): { Layer }
 	if speed == nil then
 		return {}
 	end
-	return { copyLayer(WATER_A, speed), copyLayer(WATER_B, speed) }
+	if biome == "Lobby" then
+		return { copyLayer(WATER_A, speed), copyLayer(WATER_B, speed) }
+	end
+	return { copyLayer(RIPPLE, speed), copyLayer(SWELL, speed) }
 end
 
 function WaterFlowRules.offset(layer: Layer, timeSec: number, startU: number, startV: number): (number, number)
@@ -55,9 +63,10 @@ function WaterFlowRules.offset(layer: Layer, timeSec: number, startU: number, st
 		return 0, 0
 	end
 	local period = (layer :: any).period
+	local periodV = if layer.periodV == nil then period else layer.periodV
 	local u = (layer :: any).u
 	local v = (layer :: any).v
-	if not isFinite(period) or period <= 0 then
+	if not isFinite(period) or period <= 0 or not isFinite(periodV) or periodV <= 0 then
 		return 0, 0
 	end
 	if not isFinite(u) or not isFinite(v) or not isFinite(timeSec) or not isFinite(startU) or not isFinite(startV) then
@@ -66,7 +75,7 @@ function WaterFlowRules.offset(layer: Layer, timeSec: number, startU: number, st
 	if timeSec < 0 then
 		return 0, 0
 	end
-	return (u * timeSec - startU) % period, (v * timeSec - startV) % period
+	return (u * timeSec - startU) % period, (v * timeSec - startV) % periodV
 end
 
 return WaterFlowRules

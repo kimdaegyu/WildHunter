@@ -113,6 +113,8 @@ local addedConnection: RBXScriptConnection? = nil
 local removingConnection: RBXScriptConnection? = nil
 local actionConnection: RBXScriptConnection? = nil
 local rng = Random.new()
+local PenWorkoutAdapter = require(script.Parent.PenWorkoutAdapter)
+local gymRng = Random.new()
 local sessionReadyListeners: { (Player) -> () } = {}
 local entryBlockListeners: { (Player) -> () } = {}
 
@@ -1386,6 +1388,9 @@ refreshVisuals = function(session: Session, now: number)
 		folder.Parent = plot
 	end
 
+	if penLevelChanged then
+		PenWorkoutAdapter.cancel(folder)
+	end
 	local eggsByUid: { [string]: DataConfig.ProfileEgg } = {}
 	for _, egg in session.profile.penEggs do
 		eggsByUid[egg.uid] = egg
@@ -2285,6 +2290,9 @@ local function tickSessions()
 	end
 	for _, session in active do
 		if not session.closed and session.player.Parent ~= nil then
+			if session.slotIndex then
+				PenWorkoutAdapter.step(LobbyWhiteboxAdapter.getPlot(session.slotIndex), gymRng)
+			end
 			local previousGold = session.profile.gold
 			local previousStamp = session.profile.lastActiveUnix
 			local nextProfile = IdleSessionDomain.tick(session.profile, config, now, idleBonuses(session.userId))
@@ -2329,6 +2337,7 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	game:BindToClose(shutdown)
 	PlayerStore = require(script.Parent.Parent.Core.PlayerStore)
 	slotState = LobbyLayoutRules.createState(boot.maxPlayers)
+	PenWorkoutAdapter.publish()
 
 	local constRows = TableData.rows("ConstDataSheet")
 	idleConfig = IdleSessionDomain.buildConfig({

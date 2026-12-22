@@ -166,10 +166,17 @@ return function(t: any)
 		assert.equal(canyon.clockTime, 16.8)
 		assert.equal(canyon.brightness, 2.3)
 
+		for floor = 4, 9 do
+			local preset = EnvironmentRules.getAtmospherePreset(floor)
+			assert.truthy(EnvironmentRules.applyLightingTier(preset, 3).clockTime <= 16.8)
+		end
 		local volcanic = EnvironmentRules.getAtmospherePreset(11)
 		assert.equal(volcanic.biomeId, "VolcanicDepths")
-		assert.equal(volcanic.clockTime, 18.2)
-		assert.equal(volcanic.density, 0.38)
+		for tier = 1, 3 do
+			local day = EnvironmentRules.applyLightingTier(volcanic, tier)
+			assert.equal(day.clockTime, 12)
+			assert.truthy(day.brightness >= 2 and day.ambient.g >= 110 and day.density <= 0.34)
+		end
 
 		local deep = EnvironmentRules.getAtmospherePreset(15)
 		assert.equal(deep.biomeId, "FrostAbyss")

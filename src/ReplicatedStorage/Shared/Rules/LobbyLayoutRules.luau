@@ -79,7 +79,7 @@ local function eggLocalOffsets(width: number, depth: number, count: number): { V
 		}
 	end
 	local startZ = -(depth / 2) + 8
-	local endZ = depth / 2 - 8
+	local endZ = startZ + math.min(depth, 100) - 16
 	local step = (endZ - startZ) / (slots - 1)
 	local offsets: { Vec2 } = {}
 	for index = 0, slots - 1 do

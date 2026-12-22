@@ -234,12 +234,12 @@ local LOOP_CLIP_SUFFIXES = {
 	"_Knockdown",
 	"_ChargeHold",
 	"_DumbbellCurl",
-	"_BenchPress",
+	"_Squat",
 }
 
 AnimationContractRules.GYM_BOSS_CLIPS = table.freeze({
 	DumbbellCurl = "Boss_Gym_Idle_DumbbellCurl",
-	BenchPress = "Boss_Gym_Idle_BenchPress",
+	Squat = "Boss_Gym_Idle_Squat",
 	IntroFlex = "Boss_Gym_Intro_Flex",
 	DefeatFallBack = "Boss_Gym_Defeat_FallBack",
 })
@@ -484,7 +484,7 @@ function AnimationContractRules.defaultZone1Clips(): { string }
 	table.insert(clips, "Boss_Pen_Idle")
 	table.insert(clips, "Boss_Pen_Walk")
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.DumbbellCurl)
-	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.BenchPress)
+	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.Squat)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.IntroFlex)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.DefeatFallBack)
 	table.insert(clips, "Mob_R15_Idle")

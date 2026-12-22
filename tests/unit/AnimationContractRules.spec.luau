@@ -106,7 +106,7 @@ return function(t: any)
 			"Boss_Pen_Idle",
 			"Boss_Pen_Walk",
 			"Boss_Gym_Idle_DumbbellCurl",
-			"Boss_Gym_Idle_BenchPress",
+			"Boss_Gym_Idle_Squat",
 			"Boss_Gym_Intro_Flex",
 			"Boss_Gym_Defeat_FallBack",
 		}) do

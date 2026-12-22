@@ -11,6 +11,9 @@ local DungeonLayoutRules = if script
 	else loadModule("./DungeonLayoutRules")
 
 local LegoTerrainRules = {}
+LegoTerrainRules.PLAZA_BACK = 22
+LegoTerrainRules.BANNER_INSET = 12
+LegoTerrainRules.BANNER_X = 16
 
 export type RgbColor = { r: number, g: number, b: number }
 
@@ -256,6 +259,20 @@ function LegoTerrainRules.resolveBridgePrefabName(biomeId: string?, bridgeStyle:
 	return BRIDGES[biomeId or FOREST] or BRIDGES.ForestCavern
 end
 
+-- The shore walls are already the railings. Use the original, continuous
+-- walk plate as the only deck and retain the floor sheet's material style.
+local DECK_MATERIALS: { [string]: string } = {
+	[BRIDGES.ForestCavern] = "WoodPlanks",
+	[BRIDGES.MossyMire] = "Cobblestone",
+	[BRIDGES.SunlitCanyon] = "Sandstone",
+	[BRIDGES.VolcanicDepths] = "DiamondPlate",
+	[BRIDGES.FrostAbyss] = "Glacier",
+}
+
+function LegoTerrainRules.bridgeSurface(biomeId: string?, bridgeStyle: string?): SurfaceMaterialSpec
+	return { baseMaterial = DECK_MATERIALS[LegoTerrainRules.resolveBridgePrefabName(biomeId, bridgeStyle)] }
+end
+
 function LegoTerrainRules.resolveBossGatePrefabName(biomeId: string?): string
 	return GATES[biomeId or FOREST] or "Env_BossColosseumGate"
 end
@@ -367,7 +384,8 @@ local CENTER_HALF: { [LayoutVariantId]: number } = {
 local SIDE_INNER: { [LayoutVariantId]: number } = {
 	Classic = 96,
 	NarrowCenter = 104,
-	WideCenter = 90,
+	-- Align the bank to the minimum 20-stud side span (75 - 4 + 20).
+	WideCenter = 91,
 	TwinBridge = 98,
 	PinchedGate = 94,
 	SteppingIsles = 100,
@@ -791,7 +809,10 @@ local function addRectEdges(runs: { EdgeRun }, map: DungeonWalkableMap, block: R
 	elseif block.kind == "RightLane" then
 		westP = 1
 	elseif block.kind == "Bridge" then
-		northP, southP, eastP, westP = 2, 2, 2, 2
+		-- The rear deck continues the same outer bank as both lanes.
+		-- Matching priority merges all three edges under a single safety rail.
+		northP = if block.id == "RearBridge" then 4 else 2
+		southP, eastP, westP = 2, 2, 2
 	end
 	local minX, maxX, minZ, maxZ = block.minX, block.maxX, block.minZ, block.maxZ
 	addEdge(runs, map, minX, maxZ, maxX, maxZ, 0, 1, southP)
@@ -1174,8 +1195,8 @@ function LegoTerrainRules.computeArenaLandmarkPlacements(
 	end
 	local entrance = layout.dungeonEntrance
 	if entrance and layout.sizeStuds >= 300 then
-		for _, offset in { -16, 16 } do
-			add("GymBanner", entrance.x + offset, entrance.z - 12, math.pi)
+		for _, offset in { -LegoTerrainRules.BANNER_X, LegoTerrainRules.BANNER_X } do
+			add("GymBanner", entrance.x + offset, entrance.z - LegoTerrainRules.BANNER_INSET, math.pi)
 		end
 	end
 	return placements
@@ -1232,7 +1253,8 @@ function LegoTerrainRules.computeDungeonWalkableMap(
 		sideInner = centerHalf + CANAL_MIN
 	end
 	local doorwayX = math.max(8, radius - 4)
-	local outer = bridgeOuter(if resolved == "ZigZagCauseway" then 116 else sideInner, doorwayX)
+	local northInner = if resolved == "ZigZagCauseway" then 116 else sideInner
+	local outer = bridgeOuter(northInner, doorwayX)
 	local bridgeHalf = if resolved == "SunkenCourtyard" then 16 else BRIDGE_HALF_Z
 	local centerMinZ = arenaZ + radius - 4
 	local centerMaxZ = portalZ - 26
@@ -1322,42 +1344,29 @@ function LegoTerrainRules.computeDungeonWalkableMap(
 			)
 		elseif resolved == "ZigZagCauseway" then
 			local span = (laneMaxZ - laneMinZ) / 3
-			flank("North", 116, 222, laneMinZ, laneMinZ + span + 8)
+			flank("North", northInner, 222, laneMinZ, laneMinZ + span + 8)
 			flank("Mid", sideInner, 198, laneMinZ + span - 8, laneMaxZ - span + 8)
 			flank("South", 116, 222, laneMaxZ - span - 8, laneMaxZ)
 		else
 			flank("Lane", sideInner, 222, laneMinZ, laneMaxZ)
 		end
 	end
-	table.insert(rects, rect("StartPlaza", "StartPlaza", -32, 32, portalZ - 30, portalZ + 22))
-	local westShift = if resolved == "TwinBridge" then -10 else 0
-	local eastShift = if resolved == "TwinBridge" then 10 else 0
+	table.insert(rects, rect("StartPlaza", "StartPlaza", -32, 32, portalZ - 30, portalZ + LegoTerrainRules.PLAZA_BACK))
 	table.insert(rects, rect("StartWestBridge", "Bridge", -outer, -32, portalZ - bridgeHalf, portalZ + bridgeHalf))
 	table.insert(rects, rect("StartEastBridge", "Bridge", 32, outer, portalZ - bridgeHalf, portalZ + bridgeHalf))
 	table.insert(
 		rects,
-		rect(
-			"BossWestBridge",
-			"Bridge",
-			-outer,
-			arenaX - doorwayX,
-			arenaZ - bridgeHalf + westShift,
-			arenaZ + bridgeHalf + westShift
-		)
+		rect("BossWestBridge", "Bridge", -outer, arenaX - doorwayX, arenaZ - bridgeHalf, arenaZ + bridgeHalf)
 	)
 	table.insert(
 		rects,
-		rect(
-			"BossEastBridge",
-			"Bridge",
-			arenaX + doorwayX,
-			outer,
-			arenaZ - bridgeHalf + eastShift,
-			arenaZ + bridgeHalf + eastShift
-		)
+		rect("BossEastBridge", "Bridge", arenaX + doorwayX, outer, arenaZ - bridgeHalf, arenaZ + bridgeHalf)
 	)
 	-- The 200-stud tutorial shares B1's floor number but has a separate square map.
 	if type(layout) == "table" and worldSize ~= 200 then
+		-- Share both north banks before extracting the shoreline. This leaves
+		-- the mouths open, with rails only on the exposed water edges.
+		table.insert(rects, rect("RearBridge", "Bridge", -northInner, northInner, laneMinZ, laneMinZ + 48))
 		rects = BiomeShoreRules.reshape(layout.floor, resolved, rects)
 	end
 	local map: DungeonWalkableMap = {

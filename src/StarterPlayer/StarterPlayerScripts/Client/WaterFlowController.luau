@@ -19,6 +19,7 @@ local LAYER_TINT = {
 	Color3.new(1, 1, 1),
 	Color3.fromRGB(214, 232, 240),
 }
+local DUNGEON_TINT = { Color3.fromRGB(145, 221, 232), Color3.fromRGB(91, 186, 210) }
 local LAVA_TINT = Color3.fromRGB(255, 148, 72)
 
 type TileFlow = {
@@ -110,15 +111,16 @@ local function registerTile(current: Session, part: BasePart)
 	local tile: TileFlow = { startU = u, startV = v, textures = {} }
 	current.tiles[part] = tile
 	local lava = current.biome == "VolcanicDepths"
+	local tint = if current.biome == "Lobby" then LAYER_TINT else DUNGEON_TINT
 	for index, layer in current.layers do
 		local texture = Instance.new("Texture")
 		texture.Name = TEXTURE_PREFIX .. tostring(index)
 		texture.Face = Enum.NormalId.Top
 		texture.Texture = current.textureId
 		texture.StudsPerTileU = layer.period
-		texture.StudsPerTileV = layer.period
+		texture.StudsPerTileV = layer.periodV or layer.period
 		texture.Transparency = layer.alpha
-		texture.Color3 = if lava then LAVA_TINT else LAYER_TINT[index] or LAYER_TINT[1]
+		texture.Color3 = if lava then LAVA_TINT else tint[index] or tint[1]
 		texture.ZIndex = index
 		texture.Parent = part
 		table.insert(tile.textures, texture)

@@ -22,6 +22,7 @@ local UITheme = require(script.Parent.Parent.UI.UITheme)
 local BossCutsceneDriver = {}
 
 export type IntroRequest = {
+	elapsedSec: number?,
 	bossModel: Model,
 	bossName: string,
 	durationSec: number?,
@@ -328,7 +329,7 @@ end
 
 local function resolveBossHeadAndHeight(model: Model): (Vector3, number)
 	local boxCf, boxSize = measureBossBox(model)
-	local bossHeight = math.clamp(boxSize.Y, 4.0, 28.0)
+	local bossHeight = math.clamp(model:GetAttribute("GymBodyHeight") or boxSize.Y, 4.0, 36.0)
 	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
 	if rigDesc ~= nil then
 		local bone = readRigBone(rigDesc, "HeadBase") or readRigBone(rigDesc, "Head")
@@ -913,7 +914,7 @@ local function stepIntro(shot: Shot, elapsed: number, now: number)
 	local framing = BossCutsceneRules.computeFaceCloseUpFraming(bossHeight)
 	local lookTarget = facePos + Vector3.new(0, framing.lookOffsetY, 0)
 	local scale = sample.cameraDistance / 11.5
-	local dist = framing.baseDistance * scale
+	local dist = math.max(framing.baseDistance, bossHeight * 0.83) * scale
 	local eyeOffsetY = framing.eyeHeightOffset + (sample.cameraHeightOffset + 0.25)
 	local bossCf = cameraShot(lookTarget, shot.forward, dist, eyeOffsetY, sample.arcAngleDeg)
 	if sample.returnBlend > 0 then
@@ -925,7 +926,10 @@ local function stepIntro(shot: Shot, elapsed: number, now: number)
 	applyCamera(shot, bossCf, sample.fov, sample.returnBlend, now)
 	if sample.shouldTriggerRoar and not shot.roared then
 		shot.roared = true
-		SoundManager.playCue("BossRoar")
+		SoundManager.playCue(
+			shot.bossModel:GetAttribute("BossEnterSfx") or "BossRoar",
+			{ position = shot.bossModel:GetPivot().Position }
+		)
 	end
 	if sample.shouldTriggerShake and not shot.shaken then
 		shot.shaken = true
@@ -953,7 +957,7 @@ local function stepShot(shot: Shot, now: number)
 	local focusPos, bossHeight = defeatFocusPosition(shot.bossModel)
 	local sample = BossCutsceneRules.evaluateDefeatShot(elapsed, shot.durationSec)
 	updateLetterbox(shot, sample.letterboxAlpha, sample.bannerAlpha)
-	local distScale = math.clamp(bossHeight / 11.0, 0.85, 1.55)
+	local distScale = math.clamp(bossHeight / 11.0, 0.7, 2.5)
 	local dist = sample.cameraDistance * distScale
 	local eyeHeight = sample.cameraHeightOffset * math.clamp(bossHeight / 10.5, 0.85, 1.4)
 	local bossCf = cameraShot(focusPos, shot.forward, dist, eyeHeight, -sample.orbitAngleDeg)
@@ -965,7 +969,7 @@ local function stepShot(shot: Shot, now: number)
 	end
 	if sample.shouldTriggerCrash and not shot.crashed then
 		shot.crashed = true
-		SoundManager.playCue("BossDefeatCrash")
+		SoundManager.playCue(shot.bossModel:GetAttribute("BossDefeatSfx") or "BossDefeatCrash")
 		triggerShake(shot, now, K.CRASH_SHAKE_AMP, K.CRASH_SHAKE_SEC, "BossKnockdown")
 		spawnDust(shot, now)
 	end
@@ -1041,7 +1045,8 @@ local function beginShot(
 	model: Model,
 	bossName: string,
 	durationSec: number?,
-	onFinish: (() -> ())?
+	onFinish: (() -> ())?,
+	elapsedSec: number?
 ): boolean
 	if model.Parent == nil then
 		return false
@@ -1071,7 +1076,7 @@ local function beginShot(
 		bossName = bossName,
 		durationSec = resolvedDuration(kind, durationSec),
 		onFinish = onFinish,
-		startedAt = os.clock(),
+		startedAt = os.clock() - (elapsedSec or 0),
 		finished = false,
 		reducedVfx = settings.reducedVfx == true,
 		cameraShake = settings.cameraShake ~= false,
@@ -1266,6 +1271,17 @@ local function pivotDumbbellToHand(prop: Model, rig: HandGripRig)
 	prop:PivotTo(palmCf * gripOffset:Inverse())
 end
 
+function BossCutsceneDriver.bindPenWeights(model: Model, left: Model, right: Model): (() -> ())?
+	local l = resolveGymHand(model, "Left")
+	local r = resolveGymHand(model, "Right")
+	if not l or not r then
+		return nil
+	end
+	return function()
+		pivotDumbbellToHand(left, l)
+		pivotDumbbellToHand(right, r)
+	end
+end
 function BossCutsceneDriver.syncBossGymProps(bossModel: Model?)
 	if bossModel == nil or bossModel.Parent == nil then
 		return
@@ -1349,7 +1365,7 @@ function BossCutsceneDriver.playIntro(request: IntroRequest): boolean
 	if typeof(model) ~= "Instance" or not model:IsA("Model") then
 		return false
 	end
-	return beginShot("Intro", model, request.bossName, request.durationSec, request.onFinish)
+	return beginShot("Intro", model, request.bossName, request.durationSec, request.onFinish, request.elapsedSec)
 end
 
 function BossCutsceneDriver.playDefeat(request: DefeatRequest): boolean

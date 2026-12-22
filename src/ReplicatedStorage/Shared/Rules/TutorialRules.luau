@@ -33,7 +33,7 @@ TutorialRules.BOSS_ARENA_RADIUS = 62
 TutorialRules.BOSS_MONSTER_ID = 100
 TutorialRules.BOSS_HP_MULT = 0.35
 TutorialRules.BOSS_DAMAGE_MULT = 0.45
-TutorialRules.GUARANTEED_CAGE_EGG_ID = 503
+TutorialRules.GUARANTEED_CAGE_EGG_ID = 504
 
 function TutorialRules.resolveBossMonsterId(
 	isTutorial: boolean?,

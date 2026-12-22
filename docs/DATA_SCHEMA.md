@@ -70,7 +70,7 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
   - `MobPackSleepRadiusStuds=165` *(distance past which idle, non-aggroed active packs enter `Sleeping` to skip AI & motion replication)*
   - `BossClearReturnDelaySec=10` *(countdown seconds after Boss kill before all hunters in the dungeon instance return to 1F Lobby — unifies cage-carry return)*
   - `EliteEquipDropCount=1` *(guaranteed Diablo equipment drops rolled when killing an `IsElite = TRUE` field monster)*
-  - `BuffShrineDurationSec=60`, `BuffShrineAtkBonus=0.25`, `BuffShrineMoveSpeedBonus=0.20` *(Right-lane Buff Shrine party buff: +25% Attack, +20% MoveSpeed for 60s)*
+  - `BuffShrineDurationSec=60`, `BuffShrineAtkBonus=0.25`, `BuffShrineMoveSpeedBonus=0.20` *(Right-lane shrine grants +25% Attack and +20% MoveSpeed until clear or departure. BuffShrineDurationSec remains for legacy loaders and has no effect on duration.)*
 
 ---
 
@@ -545,3 +545,19 @@ Reusable weapon definitions mounted onto Humanoid-less R15 field mobs (`MonsterD
 | `AttackAnimClip` | string | `Mob_R15_Attack_Melee` | `""` | R15 attack clip played on `AnimationController.Animator` |
 | `GripOffsetPos` | string | `-0.1,-0.255,-1.1` | `0,0,0` | Comma-separated `x,y,z` offset in `RightHand` local space (used when weapon has no `WeaponGrip` Attachment) |
 | `GripOffsetRotDeg` | string | `0,0,90` | `0,0,0` | Comma-separated `rx,ry,rz` Euler degrees in `RightHand` local space (used when weapon has no `WeaponGrip` Attachment) |
+
+
+## Boss presentation and training data (TASK-155–160)
+
+| Workbook | Fields and contract |
+|---|---|
+| DungeonDataSheet | BossScale multiplies authored scale once, by Floor. |
+| ConstDataSheet | TutorialBossScale = 0.75. LobbyPlotDepth = 130, LobbyPlotCenterDist = 170, LobbyPlotDummyOffset = 74. Door radius 105, dummy radius 96. |
+| GradeDataSheet | PenBossScale in grade order = 0.50, 0.55, 0.60, 0.675, 0.75. |
+| MonsterDataSheet | PenBodyScale in [0.9, 1.1]. Tamed boss size = authored scale × PenBossScale × PenBodyScale. |
+| BossPartDataSheet | TailType (Round, Straight, CurlUp, Droop), TailColorHex, TailAccentColorHex, TailScale. The only damage part remains Tail. |
+| EggDataSheet | Preserve legacy 503. New 504 → Buff Chick 100 and 505 → Iron Rabbit 101 each have one weighted outcome. Keep the existing grade weights. |
+| BossCutsceneDataSheet | Situation selects AnimationGroup. CutsceneCode and CameraPreset identify the shot for authors. Camera choreography is implemented by the client. |
+| BossAnimationDataSheet | Add variants by repeating AnimationGroup. AnimClip, PropType, SfxCue, positive Weight and CycleSec. Pen cycles require positive seconds. Intro/defeat use their shared shot durations. |
+
+The server samples positive weights, excluding the previous clip when another is available. Boss 101 retains the legacy localization key. New species need their own registered MonsterId, drop pool, prefab, part and pattern rows before switching DungeonDataSheet.BossMonsterId.

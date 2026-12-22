@@ -6,31 +6,44 @@ local BossCutsceneRules = require("../../src/ReplicatedStorage/Shared/Rules/Boss
 return function(t: any)
 	local assert = t.assert
 
+	t.test("weighted variants skip previous when possible and ignore invalid rows", function()
+		local scenes = { { Situation = "BossEnter", AnimationGroup = "lift" } }
+		local clips = {
+			{ AnimationGroup = "lift", Weight = "1", AnimClip = "A" },
+			{ AnimationGroup = "lift", Weight = "3", AnimClip = "B" },
+			{ AnimationGroup = "lift", Weight = "0", AnimClip = "C" },
+		}
+		local pick = BossCutsceneRules.select
+		assert.equal(pick(scenes, clips, "BossEnter", 0, nil).AnimClip, "A")
+		assert.equal(pick(scenes, clips, "BossEnter", 0.25, nil).AnimClip, "B")
+		assert.equal(pick(scenes, clips, "BossEnter", 0.9, "B").AnimClip, "A")
+		assert.equal(pick(scenes, clips, "Other", 0, nil), nil)
+	end)
+
 	local function smoothstep(value: number): number
 		local x = math.clamp(value, 0, 1)
 		return x * x * (3 - 2 * x)
 	end
 
-	t.test("odd floors curl and even floors bench press, with a safe fallback", function()
+	t.test("all floors use the same dual dumbbells", function()
 		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(1), "DumbbellCurl")
 		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(15), "DumbbellCurl")
-		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(2), "BenchPress")
-		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(4), "BenchPress")
+		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(2), "DumbbellCurl")
+		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(4), "DumbbellCurl")
 		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(0), "DumbbellCurl")
 		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(-4), "DumbbellCurl")
 		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(0 / 0), "DumbbellCurl")
 		assert.equal(BossCutsceneRules.resolveGymWorkoutRoutine(math.huge), "DumbbellCurl")
 
 		assert.equal(BossCutsceneRules.resolveGymWorkoutClipName("DumbbellCurl"), "Boss_Gym_Idle_DumbbellCurl")
-		assert.equal(BossCutsceneRules.resolveGymWorkoutClipName("BenchPress"), "Boss_Gym_Idle_BenchPress")
 		assert.equal(BossCutsceneRules.resolveCutsceneClipName("Intro"), "Boss_Gym_Intro_Flex")
 		assert.equal(BossCutsceneRules.resolveCutsceneClipName("Defeat"), "Boss_Gym_Defeat_FallBack")
 		assert.equal(AnimationContractRules.GYM_BOSS_CLIPS.DumbbellCurl, "Boss_Gym_Idle_DumbbellCurl")
-		assert.equal(AnimationContractRules.GYM_BOSS_CLIPS.BenchPress, "Boss_Gym_Idle_BenchPress")
+		assert.equal(AnimationContractRules.GYM_BOSS_CLIPS.Squat, "Boss_Gym_Idle_Squat")
 		assert.equal(AnimationContractRules.GYM_BOSS_CLIPS.IntroFlex, "Boss_Gym_Intro_Flex")
 		assert.equal(AnimationContractRules.GYM_BOSS_CLIPS.DefeatFallBack, "Boss_Gym_Defeat_FallBack")
 		assert.equal(AnimationContractRules.shouldLoopClip("Boss_Gym_Idle_DumbbellCurl"), true)
-		assert.equal(AnimationContractRules.shouldLoopClip("Boss_Gym_Idle_BenchPress"), true)
+		assert.equal(AnimationContractRules.shouldLoopClip("Boss_Gym_Idle_Squat"), true)
 		assert.equal(AnimationContractRules.shouldLoopClip("Boss_Gym_Intro_Flex"), false)
 		assert.equal(AnimationContractRules.shouldLoopClip("Boss_Gym_Defeat_FallBack"), false)
 		assert.near(BossCutsceneRules.INTRO_DURATION_SEC, 3.2, 1e-9)

@@ -1,5 +1,5 @@
 --!strict
--- Pure B1F–B15F field swarm: spawn, leash chase, spatial-hash separation, windup attacks, projectiles, cleave, and drops.
+-- Pure B1F–B15F field swarm: spawn, field pursuit, spatial-hash separation, windup attacks, projectiles, cleave, and drops.
 -- Inputs are never mutated. Shared rules resolve through script ancestry in Roblox and relative requires under Lune.
 
 local loadModule = require :: any
@@ -14,6 +14,9 @@ local DungeonLayoutRules = if rulesFolder
 local LegoTerrainRules = if rulesFolder
 	then require(rulesFolder.LegoTerrainRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/LegoTerrainRules")
+local FieldRouteRules = if rulesFolder
+	then require(rulesFolder.FieldRouteRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/FieldRouteRules")
 local BigNumberRules = if rulesFolder
 	then require(rulesFolder.BigNumberRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BigNumberRules")
@@ -175,13 +178,13 @@ FieldMobDomain.PACK_RADIUS_STUDS = 12
 FieldMobDomain.PACK_AGGRO_RADIUS_STUDS = 24
 
 local AGGRO_RADIUS = 55
-local LEASH_RADIUS = 85
 local MOB_MOVE_SPEED = 11
 local SEPARATION_RADIUS = 4.5
 local DEFAULT_MAX_TARGETS = 8
 local ARENA_EXCLUSION_PADDING = 10
 local DECK_WALL_PADDING = 10
 local ENTRANCE_CLEARANCE = 18
+local SAFE_FOLLOW_DISTANCE = 6
 local HOME_IDLE_DISTANCE = 1.5
 local POINT_BLANK_STUDS = 2.2
 local PROJECTILE_HIT_PAD = 1.5
@@ -820,21 +823,31 @@ local function isEligible(player: FieldPlayerInput, layout: DungeonLayoutRules.F
 	return not DungeonLayoutRules.isSafeFromFieldMobs(player.x, player.z, layout)
 end
 
-local function withinLeash(mob: FieldMobState, player: FieldPlayerInput): boolean
-	return distanceSquared(player.x, player.z, mob.homeX, mob.homeZ) <= LEASH_RADIUS * LEASH_RADIUS
+-- A safe pad suppresses acquisition and hits, not an existing pursuit.
+local function canPursue(
+	player: FieldPlayerInput,
+	layout: DungeonLayoutRules.FloorLayout,
+	map: LegoTerrainRules.DungeonWalkableMap
+): boolean
+	return player.alive == true
+		and isFinite(player.x)
+		and isFinite(player.z)
+		and LegoTerrainRules.isWalkablePoint(player.x, player.z, map)
+		and not DungeonLayoutRules.isInsideBossArena(player.x, player.z, layout)
 end
 
 local function acquireTarget(
 	mob: FieldMobState,
 	players: { FieldPlayerInput },
 	layout: DungeonLayoutRules.FloorLayout,
+	map: LegoTerrainRules.DungeonWalkableMap,
 	rng: () -> number,
 	aggroRadius: number
 )
 	local currentId = mob.targetUserId
 	if currentId ~= nil then
 		local current = findPlayer(players, currentId)
-		if current ~= nil and isEligible(current, layout) and withinLeash(mob, current) then
+		if current ~= nil and canPursue(current, layout, map) then
 			return
 		end
 	end
@@ -844,7 +857,7 @@ local function acquireTarget(
 	local aggro = if isFinite(aggroRadius) and aggroRadius > 0 then aggroRadius else AGGRO_RADIUS
 	local aggroSq = aggro * aggro
 	for _, player in players do
-		if isEligible(player, layout) and withinLeash(mob, player) then
+		if isEligible(player, layout) and LegoTerrainRules.isWalkablePoint(player.x, player.z, map) then
 			local distSq = distanceSquared(mob.x, mob.z, player.x, player.z)
 			if distSq <= aggroSq then
 				table.insert(candidates, {
@@ -1122,6 +1135,7 @@ local function layoutForFloor(
 	return DungeonLayoutRules.computeFloorLayout(floorCfg.floor, floorCfg.originY, data.dungeonSizeStuds, {
 		bossArenaDiameter = floorCfg.bossArenaDiameter,
 		portalToBossDist = floorCfg.portalToBossDist,
+		arenaShape = floorCfg.arenaShape,
 	})
 end
 
@@ -1795,7 +1809,7 @@ function FieldMobDomain.stepSwarm(
 
 		if mob.alive and sleeping[mob.mobId] ~= true then
 			local profile = combatProfile(data, mob.monsterId)
-			acquireTarget(mob, players, layout, rng, profile.aggroRadius)
+			acquireTarget(mob, players, layout, map, rng, profile.aggroRadius)
 			local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
 			local winding = mob.attackEndAt ~= nil and isFinite(now) and now < (mob.attackEndAt :: number)
 			if winding then
@@ -1814,10 +1828,10 @@ function FieldMobDomain.stepSwarm(
 					mob.attackHitResolved = true
 					resolveAttackHit(nextSwarm, mob, players, layout, data, profile, now, attacks, projectileEvents)
 				end
-			elseif target ~= nil and isEligible(target, layout) then
+			elseif target ~= nil then
 				local distSq = distanceSquared(mob.x, mob.z, target.x, target.z)
 				local attackRange = if isFinite(profile.attackRange) then profile.attackRange else 5.5
-				if distSq <= attackRange * attackRange then
+				if isEligible(target, layout) and distSq <= attackRange * attackRange then
 					storeAttackDir(mob, target.x, target.z)
 					if isFinite(now) and now >= mob.attackCooldownEnd then
 						mob.state = "Attack"
@@ -1851,13 +1865,19 @@ function FieldMobDomain.stepSwarm(
 						mob.state = "Idle"
 					end
 				else
-					moveToward(mob, target.x, target.z, stepDt, profile.moveSpeed)
+					if isEligible(target, layout) or distSq > SAFE_FOLLOW_DISTANCE ^ 2 then
+						local px, pz = FieldRouteRules.nextPoint(map, mob.x, mob.z, target.x, target.z)
+						moveToward(mob, px, pz, stepDt, profile.moveSpeed)
+					else
+						faceToward(mob, target.x, target.z)
+					end
 					mob.state = "Chase"
 				end
 			else
 				mob.targetUserId = nil
-				local homeDist = moveToward(mob, mob.homeX, mob.homeZ, stepDt, profile.moveSpeed)
-				if homeDist <= HOME_IDLE_DISTANCE then
+				local hx, hz = FieldRouteRules.nextPoint(map, mob.x, mob.z, mob.homeX, mob.homeZ)
+				moveToward(mob, hx, hz, stepDt, profile.moveSpeed)
+				if distanceSquared(mob.x, mob.z, mob.homeX, mob.homeZ) <= HOME_IDLE_DISTANCE ^ 2 then
 					mob.x = mob.homeX
 					mob.z = mob.homeZ
 					mob.state = "Idle"
@@ -1870,12 +1890,15 @@ function FieldMobDomain.stepSwarm(
 
 	separateAlive(nextSwarm.mobs, sleeping)
 	local eligiblePlayers: { MobCollisionRules.PlayerCircle } = {}
+	local protectedPlayers: { MobCollisionRules.PlayerCircle } = {}
 	for _, player in players do
 		if isEligible(player, layout) then
 			table.insert(eligiblePlayers, { x = player.x, z = player.z, alive = true })
-			if #eligiblePlayers >= 4 then
-				break
-			end
+		elseif canPursue(player, layout, map) then
+			table.insert(protectedPlayers, { x = player.x, z = player.z, alive = true })
+		end
+		if #eligiblePlayers + #protectedPlayers >= 4 then
+			break
 		end
 	end
 	if #eligiblePlayers > 0 then
@@ -1895,6 +1918,14 @@ function FieldMobDomain.stepSwarm(
 	end
 	for _, mob in nextSwarm.mobs do
 		if mob.alive and sleeping[mob.mobId] ~= true then
+			if #protectedPlayers > 0 then
+				mob.x, mob.z = MobCollisionRules.resolveMobAgainstPlayers(
+					mob.x,
+					mob.z,
+					SAFE_FOLLOW_DISTANCE - MobCollisionRules.PLAYER_RADIUS,
+					protectedPlayers
+				)
+			end
 			clampAliveMob(mob, layout)
 			clampMobToLand(mob, map, layout)
 		end

@@ -1,6 +1,5 @@
 --!strict
--- All poses are world-space. A crossing has fitted spans OR one continuous
--- low landing. An unavailable bridge leaves its original walk plate visible.
+-- Scenery footprints exclude the walkable decks and gate openings.
 local loadModule = require :: any
 local DungeonLayoutRules = if script
 	then require((script.Parent :: any).DungeonLayoutRules)
@@ -11,7 +10,6 @@ local LegoTerrainRules = if script
 local EnvironmentRules = if script
 	then require((script.Parent :: any).EnvironmentRules)
 	else loadModule("./EnvironmentRules")
-local BridgeFitRules = if script then require((script.Parent :: any).BridgeFitRules) else loadModule("./BridgeFitRules")
 local SceneryBoxRules = if script
 	then require((script.Parent :: any).SceneryBoxRules)
 	else loadModule("./SceneryBoxRules")
@@ -25,10 +23,9 @@ local Profiles = if script
 
 local EnvironmentPlacementRules = {}
 type Box = SceneryBoxRules.Box
-type Rect = LegoTerrainRules.Rect2D
 type Map = LegoTerrainRules.DungeonWalkableMap
 type Layout = DungeonLayoutRules.FloorLayout
-export type Placement = { id: string, name: string, pose: SceneryBoxRules.Pose, kind: "Bridge" | "Landing" | "Prop" }
+export type Placement = { id: string, name: string, pose: SceneryBoxRules.Pose, kind: "Prop" }
 
 local CLEARANCE = 2
 local function box(x: number, z: number, w: number, d: number, yaw: number?): Box
@@ -53,127 +50,6 @@ local function gateFootings(layout: Layout, biome: string): { Box }
 	return result
 end
 
-local function crossing(
-	out: { Placement },
-	layout: Layout,
-	map: Map,
-	b: Rect,
-	name: string,
-	profile: Profiles.Profile,
-	gates: { Box }
-)
-	local alongX = b.id == "StartWestBridge"
-		or b.id == "StartEastBridge"
-		or b.id == "BossWestBridge"
-		or b.id == "BossEastBridge"
-	local lo, hi = if alongX then b.minX else b.minZ, if alongX then b.maxX else b.maxZ
-	local a, c = lo, hi
-	-- Each interval clipped to the same end contains that endpoint. Their
-	-- union ends at the furthest projection, even where land and posts overlap.
-	local function project(x0: number, x1: number, z0: number, z1: number)
-		if x1 <= b.minX or x0 >= b.maxX or z1 <= b.minZ or z0 >= b.maxZ then
-			return
-		end
-		local start, stop = if alongX then x0 else z0, if alongX then x1 else z1
-		if start <= lo then
-			a = math.max(a, stop)
-		end
-		if stop >= hi then
-			c = math.min(c, start)
-		end
-	end
-	for _, land in map.rects do
-		if land.kind ~= "Bridge" then
-			project(land.minX, land.maxX, land.minZ, land.maxZ)
-		end
-	end
-	local r = map.bossArenaRadius
-	local x, z = map.bossArenaCenterX, map.bossArenaCenterZ
-	-- Conservative tangent at the two side entrances for all arena shapes.
-	project(x - r, x + r, z - r, z + r)
-	for _, g in gates do
-		local cos, sin = math.abs(math.cos(g.yaw)), math.abs(math.sin(g.yaw))
-		local dx = (g.w * cos + g.d * sin) / 2 + CLEARANCE
-		local dz = (g.w * sin + g.d * cos) / 2 + CLEARANCE
-		project(g.x - dx, g.x + dx, g.z - dz, g.z + dz)
-	end
-	local top = LegoTerrainRules.dungeonSurface(map.originY, "AccentPath").topY
-	-- Posts on both ends are baked into the same material meshes. Separate
-	-- neighboring end caps with a paved joint, never delete a whole rail.
-	local length = c - a
-	local joint = profile.endInset :: number
-	local maxSpan = (profile.span :: number) * 1.5
-	local count = math.ceil(length / maxSpan)
-	local fits: { BridgeFitRules.Fit } = {}
-	-- A wider fallback deck can fit the small center islands. Reject its
-	-- rails if they would enclose center-pack spawns along the hunting lane.
-	local hunt = layout.fieldHuntZone
-	local centerHomes = box(layout.bossArenaCenter.x, (hunt.minZ + hunt.maxZ) / 2, 24, hunt.maxZ - hunt.minZ)
-	while count > 0 do
-		local piece = math.min(maxSpan, (length - (count - 1) * joint) / count)
-		local apron = (length - count * piece - (count - 1) * joint) / 2
-		-- Let the measured width check reject undersized bays. Retry with
-		-- fewer full spans and longer approaches before paving the whole gap.
-		local fit = BridgeFitRules.fit(b, profile, top, a - lo + apron, hi - c + apron + (count - 1) * joint)
-		if #fit == count then
-			for i, f in fit do
-				if alongX then
-					f.x += (i - 1) * joint
-				else
-					f.z += (i - 1) * joint
-				end
-			end
-			local clear = true
-			for _, f in fit do
-				local rails = SceneryBoxRules.worldBoxes(profile, f)
-				if
-					not SceneryBoxRules.allowed(rails, { centerHomes }, CLEARANCE)
-					or not SceneryBoxRules.allowed(rails, gates, 0)
-				then
-					clear = false
-					break
-				end
-			end
-			if clear then
-				fits = fit
-				break
-			end
-		end
-		count -= 1
-	end
-	if #fits == 0 then
-		-- TwinBridge has a ten-stud stagger. Keep the plate and sill centered
-		-- on the original crossing, slide the paving inside the clear aperture.
-		local centerZ = (b.minZ + b.maxZ) / 2
-		local scale = 1.4
-		if b.id == "BossWestBridge" or b.id == "BossEastBridge" then
-			local half = math.min(6, (b.maxZ - b.minZ - 1) / 2)
-			centerZ = math.clamp(map.bossArenaCenterZ, b.minZ + half + 0.5, b.maxZ - half - 0.5)
-			scale = 2 * half / (profile.deckWidth :: number)
-		end
-		table.insert(out, {
-			id = b.id,
-			name = name,
-			kind = "Landing",
-			pose = {
-				x = (b.minX + b.maxX) / 2,
-				y = top,
-				z = centerZ,
-				yaw = if alongX then math.pi / 2 else 0,
-				scale = scale,
-			},
-		})
-	end
-	for _, fit in fits do
-		table.insert(out, {
-			id = b.id,
-			name = name,
-			kind = "Bridge",
-			pose = { x = fit.x, y = fit.y, z = fit.z, yaw = fit.yaw, scale = fit.scale },
-		})
-	end
-end
-
 local function protected(layout: Layout, map: Map, gates: { Box }, patches: { GroundPatchRules.Patch }): { Box }
 	local reserved = table.clone(gates)
 	local function keep(point: DungeonLayoutRules.Vec3, r: number)
@@ -190,6 +66,13 @@ local function protected(layout: Layout, map: Map, gates: { Box }, patches: { Gr
 	for _, r in map.rects do
 		if r.kind == "Bridge" then
 			table.insert(reserved, box((r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2, r.maxX - r.minX, r.maxZ - r.minZ))
+			if r.id == "RearBridge" then
+				-- Allow a turn onto either side lane beyond the ends of the deck.
+				table.insert(
+					reserved,
+					box(0, (r.minZ + r.maxZ) / 2, 2 * (math.abs(layout.laneWaypoints.Left[2].x) + 10), 24)
+				)
+			end
 		end
 	end
 	for _, p in LegoTerrainRules.computeArenaLandmarkPlacements(layout, map) do
@@ -294,23 +177,10 @@ local function props(out: { Placement }, layout: Layout, map: Map, biome: string
 	end
 end
 
-function EnvironmentPlacementRules.plan(
-	layout: Layout,
-	map: Map,
-	bridgeName: string,
-	patches: { GroundPatchRules.Patch }?
-): { Placement }
+function EnvironmentPlacementRules.plan(layout: Layout, map: Map, patches: { GroundPatchRules.Patch }?): { Placement }
 	local out: { Placement } = {}
 	local biome = EnvironmentRules.resolveBiomeId(layout.floor)
 	local gates = gateFootings(layout, biome)
-	local profile = Profiles.get(bridgeName)
-	if profile and profile.span and profile.deckWidth then
-		for _, b in map.rects do
-			if b.kind == "Bridge" then
-				crossing(out, layout, map, b, bridgeName, profile, gates)
-			end
-		end
-	end
 	props(out, layout, map, biome, protected(layout, map, gates, patches or BiomePathRules.plan(layout, map)))
 	return out
 end

@@ -161,12 +161,12 @@ Because code runs whitebox-safe until real assets are dropped into `ServerStorag
 | **Stage Field Mobs (`Stage<N>/`)** | `Stage1/Normal1`, `Stage1/Normal2`, `Stage1/Normal3`, ... *(if `Normal2`/`Normal3` is not yet placed in `StageN`, auto-falls back to `StageN/Normal1`)* | `HumanoidRootPart` (`PrimaryPart`), 15 R15 `Motor6D` limbs, `RightHand.RightGripAttachment`, `AnimationController(Animator)`, **NO `Humanoid`**, **NO `Script`** | High (Phase 4.7) |
 | **Stage Boss (`Stage<N>/`)** | `Stage1/Boss`, `Stage2/Boss`, ... *(matches `MonsterDataSheet.PrefabName`)* | Skinned `MeshPart` (`PrimaryPart`, `-Z` forward), `HumanoidRigDescription`, `AnimationController(Animator)` (**NO `Humanoid`**), `Tail` part (`RigidConstraint` -> Hips Bone; only breakable part) | High (Phase 4.7) |
 | **Zone 1 Map Landmarks** | `Prop_DungeonWarpGate`, `Prop_BossEntranceGate`, `Prop_BossArenaBarrier` | `SpawnAnchor` / `InteractAnchor` / `VFX_Origin` | Medium (Phase 4-B) |
-| **Gymnimal Boss Workout Props** | `Prop_GymDumbbell`, `Prop_GymBenchPress` *(common props reusable across all floors; see `docs/BOSS_CUTSCENE_CONTI.md`)* | `PrimaryPart` + `GymPropGrip` Attachment (for hand mount); `CanCollide = false`, `Massless = true` | High (TASK-119 / Studio MCP) |
+| **Gymnimal Boss Workout Props** | `Prop_GymDumbbell` *(common props reusable across all floors; see `docs/BOSS_CUTSCENE_CONTI.md`)* | `PrimaryPart` + `GymPropGrip` Attachment (for hand mount); `CanCollide = false`, `Massless = true` | High (TASK-119 / Studio MCP) |
 
 ### 6.2.1 Common Gymnimal Boss Cutscene & Workout Animations (`ReplicatedStorage/Animations/Boss/`)
 Shared R15 animation clips reusable across all `HumanoidRigDescription` / R15 bosses:
 - `Boss_Gym_Idle_DumbbellCurl` — Smooth `2.4s` looped bicep curl idle (start/end pose matched to avoid hitching).
-- `Boss_Gym_Idle_BenchPress` — Smooth `2.6s` looped bench-press workout idle.
+- `Boss_Gym_Idle_Squat` — Optional clip override. When empty, PenWorkoutDriver uses an articulated squat with hips, knees, feet and spine driven by the shared rep phase.
 - `Boss_Gym_Intro_Flex` — `1.6s` arrogant double-bicep flex & roar for the Boss First Encounter Cutscene.
 - `Boss_Gym_Defeat_FallBack` — `1.6s` comedic backward flip into a spread-eagle/starfish KO pose on the floor for the Boss Defeat Cutscene.
 
@@ -192,3 +192,10 @@ Before Phase 5 Production UI Pass, populate source PNGs and run `scripts/sync-co
 - `ItemIcons` (`64×64`): Materials, Currency, Consumables, Capture Cage icons.
 - `MonsterIcons` (`128×128`): Zone 1 Field Mobs & Boss portraits (used in Pen roster, Boss entrance, Lobby broadcast).
 - `EquipIcons` (`64×64`, add to `atlas-config.json` when art begins): Weapons, 8 Armor Parts, 5 Accessory types.
+
+
+## Pen and tail sockets (TASK-155–160)
+
+Keep the authored Tail socket at the rear of each rig and its Hips bone. ServerStorage.Prefabs.GymTails holds four reusable Model profiles. GymTailAssets supplies missing profiles at startup. The root sets the reference diameter and each segment shares the same Tail break. The severed pieces stay welded as one assembly. Run scripts/studio/build_gym_tails.luau in Edit mode to materialize missing templates after Rojo sync.
+
+Use PlotGround.PenWorkout_Dumbbell1..4 on viewer-left and PenWorkout_Squat1..3 toward the cage side, in plot-local coordinates. Preserve the entrance, slots and these attachments when replacing the fence art. Paired props follow the same wrist and finger rig as the dungeon intro.

@@ -702,7 +702,7 @@ return function(t: any)
 		defeatBoss()
 		assert.truthy(state.bossKills >= 1)
 		assert.truthy(state.fightSeconds >= 15 and state.fightSeconds <= 180)
-		assert.equal(state.carriedEgg, 503)
+		assert.equal(state.carriedEgg, 505)
 		local carryOk, carried =
 			IdleSessionDomain.startCarryCage(state.profile, idle, "carry-503", state.carriedEgg, state.now, 1)
 		if not carryOk or type(carried) ~= "table" then

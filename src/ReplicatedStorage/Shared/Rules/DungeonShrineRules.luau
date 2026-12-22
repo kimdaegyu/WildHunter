@@ -1,5 +1,6 @@
 --!strict
 -- One-time dungeon buff shrine. Pure: no Roblox globals, no mutation of inputs.
+-- The buff lasts until the instance clears or the hunter leaves. It does not expire on a clock.
 
 local DungeonShrineRules = {}
 
@@ -12,7 +13,6 @@ export type ShrineState = {
 export type ShrineBuffState = {
 	atkMult: number,
 	moveSpeedBonus: number,
-	expiresAt: number,
 }
 
 export type ActivateResult = {
@@ -60,7 +60,6 @@ function DungeonShrineRules.activate(
 	state: ShrineState,
 	userId: number,
 	now: number,
-	durationSec: number,
 	atkBonus: number,
 	moveSpeedBonus: number
 ): ActivateResult
@@ -72,7 +71,7 @@ function DungeonShrineRules.activate(
 			buff = nil,
 		}
 	end
-	if not isFinite(now) or not isFinite(durationSec) or durationSec <= 0 then
+	if not isFinite(now) then
 		return {
 			accepted = false,
 			reason = "InvalidInput",
@@ -92,35 +91,27 @@ function DungeonShrineRules.activate(
 		buff = {
 			atkMult = 1 + clampedAtk,
 			moveSpeedBonus = clampedMove,
-			expiresAt = now + durationSec,
 		},
 	}
 end
 
+-- Active for the whole instance lifetime. `now` does not end the buff.
 function DungeonShrineRules.isBuffActive(buff: ShrineBuffState?, now: number): boolean
-	if buff == nil or not isFinite(now) or not isFinite(buff.expiresAt) then
+	if buff == nil or not isFinite(now) then
 		return false
 	end
-	return now < buff.expiresAt
+	return true
 end
 
 function DungeonShrineRules.resolveActiveMultipliers(
 	atkMult: unknown,
 	moveSpeedBonus: unknown,
-	untilServer: unknown,
-	nowServer: number
-): (number, number, number)
-	if
-		type(untilServer) ~= "number"
-		or not isFinite(untilServer)
-		or not isFinite(nowServer)
-		or untilServer <= nowServer
-	then
-		return 1, 0, 0
+	active: unknown
+): (number, number, boolean)
+	if active ~= true then
+		return 1, 0, false
 	end
-	return math.clamp(finiteOr(atkMult, 1), 1, 2),
-		math.clamp(finiteOr(moveSpeedBonus, 0), 0, 0.5),
-		math.max(0, untilServer - nowServer)
+	return math.clamp(finiteOr(atkMult, 1), 1, 2), math.clamp(finiteOr(moveSpeedBonus, 0), 0, 0.5), true
 end
 
 return DungeonShrineRules

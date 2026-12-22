@@ -457,10 +457,10 @@ return function(t: any)
 					local u, v = x.center - x.size / 2, z.center - z.size / 2
 					local a, b = Water.offset(layer, 0, u, v)
 					local c, d = Water.offset(layer, 5, u, v)
-					assert.truthy(c >= 0 and c < layer.period and d >= 0 and d < layer.period, biome)
+					assert.truthy(c >= 0 and c < layer.period and d >= 0 and d < (layer.periodV or layer.period), biome)
 					assert.truthy(a ~= c or b ~= d, biome .. " stationary")
 					assert.near(c, (5 * layer.u - u) % layer.period, 1e-6)
-					assert.near(d, (5 * layer.v - v) % layer.period, 1e-6)
+					assert.near(d, (5 * layer.v - v) % (layer.periodV or layer.period), 1e-6)
 				end
 			end
 		end
@@ -537,27 +537,14 @@ return function(t: any)
 				table.insert(reserved, { x = p.x, y = p.topY, z = p.z, w = p.w, h = 1, d = p.d, yaw = p.yaw })
 			end
 		end
-		local name = LegoTerrainRules.resolveBridgePrefabName(biome, row.bridgeStyle)
+		local deck = LegoTerrainRules.bridgeSurface(biome, row.bridgeStyle)
+		assert.truthy(#deck.baseMaterial > 0)
 		local props: { [string]: boolean } = {}
-		local crossings: { [string]: number } = {}
-		for _, spot in Placements.plan(layout, map, name, patches) do
+		for _, spot in Placements.plan(layout, map, patches) do
 			local id, pose = spot.id, spot.pose
 			point(pose.x, pose.y, pose.z)
 			assert.truthy(pose.scale > 0 and pose.scale + math.abs(pose.yaw) < math.huge, label .. id)
-			if spot.kind ~= "Prop" then
-				local r = rects[id]
-				assert.truthy(r and r.kind == "Bridge", label .. id)
-				local alongX = id:match("^Start") or id:match("^Boss")
-				assert.near(pose.yaw, if alongX then math.pi / 2 else 0, 1e-6, label .. id)
-				assert.equal(spot.name, name)
-				-- Multiple spans share a crossing ID. Each must advance along the route.
-				local at = if alongX then pose.x else pose.z
-				assert.truthy(at > (crossings[id] or -math.huge), label .. "duplicate span " .. id)
-				crossings[id] = at
-				if spot.kind == "Landing" then
-					continue
-				end
-			end
+			assert.equal(spot.kind, "Prop")
 			local boxes = Boxes.worldBoxes(Profiles.get(spot.name), pose)
 			assert.truthy(#boxes > 0 and #boxes <= 3, label .. id .. " boxes")
 			for _, box in boxes do
@@ -573,11 +560,6 @@ return function(t: any)
 			end
 		end
 		assert.truthy(next(props) ~= nil, label .. "no props")
-		for id, r in rects do
-			if r.kind == "Bridge" then
-				assert.truthy(crossings[id], label .. "missing " .. id)
-			end
-		end
 	end
 
 	t.test("lobby garden and active water have separate budgets", function()
@@ -684,6 +666,31 @@ return function(t: any)
 			checkCoasts(full, layout)
 		end
 
+		-- Sample the rear route directly, so the plaza and boss doors cannot
+		-- mask a disconnected shore. Include room for characters at each end.
+		local rearCount = 0
+		for _, deck in full.rects do
+			if deck.id ~= "RearBridge" then
+				continue
+			end
+			rearCount += 1
+			assert.equal(deck.kind, "Bridge")
+			assert.equal(deck.minZ, -216)
+			assert.equal(deck.maxZ, -168)
+			assert.truthy(deck.maxZ < full.bossArenaCenterZ - full.bossArenaRadius - 30)
+			local crown = LegoTerrainRules.crownPosition(floor, full)
+			if crown then
+				assert.truthy(crown.z - 9 - deck.maxZ >= 8)
+			end
+			for _, z in { deck.minZ + 8, (deck.minZ + deck.maxZ) / 2, deck.maxZ - 8 } do
+				for x = -150, 150, 2 do
+					assert.truthy(LegoTerrainRules.isWalkablePoint(x, z, full, 3), "rear gap B" .. floor)
+					assert.falsy(blocked(full, x, z), "rear wall B" .. floor)
+				end
+			end
+		end
+		assert.equal(rearCount, 1, "rear crossing B" .. floor)
+
 		local bridgeId = "StartWestBridge"
 		local found = false
 		for _, block in leftMap.rects do
@@ -707,6 +714,39 @@ return function(t: any)
 			string.format("floor %d slot %.0f Left-Elite stayed open without %s", floor, originY, bridgeId)
 		)
 	end
+
+	t.test("all floors connect the elite and shrine via the rear crossing without the plaza or arena", function()
+		for _, row in data.floorList do
+			local layout = buildLayout(row, SLOT_HEIGHTS[1])
+			local map = LegoTerrainRules.computeDungeonWalkableMap(layout, row.layoutVariant, false)
+			local banks = {}
+			local rear = nil
+			for _, r in map.rects do
+				if r.id == "RearBridge" then
+					rear = r
+				elseif
+					r.kind == "LeftLane"
+					or r.kind == "RightLane"
+					or r.id:match("^Left.*Bridge$")
+					or r.id:match("^Right.*Bridge$")
+				then
+					table.insert(banks, r)
+				end
+			end
+			assert.truthy(rear)
+			local isolated = cloneMap(map, banks, 0)
+			assert.falsy(reachable(isolated, layout.leftElitePos, layout.rightShrinePos))
+			table.insert(banks, rear)
+			requireReach(
+				isolated,
+				layout.leftElitePos,
+				layout.rightShrinePos,
+				row.floor,
+				layout.originY,
+				"Elite-Rear-Shrine"
+			)
+		end
+	end)
 
 	t.test("real sheets include 15 floors, 9 variants, and 3 arenas", function()
 		assert.equal(data.dungeonSizeStuds, 500)

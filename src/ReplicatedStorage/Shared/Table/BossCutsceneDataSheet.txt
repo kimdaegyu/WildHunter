@@ -1,0 +1,6 @@
+Id,Situation,CutsceneCode,CameraPreset,AnimationGroup
+1,PreCombat,GymIdle,None,DumbbellIdle
+2,BossEnter,GymIntro,BossIntro,DumbbellIntro
+3,BossDefeat,GymDefeat,BossDefeat,Defeat
+4,PenDumbbell,PenCurl,None,DumbbellIdle
+5,PenSquat,PenSquat,None,Squat

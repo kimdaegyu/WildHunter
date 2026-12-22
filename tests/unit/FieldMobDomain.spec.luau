@@ -156,6 +156,124 @@ return function(t: any)
 		portalToBossDist = floorCfg.portalToBossDist,
 	})
 
+	t.test(
+		"pursues an acquired hunter past the old home leash and around a warp banner without hitting in safety",
+		function()
+			local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+			swarm.mobs = { swarm.mobs[1] }
+			local mob = swarm.mobs[1]
+			local z = layout.dungeonEntrance.z
+			mob.x, mob.z, mob.homeX, mob.homeZ = -16, z - 113, -16, z - 113
+			local target = { userId = 42, x = -16, z = z - 105, alive = true }
+			swarm = FieldMobDomain.stepSwarm(swarm, floorCfg, data, { target }, 1, 0.1, zeroRng)
+			assert.equal(swarm.mobs[1].targetUserId, 42)
+			target.z = z - 4
+			for i = 1, 140 do
+				local step, hits =
+					FieldMobDomain.stepSwarm(swarm, floorCfg, data, { target }, 1 + i * 0.1, 0.1, zeroRng)
+				swarm = step
+				local m = swarm.mobs[1]
+				assert.equal(m.targetUserId, 42)
+				assert.truthy((m.x - target.x) ^ 2 + (m.z - target.z) ^ 2 >= 36 - 1e-5, "safe pursuit standoff")
+				assert.equal(#hits, 0)
+				assert.truthy(math.abs(m.x + 16) > 2 or math.abs(m.z - (z - 12)) > 1.2, "crossed flag base")
+			end
+			assert.truthy(swarm.mobs[1].z > z - 11)
+			target.z = z - 26
+			swarm = FieldMobDomain.stepSwarm(swarm, floorCfg, data, { target }, 16, 0.1, zeroRng)
+			assert.equal(swarm.mobs[1].targetUserId, 42)
+			for _, player in
+				{
+					{ userId = 42, x = 0, z = layout.bossArenaCenter.z, alive = true },
+					{ userId = 42, x = 0, z = z - 28, alive = false },
+					{ userId = 42, x = 0 / 0, z = z - 28, alive = true },
+				}
+			do
+				local cleared = FieldMobDomain.stepSwarm(swarm, floorCfg, data, { player }, 17, 0.1, zeroRng)
+				assert.equal(cleared.mobs[1].targetUserId, nil)
+			end
+		end
+	)
+
+	t.test("chases across the start bridge and finds the same crossing on return", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		swarm.mobs = { swarm.mobs[1] }
+		local mob = swarm.mobs[1]
+		mob.x, mob.z, mob.homeX, mob.homeZ = 0, 130, 0, 130
+		mob.targetUserId = 42
+		local players = { { userId = 42, x = 150, z = 140, alive = true } }
+		local map = LegoTerrainRules.computeDungeonWalkableMap(layout, floorCfg.layoutVariant, false)
+		for i = 1, 400 do
+			if i == 201 then
+				assert.truthy(swarm.mobs[1].x > 125)
+				players = {}
+			end
+			swarm = FieldMobDomain.stepSwarm(swarm, floorCfg, data, players, i * 0.2, 0.2, zeroRng)
+			local m = swarm.mobs[1]
+			assert.truthy(LegoTerrainRules.isWalkablePoint(m.x, m.z, map, 2))
+		end
+		assert.near(swarm.mobs[1].x, 0, 0.01)
+		assert.near(swarm.mobs[1].z, 130, 0.01)
+	end)
+
+	t.test("arrival protection prevents new aggro and damage despite a nearby idle pack", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		local mob = swarm.mobs[1]
+		swarm.mobs = { mob }
+		local z = layout.dungeonEntrance.z
+		mob.homeX, mob.homeZ, mob.x, mob.z = 0, z - 24, 0, z - 24
+		local nextSwarm, hits = FieldMobDomain.stepSwarm(
+			swarm,
+			floorCfg,
+			data,
+			{ { userId = 64, x = 0, z = z - 20, alive = true } },
+			1,
+			0.1,
+			zeroRng
+		)
+		assert.equal(nextSwarm.mobs[1].targetUserId, nil)
+		assert.equal(#hits, 0)
+		assert.truthy(nextSwarm.mobs[1].z <= z - 26)
+	end)
+
+	t.test("pursuit crosses both banks and the stepping islands on all 15 floors", function()
+		for _, row in data.floorList do
+			local cfg = table.clone(row)
+			cfg.lanePacks = {}
+			local map = LegoTerrainRules.computeDungeonWalkableMap(
+				DungeonLayoutRules.computeFloorLayout(cfg.floor, cfg.originY, data.dungeonSizeStuds, {
+					bossArenaDiameter = cfg.bossArenaDiameter,
+					portalToBossDist = cfg.portalToBossDist,
+					arenaShape = cfg.arenaShape,
+				}),
+				cfg.layoutVariant,
+				false
+			)
+			for _, side in { -1, 1 } do
+				local swarm = FieldMobDomain.createFloorSwarm(cfg, data)
+				local mob = swarm.mobs[1]
+				swarm.mobs = { mob }
+				mob.x, mob.z, mob.homeX, mob.homeZ = 0, 60, 0, 60
+				mob.targetUserId = 42
+				local target = { userId = 42, x = 150 * side, z = 0, alive = true }
+				for step = 1, 300 do
+					swarm = FieldMobDomain.stepSwarm(swarm, cfg, data, { target }, step * 0.25, 0.25, zeroRng)
+					local m = swarm.mobs[1]
+					assert.equal(m.targetUserId, 42)
+					assert.truthy(LegoTerrainRules.isWalkablePoint(m.x, m.z, map, 2))
+					if math.abs(m.x - target.x) < 25 and math.abs(m.z - target.z) < 25 then
+						break
+					end
+				end
+				local m = swarm.mobs[1]
+				assert.truthy(
+					math.abs(m.x - target.x) < 25 and math.abs(m.z - target.z) < 25,
+					string.format("B%d at %.1f %.1f", cfg.floor, m.x, m.z)
+				)
+			end
+		end
+	end)
+
 	t.test("spawns the B1F mob pool inside the field and skips unknown monsters", function()
 		local poolSnapshot = {
 			{ monsterId = floorCfg.mobPool[1].monsterId, count = floorCfg.mobPool[1].count },
@@ -689,7 +807,7 @@ return function(t: any)
 		local low = FieldMobDomain.rollMonsterDrops(wyvern, function()
 			return 0
 		end)
-		assert.deepEqual(low.droppedEggIds, { 503 })
+		assert.deepEqual(low.droppedEggIds, { 505 })
 		assert.deepEqual(low.droppedItems, {
 			{ itemId = 101, count = 5 },
 			{ itemId = 102, count = 3 },
@@ -698,7 +816,7 @@ return function(t: any)
 		local high = FieldMobDomain.rollMonsterDrops(wyvern, function()
 			return 0.9375
 		end)
-		assert.deepEqual(high.droppedEggIds, { 503 })
+		assert.deepEqual(high.droppedEggIds, { 505 })
 		assert.deepEqual(high.droppedItems, {
 			{ itemId = 101, count = 8 },
 		})
@@ -707,7 +825,7 @@ return function(t: any)
 		end)
 		assert.equal(wyvern.isBoss, true)
 		assert.equal(wyvern.eggDropChance, 1)
-		assert.deepEqual(guaranteed.droppedEggIds, { 503 })
+		assert.deepEqual(guaranteed.droppedEggIds, { 505 })
 		assert.equal(wyvern.eggDropId, eggDropId)
 		assert.equal(wyvern.eggDropChance, eggDropChance)
 		assert.equal(wyvern.matDrops, drops)

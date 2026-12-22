@@ -5,7 +5,7 @@
 local BossCutsceneRules = {}
 
 export type BossCutsceneKind = "Intro" | "Defeat"
-export type GymWorkoutRoutine = "DumbbellCurl" | "BenchPress"
+export type GymWorkoutRoutine = "DumbbellCurl"
 export type IntroBeat = "PushIn" | "HeroArc" | "FaceHold" | "Return"
 export type DefeatBeat = "CutIn" | "FallBack" | "DizzyCloseUp" | "Return"
 
@@ -124,20 +124,55 @@ local function canonicalTime(elapsedSec: number, durationSec: number, canonicalD
 	return (elapsed / span) * canonicalDuration, finished
 end
 
-function BossCutsceneRules.resolveGymWorkoutRoutine(floorNumber: number): GymWorkoutRoutine
-	if not finite(floorNumber) or floorNumber <= 0 then
-		return "DumbbellCurl"
+function BossCutsceneRules.select(
+	scenes: { any },
+	clips: { any },
+	situation: string,
+	roll: number,
+	previous: string?
+): any
+	local group = nil
+	for _, s in scenes do
+		if s.Situation == situation then
+			group = s.AnimationGroup
+			break
+		end
 	end
-	if math.floor(floorNumber) % 2 == 0 then
-		return "BenchPress"
+	if not group then
+		return nil
 	end
-	return "DumbbellCurl"
+	local total = 0
+	local fallback = nil
+	local choices = {}
+	for _, row in clips do
+		local w = tonumber(row.Weight)
+		if
+			row.AnimationGroup == group
+			and w
+			and w > 0
+			and w < math.huge
+			and type(row.AnimClip) == "string"
+			and row.AnimClip ~= ""
+		then
+			fallback = row
+			if row.AnimClip ~= previous then
+				total += w
+				table.insert(choices, { limit = total, value = row })
+			end
+		end
+	end
+	for _, option in choices do
+		if roll * total < option.limit then
+			return option.value
+		end
+	end
+	return fallback
 end
 
-function BossCutsceneRules.resolveGymWorkoutClipName(routine: GymWorkoutRoutine): string
-	if routine == "BenchPress" then
-		return "Boss_Gym_Idle_BenchPress"
-	end
+function BossCutsceneRules.resolveGymWorkoutRoutine(_floorNumber: number): GymWorkoutRoutine
+	return "DumbbellCurl"
+end
+function BossCutsceneRules.resolveGymWorkoutClipName(_routine: GymWorkoutRoutine): string
 	return "Boss_Gym_Idle_DumbbellCurl"
 end
 

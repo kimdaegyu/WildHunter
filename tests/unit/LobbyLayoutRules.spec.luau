@@ -249,6 +249,9 @@ return function(t: any)
 			end
 		end
 		assert.equal(lateral, 16)
+		assert.equal(depth, 130)
+		assert.equal(centerDist - depth / 2, 105)
+		assert.equal(centerDist - dummyOffset, 96)
 		assert.equal(exitOffset, -14)
 		local plots = LobbyLayoutRules.computeAllPlots({
 			maxPlayers = 12,
