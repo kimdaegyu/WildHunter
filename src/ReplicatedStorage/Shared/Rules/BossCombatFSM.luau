@@ -41,6 +41,8 @@ export type PatternCategory = "Melee" | "Charge" | "LeapSlam" | "AoE" | "Roar" |
 export type TelegraphShape = "Circle" | "Cone" | "Line" | "Ring"
 export type BossImpactType = "Flinch" | "Knockback" | "Launch" | "Knockdown" | "RoarStun"
 export type BossCameraShakePreset = "None" | "Light" | "Medium" | "Heavy" | "Ultra"
+export type BossDamageState = "Vulnerable" | "HyperArmor" | "SuperArmorHard" | "Invulnerable" | "Reflect" | "GroggyExpose"
+export type PendingStatusBreak = "Knockdown" | "Stun" | "PartBreak"
 
 export type BossPatternConfig = {
 	id: number,
@@ -80,6 +82,11 @@ export type BossPatternConfig = {
 	weakenedByBrokenPart: string?,
 	brokenDamageMult: number?,
 	brokenRangeMult: number?,
+	castDamageState: BossDamageState?,
+	activeDamageState: BossDamageState?,
+	recoveryDamageState: BossDamageState?,
+	superArmorHardDmgMult: number?,
+	reflectDamageRatio: number?,
 }
 
 export type PatternEffectiveStats = {
@@ -138,6 +145,10 @@ export type BossState = {
 	flinchAccum: number,
 	flinchDamageRatio: number,
 	flinchDurationSec: number,
+	damageStateOverride: BossDamageState?,
+	reflectStartedAt: number?,
+	reflectedAttackSerials: { [number]: boolean }?,
+	pendingStatusBreak: PendingStatusBreak?,
 }
 
 export type BossHitInput = {
@@ -146,6 +157,9 @@ export type BossHitInput = {
 	knockdownDamage: number,
 	partBreakDamage: number,
 	partId: string?,
+	attackSerial: number?,
+	attackStartedAt: number?,
+	now: number?,
 }
 
 export type BonusDrop = {
@@ -164,6 +178,9 @@ export type BossHitResult = {
 	triggeredEnrage: boolean,
 	triggeredPartBreakStagger: boolean,
 	triggeredFlinch: boolean,
+	damageState: BossDamageState,
+	grantHitRewards: boolean,
+	reflectedDamage: number,
 }
 
 local STUN_SEC = 3
@@ -171,6 +188,11 @@ local KNOCKDOWN_SEC = 3.5
 local FLINCH_SEC = 1.5
 local DEFAULT_HEAD_HIT_HEIGHT = 5
 local THRESHOLD_GROWTH = 1.25
+local DEFAULT_SUPER_ARMOR_HARD_MULT = 0.85
+local DEFAULT_REFLECT_RATIO = 0.35
+local GROGGY_DAMAGE_MULT = 1.25
+local GROGGY_STUN_MULT = 1.5
+local NIL_SERIAL_KEY = -1
 
 local function nonNegative(value: number): number
 	if value ~= value or value < 0 or value == math.huge then
@@ -228,7 +250,22 @@ local function copyPattern(pattern: BossPatternConfig): BossPatternConfig
 		weakenedByBrokenPart = pattern.weakenedByBrokenPart,
 		brokenDamageMult = pattern.brokenDamageMult,
 		brokenRangeMult = pattern.brokenRangeMult,
+		castDamageState = pattern.castDamageState,
+		activeDamageState = pattern.activeDamageState,
+		recoveryDamageState = pattern.recoveryDamageState,
+		superArmorHardDmgMult = pattern.superArmorHardDmgMult,
+		reflectDamageRatio = pattern.reflectDamageRatio,
 	}
+end
+
+local function copySerials(serials: { [number]: boolean }?): { [number]: boolean }
+	local copy: { [number]: boolean } = {}
+	if serials ~= nil then
+		for serial, flag in serials do
+			copy[serial] = flag
+		end
+	end
+	return copy
 end
 
 local function copyParts(parts: { [string]: BossPartRuntime }): { [string]: BossPartRuntime }
@@ -269,6 +306,10 @@ local function copyState(state: BossState): BossState
 		flinchAccum = state.flinchAccum,
 		flinchDamageRatio = state.flinchDamageRatio,
 		flinchDurationSec = state.flinchDurationSec,
+		damageStateOverride = state.damageStateOverride,
+		reflectStartedAt = state.reflectStartedAt,
+		reflectedAttackSerials = copySerials(state.reflectedAttackSerials),
+		pendingStatusBreak = state.pendingStatusBreak,
 	}
 end
 
@@ -353,6 +394,82 @@ function BossCombatFSM.createInitial(
 		flinchAccum = 0,
 		flinchDamageRatio = flinchRatio,
 		flinchDurationSec = positiveOr(options.flinchDurationSec, FLINCH_SEC),
+		damageStateOverride = nil,
+		reflectStartedAt = nil,
+		reflectedAttackSerials = {},
+		pendingStatusBreak = nil,
+	}
+end
+
+function BossCombatFSM.resolveDamageState(state: BossState): BossDamageState
+	if state.damageStateOverride ~= nil then
+		return state.damageStateOverride
+	end
+	local pattern = state.activePattern
+	if pattern ~= nil then
+		if state.phase == "Telegraph" and pattern.castDamageState ~= nil then
+			return pattern.castDamageState
+		end
+		if state.phase == "Active" and pattern.activeDamageState ~= nil then
+			return pattern.activeDamageState
+		end
+		if state.phase == "Recovery" and pattern.recoveryDamageState ~= nil then
+			return pattern.recoveryDamageState
+		end
+	end
+	return "Vulnerable"
+end
+
+local function pendingPriority(kind: PendingStatusBreak?): number
+	if kind == "Knockdown" then
+		return 3
+	end
+	if kind == "Stun" then
+		return 2
+	end
+	if kind == "PartBreak" then
+		return 1
+	end
+	return 0
+end
+
+local function higherPending(current: PendingStatusBreak?, candidate: PendingStatusBreak): PendingStatusBreak
+	if pendingPriority(candidate) > pendingPriority(current) then
+		return candidate
+	end
+	return current :: PendingStatusBreak
+end
+
+local function patternNumber(
+	pattern: BossPatternConfig?,
+	field: "superArmorHardDmgMult" | "reflectDamageRatio",
+	fallback: number
+): number
+	if pattern == nil then
+		return fallback
+	end
+	local value = if field == "superArmorHardDmgMult" then pattern.superArmorHardDmgMult else pattern.reflectDamageRatio
+	if value == nil or value ~= value or value < 0 or value == math.huge then
+		return fallback
+	end
+	return value
+end
+
+local function emptyHitResult(state: BossState, damageState: BossDamageState, grantHitRewards: boolean): BossHitResult
+	return {
+		state = copyState(state),
+		appliedHpDamage = 0,
+		triggeredStun = false,
+		triggeredKnockdown = false,
+		brokenPartId = nil,
+		bonusDrop = nil,
+		bossKilled = false,
+		triggeredEnrage = false,
+		triggeredPartBreakStagger = false,
+		triggeredFlinch = false,
+		damageState = damageState,
+		grantHitRewards = grantHitRewards,
+		reflectedDamage = 0,
 	}
 end
 
@@ -384,9 +501,36 @@ function BossCombatFSM.applyHit(
 	hit: BossHitInput,
 	partsById: { [string]: BossPartConfig }
 ): BossHitResult
+	local damageState = BossCombatFSM.resolveDamageState(state)
 	if state.phase == "Dead" or state.hp <= 0 then
+		return emptyHitResult(state, damageState, false)
+	end
+
+	if damageState == "Invulnerable" then
+		return emptyHitResult(state, damageState, false)
+	end
+
+	if damageState == "Reflect" then
+		local nextState = copyState(state)
+		local reflected = 0
+		local startedBefore = hit.attackStartedAt ~= nil
+			and state.reflectStartedAt ~= nil
+			and (hit.attackStartedAt :: number) < (state.reflectStartedAt :: number)
+		if not startedBefore then
+			local serialKey = if hit.attackSerial ~= nil then hit.attackSerial else NIL_SERIAL_KEY
+			local serials = nextState.reflectedAttackSerials
+			if serials == nil then
+				serials = {}
+				nextState.reflectedAttackSerials = serials
+			end
+			if serials[serialKey] ~= true then
+				serials[serialKey] = true
+				local ratio = patternNumber(state.activePattern, "reflectDamageRatio", DEFAULT_REFLECT_RATIO)
+				reflected = nonNegative(hit.damage) * ratio
+			end
+		end
 		return {
-			state = copyState(state),
+			state = nextState,
 			appliedHpDamage = 0,
 			triggeredStun = false,
 			triggeredKnockdown = false,
@@ -396,6 +540,9 @@ function BossCombatFSM.applyHit(
 			triggeredEnrage = false,
 			triggeredPartBreakStagger = false,
 			triggeredFlinch = false,
+			damageState = damageState,
+			grantHitRewards = false,
+			reflectedDamage = reflected,
 		}
 	end
 
@@ -429,6 +576,11 @@ function BossCombatFSM.applyHit(
 
 	local nextState = copyState(state)
 	local applied = nonNegative(hit.damage) * mult
+	if damageState == "SuperArmorHard" then
+		applied *= patternNumber(state.activePattern, "superArmorHardDmgMult", DEFAULT_SUPER_ARMOR_HARD_MULT)
+	elseif damageState == "GroggyExpose" then
+		applied *= GROGGY_DAMAGE_MULT
+	end
 	local hp = state.hp - applied
 	local bossKilled = false
 	if hp ~= hp or hp <= 0 then
@@ -436,6 +588,12 @@ function BossCombatFSM.applyHit(
 		bossKilled = true
 	end
 	nextState.hp = hp
+
+	local holdPattern = damageState == "SuperArmorHard"
+	local canReleasePending = damageState == "Vulnerable"
+		or damageState == "HyperArmor"
+		or damageState == "GroggyExpose"
+	local stunScale = if damageState == "GroggyExpose" then GROGGY_STUN_MULT else 1
 
 	local triggeredStun = false
 	local triggeredKnockdown = false
@@ -447,10 +605,11 @@ function BossCombatFSM.applyHit(
 		nextState.activePattern = nil
 		nextState.facingLocked = false
 		nextState.movedDistInPattern = 0
+		nextState.pendingStatusBreak = nil
 	else
 		local allowStun = nextState.stunThreshold > 0 and not (conditional and state.phase == "Stunned")
 		if allowStun then
-			nextState.stunAccum += nonNegative(hit.stunDamage) * stunChannel
+			nextState.stunAccum += nonNegative(hit.stunDamage) * stunChannel * stunScale
 			if nextState.stunAccum >= nextState.stunThreshold then
 				nextState.stunAccum = 0
 				nextState.stunThreshold *= THRESHOLD_GROWTH
@@ -464,6 +623,23 @@ function BossCombatFSM.applyHit(
 				nextState.knockdownAccum = 0
 				nextState.knockdownThreshold *= THRESHOLD_GROWTH
 				triggeredKnockdown = true
+			end
+		end
+		if holdPattern then
+			if triggeredKnockdown then
+				nextState.pendingStatusBreak = higherPending(nextState.pendingStatusBreak, "Knockdown")
+			elseif triggeredStun then
+				nextState.pendingStatusBreak = higherPending(nextState.pendingStatusBreak, "Stun")
+			end
+			triggeredStun = false
+			triggeredKnockdown = false
+		elseif canReleasePending and nextState.pendingStatusBreak ~= nil then
+			local pending = nextState.pendingStatusBreak
+			nextState.pendingStatusBreak = nil
+			if pending == "Knockdown" then
+				triggeredKnockdown = true
+			elseif pending == "Stun" then
+				triggeredStun = true
 			end
 		end
 		if triggeredKnockdown then
@@ -501,15 +677,40 @@ function BossCombatFSM.applyHit(
 		end
 	end
 
+	local pendingPartBreak = false
+	if holdPattern and brokenPartId ~= nil and not bossKilled then
+		nextState.pendingStatusBreak = higherPending(nextState.pendingStatusBreak, "PartBreak")
+	elseif
+		not holdPattern
+		and canReleasePending
+		and state.pendingStatusBreak == "PartBreak"
+		and not bossKilled
+		and not triggeredKnockdown
+		and not triggeredStun
+	then
+		pendingPartBreak = true
+		nextState.pendingStatusBreak = nil
+	end
+
 	local triggeredPartBreakStagger = false
-	if brokenPartId ~= nil and not bossKilled and not triggeredKnockdown and not triggeredStun then
+	if
+		(brokenPartId ~= nil or pendingPartBreak)
+		and not bossKilled
+		and not triggeredKnockdown
+		and not triggeredStun
+		and not holdPattern
+	then
 		local flinch = flinchDuration(if partConfig ~= nil then partConfig.partBreakFlinchSec else nil)
+		if flinch <= 0 and pendingPartBreak then
+			flinch = nextState.flinchDurationSec or FLINCH_SEC
+		end
 		if flinch > 0 then
 			enterStatus(nextState, "PartBreak", flinch)
 			triggeredPartBreakStagger = true
 		end
 	end
 
+	local suppressFlinch = damageState == "HyperArmor" or damageState == "SuperArmorHard"
 	local flinchRatioNow = nextState.flinchDamageRatio or 0
 	local flinchAccumNow = nextState.flinchAccum or 0
 	local flinchDurNow = nextState.flinchDurationSec or FLINCH_SEC
@@ -519,6 +720,7 @@ function BossCombatFSM.applyHit(
 		and not triggeredKnockdown
 		and not triggeredStun
 		and not triggeredPartBreakStagger
+		and not suppressFlinch
 		and flinchRatioNow > 0
 		and nextState.maxHp > 0
 		and state.phase ~= "Stunned"
@@ -535,6 +737,8 @@ function BossCombatFSM.applyHit(
 		else
 			nextState.flinchAccum = flinchAccumNow
 		end
+	elseif suppressFlinch and not bossKilled and flinchRatioNow > 0 then
+		nextState.flinchAccum = flinchAccumNow + applied
 	end
 
 	return {
@@ -548,6 +752,9 @@ function BossCombatFSM.applyHit(
 		triggeredEnrage = triggeredEnrage,
 		triggeredPartBreakStagger = triggeredPartBreakStagger,
 		triggeredFlinch = triggeredFlinch,
+		damageState = damageState,
+		grantHitRewards = true,
+		reflectedDamage = 0,
 	}
 end
 

@@ -70,7 +70,6 @@ local C = {
 		"Boss_Gym_Defeat_FallBack",
 		"Boss_AshWyvern_Death",
 	},
-	CRIMSON = Color3.fromRGB(239, 68, 68),
 	BARRIER_ACTIVE_COLOR = Color3.fromRGB(72, 24, 52),
 	CYAN = Color3.fromRGB(6, 182, 212),
 	DECK_COLOR = Color3.fromRGB(58, 64, 74),
@@ -86,19 +85,16 @@ local C = {
 	OBSIDIAN = Color3.fromRGB(22, 18, 28),
 	SHACKLE_CYAN = Color3.fromRGB(34, 211, 238),
 	MIST_COLOR = Color3.fromRGB(46, 24, 72),
-	TELEGRAPH_COLOR = Color3.fromRGB(245, 158, 11),
 	FIELD_COLOR = Color3.fromRGB(46, 82, 58),
 	GUIDE_COLOR = Color3.fromRGB(122, 116, 104),
 	STONE_COLOR = Color3.fromRGB(96, 90, 82),
 	BORDER_GRASS = Color3.fromRGB(74, 122, 58),
 	SPARK_TEXTURE = "rbxasset://textures/particles/sparkles_main.dds",
 	SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds",
-	TELEGRAPH_BASE_THICKNESS = 0.08,
-	TELEGRAPH_FILL_THICKNESS = 0.1,
-	TELEGRAPH_BASE_TRANSPARENCY = 0.4,
-	TELEGRAPH_FILL_START_TRANSPARENCY = 0.54,
-	TELEGRAPH_FILL_END_TRANSPARENCY = 0.24,
-	TELEGRAPH_HIT_TRANSPARENCY = 0.12,
+	-- Telegraph timings further apart than this are re-synced to clients (server lag, mid-cast enrage).
+	TELEGRAPH_RETIME_TOLERANCE_SEC = 0.2,
+	-- Aim turns larger than about 2 degrees are re-sent while a telegraph is still tracking.
+	TELEGRAPH_RESEND_AIM_COS = 0.9994,
 	CORPSE_HOLD_SEC = 3.4,
 	CORPSE_FADE_SEC = 1.0,
 	-- Kept at least 4.4s so the 2.6s KO cutscene and post-KO dizzy linger always have a lying body.
@@ -123,6 +119,8 @@ local C = {
 
 local Present = {}
 Present.tutorialRules = require(ReplicatedStorage.Shared.Rules.TutorialRules)
+Present.stageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRules)
+Present.telegraphEvent = nil :: RemoteEvent?
 
 type BreakFxPart = {
 	part: BasePart,
@@ -167,23 +165,6 @@ type BodyVisual = {
 	baseColor: Color3,
 }
 
-type TelegraphVisual = {
-	container: Instance,
-	baseParts: { BasePart },
-	fillParts: { BasePart },
-	originX: number,
-	originZ: number,
-	dirX: number,
-	dirZ: number,
-	spec: DungeonLayoutRules.TelegraphSpec,
-	startedAt: number,
-	durationSec: number,
-	active: boolean,
-	fillProgress: number,
-	segmentCount: number,
-	surfaceY: number,
-}
-
 type FloorVisual = {
 	model: Model,
 	ownerUserId: number,
@@ -200,7 +181,10 @@ type FloorVisual = {
 	breakParts: { [string]: { BreakVisual } },
 	tailMotors: { TailMotor },
 	nameGui: BillboardGui?,
-	telegraph: TelegraphVisual?,
+	-- Server-authoritative telegraph judgment data. No Parts exist on the server; clients render it.
+	activeStage: any,
+	-- Members who already hold the active stage; anyone missing receives a SnapshotSync.
+	stageViewers: { [number]: boolean },
 	severedDebris: { SeveredDebrisVisual },
 	bossDiedAt: number?,
 	deathSlowMoActive: boolean,
@@ -266,6 +250,8 @@ export type PlayerBossHit = {
 	knockdownDamage: number,
 	partBreakDamage: number,
 	partId: string?,
+	attackSerial: number?,
+	attackStartedAt: number?,
 	isCritical: boolean,
 	moveSlot: string,
 	hitstopSec: number?,
@@ -439,6 +425,7 @@ local function ensureRemotes(): (RemoteEvent, RemoteEvent)
 		folder.Parent = ReplicatedStorage
 	end
 	lobbyDropBroadcastEvent = ensureRemote(folder, RemoteNames.LobbyDropBroadcast)
+	Present.telegraphEvent = ensureRemote(folder, RemoteNames.BossTelegraphEvent)
 	return ensureRemote(folder, RemoteNames.DungeonAction), ensureRemote(folder, RemoteNames.DungeonStateSync)
 end
 
@@ -2266,7 +2253,8 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		breakParts = {},
 		tailMotors = {},
 		nameGui = nil,
-		telegraph = nil,
+		activeStage = nil,
+		stageViewers = {},
 		severedDebris = {},
 		bossDiedAt = nil,
 		deathSlowMoActive = false,
@@ -2326,6 +2314,9 @@ local function ensureFloor(ownerUserId: number): FloorVisual?
 	if existing ~= nil and existing.model.Parent ~= nil then
 		return existing
 	end
+	if existing ~= nil then
+		Present.cancelStage(existing)
+	end
 	if existing ~= nil and existing.bossModel ~= nil then
 		AnimationDriver.cleanup(existing.bossModel)
 	end
@@ -2335,7 +2326,7 @@ end
 function Present.releaseInstance(ownerUserId: number)
 	local existing = floorModels[ownerUserId]
 	if existing ~= nil then
-		Present.clearTelegraph(existing)
+		Present.cancelStage(existing)
 		Present.clearSeveredDebris(existing)
 		for _, prop in existing.gymProps do
 			prop:Destroy()
@@ -2856,11 +2847,56 @@ function Present.buildBuffShrine(visual: FloorVisual)
 	visual.shrineLabel = label
 end
 
-function Present.clearTelegraph(visual: FloorVisual)
-	local telegraph = visual.telegraph
-	visual.telegraph = nil
-	if telegraph ~= nil then
-		telegraph.container:Destroy()
+-- Sends the active stage to floor members: one recipient, or everyone in this instance.
+function Present.sendStage(visual: FloorVisual, kind: string, stage: any, recipient: number?)
+	local remote = Present.telegraphEvent
+	local current = world
+	if remote == nil or current == nil then
+		return
+	end
+	local packet: { [string]: any }
+	if kind == "Cancel" or kind == "End" then
+		packet = {
+			kind = kind,
+			resetSeq = stage.resetSeq,
+			castId = stage.castId,
+			stageId = stage.stageId,
+			seq = stage.seq + 1,
+		}
+	else
+		packet = Present.stageRules.buildPacket(kind :: any, stage, Workspace:GetServerTimeNow())
+	end
+	-- resetSeq restarts with every rebuilt instance, so clients scope it by this id.
+	packet.instanceId = visual.model:GetAttribute("EncounterId")
+	for userId, ownerId in current.memberOwner do
+		if ownerId == visual.ownerUserId and (recipient == nil or userId == recipient) then
+			local player = Players:GetPlayerByUserId(userId)
+			if player ~= nil then
+				remote:FireClient(player, packet)
+				visual.stageViewers[userId] = true
+			end
+		end
+	end
+end
+
+function Present.closeStage(visual: FloorVisual, kind: string)
+	local stage = visual.activeStage
+	if stage == nil then
+		return
+	end
+	visual.activeStage = nil
+	Present.sendStage(visual, kind, stage, nil)
+	table.clear(visual.stageViewers)
+end
+
+function Present.cancelStage(visual: FloorVisual)
+	Present.closeStage(visual, "Cancel")
+end
+
+-- The next tick re-sends any live stage to this player (join, respawn, or explicit sync).
+function Present.forgetStageViewer(userId: number)
+	for _, visual in floorModels do
+		visual.stageViewers[userId] = nil
 	end
 end
 
@@ -2914,7 +2950,7 @@ function Present.presentBoss(visual: FloorVisual, alive: boolean)
 		visual.nameGui.Enabled = alive
 	end
 	if not alive then
-		Present.clearTelegraph(visual)
+		Present.cancelStage(visual)
 	end
 end
 
@@ -3045,7 +3081,7 @@ end
 function Present.beginBossDeathPresentation(visual: FloorVisual, now: number)
 	visual.bossDiedAt = now
 	visual.deathSlowMoActive = true
-	Present.clearTelegraph(visual)
+	Present.cancelStage(visual)
 	if visual.bossModel ~= nil then
 		visual.bossModel:SetAttribute("Alive", false)
 	end
@@ -3202,29 +3238,6 @@ function Present.findPattern(
 	return nil
 end
 
--- Rescales a pattern-derived telegraph spec to a weakened (part-broken) reach; other dimensions are kept.
-function Present.specWithRange(spec: DungeonLayoutRules.TelegraphSpec, range: number?): DungeonLayoutRules.TelegraphSpec
-	if
-		range == nil
-		or range ~= range
-		or range <= 0
-		or range >= math.huge
-		or spec.radius <= 0
-		or math.abs(range - spec.radius) < 1e-3
-	then
-		return spec
-	end
-	local ratio = range / spec.radius
-	return {
-		patternCode = spec.patternCode,
-		shape = spec.shape,
-		radius = range,
-		length = spec.length * ratio,
-		width = spec.width,
-		halfAngleDeg = spec.halfAngleDeg,
-	}
-end
-
 function Present.brokenPartFlags(boss: BossCombatFSM.BossState): { [string]: boolean }
 	local flags: { [string]: boolean } = {}
 	for partId, part in boss.parts do
@@ -3235,287 +3248,187 @@ function Present.brokenPartFlags(boss: BossCombatFSM.BossState): { [string]: boo
 	return flags
 end
 
-function Present.telegraphFlat(dirX: number, dirZ: number): Vector3
-	local flat = Vector3.new(dirX, 0, dirZ)
-	if flat.Magnitude < 1e-4 then
-		return Vector3.new(0, 0, 1)
-	end
-	return flat.Unit
-end
-
-function Present.makeTelegraphPart(name: string, container: Instance, isWedge: boolean): BasePart
-	local part: BasePart = if isWedge then Instance.new("WedgePart") else Instance.new("Part")
-	part.Name = name
-	part.Anchored = true
-	part.CanCollide = false
-	part.CanQuery = false
-	part.CanTouch = false
-	part.CastShadow = false
-	part.Material = Enum.Material.Neon
-	part.Color = C.TELEGRAPH_COLOR
-	part.Parent = container
-	return part
-end
-
-function Present.ensureTelegraphParts(
-	parts: { BasePart },
-	count: number,
-	container: Instance,
-	prefix: string,
-	isWedge: boolean
-)
-	while #parts > count do
-		local extra = table.remove(parts)
-		if extra ~= nil then
-			extra:Destroy()
-		end
-	end
-	while #parts < count do
-		table.insert(parts, Present.makeTelegraphPart(prefix .. tostring(#parts + 1), container, isWedge))
-	end
-end
-
-function Present.layoutConeFan(
-	parts: { BasePart },
-	segments: { BossPoseRules.ConeFanSegment },
-	originX: number,
-	originZ: number,
-	flat: Vector3,
-	y: number,
-	thickness: number
-)
-	local baseCf = CFrame.lookAt(Vector3.new(originX, y, originZ), Vector3.new(originX + flat.X, y, originZ + flat.Z))
-	for index, seg in segments do
-		local sliceCf = baseCf * CFrame.Angles(0, seg.angleRad + math.pi, 0)
-		local right = parts[(index - 1) * 2 + 1]
-		local left = parts[(index - 1) * 2 + 2]
-		local size = Vector3.new(thickness, math.max(0.05, seg.halfChord), math.max(0.05, seg.apothem))
-		if right ~= nil then
-			right.Size = size
-			right.CFrame = sliceCf
-				* CFrame.new(seg.halfChord * 0.5, 0, seg.apothem * 0.5)
-				* CFrame.Angles(0, 0, -math.pi * 0.5)
-		end
-		if left ~= nil then
-			left.Size = size
-			left.CFrame = sliceCf
-				* CFrame.new(-seg.halfChord * 0.5, 0, seg.apothem * 0.5)
-				* CFrame.Angles(0, 0, math.pi * 0.5)
-		end
-	end
-end
-
-function Present.layoutTelegraphLayer(
-	parts: { BasePart },
-	spec: DungeonLayoutRules.TelegraphSpec,
-	originX: number,
-	originZ: number,
-	dirX: number,
-	dirZ: number,
-	y: number,
-	thickness: number,
-	radiusOrLength: number,
-	segmentCount: number
-)
-	local flat = Present.telegraphFlat(dirX, dirZ)
-	if spec.shape == "Circle" then
-		local pad = parts[1]
-		if pad == nil then
-			return
-		end
-		local diameter = math.max(1, radiusOrLength * 2)
-		if pad:IsA("Part") then
-			pad.Shape = Enum.PartType.Cylinder
-		end
-		pad.Size = Vector3.new(thickness, diameter, diameter)
-		pad.CFrame = CFrame.new(originX, y, originZ) * CFrame.Angles(0, 0, math.rad(90))
-	elseif spec.shape == "Cone" then
-		local segments = BossPoseRules.computeConeFanSegments(radiusOrLength, spec.halfAngleDeg, segmentCount)
-		Present.layoutConeFan(parts, segments, originX, originZ, flat, y, thickness)
-	else
-		local pad = parts[1]
-		if pad == nil then
-			return
-		end
-		local length = math.max(0.5, radiusOrLength)
-		local width = math.max(1, spec.width)
-		pad.Size = Vector3.new(width, thickness, length)
-		local center = Vector3.new(originX, y, originZ) + flat * (length * 0.5)
-		pad.CFrame = CFrame.lookAt(center, center + flat)
-	end
-end
-
-function Present.telegraphPartCount(spec: DungeonLayoutRules.TelegraphSpec, segmentCount: number): (number, boolean)
-	if spec.shape == "Cone" then
-		return math.max(0, segmentCount) * 2, true
-	end
-	return 1, false
-end
-
-function Present.applyTelegraphFillLook(telegraph: TelegraphVisual, progress: number)
-	if telegraph.active then
-		for _, part in telegraph.fillParts do
-			part.Color = C.CRIMSON
-			part.Transparency = C.TELEGRAPH_HIT_TRANSPARENCY
-		end
-		return
-	end
-	local color = C.TELEGRAPH_COLOR:Lerp(C.CRIMSON, progress)
-	local transparency = C.TELEGRAPH_FILL_START_TRANSPARENCY
-		+ (C.TELEGRAPH_FILL_END_TRANSPARENCY - C.TELEGRAPH_FILL_START_TRANSPARENCY) * progress
-	for _, part in telegraph.fillParts do
-		part.Color = color
-		part.Transparency = transparency
-	end
-end
-
 local function readTelegraphSurfaceY(floorY: number): number
 	return EnvironmentRules.resolveTelegraphSurfaceY(floorY, nil)
 end
 
-function Present.layoutTelegraphVisual(visual: FloorVisual, telegraph: TelegraphVisual, progress: number)
-	local floorY = visual.layout.originY
-	local surfaceY = EnvironmentRules.resolveTelegraphSurfaceY(floorY, telegraph.surfaceY)
-	local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
-	local count, isWedge = Present.telegraphPartCount(telegraph.spec, telegraph.segmentCount)
-	Present.ensureTelegraphParts(telegraph.baseParts, count, telegraph.container, "TelegraphBase", isWedge)
-	Present.ensureTelegraphParts(telegraph.fillParts, count, telegraph.container, "TelegraphFill", isWedge)
-	for _, part in telegraph.baseParts do
-		part.Color = C.TELEGRAPH_COLOR
-		part.Transparency = C.TELEGRAPH_BASE_TRANSPARENCY
-		part.Material = Enum.Material.Neon
+-- Speed of the FSM pattern clock; telegraph server times divide by it.
+function Present.bossSpeedMult(boss: BossCombatFSM.BossState): number
+	local mult = if boss.isEnraged then boss.enrageSpeedMult else 1
+	if mult ~= mult or mult <= 0 or mult >= math.huge then
+		return 1
 	end
-	local baseReach = if telegraph.spec.shape == "Rect" then telegraph.spec.length else telegraph.spec.radius
-	local fillReach = if telegraph.spec.shape == "Rect"
-		then math.max(0.5, telegraph.spec.length * progress)
-		else math.max(0.5, telegraph.spec.radius * progress)
-	Present.layoutTelegraphLayer(
-		telegraph.baseParts,
-		telegraph.spec,
-		telegraph.originX,
-		telegraph.originZ,
-		telegraph.dirX,
-		telegraph.dirZ,
-		EnvironmentRules.computeSlabCenterY(surfaceY, layers.telegraphBaseTopOffset, layers.telegraphBaseThickness),
-		layers.telegraphBaseThickness,
-		baseReach,
-		telegraph.segmentCount
-	)
-	Present.layoutTelegraphLayer(
-		telegraph.fillParts,
-		telegraph.spec,
-		telegraph.originX,
-		telegraph.originZ,
-		telegraph.dirX,
-		telegraph.dirZ,
-		EnvironmentRules.computeSlabCenterY(surfaceY, layers.telegraphFillTopOffset, layers.telegraphFillThickness),
-		layers.telegraphFillThickness,
-		fillReach,
-		telegraph.segmentCount
-	)
-	Present.applyTelegraphFillLook(telegraph, progress)
+	return mult
 end
 
-function Present.updateTelegraphFill(visual: FloorVisual, now: number)
-	local telegraph = visual.telegraph
-	if telegraph == nil then
-		return
+-- Aim from the boss toward its target; keeps the fallback aim when the target is gone.
+function Present.stageAim(
+	visual: FloorVisual,
+	targetUserId: number?,
+	fallbackX: number,
+	fallbackZ: number
+): (number, number)
+	local aim = Present.targetPosition(targetUserId)
+	if aim ~= nil then
+		local dx = aim.X - visual.bossX
+		local dz = aim.Z - visual.bossZ
+		if dx * dx + dz * dz > 1e-6 then
+			return dx, dz
+		end
 	end
-	local progress = if telegraph.active
-		then 1
-		else BossPoseRules.computeTelegraphFillProgress(now - telegraph.startedAt, telegraph.durationSec)
-	telegraph.fillProgress = progress
-	Present.layoutTelegraphVisual(visual, telegraph, progress)
+	return fallbackX, fallbackZ
 end
 
-function Present.spawnTelegraph(visual: FloorVisual, patternCode: string, targetUserId: number?)
-	Present.clearTelegraph(visual)
-	local origin = Vector3.new(visual.bossX, visual.layout.bossSpawn.y, visual.bossZ)
+function Present.spawnStage(visual: FloorVisual, event: DungeonRuntimeDomain.FloorStepEvent)
+	Present.cancelStage(visual)
 	local current = world
 	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
-	local pattern =
-		Present.findPattern(visual.layout.floor, patternCode, if runtime ~= nil then runtime.isTutorial else nil)
-	local spec =
-		BossPoseRules.telegraphSpecForPattern(if pattern ~= nil then pattern else { patternCode = patternCode })
-	if pattern ~= nil and pattern.hitboxRange ~= nil and runtime ~= nil then
-		-- Breaking Head/Back visibly shrinks the reach of the patterns it weakens (e.g. LungingBite, AshRoarSlam).
-		local effective = BossCombatFSM.resolvePatternEffectiveStats(pattern, Present.brokenPartFlags(runtime.boss))
-		spec = Present.specWithRange(spec, effective.hitboxRange)
-	end
-	local aim = Present.targetPosition(targetUserId)
-	local dirX = 0
-	local dirZ = 1
-	if aim ~= nil then
-		dirX = aim.X - origin.X
-		dirZ = aim.Z - origin.Z
-	end
-	if dirX * dirX + dirZ * dirZ < 1e-6 then
-		dirX = 0
-		dirZ = 1
-	end
-	local durationSec = 1
-	if pattern ~= nil then
-		if pattern.hitStartSec > 0 then
-			durationSec = pattern.hitStartSec
-		elseif pattern.telegraphSec > 0 then
-			durationSec = pattern.telegraphSec
-		end
-	end
-	local segments = if spec.shape == "Cone"
-		then BossPoseRules.computeConeFanSegments(spec.radius, spec.halfAngleDeg)
-		else {}
-	local container = Instance.new("Folder")
-	container.Name = "TelegraphVisual"
-	container.Parent = visual.model
-	local telegraph: TelegraphVisual = {
-		container = container,
-		baseParts = {},
-		fillParts = {},
-		originX = origin.X,
-		originZ = origin.Z,
-		dirX = dirX,
-		dirZ = dirZ,
-		spec = spec,
-		startedAt = os.clock(),
-		durationSec = durationSec,
-		active = false,
-		fillProgress = 0,
-		segmentCount = #segments,
-		surfaceY = readTelegraphSurfaceY(visual.layout.originY),
-	}
-	visual.telegraph = telegraph
-	Present.layoutTelegraphVisual(visual, telegraph, 0)
-end
-
-function Present.damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomain.FloorStepEvent, now: number)
-	local damage = if event.damage ~= nil then event.damage else 0
-	local telegraph = visual.telegraph
-	if telegraph == nil then
+	local patternCode = event.patternCode
+	if runtime == nil or patternCode == nil then
 		return
 	end
-	telegraph.active = true
-	telegraph.fillProgress = 1
-	-- Honor the weakened reach resolved by the domain at HitStart (a part may have broken mid-telegraph).
-	local currentForPattern = world
-	local runtimeForPattern = if currentForPattern ~= nil then currentForPattern.floors[visual.ownerUserId] else nil
-	local pattern = if event.patternCode ~= nil
-		then Present.findPattern(
-			visual.layout.floor,
-			event.patternCode,
-			if runtimeForPattern ~= nil then runtimeForPattern.isTutorial else nil
-		)
-		else nil
-	if pattern ~= nil and pattern.hitboxRange ~= nil and event.effectiveHitboxRange ~= nil then
-		local resolved =
-			Present.specWithRange(BossPoseRules.telegraphSpecForPattern(pattern), event.effectiveHitboxRange)
-		telegraph.spec = resolved
-		if resolved.shape == "Cone" then
-			telegraph.segmentCount = #BossPoseRules.computeConeFanSegments(resolved.radius, resolved.halfAngleDeg)
+	local pattern = Present.findPattern(visual.layout.floor, patternCode, runtime.isTutorial)
+	if pattern == nil then
+		return
+	end
+	local boss = runtime.boss
+	local speedMult = Present.bossSpeedMult(boss)
+	local effective = BossCombatFSM.resolvePatternEffectiveStats(pattern, Present.brokenPartFlags(boss))
+	local dirX, dirZ = Present.stageAim(visual, event.targetUserId, 0, 1)
+	local stage, reason = Present.stageRules.buildLegacyStageFromPattern(pattern, {
+		resetSeq = runtime.bossResetSeq,
+		castId = if event.castId ~= nil then event.castId else runtime.bossCastSeq,
+		originX = visual.bossX,
+		originZ = visual.bossZ,
+		dirX = dirX,
+		dirZ = dirZ,
+		floorY = readTelegraphSurfaceY(visual.layout.originY),
+		-- The domain already advanced the pattern clock on the tick that started it; backdate to match.
+		startServerTime = Workspace:GetServerTimeNow() - boss.phaseElapsed / speedMult,
+		speedMult = speedMult,
+		effectiveRange = effective.hitboxRange,
+	})
+	if stage == nil then
+		warn("[Dungeon] No telegraph stage for pattern " .. patternCode .. ": " .. tostring(reason))
+		return
+	end
+	visual.activeStage = stage
+	Present.sendStage(visual, "Spawn", stage, nil)
+end
+
+-- Tracks the target until the lock time; forceLock is used on BossTrackStop and HitStart.
+function Present.updateStageAim(visual: FloorVisual, forceLock: boolean)
+	local stage = visual.activeStage
+	if stage == nil or stage.locked then
+		return
+	end
+	local now = Workspace:GetServerTimeNow()
+	if forceLock then
+		now = math.max(now, stage.lockAtServerTime)
+	end
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	local targetUserId = if runtime ~= nil then runtime.bossTargetUserId else nil
+	local dirX, dirZ = Present.stageAim(visual, targetUserId, stage.dirX, stage.dirZ)
+	local nextStage, didLock =
+		Present.stageRules.updateAimBeforeLock(stage, now, visual.bossX, visual.bossZ, dirX, dirZ)
+	if didLock then
+		visual.activeStage = nextStage
+		Present.sendStage(visual, "Lock", nextStage, nil)
+		return
+	end
+	-- Show the live aim while tracking. Unsent drift accumulates against the last sent stage.
+	local turned = nextStage.dirX * stage.dirX + nextStage.dirZ * stage.dirZ < C.TELEGRAPH_RESEND_AIM_COS
+	local moved = math.abs(nextStage.originX - stage.originX) + math.abs(nextStage.originZ - stage.originZ) > 0.5
+	if turned or moved then
+		nextStage.seq += 1
+		visual.activeStage = nextStage
+		Present.sendStage(visual, "SnapshotSync", nextStage, nil)
+	end
+end
+
+-- A mid-cast part break shrinks the reach of the patterns it weakens.
+function Present.reshapeStage(visual: FloorVisual, range: number?)
+	local stage = visual.activeStage
+	if stage == nil or range == nil or range ~= range or range <= 0 or range >= math.huge then
+		return
+	end
+	local shape = stage.geometry.shape
+	local field = if shape == "Line" or shape == "Rect" then "length" else "radius"
+	local reach = stage.geometry[field]
+	if type(reach) ~= "number" or math.abs(reach - range) < 1e-3 then
+		return
+	end
+	local nextStage = table.clone(stage)
+	nextStage.geometry = table.clone(stage.geometry)
+	nextStage.geometry[field] = range
+	nextStage.seq += 1
+	visual.activeStage = nextStage
+	Present.sendStage(visual, "SnapshotSync", nextStage, nil)
+end
+
+-- Server lag or a mid-cast enrage moves the FSM hit time; keep the client countdown honest.
+function Present.retimeStage(
+	visual: FloorVisual,
+	boss: BossCombatFSM.BossState,
+	pattern: BossCombatFSM.BossPatternConfig
+)
+	local stage = visual.activeStage
+	if stage == nil or boss.phaseElapsed >= pattern.hitStartSec then
+		return
+	end
+	local speedMult = Present.bossSpeedMult(boss)
+	local now = Workspace:GetServerTimeNow()
+	local hitStart = now + (pattern.hitStartSec - boss.phaseElapsed) / speedMult
+	if math.abs(hitStart - stage.hitStartServerTime) <= C.TELEGRAPH_RETIME_TOLERANCE_SEC then
+		return
+	end
+	local nextStage = table.clone(stage)
+	nextStage.hitStartServerTime = hitStart
+	nextStage.hitEndServerTime = hitStart + (pattern.hitEndSec - pattern.hitStartSec) / speedMult
+	if not nextStage.locked then
+		local trackStopSec = pattern.trackStopSec or pattern.telegraphSec
+		nextStage.lockAtServerTime = now + (trackStopSec - boss.phaseElapsed) / speedMult
+	end
+	nextStage.seq += 1
+	visual.activeStage = nextStage
+	Present.sendStage(visual, "SnapshotSync", nextStage, nil)
+end
+
+-- Runs once per domain tick, after that tick's events.
+function Present.stepStage(visual: FloorVisual)
+	local stage = visual.activeStage
+	if stage == nil then
+		return
+	end
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	local pattern = if runtime ~= nil then runtime.boss.activePattern else nil
+	-- Stun, knockdown, part break, flinch, death, and reset all drop the pattern or bump resetSeq.
+	if current == nil or runtime == nil or pattern == nil or runtime.bossResetSeq ~= stage.resetSeq then
+		Present.cancelStage(visual)
+		return
+	end
+	local boss = runtime.boss
+	local effective = BossCombatFSM.resolvePatternEffectiveStats(pattern, Present.brokenPartFlags(boss))
+	Present.reshapeStage(visual, effective.hitboxRange)
+	Present.updateStageAim(visual, false)
+	Present.retimeStage(visual, boss, pattern)
+	for userId, ownerId in current.memberOwner do
+		if ownerId == visual.ownerUserId and visual.stageViewers[userId] ~= true then
+			Present.sendStage(visual, "SnapshotSync", visual.activeStage, userId)
 		end
 	end
-	Present.layoutTelegraphVisual(visual, telegraph, 1)
+end
+
+function Present.damageStage(visual: FloorVisual, event: DungeonRuntimeDomain.FloorStepEvent, now: number)
+	Present.updateStageAim(visual, true)
+	-- Honor the weakened reach resolved by the domain at HitStart (a part may have broken mid-telegraph).
+	Present.reshapeStage(visual, event.effectiveHitboxRange)
+	local damage = if event.damage ~= nil then event.damage else 0
+	local stage = visual.activeStage
 	local current = world
-	if current == nil or damage <= 0 then
+	if stage == nil or current == nil or damage <= 0 then
 		return
 	end
 	local runtime = current.floors[visual.ownerUserId]
@@ -3535,23 +3448,23 @@ function Present.damageTelegraph(visual: FloorVisual, event: DungeonRuntimeDomai
 				then player.Character:FindFirstChildOfClass("Humanoid")
 				else nil
 			if root ~= nil and humanoid ~= nil and humanoid.Health > 0 then
-				local inside = DungeonLayoutRules.isPointInTelegraph(
-					telegraph.originX,
-					telegraph.originZ,
-					telegraph.dirX,
-					telegraph.dirZ,
+				local inside = Present.stageRules.isPointInGeometry(
+					stage.originX,
+					stage.originZ,
+					stage.dirX,
+					stage.dirZ,
 					root.Position.X,
 					root.Position.Z,
-					telegraph.spec
+					stage.geometry
 				)
 				if inside then
 					local effectiveDamage = CheatRuntimeAdapter.resolveTakenDamage(userId, damage)
 					if type(routeImpact) == "function" and player ~= nil then
-						local dx = root.Position.X - telegraph.originX
-						local dz = root.Position.Z - telegraph.originZ
+						local dx = root.Position.X - stage.originX
+						local dz = root.Position.Z - stage.originZ
 						if dx * dx + dz * dz < 1e-6 then
-							dx = telegraph.dirX
-							dz = telegraph.dirZ
+							dx = stage.dirX
+							dz = stage.dirZ
 						end
 						local outcome = routeImpact(player, {
 							rawDamage = effectiveDamage,
@@ -3615,11 +3528,13 @@ end
 
 function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain.FloorStepEvent, now: number)
 	if event.kind == "PatternStarted" then
-		Present.spawnTelegraph(visual, if event.patternCode ~= nil then event.patternCode else "", event.targetUserId)
+		Present.spawnStage(visual, event)
+	elseif event.kind == "BossTrackStop" then
+		Present.updateStageAim(visual, true)
 	elseif event.kind == "BossHitStart" then
-		Present.damageTelegraph(visual, event, now)
+		Present.damageStage(visual, event, now)
 	elseif event.kind == "BossHitEnd" then
-		Present.clearTelegraph(visual)
+		Present.closeStage(visual, "End")
 	elseif event.kind == "BossRespawned" or event.kind == "BossReset" then
 		visual.bossX = visual.layout.bossSpawn.x
 		visual.bossZ = visual.layout.bossSpawn.z
@@ -4508,7 +4423,7 @@ function Present.resetBossVisual(visual: FloorVisual)
 	visual.bossYaw = C.BOSS_SPAWN_YAW
 	visual.lastMovedDistInPattern = 0
 	visual.snapRenderPending = true
-	Present.clearTelegraph(visual)
+	Present.cancelStage(visual)
 	Present.restoreBossPresentation(visual)
 	applyBossTint(visual, "None")
 	Present.presentBoss(visual, true)
@@ -4921,6 +4836,7 @@ local function stepFloor(ownerUserId: number, dt: number)
 		for _, event in events do
 			Present.applyStepEvent(visual, event, now)
 		end
+		Present.stepStage(visual)
 		updateBossTargets(visual, dt)
 		Present.applyDeathAnimSpeed(visual, now)
 		refreshFloorVisual(visual)
@@ -4991,6 +4907,7 @@ local function onCharacterAdded(player: Player, character: Model)
 			return
 		end
 		hookDied(player, character)
+		Present.forgetStageViewer(player.UserId)
 		local pending = pendingRespawn[player.UserId]
 		local current = world
 		if pending == nil or current == nil or current.playerFloor[player.UserId] ~= pending.floor then
@@ -5093,6 +5010,7 @@ local function tryEnter(
 		return
 	end
 	cancelAutoReturn(userId)
+	Present.forgetStageViewer(userId)
 	local now = os.clock()
 	local hunterLevel = IdleLoopAdapter.getHunterLevel(userId)
 
@@ -5287,6 +5205,7 @@ local function onDungeonAction(player: Player, action: unknown, payload: unknown
 	elseif action == "LeaveFloor" then
 		tryLeave(player)
 	elseif action == "RequestSync" then
+		Present.forgetStageViewer(player.UserId)
 		pushSync(player, false)
 	end
 end
@@ -5676,19 +5595,26 @@ function broadcastBossDropsToLobby(
 	end
 end
 
-function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBossHit): (boolean, number)
+function DungeonRuntimeAdapter.applyPlayerBossHit(
+	player: Player,
+	cmd: PlayerBossHit
+): (boolean, number, {
+	grantHitRewards: boolean,
+	damageState: string,
+	reflectedDamage: number,
+}?)
 	if IdleLoopAdapter.isCarryingCage(player.UserId) then
-		return false, 0
+		return false, 0, nil
 	end
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
-		return false, 0
+		return false, 0, nil
 	end
 	local ownerId = current.memberOwner[player.UserId]
 	local floorNumber = current.playerFloor[player.UserId]
 	if ownerId == nil or floorNumber == nil then
-		return false, 0
+		return false, 0, nil
 	end
 	-- Weak point = the struck part's active multiplier (post-break if already broken) is at least 1.25x.
 	local isWeakPoint = false
@@ -5717,9 +5643,11 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 		knockdownDamage = cmd.knockdownDamage,
 		partBreakDamage = cmd.partBreakDamage,
 		partId = cmd.partId,
+		attackSerial = cmd.attackSerial,
+		attackStartedAt = cmd.attackStartedAt,
 	}, os.clock())
 	if not outcome.accepted then
-		return false, 0
+		return false, 0, nil
 	end
 	local previousHp = if runtimeForHit ~= nil then runtimeForHit.boss.hp else 0
 	world = outcome.nextWorld
@@ -5728,7 +5656,14 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 		Present.clearInstanceShrineBuffs(ownerId)
 	end
 	local visual = floorModels[ownerId]
-	broadcastHit(player, cmd, outcome, visual, isWeakPoint)
+	local shown = cmd
+	if not outcome.grantHitRewards then
+		-- The buff this swing would have granted is withheld, so do not announce it.
+		shown = table.clone(cmd)
+		shown.fullChargeBuffTriggered = false
+		shown.isOverdriveFinish = false
+	end
+	broadcastHit(player, shown, outcome, visual, isWeakPoint)
 	if visual ~= nil then
 		if outcome.bossKilled == true then
 			Present.beginBossDeathPresentation(visual, os.clock())
@@ -5738,7 +5673,7 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 			or outcome.triggeredPartBreakStagger == true
 			or outcome.triggeredFlinch == true
 		then
-			Present.clearTelegraph(visual)
+			Present.cancelStage(visual)
 		end
 		refreshFloorVisual(visual)
 	end
@@ -5926,7 +5861,13 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(player: Player, cmd: PlayerBos
 	then
 		hpLost = math.max(0, previousHp - nextHp)
 	end
-	return true, hpLost
+	return true,
+		hpLost,
+		{
+			grantHitRewards = outcome.grantHitRewards,
+			damageState = outcome.damageState,
+			reflectedDamage = outcome.reflectedDamage,
+		}
 end
 
 local function readConstOptional(rows: { TableData.Row }, key: string, fallback: number): number
@@ -6176,7 +6117,6 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		resolveZones()
 		local decorNow = os.clock()
 		for _, floorVisual in floorModels do
-			Present.updateTelegraphFill(floorVisual, decorNow)
 			Present.updateSeveredDebris(floorVisual, decorNow)
 			Present.applyDeathAnimSpeed(floorVisual, decorNow)
 			if floorVisual.bossDiedAt ~= nil then
@@ -6235,7 +6175,7 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 
 	game:BindToClose(function()
 		for _, visual in floorModels do
-			Present.clearTelegraph(visual)
+			Present.cancelStage(visual)
 			Present.clearSeveredDebris(visual)
 			if visual.bossModel ~= nil then
 				AnimationDriver.cleanup(visual.bossModel)

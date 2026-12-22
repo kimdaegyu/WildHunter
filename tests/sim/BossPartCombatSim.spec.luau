@@ -458,4 +458,111 @@ return function(t: any)
 		assert.equal(invalid.reason, "InvalidHitTick")
 		assert.equal(invalid.nextState.skill2CooldownEnd, state.skill2CooldownEnd)
 	end)
+
+	t.test("six BossDamageState modes keep Tail rewards, Reflect serials, and pending Stun", function()
+		local idle = freshBoss()
+		assert.equal(BossCombatFSM.resolveDamageState(idle), "Vulnerable")
+		local vulnerable = bossHit(idle, 10, 0, 0, 0, "Tail")
+		assert.equal(vulnerable.damageState, "Vulnerable")
+		assert.truthy(vulnerable.grantHitRewards)
+
+		local hyper = freshBoss()
+		hyper.damageStateOverride = "HyperArmor"
+		local hyperHit = BossCombatFSM.applyHit(hyper, {
+			damage = 10,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			partId = "Tail",
+		}, partConfigs)
+		assert.equal(hyperHit.damageState, "HyperArmor")
+		assert.near(hyperHit.appliedHpDamage, 11, 1e-9)
+		assert.truthy(hyperHit.grantHitRewards)
+
+		local hard = freshBoss()
+		local swipe = patternByCode(patterns, "ClawSwipe")
+		swipe.activeDamageState = "SuperArmorHard"
+		local started = BossCombatFSM.startPattern(hard, swipe)
+		local active = BossCombatFSM.step(started, swipe.hitStartSec)
+		local held = BossCombatFSM.applyHit(active, {
+			damage = 10,
+			stunDamage = wyvern.stunThreshold,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+		}, partConfigs)
+		assert.equal(held.damageState, "SuperArmorHard")
+		assert.falsy(held.triggeredStun)
+		assert.equal(held.state.pendingStatusBreak, "Stun")
+		assert.equal(held.state.phase, "Active")
+		local recovery = BossCombatFSM.step(held.state, swipe.hitEndSec - swipe.hitStartSec)
+		local released = BossCombatFSM.applyHit(recovery, {
+			damage = 1,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+		}, partConfigs)
+		assert.truthy(released.triggeredStun)
+		assert.equal(released.state.phase, "Stunned")
+
+		local immune = freshBoss()
+		immune.damageStateOverride = "Invulnerable"
+		local blocked = bossHit(immune, 50, 20, 20, 1125, "Tail")
+		assert.equal(blocked.appliedHpDamage, 0)
+		assert.falsy(blocked.grantHitRewards)
+		assert.equal(blocked.brokenPartId, nil)
+
+		local reflecting = freshBoss()
+		reflecting.damageStateOverride = "Reflect"
+		reflecting.reflectStartedAt = 2
+		local reflectHit = BossCombatFSM.applyHit(reflecting, {
+			damage = 40,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			attackSerial = 7,
+			attackStartedAt = 2.1,
+		}, partConfigs)
+		assert.equal(reflectHit.appliedHpDamage, 0)
+		assert.falsy(reflectHit.grantHitRewards)
+		assert.near(reflectHit.reflectedDamage, 14, 1e-9)
+		local reflectAgain = BossCombatFSM.applyHit(reflectHit.state, {
+			damage = 40,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			attackSerial = 7,
+			attackStartedAt = 2.1,
+		}, partConfigs)
+		assert.equal(reflectAgain.reflectedDamage, 0)
+		local preReflect = BossCombatFSM.applyHit(reflecting, {
+			damage = 40,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			attackSerial = 9,
+			attackStartedAt = 1.5,
+		}, partConfigs)
+		assert.equal(preReflect.reflectedDamage, 0)
+
+		local groggy = freshBoss()
+		groggy.damageStateOverride = "GroggyExpose"
+		local groggyHit = bossHit(groggy, 10, 0, 0, 0, nil)
+		assert.equal(groggyHit.damageState, "GroggyExpose")
+		assert.near(groggyHit.appliedHpDamage, 12.5, 1e-9)
+
+		local dying = BossCombatFSM.createInitial(20, wyvern.stunThreshold, wyvern.knockdownThreshold, partList)
+		local killBreak = BossCombatFSM.applyHit(dying, {
+			damage = 100,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = dying.parts.Tail.threshold,
+			partId = "Tail",
+		}, partConfigs)
+		assert.truthy(killBreak.bossKilled)
+		assert.equal(killBreak.brokenPartId, "Tail")
+		assert.truthy(killBreak.bonusDrop ~= nil)
+		assert.truthy(killBreak.grantHitRewards)
+		local afterDead = bossHit(killBreak.state, 10, 0, 0, 0, nil)
+		assert.falsy(afterDead.grantHitRewards)
+	end)
 end

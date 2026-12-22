@@ -551,7 +551,8 @@ return function(t: any)
 		assert.equal(started.floors[1].boss.phaseElapsed, 0)
 
 		local holding, holdingEvents = DungeonRuntimeDomain.stepFloor(started, data, 1, 1, 0.99, {}, zeroRng)
-		assert.equal(#holdingEvents, 0)
+		assert.equal(#holdingEvents, 1)
+		assert.equal(holdingEvents[1].kind, "BossTrackStop")
 		assert.equal(holding.floors[1].boss.phase, "Telegraph")
 		assert.near(holding.floors[1].boss.phaseElapsed, 0.99)
 
@@ -946,5 +947,93 @@ return function(t: any)
 		local badSlot, reason = DungeonRuntimeDomain.createTutorialInstance(source, data, 9, 0, 0)
 		assert.equal(badSlot, false)
 		assert.equal(reason, "InvalidSlot")
+	end)
+
+	local function startCast(world, now: number)
+		world.floors[1].bossIntroFreezeUntil = nil
+		return DungeonRuntimeDomain.stepFloor(world, data, 1, now, 0, {
+			{ userId = 1, distance = 0, alive = true },
+		}, zeroRng)
+	end
+
+	t.test("telegraph events carry a cast identity that survives a boss reset", function()
+		local started, startedEvents = startCast(beginSolo(0), 0)
+		assert.equal(startedEvents[1].kind, "PatternStarted")
+		assert.equal(startedEvents[1].castId, 1)
+		assert.equal(startedEvents[1].stageId, 1)
+		assert.equal(startedEvents[1].resetSeq, 0)
+
+		local tracked, trackedEvents = DungeonRuntimeDomain.stepFloor(started, data, 1, 1, 0.99, {}, zeroRng)
+		assert.equal(#trackedEvents, 1)
+		assert.equal(trackedEvents[1].kind, "BossTrackStop")
+		assert.equal(trackedEvents[1].patternCode, "ClawSwipe")
+		assert.equal(trackedEvents[1].targetUserId, 1)
+		assert.equal(trackedEvents[1].castId, 1)
+		assert.equal(trackedEvents[1].resetSeq, 0)
+
+		local _struck, strikeEvents = DungeonRuntimeDomain.stepFloor(tracked, data, 1, 2, 0.01, {}, zeroRng)
+		assert.equal(strikeEvents[1].kind, "BossHitStart")
+		assert.equal(strikeEvents[1].castId, 1)
+		assert.equal(strikeEvents[1].stageId, 1)
+
+		local dead = DungeonRuntimeDomain.onPlayerDeath(tracked, data, 1, 3)
+		assert.equal(dead.floors[1].bossResetSeq, 1)
+		local rezoned = mustWorld(DungeonRuntimeDomain.enterBossZone(dead, data, 1, 20))
+		local _again, againEvents = startCast(rezoned, 20)
+		assert.equal(againEvents[1].kind, "PatternStarted")
+		assert.equal(againEvents[1].castId, 2)
+		assert.equal(againEvents[1].resetSeq, 1)
+	end)
+
+	t.test("an invulnerable boss grants no hit rewards or threat", function()
+		local fight = beginSolo(0)
+		local open = hit(fight, 1, 1, 25, 0, 0, 0, nil)
+		assert.truthy(open.accepted)
+		assert.truthy(open.grantHitRewards)
+		assert.equal(open.damageState, "Vulnerable")
+		assert.equal(open.reflectedDamage, 0)
+
+		fight.floors[1].boss.damageStateOverride = "Invulnerable"
+		local blocked = hit(fight, 1, 1, 25, 10, 10, 10, "Tail")
+		assert.truthy(blocked.accepted)
+		assert.falsy(blocked.grantHitRewards)
+		assert.equal(blocked.damageState, "Invulnerable")
+		assert.equal(blocked.appliedHpDamage, 0)
+		assert.equal(blocked.nextWorld.floors[1].boss.hp, fight.floors[1].boss.hp)
+		assert.equal(blocked.nextWorld.floors[1].threatByUserId[1], fight.floors[1].threatByUserId[1])
+	end)
+
+	t.test("reflect damage propagates once per attack and survives a world copy", function()
+		local fight = beginSolo(0)
+		fight.floors[1].boss.damageStateOverride = "Reflect"
+		fight.floors[1].boss.reflectStartedAt = 10
+
+		local function swing(world, attackSerial: number, attackStartedAt: number)
+			return DungeonRuntimeDomain.applyBossHit(world, data, {
+				userId = 1,
+				damage = 100,
+				stunDamage = 0,
+				knockdownDamage = 0,
+				partBreakDamage = 0,
+				partId = nil,
+				attackSerial = attackSerial,
+				attackStartedAt = attackStartedAt,
+			}, 12)
+		end
+
+		local early = swing(fight, 1, 9)
+		assert.falsy(early.grantHitRewards)
+		assert.equal(early.reflectedDamage, 0)
+
+		local first = swing(fight, 2, 11)
+		assert.falsy(first.grantHitRewards)
+		assert.equal(first.damageState, "Reflect")
+		assert.truthy(first.reflectedDamage > 0)
+		assert.equal(first.appliedHpDamage, 0)
+
+		local stepped = DungeonRuntimeDomain.stepFloor(first.nextWorld, data, 1, 12, 0, {}, zeroRng)
+		assert.equal(stepped.floors[1].boss.damageStateOverride, "Reflect")
+		local repeated = swing(stepped, 2, 11)
+		assert.equal(repeated.reflectedDamage, 0)
 	end)
 end

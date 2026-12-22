@@ -43,6 +43,8 @@ export type FloorRuntimeState = {
 	bossCleared: boolean,
 	clearReturnAt: number?,
 	bossResetSeq: number,
+	-- Never rewound on reset, so (bossResetSeq, bossCastSeq) stays unique for telegraph packets.
+	bossCastSeq: number,
 	bossIntroFreezeUntil: number?,
 	threatByUserId: { [number]: number },
 	patternCooldownUntil: { [number]: number },
@@ -68,6 +70,8 @@ export type BossHitCommand = {
 	knockdownDamage: number,
 	partBreakDamage: number,
 	partId: string?,
+	attackSerial: number?,
+	attackStartedAt: number?,
 }
 
 export type BossHitOutcome = {
@@ -86,11 +90,24 @@ export type BossHitOutcome = {
 	triggeredPartBreakStagger: boolean,
 	triggeredFlinch: boolean,
 	breakRecipientUserIds: { number },
+	damageState: BossCombatFSM.BossDamageState,
+	-- False for Invulnerable/Reflect/rejected hits: callers must not grant gauge, buffs, or lifesteal.
+	grantHitRewards: boolean,
+	reflectedDamage: number,
 }
 
 export type FloorStepEvent = {
 	floor: number,
-	kind: "PatternStarted" | "BossHitStart" | "BossHitEnd" | "BossRespawned" | "BossReset" | "ClearReturnExpired",
+	kind: "PatternStarted"
+		| "BossTrackStop"
+		| "BossHitStart"
+		| "BossHitEnd"
+		| "BossRespawned"
+		| "BossReset"
+		| "ClearReturnExpired",
+	castId: number?,
+	stageId: number?,
+	resetSeq: number?,
 	patternCode: string?,
 	targetUserId: number?,
 	damage: number?,
@@ -182,6 +199,11 @@ local function copyPattern(pattern: BossCombatFSM.BossPatternConfig): BossCombat
 		weakenedByBrokenPart = pattern.weakenedByBrokenPart,
 		brokenDamageMult = pattern.brokenDamageMult,
 		brokenRangeMult = pattern.brokenRangeMult,
+		castDamageState = pattern.castDamageState,
+		activeDamageState = pattern.activeDamageState,
+		recoveryDamageState = pattern.recoveryDamageState,
+		superArmorHardDmgMult = pattern.superArmorHardDmgMult,
+		reflectDamageRatio = pattern.reflectDamageRatio,
 	}
 end
 
@@ -194,6 +216,10 @@ local function copyBoss(state: BossCombatFSM.BossState): BossCombatFSM.BossState
 			accumulated = part.accumulated,
 			broken = part.broken,
 		}
+	end
+	local reflectedSerials: { [number]: boolean } = {}
+	for serial, present in state.reflectedAttackSerials or {} do
+		reflectedSerials[serial] = present
 	end
 	return {
 		phase = state.phase,
@@ -219,6 +245,10 @@ local function copyBoss(state: BossCombatFSM.BossState): BossCombatFSM.BossState
 		flinchAccum = state.flinchAccum,
 		flinchDamageRatio = state.flinchDamageRatio,
 		flinchDurationSec = state.flinchDurationSec,
+		damageStateOverride = state.damageStateOverride,
+		reflectStartedAt = state.reflectStartedAt,
+		reflectedAttackSerials = reflectedSerials,
+		pendingStatusBreak = state.pendingStatusBreak,
 	}
 end
 
@@ -267,6 +297,7 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		bossCleared = floorState.bossCleared == true,
 		clearReturnAt = floorState.clearReturnAt,
 		bossResetSeq = floorState.bossResetSeq,
+		bossCastSeq = floorState.bossCastSeq,
 		bossIntroFreezeUntil = floorState.bossIntroFreezeUntil,
 		threatByUserId = copyThreat(floorState.threatByUserId),
 		patternCooldownUntil = copyThreat(floorState.patternCooldownUntil),
@@ -472,6 +503,9 @@ local function rejectedHit(world: DungeonWorldState, reason: string): BossHitOut
 		triggeredPartBreakStagger = false,
 		triggeredFlinch = false,
 		breakRecipientUserIds = {},
+		damageState = "Vulnerable",
+		grantHitRewards = false,
+		reflectedDamage = 0,
 	}
 end
 
@@ -562,6 +596,7 @@ local function makeRuntime(
 		bossCleared = false,
 		clearReturnAt = nil,
 		bossResetSeq = 0,
+		bossCastSeq = 0,
 		threatByUserId = {},
 		patternCooldownUntil = {},
 	}
@@ -996,6 +1031,9 @@ function DungeonRuntimeDomain.applyBossHit(
 		knockdownDamage = cmd.knockdownDamage,
 		partBreakDamage = cmd.partBreakDamage,
 		partId = cmd.partId,
+		attackSerial = cmd.attackSerial,
+		attackStartedAt = cmd.attackStartedAt,
+		now = now,
 	}, partsById(data, bossMonsterId))
 
 	local nextWorld = copyWorld(world)
@@ -1004,8 +1042,10 @@ function DungeonRuntimeDomain.applyBossHit(
 	nextSession.bossScaling.currentHp = hitResult.state.hp
 	nextFloor.boss = hitResult.state
 	nextFloor.session = nextSession
-	local previousThreat = nextFloor.threatByUserId[cmd.userId] or 0
-	nextFloor.threatByUserId[cmd.userId] = previousThreat + hitResult.appliedHpDamage
+	if hitResult.grantHitRewards then
+		local previousThreat = nextFloor.threatByUserId[cmd.userId] or 0
+		nextFloor.threatByUserId[cmd.userId] = previousThreat + hitResult.appliedHpDamage
+	end
 
 	local participantUserIds: { number } = {}
 	local hunterExpReward = 0
@@ -1048,6 +1088,9 @@ function DungeonRuntimeDomain.applyBossHit(
 		triggeredPartBreakStagger = hitResult.triggeredPartBreakStagger,
 		triggeredFlinch = hitResult.triggeredFlinch,
 		breakRecipientUserIds = breakRecipientUserIds,
+		damageState = hitResult.damageState,
+		grantHitRewards = hitResult.grantHitRewards,
+		reflectedDamage = hitResult.reflectedDamage,
 	}
 end
 
@@ -1199,11 +1242,15 @@ function DungeonRuntimeDomain.stepFloor(
 				if cooldownSec ~= nil and cooldownSec > 0 then
 					nextFloor.patternCooldownUntil[pattern.id] = now + cooldownSec
 				end
+				nextFloor.bossCastSeq += 1
 				table.insert(
 					events,
 					withPatternFeel({
 						floor = floorNumber,
 						kind = "PatternStarted",
+						castId = nextFloor.bossCastSeq,
+						stageId = 1,
+						resetSeq = nextFloor.bossResetSeq,
 						patternCode = pattern.patternCode,
 						targetUserId = targetUserId,
 					}, pattern)
@@ -1217,7 +1264,17 @@ function DungeonRuntimeDomain.stepFloor(
 	local monster = data.monstersById[bossMonsterId]
 	local baseDamage = if monster ~= nil then monster.baseDamage else 0
 	for _, eventName in fsmEvents do
-		if eventName == "HitStart" then
+		if eventName == "TrackStop" then
+			table.insert(events, {
+				floor = floorNumber,
+				kind = "BossTrackStop",
+				castId = nextFloor.bossCastSeq,
+				stageId = 1,
+				resetSeq = nextFloor.bossResetSeq,
+				patternCode = if activePattern ~= nil then activePattern.patternCode else nil,
+				targetUserId = nextFloor.bossTargetUserId,
+			})
+		elseif eventName == "HitStart" then
 			local effective = if activePattern ~= nil
 				then BossCombatFSM.resolvePatternEffectiveStats(activePattern, brokenParts)
 				else nil
@@ -1226,6 +1283,9 @@ function DungeonRuntimeDomain.stepFloor(
 			local hitEvent: FloorStepEvent = {
 				floor = floorNumber,
 				kind = "BossHitStart",
+				castId = nextFloor.bossCastSeq,
+				stageId = 1,
+				resetSeq = nextFloor.bossResetSeq,
 				patternCode = if activePattern ~= nil then activePattern.patternCode else nil,
 				targetUserId = nextFloor.bossTargetUserId,
 				damage = baseDamage * damageMult * enrageMult,
@@ -1240,6 +1300,9 @@ function DungeonRuntimeDomain.stepFloor(
 			table.insert(events, {
 				floor = floorNumber,
 				kind = "BossHitEnd",
+				castId = nextFloor.bossCastSeq,
+				stageId = 1,
+				resetSeq = nextFloor.bossResetSeq,
 				patternCode = if activePattern ~= nil then activePattern.patternCode else nil,
 				targetUserId = nextFloor.bossTargetUserId,
 			})

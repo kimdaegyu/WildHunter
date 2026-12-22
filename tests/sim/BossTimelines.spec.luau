@@ -270,4 +270,93 @@ return function(t: any)
 		end)
 		assert.equal(picked, 2)
 	end)
+
+	t.test("multi-dt timelines keep identical HitStart/HitEnd counts including mid-cast Enrage", function()
+		local patternRows = readRows("BossPatternDataSheet.txt")
+		local claw = nil
+		for _, row in patternRows do
+			if row.PatternCode == "ClawSwipe" and numberField(row, "MonsterId") == 101 then
+				claw = {
+					id = numberField(row, "Id"),
+					patternCode = row.PatternCode,
+					weight = numberField(row, "Weight"),
+					minRange = numberField(row, "MinRange"),
+					maxRange = numberField(row, "MaxRange"),
+					telegraphSec = numberField(row, "TelegraphSec"),
+					hitStartSec = numberField(row, "HitStartSec"),
+					hitEndSec = numberField(row, "HitEndSec"),
+					recoveryEndSec = numberField(row, "RecoveryEndSec"),
+					damageMult = numberField(row, "DamageMult"),
+					targetThreatWeight = numberField(row, "TargetThreatWeight"),
+					targetDistWeight = numberField(row, "TargetDistWeight"),
+					animClipName = row.AnimClipName,
+				}
+				break
+			end
+		end
+		assert.truthy(claw ~= nil)
+
+		local function countTimeline(dt: number, enrageMidCast: boolean): (number, number)
+			local boss = BossCombatFSM.createInitial(4500, 250, 320, {}, {
+				enrageHpRatio = 0.4,
+				enrageSpeedMult = 1.15,
+			})
+			local state = BossCombatFSM.startPattern(boss, claw)
+			local hitStarts = 0
+			local hitEnds = 0
+			local elapsed = 0
+			local enraged = false
+			while state.phase ~= "Idle" and elapsed < 20 do
+				if enrageMidCast and not enraged and state.phaseElapsed >= 0.2 then
+					local dropped = BossCombatFSM.applyHit(state, {
+						damage = 4500 * 0.61,
+						stunDamage = 0,
+						knockdownDamage = 0,
+						partBreakDamage = 0,
+					}, {})
+					assert.truthy(dropped.triggeredEnrage)
+					state = dropped.state
+					enraged = true
+				end
+				local nextState, events = BossCombatFSM.step(state, dt)
+				if hasEvent(events, "HitStart") then
+					hitStarts += 1
+				end
+				if hasEvent(events, "HitEnd") then
+					hitEnds += 1
+				end
+				state = nextState
+				elapsed += dt
+			end
+			return hitStarts, hitEnds
+		end
+
+		local startA, endA = countTimeline(0.05, false)
+		local startB, endB = countTimeline(0.016, false)
+		assert.equal(startA, 1)
+		assert.equal(endA, 1)
+		assert.equal(startB, startA)
+		assert.equal(endB, endA)
+
+		local startC, endC = countTimeline(0.05, true)
+		local startD, endD = countTimeline(0.016, true)
+		assert.equal(startC, 1)
+		assert.equal(endC, 1)
+		assert.equal(startD, startC)
+		assert.equal(endD, endC)
+	end)
+
+	t.test("legacy Vulnerable hits still grant rewards and expose the six damage states", function()
+		local boss = BossCombatFSM.createInitial(4500, 250, 320, {})
+		local result = BossCombatFSM.applyHit(boss, {
+			damage = 10,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+		}, {})
+		assert.equal(result.damageState, "Vulnerable")
+		assert.truthy(result.grantHitRewards)
+		assert.equal(result.reflectedDamage, 0)
+		assert.equal(BossCombatFSM.resolveDamageState(boss), "Vulnerable")
+	end)
 end

@@ -1,378 +1,344 @@
-# WildHunter (`HUNT & TAME`) — 보스 패턴 & 2~4인 어그로 시스템 1차 설계서
+# WildHunter (`HUNT & TAME`) — 보스 패턴 & 2~4인 어그로 시스템 설계서 (v2 — 리뷰 반영 확정안)
 
-> **기반 자료**: `HUNT_and_TAME_AION2_Boss_Pattern_List.xlsx` (아이온2 보스 34종 / 67개 패턴) + 아이온2 보스 장판 참고 Shorts 4종
-> **설계 기준**: WildHunter `docs/GDD.md`, `docs/ARCHITECTURE.md`, `BossCombatFSM.luau`, `TargetSelectionRules.luau`, `DungeonDataSheet.xlsx`
-> **작성 목적**: 1~4인 플레이·150스터드 아레나·무가드 전투(향후 가드 확장)·로블록스 60FPS 적합성을 만족하는 보스 패턴/어그로 1차 아키텍처 및 67개 패턴 우선순위 확정
+> **기반 자료**: `HUNT_and_TAME_AION2_Boss_Pattern_List.xlsx` (아이온2 보스 34종 / 67개 패턴) + 아이온2 장판 참고 Shorts 4종 + [설계 검토서](BOSS_PATTERN_AND_AGGRO_REVIEW.md)
+> **정합 기준**: 저장소 `3003901` (`docs/GDD.md`, `docs/ARCHITECTURE.md`, `docs/ASSET_SPEC.md`, `BossCombatFSM.luau`, `BossPoseRules.luau`, `DungeonRuntimeDomain.luau`, `DungeonRuntimeAdapter.luau`, `CombatRuntimeAdapter.luau`, `CombatController.client.luau`, `WeaponMoveDataSheet.xlsx`, `BossPartDataSheet.xlsx`, `DungeonDataSheet.xlsx`)
+> **문서 성격**: 본 문서의 층별 수치·목표 전투 시간·피해율은 1차 플레이테스트 기준 가설이며, 구현 후 실측 데이터로 보정한다.
+
+---
+
+## 0. 제작 전 선행 합의 5대 규칙 (리뷰 반영)
+
+| 우선순위 | 확정 규칙 | 위반 시 발생하는 리스크 |
+|---|---|---|
+| **선행 1** | **서버 판정-표시 분리 & 단일 단계 시계**: 서버에 단계(Stage)별 원점·방향·고정 시각·형상 판정 데이터를 먼저 분리한다. 표시를 꺼도 판정 결과가 100% 같아야 한다. | 현행 `damageTelegraph`는 `visual.telegraph`에 의존해 서버 장판을 먼저 제거하면 피격 판정이 통째로 사라지며, 움직이는 보스와 장판이 어긋난다. |
+| **선행 2** | **공중 행동 제한(`syncJumpLock`) 유지 + 점프·반격 순차 배치**: 공중 공격/구르기 금지 및 공격/구르기 중 점프 금지 계약을 유지한다. 점프 파동 직후 착지 완료 뒤 그로기/반격을 개방한다. | 파동을 정확히 뛰어넘은 유저가 그로기 딜타임을 잃거나, 착지 전 다음 회피를 강요받는다. |
+| **선행 3** | **일반 후딜 vs 최대 차지 반격 분리**: 일반 후딜(`0.8~1.6s`)은 기본기/짧은 차지, 기믹 성공·대패턴 종료 보상(`2.8~3.2s`)은 대검 `Charge3`(`2.41s`)까지 허용한다. | 획일적 `1.8s` 후딜만 주면 대검(`Charge3` 첫 타격까지 `2.41s`)만 매번 피격당하고 쌍검(`1.11s`)만 보상을 독점한다. |
+| **선행 4** | **버티컬 슬라이스 우선 제작**: 9종 도형·12종 모션을 일괄 선제작하지 않고 `서버 판정 분리 → 병아리/토끼 → 추격·어그로·여우/늑대 → B4F~B12F 기믹 → B13F~B15F 최종전` 순으로 단계 검증한다. | 마커·리그·패킷 규격이 실전 테스트에서 바뀔 때 대규모 재작업이 발생한다. |
+| **선행 5** | **B14F·B15F 전용 보스 선등록**: Phase 5 착수 전 `114`(매머드)·`115`(포메라니안) 보스·부위·패턴·드롭·포획 케이지·현지화 등록을 완료한다. | 현재 B14F·B15F가 B1F `101`을 임시 참조하고 있어, `101`을 수정하면 B1F 토끼까지 최종전 패턴으로 오염된다. |
 
 ---
 
 ## 1. 핵심 설계 제약 & WildHunter 기준 수치
 
-| 고려사항 | WildHunter 현행 수치 / 구조 | 보스 패턴·어그로 설계 반영 원칙 |
+| 고려사항 | WildHunter 현행 수치 / 구조 (코드·시트 확인) | 보스 패턴·어그로 설계 반영 원칙 |
 |---|---|---|
-| **1. 1~4인 플레이** | `B1F = Solo`, `B2F~B15F = Party(1~4인)`<br>실시간 `Solo → Party` 전환, `bossZonePlayers` 기준 동적 HP 스케일링(`1.0 / 1.7 / 2.4 / 3.2x`) | **Solo-Safe 원칙**: 모든 보스 패턴은 1인 솔로 클리어가 100% 가능해야 함. 다인 타깃 패턴은 `min(N, K)`로 동적 축소, 2~4인 전용 협동 기믹(사슬·분담 등)은 `N >= 2`일 때만 활성화하거나 1인 대체 규칙을 내장. |
-| **2. 보스 구역 크기** | `BossArenaDiameter = 150` studs (**반경 `R = 75` studs**, 원형/팔각/사각 + 3문 봉쇄 벽)<br>플레이어 `WalkSpeed = 16` (버프 시 최대 `~22`), `DodgeMoveDist = 15` (최대 `~21.75`), `DodgeCD = 1.2s` (`IFrame = 0.27s`), `Skill1(E) = 18~22` studs | • 근접 패턴: 반경 `14~24` studs (`0.19R~0.32R`)<br>• 중거리 도넛/광역: 내부 `20~26` / 외곽 `24~58` studs (최소 `17` studs 외곽 여유 확보)<br>• 직선 돌진/레이저: 길이 `55~72` studs, 폭 `10~14` studs (측면 1회 구르기로 탈출 가능)<br>• **벽 끼임 방지**: 보스 돌진 목표 및 오브젝트/안전지대 스폰은 아레나 중심 기준 `r <= 58` studs로 클램핑. |
-| **3. 장판 이펙트 (참고 영상 4종)** | 현행 `DungeonRuntimeAdapter`는 서버에서 단색 `Part`(Base/Fill)를 매 프레임 갱신 | 아이온2 4종 Shorts의 핵심 가독성(**선명한 네온 외곽선 + 반투명 그라디언트 바닥 + 0→1 진행 채우기 + 폭발 직전 백색 플래시 + 수직 광기둥/충격파 + 시안색 안전구역**)을 **클라이언트 전용 렌더러(`BossTelegraphController`)**로 이식하여 60FPS·모바일 최적화 달성. |
-| **4. 무가드 시스템 (향후 확장)** | 현행 4무기(`Greatsword`, `Hammer`, `DualBlades`, `Staff`) 모두 가드 없음.<br>방어 수단: 이동, 구르기(`LeftShift` i-frame `0.27s`), 점프(`Space`), `E` 이탈, `Q` Lv.5 슈퍼아머 | • **현행 대응**: 모든 패턴은 **이동 / 구르기 i-frame / 점프 / 오브젝트 파훼**만으로 100% 대응 가능.<br>• **연타 간격 규칙**: 회피 불가 연속 폭발 간격은 기본 `>= 1.3s` (구르기 쿨 `1.2s` 고려) 또는 도보 이동으로 파훼 가능하게 설계.<br>• **향후 가드 훅**: 데이터 테이블에 `DefenseTag` (`Unblockable`/`Blockable`/`Jump`/`Gimmick`)와 `GuardReward`를 선제 탑재. 추후 특정 무기(예: 대검/해머)에 가드 추가 시 패턴 코드 수정 없이 즉시 패링·파동 캔슬·어그로 보너스 활성화. |
-| **5. 로블록스 적합성** | Pure Luau (`Shared/Rules`, `Server/Domain`) + Thin Adapter, 평면 `originY` Smooth Terrain, 모바일 터치 조작 지원 | • 순수 2D/3D 수학 판정(원/도넛/부채꼴/직선/십자/별/피자/점프링/Raycast 엄폐) 우선 채택.<br>• Humanoid 물리 탈취(공중 납치), 지형 붕괴 낙사, 활강, 10인 진영 분리, 모바일 가독성 불량 퍼즐은 **보류 또는 재설계**. |
+| **1. 1~4인 플레이** | `B1F = Solo`, `B2F~B15F = Party(1~4인)`<br>방벽 봉쇄 후 비참가자 입장 불가, 사망 시 참가 목록 이탈. HP 배율(`1.0 / 1.7 / 2.4 / 3.2x`), HP 하향 10초 지연 | • **Solo-Safe 원칙**: 모든 패턴은 1인 솔로 클리어 100% 가능. 다인 타깃은 `min(N, K)` 축소, 협동 기믹은 `N >= 2` 전용 또는 1인 대체 변형.<br>• **시계 분리**: HP 하향 10초 지연과 무관하게 **사슬 해제·표적 제거·타수 요구량 완화는 즉시 반영**. 생존자 0명이면 전투 회차 전부 초기화. |
+| **2. 보스 구역 크기 & 경계** | • 일반 층: `BossArenaDiameter = 150` (`R = 75`, 안쪽 여백 `1`), 형상 `Circle`/`Octagon`/`SquareCourt`(사각형 모서리 최대 반경 `~104.7` studs)<br>• **튜토리얼**: 반경 **`62`** studs (`TutorialRules.luau`)<br>• 플레이어: `WalkSpeed = 16`, `DodgeMoveDist = 15`, `DodgeDuration = 0.45s`, `DodgeCD = 1.2s`, `IFrame = [0.05, 0.32)`<br>• 보스 스케일: 튜토리얼 `0.75x`, 일반 `0.9~1.4x`, **B14F `1.5x`**, **B15F `0.85x`** | • `r <= 58`은 배치 후보를 좁히는 1차 기준이며, 실제 돌진 종점·도형·엄폐물은 **보스 몸통 반경 + 뒤쪽 꼬리 타격 공간 + 옆 회피 폭**을 차감해 결정(실패 시 짧은 정지 또는 중앙 복귀).<br>• 사각형 아레나 모서리(`~104.7`) 및 보스 편심 위치에서 점프 링/전장 파동이 구석을 빠뜨리지 않도록 `maxArenaReach`를 동적 계산.<br>• 절단된 꼬리 잔해가 엄폐물이나 통로를 막지 않도록 충돌 제외. |
+| **3. 장판 이펙트 (참고 영상 4종)** | 현행 `DungeonRuntimeAdapter`는 서버 `Part`를 매 프레임 갱신하고 `damageTelegraph`가 `visual.telegraph`에 결합됨 | • 서버 판정 데이터를 완전히 분리한 뒤, 클라이언트에 **4-Layer 아이온2 스타일 렌더러(`BossTelegraphController`)** 구축.<br>• **색각/무음 접근성**: 색상 단독 전달 금지 — 점프(`↑`), 진입(안쪽 화살표), 퇴피(빗금), 순차(숫자 `1·2·3`), 반사(되튐 화살표), 무적(잠금 아이콘), 그로기(깨진 표식) 병기. |
+| **4. 무가드 시스템 (향후 확장)** | 현행 4무기(`Greatsword`, `Hammer`, `DualBlades`, `Staff`) 가드 없음.<br>`WeaponMoveDataSheet` 실측 최대 차지 첫 타격 하한:<br>• `Greatsword Charge3`: **`2.41s`** (`Charge2`: `1.69s`)<br>• `Hammer Charge2`: **`1.49s`** · `Staff`: **`1.32s`** · `DualBlades`: **`1.11s`** | • 모든 패턴은 이동·구르기·점프·오브젝트만으로 100% 파훼 가능.<br>• **회피 강제 연타 간격**: 광폭 배율 보정 후에도 **실제 간격 `>= 1.30s`** 하한 보장.<br>• **후딜 이원화**: 일반 후딜(`0.8~1.6s`) vs 기믹·대패턴 보상 후딜(`2.8~3.2s`).<br>• **향후 가드 훅**: `DefenseTag`(`Blockable`) + `GuardReward` 컬럼 선제 확보. |
+| **5. 로블록스 적합성** | Pure Luau (`Shared/Rules`, `Server/Domain`) + Thin Adapter, 단일 평면 `originY` Smooth Terrain, `AnimationController/Animator` + `Hips` 결합 `Tail` (`ASSET_SPEC.md`) | • 순수 수학 판정(단발·구간 통과·주기 틱 분리) 우선.<br>• `GDD §7` 과거 문서의 머리·등 파괴는 신규 범위에서 제외(**`Tail` 단독 파괴** 계약 준수).<br>• 공중 납치·지형 낙사·활강·10인 분담·모바일 난독 퍼즐은 보류. |
 
 ---
 
-## 2. 보스 패턴 시스템 1차 설계
+## 2. 보스 패턴 시스템 설계 (v2)
 
-### 2.1 현행 구조 진단 및 확장 방향
-현행 `BossCombatFSM.luau`는 **단일 스텝(`Telegraph -> Active -> Recovery`)** 및 **단일 형상(`Circle`, `Cone`, `Line`)**만 지원합니다. 아이온2형 입체 패턴(안→밖 도넛, 1-2-3 순차 폭발, 유도 레이저+줄넘기, 기둥 엄폐)을 데이터 드리븐으로 소화하기 위해 **3계층 확장 구조**를 도입합니다(기존 4개 레거시 패턴 `ClawSwipe`/`TailSweep`/`LungingBite`/`AshRoarSlam` 100% 하위 호환 유지).
+### 2.1 서버 판정-표시 분리 & Multi-Stage 아키텍처
+기존 `BossCombatFSM`의 단일 스텝·단일 형상 구조(기존 56행 100% 하위 호환)를 **패턴 메타(`BossPatternDataSheet`) + 단계 행(`BossPatternStageSheet` 또는 구조화 Stage 정의) + 독립 위험물(`BossHazardRules`)**으로 확장합니다.
 
 ```mermaid
 flowchart LR
-    A["BossPatternDataSheet.xlsx<br/>(패턴 메타 + DefenseTag + TargetRule)"] --> B["BossCombatFSM<br/>(메인 상태머신 + Multi-Stage 시퀀스)"]
-    A --> C["BossAggroRules<br/>(MainAggro + 패턴별 Target Override)"]
-    B --> D["BossHazardRules<br/>(독립 장판·투사체·오브젝트 틱 판정)"]
-    B --> E["Server Adapter<br/>(TelegraphSpawn / HazardSync 경량 이벤트)"]
+    A["BossPatternDataSheet + Stage 정의<br/>(선택 조건 · 단계별 원점/고정/형상/피격상태)"] --> B["BossCombatFSM + PatternStageRules<br/>(단일 단계 시계 · 서버 판정 데이터 보유)"]
+    A --> C["BossAggroRules<br/>(MainTarget vs PatternTarget 분리)"]
+    B --> D["BossHazardRules<br/>(단발 · 구간 통과 · 주기 틱 · 24개 상한)"]
+    B --> E["Server Adapter<br/>(resetSeq · castId · stageId · seq 패킷)"]
     D --> E
-    E --> F["Client BossTelegraphController<br/>(60FPS 4-Layer 아이온2 스타일 장판 렌더)"]
+    E --> F["Client BossTelegraphController<br/>(공통 서버 시각 기준 60FPS 4-Layer 렌더)"]
 ```
 
-### 2.2 Multi-Stage 패턴 & 독립 서브 해저드 구조
-하나의 보스 패턴이 **연속 단계(Stage)**와 **독립 유지 객체(Sub-Hazard)**를 가질 수 있도록 Pure Luau 규칙 모듈 `BossPatternSequenceRules.luau` + `BossHazardRules.luau`를 추가합니다.
+#### 핵심 판정·동기화 계약 (리뷰 §4.2 반영)
+1. **서버 단독 판정 보장**: 서버가 단계별 판정 스펙(`shape, originRef, resolvedOrigin, resolvedDir, lockAtSec, hitStartSec, hitEndSec, tickIntervalSec`)을 보유하며, `visual.telegraph` 유무와 무관하게 동일하게 피격을 처리한다. 구형 1단계와 신형 1단계가 중복 피격을 내지 않도록 단일 경로로 통합한다.
+2. **판정 방식 3분류**:
+   - **단발 (`Instant`)**: `HitStart` 1회 검사(기존 4패턴, 도넛, 순차 폭발 등).
+   - **구간 통과 (`Swept`)**: 직전~현재 프레임 이동 구간을 보간해 검사(확산 점프 링 `P010/P047/P035`, 회전 브레스 `P023/P038`, 이동 투사체 `P031/P032/P058`).
+   - **주기 틱 (`Periodic`)**: 명시된 `tickIntervalSec`(예: `0.5s`)마다 1회 검사(잔류 독/화염 `P042/P045`, 축소 외곽 `P025`). 다중 개인 장판(`P015`)이 같은 틱에 겹쳐도 동일 플레이어 피해는 **1틱 1회**로 병합한다.
+3. **기준점(`OriginRef`) & 조준 고정(`LockAtSec`) 명시**:
+   - 단계마다 원점을 `BossStart` / `BossLanding` / `TargetPos` / `ArenaCenter` 중 하나로 명시한다.
+   - `LockAtSec` 전까지는 조준선 갱신, `LockAtSec` 도달 시 **확정 좌표·방향·판정 시각**을 고정 패킷으로 전송한다. 돌진 패턴은 경로 타격과 도착 폭발을 별도 단계로 분리한다.
+4. **패킷 수명주기 & 시각 통일**:
+   - 모든 텔레그래프·위험물 이벤트는 `{ resetSeq, castId, stageId, hazardId, seq, serverNow }`를 포함하며 **`Spawn / Lock / Cancel / End / SnapshotSync(복원)`** 5종 경로를 지원한다.
+   - 서버 어댑터의 `os.clock()` 대신 공통 기준 시각(`Workspace:GetServerTimeNow()` 동기화)을 사용하고, 이미 종료된 `resetSeq`나 만료 예고/경고음은 클라이언트에서 즉시 폐기한다.
+5. **다중 위험물 상한(24개) & 안전지대 우선 확보**:
+   - 인스턴스당 동시 활성 `ActiveHazards` 상한은 `24`개이며, **동시에 판단해야 할 위험 수(난도별 1~2개)**는 별도 관리한다.
+   - 안전지대·엄폐물과 그에 대응하는 공격은 한 묶음으로 취급해 **안전지대 자리를 먼저 예약**한다. 상한으로 안전지대를 못 놓으면 해당 공격 자체를 보류한다(보이지 않는 즉사 피해 원천 차단).
+   - 패턴 취소/보스 스턴 시 아직 미발동 타격·차징음·빔 지속음은 즉시 제거하고, 이미 배치된 잔류 독은 명시 만료 시각까지 유지한다. 사망·전멸·리셋 시 `resetSeq` 단위로 전량 정리한다.
 
-1. **Multi-Stage 시퀀스 (`PatternStages`)**:
-   - 예) `P001` 내부 폭발 후 외곽 도넛:
-     - `Stage 1`: `Circle(r=22)` `telegraph=1.1s` → 폭발
-     - `Stage 2` (`+0.85s` 후): `Donut(inner=20, outer=56)` `telegraph=1.0s` → 폭발
-   - 예) `P036` 1-2-3 순차 기억 장판:
-     - `Stage 1..3`: 3개 원형 장판이 `0.45s` 간격으로 `1→2→3` 순차 예고 후, `1.2s` 뒤 같은 순서로 폭발(1번 터진 자리로 이동해 2·3번 회피).
-2. **독립 서브 해저드 (`ActiveHazards`)**:
-   - 보스가 다음 평타/패턴으로 넘어가도 아레나에 일정 시간 잔류·이동하는 요소:
-     - `ResidualZone`: 잔류 화염/독/용암 바닥 (`P042`, `P045`, `P043` 시드는 꽃)
-     - `ExpandingJumpRing`: 중심에서 반경 `10 → 75` studs로 초속 `38~46` studs/s 확산하는 점프 파동 (`P010`, `P047`, `P053`)
-     - `HomingProjectile`: 타깃을 추적하며 기둥/상호 충돌 시 자폭하는 회전 칼날/부메랑 (`P031`, `P058`, `P060`)
-     - `ArenaObject`: 파괴 가능 토템/창(타수형 `P034`), 엄폐 바위(`P016`, `P056`), 정화 꽃(`P051`), 화로(`P022`), 약점 감옥 벽(`P054`)
-   - **안전 가드**: 인스턴스당 동시 활성 `ActiveHazards` 상한 `24개`, 보스 사망/리셋(`BossReset`) 시 즉시 전량 정리.
+### 2.2 표준 텔레그래프 기하 프리미티브 9종 & 회피 가능성 검산 규칙
 
-### 2.3 표준 텔레그래프 기하 프리미티브 (9종, 100% Pure Luau 수학 판정)
-모든 판정은 `Touched` 물리 이벤트 대신 서버 틱에서 플레이어 좌표 `(px, py, pz)`와 아레나 기준 `floorY`로 결정론적 계산(Lune 100% 테스트 가능)합니다.
+> **회피 가능성 1차 검산 공식 (리뷰 §3.1 반영)**
+> $$\text{도보 이동 가능 거리} = \text{WalkSpeed}(16) \times \max(0,\; T_{\text{판정}} - T_{\text{입력불가}} - T_{\text{반응·통신 여유}}(0.30\text{s}))$$
+> 경로 거리는 보스 몸통·벽·잔류 장판을 우회한 실제 보행 거리로 측정한다.
 
-| Shape | 핵심 파라미터 | 판정 공식 요약 | 대표 패턴 |
-|---|---|---|---|
-| `Circle` | `origin, radius` | `distXZ(p, origin) <= radius` | 내려찍기, 개인 추적 장판 (`P015`, `P045`) |
-| `Donut` | `origin, innerR, outerR` | `innerR <= distXZ(p, origin) <= outerR` | 안→밖 / 밖→안 도넛 (`P001`, `P059`) |
-| `Cone` | `origin, dir, radius, halfAngleDeg` | `distXZ <= radius && dot(dir, toP) >= cos(halfAngle)` | 전방 휩쓸기, 회전 브레스 (`P023`, `P062`) |
-| `Line` | `origin, dir, length, width` | `0 <= projAlong <= length && abs(perp) <= width*0.5` | 직선 돌진, 눈 표식 레이저 (`P002`, `P032`) |
-| `Cross` | `origin, angle, armLength, armWidth` | 직교하는 2개 `Line` 합집합 (회전 오프셋 지원) | 십자/X자 폭발 (`P001`, `P027`) |
-| `Star` | `origin, rayCount(5~6), length, width` | 등각 방사 `Line` 집합 | 별 모양 교차 직선 (`P055`) |
-| `Pizza` | `origin, sliceCount(6~8), activeMask, radius` | 각도 구간 `idx = floor(angle / sliceDeg)`이 `activeMask` 포함 | 피자 안전 칸, V자 안전지대 (`P030`, `P062`) |
-| `ExpandingJumpRing` | `origin, currentR, ringThickness, waveHeight(4.0)` | `abs(distXZ - currentR) <= thickness*0.5 && (py - floorY) < waveHeight` | 보라색 점프 링, 출렁이는 파도 (`P010`, `P047`) |
-| `SafeZone` | `shape(Circle/Cone/Slice), origin, ...` | **반전 판정**: 아레나 전체 타격 시 `SafeZone` 내부(또는 `Raycast` 엄폐 성공)면 피해 `0` | 안전 구슬, 피난 돔, 돌 엄폐 (`P014`, `P038`, `P056`) |
-
-> **점프 회피 판정 보정 (`ExpandingJumpRing`)**: 로블록스 기본 `JumpHeight ≈ 7.2` studs, 체공 시간 `~0.75s`. `waveHeight = 3.8~4.2` studs, 링 두께 `4.5` studs, 확장 속도 `40` studs/s로 설정하면 플레이어 체공 시간의 중앙 `0.45s` 구간 동안 안정적으로 뛰어넘을 수 있어 **모바일 120ms 핑 환경에서도 쾌적한 점프 손맛**을 보장합니다.
-
-### 2.4 장판 이펙트 시각 언어 (아이온2 참고 영상 4종 → 로블록스 4-Layer 표준)
-참고 영상 4종(`폭군 타신`, `칼드렉스 신호등`, `글로벌 루드라`, `루드라 1넴`)에서 도출한 고가독성 연출을 WildHunter의 밝은 대낮/설원/화산 바이옴에서도 선명하게 보이도록 **4-Layer 클라이언트 텔레그래프**로 구현합니다.
-
-#### (1) 색상 시맨틱 통일 (무가드 + 추후 가드 확장 대비)
-| `DefenseTag` | 대표 색상 (Fill / Rim) | 플레이어 행동 신호 (현재 무가드) | 향후 가드 무기 추가 시 |
-|---|---|---|---|
-| **`Unblockable`** | **크림슨 레드** (`#EF4444`) + 네온 핑크-레드 테두리 (`#FF3B6B`) | 이탈 또는 구르기(`LeftShift`) i-frame 회피 | 가드 불가 (동일하게 회피) |
-| **`Blockable`** | **앰버 오렌지** (`#F59E0B`) + 골드 테두리 (`#FDE047`) | 이탈·구르기 회피 (**저스트 회피 시 게이지+경직 보너스**) | **가드/패링 가능!** (피해 경감·후속 파동 캔슬·어그로 보너스) |
-| **`Jump`** | **네온 바이올렛** (`#A855F7`) + 라벤더 코어 (`#E9D5FF`) | **`Space` 점프 회피** (바닥 링 파동) | 점프 회피 전용 |
-| **`Safe / Gimmick`** | **아이스 시안** (`#06B6D4`) + 화이트-시안 테두리 (`#67E8F9`) | **안으로 진입(안전지대/정화/피난 돔)** 또는 오브젝트 상호작용 | 동일 |
-
-#### (2) 4-Layer 클라이언트 렌더링 구조 (`BossTelegraphController.client.luau`)
-서버는 `TelegraphSpawn { id, shape, origin, dir, params, defenseTag, startServerTime, hitStartServerTime, hitEndServerTime, flags }` 패킷 1회만 전송하고, 클라이언트가 `Workspace:GetServerTimeNow()` 기준으로 보간 렌더합니다.
-- **Layer 1 — Sharp Outer Rim (경계선)**: `Neon` 얇은 테두리 메쉬/파츠 또는 고대비 `Decal` (`Transparency 0.12`). 밝은 초원(`WH_ForestGrass`)·눈바닥(`WH_SnowStuds`) 위에서도 피격 경계가 1픽셀 오차 없이 읽힘.
-- **Layer 2 — Translucent Base Footprint (전체 예고 바닥)**: 어두운 틴트 반투명 바닥 (`Transparency 0.62`), 원형/부채꼴/직선 `SurfaceGui` 또는 `MeshPart` 텍스처로 전체 범위를 첫 프레임에 즉시 노출. 직선/돌진에는 전방 셰브론 화살표(`>>>`) 스크롤 적용.
-- **Layer 3 — Progress Charge Fill (0→1 채우기 + 0.20s 플래시)**:
-  - `Circle/Cone`: 중심에서 외곽으로 스케일 확장 (`0 -> 1`).
-  - `Donut`: `innerR`에서 `outerR`로 확장(또는 링 투명도·밝기 펄스).
-  - `Line`: 시작점에서 끝점으로 진행 바 전진.
-  - **최종 `0.20s` 피크 플래시**: 테두리가 백색에 가깝게 급발광 + 짧은 고음 경고 SFX → 모바일/PC 모두 정확한 구르기·점프 타이밍 포착.
-- **Layer 4 — Detonation Burst (폭발 연출)**: `HitStart` 순간 수직 광기둥(Light Pillar), 바닥 균열/스파이크, 또는 시안/마젠타 충격파 링 1회 버스트 후 `0.25s` 페이드아웃 (`ReducedVfx` ON 시 Layer 4 파티클만 50% 축소, Layer 1~3은 `essential = true`로 항상 유지).
-
-### 2.5 무가드 보상 & 향후 가드 무기 확장 계약
-1. **현재 무가드 핵심 보상 — 저스트 회피 (`JustDodge`)**:
-   - 플레이어가 `Dodge`의 `i-frame (0.05..0.32s)` 구간 중에 보스 패턴 판정과 겹치면 `JustDodge` 성공 처리:
-     - `CombatGauge +15`, `0.15s` 짧은 크로매틱/잔상 VFX + 경쾌한 회피 SFX
-     - `Blockable`(주황) 패턴을 저스트 회피할 경우 보스에게 소량의 **추가 스턴/부위파괴 취약 보너스(+10%, 3초)** 제공 → "위험한 패턴을 정면으로 받아넘기는 손맛" 구현.
-2. **향후 특정 무기 가드 추가용 예약 스키마 (`BossPatternDataSheet.xlsx` 신규 컬럼)**:
-   - `DefenseTag`: `"Unblockable" | "Blockable" | "Jump" | "Gimmick"`
-   - `GuardReward`: `"None" | "CancelFollowup" | "BossStagger" | "ReflectDamage"` (예: `P006` 날아찍기 가드 성공 시 후속 줄넘기 파동 캔슬)
-   - `TargetRule`: `"MainAggro" | "Farthest" | "WeightedRandom" | "RandomSubTarget" | "AllInArena"`
-   - `MinPlayers`: `1` (전 인원 공용) 또는 `2` (2~4인 파티 전용 패턴)
-   - `SubPatternRef` / `HazardSpec`: 멀티 스테이지 및 서브 해저드 데이터 참조
-3. **Gymnimals 꼬리 부위파괴(`Tail`) 시너지 유지**:
-   - 기존 `RequiredUnbrokenPart = "Tail"`, `WeakenedByBrokenPart = "Tail"` 훅을 신규 패턴에도 연결하여, 꼬리를 파괴하면 도넛/휩쓸기/파동 패턴의 사거리·피해량이 감소하거나(또는 보스 오만함이 꺾이며 1회 대경직 발생) 테이밍 핵심 루프와 일체화합니다.
-
-### 2.6 보스 애니메이션 3단계 계약 & 피격/무적 상태 (`BossDamageState`)
-Tutorial~B15F 16종 Gymnimals 보스가 공통 골격(고릴라 체형 + 탈착식 `Tail`)을 공유하므로, **67개 패턴에 개별 모션을 따로 만들지 않고 12종의 공용 애니메이션 아키타입(Keyframe Marker 기반)**을 조합해 재사용합니다.
-
-#### (1) 모든 패턴의 3단계 애니메이션 구조 (Keyframe Marker 규격)
-| 단계 | 마커 / 구간 | 보스 연출 및 회전 규칙 |
+| Shape | 핵심 파라미터 (명시 규격) | 판정 및 검산 수정 사항 (v2 확정) |
 |---|---|---|
-| **① 시전 (`Cast / Windup`)** | `CastStart → ChargeStart` | 패턴 의도를 즉각 읽히는 초기 동작(발 들기, 상체 젖히기, 양손 모으기, 꼬리 감기). `TrackStopSec`까지 타깃 방향 회전 허용. |
-| **② 차징 / 유지 (`Charge / Hold`)** | `ChargeStart → HitStart` | 바닥 장판이 `0 → 1` 채워지는 동안 긴장감을 유지하는 정점 포즈 또는 루프(`_Loop` 구간). `TrackStopSec` 이후 방향 고정(`facingLocked = true`). |
-| **③ 발동 / 후딜 (`Release → Recovery`)** | `HitStart → HitEnd → RecoveryEnd` | 타격 해방 모션 + 후딜 빈틈(`Recovery`, `0.8~1.8s`). 후딜 중 보스 머리/꼬리가 낮게 노출되어 헌터의 풀차지 반격 찬스 제공. |
+| `Circle` | `origin, radius` | 현행 호환. 개인 추적(`P015`)은 **발사 간격(`0.9s`)과 좌표 고정 후 폭발 유예(`1.1s`)를 분리**하여 도보 이탈 여유 확보. |
+| `Donut` | `origin, innerR, outerR` | 현행 `BossPoseRules`의 `Ring→Circle` 변환을 쓰지 않고 **`innerR`과 `outerR`을 각각 명시**. `P001` 원→도넛은 보스 몸통 최단 반경을 반영하고 1타(`r=22`, `1.10s`)와 2타 예고(`1.95s` 시작 → `2.95s` 폭발) 사이에 겹침 사각(`r=21` 이중 피격)을 제거. |
+| `Cone` | `origin, dir, radius, halfAngleDeg` | 현행 `HitboxWidth` 전체 각도 호환. 회전 브레스(`P023`)는 최단 보행 가능 반경에서 `반경 × 각속도 < 16`을 만족(또는 안쪽 안전띠 제공)하고 회전 중 재조준 금지. |
+| `Line` | `origin, dir, length, width` | 폭 `12` 직선(`P002`)은 중심에서 `6` 초과 이동 필요 → **조준선과 확정선을 분리하고, 확정 고정 후 최소 `0.80s` 이상** 유예 부여(기존 `LungingBite` `0.25s` 복제 금지). |
+| `Cross` | `origin, angle, armLength, armWidth` | 직교하는 **양방향 두 축**을 명시(`-armLength..+armLength`). |
+| `Star` | `origin, rayCount(5~6), length, width` | 등각 방사 직선 집합. |
+| `Pizza` | `origin, startAngle, dir(CW/CCW), sliceCount, activeMask, radius` | **시작각·회전방향·경계선 소유 칸**을 명시해 경계 모호성 제거. 안전 칸은 반드시 보스 머리 또는 꼬리 타격 가능 구역과 연결. |
+| `ExpandingJumpRing` | `origin, startR, maxR(동적), speed, thickness(4.5), waveHeight(4.0)` | • **구간 통과(`Swept`) 판정**: 직전~현재 프레임 링 이동 구간과 플레이어 이동 궤적 교차 검사(역방향 이동 뚫림 방지).<br>• **지상 기준 발 높이**: 캐릭터 중심이 아닌 발바닥 `footY - floorY < waveHeight` 검사.<br>• **시작 반경 처리**: 안쪽을 의도한 안전지대로 명시 표시하거나 보스 몸통 직전 작은 반경부터 확장.<br>• **점프 전용 규칙**: 구르기 통과 불가(점프 전용, 기존 기상 무적만 예외). 원문의 체공 `0.75s`·유효 `0.45s`는 PC/모바일 실측 전 1차 가설치로 관리. |
+| `SafeArea` *(표시 속성 분리)* | `shape, origin, ...` (`IsSafe = true`) | `Safe`(안전 영역 표시 속성)와 `Gimmick`(대응 규칙)을 데이터상 분리. `P056/P014`는 각 생존자→최단 엄폐/돔 우회 거리를 검증해 1명이라도 도달 불가 시 추가 지점 개방 또는 시전 연장. `Raycast` 엄폐는 등록된 엄폐 바위만 인정. |
 
-#### (2) 공용 보스 애니메이션 아키타입 풀 (12종 — 16개 보스 공용)
-| 코드 | 클립명 (`ReplicatedStorage.Animations.Boss`) | 시전 → 차징 → 발동 동작 요약 | 재사용 패턴 |
-|---|---|---|---|
-| `A01` | `Boss_Run_Chase` | 쿵쿵거리며 상체 숙이고 타깃 추격 (루프) | 조건부 추격(`Approach`) |
-| `A02` | `Boss_Basic_JabSwipe` *(현 `ClawSwipe`)* | 오른팔/덤벨 뒤로 뺌 → 짧은 힘 모으기 → 전방 가로 베기/후려치기 | 기본 평타, 전방 부채꼴 (`P065`, `P062`) |
-| `A03` | `Boss_Heavy_DoubleSlam` *(현 `AshRoarSlam`)* | 양손/양덤벨 머리 위로 들어올림 → 정점 흔들림 유지 → 바닥 강타 | 내려찍기, 3연속 찍기, 도넛 1타 (`P001`, `P041`, `P045`) |
-| `A04` | `Boss_Tail_SpinSweep` *(현 `TailSweep`)* | 몸을 반대로 틀어 꼬리 감기 → 꼬리 발광 정지 → 360° 휩쓸기 | 꼬리 휩쓸기, 도넛 2타, 회전 추적 (`P001`, `P055`) |
-| `A05` | `Boss_Stomp_LeftRight` | 왼발(1단) 또는 오른발(2단) 높게 들기 → 발바닥 보라 기운 집중 → 지면 강타 | 보라 점프 링, 출렁이는 파도, 솟구치는 가시 (`P010`, `P047`, `P053`) |
-| `A06` | `Boss_Charge_Lunge` *(현 `LungingBite`)* | 뒷발 긁으며 낮게 웅크림 → 전방 붉은 기운 응축 → 고속 직선 돌진 + 급제동 | 직선 돌진, 눈 표식 돌진, 사선 돌진 (`P002`, `P023`, `P062`) |
-| `A07` | `Boss_Roar_Channel` | 가슴 펴고 고개 뒤로 젖힘 → 숨 들이마시며 오라 팽창 → 전방/전장 포효 발산 | 개인 추적 장판, 순차 장판, 엄폐 파동, 감옥, 시선 (`P015`, `P036`, `P056`, `P008`) |
-| `A08` | `Boss_Breath_Sweep` | 입/가슴 앞 에너지 구체 응축 → 고개 측면으로 돌리며 차징 → 360°/왕복 브레스 방사 | 회전 브레스, 눈 표식 레이저, 피자 (`P002`, `P023`, `P030`, `P038`) |
-| `A09` | `Boss_Leap_AirSlam` | 무릎 굽혀 도약 준비 → 공중 수직 상승·체공(`Invulnerable`) → 타깃 지점 수직 낙하 강타 | 큰 점프 도넛, 날아찍기 (`P059`, `P006`) |
-| `A10` | `Boss_Spin_Whirlwind` | 양팔 벌리고 몸 감기 → 회전 가속 예열 → 팽이처럼 회전하며 추격/방사 | 팽이 회전 추적, 부메랑 방사 (`P055`, `P032`) |
-| `A11` | `Boss_Flex_ShieldPose` *(기존 `Gym_Intro_Flex` 변주)* | 양팔 보디빌더 포즈 → 백색/오라 방어막 유지 → 포즈 해제 | 피해 반사 보호막, 무적 페이즈, 대사 반사 (`P046`, `P048`, `P063`) |
-| `A12` | `Boss_Summon_GroundStrike` | 한 손 주먹으로 땅 치기 → 땅에서 오브젝트/기둥 솟구침 유지 → 기상 | 바위/토템/분신/칼날 소환 (`P034`, `P054`, `P058`, `P060`) |
+> **알 수 없는 형상 금지**: 로더에서 알 수 없는 `TelegraphShape`를 `Circle`이나 `Cone`으로 묵인 폴백하지 않고 검증 실패로 차단한다.
 
-#### (3) 보스 피격 여부 / 상태 (`BossDamageState`) 6종 표준 계약
-패턴 진행 중 헌터가 보스를 공격할 때의 판정을 **6종 상태**로 명확히 구분합니다(`BossCombatFSM` 및 `BossPatternDataSheet.xlsx`의 `CastDamageState / ChargeDamageState / ActiveDamageState / RecoveryDamageState` 컬럼으로 데이터화).
+### 2.3 4-Layer 클라이언트 장판 VFX & 색각·무음 접근성 규격
 
-| 상태 코드 | 피해 적용 | 스턴·다운·꼬리파괴 누적 | 패턴 강제 캔슬 여부 | 시각 피드백 & 설계 의도 |
+| `DefenseTag` | 색상 (Fill / Rim) | 보조 표식 (색각·무음 대응) | 현재(무가드) 대응 | 향후 가드 무기 추가 시 |
 |---|---|---|---|---|
-| **`Vulnerable`** (일반 피격) | `1.0x` | O (100%) | 일반 `Flinch`·스턴·다운·꼬리파괴 모두 즉시 캔슬 | 기본 `Idle`, 추격(`Approach`), 패턴 **`Recovery`(후딜)**의 표준 상태. |
-| **`HyperArmor`** (슈퍼아머) | `1.0x` | O (100%) | 일반 `Flinch` 면역 / **스턴·다운·꼬리파괴 임계치 돌파 시 즉시 캔슬!** | 대다수 일반 패턴(`Cast/Charge/Active`)의 기본 상태. 헌터 딜은 시원하게 들어가되 잔경직으로 패턴이 뚝뚝 끊기지 않음. |
-| **`SuperArmorHard`** (강인도 보호) | `0.75~1.0x` | O (단, 임계치 **99% 클램프**) | **패턴 도중 캔슬 불가** (종료 직후 첫 타에 즉시 스턴/파괴 발동) | HP 구간 페이즈기(`P047`, `P056`, `P014`, `P025`)가 스턴 한 방에 통째로 스킵되는 현상 방지. |
-| **`Invulnerable`** (완전 무적) | **`0` (무적)** | X (0%) | 면역 (`"IMMUNE"` 회색 팝업) | **최소화 원칙**: 공중 체공(`P059`, `P006`의 `0.6~0.9s`), 무적 시선 기믹(`P063`), 전멸기 시전 보호(`P009`)에만 제한 사용. |
-| **`Reflect`** (피해 반사) | `0` (보스 무피해) | X (0%) | 면역 + **공격자에게 반사 피해 & 튕김 VFX/SFX** | 딜컷 패턴(`P046` 하얀 보호막, `P048` 반사 대사) 전용. 보스 몸 전체 백색 `Highlight`로 즉시 식별. |
-| **`GroggyExpose`** (그로기 취약) | **`1.25x`** | **O (`1.5x` 가중)** | 그로기 게이지 파훼 시 **즉시 `Stunned` 대경직 진입!** | 피자 그로기(`P030`), 출렁이는 파도(`P047`), 50% 타임어택(`P056`) 등 공격적 파훼 보상 패턴 전용. |
+| **`Unblockable`** | **크림슨 레드** (`#EF4444` / `#FF3B6B`) | 외곽 빗금 패턴 / 직선 `>>>` 화살표 | 이탈 또는 구르기 `i-frame` | 가드 불가 (동일 회피) |
+| **`Blockable`** | **앰버 오렌지** (`#F59E0B` / `#FDE047`) | 방패 문양 림 마크 | 이탈·구르기 (**저스트 회피 보너스**) | **가드/패링 가능** (파동 캔슬·어그로 보너스) |
+| **`Jump`** | **네온 바이올렛** (`#A855F7` / `#E9D5FF`) | 링 위 **상향 화살표 (`↑`)** + 내 위치 도달 예고 | **`Space` 점프 전용** | 점프 전용 |
+| **`SafeArea`** *(속성)* | **아이스 시안** (`#06B6D4` / `#67E8F9`) | 경계 **안쪽 진입 화살표 (`→○←`)** | 안전 구역 진입 / 엄폐 / 정화 | 동일 |
+
+- **4-Layer 구성 (`BossTelegraphController.client.luau`)**: `Layer 1(Sharp Neon Rim)` → `Layer 2(반투명 베이스 + 보조 표식·숫자 1/2/3)` → `Layer 3(0→1 채우기 + -0.20s 피크 플래시)` → `Layer 4(광기둥/충격파 폭발)`.
+- **시각 충돌 방지**: 흰 피크 플래시(`-0.20s`)와 `Reflect` 백색 보호막이 겹칠 때는 전면 섬광 대신 **장판 테두리만 발광**시킨다. 여러 장판이 같은 시각에 터져도 `BossTelegraphPeak` 피크음은 **1회만 재생**한다.
+- **`ReducedVfx` 예산**: 장판 Layer 1~3(경계·남은 시간·안전선·보조 화살표)은 `essential = true`로 항상 100% 유지하고, 잔류 독의 상승 입자·추격 흙먼지·보조 스파크만 축소/생략한다.
+
+### 2.4 보스 애니메이션 3단계 계약, 리그·마커 정합 & 피격/무적 상태 (`BossDamageState`)
+
+#### (1) 리그 & 기존 자산 실태 (리뷰 §5.1~5.2 반영)
+- **리그 기준**: [ASSET_SPEC.md](ASSET_SPEC.md)의 보스 규격 — 스킨드 본체, `AnimationController/Animator`, `Hips`에 결합한 **`Tail` 단독 파괴** 구조. 입·양손·발바닥·꼬리 끝 기준점을 매핑하고 누락 시 `VFX_Origin`으로 대체한다. 덤벨은 등장 컷신 후 전투 전환 시 유지/해제 여부를 클립별로 지정한다.
+- **기존 클립 실태**: `Boss.model.json`의 공격 4개(`ClawSwipe`, `TailSweep`, `LungingBite`, `AshRoarSlam`)는 **이름만 있고 `AnimationId`가 비어 있으므로 완성 클립으로 집계하지 않는다.** `A01~A12`는 동작 아키타입이며 좌우·반복·중단·꼬리 유무에 따라 실제 납품 클립 수가 결정된다.
+- **마커 정합**: 기존 어댑터 구독 마커(`Telegraph / MoveStart / MoveEnd / HitStart / HitEnd / SFX`)를 계승한다. `CastStart`는 `Telegraph`로 단일화하고, `ChargeStart / TrackStop / RecoveryEnd / Footstep` 마커를 추가 지원한다. 발소리는 `0.35s` 타이머 대신 **`Footstep` 접지 마커**를 사용한다. 클립 재생 실패 시에도 시트 시각으로 동일 장판이 동작해야 하며, 돌진 이동을 루트 모션과 서버 `MoveDist`가 이중 적용하지 않도록 한다.
+
+#### (2) 공용 애니메이션 아키타입 12종 (제작 묶음순 & 모션 불일치 해소)
+| 묶음 | 코드 | 아키타입명 | 핵심 확인 포인트 |
+|---|---|---|---|
+| **1. 기초 전투** (병아리) | `A01` | `Boss_Run_Chase` | 발 접지=`Footstep` 마커 일치, 급정지→시전 연결 |
+| | `A02` | `Boss_Basic_JabSwipe` | 팔 젖힘 실루엣·공격 직전 멈춤 |
+| | `A03` | `Boss_Heavy_DoubleSlam` | 1타 단발 vs 3타 리듬 구분 |
+| | `A05` | `Boss_Stomp_LeftRight` | 왼발(1단)/오른발(2단) 명확 구분 |
+| **2. 방향·꼬리** (토끼~늑대) | `A04` | `Boss_Tail_SpinSweep` | 골반 회전 궤적, 꼬리 절단 뒤 빈 회전 방지 |
+| | `A06` | `Boss_Charge_Lunge` | 루트 모션 vs 서버 이동 이중 적용 금지 |
+| | `A07` | `Boss_Roar_Channel` | 포효 유지·취소 즉시 복귀 |
+| | `A08` | `Boss_Breath_Sweep` | 입 기준점과 빔 시작점 일치 |
+| **3. 특수 이동·기믹** (B4F+) | `A09` | `Boss_Leap_AirSlam` | 체공 구간만 `Invuln`, 착지 프레임 일치 |
+| | `A10` | `Boss_Spin_Whirlwind` | **`P055` 전신 회전 기본**, 회전 시작·감속·어지러움 연결, 투척 덤벨 손 중복 제거 |
+| | `A11` | `Boss_Flex_ShieldPose` | 등장 Flex 포즈와 반사 자세 명확 구분 |
+| | `A12` | `Boss_Summon_GroundStrike` | **`P036` 3회 지면 타격 기본**, 오브젝트 소환 |
+| **4. 공통 반응** | `C01..` | 경직·꼬리절단·기절/다운(진입/유지/기상)·탈진·패배 | 중단 시 발광/조준 즉시 소거, 기상 시 순간 회전 금지, 패배 컷신·사망 모션 중복 방지 |
+
+> **`P035`(유도 광선 + 줄넘기) 모션 충돌 대책**: 상체 빔(`A08`)과 하체 발구르기(`A05`)가 동일 리그에서 충돌하면 **빔 방향 고정 → 발구르기 순차 분리**로 처리하거나 전용 결합 클립을 제작한다.
+
+#### (3) 보스 피격 상태 (`BossDamageState`) 6종 & 보상 처리 정밀 규칙 (리뷰 §4.3 반영)
+1. **피격 처리 순서**: 유효 타격·중복 검사 → `BossDamageState` 적용 → HP·스턴·다운·꼬리 누적 일괄 처리 → 동시 발생 우선순위(`사망 → 다운 → 스턴 → 꼬리 경직 → 일반 경직`) 유지. 사망과 같은 타격에 꼬리 파괴가 겹치면 꼬리 보상은 **1회 정상 지급**한다.
+2. **상태별 정밀 규칙**:
+   - **`Vulnerable`**: 피해 `1.0x`, 모든 경직/CC 정상. (`Idle`, `Approach`, 패턴 `Recovery`)
+   - **`HyperArmor`**: 피해 `1.0x`, 일반 `Flinch`만 억제(스턴·다운·꼬리 절단은 즉시 캔슬).
+   - **`SuperArmorHard`**: 피해 `0.75~1.0x`, 패턴 중 캔슬 불가. *(v2 보완)* 99% 클램프 대신 **임계치 초과 축을 `pendingStatusBreak`로 기록하고 상태 해제 직후 첫 유효타에 확정 발동**한다.
+   - **`Invulnerable`**: 피해·누적 `0`, `"IMMUNE"` + 잠금 아이콘. **소비한 스킬 비용은 유지하되, 적중 게이지·풀차지 버프·흡혈·위협치는 생성하지 않도록** `CombatRuntimeAdapter.onHitBoss` 결과 반영 순서를 교정한다. 다단 공격 시 `BossImmuneDull`은 연타마다 중복 재생하지 않는다.
+   - **`Reflect`**: 보스 무피해 + 공격자 반사 피해 + 되튐 화살표/튕김음. **예고 전에 시작된 다단 공격은 제외**, 보호막 중 새로 시작된 공격만 `attackSerial`당 **1회** 반사(재반사·흡혈·경직 연쇄 차단, 게이지·위협치 미생성).
+   - **`GroggyExpose`**: 피해 `1.25x`, 그로기 기여 `1.5x`. 별도 기믹 게이지와 기존 스턴이 동시 폭발해 보상이 2배 나오지 않도록 **기믹 파훼 성공 시 남은 폭발 취소 + 단일 취약 시간(`2.8~3.2s`) 개방**. 실패해도 안전칸/점프로 생존 가능.
+3. **저스트 회피 (`JustDodge`) 정밀 규칙**:
+   - `isPlayerInvulnerable` 전체(기상 무적 포함)가 아니라 **공격 범위 안에서 실제 구르기 무적 `[0.05, 0.32)`와 유효 판정이 교차한 경우만** 인정한다.
+   - 1회 구르기당 `CombatGauge +15`는 **1회**(상한 클램프), 주황(`Blockable`) 취약 `+10%`는 4인 중첩 대신 **`3.0s` 지속시간 갱신** 방식으로 1차 적용한다(`GroggyExpose`와 곱연산 상한은 테스트 시 명시).
+
+### 2.5 보스 추격 이동(`Approach`) & 패턴 후보 사전 검증 (리뷰 §4.1 반영)
+- **무전조 평타 없음**: 모든 공격은 명확한 전조를 가진다.
+- **후보 사전 검증 (현행 `choosePattern` 결함 해소)**: 현행처럼 사거리 불일치 시 전체 목록 폴백하거나 쿨다운을 무시하지 않는다. **`HP · 꼬리 · 인원 · 쿨다운 · 도형/벽 공간` 조건을 모두 통과한 `(패턴 + 실제 대상 + 확정 가능 위치)` 조합만 추첨**하고, 직전과 동일한 큰 패턴은 다른 후보가 있을 때 제외한다. 전부 탈락하면 `Approach` 또는 짧은 대기를 반환한다.
+- **진입/종료 히스테리시스 & 추격 후 재평가**:
+  - `Approach` 진입 거리(`> 22` studs)와 종료 거리(`<= 18` studs, 중거리 돌진/빔 확보 시 `<= 40` studs)를 분리해 짧은 멈춤·반복을 방지한다.
+  - 거리 `135` studs에서 속도 `24`로 `3.0s` 이동해도 `63` studs가 남으므로(`40` 도달 보장 불가), **추격 만료(`3.0s`) 시 사거리를 다시 평가**해 길이 `68` 빔 등 유효 패턴을 우선 시전하고, 전장기까지 불가능하면 선회·중앙 복귀 후 재탐색한다.
+  - `Approach` 중 보스는 **`Vulnerable`** 상태이며 발 접지 마커마다 `BossStepHeavy` + `VFX_Boss_ApproachDust`를 재생한다.
+
+### 2.6 보스 SFX / VFX / 오브젝트 / 현지화 제작 범위 (리뷰 §5.1·5.3 정정 반영)
+
+| 영역 | 현행 재사용 | 신규 제작 수량 (정확 집계) | 비고 |
+|---|---|---|---|
+| **애니메이션** | `Pen/Gym` 4종만 실에셋 (`Boss.model.json` 공격 4종은 빈 ID) | **아키타입 12종 + 공통 반응** (좌우·중단·꼬리 유무에 따라 클립 수 산정) | Phase별 4묶음 순차 납품 (§2.4 참고) |
+| **SFX (`SoundDataSheet`)** | 기존 **9개 키** (`BossTelegraph/PartBreak/Stun/Knockdown/Swing/Slam/Roar/Evade/Footstep`) | **신규 11개 키** (`BossStepHeavy`, `BossChargeHum`, `BossTelegraphPeak`, `BossJumpWave`, `BossLaserBeam`, `BossJumpWhoosh`, `BossAggroSwitch`, `BossEyeLock`, `BossReflectClang`, `BossImmuneDull`, `BossGroggyBreak`) | 가드 예약음 2종 제외. 2D 알림음은 해당자에게만 재생(동시 지목 시 기믹 경고 우선). 취소 시 차징·빔 지속음 즉시 중단. |
+| **VFX (`VfxContractRules`)** | 기존 장판 **3개 개선** (`Circle/Cone/Line`) + `Boss_PartBreak` | **신규 장판 6개** (`Donut/Cross/Star/Pizza/JumpRing/SafeArea`) + **신규 보스 효과 11개** (`AggroMark`, `EyeLockTether`, `ApproachDust`, `ChargeAura`, `DetonatePillar`, `BeamStream`, `ResidualZone`, `StateReflect`, `StateInvuln`, `StateGroggy`, `VFX_JustDodge_Flash`) | `ReducedVfx` 시 위험 바닥·남은 시간·안전 경계·보조 화살표는 100% 유지. |
+| **별도 발주 (기믹 오브젝트 & UI)** | 기존 보스 HUD + `WildHunter.csv` (EN/KO) | • **B4F~B9F**: 엄폐 바위·가림 범위, 정화 꽃(개화/파괴), 추적 덤벨·기둥 충돌, 감옥 약점 벽·파편, 분신 구분 효과<br>• **B10F~B15F**: 안전 구슬·돔, 사슬 연결/해제, 타수 창 균열, 시선 방향 아이콘, 화로·온기 링, 축소 경계, 이동 원·분신 잔상<br>• 대상명·기믹 안내·실패 사유 EN/KO 현지화 키, 스터드 크기 월드 표식(모바일 우하단 터치 영역 회피) | 오브젝트 생성/성공/실패음은 공용 11종과 별도로 재사용 후보 정리. 제작 대장에 패턴·단계·마커·음원·효과·중단 조건·저사양 대체·검수 결과를 1행씩 기록. |
 
 ---
 
-### 2.7 보스 타깃 추격 이동 & 기본 평타 패턴 정책
-> **결론**: **"MMO 잡몹식 무전조 평타(쫓아가서 즉시 툭툭 치기)"는 넣지 않는 것이 WildHunter에 훨씬 어울립니다.** 대신 **"조건부 추격 이동(`Approach`) + 짧은 전조의 근접 기본기(`BasicAttack`)"** 하이브리드 구조를 권장합니다.
+## 3. 2~4인 어그로 시스템 설계 (v2 — 리뷰 §4.1 반영)
 
-#### 왜 '무전조 추격 평타'는 어울리지 않는가?
-1. **무가드 게임의 공정성**: 방패 가드가 없는 구조에서 보스가 붙어서 전조 없는 즉발 평타를 치면 근접 무기(대검·해머·쌍검)는 회피할 수 없는 확정 피해를 입거나 구르기 쿨(`1.2s`)이 상시 고갈됩니다.
-2. **MHW + 아이온2 전투 문법**: WildHunter 보스전은 *"전조를 읽고 피한 뒤, 후딜에 대검 풀차지/해머 스턴/꼬리 파괴를 꽂는"* 턴제 리듬 액션입니다. 무전조 평타는 이 리듬을 흐립니다.
+### 3.1 주 대상(`MainTarget`)과 이번 공격 표적(`PatternTarget`) 분리
+1. **결정 순서**: `MainTarget` 결정(Idle 시점) → 패턴별 `TargetRule`로 `PatternTarget` 선정 → 표적 거리·경로·도형 유효성 검사 → 예고/시전.
+2. **유지 규칙**: `Farthest`·`RandomSubTarget` 등 별도 표적 패턴이 끝나도 **`MainTarget`은 그대로 유지**한다.
+3. **고정 전/후 표적 소멸 처리**:
+   - `LockAtSec` **이전**에 표적이 사망/이탈하면 예고 취소 후 새 전조.
+   - `LockAtSec` **이후**에는 마지막 확정 위치 유지 또는 안전 취소로 한정(동료에게 확정선이 튀지 않게 차단).
+4. **연속 지목 방지 & 1인 폴백**: `Farthest` 표적이 같은 유저에게 반복 지목되면 다른 유효 대상에게 한 주기 휴식을 분배한다. 생존자가 1명만 남으면 `Farthest`/`RandomSubTarget`은 본인으로 대체하고 협동형은 솔로 변형으로 전환한다.
 
-#### 그럼 보스는 아예 안 걸어가는 게 나을까? (조건부 추격 `Approach` 권장안)
-현행 코드(`MonsterDataSheet.txt` `MoveSpeed = 0`)처럼 보스가 제자리 회전 + 패턴 돌진(`MoveDist`)만 하면, **150스터드 아레나에서 원거리 `Staff`가 45~65스터드 밖에서 어그로를 잡을 때** 근접 패턴이 막히고 돌진만 반복되는 어색함이 생깁니다. 따라서 `Idle`과 패턴 사이에 **조건부 `Approach` 상태**만 얇게 추가하는 것이 가장 자연스럽습니다.
-
-| 타깃 거리 (`d`) | 보스 행동 | 보스 애니메이션 & 피격 상태 |
-|---|---|---|
-| **`d <= 18` studs** (근접권) | 추격 없이 즉시 근접 패턴 또는 **텔레그래프 기본기(`Basic_JabSwipe`, 전조 `0.75s` 짧은 부채꼴)** 시전 | `A02` / 일반 패턴 · **`HyperArmor`** |
-| **`18 < d <= 36` studs** (중거리) | 1순위: 중거리 패턴(`Donut`, `Line`, `Leap`) 사용<br>2순위(쿨다운 시): **`Approach` 추격 이동** (`MoveSpeed = 15~18` studs/s, **최대 `1.8s` 캡**) → `d <= 16` 도달 즉시 기본기(`Basic_JabSwipe`, 전조 `0.75s`) 또는 근접 패턴 시전 | `A01 Boss_Run_Chase` · **`Vulnerable`** *(추격 중에도 헌터가 따라가며 꼬리/다리 타격 가능!)* |
-| **`d > 36` studs** (원거리) | 오래 걷지 않고 즉시 **돌진(`P002`/`A06`) / 큰 점프(`P059`/`A09`) / 원거리 장판(`P015`/`P044`)**으로 갭클로즈 | 원거리/돌진 패턴 · **`HyperArmor`** (도약 체공 시 `Invulnerable`) |
-
-- **장점**: ① 보스가 살아 움직이는 거수처럼 자연스럽게 거리를 좁힘 ② **모든 공격에 0.75s 이상 명확한 장판 전조가 보장**되어 무가드 근접 유저도 억울한 피격 0 ③ 추격 시간이 최대 `1.8s`로 제한되어 150스터드 아레나에서 끝없이 술래잡기하는 현상 원천 차단.
-
----
-
-## 3. 2~4인 어그로 시스템 1차 설계 (`BossAggroRules.luau`)
-
-### 3.1 현행 시스템(`DungeonRuntimeDomain`) 진단
-현재 `threatByUserId[userId] += appliedHpDamage` 후 매 `Idle`마다 `TargetSelectionRules.selectTarget`으로 확률 추첨을 돌립니다. 2~4인 실전에서는 다음 4가지 문제가 발생합니다.
-1. **보스 핑퐁(Whiplash)**: 매 패턴마다 확률로 대상이 튀어 보스가 2초마다 180도 회전 → 대검/해머의 정면 머리 스나이핑 및 꼬리 추적 붕괴.
-2. **무한 누적 스노우볼**: 감쇠(Decay)가 없어 초반 10초 폭딜러가 전투 끝까지 어그로 독점(또는 중도 합류/부활 유저는 어그로 획득 불가).
-3. **원거리(`Staff`) 어그로 불균형**: 원거리 딜러가 어그로를 먹으면 보스가 150스터드 아레나를 횡단하며 추격해 근접 3인이 허공에 질주.
-4. **어그로 불가시성**: 누가 현재 보스의 메인 타깃인지 HUD/월드에 표시되지 않아 전방 부채꼴/돌진 방향 예측 불가.
-
-### 3.2 이중 타깃팅 아키텍처 (MainAggro + Pattern Target Override)
-WildHunter는 **전용 탱커 직업이 없는 4무기 액션 RPG**이므로, "탱커 고정"이 아니라 **"근접 교전 안정성(MainAggro) + 전원 기믹 참여(Pattern Override)"**를 조합합니다.
-
-```mermaid
-flowchart TD
-    H["플레이어 공격 적중 / 근접 유지 / 경직 유발"] --> T["BossAggroRules.addThreat<br/>(무기×부위×액션 보정)"]
-    DT["매 서버 틱 (dt)"] --> D["지수 감쇠 (반감기 12s)<br/>+ 안티 카이팅 고속 감쇠"]
-    T --> E["MainTarget 재평가<br/>(히스테리시스 +20% 근접 / +35% 원거리<br/>+ 최소 3.0s 유지 락)"]
-    D --> E
-    E --> M{"패턴 TargetRule 분기"}
-    M -->|MainAggro| R1["현재 MainTarget<br/>(일반 근접·전방 부채꼴·돌진)"]
-    M -->|Farthest| R2["가장 먼 생존자 (N>=2)<br/>(눈 표식 레이저·저격 분신 유도)"]
-    M -->|RandomSubTarget| R3["비-메인어그로 우선 랜덤 1~K명<br/>(개인 장판·사슬 대상)"]
-    M -->|WeightedRandom| R4["기존 위협+거리 가중 랜덤<br/>(광폭화 돌발 도약)"]
-    M -->|AllInArena| R5["아레나 생존자 전원<br/>(5연속 추적 장판·점프 파동)"]
-```
-
-### 3.3 위협치(Threat) 생성·감쇠·전환 공식 (Pure Luau)
-
-#### (1) 위협치 획득 공식
-$$\Delta \text{Threat} = \text{AppliedDamage} \times M_{\text{weapon}} \times M_{\text{part}} \times M_{\text{action}}$$
-
-| 항목 | 계수 | 설계 의도 |
-|---|---|---|
-| **`M_weapon`** | `Hammer = 1.20`, `Greatsword = 1.15`, `DualBlades = 1.00`, `Staff = 0.85` | 전용 탱커 없이도 근접 중무기(해머/대검)가 자연스럽게 전면을 잡고, 원거리 지팡이가 보스를 외곽으로 끌고 다니는 현상 완화. (지팡이는 `Farthest` 패턴으로 긴장감 유지) |
-| **`M_part`** | `Head = 1.20`, `Body/Leg = 1.00`, `Tail = 0.90` | 정면 머리 공략자는 어그로 우대, 후방 꼬리 공략자는 안전하게 꼬리 파괴 집중 가능. |
-| **`M_action`** | 일반 공격 `1.00`, `Max-Charge` / `Special(Q)` `1.25`, `Stun`/`PartBreak` 발동 시 현재 1위 위협치의 `+15%` 즉시 가산 | 큰 기술/경직을 넣은 플레이어에게 보스가 반응하는 액션감 부여. |
-| **근접 존재감 펄스** | 보스 반경 `22` studs 내 생존자: 초당 `+baseDpsProxy * 0.05` 소량 가산 | 딜이 잠시 끊겼거나 동률일 때 원거리보다 근접 교전자를 우선 유지. |
-| **향후 가드 보너스(예약)** | `GuardBlockThreatBonus`: 가드 성공 시 현재 1위 위협치의 `+12%` (`PerfectGuard` 시 `+25%`) | 추후 특정 무기에 가드가 추가되면 스킬풀한 방어자가 자연스럽게 4인 파티의 어그로를 인계 가능. |
-
-#### (2) 지수 감쇠 (Exponential Decay)
-- 매 스텝 `dt`마다 모든 참가자의 위협치를 감쇠:
-  $$\text{Threat}_u \leftarrow \text{Threat}_u \times e^{-\lambda \cdot dt}, \quad \lambda = \frac{\ln 2}{12} \approx 0.05776 \text{ s}^{-1}$$
-- **반감기 12초**: 최근 10~15초의 전투 기여도가 어그로를 좌우. 초반 폭딜 독점 방지, 중도 합류/부활 유저의 자연스러운 어그로 경쟁 보장.
-
-#### (3) 히스테리시스 & 락 (Anti-Ping-Pong)
-- **최소 유지 시간 (`MainTargetLockSec = 3.0s`)**: `MainTarget`이 생존 중이고 아레나 내부에 있다면 최소 `3.0초` 동안 타깃을 변경하지 않음(패턴 시전 중에는 절대 변경 금지, `Idle` 복귀 시점에만 스왑).
-- **어그로 탈취 임계치 (Hysteresis)**:
-  - 도전자 거리 `<= 30` studs: $\text{Threat}_{\text{challenger}} \ge \text{Threat}_{\text{current}} \times 1.20$ (`+20%`)
-  - 도전자 거리 `> 30` studs (현재 타깃이 `<= 22` studs 근접 중): $\text{Threat}_{\text{challenger}} \ge \text{Threat}_{\text{current}} \times 1.35$ (`+35%`)
-- **안티 카이팅(도주 페널티)**: `MainTarget`이 보스에서 `48` studs 이상 떨어져 `4.0초` 연속 무딜 상태일 경우 해당 유저의 감쇠 속도를 **`2.5배`**로 가속 + 보스가 즉시 원거리 돌진(`Charge`) 또는 어그로 스왑 수행.
-
-#### (4) 예외 상태 처리 & 1인 솔로 호환
-- **즉시 초기화 (`threat[u] = 0`)**: 플레이어 사망(`onPlayerDeath`), 아레나 이탈(`leaveBossZone`), `CarryingCage` 진입, 연결 종료(`leaveFloor`) 시 즉시 `0` 처리 후 차순위 생존자로 재지정.
-- **CC 상태 (`Stunned`/`KnockedDown`/`PartBreak`)**: 위협치 누적·감쇠는 계속 기록하되, 실제 `MainTarget` 전환은 보스가 `Idle`로 기상하는 순간 일괄 반영.
-- **1인 솔로 (`N == 1`)**: 모든 계산을 단축 경로로 통과해 유일한 생존자를 즉시 반환(연산량 0, 행동 100% 일관).
-
-### 3.4 어그로 시각화 & UX 피드백
-1. **월드 표시**: 현재 `MainTarget` 머리 위에 컴팩트한 붉은 표적 아이콘(`BillboardGui`, stud 스케일 `2.2×2.2`) 표시. `Farthest`/`RandomSubTarget` 기믹 락온 시에는 별도의 **노랑/마젠타 눈(Eye) 표식 + 얇은 `Beam` 시선선**을 `telegraphSec` 동안 표시.
-2. **HUD 표시**: 보스 HP 바 우측 하단에 `[TARGET: PlayerName]` 소형 배지 표시(본인이 타깃일 때 붉은 강조 테두리).
-3. **전환 알림**: 내가 새로운 `MainTarget`이 되었을 때 짧은 경고음 + 0.4초 화면 가장자리 미세 비네트 펄스.
+### 3.2 위협치 공식 · 감쇠 · 히스테리시스 (현행 부위 시트 정합)
+- **위협치 생성**:
+  $$\Delta \text{Threat} = \text{AppliedDamage} \times M_{\text{weapon}} \times M_{\text{part}} \times M_{\text{action}}$$
+  - `M_weapon` *(서버 확인 무기 종류 전달)*: `Hammer = 1.20`, `Greatsword = 1.15`, `DualBlades = 1.00`, `Staff = 0.85`
+  - `M_part` *(v2 보완 — 현행 `BossPartDataSheet` 기준)*: 서버가 실제 판별 가능한 부위만 적용 — **`Body/Default = 1.00`, `Tail = 0.90`** *(추후 `Head` 부위 추가 시 `1.20` 확장 가능)*
+  - `M_action`: 일반 `1.00`, `Max-Charge`/`Special(Q)` `1.25`, 스턴·꼬리 절단 보너스(`+15%` of top threat)는 **한 공격에 1회만 지급**(동시 발동 중복 금지).
+  - **근접 존재감 펄스**: `baseDpsProxy`가 층별 기준 DPS로 정의·검증되기 전까지 **기본 OFF (`0`)**로 둔다.
+  - **향후 가드 예약**: `GuardBlockThreatBonus` (`+12%`, `PerfectGuard +25%`).
+- **지수 감쇠**: 반감기 **`12s`** ($\lambda = \ln 2 / 12 \approx 0.05776\text{ s}^{-1}$).
+- **히스테리시스 & 빈 구간 보완**:
+  - `MainTarget` 생존·아레나 내부 시 `Idle`에서만 교체, 최소 잠금 **`3.0s`**.
+  - 도전자 거리 `<= 30` studs: **`1.20x`** / 도전자 `> 30` studs **AND** 현재 주 대상 `<= 22` studs: **`1.35x`** / 그 외(예: 둘 다 `> 22`일 때 원거리 도전자): **`1.20x`**.
+  - **전원 0점 동률**: 현재 `MainTarget` 유지 → 가장 가까운 생존자 → 동일 거리 시 `userId` 오름차순 고정.
+- **안티 카이팅**: 주 대상이 `48+` studs에서 `4.0s` 연속 무딜 시 감쇠 `2.5x` 가속(추격 `3.0s` 타이머와 별도 누적). 단, **강제 피난·감옥·보스 무적 시간은 무딜 누적에서 제외**한다.
 
 ---
 
 ## 4. 구현할 보스 패턴 우선순위 정렬 (전체 67종)
 
-### 4.1 우선순위 평가 기준 (100점 만점)
-| 평가 축 | 배점 | 기준 |
-|---|---|---|
-| **1~4인 호환성** | 25점 | 1인 솔로 완결성 + 2~4인 파티 확장 재미 |
-| **로블록스 구현 적합성 & 재사용성** | 25점 | Pure Luau 수학 판정, 60FPS 모바일 안정성, 15개 층 보스 재사용 가치 |
-| **무가드 적합성 & 가드 확장성** | 20점 | 이동·구르기·점프만으로 완벽 파훼 + 향후 가드 훅 호환 |
-| **아레나 크기(`R=75`) 적합성** | 15점 | 150스터드 밀폐 아레나·`WalkSpeed 16`·`Dodge 15`에 부합 |
-| **전투 재미·장판 연출 임팩트** | 15점 | 참고 영상 4종 수준의 시각 쾌감 + Gymnimals 세계관 결합도 |
+> **범위 재집계 (리뷰 §1 반영)**: 전체 67개 아이온2 레퍼런스 중 §5 16개 보스(Tutorial + B1F~B15F)에 실제 배치된 고유 패턴은 **34종 (`P0 12 + P1 14 + P2 8`)**이다. `P016`은 `P056` 엄폐 검증 후 변형 후보로 보류한다. **구현 우선순위 점수(100점)**와 **플레이 난이도(1~5)**는 별도로 관리한다.
+> *(피격 약어: `Vuln`=일반피격, `HA`=HyperArmor, `SA-Hard`=SuperArmorHard, `Invuln`=완전무적, `Refl`=피해반사, `Groggy`=그로기취약)*
 
----
+### 4.1 우선순위 평가 기준 (100점)
+`1~4인 호환성 (25)` + `로블록스 구현 적합성·재사용성 (25)` + `무가드 적합·가드 확장성 (20)` + `아레나 규격 적합성 (15)` + `전투 재미·연출 임팩트 (15)`
 
-### Tier 1 — P0: 즉시 구현 핵심 기반 (1~12위, 90~98점)
-> **목표**: 보스 전투의 핵심 문법(표준 전조, 안/밖 도넛, 점프 링, 개인 추적 장판, 순차 폭발, 직선 유도, 피자, 회전 브레스)을 공용 엔진화하여 **Tutorial~B15F 전체 보스의 뼈대**를 완성.
-> *(피격 표기 약어: `Vuln`=일반피격, `HA`=HyperArmor, `SA-Hard`=SuperArmorHard, `Invuln`=완전무적, `Refl`=피해반사, `Groggy`=그로기취약)*
+### Tier 1 — P0: 즉시 구현 핵심 기반 (1~12위, 90~98점 · 12종 전원 배치)
 
-| 순위 | ID | 패턴명 | 1~4인 / 방어 태그 | 점수 | 보스 애니메이션 (`시전 → 차징 → 발동`) | 보스 피격 상태 (`시전/차징/발동/후딜`) | WildHunter 적용 & 구현 포인트 |
+| 순위 | ID | 패턴명 | 1~4인 / 방어 태그 | 점수 | 보스 애니메이션 (`시전 → 차징 → 발동`) | 보스 피격 (`시전/차징/발동/후딜`) | v2 보완 적용 포인트 |
 |---:|---|---|---|---:|---|---|---|
-| **1** | `P065` | 명확한 시전 CC 연계 (표준 전조 + 기본기) | `MainAggro` · `Unblockable` | **98** | `[A02/A03]` 팔/주먹 뒤로 젖힘 → 기운 응축 정지(1.0~1.8s) → 전방 강타/에너지 포 | `HA / HA / HA / Vuln` | 모바일/PC 공통 `1.0~1.8s` 전조 규격 + 기절/넉다운 CC 표준화. `Approach` 후 연계하는 기본기(`0.75s`) 포함. |
-| **2** | `P001` | 십자 공격 / 근거리 후 도넛 | 1~4P 공용 · `Unblockable` | **97** | `[A03→A04]` 양손 들어올림 → 가슴 앞 응축 → 1타 내부 강타 직후 2타 꼬리 360° 외곽 휩쓸기 | `HA / HA / HA / Vuln` | 참고영상 1·4 대표. `Circle(r=22)` → `Donut(20~56)` 2단계 + `Cross` 변형. 꼬리 파괴 시 2타 범위 축소. |
-| **3** | `P010` | 보라색 링 (1단·2단 발구르기) | `AllInArena` · `Jump` | **96** | `[A05]` 왼발(1단)/오른발(2단) 높게 듦 → 발바닥 보라 기운 집중 → 지면 1회 또는 2연속 강타 | `HA / HA / HA / Vuln` | 참고영상 3 보라 링. `ExpandingJumpRing` 1호. 2단 발구르기 시 2타 직후 긴 후딜(`1.5s`). |
-| **4** | `P015` | 5연속 개인 장판 | `AllInArena` · `Unblockable` | **95** | `[A07]` 상체 젖혀 하늘 포효 → 양팔 벌려 포효 유지(채널링) → 5회 낙하 종료 후 기상 | `HA / HA / Vuln / Vuln` | 발밑 `0.9s` 간격 4~5회 연속 `Circle(r=9)`. 채널링 중 근접 헌터는 보스 본체 프리딜 가능(발밑 장판만 외곽 유도). |
-| **5** | `P036` | 3단계 기억력 순차 장판 (1→2→3) | 1~4P 공용 · `Unblockable` | **94** | `[A12]` 지면 3회 리듬 타격(1-2-3 예고) → 웅크려 에너지 증폭 → 양팔 펼치며 순차 기폭 | `HA / HA / HA / Vuln` | 1→2→3 점등 후 순차 폭발. 1번 폭발 직후 안으로 진입해 딜 연결 가능. |
-| **6** | `P002` | 눈 표식 직선 레이저/돌진 유도 | `Farthest`(`N>=2`) · `Unblockable` | **93** | `[A06/A08]` 대상 향해 눈 점등·웅크림 → 붉은 기운/빔 조준 유지 → 고속 직선 돌진/브레스 발사 | `HA / HA / HA / Vuln` | 참고영상 4. 머리 위 눈 표식 + `Line(68×12)`. 발사 후 긴 후딜(`1.6s`)로 측면 반격 기회. |
-| **7** | `P041` | 양손 내려찍기 & 주기적 3연속 폭발 | `All`+`Main` · `Unblockable` | **92** | `[A03]` 양주먹 교대 들어올림 → 리듬 예열 → 1.3s 간격 쿵-쿵-쿵 3연타 강타 | `HA / HA / HA / Vuln` | Tutorial `Buff Chick` 및 초반 보스 리듬 회피 학습용. 3타 직후 숨 고르기 후딜(`1.8s`). |
-| **8** | `P045` | 광역 장판 생성 내려찍기 (잔류) | `MainAggro` · **`Blockable`** | **92** | `[A03]` 양손 높게 치켜듦 → 주황 오라 집중 → 전방/주변 내려찍기(`6s` 잔류 장판 생성) | `HA / HA / HA / Vuln` | **가드 훅 1호**. 현재는 측면/저스트 회피, 향후 가드 시 피해 경감+어그로 보너스. |
-| **9** | `P030` | 피자 장판 & 그로기 파훼 | 1~4P 공용 · `Unblockable` | **91** | `[A08]` 중앙에서 양팔 벌림 → 몸 주위 피자 장판 충전 유지(`3.5s`) → 광역 폭발 (파훼 시 다운) | `HA / Groggy / SA-Hard / Vuln` | 참고영상 4 피자 안전칸. **차징 중 `GroggyExpose`(`1.25x` 피해 + 스턴 `1.5x`)** — 안전 칸에서 집중 타격 시 강제 스턴! |
-| **10** | `P047` | 출렁이는 파도(줄넘기) + HP 구간 그로기 | `AllInArena` · `Jump` | **91** | `[A05→A07]` HP 70%/35% 도달 시 포효 → 연속 발구르기 차징(`3파동`) → 파훼 시 대경직 | `SA-Hard / Groggy / SA-Hard / Vuln` | 페이즈 전환 표준 모델. 3파동을 점프로 넘으며 공격해 그로기 게이지 파괴 시 대형 딜타임 오픈. |
-| **11** | `P055` | 별 모양 교차 직선 & 팽이 회전 추적 | `Main`/`Weighted` · `Unblockable` | **90** | `[A10]` 몸 감기 예열 → 붉은 가루 분산 차징 → 고속 회전하며 타깃 `4s` 추격 + 별 직선 폭발 | `HA / HA / SA-Hard / Vuln` | 참고영상 3 교차 직선(`Star`) + 팽이 추격. 회전 종료 후 보스 어지러움 모션(`1.6s` `Vuln`). |
-| **12** | `P023` | 돌진 연계 & 360° 회전 브레스 | `MainAggro` · `Blockable`+`Unblock` | **90** | `[A06→A08]` 낮게 웅크려 돌진 → 숨 크게 들이마심(입 앞 발광) → 시계/반시계 360° 브레스 회전 | `HA / HA / SA-Hard / Vuln` | 돌진은 `Blockable`, 회전 브레스는 보스에 바짝 붙어 함께 돌며 타격 가능(`SA-Hard`로 회전 중 캔슬 방지). |
+| **1** | `P065` | 명확한 시전 CC 연계 (표준 기본기) | `MainAggro` · `Unblockable` | **98** | `[A02/A03]` 팔 젖힘 → 응축(1.0~1.8s) → 전방 강타 | `HA / HA / HA / Vuln` | 전 보스 공통 기본기. 일반 후딜(`0.8~1.6s`) 기준. |
+| **2** | `P001` | 십자 공격 / 근거리 후 도넛 | `AllInArena` · `Unblockable` | **97** | `[A03→A04]` 양손 강타 → 꼬리 회전 휩쓸기 | `HA / HA / HA / Vuln` | 1타 `1.10s` → 2타 예고 `1.95s` → 2타 폭발 `2.95s`(`r=21` 겹침 제거). 꼬리 절단 시 2타 생략+옆구리 노출. |
+| **3** | `P010` | 보라색 링 (1단·2단 발구르기) | `AllInArena` · `Jump` | **96** | `[A05]` 왼발(1단)/오른발(2단) 들기 → 보라 응축 → 강타 | `HA / HA / HA / Vuln` | 구간 통과(`Swept`)+발 높이 판정. 점프 전 공격 멈춤 틈 부여. |
+| **4** | `P015` | 5연속 개인 장판 | `AllInArena` · `Unblockable` | **95** | `[A07]` 하늘 포효 → 채널링 유지 → 기상 | `HA / HA / Vuln / Vuln` | 유예 `1.1s` / 간격 `0.9s` 분리. 첫 회 2발→최대 5발. 동시 틱 1회 병합. |
+| **5** | `P036` | 3단계 기억력 순차 장판 (1→2→3) | `AllInArena` · `Unblockable` | **94** | `[A12]` 지면 3회 리듬 타격 → 응축 → 순차 기폭 | `HA / HA / HA / Vuln` | `A12` 단일 확정. 숫자 `1·2·3` 표기, 1번 자리를 파동으로 덮지 않음. |
+| **6** | `P002` | 눈 표식 직선 레이저/돌진 유도 | `Farthest`(`N>=2`) · `Unblockable` | **93** | `[A06/A08]` 눈·발사선 선회 → 확정 고정(`0.80s+`) → 발사 | `HA / HA / HA / Vuln` | 조준선·확정선 분리, `MainTarget`과 별도 표적 유지, 사망 시 확정선 튐 방지. |
+| **7** | `P041` | 양손 내려찍기 & 3연속 폭발 | `All`+`Main` · `Unblockable` | **92** | `[A03]` 양주먹 교대 → 리듬 3연타 (마지막만 다운) | `HA / HA / HA / Vuln` | 광폭 보정 후에도 **실제 간격 `>= 1.30s`** 강제. 시전 중 광폭 박자 유지. |
+| **8** | `P045` | 광역 장판 생성 내려찍기 (잔류) | `MainAggro` · **`Blockable`** | **92** | `[A03]` 양손 치켜듦 → 주황 오라 → 내려찍기 | `HA / HA / HA / Vuln` | 튜토리얼 첫 찍기는 잔류·다운 제외. **가드 훅 1호**. |
+| **9** | `P030` | 피자 장판 & 그로기 파훼 | `AllInArena` · `Unblockable` | **91** | `[A08]` 중앙 양팔 전개 → 피자 충전 → 폭발(파훼 시 다운) | `HA / Groggy / SA-Hard / Vuln` | 안전 칸을 머리/꼬리에 연결. 파훼 시 폭발 취소 + `2.8~3.2s` 대검 풀차지 기회. |
+| **10** | `P047` | 출렁이는 파도(줄넘기) + HP 그로기 | `AllInArena` · `Jump` | **91** | `[A05→A07]` HP 70%(1파동)/35%(3파동) → 착지 뒤 그로기 | `SA-Hard / Groggy / SA-Hard / Vuln` | **마지막 착지 뒤** 그로기 개방(`syncJumpLock` 충돌 해소). 동시 돌파 시 낮은 1개만 예약. |
+| **11** | `P055` | 별 모양 교차 직선 & 팽이 회전 | `Main`/`Weighted` · `Unblockable` | **90** | `[A10]` 전신 회전 예열 → 팽이 추격 + 별 폭발 → 어지러움 | `HA / HA / SA-Hard / Vuln` | `A10` 단일 확정. 기둥 충돌(`P058`) 성공 시 회전 지연. |
+| **12** | `P023` | 돌진 연계 & 360° 회전 브레스 | `MainAggro` · `Blockable`+`Unblock` | **90** | `[A06→A08]` 짧은 돌진 → 앞발 방향 예고 → 360° 브레스 | `HA / HA / SA-Hard / Vuln` | 2단계 행 분리. `반경×각속도 < 16` 준수, 벽 등짐 방지, 회전 중 재조준 금지. |
 
----
+### Tier 2 — P1: 핵심 시그니처 & 판단형 기믹 (13~27위, 80~89점 · 14종 배치, `P016` 후보)
 
-### Tier 2 — P1: 핵심 시그니처 & 판단형 기믹 (13~27위, 80~89점)
-> **목표**: 단순 장판 회피를 넘어 **안전지대 판별, 엄폐, 딜컷, 시선, 타수 토템, 오브젝트 역이용**을 도입해 층별 보스 개성을 확립.
-
-| 순위 | ID | 패턴명 | 1~4인 / 방어 태그 | 점수 | 보스 애니메이션 (`시전 → 차징 → 발동`) | 보스 피격 상태 (`시전/차징/발동/후딜`) | WildHunter 적용 & 구현 포인트 |
+| 순위 | ID | 패턴명 | 1~4인 / 방어·속성 | 점수 | 보스 애니메이션 (`시전 → 차징 → 발동`) | 보스 피격 (`시전/차징/발동/후딜`) | v2 보완 적용 포인트 |
 |---:|---|---|---|---:|---|---|---|
-| **13** | `P038` | 빨강3+파랑1 구슬 안전지대 & 왕복 레이저 | 1~4P · `Safe`+`Unblockable` | **89** | `[A08]` 4방향 구슬 전개 포즈 → 에너지 집중(안전 구슬 쪽 시안 발광) → 3방향 광역 + 왕복 브레스 | `HA / HA / SA-Hard / Vuln` | 파랑 구슬 쪽 `90°` 안전 부채꼴에서 보스 옆구리 프리딜 가능. |
-| **14** | `P042` | 퍼센트 도트 개인 장판(외곽 빼기) & 집결/산개 | `RandomSub(2)` · `Unblockable` | **88** | `[A07]` 주먹 가슴 치기 → 대상 머리 위 독/용암 표식 유지 → 장판 낙하 후 중앙 포효 | `HA / HA / HA / Vuln` | 잔류 도트 장판(`12s`)을 `r=55` 외곽에 빼고 복귀. |
-| **15** | `P056` | 격노의 파동 (4방향 돌 엄폐) & 50% 그로기 | 1~4P · `Safe/Gimmick` | **88** | `[A12→A07]` 바닥 강타(4방향 돌 소환) → 가슴 부풀리며 `4.5s` 극대 차징 → 전장 충격파 발산 | `SA-Hard / Groggy / SA-Hard / Vuln` | 돌 뒤 `Raycast` 엄폐로 생존. 50% 그로기 타임어택 구간은 `GroggyExpose` 적용. |
-| **16** | `P046` | 하얀 피해 반사 보호막 (딜컷) | 1~4P · `Safe/Gimmick` | **87** | `[A11]` 양팔 교차 보디빌더 포즈 → 백색 반사 오라 `4s` 유지 → 포즈 해제(오라 소멸) | `HA / Refl / Refl / Vuln` | **차징·발동 구간 `Reflect`**: 공격 시 반사 피해+튕김 SFX. 해제 직후 `1.2s` `Vuln`. |
-| **17** | `P059` | 큰 점프(안→밖 도넛) & 3연속 엇박 찍기 | `MainAggro` · `Unblockable` | **87** | `[A09→A03]` 무릎 굽혀 도약 → **공중 체공(`0.8s`)** → 착지 내부→외곽 2차 폭발 + 3연속 엇박 찍기 | `HA / Invuln(체공) / HA / Vuln` | 참고영상 1 핵심. **공중 체공 `0.8s` 동안만 `Invulnerable`**, 착지 즉시 `HA` 복귀. |
-| **18** | `P062` | 지킬 돌진 & V자 안전지대 유도 | `MainAggro` · `Unblockable` | **86** | `[A06→A02]` 정면 1타 돌진 → 타깃 위치 재조준 정지(`0.9s`) → 양옆 V자 제외 2타 광역 베기 | `HA / HA / HA / Vuln` | 1타 후 사선 이동으로 2타 시안 V자 안전지대를 직접 설계. |
-| **19** | `P032` | 부메랑 방사 및 직선 회수 | 1~4P · `Unblockable` | **86** | `[A10]` 양팔 덤벨/가시 6~8방향 투척 → 팔 벌려 회수 대기(`2.0s`) → 양손 끌어당겨 직선 회수 | `HA / Vuln / HA / Vuln` | **회수 대기 `2.0s` 동안 보스 본체는 `Vulnerable`** — 투사체 궤도만 피하면 큰 딜 찬스! |
-| **20** | `P025` | 혹한의 분노 (외곽 축소 타임어택, HP 20%) | 1~4P · `Unblockable` | **85** | `[A07]` HP 20% 도달 시 광폭 포효 → 외곽 링 `r=75→38` 축소 개시 → 일반 패턴 가속 연동 | `SA-Hard / (상시전투) / - / -` | 광폭 포효 `1.8s`만 `SA-Hard`, 이후 축소 링이 환경 해저드로 유지되며 보스는 정상 피격 전투. |
-| **21** | `P048` | 점프 동기화 충격파 & 대사 반사 | `AllInArena` · `Jump`+`Gimmick` | **85** | `[A05/A11]` 말풍선 경고 + 도약 준비 → 반사 대사 시 `A11` 유지 / 점프 시 제자리 큰 점프 착지 | `HA / Refl(대사시)orHA / HA / Vuln` | Gymnimals 수다쟁이 대사 UI 연동. 반사 대사 구간만 `Reflect`, 점프 구간은 착지 후 `Vuln`. |
-| **22** | `P034` | 흰색 창 파괴 (타수 기믹) | 1~4P (`6*N`타) · `Gimmick` | **84** | `[A12]` 지면 강타로 창 4개 소환 → 보호 결계 유지(`6s`) → 미파괴 시 광역 / 파괴 시 다운 | `SA-Hard / Invuln(결계) / SA-Hard / Stun` | 백색 창 파괴 전까지 보스 본체 `Invulnerable`(고정 피해 1 토템에 화력 집중 유도). 파괴 성공 시 보스 즉시 `Stunned`! |
-| **23** | `P058` | 추적 칼날 기둥 충돌 파괴 | `RandomSub(2)` · `Unblockable` | **84** | `[A12]` 회전 칼날/덤벨 투척 소환 → 일반 전투 병행 → 기둥 충돌 성공 시 보스 방어 약화 | `HA / (독립해저드) / - / -` | 소환 모션(`1.2s`) 후 보스는 일반 패턴 병행. 추적체 기둥 충돌 시 보스에 `5s` 받는 피해 `+20%` 디버프! |
-| **24** | `P044` | 최원거리 분신/저격 유도 | `Farthest` · `Unblockable` | **83** | `[A12]` 최원거리 타깃 손가락질 → 분신 에너지체 생성·차징 → 분신 강타 폭발 | `HA / HA / HA / Vuln` | 보스 본체는 근접 딜러와 계속 교전 가능(피격 정상), 최원거리(`Staff`)만 분신 유도 대응. |
-| **25** | `P054` | 기암 감옥 (약점 벽 파괴 탈출) | `RandomSub(1)` · `Gimmick` | **82** | `[A12→A03]` 중앙 흡인 포효 → 대상 주위 돌감옥 생성 + 광역 차징(`4.0s`) → 감옥 내부 폭파 | `SA-Hard / SA-Hard / SA-Hard / Vuln` | 약점 벽 파괴 후 탈출하면 보스 후딜(`1.8s` `Vuln`) 반격 가능. |
-| **26** | `P008` | 빨강/파랑 구슬 시선 기믹 | `AllInArena` · `Gimmick` | **81** | `[A07]` 머리 위 거대 눈/구슬 점등 → 적/청 색 전환 차징(`2.0s`) → 섬광 파동 발사 | `HA / SA-Hard / SA-Hard / Vuln` | 빨강(응시)/파랑(뒤돌기) `LookVector` 내적 판정. 시선 기믹 중 보스 타격은 가능(`SA-Hard`). |
-| **27** | `P016` | 바위 파괴 및 최종 엄폐 | 1~4P · `Safe/Gimmick` | **80** | `[A12→A07]` 다수 바위 소환 → 극대 포효 차징(`5.5s`) → 전장 전멸 파동 발산 | `SA-Hard / Invuln(차징) / SA-Hard / Vuln` | 차징 중 보스 `Invulnerable`로 지정해 플레이어가 본체 딜 대신 가짜 바위 파괴→안전 바위 엄폐에 집중하게 유도. |
+| **13** | `P038` | 빨강3+파랑1 구슬 안전지대 & 왕복 레이저 | `All` · `SafeArea`+`Unblock` | **89** | `[A08]` 4구슬 전개 → 시안 안전각 표시 → 왕복 빔 | `HA / HA / SA-Hard / Vuln` | 안전 구슬 도착 직후 빔 덮침 방지(종료선 표시). |
+| **14** | `P042` | 퍼센트 도트 개인 장판(외곽 빼기) | `RandomSub(2)` · `Unblockable` | **88** | `[A07]` 표식 부여 → 외곽 낙하(잔류 `12s`) → 복귀 | `HA / HA / HA / Vuln` | 주기 틱(`Periodic`) 분리. 독 위 유일 해독 꽃 스폰 금지. |
+| **15** | `P056` | 격노의 파동 (4방향 돌 엄폐) & 50% 그로기 | `All` · `SafeArea`+`Gimmick` | **88** | `[A12→A07]` 돌 소환 → `4.5s` 차징 → 파동 (그로기 별도) | `SA-Hard / SA-Hard / SA-Hard / Groggy` | 엄폐 중 타격 강제 금지, 파동 뒤 50% 그로기 별도 개방. 우회 거리 검증. |
+| **16** | `P046` | 하얀 피해 반사 보호막 (딜컷) | `All` · `Gimmick` | **87** | `[A11]` 반사 포즈 → 백색 막 `4s` 유지 → 해제 | `HA / Refl / Refl / Vuln` | 예고 전 시작된 다단기 제외, `attackSerial`당 1회 반사. 해제 후 지상 반격 보장. |
+| **17** | `P059` | 큰 점프(안→밖 도넛) & 3연속 엇박 | `MainAggro` · `Unblockable` | **87** | `[A09→A03]` 도약 → 공중 체공(`0.8s`) → 착지 도넛+엇박 | `HA / Invuln(체공) / HA / Vuln` | 반사(`P046`) 직후 연속 시전 금지(관전 시간 방지). |
+| **18** | `P062` | 지킬 돌진 & V자 안전지대 유도 | `MainAggro` · `Unblockable` | **86** | `[A06→A02]` 1타 돌진 → 사선 재조준 → V자 제외 2타 | `HA / HA / HA / Vuln` | 벽 바깥을 가리키는 안전각은 자동 재추첨. |
+| **19** | `P032` | 부메랑 방사 및 직선 회수 | `All` · `Unblockable` | **86** | `[A10]` 덤벨 투척 → 회수 대기(`2.0s`) → 직선 회수 | `HA / Vuln / HA / Vuln` | 사슬 산개 시 모든 퇴로 차단 금지. 대기 중 본체 `Vuln`. |
+| **20** | `P025` | 혹한의 분노 (외곽 축소, HP 20%) | `All` · `Unblockable` | **85** | `[A07]` 광폭 포효 → 외곽 축소 개시 → 돌진 거리 단축 | `SA-Hard / (환경유지) / - / -` | B14F 몸집 `1.5x` 고려해 축소 후 중앙 확보+돌진 거리 축소. |
+| **21** | `P048` | 점프 동기화 충격파 & 대사 반사 | `All` · `Jump`+`Gimmick` | **85** | `[A05/A11]` 말풍선 예고 → 동시 점프 (반사는 재도전용) | `HA / HA(반사시Refl) / HA / Vuln` | B6F 첫 배치에서는 점프 변형만 사용, 반사는 B8F 학습 뒤 재도전용. |
+| **22** | `P034` | 흰색 창 파괴 (타수 기믹) | `All` (`6*N` 전체) · `Gimmick` | **84** | `[A12]` 창 소환 → 결계 유지(`6s`) → 파괴 시 다운 | `SA-Hard / Invuln / SA-Hard / Stun` | **`6*N`을 전체 요구량으로 정의**(인원당 창 1개, 무기별 강타 기여 보정). |
+| **23** | `P058` | 추적 칼날/덤벨 기둥 충돌 파괴 | `RandomSub(2)` · `Unblockable` | **84** | `[A12]` 추적 덤벨 투척 → 일반 전투 병행 | `HA / (독립해저드) / - / -` | 추적체와 보스가 동일인 동시 압박 금지. 충돌 성공 시 약화 `5s` 보장. |
+| **24** | `P044` | 최원거리 분신/저격 유도 | `Farthest` · `Unblockable` | **83** | `[A12]` 최원거리 지목 → 분신 강타 | `HA / HA / HA / Vuln` | 감옥(`P054`)에 갇힌 유저는 저격 제외. 솔로는 분신 소멸 후 감옥 진입. |
+| **25** | `P054` | 기암 감옥 (약점 벽 파괴 탈출) | `RandomSub(1)` · `Gimmick` | **82** | `[A12→A03]` 돌감옥 생성 → `4.0s` 차징 → 폭파 | `SA-Hard / SA-Hard / SA-Hard / Vuln` | 솔로도 약점 벽에 Soft-Aim 부착. 파괴 시 보스가 출구 쪽으로 고개 숙임. |
+| **26** | `P008` | 빨강/파랑 구슬 시선 기믹 | `All` · `Gimmick` | **81** | `[A07]` 눈/구슬 점등 → 색 예고(`2.0s`) → 섬광 | `HA / SA-Hard / SA-Hard / Vuln` | 캐릭터/카메라 기준을 몸 위 방향 아이콘으로 예고. 자동 조준이 뒤돌기 취소 시 보류. |
+| **27** | `P016` | 바위 파괴 및 최종 엄폐 *(변형 후보)* | `All` · `SafeArea`+`Gimmick` | **80** | `[A12→A07]` 가짜·안전 바위 소환 → 차징 → 파동 | `SA-Hard / Invuln / SA-Hard / Vuln` | **§5 기본 34종 제외 — `P056` 검증 후 고난도 변형 후보**. |
 
----
+### Tier 3 — P2: 중후반 층 특화 & 2~4인 협동 확장 (28~46위, 68~79점 · 8종 배치)
+*(배치된 8종에 ★ 표시: `P006, P014, P022, P028, P031, P035, P051, P061`)*
 
-### Tier 3 — P2: 중후반 층 특화 & 2~4인 협동 확장 (28~46위, 68~79점)
-> **목표**: B7F~B15F 고층 던전, 바이옴 전용 환경 기믹(늪지/설원), 2~4인 파티 협동 손맛, 그리고 추후 가드 무기 핵심 시너지 패턴.
-
-| 순위 | ID | 패턴명 | 1~4인 / 방어 태그 | 점수 | 보스 애니메이션 (`시전 → 차징 → 발동`) | 보스 피격 상태 (`시전/차징/발동/후딜`) | WildHunter 적용 & 구현 포인트 |
+| 순위 | ID | 패턴명 | 1~4인 / 방어·속성 | 점수 | 보스 애니메이션 (`시전 → 차징 → 발동`) | 보스 피격 (`시전/차징/발동/후딜`) | v2 보완 적용 포인트 |
 |---:|---|---|---|---:|---|---|---|
-| **28** | `P006` | 날아찍기 후 줄넘기 파동 | `Main`→`All` · **`Blockable`**+`Jump` | **79** | `[A09→A05]` 눈 표식 도약 → **공중 체공(`0.7s`)** → 내려찍기 직후 줄넘기 파동 방출 | `HA / Invuln(체공) / HA / Vuln` | **추후 가드 시너지 대표 패턴**: 가드 성공 시 후속 파동 캔슬 + 보스 즉시 `Stunned`! |
-| **29** | `P014` | 전멸 브레스 & 타이머 무적 돔 | `AllInArena` · `Safe/Gimmick` | **78** | `[A08]` 중앙 이동 후 상체 젖힘 → `4.5s` 초대형 브레스 차징 → 전장 브레스 발사 | `SA-Hard / Invuln / SA-Hard / Vuln` | 시안색 피난 돔 타이머 진입에 집중하도록 차징 중 보스 `Invulnerable`, 발사 후 긴 탈진 후딜(`2.2s`). |
-| **30** | `P061` | 이동형 안전 원 + 분신 엇박자 | `AllInArena` · `Safe`+`Unblock` | **78** | `[A07→A02]` 결계 전개 포효 → 분신 2체 소환(본체 안전 원 추격) → 본체+분신 엇박 베기 | `SA-Hard / HA / HA / Vuln` | 참고영상 1 최종 페이즈. 본체는 안전 원 근처에서 계속 피격 가능. |
-| **31** | `P060` | 보라 무기 안전지대 & 회전 낫 자폭 유도 | 1~4P · `Safe`+유도 | **77** | `[A12]` 거대 무기 3개 투하 + 회전 낫 2개 소환 → 전장 폭발 차징 → 폭발 후 낫 자폭 대기 | `SA-Hard / SA-Hard / SA-Hard / Vuln` | 낫 2개 상호 충돌 자폭 성공 시 보스 `Flinch` + 방어 약화. |
-| **32** | `P053` | 전염성 속박 & 솟구치는 가시 (3회 점프) | `RandomSub`+`All` · `Jump` | **77** | `[A12→A05]` 속박 구슬 투척 → 연속 3회 발구르기(`0.9s` 리듬) → 3타 후 기상 | `HA / HA / HA / Vuln` | 전염 속박은 산개, 가시 파동은 3연속 점프 회피. |
-| **33** | `P043` | 시드는 꽃 (2단계 변화 장판 청소) | `AllInArena` · **`Blockable`** | **76** | `[A12]` 지면 포자 살포 → 독립 잔류 해저드(`8s` 후 시듦) → 일반 전투 병행 | `HA / (독립해저드) / - / -` | 시든 꽃을 구르기 `i-frame`(추후 가드)으로 일괄 청소. |
-| **34** | `P009` | 낫 방해 + 외곽 영혼석 무적 | 1~4P · `Safe/Gimmick` | **76** | `[A12→A07]` 방해 낫+외곽 영혼석 소환 → `5.0s` 전멸기 극대 차징 → 전장 폭발 | `SA-Hard / Invuln / SA-Hard / Vuln` | 차징 중 보스 `Invulnerable` → 외곽 영혼석 파괴(`4s` 파티 무적) 강제 유도. |
-| **35** | `P028` | 사슬 연결 (유저↔유저 / 보스↔유저) | `N>=2` 유저 / `N=1` 보스 · `Gimmick` | **75** | `[A07]` 양팔 펼쳐 `Beam` 사슬 사출 → `4.5s` 연결 유지(일반 패턴 병행) → 미해제 시 폭발 | `HA / HA / HA / Vuln` | **2~4P 협동 1순위**. 빨강(유저간 `28+` studs 끊기) / 파랑(보스 `14` studs 밀착). |
-| **36** | `P031` | 유도 부메랑 교차 충돌 파괴 | `N>=2` 교차 / `N=1` 본체 · `Unblock` | **75** | `[A10]` 양손 부메랑 투척 → 추적 유지(일반 패턴 병행) → 교차/본체 충돌 시 폭발 | `HA / (독립해저드) / - / -` | 1P 시 보스 본체에 맞히면 보스 즉시 `Flinch`! |
-| **37** | `P051` | 해독 꽃 파괴 → 정화 장판 & 4연속 무빙 | `AllInArena` · `Gimmick` | **74** | `[A12→A03]` 독안개 살포 + 해독 꽃 소환 → 시계방향 4연속 부채꼴 내려찍기 | `HA / HA / HA / Vuln` | Zone 2 (`B4F~B6F`) 특화. 해독 꽃 파괴 후 정화 링 안에서 4연속 회피. |
-| **38** | `P018` | 색상 일치 웅덩이 밟기 | `AllInArena` · `Gimmick` | **74** | `[A07]` 독/화상 포효(색상 디버프 부여) → 2색 웅덩이 생성 → 일반 패턴 병행 | `HA / (독립해저드) / - / -` | 자기 디버프 색 웅덩이 밟아 해독. |
-| **39** | `P064` | 단계별 장판 속도·상태이상 스케일링 | 1~4P · 시스템 계수 | **73** | (전 클립 공용: `Track:AdjustSpeed(enrageSpeedMult)`) | (각 패턴 피격 상태 상속) | 층/광폭화 단계별 애니메이션·전조 속도 계수(`1.0~1.25x`) 통합. |
-| **40** | `P039` | 중앙 흡인 + 분신(영혼) 터치 해제 | `AllInArena` · `Gimmick` | **72** | `[A07]` 양팔 모아 중앙으로 흡인(영혼 분리) → `1.2s` 뒤 근거리 폭발 → 일반 패턴 | `SA-Hard / SA-Hard / HA / Vuln` | 흡인 직후 자기 영혼 구슬 터치 시 디버프 해제 + 공격력 버프. |
-| **41** | `P035` | 유도 광선 & 줄넘기 파동 동시 시전 | `Farthest`+`All` · `Jump`+`Unblock` | **72** | `[A08+A05]` `Farthest` 빔 조준 유지 + 동시 발구르기 2회 → 빔 발사 종료 | `SA-Hard / SA-Hard / SA-Hard / Vuln` | B12F~B15F 최종전 HP 30% 클라이맥스. 종료 후 `2.0s` 탈진 `Vuln`. |
-| **42** | `P022` | 체온 저하 & 빙결 환경 기믹 (화로) | `AllInArena` · `Gimmick` | **71** | `[A07]` 설원 한기 파동(상시 환경 Attribute + 주기적 한기 폭발) | `HA / (환경기믹) / - / -` | Zone 5 (`B13F~B15F`) 전용. 아레나 화로 주변 시안 온기 링에서 체온 회복. |
-| **43** | `P037` | 물방울(버블) 감금 & 점프 구출 | `N>=2` 동료 / `N=1` 연타 · `Gimmick` | **70** | `[A12]` 대상 향해 거품 탄 발사 → 적중 시 공중 버블 감금 → 일반 패턴 병행 | `HA / HA / HA / Vuln` | 2~4P에서 아군이 점프로 버블 터치해 구출. |
-| **44** | `P066` | 오픈월드 광역 장판·전방 돌진·브레스 | 1~4P · `Blockable` | **69** | `[A03/A06/A08]` 기본 3종 세트 (`P001`, `P023`, `P045`에 통합) | `HA / HA / HA / Vuln` | 기본형 풀. |
-| **45** | `P005` | 전장 4분할 & 레이저 잡몹 관통 처치 | `N>=1` · `Unblockable` | **68** | `[A12→A08]` 4분할 장벽+쫄 소환 → 대상 락온 직선 레이저 차징 → 관통 발사 | `SA-Hard / SA-Hard / SA-Hard / Vuln` | 참고영상 4 핵심. 보스 직선 레이저로 단단한 쫄 관통 처치. |
-| **46** | `P063` | 무적 페이즈 & 3방향 눈동자 시선 파훼 | `AllInArena` · `Gimmick` | **68** | `[A11]` 중앙 공중 부양·무적 결계 → 3방향 눈동자 순차 소환(`1.8s` 여유) → 종료 착지 | `Invuln / Invuln / Invuln / Vuln` | HP 70%/30% 무적 미니게임 페이즈(완벽 파훼 시 착지 후 `3.0s` `GroggyExpose` 보상). |
+| **28** | `P006`★ | 날아찍기 후 줄넘기 파동 | `Main`→`All` · **`Blockable`**+`Jump` | **79** | `[A09→A05]` 도약 → 체공(`0.7s`) → 착지 후 파동 | `HA / Invuln(체공) / HA / Vuln` | 2단계 행 분리. 착지 구르기(`0.45s`)+이륙 여유 확보. 추후 가드 시 파동 캔슬. |
+| **29** | `P014`★ | 전멸 브레스 & 타이머 무적 돔 | `All` · `SafeArea`+`Gimmick` | **78** | `[A08]` 중앙 이동 → `4.5s` 차징 → 전장 브레스 | `SA-Hard / Invuln / SA-Hard / Vuln` | 창(`P034`)과 연속 무적 금지(일반 교전 삽입). 우회 도달 거리 검증. |
+| **30** | `P061`★ | 이동형 안전 원 + 분신 엇박자 | `All` · `SafeArea`+`Unblock` | **78** | `[A07→A02]` 결계 포효 → 본체+분신 엇박 베기 | `SA-Hard / HA / HA / Vuln` | B15F 포메라니안: 꼬리·발자국으로 본체 구분, 꼬리 절단 시 분신 수 감소. |
+| **31** | `P060` | 보라 무기 안전지대 & 회전 낫 자폭 | `All` · `SafeArea`+유도 | **77** | `[A12]` 무기 3+낫 2 소환 → 폭발 차징 | `SA-Hard / SA-Hard / SA-Hard / Vuln` | 후반 확장 후보. |
+| **32** | `P053` | 전염성 속박 & 솟구치는 가시 (3회 점프) | `RandomSub`+`All` · `Jump` | **77** | `[A12→A05]` 속박 투척 → 3회 발구르기 | `HA / HA / HA / Vuln` | 후반 확장 후보. |
+| **33** | `P043` | 시드는 꽃 (2단계 변화 장판 청소) | `All` · **`Blockable`** | **76** | `[A12]` 포자 살포 → `8s` 후 시듦 | `HA / (독립해저드) / - / -` | 후반 확장 후보. |
+| **34** | `P009` | 낫 방해 + 외곽 영혼석 무적 | `All` · `SafeArea`+`Gimmick` | **76** | `[A12→A07]` 영혼석 소환 → `5.0s` 차징 → 폭발 | `SA-Hard / Invuln / SA-Hard / Vuln` | 후반 확장 후보. |
+| **35** | `P028`★ | 사슬 연결 (유저↔유저 / 보스↔유저) | `N>=2` 유저 / `N=1` 보스 · `Gimmick` | **75** | `[A07]` `Beam` 사슬 사출 → `4.5s` 유지 | `HA / HA / HA / Vuln` | 솔로는 보스 밀착형만 사용. 사망 시 즉시 사슬 해제. |
+| **36** | `P031`★ | 유도 부메랑 교차 충돌 파괴 | `N>=2` 교차 / `N=1` 본체 · `Unblock` | **75** | `[A10]` 추적 부메랑 2개 투척 | `HA / (독립해저드) / - / -` | B13F 마지막 화로 위 자폭 금지. 솔로 본체 유도 성공 시 한기 정지+꼬리 찬스. |
+| **37** | `P051`★ | 해독 꽃 파괴 → 정화 장판 & 4연속 | `All` · `SafeArea`+`Gimmick` | **74** | `[A12→A03]` 해독 꽃 소환 → 시계 4연속 베기 | `HA / HA / HA / Vuln` | 보스 몸 아래/독 위 스폰 금지. 정화 직후 1타 지연으로 복귀 허용. |
+| **38** | `P018` | 색상 일치 웅덩이 밟기 | `All` · `Gimmick` | **74** | `[A07]` 색상 디버프 부여 → 2색 웅덩이 | `HA / (독립해저드) / - / -` | 후반 확장 후보. |
+| **39** | `P064` | 단계별 속도·상태이상 스케일링 | 시스템 계수 | **73** | (`AdjustSpeed` 공용) | (상속) | **`enrageSpeedMult`와 이중 적용 금지**, 최소 간격 `1.30s` 하한 준수. |
+| **40** | `P039` | 중앙 흡인 + 분신 터치 해제 | `All` · `Gimmick` | **72** | `[A07]` 흡인 → 근거리 폭발 | `SA-Hard / SA-Hard / HA / Vuln` | 후반 확장 후보. |
+| **41** | `P035`★ | 유도 광선 & 줄넘기 파동 동시 | `Farthest`+`All` · `Jump`+`Unblock` | **72** | `[A08→A05]` 빔 방향 고정 → 옆 이동 후 발구르기 | `SA-Hard / SA-Hard / SA-Hard / Vuln` | B15F 30% 클라이맥스. 상·하체 모션 충돌 시 순차 분리, 착지 뒤 최대 차지 보상. |
+| **42** | `P022`★ | 체온 저하 & 빙결 환경 (화로) | `All` · `SafeArea`+`Gimmick` | **71** | `[A07]` 상시 한기 + 화로 온기 링 | `HA / (환경기믹) / - / -` | Zone 5 B13F 환경 기믹. |
+| **43** | `P037` | 물방울 감금 & 점프 구출 | `N>=2` 동료 / `N=1` 연타 · `Gimmick` | **70** | `[A12]` 거품 탄 발사 | `HA / HA / HA / Vuln` | 후반 확장 후보. |
+| **44** | `P066` | 오픈월드 기본 장판·돌진·브레스 | `All` · `Blockable` | **69** | `[A03/A06/A08]` | `HA / HA / HA / Vuln` | `P001/P023/P045`에 흡수. |
+| **45** | `P005` | 전장 4분할 & 레이저 잡몹 관통 | `N>=1` · `Unblockable` | **68** | `[A12→A08]` 쫄 소환 → 직선 레이저 관통 | `SA-Hard / SA-Hard / SA-Hard / Vuln` | 보스 아레나 쫄 소환 예외 필요. |
+| **46** | `P063` | 무적 페이즈 & 3방향 눈동자 시선 | `All` · `Gimmick` | **68** | `[A11]` 무적 부양 → 3방향 눈동자 | `Invuln / Invuln / Invuln / Vuln` | `P008` 모바일 검증 후 확장. |
 
----
+### Tier 4 — P3: 후반부 선택 구현 / 변형 필요 (47~58위, 52~67점 · 12종)
+| 순위 | ID | 패턴명 | 원작 보스 | 점수 | 애니메이션/피격 요약 및 변형 조건 |
+|---:|---|---|---|---:|---|
+| **47** | `P067` | 대규모 초광역 연속 장판·다단 돌진 | 에레슈란타 필드 보스 | **66** | `[A06/A08]` (`SA-Hard→Vuln`). 추후 서버 월드보스 이벤트용. |
+| **48** | `P020` | 번호 폭탄 (1→2→3→4) 순차 처리 | 중합체 바고트 | **64** | `[A12]` (`SA-Hard`). 1~4인용 3~4개 축소, 대형 숫자 표식 필수. |
+| **49** | `P021` | 실명 & 폭탄 투척 역딜 | 중합체 바고트 | **63** | `[A07]` (투척 피격 시 `Groggy`). `ProximityPrompt` 투척 인터랙션 필요. |
+| **50** | `P004` | 고통의 수레바퀴 (함께 맞기 분담) | 이격의 라후 | **62** | `[A10]` (`HA→Vuln`). `N>=2` 전용 쉐어 장판 변형, 추후 가드 호환. |
+| **51** | `P011` | 파랑/빨강 구슬 흡수 차단 | 영겁의 루드라 | **61** | `[A07]` (`SA-Hard`). 구슬 `N+1` 축소, 빨강 구슬은 파괴/회피 변형. |
+| **52** | `P057` | 역발상 사슬 (끊고 다시 붙기) | 부화의 나야트만 | **60** | `[A07]` (`HA`). `N>=2` 전용, `P028` 학습 후 변주. |
+| **53** | `P019` | 벽면 촉수 + 4방향 슬라임 압박 | 검은 피 블라트 | **59** | `[A12]` (`HA`). 아레나 외곽 촉수+쫄 솔로 피로도 조정 필요. |
+| **54** | `P027` | X자 4분할 빙벽 & 눈사태 | 단장 델트라스 | **58** | `[A12→A07]` (`SA-Hard`). 임시 충돌 빙벽 생성/파괴. |
+| **55** | `P052` | 속성별 흡혈 (물리/마법 분리) | 타몬 | **56** | `[A11]` (`Refl` 변형). 솔로 단일 무기 충돌 → 딜컷/룬 치환 권장. |
+| **56** | `P024` | 물리/마법 수정 & 숫자 낙인 | 귀환자 트리톤 | **55** | `[A12]` (`SA-Hard`). 숫자 순서 외곽 빼기만 분리 채택 권장. |
+| **57** | `P007` | 어둠 숨바꼭질 (빨간 등 추적) | 심연의 날개 케투 | **54** | `[A09]` (`Invuln→Vuln`). 모바일 암전 가독성 보호용 국소 안개 적용. |
+| **58** | `P033` | 흑/백 구슬 보호막 순서 이동 | 공허의 탈리스라 | **53** | `[A12→A08]` (`Invuln`). 1~4인용 2~3색 룬 순서 밟기로 축소 변형. |
 
-### Tier 4 — P3: 후반부 선택 구현 / 변형 필요 (47~58위, 52~67점)
-> **목표**: 기본 15개 층 보스 완성 이후, 라이브 업데이트·월드보스·특수 던전 확장 시 1~4인용으로 변형 적용.
-
-| 순위 | ID | 패턴명 | 원작 보스 | 점수 | 보스 애니메이션 / 피격 요약 | 변형/고려 사항 |
-|---:|---|---|---|---:|---|---|
-| **47** | `P067` | 대규모 초광역 연속 장판·다단 돌진 | 에레슈란타 필드 보스 | **66** | `[A06/A08]` 연속 돌진·광폭 브레스 (`SA-Hard → Vuln`) | 12인 로비 확장/서버 월드보스 이벤트 추가 시 적합. |
-| **48** | `P020` | 번호 폭탄 (1→2→3→4) 순차 처리 | 중합체 바고트 | **64** | `[A12]` 폭탄 3~4개 소환 후 대기 (`Invuln` 또는 `SA-Hard`) | 1~4인용으로 3~4개 축소, 머리 위 대형 숫자 `BillboardGui` 필수. |
-| **49** | `P021` | 실명 & 폭탄 투척 역딜 | 중합체 바고트 | **63** | `[A07]` 먹물/연막 포효 → 투척 폭탄 피격 시 즉시 `GroggyExpose` | 시야 축소(안개) + `ProximityPrompt` 폭탄 투척 인터랙션 추가 필요. |
-| **50** | `P004` | 고통의 수레바퀴 (함께 맞기 분담) | 이격의 라후 | **62** | `[A10]` 회전 돌진 차징 → 쉐어 장판 강타 (`HA → Vuln`) | `N>=2` 전용 쉐어 장판(합류 인원만큼 피해 분할)으로 변형. 추후 가드 호환. |
-| **51** | `P011` | 파랑/빨강 구슬 흡수 차단 | 영겁의 루드라 | **61** | `[A07]` 구슬 흡수 채널링 (`SA-Hard`, 흡수 실패 시 강화) | 구슬 수를 `N+1`로 축소. 탱커 부재로 빨강 구슬은 파괴/회피형으로 변형. |
-| **52** | `P057` | 역발상 사슬 (끊고 다시 붙기) | 부화의 나야트만 | **60** | `[A07]` 사슬 사출 후 일반 전투 (`HA`) | `N>=2` 전용. `P028` 기본 사슬 학습 완료 후 B10F+ 변주로 투입. |
-| **53** | `P019` | 벽면 촉수 + 4방향 슬라임 압박 | 검은 피 블라트 | **59** | `[A12]` 외곽 촉수+쫄 소환 (`HA`) | 아레나 외곽 촉수+잡몹 동시 스폰으로 1인 솔로 피로도 조정 필요. |
-| **54** | `P027` | X자 4분할 빙벽 & 눈사태 | 단장 델트라스 | **58** | `[A12→A07]` 빙벽 생성 후 눈사태 차징 (`SA-Hard`) | 임시 충돌 빙벽 생성/파괴 + 통로 개척. B13F~B15F 후반 옵션. |
-| **55** | `P052` | 속성별 흡혈 (물리/마법 분리) | 타몬 | **56** | `[A11]` 적/보라 오라 유지 (`Refl`/흡혈 변형) | 1인 솔로가 무기 1종만 장착 중일 때 대응 불가 → 무기 속성 대신 `P046` 딜컷 또는 룬 밟기로 치환 권장. |
-| **56** | `P024` | 물리/마법 수정 & 숫자 낙인 | 귀환자 트리톤 | **55** | `[A12]` 수정 소환 + 낙인 부여 (`SA-Hard`) | 물리/마법 분리는 솔로 충돌 → "머리 위 숫자 순서대로 외곽 장판 빼기"만 분리 채택 권장. |
-| **57** | `P007` | 어둠 숨바꼭질 (빨간 등 추적) | 심연의 날개 케투 | **54** | `[A09]` 암전 은신(`Invuln`) → 빨간 등 도달 시 본체 노출(`Vuln`) | `Lighting` 암전 시 모바일 화면 가독성 급락 위험 → 국소 안개/스포트라이트로 완화 필요. |
-| **58** | `P033` | 흑/백 구슬 보호막 순서 이동 | 공허의 탈리스라 | **53** | `[A12→A08]` 무기 색 예고 후 순차 광역 (`Invuln` 차징) | 4인 고정(흑2/백2) 불가 → 1~4인 공용 "보스 무기 색 순서대로 2~3색 안전 룬 밟기"로 축소 변형. |
-
----
-
-### Tier 5 — 보류 / 대폭 재설계 대상 (59~67위, 30~51점)
-> **판단**: 로블록스 물리/지형 계약 충돌, 10인 레이드 전제, 공방 트롤링 리스크, 전용 소비 아이템 강제 등으로 1차 구현에서 제외.
-
+### Tier 5 — 보류 / 대폭 재설계 대상 (59~67위, 30~51점 · 9종)
 | 순위 | ID | 패턴명 | 원작 보스 | 점수 | 보류 사유 및 대체안 |
 |---:|---|---|---|---:|---|
-| **59** | `P003` | SOS 폭탄(시계) 인계 | 이격의 라후 | **50** | 1인 솔로 불가 + 공방 2~4인 폭탄 떠넘기기 트롤링 리스크 극심. *(정화 패드 투기형으로 재설계 시 P2 가능)* |
-| **60** | `P026` | 사무치는 냉기 & 밧줄 구출 | 단장 델트라스 | **48** | 별도 밧줄 장비/단축키 UI 강제. *(추후 포획 로프 통합 시스템 도입 시 재검토)* |
-| **61** | `P050` | 벼락 2회 유도 + 인원 제한 보호막 | 부활한 아울도르 | **46** | 1~4인 가변 인원(중도 사망 포함)에서 정원 `1·2·3` 보호막 밸런싱·UX 복잡도 과다. |
-| **62** | `P012` | 빙고 기믹 (타일 탐색 안전 기둥) | 영겁의 루드라 | **45** | 모바일 소형 화면에서 빙고판 시인성 불량 + 액션 템포 단절. |
-| **63** | `P017` | 8구체 벽 도달 전멸 | 포식하는 뉴트라 | **42** | 10인 전제 기믹. 1~2인 시 8방향 저지 물리적 불가. |
-| **64** | `P013` | 파왼빨오 (색상 진영 분리) | 영겁의 루드라 | **40** | 10인 진영 분리 기믹. 1P 무의미, 2P에서 단조로움. |
-| **65** | `P049` | 깃털 속박 → 공중 납치 | 부활한 아울도르 | **38** | Roblox Humanoid 공중 구속/네트워크 소유권 전환 시 핑 버그·추락/끼임 사고 위험 매우 높음. |
-| **66** | `P029` | 구속 분담 & 지형 파괴 낙사 | 아티엘 | **35** | WildHunter 단일 평면 `originY` Smooth Terrain + 3문 아레나 벽 계약과 정면 충돌. → **`P025` 외곽 장판 축소로 완전 대체**. |
-| **67** | `P040` | 외곽 발판 활강 진입 & 영혼 먹기 | 가라앉은 에몬 | **30** | 활강 시스템 미구현 + 평면 아레나 불일치. *(영혼 구슬 수집만 별도 분리 시 P2 가능)* |
+| **59** | `P003` | SOS 폭탄(시계) 인계 | 이격의 라후 | **50** | 1P 불가 + 공방 트롤링 리스크. *(정화 패드 투기형 재설계 시 P2)* |
+| **60** | `P026` | 사무치는 냉기 & 밧줄 구출 | 단장 델트라스 | **48** | 전용 밧줄 장비 강제. *(포획 로프 통합 시 재검토)* |
+| **61** | `P050` | 벼락 2회 유도 + 인원 제한 보호막 | 부활한 아울도르 | **46** | 1~4인 가변 인원 정원 `1·2·3` UX 복잡도 과다. |
+| **62** | `P012` | 빙고 기믹 (타일 탐색) | 영겁의 루드라 | **45** | 모바일 소형 화면 판독 불량 + 액션 템포 단절. |
+| **63** | `P017` | 8구체 벽 도달 전멸 | 포식하는 뉴트라 | **42** | 10인 전제. 1~2인 시 물리적 저지 불가. |
+| **64** | `P013` | 파왼빨오 (색상 진영 분리) | 영겁의 루드라 | **40** | 10인 진영 분리. 1P 무의미, 2P 단조로움. |
+| **65** | `P049` | 깃털 속박 → 공중 납치 | 부활한 아울도르 | **38** | Roblox Humanoid 공중 구속·네트워크 소유권 버그 위험. |
+| **66** | `P029` | 구속 분담 & 지형 파괴 낙사 | 아티엘 | **35** | 평면 `originY` Smooth Terrain·3문 벽 계약 충돌 → **`P025`로 대체**. |
+| **67** | `P040` | 외곽 발판 활강 진입 & 영혼 먹기 | 가라앉은 에몬 | **30** | 활강 미구현·평면 아레나 불일치. *(영혼 구슬만 분리 시 P2)* |
 
 ---
 
-## 5. Tutorial & B1F~B15F 층별 보스 패턴 배치 로드맵 (초안)
+## 5. Tutorial & B1F~B15F 층별 보스 배치 · 난이도 목표 (34종 확정 배치)
 
-P0(12종) + P1(15종) + 핵심 P2(7종)를 WildHunter의 **Gymnimals 16개 보스**에 난이도 곡선대로 배치한 1차 매핑입니다.
+### 5.1 난이도 1~5 목표 지표 (첫 숙련 처치 · 동일 층 권장 장비 · 사당 버프 없음 가설)
+| 난도 | 목표 전투 시간 | 강타 1회 피해율 (방어 후) | 동시 판단 위험 | 실패 허용 규칙 |
+|---|---:|---:|---|---|
+| **1** | 25~50초 | 10~18% | 1개 | 첫 실수 뒤 안전 기상. 튜토리얼 첫 강타는 하한부터 시험 |
+| **2** | 40~65초 | 15~23% | 1개 (순서 변화) | 첫 파동 실패가 다음 파동 확정 피격으로 이어지지 않음 |
+| **3** | 50~80초 | 20~28% | 주 공격 1 + 고정 위험 1 | 기믹 실패 시 추가 피해 또는 반격 상실 중 택일 |
+| **4** | 60~95초 | 22~32% | 최대 2개 | 1명 실수로 전원 즉사 금지. 탈출·재진입 허용 |
+| **5** | 75~110초 | 25~35% | 최대 2개 (순서 조합) | 익힌 대응 조합 + 마지막 기믹도 솔로 생존 경로 확보 |
 
-| 구간 | 보스 (Gymnimals) | 핵심 신규 패턴 도입 | 학습 목표 |
-|---|---|---|---|
-| **Tutorial** | `Buff Chick` (근육 병아리) | `P065`(1.5s 표준 전조), `P045`(내려찍기), `P041`(3연속 리듬), `P010`(1단 점프 링) | 기본 회피·점프·차지 반격 학습 |
-| **Zone 1 (B1F~B3F)** | B1F 토끼 / B2F 여우 / B3F 늑대 | `P001`(안→밖 도넛/십자), `P015`(연속 개인 장판), `P002`(눈 표식 직선 유도), `P036`(1-2-3 순차 폭발), `P047`(HP 구간 파동+그로기) | **2~4인 어그로(B2F+)**·외곽 유도·도넛·점프 파동 숙달 |
-| **Zone 2 (B4F~B6F)** | B4F 멧돼지 / B5F 악어 / B6F 고릴라 | `P030`(피자+그로기), `P023`(돌진+360° 회전 브레스), `P042`(외곽 빼기 도트), `P056`(4방향 돌 엄폐), `P048`(점프 동기화+포효 반사), `P051`(정화 꽃) | 아레나 공간 관리·엄폐·딜컷 입문 |
-| **Zone 3 (B7F~B9F)** | B7F 황소 / B8F 호랑이 / B9F 사자 | `P055`(별 교차+팽이 추격), `P058`(추적 덤벨 기둥 충돌), `P046`(반사 보호막 딜컷), `P059`(큰 점프 도넛+3연속 엇박), `P044`(최원거리 저격), `P054`(기암 감옥) | 오브젝트 역이용·엇박 피지컬·원거리 견제 |
-| **Zone 4 (B10F~B12F)** | B10F 용암 코뿔소 / B11F 불꽃 곰 / B12F 화염 드래곤 | `P038`(안전 구슬+왕복 브레스), `P062`(V자 안전지대 설계), `P032`(방사/회수 탄막), `P028`(2~4P 사슬 연결), `P034`(타수 토템), `P008`(시선 구슬), `P014`(타이머 피난 돔) | 복합 판단력·2~4인 파티 협동 완성 |
-| **Zone 5 (B13F~B15F)** | B13F 북극곰 / B14F 빙하 매머드 / B15F **귀여운 포메라니안** | `P022`(체온/화로 환경), `P025`(외곽 축소 광폭화), `P061`(이동형 안전 원+분신 엇박), `P035`(유도 광선+점프 파동 동시), `P031`(부메랑 교차 자폭), `P006`(날아찍기+파동) | 최종 엔드게임 종합 시험 (B15F 포메라니안 갭모에 극대화) |
+> **조정 원칙**: 고성장 파티가 기믹 전에 처치하면 정상 성공으로 인정(강제 무적으로 연출 연장 금지). 밸런스 조정 순서는 **탈출 경로 → 무기별 반격 시간 → 연속 피격 피해 → HP** 순을 따른다.
+
+### 5.2 층별 보스 16종 배치 & 어색함 방지 수정안 (리뷰 §2.1 통합)
+*(화살표는 첫 조우 학습 순서이며 연속 시전 강제가 아니다. 신규 기믹은 단독 소개 후 다음 주기에 조합하고, 공통 기본기는 `P065`를 사용한다.)*
+
+| 층 · 보스 | 난도 | 대표 행동 & 배치 패턴 (34종) | 핵심 튜닝 & 반격 기회 보장 |
+|---|---:|---|---|
+| **Tutorial · 근육 병아리** | 1 | 옆으로 피하기 (`P065` → `P045` → `P041` → `P010`) | 첫 `P045`는 잔류·다운 없음, `P041` 3타만 다운. 파동 전 공격 멈춤 틈 + 끝에 낮게 주저앉아 차지 교육. 강제 무적 연장 금지. |
+| **B1F · 토끼** | 1 | 밖으로 뛴 뒤 안으로 (`P001`) | 첫 원→도넛 구분. 꼬리 절단 시 2타 생략+옆구리 노출. 십자 변형은 다음 주기부터. |
+| **B2F · 여우** | 2 | 눈 표식 옆으로 유도 (`P002` → `P015`) | 눈·발사선 먼저 회전(`MainTarget` 튐 방지). 개인 장판 2발→최대 5발, 종료 후 복귀 딜타임 제공. |
+| **B3F · 늑대** | 2 | 터진 곳으로 이동 (`P036` → `P047`) | 1번 자리 파동 덮기 금지. 70% 1파동 / 35% 3파동, 마지막 착지 뒤 전원 그로기 참여. |
+| **B4F · 멧돼지** | 2 | 돌진 흘려 측면 점유 (`P023` → `P030`) | 돌진 짧게 종료+앞발로 회전 방향 예고(벽 등짐 방지). 피자 안전 칸을 머리/꼬리에 연결. |
+| **B5F · 악어** | 3 | 독 빼고 정화 (`P042` → `P051`) | 독 위·보스 몸 아래 유일 해독 꽃 스폰 금지. 정화 직후 첫 부채꼴 지연. |
+| **B6F · 고릴라** | 3 | 바위 뒤 엄폐 (`P056` → `P048`) | 엄폐 중 타격 강제 금지, 50% 그로기는 파동 뒤 별도 개방. 첫 배치는 `P048` 점프 변형만 사용. |
+| **B7F · 황소** | 3 | 덤벨 기둥 충돌 (`P058` → `P055`) | 추적체+보스 동일인 동시 압박 금지. 충돌 성공 시 회전 지연해 근접도 약화 `5s` 활용. |
+| **B8F · 호랑이** | 3 | 딜컷 후 엇박 대응 (`P046` → `P059`) | 반사 해제 후 지상 반격 보장, 다음 주기에 도약(반사→도약 연속 무적 차단). |
+| **B9F · 사자** | 3 | 분신 시선 분리 (`P044` → `P054`) | 감금 대상 저격 제외, 솔로는 분신 소멸 후 감옥 진입. 약점 벽 파괴 시 출구 쪽으로 고개 숙임. |
+| **B10F · 용암 코뿔소** | 4 | V자 틈 설계 (`P062` → `P038`) | 벽 바깥 안전각 재추첨. 안전 구슬 도착 직후 왕복 빔 덮침 방지(종료선 표시). |
+| **B11F · 불꽃 곰** | 4 | 사슬 풀고 회수 회피 (`P028` → `P032`) | 산개 시 회수 궤도가 모든 퇴로 차단 금지. 솔로는 보스 밀착 사슬만, 대기 중 양팔 사이 반격. |
+| **B12F · 화염 드래곤** | 4 | 목표물 전환 (`P034` → `P008` → `P014`) | 한 주기에 1개만 출제, 창과 돔 사이 일반 교전 배치. 자동 조준이 뒤돌기 방해 시 시선 패턴 보류. |
+| **B13F · 북극곰** | 4 | 화로 거점 유도 (`P022` → `P031`) | 마지막 화로 위 부메랑 자폭 금지. 솔로 본체 유도 성공 시 한기 정지+꼬리 접근 허용. |
+| **B14F · 빙하 매머드** | 4 | 착지 점프·중앙 복귀 (`P006` → 20% `P025`) | **`114` 전용 보스 선등록 필수**. `1.5x` 몸집 고려해 착지 구르기(`0.45s`)+점프 여유 확보, 축소 후 돌진 단축. |
+| **B15F · 귀여운 포메라니안** | 5 | 본체 판독·종합 이동 (`P061` → 30% `P035`) | **`115` 전용 보스 선등록 필수**. 꼬리·발자국 본체 구분, 빔 고정→옆 이동→점프 순차, 착지 뒤 최대 차지 보상, 꼬리 절단 시 분신 감소. |
 
 ---
 
-## 6. 권장 구현 단계 (순차 티켓 분할안)
+## 6. 작업 진행 방향 (버티컬 슬라이스 5단계) & 검증표
 
-1. **Step 1 — 2~4인 어그로 시스템 (`BossAggroRules.luau` + `DungeonRuntimeDomain` 연동 + HUD/표식)**:
-   - 지수 감쇠(12s 반감기) + 무기/부위 보정 + 히스테리시스(+20%/+35%, 3s 락) + 안티 카이팅 + `TargetRule` 5종 분기 + `Target` HUD/머리 위 표식.
-   - Lune 단위 테스트 + 4인 시뮬레이션 테스트(`tests/sim/BossAggroSim.spec.luau`).
-2. **Step 2 — 클라이언트 4-Layer 텔레그래프 렌더러 (`BossTelegraphController`) + 기하 판정 9종**:
-   - 서버 `Part` 매 프레임 갱신 제거 → 경량 `TelegraphSpawn` 이벤트 + 클라이언트 60FPS 4-Layer 아이온2 스타일 장판 렌더러 (`Unblockable` 빨강 / `Blockable` 주황 / `Jump` 보라 / `Safe` 시안).
-   - `DungeonLayoutRules` / `BossHazardRules`에 9종 프리미티브 수학 판정 + `JustDodge` 보상 훅 + `DefenseTag`/`GuardReward` 시트 컬럼 추가.
-3. **Step 3 — Multi-Stage 시퀀스 & P0 패턴 12종 구현 (Tutorial~B3F 우선 검증)**:
-   - `P065, P001, P010, P015, P036, P002, P041, P045, P030, P047, P055, P023` 구현 및 `BossPatternDataSheet.xlsx` 반영.
-4. **Step 4 — P1 패턴 15종 + `ArenaObject` 프레임워크 (엄폐 바위·타수 토템·추적 톱날·시선 판정)**:
-   - B4F~B12F 보스 개성화 완성.
-5. **Step 5 — P2 중후반/협동 패턴 + (선택) 특정 무기 가드/패링 시스템 연동**:
-   - 사슬(`P028`), 이동 안전 원(`P061`), 설원 체온(`P022`) 및 가드 무기 도입 시 `Blockable` 패턴 패링 보너스 즉시 활성화.
+> **핵심 변경 (리뷰 §1·§6 반영)**: 9개 도형·12개 모션을 한꺼번에 선제작하지 않고, **Phase 1(서버 판정 분리) → Phase 2(병아리·토끼 수직 검증) → Phase 3(추격·어그로·여우·늑대) → Phase 4(B4F~B12F 기믹) → Phase 5(B13F~B15F 최종전)** 순으로 티켓(`docs/tasks/TASK-167+`)을 발행합니다.
+
+| Phase | 구현 범위 (코드 · 데이터 · SFX/VFX · 애니) | 다음 단계 진입(게이트) 조건 |
+|---|---|---|
+| **Phase 1** | **서버 판정-표시 분리 & 단계 시계 기반**<br>• `BossPatternStageRules` / `BossHazardRules` (단발·구간통과·주기틱) + `BossDamageState` 6종(`pendingStatusBreak` 포함) + `CombatRuntimeAdapter` 무적/반사 보상 차단<br>• `TelegraphSpawn/Lock/Cancel/End/SnapshotSync` 패킷(`resetSeq`) & 클라이언트 `BossTelegraphController` (기존 3형상 4-Layer 업그레이드) | 기존 56행(`100~113`) 100% 호환. 서버 표시 OFF에서도 피해 판정 100% 일치. 구형/신형 1단계 동일 입력 결과 일치. `scripts/verify.ps1` 통과. |
+| **Phase 2** | **튜토리얼(`Buff Chick`) + `B1F 토끼` 수직 검증**<br>• 신규 형상 `Donut`, `Cross`, `ExpandingJumpRing` + `JustDodge` 정밀 판정<br>• 패턴 `P065, P045, P041, P010, P001` 구현 및 `BossPatternDataSheet` 반영<br>• 애니 묶음 1~2(`A02/A03/A04/A05`) + SFX(`BossTelegraphPeak/JumpWave/ChargeHum`) + VFX(`DetonatePillar/ResidualZone/JustDodge_Flash`) | 입구·벽·꼬리 위치에서 도보/구르기/점프 회피 검증. 꼬리 절단·다운·사망 뒤 유령 타격 0건. 기본 대검으로 차지 반격 가능 확인. |
+| **Phase 3** | **순수 `Approach` 추격 + 2~4인 어그로 + `B2F 여우`·`B3F 늑대`**<br>• `BossAggroRules.luau` (`MainTarget` vs `PatternTarget`, 12s 반감기, 3s 락, `+20%/+35%`, 안티 카이팅, `BossPartDataSheet` 정합)<br>• 후보 사전 검증(`choosePattern`) + `Approach` 추격 + `A01/A06/A07/A08` + `BossStepHeavy/AggroSwitch/EyeLock` + `AggroMark/EyeLockTether/ApproachDust` + HUD `[TARGET]`<br>• 패턴 `P002, P015, P036, P047` (1~4인 동적 전환 포함) | 사거리 밖 헛공격 0건, 확정선 변경·연속 지목·공중 회피 강요 재현 테스트 통과. `BossAggroSim.spec.luau` 100% 통과. |
+| **Phase 4** | **`B4F~B12F` 기믹 점진 확장 (4소단위)**<br>• **4A (B4F~B5F)**: `P023, P030, P042, P051` (`Pizza`, 정화 꽃)<br>• **4B (B6F~B7F)**: `P056, P048, P058, P055` (`Star`, 엄폐 바위, 추적 덤벨)<br>• **4C (B8F~B9F)**: `P046, P059, P044, P054` (`A09/A11`, `Reflect`, 감옥)<br>• **4D (B10F~B12F)**: `P062, P038, P028, P032, P034, P008, P014` (사슬·타수·시선·돔)<br>• `BossReflectClang/ImmuneDull/GroggyBreak/LaserBeam/JumpWhoosh` + 상태/오브젝트 VFX·현지화 | 솔로 4무기 전부 + 중도 사망 상황에서도 모든 기믹 해법 유지. 외곽 유도·사슬·엄폐 동시 강요 0건. |
+| **Phase 5** | **`B13F` 환경 + `B14F(114)·B15F(115)` 전용 보스 등록 + 최종전**<br>• **선행**: `114`(매머드)·`115`(포메라니안) 몬스터·부위·패턴·드롭·포획 케이지·EN/KO 현지화 등록 (`B1F 101` 회귀 보호)<br>• 패턴 `P022, P031, P006, P025, P061, P035` 완성 + (선택) 향후 특정 무기 가드/패링 훅 연결 | `B1F 101` 무변경 회귀 통과. `B14F(1.5x)`/`B15F(0.85x)` 모바일 30FPS·무음·`ReducedVfx` 검수 통과. |
+
+### 6.1 자동화 테스트 (Lune) 필수 추가 항목
+1. **데이터 무결성 (`BossClashSim.spec.luau` 확장)**: 기존 56행/76행 고정 숫자만 늘리지 않고, **기존 4패턴 호환성 + 층별 유효 패턴 존재 + 신규 Stage/ID 참조 무결성**을 함께 검사.
+2. **타임라인·경계 (`BossTimelines.spec.luau`, `BossClashSim.spec.luau`)**: 평시·광폭·시전 중 HP 40% 통과, `LockAtSec` 직전/직후, 한 틱에 두 마커 통과, 구르기 `[0.05, 0.32)` 경계, 링과 역방향 이동, 서로 다른 `dt` 스텝에서 타격 수 일치 검증.
+3. **피격·보상 (`BossPartCombatSim.spec.luau`)**: 꼬리 절단+처치 동시, 1타 절단 후 2타 취소, `Invuln`/`Reflect` 중 다단 공격(게이지·버프·흡혈·위협치 0 및 `attackSerial`당 1회 반사), 4인 동시 저스트 회피 보상 중복 0건 검증.
+4. **어그로 (`tests/sim/BossAggroSim.spec.luau` 신규)**: 고정 시드로 12s 반감기, 3s 락, 거리 `22/30/48`, 전원 0점 동률, 추격 만료 재평가, `4→2→1→0`명 전환, 방벽 밖 재진입, 리셋 직후 구 `resetSeq` 폐기 검증.
+5. **공간·상한 (`BossArenaGeometry.spec.luau` 신규)**: 도형별 중앙·문 앞·벽·사각 모서리(`~104.7`)·보스 등 뒤 탈출 가능성 계산, 24개 상한에서 25번째 위험물·안전지대 요청 시 안전지대 미확보 공격 보류(보이지 않는 즉사 0건) 검증.
+
+### 6.2 구현 후 스튜디오 직접 확인 체크리스트 (플레이테스트)
+- [ ] **Phase 2 (병아리·토끼)**: 기본 대검으로 첫 강타 회피·차지 가능 여부, 벽 방향 유도 후 꼬리 절단 시 2타 휘두르기와 경고가 동시 소멸하는지 확인.
+- [ ] **Phase 3 (여우·늑대)**: 2~4인 반대편 산개 시 `MainTarget`과 눈 표식이 별도 표시되는지, 표적 사망 시 확정선이 동료에게 튀지 않는지, 마지막 착지 후 반격 가능 여부 확인.
+- [ ] **Phase 4 (고릴라·드래곤)**: 가장 먼 빈 곳에서 버프 없는 솔로 대검도 엄폐·창 파괴 가능 여부, 협동 중 1명 이탈 시 즉사 강제 없는지 확인.
+- [ ] **Phase 5 (매머드·포메라니안)**: 모바일 30FPS·PC 60FPS·무음·`ReducedVfx`에서 분신·안전 경계·점프 순서 구별 가능 여부, 동시 장판 프레임 시간 및 리셋 후 잔존 객체 `0`개 확인.

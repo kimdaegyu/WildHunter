@@ -214,4 +214,146 @@ return function(t: any)
 		local recovered = BossCombatFSM.step(mid, 0.8)
 		assert.equal(recovered.phase, "Idle")
 	end)
+
+	t.test("resolveDamageState defaults to Vulnerable and honors phase overrides", function()
+		local state = BossCombatFSM.createInitial(1000, 100, 80, {})
+		assert.equal(BossCombatFSM.resolveDamageState(state), "Vulnerable")
+		local swipe = pattern(1, 0, 15, 100)
+		swipe.castDamageState = "HyperArmor"
+		swipe.activeDamageState = "SuperArmorHard"
+		swipe.recoveryDamageState = "Vulnerable"
+		local started = BossCombatFSM.startPattern(state, swipe)
+		assert.equal(BossCombatFSM.resolveDamageState(started), "HyperArmor")
+		local active = BossCombatFSM.step(started, swipe.hitStartSec)
+		assert.equal(BossCombatFSM.resolveDamageState(active), "SuperArmorHard")
+		local recovery = BossCombatFSM.step(started, swipe.hitEndSec)
+		assert.equal(BossCombatFSM.resolveDamageState(recovery), "Vulnerable")
+		started.damageStateOverride = "Invulnerable"
+		assert.equal(BossCombatFSM.resolveDamageState(started), "Invulnerable")
+	end)
+
+	t.test("Invulnerable and Reflect block HP, rewards, and accumulation", function()
+		local state = BossCombatFSM.createInitial(1000, 50, 50, { HORN })
+		state.damageStateOverride = "Invulnerable"
+		local immune = BossCombatFSM.applyHit(state, hit(100, 50, 50, 220, "Horn"), PARTS)
+		assert.equal(immune.appliedHpDamage, 0)
+		assert.equal(immune.state.hp, 1000)
+		assert.falsy(immune.grantHitRewards)
+		assert.equal(immune.damageState, "Invulnerable")
+		assert.equal(immune.reflectedDamage, 0)
+		assert.equal(immune.state.stunAccum, 0)
+		assert.falsy(immune.brokenPartId)
+
+		local reflecting = BossCombatFSM.createInitial(1000, 50, 50, {})
+		reflecting.damageStateOverride = "Reflect"
+		reflecting.reflectStartedAt = 5
+		local first = BossCombatFSM.applyHit(reflecting, {
+			damage = 100,
+			stunDamage = 10,
+			knockdownDamage = 10,
+			partBreakDamage = 0,
+			attackSerial = 7,
+			attackStartedAt = 5.1,
+			now = 5.2,
+		}, {})
+		assert.equal(first.appliedHpDamage, 0)
+		assert.falsy(first.grantHitRewards)
+		assert.near(first.reflectedDamage, 35, 1e-9)
+		local second = BossCombatFSM.applyHit(first.state, {
+			damage = 100,
+			stunDamage = 10,
+			knockdownDamage = 10,
+			partBreakDamage = 0,
+			attackSerial = 7,
+			attackStartedAt = 5.1,
+			now = 5.3,
+		}, {})
+		assert.equal(second.reflectedDamage, 0)
+		local third = BossCombatFSM.applyHit(second.state, {
+			damage = 100,
+			stunDamage = 10,
+			knockdownDamage = 10,
+			partBreakDamage = 0,
+			attackSerial = 7,
+			attackStartedAt = 5.1,
+			now = 5.4,
+		}, {})
+		assert.equal(third.reflectedDamage, 0)
+		local early = BossCombatFSM.applyHit(reflecting, {
+			damage = 100,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			attackSerial = 8,
+			attackStartedAt = 4.9,
+			now = 5.2,
+		}, {})
+		assert.equal(early.reflectedDamage, 0)
+		assert.falsy(early.grantHitRewards)
+	end)
+
+	t.test("HyperArmor keeps full damage but suppresses Flinch", function()
+		local state = BossCombatFSM.createInitial(1000, 0, 0, {}, {
+			flinchDamageRatio = 0.15,
+			flinchDurationSec = 1.2,
+		})
+		state.damageStateOverride = "HyperArmor"
+		local first = BossCombatFSM.applyHit(state, hit(100, 0, 0, 0, nil), PARTS)
+		assert.equal(first.appliedHpDamage, 100)
+		assert.truthy(first.grantHitRewards)
+		local second = BossCombatFSM.applyHit(first.state, hit(60, 0, 0, 0, nil), PARTS)
+		assert.falsy(second.triggeredFlinch)
+		assert.equal(second.state.phase, "Idle")
+		assert.equal(second.appliedHpDamage, 60)
+	end)
+
+	t.test("SuperArmorHard queues pendingStatusBreak and Recovery hit releases Stun", function()
+		local state = BossCombatFSM.createInitial(5000, 100, 80, {})
+		local swipe = pattern(1, 0, 15, 100)
+		swipe.activeDamageState = "SuperArmorHard"
+		swipe.superArmorHardDmgMult = 0.85
+		local started = BossCombatFSM.startPattern(state, swipe)
+		local active = BossCombatFSM.step(started, swipe.hitStartSec)
+		assert.equal(active.phase, "Active")
+		local held = BossCombatFSM.applyHit(active, hit(100, 100, 0, 0, nil), PARTS)
+		assert.near(held.appliedHpDamage, 85, 1e-9)
+		assert.falsy(held.triggeredStun)
+		assert.equal(held.state.phase, "Active")
+		assert.equal(held.state.pendingStatusBreak, "Stun")
+		assert.truthy(held.state.activePattern ~= nil)
+		local recovery = BossCombatFSM.step(held.state, swipe.hitEndSec - swipe.hitStartSec)
+		assert.equal(recovery.phase, "Recovery")
+		assert.equal(BossCombatFSM.resolveDamageState(recovery), "Vulnerable")
+		local released = BossCombatFSM.applyHit(recovery, hit(1, 0, 0, 0, nil), PARTS)
+		assert.truthy(released.triggeredStun)
+		assert.equal(released.state.phase, "Stunned")
+		assert.equal(released.state.pendingStatusBreak, nil)
+	end)
+
+	t.test("GroggyExpose applies 1.25x damage and 1.5x stun without double rewards", function()
+		local state = BossCombatFSM.createInitial(5000, 100, 400, { HORN }, {
+			flinchDamageRatio = 0.01,
+		})
+		state.damageStateOverride = "GroggyExpose"
+		local groggy = BossCombatFSM.applyHit(state, hit(80, 70, 0, state.parts.Horn.threshold, "Horn"), PARTS)
+		assert.near(groggy.appliedHpDamage, 80 * 1.5 * 1.25, 1e-9)
+		assert.truthy(groggy.triggeredStun)
+		assert.equal(groggy.state.phase, "Stunned")
+		assert.equal(groggy.brokenPartId, "Horn")
+		assert.falsy(groggy.triggeredPartBreakStagger)
+		assert.falsy(groggy.triggeredFlinch)
+	end)
+
+	t.test("killing blow that also breaks Horn still grants the part reward once", function()
+		local state = BossCombatFSM.createInitial(100, 250, 320, { HORN })
+		local killed = BossCombatFSM.applyHit(state, hit(100, 0, 0, 220, "Horn"), PARTS)
+		assert.truthy(killed.bossKilled)
+		assert.equal(killed.brokenPartId, "Horn")
+		assert.equal(killed.bonusDrop.itemId, 105)
+		assert.truthy(killed.grantHitRewards)
+		local again = BossCombatFSM.applyHit(killed.state, hit(10, 0, 0, 220, "Horn"), PARTS)
+		assert.equal(again.brokenPartId, nil)
+		assert.equal(again.bonusDrop, nil)
+		assert.falsy(again.grantHitRewards)
+	end)
 end

@@ -10,6 +10,7 @@ local RemoteNames = {
 	PlayerCcEvent = "PlayerCcEvent",
 	DungeonAction = "DungeonAction",
 	DungeonStateSync = "DungeonStateSync",
+	BossTelegraphEvent = "BossTelegraphEvent",
 	MobMotionSync = "MobMotionSync",
 	MobProjectileEvent = "MobProjectileEvent",
 	FieldLootNotify = "FieldLootNotify",

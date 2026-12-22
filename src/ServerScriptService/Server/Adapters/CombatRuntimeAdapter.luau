@@ -100,6 +100,8 @@ local characterConnections: { [number]: RBXScriptConnection } = {}
 local states: { [number]: CombatSessionDomain.CombatantState } = {}
 local visuals: { [number]: WeaponVisual } = {}
 local attackUntil: { [number]: number } = {}
+-- Server estimate of when each attack activation began, so a later Reflect does not punish earlier swings.
+local attackStartByUser: { [number]: { serial: number, at: number } } = {}
 local iframeByUser: { [number]: { startAt: number, endAt: number } } = {}
 local superArmorByUser: { [number]: SuperArmorWindow } = {}
 local shieldsByUser: { [number]: CombatSessionDomain.TempShieldState } = {}
@@ -881,6 +883,44 @@ local function closestSurface(attacker: Vector3, center: Vector3, radius: number
 	return center.X + flat.X / distance * used, center.Z + flat.Z / distance * used
 end
 
+local function resolveAttackStartedAt(
+	userId: number,
+	attackSerial: number?,
+	move: CombatActionFSM.MoveConfig?,
+	now: number
+): number
+	local windup = if move ~= nil then move.hitStartSec else 0
+	if type(windup) ~= "number" or windup ~= windup or windup < 0 or windup >= math.huge then
+		windup = 0
+	end
+	if attackSerial == nil then
+		return now - windup
+	end
+	local record = attackStartByUser[userId]
+	-- The age cap stops a replayed serial from keeping an old start time.
+	if record == nil or record.serial ~= attackSerial or now - record.at > 10 then
+		record = { serial = attackSerial, at = now - windup }
+		attackStartByUser[userId] = record
+	end
+	return record.at
+end
+
+-- Keeps what the swing already cost (Special payment, cooldowns, hit ticks) without gauge gain or buffs.
+local function withoutHitRewards(
+	previous: CombatSessionDomain.CombatantState,
+	resolved: CombatSessionDomain.CombatantState
+): CombatSessionDomain.CombatantState
+	local guarded = table.clone(previous)
+	guarded.combatGauge = math.min(previous.combatGauge, resolved.combatGauge)
+	guarded.lastMoveAt = resolved.lastMoveAt
+	guarded.skill1CooldownEnd = resolved.skill1CooldownEnd
+	guarded.skill2CooldownEnd = resolved.skill2CooldownEnd
+	guarded.lastAttackSerial = resolved.lastAttackSerial
+	guarded.consumedHitTicks = resolved.consumedHitTicks
+	guarded.specialPaidSerial = resolved.specialPaidSerial
+	return guarded
+end
+
 local function onHitBoss(player: Player, payload: { [string]: any })
 	local data = combatData
 	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
@@ -935,13 +975,16 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	if not result.accepted or result.evaded then
 		return
 	end
-	states[player.UserId] = result.nextState
+	-- Commit only the cost of the swing; hit rewards wait for the boss to accept it.
+	local guarded = withoutHitRewards(state, result.nextState)
+	states[player.UserId] = guarded
 	markInCombat(player, now)
 	local config = data.configsByType[state.weaponType]
 	local move = if config ~= nil then config.moves[moveSlot :: CombatActionFSM.MoveSlot] else nil
 	local recovery = if move ~= nil then math.max(move.recoveryEndSec, 0.2) else 0.4
 	attackUntil[player.UserId] = now + recovery
 	refreshWeaponVisual(player, now)
+	local attackStartedAt = resolveAttackStartedAt(player.UserId, attackSerial, move, now)
 	local contactPos: Vector3? = nil
 	local rawHitX, rawHitY, rawHitZ = payload.hitX, payload.hitY, payload.hitZ
 	if
@@ -971,7 +1014,9 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		player:GetAttribute("ShrineBuffActive")
 	)
 	local bossDealt = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult)
-	local bossAccepted, bossHpLost = dungeonAdapter().applyPlayerBossHit(player, {
+	local bossAccepted, bossHpLost, bossMeta = dungeonAdapter().applyPlayerBossHit(player, {
+		attackSerial = attackSerial,
+		attackStartedAt = attackStartedAt,
 		damage = bossDealt,
 		stunDamage = result.stunDamage,
 		knockdownDamage = result.knockdownDamage,
@@ -986,11 +1031,28 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		fullChargeBuffMult = buffMult,
 		isOverdriveFinish = overdriveFinish,
 	})
-	if bossAccepted == true then
+	local rewarded = bossAccepted == true and (type(bossMeta) ~= "table" or bossMeta.grantHitRewards ~= false)
+	if rewarded then
+		if states[player.UserId] == guarded then
+			states[player.UserId] = result.nextState
+		end
 		local lost = if type(bossHpLost) == "number" then bossHpLost else 0
 		applySpecialLifesteal(player, data, state.weaponType, moveSlot, lost, result.evaded)
+	elseif
+		type(bossMeta) == "table"
+		and type(bossMeta.reflectedDamage) == "number"
+		and bossMeta.reflectedDamage > 0
+	then
+		local hpDamage = CombatRuntimeAdapter.applyIncomingDamageToPlayer(player, bossMeta.reflectedDamage, {
+			alreadyCheatResolved = false,
+		})
+		local current = player.Character
+		local humanoid = if current ~= nil then current:FindFirstChildOfClass("Humanoid") else nil
+		if humanoid ~= nil and humanoid.Health > 0 and hpDamage > 0 then
+			humanoid:TakeDamage(hpDamage)
+		end
 	end
-	syncBuffAttributes(player, result.nextState, now)
+	syncBuffAttributes(player, states[player.UserId], now)
 end
 
 local function resolveFacing(payload: { [string]: any }, root: BasePart): (number, number)
@@ -1495,6 +1557,10 @@ local function onSpecialStart(player: Player, payload: { [string]: any })
 		CombatSessionDomain.startSpecial(state, data, payload.attackSerial, lobbyFreeSpecial(player, combatCtx))
 	if result.accepted then
 		states[player.UserId] = result.nextState
+		local startedSerial = payload.attackSerial
+		if type(startedSerial) == "number" then
+			attackStartByUser[player.UserId] = { serial = startedSerial, at = os.clock() }
+		end
 		local healStage = if combatCtx ~= nil then combatCtx.stages.SkillHealBonus else nil
 		if healStage ~= nil and healStage.maxPerkActive == true then
 			local config = data.configsByType[state.weaponType]
@@ -1679,6 +1745,7 @@ local function forgetPlayer(player: Player)
 	destroyVisual(userId)
 	states[userId] = nil
 	attackUntil[userId] = nil
+	attackStartByUser[userId] = nil
 	iframeByUser[userId] = nil
 	superArmorByUser[userId] = nil
 	ccByUser[userId] = nil
