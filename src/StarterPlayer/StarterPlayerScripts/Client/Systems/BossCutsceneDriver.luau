@@ -1129,8 +1129,16 @@ end
 type HandGripRig = {
 	anchor: Instance,
 	middle: Bone?,
+	middle2: Bone?,
+	middle3: Bone?,
+	ring: Bone?,
+	ring2: Bone?,
+	ring3: Bone?,
 	index: Bone?,
+	index2: Bone?,
 	pinky: Bone?,
+	pinky2: Bone?,
+	thumb: Bone?,
 }
 
 local gymSync: {
@@ -1164,6 +1172,16 @@ local function findFingerBone(hand: Instance, token: string): Bone?
 	return if token == "middle" then first else nil
 end
 
+local function findFingerChain(hand: Instance, token: string): (Bone?, Bone?, Bone?)
+	local b1 = findFingerBone(hand, token)
+	if b1 == nil then
+		return nil, nil, nil
+	end
+	local b2 = b1:FindFirstChildWhichIsA("Bone")
+	local b3 = if b2 ~= nil then b2:FindFirstChildWhichIsA("Bone") else nil
+	return b1, b2, b3
+end
+
 local function resolveGymHand(model: Model, side: string): HandGripRig?
 	local anchor: Instance? = nil
 	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
@@ -1195,32 +1213,93 @@ local function resolveGymHand(model: Model, side: string): HandGripRig?
 	if anchor == nil then
 		return nil
 	end
+	local middle, middle2, middle3 = findFingerChain(anchor, "middle")
+	local ring, ring2, ring3 = findFingerChain(anchor, "ring")
+	local index, index2 = findFingerChain(anchor, "index")
+	local pinky, pinky2 = findFingerChain(anchor, "pinky")
+	local thumb1, thumb2, thumb3 = findFingerChain(anchor, "thumb")
 	return {
 		anchor = anchor,
-		middle = findFingerBone(anchor, "middle"),
-		index = findFingerBone(anchor, "index"),
-		pinky = findFingerBone(anchor, "pinky"),
+		middle = middle,
+		middle2 = middle2,
+		middle3 = middle3,
+		ring = ring,
+		ring2 = ring2,
+		ring3 = ring3,
+		index = index,
+		index2 = index2,
+		pinky = pinky,
+		pinky2 = pinky2,
+		thumb = thumb3 or thumb2 or thumb1,
 	}
+end
+
+local function boneLivePos(bone: Bone?): Vector3?
+	if bone ~= nil and bone.Parent ~= nil then
+		return bone.TransformedWorldCFrame.Position
+	end
+	return nil
+end
+
+local function averageLivePos(a: Bone?, b: Bone?): Vector3?
+	local posA = boneLivePos(a)
+	local posB = boneLivePos(b)
+	if posA ~= nil and posB ~= nil then
+		return (posA + posB) * 0.5
+	end
+	return posA or posB
 end
 
 local function handWorldCFrame(rig: HandGripRig): CFrame?
 	local anchor = rig.anchor
 	if anchor:IsA("Bone") then
 		local baseCf = anchor.TransformedWorldCFrame
-		local middle = rig.middle
-		if middle ~= nil and middle.Parent ~= nil then
+		local knucklePos = averageLivePos(rig.middle, rig.ring)
+		if knucklePos ~= nil then
 			local wristPos = baseCf.Position
-			local middlePos = middle.TransformedWorldCFrame.Position
-			local fingerVec = middlePos - wristPos
+			local fingerVec = knucklePos - wristPos
 			if fingerVec.Magnitude > 0.05 then
-				-- Place the dumbbell bar squarely in the center of the closed fist (78% from wrist toward middle knuckle).
-				local palmCenter = wristPos + fingerVec * 0.78
-				local indexBone = rig.index
-				local pinkyBone = rig.pinky
-				if indexBone ~= nil and indexBone.Parent ~= nil and pinkyBone ~= nil and pinkyBone.Parent ~= nil then
-					local across = indexBone.TransformedWorldCFrame.Position - pinkyBone.TransformedWorldCFrame.Position
+				-- Seat the dumbbell bar inside the curled finger cradle (between MCP/PIP/DIP and thumb)
+				-- so it rests squarely inside the gripped fingers on both Left and Right hands.
+				local pipPos = averageLivePos(rig.middle2, rig.ring2)
+				local dipPos = averageLivePos(rig.middle3, rig.ring3)
+				local thumbPos = boneLivePos(rig.thumb)
+				local palmCenter: Vector3
+				if pipPos ~= nil and dipPos ~= nil then
+					local chordMid = (knucklePos + dipPos) * 0.5
+					local archVec = chordMid - pipPos
+					local segLen = (pipPos - knucklePos).Magnitude
+					local palmInward: Vector3? = nil
+					if archVec.Magnitude > 0.03 then
+						palmInward = archVec.Unit
+					elseif thumbPos ~= nil then
+						local fingerDir = (pipPos - knucklePos).Unit
+						local toThumb = thumbPos - knucklePos
+						local perp = toThumb - fingerDir * toThumb:Dot(fingerDir)
+						if perp.Magnitude > 0.01 then
+							palmInward = perp.Unit
+						end
+					end
+					if palmInward ~= nil and thumbPos ~= nil and (thumbPos - pipPos):Dot(palmInward) < 0 then
+						palmInward = -palmInward
+					end
+					if palmInward ~= nil then
+						palmCenter = chordMid + palmInward * (segLen * 0.25)
+					else
+						palmCenter = chordMid
+					end
+				elseif pipPos ~= nil then
+					palmCenter = knucklePos:Lerp(pipPos, 0.55)
+				else
+					palmCenter = wristPos + fingerVec * 0.85
+				end
+
+				-- Align dumbbell Handle (+X) along the curled finger line (Index2 <-> Pinky2, fallback Index1 <-> Pinky1).
+				local indexPos = boneLivePos(rig.index2) or boneLivePos(rig.index)
+				local pinkyPos = boneLivePos(rig.pinky2) or boneLivePos(rig.pinky)
+				if indexPos ~= nil and pinkyPos ~= nil then
+					local across = indexPos - pinkyPos
 					if across.Magnitude > 0.05 then
-						-- Dumbbell Handle cylinder runs along local +X, which aligns across the palm (Index <-> Pinky).
 						local barAxis = across.Unit
 						local fwd = fingerVec.Unit
 						local upRaw = barAxis:Cross(fwd)

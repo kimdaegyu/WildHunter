@@ -121,8 +121,9 @@ local function syncUnlockedEquipment(state: any, plot: any, pivot: CFrame)
 				local pair = {}
 				for _, sideOffset in { -1, 1 } do
 					local prop = template:Clone()
+					prop:ScaleTo(prop:GetScale() * 1.5)
 					prop:PivotTo(
-						pivot * CFrame.new(zone.x, 0.76, zone.z + sideOffset * 2.4) * CFrame.Angles(0, zone.yaw, 0)
+						pivot * CFrame.new(zone.x, 1.14, zone.z + sideOffset * 2.4) * CFrame.Angles(0, zone.yaw, 0)
 					)
 					prop.Parent = state.folder
 					table.insert(pair, prop)
@@ -613,7 +614,7 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 			end
 			for _ = 1, 2 do
 				local prop = template:Clone()
-				prop:ScaleTo(prop:GetScale() * (model:GetAttribute("BossScale") or 1) * 4.84 / 4.2)
+				prop:ScaleTo(prop:GetScale() * (model:GetAttribute("BossScale") or 1) * 7.26 / 4.2)
 				prop.Parent = state.folder
 				table.insert(s.weights, prop)
 			end

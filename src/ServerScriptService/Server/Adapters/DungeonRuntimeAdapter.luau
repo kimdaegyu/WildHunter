@@ -4127,7 +4127,7 @@ function Present.scaleGymDumbbell(prop: Model, visual: FloorVisual)
 		return
 	end
 	Present.gymPropHandle(prop)
-	local targetWidth = 4.84 * (if visual.bossModel then visual.bossModel:GetAttribute("BossScale") or 1 else 1)
+	local targetWidth = 7.26 * (if visual.bossModel then visual.bossModel:GetAttribute("BossScale") or 1 else 1)
 	local currentWidth = 2.4
 	local ok, extents = pcall(function()
 		return prop:GetExtentsSize()

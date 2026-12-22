@@ -3,7 +3,7 @@
 -- Matches Tutorial.Boss / Stage1.Boss contract:
 --   1) Height = 20.0 studs, upright -Z facing, bottom-center PivotOffset, PrimaryPart = skinned MeshPart
 --   2) AnimationController + Animator
---   3) HumanoidRigDescription cloned from Tutorial.Boss with all 19 mixamorig:* bone refs rebound
+--   3) HumanoidRigDescription with all 19 mixamorig:* bone refs bound + per-rig T-pose adjustments computed from rest bones
 --   4) Rear Tail socket Part (4x4x4 Ball) raycast-fitted to the hips back surface + RigidConstraint to mixamorig:Hips
 
 local ServerStorage = game:GetService("ServerStorage")
@@ -31,15 +31,109 @@ local RIG_BONE_MAP: { [string]: string } = {
 	RightAnkle = "mixamorig:RightFoot",
 }
 
+type TposeJointSpec = {
+	prop: string,
+	boneProp: string,
+	childProp: string,
+}
+
+type TposeChainSpec = {
+	target: Vector3,
+	joints: { TposeJointSpec },
+}
+
+local TPOSE_CHAINS: { TposeChainSpec } = {
+	{
+		target = Vector3.new(-1, 0, 0),
+		joints = {
+			{ prop = "LeftShoulderTposeAdjustment", boneProp = "LeftShoulder", childProp = "LeftElbow" },
+			{ prop = "LeftElbowTposeAdjustment", boneProp = "LeftElbow", childProp = "LeftWrist" },
+		},
+	},
+	{
+		target = Vector3.new(1, 0, 0),
+		joints = {
+			{ prop = "RightShoulderTposeAdjustment", boneProp = "RightShoulder", childProp = "RightElbow" },
+			{ prop = "RightElbowTposeAdjustment", boneProp = "RightElbow", childProp = "RightWrist" },
+		},
+	},
+	{
+		target = Vector3.new(0, -1, 0),
+		joints = {
+			{ prop = "LeftHipTposeAdjustment", boneProp = "LeftHip", childProp = "LeftKnee" },
+			{ prop = "LeftKneeTposeAdjustment", boneProp = "LeftKnee", childProp = "LeftAnkle" },
+		},
+	},
+	{
+		target = Vector3.new(0, -1, 0),
+		joints = {
+			{ prop = "RightHipTposeAdjustment", boneProp = "RightHip", childProp = "RightKnee" },
+			{ prop = "RightKneeTposeAdjustment", boneProp = "RightKnee", childProp = "RightAnkle" },
+		},
+	},
+}
+
 local TARGET_HEIGHT = 20.0
 local TAIL_SOCKET_DIAMETER = 4.0
 
+local function fromToRotation(a: Vector3, b: Vector3): CFrame
+	local unitA = a.Unit
+	local unitB = b.Unit
+	local dot = math.clamp(unitA:Dot(unitB), -1, 1)
+	if dot > 0.999999 then
+		return CFrame.identity
+	end
+	if dot < -0.999999 then
+		local ortho = if math.abs(unitA.X) < 0.9 then Vector3.new(1, 0, 0) else Vector3.new(0, 1, 0)
+		return CFrame.fromAxisAngle(unitA:Cross(ortho).Unit, math.pi)
+	end
+	return CFrame.fromAxisAngle(unitA:Cross(unitB).Unit, math.acos(dot))
+end
+
+-- Computes exact bone-local *TposeAdjustment CFrames that align each A-pose limb chain
+-- onto the canonical Roblox T-pose axes (-X left arm, +X right arm, -Y legs).
+local function applyTposeAdjustments(rd: HumanoidRigDescription, referencePart: BasePart): number
+	local refCF = referencePart.CFrame
+	local adjustedCount = 0
+	for _, chain in TPOSE_CHAINS do
+		local prevDeltaWorld = CFrame.identity
+		for _, joint in chain.joints do
+			local parentBone = (rd :: any)[joint.boneProp]
+			local childBone = (rd :: any)[joint.childProp]
+			if
+				typeof(parentBone) == "Instance"
+				and parentBone:IsA("Bone")
+				and typeof(childBone) == "Instance"
+				and childBone:IsA("Bone")
+			then
+				local p0 = refCF:ToObjectSpace(parentBone.WorldCFrame)
+				local c0 = refCF:ToObjectSpace(childBone.WorldCFrame)
+				local deltaPos = c0.Position - p0.Position
+				if deltaPos.Magnitude > 1e-4 then
+					local localDir = p0:VectorToObjectSpace(deltaPos).Unit
+					local curBoneRot = prevDeltaWorld * p0.Rotation
+					local curDir = curBoneRot:VectorToWorldSpace(localDir)
+					local worldDelta = fromToRotation(curDir, chain.target)
+					local adj = curBoneRot:Inverse() * worldDelta * curBoneRot;
+					(rd :: any)[joint.prop] = adj
+					prevDeltaWorld = worldDelta * prevDeltaWorld
+					adjustedCount += 1
+				end
+			end
+		end
+	end
+	return adjustedCount
+end
+
 local function normalizeStageBosses(minStage: number, maxStage: number, removeWorkspaceSource: boolean)
 	local prefabs = ServerStorage:WaitForChild("Prefabs")
+	local stage1Folder = prefabs:FindFirstChild("Stage1")
+	local stage1Boss = stage1Folder and stage1Folder:FindFirstChild("Boss")
 	local tutorialFolder = prefabs:FindFirstChild("Tutorial")
 	local tutorialBoss = tutorialFolder and tutorialFolder:FindFirstChild("Boss")
-	local templateRd = tutorialBoss and tutorialBoss:FindFirstChildWhichIsA("HumanoidRigDescription", true)
-	assert(templateRd ~= nil, "Missing ServerStorage.Prefabs.Tutorial.Boss.HumanoidRigDescription template")
+	local templateRd = (stage1Boss and stage1Boss:FindFirstChildWhichIsA("HumanoidRigDescription", true))
+		or (tutorialBoss and tutorialBoss:FindFirstChildWhichIsA("HumanoidRigDescription", true))
+	assert(templateRd ~= nil, "Missing ServerStorage.Prefabs.Stage1/Tutorial Boss HumanoidRigDescription template")
 
 	local report = {}
 	for stage = minStage, maxStage do
@@ -135,8 +229,9 @@ local function normalizeStageBosses(minStage: number, maxStage: number, removeWo
 			end
 		end
 
-		-- Temporarily place in Workspace to raycast exact rear skin surface at hips height
+		-- Temporarily place in Workspace so Bone.WorldCFrame is live for T-pose calibration and rear skin raycast
 		boss.Parent = workspace
+		local tposeAdjusted = applyTposeAdjustments(rd, primary)
 		local hipsPos = hips.WorldPosition
 		local rayParams = RaycastParams.new()
 		rayParams.FilterType = Enum.RaycastFilterType.Include
@@ -208,6 +303,7 @@ local function normalizeStageBosses(minStage: number, maxStage: number, removeWo
 				math.floor(scaledSize.Z * 100) / 100,
 			},
 			boundRigBones = boundCount,
+			tposeAdjusted = tposeAdjusted,
 			tailHit = hit ~= nil,
 			tailPos = {
 				math.floor(tailPos.X * 100) / 100,

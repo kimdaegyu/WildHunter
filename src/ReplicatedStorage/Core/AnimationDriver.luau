@@ -370,6 +370,11 @@ local function resolveRetargetedAnimation(model: Model, clipName: string): Anima
 	if sourceKfs == nil then
 		return nil
 	end
+	-- Clips authored with AnimationRigData already carry full R15 retarget metadata for Roblox's native
+	-- HumanoidRigDescription (+ *TposeAdjustment) pipeline; let Animator:LoadAnimation retarget them directly.
+	if sourceKfs:FindFirstChildOfClass("AnimationRigData") ~= nil then
+		return nil
+	end
 	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
 	if rigDesc == nil or firstBoneMeshPart(model) == nil then
 		return nil
