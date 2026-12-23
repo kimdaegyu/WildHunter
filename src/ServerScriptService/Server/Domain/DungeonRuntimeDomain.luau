@@ -16,9 +16,12 @@ local DungeonLayoutRules = if rulesFolder
 local BossCombatFSM = if rulesFolder
 	then require(rulesFolder.BossCombatFSM)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossCombatFSM")
-local TargetSelectionRules = if rulesFolder
-	then require(rulesFolder.TargetSelectionRules)
-	else loadModule("../../../ReplicatedStorage/Shared/Rules/TargetSelectionRules")
+local BossAggroRules = if rulesFolder
+	then require(rulesFolder.BossAggroRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossAggroRules")
+local BossMultiStageRules = if rulesFolder
+	then require(rulesFolder.BossMultiStageRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossMultiStageRules")
 local DungeonTableLoader = if configFolder
 	then require(configFolder.DungeonTableLoader)
 	else loadModule("../../../ReplicatedStorage/Shared/Config/DungeonTableLoader")
@@ -38,6 +41,9 @@ export type FloorRuntimeState = {
 	entryMode: DungeonTableLoader.DungeonEntryMode,
 	session: DungeonSessionRules.DungeonSessionState,
 	boss: BossCombatFSM.BossState,
+	aggro: BossAggroRules.AggroState,
+	bossMainTargetUserId: number?,
+	bossPatternTargetUserId: number?,
 	bossTargetUserId: number?,
 	bossRespawnAt: number?,
 	bossCleared: boolean,
@@ -48,6 +54,10 @@ export type FloorRuntimeState = {
 	bossIntroFreezeUntil: number?,
 	threatByUserId: { [number]: number },
 	patternCooldownUntil: { [number]: number },
+	lastMajorPatternCode: string?,
+	p047Triggered70: boolean,
+	p047Triggered35: boolean,
+	pendingP047WaveCount: number?,
 	isTutorial: boolean?,
 }
 
@@ -72,6 +82,8 @@ export type BossHitCommand = {
 	partId: string?,
 	attackSerial: number?,
 	attackStartedAt: number?,
+	weaponType: string?,
+	isMaxChargeOrSpecial: boolean?,
 }
 
 export type BossHitOutcome = {
@@ -99,17 +111,24 @@ export type BossHitOutcome = {
 export type FloorStepEvent = {
 	floor: number,
 	kind: "PatternStarted"
+		| "PatternCancelled"
 		| "BossTrackStop"
 		| "BossHitStart"
 		| "BossHitEnd"
 		| "BossRespawned"
 		| "BossReset"
-		| "ClearReturnExpired",
+		| "ClearReturnExpired"
+		| "MainTargetChanged"
+		| "ApproachStarted"
+		| "ApproachEnded",
 	castId: number?,
 	stageId: number?,
 	resetSeq: number?,
 	patternCode: string?,
 	targetUserId: number?,
+	mainTargetUserId: number?,
+	patternTargetUserId: number?,
+	p047WaveCount: number?,
 	damage: number?,
 	impactType: string?,
 	knockbackDist: number?,
@@ -204,6 +223,7 @@ local function copyPattern(pattern: BossCombatFSM.BossPatternConfig): BossCombat
 		recoveryDamageState = pattern.recoveryDamageState,
 		superArmorHardDmgMult = pattern.superArmorHardDmgMult,
 		reflectDamageRatio = pattern.reflectDamageRatio,
+		targetRule = pattern.targetRule,
 	}
 end
 
@@ -284,7 +304,27 @@ local function copySession(state: DungeonSessionRules.DungeonSessionState): Dung
 	}
 end
 
+local function copyAggro(source: BossAggroRules.AggroState?): BossAggroRules.AggroState
+	if source == nil then
+		return BossAggroRules.createInitial()
+	end
+	return {
+		threatByUserId = copyThreat(source.threatByUserId),
+		mainTargetUserId = source.mainTargetUserId,
+		mainTargetLockedUntil = source.mainTargetLockedUntil,
+		noDamageSecByUserId = copyThreat(source.noDamageSecByUserId),
+		lastFarthestTargetUserId = source.lastFarthestTargetUserId,
+	}
+end
+
 local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
+	local aggroCopy = copyAggro(floorState.aggro)
+	-- Keep direct threatByUserId mutations from legacy callers/tests reflected inside aggro.
+	for userId, value in floorState.threatByUserId do
+		if aggroCopy.threatByUserId[userId] ~= value then
+			aggroCopy.threatByUserId[userId] = value
+		end
+	end
 	return {
 		floor = floorState.floor,
 		ownerUserId = floorState.ownerUserId,
@@ -292,6 +332,9 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		entryMode = floorState.entryMode,
 		session = copySession(floorState.session),
 		boss = copyBoss(floorState.boss),
+		aggro = aggroCopy,
+		bossMainTargetUserId = floorState.bossMainTargetUserId,
+		bossPatternTargetUserId = floorState.bossPatternTargetUserId,
 		bossTargetUserId = floorState.bossTargetUserId,
 		bossRespawnAt = floorState.bossRespawnAt,
 		bossCleared = floorState.bossCleared == true,
@@ -299,8 +342,12 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		bossResetSeq = floorState.bossResetSeq,
 		bossCastSeq = floorState.bossCastSeq,
 		bossIntroFreezeUntil = floorState.bossIntroFreezeUntil,
-		threatByUserId = copyThreat(floorState.threatByUserId),
+		threatByUserId = aggroCopy.threatByUserId,
 		patternCooldownUntil = copyThreat(floorState.patternCooldownUntil),
+		lastMajorPatternCode = floorState.lastMajorPatternCode,
+		p047Triggered70 = floorState.p047Triggered70 == true,
+		p047Triggered35 = floorState.p047Triggered35 == true,
+		pendingP047WaveCount = floorState.pendingP047WaveCount,
 		isTutorial = if floorState.isTutorial == true then true else nil,
 	}
 end
@@ -439,11 +486,19 @@ local function resetEncounterBoss(
 		pendingScaleDown = nil,
 	}
 	local bossMonsterId = resolveBossMonsterId(data, floorCfg, floorState.isTutorial)
+	local freshAggro = BossAggroRules.createInitial()
 	floorState.session = session
 	floorState.boss = freshBoss(data, bossMonsterId, baseHp)
-	floorState.threatByUserId = {}
+	floorState.aggro = freshAggro
+	floorState.threatByUserId = freshAggro.threatByUserId
 	floorState.patternCooldownUntil = {}
+	floorState.bossMainTargetUserId = nil
+	floorState.bossPatternTargetUserId = nil
 	floorState.bossTargetUserId = nil
+	floorState.lastMajorPatternCode = nil
+	floorState.p047Triggered70 = false
+	floorState.p047Triggered35 = false
+	floorState.pendingP047WaveCount = nil
 	floorState.bossRespawnAt = nil
 	floorState.bossResetSeq += 1
 	floorState.bossIntroFreezeUntil = nil
@@ -509,31 +564,83 @@ local function rejectedHit(world: DungeonWorldState, reason: string): BossHitOut
 	}
 end
 
-local function targetProfile(patterns: { BossCombatFSM.BossPatternConfig }): TargetSelectionRules.TargetWeightProfile
-	local first = patterns[1]
-	if first == nil then
-		return {
-			baseWeight = 10,
-			threatWeight = 1,
-			distWeight = 1,
-			maxRange = 60,
-		}
+local function findPatternByCode(
+	patterns: { BossCombatFSM.BossPatternConfig },
+	code: string
+): BossCombatFSM.BossPatternConfig?
+	for _, pattern in patterns do
+		if pattern.patternCode == code then
+			return pattern
+		end
 	end
-	return {
-		baseWeight = 10,
-		threatWeight = first.targetThreatWeight,
-		distWeight = first.targetDistWeight,
-		maxRange = first.maxRange,
-	}
+	return nil
 end
 
-local function distanceOf(candidates: { PlayerCandidateInput }, userId: number): number
+local function isAliveAggroCandidate(candidates: { BossAggroRules.AggroCandidate }, userId: number): boolean
+	for _, candidate in candidates do
+		if candidate.userId == userId and candidate.alive ~= false and candidate.inArena ~= false then
+			return true
+		end
+	end
+	return false
+end
+
+local function distanceOfAggro(candidates: { BossAggroRules.AggroCandidate }, userId: number): number
 	for _, candidate in candidates do
 		if candidate.userId == userId then
 			return candidate.distance
 		end
 	end
 	return 0
+end
+
+local function removeAggroUser(floorState: FloorRuntimeState, userId: number)
+	floorState.aggro = BossAggroRules.removeParticipant(floorState.aggro, userId)
+	floorState.threatByUserId = floorState.aggro.threatByUserId
+	floorState.bossMainTargetUserId = floorState.aggro.mainTargetUserId
+	if floorState.bossPatternTargetUserId == userId then
+		floorState.bossPatternTargetUserId = nil
+	end
+	if floorState.bossTargetUserId == userId then
+		floorState.bossTargetUserId = nil
+	end
+end
+
+local function resolvePatternTargetRule(pattern: BossCombatFSM.BossPatternConfig): BossAggroRules.PatternTargetRule
+	local rule = pattern.targetRule
+	if rule == "Farthest" or rule == "RandomSubTarget" or rule == "AllInArena" or rule == "MainAggro" then
+		return rule :: BossAggroRules.PatternTargetRule
+	end
+	if pattern.patternCode == "P002" then
+		return "Farthest"
+	elseif pattern.patternCode == "P015" or pattern.patternCode == "P036" or pattern.patternCode == "P047" then
+		return "AllInArena"
+	end
+	return "MainAggro"
+end
+
+local function hasReadyMidRange(
+	patterns: { BossCombatFSM.BossPatternConfig },
+	hpRatio: number,
+	brokenParts: { [string]: boolean },
+	cooldownUntil: { [number]: number },
+	now: number
+): boolean
+	for _, pattern in patterns do
+		if pattern.maxRange >= 30 then
+			local hpOk = hpRatio >= (pattern.minHpRatio or 0) and hpRatio <= (pattern.maxHpRatio or 1)
+			local reqUnbroken = pattern.requiredUnbrokenPart
+			local reqBroken = pattern.requiredBrokenPart
+			local unbrokenOk = reqUnbroken == nil or reqUnbroken == "" or brokenParts[reqUnbroken] ~= true
+			local brokenOk = reqBroken == nil or reqBroken == "" or brokenParts[reqBroken] == true
+			local readyAt = cooldownUntil[pattern.id]
+			local cdOk = readyAt == nil or now >= readyAt
+			if hpOk and unbrokenOk and brokenOk and cdOk then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 local function brokenPartFlags(boss: BossCombatFSM.BossState): { [string]: boolean }
@@ -578,6 +685,7 @@ local function makeRuntime(
 ): FloorRuntimeState
 	local monster = data.monstersById[floorCfg.bossMonsterId]
 	local bossHp = if monster ~= nil then monster.baseHp else 0
+	local initialAggro = BossAggroRules.createInitial()
 	return {
 		floor = floorCfg.floor,
 		ownerUserId = ownerUserId,
@@ -591,14 +699,21 @@ local function makeRuntime(
 			bossHp
 		),
 		boss = freshBoss(data, floorCfg.bossMonsterId, bossHp),
+		aggro = initialAggro,
+		bossMainTargetUserId = nil,
+		bossPatternTargetUserId = nil,
 		bossTargetUserId = nil,
 		bossRespawnAt = nil,
 		bossCleared = false,
 		clearReturnAt = nil,
 		bossResetSeq = 0,
 		bossCastSeq = 0,
-		threatByUserId = {},
+		threatByUserId = initialAggro.threatByUserId,
 		patternCooldownUntil = {},
+		lastMajorPatternCode = nil,
+		p047Triggered70 = false,
+		p047Triggered35 = false,
+		pendingP047WaveCount = nil,
 	}
 end
 
@@ -896,10 +1011,7 @@ function DungeonRuntimeDomain.leaveFloor(
 	local wasInZone = runtime.session.bossZonePlayers[userId] == true
 	local nextSession = DungeonSessionRules.leaveDungeon(runtime.session, userId, now, floorCfg.hpMults)
 	nextFloor.session = nextSession
-	nextFloor.threatByUserId[userId] = nil
-	if nextFloor.bossTargetUserId == userId then
-		nextFloor.bossTargetUserId = nil
-	end
+	removeAggroUser(nextFloor, userId)
 	if countFlags(nextSession.dungeonPlayers) == 0 then
 		nextWorld.floors[ownerId] = nil
 		return nextWorld
@@ -984,10 +1096,7 @@ function DungeonRuntimeDomain.leaveBossZone(
 	else
 		local bossMonsterId = resolveBossMonsterId(data, floorCfg, runtime.isTutorial)
 		nextFloor.boss = syncBossHp(runtime.boss, session.bossScaling, bossPartConfigs(data, bossMonsterId))
-		nextFloor.threatByUserId[userId] = nil
-		if nextFloor.bossTargetUserId == userId then
-			nextFloor.bossTargetUserId = nil
-		end
+		removeAggroUser(nextFloor, userId)
 	end
 	return true, nextWorld
 end
@@ -1043,9 +1152,30 @@ function DungeonRuntimeDomain.applyBossHit(
 	nextSession.bossScaling.currentHp = hitResult.state.hp
 	nextFloor.boss = hitResult.state
 	nextFloor.session = nextSession
-	if hitResult.grantHitRewards then
-		local previousThreat = nextFloor.threatByUserId[cmd.userId] or 0
-		nextFloor.threatByUserId[cmd.userId] = previousThreat + hitResult.appliedHpDamage
+	nextFloor.aggro = BossAggroRules.recordHitThreat(nextFloor.aggro, {
+		userId = cmd.userId,
+		appliedDamage = hitResult.appliedHpDamage,
+		weaponType = cmd.weaponType,
+		partId = cmd.partId,
+		isMaxChargeOrSpecial = cmd.isMaxChargeOrSpecial,
+		triggeredStunOrBreak = hitResult.triggeredStun or hitResult.brokenPartId ~= nil,
+		grantHitRewards = hitResult.grantHitRewards,
+	})
+	nextFloor.threatByUserId = nextFloor.aggro.threatByUserId
+	if not hitResult.bossKilled and hitResult.state.maxHp > 0 then
+		local patterns = data.bossPatternsByMonsterId[bossMonsterId] or {}
+		if findPatternByCode(patterns, "P047") ~= nil then
+			local waves, trig70, trig35 = BossMultiStageRules.resolveP047Threshold(
+				hitResult.state.hp / hitResult.state.maxHp,
+				nextFloor.p047Triggered70,
+				nextFloor.p047Triggered35
+			)
+			nextFloor.p047Triggered70 = trig70
+			nextFloor.p047Triggered35 = trig35
+			if waves ~= nil then
+				nextFloor.pendingP047WaveCount = math.max(nextFloor.pendingP047WaveCount or 0, waves)
+			end
+		end
 	end
 
 	local participantUserIds: { number } = {}
@@ -1070,7 +1200,10 @@ function DungeonRuntimeDomain.applyBossHit(
 		if type(goldDrop) == "number" and goldDrop == goldDrop and goldDrop > 0 and goldDrop < math.huge then
 			goldReward = goldDrop
 		end
+		nextFloor.bossMainTargetUserId = nil
+		nextFloor.bossPatternTargetUserId = nil
 		nextFloor.bossTargetUserId = nil
+		nextFloor.pendingP047WaveCount = nil
 	end
 
 	return {
@@ -1116,10 +1249,7 @@ function DungeonRuntimeDomain.onPlayerDeath(
 	local nextWorld = copyWorld(world)
 	local nextFloor = nextWorld.floors[ownerId]
 	nextFloor.session = nextSession
-	nextFloor.threatByUserId[userId] = nil
-	if nextFloor.bossTargetUserId == userId then
-		nextFloor.bossTargetUserId = nil
-	end
+	removeAggroUser(nextFloor, userId)
 	if not runtime.bossCleared and zoneShouldReset(wasActive, wasInZone, nextSession) then
 		resetEncounterBoss(nextFloor, data, floorCfg)
 	else
@@ -1165,7 +1295,16 @@ function DungeonRuntimeDomain.stepFloor(
 		session = copySession(session)
 		session.bossScaling.currentHp = session.bossScaling.maxHp
 		boss = freshBoss(data, bossMonsterId, session.bossScaling.maxHp)
+		local respawnAggro = BossAggroRules.createInitial()
+		nextFloor.aggro = respawnAggro
+		nextFloor.threatByUserId = respawnAggro.threatByUserId
+		nextFloor.bossMainTargetUserId = nil
+		nextFloor.bossPatternTargetUserId = nil
 		nextFloor.bossTargetUserId = nil
+		nextFloor.lastMajorPatternCode = nil
+		nextFloor.p047Triggered70 = false
+		nextFloor.p047Triggered35 = false
+		nextFloor.pendingP047WaveCount = nil
 		nextFloor.bossRespawnAt = nil
 		nextFloor.patternCooldownUntil = {}
 		nextFloor.bossIntroFreezeUntil = nil
@@ -1214,34 +1353,92 @@ function DungeonRuntimeDomain.stepFloor(
 	end
 
 	local brokenParts = brokenPartFlags(boss)
-	if not introFrozen and session.bossEncounterActive and boss.phase == "Idle" and #candidates > 0 then
-		local patterns = data.bossPatternsByMonsterId[bossMonsterId] or {}
-		local targetCandidates: { TargetSelectionRules.TargetCandidate } = {}
-		for _, candidate in candidates do
-			table.insert(targetCandidates, {
-				userId = candidate.userId,
-				distance = candidate.distance,
-				recentThreat = nextFloor.threatByUserId[candidate.userId] or 0,
-				alive = candidate.alive,
-			})
+	local patterns = data.bossPatternsByMonsterId[bossMonsterId] or {}
+	local aggroCandidates: { BossAggroRules.AggroCandidate } = {}
+	for _, candidate in candidates do
+		table.insert(aggroCandidates, {
+			userId = candidate.userId,
+			distance = candidate.distance,
+			alive = candidate.alive,
+			inArena = true,
+		})
+	end
+
+	local mainTargetId: number? = nextFloor.bossMainTargetUserId
+	if session.bossEncounterActive and boss.phase ~= "Dead" then
+		local excludeAntiKite = BossCombatFSM.resolveDamageState(boss) == "Invulnerable"
+		nextFloor.aggro = BossAggroRules.stepDecay(nextFloor.aggro, dt, aggroCandidates, excludeAntiKite)
+		nextFloor.threatByUserId = nextFloor.aggro.threatByUserId
+		if #aggroCandidates > 0 then
+			local canSwitchMain = boss.phase == "Idle" or boss.phase == "Approach"
+			local resolvedAggro, resolvedMain, didSwitch =
+				BossAggroRules.resolveMainTarget(nextFloor.aggro, aggroCandidates, now, canSwitchMain)
+			nextFloor.aggro = resolvedAggro
+			nextFloor.threatByUserId = resolvedAggro.threatByUserId
+			mainTargetId = resolvedMain
+			nextFloor.bossMainTargetUserId = resolvedMain
+			if didSwitch and resolvedMain ~= nil then
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "MainTargetChanged",
+					mainTargetUserId = resolvedMain,
+					targetUserId = resolvedMain,
+				})
+			end
 		end
-		local targetUserId = TargetSelectionRules.selectTarget(targetCandidates, targetProfile(patterns), rng)
-		if targetUserId ~= nil then
-			local selectContext: BossCombatFSM.PatternSelectContext = {
-				hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1,
-				isEnraged = boss.isEnraged,
-				brokenParts = brokenParts,
-				cooldownUntil = nextFloor.patternCooldownUntil,
-				now = now,
-			}
-			local pattern =
-				BossCombatFSM.choosePattern(patterns, distanceOf(candidates, targetUserId), rng, selectContext)
-			if pattern ~= nil then
-				boss = BossCombatFSM.startPattern(boss, pattern)
-				nextFloor.bossTargetUserId = targetUserId
-				local cooldownSec = pattern.cooldownSec
+
+		-- Pre-lock target loss: cancel and immediately re-evaluate instead of throwing a cast at a dead/absent target.
+		if
+			boss.phase == "Telegraph"
+			and not boss.facingLocked
+			and nextFloor.bossPatternTargetUserId ~= nil
+			and #aggroCandidates > 0
+			and not isAliveAggroCandidate(aggroCandidates, nextFloor.bossPatternTargetUserId)
+		then
+			if BossAggroRules.resolveTargetLossOutcome(false) == "CancelAndRecast" then
+				boss = copyBoss(boss)
+				boss.phase = "Idle"
+				boss.phaseElapsed = 0
+				boss.statusDuration = 0
+				boss.activePattern = nil
+				boss.facingLocked = false
+				boss.movedDistInPattern = 0
+				nextFloor.bossPatternTargetUserId = nil
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "PatternCancelled",
+					castId = nextFloor.bossCastSeq,
+					resetSeq = nextFloor.bossResetSeq,
+				})
+			end
+		end
+	end
+
+	local function trySelectOrApproach(allowEnterApproach: boolean)
+		if introFrozen or not session.bossEncounterActive or boss.phase ~= "Idle" or mainTargetId == nil then
+			return
+		end
+		local hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1
+		local distToMain = distanceOfAggro(aggroCandidates, mainTargetId)
+
+		-- Priority 1: queued HP-threshold P047 wave trigger (70% -> 1 wave, 35% -> 3 waves).
+		if nextFloor.pendingP047WaveCount ~= nil then
+			local p047 = findPatternByCode(patterns, "P047")
+			if p047 ~= nil then
+				local waves = nextFloor.pendingP047WaveCount
+				nextFloor.pendingP047WaveCount = nil
+				local nextAggro, patternTargetId =
+					BossAggroRules.selectPatternTarget(nextFloor.aggro, "AllInArena", aggroCandidates, rng)
+				nextFloor.aggro = nextAggro
+				nextFloor.threatByUserId = nextAggro.threatByUserId
+				local chosenTarget = patternTargetId or mainTargetId
+				boss = BossCombatFSM.startPattern(boss, p047)
+				nextFloor.bossPatternTargetUserId = chosenTarget
+				nextFloor.bossTargetUserId = chosenTarget
+				nextFloor.lastMajorPatternCode = p047.patternCode
+				local cooldownSec = p047.cooldownSec
 				if cooldownSec ~= nil and cooldownSec > 0 then
-					nextFloor.patternCooldownUntil[pattern.id] = now + cooldownSec
+					nextFloor.patternCooldownUntil[p047.id] = now + cooldownSec
 				end
 				nextFloor.bossCastSeq += 1
 				table.insert(
@@ -1252,20 +1449,123 @@ function DungeonRuntimeDomain.stepFloor(
 						castId = nextFloor.bossCastSeq,
 						stageId = 1,
 						resetSeq = nextFloor.bossResetSeq,
-						patternCode = pattern.patternCode,
-						targetUserId = targetUserId,
-					}, pattern)
+						patternCode = p047.patternCode,
+						targetUserId = chosenTarget,
+						mainTargetUserId = mainTargetId,
+						patternTargetUserId = chosenTarget,
+						p047WaveCount = waves,
+					}, p047)
 				)
+				return
+			end
+		end
+
+		local selectContext: BossCombatFSM.PatternSelectContext = {
+			hpRatio = hpRatio,
+			isEnraged = boss.isEnraged,
+			brokenParts = brokenParts,
+			cooldownUntil = nextFloor.patternCooldownUntil,
+			now = now,
+			strictRange = true,
+			lastMajorPatternCode = nextFloor.lastMajorPatternCode,
+			validateCandidate = function(candidate: BossCombatFSM.BossPatternConfig): boolean
+				local rule = resolvePatternTargetRule(candidate)
+				if rule == "Farthest" then
+					local _, previewTarget =
+						BossAggroRules.selectPatternTarget(nextFloor.aggro, "Farthest", aggroCandidates, rng)
+					if previewTarget == nil then
+						return false
+					end
+					local dist = distanceOfAggro(aggroCandidates, previewTarget)
+					return dist >= candidate.minRange and dist <= candidate.maxRange
+				end
+				return true
+			end,
+		}
+		local pattern = BossCombatFSM.choosePattern(patterns, distToMain, rng, selectContext)
+		if pattern ~= nil then
+			local rule = resolvePatternTargetRule(pattern)
+			local nextAggro, patternTargetId =
+				BossAggroRules.selectPatternTarget(nextFloor.aggro, rule, aggroCandidates, rng)
+			nextFloor.aggro = nextAggro
+			nextFloor.threatByUserId = nextAggro.threatByUserId
+			local chosenTarget = patternTargetId or mainTargetId
+			boss = BossCombatFSM.startPattern(boss, pattern)
+			nextFloor.bossPatternTargetUserId = chosenTarget
+			nextFloor.bossTargetUserId = chosenTarget
+			if pattern.patternCode ~= "P065" and pattern.patternCode ~= "ClawSwipe" then
+				nextFloor.lastMajorPatternCode = pattern.patternCode
+			end
+			local cooldownSec = pattern.cooldownSec
+			if cooldownSec ~= nil and cooldownSec > 0 then
+				nextFloor.patternCooldownUntil[pattern.id] = now + cooldownSec
+			end
+			nextFloor.bossCastSeq += 1
+			table.insert(
+				events,
+				withPatternFeel({
+					floor = floorNumber,
+					kind = "PatternStarted",
+					castId = nextFloor.bossCastSeq,
+					stageId = 1,
+					resetSeq = nextFloor.bossResetSeq,
+					patternCode = pattern.patternCode,
+					targetUserId = chosenTarget,
+					mainTargetUserId = mainTargetId,
+					patternTargetUserId = chosenTarget,
+				}, pattern)
+			)
+		elseif allowEnterApproach and BossCombatFSM.shouldEnterApproach(distToMain) then
+			boss = BossCombatFSM.startApproach(boss)
+			nextFloor.bossPatternTargetUserId = nil
+			nextFloor.bossTargetUserId = mainTargetId
+			table.insert(events, {
+				floor = floorNumber,
+				kind = "ApproachStarted",
+				mainTargetUserId = mainTargetId,
+				targetUserId = mainTargetId,
+			})
+		end
+	end
+
+	-- Exit Approach once close enough (<= 18, or <= 40 when a mid-range pattern is ready).
+	if session.bossEncounterActive and boss.phase == "Approach" then
+		if mainTargetId == nil or #aggroCandidates == 0 then
+			boss = BossCombatFSM.stopApproach(boss)
+			table.insert(events, { floor = floorNumber, kind = "ApproachEnded" })
+		else
+			local hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1
+			local distToMain = distanceOfAggro(aggroCandidates, mainTargetId)
+			local midReady = hasReadyMidRange(patterns, hpRatio, brokenParts, nextFloor.patternCooldownUntil, now)
+			if BossCombatFSM.shouldExitApproach(distToMain, midReady) then
+				boss = BossCombatFSM.stopApproach(boss)
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "ApproachEnded",
+					mainTargetUserId = mainTargetId,
+					targetUserId = mainTargetId,
+				})
 			end
 		end
 	end
 
+	trySelectOrApproach(true)
+
 	local activePattern = boss.activePattern
 	local stepped, fsmEvents = BossCombatFSM.step(boss, dt)
+	local approachTimedOut = false
 	local monster = data.monstersById[bossMonsterId]
 	local baseDamage = if monster ~= nil then monster.baseDamage else 0
 	for _, eventName in fsmEvents do
-		if eventName == "TrackStop" then
+		if eventName == "ApproachTimeout" then
+			approachTimedOut = true
+			table.insert(events, {
+				floor = floorNumber,
+				kind = "ApproachEnded",
+				mainTargetUserId = mainTargetId,
+				targetUserId = mainTargetId,
+			})
+		elseif eventName == "TrackStop" then
 			table.insert(events, {
 				floor = floorNumber,
 				kind = "BossTrackStop",
@@ -1310,8 +1610,14 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 	end
 
+	boss = stepped
+	if approachTimedOut then
+		-- Immediately re-evaluate patterns (e.g., long-range P002/P015) after 3.0s Approach timeout.
+		trySelectOrApproach(false)
+	end
+
 	nextFloor.session = session
-	nextFloor.boss = stepped
+	nextFloor.boss = boss
 	if nextFloor.bossResetSeq ~= runtime.bossResetSeq then
 		table.insert(events, {
 			floor = floorNumber,

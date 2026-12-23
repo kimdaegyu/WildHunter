@@ -4,7 +4,7 @@
 - **Recommended Model**: Cursor **`Grok 4.7 High`** *(100% pure-Luau rules, exact formulas & type contracts, and deterministic Lune unit/sim tests)*
 - **Fallback Escalation**: Escalate to **Antigravity (`Gemini Neon`)** directly if `Grok 4.7 High` fails verification after 1 retry.
 - **Depends On**: `TASK-169`, `TASK-170` (`DONE`)
-- **Status**: TODO
+- **Status**: DONE (945/945 tests, verify exit 0)
 - **Pillar**: BossAction
 
 ## 1. Goal

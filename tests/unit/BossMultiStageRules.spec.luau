@@ -56,6 +56,14 @@ return function(t: any)
 		assert.falsy(BossMultiStageRules.isPhase2Pattern("P002"))
 		assert.falsy(BossMultiStageRules.isPhase2Pattern(""))
 		assert.falsy(BossMultiStageRules.isPhase2Pattern(nil :: any))
+		assert.truthy(BossMultiStageRules.isPhase3Pattern("P002"))
+		assert.truthy(BossMultiStageRules.isPhase3Pattern("P015"))
+		assert.truthy(BossMultiStageRules.isPhase3Pattern("P036"))
+		assert.truthy(BossMultiStageRules.isPhase3Pattern("P047"))
+		assert.falsy(BossMultiStageRules.isPhase3Pattern("P065"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P001"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P047"))
+		assert.falsy(BossMultiStageRules.isStructuredPattern("P099"))
 	end)
 
 	t.test("computeMaxArenaReach uses SquareCourt diagonal plus eccentricity and margin", function()
@@ -253,6 +261,114 @@ return function(t: any)
 		local unknown, unknownErr = BossMultiStageRules.buildCastPlan("P099", ctx())
 		assert.equal(unknown, nil)
 		assert.equal(unknownErr, "UnknownPattern")
+	end)
+
+	t.test("P002 keeps 0.80s post-lock grace even under enrage", function()
+		local plan = mustPlan("P002")
+		assert.equal(#plan.stages, 1)
+		assert.equal(plan.stages[1].stage.geometry.shape, "Line")
+		assert.equal(plan.stages[1].stage.geometry.length, 68)
+		assert.equal(plan.stages[1].stage.geometry.width, 12)
+		assert.equal(plan.stages[1].stage.defenseTag, "Unblockable")
+		assert.equal(plan.stages[1].stage.originRef, "BossStart")
+		assert.near(plan.stages[1].stage.lockAtServerTime, 10.75, 1e-9)
+		assert.near(plan.stages[1].stage.hitStartServerTime, 11.60, 1e-9)
+		assert.near(plan.stages[1].damage, 145, 1e-9)
+		assert.equal(plan.stages[1].impactType, "Knockdown")
+		assert.equal(plan.castDamageState, "HyperArmor")
+		assert.equal(plan.activeDamageState, "HyperArmor")
+		assert.equal(plan.recoveryDamageState, "Vulnerable")
+
+		local enraged = mustPlan("P002", { speedMult = 1.5 })
+		local grace = enraged.stages[1].stage.hitStartServerTime - enraged.stages[1].stage.lockAtServerTime
+		assert.truthy(grace >= 0.80 - 1e-9)
+	end)
+
+	t.test("P015 first cast uses 2 bursts, later casts use 5, and grace stays uncompressed", function()
+		local first = mustPlan("P015", {
+			isFirstCast = true,
+			targetPositions = {
+				{ userId = 4, x = 8, z = 1 },
+				{ userId = 1, x = -3, z = 2 },
+			},
+		})
+		assert.equal(#first.stages, 4)
+		assert.equal(first.stages[1].stage.originRef, "TargetPos")
+		assert.equal(first.stages[1].stage.originX, -3)
+		assert.equal(first.stages[1].dedupeGroup, "P015_Burst_1")
+		assert.equal(first.castDamageState, "HyperArmor")
+		assert.equal(first.activeDamageState, "Vulnerable")
+		assert.equal(first.recoveryDamageState, "Vulnerable")
+		assert.near(first.stages[1].stage.lockAtServerTime - first.stages[1].stage.startServerTime, 0.20, 1e-9)
+		assert.near(first.stages[1].stage.hitStartServerTime - first.stages[1].stage.lockAtServerTime, 1.10, 1e-9)
+		assert.near(first.stages[3].stage.startServerTime - first.stages[1].stage.startServerTime, 0.90, 1e-9)
+
+		local later = mustPlan("P015", {
+			targetPositions = { { userId = 1, x = 0, z = 5 } },
+			speedMult = 1.5,
+		})
+		assert.equal(#later.stages, 5)
+		assert.near(later.stages[2].stage.startServerTime - later.stages[1].stage.startServerTime, 0.90, 1e-9)
+		assert.near(later.stages[1].stage.hitStartServerTime - later.stages[1].stage.lockAtServerTime, 1.10, 1e-9)
+		assert.near(later.recoveryEndServerTime, later.stages[5].stage.hitEndServerTime + 1.50 / 1.5, 1e-9)
+	end)
+
+	t.test("P036 places three non-overlapping sequence circles and keeps 1.30s gaps under enrage", function()
+		local plan = mustPlan("P036", { arenaCenterX = 0, arenaCenterZ = 0 })
+		assert.equal(#plan.stages, 3)
+		assert.equal(plan.stages[1].sequenceIndex, 1)
+		assert.equal(plan.stages[2].sequenceIndex, 2)
+		assert.equal(plan.stages[3].sequenceIndex, 3)
+		assert.equal(plan.stages[1].stage.originRef, "ArenaCenter")
+		assert.equal(plan.stages[1].stage.geometry.radius, 16)
+		assert.equal(plan.stages[3].impactType, "Knockdown")
+		local function pairDist(a: any, b: any): number
+			local dx = a.stage.originX - b.stage.originX
+			local dz = a.stage.originZ - b.stage.originZ
+			return math.sqrt(dx * dx + dz * dz)
+		end
+		assert.truthy(pairDist(plan.stages[1], plan.stages[2]) > 32)
+		assert.truthy(pairDist(plan.stages[2], plan.stages[3]) > 32)
+		assert.truthy(pairDist(plan.stages[3], plan.stages[1]) > 32)
+
+		local enraged = mustPlan("P036", { speedMult = 1.5, arenaCenterX = 0, arenaCenterZ = 0 })
+		local gap12 = enraged.stages[2].stage.hitStartServerTime - enraged.stages[1].stage.hitStartServerTime
+		local gap23 = enraged.stages[3].stage.hitStartServerTime - enraged.stages[2].stage.hitStartServerTime
+		assert.truthy(gap12 >= 1.30 - 1e-9)
+		assert.truthy(gap23 >= 1.30 - 1e-9)
+	end)
+
+	t.test("P047 queues only the 35 percent 3-wave trigger and opens groggy after landing", function()
+		local waves, t70, t35 = BossMultiStageRules.resolveP047Threshold(0.30, false, false)
+		assert.equal(waves, 3)
+		assert.truthy(t70)
+		assert.truthy(t35)
+		local skipped = BossMultiStageRules.resolveP047Threshold(0.30, t70, t35)
+		assert.equal(skipped, nil)
+		local first, first70, first35 = BossMultiStageRules.resolveP047Threshold(0.70, false, false)
+		assert.equal(first, 1)
+		assert.truthy(first70)
+		assert.falsy(first35)
+
+		local plan = mustPlan("P047", { p047Threshold = 35, waveCount = 3 })
+		assert.equal(#plan.stages, 3)
+		assert.equal(plan.castDamageState, "SuperArmorHard")
+		assert.equal(plan.activeDamageState, "SuperArmorHard")
+		assert.equal(plan.recoveryDamageState, "GroggyExpose")
+		assert.equal(plan.stages[1].stage.defenseTag, "Jump")
+		assert.equal(plan.stages[1].stage.hitMode, "Swept")
+		assert.equal(plan.stages[1].spawnsHazardSpec.dedupeGroup, "P047_Wave_1")
+		assert.equal(plan.stages[1].spawnsHazardSpec.persistOnCancel, false)
+		local lastHit = plan.stages[3].stage.hitStartServerTime
+		assert.near(plan.postLandingGroggyStartServerTime, lastHit + 0.85, 1e-9)
+		assert.equal(plan.postLandingGroggyDurationSec, 3.0)
+		assert.near(plan.recoveryEndServerTime, plan.postLandingGroggyStartServerTime + 3.0, 1e-9)
+		assert.truthy(plan.postLandingGroggyDurationSec > 2.41)
+
+		local enraged = mustPlan("P047", { p047Threshold = 35, speedMult = 1.5 })
+		assert.equal(#enraged.stages, 3)
+		local gap = enraged.stages[2].stage.hitStartServerTime - enraged.stages[1].stage.hitStartServerTime
+		assert.truthy(gap >= 1.50 - 1e-9)
 	end)
 
 	t.test("rules module stays pure Luau with strict mode and dual-imports siblings", function()

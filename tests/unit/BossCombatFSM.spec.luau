@@ -386,6 +386,111 @@ return function(t: any)
 		assert.falsy(groggy.triggeredFlinch)
 	end)
 
+	t.test("Approach enters beyond 22, exits at 18 or 40, times out Vulnerable, and Dead stays Dead", function()
+		assert.equal(BossCombatFSM.APPROACH_ENTER_DIST, 22)
+		assert.equal(BossCombatFSM.APPROACH_EXIT_DIST, 18)
+		assert.equal(BossCombatFSM.APPROACH_MIDRANGE_EXIT_DIST, 40)
+		assert.equal(BossCombatFSM.APPROACH_TIMEOUT_SEC, 3.0)
+		assert.truthy(BossCombatFSM.shouldEnterApproach(22.01))
+		assert.falsy(BossCombatFSM.shouldEnterApproach(22))
+		assert.falsy(BossCombatFSM.shouldEnterApproach(0 / 0))
+		assert.truthy(BossCombatFSM.shouldExitApproach(18))
+		assert.falsy(BossCombatFSM.shouldExitApproach(18.01))
+		assert.truthy(BossCombatFSM.shouldExitApproach(40, true))
+		assert.falsy(BossCombatFSM.shouldExitApproach(40.01, true))
+		assert.falsy(BossCombatFSM.shouldExitApproach(25, false))
+
+		local state = BossCombatFSM.createInitial(1000, 100, 80, {})
+		local approaching = BossCombatFSM.startApproach(state)
+		assert.equal(approaching.phase, "Approach")
+		assert.equal(approaching.statusDuration, 3.0)
+		assert.equal(approaching.activePattern, nil)
+		assert.equal(state.phase, "Idle")
+		assert.equal(BossCombatFSM.resolveDamageState(approaching), "Vulnerable")
+		approaching.damageStateOverride = "Invulnerable"
+		assert.equal(BossCombatFSM.resolveDamageState(approaching), "Invulnerable")
+		approaching.damageStateOverride = nil
+
+		local mid, midEvents = BossCombatFSM.step(approaching, 1.5)
+		assert.equal(mid.phase, "Approach")
+		assert.near(mid.phaseElapsed, 1.5, 1e-9)
+		assert.equal(#midEvents, 0)
+		local timed, events = BossCombatFSM.step(approaching, 3.0)
+		assert.equal(timed.phase, "Idle")
+		assert.equal(events[1], "ApproachTimeout")
+
+		local stopped = BossCombatFSM.stopApproach(mid)
+		assert.equal(stopped.phase, "Idle")
+		assert.equal(stopped.phaseElapsed, 0)
+
+		local dead = BossCombatFSM.applyHit(state, hit(99999, 0, 0, 0, nil), PARTS).state
+		assert.equal(BossCombatFSM.startApproach(dead).phase, "Dead")
+	end)
+
+	t.test("strictRange choosePattern never falls back out of range and anti-repeats major patterns", function()
+		local melee = pattern(1, 0, 18, 100)
+		melee.patternCode = "P065"
+		local beam = pattern(2, 0, 68, 100)
+		beam.patternCode = "P002"
+		local rngZero = function()
+			return 0
+		end
+		assert.equal(BossCombatFSM.choosePattern({ melee, beam }, 100, rngZero).id, 1)
+		assert.equal(
+			BossCombatFSM.choosePattern({ melee }, 55, rngZero, {
+				hpRatio = 1,
+				now = 0,
+				strictRange = true,
+			}),
+			nil
+		)
+		local picked = BossCombatFSM.choosePattern({ melee, beam }, 55, rngZero, {
+			hpRatio = 1,
+			now = 0,
+			strictRange = true,
+		})
+		assert.equal(picked.id, 2)
+
+		local cooled = BossCombatFSM.choosePattern({ melee, beam }, 10, rngZero, {
+			hpRatio = 1,
+			now = 1,
+			cooldownUntil = { [1] = 5, [2] = 5 },
+			strictRange = true,
+		})
+		assert.equal(cooled, nil)
+		local legacy = BossCombatFSM.choosePattern({ melee, beam }, 10, rngZero, {
+			hpRatio = 1,
+			now = 1,
+			cooldownUntil = { [1] = 5, [2] = 5 },
+		})
+		assert.truthy(legacy ~= nil)
+
+		local anti = BossCombatFSM.choosePattern({ melee, beam }, 10, rngZero, {
+			hpRatio = 1,
+			now = 0,
+			strictRange = true,
+			lastMajorPatternCode = "P065",
+		})
+		assert.equal(anti.patternCode, "P002")
+		local only = BossCombatFSM.choosePattern({ melee }, 10, rngZero, {
+			hpRatio = 1,
+			now = 0,
+			strictRange = true,
+			lastMajorPatternCode = "P065",
+		})
+		assert.equal(only.patternCode, "P065")
+
+		local blocked = BossCombatFSM.choosePattern({ melee, beam }, 10, rngZero, {
+			hpRatio = 1,
+			now = 0,
+			strictRange = true,
+			validateCandidate = function(candidate)
+				return candidate.patternCode ~= "P065"
+			end,
+		})
+		assert.equal(blocked.patternCode, "P002")
+	end)
+
 	t.test("killing blow that also breaks Horn still grants the part reward once", function()
 		local state = BossCombatFSM.createInitial(100, 250, 320, { HORN })
 		local killed = BossCombatFSM.applyHit(state, hit(100, 0, 0, 220, "Horn"), PARTS)

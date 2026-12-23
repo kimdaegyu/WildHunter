@@ -11,6 +11,7 @@ local BossCombatFSM = {}
 
 export type BossPhase =
 	"Idle"
+	| "Approach"
 	| "Telegraph"
 	| "Active"
 	| "Recovery"
@@ -97,6 +98,7 @@ export type BossPatternConfig = {
 	recoveryDamageState: BossDamageState?,
 	superArmorHardDmgMult: number?,
 	reflectDamageRatio: number?,
+	targetRule: string?,
 }
 
 export type PatternEffectiveStats = {
@@ -122,6 +124,9 @@ export type PatternSelectContext = {
 	brokenParts: { [string]: boolean }?,
 	cooldownUntil: { [number]: number }?,
 	now: number?,
+	strictRange: boolean?,
+	lastMajorPatternCode: string?,
+	validateCandidate: ((BossPatternConfig) -> boolean)?,
 }
 
 export type BossPartRuntime = {
@@ -193,6 +198,11 @@ export type BossHitResult = {
 	grantHitRewards: boolean,
 	reflectedDamage: number,
 }
+
+BossCombatFSM.APPROACH_ENTER_DIST = 22
+BossCombatFSM.APPROACH_EXIT_DIST = 18
+BossCombatFSM.APPROACH_MIDRANGE_EXIT_DIST = 40
+BossCombatFSM.APPROACH_TIMEOUT_SEC = 3.0
 
 local STUN_SEC = 3
 local KNOCKDOWN_SEC = 3.5
@@ -415,6 +425,9 @@ end
 function BossCombatFSM.resolveDamageState(state: BossState): BossDamageState
 	if state.damageStateOverride ~= nil then
 		return state.damageStateOverride
+	end
+	if state.phase == "Approach" then
+		return "Vulnerable"
 	end
 	local pattern = state.activePattern
 	if pattern ~= nil then
@@ -789,6 +802,66 @@ local function effectiveWeight(pattern: BossPatternConfig, isEnraged: boolean): 
 	return pattern.weight * mult
 end
 
+local function rollWeighted(pool: { BossPatternConfig }, isEnraged: boolean, rng: () -> number): BossPatternConfig?
+	local entries: { WeightedRollRules.WeightedEntry } = {}
+	local byId: { [number]: BossPatternConfig } = {}
+	for _, pattern in pool do
+		local weight = effectiveWeight(pattern, isEnraged)
+		if usableWeight(weight) and byId[pattern.id] == nil then
+			table.insert(entries, {
+				id = pattern.id,
+				weight = weight,
+			})
+			byId[pattern.id] = pattern
+		end
+	end
+	if #entries == 0 then
+		return nil
+	end
+	return byId[WeightedRollRules.roll(entries, rng)]
+end
+
+function BossCombatFSM.shouldEnterApproach(targetDistance: number): boolean
+	return targetDistance == targetDistance
+		and targetDistance ~= math.huge
+		and targetDistance ~= -math.huge
+		and targetDistance > BossCombatFSM.APPROACH_ENTER_DIST
+end
+
+function BossCombatFSM.shouldExitApproach(targetDistance: number, hasReadyMidRangePattern: boolean?): boolean
+	if targetDistance ~= targetDistance or targetDistance == math.huge or targetDistance == -math.huge then
+		return false
+	end
+	local exitDist = if hasReadyMidRangePattern == true
+		then BossCombatFSM.APPROACH_MIDRANGE_EXIT_DIST
+		else BossCombatFSM.APPROACH_EXIT_DIST
+	return targetDistance <= exitDist
+end
+
+function BossCombatFSM.startApproach(state: BossState, timeoutSec: number?): BossState
+	if state.phase == "Dead" then
+		return copyState(state)
+	end
+	local nextState = copyState(state)
+	nextState.phase = "Approach"
+	nextState.phaseElapsed = 0
+	nextState.statusDuration = positiveOr(timeoutSec, BossCombatFSM.APPROACH_TIMEOUT_SEC)
+	nextState.activePattern = nil
+	nextState.facingLocked = false
+	nextState.movedDistInPattern = 0
+	return nextState
+end
+
+function BossCombatFSM.stopApproach(state: BossState): BossState
+	local nextState = copyState(state)
+	if state.phase == "Approach" then
+		nextState.phase = "Idle"
+		nextState.phaseElapsed = 0
+		nextState.statusDuration = 0
+	end
+	return nextState
+end
+
 function BossCombatFSM.choosePattern(
 	patterns: { BossPatternConfig },
 	targetDistance: number,
@@ -809,22 +882,43 @@ function BossCombatFSM.choosePattern(
 			end
 		end
 		local pool = if #matching > 0 then matching else list
-		local entries: { WeightedRollRules.WeightedEntry } = {}
-		local byId: { [number]: BossPatternConfig } = {}
-		for _, pattern in pool do
-			local weight = effectiveWeight(pattern, isEnraged)
-			if usableWeight(weight) and byId[pattern.id] == nil then
-				table.insert(entries, {
-					id = pattern.id,
-					weight = weight,
-				})
-				byId[pattern.id] = pattern
+		return rollWeighted(pool, isEnraged, rng)
+	end
+
+	if context ~= nil and context.strictRange == true then
+		local hpRatio = finiteRatio(context.hpRatio, 1)
+		local brokenParts = context.brokenParts or {}
+		local cooldownUntil = context.cooldownUntil or {}
+		local now = context.now
+		local validateCandidate = context.validateCandidate
+		local eligible: { BossPatternConfig } = {}
+		for _, pattern in patterns do
+			local part = pattern.requiredUnbrokenPart
+			local brokenNeed = pattern.requiredBrokenPart
+			local hpOk = hpRatio >= (pattern.minHpRatio or 0) and hpRatio <= (pattern.maxHpRatio or 1)
+			local unbrokenOk = part == nil or part == "" or brokenParts[part] ~= true
+			local brokenOk = brokenNeed == nil or brokenNeed == "" or brokenParts[brokenNeed] == true
+			local inRange = distance >= pattern.minRange and distance <= pattern.maxRange
+			local readyAt = cooldownUntil[pattern.id]
+			local cooldownOk = readyAt == nil or now == nil or now >= readyAt
+			local validOk = validateCandidate == nil or validateCandidate(pattern) == true
+			if hpOk and unbrokenOk and brokenOk and inRange and cooldownOk and validOk then
+				table.insert(eligible, pattern)
 			end
 		end
-		if #entries == 0 then
-			return nil
+		local lastMajor = context.lastMajorPatternCode
+		if lastMajor ~= nil and #eligible >= 2 then
+			local withoutRepeat: { BossPatternConfig } = {}
+			for _, pattern in eligible do
+				if pattern.patternCode ~= lastMajor then
+					table.insert(withoutRepeat, pattern)
+				end
+			end
+			if #withoutRepeat >= 1 then
+				eligible = withoutRepeat
+			end
 		end
-		return byId[WeightedRollRules.roll(entries, rng)]
+		return rollWeighted(eligible, isEnraged, rng)
 	end
 
 	if context ~= nil then
@@ -1007,6 +1101,17 @@ function BossCombatFSM.step(state: BossState, dt: number): (BossState, { string 
 	end
 	if state.phase == "Dead" or state.phase == "Idle" then
 		return copyState(state), {}
+	end
+	if state.phase == "Approach" then
+		local nextState = copyState(state)
+		nextState.phaseElapsed = state.phaseElapsed + elapsed
+		if nextState.statusDuration <= 0 or nextState.phaseElapsed >= nextState.statusDuration then
+			nextState.phase = "Idle"
+			nextState.phaseElapsed = 0
+			nextState.statusDuration = 0
+			return nextState, { "ApproachTimeout" }
+		end
+		return nextState, {}
 	end
 	if
 		state.phase == "Stunned"

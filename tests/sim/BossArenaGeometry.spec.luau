@@ -111,6 +111,52 @@ return function(t: any)
 		end
 	end)
 
+	t.test("Phase 3 P002 P015 P036 P047 keep escape margins, zero P036 overlap, and groggy timing", function()
+		local p002 = mustPlan("P002", { speedMult = 1.5 })
+		local laser = p002.stages[1]
+		assert.truthy(laser.stage.hitStartServerTime - laser.stage.lockAtServerTime >= 0.80 - 1e-9)
+		assert.truthy(walkMargin(laser) > 0)
+
+		local p015 = mustPlan("P015", {
+			isFirstCast = true,
+			targetPositions = { { userId = 1, x = 0, z = 0 } },
+		})
+		assert.equal(#p015.stages, 2)
+		for _, blueprint in p015.stages do
+			assert.equal(blueprint.stage.originRef, "TargetPos")
+			assert.truthy(walkMargin(blueprint) > 0)
+			assert.near(blueprint.stage.hitStartServerTime - blueprint.stage.lockAtServerTime, 1.10, 1e-9)
+		end
+
+		local p036 = mustPlan("P036", { arenaCenterX = 0, arenaCenterZ = 0, speedMult = 1.5 })
+		assert.equal(#p036.stages, 3)
+		local function pairDist(a: any, b: any): number
+			local dx = a.stage.originX - b.stage.originX
+			local dz = a.stage.originZ - b.stage.originZ
+			return math.sqrt(dx * dx + dz * dz)
+		end
+		assert.truthy(pairDist(p036.stages[1], p036.stages[2]) > 32)
+		assert.truthy(pairDist(p036.stages[2], p036.stages[3]) > 32)
+		assert.truthy(pairDist(p036.stages[3], p036.stages[1]) > 32)
+		for _, blueprint in p036.stages do
+			assert.truthy(walkMargin(blueprint) > 0, "P036 stage " .. tostring(blueprint.stageId))
+		end
+		local gap12 = p036.stages[2].stage.hitStartServerTime - p036.stages[1].stage.hitStartServerTime
+		local gap23 = p036.stages[3].stage.hitStartServerTime - p036.stages[2].stage.hitStartServerTime
+		assert.truthy(gap12 >= 1.30 - 1e-9)
+		assert.truthy(gap23 >= 1.30 - 1e-9)
+
+		local waves = BossMultiStageRules.resolveP047Threshold(0.30, false, false)
+		assert.equal(waves, 3)
+		local p047 = mustPlan("P047", { p047Threshold = 35, arenaShape = "SquareCourt" })
+		assert.equal(#p047.stages, 3)
+		local lastHit = p047.stages[3].stage.hitStartServerTime
+		assert.truthy(p047.postLandingGroggyStartServerTime >= lastHit + 0.85 - 1e-9)
+		assert.truthy(p047.postLandingGroggyDurationSec >= 3.0)
+		assert.truthy(p047.postLandingGroggyDurationSec > 2.41)
+		assert.truthy((p047.stages[1].spawnsHazardSpec :: any).ringMaxR > 0)
+	end)
+
 	t.test("MAX_HAZARDS 24 blocks a SafeArea plus AoE group at 23 active hazards", function()
 		assert.equal(BossHazardRules.MAX_HAZARDS, 24)
 		local world = BossHazardRules.createWorld(1)

@@ -13,6 +13,7 @@ local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
 local ClientSettingsStore = require(script.Parent.ClientSettingsStore)
 local SoundManager = require(script.Parent.SoundManager)
+local VfxManager = require(script.Parent.VfxManager)
 
 local BossTelegraphController = {}
 
@@ -40,6 +41,10 @@ local HEAVY_PATTERNS: { [string]: boolean } = {
 	P010 = true,
 	P001_RingDonut = true,
 	P001_Cross = true,
+	P002 = true,
+	P015 = true,
+	P036 = true,
+	P047 = true,
 }
 local THICKNESS = EnvironmentRules.DUNGEON_FLOOR_LAYERS.telegraphBaseThickness
 
@@ -107,6 +112,10 @@ type Record = {
 	ringMaxR: number?,
 	jumpWavePlayed: boolean,
 	sweep: Sweep?,
+	locked: boolean,
+	sequenceIndex: number?,
+	eyeLockTargetUserId: number?,
+	tetherBar: BasePart?,
 }
 
 type BurstPart = { part: BasePart, origin: CFrame, velocity: Vector3, transparency: number }
@@ -122,6 +131,8 @@ local resetSeq = -1
 local lastPeakHitStart = -math.huge
 local lastPeakClock = -math.huge
 local lastHumCast: string? = nil
+local lastEyeLockCast: string? = nil
+local eyeLockSeq = 0
 local initialized = false
 local generation = 0
 
@@ -567,7 +578,38 @@ local function updateSweep(record: Record, sweep: Sweep, now: number)
 	end
 end
 
+local function updateTether(record: Record)
+	local bar = record.tetherBar
+	if bar == nil then
+		return
+	end
+	local targetId = record.eyeLockTargetUserId
+	if record.locked or targetId == nil then
+		bar.Transparency = 1
+		return
+	end
+	local targetPlayer = Players:GetPlayerByUserId(targetId)
+	local character = if targetPlayer ~= nil then targetPlayer.Character else nil
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		bar.Transparency = 1
+		return
+	end
+	local a = Vector3.new(record.originX, record.floorY + 3.5, record.originZ)
+	local b = root.Position + Vector3.new(0, 1.5, 0)
+	local delta = b - a
+	local dist = delta.Magnitude
+	if dist < 0.5 then
+		bar.Transparency = 1
+		return
+	end
+	bar.Transparency = 0.22
+	bar.Size = Vector3.new(0.28, 0.28, dist)
+	bar.CFrame = CFrame.lookAt((a + b) * 0.5, b)
+end
+
 local function updateRecord(record: Record, now: number)
+	updateTether(record)
 	local sweep = record.sweep
 	if sweep ~= nil then
 		updateSweep(record, sweep, now)
@@ -579,6 +621,32 @@ local function updateRecord(record: Record, now: number)
 	for _, fill in record.fills do
 		layoutFill(fill, record.originX, record.originZ, y, progress)
 	end
+end
+
+-- Stud-scaled 3D number marker (1 / 2 / 3) for sequential memory circles (P036).
+local function attachSequenceBadge(parent: Instance, originX: number, originZ: number, floorY: number, seqIndex: number)
+	local anchor = makePart(parent, WHITE, Enum.Material.SmoothPlastic, 1)
+	anchor.Name = "SeqAnchor"
+	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+	anchor.CFrame = CFrame.new(originX, floorY + 2.8, originZ)
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "SequenceBadge"
+	-- Stud-based scale so world proportion stays identical across Mobile, Tablet, and 4K PC.
+	gui.Size = UDim2.fromScale(7, 7)
+	gui.AlwaysOnTop = true
+	gui.MaxDistance = 220
+	gui.Parent = anchor
+	local label = Instance.new("TextLabel")
+	label.Name = "Number"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBlack
+	label.Text = tostring(seqIndex)
+	label.TextScaled = true
+	label.TextColor3 = WHITE
+	label.TextStrokeColor3 = BACKING_COLOR
+	label.TextStrokeTransparency = 0.1
+	label.Parent = gui
 end
 
 local function createRecord(key: string, packet: any, previous: Record?): Record
@@ -673,6 +741,23 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 			end
 		end
 	end
+	local seqIndex: number? = if isFinite(packet.sequenceIndex) and packet.sequenceIndex >= 1
+		then math.floor(packet.sequenceIndex)
+		else nil
+	if seqIndex ~= nil then
+		attachSequenceBadge(folder, originX, originZ, floorY, seqIndex)
+	end
+	local eyeLockTargetUserId: number? = if isFinite(packet.eyeLockTargetUserId)
+		then math.floor(packet.eyeLockTargetUserId)
+		else nil
+	local isLocked = packet.locked == true or packet.kind == "Lock"
+	local tetherBar: BasePart? = nil
+	if eyeLockTargetUserId ~= nil and not isLocked then
+		local bar = makePart(folder, palette.accent, Enum.Material.Neon, 0.22)
+		bar.Name = "EyeLockTether"
+		bar.Size = Vector3.new(0.28, 0.28, 0.5)
+		tetherBar = bar
+	end
 	local record: Record = {
 		key = key,
 		seq = packet.seq,
@@ -698,6 +783,10 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		ringMaxR = ringMaxR,
 		jumpWavePlayed = previous ~= nil and previous.jumpWavePlayed,
 		sweep = sweep,
+		locked = isLocked,
+		sequenceIndex = seqIndex,
+		eyeLockTargetUserId = eyeLockTargetUserId,
+		tetherBar = tetherBar,
 	}
 	updateRecord(record, Workspace:GetServerTimeNow())
 	folder.Parent = ensureRoot()
@@ -862,6 +951,14 @@ local function onPacket(packet: any)
 
 	local key = tostring(packet.castId) .. ":" .. tostring(packet.stageId)
 	local kind = packet.kind
+	if kind == "ApproachStep" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			local pos = Vector3.new(packet.originX, packet.floorY, packet.originZ)
+			SoundManager.playCue("BossStepHeavy", { position = pos })
+			VfxManager.playAt("VFX_Boss_ApproachDust", CFrame.new(pos + Vector3.new(0, 0.3, 0)))
+		end
+		return
+	end
 	if kind == "Cancel" then
 		closed[key] = true
 		destroyRecord(key)
@@ -906,6 +1003,24 @@ local function onPacket(packet: any)
 				"BossChargeHum",
 				{ position = Vector3.new(packet.originX, packet.floorY, packet.originZ) }
 			)
+		end
+	end
+	if
+		kind == "Spawn"
+		and isFinite(packet.eyeLockTargetUserId)
+		and math.floor(packet.eyeLockTargetUserId) == Players.LocalPlayer.UserId
+	then
+		local eyeCast = tostring(instanceId) .. ":" .. tostring(resetSeq) .. ":" .. tostring(packet.castId)
+		if eyeCast ~= lastEyeLockCast then
+			lastEyeLockCast = eyeCast
+			SoundManager.playCue("BossEyeLock")
+			eyeLockSeq += 1
+			Players.LocalPlayer:SetAttribute("BossEyeLockSeq", eyeLockSeq)
+			local character = Players.LocalPlayer.Character
+			local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+			if root ~= nil and root:IsA("BasePart") then
+				VfxManager.playAt("VFX_Boss_EyeLockTether", root.CFrame * CFrame.new(0, 2.2, 0))
+			end
 		end
 	end
 end

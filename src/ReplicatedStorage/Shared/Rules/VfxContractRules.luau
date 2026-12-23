@@ -173,6 +173,14 @@ function VfxContractRules.bossPatternPhase2VfxManifest(): { VfxManifestEntry }
 	}
 end
 
+function VfxContractRules.bossPatternPhase3VfxManifest(): { VfxManifestEntry }
+	return {
+		entry("VFX_Boss_AggroMark", "Telegraph", true, 1.0, 0.10),
+		entry("VFX_Boss_EyeLockTether", "Telegraph", true, 1.5, 0.10),
+		entry("VFX_Boss_ApproachDust", "World", false, 0.5, 0.20),
+	}
+end
+
 function VfxContractRules.isKnownVfx(vfxName: string): boolean
 	if type(vfxName) ~= "string" then
 		return false

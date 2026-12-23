@@ -43,7 +43,9 @@ return function(t: any)
 		end
 		assert.equal(perMonster["100"], 4)
 		assert.equal(perMonster["101"], 3)
-		for monsterId = 102, 113 do
+		assert.equal(perMonster["102"], 3)
+		assert.equal(perMonster["103"], 3)
+		for monsterId = 104, 113 do
 			assert.equal(perMonster[tostring(monsterId)], 4, tostring(monsterId))
 		end
 		for _, row in ipairs(patternRows) do

@@ -90,6 +90,9 @@ type BossHud = {
 	barrierActive: boolean,
 	respawnRemainingSec: number,
 	resetSeq: number,
+	mainTargetUserId: number?,
+	mainTargetName: string?,
+	damageState: string?,
 	encounterId: string?,
 	introEpoch: number?,
 	parts: { BossPartRow },
@@ -203,6 +206,8 @@ local lastFieldLoot: { [string]: any }? = nil
 local rewardToastKind: "boss" | "field" = "boss"
 local wasBossAlive = false
 local lastIntro: string? = nil
+local lastMainTargetUserId: number? = nil
+local lastAggroResetSeq = -1
 
 local function rememberName(map: { [number]: string }, row: { [string]: string })
 	local id = tonumber(row.Id)
@@ -390,6 +395,9 @@ local function readBoss(value: unknown): BossHud?
 		barrierActive = row.barrierActive == true,
 		respawnRemainingSec = respawnRemainingSec,
 		resetSeq = readNumber(row.resetSeq) or 0,
+		mainTargetUserId = readUserId(row.mainTargetUserId),
+		mainTargetName = readString(row.mainTargetName),
+		damageState = readString(row.damageState),
 		encounterId = readString(row.encounterId),
 		introEpoch = readNumber(row.introEpoch),
 		parts = parts,
@@ -1051,6 +1059,32 @@ for index, partId in PART_ORDER do
 	})
 end
 
+local targetBadge = Instance.new("Frame")
+targetBadge.Name = "BossTargetBadge"
+targetBadge.Position = UDim2.fromOffset(420, 94)
+targetBadge.Size = UDim2.fromOffset(326, 26)
+targetBadge.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
+targetBadge.BackgroundTransparency = 0.15
+targetBadge.BorderSizePixel = 0
+targetBadge.Visible = false
+targetBadge.ZIndex = 4
+UITheme.applyCorner(targetBadge, UIThemeTokens.CORNERS.badge)
+local targetBadgeStroke = UITheme.applyStroke(targetBadge, amberColor, UIThemeTokens.STROKES.rim, 0)
+targetBadge.Parent = bossPanel
+
+local targetBadgeLabel = makeLabel(
+	targetBadge,
+	"TargetText",
+	UDim2.fromOffset(10, 0),
+	UDim2.new(1, -20, 1, 0),
+	Enum.Font.GothamBlack,
+	18,
+	Enum.TextXAlignment.Center
+)
+targetBadgeLabel.ZIndex = 5
+targetBadgeLabel.TextWrapped = false
+ResponsiveCanvas.fitText(targetBadgeLabel, 18, 6)
+
 local calloutPill = Instance.new("Frame")
 calloutPill.Name = "BossCallout"
 calloutPill.AnchorPoint = Vector2.new(0.5, 0)
@@ -1133,6 +1167,11 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 	BossKnockdown = {
 		key = LocalizationKeys.Boss_Callout_KnockedDown,
 		color = amberColor,
+	},
+	BossEyeLock = {
+		key = LocalizationKeys.Boss_Callout_EyeLock,
+		color = crimsonColor,
+		durationSec = 1.6,
 	},
 }
 
@@ -1453,8 +1492,14 @@ local function phasePresentation(boss: BossHud): (string, Color3)
 	if boss.phase == "KnockedDown" then
 		return Localization.getText(LocalizationKeys.Boss_Phase_KnockedDown), cyanColor
 	end
+	if boss.damageState == "GroggyExpose" then
+		return Localization.getText(LocalizationKeys.Boss_Phase_Groggy), goldColor
+	end
 	if boss.phase == "PartBreak" then
 		return Localization.getText(LocalizationKeys.Boss_Phase_PartBreak), goldColor
+	end
+	if boss.phase == "Approach" then
+		return Localization.getText(LocalizationKeys.Boss_Phase_Approach), amberColor
 	end
 	if boss.phase == "Telegraph" then
 		return Localization.getText(LocalizationKeys.Boss_Phase_Telegraph), crimsonColor
@@ -1493,6 +1538,11 @@ local function renderBoss(sync: DungeonSync)
 	-- The carry bar and the clear-return banner occupy the boss panel's top-center space.
 	if boss == nil or sync.activeFloor == nil or sync.entryBlockReason == "CarryingCage" or clearReturnActive then
 		bossPanel.Visible = false
+		targetBadge.Visible = false
+		if boss == nil or sync.activeFloor == nil then
+			lastMainTargetUserId = nil
+			lastAggroResetSeq = -1
+		end
 		return
 	end
 	bossPanel.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
@@ -1501,6 +1551,40 @@ local function renderBoss(sync: DungeonSync)
 	local phaseText, phaseColor = phasePresentation(boss)
 	phaseLabel.Text = phaseText
 	phaseLabel.TextColor3 = phaseColor
+	if boss.resetSeq ~= lastAggroResetSeq or boss.phase == "Dead" or boss.hp <= 0 then
+		lastAggroResetSeq = boss.resetSeq
+		lastMainTargetUserId = nil
+	end
+	local mainId = boss.mainTargetUserId
+	if mainId ~= nil and boss.phase ~= "Dead" and boss.hp > 0 then
+		targetBadge.Visible = true
+		if mainId == player.UserId then
+			targetBadgeLabel.Text = Localization.getText(LocalizationKeys.Boss_Hud_TargetYou)
+			targetBadgeLabel.TextColor3 = crimsonColor
+			targetBadgeStroke.Color = crimsonColor
+			if lastMainTargetUserId ~= player.UserId then
+				SoundManager.playCue("BossAggroSwitch")
+				local character = player.Character
+				local charRoot = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+				if charRoot ~= nil and charRoot:IsA("BasePart") then
+					VfxManager.playAt("VFX_Boss_AggroMark", charRoot.CFrame * CFrame.new(0, 3.5, 0))
+				end
+			end
+		else
+			local displayName = if boss.mainTargetName ~= nil and boss.mainTargetName ~= ""
+				then boss.mainTargetName
+				else "Hunter"
+			targetBadgeLabel.Text = Localization.getText(LocalizationKeys.Boss_Hud_TargetBadge, nil, {
+				name = displayName,
+			})
+			targetBadgeLabel.TextColor3 = amberColor
+			targetBadgeStroke.Color = amberColor
+		end
+		lastMainTargetUserId = mainId
+	else
+		targetBadge.Visible = false
+		lastMainTargetUserId = nil
+	end
 	hpBar:setRatio(ratioOf(boss.hp, boss.maxHp), false)
 	stunCaption.Text = Localization.getText(LocalizationKeys.Boss_Hud_Stun)
 	knockdownCaption.Text = Localization.getText(LocalizationKeys.Boss_Hud_Knockdown)
@@ -2071,6 +2155,11 @@ track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
 		end
 	end
 	render(false)
+end))
+track(player:GetAttributeChangedSignal("BossEyeLockSeq"):Connect(function()
+	if player:GetAttribute("BossEyeLockSeq") ~= nil then
+		showCallout("BossEyeLock")
+	end
 end))
 track(player:GetAttributeChangedSignal("ClientAssetsLoaded"):Connect(function()
 	if player:GetAttribute("ClientAssetsLoaded") == false then

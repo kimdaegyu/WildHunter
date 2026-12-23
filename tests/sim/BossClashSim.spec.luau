@@ -122,9 +122,9 @@ return function(t: any)
 	})
 	local greatsword = combat.configsByType.Greatsword
 	local wyvern = dungeon.monstersById[101]
-	-- B1F (101) runs Phase 2 multi-stage casts; the legacy 4-move table lives on B2F (102).
-	local patterns = dungeon.bossPatternsByMonsterId[102]
-	local stage2Boss = dungeon.monstersById[102]
+	-- B1F..B3F (101..103) run Phase 2/3 multi-stage casts; the legacy 4-move table lives on B4F (104).
+	local patterns = dungeon.bossPatternsByMonsterId[104]
+	local stage4Boss = dungeon.monstersById[104]
 	local partConfigs: { [string]: any } = {}
 	for _, part in dungeon.bossPartsByMonsterId[101] do
 		partConfigs[part.breakPartId] = part
@@ -209,7 +209,7 @@ return function(t: any)
 		assert.equal(greatsword.moves.Special.hitstopSec, 0.11)
 
 		local patternRows = readRows("BossPatternDataSheet.txt")
-		assert.equal(#patternRows, 55)
+		assert.equal(#patternRows, 53)
 		for _, row in patternRows do
 			for _, column in BOSS_MHW_COLUMNS do
 				assert.truthy(row[column] ~= nil, row.PatternCode .. " " .. column)
@@ -245,12 +245,12 @@ return function(t: any)
 		assert.equal(dungeon.monstersById[2].headHitHeightStuds, 2.8)
 	end)
 
-	t.test("Phase 2 bosses own their new casts and every boss floor keeps a non-empty pool", function()
-		local expected = {
+	t.test("Phase 2 and 3 bosses own their new casts and every boss floor keeps a non-empty pool", function()
+		local expectedPhase2 = {
 			[100] = { "P065", "P045", "P041", "P010" },
 			[101] = { "P065", "P001_RingDonut", "P001_Cross" },
 		}
-		for monsterId, codes in expected do
+		for monsterId, codes in expectedPhase2 do
 			local found: { string } = {}
 			for _, pattern in dungeon.bossPatternsByMonsterId[monsterId] do
 				table.insert(found, pattern.patternCode)
@@ -260,7 +260,19 @@ return function(t: any)
 			end
 			assert.deepEqual(found, codes)
 		end
-		for monsterId = 102, 113 do
+		local expectedPhase3 = {
+			[102] = { "P065", "P002", "P015" },
+			[103] = { "P065", "P036", "P047" },
+		}
+		for monsterId, codes in expectedPhase3 do
+			local found: { string } = {}
+			for _, pattern in dungeon.bossPatternsByMonsterId[monsterId] do
+				table.insert(found, pattern.patternCode)
+				assert.truthy(pattern.castDamageState ~= nil, pattern.patternCode)
+			end
+			assert.deepEqual(found, codes)
+		end
+		for monsterId = 104, 113 do
 			local pool = dungeon.bossPatternsByMonsterId[monsterId]
 			assert.equal(#pool, 4, tostring(monsterId))
 			assert.equal(pool[1].castDamageState, nil, tostring(monsterId))
@@ -433,14 +445,14 @@ return function(t: any)
 		-- Full domain flow: the enraged world multiplies the BossHitStart damage by 1.2.
 		local function firstHitStart(enraged: boolean): any
 			local ok, entered =
-				DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 2, 100, 0)
+				DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 4, 100, 0)
 			assert.truthy(ok)
 			local okZone, world = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
 			assert.truthy(okZone)
 			if enraged then
 				local hit = DungeonRuntimeDomain.applyBossHit(world, dungeon, {
 					userId = 1,
-					damage = stage2Boss.baseHp * 0.6,
+					damage = stage4Boss.baseHp * 0.6,
 					stunDamage = 0,
 					knockdownDamage = 0,
 					partBreakDamage = 0,
@@ -467,7 +479,7 @@ return function(t: any)
 		for _, enraged in { false, true } do
 			local event = firstHitStart(enraged)
 			local pattern = patternByCode(patterns, event.patternCode)
-			local expected = stage2Boss.baseDamage * pattern.damageMult * (if enraged then 1.2 else 1)
+			local expected = stage4Boss.baseDamage * pattern.damageMult * (if enraged then 1.2 else 1)
 			assert.near(event.damage, expected, 1e-9, tostring(enraged))
 			assert.equal(event.impactType, pattern.impactType)
 			assert.equal(event.knockbackDist, pattern.knockbackDist)
@@ -535,8 +547,12 @@ return function(t: any)
 		end
 
 		local brokenParts = { Tail = true }
+		local tailId = patternByCode(patterns, "TailSweep").id
+		local roarId = patternByCode(patterns, "AshRoarSlam").id
+		local clawId = patternByCode(patterns, "ClawSwipe").id
+		local lungeId = patternByCode(patterns, "LungingBite").id
 		local intact = tallies({ hpRatio = 1, brokenParts = {}, cooldownUntil = {}, now = 0 }, 13)
-		assert.truthy((intact[10] or 0) > 0, "TailSweep rolls while intact")
+		assert.truthy((intact[tailId] or 0) > 0, "TailSweep rolls while intact")
 		local legacy: { [number]: number } = {}
 		for i = 0, 399 do
 			local rolled = BossCombatFSM.choosePattern(patterns, 13, function()
@@ -549,35 +565,36 @@ return function(t: any)
 
 		for _, distance in { 2, 13, 100 } do
 			local counts = tallies({ hpRatio = 0.8, brokenParts = brokenParts, cooldownUntil = {}, now = 0 }, distance)
-			assert.equal(counts[10], nil, "TailSweep skipped at distance " .. tostring(distance))
+			assert.equal(counts[tailId], nil, "TailSweep skipped at distance " .. tostring(distance))
 		end
 
 		-- Every other pattern on cooldown: still never TailSweep, never nil.
 		local locked = tallies({
 			hpRatio = 1,
 			brokenParts = brokenParts,
-			cooldownUntil = { [9] = 99, [10] = 99, [11] = 99, [12] = 99 },
+			cooldownUntil = { [clawId] = 99, [tailId] = 99, [lungeId] = 99, [roarId] = 99 },
 			now = 0,
 		}, 13)
-		assert.equal(locked[10], nil)
+		assert.equal(locked[tailId], nil)
 
 		-- HP band: AshRoarSlam (MaxHpRatio 0.85) only unlocks once the boss is hurt.
-		assert.equal(tallies({ hpRatio = 1, now = 0 }, 13)[12], nil)
-		assert.truthy((tallies({ hpRatio = 0.8, now = 0 }, 13)[12] or 0) > 0)
+		assert.equal(tallies({ hpRatio = 1, now = 0 }, 13)[roarId], nil)
+		assert.truthy((tallies({ hpRatio = 0.8, now = 0 }, 13)[roarId] or 0) > 0)
 
 		-- Enrage weight multipliers favor the heavy patterns.
-		local calmRoar = tallies({ hpRatio = 0.8, isEnraged = false, now = 0 }, 13)[12] or 0
-		local rageRoar = tallies({ hpRatio = 0.8, isEnraged = true, now = 0 }, 13)[12] or 0
+		local calmRoar = tallies({ hpRatio = 0.8, isEnraged = false, now = 0 }, 13)[roarId] or 0
+		local rageRoar = tallies({ hpRatio = 0.8, isEnraged = true, now = 0 }, 13)[roarId] or 0
 		assert.truthy(rageRoar > calmRoar)
 	end)
 
 	t.test("per-pattern cooldowns create varied boss rhythm over a 120s encounter", function()
 		local ok, entered =
-			DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 2, 100, 0)
+			DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 4, 100, 0)
 		assert.truthy(ok)
 		local zoneOk, world = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
 		assert.truthy(zoneOk)
 
+		local tailId = patternByCode(patterns, "TailSweep").id
 		local rng = seededRng(2026)
 		local starts: { { code: string, at: number } } = {}
 		local now = 0
@@ -587,7 +604,7 @@ return function(t: any)
 			if not hurt and now >= 30 then
 				local hit = DungeonRuntimeDomain.applyBossHit(world, dungeon, {
 					userId = 1,
-					damage = stage2Boss.baseHp * 0.3,
+					damage = stage4Boss.baseHp * 0.3,
 					stunDamage = 0,
 					knockdownDamage = 0,
 					partBreakDamage = 0,
@@ -604,7 +621,7 @@ return function(t: any)
 					table.insert(starts, { code = event.patternCode :: string, at = now })
 					if event.patternCode == "TailSweep" and not cooldownRecorded then
 						cooldownRecorded = true
-						assert.near(world.floors[1].patternCooldownUntil[10], now + 4, 1e-9)
+						assert.near(world.floors[1].patternCooldownUntil[tailId], now + 4, 1e-9)
 					end
 				end
 			end

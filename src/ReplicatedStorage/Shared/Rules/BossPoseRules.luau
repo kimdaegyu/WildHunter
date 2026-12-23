@@ -421,6 +421,8 @@ function BossPoseRules.resolveBossPose(
 		return pose("PartBreak", -0.25, -18, 0, prefix .. "_PartBreak", "Amber")
 	elseif phase == "Flinch" then
 		return pose("Flinch", -0.18, -14, 0, prefix .. "_HitFlinch", "Amber")
+	elseif phase == "Approach" then
+		return pose(if enraged then "Enraged" else "Neutral", 0, 6, 0, prefix .. "_Run_Chase", enragedTint)
 	elseif phase == "Telegraph" then
 		return pose("Telegraph", 0, -8, 0, attackClip, enragedTint)
 	elseif phase == "Active" or phase == "Recovery" then

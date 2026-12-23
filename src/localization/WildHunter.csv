@@ -744,3 +744,8 @@ Egg.Stage13Boss.Name,Glacier Curl Polar Bear Capture Cage,,,빙판 덤벨 북극
 Acc.Stage13Ring.Name,Glacier Curl Polar Bear Ring,,,빙판 덤벨 북극곰 반지
 Acc.Stage13Earring.Name,Glacier Curl Polar Bear Earring,,,빙판 덤벨 북극곰 귀걸이
 Acc.Stage13Necklace.Name,Glacier Curl Polar Bear Necklace,,,빙판 덤벨 북극곰 목걸이
+Boss.Hud.TargetBadge,TARGET: {name},,,표적: {name}
+Boss.Hud.TargetYou,[TARGET] YOU,,,[표적] 나
+Boss.Phase.Approach,CHASING,,,추격 중
+Boss.Phase.Groggy,GROGGY!,,,그로기!
+Boss.Callout.EyeLock,EYE LOCK! MOVE SIDEWAYS!,,,눈 표식! 옆으로 회피!

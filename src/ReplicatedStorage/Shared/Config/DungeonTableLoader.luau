@@ -367,6 +367,12 @@ local DAMAGE_STATES: { [string]: BossCombatFSM.BossDamageState } = {
 	Reflect = "Reflect",
 	GroggyExpose = "GroggyExpose",
 }
+local TARGET_RULES: { [string]: boolean } = {
+	MainAggro = true,
+	Farthest = true,
+	RandomSubTarget = true,
+	AllInArena = true,
+}
 local IMPACT_TYPES: { string } = { "Flinch", "Knockback", "Launch", "Knockdown", "RoarStun" }
 local SHAKE_PRESETS: { string } = { "None", "Light", "Medium", "Heavy", "Ultra" }
 
@@ -391,6 +397,11 @@ end
 local function readDamageState(row: { [string]: string }, key: string): BossCombatFSM.BossDamageState?
 	local value = readText(row, key)
 	return if value ~= nil then DAMAGE_STATES[value] else nil
+end
+
+local function readTargetRule(row: { [string]: string }): string?
+	local value = readText(row, "TargetRule")
+	return if value ~= nil and TARGET_RULES[value] == true then value else nil
 end
 
 local function readBool(row: { [string]: string }, key: string): boolean
@@ -914,6 +925,7 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				castDamageState = readDamageState(row, "CastDamageState"),
 				activeDamageState = readDamageState(row, "ActiveDamageState"),
 				recoveryDamageState = readDamageState(row, "RecoveryDamageState"),
+				targetRule = readTargetRule(row),
 				hitboxRange = readNonNegOr(row, "HitboxRange", maxRange),
 				hitboxWidth = readNonNegOr(row, "HitboxWidth", 10.0),
 				impactType = readEnum(row, "ImpactType", IMPACT_TYPES, "Knockback"),

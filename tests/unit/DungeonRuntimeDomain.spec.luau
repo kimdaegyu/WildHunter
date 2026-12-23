@@ -54,8 +54,17 @@ return function(t: any)
 	-- The sheet's B1 row is Solo. These cases exercise a shared room, so the fixture promotes that row.
 	data.floorsByNumber[1].entryMode = "Party"
 	data.floorList[1].entryMode = "Party"
-	-- These cases pin the single-hit FSM clock, so B1F borrows B2F's legacy moves instead of its Phase 2 casts.
-	data.bossPatternsByMonsterId[101] = data.bossPatternsByMonsterId[102]
+	-- These cases pin the single-hit FSM clock, so B1F borrows B4F's legacy moves instead of its Phase 2/3 casts.
+	data.bossPatternsByMonsterId[101] = data.bossPatternsByMonsterId[104]
+
+	local function findEvent(events: { any }, kind: string): any
+		for _, event in events do
+			if event.kind == kind then
+				return event
+			end
+		end
+		return nil
+	end
 
 	local function mustWorld(ok: boolean, value: any): any
 		if not ok or type(value) ~= "table" then
@@ -243,9 +252,9 @@ return function(t: any)
 
 		local nearAt = BossCutsceneRules.INTRO_FREEZE_SEC
 		local near, nearEvents = DungeonRuntimeDomain.stepFloor(far, data, 1, nearAt, 0, {
-			{ userId = 1, distance = 40, alive = true },
+			{ userId = 1, distance = 14, alive = true },
 		}, zeroRng)
-		assert.equal(nearEvents[1].kind, "PatternStarted")
+		assert.truthy(findEvent(nearEvents, "PatternStarted") ~= nil)
 		assert.truthy(near.floors[1].session.barrierActive)
 		assert.truthy(near.floors[1].session.bossEncounterActive)
 		assert.truthy(near.floors[1].session.encounterParticipants[1])
@@ -302,10 +311,10 @@ return function(t: any)
 		assert.falsy(scaled.floors[1].session.bossEncounterActive)
 
 		local sealed, sealedEvents = DungeonRuntimeDomain.stepFloor(scaled, data, 1, 1000, 0, {
-			{ userId = 1, distance = 40, alive = true },
-			{ userId = 2, distance = 40, alive = true },
+			{ userId = 1, distance = 14, alive = true },
+			{ userId = 2, distance = 14, alive = true },
 		}, zeroRng)
-		assert.equal(sealedEvents[1].kind, "PatternStarted")
+		assert.truthy(findEvent(sealedEvents, "PatternStarted") ~= nil)
 		assert.truthy(sealed.floors[1].session.barrierActive)
 		assert.truthy(sealed.floors[1].session.encounterParticipants[1])
 		assert.truthy(sealed.floors[1].session.encounterParticipants[2])
@@ -374,7 +383,8 @@ return function(t: any)
 		assert.equal(broken.nextWorld.floors[1].boss.phase, "Stunned")
 		assert.equal(broken.nextWorld.floors[1].boss.hp, 4412)
 		assert.equal(broken.nextWorld.floors[1].session.bossScaling.currentHp, 4412)
-		assert.equal(broken.nextWorld.floors[1].threatByUserId[1], 88)
+		-- BossAggroRules: 88 * 0.90 (Tail) = 79.2 + 15% top-threat stun/break bonus = 91.08.
+		assert.near(broken.nextWorld.floors[1].threatByUserId[1], 91.08, 1e-6)
 		assert.truthy(broken.nextWorld.floors[1].boss.parts.Tail.broken)
 		assertUntouched(fight, before)
 
@@ -382,7 +392,7 @@ return function(t: any)
 		assert.truthy(toppled.triggeredKnockdown)
 		assert.falsy(toppled.triggeredStun)
 		assert.equal(toppled.nextWorld.floors[1].boss.phase, "KnockedDown")
-		assert.equal(toppled.nextWorld.floors[1].threatByUserId[1], 88)
+		assert.near(toppled.nextWorld.floors[1].threatByUserId[1], 91.08, 1e-6)
 		assert.equal(toppled.participantUserIds[1], nil)
 		assert.equal(toppled.hunterExpReward, 0)
 
@@ -411,7 +421,8 @@ return function(t: any)
 		assert.truthy(killed.nextWorld.floors[1].session.dungeonPlayers[1])
 		assert.truthy(killed.nextWorld.floors[1].session.bossZonePlayers[1])
 		assert.equal(killed.nextWorld.playerFloor[1], 1)
-		assert.equal(killed.nextWorld.floors[1].threatByUserId[1], 10099)
+		-- 91.08 + 11*0.90 (repeat tail hit) + 10000*1.00 (body kill) = 10100.98
+		assert.near(killed.nextWorld.floors[1].threatByUserId[1], 10100.98, 1e-6)
 
 		local deadHit = hit(killed.nextWorld, 1, 13, 10, 0, 0, 0, nil)
 		assert.falsy(deadHit.accepted)
@@ -517,21 +528,16 @@ return function(t: any)
 		local fight = beginSolo(0)
 		fight.floors[1].bossIntroFreezeUntil = nil
 		fight.floors[1].threatByUserId[2] = 500
-		local rolls = { 0.5, 0 }
-		local index = 0
-		local function rng(): number
-			index += 1
-			return rolls[index] or 0
-		end
 		local picked, pickedEvents = DungeonRuntimeDomain.stepFloor(fight, data, 1, 0, 0, {
 			{ userId = 1, distance = 0, alive = true },
 			{ userId = 2, distance = 14, alive = true },
-		}, rng)
-		assert.equal(#pickedEvents, 1)
-		assert.equal(pickedEvents[1].kind, "PatternStarted")
-		assert.equal(pickedEvents[1].patternCode, "ClawSwipe")
-		assert.equal(pickedEvents[1].targetUserId, 2)
+		}, zeroRng)
+		local pickedCast = findEvent(pickedEvents, "PatternStarted")
+		assert.truthy(pickedCast ~= nil)
+		assert.equal(pickedCast.patternCode, "ClawSwipe")
+		assert.equal(pickedCast.targetUserId, 2)
 		assert.equal(picked.floors[1].bossTargetUserId, 2)
+		assert.equal(picked.floors[1].bossMainTargetUserId, 2)
 		assert.equal(picked.floors[1].boss.phase, "Telegraph")
 		assert.equal(fight.floors[1].boss.phase, "Idle")
 
@@ -546,9 +552,10 @@ return function(t: any)
 		local started, startedEvents = DungeonRuntimeDomain.stepFloor(armed, data, 1, 0, 0, {
 			{ userId = 1, distance = 0, alive = true },
 		}, zeroRng)
-		assert.equal(startedEvents[1].kind, "PatternStarted")
-		assert.equal(startedEvents[1].patternCode, "ClawSwipe")
-		assert.equal(startedEvents[1].targetUserId, 1)
+		local startCast = findEvent(startedEvents, "PatternStarted")
+		assert.truthy(startCast ~= nil)
+		assert.equal(startCast.patternCode, "ClawSwipe")
+		assert.equal(startCast.targetUserId, 1)
 		assert.equal(started.floors[1].boss.phase, "Telegraph")
 		assert.equal(started.floors[1].boss.phaseElapsed, 0)
 
@@ -877,7 +884,7 @@ return function(t: any)
 		local released, releasedEvents =
 			DungeonRuntimeDomain.stepFloor(held, data, 1, freezeUntil, 0, candidate, zeroRng)
 		assert.truthy(patternStarted(releasedEvents))
-		assert.equal(releasedEvents[1].kind, "PatternStarted")
+		assert.truthy(findEvent(releasedEvents, "PatternStarted") ~= nil)
 		assert.equal(released.floors[1].boss.phase, "Telegraph")
 		assert.equal(released.floors[1].bossIntroFreezeUntil, nil)
 
@@ -960,10 +967,11 @@ return function(t: any)
 
 	t.test("telegraph events carry a cast identity that survives a boss reset", function()
 		local started, startedEvents = startCast(beginSolo(0), 0)
-		assert.equal(startedEvents[1].kind, "PatternStarted")
-		assert.equal(startedEvents[1].castId, 1)
-		assert.equal(startedEvents[1].stageId, 1)
-		assert.equal(startedEvents[1].resetSeq, 0)
+		local firstCast = findEvent(startedEvents, "PatternStarted")
+		assert.truthy(firstCast ~= nil)
+		assert.equal(firstCast.castId, 1)
+		assert.equal(firstCast.stageId, 1)
+		assert.equal(firstCast.resetSeq, 0)
 
 		local tracked, trackedEvents = DungeonRuntimeDomain.stepFloor(started, data, 1, 1, 0.99, {}, zeroRng)
 		assert.equal(#trackedEvents, 1)
@@ -982,9 +990,10 @@ return function(t: any)
 		assert.equal(dead.floors[1].bossResetSeq, 1)
 		local rezoned = mustWorld(DungeonRuntimeDomain.enterBossZone(dead, data, 1, 20))
 		local _again, againEvents = startCast(rezoned, 20)
-		assert.equal(againEvents[1].kind, "PatternStarted")
-		assert.equal(againEvents[1].castId, 2)
-		assert.equal(againEvents[1].resetSeq, 1)
+		local secondCast = findEvent(againEvents, "PatternStarted")
+		assert.truthy(secondCast ~= nil)
+		assert.equal(secondCast.castId, 2)
+		assert.equal(secondCast.resetSeq, 1)
 	end)
 
 	t.test("an invulnerable boss grants no hit rewards or threat", function()
@@ -1072,5 +1081,123 @@ return function(t: any)
 		assert.equal(repeatA.reflectedDamage, 0)
 		local repeatB = swing(repeatA.nextWorld, 2, 5)
 		assert.equal(repeatB.reflectedDamage, 0)
+	end)
+
+	t.test("Phase 3: out-of-range enters Approach without whiffing and exits once close", function()
+		local fight = beginSolo(0)
+		fight.floors[1].bossIntroFreezeUntil = nil
+		fight.floors[1].session.bossEncounterActive = true
+		fight.floors[1].session.barrierActive = true
+		fight.floors[1].session.encounterParticipants[1] = true
+
+		-- Distance 45 exceeds every legacy pattern maxRange (36): boss MUST enter Approach instead of whiffing.
+		local chasing, chaseEvents = DungeonRuntimeDomain.stepFloor(fight, data, 1, 1, 0.1, {
+			{ userId = 1, distance = 45, alive = true },
+		}, zeroRng)
+		assert.equal(chasing.floors[1].boss.phase, "Approach")
+		assert.truthy(findEvent(chaseEvents, "ApproachStarted") ~= nil)
+		assert.equal(findEvent(chaseEvents, "PatternStarted"), nil)
+
+		-- Closing to 14 studs exits Approach and immediately starts an in-range pattern.
+		local closed, closedEvents = DungeonRuntimeDomain.stepFloor(chasing, data, 1, 1.5, 0.1, {
+			{ userId = 1, distance = 14, alive = true },
+		}, zeroRng)
+		assert.truthy(findEvent(closedEvents, "ApproachEnded") ~= nil)
+		assert.truthy(findEvent(closedEvents, "PatternStarted") ~= nil)
+		assert.equal(closed.floors[1].boss.phase, "Telegraph")
+	end)
+
+	t.test(
+		"Phase 3: B2F Fox separates MainTarget from Farthest P002 PatternTarget and cancels pre-lock loss",
+		function()
+			local rawData = loadData()
+			local world = mustWorld(
+				DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(rawData), rawData, 1, 2, 10, 0)
+			)
+			world = mustWorld(DungeonRuntimeDomain.enterFloor(world, rawData, 2, 2, 10, 0))
+			world = mustWorld(DungeonRuntimeDomain.enterBossZone(world, rawData, 1, 0))
+			world = mustWorld(DungeonRuntimeDomain.enterBossZone(world, rawData, 2, 0))
+			world.floors[1].bossIntroFreezeUntil = nil
+			world.floors[1].session.bossEncounterActive = true
+			world.floors[1].session.barrierActive = true
+			world.floors[1].session.encounterParticipants[1] = true
+			world.floors[1].session.encounterParticipants[2] = true
+
+			-- Player 1 builds high Hammer threat up close; Player 2 stands far at 55 studs.
+			local hitRes = DungeonRuntimeDomain.applyBossHit(world, rawData, {
+				userId = 1,
+				damage = 500,
+				stunDamage = 0,
+				knockdownDamage = 0,
+				partBreakDamage = 0,
+				weaponType = "Hammer",
+				isMaxChargeOrSpecial = true,
+			}, 1)
+			assert.truthy(hitRes.accepted)
+			-- 500 * 1.20 (Hammer) * 1.25 (MaxCharge) = 750.
+			assert.near(hitRes.nextWorld.floors[1].threatByUserId[1], 750, 1e-6)
+
+			-- Put P065 and P015 on cooldown so P002 (Farthest) is selected cleanly.
+			local foxWorld = hitRes.nextWorld
+			foxWorld.floors[1].patternCooldownUntil[9] = 999
+			foxWorld.floors[1].patternCooldownUntil[11] = 999
+
+			local castWorld, castEvents = DungeonRuntimeDomain.stepFloor(foxWorld, rawData, 1, 2, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+				{ userId = 2, distance = 55, alive = true },
+			}, zeroRng)
+			local started = findEvent(castEvents, "PatternStarted")
+			assert.truthy(started ~= nil)
+			assert.equal(started.patternCode, "P002")
+			assert.equal(castWorld.floors[1].bossMainTargetUserId, 1)
+			assert.equal(castWorld.floors[1].bossPatternTargetUserId, 2)
+			assert.equal(started.mainTargetUserId, 1)
+			assert.equal(started.patternTargetUserId, 2)
+
+			-- Pre-lock target loss (Player 2 dies before TrackStop): cancels the cast cleanly!
+			local cancelled, cancelEvents = DungeonRuntimeDomain.stepFloor(castWorld, rawData, 1, 2.2, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+				{ userId = 2, distance = 55, alive = false },
+			}, zeroRng)
+			assert.truthy(findEvent(cancelEvents, "PatternCancelled") ~= nil)
+			assert.equal(cancelled.floors[1].bossMainTargetUserId, 1)
+		end
+	)
+
+	t.test("Phase 3: B3F Wolf queues P047 on 70% (1 wave) and 35% (3 waves), collapsing simultaneous drops", function()
+		local rawData = loadData()
+		local world =
+			mustWorld(DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(rawData), rawData, 1, 3, 20, 0))
+		world = mustWorld(DungeonRuntimeDomain.enterBossZone(world, rawData, 1, 0))
+		world.floors[1].bossIntroFreezeUntil = nil
+		world.floors[1].session.bossEncounterActive = true
+		world.floors[1].session.barrierActive = true
+		world.floors[1].session.encounterParticipants[1] = true
+		local maxHp = world.floors[1].boss.maxHp
+
+		-- Drop directly from 100% -> 30%: must queue ONLY 3 waves (35%) once, marking both thresholds spent.
+		local burst = DungeonRuntimeDomain.applyBossHit(world, rawData, {
+			userId = 1,
+			damage = maxHp * 0.70,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+		}, 1)
+		assert.truthy(burst.accepted)
+		assert.equal(burst.nextWorld.floors[1].p047Triggered70, true)
+		assert.equal(burst.nextWorld.floors[1].p047Triggered35, true)
+		assert.equal(burst.nextWorld.floors[1].pendingP047WaveCount, 3)
+
+		-- Stepping the Idle boss consumes pendingP047WaveCount immediately and emits P047 with 3 waves.
+		local afterFlinch = burst.nextWorld
+		afterFlinch.floors[1].boss.phase = "Idle"
+		local fired, fireEvents = DungeonRuntimeDomain.stepFloor(afterFlinch, rawData, 1, 2, 0.05, {
+			{ userId = 1, distance = 20, alive = true },
+		}, zeroRng)
+		local p047 = findEvent(fireEvents, "PatternStarted")
+		assert.truthy(p047 ~= nil)
+		assert.equal(p047.patternCode, "P047")
+		assert.equal(p047.p047WaveCount, 3)
+		assert.equal(fired.floors[1].pendingP047WaveCount, nil)
 	end)
 end

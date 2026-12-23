@@ -1023,6 +1023,9 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		player:GetAttribute("ShrineBuffActive")
 	)
 	local bossDealt = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult)
+	local isMaxChargeOrSpecial = moveSlot == "Special"
+		or moveSlot == "Charge3"
+		or (moveSlot == "Charge2" and state.weaponType ~= "Greatsword")
 	local bossAccepted, bossHpLost, bossMeta = dungeonAdapter().applyPlayerBossHit(player, {
 		attackSerial = attackSerial,
 		attackStartedAt = attackStartedAt,
@@ -1031,6 +1034,8 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		knockdownDamage = result.knockdownDamage,
 		partBreakDamage = result.partBreakDamage,
 		partId = partId,
+		weaponType = state.weaponType,
+		isMaxChargeOrSpecial = isMaxChargeOrSpecial,
 		isCritical = result.isCritical,
 		moveSlot = moveSlot,
 		hitstopSec = result.hitstopSec,

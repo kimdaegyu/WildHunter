@@ -166,6 +166,30 @@ local PRESETS: { [string]: Preset } = {
 		speed = 18,
 		ringDiameter = 7,
 	},
+	VFX_Boss_AggroMark = {
+		color = Color3.fromRGB(239, 68, 68),
+		count = 16,
+		size = 0.7,
+		speed = 12,
+		ringDiameter = 6,
+		upward = true,
+	},
+	VFX_Boss_EyeLockTether = {
+		color = Color3.fromRGB(255, 59, 107),
+		count = 14,
+		size = 0.6,
+		speed = 14,
+		ringDiameter = 5,
+	},
+	VFX_Boss_ApproachDust = {
+		color = Color3.fromRGB(190, 175, 150),
+		count = 10,
+		size = 1.2,
+		speed = 8,
+		ringDiameter = 6,
+		gravity = -3,
+		upward = true,
+	},
 	VFX_Cage_Open = {
 		color = Color3.fromRGB(255, 232, 150),
 		count = 24,
@@ -222,6 +246,9 @@ for _, item in VfxContractRules.defaultZone1VfxManifest() do
 	entriesByName[item.vfxName] = item
 end
 for _, item in VfxContractRules.bossPatternPhase2VfxManifest() do
+	entriesByName[item.vfxName] = item
+end
+for _, item in VfxContractRules.bossPatternPhase3VfxManifest() do
 	entriesByName[item.vfxName] = item
 end
 

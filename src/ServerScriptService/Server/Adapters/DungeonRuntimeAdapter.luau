@@ -188,14 +188,21 @@ type FloorVisual = {
 	activeStage: any,
 	-- Members who already hold the active stage; anyone missing receives a SnapshotSync.
 	stageViewers: { [number]: boolean },
-	-- Phase 2 multi-stage cast (B1F and Tutorial). Legacy floors keep using activeStage.
+	-- Phase 2/3 multi-stage cast (Tutorial, B1F..B3F). Legacy floors keep using activeStage.
 	activePlan: any,
 	planResetSeq: number,
 	planCastId: number,
+	planPatternTargetUserId: number?,
+	planTargetByStageId: { [number]: number },
 	planFeel: { hitstopSec: number?, cameraShakePreset: string? },
 	spawnedStageIds: { [number]: boolean },
 	firedStageIds: { [number]: boolean },
 	endedStageIds: { [number]: boolean },
+	firedDedupeHits: { [string]: boolean },
+	firstCastUsedByPattern: { [string]: boolean },
+	p047GroggyStartAt: number?,
+	p047GroggyEndAt: number?,
+	lastApproachStepAt: number,
 	hazardWorld: any,
 	-- Client packet and impact data per hazardId, kept while the hazard is alive.
 	liveHazards: { [number]: any },
@@ -269,6 +276,8 @@ export type PlayerBossHit = {
 	knockdownDamage: number,
 	partBreakDamage: number,
 	partId: string?,
+	weaponType: string?,
+	isMaxChargeOrSpecial: boolean?,
 	attackSerial: number?,
 	attackStartedAt: number?,
 	isCritical: boolean,
@@ -2277,10 +2286,17 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		activePlan = nil,
 		planResetSeq = 0,
 		planCastId = 0,
+		planPatternTargetUserId = nil,
+		planTargetByStageId = {},
 		planFeel = {},
 		spawnedStageIds = {},
 		firedStageIds = {},
 		endedStageIds = {},
+		firedDedupeHits = {},
+		firstCastUsedByPattern = {},
+		p047GroggyStartAt = nil,
+		p047GroggyEndAt = nil,
+		lastApproachStepAt = 0,
 		hazardWorld = Present.hazardRules.createWorld(0),
 		liveHazards = {},
 		hazardViewers = {},
@@ -2442,6 +2458,11 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 		respawnRemainingSec = remaining,
 		parts = parts,
 		resetSeq = runtime.bossResetSeq,
+		mainTargetUserId = runtime.bossMainTargetUserId,
+		mainTargetName = if runtime.bossMainTargetUserId ~= nil
+			then Present.ownerDisplayName(runtime.bossMainTargetUserId)
+			else nil,
+		damageState = BossCombatFSM.resolveDamageState(runtime.boss),
 		encounterId = if floorModels[ownerUserId]
 			then floorModels[ownerUserId].model:GetAttribute("EncounterId")
 			else nil,
@@ -2902,7 +2923,7 @@ function Present.sendPacket(visual: FloorVisual, packet: { [string]: any }, reci
 	end
 end
 
-function Present.sendStage(visual: FloorVisual, kind: string, stage: any, recipient: number?)
+function Present.sendStage(visual: FloorVisual, kind: string, stage: any, recipient: number?, extra: { [string]: any }?)
 	local packet: { [string]: any }
 	if kind == "Cancel" or kind == "End" then
 		packet = {
@@ -2914,6 +2935,11 @@ function Present.sendStage(visual: FloorVisual, kind: string, stage: any, recipi
 		}
 	else
 		packet = Present.stageRules.buildPacket(kind :: any, stage, Workspace:GetServerTimeNow())
+		if extra ~= nil then
+			for key, value in extra do
+				packet[key] = value
+			end
+		end
 	end
 	Present.sendPacket(visual, packet, recipient)
 end
@@ -2962,6 +2988,16 @@ function Present.cancelPlan(visual: FloorVisual)
 		return
 	end
 	visual.activePlan = nil
+	visual.planPatternTargetUserId = nil
+	table.clear(visual.planTargetByStageId)
+	table.clear(visual.firedDedupeHits)
+	visual.p047GroggyStartAt = nil
+	visual.p047GroggyEndAt = nil
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	if runtime ~= nil and runtime.boss.damageStateOverride == "GroggyExpose" then
+		runtime.boss.damageStateOverride = nil
+	end
 	for _, bp in plan.stages do
 		if visual.spawnedStageIds[bp.stageId] and not visual.endedStageIds[bp.stageId] then
 			Present.sendStage(visual, "Cancel", bp.stage, nil)
@@ -2981,6 +3017,12 @@ function Present.resetPhase2(visual: FloorVisual)
 	Present.pruneHazards(visual, true)
 	visual.bossVulnUntil = 0
 	visual.tutorialP045Used = false
+	table.clear(visual.firstCastUsedByPattern)
+	visual.p047GroggyStartAt = nil
+	visual.p047GroggyEndAt = nil
+	if runtime ~= nil and runtime.boss.damageStateOverride == "GroggyExpose" then
+		runtime.boss.damageStateOverride = nil
+	end
 	table.clear(visual.prevPlayerPosByUser)
 end
 
@@ -3385,7 +3427,7 @@ function Present.spawnStage(visual: FloorVisual, event: DungeonRuntimeDomain.Flo
 	if pattern == nil then
 		return
 	end
-	if Present.multiStage.isPhase2Pattern(patternCode) then
+	if Present.multiStage.isStructuredPattern(patternCode) then
 		Present.startPlan(visual, event, runtime, pattern)
 		return
 	end
@@ -3511,13 +3553,27 @@ function Present.startPlan(
 		baseDamage *= boss.enrageDamageMult
 	end
 	local speedMult = Present.bossSpeedMult(boss)
-	local dirX, dirZ = Present.stageAim(visual, event.targetUserId, 0, 1)
+	local patternTargetId = event.patternTargetUserId or event.targetUserId or runtime.bossTargetUserId
+	local dirX, dirZ = Present.stageAim(visual, patternTargetId, 0, 1)
 	local tutorialFirstCast = runtime.isTutorial == true
 		and pattern.patternCode == "P045"
 		and not visual.tutorialP045Used
 	if tutorialFirstCast then
 		visual.tutorialP045Used = true
 	end
+	local isFirstCast = visual.firstCastUsedByPattern[pattern.patternCode] ~= true
+	visual.firstCastUsedByPattern[pattern.patternCode] = true
+	local targetPositions: { { userId: number, x: number, z: number } } = {}
+	Present.forEachCombatant(runtime, function(userId, _, root)
+		table.insert(targetPositions, {
+			userId = userId,
+			x = root.Position.X,
+			z = root.Position.Z,
+		})
+	end)
+	table.sort(targetPositions, function(a, b)
+		return a.userId < b.userId
+	end)
 	local center = visual.layout.bossArenaCenter
 	local castId = if event.castId ~= nil then event.castId else runtime.bossCastSeq
 	local now = Workspace:GetServerTimeNow()
@@ -3540,6 +3596,9 @@ function Present.startPlan(
 		arenaCenterX = center.x,
 		arenaCenterZ = center.z,
 		isTutorialFirstCast = tutorialFirstCast,
+		isFirstCast = isFirstCast,
+		targetPositions = targetPositions,
+		waveCount = event.p047WaveCount,
 		isEnraged = boss.isEnraged,
 		brokenParts = Present.brokenPartFlags(boss),
 	})
@@ -3551,16 +3610,44 @@ function Present.startPlan(
 	visual.activePlan = plan
 	visual.planResetSeq = runtime.bossResetSeq
 	visual.planCastId = castId
+	visual.planPatternTargetUserId = patternTargetId
 	visual.planFeel = { hitstopSec = pattern.hitstopSec, cameraShakePreset = pattern.cameraShakePreset }
+	table.clear(visual.planTargetByStageId)
 	table.clear(visual.spawnedStageIds)
 	table.clear(visual.firedStageIds)
 	table.clear(visual.endedStageIds)
+	table.clear(visual.firedDedupeHits)
+	if #targetPositions > 0 then
+		for index, bp in plan.stages do
+			if bp.stage.originRef == "TargetPos" then
+				local slot = ((index - 1) % #targetPositions) + 1
+				visual.planTargetByStageId[bp.stageId] = targetPositions[slot].userId
+			end
+		end
+	end
+	visual.p047GroggyStartAt = plan.postLandingGroggyStartServerTime
+	visual.p047GroggyEndAt = if plan.postLandingGroggyStartServerTime ~= nil
+		then plan.postLandingGroggyStartServerTime + (plan.postLandingGroggyDurationSec or 3.0)
+		else nil
 	for _, bp in plan.stages do
 		if now >= bp.stage.startServerTime then
 			visual.spawnedStageIds[bp.stageId] = true
-			Present.sendStage(visual, "Spawn", bp.stage, nil)
+			Present.sendStage(visual, "Spawn", bp.stage, nil, Present.planStageExtra(visual, bp))
 		end
 	end
+end
+
+function Present.planStageExtra(visual: FloorVisual, bp: any): { [string]: any }?
+	local extra: { [string]: any }? = nil
+	if bp.sequenceIndex ~= nil then
+		extra = extra or {}
+		extra.sequenceIndex = bp.sequenceIndex
+	end
+	if bp.stage.patternCode == "P002" and visual.planPatternTargetUserId ~= nil then
+		extra = extra or {}
+		extra.eyeLockTargetUserId = visual.planPatternTargetUserId
+	end
+	return extra
 end
 
 -- Living, non-carrying encounter participants with their bodies.
@@ -3723,7 +3810,7 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 		hitstopSec = visual.planFeel.hitstopSec,
 		cameraShakePreset = visual.planFeel.cameraShakePreset,
 	}
-	Present.forEachCombatant(runtime, function(_, player, root, humanoid)
+	Present.forEachCombatant(runtime, function(userId, player, root, humanoid)
 		if
 			Present.stageRules.isPointInGeometry(
 				stage.originX,
@@ -3735,6 +3822,14 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 				stage.geometry
 			)
 		then
+			-- Overlapping personal circles in the same burst (e.g. P015_Burst_1) hit each player at most once.
+			if type(bp.dedupeGroup) == "string" and bp.dedupeGroup ~= "" then
+				local dedupeKey = bp.dedupeGroup .. ":" .. tostring(userId)
+				if visual.firedDedupeHits[dedupeKey] then
+					return
+				end
+				visual.firedDedupeHits[dedupeKey] = true
+			end
 			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, impact, stage.defenseTag)
 		end
 	end)
@@ -3753,12 +3848,29 @@ function Present.aimPlanStage(
 		return
 	end
 	local aimAt = if forceLock then math.max(now, stage.lockAtServerTime) else now
-	local dirX, dirZ = Present.stageAim(visual, runtime.bossTargetUserId, stage.dirX, stage.dirZ)
-	local nextStage, didLock =
-		Present.stageRules.updateAimBeforeLock(stage, aimAt, visual.bossX, visual.bossZ, dirX, dirZ)
+	local originX = visual.bossX
+	local originZ = visual.bossZ
+	local targetUserId = visual.planPatternTargetUserId or runtime.bossTargetUserId
+	if stage.originRef == "TargetPos" then
+		local boundUserId = visual.planTargetByStageId[bp.stageId]
+		local pos = if boundUserId ~= nil then Present.targetPosition(boundUserId) else nil
+		if pos ~= nil then
+			originX = pos.X
+			originZ = pos.Z
+		else
+			originX = stage.originX
+			originZ = stage.originZ
+		end
+	elseif stage.originRef == "ArenaCenter" then
+		originX = stage.originX
+		originZ = stage.originZ
+	end
+	local dirX, dirZ = Present.stageAim(visual, targetUserId, stage.dirX, stage.dirZ)
+	local nextStage, didLock = Present.stageRules.updateAimBeforeLock(stage, aimAt, originX, originZ, dirX, dirZ)
+	local extra = Present.planStageExtra(visual, bp)
 	if didLock then
 		bp.stage = nextStage
-		Present.sendStage(visual, "Lock", nextStage, nil)
+		Present.sendStage(visual, "Lock", nextStage, nil, extra)
 		return
 	end
 	local turned = nextStage.dirX * stage.dirX + nextStage.dirZ * stage.dirZ < C.TELEGRAPH_RESEND_AIM_COS
@@ -3766,11 +3878,29 @@ function Present.aimPlanStage(
 	if turned or moved then
 		nextStage.seq += 1
 		bp.stage = nextStage
-		Present.sendStage(visual, "SnapshotSync", nextStage, nil)
+		Present.sendStage(visual, "SnapshotSync", nextStage, nil, extra)
 	end
 end
 
 function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, now: number)
+	-- Manage P047 post-landing GroggyExpose window (opens strictly after final jump wave landing).
+	if visual.p047GroggyStartAt ~= nil and visual.p047GroggyEndAt ~= nil then
+		if
+			now >= visual.p047GroggyStartAt
+			and now < visual.p047GroggyEndAt
+			and runtime.boss.phase ~= "Dead"
+			and runtime.boss.phase ~= "Stunned"
+			and runtime.boss.phase ~= "KnockedDown"
+		then
+			runtime.boss.damageStateOverride = "GroggyExpose"
+		elseif now >= visual.p047GroggyEndAt then
+			if runtime.boss.damageStateOverride == "GroggyExpose" then
+				runtime.boss.damageStateOverride = nil
+			end
+			visual.p047GroggyStartAt = nil
+			visual.p047GroggyEndAt = nil
+		end
+	end
 	local plan = visual.activePlan
 	if plan == nil then
 		return
@@ -3795,10 +3925,27 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 	for _, bp in plan.stages do
 		local id = bp.stageId
 		if not visual.spawnedStageIds[id] and now >= bp.stage.startServerTime then
-			local dirX, dirZ = Present.stageAim(visual, runtime.bossTargetUserId, bp.stage.dirX, bp.stage.dirZ)
-			bp.stage = Present.stageRules.updateAimBeforeLock(bp.stage, now, visual.bossX, visual.bossZ, dirX, dirZ)
+			local originX = visual.bossX
+			local originZ = visual.bossZ
+			if bp.stage.originRef == "TargetPos" then
+				local boundUserId = visual.planTargetByStageId[id]
+				local pos = if boundUserId ~= nil then Present.targetPosition(boundUserId) else nil
+				if pos ~= nil then
+					originX = pos.X
+					originZ = pos.Z
+				else
+					originX = bp.stage.originX
+					originZ = bp.stage.originZ
+				end
+			elseif bp.stage.originRef == "ArenaCenter" then
+				originX = bp.stage.originX
+				originZ = bp.stage.originZ
+			end
+			local targetUserId = visual.planPatternTargetUserId or runtime.bossTargetUserId
+			local dirX, dirZ = Present.stageAim(visual, targetUserId, bp.stage.dirX, bp.stage.dirZ)
+			bp.stage = Present.stageRules.updateAimBeforeLock(bp.stage, now, originX, originZ, dirX, dirZ)
 			visual.spawnedStageIds[id] = true
-			Present.sendStage(visual, "Spawn", bp.stage, nil)
+			Present.sendStage(visual, "Spawn", bp.stage, nil, Present.planStageExtra(visual, bp))
 		elseif visual.spawnedStageIds[id] and not visual.firedStageIds[id] then
 			Present.aimPlanStage(visual, runtime, bp, now, false)
 		end
@@ -3833,7 +3980,7 @@ function Present.syncHazardViewers(visual: FloorVisual)
 			if plan ~= nil then
 				for _, bp in plan.stages do
 					if visual.spawnedStageIds[bp.stageId] and not visual.endedStageIds[bp.stageId] then
-						Present.sendStage(visual, "SnapshotSync", bp.stage, userId)
+						Present.sendStage(visual, "SnapshotSync", bp.stage, userId, Present.planStageExtra(visual, bp))
 					end
 				end
 			end
@@ -4023,6 +4170,8 @@ end
 function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain.FloorStepEvent, now: number)
 	if event.kind == "PatternStarted" then
 		Present.spawnStage(visual, event)
+	elseif event.kind == "PatternCancelled" then
+		Present.cancelStage(visual)
 	elseif
 		visual.activePlan ~= nil
 		and (event.kind == "BossTrackStop" or event.kind == "BossHitStart" or event.kind == "BossHitEnd")
@@ -4738,6 +4887,49 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				local desiredYaw = math.atan2(-dx, -dz)
 				local alpha = math.clamp(dt * C.BOSS_TURN_RATE, 0, 1)
 				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+			end
+		end
+	end
+
+	-- Approach chase locomotion toward MainTarget (24 studs/s, clamped inside the arena).
+	if
+		boss.phase == "Approach"
+		and runtime.session.bossEncounterActive
+		and runtime.bossMainTargetUserId ~= nil
+		and dt > 0
+	then
+		local aim = Present.targetPosition(runtime.bossMainTargetUserId)
+		if aim ~= nil then
+			local dx = aim.X - visual.bossX
+			local dz = aim.Z - visual.bossZ
+			local dist = math.sqrt(dx * dx + dz * dz)
+			if dist > 12 then
+				local step = math.min(24 * dt, dist - 12)
+				local layout = visual.layout
+				visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+					visual.bossX,
+					visual.bossZ,
+					dx / dist,
+					dz / dist,
+					step,
+					layout.bossArenaCenter.x,
+					layout.bossArenaCenter.z,
+					layout.bossArenaRadius
+				)
+				local nowStep = os.clock()
+				if nowStep - visual.lastApproachStepAt >= 0.45 then
+					visual.lastApproachStepAt = nowStep
+					Present.sendPacket(visual, {
+						kind = "ApproachStep",
+						resetSeq = runtime.bossResetSeq,
+						castId = 0,
+						stageId = 0,
+						seq = 0,
+						originX = visual.bossX,
+						originZ = visual.bossZ,
+						floorY = readTelegraphSurfaceY(layout.originY),
+					}, nil)
+				end
 			end
 		end
 	end
@@ -6154,6 +6346,8 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 		knockdownDamage = cmd.knockdownDamage,
 		partBreakDamage = cmd.partBreakDamage,
 		partId = cmd.partId,
+		weaponType = cmd.weaponType,
+		isMaxChargeOrSpecial = cmd.isMaxChargeOrSpecial,
 		attackSerial = cmd.attackSerial,
 		attackStartedAt = cmd.attackStartedAt,
 	}, os.clock())

@@ -109,6 +109,30 @@ return function(t: any)
 		assert.equal(#VfxContractRules.defaultZone1VfxManifest(), 28)
 	end)
 
+	t.test("bossPatternPhase3VfxManifest returns 3 entries without changing Zone 1 or Phase 2", function()
+		assert.equal(#VfxContractRules.defaultZone1VfxManifest(), 28)
+		assert.equal(#VfxContractRules.bossPatternPhase2VfxManifest(), 6)
+		local manifest = VfxContractRules.bossPatternPhase3VfxManifest()
+		assert.equal(#manifest, 3)
+		local expected = {
+			{ "VFX_Boss_AggroMark", "Telegraph", true, 1.0, 0.10 },
+			{ "VFX_Boss_EyeLockTether", "Telegraph", true, 1.5, 0.10 },
+			{ "VFX_Boss_ApproachDust", "World", false, 0.5, 0.20 },
+		}
+		for index, item in ipairs(manifest) do
+			assert.equal(item.vfxName, expected[index][1])
+			assert.equal(item.category, expected[index][2])
+			assert.equal(item.essential, expected[index][3])
+			assert.equal(item.defaultLifetimeSec, expected[index][4])
+			assert.equal(item.minCooldownSec, expected[index][5])
+		end
+		manifest[1].vfxName = "Mutated"
+		local again = VfxContractRules.bossPatternPhase3VfxManifest()
+		assert.equal(again[1].vfxName, "VFX_Boss_AggroMark")
+		assert.equal(#VfxContractRules.defaultZone1VfxManifest(), 28)
+		assert.equal(#VfxContractRules.bossPatternPhase2VfxManifest(), 6)
+	end)
+
 	t.test("manifest returns a fresh table on every call", function()
 		local first = VfxContractRules.defaultZone1VfxManifest()
 		first[1].vfxName = "Mutated"

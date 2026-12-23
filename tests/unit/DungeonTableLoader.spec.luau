@@ -262,9 +262,23 @@ return function(t: any)
 		assert.equal(data.bossPartsByMonsterId[1], nil)
 
 		assert.equal(#data.bossPatternsByMonsterId[101], 3)
-		local patterns = data.bossPatternsByMonsterId[102]
+		local foxPatterns = data.bossPatternsByMonsterId[102]
+		assert.equal(#foxPatterns, 3)
+		assert.equal(foxPatterns[1].patternCode, "P065")
+		assert.equal(foxPatterns[2].patternCode, "P002")
+		assert.equal(foxPatterns[2].targetRule, "Farthest")
+		assert.equal(foxPatterns[3].patternCode, "P015")
+		assert.equal(foxPatterns[3].targetRule, "AllInArena")
+		local wolfPatterns = data.bossPatternsByMonsterId[103]
+		assert.equal(#wolfPatterns, 3)
+		assert.equal(wolfPatterns[1].patternCode, "P065")
+		assert.equal(wolfPatterns[2].patternCode, "P036")
+		assert.equal(wolfPatterns[3].patternCode, "P047")
+		assert.equal(wolfPatterns[3].castDamageState, "SuperArmorHard")
+		assert.equal(wolfPatterns[3].recoveryDamageState, "GroggyExpose")
+		local patterns = data.bossPatternsByMonsterId[104]
 		assert.equal(#patterns, 4)
-		assert.equal(patterns[1].id, 9)
+		assert.equal(patterns[1].id, 17)
 		assert.equal(patterns[1].patternCode, "ClawSwipe")
 		assert.equal(patterns[1].weight, 35)
 		assert.equal(patterns[1].minRange, 0)
