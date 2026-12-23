@@ -217,7 +217,7 @@ local function copyBoss(state: BossCombatFSM.BossState): BossCombatFSM.BossState
 			broken = part.broken,
 		}
 	end
-	local reflectedSerials: { [number]: boolean } = {}
+	local reflectedSerials: { [string]: boolean } = {}
 	for serial, present in state.reflectedAttackSerials or {} do
 		reflectedSerials[serial] = present
 	end
@@ -1032,6 +1032,7 @@ function DungeonRuntimeDomain.applyBossHit(
 		partBreakDamage = cmd.partBreakDamage,
 		partId = cmd.partId,
 		attackSerial = cmd.attackSerial,
+		attackerUserId = cmd.userId,
 		attackStartedAt = cmd.attackStartedAt,
 		now = now,
 	}, partsById(data, bossMonsterId))

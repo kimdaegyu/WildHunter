@@ -162,6 +162,17 @@ function VfxContractRules.defaultZone1VfxManifest(): { VfxManifestEntry }
 	}
 end
 
+function VfxContractRules.bossPatternPhase2VfxManifest(): { VfxManifestEntry }
+	return {
+		entry("VFX_Telegraph_Donut", "Telegraph", true, 1.2, 0),
+		entry("VFX_Telegraph_Cross", "Telegraph", true, 1.2, 0),
+		entry("VFX_Telegraph_JumpRing", "Telegraph", true, 1.5, 0),
+		entry("VFX_Boss_DetonatePillar", "Telegraph", false, 0.45, 0.05),
+		entry("VFX_Boss_ResidualZone", "Telegraph", true, 6.0, 0),
+		entry("VFX_JustDodge_Flash", "CombatHit", true, 0.4, 0.08),
+	}
+end
+
 function VfxContractRules.isKnownVfx(vfxName: string): boolean
 	if type(vfxName) ~= "string" then
 		return false

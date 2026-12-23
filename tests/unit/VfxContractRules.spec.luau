@@ -83,6 +83,32 @@ return function(t: any)
 		assert.falsy(VfxContractRules.isKnownVfx(nil :: any))
 	end)
 
+	t.test("bossPatternPhase2VfxManifest returns 6 fresh Phase 2 entries without changing Zone 1", function()
+		local zone1 = VfxContractRules.defaultZone1VfxManifest()
+		assert.equal(#zone1, 28)
+		local manifest = VfxContractRules.bossPatternPhase2VfxManifest()
+		assert.equal(#manifest, 6)
+		local expected = {
+			{ "VFX_Telegraph_Donut", "Telegraph", true, 1.2, 0 },
+			{ "VFX_Telegraph_Cross", "Telegraph", true, 1.2, 0 },
+			{ "VFX_Telegraph_JumpRing", "Telegraph", true, 1.5, 0 },
+			{ "VFX_Boss_DetonatePillar", "Telegraph", false, 0.45, 0.05 },
+			{ "VFX_Boss_ResidualZone", "Telegraph", true, 6.0, 0 },
+			{ "VFX_JustDodge_Flash", "CombatHit", true, 0.4, 0.08 },
+		}
+		for index, item in ipairs(manifest) do
+			assert.equal(item.vfxName, expected[index][1])
+			assert.equal(item.category, expected[index][2])
+			assert.equal(item.essential, expected[index][3])
+			assert.equal(item.defaultLifetimeSec, expected[index][4])
+			assert.equal(item.minCooldownSec, expected[index][5])
+		end
+		manifest[1].vfxName = "Mutated"
+		local again = VfxContractRules.bossPatternPhase2VfxManifest()
+		assert.equal(again[1].vfxName, "VFX_Telegraph_Donut")
+		assert.equal(#VfxContractRules.defaultZone1VfxManifest(), 28)
+	end)
+
 	t.test("manifest returns a fresh table on every call", function()
 		local first = VfxContractRules.defaultZone1VfxManifest()
 		first[1].vfxName = "Mutated"

@@ -38,7 +38,17 @@ export type BossPartConfig = {
 }
 
 export type PatternCategory = "Melee" | "Charge" | "LeapSlam" | "AoE" | "Roar" | "Combo"
-export type TelegraphShape = "Circle" | "Cone" | "Line" | "Ring"
+export type TelegraphShape =
+	"Circle"
+	| "Cone"
+	| "Rect"
+	| "Line"
+	| "Donut"
+	| "Cross"
+	| "Star"
+	| "Pizza"
+	| "ExpandingJumpRing"
+	| "Ring"
 export type BossImpactType = "Flinch" | "Knockback" | "Launch" | "Knockdown" | "RoarStun"
 export type BossCameraShakePreset = "None" | "Light" | "Medium" | "Heavy" | "Ultra"
 export type BossDamageState = "Vulnerable" | "HyperArmor" | "SuperArmorHard" | "Invulnerable" | "Reflect" | "GroggyExpose"
@@ -147,7 +157,7 @@ export type BossState = {
 	flinchDurationSec: number,
 	damageStateOverride: BossDamageState?,
 	reflectStartedAt: number?,
-	reflectedAttackSerials: { [number]: boolean }?,
+	reflectedAttackSerials: { [string]: boolean }?,
 	pendingStatusBreak: PendingStatusBreak?,
 }
 
@@ -158,6 +168,7 @@ export type BossHitInput = {
 	partBreakDamage: number,
 	partId: string?,
 	attackSerial: number?,
+	attackerUserId: number?,
 	attackStartedAt: number?,
 	now: number?,
 }
@@ -258,8 +269,8 @@ local function copyPattern(pattern: BossPatternConfig): BossPatternConfig
 	}
 end
 
-local function copySerials(serials: { [number]: boolean }?): { [number]: boolean }
-	local copy: { [number]: boolean } = {}
+local function copySerials(serials: { [string]: boolean }?): { [string]: boolean }
+	local copy: { [string]: boolean } = {}
 	if serials ~= nil then
 		for serial, flag in serials do
 			copy[serial] = flag
@@ -517,7 +528,9 @@ function BossCombatFSM.applyHit(
 			and state.reflectStartedAt ~= nil
 			and (hit.attackStartedAt :: number) < (state.reflectStartedAt :: number)
 		if not startedBefore then
-			local serialKey = if hit.attackSerial ~= nil then hit.attackSerial else NIL_SERIAL_KEY
+			local uid = if hit.attackerUserId ~= nil then hit.attackerUserId else 0
+			local serial = if hit.attackSerial ~= nil then hit.attackSerial else NIL_SERIAL_KEY
+			local serialKey = tostring(uid) .. ":" .. tostring(serial)
 			local serials = nextState.reflectedAttackSerials
 			if serials == nil then
 				serials = {}

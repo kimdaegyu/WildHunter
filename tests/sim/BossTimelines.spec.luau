@@ -275,7 +275,7 @@ return function(t: any)
 		local patternRows = readRows("BossPatternDataSheet.txt")
 		local claw = nil
 		for _, row in patternRows do
-			if row.PatternCode == "ClawSwipe" and numberField(row, "MonsterId") == 101 then
+			if row.PatternCode == "ClawSwipe" and numberField(row, "MonsterId") == 102 then
 				claw = {
 					id = numberField(row, "Id"),
 					patternCode = row.PatternCode,

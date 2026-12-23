@@ -21,12 +21,10 @@
 - **Implementation ownership**: Assign one owner per `docs/tasks/TASK-XXX.md` using the routing rules below. Split mixed work into sequential tickets. Enforce **1 ticket = 1 active agent** and never allow two agents to edit the same working tree concurrently.
 - **Lightweight Handoff (`docs/HANDOFF.md`)**: Update `docs/HANDOFF.md` **ONLY** when switching orchestrators (`Antigravity ↔ Codex`) or when recording an unresolved SSOT doc drift / Studio watchlist item — never update it on routine tickets (`git log` + `docs/tasks/` are the history).
 - **Mandatory implementation routing** (takes precedence over older model recommendations in ticket templates and skills):
-  - **Routine code — Cursor CLI, `Grok 4.7 High`**. Codex directly invokes the local CLI from the repository root for standard Luau rules, UI code, VFX/SFX wiring, content plumbing, scoped adapter changes and their tests. Use the actual ticket path in the command below. The user does not need to open Cursor or relay the prompt.
-    ```powershell
-    cursor-agent --model grok-4.7-high --print --auto-review "Implement docs/tasks/TASK-XXX.md only. Follow AGENTS.md, respect Out of Scope, run scripts/verify.ps1 and report changed files, exit code and test totals. Leave high-token review to the user."
-    ```
-    Wait for the CLI to finish, review its diff and check the verification result. If the CLI or requested model is unavailable, report the blocker before changing the assigned model or owner.
-  - **Complex implementation and visual work — Codex**. Codex directly handles cross-system changes, concurrency, save migrations, multiplayer desync, difficult debugging, all 2D/3D asset creation and edits, textures, lighting, scene layout and object placement. Assign these tickets to Codex even when placement is implemented in code.
+  - **Direct Copy-Paste Handoff to Cursor (No Cursor CLI)**: Do NOT auto-invoke `cursor-agent` CLI. All Cursor implementation tickets use **`Grok 4.7 High`** exclusively (Claude tokens in Cursor are exhausted); the orchestrator writes `docs/tasks/TASK-XXX.md` and provides a copy-pasteable `Handoff Prompt` in chat so the user can paste it directly into Cursor:
+    - **Routine & pure-logic code — Cursor (`Grok 4.7 High`)**: Standard pure-Luau rules, UI code, VFX/SFX wiring, content plumbing, well-scoped adapter changes, and unit/sim tests.
+  - **Complex cross-system code — `Antigravity` (`Gemini Neon`)**: Cross-system server/client sync, concurrency, save migrations, multiplayer desync, combat authority refactors, difficult debugging, or retries after Cursor (`Grok 4.7 High`) fails verification are implemented directly in `Antigravity` (`Gemini Neon`).
+  - **2D/3D Art & Visual work — `Codex` (`GPT-6.3 Astra`)**: Codex handles 2D/3D asset creation and edits, textures, lighting, scene layout, Blender MCP, and Studio prefab placement (assign these tickets to Codex even when placement is implemented in code).
 - **Standardized Handoff Prompt**: Every `docs/tasks/TASK-XXX.md` MUST include a copy-pasteable `Handoff Prompt` block (following `docs/tasks/TASK-TEMPLATE.md`) naming the ticket path, recommended model, verification command, and `Out of Scope` guard.
 - **Keep sessions short**: Hand off via task files and test outputs, never by pasting long chat logs.
 

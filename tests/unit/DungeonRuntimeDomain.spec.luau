@@ -54,6 +54,8 @@ return function(t: any)
 	-- The sheet's B1 row is Solo. These cases exercise a shared room, so the fixture promotes that row.
 	data.floorsByNumber[1].entryMode = "Party"
 	data.floorList[1].entryMode = "Party"
+	-- These cases pin the single-hit FSM clock, so B1F borrows B2F's legacy moves instead of its Phase 2 casts.
+	data.bossPatternsByMonsterId[101] = data.bossPatternsByMonsterId[102]
 
 	local function mustWorld(ok: boolean, value: any): any
 		if not ok or type(value) ~= "table" then
@@ -1035,5 +1037,40 @@ return function(t: any)
 		assert.equal(stepped.floors[1].boss.damageStateOverride, "Reflect")
 		local repeated = swing(stepped, 2, 11)
 		assert.equal(repeated.reflectedDamage, 0)
+	end)
+
+	t.test("two players reflecting the same attackSerial each reflect once across world copies", function()
+		local fight = beginSolo(0)
+		local joined = mustWorld(enter(fight, 2, 1, 1, 0))
+		joined = mustWorld(DungeonRuntimeDomain.enterBossZone(joined, data, 2, 0))
+		joined.floors[1].boss.damageStateOverride = "Reflect"
+		joined.floors[1].boss.reflectStartedAt = 10
+
+		local function swing(world, userId: number, attackSerial: number)
+			return DungeonRuntimeDomain.applyBossHit(world, data, {
+				userId = userId,
+				damage = 100,
+				stunDamage = 0,
+				knockdownDamage = 0,
+				partBreakDamage = 0,
+				partId = nil,
+				attackSerial = attackSerial,
+				attackStartedAt = 11,
+			}, 12)
+		end
+
+		local firstA = swing(joined, 1, 5)
+		assert.truthy(firstA.accepted)
+		assert.truthy(firstA.reflectedDamage > 0)
+		local firstB = swing(firstA.nextWorld, 2, 5)
+		assert.truthy(firstB.accepted)
+		assert.truthy(firstB.reflectedDamage > 0)
+		local stepped = DungeonRuntimeDomain.stepFloor(firstB.nextWorld, data, 1, 12, 0, {}, zeroRng)
+		assert.equal((stepped.floors[1].boss.reflectedAttackSerials :: any)["1:5"], true)
+		assert.equal((stepped.floors[1].boss.reflectedAttackSerials :: any)["2:5"], true)
+		local repeatA = swing(stepped, 1, 5)
+		assert.equal(repeatA.reflectedDamage, 0)
+		local repeatB = swing(repeatA.nextWorld, 2, 5)
+		assert.equal(repeatB.reflectedDamage, 0)
 	end)
 end

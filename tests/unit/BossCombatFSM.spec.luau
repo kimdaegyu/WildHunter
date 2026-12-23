@@ -292,6 +292,48 @@ return function(t: any)
 		assert.falsy(early.grantHitRewards)
 	end)
 
+	t.test("Reflect dedupes per attackerUserId so two players with the same attackSerial both reflect once", function()
+		local reflecting = BossCombatFSM.createInitial(1000, 50, 50, {})
+		reflecting.damageStateOverride = "Reflect"
+		reflecting.reflectStartedAt = 5
+		local firstA = BossCombatFSM.applyHit(reflecting, {
+			damage = 100,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			attackSerial = 3,
+			attackerUserId = 10,
+			attackStartedAt = 5.1,
+			now = 5.2,
+		}, {})
+		assert.near(firstA.reflectedDamage, 35, 1e-9)
+		local firstB = BossCombatFSM.applyHit(firstA.state, {
+			damage = 100,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			attackSerial = 3,
+			attackerUserId = 20,
+			attackStartedAt = 5.1,
+			now = 5.25,
+		}, {})
+		assert.near(firstB.reflectedDamage, 35, 1e-9)
+		local secondA = BossCombatFSM.applyHit(firstB.state, {
+			damage = 100,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			attackSerial = 3,
+			attackerUserId = 10,
+			attackStartedAt = 5.1,
+			now = 5.3,
+		}, {})
+		assert.equal(secondA.reflectedDamage, 0)
+		assert.truthy(firstB.state.reflectedAttackSerials ~= nil)
+		assert.equal((firstB.state.reflectedAttackSerials :: any)["10:3"], true)
+		assert.equal((firstB.state.reflectedAttackSerials :: any)["20:3"], true)
+	end)
+
 	t.test("HyperArmor keeps full damage but suppresses Flinch", function()
 		local state = BossCombatFSM.createInitial(1000, 0, 0, {}, {
 			flinchDamageRatio = 0.15,

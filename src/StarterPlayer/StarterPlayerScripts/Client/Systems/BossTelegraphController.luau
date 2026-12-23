@@ -29,6 +29,18 @@ local EXPIRY_GRACE_SEC = 0.75
 local BURST_SEC = 0.35
 local PILLAR_HEIGHT = 14
 local SPARK_COUNT = 12
+local SWEEP_RIM_SEGMENTS = 40
+local SWEEP_MARKERS = 12
+local SWEEP_MARKER_SIZE = 0.9
+-- A wave sound this long after launch would be stale for a late joiner.
+local WAVE_CUE_WINDOW_SEC = 0.5
+local HEAVY_PATTERNS: { [string]: boolean } = {
+	P045 = true,
+	P041 = true,
+	P010 = true,
+	P001_RingDonut = true,
+	P001_Cross = true,
+}
 local THICKNESS = EnvironmentRules.DUNGEON_FLOOR_LAYERS.telegraphBaseThickness
 
 local WHITE = Color3.fromRGB(255, 255, 255)
@@ -59,6 +71,16 @@ type Piece = {
 
 type FillLayer = { piece: Piece, parts: { BasePart }, segments: number }
 
+-- Parts of an expanding jump ring, moved every frame instead of rebuilt.
+type Sweep = {
+	startR: number,
+	speed: number,
+	maxR: number,
+	half: number,
+	rimBars: { BasePart },
+	markerBars: { BasePart },
+}
+
 type Record = {
 	key: string,
 	seq: number,
@@ -75,6 +97,16 @@ type Record = {
 	rim: { BasePart },
 	flashed: boolean,
 	burst: boolean,
+	hitMode: string?,
+	defenseTag: string,
+	-- Server hazards (swept ring, residual zone) have no countdown, flash, or burst.
+	isHazard: boolean,
+	isResidual: boolean,
+	ringStartR: number?,
+	ringSpeed: number?,
+	ringMaxR: number?,
+	jumpWavePlayed: boolean,
+	sweep: Sweep?,
 }
 
 type BurstPart = { part: BasePart, origin: CFrame, velocity: Vector3, transparency: number }
@@ -89,6 +121,7 @@ local instanceId: string? = nil
 local resetSeq = -1
 local lastPeakHitStart = -math.huge
 local lastPeakClock = -math.huge
+local lastHumCast: string? = nil
 local initialized = false
 local generation = 0
 
@@ -472,7 +505,74 @@ local function fillProgress(record: Record, now: number): number
 	return math.clamp((now - record.startServerTime) / duration, 0, 1)
 end
 
+local function placeBar(part: BasePart, ax: number, az: number, bx: number, bz: number, y: number, width: number)
+	local delta = Vector3.new(bx - ax, 0, bz - az)
+	local length = math.max(0.05, delta.Magnitude)
+	local mid = Vector3.new((ax + bx) * 0.5, y, (az + bz) * 0.5)
+	part.Size = Vector3.new(width, part.Size.Y, length)
+	part.CFrame = CFrame.lookAt(mid, mid + delta)
+end
+
+local function updateSweep(record: Record, sweep: Sweep, now: number)
+	local radius = math.min(sweep.maxR, sweep.startR + sweep.speed * math.max(0, now - record.hitStartServerTime))
+	local inner = math.max(0, radius - sweep.half)
+	local outer = radius + sweep.half
+	local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
+	for _, fill in record.fills do
+		fill.piece.inner = inner
+		fill.piece.outer = outer
+		layoutFill(
+			fill,
+			record.originX,
+			record.originZ,
+			surfaceY(record.floorY, layers.telegraphFillTopOffset, THICKNESS),
+			1
+		)
+	end
+	local rimY = surfaceY(record.floorY, 0.26, 0.12)
+	local step = math.pi * 2 / SWEEP_RIM_SEGMENTS
+	for index, part in sweep.rimBars do
+		-- Odd bars trace the outer edge, even bars the inner edge.
+		local segment = (index - 1) // 2
+		local edge = if index % 2 == 1 then outer else inner
+		local ax, az = rotate(0, edge, segment * step)
+		local bx, bz = rotate(0, edge, (segment + 1) * step)
+		placeBar(
+			part,
+			record.originX + ax,
+			record.originZ + az,
+			record.originX + bx,
+			record.originZ + bz,
+			rimY,
+			RIM_WIDTH
+		)
+	end
+	local markerY = surfaceY(record.floorY, 0.22, 0.04)
+	for index, part in sweep.markerBars do
+		local marker = (index - 1) // 2
+		local side = if index % 2 == 1 then 1 else -1
+		local nx, nz = rotate(0, 1, marker * (math.pi * 2 / SWEEP_MARKERS))
+		local x = record.originX + nx * radius
+		local z = record.originZ + nz * radius
+		local half = SWEEP_MARKER_SIZE * 0.5
+		placeBar(
+			part,
+			x - nx * half - nz * SWEEP_MARKER_SIZE * side,
+			z - nz * half + nx * SWEEP_MARKER_SIZE * side,
+			x + nx * half,
+			z + nz * half,
+			markerY,
+			0.3
+		)
+	end
+end
+
 local function updateRecord(record: Record, now: number)
+	local sweep = record.sweep
+	if sweep ~= nil then
+		updateSweep(record, sweep, now)
+		return
+	end
 	local progress = fillProgress(record, now)
 	local floorOffsets = EnvironmentRules.DUNGEON_FLOOR_LAYERS
 	local y = surfaceY(record.floorY, floorOffsets.telegraphFillTopOffset, THICKNESS)
@@ -497,12 +597,48 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 	local markerY = surfaceY(floorY, 0.22, 0.04)
 	local rimY = surfaceY(floorY, 0.26, 0.12)
 	local pieces = buildPieces(geometry, packet.dirX, packet.dirZ)
+	local isHazard = packet.isHazard == true
+	local isResidual = packet.isResidual == true
+	local ringStartR = if isFinite(packet.ringStartR) then packet.ringStartR else nil
+	local ringSpeed = if isFinite(packet.ringSpeed) then packet.ringSpeed else nil
+	local ringMaxR = if isFinite(packet.ringMaxR) then packet.ringMaxR else nil
+	local sweeping = isHazard and packet.hitMode == "Swept" and ringSpeed ~= nil and ringSpeed > 0
 	local fills: { FillLayer } = {}
 	local rim: { BasePart } = {}
-	for _, piece in pieces do
+	local sweep: Sweep? = nil
+	if sweeping then
+		local half = (geometry.ringThickness or BossPatternStageRules.DEFAULT_RING_THICKNESS) * 0.5
+		local speed = ringSpeed :: number
+		local startR = ringStartR or (geometry.radius :: number)
+		local rimBars: { BasePart } = {}
+		local markerBars: { BasePart } = {}
+		for _ = 1, SWEEP_RIM_SEGMENTS * 2 do
+			local bar = makePart(folder, palette.base, Enum.Material.Neon, RIM_TRANSPARENCY)
+			bar.Size = Vector3.new(RIM_WIDTH, 0.12, RIM_WIDTH)
+			table.insert(rimBars, bar)
+		end
+		for _ = 1, SWEEP_MARKERS * 2 do
+			local bar = makePart(folder, palette.accent, Enum.Material.Neon, MARKER_TRANSPARENCY)
+			bar.Size = Vector3.new(0.3, 0.04, 0.3)
+			table.insert(markerBars, bar)
+		end
+		local band = sectorPiece(0, 1, math.pi, math.max(0, startR - half), startR + half)
+		table.insert(fills, createFill(folder, band, palette.base, FILL_TRANSPARENCY))
+		sweep = {
+			startR = startR,
+			speed = speed,
+			maxR = ringMaxR or (startR + speed * math.max(0, packet.hitEndServerTime - packet.hitStartServerTime)),
+			half = half,
+			rimBars = rimBars,
+			markerBars = markerBars,
+		}
+	end
+	for _, piece in if sweeping then {} else pieces do
 		local footprint = createFill(folder, piece, palette.base, FOOTPRINT_TRANSPARENCY)
 		layoutFill(footprint, originX, originZ, footprintY, 1)
-		table.insert(fills, createFill(folder, piece, palette.base, FILL_TRANSPARENCY))
+		if not isResidual then
+			table.insert(fills, createFill(folder, piece, palette.base, FILL_TRANSPARENCY))
+		end
 		drawMarkers(folder, piece, originX, originZ, markerY, tag, palette.accent)
 		for _, edge in outline(piece, originX, originZ) do
 			local ax, az, bx, bz = edge[1], edge[2], edge[3], edge[4]
@@ -551,8 +687,17 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		folder = folder,
 		fills = fills,
 		rim = rim,
-		flashed = if previous ~= nil then previous.flashed else false,
-		burst = if previous ~= nil then previous.burst else false,
+		flashed = isHazard or (previous ~= nil and previous.flashed),
+		burst = isHazard or (previous ~= nil and previous.burst),
+		hitMode = if type(packet.hitMode) == "string" then packet.hitMode else nil,
+		defenseTag = tag,
+		isHazard = isHazard,
+		isResidual = isResidual,
+		ringStartR = ringStartR,
+		ringSpeed = ringSpeed,
+		ringMaxR = ringMaxR,
+		jumpWavePlayed = previous ~= nil and previous.jumpWavePlayed,
+		sweep = sweep,
 	}
 	updateRecord(record, Workspace:GetServerTimeNow())
 	folder.Parent = ensureRoot()
@@ -626,11 +771,21 @@ end
 local function onRender(dt: number)
 	local now = Workspace:GetServerTimeNow()
 	for key, record in records do
-		if now > record.hitEndServerTime + EXPIRY_GRACE_SEC then
+		local grace = if record.isHazard then 0 else EXPIRY_GRACE_SEC
+		if now > record.hitEndServerTime + grace then
 			destroyRecord(key)
 			continue
 		end
 		updateRecord(record, now)
+		if record.sweep ~= nil and not record.jumpWavePlayed and now >= record.hitStartServerTime then
+			record.jumpWavePlayed = true
+			if now < record.hitStartServerTime + WAVE_CUE_WINDOW_SEC then
+				SoundManager.playCue(
+					"BossJumpWave",
+					{ position = Vector3.new(record.originX, record.floorY, record.originZ) }
+				)
+			end
+		end
 		if not record.flashed and now >= record.hitStartServerTime - PEAK_LEAD_SEC then
 			record.flashed = true
 			for _, part in record.rim do
@@ -742,6 +897,17 @@ local function onPacket(packet: any)
 	end
 	destroyRecord(key)
 	records[key] = createRecord(key, packet, previous)
+	if kind == "Spawn" and packet.isHazard ~= true and HEAVY_PATTERNS[packet.patternCode] == true then
+		-- One charge hum per cast, however many stages it has.
+		local cast = tostring(instanceId) .. ":" .. tostring(resetSeq) .. ":" .. tostring(packet.castId)
+		if cast ~= lastHumCast then
+			lastHumCast = cast
+			SoundManager.playCue(
+				"BossChargeHum",
+				{ position = Vector3.new(packet.originX, packet.floorY, packet.originZ) }
+			)
+		end
+	end
 end
 
 function BossTelegraphController.destroy()

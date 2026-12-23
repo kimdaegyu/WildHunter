@@ -1,8 +1,8 @@
 # TASK-XXX: <Short Imperative Title>
 
-- **Owner**: Cursor (Implementation) / Antigravity or Codex (Spec & Review)
-- **Recommended Cursor Model**: `Grok 4.7 High` *(mandatory default to conserve third-party tokens — works for all pure-logic, UI, VFX/SFX, and formula-specified adapter tickets; escalate to `Claude Sonnet 5.5` ONLY for DataStore session-lock/migration races, tricky multi-actor desync debugging, or deep cross-system refactors)*
-- **Fallback Escalation**: Escalate to `Claude Sonnet 5.5` only if `Grok 4.7 High` fails verification after 1 retry on a complex runtime bug.
+- **Owner**: Cursor (`Grok 4.7 High`) / Antigravity (`Gemini Neon`) / Codex (`GPT-6.3 Astra`)
+- **Recommended Model**: Cursor `Grok 4.7 High` *(default for pure-logic, UI, VFX/SFX, and well-scoped adapter tickets; complex cross-system server/client sync, concurrency, save migrations, difficult debugging, or retries after Grok 4.7 High fail are handled directly by Antigravity `Gemini Neon`; 2D/3D art & visual placement by Codex `GPT-6.3 Astra`)*
+- **Fallback Escalation**: Escalate to Antigravity (`Gemini Neon`) directly if `Grok 4.7 High` fails verification after 1 retry.
 - **Status**: TODO | IN_PROGRESS | REVIEW | DONE
 - **Pillar**: Idle | HackAndSlash | BossAction | Infra
 

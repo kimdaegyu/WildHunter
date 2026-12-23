@@ -13,6 +13,8 @@ local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
 local DungeonShrineRules = require(ReplicatedStorage.Shared.Rules.DungeonShrineRules)
 local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
+local BossPatternStageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRules)
+local JustDodgeRules = require(ReplicatedStorage.Shared.Rules.JustDodgeRules)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
 local LobbyPvpRules = require(ReplicatedStorage.Shared.Rules.LobbyPvpRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
@@ -77,6 +79,7 @@ export type BossImpactInput = {
 	downDurationSec: number?,
 	hitstopSec: number?,
 	cameraShakePreset: string?,
+	defenseTag: BossPatternStageRules.DefenseTag?,
 }
 
 export type BossImpactOutcome = {
@@ -84,6 +87,9 @@ export type BossImpactOutcome = {
 	evaded: boolean,
 	resistedBySuperArmor: boolean,
 	interruptedAction: boolean,
+	justDodged: boolean?,
+	triggerBlockableVuln: boolean?,
+	nextGauge: number?,
 }
 
 local started = false
@@ -102,7 +108,10 @@ local visuals: { [number]: WeaponVisual } = {}
 local attackUntil: { [number]: number } = {}
 -- Server estimate of when each attack activation began, so a later Reflect does not punish earlier swings.
 local attackStartByUser: { [number]: { serial: number, at: number } } = {}
-local iframeByUser: { [number]: { startAt: number, endAt: number } } = {}
+local iframeByUser: { [number]: { startAt: number, endAt: number, serial: number } } = {}
+-- One Just Dodge reward per roll: the roll's serial is remembered once it has paid out.
+local dodgeSerialByUser: { [number]: number } = {}
+local lastJustDodgeSerialByUser: { [number]: number } = {}
 local superArmorByUser: { [number]: SuperArmorWindow } = {}
 local shieldsByUser: { [number]: CombatSessionDomain.TempShieldState } = {}
 local lastCombatAt: { [number]: number } = {}
@@ -1213,6 +1222,22 @@ local function isFiniteNumber(value: unknown): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
 
+-- Which i-frame covers this instant, and the dodge serial when it is a roll.
+function CombatRuntimeAdapter.resolveIFrameSource(userId: number, now: number): (JustDodgeRules.IFrameSource, number?)
+	if CheatRuntimeAdapter.isTakeZero(userId) then
+		return "Cheat", nil
+	end
+	local cc = ccByUser[userId]
+	if cc ~= nil and cc.hasIFrame then
+		return "Wakeup", nil
+	end
+	local window = iframeByUser[userId]
+	if window ~= nil and now >= window.startAt and now < window.endAt then
+		return "DodgeRoll", window.serial
+	end
+	return "None", nil
+end
+
 -- Active Tackle super-armor window (if any). dmgMult is the damage fraction taken while armored.
 function CombatRuntimeAdapter.getPlayerSuperArmor(userId: number, now: number): (boolean, number)
 	local window = superArmorByUser[userId]
@@ -1271,6 +1296,26 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 	end
 	local dirX = if isFiniteNumber(input.impactDirX) then input.impactDirX :: number else 0
 	local dirZ = if isFiniteNumber(input.impactDirZ) then input.impactDirZ :: number else 1
+	local iframeSource, dodgeSerial = CombatRuntimeAdapter.resolveIFrameSource(userId, now)
+	local bridge = IdleLoopAdapter.getCombatBridge(userId)
+	local combatant = states[userId] or ensureState(userId, if bridge ~= nil then bridge.weaponType else "Greatsword")
+	local jd = JustDodgeRules.evaluateJustDodge({
+		defenseTag = input.defenseTag or "Unblockable",
+		iframeSource = iframeSource,
+		dodgeSerial = dodgeSerial,
+		lastRewardedDodgeSerial = lastJustDodgeSerialByUser[userId],
+		currentGauge = combatant.combatGauge,
+		gaugeMax = weaponGaugeMax(combatant.weaponType),
+	})
+	local rewardedGauge: number? = nil
+	if jd.triggeredJustDodge then
+		lastJustDodgeSerialByUser[userId] = jd.nextLastRewardedDodgeSerial
+		if jd.gaugeGain > 0 then
+			combatant.combatGauge = jd.nextGauge
+			rewardedGauge = jd.nextGauge
+			syncBuffAttributes(player, combatant, now)
+		end
+	end
 	local outcome = CombatCcRules.applyImpact(current, {
 		impactType = impactType,
 		rawDamage = rawDamage,
@@ -1278,7 +1323,8 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 		knockbackDist = input.knockbackDist,
 		launchHeight = input.launchHeight,
 		downDurationSec = input.downDurationSec,
-		targetHasIFrame = CombatRuntimeAdapter.isPlayerInvulnerable(userId, now),
+		-- "Jump" waves ignore the roll's i-frames; wake-up and cheat i-frames still evade.
+		targetHasIFrame = jd.evaded,
 		targetHasSuperArmor = hasArmor,
 		targetSuperArmorDmgMult = armorMult,
 	})
@@ -1311,6 +1357,9 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 			downDurationSec = outcome.state.downDurationSec,
 			hitstopSec = if isFiniteNumber(input.hitstopSec) then input.hitstopSec else 0,
 			cameraShakePreset = if type(input.cameraShakePreset) == "string" then input.cameraShakePreset else "Medium",
+			justDodged = jd.triggeredJustDodge,
+			triggerBlockableVuln = jd.triggerBlockableVuln,
+			nextGauge = rewardedGauge,
 		})
 	end
 	return {
@@ -1318,6 +1367,9 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 		evaded = outcome.evaded,
 		resistedBySuperArmor = outcome.resistedBySuperArmor,
 		interruptedAction = outcome.interruptedAction,
+		justDodged = jd.triggeredJustDodge,
+		triggerBlockableVuln = jd.triggerBlockableVuln,
+		nextGauge = rewardedGauge,
 	}
 end
 
@@ -1611,7 +1663,10 @@ local function onDodge(player: Player)
 		cooldownMult = 1
 	end
 	state.dodgeCooldownEnd = now + math.max(0.2, config.baseDodgeCooldownSec * cooldownMult)
+	local serial = (dodgeSerialByUser[player.UserId] or 0) + 1
+	dodgeSerialByUser[player.UserId] = serial
 	iframeByUser[player.UserId] = {
+		serial = serial,
 		startAt = now + math.max(0, startSec),
 		endAt = now + math.max(0, endSec),
 	}
@@ -1747,6 +1802,8 @@ local function forgetPlayer(player: Player)
 	attackUntil[userId] = nil
 	attackStartByUser[userId] = nil
 	iframeByUser[userId] = nil
+	dodgeSerialByUser[userId] = nil
+	lastJustDodgeSerialByUser[userId] = nil
 	superArmorByUser[userId] = nil
 	ccByUser[userId] = nil
 	spawnProtectedUntil[userId] = nil

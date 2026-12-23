@@ -215,7 +215,7 @@ return function(t: any)
 
 	t.test("legacy 4-pattern geometry matches DungeonLayoutRules.isPointInTelegraph", function()
 		local rows = CsvParser.parseRows(fs.readFile(TABLE_ROOT .. "BossPatternDataSheet.txt") :: string)
-		assert.equal(#rows, 56)
+		assert.equal(#rows, 55)
 		local opts = {
 			resetSeq = 1,
 			castId = 7,
@@ -226,7 +226,13 @@ return function(t: any)
 			floorY = 0,
 			startServerTime = 10,
 		}
+		local legacyRows = 0
 		for _, row in rows do
+			-- Tutorial (100) and B1F (101) use Phase 2 shapes that the legacy builder does not cover.
+			if (tonumber(row.MonsterId) :: number) < 102 then
+				continue
+			end
+			legacyRows += 1
 			local pattern = {
 				patternCode = row.PatternCode,
 				telegraphShape = row.TelegraphShape,
@@ -254,6 +260,7 @@ return function(t: any)
 				)
 			end
 		end
+		assert.equal(legacyRows, 48)
 	end)
 
 	t.test("scales lock and hit clocks by 1/speedMult and freezes aim after lock", function()

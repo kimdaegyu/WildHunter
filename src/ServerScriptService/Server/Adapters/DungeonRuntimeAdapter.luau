@@ -121,6 +121,9 @@ local Present = {}
 Present.tutorialRules = require(ReplicatedStorage.Shared.Rules.TutorialRules)
 Present.stageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRules)
 Present.telegraphEvent = nil :: RemoteEvent?
+Present.multiStage = require(ReplicatedStorage.Shared.Rules.BossMultiStageRules)
+Present.hazardRules = require(ReplicatedStorage.Shared.Rules.BossHazardRules)
+Present.justDodge = require(ReplicatedStorage.Shared.Rules.JustDodgeRules)
 
 type BreakFxPart = {
 	part: BasePart,
@@ -185,6 +188,22 @@ type FloorVisual = {
 	activeStage: any,
 	-- Members who already hold the active stage; anyone missing receives a SnapshotSync.
 	stageViewers: { [number]: boolean },
+	-- Phase 2 multi-stage cast (B1F and Tutorial). Legacy floors keep using activeStage.
+	activePlan: any,
+	planResetSeq: number,
+	planCastId: number,
+	planFeel: { hitstopSec: number?, cameraShakePreset: string? },
+	spawnedStageIds: { [number]: boolean },
+	firedStageIds: { [number]: boolean },
+	endedStageIds: { [number]: boolean },
+	hazardWorld: any,
+	-- Client packet and impact data per hazardId, kept while the hazard is alive.
+	liveHazards: { [number]: any },
+	hazardViewers: { [number]: boolean },
+	lastHazardStepAt: number?,
+	bossVulnUntil: number,
+	tutorialP045Used: boolean,
+	prevPlayerPosByUser: { [number]: { x: number, z: number } },
 	severedDebris: { SeveredDebrisVisual },
 	bossDiedAt: number?,
 	deathSlowMoActive: boolean,
@@ -2255,6 +2274,20 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		nameGui = nil,
 		activeStage = nil,
 		stageViewers = {},
+		activePlan = nil,
+		planResetSeq = 0,
+		planCastId = 0,
+		planFeel = {},
+		spawnedStageIds = {},
+		firedStageIds = {},
+		endedStageIds = {},
+		hazardWorld = Present.hazardRules.createWorld(0),
+		liveHazards = {},
+		hazardViewers = {},
+		lastHazardStepAt = nil,
+		bossVulnUntil = 0,
+		tutorialP045Used = false,
+		prevPlayerPosByUser = {},
 		severedDebris = {},
 		bossDiedAt = nil,
 		deathSlowMoActive = false,
@@ -2316,6 +2349,7 @@ local function ensureFloor(ownerUserId: number): FloorVisual?
 	end
 	if existing ~= nil then
 		Present.cancelStage(existing)
+		Present.resetPhase2(existing)
 	end
 	if existing ~= nil and existing.bossModel ~= nil then
 		AnimationDriver.cleanup(existing.bossModel)
@@ -2327,6 +2361,7 @@ function Present.releaseInstance(ownerUserId: number)
 	local existing = floorModels[ownerUserId]
 	if existing ~= nil then
 		Present.cancelStage(existing)
+		Present.resetPhase2(existing)
 		Present.clearSeveredDebris(existing)
 		for _, prop in existing.gymProps do
 			prop:Destroy()
@@ -2848,23 +2883,11 @@ function Present.buildBuffShrine(visual: FloorVisual)
 end
 
 -- Sends the active stage to floor members: one recipient, or everyone in this instance.
-function Present.sendStage(visual: FloorVisual, kind: string, stage: any, recipient: number?)
+function Present.sendPacket(visual: FloorVisual, packet: { [string]: any }, recipient: number?)
 	local remote = Present.telegraphEvent
 	local current = world
 	if remote == nil or current == nil then
 		return
-	end
-	local packet: { [string]: any }
-	if kind == "Cancel" or kind == "End" then
-		packet = {
-			kind = kind,
-			resetSeq = stage.resetSeq,
-			castId = stage.castId,
-			stageId = stage.stageId,
-			seq = stage.seq + 1,
-		}
-	else
-		packet = Present.stageRules.buildPacket(kind :: any, stage, Workspace:GetServerTimeNow())
 	end
 	-- resetSeq restarts with every rebuilt instance, so clients scope it by this id.
 	packet.instanceId = visual.model:GetAttribute("EncounterId")
@@ -2879,6 +2902,22 @@ function Present.sendStage(visual: FloorVisual, kind: string, stage: any, recipi
 	end
 end
 
+function Present.sendStage(visual: FloorVisual, kind: string, stage: any, recipient: number?)
+	local packet: { [string]: any }
+	if kind == "Cancel" or kind == "End" then
+		packet = {
+			kind = kind,
+			resetSeq = stage.resetSeq,
+			castId = stage.castId,
+			stageId = stage.stageId,
+			seq = stage.seq + 1,
+		}
+	else
+		packet = Present.stageRules.buildPacket(kind :: any, stage, Workspace:GetServerTimeNow())
+	end
+	Present.sendPacket(visual, packet, recipient)
+end
+
 function Present.closeStage(visual: FloorVisual, kind: string)
 	local stage = visual.activeStage
 	if stage == nil then
@@ -2891,12 +2930,65 @@ end
 
 function Present.cancelStage(visual: FloorVisual)
 	Present.closeStage(visual, "Cancel")
+	Present.cancelPlan(visual)
+end
+
+-- Drops bookkeeping for hazards the world no longer holds, optionally telling clients to erase them.
+function Present.pruneHazards(visual: FloorVisual, sendCancel: boolean)
+	local alive: { [number]: boolean } = {}
+	for _, hazard in visual.hazardWorld.hazards do
+		alive[hazard.hazardId] = true
+	end
+	for hazardId, entry in visual.liveHazards do
+		if not alive[hazardId] then
+			if sendCancel then
+				Present.sendPacket(visual, {
+					kind = "Cancel",
+					resetSeq = entry.packet.resetSeq,
+					castId = entry.packet.castId,
+					stageId = entry.packet.stageId,
+					seq = 1,
+				}, nil)
+			end
+			visual.liveHazards[hazardId] = nil
+		end
+	end
+end
+
+-- Interrupts a multi-stage cast. Residual zones (persistOnCancel) stay on the ground.
+function Present.cancelPlan(visual: FloorVisual)
+	local plan = visual.activePlan
+	if plan == nil then
+		return
+	end
+	visual.activePlan = nil
+	for _, bp in plan.stages do
+		if visual.spawnedStageIds[bp.stageId] and not visual.endedStageIds[bp.stageId] then
+			Present.sendStage(visual, "Cancel", bp.stage, nil)
+		end
+	end
+	visual.hazardWorld = Present.hazardRules.cancelUnfired(visual.hazardWorld, visual.planCastId)
+	Present.pruneHazards(visual, true)
+end
+
+-- Encounter reset, respawn, or boss death: nothing from the previous fight survives.
+function Present.resetPhase2(visual: FloorVisual)
+	Present.cancelPlan(visual)
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	local resetSeq = if runtime ~= nil then runtime.bossResetSeq else visual.hazardWorld.resetSeq
+	visual.hazardWorld = Present.hazardRules.resetForEncounter(visual.hazardWorld, resetSeq)
+	Present.pruneHazards(visual, true)
+	visual.bossVulnUntil = 0
+	visual.tutorialP045Used = false
+	table.clear(visual.prevPlayerPosByUser)
 end
 
 -- The next tick re-sends any live stage to this player (join, respawn, or explicit sync).
 function Present.forgetStageViewer(userId: number)
 	for _, visual in floorModels do
 		visual.stageViewers[userId] = nil
+		visual.hazardViewers[userId] = nil
 	end
 end
 
@@ -2951,6 +3043,7 @@ function Present.presentBoss(visual: FloorVisual, alive: boolean)
 	end
 	if not alive then
 		Present.cancelStage(visual)
+		Present.resetPhase2(visual)
 	end
 end
 
@@ -3082,6 +3175,7 @@ function Present.beginBossDeathPresentation(visual: FloorVisual, now: number)
 	visual.bossDiedAt = now
 	visual.deathSlowMoActive = true
 	Present.cancelStage(visual)
+	Present.resetPhase2(visual)
 	if visual.bossModel ~= nil then
 		visual.bossModel:SetAttribute("Alive", false)
 	end
@@ -3291,6 +3385,10 @@ function Present.spawnStage(visual: FloorVisual, event: DungeonRuntimeDomain.Flo
 	if pattern == nil then
 		return
 	end
+	if Present.multiStage.isPhase2Pattern(patternCode) then
+		Present.startPlan(visual, event, runtime, pattern)
+		return
+	end
 	local boss = runtime.boss
 	local speedMult = Present.bossSpeedMult(boss)
 	local effective = BossCombatFSM.resolvePatternEffectiveStats(pattern, Present.brokenPartFlags(boss))
@@ -3395,8 +3493,404 @@ function Present.retimeStage(
 	Present.sendStage(visual, "SnapshotSync", nextStage, nil)
 end
 
+function Present.startPlan(
+	visual: FloorVisual,
+	event: DungeonRuntimeDomain.FloorStepEvent,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	pattern: BossCombatFSM.BossPatternConfig
+)
+	local data = dungeonData
+	local floorCfg = if data ~= nil then data.floorsByNumber[visual.layout.floor] else nil
+	if data == nil or floorCfg == nil then
+		return
+	end
+	local boss = runtime.boss
+	local monster = data.monstersById[resolveRuntimeBossMonsterId(data, floorCfg, runtime.isTutorial)]
+	local baseDamage = if monster ~= nil then monster.baseDamage else 0
+	if boss.isEnraged then
+		baseDamage *= boss.enrageDamageMult
+	end
+	local speedMult = Present.bossSpeedMult(boss)
+	local dirX, dirZ = Present.stageAim(visual, event.targetUserId, 0, 1)
+	local tutorialFirstCast = runtime.isTutorial == true
+		and pattern.patternCode == "P045"
+		and not visual.tutorialP045Used
+	if tutorialFirstCast then
+		visual.tutorialP045Used = true
+	end
+	local center = visual.layout.bossArenaCenter
+	local castId = if event.castId ~= nil then event.castId else runtime.bossCastSeq
+	local now = Workspace:GetServerTimeNow()
+	local plan, reason = Present.multiStage.buildCastPlan(pattern.patternCode, {
+		resetSeq = runtime.bossResetSeq,
+		castId = castId,
+		originX = visual.bossX,
+		originZ = visual.bossZ,
+		dirX = dirX,
+		dirZ = dirZ,
+		floorY = readTelegraphSurfaceY(visual.layout.originY),
+		-- The domain already advanced the pattern clock on the tick that started it; backdate to match.
+		startServerTime = now - boss.phaseElapsed / speedMult,
+		baseDamage = baseDamage,
+		speedMult = speedMult,
+		arenaShape = floorCfg.arenaShape,
+		arenaRadius = if runtime.isTutorial == true
+			then Present.tutorialRules.BOSS_ARENA_RADIUS
+			else floorCfg.bossArenaDiameter * 0.5,
+		arenaCenterX = center.x,
+		arenaCenterZ = center.z,
+		isTutorialFirstCast = tutorialFirstCast,
+		isEnraged = boss.isEnraged,
+		brokenParts = Present.brokenPartFlags(boss),
+	})
+	if plan == nil then
+		warn("[Dungeon] No cast plan for pattern " .. pattern.patternCode .. ": " .. tostring(reason))
+		return
+	end
+	visual.activeStage = nil
+	visual.activePlan = plan
+	visual.planResetSeq = runtime.bossResetSeq
+	visual.planCastId = castId
+	visual.planFeel = { hitstopSec = pattern.hitstopSec, cameraShakePreset = pattern.cameraShakePreset }
+	table.clear(visual.spawnedStageIds)
+	table.clear(visual.firedStageIds)
+	table.clear(visual.endedStageIds)
+	for _, bp in plan.stages do
+		if now >= bp.stage.startServerTime then
+			visual.spawnedStageIds[bp.stageId] = true
+			Present.sendStage(visual, "Spawn", bp.stage, nil)
+		end
+	end
+end
+
+-- Living, non-carrying encounter participants with their bodies.
+function Present.forEachCombatant(
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	visit: (userId: number, player: Player, root: BasePart, humanoid: Humanoid) -> ()
+)
+	for userId, present in runtime.session.encounterParticipants do
+		if present and not IdleLoopAdapter.isCarryingCage(userId) then
+			local player = Players:GetPlayerByUserId(userId)
+			local root = if player ~= nil then playerRoot(player) else nil
+			local humanoid = if player ~= nil and player.Character ~= nil
+				then player.Character:FindFirstChildOfClass("Humanoid")
+				else nil
+			if player ~= nil and root ~= nil and humanoid ~= nil and humanoid.Health > 0 then
+				visit(userId, player, root, humanoid)
+			end
+		end
+	end
+end
+
+function Present.applyPhase2Hit(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	player: Player,
+	root: BasePart,
+	humanoid: Humanoid,
+	impact: any,
+	defenseTag: string
+)
+	local damage = impact.damage
+	if runtime.isTutorial == true then
+		damage *= Present.tutorialRules.BOSS_DAMAGE_MULT
+	end
+	if damage <= 0 then
+		return
+	end
+	local dx = root.Position.X - impact.originX
+	local dz = root.Position.Z - impact.originZ
+	if dx * dx + dz * dz < 1e-6 then
+		dx = impact.dirX
+		dz = impact.dirZ
+	end
+	local outcome = loadCombatAdapter().applyBossImpactToPlayer(player, {
+		rawDamage = CheatRuntimeAdapter.resolveTakenDamage(player.UserId, damage),
+		impactType = impact.impactType,
+		impactDirX = dx,
+		impactDirZ = dz,
+		knockbackDist = impact.knockbackDist,
+		launchHeight = 0,
+		downDurationSec = impact.downDurationSec,
+		hitstopSec = impact.hitstopSec,
+		cameraShakePreset = impact.cameraShakePreset,
+		defenseTag = defenseTag,
+	})
+	if type(outcome) ~= "table" then
+		return
+	end
+	if outcome.triggerBlockableVuln == true then
+		visual.bossVulnUntil =
+			Present.justDodge.refreshBossVulnWindow(visual.bossVulnUntil, Workspace:GetServerTimeNow(), true)
+	end
+	if type(outcome.appliedDamage) == "number" and outcome.appliedDamage > 0 then
+		local hpDamage = takePlayerDamage(player, outcome.appliedDamage, true)
+		if hpDamage > 0 then
+			humanoid:TakeDamage(hpDamage)
+		end
+	end
+end
+
+-- Puts a stage's swept or periodic hazard into the world and announces it.
+function Present.launchHazard(visual: FloorVisual, bp: any, now: number)
+	local stage = bp.stage
+	local spec = table.clone(bp.spawnsHazardSpec)
+	spec.originX = stage.originX
+	spec.originZ = stage.originZ
+	spec.dirX = stage.dirX
+	spec.dirZ = stage.dirZ
+	-- Start the hazard clock on this tick so the server ring and the client ring share one origin time.
+	local late = now - spec.hitStartTime
+	if late > 0 then
+		spec.startTime += late
+		spec.hitStartTime += late
+		spec.expiresAt += late
+	end
+	local periodic = spec.hitMode == "Periodic"
+	if periodic and stage.hitMode == "Instant" then
+		-- Instant slams that leave a residual pool (e.g. P045) wait one interval before the first pool tick.
+		spec.lastTickAt = spec.hitStartTime
+	end
+	local reserved, nextWorld, ids = Present.hazardRules.reserveGroup(visual.hazardWorld, { spec })
+	local hazardId = ids[1]
+	if not reserved or hazardId == nil then
+		return
+	end
+	visual.hazardWorld = nextWorld
+	local packet = {
+		kind = "Spawn",
+		resetSeq = stage.resetSeq,
+		castId = stage.castId,
+		stageId = 1000 + hazardId,
+		patternCode = stage.patternCode,
+		defenseTag = spec.defenseTag,
+		hitMode = spec.hitMode,
+		geometry = spec.geometry,
+		originX = spec.originX,
+		originZ = spec.originZ,
+		dirX = spec.dirX,
+		dirZ = spec.dirZ,
+		floorY = spec.floorY,
+		startServerTime = spec.startTime,
+		lockAtServerTime = spec.startTime,
+		hitStartServerTime = spec.hitStartTime,
+		hitEndServerTime = spec.expiresAt,
+		locked = true,
+		seq = 0,
+		serverNow = now,
+		isHazard = true,
+		isResidual = periodic,
+		ringStartR = spec.ringStartR,
+		ringSpeed = spec.ringSpeed,
+		ringMaxR = spec.ringMaxR,
+	}
+	visual.liveHazards[hazardId] = {
+		packet = packet,
+		impact = {
+			damage = spec.damage,
+			-- Residual ticks only flinch; the slam that left the zone already did the knockdown.
+			impactType = if periodic then "Flinch" else bp.impactType,
+			knockbackDist = if periodic then 0 else bp.knockbackDist,
+			downDurationSec = if periodic then 0 else bp.downDurationSec,
+			originX = spec.originX,
+			originZ = spec.originZ,
+			dirX = spec.dirX,
+			dirZ = spec.dirZ,
+			hitstopSec = if periodic then 0 else visual.planFeel.hitstopSec,
+			cameraShakePreset = if periodic then "Light" else visual.planFeel.cameraShakePreset,
+		},
+	}
+	Present.sendPacket(visual, packet, nil)
+end
+
+function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, bp: any, now: number)
+	if bp.spawnsHazardSpec ~= nil then
+		Present.launchHazard(visual, bp, now)
+		if bp.stage.hitMode ~= "Instant" then
+			return
+		end
+	end
+	local stage = bp.stage
+	local impact = {
+		damage = bp.damage,
+		impactType = bp.impactType,
+		knockbackDist = bp.knockbackDist,
+		downDurationSec = bp.downDurationSec,
+		originX = stage.originX,
+		originZ = stage.originZ,
+		dirX = stage.dirX,
+		dirZ = stage.dirZ,
+		hitstopSec = visual.planFeel.hitstopSec,
+		cameraShakePreset = visual.planFeel.cameraShakePreset,
+	}
+	Present.forEachCombatant(runtime, function(_, player, root, humanoid)
+		if
+			Present.stageRules.isPointInGeometry(
+				stage.originX,
+				stage.originZ,
+				stage.dirX,
+				stage.dirZ,
+				root.Position.X,
+				root.Position.Z,
+				stage.geometry
+			)
+		then
+			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, impact, stage.defenseTag)
+		end
+	end)
+end
+
+-- Follows the target until the lock time, sending a Lock or a drift SnapshotSync.
+function Present.aimPlanStage(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	bp: any,
+	now: number,
+	forceLock: boolean
+)
+	local stage = bp.stage
+	if stage.locked then
+		return
+	end
+	local aimAt = if forceLock then math.max(now, stage.lockAtServerTime) else now
+	local dirX, dirZ = Present.stageAim(visual, runtime.bossTargetUserId, stage.dirX, stage.dirZ)
+	local nextStage, didLock =
+		Present.stageRules.updateAimBeforeLock(stage, aimAt, visual.bossX, visual.bossZ, dirX, dirZ)
+	if didLock then
+		bp.stage = nextStage
+		Present.sendStage(visual, "Lock", nextStage, nil)
+		return
+	end
+	local turned = nextStage.dirX * stage.dirX + nextStage.dirZ * stage.dirZ < C.TELEGRAPH_RESEND_AIM_COS
+	local moved = math.abs(nextStage.originX - stage.originX) + math.abs(nextStage.originZ - stage.originZ) > 0.5
+	if turned or moved then
+		nextStage.seq += 1
+		bp.stage = nextStage
+		Present.sendStage(visual, "SnapshotSync", nextStage, nil)
+	end
+end
+
+function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, now: number)
+	local plan = visual.activePlan
+	if plan == nil then
+		return
+	end
+	local boss = runtime.boss
+	-- A natural return to Idle lets remaining stages finish; stagger, death, and reset cut them.
+	if runtime.bossResetSeq ~= visual.planResetSeq or C.PHASES_THAT_CANNOT_TURN[boss.phase] then
+		Present.cancelPlan(visual)
+		return
+	end
+	local filtered, removed = Present.multiStage.filterStagesForBrokenParts(plan, Present.brokenPartFlags(boss), now)
+	if #removed > 0 then
+		for _, bp in plan.stages do
+			if table.find(removed, bp.stageId) ~= nil and visual.spawnedStageIds[bp.stageId] then
+				Present.sendStage(visual, "Cancel", bp.stage, nil)
+			end
+		end
+		visual.activePlan = filtered
+		plan = filtered
+	end
+	local pending = false
+	for _, bp in plan.stages do
+		local id = bp.stageId
+		if not visual.spawnedStageIds[id] and now >= bp.stage.startServerTime then
+			local dirX, dirZ = Present.stageAim(visual, runtime.bossTargetUserId, bp.stage.dirX, bp.stage.dirZ)
+			bp.stage = Present.stageRules.updateAimBeforeLock(bp.stage, now, visual.bossX, visual.bossZ, dirX, dirZ)
+			visual.spawnedStageIds[id] = true
+			Present.sendStage(visual, "Spawn", bp.stage, nil)
+		elseif visual.spawnedStageIds[id] and not visual.firedStageIds[id] then
+			Present.aimPlanStage(visual, runtime, bp, now, false)
+		end
+		if visual.spawnedStageIds[id] and not visual.firedStageIds[id] and now >= bp.stage.hitStartServerTime then
+			Present.aimPlanStage(visual, runtime, bp, now, true)
+			visual.firedStageIds[id] = true
+			Present.fireStage(visual, runtime, bp, now)
+		end
+		if visual.firedStageIds[id] and not visual.endedStageIds[id] and now >= bp.stage.hitEndServerTime then
+			visual.endedStageIds[id] = true
+			Present.sendStage(visual, "End", bp.stage, nil)
+		end
+		if not visual.endedStageIds[id] then
+			pending = true
+		end
+	end
+	if not pending then
+		visual.activePlan = nil
+	end
+end
+
+-- Re-sends live Phase 2 stages and hazards to members who joined or respawned.
+function Present.syncHazardViewers(visual: FloorVisual)
+	local current = world
+	if current == nil then
+		return
+	end
+	for userId, ownerId in current.memberOwner do
+		if ownerId == visual.ownerUserId and visual.hazardViewers[userId] ~= true then
+			visual.hazardViewers[userId] = true
+			local plan = visual.activePlan
+			if plan ~= nil then
+				for _, bp in plan.stages do
+					if visual.spawnedStageIds[bp.stageId] and not visual.endedStageIds[bp.stageId] then
+						Present.sendStage(visual, "SnapshotSync", bp.stage, userId)
+					end
+				end
+			end
+			for _, entry in visual.liveHazards do
+				Present.sendPacket(visual, entry.packet, userId)
+			end
+		end
+	end
+end
+
+function Present.stepPhase2(visual: FloorVisual)
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	if runtime == nil then
+		return
+	end
+	Present.syncHazardViewers(visual)
+	local now = Workspace:GetServerTimeNow()
+	local dt = math.clamp(now - (visual.lastHazardStepAt or now), 0, 0.5)
+	visual.lastHazardStepAt = now
+
+	-- Hazards step before the plan, so a ring launched this tick starts expanding on the next one.
+	local samples = {}
+	local bodies: { [number]: { player: Player, root: BasePart, humanoid: Humanoid } } = {}
+	local positions: { [number]: { x: number, z: number } } = {}
+	Present.forEachCombatant(runtime, function(userId, player, root, humanoid)
+		local position = root.Position
+		local previous = visual.prevPlayerPosByUser[userId]
+		table.insert(samples, {
+			userId = userId,
+			prevX = if previous ~= nil then previous.x else position.X,
+			prevZ = if previous ~= nil then previous.z else position.Z,
+			x = position.X,
+			z = position.Z,
+			footY = position.Y - humanoid.HipHeight - root.Size.Y * 0.5,
+		})
+		positions[userId] = { x = position.X, z = position.Z }
+		bodies[userId] = { player = player, root = root, humanoid = humanoid }
+	end)
+	visual.prevPlayerPosByUser = positions
+
+	local nextWorld, hits = Present.hazardRules.step(visual.hazardWorld, now, dt, samples)
+	visual.hazardWorld = nextWorld
+	for _, hit in hits do
+		local entry = visual.liveHazards[hit.hazardId]
+		local body = bodies[hit.userId]
+		if entry ~= nil and body ~= nil then
+			Present.applyPhase2Hit(visual, runtime, body.player, body.root, body.humanoid, entry.impact, hit.defenseTag)
+		end
+	end
+	Present.pruneHazards(visual, false)
+	Present.stepPlan(visual, runtime, now)
+end
+
 -- Runs once per domain tick, after that tick's events.
 function Present.stepStage(visual: FloorVisual)
+	Present.stepPhase2(visual)
 	local stage = visual.activeStage
 	if stage == nil then
 		return
@@ -3529,6 +4023,12 @@ end
 function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain.FloorStepEvent, now: number)
 	if event.kind == "PatternStarted" then
 		Present.spawnStage(visual, event)
+	elseif
+		visual.activePlan ~= nil
+		and (event.kind == "BossTrackStop" or event.kind == "BossHitStart" or event.kind == "BossHitEnd")
+	then
+		-- The cast plan owns Phase 2 timing; the FSM events must not judge a second hit.
+		return
 	elseif event.kind == "BossTrackStop" then
 		Present.updateStageAim(visual, true)
 	elseif event.kind == "BossHitStart" then
@@ -3541,6 +4041,7 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 		visual.bossYaw = C.BOSS_SPAWN_YAW
 		visual.lastMovedDistInPattern = 0
 		visual.snapRenderPending = true
+		Present.resetPhase2(visual)
 		Present.restoreBossPresentation(visual)
 		Present.presentBoss(visual, true)
 		Present.rearmBossZone(visual.ownerUserId, now)
@@ -4424,6 +4925,7 @@ function Present.resetBossVisual(visual: FloorVisual)
 	visual.lastMovedDistInPattern = 0
 	visual.snapRenderPending = true
 	Present.cancelStage(visual)
+	Present.resetPhase2(visual)
 	Present.restoreBossPresentation(visual)
 	applyBossTint(visual, "None")
 	Present.presentBoss(visual, true)
@@ -5636,9 +6138,18 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 			end
 		end
 	end
+	local damage = cmd.damage
+	local vulnVisual = floorModels[ownerId]
+	if vulnVisual ~= nil and runtimeForHit ~= nil then
+		local isGroggy = BossCombatFSM.resolveDamageState(runtimeForHit.boss) == "GroggyExpose"
+		local combined =
+			Present.justDodge.resolveBossDamageMult(vulnVisual.bossVulnUntil, Workspace:GetServerTimeNow(), isGroggy)
+		-- The FSM applies the groggy bonus itself, so only the extra share is multiplied here.
+		damage *= combined / (if isGroggy then Present.justDodge.GROGGY_DAMAGE_MULT else 1.0)
+	end
 	local outcome = DungeonRuntimeDomain.applyBossHit(current, data, {
 		userId = player.UserId,
-		damage = cmd.damage,
+		damage = damage,
 		stunDamage = cmd.stunDamage,
 		knockdownDamage = cmd.knockdownDamage,
 		partBreakDamage = cmd.partBreakDamage,

@@ -3687,6 +3687,30 @@ local function onCcEvent(payload: unknown)
 	end
 	local body = payload :: { [string]: any }
 	local settings = ClientSettingsStore.get()
+	if body.justDodged == true then
+		local _, hitRoot = currentBody()
+		if hitRoot ~= nil and not VfxManager.playAt("VFX_JustDodge_Flash", hitRoot.CFrame) then
+			-- The Phase 2 VFX manifest is not registered in VfxManager yet, so flash a pulse instead.
+			VfxManager.playChargePulse(hitRoot.Position, {
+				stage = 1,
+				color = { r = 103, g = 232, b = 249 },
+				durationSec = 0.4,
+				sparkCount = 18,
+				ringDiameter = 7,
+				essential = true,
+			})
+		end
+		Present.popupAbovePlayer(
+			Localization.getText(LocalizationKeys.Combat_Evaded_Popup),
+			if body.triggerBlockableVuln == true then C.AMBER_COLOR else C.CYAN_COLOR
+		)
+		SoundManager.playCue("Evade")
+		local nextGauge = readFinite(body.nextGauge)
+		if nextGauge ~= nil then
+			fsmState = CombatActionFSM.syncGaugeFromServer(fsmState, config, nextGauge)
+		end
+		return
+	end
 	if body.evaded == true then
 		Present.popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_Evaded_Popup), C.CYAN_COLOR)
 		SoundManager.playCue("Evade")

@@ -133,6 +133,39 @@ local PRESETS: { [string]: Preset } = {
 	VFX_Telegraph_Circle = { color = Color3.fromRGB(255, 70, 50), count = 0, size = 1, speed = 0, ringDiameter = 10 },
 	VFX_Telegraph_Cone = { color = Color3.fromRGB(255, 70, 50), count = 0, size = 1, speed = 0, ringDiameter = 8 },
 	VFX_Telegraph_Line = { color = Color3.fromRGB(255, 70, 50), count = 0, size = 1, speed = 0, ringDiameter = 6 },
+	VFX_Telegraph_Donut = { color = Color3.fromRGB(255, 70, 50), count = 0, size = 1, speed = 0, ringDiameter = 12 },
+	VFX_Telegraph_Cross = { color = Color3.fromRGB(255, 70, 50), count = 0, size = 1, speed = 0, ringDiameter = 10 },
+	VFX_Telegraph_JumpRing = {
+		color = Color3.fromRGB(168, 85, 247),
+		count = 10,
+		size = 0.7,
+		speed = 12,
+		ringDiameter = 10,
+		upward = true,
+	},
+	VFX_Boss_DetonatePillar = {
+		color = Color3.fromRGB(255, 95, 75),
+		count = 18,
+		size = 1.0,
+		speed = 20,
+		ringDiameter = 8,
+		upward = true,
+	},
+	VFX_Boss_ResidualZone = {
+		color = Color3.fromRGB(245, 158, 11),
+		count = 8,
+		size = 0.8,
+		speed = 6,
+		ringDiameter = 12,
+		upward = true,
+	},
+	VFX_JustDodge_Flash = {
+		color = Color3.fromRGB(103, 232, 249),
+		count = 18,
+		size = 0.7,
+		speed = 18,
+		ringDiameter = 7,
+	},
 	VFX_Cage_Open = {
 		color = Color3.fromRGB(255, 232, 150),
 		count = 24,
@@ -186,6 +219,9 @@ local TRAIL_COLORS: { [string]: Color3 } = {
 
 local entriesByName: { [string]: VfxContractRules.VfxManifestEntry } = {}
 for _, item in VfxContractRules.defaultZone1VfxManifest() do
+	entriesByName[item.vfxName] = item
+end
+for _, item in VfxContractRules.bossPatternPhase2VfxManifest() do
 	entriesByName[item.vfxName] = item
 end
 

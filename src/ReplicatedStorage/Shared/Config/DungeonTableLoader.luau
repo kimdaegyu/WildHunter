@@ -347,7 +347,26 @@ end
 
 local BREAK_FX_STYLES: { string } = { "HeadCrown", "BackChains", "TailShackle", "None" }
 local PATTERN_CATEGORIES: { string } = { "Melee", "Charge", "LeapSlam", "AoE", "Roar", "Combo" }
-local TELEGRAPH_SHAPES: { string } = { "Circle", "Cone", "Line", "Ring" }
+local TELEGRAPH_SHAPES: { [string]: boolean } = {
+	Circle = true,
+	Cone = true,
+	Rect = true,
+	Line = true,
+	Donut = true,
+	Cross = true,
+	Star = true,
+	Pizza = true,
+	ExpandingJumpRing = true,
+	Ring = true,
+}
+local DAMAGE_STATES: { [string]: BossCombatFSM.BossDamageState } = {
+	Vulnerable = "Vulnerable",
+	HyperArmor = "HyperArmor",
+	SuperArmorHard = "SuperArmorHard",
+	Invulnerable = "Invulnerable",
+	Reflect = "Reflect",
+	GroggyExpose = "GroggyExpose",
+}
 local IMPACT_TYPES: { string } = { "Flinch", "Knockback", "Launch", "Knockdown", "RoarStun" }
 local SHAKE_PRESETS: { string } = { "None", "Light", "Medium", "Heavy", "Ultra" }
 
@@ -367,6 +386,11 @@ local function readEntryMode(row: { [string]: string }): DungeonEntryMode
 		end
 	end
 	return "Party"
+end
+
+local function readDamageState(row: { [string]: string }, key: string): BossCombatFSM.BossDamageState?
+	local value = readText(row, key)
+	return if value ~= nil then DAMAGE_STATES[value] else nil
 end
 
 local function readBool(row: { [string]: string }, key: string): boolean
@@ -847,8 +871,11 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		local targetThreatWeight = readNumber(row, "TargetThreatWeight")
 		local targetDistWeight = readNumber(row, "TargetDistWeight")
 		local animClipName = row.AnimClipName
+		-- A blank shape keeps the legacy "Cone" default; a misspelled one drops the row instead of guessing.
+		local shapeText = readText(row, "TelegraphShape")
 		if
-			id ~= nil
+			(shapeText == nil or TELEGRAPH_SHAPES[shapeText] == true)
+			and id ~= nil
 			and monsterId ~= nil
 			and patternCode ~= nil
 			and weight ~= nil
@@ -883,7 +910,10 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				moveStartSec = readNonNegOr(row, "MoveStartSec", hitStartSec),
 				moveEndSec = readNonNegOr(row, "MoveEndSec", hitEndSec),
 				trackStopSec = readNonNegOr(row, "TrackStopSec", telegraphSec),
-				telegraphShape = readEnum(row, "TelegraphShape", TELEGRAPH_SHAPES, "Cone"),
+				telegraphShape = (shapeText or "Cone") :: BossCombatFSM.TelegraphShape,
+				castDamageState = readDamageState(row, "CastDamageState"),
+				activeDamageState = readDamageState(row, "ActiveDamageState"),
+				recoveryDamageState = readDamageState(row, "RecoveryDamageState"),
 				hitboxRange = readNonNegOr(row, "HitboxRange", maxRange),
 				hitboxWidth = readNonNegOr(row, "HitboxWidth", 10.0),
 				impactType = readEnum(row, "ImpactType", IMPACT_TYPES, "Knockback"),

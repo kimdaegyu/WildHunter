@@ -37,7 +37,15 @@ return function(t: any)
 			assert.truthy(manifest[row.AnimClipName], "weapon clip " .. row.AnimClipName)
 		end
 		local patternRows = readRows("BossPatternDataSheet.txt")
-		assert.equal(#patternRows, 56)
+		local perMonster: { [string]: number } = {}
+		for _, row in ipairs(patternRows) do
+			perMonster[row.MonsterId] = (perMonster[row.MonsterId] or 0) + 1
+		end
+		assert.equal(perMonster["100"], 4)
+		assert.equal(perMonster["101"], 3)
+		for monsterId = 102, 113 do
+			assert.equal(perMonster[tostring(monsterId)], 4, tostring(monsterId))
+		end
 		for _, row in ipairs(patternRows) do
 			assert.truthy(manifest[row.AnimClipName], "boss clip " .. row.AnimClipName)
 		end

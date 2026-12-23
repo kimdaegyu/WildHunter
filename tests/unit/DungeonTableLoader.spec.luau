@@ -42,6 +42,55 @@ return function(t: any)
 		end
 	end)
 
+	t.test("accepts the 9 telegraph shapes, rejects unknown ones, and parses damage states", function()
+		local tables = loadTables()
+		local shapes = {
+			"Circle",
+			"Cone",
+			"Rect",
+			"Line",
+			"Donut",
+			"Cross",
+			"Star",
+			"Pizza",
+			"ExpandingJumpRing",
+		}
+		local template = tables.bossPatterns[1]
+		local rows = {}
+		for index, shape in shapes do
+			local row = table.clone(template)
+			row.Id = tostring(index)
+			row.MonsterId = "900"
+			row.PatternCode = "Shape" .. shape
+			row.TelegraphShape = shape
+			row.CastDamageState = "SuperArmorHard"
+			row.ActiveDamageState = "NotAState"
+			row.RecoveryDamageState = ""
+			table.insert(rows, row)
+		end
+		local typo = table.clone(template)
+		typo.Id = "100"
+		typo.MonsterId = "900"
+		typo.TelegraphShape = "Dount"
+		table.insert(rows, typo)
+		local blank = table.clone(template)
+		blank.Id = "101"
+		blank.MonsterId = "900"
+		blank.TelegraphShape = ""
+		table.insert(rows, blank)
+		tables.bossPatterns = rows
+
+		local patterns = DungeonTableLoader.build(tables).bossPatternsByMonsterId[900]
+		assert.equal(#patterns, #shapes + 1)
+		for index, shape in shapes do
+			assert.equal(patterns[index].telegraphShape, shape)
+			assert.equal(patterns[index].castDamageState, "SuperArmorHard")
+			assert.equal(patterns[index].activeDamageState, nil)
+			assert.equal(patterns[index].recoveryDamageState, nil)
+		end
+		assert.equal(patterns[#patterns].telegraphShape, "Cone")
+	end)
+
 	t.test("loads all 15 floors, AshWyvern parts, and patterns from the real sheets", function()
 		local data = DungeonTableLoader.build(loadTables())
 		assert.equal(data.scaleDownDelaySec, 10)
@@ -83,7 +132,7 @@ return function(t: any)
 				"missing boss parts " .. tostring(expectedBossId)
 			)
 			assert.truthy(
-				#(data.bossPatternsByMonsterId[expectedBossId] or {}) >= 4,
+				#(data.bossPatternsByMonsterId[expectedBossId] or {}) >= 3,
 				"missing boss patterns " .. tostring(expectedBossId)
 			)
 			assert.equal(floorCfg.bossRespawnSec, 0)
@@ -212,9 +261,10 @@ return function(t: any)
 		assert.equal(parts[1].breakRewardDrops, "102:2-2:1.0")
 		assert.equal(data.bossPartsByMonsterId[1], nil)
 
-		local patterns = data.bossPatternsByMonsterId[101]
+		assert.equal(#data.bossPatternsByMonsterId[101], 3)
+		local patterns = data.bossPatternsByMonsterId[102]
 		assert.equal(#patterns, 4)
-		assert.equal(patterns[1].id, 1)
+		assert.equal(patterns[1].id, 9)
 		assert.equal(patterns[1].patternCode, "ClawSwipe")
 		assert.equal(patterns[1].weight, 35)
 		assert.equal(patterns[1].minRange, 0)
