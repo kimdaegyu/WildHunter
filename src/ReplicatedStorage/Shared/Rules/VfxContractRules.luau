@@ -190,6 +190,14 @@ function VfxContractRules.bossPatternPhase4AVfxManifest(): { VfxManifestEntry }
 	}
 end
 
+function VfxContractRules.bossPatternPhase4BVfxManifest(): { VfxManifestEntry }
+	return {
+		entry("VFX_Telegraph_Star", "Telegraph", true, 1.6, 0),
+		entry("VFX_Boss_CoverRock", "World", true, 6.0, 0.10),
+		entry("VFX_Boss_TrackingDumbbell", "Telegraph", true, 8.0, 0.10),
+	}
+end
+
 function VfxContractRules.isKnownVfx(vfxName: string): boolean
 	if type(vfxName) ~= "string" then
 		return false

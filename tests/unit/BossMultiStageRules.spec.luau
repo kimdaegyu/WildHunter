@@ -73,6 +73,14 @@ return function(t: any)
 		assert.falsy(BossMultiStageRules.isPhase3Pattern("P023"))
 		assert.truthy(BossMultiStageRules.isStructuredPattern("P023"))
 		assert.truthy(BossMultiStageRules.isStructuredPattern("P051"))
+		assert.truthy(BossMultiStageRules.isPhase4BPattern("P056"))
+		assert.truthy(BossMultiStageRules.isPhase4BPattern("P048"))
+		assert.truthy(BossMultiStageRules.isPhase4BPattern("P058"))
+		assert.truthy(BossMultiStageRules.isPhase4BPattern("P055"))
+		assert.falsy(BossMultiStageRules.isPhase4BPattern("P051"))
+		assert.falsy(BossMultiStageRules.isPhase4APattern("P056"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P056"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P055"))
 	end)
 
 	t.test("computeMaxArenaReach uses SquareCourt diagonal plus eccentricity and margin", function()
@@ -540,6 +548,135 @@ return function(t: any)
 				- enraged.stages[index - 1].stage.hitStartServerTime
 			assert.truthy(gap >= 1.30 - 1e-9)
 		end
+	end)
+
+	t.test("P056 places cover rocks, never compresses charge, and opens 50 percent groggy after the wave", function()
+		local plan = mustPlan("P056", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			targetPositions = { { userId = 1, x = 0, z = 70 } },
+		})
+		assert.equal(#plan.stages, 1)
+		assert.equal(plan.stages[1].stage.originRef, "ArenaCenter")
+		assert.equal(plan.stages[1].stage.geometry.shape, "Circle")
+		assert.equal(plan.stages[1].stage.geometry.radius, 75)
+		assert.equal(plan.stages[1].stage.defenseTag, "Unblockable")
+		assert.equal(plan.castDamageState, "SuperArmorHard")
+		assert.equal(plan.activeDamageState, "SuperArmorHard")
+		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.truthy(plan.requiresCoverCheck)
+		assert.equal(#plan.coverRocks, 4)
+		assert.near(plan.stages[1].damage, 210, 1e-9)
+		assert.equal(plan.stages[1].impactType, "Knockdown")
+		local charge = plan.stages[1].stage.hitStartServerTime - 10
+		assert.truthy(charge >= 4.5 - 1e-9)
+
+		local enraged = mustPlan("P056", {
+			speedMult = 1.5,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			targetPositions = { { userId = 1, x = 0, z = 70 } },
+		})
+		assert.near(enraged.stages[1].stage.hitStartServerTime - 10, plan.stages[1].stage.hitStartServerTime - 10, 1e-9)
+
+		local groggy = mustPlan("P056", {
+			hpRatio = 0.48,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(groggy.castDamageState, "SuperArmorHard")
+		assert.equal(groggy.recoveryDamageState, "GroggyExpose")
+		assert.truthy(groggy.postLandingGroggyStartServerTime >= groggy.stages[1].stage.hitEndServerTime + 0.50 - 1e-9)
+		assert.equal(groggy.postLandingGroggyDurationSec, 3.0)
+		assert.truthy(groggy.postLandingGroggyDurationSec > 2.41)
+		assert.near(groggy.recoveryEndServerTime, groggy.stages[1].stage.hitEndServerTime + 0.50 + 3.0, 1e-9)
+	end)
+
+	t.test("P048 is a jump-only two-wave ExpandingJumpRing with 1.50s gaps and no Reflect", function()
+		local plan = mustPlan("P048", { arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
+		assert.equal(#plan.stages, 2)
+		assert.equal(plan.stages[1].stage.defenseTag, "Jump")
+		assert.equal(plan.stages[1].stage.hitMode, "Swept")
+		assert.equal(plan.stages[1].stage.geometry.shape, "ExpandingJumpRing")
+		assert.equal(plan.stages[1].spawnsHazardSpec.dedupeGroup, "P048_Wave_1")
+		assert.equal(plan.stages[2].spawnsHazardSpec.dedupeGroup, "P048_Wave_2")
+		assert.equal(plan.stages[1].spawnsHazardSpec.persistOnCancel, false)
+		assert.equal(plan.stages[1].spawnsHazardSpec.ringSpeed, 30)
+		assert.equal(plan.castDamageState, "HyperArmor")
+		assert.equal(plan.activeDamageState, "HyperArmor")
+		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.truthy(plan.castDamageState ~= "Reflect")
+		assert.truthy(plan.activeDamageState ~= "Reflect")
+		local gap = plan.stages[2].stage.hitStartServerTime - plan.stages[1].stage.hitStartServerTime
+		assert.truthy(gap >= 1.50 - 1e-9)
+
+		local enraged = mustPlan("P048", { speedMult = 1.5, arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
+		local enragedGap = enraged.stages[2].stage.hitStartServerTime - enraged.stages[1].stage.hitStartServerTime
+		assert.truthy(enragedGap >= 1.50 - 1e-9)
+		assert.equal(enraged.activeDamageState, "HyperArmor")
+	end)
+
+	t.test("P058 tosses tracking dumbbells at non-MainTarget players and places three pillars", function()
+		local solo = mustPlan("P058", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			mainTargetUserId = 1,
+			targetPositions = { { userId = 1, x = 4, z = 4 } },
+		})
+		assert.equal(#solo.arenaPillars, 3)
+		assert.equal(#solo.dumbbellSpawns, 1)
+		assert.equal(solo.dumbbellSpawns[1].targetUserId, 1)
+		assert.near(solo.dumbbellSpawns[1].damage, 130, 1e-9)
+		assert.equal(solo.stages[1].stage.geometry.shape, "Circle")
+		assert.equal(solo.stages[1].stage.geometry.radius, 12)
+		assert.near(solo.stages[1].damage, 90, 1e-9)
+		assert.equal(solo.stages[1].impactType, "Knockback")
+
+		local party = mustPlan("P058", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			mainTargetUserId = 1,
+			targetPositions = {
+				{ userId = 1, x = 2, z = 0 },
+				{ userId = 2, x = 4, z = 0 },
+				{ userId = 3, x = 6, z = 0 },
+			},
+		})
+		assert.equal(#party.dumbbellSpawns, 2)
+		assert.equal(party.dumbbellSpawns[1].targetUserId, 2)
+		assert.equal(party.dumbbellSpawns[2].targetUserId, 3)
+	end)
+
+	t.test("P055 star burst then whirlwind spin delays under pillar weaken and keeps dodge gaps", function()
+		local plan = mustPlan("P055")
+		assert.equal(#plan.stages, 2)
+		assert.equal(plan.stages[1].stage.geometry.shape, "Star")
+		assert.equal(plan.stages[1].stage.geometry.rayCount, 5)
+		assert.equal(plan.stages[1].stage.geometry.length, 42)
+		assert.equal(plan.stages[1].stage.geometry.width, 8)
+		assert.truthy(BossPatternStageRules.validateGeometry(plan.stages[1].stage.geometry))
+		assert.equal(plan.stages[2].stage.geometry.shape, "Circle")
+		assert.equal(plan.stages[2].stage.geometry.radius, 16)
+		assert.equal(plan.stages[2].stage.hitMode, "Periodic")
+		assert.equal(plan.stages[2].spawnsHazardSpec.tickIntervalSec, 0.50)
+		assert.equal(plan.stages[2].spawnsHazardSpec.persistOnCancel, false)
+		assert.equal(plan.stages[2].spawnsHazardSpec.dedupeGroup, "P055_Spin")
+		assert.equal(plan.castDamageState, "HyperArmor")
+		assert.equal(plan.activeDamageState, "SuperArmorHard")
+		assert.equal(plan.recoveryDamageState, "Vulnerable")
+
+		local weakened = mustPlan("P055", { pillarWeakened = true })
+		local delay = weakened.stages[2].stage.startServerTime - plan.stages[2].stage.startServerTime
+		assert.near(delay, 1.80, 1e-9)
+
+		local enraged = mustPlan("P055", { speedMult = 1.5 })
+		local gap = enraged.stages[2].stage.hitStartServerTime - enraged.stages[1].stage.hitStartServerTime
+		assert.truthy(gap >= 1.30 - 1e-9)
 	end)
 
 	t.test("rules module stays pure Luau with strict mode and dual-imports siblings", function()

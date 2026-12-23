@@ -1,5 +1,6 @@
 --!strict
--- Pure Phase 4A gimmick state machines: P030 pizza groggy break and P051 cleanse flowers.
+-- Pure Phase 4A/4B gimmick state machines: P030 pizza groggy break, P051 cleanse flowers,
+-- P056 cover-rock shadows, and P058 tracking dumbbells.
 -- Zero Roblox engine globals.
 
 local loadModule = require :: any
@@ -17,6 +18,23 @@ BossGimmickRules.P051_BOSS_CLEARANCE_PAD = 8.0
 BossGimmickRules.P051_POISON_CLEARANCE_PAD = 6.0
 BossGimmickRules.P051_ARENA_WALL_PAD = 12.0
 BossGimmickRules.POISON_GROUP_ID = "P042_Poison"
+BossGimmickRules.P056_COVER_ROCK_COUNT = 4
+BossGimmickRules.P056_COVER_ROCK_OFFSET = 32.0
+BossGimmickRules.P056_COVER_ROCK_RADIUS = 5.0
+BossGimmickRules.P056_COVER_SHADOW_DEPTH = 26.0
+BossGimmickRules.P056_COVER_SHADOW_HALF_PAD = 1.2
+BossGimmickRules.P056_BASE_CHARGE_SEC = 4.5
+BossGimmickRules.P056_GROGGY_HP_THRESHOLD = 0.50
+BossGimmickRules.P056_GROGGY_DURATION_SEC = 3.0
+BossGimmickRules.P058_DUMBBELL_SPEED = 11.5
+BossGimmickRules.P058_DUMBBELL_RADIUS = 4.5
+BossGimmickRules.P058_DUMBBELL_DURATION_SEC = 8.0
+BossGimmickRules.P058_PILLAR_RADIUS = 5.5
+BossGimmickRules.P058_PILLAR_OFFSET = 34.0
+BossGimmickRules.P058_WEAKEN_DURATION_SEC = 5.0
+BossGimmickRules.P058_WEAKEN_DAMAGE_MULT = 1.20
+BossGimmickRules.P055_WEAKENED_SPIN_DELAY_SEC = 1.80
+BossGimmickRules.PLAYER_WALK_SPEED = 16.0
 
 export type GroggyBreakState = {
 	castId: number,
@@ -65,6 +83,46 @@ export type FlowerDamageOutcome = {
 	nextFlower: CleanseFlowerState,
 	destroyedNow: boolean,
 	cleanseHazardSpec: BossHazardRules.HazardSpec?,
+}
+
+export type CoverRock = {
+	rockId: number,
+	x: number,
+	z: number,
+	radius: number,
+}
+
+export type CoverPlanResult = {
+	rocks: { CoverRock },
+	chargeDurationSec: number,
+	allReachable: boolean,
+}
+
+export type ArenaPillar = {
+	pillarId: number,
+	x: number,
+	z: number,
+	radius: number,
+}
+
+export type TrackingDumbbellState = {
+	orbId: number,
+	targetUserId: number,
+	x: number,
+	z: number,
+	radius: number,
+	speed: number,
+	damage: number,
+	expiresAt: number,
+	destroyed: boolean,
+	hitTarget: boolean,
+}
+
+export type DumbbellStepResult = {
+	nextDumbbells: { TrackingDumbbellState },
+	hitEvents: { { userId: number, orbId: number, damage: number } },
+	pillarCollisions: { { orbId: number, pillarId: number, x: number, z: number } },
+	weakenDurationSec: number,
 }
 
 local TWO_PI = math.pi * 2
@@ -360,6 +418,341 @@ function BossGimmickRules.damageCleanseFlower(
 		destroyedNow = true,
 		cleanseHazardSpec = spec,
 	}
+end
+
+local function copyDumbbell(orb: TrackingDumbbellState): TrackingDumbbellState
+	return {
+		orbId = orb.orbId,
+		targetUserId = orb.targetUserId,
+		x = orb.x,
+		z = orb.z,
+		radius = orb.radius,
+		speed = orb.speed,
+		damage = orb.damage,
+		expiresAt = orb.expiresAt,
+		destroyed = orb.destroyed,
+		hitTarget = orb.hitTarget,
+	}
+end
+
+function BossGimmickRules.buildCoverRocks(
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	baseAngleRad: number?,
+	playerPositions: { { x: number, z: number } }?,
+	baseChargeSec: number?
+): CoverPlanResult
+	local centerX = finiteOr(arenaCenterX, 0)
+	local centerZ = finiteOr(arenaCenterZ, 0)
+	local radius = math.max(1, finiteOr(arenaRadius, 75))
+	local baseAngle = finiteOr(baseAngleRad, 0)
+	local offset = math.min(BossGimmickRules.P056_COVER_ROCK_OFFSET, math.max(12, radius - 18))
+	local rocks: { CoverRock } = {}
+	for index = 1, BossGimmickRules.P056_COVER_ROCK_COUNT do
+		local angle = baseAngle + (index - 1) * (math.pi / 2)
+		table.insert(rocks, {
+			rockId = index,
+			x = centerX + offset * math.cos(angle),
+			z = centerZ + offset * math.sin(angle),
+			radius = BossGimmickRules.P056_COVER_ROCK_RADIUS,
+		})
+	end
+
+	local maxMinDist = 0
+	if type(playerPositions) == "table" then
+		for _, player in playerPositions do
+			if type(player) == "table" and isFiniteNumber(player.x) and isFiniteNumber(player.z) then
+				local minDist = math.huge
+				for _, rock in rocks do
+					local outwardX = rock.x - centerX
+					local outwardZ = rock.z - centerZ
+					local outwardLen = math.sqrt(outwardX * outwardX + outwardZ * outwardZ)
+					local dirX = 1
+					local dirZ = 0
+					if outwardLen > 1e-12 then
+						dirX = outwardX / outwardLen
+						dirZ = outwardZ / outwardLen
+					end
+					local shadowX = rock.x + dirX * (rock.radius + 3.0)
+					local shadowZ = rock.z + dirZ * (rock.radius + 3.0)
+					local walkDist = dist(player.x, player.z, shadowX, shadowZ)
+					if walkDist < minDist then
+						minDist = walkDist
+					end
+				end
+				if minDist < math.huge and minDist > maxMinDist then
+					maxMinDist = minDist
+				end
+			end
+		end
+	end
+
+	local requiredWalkTime = maxMinDist / BossGimmickRules.PLAYER_WALK_SPEED + 0.60
+	local chargeSec =
+		math.max(positiveOr(baseChargeSec, BossGimmickRules.P056_BASE_CHARGE_SEC), math.min(7.5, requiredWalkTime))
+	local allReachable = maxMinDist <= (chargeSec - 0.30) * BossGimmickRules.PLAYER_WALK_SPEED
+	return {
+		rocks = rocks,
+		chargeDurationSec = chargeSec,
+		allReachable = allReachable,
+	}
+end
+
+function BossGimmickRules.isCoveredByRock(
+	blastOriginX: number,
+	blastOriginZ: number,
+	px: number,
+	pz: number,
+	rocks: { CoverRock }
+): boolean
+	if type(rocks) ~= "table" or #rocks == 0 then
+		return false
+	end
+	if
+		not isFiniteNumber(blastOriginX)
+		or not isFiniteNumber(blastOriginZ)
+		or not isFiniteNumber(px)
+		or not isFiniteNumber(pz)
+	then
+		return false
+	end
+	for _, rock in rocks do
+		if
+			type(rock) == "table"
+			and isFiniteNumber(rock.x)
+			and isFiniteNumber(rock.z)
+			and isFiniteNumber(rock.radius)
+		then
+			local rx = rock.x - blastOriginX
+			local rz = rock.z - blastOriginZ
+			local rockDist = math.sqrt(rx * rx + rz * rz)
+			if rockDist >= 1e-4 then
+				local ux = rx / rockDist
+				local uz = rz / rockDist
+				local vx = px - blastOriginX
+				local vz = pz - blastOriginZ
+				local along = vx * ux + vz * uz
+				local perp = math.abs(vx * -uz + vz * ux)
+				if
+					along >= rockDist
+					and along <= rockDist + BossGimmickRules.P056_COVER_SHADOW_DEPTH
+					and perp <= rock.radius + BossGimmickRules.P056_COVER_SHADOW_HALF_PAD
+				then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+function BossGimmickRules.selectDumbbellTargets(
+	candidates: { { userId: number, alive: boolean? } },
+	mainTargetUserId: number?
+): { number }
+	local eligible: { number } = {}
+	local seen: { [number]: boolean } = {}
+	if type(candidates) == "table" then
+		for _, candidate in candidates do
+			if type(candidate) == "table" and isFiniteNumber(candidate.userId) and candidate.alive ~= false then
+				local userId = candidate.userId
+				if seen[userId] ~= true then
+					seen[userId] = true
+					table.insert(eligible, userId)
+				end
+			end
+		end
+	end
+	table.sort(eligible)
+	if #eligible == 0 then
+		return {}
+	end
+	if #eligible == 1 then
+		return { eligible[1] }
+	end
+	local picked: { number } = {}
+	for _, userId in eligible do
+		if mainTargetUserId == nil or userId ~= mainTargetUserId then
+			table.insert(picked, userId)
+			if #picked >= 2 then
+				break
+			end
+		end
+	end
+	return picked
+end
+
+function BossGimmickRules.buildArenaPillars(
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	baseAngleRad: number?
+): { ArenaPillar }
+	local centerX = finiteOr(arenaCenterX, 0)
+	local centerZ = finiteOr(arenaCenterZ, 0)
+	local radius = math.max(1, finiteOr(arenaRadius, 75))
+	local baseAngle = finiteOr(baseAngleRad, 0)
+	local offset = math.min(BossGimmickRules.P058_PILLAR_OFFSET, math.max(14, radius - 18))
+	local pillars: { ArenaPillar } = {}
+	for index = 1, 3 do
+		local angle = baseAngle + (index - 1) * (2 * math.pi / 3)
+		table.insert(pillars, {
+			pillarId = index,
+			x = centerX + offset * math.cos(angle),
+			z = centerZ + offset * math.sin(angle),
+			radius = BossGimmickRules.P058_PILLAR_RADIUS,
+		})
+	end
+	return pillars
+end
+
+function BossGimmickRules.createTrackingDumbbell(
+	orbId: number,
+	targetUserId: number,
+	x: number,
+	z: number,
+	damage: number,
+	now: number
+): TrackingDumbbellState
+	local clock = finiteOr(now, 0)
+	return {
+		orbId = finiteOr(orbId, 0),
+		targetUserId = finiteOr(targetUserId, 0),
+		x = finiteOr(x, 0),
+		z = finiteOr(z, 0),
+		radius = BossGimmickRules.P058_DUMBBELL_RADIUS,
+		speed = BossGimmickRules.P058_DUMBBELL_SPEED,
+		damage = math.max(0, finiteOr(damage, 0)),
+		expiresAt = clock + BossGimmickRules.P058_DUMBBELL_DURATION_SEC,
+		destroyed = false,
+		hitTarget = false,
+	}
+end
+
+function BossGimmickRules.stepTrackingDumbbells(
+	dumbbells: { TrackingDumbbellState },
+	pillars: { ArenaPillar },
+	players: { { userId: number, x: number, z: number, alive: boolean? } },
+	dt: number,
+	now: number
+): DumbbellStepResult
+	local clock = finiteOr(now, 0)
+	local elapsed = if isFiniteNumber(dt) and (dt :: number) > 0 then dt :: number else 0
+	local aliveById: { [number]: { userId: number, x: number, z: number } } = {}
+	if type(players) == "table" then
+		for _, player in players do
+			if
+				type(player) == "table"
+				and isFiniteNumber(player.userId)
+				and isFiniteNumber(player.x)
+				and isFiniteNumber(player.z)
+				and player.alive ~= false
+			then
+				aliveById[player.userId] = {
+					userId = player.userId,
+					x = player.x,
+					z = player.z,
+				}
+			end
+		end
+	end
+
+	local nextDumbbells: { TrackingDumbbellState } = {}
+	local hitEvents: { { userId: number, orbId: number, damage: number } } = {}
+	local pillarCollisions: { { orbId: number, pillarId: number, x: number, z: number } } = {}
+	local weakenDurationSec = 0
+	if type(dumbbells) ~= "table" then
+		return {
+			nextDumbbells = nextDumbbells,
+			hitEvents = hitEvents,
+			pillarCollisions = pillarCollisions,
+			weakenDurationSec = weakenDurationSec,
+		}
+	end
+
+	local pillarList: { ArenaPillar } = {}
+	if type(pillars) == "table" then
+		for _, pillar in pillars do
+			if
+				type(pillar) == "table"
+				and isFiniteNumber(pillar.pillarId)
+				and isFiniteNumber(pillar.x)
+				and isFiniteNumber(pillar.z)
+			then
+				table.insert(pillarList, {
+					pillarId = pillar.pillarId,
+					x = pillar.x,
+					z = pillar.z,
+					radius = math.max(0, finiteOr(pillar.radius, BossGimmickRules.P058_PILLAR_RADIUS)),
+				})
+			end
+		end
+	end
+
+	for _, source in dumbbells do
+		if type(source) == "table" then
+			local orb = copyDumbbell(source)
+			if orb.destroyed == true or clock > orb.expiresAt then
+				continue
+			end
+			local target = aliveById[orb.targetUserId]
+			if target ~= nil and elapsed > 0 then
+				local dx = target.x - orb.x
+				local dz = target.z - orb.z
+				local travel = math.sqrt(dx * dx + dz * dz)
+				if travel > 1e-12 then
+					local step = math.min(travel, math.max(0, finiteOr(orb.speed, 0)) * elapsed)
+					orb.x += (dx / travel) * step
+					orb.z += (dz / travel) * step
+				end
+			end
+
+			local smashed = false
+			for _, pillar in pillarList do
+				if dist(orb.x, orb.z, pillar.x, pillar.z) <= orb.radius + pillar.radius then
+					orb.destroyed = true
+					table.insert(pillarCollisions, {
+						orbId = orb.orbId,
+						pillarId = pillar.pillarId,
+						x = orb.x,
+						z = orb.z,
+					})
+					weakenDurationSec = BossGimmickRules.P058_WEAKEN_DURATION_SEC
+					smashed = true
+					break
+				end
+			end
+			if not smashed and target ~= nil then
+				if dist(orb.x, orb.z, target.x, target.z) <= orb.radius + 1.5 then
+					orb.destroyed = true
+					orb.hitTarget = true
+					table.insert(hitEvents, {
+						userId = target.userId,
+						orbId = orb.orbId,
+						damage = orb.damage,
+					})
+				end
+			end
+			if orb.destroyed ~= true then
+				table.insert(nextDumbbells, orb)
+			end
+		end
+	end
+
+	return {
+		nextDumbbells = nextDumbbells,
+		hitEvents = hitEvents,
+		pillarCollisions = pillarCollisions,
+		weakenDurationSec = weakenDurationSec,
+	}
+end
+
+function BossGimmickRules.resolveBossWeakenMult(weakenUntil: number?, now: number): number
+	if weakenUntil ~= nil and isFiniteNumber(weakenUntil) and isFiniteNumber(now) and now < weakenUntil then
+		return BossGimmickRules.P058_WEAKEN_DAMAGE_MULT
+	end
+	return 1.0
 end
 
 return BossGimmickRules
