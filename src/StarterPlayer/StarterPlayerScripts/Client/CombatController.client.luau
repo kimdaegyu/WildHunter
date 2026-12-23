@@ -49,6 +49,8 @@ type SkillBind = {
 
 -- Packed into one table so this LocalScript stays under Luau's 200 local-register limit.
 local C = {
+	CollectionService = game:GetService("CollectionService"),
+	BossGimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules),
 	HOLD_SEC = 0.18,
 	BOSS_BODY_RADIUS = 8,
 	DEFAULT_STRIKE_WIDTH_DEG = 90,
@@ -1152,6 +1154,8 @@ local function commitBossStrike(
 	markLocalHitConnected(serial)
 	local payload: { [string]: any } = {
 		moveSlot = slot,
+		dirX = fsmState.facing.x,
+		dirZ = fsmState.facing.z,
 		chargeDamageMult = chargeDamageMult,
 		attackSerial = serial,
 		hitIndex = hitIndex,
@@ -1229,6 +1233,46 @@ local function resolveNonBossTargets(
 		end
 	end
 	if struckMob then
+		return
+	end
+	local gimmickReach = math.max(cleaveReach, 14)
+	local struckGimmick = false
+	for _, tagged in C.CollectionService:GetTagged("BossGimmickTarget") do
+		if tagged:IsA("Model") and tagged.Parent ~= nil and tagged.PrimaryPart ~= nil then
+			local pos = tagged.PrimaryPart.Position
+			if
+				math.abs(pos.Y - root.Position.Y) <= 40
+				and C.BossGimmickRules.isTargetInAttackArc(
+					root.Position.X,
+					root.Position.Z,
+					facing.x,
+					facing.z,
+					pos.X,
+					pos.Z,
+					gimmickReach
+				)
+			then
+				VfxManager.flashModel(
+					tagged,
+					VfxContractRules.resolveHitFlashSpec(false, false, false, settings.reducedVfx)
+				)
+				if not struckGimmick then
+					struckGimmick = true
+					markLocalHitConnected(serial)
+					triggerPredictedImpact(slot, move, pos, "Normal", false, true)
+					action:FireServer("HitMobs", {
+						moveSlot = slot,
+						dirX = facing.x,
+						dirZ = facing.z,
+						chargeDamageMult = chargeDamageMult,
+						attackSerial = serial,
+						hitIndex = hitIndex,
+					})
+				end
+			end
+		end
+	end
+	if struckGimmick then
 		return
 	end
 	local pvpReach = CombatTableLoader.reachFor(weaponType) + 4

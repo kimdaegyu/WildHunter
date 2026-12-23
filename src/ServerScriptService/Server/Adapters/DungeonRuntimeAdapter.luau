@@ -209,7 +209,7 @@ type FloorVisual = {
 	p047GroggyEndAt: number?,
 	p030GroggyState: any,
 	p023SweepDir: number,
-	cleanseFlowers: { [number]: { state: any, model: Model, promptConn: RBXScriptConnection?, fillFrame: Frame? } },
+	cleanseFlowers: { [number]: { state: any, model: Model, fillFrame: Frame? } },
 	nextFlowerId: number,
 	coverRocks: { any },
 	coverRockModels: { Model },
@@ -239,7 +239,7 @@ type FloorVisual = {
 	cloneDashStartAt: number?,
 	cloneDashEndAt: number?,
 	cloneDashLength: number,
-	stonePrisons: { [number]: { state: any, model: Model, promptConn: RBXScriptConnection?, fillFrame: Frame? } },
+	stonePrisons: { [number]: { state: any, model: Model, fillFrame: Frame? } },
 	nextPrisonId: number,
 	activeSafeDome: any,
 	safeDomeModel: Model?,
@@ -248,7 +248,6 @@ type FloorVisual = {
 	chainBaseDamage: number,
 	spearBarrier: any,
 	spearModel: Model?,
-	spearPromptConn: RBXScriptConnection?,
 	spearFillFrame: Frame?,
 	spearLabel: TextLabel?,
 	spearLastHitByUser: { [number]: number },
@@ -263,8 +262,7 @@ type FloorVisual = {
 	crossBoomerangModels: { [number]: Model },
 	crossBoomerangSolo: boolean,
 	frostShrinkStartAt: number?,
-	frostShrinkRingParts: { Part },
-	frostShrinkOuterParts: { Part },
+	frostShrinkModel: Model?,
 	lastFrostShrinkTickAt: number,
 	frostShrinkBaseDamage: number,
 	movingSafeRing: any,
@@ -339,6 +337,7 @@ export type PlayerMobCleave = {
 	halfAngleDeg: number,
 	maxTargets: number,
 	damage: number,
+	weaponType: string?,
 	isCritical: boolean,
 	moveSlot: string,
 	hitstopSec: number?,
@@ -350,6 +349,11 @@ export type PlayerMobCleave = {
 }
 
 export type PlayerBossHit = {
+	attackerX: number?,
+	attackerZ: number?,
+	dirX: number?,
+	dirZ: number?,
+	range: number?,
 	damage: number,
 	stunDamage: number,
 	knockdownDamage: number,
@@ -2419,7 +2423,6 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		chainBaseDamage = 0,
 		spearBarrier = nil,
 		spearModel = nil,
-		spearPromptConn = nil,
 		spearFillFrame = nil,
 		spearLabel = nil,
 		spearLastHitByUser = {},
@@ -2434,8 +2437,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		crossBoomerangModels = {},
 		crossBoomerangSolo = true,
 		frostShrinkStartAt = nil,
-		frostShrinkRingParts = {},
-		frostShrinkOuterParts = {},
+		frostShrinkModel = nil,
 		lastFrostShrinkTickAt = 0,
 		frostShrinkBaseDamage = 0,
 		movingSafeRing = nil,
@@ -3128,9 +3130,6 @@ end
 
 function Present.clearCleanseFlowers(visual: FloorVisual)
 	for id, entry in visual.cleanseFlowers do
-		if entry.promptConn ~= nil then
-			entry.promptConn:Disconnect()
-		end
 		if entry.model.Parent ~= nil then
 			entry.model:Destroy()
 		end
@@ -3166,9 +3165,6 @@ end
 
 function Present.clearStonePrisons(visual: FloorVisual)
 	for id, entry in visual.stonePrisons do
-		if entry.promptConn ~= nil then
-			entry.promptConn:Disconnect()
-		end
 		if entry.model.Parent ~= nil then
 			entry.model:Destroy()
 		end
@@ -3188,9 +3184,6 @@ function Present.damageStonePrison(visual: FloorVisual, prisonId: number, damage
 		entry.fillFrame.Size = UDim2.fromScale(ratio, 1)
 	end
 	if outcome.escapedNow then
-		if entry.promptConn ~= nil then
-			entry.promptConn:Disconnect()
-		end
 		if entry.model.Parent ~= nil then
 			entry.model:Destroy()
 		end
@@ -3268,7 +3261,6 @@ function Present.spawnStonePrison(
 		end
 	end
 	local fillFrame: Frame? = nil
-	local promptConn: RBXScriptConnection? = nil
 	if weakPart ~= nil then
 		local gui = Instance.new("BillboardGui")
 		gui.Name = "PrisonWeakWallHud"
@@ -3299,23 +3291,13 @@ function Present.spawnStonePrison(
 		fill.BorderSizePixel = 0
 		fill.Parent = barBg
 		fillFrame = fill
-
-		local prompt = Instance.new("ProximityPrompt")
-		prompt.ActionText = Localization.getText(LocalizationKeys.Boss_Gimmick_PrisonWeakWall)
-		prompt.ObjectText = ""
-		prompt.HoldDuration = 0
-		prompt.MaxActivationDistance = 14
-		prompt.RequiresLineOfSight = false
-		prompt.Parent = weakPart
-		promptConn = prompt.Triggered:Connect(function()
-			Present.damageStonePrison(visual, prisonId, state.maxHp * 0.5, Workspace:GetServerTimeNow())
-		end)
 	end
+	model:SetAttribute("GimmickKind", "StonePrison")
+	game:GetService("CollectionService"):AddTag(model, "BossGimmickTarget")
 	model.Parent = visual.model
 	visual.stonePrisons[prisonId] = {
 		state = state,
 		model = model,
-		promptConn = promptConn,
 		fillFrame = fillFrame,
 	}
 	Present.sendPacket(visual, {
@@ -3337,9 +3319,6 @@ function Present.stepStonePrisons(
 )
 	for id, entry in visual.stonePrisons do
 		if entry.state.broken or now > entry.state.detonateAt + 0.35 then
-			if entry.promptConn ~= nil then
-				entry.promptConn:Disconnect()
-			end
 			if entry.model.Parent ~= nil then
 				entry.model:Destroy()
 			end
@@ -3527,12 +3506,39 @@ function Present.buildBossCloneModel(
 		label.Parent = gui
 	end
 	local cloneModel = model :: Model
+	local trailHost = cloneModel.PrimaryPart
+	if trailHost ~= nil then
+		local topAtt = Instance.new("Attachment")
+		topAtt.Name = "CloneTrailTop"
+		topAtt.Position = Vector3.new(0, 3.5, 0)
+		topAtt.Parent = trailHost
+		local botAtt = Instance.new("Attachment")
+		botAtt.Name = "CloneTrailBot"
+		botAtt.Position = Vector3.new(0, -2.5, 0)
+		botAtt.Parent = trailHost
+		local trail = Instance.new("Trail")
+		trail.Name = "CloneDashTrail"
+		trail.Attachment0 = topAtt
+		trail.Attachment1 = botAtt
+		trail.Enabled = false
+		trail.Lifetime = 0.28
+		trail.MinLength = 0.2
+		trail.LightEmission = 1
+		trail.FaceCamera = true
+		trail.Color = ColorSequence.new(fillColor, outlineColor)
+		trail.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.15),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		trail.Parent = trailHost
+	end
 	cloneModel:SetAttribute("CloneStartX", x)
 	cloneModel:SetAttribute("CloneStartZ", z)
 	cloneModel:SetAttribute("CloneDirX", dirX)
 	cloneModel:SetAttribute("CloneDirZ", dirZ)
 	cloneModel:SetAttribute("ClonePivotY", pivotY)
 	cloneModel:SetAttribute("CloneDashLength", 44)
+	cloneModel:SetAttribute("CloneSpawnAt", Workspace:GetServerTimeNow())
 	game:GetService("CollectionService"):AddTag(cloneModel, "BossAnimatedClone")
 	cloneModel.Parent = visual.model
 	return cloneModel, pivotY
@@ -3688,6 +3694,13 @@ function Present.spawnChainTether(
 		false
 	)
 	beam.Material = Enum.Material.Neon
+	beam:SetAttribute("ChainMode", tether.mode)
+	beam:SetAttribute("ChainUserA", tether.userIdA)
+	beam:SetAttribute("ChainUserB", tether.userIdB or 0)
+	beam:SetAttribute("ChainFloorY", floorY + 3.0)
+	beam:SetAttribute("ChainBossX", visual.bossX)
+	beam:SetAttribute("ChainBossZ", visual.bossZ)
+	game:GetService("CollectionService"):AddTag(beam, "BossChainTether")
 	visual.chainTether = tether
 	visual.chainBeamPart = beam
 	visual.chainBaseDamage = baseDamage
@@ -3705,10 +3718,6 @@ function Present.spawnChainTether(
 end
 
 function Present.clearSpearBarrier(visual: FloorVisual)
-	if visual.spearPromptConn ~= nil then
-		visual.spearPromptConn:Disconnect()
-		visual.spearPromptConn = nil
-	end
 	if visual.spearModel ~= nil then
 		if visual.spearModel.Parent ~= nil then
 			visual.spearModel:Destroy()
@@ -3721,14 +3730,14 @@ function Present.clearSpearBarrier(visual: FloorVisual)
 	table.clear(visual.spearLastHitByUser)
 end
 
-function Present.hitSpearBarrier(visual: FloorVisual, hitWeight: number, now: number, userId: number?)
+function Present.hitSpearBarrier(visual: FloorVisual, hitWeight: number, now: number, userId: number?): boolean
 	if visual.spearBarrier == nil then
-		return
+		return false
 	end
 	if userId ~= nil then
 		local lastAt = visual.spearLastHitByUser[userId]
 		if lastAt ~= nil and (now - lastAt) < 0.20 then
-			return
+			return false
 		end
 		visual.spearLastHitByUser[userId] = now
 	end
@@ -3777,6 +3786,7 @@ function Present.hitSpearBarrier(visual: FloorVisual, hitWeight: number, now: nu
 			end
 		end
 	end
+	return true
 end
 
 function Present.spawnSpearBarrier(
@@ -3849,21 +3859,11 @@ function Present.spawnSpearBarrier(
 	fill.BorderSizePixel = 0
 	fill.Parent = barBg
 
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = Localization.getText(LocalizationKeys.Boss_Gimmick_WhiteSpear)
-	prompt.ObjectText = ""
-	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = 16
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = shaft
-	local conn = prompt.Triggered:Connect(function(triggerPlayer: Player)
-		Present.hitSpearBarrier(visual, 1, Workspace:GetServerTimeNow(), triggerPlayer.UserId)
-	end)
-
+	model:SetAttribute("GimmickKind", "WhiteSpear")
+	game:GetService("CollectionService"):AddTag(model, "BossGimmickTarget")
 	model.Parent = visual.model
 	visual.spearBarrier = barrier
 	visual.spearModel = model
-	visual.spearPromptConn = conn
 	visual.spearFillFrame = fill
 	visual.spearLabel = label
 	Present.sendPacket(visual, {
@@ -3907,21 +3907,10 @@ function Present.stepPhase4D(
 			Present.gimmickRules.stepChainTether(visual.chainTether, visual.bossX, visual.bossZ, playersById, now)
 		visual.chainTether = res.nextTether
 		if visual.chainBeamPart ~= nil and visual.chainBeamPart.Parent ~= nil and not res.nextTether.resolved then
-			local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil) + 3.0
-			local pA = playersById[res.nextTether.userIdA]
-			if pA ~= nil then
-				local aVec = Vector3.new(pA.x, floorY, pA.z)
-				local bVec = Vector3.new(visual.bossX, floorY, visual.bossZ)
-				if res.nextTether.mode == "PlayerLink" and res.nextTether.userIdB ~= nil then
-					local pB = playersById[res.nextTether.userIdB]
-					if pB ~= nil then
-						bVec = Vector3.new(pB.x, floorY, pB.z)
-					end
-				end
-				local delta = bVec - aVec
-				local distVal = math.max(0.5, delta.Magnitude)
-				visual.chainBeamPart.Size = Vector3.new(0.85, 0.85, distVal)
-				visual.chainBeamPart.CFrame = CFrame.lookAt(aVec:Lerp(bVec, 0.5), bVec)
+			-- 60 FPS beam positioning runs on clients via BossChainTether attributes; only sync boss coords if needed.
+			if res.nextTether.mode == "BossTether" then
+				visual.chainBeamPart:SetAttribute("ChainBossX", visual.bossX)
+				visual.chainBeamPart:SetAttribute("ChainBossZ", visual.bossZ)
 			end
 		end
 		if res.dissolvedNow then
@@ -4086,14 +4075,16 @@ function Present.spawnCrossBoomerangs(
 	Present.clearCrossBoomerangs(visual)
 	visual.crossBoomerangSolo = soloMode
 	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local now = Workspace:GetServerTimeNow()
 	for _, boom in booms do
 		table.insert(visual.crossBoomerangs, boom)
 		local model = Instance.new("Model")
 		model.Name = "BossCrossBoomerang"
+		local y = floorY + 3.2
 		local bar = makePart(
 			"BoomBar",
 			Vector3.new(6.0, 1.2, 1.4),
-			CFrame.new(boom.x, floorY + 3.2, boom.z),
+			CFrame.new(boom.x, y, boom.z),
 			Color3.fromRGB(56, 189, 248),
 			model,
 			false
@@ -4102,13 +4093,21 @@ function Present.spawnCrossBoomerangs(
 		local blade = makePart(
 			"BoomCross",
 			Vector3.new(1.4, 1.2, 6.0),
-			CFrame.new(boom.x, floorY + 3.2, boom.z),
+			CFrame.new(boom.x, y, boom.z),
 			Color3.fromRGB(224, 242, 254),
 			model,
 			false
 		)
 		blade.Material = Enum.Material.Neon
 		model.PrimaryPart = bar
+		model:SetAttribute("MotionX", boom.x)
+		model:SetAttribute("MotionY", y)
+		model:SetAttribute("MotionZ", boom.z)
+		model:SetAttribute("MotionVelX", 0)
+		model:SetAttribute("MotionVelZ", 0)
+		model:SetAttribute("MotionUpdatedAt", now)
+		model:SetAttribute("MotionSpinSpeed", 9.0)
+		game:GetService("CollectionService"):AddTag(model, "BossSmoothMover")
 		model.Parent = visual.model
 		visual.crossBoomerangModels[boom.boomId] = model
 	end
@@ -4125,18 +4124,12 @@ function Present.spawnCrossBoomerangs(
 end
 
 function Present.clearFrostShrink(visual: FloorVisual)
-	for _, part in visual.frostShrinkRingParts do
-		if part.Parent ~= nil then
-			part:Destroy()
+	if visual.frostShrinkModel ~= nil then
+		if visual.frostShrinkModel.Parent ~= nil then
+			visual.frostShrinkModel:Destroy()
 		end
+		visual.frostShrinkModel = nil
 	end
-	table.clear(visual.frostShrinkRingParts)
-	for _, part in visual.frostShrinkOuterParts do
-		if part.Parent ~= nil then
-			part:Destroy()
-		end
-	end
-	table.clear(visual.frostShrinkOuterParts)
 	visual.frostShrinkStartAt = nil
 	visual.lastFrostShrinkTickAt = 0
 end
@@ -4155,35 +4148,19 @@ function Present.ensureFrostShrinkRing(
 		visual.frostShrinkStartAt = startAt
 		visual.lastFrostShrinkTickAt = startAt
 	end
-	if #visual.frostShrinkRingParts == 0 then
-		for i = 1, 24 do
-			local seg = makePart(
-				"BossFrostShrinkSeg_" .. tostring(i),
-				Vector3.new(12.0, 1.8, 2.0),
-				CFrame.new(center.x, floorY + 0.9, center.z),
-				Color3.fromRGB(125, 211, 252),
-				visual.model,
-				false
-			)
-			seg.Material = Enum.Material.Neon
-			seg.Transparency = 0.15
-			table.insert(visual.frostShrinkRingParts, seg)
-		end
-	end
-	if #visual.frostShrinkOuterParts == 0 then
-		for i = 1, 24 do
-			local outer = makePart(
-				"BossFrostOuterSeg_" .. tostring(i),
-				Vector3.new(12.0, 0.35, 1.0),
-				CFrame.new(center.x, floorY + 0.18, center.z),
-				Color3.fromRGB(14, 165, 233),
-				visual.model,
-				false
-			)
-			outer.Material = Enum.Material.Ice
-			outer.Transparency = 0.45
-			table.insert(visual.frostShrinkOuterParts, outer)
-		end
+	if visual.frostShrinkModel == nil or visual.frostShrinkModel.Parent == nil then
+		-- 60 FPS client-side shrink visuals driven by BossFrostShrinkRing attributes; zero 10 Hz server part churn.
+		local anchor = Instance.new("Model")
+		anchor.Name = "BossFrostShrinkAnchor"
+		anchor:SetAttribute("FrostCenterX", center.x)
+		anchor:SetAttribute("FrostCenterZ", center.z)
+		anchor:SetAttribute("FrostArenaRadius", visual.layout.bossArenaRadius)
+		anchor:SetAttribute("FrostStartAt", visual.frostShrinkStartAt)
+		anchor:SetAttribute("FrostFloorY", floorY)
+		anchor:SetAttribute("FrostSegCount", 24)
+		game:GetService("CollectionService"):AddTag(anchor, "BossFrostShrinkRing")
+		anchor.Parent = visual.model
+		visual.frostShrinkModel = anchor
 	end
 	Present.sendPacket(visual, {
 		kind = "FrostShrinkStart",
@@ -4456,8 +4433,12 @@ function Present.stepPhase5(
 		end
 	end
 
-	-- P031: Cross-Collision Homing Boomerangs
+	-- P031: Cross-Collision Homing Boomerangs (60 FPS visuals on client via BossSmoothMover)
 	if #visual.crossBoomerangs > 0 then
+		local prevBoomPos: { [number]: { x: number, z: number } } = {}
+		for _, prev in visual.crossBoomerangs do
+			prevBoomPos[prev.boomId] = { x = prev.x, z = prev.z }
+		end
 		local res = Present.gimmickRules.stepCrossBoomerangs(
 			visual.crossBoomerangs,
 			visual.bossX,
@@ -4469,6 +4450,7 @@ function Present.stepPhase5(
 		)
 		visual.crossBoomerangs = res.nextBoomerangs
 		local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+		local invDt = if dt > 1e-4 then 1 / dt else 0
 		local aliveAny = false
 		for _, boom in visual.crossBoomerangs do
 			local model = visual.crossBoomerangModels[boom.boomId]
@@ -4481,8 +4463,15 @@ function Present.stepPhase5(
 				end
 			else
 				aliveAny = true
-				if model ~= nil and model.PrimaryPart ~= nil then
-					model:PivotTo(CFrame.new(boom.x, floorY + 3.2, boom.z) * CFrame.Angles(0, now * 9.0, 0))
+				if model ~= nil then
+					local prev = prevBoomPos[boom.boomId]
+					local vx = if prev ~= nil then (boom.x - prev.x) * invDt else 0
+					local vz = if prev ~= nil then (boom.z - prev.z) * invDt else 0
+					model:SetAttribute("MotionX", boom.x)
+					model:SetAttribute("MotionZ", boom.z)
+					model:SetAttribute("MotionVelX", vx)
+					model:SetAttribute("MotionVelZ", vz)
+					model:SetAttribute("MotionUpdatedAt", now)
 				end
 			end
 		end
@@ -4521,43 +4510,12 @@ function Present.stepPhase5(
 		end
 	end
 
-	-- P025: Arctic Fury Outer Arena Shrink (Periodic hazard outside shrinking safe radius)
+	-- P025: Arctic Fury Outer Arena Shrink (60 FPS visuals on client; server owns 0.60s outer damage ticks)
 	if visual.frostShrinkStartAt ~= nil and now >= visual.frostShrinkStartAt then
 		local center = visual.layout.bossArenaCenter
 		local arenaRadius = visual.layout.bossArenaRadius
 		local safeRadius = Present.gimmickRules.computeShrinkSafeRadius(arenaRadius, visual.frostShrinkStartAt, now)
 		local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
-		local segCount = #visual.frostShrinkRingParts
-		if segCount > 0 then
-			local segWidth = (2 * math.pi * safeRadius / segCount) + 1.4
-			local outerEdge = arenaRadius + 4.0
-			local outerDepth = math.max(0.5, outerEdge - safeRadius)
-			local outerMidR = (safeRadius + outerEdge) * 0.5
-			local outerWidth = (2 * math.pi * outerEdge / segCount) + 2.4
-			for i, seg in visual.frostShrinkRingParts do
-				if seg.Parent ~= nil then
-					local angle = (i - 1) * (2 * math.pi / segCount)
-					local px = center.x + math.cos(angle) * safeRadius
-					local pz = center.z + math.sin(angle) * safeRadius
-					seg.Size = Vector3.new(segWidth, 1.8, 2.0)
-					seg.CFrame =
-						CFrame.lookAt(Vector3.new(px, floorY + 0.9, pz), Vector3.new(center.x, floorY + 0.9, center.z))
-				end
-			end
-			for i, outer in visual.frostShrinkOuterParts do
-				if outer.Parent ~= nil then
-					local angle = (i - 1) * (2 * math.pi / segCount)
-					local ox = center.x + math.cos(angle) * outerMidR
-					local oz = center.z + math.sin(angle) * outerMidR
-					outer.Size = Vector3.new(outerWidth, 0.35, outerDepth)
-					outer.CFrame = CFrame.lookAt(
-						Vector3.new(ox, floorY + 0.18, oz),
-						Vector3.new(center.x, floorY + 0.18, center.z)
-					)
-					outer.Transparency = if outerDepth <= 1.0 then 1 else 0.42
-				end
-			end
-		end
 		if now - visual.lastFrostShrinkTickAt >= 0.60 then
 			visual.lastFrostShrinkTickAt = now
 			for userId, body in bodies do
@@ -4596,34 +4554,6 @@ function Present.stepPhase5(
 	-- P061: Moving Safe Ring orbit & Clone dash motion run smoothly at 60 FPS on clients.
 	if visual.movingSafeRing ~= nil and now >= visual.movingSafeRing.expiresAt then
 		Present.clearMovingSafeRing(visual)
-	end
-end
-
-function Present.damageStonePrisonsInRange(
-	visual: FloorVisual,
-	attackerX: number,
-	attackerZ: number,
-	range: number,
-	damage: number
-)
-	if damage <= 0 then
-		return
-	end
-	local reach = math.max(10, range + 4)
-	local reachSq = reach * reach
-	local now = Workspace:GetServerTimeNow()
-	local ids: { number } = {}
-	for id, entry in visual.stonePrisons do
-		local dx = entry.state.weakWallX - attackerX
-		local dz = entry.state.weakWallZ - attackerZ
-		local cdx = entry.state.x - attackerX
-		local cdz = entry.state.z - attackerZ
-		if dx * dx + dz * dz <= reachSq or cdx * cdx + cdz * cdz <= reachSq then
-			table.insert(ids, id)
-		end
-	end
-	for _, id in ids do
-		Present.damageStonePrison(visual, id, damage, now)
 	end
 end
 
@@ -4783,6 +4713,14 @@ function Present.spawnTrackingDumbbells(visual: FloorVisual, spawns: { any }, no
 		rightPlate.Shape = Enum.PartType.Cylinder
 		rightPlate.Material = Enum.Material.Neon
 		model.PrimaryPart = bar
+		model:SetAttribute("MotionX", spawn.x)
+		model:SetAttribute("MotionY", y)
+		model:SetAttribute("MotionZ", spawn.z)
+		model:SetAttribute("MotionVelX", 0)
+		model:SetAttribute("MotionVelZ", 0)
+		model:SetAttribute("MotionUpdatedAt", now)
+		model:SetAttribute("MotionSpinSpeed", 6.0)
+		game:GetService("CollectionService"):AddTag(model, "BossSmoothMover")
 		model.Parent = visual.model
 		visual.dumbbellModels[orbId] = model
 	end
@@ -4827,17 +4765,28 @@ function Present.stepPhase4B(
 			alive = body.humanoid.Health > 0,
 		})
 	end
+	local prevOrbPos: { [number]: { x: number, z: number } } = {}
+	for _, prev in visual.trackingDumbbells do
+		prevOrbPos[prev.orbId] = { x = prev.x, z = prev.z }
+	end
 	local stepResult =
 		Present.gimmickRules.stepTrackingDumbbells(visual.trackingDumbbells, visual.arenaPillars, playerRows, dt, now)
 	visual.trackingDumbbells = stepResult.nextDumbbells
 	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local invDt = if dt > 1e-4 then 1 / dt else 0
 	local aliveIds: { [number]: boolean } = {}
-	local spinAngle = (now * 6) % (math.pi * 2)
 	for _, orb in stepResult.nextDumbbells do
 		aliveIds[orb.orbId] = true
 		local model = visual.dumbbellModels[orb.orbId]
-		if model ~= nil and model.PrimaryPart ~= nil then
-			model:PivotTo(CFrame.new(orb.x, floorY + 3.4, orb.z) * CFrame.Angles(0, spinAngle, 0))
+		if model ~= nil then
+			local prev = prevOrbPos[orb.orbId]
+			local vx = if prev ~= nil then (orb.x - prev.x) * invDt else 0
+			local vz = if prev ~= nil then (orb.z - prev.z) * invDt else 0
+			model:SetAttribute("MotionX", orb.x)
+			model:SetAttribute("MotionZ", orb.z)
+			model:SetAttribute("MotionVelX", vx)
+			model:SetAttribute("MotionVelZ", vz)
+			model:SetAttribute("MotionUpdatedAt", now)
 		end
 	end
 	for orbId, model in visual.dumbbellModels do
@@ -4899,9 +4848,6 @@ function Present.damageCleanseFlower(visual: FloorVisual, flowerId: number, dama
 		entry.fillFrame.Size = UDim2.fromScale(ratio, 1)
 	end
 	if outcome.destroyedNow then
-		if entry.promptConn ~= nil then
-			entry.promptConn:Disconnect()
-		end
 		if entry.model.Parent ~= nil then
 			entry.model:Destroy()
 		end
@@ -5001,22 +4947,12 @@ function Present.spawnCleanseFlower(visual: FloorVisual, x: number, z: number, m
 	fillFrame.BorderSizePixel = 0
 	fillFrame.Parent = barBg
 
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = Localization.getText(LocalizationKeys.Boss_Gimmick_CleanseFlower)
-	prompt.ObjectText = ""
-	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = 12
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = bloom
-	local promptConn = prompt.Triggered:Connect(function()
-		Present.damageCleanseFlower(visual, flowerId, maxHp, Workspace:GetServerTimeNow())
-	end)
-
+	model:SetAttribute("GimmickKind", "CleanseFlower")
+	game:GetService("CollectionService"):AddTag(model, "BossGimmickTarget")
 	model.Parent = visual.model
 	visual.cleanseFlowers[flowerId] = {
 		state = state,
 		model = model,
-		promptConn = promptConn,
 		fillFrame = fillFrame,
 	}
 end
@@ -5024,9 +4960,6 @@ end
 function Present.stepCleanseFlowers(visual: FloorVisual, now: number)
 	for id, entry in visual.cleanseFlowers do
 		if entry.state.destroyed or now > entry.state.expiresAt then
-			if entry.promptConn ~= nil then
-				entry.promptConn:Disconnect()
-			end
 			if entry.model.Parent ~= nil then
 				entry.model:Destroy()
 			end
@@ -5035,29 +4968,106 @@ function Present.stepCleanseFlowers(visual: FloorVisual, now: number)
 	end
 end
 
-function Present.damageCleanseFlowersInRange(
+function Present.applyMeleeGimmickHits(
 	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	player: Player,
 	attackerX: number,
 	attackerZ: number,
+	lookDirX: number,
+	lookDirZ: number,
 	range: number,
-	damage: number
+	damage: number,
+	weaponType: string?,
+	moveKey: string?
 )
 	if damage <= 0 then
 		return
 	end
-	local reach = math.max(8, range + 3)
-	local reachSq = reach * reach
 	local now = Workspace:GetServerTimeNow()
-	local ids: { number } = {}
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local flowerReach = math.max(10, range + 3)
+	local hitFlowers: { { id: number, x: number, z: number } } = {}
 	for id, entry in visual.cleanseFlowers do
-		local dx = entry.state.x - attackerX
-		local dz = entry.state.z - attackerZ
-		if dx * dx + dz * dz <= reachSq then
-			table.insert(ids, id)
+		if
+			Present.gimmickRules.isTargetInAttackArc(
+				attackerX,
+				attackerZ,
+				lookDirX,
+				lookDirZ,
+				entry.state.x,
+				entry.state.z,
+				flowerReach
+			)
+		then
+			table.insert(hitFlowers, { id = id, x = entry.state.x, z = entry.state.z })
 		end
 	end
-	for _, id in ids do
-		Present.damageCleanseFlower(visual, id, damage, now)
+	for _, hit in hitFlowers do
+		Present.damageCleanseFlower(visual, hit.id, damage, now)
+		Present.sendPacket(visual, {
+			kind = "GimmickHitFx",
+			resetSeq = runtime.bossResetSeq,
+			castId = runtime.bossCastSeq,
+			stageId = 0,
+			seq = 1,
+			originX = hit.x,
+			originZ = hit.z,
+			floorY = floorY,
+		}, nil)
+	end
+
+	local prisonReach = math.max(11, range + 4)
+	local hitPrisons: { { id: number, x: number, z: number } } = {}
+	for id, entry in visual.stonePrisons do
+		if
+			Present.gimmickRules.isTargetInAttackArc(
+				attackerX,
+				attackerZ,
+				lookDirX,
+				lookDirZ,
+				entry.state.weakWallX,
+				entry.state.weakWallZ,
+				prisonReach
+			)
+		then
+			table.insert(hitPrisons, { id = id, x = entry.state.weakWallX, z = entry.state.weakWallZ })
+		end
+	end
+	for _, hit in hitPrisons do
+		Present.damageStonePrison(visual, hit.id, damage, now)
+		Present.sendPacket(visual, {
+			kind = "GimmickHitFx",
+			resetSeq = runtime.bossResetSeq,
+			castId = runtime.bossCastSeq,
+			stageId = 0,
+			seq = 1,
+			originX = hit.x,
+			originZ = hit.z,
+			floorY = floorY,
+		}, nil)
+	end
+
+	if visual.spearBarrier ~= nil and visual.spearModel ~= nil and visual.spearModel.PrimaryPart ~= nil then
+		local sp = visual.spearModel.PrimaryPart.Position
+		local spearReach = math.max(12, range + 4)
+		if
+			Present.gimmickRules.isTargetInAttackArc(attackerX, attackerZ, lookDirX, lookDirZ, sp.X, sp.Z, spearReach)
+		then
+			local weight = Present.gimmickRules.resolveSpearHitWeight(weaponType, moveKey)
+			if Present.hitSpearBarrier(visual, weight, now, player.UserId) then
+				Present.sendPacket(visual, {
+					kind = "GimmickHitFx",
+					resetSeq = runtime.bossResetSeq,
+					castId = runtime.bossCastSeq,
+					stageId = 0,
+					seq = 1,
+					originX = sp.X,
+					originZ = sp.Z,
+					floorY = floorY,
+				}, nil)
+			end
+		end
 	end
 end
 
@@ -8608,21 +8618,19 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	floorCfg.originY = runtime.originY
 	local flowerVisual = floorModels[ownerId]
 	if flowerVisual ~= nil then
-		Present.damageCleanseFlowersInRange(flowerVisual, cmd.attackerX, cmd.attackerZ, cmd.range, cmd.damage)
-		Present.damageStonePrisonsInRange(flowerVisual, cmd.attackerX, cmd.attackerZ, cmd.range, cmd.damage)
-		if
-			flowerVisual.spearBarrier ~= nil
-			and flowerVisual.spearModel ~= nil
-			and flowerVisual.spearModel.PrimaryPart ~= nil
-		then
-			local sp = flowerVisual.spearModel.PrimaryPart.Position
-			local sdx = sp.X - cmd.attackerX
-			local sdz = sp.Z - cmd.attackerZ
-			local sReach = math.max(12, cmd.range + 4)
-			if sdx * sdx + sdz * sdz <= sReach * sReach then
-				Present.hitSpearBarrier(flowerVisual, 1, Workspace:GetServerTimeNow(), player.UserId)
-			end
-		end
+		Present.applyMeleeGimmickHits(
+			flowerVisual,
+			runtime,
+			player,
+			cmd.attackerX,
+			cmd.attackerZ,
+			cmd.dirX,
+			cmd.dirZ,
+			cmd.range,
+			cmd.damage,
+			cmd.weaponType,
+			cmd.moveSlot
+		)
 	end
 	local swarm = ensureSwarm(ownerId)
 	if swarm == nil then
@@ -8953,15 +8961,26 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 				floorY = readTelegraphSurfaceY(visual.layout.originY),
 			}, player.UserId)
 		end
-		if visual.spearBarrier ~= nil and visual.spearModel ~= nil and visual.spearModel.PrimaryPart ~= nil then
+		if clearedFloor ~= nil then
 			local pRoot = playerRoot(player)
-			if pRoot ~= nil then
-				local sp = visual.spearModel.PrimaryPart.Position
-				local sdx = sp.X - pRoot.Position.X
-				local sdz = sp.Z - pRoot.Position.Z
-				if sdx * sdx + sdz * sdz <= 18 * 18 then
-					Present.hitSpearBarrier(visual, 1, Workspace:GetServerTimeNow(), player.UserId)
-				end
+			local ax = if cmd.attackerX ~= nil then cmd.attackerX elseif pRoot ~= nil then pRoot.Position.X else nil
+			local az = if cmd.attackerZ ~= nil then cmd.attackerZ elseif pRoot ~= nil then pRoot.Position.Z else nil
+			local dx = if cmd.dirX ~= nil then cmd.dirX elseif pRoot ~= nil then pRoot.CFrame.LookVector.X else 0
+			local dz = if cmd.dirZ ~= nil then cmd.dirZ elseif pRoot ~= nil then pRoot.CFrame.LookVector.Z else 1
+			if ax ~= nil and az ~= nil then
+				Present.applyMeleeGimmickHits(
+					visual,
+					clearedFloor,
+					player,
+					ax,
+					az,
+					dx,
+					dz,
+					cmd.range or 10,
+					damage,
+					cmd.weaponType,
+					cmd.moveSlot
+				)
 			end
 		end
 		if outcome.bossKilled == true then

@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local BossGimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules)
 local BossPatternStageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRules)
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
@@ -229,6 +230,13 @@ local climaxComboSeq = 0
 local frozenSeq = 0
 local trackedClones: { [Model]: { animMode: string } } = {}
 local trackedMovingRings: { [Model]: boolean } = {}
+local motionTrackers = {
+	smoothMovers = {} :: { [Model]: { curX: number, curZ: number, initialized: boolean } },
+	frostShrinks = {} :: {
+		[Model]: { folder: Folder, ringParts: { BasePart }, outerParts: { BasePart }, segCount: number },
+	},
+	chainTethers = {} :: { [BasePart]: boolean },
+}
 local initialized = false
 local generation = 0
 
@@ -1496,7 +1504,7 @@ local function onRender(dt: number)
 		end
 	end
 
-	-- 60 FPS client-side clone dash interpolation + charge/run animation (zero server PivotTo traffic).
+	-- 60 FPS client-side clone dash interpolation + ready-pose sway + dash Trail (zero server PivotTo traffic).
 	for cloneModel, state in trackedClones do
 		if cloneModel.Parent == nil or cloneModel.PrimaryPart == nil then
 			AnimationDriver.cleanup(cloneModel)
@@ -1515,12 +1523,16 @@ local function onRender(dt: number)
 		local dirLen = math.sqrt((dx :: number) * (dx :: number) + (dz :: number) * (dz :: number))
 		local ndx = if dirLen > 1e-4 then (dx :: number) / dirLen else 0
 		local ndz = if dirLen > 1e-4 then (dz :: number) / dirLen else 1
+		local trailInst = cloneModel.PrimaryPart:FindFirstChild("CloneDashTrail")
 		local dashStart = cloneModel:GetAttribute("CloneDashStartAt")
 		local dashEnd = cloneModel:GetAttribute("CloneDashEndAt")
 		if isFinite(dashStart) and now >= (dashStart :: number) then
 			local endAt = if isFinite(dashEnd) then dashEnd :: number else (dashStart :: number) + 0.55
 			local duration = math.max(0.22, endAt - (dashStart :: number))
 			local rawAlpha = math.clamp((now - (dashStart :: number)) / duration, 0, 1)
+			if trailInst ~= nil and trailInst:IsA("Trail") then
+				trailInst.Enabled = rawAlpha < 1
+			end
 			-- EaseOutQuad for snappy launch and smooth deceleration into the slash finish.
 			local eased = 1 - (1 - rawAlpha) * (1 - rawAlpha)
 			local dashDist = if isFinite(length) then length :: number else 44
@@ -1562,11 +1574,18 @@ local function onRender(dt: number)
 				AnimationDriver.stop(cloneModel, 0.08)
 			end
 		else
+			if trailInst ~= nil and trailInst:IsA("Trail") then
+				trailInst.Enabled = false
+			end
+			local spawnAt = cloneModel:GetAttribute("CloneSpawnAt")
+			local readyElapsed = if isFinite(spawnAt) then math.max(0, now - (spawnAt :: number)) else 0
+			local pose = BossGimmickRules.computeCloneReadyPose(readyElapsed)
+			local readyY = (pivotY :: number) - pose.bobY
 			cloneModel:PivotTo(
 				CFrame.lookAt(
-					Vector3.new(sx :: number, pivotY :: number, sz :: number),
-					Vector3.new((sx :: number) + ndx, pivotY :: number, (sz :: number) + ndz)
-				)
+					Vector3.new(sx :: number, readyY, sz :: number),
+					Vector3.new((sx :: number) + ndx, readyY, (sz :: number) + ndz)
+				) * CFrame.Angles(pose.pitchRad, 0, pose.rollRad)
 			)
 			if state.animMode == "None" then
 				state.animMode = "Idle"
@@ -1616,6 +1635,150 @@ local function onRender(dt: number)
 			local rx = (cx :: number) + math.cos(angle) * (orbitR :: number)
 			local rz = (cz :: number) + math.sin(angle) * (orbitR :: number)
 			ringModel:PivotTo(CFrame.new(rx, (floorY :: number) + 0.30, rz) * CFrame.Angles(0, 0, math.rad(90)))
+		end
+	end
+
+	-- 60 FPS client-side Tracking Dumbbells (P058) & Cross Boomerangs (P031) smooth motion + spin.
+	local smoothAlpha = 1 - math.exp(-18 * math.clamp(dt, 0, 0.1))
+	for moverModel, state in motionTrackers.smoothMovers do
+		if moverModel.Parent == nil or moverModel.PrimaryPart == nil then
+			motionTrackers.smoothMovers[moverModel] = nil
+			continue
+		end
+		local mx = moverModel:GetAttribute("MotionX")
+		local my = moverModel:GetAttribute("MotionY")
+		local mz = moverModel:GetAttribute("MotionZ")
+		if not isFinite(mx) or not isFinite(my) or not isFinite(mz) then
+			continue
+		end
+		local vxAttr = moverModel:GetAttribute("MotionVelX")
+		local vzAttr = moverModel:GetAttribute("MotionVelZ")
+		local updatedAt = moverModel:GetAttribute("MotionUpdatedAt")
+		local spinAttr = moverModel:GetAttribute("MotionSpinSpeed")
+		local vx = if isFinite(vxAttr) then vxAttr :: number else 0
+		local vz = if isFinite(vzAttr) then vzAttr :: number else 0
+		local extrap = if isFinite(updatedAt) then math.clamp(now - (updatedAt :: number), 0, 0.15) else 0
+		local goalX = (mx :: number) + vx * extrap
+		local goalZ = (mz :: number) + vz * extrap
+		if not state.initialized then
+			state.curX = goalX
+			state.curZ = goalZ
+			state.initialized = true
+		else
+			local dx = goalX - state.curX
+			local dz = goalZ - state.curZ
+			if dx * dx + dz * dz > 25 * 25 then
+				state.curX = goalX
+				state.curZ = goalZ
+			else
+				state.curX += dx * smoothAlpha
+				state.curZ += dz * smoothAlpha
+			end
+		end
+		local spinSpeed = if isFinite(spinAttr) then spinAttr :: number else 6.0
+		local spinAngle = (now * spinSpeed) % (math.pi * 2)
+		moverModel:PivotTo(CFrame.new(state.curX, my :: number, state.curZ) * CFrame.Angles(0, spinAngle, 0))
+	end
+
+	-- 60 FPS client-side Frost Shrink Ring (P025) matching BossGimmickRules.computeShrinkSafeRadius.
+	for anchor, visual in motionTrackers.frostShrinks do
+		if anchor.Parent == nil then
+			visual.folder:Destroy()
+			motionTrackers.frostShrinks[anchor] = nil
+			continue
+		end
+		local cx = anchor:GetAttribute("FrostCenterX")
+		local cz = anchor:GetAttribute("FrostCenterZ")
+		local arenaR = anchor:GetAttribute("FrostArenaRadius")
+		local startAt = anchor:GetAttribute("FrostStartAt")
+		local floorY = anchor:GetAttribute("FrostFloorY")
+		if
+			not isFinite(cx)
+			or not isFinite(cz)
+			or not isFinite(arenaR)
+			or not isFinite(startAt)
+			or not isFinite(floorY)
+		then
+			continue
+		end
+		if now < (startAt :: number) then
+			for _, seg in visual.ringParts do
+				seg.Transparency = 1
+			end
+			for _, outer in visual.outerParts do
+				outer.Transparency = 1
+			end
+			continue
+		end
+		local safeRadius = BossGimmickRules.computeShrinkSafeRadius(arenaR :: number, startAt :: number, now)
+		local segCount = visual.segCount
+		local segWidth = (2 * math.pi * safeRadius / segCount) + 1.4
+		local outerEdge = (arenaR :: number) + 4.0
+		local outerDepth = math.max(0.5, outerEdge - safeRadius)
+		local outerMidR = (safeRadius + outerEdge) * 0.5
+		local outerWidth = (2 * math.pi * outerEdge / segCount) + 2.4
+		local centerX, centerZ, yVal = cx :: number, cz :: number, floorY :: number
+		for i, seg in visual.ringParts do
+			local angle = (i - 1) * (2 * math.pi / segCount)
+			local px = centerX + math.cos(angle) * safeRadius
+			local pz = centerZ + math.sin(angle) * safeRadius
+			seg.Size = Vector3.new(segWidth, 1.8, 2.0)
+			seg.CFrame = CFrame.lookAt(Vector3.new(px, yVal + 0.9, pz), Vector3.new(centerX, yVal + 0.9, centerZ))
+			seg.Transparency = 0.15
+		end
+		local outerTrans = if outerDepth <= 1.0 then 1 else 0.42
+		for i, outer in visual.outerParts do
+			local angle = (i - 1) * (2 * math.pi / segCount)
+			local ox = centerX + math.cos(angle) * outerMidR
+			local oz = centerZ + math.sin(angle) * outerMidR
+			outer.Size = Vector3.new(outerWidth, 0.35, outerDepth)
+			outer.CFrame = CFrame.lookAt(Vector3.new(ox, yVal + 0.18, oz), Vector3.new(centerX, yVal + 0.18, centerZ))
+			outer.Transparency = outerTrans
+		end
+	end
+
+	-- 60 FPS client-side Chain Tether (P028) endpoint tracking.
+	for beam in motionTrackers.chainTethers do
+		if beam.Parent == nil then
+			motionTrackers.chainTethers[beam] = nil
+			continue
+		end
+		local userA = beam:GetAttribute("ChainUserA")
+		local floorY = beam:GetAttribute("ChainFloorY")
+		if not isFinite(userA) or not isFinite(floorY) then
+			continue
+		end
+		local playerA = Players:GetPlayerByUserId(math.floor(userA :: number))
+		local charA = if playerA ~= nil then playerA.Character else nil
+		local rootA = if charA ~= nil then charA:FindFirstChild("HumanoidRootPart") else nil
+		if rootA == nil or not rootA:IsA("BasePart") then
+			continue
+		end
+		local aVec = Vector3.new(rootA.Position.X, floorY :: number, rootA.Position.Z)
+		local bVec: Vector3? = nil
+		local mode = beam:GetAttribute("ChainMode")
+		if mode == "PlayerLink" then
+			local userB = beam:GetAttribute("ChainUserB")
+			if isFinite(userB) and (userB :: number) > 0 then
+				local playerB = Players:GetPlayerByUserId(math.floor(userB :: number))
+				local charB = if playerB ~= nil then playerB.Character else nil
+				local rootB = if charB ~= nil then charB:FindFirstChild("HumanoidRootPart") else nil
+				if rootB ~= nil and rootB:IsA("BasePart") then
+					bVec = Vector3.new(rootB.Position.X, floorY :: number, rootB.Position.Z)
+				end
+			end
+		else
+			local bx = beam:GetAttribute("ChainBossX")
+			local bz = beam:GetAttribute("ChainBossZ")
+			if isFinite(bx) and isFinite(bz) then
+				bVec = Vector3.new(bx :: number, floorY :: number, bz :: number)
+			end
+		end
+		if bVec ~= nil then
+			local delta = bVec - aVec
+			local distVal = math.max(0.5, delta.Magnitude)
+			beam.Size = Vector3.new(0.85, 0.85, distVal)
+			beam.CFrame = CFrame.lookAt(aVec:Lerp(bVec, 0.5), bVec)
 		end
 	end
 end
@@ -1856,6 +2019,14 @@ local function onPacket(packet: any)
 		end
 		return
 	end
+	if kind == "GimmickHitFx" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			local pos = Vector3.new(packet.originX, packet.floorY + 2.5, packet.originZ)
+			SoundManager.playCue("BossPartBreak", { position = pos, volumeMult = 0.65, playbackSpeed = 1.25 })
+			VfxManager.playAt("VFX_Boss_GimmickHit", CFrame.new(pos))
+		end
+		return
+	end
 	if kind == "Cancel" then
 		closed[key] = true
 		destroyRecord(key)
@@ -1939,6 +2110,12 @@ function BossTelegraphController.destroy()
 	end
 	table.clear(trackedClones)
 	table.clear(trackedMovingRings)
+	table.clear(motionTrackers.smoothMovers)
+	for anchor, visual in motionTrackers.frostShrinks do
+		visual.folder:Destroy()
+		motionTrackers.frostShrinks[anchor] = nil
+	end
+	table.clear(motionTrackers.chainTethers)
 	resetState()
 	destroyBurstPools()
 	if rootFolder ~= nil then
@@ -1991,6 +2168,87 @@ function BossTelegraphController.init()
 	end
 	table.insert(connections, CollectionService:GetInstanceAddedSignal("BossMovingRing"):Connect(registerRing))
 	table.insert(connections, CollectionService:GetInstanceRemovedSignal("BossMovingRing"):Connect(unregisterRing))
+
+	local function registerSmoothMover(inst: Instance)
+		if inst:IsA("Model") and motionTrackers.smoothMovers[inst] == nil then
+			motionTrackers.smoothMovers[inst] = { curX = 0, curZ = 0, initialized = false }
+		end
+	end
+	local function unregisterSmoothMover(inst: Instance)
+		if inst:IsA("Model") then
+			motionTrackers.smoothMovers[inst] = nil
+		end
+	end
+	for _, inst in CollectionService:GetTagged("BossSmoothMover") do
+		registerSmoothMover(inst)
+	end
+	table.insert(connections, CollectionService:GetInstanceAddedSignal("BossSmoothMover"):Connect(registerSmoothMover))
+	table.insert(
+		connections,
+		CollectionService:GetInstanceRemovedSignal("BossSmoothMover"):Connect(unregisterSmoothMover)
+	)
+
+	local function registerFrostShrink(inst: Instance)
+		if not inst:IsA("Model") or motionTrackers.frostShrinks[inst] ~= nil then
+			return
+		end
+		local segAttr = inst:GetAttribute("FrostSegCount")
+		local segCount = if isFinite(segAttr) then math.clamp(math.floor(segAttr :: number), 8, 48) else 24
+		local folder = Instance.new("Folder")
+		folder.Name = "ClientFrostShrinkRing"
+		folder.Parent = ensureRoot()
+		local ringParts: { BasePart } = {}
+		local outerParts: { BasePart } = {}
+		for _ = 1, segCount do
+			table.insert(ringParts, makePart(folder, Color3.fromRGB(125, 211, 252), Enum.Material.Neon, 1))
+			table.insert(outerParts, makePart(folder, Color3.fromRGB(14, 165, 233), Enum.Material.Ice, 1))
+		end
+		motionTrackers.frostShrinks[inst] = {
+			folder = folder,
+			ringParts = ringParts,
+			outerParts = outerParts,
+			segCount = segCount,
+		}
+	end
+	local function unregisterFrostShrink(inst: Instance)
+		if inst:IsA("Model") then
+			local visual = motionTrackers.frostShrinks[inst]
+			if visual ~= nil then
+				visual.folder:Destroy()
+				motionTrackers.frostShrinks[inst] = nil
+			end
+		end
+	end
+	for _, inst in CollectionService:GetTagged("BossFrostShrinkRing") do
+		registerFrostShrink(inst)
+	end
+	table.insert(
+		connections,
+		CollectionService:GetInstanceAddedSignal("BossFrostShrinkRing"):Connect(registerFrostShrink)
+	)
+	table.insert(
+		connections,
+		CollectionService:GetInstanceRemovedSignal("BossFrostShrinkRing"):Connect(unregisterFrostShrink)
+	)
+
+	local function registerChainTether(inst: Instance)
+		if inst:IsA("BasePart") then
+			motionTrackers.chainTethers[inst] = true
+		end
+	end
+	local function unregisterChainTether(inst: Instance)
+		if inst:IsA("BasePart") then
+			motionTrackers.chainTethers[inst] = nil
+		end
+	end
+	for _, inst in CollectionService:GetTagged("BossChainTether") do
+		registerChainTether(inst)
+	end
+	table.insert(connections, CollectionService:GetInstanceAddedSignal("BossChainTether"):Connect(registerChainTether))
+	table.insert(
+		connections,
+		CollectionService:GetInstanceRemovedSignal("BossChainTether"):Connect(unregisterChainTether)
+	)
 	task.spawn(function()
 		local folder = ReplicatedStorage:WaitForChild(RemoteNames.Folder, 30)
 		local remote = if folder ~= nil then folder:WaitForChild(RemoteNames.BossTelegraphEvent, 30) else nil

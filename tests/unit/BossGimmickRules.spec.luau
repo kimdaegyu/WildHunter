@@ -732,6 +732,68 @@ return function(t: any)
 		assert.truthy(poseNan.bobY >= 0)
 	end)
 
+	t.test("TASK-185 melee-only gimmick contracts and 4-weapon solo spear clear", function()
+		-- All 4 weapons clear solo P034 White Spear (6 hits) with weighted melee hits.
+		local plans = {
+			{ weapon = "Greatsword", moves = { "Normal1", "Charge3" } }, -- 2 + 4 = 6
+			{ weapon = "Hammer", moves = { "Normal1", "Charge2", "Normal2" } }, -- 2 + 3 + 2 = 7 >= 6
+			{ weapon = "Staff", moves = { "Normal1", "Special" } }, -- 2 + 4 = 6
+			{ weapon = "DualBlades", moves = { "Normal1", "Normal2", "Normal3", "Special" } }, -- 1+1+1+3 = 6
+		}
+		for _, plan in ipairs(plans) do
+			local barrier = BossGimmickRules.createSpearBarrier(1, 1, 6.0)
+			local broken = false
+			for i, moveKey in ipairs(plan.moves) do
+				local w = BossGimmickRules.resolveSpearHitWeight(plan.weapon, moveKey)
+				local out = BossGimmickRules.recordSpearHit(barrier, w, i * 0.5)
+				barrier = out.nextBarrier
+				if out.brokenNow then
+					broken = true
+				end
+			end
+			assert.truthy(broken, plan.weapon .. " failed to break solo spear")
+		end
+
+		-- P054 stone prison weak wall: facing the weak wall hits, facing opposite wall misses.
+		local prison = BossGimmickRules.createStonePrison(1, 10, 0, 0, 1, 0, 100, 10)
+		assert.truthy(BossGimmickRules.isTargetInAttackArc(0, 0, 1, 0, prison.weakWallX, prison.weakWallZ, 12))
+		assert.falsy(BossGimmickRules.isTargetInAttackArc(0, 0, -1, 0, prison.weakWallX, prison.weakWallZ, 12))
+
+		-- Guard adapter source: melee-only gimmick tags + Package A 60 FPS motion tags present.
+		local adapter = fs.readFile("src/ServerScriptService/Server/Adapters/DungeonRuntimeAdapter.luau") :: string
+		assert.truthy(string.find(adapter, 'AddTag(model, "BossGimmickTarget")', 1, true) ~= nil)
+		assert.truthy(string.find(adapter, 'AddTag(model, "BossSmoothMover")', 1, true) ~= nil)
+		assert.truthy(string.find(adapter, 'AddTag(anchor, "BossFrostShrinkRing")', 1, true) ~= nil)
+		assert.truthy(string.find(adapter, 'AddTag(beam, "BossChainTether")', 1, true) ~= nil)
+		assert.truthy(string.find(adapter, "CloneDashTrail", 1, true) ~= nil)
+		assert.truthy(string.find(adapter, "resolveSpearHitWeight", 1, true) ~= nil)
+		assert.truthy(string.find(adapter, "isTargetInAttackArc", 1, true) ~= nil)
+		assert.falsy(
+			string.find(
+				adapter,
+				"prompt.ActionText = Localization.getText(LocalizationKeys.Boss_Gimmick_CleanseFlower)",
+				1,
+				true
+			) ~= nil
+		)
+		assert.falsy(
+			string.find(
+				adapter,
+				"prompt.ActionText = Localization.getText(LocalizationKeys.Boss_Gimmick_PrisonWeakWall)",
+				1,
+				true
+			) ~= nil
+		)
+		assert.falsy(
+			string.find(
+				adapter,
+				"prompt.ActionText = Localization.getText(LocalizationKeys.Boss_Gimmick_WhiteSpear)",
+				1,
+				true
+			) ~= nil
+		)
+	end)
+
 	t.test("rules module stays pure Luau with strict mode and dual-imports siblings", function()
 		local source = fs.readFile("src/ReplicatedStorage/Shared/Rules/BossGimmickRules.luau") :: string
 		assert.equal(string.sub(source, 1, 9), "--!strict")

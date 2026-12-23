@@ -930,6 +930,24 @@ local function withoutHitRewards(
 	return guarded
 end
 
+local function resolveFacing(payload: { [string]: any }, root: BasePart): (number, number)
+	local dirX = payload.dirX
+	local dirZ = payload.dirZ
+	if
+		type(dirX) == "number"
+		and type(dirZ) == "number"
+		and dirX == dirX
+		and dirZ == dirZ
+		and math.abs(dirX) < math.huge
+		and math.abs(dirZ) < math.huge
+		and dirX * dirX + dirZ * dirZ > 1e-6
+	then
+		return dirX, dirZ
+	end
+	local look = root.CFrame.LookVector
+	return look.X, look.Z
+end
+
 local function onHitBoss(player: Player, payload: { [string]: any })
 	local data = combatData
 	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
@@ -1026,9 +1044,26 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	local isMaxChargeOrSpecial = moveSlot == "Special"
 		or moveSlot == "Charge3"
 		or (moveSlot == "Charge2" and state.weaponType ~= "Greatsword")
+	local dirX, dirZ = resolveFacing(payload, root)
+	local cleaveSpec = CombatTableLoader.cleaveSpecFor(
+		state.weaponType,
+		moveSlot :: CombatActionFSM.MoveSlot,
+		data.fieldCleaveMaxTargetsWide
+	)
 	local bossAccepted, bossHpLost, bossMeta = dungeonAdapter().applyPlayerBossHit(player, {
 		attackSerial = attackSerial,
 		attackStartedAt = attackStartedAt,
+		attackerX = root.Position.X,
+		attackerZ = root.Position.Z,
+		dirX = dirX,
+		dirZ = dirZ,
+		range = skill2RangeOf(
+			data,
+			state.weaponType,
+			moveSlot :: CombatActionFSM.MoveSlot,
+			if combatCtx ~= nil then combatCtx.equipmentStats else nil,
+			cleaveSpec.range
+		),
 		damage = bossDealt,
 		stunDamage = result.stunDamage,
 		knockdownDamage = result.knockdownDamage,
@@ -1067,24 +1102,6 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		end
 	end
 	syncBuffAttributes(player, states[player.UserId], now)
-end
-
-local function resolveFacing(payload: { [string]: any }, root: BasePart): (number, number)
-	local dirX = payload.dirX
-	local dirZ = payload.dirZ
-	if
-		type(dirX) == "number"
-		and type(dirZ) == "number"
-		and dirX == dirX
-		and dirZ == dirZ
-		and math.abs(dirX) < math.huge
-		and math.abs(dirZ) < math.huge
-		and dirX * dirX + dirZ * dirZ > 1e-6
-	then
-		return dirX, dirZ
-	end
-	local look = root.CFrame.LookVector
-	return look.X, look.Z
 end
 
 local function onHitMobs(player: Player, payload: { [string]: any })
@@ -1170,6 +1187,7 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		halfAngleDeg = spec.halfAngleDeg,
 		maxTargets = spec.maxTargets,
 		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult),
+		weaponType = state.weaponType,
 		isCritical = result.isCritical,
 		moveSlot = slot,
 		hitstopSec = result.hitstopSec,
