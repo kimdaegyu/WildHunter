@@ -22,6 +22,9 @@ local BossAggroRules = if rulesFolder
 local BossMultiStageRules = if rulesFolder
 	then require(rulesFolder.BossMultiStageRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossMultiStageRules")
+local BossGimmickRules = if rulesFolder
+	then require(rulesFolder.BossGimmickRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossGimmickRules")
 local DungeonTableLoader = if configFolder
 	then require(configFolder.DungeonTableLoader)
 	else loadModule("../../../ReplicatedStorage/Shared/Config/DungeonTableLoader")
@@ -55,6 +58,7 @@ export type FloorRuntimeState = {
 	threatByUserId: { [number]: number },
 	patternCooldownUntil: { [number]: number },
 	lastMajorPatternCode: string?,
+	lastPatternCode: string?,
 	p047Triggered70: boolean,
 	p047Triggered35: boolean,
 	pendingP047WaveCount: number?,
@@ -345,6 +349,7 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		threatByUserId = aggroCopy.threatByUserId,
 		patternCooldownUntil = copyThreat(floorState.patternCooldownUntil),
 		lastMajorPatternCode = floorState.lastMajorPatternCode,
+		lastPatternCode = floorState.lastPatternCode,
 		p047Triggered70 = floorState.p047Triggered70 == true,
 		p047Triggered35 = floorState.p047Triggered35 == true,
 		pendingP047WaveCount = floorState.pendingP047WaveCount,
@@ -496,6 +501,7 @@ local function resetEncounterBoss(
 	floorState.bossPatternTargetUserId = nil
 	floorState.bossTargetUserId = nil
 	floorState.lastMajorPatternCode = nil
+	floorState.lastPatternCode = nil
 	floorState.p047Triggered70 = false
 	floorState.p047Triggered35 = false
 	floorState.pendingP047WaveCount = nil
@@ -611,7 +617,7 @@ local function resolvePatternTargetRule(pattern: BossCombatFSM.BossPatternConfig
 	if rule == "Farthest" or rule == "RandomSubTarget" or rule == "AllInArena" or rule == "MainAggro" then
 		return rule :: BossAggroRules.PatternTargetRule
 	end
-	if pattern.patternCode == "P002" then
+	if pattern.patternCode == "P002" or pattern.patternCode == "P044" then
 		return "Farthest"
 	elseif pattern.patternCode == "P015" or pattern.patternCode == "P036" or pattern.patternCode == "P047" then
 		return "AllInArena"
@@ -711,6 +717,7 @@ local function makeRuntime(
 		threatByUserId = initialAggro.threatByUserId,
 		patternCooldownUntil = {},
 		lastMajorPatternCode = nil,
+		lastPatternCode = nil,
 		p047Triggered70 = false,
 		p047Triggered35 = false,
 		pendingP047WaveCount = nil,
@@ -1302,6 +1309,7 @@ function DungeonRuntimeDomain.stepFloor(
 		nextFloor.bossPatternTargetUserId = nil
 		nextFloor.bossTargetUserId = nil
 		nextFloor.lastMajorPatternCode = nil
+		nextFloor.lastPatternCode = nil
 		nextFloor.p047Triggered70 = false
 		nextFloor.p047Triggered35 = false
 		nextFloor.pendingP047WaveCount = nil
@@ -1436,6 +1444,7 @@ function DungeonRuntimeDomain.stepFloor(
 				nextFloor.bossPatternTargetUserId = chosenTarget
 				nextFloor.bossTargetUserId = chosenTarget
 				nextFloor.lastMajorPatternCode = p047.patternCode
+				nextFloor.lastPatternCode = p047.patternCode
 				local cooldownSec = p047.cooldownSec
 				if cooldownSec ~= nil and cooldownSec > 0 then
 					nextFloor.patternCooldownUntil[p047.id] = now + cooldownSec
@@ -1469,6 +1478,9 @@ function DungeonRuntimeDomain.stepFloor(
 			strictRange = true,
 			lastMajorPatternCode = nextFloor.lastMajorPatternCode,
 			validateCandidate = function(candidate: BossCombatFSM.BossPatternConfig): boolean
+				if BossGimmickRules.isBackToBackDowntimeBlocked(nextFloor.lastPatternCode, candidate.patternCode) then
+					return false
+				end
 				local rule = resolvePatternTargetRule(candidate)
 				if rule == "Farthest" then
 					local _, previewTarget =
@@ -1493,6 +1505,7 @@ function DungeonRuntimeDomain.stepFloor(
 			boss = BossCombatFSM.startPattern(boss, pattern)
 			nextFloor.bossPatternTargetUserId = chosenTarget
 			nextFloor.bossTargetUserId = chosenTarget
+			nextFloor.lastPatternCode = pattern.patternCode
 			if pattern.patternCode ~= "P065" and pattern.patternCode ~= "ClawSwipe" then
 				nextFloor.lastMajorPatternCode = pattern.patternCode
 			end

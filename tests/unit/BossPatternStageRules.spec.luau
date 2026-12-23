@@ -215,7 +215,7 @@ return function(t: any)
 
 	t.test("legacy 4-pattern geometry matches DungeonLayoutRules.isPointInTelegraph", function()
 		local rows = CsvParser.parseRows(fs.readFile(TABLE_ROOT .. "BossPatternDataSheet.txt") :: string)
-		assert.equal(#rows, 51)
+		assert.equal(#rows, 50)
 		local opts = {
 			resetSeq = 1,
 			castId = 7,
@@ -226,26 +226,58 @@ return function(t: any)
 			floorY = 0,
 			startServerTime = 10,
 		}
+		-- All live bosses (100..115) now run Phase 2..5 structured casts; preserve legacy 4-shape compatibility here.
+		local legacyPatterns = {
+			{
+				patternCode = "ClawSwipe",
+				telegraphShape = "Cone",
+				hitboxRange = 14,
+				hitboxWidth = 110,
+				maxRange = 14,
+				trackStopSec = 0.38,
+				telegraphSec = 1,
+				hitStartSec = 1,
+				hitEndSec = 1.22,
+			},
+			{
+				patternCode = "TailSweep",
+				telegraphShape = "Cone",
+				hitboxRange = 22,
+				hitboxWidth = 180,
+				maxRange = 22,
+				trackStopSec = 0.5,
+				telegraphSec = 0.65,
+				hitStartSec = 0.65,
+				hitEndSec = 0.92,
+			},
+			{
+				patternCode = "LungingBite",
+				telegraphShape = "Line",
+				hitboxRange = 34,
+				hitboxWidth = 12,
+				maxRange = 36,
+				trackStopSec = 0.5,
+				telegraphSec = 0.75,
+				hitStartSec = 0.75,
+				hitEndSec = 1.05,
+			},
+			{
+				patternCode = "AshRoarSlam",
+				telegraphShape = "Circle",
+				hitboxRange = 26,
+				hitboxWidth = 26,
+				maxRange = 26,
+				trackStopSec = 0.6,
+				telegraphSec = 0.9,
+				hitStartSec = 0.9,
+				hitEndSec = 1.25,
+			},
+		}
 		local legacyRows = 0
-		for _, row in rows do
-			-- Tutorial (100) and B1F..B5F (101..105) use Phase 2/3/4A structured casts.
-			if (tonumber(row.MonsterId) :: number) < 106 then
-				continue
-			end
+		for _, pattern in legacyPatterns do
 			legacyRows += 1
-			local pattern = {
-				patternCode = row.PatternCode,
-				telegraphShape = row.TelegraphShape,
-				hitboxRange = tonumber(row.HitboxRange),
-				hitboxWidth = tonumber(row.HitboxWidth),
-				maxRange = tonumber(row.MaxRange),
-				trackStopSec = tonumber(row.TrackStopSec),
-				telegraphSec = tonumber(row.TelegraphSec),
-				hitStartSec = tonumber(row.HitStartSec),
-				hitEndSec = tonumber(row.HitEndSec),
-			}
 			local stage, err = BossPatternStageRules.buildLegacyStageFromPattern(pattern, opts)
-			assert.truthy(stage ~= nil, row.PatternCode .. " " .. tostring(err))
+			assert.truthy(stage ~= nil, pattern.patternCode .. " " .. tostring(err))
 			assert.equal(stage.stageId, 1)
 			assert.equal(stage.hitMode, "Instant")
 			assert.equal(stage.defenseTag, "Unblockable")
@@ -256,11 +288,11 @@ return function(t: any)
 				assert.equal(
 					nextHit,
 					legacy,
-					row.PatternCode .. " @ " .. tostring(point[1]) .. "," .. tostring(point[2])
+					pattern.patternCode .. " @ " .. tostring(point[1]) .. "," .. tostring(point[2])
 				)
 			end
 		end
-		assert.equal(legacyRows, 32)
+		assert.equal(legacyRows, 4)
 	end)
 
 	t.test("scales lock and hit clocks by 1/speedMult and freezes aim after lock", function()

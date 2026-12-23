@@ -78,7 +78,22 @@ local HIT_SLASH_VFX: { [string]: number } = {
 	VFX_Hit_Crit = 0.16,
 	VFX_Hit_WeakPoint = 0.18,
 	VFX_Boss_PartBreak = 0.22,
+	VFX_Boss_GimmickHit = 0.16,
 }
+local ARC_SLASH_VFX: { [string]: number } = {
+	VFX_Boss_CloneStrike = 0.24,
+}
+local BEAM_VFX: { [string]: boolean } = {
+	VFX_Boss_BeamStream = true,
+	VFX_Boss_ClimaxBeam = true,
+}
+local CRESCENT_SEGMENTS = 5
+local CRESCENT_RADIUS = 6.5
+local CRESCENT_HALF_DEG = 60
+local BEAM_LENGTH = 48
+local BEAM_OUTER_WIDTH = 4.2
+local BEAM_CORE_WIDTH = 1.6
+local BEAM_FADE_SEC = 0.38
 
 local WHITE = Color3.fromRGB(255, 255, 255)
 
@@ -220,6 +235,133 @@ local PRESETS: { [string]: Preset } = {
 		ringDiameter = 11,
 		upward = true,
 	},
+	VFX_Telegraph_Star = {
+		color = Color3.fromRGB(239, 68, 68),
+		count = 0,
+		size = 1,
+		speed = 0,
+		ringDiameter = 12,
+	},
+	VFX_Boss_CoverRock = {
+		color = Color3.fromRGB(103, 232, 249),
+		count = 16,
+		size = 0.9,
+		speed = 12,
+		ringDiameter = 10,
+		upward = true,
+	},
+	VFX_Boss_TrackingDumbbell = {
+		color = Color3.fromRGB(250, 204, 21),
+		count = 24,
+		size = 1.0,
+		speed = 18,
+		ringDiameter = 9,
+		upward = true,
+	},
+	VFX_Boss_StateReflect = {
+		color = Color3.fromRGB(248, 250, 252),
+		count = 24,
+		size = 1.0,
+		speed = 12,
+		ringDiameter = 18,
+		upward = true,
+	},
+	VFX_Boss_StateInvuln = {
+		color = Color3.fromRGB(224, 242, 254),
+		count = 16,
+		size = 0.85,
+		speed = 14,
+		ringDiameter = 14,
+		upward = true,
+	},
+	VFX_Boss_PrisonWall = {
+		color = Color3.fromRGB(56, 189, 248),
+		count = 22,
+		size = 1.0,
+		speed = 15,
+		ringDiameter = 18,
+		upward = true,
+	},
+	VFX_Boss_CloneStrike = {
+		color = Color3.fromRGB(244, 63, 94),
+		count = 20,
+		size = 0.95,
+		speed = 16,
+		ringDiameter = 12,
+		upward = true,
+	},
+	VFX_Boss_ChainTether = {
+		color = Color3.fromRGB(249, 115, 22),
+		count = 18,
+		size = 0.85,
+		speed = 14,
+		ringDiameter = 10,
+		upward = true,
+	},
+	VFX_Boss_SpearBarrier = {
+		color = Color3.fromRGB(241, 245, 249),
+		count = 26,
+		size = 1.0,
+		speed = 16,
+		ringDiameter = 16,
+		upward = true,
+	},
+	VFX_Boss_GazeFlash = {
+		color = Color3.fromRGB(251, 191, 36),
+		count = 24,
+		size = 1.1,
+		speed = 20,
+		ringDiameter = 18,
+		upward = true,
+	},
+	VFX_Boss_SafeDome = {
+		color = Color3.fromRGB(34, 211, 238),
+		count = 22,
+		size = 0.95,
+		speed = 12,
+		ringDiameter = 24,
+		upward = true,
+	},
+	VFX_Boss_BrazierWarmth = {
+		color = Color3.fromRGB(251, 146, 60),
+		count = 20,
+		size = 0.9,
+		speed = 12,
+		ringDiameter = 18,
+		upward = true,
+	},
+	VFX_Boss_FrostShrink = {
+		color = Color3.fromRGB(56, 189, 248),
+		count = 28,
+		size = 1.1,
+		speed = 16,
+		ringDiameter = 28,
+		upward = true,
+	},
+	VFX_Boss_MovingSafeRing = {
+		color = Color3.fromRGB(34, 211, 238),
+		count = 22,
+		size = 0.95,
+		speed = 14,
+		ringDiameter = 22,
+		upward = true,
+	},
+	VFX_Boss_ClimaxBeam = {
+		color = Color3.fromRGB(244, 63, 94),
+		count = 30,
+		size = 1.15,
+		speed = 20,
+		ringDiameter = 20,
+		upward = true,
+	},
+	VFX_Boss_GimmickHit = {
+		color = Color3.fromRGB(125, 211, 252),
+		count = 16,
+		size = 0.7,
+		speed = 18,
+		ringDiameter = 6,
+		upward = true,
+	},
 	VFX_Cage_Open = {
 		color = Color3.fromRGB(255, 232, 150),
 		count = 24,
@@ -284,6 +426,25 @@ end
 for _, item in VfxContractRules.bossPatternPhase4AVfxManifest() do
 	entriesByName[item.vfxName] = item
 end
+for _, item in VfxContractRules.bossPatternPhase4BVfxManifest() do
+	entriesByName[item.vfxName] = item
+end
+for _, item in VfxContractRules.bossPatternPhase4CVfxManifest() do
+	entriesByName[item.vfxName] = item
+end
+for _, item in VfxContractRules.bossPatternPhase4DVfxManifest() do
+	entriesByName[item.vfxName] = item
+end
+for _, item in VfxContractRules.bossPatternPhase5VfxManifest() do
+	entriesByName[item.vfxName] = item
+end
+entriesByName["VFX_Boss_GimmickHit"] = {
+	vfxName = "VFX_Boss_GimmickHit",
+	category = "CombatHit",
+	essential = true,
+	defaultLifetimeSec = 0.35,
+	minCooldownSec = 0.04,
+}
 
 local emitterPool: { Part } = {}
 local ringPool: { Part } = {}
@@ -448,6 +609,102 @@ local function spawnHitSlashFlash(cframe: CFrame, color: Color3, durationSec: nu
 	return strips
 end
 
+local function spawnCrescentArc(
+	cframe: CFrame,
+	color: Color3,
+	durationSec: number,
+	folder: Folder
+): ({ BasePart }, { Tween })
+	local blades: { BasePart } = {}
+	local tweens: { Tween } = {}
+	local halfRad = math.rad(CRESCENT_HALF_DEG)
+	local span = halfRad * 2
+	for index = 1, CRESCENT_SEGMENTS do
+		local t0 = (index - 1) / CRESCENT_SEGMENTS
+		local t1 = index / CRESCENT_SEGMENTS
+		local a0 = -halfRad + t0 * span
+		local a1 = -halfRad + t1 * span
+		local mid = (a0 + a1) * 0.5
+		local p0 = Vector3.new(math.sin(a0) * CRESCENT_RADIUS, 0, -math.cos(a0) * CRESCENT_RADIUS)
+		local p1 = Vector3.new(math.sin(a1) * CRESCENT_RADIUS, 0, -math.cos(a1) * CRESCENT_RADIUS)
+		local chord = (p1 - p0).Magnitude
+		local blade = Instance.new("Part")
+		blade.Name = "CloneCrescent" .. tostring(index)
+		blade.Material = Enum.Material.Neon
+		blade.Color = color
+		blade.Size = Vector3.new(0.18, 0.42, math.max(0.2, chord))
+		blade.Transparency = 0.06
+		configureInertPart(blade)
+		local outward = Vector3.new(math.sin(mid), 0, -math.cos(mid))
+		local startCf = cframe * CFrame.new(outward * CRESCENT_RADIUS) * CFrame.Angles(0, -mid, math.rad(12))
+		blade.CFrame = startCf
+		blade.Parent = folder
+		table.insert(blades, blade)
+		local endRadius = CRESCENT_RADIUS * 1.38
+		local tween =
+			TweenService:Create(blade, TweenInfo.new(durationSec, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				CFrame = cframe * CFrame.new(outward * endRadius) * CFrame.Angles(0, -mid, math.rad(4)),
+				Size = Vector3.new(0.08, 0.18, math.max(0.2, chord * 1.12)),
+				Transparency = 1,
+			})
+		tween:Play()
+		table.insert(tweens, tween)
+	end
+	return blades, tweens
+end
+
+local function spawnDualBeam(cframe: CFrame, color: Color3, folder: Folder): (Part, { Tween })
+	local anchor = Instance.new("Part")
+	anchor.Name = "BossDualBeam"
+	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+	anchor.Transparency = 1
+	configureInertPart(anchor)
+	anchor.CFrame = cframe
+	anchor.Parent = folder
+
+	local att0 = Instance.new("Attachment")
+	att0.Name = "BeamStart"
+	att0.Position = Vector3.zero
+	att0.Parent = anchor
+	local att1 = Instance.new("Attachment")
+	att1.Name = "BeamEnd"
+	att1.Position = Vector3.new(0, 0, -BEAM_LENGTH)
+	att1.Parent = anchor
+
+	local outer = Instance.new("Beam")
+	outer.Name = "OuterBeam"
+	outer.Attachment0 = att0
+	outer.Attachment1 = att1
+	outer.Width0 = BEAM_OUTER_WIDTH
+	outer.Width1 = BEAM_OUTER_WIDTH
+	outer.Color = ColorSequence.new(color)
+	outer.Transparency = NumberSequence.new(0.18)
+	outer.LightEmission = 1
+	outer.LightInfluence = 0
+	outer.FaceCamera = true
+	outer.Parent = anchor
+
+	local core = Instance.new("Beam")
+	core.Name = "CoreBeam"
+	core.Attachment0 = att0
+	core.Attachment1 = att1
+	core.Width0 = BEAM_CORE_WIDTH
+	core.Width1 = BEAM_CORE_WIDTH
+	core.Color = ColorSequence.new(WHITE)
+	core.Transparency = NumberSequence.new(0.04)
+	core.LightEmission = 1
+	core.LightInfluence = 0
+	core.FaceCamera = true
+	core.Parent = anchor
+
+	local fadeInfo = TweenInfo.new(BEAM_FADE_SEC, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local outerTween = TweenService:Create(outer, fadeInfo, { Width0 = 0, Width1 = 0 })
+	local coreTween = TweenService:Create(core, fadeInfo, { Width0 = 0, Width1 = 0 })
+	outerTween:Play()
+	coreTween:Play()
+	return anchor, { outerTween, coreTween }
+end
+
 local function spawnWhitebox(
 	preset: Preset,
 	entry: VfxContractRules.VfxManifestEntry,
@@ -462,7 +719,10 @@ local function spawnWhitebox(
 	local wantsRing = diameter ~= nil and (scaled.enabled or preset.count == 0)
 	local slashDuration = HIT_SLASH_VFX[vfxName]
 	local wantsSlash = slashDuration ~= nil
-	if not scaled.enabled and not wantsRing and not wantsSlash then
+	local arcDuration = ARC_SLASH_VFX[vfxName]
+	local wantsArc = arcDuration ~= nil
+	local wantsBeam = BEAM_VFX[vfxName] == true
+	if not scaled.enabled and not wantsRing and not wantsSlash and not wantsArc and not wantsBeam then
 		return false
 	end
 	local lifetimeSec = if scaled.lifetimeSec > 0
@@ -471,11 +731,20 @@ local function spawnWhitebox(
 	if wantsSlash and slashDuration ~= nil then
 		lifetimeSec = math.max(lifetimeSec, slashDuration)
 	end
+	if wantsArc and arcDuration ~= nil then
+		lifetimeSec = math.max(lifetimeSec, arcDuration)
+	end
+	if wantsBeam then
+		lifetimeSec = math.max(lifetimeSec, BEAM_FADE_SEC)
+	end
 
 	local carrier: Part? = nil
 	local ring: Part? = nil
 	local tween: Tween? = nil
 	local slashStrips: { BasePart } = {}
+	local crescentBlades: { BasePart } = {}
+	local extraTweens: { Tween } = {}
+	local beamAnchor: Part? = nil
 	local folder = getRuntimeFolder()
 
 	if scaled.enabled then
@@ -521,6 +790,22 @@ local function spawnWhitebox(
 		slashStrips = spawnHitSlashFlash(cframe, color, slashDuration, folder)
 	end
 
+	if wantsArc and arcDuration ~= nil then
+		local blades, tweens = spawnCrescentArc(cframe, color, arcDuration, folder)
+		crescentBlades = blades
+		for _, created in tweens do
+			table.insert(extraTweens, created)
+		end
+	end
+
+	if wantsBeam then
+		local anchor, tweens = spawnDualBeam(cframe, color, folder)
+		beamAnchor = anchor
+		for _, created in tweens do
+			table.insert(extraTweens, created)
+		end
+	end
+
 	if wantsRing and diameter ~= nil then
 		local part = takeFromPool(ringPool, makeRing)
 		part.Color = color
@@ -547,6 +832,11 @@ local function spawnWhitebox(
 				tween:Destroy()
 				tween = nil
 			end
+			for _, extra in extraTweens do
+				extra:Cancel()
+				extra:Destroy()
+			end
+			table.clear(extraTweens)
 			if carrier ~= nil then
 				returnToPool(emitterPool, carrier)
 				carrier = nil
@@ -559,6 +849,14 @@ local function spawnWhitebox(
 				strip:Destroy()
 			end
 			table.clear(slashStrips)
+			for _, blade in crescentBlades do
+				blade:Destroy()
+			end
+			table.clear(crescentBlades)
+			if beamAnchor ~= nil then
+				beamAnchor:Destroy()
+				beamAnchor = nil
+			end
 		end,
 	}
 	registerBurst(burst, lifetimeSec)

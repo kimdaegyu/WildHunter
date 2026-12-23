@@ -752,3 +752,42 @@ Boss.Callout.EyeLock,EYE LOCK! MOVE SIDEWAYS!,,,눈 표식! 옆으로 회피!
 Boss.Callout.GroggyBreak,GROGGY BREAK! COUNTER NOW!,,,그로기 파훼! 지금 극딜!
 Boss.Callout.CleanseReady,CLEANSE ZONE OPEN!,,,정화 장판 생성!
 Boss.Gimmick.CleanseFlower,Cleanse Flower,,,해독 꽃
+Boss.Callout.HideBehindRock,HIDE BEHIND THE ROCKS!,,,바위 뒤로 엄폐하세요!
+Boss.Callout.PillarSmash,PILLAR SMASH! BOSS WEAKENED!,,,기둥 충돌! 보스 약화!
+Boss.Gimmick.CoverRock,Cover Rock,,,엄폐 바위
+Boss.Callout.ReflectShield,REFLECT SHIELD! HOLD YOUR FIRE!,,,반사 보호막! 공격을 멈추세요!
+Boss.Callout.PrisonTrap,STONE PRISON! BREAK THE WEAK WALL!,,,기암 감옥! 빛나는 약점 벽을 부수세요!
+Boss.Callout.CloneSnipe,CLONE SNIPE! WATCH THE FLANK!,,,분신 저격! 측면을 주시하세요!
+Boss.Gimmick.PrisonWeakWall,Weak Wall,,,약점 벽
+Boss.Gimmick.BossClone,Shadow Clone,,,분신
+Boss.Callout.ChainSeparate,CHAIN LINK! SEPARATE FROM ALLY!,,,사슬 연결! 동료와 멀어지세요!
+Boss.Callout.ChainStayClose,BOSS TETHER! STAY CLOSE TO BOSS!,,,보스 사슬! 보스 가까이 붙으세요!
+Boss.Callout.BreakSpear,WHITE SPEAR! HIT RAPIDLY TO BREAK!,,,흰색 창 결계! 빠르게 연타해 파괴하세요!
+Boss.Callout.GazeLookAway,RED GAZE! TURN AWAY FROM BOSS!,,,붉은 시선! 보스를 등지세요!
+Boss.Callout.GazeLookAt,BLUE GAZE! FACE THE BOSS!,,,푸른 시선! 보스를 바라보세요!
+Boss.Callout.EnterSafeDome,ENTER THE CYAN SAFE DOME!,,,푸른 안전 돔 안으로 들어가세요!
+Boss.Gimmick.WhiteSpear,White Spear,,,흰색 창
+Boss.Gimmick.SafeDome,Safe Dome,,,안전 돔
+Monster.Stage14Boss.Name,Glacier Tusk Mammoth,,,빙하 상아 매머드
+Egg.Stage14Boss.Name,Glacier Tusk Mammoth Capture Cage,,,빙하 상아 매머드 포획 케이지
+Acc.Stage14Ring.Name,Glacier Tusk Mammoth Ring,,,빙하 상아 매머드 반지
+Acc.Stage14Earring.Name,Glacier Tusk Mammoth Earring,,,빙하 상아 매머드 귀걸이
+Acc.Stage14Necklace.Name,Glacier Tusk Mammoth Necklace,,,빙하 상아 매머드 목걸이
+Monster.Stage15Boss.Name,Royal Fluff Pomeranian,,,왕관 솜털 포메라니안
+Egg.Stage15Boss.Name,Royal Fluff Pomeranian Capture Cage,,,왕관 솜털 포메라니안 포획 케이지
+Acc.Stage15Ring.Name,Royal Fluff Pomeranian Ring,,,왕관 솜털 포메라니안 반지
+Acc.Stage15Earring.Name,Royal Fluff Pomeranian Earring,,,왕관 솜털 포메라니안 귀걸이
+Acc.Stage15Necklace.Name,Royal Fluff Pomeranian Necklace,,,왕관 솜털 포메라니안 목걸이
+Boss.Callout.WarmthBrazier,FROSTBITE! WARM UP AT A BRAZIER!,,,혹한의 한기! 화로 곁에서 체온을 유지하세요!
+Boss.Callout.CrossBoomerang,HOMING BOOMERANG! CROSS OR LURE INTO BOSS!,,,유도 부메랑! 교차하거나 보스에게 유도해 파괴하세요!
+Boss.Callout.FrostPaused,BOOMERANG SHATTERED! FROSTBITE PAUSED!,,,부메랑 파훼! 한기 축적이 잠시 멈춥니다!
+Boss.Callout.ArcticShrink,ARCTIC FURY! STAY INSIDE THE INNER RING!,,,혹한의 분노! 외곽 빙결 지대를 피해 중앙으로 모이세요!
+Boss.Callout.MovingSafeRing,FOLLOW THE MOVING SAFE RING!,,,이동하는 푸른 안전 원을 따라가세요!
+Boss.Callout.ClimaxCombo,FINAL CLIMAX! SIDESTEP BEAM THEN JUMP!,,,최종 클라이맥스! 광선 회피 후 파동을 점프하세요!
+Boss.Gimmick.WarmthBrazier,Warmth Brazier,,,온기 화로
+Boss.Gimmick.MovingSafeRing,Safe Ring,,,이동 안전 원
+Boss.Gimmick.BossCloneIndexed,Shadow Clone {index},,,분신 {index}
+Boss.Frost.Label,FROSTBITE {pct}%,,,한기 {pct}%
+Boss.Frost.Warming,WARMING UP ({pct}%),,,화로 온기 회복 ({pct}%)
+Boss.Frost.Paused,FROST PAUSED ({pct}%),,,한기 정지! ({pct}%)
+Boss.Callout.Frozen,FROZEN! WARM UP AT A BRAZIER!,,,빙결! 화로 곁에서 몸을 녹이세요!

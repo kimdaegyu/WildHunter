@@ -122,9 +122,169 @@ return function(t: any)
 	})
 	local greatsword = combat.configsByType.Greatsword
 	local wyvern = dungeon.monstersById[101]
-	-- B1F..B5F (101..105) run Phase 2/3/4A multi-stage casts; the legacy 4-move table lives on B6F (106).
-	local patterns = dungeon.bossPatternsByMonsterId[106]
-	local stage6Boss = dungeon.monstersById[106]
+	-- All live bosses (100..115) run Phase 2..5 multi-stage casts; preserve legacy 4-move FSM regression via fixture.
+	local patterns = DungeonTableLoader.build({
+		consts = readRows("ConstDataSheet.txt"),
+		dungeons = readRows("DungeonDataSheet.txt"),
+		monsters = readRows("MonsterDataSheet.txt"),
+		bossParts = readRows("BossPartDataSheet.txt"),
+		bossPatterns = {
+			{
+				Id = "53",
+				MonsterId = "113",
+				PatternCode = "ClawSwipe",
+				Weight = "35",
+				MinRange = "0",
+				MaxRange = "14",
+				TelegraphSec = "1",
+				HitStartSec = "1",
+				HitEndSec = "1.22",
+				RecoveryEndSec = "4",
+				DamageMult = "1.2",
+				TargetThreatWeight = "1.2",
+				TargetDistWeight = "1.5",
+				AnimClipName = "Boss_AshWyvern_ClawSwipe_01",
+				PatternCategory = "Melee",
+				MoveDist = "4",
+				MoveStartSec = "0.42",
+				MoveEndSec = "0.7",
+				TrackStopSec = "0.38",
+				TelegraphShape = "Cone",
+				HitboxRange = "14",
+				HitboxWidth = "110",
+				ImpactType = "Knockback",
+				KnockbackDist = "10",
+				LaunchHeight = "0",
+				DownDurationSec = "0",
+				HitstopSec = "0.04",
+				CameraShakePreset = "Medium",
+				CooldownSec = "0",
+				MinHpRatio = "0",
+				MaxHpRatio = "1",
+				EnrageWeightMult = "1",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+			{
+				Id = "54",
+				MonsterId = "113",
+				PatternCode = "TailSweep",
+				Weight = "30",
+				MinRange = "4",
+				MaxRange = "22",
+				TelegraphSec = "0.65",
+				HitStartSec = "0.65",
+				HitEndSec = "0.92",
+				RecoveryEndSec = "3",
+				DamageMult = "1.6",
+				TargetThreatWeight = "1.5",
+				TargetDistWeight = "1",
+				AnimClipName = "Boss_AshWyvern_TailSweep_01",
+				PatternCategory = "Melee",
+				MoveDist = "0",
+				MoveStartSec = "0.65",
+				MoveEndSec = "0.92",
+				TrackStopSec = "0.5",
+				TelegraphShape = "Cone",
+				HitboxRange = "22",
+				HitboxWidth = "180",
+				ImpactType = "Knockdown",
+				KnockbackDist = "16",
+				LaunchHeight = "0",
+				DownDurationSec = "1.2",
+				HitstopSec = "0.06",
+				CameraShakePreset = "Heavy",
+				CooldownSec = "4",
+				MinHpRatio = "0",
+				MaxHpRatio = "1",
+				EnrageWeightMult = "1.2",
+				RequiredUnbrokenPart = "Tail",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+			{
+				Id = "55",
+				MonsterId = "113",
+				PatternCode = "LungingBite",
+				Weight = "20",
+				MinRange = "12",
+				MaxRange = "36",
+				TelegraphSec = "0.75",
+				HitStartSec = "0.75",
+				HitEndSec = "1.05",
+				RecoveryEndSec = "2.5",
+				DamageMult = "1.9",
+				TargetThreatWeight = "1.8",
+				TargetDistWeight = "0.6",
+				AnimClipName = "Boss_AshWyvern_LungingBite_01",
+				PatternCategory = "Charge",
+				MoveDist = "28",
+				MoveStartSec = "0.6",
+				MoveEndSec = "1.05",
+				TrackStopSec = "0.5",
+				TelegraphShape = "Line",
+				HitboxRange = "34",
+				HitboxWidth = "12",
+				ImpactType = "Launch",
+				KnockbackDist = "22",
+				LaunchHeight = "10",
+				DownDurationSec = "1.4",
+				HitstopSec = "0.08",
+				CameraShakePreset = "Heavy",
+				CooldownSec = "6",
+				MinHpRatio = "0",
+				MaxHpRatio = "1",
+				EnrageWeightMult = "1.5",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+			{
+				Id = "56",
+				MonsterId = "113",
+				PatternCode = "AshRoarSlam",
+				Weight = "15",
+				MinRange = "0",
+				MaxRange = "26",
+				TelegraphSec = "0.9",
+				HitStartSec = "0.9",
+				HitEndSec = "1.25",
+				RecoveryEndSec = "2.1",
+				DamageMult = "2.4",
+				TargetThreatWeight = "2",
+				TargetDistWeight = "1",
+				AnimClipName = "Boss_AshWyvern_AshRoarSlam_01",
+				PatternCategory = "LeapSlam",
+				MoveDist = "14",
+				MoveStartSec = "0.55",
+				MoveEndSec = "0.95",
+				TrackStopSec = "0.6",
+				TelegraphShape = "Circle",
+				HitboxRange = "26",
+				HitboxWidth = "26",
+				ImpactType = "Launch",
+				KnockbackDist = "24",
+				LaunchHeight = "12",
+				DownDurationSec = "1.6",
+				HitstopSec = "0.09",
+				CameraShakePreset = "Ultra",
+				CooldownSec = "8",
+				MinHpRatio = "0",
+				MaxHpRatio = "0.85",
+				EnrageWeightMult = "1.8",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+		},
+	}).bossPatternsByMonsterId[113]
+	local stage13Boss = dungeon.monstersById[113]
+	local legacyDungeon = DungeonTableLoader.build({
+		consts = readRows("ConstDataSheet.txt"),
+		dungeons = readRows("DungeonDataSheet.txt"),
+		monsters = readRows("MonsterDataSheet.txt"),
+		bossParts = readRows("BossPartDataSheet.txt"),
+		bossPatterns = readRows("BossPatternDataSheet.txt"),
+	})
+	legacyDungeon.bossPatternsByMonsterId[113] = patterns
 	local partConfigs: { [string]: any } = {}
 	for _, part in dungeon.bossPartsByMonsterId[101] do
 		partConfigs[part.breakPartId] = part
@@ -209,7 +369,7 @@ return function(t: any)
 		assert.equal(greatsword.moves.Special.hitstopSec, 0.11)
 
 		local patternRows = readRows("BossPatternDataSheet.txt")
-		assert.equal(#patternRows, 51)
+		assert.equal(#patternRows, 50)
 		for _, row in patternRows do
 			for _, column in BOSS_MHW_COLUMNS do
 				assert.truthy(row[column] ~= nil, row.PatternCode .. " " .. column)
@@ -229,7 +389,7 @@ return function(t: any)
 		assert.equal(patternByCode(patterns, "AshRoarSlam").cameraShakePreset, "Ultra")
 
 		local monsterRows = readRows("MonsterDataSheet.txt")
-		assert.equal(#monsterRows, 76)
+		assert.equal(#monsterRows, 78)
 		for _, row in monsterRows do
 			for _, column in MONSTER_MHW_COLUMNS do
 				assert.truthy(row[column] ~= nil and row[column] ~= "", row.Id .. " " .. column)
@@ -260,24 +420,29 @@ return function(t: any)
 			end
 			assert.deepEqual(found, codes)
 		end
-		local expectedPhase3And4A = {
+		local expectedPhase3And4 = {
 			[102] = { "P065", "P002", "P015" },
 			[103] = { "P065", "P036", "P047" },
 			[104] = { "P065", "P023", "P030" },
 			[105] = { "P065", "P042", "P051" },
+			[106] = { "P065", "P056", "P048" },
+			[107] = { "P065", "P058", "P055" },
+			[108] = { "P065", "P046", "P059" },
+			[109] = { "P065", "P044", "P054" },
+			[110] = { "P065", "P062", "P038" },
+			[111] = { "P065", "P028", "P032" },
+			[112] = { "P065", "P034", "P008", "P014" },
+			[113] = { "P065", "P022", "P031" },
+			[114] = { "P065", "P006", "P025" },
+			[115] = { "P065", "P061", "P035" },
 		}
-		for monsterId, codes in expectedPhase3And4A do
+		for monsterId, codes in expectedPhase3And4 do
 			local found: { string } = {}
 			for _, pattern in dungeon.bossPatternsByMonsterId[monsterId] do
 				table.insert(found, pattern.patternCode)
 				assert.truthy(pattern.castDamageState ~= nil, pattern.patternCode)
 			end
 			assert.deepEqual(found, codes)
-		end
-		for monsterId = 106, 113 do
-			local pool = dungeon.bossPatternsByMonsterId[monsterId]
-			assert.equal(#pool, 4, tostring(monsterId))
-			assert.equal(pool[1].castDamageState, nil, tostring(monsterId))
 		end
 		for _, floor in dungeon.floorsByNumber do
 			local pool = dungeon.bossPatternsByMonsterId[floor.bossMonsterId]
@@ -446,15 +611,21 @@ return function(t: any)
 
 		-- Full domain flow: the enraged world multiplies the BossHitStart damage by 1.2.
 		local function firstHitStart(enraged: boolean): any
-			local ok, entered =
-				DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 6, 100, 0)
+			local ok, entered = DungeonRuntimeDomain.enterFloor(
+				DungeonRuntimeDomain.createWorld(legacyDungeon),
+				legacyDungeon,
+				1,
+				13,
+				100,
+				0
+			)
 			assert.truthy(ok)
-			local okZone, world = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
+			local okZone, world = DungeonRuntimeDomain.enterBossZone(entered, legacyDungeon, 1, 0)
 			assert.truthy(okZone)
 			if enraged then
-				local hit = DungeonRuntimeDomain.applyBossHit(world, dungeon, {
+				local hit = DungeonRuntimeDomain.applyBossHit(world, legacyDungeon, {
 					userId = 1,
-					damage = stage6Boss.baseHp * 0.6,
+					damage = stage13Boss.baseHp * 0.6,
 					stunDamage = 0,
 					knockdownDamage = 0,
 					partBreakDamage = 0,
@@ -467,8 +638,15 @@ return function(t: any)
 			local now = 0
 			for _ = 1, 400 do
 				local events
-				world, events =
-					DungeonRuntimeDomain.stepFloor(world, dungeon, 1, now, 0.05, { { userId = 1, distance = 10 } }, rng)
+				world, events = DungeonRuntimeDomain.stepFloor(
+					world,
+					legacyDungeon,
+					1,
+					now,
+					0.05,
+					{ { userId = 1, distance = 10 } },
+					rng
+				)
 				now += 0.05
 				for _, event in events do
 					if event.kind == "BossHitStart" then
@@ -481,7 +659,7 @@ return function(t: any)
 		for _, enraged in { false, true } do
 			local event = firstHitStart(enraged)
 			local pattern = patternByCode(patterns, event.patternCode)
-			local expected = stage6Boss.baseDamage * pattern.damageMult * (if enraged then 1.2 else 1)
+			local expected = stage13Boss.baseDamage * pattern.damageMult * (if enraged then 1.2 else 1)
 			assert.near(event.damage, expected, 1e-9, tostring(enraged))
 			assert.equal(event.impactType, pattern.impactType)
 			assert.equal(event.knockbackDist, pattern.knockbackDist)
@@ -590,10 +768,16 @@ return function(t: any)
 	end)
 
 	t.test("per-pattern cooldowns create varied boss rhythm over a 120s encounter", function()
-		local ok, entered =
-			DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 6, 100, 0)
+		local ok, entered = DungeonRuntimeDomain.enterFloor(
+			DungeonRuntimeDomain.createWorld(legacyDungeon),
+			legacyDungeon,
+			1,
+			13,
+			100,
+			0
+		)
 		assert.truthy(ok)
-		local zoneOk, world = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
+		local zoneOk, world = DungeonRuntimeDomain.enterBossZone(entered, legacyDungeon, 1, 0)
 		assert.truthy(zoneOk)
 
 		local tailId = patternByCode(patterns, "TailSweep").id
@@ -604,9 +788,9 @@ return function(t: any)
 		local cooldownRecorded = false
 		for _ = 1, 2400 do
 			if not hurt and now >= 30 then
-				local hit = DungeonRuntimeDomain.applyBossHit(world, dungeon, {
+				local hit = DungeonRuntimeDomain.applyBossHit(world, legacyDungeon, {
 					userId = 1,
-					damage = stage6Boss.baseHp * 0.3,
+					damage = stage13Boss.baseHp * 0.3,
 					stunDamage = 0,
 					knockdownDamage = 0,
 					partBreakDamage = 0,
@@ -616,8 +800,15 @@ return function(t: any)
 				hurt = true
 			end
 			local events
-			world, events =
-				DungeonRuntimeDomain.stepFloor(world, dungeon, 1, now, 0.05, { { userId = 1, distance = 13 } }, rng)
+			world, events = DungeonRuntimeDomain.stepFloor(
+				world,
+				legacyDungeon,
+				1,
+				now,
+				0.05,
+				{ { userId = 1, distance = 13 } },
+				rng
+			)
 			for _, event in events do
 				if event.kind == "PatternStarted" then
 					table.insert(starts, { code = event.patternCode :: string, at = now })
@@ -657,7 +848,7 @@ return function(t: any)
 
 		-- A wipe resets the encounter boss and clears every pattern cooldown.
 		assert.truthy(next(world.floors[1].patternCooldownUntil) ~= nil)
-		local afterWipe = DungeonRuntimeDomain.onPlayerDeath(world, dungeon, 1, now)
+		local afterWipe = DungeonRuntimeDomain.onPlayerDeath(world, legacyDungeon, 1, now)
 		assert.equal(next(afterWipe.floors[1].patternCooldownUntil), nil)
 		assert.equal(afterWipe.floors[1].boss.hp, afterWipe.floors[1].boss.maxHp)
 	end)

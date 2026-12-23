@@ -81,9 +81,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("manifest lists 92 unique Stage1-15 + Tutorial prefabs with matching categories", function()
+	t.test("manifest lists 94 unique Stage1-15 + Tutorial prefabs with matching categories", function()
 		local manifest = PrefabContractRules.expectedManifest()
-		assert.equal(#manifest, 92)
+		assert.equal(#manifest, 94)
 		local seen: { [string]: boolean } = {}
 		local counts: { [string]: number } = {}
 		for _, entry in ipairs(manifest) do
@@ -100,7 +100,7 @@ return function(t: any)
 			PenFence = 10,
 			CaptureCage = 5,
 			FieldMob = 45,
-			Boss = 14,
+			Boss = 16,
 			Landmark = 3,
 		})
 	end)
@@ -486,6 +486,13 @@ return function(t: any)
 		)
 		assert.truthy(landmark.valid)
 		assert.equal(#landmark.warnings, 1)
+
+		local gymProp = PrefabContractRules.validatePrefabSnapshot(
+			"Landmark",
+			snapshot("Prop_GymDumbbell", "Handle", {}, { part("Handle") })
+		)
+		assert.truthy(gymProp.valid)
+		assert.equal(#gymProp.warnings, 0)
 
 		local fence = PrefabContractRules.validatePrefabSnapshot(
 			"PenFence",

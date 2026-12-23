@@ -781,6 +781,9 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 	companion.targetScale = 1
 	companion.hatchPopElapsed = nil
 	local template = findPrefabTemplate(prefabName)
+	if template == nil and companion.isBoss and (prefabName == "Stage14/Boss" or prefabName == "Stage15/Boss") then
+		template = findPrefabTemplate("Stage13/Boss") or findPrefabTemplate("Stage1/Boss")
+	end
 	if template == nil then
 		if shouldHoldFreshHatch(plot, part, companion) then
 			holdCompanionNow(part, companion)

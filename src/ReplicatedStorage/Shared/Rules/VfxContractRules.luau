@@ -198,6 +198,33 @@ function VfxContractRules.bossPatternPhase4BVfxManifest(): { VfxManifestEntry }
 	}
 end
 
+function VfxContractRules.bossPatternPhase4CVfxManifest(): { VfxManifestEntry }
+	return {
+		entry("VFX_Boss_StateReflect", "Telegraph", true, 4.0, 0.10),
+		entry("VFX_Boss_StateInvuln", "Telegraph", true, 1.2, 0.10),
+		entry("VFX_Boss_PrisonWall", "World", true, 4.5, 0.10),
+		entry("VFX_Boss_CloneStrike", "Telegraph", true, 1.5, 0.10),
+	}
+end
+
+function VfxContractRules.bossPatternPhase4DVfxManifest(): { VfxManifestEntry }
+	return {
+		entry("VFX_Boss_ChainTether", "World", true, 4.5, 0.10),
+		entry("VFX_Boss_SpearBarrier", "World", true, 6.0, 0.10),
+		entry("VFX_Boss_GazeFlash", "Telegraph", true, 2.2, 0.10),
+		entry("VFX_Boss_SafeDome", "Telegraph", true, 4.8, 0.10),
+	}
+end
+
+function VfxContractRules.bossPatternPhase5VfxManifest(): { VfxManifestEntry }
+	return {
+		entry("VFX_Boss_BrazierWarmth", "World", true, 14.0, 0.10),
+		entry("VFX_Boss_FrostShrink", "Telegraph", true, 18.0, 0.10),
+		entry("VFX_Boss_MovingSafeRing", "Telegraph", true, 6.0, 0.10),
+		entry("VFX_Boss_ClimaxBeam", "Telegraph", true, 2.0, 0.10),
+	}
+end
+
 function VfxContractRules.isKnownVfx(vfxName: string): boolean
 	if type(vfxName) ~= "string" then
 		return false

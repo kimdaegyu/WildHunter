@@ -1110,6 +1110,52 @@ local calloutLabel = makeLabel(
 calloutLabel.ZIndex = 8
 calloutLabel.TextWrapped = true
 
+local frostBar = Instance.new("Frame")
+frostBar.Name = "BossFrostBar"
+frostBar.AnchorPoint = Vector2.new(0.5, 0)
+frostBar.Position = UDim2.new(0.5, 0, 0, hud.bossCalloutOffsetY + hud.bossCalloutHeight + 8)
+frostBar.Size = UDim2.fromOffset(360, 36)
+frostBar.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
+frostBar.BackgroundTransparency = 0.08
+frostBar.BorderSizePixel = 0
+frostBar.Visible = false
+frostBar.ZIndex = 6
+UITheme.applyCorner(frostBar, UIThemeTokens.CORNERS.badge)
+local frostBarStroke = UITheme.applyStroke(frostBar, cyanColor, UIThemeTokens.STROKES.rim, 0)
+frostBar.Parent = root
+
+local frostTrack = Instance.new("Frame")
+frostTrack.Name = "FrostTrack"
+frostTrack.Position = UDim2.fromOffset(6, 5)
+frostTrack.Size = UDim2.new(1, -12, 1, -10)
+frostTrack.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
+frostTrack.BorderSizePixel = 0
+frostTrack.ClipsDescendants = true
+frostTrack.ZIndex = 6
+UITheme.applyCorner(frostTrack, UIThemeTokens.CORNERS.badge)
+frostTrack.Parent = frostBar
+
+local frostFill = Instance.new("Frame")
+frostFill.Name = "FrostFill"
+frostFill.Size = UDim2.fromScale(0, 1)
+frostFill.BackgroundColor3 = cyanColor
+frostFill.BorderSizePixel = 0
+frostFill.ZIndex = 7
+frostFill.Parent = frostTrack
+
+local frostLabel = makeLabel(
+	frostBar,
+	"FrostText",
+	UDim2.fromOffset(10, 0),
+	UDim2.new(1, -20, 1, 0),
+	Enum.Font.GothamBlack,
+	20,
+	Enum.TextXAlignment.Center
+)
+frostLabel.ZIndex = 8
+frostLabel.AutoLocalize = false
+ResponsiveCanvas.fitText(frostLabel, 20, 8)
+
 local rewardToast = Instance.new("Frame")
 rewardToast.Name = "BossRewardToast"
 rewardToast.AnchorPoint = Vector2.new(0.5, 0)
@@ -1182,6 +1228,96 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		key = LocalizationKeys.Boss_Callout_CleanseReady,
 		color = cyanColor,
 		durationSec = 2.0,
+	},
+	BossCoverWarning = {
+		key = LocalizationKeys.Boss_Callout_HideBehindRock,
+		color = cyanColor,
+		durationSec = 3.0,
+	},
+	BossPillarSmash = {
+		key = LocalizationKeys.Boss_Callout_PillarSmash,
+		color = goldColor,
+		durationSec = 2.4,
+	},
+	BossReflectShield = {
+		key = LocalizationKeys.Boss_Callout_ReflectShield,
+		color = Color3.fromRGB(248, 250, 252),
+		durationSec = 3.2,
+	},
+	BossPrisonTrap = {
+		key = LocalizationKeys.Boss_Callout_PrisonTrap,
+		color = cyanColor,
+		durationSec = 3.2,
+	},
+	BossCloneSnipe = {
+		key = LocalizationKeys.Boss_Callout_CloneSnipe,
+		color = Color3.fromRGB(251, 113, 133),
+		durationSec = 2.4,
+	},
+	BossChainSeparate = {
+		key = LocalizationKeys.Boss_Callout_ChainSeparate,
+		color = Color3.fromRGB(251, 146, 60),
+		durationSec = 3.2,
+	},
+	BossChainStayClose = {
+		key = LocalizationKeys.Boss_Callout_ChainStayClose,
+		color = Color3.fromRGB(251, 146, 60),
+		durationSec = 3.2,
+	},
+	BossBreakSpear = {
+		key = LocalizationKeys.Boss_Callout_BreakSpear,
+		color = Color3.fromRGB(248, 250, 252),
+		durationSec = 3.5,
+	},
+	BossGazeLookAway = {
+		key = LocalizationKeys.Boss_Callout_GazeLookAway,
+		color = Color3.fromRGB(248, 113, 113),
+		durationSec = 2.2,
+	},
+	BossGazeLookAt = {
+		key = LocalizationKeys.Boss_Callout_GazeLookAt,
+		color = cyanColor,
+		durationSec = 2.2,
+	},
+	BossEnterSafeDome = {
+		key = LocalizationKeys.Boss_Callout_EnterSafeDome,
+		color = cyanColor,
+		durationSec = 3.2,
+	},
+	BossWarmthBrazier = {
+		key = LocalizationKeys.Boss_Callout_WarmthBrazier,
+		color = Color3.fromRGB(251, 146, 60),
+		durationSec = 3.2,
+	},
+	BossCrossBoomerang = {
+		key = LocalizationKeys.Boss_Callout_CrossBoomerang,
+		color = Color3.fromRGB(56, 189, 248),
+		durationSec = 3.2,
+	},
+	BossFrostPaused = {
+		key = LocalizationKeys.Boss_Callout_FrostPaused,
+		color = Color3.fromRGB(134, 239, 172),
+		durationSec = 2.6,
+	},
+	BossArcticShrink = {
+		key = LocalizationKeys.Boss_Callout_ArcticShrink,
+		color = Color3.fromRGB(56, 189, 248),
+		durationSec = 3.6,
+	},
+	BossMovingSafeRing = {
+		key = LocalizationKeys.Boss_Callout_MovingSafeRing,
+		color = cyanColor,
+		durationSec = 3.4,
+	},
+	BossClimaxCombo = {
+		key = LocalizationKeys.Boss_Callout_ClimaxCombo,
+		color = Color3.fromRGB(251, 113, 133),
+		durationSec = 3.4,
+	},
+	BossFrozen = {
+		key = LocalizationKeys.Boss_Callout_Frozen,
+		color = Color3.fromRGB(125, 211, 252),
+		durationSec = 2.6,
 	},
 }
 
@@ -2181,6 +2317,125 @@ track(player:GetAttributeChangedSignal("BossCleanseSeq"):Connect(function()
 		showCallout("BossCleanseReady")
 	end
 end))
+track(player:GetAttributeChangedSignal("BossCoverWarnSeq"):Connect(function()
+	if player:GetAttribute("BossCoverWarnSeq") ~= nil then
+		showCallout("BossCoverWarning")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossPillarSmashSeq"):Connect(function()
+	if player:GetAttribute("BossPillarSmashSeq") ~= nil then
+		showCallout("BossPillarSmash")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossReflectWarnSeq"):Connect(function()
+	if player:GetAttribute("BossReflectWarnSeq") ~= nil then
+		showCallout("BossReflectShield")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossPrisonTrapSeq"):Connect(function()
+	if player:GetAttribute("BossPrisonTrapSeq") ~= nil then
+		showCallout("BossPrisonTrap")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossCloneSnipeSeq"):Connect(function()
+	if player:GetAttribute("BossCloneSnipeSeq") ~= nil then
+		showCallout("BossCloneSnipe")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossChainSeparateSeq"):Connect(function()
+	if player:GetAttribute("BossChainSeparateSeq") ~= nil then
+		showCallout("BossChainSeparate")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossChainStayCloseSeq"):Connect(function()
+	if player:GetAttribute("BossChainStayCloseSeq") ~= nil then
+		showCallout("BossChainStayClose")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossBreakSpearSeq"):Connect(function()
+	if player:GetAttribute("BossBreakSpearSeq") ~= nil then
+		showCallout("BossBreakSpear")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossGazeLookAwaySeq"):Connect(function()
+	if player:GetAttribute("BossGazeLookAwaySeq") ~= nil then
+		showCallout("BossGazeLookAway")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossGazeLookAtSeq"):Connect(function()
+	if player:GetAttribute("BossGazeLookAtSeq") ~= nil then
+		showCallout("BossGazeLookAt")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossEnterSafeDomeSeq"):Connect(function()
+	if player:GetAttribute("BossEnterSafeDomeSeq") ~= nil then
+		showCallout("BossEnterSafeDome")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossWarmthBrazierSeq"):Connect(function()
+	if player:GetAttribute("BossWarmthBrazierSeq") ~= nil then
+		showCallout("BossWarmthBrazier")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossCrossBoomerangSeq"):Connect(function()
+	if player:GetAttribute("BossCrossBoomerangSeq") ~= nil then
+		showCallout("BossCrossBoomerang")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossFrostPausedSeq"):Connect(function()
+	if player:GetAttribute("BossFrostPausedSeq") ~= nil then
+		showCallout("BossFrostPaused")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossArcticShrinkSeq"):Connect(function()
+	if player:GetAttribute("BossArcticShrinkSeq") ~= nil then
+		showCallout("BossArcticShrink")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossMovingSafeRingSeq"):Connect(function()
+	if player:GetAttribute("BossMovingSafeRingSeq") ~= nil then
+		showCallout("BossMovingSafeRing")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossClimaxComboSeq"):Connect(function()
+	if player:GetAttribute("BossClimaxComboSeq") ~= nil then
+		showCallout("BossClimaxCombo")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossFrozenSeq"):Connect(function()
+	if player:GetAttribute("BossFrozenSeq") ~= nil then
+		showCallout("BossFrozen")
+	end
+end))
+local function refreshFrostBar()
+	local rawChill = player:GetAttribute("BossFrostChill")
+	if type(rawChill) ~= "number" or player:GetAttribute("FullSafeModalOpen") == true then
+		frostBar.Visible = false
+		return
+	end
+	local pct = math.clamp(math.floor(rawChill + 0.5), 0, 100)
+	local state = player:GetAttribute("BossFrostState")
+	frostBar.Visible = true
+	frostFill.Size = UDim2.fromScale(pct / 100, 1)
+	if state == "Warming" then
+		frostFill.BackgroundColor3 = Color3.fromRGB(251, 146, 60)
+		frostBarStroke.Color = Color3.fromRGB(251, 146, 60)
+		frostLabel.Text = Localization.getText(LocalizationKeys.Boss_Frost_Warming, nil, { pct = pct })
+	elseif state == "Paused" then
+		frostFill.BackgroundColor3 = Color3.fromRGB(74, 222, 128)
+		frostBarStroke.Color = Color3.fromRGB(74, 222, 128)
+		frostLabel.Text = Localization.getText(LocalizationKeys.Boss_Frost_Paused, nil, { pct = pct })
+	else
+		local barColor = if pct >= 70 then crimsonColor else Color3.fromRGB(56, 189, 248)
+		frostFill.BackgroundColor3 = barColor
+		frostBarStroke.Color = barColor
+		frostLabel.Text = Localization.getText(LocalizationKeys.Boss_Frost_Label, nil, { pct = pct })
+	end
+end
+track(player:GetAttributeChangedSignal("BossFrostChill"):Connect(refreshFrostBar))
+track(player:GetAttributeChangedSignal("BossFrostState"):Connect(refreshFrostBar))
+track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(refreshFrostBar))
+refreshFrostBar()
 track(player:GetAttributeChangedSignal("ClientAssetsLoaded"):Connect(function()
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return

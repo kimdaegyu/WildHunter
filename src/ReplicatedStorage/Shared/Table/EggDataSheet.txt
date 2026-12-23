@@ -16,3 +16,5 @@ Id,NameKey,GradeId,HatchSeconds,MonsterWeights,MonsterGradeWeights
 515,Egg.Stage11Boss.Name,4,180,111:100,1:20;2:30;3:28;4:16;5:6
 516,Egg.Stage12Boss.Name,4,180,112:100,1:20;2:30;3:28;4:16;5:6
 517,Egg.Stage13Boss.Name,4,180,113:100,1:20;2:30;3:28;4:16;5:6
+518,Egg.Stage14Boss.Name,4,180,114:100,1:20;2:30;3:28;4:16;5:6
+519,Egg.Stage15Boss.Name,4,180,115:100,1:20;2:30;3:28;4:16;5:6

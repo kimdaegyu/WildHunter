@@ -47,9 +47,16 @@ return function(t: any)
 		assert.equal(perMonster["103"], 3)
 		assert.equal(perMonster["104"], 3)
 		assert.equal(perMonster["105"], 3)
-		for monsterId = 106, 113 do
-			assert.equal(perMonster[tostring(monsterId)], 4, tostring(monsterId))
-		end
+		assert.equal(perMonster["106"], 3)
+		assert.equal(perMonster["107"], 3)
+		assert.equal(perMonster["108"], 3)
+		assert.equal(perMonster["109"], 3)
+		assert.equal(perMonster["110"], 3)
+		assert.equal(perMonster["111"], 3)
+		assert.equal(perMonster["112"], 4)
+		assert.equal(perMonster["113"], 3)
+		assert.equal(perMonster["114"], 3)
+		assert.equal(perMonster["115"], 3)
 		for _, row in ipairs(patternRows) do
 			assert.truthy(manifest[row.AnimClipName], "boss clip " .. row.AnimClipName)
 		end

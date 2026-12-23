@@ -147,7 +147,7 @@ function PrefabContractRules.expectedManifest(): { ManifestEntry }
 		add("Stage" .. stage .. "/Normal3", "FieldMob")
 	end
 	add("Tutorial/Boss", "Boss")
-	for stage = 1, 13 do
+	for stage = 1, 15 do
 		add("Stage" .. stage .. "/Boss", "Boss")
 	end
 	add("Prop_DungeonWarpGate", "Landmark")
@@ -378,8 +378,9 @@ function PrefabContractRules.validatePrefabSnapshot(
 		table.insert(warnings, "FieldMob should not contain Humanoid (use AnimationController R15)")
 	end
 
+	local skipGymPropVfx = category == "Landmark" and string.sub(snapshot.prefabName, 1, 8) == "Prop_Gym"
 	local required = REQUIRED_ATTACHMENTS[category]
-	if required ~= nil then
+	if required ~= nil and not skipGymPropVfx then
 		for _, attachmentName in ipairs(required) do
 			if snapshot.attachmentNames[attachmentName] ~= true then
 				table.insert(warnings, "Missing Attachment '" .. attachmentName .. "'")

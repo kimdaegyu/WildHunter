@@ -81,6 +81,35 @@ return function(t: any)
 		assert.falsy(BossMultiStageRules.isPhase4APattern("P056"))
 		assert.truthy(BossMultiStageRules.isStructuredPattern("P056"))
 		assert.truthy(BossMultiStageRules.isStructuredPattern("P055"))
+		assert.truthy(BossMultiStageRules.isPhase4CPattern("P046"))
+		assert.truthy(BossMultiStageRules.isPhase4CPattern("P059"))
+		assert.truthy(BossMultiStageRules.isPhase4CPattern("P044"))
+		assert.truthy(BossMultiStageRules.isPhase4CPattern("P054"))
+		assert.falsy(BossMultiStageRules.isPhase4CPattern("P055"))
+		assert.falsy(BossMultiStageRules.isPhase4BPattern("P046"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P046"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P054"))
+		assert.truthy(BossMultiStageRules.isPhase4DPattern("P062"))
+		assert.truthy(BossMultiStageRules.isPhase4DPattern("P038"))
+		assert.truthy(BossMultiStageRules.isPhase4DPattern("P028"))
+		assert.truthy(BossMultiStageRules.isPhase4DPattern("P032"))
+		assert.truthy(BossMultiStageRules.isPhase4DPattern("P034"))
+		assert.truthy(BossMultiStageRules.isPhase4DPattern("P008"))
+		assert.truthy(BossMultiStageRules.isPhase4DPattern("P014"))
+		assert.falsy(BossMultiStageRules.isPhase4DPattern("P054"))
+		assert.falsy(BossMultiStageRules.isPhase4CPattern("P062"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P062"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P014"))
+		assert.truthy(BossMultiStageRules.isPhase5Pattern("P022"))
+		assert.truthy(BossMultiStageRules.isPhase5Pattern("P031"))
+		assert.truthy(BossMultiStageRules.isPhase5Pattern("P006"))
+		assert.truthy(BossMultiStageRules.isPhase5Pattern("P025"))
+		assert.truthy(BossMultiStageRules.isPhase5Pattern("P061"))
+		assert.truthy(BossMultiStageRules.isPhase5Pattern("P035"))
+		assert.falsy(BossMultiStageRules.isPhase5Pattern("P014"))
+		assert.falsy(BossMultiStageRules.isPhase4DPattern("P022"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P022"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P035"))
 	end)
 
 	t.test("computeMaxArenaReach uses SquareCourt diagonal plus eccentricity and margin", function()
@@ -677,6 +706,455 @@ return function(t: any)
 		local enraged = mustPlan("P055", { speedMult = 1.5 })
 		local gap = enraged.stages[2].stage.hitStartServerTime - enraged.stages[1].stage.hitStartServerTime
 		assert.truthy(gap >= 1.30 - 1e-9)
+	end)
+
+	t.test("P046 reflect window is a fixed 4.0s with grounded recovery after the shield", function()
+		local plan = mustPlan("P046")
+		assert.equal(#plan.stages, 1)
+		assert.equal(plan.stages[1].stage.geometry.shape, "Circle")
+		assert.equal(plan.stages[1].stage.geometry.radius, 16)
+		assert.equal(plan.stages[1].stage.defenseTag, "Gimmick")
+		assert.equal(plan.stages[1].damage, 0)
+		assert.equal(plan.castDamageState, "HyperArmor")
+		assert.equal(plan.activeDamageState, "Reflect")
+		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.near(plan.reflectWindowStartServerTime, 10.95, 1e-9)
+		assert.near(plan.reflectWindowEndServerTime - plan.reflectWindowStartServerTime, 4.0, 1e-9)
+		assert.equal(plan.reflectDamageRatio, 0.40)
+		assert.near(plan.recoveryEndServerTime, plan.reflectWindowEndServerTime + 2.00, 1e-9)
+		assert.truthy(plan.recoveryEndServerTime >= plan.reflectWindowEndServerTime + 1.30 - 1e-9)
+
+		local enraged = mustPlan("P046", { speedMult = 1.5 })
+		assert.near(enraged.reflectWindowEndServerTime - enraged.reflectWindowStartServerTime, 4.0, 1e-9)
+		assert.truthy(enraged.recoveryEndServerTime >= enraged.reflectWindowEndServerTime + 1.30 - 1e-9)
+	end)
+
+	t.test("P059 keeps a fixed 0.80s airborne invuln and 1.30s inner-donut-slam gaps", function()
+		local plan = mustPlan("P059")
+		assert.equal(#plan.stages, 3)
+		assert.equal(plan.stages[1].stage.geometry.shape, "Circle")
+		assert.equal(plan.stages[1].stage.geometry.radius, 18)
+		assert.equal(plan.stages[2].stage.geometry.shape, "Donut")
+		assert.equal(plan.stages[2].stage.geometry.innerRadius, 18.5)
+		assert.equal(plan.stages[2].stage.geometry.outerRadius, 38)
+		assert.equal(plan.stages[3].stage.geometry.shape, "Circle")
+		assert.equal(plan.stages[3].stage.geometry.radius, 22)
+		assert.near(plan.invulnWindowEndServerTime - plan.invulnWindowStartServerTime, 0.80, 1e-9)
+		assert.near(plan.stages[1].stage.hitStartServerTime, plan.invulnWindowEndServerTime + 0.15, 1e-9)
+		assert.equal(plan.castDamageState, "HyperArmor")
+		assert.equal(plan.activeDamageState, "HyperArmor")
+		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.near(plan.recoveryEndServerTime, plan.stages[3].stage.hitEndServerTime + 1.60, 1e-9)
+		for index = 2, 3 do
+			local gap = plan.stages[index].stage.hitStartServerTime - plan.stages[index - 1].stage.hitStartServerTime
+			assert.truthy(gap >= 1.30 - 1e-9)
+		end
+
+		local enraged = mustPlan("P059", { speedMult = 1.5 })
+		assert.near(enraged.invulnWindowEndServerTime - enraged.invulnWindowStartServerTime, 0.80, 1e-9)
+		for index = 2, 3 do
+			local gap = enraged.stages[index].stage.hitStartServerTime
+				- enraged.stages[index - 1].stage.hitStartServerTime
+			assert.truthy(gap >= 1.30 - 1e-9)
+		end
+	end)
+
+	t.test("P044 clone snipe keeps 0.80s post-lock grace and excludes imprisoned farthest targets", function()
+		local plan = mustPlan("P044", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			targetPositions = {
+				{ userId = 1, x = 4, z = 10 },
+				{ userId = 2, x = 40, z = 0 },
+			},
+		})
+		assert.equal(#plan.stages, 1)
+		assert.equal(plan.stages[1].stage.geometry.shape, "Line")
+		assert.equal(plan.stages[1].stage.geometry.length, 58)
+		assert.equal(plan.stages[1].stage.geometry.width, 10)
+		assert.equal(plan.stages[1].stage.originRef, "BossStart")
+		assert.near(plan.cloneOrigin.x, -18, 1e-9)
+		assert.near(plan.cloneOrigin.z, 0, 1e-9)
+		assert.equal(plan.stages[1].stage.originX, plan.cloneOrigin.x)
+		assert.equal(plan.stages[1].stage.originZ, plan.cloneOrigin.z)
+		assert.equal(plan.castDamageState, "HyperArmor")
+		assert.equal(plan.activeDamageState, "HyperArmor")
+		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		local grace = plan.stages[1].stage.hitStartServerTime - plan.stages[1].stage.lockAtServerTime
+		assert.truthy(grace >= 0.80 - 1e-9)
+		assert.near(plan.recoveryEndServerTime, plan.stages[1].stage.hitEndServerTime + 1.40, 1e-9)
+
+		local prison = {
+			prisonId = 1,
+			trappedUserId = 2,
+			x = 40,
+			z = 0,
+			radius = 9,
+			weakWallX = 31,
+			weakWallZ = 0,
+			hp = 80,
+			maxHp = 80,
+			broken = false,
+			detonateAt = 20,
+		}
+		local excluded = mustPlan("P044", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			activePrisons = { prison },
+			targetPositions = {
+				{ userId = 1, x = 4, z = 10 },
+				{ userId = 2, x = 40, z = 0 },
+			},
+		})
+		assert.truthy(plan.stages[1].stage.dirZ < 0.05)
+		assert.truthy(excluded.stages[1].stage.dirZ > 0.2)
+
+		local enraged = mustPlan("P044", { speedMult = 1.5, arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
+		local enragedGrace = enraged.stages[1].stage.hitStartServerTime - enraged.stages[1].stage.lockAtServerTime
+		assert.truthy(enragedGrace >= 0.80 - 1e-9)
+
+		local edge = mustPlan("P044", {
+			originX = 70,
+			originZ = 0,
+			dirX = 1,
+			dirZ = 0,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		local cloneDist = math.sqrt(edge.cloneOrigin.x * edge.cloneOrigin.x + edge.cloneOrigin.z * edge.cloneOrigin.z)
+		assert.truthy(cloneDist <= 75 - 8 + 1e-6)
+	end)
+
+	t.test("P054 traps one target, points the weak wall inward, and never compresses the 4.0s charge", function()
+		local solo = mustPlan("P054", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			mainTargetUserId = 1,
+			targetPositions = { { userId = 1, x = 20, z = 0 } },
+		})
+		assert.equal(#solo.stages, 1)
+		assert.equal(solo.stages[1].stage.originRef, "TargetPos")
+		assert.equal(solo.stages[1].stage.geometry.shape, "Circle")
+		assert.equal(solo.stages[1].stage.geometry.radius, 10)
+		assert.equal(solo.prisonSpawn.targetUserId, 1)
+		assert.near(solo.prisonSpawn.x, 20, 1e-9)
+		assert.near(solo.prisonSpawn.weakDirX, -1, 1e-9)
+		assert.near(solo.prisonSpawn.weakDirZ, 0, 1e-9)
+		assert.near(solo.prisonSpawn.detonateAt, 14, 1e-9)
+		assert.near(solo.stages[1].stage.hitStartServerTime, solo.prisonSpawn.detonateAt, 1e-9)
+		assert.near(solo.stages[1].stage.lockAtServerTime, 10.20, 1e-9)
+		assert.equal(solo.castDamageState, "SuperArmorHard")
+		assert.equal(solo.activeDamageState, "SuperArmorHard")
+		assert.equal(solo.recoveryDamageState, "Vulnerable")
+		assert.near(solo.prisonSpawn.wallHp, 400, 1e-9)
+		assert.near(solo.recoveryEndServerTime, solo.stages[1].stage.hitEndServerTime + 1.50, 1e-9)
+
+		local party = mustPlan("P054", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			mainTargetUserId = 1,
+			targetPositions = {
+				{ userId = 1, x = 4, z = 0 },
+				{ userId = 2, x = 0, z = 18 },
+			},
+		})
+		assert.equal(party.prisonSpawn.targetUserId, 2)
+
+		local enraged = mustPlan("P054", {
+			speedMult = 1.5,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			targetPositions = { { userId = 1, x = 20, z = 0 } },
+		})
+		assert.near(enraged.prisonSpawn.detonateAt, 14, 1e-9)
+		assert.near(enraged.stages[1].stage.hitStartServerTime, 14, 1e-9)
+
+		local empty = mustPlan("P054", { arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
+		assert.equal(empty.prisonSpawn.targetUserId, 0)
+		assert.near(empty.prisonSpawn.x, 0, 1e-9)
+		assert.near(empty.prisonSpawn.z, 14, 1e-9)
+	end)
+
+	t.test("Phase 4D plans cover V-wedge, chain, boomerang, spear, gaze, and safe dome", function()
+		local rhino = mustPlan("P062", {
+			originX = 70,
+			originZ = 0,
+			dirX = 1,
+			dirZ = 0,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(#rhino.stages, 2)
+		assert.equal(rhino.stages[1].stage.geometry.shape, "Line")
+		assert.equal(rhino.stages[1].stage.geometry.length, 34)
+		assert.equal(rhino.stages[1].stage.geometry.width, 12)
+		assert.equal(rhino.stages[2].stage.geometry.shape, "Pizza")
+		assert.equal(rhino.stages[2].stage.geometry.sliceCount, 6)
+		assert.equal(rhino.stages[2].stage.geometry.radius, 40)
+		assert.falsy(rhino.stages[2].stage.geometry.activeMask[1])
+		assert.truthy(rhino.stages[2].stage.geometry.activeMask[2])
+		assert.truthy(rhino.stages[2].stage.dirX < 0)
+		assert.equal(rhino.castDamageState, "HyperArmor")
+		assert.equal(rhino.activeDamageState, "HyperArmor")
+		local enragedRhino = mustPlan("P062", {
+			speedMult = 1.5,
+			originX = 70,
+			dirX = 1,
+			dirZ = 0,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.truthy(
+			enragedRhino.stages[2].stage.hitStartServerTime - enragedRhino.stages[1].stage.hitStartServerTime
+				>= 1.30 - 1e-9
+		)
+
+		local sweep = mustPlan("P038", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(#sweep.stages, 2)
+		assert.equal(sweep.stages[1].stage.geometry.shape, "Cone")
+		assert.equal(sweep.stages[1].stage.geometry.radius, 46)
+		assert.equal(sweep.stages[1].stage.geometry.halfAngleDeg, 45)
+		assert.near(sweep.stages[2].stage.dirX, 0, 1e-9)
+		assert.near(sweep.stages[2].stage.dirZ, -1, 1e-9)
+		assert.truthy(sweep.safeDomeSpawn ~= nil)
+		assert.equal(sweep.safeDomeSpawn.radius, 12)
+		assert.near(sweep.safeDomeSpawn.expiresAt, 14.4, 1e-9)
+		assert.equal(sweep.activeDamageState, "SuperArmorHard")
+		local enragedSweep = mustPlan("P038", { speedMult = 1.5, arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 })
+		assert.truthy(
+			enragedSweep.stages[2].stage.hitStartServerTime - enragedSweep.stages[1].stage.hitStartServerTime
+				>= 1.30 - 1e-9
+		)
+
+		local chain = mustPlan("P028", {
+			targetPositions = {
+				{ userId = 3, x = 4, z = 0 },
+				{ userId = 1, x = 8, z = 0 },
+				{ userId = 2, x = 12, z = 0 },
+			},
+		})
+		assert.equal(chain.stages[1].damage, 0)
+		assert.equal(chain.stages[1].stage.defenseTag, "Gimmick")
+		assert.equal(chain.stages[1].stage.geometry.radius, 16)
+		assert.equal(chain.chainTetherSpawn.userIds[1], 1)
+		assert.equal(chain.chainTetherSpawn.userIds[2], 2)
+		assert.equal(#chain.chainTetherSpawn.userIds, 2)
+		assert.near(chain.chainTetherSpawn.expiresAt, 14.5, 1e-9)
+		local enragedChain = mustPlan("P028", { speedMult = 1.5, targetPositions = { { userId = 1, x = 0, z = 0 } } })
+		assert.near(enragedChain.chainTetherSpawn.expiresAt, 14.5, 1e-9)
+		assert.equal(#enragedChain.chainTetherSpawn.userIds, 1)
+
+		local boom = mustPlan("P032")
+		assert.equal(#boom.stages, 6)
+		assert.equal(boom.stages[1].dedupeGroup, "P032_Out")
+		assert.equal(boom.stages[4].dedupeGroup, "P032_Ret")
+		assert.equal(boom.activeDamageState, "Vulnerable")
+		assert.near(boom.stages[4].stage.hitStartServerTime - boom.stages[1].stage.hitStartServerTime, 2.0, 1e-9)
+		local enragedBoom = mustPlan("P032", { speedMult = 1.5 })
+		assert.near(
+			enragedBoom.stages[4].stage.hitStartServerTime - enragedBoom.stages[1].stage.hitStartServerTime,
+			2.0,
+			1e-9
+		)
+
+		local spear = mustPlan("P034", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			targetPositions = {
+				{ userId = 1, x = 0, z = 0 },
+				{ userId = 2, x = 4, z = 0 },
+				{ userId = 3, x = 8, z = 0 },
+			},
+		})
+		assert.equal(spear.spearBarrierSpawn.hitsRequired, 18)
+		assert.near(spear.spearBarrierSpawn.expiresAt, 16, 1e-9)
+		assert.equal(spear.stages[1].stage.originRef, "ArenaCenter")
+		assert.equal(spear.activeDamageState, "Invulnerable")
+		assert.near(spear.invulnWindowEndServerTime, 16, 1e-9)
+		local soloSpear = mustPlan("P034", { targetPositions = { { userId = 1, x = 0, z = 0 } } })
+		assert.equal(soloSpear.spearBarrierSpawn.hitsRequired, 6)
+		local enragedSpear = mustPlan("P034", { speedMult = 1.5, targetPositions = { { userId = 1, x = 0, z = 0 } } })
+		assert.near(enragedSpear.spearBarrierSpawn.expiresAt, 16, 1e-9)
+
+		local gaze = mustPlan("P008")
+		assert.equal(gaze.gazeCheck.mode, "LookAway")
+		assert.near(gaze.gazeCheck.checkAtServerTime, 12, 1e-9)
+		assert.equal(gaze.stages[1].stage.defenseTag, "Gimmick")
+		local lookAt = mustPlan("P008", { gazeMode = "LookAt", speedMult = 1.5 })
+		assert.equal(lookAt.gazeCheck.mode, "LookAt")
+		assert.near(lookAt.gazeCheck.checkAtServerTime, 12, 1e-9)
+
+		local dome = mustPlan("P014", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(dome.safeDomeSpawn.radius, 12)
+		assert.near(dome.stages[1].stage.hitStartServerTime, 14.5, 1e-9)
+		assert.equal(dome.stages[1].stage.originRef, "ArenaCenter")
+		assert.equal(dome.activeDamageState, "Invulnerable")
+		local enragedDome = mustPlan("P014", { speedMult = 1.5, arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 })
+		assert.near(enragedDome.stages[1].stage.hitStartServerTime, 14.5, 1e-9)
+		assert.near(enragedDome.invulnWindowEndServerTime, 14.5, 1e-9)
+	end)
+
+	t.test("Phase 5 plans cover braziers, boomerangs, leap slam, shrink, clones, and climax", function()
+		local frost = mustPlan("P022", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(#frost.stages, 1)
+		assert.equal(frost.stages[1].stage.geometry.shape, "Circle")
+		assert.equal(frost.stages[1].stage.geometry.radius, 22)
+		assert.equal(frost.stages[1].stage.defenseTag, "Unblockable")
+		assert.equal(#frost.brazierSpawns, 3)
+		assert.equal(frost.brazierSpawns[1].radius, 12)
+		assert.truthy(frost.brazierSpawns[1].lit)
+		assert.equal(frost.castDamageState, "HyperArmor")
+		assert.equal(frost.activeDamageState, "HyperArmor")
+		assert.near(frost.stages[1].damage, 115, 1e-9)
+		local enragedFrost = mustPlan("P022", { speedMult = 1.5, arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 })
+		assert.equal(#enragedFrost.brazierSpawns, 3)
+
+		local partyBoom = mustPlan("P031", {
+			targetPositions = {
+				{ userId = 3, x = 4, z = 0 },
+				{ userId = 1, x = 8, z = 0 },
+				{ userId = 2, x = 12, z = 0 },
+			},
+		})
+		assert.equal(#partyBoom.crossBoomerangSpawns, 2)
+		assert.equal(partyBoom.crossBoomerangSpawns[1].targetUserId, 1)
+		assert.equal(partyBoom.crossBoomerangSpawns[2].targetUserId, 2)
+		assert.near(partyBoom.crossBoomerangSpawns[1].expiresAt, 18, 1e-9)
+		assert.equal(partyBoom.stages[1].stage.geometry.radius, 14)
+		assert.near(partyBoom.stages[1].damage, 90, 1e-9)
+		local soloBoom = mustPlan("P031", {
+			targetPositions = { { userId = 7, x = 6, z = 0 } },
+		})
+		assert.equal(#soloBoom.crossBoomerangSpawns, 1)
+		assert.equal(soloBoom.crossBoomerangSpawns[1].targetUserId, 7)
+
+		local leap = mustPlan("P006", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(#leap.stages, 2)
+		assert.equal(leap.stages[1].stage.defenseTag, "Blockable")
+		assert.equal(leap.stages[1].stage.geometry.shape, "Circle")
+		assert.equal(leap.stages[1].stage.geometry.radius, 22)
+		assert.equal(leap.stages[2].stage.defenseTag, "Jump")
+		assert.equal(leap.stages[2].stage.geometry.shape, "ExpandingJumpRing")
+		assert.equal(leap.stages[2].stage.geometry.radius, 5)
+		assert.near(leap.invulnWindowEndServerTime - leap.invulnWindowStartServerTime, 0.70, 1e-9)
+		assert.near(leap.stages[1].stage.hitStartServerTime, leap.invulnWindowEndServerTime + 0.20, 1e-9)
+		assert.near(leap.stages[2].stage.hitStartServerTime - leap.stages[1].stage.hitStartServerTime, 1.35, 1e-9)
+		assert.equal(leap.stages[2].spawnsHazardSpec.ringSpeed, 32)
+		local enragedLeap = mustPlan("P006", { speedMult = 1.5, arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 })
+		assert.near(enragedLeap.invulnWindowEndServerTime - enragedLeap.invulnWindowStartServerTime, 0.70, 1e-9)
+		assert.truthy(
+			enragedLeap.stages[2].stage.hitStartServerTime - enragedLeap.stages[1].stage.hitStartServerTime
+				>= 1.35 - 1e-9
+		)
+
+		local shrink = mustPlan("P025", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(shrink.stages[1].stage.geometry.shape, "Donut")
+		assert.equal(shrink.stages[1].stage.geometry.innerRadius, 36)
+		assert.equal(shrink.stages[1].stage.originRef, "ArenaCenter")
+		assert.near(shrink.frostShrinkStartServerTime, 11.4, 1e-9)
+		assert.equal(shrink.castDamageState, "SuperArmorHard")
+		assert.equal(shrink.activeDamageState, "SuperArmorHard")
+		local enragedShrink =
+			mustPlan("P025", { speedMult = 1.5, arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 })
+		assert.near(enragedShrink.frostShrinkStartServerTime, 11.4, 1e-9)
+		assert.near(enragedShrink.stages[1].stage.hitStartServerTime, 11.8, 1e-9)
+
+		local clones = mustPlan("P061", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(clones.p061CloneCount, 3)
+		assert.equal(#clones.stages, 3)
+		assert.equal(clones.stages[1].stage.originRef, "ArenaCenter")
+		assert.equal(clones.stages[3].impactType, "Knockdown")
+		assert.truthy(clones.movingSafeRing ~= nil)
+		assert.equal(clones.movingSafeRing.ringRadius, 13)
+		assert.near(clones.movingSafeRing.expiresAt, 15.8, 1e-9)
+		assert.equal(clones.castDamageState, "SuperArmorHard")
+		assert.equal(clones.activeDamageState, "HyperArmor")
+		for index = 2, 3 do
+			local gap = clones.stages[index].stage.hitStartServerTime
+				- clones.stages[index - 1].stage.hitStartServerTime
+			assert.truthy(gap >= 1.30 - 1e-9)
+		end
+		local tailBroken = mustPlan("P061", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			brokenParts = { Tail = true },
+		})
+		assert.equal(tailBroken.p061CloneCount, 1)
+		assert.equal(#tailBroken.stages, 1)
+		assert.equal(tailBroken.stages[1].impactType, "Knockdown")
+		local enragedClones = mustPlan("P061", {
+			speedMult = 1.5,
+			arenaRadius = 75,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+		})
+		assert.equal(#enragedClones.stages, 3)
+		assert.truthy(
+			enragedClones.stages[2].stage.hitStartServerTime - enragedClones.stages[1].stage.hitStartServerTime
+				>= 1.30 - 1e-9
+		)
+
+		local climax = mustPlan("P035", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(#climax.stages, 2)
+		assert.equal(climax.stages[1].stage.geometry.shape, "Line")
+		assert.equal(climax.stages[1].stage.geometry.length, 68)
+		assert.equal(climax.stages[1].stage.geometry.width, 12)
+		assert.equal(climax.stages[2].stage.geometry.shape, "ExpandingJumpRing")
+		assert.equal(climax.stages[2].stage.defenseTag, "Jump")
+		assert.equal(climax.stages[2].spawnsHazardSpec.ringSpeed, 32)
+		assert.truthy(
+			climax.stages[2].stage.hitStartServerTime - climax.stages[1].stage.hitStartServerTime >= 1.30 - 1e-9
+		)
+		assert.equal(climax.recoveryDamageState, "GroggyExpose")
+		assert.equal(climax.postLandingGroggyDurationSec, 3.0)
+		assert.near(climax.postLandingGroggyStartServerTime, climax.stages[2].stage.hitEndServerTime + 0.85, 1e-9)
+		assert.near(climax.recoveryEndServerTime, climax.postLandingGroggyStartServerTime + 3.0, 1e-9)
+		local enragedClimax =
+			mustPlan("P035", { speedMult = 1.5, arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 })
+		assert.truthy(
+			enragedClimax.stages[2].stage.hitStartServerTime - enragedClimax.stages[1].stage.hitStartServerTime
+				>= 1.30 - 1e-9
+		)
+		assert.equal(enragedClimax.postLandingGroggyDurationSec, 3.0)
+		assert.equal(enragedClimax.recoveryDamageState, "GroggyExpose")
 	end)
 
 	t.test("rules module stays pure Luau with strict mode and dual-imports siblings", function()

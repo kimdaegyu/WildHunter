@@ -2,11 +2,13 @@
 -- 60FPS 4-layer boss ground telegraphs. The server owns hit judgment; this only draws its packets.
 -- L1 Neon rim, L2 footprint + shape markers, L3 countdown fill + peak flash, L4 detonation burst.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
+local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local BossPatternStageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRules)
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
@@ -20,11 +22,14 @@ local BossTelegraphController = {}
 local FOLDER_NAME = "WildHunterBossTelegraphs"
 local RIM_TRANSPARENCY = 0.12
 local RIM_WIDTH = 0.35
-local BACKING_WIDTH = 0.75
-local FOOTPRINT_TRANSPARENCY = 0.62
-local FILL_TRANSPARENCY = 0.42
+local BACKING_WIDTH = 0.95
+local FOOTPRINT_TRANSPARENCY = 0.48
+local FILL_TRANSPARENCY = 0.32
 local MARKER_TRANSPARENCY = 0.18
 local PEAK_LEAD_SEC = 0.2
+local PEAK_RIM_SCALE = 1.6
+local MAX_BURST_POOL = 64
+local FAR_AWAY = CFrame.new(0, -10000, 0)
 local PEAK_DEDUPE_SEC = 0.08
 local EXPIRY_GRACE_SEC = 0.75
 local BURST_SEC = 0.35
@@ -52,11 +57,32 @@ local HEAVY_PATTERNS: { [string]: boolean } = {
 	P030 = true,
 	P042 = true,
 	P051 = true,
+	P056 = true,
+	P048 = true,
+	P058 = true,
+	P055 = true,
+	P046 = true,
+	P059 = true,
+	P044 = true,
+	P054 = true,
+	P062 = true,
+	P038 = true,
+	P028 = true,
+	P032 = true,
+	P034 = true,
+	P008 = true,
+	P014 = true,
+	P022 = true,
+	P031 = true,
+	P006 = true,
+	P025 = true,
+	P061 = true,
+	P035 = true,
 }
 local THICKNESS = EnvironmentRules.DUNGEON_FLOOR_LAYERS.telegraphBaseThickness
 
 local WHITE = Color3.fromRGB(255, 255, 255)
-local BACKING_COLOR = Color3.fromRGB(17, 24, 39)
+local BACKING_COLOR = Color3.fromRGB(10, 15, 28)
 
 type Palette = { base: Color3, accent: Color3 }
 
@@ -164,12 +190,14 @@ type Record = {
 	invertedDanger: InvertedDanger?,
 }
 
-type BurstPart = { part: BasePart, origin: CFrame, velocity: Vector3, transparency: number }
-type Burst = { key: string, folder: Folder, parts: { BurstPart }, age: number }
+type BurstPart = { part: BasePart, origin: CFrame, velocity: Vector3, transparency: number, pooled: boolean }
+type Burst = { key: string, extras: { BasePart }, parts: { BurstPart }, age: number }
 
 local records: { [string]: Record } = {}
 local closed: { [string]: boolean } = {}
 local bursts: { Burst } = {}
+local burstPillarPool: { Part } = {}
+local burstSparkPool: { Part } = {}
 local connections: { RBXScriptConnection } = {}
 local rootFolder: Folder? = nil
 local instanceId: string? = nil
@@ -181,6 +209,26 @@ local lastEyeLockCast: string? = nil
 local eyeLockSeq = 0
 local groggyBreakSeq = 0
 local cleanseSeq = 0
+local coverWarnSeq = 0
+local pillarSmashSeq = 0
+local reflectWarnSeq = 0
+local prisonTrapSeq = 0
+local cloneSnipeSeq = 0
+local chainSeparateSeq = 0
+local chainStayCloseSeq = 0
+local breakSpearSeq = 0
+local gazeLookAwaySeq = 0
+local gazeLookAtSeq = 0
+local enterSafeDomeSeq = 0
+local warmthBrazierSeq = 0
+local crossBoomerangSeq = 0
+local frostPausedSeq = 0
+local arcticShrinkSeq = 0
+local movingSafeRingSeq = 0
+local climaxComboSeq = 0
+local frozenSeq = 0
+local trackedClones: { [Model]: { animMode: string } } = {}
+local trackedMovingRings: { [Model]: boolean } = {}
 local initialized = false
 local generation = 0
 
@@ -535,13 +583,85 @@ local function destroyRecord(key: string)
 	end
 end
 
+local function makeBurstPoolPart(): Part
+	local part = Instance.new("Part")
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Material = Enum.Material.Neon
+	return part
+end
+
+local function takeBurstPart(pool: { Part }): Part
+	local part = table.remove(pool)
+	if part ~= nil then
+		return part
+	end
+	return makeBurstPoolPart()
+end
+
+local function releaseBurstPart(pool: { Part }, part: Part)
+	part.Parent = nil
+	part.CFrame = FAR_AWAY
+	part.Transparency = 1
+	part.Shape = Enum.PartType.Block
+	if #pool < MAX_BURST_POOL then
+		table.insert(pool, part)
+	else
+		part:Destroy()
+	end
+end
+
+local function pulseRimBar(part: BasePart)
+	part.Color = WHITE
+	part.Transparency = 0
+	local size = part.Size
+	part.Size = Vector3.new(size.X * PEAK_RIM_SCALE, size.Y, size.Z)
+end
+
+local function pulseRimParts(parts: { BasePart })
+	for _, part in parts do
+		pulseRimBar(part)
+	end
+end
+
+local function releaseBurst(burst: Burst)
+	for _, entry in burst.parts do
+		if entry.pooled and entry.part:IsA("Part") then
+			if entry.part.Shape == Enum.PartType.Cylinder then
+				releaseBurstPart(burstPillarPool, entry.part)
+			else
+				releaseBurstPart(burstSparkPool, entry.part)
+			end
+		end
+	end
+	for _, extra in burst.extras do
+		extra:Destroy()
+	end
+	table.clear(burst.parts)
+	table.clear(burst.extras)
+end
+
 local function destroyBursts(key: string?)
 	for index = #bursts, 1, -1 do
 		if key == nil or bursts[index].key == key then
-			bursts[index].folder:Destroy()
+			releaseBurst(bursts[index])
 			table.remove(bursts, index)
 		end
 	end
+end
+
+local function destroyBurstPools()
+	for _, part in burstPillarPool do
+		part:Destroy()
+	end
+	for _, part in burstSparkPool do
+		part:Destroy()
+	end
+	table.clear(burstPillarPool)
+	table.clear(burstSparkPool)
 end
 
 local function clearAll()
@@ -609,8 +729,12 @@ local function updateSweep(record: Record, sweep: Sweep, now: number)
 			record.originX + bx,
 			record.originZ + bz,
 			rimY,
-			RIM_WIDTH
+			if record.flashed then RIM_WIDTH * PEAK_RIM_SCALE else RIM_WIDTH
 		)
+		if record.flashed then
+			part.Color = WHITE
+			part.Transparency = 0
+		end
 	end
 	local markerY = surfaceY(record.floorY, 0.22, 0.04)
 	for index, part in sweep.markerBars do
@@ -873,8 +997,12 @@ local function updateRotateSweep(record: Record, rot: RotateSweep, now: number)
 				record.originX + sx * rot.radius,
 				record.originZ + sz * rot.radius,
 				rimY,
-				RIM_WIDTH * 1.4
+				if record.flashed then RIM_WIDTH * 1.4 * PEAK_RIM_SCALE else RIM_WIDTH * 1.4
 			)
+			if record.flashed then
+				bar.Color = WHITE
+				bar.Transparency = 0
+			end
 		end
 	end
 end
@@ -1182,14 +1310,28 @@ end
 local function spawnBurst(record: Record)
 	record.burst = true
 	local reduced = ClientSettingsStore.get().reducedVfx == true
-	local folder = Instance.new("Folder")
-	folder.Name = record.key .. "_Burst"
+	local root = ensureRoot()
+	local extras: { BasePart } = {}
 	local parts: { BurstPart } = {}
-	local function add(part: BasePart, velocity: Vector3)
-		table.insert(
-			parts,
-			{ part = part, origin = part.CFrame, velocity = velocity, transparency = part.Transparency }
-		)
+	local function add(part: BasePart, velocity: Vector3, pooled: boolean)
+		table.insert(parts, {
+			part = part,
+			origin = part.CFrame,
+			velocity = velocity,
+			transparency = part.Transparency,
+			pooled = pooled,
+		})
+	end
+	local function takePillar(color: Color3, transparency: number, height: number, diameter: number, cf: CFrame): Part
+		local pillar = takeBurstPart(burstPillarPool)
+		pillar.Color = color
+		pillar.Material = Enum.Material.Neon
+		pillar.Transparency = transparency
+		pillar.Shape = Enum.PartType.Cylinder
+		pillar.Size = Vector3.new(height, diameter, diameter)
+		pillar.CFrame = cf
+		pillar.Parent = root
+		return pillar
 	end
 	local inverted = record.invertedDanger
 	if inverted ~= nil then
@@ -1198,8 +1340,9 @@ local function spawnBurst(record: Record)
 		for _, rimPart in inverted.outerRim do
 			local ghost = rimPart:Clone()
 			ghost.Color = dangerPalette.accent
-			ghost.Parent = folder
-			add(ghost, Vector3.new(0, 10, 0))
+			ghost.Parent = root
+			table.insert(extras, ghost)
+			add(ghost, Vector3.new(0, 10, 0), false)
 		end
 		local pillarCount = if reduced then math.floor(INVERTED_BURST_PILLARS * 0.5) else INVERTED_BURST_PILLARS
 		local height = if reduced then PILLAR_HEIGHT * 0.6 else PILLAR_HEIGHT * 1.25
@@ -1219,23 +1362,24 @@ local function spawnBurst(record: Record)
 			local dist = math.min(maxR - 4, inverted.safeR + (maxR - inverted.safeR) * 0.55)
 			local px = record.originX + ux * dist
 			local pz = record.originZ + uz * dist
-			local pillar = makePart(folder, dangerPalette.accent, Enum.Material.Neon, 0.25)
-			if pillar:IsA("Part") then
-				pillar.Shape = Enum.PartType.Cylinder
-			end
-			pillar.Size = Vector3.new(height, 4.2, 4.2)
-			pillar.CFrame = CFrame.new(px, record.floorY + height * 0.5, pz) * CFrame.Angles(0, 0, math.pi * 0.5)
-			add(pillar, Vector3.new(0, 6, 0))
+			local pillar = takePillar(
+				dangerPalette.accent,
+				0.25,
+				height,
+				4.2,
+				CFrame.new(px, record.floorY + height * 0.5, pz) * CFrame.Angles(0, 0, math.pi * 0.5)
+			)
+			add(pillar, Vector3.new(0, 6, 0), true)
 		end
-		folder.Parent = ensureRoot()
-		table.insert(bursts, { key = record.key, folder = folder, parts = parts, age = 0 })
+		table.insert(bursts, { key = record.key, extras = extras, parts = parts, age = 0 })
 		return
 	end
 	for _, rimPart in record.rim do
 		local ghost = rimPart:Clone()
 		ghost.Color = record.palette.accent
-		ghost.Parent = folder
-		add(ghost, Vector3.new(0, 7, 0))
+		ghost.Parent = root
+		table.insert(extras, ghost)
+		add(ghost, Vector3.new(0, 7, 0), false)
 	end
 	local x, z = record.originX, record.originZ
 	local first = record.pieces[1]
@@ -1250,24 +1394,29 @@ local function spawnBurst(record: Record)
 		z += first.dirZ * reach
 	end
 	local height = if reduced then PILLAR_HEIGHT * 0.5 else PILLAR_HEIGHT
-	local pillar = makePart(folder, record.palette.accent, Enum.Material.Neon, 0.35)
-	if pillar:IsA("Part") then
-		pillar.Shape = Enum.PartType.Cylinder
-	end
-	pillar.Size = Vector3.new(height, 2.2, 2.2)
-	pillar.CFrame = CFrame.new(x, record.floorY + height * 0.5, z) * CFrame.Angles(0, 0, math.pi * 0.5)
-	add(pillar, Vector3.zero)
+	local pillar = takePillar(
+		record.palette.accent,
+		0.35,
+		height,
+		2.2,
+		CFrame.new(x, record.floorY + height * 0.5, z) * CFrame.Angles(0, 0, math.pi * 0.5)
+	)
+	add(pillar, Vector3.zero, true)
 	if not reduced then
 		for index = 1, SPARK_COUNT do
 			local angle = (index / SPARK_COUNT) * math.pi * 2
-			local spark = makePart(folder, WHITE, Enum.Material.Neon, 0.1)
+			local spark = takeBurstPart(burstSparkPool)
+			spark.Color = WHITE
+			spark.Material = Enum.Material.Neon
+			spark.Transparency = 0.1
+			spark.Shape = Enum.PartType.Block
 			spark.Size = Vector3.new(0.45, 0.45, 0.45)
 			spark.CFrame = CFrame.new(x, record.floorY + 0.6, z)
-			add(spark, Vector3.new(math.cos(angle) * 16, 14 + (index % 3) * 4, math.sin(angle) * 16))
+			spark.Parent = root
+			add(spark, Vector3.new(math.cos(angle) * 16, 14 + (index % 3) * 4, math.sin(angle) * 16), true)
 		end
 	end
-	folder.Parent = ensureRoot()
-	table.insert(bursts, { key = record.key, folder = folder, parts = parts, age = 0 })
+	table.insert(bursts, { key = record.key, extras = extras, parts = parts, age = 0 })
 end
 
 local function onRender(dt: number)
@@ -1308,15 +1457,15 @@ local function onRender(dt: number)
 		end
 		if not record.flashed and now >= record.hitStartServerTime - PEAK_LEAD_SEC then
 			record.flashed = true
-			for _, part in record.rim do
-				part.Color = WHITE
-				part.Transparency = 0
+			pulseRimParts(record.rim)
+			if record.sweep ~= nil then
+				pulseRimParts(record.sweep.rimBars)
+			end
+			if record.rotateSweep ~= nil then
+				pulseRimParts(record.rotateSweep.edgeBars)
 			end
 			if record.invertedDanger ~= nil then
-				for _, part in record.invertedDanger.outerRim do
-					part.Color = WHITE
-					part.Transparency = 0
-				end
+				pulseRimParts(record.invertedDanger.outerRim)
 			end
 			-- Late joiners get the visual state without a stale sound.
 			if now < record.hitStartServerTime then
@@ -1332,7 +1481,7 @@ local function onRender(dt: number)
 		burst.age += dt
 		local alpha = burst.age / BURST_SEC
 		if alpha >= 1 then
-			burst.folder:Destroy()
+			releaseBurst(burst)
 			table.remove(bursts, index)
 			continue
 		end
@@ -1344,6 +1493,129 @@ local function onRender(dt: number)
 			end
 			entry.part.CFrame = entry.origin + offset
 			entry.part.Transparency = entry.transparency + (1 - entry.transparency) * alpha
+		end
+	end
+
+	-- 60 FPS client-side clone dash interpolation + charge/run animation (zero server PivotTo traffic).
+	for cloneModel, state in trackedClones do
+		if cloneModel.Parent == nil or cloneModel.PrimaryPart == nil then
+			AnimationDriver.cleanup(cloneModel)
+			trackedClones[cloneModel] = nil
+			continue
+		end
+		local sx = cloneModel:GetAttribute("CloneStartX")
+		local sz = cloneModel:GetAttribute("CloneStartZ")
+		local dx = cloneModel:GetAttribute("CloneDirX")
+		local dz = cloneModel:GetAttribute("CloneDirZ")
+		local pivotY = cloneModel:GetAttribute("ClonePivotY")
+		local length = cloneModel:GetAttribute("CloneDashLength")
+		if not isFinite(sx) or not isFinite(sz) or not isFinite(dx) or not isFinite(dz) or not isFinite(pivotY) then
+			continue
+		end
+		local dirLen = math.sqrt((dx :: number) * (dx :: number) + (dz :: number) * (dz :: number))
+		local ndx = if dirLen > 1e-4 then (dx :: number) / dirLen else 0
+		local ndz = if dirLen > 1e-4 then (dz :: number) / dirLen else 1
+		local dashStart = cloneModel:GetAttribute("CloneDashStartAt")
+		local dashEnd = cloneModel:GetAttribute("CloneDashEndAt")
+		if isFinite(dashStart) and now >= (dashStart :: number) then
+			local endAt = if isFinite(dashEnd) then dashEnd :: number else (dashStart :: number) + 0.55
+			local duration = math.max(0.22, endAt - (dashStart :: number))
+			local rawAlpha = math.clamp((now - (dashStart :: number)) / duration, 0, 1)
+			-- EaseOutQuad for snappy launch and smooth deceleration into the slash finish.
+			local eased = 1 - (1 - rawAlpha) * (1 - rawAlpha)
+			local dashDist = if isFinite(length) then length :: number else 44
+			local curX = (sx :: number) + ndx * (dashDist * eased)
+			local curZ = (sz :: number) + ndz * (dashDist * eased)
+			local tilt = if rawAlpha < 0.92 then math.rad(-16) else 0
+			cloneModel:PivotTo(
+				CFrame.lookAt(
+					Vector3.new(curX, pivotY :: number, curZ),
+					Vector3.new(curX + ndx, pivotY :: number, curZ + ndz)
+				) * CFrame.Angles(tilt, 0, 0)
+			)
+			if rawAlpha < 1 and state.animMode ~= "Dash" then
+				state.animMode = "Dash"
+				local played = AnimationDriver.playClip(cloneModel, "Boss_AshWyvern_LungingBite_01", {
+					looped = true,
+					speed = 2.0,
+					priority = Enum.AnimationPriority.Action,
+					fadeTime = 0.05,
+				})
+				if not played then
+					played = AnimationDriver.playClip(cloneModel, "Boss_AshWyvern_Walk", {
+						looped = true,
+						speed = 2.6,
+						priority = Enum.AnimationPriority.Action,
+						fadeTime = 0.05,
+					})
+				end
+				if not played then
+					AnimationDriver.playClip(cloneModel, "Boss_Pen_Walk", {
+						looped = true,
+						speed = 2.6,
+						priority = Enum.AnimationPriority.Action,
+						fadeTime = 0.05,
+					})
+				end
+			elseif rawAlpha >= 1 and state.animMode == "Dash" then
+				state.animMode = "Done"
+				AnimationDriver.stop(cloneModel, 0.08)
+			end
+		else
+			cloneModel:PivotTo(
+				CFrame.lookAt(
+					Vector3.new(sx :: number, pivotY :: number, sz :: number),
+					Vector3.new((sx :: number) + ndx, pivotY :: number, (sz :: number) + ndz)
+				)
+			)
+			if state.animMode == "None" then
+				state.animMode = "Idle"
+				if
+					not AnimationDriver.playClip(cloneModel, "Boss_AshWyvern_Idle", {
+						looped = true,
+						speed = 1.0,
+						priority = Enum.AnimationPriority.Idle,
+						fadeTime = 0.05,
+					})
+				then
+					AnimationDriver.playClip(cloneModel, "Boss_Pen_Idle", {
+						looped = true,
+						speed = 1.0,
+						priority = Enum.AnimationPriority.Idle,
+						fadeTime = 0.05,
+					})
+				end
+			end
+		end
+	end
+
+	-- 60 FPS client-side Moving Safe Ring smooth orbit (server still owns hit protection).
+	for ringModel in trackedMovingRings do
+		if ringModel.Parent == nil or ringModel.PrimaryPart == nil then
+			trackedMovingRings[ringModel] = nil
+			continue
+		end
+		local cx = ringModel:GetAttribute("RingCenterX")
+		local cz = ringModel:GetAttribute("RingCenterZ")
+		local orbitR = ringModel:GetAttribute("RingOrbitR")
+		local startAngle = ringModel:GetAttribute("RingStartAngle")
+		local angularSpeed = ringModel:GetAttribute("RingAngularSpeed")
+		local startTime = ringModel:GetAttribute("RingStartTime")
+		local floorY = ringModel:GetAttribute("RingFloorY")
+		if
+			isFinite(cx)
+			and isFinite(cz)
+			and isFinite(orbitR)
+			and isFinite(startAngle)
+			and isFinite(angularSpeed)
+			and isFinite(startTime)
+			and isFinite(floorY)
+		then
+			local elapsed = math.max(0, now - (startTime :: number))
+			local angle = (startAngle :: number) + (angularSpeed :: number) * elapsed
+			local rx = (cx :: number) + math.cos(angle) * (orbitR :: number)
+			local rz = (cz :: number) + math.sin(angle) * (orbitR :: number)
+			ringModel:PivotTo(CFrame.new(rx, (floorY :: number) + 0.30, rz) * CFrame.Angles(0, 0, math.rad(90)))
 		end
 	end
 end
@@ -1375,6 +1647,11 @@ local function onPacket(packet: any)
 		return
 	end
 	if packet.instanceId ~= instanceId then
+		for cloneModel in trackedClones do
+			AnimationDriver.cleanup(cloneModel)
+		end
+		table.clear(trackedClones)
+		table.clear(trackedMovingRings)
 		resetState()
 		instanceId = packet.instanceId
 		resetSeq = packet.resetSeq
@@ -1403,6 +1680,180 @@ local function onPacket(packet: any)
 		end
 		groggyBreakSeq += 1
 		Players.LocalPlayer:SetAttribute("BossGroggyBreakSeq", groggyBreakSeq)
+		return
+	end
+	if kind == "CoverWarning" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_CoverRock", CFrame.new(packet.originX, packet.floorY + 1.0, packet.originZ))
+		end
+		coverWarnSeq += 1
+		Players.LocalPlayer:SetAttribute("BossCoverWarnSeq", coverWarnSeq)
+		return
+	end
+	if kind == "PillarSmash" then
+		SoundManager.playCue("BossPartBreak")
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt(
+				"VFX_Boss_TrackingDumbbell",
+				CFrame.new(packet.originX, packet.floorY + 2.5, packet.originZ)
+			)
+		end
+		pillarSmashSeq += 1
+		Players.LocalPlayer:SetAttribute("BossPillarSmashSeq", pillarSmashSeq)
+		return
+	end
+	if kind == "ReflectWindow" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_StateReflect", CFrame.new(packet.originX, packet.floorY + 3.0, packet.originZ))
+		end
+		reflectWarnSeq += 1
+		Players.LocalPlayer:SetAttribute("BossReflectWarnSeq", reflectWarnSeq)
+		return
+	end
+	if kind == "InvulnWindow" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_StateInvuln", CFrame.new(packet.originX, packet.floorY + 3.5, packet.originZ))
+		end
+		return
+	end
+	if kind == "PrisonSpawn" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_PrisonWall", CFrame.new(packet.originX, packet.floorY + 2.0, packet.originZ))
+		end
+		prisonTrapSeq += 1
+		Players.LocalPlayer:SetAttribute("BossPrisonTrapSeq", prisonTrapSeq)
+		return
+	end
+	if kind == "CloneStrike" then
+		SoundManager.playCue("BossEyeLock")
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_CloneStrike", CFrame.new(packet.originX, packet.floorY + 2.0, packet.originZ))
+		end
+		cloneSnipeSeq += 1
+		Players.LocalPlayer:SetAttribute("BossCloneSnipeSeq", cloneSnipeSeq)
+		return
+	end
+	if kind == "ReflectHit" then
+		SoundManager.playCue("BossPartBreak")
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_StateReflect", CFrame.new(packet.originX, packet.floorY + 3.0, packet.originZ))
+		end
+		return
+	end
+	if kind == "ChainSpawn" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_ChainTether", CFrame.new(packet.originX, packet.floorY + 2.5, packet.originZ))
+		end
+		if packet.mode == "BossTether" then
+			chainStayCloseSeq += 1
+			Players.LocalPlayer:SetAttribute("BossChainStayCloseSeq", chainStayCloseSeq)
+		else
+			chainSeparateSeq += 1
+			Players.LocalPlayer:SetAttribute("BossChainSeparateSeq", chainSeparateSeq)
+		end
+		return
+	end
+	if kind == "SpearSpawn" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_SpearBarrier", CFrame.new(packet.originX, packet.floorY + 3.0, packet.originZ))
+		end
+		breakSpearSeq += 1
+		Players.LocalPlayer:SetAttribute("BossBreakSpearSeq", breakSpearSeq)
+		return
+	end
+	if kind == "GazeWarn" then
+		SoundManager.playCue("BossEyeLock")
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_GazeFlash", CFrame.new(packet.originX, packet.floorY + 4.0, packet.originZ))
+		end
+		if packet.mode == "LookAt" then
+			gazeLookAtSeq += 1
+			Players.LocalPlayer:SetAttribute("BossGazeLookAtSeq", gazeLookAtSeq)
+		else
+			gazeLookAwaySeq += 1
+			Players.LocalPlayer:SetAttribute("BossGazeLookAwaySeq", gazeLookAwaySeq)
+		end
+		return
+	end
+	if kind == "SafeDomeSpawn" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_SafeDome", CFrame.new(packet.originX, packet.floorY + 2.0, packet.originZ))
+		end
+		enterSafeDomeSeq += 1
+		Players.LocalPlayer:SetAttribute("BossEnterSafeDomeSeq", enterSafeDomeSeq)
+		return
+	end
+	if kind == "BrazierSpawn" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_BrazierWarmth", CFrame.new(packet.originX, packet.floorY + 2.0, packet.originZ))
+		end
+		warmthBrazierSeq += 1
+		Players.LocalPlayer:SetAttribute("BossWarmthBrazierSeq", warmthBrazierSeq)
+		return
+	end
+	if kind == "BoomerangSpawn" then
+		SoundManager.playCue("BossEyeLock")
+		crossBoomerangSeq += 1
+		Players.LocalPlayer:SetAttribute("BossCrossBoomerangSeq", crossBoomerangSeq)
+		return
+	end
+	if kind == "FrostPaused" then
+		SoundManager.playCue("BossPartBreak")
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_BrazierWarmth", CFrame.new(packet.originX, packet.floorY + 3.0, packet.originZ))
+		end
+		frostPausedSeq += 1
+		Players.LocalPlayer:SetAttribute("BossFrostPausedSeq", frostPausedSeq)
+		return
+	end
+	if kind == "FrostShrinkStart" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_FrostShrink", CFrame.new(packet.originX, packet.floorY + 2.5, packet.originZ))
+		end
+		arcticShrinkSeq += 1
+		Players.LocalPlayer:SetAttribute("BossArcticShrinkSeq", arcticShrinkSeq)
+		return
+	end
+	if kind == "MovingSafeRingSpawn" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt(
+				"VFX_Boss_MovingSafeRing",
+				CFrame.new(packet.originX, packet.floorY + 2.0, packet.originZ)
+			)
+		end
+		movingSafeRingSeq += 1
+		Players.LocalPlayer:SetAttribute("BossMovingSafeRingSeq", movingSafeRingSeq)
+		return
+	end
+	if kind == "ClimaxStart" then
+		SoundManager.playCue("BossEyeLock")
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_ClimaxBeam", CFrame.new(packet.originX, packet.floorY + 3.0, packet.originZ))
+		end
+		climaxComboSeq += 1
+		Players.LocalPlayer:SetAttribute("BossClimaxComboSeq", climaxComboSeq)
+		return
+	end
+	if kind == "PlayerFrozen" then
+		SoundManager.playCue("BossPartBreak")
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_FrostShrink", CFrame.new(packet.originX, packet.floorY + 2.5, packet.originZ))
+		end
+		frozenSeq += 1
+		Players.LocalPlayer:SetAttribute("BossFrozenSeq", frozenSeq)
+		return
+	end
+	if kind == "FrostShrinkTick" then
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_FrostShrink", CFrame.new(packet.originX, packet.floorY + 1.5, packet.originZ))
+		end
+		return
+	end
+	if kind == "CloneSlashFx" then
+		SoundManager.playCue("BossSwing")
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_CloneStrike", CFrame.new(packet.originX, packet.floorY + 2.5, packet.originZ))
+		end
 		return
 	end
 	if kind == "Cancel" then
@@ -1483,7 +1934,13 @@ function BossTelegraphController.destroy()
 		connection:Disconnect()
 	end
 	table.clear(connections)
+	for cloneModel in trackedClones do
+		AnimationDriver.cleanup(cloneModel)
+	end
+	table.clear(trackedClones)
+	table.clear(trackedMovingRings)
 	resetState()
+	destroyBurstPools()
 	if rootFolder ~= nil then
 		rootFolder:Destroy()
 		rootFolder = nil
@@ -1502,6 +1959,38 @@ function BossTelegraphController.init()
 	-- The server re-sends a live stage after respawn.
 	table.insert(connections, player.CharacterRemoving:Connect(clearAll))
 	table.insert(connections, RunService.RenderStepped:Connect(onRender))
+	local function registerClone(inst: Instance)
+		if inst:IsA("Model") and trackedClones[inst] == nil then
+			trackedClones[inst] = { animMode = "None" }
+		end
+	end
+	local function unregisterClone(inst: Instance)
+		if inst:IsA("Model") then
+			AnimationDriver.cleanup(inst)
+			trackedClones[inst] = nil
+		end
+	end
+	for _, inst in CollectionService:GetTagged("BossAnimatedClone") do
+		registerClone(inst)
+	end
+	table.insert(connections, CollectionService:GetInstanceAddedSignal("BossAnimatedClone"):Connect(registerClone))
+	table.insert(connections, CollectionService:GetInstanceRemovedSignal("BossAnimatedClone"):Connect(unregisterClone))
+
+	local function registerRing(inst: Instance)
+		if inst:IsA("Model") then
+			trackedMovingRings[inst] = true
+		end
+	end
+	local function unregisterRing(inst: Instance)
+		if inst:IsA("Model") then
+			trackedMovingRings[inst] = nil
+		end
+	end
+	for _, inst in CollectionService:GetTagged("BossMovingRing") do
+		registerRing(inst)
+	end
+	table.insert(connections, CollectionService:GetInstanceAddedSignal("BossMovingRing"):Connect(registerRing))
+	table.insert(connections, CollectionService:GetInstanceRemovedSignal("BossMovingRing"):Connect(unregisterRing))
 	task.spawn(function()
 		local folder = ReplicatedStorage:WaitForChild(RemoteNames.Folder, 30)
 		local remote = if folder ~= nil then folder:WaitForChild(RemoteNames.BossTelegraphEvent, 30) else nil

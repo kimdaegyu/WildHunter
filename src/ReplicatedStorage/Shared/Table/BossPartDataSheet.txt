@@ -13,3 +13,5 @@ Id,MonsterId,BreakPartId,HitZone,HitZoneMult,BreakThresholdRatio,BreakRewardItem
 12,111,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Round,#863827,#FFA83C,1
 13,112,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Straight,#A32528,#FF9335,1
 14,113,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Round,#E5F4FF,#FFFFFF,1
+15,114,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,Droop,#9CB4C9,#E8F4FF,1
+16,115,Tail,Normal,1.1,0.25,102,2,1.1,,,2.5,TailShackle,102:2-2:1.0,CurlUp,#F4D098,#FFF8E7,1

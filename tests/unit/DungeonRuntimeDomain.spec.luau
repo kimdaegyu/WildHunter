@@ -54,8 +54,160 @@ return function(t: any)
 	-- The sheet's B1 row is Solo. These cases exercise a shared room, so the fixture promotes that row.
 	data.floorsByNumber[1].entryMode = "Party"
 	data.floorList[1].entryMode = "Party"
-	-- These cases pin the single-hit FSM clock, so B1F borrows B6F's legacy moves instead of its Phase 2/3/4A casts.
-	data.bossPatternsByMonsterId[101] = data.bossPatternsByMonsterId[106]
+	-- These cases pin the single-hit FSM clock, so B1F uses the legacy 4-move fixture instead of Phase 2..5 casts.
+	data.bossPatternsByMonsterId[101] = DungeonTableLoader.build({
+		consts = readRows("ConstDataSheet.txt"),
+		dungeons = readRows("DungeonDataSheet.txt"),
+		monsters = readRows("MonsterDataSheet.txt"),
+		bossParts = readRows("BossPartDataSheet.txt"),
+		bossPatterns = {
+			{
+				Id = "53",
+				MonsterId = "101",
+				PatternCode = "ClawSwipe",
+				Weight = "35",
+				MinRange = "0",
+				MaxRange = "14",
+				TelegraphSec = "1",
+				HitStartSec = "1",
+				HitEndSec = "1.22",
+				RecoveryEndSec = "4",
+				DamageMult = "1.2",
+				TargetThreatWeight = "1.2",
+				TargetDistWeight = "1.5",
+				AnimClipName = "Boss_AshWyvern_ClawSwipe_01",
+				PatternCategory = "Melee",
+				MoveDist = "4",
+				MoveStartSec = "0.42",
+				MoveEndSec = "0.7",
+				TrackStopSec = "0.38",
+				TelegraphShape = "Cone",
+				HitboxRange = "14",
+				HitboxWidth = "110",
+				ImpactType = "Knockback",
+				KnockbackDist = "10",
+				LaunchHeight = "0",
+				DownDurationSec = "0",
+				HitstopSec = "0.04",
+				CameraShakePreset = "Medium",
+				CooldownSec = "0",
+				MinHpRatio = "0",
+				MaxHpRatio = "1",
+				EnrageWeightMult = "1",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+			{
+				Id = "54",
+				MonsterId = "101",
+				PatternCode = "TailSweep",
+				Weight = "30",
+				MinRange = "4",
+				MaxRange = "22",
+				TelegraphSec = "0.65",
+				HitStartSec = "0.65",
+				HitEndSec = "0.92",
+				RecoveryEndSec = "3",
+				DamageMult = "1.6",
+				TargetThreatWeight = "1.5",
+				TargetDistWeight = "1",
+				AnimClipName = "Boss_AshWyvern_TailSweep_01",
+				PatternCategory = "Melee",
+				MoveDist = "0",
+				MoveStartSec = "0.65",
+				MoveEndSec = "0.92",
+				TrackStopSec = "0.5",
+				TelegraphShape = "Cone",
+				HitboxRange = "22",
+				HitboxWidth = "180",
+				ImpactType = "Knockdown",
+				KnockbackDist = "16",
+				LaunchHeight = "0",
+				DownDurationSec = "1.2",
+				HitstopSec = "0.06",
+				CameraShakePreset = "Heavy",
+				CooldownSec = "4",
+				MinHpRatio = "0",
+				MaxHpRatio = "1",
+				EnrageWeightMult = "1.2",
+				RequiredUnbrokenPart = "Tail",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+			{
+				Id = "55",
+				MonsterId = "101",
+				PatternCode = "LungingBite",
+				Weight = "20",
+				MinRange = "12",
+				MaxRange = "36",
+				TelegraphSec = "0.75",
+				HitStartSec = "0.75",
+				HitEndSec = "1.05",
+				RecoveryEndSec = "2.5",
+				DamageMult = "1.9",
+				TargetThreatWeight = "1.8",
+				TargetDistWeight = "0.6",
+				AnimClipName = "Boss_AshWyvern_LungingBite_01",
+				PatternCategory = "Charge",
+				MoveDist = "28",
+				MoveStartSec = "0.6",
+				MoveEndSec = "1.05",
+				TrackStopSec = "0.5",
+				TelegraphShape = "Line",
+				HitboxRange = "34",
+				HitboxWidth = "12",
+				ImpactType = "Launch",
+				KnockbackDist = "22",
+				LaunchHeight = "10",
+				DownDurationSec = "1.4",
+				HitstopSec = "0.08",
+				CameraShakePreset = "Heavy",
+				CooldownSec = "6",
+				MinHpRatio = "0",
+				MaxHpRatio = "1",
+				EnrageWeightMult = "1.5",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+			{
+				Id = "56",
+				MonsterId = "101",
+				PatternCode = "AshRoarSlam",
+				Weight = "15",
+				MinRange = "0",
+				MaxRange = "26",
+				TelegraphSec = "0.9",
+				HitStartSec = "0.9",
+				HitEndSec = "1.25",
+				RecoveryEndSec = "2.1",
+				DamageMult = "2.4",
+				TargetThreatWeight = "2",
+				TargetDistWeight = "1",
+				AnimClipName = "Boss_AshWyvern_AshRoarSlam_01",
+				PatternCategory = "LeapSlam",
+				MoveDist = "14",
+				MoveStartSec = "0.55",
+				MoveEndSec = "0.95",
+				TrackStopSec = "0.6",
+				TelegraphShape = "Circle",
+				HitboxRange = "26",
+				HitboxWidth = "26",
+				ImpactType = "Launch",
+				KnockbackDist = "24",
+				LaunchHeight = "12",
+				DownDurationSec = "1.6",
+				HitstopSec = "0.09",
+				CameraShakePreset = "Ultra",
+				CooldownSec = "8",
+				MinHpRatio = "0",
+				MaxHpRatio = "0.85",
+				EnrageWeightMult = "1.8",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+		},
+	}).bossPatternsByMonsterId[101]
 
 	local function findEvent(events: { any }, kind: string): any
 		for _, event in events do
@@ -1199,5 +1351,38 @@ return function(t: any)
 		assert.equal(p047.patternCode, "P047")
 		assert.equal(p047.p047WaveCount, 3)
 		assert.equal(fired.floors[1].pendingP047WaveCount, nil)
+	end)
+
+	t.test("Phase 4C: B8F Tiger blocks back-to-back P046 -> P059 downtime and unlocks P059 after P065", function()
+		local rawData = loadData()
+		local world =
+			mustWorld(DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(rawData), rawData, 1, 8, 60, 0))
+		world = mustWorld(DungeonRuntimeDomain.enterBossZone(world, rawData, 1, 0))
+		world.floors[1].bossIntroFreezeUntil = nil
+		world.floors[1].session.bossEncounterActive = true
+		world.floors[1].session.barrierActive = true
+		world.floors[1].session.encounterParticipants[1] = true
+		world.floors[1].lastMajorPatternCode = "P046"
+		world.floors[1].lastPatternCode = "P046"
+		local _, events = DungeonRuntimeDomain.stepFloor(world, rawData, 1, 5, 0.05, {
+			{ userId = 1, distance = 20, alive = true },
+		}, function()
+			return 0.99
+		end)
+		local started = findEvent(events, "PatternStarted")
+		if started ~= nil then
+			assert.truthy(started.patternCode ~= "P059", "P059 must never follow P046 back-to-back")
+		end
+		-- After an intervening P065 basic cast (lastPatternCode = "P065", lastMajorPatternCode still "P046"),
+		-- P059 must unlock and fire normally instead of staying permanently blocked.
+		world.floors[1].lastPatternCode = "P065"
+		local _, afterBasicEvents = DungeonRuntimeDomain.stepFloor(world, rawData, 1, 6, 0.05, {
+			{ userId = 1, distance = 20, alive = true },
+		}, function()
+			return 0.99
+		end)
+		local unlocked = findEvent(afterBasicEvents, "PatternStarted")
+		assert.truthy(unlocked ~= nil)
+		assert.equal(unlocked.patternCode, "P059")
 	end)
 end

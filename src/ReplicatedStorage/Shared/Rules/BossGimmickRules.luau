@@ -1,6 +1,8 @@
 --!strict
--- Pure Phase 4A/4B gimmick state machines: P030 pizza groggy break, P051 cleanse flowers,
--- P056 cover-rock shadows, and P058 tracking dumbbells.
+-- Pure Phase 4A/4B/4C/4D/5 gimmick state machines: P030 pizza groggy break, P051 cleanse flowers,
+-- P056 cover-rock shadows, P058 tracking dumbbells, P046/P059 downtime guard, P054 stone prison,
+-- P062 safe V-angle, P028 chain tether, P034 spear barrier, P008 gaze check, P014 safe dome,
+-- P022 frostbite braziers, P031 cross boomerangs, P025 shrinking arena, and P061 moving safe ring.
 -- Zero Roblox engine globals.
 
 local loadModule = require :: any
@@ -35,6 +37,46 @@ BossGimmickRules.P058_WEAKEN_DURATION_SEC = 5.0
 BossGimmickRules.P058_WEAKEN_DAMAGE_MULT = 1.20
 BossGimmickRules.P055_WEAKENED_SPIN_DELAY_SEC = 1.80
 BossGimmickRules.PLAYER_WALK_SPEED = 16.0
+BossGimmickRules.P046_REFLECT_DURATION_SEC = 4.0
+BossGimmickRules.P046_REFLECT_DAMAGE_RATIO = 0.40
+BossGimmickRules.P059_AIRBORNE_DURATION_SEC = 0.80
+BossGimmickRules.P054_PRISON_RADIUS = 9.0
+BossGimmickRules.P054_CHARGE_DURATION_SEC = 4.0
+BossGimmickRules.P054_HEAD_BOW_DURATION_SEC = 2.6
+BossGimmickRules.P044_CLONE_LATERAL_OFFSET = 18.0
+BossGimmickRules.P028_DURATION_SEC = 4.5
+BossGimmickRules.P028_PLAYER_BREAK_DIST = 28.0
+BossGimmickRules.P028_BOSS_MAX_DIST = 16.0
+BossGimmickRules.P032_RETURN_DELAY_SEC = 2.0
+BossGimmickRules.P034_HITS_PER_PLAYER = 6
+BossGimmickRules.P034_DURATION_SEC = 6.0
+BossGimmickRules.P034_BREAK_STUN_SEC = 3.0
+BossGimmickRules.P008_GAZE_DOT_THRESHOLD = 0.25
+BossGimmickRules.P014_CHARGE_DURATION_SEC = 4.5
+BossGimmickRules.P014_DOME_RADIUS = 12.0
+BossGimmickRules.P062_V_PROBE_DIST = 24.0
+BossGimmickRules.P062_V_WALL_PAD = 10.0
+BossGimmickRules.P014_DOME_LATERAL_OFFSET = 18.0
+BossGimmickRules.P022_BRAZIER_COUNT = 3
+BossGimmickRules.P022_WARMTH_RADIUS = 12.0
+BossGimmickRules.P022_CHILL_RATE_PER_SEC = 10.0
+BossGimmickRules.P022_WARM_RATE_PER_SEC = 35.0
+BossGimmickRules.P022_FREEZE_THRESHOLD = 100.0
+BossGimmickRules.P031_BOOMERANG_SPEED = 14.0
+BossGimmickRules.P031_PAIR_COLLIDE_RADIUS = 6.0
+BossGimmickRules.P031_BOSS_COLLIDE_RADIUS = 9.0
+BossGimmickRules.P031_FROST_PAUSE_SEC = 5.0
+BossGimmickRules.P006_AIRBORNE_DURATION_SEC = 0.70
+BossGimmickRules.P006_POST_LAND_JUMP_DELAY_SEC = 1.35
+BossGimmickRules.P025_HP_THRESHOLD = 0.20
+BossGimmickRules.P025_MIN_SAFE_RADIUS = 36.0
+BossGimmickRules.P025_SHRINK_DURATION_SEC = 18.0
+BossGimmickRules.P061_SAFE_RING_RADIUS = 13.0
+BossGimmickRules.P061_SAFE_RING_SPEED = 10.0
+BossGimmickRules.P035_HP_THRESHOLD = 0.30
+BossGimmickRules.P035_CLIMAX_GROGGY_SEC = 3.0
+BossGimmickRules.MELEE_GIMMICK_HALF_ANGLE_DEG = 80.0
+BossGimmickRules.MELEE_GIMMICK_CLOSE_RADIUS = 4.5
 
 export type GroggyBreakState = {
 	castId: number,
@@ -123,6 +165,27 @@ export type DumbbellStepResult = {
 	hitEvents: { { userId: number, orbId: number, damage: number } },
 	pillarCollisions: { { orbId: number, pillarId: number, x: number, z: number } },
 	weakenDurationSec: number,
+}
+
+export type StonePrisonState = {
+	prisonId: number,
+	trappedUserId: number,
+	x: number,
+	z: number,
+	radius: number,
+	weakWallX: number,
+	weakWallZ: number,
+	hp: number,
+	maxHp: number,
+	broken: boolean,
+	detonateAt: number,
+}
+
+export type PrisonDamageOutcome = {
+	nextPrison: StonePrisonState,
+	escapedNow: boolean,
+	cancelDetonation: boolean,
+	bossHeadBowDurationSec: number,
 }
 
 local TWO_PI = math.pi * 2
@@ -753,6 +816,982 @@ function BossGimmickRules.resolveBossWeakenMult(weakenUntil: number?, now: numbe
 		return BossGimmickRules.P058_WEAKEN_DAMAGE_MULT
 	end
 	return 1.0
+end
+
+local function copyPrison(prison: StonePrisonState): StonePrisonState
+	return {
+		prisonId = prison.prisonId,
+		trappedUserId = prison.trappedUserId,
+		x = prison.x,
+		z = prison.z,
+		radius = prison.radius,
+		weakWallX = prison.weakWallX,
+		weakWallZ = prison.weakWallZ,
+		hp = prison.hp,
+		maxHp = prison.maxHp,
+		broken = prison.broken,
+		detonateAt = prison.detonateAt,
+	}
+end
+
+local function normalizeWeakDir(dirX: number, dirZ: number): (number, number)
+	if not isFiniteNumber(dirX) or not isFiniteNumber(dirZ) then
+		return 0, 1
+	end
+	local lenSq = dirX * dirX + dirZ * dirZ
+	if lenSq <= 1e-12 then
+		return 0, 1
+	end
+	local len = math.sqrt(lenSq)
+	return dirX / len, dirZ / len
+end
+
+function BossGimmickRules.isBackToBackDowntimeBlocked(lastPatternCode: string?, candidatePatternCode: string?): boolean
+	return (lastPatternCode == "P046" and candidatePatternCode == "P059")
+		or (lastPatternCode == "P034" and candidatePatternCode == "P014")
+end
+
+function BossGimmickRules.createStonePrison(
+	prisonId: number,
+	trappedUserId: number,
+	x: number,
+	z: number,
+	weakDirX: number,
+	weakDirZ: number,
+	maxHp: number,
+	detonateAt: number
+): StonePrisonState
+	local originX = finiteOr(x, 0)
+	local originZ = finiteOr(z, 0)
+	local ndx, ndz = normalizeWeakDir(weakDirX, weakDirZ)
+	local hp = math.max(1, finiteOr(maxHp, 100))
+	return {
+		prisonId = finiteOr(prisonId, 0),
+		trappedUserId = finiteOr(trappedUserId, 0),
+		x = originX,
+		z = originZ,
+		radius = BossGimmickRules.P054_PRISON_RADIUS,
+		weakWallX = originX + ndx * BossGimmickRules.P054_PRISON_RADIUS,
+		weakWallZ = originZ + ndz * BossGimmickRules.P054_PRISON_RADIUS,
+		hp = hp,
+		maxHp = hp,
+		broken = false,
+		detonateAt = finiteOr(detonateAt, 0),
+	}
+end
+
+function BossGimmickRules.damagePrisonWall(prison: StonePrisonState, damage: number, now: number): PrisonDamageOutcome
+	local nextPrison = copyPrison(prison)
+	local clock = finiteOr(now, 0)
+	if nextPrison.broken == true or clock > nextPrison.detonateAt then
+		return {
+			nextPrison = nextPrison,
+			escapedNow = false,
+			cancelDetonation = false,
+			bossHeadBowDurationSec = 0,
+		}
+	end
+	nextPrison.hp = nextPrison.hp - nonNegFinite(damage)
+	if nextPrison.hp <= 0 then
+		nextPrison.broken = true
+		nextPrison.hp = 0
+		return {
+			nextPrison = nextPrison,
+			escapedNow = true,
+			cancelDetonation = true,
+			bossHeadBowDurationSec = BossGimmickRules.P054_HEAD_BOW_DURATION_SEC,
+		}
+	end
+	return {
+		nextPrison = nextPrison,
+		escapedNow = false,
+		cancelDetonation = false,
+		bossHeadBowDurationSec = 0,
+	}
+end
+
+function BossGimmickRules.isPlayerTrappedInPrison(prisons: { StonePrisonState }?, userId: number, now: number): boolean
+	if type(prisons) ~= "table" or not isFiniteNumber(userId) then
+		return false
+	end
+	local clock = finiteOr(now, 0)
+	for _, prison in prisons do
+		if
+			type(prison) == "table"
+			and prison.broken ~= true
+			and prison.trappedUserId == userId
+			and isFiniteNumber(prison.detonateAt)
+			and clock <= prison.detonateAt
+		then
+			return true
+		end
+	end
+	return false
+end
+
+export type ChainTetherMode = "PlayerLink" | "BossTether"
+
+export type ChainTetherState = {
+	tetherId: number,
+	mode: ChainTetherMode,
+	userIdA: number,
+	userIdB: number?, -- nil when mode == "BossTether"
+	expiresAt: number,
+	resolved: boolean,
+	brokenCleanly: boolean,
+}
+
+export type ChainStepResult = {
+	nextTether: ChainTetherState,
+	dissolvedNow: boolean,
+	penaltyUserIds: { number },
+}
+
+export type SpearBarrierState = {
+	castId: number,
+	hitsRequired: number,
+	hitsLanded: number,
+	expiresAt: number,
+	broken: boolean,
+}
+
+export type SpearHitOutcome = {
+	nextBarrier: SpearBarrierState,
+	brokenNow: boolean,
+	cancelBlast: boolean,
+	stunDurationSec: number,
+}
+
+export type GazeMode = "LookAway" | "LookAt"
+
+export type SafeDomeState = {
+	x: number,
+	z: number,
+	radius: number,
+	expiresAt: number,
+}
+
+local function copyChainTether(tether: ChainTetherState): ChainTetherState
+	return {
+		tetherId = tether.tetherId,
+		mode = tether.mode,
+		userIdA = tether.userIdA,
+		userIdB = tether.userIdB,
+		expiresAt = tether.expiresAt,
+		resolved = tether.resolved,
+		brokenCleanly = tether.brokenCleanly,
+	}
+end
+
+local function copySpearBarrier(barrier: SpearBarrierState): SpearBarrierState
+	return {
+		castId = barrier.castId,
+		hitsRequired = barrier.hitsRequired,
+		hitsLanded = barrier.hitsLanded,
+		expiresAt = barrier.expiresAt,
+		broken = barrier.broken,
+	}
+end
+
+local function normalize2(x: number, z: number): (number, number)
+	if not isFiniteNumber(x) or not isFiniteNumber(z) then
+		return 0, 0
+	end
+	local lenSq = x * x + z * z
+	if lenSq <= 1e-12 then
+		return 0, 0
+	end
+	local len = math.sqrt(lenSq)
+	return x / len, z / len
+end
+
+function BossGimmickRules.resolveSafeVAngle(
+	bossX: number,
+	bossZ: number,
+	centerX: number,
+	centerZ: number,
+	arenaRadius: number,
+	candidateAngleRad: number
+): number
+	local originX = finiteOr(bossX, 0)
+	local originZ = finiteOr(bossZ, 0)
+	local cx = finiteOr(centerX, 0)
+	local cz = finiteOr(centerZ, 0)
+	local radius = finiteOr(arenaRadius, 75)
+	local angle = finiteOr(candidateAngleRad, 0)
+	local probeX = originX + math.cos(angle) * BossGimmickRules.P062_V_PROBE_DIST
+	local probeZ = originZ + math.sin(angle) * BossGimmickRules.P062_V_PROBE_DIST
+	if dist(probeX, probeZ, cx, cz) <= radius - BossGimmickRules.P062_V_WALL_PAD then
+		return angle
+	end
+	return math.atan2(cz - originZ, cx - originX)
+end
+
+function BossGimmickRules.createChainTether(tetherId: number, userIds: { number }, expiresAt: number): ChainTetherState
+	local ids: { number } = {}
+	if type(userIds) == "table" then
+		for _, userId in userIds do
+			if isFiniteNumber(userId) then
+				table.insert(ids, userId)
+			end
+		end
+	end
+	if #ids >= 2 then
+		return {
+			tetherId = finiteOr(tetherId, 0),
+			mode = "PlayerLink",
+			userIdA = ids[1],
+			userIdB = ids[2],
+			expiresAt = finiteOr(expiresAt, 0),
+			resolved = false,
+			brokenCleanly = false,
+		}
+	end
+	return {
+		tetherId = finiteOr(tetherId, 0),
+		mode = "BossTether",
+		userIdA = ids[1] or 0,
+		userIdB = nil,
+		expiresAt = finiteOr(expiresAt, 0),
+		resolved = false,
+		brokenCleanly = false,
+	}
+end
+
+function BossGimmickRules.stepChainTether(
+	tether: ChainTetherState,
+	bossX: number,
+	bossZ: number,
+	playersById: { [number]: { x: number, z: number, alive: boolean? } },
+	now: number
+): ChainStepResult
+	local nextTether = copyChainTether(tether)
+	if nextTether.resolved == true then
+		return {
+			nextTether = nextTether,
+			dissolvedNow = false,
+			penaltyUserIds = {},
+		}
+	end
+	local lookup = if type(playersById) == "table" then playersById else {}
+	local pA = lookup[nextTether.userIdA]
+	local pB = if nextTether.userIdB ~= nil then lookup[nextTether.userIdB] else nil
+	local aDead = pA == nil or pA.alive == false
+	local bDead = nextTether.mode == "PlayerLink" and (pB == nil or pB.alive == false)
+	if aDead or bDead then
+		nextTether.resolved = true
+		nextTether.brokenCleanly = true
+		return {
+			nextTether = nextTether,
+			dissolvedNow = true,
+			penaltyUserIds = {},
+		}
+	end
+	local clock = finiteOr(now, 0)
+	local playerA = pA :: { x: number, z: number, alive: boolean? }
+	if nextTether.mode == "PlayerLink" then
+		local partner = pB :: { x: number, z: number, alive: boolean? }
+		local sep = dist(finiteOr(playerA.x, 0), finiteOr(playerA.z, 0), finiteOr(partner.x, 0), finiteOr(partner.z, 0))
+		if sep >= BossGimmickRules.P028_PLAYER_BREAK_DIST then
+			nextTether.resolved = true
+			nextTether.brokenCleanly = true
+			return {
+				nextTether = nextTether,
+				dissolvedNow = true,
+				penaltyUserIds = {},
+			}
+		end
+		if clock >= nextTether.expiresAt then
+			nextTether.resolved = true
+			nextTether.brokenCleanly = false
+			return {
+				nextTether = nextTether,
+				dissolvedNow = true,
+				penaltyUserIds = { nextTether.userIdA, nextTether.userIdB :: number },
+			}
+		end
+		return {
+			nextTether = nextTether,
+			dissolvedNow = false,
+			penaltyUserIds = {},
+		}
+	end
+	if clock >= nextTether.expiresAt then
+		local distToBoss = dist(finiteOr(playerA.x, 0), finiteOr(playerA.z, 0), finiteOr(bossX, 0), finiteOr(bossZ, 0))
+		nextTether.resolved = true
+		if distToBoss <= BossGimmickRules.P028_BOSS_MAX_DIST then
+			nextTether.brokenCleanly = true
+			return {
+				nextTether = nextTether,
+				dissolvedNow = true,
+				penaltyUserIds = {},
+			}
+		end
+		nextTether.brokenCleanly = false
+		return {
+			nextTether = nextTether,
+			dissolvedNow = true,
+			penaltyUserIds = { nextTether.userIdA },
+		}
+	end
+	return {
+		nextTether = nextTether,
+		dissolvedNow = false,
+		penaltyUserIds = {},
+	}
+end
+
+function BossGimmickRules.createSpearBarrier(castId: number, playerCount: number, expiresAt: number): SpearBarrierState
+	local count = math.clamp(math.floor(finiteOr(playerCount, 1)), 1, 4)
+	return {
+		castId = finiteOr(castId, 0),
+		hitsRequired = BossGimmickRules.P034_HITS_PER_PLAYER * count,
+		hitsLanded = 0,
+		expiresAt = finiteOr(expiresAt, 0),
+		broken = false,
+	}
+end
+
+function BossGimmickRules.recordSpearHit(barrier: SpearBarrierState, hitWeight: number, now: number): SpearHitOutcome
+	local nextBarrier = copySpearBarrier(barrier)
+	local clock = finiteOr(now, 0)
+	if nextBarrier.broken == true or clock > nextBarrier.expiresAt then
+		return {
+			nextBarrier = nextBarrier,
+			brokenNow = false,
+			cancelBlast = false,
+			stunDurationSec = 0,
+		}
+	end
+	nextBarrier.hitsLanded += math.max(1, math.floor(finiteOr(hitWeight, 1)))
+	if nextBarrier.hitsLanded >= nextBarrier.hitsRequired then
+		nextBarrier.broken = true
+		return {
+			nextBarrier = nextBarrier,
+			brokenNow = true,
+			cancelBlast = true,
+			stunDurationSec = BossGimmickRules.P034_BREAK_STUN_SEC,
+		}
+	end
+	return {
+		nextBarrier = nextBarrier,
+		brokenNow = false,
+		cancelBlast = false,
+		stunDurationSec = 0,
+	}
+end
+
+function BossGimmickRules.evaluateGazeCheck(
+	mode: GazeMode,
+	playerLookX: number,
+	playerLookZ: number,
+	playerX: number,
+	playerZ: number,
+	bossX: number,
+	bossZ: number
+): boolean
+	local lookX, lookZ = normalize2(playerLookX, playerLookZ)
+	local toBossX, toBossZ =
+		normalize2(finiteOr(bossX, 0) - finiteOr(playerX, 0), finiteOr(bossZ, 0) - finiteOr(playerZ, 0))
+	local dot = lookX * toBossX + lookZ * toBossZ
+	if mode == "LookAt" then
+		return dot >= BossGimmickRules.P008_GAZE_DOT_THRESHOLD
+	end
+	return dot <= BossGimmickRules.P008_GAZE_DOT_THRESHOLD
+end
+
+function BossGimmickRules.createSafeDome(
+	bossX: number,
+	bossZ: number,
+	centerX: number,
+	centerZ: number,
+	arenaRadius: number,
+	expiresAt: number
+): SafeDomeState
+	local originX = finiteOr(bossX, 0)
+	local originZ = finiteOr(bossZ, 0)
+	local cx = finiteOr(centerX, 0)
+	local cz = finiteOr(centerZ, 0)
+	local radius = finiteOr(arenaRadius, 75)
+	local midX = (originX + cx) * 0.5
+	local midZ = (originZ + cz) * 0.5
+	local toCenterX = cx - originX
+	local toCenterZ = cz - originZ
+	local latX, latZ = normalize2(-toCenterZ, toCenterX)
+	if latX == 0 and latZ == 0 then
+		latX, latZ = 1, 0
+	end
+	local x = midX + latX * BossGimmickRules.P014_DOME_LATERAL_OFFSET
+	local z = midZ + latZ * BossGimmickRules.P014_DOME_LATERAL_OFFSET
+	local maxDist = math.max(8, radius - BossGimmickRules.P014_DOME_RADIUS - 6)
+	local dx = x - cx
+	local dz = z - cz
+	local distSq = dx * dx + dz * dz
+	if distSq > maxDist * maxDist and distSq > 1e-12 then
+		local distFromCenter = math.sqrt(distSq)
+		x = cx + (dx / distFromCenter) * maxDist
+		z = cz + (dz / distFromCenter) * maxDist
+	end
+	return {
+		x = x,
+		z = z,
+		radius = BossGimmickRules.P014_DOME_RADIUS,
+		expiresAt = finiteOr(expiresAt, 0),
+	}
+end
+
+function BossGimmickRules.isInsideSafeDome(dome: SafeDomeState?, px: number, pz: number): boolean
+	if dome == nil or type(dome) ~= "table" then
+		return false
+	end
+	if not isFiniteNumber(px) or not isFiniteNumber(pz) then
+		return false
+	end
+	return dist(px, pz, finiteOr(dome.x, 0), finiteOr(dome.z, 0))
+		<= finiteOr(dome.radius, BossGimmickRules.P014_DOME_RADIUS)
+end
+
+export type BrazierState = {
+	brazierId: number,
+	x: number,
+	z: number,
+	radius: number,
+	lit: boolean,
+}
+
+export type FrostbiteStepResult = {
+	nextChillByUser: { [number]: number },
+	frozenUserIds: { number },
+}
+
+export type CrossBoomerangState = {
+	boomId: number,
+	targetUserId: number,
+	x: number,
+	z: number,
+	damage: number,
+	expiresAt: number,
+	destroyed: boolean,
+}
+
+export type CrossBoomerangStepResult = {
+	nextBoomerangs: { CrossBoomerangState },
+	hitEvents: { { userId: number, damage: number } },
+	shatteredByCrossOrBoss: boolean,
+	frostPauseSec: number,
+}
+
+export type MovingSafeRingState = {
+	centerX: number,
+	centerZ: number,
+	orbitRadius: number,
+	ringRadius: number,
+	startAngleRad: number,
+	angularSpeedRad: number,
+	startServerTime: number,
+	expiresAt: number,
+}
+
+export type CloneReadyPose = {
+	pitchRad: number,
+	rollRad: number,
+	bobY: number,
+}
+
+local P022_ORBIT_MIN = 22.0
+local P022_ORBIT_MAX = 42.0
+local P031_SPAWN_OFFSET = 10.0
+local P031_HIT_RADIUS = 3.5
+local P031_SOLO_TRAVEL_REMAINING_SEC = 7.2
+local P061_ORBIT_MIN = 16.0
+local P061_ORBIT_MAX = 26.0
+
+local function copyBrazier(brazier: BrazierState): BrazierState
+	return {
+		brazierId = brazier.brazierId,
+		x = brazier.x,
+		z = brazier.z,
+		radius = brazier.radius,
+		lit = brazier.lit,
+	}
+end
+
+local function copyCrossBoomerang(boom: CrossBoomerangState): CrossBoomerangState
+	return {
+		boomId = boom.boomId,
+		targetUserId = boom.targetUserId,
+		x = boom.x,
+		z = boom.z,
+		damage = boom.damage,
+		expiresAt = boom.expiresAt,
+		destroyed = boom.destroyed,
+	}
+end
+
+function BossGimmickRules.createBraziers(
+	centerX: number,
+	centerZ: number,
+	arenaRadius: number,
+	baseAngleRad: number
+): { BrazierState }
+	local cx = finiteOr(centerX, 0)
+	local cz = finiteOr(centerZ, 0)
+	local radius = finiteOr(arenaRadius, 75)
+	local baseAngle = finiteOr(baseAngleRad, 0)
+	local orbitR = math.clamp(radius * 0.50, P022_ORBIT_MIN, P022_ORBIT_MAX)
+	local braziers: { BrazierState } = {}
+	local count = BossGimmickRules.P022_BRAZIER_COUNT
+	for index = 1, count do
+		local angle = baseAngle + (index - 1) * (TWO_PI / count)
+		table.insert(braziers, {
+			brazierId = index,
+			x = cx + math.cos(angle) * orbitR,
+			z = cz + math.sin(angle) * orbitR,
+			radius = BossGimmickRules.P022_WARMTH_RADIUS,
+			lit = true,
+		})
+	end
+	return braziers
+end
+
+function BossGimmickRules.stepFrostbite(
+	chillByUser: { [number]: number },
+	braziers: { BrazierState },
+	players: { { userId: number, x: number, z: number, alive: boolean? } },
+	dt: number,
+	now: number,
+	frostPauseUntil: number?
+): FrostbiteStepResult
+	local nextChillByUser: { [number]: number } = {}
+	if type(chillByUser) == "table" then
+		for userId, chill in chillByUser do
+			if isFiniteNumber(userId) then
+				nextChillByUser[userId] = math.max(0, finiteOr(chill, 0))
+			end
+		end
+	end
+	local frozenUserIds: { number } = {}
+	local elapsed = if isFiniteNumber(dt) and (dt :: number) > 0 then dt :: number else 0
+	local clock = finiteOr(now, 0)
+	local pauseUntil = if frostPauseUntil ~= nil and isFiniteNumber(frostPauseUntil)
+		then frostPauseUntil :: number
+		else nil
+	local litBraziers: { BrazierState } = {}
+	if type(braziers) == "table" then
+		for _, brazier in braziers do
+			if
+				type(brazier) == "table"
+				and brazier.lit == true
+				and isFiniteNumber(brazier.x)
+				and isFiniteNumber(brazier.z)
+			then
+				table.insert(litBraziers, copyBrazier(brazier))
+			end
+		end
+	end
+	if type(players) ~= "table" then
+		return {
+			nextChillByUser = nextChillByUser,
+			frozenUserIds = frozenUserIds,
+		}
+	end
+	for _, player in players do
+		if type(player) == "table" and isFiniteNumber(player.userId) and player.alive ~= false then
+			local userId = player.userId
+			local px = finiteOr(player.x, 0)
+			local pz = finiteOr(player.z, 0)
+			local chill = nextChillByUser[userId] or 0
+			local insideWarmth = false
+			for _, brazier in litBraziers do
+				local warmthR = math.max(0, finiteOr(brazier.radius, BossGimmickRules.P022_WARMTH_RADIUS))
+				if dist(px, pz, brazier.x, brazier.z) <= warmthR then
+					insideWarmth = true
+					break
+				end
+			end
+			if insideWarmth then
+				chill = math.max(0, chill - BossGimmickRules.P022_WARM_RATE_PER_SEC * elapsed)
+			elseif pauseUntil == nil or clock >= pauseUntil then
+				chill += BossGimmickRules.P022_CHILL_RATE_PER_SEC * elapsed
+			end
+			if chill >= BossGimmickRules.P022_FREEZE_THRESHOLD then
+				table.insert(frozenUserIds, userId)
+				chill = 0
+			end
+			nextChillByUser[userId] = chill
+		end
+	end
+	return {
+		nextChillByUser = nextChillByUser,
+		frozenUserIds = frozenUserIds,
+	}
+end
+
+function BossGimmickRules.canExtinguishBrazier(braziers: { BrazierState }): boolean
+	local litCount = 0
+	if type(braziers) ~= "table" then
+		return false
+	end
+	for _, brazier in braziers do
+		if type(brazier) == "table" and brazier.lit == true then
+			litCount += 1
+		end
+	end
+	return litCount > 1
+end
+
+function BossGimmickRules.createCrossBoomerangs(
+	startId: number,
+	targetUserIds: { number },
+	bossX: number,
+	bossZ: number,
+	baseAngleRad: number,
+	damage: number,
+	expiresAt: number
+): { CrossBoomerangState }
+	local ids: { number } = {}
+	if type(targetUserIds) == "table" then
+		for _, userId in targetUserIds do
+			if isFiniteNumber(userId) then
+				table.insert(ids, userId)
+			end
+		end
+	end
+	local originX = finiteOr(bossX, 0)
+	local originZ = finiteOr(bossZ, 0)
+	local angle = finiteOr(baseAngleRad, 0)
+	local dirX = math.cos(angle)
+	local dirZ = math.sin(angle)
+	local leftX = -dirZ
+	local leftZ = dirX
+	local dmg = math.max(0, finiteOr(damage, 0))
+	local expire = finiteOr(expiresAt, 0)
+	local firstId = finiteOr(startId, 1)
+	local booms: { CrossBoomerangState } = {}
+	if #ids >= 2 then
+		table.insert(booms, {
+			boomId = firstId,
+			targetUserId = ids[1],
+			x = originX + leftX * P031_SPAWN_OFFSET,
+			z = originZ + leftZ * P031_SPAWN_OFFSET,
+			damage = dmg,
+			expiresAt = expire,
+			destroyed = false,
+		})
+		table.insert(booms, {
+			boomId = firstId + 1,
+			targetUserId = ids[2],
+			x = originX - leftX * P031_SPAWN_OFFSET,
+			z = originZ - leftZ * P031_SPAWN_OFFSET,
+			damage = dmg,
+			expiresAt = expire,
+			destroyed = false,
+		})
+		return booms
+	end
+	table.insert(booms, {
+		boomId = firstId,
+		targetUserId = ids[1] or 0,
+		x = originX + dirX * P031_SPAWN_OFFSET,
+		z = originZ + dirZ * P031_SPAWN_OFFSET,
+		damage = dmg,
+		expiresAt = expire,
+		destroyed = false,
+	})
+	return booms
+end
+
+function BossGimmickRules.stepCrossBoomerangs(
+	boomerangs: { CrossBoomerangState },
+	bossX: number,
+	bossZ: number,
+	soloMode: boolean,
+	players: { { userId: number, x: number, z: number, alive: boolean? } },
+	dt: number,
+	now: number
+): CrossBoomerangStepResult
+	local nextBoomerangs: { CrossBoomerangState } = {}
+	local hitEvents: { { userId: number, damage: number } } = {}
+	local shatteredByCrossOrBoss = false
+	local frostPauseSec = 0
+	local clock = finiteOr(now, 0)
+	local elapsed = if isFiniteNumber(dt) and (dt :: number) > 0 then dt :: number else 0
+	local originX = finiteOr(bossX, 0)
+	local originZ = finiteOr(bossZ, 0)
+	local alivePlayers: { { userId: number, x: number, z: number } } = {}
+	local aliveById: { [number]: { userId: number, x: number, z: number } } = {}
+	if type(players) == "table" then
+		for _, player in players do
+			if
+				type(player) == "table"
+				and isFiniteNumber(player.userId)
+				and isFiniteNumber(player.x)
+				and isFiniteNumber(player.z)
+				and player.alive ~= false
+			then
+				local copy = {
+					userId = player.userId,
+					x = player.x,
+					z = player.z,
+				}
+				table.insert(alivePlayers, copy)
+				aliveById[player.userId] = copy
+			end
+		end
+	end
+	if type(boomerangs) ~= "table" then
+		return {
+			nextBoomerangs = nextBoomerangs,
+			hitEvents = hitEvents,
+			shatteredByCrossOrBoss = shatteredByCrossOrBoss,
+			frostPauseSec = frostPauseSec,
+		}
+	end
+	for _, source in boomerangs do
+		if type(source) == "table" then
+			local boom = copyCrossBoomerang(source)
+			if boom.destroyed ~= true and clock < boom.expiresAt then
+				local target = aliveById[boom.targetUserId]
+				if target ~= nil and elapsed > 0 then
+					local dx = target.x - boom.x
+					local dz = target.z - boom.z
+					local travel = math.sqrt(dx * dx + dz * dz)
+					if travel > 1e-12 then
+						local step = math.min(travel, BossGimmickRules.P031_BOOMERANG_SPEED * elapsed)
+						boom.x += (dx / travel) * step
+						boom.z += (dz / travel) * step
+					end
+				end
+			end
+			table.insert(nextBoomerangs, boom)
+		end
+	end
+
+	local activeIndexes: { number } = {}
+	for index, boom in nextBoomerangs do
+		if boom.destroyed ~= true and clock < boom.expiresAt then
+			table.insert(activeIndexes, index)
+		end
+	end
+	if #activeIndexes >= 2 then
+		for i = 1, #activeIndexes - 1 do
+			local a = nextBoomerangs[activeIndexes[i]]
+			if a.destroyed ~= true then
+				for j = i + 1, #activeIndexes do
+					local b = nextBoomerangs[activeIndexes[j]]
+					if
+						b.destroyed ~= true
+						and dist(a.x, a.z, b.x, b.z) <= BossGimmickRules.P031_PAIR_COLLIDE_RADIUS
+					then
+						a.destroyed = true
+						b.destroyed = true
+						shatteredByCrossOrBoss = true
+						frostPauseSec = BossGimmickRules.P031_FROST_PAUSE_SEC
+					end
+				end
+			end
+		end
+	end
+	if soloMode == true then
+		for _, boom in nextBoomerangs do
+			if
+				boom.destroyed ~= true
+				and clock < boom.expiresAt
+				and (boom.expiresAt - clock) <= P031_SOLO_TRAVEL_REMAINING_SEC
+				and dist(boom.x, boom.z, originX, originZ) <= BossGimmickRules.P031_BOSS_COLLIDE_RADIUS
+			then
+				boom.destroyed = true
+				shatteredByCrossOrBoss = true
+				frostPauseSec = BossGimmickRules.P031_FROST_PAUSE_SEC
+			end
+		end
+	end
+	for _, boom in nextBoomerangs do
+		if boom.destroyed ~= true and clock < boom.expiresAt then
+			for _, player in alivePlayers do
+				if dist(boom.x, boom.z, player.x, player.z) <= P031_HIT_RADIUS then
+					boom.destroyed = true
+					table.insert(hitEvents, {
+						userId = player.userId,
+						damage = boom.damage,
+					})
+					break
+				end
+			end
+		end
+	end
+	for _, boom in nextBoomerangs do
+		if boom.destroyed ~= true and clock >= boom.expiresAt then
+			boom.destroyed = true
+		end
+	end
+	return {
+		nextBoomerangs = nextBoomerangs,
+		hitEvents = hitEvents,
+		shatteredByCrossOrBoss = shatteredByCrossOrBoss,
+		frostPauseSec = frostPauseSec,
+	}
+end
+
+function BossGimmickRules.computeShrinkSafeRadius(arenaRadius: number, startTime: number, now: number): number
+	local radius = finiteOr(arenaRadius, 75)
+	local startAt = finiteOr(startTime, 0)
+	local clock = finiteOr(now, 0)
+	local alpha = math.clamp((clock - startAt) / BossGimmickRules.P025_SHRINK_DURATION_SEC, 0, 1)
+	local minSafe = math.min(radius, BossGimmickRules.P025_MIN_SAFE_RADIUS)
+	return radius + (minSafe - radius) * alpha
+end
+
+function BossGimmickRules.createMovingSafeRing(
+	centerX: number,
+	centerZ: number,
+	arenaRadius: number,
+	startAngleRad: number,
+	startServerTime: number,
+	durationSec: number
+): MovingSafeRingState
+	local radius = finiteOr(arenaRadius, 75)
+	local orbitRadius = math.clamp(radius * 0.36, P061_ORBIT_MIN, P061_ORBIT_MAX)
+	local startAt = finiteOr(startServerTime, 0)
+	local duration = math.max(1, finiteOr(durationSec, 1))
+	return {
+		centerX = finiteOr(centerX, 0),
+		centerZ = finiteOr(centerZ, 0),
+		orbitRadius = orbitRadius,
+		ringRadius = BossGimmickRules.P061_SAFE_RING_RADIUS,
+		startAngleRad = finiteOr(startAngleRad, 0),
+		angularSpeedRad = BossGimmickRules.P061_SAFE_RING_SPEED / orbitRadius,
+		startServerTime = startAt,
+		expiresAt = startAt + duration,
+	}
+end
+
+function BossGimmickRules.sampleMovingSafeRing(ring: MovingSafeRingState, now: number): (number, number)
+	local elapsed = math.max(0, finiteOr(now, 0) - finiteOr(ring.startServerTime, 0))
+	local angle = finiteOr(ring.startAngleRad, 0) + finiteOr(ring.angularSpeedRad, 0) * elapsed
+	local orbit = finiteOr(ring.orbitRadius, 0)
+	return finiteOr(ring.centerX, 0) + math.cos(angle) * orbit, finiteOr(ring.centerZ, 0) + math.sin(angle) * orbit
+end
+
+function BossGimmickRules.isInsideMovingSafeRing(
+	ring: MovingSafeRingState?,
+	px: number,
+	pz: number,
+	now: number
+): boolean
+	if ring == nil or type(ring) ~= "table" then
+		return false
+	end
+	if not isFiniteNumber(px) or not isFiniteNumber(pz) then
+		return false
+	end
+	local rx, rz = BossGimmickRules.sampleMovingSafeRing(ring, now)
+	return dist(px, pz, rx, rz) <= finiteOr(ring.ringRadius, BossGimmickRules.P061_SAFE_RING_RADIUS)
+end
+
+function BossGimmickRules.filterEligibleSnipeTargets(
+	candidates: { { userId: number, distance: number, alive: boolean? } },
+	prisons: { StonePrisonState }?,
+	now: number
+): { { userId: number, distance: number, alive: boolean? } }
+	local eligible: { { userId: number, distance: number, alive: boolean? } } = {}
+	if type(candidates) ~= "table" then
+		return eligible
+	end
+	for _, candidate in candidates do
+		if
+			type(candidate) == "table"
+			and isFiniteNumber(candidate.userId)
+			and candidate.alive ~= false
+			and not BossGimmickRules.isPlayerTrappedInPrison(prisons, candidate.userId, now)
+		then
+			table.insert(eligible, {
+				userId = candidate.userId,
+				distance = finiteOr(candidate.distance, 0),
+				alive = candidate.alive,
+			})
+		end
+	end
+	return eligible
+end
+
+local function containsIgnoreCase(haystack: string, needle: string): boolean
+	return string.find(string.lower(haystack), string.lower(needle), 1, true) ~= nil
+end
+
+function BossGimmickRules.resolveSpearHitWeight(weaponType: string?, moveKey: string?): number
+	local base = 1
+	if weaponType == "Staff" or weaponType == "Hammer" or weaponType == "Greatsword" then
+		base = 2
+	end
+	local weight = base
+	if type(moveKey) == "string" then
+		if
+			containsIgnoreCase(moveKey, "Charge3")
+			or containsIgnoreCase(moveKey, "Overdrive")
+			or containsIgnoreCase(moveKey, "Special")
+		then
+			weight = math.max(base + 2, 3)
+		elseif
+			containsIgnoreCase(moveKey, "Charge2")
+			or containsIgnoreCase(moveKey, "Heavy")
+			or containsIgnoreCase(moveKey, "Finisher")
+		then
+			weight = base + 1
+		elseif containsIgnoreCase(moveKey, "Charge1") then
+			weight = math.max(base, 2)
+		end
+	end
+	return math.clamp(math.floor(weight), 1, 4)
+end
+
+function BossGimmickRules.isTargetInAttackArc(
+	attackerX: number,
+	attackerZ: number,
+	lookDirX: number,
+	lookDirZ: number,
+	targetX: number,
+	targetZ: number,
+	range: number,
+	halfAngleDeg: number?
+): boolean
+	if
+		not isFiniteNumber(attackerX)
+		or not isFiniteNumber(attackerZ)
+		or not isFiniteNumber(lookDirX)
+		or not isFiniteNumber(lookDirZ)
+		or not isFiniteNumber(targetX)
+		or not isFiniteNumber(targetZ)
+		or not isFiniteNumber(range)
+		or range <= 0
+	then
+		return false
+	end
+	local dx = targetX - attackerX
+	local dz = targetZ - attackerZ
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d > range then
+		return false
+	end
+	if d <= BossGimmickRules.MELEE_GIMMICK_CLOSE_RADIUS then
+		return true
+	end
+	local lookLen = math.sqrt(lookDirX * lookDirX + lookDirZ * lookDirZ)
+	if lookLen <= 1e-6 then
+		return false
+	end
+	local cosAngle = (dx / d) * (lookDirX / lookLen) + (dz / d) * (lookDirZ / lookLen)
+	local halfDeg = math.clamp(finiteOr(halfAngleDeg, BossGimmickRules.MELEE_GIMMICK_HALF_ANGLE_DEG), 5, 180)
+	return cosAngle >= math.cos(math.rad(halfDeg)) - 1e-6
+end
+
+function BossGimmickRules.computeCloneReadyPose(elapsedSec: number): CloneReadyPose
+	local t = math.max(0, finiteOr(elapsedSec, 0))
+	return {
+		pitchRad = -0.28 + math.sin(t * 7.5) * 0.05,
+		rollRad = math.sin(t * 6.5) * 0.14,
+		bobY = math.abs(math.sin(t * 6.5)) * 0.35,
+	}
 end
 
 return BossGimmickRules

@@ -42,9 +42,162 @@ return function(t: any)
 		weaponMoves = readRows("WeaponMoveDataSheet.txt"),
 	})
 	local wyvern = dungeon.monstersById[101]
-	-- Legacy 4-move timelines live on B6F (106); B1F..B5F (101..105) run Phase 2/3/4A multi-stage casts.
-	local patterns = dungeon.bossPatternsByMonsterId[106]
-	local stage6Boss = dungeon.monstersById[106]
+	-- All live bosses (100..115) run Phase 2..5 casts; inject legacy 4-move fixture onto local floor-13 copy for FSM regression.
+	local patterns = DungeonTableLoader.build({
+		consts = readRows("ConstDataSheet.txt"),
+		dungeons = readRows("DungeonDataSheet.txt"),
+		monsters = readRows("MonsterDataSheet.txt"),
+		bossParts = readRows("BossPartDataSheet.txt"),
+		bossPatterns = {
+			{
+				Id = "53",
+				MonsterId = "113",
+				PatternCode = "ClawSwipe",
+				Weight = "35",
+				MinRange = "0",
+				MaxRange = "14",
+				TelegraphSec = "1",
+				HitStartSec = "1",
+				HitEndSec = "1.22",
+				RecoveryEndSec = "4",
+				DamageMult = "1.2",
+				TargetThreatWeight = "1.2",
+				TargetDistWeight = "1.5",
+				AnimClipName = "Boss_AshWyvern_ClawSwipe_01",
+				PatternCategory = "Melee",
+				MoveDist = "4",
+				MoveStartSec = "0.42",
+				MoveEndSec = "0.7",
+				TrackStopSec = "0.38",
+				TelegraphShape = "Cone",
+				HitboxRange = "14",
+				HitboxWidth = "110",
+				ImpactType = "Knockback",
+				KnockbackDist = "10",
+				LaunchHeight = "0",
+				DownDurationSec = "0",
+				HitstopSec = "0.04",
+				CameraShakePreset = "Medium",
+				CooldownSec = "0",
+				MinHpRatio = "0",
+				MaxHpRatio = "1",
+				EnrageWeightMult = "1",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+			{
+				Id = "54",
+				MonsterId = "113",
+				PatternCode = "TailSweep",
+				Weight = "30",
+				MinRange = "4",
+				MaxRange = "22",
+				TelegraphSec = "0.65",
+				HitStartSec = "0.65",
+				HitEndSec = "0.92",
+				RecoveryEndSec = "3",
+				DamageMult = "1.6",
+				TargetThreatWeight = "1.5",
+				TargetDistWeight = "1",
+				AnimClipName = "Boss_AshWyvern_TailSweep_01",
+				PatternCategory = "Melee",
+				MoveDist = "0",
+				MoveStartSec = "0.65",
+				MoveEndSec = "0.92",
+				TrackStopSec = "0.5",
+				TelegraphShape = "Cone",
+				HitboxRange = "22",
+				HitboxWidth = "180",
+				ImpactType = "Knockdown",
+				KnockbackDist = "16",
+				LaunchHeight = "0",
+				DownDurationSec = "1.2",
+				HitstopSec = "0.06",
+				CameraShakePreset = "Heavy",
+				CooldownSec = "4",
+				MinHpRatio = "0",
+				MaxHpRatio = "1",
+				EnrageWeightMult = "1.2",
+				RequiredUnbrokenPart = "Tail",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+			{
+				Id = "55",
+				MonsterId = "113",
+				PatternCode = "LungingBite",
+				Weight = "20",
+				MinRange = "12",
+				MaxRange = "36",
+				TelegraphSec = "0.75",
+				HitStartSec = "0.75",
+				HitEndSec = "1.05",
+				RecoveryEndSec = "2.5",
+				DamageMult = "1.9",
+				TargetThreatWeight = "1.8",
+				TargetDistWeight = "0.6",
+				AnimClipName = "Boss_AshWyvern_LungingBite_01",
+				PatternCategory = "Charge",
+				MoveDist = "28",
+				MoveStartSec = "0.6",
+				MoveEndSec = "1.05",
+				TrackStopSec = "0.5",
+				TelegraphShape = "Line",
+				HitboxRange = "34",
+				HitboxWidth = "12",
+				ImpactType = "Launch",
+				KnockbackDist = "22",
+				LaunchHeight = "10",
+				DownDurationSec = "1.4",
+				HitstopSec = "0.08",
+				CameraShakePreset = "Heavy",
+				CooldownSec = "6",
+				MinHpRatio = "0",
+				MaxHpRatio = "1",
+				EnrageWeightMult = "1.5",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+			{
+				Id = "56",
+				MonsterId = "113",
+				PatternCode = "AshRoarSlam",
+				Weight = "15",
+				MinRange = "0",
+				MaxRange = "26",
+				TelegraphSec = "0.9",
+				HitStartSec = "0.9",
+				HitEndSec = "1.25",
+				RecoveryEndSec = "2.1",
+				DamageMult = "2.4",
+				TargetThreatWeight = "2",
+				TargetDistWeight = "1",
+				AnimClipName = "Boss_AshWyvern_AshRoarSlam_01",
+				PatternCategory = "LeapSlam",
+				MoveDist = "14",
+				MoveStartSec = "0.55",
+				MoveEndSec = "0.95",
+				TrackStopSec = "0.6",
+				TelegraphShape = "Circle",
+				HitboxRange = "26",
+				HitboxWidth = "26",
+				ImpactType = "Launch",
+				KnockbackDist = "24",
+				LaunchHeight = "12",
+				DownDurationSec = "1.6",
+				HitstopSec = "0.09",
+				CameraShakePreset = "Ultra",
+				CooldownSec = "8",
+				MinHpRatio = "0",
+				MaxHpRatio = "0.85",
+				EnrageWeightMult = "1.8",
+				BrokenDamageMult = "1",
+				BrokenRangeMult = "1",
+			},
+		},
+	}).bossPatternsByMonsterId[113]
+	dungeon.bossPatternsByMonsterId[113] = patterns
+	local stage13Boss = dungeon.monstersById[113]
 	local partList = dungeon.bossPartsByMonsterId[101]
 	local partConfigs: { [string]: any } = {}
 	for _, part in partList do
@@ -309,7 +462,7 @@ return function(t: any)
 	t.test("a Tail break pays every hunter in the arena without weakening the next lunge", function()
 		local function enterSolo(): any
 			local world = DungeonRuntimeDomain.createWorld(dungeon)
-			local ok, entered = DungeonRuntimeDomain.enterFloor(world, dungeon, 1, 6, 100, 0)
+			local ok, entered = DungeonRuntimeDomain.enterFloor(world, dungeon, 1, 13, 100, 0)
 			assert.truthy(ok)
 			local zoneOk, zoned = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
 			assert.truthy(zoneOk)
@@ -326,7 +479,7 @@ return function(t: any)
 			damage = 10,
 			stunDamage = 0,
 			knockdownDamage = 0,
-			partBreakDamage = stage6Boss.baseHp * 0.25,
+			partBreakDamage = stage13Boss.baseHp * 0.25,
 			partId = "Tail",
 		}, 1)
 		assert.falsy(broken.bossKilled)
@@ -355,13 +508,13 @@ return function(t: any)
 		local afterBreak = firstLunge(broken.nextWorld)
 		local bite = patternByCode(patterns, "LungingBite")
 		assert.equal(afterBreak.patternCode, "LungingBite")
-		assert.near(afterBreak.damage, stage6Boss.baseDamage * bite.damageMult, 1e-6)
+		assert.near(afterBreak.damage, stage13Boss.baseDamage * bite.damageMult, 1e-6)
 		assert.near(afterBreak.moveDist, bite.moveDist, 1e-6)
 		assert.near(afterBreak.effectiveHitboxRange, bite.hitboxRange, 1e-6)
 
 		local intact = firstLunge(enterSolo())
 		assert.equal(intact.patternCode, "LungingBite")
-		assert.near(intact.damage, stage6Boss.baseDamage * bite.damageMult, 1e-6)
+		assert.near(intact.damage, stage13Boss.baseDamage * bite.damageMult, 1e-6)
 		assert.near(intact.moveDist, bite.moveDist, 1e-6)
 		assert.near(intact.effectiveHitboxRange, bite.hitboxRange, 1e-6)
 	end)
