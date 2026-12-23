@@ -416,6 +416,20 @@ function PenWorldRules.clampToBounds(pos: Vec2, bounds: RoamBounds): Vec2
 	return { x = x, z = z }
 end
 
+function PenWorldRules.limitClamp(x: number, z: number, bounds: RoamBounds, maxStep: number): (number, number)
+	local sx = if BigNumberRules.isFinite(x) then x else 0
+	local sz = if BigNumberRules.isFinite(z) then z else 0
+	local tx, tz = clampPosition(sx, sz, bounds)
+	local budget = if BigNumberRules.isFinite(maxStep) and maxStep > 0 then maxStep else 0
+	local dx, dz = tx - sx, tz - sz
+	local dist = math.sqrt(dx * dx + dz * dz)
+	if dist <= budget or dist <= 1e-8 then
+		return tx, tz
+	end
+	local scale = budget / dist
+	return sx + dx * scale, sz + dz * scale
+end
+
 function PenWorldRules.createWanderAgent(
 	uid: string,
 	startPos: Vec2,

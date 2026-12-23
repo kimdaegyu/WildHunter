@@ -139,31 +139,29 @@ local function syncUnlockedEquipment(state: any, plot: any, pivot: CFrame)
 end
 
 local function build(plot: any, pivot: CFrame): any
-	local template = RS:FindFirstChild("PenDumbbell")
-	if not template or not template:IsA("Model") then
+	if plot.ground == nil then
 		return nil
 	end
 	local zones = {}
 	for i = 1, Rules.MAX_STATIONS do
 		local anchor = plot.ground:FindFirstChild("PenWorkout_Station" .. i)
-		if not anchor or not anchor:IsA("Attachment") then
-			return nil
+		if anchor ~= nil and anchor:IsA("Attachment") then
+			local p = pivot:PointToObjectSpace(anchor.WorldPosition)
+			local kindAttr = anchor:GetAttribute("StationKind")
+			local yawAttr = anchor:GetAttribute("StationYaw")
+			local kind = if kindAttr == "Dumbbell" or kindAttr == "Squat" then kindAttr else Rules.stationKind(i)
+			local yaw = if isFiniteNumber(yawAttr) then yawAttr else 0
+			local row = if kind == "Squat" then "Center" elseif p.X >= 0 then "Top" else "Bottom"
+			zones[i] = {
+				id = i,
+				kind = kind,
+				row = row,
+				x = p.X,
+				z = p.Z,
+				yaw = yaw,
+				radius = Rules.STATION_RADIUS,
+			}
 		end
-		local p = pivot:PointToObjectSpace(anchor.WorldPosition)
-		local kindAttr = anchor:GetAttribute("StationKind")
-		local yawAttr = anchor:GetAttribute("StationYaw")
-		local kind = if kindAttr == "Dumbbell" or kindAttr == "Squat" then kindAttr else Rules.stationKind(i)
-		local yaw = if isFiniteNumber(yawAttr) then yawAttr else 0
-		local row = if kind == "Squat" then "Center" elseif p.X >= 0 then "Top" else "Bottom"
-		zones[i] = {
-			id = i,
-			kind = kind,
-			row = row,
-			x = p.X,
-			z = p.Z,
-			yaw = yaw,
-			radius = Rules.STATION_RADIUS,
-		}
 	end
 	local folder = Instance.new("Folder")
 	folder.Name = "GymEquipment"
@@ -183,7 +181,9 @@ local function build(plot: any, pivot: CFrame): any
 		activeZones = {},
 		unlockedCount = nil,
 		arrivedByPart = {},
+		branchEnteredByPart = {},
 		seenPart = {},
+		laneSideByPart = {},
 	}
 	plots[plot.model] = state
 	syncUnlockedEquipment(state, plot, pivot)
@@ -220,17 +220,33 @@ function Gym.prepare(plot: any, pivot: CFrame, now: number, dt: number, clearanc
 	if state.arrivedByPart == nil then
 		state.arrivedByPart = {}
 	end
+	if state.branchEnteredByPart == nil then
+		state.branchEnteredByPart = {}
+	end
 	if state.seenPart == nil then
 		state.seenPart = {}
+	end
+	if state.laneSideByPart == nil then
+		state.laneSideByPart = {}
 	end
 	for part in state.arrivedByPart do
 		if plot.companions[part] == nil then
 			state.arrivedByPart[part] = nil
 		end
 	end
+	for part in state.branchEnteredByPart do
+		if plot.companions[part] == nil then
+			state.branchEnteredByPart[part] = nil
+		end
+	end
 	for part in state.seenPart do
 		if plot.companions[part] == nil then
 			state.seenPart[part] = nil
+		end
+	end
+	for part in state.laneSideByPart do
+		if plot.companions[part] == nil then
+			state.laneSideByPart[part] = nil
 		end
 	end
 
@@ -243,6 +259,9 @@ function Gym.prepare(plot: any, pivot: CFrame, now: number, dt: number, clearanc
 		local gymStart = part:GetAttribute("GymStart")
 		if state.arrivedByPart[part] ~= nil and state.arrivedByPart[part] ~= gymStart then
 			state.arrivedByPart[part] = nil
+		end
+		if state.branchEnteredByPart[part] ~= nil and state.branchEnteredByPart[part] ~= gymStart then
+			state.branchEnteredByPart[part] = nil
 		end
 		table.insert(entries, {
 			part = part,
@@ -285,7 +304,7 @@ function Gym.prepare(plot: any, pivot: CFrame, now: number, dt: number, clearanc
 				occupiedSquats[zoneId] = true
 			end
 		end
-		local allowOwnZone = fixed == true
+		local allowOwnZone = fixed == true or (isFiniteNumber(gymStart) and state.branchEnteredByPart[part] == gymStart)
 		if not allowOwnZone and zoneId ~= nil and state.zones[zoneId] ~= nil and state.track ~= nil then
 			local _, _, _, directEntry =
 				Rules.approachStep(state.track, state.zones[zoneId], agent.x, agent.z, Rules.PATROL_LOOKAHEAD)
@@ -420,9 +439,6 @@ function Gym.move(
 			state.seenPart = {}
 		end
 		local alreadyArrived = state.arrivedByPart[part] == start
-		if not alreadyArrived and isFiniteNumber(start) and (now - start) > 25 and state.seenPart[part] ~= true then
-			alreadyArrived = true
-		end
 		if alreadyArrived then
 			state.arrivedByPart[part] = start
 			agent.x = zone.x
@@ -435,13 +451,28 @@ function Gym.move(
 			return agent, zoneId
 		end
 		local tx, tz, remainingDist, directEntry = zone.x, zone.z, 0, true
-		if state.track then
+		local branchLatched = state.branchEnteredByPart ~= nil and state.branchEnteredByPart[part] == start
+		if branchLatched then
+			remainingDist = math.sqrt((agent.x - zone.x) ^ 2 + (agent.z - zone.z) ^ 2)
+			directEntry = true
+		elseif state.track then
 			tx, tz, remainingDist, directEntry =
 				Rules.approachStep(state.track, zone, agent.x, agent.z, Rules.PATROL_LOOKAHEAD)
+			if directEntry then
+				if state.branchEnteredByPart == nil then
+					state.branchEnteredByPart = {}
+				end
+				state.branchEnteredByPart[part] = start
+			end
 		else
 			remainingDist = math.sqrt((agent.x - zone.x) ^ 2 + (agent.z - zone.z) ^ 2)
 		end
-		if directEntry and remainingDist <= 1.2 then
+		-- Measure distance against the reachable station point inside roam bounds so oversized bosses
+		-- never stall just shy of a wall-side dumbbell station.
+		local reachableX = math.clamp(zone.x, bounds.minX, bounds.maxX)
+		local reachableZ = math.clamp(zone.z, bounds.minZ, bounds.maxZ)
+		local reachableDist = math.sqrt((agent.x - reachableX) ^ 2 + (agent.z - reachableZ) ^ 2)
+		if directEntry and (remainingDist <= 1.2 or reachableDist <= 1.0) then
 			state.arrivedByPart[part] = start
 			agent.x = zone.x
 			agent.z = zone.z
@@ -452,13 +483,25 @@ function Gym.move(
 			state.seenPart[part] = true
 			return agent, zoneId
 		end
-		agent.targetX = tx
-		agent.targetZ = tz
+		agent.targetX = if directEntry then reachableX else tx
+		agent.targetZ = if directEntry then reachableZ else tz
 		agent.state = "Walk"
 		agent.waitRemaining = 0
 		agent.speed = Rules.UNIFORM_WALK_SPEED
-		local nextAgent =
-			steerAndStep(state, part, agent, bounds, dt, rng, cfg, radius, if directEntry then zoneId else nil, isBoss)
+		local approachCfg = table.clone(cfg)
+		approachCfg.arrivalRadius = 0.25
+		local nextAgent = steerAndStep(
+			state,
+			part,
+			agent,
+			bounds,
+			dt,
+			rng,
+			approachCfg,
+			radius,
+			if directEntry then zoneId else nil,
+			isBoss
+		)
 		nextAgent.state = "Walk"
 		nextAgent.waitRemaining = 0
 		state.seenPart[part] = true
@@ -468,34 +511,52 @@ function Gym.move(
 	if state and state.arrivedByPart then
 		state.arrivedByPart[part] = nil
 	end
-
-	if state and state.track then
-		local key = tostring(part:GetAttribute("CompanionUid") or part.Name)
-		if state.laneTracks == nil then
-			state.laneTracks = {}
-		end
-		local laneTrack = state.laneTracks[key]
-		if laneTrack == nil then
-			laneTrack = Rules.computeLaneTrack(state.track, Rules.laneOffsetForKey(key))
-			state.laneTracks[key] = laneTrack
-		end
-		local tx, tz = Rules.nextClockwiseTarget(laneTrack, agent.x, agent.z, Rules.PATROL_LOOKAHEAD)
-		agent.targetX = tx
-		agent.targetZ = tz
-		agent.state = "Walk"
-		agent.waitRemaining = 0
-		agent.speed = Rules.UNIFORM_WALK_SPEED
-		local nextAgent = steerAndStep(state, part, agent, bounds, dt, rng, cfg, radius, nil, isBoss)
-		nextAgent.state = "Walk"
-		nextAgent.waitRemaining = 0
-		if state.seenPart == nil then
-			state.seenPart = {}
-		end
-		state.seenPart[part] = true
-		return nextAgent, nil
+	if state and state.branchEnteredByPart then
+		state.branchEnteredByPart[part] = nil
 	end
 
+	local track = if state and state.track then state.track else Rules.buildPatrolTrack(50, 130)
+	local key = tostring(part:GetAttribute("CompanionUid") or part.Name)
+	if state and state.laneTracks == nil then
+		state.laneTracks = {}
+	end
+	local laneTrack = if state and state.laneTracks then state.laneTracks[key] else nil
+	if laneTrack == nil then
+		laneTrack = Rules.computeLaneTrack(track, Rules.laneOffsetForKey(key))
+		if state and state.laneTracks then
+			state.laneTracks[key] = laneTrack
+		end
+	end
+	-- Keep a hysteresis side when near x == 0 (e.g. leaving a center Squat station) so tiny nudges
+	-- cannot flip nearestTrackDistance 180 degrees between the opposite straights.
+	local sampleX = agent.x
+	if state ~= nil then
+		if state.laneSideByPart == nil then
+			state.laneSideByPart = {}
+		end
+		local side = state.laneSideByPart[part]
+		if math.abs(agent.x) >= 1.5 then
+			side = if agent.x >= 0 then 1 else -1
+			state.laneSideByPart[part] = side
+		elseif side == nil then
+			-- Pick the side that matches current forward heading (-sin(yaw), -cos(yaw)).
+			local fwdZ = -math.cos(agent.yaw)
+			side = if fwdZ >= 0 then 1 else -1
+			state.laneSideByPart[part] = side
+		end
+		if math.abs(agent.x) < 1.5 then
+			sampleX = side * 1.5
+		end
+	end
+	local tx, tz = Rules.nextClockwiseTarget(laneTrack, sampleX, agent.z, Rules.PATROL_LOOKAHEAD)
+	agent.targetX = tx
+	agent.targetZ = tz
+	agent.state = "Walk"
+	agent.waitRemaining = 0
+	agent.speed = Rules.UNIFORM_WALK_SPEED
 	local nextAgent = steerAndStep(state, part, agent, bounds, dt, rng, cfg, radius, nil, isBoss)
+	nextAgent.state = "Walk"
+	nextAgent.waitRemaining = 0
 	if state then
 		if state.seenPart == nil then
 			state.seenPart = {}

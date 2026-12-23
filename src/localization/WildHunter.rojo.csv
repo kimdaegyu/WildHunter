@@ -749,3 +749,6 @@ Boss.Hud.TargetYou,[TARGET] YOU,,,[표적] 나
 Boss.Phase.Approach,CHASING,,,추격 중
 Boss.Phase.Groggy,GROGGY!,,,그로기!
 Boss.Callout.EyeLock,EYE LOCK! MOVE SIDEWAYS!,,,눈 표식! 옆으로 회피!
+Boss.Callout.GroggyBreak,GROGGY BREAK! COUNTER NOW!,,,그로기 파훼! 지금 극딜!
+Boss.Callout.CleanseReady,CLEANSE ZONE OPEN!,,,정화 장판 생성!
+Boss.Gimmick.CleanseFlower,Cleanse Flower,,,해독 꽃

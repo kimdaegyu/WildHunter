@@ -276,9 +276,21 @@ return function(t: any)
 		assert.equal(wolfPatterns[3].patternCode, "P047")
 		assert.equal(wolfPatterns[3].castDamageState, "SuperArmorHard")
 		assert.equal(wolfPatterns[3].recoveryDamageState, "GroggyExpose")
-		local patterns = data.bossPatternsByMonsterId[104]
+		local boarPatterns = data.bossPatternsByMonsterId[104]
+		assert.equal(#boarPatterns, 3)
+		assert.equal(boarPatterns[1].patternCode, "P065")
+		assert.equal(boarPatterns[2].patternCode, "P023")
+		assert.equal(boarPatterns[3].patternCode, "P030")
+		assert.equal(boarPatterns[3].castDamageState, "GroggyExpose")
+		local crocPatterns = data.bossPatternsByMonsterId[105]
+		assert.equal(#crocPatterns, 3)
+		assert.equal(crocPatterns[1].patternCode, "P065")
+		assert.equal(crocPatterns[2].patternCode, "P042")
+		assert.equal(crocPatterns[2].targetRule, "RandomSubTarget")
+		assert.equal(crocPatterns[3].patternCode, "P051")
+		local patterns = data.bossPatternsByMonsterId[106]
 		assert.equal(#patterns, 4)
-		assert.equal(patterns[1].id, 17)
+		assert.equal(patterns[1].id, 25)
 		assert.equal(patterns[1].patternCode, "ClawSwipe")
 		assert.equal(patterns[1].weight, 35)
 		assert.equal(patterns[1].minRange, 0)

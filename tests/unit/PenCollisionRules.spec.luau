@@ -259,6 +259,35 @@ return function(t: any)
 		assert.truthy(prevDist > 0)
 	end)
 
+	t.test("smooth solver slides out of workout zones instead of popping", function()
+		local zones: { Zone } = {
+			{ x = 0, z = 0, radius = 4 },
+		}
+		local walker = makeBody(0.2, 0, 2)
+		local dt = 1 / 60
+		local beforeX, beforeZ = walker.x, walker.z
+		PenCollisionRules.resolveSmooth({ walker }, zones, dt)
+		local moved = dist(walker.x, walker.z, beforeX, beforeZ)
+		assert.truthy(moved > 0)
+		assert.truthy(moved <= PenCollisionRules.MAX_SMOOTH_SPEED * dt + 1e-5)
+		assert.truthy(dist(walker.x, walker.z, 0, 0) < 4 + 0.75 * 2)
+	end)
+
+	t.test("smooth solver never allows bodies to escape fence bounds", function()
+		local fixedBoss = makeBody(9, 0, 4)
+		fixedBoss.fixed = true
+		local walker = makeBody(9.5, 0, 2)
+		walker.minX = -10
+		walker.maxX = 10
+		walker.minZ = -10
+		walker.maxZ = 10
+		for _ = 1, 30 do
+			PenCollisionRules.resolveSmooth({ fixedBoss, walker }, {}, 1 / 60)
+			assert.truthy(walker.x >= walker.minX and walker.x <= walker.maxX)
+			assert.truthy(walker.z >= walker.minZ and walker.z <= walker.maxZ)
+		end
+	end)
+
 	t.test("steerTarget routes lower-priority walkers around higher-priority monsters only", function()
 		local big = makeBody(0, 5, 2.0)
 		big.size = 6.0

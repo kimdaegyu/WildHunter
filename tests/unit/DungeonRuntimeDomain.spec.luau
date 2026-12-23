@@ -54,8 +54,8 @@ return function(t: any)
 	-- The sheet's B1 row is Solo. These cases exercise a shared room, so the fixture promotes that row.
 	data.floorsByNumber[1].entryMode = "Party"
 	data.floorList[1].entryMode = "Party"
-	-- These cases pin the single-hit FSM clock, so B1F borrows B4F's legacy moves instead of its Phase 2/3 casts.
-	data.bossPatternsByMonsterId[101] = data.bossPatternsByMonsterId[104]
+	-- These cases pin the single-hit FSM clock, so B1F borrows B6F's legacy moves instead of its Phase 2/3/4A casts.
+	data.bossPatternsByMonsterId[101] = data.bossPatternsByMonsterId[106]
 
 	local function findEvent(events: { any }, kind: string): any
 		for _, event in events do

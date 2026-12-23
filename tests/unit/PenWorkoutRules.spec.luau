@@ -219,7 +219,8 @@ return function(t: any)
 	t.test("isVisuallyMoving plays walk for Walk state and collision slides", function()
 		t.assert.equal(Rules.UNIFORM_WALK_SPEED, 3.2)
 		t.assert.equal(Rules.SLIDE_WALK_MIN_SPEED, 0.35)
-		t.assert.truthy(Rules.isVisuallyMoving("Walk", 0, 1 / 60))
+		t.assert.falsy(Rules.isVisuallyMoving("Walk", 0, 1 / 60))
+		t.assert.truthy(Rules.isVisuallyMoving("Walk", 0.05, 1 / 60))
 		t.assert.truthy(Rules.isVisuallyMoving("Walk", nil, nil))
 		t.assert.truthy(Rules.isVisuallyMoving("Idle", 0.05, 1 / 60))
 		t.assert.falsy(Rules.isVisuallyMoving("Idle", 0, 1 / 60))
@@ -273,7 +274,7 @@ return function(t: any)
 		t.assert.equal(Rules.PATROL_LANE_OFFSET_MAX, 1.2)
 		t.assert.equal(Rules.BOSS_COLLISION_RADIUS, 3.0)
 		t.assert.equal(Rules.MOB_COLLISION_RADIUS, 1.8)
-		t.assert.equal(Rules.ENTRY_SWITCH_DIST, 10.0)
+		t.assert.equal(Rules.ENTRY_SWITCH_DIST, 2.0)
 
 		local function constRng(value: number): () -> number
 			return function()
@@ -502,12 +503,30 @@ return function(t: any)
 		t.assert.truthy(fromBottomX < 0)
 		t.assert.truthy(fromBottomRemain > dist(-track.laneHalfX, 0, stations[1].x, stations[1].z))
 
-		local switchS = wrapS(topS - 5)
+		-- 5 studs before the branch start point must still stay on the yellow oval track.
+		local beforeBranchS = wrapS(topS - 5)
+		local beforeBranchX, beforeBranchZ = Rules.samplePatrolTrack(track, beforeBranchS)
+		local stayX, stayZ, _, stayDirect =
+			Rules.approachStep(track, top, beforeBranchX, beforeBranchZ, Rules.PATROL_LOOKAHEAD)
+		t.assert.falsy(stayDirect)
+		t.assert.near(stayX, track.laneHalfX)
+		t.assert.truthy(stayZ > beforeBranchZ)
+
+		-- Once within ENTRY_SWITCH_DIST of the branch start point, turn onto the branch toward the station.
+		local switchS = wrapS(topS - 1.5)
 		local switchX, switchZ = Rules.samplePatrolTrack(track, switchS)
 		local offX, offZ, _, offDirect = Rules.approachStep(track, top, switchX, switchZ, Rules.PATROL_LOOKAHEAD)
 		t.assert.truthy(offDirect)
 		t.assert.near(offX, top.x)
 		t.assert.near(offZ, top.z)
+
+		-- Already walking along the branch line between entry point and station stays on direct entry.
+		local midBranchX = (topEntryX + top.x) * 0.5
+		local midBranchZ = (topEntryZ + top.z) * 0.5
+		local midX, midZ, _, midDirect = Rules.approachStep(track, top, midBranchX, midBranchZ, Rules.PATROL_LOOKAHEAD)
+		t.assert.truthy(midDirect)
+		t.assert.near(midX, top.x)
+		t.assert.near(midZ, top.z)
 
 		local centerFromBottomX, centerFromBottomZ, _, centerFromBottomDirect =
 			Rules.approachStep(track, center, -track.laneHalfX, center.z - 20, Rules.PATROL_LOOKAHEAD)
@@ -517,6 +536,20 @@ return function(t: any)
 		local nanX, nanZ, nanRemain, nanDirect = Rules.approachStep(track, top, 0 / 0, 0 / 0, nil)
 		t.assert.truthy(nanX == nanX and nanZ == nanZ and nanRemain == nanRemain)
 		t.assert.truthy(nanDirect == true or nanDirect == false)
+	end)
+
+	t.test("limitStep never teleports farther than the per-frame travel budget", function()
+		local x, z = Rules.limitStep(0, 0, 20, 0, 0.4)
+		t.assert.near(x, 0.4)
+		t.assert.near(z, 0)
+		local stayX, stayZ = Rules.limitStep(3, 4, 3.1, 4.1, 1)
+		t.assert.near(stayX, 3.1)
+		t.assert.near(stayZ, 4.1)
+		local nanX, nanZ = Rules.limitStep(0 / 0, 1, 8, 9, 0.5)
+		t.assert.truthy(nanX == nanX and nanZ == nanZ)
+		local zeroX, zeroZ = Rules.limitStep(2, 2, 10, 10, 0)
+		t.assert.near(zeroX, 2)
+		t.assert.near(zeroZ, 2)
 	end)
 
 	t.test("PenWorkoutRules stays pure Luau with no Roblox globals", function()

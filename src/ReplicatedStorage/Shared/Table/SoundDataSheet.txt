@@ -40,3 +40,5 @@ Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMa
 44,BossStepHeavy,Combat,World3D,rbxassetid://9125403433,0.62,0.65,0.72,0,0.25,2,50,14,120,0,0.08,0.9,1,보스 추격 발구름 중량감 발소리 (Phase 3)
 45,BossAggroSwitch,Combat,Global2D,rbxassetid://9119144736,0.85,0.92,0.98,0,0.3,1,84,0,0,0,0.08,1.2,1,보스 주 대상(MainTarget) 교체 경고음 (Phase 3)
 46,BossEyeLock,Combat,Global2D,rbxassetid://9119902088,0.88,1.22,1.3,0,0.2,1,86,0,0,0,0.08,1.4,1,보스 눈 표식(P002) 지목 경고음 (Phase 3)
+47,BossLaserBeam,Combat,World3D,rbxassetid://9120697984,0.88,0.85,0.92,0,0.25,1,84,18,160,0.05,0.15,4.8,1,보스 회전 브레스·레이저 빔 지속음 (Phase 4A)
+48,BossGroggyBreak,Combat,Global2D,rbxassetid://9114863539,0.95,1.12,1.18,0,0.15,2,90,0,0,0,0.1,2,1,보스 피자/기믹 그로기 파훼 성공음 (Phase 4A)

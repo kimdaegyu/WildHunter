@@ -190,6 +190,36 @@ local PRESETS: { [string]: Preset } = {
 		gravity = -3,
 		upward = true,
 	},
+	VFX_Telegraph_Pizza = {
+		color = Color3.fromRGB(239, 68, 68),
+		count = 0,
+		size = 1,
+		speed = 0,
+		ringDiameter = 12,
+	},
+	VFX_Telegraph_SafeArea = {
+		color = Color3.fromRGB(6, 182, 212),
+		count = 18,
+		size = 0.8,
+		speed = 10,
+		ringDiameter = 14,
+		upward = true,
+	},
+	VFX_Boss_BeamStream = {
+		color = Color3.fromRGB(255, 59, 107),
+		count = 16,
+		size = 0.9,
+		speed = 16,
+		ringDiameter = 10,
+	},
+	VFX_Boss_StateGroggy = {
+		color = Color3.fromRGB(250, 204, 21),
+		count = 26,
+		size = 1.0,
+		speed = 18,
+		ringDiameter = 11,
+		upward = true,
+	},
 	VFX_Cage_Open = {
 		color = Color3.fromRGB(255, 232, 150),
 		count = 24,
@@ -249,6 +279,9 @@ for _, item in VfxContractRules.bossPatternPhase2VfxManifest() do
 	entriesByName[item.vfxName] = item
 end
 for _, item in VfxContractRules.bossPatternPhase3VfxManifest() do
+	entriesByName[item.vfxName] = item
+end
+for _, item in VfxContractRules.bossPatternPhase4AVfxManifest() do
 	entriesByName[item.vfxName] = item
 end
 

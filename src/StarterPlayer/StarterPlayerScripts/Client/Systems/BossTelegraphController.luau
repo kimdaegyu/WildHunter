@@ -33,6 +33,9 @@ local SPARK_COUNT = 12
 local SWEEP_RIM_SEGMENTS = 40
 local SWEEP_MARKERS = 12
 local SWEEP_MARKER_SIZE = 0.9
+local INVERTED_SEGMENTS = 32
+local INVERTED_RIM_SEGMENTS = 48
+local INVERTED_BURST_PILLARS = 12
 -- A wave sound this long after launch would be stale for a late joiner.
 local WAVE_CUE_WINDOW_SEC = 0.5
 local HEAVY_PATTERNS: { [string]: boolean } = {
@@ -45,6 +48,10 @@ local HEAVY_PATTERNS: { [string]: boolean } = {
 	P015 = true,
 	P036 = true,
 	P047 = true,
+	P023 = true,
+	P030 = true,
+	P042 = true,
+	P051 = true,
 }
 local THICKNESS = EnvironmentRules.DUNGEON_FLOOR_LAYERS.telegraphBaseThickness
 
@@ -86,6 +93,42 @@ type Sweep = {
 	markerBars: { BasePart },
 }
 
+-- 60FPS rotating 360-degree breath cone (P023).
+type RotateSweep = {
+	baseDirX: number,
+	baseDirZ: number,
+	angularSpeed: number,
+	sweepDir: number,
+	halfRad: number,
+	radius: number,
+	innerSafeRadius: number,
+	edgeBars: { BasePart },
+	beamCuePlayed: boolean,
+}
+
+-- 150-stud arena danger overlay punched cleanly around an inverted safe circle (e.g. B3F Wolf P036).
+type InvertedSlice = {
+	dirX: number,
+	dirZ: number,
+	innerR: number,
+	outerR: number,
+	fillCenter: BasePart,
+	fillRight: BasePart,
+	fillLeft: BasePart,
+}
+
+type InvertedDanger = {
+	folder: Folder,
+	slices: { InvertedSlice },
+	outerRim: { BasePart },
+	safeR: number,
+	dangerX: number,
+	dangerZ: number,
+	dangerR: number,
+	tanHalfStep: number,
+	shown: boolean,
+}
+
 type Record = {
 	key: string,
 	seq: number,
@@ -112,10 +155,13 @@ type Record = {
 	ringMaxR: number?,
 	jumpWavePlayed: boolean,
 	sweep: Sweep?,
+	rotateSweep: RotateSweep?,
 	locked: boolean,
 	sequenceIndex: number?,
+	sequenceLabel: TextLabel?,
 	eyeLockTargetUserId: number?,
 	tetherBar: BasePart?,
+	invertedDanger: InvertedDanger?,
 }
 
 type BurstPart = { part: BasePart, origin: CFrame, velocity: Vector3, transparency: number }
@@ -133,6 +179,8 @@ local lastPeakClock = -math.huge
 local lastHumCast: string? = nil
 local lastEyeLockCast: string? = nil
 local eyeLockSeq = 0
+local groggyBreakSeq = 0
+local cleanseSeq = 0
 local initialized = false
 local generation = 0
 
@@ -480,6 +528,9 @@ local function destroyRecord(key: string)
 	local record = records[key]
 	if record ~= nil then
 		records[key] = nil
+		if record.invertedDanger ~= nil then
+			record.invertedDanger.folder:Destroy()
+		end
 		record.folder:Destroy()
 	end
 end
@@ -495,6 +546,9 @@ end
 
 local function clearAll()
 	for _, record in records do
+		if record.invertedDanger ~= nil then
+			record.invertedDanger.folder:Destroy()
+		end
 		record.folder:Destroy()
 	end
 	table.clear(records)
@@ -578,6 +632,194 @@ local function updateSweep(record: Record, sweep: Sweep, now: number)
 	end
 end
 
+local function rayArenaDistance(
+	safeX: number,
+	safeZ: number,
+	safeR: number,
+	arenaX: number,
+	arenaZ: number,
+	arenaR: number,
+	ux: number,
+	uz: number
+): number
+	local vx = safeX - arenaX
+	local vz = safeZ - arenaZ
+	local b = vx * ux + vz * uz
+	local c = vx * vx + vz * vz - arenaR * arenaR
+	local disc = math.max(0, b * b - c)
+	return math.max(safeR + 1, -b + math.sqrt(disc))
+end
+
+local function layoutTrapezoid(
+	centerPart: BasePart,
+	rightWedge: BasePart,
+	leftWedge: BasePart,
+	originX: number,
+	originZ: number,
+	y: number,
+	dirX: number,
+	dirZ: number,
+	innerR: number,
+	outerR: number,
+	tanHalfStep: number,
+	transparency: number
+)
+	local depth = outerR - innerR
+	if depth < 0.15 then
+		centerPart.Transparency = 1
+		rightWedge.Transparency = 1
+		leftWedge.Transparency = 1
+		return
+	end
+	centerPart.Transparency = transparency
+	rightWedge.Transparency = transparency
+	leftWedge.Transparency = transparency
+	local origin = Vector3.new(originX, y, originZ)
+	-- Local +Z points outward from the safe circle toward the arena perimeter.
+	local sliceCf = CFrame.lookAt(origin, origin - Vector3.new(dirX, 0, dirZ))
+	local zMid = (innerR + outerR) * 0.5
+	local hIn = math.max(0.05, innerR * tanHalfStep)
+	local hOut = math.max(hIn + 0.05, outerR * tanHalfStep)
+	local wFlank = math.max(0.05, hOut - hIn)
+	centerPart.Size = Vector3.new(hIn * 2, THICKNESS, depth)
+	centerPart.CFrame = sliceCf * CFrame.new(0, 0, zMid)
+	local wedgeSize = Vector3.new(THICKNESS, wFlank, depth)
+	rightWedge.Size = wedgeSize
+	rightWedge.CFrame = sliceCf * CFrame.new(hIn + wFlank * 0.5, 0, zMid) * CFrame.Angles(0, 0, -math.pi * 0.5)
+	leftWedge.Size = wedgeSize
+	leftWedge.CFrame = sliceCf * CFrame.new(-(hIn + wFlank * 0.5), 0, zMid) * CFrame.Angles(0, 0, math.pi * 0.5)
+end
+
+local function createInvertedDanger(
+	originX: number,
+	originZ: number,
+	floorY: number,
+	safeR: number,
+	dangerX: number,
+	dangerZ: number,
+	dangerR: number
+): InvertedDanger
+	local dangerPalette = PALETTES.Unblockable
+	local dangerFolder = Instance.new("Folder")
+	dangerFolder.Name = "ArenaDangerCutout"
+	local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
+	local baseY = surfaceY(floorY, layers.telegraphBaseTopOffset, THICKNESS)
+	local backingY = surfaceY(floorY, 0.21, 0.06)
+	local rimY = surfaceY(floorY, 0.26, 0.12)
+	local step = math.pi * 2 / INVERTED_SEGMENTS
+	local tanHalfStep = math.tan(step * 0.5)
+	local slices: { InvertedSlice } = {}
+	for index = 1, INVERTED_SEGMENTS do
+		local theta = (index - 0.5) * step
+		local ux = math.sin(theta)
+		local uz = math.cos(theta)
+		local outerR = rayArenaDistance(originX, originZ, safeR, dangerX, dangerZ, dangerR, ux, uz)
+		-- Base crimson footprint covering the 150-stud arena outside the safe circle (zero overlap, zero gap).
+		local baseCenter = makePart(dangerFolder, dangerPalette.base, Enum.Material.SmoothPlastic, 0.64)
+		local baseRight = makePart(dangerFolder, dangerPalette.base, Enum.Material.SmoothPlastic, 0.64, true)
+		local baseLeft = makePart(dangerFolder, dangerPalette.base, Enum.Material.SmoothPlastic, 0.64, true)
+		layoutTrapezoid(
+			baseCenter,
+			baseRight,
+			baseLeft,
+			originX,
+			originZ,
+			baseY,
+			ux,
+			uz,
+			safeR,
+			outerR,
+			tanHalfStep,
+			0.64
+		)
+		-- Layer 3 inward-closing crimson countdown fill.
+		local fillCenter = makePart(dangerFolder, dangerPalette.accent, Enum.Material.SmoothPlastic, 1)
+		local fillRight = makePart(dangerFolder, dangerPalette.accent, Enum.Material.SmoothPlastic, 1, true)
+		local fillLeft = makePart(dangerFolder, dangerPalette.accent, Enum.Material.SmoothPlastic, 1, true)
+		table.insert(slices, {
+			dirX = ux,
+			dirZ = uz,
+			innerR = safeR,
+			outerR = outerR,
+			fillCenter = fillCenter,
+			fillRight = fillRight,
+			fillLeft = fillLeft,
+		})
+	end
+	-- Outer 150-stud boss arena perimeter crimson neon rim so players read the exact arena-wide blast boundary.
+	local outerRim: { BasePart } = {}
+	local rimStep = math.pi * 2 / INVERTED_RIM_SEGMENTS
+	for index = 1, INVERTED_RIM_SEGMENTS do
+		local a = (index - 1) * rimStep
+		local b = index * rimStep
+		local ax, az = dangerX + math.sin(a) * dangerR, dangerZ + math.cos(a) * dangerR
+		local bx, bz = dangerX + math.sin(b) * dangerR, dangerZ + math.cos(b) * dangerR
+		makeBar(dangerFolder, ax, az, bx, bz, backingY, 1.1, 0.06, BACKING_COLOR, Enum.Material.SmoothPlastic, 0.35)
+		local bar = makeBar(
+			dangerFolder,
+			ax,
+			az,
+			bx,
+			bz,
+			rimY,
+			0.55,
+			0.14,
+			dangerPalette.base,
+			Enum.Material.Neon,
+			RIM_TRANSPARENCY
+		)
+		if bar ~= nil then
+			table.insert(outerRim, bar)
+		end
+	end
+	return {
+		folder = dangerFolder,
+		slices = slices,
+		outerRim = outerRim,
+		safeR = safeR,
+		dangerX = dangerX,
+		dangerZ = dangerZ,
+		dangerR = dangerR,
+		tanHalfStep = tanHalfStep,
+		shown = false,
+	}
+end
+
+local function updateInvertedDanger(record: Record, danger: InvertedDanger, now: number, isActiveWave: boolean)
+	if not isActiveWave then
+		if danger.shown then
+			danger.shown = false
+			danger.folder.Parent = nil
+		end
+		return
+	end
+	if not danger.shown then
+		danger.shown = true
+		danger.folder.Parent = record.folder
+	end
+	local progress = fillProgress(record, now)
+	local fillY = surfaceY(record.floorY, EnvironmentRules.DUNGEON_FLOOR_LAYERS.telegraphFillTopOffset, THICKNESS)
+	local alpha = if progress <= 0.01 then 1 else 0.42
+	for _, slice in danger.slices do
+		-- Sweeps inward from the 150-stud arena rim straight onto the cyan safe circle edge.
+		local frontR = slice.outerR - (slice.outerR - slice.innerR) * progress
+		layoutTrapezoid(
+			slice.fillCenter,
+			slice.fillRight,
+			slice.fillLeft,
+			record.originX,
+			record.originZ,
+			fillY,
+			slice.dirX,
+			slice.dirZ,
+			frontR,
+			slice.outerR,
+			danger.tanHalfStep,
+			alpha
+		)
+	end
+end
+
 local function updateTether(record: Record)
 	local bar = record.tetherBar
 	if bar == nil then
@@ -608,8 +850,53 @@ local function updateTether(record: Record)
 	bar.CFrame = CFrame.lookAt((a + b) * 0.5, b)
 end
 
-local function updateRecord(record: Record, now: number)
+local function updateRotateSweep(record: Record, rot: RotateSweep, now: number)
+	local elapsed = math.max(0, now - record.hitStartServerTime)
+	local rawAngle = rot.angularSpeed * elapsed * rot.sweepDir
+	local angle = math.clamp(rawAngle, -math.pi * 2, math.pi * 2)
+	local dirX, dirZ = rotate(rot.baseDirX, rot.baseDirZ, angle)
+	local fillY = surfaceY(record.floorY, EnvironmentRules.DUNGEON_FLOOR_LAYERS.telegraphFillTopOffset, THICKNESS)
+	for _, fill in record.fills do
+		fill.piece.dirX = dirX
+		fill.piece.dirZ = dirZ
+		layoutFill(fill, record.originX, record.originZ, fillY, 1)
+	end
+	local rimY = surfaceY(record.floorY, 0.26, 0.14)
+	for index, side in { -rot.halfRad, rot.halfRad } do
+		local bar = rot.edgeBars[index]
+		if bar ~= nil then
+			local sx, sz = rotate(dirX, dirZ, side)
+			placeBar(
+				bar,
+				record.originX + sx * rot.innerSafeRadius,
+				record.originZ + sz * rot.innerSafeRadius,
+				record.originX + sx * rot.radius,
+				record.originZ + sz * rot.radius,
+				rimY,
+				RIM_WIDTH * 1.4
+			)
+		end
+	end
+end
+
+local function updateRecord(record: Record, now: number, isActiveInverted: boolean?)
 	updateTether(record)
+	local inverted = record.invertedDanger
+	if inverted ~= nil then
+		local active = isActiveInverted == true
+		updateInvertedDanger(record, inverted, now, active)
+		local label = record.sequenceLabel
+		if label ~= nil then
+			label.TextColor3 = if active then Color3.fromRGB(253, 224, 71) else WHITE
+		end
+		-- Safe circle stays steady ice-cyan (the crimson 150-stud cutout carries the countdown fill).
+		return
+	end
+	local rot = record.rotateSweep
+	if rot ~= nil then
+		updateRotateSweep(record, rot, now)
+		return
+	end
 	local sweep = record.sweep
 	if sweep ~= nil then
 		updateSweep(record, sweep, now)
@@ -624,17 +911,25 @@ local function updateRecord(record: Record, now: number)
 end
 
 -- Stud-scaled 3D number marker (1 / 2 / 3) for sequential memory circles (P036).
-local function attachSequenceBadge(parent: Instance, originX: number, originZ: number, floorY: number, seqIndex: number)
+local function attachSequenceBadge(
+	parent: Instance,
+	originX: number,
+	originZ: number,
+	floorY: number,
+	seqIndex: number,
+	isSafeZone: boolean
+): TextLabel
 	local anchor = makePart(parent, WHITE, Enum.Material.SmoothPlastic, 1)
 	anchor.Name = "SeqAnchor"
 	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
-	anchor.CFrame = CFrame.new(originX, floorY + 2.8, originZ)
+	anchor.CFrame = CFrame.new(originX, floorY + 3.2, originZ)
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "SequenceBadge"
 	-- Stud-based scale so world proportion stays identical across Mobile, Tablet, and 4K PC.
-	gui.Size = UDim2.fromScale(7, 7)
+	local studs = if isSafeZone then 9 else 7
+	gui.Size = UDim2.fromScale(studs, studs)
 	gui.AlwaysOnTop = true
-	gui.MaxDistance = 220
+	gui.MaxDistance = 240
 	gui.Parent = anchor
 	local label = Instance.new("TextLabel")
 	label.Name = "Number"
@@ -644,9 +939,10 @@ local function attachSequenceBadge(parent: Instance, originX: number, originZ: n
 	label.Text = tostring(seqIndex)
 	label.TextScaled = true
 	label.TextColor3 = WHITE
-	label.TextStrokeColor3 = BACKING_COLOR
-	label.TextStrokeTransparency = 0.1
+	label.TextStrokeColor3 = if isSafeZone then Color3.fromRGB(8, 51, 68) else BACKING_COLOR
+	label.TextStrokeTransparency = 0.08
 	label.Parent = gui
+	return label
 end
 
 local function createRecord(key: string, packet: any, previous: Record?): Record
@@ -670,11 +966,66 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 	local ringStartR = if isFinite(packet.ringStartR) then packet.ringStartR else nil
 	local ringSpeed = if isFinite(packet.ringSpeed) then packet.ringSpeed else nil
 	local ringMaxR = if isFinite(packet.ringMaxR) then packet.ringMaxR else nil
+	local angularSpeed = if isFinite(packet.angularSpeedRadPerSec) then packet.angularSpeedRadPerSec else nil
 	local sweeping = isHazard and packet.hitMode == "Swept" and ringSpeed ~= nil and ringSpeed > 0
+	local rotating = isHazard
+		and packet.hitMode == "Swept"
+		and geometry.shape == "Cone"
+		and angularSpeed ~= nil
+		and angularSpeed > 0
 	local fills: { FillLayer } = {}
 	local rim: { BasePart } = {}
 	local sweep: Sweep? = nil
-	if sweeping then
+	local rotateSweep: RotateSweep? = nil
+	if rotating then
+		local halfRad = math.rad(math.clamp(geometry.halfAngleDeg or 22, 5, 180))
+		local radius = geometry.radius :: number
+		local innerSafe = if isFinite(packet.innerSafeRadius) then math.max(0, packet.innerSafeRadius) else 0
+		local dirLen = math.sqrt(packet.dirX * packet.dirX + packet.dirZ * packet.dirZ)
+		local bdx, bdz =
+			if dirLen > 1e-6 then packet.dirX / dirLen else 0, if dirLen > 1e-6 then packet.dirZ / dirLen else 1
+		local conePiece = sectorPiece(bdx, bdz, halfRad, innerSafe, radius)
+		table.insert(fills, createFill(folder, conePiece, palette.accent, 0.34))
+		local edgeBars: { BasePart } = {}
+		for _ = 1, 2 do
+			local bar = makePart(folder, palette.accent, Enum.Material.Neon, 0.08)
+			bar.Size = Vector3.new(RIM_WIDTH * 1.4, 0.14, 1)
+			table.insert(edgeBars, bar)
+		end
+		if innerSafe > 0 then
+			-- Thin Ice Cyan inner safe-band ring so melee players see the walkable safe band around the boss.
+			local safePalette = PALETTES.SafeArea
+			local step = math.pi * 2 / 32
+			for index = 1, 32 do
+				local ax, az = rotate(0, innerSafe, (index - 1) * step)
+				local bx, bz = rotate(0, innerSafe, index * step)
+				makeBar(
+					folder,
+					originX + ax,
+					originZ + az,
+					originX + bx,
+					originZ + bz,
+					rimY,
+					0.3,
+					0.1,
+					safePalette.accent,
+					Enum.Material.Neon,
+					0.2
+				)
+			end
+		end
+		rotateSweep = {
+			baseDirX = bdx,
+			baseDirZ = bdz,
+			angularSpeed = angularSpeed :: number,
+			sweepDir = if packet.sweepDir == -1 then -1 else 1,
+			halfRad = halfRad,
+			radius = radius,
+			innerSafeRadius = innerSafe,
+			edgeBars = edgeBars,
+			beamCuePlayed = previous ~= nil and previous.rotateSweep ~= nil and previous.rotateSweep.beamCuePlayed,
+		}
+	elseif sweeping then
 		local half = (geometry.ringThickness or BossPatternStageRules.DEFAULT_RING_THICKNESS) * 0.5
 		local speed = ringSpeed :: number
 		local startR = ringStartR or (geometry.radius :: number)
@@ -701,10 +1052,28 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 			markerBars = markerBars,
 		}
 	end
-	for _, piece in if sweeping then {} else pieces do
+	local isInvertedSafe = geometry.invertHit == true
+		and geometry.shape == "Circle"
+		and isFinite(geometry.radius)
+		and isFinite(geometry.dangerOriginX)
+		and isFinite(geometry.dangerOriginZ)
+		and isFinite(geometry.dangerRadius)
+	local invertedDanger: InvertedDanger? = nil
+	if isInvertedSafe then
+		invertedDanger = createInvertedDanger(
+			originX,
+			originZ,
+			floorY,
+			geometry.radius :: number,
+			geometry.dangerOriginX :: number,
+			geometry.dangerOriginZ :: number,
+			geometry.dangerRadius :: number
+		)
+	end
+	for _, piece in if sweeping or rotating then {} else pieces do
 		local footprint = createFill(folder, piece, palette.base, FOOTPRINT_TRANSPARENCY)
 		layoutFill(footprint, originX, originZ, footprintY, 1)
-		if not isResidual then
+		if not isResidual and not isInvertedSafe then
 			table.insert(fills, createFill(folder, piece, palette.base, FILL_TRANSPARENCY))
 		end
 		drawMarkers(folder, piece, originX, originZ, markerY, tag, palette.accent)
@@ -744,8 +1113,9 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 	local seqIndex: number? = if isFinite(packet.sequenceIndex) and packet.sequenceIndex >= 1
 		then math.floor(packet.sequenceIndex)
 		else nil
+	local seqLabel: TextLabel? = nil
 	if seqIndex ~= nil then
-		attachSequenceBadge(folder, originX, originZ, floorY, seqIndex)
+		seqLabel = attachSequenceBadge(folder, originX, originZ, floorY, seqIndex, isInvertedSafe)
 	end
 	local eyeLockTargetUserId: number? = if isFinite(packet.eyeLockTargetUserId)
 		then math.floor(packet.eyeLockTargetUserId)
@@ -783,12 +1153,15 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		ringMaxR = ringMaxR,
 		jumpWavePlayed = previous ~= nil and previous.jumpWavePlayed,
 		sweep = sweep,
+		rotateSweep = rotateSweep,
 		locked = isLocked,
 		sequenceIndex = seqIndex,
+		sequenceLabel = seqLabel,
 		eyeLockTargetUserId = eyeLockTargetUserId,
 		tetherBar = tetherBar,
+		invertedDanger = invertedDanger,
 	}
-	updateRecord(record, Workspace:GetServerTimeNow())
+	updateRecord(record, Workspace:GetServerTimeNow(), false)
 	folder.Parent = ensureRoot()
 	return record
 end
@@ -817,6 +1190,46 @@ local function spawnBurst(record: Record)
 			parts,
 			{ part = part, origin = part.CFrame, velocity = velocity, transparency = part.Transparency }
 		)
+	end
+	local inverted = record.invertedDanger
+	if inverted ~= nil then
+		-- Detonation erupts across the 150-stud danger zone OUTSIDE the safe circle so players inside feel safe!
+		local dangerPalette = PALETTES.Unblockable
+		for _, rimPart in inverted.outerRim do
+			local ghost = rimPart:Clone()
+			ghost.Color = dangerPalette.accent
+			ghost.Parent = folder
+			add(ghost, Vector3.new(0, 10, 0))
+		end
+		local pillarCount = if reduced then math.floor(INVERTED_BURST_PILLARS * 0.5) else INVERTED_BURST_PILLARS
+		local height = if reduced then PILLAR_HEIGHT * 0.6 else PILLAR_HEIGHT * 1.25
+		for index = 1, pillarCount do
+			local angle = (index / pillarCount) * math.pi * 2
+			local ux, uz = math.sin(angle), math.cos(angle)
+			local maxR = rayArenaDistance(
+				record.originX,
+				record.originZ,
+				inverted.safeR,
+				inverted.dangerX,
+				inverted.dangerZ,
+				inverted.dangerR,
+				ux,
+				uz
+			)
+			local dist = math.min(maxR - 4, inverted.safeR + (maxR - inverted.safeR) * 0.55)
+			local px = record.originX + ux * dist
+			local pz = record.originZ + uz * dist
+			local pillar = makePart(folder, dangerPalette.accent, Enum.Material.Neon, 0.25)
+			if pillar:IsA("Part") then
+				pillar.Shape = Enum.PartType.Cylinder
+			end
+			pillar.Size = Vector3.new(height, 4.2, 4.2)
+			pillar.CFrame = CFrame.new(px, record.floorY + height * 0.5, pz) * CFrame.Angles(0, 0, math.pi * 0.5)
+			add(pillar, Vector3.new(0, 6, 0))
+		end
+		folder.Parent = ensureRoot()
+		table.insert(bursts, { key = record.key, folder = folder, parts = parts, age = 0 })
+		return
 	end
 	for _, rimPart in record.rim do
 		local ghost = rimPart:Clone()
@@ -859,13 +1272,31 @@ end
 
 local function onRender(dt: number)
 	local now = Workspace:GetServerTimeNow()
+	-- Only the earliest pending inverted-safe wave displays the 150-stud red danger overlay so it never covers #1.
+	local activeInvertedKey: string? = nil
+	local activeInvertedHitStart = math.huge
+	for key, record in records do
+		if record.invertedDanger ~= nil and not record.burst and record.hitStartServerTime < activeInvertedHitStart then
+			activeInvertedHitStart = record.hitStartServerTime
+			activeInvertedKey = key
+		end
+	end
 	for key, record in records do
 		local grace = if record.isHazard then 0 else EXPIRY_GRACE_SEC
 		if now > record.hitEndServerTime + grace then
 			destroyRecord(key)
 			continue
 		end
-		updateRecord(record, now)
+		updateRecord(record, now, key == activeInvertedKey)
+		if record.rotateSweep ~= nil and not record.rotateSweep.beamCuePlayed and now >= record.hitStartServerTime then
+			record.rotateSweep.beamCuePlayed = true
+			if now < record.hitStartServerTime + WAVE_CUE_WINDOW_SEC then
+				SoundManager.playCue(
+					"BossLaserBeam",
+					{ position = Vector3.new(record.originX, record.floorY, record.originZ) }
+				)
+			end
+		end
 		if record.sweep ~= nil and not record.jumpWavePlayed and now >= record.hitStartServerTime then
 			record.jumpWavePlayed = true
 			if now < record.hitStartServerTime + WAVE_CUE_WINDOW_SEC then
@@ -880,6 +1311,12 @@ local function onRender(dt: number)
 			for _, part in record.rim do
 				part.Color = WHITE
 				part.Transparency = 0
+			end
+			if record.invertedDanger ~= nil then
+				for _, part in record.invertedDanger.outerRim do
+					part.Color = WHITE
+					part.Transparency = 0
+				end
 			end
 			-- Late joiners get the visual state without a stale sound.
 			if now < record.hitStartServerTime then
@@ -959,6 +1396,15 @@ local function onPacket(packet: any)
 		end
 		return
 	end
+	if kind == "GroggyBreak" then
+		SoundManager.playCue("BossGroggyBreak")
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_StateGroggy", CFrame.new(packet.originX, packet.floorY + 3.0, packet.originZ))
+		end
+		groggyBreakSeq += 1
+		Players.LocalPlayer:SetAttribute("BossGroggyBreakSeq", groggyBreakSeq)
+		return
+	end
 	if kind == "Cancel" then
 		closed[key] = true
 		destroyRecord(key)
@@ -994,6 +1440,11 @@ local function onPacket(packet: any)
 	end
 	destroyRecord(key)
 	records[key] = createRecord(key, packet, previous)
+	if kind == "Spawn" and packet.isCleanseSafe == true then
+		VfxManager.playAt("VFX_Telegraph_SafeArea", CFrame.new(packet.originX, packet.floorY + 0.5, packet.originZ))
+		cleanseSeq += 1
+		Players.LocalPlayer:SetAttribute("BossCleanseSeq", cleanseSeq)
+	end
 	if kind == "Spawn" and packet.isHazard ~= true and HEAVY_PATTERNS[packet.patternCode] == true then
 		-- One charge hum per cast, however many stages it has.
 		local cast = tostring(instanceId) .. ":" .. tostring(resetSeq) .. ":" .. tostring(packet.castId)

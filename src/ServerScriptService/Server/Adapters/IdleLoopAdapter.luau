@@ -1278,12 +1278,14 @@ local function clampCFrameToPen(plot: Model, cf: CFrame): CFrame
 	if minAtt == nil or maxAtt == nil or not minAtt:IsA("Attachment") or not maxAtt:IsA("Attachment") then
 		return cf
 	end
-	local minPos = minAtt.WorldPosition
-	local maxPos = maxAtt.WorldPosition
-	local pos = cf.Position
-	local x = math.clamp(pos.X, math.min(minPos.X, maxPos.X), math.max(minPos.X, maxPos.X))
-	local z = math.clamp(pos.Z, math.min(minPos.Z, maxPos.Z), math.max(minPos.Z, maxPos.Z))
-	return cf + Vector3.new(x - pos.X, 0, z - pos.Z)
+	local pivot = plot:GetPivot()
+	local localPos = pivot:PointToObjectSpace(cf.Position)
+	local minLocal = pivot:PointToObjectSpace(minAtt.WorldPosition)
+	local maxLocal = pivot:PointToObjectSpace(maxAtt.WorldPosition)
+	local x = math.clamp(localPos.X, math.min(minLocal.X, maxLocal.X), math.max(minLocal.X, maxLocal.X))
+	local z = math.clamp(localPos.Z, math.min(minLocal.Z, maxLocal.Z), math.max(minLocal.Z, maxLocal.Z))
+	local world = pivot:PointToWorldSpace(Vector3.new(x, localPos.Y, z))
+	return cf + (world - cf.Position)
 end
 
 local function applyReadyGlow(core: BasePart)

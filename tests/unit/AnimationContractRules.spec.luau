@@ -45,7 +45,9 @@ return function(t: any)
 		assert.equal(perMonster["101"], 3)
 		assert.equal(perMonster["102"], 3)
 		assert.equal(perMonster["103"], 3)
-		for monsterId = 104, 113 do
+		assert.equal(perMonster["104"], 3)
+		assert.equal(perMonster["105"], 3)
+		for monsterId = 106, 113 do
 			assert.equal(perMonster[tostring(monsterId)], 4, tostring(monsterId))
 		end
 		for _, row in ipairs(patternRows) do
@@ -321,6 +323,7 @@ return function(t: any)
 		assert.equal(resolve("Stunned", "Boss_AshWyvern_ClawSwipe_01", true, nil), "Boss_AshWyvern_Stun_Loop")
 		assert.equal(resolve("PartBreak", "Boss_AshWyvern_ClawSwipe_01", false, nil), "Boss_AshWyvern_PartBreak")
 		assert.equal(resolve("Flinch", "Boss_AshWyvern_ClawSwipe_01", false, nil), "Boss_AshWyvern_HitFlinch")
+		assert.equal(resolve("Approach", "Boss_AshWyvern_ClawSwipe_01", false, nil), "Boss_AshWyvern_Walk")
 		for _, phase in ipairs({ "Telegraph", "Active", "Recovery" }) do
 			assert.equal(resolve(phase, "Boss_AshWyvern_TailSweep_01", false, nil), "Boss_AshWyvern_TailSweep_01")
 			assert.equal(resolve(phase, "  Boss_AshWyvern_TailSweep_01  ", false, nil), "Boss_AshWyvern_TailSweep_01")

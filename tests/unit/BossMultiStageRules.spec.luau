@@ -64,6 +64,15 @@ return function(t: any)
 		assert.truthy(BossMultiStageRules.isStructuredPattern("P001"))
 		assert.truthy(BossMultiStageRules.isStructuredPattern("P047"))
 		assert.falsy(BossMultiStageRules.isStructuredPattern("P099"))
+		assert.truthy(BossMultiStageRules.isPhase4APattern("P023"))
+		assert.truthy(BossMultiStageRules.isPhase4APattern("P030"))
+		assert.truthy(BossMultiStageRules.isPhase4APattern("P042"))
+		assert.truthy(BossMultiStageRules.isPhase4APattern("P051"))
+		assert.falsy(BossMultiStageRules.isPhase4APattern("P047"))
+		assert.falsy(BossMultiStageRules.isPhase2Pattern("P023"))
+		assert.falsy(BossMultiStageRules.isPhase3Pattern("P023"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P023"))
+		assert.truthy(BossMultiStageRules.isStructuredPattern("P051"))
 	end)
 
 	t.test("computeMaxArenaReach uses SquareCourt diagonal plus eccentricity and margin", function()
@@ -313,14 +322,17 @@ return function(t: any)
 		assert.near(later.recoveryEndServerTime, later.stages[5].stage.hitEndServerTime + 1.50 / 1.5, 1e-9)
 	end)
 
-	t.test("P036 places three non-overlapping sequence circles and keeps 1.30s gaps under enrage", function()
-		local plan = mustPlan("P036", { arenaCenterX = 0, arenaCenterZ = 0 })
+	t.test("P036 places three non-overlapping inverted safe circles across 150-stud arena with >=1.60s gaps", function()
+		local plan = mustPlan("P036", { arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
 		assert.equal(#plan.stages, 3)
 		assert.equal(plan.stages[1].sequenceIndex, 1)
 		assert.equal(plan.stages[2].sequenceIndex, 2)
 		assert.equal(plan.stages[3].sequenceIndex, 3)
 		assert.equal(plan.stages[1].stage.originRef, "ArenaCenter")
 		assert.equal(plan.stages[1].stage.geometry.radius, 16)
+		assert.equal(plan.stages[1].stage.geometry.isSafeArea, true)
+		assert.equal(plan.stages[1].stage.geometry.invertHit, true)
+		assert.equal(plan.stages[1].stage.geometry.dangerRadius, 75)
 		assert.equal(plan.stages[3].impactType, "Knockdown")
 		local function pairDist(a: any, b: any): number
 			local dx = a.stage.originX - b.stage.originX
@@ -331,11 +343,40 @@ return function(t: any)
 		assert.truthy(pairDist(plan.stages[2], plan.stages[3]) > 32)
 		assert.truthy(pairDist(plan.stages[3], plan.stages[1]) > 32)
 
-		local enraged = mustPlan("P036", { speedMult = 1.5, arenaCenterX = 0, arenaCenterZ = 0 })
+		-- Standing inside Circle 1 is SAFE on Wave 1, HIT on Wave 2; arena center outside Circle 1 is HIT on Wave 1.
+		local s1 = plan.stages[1].stage
+		local s2 = plan.stages[2].stage
+		assert.falsy(
+			BossPatternStageRules.isPointInGeometry(
+				s1.originX,
+				s1.originZ,
+				s1.dirX,
+				s1.dirZ,
+				s1.originX,
+				s1.originZ,
+				s1.geometry
+			)
+		)
+		assert.truthy(
+			BossPatternStageRules.isPointInGeometry(s1.originX, s1.originZ, s1.dirX, s1.dirZ, 0, 0, s1.geometry)
+		)
+		assert.truthy(
+			BossPatternStageRules.isPointInGeometry(
+				s2.originX,
+				s2.originZ,
+				s2.dirX,
+				s2.dirZ,
+				s1.originX,
+				s1.originZ,
+				s2.geometry
+			)
+		)
+
+		local enraged = mustPlan("P036", { speedMult = 1.5, arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
 		local gap12 = enraged.stages[2].stage.hitStartServerTime - enraged.stages[1].stage.hitStartServerTime
 		local gap23 = enraged.stages[3].stage.hitStartServerTime - enraged.stages[2].stage.hitStartServerTime
-		assert.truthy(gap12 >= 1.30 - 1e-9)
-		assert.truthy(gap23 >= 1.30 - 1e-9)
+		assert.truthy(gap12 >= 1.60 - 1e-9)
+		assert.truthy(gap23 >= 1.60 - 1e-9)
 	end)
 
 	t.test("P047 queues only the 35 percent 3-wave trigger and opens groggy after landing", function()
@@ -371,6 +412,136 @@ return function(t: any)
 		assert.truthy(gap >= 1.50 - 1e-9)
 	end)
 
+	t.test("P023 charges Blockable, clamps landing, and rotates a walkable Swept Cone", function()
+		local plan = mustPlan("P023", { arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75, sweepDir = -1 })
+		assert.equal(#plan.stages, 2)
+		assert.equal(plan.stages[1].stage.defenseTag, "Blockable")
+		assert.equal(plan.stages[1].stage.geometry.shape, "Line")
+		assert.equal(plan.stages[1].stage.geometry.length, 22)
+		assert.equal(plan.stages[1].stage.originRef, "BossStart")
+		assert.equal(plan.castDamageState, "HyperArmor")
+		assert.equal(plan.activeDamageState, "SuperArmorHard")
+		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.equal(plan.stages[2].stage.originRef, "BossLanding")
+		assert.equal(plan.stages[2].stage.hitMode, "Swept")
+		assert.equal(plan.stages[2].stage.geometry.shape, "Cone")
+		assert.equal(plan.stages[2].stage.geometry.radius, 34)
+		local hazard = plan.stages[2].spawnsHazardSpec
+		assert.truthy(hazard ~= nil)
+		assert.equal(hazard.sweepDir, -1)
+		assert.equal(hazard.innerSafeRadius, 10)
+		assert.equal(hazard.hitCooldownSec, 0.75)
+		assert.near(hazard.angularSpeedRadPerSec, (2 * math.pi) / 4.80, 1e-9)
+		assert.near(plan.stages[2].stage.hitEndServerTime - plan.stages[2].stage.hitStartServerTime, 4.80, 1e-9)
+		assert.truthy(12 * hazard.angularSpeedRadPerSec < 16)
+
+		local nearWall = mustPlan("P023", {
+			originX = 0,
+			originZ = 60,
+			dirX = 0,
+			dirZ = 1,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		local land = nearWall.stages[2].stage
+		local dist = math.sqrt(land.originX * land.originX + land.originZ * land.originZ)
+		assert.truthy(dist <= 55 + 1e-9)
+
+		local enraged = mustPlan("P023", { speedMult = 1.5, arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
+		local gap = enraged.stages[2].stage.hitStartServerTime - enraged.stages[1].stage.hitStartServerTime
+		assert.truthy(gap >= 1.30 - 1e-9)
+		assert.near(enraged.stages[2].stage.hitEndServerTime - enraged.stages[2].stage.hitStartServerTime, 4.80, 1e-9)
+		assert.near(enraged.stages[2].spawnsHazardSpec.angularSpeedRadPerSec, (2 * math.pi) / 4.80, 1e-9)
+	end)
+
+	t.test("P030 pizza keeps Head/Tail safe and exposes a 3.0s groggy break", function()
+		local plan = mustPlan("P030", { arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
+		assert.equal(#plan.stages, 1)
+		assert.equal(plan.stages[1].stage.originRef, "ArenaCenter")
+		assert.equal(plan.stages[1].stage.geometry.shape, "Pizza")
+		assert.equal(plan.stages[1].stage.geometry.sliceCount, 6)
+		assert.near(plan.stages[1].stage.geometry.angleRad, -math.pi / 6, 1e-9)
+		assert.equal(plan.castDamageState, "GroggyExpose")
+		assert.equal(plan.activeDamageState, "SuperArmorHard")
+		assert.equal(plan.groggyBreakDurationSec, 3.0)
+		assert.equal(plan.groggyBreakThreshold, 800)
+		assert.truthy(plan.groggyBreakDurationSec > 2.41)
+		local stage = plan.stages[1].stage
+		assert.falsy(BossPatternStageRules.isPointInGeometry(0, 0, 0, 1, 0, 20, stage.geometry))
+		assert.falsy(BossPatternStageRules.isPointInGeometry(0, 0, 0, 1, 0, -20, stage.geometry))
+		assert.truthy(
+			BossPatternStageRules.isPointInGeometry(
+				0,
+				0,
+				0,
+				1,
+				20 * math.sin(math.rad(60)),
+				20 * math.cos(math.rad(60)),
+				stage.geometry
+			)
+		)
+	end)
+
+	t.test("P042 drops at most two poison puddles and keeps 0.80s post-lock grace", function()
+		local solo = mustPlan("P042", {
+			targetPositions = { { userId = 7, x = 4, z = 5 } },
+		})
+		assert.equal(#solo.stages, 1)
+		assert.equal(solo.stages[1].stage.originRef, "TargetPos")
+		assert.equal(solo.stages[1].stage.originX, 4)
+		assert.equal(solo.stages[1].dedupeGroup, "P042_Drop")
+		local hazard = solo.stages[1].spawnsHazardSpec
+		assert.equal(hazard.hitMode, "Periodic")
+		assert.equal(hazard.groupId, "P042_Poison")
+		assert.equal(hazard.dedupeGroup, "P042_PoisonTick")
+		assert.equal(hazard.tickIntervalSec, 0.50)
+		assert.equal(hazard.persistOnCancel, true)
+		assert.near(hazard.expiresAt, hazard.hitStartTime + 12.0, 1e-9)
+		assert.near(solo.stages[1].stage.hitStartServerTime - solo.stages[1].stage.lockAtServerTime, 0.80, 1e-9)
+
+		local party = mustPlan("P042", {
+			targetPositions = {
+				{ userId = 4, x = 1, z = 1 },
+				{ userId = 1, x = 2, z = 2 },
+				{ userId = 3, x = 3, z = 3 },
+				{ userId = 2, x = 8, z = 8 },
+			},
+		})
+		assert.equal(#party.stages, 2)
+		assert.equal(party.stages[1].stage.originX, 2)
+		assert.equal(party.stages[2].stage.originX, 8)
+
+		local enraged = mustPlan("P042", { speedMult = 1.5, targetPositions = { { userId = 1, x = 0, z = 4 } } })
+		assert.near(enraged.stages[1].stage.hitStartServerTime - enraged.stages[1].stage.lockAtServerTime, 0.80, 1e-9)
+	end)
+
+	t.test("P051 spawns a flower and four clockwise cones with dodge gaps", function()
+		local plan = mustPlan("P051", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			poisonZones = { { x = 0, z = 28, radius = 12 } },
+		})
+		assert.truthy(plan.flowerSpawns ~= nil)
+		assert.equal(#plan.flowerSpawns, 1)
+		assert.equal(#plan.stages, 4)
+		assert.equal(plan.stages[1].stage.geometry.shape, "Cone")
+		assert.equal(plan.stages[1].stage.geometry.radius, 28)
+		assert.equal(plan.stages[4].impactType, "Knockdown")
+		assert.near(plan.stages[1].stage.hitStartServerTime, 12.60, 1e-9)
+		assert.near(plan.stages[2].stage.dirX, -1, 1e-9)
+		assert.near(plan.stages[2].stage.dirZ, 0, 1e-9)
+
+		local enraged = mustPlan("P051", { speedMult = 1.5, arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
+		assert.truthy(enraged.stages[1].stage.hitStartServerTime - 10 >= 1.73 - 1e-9)
+		for index = 2, 4 do
+			local gap = enraged.stages[index].stage.hitStartServerTime
+				- enraged.stages[index - 1].stage.hitStartServerTime
+			assert.truthy(gap >= 1.30 - 1e-9)
+		end
+	end)
+
 	t.test("rules module stays pure Luau with strict mode and dual-imports siblings", function()
 		local source = fs.readFile("src/ReplicatedStorage/Shared/Rules/BossMultiStageRules.luau") :: string
 		assert.equal(string.sub(source, 1, 9), "--!strict")
@@ -394,5 +565,6 @@ return function(t: any)
 		assert.truthy(string.find(code, 'loadModule("./BossPatternStageRules")', 1, true) ~= nil)
 		assert.truthy(string.find(code, 'loadModule("./BossHazardRules")', 1, true) ~= nil)
 		assert.truthy(string.find(code, 'loadModule("./BossCombatFSM")', 1, true) ~= nil)
+		assert.truthy(string.find(code, 'loadModule("./BossGimmickRules")', 1, true) ~= nil)
 	end)
 end

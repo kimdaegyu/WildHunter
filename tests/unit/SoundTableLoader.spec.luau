@@ -21,6 +21,8 @@ local REQUIRED_KEYS = {
 	"BossStepHeavy",
 	"BossAggroSwitch",
 	"BossEyeLock",
+	"BossLaserBeam",
+	"BossGroggyBreak",
 	"BossPartBreak",
 	"BossStun",
 	"BossKnockdown",

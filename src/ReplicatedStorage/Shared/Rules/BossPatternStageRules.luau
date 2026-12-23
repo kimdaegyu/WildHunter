@@ -25,6 +25,10 @@ export type StageGeometry = {
 	ringThickness: number?,
 	waveHeight: number?,
 	isSafeArea: boolean?,
+	invertHit: boolean?,
+	dangerOriginX: number?,
+	dangerOriginZ: number?,
+	dangerRadius: number?,
 }
 
 export type ResolvedStageState = {
@@ -121,6 +125,10 @@ local function copyGeometry(geo: StageGeometry): StageGeometry
 		ringThickness = geo.ringThickness,
 		waveHeight = geo.waveHeight,
 		isSafeArea = geo.isSafeArea,
+		invertHit = geo.invertHit,
+		dangerOriginX = geo.dangerOriginX,
+		dangerOriginZ = geo.dangerOriginZ,
+		dangerRadius = geo.dangerRadius,
 	}
 end
 
@@ -276,6 +284,15 @@ function BossPatternStageRules.validateGeometry(geo: StageGeometry): (boolean, s
 		end
 	end
 	if geo.angleRad ~= nil and not isFiniteNumber(geo.angleRad) then
+		return false, "InvalidDimension"
+	end
+	if geo.dangerRadius ~= nil and not positiveFinite(geo.dangerRadius) then
+		return false, "InvalidDimension"
+	end
+	if
+		(geo.dangerOriginX ~= nil and not isFiniteNumber(geo.dangerOriginX))
+		or (geo.dangerOriginZ ~= nil and not isFiniteNumber(geo.dangerOriginZ))
+	then
 		return false, "InvalidDimension"
 	end
 	return true, nil
@@ -482,7 +499,20 @@ function BossPatternStageRules.isPointInGeometry(
 
 	if shape == "Circle" then
 		local radius = geo.radius :: number
-		return distSq <= radius * radius
+		local inside = distSq <= radius * radius
+		if geo.invertHit == true then
+			if inside then
+				return false
+			end
+			if geo.dangerRadius ~= nil and geo.dangerOriginX ~= nil and geo.dangerOriginZ ~= nil then
+				local ddx = px - (geo.dangerOriginX :: number)
+				local ddz = pz - (geo.dangerOriginZ :: number)
+				local reach = (geo.dangerRadius :: number) + 8
+				return ddx * ddx + ddz * ddz <= reach * reach
+			end
+			return true
+		end
+		return inside
 	end
 
 	if shape == "Donut" then

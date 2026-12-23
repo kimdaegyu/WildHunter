@@ -464,6 +464,19 @@ return function(t: any)
 		)
 	end)
 
+	t.test("limitClamp slides back inside bounds instead of snapping", function()
+		local bounds = { minX = -10, maxX = 10, minZ = -10, maxZ = 10 }
+		local x, z = PenWorldRules.limitClamp(-18, 0, bounds, 0.5)
+		assert.near(x, -17.5)
+		assert.near(z, 0)
+		local insideX, insideZ = PenWorldRules.limitClamp(1, 2, bounds, 0.5)
+		assert.near(insideX, 1)
+		assert.near(insideZ, 2)
+		local arrivedX, arrivedZ = PenWorldRules.limitClamp(-10.2, 0, bounds, 0.5)
+		assert.near(arrivedX, -10)
+		assert.near(arrivedZ, 0)
+	end)
+
 	t.test("boss wander stays slower and does not hop", function()
 		assert.deepEqual(PenWorldRules.bossWanderConfig(), {
 			walkSpeedMin = 3.2,

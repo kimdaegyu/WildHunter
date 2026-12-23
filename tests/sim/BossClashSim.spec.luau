@@ -122,9 +122,9 @@ return function(t: any)
 	})
 	local greatsword = combat.configsByType.Greatsword
 	local wyvern = dungeon.monstersById[101]
-	-- B1F..B3F (101..103) run Phase 2/3 multi-stage casts; the legacy 4-move table lives on B4F (104).
-	local patterns = dungeon.bossPatternsByMonsterId[104]
-	local stage4Boss = dungeon.monstersById[104]
+	-- B1F..B5F (101..105) run Phase 2/3/4A multi-stage casts; the legacy 4-move table lives on B6F (106).
+	local patterns = dungeon.bossPatternsByMonsterId[106]
+	local stage6Boss = dungeon.monstersById[106]
 	local partConfigs: { [string]: any } = {}
 	for _, part in dungeon.bossPartsByMonsterId[101] do
 		partConfigs[part.breakPartId] = part
@@ -209,7 +209,7 @@ return function(t: any)
 		assert.equal(greatsword.moves.Special.hitstopSec, 0.11)
 
 		local patternRows = readRows("BossPatternDataSheet.txt")
-		assert.equal(#patternRows, 53)
+		assert.equal(#patternRows, 51)
 		for _, row in patternRows do
 			for _, column in BOSS_MHW_COLUMNS do
 				assert.truthy(row[column] ~= nil, row.PatternCode .. " " .. column)
@@ -260,11 +260,13 @@ return function(t: any)
 			end
 			assert.deepEqual(found, codes)
 		end
-		local expectedPhase3 = {
+		local expectedPhase3And4A = {
 			[102] = { "P065", "P002", "P015" },
 			[103] = { "P065", "P036", "P047" },
+			[104] = { "P065", "P023", "P030" },
+			[105] = { "P065", "P042", "P051" },
 		}
-		for monsterId, codes in expectedPhase3 do
+		for monsterId, codes in expectedPhase3And4A do
 			local found: { string } = {}
 			for _, pattern in dungeon.bossPatternsByMonsterId[monsterId] do
 				table.insert(found, pattern.patternCode)
@@ -272,7 +274,7 @@ return function(t: any)
 			end
 			assert.deepEqual(found, codes)
 		end
-		for monsterId = 104, 113 do
+		for monsterId = 106, 113 do
 			local pool = dungeon.bossPatternsByMonsterId[monsterId]
 			assert.equal(#pool, 4, tostring(monsterId))
 			assert.equal(pool[1].castDamageState, nil, tostring(monsterId))
@@ -445,14 +447,14 @@ return function(t: any)
 		-- Full domain flow: the enraged world multiplies the BossHitStart damage by 1.2.
 		local function firstHitStart(enraged: boolean): any
 			local ok, entered =
-				DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 4, 100, 0)
+				DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 6, 100, 0)
 			assert.truthy(ok)
 			local okZone, world = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
 			assert.truthy(okZone)
 			if enraged then
 				local hit = DungeonRuntimeDomain.applyBossHit(world, dungeon, {
 					userId = 1,
-					damage = stage4Boss.baseHp * 0.6,
+					damage = stage6Boss.baseHp * 0.6,
 					stunDamage = 0,
 					knockdownDamage = 0,
 					partBreakDamage = 0,
@@ -479,7 +481,7 @@ return function(t: any)
 		for _, enraged in { false, true } do
 			local event = firstHitStart(enraged)
 			local pattern = patternByCode(patterns, event.patternCode)
-			local expected = stage4Boss.baseDamage * pattern.damageMult * (if enraged then 1.2 else 1)
+			local expected = stage6Boss.baseDamage * pattern.damageMult * (if enraged then 1.2 else 1)
 			assert.near(event.damage, expected, 1e-9, tostring(enraged))
 			assert.equal(event.impactType, pattern.impactType)
 			assert.equal(event.knockbackDist, pattern.knockbackDist)
@@ -589,7 +591,7 @@ return function(t: any)
 
 	t.test("per-pattern cooldowns create varied boss rhythm over a 120s encounter", function()
 		local ok, entered =
-			DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 4, 100, 0)
+			DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(dungeon), dungeon, 1, 6, 100, 0)
 		assert.truthy(ok)
 		local zoneOk, world = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
 		assert.truthy(zoneOk)
@@ -604,7 +606,7 @@ return function(t: any)
 			if not hurt and now >= 30 then
 				local hit = DungeonRuntimeDomain.applyBossHit(world, dungeon, {
 					userId = 1,
-					damage = stage4Boss.baseHp * 0.3,
+					damage = stage6Boss.baseHp * 0.3,
 					stunDamage = 0,
 					knockdownDamage = 0,
 					partBreakDamage = 0,

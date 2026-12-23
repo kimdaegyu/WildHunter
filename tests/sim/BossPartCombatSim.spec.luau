@@ -42,9 +42,9 @@ return function(t: any)
 		weaponMoves = readRows("WeaponMoveDataSheet.txt"),
 	})
 	local wyvern = dungeon.monstersById[101]
-	-- Legacy 4-move timelines live on B4F (104); B1F..B3F (101..103) run Phase 2/3 multi-stage casts.
-	local patterns = dungeon.bossPatternsByMonsterId[104]
-	local stage4Boss = dungeon.monstersById[104]
+	-- Legacy 4-move timelines live on B6F (106); B1F..B5F (101..105) run Phase 2/3/4A multi-stage casts.
+	local patterns = dungeon.bossPatternsByMonsterId[106]
+	local stage6Boss = dungeon.monstersById[106]
 	local partList = dungeon.bossPartsByMonsterId[101]
 	local partConfigs: { [string]: any } = {}
 	for _, part in partList do
@@ -309,7 +309,7 @@ return function(t: any)
 	t.test("a Tail break pays every hunter in the arena without weakening the next lunge", function()
 		local function enterSolo(): any
 			local world = DungeonRuntimeDomain.createWorld(dungeon)
-			local ok, entered = DungeonRuntimeDomain.enterFloor(world, dungeon, 1, 4, 100, 0)
+			local ok, entered = DungeonRuntimeDomain.enterFloor(world, dungeon, 1, 6, 100, 0)
 			assert.truthy(ok)
 			local zoneOk, zoned = DungeonRuntimeDomain.enterBossZone(entered, dungeon, 1, 0)
 			assert.truthy(zoneOk)
@@ -326,7 +326,7 @@ return function(t: any)
 			damage = 10,
 			stunDamage = 0,
 			knockdownDamage = 0,
-			partBreakDamage = stage4Boss.baseHp * 0.25,
+			partBreakDamage = stage6Boss.baseHp * 0.25,
 			partId = "Tail",
 		}, 1)
 		assert.falsy(broken.bossKilled)
@@ -355,13 +355,13 @@ return function(t: any)
 		local afterBreak = firstLunge(broken.nextWorld)
 		local bite = patternByCode(patterns, "LungingBite")
 		assert.equal(afterBreak.patternCode, "LungingBite")
-		assert.near(afterBreak.damage, stage4Boss.baseDamage * bite.damageMult, 1e-6)
+		assert.near(afterBreak.damage, stage6Boss.baseDamage * bite.damageMult, 1e-6)
 		assert.near(afterBreak.moveDist, bite.moveDist, 1e-6)
 		assert.near(afterBreak.effectiveHitboxRange, bite.hitboxRange, 1e-6)
 
 		local intact = firstLunge(enterSolo())
 		assert.equal(intact.patternCode, "LungingBite")
-		assert.near(intact.damage, stage4Boss.baseDamage * bite.damageMult, 1e-6)
+		assert.near(intact.damage, stage6Boss.baseDamage * bite.damageMult, 1e-6)
 		assert.near(intact.moveDist, bite.moveDist, 1e-6)
 		assert.near(intact.effectiveHitboxRange, bite.hitboxRange, 1e-6)
 	end)

@@ -1,5 +1,6 @@
 --!strict
--- Phase 2/3 multi-stage boss pattern planner: P065/P045/P041/P010/P001 plus P002/P015/P036/P047.
+-- Phase 2/3/4A multi-stage boss pattern planner: P065/P045/P041/P010/P001 plus P002/P015/P036/P047
+-- plus P023/P030/P042/P051.
 -- Zero Roblox engine globals.
 
 local loadModule = require :: any
@@ -10,6 +11,9 @@ local BossHazardRules = if script
 	then require((script.Parent :: any).BossHazardRules)
 	else loadModule("./BossHazardRules")
 local BossCombatFSM = if script then require((script.Parent :: any).BossCombatFSM) else loadModule("./BossCombatFSM")
+local BossGimmickRules = if script
+	then require((script.Parent :: any).BossGimmickRules)
+	else loadModule("./BossGimmickRules")
 
 local BossMultiStageRules = {}
 
@@ -44,6 +48,10 @@ export type CastPlanContext = {
 	burstCount: number?,
 	targetPositions: { { userId: number, x: number, z: number } }?,
 	p047Threshold: number?,
+	sweepDir: number?,
+	groggyThreshold: number?,
+	poisonZones: { { x: number, z: number, radius: number } }?,
+	bossBodyRadius: number?,
 }
 
 export type StageBlueprint = {
@@ -69,6 +77,9 @@ export type CastPlan = {
 	stages: { StageBlueprint },
 	postLandingGroggyStartServerTime: number?,
 	postLandingGroggyDurationSec: number?,
+	groggyBreakThreshold: number?,
+	groggyBreakDurationSec: number?,
+	flowerSpawns: { { x: number, z: number } }?,
 }
 
 local PHASE2_CODES: { [string]: boolean } = {
@@ -87,6 +98,18 @@ local PHASE3_CODES: { [string]: boolean } = {
 	P036 = true,
 	P047 = true,
 }
+
+local PHASE4A_CODES: { [string]: boolean } = {
+	P023 = true,
+	P030 = true,
+	P042 = true,
+	P051 = true,
+}
+
+local P023_CHARGE_DIST = 18
+local P023_WALL_PAD = 20
+local P023_BREATH_DURATION_SEC = 4.80
+local P023_ANGULAR_SPEED = (2 * math.pi) / P023_BREATH_DURATION_SEC
 
 local P010_MIN_WAVE_GAP_SEC = 1.50
 local RING_SPEED = 32
@@ -157,6 +180,13 @@ local function copyHazard(spec: BossHazardRules.HazardSpec): BossHazardRules.Haz
 			hitUsers[userId] = flag
 		end
 	end
+	local lastHitAtByUser: { [number]: number }? = nil
+	if spec.lastHitAtByUser ~= nil then
+		lastHitAtByUser = {}
+		for userId, at in spec.lastHitAtByUser do
+			lastHitAtByUser[userId] = at
+		end
+	end
 	return {
 		hazardId = spec.hazardId,
 		resetSeq = spec.resetSeq,
@@ -185,6 +215,12 @@ local function copyHazard(spec: BossHazardRules.HazardSpec): BossHazardRules.Haz
 		lastRingR = spec.lastRingR,
 		persistOnCancel = spec.persistOnCancel,
 		hitUsers = hitUsers,
+		angularSpeedRadPerSec = spec.angularSpeedRadPerSec,
+		sweepDir = spec.sweepDir,
+		sweptAngleRad = spec.sweptAngleRad,
+		innerSafeRadius = spec.innerSafeRadius,
+		hitCooldownSec = spec.hitCooldownSec,
+		lastHitAtByUser = lastHitAtByUser,
 	}
 end
 
@@ -203,6 +239,14 @@ local function copyBlueprint(blueprint: StageBlueprint): StageBlueprint
 	}
 end
 
+local function copyFlowerSpawns(spawns: { { x: number, z: number } }): { { x: number, z: number } }
+	local copy: { { x: number, z: number } } = {}
+	for _, spawn in spawns do
+		table.insert(copy, { x = spawn.x, z = spawn.z })
+	end
+	return copy
+end
+
 local function copyPlan(plan: CastPlan): CastPlan
 	local stages: { StageBlueprint } = {}
 	for _, blueprint in plan.stages do
@@ -218,6 +262,9 @@ local function copyPlan(plan: CastPlan): CastPlan
 		stages = stages,
 		postLandingGroggyStartServerTime = plan.postLandingGroggyStartServerTime,
 		postLandingGroggyDurationSec = plan.postLandingGroggyDurationSec,
+		groggyBreakThreshold = plan.groggyBreakThreshold,
+		groggyBreakDurationSec = plan.groggyBreakDurationSec,
+		flowerSpawns = if plan.flowerSpawns ~= nil then copyFlowerSpawns(plan.flowerSpawns) else nil,
 	}
 end
 
@@ -392,8 +439,14 @@ function BossMultiStageRules.isPhase3Pattern(patternCode: string): boolean
 	return type(patternCode) == "string" and PHASE3_CODES[patternCode] == true
 end
 
+function BossMultiStageRules.isPhase4APattern(patternCode: string): boolean
+	return type(patternCode) == "string" and PHASE4A_CODES[patternCode] == true
+end
+
 function BossMultiStageRules.isStructuredPattern(patternCode: string): boolean
-	return BossMultiStageRules.isPhase2Pattern(patternCode) or BossMultiStageRules.isPhase3Pattern(patternCode)
+	return BossMultiStageRules.isPhase2Pattern(patternCode)
+		or BossMultiStageRules.isPhase3Pattern(patternCode)
+		or BossMultiStageRules.isPhase4APattern(patternCode)
 end
 
 function BossMultiStageRules.resolveP047Threshold(
@@ -476,7 +529,7 @@ local function resolveVariant(patternCode: string, ctx: CastPlanContext): string
 		end
 		return "P001_RingDonut"
 	end
-	if PHASE2_CODES[patternCode] == true or PHASE3_CODES[patternCode] == true then
+	if PHASE2_CODES[patternCode] == true or PHASE3_CODES[patternCode] == true or PHASE4A_CODES[patternCode] == true then
 		return patternCode
 	end
 	return nil
@@ -954,11 +1007,12 @@ local function buildP036(patternCode: string, ctx: CastPlanContext, dirX: number
 	local startTime = ctx.startServerTime
 	local centerX = if isFiniteNumber(ctx.arenaCenterX) then ctx.arenaCenterX :: number else ctx.originX
 	local centerZ = if isFiniteNumber(ctx.arenaCenterZ) then ctx.arenaCenterZ :: number else ctx.originZ
+	local arenaRadius = if isFiniteNumber(ctx.arenaRadius) then ctx.arenaRadius :: number else 75
 	local baseAngle = math.atan2(dirZ, dirX)
 	local raw = {
-		{ start = 0, lock = 0.35, hitStart = 1.60, hitEnd = 1.80, impact = "Knockback", knockback = 10, down = 0 },
-		{ start = 0.45, lock = 0.80, hitStart = 2.95, hitEnd = 3.15, impact = "Knockback", knockback = 10, down = 0 },
-		{ start = 0.90, lock = 1.25, hitStart = 4.30, hitEnd = 4.50, impact = "Knockdown", knockback = 16, down = 1.2 },
+		{ start = 0, lock = 0.35, hitStart = 2.20, hitEnd = 2.40, impact = "Knockback", knockback = 10, down = 0 },
+		{ start = 0.35, lock = 0.70, hitStart = 4.05, hitEnd = 4.25, impact = "Knockback", knockback = 10, down = 0 },
+		{ start = 0.70, lock = 1.05, hitStart = 5.90, hitEnd = 6.10, impact = "Knockdown", knockback = 16, down = 1.2 },
 	}
 	local stages: { StageBlueprint } = {}
 	for index = 1, 3 do
@@ -972,7 +1026,15 @@ local function buildP036(patternCode: string, ctx: CastPlanContext, dirX: number
 			"P036",
 			"Unblockable",
 			"Instant",
-			{ shape = "Circle", radius = 16 },
+			{
+				shape = "Circle",
+				radius = 16,
+				isSafeArea = true,
+				invertHit = true,
+				dangerOriginX = centerX,
+				dangerOriginZ = centerZ,
+				dangerRadius = arenaRadius,
+			},
 			startTime + spec.start * ts,
 			startTime + spec.lock * ts,
 			startTime + spec.hitStart * ts,
@@ -992,7 +1054,7 @@ local function buildP036(patternCode: string, ctx: CastPlanContext, dirX: number
 			sequenceIndex = index,
 		})
 	end
-	applyHitStartGaps(stages, BossMultiStageRules.MIN_MANDATORY_DODGE_GAP_SEC)
+	applyHitStartGaps(stages, 1.60)
 	local last = stages[#stages]
 	return makePlan(patternCode, "P036", last.stage.hitEndServerTime + 1.50 * ts, stages)
 end
@@ -1067,6 +1129,324 @@ local function buildP047(patternCode: string, ctx: CastPlanContext, dirX: number
 	return plan
 end
 
+local function arenaCenter(ctx: CastPlanContext): (number, number, number)
+	local centerX = if isFiniteNumber(ctx.arenaCenterX) then ctx.arenaCenterX :: number else ctx.originX
+	local centerZ = if isFiniteNumber(ctx.arenaCenterZ) then ctx.arenaCenterZ :: number else ctx.originZ
+	local arenaRadius = if isFiniteNumber(ctx.arenaRadius) then ctx.arenaRadius :: number else 75
+	return centerX, centerZ, arenaRadius
+end
+
+local function rotateDir(dirX: number, dirZ: number, angleRad: number): (number, number)
+	local c = math.cos(angleRad)
+	local s = math.sin(angleRad)
+	return dirX * c - dirZ * s, dirX * s + dirZ * c
+end
+
+local function clampP023Landing(
+	originX: number,
+	originZ: number,
+	dirX: number,
+	dirZ: number,
+	centerX: number,
+	centerZ: number,
+	arenaRadius: number
+): (number, number)
+	local landX = originX + dirX * P023_CHARGE_DIST
+	local landZ = originZ + dirZ * P023_CHARGE_DIST
+	local maxDist = math.max(0, arenaRadius - P023_WALL_PAD)
+	local dx = landX - centerX
+	local dz = landZ - centerZ
+	local distSq = dx * dx + dz * dz
+	if distSq > maxDist * maxDist and distSq > 1e-12 then
+		local dist = math.sqrt(distSq)
+		landX = centerX + (dx / dist) * maxDist
+		landZ = centerZ + (dz / dist) * maxDist
+	end
+	return landX, landZ
+end
+
+local function resolveP042Targets(ctx: CastPlanContext): { { userId: number, x: number, z: number } }
+	local targets: { { userId: number, x: number, z: number } } = {}
+	if type(ctx.targetPositions) == "table" then
+		for _, entry in ctx.targetPositions do
+			if
+				type(entry) == "table"
+				and isFiniteNumber(entry.userId)
+				and isFiniteNumber(entry.x)
+				and isFiniteNumber(entry.z)
+			then
+				table.insert(targets, {
+					userId = entry.userId,
+					x = entry.x,
+					z = entry.z,
+				})
+			end
+		end
+		table.sort(targets, function(a, b)
+			return a.userId < b.userId
+		end)
+	end
+	if #targets == 0 then
+		table.insert(targets, {
+			userId = 0,
+			x = ctx.originX,
+			z = ctx.originZ,
+		})
+	end
+	local capped: { { userId: number, x: number, z: number } } = {}
+	local limit = math.min(2, #targets)
+	for index = 1, limit do
+		table.insert(capped, targets[index])
+	end
+	return capped
+end
+
+local function buildP023(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number, ts: number): CastPlan
+	local startTime = ctx.startServerTime
+	local centerX, centerZ, arenaRadius = arenaCenter(ctx)
+	local landX, landZ = clampP023Landing(ctx.originX, ctx.originZ, dirX, dirZ, centerX, centerZ, arenaRadius)
+	local stage1HitStart = startTime + 1.15 * ts
+	local stage1HitEnd = stage1HitStart + 0.25 * ts
+	local stage1 = makeStage(
+		ctx,
+		dirX,
+		dirZ,
+		1,
+		"P023",
+		"Blockable",
+		"Instant",
+		{ shape = "Line", length = 22, width = 10 },
+		startTime,
+		startTime + 0.50 * ts,
+		stage1HitStart,
+		stage1HitEnd,
+		nil
+	)
+	local stage2Start = stage1HitEnd + 0.20 * ts
+	local stage2HitStart = stage2Start + 1.35 * ts
+	local stage2HitEnd = stage2HitStart + P023_BREATH_DURATION_SEC
+	local stage2 = makeStage(
+		ctx,
+		dirX,
+		dirZ,
+		2,
+		"P023",
+		"Unblockable",
+		"Swept",
+		{ shape = "Cone", radius = 34, halfAngleDeg = 22 },
+		stage2Start,
+		stage2Start + 0.55 * ts,
+		stage2HitStart,
+		stage2HitEnd,
+		nil
+	)
+	stage2.originRef = "BossLanding"
+	stage2.originX = landX
+	stage2.originZ = landZ
+	local sweepDir = if ctx.sweepDir == -1 then -1 else 1
+	local hazard = makeHazard(
+		ctx,
+		dirX,
+		dirZ,
+		"Swept",
+		"Unblockable",
+		{ shape = "Cone", radius = 34, halfAngleDeg = 22 },
+		ctx.baseDamage * 0.90,
+		stage2HitStart,
+		stage2HitStart,
+		stage2HitEnd,
+		nil,
+		false,
+		"P023_Breath",
+		nil,
+		nil,
+		nil
+	)
+	hazard.originX = landX
+	hazard.originZ = landZ
+	hazard.angularSpeedRadPerSec = P023_ANGULAR_SPEED
+	hazard.sweepDir = sweepDir
+	hazard.innerSafeRadius = 10
+	hazard.hitCooldownSec = 0.75
+	local stages: { StageBlueprint } = {
+		{
+			stageId = 1,
+			stage = stage1,
+			damage = ctx.baseDamage * 1.15,
+			impactType = "Knockback",
+			knockbackDist = 12,
+			downDurationSec = 0,
+		},
+		{
+			stageId = 2,
+			stage = stage2,
+			damage = ctx.baseDamage * 0.90,
+			impactType = "Knockback",
+			knockbackDist = 10,
+			downDurationSec = 0,
+			spawnsHazardSpec = hazard,
+		},
+	}
+	applyHitStartGaps(stages, BossMultiStageRules.MIN_MANDATORY_DODGE_GAP_SEC)
+	local last = stages[#stages]
+	local plan = makePlan(patternCode, "P023", last.stage.hitEndServerTime + 1.50 * ts, stages)
+	plan.castDamageState = "HyperArmor"
+	plan.activeDamageState = "SuperArmorHard"
+	plan.recoveryDamageState = "Vulnerable"
+	return plan
+end
+
+local function buildP030(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number, ts: number): CastPlan
+	local startTime = ctx.startServerTime
+	local centerX, centerZ = arenaCenter(ctx)
+	local hitStart = startTime + 3.20 * ts
+	local hitEnd = hitStart + 0.25 * ts
+	local stage = makeStage(ctx, dirX, dirZ, 1, "P030", "Unblockable", "Instant", {
+		shape = "Pizza",
+		radius = 42,
+		sliceCount = 6,
+		angleRad = -math.pi / 6,
+		activeMask = { [1] = false, [2] = true, [3] = true, [4] = false, [5] = true, [6] = true },
+	}, startTime, startTime + 0.50 * ts, hitStart, hitEnd, nil)
+	stage.originRef = "ArenaCenter"
+	stage.originX = centerX
+	stage.originZ = centerZ
+	local plan = makePlan(patternCode, "P030", hitEnd + 1.50 * ts, {
+		{
+			stageId = 1,
+			stage = stage,
+			damage = ctx.baseDamage * 1.65,
+			impactType = "Knockdown",
+			knockbackDist = 18,
+			downDurationSec = 1.4,
+		},
+	})
+	plan.castDamageState = "GroggyExpose"
+	plan.activeDamageState = "SuperArmorHard"
+	plan.recoveryDamageState = "Vulnerable"
+	local threshold = ctx.groggyThreshold
+	if threshold == nil or not isFiniteNumber(threshold) then
+		threshold = math.max(100, ctx.baseDamage * 8)
+	end
+	plan.groggyBreakThreshold = threshold
+	plan.groggyBreakDurationSec = BossGimmickRules.P030_GROGGY_DURATION_SEC
+	return plan
+end
+
+local function buildP042(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number, ts: number): CastPlan
+	local startTime = ctx.startServerTime
+	local lockAt = startTime + 1.40 * ts
+	local hitStart = lockAt + 0.80
+	local hitEnd = hitStart + 0.20 * ts
+	local targets = resolveP042Targets(ctx)
+	local stages: { StageBlueprint } = {}
+	for index, target in targets do
+		local stage = makeStage(
+			ctx,
+			dirX,
+			dirZ,
+			index,
+			"P042",
+			"Unblockable",
+			"Instant",
+			{ shape = "Circle", radius = 12 },
+			startTime,
+			lockAt,
+			hitStart,
+			hitEnd,
+			nil
+		)
+		stage.originRef = "TargetPos"
+		stage.originX = target.x
+		stage.originZ = target.z
+		local hazard = makeHazard(
+			ctx,
+			dirX,
+			dirZ,
+			"Periodic",
+			"Unblockable",
+			{ shape = "Circle", radius = 12 },
+			ctx.baseDamage * 0.35,
+			hitStart,
+			hitStart,
+			hitStart + 12.0,
+			0.50,
+			true,
+			"P042_PoisonTick",
+			nil,
+			nil,
+			nil
+		)
+		hazard.originX = target.x
+		hazard.originZ = target.z
+		hazard.groupId = BossGimmickRules.POISON_GROUP_ID
+		table.insert(stages, {
+			stageId = index,
+			stage = stage,
+			damage = ctx.baseDamage * 1.05,
+			impactType = "Knockback",
+			knockbackDist = 10,
+			downDurationSec = 0,
+			spawnsHazardSpec = hazard,
+			dedupeGroup = "P042_Drop",
+		})
+	end
+	local last = stages[#stages]
+	return makePlan(patternCode, "P042", last.stage.hitEndServerTime + 1.35 * ts, stages)
+end
+
+local function buildP051(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number, ts: number): CastPlan
+	local startTime = ctx.startServerTime
+	local centerX, centerZ, arenaRadius = arenaCenter(ctx)
+	local flowerSpawns = BossGimmickRules.resolveFlowerPositions({
+		arenaCenterX = centerX,
+		arenaCenterZ = centerZ,
+		arenaRadius = arenaRadius,
+		bossX = ctx.originX,
+		bossZ = ctx.originZ,
+		bossBodyRadius = ctx.bossBodyRadius,
+		poisonZones = ctx.poisonZones,
+		count = 1,
+		baseAngleRad = math.atan2(dirZ, dirX),
+	})
+	local stages: { StageBlueprint } = {}
+	for index = 1, 4 do
+		local hitStart = startTime + (2.60 + (index - 1) * 1.45) * ts
+		local lockAt = hitStart - 0.55 * ts
+		local stageStart = math.max(startTime, hitStart - 1.10 * ts)
+		local slashDirX, slashDirZ = rotateDir(dirX, dirZ, (index - 1) * (math.pi / 2))
+		local stage = makeStage(
+			ctx,
+			slashDirX,
+			slashDirZ,
+			index,
+			"P051",
+			"Unblockable",
+			"Instant",
+			{ shape = "Cone", radius = 28, halfAngleDeg = 55 },
+			stageStart,
+			lockAt,
+			hitStart,
+			hitStart + 0.20 * ts,
+			nil
+		)
+		local isLast = index == 4
+		table.insert(stages, {
+			stageId = index,
+			stage = stage,
+			damage = ctx.baseDamage * 1.20,
+			impactType = if isLast then "Knockdown" else "Knockback",
+			knockbackDist = if isLast then 16 else 10,
+			downDurationSec = if isLast then 1.2 else 0,
+		})
+	end
+	applyHitStartGaps(stages, BossMultiStageRules.MIN_MANDATORY_DODGE_GAP_SEC)
+	local last = stages[#stages]
+	local plan = makePlan(patternCode, "P051", last.stage.hitEndServerTime + 1.60 * ts, stages)
+	plan.flowerSpawns = flowerSpawns
+	return plan
+end
+
 function BossMultiStageRules.buildCastPlan(patternCode: string, ctx: CastPlanContext): (CastPlan?, string?)
 	if type(patternCode) ~= "string" or type(ctx) ~= "table" then
 		return nil, "InvalidContext"
@@ -1110,6 +1490,14 @@ function BossMultiStageRules.buildCastPlan(patternCode: string, ctx: CastPlanCon
 		plan = buildP036(patternCode, ctx, dirX, dirZ, ts)
 	elseif variant == "P047" then
 		plan = buildP047(patternCode, ctx, dirX, dirZ, ts)
+	elseif variant == "P023" then
+		plan = buildP023(patternCode, ctx, dirX, dirZ, ts)
+	elseif variant == "P030" then
+		plan = buildP030(patternCode, ctx, dirX, dirZ, ts)
+	elseif variant == "P042" then
+		plan = buildP042(patternCode, ctx, dirX, dirZ, ts)
+	elseif variant == "P051" then
+		plan = buildP051(patternCode, ctx, dirX, dirZ, ts)
 	else
 		plan = buildP001RingDonut(patternCode, ctx, dirX, dirZ, ts)
 	end

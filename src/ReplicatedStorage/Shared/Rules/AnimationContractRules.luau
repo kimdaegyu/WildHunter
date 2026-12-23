@@ -212,6 +212,8 @@ function AnimationContractRules.resolveBossClip(
 		return prefix .. "_PartBreak"
 	elseif phase == "Flinch" then
 		return prefix .. "_HitFlinch"
+	elseif phase == "Approach" then
+		return prefix .. "_Walk"
 	elseif phase == "Telegraph" or phase == "Active" or phase == "Recovery" then
 		local clip = trimmedOrEmpty(activePatternClip)
 		if clip ~= "" then

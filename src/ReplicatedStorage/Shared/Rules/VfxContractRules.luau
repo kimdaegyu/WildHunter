@@ -181,6 +181,15 @@ function VfxContractRules.bossPatternPhase3VfxManifest(): { VfxManifestEntry }
 	}
 end
 
+function VfxContractRules.bossPatternPhase4AVfxManifest(): { VfxManifestEntry }
+	return {
+		entry("VFX_Telegraph_Pizza", "Telegraph", true, 1.5, 0),
+		entry("VFX_Telegraph_SafeArea", "Telegraph", true, 2.0, 0),
+		entry("VFX_Boss_BeamStream", "Telegraph", true, 4.8, 0.10),
+		entry("VFX_Boss_StateGroggy", "CombatHit", true, 3.0, 0.10),
+	}
+end
+
 function VfxContractRules.isKnownVfx(vfxName: string): boolean
 	if type(vfxName) ~= "string" then
 		return false

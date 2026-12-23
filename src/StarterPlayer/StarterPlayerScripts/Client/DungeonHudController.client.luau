@@ -1173,6 +1173,16 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = crimsonColor,
 		durationSec = 1.6,
 	},
+	BossGroggyBreak = {
+		key = LocalizationKeys.Boss_Callout_GroggyBreak,
+		color = goldColor,
+		durationSec = 2.4,
+	},
+	BossCleanseReady = {
+		key = LocalizationKeys.Boss_Callout_CleanseReady,
+		color = cyanColor,
+		durationSec = 2.0,
+	},
 }
 
 local calloutToken = 0
@@ -2159,6 +2169,16 @@ end))
 track(player:GetAttributeChangedSignal("BossEyeLockSeq"):Connect(function()
 	if player:GetAttribute("BossEyeLockSeq") ~= nil then
 		showCallout("BossEyeLock")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossGroggyBreakSeq"):Connect(function()
+	if player:GetAttribute("BossGroggyBreakSeq") ~= nil then
+		showCallout("BossGroggyBreak")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossCleanseSeq"):Connect(function()
+	if player:GetAttribute("BossCleanseSeq") ~= nil then
+		showCallout("BossCleanseReady")
 	end
 end))
 track(player:GetAttributeChangedSignal("ClientAssetsLoaded"):Connect(function()

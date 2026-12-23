@@ -37,15 +37,15 @@ local MIN_BOUND_NAME = "PenBoundsMin"
 local MAX_BOUND_NAME = "PenBoundsMax"
 local CULL_DISTANCE = 170
 local WALL_CLEARANCE = 2.5
-local RAW_FALLBACK_MIN = { x = -22, z = -22 }
-local RAW_FALLBACK_MAX = { x = 22, z = 22 }
+local RAW_FALLBACK_MIN = { x = -25, z = -65 }
+local RAW_FALLBACK_MAX = { x = 25, z = 65 }
 local POPUP_COUNT = 24
 local GOLD_TICK_INTERVAL = 1.0
 local CAGE_TIMER_INTERVAL = 0.25
 local POPUP_LIFE = 0.95
 local FADE_START = 0.45
 local GOLD_OFFSET = Vector3.new(0, 2.2, 0)
-local FALLBACK_BOUNDS = PenWorldRules.computeRoamBounds({ x = -22, z = -22 }, { x = 22, z = 22 })
+local FALLBACK_BOUNDS = PenWorldRules.computeRoamBounds(RAW_FALLBACK_MIN, RAW_FALLBACK_MAX)
 
 type Connections = { RBXScriptConnection }
 type Companion = {
@@ -61,6 +61,9 @@ type Companion = {
 	bodyRadius: number,
 	isBoss: boolean,
 	rigged: boolean,
+	visualRoot: BasePart?,
+	rootBones: { Bone },
+	rootMotor: Motor6D?,
 	targetScale: number,
 	hatchPopElapsed: number?,
 	hatchPopDuration: number,
@@ -297,9 +300,17 @@ local function updateBounds(plot: Plot)
 		plot.rawBoundsMax = { x = hi.X, z = hi.Z }
 		plot.bounds = PenWorldRules.computeRoamBounds(plot.rawBoundsMin, plot.rawBoundsMax)
 	else
-		plot.rawBoundsMin = RAW_FALLBACK_MIN
-		plot.rawBoundsMax = RAW_FALLBACK_MAX
-		plot.bounds = FALLBACK_BOUNDS
+		local side = plot.model:GetAttribute("PlotSideLength")
+		local depth = plot.model:GetAttribute("PlotDepth")
+		local halfX = if type(side) == "number" and side == side and side > 0 then side * 0.5 else RAW_FALLBACK_MAX.x
+		local halfZ = if type(depth) == "number"
+				and depth == depth
+				and depth > 0
+			then depth * 0.5
+			else RAW_FALLBACK_MAX.z
+		plot.rawBoundsMin = { x = -halfX, z = -halfZ }
+		plot.rawBoundsMax = { x = halfX, z = halfZ }
+		plot.bounds = PenWorldRules.computeRoamBounds(plot.rawBoundsMin, plot.rawBoundsMax)
 	end
 end
 
@@ -489,9 +500,110 @@ local function ensureAnimController(model: Model)
 	end
 end
 
+local function collectRootMotionTargets(visual: Model, root: BasePart?): ({ Bone }, Motor6D?)
+	local bones: { Bone } = {}
+	local seen: { [Bone]: boolean } = {}
+	local function addBone(bone: Bone?)
+		if bone ~= nil and not seen[bone] and bone:IsDescendantOf(visual) then
+			seen[bone] = true
+			table.insert(bones, bone)
+		end
+	end
+	local rigDesc = visual:FindFirstChildOfClass("HumanoidRigDescription")
+	if rigDesc ~= nil then
+		local ok, rootJoint = pcall(function()
+			return (rigDesc :: any).Root
+		end)
+		if ok and typeof(rootJoint) == "Instance" and rootJoint:IsA("Bone") then
+			addBone(rootJoint)
+		end
+	end
+	local rootMotor: Motor6D? = nil
+	for _, descendant in visual:GetDescendants() do
+		if descendant:IsA("Bone") then
+			local parent = descendant.Parent
+			local lower = string.lower(descendant.Name)
+			if
+				(parent ~= nil and parent:IsA("BasePart"))
+				or lower == "root"
+				or lower == "lowertorso"
+				or string.sub(lower, -4) == "hips"
+			then
+				addBone(descendant)
+			end
+		elseif rootMotor == nil and descendant:IsA("Motor6D") and root ~= nil then
+			if descendant.Part0 == root or descendant.Name == "Root" then
+				rootMotor = descendant
+			end
+		end
+	end
+	-- Sort shallowest ancestor first so parent bone transforms are stripped before child bones.
+	table.sort(bones, function(a, b)
+		local depthA = 0
+		local curA: Instance? = a.Parent
+		while curA ~= nil and curA ~= visual do
+			depthA += 1
+			curA = curA.Parent
+		end
+		local depthB = 0
+		local curB: Instance? = b.Parent
+		while curB ~= nil and curB ~= visual do
+			depthB += 1
+			curB = curB.Parent
+		end
+		return depthA < depthB
+	end)
+	return bones, rootMotor
+end
+
+local function stripRootMotionXZ(companion: Companion)
+	local root = companion.visualRoot
+	if root == nil or root.Parent == nil then
+		return
+	end
+	local up = root.CFrame.UpVector
+	for _, bone in companion.rootBones do
+		if bone.Parent ~= nil then
+			local t = bone.Transform
+			local pos = t.Position
+			if pos.X * pos.X + pos.Y * pos.Y + pos.Z * pos.Z > 1e-8 then
+				local parent = bone.Parent
+				local parentWorldCf: CFrame? = nil
+				if parent:IsA("Bone") then
+					parentWorldCf = parent.TransformedWorldCFrame
+				elseif parent:IsA("BasePart") then
+					parentWorldCf = parent.CFrame
+				end
+				if parentWorldCf ~= nil then
+					local baseWorldCf = parentWorldCf * bone.CFrame
+					local worldShift = baseWorldCf:VectorToWorldSpace(pos)
+					local verticalShift = up * worldShift:Dot(up)
+					local keptPos = baseWorldCf:VectorToObjectSpace(verticalShift)
+					bone.Transform = CFrame.new(keptPos) * t.Rotation
+				end
+			end
+		end
+	end
+	local motor = companion.rootMotor
+	if motor ~= nil and motor.Parent ~= nil and motor.Part0 ~= nil then
+		local t = motor.Transform
+		local pos = t.Position
+		if pos.X * pos.X + pos.Y * pos.Y + pos.Z * pos.Z > 1e-8 then
+			local baseWorldCf = motor.Part0.CFrame * motor.C0
+			local worldShift = baseWorldCf:VectorToWorldSpace(pos)
+			local verticalShift = up * worldShift:Dot(up)
+			local keptPos = baseWorldCf:VectorToObjectSpace(verticalShift)
+			motor.Transform = CFrame.new(keptPos) * t.Rotation
+		end
+	end
+end
+
 local function clearCompanionVisual(part: BasePart, companion: Companion)
 	local visual = companion.visual
 	companion.visual = nil
+	companion.visualRoot = nil
+	table.clear(companion.rootBones)
+	companion.rootMotor = nil
 	if visual ~= nil then
 		Gym.release(visual)
 		AnimationDriver.cleanup(visual)
@@ -705,8 +817,10 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 	end
 	local rigged = root ~= nil and isRigged(visual)
 	companion.rigged = rigged
+	companion.visualRoot = root
 	if rigged then
 		ensureAnimController(visual)
+		companion.rootBones, companion.rootMotor = collectRootMotionTargets(visual, root)
 	end
 	for _, descendant in visual:GetDescendants() do
 		if descendant:IsA("BasePart") then
@@ -721,7 +835,23 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 	end
 	visual.Name = "CompanionVisual"
 	local lift = if root ~= nil then companion.footOffset - companion.baseHeight else -companion.baseHeight
-	visual:PivotTo(part.CFrame * CFrame.new(0, lift, 0))
+	local agent = companion.agent
+	if agent ~= nil then
+		local updatedBounds = PenWorldRules.computeAgentRoamBounds(
+			plot.rawBoundsMin,
+			plot.rawBoundsMax,
+			companion.bodyRadius,
+			WALL_CLEARANCE
+		)
+		local clamped = PenWorldRules.clampToBounds({ x = agent.x, z = agent.z }, updatedBounds)
+		agent.x = clamped.x
+		agent.z = clamped.z
+		visual:PivotTo(
+			plot.model:GetPivot() * CFrame.new(agent.x, companion.footOffset, agent.z) * CFrame.Angles(0, agent.yaw, 0)
+		)
+	else
+		visual:PivotTo(part.CFrame * CFrame.new(0, lift, 0))
+	end
 	visual.Parent = fx
 	companion.visual = visual
 	part.LocalTransparencyModifier = 1
@@ -1112,6 +1242,9 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		bodyRadius = 1.5,
 		isBoss = false,
 		rigged = false,
+		visualRoot = nil,
+		rootBones = {},
+		rootMotor = nil,
 		targetScale = 1,
 		hatchPopElapsed = nil,
 		hatchPopDuration = 0.52,
@@ -1129,8 +1262,11 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		local attribute = child:GetAttribute("CompanionUid")
 		local uid = if type(attribute) == "string" then attribute else nil
 		if companion.uid ~= uid then
+			local hadUid = companion.uid ~= nil
 			companion.uid = uid
-			companion.agent = nil
+			if hadUid then
+				companion.agent = nil
+			end
 		end
 	end
 	companion.uidConnection = child:GetAttributeChangedSignal("CompanionUid"):Connect(readUid)
@@ -2014,6 +2150,9 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 			companion.baseHeight = if type(height) == "number" and BigNumberRules.isFinite(height) then height else 1.5
 			agent = PenWorldRules.createWanderAgent(uid, { x = p.X, z = p.Z }, rng, cfg)
 		end
+		if prevPosByPart[part] == nil then
+			prevPosByPart[part] = { x = agent.x, z = agent.z }
+		end
 		local agentBounds = PenWorldRules.computeAgentRoamBounds(
 			plot.rawBoundsMin,
 			plot.rawBoundsMax,
@@ -2023,6 +2162,19 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 		local nextAgent, zone = agent, nil
 		if companion.hatchPopElapsed == nil then
 			nextAgent, zone = Gym.move(gym, part, agent, agentBounds, dt, rng, cfg, now, companion.bodyRadius)
+			if zone == nil then
+				local prev = prevPosByPart[part]
+				local maxStep = math.max(cfg.walkSpeedMax, PenWorkoutRules.UNIFORM_WALK_SPEED, 6.0) * math.min(dt, 0.1)
+					+ 0.05
+				if prev ~= nil then
+					nextAgent.x, nextAgent.z =
+						PenWorkoutRules.limitStep(prev.x, prev.z, nextAgent.x, nextAgent.z, maxStep)
+				end
+				-- Always keep roaming companions strictly inside the pen fence bounds.
+				local clamped = PenWorldRules.clampToBounds({ x = nextAgent.x, z = nextAgent.z }, agentBounds)
+				nextAgent.x = clamped.x
+				nextAgent.z = clamped.z
+			end
 		end
 		companion.agent = nextAgent
 		part.CFrame = pivot
@@ -2076,7 +2228,10 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 			local movedDist = if prev ~= nil
 				then math.sqrt((nextAgent.x - prev.x) ^ 2 + (nextAgent.z - prev.z) ^ 2)
 				else 0
-			local moving = PenWorkoutRules.isVisuallyMoving(nextAgent.state, movedDist, dt)
+			local moving = if zone ~= nil
+				then false
+				elseif prev ~= nil then PenWorkoutRules.isVisuallyMoving(nextAgent.state, movedDist, dt)
+				else nextAgent.state == "Walk"
 			local clips =
 				AnimationContractRules.resolvePenCompanionClips(companion.prefabName, companion.isBoss, moving)
 			local played = false
@@ -2093,6 +2248,9 @@ local function stepCompanions(plot: Plot, dynamic: Folder, pivot: CFrame, dt: nu
 			if not played then
 				AnimationDriver.stop(visual)
 			end
+			-- Strip baked horizontal XZ root motion from locomotion clips (e.g. Boss_Pen_Walk)
+			-- so the mesh stays anchored to its Pivot and never teleports backward on loop wrap.
+			stripRootMotionXZ(companion)
 		end
 	end
 end

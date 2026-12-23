@@ -215,7 +215,7 @@ return function(t: any)
 
 	t.test("legacy 4-pattern geometry matches DungeonLayoutRules.isPointInTelegraph", function()
 		local rows = CsvParser.parseRows(fs.readFile(TABLE_ROOT .. "BossPatternDataSheet.txt") :: string)
-		assert.equal(#rows, 53)
+		assert.equal(#rows, 51)
 		local opts = {
 			resetSeq = 1,
 			castId = 7,
@@ -228,8 +228,8 @@ return function(t: any)
 		}
 		local legacyRows = 0
 		for _, row in rows do
-			-- Tutorial (100) and B1F..B3F (101..103) use Phase 2/3 structured casts.
-			if (tonumber(row.MonsterId) :: number) < 104 then
+			-- Tutorial (100) and B1F..B5F (101..105) use Phase 2/3/4A structured casts.
+			if (tonumber(row.MonsterId) :: number) < 106 then
 				continue
 			end
 			legacyRows += 1
@@ -260,7 +260,7 @@ return function(t: any)
 				)
 			end
 		end
-		assert.equal(legacyRows, 40)
+		assert.equal(legacyRows, 32)
 	end)
 
 	t.test("scales lock and hit clocks by 1/speedMult and freezes aim after lock", function()
@@ -362,5 +362,27 @@ return function(t: any)
 		assert.truthy(
 			BossPatternStageRules.isPacketStale(4, 4, 2, 1, stage.hitEndServerTime, stage.hitEndServerTime + 0.01)
 		)
+	end)
+
+	t.test("invertHit safe circle protects inside radius and hits everywhere else in the 150-stud arena", function()
+		local safeGeo: BossPatternStageRules.StageGeometry = {
+			shape = "Circle",
+			radius = 16,
+			isSafeArea = true,
+			invertHit = true,
+			dangerOriginX = 0,
+			dangerOriginZ = 0,
+			dangerRadius = 75,
+		}
+		assert.truthy((BossPatternStageRules.validateGeometry(safeGeo)))
+		-- Safe circle centered at (22, 0), radius 16.
+		assert.falsy(BossPatternStageRules.isPointInGeometry(22, 0, 0, 1, 22, 0, safeGeo))
+		assert.falsy(BossPatternStageRules.isPointInGeometry(22, 0, 0, 1, 38, 0, safeGeo))
+		-- Outside safe circle inside 150-stud arena takes damage.
+		assert.truthy(BossPatternStageRules.isPointInGeometry(22, 0, 0, 1, 39, 0, safeGeo))
+		assert.truthy(BossPatternStageRules.isPointInGeometry(22, 0, 0, 1, 0, 0, safeGeo))
+		assert.truthy(BossPatternStageRules.isPointInGeometry(22, 0, 0, 1, -74, 0, safeGeo))
+		-- Far outside arena boundary is not hit.
+		assert.falsy(BossPatternStageRules.isPointInGeometry(22, 0, 0, 1, -120, 0, safeGeo))
 	end)
 end

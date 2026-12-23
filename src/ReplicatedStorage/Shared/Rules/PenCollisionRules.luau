@@ -29,8 +29,8 @@ export type Zone = {
 
 PenCollisionRules.SOFT_FACTOR = 0.75
 PenCollisionRules.SOLVER_PASSES = 4
-PenCollisionRules.SMOOTH_RESPONSE_RATE = 10.0
-PenCollisionRules.MAX_SMOOTH_SPEED = 14.0
+PenCollisionRules.SMOOTH_RESPONSE_RATE = 8.0
+PenCollisionRules.MAX_SMOOTH_SPEED = 6.0
 
 local COINCIDENT_DIST_SQ = 1e-8
 local PAIR_SWEEPS_PER_PASS = 6
@@ -83,16 +83,30 @@ local function clampAxis(value: number, minValue: number, maxValue: number): num
 	return math.clamp(value, lo, hi)
 end
 
-local function clampBody(body: Body)
+local function clampBody(body: Body, maxStep: number?)
 	if not isMovable(body) then
 		return
 	end
+	local targetX = body.x
+	local targetZ = body.z
 	if isFinite(body.minX) and isFinite(body.maxX) then
-		body.x = clampAxis(body.x, body.minX, body.maxX)
+		targetX = clampAxis(body.x, body.minX, body.maxX)
 	end
 	if isFinite(body.minZ) and isFinite(body.maxZ) then
-		body.z = clampAxis(body.z, body.minZ, body.maxZ)
+		targetZ = clampAxis(body.z, body.minZ, body.maxZ)
 	end
+	if maxStep ~= nil and maxStep > 0 then
+		local dx, dz = targetX - body.x, targetZ - body.z
+		local dist = math.sqrt(dx * dx + dz * dz)
+		if dist > maxStep then
+			local scale = maxStep / dist
+			body.x += dx * scale
+			body.z += dz * scale
+			return
+		end
+	end
+	body.x = targetX
+	body.z = targetZ
 end
 
 -- Returns > 0 if `a` has higher right-of-way than `b`, < 0 if `b` has higher right-of-way, 0 if tied.
@@ -218,7 +232,7 @@ local function separatePair(a: Body, b: Body, stepFactor: number, maxStep: numbe
 	end
 end
 
-local function excludeZones(body: Body, zones: { Zone })
+local function excludeZones(body: Body, zones: { Zone }, maxStep: number?)
 	if not isMovable(body) then
 		return
 	end
@@ -236,8 +250,23 @@ local function excludeZones(body: Body, zones: { Zone })
 					local distSq = dx * dx + dz * dz
 					if distSq < minDist * minDist then
 						local nx, nz = unitOrFallback(dx, dz)
-						body.x = zone.x + nx * minDist
-						body.z = zone.z + nz * minDist
+						local targetX = zone.x + nx * minDist
+						local targetZ = zone.z + nz * minDist
+						if maxStep ~= nil and maxStep > 0 then
+							local mx, mz = targetX - body.x, targetZ - body.z
+							local moveDist = math.sqrt(mx * mx + mz * mz)
+							if moveDist > maxStep then
+								local scale = maxStep / moveDist
+								body.x += mx * scale
+								body.z += mz * scale
+							else
+								body.x = targetX
+								body.z = targetZ
+							end
+						else
+							body.x = targetX
+							body.z = targetZ
+						end
 					end
 				end
 			end
@@ -272,11 +301,11 @@ function PenCollisionRules.resolve(bodies: { Body }, zones: { Zone })
 		end
 
 		for i = 1, count do
-			excludeZones(bodies[i], zoneList)
+			excludeZones(bodies[i], zoneList, nil)
 		end
 
 		for i = 1, count do
-			clampBody(bodies[i])
+			clampBody(bodies[i], nil)
 		end
 	end
 end
@@ -306,11 +335,11 @@ function PenCollisionRules.resolveSmooth(bodies: { Body }, zones: { Zone }, dt: 
 		end
 
 		for i = 1, count do
-			excludeZones(bodies[i], zoneList)
+			excludeZones(bodies[i], zoneList, maxStep)
 		end
 
 		for i = 1, count do
-			clampBody(bodies[i])
+			clampBody(bodies[i], nil)
 		end
 	end
 end

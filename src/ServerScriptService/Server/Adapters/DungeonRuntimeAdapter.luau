@@ -63,8 +63,12 @@ local C = {
 	BOSS_TURN_RATE = 5,
 	TINT_STRENGTH = 0.35,
 	BOSS_CLIP_MARKERS = { "Telegraph", "HitStart", "HitEnd", "MoveStart", "MoveEnd", "SFX" },
-	BOSS_LOOPED_CLIP_SUFFIXES = { "_Idle", "_Walk", "_Loop", "_DumbbellCurl" },
+	BOSS_LOOPED_CLIP_SUFFIXES = { "_Idle", "_Walk", "_Chase", "_Loop", "_DumbbellCurl" },
 	BOSS_PRELOAD_CLIPS = {
+		"Boss_AshWyvern_Idle",
+		"Boss_AshWyvern_Walk",
+		"Boss_Pen_Idle",
+		"Boss_Pen_Walk",
 		"Boss_Gym_Idle_DumbbellCurl",
 		"Boss_Gym_Intro_Flex",
 		"Boss_Gym_Defeat_FallBack",
@@ -123,6 +127,7 @@ Present.stageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRule
 Present.telegraphEvent = nil :: RemoteEvent?
 Present.multiStage = require(ReplicatedStorage.Shared.Rules.BossMultiStageRules)
 Present.hazardRules = require(ReplicatedStorage.Shared.Rules.BossHazardRules)
+Present.gimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules)
 Present.justDodge = require(ReplicatedStorage.Shared.Rules.JustDodgeRules)
 
 type BreakFxPart = {
@@ -202,6 +207,10 @@ type FloorVisual = {
 	firstCastUsedByPattern: { [string]: boolean },
 	p047GroggyStartAt: number?,
 	p047GroggyEndAt: number?,
+	p030GroggyState: any,
+	p023SweepDir: number,
+	cleanseFlowers: { [number]: { state: any, model: Model, promptConn: RBXScriptConnection?, fillFrame: Frame? } },
+	nextFlowerId: number,
 	lastApproachStepAt: number,
 	hazardWorld: any,
 	-- Client packet and impact data per hazardId, kept while the hazard is alive.
@@ -2296,6 +2305,10 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		firstCastUsedByPattern = {},
 		p047GroggyStartAt = nil,
 		p047GroggyEndAt = nil,
+		p030GroggyState = nil,
+		p023SweepDir = 1,
+		cleanseFlowers = {},
+		nextFlowerId = 0,
 		lastApproachStepAt = 0,
 		hazardWorld = Present.hazardRules.createWorld(0),
 		liveHazards = {},
@@ -2981,6 +2994,197 @@ function Present.pruneHazards(visual: FloorVisual, sendCancel: boolean)
 	end
 end
 
+function Present.clearCleanseFlowers(visual: FloorVisual)
+	for id, entry in visual.cleanseFlowers do
+		if entry.promptConn ~= nil then
+			entry.promptConn:Disconnect()
+		end
+		if entry.model.Parent ~= nil then
+			entry.model:Destroy()
+		end
+		visual.cleanseFlowers[id] = nil
+	end
+end
+
+function Present.damageCleanseFlower(visual: FloorVisual, flowerId: number, damage: number, now: number)
+	local entry = visual.cleanseFlowers[flowerId]
+	if entry == nil then
+		return
+	end
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	local resetSeq = if runtime ~= nil then runtime.bossResetSeq else visual.hazardWorld.resetSeq
+	local castId = if runtime ~= nil then runtime.bossCastSeq else visual.planCastId
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local outcome = Present.gimmickRules.damageCleanseFlower(entry.state, damage, now, resetSeq, castId, floorY)
+	entry.state = outcome.nextFlower
+	if entry.fillFrame ~= nil and entry.state.maxHp > 0 then
+		local ratio = math.clamp(entry.state.hp / entry.state.maxHp, 0, 1)
+		entry.fillFrame.Size = UDim2.fromScale(ratio, 1)
+	end
+	if outcome.destroyedNow then
+		if entry.promptConn ~= nil then
+			entry.promptConn:Disconnect()
+		end
+		if entry.model.Parent ~= nil then
+			entry.model:Destroy()
+		end
+		visual.cleanseFlowers[flowerId] = nil
+		local spec = outcome.cleanseHazardSpec
+		if spec ~= nil then
+			local reserved, nextWorld, ids = Present.hazardRules.reserveGroup(visual.hazardWorld, { spec })
+			local hazardId = ids[1]
+			if reserved and hazardId ~= nil then
+				visual.hazardWorld = nextWorld
+				local packet = {
+					kind = "Spawn",
+					resetSeq = resetSeq,
+					castId = castId,
+					stageId = 1000 + hazardId,
+					patternCode = "P051",
+					defenseTag = "Gimmick",
+					hitMode = "Periodic",
+					geometry = spec.geometry,
+					originX = spec.originX,
+					originZ = spec.originZ,
+					dirX = 0,
+					dirZ = 1,
+					floorY = spec.floorY,
+					startServerTime = spec.startTime,
+					lockAtServerTime = spec.startTime,
+					hitStartServerTime = spec.hitStartTime,
+					hitEndServerTime = spec.expiresAt,
+					locked = true,
+					seq = 0,
+					serverNow = now,
+					isHazard = true,
+					isResidual = true,
+					isCleanseSafe = true,
+				}
+				visual.liveHazards[hazardId] = { packet = packet, impact = { damage = 0 } }
+				Present.sendPacket(visual, packet, nil)
+			end
+		end
+	end
+end
+
+function Present.spawnCleanseFlower(visual: FloorVisual, x: number, z: number, maxHp: number, expiresAt: number)
+	visual.nextFlowerId += 1
+	local flowerId = visual.nextFlowerId
+	local state = Present.gimmickRules.createCleanseFlower(flowerId, x, z, maxHp, expiresAt)
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local model = Instance.new("Model")
+	model.Name = "CleanseFlower_" .. tostring(flowerId)
+	local stem = makePart(
+		"Stem",
+		Vector3.new(1.4, 3.0, 1.4),
+		CFrame.new(x, floorY + 1.5, z),
+		Color3.fromRGB(34, 197, 94),
+		model,
+		false
+	)
+	stem.Material = Enum.Material.SmoothPlastic
+	local bloom = makePart(
+		"Bloom",
+		Vector3.new(3.6, 2.2, 3.6),
+		CFrame.new(x, floorY + 3.4, z),
+		Color3.fromRGB(34, 211, 238),
+		model,
+		false
+	)
+	bloom.Shape = Enum.PartType.Ball
+	bloom.Material = Enum.Material.Neon
+	model.PrimaryPart = stem
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "FlowerHud"
+	gui.Size = UDim2.fromScale(7.5, 2.6)
+	gui.StudsOffset = Vector3.new(0, 3.6, 0)
+	gui.AlwaysOnTop = true
+	gui.MaxDistance = 180
+	gui.Parent = bloom
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 0.58)
+	label.Font = Enum.Font.GothamBlack
+	label.Text = Localization.getText(LocalizationKeys.Boss_Gimmick_CleanseFlower)
+	label.TextScaled = true
+	label.TextColor3 = Color3.fromRGB(103, 232, 249)
+	label.TextStrokeColor3 = Color3.fromRGB(8, 51, 68)
+	label.TextStrokeTransparency = 0.1
+	label.Parent = gui
+	local barBg = Instance.new("Frame")
+	barBg.Position = UDim2.fromScale(0.1, 0.65)
+	barBg.Size = UDim2.fromScale(0.8, 0.28)
+	barBg.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+	barBg.BorderSizePixel = 0
+	barBg.Parent = gui
+	local fillFrame = Instance.new("Frame")
+	fillFrame.Size = UDim2.fromScale(1, 1)
+	fillFrame.BackgroundColor3 = Color3.fromRGB(6, 182, 212)
+	fillFrame.BorderSizePixel = 0
+	fillFrame.Parent = barBg
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = Localization.getText(LocalizationKeys.Boss_Gimmick_CleanseFlower)
+	prompt.ObjectText = ""
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 12
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = bloom
+	local promptConn = prompt.Triggered:Connect(function()
+		Present.damageCleanseFlower(visual, flowerId, maxHp, Workspace:GetServerTimeNow())
+	end)
+
+	model.Parent = visual.model
+	visual.cleanseFlowers[flowerId] = {
+		state = state,
+		model = model,
+		promptConn = promptConn,
+		fillFrame = fillFrame,
+	}
+end
+
+function Present.stepCleanseFlowers(visual: FloorVisual, now: number)
+	for id, entry in visual.cleanseFlowers do
+		if entry.state.destroyed or now > entry.state.expiresAt then
+			if entry.promptConn ~= nil then
+				entry.promptConn:Disconnect()
+			end
+			if entry.model.Parent ~= nil then
+				entry.model:Destroy()
+			end
+			visual.cleanseFlowers[id] = nil
+		end
+	end
+end
+
+function Present.damageCleanseFlowersInRange(
+	visual: FloorVisual,
+	attackerX: number,
+	attackerZ: number,
+	range: number,
+	damage: number
+)
+	if damage <= 0 then
+		return
+	end
+	local reach = math.max(8, range + 3)
+	local reachSq = reach * reach
+	local now = Workspace:GetServerTimeNow()
+	local ids: { number } = {}
+	for id, entry in visual.cleanseFlowers do
+		local dx = entry.state.x - attackerX
+		local dz = entry.state.z - attackerZ
+		if dx * dx + dz * dz <= reachSq then
+			table.insert(ids, id)
+		end
+	end
+	for _, id in ids do
+		Present.damageCleanseFlower(visual, id, damage, now)
+	end
+end
+
 -- Interrupts a multi-stage cast. Residual zones (persistOnCancel) stay on the ground.
 function Present.cancelPlan(visual: FloorVisual)
 	local plan = visual.activePlan
@@ -2989,6 +3193,7 @@ function Present.cancelPlan(visual: FloorVisual)
 	end
 	visual.activePlan = nil
 	visual.planPatternTargetUserId = nil
+	visual.p030GroggyState = nil
 	table.clear(visual.planTargetByStageId)
 	table.clear(visual.firedDedupeHits)
 	visual.p047GroggyStartAt = nil
@@ -3010,6 +3215,7 @@ end
 -- Encounter reset, respawn, or boss death: nothing from the previous fight survives.
 function Present.resetPhase2(visual: FloorVisual)
 	Present.cancelPlan(visual)
+	Present.clearCleanseFlowers(visual)
 	local current = world
 	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
 	local resetSeq = if runtime ~= nil then runtime.bossResetSeq else visual.hazardWorld.resetSeq
@@ -3020,6 +3226,7 @@ function Present.resetPhase2(visual: FloorVisual)
 	table.clear(visual.firstCastUsedByPattern)
 	visual.p047GroggyStartAt = nil
 	visual.p047GroggyEndAt = nil
+	visual.p030GroggyState = nil
 	if runtime ~= nil and runtime.boss.damageStateOverride == "GroggyExpose" then
 		runtime.boss.damageStateOverride = nil
 	end
@@ -3574,6 +3781,42 @@ function Present.startPlan(
 	table.sort(targetPositions, function(a, b)
 		return a.userId < b.userId
 	end)
+	local planTargets = targetPositions
+	if pattern.patternCode == "P042" and #targetPositions >= 2 then
+		-- Prefer non-MainTarget sub-targets for outer poison drop-off, capped to 2 players.
+		local subTargets: { { userId: number, x: number, z: number } } = {}
+		for _, entry in targetPositions do
+			if entry.userId ~= runtime.bossMainTargetUserId then
+				table.insert(subTargets, entry)
+			end
+		end
+		if #subTargets == 0 then
+			subTargets = targetPositions
+		end
+		planTargets = {}
+		for index = 1, math.min(2, #subTargets) do
+			table.insert(planTargets, subTargets[index])
+		end
+	end
+	local poisonZones: { { x: number, z: number, radius: number } } = {}
+	if pattern.patternCode == "P051" then
+		for _, hazard in visual.hazardWorld.hazards do
+			if hazard.groupId == Present.gimmickRules.POISON_GROUP_ID and hazard.isSafeArea ~= true then
+				table.insert(poisonZones, {
+					x = hazard.originX,
+					z = hazard.originZ,
+					radius = hazard.geometry.radius or 12,
+				})
+			end
+		end
+	end
+	local sweepDir = visual.p023SweepDir
+	if pattern.patternCode == "P023" then
+		visual.p023SweepDir = -visual.p023SweepDir
+	end
+	local groggyThreshold = if pattern.patternCode == "P030"
+		then math.max(100, (if monster ~= nil then monster.baseHp else 4500) * 0.08)
+		else nil
 	local center = visual.layout.bossArenaCenter
 	local castId = if event.castId ~= nil then event.castId else runtime.bossCastSeq
 	local now = Workspace:GetServerTimeNow()
@@ -3597,8 +3840,11 @@ function Present.startPlan(
 		arenaCenterZ = center.z,
 		isTutorialFirstCast = tutorialFirstCast,
 		isFirstCast = isFirstCast,
-		targetPositions = targetPositions,
+		targetPositions = planTargets,
 		waveCount = event.p047WaveCount,
+		sweepDir = sweepDir,
+		groggyThreshold = groggyThreshold,
+		poisonZones = poisonZones,
 		isEnraged = boss.isEnraged,
 		brokenParts = Present.brokenPartFlags(boss),
 	})
@@ -3612,17 +3858,26 @@ function Present.startPlan(
 	visual.planCastId = castId
 	visual.planPatternTargetUserId = patternTargetId
 	visual.planFeel = { hitstopSec = pattern.hitstopSec, cameraShakePreset = pattern.cameraShakePreset }
+	visual.p030GroggyState = if plan.groggyBreakThreshold ~= nil
+		then Present.gimmickRules.createGroggyBreakState(castId, plan.groggyBreakThreshold, plan.groggyBreakDurationSec)
+		else nil
 	table.clear(visual.planTargetByStageId)
 	table.clear(visual.spawnedStageIds)
 	table.clear(visual.firedStageIds)
 	table.clear(visual.endedStageIds)
 	table.clear(visual.firedDedupeHits)
-	if #targetPositions > 0 then
+	if #planTargets > 0 then
 		for index, bp in plan.stages do
 			if bp.stage.originRef == "TargetPos" then
-				local slot = ((index - 1) % #targetPositions) + 1
-				visual.planTargetByStageId[bp.stageId] = targetPositions[slot].userId
+				local slot = ((index - 1) % #planTargets) + 1
+				visual.planTargetByStageId[bp.stageId] = planTargets[slot].userId
 			end
+		end
+	end
+	if type(plan.flowerSpawns) == "table" then
+		local flowerHp = math.max(50, (if monster ~= nil then monster.baseHp else 4500) * 0.02)
+		for _, pos in plan.flowerSpawns do
+			Present.spawnCleanseFlower(visual, pos.x, pos.z, flowerHp, now + 14.0)
 		end
 	end
 	visual.p047GroggyStartAt = plan.postLandingGroggyStartServerTime
@@ -3770,6 +4025,9 @@ function Present.launchHazard(visual: FloorVisual, bp: any, now: number)
 		ringStartR = spec.ringStartR,
 		ringSpeed = spec.ringSpeed,
 		ringMaxR = spec.ringMaxR,
+		angularSpeedRadPerSec = spec.angularSpeedRadPerSec,
+		sweepDir = spec.sweepDir,
+		innerSafeRadius = spec.innerSafeRadius,
 	}
 	visual.liveHazards[hazardId] = {
 		packet = packet,
@@ -3791,6 +4049,14 @@ function Present.launchHazard(visual: FloorVisual, bp: any, now: number)
 end
 
 function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, bp: any, now: number)
+	-- P023 Stage 1 short charge repositions the boss to the clamped non-wall-pinned landing center.
+	if bp.stage.patternCode == "P023" and bp.stageId == 1 and visual.activePlan ~= nil then
+		local stage2 = visual.activePlan.stages[2]
+		if stage2 ~= nil then
+			visual.bossX = stage2.stage.originX
+			visual.bossZ = stage2.stage.originZ
+		end
+	end
 	if bp.spawnsHazardSpec ~= nil then
 		Present.launchHazard(visual, bp, now)
 		if bp.stage.hitMode ~= "Instant" then
@@ -4032,6 +4298,7 @@ function Present.stepPhase2(visual: FloorVisual)
 		end
 	end
 	Present.pruneHazards(visual, false)
+	Present.stepCleanseFlowers(visual, now)
 	Present.stepPlan(visual, runtime, now)
 end
 
@@ -4234,25 +4501,43 @@ local function isLoopedBossClip(clipName: string): boolean
 	return false
 end
 
--- Plays the pose clip (idle fallback for partially authored rigs). Returns true while a clip is animating the boss.
-local function playBossClip(model: Model, clipName: string, targetDurationSec: number?, fallbacks: { string }?): boolean
+-- Plays the pose clip (optional idle fallback for standing combat phases). Returns true while a clip animates the boss.
+local function playBossClip(
+	model: Model,
+	clipName: string,
+	targetDurationSec: number?,
+	fallbacks: { string }?,
+	speed: number?,
+	allowIdleFallback: boolean?
+): boolean
 	local function play(name: string): boolean
-		return AnimationDriver.playClip(model, name, {
+		local ok = AnimationDriver.playClip(model, name, {
 			looped = name == model:GetAttribute("PreCombatClip") or isLoopedBossClip(name),
 			priority = Enum.AnimationPriority.Action,
+			speed = speed,
 			targetDurationSec = targetDurationSec,
 			markers = C.BOSS_CLIP_MARKERS,
 			onMarker = function(event: AnimationContractRules.MarkerEvent)
 				onBossMarker(model, event)
 			end,
 		})
+		if ok and speed ~= nil then
+			AnimationDriver.setSpeed(model, speed)
+		end
+		return ok
 	end
 	if play(clipName) or AnimationDriver.hasClipState(model, clipName) then
+		if speed ~= nil then
+			AnimationDriver.setSpeed(model, speed)
+		end
 		return true
 	end
 	if fallbacks ~= nil then
 		for _, name in fallbacks do
 			if name ~= clipName and (play(name) or AnimationDriver.hasClipState(model, name)) then
+				if speed ~= nil then
+					AnimationDriver.setSpeed(model, speed)
+				end
 				return true
 			end
 		end
@@ -4265,8 +4550,13 @@ local function playBossClip(model: Model, clipName: string, targetDurationSec: n
 			return true
 		end
 	end
-	if clipName ~= "Boss_AshWyvern_Idle" and play("Boss_AshWyvern_Idle") then
-		return true
+	if allowIdleFallback ~= false then
+		if clipName ~= "Boss_AshWyvern_Idle" and play("Boss_AshWyvern_Idle") then
+			return true
+		end
+		if clipName ~= "Boss_Pen_Idle" and play("Boss_Pen_Idle") then
+			return true
+		end
 	end
 	AnimationDriver.stop(model)
 	return false
@@ -4892,6 +5182,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	end
 
 	-- Approach chase locomotion toward MainTarget (24 studs/s, clamped inside the arena).
+	local approachMoved = false
 	if
 		boss.phase == "Approach"
 		and runtime.session.bossEncounterActive
@@ -4904,6 +5195,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			local dz = aim.Z - visual.bossZ
 			local dist = math.sqrt(dx * dx + dz * dz)
 			if dist > 12 then
+				approachMoved = true
 				local step = math.min(24 * dt, dist - 12)
 				local layout = visual.layout
 				visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
@@ -4952,9 +5244,29 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		)
 	end
 
+	local isMoving = approachMoved or (delta > 0 and boss.phase ~= "Dead")
 	local patternClip = if boss.activePattern ~= nil then boss.activePattern.animClipName else nil
 	local pose = BossPoseRules.resolveBossPose(boss.phase, boss.isEnraged, model.Name, patternClip)
 	local gymClip, gymFallbacks = Present.resolveGymBossClip(visual, runtime, pose.animClipName)
+	local clipSpeed: number? = nil
+	local allowIdleFallback = boss.phase == "Idle"
+		or boss.phase == "Approach"
+		or boss.phase == "Telegraph"
+		or boss.phase == "Active"
+		or boss.phase == "Recovery"
+	if isMoving then
+		-- Shared boss walk clip keeps chasing/lunging bosses striding briskly instead of sliding frozen.
+		if boss.phase == "Approach" then
+			gymClip = "Boss_AshWyvern_Walk"
+			gymFallbacks = { "Boss_Pen_Walk" }
+		elseif gymFallbacks == nil then
+			gymFallbacks = { "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+		end
+		clipSpeed = if boss.isEnraged then 1.85 else 1.60
+	elseif boss.phase == "Approach" then
+		gymClip = "Boss_AshWyvern_Idle"
+		gymFallbacks = { "Boss_Pen_Idle" }
+	end
 	model:SetAttribute("BossPhase", boss.phase)
 	model:SetAttribute("IsEnraged", boss.isEnraged == true)
 	model:SetAttribute("BossAnimClip", gymClip)
@@ -4964,13 +5276,15 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	-- Rigged bosses animate through authored clips; whitebox bosses keep the exact pose tilt below.
 	local targetDuration: number? = nil
 	if
-		boss.activePattern ~= nil and (boss.phase == "Telegraph" or boss.phase == "Active" or boss.phase == "Recovery")
+		not isMoving
+		and boss.activePattern ~= nil
+		and (boss.phase == "Telegraph" or boss.phase == "Active" or boss.phase == "Recovery")
 	then
 		targetDuration = boss.activePattern.recoveryEndSec
 	elseif boss.phase == "PartBreak" or boss.phase == "Flinch" then
 		targetDuration = boss.statusDuration
 	end
-	local animated = playBossClip(model, gymClip, targetDuration, gymFallbacks)
+	local animated = playBossClip(model, gymClip, targetDuration, gymFallbacks, clipSpeed, allowIdleFallback)
 	local useTilt = AnimationContractRules.shouldUseWhiteboxTilt(animated)
 	local isSkinnedBoss = model:FindFirstChildOfClass("HumanoidRigDescription") ~= nil
 	local rootOffsetY: number
@@ -6054,6 +6368,10 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	end
 	local floorCfg = table.clone(sourceCfg)
 	floorCfg.originY = runtime.originY
+	local flowerVisual = floorModels[ownerId]
+	if flowerVisual ~= nil then
+		Present.damageCleanseFlowersInRange(flowerVisual, cmd.attackerX, cmd.attackerZ, cmd.range, cmd.damage)
+	end
 	local swarm = ensureSwarm(ownerId)
 	if swarm == nil then
 		return 0, 0
@@ -6379,6 +6697,30 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 			or outcome.triggeredFlinch == true
 		then
 			Present.cancelStage(visual)
+		elseif visual.p030GroggyState ~= nil and visual.activePlan ~= nil and outcome.appliedHpDamage > 0 then
+			local groggyOut =
+				Present.gimmickRules.recordGroggyDamage(visual.p030GroggyState, outcome.appliedHpDamage, cmd.stunDamage)
+			visual.p030GroggyState = groggyOut.nextState
+			if groggyOut.triggeredBreak and clearedFloor ~= nil then
+				Present.cancelPlan(visual)
+				local nowServer = Workspace:GetServerTimeNow()
+				visual.p047GroggyStartAt = nowServer
+				visual.p047GroggyEndAt = nowServer + groggyOut.groggyDurationSec
+				clearedFloor.boss.damageStateOverride = "GroggyExpose"
+				clearedFloor.boss.phase = "Idle"
+				clearedFloor.boss.phaseElapsed = 0
+				clearedFloor.boss.activePattern = nil
+				Present.sendPacket(visual, {
+					kind = "GroggyBreak",
+					resetSeq = clearedFloor.bossResetSeq,
+					castId = clearedFloor.bossCastSeq,
+					stageId = 0,
+					seq = 1,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					floorY = readTelegraphSurfaceY(visual.layout.originY),
+				}, nil)
+			end
 		end
 		refreshFloorVisual(visual)
 	end

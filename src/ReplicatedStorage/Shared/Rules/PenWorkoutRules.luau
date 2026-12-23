@@ -61,7 +61,7 @@ Rules.PATROL_LOOKAHEAD = 9.0
 Rules.INITIAL_STAGGER_MIN_SEC = 1
 Rules.INITIAL_STAGGER_MAX_SEC = 15
 Rules.PATROL_LANE_OFFSET_MAX = 1.2
-Rules.ENTRY_SWITCH_DIST = 10.0
+Rules.ENTRY_SWITCH_DIST = 2.0
 
 local MAX_THIGH_RAD = math.rad(58)
 local MAX_SHIN_RAD = math.rad(32)
@@ -528,6 +528,30 @@ function Rules.stationEntryDistance(
 	return wrapDistance(track, topS)
 end
 
+local function isOnBranchSegment(
+	px: number,
+	pz: number,
+	ex: number,
+	ez: number,
+	sx: number,
+	sz: number,
+	corridorHalfWidth: number
+): boolean
+	local vx = sx - ex
+	local vz = sz - ez
+	local lenSq = vx * vx + vz * vz
+	if lenSq <= 1e-6 then
+		return distSq(px, pz, sx, sz) <= corridorHalfWidth * corridorHalfWidth
+	end
+	local t = ((px - ex) * vx + (pz - ez) * vz) / lenSq
+	if t < -0.05 or t > 1.15 then
+		return false
+	end
+	local projX = ex + vx * math.clamp(t, 0, 1)
+	local projZ = ez + vz * math.clamp(t, 0, 1)
+	return distSq(px, pz, projX, projZ) <= corridorHalfWidth * corridorHalfWidth
+end
+
 function Rules.approachStep(
 	track: PatrolTrack,
 	station: WorkoutStation,
@@ -544,8 +568,13 @@ function Rules.approachStep(
 	local entryS = Rules.stationEntryDistance(track, station, px, pz)
 	local arcRemaining = wrapDistance(track, entryS - curS)
 	local ex, ez = Rules.samplePatrolTrack(track, entryS)
+	local distToEntry = math.sqrt((ex - px) ^ 2 + (ez - pz) ^ 2)
 	local offRampDist = math.sqrt((stationX - ex) ^ 2 + (stationZ - ez) ^ 2)
-	if arcRemaining <= Rules.ENTRY_SWITCH_DIST or directDist <= offRampDist + 2.5 then
+	if
+		distToEntry <= Rules.ENTRY_SWITCH_DIST
+		or (arcRemaining <= Rules.ENTRY_SWITCH_DIST and distToEntry <= Rules.ENTRY_SWITCH_DIST + 2.0)
+		or isOnBranchSegment(px, pz, ex, ez, stationX, stationZ, 2.5)
+	then
 		return stationX, stationZ, directDist, true
 	end
 	local stepLimit = if isFinite(lookAhead) and (lookAhead :: number) > 0
@@ -593,14 +622,27 @@ function Rules.squatPose(u: number, aL: Vec3, bL: Vec3, aR: Vec3?, bR: Vec3?): S
 	}
 end
 
-function Rules.isVisuallyMoving(agentState: string?, movedDist: number?, dt: number?): boolean
-	if agentState == "Walk" then
-		return true
+function Rules.limitStep(fromX: number, fromZ: number, toX: number, toZ: number, maxDist: number): (number, number)
+	local sx = if isFinite(fromX) then fromX else 0
+	local sz = if isFinite(fromZ) then fromZ else 0
+	local tx = if isFinite(toX) then toX else sx
+	local tz = if isFinite(toZ) then toZ else sz
+	local budget = if isFinite(maxDist) and maxDist > 0 then maxDist else 0
+	local dx, dz = tx - sx, tz - sz
+	local dist = math.sqrt(dx * dx + dz * dz)
+	if dist <= budget or dist <= 1e-8 then
+		return tx, tz
 	end
+	local scale = budget / dist
+	return sx + dx * scale, sz + dz * scale
+end
+
+function Rules.isVisuallyMoving(agentState: string?, movedDist: number?, dt: number?): boolean
 	if isFinite(movedDist) and isFinite(dt) and (dt :: number) > 0 and (movedDist :: number) >= 0 then
 		return ((movedDist :: number) / (dt :: number)) >= Rules.SLIDE_WALK_MIN_SPEED
 	end
-	return false
+	-- Callers that only know the locomotion state still treat Walk as moving.
+	return agentState == "Walk"
 end
 
 return Rules
