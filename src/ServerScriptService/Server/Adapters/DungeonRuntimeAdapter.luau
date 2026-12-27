@@ -7814,7 +7814,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		end
 	end
 
-	-- Approach chase locomotion toward MainTarget (24 studs/s, clamped inside the arena).
+	-- Approach chase locomotion toward MainTarget (30 studs/s, clamped inside the arena).
+	-- Stop distance (12) sits slightly inside APPROACH_EXIT_DIST (13) so Walk never flickers to Idle right before exit.
 	local approachMoved = false
 	if
 		boss.phase == "Approach"
@@ -7828,9 +7829,10 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			local dz = aim.Z - visual.bossZ
 			local dist = math.sqrt(dx * dx + dz * dz)
 			if dist > 12 then
-				approachMoved = true
 				local step = math.min(30 * dt, dist - 12)
 				local layout = visual.layout
+				local prevX = visual.bossX
+				local prevZ = visual.bossZ
 				visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
 					visual.bossX,
 					visual.bossZ,
@@ -7841,19 +7843,24 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 					layout.bossArenaCenter.z,
 					layout.bossArenaRadius
 				)
-				local nowStep = os.clock()
-				if nowStep - visual.lastApproachStepAt >= 0.45 then
-					visual.lastApproachStepAt = nowStep
-					Present.sendPacket(visual, {
-						kind = "ApproachStep",
-						resetSeq = runtime.bossResetSeq,
-						castId = 0,
-						stageId = 0,
-						seq = 0,
-						originX = visual.bossX,
-						originZ = visual.bossZ,
-						floorY = readTelegraphSurfaceY(layout.originY),
-					}, nil)
+				local movedX = visual.bossX - prevX
+				local movedZ = visual.bossZ - prevZ
+				if movedX * movedX + movedZ * movedZ > 0.05 * 0.05 then
+					approachMoved = true
+					local nowStep = os.clock()
+					if nowStep - visual.lastApproachStepAt >= 0.45 then
+						visual.lastApproachStepAt = nowStep
+						Present.sendPacket(visual, {
+							kind = "ApproachStep",
+							resetSeq = runtime.bossResetSeq,
+							castId = 0,
+							stageId = 0,
+							seq = 0,
+							originX = visual.bossX,
+							originZ = visual.bossZ,
+							floorY = readTelegraphSurfaceY(layout.originY),
+						}, nil)
+					end
 				end
 			end
 		end
@@ -7886,7 +7893,14 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		end
 	end
 
-	local isMoving = approachMoved or (delta > 0 and boss.phase ~= "Dead")
+	-- Only Approach chase (and long Charge lunges without authored clips) fall back to the shared Walk clip;
+	-- short Melee step-ins such as P065 (0.3s, 4 studs) must not flash a single clipped Walk stride.
+	local isApproachWalk = boss.phase == "Approach" and approachMoved
+	local isChargeLunge = delta > 0
+		and boss.phase ~= "Dead"
+		and boss.activePattern ~= nil
+		and boss.activePattern.patternCategory == "Charge"
+	local useWalkFallback = isApproachWalk or isChargeLunge
 	local patternClip = if boss.activePattern ~= nil then boss.activePattern.animClipName else nil
 	local pose = BossPoseRules.resolveBossPose(boss.phase, boss.isEnraged, model.Name, patternClip)
 	local gymClip, gymFallbacks = Present.resolveGymBossClip(visual, runtime, pose.animClipName)
@@ -7896,8 +7910,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		or boss.phase == "Telegraph"
 		or boss.phase == "Active"
 		or boss.phase == "Recovery"
-	if isMoving then
-		-- Shared boss walk clip keeps chasing/lunging bosses striding briskly instead of sliding frozen.
+	if useWalkFallback then
+		-- Shared boss walk clip keeps chasing/charging bosses striding briskly instead of sliding frozen.
 		if boss.phase == "Approach" then
 			gymClip = "Boss_AshWyvern_Walk"
 			gymFallbacks = { "Boss_Pen_Walk" }
@@ -7918,7 +7932,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	-- Rigged bosses animate through authored clips; whitebox bosses keep the exact pose tilt below.
 	local targetDuration: number? = nil
 	if
-		not isMoving
+		not useWalkFallback
 		and boss.activePattern ~= nil
 		and (boss.phase == "Telegraph" or boss.phase == "Active" or boss.phase == "Recovery")
 	then

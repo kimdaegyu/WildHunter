@@ -79,6 +79,7 @@ local function collectAllNumericIds(): { number }
 		table.insert(ids, assetId)
 	end
 	appendMethodIds(ids, requireSibling("UiSkinAssets"), "getAssetIds")
+	appendMethodIds(ids, requireSibling("TelegraphVfxAssets"), "getAssetIds")
 	appendMethodIds(ids, requireSibling("HudIconUtil"), "getAtlasAssetIds")
 	appendMethodIds(ids, requireSibling("EquipIconUtil"), "getAtlasAssetIds")
 	appendMethodIds(ids, requireSibling("ItemIconUtil"), "getAtlasAssetIds")

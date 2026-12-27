@@ -637,30 +637,6 @@ local function resolvePatternTargetRule(pattern: BossCombatFSM.BossPatternConfig
 	return "MainAggro"
 end
 
-local function hasReadyMidRange(
-	patterns: { BossCombatFSM.BossPatternConfig },
-	hpRatio: number,
-	brokenParts: { [string]: boolean },
-	cooldownUntil: { [number]: number },
-	now: number
-): boolean
-	for _, pattern in patterns do
-		if pattern.maxRange >= 30 then
-			local hpOk = hpRatio >= (pattern.minHpRatio or 0) and hpRatio <= (pattern.maxHpRatio or 1)
-			local reqUnbroken = pattern.requiredUnbrokenPart
-			local reqBroken = pattern.requiredBrokenPart
-			local unbrokenOk = reqUnbroken == nil or reqUnbroken == "" or brokenParts[reqUnbroken] ~= true
-			local brokenOk = reqBroken == nil or reqBroken == "" or brokenParts[reqBroken] == true
-			local readyAt = cooldownUntil[pattern.id]
-			local cdOk = readyAt == nil or now >= readyAt
-			if hpOk and unbrokenOk and brokenOk and cdOk then
-				return true
-			end
-		end
-	end
-	return false
-end
-
 local function brokenPartFlags(boss: BossCombatFSM.BossState): { [string]: boolean }
 	local flags: { [string]: boolean } = {}
 	for partId, part in boss.parts do
@@ -1436,6 +1412,51 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 	end
 
+	local function validatePatternCandidate(candidate: BossCombatFSM.BossPatternConfig): boolean
+		if BossGimmickRules.isBackToBackDowntimeBlocked(nextFloor.lastPatternCode, candidate.patternCode) then
+			return false
+		end
+		if candidate.patternCode == "P046" then
+			if boss.reflectActive == true then
+				return false
+			end
+			local clock = finiteCooldownClock(now)
+			local cooldownUntil = finiteCooldownClock(nextFloor.reflectCooldownUntil)
+			if clock < cooldownUntil then
+				return false
+			end
+		end
+		local rule = resolvePatternTargetRule(candidate)
+		if rule == "Farthest" then
+			local _, previewTarget =
+				BossAggroRules.selectPatternTarget(nextFloor.aggro, "Farthest", aggroCandidates, rng)
+			if previewTarget == nil then
+				return false
+			end
+			local dist = distanceOfAggro(aggroCandidates, previewTarget)
+			return dist >= candidate.minRange and dist <= candidate.maxRange
+		end
+		return true
+	end
+
+	local function buildSelectContext(hpRatio: number, requireMidRange: boolean?): BossCombatFSM.PatternSelectContext
+		return {
+			hpRatio = hpRatio,
+			isEnraged = boss.isEnraged,
+			brokenParts = brokenParts,
+			cooldownUntil = nextFloor.patternCooldownUntil,
+			now = now,
+			strictRange = true,
+			lastMajorPatternCode = nextFloor.lastMajorPatternCode,
+			validateCandidate = function(candidate: BossCombatFSM.BossPatternConfig): boolean
+				if requireMidRange == true and candidate.maxRange < 30 then
+					return false
+				end
+				return validatePatternCandidate(candidate)
+			end,
+		}
+	end
+
 	local function trySelectOrApproach(allowEnterApproach: boolean)
 		if introFrozen or not session.bossEncounterActive or boss.phase ~= "Idle" or mainTargetId == nil then
 			return
@@ -1483,41 +1504,7 @@ function DungeonRuntimeDomain.stepFloor(
 			end
 		end
 
-		local selectContext: BossCombatFSM.PatternSelectContext = {
-			hpRatio = hpRatio,
-			isEnraged = boss.isEnraged,
-			brokenParts = brokenParts,
-			cooldownUntil = nextFloor.patternCooldownUntil,
-			now = now,
-			strictRange = true,
-			lastMajorPatternCode = nextFloor.lastMajorPatternCode,
-			validateCandidate = function(candidate: BossCombatFSM.BossPatternConfig): boolean
-				if BossGimmickRules.isBackToBackDowntimeBlocked(nextFloor.lastPatternCode, candidate.patternCode) then
-					return false
-				end
-				if candidate.patternCode == "P046" then
-					if boss.reflectActive == true then
-						return false
-					end
-					local clock = finiteCooldownClock(now)
-					local cooldownUntil = finiteCooldownClock(nextFloor.reflectCooldownUntil)
-					if clock < cooldownUntil then
-						return false
-					end
-				end
-				local rule = resolvePatternTargetRule(candidate)
-				if rule == "Farthest" then
-					local _, previewTarget =
-						BossAggroRules.selectPatternTarget(nextFloor.aggro, "Farthest", aggroCandidates, rng)
-					if previewTarget == nil then
-						return false
-					end
-					local dist = distanceOfAggro(aggroCandidates, previewTarget)
-					return dist >= candidate.minRange and dist <= candidate.maxRange
-				end
-				return true
-			end,
-		}
+		local selectContext = buildSelectContext(hpRatio, false)
 		local pattern = BossCombatFSM.choosePattern(patterns, distToMain, rng, selectContext)
 		if pattern ~= nil then
 			local rule = resolvePatternTargetRule(pattern)
@@ -1571,7 +1558,8 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 	end
 
-	-- Exit Approach once close enough (<= 18, or <= 40 when a mid-range pattern is ready).
+	-- Exit Approach only when target is lost, an HP-queued P047 is ready, we closed to melee range (<= 13),
+	-- or an actual eligible mid-range pattern can immediately fire (<= 32) without stalling in Idle.
 	if session.bossEncounterActive and boss.phase == "Approach" then
 		if mainTargetId == nil or #aggroCandidates == 0 then
 			boss = BossCombatFSM.stopApproach(boss)
@@ -1579,8 +1567,9 @@ function DungeonRuntimeDomain.stepFloor(
 		else
 			local hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1
 			local distToMain = distanceOfAggro(aggroCandidates, mainTargetId)
-			local midReady = hasReadyMidRange(patterns, hpRatio, brokenParts, nextFloor.patternCooldownUntil, now)
-			if BossCombatFSM.shouldExitApproach(distToMain, midReady) then
+			local hasQueuedP047 = nextFloor.pendingP047WaveCount ~= nil and findPatternByCode(patterns, "P047") ~= nil
+			local midReady = BossCombatFSM.hasEligiblePattern(patterns, distToMain, buildSelectContext(hpRatio, true))
+			if hasQueuedP047 or BossCombatFSM.shouldExitApproach(distToMain, midReady) then
 				boss = BossCombatFSM.stopApproach(boss)
 				table.insert(events, {
 					floor = floorNumber,
@@ -1655,8 +1644,9 @@ function DungeonRuntimeDomain.stepFloor(
 
 	boss = stepped
 	if approachTimedOut then
-		-- Immediately re-evaluate patterns (e.g., long-range P002/P015) after 3.0s Approach timeout.
-		trySelectOrApproach(false)
+		-- Immediately re-evaluate patterns (e.g., long-range P002/P015) after 3.0s Approach timeout,
+		-- and seamlessly resume Approach if still out of range with no ready pattern.
+		trySelectOrApproach(true)
 	end
 
 	nextFloor.session = session

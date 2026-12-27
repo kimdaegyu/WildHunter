@@ -1,20 +1,25 @@
 --!strict
 -- 60FPS 4-layer boss ground telegraphs. The server owns hit judgment; this only draws its packets.
 -- L1 Neon rim, L2 footprint + shape markers, L3 countdown fill + peak flash, L4 detonation burst.
+-- Stage 3B: ForceField UV MeshParts with Stage 1/2 fallback, plus Layer 4 element theming.
 
+local AssetService = game:GetService("AssetService")
 local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
+local TelegraphVfxAssets = require(ReplicatedStorage.Core.TelegraphVfxAssets)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local BossGimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules)
 local BossPatternStageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRules)
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local EnvironmentRules = require(ReplicatedStorage.Shared.Rules.EnvironmentRules)
+local TelegraphVisualRules = require(ReplicatedStorage.Shared.Rules.TelegraphVisualRules)
 local ClientSettingsStore = require(script.Parent.ClientSettingsStore)
 local SoundManager = require(script.Parent.SoundManager)
 local VfxManager = require(script.Parent.VfxManager)
@@ -25,7 +30,6 @@ local FOLDER_NAME = "WildHunterBossTelegraphs"
 local RIM_TRANSPARENCY = 0.12
 local RIM_WIDTH = 0.35
 local BACKING_WIDTH = 0.95
-local FOOTPRINT_TRANSPARENCY = 0.48
 local FILL_TRANSPARENCY = 0.32
 local MARKER_TRANSPARENCY = 0.18
 local PEAK_LEAD_SEC = 0.2
@@ -35,7 +39,7 @@ local FAR_AWAY = CFrame.new(0, -10000, 0)
 local PEAK_DEDUPE_SEC = 0.08
 local EXPIRY_GRACE_SEC = 0.75
 local BURST_SEC = 0.35
-local SPARK_COUNT = 12
+local PILLAR_RAMP_SEC = 0.32
 local SWEEP_RIM_SEGMENTS = 40
 local SWEEP_MARKERS = 12
 local SWEEP_MARKER_SIZE = 0.9
@@ -109,7 +113,36 @@ type Piece = {
 	halfWidth: number,
 }
 
-type FillLayer = { piece: Piece, parts: { BasePart }, segments: number }
+type FillLayer = {
+	piece: Piece,
+	parts: { BasePart },
+	segments: number,
+	leadingParts: { BasePart },
+	overlay: BasePart?,
+	images: { ImageLabel },
+	useTexture: boolean,
+	coneLike: boolean,
+	useMesh: boolean,
+	meshKey: string?,
+}
+
+type CurtainSegment = {
+	carrier: BasePart,
+	bottom: Attachment,
+	top: Attachment,
+	beam: Beam,
+	ax: number,
+	az: number,
+	bx: number,
+	bz: number,
+}
+
+type WaveWallSegment = {
+	carrier: BasePart,
+	bottom: Attachment,
+	top: Attachment,
+	beam: Beam,
+}
 
 -- Parts of an expanding jump ring, moved every frame instead of rebuilt.
 type Sweep = {
@@ -119,6 +152,9 @@ type Sweep = {
 	half: number,
 	rimBars: { BasePart },
 	markerBars: { BasePart },
+	wallSpec: TelegraphVisualRules.JumpWaveWallSpec,
+	wallSegments: { WaveWallSegment },
+	crestBars: { BasePart },
 }
 
 -- 60FPS rotating 360-degree breath cone (P023).
@@ -132,6 +168,7 @@ type RotateSweep = {
 	innerSafeRadius: number,
 	edgeBars: { BasePart },
 	beamCuePlayed: boolean,
+	sparkAnchor: BasePart?,
 }
 
 -- 150-stud arena danger overlay punched cleanly around an inverted safe circle (e.g. B3F Wolf P036).
@@ -186,6 +223,7 @@ type Record = {
 	fillBaseDirs: { { x: number, z: number } },
 	staticParts: { StaticPartEntry },
 	rim: { BasePart },
+	curtains: { CurtainSegment },
 	flashed: boolean,
 	burst: boolean,
 	hitMode: string?,
@@ -193,6 +231,11 @@ type Record = {
 	-- Server hazards (swept ring, residual zone) have no countdown, flash, or burst.
 	isHazard: boolean,
 	isResidual: boolean,
+	patternCode: string?,
+	isHeavy: boolean,
+	footprintRadius: number,
+	residualTextures: { Texture },
+	residualImages: { ImageLabel },
 	ringStartR: number?,
 	ringSpeed: number?,
 	ringMaxR: number?,
@@ -200,6 +243,7 @@ type Record = {
 	sweep: Sweep?,
 	rotateSweep: RotateSweep?,
 	locked: boolean,
+	lockedAt: number?,
 	sequenceIndex: number?,
 	sequenceLabel: TextLabel?,
 	eyeLockTargetUserId: number?,
@@ -208,12 +252,40 @@ type Record = {
 }
 
 type BurstPart = { part: BasePart, origin: CFrame, velocity: Vector3, transparency: number, pooled: boolean }
-type Burst = { key: string, extras: { BasePart }, parts: { BurstPart }, age: number }
+type Burst = {
+	key: string,
+	extras: { BasePart },
+	parts: { BurstPart },
+	age: number,
+	duration: number,
+	anchor: Part?,
+	light: PointLight?,
+	lightDuration: number,
+	lightBrightness: number,
+	pillarBeam: Beam?,
+	pillarWidth0: number,
+	pillarWidth1: number,
+	fallbackRing: BasePart?,
+	fallbackDiameter: number,
+	shockwaveMesh: BasePart?,
+	shockwaveMeshKey: string?,
+	shockwaveDiameter: number,
+	shockwaveDuration: number,
+}
+type Aftermath = {
+	key: string,
+	part: Part,
+	decal: Decal,
+	age: number,
+	duration: number,
+}
 
 local records: { [string]: Record } = {}
 local closed: { [string]: boolean } = {}
 local bursts: { Burst } = {}
-local burstSparkPool: { Part } = {}
+local burstAnchorPool: { Part } = {}
+local aftermaths: { Aftermath } = {}
+local aftermathPool: { Part } = {}
 local connections: { RBXScriptConnection } = {}
 local rootFolder: Folder? = nil
 local instanceId: string? = nil
@@ -267,9 +339,21 @@ local motionTrackers = {
 }
 local initialized = false
 local generation = 0
+local MESH_KEYS = { "Disc", "Donut", "Cone", "ShockwaveRing" }
+local MESH_NAME_PREFIX = "TelegraphMesh_"
+local meshTemplates: { [string]: MeshPart } = {}
+local meshPools: { [string]: { MeshPart } } = {}
 
 local function isFinite(value: any): boolean
 	return type(value) == "number" and value == value and math.abs(value) ~= math.huge
+end
+
+local function currentFloor(): number?
+	local attr = Players.LocalPlayer:GetAttribute("ActiveDungeonFloor")
+	if isFinite(attr) then
+		return attr :: number
+	end
+	return nil
 end
 
 local function rotate(x: number, z: number, angle: number): (number, number)
@@ -418,30 +502,226 @@ local function isFullDisc(piece: Piece): boolean
 	return piece.sector and piece.inner <= 0 and piece.halfRad >= math.pi - 1e-4
 end
 
-local function createFill(parent: Instance, piece: Piece, color: Color3, transparency: number): FillLayer
+local function fillTextureKey(piece: Piece): string
+	if isFullDisc(piece) then
+		return "DiscRadial"
+	elseif piece.sector and piece.inner > 0 then
+		return "DonutRing"
+	end
+	return "FillGridNoise"
+end
+
+local function rgbColor(color: TelegraphVisualRules.ColorRgb): Color3
+	return Color3.fromRGB(color.r, color.g, color.b)
+end
+
+local function currentElementSpec(patternCode: string?): TelegraphVisualRules.ElementThemeSpec
+	return TelegraphVisualRules.resolveElementThemeSpec(currentFloor(), patternCode)
+end
+
+local function meshTextureKey(piece: Piece, meshKey: string): string
+	if meshKey == "Cone" then
+		return "FillGridNoise"
+	end
+	return fillTextureKey(piece)
+end
+
+local function configureMeshPart(meshPart: MeshPart)
+	meshPart.Anchored = true
+	meshPart.CanCollide = false
+	meshPart.CanQuery = false
+	meshPart.CanTouch = false
+	meshPart.CastShadow = false
+	meshPart.Material = Enum.Material.ForceField
+	meshPart.DoubleSided = true
+end
+
+local function takeMeshClone(key: string): MeshPart?
+	local pool = meshPools[key]
+	if pool ~= nil then
+		local pooled = table.remove(pool)
+		if pooled ~= nil then
+			configureMeshPart(pooled)
+			return pooled
+		end
+	end
+	local template = meshTemplates[key]
+	if template == nil then
+		return nil
+	end
+	local clone = template:Clone()
+	configureMeshPart(clone)
+	clone.Name = MESH_NAME_PREFIX .. key
+	return clone
+end
+
+local function releaseMeshClone(key: string, meshPart: MeshPart)
+	meshPart.Parent = nil
+	meshPart.CFrame = FAR_AWAY
+	meshPart.Transparency = 1
+	meshPart.TextureID = ""
+	local pool = meshPools[key]
+	if pool == nil then
+		pool = {}
+		meshPools[key] = pool
+	end
+	if #pool < MAX_BURST_POOL then
+		table.insert(pool, meshPart)
+	else
+		meshPart:Destroy()
+	end
+end
+
+local function reclaimFolderMeshes(folder: Folder)
+	for _, descendant in folder:GetDescendants() do
+		if descendant:IsA("MeshPart") and string.sub(descendant.Name, 1, #MESH_NAME_PREFIX) == MESH_NAME_PREFIX then
+			local key = string.sub(descendant.Name, #MESH_NAME_PREFIX + 1)
+			releaseMeshClone(key, descendant)
+		end
+	end
+end
+
+local function destroyMeshCache()
+	for _, template in meshTemplates do
+		template:Destroy()
+	end
+	table.clear(meshTemplates)
+	for _, pool in meshPools do
+		for _, meshPart in pool do
+			meshPart:Destroy()
+		end
+	end
+	table.clear(meshPools)
+end
+
+local function tryCreateMeshPart(meshUrl: string): MeshPart?
+	if meshUrl == "" then
+		return nil
+	end
+	local ok, result = pcall(function()
+		return AssetService:CreateMeshPartAsync(Content.fromUri(meshUrl))
+	end)
+	if ok and typeof(result) == "Instance" and result:IsA("MeshPart") then
+		return result
+	end
+	local uriOk, uriResult = pcall(function()
+		return (AssetService :: any):CreateMeshPartAsync(meshUrl)
+	end)
+	if uriOk and typeof(uriResult) == "Instance" and uriResult:IsA("MeshPart") then
+		return uriResult
+	end
+	local insertOk, insertResult = pcall(function()
+		local insertService = game:GetService("InsertService")
+		return (insertService :: any):CreateMeshPartAsync(meshUrl)
+	end)
+	if insertOk and typeof(insertResult) == "Instance" and insertResult:IsA("MeshPart") then
+		return insertResult
+	end
+	return nil
+end
+
+local function loadMeshTemplates(token: number)
+	for _, key in MESH_KEYS do
+		if token ~= generation then
+			return
+		end
+		local meshUrl = TelegraphVfxAssets.getMeshUrl(key)
+		local meshPart = tryCreateMeshPart(meshUrl)
+		if token ~= generation then
+			if meshPart ~= nil then
+				meshPart:Destroy()
+			end
+			return
+		end
+		if meshPart ~= nil then
+			configureMeshPart(meshPart)
+			meshPart.Name = "TelegraphMeshTemplate_" .. key
+			meshTemplates[key] = meshPart
+		end
+	end
+end
+
+local function resolveFillMeshKey(piece: Piece, allowMesh: boolean): string?
+	if not allowMesh or not piece.sector then
+		return nil
+	end
+	if isFullDisc(piece) then
+		return if meshTemplates.Disc ~= nil then "Disc" else nil
+	end
+	if piece.inner > 0 and piece.halfRad >= math.pi - 1e-4 then
+		if TelegraphVisualRules.canUseDonutMesh(piece.inner, piece.outer) and meshTemplates.Donut ~= nil then
+			return "Donut"
+		end
+		return nil
+	end
+	if piece.inner <= 0 then
+		local transform = TelegraphVisualRules.computeConeMeshTransform(piece.outer, math.deg(piece.halfRad))
+		if transform.useMesh and meshTemplates.Cone ~= nil then
+			return "Cone"
+		end
+	end
+	return nil
+end
+
+local function createFill(
+	parent: Instance,
+	piece: Piece,
+	color: Color3,
+	transparency: number,
+	allowMesh: boolean?
+): FillLayer
 	local parts: { BasePart } = {}
 	local segments = 1
 	local material = Enum.Material.SmoothPlastic
-	if not piece.sector then
-		table.insert(parts, makePart(parent, color, material, transparency))
-	elseif isFullDisc(piece) then
-		local disc = makePart(parent, color, material, transparency)
-		if disc:IsA("Part") then
-			disc.Shape = Enum.PartType.Cylinder
-		end
-		table.insert(parts, disc)
-	elseif piece.inner <= 0 then
-		segments = math.max(1, math.ceil(math.deg(piece.halfRad) * 2 / 12))
-		for _ = 1, segments * 2 do
-			table.insert(parts, makePart(parent, color, material, transparency, true))
-		end
-	else
-		segments = math.max(3, math.ceil(math.deg(piece.halfRad) * 2 / 8))
-		for _ = 1, segments do
-			table.insert(parts, makePart(parent, color, material, transparency))
+	local meshKey = resolveFillMeshKey(piece, allowMesh ~= false)
+	local useMesh = false
+	if meshKey ~= nil then
+		local meshPart = takeMeshClone(meshKey)
+		if meshPart ~= nil then
+			meshPart.Color = color
+			meshPart.Transparency = transparency
+			local textureUrl = TelegraphVfxAssets.getTextureUrl(meshTextureKey(piece, meshKey))
+			if textureUrl ~= "" then
+				meshPart.TextureID = textureUrl
+			end
+			meshPart.Parent = parent
+			table.insert(parts, meshPart)
+			useMesh = true
 		end
 	end
-	return { piece = piece, parts = parts, segments = segments }
+	if not useMesh then
+		if not piece.sector then
+			table.insert(parts, makePart(parent, color, material, transparency))
+		elseif isFullDisc(piece) then
+			local disc = makePart(parent, color, material, transparency)
+			if disc:IsA("Part") then
+				disc.Shape = Enum.PartType.Cylinder
+			end
+			table.insert(parts, disc)
+		elseif piece.inner <= 0 then
+			segments = math.max(1, math.ceil(math.deg(piece.halfRad) * 2 / 12))
+			for _ = 1, segments * 2 do
+				table.insert(parts, makePart(parent, color, material, transparency, true))
+			end
+		else
+			segments = math.max(3, math.ceil(math.deg(piece.halfRad) * 2 / 8))
+			for _ = 1, segments do
+				table.insert(parts, makePart(parent, color, material, transparency))
+			end
+		end
+	end
+	return {
+		piece = piece,
+		parts = parts,
+		segments = segments,
+		leadingParts = {},
+		overlay = nil,
+		images = {},
+		useTexture = false,
+		coneLike = piece.sector and not isFullDisc(piece) and piece.inner <= 0,
+		useMesh = useMesh,
+		meshKey = if useMesh then meshKey else nil,
+	}
 end
 
 local function layoutFill(fill: FillLayer, originX: number, originZ: number, y: number, progress: number)
@@ -449,6 +729,13 @@ local function layoutFill(fill: FillLayer, originX: number, originZ: number, y: 
 	local parts = fill.parts
 	local origin = Vector3.new(originX, y, originZ)
 	local flat = Vector3.new(piece.dirX, 0, piece.dirZ)
+	if fill.overlay ~= nil and piece.sector then
+		local radius = if isFullDisc(piece)
+			then math.max(0.05, piece.outer * progress)
+			else math.max(0.05, piece.inner + (piece.outer - piece.inner) * progress)
+		fill.overlay.Size = Vector3.new(radius * 2, 0.04, radius * 2)
+		fill.overlay.CFrame = CFrame.new(originX, y, originZ)
+	end
 	if not piece.sector then
 		local from = piece.from * progress
 		local to = piece.to * progress
@@ -458,6 +745,20 @@ local function layoutFill(fill: FillLayer, originX: number, originZ: number, y: 
 		return
 	end
 	local radius = math.max(0.05, piece.inner + (piece.outer - piece.inner) * progress)
+	if fill.useMesh then
+		local mesh = parts[1]
+		if fill.meshKey == "Cone" then
+			local transform = TelegraphVisualRules.computeConeMeshTransform(radius, math.deg(piece.halfRad))
+			mesh.Size = Vector3.new(math.max(0.05, transform.scaleX * 2), 0.06, math.max(0.05, transform.scaleZ))
+			mesh.CFrame = CFrame.lookAt(origin, origin + flat)
+		else
+			local discRadius = if isFullDisc(piece) then math.max(0.05, piece.outer * progress) else radius
+			local scale = TelegraphVisualRules.computeFlatMeshScale(discRadius)
+			mesh.Size = Vector3.new(scale.sizeX, scale.sizeY, scale.sizeZ)
+			mesh.CFrame = CFrame.new(origin)
+		end
+		return
+	end
 	if isFullDisc(piece) then
 		parts[1].Size = Vector3.new(THICKNESS, radius * 2, radius * 2)
 		parts[1].CFrame = CFrame.new(origin) * CFrame.Angles(0, 0, math.pi * 0.5)
@@ -537,6 +838,60 @@ local function outline(piece: Piece, originX: number, originZ: number): { { numb
 	return edges
 end
 
+local function createChevronBeam(
+	parent: Instance,
+	originX: number,
+	originZ: number,
+	piece: Piece,
+	y: number,
+	color: Color3,
+	textureUrl: string
+)
+	local fromX = originX + piece.dirX * piece.from
+	local fromZ = originZ + piece.dirZ * piece.from
+	local toX = originX + piece.dirX * piece.to
+	local toZ = originZ + piece.dirZ * piece.to
+	local delta = Vector3.new(toX - fromX, 0, toZ - fromZ)
+	local length = delta.Magnitude
+	if length < 1e-3 then
+		return
+	end
+	local dir = delta.Unit
+	local mid = Vector3.new((fromX + toX) * 0.5, y, (fromZ + toZ) * 0.5)
+	local carrier = makePart(parent, color, Enum.Material.SmoothPlastic, 1)
+	carrier.Name = "ChevronCarrier"
+	carrier.Size = Vector3.new(0.1, 0.1, length)
+	carrier.CFrame = CFrame.lookAt(mid, mid + dir)
+	local startAtt = Instance.new("Attachment")
+	startAtt.Name = "ChevronStart"
+	startAtt.Position = Vector3.new(0, 0, -length * 0.5)
+	startAtt.Axis = Vector3.new(0, 1, 0):Cross(dir)
+	startAtt.SecondaryAxis = Vector3.yAxis
+	startAtt.Parent = carrier
+	local endAtt = Instance.new("Attachment")
+	endAtt.Name = "ChevronEnd"
+	endAtt.Position = Vector3.new(0, 0, length * 0.5)
+	endAtt.Axis = Vector3.new(0, 1, 0):Cross(dir)
+	endAtt.SecondaryAxis = Vector3.yAxis
+	endAtt.Parent = carrier
+	local width = math.clamp(piece.halfWidth * 1.15, 1.8, 5.5)
+	local beam = Instance.new("Beam")
+	beam.Name = "LineChevron"
+	beam.Attachment0 = startAtt
+	beam.Attachment1 = endAtt
+	beam.LightEmission = 1
+	beam.FaceCamera = false
+	beam.Texture = textureUrl
+	beam.TextureMode = Enum.TextureMode.Wrap
+	beam.TextureLength = 6
+	beam.TextureSpeed = 2.2
+	beam.Width0 = width
+	beam.Width1 = width
+	beam.Color = ColorSequence.new(color)
+	beam.Transparency = NumberSequence.new(MARKER_TRANSPARENCY)
+	beam.Parent = carrier
+end
+
 -- Shape-coded markers so the danger type reads without color or sound.
 local function drawMarkers(
 	parent: Instance,
@@ -580,14 +935,19 @@ local function drawMarkers(
 		return
 	end
 	-- Direction chevrons run along the path, away from the origin (also backwards on centered arms).
-	local size = math.clamp(piece.halfWidth * 0.4, 0.8, 2.2)
-	for _, side in { { piece.to, 1 }, { -piece.from, -1 } } do
-		local reach, sign = side[1], side[2]
-		local distance = 4
-		while distance < reach - 1 do
-			local x, z = originX + piece.dirX * distance * sign, originZ + piece.dirZ * distance * sign
-			chevron(x, z, piece.dirX * sign, piece.dirZ * sign, size)
-			distance += 6
+	local chevronUrl = TelegraphVfxAssets.getTextureUrl("LineChevron")
+	if chevronUrl ~= "" then
+		createChevronBeam(parent, originX, originZ, piece, y, color, chevronUrl)
+	else
+		local size = math.clamp(piece.halfWidth * 0.4, 0.8, 2.2)
+		for _, side in { { piece.to, 1 }, { -piece.from, -1 } } do
+			local reach, sign = side[1], side[2]
+			local distance = 4
+			while distance < reach - 1 do
+				local x, z = originX + piece.dirX * distance * sign, originZ + piece.dirZ * distance * sign
+				chevron(x, z, piece.dirX * sign, piece.dirZ * sign, size)
+				distance += 6
+			end
 		end
 	end
 	local inset = math.max(0, piece.halfWidth - 1)
@@ -604,6 +964,344 @@ local function drawMarkers(
 	end
 end
 
+local function isMobileClient(): boolean
+	return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+end
+
+local function currentReducedVfx(): boolean
+	return ClientSettingsStore.get().reducedVfx == true
+end
+
+local function lerpColor(a: Color3, b: Color3, alpha: number): Color3
+	return a:Lerp(b, math.clamp(alpha, 0, 1))
+end
+
+local function coneFillTransparency(fillTransparency: number): number
+	local alpha = math.clamp((0.68 - fillTransparency) / 0.44, 0, 1)
+	return 0.72 - 0.30 * alpha
+end
+
+local function attachSurfaceGui(part: BasePart, textureUrl: string, color: Color3, transparency: number): ImageLabel
+	local gui = Instance.new("SurfaceGui")
+	gui.Name = "TelegraphSurface"
+	gui.Face = Enum.NormalId.Top
+	gui.LightInfluence = 0
+	gui.Brightness = 2.0
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	gui.CanvasSize = Vector2.new(256, 256)
+	gui.Parent = part
+	local image = Instance.new("ImageLabel")
+	image.Name = "Fill"
+	image.BackgroundTransparency = 1
+	image.BorderSizePixel = 0
+	image.Size = UDim2.fromScale(1, 1)
+	image.Image = textureUrl
+	image.ImageColor3 = color
+	image.ImageTransparency = transparency
+	image.Parent = gui
+	return image
+end
+
+local function applyConeTexture(part: BasePart, textureUrl: string)
+	if textureUrl == "" then
+		return
+	end
+	local existing = part:FindFirstChild("FillGridNoise")
+	if existing ~= nil then
+		return
+	end
+	local texture = Instance.new("Texture")
+	texture.Name = "FillGridNoise"
+	texture.Face = Enum.NormalId.Top
+	texture.Texture = textureUrl
+	texture.StudsPerTileU = 6
+	texture.StudsPerTileV = 6
+	texture.Transparency = 0.42
+	texture.Parent = part
+end
+
+local function decorateFillLayer(
+	parent: Instance,
+	fill: FillLayer,
+	originX: number,
+	originZ: number,
+	y: number,
+	color: Color3,
+	transparency: number,
+	progress: number,
+	countdownFill: boolean?
+)
+	local piece = fill.piece
+	if fill.useMesh then
+		local meshKey = fill.meshKey or "Disc"
+		local textureUrl = TelegraphVfxAssets.getTextureUrl(meshTextureKey(piece, meshKey))
+		local meshT = if countdownFill == true and fill.coneLike
+			then coneFillTransparency(transparency)
+			else transparency
+		for _, part in fill.parts do
+			part.Material = Enum.Material.ForceField
+			part.Color = color
+			part.Transparency = meshT
+			if part:IsA("MeshPart") and textureUrl ~= "" then
+				part.TextureID = textureUrl
+			end
+		end
+		fill.useTexture = false
+		return
+	end
+	if fill.coneLike then
+		local gridUrl = TelegraphVfxAssets.getTextureUrl("FillGridNoise")
+		local coneT = if countdownFill == true then coneFillTransparency(transparency) else transparency
+		for _, part in fill.parts do
+			part.Material = Enum.Material.Neon
+			part.Transparency = coneT
+			applyConeTexture(part, gridUrl)
+		end
+		return
+	end
+	local textureUrl = TelegraphVfxAssets.getTextureUrl(fillTextureKey(piece))
+	if textureUrl == "" then
+		fill.useTexture = false
+		for _, part in fill.parts do
+			part.Transparency = transparency
+		end
+		return
+	end
+	fill.useTexture = true
+	if piece.sector then
+		for _, part in fill.parts do
+			part.Transparency = 1
+		end
+		local radius = if isFullDisc(piece)
+			then math.max(0.05, piece.outer * progress)
+			else math.max(0.05, piece.inner + (piece.outer - piece.inner) * progress)
+		local plate = makePart(parent, color, Enum.Material.SmoothPlastic, 1)
+		plate.Name = "TelegraphOverlay"
+		plate.Size = Vector3.new(radius * 2, 0.04, radius * 2)
+		plate.CFrame = CFrame.new(originX, y, originZ)
+		fill.overlay = plate
+		table.insert(fill.images, attachSurfaceGui(plate, textureUrl, color, transparency))
+		return
+	end
+	for _, part in fill.parts do
+		part.Transparency = 1
+		table.insert(fill.images, attachSurfaceGui(part, textureUrl, color, transparency))
+	end
+end
+
+local function createLeadingEdges(parent: Instance, piece: Piece, color: Color3, arcSegments: number): { BasePart }
+	local parts: { BasePart } = {}
+	if not piece.sector then
+		local count = if piece.from < 0 then 2 else 1
+		for _ = 1, count do
+			table.insert(parts, makePart(parent, color, Enum.Material.Neon, 0.08))
+		end
+		return parts
+	end
+	local full = piece.halfRad >= math.pi - 1e-4
+	local segments = if full then math.max(8, arcSegments) else math.max(3, math.ceil(math.deg(piece.halfRad) * 2 / 9))
+	for _ = 1, segments do
+		table.insert(parts, makePart(parent, color, Enum.Material.Neon, 0.08))
+	end
+	return parts
+end
+
+local function layoutLeadingEdges(
+	fill: FillLayer,
+	originX: number,
+	originZ: number,
+	y: number,
+	progress: number,
+	width: number,
+	transparency: number,
+	color: Color3
+)
+	local piece = fill.piece
+	local origin = Vector3.new(originX, y, originZ)
+	if not piece.sector then
+		local flat = Vector3.new(piece.dirX, 0, piece.dirZ)
+		local side = Vector3.new(-piece.dirZ, 0, piece.dirX)
+		local distances: { number } = {}
+		if piece.from < 0 then
+			table.insert(distances, piece.from * progress)
+			table.insert(distances, piece.to * progress)
+		else
+			table.insert(distances, piece.from + (piece.to - piece.from) * progress)
+		end
+		for index, distance in distances do
+			local part = fill.leadingParts[index]
+			if part ~= nil then
+				local center = origin + flat * distance
+				part.Size = Vector3.new(piece.halfWidth * 2, 0.06, math.max(0.08, width))
+				part.CFrame = CFrame.lookAt(center, center + side)
+				part.Transparency = transparency
+				part.Color = color
+			end
+		end
+		return
+	end
+	local radius = math.max(0.05, piece.inner + (piece.outer - piece.inner) * progress)
+	local segments = #fill.leadingParts
+	if segments <= 0 then
+		return
+	end
+	local step = piece.halfRad * 2 / segments
+	for index, part in fill.leadingParts do
+		local ax, az = rotate(piece.dirX, piece.dirZ, -piece.halfRad + (index - 1) * step)
+		local bx, bz = rotate(piece.dirX, piece.dirZ, -piece.halfRad + index * step)
+		local delta = Vector3.new(bx - ax, 0, bz - az)
+		local length = math.max(0.05, delta.Magnitude * radius)
+		local mid = Vector3.new(originX + (ax + bx) * 0.5 * radius, y, originZ + (az + bz) * 0.5 * radius)
+		part.Size = Vector3.new(width, 0.06, length)
+		part.CFrame = CFrame.lookAt(mid, mid + delta)
+		part.Transparency = transparency
+		part.Color = color
+	end
+end
+
+local function curtainTransparency(baseT: number): NumberSequence
+	local mid = math.clamp(baseT + 0.25, 0, 1)
+	return NumberSequence.new({
+		NumberSequenceKeypoint.new(0, math.clamp(baseT, 0, 1)),
+		NumberSequenceKeypoint.new(0.35, mid),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+end
+
+local function createCurtainSegment(
+	parent: Instance,
+	ax: number,
+	az: number,
+	bx: number,
+	bz: number,
+	floorY: number,
+	color: Color3,
+	spec: TelegraphVisualRules.VerticalCurtainSpec,
+	textureUrl: string
+): CurtainSegment?
+	local delta = Vector3.new(bx - ax, 0, bz - az)
+	local length = delta.Magnitude
+	if length < 1e-3 then
+		return nil
+	end
+	local dir = delta.Unit
+	local height = spec.heightStuds
+	local bottomY = floorY + 0.12
+	local mid = Vector3.new((ax + bx) * 0.5, bottomY + height * 0.5, (az + bz) * 0.5)
+	local carrier = makePart(parent, color, Enum.Material.SmoothPlastic, 1)
+	carrier.Name = "RimCurtainCarrier"
+	carrier.Size = Vector3.new(0.12, height, length)
+	carrier.CFrame = CFrame.lookAt(mid, mid + dir)
+	local bottom = Instance.new("Attachment")
+	bottom.Name = "CurtainBottom"
+	bottom.Position = Vector3.new(0, -height * 0.5, 0)
+	bottom.Axis = dir
+	bottom.SecondaryAxis = Vector3.yAxis
+	bottom.Parent = carrier
+	local top = Instance.new("Attachment")
+	top.Name = "CurtainTop"
+	top.Position = Vector3.new(0, height * 0.5, 0)
+	top.Axis = dir
+	top.SecondaryAxis = Vector3.yAxis
+	top.Parent = carrier
+	local beam = Instance.new("Beam")
+	beam.Name = "RimCurtain"
+	beam.Attachment0 = bottom
+	beam.Attachment1 = top
+	beam.LightEmission = 1
+	beam.FaceCamera = false
+	beam.Texture = textureUrl
+	beam.TextureMode = Enum.TextureMode.Wrap
+	beam.TextureLength = 8
+	beam.TextureSpeed = spec.textureSpeed
+	beam.Width0 = length
+	beam.Width1 = length
+	beam.Color = ColorSequence.new(color)
+	beam.Transparency = curtainTransparency(spec.baseTransparency)
+	beam.Parent = carrier
+	return {
+		carrier = carrier,
+		bottom = bottom,
+		top = top,
+		beam = beam,
+		ax = ax,
+		az = az,
+		bx = bx,
+		bz = bz,
+	}
+end
+
+local function curtainOutline(piece: Piece, originX: number, originZ: number, segments: number): { { number } }
+	local edges: { { number } } = {}
+	local function add(ax: number, az: number, bx: number, bz: number)
+		table.insert(edges, { ax, az, bx, bz })
+	end
+	if not piece.sector then
+		local sideX, sideZ = -piece.dirZ * piece.halfWidth, piece.dirX * piece.halfWidth
+		local nearX, nearZ = originX + piece.dirX * piece.from, originZ + piece.dirZ * piece.from
+		local farX, farZ = originX + piece.dirX * piece.to, originZ + piece.dirZ * piece.to
+		add(nearX + sideX, nearZ + sideZ, farX + sideX, farZ + sideZ)
+		add(nearX - sideX, nearZ - sideZ, farX - sideX, farZ - sideZ)
+		add(nearX + sideX, nearZ + sideZ, nearX - sideX, nearZ - sideZ)
+		add(farX + sideX, farZ + sideZ, farX - sideX, farZ - sideZ)
+		return edges
+	end
+	local full = piece.halfRad >= math.pi - 1e-4
+	local count = if full
+		then math.max(8, segments)
+		else math.max(3, math.min(segments, math.ceil(math.deg(piece.halfRad) * 2 / 9)))
+	local step = piece.halfRad * 2 / count
+	local function arc(radius: number)
+		for index = 1, count do
+			local ax, az = rotate(piece.dirX, piece.dirZ, -piece.halfRad + (index - 1) * step)
+			local bx, bz = rotate(piece.dirX, piece.dirZ, -piece.halfRad + index * step)
+			add(originX + ax * radius, originZ + az * radius, originX + bx * radius, originZ + bz * radius)
+		end
+	end
+	arc(piece.outer)
+	if piece.inner > 0 then
+		arc(piece.inner)
+	end
+	if not full then
+		for _, edge in { -piece.halfRad, piece.halfRad } do
+			local dx, dz = rotate(piece.dirX, piece.dirZ, edge)
+			add(
+				originX + dx * piece.inner,
+				originZ + dz * piece.inner,
+				originX + dx * piece.outer,
+				originZ + dz * piece.outer
+			)
+		end
+	end
+	return edges
+end
+
+local function applyCurtainSpec(
+	segment: CurtainSegment,
+	floorY: number,
+	spec: TelegraphVisualRules.VerticalCurtainSpec,
+	color: Color3,
+	flashAlpha: number
+)
+	local height = spec.heightStuds
+	local bottomY = floorY + 0.12
+	local look = segment.carrier.CFrame.LookVector
+	local dir = Vector3.new(look.X, 0, look.Z)
+	if dir.Magnitude < 1e-3 then
+		return
+	end
+	dir = dir.Unit
+	local pos = segment.carrier.Position
+	local mid = Vector3.new(pos.X, bottomY + height * 0.5, pos.Z)
+	segment.carrier.Size = Vector3.new(0.12, height, segment.carrier.Size.Z)
+	segment.carrier.CFrame = CFrame.lookAt(mid, mid + dir)
+	segment.bottom.Position = Vector3.new(0, -height * 0.5, 0)
+	segment.top.Position = Vector3.new(0, height * 0.5, 0)
+	segment.beam.TextureSpeed = spec.textureSpeed
+	segment.beam.Color = ColorSequence.new(lerpColor(color, WHITE, flashAlpha))
+	segment.beam.Transparency = curtainTransparency(spec.baseTransparency * (1 - flashAlpha))
+end
+
 local function surfaceY(floorY: number, topOffset: number, height: number): number
 	return EnvironmentRules.computeSlabCenterY(floorY, topOffset, height)
 end
@@ -615,34 +1313,45 @@ local function destroyRecord(key: string)
 		if record.invertedDanger ~= nil then
 			record.invertedDanger.folder:Destroy()
 		end
+		reclaimFolderMeshes(record.folder)
 		record.folder:Destroy()
 	end
 end
 
-local function makeBurstPoolPart(): Part
+local function makeInvisibleAnchor(): Part
 	local part = Instance.new("Part")
 	part.Anchored = true
 	part.CanCollide = false
 	part.CanQuery = false
 	part.CanTouch = false
 	part.CastShadow = false
-	part.Material = Enum.Material.Neon
+	part.Transparency = 1
+	part.Size = Vector3.new(0.4, 0.4, 0.4)
+	part.Material = Enum.Material.SmoothPlastic
 	return part
 end
 
-local function takeBurstPart(pool: { Part }): Part
+local function takePooledPart(pool: { Part }): Part
 	local part = table.remove(pool)
 	if part ~= nil then
 		return part
 	end
-	return makeBurstPoolPart()
+	return makeInvisibleAnchor()
 end
 
-local function releaseBurstPart(pool: { Part }, part: Part)
+local function releasePooledPart(pool: { Part }, part: Part)
 	part.Parent = nil
 	part.CFrame = FAR_AWAY
 	part.Transparency = 1
 	part.Shape = Enum.PartType.Block
+	for _, child in part:GetChildren() do
+		if child:IsA("ParticleEmitter") then
+			child.Enabled = false
+			child:Clear()
+		elseif child:IsA("PointLight") or child:IsA("Decal") or child:IsA("Beam") or child:IsA("Attachment") then
+			child:Destroy()
+		end
+	end
 	if #pool < MAX_BURST_POOL then
 		table.insert(pool, part)
 	else
@@ -666,12 +1375,25 @@ end
 local function releaseBurst(burst: Burst)
 	for _, entry in burst.parts do
 		if entry.pooled and entry.part:IsA("Part") then
-			releaseBurstPart(burstSparkPool, entry.part)
+			releasePooledPart(burstAnchorPool, entry.part)
 		end
 	end
 	for _, extra in burst.extras do
-		extra:Destroy()
+		if extra:IsA("MeshPart") and burst.shockwaveMeshKey ~= nil and extra == burst.shockwaveMesh then
+			releaseMeshClone(burst.shockwaveMeshKey, extra)
+		else
+			extra:Destroy()
+		end
 	end
+	if burst.anchor ~= nil then
+		releasePooledPart(burstAnchorPool, burst.anchor)
+		burst.anchor = nil
+	end
+	burst.light = nil
+	burst.pillarBeam = nil
+	burst.fallbackRing = nil
+	burst.shockwaveMesh = nil
+	burst.shockwaveMeshKey = nil
 	table.clear(burst.parts)
 	table.clear(burst.extras)
 end
@@ -685,11 +1407,28 @@ local function destroyBursts(key: string?)
 	end
 end
 
+local function releaseAftermath(entry: Aftermath)
+	releasePooledPart(aftermathPool, entry.part)
+end
+
+local function destroyAftermaths(key: string?)
+	for index = #aftermaths, 1, -1 do
+		if key == nil or aftermaths[index].key == key then
+			releaseAftermath(aftermaths[index])
+			table.remove(aftermaths, index)
+		end
+	end
+end
+
 local function destroyBurstPools()
-	for _, part in burstSparkPool do
+	for _, part in burstAnchorPool do
 		part:Destroy()
 	end
-	table.clear(burstSparkPool)
+	table.clear(burstAnchorPool)
+	for _, part in aftermathPool do
+		part:Destroy()
+	end
+	table.clear(aftermathPool)
 end
 
 local function clearBlindVisual()
@@ -834,10 +1573,12 @@ local function clearAll()
 		if record.invertedDanger ~= nil then
 			record.invertedDanger.folder:Destroy()
 		end
+		reclaimFolderMeshes(record.folder)
 		record.folder:Destroy()
 	end
 	table.clear(records)
 	destroyBursts(nil)
+	destroyAftermaths(nil)
 end
 
 local function resetState()
@@ -918,6 +1659,50 @@ local function updateSweep(record: Record, sweep: Sweep, now: number)
 			markerY,
 			0.3
 		)
+	end
+	local wallSpec = sweep.wallSpec
+	local wallBottom = record.floorY + 0.10
+	local wallTop = wallBottom + wallSpec.wallHeightStuds
+	local wallCount = #sweep.wallSegments
+	if wallCount > 0 then
+		local wallStep = math.pi * 2 / wallCount
+		for index, segment in sweep.wallSegments do
+			local ax, az = rotate(0, radius, (index - 1) * wallStep)
+			local bx, bz = rotate(0, radius, index * wallStep)
+			local delta = Vector3.new(bx - ax, 0, bz - az)
+			local length = math.max(0.05, delta.Magnitude)
+			local dir = if delta.Magnitude > 1e-4 then delta.Unit else Vector3.zAxis
+			local mid = Vector3.new(
+				record.originX + (ax + bx) * 0.5,
+				wallBottom + wallSpec.wallHeightStuds * 0.5,
+				record.originZ + (az + bz) * 0.5
+			)
+			segment.carrier.Size = Vector3.new(0.12, wallSpec.wallHeightStuds, length)
+			segment.carrier.CFrame = CFrame.lookAt(mid, mid + dir)
+			segment.bottom.Position = Vector3.new(0, -wallSpec.wallHeightStuds * 0.5, 0)
+			segment.top.Position = Vector3.new(0, wallSpec.wallHeightStuds * 0.5, 0)
+			segment.beam.Width0 = length
+			segment.beam.Width1 = length
+		end
+	end
+	local crestCount = #sweep.crestBars
+	if crestCount > 0 then
+		local crestStep = math.pi * 2 / crestCount
+		for index, part in sweep.crestBars do
+			local ax, az = rotate(0, radius, (index - 1) * crestStep)
+			local bx, bz = rotate(0, radius, index * crestStep)
+			placeBar(
+				part,
+				record.originX + ax,
+				record.originZ + az,
+				record.originX + bx,
+				record.originZ + bz,
+				wallTop,
+				wallSpec.crestThicknessStuds
+			)
+			part.Color = PALETTES.Jump.accent
+			part.Transparency = 0.04
+		end
 	end
 end
 
@@ -1170,6 +1955,11 @@ local function updateRotateSweep(record: Record, rot: RotateSweep, now: number)
 			end
 		end
 	end
+	local spark = rot.sparkAnchor
+	if spark ~= nil then
+		local tip = rot.radius * 0.75
+		spark.CFrame = CFrame.new(record.originX + dirX * tip, record.floorY + 0.18, record.originZ + dirZ * tip)
+	end
 end
 
 local function normalizeDir2(dx: number, dz: number): (number, number)
@@ -1321,8 +2111,76 @@ local function updateRecord(record: Record, now: number, isActiveInverted: boole
 	local progress = fillProgress(record, now)
 	local floorOffsets = EnvironmentRules.DUNGEON_FLOOR_LAYERS
 	local y = surfaceY(record.floorY, floorOffsets.telegraphFillTopOffset, THICKNESS)
+	local reduced = currentReducedVfx()
+	local timeToHit = record.hitStartServerTime - now
+	local timeSinceLock = if record.lockedAt ~= nil then now - record.lockedAt else nil
+	local vis = TelegraphVisualRules.computeFillVisualState(progress, record.locked, timeToHit, timeSinceLock, reduced)
+	local curtainSpec =
+		TelegraphVisualRules.computeVerticalCurtainSpec(record.defenseTag, record.locked, reduced, isMobileClient())
+	local edgeColor = lerpColor(record.palette.accent, WHITE, vis.peakPulseAlpha)
 	for _, fill in record.fills do
 		layoutFill(fill, record.originX, record.originZ, y, progress)
+		if fill.useMesh then
+			local meshT = if fill.coneLike then coneFillTransparency(vis.fillTransparency) else vis.fillTransparency
+			local meshColor = lerpColor(record.palette.base, WHITE, vis.peakPulseAlpha * 0.55)
+			for _, part in fill.parts do
+				part.Transparency = meshT
+				part.Color = meshColor
+			end
+		elseif fill.coneLike then
+			local coneT = coneFillTransparency(vis.fillTransparency)
+			for _, part in fill.parts do
+				part.Transparency = coneT
+				part.Color = lerpColor(record.palette.base, WHITE, vis.peakPulseAlpha * 0.65)
+			end
+		elseif fill.useTexture then
+			for _, image in fill.images do
+				image.ImageTransparency = vis.fillTransparency
+				image.ImageColor3 = lerpColor(record.palette.base, WHITE, vis.peakPulseAlpha * 0.55)
+			end
+			for _, part in fill.parts do
+				part.Transparency = 1
+			end
+			if fill.overlay ~= nil then
+				fill.overlay.Transparency = 1
+			end
+		else
+			for _, part in fill.parts do
+				part.Transparency = vis.fillTransparency
+				part.Color = lerpColor(record.palette.base, WHITE, vis.peakPulseAlpha * 0.55)
+			end
+		end
+		if #fill.leadingParts > 0 then
+			layoutLeadingEdges(
+				fill,
+				record.originX,
+				record.originZ,
+				y + 0.03,
+				progress,
+				vis.leadingEdgeWidth,
+				vis.leadingEdgeTransparency * (1 - vis.peakPulseAlpha * 0.5),
+				edgeColor
+			)
+		end
+	end
+	if not record.flashed then
+		local rimTransparency = if record.locked then 0.12 else 0.36
+		rimTransparency *= 1 - vis.lockFlashAlpha
+		local rimColor = lerpColor(record.palette.base, WHITE, vis.lockFlashAlpha)
+		local rimWidth = RIM_WIDTH * vis.lockSnapScale
+		for _, part in record.rim do
+			part.Transparency = rimTransparency
+			part.Color = rimColor
+			part.Size = Vector3.new(rimWidth, part.Size.Y, part.Size.Z)
+		end
+		for _, segment in record.curtains do
+			if record.locked then
+				applyCurtainSpec(segment, record.floorY, curtainSpec, record.palette.base, vis.lockFlashAlpha)
+			else
+				segment.beam.Color = ColorSequence.new(lerpColor(record.palette.base, WHITE, vis.lockFlashAlpha))
+				segment.beam.Transparency = curtainTransparency(curtainSpec.baseTransparency * (1 - vis.lockFlashAlpha))
+			end
+		end
 	end
 end
 
@@ -1361,6 +2219,161 @@ local function attachSequenceBadge(
 	return label
 end
 
+local function pieceFootprintRadius(piece: Piece): number
+	if piece.sector then
+		return math.max(0, piece.outer)
+	end
+	local reach = math.max(math.abs(piece.from), math.abs(piece.to))
+	return reach + math.max(0, piece.halfWidth)
+end
+
+local function recordFootprintRadius(pieces: { Piece }, geometry: BossPatternStageRules.StageGeometry): number
+	local radius = 0
+	for _, piece in pieces do
+		radius = math.max(radius, pieceFootprintRadius(piece))
+	end
+	if isFinite(geometry.radius) then
+		radius = math.max(radius, geometry.radius :: number)
+	end
+	if isFinite(geometry.outerRadius) then
+		radius = math.max(radius, geometry.outerRadius :: number)
+	end
+	if radius <= 0 then
+		return 8
+	end
+	return radius
+end
+
+local function createJumpWaveWall(
+	parent: Instance,
+	wallSpec: TelegraphVisualRules.JumpWaveWallSpec,
+	color: Color3,
+	accent: Color3
+): ({ WaveWallSegment }, { BasePart })
+	local wallSegments: { WaveWallSegment } = {}
+	local crestBars: { BasePart } = {}
+	local textureUrl = TelegraphVfxAssets.getTextureUrl("JumpWaveWall")
+	if wallSpec.showWallBeam then
+		for _ = 1, wallSpec.wallSegments do
+			local carrier = makePart(parent, color, Enum.Material.SmoothPlastic, 1)
+			carrier.Name = "JumpWaveWallCarrier"
+			carrier.Size = Vector3.new(0.12, wallSpec.wallHeightStuds, 1)
+			local bottom = Instance.new("Attachment")
+			bottom.Name = "WaveBottom"
+			bottom.Parent = carrier
+			local top = Instance.new("Attachment")
+			top.Name = "WaveTop"
+			top.Parent = carrier
+			local beam = Instance.new("Beam")
+			beam.Name = "JumpWaveWall"
+			beam.Attachment0 = bottom
+			beam.Attachment1 = top
+			beam.LightEmission = 1
+			beam.FaceCamera = false
+			beam.Texture = textureUrl
+			beam.TextureMode = Enum.TextureMode.Wrap
+			beam.TextureLength = 6
+			beam.TextureSpeed = wallSpec.textureScrollSpeed
+			beam.Width0 = 1
+			beam.Width1 = 1
+			beam.Color = ColorSequence.new(color, accent)
+			beam.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.18),
+				NumberSequenceKeypoint.new(0.7, 0.42),
+				NumberSequenceKeypoint.new(1, 0.85),
+			})
+			beam.Parent = carrier
+			table.insert(wallSegments, {
+				carrier = carrier,
+				bottom = bottom,
+				top = top,
+				beam = beam,
+			})
+		end
+	end
+	for _ = 1, wallSpec.wallSegments do
+		local bar = makePart(parent, accent, Enum.Material.Neon, 0.04)
+		bar.Name = "JumpWaveCrest"
+		bar.Size = Vector3.new(wallSpec.crestThicknessStuds, 0.10, 1)
+		table.insert(crestBars, bar)
+	end
+	return wallSegments, crestBars
+end
+
+local function attachResidualPolish(
+	folder: Folder,
+	originX: number,
+	originZ: number,
+	floorY: number,
+	palette: Palette,
+	patternCode: string?
+): ({ Texture }, { ImageLabel })
+	local textures: { Texture } = {}
+	local images: { ImageLabel } = {}
+	local gridUrl = TelegraphVfxAssets.getTextureUrl("FillGridNoise")
+	for _, descendant in folder:GetDescendants() do
+		if descendant:IsA("Texture") then
+			table.insert(textures, descendant)
+		elseif descendant:IsA("ImageLabel") then
+			table.insert(images, descendant)
+		elseif descendant:IsA("BasePart") and gridUrl ~= "" then
+			local existing = descendant:FindFirstChild("FillGridNoise")
+			if existing == nil and descendant.Name == "TelegraphOverlay" then
+				local texture = Instance.new("Texture")
+				texture.Name = "FillGridNoise"
+				texture.Face = Enum.NormalId.Top
+				texture.Texture = gridUrl
+				texture.StudsPerTileU = 6
+				texture.StudsPerTileV = 6
+				texture.Transparency = 0.55
+				texture.Parent = descendant
+				table.insert(textures, texture)
+			end
+		end
+	end
+	local anchor = makePart(folder, palette.accent, Enum.Material.SmoothPlastic, 1)
+	anchor.Name = "ResidualBubbleAnchor"
+	anchor.Size = Vector3.new(0.4, 0.4, 0.4)
+	anchor.CFrame = CFrame.new(originX, floorY + 0.22, originZ)
+	local elementSpec = currentElementSpec(patternCode)
+	local residualColor = rgbColor(elementSpec.residualRgb)
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "ResidualBubbles"
+	emitter.Color = ColorSequence.new(residualColor, residualColor)
+	emitter.LightEmission = 0.7
+	emitter.Size = NumberSequence.new(0.28, 0.08)
+	emitter.Lifetime = NumberRange.new(0.6, 1.0)
+	emitter.Rate = 8
+	emitter.Speed = NumberRange.new(0.6, 1.4)
+	emitter.SpreadAngle = Vector2.new(18, 18)
+	emitter.EmissionDirection = Enum.NormalId.Top
+	emitter.Acceleration = Vector3.new(0, 1.2, 0)
+	emitter.Parent = anchor
+	return textures, images
+end
+
+local function attachRotateSpark(folder: Folder, palette: Palette): BasePart
+	local anchor = makePart(folder, palette.accent, Enum.Material.SmoothPlastic, 1)
+	anchor.Name = "RotateBreathSpark"
+	anchor.Size = Vector3.new(0.35, 0.35, 0.35)
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "BreathGroundSparks"
+	emitter.Color = ColorSequence.new(palette.accent, WHITE)
+	emitter.LightEmission = 1
+	emitter.Size = NumberSequence.new(0.22, 0.04)
+	emitter.Lifetime = NumberRange.new(0.18, 0.32)
+	emitter.Rate = 22
+	emitter.Speed = NumberRange.new(2, 5)
+	emitter.SpreadAngle = Vector2.new(40, 40)
+	emitter.EmissionDirection = Enum.NormalId.Top
+	emitter.Acceleration = Vector3.new(0, -18, 0)
+	emitter.Drag = 3
+	emitter.Squash = NumberSequence.new(0.6)
+	emitter.Orientation = Enum.ParticleOrientation.VelocityParallel
+	emitter.Parent = anchor
+	return anchor
+end
+
 local function createRecord(key: string, packet: any, previous: Record?): Record
 	local geometry = packet.geometry :: BossPatternStageRules.StageGeometry
 	local tag = if geometry.isSafeArea == true then "SafeArea" else packet.defenseTag
@@ -1384,6 +2397,11 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 	local pieces = buildPieces(geometry, packet.dirX, packet.dirZ)
 	local isHazard = packet.isHazard == true
 	local isResidual = packet.isResidual == true
+	local patternCode: string? = if type(packet.patternCode) == "string" then packet.patternCode else nil
+	local isHeavy = packet.isHazard ~= true and HEAVY_PATTERNS[packet.patternCode] == true
+	local footprintRadius = recordFootprintRadius(pieces, geometry)
+	local residualTextures: { Texture } = {}
+	local residualImages: { ImageLabel } = {}
 	local ringStartR = if isFinite(packet.ringStartR) then packet.ringStartR else nil
 	local ringSpeed = if isFinite(packet.ringSpeed) then packet.ringSpeed else nil
 	local ringMaxR = if isFinite(packet.ringMaxR) then packet.ringMaxR else nil
@@ -1396,8 +2414,18 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		and angularSpeed > 0
 	local fills: { FillLayer } = {}
 	local rim: { BasePart } = {}
+	local curtains: { CurtainSegment } = {}
 	local sweep: Sweep? = nil
 	local rotateSweep: RotateSweep? = nil
+	local reduced = currentReducedVfx()
+	local isLocked = packet.locked == true or packet.kind == "Lock"
+	local backing = TelegraphVisualRules.resolveBiomeBackingSpec(currentFloor())
+	local curtainSpec = TelegraphVisualRules.computeVerticalCurtainSpec(tag, isLocked, reduced, isMobileClient())
+	local curtainUrl = TelegraphVfxAssets.getTextureUrl("RimCurtain")
+	local footprintVis = TelegraphVisualRules.computeFillVisualState(1, isLocked, 1, nil, reduced)
+	local footprintT = math.clamp(footprintVis.footprintTransparency - backing.footprintContrastBoost, 0.12, 1)
+	local backingWidth = BACKING_WIDTH * backing.backingWidthMult
+	local rimTransparency = if isLocked then 0.12 else 0.36
 	if rotating then
 		local halfRad = math.rad(math.clamp(geometry.halfAngleDeg or 22, 5, 180))
 		local radius = geometry.radius :: number
@@ -1435,6 +2463,10 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 				)
 			end
 		end
+		local sparkAnchor: BasePart? = nil
+		if not reduced then
+			sparkAnchor = attachRotateSpark(folder, palette)
+		end
 		rotateSweep = {
 			baseDirX = bdx,
 			baseDirZ = bdz,
@@ -1445,6 +2477,7 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 			innerSafeRadius = innerSafe,
 			edgeBars = edgeBars,
 			beamCuePlayed = previous ~= nil and previous.rotateSweep ~= nil and previous.rotateSweep.beamCuePlayed,
+			sparkAnchor = sparkAnchor,
 		}
 	elseif sweeping then
 		local half = (geometry.ringThickness or BossPatternStageRules.DEFAULT_RING_THICKNESS) * 0.5
@@ -1463,7 +2496,9 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 			table.insert(markerBars, bar)
 		end
 		local band = sectorPiece(0, 1, math.pi, math.max(0, startR - half), startR + half)
-		table.insert(fills, createFill(folder, band, palette.base, FILL_TRANSPARENCY))
+		table.insert(fills, createFill(folder, band, palette.base, FILL_TRANSPARENCY, false))
+		local wallSpec = TelegraphVisualRules.computeJumpWaveWallSpec(geometry.waveHeight, reduced, isMobileClient())
+		local wallSegments, crestBars = createJumpWaveWall(folder, wallSpec, PALETTES.Jump.base, PALETTES.Jump.accent)
 		sweep = {
 			startR = startR,
 			speed = speed,
@@ -1471,6 +2506,9 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 			half = half,
 			rimBars = rimBars,
 			markerBars = markerBars,
+			wallSpec = wallSpec,
+			wallSegments = wallSegments,
+			crestBars = crestBars,
 		}
 	end
 	local isInvertedSafe = geometry.invertHit == true
@@ -1492,10 +2530,13 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		)
 	end
 	for _, piece in if sweeping or rotating then {} else pieces do
-		local footprint = createFill(folder, piece, palette.base, FOOTPRINT_TRANSPARENCY)
+		local footprint = createFill(folder, piece, palette.base, footprintT)
 		layoutFill(footprint, originX, originZ, footprintY, 1)
+		decorateFillLayer(folder, footprint, originX, originZ, footprintY, palette.base, footprintT, 1, false)
 		if not isResidual and not isInvertedSafe then
-			table.insert(fills, createFill(folder, piece, palette.base, FILL_TRANSPARENCY))
+			local fill = createFill(folder, piece, palette.base, FILL_TRANSPARENCY)
+			fill.leadingParts = createLeadingEdges(folder, piece, palette.accent, curtainSpec.segments)
+			table.insert(fills, fill)
 		end
 		drawMarkers(folder, piece, originX, originZ, markerY, tag, palette.accent)
 		for _, edge in outline(piece, originX, originZ) do
@@ -1507,11 +2548,11 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 				bx,
 				bz,
 				backingY,
-				BACKING_WIDTH,
+				backingWidth,
 				0.06,
 				BACKING_COLOR,
 				Enum.Material.SmoothPlastic,
-				0.35
+				backing.backingTransparency
 			)
 			local bar = makeBar(
 				folder,
@@ -1524,12 +2565,40 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 				0.12,
 				palette.base,
 				Enum.Material.Neon,
-				RIM_TRANSPARENCY
+				rimTransparency
 			)
 			if bar ~= nil then
 				table.insert(rim, bar)
 			end
 		end
+		if curtainSpec.enabled and curtainUrl ~= "" then
+			for _, edge in curtainOutline(piece, originX, originZ, curtainSpec.segments) do
+				local segment = createCurtainSegment(
+					folder,
+					edge[1],
+					edge[2],
+					edge[3],
+					edge[4],
+					floorY,
+					palette.base,
+					curtainSpec,
+					curtainUrl
+				)
+				if segment ~= nil then
+					table.insert(curtains, segment)
+				end
+			end
+		end
+	end
+	if not sweeping and not rotating then
+		local fillY = surfaceY(floorY, layers.telegraphFillTopOffset, THICKNESS)
+		for _, fill in fills do
+			layoutFill(fill, originX, originZ, fillY, 0)
+			decorateFillLayer(folder, fill, originX, originZ, fillY, palette.base, FILL_TRANSPARENCY, 0, true)
+		end
+	end
+	if isResidual and not reduced then
+		residualTextures, residualImages = attachResidualPolish(folder, originX, originZ, floorY, palette, patternCode)
 	end
 	local seqIndex: number? = if isFinite(packet.sequenceIndex) and packet.sequenceIndex >= 1
 		then math.floor(packet.sequenceIndex)
@@ -1541,7 +2610,6 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 	local eyeLockTargetUserId: number? = if isFinite(packet.eyeLockTargetUserId)
 		then math.floor(packet.eyeLockTargetUserId)
 		else nil
-	local isLocked = packet.locked == true or packet.kind == "Lock"
 	local tetherBar: BasePart? = nil
 	if eyeLockTargetUserId ~= nil and not isLocked then
 		local bar = makePart(folder, palette.accent, Enum.Material.Neon, 0.22)
@@ -1559,6 +2627,14 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 	end
 	if tetherBar ~= nil then
 		fillPartSet[tetherBar] = true
+	end
+	for _, fill in fills do
+		for _, part in fill.leadingParts do
+			fillPartSet[part] = true
+		end
+		if fill.overlay ~= nil then
+			fillPartSet[fill.overlay] = true
+		end
 	end
 	local staticParts: { StaticPartEntry } = {}
 	if not sweeping and not rotating and invertedDanger == nil then
@@ -1605,12 +2681,18 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		fillBaseDirs = fillBaseDirs,
 		staticParts = staticParts,
 		rim = rim,
+		curtains = curtains,
 		flashed = isHazard or (previous ~= nil and previous.flashed),
 		burst = isHazard or (previous ~= nil and previous.burst),
 		hitMode = if type(packet.hitMode) == "string" then packet.hitMode else nil,
 		defenseTag = tag,
 		isHazard = isHazard,
 		isResidual = isResidual,
+		patternCode = patternCode,
+		isHeavy = isHeavy,
+		footprintRadius = footprintRadius,
+		residualTextures = residualTextures,
+		residualImages = residualImages,
 		ringStartR = ringStartR,
 		ringSpeed = ringSpeed,
 		ringMaxR = ringMaxR,
@@ -1618,6 +2700,11 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		sweep = sweep,
 		rotateSweep = rotateSweep,
 		locked = isLocked,
+		lockedAt = if isLocked
+			then (if previous ~= nil and previous.lockedAt ~= nil
+				then previous.lockedAt
+				else Workspace:GetServerTimeNow())
+			else nil,
 		sequenceIndex = seqIndex,
 		sequenceLabel = seqLabel,
 		eyeLockTargetUserId = eyeLockTargetUserId,
@@ -1642,9 +2729,97 @@ local function playPeakCue(hitStart: number)
 	end
 end
 
+local function ensureNamedEmitter(parent: BasePart, name: string): ParticleEmitter
+	local existing = parent:FindFirstChild(name)
+	if existing ~= nil and existing:IsA("ParticleEmitter") then
+		return existing
+	end
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = name
+	emitter.Rate = 0
+	emitter.Enabled = false
+	emitter.Parent = parent
+	return emitter
+end
+
+local function burstDetonationCenter(record: Record): (number, number)
+	local x, z = record.originX, record.originZ
+	local first = record.pieces[1]
+	if first ~= nil and #record.pieces == 1 then
+		local reach = 0
+		if not first.sector then
+			reach = (first.from + first.to) * 0.5
+		elseif first.halfRad < math.pi - 1e-4 then
+			reach = first.outer * 0.6
+		end
+		x += first.dirX * reach
+		z += first.dirZ * reach
+	end
+	return x, z
+end
+
+local function spawnAftermath(record: Record, spec: TelegraphVisualRules.BurstImpactSpec, x: number, z: number)
+	if spec.aftermathDurationSec <= 0 then
+		return
+	end
+	while #aftermaths >= spec.maxConcurrentAftermaths do
+		local oldest = table.remove(aftermaths, 1)
+		if oldest ~= nil then
+			releaseAftermath(oldest)
+		end
+	end
+	local part = takePooledPart(aftermathPool)
+	part.Name = "TelegraphAftermath"
+	part.Shape = Enum.PartType.Block
+	part.Size = Vector3.new(spec.aftermathDiameterStuds, 0.05, spec.aftermathDiameterStuds)
+	part.Transparency = 1
+	part.CFrame = CFrame.new(x, record.floorY + 0.06, z)
+	part.Parent = ensureRoot()
+	local decal = Instance.new("Decal")
+	decal.Name = "AftermathDecal"
+	decal.Face = Enum.NormalId.Top
+	local elementSpec = currentElementSpec(record.patternCode)
+	decal.Texture = TelegraphVfxAssets.getTextureUrl(elementSpec.aftermathDecalKey)
+	decal.Transparency = 0
+	decal.Parent = part
+	table.insert(aftermaths, {
+		key = record.key,
+		part = part,
+		decal = decal,
+		age = 0,
+		duration = spec.aftermathDurationSec,
+	})
+end
+
+local function makeBurstRecord(key: string, extras: { BasePart }, parts: { BurstPart }, duration: number): Burst
+	return {
+		key = key,
+		extras = extras,
+		parts = parts,
+		age = 0,
+		duration = duration,
+		anchor = nil,
+		light = nil,
+		lightDuration = 0,
+		lightBrightness = 0,
+		pillarBeam = nil,
+		pillarWidth0 = 0,
+		pillarWidth1 = 0,
+		fallbackRing = nil,
+		fallbackDiameter = 0,
+		shockwaveMesh = nil,
+		shockwaveMeshKey = nil,
+		shockwaveDiameter = 0,
+		shockwaveDuration = duration,
+	}
+end
+
 local function spawnBurst(record: Record)
 	record.burst = true
-	local reduced = ClientSettingsStore.get().reducedVfx == true
+	local reduced = currentReducedVfx()
 	local root = ensureRoot()
 	local extras: { BasePart } = {}
 	local parts: { BurstPart } = {}
@@ -1668,43 +2843,161 @@ local function spawnBurst(record: Record)
 			table.insert(extras, ghost)
 			add(ghost, Vector3.new(0, 10, 0), false)
 		end
-		table.insert(bursts, { key = record.key, extras = extras, parts = parts, age = 0 })
+		table.insert(bursts, makeBurstRecord(record.key, extras, parts, BURST_SEC))
 		return
 	end
-	for _, rimPart in record.rim do
-		local ghost = rimPart:Clone()
-		ghost.Color = record.palette.accent
-		ghost.Parent = root
-		table.insert(extras, ghost)
-		add(ghost, Vector3.new(0, 7, 0), false)
+
+	local spec = TelegraphVisualRules.resolveBurstImpactSpec(
+		record.footprintRadius,
+		record.defenseTag,
+		record.isHeavy,
+		reduced,
+		isMobileClient()
+	)
+	local x, z = burstDetonationCenter(record)
+	local duration = math.max(spec.shockwaveDurationSec, spec.pointLightDurationSec, BURST_SEC)
+	if spec.pillarHeightStuds > 0 then
+		duration = math.max(duration, PILLAR_RAMP_SEC)
 	end
-	local x, z = record.originX, record.originZ
-	local first = record.pieces[1]
-	if first ~= nil and #record.pieces == 1 then
-		local reach = 0
-		if not first.sector then
-			reach = (first.from + first.to) * 0.5
-		elseif first.halfRad < math.pi - 1e-4 then
-			reach = first.outer * 0.6
+	local burst = makeBurstRecord(record.key, extras, parts, duration)
+	burst.shockwaveDuration = spec.shockwaveDurationSec
+	burst.shockwaveDiameter = spec.shockwaveDiameterStuds
+	burst.lightDuration = spec.pointLightDurationSec
+	burst.lightBrightness = spec.pointLightBrightness
+	local elementSpec = currentElementSpec(record.patternCode)
+	local burstAccent = lerpColor(rgbColor(elementSpec.burstAccentRgb), record.palette.accent, 0.35)
+
+	local anchor = takePooledPart(burstAnchorPool)
+	anchor.Name = "TelegraphBurstAnchor"
+	anchor.Size = Vector3.new(0.4, 0.4, 0.4)
+	anchor.Transparency = 1
+	anchor.CFrame = CFrame.new(x, record.floorY + 0.12, z)
+	anchor.Parent = root
+	burst.anchor = anchor
+
+	local shockUrl = TelegraphVfxAssets.getTextureUrl("BurstShockwave4x4")
+	if shockUrl ~= "" then
+		local shock = ensureNamedEmitter(anchor, "BurstShockwave")
+		shock.Texture = shockUrl
+		shock.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid4x4
+		shock.FlipbookMode = Enum.ParticleFlipbookMode.OneShot
+		shock.Orientation = Enum.ParticleOrientation.VelocityPerpendicular
+		shock.EmissionDirection = Enum.NormalId.Top
+		shock.Speed = NumberRange.new(0.05)
+		shock.Lifetime = NumberRange.new(spec.shockwaveDurationSec)
+		shock.LightEmission = 1
+		shock.SpreadAngle = Vector2.new(0, 0)
+		shock.Rotation = NumberRange.new(0)
+		shock.RotSpeed = NumberRange.new(0)
+		shock.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, spec.shockwaveDiameterStuds * 0.18),
+			NumberSequenceKeypoint.new(1, spec.shockwaveDiameterStuds * 0.5),
+		})
+		shock.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.05),
+			NumberSequenceKeypoint.new(0.75, 0.25),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		shock.Color = ColorSequence.new(burstAccent, WHITE)
+		shock.Enabled = false
+		shock:Emit(1)
+	elseif meshTemplates.ShockwaveRing == nil then
+		local ring = makePart(root, record.palette.accent, Enum.Material.Neon, 0.12)
+		ring.Name = "BurstShockwaveFallback"
+		ring.Shape = Enum.PartType.Cylinder
+		ring.Size = Vector3.new(0.12, spec.shockwaveDiameterStuds * 0.25, spec.shockwaveDiameterStuds * 0.25)
+		ring.CFrame = CFrame.new(x, record.floorY + 0.14, z) * CFrame.Angles(0, 0, math.rad(90))
+		table.insert(extras, ring)
+		burst.fallbackRing = ring
+		burst.fallbackDiameter = spec.shockwaveDiameterStuds
+	end
+
+	local shockMesh = takeMeshClone("ShockwaveRing")
+	if shockMesh ~= nil then
+		shockMesh.Material = Enum.Material.ForceField
+		local wallUrl = TelegraphVfxAssets.getTextureUrl("JumpWaveWall")
+		if wallUrl ~= "" then
+			shockMesh.TextureID = wallUrl
 		end
-		x += first.dirX * reach
-		z += first.dirZ * reach
+		shockMesh.Color = burstAccent
+		shockMesh.Transparency = 0.15
+		local startScale = TelegraphVisualRules.computeShockwaveRingMeshScale(spec.shockwaveDiameterStuds, 0)
+		shockMesh.Size = Vector3.new(startScale.sizeX, startScale.sizeY, startScale.sizeZ)
+		shockMesh.CFrame = CFrame.new(x, record.floorY + 0.08, z)
+		shockMesh.Parent = root
+		table.insert(extras, shockMesh)
+		burst.shockwaveMesh = shockMesh
+		burst.shockwaveMeshKey = "ShockwaveRing"
 	end
-	if not reduced then
-		for index = 1, SPARK_COUNT do
-			local angle = (index / SPARK_COUNT) * math.pi * 2
-			local spark = takeBurstPart(burstSparkPool)
-			spark.Color = WHITE
-			spark.Material = Enum.Material.Neon
-			spark.Transparency = 0.1
-			spark.Shape = Enum.PartType.Block
-			spark.Size = Vector3.new(0.45, 0.45, 0.45)
-			spark.CFrame = CFrame.new(x, record.floorY + 0.6, z)
-			spark.Parent = root
-			add(spark, Vector3.new(math.cos(angle) * 16, 14 + (index % 3) * 4, math.sin(angle) * 16), true)
-		end
+
+	if spec.sparkCount > 0 then
+		local sparks = ensureNamedEmitter(anchor, "BurstSparks")
+		sparks.Texture = ""
+		sparks.Squash = NumberSequence.new(0.8)
+		sparks.Orientation = Enum.ParticleOrientation.VelocityParallel
+		sparks.LightEmission = 1
+		sparks.Drag = 4
+		sparks.Acceleration = Vector3.new(0, -35, 0)
+		sparks.EmissionDirection = Enum.NormalId.Top
+		sparks.SpreadAngle = Vector2.new(180, 180)
+		sparks.Speed = NumberRange.new(14, 22)
+		sparks.Lifetime = NumberRange.new(0.22, 0.38)
+		sparks.Size = NumberSequence.new(0.28, 0.06)
+		sparks.Color = ColorSequence.new(burstAccent, WHITE)
+		sparks.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.05),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		sparks.Enabled = false
+		sparks:Emit(spec.sparkCount)
 	end
-	table.insert(bursts, { key = record.key, extras = extras, parts = parts, age = 0 })
+
+	if spec.pointLightRange > 0 then
+		local light = Instance.new("PointLight")
+		light.Name = "BurstFlash"
+		light.Color = record.palette.accent
+		light.Range = spec.pointLightRange
+		light.Brightness = spec.pointLightBrightness
+		light.Parent = anchor
+		burst.light = light
+	end
+
+	if spec.pillarHeightStuds > 0 then
+		local carrier = makePart(root, record.palette.accent, Enum.Material.SmoothPlastic, 1)
+		carrier.Name = "BurstPillarCarrier"
+		carrier.Size = Vector3.new(0.2, spec.pillarHeightStuds, 0.2)
+		carrier.CFrame = CFrame.new(x, record.floorY + spec.pillarHeightStuds * 0.5, z)
+		local bottom = Instance.new("Attachment")
+		bottom.Name = "PillarBottom"
+		bottom.Position = Vector3.new(0, -spec.pillarHeightStuds * 0.5, 0)
+		bottom.Parent = carrier
+		local top = Instance.new("Attachment")
+		top.Name = "PillarTop"
+		top.Position = Vector3.new(0, spec.pillarHeightStuds * 0.5, 0)
+		top.Parent = carrier
+		local beam = Instance.new("Beam")
+		beam.Name = "BurstPillar"
+		beam.Attachment0 = bottom
+		beam.Attachment1 = top
+		beam.FaceCamera = true
+		beam.LightEmission = 1
+		beam.Texture = TelegraphVfxAssets.getTextureUrl("RimCurtain")
+		beam.TextureMode = Enum.TextureMode.Wrap
+		beam.TextureLength = 8
+		beam.TextureSpeed = 2.4
+		beam.Width0 = spec.pillarRadiusStuds * 2
+		beam.Width1 = spec.pillarRadiusStuds * 0.7
+		beam.Color = ColorSequence.new(burstAccent, WHITE)
+		beam.Transparency = NumberSequence.new(0.08, 0.55)
+		beam.Parent = carrier
+		table.insert(extras, carrier)
+		burst.pillarBeam = beam
+		burst.pillarWidth0 = beam.Width0
+		burst.pillarWidth1 = beam.Width1
+	end
+
+	spawnAftermath(record, spec, x, z)
+	table.insert(bursts, burst)
 end
 
 local function destroyBossDashTrail(model: Model)
@@ -1904,6 +3197,20 @@ local function onRender(dt: number)
 			continue
 		end
 		updateRecord(record, now, key == activeInvertedKey, dt)
+		if record.isResidual and not currentReducedVfx() then
+			local scroll = now * 0.35
+			for _, texture in record.residualTextures do
+				if texture.Parent ~= nil then
+					texture.OffsetStudsU = scroll
+					texture.OffsetStudsV = scroll * 0.6
+				end
+			end
+			for _, image in record.residualImages do
+				if image.Parent ~= nil then
+					image.Position = UDim2.fromOffset((scroll * 8) % 32, (scroll * 5) % 32)
+				end
+			end
+		end
 		if record.rotateSweep ~= nil and not record.rotateSweep.beamCuePlayed and now >= record.hitStartServerTime then
 			record.rotateSweep.beamCuePlayed = true
 			if now < record.hitStartServerTime + WAVE_CUE_WINDOW_SEC then
@@ -1946,7 +3253,8 @@ local function onRender(dt: number)
 	for index = #bursts, 1, -1 do
 		local burst = bursts[index]
 		burst.age += dt
-		local alpha = burst.age / BURST_SEC
+		local duration = math.max(burst.duration, 1e-3)
+		local alpha = burst.age / duration
 		if alpha >= 1 then
 			releaseBurst(burst)
 			table.remove(bursts, index)
@@ -1960,6 +3268,40 @@ local function onRender(dt: number)
 			end
 			entry.part.CFrame = entry.origin + offset
 			entry.part.Transparency = entry.transparency + (1 - entry.transparency) * alpha
+		end
+		if burst.light ~= nil then
+			local lightAlpha = if burst.lightDuration > 0 then math.clamp(burst.age / burst.lightDuration, 0, 1) else 1
+			burst.light.Brightness = burst.lightBrightness * (1 - lightAlpha)
+		end
+		if burst.pillarBeam ~= nil then
+			local pillarAlpha = math.clamp(burst.age / PILLAR_RAMP_SEC, 0, 1)
+			burst.pillarBeam.Width0 = burst.pillarWidth0 * (1 - pillarAlpha)
+			burst.pillarBeam.Width1 = burst.pillarWidth1 * (1 - pillarAlpha)
+		end
+		local ring = burst.fallbackRing
+		if ring ~= nil and burst.shockwaveDuration > 0 then
+			local shockAlpha = math.clamp(burst.age / burst.shockwaveDuration, 0, 1)
+			local diameter = burst.fallbackDiameter * (0.25 + 0.75 * shockAlpha)
+			ring.Size = Vector3.new(0.12, diameter, diameter)
+			ring.Transparency = 0.12 + 0.88 * shockAlpha
+		end
+		local shockMesh = burst.shockwaveMesh
+		if shockMesh ~= nil and burst.shockwaveDuration > 0 then
+			local shockAlpha = math.clamp(burst.age / burst.shockwaveDuration, 0, 1)
+			local scale = TelegraphVisualRules.computeShockwaveRingMeshScale(burst.shockwaveDiameter, shockAlpha)
+			shockMesh.Size = Vector3.new(scale.sizeX, scale.sizeY, scale.sizeZ)
+			shockMesh.Transparency = 0.15 + 0.85 * shockAlpha
+		end
+	end
+	for index = #aftermaths, 1, -1 do
+		local entry = aftermaths[index]
+		entry.age += dt
+		local visibility = TelegraphVisualRules.computeAftermathAlpha(entry.age, entry.duration)
+		if visibility <= 0 then
+			releaseAftermath(entry)
+			table.remove(aftermaths, index)
+		else
+			entry.decal.Transparency = 1 - visibility
 		end
 	end
 
@@ -2495,6 +3837,7 @@ local function onPacket(packet: any)
 		closed[key] = true
 		destroyRecord(key)
 		destroyBursts(key)
+		destroyAftermaths(key)
 		return
 	end
 	if kind == "End" then
@@ -2538,6 +3881,9 @@ local function onPacket(packet: any)
 		previous.targetDirX = ndx
 		previous.targetDirZ = ndz
 		if kind == "Lock" or packet.locked == true then
+			if not previous.locked then
+				previous.lockedAt = Workspace:GetServerTimeNow()
+			end
 			previous.locked = true
 			previous.originX = packet.originX
 			previous.originZ = packet.originZ
@@ -2608,6 +3954,7 @@ function BossTelegraphController.destroy()
 	table.clear(motionTrackers.chainTethers)
 	resetState()
 	destroyBurstPools()
+	destroyMeshCache()
 	if rootFolder ~= nil then
 		rootFolder:Destroy()
 		rootFolder = nil
@@ -2757,6 +4104,9 @@ function BossTelegraphController.init()
 		connections,
 		CollectionService:GetInstanceRemovedSignal("BossChainTether"):Connect(unregisterChainTether)
 	)
+	task.spawn(function()
+		loadMeshTemplates(token)
+	end)
 	task.spawn(function()
 		local folder = ReplicatedStorage:WaitForChild(RemoteNames.Folder, 30)
 		local remote = if folder ~= nil then folder:WaitForChild(RemoteNames.BossTelegraphEvent, 30) else nil

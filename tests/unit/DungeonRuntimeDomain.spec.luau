@@ -1259,6 +1259,89 @@ return function(t: any)
 		assert.equal(closed.floors[1].boss.phase, "Telegraph")
 	end)
 
+	t.test("Phase 3: Approach closes continuously through 20..13 studs into P065 without Idle stutter", function()
+		local rawData = loadData()
+		local function startB1F()
+			local w = mustWorld(
+				DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(rawData), rawData, 1, 1, 10, 0)
+			)
+			w = mustWorld(DungeonRuntimeDomain.enterBossZone(w, rawData, 1, 0))
+			w.floors[1].bossIntroFreezeUntil = nil
+			w.floors[1].session.bossEncounterActive = true
+			w.floors[1].session.barrierActive = true
+			w.floors[1].session.encounterParticipants[1] = true
+			return w
+		end
+
+		local fight = startB1F()
+		local floorCfg = rawData.floorsByNumber[1]
+		local bossPatterns = rawData.bossPatternsByMonsterId[floorCfg.bossMonsterId] or {}
+		assert.truthy(#bossPatterns >= 2)
+		for _, p in bossPatterns do
+			if p.patternCode ~= "P065" then
+				fight.floors[1].patternCooldownUntil[p.id] = 100
+			end
+		end
+
+		-- Distance 20 (former 16..26 dead zone) enters Approach immediately.
+		local step1, ev1 = DungeonRuntimeDomain.stepFloor(fight, rawData, 1, 1.0, 0.1, {
+			{ userId = 1, distance = 20, alive = true },
+		}, zeroRng)
+		assert.equal(step1.floors[1].boss.phase, "Approach")
+		assert.truthy(findEvent(ev1, "ApproachStarted") ~= nil)
+
+		-- At 15 studs (still outside APPROACH_EXIT_DIST=13, no mid-range ready), stays in Approach without stalling.
+		local step2, ev2 = DungeonRuntimeDomain.stepFloor(step1, rawData, 1, 1.1, 0.1, {
+			{ userId = 1, distance = 15, alive = true },
+		}, zeroRng)
+		assert.equal(step2.floors[1].boss.phase, "Approach")
+		assert.equal(findEvent(ev2, "ApproachEnded"), nil)
+
+		-- Reaching <= 13 studs exits Approach and immediately chains into P065 melee swing.
+		local step3, ev3 = DungeonRuntimeDomain.stepFloor(step2, rawData, 1, 1.2, 0.1, {
+			{ userId = 1, distance = 13, alive = true },
+		}, zeroRng)
+		assert.truthy(findEvent(ev3, "ApproachEnded") ~= nil)
+		local started = findEvent(ev3, "PatternStarted")
+		assert.truthy(started ~= nil)
+		assert.equal((started :: any).patternCode, "P065")
+		assert.equal(step3.floors[1].boss.phase, "Telegraph")
+
+		-- Even when a mid-range pattern (P066_LeapSlam: 18..34) is off cooldown, distance 17 (below minRange=18)
+		-- must NOT prematurely cancel Approach into Idle; once in 18..32 it exits directly into that pattern.
+		local leapFight = startB1F()
+		for _, p in bossPatterns do
+			if p.patternCode ~= "P065" and p.patternCode ~= "P066_LeapSlam" then
+				leapFight.floors[1].patternCooldownUntil[p.id] = 100
+			end
+		end
+		local leapChasing = DungeonRuntimeDomain.stepFloor(leapFight, rawData, 1, 1.0, 0.1, {
+			{ userId = 1, distance = 40, alive = true },
+		}, zeroRng)
+		assert.equal(leapChasing.floors[1].boss.phase, "Approach")
+		local belowLeapMin, belowEv = DungeonRuntimeDomain.stepFloor(leapChasing, rawData, 1, 1.1, 0.1, {
+			{ userId = 1, distance = 17, alive = true },
+		}, zeroRng)
+		assert.equal(belowLeapMin.floors[1].boss.phase, "Approach")
+		assert.equal(findEvent(belowEv, "ApproachEnded"), nil)
+
+		-- After 3.0s ApproachTimeout with still no eligible pattern at 17 studs, stays chasing without an Idle frame.
+		local timedOut = DungeonRuntimeDomain.stepFloor(belowLeapMin, rawData, 1, 4.1, 3.0, {
+			{ userId = 1, distance = 17, alive = true },
+		}, zeroRng)
+		assert.equal(timedOut.floors[1].boss.phase, "Approach")
+
+		-- Stepping into 24 studs (inside P066_LeapSlam 18..34) exits Approach directly into P066_LeapSlam.
+		local inLeapRange, leapEv = DungeonRuntimeDomain.stepFloor(timedOut, rawData, 1, 4.2, 0.1, {
+			{ userId = 1, distance = 24, alive = true },
+		}, zeroRng)
+		assert.truthy(findEvent(leapEv, "ApproachEnded") ~= nil)
+		local leapStarted = findEvent(leapEv, "PatternStarted")
+		assert.truthy(leapStarted ~= nil)
+		assert.equal((leapStarted :: any).patternCode, "P066_LeapSlam")
+		assert.equal(inLeapRange.floors[1].boss.phase, "Telegraph")
+	end)
+
 	t.test(
 		"Phase 3: B2F Fox separates MainTarget from Farthest P002 PatternTarget and cancels pre-lock loss",
 		function()
@@ -1417,7 +1500,7 @@ return function(t: any)
 		end)
 		local activeStarted = findEvent(activeEvents, "PatternStarted")
 		assert.truthy(activeStarted == nil or activeStarted.patternCode ~= "P046")
-		assert.equal(blockedActive.floors[1].boss.phase, "Idle")
+		assert.equal(blockedActive.floors[1].boss.phase, "Approach")
 
 		blockedActive.floors[1].boss.reflectActive = false
 		blockedActive.floors[1].reflectCooldownUntil = 8
@@ -1428,7 +1511,7 @@ return function(t: any)
 		end)
 		local cooldownStarted = findEvent(cooldownEvents, "PatternStarted")
 		assert.truthy(cooldownStarted == nil or cooldownStarted.patternCode ~= "P046")
-		assert.equal(blockedCooldown.floors[1].boss.phase, "Idle")
+		assert.equal(blockedCooldown.floors[1].boss.phase, "Approach")
 
 		local readyWorld, readyEvents = DungeonRuntimeDomain.stepFloor(blockedCooldown, rawData, 1, 8, 0.05, {
 			{ userId = 1, distance = 20, alive = true },

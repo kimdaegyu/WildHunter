@@ -386,19 +386,19 @@ return function(t: any)
 		assert.falsy(groggy.triggeredFlinch)
 	end)
 
-	t.test("Approach enters beyond 26, exits at 25 or 32, times out Vulnerable, and Dead stays Dead", function()
-		assert.equal(BossCombatFSM.APPROACH_ENTER_DIST, 26)
-		assert.equal(BossCombatFSM.APPROACH_EXIT_DIST, 25)
+	t.test("Approach enters beyond 16, exits at 13 or 32, times out Vulnerable, and Dead stays Dead", function()
+		assert.equal(BossCombatFSM.APPROACH_ENTER_DIST, 16)
+		assert.equal(BossCombatFSM.APPROACH_EXIT_DIST, 13)
 		assert.equal(BossCombatFSM.APPROACH_MIDRANGE_EXIT_DIST, 32)
 		assert.equal(BossCombatFSM.APPROACH_TIMEOUT_SEC, 3.0)
-		assert.truthy(BossCombatFSM.shouldEnterApproach(26.01))
-		assert.falsy(BossCombatFSM.shouldEnterApproach(26))
+		assert.truthy(BossCombatFSM.shouldEnterApproach(16.01))
+		assert.falsy(BossCombatFSM.shouldEnterApproach(16))
 		assert.falsy(BossCombatFSM.shouldEnterApproach(0 / 0))
-		assert.truthy(BossCombatFSM.shouldExitApproach(25))
-		assert.falsy(BossCombatFSM.shouldExitApproach(25.01))
+		assert.truthy(BossCombatFSM.shouldExitApproach(13))
+		assert.falsy(BossCombatFSM.shouldExitApproach(13.01))
 		assert.truthy(BossCombatFSM.shouldExitApproach(32, true))
 		assert.falsy(BossCombatFSM.shouldExitApproach(32.01, true))
-		assert.falsy(BossCombatFSM.shouldExitApproach(28, false))
+		assert.falsy(BossCombatFSM.shouldExitApproach(20, false))
 
 		local state = BossCombatFSM.createInitial(1000, 100, 80, {})
 		local approaching = BossCombatFSM.startApproach(state)
@@ -426,6 +426,34 @@ return function(t: any)
 		local dead = BossCombatFSM.applyHit(state, hit(99999, 0, 0, 0, nil), PARTS).state
 		assert.equal(BossCombatFSM.startApproach(dead).phase, "Dead")
 	end)
+
+	t.test(
+		"hasEligiblePattern matches strictRange filtering including weight, range, cooldown, and validator",
+		function()
+			local melee = pattern(1, 0, 16, 100)
+			melee.patternCode = "P065"
+			local leap = pattern(2, 18, 34, 45)
+			leap.patternCode = "P066_LeapSlam"
+			local zeroWeight = pattern(3, 0, 40, 0)
+			zeroWeight.patternCode = "P999_Zero"
+
+			assert.falsy(BossCombatFSM.hasEligiblePattern({ zeroWeight }, 20, { hpRatio = 1, now = 0 }))
+			assert.falsy(BossCombatFSM.hasEligiblePattern({ melee, leap }, 17, { hpRatio = 1, now = 0 }))
+			assert.truthy(BossCombatFSM.hasEligiblePattern({ melee, leap }, 25, { hpRatio = 1, now = 0 }))
+			assert.falsy(BossCombatFSM.hasEligiblePattern({ melee, leap }, 25, {
+				hpRatio = 1,
+				now = 0,
+				cooldownUntil = { [2] = 8 },
+			}))
+			assert.falsy(BossCombatFSM.hasEligiblePattern({ melee, leap }, 25, {
+				hpRatio = 1,
+				now = 0,
+				validateCandidate = function(candidate)
+					return candidate.patternCode ~= "P066_LeapSlam"
+				end,
+			}))
+		end
+	)
 
 	t.test("strictRange choosePattern never falls back out of range and anti-repeats major patterns", function()
 		local melee = pattern(1, 0, 18, 100)

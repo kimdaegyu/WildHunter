@@ -201,8 +201,8 @@ export type BossHitResult = {
 	reflectedDamage: number,
 }
 
-BossCombatFSM.APPROACH_ENTER_DIST = 26
-BossCombatFSM.APPROACH_EXIT_DIST = 25
+BossCombatFSM.APPROACH_ENTER_DIST = 16
+BossCombatFSM.APPROACH_EXIT_DIST = 13
 BossCombatFSM.APPROACH_MIDRANGE_EXIT_DIST = 32
 BossCombatFSM.APPROACH_TIMEOUT_SEC = 3.0
 
@@ -878,6 +878,49 @@ function BossCombatFSM.stopApproach(state: BossState): BossState
 	return nextState
 end
 
+local function collectStrictEligible(
+	patterns: { BossPatternConfig },
+	distance: number,
+	isEnraged: boolean,
+	context: PatternSelectContext
+): { BossPatternConfig }
+	local hpRatio = finiteRatio(context.hpRatio, 1)
+	local brokenParts = context.brokenParts or {}
+	local cooldownUntil = context.cooldownUntil or {}
+	local now = context.now
+	local validateCandidate = context.validateCandidate
+	local eligible: { BossPatternConfig } = {}
+	for _, pattern in patterns do
+		local weight = effectiveWeight(pattern, isEnraged)
+		local part = pattern.requiredUnbrokenPart
+		local brokenNeed = pattern.requiredBrokenPart
+		local hpOk = hpRatio >= (pattern.minHpRatio or 0) and hpRatio <= (pattern.maxHpRatio or 1)
+		local unbrokenOk = part == nil or part == "" or brokenParts[part] ~= true
+		local brokenOk = brokenNeed == nil or brokenNeed == "" or brokenParts[brokenNeed] == true
+		local inRange = distance >= pattern.minRange and distance <= pattern.maxRange
+		local readyAt = cooldownUntil[pattern.id]
+		local cooldownOk = readyAt == nil or now == nil or now >= readyAt
+		local validOk = validateCandidate == nil or validateCandidate(pattern) == true
+		if usableWeight(weight) and hpOk and unbrokenOk and brokenOk and inRange and cooldownOk and validOk then
+			table.insert(eligible, pattern)
+		end
+	end
+	return eligible
+end
+
+function BossCombatFSM.hasEligiblePattern(
+	patterns: { BossPatternConfig },
+	targetDistance: number,
+	context: PatternSelectContext
+): boolean
+	local distance = targetDistance
+	if distance ~= distance or distance == math.huge or distance == -math.huge then
+		distance = 0
+	end
+	local isEnraged = context.isEnraged == true
+	return #collectStrictEligible(patterns, distance, isEnraged, context) > 0
+end
+
 function BossCombatFSM.choosePattern(
 	patterns: { BossPatternConfig },
 	targetDistance: number,
@@ -902,26 +945,7 @@ function BossCombatFSM.choosePattern(
 	end
 
 	if context ~= nil and context.strictRange == true then
-		local hpRatio = finiteRatio(context.hpRatio, 1)
-		local brokenParts = context.brokenParts or {}
-		local cooldownUntil = context.cooldownUntil or {}
-		local now = context.now
-		local validateCandidate = context.validateCandidate
-		local eligible: { BossPatternConfig } = {}
-		for _, pattern in patterns do
-			local part = pattern.requiredUnbrokenPart
-			local brokenNeed = pattern.requiredBrokenPart
-			local hpOk = hpRatio >= (pattern.minHpRatio or 0) and hpRatio <= (pattern.maxHpRatio or 1)
-			local unbrokenOk = part == nil or part == "" or brokenParts[part] ~= true
-			local brokenOk = brokenNeed == nil or brokenNeed == "" or brokenParts[brokenNeed] == true
-			local inRange = distance >= pattern.minRange and distance <= pattern.maxRange
-			local readyAt = cooldownUntil[pattern.id]
-			local cooldownOk = readyAt == nil or now == nil or now >= readyAt
-			local validOk = validateCandidate == nil or validateCandidate(pattern) == true
-			if hpOk and unbrokenOk and brokenOk and inRange and cooldownOk and validOk then
-				table.insert(eligible, pattern)
-			end
-		end
+		local eligible = collectStrictEligible(patterns, distance, isEnraged, context)
 		local lastMajor = context.lastMajorPatternCode
 		if lastMajor ~= nil and #eligible >= 2 then
 			local withoutRepeat: { BossPatternConfig } = {}

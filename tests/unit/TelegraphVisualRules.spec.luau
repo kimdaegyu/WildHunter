@@ -1,0 +1,433 @@
+--!strict
+
+local TelegraphVisualRules = require("../../src/ReplicatedStorage/Shared/Rules/TelegraphVisualRules")
+
+local NAN = 0 / 0
+
+local function fillAt(progress: number): number
+	return 0.68 - 0.44 * (progress ^ 0.85)
+end
+
+return function(t: any)
+	local assert = t.assert
+	local fill = TelegraphVisualRules.computeFillVisualState
+	local curtain = TelegraphVisualRules.computeVerticalCurtainSpec
+	local backing = TelegraphVisualRules.resolveBiomeBackingSpec
+
+	t.test("fill transparency ramps from 0.68 to 0.24 along progress^0.85", function()
+		local start = fill(0, false, 1, nil, false)
+		assert.near(start.fillTransparency, 0.68, 1e-9)
+		assert.near(start.footprintTransparency, 0.48, 1e-9)
+		assert.near(start.leadingEdgeWidth, 0.28, 1e-9)
+		assert.near(start.leadingEdgeTransparency, 0.18, 1e-9)
+
+		local mid = fill(0.5, false, 1, nil, false)
+		assert.near(mid.fillTransparency, fillAt(0.5), 1e-9)
+
+		local done = fill(1, true, 1, nil, false)
+		assert.near(done.fillTransparency, 0.24, 1e-9)
+		assert.near(done.leadingEdgeWidth, 0.55, 1e-9)
+		assert.truthy(done.leadingEdgeTransparency >= 0.04 and done.leadingEdgeTransparency <= 0.18)
+		assert.truthy(done.leadingEdgeWidth >= 0.28 and done.leadingEdgeWidth <= 0.55)
+	end)
+
+	t.test("progress NaN, Inf, and out-of-bounds values clamp before the fill ramp", function()
+		for _, progress in { NAN, math.huge, -math.huge, -4, 0 } do
+			local state = fill(progress, false, 1, nil, false)
+			assert.near(state.fillTransparency, 0.68, 1e-9)
+		end
+		for _, progress in { 1, 1.8, 40 } do
+			local state = fill(progress, false, 1, nil, false)
+			assert.near(state.fillTransparency, 0.24, 1e-9)
+		end
+	end)
+
+	t.test("peak pulse runs only inside (0, 0.25] unless ReducedVfx is on", function()
+		local function pulse(timeToHit: number, reduced: boolean?): number
+			return fill(0.8, true, timeToHit, nil, reduced).peakPulseAlpha
+		end
+		assert.equal(pulse(0.26, false), 0)
+		assert.equal(pulse(0, false), 0)
+		assert.equal(pulse(-0.05, false), 0)
+		assert.equal(pulse(NAN, false), 0)
+		assert.equal(pulse(math.huge, false), 0)
+		assert.equal(pulse(0.25, true), 0)
+		assert.equal(pulse(0.12, true), 0)
+
+		local atWindow = pulse(0.25, false)
+		assert.near(atWindow, 0.5 + 0.5 * math.sin(0), 1e-9)
+		local mid = pulse(0.125, false)
+		assert.near(mid, 0.5 + 0.5 * math.sin((0.25 - 0.125) * math.pi * 16), 1e-9)
+		assert.truthy(mid >= 0 and mid <= 1)
+		local nearHit = pulse(0.01, false)
+		assert.truthy(nearHit >= 0 and nearHit <= 1)
+	end)
+
+	t.test("lock snap scales 1.06 to 1.0 and flashes across [0, 0.12)", function()
+		local idle = fill(0.4, false, 1, nil, false)
+		assert.equal(idle.lockSnapScale, 1)
+		assert.equal(idle.lockFlashAlpha, 0)
+
+		local atLock = fill(0.4, true, 1, 0, false)
+		assert.near(atLock.lockSnapScale, 1.06, 1e-9)
+		assert.near(atLock.lockFlashAlpha, 1, 1e-9)
+
+		local mid = fill(0.4, true, 1, 0.06, false)
+		assert.near(mid.lockSnapScale, 1.03, 1e-9)
+		assert.near(mid.lockFlashAlpha, 0.5, 1e-9)
+
+		for _, elapsed in { 0.12, 0.2, -0.01, NAN, math.huge } do
+			local state = fill(0.4, true, 1, elapsed, false)
+			assert.equal(state.lockSnapScale, 1)
+			assert.equal(state.lockFlashAlpha, 0)
+		end
+	end)
+
+	t.test("vertical curtain disables on ReducedVfx and caps mobile arc segments", function()
+		local pc = curtain("Unblockable", true, false, false)
+		assert.equal(pc.enabled, true)
+		assert.equal(pc.heightStuds, 1.15)
+		assert.equal(pc.baseTransparency, 0.16)
+		assert.equal(pc.textureSpeed, 1.8)
+		assert.equal(pc.segments, 36)
+
+		local tracking = curtain("Unblockable", false, false, false)
+		assert.equal(tracking.heightStuds, 0.90)
+		assert.equal(tracking.baseTransparency, 0.36)
+
+		local safe = curtain("SafeArea", true, false, false)
+		assert.equal(safe.heightStuds, 1.35)
+		assert.equal(safe.textureSpeed, 2.6)
+
+		local jump = curtain("Jump", true, false, true)
+		assert.equal(jump.heightStuds, 1.35)
+		assert.equal(jump.textureSpeed, 2.6)
+		assert.equal(jump.segments, 24)
+
+		local mobile = curtain("Blockable", true, false, true)
+		assert.equal(mobile.segments, 24)
+
+		local reduced = curtain("SafeArea", true, true, false)
+		assert.equal(reduced.enabled, false)
+		assert.equal(reduced.segments, 36)
+	end)
+
+	t.test("biome backing presets cover Frost, Volcanic, Canyon, and default floors", function()
+		local frost = backing(13)
+		assert.equal(frost.backingTransparency, 0.20)
+		assert.equal(frost.backingWidthMult, 1.25)
+		assert.equal(frost.footprintContrastBoost, 0.08)
+
+		local volcanic = backing(10)
+		assert.equal(volcanic.backingTransparency, 0.22)
+		assert.equal(volcanic.backingWidthMult, 1.25)
+		assert.equal(volcanic.footprintContrastBoost, 0.05)
+
+		local canyon = backing(7)
+		assert.equal(canyon.backingTransparency, 0.30)
+		assert.equal(canyon.backingWidthMult, 1.10)
+		assert.equal(canyon.footprintContrastBoost, 0.03)
+
+		for _, floor in { 1, 4, 0, -2, nil, NAN } do
+			local spec = backing(floor :: any)
+			assert.equal(spec.backingTransparency, 0.38)
+			assert.equal(spec.backingWidthMult, 1.0)
+			assert.equal(spec.footprintContrastBoost, 0)
+		end
+
+		assert.equal(backing(15).backingTransparency, 0.20)
+		assert.equal(backing(12).backingTransparency, 0.22)
+		assert.equal(backing(9).backingTransparency, 0.30)
+	end)
+
+	local burst = TelegraphVisualRules.resolveBurstImpactSpec
+	local jumpWall = TelegraphVisualRules.computeJumpWaveWallSpec
+	local aftermathAlpha = TelegraphVisualRules.computeAftermathAlpha
+
+	t.test("burst impact scales shockwave, sparks, and light for normal and heavy footprints", function()
+		local normal = burst(10, "Unblockable", false, false, false)
+		assert.equal(normal.shockwaveDiameterStuds, 20)
+		assert.equal(normal.shockwaveDurationSec, 0.34)
+		assert.equal(normal.pillarHeightStuds, 0)
+		assert.near(normal.pillarRadiusStuds, 3.0, 1e-9)
+		assert.equal(normal.sparkCount, 14)
+		assert.equal(normal.pointLightRange, 25)
+		assert.equal(normal.pointLightBrightness, 2.4)
+		assert.equal(normal.pointLightDurationSec, 0.18)
+		assert.equal(normal.aftermathDurationSec, 1.5)
+		assert.equal(normal.aftermathDiameterStuds, 20)
+		assert.equal(normal.maxConcurrentAftermaths, 12)
+
+		local heavy = burst(10, "Unblockable", true, false, false)
+		assert.equal(heavy.shockwaveDiameterStuds, 20)
+		assert.equal(heavy.shockwaveDurationSec, 0.45)
+		assert.near(heavy.pillarHeightStuds, 18 + 10 * ((10 - 8) / 24), 1e-9)
+		assert.truthy(heavy.pillarHeightStuds >= 18 and heavy.pillarHeightStuds <= 28)
+		assert.equal(heavy.sparkCount, 20)
+		assert.equal(heavy.pointLightBrightness, 3.4)
+		assert.equal(heavy.aftermathDurationSec, 1.5)
+	end)
+
+	t.test("burst impact clamps diameters, skips SafeArea/Gimmick pillars, and defaults invalid radii", function()
+		local tiny = burst(1, "Blockable", false, false, false)
+		assert.equal(tiny.shockwaveDiameterStuds, 8)
+		assert.equal(tiny.aftermathDiameterStuds, 8)
+		assert.equal(tiny.pillarRadiusStuds, 2.5)
+
+		local huge = burst(80, "Unblockable", true, false, false)
+		assert.equal(huge.shockwaveDiameterStuds, 64)
+		assert.equal(huge.aftermathDiameterStuds, 48)
+		assert.equal(huge.pillarHeightStuds, 28)
+		assert.equal(huge.pillarRadiusStuds, 10)
+		assert.equal(huge.pointLightRange, 36)
+
+		for _, radius in { NAN, math.huge, -math.huge, 0, -4 } do
+			local spec = burst(radius, "Unblockable", false, false, false)
+			assert.equal(spec.shockwaveDiameterStuds, 16)
+			assert.equal(spec.aftermathDiameterStuds, 16)
+		end
+
+		local safe = burst(12, "SafeArea", true, false, false)
+		assert.equal(safe.pillarHeightStuds, 0)
+		assert.equal(safe.aftermathDurationSec, 0)
+		assert.equal(safe.shockwaveDurationSec, 0.34)
+		assert.equal(safe.sparkCount, 14)
+
+		local gimmick = burst(12, "Gimmick", true, false, false)
+		assert.equal(gimmick.pillarHeightStuds, 0)
+		assert.equal(gimmick.aftermathDurationSec, 0)
+	end)
+
+	t.test("burst impact cuts mobile sparks and ReducedVfx pillar, light, aftermath, and spark budget", function()
+		local mobile = burst(10, "Unblockable", true, false, true)
+		assert.equal(mobile.sparkCount, 12)
+		assert.equal(mobile.maxConcurrentAftermaths, 8)
+		assert.equal(mobile.pillarHeightStuds > 0, true)
+
+		local reduced = burst(10, "Unblockable", true, true, false)
+		assert.equal(reduced.pillarHeightStuds, 0)
+		assert.equal(reduced.pointLightRange, 0)
+		assert.equal(reduced.pointLightBrightness, 0)
+		assert.equal(reduced.aftermathDurationSec, 0)
+		assert.truthy(reduced.sparkCount <= 4)
+		assert.equal(reduced.shockwaveDiameterStuds, 20)
+		assert.equal(reduced.shockwaveDurationSec, 0.45)
+
+		local reducedMobile = burst(10, "Unblockable", false, true, true)
+		assert.truthy(reducedMobile.sparkCount <= 4)
+		assert.equal(reducedMobile.maxConcurrentAftermaths, 8)
+	end)
+
+	t.test("jump wave wall height tracks waveHeight * 0.78 and omits beams only under ReducedVfx", function()
+		local pc = jumpWall(4.0, false, false)
+		assert.near(pc.wallHeightStuds, 3.12, 1e-9)
+		assert.equal(pc.crestThicknessStuds, 0.32)
+		assert.equal(pc.textureScrollSpeed, 2.8)
+		assert.equal(pc.wallSegments, 36)
+		assert.equal(pc.showWallBeam, true)
+
+		local mobile = jumpWall(4.0, false, true)
+		assert.equal(mobile.wallSegments, 24)
+		assert.equal(mobile.showWallBeam, true)
+
+		local reduced = jumpWall(4.0, true, false)
+		assert.equal(reduced.showWallBeam, false)
+		assert.near(reduced.wallHeightStuds, 3.12, 1e-9)
+
+		local tall = jumpWall(8.0, false, false)
+		assert.equal(tall.wallHeightStuds, 3.8)
+
+		local short = jumpWall(2.0, false, false)
+		assert.equal(short.wallHeightStuds, 2.4)
+
+		for _, height in { nil, NAN, math.huge, 0, -3 } do
+			local spec = jumpWall(height :: any, false, false)
+			assert.near(spec.wallHeightStuds, 3.12, 1e-9)
+		end
+	end)
+
+	t.test("aftermath alpha holds for 35% then QuadOut-fades, with clamp edges", function()
+		assert.equal(aftermathAlpha(0, 1.5), 1)
+		assert.equal(aftermathAlpha(-0.2, 1.5), 1)
+		assert.equal(aftermathAlpha(1.5 * 0.35, 1.5), 1)
+		assert.equal(aftermathAlpha(1.5, 1.5), 0)
+		assert.equal(aftermathAlpha(2.0, 1.5), 0)
+		assert.equal(aftermathAlpha(0.2, 0), 0)
+		assert.equal(aftermathAlpha(0.2, -1), 0)
+		assert.equal(aftermathAlpha(NAN, 1.5), 1)
+		assert.equal(aftermathAlpha(0.4, NAN), 0)
+
+		local hold = 1.5 * 0.35
+		local midAge = hold + (1.5 - hold) * 0.5
+		local u = 0.5
+		local expected = (1 - u) * (1 - u)
+		assert.near(aftermathAlpha(midAge, 1.5), expected, 1e-9)
+		assert.truthy(aftermathAlpha(midAge, 1.5) > 0 and aftermathAlpha(midAge, 1.5) < 1)
+	end)
+
+	local resolveTheme = TelegraphVisualRules.resolveBossElementTheme
+	local resolveSpec = TelegraphVisualRules.resolveElementThemeSpec
+	local coneMesh = TelegraphVisualRules.computeConeMeshTransform
+	local flatMesh = TelegraphVisualRules.computeFlatMeshScale
+	local donutMesh = TelegraphVisualRules.canUseDonutMesh
+	local shockMesh = TelegraphVisualRules.computeShockwaveRingMeshScale
+
+	local DEFENSE_TAG_RGB = {
+		{ 239, 68, 68 }, -- Unblockable
+		{ 245, 158, 11 }, -- Blockable
+		{ 168, 85, 247 }, -- Jump
+		{ 6, 182, 212 }, -- SafeArea
+		{ 59, 130, 246 }, -- GazeBlue
+	}
+
+	local function rgbEquals(color: { r: number, g: number, b: number }, r: number, g: number, b: number): boolean
+		return color.r == r and color.g == g and color.b == b
+	end
+
+	t.test("element themes follow floor biome ranges and default Lobby/nil to Physical", function()
+		for _, floor in { 1, 2, 3 } do
+			assert.equal(resolveTheme(floor, nil), "Physical")
+		end
+		for _, floor in { 4, 5, 6 } do
+			assert.equal(resolveTheme(floor, nil), "Venom")
+		end
+		for _, floor in { 7, 8, 9 } do
+			assert.equal(resolveTheme(floor, nil), "Earth")
+		end
+		for _, floor in { 10, 11, 12 } do
+			assert.equal(resolveTheme(floor, nil), "Fire")
+		end
+		for _, floor in { 13, 14, 15 } do
+			assert.equal(resolveTheme(floor, nil), "Frost")
+		end
+		for _, floor in { nil, 0, -2, NAN } do
+			assert.equal(resolveTheme(floor :: any, nil), "Physical")
+		end
+	end)
+
+	t.test("P042/P051 and P022/P025 override floor biome theme routing", function()
+		assert.equal(resolveTheme(1, "P042"), "Venom")
+		assert.equal(resolveTheme(11, "P051"), "Venom")
+		assert.equal(resolveTheme(14, "P042"), "Venom")
+		assert.equal(resolveTheme(5, "P022"), "Frost")
+		assert.equal(resolveTheme(8, "P025"), "Frost")
+		assert.equal(resolveTheme(nil, "P025"), "Frost")
+		assert.equal(resolveTheme(11, "P001"), "Fire")
+		assert.equal(resolveTheme(5, "unknown"), "Venom")
+	end)
+
+	t.test("element theme specs keep decals, sparks, and ForceField keys without DefenseTag hues", function()
+		local physical = resolveSpec(1, nil)
+		assert.equal(physical.theme, "Physical")
+		assert.equal(physical.aftermathDecalKey, "DecalCrack")
+		assert.truthy(rgbEquals(physical.burstAccentRgb, 255, 224, 150))
+		assert.truthy(rgbEquals(physical.residualRgb, 255, 224, 150))
+		assert.equal(physical.forceFieldTextureKey, "FillGridNoise")
+
+		local venom = resolveSpec(5, nil)
+		assert.equal(venom.theme, "Venom")
+		assert.equal(venom.aftermathDecalKey, "DecalVenom")
+		assert.truthy(rgbEquals(venom.burstAccentRgb, 132, 240, 96))
+		assert.equal(venom.forceFieldTextureKey, "DiscRadial")
+
+		local earth = resolveSpec(8, nil)
+		assert.equal(earth.theme, "Earth")
+		assert.equal(earth.aftermathDecalKey, "DecalCrack")
+		assert.truthy(rgbEquals(earth.burstAccentRgb, 251, 191, 72))
+
+		local fire = resolveSpec(11, nil)
+		assert.equal(fire.theme, "Fire")
+		assert.equal(fire.aftermathDecalKey, "DecalScorch")
+		assert.truthy(rgbEquals(fire.burstAccentRgb, 255, 118, 42))
+
+		local frost = resolveSpec(14, "P022")
+		assert.equal(frost.theme, "Frost")
+		assert.equal(frost.aftermathDecalKey, "DecalFrost")
+		assert.truthy(rgbEquals(frost.burstAccentRgb, 165, 243, 252))
+		assert.equal(frost.forceFieldTextureKey, "DiscRadial")
+
+		local overrideVenom = resolveSpec(14, "P051")
+		assert.equal(overrideVenom.theme, "Venom")
+		assert.equal(overrideVenom.aftermathDecalKey, "DecalVenom")
+
+		for _, spec in { physical, venom, earth, fire, frost } do
+			for _, tag in DEFENSE_TAG_RGB do
+				assert.falsy(rgbEquals(spec.burstAccentRgb, tag[1], tag[2], tag[3]))
+				assert.falsy(rgbEquals(spec.residualRgb, tag[1], tag[2], tag[3]))
+			end
+		end
+
+		physical.burstAccentRgb.r = 0
+		assert.equal(resolveSpec(1, nil).burstAccentRgb.r, 255)
+	end)
+
+	t.test("cone mesh transform uses canonical 45-deg scale and falls back outside [10, 68]", function()
+		local at45 = coneMesh(10, 45)
+		assert.equal(at45.useMesh, true)
+		assert.near(at45.scaleZ, 10, 1e-9)
+		assert.near(at45.scaleX, 10 * math.tan(math.rad(45)), 1e-9)
+
+		local at10 = coneMesh(8, 10)
+		assert.equal(at10.useMesh, true)
+		assert.near(at10.scaleX, 8 * math.tan(math.rad(10)), 1e-9)
+		assert.near(at10.scaleZ, 8, 1e-9)
+
+		local at68 = coneMesh(12, 68)
+		assert.equal(at68.useMesh, true)
+		assert.near(at68.scaleX, 12 * math.tan(math.rad(68)), 1e-9)
+
+		local at90 = coneMesh(10, 90)
+		assert.equal(at90.useMesh, false)
+		assert.near(at90.scaleZ, 10, 1e-9)
+
+		local at0 = coneMesh(10, 0)
+		assert.equal(at0.useMesh, false)
+
+		local nanAngle = coneMesh(10, NAN)
+		assert.equal(nanAngle.useMesh, false)
+		assert.equal(nanAngle.scaleX, 0)
+		assert.equal(nanAngle.scaleZ, 0)
+
+		for _, radius in { 0, -4, NAN, math.huge } do
+			local spec = coneMesh(radius, 45)
+			assert.equal(spec.useMesh, false)
+			assert.equal(spec.scaleX, 0)
+			assert.equal(spec.scaleZ, 0)
+		end
+
+		assert.equal(coneMesh(10, 9.99).useMesh, false)
+		assert.equal(coneMesh(10, 68.01).useMesh, false)
+	end)
+
+	t.test("flat disc/donut scale, donut ratio gate, and shockwave ring expand 0.2x to 1.0x", function()
+		local disc = flatMesh(10)
+		assert.equal(disc.sizeX, 20)
+		assert.equal(disc.sizeY, 0.06)
+		assert.equal(disc.sizeZ, 20)
+
+		local fallback = flatMesh(NAN)
+		assert.equal(fallback.sizeX, 0.1)
+		assert.equal(fallback.sizeY, 0.06)
+
+		assert.equal(donutMesh(4, 8), true)
+		assert.equal(donutMesh(3.5, 10), true)
+		assert.equal(donutMesh(6.5, 10), true)
+		assert.equal(donutMesh(3.4, 10), false)
+		assert.equal(donutMesh(6.6, 10), false)
+		assert.equal(donutMesh(17.75, 22.25), false)
+		assert.equal(donutMesh(NAN, 8), false)
+		assert.equal(donutMesh(4, 0), false)
+
+		local startRing = shockMesh(20, 0)
+		assert.near(startRing.sizeX, 4, 1e-9)
+		assert.near(startRing.sizeZ, 4, 1e-9)
+		assert.near(startRing.sizeY, 0.65 * (4 / 2), 1e-9)
+
+		local endRing = shockMesh(20, 1)
+		assert.near(endRing.sizeX, 20, 1e-9)
+		assert.near(endRing.sizeY, 0.65 * (20 / 2), 1e-9)
+
+		local midRing = shockMesh(20, 0.5)
+		assert.near(midRing.sizeX, 12, 1e-9)
+	end)
+end
