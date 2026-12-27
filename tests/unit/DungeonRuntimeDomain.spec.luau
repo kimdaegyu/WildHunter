@@ -1383,6 +1383,76 @@ return function(t: any)
 		end)
 		local unlocked = findEvent(afterBasicEvents, "PatternStarted")
 		assert.truthy(unlocked ~= nil)
-		assert.equal(unlocked.patternCode, "P059")
+		assert.truthy(unlocked.patternCode == "P059" or unlocked.patternCode == "P066_LeapSlam")
+	end)
+
+	t.test("P046 cannot recast while reflect is active or during the 3s post-reflect cooldown", function()
+		local rawData = loadData()
+		local world =
+			mustWorld(DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(rawData), rawData, 1, 8, 60, 0))
+		world = mustWorld(DungeonRuntimeDomain.enterBossZone(world, rawData, 1, 0))
+		world.floors[1].bossIntroFreezeUntil = nil
+		world.floors[1].session.bossEncounterActive = true
+		world.floors[1].session.barrierActive = true
+		world.floors[1].session.encounterParticipants[1] = true
+		assert.equal(world.floors[1].reflectCooldownUntil, 0)
+
+		local floorCfg = rawData.floorsByNumber[8]
+		local patterns = rawData.bossPatternsByMonsterId[floorCfg.bossMonsterId]
+		local p046Id = nil
+		for _, pattern in patterns do
+			if pattern.patternCode == "P046" then
+				p046Id = pattern.id
+			else
+				world.floors[1].patternCooldownUntil[pattern.id] = 999
+			end
+		end
+		assert.truthy(p046Id ~= nil)
+
+		world.floors[1].boss.reflectActive = true
+		local blockedActive, activeEvents = DungeonRuntimeDomain.stepFloor(world, rawData, 1, 5, 0.05, {
+			{ userId = 1, distance = 20, alive = true },
+		}, function()
+			return 0.99
+		end)
+		local activeStarted = findEvent(activeEvents, "PatternStarted")
+		assert.truthy(activeStarted == nil or activeStarted.patternCode ~= "P046")
+		assert.equal(blockedActive.floors[1].boss.phase, "Idle")
+
+		blockedActive.floors[1].boss.reflectActive = false
+		blockedActive.floors[1].reflectCooldownUntil = 8
+		local blockedCooldown, cooldownEvents = DungeonRuntimeDomain.stepFloor(blockedActive, rawData, 1, 7.9, 0.05, {
+			{ userId = 1, distance = 20, alive = true },
+		}, function()
+			return 0.99
+		end)
+		local cooldownStarted = findEvent(cooldownEvents, "PatternStarted")
+		assert.truthy(cooldownStarted == nil or cooldownStarted.patternCode ~= "P046")
+		assert.equal(blockedCooldown.floors[1].boss.phase, "Idle")
+
+		local readyWorld, readyEvents = DungeonRuntimeDomain.stepFloor(blockedCooldown, rawData, 1, 8, 0.05, {
+			{ userId = 1, distance = 20, alive = true },
+		}, function()
+			return 0.99
+		end)
+		local readyStarted = findEvent(readyEvents, "PatternStarted")
+		assert.truthy(readyStarted ~= nil)
+		assert.equal(readyStarted.patternCode, "P046")
+		assert.near(readyWorld.floors[1].reflectCooldownUntil, 11, 1e-9)
+
+		readyWorld.floors[1].boss.phase = "Idle"
+		readyWorld.floors[1].boss.activePattern = nil
+		readyWorld.floors[1].boss.reflectActive = false
+		readyWorld.floors[1].patternCooldownUntil[p046Id] = 0
+		readyWorld.floors[1].reflectCooldownUntil = 0 / 0
+		local nanWorld, nanEvents = DungeonRuntimeDomain.stepFloor(readyWorld, rawData, 1, 12, 0.05, {
+			{ userId = 1, distance = 20, alive = true },
+		}, function()
+			return 0.99
+		end)
+		local nanStarted = findEvent(nanEvents, "PatternStarted")
+		assert.truthy(nanStarted ~= nil)
+		assert.equal(nanStarted.patternCode, "P046")
+		assert.near(nanWorld.floors[1].reflectCooldownUntil, 15, 1e-9)
 	end)
 end

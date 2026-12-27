@@ -99,6 +99,6 @@ return function(t: any)
 		assert.truthy(parts ~= nil and #parts == 1)
 		assert.equal(parts[1].breakPartId, "Tail")
 		local patterns = data.bossPatternsByMonsterId[100]
-		assert.truthy(patterns ~= nil and #patterns == 4)
+		assert.truthy(patterns ~= nil and #patterns == 5)
 	end)
 end

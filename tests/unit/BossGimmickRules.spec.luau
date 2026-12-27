@@ -211,7 +211,7 @@ return function(t: any)
 		local orb = BossGimmickRules.createTrackingDumbbell(1, 9, 0, 0, 130, 10)
 		assert.equal(orb.radius, 4.5)
 		assert.equal(orb.speed, 11.5)
-		assert.near(orb.expiresAt, 18, 1e-9)
+		assert.near(orb.expiresAt, 26, 1e-9)
 		assert.falsy(orb.destroyed)
 		assert.falsy(orb.hitTarget)
 
@@ -228,7 +228,7 @@ return function(t: any)
 			0.5
 		)
 		assert.equal(#smash.pillarCollisions, 1)
-		assert.equal(smash.weakenDurationSec, 5.0)
+		assert.equal(smash.weakenDurationSec, 10.0)
 		assert.equal(#smash.nextDumbbells, 0)
 		assert.equal(#smash.hitEvents, 0)
 
@@ -249,7 +249,7 @@ return function(t: any)
 			{},
 			{ { userId = 4, x = 40, z = 0 } },
 			0.1,
-			8.01
+			16.01
 		)
 		assert.equal(#expired.nextDumbbells, 0)
 		assert.equal(#expired.hitEvents, 0)
@@ -262,14 +262,15 @@ return function(t: any)
 
 	t.test("P046/P059 downtime guard and P054 prison wall escape exclude trapped snipes", function()
 		assert.equal(BossGimmickRules.P046_REFLECT_DURATION_SEC, 4.0)
+		assert.equal(BossGimmickRules.P046_POST_REFLECT_COOLDOWN_SEC, 3.0)
 		assert.equal(BossGimmickRules.P046_REFLECT_DAMAGE_RATIO, 0.40)
 		assert.equal(BossGimmickRules.P059_AIRBORNE_DURATION_SEC, 0.80)
 		assert.equal(BossGimmickRules.P054_PRISON_RADIUS, 9.0)
-		assert.equal(BossGimmickRules.P054_CHARGE_DURATION_SEC, 4.0)
+		assert.equal(BossGimmickRules.P054_CHARGE_DURATION_SEC, 2.0)
 		assert.equal(BossGimmickRules.P054_HEAD_BOW_DURATION_SEC, 2.6)
 		assert.equal(BossGimmickRules.P044_CLONE_LATERAL_OFFSET, 18.0)
 
-		assert.truthy(BossGimmickRules.isBackToBackDowntimeBlocked("P046", "P059"))
+		assert.falsy(BossGimmickRules.isBackToBackDowntimeBlocked("P046", "P059"))
 		assert.truthy(BossGimmickRules.isBackToBackDowntimeBlocked("P034", "P014"))
 		assert.falsy(BossGimmickRules.isBackToBackDowntimeBlocked("P065", "P059"))
 		assert.falsy(BossGimmickRules.isBackToBackDowntimeBlocked("P059", "P046"))
@@ -337,9 +338,10 @@ return function(t: any)
 	end)
 
 	t.test("Phase 4D V-angle, chain tether, spear barrier, gaze, and safe dome stay deterministic", function()
-		assert.equal(BossGimmickRules.P028_DURATION_SEC, 4.5)
+		assert.equal(BossGimmickRules.P028_DURATION_SEC, 13.5)
 		assert.equal(BossGimmickRules.P028_PLAYER_BREAK_DIST, 28.0)
 		assert.equal(BossGimmickRules.P028_BOSS_MAX_DIST, 16.0)
+		assert.equal(BossGimmickRules.P028_TICK_MAX_HP_RATIO, 0.03)
 		assert.equal(BossGimmickRules.P032_RETURN_DELAY_SEC, 2.0)
 		assert.equal(BossGimmickRules.P034_HITS_PER_PLAYER, 6)
 		assert.equal(BossGimmickRules.P034_DURATION_SEC, 6.0)
@@ -354,72 +356,55 @@ return function(t: any)
 		assert.near(redirected, math.pi, 1e-9)
 		assert.near(BossGimmickRules.resolveSafeVAngle(NAN, 0, 0, 0, 75, NAN), 0, 1e-9)
 
-		local party = BossGimmickRules.createChainTether(4, { 11, 22, 33 }, 4.5)
-		assert.equal(party.mode, "PlayerLink")
+		local party = BossGimmickRules.createChainTether(4, { 11, 22, 33 }, 13.5)
+		assert.equal(party.mode, "BossTether")
 		assert.equal(party.userIdA, 11)
-		assert.equal(party.userIdB, 22)
+		assert.equal(party.userIdB, nil)
+		assert.equal(#party.userIds, 3)
 		assert.falsy(party.resolved)
-		local solo = BossGimmickRules.createChainTether(5, { 9 }, 4.5)
+		local solo = BossGimmickRules.createChainTether(5, { 9 }, 13.5)
 		assert.equal(solo.mode, "BossTether")
 		assert.equal(solo.userIdA, 9)
 		assert.equal(solo.userIdB, nil)
-		local empty = BossGimmickRules.createChainTether(6, {}, 4.5)
+		local empty = BossGimmickRules.createChainTether(6, {}, 13.5)
 		assert.equal(empty.mode, "BossTether")
 		assert.equal(empty.userIdA, 0)
 
 		local linked = {
 			[11] = { x = 0, z = 0, alive = true },
 			[22] = { x = 10, z = 0, alive = true },
+			[33] = { x = 25, z = 0, alive = true },
 		}
 		local holding = BossGimmickRules.stepChainTether(party, 0, 0, linked, 1.0)
 		assert.equal(party.resolved, false)
 		assert.falsy(holding.dissolvedNow)
-		assert.falsy(holding.nextTether.resolved)
-
-		linked[22] = { x = 28, z = 0, alive = true }
-		local broken = BossGimmickRules.stepChainTether(party, 0, 0, linked, 1.2)
-		assert.truthy(broken.dissolvedNow)
-		assert.truthy(broken.nextTether.brokenCleanly)
-		assert.equal(#broken.penaltyUserIds, 0)
-		assert.falsy(party.resolved)
-
-		local expiredPlayers = {
-			[11] = { x = 0, z = 0, alive = true },
-			[22] = { x = 8, z = 0, alive = true },
-		}
-		local expired = BossGimmickRules.stepChainTether(party, 0, 0, expiredPlayers, 4.5)
-		assert.truthy(expired.dissolvedNow)
-		assert.falsy(expired.nextTether.brokenCleanly)
-		assert.equal(expired.penaltyUserIds[1], 11)
-		assert.equal(expired.penaltyUserIds[2], 22)
+		assert.equal(#holding.tickPenaltyUserIds, 1)
+		assert.equal(holding.tickPenaltyUserIds[1], 33)
 
 		local deadPlayers = {
-			[11] = { x = 0, z = 0, alive = true },
+			[11] = { x = 0, z = 0, alive = false },
 			[22] = { x = 8, z = 0, alive = false },
+			[33] = { x = 8, z = 0, alive = false },
 		}
 		local dissolved = BossGimmickRules.stepChainTether(party, 0, 0, deadPlayers, 1.0)
 		assert.truthy(dissolved.dissolvedNow)
 		assert.truthy(dissolved.nextTether.brokenCleanly)
 		assert.equal(#dissolved.penaltyUserIds, 0)
 
-		local already = BossGimmickRules.stepChainTether(broken.nextTether, 0, 0, linked, 9)
-		assert.falsy(already.dissolvedNow)
-		assert.truthy(already.nextTether.resolved)
-
 		local closeSolo = {
 			[9] = { x = 10, z = 0, alive = true },
 		}
-		local soloPass = BossGimmickRules.stepChainTether(solo, 0, 0, closeSolo, 4.5)
+		local soloPass = BossGimmickRules.stepChainTether(solo, 0, 0, closeSolo, 13.5)
 		assert.truthy(soloPass.dissolvedNow)
 		assert.truthy(soloPass.nextTether.brokenCleanly)
-		assert.equal(#soloPass.penaltyUserIds, 0)
+		assert.equal(#soloPass.tickPenaltyUserIds, 0)
 		local farSolo = {
 			[9] = { x = 20, z = 0, alive = true },
 		}
-		local soloFail = BossGimmickRules.stepChainTether(solo, 0, 0, farSolo, 4.5)
+		local soloFail = BossGimmickRules.stepChainTether(solo, 0, 0, farSolo, 13.5)
 		assert.truthy(soloFail.dissolvedNow)
 		assert.falsy(soloFail.nextTether.brokenCleanly)
-		assert.equal(soloFail.penaltyUserIds[1], 9)
+		assert.equal(soloFail.tickPenaltyUserIds[1], 9)
 
 		local barrier = BossGimmickRules.createSpearBarrier(8, 3, 6)
 		assert.equal(barrier.hitsRequired, 18)
@@ -479,8 +464,8 @@ return function(t: any)
 		assert.equal(BossGimmickRules.P006_AIRBORNE_DURATION_SEC, 0.70)
 		assert.equal(BossGimmickRules.P006_POST_LAND_JUMP_DELAY_SEC, 1.35)
 		assert.equal(BossGimmickRules.P025_HP_THRESHOLD, 0.20)
-		assert.equal(BossGimmickRules.P025_MIN_SAFE_RADIUS, 36.0)
-		assert.equal(BossGimmickRules.P025_SHRINK_DURATION_SEC, 18.0)
+		assert.equal(BossGimmickRules.P025_MIN_SAFE_RADIUS, 20.0)
+		assert.equal(BossGimmickRules.P025_SHRINK_DURATION_SEC, 9.0)
 		assert.equal(BossGimmickRules.P061_SAFE_RING_RADIUS, 13.0)
 		assert.equal(BossGimmickRules.P061_SAFE_RING_SPEED, 10.0)
 		assert.equal(BossGimmickRules.P035_HP_THRESHOLD, 0.30)
@@ -592,7 +577,7 @@ return function(t: any)
 				x = 8,
 				z = 0,
 				damage = 135,
-				expiresAt = 8,
+				expiresAt = 16,
 				destroyed = false,
 			},
 		}
@@ -604,9 +589,10 @@ return function(t: any)
 		local soloShatter = BossGimmickRules.stepCrossBoomerangs(soloNearBoss, 0, 0, true, soloPlayers, 0, 1.0)
 		assert.truthy(soloShatter.shatteredByCrossOrBoss)
 		assert.equal(soloShatter.frostPauseSec, 5.0)
+		assert.equal(soloShatter.weakenDurationSec, 8.0)
 		assert.truthy(soloShatter.nextBoomerangs[1].destroyed)
 
-		local homing = BossGimmickRules.createCrossBoomerangs(1, { 1 }, 0, 0, 0, 90, 8)
+		local homing = BossGimmickRules.createCrossBoomerangs(1, { 1 }, 0, 0, 0, 90, 16)
 		local chase = BossGimmickRules.stepCrossBoomerangs(homing, 0, 40, false, {
 			{ userId = 1, x = 10, z = 0, alive = true },
 		}, 0.1, 0.1)
@@ -615,10 +601,10 @@ return function(t: any)
 		assert.equal(chase.hitEvents[1].damage, 90)
 
 		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, 0, 0), 75, 1e-9)
-		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, 0, 9), 55.5, 1e-9)
-		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, 0, 18), 36, 1e-9)
-		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, 0, 40), 36, 1e-9)
-		assert.truthy(BossGimmickRules.computeShrinkSafeRadius(75, 0, 18) >= 36)
+		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, 0, 4.5), 47.5, 1e-9)
+		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, 0, 9), 20, 1e-9)
+		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, 0, 40), 20, 1e-9)
+		assert.truthy(BossGimmickRules.computeShrinkSafeRadius(75, 0, 9) >= 20)
 
 		local ring = BossGimmickRules.createMovingSafeRing(0, 0, 75, 0, 0, 5.8)
 		assert.near(ring.orbitRadius, 26, 1e-9)

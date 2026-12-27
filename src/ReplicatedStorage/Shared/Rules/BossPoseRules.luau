@@ -787,6 +787,65 @@ function BossPoseRules.telegraphSpecForPattern(pattern: TelegraphPatternInput): 
 	return fallback
 end
 
+-- Rotate a telegraph fill direction from its spawn aim to the current aim.
+-- atan2(x, z) increases opposite the (x*cos - z*sin, x*sin + z*cos) rotate(), so the delta is negated
+-- to keep fill.dir aligned with CFrame.lookAt / recordBasisCFrame.
+function BossPoseRules.rotateTelegraphFillDir(
+	baseDirX: number,
+	baseDirZ: number,
+	baseAimX: number,
+	baseAimZ: number,
+	curAimX: number,
+	curAimZ: number
+): (number, number)
+	local function normalize(x: number, z: number): (number, number)
+		if not isFinite(x) or not isFinite(z) then
+			return 0, 1
+		end
+		local len = math.sqrt(x * x + z * z)
+		if len <= 1e-6 then
+			return 0, 1
+		end
+		return x / len, z / len
+	end
+	local bx, bz = normalize(baseDirX, baseDirZ)
+	local ax, az = normalize(baseAimX, baseAimZ)
+	local cx, cz = normalize(curAimX, curAimZ)
+	local deltaAngle = math.atan2(cx, cz) - math.atan2(ax, az)
+	local c = math.cos(-deltaAngle)
+	local s = math.sin(-deltaAngle)
+	return bx * c - bz * s, bx * s + bz * c
+end
+
+BossPoseRules.BOSS_DASH_LERP_SEC = 0.28
+BossPoseRules.BOSS_DASH_ATTR_SEC = 0.30
+
+function BossPoseRules.computeBossDashEaseOutQuad(now: number, startAt: number, durationSec: number?): number
+	local duration = if isFinite(durationSec) and (durationSec :: number) > 0
+		then durationSec :: number
+		else BossPoseRules.BOSS_DASH_LERP_SEC
+	if not isFinite(now) or not isFinite(startAt) then
+		return 1
+	end
+	local u = math.clamp((now - startAt) / duration, 0, 1)
+	return 1 - (1 - u) * (1 - u)
+end
+
+function BossPoseRules.lerpBossDash(
+	startX: number,
+	startZ: number,
+	endX: number,
+	endZ: number,
+	alpha: number
+): (number, number)
+	local t = if isFinite(alpha) then math.clamp(alpha, 0, 1) else 1
+	local sx = if isFinite(startX) then startX else 0
+	local sz = if isFinite(startZ) then startZ else 0
+	local ex = if isFinite(endX) then endX else sx
+	local ez = if isFinite(endZ) then endZ else sz
+	return sx + (ex - sx) * t, sz + (ez - sz) * t
+end
+
 -- Linear fill progress in [0, 1] from elapsedSec / durationSec.
 -- Returns 1 if durationSec <= 0 (or non-finite) and elapsedSec >= 0; returns 0 if elapsedSec is non-finite or <= 0.
 function BossPoseRules.computeTelegraphFillProgress(elapsedSec: number, durationSec: number): number

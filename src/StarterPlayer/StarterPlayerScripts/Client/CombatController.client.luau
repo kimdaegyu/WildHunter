@@ -24,6 +24,7 @@ local BossHitboxRules = require(ReplicatedStorage.Shared.Rules.BossHitboxRules)
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
 local SkillTreeRules = require(ReplicatedStorage.Shared.Rules.SkillTreeRules)
+local BossCutsceneRules = require(ReplicatedStorage.Shared.Rules.BossCutsceneRules)
 local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
@@ -238,6 +239,8 @@ local flashHighlight: Highlight? = nil
 local flashUntil = 0
 local ccState = CombatCcRules.createNone()
 local ccGroundY = 0
+local dizzyFolder: Folder? = nil
+local dizzyStartedAt = 0
 local activeTrack: AnimationTrack? = nil
 local carryTrack: AnimationTrack? = nil
 local carryClipName: string? = nil
@@ -289,6 +292,61 @@ local function currentBody(): (Humanoid?, BasePart?)
 		return humanoid, rootPart
 	end
 	return humanoid, nil
+end
+
+function Present.clearStunDizzy()
+	if dizzyFolder ~= nil then
+		dizzyFolder:Destroy()
+		dizzyFolder = nil
+	end
+	dizzyStartedAt = 0
+end
+
+function Present.updateStunDizzy()
+	local stunned = ccState.phase == "Stunned" or ccState.phase == "RoarStun"
+	local humanoid, rootPart = currentBody()
+	if not stunned or humanoid == nil or rootPart == nil or humanoid.Health <= 0 then
+		Present.clearStunDizzy()
+		return
+	end
+	if dizzyFolder == nil or dizzyFolder.Parent == nil then
+		local folder = Instance.new("Folder")
+		folder.Name = "PlayerStunDizzyStars"
+		for index = 1, 5 do
+			local star = Instance.new("Part")
+			star.Name = "Star" .. tostring(index)
+			star.Size = Vector3.new(0.45, 0.45, 0.45)
+			star.Color = Color3.fromRGB(250, 204, 21)
+			star.Material = Enum.Material.Neon
+			star.Anchored = true
+			star.CanCollide = false
+			star.CanQuery = false
+			star.CanTouch = false
+			star.CastShadow = false
+			star.Parent = folder
+		end
+		folder.Parent = Workspace
+		dizzyFolder = folder
+		dizzyStartedAt = os.clock()
+	end
+	local character = player.Character
+	local head = if character ~= nil then character:FindFirstChild("Head") else nil
+	local origin = if head ~= nil and head:IsA("BasePart")
+		then head.Position + Vector3.new(0, 1.4, 0)
+		else rootPart.Position + Vector3.new(0, 3.2, 0)
+	local elapsed = math.max(0, os.clock() - dizzyStartedAt)
+	local folder = dizzyFolder
+	if folder == nil then
+		return
+	end
+	for index = 1, 5 do
+		local star = folder:FindFirstChild("Star" .. tostring(index))
+		if star ~= nil and star:IsA("BasePart") then
+			local point = BossCutsceneRules.computeDizzyStarOffset(elapsed, index, 5, 1.35)
+			star.CFrame = CFrame.new(origin + Vector3.new(point.x, point.y, point.z))
+				* CFrame.Angles(0, math.rad(point.spinDeg), math.rad(45))
+		end
+	end
 end
 
 function Present.isAirborne(humanoid: Humanoid?, rootPart: BasePart?): boolean
@@ -1063,7 +1121,10 @@ local playClip: (
 local function attackSpeedMult(): number
 	local value = config.modifiers.attackSpeedMult
 	if value ~= value or value <= 0 or value == math.huge then
-		return 1
+		value = 1
+	end
+	if player:GetAttribute("BossChillDebuff") == true then
+		value *= 0.30
 	end
 	return value
 end
@@ -2162,7 +2223,8 @@ local function applyMovement(humanoid: Humanoid?, root: BasePart?, stepped: Comb
 			player:GetAttribute("ShrineMoveSpeedBonus"),
 			player:GetAttribute("ShrineBuffActive")
 		)
-		humanoid.WalkSpeed = 16 * (moveMult + nonCombatBonus + hasteBonus + shrineMoveBonus)
+		local chillMult = if player:GetAttribute("BossChillDebuff") == true then 0.30 else 1
+		humanoid.WalkSpeed = 16 * (moveMult + nonCombatBonus + hasteBonus + shrineMoveBonus) * chillMult
 		humanoid.AutoRotate = true
 		return
 	end
@@ -3708,6 +3770,7 @@ local function ccImpactTypeFor(body: { [string]: any }): CombatCcRules.ImpactTyp
 		or impactType == "Launch"
 		or impactType == "Knockdown"
 		or impactType == "RoarStun"
+		or impactType == "Stun"
 	then
 		return impactType :: CombatCcRules.ImpactType
 	end
@@ -3718,6 +3781,8 @@ local function ccImpactTypeFor(body: { [string]: any }): CombatCcRules.ImpactTyp
 		return "Knockdown"
 	elseif phase == "Knockback" then
 		return "Knockback"
+	elseif phase == "Stunned" then
+		return "Stun"
 	elseif phase == "RoarStun" then
 		return "RoarStun"
 	end
@@ -3785,6 +3850,7 @@ local function onCcEvent(payload: unknown)
 		knockbackDist = readFinite(body.knockbackDist),
 		launchHeight = readFinite(body.launchHeight),
 		downDurationSec = readFinite(body.downDurationSec),
+		stunDurationSec = readFinite(body.stunDurationSec),
 	})
 	if not outcome.interruptedAction then
 		return
@@ -3882,6 +3948,7 @@ Hud.track(player.CharacterAdded:Connect(function(character: Model)
 	flashUntil = 0
 	ccState = CombatCcRules.createNone()
 	ccClipShown = ""
+	Present.clearStunDizzy()
 	forceIdleCombat()
 	audioState.observedBossModel = nil
 	audioState.lastObservedBossMarkerSeq = 0
@@ -4394,6 +4461,7 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 	if ccState.phase ~= "None" then
 		local cc = CombatCcRules.step(ccState, dt)
 		ccState = cc.state
+		Present.updateStunDizzy()
 		if ccState.animClipName ~= ccClipShown then
 			ccClipShown = ccState.animClipName
 			if ccClipShown ~= "" then
@@ -4418,6 +4486,7 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 		Present.applySkill1SoftStop(rootPart, liveBoss, liveBossRoot, dt)
 	end
 	Present.applyBossSoftBody(humanoid, rootPart, liveBoss, liveBossRoot, dt)
+	Present.updateStunDizzy()
 	CameraShakeDriver.step(dt, humanoid)
 	Hud.updateHud()
 	Present.updateFx(os.clock())
@@ -4481,6 +4550,7 @@ local function cleanup()
 	if fxFolder.Parent ~= nil then
 		fxFolder:Destroy()
 	end
+	Present.clearStunDizzy()
 end
 
 script.Destroying:Connect(cleanup)

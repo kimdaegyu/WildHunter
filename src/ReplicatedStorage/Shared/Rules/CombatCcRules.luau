@@ -5,8 +5,8 @@
 local CombatCcRules = {}
 
 export type Vec2 = { x: number, z: number }
-export type CcPhase = "None" | "Flinch" | "Knockback" | "Launched" | "KnockedDown" | "Getup" | "RoarStun"
-export type ImpactType = "Flinch" | "Knockback" | "Launch" | "Knockdown" | "RoarStun"
+export type CcPhase = "None" | "Flinch" | "Knockback" | "Launched" | "KnockedDown" | "Getup" | "RoarStun" | "Stunned"
+export type ImpactType = "Flinch" | "Knockback" | "Launch" | "Knockdown" | "RoarStun" | "Stun"
 
 export type CcState = {
 	phase: CcPhase,
@@ -31,6 +31,7 @@ export type ImpactInput = {
 	knockbackDist: number?,
 	launchHeight: number?,
 	downDurationSec: number?,
+	stunDurationSec: number?,
 	targetHasIFrame: boolean?,
 	targetHasSuperArmor: boolean?,
 	targetSuperArmorDmgMult: number?,
@@ -118,7 +119,7 @@ local function normalizeDir(dir: Vec2?): Vec2
 end
 
 local function clipFor(phase: CcPhase): string
-	if phase == "Flinch" or phase == "Knockback" or phase == "RoarStun" then
+	if phase == "Flinch" or phase == "Knockback" or phase == "RoarStun" or phase == "Stunned" then
 		return "Player_Common_Hit"
 	end
 	if phase == "Launched" then
@@ -231,9 +232,22 @@ function CombatCcRules.applyImpact(state: CcState, input: ImpactInput): ImpactOu
 	elseif impactType == "Knockback" then
 		nextState.downDurationSec = 0
 		enterPhase(nextState, "Knockback", CombatCcRules.KNOCKBACK_SEC)
-	elseif impactType == "RoarStun" then
+	elseif impactType == "Stun" then
+		local stunSec = if input.stunDurationSec ~= nil
+				and isFinite(input.stunDurationSec)
+				and (input.stunDurationSec :: number) > 0
+			then input.stunDurationSec :: number
+			else CombatCcRules.ROAR_STUN_SEC
 		nextState.downDurationSec = 0
-		enterPhase(nextState, "RoarStun", CombatCcRules.ROAR_STUN_SEC)
+		enterPhase(nextState, "Stunned", stunSec)
+	elseif impactType == "RoarStun" then
+		local stunSec = if input.stunDurationSec ~= nil
+				and isFinite(input.stunDurationSec)
+				and (input.stunDurationSec :: number) > 0
+			then input.stunDurationSec :: number
+			else CombatCcRules.ROAR_STUN_SEC
+		nextState.downDurationSec = 0
+		enterPhase(nextState, "RoarStun", stunSec)
 	else
 		nextState.downDurationSec = 0
 		enterPhase(nextState, "Flinch", CombatCcRules.FLINCH_SEC)

@@ -30,28 +30,36 @@ BossGimmickRules.P056_GROGGY_HP_THRESHOLD = 0.50
 BossGimmickRules.P056_GROGGY_DURATION_SEC = 3.0
 BossGimmickRules.P058_DUMBBELL_SPEED = 11.5
 BossGimmickRules.P058_DUMBBELL_RADIUS = 4.5
-BossGimmickRules.P058_DUMBBELL_DURATION_SEC = 8.0
+BossGimmickRules.P058_DUMBBELL_DURATION_SEC = 16.0
 BossGimmickRules.P058_PILLAR_RADIUS = 5.5
 BossGimmickRules.P058_PILLAR_OFFSET = 34.0
-BossGimmickRules.P058_WEAKEN_DURATION_SEC = 5.0
+BossGimmickRules.P058_WEAKEN_DURATION_SEC = 10.0
 BossGimmickRules.P058_WEAKEN_DAMAGE_MULT = 1.20
+BossGimmickRules.P058_DUMBBELL_MAX_HP_RATIO = 0.50
+BossGimmickRules.P058_DEFAULT_DAMAGE_REDUCTION = 0.90
 BossGimmickRules.P055_WEAKENED_SPIN_DELAY_SEC = 1.80
 BossGimmickRules.PLAYER_WALK_SPEED = 16.0
 BossGimmickRules.P046_REFLECT_DURATION_SEC = 4.0
+BossGimmickRules.P046_POST_REFLECT_COOLDOWN_SEC = 3.0
 BossGimmickRules.P046_REFLECT_DAMAGE_RATIO = 0.40
 BossGimmickRules.P059_AIRBORNE_DURATION_SEC = 0.80
 BossGimmickRules.P054_PRISON_RADIUS = 9.0
-BossGimmickRules.P054_CHARGE_DURATION_SEC = 4.0
+BossGimmickRules.P054_CHARGE_DURATION_SEC = 2.0
+BossGimmickRules.P054_STUN_DURATION_SEC = 5.0
 BossGimmickRules.P054_HEAD_BOW_DURATION_SEC = 2.6
 BossGimmickRules.P044_CLONE_LATERAL_OFFSET = 18.0
-BossGimmickRules.P028_DURATION_SEC = 4.5
+BossGimmickRules.P028_DURATION_SEC = 13.5
 BossGimmickRules.P028_PLAYER_BREAK_DIST = 28.0
 BossGimmickRules.P028_BOSS_MAX_DIST = 16.0
+BossGimmickRules.P028_TICK_INTERVAL_SEC = 0.20
+BossGimmickRules.P028_TICK_MAX_HP_RATIO = 0.03
 BossGimmickRules.P032_RETURN_DELAY_SEC = 2.0
 BossGimmickRules.P034_HITS_PER_PLAYER = 6
 BossGimmickRules.P034_DURATION_SEC = 6.0
 BossGimmickRules.P034_BREAK_STUN_SEC = 3.0
 BossGimmickRules.P008_GAZE_DOT_THRESHOLD = 0.25
+BossGimmickRules.P008_STUN_DURATION_SEC = 3.0
+BossGimmickRules.P008_BLIND_DURATION_SEC = 10.0
 BossGimmickRules.P014_CHARGE_DURATION_SEC = 4.5
 BossGimmickRules.P014_DOME_RADIUS = 12.0
 BossGimmickRules.P062_V_PROBE_DIST = 24.0
@@ -62,15 +70,22 @@ BossGimmickRules.P022_WARMTH_RADIUS = 12.0
 BossGimmickRules.P022_CHILL_RATE_PER_SEC = 10.0
 BossGimmickRules.P022_WARM_RATE_PER_SEC = 35.0
 BossGimmickRules.P022_FREEZE_THRESHOLD = 100.0
+BossGimmickRules.P022_CHILL_DEBUFF_DURATION_SEC = 10.0
+BossGimmickRules.P022_CHILL_SPEED_MULT = 0.30
+BossGimmickRules.P022_CHILL_WARM_DECAY_MULT = 3.0
 BossGimmickRules.P031_BOOMERANG_SPEED = 14.0
+BossGimmickRules.P031_DURATION_SEC = 16.0
 BossGimmickRules.P031_PAIR_COLLIDE_RADIUS = 6.0
 BossGimmickRules.P031_BOSS_COLLIDE_RADIUS = 9.0
 BossGimmickRules.P031_FROST_PAUSE_SEC = 5.0
+BossGimmickRules.P031_WEAKEN_DURATION_SEC = 8.0
+BossGimmickRules.P031_DEFAULT_DAMAGE_REDUCTION = 0.50
 BossGimmickRules.P006_AIRBORNE_DURATION_SEC = 0.70
 BossGimmickRules.P006_POST_LAND_JUMP_DELAY_SEC = 1.35
 BossGimmickRules.P025_HP_THRESHOLD = 0.20
-BossGimmickRules.P025_MIN_SAFE_RADIUS = 36.0
-BossGimmickRules.P025_SHRINK_DURATION_SEC = 18.0
+BossGimmickRules.P025_MIN_SAFE_RADIUS = 20.0
+BossGimmickRules.P025_SHRINK_DURATION_SEC = 9.0
+BossGimmickRules.P025_OUTER_TICK_MAX_HP_RATIO = 0.20
 BossGimmickRules.P061_SAFE_RING_RADIUS = 13.0
 BossGimmickRules.P061_SAFE_RING_SPEED = 10.0
 BossGimmickRules.P035_HP_THRESHOLD = 0.30
@@ -847,8 +862,7 @@ local function normalizeWeakDir(dirX: number, dirZ: number): (number, number)
 end
 
 function BossGimmickRules.isBackToBackDowntimeBlocked(lastPatternCode: string?, candidatePatternCode: string?): boolean
-	return (lastPatternCode == "P046" and candidatePatternCode == "P059")
-		or (lastPatternCode == "P034" and candidatePatternCode == "P014")
+	return lastPatternCode == "P034" and candidatePatternCode == "P014"
 end
 
 function BossGimmickRules.createStonePrison(
@@ -936,6 +950,8 @@ export type ChainTetherState = {
 	mode: ChainTetherMode,
 	userIdA: number,
 	userIdB: number?, -- nil when mode == "BossTether"
+	userIds: { number }?, -- all players tethered to boss in BossTether mode
+	lastTickAt: number?,
 	expiresAt: number,
 	resolved: boolean,
 	brokenCleanly: boolean,
@@ -945,6 +961,7 @@ export type ChainStepResult = {
 	nextTether: ChainTetherState,
 	dissolvedNow: boolean,
 	penaltyUserIds: { number },
+	tickPenaltyUserIds: { number },
 }
 
 export type SpearBarrierState = {
@@ -972,11 +989,20 @@ export type SafeDomeState = {
 }
 
 local function copyChainTether(tether: ChainTetherState): ChainTetherState
+	local ids: { number }? = nil
+	if type(tether.userIds) == "table" then
+		ids = {}
+		for _, uid in tether.userIds do
+			table.insert(ids, uid)
+		end
+	end
 	return {
 		tetherId = tether.tetherId,
 		mode = tether.mode,
 		userIdA = tether.userIdA,
 		userIdB = tether.userIdB,
+		userIds = ids,
+		lastTickAt = tether.lastTickAt,
 		expiresAt = tether.expiresAt,
 		resolved = tether.resolved,
 		brokenCleanly = tether.brokenCleanly,
@@ -1029,29 +1055,22 @@ end
 
 function BossGimmickRules.createChainTether(tetherId: number, userIds: { number }, expiresAt: number): ChainTetherState
 	local ids: { number } = {}
+	local seen: { [number]: boolean } = {}
 	if type(userIds) == "table" then
 		for _, userId in userIds do
-			if isFiniteNumber(userId) then
+			if isFiniteNumber(userId) and not seen[userId] then
+				seen[userId] = true
 				table.insert(ids, userId)
 			end
 		end
-	end
-	if #ids >= 2 then
-		return {
-			tetherId = finiteOr(tetherId, 0),
-			mode = "PlayerLink",
-			userIdA = ids[1],
-			userIdB = ids[2],
-			expiresAt = finiteOr(expiresAt, 0),
-			resolved = false,
-			brokenCleanly = false,
-		}
 	end
 	return {
 		tetherId = finiteOr(tetherId, 0),
 		mode = "BossTether",
 		userIdA = ids[1] or 0,
 		userIdB = nil,
+		userIds = ids,
+		lastTickAt = nil,
 		expiresAt = finiteOr(expiresAt, 0),
 		resolved = false,
 		brokenCleanly = false,
@@ -1071,73 +1090,69 @@ function BossGimmickRules.stepChainTether(
 			nextTether = nextTether,
 			dissolvedNow = false,
 			penaltyUserIds = {},
+			tickPenaltyUserIds = {},
 		}
 	end
 	local lookup = if type(playersById) == "table" then playersById else {}
-	local pA = lookup[nextTether.userIdA]
-	local pB = if nextTether.userIdB ~= nil then lookup[nextTether.userIdB] else nil
-	local aDead = pA == nil or pA.alive == false
-	local bDead = nextTether.mode == "PlayerLink" and (pB == nil or pB.alive == false)
-	if aDead or bDead then
+	local clock = finiteOr(now, 0)
+	local trackedIds: { number } = {}
+	if type(nextTether.userIds) == "table" and #nextTether.userIds > 0 then
+		for _, uid in nextTether.userIds do
+			table.insert(trackedIds, uid)
+		end
+	elseif nextTether.userIdA ~= 0 then
+		table.insert(trackedIds, nextTether.userIdA)
+	end
+
+	local aliveIds: { number } = {}
+	for _, uid in trackedIds do
+		local p = lookup[uid]
+		if p ~= nil and p.alive ~= false then
+			table.insert(aliveIds, uid)
+		end
+	end
+	if #aliveIds == 0 then
 		nextTether.resolved = true
 		nextTether.brokenCleanly = true
 		return {
 			nextTether = nextTether,
 			dissolvedNow = true,
 			penaltyUserIds = {},
+			tickPenaltyUserIds = {},
 		}
 	end
-	local clock = finiteOr(now, 0)
-	local playerA = pA :: { x: number, z: number, alive: boolean? }
-	if nextTether.mode == "PlayerLink" then
-		local partner = pB :: { x: number, z: number, alive: boolean? }
-		local sep = dist(finiteOr(playerA.x, 0), finiteOr(playerA.z, 0), finiteOr(partner.x, 0), finiteOr(partner.z, 0))
-		if sep >= BossGimmickRules.P028_PLAYER_BREAK_DIST then
-			nextTether.resolved = true
-			nextTether.brokenCleanly = true
-			return {
-				nextTether = nextTether,
-				dissolvedNow = true,
-				penaltyUserIds = {},
-			}
+
+	local tickPenaltyUserIds: { number } = {}
+	local bx = finiteOr(bossX, 0)
+	local bz = finiteOr(bossZ, 0)
+	local tickInterval = BossGimmickRules.P028_TICK_INTERVAL_SEC
+	local dueTick = nextTether.lastTickAt == nil or (clock - (nextTether.lastTickAt :: number)) >= tickInterval - 1e-6
+	if dueTick then
+		nextTether.lastTickAt = clock
+		for _, uid in aliveIds do
+			local p = lookup[uid]
+			local distToBoss = dist(finiteOr(p.x, 0), finiteOr(p.z, 0), bx, bz)
+			if distToBoss > BossGimmickRules.P028_BOSS_MAX_DIST then
+				table.insert(tickPenaltyUserIds, uid)
+			end
 		end
-		if clock >= nextTether.expiresAt then
-			nextTether.resolved = true
-			nextTether.brokenCleanly = false
-			return {
-				nextTether = nextTether,
-				dissolvedNow = true,
-				penaltyUserIds = { nextTether.userIdA, nextTether.userIdB :: number },
-			}
-		end
-		return {
-			nextTether = nextTether,
-			dissolvedNow = false,
-			penaltyUserIds = {},
-		}
 	end
+
 	if clock >= nextTether.expiresAt then
-		local distToBoss = dist(finiteOr(playerA.x, 0), finiteOr(playerA.z, 0), finiteOr(bossX, 0), finiteOr(bossZ, 0))
 		nextTether.resolved = true
-		if distToBoss <= BossGimmickRules.P028_BOSS_MAX_DIST then
-			nextTether.brokenCleanly = true
-			return {
-				nextTether = nextTether,
-				dissolvedNow = true,
-				penaltyUserIds = {},
-			}
-		end
-		nextTether.brokenCleanly = false
+		nextTether.brokenCleanly = #tickPenaltyUserIds == 0
 		return {
 			nextTether = nextTether,
 			dissolvedNow = true,
-			penaltyUserIds = { nextTether.userIdA },
+			penaltyUserIds = {},
+			tickPenaltyUserIds = tickPenaltyUserIds,
 		}
 	end
 	return {
 		nextTether = nextTether,
 		dissolvedNow = false,
 		penaltyUserIds = {},
+		tickPenaltyUserIds = tickPenaltyUserIds,
 	}
 end
 
@@ -1279,6 +1294,7 @@ export type CrossBoomerangStepResult = {
 	hitEvents: { { userId: number, damage: number } },
 	shatteredByCrossOrBoss: boolean,
 	frostPauseSec: number,
+	weakenDurationSec: number,
 }
 
 export type MovingSafeRingState = {
@@ -1302,7 +1318,7 @@ local P022_ORBIT_MIN = 22.0
 local P022_ORBIT_MAX = 42.0
 local P031_SPAWN_OFFSET = 10.0
 local P031_HIT_RADIUS = 3.5
-local P031_SOLO_TRAVEL_REMAINING_SEC = 7.2
+local P031_SOLO_MIN_FLIGHT_SEC = 0.8
 local P061_ORBIT_MIN = 16.0
 local P061_ORBIT_MAX = 26.0
 
@@ -1514,6 +1530,7 @@ function BossGimmickRules.stepCrossBoomerangs(
 	local hitEvents: { { userId: number, damage: number } } = {}
 	local shatteredByCrossOrBoss = false
 	local frostPauseSec = 0
+	local weakenDurationSec = 0
 	local clock = finiteOr(now, 0)
 	local elapsed = if isFiniteNumber(dt) and (dt :: number) > 0 then dt :: number else 0
 	local originX = finiteOr(bossX, 0)
@@ -1545,6 +1562,7 @@ function BossGimmickRules.stepCrossBoomerangs(
 			hitEvents = hitEvents,
 			shatteredByCrossOrBoss = shatteredByCrossOrBoss,
 			frostPauseSec = frostPauseSec,
+			weakenDurationSec = weakenDurationSec,
 		}
 	end
 	for _, source in boomerangs do
@@ -1587,22 +1605,25 @@ function BossGimmickRules.stepCrossBoomerangs(
 						b.destroyed = true
 						shatteredByCrossOrBoss = true
 						frostPauseSec = BossGimmickRules.P031_FROST_PAUSE_SEC
+						weakenDurationSec = BossGimmickRules.P031_WEAKEN_DURATION_SEC
 					end
 				end
 			end
 		end
 	end
 	if soloMode == true then
+		local soloMaxRemaining = BossGimmickRules.P031_DURATION_SEC - P031_SOLO_MIN_FLIGHT_SEC
 		for _, boom in nextBoomerangs do
 			if
 				boom.destroyed ~= true
 				and clock < boom.expiresAt
-				and (boom.expiresAt - clock) <= P031_SOLO_TRAVEL_REMAINING_SEC
+				and (boom.expiresAt - clock) <= soloMaxRemaining
 				and dist(boom.x, boom.z, originX, originZ) <= BossGimmickRules.P031_BOSS_COLLIDE_RADIUS
 			then
 				boom.destroyed = true
 				shatteredByCrossOrBoss = true
 				frostPauseSec = BossGimmickRules.P031_FROST_PAUSE_SEC
+				weakenDurationSec = BossGimmickRules.P031_WEAKEN_DURATION_SEC
 			end
 		end
 	end
@@ -1630,6 +1651,7 @@ function BossGimmickRules.stepCrossBoomerangs(
 		hitEvents = hitEvents,
 		shatteredByCrossOrBoss = shatteredByCrossOrBoss,
 		frostPauseSec = frostPauseSec,
+		weakenDurationSec = weakenDurationSec,
 	}
 end
 

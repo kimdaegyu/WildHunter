@@ -69,8 +69,8 @@ return function(t: any)
 		assert.truthy(dist(land.originX, land.originZ, 0, 0) <= 55 + 1e-9)
 		local hazardSpec = plan.stages[2].spawnsHazardSpec
 		local omega = hazardSpec.angularSpeedRadPerSec
-		assert.truthy(12 * omega < 16)
-		assert.near(plan.stages[2].stage.hitEndServerTime - plan.stages[2].stage.hitStartServerTime, 4.80, 1e-9)
+		assert.near(omega, (2 * math.pi) / 2.40, 1e-6)
+		assert.near(plan.stages[2].stage.hitEndServerTime - plan.stages[2].stage.hitStartServerTime, 2.40, 1e-9)
 
 		local wallPlan = mustPlan("P023", { originX = 0, originZ = 62, dirX = 0, dirZ = 1 })
 		local wallLand = wallPlan.stages[2].stage
@@ -116,8 +116,8 @@ return function(t: any)
 		now = hitStart
 		state = walkWorld
 		local angle = math.rad(32)
-		local radius = 12
-		for _ = 1, 50 do
+		local radius = 6
+		for _ = 1, 25 do
 			local rx, rz = rotate(0, 1, angle)
 			local sample = player(3, land.originX + rx * radius, land.originZ + rz * radius)
 			local nextWorld, hits = BossHazardRules.step(state, now, 0.10, { sample })
@@ -144,8 +144,13 @@ return function(t: any)
 	t.test("P030 pizza Head/Tail stay safe and groggy break is a single 3.0s window", function()
 		local plan = mustPlan("P030")
 		local geo = plan.stages[1].stage.geometry
-		assert.falsy(BossPatternStageRules.isPointInGeometry(0, 0, 0, 1, 0, 18, geo))
-		assert.falsy(BossPatternStageRules.isPointInGeometry(0, 0, 0, 1, 0, -18, geo))
+		assert.equal(geo.sliceCount, 12)
+		assert.equal(geo.radius, 75)
+		-- Left (+90 deg) and Right (-90 deg) slices are safe; front/back are lethal so players must move.
+		assert.falsy(BossPatternStageRules.isPointInGeometry(0, 0, 0, 1, 18, 0, geo))
+		assert.falsy(BossPatternStageRules.isPointInGeometry(0, 0, 0, 1, -18, 0, geo))
+		assert.truthy(BossPatternStageRules.isPointInGeometry(0, 0, 0, 1, 0, 18, geo))
+		assert.truthy(BossPatternStageRules.isPointInGeometry(0, 0, 0, 1, 0, -18, geo))
 		for _, deg in ipairs({ 60, -60, 120, -120 }) do
 			local rad = math.rad(deg)
 			local px = 18 * math.sin(rad)

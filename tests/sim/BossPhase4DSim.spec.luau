@@ -104,18 +104,22 @@ return function(t: any)
 			partyPlan.chainTetherSpawn.userIds,
 			partyPlan.chainTetherSpawn.expiresAt
 		)
-		assert.equal(tether.mode, "PlayerLink")
+		assert.equal(tether.mode, "BossTether")
 		local players = {
 			[1] = { x = 0, z = 0, alive = true },
 			[2] = { x = 28, z = 0, alive = true },
 		}
-		local broken = BossGimmickRules.stepChainTether(tether, 0, 0, players, 1.0)
-		assert.truthy(broken.dissolvedNow)
-		assert.truthy(broken.nextTether.brokenCleanly)
-		assert.equal(#broken.penaltyUserIds, 0)
+		local tickRes = BossGimmickRules.stepChainTether(tether, 0, 0, players, 1.0)
+		assert.falsy(tickRes.dissolvedNow)
+		assert.equal(#tickRes.tickPenaltyUserIds, 1)
+		assert.equal(tickRes.tickPenaltyUserIds[1], 2)
 
-		players[2] = { x = 6, z = 0, alive = false }
-		local death = BossGimmickRules.stepChainTether(tether, 0, 0, players, 1.1)
+		local deadAll = {
+			[1] = { x = 0, z = 0, alive = false },
+			[2] = { x = 6, z = 0, alive = false },
+			[3] = { x = 12, z = 0, alive = false },
+		}
+		local death = BossGimmickRules.stepChainTether(tether, 0, 0, deadAll, 1.1)
 		assert.truthy(death.dissolvedNow)
 		assert.truthy(death.nextTether.brokenCleanly)
 		assert.equal(#death.penaltyUserIds, 0)

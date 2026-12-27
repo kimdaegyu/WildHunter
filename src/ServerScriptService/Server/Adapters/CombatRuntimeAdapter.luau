@@ -77,6 +77,9 @@ export type BossImpactInput = {
 	knockbackDist: number?,
 	launchHeight: number?,
 	downDurationSec: number?,
+	stunDurationSec: number?,
+	bypassIFrame: boolean?,
+	noInterrupt: boolean?,
 	hitstopSec: number?,
 	cameraShakePreset: string?,
 	defenseTag: BossPatternStageRules.DefenseTag?,
@@ -1301,10 +1304,16 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 	end
 	local now = os.clock()
 	local current = ccStateFor(userId)
-	if current.phase == "KnockedDown" or current.phase == "Launched" then
+	local bypassIFrame = input.bypassIFrame == true
+	local noInterrupt = input.noInterrupt == true
+	if not bypassIFrame and not noInterrupt and (current.phase == "KnockedDown" or current.phase == "Launched") then
 		return nil
 	end
 	local hasArmor, armorMult = CombatRuntimeAdapter.getPlayerSuperArmor(userId, now)
+	if bypassIFrame then
+		hasArmor = false
+		armorMult = 1
+	end
 	local rawDamage = if isFiniteNumber(input.rawDamage) and input.rawDamage > 0 then input.rawDamage else 0
 	local impactType: CombatCcRules.ImpactType = "Flinch"
 	local requested = input.impactType
@@ -1314,6 +1323,7 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 		or requested == "Launch"
 		or requested == "Knockdown"
 		or requested == "RoarStun"
+		or requested == "Stun"
 	then
 		impactType = requested :: CombatCcRules.ImpactType
 	end
@@ -1322,14 +1332,23 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 	local iframeSource, dodgeSerial = CombatRuntimeAdapter.resolveIFrameSource(userId, now)
 	local bridge = IdleLoopAdapter.getCombatBridge(userId)
 	local combatant = states[userId] or ensureState(userId, if bridge ~= nil then bridge.weaponType else "Greatsword")
-	local jd = JustDodgeRules.evaluateJustDodge({
-		defenseTag = input.defenseTag or "Unblockable",
-		iframeSource = iframeSource,
-		dodgeSerial = dodgeSerial,
-		lastRewardedDodgeSerial = lastJustDodgeSerialByUser[userId],
-		currentGauge = combatant.combatGauge,
-		gaugeMax = weaponGaugeMax(combatant.weaponType),
-	})
+	local jd = if bypassIFrame
+		then {
+			evaded = false,
+			triggeredJustDodge = false,
+			triggerBlockableVuln = false,
+			gaugeGain = 0,
+			nextGauge = combatant.combatGauge,
+			nextLastRewardedDodgeSerial = lastJustDodgeSerialByUser[userId],
+		}
+		else JustDodgeRules.evaluateJustDodge({
+			defenseTag = input.defenseTag or "Unblockable",
+			iframeSource = iframeSource,
+			dodgeSerial = dodgeSerial,
+			lastRewardedDodgeSerial = lastJustDodgeSerialByUser[userId],
+			currentGauge = combatant.combatGauge,
+			gaugeMax = weaponGaugeMax(combatant.weaponType),
+		})
 	local rewardedGauge: number? = nil
 	if jd.triggeredJustDodge then
 		lastJustDodgeSerialByUser[userId] = jd.nextLastRewardedDodgeSerial
@@ -1339,6 +1358,43 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 			syncBuffAttributes(player, combatant, now)
 		end
 	end
+	if noInterrupt then
+		if jd.evaded then
+			return {
+				appliedDamage = 0,
+				evaded = true,
+				resistedBySuperArmor = false,
+				interruptedAction = false,
+				justDodged = jd.triggeredJustDodge,
+				triggerBlockableVuln = jd.triggerBlockableVuln,
+				nextGauge = rewardedGauge,
+			}
+		end
+		local remote = ccEvent
+		if remote ~= nil and player.Parent == Players then
+			remote:FireClient(player, {
+				phase = "None",
+				impactType = "Flinch",
+				appliedDamage = rawDamage,
+				evaded = false,
+				resistedBySuperArmor = false,
+				interruptedAction = false,
+				hitstopSec = 0,
+				cameraShakePreset = if type(input.cameraShakePreset) == "string"
+					then input.cameraShakePreset
+					else "Light",
+			})
+		end
+		return {
+			appliedDamage = rawDamage,
+			evaded = false,
+			resistedBySuperArmor = false,
+			interruptedAction = false,
+			justDodged = false,
+			triggerBlockableVuln = false,
+			nextGauge = nil,
+		}
+	end
 	local outcome = CombatCcRules.applyImpact(current, {
 		impactType = impactType,
 		rawDamage = rawDamage,
@@ -1346,6 +1402,7 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 		knockbackDist = input.knockbackDist,
 		launchHeight = input.launchHeight,
 		downDurationSec = input.downDurationSec,
+		stunDurationSec = input.stunDurationSec,
 		-- "Jump" waves ignore the roll's i-frames; wake-up and cheat i-frames still evade.
 		targetHasIFrame = jd.evaded,
 		targetHasSuperArmor = hasArmor,
@@ -1378,6 +1435,9 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 			knockbackDist = outcome.state.knockbackDist,
 			launchHeight = outcome.state.launchHeight,
 			downDurationSec = outcome.state.downDurationSec,
+			stunDurationSec = if outcome.state.phase == "Stunned" or outcome.state.phase == "RoarStun"
+				then outcome.state.durationSec
+				else nil,
 			hitstopSec = if isFiniteNumber(input.hitstopSec) then input.hitstopSec else 0,
 			cameraShakePreset = if type(input.cameraShakePreset) == "string" then input.cameraShakePreset else "Medium",
 			justDodged = jd.triggeredJustDodge,

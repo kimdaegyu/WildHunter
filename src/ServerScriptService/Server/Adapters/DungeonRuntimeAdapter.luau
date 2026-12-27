@@ -214,6 +214,7 @@ type FloorVisual = {
 	coverRocks: { any },
 	coverRockModels: { Model },
 	coverRocksExpireAt: number?,
+	pendingCoverRockSpawn: boolean,
 	arenaPillars: { any },
 	arenaPillarModels: { Model },
 	arenaPillarsExpireAt: number?,
@@ -221,6 +222,7 @@ type FloorVisual = {
 	dumbbellModels: { [number]: Model },
 	nextDumbbellId: number,
 	bossWeakenUntil: number,
+	damageReductionAuraPart: Part?,
 	reflectWindowStartAt: number?,
 	reflectWindowEndAt: number?,
 	reflectWindowStartClock: number?,
@@ -244,7 +246,7 @@ type FloorVisual = {
 	activeSafeDome: any,
 	safeDomeModel: Model?,
 	chainTether: any,
-	chainBeamPart: Part?,
+	chainBeamParts: { Part },
 	chainBaseDamage: number,
 	spearBarrier: any,
 	spearModel: Model?,
@@ -255,6 +257,7 @@ type FloorVisual = {
 	braziers: { any },
 	brazierModels: { Model },
 	chillByUser: { [number]: number },
+	chillDebuffRemainingByUser: { [number]: number },
 	frostPauseUntil: number?,
 	frostBaseDamage: number,
 	freezeIceBlocks: { { part: Part, expiresAt: number } },
@@ -280,6 +283,19 @@ type FloorVisual = {
 		}
 	},
 	lastApproachStepAt: number,
+	leapArcStartAt: number?,
+	leapArcEndAt: number?,
+	leapStartX: number,
+	leapStartZ: number,
+	leapTargetX: number,
+	leapTargetZ: number,
+	leapPeakHeight: number,
+	dashStartAt: number?,
+	dashEndAt: number?,
+	dashStartX: number,
+	dashStartZ: number,
+	dashEndX: number,
+	dashEndZ: number,
 	hazardWorld: any,
 	-- Client packet and impact data per hazardId, kept while the hazard is alive.
 	liveHazards: { [number]: any },
@@ -595,39 +611,6 @@ local function makePart(
 	part.BottomSurface = Enum.SurfaceType.Smooth
 	part.Parent = parent
 	return part
-end
-
-local function attachBossBillboard(parent: Instance, nameKey: string): BillboardGui
-	local gui = Instance.new("BillboardGui")
-	gui.Name = "BossNameplate"
-	gui.Size = UDim2.fromScale(10, 2.2)
-	gui.MaxDistance = 120
-	gui.LightInfluence = 0
-	gui.AlwaysOnTop = false
-	if parent:IsA("Attachment") or parent:IsA("BasePart") then
-		gui.Adornee = parent
-	end
-
-	local label = Instance.new("TextLabel")
-	label.Name = "Label"
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.GothamBlack
-	label.TextScaled = true
-	label.TextColor3 = Color3.fromRGB(248, 250, 252)
-	label.TextStrokeTransparency = 0.35
-	label.Text = Localization.getText(nameKey)
-	label.AutoLocalize = false
-	label:SetAttribute("LocKey", nameKey)
-	label.Parent = gui
-
-	local constraint = Instance.new("UITextSizeConstraint")
-	constraint.MaxTextSize = 36
-	constraint.MinTextSize = 20
-	constraint.Parent = label
-
-	gui.Parent = parent
-	return gui
 end
 
 local function ensureAttachment(parent: BasePart, name: string, position: Vector3): Attachment
@@ -1045,9 +1028,9 @@ local function buildWhiteboxBoss(
 	end
 
 	ensureAttachment(root, "VFX_Origin", Vector3.new(0, 1.2, -1.4))
-	local overhead = ensureAttachment(root, "UI_Overhead", Vector3.new(0, 5.4, 0))
+	ensureAttachment(root, "UI_Overhead", Vector3.new(0, 5.4, 0))
 	addHumanoid(model)
-	visual.nameGui = attachBossBillboard(overhead, monster.nameKey)
+	visual.nameGui = nil
 	visual.bossRoot = root
 	visual.bossModel = model
 	visual.whiteboxBoss = true
@@ -1055,6 +1038,8 @@ local function buildWhiteboxBoss(
 	snapBossRenderState(visual)
 	model:SetAttribute("BossCoreRadius", BossPoseRules.computeBossCoreRadius(nil))
 	model:SetAttribute("IsBoss", true)
+	model:SetAttribute("BossInstanceId", visual.model:GetAttribute("EncounterId"))
+	game:GetService("CollectionService"):AddTag(model, "BossArenaModel")
 	model.Parent = visual.model
 	return model
 end
@@ -1401,7 +1386,7 @@ local function adoptPrefab(
 	else
 		ensureAnimationController(model)
 	end
-	visual.nameGui = attachBossBillboard(overhead, monster.nameKey)
+	visual.nameGui = nil
 	visual.bossRoot = root
 	visual.bossModel = model
 	placeBoss(model, root, visual.layout, visual.bossRootY)
@@ -1414,6 +1399,8 @@ local function adoptPrefab(
 		end
 	end
 	model:SetAttribute("BossCoreRadius", BossPoseRules.computeBossCoreRadius(footOffset, measureTorsoHalfExtent(model)))
+	model:SetAttribute("BossInstanceId", visual.model:GetAttribute("EncounterId"))
+	game:GetService("CollectionService"):AddTag(model, "BossArenaModel")
 	model:SetAttribute("IsBoss", true)
 	model.Parent = visual.model
 	return model
@@ -2389,6 +2376,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		coverRocks = {},
 		coverRockModels = {},
 		coverRocksExpireAt = nil,
+		pendingCoverRockSpawn = false,
 		arenaPillars = {},
 		arenaPillarModels = {},
 		arenaPillarsExpireAt = nil,
@@ -2396,6 +2384,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		dumbbellModels = {},
 		nextDumbbellId = 0,
 		bossWeakenUntil = 0,
+		damageReductionAuraPart = nil,
 		reflectWindowStartAt = nil,
 		reflectWindowEndAt = nil,
 		reflectWindowStartClock = nil,
@@ -2419,7 +2408,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		activeSafeDome = nil,
 		safeDomeModel = nil,
 		chainTether = nil,
-		chainBeamPart = nil,
+		chainBeamParts = {},
 		chainBaseDamage = 0,
 		spearBarrier = nil,
 		spearModel = nil,
@@ -2430,6 +2419,7 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		braziers = {},
 		brazierModels = {},
 		chillByUser = {},
+		chillDebuffRemainingByUser = {},
 		frostPauseUntil = nil,
 		frostBaseDamage = 0,
 		freezeIceBlocks = {},
@@ -2444,6 +2434,19 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		movingSafeRingModel = nil,
 		p061Clones = {},
 		lastApproachStepAt = 0,
+		leapArcStartAt = nil,
+		leapArcEndAt = nil,
+		leapStartX = 0,
+		leapStartZ = 0,
+		leapTargetX = 0,
+		leapTargetZ = 0,
+		leapPeakHeight = 0,
+		dashStartAt = nil,
+		dashEndAt = nil,
+		dashStartX = 0,
+		dashStartZ = 0,
+		dashEndX = 0,
+		dashEndZ = 0,
 		hazardWorld = Present.hazardRules.createWorld(0),
 		liveHazards = {},
 		hazardViewers = {},
@@ -3264,24 +3267,14 @@ function Present.spawnStonePrison(
 	if weakPart ~= nil then
 		local gui = Instance.new("BillboardGui")
 		gui.Name = "PrisonWeakWallHud"
-		gui.Size = UDim2.fromScale(7.5, 2.6)
+		gui.Size = UDim2.fromScale(7.5, 1.4)
 		gui.StudsOffset = Vector3.new(0, 5.4, 0)
 		gui.AlwaysOnTop = true
 		gui.MaxDistance = 180
 		gui.Parent = weakPart
-		local label = Instance.new("TextLabel")
-		label.BackgroundTransparency = 1
-		label.Size = UDim2.fromScale(1, 0.58)
-		label.Font = Enum.Font.GothamBlack
-		label.Text = Localization.getText(LocalizationKeys.Boss_Gimmick_PrisonWeakWall)
-		label.TextScaled = true
-		label.TextColor3 = Color3.fromRGB(103, 232, 249)
-		label.TextStrokeColor3 = Color3.fromRGB(8, 51, 68)
-		label.TextStrokeTransparency = 0.1
-		label.Parent = gui
 		local barBg = Instance.new("Frame")
-		barBg.Position = UDim2.fromScale(0.1, 0.65)
-		barBg.Size = UDim2.fromScale(0.8, 0.28)
+		barBg.Position = UDim2.fromScale(0.1, 0.25)
+		barBg.Size = UDim2.fromScale(0.8, 0.5)
 		barBg.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
 		barBg.BorderSizePixel = 0
 		barBg.Parent = gui
@@ -3344,6 +3337,88 @@ function Present.stepStonePrisons(
 	end
 end
 
+local bossConstCache: { [string]: number }? = nil
+
+local function readBossConstNumber(key: string, fallback: number): number
+	if bossConstCache == nil then
+		local cache: { [string]: number } = {}
+		for _, row in TableData.rows("ConstDataSheet") do
+			local k = row.Key
+			local v = tonumber(row.Value)
+			if type(k) == "string" and v ~= nil and v == v then
+				cache[k] = v
+			end
+		end
+		bossConstCache = cache
+	end
+	local cached = (bossConstCache :: { [string]: number })[key]
+	if cached ~= nil then
+		return cached
+	end
+	return fallback
+end
+
+local function destroyNamedChild(parent: Instance?, name: string)
+	if parent == nil then
+		return
+	end
+	local child = parent:FindFirstChild(name)
+	if child ~= nil then
+		child:Destroy()
+	end
+end
+
+function Present.clearDamageReductionAura(visual: FloorVisual)
+	if visual.damageReductionAuraPart ~= nil then
+		if visual.damageReductionAuraPart.Parent ~= nil then
+			visual.damageReductionAuraPart:Destroy()
+		end
+		visual.damageReductionAuraPart = nil
+	end
+	if visual.bossModel ~= nil then
+		destroyNamedChild(visual.bossModel, "BossDamageReductionAura")
+		destroyNamedChild(visual.bossModel, "BossDamageReductionHighlight")
+		visual.bossModel:SetAttribute("BossDamageReduction", 0)
+	end
+	destroyNamedChild(visual.model, "BossDamageReductionAura")
+end
+
+function Present.ensureDamageReductionAura(visual: FloorVisual, ratio: number)
+	if visual.damageReductionAuraPart ~= nil then
+		if visual.damageReductionAuraPart.Parent ~= nil then
+			visual.damageReductionAuraPart:Destroy()
+		end
+		visual.damageReductionAuraPart = nil
+	end
+	destroyNamedChild(visual.model, "BossDamageReductionAura")
+	if visual.bossModel == nil then
+		return
+	end
+	visual.bossModel:SetAttribute("BossDamageReduction", ratio)
+	destroyNamedChild(visual.bossModel, "BossDamageReductionAura")
+	local highlight = visual.bossModel:FindFirstChild("BossDamageReductionHighlight")
+	if highlight == nil or not highlight:IsA("Highlight") then
+		if highlight ~= nil then
+			highlight:Destroy()
+		end
+		highlight = Instance.new("Highlight")
+		highlight.Name = "BossDamageReductionHighlight"
+		highlight.Parent = visual.bossModel
+	end
+	local typed = highlight :: Highlight
+	typed.Adornee = visual.bossModel
+	typed.DepthMode = Enum.HighlightDepthMode.Occluded
+	typed.FillTransparency = 0.82
+	typed.OutlineTransparency = 0.0
+	if ratio >= 0.8 then
+		typed.FillColor = Color3.fromRGB(250, 204, 21)
+		typed.OutlineColor = Color3.fromRGB(254, 240, 138)
+	else
+		typed.FillColor = Color3.fromRGB(56, 189, 248)
+		typed.OutlineColor = Color3.fromRGB(186, 230, 253)
+	end
+end
+
 function Present.clearReflectShield(visual: FloorVisual)
 	if visual.reflectShieldPart ~= nil then
 		if visual.reflectShieldPart.Parent ~= nil then
@@ -3351,27 +3426,43 @@ function Present.clearReflectShield(visual: FloorVisual)
 		end
 		visual.reflectShieldPart = nil
 	end
+	if visual.bossModel ~= nil then
+		destroyNamedChild(visual.bossModel, "BossReflectShield")
+		destroyNamedChild(visual.bossModel, "BossReflectHighlight")
+		visual.bossModel:SetAttribute("BossReflectActive", false)
+	end
+	destroyNamedChild(visual.model, "BossReflectShield")
 end
 
 function Present.ensureReflectShield(visual: FloorVisual)
-	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
-	local part = visual.reflectShieldPart
-	if part == nil or part.Parent == nil then
-		part = makePart(
-			"BossReflectShield",
-			Vector3.new(20, 20, 20),
-			CFrame.new(visual.bossX, floorY + 9.0, visual.bossZ),
-			Color3.fromRGB(248, 250, 252),
-			visual.model,
-			false
-		)
-		part.Shape = Enum.PartType.Ball
-		part.Material = Enum.Material.ForceField
-		part.Transparency = 0.28
-		visual.reflectShieldPart = part
-	else
-		part.CFrame = CFrame.new(visual.bossX, floorY + 9.0, visual.bossZ)
+	if visual.reflectShieldPart ~= nil then
+		if visual.reflectShieldPart.Parent ~= nil then
+			visual.reflectShieldPart:Destroy()
+		end
+		visual.reflectShieldPart = nil
 	end
+	destroyNamedChild(visual.model, "BossReflectShield")
+	if visual.bossModel == nil then
+		return
+	end
+	visual.bossModel:SetAttribute("BossReflectActive", true)
+	destroyNamedChild(visual.bossModel, "BossReflectShield")
+	local highlight = visual.bossModel:FindFirstChild("BossReflectHighlight")
+	if highlight == nil or not highlight:IsA("Highlight") then
+		if highlight ~= nil then
+			highlight:Destroy()
+		end
+		highlight = Instance.new("Highlight")
+		highlight.Name = "BossReflectHighlight"
+		highlight.Parent = visual.bossModel
+	end
+	local typed = highlight :: Highlight
+	typed.Adornee = visual.bossModel
+	typed.DepthMode = Enum.HighlightDepthMode.Occluded
+	typed.FillColor = Color3.fromRGB(224, 242, 254)
+	typed.FillTransparency = 0.72
+	typed.OutlineColor = Color3.fromRGB(255, 255, 255)
+	typed.OutlineTransparency = 0.0
 end
 
 function Present.clearBossClone(visual: FloorVisual)
@@ -3393,15 +3484,13 @@ function Present.buildBossCloneModel(
 	z: number,
 	dirX: number,
 	dirZ: number,
-	labelText: string,
 	fillColor: Color3,
-	outlineColor: Color3
+	outlineColor: Color3,
+	dashOpts: { startAt: number?, endAt: number?, length: number?, trailWidthScale: number? }?
 ): (Model, number)
 	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
 	local model: Model? = nil
 	local pivotY = floorY + 5.0
-	local hudAdornee: BasePart? = nil
-	local hudOffsetY = 5.0
 	local sourceBoss = visual.bossModel
 	if sourceBoss ~= nil and sourceBoss.Parent ~= nil then
 		local prevArchivable = sourceBoss.Archivable
@@ -3436,7 +3525,6 @@ function Present.buildBossCloneModel(
 			if cloneRoot ~= nil then
 				cloned.PrimaryPart = cloneRoot
 				cloneRoot.Anchored = true
-				hudAdornee = cloneRoot
 			end
 			for _, desc in cloned:GetDescendants() do
 				if desc:IsA("BasePart") and desc ~= cloneRoot then
@@ -3457,7 +3545,6 @@ function Present.buildBossCloneModel(
 			highlight.Adornee = cloned
 			highlight.Parent = cloned
 			pivotY = visual.bossRootY
-			hudOffsetY = 11.5
 			local lookCf = CFrame.lookAt(Vector3.new(x, pivotY, z), Vector3.new(x + dirX, pivotY, z + dirZ))
 			cloned:PivotTo(lookCf)
 			model = cloned
@@ -3471,8 +3558,6 @@ function Present.buildBossCloneModel(
 		torso.Material = Enum.Material.Neon
 		torso.Transparency = 0.20
 		fallback.PrimaryPart = torso
-		hudAdornee = torso
-		hudOffsetY = 7.0
 		model = fallback
 	end
 	local aura = makePart(
@@ -3486,35 +3571,21 @@ function Present.buildBossCloneModel(
 	aura.Shape = Enum.PartType.Cylinder
 	aura.Material = Enum.Material.Neon
 	aura.Transparency = 0.35
-	if hudAdornee ~= nil then
-		local gui = Instance.new("BillboardGui")
-		gui.Name = "BossCloneHud"
-		gui.Size = UDim2.fromScale(8.5, 2.3)
-		gui.StudsOffset = Vector3.new(0, hudOffsetY, 0)
-		gui.AlwaysOnTop = true
-		gui.MaxDistance = 220
-		gui.Parent = hudAdornee
-		local label = Instance.new("TextLabel")
-		label.BackgroundTransparency = 1
-		label.Size = UDim2.fromScale(1, 1)
-		label.Font = Enum.Font.GothamBlack
-		label.Text = labelText
-		label.TextScaled = true
-		label.TextColor3 = outlineColor
-		label.TextStrokeColor3 = Color3.fromRGB(88, 28, 135)
-		label.TextStrokeTransparency = 0.05
-		label.Parent = gui
-	end
 	local cloneModel = model :: Model
 	local trailHost = cloneModel.PrimaryPart
+	local trailScale = if dashOpts ~= nil
+			and type(dashOpts.trailWidthScale) == "number"
+			and dashOpts.trailWidthScale > 0
+		then dashOpts.trailWidthScale
+		else 1
 	if trailHost ~= nil then
 		local topAtt = Instance.new("Attachment")
 		topAtt.Name = "CloneTrailTop"
-		topAtt.Position = Vector3.new(0, 3.5, 0)
+		topAtt.Position = Vector3.new(0, 3.5 * trailScale, 0)
 		topAtt.Parent = trailHost
 		local botAtt = Instance.new("Attachment")
 		botAtt.Name = "CloneTrailBot"
-		botAtt.Position = Vector3.new(0, -2.5, 0)
+		botAtt.Position = Vector3.new(0, -2.5 * trailScale, 0)
 		botAtt.Parent = trailHost
 		local trail = Instance.new("Trail")
 		trail.Name = "CloneDashTrail"
@@ -3525,6 +3596,7 @@ function Present.buildBossCloneModel(
 		trail.MinLength = 0.2
 		trail.LightEmission = 1
 		trail.FaceCamera = true
+		trail.WidthScale = NumberSequence.new(trailScale)
 		trail.Color = ColorSequence.new(fillColor, outlineColor)
 		trail.Transparency = NumberSequence.new({
 			NumberSequenceKeypoint.new(0, 0.15),
@@ -3532,13 +3604,20 @@ function Present.buildBossCloneModel(
 		})
 		trail.Parent = trailHost
 	end
+	local dashLength = if dashOpts ~= nil and type(dashOpts.length) == "number" then dashOpts.length else 44
 	cloneModel:SetAttribute("CloneStartX", x)
 	cloneModel:SetAttribute("CloneStartZ", z)
 	cloneModel:SetAttribute("CloneDirX", dirX)
 	cloneModel:SetAttribute("CloneDirZ", dirZ)
 	cloneModel:SetAttribute("ClonePivotY", pivotY)
-	cloneModel:SetAttribute("CloneDashLength", 44)
+	cloneModel:SetAttribute("CloneDashLength", dashLength)
 	cloneModel:SetAttribute("CloneSpawnAt", Workspace:GetServerTimeNow())
+	if dashOpts ~= nil and dashOpts.startAt ~= nil then
+		cloneModel:SetAttribute("CloneDashStartAt", dashOpts.startAt)
+	end
+	if dashOpts ~= nil and dashOpts.endAt ~= nil then
+		cloneModel:SetAttribute("CloneDashEndAt", dashOpts.endAt)
+	end
 	game:GetService("CollectionService"):AddTag(cloneModel, "BossAnimatedClone")
 	cloneModel.Parent = visual.model
 	return cloneModel, pivotY
@@ -3556,6 +3635,7 @@ function Present.spawnBossClone(
 	dashLength: number?
 )
 	Present.clearBossClone(visual)
+	local length = dashLength or 58
 	local model, pivotY = Present.buildBossCloneModel(
 		visual,
 		"BossShadowClone",
@@ -3563,18 +3643,14 @@ function Present.spawnBossClone(
 		z,
 		dirX,
 		dirZ,
-		Localization.getText(LocalizationKeys.Boss_Gimmick_BossClone),
 		Color3.fromRGB(244, 63, 94),
-		Color3.fromRGB(254, 205, 211)
+		Color3.fromRGB(254, 205, 211),
+		{
+			startAt = dashStartAt,
+			endAt = dashEndAt,
+			length = length,
+		}
 	)
-	local length = dashLength or 58
-	model:SetAttribute("CloneDashLength", length)
-	if dashStartAt ~= nil then
-		model:SetAttribute("CloneDashStartAt", dashStartAt)
-	end
-	if dashEndAt ~= nil then
-		model:SetAttribute("CloneDashEndAt", dashEndAt)
-	end
 	visual.cloneModel = model
 	visual.clonePivotY = pivotY
 	visual.cloneStartX = x
@@ -3632,24 +3708,6 @@ function Present.spawnSafeDome(
 	pad.Transparency = 0.45
 	model.PrimaryPart = pad
 
-	local gui = Instance.new("BillboardGui")
-	gui.Name = "SafeDomeHud"
-	gui.Size = UDim2.fromScale(9.0, 2.4)
-	gui.StudsOffset = Vector3.new(0, 8.0, 0)
-	gui.AlwaysOnTop = true
-	gui.MaxDistance = 220
-	gui.Parent = pad
-	local label = Instance.new("TextLabel")
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.GothamBlack
-	label.Text = Localization.getText(LocalizationKeys.Boss_Gimmick_SafeDome)
-	label.TextScaled = true
-	label.TextColor3 = Color3.fromRGB(165, 243, 252)
-	label.TextStrokeColor3 = Color3.fromRGB(8, 51, 68)
-	label.TextStrokeTransparency = 0.05
-	label.Parent = gui
-
 	model.Parent = visual.model
 	visual.safeDomeModel = model
 	visual.activeSafeDome = dome
@@ -3666,12 +3724,12 @@ function Present.spawnSafeDome(
 end
 
 function Present.clearChainTether(visual: FloorVisual)
-	if visual.chainBeamPart ~= nil then
-		if visual.chainBeamPart.Parent ~= nil then
-			visual.chainBeamPart:Destroy()
+	for _, beam in visual.chainBeamParts do
+		if beam.Parent ~= nil then
+			beam:Destroy()
 		end
-		visual.chainBeamPart = nil
 	end
+	table.clear(visual.chainBeamParts)
 	visual.chainTether = nil
 end
 
@@ -3685,24 +3743,31 @@ function Present.spawnChainTether(
 	Present.clearChainTether(visual)
 	local tether = Present.gimmickRules.createChainTether(castId, spawn.userIds, spawn.expiresAt)
 	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
-	local beam = makePart(
-		"BossChainTetherBeam",
-		Vector3.new(0.85, 0.85, 4.0),
-		CFrame.new(visual.bossX, floorY + 3.0, visual.bossZ),
-		Color3.fromRGB(249, 115, 22),
-		visual.model,
-		false
-	)
-	beam.Material = Enum.Material.Neon
-	beam:SetAttribute("ChainMode", tether.mode)
-	beam:SetAttribute("ChainUserA", tether.userIdA)
-	beam:SetAttribute("ChainUserB", tether.userIdB or 0)
-	beam:SetAttribute("ChainFloorY", floorY + 3.0)
-	beam:SetAttribute("ChainBossX", visual.bossX)
-	beam:SetAttribute("ChainBossZ", visual.bossZ)
-	game:GetService("CollectionService"):AddTag(beam, "BossChainTether")
+	local trackedIds = if type(tether.userIds) == "table" and #tether.userIds > 0
+		then tether.userIds
+		else { tether.userIdA }
+	for _, uid in trackedIds do
+		if uid ~= 0 then
+			local beam = makePart(
+				"BossChainTetherBeam",
+				Vector3.new(0.85, 0.85, 4.0),
+				CFrame.new(visual.bossX, floorY + 3.0, visual.bossZ),
+				Color3.fromRGB(249, 115, 22),
+				visual.model,
+				false
+			)
+			beam.Material = Enum.Material.Neon
+			beam:SetAttribute("ChainMode", "BossTether")
+			beam:SetAttribute("ChainUserA", uid)
+			beam:SetAttribute("ChainUserB", 0)
+			beam:SetAttribute("ChainFloorY", floorY + 3.0)
+			beam:SetAttribute("ChainBossX", visual.bossX)
+			beam:SetAttribute("ChainBossZ", visual.bossZ)
+			game:GetService("CollectionService"):AddTag(beam, "BossChainTether")
+			table.insert(visual.chainBeamParts, beam)
+		end
+	end
 	visual.chainTether = tether
-	visual.chainBeamPart = beam
 	visual.chainBaseDamage = baseDamage
 	Present.sendPacket(visual, {
 		kind = "ChainSpawn",
@@ -3710,7 +3775,7 @@ function Present.spawnChainTether(
 		castId = castId,
 		stageId = 0,
 		seq = 1,
-		mode = tether.mode,
+		mode = "BossTether",
 		originX = visual.bossX,
 		originZ = visual.bossZ,
 		floorY = floorY,
@@ -3831,25 +3896,14 @@ function Present.spawnSpearBarrier(
 
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "WhiteSpearHud"
-	gui.Size = UDim2.fromScale(9.5, 2.8)
+	gui.Size = UDim2.fromScale(9.5, 1.4)
 	gui.StudsOffset = Vector3.new(0, 9.5, 0)
 	gui.AlwaysOnTop = true
 	gui.MaxDistance = 220
 	gui.Parent = shaft
-	local label = Instance.new("TextLabel")
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 0.58)
-	label.Font = Enum.Font.GothamBlack
-	label.Text =
-		string.format("%s (0/%d)", Localization.getText(LocalizationKeys.Boss_Gimmick_WhiteSpear), barrier.hitsRequired)
-	label.TextScaled = true
-	label.TextColor3 = Color3.fromRGB(248, 250, 252)
-	label.TextStrokeColor3 = Color3.fromRGB(15, 23, 42)
-	label.TextStrokeTransparency = 0.05
-	label.Parent = gui
 	local barBg = Instance.new("Frame")
-	barBg.Position = UDim2.fromScale(0.1, 0.65)
-	barBg.Size = UDim2.fromScale(0.8, 0.28)
+	barBg.Position = UDim2.fromScale(0.1, 0.25)
+	barBg.Size = UDim2.fromScale(0.8, 0.5)
 	barBg.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
 	barBg.BorderSizePixel = 0
 	barBg.Parent = gui
@@ -3865,7 +3919,7 @@ function Present.spawnSpearBarrier(
 	visual.spearBarrier = barrier
 	visual.spearModel = model
 	visual.spearFillFrame = fill
-	visual.spearLabel = label
+	visual.spearLabel = nil
 	Present.sendPacket(visual, {
 		kind = "SpearSpawn",
 		resetSeq = runtime.bossResetSeq,
@@ -3906,31 +3960,35 @@ function Present.stepPhase4D(
 		local res =
 			Present.gimmickRules.stepChainTether(visual.chainTether, visual.bossX, visual.bossZ, playersById, now)
 		visual.chainTether = res.nextTether
-		if visual.chainBeamPart ~= nil and visual.chainBeamPart.Parent ~= nil and not res.nextTether.resolved then
-			-- 60 FPS beam positioning runs on clients via BossChainTether attributes; only sync boss coords if needed.
-			if res.nextTether.mode == "BossTether" then
-				visual.chainBeamPart:SetAttribute("ChainBossX", visual.bossX)
-				visual.chainBeamPart:SetAttribute("ChainBossZ", visual.bossZ)
+		if not res.nextTether.resolved then
+			for _, beam in visual.chainBeamParts do
+				if beam.Parent ~= nil then
+					beam:SetAttribute("ChainBossX", visual.bossX)
+					beam:SetAttribute("ChainBossZ", visual.bossZ)
+				end
+			end
+		end
+		for _, userId in res.tickPenaltyUserIds do
+			local body = bodies[userId]
+			if body ~= nil then
+				Present.applyPhase2Hit(visual, runtime, body.player, body.root, body.humanoid, {
+					damage = 0,
+					damageMode = "MaxHpRatio",
+					damageRatio = Present.gimmickRules.P028_TICK_MAX_HP_RATIO,
+					impactType = "Flinch",
+					knockbackDist = 0,
+					downDurationSec = 0,
+					noInterrupt = true,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					dirX = 0,
+					dirZ = 1,
+					hitstopSec = 0,
+					cameraShakePreset = "Light",
+				}, "Gimmick")
 			end
 		end
 		if res.dissolvedNow then
-			for _, userId in res.penaltyUserIds do
-				local body = bodies[userId]
-				if body ~= nil then
-					Present.applyPhase2Hit(visual, runtime, body.player, body.root, body.humanoid, {
-						damage = visual.chainBaseDamage * 1.45,
-						impactType = "Knockback",
-						knockbackDist = 12,
-						downDurationSec = 0,
-						originX = visual.bossX,
-						originZ = visual.bossZ,
-						dirX = 0,
-						dirZ = 1,
-						hitstopSec = 0.05,
-						cameraShakePreset = "Medium",
-					}, "Gimmick")
-				end
-			end
 			Present.clearChainTether(visual)
 		end
 	end
@@ -3946,6 +4004,9 @@ function Present.clearFrostAttributesForUsers(chillByUser: { [number]: number })
 			if player:GetAttribute("BossFrostState") ~= nil then
 				player:SetAttribute("BossFrostState", nil)
 			end
+			if player:GetAttribute("BossChillDebuff") ~= nil then
+				player:SetAttribute("BossChillDebuff", nil)
+			end
 		end
 	end
 end
@@ -3959,7 +4020,9 @@ function Present.clearBraziers(visual: FloorVisual)
 	table.clear(visual.brazierModels)
 	table.clear(visual.braziers)
 	Present.clearFrostAttributesForUsers(visual.chillByUser)
+	Present.clearFrostAttributesForUsers(visual.chillDebuffRemainingByUser)
 	table.clear(visual.chillByUser)
+	table.clear(visual.chillDebuffRemainingByUser)
 	visual.frostPauseUntil = nil
 	for _, entry in visual.freezeIceBlocks do
 		if entry.part.Parent ~= nil then
@@ -4021,24 +4084,6 @@ function Present.spawnBraziers(
 		ring.Material = Enum.Material.Neon
 		ring.Transparency = 0.65
 		model.PrimaryPart = pedestal
-
-		local gui = Instance.new("BillboardGui")
-		gui.Name = "BrazierHud"
-		gui.Size = UDim2.fromScale(7.5, 2.0)
-		gui.StudsOffset = Vector3.new(0, 6.2, 0)
-		gui.AlwaysOnTop = true
-		gui.MaxDistance = 200
-		gui.Parent = pedestal
-		local label = Instance.new("TextLabel")
-		label.BackgroundTransparency = 1
-		label.Size = UDim2.fromScale(1, 1)
-		label.Font = Enum.Font.GothamBlack
-		label.Text = Localization.getText(LocalizationKeys.Boss_Gimmick_WarmthBrazier)
-		label.TextScaled = true
-		label.TextColor3 = Color3.fromRGB(254, 215, 170)
-		label.TextStrokeColor3 = Color3.fromRGB(67, 20, 7)
-		label.TextStrokeTransparency = 0.05
-		label.Parent = gui
 
 		model.Parent = visual.model
 		table.insert(visual.brazierModels, model)
@@ -4196,7 +4241,8 @@ function Present.spawnMovingSafeRing(
 	castId: number,
 	ring: any,
 	cloneCount: number,
-	now: number
+	now: number,
+	planStages: { any }?
 )
 	Present.clearMovingSafeRing(visual)
 	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
@@ -4227,24 +4273,6 @@ function Present.spawnMovingSafeRing(
 	beacon.Transparency = 0.30
 	model.PrimaryPart = pad
 
-	local gui = Instance.new("BillboardGui")
-	gui.Name = "MovingSafeHud"
-	gui.Size = UDim2.fromScale(9.0, 2.2)
-	gui.StudsOffset = Vector3.new(0, 8.5, 0)
-	gui.AlwaysOnTop = true
-	gui.MaxDistance = 220
-	gui.Parent = pad
-	local label = Instance.new("TextLabel")
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.GothamBlack
-	label.Text = Localization.getText(LocalizationKeys.Boss_Gimmick_MovingSafeRing)
-	label.TextScaled = true
-	label.TextColor3 = Color3.fromRGB(165, 243, 252)
-	label.TextStrokeColor3 = Color3.fromRGB(8, 51, 68)
-	label.TextStrokeTransparency = 0.05
-	label.Parent = gui
-
 	model:SetAttribute("RingCenterX", ring.centerX)
 	model:SetAttribute("RingCenterZ", ring.centerZ)
 	model:SetAttribute("RingOrbitR", ring.orbitRadius)
@@ -4268,7 +4296,9 @@ function Present.spawnMovingSafeRing(
 		local dz = center.z - cz
 		local dLen = math.max(1e-3, math.sqrt(dx * dx + dz * dz))
 		local ndx, ndz = dx / dLen, dz / dLen
-		local labelText = Localization.getText(LocalizationKeys.Boss_Gimmick_BossCloneIndexed, nil, { index = i })
+		local stageBp = if type(planStages) == "table" then planStages[i] else nil
+		local preDashStart = if stageBp ~= nil then stageBp.stage.hitStartServerTime - 0.10 else nil
+		local preDashEnd = if preDashStart ~= nil then preDashStart + 0.55 else nil
 		local cloneModel, pivotY = Present.buildBossCloneModel(
 			visual,
 			"BossP061Clone_" .. tostring(i),
@@ -4276,9 +4306,14 @@ function Present.spawnMovingSafeRing(
 			cz,
 			ndx,
 			ndz,
-			labelText,
 			Color3.fromRGB(192, 132, 252),
-			Color3.fromRGB(244, 114, 182)
+			Color3.fromRGB(244, 114, 182),
+			{
+				startAt = preDashStart,
+				endAt = preDashEnd,
+				length = 44,
+				trailWidthScale = 1.5,
+			}
 		)
 		table.insert(visual.p061Clones, {
 			model = cloneModel,
@@ -4287,8 +4322,8 @@ function Present.spawnMovingSafeRing(
 			dirX = ndx,
 			dirZ = ndz,
 			pivotY = pivotY,
-			dashStartAt = nil,
-			dashEndAt = nil,
+			dashStartAt = preDashStart,
+			dashEndAt = preDashEnd,
 		})
 	end
 
@@ -4381,17 +4416,6 @@ function Present.stepPhase5(
 			for _, userId in frost.frozenUserIds do
 				local body = bodies[userId]
 				if body ~= nil then
-					local ice = makePart(
-						"BossFreezeIceBlock",
-						Vector3.new(5.2, 6.8, 5.2),
-						CFrame.new(body.root.Position.X, floorY + 3.4, body.root.Position.Z),
-						Color3.fromRGB(125, 211, 252),
-						visual.model,
-						false
-					)
-					ice.Material = Enum.Material.Ice
-					ice.Transparency = 0.32
-					table.insert(visual.freezeIceBlocks, { part = ice, expiresAt = now + 1.25 })
 					Present.sendPacket(visual, {
 						kind = "PlayerFrozen",
 						resetSeq = runtime.bossResetSeq,
@@ -4402,6 +4426,8 @@ function Present.stepPhase5(
 						originZ = body.root.Position.Z,
 						floorY = floorY,
 					}, userId)
+					visual.chillDebuffRemainingByUser[userId] = Present.gimmickRules.P022_CHILL_DEBUFF_DURATION_SEC
+					body.player:SetAttribute("BossChillDebuff", true)
 					Present.applyPhase2Hit(visual, runtime, body.player, body.root, body.humanoid, {
 						damage = math.max(10, visual.frostBaseDamage * 0.85),
 						impactType = "Knockdown",
@@ -4414,6 +4440,42 @@ function Present.stepPhase5(
 						hitstopSec = 0.05,
 						cameraShakePreset = "Medium",
 					}, "Gimmick")
+				end
+			end
+		end
+		-- Step 10s Chill debuff (30% move & attack speed; decays 3x faster inside a lit Warmth Brazier).
+		for userId, remain in pairs(visual.chillDebuffRemainingByUser) do
+			local body = bodies[userId]
+			if body == nil or body.humanoid.Health <= 0 then
+				visual.chillDebuffRemainingByUser[userId] = nil
+				local p = Players:GetPlayerByUserId(userId)
+				if p ~= nil and p:GetAttribute("BossChillDebuff") ~= nil then
+					p:SetAttribute("BossChillDebuff", nil)
+				end
+			else
+				local inWarmth = false
+				for _, b in visual.braziers do
+					if b.lit == true then
+						local bdx = body.root.Position.X - b.x
+						local bdz = body.root.Position.Z - b.z
+						if math.sqrt(bdx * bdx + bdz * bdz) <= (b.radius or 12.0) then
+							inWarmth = true
+							break
+						end
+					end
+				end
+				local decayMult = if inWarmth then Present.gimmickRules.P022_CHILL_WARM_DECAY_MULT else 1.0
+				local nextRemain = remain - dt * decayMult
+				if nextRemain <= 0 then
+					visual.chillDebuffRemainingByUser[userId] = nil
+					if body.player:GetAttribute("BossChillDebuff") ~= nil then
+						body.player:SetAttribute("BossChillDebuff", nil)
+					end
+				else
+					visual.chillDebuffRemainingByUser[userId] = nextRemain
+					if body.player:GetAttribute("BossChillDebuff") ~= true then
+						body.player:SetAttribute("BossChillDebuff", true)
+					end
 				end
 			end
 		end
@@ -4477,6 +4539,11 @@ function Present.stepPhase5(
 		end
 		if res.shatteredByCrossOrBoss then
 			visual.frostPauseUntil = now + res.frostPauseSec
+			local b13WeakenSec =
+				readBossConstNumber("BossB13WeakenDurationSec", Present.gimmickRules.P031_WEAKEN_DURATION_SEC)
+			if b13WeakenSec > 0 then
+				visual.bossWeakenUntil = math.max(visual.bossWeakenUntil, now + b13WeakenSec)
+			end
 			Present.sendPacket(visual, {
 				kind = "FrostPaused",
 				resetSeq = runtime.bossResetSeq,
@@ -4535,6 +4602,8 @@ function Present.stepPhase5(
 						}, userId)
 						Present.applyPhase2Hit(visual, runtime, body.player, body.root, body.humanoid, {
 							damage = math.max(10, visual.frostShrinkBaseDamage * 0.45),
+							damageMode = "MaxHpRatio",
+							damageRatio = Present.gimmickRules.P025_OUTER_TICK_MAX_HP_RATIO,
 							impactType = "Knockback",
 							knockbackDist = 8,
 							downDurationSec = 0,
@@ -4560,8 +4629,8 @@ end
 function Present.spawnCoverRocks(
 	visual: FloorVisual,
 	rocks: { any },
-	centerX: number,
-	centerZ: number,
+	_centerX: number,
+	_centerZ: number,
 	expiresAt: number
 )
 	for _, model in visual.coverRockModels do
@@ -4587,45 +4656,6 @@ function Present.spawnCoverRocks(
 		)
 		body.Material = Enum.Material.Rock
 		model.PrimaryPart = body
-
-		-- Ice-cyan ground shadow strip behind the rock so players instantly read the safe cover zone.
-		local outX = rock.x - centerX
-		local outZ = rock.z - centerZ
-		local outLen = math.sqrt(outX * outX + outZ * outZ)
-		if outLen > 1e-3 then
-			local ux, uz = outX / outLen, outZ / outLen
-			local shadowDepth = 18
-			local sx = rock.x + ux * (r + shadowDepth * 0.5)
-			local sz = rock.z + uz * (r + shadowDepth * 0.5)
-			local strip = makePart(
-				"SafeShadow",
-				Vector3.new((r + 1.2) * 2, 0.16, shadowDepth),
-				CFrame.lookAt(Vector3.new(sx, floorY + 0.18, sz), Vector3.new(sx + ux, floorY + 0.18, sz + uz)),
-				Color3.fromRGB(6, 182, 212),
-				model,
-				false
-			)
-			strip.Material = Enum.Material.Neon
-			strip.Transparency = 0.52
-		end
-
-		local gui = Instance.new("BillboardGui")
-		gui.Name = "CoverRockHud"
-		gui.Size = UDim2.fromScale(7, 2.2)
-		gui.StudsOffset = Vector3.new(0, 7.5, 0)
-		gui.AlwaysOnTop = true
-		gui.MaxDistance = 200
-		gui.Parent = body
-		local label = Instance.new("TextLabel")
-		label.BackgroundTransparency = 1
-		label.Size = UDim2.fromScale(1, 1)
-		label.Font = Enum.Font.GothamBlack
-		label.Text = Localization.getText(LocalizationKeys.Boss_Gimmick_CoverRock)
-		label.TextScaled = true
-		label.TextColor3 = Color3.fromRGB(103, 232, 249)
-		label.TextStrokeColor3 = Color3.fromRGB(15, 23, 42)
-		label.TextStrokeTransparency = 0.1
-		label.Parent = gui
 
 		model.Parent = visual.model
 		table.insert(visual.coverRockModels, model)
@@ -4719,7 +4749,7 @@ function Present.spawnTrackingDumbbells(visual: FloorVisual, spawns: { any }, no
 		model:SetAttribute("MotionVelX", 0)
 		model:SetAttribute("MotionVelZ", 0)
 		model:SetAttribute("MotionUpdatedAt", now)
-		model:SetAttribute("MotionSpinSpeed", 6.0)
+		model:SetAttribute("MotionSpinSpeed", 18.0)
 		game:GetService("CollectionService"):AddTag(model, "BossSmoothMover")
 		model.Parent = visual.model
 		visual.dumbbellModels[orbId] = model
@@ -4802,6 +4832,8 @@ function Present.stepPhase4B(
 		if body ~= nil then
 			Present.applyPhase2Hit(visual, runtime, body.player, body.root, body.humanoid, {
 				damage = hit.damage,
+				damageMode = "MaxHpRatio",
+				damageRatio = Present.gimmickRules.P058_DUMBBELL_MAX_HP_RATIO,
 				impactType = "Knockback",
 				knockbackDist = 12,
 				downDurationSec = 0,
@@ -4815,7 +4847,9 @@ function Present.stepPhase4B(
 		end
 	end
 	if #stepResult.pillarCollisions > 0 and stepResult.weakenDurationSec > 0 then
-		visual.bossWeakenUntil = math.max(visual.bossWeakenUntil, now + stepResult.weakenDurationSec)
+		local b7WeakenSec =
+			readBossConstNumber("BossB7WeakenDurationSec", Present.gimmickRules.P058_WEAKEN_DURATION_SEC)
+		visual.bossWeakenUntil = math.max(visual.bossWeakenUntil, now + b7WeakenSec)
 		for _, col in stepResult.pillarCollisions do
 			Present.sendPacket(visual, {
 				kind = "PillarSmash",
@@ -4920,24 +4954,14 @@ function Present.spawnCleanseFlower(visual: FloorVisual, x: number, z: number, m
 
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "FlowerHud"
-	gui.Size = UDim2.fromScale(7.5, 2.6)
+	gui.Size = UDim2.fromScale(7.5, 1.4)
 	gui.StudsOffset = Vector3.new(0, 3.6, 0)
 	gui.AlwaysOnTop = true
 	gui.MaxDistance = 180
 	gui.Parent = bloom
-	local label = Instance.new("TextLabel")
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 0.58)
-	label.Font = Enum.Font.GothamBlack
-	label.Text = Localization.getText(LocalizationKeys.Boss_Gimmick_CleanseFlower)
-	label.TextScaled = true
-	label.TextColor3 = Color3.fromRGB(103, 232, 249)
-	label.TextStrokeColor3 = Color3.fromRGB(8, 51, 68)
-	label.TextStrokeTransparency = 0.1
-	label.Parent = gui
 	local barBg = Instance.new("Frame")
-	barBg.Position = UDim2.fromScale(0.1, 0.65)
-	barBg.Size = UDim2.fromScale(0.8, 0.28)
+	barBg.Position = UDim2.fromScale(0.1, 0.25)
+	barBg.Size = UDim2.fromScale(0.8, 0.5)
 	barBg.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
 	barBg.BorderSizePixel = 0
 	barBg.Parent = gui
@@ -5071,6 +5095,22 @@ function Present.applyMeleeGimmickHits(
 	end
 end
 
+local function finiteDomainClock(now: number): number
+	if now ~= now or math.abs(now) == math.huge or now < 0 then
+		return 0
+	end
+	return now
+end
+
+local function armReflectCooldown(runtime: DungeonRuntimeDomain.FloorRuntimeState)
+	local clock = finiteDomainClock(os.clock())
+	local prevUntil = runtime.reflectCooldownUntil
+	if type(prevUntil) ~= "number" or prevUntil ~= prevUntil or math.abs(prevUntil) == math.huge or prevUntil < 0 then
+		prevUntil = 0
+	end
+	runtime.reflectCooldownUntil = math.max(prevUntil, clock + Present.gimmickRules.P046_POST_REFLECT_COOLDOWN_SEC)
+end
+
 -- Interrupts a multi-stage cast. Residual zones (persistOnCancel) stay on the ground.
 function Present.cancelPlan(visual: FloorVisual)
 	local plan = visual.activePlan
@@ -5088,6 +5128,13 @@ function Present.cancelPlan(visual: FloorVisual)
 	visual.reflectWindowEndAt = nil
 	visual.reflectWindowStartClock = nil
 	visual.reflectVfxSent = false
+	visual.pendingCoverRockSpawn = false
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	if runtime ~= nil and runtime.boss.reflectActive == true then
+		armReflectCooldown(runtime)
+		runtime.boss.reflectActive = false
+	end
 	Present.clearReflectShield(visual)
 	visual.invulnWindowStartAt = nil
 	visual.invulnWindowEndAt = nil
@@ -5098,8 +5145,6 @@ function Present.cancelPlan(visual: FloorVisual)
 	Present.clearSpearBarrier(visual)
 	Present.clearCrossBoomerangs(visual)
 	Present.clearMovingSafeRing(visual)
-	local current = world
-	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
 	if
 		runtime ~= nil
 		and (
@@ -5151,6 +5196,8 @@ function Present.resetPhase2(visual: FloorVisual)
 	Present.clearChainTether(visual)
 	Present.clearSpearBarrier(visual)
 	Present.clearPhase5All(visual)
+	Present.clearDamageReductionAura(visual)
+	visual.pendingCoverRockSpawn = false
 	if
 		runtime ~= nil
 		and (
@@ -5536,6 +5583,87 @@ function Present.bossSpeedMult(boss: BossCombatFSM.BossState): number
 	return mult
 end
 
+local ARENA_CENTER_LEAP_DURATION_SEC = 0.45
+local ARENA_CENTER_LEAP_PEAK_HEIGHT = 14.0
+local ARENA_CENTER_LEAP_MIN_DIST = 2.0
+
+local function shiftOptionalTime(value: any, delaySec: number): any
+	if type(value) == "number" then
+		return value + delaySec
+	end
+	return value
+end
+
+local function planUsesArenaCenter(plan: any): boolean
+	if type(plan) ~= "table" or type(plan.stages) ~= "table" then
+		return false
+	end
+	for _, bp in plan.stages do
+		if type(bp) == "table" and type(bp.stage) == "table" and bp.stage.originRef == "ArenaCenter" then
+			return true
+		end
+	end
+	return false
+end
+
+local function shiftCastPlanTimes(plan: any, delaySec: number)
+	if type(plan) ~= "table" or delaySec <= 0 then
+		return
+	end
+	if type(plan.stages) == "table" then
+		for _, bp in plan.stages do
+			local stage = bp.stage
+			if type(stage) == "table" then
+				stage.startServerTime += delaySec
+				stage.lockAtServerTime += delaySec
+				stage.hitStartServerTime += delaySec
+				stage.hitEndServerTime += delaySec
+			end
+			local spec = bp.spawnsHazardSpec
+			if spec ~= nil then
+				spec.startTime += delaySec
+				spec.hitStartTime += delaySec
+				spec.expiresAt += delaySec
+			end
+		end
+	end
+	plan.recoveryEndServerTime = shiftOptionalTime(plan.recoveryEndServerTime, delaySec)
+	plan.postLandingGroggyStartServerTime = shiftOptionalTime(plan.postLandingGroggyStartServerTime, delaySec)
+	plan.reflectWindowStartServerTime = shiftOptionalTime(plan.reflectWindowStartServerTime, delaySec)
+	plan.reflectWindowEndServerTime = shiftOptionalTime(plan.reflectWindowEndServerTime, delaySec)
+	plan.invulnWindowStartServerTime = shiftOptionalTime(plan.invulnWindowStartServerTime, delaySec)
+	plan.invulnWindowEndServerTime = shiftOptionalTime(plan.invulnWindowEndServerTime, delaySec)
+	plan.frostShrinkStartServerTime = shiftOptionalTime(plan.frostShrinkStartServerTime, delaySec)
+	plan.leapArcStartServerTime = shiftOptionalTime(plan.leapArcStartServerTime, delaySec)
+	plan.leapArcEndServerTime = shiftOptionalTime(plan.leapArcEndServerTime, delaySec)
+	if type(plan.prisonSpawn) == "table" then
+		plan.prisonSpawn.detonateAt = shiftOptionalTime(plan.prisonSpawn.detonateAt, delaySec)
+	end
+	if type(plan.chainTetherSpawn) == "table" then
+		plan.chainTetherSpawn.expiresAt = shiftOptionalTime(plan.chainTetherSpawn.expiresAt, delaySec)
+	end
+	if type(plan.spearBarrierSpawn) == "table" then
+		plan.spearBarrierSpawn.expiresAt = shiftOptionalTime(plan.spearBarrierSpawn.expiresAt, delaySec)
+	end
+	if type(plan.gazeCheck) == "table" then
+		plan.gazeCheck.checkAtServerTime = shiftOptionalTime(plan.gazeCheck.checkAtServerTime, delaySec)
+	end
+	if type(plan.safeDomeSpawn) == "table" then
+		plan.safeDomeSpawn.expiresAt = shiftOptionalTime(plan.safeDomeSpawn.expiresAt, delaySec)
+	end
+	if type(plan.movingSafeRing) == "table" then
+		plan.movingSafeRing.startServerTime = shiftOptionalTime(plan.movingSafeRing.startServerTime, delaySec)
+		plan.movingSafeRing.expiresAt = shiftOptionalTime(plan.movingSafeRing.expiresAt, delaySec)
+	end
+	if type(plan.crossBoomerangSpawns) == "table" then
+		for _, boom in plan.crossBoomerangSpawns do
+			if type(boom) == "table" then
+				boom.expiresAt = shiftOptionalTime(boom.expiresAt, delaySec)
+			end
+		end
+	end
+end
+
 -- Aim from the boss toward its target; keeps the fallback aim when the target is gone.
 function Present.stageAim(
 	visual: FloorVisual,
@@ -5815,6 +5943,7 @@ function Present.startPlan(
 		activePrisons = activePrisons,
 		prisonWallMaxHp = prisonWallMaxHp,
 		gazeMode = gazeMode :: any,
+		leapSlamRadius = pattern.hitboxRange,
 		mainTargetUserId = runtime.bossMainTargetUserId,
 		isEnraged = boss.isEnraged,
 		brokenParts = Present.brokenPartFlags(boss),
@@ -5845,29 +5974,79 @@ function Present.startPlan(
 			end
 		end
 	end
+	local arenaCenterLeap = false
+	if planUsesArenaCenter(plan) then
+		local dx = visual.bossX - center.x
+		local dz = visual.bossZ - center.z
+		if math.sqrt(dx * dx + dz * dz) > ARENA_CENTER_LEAP_MIN_DIST then
+			shiftCastPlanTimes(plan, ARENA_CENTER_LEAP_DURATION_SEC)
+			arenaCenterLeap = true
+		end
+	end
 	if type(plan.flowerSpawns) == "table" then
 		local flowerHp = math.max(50, (if monster ~= nil then monster.baseHp else 4500) * 0.02)
 		for _, pos in plan.flowerSpawns do
 			Present.spawnCleanseFlower(visual, pos.x, pos.z, flowerHp, now + 14.0)
 		end
 	end
+	if type(plan.leapArcStartServerTime) == "number" and type(plan.leapArcEndServerTime) == "number" then
+		visual.leapArcStartAt = plan.leapArcStartServerTime
+		visual.leapArcEndAt = plan.leapArcEndServerTime
+		visual.leapStartX = visual.bossX
+		visual.leapStartZ = visual.bossZ
+		local firstStage = plan.stages[1]
+		visual.leapTargetX = if firstStage ~= nil then firstStage.stage.originX else visual.bossX
+		visual.leapTargetZ = if firstStage ~= nil then firstStage.stage.originZ else visual.bossZ
+		visual.leapPeakHeight = plan.leapPeakHeight or 14
+		if firstStage ~= nil and firstStage.stage.originRef == "TargetPos" then
+			local leapTargetId = visual.planPatternTargetUserId or runtime.bossMainTargetUserId
+			if leapTargetId ~= nil then
+				visual.planTargetByStageId[firstStage.stageId] = leapTargetId
+			end
+		end
+	else
+		visual.leapArcStartAt = nil
+		visual.leapArcEndAt = nil
+	end
+	if arenaCenterLeap then
+		visual.leapStartX = visual.bossX
+		visual.leapStartZ = visual.bossZ
+		visual.leapTargetX = center.x
+		visual.leapTargetZ = center.z
+		visual.leapArcStartAt = now
+		visual.leapArcEndAt = now + ARENA_CENTER_LEAP_DURATION_SEC
+		visual.leapPeakHeight = ARENA_CENTER_LEAP_PEAK_HEIGHT
+		visual.bossX = center.x
+		visual.bossZ = center.z
+		local activePattern = runtime.boss.activePattern
+		if activePattern ~= nil then
+			activePattern.recoveryEndSec += ARENA_CENTER_LEAP_DURATION_SEC * speedMult
+		end
+	end
 	if type(plan.coverRocks) == "table" and #plan.coverRocks > 0 then
 		local lastStage = plan.stages[#plan.stages]
 		local rockExpire = if lastStage ~= nil then lastStage.stage.hitEndServerTime + 1.2 else now + 7.0
-		Present.spawnCoverRocks(visual, plan.coverRocks, center.x, center.z, rockExpire)
-		Present.sendPacket(visual, {
-			kind = "CoverWarning",
-			resetSeq = runtime.bossResetSeq,
-			castId = castId,
-			stageId = 0,
-			seq = 1,
-			originX = center.x,
-			originZ = center.z,
-			floorY = readTelegraphSurfaceY(visual.layout.originY),
-		}, nil)
+		if arenaCenterLeap then
+			visual.coverRocks = plan.coverRocks
+			visual.coverRocksExpireAt = rockExpire
+			visual.pendingCoverRockSpawn = true
+		else
+			visual.pendingCoverRockSpawn = false
+			Present.spawnCoverRocks(visual, plan.coverRocks, center.x, center.z, rockExpire)
+			Present.sendPacket(visual, {
+				kind = "CoverWarning",
+				resetSeq = runtime.bossResetSeq,
+				castId = castId,
+				stageId = 0,
+				seq = 1,
+				originX = center.x,
+				originZ = center.z,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+			}, nil)
+		end
 	end
 	if type(plan.arenaPillars) == "table" and #plan.arenaPillars > 0 then
-		Present.spawnArenaPillars(visual, plan.arenaPillars, now + 11.0)
+		Present.spawnArenaPillars(visual, plan.arenaPillars, now + 19.0)
 	end
 	if type(plan.dumbbellSpawns) == "table" and #plan.dumbbellSpawns > 0 then
 		Present.spawnTrackingDumbbells(visual, plan.dumbbellSpawns, now)
@@ -5888,12 +6067,14 @@ function Present.startPlan(
 		local dashLen = if firstBp ~= nil and firstBp.stage.geometry.length ~= nil
 			then firstBp.stage.geometry.length
 			else 58
+		local cloneDirX = if firstBp ~= nil then firstBp.stage.dirX else dirX
+		local cloneDirZ = if firstBp ~= nil then firstBp.stage.dirZ else dirZ
 		Present.spawnBossClone(
 			visual,
 			plan.cloneOrigin.x,
 			plan.cloneOrigin.z,
-			dirX,
-			dirZ,
+			cloneDirX,
+			cloneDirZ,
 			cloneExpire,
 			dashStart,
 			dashEnd,
@@ -5946,7 +6127,15 @@ function Present.startPlan(
 		Present.ensureFrostShrinkRing(visual, runtime, castId, plan.frostShrinkStartServerTime, baseDamage)
 	end
 	if type(plan.movingSafeRing) == "table" then
-		Present.spawnMovingSafeRing(visual, runtime, castId, plan.movingSafeRing, plan.p061CloneCount or 3, now)
+		Present.spawnMovingSafeRing(
+			visual,
+			runtime,
+			castId,
+			plan.movingSafeRing,
+			plan.p061CloneCount or 3,
+			now,
+			plan.stages
+		)
 	end
 	if pattern.patternCode == "P035" then
 		Present.sendPacket(visual, {
@@ -5982,6 +6171,29 @@ function Present.planStageExtra(visual: FloorVisual, bp: any): { [string]: any }
 		extra = extra or {}
 		extra.eyeLockTargetUserId = visual.planPatternTargetUserId
 	end
+	if bp.stage.patternCode == "P008" and visual.activePlan ~= nil and type(visual.activePlan.gazeCheck) == "table" then
+		extra = extra or {}
+		extra.gazeMode = visual.activePlan.gazeCheck.mode
+	end
+	if bp.stage.originRef == "TargetPos" then
+		local boundUserId = visual.planTargetByStageId[bp.stageId]
+		if boundUserId ~= nil then
+			extra = extra or {}
+			extra.followTargetUserId = boundUserId
+		end
+	elseif
+		bp.stage.originRef == "BossStart"
+		and bp.stage.patternCode ~= "P044"
+		and bp.stage.patternCode ~= "P054"
+		and bp.stage.patternCode ~= "P032"
+		and not (bp.stage.patternCode == "P062" and bp.stageId == 2)
+	then
+		extra = extra or {}
+		extra.followBoss = true
+		if visual.planPatternTargetUserId ~= nil then
+			extra.followTargetUserId = visual.planPatternTargetUserId
+		end
+	end
 	return extra
 end
 
@@ -6013,9 +6225,29 @@ function Present.applyPhase2Hit(
 	impact: any,
 	defenseTag: string
 )
-	local damage = impact.damage
-	if runtime.isTutorial == true then
-		damage *= Present.tutorialRules.BOSS_DAMAGE_MULT
+	local damageMode = impact.damageMode or "Fixed"
+	local damage = impact.damage or 0
+	local isTrueDamage = false
+	local bypassIFrame = impact.bypassIFrame == true
+	if damageMode == "LethalCurrentHp" then
+		damage = math.max(1, humanoid.Health)
+		isTrueDamage = true
+		bypassIFrame = true
+	elseif damageMode == "MaxHpRatio" then
+		local ratio = if type(impact.damageRatio) == "number" and impact.damageRatio > 0 then impact.damageRatio else 0
+		if impact.exactMaxHpRatio == true or damage <= 0 then
+			damage = humanoid.MaxHealth * ratio
+		else
+			damage = math.max(damage, humanoid.MaxHealth * ratio)
+		end
+		isTrueDamage = true
+		if impact.noInterrupt == true then
+			bypassIFrame = true
+		end
+	else
+		if runtime.isTutorial == true then
+			damage *= Present.tutorialRules.BOSS_DAMAGE_MULT
+		end
 	end
 	if damage <= 0 then
 		return
@@ -6032,8 +6264,11 @@ function Present.applyPhase2Hit(
 		impactDirX = dx,
 		impactDirZ = dz,
 		knockbackDist = impact.knockbackDist,
-		launchHeight = 0,
+		launchHeight = impact.launchHeight or 0,
 		downDurationSec = impact.downDurationSec,
+		stunDurationSec = impact.stunDurationSec,
+		bypassIFrame = bypassIFrame,
+		noInterrupt = impact.noInterrupt == true,
 		hitstopSec = impact.hitstopSec,
 		cameraShakePreset = impact.cameraShakePreset,
 		defenseTag = defenseTag,
@@ -6046,9 +6281,13 @@ function Present.applyPhase2Hit(
 			Present.justDodge.refreshBossVulnWindow(visual.bossVulnUntil, Workspace:GetServerTimeNow(), true)
 	end
 	if type(outcome.appliedDamage) == "number" and outcome.appliedDamage > 0 then
-		local hpDamage = takePlayerDamage(player, outcome.appliedDamage, true)
-		if hpDamage > 0 then
-			humanoid:TakeDamage(hpDamage)
+		if isTrueDamage then
+			humanoid:TakeDamage(outcome.appliedDamage)
+		else
+			local hpDamage = takePlayerDamage(player, outcome.appliedDamage, true)
+			if hpDamage > 0 then
+				humanoid:TakeDamage(hpDamage)
+			end
 		end
 	end
 end
@@ -6113,6 +6352,11 @@ function Present.launchHazard(visual: FloorVisual, bp: any, now: number)
 		packet = packet,
 		impact = {
 			damage = spec.damage,
+			damageMode = bp.damageMode,
+			damageRatio = bp.damageRatio,
+			noInterrupt = bp.noInterrupt,
+			launchHeight = bp.launchHeight,
+			stunDurationSec = bp.stunDurationSec,
 			-- Residual ticks only flinch; the slam that left the zone already did the knockdown.
 			impactType = if periodic then "Flinch" else bp.impactType,
 			knockbackDist = if periodic then 0 else bp.knockbackDist,
@@ -6128,7 +6372,64 @@ function Present.launchHazard(visual: FloorVisual, bp: any, now: number)
 	Present.sendPacket(visual, packet, nil)
 end
 
+function Present.beginBossDash(visual: FloorVisual, startX: number, startZ: number, endX: number, endZ: number)
+	local dx = endX - startX
+	local dz = endZ - startZ
+	if dx * dx + dz * dz < 0.25 then
+		return
+	end
+	local now = Workspace:GetServerTimeNow()
+	visual.dashStartAt = now
+	visual.dashEndAt = now + BossPoseRules.BOSS_DASH_ATTR_SEC
+	visual.dashStartX = startX
+	visual.dashStartZ = startZ
+	visual.dashEndX = endX
+	visual.dashEndZ = endZ
+	if visual.bossModel ~= nil then
+		visual.bossModel:SetAttribute("BossDashStartAt", now)
+		visual.bossModel:SetAttribute("BossDashEndAt", now + BossPoseRules.BOSS_DASH_ATTR_SEC)
+	end
+end
+
 function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, bp: any, now: number)
+	-- P066_LeapSlam lands directly on the locked target circle.
+	if bp.stage.patternCode == "P066_LeapSlam" then
+		visual.bossX = visual.leapTargetX
+		visual.bossZ = visual.leapTargetZ
+		visual.leapArcStartAt = nil
+		visual.leapArcEndAt = nil
+	end
+	-- P002 fox charge actually lunges the boss along the locked telegraph line.
+	if bp.stage.patternCode == "P002" then
+		local stage = bp.stage
+		local chargeDist = stage.geometry.length or 68
+		local targetUserId = visual.planPatternTargetUserId or runtime.bossTargetUserId
+		if targetUserId ~= nil then
+			local pos = Present.targetPosition(targetUserId)
+			if pos ~= nil then
+				local toX = pos.X - stage.originX
+				local toZ = pos.Z - stage.originZ
+				local proj = toX * stage.dirX + toZ * stage.dirZ
+				if proj > 4 then
+					chargeDist = math.min(chargeDist, proj + 6)
+				end
+			end
+		end
+		local layout = visual.layout
+		local dashStartX = visual.bossX
+		local dashStartZ = visual.bossZ
+		visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+			stage.originX,
+			stage.originZ,
+			stage.dirX,
+			stage.dirZ,
+			chargeDist,
+			layout.bossArenaCenter.x,
+			layout.bossArenaCenter.z,
+			layout.bossArenaRadius
+		)
+		Present.beginBossDash(visual, dashStartX, dashStartZ, visual.bossX, visual.bossZ)
+	end
 	-- P023 Stage 1 short charge repositions the boss to the clamped non-wall-pinned landing center.
 	if bp.stage.patternCode == "P023" and bp.stageId == 1 and visual.activePlan ~= nil then
 		local stage2 = visual.activePlan.stages[2]
@@ -6147,10 +6448,12 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 	if stage.patternCode == "P061" then
 		local clone = visual.p061Clones[bp.stageId]
 		if clone ~= nil then
-			clone.dashStartAt = now
-			clone.dashEndAt = now + 0.55
-			clone.model:SetAttribute("CloneDashStartAt", now)
-			clone.model:SetAttribute("CloneDashEndAt", now + 0.55)
+			if clone.dashStartAt == nil or now < clone.dashStartAt then
+				clone.dashStartAt = now
+				clone.dashEndAt = now + 0.55
+				clone.model:SetAttribute("CloneDashStartAt", now)
+				clone.model:SetAttribute("CloneDashEndAt", now + 0.55)
+			end
 			Present.sendPacket(visual, {
 				kind = "CloneSlashFx",
 				resetSeq = runtime.bossResetSeq,
@@ -6165,9 +6468,14 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 	end
 	local impact = {
 		damage = bp.damage,
+		damageMode = bp.damageMode,
+		damageRatio = bp.damageRatio,
 		impactType = bp.impactType,
 		knockbackDist = bp.knockbackDist,
+		launchHeight = bp.launchHeight,
 		downDurationSec = bp.downDurationSec,
+		stunDurationSec = bp.stunDurationSec,
+		noInterrupt = bp.noInterrupt,
 		originX = stage.originX,
 		originZ = stage.originZ,
 		dirX = stage.dirX,
@@ -6240,6 +6548,12 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 				then
 					return
 				end
+				if visual.activePlan.gazeCheck.mode == "LookAway" then
+					player:SetAttribute(
+						"BossBlindUntil",
+						Workspace:GetServerTimeNow() + Present.gimmickRules.P008_BLIND_DURATION_SEC
+					)
+				end
 			end
 			-- Overlapping personal circles in the same burst (e.g. P015_Burst_1) hit each player at most once.
 			if type(bp.dedupeGroup) == "string" and bp.dedupeGroup ~= "" then
@@ -6310,6 +6624,27 @@ function Present.aimPlanStage(
 	local extra = Present.planStageExtra(visual, bp)
 	if didLock then
 		bp.stage = nextStage
+		if nextStage.patternCode == "P066_LeapSlam" then
+			local layout = visual.layout
+			local distToTarget = math.sqrt(
+				(nextStage.originX - visual.bossX) * (nextStage.originX - visual.bossX)
+					+ (nextStage.originZ - visual.bossZ) * (nextStage.originZ - visual.bossZ)
+			)
+			local clampedX, clampedZ = BossPoseRules.computeArenaClampedLunge(
+				visual.bossX,
+				visual.bossZ,
+				nextStage.originX - visual.bossX,
+				nextStage.originZ - visual.bossZ,
+				distToTarget,
+				layout.bossArenaCenter.x,
+				layout.bossArenaCenter.z,
+				layout.bossArenaRadius
+			)
+			visual.leapStartX = visual.bossX
+			visual.leapStartZ = visual.bossZ
+			visual.leapTargetX = clampedX
+			visual.leapTargetZ = clampedZ
+		end
 		Present.sendStage(visual, "Lock", nextStage, nil, extra)
 		return
 	end
@@ -6323,6 +6658,32 @@ function Present.aimPlanStage(
 end
 
 function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, now: number)
+	-- Manage passive Damage Reduction buff for B7 Bull (90%) and B13 Polar Bear (50%) when not weakened.
+	if
+		runtime.boss.phase ~= "Dead"
+		and runtime.boss.phase ~= "Stunned"
+		and runtime.boss.phase ~= "KnockedDown"
+		and runtime.session.bossEncounterActive
+	then
+		local baseReduction = 0
+		if runtime.floor == 7 and runtime.isTutorial ~= true then
+			baseReduction =
+				readBossConstNumber("BossB7DamageReductionRatio", Present.gimmickRules.P058_DEFAULT_DAMAGE_REDUCTION)
+		elseif runtime.floor == 13 and runtime.isTutorial ~= true then
+			baseReduction =
+				readBossConstNumber("BossB13DamageReductionRatio", Present.gimmickRules.P031_DEFAULT_DAMAGE_REDUCTION)
+		end
+		if baseReduction > 0 and now >= visual.bossWeakenUntil then
+			runtime.boss.damageReductionRatio = baseReduction
+			Present.ensureDamageReductionAura(visual, baseReduction)
+		else
+			runtime.boss.damageReductionRatio = 0
+			Present.clearDamageReductionAura(visual)
+		end
+	else
+		runtime.boss.damageReductionRatio = 0
+		Present.clearDamageReductionAura(visual)
+	end
 	-- Manage P047 post-landing GroggyExpose window (opens strictly after final jump wave landing).
 	if visual.p047GroggyStartAt ~= nil and visual.p047GroggyEndAt ~= nil then
 		if
@@ -6341,7 +6702,7 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 			visual.p047GroggyEndAt = nil
 		end
 	end
-	-- Manage P046 Reflect shield window (4.0s deal-cut with os.clock() reflectStartedAt matching CombatRuntimeAdapter).
+	-- Manage P046 Reflect shield window (independent buff so the boss can keep attacking while reflecting).
 	if visual.reflectWindowStartAt ~= nil and visual.reflectWindowEndAt ~= nil then
 		if
 			now >= visual.reflectWindowStartAt
@@ -6353,7 +6714,7 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 			if visual.reflectWindowStartClock == nil then
 				visual.reflectWindowStartClock = os.clock() - math.max(0, now - visual.reflectWindowStartAt)
 			end
-			runtime.boss.damageStateOverride = "Reflect"
+			runtime.boss.reflectActive = true
 			runtime.boss.reflectStartedAt = visual.reflectWindowStartClock
 			Present.ensureReflectShield(visual)
 			if not visual.reflectVfxSent then
@@ -6369,15 +6730,18 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 					floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil),
 				}, nil)
 			end
-		elseif now >= visual.reflectWindowEndAt then
-			if runtime.boss.damageStateOverride == "Reflect" then
-				runtime.boss.damageStateOverride = nil
+		else
+			if runtime.boss.reflectActive == true or now >= visual.reflectWindowEndAt then
+				if runtime.boss.reflectActive == true then
+					armReflectCooldown(runtime)
+				end
+				runtime.boss.reflectActive = false
 				runtime.boss.reflectStartedAt = nil
+				Present.clearReflectShield(visual)
+				visual.reflectWindowStartAt = nil
+				visual.reflectWindowEndAt = nil
+				visual.reflectWindowStartClock = nil
 			end
-			Present.clearReflectShield(visual)
-			visual.reflectWindowStartAt = nil
-			visual.reflectWindowEndAt = nil
-			visual.reflectWindowStartClock = nil
 		end
 	end
 	-- Manage P059 airborne Invulnerable window (0.80s leap only).
@@ -6421,6 +6785,24 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 		Present.cancelPlan(visual)
 		return
 	end
+	if visual.pendingCoverRockSpawn and (visual.leapArcEndAt == nil or now >= visual.leapArcEndAt) then
+		visual.pendingCoverRockSpawn = false
+		if type(plan.coverRocks) == "table" and #plan.coverRocks > 0 then
+			local center = visual.layout.bossArenaCenter
+			local rockExpire = visual.coverRocksExpireAt or (now + 7.0)
+			Present.spawnCoverRocks(visual, plan.coverRocks, center.x, center.z, rockExpire)
+			Present.sendPacket(visual, {
+				kind = "CoverWarning",
+				resetSeq = runtime.bossResetSeq,
+				castId = visual.planCastId,
+				stageId = 0,
+				seq = 1,
+				originX = center.x,
+				originZ = center.z,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+			}, nil)
+		end
+	end
 	local filtered, removed = Present.multiStage.filterStagesForBrokenParts(plan, Present.brokenPartFlags(boss), now)
 	if #removed > 0 then
 		for _, bp in plan.stages do
@@ -6452,7 +6834,10 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 				originZ = bp.stage.originZ
 			end
 			local targetUserId = visual.planPatternTargetUserId or runtime.bossTargetUserId
-			local dirX, dirZ = Present.stageAim(visual, targetUserId, bp.stage.dirX, bp.stage.dirZ)
+			local dirX, dirZ = bp.stage.dirX, bp.stage.dirZ
+			if bp.stage.patternCode ~= "P032" and not (bp.stage.patternCode == "P062" and bp.stageId == 2) then
+				dirX, dirZ = Present.stageAim(visual, targetUserId, bp.stage.dirX, bp.stage.dirZ)
+			end
 			bp.stage = Present.stageRules.updateAimBeforeLock(bp.stage, now, originX, originZ, dirX, dirZ)
 			visual.spawnedStageIds[id] = true
 			Present.sendStage(visual, "Spawn", bp.stage, nil, Present.planStageExtra(visual, bp))
@@ -7444,7 +7829,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			local dist = math.sqrt(dx * dx + dz * dz)
 			if dist > 12 then
 				approachMoved = true
-				local step = math.min(24 * dt, dist - 12)
+				local step = math.min(30 * dt, dist - 12)
 				local layout = visual.layout
 				visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
 					visual.bossX,
@@ -7480,6 +7865,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	visual.lastMovedDistInPattern = moved
 	if delta > 0 and boss.phase ~= "Dead" then
 		local layout = visual.layout
+		local dashStartX = visual.bossX
+		local dashStartZ = visual.bossZ
 		visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
 			visual.bossX,
 			visual.bossZ,
@@ -7490,6 +7877,13 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			layout.bossArenaCenter.z,
 			layout.bossArenaRadius
 		)
+		local dashNow = Workspace:GetServerTimeNow()
+		if visual.dashStartAt ~= nil and visual.dashEndAt ~= nil and dashNow <= visual.dashEndAt then
+			visual.dashEndX = visual.bossX
+			visual.dashEndZ = visual.bossZ
+		elseif delta >= 4 then
+			Present.beginBossDash(visual, dashStartX, dashStartZ, visual.bossX, visual.bossZ)
+		end
 	end
 
 	local isMoving = approachMoved or (delta > 0 and boss.phase ~= "Dead")
@@ -7642,16 +8036,55 @@ local function renderBossTransform(visual: FloorVisual, dt: number)
 	if visual.bossModel == nil or visual.bossRoot == nil then
 		return
 	end
+	local targetX = visual.targetX
+	local targetY = visual.targetY
+	local targetZ = visual.targetZ
+	if visual.leapArcStartAt ~= nil and visual.leapArcEndAt ~= nil then
+		local now = Workspace:GetServerTimeNow()
+		if now >= visual.leapArcStartAt and now <= visual.leapArcEndAt + 0.05 then
+			local dur = math.max(0.1, visual.leapArcEndAt - visual.leapArcStartAt)
+			local u = math.clamp((now - visual.leapArcStartAt) / dur, 0, 1)
+			targetX = visual.leapStartX + (visual.leapTargetX - visual.leapStartX) * u
+			targetZ = visual.leapStartZ + (visual.leapTargetZ - visual.leapStartZ) * u
+			targetY = visual.targetY + (4 * u * (1 - u) * visual.leapPeakHeight)
+		elseif now > visual.leapArcEndAt + 0.05 then
+			visual.leapArcStartAt = nil
+			visual.leapArcEndAt = nil
+		end
+	elseif visual.dashStartAt ~= nil and visual.dashEndAt ~= nil then
+		local now = Workspace:GetServerTimeNow()
+		if now >= visual.dashStartAt and now <= visual.dashEndAt then
+			local eased =
+				BossPoseRules.computeBossDashEaseOutQuad(now, visual.dashStartAt, BossPoseRules.BOSS_DASH_LERP_SEC)
+			targetX, targetZ = BossPoseRules.lerpBossDash(
+				visual.dashStartX,
+				visual.dashStartZ,
+				visual.dashEndX,
+				visual.dashEndZ,
+				eased
+			)
+		elseif now > visual.dashEndAt then
+			visual.dashStartAt = nil
+			visual.dashEndAt = nil
+		end
+	end
 	local target: BossPoseRules.BossRenderTransform = {
-		x = visual.targetX,
-		y = visual.targetY,
-		z = visual.targetZ,
+		x = targetX,
+		y = targetY,
+		z = targetZ,
 		yaw = visual.targetYaw,
 		pitchDeg = visual.targetPitchDeg,
 		rollDeg = visual.targetRollDeg,
 	}
 	local current = visual.render
 	local nextRender = BossPoseRules.stepSmoothedBossTransform(current, target, dt)
+	if visual.dashStartAt ~= nil and visual.dashEndAt ~= nil then
+		local dashNow = Workspace:GetServerTimeNow()
+		if dashNow >= visual.dashStartAt and dashNow <= visual.dashEndAt then
+			nextRender.x = targetX
+			nextRender.z = targetZ
+		end
+	end
 	if
 		nextRender.x == current.x
 		and nextRender.y == current.y
@@ -7677,6 +8110,8 @@ function Present.resetBossVisual(visual: FloorVisual)
 	visual.bossZ = visual.layout.bossSpawn.z
 	visual.bossYaw = C.BOSS_SPAWN_YAW
 	visual.lastMovedDistInPattern = 0
+	visual.leapArcStartAt = nil
+	visual.leapArcEndAt = nil
 	visual.snapRenderPending = true
 	Present.cancelStage(visual)
 	Present.resetPhase2(visual)

@@ -37,18 +37,16 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("P046 reflect timing blocks P059 back-to-back downtime", function()
+	t.test("P046 reflect timing runs 4.0s independently while allowing P059 attacks", function()
 		local plan = mustPlan("P046")
 		assert.near(plan.reflectWindowEndServerTime - plan.reflectWindowStartServerTime, 4.0, 1e-9)
-		assert.truthy(plan.recoveryEndServerTime >= plan.reflectWindowEndServerTime + 1.30 - 1e-9)
-		assert.equal(plan.activeDamageState, "Reflect")
+		assert.equal(plan.activeDamageState, "HyperArmor")
 		assert.equal(plan.stages[1].damage, 0)
-		assert.truthy(BossGimmickRules.isBackToBackDowntimeBlocked("P046", "P059"))
+		assert.falsy(BossGimmickRules.isBackToBackDowntimeBlocked("P046", "P059"))
 		assert.falsy(BossGimmickRules.isBackToBackDowntimeBlocked("P065", "P059"))
 
 		local enraged = mustPlan("P046", { speedMult = 1.5 })
 		assert.near(enraged.reflectWindowEndServerTime - enraged.reflectWindowStartServerTime, 4.0, 1e-9)
-		assert.truthy(enraged.recoveryEndServerTime >= enraged.reflectWindowEndServerTime + 1.30 - 1e-9)
 	end)
 
 	t.test("P059 airborne invuln stays 0.80s and inner-donut-slam gaps stay >= 1.30s", function()
@@ -58,7 +56,7 @@ return function(t: any)
 		assert.equal(plan.stages[1].stage.geometry.radius, 18)
 		assert.equal(plan.stages[2].stage.geometry.shape, "Donut")
 		assert.equal(plan.stages[2].stage.geometry.innerRadius, 18.5)
-		assert.equal(plan.stages[2].stage.geometry.outerRadius, 38)
+		assert.equal(plan.stages[2].stage.geometry.outerRadius, 76)
 		assert.truthy(plan.stages[2].stage.geometry.innerRadius > plan.stages[1].stage.geometry.radius)
 		assert.equal(plan.stages[3].stage.geometry.shape, "Circle")
 		assert.equal(plan.stages[3].stage.geometry.radius, 22)
@@ -77,7 +75,7 @@ return function(t: any)
 			mainTargetUserId = 1,
 			targetPositions = { { userId = 1, x = 24, z = 0 } },
 		})
-		assert.near(solo.prisonSpawn.detonateAt, 4.0, 1e-9)
+		assert.near(solo.prisonSpawn.detonateAt, 2.0, 1e-9)
 		assert.truthy(solo.prisonSpawn.weakDirX < 0)
 		assert.near(solo.prisonSpawn.weakDirZ, 0, 1e-9)
 
@@ -86,7 +84,7 @@ return function(t: any)
 			mainTargetUserId = 1,
 			targetPositions = { { userId = 1, x = 24, z = 0 } },
 		})
-		assert.near(enragedPrison.prisonSpawn.detonateAt, 4.0, 1e-9)
+		assert.near(enragedPrison.prisonSpawn.detonateAt, 2.0, 1e-9)
 
 		local party = mustPlan("P054", {
 			mainTargetUserId = 1,

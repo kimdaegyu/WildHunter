@@ -61,3 +61,7 @@ CageHatchCutsceneDurationSec,2.25,number,"Total duration in seconds of the Captu
 LegoStudTextureId,rbxassetid://76344608851675,string,2x2 alternating Lego stud checkerboard texture URI
 CartoonWaterTextureId,rbxassetid://112673744194176,string,Seamless stylized cartoon water ripple texture URI
 TutorialBossScale,0.75,number,Tutorial boss multiplier on authored scale
+BossB7DamageReductionRatio,0.9,number,B7 Bull passive damage reduction ratio when not weakened (0..1)
+BossB7WeakenDurationSec,10,number,B7 Bull weaken duration in seconds after pillar smash
+BossB13DamageReductionRatio,0.5,number,B13 Polar Bear passive damage reduction ratio when not weakened (0..1)
+BossB13WeakenDurationSec,8,number,B13 Polar Bear weaken duration in seconds after boomerang shatter

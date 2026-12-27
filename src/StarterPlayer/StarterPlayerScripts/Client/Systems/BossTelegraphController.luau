@@ -3,6 +3,7 @@
 -- L1 Neon rim, L2 footprint + shape markers, L3 countdown fill + peak flash, L4 detonation burst.
 
 local CollectionService = game:GetService("CollectionService")
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -34,14 +35,12 @@ local FAR_AWAY = CFrame.new(0, -10000, 0)
 local PEAK_DEDUPE_SEC = 0.08
 local EXPIRY_GRACE_SEC = 0.75
 local BURST_SEC = 0.35
-local PILLAR_HEIGHT = 14
 local SPARK_COUNT = 12
 local SWEEP_RIM_SEGMENTS = 40
 local SWEEP_MARKERS = 12
 local SWEEP_MARKER_SIZE = 0.9
 local INVERTED_SEGMENTS = 32
 local INVERTED_RIM_SEGMENTS = 48
-local INVERTED_BURST_PILLARS = 12
 -- A wave sound this long after launch would be stale for a late joiner.
 local WAVE_CUE_WINDOW_SEC = 0.5
 local HEAVY_PATTERNS: { [string]: boolean } = {
@@ -93,6 +92,8 @@ local PALETTES: { [string]: Palette } = {
 	Jump = { base = Color3.fromRGB(168, 85, 247), accent = Color3.fromRGB(233, 213, 255) },
 	Gimmick = { base = Color3.fromRGB(34, 197, 94), accent = Color3.fromRGB(187, 247, 208) },
 	SafeArea = { base = Color3.fromRGB(6, 182, 212), accent = Color3.fromRGB(103, 232, 249) },
+	GazeBlue = { base = Color3.fromRGB(59, 130, 246), accent = Color3.fromRGB(147, 197, 253) },
+	GazeRed = { base = Color3.fromRGB(239, 68, 68), accent = Color3.fromRGB(252, 165, 165) },
 }
 
 -- A sector (disc, cone, ring, pizza slice) or a rectangle (line, cross arm, star ray) in the XZ plane.
@@ -156,11 +157,24 @@ type InvertedDanger = {
 	shown: boolean,
 }
 
+type StaticPartEntry = { part: BasePart, localCf: CFrame }
+
 type Record = {
 	key: string,
 	seq: number,
 	originX: number,
 	originZ: number,
+	dirX: number,
+	dirZ: number,
+	targetOriginX: number,
+	targetOriginZ: number,
+	targetDirX: number,
+	targetDirZ: number,
+	baseDirX: number,
+	baseDirZ: number,
+	originRef: string?,
+	followBoss: boolean,
+	followTargetUserId: number?,
 	floorY: number,
 	startServerTime: number,
 	hitStartServerTime: number,
@@ -169,6 +183,8 @@ type Record = {
 	pieces: { Piece },
 	folder: Folder,
 	fills: { FillLayer },
+	fillBaseDirs: { { x: number, z: number } },
+	staticParts: { StaticPartEntry },
 	rim: { BasePart },
 	flashed: boolean,
 	burst: boolean,
@@ -197,7 +213,6 @@ type Burst = { key: string, extras: { BasePart }, parts: { BurstPart }, age: num
 local records: { [string]: Record } = {}
 local closed: { [string]: boolean } = {}
 local bursts: { Burst } = {}
-local burstPillarPool: { Part } = {}
 local burstSparkPool: { Part } = {}
 local connections: { RBXScriptConnection } = {}
 local rootFolder: Folder? = nil
@@ -230,6 +245,19 @@ local climaxComboSeq = 0
 local frozenSeq = 0
 local trackedClones: { [Model]: { animMode: string } } = {}
 local trackedMovingRings: { [Model]: boolean } = {}
+local trackedBossModels: { [Model]: { lastX: number?, lastZ: number?, lastAt: number? } } = {}
+local chillAuras: { [Player]: Folder } = {}
+local blindState = {
+	active = false,
+	atmosphere = nil :: Atmosphere?,
+	colorCorrection = nil :: ColorCorrectionEffect?,
+	overlayGui = nil :: ScreenGui?,
+	charLight = nil :: PointLight?,
+	savedFogEnd = nil :: number?,
+	savedFogStart = nil :: number?,
+	savedFogColor = nil :: Color3?,
+	hiddenAtmospheres = {} :: { { inst: Atmosphere, density: number, haze: number } },
+}
 local motionTrackers = {
 	smoothMovers = {} :: { [Model]: { curX: number, curZ: number, initialized: boolean } },
 	frostShrinks = {} :: {
@@ -638,11 +666,7 @@ end
 local function releaseBurst(burst: Burst)
 	for _, entry in burst.parts do
 		if entry.pooled and entry.part:IsA("Part") then
-			if entry.part.Shape == Enum.PartType.Cylinder then
-				releaseBurstPart(burstPillarPool, entry.part)
-			else
-				releaseBurstPart(burstSparkPool, entry.part)
-			end
+			releaseBurstPart(burstSparkPool, entry.part)
 		end
 	end
 	for _, extra in burst.extras do
@@ -662,17 +686,150 @@ local function destroyBursts(key: string?)
 end
 
 local function destroyBurstPools()
-	for _, part in burstPillarPool do
-		part:Destroy()
-	end
 	for _, part in burstSparkPool do
 		part:Destroy()
 	end
-	table.clear(burstPillarPool)
 	table.clear(burstSparkPool)
 end
 
+local function clearBlindVisual()
+	if not blindState.active then
+		return
+	end
+	blindState.active = false
+	if blindState.atmosphere ~= nil then
+		blindState.atmosphere:Destroy()
+		blindState.atmosphere = nil
+	end
+	if blindState.colorCorrection ~= nil then
+		blindState.colorCorrection:Destroy()
+		blindState.colorCorrection = nil
+	end
+	if blindState.overlayGui ~= nil then
+		blindState.overlayGui:Destroy()
+		blindState.overlayGui = nil
+	end
+	if blindState.charLight ~= nil then
+		blindState.charLight:Destroy()
+		blindState.charLight = nil
+	end
+	for _, saved in blindState.hiddenAtmospheres do
+		if saved.inst.Parent ~= nil then
+			saved.inst.Density = saved.density
+			saved.inst.Haze = saved.haze
+		end
+	end
+	table.clear(blindState.hiddenAtmospheres)
+	if blindState.savedFogEnd ~= nil then
+		Lighting.FogEnd = blindState.savedFogEnd
+		blindState.savedFogEnd = nil
+	end
+	if blindState.savedFogStart ~= nil then
+		Lighting.FogStart = blindState.savedFogStart
+		blindState.savedFogStart = nil
+	end
+	if blindState.savedFogColor ~= nil then
+		Lighting.FogColor = blindState.savedFogColor
+		blindState.savedFogColor = nil
+	end
+end
+
+local function updateBlindVisual(now: number)
+	local localPlayer = Players.LocalPlayer
+	if localPlayer == nil then
+		clearBlindVisual()
+		return
+	end
+	local untilAttr = localPlayer:GetAttribute("BossBlindUntil")
+	local isBlind = isFinite(untilAttr) and now < (untilAttr :: number)
+	if not isBlind then
+		clearBlindVisual()
+		return
+	end
+	if not blindState.active then
+		blindState.active = true
+		blindState.savedFogStart = Lighting.FogStart
+		blindState.savedFogEnd = Lighting.FogEnd
+		blindState.savedFogColor = Lighting.FogColor
+		Lighting.FogColor = Color3.fromRGB(16, 14, 24)
+		Lighting.FogStart = 10
+		Lighting.FogEnd = 48
+		table.clear(blindState.hiddenAtmospheres)
+		for _, child in Lighting:GetChildren() do
+			if child:IsA("Atmosphere") then
+				table.insert(blindState.hiddenAtmospheres, {
+					inst = child,
+					density = child.Density,
+					haze = child.Haze,
+				})
+				child.Density = 0
+				child.Haze = 0
+			end
+		end
+		local atm = Instance.new("Atmosphere")
+		atm.Name = "BossBlindAtmosphere"
+		atm.Density = 0.62
+		atm.Offset = 0
+		atm.Color = Color3.fromRGB(18, 16, 28)
+		atm.Decay = Color3.fromRGB(0, 0, 0)
+		atm.Glare = 0
+		atm.Haze = 4.5
+		atm.Parent = Lighting
+		blindState.atmosphere = atm
+
+		local cc = Instance.new("ColorCorrectionEffect")
+		cc.Name = "BossBlindColorCorrection"
+		cc.Brightness = -0.18
+		cc.Contrast = 0.12
+		cc.Saturation = -0.45
+		cc.Parent = Lighting
+		blindState.colorCorrection = cc
+
+		local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+		if playerGui ~= nil then
+			local gui = Instance.new("ScreenGui")
+			gui.Name = "BossBlindOverlay"
+			gui.IgnoreGuiInset = true
+			gui.DisplayOrder = 18
+			gui.ResetOnSpawn = false
+			-- Frame edges darkened to simulate a tight ~3-stud forward vision cone in 3rd person.
+			local function addBorder(pos: UDim2, size: UDim2)
+				local f = Instance.new("Frame")
+				f.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+				f.BackgroundTransparency = 0.48
+				f.BorderSizePixel = 0
+				f.Position = pos
+				f.Size = size
+				f.Parent = gui
+			end
+			addBorder(UDim2.fromScale(0, 0), UDim2.fromScale(1, 0.16))
+			addBorder(UDim2.fromScale(0, 0.84), UDim2.fromScale(1, 0.16))
+			addBorder(UDim2.fromScale(0, 0.16), UDim2.fromScale(0.18, 0.68))
+			addBorder(UDim2.fromScale(0.82, 0.16), UDim2.fromScale(0.18, 0.68))
+			gui.Parent = playerGui
+			blindState.overlayGui = gui
+		end
+	end
+	local char = localPlayer.Character
+	local root = if char ~= nil then char:FindFirstChild("HumanoidRootPart") else nil
+	if root ~= nil and root:IsA("BasePart") then
+		if blindState.charLight == nil or blindState.charLight.Parent ~= root then
+			if blindState.charLight ~= nil then
+				blindState.charLight:Destroy()
+			end
+			local light = Instance.new("PointLight")
+			light.Name = "BossBlindNearLight"
+			light.Color = Color3.fromRGB(220, 230, 255)
+			light.Brightness = 2.0
+			light.Range = 18
+			light.Parent = root
+			blindState.charLight = light
+		end
+	end
+end
+
 local function clearAll()
+	clearBlindVisual()
 	for _, record in records do
 		if record.invertedDanger ~= nil then
 			record.invertedDanger.folder:Destroy()
@@ -1015,7 +1172,130 @@ local function updateRotateSweep(record: Record, rot: RotateSweep, now: number)
 	end
 end
 
-local function updateRecord(record: Record, now: number, isActiveInverted: boolean?)
+local function normalizeDir2(dx: number, dz: number): (number, number)
+	local len = math.sqrt(dx * dx + dz * dz)
+	if len <= 1e-6 then
+		return 0, 1
+	end
+	return dx / len, dz / len
+end
+
+local function recordBasisCFrame(originX: number, floorY: number, originZ: number, dirX: number, dirZ: number): CFrame
+	local ndx, ndz = normalizeDir2(dirX, dirZ)
+	local origin = Vector3.new(originX, floorY, originZ)
+	return CFrame.lookAt(origin, origin + Vector3.new(ndx, 0, ndz))
+end
+
+local function findArenaBossRoot(): BasePart?
+	for bossModel in trackedBossModels do
+		if bossModel.Parent ~= nil then
+			local attr = bossModel:GetAttribute("BossInstanceId")
+			if instanceId == nil or attr == nil or attr == instanceId then
+				local primary = bossModel.PrimaryPart or bossModel:FindFirstChild("HumanoidRootPart")
+				if primary ~= nil and primary:IsA("BasePart") then
+					return primary
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function applyRecordTransform(record: Record)
+	if #record.staticParts == 0 and #record.fills == 0 then
+		return
+	end
+	local ndx, ndz = normalizeDir2(record.dirX, record.dirZ)
+	record.dirX = ndx
+	record.dirZ = ndz
+	local worldCf = recordBasisCFrame(record.originX, record.floorY, record.originZ, ndx, ndz)
+	for _, entry in record.staticParts do
+		if entry.part.Parent ~= nil then
+			entry.part.CFrame = worldCf * entry.localCf
+		end
+	end
+	for index, fill in record.fills do
+		local baseDir = record.fillBaseDirs[index]
+		if baseDir ~= nil then
+			local rx, rz =
+				BossPoseRules.rotateTelegraphFillDir(baseDir.x, baseDir.z, record.baseDirX, record.baseDirZ, ndx, ndz)
+			fill.piece.dirX = rx
+			fill.piece.dirZ = rz
+		end
+	end
+end
+
+local function updateRecordFollow(record: Record, dt: number)
+	if record.locked or record.isHazard or record.invertedDanger ~= nil then
+		return
+	end
+	local goalX = record.targetOriginX
+	local goalZ = record.targetOriginZ
+	local goalDirX = record.targetDirX
+	local goalDirZ = record.targetDirZ
+	local hasClientSource = false
+
+	if record.originRef == "TargetPos" and record.followTargetUserId ~= nil then
+		local targetPlayer = Players:GetPlayerByUserId(record.followTargetUserId)
+		local character = if targetPlayer ~= nil then targetPlayer.Character else nil
+		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") then
+			goalX = root.Position.X
+			goalZ = root.Position.Z
+			hasClientSource = true
+		end
+	elseif record.followBoss then
+		local bossRoot = findArenaBossRoot()
+		if bossRoot ~= nil then
+			goalX = bossRoot.Position.X
+			goalZ = bossRoot.Position.Z
+			hasClientSource = true
+			if record.followTargetUserId ~= nil then
+				local targetPlayer = Players:GetPlayerByUserId(record.followTargetUserId)
+				local character = if targetPlayer ~= nil then targetPlayer.Character else nil
+				local targetRoot = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+				if targetRoot ~= nil and targetRoot:IsA("BasePart") then
+					local dx = targetRoot.Position.X - goalX
+					local dz = targetRoot.Position.Z - goalZ
+					if dx * dx + dz * dz > 1e-4 then
+						goalDirX, goalDirZ = normalizeDir2(dx, dz)
+					end
+				end
+			else
+				local look = bossRoot.CFrame.LookVector
+				if look.X * look.X + look.Z * look.Z > 1e-4 then
+					goalDirX, goalDirZ = normalizeDir2(look.X, look.Z)
+				end
+			end
+		end
+	end
+
+	if not hasClientSource then
+		-- Still smoothly interpolate toward latest SnapshotSync target.
+		local dx = goalX - record.originX
+		local dz = goalZ - record.originZ
+		local dDot = goalDirX * record.dirX + goalDirZ * record.dirZ
+		if dx * dx + dz * dz < 1e-6 and dDot > 0.99999 then
+			return
+		end
+	end
+
+	local alpha = 1 - math.exp(-22 * math.clamp(dt, 0, 0.1))
+	record.originX += (goalX - record.originX) * alpha
+	record.originZ += (goalZ - record.originZ) * alpha
+	local curAngle = math.atan2(record.dirX, record.dirZ)
+	local targetAngle = math.atan2(goalDirX, goalDirZ)
+	local diff = ((targetAngle - curAngle + math.pi) % (math.pi * 2)) - math.pi
+	local nextAngle = curAngle + diff * alpha
+	record.dirX = math.sin(nextAngle)
+	record.dirZ = math.cos(nextAngle)
+	applyRecordTransform(record)
+end
+
+local function updateRecord(record: Record, now: number, isActiveInverted: boolean?, dt: number?)
+	if dt ~= nil and dt > 0 then
+		updateRecordFollow(record, dt)
+	end
 	updateTether(record)
 	local inverted = record.invertedDanger
 	if inverted ~= nil then
@@ -1084,6 +1364,11 @@ end
 local function createRecord(key: string, packet: any, previous: Record?): Record
 	local geometry = packet.geometry :: BossPatternStageRules.StageGeometry
 	local tag = if geometry.isSafeArea == true then "SafeArea" else packet.defenseTag
+	if packet.gazeMode == "LookAt" then
+		tag = "GazeBlue"
+	elseif packet.gazeMode == "LookAway" then
+		tag = "GazeRed"
+	end
 	if type(tag) ~= "string" or PALETTES[tag] == nil then
 		tag = "Unblockable"
 	end
@@ -1264,11 +1549,51 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		bar.Size = Vector3.new(0.28, 0.28, 0.5)
 		tetherBar = bar
 	end
+	local initDirX, initDirZ = normalizeDir2(packet.dirX, packet.dirZ)
+	local baseCf = recordBasisCFrame(originX, floorY, originZ, initDirX, initDirZ)
+	local fillPartSet: { [BasePart]: boolean } = {}
+	for _, fill in fills do
+		for _, part in fill.parts do
+			fillPartSet[part] = true
+		end
+	end
+	if tetherBar ~= nil then
+		fillPartSet[tetherBar] = true
+	end
+	local staticParts: { StaticPartEntry } = {}
+	if not sweeping and not rotating and invertedDanger == nil then
+		for _, child in folder:GetChildren() do
+			if child:IsA("BasePart") and not fillPartSet[child] then
+				table.insert(staticParts, {
+					part = child,
+					localCf = baseCf:ToObjectSpace(child.CFrame),
+				})
+			end
+		end
+	end
+	local fillBaseDirs: { { x: number, z: number } } = {}
+	for _, fill in fills do
+		table.insert(fillBaseDirs, { x = fill.piece.dirX, z = fill.piece.dirZ })
+	end
+	local followTargetUserId: number? = if isFinite(packet.followTargetUserId)
+		then math.floor(packet.followTargetUserId)
+		else nil
 	local record: Record = {
 		key = key,
 		seq = packet.seq,
 		originX = originX,
 		originZ = originZ,
+		dirX = initDirX,
+		dirZ = initDirZ,
+		targetOriginX = originX,
+		targetOriginZ = originZ,
+		targetDirX = initDirX,
+		targetDirZ = initDirZ,
+		baseDirX = initDirX,
+		baseDirZ = initDirZ,
+		originRef = if type(packet.originRef) == "string" then packet.originRef else nil,
+		followBoss = packet.followBoss == true,
+		followTargetUserId = followTargetUserId,
 		floorY = floorY,
 		startServerTime = packet.startServerTime,
 		hitStartServerTime = packet.hitStartServerTime,
@@ -1277,6 +1602,8 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		pieces = pieces,
 		folder = folder,
 		fills = fills,
+		fillBaseDirs = fillBaseDirs,
+		staticParts = staticParts,
 		rim = rim,
 		flashed = isHazard or (previous ~= nil and previous.flashed),
 		burst = isHazard or (previous ~= nil and previous.burst),
@@ -1297,7 +1624,7 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		tetherBar = tetherBar,
 		invertedDanger = invertedDanger,
 	}
-	updateRecord(record, Workspace:GetServerTimeNow(), false)
+	updateRecord(record, Workspace:GetServerTimeNow(), false, 0)
 	folder.Parent = ensureRoot()
 	return record
 end
@@ -1330,20 +1657,9 @@ local function spawnBurst(record: Record)
 			pooled = pooled,
 		})
 	end
-	local function takePillar(color: Color3, transparency: number, height: number, diameter: number, cf: CFrame): Part
-		local pillar = takeBurstPart(burstPillarPool)
-		pillar.Color = color
-		pillar.Material = Enum.Material.Neon
-		pillar.Transparency = transparency
-		pillar.Shape = Enum.PartType.Cylinder
-		pillar.Size = Vector3.new(height, diameter, diameter)
-		pillar.CFrame = cf
-		pillar.Parent = root
-		return pillar
-	end
 	local inverted = record.invertedDanger
 	if inverted ~= nil then
-		-- Detonation erupts across the 150-stud danger zone OUTSIDE the safe circle so players inside feel safe!
+		-- Detonation erupts along the outer rim without red vertical pillars (#7 B3 Wolf P036).
 		local dangerPalette = PALETTES.Unblockable
 		for _, rimPart in inverted.outerRim do
 			local ghost = rimPart:Clone()
@@ -1351,33 +1667,6 @@ local function spawnBurst(record: Record)
 			ghost.Parent = root
 			table.insert(extras, ghost)
 			add(ghost, Vector3.new(0, 10, 0), false)
-		end
-		local pillarCount = if reduced then math.floor(INVERTED_BURST_PILLARS * 0.5) else INVERTED_BURST_PILLARS
-		local height = if reduced then PILLAR_HEIGHT * 0.6 else PILLAR_HEIGHT * 1.25
-		for index = 1, pillarCount do
-			local angle = (index / pillarCount) * math.pi * 2
-			local ux, uz = math.sin(angle), math.cos(angle)
-			local maxR = rayArenaDistance(
-				record.originX,
-				record.originZ,
-				inverted.safeR,
-				inverted.dangerX,
-				inverted.dangerZ,
-				inverted.dangerR,
-				ux,
-				uz
-			)
-			local dist = math.min(maxR - 4, inverted.safeR + (maxR - inverted.safeR) * 0.55)
-			local px = record.originX + ux * dist
-			local pz = record.originZ + uz * dist
-			local pillar = takePillar(
-				dangerPalette.accent,
-				0.25,
-				height,
-				4.2,
-				CFrame.new(px, record.floorY + height * 0.5, pz) * CFrame.Angles(0, 0, math.pi * 0.5)
-			)
-			add(pillar, Vector3.new(0, 6, 0), true)
 		end
 		table.insert(bursts, { key = record.key, extras = extras, parts = parts, age = 0 })
 		return
@@ -1401,15 +1690,6 @@ local function spawnBurst(record: Record)
 		x += first.dirX * reach
 		z += first.dirZ * reach
 	end
-	local height = if reduced then PILLAR_HEIGHT * 0.5 else PILLAR_HEIGHT
-	local pillar = takePillar(
-		record.palette.accent,
-		0.35,
-		height,
-		2.2,
-		CFrame.new(x, record.floorY + height * 0.5, z) * CFrame.Angles(0, 0, math.pi * 0.5)
-	)
-	add(pillar, Vector3.zero, true)
 	if not reduced then
 		for index = 1, SPARK_COUNT do
 			local angle = (index / SPARK_COUNT) * math.pi * 2
@@ -1427,8 +1707,187 @@ local function spawnBurst(record: Record)
 	table.insert(bursts, { key = record.key, extras = extras, parts = parts, age = 0 })
 end
 
+local function destroyBossDashTrail(model: Model)
+	local primary = model.PrimaryPart
+	if primary == nil then
+		return
+	end
+	local trail = primary:FindFirstChild("BossDashTrail")
+	if trail ~= nil then
+		trail:Destroy()
+	end
+	local top = primary:FindFirstChild("BossDashTrailTop")
+	if top ~= nil then
+		top:Destroy()
+	end
+	local bot = primary:FindFirstChild("BossDashTrailBot")
+	if bot ~= nil then
+		bot:Destroy()
+	end
+end
+
+local function ensureBossDashTrail(model: Model): Trail?
+	local primary = model.PrimaryPart
+	if primary == nil then
+		return nil
+	end
+	local existing = primary:FindFirstChild("BossDashTrail")
+	if existing ~= nil and existing:IsA("Trail") then
+		return existing
+	end
+	local top = primary:FindFirstChild("BossDashTrailTop")
+	if top == nil or not top:IsA("Attachment") then
+		if top ~= nil then
+			top:Destroy()
+		end
+		top = Instance.new("Attachment")
+		top.Name = "BossDashTrailTop"
+		top.Position = Vector3.new(0, 4, 0)
+		top.Parent = primary
+	end
+	local bot = primary:FindFirstChild("BossDashTrailBot")
+	if bot == nil or not bot:IsA("Attachment") then
+		if bot ~= nil then
+			bot:Destroy()
+		end
+		bot = Instance.new("Attachment")
+		bot.Name = "BossDashTrailBot"
+		bot.Position = Vector3.new(0, -2, 0)
+		bot.Parent = primary
+	end
+	local trail = Instance.new("Trail")
+	trail.Name = "BossDashTrail"
+	trail.Attachment0 = top :: Attachment
+	trail.Attachment1 = bot :: Attachment
+	trail.Lifetime = 0.28
+	trail.LightEmission = 0.85
+	trail.FaceCamera = true
+	trail.Enabled = false
+	trail.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(220, 38, 38)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(250, 204, 21)),
+	})
+	trail.Parent = primary
+	return trail
+end
+
+local function clearChillAura(player: Player)
+	local folder = chillAuras[player]
+	if folder ~= nil then
+		folder:Destroy()
+		chillAuras[player] = nil
+	end
+end
+
+local function clearAllChillAuras()
+	for player in chillAuras do
+		clearChillAura(player)
+	end
+	table.clear(chillAuras)
+end
+
+local function ensureChillAura(player: Player, root: BasePart): Folder
+	local folder = chillAuras[player]
+	if folder ~= nil and folder.Parent ~= nil then
+		return folder
+	end
+	folder = Instance.new("Folder")
+	folder.Name = "BossChillAura"
+	local anchor = Instance.new("Part")
+	anchor.Name = "BossChillAnchor"
+	anchor.Size = Vector3.new(0.4, 0.4, 0.4)
+	anchor.Transparency = 1
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.CastShadow = false
+	anchor.CFrame = root.CFrame
+	anchor.Parent = folder
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "BossChillFrost"
+	emitter.Color = ColorSequence.new(Color3.fromRGB(186, 230, 253), Color3.fromRGB(125, 211, 252))
+	emitter.LightEmission = 0.45
+	emitter.Size = NumberSequence.new(0.35, 0.08)
+	emitter.Lifetime = NumberRange.new(0.35, 0.55)
+	emitter.Rate = 18
+	emitter.Speed = NumberRange.new(0.4, 1.2)
+	emitter.SpreadAngle = Vector2.new(180, 180)
+	emitter.Parent = anchor
+	local light = Instance.new("PointLight")
+	light.Name = "BossChillLight"
+	light.Color = Color3.fromRGB(125, 211, 252)
+	light.Brightness = 1.15
+	light.Range = 8
+	light.Parent = anchor
+	folder.Parent = Workspace
+	chillAuras[player] = folder
+	return folder
+end
+
+local function updateChillAuras()
+	local seen: { [Player]: boolean } = {}
+	for _, player in Players:GetPlayers() do
+		seen[player] = true
+		local character = player.Character
+		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if player:GetAttribute("BossChillDebuff") == true and root ~= nil and root:IsA("BasePart") then
+			local folder = ensureChillAura(player, root)
+			local anchor = folder:FindFirstChild("BossChillAnchor")
+			if anchor ~= nil and anchor:IsA("BasePart") then
+				anchor.CFrame = root.CFrame
+			end
+		else
+			clearChillAura(player)
+		end
+	end
+	for player in chillAuras do
+		if seen[player] ~= true then
+			clearChillAura(player)
+		end
+	end
+end
+
+local function updateBossDashTrails(now: number)
+	for model, track in trackedBossModels do
+		if model.Parent == nil then
+			trackedBossModels[model] = nil
+			continue
+		end
+		local trail = ensureBossDashTrail(model)
+		local primary = model.PrimaryPart
+		local dashStart = model:GetAttribute("BossDashStartAt")
+		local dashEnd = model:GetAttribute("BossDashEndAt")
+		local dashing = isFinite(dashStart)
+			and isFinite(dashEnd)
+			and now >= (dashStart :: number)
+			and now <= (dashEnd :: number)
+		local speeding = false
+		if primary ~= nil then
+			local pos = primary.Position
+			if track.lastX ~= nil and track.lastZ ~= nil and track.lastAt ~= nil then
+				local dt = now - track.lastAt
+				if dt > 1e-4 then
+					local dx = pos.X - track.lastX
+					local dz = pos.Z - track.lastZ
+					speeding = math.sqrt(dx * dx + dz * dz) / dt > 45
+				end
+			end
+			track.lastX = pos.X
+			track.lastZ = pos.Z
+			track.lastAt = now
+		end
+		if trail ~= nil then
+			trail.Enabled = dashing or speeding
+		end
+	end
+end
+
 local function onRender(dt: number)
 	local now = Workspace:GetServerTimeNow()
+	updateBlindVisual(now)
+	updateChillAuras()
+	updateBossDashTrails(now)
 	-- Only the earliest pending inverted-safe wave displays the 150-stud red danger overlay so it never covers #1.
 	local activeInvertedKey: string? = nil
 	local activeInvertedHitStart = math.huge
@@ -1444,7 +1903,7 @@ local function onRender(dt: number)
 			destroyRecord(key)
 			continue
 		end
-		updateRecord(record, now, key == activeInvertedKey)
+		updateRecord(record, now, key == activeInvertedKey, dt)
 		if record.rotateSweep ~= nil and not record.rotateSweep.beamCuePlayed and now >= record.hitStartServerTime then
 			record.rotateSweep.beamCuePlayed = true
 			if now < record.hitStartServerTime + WAVE_CUE_WINDOW_SEC then
@@ -1538,40 +1997,42 @@ local function onRender(dt: number)
 			local dashDist = if isFinite(length) then length :: number else 44
 			local curX = (sx :: number) + ndx * (dashDist * eased)
 			local curZ = (sz :: number) + ndz * (dashDist * eased)
-			local tilt = if rawAlpha < 0.92 then math.rad(-16) else 0
+			-- Hold aggressive forward lunge stance even after reaching dash finish (no stiff upright snap).
+			local tilt = math.rad(-16)
 			cloneModel:PivotTo(
 				CFrame.lookAt(
 					Vector3.new(curX, pivotY :: number, curZ),
 					Vector3.new(curX + ndx, pivotY :: number, curZ + ndz)
 				) * CFrame.Angles(tilt, 0, 0)
 			)
-			if rawAlpha < 1 and state.animMode ~= "Dash" then
-				state.animMode = "Dash"
-				local played = AnimationDriver.playClip(cloneModel, "Boss_AshWyvern_LungingBite_01", {
-					looped = true,
-					speed = 2.0,
-					priority = Enum.AnimationPriority.Action,
-					fadeTime = 0.05,
-				})
-				if not played then
-					played = AnimationDriver.playClip(cloneModel, "Boss_AshWyvern_Walk", {
+			if state.animMode ~= "Dash" then
+				if AnimationDriver.ensureAnimator(cloneModel) ~= nil then
+					local played = AnimationDriver.playClip(cloneModel, "Boss_AshWyvern_LungingBite_01", {
 						looped = true,
-						speed = 2.6,
+						speed = 2.0,
 						priority = Enum.AnimationPriority.Action,
 						fadeTime = 0.05,
 					})
+					if not played then
+						played = AnimationDriver.playClip(cloneModel, "Boss_AshWyvern_Walk", {
+							looped = true,
+							speed = 2.6,
+							priority = Enum.AnimationPriority.Action,
+							fadeTime = 0.05,
+						})
+					end
+					if not played then
+						played = AnimationDriver.playClip(cloneModel, "Boss_Pen_Walk", {
+							looped = true,
+							speed = 2.6,
+							priority = Enum.AnimationPriority.Action,
+							fadeTime = 0.05,
+						})
+					end
+					if played then
+						state.animMode = "Dash"
+					end
 				end
-				if not played then
-					AnimationDriver.playClip(cloneModel, "Boss_Pen_Walk", {
-						looped = true,
-						speed = 2.6,
-						priority = Enum.AnimationPriority.Action,
-						fadeTime = 0.05,
-					})
-				end
-			elseif rawAlpha >= 1 and state.animMode == "Dash" then
-				state.animMode = "Done"
-				AnimationDriver.stop(cloneModel, 0.08)
 			end
 		else
 			if trailInst ~= nil and trailInst:IsA("Trail") then
@@ -1588,21 +2049,24 @@ local function onRender(dt: number)
 				) * CFrame.Angles(pose.pitchRad, 0, pose.rollRad)
 			)
 			if state.animMode == "None" then
-				state.animMode = "Idle"
-				if
-					not AnimationDriver.playClip(cloneModel, "Boss_AshWyvern_Idle", {
+				if AnimationDriver.ensureAnimator(cloneModel) ~= nil then
+					local played = AnimationDriver.playClip(cloneModel, "Boss_AshWyvern_Idle", {
 						looped = true,
 						speed = 1.0,
 						priority = Enum.AnimationPriority.Idle,
 						fadeTime = 0.05,
 					})
-				then
-					AnimationDriver.playClip(cloneModel, "Boss_Pen_Idle", {
-						looped = true,
-						speed = 1.0,
-						priority = Enum.AnimationPriority.Idle,
-						fadeTime = 0.05,
-					})
+					if not played then
+						played = AnimationDriver.playClip(cloneModel, "Boss_Pen_Idle", {
+							looped = true,
+							speed = 1.0,
+							priority = Enum.AnimationPriority.Idle,
+							fadeTime = 0.05,
+						})
+					end
+					if played then
+						state.animMode = "Idle"
+					end
 				end
 			end
 		end
@@ -2060,6 +2524,30 @@ local function onPacket(packet: any)
 	then
 		return
 	end
+	-- Update existing telegraph in-place on SnapshotSync / Lock so ground effects never flicker or stutter.
+	if
+		previous ~= nil
+		and (kind == "SnapshotSync" or kind == "Lock")
+		and not previous.isHazard
+		and previous.invertedDanger == nil
+	then
+		previous.seq = packet.seq
+		local ndx, ndz = normalizeDir2(packet.dirX, packet.dirZ)
+		previous.targetOriginX = packet.originX
+		previous.targetOriginZ = packet.originZ
+		previous.targetDirX = ndx
+		previous.targetDirZ = ndz
+		if kind == "Lock" or packet.locked == true then
+			previous.locked = true
+			previous.originX = packet.originX
+			previous.originZ = packet.originZ
+			previous.dirX = ndx
+			previous.dirZ = ndz
+			applyRecordTransform(previous)
+			updateRecord(previous, Workspace:GetServerTimeNow(), false, 0)
+		end
+		return
+	end
 	destroyRecord(key)
 	records[key] = createRecord(key, packet, previous)
 	if kind == "Spawn" and packet.isCleanseSafe == true then
@@ -2110,6 +2598,8 @@ function BossTelegraphController.destroy()
 	end
 	table.clear(trackedClones)
 	table.clear(trackedMovingRings)
+	table.clear(trackedBossModels)
+	clearAllChillAuras()
 	table.clear(motionTrackers.smoothMovers)
 	for anchor, visual in motionTrackers.frostShrinks do
 		visual.folder:Destroy()
@@ -2230,6 +2720,24 @@ function BossTelegraphController.init()
 		connections,
 		CollectionService:GetInstanceRemovedSignal("BossFrostShrinkRing"):Connect(unregisterFrostShrink)
 	)
+
+	local function registerBossModel(inst: Instance)
+		if inst:IsA("Model") then
+			trackedBossModels[inst] = {}
+			ensureBossDashTrail(inst)
+		end
+	end
+	local function unregisterBossModel(inst: Instance)
+		if inst:IsA("Model") then
+			destroyBossDashTrail(inst)
+			trackedBossModels[inst] = nil
+		end
+	end
+	for _, inst in CollectionService:GetTagged("BossArenaModel") do
+		registerBossModel(inst)
+	end
+	table.insert(connections, CollectionService:GetInstanceAddedSignal("BossArenaModel"):Connect(registerBossModel))
+	table.insert(connections, CollectionService:GetInstanceRemovedSignal("BossArenaModel"):Connect(unregisterBossModel))
 
 	local function registerChainTether(inst: Instance)
 		if inst:IsA("BasePart") then

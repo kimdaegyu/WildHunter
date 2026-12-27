@@ -721,6 +721,7 @@ function BossPatternStageRules.buildPacket(
 		castId = stage.castId,
 		stageId = stage.stageId,
 		patternCode = stage.patternCode,
+		originRef = stage.originRef,
 		defenseTag = stage.defenseTag,
 		hitMode = stage.hitMode,
 		geometry = copyGeometry(stage.geometry),

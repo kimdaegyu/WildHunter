@@ -141,7 +141,7 @@ return function(t: any)
 			live = step.nextDumbbells
 			if #step.pillarCollisions == 1 then
 				smashed = true
-				assert.equal(step.weakenDurationSec, 5.0)
+				assert.equal(step.weakenDurationSec, 10.0)
 				weakenUntil = now + step.weakenDurationSec
 				break
 			end
@@ -171,7 +171,7 @@ return function(t: any)
 			BossGimmickRules.createTrackingDumbbell(3, 7, 0, 0, 130, 0),
 		}, {}, {
 			{ userId = 7, x = 40, z = 0 },
-		}, 0.10, 8.01)
+		}, 0.10, 16.01)
 		assert.equal(#expired.nextDumbbells, 0)
 		assert.equal(#expired.hitEvents, 0)
 	end)
@@ -181,8 +181,8 @@ return function(t: any)
 		local star = plan.stages[1].stage.geometry
 		assert.equal(star.shape, "Star")
 		assert.equal(star.rayCount, 5)
-		assert.equal(star.length, 42)
-		assert.equal(star.width, 8)
+		assert.equal(star.length, 84)
+		assert.equal(star.width, 16)
 		assert.truthy(BossPatternStageRules.validateGeometry(star))
 		local hazard = plan.stages[2].spawnsHazardSpec
 		assert.equal(hazard.hitMode, "Periodic")

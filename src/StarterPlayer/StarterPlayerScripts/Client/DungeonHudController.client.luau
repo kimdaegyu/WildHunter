@@ -1269,21 +1269,6 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = Color3.fromRGB(248, 250, 252),
 		durationSec = 3.5,
 	},
-	BossGazeLookAway = {
-		key = LocalizationKeys.Boss_Callout_GazeLookAway,
-		color = Color3.fromRGB(248, 113, 113),
-		durationSec = 2.2,
-	},
-	BossGazeLookAt = {
-		key = LocalizationKeys.Boss_Callout_GazeLookAt,
-		color = cyanColor,
-		durationSec = 2.2,
-	},
-	BossEnterSafeDome = {
-		key = LocalizationKeys.Boss_Callout_EnterSafeDome,
-		color = cyanColor,
-		durationSec = 3.2,
-	},
 	BossWarmthBrazier = {
 		key = LocalizationKeys.Boss_Callout_WarmthBrazier,
 		color = Color3.fromRGB(251, 146, 60),
@@ -2355,21 +2340,6 @@ end))
 track(player:GetAttributeChangedSignal("BossBreakSpearSeq"):Connect(function()
 	if player:GetAttribute("BossBreakSpearSeq") ~= nil then
 		showCallout("BossBreakSpear")
-	end
-end))
-track(player:GetAttributeChangedSignal("BossGazeLookAwaySeq"):Connect(function()
-	if player:GetAttribute("BossGazeLookAwaySeq") ~= nil then
-		showCallout("BossGazeLookAway")
-	end
-end))
-track(player:GetAttributeChangedSignal("BossGazeLookAtSeq"):Connect(function()
-	if player:GetAttribute("BossGazeLookAtSeq") ~= nil then
-		showCallout("BossGazeLookAt")
-	end
-end))
-track(player:GetAttributeChangedSignal("BossEnterSafeDomeSeq"):Connect(function()
-	if player:GetAttribute("BossEnterSafeDomeSeq") ~= nil then
-		showCallout("BossEnterSafeDome")
 	end
 end))
 track(player:GetAttributeChangedSignal("BossWarmthBrazierSeq"):Connect(function()

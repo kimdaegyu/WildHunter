@@ -57,6 +57,7 @@ export type FloorRuntimeState = {
 	bossIntroFreezeUntil: number?,
 	threatByUserId: { [number]: number },
 	patternCooldownUntil: { [number]: number },
+	reflectCooldownUntil: number,
 	lastMajorPatternCode: string?,
 	lastPatternCode: string?,
 	p047Triggered70: boolean,
@@ -270,6 +271,8 @@ local function copyBoss(state: BossCombatFSM.BossState): BossCombatFSM.BossState
 		flinchDamageRatio = state.flinchDamageRatio,
 		flinchDurationSec = state.flinchDurationSec,
 		damageStateOverride = state.damageStateOverride,
+		reflectActive = state.reflectActive,
+		damageReductionRatio = state.damageReductionRatio,
 		reflectStartedAt = state.reflectStartedAt,
 		reflectedAttackSerials = reflectedSerials,
 		pendingStatusBreak = state.pendingStatusBreak,
@@ -321,6 +324,13 @@ local function copyAggro(source: BossAggroRules.AggroState?): BossAggroRules.Agg
 	}
 end
 
+local function finiteCooldownClock(value: any): number
+	if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge or value < 0 then
+		return 0
+	end
+	return value
+end
+
 local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 	local aggroCopy = copyAggro(floorState.aggro)
 	-- Keep direct threatByUserId mutations from legacy callers/tests reflected inside aggro.
@@ -348,6 +358,7 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		bossIntroFreezeUntil = floorState.bossIntroFreezeUntil,
 		threatByUserId = aggroCopy.threatByUserId,
 		patternCooldownUntil = copyThreat(floorState.patternCooldownUntil),
+		reflectCooldownUntil = finiteCooldownClock(floorState.reflectCooldownUntil),
 		lastMajorPatternCode = floorState.lastMajorPatternCode,
 		lastPatternCode = floorState.lastPatternCode,
 		p047Triggered70 = floorState.p047Triggered70 == true,
@@ -497,6 +508,7 @@ local function resetEncounterBoss(
 	floorState.aggro = freshAggro
 	floorState.threatByUserId = freshAggro.threatByUserId
 	floorState.patternCooldownUntil = {}
+	floorState.reflectCooldownUntil = 0
 	floorState.bossMainTargetUserId = nil
 	floorState.bossPatternTargetUserId = nil
 	floorState.bossTargetUserId = nil
@@ -716,6 +728,7 @@ local function makeRuntime(
 		bossCastSeq = 0,
 		threatByUserId = initialAggro.threatByUserId,
 		patternCooldownUntil = {},
+		reflectCooldownUntil = 0,
 		lastMajorPatternCode = nil,
 		lastPatternCode = nil,
 		p047Triggered70 = false,
@@ -1315,6 +1328,7 @@ function DungeonRuntimeDomain.stepFloor(
 		nextFloor.pendingP047WaveCount = nil
 		nextFloor.bossRespawnAt = nil
 		nextFloor.patternCooldownUntil = {}
+		nextFloor.reflectCooldownUntil = 0
 		nextFloor.bossIntroFreezeUntil = nil
 		table.insert(events, {
 			floor = floorNumber,
@@ -1481,6 +1495,16 @@ function DungeonRuntimeDomain.stepFloor(
 				if BossGimmickRules.isBackToBackDowntimeBlocked(nextFloor.lastPatternCode, candidate.patternCode) then
 					return false
 				end
+				if candidate.patternCode == "P046" then
+					if boss.reflectActive == true then
+						return false
+					end
+					local clock = finiteCooldownClock(now)
+					local cooldownUntil = finiteCooldownClock(nextFloor.reflectCooldownUntil)
+					if clock < cooldownUntil then
+						return false
+					end
+				end
 				local rule = resolvePatternTargetRule(candidate)
 				if rule == "Farthest" then
 					local _, previewTarget =
@@ -1512,6 +1536,12 @@ function DungeonRuntimeDomain.stepFloor(
 			local cooldownSec = pattern.cooldownSec
 			if cooldownSec ~= nil and cooldownSec > 0 then
 				nextFloor.patternCooldownUntil[pattern.id] = now + cooldownSec
+			end
+			if pattern.patternCode == "P046" then
+				local clock = finiteCooldownClock(now)
+				local prevUntil = finiteCooldownClock(nextFloor.reflectCooldownUntil)
+				nextFloor.reflectCooldownUntil =
+					math.max(prevUntil, clock + BossGimmickRules.P046_POST_REFLECT_COOLDOWN_SEC)
 			end
 			nextFloor.bossCastSeq += 1
 			table.insert(

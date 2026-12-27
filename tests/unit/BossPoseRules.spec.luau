@@ -65,4 +65,32 @@ return function(t: any)
 		assert.near(pRest, -88, 1e-6)
 		assert.near(yRest, 2.2 - 6.0, 1e-6)
 	end)
+
+	t.test("telegraph fill rotation delta sign matches look-at aim, not the mirrored XZ turn", function()
+		-- Facing +Z then turning to +X: look-at / basis CFrame yaw moves toward +X.
+		local fillX, fillZ = BossPoseRules.rotateTelegraphFillDir(0, 1, 0, 1, 1, 0)
+		assert.near(fillX, 1, 1e-6)
+		assert.near(fillZ, 0, 1e-6)
+		-- The uncorrected +delta rotate would land on -X, opposite CFrame.lookAt.
+		local mirroredX = 0 * math.cos(math.pi * 0.5) - 1 * math.sin(math.pi * 0.5)
+		assert.near(mirroredX, -1, 1e-6)
+		assert.truthy(math.abs(fillX - mirroredX) > 1)
+
+		local backX, backZ = BossPoseRules.rotateTelegraphFillDir(1, 0, 1, 0, 0, 1)
+		assert.near(backX, 0, 1e-6)
+		assert.near(backZ, 1, 1e-6)
+	end)
+
+	t.test("boss dash EaseOutQuad reaches the destination in 0.28s without overshoot", function()
+		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10, 10), 0, 1e-6)
+		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10.14, 10), 0.75, 1e-6)
+		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10.28, 10), 1, 1e-6)
+		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10.40, 10), 1, 1e-6)
+		local midX, midZ = BossPoseRules.lerpBossDash(0, 0, 20, 0, 0.75)
+		assert.near(midX, 15, 1e-6)
+		assert.near(midZ, 0, 1e-6)
+		local endX, endZ = BossPoseRules.lerpBossDash(0, 0, 20, 8, 1)
+		assert.near(endX, 20, 1e-6)
+		assert.near(endZ, 8, 1e-6)
+	end)
 end

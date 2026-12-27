@@ -50,7 +50,7 @@ export type TelegraphShape =
 	| "Pizza"
 	| "ExpandingJumpRing"
 	| "Ring"
-export type BossImpactType = "Flinch" | "Knockback" | "Launch" | "Knockdown" | "RoarStun"
+export type BossImpactType = "Flinch" | "Knockback" | "Launch" | "Knockdown" | "RoarStun" | "Stun"
 export type BossCameraShakePreset = "None" | "Light" | "Medium" | "Heavy" | "Ultra"
 export type BossDamageState = "Vulnerable" | "HyperArmor" | "SuperArmorHard" | "Invulnerable" | "Reflect" | "GroggyExpose"
 export type PendingStatusBreak = "Knockdown" | "Stun" | "PartBreak"
@@ -161,6 +161,8 @@ export type BossState = {
 	flinchDamageRatio: number,
 	flinchDurationSec: number,
 	damageStateOverride: BossDamageState?,
+	reflectActive: boolean?,
+	damageReductionRatio: number?,
 	reflectStartedAt: number?,
 	reflectedAttackSerials: { [string]: boolean }?,
 	pendingStatusBreak: PendingStatusBreak?,
@@ -199,9 +201,9 @@ export type BossHitResult = {
 	reflectedDamage: number,
 }
 
-BossCombatFSM.APPROACH_ENTER_DIST = 22
-BossCombatFSM.APPROACH_EXIT_DIST = 18
-BossCombatFSM.APPROACH_MIDRANGE_EXIT_DIST = 40
+BossCombatFSM.APPROACH_ENTER_DIST = 26
+BossCombatFSM.APPROACH_EXIT_DIST = 25
+BossCombatFSM.APPROACH_MIDRANGE_EXIT_DIST = 32
 BossCombatFSM.APPROACH_TIMEOUT_SEC = 3.0
 
 local STUN_SEC = 3
@@ -328,6 +330,8 @@ local function copyState(state: BossState): BossState
 		flinchDamageRatio = state.flinchDamageRatio,
 		flinchDurationSec = state.flinchDurationSec,
 		damageStateOverride = state.damageStateOverride,
+		reflectActive = state.reflectActive,
+		damageReductionRatio = state.damageReductionRatio,
 		reflectStartedAt = state.reflectStartedAt,
 		reflectedAttackSerials = copySerials(state.reflectedAttackSerials),
 		pendingStatusBreak = state.pendingStatusBreak,
@@ -416,6 +420,8 @@ function BossCombatFSM.createInitial(
 		flinchDamageRatio = flinchRatio,
 		flinchDurationSec = positiveOr(options.flinchDurationSec, FLINCH_SEC),
 		damageStateOverride = nil,
+		reflectActive = false,
+		damageReductionRatio = 0,
 		reflectStartedAt = nil,
 		reflectedAttackSerials = {},
 		pendingStatusBreak = nil,
@@ -423,6 +429,12 @@ function BossCombatFSM.createInitial(
 end
 
 function BossCombatFSM.resolveDamageState(state: BossState): BossDamageState
+	if state.damageStateOverride == "Invulnerable" then
+		return "Invulnerable"
+	end
+	if state.reflectActive == true or state.damageStateOverride == "Reflect" then
+		return "Reflect"
+	end
 	if state.damageStateOverride ~= nil then
 		return state.damageStateOverride
 	end
@@ -606,6 +618,10 @@ function BossCombatFSM.applyHit(
 		applied *= patternNumber(state.activePattern, "superArmorHardDmgMult", DEFAULT_SUPER_ARMOR_HARD_MULT)
 	elseif damageState == "GroggyExpose" then
 		applied *= GROGGY_DAMAGE_MULT
+	end
+	local reduction = state.damageReductionRatio
+	if reduction ~= nil and reduction == reduction and reduction > 0 and reduction < 1 then
+		applied *= (1 - reduction)
 	end
 	local hp = state.hp - applied
 	local bossKilled = false
