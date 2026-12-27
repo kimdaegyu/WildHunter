@@ -373,4 +373,20 @@ function LobbyLayoutRules.getWeaponAttachmentName(pvpEnabled: boolean): "WeaponG
 	return "WeaponSheath"
 end
 
+-- Returns true only while the character has a live Humanoid (finite Health > 0 and not Dead state).
+function LobbyLayoutRules.shouldRenderWeaponVisual(humanoidHealth: number?, isDeadState: boolean): boolean
+	if isDeadState == true then
+		return false
+	end
+	if
+		type(humanoidHealth) ~= "number"
+		or humanoidHealth ~= humanoidHealth
+		or humanoidHealth <= 0
+		or humanoidHealth >= math.huge
+	then
+		return false
+	end
+	return true
+end
+
 return LobbyLayoutRules

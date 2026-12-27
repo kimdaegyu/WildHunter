@@ -77,6 +77,22 @@ export type PenRosterHudLayout = {
 	rosterModal: Rect,
 }
 
+export type TopbarIconPlacement = {
+	x: number,
+	y: number,
+	size: number,
+	anchorY: number, -- 1 when using TopbarSafeInsets compact strip (height <= 96), 0 on full-height fallback
+}
+
+export type BehindCameraPose = {
+	eyeX: number,
+	eyeY: number,
+	eyeZ: number,
+	targetX: number,
+	targetY: number,
+	targetZ: number,
+}
+
 export type SettingsHudLayout = {
 	openButton: Rect,
 	settingsModal: Rect,
@@ -210,6 +226,13 @@ ResponsiveUiRules.MOBILE_THUMBSTICK = {
 
 local function finitePositive(value: number?, fallback: number): number
 	if type(value) == "number" and value == value and value > 0 and value < math.huge then
+		return value
+	end
+	return fallback
+end
+
+local function finiteNumber(value: number?, fallback: number): number
+	if type(value) == "number" and value == value and value > -math.huge and value < math.huge then
 		return value
 	end
 	return fallback
@@ -666,6 +689,93 @@ function ResponsiveUiRules.computeDummyExitButtonRect(metrics: CanvasMetrics, is
 		y = y,
 		w = w,
 		h = h,
+	}
+end
+
+-- Computes exact pixel placement for topbar circular icon slotIndex (0 = SettingsGear, 1 = ReturnLobby, 2 = PartyOpen)
+-- matching SettingsController's layoutGear() rules.
+function ResponsiveUiRules.computeTopbarIconPlacement(
+	slotIndex: number,
+	topbarHeight: number,
+	insetMinX: number,
+	insetMaxY: number
+): TopbarIconPlacement
+	local slot = 0
+	if type(slotIndex) == "number" and slotIndex == slotIndex and slotIndex > -math.huge and slotIndex < math.huge then
+		slot = math.max(0, math.floor(slotIndex))
+	end
+	local height = finiteNumber(topbarHeight, 58)
+	local minX = finiteNumber(insetMinX, 0)
+	local maxY = finiteNumber(insetMaxY, 58)
+	local size = 44
+	local gap = 8
+	local leftPad = 8
+	local bottomPad = 2
+	if height <= 96 then
+		return {
+			x = leftPad + slot * (size + gap),
+			y = -bottomPad,
+			size = size,
+			anchorY = 1,
+		}
+	end
+	local baseX = math.max(minX, 168) + leftPad
+	local bottomY = if maxY >= 44 then maxY else 58
+	return {
+		x = baseX + slot * (size + gap),
+		y = bottomY - size - bottomPad,
+		size = size,
+		anchorY = 0,
+	}
+end
+
+-- Computes a behind-the-back 3rd-person camera pose from root position and horizontal facing vector (lookX, lookZ).
+-- If (lookX, lookZ) is degenerate/non-finite, defaults to north (0, -1).
+-- Default distanceBack = 14, heightUp = 6, focusUp = 2.5, lookAhead = 16.
+function ResponsiveUiRules.computeBehindCameraPose(
+	rootX: number,
+	rootY: number,
+	rootZ: number,
+	lookX: number,
+	lookZ: number,
+	distanceBack: number?,
+	heightUp: number?
+): BehindCameraPose
+	local x = finiteNumber(rootX, 0)
+	local y = finiteNumber(rootY, 0)
+	local z = finiteNumber(rootZ, 0)
+	local lx = lookX
+	local lz = lookZ
+	local lookFinite = type(lx) == "number"
+		and lx == lx
+		and lx > -math.huge
+		and lx < math.huge
+		and type(lz) == "number"
+		and lz == lz
+		and lz > -math.huge
+		and lz < math.huge
+	local mag = if lookFinite then math.sqrt(lx * lx + lz * lz) else 0
+	if not lookFinite or mag < 1e-3 then
+		lx = 0
+		lz = -1
+		mag = 1
+	end
+	lx /= mag
+	lz /= mag
+	local back = finiteNumber(distanceBack, 14)
+	local up = finiteNumber(heightUp, 6)
+	local focusUp = 2.5
+	local lookAhead = 16
+	local focusX = x
+	local focusY = y + focusUp
+	local focusZ = z
+	return {
+		eyeX = focusX - lx * back,
+		eyeY = focusY + up,
+		eyeZ = focusZ - lz * back,
+		targetX = focusX + lx * lookAhead,
+		targetY = focusY,
+		targetZ = focusZ + lz * lookAhead,
 	}
 end
 

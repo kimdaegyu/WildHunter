@@ -793,6 +793,34 @@ function CombatFeelRules.shouldPlayBroadcastHitSfx(
 	return true
 end
 
+-- Returns true only when appliedDamage is finite and strictly > 0, then applies
+-- broadcast hit SFX debounce rules (treating confirmed hits as authoritative, not pre-played).
+function CombatFeelRules.shouldPlayConfirmedHitSfx(
+	appliedDamage: number?,
+	isLocalAttacker: boolean,
+	isCrit: boolean,
+	lastLocalImpactAt: number?,
+	now: number,
+	debounceSec: number?
+): boolean
+	if
+		type(appliedDamage) ~= "number"
+		or appliedDamage ~= appliedDamage
+		or appliedDamage <= 0
+		or appliedDamage >= math.huge
+	then
+		return false
+	end
+	return CombatFeelRules.shouldPlayBroadcastHitSfx(
+		isLocalAttacker,
+		isCrit,
+		false,
+		lastLocalImpactAt,
+		now,
+		debounceSec
+	)
+end
+
 -- Resolves a boss animation Keyframe Marker (from BossLastMarker / BossMarkerParam attributes)
 -- into a SoundManager cue key and optional volumeMult.
 -- Rules:

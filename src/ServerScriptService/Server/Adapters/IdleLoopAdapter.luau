@@ -1268,6 +1268,62 @@ local function companionSpreadCFrame(plot: Model, index: number, totalCount: num
 	return plot:GetPivot() * CFrame.new(x, COMPANION_BASE_HEIGHT, z) * CFrame.Angles(0, yaw, 0)
 end
 
+local function findOwnPlot(session: Session): Model?
+	if session.slotIndex ~= nil then
+		local slotted = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
+		if slotted ~= nil then
+			return slotted
+		end
+	end
+	local lobby = Workspace:FindFirstChild("WildHunterLobby")
+	if lobby == nil then
+		return nil
+	end
+	for _, child in lobby:GetChildren() do
+		if child:IsA("Model") and child:GetAttribute("OwnerUserId") == session.userId then
+			return child
+		end
+	end
+	return nil
+end
+
+local function isPlayerInsideOwnPen(session: Session): boolean
+	local plot = findOwnPlot(session)
+	if plot == nil then
+		return false
+	end
+	local ground = plot:FindFirstChild("PlotGround")
+	if ground == nil or not ground:IsA("BasePart") then
+		return false
+	end
+	local minAtt = ground:FindFirstChild("PenBoundsMin")
+	local maxAtt = ground:FindFirstChild("PenBoundsMax")
+	if minAtt == nil or maxAtt == nil or not minAtt:IsA("Attachment") or not maxAtt:IsA("Attachment") then
+		return false
+	end
+	local character = session.player.Character
+	if character == nil then
+		return false
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return false
+	end
+	local pivot = plot:GetPivot()
+	local localPos = pivot:PointToObjectSpace(root.Position)
+	local minLocal = pivot:PointToObjectSpace(minAtt.WorldPosition)
+	local maxLocal = pivot:PointToObjectSpace(maxAtt.WorldPosition)
+	return CageCarryRules.isPointInsidePenBounds(
+		localPos.X,
+		localPos.Z,
+		minLocal.X,
+		minLocal.Z,
+		maxLocal.X,
+		maxLocal.Z,
+		1.5
+	)
+end
+
 local function clampCFrameToPen(plot: Model, cf: CFrame): CFrame
 	local ground = plot:FindFirstChild("PlotGround")
 	if ground == nil or not ground:IsA("BasePart") then
@@ -2074,9 +2130,11 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 			return
 		end
 		if action == "PlaceCarriedCage" or action == "StoreCarriedCage" then
+			local insidePen = isPlayerInsideOwnPen(session)
 			local allowed, blockReason = CageCarryRules.canResolveCarriedCageAction(
 				session.profile.carryingCage,
-				not isLobbyFloor(session.player)
+				not isLobbyFloor(session.player),
+				insidePen
 			)
 			if not allowed then
 				feedback = { action = action, ok = false, reason = blockReason }

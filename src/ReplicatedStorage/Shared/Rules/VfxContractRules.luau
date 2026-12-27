@@ -784,4 +784,33 @@ function VfxContractRules.resolveDummyTierRingSpec(
 	}
 end
 
+-- Computes ground-level Y right beneath a character's feet for floor-emitted ring VFX.
+-- Formula: rootY - (rootSizeY * 0.5 + hipHeight) + groundOffset (default 0.15 studs).
+-- Falls back safely to rootY - 2.85 + groundOffset if rootSizeY or hipHeight is non-finite/negative.
+function VfxContractRules.computeGroundFeetY(
+	rootY: number,
+	rootSizeY: number?,
+	hipHeight: number?,
+	groundOffset: number?
+): number
+	if type(rootY) ~= "number" or rootY ~= rootY or rootY <= -math.huge or rootY >= math.huge then
+		return 0
+	end
+	local offset = 0.15
+	if
+		type(groundOffset) == "number"
+		and groundOffset == groundOffset
+		and groundOffset > -math.huge
+		and groundOffset < math.huge
+	then
+		offset = groundOffset
+	end
+	local sizeOk = type(rootSizeY) == "number" and rootSizeY == rootSizeY and rootSizeY > 0 and rootSizeY < math.huge
+	local hipOk = type(hipHeight) == "number" and hipHeight == hipHeight and hipHeight >= 0 and hipHeight < math.huge
+	if sizeOk and hipOk then
+		return rootY - ((rootSizeY :: number) * 0.5 + (hipHeight :: number)) + offset
+	end
+	return rootY - 2.85 + offset
+end
+
 return VfxContractRules

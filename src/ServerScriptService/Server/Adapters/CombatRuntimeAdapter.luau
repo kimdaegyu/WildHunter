@@ -363,6 +363,20 @@ local function findOrCreateAttachment(
 	return attachment
 end
 
+local function isCharacterAlive(character: Model?): boolean
+	if character == nil or character.Parent == nil then
+		return false
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid == nil then
+		return false
+	end
+	return LobbyLayoutRules.shouldRenderWeaponVisual(
+		humanoid.Health,
+		humanoid:GetState() == Enum.HumanoidStateType.Dead
+	)
+end
+
 local function destroyVisual(userId: number)
 	local visual = visuals[userId]
 	visuals[userId] = nil
@@ -438,7 +452,8 @@ end
 
 local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponType): WeaponVisual?
 	local character = player.Character
-	if character == nil then
+	if character == nil or not isCharacterAlive(character) then
+		destroyVisual(player.UserId)
 		return nil
 	end
 	local prefabName = resolveActivePrefabName(player.UserId, weaponType)
@@ -543,6 +558,10 @@ local function ensureVisual(player: Player, weaponType: CombatActionFSM.WeaponTy
 end
 
 local function refreshWeaponVisual(player: Player, now: number)
+	if not isCharacterAlive(player.Character) then
+		destroyVisual(player.UserId)
+		return
+	end
 	local bridge = IdleLoopAdapter.getCombatBridge(player.UserId)
 	if bridge == nil then
 		return
@@ -1839,6 +1858,7 @@ local function watchPlayer(player: Player)
 		local humanoid = character:FindFirstChildOfClass("Humanoid")
 		if humanoid ~= nil then
 			humanoid.Died:Connect(function()
+				destroyVisual(player.UserId)
 				local dying = states[player.UserId]
 				if dying ~= nil then
 					clearCombatantBuff(dying)
@@ -1861,6 +1881,7 @@ local function watchPlayer(player: Player)
 		local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
 		if humanoid ~= nil then
 			humanoid.Died:Connect(function()
+				destroyVisual(player.UserId)
 				local dying = states[player.UserId]
 				if dying ~= nil then
 					clearCombatantBuff(dying)

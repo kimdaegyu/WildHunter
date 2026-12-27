@@ -69,9 +69,10 @@ export type ElementThemeSpec = {
 }
 
 export type ConeMeshTransformSpec = {
-	scaleX: number, -- width scale matching tan(halfRad) relative to canonical 90-deg (halfRad = pi/4) mesh
+	scaleX: number, -- chord half-width matching sin(halfRad) for canonical 45-deg mesh
 	scaleZ: number, -- radius scale
-	useMesh: boolean, -- true when halfAngleDeg in [10, 68]; wider cones fall back cleanly to multi-slice or disc
+	forwardOffset: number, -- distance from apex to bounding-box center along cone forward axis
+	useMesh: boolean, -- true only when halfAngleDeg matches canonical 45-deg sector within +/-2 deg
 }
 
 export type MeshScaleSpec = {
@@ -83,11 +84,11 @@ export type MeshScaleSpec = {
 local FILL_START = 0.68
 local FILL_RANGE = 0.44
 local FILL_EXPONENT = 0.85
-local FOOTPRINT_BASE = 0.48
-local LEADING_WIDTH_MIN = 0.28
-local LEADING_WIDTH_MAX = 0.55
-local LEADING_T_MAX = 0.18
-local LEADING_T_MIN = 0.04
+local FOOTPRINT_BASE = 0.54
+local LEADING_WIDTH_MIN = 0.12
+local LEADING_WIDTH_MAX = 0.22
+local LEADING_T_MAX = 0.20
+local LEADING_T_MIN = 0.05
 local PEAK_WINDOW_SEC = 0.25
 local LOCK_SNAP_SEC = 0.12
 local CURTAIN_SEGMENTS_PC = 36
@@ -124,32 +125,32 @@ local FLAT_MESH_HEIGHT = 0.06
 local SHOCKWAVE_MESH_CANONICAL_DIAMETER = 2
 local SHOCKWAVE_MESH_CANONICAL_HEIGHT = 0.65
 local SHOCKWAVE_EXPAND_START = 0.2
-local DONUT_RATIO_MIN = 0.35
-local DONUT_RATIO_MAX = 0.65
-local CONE_HALF_ANGLE_MIN = 10
-local CONE_HALF_ANGLE_MAX = 68
+local DONUT_RATIO_MIN = 0.47
+local DONUT_RATIO_MAX = 0.53
+local CONE_HALF_ANGLE_MIN = 43
+local CONE_HALF_ANGLE_MAX = 47
 local DEFAULT_MESH_RADIUS = 0.05
 
 local DEFAULT_BACKING: BiomeBackingSpec = {
-	backingTransparency = 0.38,
+	backingTransparency = 0.54,
 	backingWidthMult = 1.0,
 	footprintContrastBoost = 0,
 }
 
 local BACKING_BY_BIOME: { [string]: BiomeBackingSpec } = {
 	FrostAbyss = {
-		backingTransparency = 0.20,
-		backingWidthMult = 1.25,
+		backingTransparency = 0.36,
+		backingWidthMult = 1.20,
 		footprintContrastBoost = 0.08,
 	},
 	VolcanicDepths = {
-		backingTransparency = 0.22,
-		backingWidthMult = 1.25,
+		backingTransparency = 0.38,
+		backingWidthMult = 1.20,
 		footprintContrastBoost = 0.05,
 	},
 	SunlitCanyon = {
-		backingTransparency = 0.30,
-		backingWidthMult = 1.10,
+		backingTransparency = 0.46,
+		backingWidthMult = 1.08,
 		footprintContrastBoost = 0.03,
 	},
 }
@@ -302,11 +303,11 @@ function TelegraphVisualRules.computeVerticalCurtainSpec(
 	isMobile: boolean?
 ): VerticalCurtainSpec
 	local tall = defenseTag == "SafeArea" or defenseTag == "Jump"
-	local heightStuds = if isLocked ~= true then 0.90 elseif tall then 1.35 else 1.15
+	local heightStuds = if isLocked ~= true then 0.75 elseif tall then 1.20 else 0.95
 	return {
 		enabled = reducedVfx ~= true,
 		heightStuds = heightStuds,
-		baseTransparency = if isLocked == true then 0.16 else 0.36,
+		baseTransparency = if isLocked == true then 0.28 else 0.48,
 		textureSpeed = if tall then 2.6 else 1.8,
 		segments = if isMobile == true then CURTAIN_SEGMENTS_MOBILE else CURTAIN_SEGMENTS_PC,
 	}
@@ -447,18 +448,20 @@ end
 
 function TelegraphVisualRules.computeConeMeshTransform(radiusStuds: number, halfAngleDeg: number): ConeMeshTransformSpec
 	local radiusOk = isFinite(radiusStuds) and radiusStuds > 0
-	local angleOk = isFinite(halfAngleDeg)
+	local angleOk = isFinite(halfAngleDeg) and halfAngleDeg > 0 and halfAngleDeg < 180
 	local useMesh = radiusOk and angleOk and halfAngleDeg >= CONE_HALF_ANGLE_MIN and halfAngleDeg <= CONE_HALF_ANGLE_MAX
 	if not radiusOk or not angleOk then
 		return {
 			scaleX = 0,
 			scaleZ = 0,
+			forwardOffset = 0,
 			useMesh = false,
 		}
 	end
 	return {
-		scaleX = radiusStuds * math.tan(math.rad(halfAngleDeg)),
+		scaleX = radiusStuds * math.sin(math.rad(halfAngleDeg)),
 		scaleZ = radiusStuds,
+		forwardOffset = radiusStuds * 0.5,
 		useMesh = useMesh,
 	}
 end

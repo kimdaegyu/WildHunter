@@ -19,11 +19,7 @@ return function(t: any)
 		local inventory = serde.decode("json", fs.readFile("docs/references/environment-baseline/prefabs.json"))
 		for _, model in inventory do
 			local name = model.name
-			if
-				name == "LowPoly_MountainRing_200"
-				or name == "LowPoly_MountainRing_500"
-				or name == "Env_DungeonWarpGate"
-			then
+			if name == "LowPoly_MountainRing_200" or name == "LowPoly_MountainRing_500" then
 				check.equal(Profiles.get(name), nil)
 				continue
 			end
@@ -45,6 +41,7 @@ return function(t: any)
 		end
 		check.equal(Profiles.get(""), nil)
 		check.equal(Profiles.get("Env_NotRegistered"), nil)
+		check.equal(#profile("Env_DungeonWarpGate").boxes, 2)
 	end)
 
 	local function checkSides(p: Profiles.Profile, clearWidth: number)

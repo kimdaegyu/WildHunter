@@ -6,6 +6,7 @@ local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
@@ -17,7 +18,6 @@ local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
 local BossCutsceneRules = require(ReplicatedStorage.Shared.Rules.BossCutsceneRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
-local DiabloHudRules = require(ReplicatedStorage.Shared.Rules.DiabloHudRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local CameraShakeDriver = require(script.Parent.Systems.CameraShakeDriver)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -188,6 +188,9 @@ local builtSignature = ""
 local clearReturnUntil: number? = nil
 local clearReturnStamp = -1
 local cleaned = false
+local dungeonCameraSnap = {
+	seq = 0,
+}
 local lastBgmKey: AudioZoneRules.BgmKey? = nil
 local pendingBgm: { activeFloor: number?, inBossZone: boolean?, bossPhase: string? }? = nil
 local prevBossSnapshot: AudioZoneRules.BossAudioSnapshot? = nil
@@ -597,101 +600,371 @@ local function formatPair(current: number, maxValue: number): string
 end
 
 local modal: ModalShell.ModalShellHandle
-local menuButton = PopButton.create({
-	name = "DungeonMenu",
-	parent = root,
-	anchorPoint = Vector2.new(0, 0),
-	position = UDim2.fromOffset(hud.topLeftMarginX, hud.topLeftMarginY),
-	size = UDim2.fromOffset(hud.topLeftWidth, hud.topLeftHeight),
-	variant = "Action",
-	maxTextSize = 28,
-	minTextSize = 6,
-	onActivated = function()
-		local sync = latest
-		if sync == nil or sync.activeFloor == nil then
-			actionRemote:FireServer("RequestSync", {})
-			if not modal:isOpen() then
-				modal:open()
-				SoundManager.playCue("UiOpen")
-			end
-			return
-		end
-		SoundManager.playCue("UiClick")
-		actionRemote:FireServer("LeaveFloor", {})
-	end,
-})
-menuButton.root.ZIndex = 6
--- Lobby entry is the 1F portal. This button is Return to Lobby only.
-menuButton.root.Visible = false
 
-local openPartyButton = PopButton.create({
-	name = "OpenPartyButton",
-	parent = root,
-	anchorPoint = Vector2.new(0, 0),
-	position = UDim2.fromOffset(hud.topLeftMarginX + hud.topLeftWidth + 10, hud.topLeftMarginY),
-	size = UDim2.fromOffset(210, hud.topLeftHeight),
-	variant = "Primary",
-	maxTextSize = 24,
-	minTextSize = 6,
-	onActivated = function()
-		SoundManager.playCue("UiClick")
-		actionRemote:FireServer("OpenToParty", {})
-	end,
-})
-openPartyButton.root.Visible = false
-openPartyButton.root.ZIndex = 6
+local dungeonTopbar = {
+	gui = Instance.new("ScreenGui"),
+	tipGui = Instance.new("ScreenGui"),
+	returnButton = Instance.new("TextButton"),
+	partyButton = Instance.new("TextButton"),
+	returnStroke = nil :: UIStroke?,
+	partyStroke = nil :: UIStroke?,
+	partyDot = Instance.new("Frame"),
+	tooltip = Instance.new("TextLabel"),
+	returnHovered = false,
+	returnPressed = false,
+	partyHovered = false,
+	partyPressed = false,
+	partyClickable = false,
+	tooltipOwner = nil :: TextButton?,
+}
 
-local function loosenTopButton(handle: PopButton.PopButtonHandle)
-	handle.button.TextWrapped = false
-	local padding = handle.button:FindFirstChildOfClass("UIPadding")
-	if padding ~= nil then
-		padding.PaddingLeft = UDim.new(0, 14)
-		padding.PaddingRight = UDim.new(0, 14)
+local function assembleDungeonTopbar()
+	local existingTopbar = playerGui:FindFirstChild("WildHunterDungeonTopbar")
+	if existingTopbar ~= nil then
+		existingTopbar:Destroy()
+	end
+	local existingTips = playerGui:FindFirstChild("WildHunterDungeonTopbarTips")
+	if existingTips ~= nil then
+		existingTips:Destroy()
+	end
+
+	dungeonTopbar.gui.Name = "WildHunterDungeonTopbar"
+	dungeonTopbar.gui.ScreenInsets = Enum.ScreenInsets.TopbarSafeInsets
+	dungeonTopbar.gui.ResetOnSpawn = false
+	dungeonTopbar.gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	dungeonTopbar.gui.DisplayOrder = 26
+	dungeonTopbar.gui.Parent = playerGui
+
+	dungeonTopbar.tipGui.Name = "WildHunterDungeonTopbarTips"
+	dungeonTopbar.tipGui.ResetOnSpawn = false
+	dungeonTopbar.tipGui.IgnoreGuiInset = true
+	dungeonTopbar.tipGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	dungeonTopbar.tipGui.DisplayOrder = 27
+	dungeonTopbar.tipGui.Parent = playerGui
+
+	local function styleTopbarButton(button: TextButton, name: string)
+		button.Name = name
+		button.Size = UDim2.fromOffset(44, 44)
+		button.BackgroundColor3 = Color3.fromRGB(15, 20, 30)
+		button.BackgroundTransparency = 0.15
+		button.BorderSizePixel = 0
+		button.AutoButtonColor = false
+		button.AutoLocalize = false
+		button.Text = ""
+		button.Visible = false
+		button.ZIndex = 2
+		button.Parent = dungeonTopbar.gui
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(1, 0)
+		corner.Parent = button
+	end
+
+	styleTopbarButton(dungeonTopbar.returnButton, "ReturnLobbyButton")
+	styleTopbarButton(dungeonTopbar.partyButton, "PartyOpenButton")
+	dungeonTopbar.returnStroke =
+		UITheme.applyStroke(dungeonTopbar.returnButton, UITheme.color(UIThemeTokens.COLORS.AccentCrimson), 1.5, 0.2)
+	dungeonTopbar.partyStroke =
+		UITheme.applyStroke(dungeonTopbar.partyButton, UITheme.color(UIThemeTokens.COLORS.AccentGold), 1.5, 0.2)
+
+	local function addIconFrame(
+		parent: Instance,
+		name: string,
+		size: UDim2,
+		position: UDim2,
+		color: Color3,
+		zIndex: number
+	): Frame
+		local frame = Instance.new("Frame")
+		frame.Name = name
+		frame.AnchorPoint = Vector2.new(0.5, 0.5)
+		frame.Position = position
+		frame.Size = size
+		frame.BackgroundColor3 = color
+		frame.BorderSizePixel = 0
+		frame.Active = false
+		frame.ZIndex = zIndex
+		frame.Parent = parent
+		return frame
+	end
+
+	local returnEmblem = Instance.new("Frame")
+	returnEmblem.Name = "ExitEmblem"
+	returnEmblem.AnchorPoint = Vector2.new(0.5, 0.5)
+	returnEmblem.Position = UDim2.fromScale(0.5, 0.5)
+	returnEmblem.Size = UDim2.fromOffset(22, 22)
+	returnEmblem.BackgroundTransparency = 1
+	returnEmblem.BorderSizePixel = 0
+	returnEmblem.Active = false
+	returnEmblem.ZIndex = 3
+	returnEmblem.Parent = dungeonTopbar.returnButton
+	local door = addIconFrame(
+		returnEmblem,
+		"Door",
+		UDim2.fromOffset(12, 18),
+		UDim2.new(0.38, 0, 0.5, 0),
+		Color3.fromRGB(15, 20, 30),
+		3
+	)
+	door.BackgroundTransparency = 1
+	UITheme.applyStroke(door, Color3.fromRGB(255, 236, 230), 1.6, 0)
+	local doorCorner = Instance.new("UICorner")
+	doorCorner.CornerRadius = UDim.new(0, 2)
+	doorCorner.Parent = door
+	addIconFrame(
+		returnEmblem,
+		"ArrowShaft",
+		UDim2.fromOffset(10, 2),
+		UDim2.new(0.62, 0, 0.5, 0),
+		Color3.fromRGB(255, 176, 160),
+		4
+	)
+	local arrowHead = addIconFrame(
+		returnEmblem,
+		"ArrowHead",
+		UDim2.fromOffset(6, 6),
+		UDim2.new(0.82, 0, 0.5, 0),
+		Color3.fromRGB(255, 176, 160),
+		4
+	)
+	arrowHead.Rotation = 45
+
+	local partyEmblem = Instance.new("Frame")
+	partyEmblem.Name = "PartyEmblem"
+	partyEmblem.AnchorPoint = Vector2.new(0.5, 0.5)
+	partyEmblem.Position = UDim2.fromScale(0.5, 0.5)
+	partyEmblem.Size = UDim2.fromOffset(24, 24)
+	partyEmblem.BackgroundTransparency = 1
+	partyEmblem.BorderSizePixel = 0
+	partyEmblem.Active = false
+	partyEmblem.ZIndex = 3
+	partyEmblem.Parent = dungeonTopbar.partyButton
+	local partyIcon = Instance.new("ImageLabel")
+	partyIcon.Name = "PartyIcon"
+	partyIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+	partyIcon.Position = UDim2.fromScale(0.5, 0.5)
+	partyIcon.Size = UDim2.fromOffset(28, 28)
+	partyIcon.BackgroundTransparency = 1
+	partyIcon.BorderSizePixel = 0
+	partyIcon.ScaleType = Enum.ScaleType.Fit
+	partyIcon.Active = false
+	partyIcon.ZIndex = 4
+	partyIcon.Parent = dungeonTopbar.partyButton
+	local partyAtlas = HudIconUtil.applyIcon(partyIcon, HudIconUtil.Ids.FriendBonus)
+	partyIcon.Visible = partyAtlas
+	partyEmblem.Visible = not partyAtlas
+	if not partyAtlas then
+		local headA = addIconFrame(
+			partyEmblem,
+			"HeadA",
+			UDim2.fromOffset(7, 7),
+			UDim2.new(0.36, 0, 0.32, 0),
+			Color3.new(1, 1, 1),
+			3
+		)
+		local headACorner = Instance.new("UICorner")
+		headACorner.CornerRadius = UDim.new(1, 0)
+		headACorner.Parent = headA
+		local bodyA = addIconFrame(
+			partyEmblem,
+			"BodyA",
+			UDim2.fromOffset(10, 8),
+			UDim2.new(0.36, 0, 0.68, 0),
+			Color3.new(1, 1, 1),
+			3
+		)
+		local bodyACorner = Instance.new("UICorner")
+		bodyACorner.CornerRadius = UDim.new(0.4, 0)
+		bodyACorner.Parent = bodyA
+		local headB = addIconFrame(
+			partyEmblem,
+			"HeadB",
+			UDim2.fromOffset(7, 7),
+			UDim2.new(0.66, 0, 0.36, 0),
+			Color3.fromRGB(226, 232, 240),
+			4
+		)
+		local headBCorner = Instance.new("UICorner")
+		headBCorner.CornerRadius = UDim.new(1, 0)
+		headBCorner.Parent = headB
+		local bodyB = addIconFrame(
+			partyEmblem,
+			"BodyB",
+			UDim2.fromOffset(10, 8),
+			UDim2.new(0.66, 0, 0.72, 0),
+			Color3.fromRGB(226, 232, 240),
+			4
+		)
+		local bodyBCorner = Instance.new("UICorner")
+		bodyBCorner.CornerRadius = UDim.new(0.4, 0)
+		bodyBCorner.Parent = bodyB
+	end
+
+	dungeonTopbar.partyDot.Name = "PartyOpenDot"
+	dungeonTopbar.partyDot.AnchorPoint = Vector2.new(1, 0)
+	dungeonTopbar.partyDot.Position = UDim2.new(1, -2, 0, 2)
+	dungeonTopbar.partyDot.Size = UDim2.fromOffset(10, 10)
+	dungeonTopbar.partyDot.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
+	dungeonTopbar.partyDot.BorderSizePixel = 0
+	dungeonTopbar.partyDot.Visible = false
+	dungeonTopbar.partyDot.Active = false
+	dungeonTopbar.partyDot.ZIndex = 5
+	dungeonTopbar.partyDot.Parent = dungeonTopbar.partyButton
+	local partyDotCorner = Instance.new("UICorner")
+	partyDotCorner.CornerRadius = UDim.new(1, 0)
+	partyDotCorner.Parent = dungeonTopbar.partyDot
+	UITheme.applyStroke(dungeonTopbar.partyDot, Color3.fromRGB(15, 20, 30), 1, 0)
+
+	dungeonTopbar.tooltip.Name = "TopbarTooltip"
+	dungeonTopbar.tooltip.AnchorPoint = Vector2.new(0.5, 0)
+	dungeonTopbar.tooltip.Size = UDim2.fromOffset(148, 24)
+	dungeonTopbar.tooltip.BackgroundColor3 = Color3.fromRGB(15, 20, 30)
+	dungeonTopbar.tooltip.BackgroundTransparency = 0.08
+	dungeonTopbar.tooltip.BorderSizePixel = 0
+	dungeonTopbar.tooltip.Font = Enum.Font.GothamBold
+	dungeonTopbar.tooltip.Text = ""
+	dungeonTopbar.tooltip.TextColor3 = Color3.new(1, 1, 1)
+	dungeonTopbar.tooltip.TextSize = 14
+	dungeonTopbar.tooltip.Visible = false
+	dungeonTopbar.tooltip.Active = false
+	dungeonTopbar.tooltip.AutoLocalize = false
+	dungeonTopbar.tooltip.ZIndex = 8
+	dungeonTopbar.tooltip.Parent = dungeonTopbar.tipGui
+	local tooltipCorner = Instance.new("UICorner")
+	tooltipCorner.CornerRadius = UDim.new(0, 8)
+	tooltipCorner.Parent = dungeonTopbar.tooltip
+	UITheme.applyStroke(dungeonTopbar.tooltip, UITheme.color(UIThemeTokens.COLORS.StrokeRim), 1, 0.25)
+end
+
+assembleDungeonTopbar()
+
+local function hideDungeonTooltip()
+	dungeonTopbar.tooltip.Visible = false
+	dungeonTopbar.tooltipOwner = nil
+end
+
+local function showDungeonTooltip(button: TextButton, text: string)
+	dungeonTopbar.tooltip.Text = text
+	dungeonTopbar.tooltipOwner = button
+	local abs = button.AbsolutePosition
+	dungeonTopbar.tooltip.Position =
+		UDim2.fromOffset(abs.X + button.AbsoluteSize.X * 0.5, abs.Y + button.AbsoluteSize.Y + 6)
+	dungeonTopbar.tooltip.Visible = button.Visible
+end
+
+local function layoutDungeonTopbar()
+	local inset = GuiService.TopbarInset
+	local height = dungeonTopbar.gui.AbsoluteSize.Y
+	local returnPlace = ResponsiveUiRules.computeTopbarIconPlacement(1, height, inset.Min.X, inset.Max.Y)
+	local partyPlace = ResponsiveUiRules.computeTopbarIconPlacement(2, height, inset.Min.X, inset.Max.Y)
+	dungeonTopbar.returnButton.AnchorPoint = Vector2.new(0, returnPlace.anchorY)
+	dungeonTopbar.returnButton.Position = UDim2.new(0, returnPlace.x, returnPlace.anchorY, returnPlace.y)
+	dungeonTopbar.returnButton.Size = UDim2.fromOffset(returnPlace.size, returnPlace.size)
+	dungeonTopbar.partyButton.AnchorPoint = Vector2.new(0, partyPlace.anchorY)
+	dungeonTopbar.partyButton.Position = UDim2.new(0, partyPlace.x, partyPlace.anchorY, partyPlace.y)
+	dungeonTopbar.partyButton.Size = UDim2.fromOffset(partyPlace.size, partyPlace.size)
+	if dungeonTopbar.tooltipOwner ~= nil then
+		showDungeonTooltip(dungeonTopbar.tooltipOwner, dungeonTopbar.tooltip.Text)
 	end
 end
 
-loosenTopButton(menuButton)
-loosenTopButton(openPartyButton)
-
-local partyOpenBadge = Instance.new("TextLabel")
-partyOpenBadge.Name = "PartyOpenBadge"
-partyOpenBadge.AnchorPoint = Vector2.new(0, 0)
-partyOpenBadge.Position = UDim2.fromOffset(hud.topLeftMarginX + hud.topLeftWidth + 10, hud.topLeftMarginY)
-partyOpenBadge.Size = UDim2.fromOffset(210, hud.topLeftHeight)
-partyOpenBadge.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
-partyOpenBadge.BorderSizePixel = 0
-partyOpenBadge.Font = Enum.Font.GothamBold
-partyOpenBadge.Text = ""
-partyOpenBadge.TextColor3 = UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
-partyOpenBadge.TextXAlignment = Enum.TextXAlignment.Center
-partyOpenBadge.Active = false
-partyOpenBadge.Visible = false
-partyOpenBadge.ZIndex = 6
-partyOpenBadge.TextWrapped = false
-ResponsiveCanvas.fitText(partyOpenBadge, 24, 6)
-local partyBadgePad = Instance.new("UIPadding")
-partyBadgePad.PaddingLeft = UDim.new(0, 14)
-partyBadgePad.PaddingRight = UDim.new(0, 14)
-partyBadgePad.Parent = partyOpenBadge
-UITheme.applyCorner(partyOpenBadge, UIThemeTokens.CORNERS.button)
-UITheme.applyStroke(partyOpenBadge, UITheme.color(UIThemeTokens.COLORS.AccentEmerald), UIThemeTokens.STROKES.outer, 0)
-partyOpenBadge.Parent = root
-
-local function placeDungeonTop()
-	local metrics = canvas.getMetrics()
-	local safeY =
-		DiabloHudRules.computeSafeTopbarDesignY(GuiService.TopbarInset.Max.Y, metrics.scale, hud.topLeftMarginY, 10)
-	menuButton.root.Position = UDim2.fromOffset(hud.topLeftMarginX, safeY)
-	local partyX = hud.topLeftMarginX + hud.topLeftWidth + 10
-	openPartyButton.root.Position = UDim2.fromOffset(partyX, safeY)
-	partyOpenBadge.Position = UDim2.fromOffset(partyX, safeY)
+local function refreshDungeonTopbar()
+	local sync = latest
+	local inDungeon = sync ~= nil and sync.activeFloor ~= nil
+	local hideChrome = player:GetAttribute("FullSafeModalOpen") == true
+		or player:GetAttribute("FullSafeModalOwner") == "Cutscene"
+	local showReturn = inDungeon and not hideChrome
+	local showOpen = sync ~= nil and sync.activeFloor ~= nil and sync.canOpenToParty == true
+	local showBadge = sync ~= nil and sync.activeFloor ~= nil and sync.instanceEntryMode == "Party"
+	local showParty = (showOpen or showBadge) and not hideChrome
+	dungeonTopbar.returnButton.Visible = showReturn
+	dungeonTopbar.partyButton.Visible = showParty
+	dungeonTopbar.partyClickable = showOpen and not hideChrome
+	dungeonTopbar.partyButton.Active = dungeonTopbar.partyClickable
+	dungeonTopbar.partyDot.Visible = showParty and showBadge and not showOpen
+	if dungeonTopbar.partyStroke ~= nil then
+		dungeonTopbar.partyStroke.Color = if showOpen
+			then UITheme.color(UIThemeTokens.COLORS.AccentGold)
+			else UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
+	end
+	if
+		(not showReturn and not showParty)
+		or (dungeonTopbar.tooltipOwner == dungeonTopbar.returnButton and not showReturn)
+		or (dungeonTopbar.tooltipOwner == dungeonTopbar.partyButton and not showParty)
+	then
+		hideDungeonTooltip()
+	end
 end
 
 local stopTopbarLayout = canvas.onResized(function()
-	placeDungeonTop()
+	layoutDungeonTopbar()
 end)
-track(GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(placeDungeonTop))
-placeDungeonTop()
+track(dungeonTopbar.gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutDungeonTopbar))
+track(GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(layoutDungeonTopbar))
+layoutDungeonTopbar()
+
+track(dungeonTopbar.returnButton.MouseEnter:Connect(function()
+	dungeonTopbar.returnHovered = true
+	if not dungeonTopbar.returnPressed then
+		dungeonTopbar.returnButton.BackgroundTransparency = 0
+	end
+	showDungeonTooltip(dungeonTopbar.returnButton, Localization.getText(LocalizationKeys.Dungeon_LeaveFloor_Btn))
+end))
+track(dungeonTopbar.returnButton.MouseLeave:Connect(function()
+	dungeonTopbar.returnHovered = false
+	dungeonTopbar.returnPressed = false
+	dungeonTopbar.returnButton.BackgroundTransparency = 0.15
+	hideDungeonTooltip()
+end))
+track(dungeonTopbar.returnButton.MouseButton1Down:Connect(function()
+	dungeonTopbar.returnPressed = true
+	dungeonTopbar.returnButton.BackgroundTransparency = 0.35
+end))
+track(dungeonTopbar.returnButton.MouseButton1Up:Connect(function()
+	dungeonTopbar.returnPressed = false
+	dungeonTopbar.returnButton.BackgroundTransparency = if dungeonTopbar.returnHovered then 0 else 0.15
+end))
+track(dungeonTopbar.returnButton.Activated:Connect(function()
+	if not dungeonTopbar.returnButton.Visible then
+		return
+	end
+	SoundManager.playCue("UiClick")
+	actionRemote:FireServer("LeaveFloor", {})
+end))
+
+track(dungeonTopbar.partyButton.MouseEnter:Connect(function()
+	dungeonTopbar.partyHovered = true
+	if not dungeonTopbar.partyPressed then
+		dungeonTopbar.partyButton.BackgroundTransparency = 0
+	end
+	local key = if dungeonTopbar.partyClickable
+		then LocalizationKeys.Dungeon_OpenParty_Btn
+		else LocalizationKeys.Dungeon_PartyOpen_Badge
+	showDungeonTooltip(dungeonTopbar.partyButton, Localization.getText(key))
+end))
+track(dungeonTopbar.partyButton.MouseLeave:Connect(function()
+	dungeonTopbar.partyHovered = false
+	dungeonTopbar.partyPressed = false
+	dungeonTopbar.partyButton.BackgroundTransparency = 0.15
+	hideDungeonTooltip()
+end))
+track(dungeonTopbar.partyButton.MouseButton1Down:Connect(function()
+	if not dungeonTopbar.partyClickable then
+		return
+	end
+	dungeonTopbar.partyPressed = true
+	dungeonTopbar.partyButton.BackgroundTransparency = 0.35
+end))
+track(dungeonTopbar.partyButton.MouseButton1Up:Connect(function()
+	dungeonTopbar.partyPressed = false
+	dungeonTopbar.partyButton.BackgroundTransparency = if dungeonTopbar.partyHovered then 0 else 0.15
+end))
+track(dungeonTopbar.partyButton.Activated:Connect(function()
+	if not dungeonTopbar.partyClickable then
+		return
+	end
+	SoundManager.playCue("UiClick")
+	actionRemote:FireServer("OpenToParty", {})
+end))
 
 modal = ModalShell.create({
 	name = "DungeonFloorSelector",
@@ -1750,33 +2023,13 @@ local function render(forceRows: boolean)
 	local scrollInset = if warningKey ~= nil then ENTRY_WARNING_HEIGHT + ENTRY_WARNING_GAP else 0
 	scroll.Position = UDim2.fromOffset(0, scrollInset)
 	scroll.Size = UDim2.new(1, 0, 1, -scrollInset)
-	local inDungeon = sync ~= nil and sync.activeFloor ~= nil
-	menuButton.root.Visible = inDungeon
-	if not inDungeon then
-		menuButton:setVariant("Action")
-		menuButton:setText(Localization.getText(LocalizationKeys.Dungeon_OpenMenu_Btn))
-		menuButton:setEnabled(true)
-	else
-		menuButton:setVariant("Danger")
-		menuButton:setText(Localization.getText(LocalizationKeys.Dungeon_LeaveFloor_Btn))
-		menuButton:setEnabled(true)
-	end
-	local showOpen = sync ~= nil and sync.activeFloor ~= nil and sync.canOpenToParty == true
-	local showBadge = sync ~= nil and sync.activeFloor ~= nil and sync.instanceEntryMode == "Party"
-	openPartyButton:setText(Localization.getText(LocalizationKeys.Dungeon_OpenParty_Btn))
-	openPartyButton.root.Visible = showOpen
-	openPartyButton:setEnabled(showOpen)
-	partyOpenBadge.Text = Localization.getText(LocalizationKeys.Dungeon_PartyOpen_Badge)
-	partyOpenBadge.Visible = showBadge and not showOpen
+	refreshDungeonTopbar()
 	if sync == nil then
 		bossPanel.Visible = false
 		clearReturnBanner.Visible = false
 		clearReturnUntil = nil
 		clearReturnStamp = -1
 		if player:GetAttribute("FullSafeModalOpen") == true then
-			menuButton.root.Visible = false
-			openPartyButton.root.Visible = false
-			partyOpenBadge.Visible = false
 			entryWarning.Visible = false
 			calloutPill.Visible = false
 			rewardToast.Visible = false
@@ -1801,9 +2054,7 @@ local function render(forceRows: boolean)
 	end
 	renderBoss(sync)
 	if player:GetAttribute("FullSafeModalOpen") == true then
-		menuButton.root.Visible = false
-		openPartyButton.root.Visible = false
-		partyOpenBadge.Visible = false
+		refreshDungeonTopbar()
 		bossPanel.Visible = false
 		clearReturnBanner.Visible = false
 		calloutPill.Visible = false
@@ -1991,6 +2242,7 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	dungeonCameraSnap.seq += 1
 	stopTopbarLayout()
 	hideCallout()
 	hideBossRewardToast()
@@ -2008,8 +2260,9 @@ local function cleanup()
 	BossCutsceneDriver.cancel()
 	BossCutsceneDriver.setTrackedBoss(nil)
 	require(script.Parent.Systems.BossTelegraphController).destroy()
-	menuButton:destroy()
-	openPartyButton:destroy()
+	hideDungeonTooltip()
+	dungeonTopbar.gui:Destroy()
+	dungeonTopbar.tipGui:Destroy()
 	modal:destroy()
 	previewModal:destroy()
 	canvas.destroy()
@@ -2074,6 +2327,72 @@ end
 
 local floorBaselineKnown = false
 local lastActiveFloor: number? = nil
+
+local function scheduleDungeonCameraSnap(fromLobby: boolean)
+	dungeonCameraSnap.seq += 1
+	local seq = dungeonCameraSnap.seq
+	local startCharacter = player.Character
+	local startRoot = if startCharacter ~= nil then startCharacter:FindFirstChild("HumanoidRootPart") else nil
+	local startPos = if startRoot ~= nil and startRoot:IsA("BasePart") then startRoot.Position else nil
+	local startedAt = os.clock()
+	task.spawn(function()
+		for _ = 1, 15 do
+			task.wait(0.1)
+			if cleaned or dungeonCameraSnap.seq ~= seq then
+				return
+			end
+			local floor = player:GetAttribute("ActiveDungeonFloor")
+			if type(floor) ~= "number" then
+				floor = player:GetAttribute("ActiveFloor")
+			end
+			local syncFloor = if latest ~= nil then latest.activeFloor else nil
+			local activeFloor = if type(floor) == "number"
+					and floor == floor
+					and floor > 0
+					and floor < math.huge
+				then floor
+				elseif type(syncFloor) == "number" and syncFloor > 0 then syncFloor
+				else 0
+			if activeFloor <= 0 then
+				return
+			end
+			local character = player.Character
+			if character == nil then
+				continue
+			end
+			local rootPart = character:FindFirstChild("HumanoidRootPart")
+			if rootPart == nil or not rootPart:IsA("BasePart") then
+				continue
+			end
+			if player:GetAttribute("InputLockedByCutscene") == true then
+				continue
+			end
+			local camera = game:GetService("Workspace").CurrentCamera
+			if camera == nil or camera.CameraType ~= Enum.CameraType.Custom then
+				continue
+			end
+			if fromLobby then
+				local moved = startPos ~= nil and (rootPart.Position - startPos).Magnitude > 2
+				if not moved and os.clock() - startedAt < 0.15 then
+					continue
+				end
+			end
+			local look = rootPart.CFrame.LookVector
+			local pose = ResponsiveUiRules.computeBehindCameraPose(
+				rootPart.Position.X,
+				rootPart.Position.Y,
+				rootPart.Position.Z,
+				look.X,
+				look.Z
+			)
+			camera.CFrame = CFrame.lookAt(
+				Vector3.new(pose.eyeX, pose.eyeY, pose.eyeZ),
+				Vector3.new(pose.targetX, pose.targetY, pose.targetZ)
+			)
+			return
+		end
+	end)
+end
 
 local function findFloorBossModel(floorNumber: number, encounterId: string?): Model?
 	local folder = game:GetService("Workspace"):FindFirstChild("WildHunterDungeons")
@@ -2153,9 +2472,18 @@ end
 
 -- Entering a floor or returning to the 1F Lobby plays a warp portal burst at the player's root.
 local function playWarpOnFloorChange(activeFloor: number?)
+	local previousFloor = lastActiveFloor
 	local changed = floorBaselineKnown and activeFloor ~= lastActiveFloor
+	local firstSync = not floorBaselineKnown
 	floorBaselineKnown = true
 	lastActiveFloor = activeFloor
+	local previousValue = if type(previousFloor) == "number" then previousFloor else 0
+	local nextValue = if type(activeFloor) == "number" then activeFloor else 0
+	if nextValue <= 0 then
+		dungeonCameraSnap.seq += 1
+	elseif firstSync or previousValue ~= nextValue then
+		scheduleDungeonCameraSnap(previousValue <= 0)
+	end
 	if not changed then
 		return
 	end
@@ -2287,6 +2615,47 @@ track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
 	end
 	render(false)
 end))
+track(player:GetAttributeChangedSignal("FullSafeModalOwner"):Connect(function()
+	render(false)
+end))
+track(player:GetAttributeChangedSignal("ActiveDungeonFloor"):Connect(function()
+	local floor = player:GetAttribute("ActiveDungeonFloor")
+	local nextFloor = if type(floor) == "number" then floor else 0
+	local previous = if type(lastActiveFloor) == "number" then lastActiveFloor else 0
+	if nextFloor <= 0 then
+		dungeonCameraSnap.seq += 1
+	elseif previous ~= nextFloor then
+		scheduleDungeonCameraSnap(previous <= 0)
+	end
+end))
+track(player:GetAttributeChangedSignal("ActiveFloor"):Connect(function()
+	local floor = player:GetAttribute("ActiveFloor")
+	local nextFloor = if type(floor) == "number" then floor else 0
+	local previous = if type(lastActiveFloor) == "number" then lastActiveFloor else 0
+	if nextFloor <= 0 then
+		dungeonCameraSnap.seq += 1
+	elseif previous ~= nextFloor then
+		scheduleDungeonCameraSnap(previous <= 0)
+	end
+end))
+track(player.CharacterAdded:Connect(function()
+	local floor = player:GetAttribute("ActiveDungeonFloor")
+	if type(floor) ~= "number" then
+		floor = player:GetAttribute("ActiveFloor")
+	end
+	local syncFloor = if latest ~= nil then latest.activeFloor else nil
+	if (type(floor) == "number" and floor > 0) or (type(syncFloor) == "number" and syncFloor > 0) then
+		scheduleDungeonCameraSnap(false)
+	end
+end))
+if
+	(
+		type(player:GetAttribute("ActiveDungeonFloor")) == "number"
+		and (player:GetAttribute("ActiveDungeonFloor") :: number) > 0
+	) or (type(player:GetAttribute("ActiveFloor")) == "number" and (player:GetAttribute("ActiveFloor") :: number) > 0)
+then
+	scheduleDungeonCameraSnap(false)
+end
 track(player:GetAttributeChangedSignal("BossEyeLockSeq"):Connect(function()
 	if player:GetAttribute("BossEyeLockSeq") ~= nil then
 		showCallout("BossEyeLock")

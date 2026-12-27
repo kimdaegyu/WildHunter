@@ -539,7 +539,7 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 			dummyLevels = dummyLevels,
 		},
 		starterEggId = starterEggId,
-		cageInventoryMaxSlots = constOr(tables.consts, "CageInventoryMaxSlots", 20),
+		cageInventoryMaxSlots = constOr(tables.consts, "CageInventoryMaxSlots", 100),
 		monsterDismantleGoldSec = constOr(tables.consts, "MonsterDismantleGoldSec", 120),
 		dummyAuto = {
 			autoRadiusStuds = constOr(tables.consts, "DummyAutoRadiusStuds", dummyAuto.autoRadiusStuds),

@@ -849,6 +849,31 @@ function DungeonLayoutRules.classifyZone(x: number, z: number, layout: FloorLayo
 	return "DeckPerimeter"
 end
 
+-- Offset along +Z (behind the -Z-facing player spawn at dungeonEntrance).
+-- Env_DungeonWarpGate has half-depth 6.5 studs; +11 studs places its front edge at portalZ + 4.5
+-- (4.5 studs clear behind player spawn) and rear edge at portalZ + 17.5 (4.5 studs inside StartPlaza back edge portalZ + 22).
+DungeonLayoutRules.WARP_GATE_BACK_OFFSET_STUDS = 11
+
+-- Computes the world position for the visual/collidable warp portal prop slightly behind dungeonEntrance.
+function DungeonLayoutRules.computeWarpGatePos(layout: FloorLayout): Vec3
+	local entrance = if type(layout) == "table" then layout.dungeonEntrance else nil
+	local x = 0
+	local y = 0
+	local z = 0
+	if type(layout) == "table" then
+		y = finiteOr(layout.originY, 0)
+	end
+	if type(entrance) == "table" then
+		x = finiteOr(entrance.x, 0)
+		z = finiteOr(entrance.z, 0)
+	end
+	return {
+		x = x,
+		y = y,
+		z = z + DungeonLayoutRules.WARP_GATE_BACK_OFFSET_STUDS,
+	}
+end
+
 function DungeonLayoutRules.getTelegraphSpec(patternCode: string): TelegraphSpec
 	local known = PATTERNS[patternCode]
 	local source = if known ~= nil then known else FALLBACK

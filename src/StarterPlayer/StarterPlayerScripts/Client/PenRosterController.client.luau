@@ -362,7 +362,7 @@ local function readSnapshot(value: unknown): PenSnapshot?
 		maxEggQueue = if queue ~= nil then math.max(0, math.floor(queue)) else math.floor(penConfig.maxEggQueue),
 		cageInventoryMaxSlots = if bagMax ~= nil
 			then math.max(0, math.floor(bagMax))
-			else readConst("CageInventoryMaxSlots", 20),
+			else readConst("CageInventoryMaxSlots", 100),
 		serverNow = if now ~= nil then now else 0,
 		deployedMonsters = readBeasts(row.deployedMonsters),
 		inventoryMonsters = readBeasts(row.inventoryMonsters),
@@ -940,7 +940,7 @@ local function buildModel(): PenModalView.PenModalModel
 	state.selectedCage = if selectedCage ~= nil then selectedCage.uid else nil
 	local slotMax = if snapshot ~= nil then snapshot.penSlotsMax else 0
 	local queueMax = if snapshot ~= nil then snapshot.maxEggQueue else math.floor(penConfig.maxEggQueue)
-	local bagMax = if snapshot ~= nil then snapshot.cageInventoryMaxSlots else readConst("CageInventoryMaxSlots", 20)
+	local bagMax = if snapshot ~= nil then snapshot.cageInventoryMaxSlots else readConst("CageInventoryMaxSlots", 100)
 	local beastCols = math.max(1, columns.beastColumns)
 	local storageCells = if #sortedStorage > 0
 		then math.max(beastCols, math.ceil(#sortedStorage / beastCols) * beastCols)

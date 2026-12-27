@@ -260,7 +260,7 @@ return function(t: any)
 
 		assert.equal(#SceneryBoxRules.worldBoxes(EnvironmentProfiles.get("Env_NotRegistered"), identity), 0)
 		assert.equal(#SceneryBoxRules.worldBoxes(EnvironmentProfiles.get("LowPoly_MountainRing_500"), identity), 0)
-		assert.equal(#SceneryBoxRules.worldBoxes(EnvironmentProfiles.get("Env_DungeonWarpGate"), identity), 0)
+		assert.equal(#SceneryBoxRules.worldBoxes(EnvironmentProfiles.get("Env_DungeonWarpGate"), identity), 2)
 		assert.equal(#SceneryBoxRules.keptBoxes({}, nil), 0)
 		assert.equal(#rules.keptBoxes(nil, nil), 0)
 

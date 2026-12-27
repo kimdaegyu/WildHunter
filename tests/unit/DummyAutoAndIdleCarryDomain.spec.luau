@@ -269,7 +269,7 @@ return function(t: any)
 	end)
 
 	t.test("reads V1 consts with fallback defaults and reports snapshot mastery", function()
-		assert.equal(config.cageInventoryMaxSlots, constOrFallback(tables.consts, "CageInventoryMaxSlots", 20))
+		assert.equal(config.cageInventoryMaxSlots, constOrFallback(tables.consts, "CageInventoryMaxSlots", 100))
 		assert.equal(config.monsterDismantleGoldSec, constOrFallback(tables.consts, "MonsterDismantleGoldSec", 120))
 		assert.equal(config.dummyAuto.autoRadiusStuds, constOrFallback(tables.consts, "DummyAutoRadiusStuds", 5))
 		assert.equal(
@@ -291,7 +291,7 @@ return function(t: any)
 		)
 		assert.equal(config.dummyAuto.masteryTickSec, constOrFallback(tables.consts, "DummyAutoMasteryTickSec", 1))
 		assert.equal(config.dummyAuto.masteryTickSec, 1)
-		assert.equal(config.cageInventoryMaxSlots, 20)
+		assert.equal(config.cageInventoryMaxSlots, 100)
 		assert.equal(config.monsterDismantleGoldSec, 120)
 
 		local perHit = config.mastery.dummyLevels[1].masteryPerHit

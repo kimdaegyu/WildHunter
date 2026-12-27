@@ -5,6 +5,7 @@
 local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
@@ -13,6 +14,7 @@ local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local TableData = require(ReplicatedStorage.Core.TableData)
+local TelegraphVfxAssets = require(ReplicatedStorage.Core.TelegraphVfxAssets)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
@@ -36,6 +38,7 @@ local CARRY_FAILURE_KEYS: { [string]: string } = {
 	CarryingCage = LocalizationKeys.EntryBlock_CarryingCage,
 	CageInventoryFull = LocalizationKeys.EntryBlock_CageInventoryFull,
 	EggQueueFull = LocalizationKeys.Carry_Err_PenQueueFull,
+	MustBeInsidePen = LocalizationKeys.Carry_Err_MustBeInsidePen,
 }
 
 type StoredCage = {
@@ -354,6 +357,8 @@ local carrySlot = GradeCard.createSlot({
 carrySlot.root.Position = UDim2.fromOffset(10, 9)
 carrySlot.root.ZIndex = 4
 
+local carryInsideOwnPen = false
+
 local function sendCageAction(action: string, payload: { cageUid: string }?)
 	SoundManager.playCue("UiClick")
 	actionEvent:FireServer(action, payload)
@@ -375,6 +380,9 @@ local function makeCarryButton(
 		maxTextSize = 22,
 		minTextSize = 6,
 		onActivated = function()
+			if not carryInsideOwnPen then
+				return
+			end
 			sendCageAction(action)
 		end,
 	})
@@ -382,6 +390,8 @@ end
 
 local carryPlaceButton = makeCarryButton("PlaceInPen", -182, "Primary", "PlaceCarriedCage")
 local carryStoreButton = makeCarryButton("StoreInBag", -8, "Action", "StoreCarriedCage")
+carryPlaceButton:setEnabled(false)
+carryStoreButton:setEnabled(false)
 
 -- 3. Borderless bottom-left icon + number stack. Position comes from computeBottomLeftStatsRect.
 local STAT_ROW = 54
@@ -577,6 +587,272 @@ local function track(connection: RBXScriptConnection)
 	table.insert(connections, connection)
 end
 
+local function playerInDungeon(): boolean
+	local floor = player:GetAttribute("ActiveDungeonFloor")
+	if type(floor) ~= "number" then
+		floor = player:GetAttribute("ActiveFloor")
+	end
+	return type(floor) == "number" and floor == floor and floor > 0 and floor < math.huge
+end
+
+type OwnPenBounds = {
+	plot: Model,
+	ground: BasePart,
+	minX: number,
+	minZ: number,
+	maxX: number,
+	maxZ: number,
+	topY: number,
+}
+
+local function resolveOwnPenBounds(): OwnPenBounds?
+	local lobby = Workspace:FindFirstChild(LOBBY_NAME)
+	if lobby == nil then
+		return nil
+	end
+	local plot: Model? = nil
+	for _, child in lobby:GetChildren() do
+		if child:IsA("Model") and child:GetAttribute("OwnerUserId") == player.UserId then
+			plot = child
+			break
+		end
+	end
+	if plot == nil then
+		return nil
+	end
+	local groundInst = plot:FindFirstChild("PlotGround")
+	if groundInst == nil or not groundInst:IsA("BasePart") then
+		return nil
+	end
+	local minAtt = groundInst:FindFirstChild("PenBoundsMin")
+	local maxAtt = groundInst:FindFirstChild("PenBoundsMax")
+	if minAtt == nil or maxAtt == nil or not minAtt:IsA("Attachment") or not maxAtt:IsA("Attachment") then
+		return nil
+	end
+	local pivot = plot:GetPivot()
+	local minLocal = pivot:PointToObjectSpace(minAtt.WorldPosition)
+	local maxLocal = pivot:PointToObjectSpace(maxAtt.WorldPosition)
+	return {
+		plot = plot,
+		ground = groundInst,
+		minX = minLocal.X,
+		minZ = minLocal.Z,
+		maxX = maxLocal.X,
+		maxZ = maxLocal.Z,
+		topY = minAtt.WorldPosition.Y,
+	}
+end
+
+local function playerRootAndHumanoid(): (BasePart?, Humanoid?)
+	local character = player.Character
+	if character == nil then
+		return nil, nil
+	end
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if rootPart == nil or not rootPart:IsA("BasePart") then
+		return nil, humanoid
+	end
+	return rootPart, humanoid
+end
+
+local function computeInsideOwnPen(bounds: OwnPenBounds?): boolean
+	if bounds == nil then
+		return false
+	end
+	local rootPart = playerRootAndHumanoid()
+	if rootPart == nil then
+		return false
+	end
+	local localPos = bounds.plot:GetPivot():PointToObjectSpace(rootPart.Position)
+	return CageCarryRules.isPointInsidePenBounds(
+		localPos.X,
+		localPos.Z,
+		bounds.minX,
+		bounds.minZ,
+		bounds.maxX,
+		bounds.maxZ,
+		1.5
+	)
+end
+
+local carryGuide = {
+	part = nil :: Part?,
+	beam = nil :: Beam?,
+	startAtt = nil :: Attachment?,
+	endAtt = nil :: Attachment?,
+}
+
+local function hideCarryGuide()
+	local beam = carryGuide.beam
+	if beam ~= nil then
+		beam.Enabled = false
+	end
+	local part = carryGuide.part
+	if part ~= nil then
+		part.Parent = nil
+	end
+end
+
+local function destroyCarryGuide()
+	hideCarryGuide()
+	local part = carryGuide.part
+	if part ~= nil then
+		part:Destroy()
+	end
+	carryGuide.part = nil
+	carryGuide.beam = nil
+	carryGuide.startAtt = nil
+	carryGuide.endAtt = nil
+end
+
+local function ensureCarryGuide(): (Part, Beam, Attachment, Attachment)
+	local part = carryGuide.part
+	local beam = carryGuide.beam
+	local startAtt = carryGuide.startAtt
+	local endAtt = carryGuide.endAtt
+	if part ~= nil and beam ~= nil and startAtt ~= nil and endAtt ~= nil then
+		return part, beam, startAtt, endAtt
+	end
+	part = Instance.new("Part")
+	part.Name = "PenCarryGuide"
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Transparency = 1
+	part.Size = Vector3.new(0.2, 0.2, 0.2)
+	part.Massless = true
+	startAtt = Instance.new("Attachment")
+	startAtt.Name = "GuideStart"
+	startAtt.Parent = part
+	endAtt = Instance.new("Attachment")
+	endAtt.Name = "GuideEnd"
+	endAtt.Parent = part
+	beam = Instance.new("Beam")
+	beam.Name = "PenCarryChevron"
+	beam.Attachment0 = startAtt
+	beam.Attachment1 = endAtt
+	local textureUrl = TelegraphVfxAssets.getTextureUrl("LineChevron")
+	beam.Texture = textureUrl
+	beam.TextureMode = Enum.TextureMode.Wrap
+	beam.TextureLength = 5
+	beam.TextureSpeed = 2.4
+	beam.FaceCamera = false
+	beam.Width0 = 2.2
+	beam.Width1 = 2.2
+	beam.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(245, 197, 66)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(52, 211, 153)),
+	})
+	beam.LightEmission = 0.85
+	beam.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0.12, 0.12),
+		NumberSequenceKeypoint.new(0.88, 0.12),
+		NumberSequenceKeypoint.new(1, 0.7),
+	})
+	beam.Parent = part
+	carryGuide.part = part
+	carryGuide.beam = beam
+	carryGuide.startAtt = startAtt
+	carryGuide.endAtt = endAtt
+	return part, beam, startAtt, endAtt
+end
+
+local function orientGuideAttachment(attachment: Attachment, position: Vector3, direction: Vector3)
+	local flat = Vector3.new(direction.X, 0, direction.Z)
+	if flat.Magnitude < 1e-3 then
+		flat = Vector3.new(0, 0, -1)
+	else
+		flat = flat.Unit
+	end
+	attachment.WorldCFrame = CFrame.lookAt(position, position + flat, Vector3.yAxis)
+end
+
+local function refreshCarryActionGate()
+	local current = snapshot
+	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
+	local bounds = resolveOwnPenBounds()
+	carryInsideOwnPen = computeInsideOwnPen(bounds)
+	local canActivate = CageCarryRules.canActivateCarryActionMenu(carried :: any, playerInDungeon(), carryInsideOwnPen)
+	carryPlaceButton:setEnabled(canActivate)
+	carryStoreButton:setEnabled(canActivate)
+	if carried ~= nil then
+		local eggId = finite(carried.eggId, 0)
+		local rolled = if type(carried.rolledGradeId) == "number" then carried.rolledGradeId else nil
+		local visual = CageCarryRules.resolveCageVisualGrade(rolled, eggGradeById[eggId])
+		local gradeKey = gradeNameKeys[visual]
+		local carryBanner = Localization.getText(LocalizationKeys.Carry_Banner_LabelGraded, nil, {
+			grade = if gradeKey ~= nil then Localization.getText(gradeKey) else "",
+			name = cageName(eggId),
+		})
+		if carryBar.Visible and not carryInsideOwnPen then
+			carryLabel.TextWrapped = true
+			carryLabel.Text = carryBanner .. "\n" .. Localization.getText(LocalizationKeys.Carry_Hint_MoveToPen)
+		else
+			carryLabel.TextWrapped = false
+			carryLabel.Text = carryBanner
+		end
+	end
+end
+
+local function updateCarryGuide()
+	if cleaned then
+		return
+	end
+	refreshCarryActionGate()
+	if player:GetAttribute("FullSafeModalOpen") == true then
+		hideCarryGuide()
+		return
+	end
+	local current = snapshot
+	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
+	if not CageCarryRules.shouldShowCarryActionBar(carried :: any, playerInDungeon()) then
+		hideCarryGuide()
+		return
+	end
+	local bounds = resolveOwnPenBounds()
+	local rootPart, humanoid = playerRootAndHumanoid()
+	if bounds == nil or rootPart == nil or humanoid == nil then
+		hideCarryGuide()
+		return
+	end
+	local localPos = bounds.plot:GetPivot():PointToObjectSpace(rootPart.Position)
+	local guide = CageCarryRules.computePenGuideTarget(
+		carried :: any,
+		playerInDungeon(),
+		localPos.X,
+		localPos.Z,
+		bounds.minX,
+		bounds.minZ,
+		bounds.maxX,
+		bounds.maxZ
+	)
+	if guide.active ~= true then
+		hideCarryGuide()
+		return
+	end
+	local groundY = rootPart.Position.Y - humanoid.HipHeight - rootPart.Size.Y * 0.5
+	local startPos = Vector3.new(rootPart.Position.X, groundY + 0.25, rootPart.Position.Z)
+	local pivot = bounds.plot:GetPivot()
+	local localY = pivot:PointToObjectSpace(Vector3.new(rootPart.Position.X, bounds.topY, rootPart.Position.Z)).Y
+	local worldTarget = pivot:PointToWorldSpace(Vector3.new(guide.targetX, localY, guide.targetZ))
+	local endPos = Vector3.new(worldTarget.X, bounds.topY + 0.25, worldTarget.Z)
+	local direction = endPos - startPos
+	if direction.Magnitude < 0.05 then
+		hideCarryGuide()
+		return
+	end
+	local part, beam, startAtt, endAtt = ensureCarryGuide()
+	part.CFrame = CFrame.new(startPos)
+	part.Parent = Workspace
+	orientGuideAttachment(startAtt, startPos, direction)
+	orientGuideAttachment(endAtt, endPos, direction)
+	beam.Enabled = true
+end
+
 local function renderOfflineModal(current: IdleSnapshot?)
 	local elapsed = if current ~= nil then finite(current.offlineElapsedSec, 0) else 0
 	local earned = if current ~= nil then finite(current.offlineEarned, 0) else 0
@@ -622,16 +898,8 @@ local function render()
 	masteryReadout.Text = formatPct(masteryPoints * masteryPercentPerPoint) .. "%"
 	goldAmount.Text = BigNumberRules.format(gold)
 
-	local function isInDungeon(): boolean
-		local floor = player:GetAttribute("ActiveDungeonFloor")
-		if type(floor) ~= "number" then
-			floor = player:GetAttribute("ActiveFloor")
-		end
-		return type(floor) == "number" and floor == floor and floor > 0 and floor < math.huge
-	end
-
 	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
-	carryBar.Visible = CageCarryRules.shouldShowCarryActionBar(carried, isInDungeon())
+	carryBar.Visible = CageCarryRules.shouldShowCarryActionBar(carried, playerInDungeon())
 	if carried ~= nil then
 		local eggId = finite(carried.eggId, 0)
 		local rolled = if type(carried.rolledGradeId) == "number" then carried.rolledGradeId else nil
@@ -649,6 +917,7 @@ local function render()
 		carryPlaceButton:setText(Localization.getText(LocalizationKeys.Carry_Btn_PlacePen))
 		carryStoreButton:setText(Localization.getText(LocalizationKeys.Carry_Btn_StoreBag))
 	end
+	refreshCarryActionGate()
 	renderBanner()
 	if offlineModal:isOpen() then
 		renderOfflineModal(current)
@@ -659,6 +928,7 @@ local function render()
 		carryBar.Visible = false
 		banner.Visible = false
 		friendRow.Visible = false
+		hideCarryGuide()
 	end
 end
 
@@ -877,6 +1147,7 @@ local function cleanup()
 	for _, handle in actionHandles do
 		handle:destroy()
 	end
+	destroyCarryGuide()
 	carrySlot:destroy()
 	offlineModal:destroy()
 	canvas.destroy()
@@ -962,6 +1233,15 @@ stopInputMode = InputMode.onChanged(function(mode: InputMode.Mode)
 	placeBottomLeftStats(mode == "Touch")
 end)
 placeBottomLeftStats(InputMode.get() == "Touch")
+
+track(RunService.RenderStepped:Connect(function()
+	updateCarryGuide()
+end))
+track(Players.PlayerRemoving:Connect(function(leaving: Player)
+	if leaving == player then
+		destroyCarryGuide()
+	end
+end))
 
 script.Destroying:Connect(cleanup)
 render()

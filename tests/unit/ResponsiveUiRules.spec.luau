@@ -1027,4 +1027,95 @@ return function(t: any)
 		assert.equal(windowedRect.h, 68)
 		assertClearOfHud(windowedRect, windowed, false)
 	end)
+
+	t.test("places topbar icon slots beside Settings without overlap in compact and fallback modes", function()
+		for slot = 0, 2 do
+			local compact = ResponsiveUiRules.computeTopbarIconPlacement(slot, 58, 0, 36)
+			assert.equal(compact.size, 44)
+			assert.equal(compact.anchorY, 1)
+			assert.equal(compact.y, -2)
+			assert.equal(compact.x, 8 + slot * 52)
+		end
+		local compact0 = ResponsiveUiRules.computeTopbarIconPlacement(0, 96, 12, 40)
+		local compact1 = ResponsiveUiRules.computeTopbarIconPlacement(1, 96, 12, 40)
+		local compact2 = ResponsiveUiRules.computeTopbarIconPlacement(2, 96, 12, 40)
+		assert.equal(compact1.x, compact0.x + 52)
+		assert.equal(compact2.x, compact1.x + 52)
+
+		for slot = 0, 2 do
+			local fallback = ResponsiveUiRules.computeTopbarIconPlacement(slot, 200, 0, 58)
+			assert.equal(fallback.size, 44)
+			assert.equal(fallback.anchorY, 0)
+			assert.equal(fallback.y, 58 - 44 - 2)
+			assert.equal(fallback.x, math.max(0, 168) + 8 + slot * 52)
+		end
+		local fallbackInset = ResponsiveUiRules.computeTopbarIconPlacement(0, 180, 220, 20)
+		assert.equal(fallbackInset.x, 220 + 8)
+		assert.equal(fallbackInset.y, 58 - 44 - 2)
+		local fallback1 = ResponsiveUiRules.computeTopbarIconPlacement(1, 180, 220, 72)
+		local fallback0 = ResponsiveUiRules.computeTopbarIconPlacement(0, 180, 220, 72)
+		local fallback2 = ResponsiveUiRules.computeTopbarIconPlacement(2, 180, 220, 72)
+		assert.equal(fallback1.x, fallback0.x + 52)
+		assert.equal(fallback2.x, fallback1.x + 52)
+		assert.equal(fallback0.y, 72 - 44 - 2)
+
+		local nanSlot = ResponsiveUiRules.computeTopbarIconPlacement(0 / 0, 0 / 0, 0 / 0, 0 / 0)
+		assert.equal(nanSlot.x, 8)
+		assert.equal(nanSlot.y, -2)
+		assert.equal(nanSlot.anchorY, 1)
+		local negSlot = ResponsiveUiRules.computeTopbarIconPlacement(-3, 58, 0, 36)
+		assert.equal(negSlot.x, 8)
+		local infSlot = ResponsiveUiRules.computeTopbarIconPlacement(math.huge, 58, 0, 36)
+		assert.equal(infSlot.x, 8)
+	end)
+
+	t.test("computes a behind-back camera pose and falls back to dungeon north", function()
+		local function assertBehind(
+			pose: ResponsiveUiRules.BehindCameraPose,
+			rootX: number,
+			rootY: number,
+			rootZ: number,
+			lookX: number,
+			lookZ: number
+		)
+			local mag = math.sqrt(lookX * lookX + lookZ * lookZ)
+			local lx = lookX / mag
+			local lz = lookZ / mag
+			local eyeDot = (pose.eyeX - rootX) * lx + (pose.eyeZ - rootZ) * lz
+			local targetDot = (pose.targetX - rootX) * lx + (pose.targetZ - rootZ) * lz
+			assert.truthy(eyeDot < 0, "eye should sit behind the facing vector")
+			assert.truthy(targetDot > 0, "target should sit ahead of the facing vector")
+			assert.near(pose.eyeY, rootY + 2.5 + 6, 1e-6)
+			assert.near(pose.targetY, rootY + 2.5, 1e-6)
+		end
+
+		local north = ResponsiveUiRules.computeBehindCameraPose(10, 4, 20, 0, -1)
+		assert.near(north.eyeX, 10, 1e-6)
+		assert.near(north.eyeZ, 20 + 14, 1e-6)
+		assert.near(north.targetZ, 20 - 16, 1e-6)
+		assertBehind(north, 10, 4, 20, 0, -1)
+
+		local east = ResponsiveUiRules.computeBehindCameraPose(0, 0, 0, 1, 0)
+		assert.near(east.eyeX, -14, 1e-6)
+		assert.near(east.targetX, 16, 1e-6)
+		assertBehind(east, 0, 0, 0, 1, 0)
+
+		local diagonal = ResponsiveUiRules.computeBehindCameraPose(5, 1, -3, 1, -1)
+		assertBehind(diagonal, 5, 1, -3, 1, -1)
+
+		local zero = ResponsiveUiRules.computeBehindCameraPose(2, 3, 4, 0, 0)
+		assert.near(zero.eyeZ, 4 + 14, 1e-6)
+		assert.near(zero.targetZ, 4 - 16, 1e-6)
+		assertBehind(zero, 2, 3, 4, 0, -1)
+
+		local nanLook = ResponsiveUiRules.computeBehindCameraPose(0, 0, 0, 0 / 0, math.huge)
+		assert.near(nanLook.eyeZ, 14, 1e-6)
+		assert.near(nanLook.targetZ, -16, 1e-6)
+		local nanRoot = ResponsiveUiRules.computeBehindCameraPose(0 / 0, math.huge, -math.huge, 0, -1)
+		assert.near(nanRoot.eyeX, 0, 1e-6)
+		assert.near(nanRoot.eyeY, 8.5, 1e-6)
+		local custom = ResponsiveUiRules.computeBehindCameraPose(0, 0, 0, 0, -1, 0 / 0, math.huge)
+		assert.near(custom.eyeZ, 14, 1e-6)
+		assert.near(custom.eyeY, 8.5, 1e-6)
+	end)
 end

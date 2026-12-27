@@ -25,6 +25,13 @@ export type EntryBlockReason = "CarryingCage" | "CageInventoryFull"
 
 export type CarryAnchorKind = "UpperTorso" | "Torso" | "HumanoidRootPart"
 
+export type PenGuideTarget = {
+	active: boolean,
+	targetX: number,
+	targetZ: number,
+	distance: number,
+}
+
 local function isPositiveInt(value: any): boolean
 	return type(value) == "number" and value == value and value >= 1 and value % 1 == 0 and value < math.huge
 end
@@ -60,6 +67,19 @@ end
 
 local function isFiniteSlotLimit(value: any): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function isFiniteNumber(value: any): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function inactivePenGuide(targetX: number, targetZ: number): PenGuideTarget
+	return {
+		active = false,
+		targetX = targetX,
+		targetZ = targetZ,
+		distance = 0,
+	}
 end
 
 local function copyStored(cage: any): StoredCage
@@ -156,14 +176,123 @@ function CageCarryRules.shouldShowCarryActionBar(carryingCage: CarriedCage?, inD
 	return carryingCage ~= nil and inDungeon ~= true
 end
 
-function CageCarryRules.canResolveCarriedCageAction(carryingCage: CarriedCage?, inDungeon: boolean): (boolean, string?)
+-- Returns true if (x, z) lies inside [minX - margin, maxX + margin] x [minZ - margin, maxZ + margin]
+-- (normalizing min/max order automatically). Non-finite inputs return false. Default margin = 0.
+function CageCarryRules.isPointInsidePenBounds(
+	x: number,
+	z: number,
+	minX: number,
+	minZ: number,
+	maxX: number,
+	maxZ: number,
+	margin: number?
+): boolean
+	if
+		not isFiniteNumber(x)
+		or not isFiniteNumber(z)
+		or not isFiniteNumber(minX)
+		or not isFiniteNumber(minZ)
+		or not isFiniteNumber(maxX)
+		or not isFiniteNumber(maxZ)
+	then
+		return false
+	end
+	local pad = 0
+	if margin ~= nil then
+		if isFiniteNumber(margin) then
+			pad = math.max(0, margin)
+		end
+	end
+	local loX = math.min(minX, maxX)
+	local hiX = math.max(minX, maxX)
+	local loZ = math.min(minZ, maxZ)
+	local hiZ = math.max(minZ, maxZ)
+	return x >= loX - pad and x <= hiX + pad and z >= loZ - pad and z <= hiZ + pad
+end
+
+-- When carrying a cage in the lobby and outside own Pen bounds, returns active = true and the
+-- target point (clamped closest point inside Pen or Pen center if already on edge) + planar distance.
+-- Returns active = false when not carrying, in dungeon, non-finite inputs, or already inside Pen.
+function CageCarryRules.computePenGuideTarget(
+	carryingCage: CarriedCage?,
+	inDungeon: boolean,
+	playerX: number,
+	playerZ: number,
+	minX: number,
+	minZ: number,
+	maxX: number,
+	maxZ: number
+): PenGuideTarget
+	local boundsFinite = isFiniteNumber(minX) and isFiniteNumber(minZ) and isFiniteNumber(maxX) and isFiniteNumber(maxZ)
+	local cx = 0
+	local cz = 0
+	if boundsFinite then
+		cx = (math.min(minX, maxX) + math.max(minX, maxX)) * 0.5
+		cz = (math.min(minZ, maxZ) + math.max(minZ, maxZ)) * 0.5
+	end
+	if carryingCage == nil or inDungeon == true then
+		return inactivePenGuide(cx, cz)
+	end
+	if not boundsFinite or not isFiniteNumber(playerX) or not isFiniteNumber(playerZ) then
+		return inactivePenGuide(cx, cz)
+	end
+	if CageCarryRules.isPointInsidePenBounds(playerX, playerZ, minX, minZ, maxX, maxZ) then
+		return inactivePenGuide(cx, cz)
+	end
+
+	local loX = math.min(minX, maxX)
+	local hiX = math.max(minX, maxX)
+	local loZ = math.min(minZ, maxZ)
+	local hiZ = math.max(minZ, maxZ)
+	local closestX = math.clamp(playerX, loX, hiX)
+	local closestZ = math.clamp(playerZ, loZ, hiZ)
+	local inwardX = cx - closestX
+	local inwardZ = cz - closestZ
+	local inwardDist = math.sqrt(inwardX * inwardX + inwardZ * inwardZ)
+	local targetX = cx
+	local targetZ = cz
+	if inwardDist > 1e-6 then
+		local pull = math.min(2, inwardDist)
+		targetX = closestX + (inwardX / inwardDist) * pull
+		targetZ = closestZ + (inwardZ / inwardDist) * pull
+	end
+	local dx = targetX - playerX
+	local dz = targetZ - playerZ
+	return {
+		active = true,
+		targetX = targetX,
+		targetZ = targetZ,
+		distance = math.sqrt(dx * dx + dz * dz),
+	}
+end
+
+-- Backward-compatible optional 3rd parameter `insideOwnPen: boolean?`.
+-- Existing 2-arg callers (insideOwnPen == nil) behave unchanged.
+-- When insideOwnPen == false, returns (false, "MustBeInsidePen").
+function CageCarryRules.canResolveCarriedCageAction(
+	carryingCage: CarriedCage?,
+	inDungeon: boolean,
+	insideOwnPen: boolean?
+): (boolean, string?)
 	if carryingCage == nil then
 		return false, "NoCarriedCage"
 	end
 	if inDungeon == true then
 		return false, "MustBeInLobby"
 	end
+	if insideOwnPen == false then
+		return false, "MustBeInsidePen"
+	end
 	return true, nil
+end
+
+-- Pure helper for HUD carry action bar button enablement.
+function CageCarryRules.canActivateCarryActionMenu(
+	carryingCage: CarriedCage?,
+	inDungeon: boolean,
+	insideOwnPen: boolean
+): boolean
+	return carryingCage ~= nil and inDungeon ~= true and insideOwnPen == true
 end
 
 function CageCarryRules.startCarry(

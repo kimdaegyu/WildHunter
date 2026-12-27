@@ -27,13 +27,14 @@ local VfxManager = require(script.Parent.VfxManager)
 local BossTelegraphController = {}
 
 local FOLDER_NAME = "WildHunterBossTelegraphs"
-local RIM_TRANSPARENCY = 0.12
-local RIM_WIDTH = 0.35
-local BACKING_WIDTH = 0.95
+local RIM_TRANSPARENCY = 0.10
+local RIM_WIDTH = 0.15
+local RIM_HEIGHT = 0.06
+local BACKING_WIDTH = 0.36
 local FILL_TRANSPARENCY = 0.32
-local MARKER_TRANSPARENCY = 0.18
+local MARKER_TRANSPARENCY = 0.32
 local PEAK_LEAD_SEC = 0.2
-local PEAK_RIM_SCALE = 1.6
+local PEAK_RIM_SCALE = 1.35
 local MAX_BURST_POOL = 64
 local FAR_AWAY = CFrame.new(0, -10000, 0)
 local PEAK_DEDUPE_SEC = 0.08
@@ -91,13 +92,13 @@ local BACKING_COLOR = Color3.fromRGB(10, 15, 28)
 type Palette = { base: Color3, accent: Color3 }
 
 local PALETTES: { [string]: Palette } = {
-	Unblockable = { base = Color3.fromRGB(239, 68, 68), accent = Color3.fromRGB(255, 59, 107) },
-	Blockable = { base = Color3.fromRGB(245, 158, 11), accent = Color3.fromRGB(253, 224, 71) },
+	Unblockable = { base = Color3.fromRGB(228, 42, 36), accent = Color3.fromRGB(255, 148, 72) },
+	Blockable = { base = Color3.fromRGB(245, 158, 11), accent = Color3.fromRGB(254, 232, 112) },
 	Jump = { base = Color3.fromRGB(168, 85, 247), accent = Color3.fromRGB(233, 213, 255) },
 	Gimmick = { base = Color3.fromRGB(34, 197, 94), accent = Color3.fromRGB(187, 247, 208) },
 	SafeArea = { base = Color3.fromRGB(6, 182, 212), accent = Color3.fromRGB(103, 232, 249) },
 	GazeBlue = { base = Color3.fromRGB(59, 130, 246), accent = Color3.fromRGB(147, 197, 253) },
-	GazeRed = { base = Color3.fromRGB(239, 68, 68), accent = Color3.fromRGB(252, 165, 165) },
+	GazeRed = { base = Color3.fromRGB(228, 42, 36), accent = Color3.fromRGB(255, 165, 130) },
 }
 
 -- A sector (disc, cone, ring, pizza slice) or a rectangle (line, cross arm, star ray) in the XZ plane.
@@ -749,8 +750,10 @@ local function layoutFill(fill: FillLayer, originX: number, originZ: number, y: 
 		local mesh = parts[1]
 		if fill.meshKey == "Cone" then
 			local transform = TelegraphVisualRules.computeConeMeshTransform(radius, math.deg(piece.halfRad))
+			local center = origin + flat * transform.forwardOffset
 			mesh.Size = Vector3.new(math.max(0.05, transform.scaleX * 2), 0.06, math.max(0.05, transform.scaleZ))
-			mesh.CFrame = CFrame.lookAt(origin, origin + flat)
+			-- tg_mesh_cone.fbx extends from apex Z=0 to outer arc Z=+1, so point local +Z along flat.
+			mesh.CFrame = CFrame.lookAt(center, center - flat)
 		else
 			local discRadius = if isFullDisc(piece) then math.max(0.05, piece.outer * progress) else radius
 			local scale = TelegraphVisualRules.computeFlatMeshScale(discRadius)
@@ -864,14 +867,14 @@ local function createChevronBeam(
 	carrier.CFrame = CFrame.lookAt(mid, mid + dir)
 	local startAtt = Instance.new("Attachment")
 	startAtt.Name = "ChevronStart"
-	startAtt.Position = Vector3.new(0, 0, -length * 0.5)
-	startAtt.Axis = Vector3.new(0, 1, 0):Cross(dir)
+	startAtt.Position = Vector3.new(0, 0, length * 0.5)
+	startAtt.Axis = Vector3.new(0, 0, -1)
 	startAtt.SecondaryAxis = Vector3.yAxis
 	startAtt.Parent = carrier
 	local endAtt = Instance.new("Attachment")
 	endAtt.Name = "ChevronEnd"
-	endAtt.Position = Vector3.new(0, 0, length * 0.5)
-	endAtt.Axis = Vector3.new(0, 1, 0):Cross(dir)
+	endAtt.Position = Vector3.new(0, 0, -length * 0.5)
+	endAtt.Axis = Vector3.new(0, 0, -1)
 	endAtt.SecondaryAxis = Vector3.yAxis
 	endAtt.Parent = carrier
 	local width = math.clamp(piece.halfWidth * 1.15, 1.8, 5.5)
@@ -902,26 +905,26 @@ local function drawMarkers(
 	tag: string,
 	color: Color3
 )
-	local function bar(ax: number, az: number, bx: number, bz: number, width: number)
-		makeBar(parent, ax, az, bx, bz, y, width, 0.04, color, Enum.Material.Neon, MARKER_TRANSPARENCY)
+	local function bar(ax: number, az: number, bx: number, bz: number, width: number, transparency: number?)
+		makeBar(parent, ax, az, bx, bz, y, width, 0.03, color, Enum.Material.Neon, transparency or MARKER_TRANSPARENCY)
 	end
 	local function chevron(x: number, z: number, fx: number, fz: number, size: number)
 		local tipX, tipZ = x + fx * size * 0.5, z + fz * size * 0.5
 		local baseX, baseZ = x - fx * size * 0.5, z - fz * size * 0.5
-		bar(baseX - fz * size, baseZ + fx * size, tipX, tipZ, 0.3)
-		bar(baseX + fz * size, baseZ - fx * size, tipX, tipZ, 0.3)
+		bar(baseX - fz * size, baseZ + fx * size, tipX, tipZ, 0.14, 0.25)
+		bar(baseX + fz * size, baseZ - fx * size, tipX, tipZ, 0.14, 0.25)
 	end
 	local function mark(x: number, z: number, tx: number, tz: number, nx: number, nz: number)
 		if tag == "Blockable" then
-			bar(x - (tx + nx) * 0.4, z - (tz + nz) * 0.4, x + (tx + nx) * 0.4, z + (tz + nz) * 0.4, 1.1)
+			bar(x - (tx + nx) * 0.28, z - (tz + nz) * 0.28, x + (tx + nx) * 0.28, z + (tz + nz) * 0.28, 0.36, 0.30)
 		elseif tag == "Jump" then
-			chevron(x, z, nx, nz, 0.7)
+			chevron(x, z, nx, nz, 0.55)
 		elseif tag == "Gimmick" then
-			bar(x - tx * 0.8, z - tz * 0.8, x + tx * 0.8, z + tz * 0.8, 0.3)
+			bar(x - tx * 0.55, z - tz * 0.55, x + tx * 0.55, z + tz * 0.55, 0.14, 0.32)
 		elseif tag == "SafeArea" then
-			chevron(x, z, -nx, -nz, 0.9)
+			chevron(x, z, -nx, -nz, 0.65)
 		else
-			bar(x - (tx + nx) * 0.6, z - (tz + nz) * 0.6, x + (tx + nx) * 0.6, z + (tz + nz) * 0.6, 0.3)
+			bar(x - (tx + nx) * 0.32, z - (tz + nz) * 0.32, x + (tx + nx) * 0.32, z + (tz + nz) * 0.32, 0.09, 0.52)
 		end
 	end
 	if piece.sector then
@@ -978,7 +981,7 @@ end
 
 local function coneFillTransparency(fillTransparency: number): number
 	local alpha = math.clamp((0.68 - fillTransparency) / 0.44, 0, 1)
-	return 0.72 - 0.30 * alpha
+	return 0.80 - 0.30 * alpha
 end
 
 local function attachSurfaceGui(part: BasePart, textureUrl: string, color: Color3, transparency: number): ImageLabel
@@ -1120,7 +1123,6 @@ local function layoutLeadingEdges(
 	local origin = Vector3.new(originX, y, originZ)
 	if not piece.sector then
 		local flat = Vector3.new(piece.dirX, 0, piece.dirZ)
-		local side = Vector3.new(-piece.dirZ, 0, piece.dirX)
 		local distances: { number } = {}
 		if piece.from < 0 then
 			table.insert(distances, piece.from * progress)
@@ -1132,8 +1134,8 @@ local function layoutLeadingEdges(
 			local part = fill.leadingParts[index]
 			if part ~= nil then
 				local center = origin + flat * distance
-				part.Size = Vector3.new(piece.halfWidth * 2, 0.06, math.max(0.08, width))
-				part.CFrame = CFrame.lookAt(center, center + side)
+				part.Size = Vector3.new(piece.halfWidth * 2, 0.05, math.max(0.08, width))
+				part.CFrame = CFrame.lookAt(center, center + flat)
 				part.Transparency = transparency
 				part.Color = color
 			end
@@ -1195,14 +1197,14 @@ local function createCurtainSegment(
 	local bottom = Instance.new("Attachment")
 	bottom.Name = "CurtainBottom"
 	bottom.Position = Vector3.new(0, -height * 0.5, 0)
-	bottom.Axis = dir
-	bottom.SecondaryAxis = Vector3.yAxis
+	bottom.Axis = Vector3.yAxis
+	bottom.SecondaryAxis = Vector3.xAxis
 	bottom.Parent = carrier
 	local top = Instance.new("Attachment")
 	top.Name = "CurtainTop"
 	top.Position = Vector3.new(0, height * 0.5, 0)
-	top.Axis = dir
-	top.SecondaryAxis = Vector3.yAxis
+	top.Axis = Vector3.yAxis
+	top.SecondaryAxis = Vector3.xAxis
 	top.Parent = carrier
 	local beam = Instance.new("Beam")
 	beam.Name = "RimCurtain"
@@ -1211,9 +1213,8 @@ local function createCurtainSegment(
 	beam.LightEmission = 1
 	beam.FaceCamera = false
 	beam.Texture = textureUrl
-	beam.TextureMode = Enum.TextureMode.Wrap
-	beam.TextureLength = 8
-	beam.TextureSpeed = spec.textureSpeed
+	beam.TextureMode = Enum.TextureMode.Stretch
+	beam.TextureSpeed = 0
 	beam.Width0 = length
 	beam.Width1 = length
 	beam.Color = ColorSequence.new(color)
@@ -1297,7 +1298,6 @@ local function applyCurtainSpec(
 	segment.carrier.CFrame = CFrame.lookAt(mid, mid + dir)
 	segment.bottom.Position = Vector3.new(0, -height * 0.5, 0)
 	segment.top.Position = Vector3.new(0, height * 0.5, 0)
-	segment.beam.TextureSpeed = spec.textureSpeed
 	segment.beam.Color = ColorSequence.new(lerpColor(color, WHITE, flashAlpha))
 	segment.beam.Transparency = curtainTransparency(spec.baseTransparency * (1 - flashAlpha))
 end
@@ -1359,16 +1359,16 @@ local function releasePooledPart(pool: { Part }, part: Part)
 	end
 end
 
-local function pulseRimBar(part: BasePart)
-	part.Color = WHITE
-	part.Transparency = 0
+local function pulseRimBar(part: BasePart, accentColor: Color3?)
+	part.Color = if accentColor ~= nil then lerpColor(accentColor, WHITE, 0.55) else WHITE
+	part.Transparency = 0.04
 	local size = part.Size
-	part.Size = Vector3.new(size.X * PEAK_RIM_SCALE, size.Y, size.Z)
+	part.Size = Vector3.new(RIM_WIDTH * PEAK_RIM_SCALE, size.Y, size.Z)
 end
 
-local function pulseRimParts(parts: { BasePart })
+local function pulseRimParts(parts: { BasePart }, accentColor: Color3?)
 	for _, part in parts do
-		pulseRimBar(part)
+		pulseRimBar(part, accentColor)
 	end
 end
 
@@ -1779,7 +1779,7 @@ local function createInvertedDanger(
 	local layers = EnvironmentRules.DUNGEON_FLOOR_LAYERS
 	local baseY = surfaceY(floorY, layers.telegraphBaseTopOffset, THICKNESS)
 	local backingY = surfaceY(floorY, 0.21, 0.06)
-	local rimY = surfaceY(floorY, 0.26, 0.12)
+	local rimY = surfaceY(floorY, 0.24, RIM_HEIGHT)
 	local step = math.pi * 2 / INVERTED_SEGMENTS
 	local tanHalfStep = math.tan(step * 0.5)
 	local slices: { InvertedSlice } = {}
@@ -2260,9 +2260,13 @@ local function createJumpWaveWall(
 			carrier.Size = Vector3.new(0.12, wallSpec.wallHeightStuds, 1)
 			local bottom = Instance.new("Attachment")
 			bottom.Name = "WaveBottom"
+			bottom.Axis = Vector3.yAxis
+			bottom.SecondaryAxis = Vector3.xAxis
 			bottom.Parent = carrier
 			local top = Instance.new("Attachment")
 			top.Name = "WaveTop"
+			top.Axis = Vector3.yAxis
+			top.SecondaryAxis = Vector3.xAxis
 			top.Parent = carrier
 			local beam = Instance.new("Beam")
 			beam.Name = "JumpWaveWall"
@@ -2271,9 +2275,8 @@ local function createJumpWaveWall(
 			beam.LightEmission = 1
 			beam.FaceCamera = false
 			beam.Texture = textureUrl
-			beam.TextureMode = Enum.TextureMode.Wrap
-			beam.TextureLength = 6
-			beam.TextureSpeed = wallSpec.textureScrollSpeed
+			beam.TextureMode = Enum.TextureMode.Stretch
+			beam.TextureSpeed = 0
 			beam.Width0 = 1
 			beam.Width1 = 1
 			beam.Color = ColorSequence.new(color, accent)
@@ -2393,7 +2396,7 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 	local footprintY = surfaceY(floorY, layers.telegraphBaseTopOffset, THICKNESS)
 	local backingY = surfaceY(floorY, 0.21, 0.06)
 	local markerY = surfaceY(floorY, 0.22, 0.04)
-	local rimY = surfaceY(floorY, 0.26, 0.12)
+	local rimY = surfaceY(floorY, 0.24, RIM_HEIGHT)
 	local pieces = buildPieces(geometry, packet.dirX, packet.dirZ)
 	local isHazard = packet.isHazard == true
 	local isResidual = packet.isResidual == true
@@ -2534,7 +2537,9 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 		layoutFill(footprint, originX, originZ, footprintY, 1)
 		decorateFillLayer(folder, footprint, originX, originZ, footprintY, palette.base, footprintT, 1, false)
 		if not isResidual and not isInvertedSafe then
-			local fill = createFill(folder, piece, palette.base, FILL_TRANSPARENCY)
+			-- Donut countdown fills sweep outward from inner -> outer, so never scale a fixed-hole Donut mesh.
+			local allowFillMesh = not (piece.sector and piece.inner > 0)
+			local fill = createFill(folder, piece, palette.base, FILL_TRANSPARENCY, allowFillMesh)
 			fill.leadingParts = createLeadingEdges(folder, piece, palette.accent, curtainSpec.segments)
 			table.insert(fills, fill)
 		end
@@ -2549,7 +2554,7 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 				bz,
 				backingY,
 				backingWidth,
-				0.06,
+				0.04,
 				BACKING_COLOR,
 				Enum.Material.SmoothPlastic,
 				backing.backingTransparency
@@ -2562,7 +2567,7 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 				bz,
 				rimY,
 				RIM_WIDTH,
-				0.12,
+				RIM_HEIGHT,
 				palette.base,
 				Enum.Material.Neon,
 				rimTransparency
@@ -3231,15 +3236,15 @@ local function onRender(dt: number)
 		end
 		if not record.flashed and now >= record.hitStartServerTime - PEAK_LEAD_SEC then
 			record.flashed = true
-			pulseRimParts(record.rim)
+			pulseRimParts(record.rim, record.palette.accent)
 			if record.sweep ~= nil then
-				pulseRimParts(record.sweep.rimBars)
+				pulseRimParts(record.sweep.rimBars, record.palette.accent)
 			end
 			if record.rotateSweep ~= nil then
-				pulseRimParts(record.rotateSweep.edgeBars)
+				pulseRimParts(record.rotateSweep.edgeBars, record.palette.accent)
 			end
 			if record.invertedDanger ~= nil then
-				pulseRimParts(record.invertedDanger.outerRim)
+				pulseRimParts(record.invertedDanger.outerRim, PALETTES.Unblockable.accent)
 			end
 			-- Late joiners get the visual state without a stale sound.
 			if now < record.hitStartServerTime then

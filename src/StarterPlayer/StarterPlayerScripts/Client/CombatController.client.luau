@@ -1149,13 +1149,13 @@ local function desiredAttackTrackSpeed(): number
 end
 
 local function triggerPredictedImpact(
-	slot: CombatActionFSM.MoveSlot,
+	_slot: CombatActionFSM.MoveSlot,
 	move: CombatActionFSM.MoveConfig?,
 	contactPos: Vector3,
 	hitZone: "Weak" | "Normal" | "Armored",
 	isBroken: boolean,
 	isFieldMob: boolean?,
-	targetKind: string?
+	_targetKind: string?
 )
 	local settings = ClientSettingsStore.get()
 	local effectiveWeak = hitZone == "Weak" or (hitZone == "Armored" and isBroken)
@@ -1182,10 +1182,6 @@ local function triggerPredictedImpact(
 		CameraShakeDriver.triggerFovPunch(preset)
 	end
 	VfxManager.playAt(VfxContractRules.resolveHitVfx(false, effectiveWeak, false), CFrame.new(contactPos))
-	local cue: CombatFeelRules.SfxCueId =
-		CombatFeelRules.resolveHitImpactCue(targetKind, false, slot, hitZone, isBroken)
-	SoundManager.playCue(cue, { volumeMult = 1.0, position = contactPos })
-	audioState.lastLocalImpactAt = os.clock()
 	predictedHitPending += 1
 	predictedHitExpireAt = os.clock() + C.PREDICTED_HIT_WINDOW_SEC
 end
@@ -1630,9 +1626,15 @@ function Present.triggerChargeStageFeedback(stage: number, isOvercharged: boolea
 	local pulseSpec = VfxContractRules.resolveChargePulseSpec(stage, settings.reducedVfx)
 	local stageColor = if fb.stage >= 3 then C.CRIMSON_COLOR elseif fb.stage == 2 then C.AMBER_COLOR else C.GOLD_COLOR
 	Present.flashCharge(stageColor)
-	local _, root = currentBody()
+	local humanoid, root = currentBody()
 	if root ~= nil then
-		VfxManager.playChargePulse(root.Position, pulseSpec)
+		local feetY = VfxContractRules.computeGroundFeetY(
+			root.Position.Y,
+			root.Size.Y,
+			if humanoid ~= nil then humanoid.HipHeight else nil,
+			0.15
+		)
+		VfxManager.playChargePulse(Vector3.new(root.Position.X, feetY, root.Position.Z), pulseSpec)
 	end
 	if not SoundManager.playCue("ChargeTick", { volumeMult = fb.volumeMult, playbackSpeed = fb.pitchScale }) then
 		SoundManager.playCue("Evade", { volumeMult = fb.volumeMult, playbackSpeed = fb.pitchScale })
@@ -3610,7 +3612,7 @@ local function onHitBroadcast(payload: unknown)
 	end
 	local position = Vector3.new(x, y, z)
 	local isCrit = body.isCritical == true
-	if settings.showDamageText then
+	if damage > 0 and settings.showDamageText then
 		Present.showDamage(position, damage, isCrit)
 	end
 	local hitCFrame = CFrame.new(position)
@@ -3624,7 +3626,7 @@ local function onHitBroadcast(payload: unknown)
 		predictedHitPending -= 1
 		alreadyPredicted = true
 	end
-	if not alreadyPredicted or isPartBreak or isCrit then
+	if damage > 0 and (not alreadyPredicted or isPartBreak or isCrit) then
 		VfxManager.playAt(VfxContractRules.resolveHitVfx(isCrit, body.isWeakPoint == true, isPartBreak), hitCFrame)
 	end
 	if brokenPartId ~= nil then
@@ -3643,7 +3645,7 @@ local function onHitBroadcast(payload: unknown)
 			Present.showTextPopup(position + Vector3.new(0, 2.2, 0), label, C.AMBER_COLOR)
 		end
 	end
-	if isLocalAttacker then
+	if damage > 0 and isLocalAttacker then
 		local ownPlot, dummy = findOwnDummyPlot()
 		if dummy ~= nil and (dummy.Position - position).Magnitude <= C.DUMMY_HIT_VFX_RADIUS then
 			VfxManager.playAt("VFX_Dummy_HitSpark", hitCFrame)
@@ -3653,18 +3655,20 @@ local function onHitBroadcast(payload: unknown)
 	local event: CombatFeelRules.FeedbackEvent = if isCrit then "CritHit" else "NormalHit"
 	local moveSlot = body.moveSlot
 	local isDummyTarget = body.targetKind == "Dummy"
+	local hitZone: string? = if body.isWeakPoint == true then "Weak" else nil
+	local isBroken = brokenPartId ~= nil
 	local cue: CombatFeelRules.SfxCueId = CombatFeelRules.resolveHitImpactCue(
 		if isDummyTarget then "Dummy" else nil,
 		isCrit,
 		if type(moveSlot) == "string" then moveSlot else nil,
-		nil,
-		nil
+		hitZone,
+		isBroken
 	)
 	if
-		CombatFeelRules.shouldPlayBroadcastHitSfx(
+		CombatFeelRules.shouldPlayConfirmedHitSfx(
+			damage,
 			isLocalAttacker,
 			if isDummyTarget then false else isCrit,
-			alreadyPredicted,
 			audioState.lastLocalImpactAt,
 			os.clock()
 		)

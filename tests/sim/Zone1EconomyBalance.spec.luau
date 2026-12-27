@@ -125,7 +125,7 @@ return function(t: any)
 			DummyExitOffsetRightStuds = -14,
 			DummyAutoAttackIntervalSec = 0.85,
 			CageCarryAutoReturnDelaySec = 2.5,
-			CageInventoryMaxSlots = 20,
+			CageInventoryMaxSlots = 100,
 			LobbyDropBroadcastMinGrade = 4,
 			MonsterDismantleGoldSec = 120,
 			EquipDismantleGoldRatio = 0.35,

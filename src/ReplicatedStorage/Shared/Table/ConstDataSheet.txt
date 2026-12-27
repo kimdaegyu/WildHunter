@@ -24,7 +24,7 @@ DummyAutoRadiusStuds,6,number,Auto-training trigger radius in studs around Train
 DummyExitOffsetRightStuds,-14,number,"Signed offset along plot local +X from Training Dummy on exit (negative = viewer-right / gate side, local x = +2)"
 DummyAutoAttackIntervalSec,0.85,number,Seconds between automatic Training Dummy strikes
 CageCarryAutoReturnDelaySec,2.5,number,Seconds before auto-returning to 1F Lobby while carrying a Boss Capture Cage
-CageInventoryMaxSlots,20,number,Max Capture Cages stored in cageInventory before Dungeon/PVP entry lock
+CageInventoryMaxSlots,100,number,Max Capture Cages stored in cageInventory before Dungeon/PVP entry lock
 LobbyDropBroadcastMinGrade,4,number,"Minimum GradeId (4=Legendary, 5=Mythic) broadcast to 1F Lobby on Boss drop"
 MonsterDismantleGoldSec,120,number,Seconds of passive Pen income refunded when dismantling a tamed beast
 EquipDismantleGoldRatio,0.35,number,Fraction of craftGold refunded when dismantling crafted Weapon or Armor

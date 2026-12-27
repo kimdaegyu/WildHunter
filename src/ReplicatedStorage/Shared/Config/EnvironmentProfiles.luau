@@ -138,6 +138,12 @@ local profiles: { [string]: Profile } = {
 		},
 	},
 	Env_Lobby_GuildPavilion = sides(12, 5, 16, 15),
+	Env_DungeonWarpGate = {
+		boxes = {
+			box(0, 0.425, 0, 12.6, 0.85, 12.6),
+			box(0, 4.1, 0, 4.6, 6.6, 4.6),
+		},
+	},
 }
 
 for _, p in profiles do

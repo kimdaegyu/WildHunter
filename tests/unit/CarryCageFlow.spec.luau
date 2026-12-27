@@ -98,6 +98,85 @@ return function(t: any)
 		assert.equal(lobbyReason, nil)
 	end)
 
+	t.test("reads CageInventoryMaxSlots as 100 from the const sheet", function()
+		assert.equal(config.cageInventoryMaxSlots, 100)
+		local sheetValue: number? = nil
+		for _, row in consts do
+			if row.Key == "CageInventoryMaxSlots" then
+				sheetValue = tonumber(row.Value)
+				break
+			end
+		end
+		assert.equal(sheetValue, 100)
+	end)
+
+	t.test("checks Pen bounds with swapped min/max, margin, and non-finite rejection", function()
+		assert.equal(CageCarryRules.isPointInsidePenBounds(0, 0, -10, -8, 10, 8), true)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(10, 8, -10, -8, 10, 8), true)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(10.01, 0, -10, -8, 10, 8), false)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(0, 0, 10, 8, -10, -8), true)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(11, 0, -10, -8, 10, 8, 1.5), true)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(11.6, 0, -10, -8, 10, 8, 1.5), false)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(11, 0, -10, -8, 10, 8, -4), false)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(11, 0, -10, -8, 10, 8, 0 / 0), false)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(0 / 0, 0, -10, -8, 10, 8), false)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(0, math.huge, -10, -8, 10, 8), false)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(0, 0, -math.huge, -8, 10, 8), false)
+	end)
+
+	t.test("computes a Pen guide target only while carrying outside the Pen in the lobby", function()
+		local carried: CageCarryRules.CarriedCage = {
+			uid = "cage-guide",
+			eggId = 1,
+			acquiredAt = 10,
+			sourceFloor = 1,
+		}
+		local outside = CageCarryRules.computePenGuideTarget(carried, false, 20, 0, -10, -8, 10, 8)
+		assert.equal(outside.active, true)
+		assert.truthy(outside.distance > 0)
+		assert.equal(CageCarryRules.isPointInsidePenBounds(outside.targetX, outside.targetZ, -10, -8, 10, 8), true)
+		assert.near(outside.targetX, 8, 1e-6)
+		assert.near(outside.targetZ, 0, 1e-6)
+
+		local inside = CageCarryRules.computePenGuideTarget(carried, false, 0, 0, -10, -8, 10, 8)
+		assert.equal(inside.active, false)
+		assert.equal(inside.distance, 0)
+		assert.near(inside.targetX, 0, 1e-6)
+		assert.near(inside.targetZ, 0, 1e-6)
+
+		local dungeon = CageCarryRules.computePenGuideTarget(carried, true, 20, 0, -10, -8, 10, 8)
+		assert.equal(dungeon.active, false)
+		local noCage = CageCarryRules.computePenGuideTarget(nil, false, 20, 0, -10, -8, 10, 8)
+		assert.equal(noCage.active, false)
+		local nanGuide = CageCarryRules.computePenGuideTarget(carried, false, 0 / 0, 0, -10, -8, 10, 8)
+		assert.equal(nanGuide.active, false)
+	end)
+
+	t.test("blocks carried cage resolve outside the Pen and keeps 2-arg callers compatible", function()
+		local carried: CageCarryRules.CarriedCage = {
+			uid = "cage-pen",
+			eggId = 1,
+			acquiredAt = 10,
+			sourceFloor = 1,
+		}
+		local blockedOk, blockedReason = CageCarryRules.canResolveCarriedCageAction(carried, false, false)
+		assert.equal(blockedOk, false)
+		assert.equal(blockedReason, "MustBeInsidePen")
+		local insideOk, insideReason = CageCarryRules.canResolveCarriedCageAction(carried, false, true)
+		assert.equal(insideOk, true)
+		assert.equal(insideReason, nil)
+		local compatOk, compatReason = CageCarryRules.canResolveCarriedCageAction(carried, false, nil)
+		assert.equal(compatOk, true)
+		assert.equal(compatReason, nil)
+		local twoArgOk, twoArgReason = CageCarryRules.canResolveCarriedCageAction(carried, false)
+		assert.equal(twoArgOk, true)
+		assert.equal(twoArgReason, nil)
+		assert.equal(CageCarryRules.canActivateCarryActionMenu(carried, false, true), true)
+		assert.equal(CageCarryRules.canActivateCarryActionMenu(carried, false, false), false)
+		assert.equal(CageCarryRules.canActivateCarryActionMenu(carried, true, true), false)
+		assert.equal(CageCarryRules.canActivateCarryActionMenu(nil, false, true), false)
+	end)
+
 	t.test("computes palm-flush overhead carry height offsets for each anchor kind", function()
 		assert.near(CageCarryRules.computeCarryHeightOffset("UpperTorso", nil), 2.05, 1e-6)
 		assert.near(CageCarryRules.computeCarryHeightOffset("Torso", nil), 2.05, 1e-6)
@@ -136,8 +215,8 @@ return function(t: any)
 		assertEntry(placed, nil)
 	end)
 
-	t.test("rolls back full Pen placements, stores the 20th cage and unlocks after freeing a bag slot", function()
-		assert.equal(config.cageInventoryMaxSlots, 20)
+	t.test("rolls back full Pen placements, stores the 100th cage and unlocks after freeing a bag slot", function()
+		assert.equal(config.cageInventoryMaxSlots, 100)
 		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
 		for i = 1, config.pen.maxEggQueue do
 			local ok, result = IdleSessionDomain.placeEgg(profile, config, config.starterEggId, "pen-" .. i, 1000)
@@ -160,8 +239,8 @@ return function(t: any)
 		assert.equal(storedOk, true)
 		local full = result :: DataConfig.PlayerProfile
 		assert.equal(full.carryingCage, nil)
-		assert.equal(#full.cageInventory, 20)
-		assert.equal(full.cageInventory[20].uid, "boss-cage")
+		assert.equal(#full.cageInventory, 100)
+		assert.equal(full.cageInventory[100].uid, "boss-cage")
 		assert.equal(DataConfig.check(full), true)
 		assertEntry(full, "CageInventoryFull")
 
@@ -169,7 +248,7 @@ return function(t: any)
 		assert.equal(moveOk, false)
 		assert.equal(moveReason, "EggQueueFull")
 		assert.deepEqual(full.penEggs, profile.penEggs)
-		assert.equal(full.cageInventory[20].uid, "boss-cage")
+		assert.equal(full.cageInventory[100].uid, "boss-cage")
 		assertEntry(full, "CageInventoryFull")
 
 		local readyAt = full.penEggs[1].hatchReadyAt
@@ -190,7 +269,7 @@ return function(t: any)
 		local placeOk, placed = IdleSessionDomain.placeStoredCageInPen(penReady, config, "boss-cage", readyAt)
 		assert.equal(placeOk, true)
 		local unlocked = placed :: DataConfig.PlayerProfile
-		assert.equal(#unlocked.cageInventory, 19)
+		assert.equal(#unlocked.cageInventory, 99)
 		assert.equal(#unlocked.penEggs, config.pen.maxEggQueue)
 		assert.equal(unlocked.penEggs[#unlocked.penEggs].uid, "boss-cage")
 		assert.equal(DataConfig.check(unlocked), true)

@@ -1744,9 +1744,16 @@ end
 local function buildWhiteboxArch(name: string, pivot: CFrame, parent: Instance): Model
 	local model = Instance.new("Model")
 	model.Name = name
-	local left =
-		makePart("PillarL", Vector3.new(2.6, 14, 2.6), pivot * CFrame.new(-6.2, 7, 0), C.STONE_COLOR, model, false)
-	makePart("PillarR", Vector3.new(2.6, 14, 2.6), pivot * CFrame.new(6.2, 7, 0), C.STONE_COLOR, model, false)
+	local collidePillars = name == "Prop_DungeonWarpGate"
+	local left = makePart(
+		"PillarL",
+		Vector3.new(2.6, 14, 2.6),
+		pivot * CFrame.new(-6.2, 7, 0),
+		C.STONE_COLOR,
+		model,
+		collidePillars
+	)
+	makePart("PillarR", Vector3.new(2.6, 14, 2.6), pivot * CFrame.new(6.2, 7, 0), C.STONE_COLOR, model, collidePillars)
 	makePart("Lintel", Vector3.new(16.4, 2.2, 2.8), pivot * CFrame.new(0, 14.4, 0), C.STONE_COLOR, model, false)
 	model.PrimaryPart = left
 	model.Parent = parent
@@ -1872,8 +1879,8 @@ local function buildZoneLandmarks(visual: FloorVisual, palette: IslandPalette)
 	local elite = layout.leftElitePos
 	Present.placeEnvironment(parent, "Env_EliteTotem_Dumbbell", CFrame.new(elite.x, deckY, elite.z), palette)
 
-	local warp = layout.dungeonEntrance
-	local warpPivot = CFrame.new(warp.x, deckY, warp.z)
+	local gatePos = DungeonLayoutRules.computeWarpGatePos(layout)
+	local warpPivot = CFrame.new(gatePos.x, gatePos.y, gatePos.z)
 	local warpGate = Present.placeGate("Env_DungeonWarpGate", "Prop_DungeonWarpGate", warpPivot, parent)
 	local warpHost = firstBasePart(warpGate)
 	if warpHost ~= nil then

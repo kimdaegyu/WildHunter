@@ -1,6 +1,7 @@
 --!strict
 
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
+local LegoTerrainRules = require("../../src/ReplicatedStorage/Shared/Rules/LegoTerrainRules")
 
 local function insideFootprint(point: DungeonLayoutRules.Vec3, half: number): boolean
 	return math.abs(point.x) <= half and math.abs(point.z) <= half
@@ -469,5 +470,24 @@ return function(t: any)
 		local infinite = DungeonLayoutRules.nearestDoorOutsidePos(math.huge, -math.huge, layout)
 		assert.equal(infinite.x, layout.bossEntrance.x)
 		assert.equal(infinite.z, layout.bossEntrance.z)
+	end)
+
+	t.test("places the warp gate behind spawn and inside the StartPlaza back edge", function()
+		local layout = DungeonLayoutRules.computeFloorLayout(1, -500, 500)
+		local gatePos = DungeonLayoutRules.computeWarpGatePos(layout)
+		assert.equal(DungeonLayoutRules.WARP_GATE_BACK_OFFSET_STUDS, 11)
+		assert.equal(gatePos.x, layout.dungeonEntrance.x)
+		assert.equal(gatePos.y, layout.originY)
+		assert.near(gatePos.z, layout.dungeonEntrance.z + 11, 1e-6)
+		assert.truthy(gatePos.z > layout.dungeonEntrance.z + 6.5)
+		assert.truthy(gatePos.z - 6.5 > layout.dungeonEntrance.z)
+		assert.truthy(gatePos.z + 6.5 <= layout.dungeonEntrance.z + LegoTerrainRules.PLAZA_BACK)
+		local broken = DungeonLayoutRules.computeWarpGatePos({
+			originY = 0 / 0,
+			dungeonEntrance = { x = math.huge, y = 0, z = -math.huge },
+		} :: any)
+		assert.equal(broken.x, 0)
+		assert.equal(broken.y, 0)
+		assert.equal(broken.z, 11)
 	end)
 end

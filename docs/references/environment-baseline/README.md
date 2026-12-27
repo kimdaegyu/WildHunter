@@ -80,9 +80,9 @@ Env_BossColosseumGate는 기단 안쪽 abs(X) 7.363과 외측 보강석 16.9 사
 | EliteTotem, BuffShrine, B15 왕관 | 하단 석재와 그 위의 몸체를 나눈다. 상단 효과와 왕관의 날개는 제외한다. |
 | GuildPavilion | 네 기둥을 좌우 한 쌍씩 묶어 가운데 19를 비운다. 지붕과 마루는 제외한다. |
 | BluePortalFountain, 대체 PortalAltar | PortalPit 반경 16을 보존한다. 상한 3개에 맞춰 분수의 좌·우·뒤 받침과 대체 제단의 대각 기둥 3곳만 잡는다. 나머지 둘레 장식과 제단의 +X,+Z 기둥은 근사에서 빠진다. |
+| Env_DungeonWarpGate | 하단 석재 기단과 중앙 수정 기둥을 잡는다. 스폰 지점 뒤(+Z)에 두어 도착 위치를 비운다. |
 
 | 프로필 제외 모델 | 사유 |
 |---|---|
 | LowPoly_MountainRing_200 | 경계 밖 원경이다. 넓은 박스는 로비 내부를 덮는다. |
 | LowPoly_MountainRing_500 | 던전 외부 산맥이다. 보행 경계는 기존 안전벽이 맡는다. |
-| Env_DungeonWarpGate | 실제 복제본은 중앙에 수정이 있는 도착판이다. 스폰·귀환 프롬프트를 보호하기 위해 중앙을 비운다. |
