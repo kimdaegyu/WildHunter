@@ -107,7 +107,7 @@ return function(t: any)
 		assert.equal(secondCooling.reason, "Cooldown")
 	end)
 
-	t.test("scales damage with mastery, crits inside the rate, and iframes evade", function()
+	t.test("keeps mastery neutral (1.0x), crits inside the rate, and iframes evade", function()
 		local state = CombatSessionDomain.createState("Greatsword")
 		local stats = data.weaponsByType.Greatsword
 		local move = data.configsByType.Greatsword.moves.Normal1
@@ -116,11 +116,11 @@ return function(t: any)
 		local expected = DamageRules.calculateHit({
 			baseAttack = stats.baseDamage,
 			motionValue = move.motionValue,
-			idlePowerMultiplier = 1 + (50 * data.masteryDamagePctPerPoint / 100),
+			idlePowerMultiplier = 1,
 			isCritical = false,
 		})
 		assert.equal(plain.isCritical, false)
-		assert.truthy(mastered.damage > plain.damage)
+		assert.equal(mastered.damage, plain.damage)
 		assert.equal(mastered.damage, expected.damage)
 		assert.equal(mastered.nextState.combatGauge, move.gaugeDelta)
 
@@ -242,7 +242,7 @@ return function(t: any)
 		local expected = DamageRules.calculateHit({
 			baseAttack = stats.baseDamage,
 			motionValue = move.motionValue,
-			idlePowerMultiplier = 1 + (40 * data.masteryDamagePctPerPoint / 100),
+			idlePowerMultiplier = 1,
 			isCritical = false,
 		})
 		assert.equal(legacy.damage, expected.damage)
@@ -291,47 +291,122 @@ return function(t: any)
 		assert.truthy(result.damage ~= doubled.damage)
 	end)
 
-	t.test("floors starter weapons at base damage times mastery and keeps stronger crafted totals", function()
-		local state = CombatSessionDomain.createState("Greatsword")
-		local stats = data.weaponsByType.Greatsword
-		local move = data.configsByType.Greatsword.moves.Normal1
-		local masteryMult = 1 + (100 * data.masteryDamagePctPerPoint / 100)
-		assert.equal(stats.baseDamage, 48)
-		assert.equal(stats.baseDamage * masteryMult, 96)
-		local floored = hit(state, {
-			masteryPoints = 100,
-			critRoll = 0.5,
-			equipmentStats = {
-				totalDamage = 15,
-				criRate = 0.08,
-				useStarterWeaponFloor = true,
-			},
-		})
-		local floorExpected = DamageRules.calculateHit({
-			baseAttack = 96,
-			motionValue = move.motionValue,
-			idlePowerMultiplier = 1,
-			isCritical = false,
-		})
-		assert.equal(floored.isCritical, false)
-		assert.equal(floored.damage, floorExpected.damage)
-		local crafted = hit(state, {
-			masteryPoints = 100,
-			critRoll = 0.5,
-			equipmentStats = {
-				totalDamage = 200,
-				criRate = 0.08,
-				useStarterWeaponFloor = true,
-			},
-		})
-		local craftedExpected = DamageRules.calculateHit({
-			baseAttack = 200,
-			motionValue = move.motionValue,
-			idlePowerMultiplier = 1,
-			isCritical = false,
-		})
-		assert.equal(crafted.damage, craftedExpected.damage)
-	end)
+	t.test(
+		"floors starter weapons at base damage without mastery multiplier and applies Lv.50/75 skill modifiers",
+		function()
+			local state = CombatSessionDomain.createState("Greatsword")
+			local stats = data.weaponsByType.Greatsword
+			local move = data.configsByType.Greatsword.moves.Normal1
+			assert.equal(stats.baseDamage, 48)
+			local floored = hit(state, {
+				masteryPoints = 100,
+				critRoll = 0.5,
+				equipmentStats = {
+					totalDamage = 15,
+					criRate = 0.08,
+					useStarterWeaponFloor = true,
+				},
+			})
+			local floorExpected = DamageRules.calculateHit({
+				baseAttack = stats.baseDamage,
+				motionValue = move.motionValue,
+				idlePowerMultiplier = 1,
+				isCritical = false,
+			})
+			assert.equal(floored.isCritical, false)
+			assert.equal(floored.damage, floorExpected.damage)
+			local crafted = hit(state, {
+				masteryPoints = 100,
+				critRoll = 0.5,
+				equipmentStats = {
+					totalDamage = 200,
+					criRate = 0.08,
+					useStarterWeaponFloor = true,
+				},
+			})
+			local craftedExpected = DamageRules.calculateHit({
+				baseAttack = 200,
+				motionValue = move.motionValue,
+				idlePowerMultiplier = 1,
+				isCritical = false,
+			})
+			assert.equal(crafted.damage, craftedExpected.damage)
+
+			-- Verify Lv.50/75 Skill Tree combat modifiers: SpecialDamagePct, KnockdownPct, OverdriveDurationPct, BossDamagePct, CritDamageAdd
+			local baseSpecial = hit({
+				weaponType = "Greatsword" :: "Greatsword",
+				combatGauge = 100,
+				lastMoveAt = 0,
+				dodgeCooldownEnd = 0,
+				skill1CooldownEnd = 0,
+				skill2CooldownEnd = 0,
+				lastAttackSerial = 0,
+				consumedHitTicks = {},
+				fullChargeBuffUntil = 0,
+				fullChargeBuffMult = 1,
+				fullChargeBuffVfx = "",
+				specialPaidSerial = -1,
+			}, {
+				moveSlot = "Special",
+				critRoll = 0,
+				targetIsBossOrElite = true,
+				equipmentStats = {
+					totalDamage = 100,
+					criRate = 1,
+					critDamageAdd = 0,
+					specialDamagePct = 0,
+					knockdownPct = 0,
+					bossDamagePct = 0,
+				},
+			})
+			local boostedSpecial = hit({
+				weaponType = "Greatsword" :: "Greatsword",
+				combatGauge = 100,
+				lastMoveAt = 0,
+				dodgeCooldownEnd = 0,
+				skill1CooldownEnd = 0,
+				skill2CooldownEnd = 0,
+				lastAttackSerial = 0,
+				consumedHitTicks = {},
+				fullChargeBuffUntil = 0,
+				fullChargeBuffMult = 1,
+				fullChargeBuffVfx = "",
+				specialPaidSerial = -1,
+			}, {
+				moveSlot = "Special",
+				critRoll = 0,
+				targetIsBossOrElite = true,
+				equipmentStats = {
+					totalDamage = 100,
+					criRate = 1,
+					critDamageAdd = 0.5,
+					specialDamagePct = 0.4,
+					knockdownPct = 0.5,
+					bossDamagePct = 0.25,
+				},
+			})
+			assert.truthy(boostedSpecial.damage > baseSpecial.damage * 2)
+			assert.truthy(math.abs(boostedSpecial.knockdownDamage - baseSpecial.knockdownDamage * 1.5) < 1e-6)
+
+			-- OverdriveDurationPct extends fullChargeBuffUntil on max charge
+			local baseCharge = hit(state, {
+				moveSlot = "Charge3",
+				now = 10,
+				critRoll = 0.9,
+				equipmentStats = { totalDamage = 100, criRate = 0, overdriveDurationPct = 0 },
+			})
+			local extCharge = hit(state, {
+				moveSlot = "Charge3",
+				now = 10,
+				critRoll = 0.9,
+				equipmentStats = { totalDamage = 100, criRate = 0, overdriveDurationPct = 0.5 },
+			})
+			local baseDur = baseCharge.fullChargeBuffUntil - 10
+			local extDur = extCharge.fullChargeBuffUntil - 10
+			assert.truthy(baseDur > 0)
+			assert.truthy(math.abs(extDur - baseDur * 1.5) < 1e-6)
+		end
+	)
 
 	t.test("applies crit, stun, part-break, and gauge modifiers and zeroes iframe hits", function()
 		local state = CombatSessionDomain.createState("Greatsword")
@@ -451,7 +526,7 @@ return function(t: any)
 			},
 		})
 		local floorExpected = DamageRules.calculateHit({
-			baseAttack = data.weaponsByType.Greatsword.baseDamage * 2,
+			baseAttack = data.weaponsByType.Greatsword.baseDamage,
 			motionValue = move.motionValue,
 			idlePowerMultiplier = 1,
 			isCritical = false,

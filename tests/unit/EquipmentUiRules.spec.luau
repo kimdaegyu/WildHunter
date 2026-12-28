@@ -945,4 +945,42 @@ return function(t: any)
 		local unmatched = EquipmentUiRules.pickBestLoadoutUids({ hammer, greatsword }, {}, {}, "Staff")
 		assert.equal(unmatched.weaponUid, "ham")
 	end)
+
+	t.test("resolves B1..B12 slot lock state, item level tags, DummyExpRate, and quick-equip upgrades", function()
+		assert.equal(EquipmentUiRules.getSlotUnlockFloor("Weapon"), nil)
+		assert.equal(EquipmentUiRules.getSlotUnlockFloor("Charm"), nil)
+		assert.equal(EquipmentUiRules.getSlotUnlockFloor("Head"), 1)
+		assert.equal(EquipmentUiRules.getSlotUnlockFloor("Torso"), 2)
+		assert.equal(EquipmentUiRules.getSlotUnlockFloor("Necklace"), 9)
+		assert.equal(EquipmentUiRules.getSlotUnlockFloor("RingR"), 12)
+
+		local freshHead = EquipmentUiRules.getSlotLockState("Head", 0)
+		assert.equal(freshHead.locked, false)
+		local freshTorso = EquipmentUiRules.getSlotLockState("Torso", 0)
+		assert.equal(freshTorso.locked, true)
+		assert.equal(freshTorso.unlockFloor, 2)
+		local clearedB1Torso = EquipmentUiRules.getSlotLockState("Torso", 1)
+		assert.equal(clearedB1Torso.locked, false)
+		local lockedRingR = EquipmentUiRules.getSlotLockState("RingR", 10)
+		assert.equal(lockedRingR.locked, true)
+		assert.equal(lockedRingR.unlockFloor, 12)
+		local unlockedRingR = EquipmentUiRules.getSlotLockState("RingR", 11)
+		assert.equal(unlockedRingR.locked, false)
+
+		assert.equal(EquipmentUiRules.formatItemLevelTag(nil), "Lv.1")
+		assert.equal(EquipmentUiRules.formatItemLevelTag(0), "Lv.1")
+		assert.equal(EquipmentUiRules.formatItemLevelTag(27), "Lv.27")
+		assert.equal(EquipmentUiRules.formatItemLevelTag(150), "Lv.99")
+
+		assert.equal(EquipmentUiRules.formatDummyExpRate(0), "")
+		assert.equal(EquipmentUiRules.formatDummyExpRate(-5), "")
+		assert.equal(EquipmentUiRules.formatDummyExpRate(1500), "+1.5K/s")
+
+		local w1 = gear("w1", "Weapon", "Weapon", 1, { line("AttackPower", 10, true) }, 1, nil)
+		local torso = gear("t1", "Armor", "Torso", 3, { line("MaxHP", 50, true) }, 1, nil)
+		-- Locked Torso slot must not trigger quick-equip upgrade prompt at highestClearedFloor = 0
+		assert.equal(EquipmentUiRules.hasBetterGearUpgrade({ w1 }, { torso }, {}, "w1", {}, {}, 0, nil), false)
+		-- Once B1 is cleared (highestClearedFloor = 1), Torso unlocks and triggers quick-equip upgrade
+		assert.equal(EquipmentUiRules.hasBetterGearUpgrade({ w1 }, { torso }, {}, "w1", {}, {}, 1, nil), true)
+	end)
 end

@@ -27,6 +27,11 @@ export type StatType =
 	| "PartBreakPct"
 	| "StunPct"
 	| "MagicFindPct"
+	| "SpecialDamagePct"
+	| "KnockdownPct"
+	| "OverdriveDurationPct"
+	| "BossDamagePct"
+	| "CritDamageAdd"
 
 export type SkillNodeConfig = {
 	id: number,
@@ -81,6 +86,11 @@ export type CombatModifiers = {
 	hpMult: number,
 	baseDamagePct: number,
 	baseHpPct: number,
+	specialDamagePct: number,
+	knockdownPct: number,
+	overdriveDurationPct: number,
+	bossDamagePct: number,
+	critDamageAdd: number,
 }
 
 local STAT_TYPES: { [string]: boolean } = {
@@ -98,6 +108,11 @@ local STAT_TYPES: { [string]: boolean } = {
 	PartBreakPct = true,
 	StunPct = true,
 	MagicFindPct = true,
+	SpecialDamagePct = true,
+	KnockdownPct = true,
+	OverdriveDurationPct = true,
+	BossDamagePct = true,
+	CritDamageAdd = true,
 }
 
 local function isFinite(value: number?): boolean
@@ -228,6 +243,11 @@ function SkillTreeRules.computeModifiers(
 		PartBreakPct = 0,
 		StunPct = 0,
 		MagicFindPct = 0,
+		SpecialDamagePct = 0,
+		KnockdownPct = 0,
+		OverdriveDurationPct = 0,
+		BossDamagePct = 0,
+		CritDamageAdd = 0,
 	}
 	local skill1Unlocked = false
 	local skill2Unlocked = false
@@ -302,6 +322,11 @@ function SkillTreeRules.computeModifiers(
 		hpMult = clampFinite(1 + baseHpPct, 1, 5, 1),
 		baseDamagePct = baseDamagePct,
 		baseHpPct = baseHpPct,
+		specialDamagePct = if isFinite(sums.SpecialDamagePct) then sums.SpecialDamagePct else 0,
+		knockdownPct = if isFinite(sums.KnockdownPct) then sums.KnockdownPct else 0,
+		overdriveDurationPct = if isFinite(sums.OverdriveDurationPct) then sums.OverdriveDurationPct else 0,
+		bossDamagePct = if isFinite(sums.BossDamagePct) then sums.BossDamagePct else 0,
+		critDamageAdd = if isFinite(sums.CritDamageAdd) then sums.CritDamageAdd else 0,
 	}
 end
 

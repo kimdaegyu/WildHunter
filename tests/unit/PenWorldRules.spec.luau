@@ -610,4 +610,22 @@ return function(t: any)
 		assert.equal(PenWorldRules.isRecentHatch(0, 1.0, 4.0), false)
 		assert.equal(PenWorldRules.isRecentHatch(0 / 0, 1.0, 4.0), false)
 	end)
+
+	t.test("falls back PenFence and Dummy visuals from Lv11-15 to the highest existing tier", function()
+		local available = {
+			PenFence_Lv1 = true,
+			PenFence_Lv10 = true,
+			Dummy_Lv1 = true,
+			Dummy_Lv10 = true,
+		}
+		assert.equal(PenWorldRules.resolvePenTierWithFallback(11, "PenFence_Lv11", available), "PenFence_Lv10")
+		assert.equal(PenWorldRules.resolvePenTierWithFallback(15, "PenFence_Lv15", available), "PenFence_Lv10")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(21, "Dummy_Lv11", available), "Dummy_Lv10")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(30, "Dummy_Lv15", available), "Dummy_Lv10")
+		assert.equal(PenWorldRules.resolvePenTierWithFallback(15, "PenFence_Lv15", nil), "PenFence_Lv15")
+		assert.equal(
+			PenWorldRules.resolveDummyTierWithFallback(30, "Dummy_Lv15", { Dummy_Lv15 = true, Dummy_Lv10 = true }),
+			"Dummy_Lv15"
+		)
+	end)
 end

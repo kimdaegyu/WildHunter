@@ -171,7 +171,7 @@ return function(t: any)
 		}, 2, 2, 4, 0.125)
 		local deferred = EquipmentStatsRules.computeTotalStats(input)
 		assert.deepEqual(deferred.activeSets, {})
-		assert.equal(deferred.damage, 448)
+		assert.equal(deferred.damage, 112)
 		assert.equal(deferred.hp, 190)
 		assert.near(deferred.criRate, 0.675, 1e-9)
 		assert.equal(deferred.partBreakMult, 1)
@@ -183,9 +183,9 @@ return function(t: any)
 		input.enableSetBonuses = true
 		local stats = EquipmentStatsRules.computeTotalStats(input)
 
-		-- Flat damage 10 + 20 + 16 + 10 = 56. (1 + 0.25) * 2 * 4 = 560.
+		-- Flat damage 10 + 20 + 16 + 10 = 56. (1 + 0.25) * 2 = 140. MasteryMult is ignored.
 		-- Crit: 0.05 base + 0.25 weapon + 0.125 armor + 0.125 accessories + 0.125 set + 0.125 skill = 0.80 cap.
-		assert.equal(stats.damage, 560)
+		assert.equal(stats.damage, 140)
 		assert.equal(stats.hp, 190)
 		assert.near(stats.criRate, 0.8, 1e-9)
 		assert.equal(stats.partBreakMult, 1.5)
@@ -336,7 +336,7 @@ return function(t: any)
 			skillDamageMult = 2,
 			masteryDamageMult = 1e100,
 		})
-		assert.equal(scaled.damage, BigNumberRules.mul(200, 1e100))
+		assert.equal(scaled.damage, 200)
 		assert.equal(scaled.hp, 50)
 		assert.truthy(scaled.damage == scaled.damage)
 		assert.truthy(scaled.damage < math.huge)
@@ -714,5 +714,23 @@ return function(t: any)
 		})
 		assert.equal(legacy.damage, 200)
 		assert.equal(legacy.hp, 400)
+	end)
+
+	t.test("ignores masteryDamageMult and applies SkillTree critDamageAdd", function()
+		local ignored = EquipmentStatsRules.computeTotalStats({
+			hunterBaseDamage = 100,
+			hunterBaseHP = 50,
+			loadout = emptyLoadout(),
+			weaponTemplates = {},
+			armorTemplates = {},
+			gradeStatMultById = {},
+			armorSets = {},
+			masteryDamageMult = 4,
+			skillCritDamageAdd = 0.3,
+			dummyExpRate = 0.2,
+			dummyMasteryRate = 0.5,
+		})
+		assert.equal(ignored.damage, 100)
+		assert.near(ignored.critDamageAdd, 0.3, 1e-9)
 	end)
 end

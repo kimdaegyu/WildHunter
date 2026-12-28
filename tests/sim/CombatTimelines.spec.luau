@@ -21,6 +21,11 @@ local STAT_TYPES = {
 	DodgeCooldownReducePct = true,
 	PartBreakPct = true,
 	StunPct = true,
+	SpecialDamagePct = true,
+	KnockdownPct = true,
+	OverdriveDurationPct = true,
+	BossDamagePct = true,
+	CritDamageAdd = true,
 }
 local EQUIPMENT_STATS = {
 	AttackPower = true,
@@ -161,7 +166,7 @@ return function(t: any)
 	t.test("loads four weapons, 33 moves, and M2 combat constants", function()
 		assert.equal(#data.weaponRows, 4)
 		assert.equal(#data.moveRows, 33)
-		assert.equal(#data.skillRows, 13)
+		assert.equal(#data.skillRows, 18)
 		for _, weaponType in WEAPON_TYPES do
 			assert.truthy(data.weapons[weaponType] ~= nil, weaponType)
 			local slots = data.movesByWeapon[weaponType]
@@ -208,14 +213,14 @@ return function(t: any)
 			assert.truthy(STAT_TYPES[node.statType] == true, node.statType)
 			assert.equal(EQUIPMENT_STATS[node.statType], nil)
 		end
-		assert.equal(nodeCount, 13)
+		assert.equal(nodeCount, 18)
 		local totalRanks = 0
 		for _, node in data.nodes do
 			assert.equal(node.maxRank, 10)
 			assert.equal(node.prereqNodeId, 0)
 			totalRanks += node.maxRank
 		end
-		assert.equal(totalRanks, 130)
+		assert.equal(totalRanks, 180)
 		local low, lowReason =
 			SkillTreeRules.canUpgrade({ hunterLevel = 4, skillPoints = 5, gold = 0, ranks = {} }, data.nodes, 4)
 		assert.falsy(low)

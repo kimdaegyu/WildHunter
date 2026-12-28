@@ -793,3 +793,35 @@ Boss.Frost.Label,FROSTBITE {pct}%,,,한기 {pct}%
 Boss.Frost.Warming,WARMING UP ({pct}%),,,화로 온기 회복 ({pct}%)
 Boss.Frost.Paused,FROST PAUSED ({pct}%),,,한기 정지! ({pct}%)
 Boss.Callout.Frozen,FROZEN! WARM UP AT A BRAZIER!,,,빙결! 화로 곁에서 몸을 녹이세요!
+SkillTree.SpecialDamage.Name,Special Power,,,스페셜 위력
+SkillTree.Knockdown.Name,Knockdown Force,,,넉다운 강화
+SkillTree.OverdriveDuration.Name,Overdrive Duration,,,오버드라이브 지속
+SkillTree.BossDamage.Name,Boss Breaker,,,보스 브레이커
+SkillTree.CritDamage.Name,Critical Edge,,,치명타 강화
+SkillStat.SpecialDamagePct,Special Damage +{pct}%,,,스페셜 피해 +{pct}%
+SkillStat.KnockdownPct,Knockdown +{pct}%,,,넉다운 +{pct}%
+SkillStat.OverdriveDurationPct,Overdrive Duration +{pct}%,,,오버드라이브 지속 +{pct}%
+SkillStat.BossDamagePct,Boss Damage +{pct}%,,,보스 피해 +{pct}%
+SkillStat.CritDamageAdd,Crit Damage +{pct}%,,,치명타 피해 +{pct}%
+Hud.HunterExp,Hunter EXP,,,헌터 경험치
+Hud.HunterExpRate,+{amount}/s,,,+{amount}/초
+Hud.HunterLevel,Lv.{level},,,Lv.{level}
+Hud.StepUpExp.Btn,{mult}x EXP · {price} R$,,,{mult}x 경험치 · {price} R$
+Hud.MonthlyBoost.Btn,2x EXP · 2x DROP · 299 R$,,,2배 경험치 · 2배 드랍 · 299 R$
+Hud.MonthlyBoost.Active,D-{days},,,D-{days}
+Hud.MonthlyBoost.Extend,+30D,,,+30일
+LevelUp.Banner.Title,LEVEL UP!,,,레벨 업!
+LevelUp.Banner.Body,Lv.{oldLevel} -> Lv.{newLevel},,,Lv.{oldLevel} -> Lv.{newLevel}
+LevelUp.Milestone.Title,Milestone Reached!,,,마일스톤 달성!
+LevelUp.Milestone.SkillPoints,+{points} Skill Points,,,스킬 포인트 +{points}
+LevelUp.Milestone.SkillUnlock,Skill {slot} Unlocked,,,스킬 {slot} 해금
+LevelUp.Milestone.HubUnlock,Lv.{level} Skill Hub,,,Lv.{level} 스킬 허브
+LevelUp.Milestone.MaxLevel,Max Hunter Level,,,최대 헌터 레벨
+LevelUp.Milestone.SlotUnlock,{slot} Slot Unlocked,,,{slot} 슬롯 해금
+LevelUp.Popup.Confirm,Confirm,,,확인
+Equip.Slot.LockedHint,Unlocks on B{floor}F,,,B{floor}F에서 해금
+Equip.ItemLevel.Badge,Lv.{level},,,Lv.{level}
+Equip.InventoryOverflow.Hint,Clear inventory (>200) before entering,,,입장 전 인벤토리를 정리해주세요 (>200)
+Dungeon.RecommendedLv.Label,Recommended Lv.{level},,,권장 Lv.{level}
+Dungeon.MaxItemLv.Label,Max Gear Lv.{level},,,최대 장비 Lv.{level}
+Dungeon.LockedFloor.Label,Clear B{floor}F to unlock,,,B{floor}F를 클리어하면 해금

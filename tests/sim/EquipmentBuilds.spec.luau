@@ -461,7 +461,7 @@ return function(t: any)
 			skillPoints = 0,
 		}, data.hunterLevels, expToLevel5)
 		assert.equal(progress.state.hunterLevel, 5)
-		assert.equal(progress.state.hunterExp, 0)
+		assert.near(progress.state.hunterExp, 0, 1e-9)
 		assert.equal(progress.levelsGained, 4)
 		assert.equal(progress.skillPointsGained, expectedPoints)
 		assert.equal(progress.state.skillPoints, expectedPoints)

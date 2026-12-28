@@ -19,6 +19,9 @@ local RemoteNames = {
 	EquipmentStateSync = "EquipmentStateSync",
 	SettingsAction = "SettingsAction",
 	SettingsStateSync = "SettingsStateSync",
+	HunterLevelUp = "HunterLevelUp",
+	MonetizationAction = "MonetizationAction",
+	MonetizationStateSync = "MonetizationStateSync",
 	CheatAction = "CheatAction",
 	CheatResult = "CheatResult",
 }

@@ -484,4 +484,112 @@ return function(t: any)
 		assert.equal(mythic.gradeId, 5)
 		assert.equal(fixedValue(mythic.accessory.affixes, "AttackPower"), 81)
 	end)
+
+	t.test("caps ItemStatLevel to FloorMaxItemLv and scales continuous affixes", function()
+		assert.near(EquipmentAffixRules.computeItemLevelMultiplier(10), 1.675, 1e-9)
+		local iron = weaponTemplate(1001, 1, 48, { AttackPower = 48 })
+		iron.canDrop = true
+		local dropped = EquipmentDropRules.rollDrop({
+			source = "Boss" :: "Boss",
+			floor = 1,
+			hunterLevel = 50,
+			floorMaxItemLv = 10,
+			weaponTemplates = { iron },
+			armorTemplates = {},
+			accessoryTemplates = {},
+			gradeStatMultById = { [1] = 1 },
+		}, "capped", always(0))
+		assert.truthy(dropped ~= nil)
+		assert.equal((dropped.weapon :: any).itemLevel, 10)
+		local unscaled = EquipmentDropRules.rollDrop({
+			source = "Boss" :: "Boss",
+			floor = 1,
+			hunterLevel = 1,
+			floorMaxItemLv = 10,
+			weaponTemplates = { iron },
+			armorTemplates = {},
+			accessoryTemplates = {},
+			gradeStatMultById = { [1] = 1 },
+		}, "unscaled", always(0))
+		assert.truthy(unscaled ~= nil)
+		assert.equal((unscaled.weapon :: any).itemLevel, 1)
+		local baseAttack = fixedValue(unscaled.weapon.affixes, "AttackPower") :: number
+		assert.near(fixedValue(dropped.weapon.affixes, "AttackPower") :: number, baseAttack * 1.675, 1e-6)
+	end)
+
+	t.test("filters locked armor and accessory slots and treats Ring as RingL or RingR", function()
+		local head = {
+			id = 2101,
+			slot = "Head",
+			setId = 1,
+			tier = 1,
+			nameKey = "Armor.Head",
+			fixedBaseOverrides = { MaxHP = 20 },
+		}
+		local torso = {
+			id = 2102,
+			slot = "Torso",
+			setId = 1,
+			tier = 1,
+			nameKey = "Armor.Torso",
+			fixedBaseOverrides = { MaxHP = 20 },
+		}
+		local ring = {
+			id = 3001,
+			slot = "Ring",
+			tier = 1,
+			sourceBossId = 101,
+			dropWeight = 24,
+			nameKey = "Acc.Ring",
+			baseAttackPower = 20,
+			fixedBaseOverrides = { AttackPower = 20 },
+		}
+		local lockedTorso = EquipmentDropRules.rollDrop({
+			source = "Boss" :: "Boss",
+			floor = 1,
+			unlockedSlots = { Weapon = true, Charm = true, Head = true },
+			weaponTemplates = {},
+			armorTemplates = { torso },
+			accessoryTemplates = {},
+			gradeStatMultById = GRADES,
+		}, "locked-torso", always(0))
+		assert.equal(lockedTorso, nil)
+
+		local openHead = EquipmentDropRules.rollDrop({
+			source = "Boss" :: "Boss",
+			floor = 1,
+			unlockedSlots = { Weapon = true, Charm = true, Head = true },
+			weaponTemplates = {},
+			armorTemplates = { head, torso },
+			accessoryTemplates = {},
+			gradeStatMultById = GRADES,
+		}, "open-head", always(0))
+		assert.truthy(openHead ~= nil)
+		assert.equal(openHead.armor.slot, "Head")
+
+		local lockedRing = EquipmentDropRules.rollDrop({
+			source = "Boss" :: "Boss",
+			floor = 1,
+			bossId = 101,
+			unlockedSlots = { Weapon = true, Charm = true, Head = true },
+			weaponTemplates = {},
+			armorTemplates = {},
+			accessoryTemplates = { ring },
+			gradeStatMultById = GRADES,
+		}, "locked-ring", always(0))
+		assert.equal(lockedRing, nil)
+
+		local openRing = EquipmentDropRules.rollDrop({
+			source = "Boss" :: "Boss",
+			floor = 1,
+			bossId = 101,
+			unlockedSlots = { Weapon = true, Charm = true, RingL = true },
+			weaponTemplates = {},
+			armorTemplates = {},
+			accessoryTemplates = { ring },
+			gradeStatMultById = GRADES,
+		}, "open-ring", always(0))
+		assert.truthy(openRing ~= nil)
+		assert.equal(openRing.accessory.slot, "Ring")
+	end)
 end

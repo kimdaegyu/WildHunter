@@ -66,6 +66,9 @@ export type DropRollInput = {
 	accessoryTemplates: { AccessoryDropTemplate },
 	gradeStatMultById: { [number]: number },
 	mythicDoubleActive: boolean?,
+	hunterLevel: number?,
+	floorMaxItemLv: number?,
+	unlockedSlots: { [string]: boolean }?,
 }
 
 export type DroppedGear = {
@@ -193,12 +196,63 @@ local function sourceList(input: any, category: DroppedGearCategory): { any }
 	return list
 end
 
-local function eligiblePool(list: { any }, category: DroppedGearCategory, tierCap: number): { any }
+local function slotUnlocked(
+	unlockedSlots: { [string]: boolean }?,
+	category: DroppedGearCategory,
+	template: any
+): boolean
+	if type(unlockedSlots) ~= "table" then
+		return true
+	end
+	if category == "Weapon" then
+		return unlockedSlots.Weapon ~= false
+	end
+	if category == "Armor" then
+		return unlockedSlots[template.slot] == true
+	end
+	if template.slot == "Charm" then
+		return unlockedSlots.Charm ~= false
+	end
+	if template.slot == "Ring" then
+		return unlockedSlots.RingL == true or unlockedSlots.RingR == true
+	end
+	return unlockedSlots[template.slot] == true
+end
+
+local function resolveItemLevel(input: any): number
+	local hunterLevel = 1
+	if type(input) == "table" and isFinite(input.hunterLevel) then
+		hunterLevel = input.hunterLevel
+	end
+	local floorMax = 99
+	if type(input) == "table" and isFinite(input.floorMaxItemLv) then
+		floorMax = input.floorMaxItemLv
+	end
+	return math.clamp(math.min(hunterLevel, floorMax), 1, 99)
+end
+
+local function scaleContinuousAffixes(affixes: { EquipmentAffixRules.AffixEntry }, itemLevel: number)
+	local mult = EquipmentAffixRules.computeItemLevelMultiplier(itemLevel)
+	for _, entry in affixes do
+		if entry.statKey == "AttackPower" or entry.statKey == "MaxHP" or entry.statKey == "Defense" then
+			if isFinite(entry.value) then
+				entry.value *= mult
+			end
+		end
+	end
+end
+
+local function eligiblePool(
+	list: { any },
+	category: DroppedGearCategory,
+	tierCap: number,
+	unlockedSlots: { [string]: boolean }?
+): { any }
 	local filtered: { any } = {}
 	local fallback: { any } = {}
 	for index = 1, #list do
 		local template = list[index]
-		if usable(template, category) then
+		if usable(template, category) and slotUnlocked(unlockedSlots, category, template) then
 			table.insert(fallback, template)
 			if templateTier(template) <= tierCap then
 				table.insert(filtered, template)
@@ -351,10 +405,11 @@ end
 local function rollOnce(input: any, uid: string, rng: () -> number): DroppedGear?
 	local source: DropSource = if type(input) == "table" and input.source == "Boss" then "Boss" else "FieldMob"
 	local tierCap = targetTier(if type(input) == "table" then input.floor else 1)
+	local unlockedSlots = if type(input) == "table" then input.unlockedSlots else nil
 	local pools: { [string]: { any } } = {
-		Weapon = eligiblePool(sourceList(input, "Weapon"), "Weapon", tierCap),
-		Armor = eligiblePool(sourceList(input, "Armor"), "Armor", tierCap),
-		Accessory = eligiblePool(sourceList(input, "Accessory"), "Accessory", tierCap),
+		Weapon = eligiblePool(sourceList(input, "Weapon"), "Weapon", tierCap, unlockedSlots),
+		Armor = eligiblePool(sourceList(input, "Armor"), "Armor", tierCap, unlockedSlots),
+		Accessory = eligiblePool(sourceList(input, "Accessory"), "Accessory", tierCap, unlockedSlots),
 	}
 	local categories = categoryWeights(source, pools)
 	if #categories == 0 then
@@ -387,6 +442,8 @@ local function rollOnce(input: any, uid: string, rng: () -> number): DroppedGear
 		gradeStatMultById = if type(input) == "table" then input.gradeStatMultById else nil,
 		fixedBaseOverrides = affixOverrides(template, category, tier),
 	}, rng)
+	local itemLevel = resolveItemLevel(input)
+	scaleContinuousAffixes(affixes, itemLevel)
 	local storedAffixes = if #affixes > 0 then affixes else nil
 	local nameKey = nameKeyOf(template)
 	local templateId = template.id :: number
@@ -403,7 +460,8 @@ local function rollOnce(input: any, uid: string, rng: () -> number): DroppedGear
 				weaponType = template.weaponType,
 				gradeId = gradeId,
 				affixes = storedAffixes,
-			},
+				itemLevel = itemLevel,
+			} :: any,
 		}
 	end
 	if category == "Armor" then
@@ -419,7 +477,8 @@ local function rollOnce(input: any, uid: string, rng: () -> number): DroppedGear
 				setId = template.setId,
 				gradeId = gradeId,
 				affixes = storedAffixes,
-			},
+				itemLevel = itemLevel,
+			} :: any,
 		}
 	end
 
@@ -438,7 +497,8 @@ local function rollOnce(input: any, uid: string, rng: () -> number): DroppedGear
 			damage = damage,
 			hp = hp,
 			criRate = criRate,
-		},
+			itemLevel = itemLevel,
+		} :: any,
 	}
 end
 

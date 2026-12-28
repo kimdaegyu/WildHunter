@@ -367,6 +367,16 @@ SkillTreeUiRules.MOBILE_TOP_Y = 0.18
 SkillTreeUiRules.MOBILE_SPINE_Y = 0.43
 SkillTreeUiRules.MOBILE_BOTTOM_Y = 0.66
 SkillTreeUiRules.MOBILE_DRAWER_TOP_Y = 0.78
+SkillTreeUiRules.SCROLL_BAR_THICKNESS = 0
+
+function SkillTreeUiRules.computeBoardCanvasScale(hubCount: number, isMobile: boolean): number
+	local count = if isFinite(hubCount) then math.max(1, math.floor(hubCount)) else 1
+	if count <= 5 then
+		return 1.0
+	end
+	local perHub = if isMobile then 0.21 else 0.195
+	return math.max(1.0, math.floor(count * perHub * 100 + 0.5) / 100)
+end
 
 local function remapMobileY(posY: number): number
 	if posY < 0.5 - 1e-6 then

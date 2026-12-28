@@ -11,6 +11,9 @@ local EquipmentAffixRules = if script
 local EquipmentStatsRules = if script
 	then require((script.Parent :: any).EquipmentStatsRules)
 	else loadModule("./EquipmentStatsRules")
+local EquipmentSlotUnlockRules = if script
+	then require((script.Parent :: any).EquipmentSlotUnlockRules)
+	else loadModule("./EquipmentSlotUnlockRules")
 
 local EquipmentUiRules = {}
 
@@ -41,10 +44,16 @@ export type GearSummaryItem = {
 	templateId: number,
 	slot: string,
 	gradeId: number,
+	itemLevel: number?,
 	tier: number?,
 	setId: number?,
 	weaponType: string?,
 	affixes: { EquipmentAffixRules.AffixEntry },
+}
+
+export type SlotLockState = {
+	locked: boolean,
+	unlockFloor: number?,
 }
 
 export type DiffDirection = "Up" | "Down" | "Same"
@@ -1065,6 +1074,94 @@ function EquipmentUiRules.pickBestLoadoutUids(
 		armorBySlot = armorBySlot,
 		accessoryBySlot = accessoryBySlot,
 	}
+end
+
+function EquipmentUiRules.getSlotUnlockFloor(
+	slot: string,
+	floorConfigs: { [number]: EquipmentSlotUnlockRules.FloorUnlockConfig }?
+): number?
+	if type(slot) ~= "string" or slot == "" or slot == "Weapon" or slot == "Charm" then
+		return nil
+	end
+	local configs = if type(floorConfigs) == "table" and next(floorConfigs) ~= nil
+		then floorConfigs
+		else EquipmentSlotUnlockRules.defaultFloorConfigs()
+	local bestFloor: number? = nil
+	for floor, cfg in configs do
+		if type(floor) == "number" and type(cfg) == "table" and cfg.unlockEquipSlot == slot then
+			if bestFloor == nil or floor < bestFloor then
+				bestFloor = math.floor(floor)
+			end
+		end
+	end
+	return bestFloor
+end
+
+function EquipmentUiRules.getSlotLockState(
+	slot: string,
+	highestClearedFloor: number,
+	floorConfigs: { [number]: EquipmentSlotUnlockRules.FloorUnlockConfig }?
+): SlotLockState
+	local configs = if type(floorConfigs) == "table" and next(floorConfigs) ~= nil
+		then floorConfigs
+		else EquipmentSlotUnlockRules.defaultFloorConfigs()
+	local unlocked = EquipmentSlotUnlockRules.isSlotUnlocked(slot, highestClearedFloor, configs)
+	if unlocked then
+		return { locked = false, unlockFloor = nil }
+	end
+	return {
+		locked = true,
+		unlockFloor = EquipmentUiRules.getSlotUnlockFloor(slot, configs),
+	}
+end
+
+function EquipmentUiRules.formatItemLevelTag(itemLevel: number?): string
+	local lv = 1
+	if type(itemLevel) == "number" and itemLevel == itemLevel and itemLevel >= 1 and itemLevel < math.huge then
+		lv = math.clamp(math.floor(itemLevel), 1, 99)
+	end
+	return "Lv." .. tostring(lv)
+end
+
+function EquipmentUiRules.formatDummyExpRate(expPerSec: number): string
+	if type(expPerSec) ~= "number" or expPerSec ~= expPerSec or expPerSec <= 0 or expPerSec >= math.huge then
+		return ""
+	end
+	return "+" .. BigNumberRules.format(expPerSec) .. "/s"
+end
+
+function EquipmentUiRules.hasBetterGearUpgrade(
+	weapons: { GearSummaryItem },
+	armors: { GearSummaryItem },
+	accessories: { GearSummaryItem },
+	equippedWeaponUid: string?,
+	equippedArmor: { [string]: string }?,
+	equippedAccessories: { [string]: string }?,
+	highestClearedFloor: number?,
+	preferredWeaponType: string?,
+	floorConfigs: { [number]: EquipmentSlotUnlockRules.FloorUnlockConfig }?
+): boolean
+	local best = EquipmentUiRules.pickBestLoadoutUids(weapons, armors, accessories, preferredWeaponType)
+	if type(best.weaponUid) == "string" and best.weaponUid ~= equippedWeaponUid then
+		return true
+	end
+	local cleared = if type(highestClearedFloor) == "number" then highestClearedFloor else 15
+	local configs = if type(floorConfigs) == "table" and next(floorConfigs) ~= nil
+		then floorConfigs
+		else EquipmentSlotUnlockRules.defaultFloorConfigs()
+	local armorMap = if type(equippedArmor) == "table" then equippedArmor else {}
+	for slot, uid in best.armorBySlot do
+		if EquipmentSlotUnlockRules.isSlotUnlocked(slot, cleared, configs) and armorMap[slot] ~= uid then
+			return true
+		end
+	end
+	local accMap = if type(equippedAccessories) == "table" then equippedAccessories else {}
+	for slot, uid in best.accessoryBySlot do
+		if EquipmentSlotUnlockRules.isSlotUnlocked(slot, cleared, configs) and accMap[slot] ~= uid then
+			return true
+		end
+	end
+	return false
 end
 
 function EquipmentUiRules.classifySkillBranch(statType: string): SkillBranchId

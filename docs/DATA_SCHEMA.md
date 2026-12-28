@@ -175,30 +175,33 @@ Master catalog for **all individual weapon items** (multiple tiers/variants per 
 
 ---
 
-### 5. `SkillTreeDataSheet.xlsx` (5-Hub 13-Node Fixed-Board Skill Tree — `TASK-109` / `TASK-110`)
-- **Zero Prerequisites**: `PrereqNodeId = 0` for all 13 nodes; progression gates solely on `UnlockHunterLv` (`1 / 5 / 10 / 15 / 35`).
-- **Auto-Unlocked Active Skills**: `Skill 1 (E)` auto-unlocks at **Hunter Lv 5**, and `Skill 2 (R)` auto-unlocks at **Hunter Lv 10** (`Skill1Unlock` / `Skill2Unlock` nodes removed). `MagicFindPct` removed (moved to BM).
-- **Point Economy**: All 13 nodes have `MaxRank = 10` (`130` total ranks across 5 hubs) vs `99` total Skill Points at max Hunter Level `99` (`Lv 1` starts with `1` SP, `+1` SP per level `2..99`).
+### 5. `SkillTreeDataSheet.xlsx` (7-Hub 18-Node Constellation Skill Tree — Hunter Level Revamp)
+- **Zero Prerequisites**: `PrereqNodeId = 0` for all 18 nodes; progression gates solely on `UnlockHunterLv` (`1 / 5 / 10 / 15 / 35 / 50 / 75`).
+- **Auto-Unlocked Active Skills**: `Skill 1 (E)` auto-unlocks at **Hunter Lv 5**, and `Skill 2 (R)` auto-unlocks at **Hunter Lv 10**.
+- **Point Economy**: All 18 nodes have `MaxRank = 10` (`180` total ranks across 7 hubs) vs `99` total Skill Points at max Hunter Level `99` (`Lv 1` starts with `1` SP, `+1` SP per level `2..99`).
 - **Option B Stat Formula**: `BaseDamagePct` (`Attack Mastery I/II`) and `BaseHPPct` (`Vitality Mastery I/II`) scale combined `(HunterBase + GearFlat)` additively (`1 + SetPct + SkillPct`).
+- **Endgame Hubs (`Tier 6: Lv.50` & `Tier 7: Lv.75`)**:
+  - `Tier 6 (Lv.50)`: `SpecialDamagePct` (`+0.05/rk`), `KnockdownPct` (`+0.05/rk`), `OverdriveDurationPct` (`+0.05/rk`).
+  - `Tier 7 (Lv.75)`: `BossDamagePct` (`+0.03/rk`), `CritDamageAdd` (`+0.03/rk`, added to `BaseCritMultiplier`).
 
 | Column | Type | Example | Notes |
 |---|---|---|---|
-| `Id` | int (PK) | `13` | Stable Node ID (`2,3,4,6,7,8,9,10,11,13,14,15,16`) |
+| `Id` | int (PK) | `13` | Stable Node ID (`2..4, 6..11, 13..21`) |
 | `WeaponType` | enum | `All` *(primary)* / `Greatsword` / `Hammer` / `DualBlades` / `Staff` | Default `All` so hunters freely swap weapons without losing investments |
 | `NameKey` | locKey | `SkillTree.BaseDamage1.Name` | Localization key (`en-us` + `ko`) |
-| `StatType` | enum | `BaseDamagePct` / `BaseHPPct` / `Skill1DamagePct` / `Skill1MoveDistPct` / `Skill1CooldownReducePct` / `Skill2DamagePct` / `Skill2RangePct` / `Skill2CooldownReducePct` / `DodgeCooldownReducePct` / `PartBreakPct` / `StunPct` | Drives `SkillTreeRules.computeModifiers` (no `MagicFindPct`, no `Skill1/2Unlock`) |
-| `ValuePerRank` | number | `0.01` / `0.025` / `0.06` | Additive effect per rank |
-| `MaxRank` | int | `10` | Max node rank (`10` across all 13 nodes = `130` total ranks) |
+| `StatType` | enum | `BaseDamagePct` / `BaseHPPct` / `Skill1DamagePct` / `Skill1MoveDistPct` / `Skill1CooldownReducePct` / `Skill2DamagePct` / `Skill2RangePct` / `Skill2CooldownReducePct` / `DodgeCooldownReducePct` / `PartBreakPct` / `StunPct` / `SpecialDamagePct` / `KnockdownPct` / `OverdriveDurationPct` / `BossDamagePct` / `CritDamageAdd` | Drives `SkillTreeRules.computeModifiers` |
+| `ValuePerRank` | number | `0.01` / `0.025` / `0.05` / `0.03` | Additive effect per rank |
+| `MaxRank` | int | `10` | Max node rank (`10` across all 18 nodes = `180` total ranks) |
 | `PrereqNodeId` | int | `0` | `0` for all nodes (no cross-node prerequisite chains) |
-| `UnlockHunterLv` | int | `1` / `5` / `10` / `15` / `35` | Level hub unlock threshold |
-| `CostType` | enum | `SkillPoint` / `Gold` | Upgrade currency (`SkillPoint` for all 13 nodes) |
+| `UnlockHunterLv` | int | `1` / `5` / `10` / `15` / `35` / `50` / `75` | Level hub unlock threshold |
+| `CostType` | enum | `SkillPoint` / `Gold` | Upgrade currency (`SkillPoint` for all 18 nodes) |
 | `BaseCost` | number | `1` | Rank 1 cost |
 | `CostGrowth` | number | `1` | Cost multiplier per rank |
-| `Tier` | int | `1` .. `5` | Level Hub group (`1=Lv1`, `2=Lv5`, `3=Lv10`, `4=Lv15`, `5=Lv35`) |
-| `NodeShape` | enum | `Circle` / `Square` / `Diamond` | Visual frame shape (`Circle`=Core/Sub, `Square`=Skill1/2 DMG, `Diamond`=Utility/Boss) |
-| `PosX` | number | `0.08` .. `0.92` | Normalized X (`0..1`) on the fixed constellation board |
-| `PosY` | number | `0.22` / `0.78` | Normalized Y (`0..1`) on the fixed constellation board (central spine at `Y = 0.50`) |
-| `IconId` | int | `9035` | Atlas icon ID (`HudIcons` placeholder now; swappable to future `SkillIcons` atlas with zero UI code change) |
+| `Tier` | int | `1` .. `7` | Level Hub group (`1=Lv1`, `2=Lv5`, `3=Lv10`, `4=Lv15`, `5=Lv35`, `6=Lv50`, `7=Lv75`) |
+| `NodeShape` | enum | `Circle` / `Square` / `Diamond` | Visual frame shape |
+| `PosX` | number | `0.07` .. `0.93` | Normalized X (`0..1`) on the 7-hub constellation board (or horizontal scroll canvas) |
+| `PosY` | number | `0.22` / `0.78` | Normalized Y (`0..1`) on the constellation board (central spine at `Y = 0.50`) |
+| `IconId` | int | `9035` | Atlas icon ID |
 
 ---
 
@@ -366,7 +369,9 @@ Bosses use the `HumanoidRigDescription` single-skinned-mesh rig (`docs/ASSET_SPE
 |---|---|---|---|
 | `Floor` | int (PK) | `1` .. `15` | `1` = B1F, ..., `15` = B15F |
 | `NameKey` | locKey | `Dungeon.Floor1.Name` | Localization key |
-| `UnlockHunterLv` | int | `1` | Required Hunter Level |
+| `UnlockHunterLv` | int | `1` .. `94` | **Advisory Recommended Hunter Level** (displayed in UI; entry/join is gated by `floor <= highestClearedFloor + 1`, NOT a Hunter Level hard-lock) |
+| `FloorMaxItemLv` | int | `10` .. `99` | Hard upper cap on `ItemStatLevel = math.min(HunterLevel, FloorMaxItemLv)` for equipment dropped on this floor |
+| `UnlockEquipSlot` | string | `Head` / `Torso` / `Necklace` / `""` | Equipment slot unlocked upon gaining access to this floor (`B1..B8` = 8 Armor slots, `B9..B12` = 4 Drop Accessory slots, `B13..B15` = `""`) |
 | `MaxPlayers` | int | `4` | Max concurrent players when instance is in `Party` mode (`Solo` caps at `1`) |
 | `EntryMode` | enum | `Solo` / `Party` | Floor capability (`Solo` = solo-only, e.g. B1F; `Party` = supports creating as Solo or Party AND live `Solo -> Party` conversion mid-run, e.g. B2F–B15F; accepts Korean aliases `개인용` / `파티용`) |
 | `BossArenaDiameter` | number | `150` | Circular boss arena diameter in studs (current sheet `150` on all 15 floors; layout code fallback `200`) |
@@ -397,29 +402,31 @@ Bosses use the `HumanoidRigDescription` single-skinned-mesh rig (`docs/ASSET_SPE
 
 ---
 
-### 14. `FacilityUpgradeDataSheet.xlsx` (Pen & Training Dummy)
+### 14. `FacilityUpgradeDataSheet.xlsx` (Pen Lv.1..15 & Training Dummy Lv.1..30)
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `FacilityType` | enum | `Pen` / `Dummy` | Composite PK with `Level` |
-| `Level` | int | `1` .. `100` | Upgrade level |
-| `UpgradeGoldCost` | number | `100` | Gold cost (scales up to `1e200` curve) |
-| `PenSlots` | int | `4` | Max deployed monsters (`Pen` only) |
-| `PenGoldMult` | number | `1.25` | Gold production multiplier (`Pen` only) |
-| `PenHatchSpeedMult` | number | `1.10` | Capture Cage tame speed multiplier (`Pen` only) |
-| `PenPrefabName` | string | `PenFence_Lv1` | Optional Pen architecture prefab tier swapped in Lobby (`Pen` only; blank falls back to `PenFence_Lv1`) |
-| `DummyMasteryPerHit` | number | `1.5` | Weapon Mastery gained per dummy hit (`Dummy` only) |
+| `Level` | int | `1..15` (`Pen`) / `1..30` (`Dummy`) | Upgrade level |
+| `UpgradeGoldCost` | number | `100` .. `1.5e10` | BigNum Gold cost (8-byte Luau `number`) |
+| `PenSlots` | int | `4` .. `18` | Max deployed monsters (`Pen` only) |
+| `PenGoldMult` | number | `1.0` .. `66.8` | Gold production multiplier (`Pen` only) |
+| `PenHatchSpeedMult` | number | `1.0` .. `2.12` | Capture Cage tame speed multiplier (`Pen` only) |
+| `PenPrefabName` | string | `PenFence_Lv1` .. `PenFence_Lv15` | 15 Gym-themed Pen prefab tiers (`Pen` only; `Lv11..15` auto-fallback to `PenFence_Lv10` until authored) |
+| `DummyExpPerHit` | number | `10` .. `3.47e12` | **BigNum Hunter EXP** gained per Training Dummy hit (`Dummy` only; replaces legacy `DummyMasteryPerHit`; loader retains fallback read of legacy column name during transition) |
+| `DummyPrefabName` | string | `Dummy_Lv1` .. `Dummy_Lv15` | 15 Training Dummy visual tiers (`math.ceil(Level / 2)`, 1 new model every 2 levels; `Lv11..15` auto-fallback to `Dummy_Lv10` until authored) |
 
 ---
 
-### 15. `HunterLevelDataSheet.xlsx` (Lv 1..99 — `TASK-109`)
-- **Max Level**: `99` (`RequiredExp(lv) = round(100 * lv^2.35)`, strictly monotonic safe integers from `100` to `4,894,887`).
-- **Linear Base Stat Growth**: `BaseHP = 200 + (lv - 1) * 45` (`200` → `4,610`), `BaseDamage = 15 + (lv - 1) * 6` (`15` → `603`).
-- **Skill Points**: `SkillPointsReward = 1` on EVERY level `1..99`. New Lv 1 profiles start with `1` SP; total earned SP is derived cleanly as `sum(SkillPointsReward for 1..hunterLevel)` (`99` SP at Lv 99).
+### 15. `HunterLevelDataSheet.xlsx` (Lv.1..99 BigNum EXP — Expandable)
+- **Max Launch Level**: `99` (append `Lv.100+` rows seamlessly in live ops).
+- **BigNum `RequiredExp`**: Stored as **8-byte Luau `number` (`BigNumberRules`, up to `1e250`)** — NO 32-bit int clamp. Follows the 3-phase online training retention curve (`5m=Lv5`, `10m=Lv10`, `30m=Lv18`, `1h=Lv24`, `2h=Lv30`, `6h=Lv37`, `1d=Lv50`, `1w=Lv75`, `1mo=Lv99`).
+- **Base Stat Growth**: `BaseHP` and `BaseDamage` tuned via `tests/sim/HunterLevelRevampSim.spec.luau` so solo Boss TTK stays within `60–120s` across `Lv.1 / 10 / 30 / 50 / 75 / 99` without legacy `MasteryMult`.
+- **Skill Points**: `SkillPointsReward = 1` on every level `1..99` (`99` SP at Lv 99).
 
 | Column | Type | Example | Notes |
 |---|---|---|---|
-| `Level` | int (PK) | `1` .. `99` | Hunter Level |
-| `RequiredExp` | int | `100` .. `4894887` | EXP needed for next level (strictly monotonic positive int) |
+| `Level` | int (PK) | `1` .. `99` | Hunter Level (expandable `100+`) |
+| `RequiredExp` | **number (BigNum)** | `600` .. `4.85e17` | 8-byte `number` EXP needed for next level (strictly monotonic positive finite `<= 1e250`) |
 | `BaseHP` | number | `200` .. `4610` | Hunter base HP before `(Base + Gear) * (1 + Skill%)` |
 | `BaseDamage` | number | `15` .. `603` | Hunter base Damage before `(Base + Gear) * (1 + Skill%)` |
 | `SkillPointsReward` | int | `1` | Skill Tree points granted per level (`1` on all rows `1..99`) |
@@ -514,12 +521,16 @@ export type ProfileAffix = {
   - `ProfileWeapon`, `ProfileArmor`, and `ProfileAccessory` all gain `affixes: { ProfileAffix }?` (compact array of fixed + random rolled affixes; max 8 entries).
   - `ProfileArmor.slot` updates to `"Head" | "Shoulder" | "Torso" | "Bracers" | "Hands" | "Belt" | "Legs" | "Feet"`.
   - `ProfileAccessory.slot` updates to `"Necklace" | "Earring" | "Ring" | "Charm"`; `equippedAccessories` keys become `"Necklace" | "Earring" | "RingL" | "RingR" | "Charm"`. Legacy `damage / hp / criRate` fields on `ProfileAccessory` remain optional (`number?`) or hydrated into `affixes` during migration.
-- **Migration `v4 -> v5` (Zero-Loss Deterministic Upgrade)**:
-  - Sets `schemaVersion = 5`.
-  - Remaps armor slots: `UpperArm -> Belt`, `LowerArm -> Bracers` in both `armors` entries and `equippedArmor` map.
-  - Remaps accessory slots: `equippedAccessories.EarringL -> Earring`; `equippedAccessories.EarringR` is safely unequipped (item remains in `accessories` inventory).
-  - Hydrates legacy `ProfileAccessory` (`damage`/`hp`/`criRate`) into `affixes` when `affixes == nil`; legacy weapons/armors with `affixes == nil` fall back cleanly to template fixed stats until newly dropped/crafted.
-  - Resets obsolete `skillRanks` keys if needed (refunding spent `skillPoints` cleanly on `SkillTree` overhaul so existing test/player profiles never lose Skill Points).
+### Clean Dev Reset Persistence Contract (Schema v6 — Hunter Level Revamp)
+*Pre-launch clean reset (bump `DataConfig` `storeName`/`keyPrefix` version; no v5->v6 migration code needed; existing schema fields kept intact for type compatibility).*
+- **New `PlayerProfile` Fields**:
+  - `highestClearedFloor: number` (`0..15`, default `0`) — Single source of truth for Dungeon access (`floor <= highestClearedFloor + 1`) and Equipment Slot unlocks (`B1..B12`).
+  - `expPassTier: number` (`0..5`, default `0`) — Cached highest owned Step-Up EXP Gamepass tier (`2^expPassTier` multiplier: `1x / 2x / 4x / 8x / 16x / 32x`), reconciled with `MarketplaceService:UserOwnsGamePassAsync` on join.
+  - `monthlyBoostExpiresAt: number` (`0` or unix timestamp) — Wall-clock expiration for the **30-Day Personal Monthly Boost (`299 R$`, DevProduct)**: grants `2x` EXP (multiplicative with Step-Up) + `2x` Boss/Elite equipment & material drop rolls (Capture Cage fixed at `1`). Repurchasing extends `max(now, monthlyBoostExpiresAt) + 30 * 86400`.
+  - `processedReceipts: { [string]: number }` — Bounded idempotent receipt ledger (`PurchaseId -> processedAt`) for `ProcessReceipt` safety (pattern from `D:\KDefenceSimulator\src\ReplicatedStorage\Shared\ReceiptLedger.luau`).
+- **Per-Item Field Extension**:
+  - `ProfileWeapon`, `ProfileArmor`, and `ProfileAccessory` gain `itemLevel: number?` (clamped `1..99`, equals `math.min(hunterLevel, FloorMaxItemLv[floor])` at drop time).
+- **Removed Runtime Influence**: `masteryByWeapon` remains optional/unused in profile schema and no longer contributes to damage or HUD.
 
 ---
 

@@ -28,6 +28,7 @@ end
 
 local LobbyWhiteboxAdapter = require(script.Parent.Adapters.LobbyWhiteboxAdapter)
 local IdleLoopAdapter = require(script.Parent.Adapters.IdleLoopAdapter)
+local MonetizationAdapter = require(script.Parent.Adapters.MonetizationAdapter)
 local SettingsRuntimeAdapter = require(script.Parent.Adapters.SettingsRuntimeAdapter)
 local EquipmentRuntimeAdapter = require(script.Parent.Adapters.EquipmentRuntimeAdapter)
 local CombatRuntimeAdapter = require(script.Parent.Adapters.CombatRuntimeAdapter)
@@ -36,6 +37,7 @@ local CheatRuntimeAdapter = require(script.Parent.Adapters.CheatRuntimeAdapter)
 
 local boot = LobbyWhiteboxAdapter.init()
 IdleLoopAdapter.init(boot)
+MonetizationAdapter.init()
 SettingsRuntimeAdapter.init()
 EquipmentRuntimeAdapter.init()
 CombatRuntimeAdapter.init()

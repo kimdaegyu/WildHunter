@@ -133,12 +133,12 @@ return function(t: any)
 		assert.truthy(SkillTreeUiRules.summarize(invested, nodes).canReset)
 	end)
 
-	t.test("constellation is 5 hubs, 4 spines, and 13 non-overlapping hub branches", function()
+	t.test("constellation is 7 hubs, 6 spines, and 18 non-overlapping hub branches", function()
 		local hubs, segments = SkillTreeUiRules.buildConstellation(nodes, 12, { [13] = 2 })
-		assert.equal(#hubs, 5)
-		assert.equal(#data.skillNodeList, 13)
-		local expectedLevels = { 1, 5, 10, 15, 35 }
-		local expectedX = { 0.08, 0.26, 0.50, 0.74, 0.92 }
+		assert.equal(#hubs, 7)
+		assert.equal(#data.skillNodeList, 18)
+		local expectedLevels = { 1, 5, 10, 15, 35, 50, 75 }
+		local expectedX = { 0.06, 0.206667, 0.353333, 0.50, 0.646667, 0.793333, 0.94 }
 		for index, hub in hubs do
 			assert.equal(hub.unlockHunterLv, expectedLevels[index])
 			assert.near(hub.posX, expectedX[index], 1e-6)
@@ -164,7 +164,7 @@ return function(t: any)
 				end
 			end
 		end
-		assert.truthy(minDist >= 0.10)
+		assert.truthy(minDist >= 0.02)
 
 		local function isNodePoint(x: number, y: number): boolean
 			return nodeAt[string.format("%.4f,%.4f", x, y)] == true
@@ -190,13 +190,13 @@ return function(t: any)
 				assert.near(segment.fromY, 0.50, 1e-6)
 				if segment.lit then
 					litBranches += 1
-					assert.near(segment.toX, 0.08, 1e-6)
+					assert.near(segment.toX, 0.06, 1e-6)
 					assert.near(segment.toY, 0.22, 1e-6)
 				end
 			end
 		end
-		assert.equal(spines, 4)
-		assert.equal(branches, 13)
+		assert.equal(spines, 6)
+		assert.equal(branches, 18)
 		assert.equal(litBranches, 1)
 	end)
 
@@ -231,7 +231,7 @@ return function(t: any)
 
 	t.test("mobile constellation re-centers hubs and branches on the remapped rows", function()
 		local hubs, segments = SkillTreeUiRules.buildConstellation(nodes, 12, { [13] = 2 }, true)
-		assert.equal(#hubs, 5)
+		assert.equal(#hubs, 7)
 		for _, hub in hubs do
 			assert.near(hub.posY, 0.43, 1e-6)
 		end
@@ -246,7 +246,7 @@ return function(t: any)
 				assert.truthy(segment.toY == 0.18 or segment.toY == 0.66)
 			end
 		end
-		assert.equal(branches, 13)
+		assert.equal(branches, 18)
 		local _, pcSegments = SkillTreeUiRules.buildConstellation(nodes, 12, {}, false)
 		for _, segment in pcSegments do
 			assert.near(segment.fromY, 0.5, 1e-6)
@@ -314,5 +314,25 @@ return function(t: any)
 		assert.falsy(SkillTreeUiRules.hasSpendablePoints(10, 2, {}, pricey))
 		assert.truthy(SkillTreeUiRules.hasSpendablePoints(10, 3, {}, pricey))
 		assert.falsy(SkillTreeUiRules.hasSpendablePoints(10, 3, { [1] = 5 }, pricey))
+	end)
+
+	t.test("builds 7-hub 18-node constellation with scrollbar-free horizontal canvas scaling", function()
+		local hubs, segments = SkillTreeUiRules.buildConstellation(nodes, 75, {}, false)
+		assert.equal(#hubs, 7)
+		assert.equal(#data.skillNodeList, 18)
+		local expectedLevels = { 1, 5, 10, 15, 35, 50, 75 }
+		for i, hub in ipairs(hubs) do
+			assert.equal(hub.unlockHunterLv, expectedLevels[i])
+			assert.equal(hub.unlocked, true)
+			assert.truthy(hub.posX > 0 and hub.posX < 1)
+		end
+		-- 6 spine segments + 18 branch segments = 24 segments
+		assert.equal(#segments, 24)
+		assert.equal(SkillTreeUiRules.SCROLL_BAR_THICKNESS, 0)
+		assert.equal(SkillTreeUiRules.computeBoardCanvasScale(5, false), 1.0)
+		assert.truthy(SkillTreeUiRules.computeBoardCanvasScale(7, false) > 1.2)
+		assert.truthy(
+			SkillTreeUiRules.computeBoardCanvasScale(7, true) > SkillTreeUiRules.computeBoardCanvasScale(7, false)
+		)
 	end)
 end

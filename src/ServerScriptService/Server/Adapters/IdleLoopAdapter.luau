@@ -15,8 +15,10 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local CageCarryRules = require(ReplicatedStorage.Shared.Rules.CageCarryRules)
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
+local EquipmentSlotUnlockRules = require(ReplicatedStorage.Shared.Rules.EquipmentSlotUnlockRules)
 local HunterLevelRules = require(ReplicatedStorage.Shared.Rules.HunterLevelRules)
 local MasteryRules = require(ReplicatedStorage.Shared.Rules.MasteryRules)
+local MonetizationRules = require(ReplicatedStorage.Shared.Rules.MonetizationRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
 local PenWorkoutRules = require(ReplicatedStorage.Shared.Rules.PenWorkoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
@@ -100,17 +102,28 @@ end
 
 local function idleBonuses(userId: number): IdleSessionDomain.IdleBonusOptions?
 	local resolved = loadEquipmentAdapter().resolveIdleBonuses(userId)
-	if type(resolved) ~= "table" then
-		return nil
+	local bonuses: IdleSessionDomain.IdleBonusOptions = if type(resolved) == "table" then table.clone(resolved) else {}
+	local session = sessions[userId]
+	if session ~= nil and not session.closed then
+		local now = os.time()
+		bonuses.expPassMult = MonetizationRules.getStepUpMultiplier(session.profile.expPassTier)
+		bonuses.monthlyBoostMult = if MonetizationRules.isMonthlyBoostActive(
+				session.profile.monthlyBoostExpiresAt,
+				now
+			)
+			then 2
+			else 1
 	end
-	return resolved
+	return bonuses
 end
 local pendingSlots: { [number]: number } = {}
 local seen: { [number]: boolean } = {}
 local slotState = LobbyLayoutRules.createState(0)
 local idleConfig: IdleSessionDomain.IdleConfig? = nil
+local equipInventoryMaxTotal = 200
 local requestGate: any = nil
 local idleStateEvent: RemoteEvent? = nil
+local hunterLevelUpEvent: RemoteEvent? = nil
 local addedConnection: RBXScriptConnection? = nil
 local removingConnection: RBXScriptConnection? = nil
 local actionConnection: RBXScriptConnection? = nil
@@ -193,6 +206,43 @@ local function readSheetNumber(row: { [string]: string }, key: string): number?
 	return value
 end
 
+local function equipTotalCount(profile: DataConfig.PlayerProfile): number
+	return #profile.weapons + #profile.armors + #profile.accessories
+end
+
+local function computeLiveDummyExpRate(session: Session): number
+	if not session.dummyAutoTraining then
+		return 0
+	end
+	local config = idleConfig
+	if config == nil then
+		return 0
+	end
+	local perHit = config.dummyExpPerHitByLevel[session.profile.dummyLevel]
+	if type(perHit) ~= "number" or perHit ~= perHit or perHit < 0 or perHit >= math.huge then
+		local dummyCfg = config.mastery.dummyLevels[session.profile.dummyLevel]
+		perHit = if dummyCfg ~= nil then dummyCfg.masteryPerHit else 0
+	end
+	local tickSec = DummyAutoTrainRules.resolveMasteryTickSec(config.dummyAuto)
+	if tickSec <= 0 then
+		tickSec = 1
+	end
+	local bonuses = idleBonuses(session.userId)
+	local dummyMult = if bonuses ~= nil and type(bonuses.dummyExpBonusMult) == "number"
+		then bonuses.dummyExpBonusMult
+		elseif bonuses ~= nil and type(bonuses.masteryBonusMult) == "number" then bonuses.masteryBonusMult
+		else 1
+	local passMult = if bonuses ~= nil and type(bonuses.expPassMult) == "number" then bonuses.expPassMult else 1
+	local monthlyMult = if bonuses ~= nil and type(bonuses.monthlyBoostMult) == "number"
+		then bonuses.monthlyBoostMult
+		else 1
+	local rate = (perHit / tickSec) * dummyMult * passMult * monthlyMult
+	if rate ~= rate or rate < 0 or rate >= math.huge then
+		return 0
+	end
+	return rate
+end
+
 local function syncHunterProgressAttributes(
 	player: Player,
 	hunterLevel: number,
@@ -220,7 +270,35 @@ local function syncHunterProgressAttributes(
 	if currentCfg ~= nil and nextCfg ~= nil and currentCfg.requiredExp > 0 then
 		required = currentCfg.requiredExp
 	end
+	player:SetAttribute("HunterRequiredExp", required)
 	player:SetAttribute("HunterExpRequired", required)
+end
+
+local function syncSessionAttributes(session: Session)
+	local player = session.player
+	if session.closed or player.Parent == nil then
+		return
+	end
+	local profile = session.profile
+	syncHunterProgressAttributes(player, profile.hunterLevel, profile.hunterExp, hunterLevels)
+	player:SetAttribute("HunterExpRate", computeLiveDummyExpRate(session))
+	player:SetAttribute(
+		"HighestClearedFloor",
+		if type(profile.highestClearedFloor) == "number"
+			then math.max(0, math.floor(profile.highestClearedFloor))
+			else 0
+	)
+	player:SetAttribute(
+		"ExpPassTier",
+		if type(profile.expPassTier) == "number" then math.clamp(math.floor(profile.expPassTier), 0, 5) else 0
+	)
+	player:SetAttribute(
+		"MonthlyBoostExpiresAt",
+		if type(profile.monthlyBoostExpiresAt) == "number" and profile.monthlyBoostExpiresAt > 0
+			then math.floor(profile.monthlyBoostExpiresAt)
+			else 0
+	)
+	player:SetAttribute("EquipInventoryOverflow", equipTotalCount(profile) > equipInventoryMaxTotal)
 end
 
 local function loadHunterLevels()
@@ -257,7 +335,7 @@ local function ensureRemote(parent: Instance, name: string): RemoteEvent
 	return remote
 end
 
-local function ensureRemotes(): (RemoteEvent, RemoteEvent)
+local function ensureRemotes(): (RemoteEvent, RemoteEvent, RemoteEvent)
 	local existing = ReplicatedStorage:FindFirstChild(RemoteNames.Folder)
 	local folder: Folder
 	if existing ~= nil and existing:IsA("Folder") then
@@ -270,7 +348,9 @@ local function ensureRemotes(): (RemoteEvent, RemoteEvent)
 		folder.Name = RemoteNames.Folder
 		folder.Parent = ReplicatedStorage
 	end
-	return ensureRemote(folder, RemoteNames.IdleAction), ensureRemote(folder, RemoteNames.IdleStateSync)
+	return ensureRemote(folder, RemoteNames.IdleAction),
+		ensureRemote(folder, RemoteNames.IdleStateSync),
+		ensureRemote(folder, RemoteNames.HunterLevelUp)
 end
 
 local function findNamed(root: Instance, name: string): Instance?
@@ -926,6 +1006,7 @@ local function commitProfile(session: Session, nextProfile: DataConfig.PlayerPro
 	if previousUid ~= nextUid then
 		syncCarryVisual(session)
 	end
+	syncSessionAttributes(session)
 	if reason ~= entryBlockReason(previousProfile) then
 		notifyEntryBlockChanged(session.player)
 	end
@@ -1106,6 +1187,55 @@ local function upgradeDummy(session: Session): (boolean, string?)
 	return false, if type(nextOrReason) == "string" then nextOrReason else "UpgradeFailed"
 end
 
+local function applyDummyHitExpAndLevelUp(
+	session: Session,
+	weaponType: MasteryRules.WeaponType,
+	autoTrain: boolean?
+): (boolean, number?)
+	local config = requireConfig()
+	if config == nil or session.profile.carryingCage ~= nil then
+		return false, nil
+	end
+	local hitOk, expProfileOrReason, gainedExp =
+		IdleSessionDomain.hitDummy(session.profile, config, weaponType, idleBonuses(session.userId))
+	if not hitOk or type(expProfileOrReason) ~= "table" then
+		return false, nil
+	end
+	local expAmount = if type(gainedExp) == "number"
+			and gainedExp == gainedExp
+			and gainedExp > 0
+			and gainedExp < math.huge
+		then gainedExp
+		else 0
+	local oldLevel = session.profile.hunterLevel
+	local progress = HunterLevelRules.addExp({
+		hunterLevel = session.profile.hunterLevel,
+		hunterExp = session.profile.hunterExp,
+		skillPoints = session.profile.skillPoints,
+	}, hunterLevels, expAmount)
+	local nextProfile = IdleSessionDomain.cloneProfile(session.profile)
+	nextProfile.hunterLevel = progress.state.hunterLevel
+	nextProfile.hunterExp = progress.state.hunterExp
+	nextProfile.skillPoints = progress.state.skillPoints
+	session.activeWeaponType = weaponType
+	if autoTrain == true then
+		session.dummyAutoTraining = true
+	end
+	commitProfile(session, nextProfile)
+	if progress.levelsGained > 0 then
+		local milestones = HunterLevelRules.collectReachedMilestones(oldLevel, nextProfile.hunterLevel)
+		IdleLoopAdapter.fireHunterLevelUp(session.player, {
+			oldLevel = oldLevel,
+			newLevel = nextProfile.hunterLevel,
+			skillPointsGained = progress.skillPointsGained,
+			milestones = milestones,
+			newlyUnlockedSlot = nil,
+		})
+		loadEquipmentAdapter().pushState(session.userId)
+	end
+	return true, expAmount
+end
+
 local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType, autoTrain: boolean?)
 	local config = requireConfig()
 	if config == nil or session.profile.carryingCage ~= nil then
@@ -1163,15 +1293,7 @@ local function hitDummy(session: Session, weaponType: MasteryRules.WeaponType, a
 		autoMasteryReadyAt[session.userId] = now + tickSec
 	end
 
-	local hitOk, nextProfile =
-		IdleSessionDomain.hitDummy(session.profile, config, weaponType, idleBonuses(session.userId))
-	if hitOk and type(nextProfile) == "table" then
-		session.activeWeaponType = weaponType
-		if autoTrain == true then
-			session.dummyAutoTraining = true
-		end
-		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
-	end
+	applyDummyHitExpAndLevelUp(session, weaponType, autoTrain)
 end
 
 local function attachPrompt(
@@ -1904,7 +2026,7 @@ local function onPlayerAdded(player: Player)
 	local joined, offlineEarned, offlineElapsedSec =
 		IdleSessionDomain.onJoin(profile, config, os.time(), idleBonuses(player.UserId))
 	session.profile = joined
-	syncHunterProgressAttributes(player, joined.hunterLevel, joined.hunterExp, hunterLevels)
+	syncSessionAttributes(session)
 	session.offlineEarned = offlineEarned
 	session.offlineElapsedSec = if type(offlineElapsedSec) == "number" then offlineElapsedSec else 0
 	session.showOfflineUntil = if offlineEarned > 0 then os.clock() + 30 else 0
@@ -2109,6 +2231,7 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		elseif session.profile.carryingCage == nil and isNearOwnDummy(session, 4) then
 			session.dummyAutoTraining = true
 		end
+		syncSessionAttributes(session)
 	elseif action == "TogglePvp" then
 		if not isLobbyFloor(session.player) then
 			feedback = { action = action, ok = false, reason = "InDungeon" }
@@ -2176,6 +2299,7 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		session.offlineElapsedSec = 0
 	elseif action == "ExitDummyTrain" then
 		session.dummyAutoTraining = false
+		syncSessionAttributes(session)
 		if session.profile.carryingCage ~= nil then
 			return
 		end
@@ -2415,6 +2539,7 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	PenWorkoutAdapter.publish()
 
 	local constRows = TableData.rows("ConstDataSheet")
+	equipInventoryMaxTotal = math.max(1, math.floor(sheetNumber("EquipInventoryMaxTotal", 200)))
 	idleConfig = IdleSessionDomain.buildConfig({
 		consts = constRows,
 		grades = TableData.rows("GradeDataSheet"),
@@ -2426,7 +2551,7 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	loadHunterLevels()
 
 	local idleAction: RemoteEvent
-	idleAction, idleStateEvent = ensureRemotes()
+	idleAction, idleStateEvent, hunterLevelUpEvent = ensureRemotes()
 	requestGate = RequestGate.new({
 		Actions = {
 			PlaceStarterEgg = 0.25,
@@ -2522,22 +2647,116 @@ function IdleLoopAdapter.applyCombatDummyHit(userId: number, weaponType: Mastery
 	then
 		return false, nil
 	end
-	local config = requireConfig()
-	if config == nil then
+	local ok, expGained = applyDummyHitExpAndLevelUp(session, weaponType, nil)
+	if not ok then
 		return false, nil
 	end
-	local hitOk, nextProfile, mastery =
-		IdleSessionDomain.hitDummy(session.profile, config, weaponType, idleBonuses(session.userId))
-	if not hitOk or type(nextProfile) ~= "table" then
-		return false, nil
-	end
-	session.activeWeaponType = weaponType
-	commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
 	pushState(session)
-	if type(mastery) == "number" and mastery == mastery and mastery < math.huge and mastery > -math.huge then
-		return true, mastery
+	return true, expGained
+end
+
+function IdleLoopAdapter.fireHunterLevelUp(
+	player: Player?,
+	payload: {
+		oldLevel: number,
+		newLevel: number,
+		skillPointsGained: number,
+		milestones: { number },
+		newlyUnlockedSlot: string?,
+	}
+)
+	local remote = hunterLevelUpEvent
+	if remote == nil or player == nil or player.Parent == nil then
+		return
 	end
-	return true, nil
+	remote:FireClient(player, {
+		oldLevel = payload.oldLevel,
+		newLevel = payload.newLevel,
+		skillPointsGained = payload.skillPointsGained,
+		milestones = payload.milestones,
+		newlyUnlockedSlot = payload.newlyUnlockedSlot,
+	})
+end
+
+function IdleLoopAdapter.hasEquipInventoryOverflow(userId: number): boolean
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return false
+	end
+	return equipTotalCount(session.profile) > equipInventoryMaxTotal
+end
+
+function IdleLoopAdapter.getHighestClearedFloor(userId: number): number
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return 0
+	end
+	local cleared = session.profile.highestClearedFloor
+	if type(cleared) ~= "number" or cleared ~= cleared or cleared < 0 or cleared >= math.huge then
+		return 0
+	end
+	return math.clamp(math.floor(cleared), 0, 15)
+end
+
+function IdleLoopAdapter.recordBossClear(
+	userId: number,
+	floorNumber: number,
+	floorConfigs: { [number]: EquipmentSlotUnlockRules.FloorUnlockConfig }
+): (boolean, string?)
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return false, nil
+	end
+	if type(floorNumber) ~= "number" or floorNumber ~= floorNumber or floorNumber < 1 or floorNumber > 15 then
+		return false, nil
+	end
+	local cleared = math.floor(floorNumber)
+	local previous = IdleLoopAdapter.getHighestClearedFloor(userId)
+	if cleared <= previous then
+		return false, nil
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(session.profile)
+	nextProfile.highestClearedFloor = cleared
+	commitProfile(session, nextProfile)
+	pushState(session)
+	local newlyUnlockedSlot = EquipmentSlotUnlockRules.getNewlyUnlockedSlotOnClear(cleared, floorConfigs)
+	return true, newlyUnlockedSlot
+end
+
+function IdleLoopAdapter.syncAttributes(userId: number)
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return
+	end
+	syncSessionAttributes(session)
+end
+
+function IdleLoopAdapter.flushDocument(userId: number): boolean
+	local session = sessions[userId]
+	if session == nil or session.closed then
+		return false
+	end
+	local document = session.document
+	if document == nil then
+		-- Studio fallback in-memory session
+		return RunService:IsStudio()
+	end
+	local cacheOk = pcall(function()
+		document:SetCache(session.profile)
+	end)
+	if not cacheOk then
+		return false
+	end
+	local saveOk, result = pcall(function()
+		return document:Save()
+	end)
+	if not saveOk then
+		return false
+	end
+	if type(result) == "table" then
+		return result.success == true
+	end
+	return result == true or result == nil
 end
 
 export type CombatBridge = {
@@ -2646,6 +2865,7 @@ function IdleLoopAdapter.clearDummyAutoTraining(userId: number)
 		return
 	end
 	session.dummyAutoTraining = false
+	syncSessionAttributes(session)
 end
 
 function IdleLoopAdapter.startCarryCage(userId: number, eggId: number, sourceFloor: number): boolean
@@ -2829,6 +3049,7 @@ function IdleLoopAdapter.grantHunterExp(userId: number, amount: number): (boolea
 	if session == nil or session.closed then
 		return false, 0, 0
 	end
+	local oldLevel = session.profile.hunterLevel
 	local gained = HunterLevelRules.addExp({
 		hunterLevel = session.profile.hunterLevel,
 		hunterExp = session.profile.hunterExp,
@@ -2836,12 +3057,18 @@ function IdleLoopAdapter.grantHunterExp(userId: number, amount: number): (boolea
 	}, hunterLevels, amount)
 	local nextProfile = IdleSessionDomain.cloneProfile(session.profile)
 	nextProfile.hunterLevel = wholeNumber(gained.state.hunterLevel, 1)
-	nextProfile.hunterExp = wholeNumber(gained.state.hunterExp, 0)
+	nextProfile.hunterExp = math.max(0, gained.state.hunterExp)
 	nextProfile.skillPoints = wholeNumber(gained.state.skillPoints, 0)
 	commitProfile(session, nextProfile)
 	pushState(session)
-	if session.player.Parent ~= nil then
-		syncHunterProgressAttributes(session.player, nextProfile.hunterLevel, nextProfile.hunterExp, hunterLevels)
+	if gained.levelsGained > 0 and session.player.Parent ~= nil then
+		IdleLoopAdapter.fireHunterLevelUp(session.player, {
+			oldLevel = oldLevel,
+			newLevel = nextProfile.hunterLevel,
+			skillPointsGained = gained.skillPointsGained,
+			milestones = HunterLevelRules.collectReachedMilestones(oldLevel, nextProfile.hunterLevel),
+			newlyUnlockedSlot = nil,
+		})
 	end
 	return true, nextProfile.hunterLevel, nextProfile.hunterExp
 end

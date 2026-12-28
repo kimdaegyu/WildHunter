@@ -398,4 +398,32 @@ return function(t: any)
 		assert.equal(reset.remainingPoints, 5)
 		assert.equal(reset.changed, true)
 	end)
+
+	t.test("sums Tier 6 and Tier 7 modifiers additively per rank", function()
+		local nodes = {
+			[17] = node(17, "All", "SpecialDamagePct", 0.05, 10, 0, "SkillPoint", 1, 1, 50),
+			[18] = node(18, "All", "KnockdownPct", 0.05, 10, 0, "SkillPoint", 1, 1, 50),
+			[19] = node(19, "All", "OverdriveDurationPct", 0.05, 10, 0, "SkillPoint", 1, 1, 50),
+			[20] = node(20, "All", "BossDamagePct", 0.03, 10, 0, "SkillPoint", 1, 1, 75),
+			[21] = node(21, "All", "CritDamageAdd", 0.03, 10, 0, "SkillPoint", 1, 1, 75),
+		}
+		local empty = SkillTreeRules.computeModifiers({}, nodes, "Greatsword", 75)
+		assert.equal(empty.specialDamagePct, 0)
+		assert.equal(empty.knockdownPct, 0)
+		assert.equal(empty.overdriveDurationPct, 0)
+		assert.equal(empty.bossDamagePct, 0)
+		assert.equal(empty.critDamageAdd, 0)
+		local ranked = SkillTreeRules.computeModifiers({
+			[17] = 2,
+			[18] = 4,
+			[19] = 1,
+			[20] = 5,
+			[21] = 3,
+		}, nodes, "Staff", 75)
+		assert.near(ranked.specialDamagePct, 0.10, 1e-9)
+		assert.near(ranked.knockdownPct, 0.20, 1e-9)
+		assert.near(ranked.overdriveDurationPct, 0.05, 1e-9)
+		assert.near(ranked.bossDamagePct, 0.15, 1e-9)
+		assert.near(ranked.critDamageAdd, 0.09, 1e-9)
+	end)
 end

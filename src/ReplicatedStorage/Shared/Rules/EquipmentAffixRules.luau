@@ -13,6 +13,7 @@ export type StagedStatKey =
 	| "SkillHealBonus"
 	| "EnclosureGoldRate"
 	| "DummyMasteryRate"
+	| "DummyExpRate"
 	| "MythicDropDouble"
 export type EquipmentStatKey = ContinuousStatKey | StagedStatKey
 
@@ -136,6 +137,7 @@ local STAGED_SET: { [string]: boolean } = {
 	SkillHealBonus = true,
 	EnclosureGoldRate = true,
 	DummyMasteryRate = true,
+	DummyExpRate = true,
 	MythicDropDouble = true,
 }
 
@@ -150,6 +152,7 @@ local COMBAT_STAGED: { [string]: boolean } = {
 local PRODUCTION_STAGED: { [string]: boolean } = {
 	EnclosureGoldRate = true,
 	DummyMasteryRate = true,
+	DummyExpRate = true,
 }
 
 local FLAT_CONTINUOUS: { [string]: boolean } = {
@@ -166,6 +169,7 @@ local STAGE_SPECS: { [string]: StageSpec } = {
 	SkillHealBonus = { maxLevel = 5, effects = { 0.12, 0.24, 0.36, 0.48, 0.60 } },
 	EnclosureGoldRate = { maxLevel = 5, effects = { 0.10, 0.20, 0.30, 0.40, 0.50 } },
 	DummyMasteryRate = { maxLevel = 5, effects = { 0.10, 0.20, 0.30, 0.40, 0.50 } },
+	DummyExpRate = { maxLevel = 5, effects = { 0.10, 0.20, 0.30, 0.40, 0.50 } },
 	MythicDropDouble = { maxLevel = 1, effects = { 2.0 } },
 }
 
@@ -611,6 +615,18 @@ end
 table.freeze(STAGE_SPECS)
 table.freeze(FOCUS_DUAL_BLADES_GAUGE)
 
+function EquipmentAffixRules.computeItemLevelMultiplier(itemLevel: number?, slope: number?): number
+	local level = 1
+	if type(itemLevel) == "number" and itemLevel == itemLevel and itemLevel < math.huge and itemLevel > -math.huge then
+		level = math.max(1, math.floor(itemLevel))
+	end
+	local resolvedSlope = 0.075
+	if type(slope) == "number" and slope == slope and slope < math.huge and slope > -math.huge then
+		resolvedSlope = slope
+	end
+	return 1 + (level - 1) * resolvedSlope
+end
+
 function EquipmentAffixRules.isValidStatKey(statKey: string): boolean
 	return type(statKey) == "string" and (CONTINUOUS_SET[statKey] == true or STAGED_SET[statKey] == true)
 end
@@ -906,7 +922,8 @@ function EquipmentAffixRules.aggregateAffixes(
 									critSum = if isFiniteNumber(nextCrit) then nextCrit else 1
 								end
 							elseif STAGED_SET[statKey] then
-								points[statKey] = addPoints(points[statKey] or 0, value)
+								local stagedKey = if statKey == "DummyExpRate" then "DummyMasteryRate" else statKey
+								points[stagedKey] = addPoints(points[stagedKey] or 0, value)
 							end
 						end
 					end

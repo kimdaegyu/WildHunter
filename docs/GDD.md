@@ -50,21 +50,21 @@
 ```text
 [1F LOBBY: 12-Player Idle & Social Hub (Optional PVP)]
   • Place Capture Cages in Pen -> tame & release beasts to auto-generate Gold (up to 10^200)
-  • Strike Training Dummy at Pen entrance -> Weapon Mastery % increases
-  • Spend Gold -> Upgrade Pen (slots/income/tame speed) & Training Dummy (mastery gain)
-        │  Stronger Weapon Mastery + Idle Economy
+  • Spend Gold -> Upgrade Pen (Lv.1..15 Gymnasia, slots/income/tame speed) & Training Dummy (Lv.1..30, DummyExpPerHit)
+  • Strike Training Dummy at Pen entrance -> BigNum Hunter EXP (K/M/B/T/aa..; Weapon Mastery removed)
+        │  Hunter Level Up (Lv.1..99, expandable) + Higher Drop ItemStatLevel
         ▼
 [B1F–B15F DUNGEON FIELD: 4-Player Hack-and-Slash]
-  • Vertical 500x500x500 stud floors (B1F = Floor 1 .. B15F = Floor 15)
-  • Fast mob clearing -> Hunter EXP, Crafting Mats, Tiered Capture Cages
-  • Hunter Level Up -> Unlocks higher Armor Parts & deeper Dungeon Floors
-        │  Crafted Weapons & 8-Part Armor (2/4-Set) + Boss Access
+  • Vertical 500x500x500 stud floors (B1F..B15F); unlocked strictly by clearing previous floor Boss (Create & Join: floor <= highestClearedFloor + 1)
+  • Fast mob clearing -> 3x..5x Hunter EXP vs Dummy, Gold, Materials, & Hunter-Level-scaled Equipment (capped at FloorMaxItemLv)
+  • Floor Progression Slot Unlocks -> B1..B8 open 8 Armor slots sequentially, B9..B12 open 4 Drop Accessory slots sequentially (Charm always open)
+        │  Stronger Gear + Skill Tree (7 Hubs: Lv.1/5/10/15/35/50/75) + Boss Access
         ▼
 [DUNGEON BOSS ARENA: Skill-Based Monster Hunter Action]
-  • Hunched bipedal giant beast (R15 + attached hitboxes)
+  • Hunched bipedal giant beast (R15 + attached Tail breakable hitbox)
   • 4 Damage Axes: Damage / Stun / Knockdown / PartBreak
-  • Boss Kill & Part Breaks -> Random Accessories (5 slots), Mythic Capture Cages, Boss Mats
-        └─────────────────────────────────────────────────────────────▲
+  • Boss Clear -> Guaranteed Capture Cage, 2x/4x Gear Drops (with Monthly Boost), Next Floor + Next Equipment Slot Unlock
+        └─────────────── Meet Harder Floor -> Level Up / Farm / Boost ──────────────▲
 ```
 
 ---
@@ -74,7 +74,7 @@
 ### 3.1 Big-Number Currency Architecture (Luau 8-Byte `number`)
 - **Storage Type**: Native Luau IEEE-754 64-bit `number` (8 bytes, max `~1.79e308`).
 - **Design Target**: Supports progression cleanly up to **$100^{100} = 10^{200}$** (`1e200`, safety clamp `1e250` to prevent `math.huge` overflow).
-- **Applies To**: `Gold` and per-weapon `Mastery` (damage multiplier `+N%`).
+- **Applies To**: `Gold` and `Hunter EXP` (`RequiredExp`, `HunterExp`, `DummyExpPerHit`). *(Legacy per-weapon `Mastery` is removed in the Hunter Level Revamp so weapon swapping has zero penalty.)*
 - **Display Formatting Suffixes**:
   - `1e3 = K`, `1e6 = M`, `1e9 = B`, `1e12 = T`
   - `1e15 = aa`, `1e18 = ab`, `1e21 = ac`, ... continuing two-letter base-26 (`aa`–`zz`, covering well past `1e200`).
@@ -110,7 +110,7 @@ A single **5-Grade** hierarchy applies consistently across **Tamed Pen Beasts**,
    - **Unoccupied Slots Hidden**: Lobby slots with no connected player (`OwnerUserId == 0`) do NOT render their Pen enclosure, Training Dummy, auto-train ring, cage pads, or upgrade signboards in `Workspace.WildHunterLobby`; plots mount dynamically when a player claims the slot and unmount on leave.
    - High above each occupied Pen center floats a **circular Roblox avatar headshot portrait + username (`OwnerAvatarBillboard`, stud-scaled `BillboardGui`)** visible across the 1F Lobby so players can spot their Pen from a distance.
    - Mounted beside the Pen entrance (`FenceFrontLeft`) is a **3D Pen Upgrade Signboard (`PenUpgradeSign`)** with an interactive clickable **`SurfaceGui` button** (showing `Lv.X > Lv.Y` and Gold cost; Emerald when affordable, Crimson when unaffordable, Neutral when MAX) — clicking directly upgrades the Pen.
-   - **10-Tier Pen Progression (`PenFence_Lv1..10`) & 20-Stud Gate Clearance**: Every Pen Level (`1..10`) maps 1:1 to a distinct architectural enclosure prefab with progressive VFX/lighting (`FacilityUpgradeDataSheet.PenPrefabName`). Pen entrances provide **`>= 20` studs clear passage height** (open-top gates on Lv1–4, 6–7, 9; tall arched portals with `>= 20` studs clearance on Lv5, 8, 10) so characters carrying overhead cages and full-scale Bosses never clip the lintel.
+   - **15-Tier Gym Pen Progression (`PenFence_Lv1..15`) & 20-Stud Gate Clearance**: Pen upgrades expand from `Lv.1..10` to **`Lv.1..15`** (15 Gym-themed architectural enclosures matching B1F–B15F; `PenFence_Lv11..15` auto-fallback to `PenFence_Lv10` until 3D prefabs are authored). Pen entrances provide **`>= 20` studs clear passage height** so characters carrying overhead cages and full-scale Bosses never clip the lintel.
    - Place a Capture Cage into a Pen slot (up to 8 locked slots) -> **live overhead countdown timer + progress bar** displays remaining taming time (`HatchSeconds / PenHatchSpeedMult`) directly above every incubating cage -> cage opens with VFX/animation and grants a **5-Grade (1–5) Tamed Beast**.
    - Deployed beasts (including **full `1.0x`-scale Dungeon Bosses** standing upright with dedicated walk/idle animations) **roam autonomously inside per-agent body-radius clamped Pen bounds** (`PenBoundsMin`..`PenBoundsMax` inset by each creature's bounding radius + wall clearance so large Bosses never clip outside the walls) and **generate Gold every 1 second** (`PenGoldPerSec × Grade.PenGoldMult × PenGoldMult`) with clear per-second income feedback (`+Gold/s`).
    - **Offline Gold Cap**: Gold continues accruing while offline up to **`OfflineGoldCapHours` (default 12h, tunable in `ConstDataSheet`)** and is presented in a claim popup on rejoin.
@@ -133,22 +133,46 @@ Higher-grade Capture Cages use visibly sturdier construction materials and emit 
 | `4` | **Legendary** | **Beast Bone & Rune Cage** (괴수 뼈·룬 케이지 — giant rib-bone bars & carved rune pillars) | Golden (`#F59E0B`) glowing runes + heat smoke & embers venting through bars |
 | `5` | **Mythic** | **Sovereign Bone & Abyssal Rune Cage** (고대 괴수 뼈·신화 룬 케이지 — horned bone frame + floating rune seals) | Intense crimson (`#EF4444`) rune core + swirling aura & dark smoke pouring out of the bars |
 
-### 3.4 Training Dummy (목각인형) Auto-Training & Weapon Mastery
+### 3.4 Training Dummy (목각인형) Auto-Training & BigNum Hunter EXP
 - Positioned directly **in front of each player's Pen entrance** in the 1F Lobby.
 - **Auto-Training Zone (`DummyAutoRadiusStuds = 6` studs)**:
-  - Walking into the **6-stud circular zone** around the base of the owner's Training Dummy automatically snaps/faces the player toward the dummy and begins **continuous auto-attacking** (playing weapon swing animations + hit VFX/SFX).
-  - Each auto-hit grants **Weapon Mastery** for the currently equipped weapon class (`Greatsword`, `Hammer`, `DualBlades`, `Staff`), permanently scaling its damage (`+N%`).
-  - While auto-training, the HUD displays the live **Mastery gain per second** (`+X/s` / `+X%/s`).
+  - Walking into the **6-stud circular zone** around the base of the owner's Training Dummy automatically faces/orbits the dummy and begins **continuous auto-attacking** (playing weapon swing animations + hit VFX/SFX).
+  - Each auto-hit grants **BigNum Hunter EXP (`DummyExpPerHit`)** — **per-weapon Mastery is removed** so players freely swap between all 4 weapon classes without losing growth.
+  - **Online-Only Training**: No offline Training Dummy EXP accrual (offline accrual applies only to 1F Pen Gold).
+  - The Bottom-Left HUD displays live **Hunter EXP** (`K/M/B/T/aa...`) in place of the removed Weapon Mastery row.
 - **Jump-to-Exit (`Space`)**:
-  - Pressing **Space (Jump)** during auto-training immediately stops auto-attacking and **repositions the player 8 studs to the right of the Training Dummy** (`DummyExitOffsetRightStuds = 8`, relative to the dummy's facing right vector) so the player exits cleanly without re-triggering the 6-stud zone.
-- **Signboard Gold Upgrade (`DummyUpgradeSign`)**: A freestanding 3D signboard stands directly beside the Training Dummy (outside the 6-stud auto-train ring on the left `-X` side so it never blocks the `+X` Space-exit lane), displaying `Lv.X > Lv.Y` and a clickable **`SurfaceGui` Gold button** (Emerald/Crimson/MAX) to upgrade **Training Dummy Level** (higher Mastery gain per hit/second).
+  - Pressing **Space (Jump)** during auto-training immediately stops auto-attacking and **repositions the player out of the Training Dummy zone** (`DummyExitOffsetRightStuds`) so the player exits cleanly without re-triggering.
+- **30-Level Signboard Gold Upgrade (`DummyUpgradeSign`, 15 Visual Tiers)**:
+  - Training Dummy upgrades span **`Lv.1..30`** (`FacilityUpgradeDataSheet.DummyExpPerHit`, scaling smoothly across B1F–B15F Gold economy) with **15 visual tiers** evolving every 2 levels (`Dummy_Lv1..15`, where `tier = math.ceil(dummyLevel / 2)`; unauthored tiers `11..15` auto-fallback to `Dummy_Lv10`).
 
-### 3.5 Hunter Level & Monster Rewards
-- Defeating dungeon mobs and bosses awards both **Hunter EXP** and **Gold** (`HunterExp`, `GoldDrop` in `MonsterDataSheet.xlsx`).
-- Hunter Level Up unlocks:
-  1. Higher-tier **craftable Armor Parts** and **Weapons**.
-  2. Access to deeper **Dungeon Floors (B1F–B15F)**.
-  3. **Skill Points** for the combat Skill Tree.
+### 3.5 Hunter Level Revamp (Lv.1..99), Retention Pacing, Slot Unlocks & EXP/Drop Monetization
+- **Launch Cap & Extensibility**: Launch max Hunter Level is **`99`** (`HunterLevelDataSheet.xlsx`), designed with 8-byte Luau `number` (`BigNumberRules`) on `RequiredExp` so future updates can append `Lv.100+` rows without schema changes.
+- **3-Phase Online Retention Curve (1x F2P Training Dummy baseline with progression-matched Dummy upgrades)**:
+  - **Phase 1 — Early Dopamine (`Lv.1..30`)**: `5m = Lv.5` (`Skill 1` unlock), `10m = Lv.10` (`Skill 2` unlock), `30m = Lv.18`, `1h = Lv.24`, `2h = Lv.30`.
+  - **Phase 2 — Mid Deceleration (`Lv.31..50`)**: Growth slows after `Lv.30`; `6h = Lv.37`, `1d (24h) = Lv.50` (`Tier 6` Skill Hub unlock).
+  - **Phase 3 — Late Deep Deceleration (`Lv.51..99`)**: Growth slows further after `Lv.50`; `1w (7d) = Lv.75` (`Tier 7` Skill Hub unlock), `1mo (30d) = Lv.99`.
+- **Active Hunting Advantage (`3x..5x` vs Dummy)**: Hunting monsters on the player's appropriate frontier floor awards **`3x` (field mobs) to `5x` (elites + boss full clear)** the EXP/sec of progression-matched Training Dummy auto-training, making active dungeon runs decisively superior to AFK dummy training.
+- **Hunter-Level Equipment Stat Scaling & Floor Item-Level Cap**:
+  - Dropped gear continuous stats (`AttackPower`, `MaxHP`, `Defense`) scale with **`ItemStatLevel = math.min(HunterLevel, FloorMaxItemLv[floor])`** (recorded as `itemLevel` on each gear instance and shown on tooltips).
+  - The floor cap prevents low-floor (B1F) farming cheese while Grade multipliers (`1.0x..4.5x`) outlast `12–15+` Hunter Levels so high-grade early drops stay rewarding.
+- **Dungeon Progression & Floor-Access Equipment Slot Unlocks**:
+  - **No Hunter Level Hard-Lock on Dungeon Entry**: Both `Create` and `Join` enforce **`floor <= highestClearedFloor + 1`** (clearing a floor's Boss immediately unlocks the next floor; Hunter Level is shown only as a recommended advisory so hunters can enter, hit a tough wall, and return to level/farm).
+  - **Sequential Slot Unlocks on Floor Access**:
+    - `B1F..B8F` unlock the **8 Armor slots** one per floor (`B1=Head`, `B2=Torso`, `B3=Shoulder`, `B4=Hands`, `B5=Belt`, `B6=Bracers`, `B7=Legs`, `B8=Feet`) — both equipping and drop pools gate on unlocked slots.
+    - `B9F..B12F` unlock the **4 Drop Accessory slots** one per floor (`B9=Necklace`, `B10=Earring`, `B11=RingL`, `B12=RingR`).
+    - `B13F..B15F` add no new slots (endgame high `FloorMaxItemLv` up to `99` & final boss `Cute Pomeranian`).
+    - Starter `Weapon` and BM-exclusive `Charm` slots are always unlocked.
+  - **Legacy `Craft` Temporarily Hidden**: The old Forge crafting button on the Left HUD rail is temporarily hidden until replaced by the dedicated Equipment Enhancement system.
+- **Two-Tier Level-Up Feedback**:
+  - **Standard Level-Up**: Non-blocking fullscreen gold vignette flash, 3D vertical light-pillar VFX on the hunter, celebratory fanfare SFX, and top-center `LEVEL UP! Lv.X -> Lv.Y` banner (`1.8s` auto-fade) so fast early level-ups never interrupt combat.
+  - **Milestone Level-Up (`Lv.5 / 10 / 15 / 30 / 50 / 75 / 99` & New Slot Unlock)**: High-impact celebration popup summarizing unlocked skills, SP, stats, or equipment slots (queued safely after combat if triggered mid-boss).
+- **Monetization (BM) — Dual EXP & Boss Drop Boosts**:
+  1. **Permanent Step-Up EXP Pass (HUD Left Rail — Single Next-Tier Button)**:
+     - Progressive multiplicative Gamepasses displayed one step at a time on the Left HUD rail (`Y < 0.66`): **`2x (3 R$)` → `4x (19 R$)` → `8x (79 R$)` → `16x (249 R$)` → `32x (599 R$)`**. Each tier multiplies total EXP by an additional `2x` so earlier purchases are never wasted.
+  2. **30-Day Personal Monthly Boost (`DevProduct`, `299 R$`)**:
+     - Calendar wall-clock **30 days** (`expiresAt = max(now, currentExpiresAt) + 30 * 86400`; repurchasing stacks `+30 days`).
+     - Grants **`2x` Hunter EXP** (multiplicative with Step-Up EXP Pass, up to `64x` combined) **AND `2x` Equipment & Material Drop Rolls on Elites and Bosses** (`EliteEquipDropCount: 1 -> 2`, `BossEquipDropCount: 2 -> 4`, doubling chances for high-grade gear).
+     - **Edge-Case Guarantees**: Capture Cage drops remain fixed at **`1`** per boss kill; Boss/Elite rewards are permitted to **temporarily overflow** `EquipInventoryMaxTotal (200)` so paid drops are never lost (overflow prompts cleanup before entering the next dungeon).
 
 ---
 
@@ -160,7 +184,7 @@ Equipment across all **14 slots** rolls stats from two complementary systems so 
 1. **Continuous Stats (4 — Diablo Vertical Scaling)**:
    | StatKey | UI Label | Formula / Cap | Role |
    |---|---|---|---|
-   | `AttackPower` | 공격력 | `FinalAtk = (BaseAtk + Sum(EquipAtk)) * Set/BuffMult * MasteryMult` (no cap) | Fixed stat on `Weapon` and 4 drop Accessories (`Necklace`/`Earring`/`RingL`/`RingR`) |
+   | `AttackPower` | 공격력 | `FinalAtk = (BaseAtk + Sum(EquipAtk)) * Set/BuffMult` (no cap; `MasteryMult` removed) | Fixed stat on `Weapon` and 4 drop Accessories (`Necklace`/`Earring`/`RingL`/`RingR`), scaled by `ItemStatLevel` |
    | `CritRate` | 치명타 확률 | `math.min(0.05 + Sum(CritRate), 0.80)` (base 5%, **80% cap**, fixed `1.5x` crit multiplier) | Random pool on `Weapon` & 4 drop Accessories |
    | `MaxHP` | 최대 체력 | `BaseHP + Sum(EquipHP)` (no cap; preserves HP ratio on equip) | Fixed stat on all **8 Armor parts** |
    | `Defense` | 방어력 | `DmgMult = K / (K + Defense)` (`K = 250`; diminishing returns, no invincibility) | Random pool on all **8 Armor parts** |
@@ -175,7 +199,7 @@ Equipment across all **14 slots** rolls stats from two complementary systems so 
    | `EnergyGain` | `5` | Normal/charge hit gauge gain `+9% / +18% / +27% / +36% / +45%` | Passive `+2` Combat Gauge/sec while in combat | Epic–Mythic `+1` (always `+1`) |
    | `SkillHealBonus` | `5` | `Special (Q)` lifesteal heal `+12% / +24% / +36% / +48% / +60%` | Super-Armor during `Special` cast + `50%` of overheal converts to temporary Shield (up to `25% MaxHP`, `8s`) | Epic–Mythic `+1` (always `+1`) |
    | `EnclosureGoldRate` | `5` | 1F Pen Gold/sec `+10% / +20% / +30% / +40% / +50%` | Offline Gold accumulation cap `+25%` (`12h -> 15h`) | Epic–Mythic `+1` (Charm fixed `+1`) |
-   | `DummyMasteryRate` | `5` | Training Dummy mastery gain `+10% / +20% / +30% / +40% / +50%` | `Special (Q)` costs `0` gauge when practicing on owned Training Dummy in 1F Lobby (PVP Off) | Epic–Mythic `+1` (Charm fixed `+1`) |
+   | `DummyExpRate` *(legacy key: `DummyMasteryRate`)* | `5` | Training Dummy Hunter EXP gain `+10% / +20% / +30% / +40% / +50%` | `Special (Q)` costs `0` gauge when practicing on owned Training Dummy in 1F Lobby (PVP Off) | Epic–Mythic `+1` (Charm fixed `+1`) |
    | `MythicDropDouble` | `1` | **Charm Exclusive (BM Legendary fixed)**: Doubles `Mythic (Grade 5)` roll probability; exact Mythic probability increase is deducted from `Common (Grade 1)` (`delta = min(w5, w1); w5' = w5 + delta; w1' = w1 - delta`) | Always active at Lv.1 while Charm is equipped | Charm fixed `+1` |
 
 ### 4.2 Four Weapon Archetypes (Monster Hunter: World Action Benchmark)
@@ -213,11 +237,14 @@ The Skill Tree (`WeaponType = All`, shared across all 4 weapons for frictionless
   - `Skill2RangePct` (`+5%/rank`, max `+25%` to `Skill2` hitbox range/width — differentiated from `E` dash distance so multi-hit AoEs never overshoot).
   - `Skill2CooldownReducePct` (`-6%/rank`, max `-30%`).
   - `Skill2DamagePct` (`+10%/rank`, max `+50%` to `Skill2` motion value).
-- **Branch 3 — Hunter Technique & Farming Utility**:
-  - `DodgeCooldownReducePct` (`-6%/rank`, max `-30%`; distinct from equipment `EvadeDistance`).
-  - `PartBreakPct` (`+8%/rank`, max `+40%` boss part-break buildup).
-  - `StunPct` (`+8%/rank`, max `+40%` boss stun buildup).
-  - `MagicFindPct` (`+10%/rank`, max `+50%` equipment drop chance & higher-grade roll bonus).
+- **Branch 3 — Hunter Technique (Tier 4: Lv.15)**:
+  - `DodgeCooldownReducePct` (`-3.5%/rank`, max `-35%`; distinct from equipment `EvadeDistance`).
+  - `PartBreakPct` (`+5%/rank`, max `+50%` boss part-break buildup).
+  - `StunPct` (`+5%/rank`, max `+50%` boss stun buildup).
+- **Branch 4 & 5 — Endgame Hubs (`Tier 6: Lv.50` & `Tier 7: Lv.75`, 7-Hub 18-Node Constellation)**:
+  - **Tier 6 (`Lv.50`)**: `SpecialDamagePct` (`+5%/rank`, max `+50%` to `Special (Q)` motion value), `KnockdownPct` (`+5%/rank`, max `+50%` boss knockdown buildup), `OverdriveDurationPct` (`+5%/rank`, max `+50%` Full-Charge Overdrive duration).
+  - **Tier 7 (`Lv.75`)**: `BossDamagePct` (`+3%/rank`, max `+30%` final damage vs `IsBoss` & `IsElite` targets), `CritDamageAdd` (`+0.03x/rank`, max `+0.30x` on top of base `1.5x -> 1.8x` crit multiplier).
+  - Total ranks across all 18 nodes = `180` vs `99` SP at Lv.99, creating genuine endgame build choices (AoE Farming vs Boss Burst vs Survivability).
 
 ### 4.5 Action Feel Contract (9 Non-Negotiable Mechanics)
 Every player attack and skill implements these deterministic rules (modeled in Pure Luau + bound to NoCapMoCap Keyframe Markers in `docs/ASSET_SPEC.md`):

@@ -65,3 +65,8 @@ BossB7DamageReductionRatio,0.9,number,B7 Bull passive damage reduction ratio whe
 BossB7WeakenDurationSec,10,number,B7 Bull weaken duration in seconds after pillar smash
 BossB13DamageReductionRatio,0.5,number,B13 Polar Bear passive damage reduction ratio when not weakened (0..1)
 BossB13WeakenDurationSec,8,number,B13 Polar Bear weaken duration in seconds after boomerang shatter
+ItemLevelStatSlope,0.075,number,ItemStatLevel continuous-stat slope: 1 + (itemLevel-1) * slope
+MonthlyBoostDurationDays,30,number,Personal Monthly Boost duration in calendar days
+MonthlyBoostExpMult,2,number,Monthly Boost Hunter EXP multiplier
+MonthlyBoostDropMult,2,number,Monthly Boost Elite/Boss equipment and material drop multiplier
+MonthlyBoostPriceRobux,299,number,Monthly Boost DevProduct price in Robux

@@ -78,6 +78,10 @@ export type CombatEquipmentStats = {
 	skill1MoveDistMult: number?,
 	skillPartBreakMult: number?,
 	skillStunMult: number?,
+	specialDamagePct: number?,
+	knockdownPct: number?,
+	overdriveDurationPct: number?,
+	bossDamagePct: number?,
 	focusMaxPerkActive: boolean?,
 	skillHealBonusMult: number?,
 	skillHealMaxPerkActive: boolean?,
@@ -92,6 +96,7 @@ export type HitValidationInput = {
 	masteryPoints: number,
 	targetDefense: number?,
 	targetHasIFrame: boolean?,
+	targetIsBossOrElite: boolean?,
 	now: number,
 	critRoll: number,
 	equipmentStats: CombatEquipmentStats?,
@@ -706,20 +711,15 @@ function CombatSessionDomain.validateAndResolveHit(
 		end
 	end
 
-	local mastery = input.masteryPoints
-	if not isFinite(mastery) or mastery < 0 then
-		mastery = 0
-	end
-	local pct = data.masteryDamagePctPerPoint
-	if not isFinite(pct) or pct < 0 then
-		pct = 0
-	end
-	local masteryMult = 1 + (mastery * pct / 100)
+	-- MasteryMult is permanently removed (1.0x).
 	local baseAttack = stats.baseDamage
-	local idlePowerMultiplier = masteryMult
+	local idlePowerMultiplier = 1
 	local effectiveCriRate = stats.baseCriRate
 	local critMultiplier: number? = nil
 	local stunMult = 1
+	local knockdownMult = 1
+	local overdriveDurationMult = 1
+	local bossDamageMult = 1
 	local partBreakStatMult = 1
 	local gaugeGainMult = config.modifiers.gaugeGainMult
 	local skillMotionMult = 1
@@ -728,7 +728,7 @@ function CombatSessionDomain.validateAndResolveHit(
 	if equipment ~= nil then
 		local totalDamage = finiteNonNeg(equipment.totalDamage, 0)
 		if equipment.useStarterWeaponFloor == true then
-			baseAttack = math.max(totalDamage, stats.baseDamage * masteryMult)
+			baseAttack = math.max(totalDamage, stats.baseDamage)
 		else
 			baseAttack = totalDamage
 		end
@@ -736,6 +736,11 @@ function CombatSessionDomain.validateAndResolveHit(
 		effectiveCriRate = math.clamp(finiteNonNeg(equipment.criRate, 0), 0, 1)
 		critMultiplier = 1.5 + finiteNonNeg(equipment.critDamageAdd, 0)
 		stunMult = finiteNonNeg(equipment.stunMult, 1) * optionalMult(equipment.skillStunMult, 1)
+		knockdownMult = 1 + finiteNonNeg(equipment.knockdownPct, 0)
+		overdriveDurationMult = 1 + finiteNonNeg(equipment.overdriveDurationPct, 0)
+		if input.targetIsBossOrElite == true then
+			bossDamageMult = 1 + finiteNonNeg(equipment.bossDamagePct, 0)
+		end
 		partBreakStatMult = finiteNonNeg(equipment.partBreakMult, 1) * optionalMult(equipment.skillPartBreakMult, 1)
 		gaugeGainMult = finiteNonNeg(equipment.gaugeGainMult, config.modifiers.gaugeGainMult)
 		if moveSlot == "Skill1" then
@@ -744,6 +749,8 @@ function CombatSessionDomain.validateAndResolveHit(
 		elseif moveSlot == "Skill2" then
 			skillMotionMult = optionalMult(equipment.skill2DamageMult, 1)
 			skillCooldownMult = optionalMult(equipment.skill2CooldownMult, 1)
+		elseif moveSlot == "Special" then
+			skillMotionMult = 1 + finiteNonNeg(equipment.specialDamagePct, 0)
 		end
 	end
 	local critRoll = input.critRoll
@@ -756,7 +763,7 @@ function CombatSessionDomain.validateAndResolveHit(
 	local tickScale = if useTicks and hitCount > 1 then hitCount else 1
 	local hit = DamageRules.calculateHit({
 		baseAttack = baseAttack,
-		motionValue = move.motionValue * chargeMult * skillMotionMult / tickScale,
+		motionValue = move.motionValue * chargeMult * skillMotionMult * bossDamageMult / tickScale,
 		idlePowerMultiplier = idlePowerMultiplier,
 		isCritical = isCritical,
 		critMultiplier = critMultiplier,
@@ -808,7 +815,7 @@ function CombatSessionDomain.validateAndResolveHit(
 	local partBreakDamage = 0
 	if not hit.evaded then
 		stunDamage = finiteOutput(move.stunDamage * stunMult / tickScale)
-		knockdownDamage = finiteOutput(move.knockdownDamage / tickScale)
+		knockdownDamage = finiteOutput(move.knockdownDamage * knockdownMult / tickScale)
 		partBreakDamage = finiteOutput(hit.damage * movePartBreak * partBreakStatMult)
 	end
 
@@ -842,7 +849,7 @@ function CombatSessionDomain.validateAndResolveHit(
 	end
 
 	local fullChargeBuffTriggered = false
-	local weaponBuffSec = finiteNonNeg(stats.fullChargeBuffSec, 0)
+	local weaponBuffSec = finiteNonNeg(stats.fullChargeBuffSec, 0) * overdriveDurationMult
 	local weaponBuffMult = stats.fullChargeBuffMult
 	if not isFinite(weaponBuffMult) or weaponBuffMult < 1 then
 		weaponBuffMult = 1

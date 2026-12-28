@@ -179,14 +179,16 @@ ResponsiveUiRules.DUNGEON_HUD = {
 	floorModalHeight = 760,
 }
 
--- Left-middle equipment menu rail and the centered loadout modal.
+-- Left-middle equipment + BM rail (Equipment, Skills, Step-Up EXP, Monthly Boost; Craft hidden) and centered modal.
+-- Anchored at Y=0.42 with height 278 so bottom stays strictly above Y < 0.66 across all aspect ratios.
 ResponsiveUiRules.EQUIPMENT_HUD = {
 	edgeMargin = 24,
-	leftRailWidth = 252,
-	leftRailHeight = 224, -- 3 PopButtons (62px) + 2 gaps (8px) + top/bottom padding (22px)
-	leftRailAnchorY = 0.46,
-	leftButtonHeight = 62,
+	leftRailWidth = 264,
+	leftRailHeight = 278, -- 4 PopButtons (58px) + 3 gaps (8px) + top/bottom padding (22px)
+	leftRailAnchorY = 0.42,
+	leftButtonHeight = 58,
 	leftButtonGap = 8,
+	leftRailMaxButtons = 4,
 	modalWidth = 1240, -- <= 1280 safe box
 	modalHeight = 820, -- <= 860 safe box
 }

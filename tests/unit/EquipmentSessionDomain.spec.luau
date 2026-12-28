@@ -87,132 +87,52 @@ return function(t: any)
 		assert.truthy(valid, "DataConfig.check")
 	end
 
-	t.test("accepts the v5 default and migrates a v1 profile without dropping saved fields", function()
-		assert.equal(DataConfig.default.schemaVersion, 5)
+	t.test("accepts the v6 default profile and clean reset fields", function()
+		assert.equal(DataConfig.default.schemaVersion, 6)
 		assert.equal(DataConfig.default.settings, nil)
 		assert.equal(DataConfig.default.skillPoints, 1)
+		assert.equal(DataConfig.default.highestClearedFloor, 0)
+		assert.equal(DataConfig.default.expPassTier, 0)
+		assert.equal(DataConfig.default.monthlyBoostExpiresAt, 0)
 		assertChecked(DataConfig.default)
-		assert.equal(DataConfig.migrations[1].backwardsCompatible, false)
+		assert.equal(#DataConfig.migrations, 0)
 
 		local legacy = legacyV1Profile()
-		local migrated = DataConfig.migrations[1].migrate(legacy)
-		assert.truthy(migrated ~= legacy)
-		assert.equal(legacy.schemaVersion, 1)
-		assert.equal(legacy.gold, 80)
-		assert.equal(migrated.schemaVersion, 2)
-		assert.equal(migrated.gold, 80)
-		assert.equal(migrated.gems, 2)
-		assert.equal(migrated.hunterLevel, 4)
-		assert.equal(migrated.hunterExp, 10)
-		assert.equal(migrated.unlockedZoneId, 2)
-		assert.equal(migrated.highestBossId, 3)
-		assert.equal(migrated.penLevel, 2)
-		assert.equal(migrated.dummyLevel, 2)
-		assert.equal(migrated.lastActiveUnix, 50)
-		assert.equal(migrated.weaponMastery.Greatsword, 3)
-		assert.equal(migrated.weaponMastery.Staff, 1.5)
-		assert.truthy(migrated.weaponMastery ~= legacy.weaponMastery)
-		assert.equal(migrated.penMonsters[1].uid, "pen-1")
-		assert.equal(migrated.penMonsters[1].gradeId, 2)
-		assert.truthy(migrated.penMonsters ~= legacy.penMonsters)
-		assert.truthy(migrated.penMonsters[1] ~= legacy.penMonsters[1])
-		assert.equal(migrated.skillPoints, 0)
-		assert.equal(migrated.equippedWeaponUid, nil)
-		assert.equal(next(migrated.materials), nil)
-		assert.equal(next(migrated.skillRanks), nil)
-		assert.equal(#migrated.weapons, 0)
-		assert.equal(#migrated.armors, 0)
-		assert.equal(#migrated.accessories, 0)
-		local upgraded = DataConfig.migrations[2].migrate(migrated)
-		assert.equal(DataConfig.migrations[2].backwardsCompatible, false)
-		assert.equal(upgraded.schemaVersion, 3)
-		assert.equal(upgraded.settings, nil)
-		assert.equal(upgraded.gold, 80)
-		assert.equal(migrated.schemaVersion, 2)
-		assert.truthy(upgraded ~= migrated)
-		local upgradedV4 = DataConfig.migrations[3].migrate(upgraded)
-		assert.equal(DataConfig.migrations[3].backwardsCompatible, false)
-		assert.equal(upgraded.schemaVersion, 3)
-		assert.equal(upgradedV4.schemaVersion, 4)
-		assert.equal(upgradedV4.gold, 80)
-		assert.equal(upgradedV4.settings, nil)
-		assert.equal(upgradedV4.carryingCage, nil)
-		assert.equal(#upgradedV4.cageInventory, 0)
-		assert.equal(upgradedV4.penMonsters[1].uid, "pen-1")
-		assert.truthy(upgradedV4 ~= upgraded)
-		assert.truthy(upgradedV4.penMonsters ~= upgraded.penMonsters)
-		assertChecked(DataConfig.migrations[4].migrate(upgradedV4))
-		migrated.penMonsters[1].gradeId = 5
-		assert.equal(legacy.penMonsters[1].gradeId, 2)
+		assert.falsy(DataConfig.check(legacy))
+	end)
 
-		migrated.skillPoints = 3
-		migrated.materials = { ["101"] = 5 }
-		migrated.skillRanks = { ["1"] = 2 }
-		migrated.weapons = {
-			{ uid = "w", templateId = 1001, weaponType = "Greatsword", gradeId = 4 },
+	t.test("allows overflow-safe Boss/Elite equipment drop insertion past 200 cap", function()
+		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		profile.weapons = {}
+		for i = 1, 200 do
+			table.insert(profile.weapons, {
+				uid = "w-" .. tostring(i),
+				templateId = 1001,
+				weaponType = "Greatsword",
+				gradeId = 1,
+				itemLevel = 10,
+			})
+		end
+		local dropped: any = {
+			category = "Weapon",
+			templateId = 1001,
+			gradeId = 4,
+			weapon = {
+				uid = "boss-w-201",
+				templateId = 1001,
+				weaponType = "Greatsword",
+				gradeId = 4,
+				itemLevel = 10,
+			},
 		}
-		migrated.armors = {
-			{ uid = "a", templateId = 2001, slot = "Head", setId = 1, gradeId = 1 },
-		}
-		migrated.accessories = {
-			{ uid = "c", templateId = 3001, slot = "Ring", gradeId = 2, damage = 10, hp = 20, criRate = 0.02 },
-		}
-		migrated.equippedWeaponUid = "w"
-		migrated.equippedArmor = { Head = "a" }
-		migrated.equippedAccessories = { RingL = "c" }
-		local populated = DataConfig.migrations[2].migrate(migrated)
-		assert.equal(populated.schemaVersion, 3)
-		assert.equal(populated.skillPoints, 3)
-		assert.equal(populated.materials["101"], 5)
-		assert.equal(populated.equippedWeaponUid, "w")
-		assert.equal(migrated.schemaVersion, 2)
-		local populatedV4 = DataConfig.migrations[3].migrate(populated)
-		assert.equal(populated.schemaVersion, 3)
-		assert.equal(populatedV4.schemaVersion, 4)
-		assert.equal(populatedV4.skillPoints, 3)
-		assert.equal(populatedV4.materials["101"], 5)
-		assert.equal(populatedV4.equippedWeaponUid, "w")
-		assert.equal(populatedV4.armors[1].uid, "a")
-		assert.equal(populatedV4.accessories[1].criRate, 0.02)
-		assertChecked(DataConfig.migrations[4].migrate(populatedV4))
+		local blocked, reason = EquipmentSessionDomain.grantDroppedEquipment(profile, dropped, 200, false)
+		assert.equal(blocked, false)
+		assert.equal(reason, "EquipmentInventoryFull")
 
-		local again = DataConfig.migrations[1].migrate(migrated)
-		assert.truthy(again ~= migrated)
-		assert.equal(again.schemaVersion, 2)
-		assert.equal(again.gold, 80)
-		assert.equal(again.skillPoints, 3)
-		assert.equal(again.materials["101"], 5)
-		assert.equal(again.skillRanks["1"], 2)
-		assert.equal(again.weapons[1].uid, "w")
-		assert.equal(again.weapons[1].gradeId, 4)
-		assert.equal(again.armors[1].uid, "a")
-		assert.equal(again.accessories[1].criRate, 0.02)
-		assert.equal(again.equippedWeaponUid, "w")
-		assert.equal(again.equippedArmor.Head, "a")
-		assert.equal(again.equippedAccessories.RingL, "c")
-		assert.equal(again.weaponMastery.Staff, 1.5)
-		assert.truthy(again.materials ~= migrated.materials)
-		assert.truthy(again.weapons ~= migrated.weapons)
-		assert.truthy(again.weapons[1] ~= migrated.weapons[1])
-		assert.truthy(again.equippedArmor ~= migrated.equippedArmor)
-		local againV3 = DataConfig.migrations[2].migrate(again)
-		assert.equal(again.schemaVersion, 2)
-		assert.equal(againV3.schemaVersion, 3)
-		assert.equal(againV3.materials["101"], 5)
-		assert.equal(againV3.skillPoints, 3)
-		assert.equal(againV3.equippedWeaponUid, "w")
-		local againV4 = DataConfig.migrations[3].migrate(againV3)
-		assert.equal(againV3.schemaVersion, 3)
-		assert.equal(againV4.schemaVersion, 4)
-		assert.equal(againV4.materials["101"], 5)
-		assert.equal(againV4.skillPoints, 3)
-		assert.equal(againV4.equippedWeaponUid, "w")
-		assertChecked(DataConfig.migrations[4].migrate(againV4))
-		again.materials["101"] = 1
-		assert.equal(migrated.materials["101"], 5)
-		againV3.materials["101"] = 9
-		assert.equal(again.materials["101"], 1)
-		assert.equal(againV4.materials["101"], 5)
+		local allowed, nextProfile = EquipmentSessionDomain.grantDroppedEquipment(profile, dropped, 200, true)
+		assert.equal(allowed, true)
+		assert.equal(#(nextProfile :: any).weapons, 201)
+		assertChecked(nextProfile)
 	end)
 
 	t.test("rejects non-string material keys, bad counts, invalid slots, and out-of-range grades", function()
@@ -292,6 +212,7 @@ return function(t: any)
 		profile.armors = {
 			{ uid = "a-1", templateId = 2001, slot = "Head", setId = 1, gradeId = 1 },
 		}
+		profile.highestClearedFloor = 12
 		profile.accessories = {
 			{ uid = "c-1", templateId = 3001, slot = "Ring", gradeId = 1, damage = 10, hp = 20, criRate = 0.02 },
 		}
@@ -339,7 +260,8 @@ return function(t: any)
 		assert.equal(afterHit.equippedWeaponUid, "w-1")
 		assert.equal(afterHit.equippedArmor.Head, "a-1")
 		assert.equal(afterHit.equippedAccessories.RingL, "c-1")
-		assert.truthy(afterHit.weaponMastery.Hammer > 0)
+		assert.truthy(afterHit.hunterExp > profile.hunterExp)
+		assert.equal(afterHit.weaponMastery.Hammer, 0)
 		assert.equal(profile.weaponMastery.Hammer, 0)
 		assert.equal(profile.materials["101"], 6)
 		assertChecked(afterHit)
@@ -373,7 +295,8 @@ return function(t: any)
 		assert.equal(added.materials["101"], 5)
 		assertChecked(capped)
 
-		local leveled, levelsGained, pointsGained = EquipmentSessionDomain.grantHunterExp(profile, data, 100)
+		local leveled, levelsGained, pointsGained =
+			EquipmentSessionDomain.grantHunterExp(profile, data, data.hunterLevelsByLevel[1].requiredExp)
 		assert.equal(data.hunterLevelsByLevel[2].skillPointsReward, 1)
 		assert.equal(levelsGained, 1)
 		assert.equal(pointsGained, 1)
@@ -596,6 +519,7 @@ return function(t: any)
 			{ uid = "ash-legs", templateId = 2107, slot = "Legs", setId = 2, gradeId = 1 },
 			{ uid = "ash-feet", templateId = 2108, slot = "Feet", setId = 2, gradeId = 1 },
 		}
+		profile.highestClearedFloor = 12
 		profile.accessories = {
 			{ uid = "ring-1", templateId = 3001, slot = "Ring", gradeId = 1, damage = 10, hp = 20, criRate = 0.01 },
 			{ uid = "ring-2", templateId = 3002, slot = "Ring", gradeId = 1, damage = 8, hp = 12, criRate = 0.01 },
@@ -760,7 +684,7 @@ return function(t: any)
 		mastered.weaponMastery.Greatsword = 10
 		local starterAttack = DataConfig.STARTER_WEAPON_BASE_ATK
 		local masteryStats = EquipmentSessionDomain.resolveCombatStats(mastered, data, "Greatsword", 1)
-		assert.near(masteryStats.totalStats.damage, (15 + starterAttack) * 1.1, 1e-6)
+		assert.near(masteryStats.totalStats.damage, 15 + starterAttack, 1e-6)
 		local otherWeapon = EquipmentSessionDomain.resolveCombatStats(mastered, data, "Hammer", 1)
 		assert.near(otherWeapon.totalStats.damage, 15 + starterAttack, 1e-6)
 
@@ -920,7 +844,7 @@ return function(t: any)
 		local accessoryRef = profile.equippedAccessories
 
 		EquipmentSessionDomain.addMaterials(profile, { { itemId = 101, count = 1 } })
-		EquipmentSessionDomain.grantHunterExp(profile, data, 100)
+		EquipmentSessionDomain.grantHunterExp(profile, data, data.hunterLevelsByLevel[1].requiredExp)
 		EquipmentSessionDomain.craftWeapon(profile, data, 1001, "crafted", scriptedRng(0))
 		EquipmentSessionDomain.craftWeapon(profile, data, 1001, "", scriptedRng(0))
 		EquipmentSessionDomain.craftArmor(profile, data, 2001, "crafted-armor", scriptedRng(0))
@@ -1110,6 +1034,7 @@ return function(t: any)
 			{ uid = "legs", templateId = 2007, slot = "Legs", setId = 1, gradeId = 2 },
 			{ uid = "feet", templateId = 2008, slot = "Feet", setId = 1, gradeId = 2 },
 		}
+		profile.highestClearedFloor = 12
 		profile.accessories = {
 			{ uid = "ring-common", templateId = 3001, slot = "Ring", gradeId = 1, damage = 4, hp = 0, criRate = 0 },
 			{ uid = "ring-epic", templateId = 3001, slot = "Ring", gradeId = 4, damage = 12, hp = 0, criRate = 0 },
@@ -1128,6 +1053,7 @@ return function(t: any)
 				},
 			},
 		}
+		profile.highestClearedFloor = 12
 		profile.equippedAccessories = { RingR = "ring-mythic" }
 		assertChecked(profile)
 
@@ -1172,5 +1098,56 @@ return function(t: any)
 		local openOk, openProfile = EquipmentSessionDomain.autoEquipBest(bare, data, nil)
 		assert.equal(openOk, true)
 		assert.equal((openProfile :: any).equippedWeaponUid, "hammer-best")
+	end)
+
+	t.test("rejects equipping armor or accessories into a locked slot", function()
+		local profile = freshProfile()
+		profile.highestClearedFloor = 0
+		profile.armors = {
+			{
+				uid = "head-1",
+				templateId = 2101,
+				slot = "Head",
+				setId = 1,
+				gradeId = 1,
+			},
+			{
+				uid = "torso-1",
+				templateId = 2103,
+				slot = "Torso",
+				setId = 1,
+				gradeId = 1,
+			},
+		}
+		profile.accessories = {
+			{
+				uid = "ring-1",
+				templateId = 3001,
+				slot = "Ring",
+				gradeId = 1,
+				damage = 1,
+				hp = 1,
+				criRate = 0,
+			},
+			{
+				uid = "charm-1",
+				templateId = 3002,
+				slot = "Charm",
+				gradeId = 1,
+				damage = 1,
+				hp = 1,
+				criRate = 0,
+			},
+		}
+		local headOk = EquipmentSessionDomain.equipArmor(profile, "Head", "head-1")
+		assert.equal(headOk, true)
+		local torsoOk, torsoReason = EquipmentSessionDomain.equipArmor(profile, "Torso", "torso-1")
+		assert.equal(torsoOk, false)
+		assert.equal(torsoReason, "SlotLocked")
+		local ringOk, ringReason = EquipmentSessionDomain.equipAccessory(profile, "RingL", "ring-1")
+		assert.equal(ringOk, false)
+		assert.equal(ringReason, "SlotLocked")
+		local charmOk = EquipmentSessionDomain.equipAccessory(profile, "Charm", "charm-1")
+		assert.equal(charmOk, true)
 	end)
 end

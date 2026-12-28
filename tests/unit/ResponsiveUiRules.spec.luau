@@ -133,7 +133,7 @@ return function(t: any)
 		assert.equal(ResponsiveUiRules.COMBAT_HUD.pcBarHeight, 144)
 		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchBarWidth, 540)
 		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchBarHeight, 132)
-		assert.equal(ResponsiveUiRules.EQUIPMENT_HUD.leftRailWidth, 252)
+		assert.equal(ResponsiveUiRules.EQUIPMENT_HUD.leftRailWidth, 264)
 		assert.truthy(ResponsiveUiRules.COMBAT_HUD.pcBarWidth <= 664)
 		assert.truthy(ResponsiveUiRules.COMBAT_HUD.pcBarHeight <= 146)
 		assert.truthy(ResponsiveUiRules.COMBAT_HUD.touchBarWidth <= 540)
@@ -1117,5 +1117,43 @@ return function(t: any)
 		local custom = ResponsiveUiRules.computeBehindCameraPose(0, 0, 0, 0, -1, 0 / 0, math.huge)
 		assert.near(custom.eyeZ, 14, 1e-6)
 		assert.near(custom.eyeY, 8.5, 1e-6)
+	end)
+
+	t.test("keeps 4-button Left-Rail BM menu inside Y < 0.66 and non-overlapping across all devices", function()
+		local devices = {
+			{ name = "PhoneSE", w = 667, h = 375 },
+			{ name = "Phone14", w = 844, h = 390 },
+			{ name = "PhonePixel", w = 915, h = 412 },
+			{ name = "Tablet", w = 1024, h = 768 },
+			{ name = "Windowed800", w = 800, h = 600 },
+			{ name = "WindowedSquare", w = 700, h = 700 },
+			{ name = "Desktop1080", w = 1920, h = 1080 },
+			{ name = "Desktop1440", w = 2560, h = 1440 },
+			{ name = "Desktop4K", w = 3840, h = 2160 },
+		}
+		for _, dev in ipairs(devices) do
+			local metrics = ResponsiveUiRules.computeCanvas(dev.w, dev.h)
+			local equip = ResponsiveUiRules.computeEquipmentHudLayout(metrics)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(metrics)
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(metrics)
+			local rail = equip.leftMenuRail
+			assert.truthy(
+				ResponsiveUiRules.rectInsideCanvas(rail, metrics.virtualWidth, metrics.virtualHeight),
+				dev.name .. " rail inside canvas"
+			)
+			assert.truthy((rail.y + rail.h) / metrics.virtualHeight < 0.66, dev.name .. " rail bottom above Y < 0.66")
+			assert.falsy(
+				ResponsiveUiRules.rectsOverlap(rail, lobby.bottomLeftStats),
+				dev.name .. " rail vs bottomLeftStats"
+			)
+			assert.falsy(
+				ResponsiveUiRules.rectsOverlap(rail, dungeon.topLeftAction),
+				dev.name .. " rail vs topLeftAction"
+			)
+			assert.falsy(
+				ResponsiveUiRules.rectsOverlap(rail, lobby.mobileJumpZone),
+				dev.name .. " rail vs mobileJumpZone"
+			)
+		end
 	end)
 end

@@ -116,6 +116,7 @@ type BoardUi = {
 	root: Frame,
 	boardCard: ImageLabel,
 	board: ImageLabel,
+	constellationScroll: ScrollingFrame,
 	constellation: Frame,
 	usedPill: PillRefs,
 	pendingPill: PillRefs,
@@ -186,6 +187,11 @@ local STAT_KEYS: { [string]: string } = {
 	PartBreakPct = LocalizationKeys.SkillStat_PartBreakPct,
 	StunPct = LocalizationKeys.SkillStat_StunPct,
 	MagicFindPct = LocalizationKeys.SkillStat_MagicFindPct,
+	SpecialDamagePct = LocalizationKeys.SkillStat_SpecialDamagePct,
+	KnockdownPct = LocalizationKeys.SkillStat_KnockdownPct,
+	OverdriveDurationPct = LocalizationKeys.SkillStat_OverdriveDurationPct,
+	BossDamagePct = LocalizationKeys.SkillStat_BossDamagePct,
+	CritDamageAdd = LocalizationKeys.SkillStat_CritDamageAdd,
 }
 
 local COLOR = {
@@ -1114,6 +1120,21 @@ local function buildUi(parent: Instance, nodeList: { any }, hooks: Hooks): Board
 	board.ZIndex = 1
 	makeArcaneRings(board)
 
+	local constellationScroll = Instance.new("ScrollingFrame")
+	constellationScroll.Name = "ConstellationScroll"
+	constellationScroll.BackgroundTransparency = 1
+	constellationScroll.BorderSizePixel = 0
+	constellationScroll.Size = UDim2.fromScale(1, 1)
+	constellationScroll.CanvasSize = UDim2.fromScale(1, 1)
+	constellationScroll.ScrollingDirection = Enum.ScrollingDirection.X
+	constellationScroll.ScrollBarThickness = SkillTreeUiRules.SCROLL_BAR_THICKNESS
+	constellationScroll.ScrollBarImageTransparency = 1
+	constellationScroll.ElasticBehavior = Enum.ElasticBehavior.Never
+	constellationScroll.ClipsDescendants = true
+	constellationScroll.Active = true
+	constellationScroll.ZIndex = 2
+	constellationScroll.Parent = board
+
 	local constellation = Instance.new("Frame")
 	constellation.Name = "Constellation"
 	constellation.BackgroundTransparency = 1
@@ -1121,7 +1142,7 @@ local function buildUi(parent: Instance, nodeList: { any }, hooks: Hooks): Board
 	constellation.Size = UDim2.fromScale(1, 1)
 	constellation.Active = false
 	constellation.ZIndex = 2
-	constellation.Parent = board
+	constellation.Parent = constellationScroll
 
 	local catcher = Instance.new("TextButton")
 	catcher.Name = "BoardCatcher"
@@ -1300,6 +1321,7 @@ local function buildUi(parent: Instance, nodeList: { any }, hooks: Hooks): Board
 		root = root,
 		boardCard = boardCard,
 		board = board,
+		constellationScroll = constellationScroll,
 		constellation = constellation,
 		usedPill = usedPill,
 		pendingPill = pendingPill,
@@ -1449,6 +1471,9 @@ function SkillTreeView.create(parent: GuiObject, catalog: any, callbacks: Callba
 
 	local function ensureGeometry(hunterLevel: number, draftRanks: { [number]: number })
 		local hubs, segments = SkillTreeUiRules.buildConstellation(nodesById, hunterLevel, draftRanks, isMobile)
+		local canvasScale = SkillTreeUiRules.computeBoardCanvasScale(#hubs, isMobile)
+		ui.constellationScroll.CanvasSize = UDim2.fromScale(canvasScale, 1)
+		ui.constellation.Size = UDim2.fromScale(1, 1)
 		if #ui.hubs ~= #hubs then
 			for _, hub in ui.hubs do
 				hub.root:Destroy()

@@ -7,30 +7,8 @@ local function freshProfile(): any
 	return IdleSessionDomain.cloneProfile(DataConfig.default)
 end
 
-local function v4Profile(): any
-	local profile = freshProfile()
-	profile.schemaVersion = 4
-	profile.armors = {
-		{ uid = "a-head", templateId = 2001, slot = "Head", setId = 1, gradeId = 1 },
-		{ uid = "a-upper", templateId = 2105, slot = "UpperArm", setId = 2, gradeId = 2 },
-		{ uid = "a-lower", templateId = 2106, slot = "LowerArm", setId = 2, gradeId = 3 },
-	}
-	profile.accessories = {
-		{ uid = "ear-l", templateId = 3003, slot = "Earring", gradeId = 1, damage = 6, hp = 30, criRate = 0.01 },
-		{ uid = "ear-r", templateId = 3004, slot = "Earring", gradeId = 2, damage = 0, hp = 0, criRate = 0 },
-		{ uid = "ring-1", templateId = 3001, slot = "Ring", gradeId = 1, damage = 10, hp = 0, criRate = 0 },
-	}
-	profile.equippedArmor = { Head = "a-head", UpperArm = "a-upper", LowerArm = "a-lower" }
-	profile.equippedAccessories = { RingL = "ring-1", EarringL = "ear-l", EarringR = "ear-r" }
-	return profile
-end
-
 return function(t: any)
 	local assert = t.assert
-
-	local function migrateV4(profile: any): any
-		return DataConfig.migrations[4].migrate(profile)
-	end
 
 	local function validWith(mutate: (any) -> ()): boolean
 		local profile = freshProfile()
@@ -42,99 +20,106 @@ return function(t: any)
 		return valid == true
 	end
 
-	t.test("defaults to schema v5 and registers a non-backwards-compatible v4 migration", function()
-		assert.equal(DataConfig.default.schemaVersion, 5)
+	t.test("defaults to clean schema v6 dev reset namespace and fields", function()
+		assert.equal(DataConfig.SCHEMA_VERSION, 6)
+		assert.equal(DataConfig.storeName, "WildHunter_Dev_v6")
+		assert.equal(DataConfig.default.schemaVersion, 6)
+		assert.equal(DataConfig.default.highestClearedFloor, 0)
+		assert.equal(DataConfig.default.expPassTier, 0)
+		assert.equal(DataConfig.default.monthlyBoostExpiresAt, 0)
+		assert.deepEqual(DataConfig.default.processedReceipts, {})
+		assert.equal(#DataConfig.migrations, 0)
 		assert.truthy(DataConfig.check(DataConfig.default))
-		assert.equal(DataConfig.migrations[4].backwardsCompatible, false)
 
 		local stale = freshProfile()
-		stale.schemaVersion = 4
+		stale.schemaVersion = 5
 		assert.falsy(DataConfig.check(stale))
 	end)
 
-	t.test("remaps v4 armor slots and accessory equip slots without losing items", function()
-		local legacy = v4Profile()
-		local migrated = migrateV4(legacy)
+	t.test("validates BigNum hunterExp up to 1e250 and rejects non-finite or over-cap values", function()
+		local highExp = freshProfile()
+		highExp.hunterExp = 1e250
+		assert.truthy(DataConfig.check(highExp))
 
-		assert.truthy(migrated ~= legacy)
-		assert.equal(legacy.schemaVersion, 4)
-		assert.equal(legacy.armors[2].slot, "UpperArm")
-		assert.equal(legacy.equippedArmor.UpperArm, "a-upper")
-		assert.equal(migrated.schemaVersion, 5)
+		local fractional = freshProfile()
+		fractional.hunterExp = 123456.75
+		assert.truthy(DataConfig.check(fractional))
 
-		assert.equal(migrated.armors[1].slot, "Head")
-		assert.equal(migrated.armors[2].slot, "Belt")
-		assert.equal(migrated.armors[3].slot, "Bracers")
-		assert.equal(migrated.equippedArmor.Head, "a-head")
-		assert.equal(migrated.equippedArmor.Belt, "a-upper")
-		assert.equal(migrated.equippedArmor.Bracers, "a-lower")
-		assert.equal(migrated.equippedArmor.UpperArm, nil)
-		assert.equal(migrated.equippedArmor.LowerArm, nil)
+		local overCap = freshProfile()
+		overCap.hunterExp = 1e251
+		assert.falsy(DataConfig.check(overCap))
 
-		assert.equal(migrated.equippedAccessories.RingL, "ring-1")
-		assert.equal(migrated.equippedAccessories.Earring, "ear-l")
-		assert.equal(migrated.equippedAccessories.EarringL, nil)
-		assert.equal(migrated.equippedAccessories.EarringR, nil)
-		-- EarringR is only unequipped; the item itself stays owned.
-		assert.equal(#migrated.accessories, 3)
-		assert.equal(migrated.accessories[2].uid, "ear-r")
-		assert.truthy(DataConfig.check(migrated))
+		local neg = freshProfile()
+		neg.hunterExp = -1
+		assert.falsy(DataConfig.check(neg))
+
+		local nanExp = freshProfile()
+		nanExp.hunterExp = 0 / 0
+		assert.falsy(DataConfig.check(nanExp))
 	end)
 
-	t.test("hydrates legacy accessory stats into affixes and skips all-zero accessories", function()
-		local migrated = migrateV4(v4Profile())
+	t.test(
+		"validates highestClearedFloor, expPassTier, monthlyBoostExpiresAt, processedReceipts, and itemLevel",
+		function()
+			local profile = freshProfile()
+			profile.highestClearedFloor = 15
+			profile.expPassTier = 5
+			profile.monthlyBoostExpiresAt = 1800000000
+			profile.processedReceipts = { ["receipt-001"] = 1799999000 }
+			profile.weapons = {
+				{ uid = "w-1", templateId = 1001, weaponType = "Greatsword", gradeId = 5, itemLevel = 99 },
+			}
+			profile.armors = {
+				{ uid = "a-1", templateId = 2001, slot = "Head", setId = 1, gradeId = 3, itemLevel = 45 },
+			}
+			profile.accessories = {
+				{ uid = "acc-1", templateId = 3001, slot = "Ring", gradeId = 4, itemLevel = 1 },
+			}
+			assert.truthy(DataConfig.check(profile))
 
-		assert.deepEqual(migrated.accessories[1].affixes, {
-			{ statKey = "AttackPower", value = 6 },
-			{ statKey = "MaxHP", value = 30 },
-			{ statKey = "CritRate", value = 0.01 },
-		})
-		assert.equal(migrated.accessories[2].affixes, nil)
-		assert.deepEqual(migrated.accessories[3].affixes, { { statKey = "AttackPower", value = 10 } })
-		-- Legacy mirrored fields remain for old readers.
-		assert.equal(migrated.accessories[1].damage, 6)
-		assert.equal(migrated.accessories[1].hp, 30)
-		assert.truthy(DataConfig.check(migrated))
-	end)
+			local badFloor = freshProfile()
+			badFloor.highestClearedFloor = 16
+			assert.falsy(DataConfig.check(badFloor))
+			badFloor.highestClearedFloor = -1
+			assert.falsy(DataConfig.check(badFloor))
+			badFloor.highestClearedFloor = 2.5
+			assert.falsy(DataConfig.check(badFloor))
+
+			local badTier = freshProfile()
+			badTier.expPassTier = 6
+			assert.falsy(DataConfig.check(badTier))
+			badTier.expPassTier = -1
+			assert.falsy(DataConfig.check(badTier))
+
+			local badBoost = freshProfile()
+			badBoost.monthlyBoostExpiresAt = -10
+			assert.falsy(DataConfig.check(badBoost))
+			badBoost.monthlyBoostExpiresAt = 0 / 0
+			assert.falsy(DataConfig.check(badBoost))
+
+			local badReceipts = freshProfile()
+			badReceipts.processedReceipts = { [""] = 100 }
+			assert.falsy(DataConfig.check(badReceipts))
+			badReceipts.processedReceipts = { ["r-1"] = -5 }
+			assert.falsy(DataConfig.check(badReceipts))
+			badReceipts.processedReceipts = "invalid"
+			assert.falsy(DataConfig.check(badReceipts))
+
+			assert.falsy(validWith(function(weapon)
+				weapon.itemLevel = 0
+			end))
+			assert.falsy(validWith(function(weapon)
+				weapon.itemLevel = 100
+			end))
+			assert.falsy(validWith(function(weapon)
+				weapon.itemLevel = 12.5
+			end))
+		end
+	)
 
 	t.test("starts a new hunter with one skill point", function()
 		assert.equal(DataConfig.default.skillPoints, 1)
 		assert.equal(DataConfig.check(DataConfig.default), true)
-	end)
-
-	t.test("migrates v1 through v5 and is idempotent on already-migrated data", function()
-		local legacy: any = freshProfile()
-		legacy.schemaVersion = 1
-		legacy.skillPoints = nil
-		legacy.materials = nil
-		legacy.weapons = nil
-		legacy.armors = nil
-		legacy.accessories = nil
-		legacy.skillRanks = nil
-		legacy.equippedWeaponUid = nil
-		legacy.equippedArmor = nil
-		legacy.equippedAccessories = nil
-		legacy.carryingCage = nil
-		legacy.cageInventory = nil
-		legacy.gold = 80
-
-		local migrated = migrateV4(DataConfig.migrations[1].migrate(legacy))
-		assert.equal(migrated.schemaVersion, 5)
-		assert.equal(migrated.gold, 80)
-		assert.truthy(DataConfig.check(migrated))
-
-		local again = migrateV4(migrated)
-		assert.equal(again.schemaVersion, 5)
-		assert.equal(again.gold, 80)
-		assert.truthy(DataConfig.check(again))
-
-		local populated = migrateV4(v4Profile())
-		local twice = migrateV4(populated)
-		assert.deepEqual(twice.armors, populated.armors)
-		assert.deepEqual(twice.accessories, populated.accessories)
-		assert.deepEqual(twice.equippedArmor, populated.equippedArmor)
-		assert.deepEqual(twice.equippedAccessories, populated.equippedAccessories)
-		assert.truthy(DataConfig.check(twice))
 	end)
 
 	t.test("accepts new armor slots, Charm accessories, and rolled affixes", function()
@@ -145,6 +130,7 @@ return function(t: any)
 				templateId = 1001,
 				weaponType = "Greatsword",
 				gradeId = 5,
+				itemLevel = 25,
 				affixes = {
 					{ statKey = "AttackPower", value = 194, isFixed = true },
 					{ statKey = "CritRate", value = 0.05, isFixed = false },
@@ -153,8 +139,8 @@ return function(t: any)
 			},
 		}
 		profile.armors = {
-			{ uid = "belt-1", templateId = 2105, slot = "Belt", setId = 2, gradeId = 1 },
-			{ uid = "bracers-1", templateId = 2106, slot = "Bracers", setId = 2, gradeId = 1 },
+			{ uid = "belt-1", templateId = 2105, slot = "Belt", setId = 2, gradeId = 1, itemLevel = 12 },
+			{ uid = "bracers-1", templateId = 2106, slot = "Bracers", setId = 2, gradeId = 1, itemLevel = 12 },
 		}
 		profile.accessories = {
 			{
@@ -162,6 +148,7 @@ return function(t: any)
 				templateId = 3007,
 				slot = "Charm",
 				gradeId = 2,
+				itemLevel = 10,
 				affixes = { { statKey = "DummyMasteryRate", value = 1, isFixed = false } },
 			},
 		}
@@ -223,7 +210,7 @@ return function(t: any)
 		end))
 	end)
 
-	t.test("accepts cage slotIndex 1 through 8 and legacy nil, and rejects invalid slots", function()
+	t.test("accepts cage slotIndex 1 through 8 and nil, and rejects invalid slots", function()
 		local function withSlot(slotIndex: any, omit: boolean?): any
 			local profile = freshProfile()
 			local egg: any = {
@@ -248,17 +235,6 @@ return function(t: any)
 		assert.falsy(DataConfig.check(withSlot(9)))
 		assert.falsy(DataConfig.check(withSlot(1.5)))
 		assert.falsy(DataConfig.check(withSlot(0 / 0)))
-
-		local legacy = freshProfile()
-		legacy.schemaVersion = 1
-		legacy.penEggs = {
-			{ uid = "egg-keep", eggId = 501, placedAt = 3, hatchReadyAt = 9, slotIndex = 6 },
-		}
-		local migrated = DataConfig.migrations[4].migrate(DataConfig.migrations[1].migrate(legacy))
-		assert.equal(migrated.penEggs[1].uid, "egg-keep")
-		assert.equal(migrated.penEggs[1].slotIndex, 6)
-		assert.equal(legacy.penEggs[1].slotIndex, 6)
-		assert.truthy(DataConfig.check(migrated))
 	end)
 
 	t.test("equips the starter greatsword by default and only fills an empty profile", function()
@@ -271,6 +247,7 @@ return function(t: any)
 		assert.equal(DataConfig.default.weapons[1].templateId, 1000)
 		assert.equal(DataConfig.default.weapons[1].weaponType, "Greatsword")
 		assert.equal(DataConfig.default.weapons[1].gradeId, 1)
+		assert.equal(DataConfig.default.weapons[1].itemLevel, 1)
 		assert.equal(DataConfig.default.weapons[1].locked, false)
 		assert.deepEqual(DataConfig.default.weapons[1].affixes, {
 			{ statKey = "AttackPower", value = 18, isFixed = true },
@@ -307,8 +284,8 @@ return function(t: any)
 		assert.equal(#dangling.weapons, 0)
 	end)
 
-	t.test("tutorialCompleted stays optional on schema v5 and tracks who still needs the arena", function()
-		assert.equal(DataConfig.default.schemaVersion, 5)
+	t.test("tutorialCompleted stays optional on schema v6 and tracks who still needs the arena", function()
+		assert.equal(DataConfig.default.schemaVersion, 6)
 		assert.equal(DataConfig.default.tutorialCompleted, false)
 		assert.equal(DataConfig.isTutorialCompleted(DataConfig.default), false)
 		assert.truthy(DataConfig.check(DataConfig.default))
@@ -346,12 +323,5 @@ return function(t: any)
 			rejected.tutorialCompleted = invalid
 			assert.falsy(DataConfig.check(rejected))
 		end
-
-		local legacy = freshProfile()
-		legacy.schemaVersion = 1
-		legacy.tutorialCompleted = nil
-		local migrated = migrateV4(DataConfig.migrations[1].migrate(legacy))
-		assert.equal(migrated.schemaVersion, 5)
-		assert.truthy(DataConfig.check(migrated))
 	end)
 end

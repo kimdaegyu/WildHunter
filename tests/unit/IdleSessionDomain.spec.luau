@@ -291,8 +291,9 @@ return function(t: any)
 		local hitOk, afterHit, mastery = IdleSessionDomain.hitDummy(upgradedPen, config, "Greatsword")
 		assert.truthy(hitOk)
 		assertUntouched(upgradedPen, hitBefore)
-		assert.equal(mastery, config.mastery.dummyLevels[1].masteryPerHit)
-		assert.equal(afterHit.weaponMastery.Greatsword, mastery)
+		assert.equal(mastery, config.dummyExpPerHitByLevel[1])
+		assert.equal(afterHit.hunterExp, upgradedPen.hunterExp + mastery)
+		assert.equal(afterHit.weaponMastery.Greatsword, upgradedPen.weaponMastery.Greatsword)
 		assert.equal(afterHit.weaponMastery.Staff, 0)
 		assert.equal(afterHit.gold, upgradedPen.gold)
 		assertValid(afterHit)
@@ -318,7 +319,7 @@ return function(t: any)
 		assert.equal(#snapshot.deployedMonsters, slots)
 		assert.equal(snapshot.pvpEnabled, true)
 		assert.equal(snapshot.activeWeaponType, "Greatsword")
-		assert.equal(snapshot.masteryByWeapon.Greatsword, mastery)
+		assert.equal(snapshot.masteryByWeapon.Greatsword, 0)
 		assertValid(upgradedDummy)
 
 		local maxPen = 0
@@ -545,16 +546,17 @@ return function(t: any)
 		assert.near(tickEarned, monsterGps * 1.5 * 10, math.max(1e-4, math.abs(monsterGps * 15) * 1e-9))
 		assert.equal(ticked.lastActiveUnix, returnedAt + 10)
 
-		local baseHit = config.mastery.dummyLevels[profile.dummyLevel].masteryPerHit
+		local baseHit = config.dummyExpPerHitByLevel[profile.dummyLevel]
 		local hitOk, afterHit, mastery = IdleSessionDomain.hitDummy(nextProfile, config, "Greatsword", bonuses)
 		assert.truthy(hitOk)
 		assert.near(mastery, baseHit * 1.5, 1e-6)
-		assert.near(afterHit.weaponMastery.Greatsword, baseHit * 1.5, 1e-6)
+		assert.near(afterHit.hunterExp, nextProfile.hunterExp + baseHit * 1.5, 1e-6)
+		assert.equal(afterHit.weaponMastery.Greatsword, nextProfile.weaponMastery.Greatsword)
 
 		local masterySnap =
 			IdleSessionDomain.buildSnapshot(afterHit, config, returnedAt, false, "Greatsword", nil, bonuses)
 		local basePerSec = DummyAutoTrainRules.computeMasteryPerSec(
-			baseHit,
+			config.mastery.dummyLevels[profile.dummyLevel].masteryPerHit,
 			DummyAutoTrainRules.resolveMasteryTickSec(config.dummyAuto)
 		)
 		assert.near(masterySnap.dummyMasteryPerSec, basePerSec * 1.5, 1e-6)
@@ -639,7 +641,7 @@ return function(t: any)
 	end)
 
 	t.test("rolls cage grade once and keeps it through carry, bag, pen, and hatch", function()
-		assert.equal(DataConfig.default.schemaVersion, 5)
+		assert.equal(DataConfig.default.schemaVersion, 6)
 		assert.equal(
 			IdleSessionDomain.rollCageGrade(501, config, function()
 				return 0
@@ -697,7 +699,7 @@ return function(t: any)
 		assert.equal(directOk, true)
 		local direct = directOrReason :: DataConfig.PlayerProfile
 		assert.equal(direct.penEggs[1].rolledGradeId, 4)
-		assert.equal(direct.schemaVersion, 5)
+		assert.equal(direct.schemaVersion, 6)
 		local directHatchOk, _, directMonster = IdleSessionDomain.hatchEgg(
 			direct,
 			config,
@@ -778,5 +780,30 @@ return function(t: any)
 		assert.equal(checked(6), false)
 		assert.equal(checked(1.5), false)
 		assert.equal(checked(0 / 0), false)
+	end)
+
+	t.test("loads DummyExpPerHit and DummyPrefabName and awards Hunter EXP without offline dummy EXP", function()
+		local tables = loadTables()
+		local config = IdleSessionDomain.buildConfig(tables)
+		assert.equal(config.dummyExpPerHitByLevel[1], 10)
+		assert.equal(config.dummyPrefabByLevel[1], "Dummy_Lv1")
+		assert.equal(config.dummyPrefabByLevel[21], "Dummy_Lv11")
+		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		local beforeExp = profile.hunterExp
+		local hitOk, afterHit, gained = IdleSessionDomain.hitDummy(profile, config, "Greatsword", {
+			dummyExpBonusMult = 2,
+			expPassMult = 1.5,
+			monthlyBoostMult = 2,
+		})
+		assert.truthy(hitOk)
+		assert.near(gained, 10 * 2 * 1.5 * 2, 1e-6)
+		assert.near(afterHit.hunterExp, beforeExp + gained, 1e-6)
+		assert.equal(afterHit.weaponMastery.Greatsword, 0)
+
+		local offlineProfile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		offlineProfile.lastActiveUnix = 0
+		local returned, earned = IdleSessionDomain.onJoin(offlineProfile, config, 3600)
+		assert.equal(returned.hunterExp, offlineProfile.hunterExp)
+		assert.truthy(earned >= 0)
 	end)
 end

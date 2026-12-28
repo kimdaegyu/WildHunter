@@ -16,7 +16,6 @@ local LegoTerrainRules = require(ReplicatedStorage.Shared.Rules.LegoTerrainRules
 local LobbyLayoutRules = require(ReplicatedStorage.Shared.Rules.LobbyLayoutRules)
 local PenWorkoutRules = require(ReplicatedStorage.Shared.Rules.PenWorkoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
-local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
 local PrefabRegistry = require(script.Parent.Parent.Core.PrefabRegistry)
 local TerrainFloorProbe = require(script.Parent.Parent.Core.TerrainFloorProbe)
@@ -1381,6 +1380,57 @@ local function resolvePenSlots(penLevel: number, penSlots: number?): number
 	return lookupPenSlots(penLevel)
 end
 
+local function resolveAvailablePenPrefab(penLevel: number, explicitPrefabName: string?): (string, number)
+	local available: { [string]: boolean } = {}
+	local anyAvailable = false
+	for tier = 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER do
+		local candidate = "PenFence_Lv" .. tostring(tier)
+		if PrefabRegistry.has(candidate) then
+			available[candidate] = true
+			anyAvailable = true
+		end
+	end
+	if type(explicitPrefabName) == "string" and explicitPrefabName ~= "" and PrefabRegistry.has(explicitPrefabName) then
+		available[explicitPrefabName] = true
+		anyAvailable = true
+	end
+	local visual = PenWorldRules.resolvePenTier(penLevel, explicitPrefabName)
+	if not anyAvailable then
+		return visual.prefabName, visual.tier
+	end
+	local resolvedName = PenWorldRules.resolvePenTierWithFallback(penLevel, explicitPrefabName, available)
+	local suffix = string.match(resolvedName, "_Lv(%d+)$")
+	local resolvedTier = if suffix ~= nil
+		then math.clamp(tonumber(suffix) or visual.tier, 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER)
+		else visual.tier
+	return resolvedName, resolvedTier
+end
+
+local function resolveAvailableDummyPrefab(dummyLevel: number): string
+	local visualTier = math.clamp(math.ceil(math.max(1, dummyLevel) / 2), 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER)
+	local directCandidates = {
+		"Dummy_Lv" .. tostring(visualTier),
+		"TrainingDummy_Lv" .. tostring(visualTier),
+	}
+	for _, candidate in directCandidates do
+		if PrefabRegistry.has(candidate) then
+			return candidate
+		end
+	end
+	-- Fallback down from visualTier (e.g. 11..15 -> 10) across both Dummy_LvN and TrainingDummy_LvN naming.
+	for fallbackTier = math.min(visualTier, PenWorldRules.MAX_AUTHORED_VISUAL_TIER), 1, -1 do
+		local dummyName = "Dummy_Lv" .. tostring(fallbackTier)
+		if PrefabRegistry.has(dummyName) then
+			return dummyName
+		end
+		local legacyName = "TrainingDummy_Lv" .. tostring(fallbackTier)
+		if PrefabRegistry.has(legacyName) then
+			return legacyName
+		end
+	end
+	return ""
+end
+
 function LobbyWhiteboxAdapter.setPlotPenTier(
 	slotIndex: number,
 	penLevel: number,
@@ -1395,26 +1445,27 @@ function LobbyWhiteboxAdapter.setPlotPenTier(
 	local slots = resolvePenSlots(penLevel, penSlots)
 	plot:SetAttribute("PenSlots", math.floor(slots))
 
-	local visual = PenWorldRules.resolvePenTier(penLevel, explicitPrefabName)
+	local resolvedPrefabName, resolvedTier = resolveAvailablePenPrefab(penLevel, explicitPrefabName)
+	local whiteboxTier = math.clamp(resolvedTier, 1, PenWorldRules.MAX_PEN_VISUAL_TIER)
 	local current = plot:FindFirstChild(FENCE_ASSEMBLY_NAME)
 	local currentTier = plot:GetAttribute("PenVisualTier")
-	local hasPrefab = PrefabRegistry.has(visual.prefabName)
+	local hasPrefab = PrefabRegistry.has(resolvedPrefabName)
 	if
 		current ~= nil
 		and current:IsA("Model")
-		and plot:GetAttribute("PenPrefabName") == visual.prefabName
+		and plot:GetAttribute("PenPrefabName") == resolvedPrefabName
 		and (fencePrefabsBySlot[slotIndex] == true) == hasPrefab
-		and (hasPrefab or currentTier == visual.tier)
+		and (hasPrefab or currentTier == whiteboxTier)
 	then
 		plot:SetAttribute("PenLevel", penLevel)
-		if currentTier ~= visual.tier then
-			plot:SetAttribute("PenVisualTier", visual.tier)
+		if currentTier ~= resolvedTier then
+			plot:SetAttribute("PenVisualTier", resolvedTier)
 		end
 		applySignboard3DFrame(plot, "PenUpgradeSign", penLevel)
 		return
 	end
 
-	local assembly = PrefabRegistry.clone(visual.prefabName, "PenFence", { anchored = true })
+	local assembly = PrefabRegistry.clone(resolvedPrefabName, "PenFence", { anchored = true })
 	local usedPrefab = assembly ~= nil
 	if assembly ~= nil then
 		assembly.Name = FENCE_ASSEMBLY_NAME
@@ -1436,14 +1487,14 @@ function LobbyWhiteboxAdapter.setPlotPenTier(
 			end
 		end
 		if assembly.PrimaryPart == nil then
-			warn(visual.prefabName .. " has no PrimaryPart; using the model pivot for FenceMount")
+			warn(resolvedPrefabName .. " has no PrimaryPart; using the model pivot for FenceMount")
 		end
 	else
 		local side = plot:GetAttribute("PlotSideLength")
 		local depthAttr = plot:GetAttribute("PlotDepth")
 		local width = if type(side) == "number" then side else DEFAULT_PLOT_SIDE_LENGTH
 		local depth = if type(depthAttr) == "number" then depthAttr else width
-		assembly = buildWhiteboxFenceTier(width, depth, visual.tier)
+		assembly = buildWhiteboxFenceTier(width, depth, whiteboxTier)
 	end
 	-- The authored PrimaryPart pivot (including PivotOffset) or whitebox origin meets the ground mount.
 	assembly:PivotTo(getFenceMountFrame(plot))
@@ -1454,8 +1505,8 @@ function LobbyWhiteboxAdapter.setPlotPenTier(
 	assembly.Parent = plot
 	fencePrefabsBySlot[slotIndex] = usedPrefab
 	plot:SetAttribute("PenLevel", penLevel)
-	plot:SetAttribute("PenPrefabName", visual.prefabName)
-	plot:SetAttribute("PenVisualTier", visual.tier)
+	plot:SetAttribute("PenPrefabName", resolvedPrefabName)
+	plot:SetAttribute("PenVisualTier", resolvedTier)
 	applySignboard3DFrame(plot, "PenUpgradeSign", penLevel)
 end
 
@@ -1629,8 +1680,7 @@ function LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex: number, dummyLevel: nu
 		return
 	end
 
-	local prefabName = PrefabContractRules.resolveDummyPrefabName(dummyLevel)
-	local desired = if PrefabRegistry.has(prefabName) then prefabName else ""
+	local desired = resolveAvailableDummyPrefab(dummyLevel)
 	local existing = dummy:FindFirstChild(DUMMY_VISUAL_NAME)
 	local mounted = dummy:GetAttribute(DUMMY_PREFAB_ATTRIBUTE)
 	if (mounted or "") == desired and ((desired == "") == (existing == nil)) then
@@ -1863,8 +1913,9 @@ local function publishDummyAssetCatalog(lobby: Folder)
 	if prefabs == nil then
 		return
 	end
-	for level = 1, 10 do
-		local prefab = prefabs:FindFirstChild(PrefabContractRules.resolveDummyPrefabName(level))
+	for level = 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER do
+		local prefab = prefabs:FindFirstChild("Dummy_Lv" .. tostring(level))
+			or prefabs:FindFirstChild("TrainingDummy_Lv" .. tostring(level))
 		if prefab == nil then
 			continue
 		end

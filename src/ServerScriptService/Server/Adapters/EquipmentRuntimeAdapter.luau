@@ -18,6 +18,7 @@ local CombatSessionDomain = require(script.Parent.Parent.Domain.CombatSessionDom
 local IdleSessionDomain = require(script.Parent.Parent.Domain.IdleSessionDomain)
 local EquipmentSessionDomain = require(script.Parent.Parent.Domain.EquipmentSessionDomain)
 local EquipmentDropRules = require(ReplicatedStorage.Shared.Rules.EquipmentDropRules)
+local EquipmentSlotUnlockRules = require(ReplicatedStorage.Shared.Rules.EquipmentSlotUnlockRules)
 local HunterLevelRules = require(ReplicatedStorage.Shared.Rules.HunterLevelRules)
 local RequestGate = require(script.Parent.Parent.Domain.RequestGate)
 local IdleLoopAdapter = require(script.Parent.IdleLoopAdapter)
@@ -50,6 +51,8 @@ local statOptions: EquipmentSessionDomain.StatOptions = {}
 local equipmentData: EquipmentTableLoader.LoadedEquipmentData? = nil
 local dismantleConfig: DismantleRules.EquipDismantleConfig? = nil
 local floorByBossId: { [number]: number } = {}
+local floorMaxItemLvByFloor: { [number]: number } = {}
+local floorUnlockConfigs: { [number]: EquipmentSlotUnlockRules.FloorUnlockConfig } = {}
 local requestGate: RequestGate.RequestGate<number>? = nil
 local actionEvent: RemoteEvent? = nil
 local stateEvent: RemoteEvent? = nil
@@ -548,6 +551,10 @@ function EquipmentRuntimeAdapter.resolvePlayerCombat(
 			skill1MoveDistMult = positiveMult(skill.skill1MoveDistMult, 1),
 			skillPartBreakMult = positiveMult(skill.partBreakMult, 1),
 			skillStunMult = positiveMult(skill.stunMult, 1),
+			specialDamagePct = finiteNonNeg(skill.specialDamagePct, 0),
+			knockdownPct = finiteNonNeg(skill.knockdownPct, 0),
+			overdriveDurationPct = finiteNonNeg(skill.overdriveDurationPct, 0),
+			bossDamagePct = finiteNonNeg(skill.bossDamagePct, 0),
 			focusMaxPerkActive = focusMax,
 			skillHealBonusMult = 1 + healEffect,
 			skillHealMaxPerkActive = healMax,
@@ -583,6 +590,7 @@ function EquipmentRuntimeAdapter.resolveIdleBonuses(userId: number): IdleSession
 		goldBonusMult = 1 + goldEffect,
 		offlineCapMult = if goldMax then 1.25 else 1,
 		masteryBonusMult = 1 + masteryEffect,
+		dummyExpBonusMult = 1 + masteryEffect,
 	}
 end
 
@@ -657,10 +665,15 @@ local function syncHunterProgressAttributes(
 	if currentCfg ~= nil and nextCfg ~= nil and currentCfg.requiredExp > 0 then
 		required = currentCfg.requiredExp
 	end
+	player:SetAttribute("HunterRequiredExp", required)
 	player:SetAttribute("HunterExpRequired", required)
 end
 
-function EquipmentRuntimeAdapter.grantHunterExp(userId: number, amount: number): (boolean, number, number)
+function EquipmentRuntimeAdapter.grantHunterExp(
+	userId: number,
+	amount: number,
+	newlyUnlockedSlot: string?
+): (boolean, number, number)
 	local data = equipmentData
 	local profile = IdleLoopAdapter.getProfile(userId)
 	if data == nil or profile == nil then
@@ -669,14 +682,24 @@ function EquipmentRuntimeAdapter.grantHunterExp(userId: number, amount: number):
 	if type(amount) ~= "number" or amount ~= amount or amount < 0 or amount >= math.huge then
 		return false, profile.hunterLevel, profile.hunterExp
 	end
+	local oldLevel = profile.hunterLevel
 	if amount == 0 then
 		local idlePlayer = Players:GetPlayerByUserId(userId)
 		if idlePlayer ~= nil then
 			syncHunterProgressAttributes(idlePlayer, profile.hunterLevel, profile.hunterExp, data.hunterLevelsByLevel)
+			if type(newlyUnlockedSlot) == "string" and newlyUnlockedSlot ~= "" then
+				IdleLoopAdapter.fireHunterLevelUp(idlePlayer, {
+					oldLevel = oldLevel,
+					newLevel = oldLevel,
+					skillPointsGained = 0,
+					milestones = {},
+					newlyUnlockedSlot = newlyUnlockedSlot,
+				})
+			end
 		end
 		return true, profile.hunterLevel, profile.hunterExp
 	end
-	local nextProfile, levelsGained = EquipmentSessionDomain.grantHunterExp(profile, data, amount)
+	local nextProfile, levelsGained, skillPointsGained = EquipmentSessionDomain.grantHunterExp(profile, data, amount)
 	if not commitProfile(userId, nextProfile) then
 		return false, profile.hunterLevel, profile.hunterExp
 	end
@@ -691,6 +714,15 @@ function EquipmentRuntimeAdapter.grantHunterExp(userId: number, amount: number):
 		)
 		if levelsGained > 0 then
 			applyHumanoidHealth(grantedPlayer, grantedPlayer.Character, false)
+		end
+		if levelsGained > 0 or (type(newlyUnlockedSlot) == "string" and newlyUnlockedSlot ~= "") then
+			IdleLoopAdapter.fireHunterLevelUp(grantedPlayer, {
+				oldLevel = oldLevel,
+				newLevel = nextProfile.hunterLevel,
+				skillPointsGained = skillPointsGained,
+				milestones = HunterLevelRules.collectReachedMilestones(oldLevel, nextProfile.hunterLevel),
+				newlyUnlockedSlot = newlyUnlockedSlot,
+			})
 		end
 	end
 	return true, nextProfile.hunterLevel, nextProfile.hunterExp
@@ -878,14 +910,15 @@ end
 local function applyRolledDrops(
 	userId: number,
 	profile: DataConfig.PlayerProfile,
-	rolled: { EquipmentDropRules.DroppedGear }
+	rolled: { EquipmentDropRules.DroppedGear },
+	allowOverflow: boolean?
 ): ({ GrantedGearDrop }, boolean)
 	local working = profile
 	local granted: { GrantedGearDrop } = {}
 	local inventoryFull = false
 	for _, dropped in rolled do
 		local accepted, nextOrReason =
-			EquipmentSessionDomain.grantDroppedEquipment(working, dropped, dropTuning.inventoryCap)
+			EquipmentSessionDomain.grantDroppedEquipment(working, dropped, dropTuning.inventoryCap, allowOverflow)
 		if accepted and type(nextOrReason) == "table" then
 			working = nextOrReason :: DataConfig.PlayerProfile
 			table.insert(granted, toGranted(dropped))
@@ -918,9 +951,15 @@ local function rollGear(
 	if data == nil then
 		return {}
 	end
+	local floor = floorOrOne(floorNumber)
+	local highestCleared = if type(profile.highestClearedFloor) == "number" then profile.highestClearedFloor else 0
+	local configs = if next(floorUnlockConfigs) ~= nil
+		then floorUnlockConfigs
+		else EquipmentSlotUnlockRules.defaultFloorConfigs()
+	local unlockedSlots = EquipmentSlotUnlockRules.getUnlockedSlots(highestCleared, configs)
 	return EquipmentDropRules.rollDrops({
 		source = source,
-		floor = floorOrOne(floorNumber),
+		floor = floor,
 		bossId = bossId,
 		magicFindBonus = playerMagicFind(userId, profile),
 		baseDropChance = if source == "FieldMob" then dropTuning.fieldChance else 1,
@@ -929,6 +968,9 @@ local function rollGear(
 		armorTemplates = dropTuning.armors,
 		accessoryTemplates = dropTuning.accessories,
 		gradeStatMultById = data.gradeStatMultById,
+		hunterLevel = profile.hunterLevel,
+		floorMaxItemLv = floorMaxItemLvByFloor[floor],
+		unlockedSlots = unlockedSlots,
 	}, count, dropUid, nextRoll)
 end
 
@@ -948,7 +990,12 @@ function EquipmentRuntimeAdapter.tryGrantFieldDrops(
 	if kills > 64 then
 		kills = 64
 	end
-	return applyRolledDrops(userId, profile, rollGear(userId, profile, "FieldMob", floorNumber, nil, kills, false))
+	return applyRolledDrops(
+		userId,
+		profile,
+		rollGear(userId, profile, "FieldMob", floorNumber, nil, kills, false),
+		false
+	)
 end
 
 function EquipmentRuntimeAdapter.grantEliteDrops(
@@ -967,13 +1014,14 @@ function EquipmentRuntimeAdapter.grantEliteDrops(
 	if drops > 64 then
 		drops = 64
 	end
-	return applyRolledDrops(userId, profile, rollGear(userId, profile, "FieldMob", floorNumber, nil, drops, true))
+	return applyRolledDrops(userId, profile, rollGear(userId, profile, "FieldMob", floorNumber, nil, drops, true), true)
 end
 
 function EquipmentRuntimeAdapter.grantBossDrops(
 	userId: number,
 	floorNumber: number,
-	bossMonsterId: number
+	bossMonsterId: number,
+	dropRollMult: number?
 ): ({ GrantedGearDrop }, boolean)
 	local profile = IdleLoopAdapter.getProfile(userId)
 	local bossId = readPositiveInt(bossMonsterId)
@@ -984,63 +1032,28 @@ function EquipmentRuntimeAdapter.grantBossDrops(
 	if count < 1 then
 		count = 2
 	end
-	return applyRolledDrops(userId, profile, rollGear(userId, profile, "Boss", floorNumber, bossId, count))
+	local mult = 1
+	if
+		type(dropRollMult) == "number"
+		and dropRollMult == dropRollMult
+		and dropRollMult >= 1
+		and dropRollMult < math.huge
+	then
+		mult = math.floor(dropRollMult)
+	end
+	return applyRolledDrops(userId, profile, rollGear(userId, profile, "Boss", floorNumber, bossId, count * mult), true)
 end
 
 local function fail(player: Player, action: string, reason: string)
 	fireResult(player, action, false, reason, nil, nil)
 end
 
-local function onCraftWeapon(player: Player, body: { [string]: any })
-	local data = equipmentData
-	local templateId = readPositiveInt(body.templateId)
-	if data == nil or templateId == nil then
-		fail(player, "CraftWeapon", "InvalidId")
-		return
-	end
-	local profile = IdleLoopAdapter.getProfile(player.UserId)
-	if profile == nil then
-		fail(player, "CraftWeapon", "NoSession")
-		return
-	end
-	local craftedOk, nextOrReason, crafted =
-		EquipmentSessionDomain.craftWeapon(profile, data, templateId, newUid("wpn"), nextRoll)
-	if not craftedOk or type(nextOrReason) ~= "table" then
-		local reason = if type(nextOrReason) == "string" then nextOrReason else "CraftFailed"
-		fail(player, "CraftWeapon", reason)
-		return
-	end
-	if not commitProfile(player.UserId, nextOrReason :: DataConfig.PlayerProfile) then
-		fail(player, "CraftWeapon", "InvalidProfile")
-		return
-	end
-	fireResult(player, "CraftWeapon", true, nil, crafted, nil)
+local function onCraftWeapon(player: Player, _body: { [string]: any })
+	fail(player, "CraftWeapon", "CraftDisabledPendingEnhance")
 end
 
-local function onCraftArmor(player: Player, body: { [string]: any })
-	local data = equipmentData
-	local templateId = readPositiveInt(body.templateId)
-	if data == nil or templateId == nil then
-		fail(player, "CraftArmor", "InvalidId")
-		return
-	end
-	local profile = IdleLoopAdapter.getProfile(player.UserId)
-	if profile == nil then
-		fail(player, "CraftArmor", "NoSession")
-		return
-	end
-	local craftedOk, nextOrReason, crafted =
-		EquipmentSessionDomain.craftArmor(profile, data, templateId, newUid("arm"), nextRoll)
-	if not craftedOk or type(nextOrReason) ~= "table" then
-		local reason = if type(nextOrReason) == "string" then nextOrReason else "CraftFailed"
-		fail(player, "CraftArmor", reason)
-		return
-	end
-	if not commitProfile(player.UserId, nextOrReason :: DataConfig.PlayerProfile) then
-		fail(player, "CraftArmor", "InvalidProfile")
-		return
-	end
-	fireResult(player, "CraftArmor", true, nil, nil, crafted)
+local function onCraftArmor(player: Player, _body: { [string]: any })
+	fail(player, "CraftArmor", "CraftDisabledPendingEnhance")
 end
 
 local function onEquipWeapon(player: Player, body: { [string]: any })
@@ -1438,6 +1451,15 @@ function EquipmentRuntimeAdapter.init()
 		local floor = readPositiveInt(tonumber(row.Floor))
 		if bossId ~= nil and floor ~= nil then
 			floorByBossId[bossId] = math.min(floor, floorByBossId[bossId] or floor)
+		end
+		if floor ~= nil then
+			local maxLv = readPositiveInt(tonumber(row.FloorMaxItemLv))
+			if maxLv ~= nil then
+				floorMaxItemLvByFloor[floor] = math.clamp(maxLv, 1, 99)
+			end
+			floorUnlockConfigs[floor] = {
+				unlockEquipSlot = if type(row.UnlockEquipSlot) == "string" then row.UnlockEquipSlot else "",
+			}
 		end
 	end
 	actionEvent, stateEvent = ensureRemotes()

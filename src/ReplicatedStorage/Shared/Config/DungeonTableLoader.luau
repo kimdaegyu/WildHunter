@@ -102,6 +102,9 @@ export type FloorConfig = {
 	floor: number,
 	nameKey: string,
 	unlockHunterLv: number,
+	recommendedHunterLv: number,
+	floorMaxItemLv: number,
+	unlockEquipSlot: string,
 	originY: number,
 	entryMode: DungeonEntryMode,
 	bossArenaDiameter: number,
@@ -786,10 +789,17 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 			appendLanePacks(lanePacks, row.CenterPacks, "Center")
 			appendLanePacks(lanePacks, row.LeftPacks, "Left")
 			appendLanePacks(lanePacks, row.RightPacks, "Right")
+			local floorMaxItemLv = readNumber(row, "FloorMaxItemLv")
+			local unlockEquipSlot = readText(row, "UnlockEquipSlot")
 			floorsByNumber[floor] = {
 				floor = floor,
 				nameKey = nameKey,
 				unlockHunterLv = unlockHunterLv,
+				recommendedHunterLv = unlockHunterLv,
+				floorMaxItemLv = if floorMaxItemLv ~= nil and floorMaxItemLv >= 1
+					then math.floor(floorMaxItemLv)
+					else 99,
+				unlockEquipSlot = if unlockEquipSlot ~= nil then unlockEquipSlot else "",
 				originY = 0,
 				entryMode = readEntryMode(row),
 				bossArenaDiameter = if diameter ~= nil and diameter > 0 then diameter else 200,

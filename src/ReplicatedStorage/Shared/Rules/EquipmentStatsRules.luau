@@ -70,6 +70,9 @@ export type TotalStatsInput = {
 	skillHpPctAdd: number?,
 	skillCriRateAdd: number?,
 	masteryDamageMult: number?,
+	dummyExpRate: number?,
+	dummyMasteryRate: number?,
+	skillCritDamageAdd: number?,
 	baseCritRate: number?,
 	critRateCap: number?,
 	defenseConstantK: number?,
@@ -355,7 +358,7 @@ function EquipmentStatsRules.computeTotalStats(input: TotalStatsInput): TotalSta
 		criRate = critCap
 	end
 
-	local masteryMult = optionalMultiplier(input.masteryDamageMult)
+	local masteryMult = 1
 	local damage: number
 	if isFiniteNumber(input.skillDamagePctAdd) then
 		local damageScale = math.max(0, 1 + bonuses.damagePct + (input.skillDamagePctAdd :: number))
@@ -388,7 +391,8 @@ function EquipmentStatsRules.computeTotalStats(input: TotalStatsInput): TotalSta
 		criRate = criRate,
 		partBreakMult = 1 + bonuses.partBreakPct,
 		stunMult = 1 + bonuses.stunPct,
-		critDamageAdd = bonuses.critDamage,
+		critDamageAdd = bonuses.critDamage
+			+ (if isFiniteNumber(input.skillCritDamageAdd) then input.skillCritDamageAdd :: number else 0),
 		dodgeCooldownReduceAdd = bonuses.dodgeCooldownReduce,
 		activeSets = activeSets,
 		defense = defense,

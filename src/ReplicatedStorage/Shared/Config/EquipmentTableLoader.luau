@@ -159,6 +159,11 @@ local SKILL_STATS: { [string]: boolean } = {
 	DodgeCooldownReducePct = true,
 	PartBreakPct = true,
 	StunPct = true,
+	SpecialDamagePct = true,
+	KnockdownPct = true,
+	OverdriveDurationPct = true,
+	BossDamagePct = true,
+	CritDamageAdd = true,
 }
 
 local NODE_SHAPES: { [string]: boolean } = {
@@ -639,7 +644,7 @@ end
 
 local function parseHunterLevel(row: { [string]: string }): HunterLevelRules.HunterLevelConfig?
 	local level = readPositiveInt(row, "Level")
-	local requiredExp = readNonNegativeInt(row, "RequiredExp")
+	local requiredExp = readNonNegative(row, "RequiredExp")
 	local baseHP = readNonNegative(row, "BaseHP")
 	local baseDamage = readNonNegative(row, "BaseDamage")
 	local skillPointsReward = readNonNegativeInt(row, "SkillPointsReward")

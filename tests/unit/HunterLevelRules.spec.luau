@@ -148,4 +148,42 @@ return function(t: any)
 		assert.truthy(HunterLevelRules.isUnlocked(1, 0))
 		assert.truthy(HunterLevelRules.isUnlocked(1, -4))
 	end)
+
+	t.test("adds BigNum hunter EXP past 1e17 and rejects NaN or Inf gains", function()
+		local levels = {
+			[1] = row(1, 1e17, 200, 15, 1),
+			[2] = row(2, 2e17, 245, 21, 5),
+			[3] = row(3, 1e250, 290, 27, 7),
+		}
+		local leveled = HunterLevelRules.addExp({ hunterLevel = 1, hunterExp = 0, skillPoints = 0 }, levels, 1e17)
+		assert.equal(leveled.levelsGained, 1)
+		assert.equal(leveled.state.hunterLevel, 2)
+		assert.equal(leveled.state.hunterExp, 0)
+
+		local huge = HunterLevelRules.addExp({ hunterLevel = 3, hunterExp = 1e249, skillPoints = 12 }, levels, 1e249)
+		assert.equal(huge.state.hunterLevel, 3)
+		assert.truthy(huge.state.hunterExp <= 1e250)
+		assert.truthy(huge.state.hunterExp == huge.state.hunterExp)
+
+		local state = { hunterLevel = 2, hunterExp = 12, skillPoints = 3 }
+		for _, gained in { 0 / 0, math.huge, -math.huge } do
+			local ignored = HunterLevelRules.addExp(state, levels, gained)
+			assert.equal(ignored.state.hunterExp, 12)
+			assert.equal(ignored.levelsGained, 0)
+		end
+	end)
+
+	t.test("collects milestone levels crossed from oldLevel exclusive to newLevel inclusive", function()
+		assert.truthy(HunterLevelRules.MILESTONE_LEVELS[5])
+		assert.truthy(HunterLevelRules.MILESTONE_LEVELS[99])
+		assert.equal(HunterLevelRules.MILESTONE_LEVELS[4], nil)
+		local crossed = HunterLevelRules.collectReachedMilestones(4, 15)
+		assert.equal(#crossed, 3)
+		assert.equal(crossed[1], 5)
+		assert.equal(crossed[2], 10)
+		assert.equal(crossed[3], 15)
+		assert.equal(#HunterLevelRules.collectReachedMilestones(5, 5), 0)
+		assert.equal(#HunterLevelRules.collectReachedMilestones(98, 99), 1)
+		assert.equal(HunterLevelRules.collectReachedMilestones(98, 99)[1], 99)
+	end)
 end

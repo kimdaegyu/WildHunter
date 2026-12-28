@@ -1011,9 +1011,10 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		moveSlot = moveSlot :: CombatActionFSM.MoveSlot,
 		attackerPos = { x = root.Position.X, z = root.Position.Z },
 		targetPos = { x = hitX, z = hitZ },
-		masteryPoints = IdleLoopAdapter.getActiveMastery(player.UserId, state.weaponType),
+		masteryPoints = 0,
 		targetDefense = 0,
 		targetHasIFrame = false,
+		targetIsBossOrElite = true,
 		now = now,
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
@@ -1165,9 +1166,10 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		moveSlot = slot,
 		attackerPos = { x = root.Position.X, z = root.Position.Z },
 		targetPos = { x = root.Position.X, z = root.Position.Z },
-		masteryPoints = IdleLoopAdapter.getActiveMastery(player.UserId, state.weaponType),
+		masteryPoints = 0,
 		targetDefense = 0,
 		targetHasIFrame = false,
+		targetIsBossOrElite = false,
 		now = now,
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,
@@ -1194,6 +1196,10 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		player:GetAttribute("ShrineMoveSpeedBonus"),
 		player:GetAttribute("ShrineBuffActive")
 	)
+	local eliteDamageMult = 1
+	if combatCtx ~= nil and type(combatCtx.equipmentStats.bossDamagePct) == "number" then
+		eliteDamageMult = 1 + math.max(0, combatCtx.equipmentStats.bossDamagePct)
+	end
 	local killedCount, totalHpLost = dungeonAdapter().applyPlayerMobCleave(player, {
 		attackerX = root.Position.X,
 		attackerZ = root.Position.Z,
@@ -1209,6 +1215,7 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 		halfAngleDeg = spec.halfAngleDeg,
 		maxTargets = spec.maxTargets,
 		damage = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult),
+		eliteDamageMult = eliteDamageMult,
 		weaponType = state.weaponType,
 		isCritical = result.isCritical,
 		moveSlot = slot,
@@ -1596,9 +1603,10 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 		moveSlot = slot,
 		attackerPos = { x = attackerRoot.Position.X, z = attackerRoot.Position.Z },
 		targetPos = { x = attackerRoot.Position.X, z = attackerRoot.Position.Z },
-		masteryPoints = IdleLoopAdapter.getActiveMastery(player.UserId, state.weaponType),
+		masteryPoints = 0,
 		targetDefense = 0,
 		targetHasIFrame = false,
+		targetIsBossOrElite = false,
 		now = now,
 		critRoll = rng:NextNumber(),
 		equipmentStats = if combatCtx ~= nil then combatCtx.equipmentStats else nil,

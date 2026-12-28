@@ -3,7 +3,20 @@
 -- Every transition returns a new state table and does not mutate the caller's state.
 -- Leftover EXP stays on `hunterExp` when the next level row is missing, and is kept non-negative.
 
+local loadModule = require :: any
+local BigNumberRules = if script then require((script.Parent :: any).BigNumberRules) else loadModule("./BigNumberRules")
+
 local HunterLevelRules = {}
+
+HunterLevelRules.MILESTONE_LEVELS = {
+	[5] = true,
+	[10] = true,
+	[15] = true,
+	[30] = true,
+	[50] = true,
+	[75] = true,
+	[99] = true,
+}
 
 export type HunterLevelConfig = {
 	level: number,
@@ -26,6 +39,7 @@ export type ExpGainResult = {
 }
 
 local MAX_LEVEL_STEPS = 10000
+local MILESTONE_ORDER = { 5, 10, 15, 30, 50, 75, 99 }
 
 local function isFiniteNumber(value: any): boolean
 	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
@@ -58,14 +72,12 @@ function HunterLevelRules.addExp(
 	if not isFiniteNumber(level) then
 		level = 1
 	end
-	if not isFiniteNumber(exp) or exp < 0 then
-		exp = 0
-	end
+	exp = BigNumberRules.clamp(exp)
 	if not isFiniteNumber(points) then
 		points = 0
 	end
 
-	exp += gainedExp
+	exp = BigNumberRules.add(exp, gainedExp)
 	local levelsGained = 0
 	local skillPointsGained = 0
 
@@ -83,7 +95,7 @@ function HunterLevelRules.addExp(
 			exp = 0
 			break
 		end
-		exp -= required
+		exp = BigNumberRules.sub(exp, required)
 		level += 1
 		levelsGained += 1
 		local reward = nextCfg.skillPointsReward
@@ -93,9 +105,7 @@ function HunterLevelRules.addExp(
 		end
 	end
 
-	if not isFiniteNumber(exp) or exp < 0 then
-		exp = 0
-	end
+	exp = BigNumberRules.clamp(exp)
 
 	return {
 		state = {
@@ -106,6 +116,18 @@ function HunterLevelRules.addExp(
 		levelsGained = levelsGained,
 		skillPointsGained = skillPointsGained,
 	}
+end
+
+function HunterLevelRules.collectReachedMilestones(oldLevel: number, newLevel: number): { number }
+	local reached: { number } = {}
+	local fromLevel = if isFiniteNumber(oldLevel) then oldLevel else 1
+	local toLevel = if isFiniteNumber(newLevel) then newLevel else fromLevel
+	for _, milestone in MILESTONE_ORDER do
+		if fromLevel < milestone and milestone <= toLevel then
+			table.insert(reached, milestone)
+		end
+	end
+	return reached
 end
 
 function HunterLevelRules.getTotalEarnedSkillPoints(

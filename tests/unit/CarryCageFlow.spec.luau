@@ -282,8 +282,8 @@ return function(t: any)
 		assert.equal(startedOk, true)
 		local carrying = started :: DataConfig.PlayerProfile
 		assert.equal((carrying.carryingCage :: any).rolledGradeId, 5)
-		assert.equal(DataConfig.default.schemaVersion, 5)
-		assert.equal(carrying.schemaVersion, 5)
+		assert.equal(DataConfig.default.schemaVersion, 6)
+		assert.equal(carrying.schemaVersion, 6)
 		assert.equal(DataConfig.check(carrying), true)
 
 		local saved = serde.decode("json", serde.encode("json", carrying))

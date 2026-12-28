@@ -32,6 +32,9 @@ local SkillTreeRules = if sharedRoot
 local HunterLevelRules = if sharedRoot
 	then require(sharedRoot.Rules.HunterLevelRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/HunterLevelRules")
+local EquipmentSlotUnlockRules = if sharedRoot
+	then require(sharedRoot.Rules.EquipmentSlotUnlockRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/EquipmentSlotUnlockRules")
 local DismantleRules = if sharedRoot
 	then require(sharedRoot.Rules.DismantleRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/DismantleRules")
@@ -67,6 +70,7 @@ export type ResolvedCombatProfile = {
 export type EquipmentSnapshot = {
 	hunterLevel: number,
 	hunterExp: number,
+	highestClearedFloor: number,
 	skillPoints: number,
 	gold: number,
 	materials: { [string]: number },
@@ -207,7 +211,8 @@ local function copyWeapon(weapon: any): DataConfig.ProfileWeapon
 		gradeId = weapon.gradeId,
 		affixes = copyAffixes(weapon.affixes),
 		locked = if type(weapon.locked) == "boolean" then weapon.locked else nil,
-	}
+		itemLevel = if type(weapon.itemLevel) == "number" then weapon.itemLevel else nil,
+	} :: any
 end
 
 local function copyArmor(armor: any): DataConfig.ProfileArmor
@@ -219,7 +224,8 @@ local function copyArmor(armor: any): DataConfig.ProfileArmor
 		gradeId = armor.gradeId,
 		affixes = copyAffixes(armor.affixes),
 		locked = if type(armor.locked) == "boolean" then armor.locked else nil,
-	}
+		itemLevel = if type(armor.itemLevel) == "number" then armor.itemLevel else nil,
+	} :: any
 end
 
 local function copyAccessory(accessory: any): DataConfig.ProfileAccessory
@@ -233,7 +239,8 @@ local function copyAccessory(accessory: any): DataConfig.ProfileAccessory
 		criRate = accessory.criRate,
 		affixes = copyAffixes(accessory.affixes),
 		locked = if type(accessory.locked) == "boolean" then accessory.locked else nil,
-	}
+		itemLevel = if type(accessory.itemLevel) == "number" then accessory.itemLevel else nil,
+	} :: any
 end
 
 local function copyTotalStats(stats: EquipmentStatsRules.TotalStats): EquipmentStatsRules.TotalStats
@@ -282,6 +289,11 @@ local function copyModifiers(modifiers: SkillTreeRules.CombatModifiers): SkillTr
 		hpMult = modifiers.hpMult,
 		baseDamagePct = modifiers.baseDamagePct,
 		baseHpPct = modifiers.baseHpPct,
+		specialDamagePct = modifiers.specialDamagePct,
+		knockdownPct = modifiers.knockdownPct,
+		overdriveDurationPct = modifiers.overdriveDurationPct,
+		bossDamagePct = modifiers.bossDamagePct,
+		critDamageAdd = modifiers.critDamageAdd,
 	}
 end
 
@@ -684,7 +696,8 @@ end
 function EquipmentSessionDomain.grantDroppedEquipment(
 	profile: DataConfig.PlayerProfile,
 	dropped: EquipmentDropRules.DroppedGear,
-	maxTotalGear: number?
+	maxTotalGear: number?,
+	allowOverflow: boolean?
 ): (boolean, DataConfig.PlayerProfile | string)
 	local cap = 200
 	if isPositiveInt(maxTotalGear) then
@@ -693,7 +706,7 @@ function EquipmentSessionDomain.grantDroppedEquipment(
 		cap = math.floor(maxTotalGear :: number)
 	end
 	local total = #profile.weapons + #profile.armors + #profile.accessories
-	if total >= cap then
+	if allowOverflow ~= true and total >= cap then
 		return false, "EquipmentInventoryFull"
 	end
 	if type(dropped) ~= "table" then
@@ -738,6 +751,15 @@ function EquipmentSessionDomain.equipWeapon(
 	return true, nextProfile
 end
 
+local function slotIsUnlocked(profile: DataConfig.PlayerProfile, slot: string): boolean
+	local highestCleared = (profile :: any).highestClearedFloor
+	if type(highestCleared) ~= "number" then
+		-- Adapters still omit this field until TASK-201; treat omitted as fully unlocked.
+		highestCleared = 15
+	end
+	return EquipmentSlotUnlockRules.isSlotUnlocked(slot, highestCleared, EquipmentSlotUnlockRules.defaultFloorConfigs())
+end
+
 function EquipmentSessionDomain.equipArmor(
 	profile: DataConfig.PlayerProfile,
 	slot: CraftingRules.ArmorSlot,
@@ -745,6 +767,9 @@ function EquipmentSessionDomain.equipArmor(
 ): (boolean, DataConfig.PlayerProfile | string)
 	if not EquipmentStatsRules.isValidArmorSlot(slot) then
 		return false, "InvalidSlot"
+	end
+	if armorUid ~= nil and not slotIsUnlocked(profile, slot) then
+		return false, "SlotLocked"
 	end
 	if armorUid ~= nil then
 		local piece = findArmor(profile, armorUid)
@@ -767,6 +792,9 @@ function EquipmentSessionDomain.equipAccessory(
 ): (boolean, DataConfig.PlayerProfile | string)
 	if type(equipSlot) ~= "string" or ACCESSORY_EQUIP_SLOTS[equipSlot] ~= true then
 		return false, "InvalidSlot"
+	end
+	if accessoryUid ~= nil and not slotIsUnlocked(profile, equipSlot) then
+		return false, "SlotLocked"
 	end
 	if accessoryUid ~= nil then
 		local item = findAccessory(profile, accessoryUid)
@@ -884,7 +912,7 @@ function EquipmentSessionDomain.autoEquipBest(
 	for slot, uid in best.armorBySlot do
 		if type(slot) == "string" and type(uid) == "string" then
 			local piece = findArmor(nextProfile, uid)
-			if piece ~= nil and piece.slot == slot then
+			if piece ~= nil and piece.slot == slot and slotIsUnlocked(profile, slot) then
 				nextProfile.equippedArmor[slot] = uid
 			end
 		end
@@ -897,6 +925,7 @@ function EquipmentSessionDomain.autoEquipBest(
 			local item = findAccessory(nextProfile, uid)
 			if
 				item ~= nil
+				and slotIsUnlocked(profile, slot)
 				and EquipmentStatsRules.canEquipAccessoryInSlot(slot :: EquipmentStatsRules.AccessoryEquipSlot, item)
 			then
 				assignedAccessory[slot] = uid
@@ -1028,7 +1057,7 @@ function EquipmentSessionDomain.resolveCombatStats(
 	profile: DataConfig.PlayerProfile,
 	data: EquipmentTableLoader.LoadedEquipmentData,
 	activeWeaponType: CraftingRules.WeaponType,
-	masteryDamagePctPerPoint: number,
+	_masteryDamagePctPerPoint: number,
 	statOptions: StatOptions?
 ): ResolvedCombatProfile
 	local armor: { [CraftingRules.ArmorSlot]: CraftingRules.ArmorInstance? } = {}
@@ -1076,13 +1105,6 @@ function EquipmentSessionDomain.resolveCombatStats(
 		activeWeaponType,
 		profile.hunterLevel
 	)
-	local masteryPoints = 0
-	local storedMastery = (profile.weaponMastery :: any)[activeWeaponType]
-	if isFiniteNumber(storedMastery) then
-		masteryPoints = storedMastery
-	end
-	local pct = if isFiniteNumber(masteryDamagePctPerPoint) then masteryDamagePctPerPoint else 0
-	local masteryDamageMult = 1 + (masteryPoints * pct / 100)
 	local loadout: EquipmentStatsRules.Loadout = {
 		weapon = weapon,
 		armor = armor,
@@ -1099,7 +1121,8 @@ function EquipmentSessionDomain.resolveCombatStats(
 		skillDamagePctAdd = skillModifiers.baseDamagePct,
 		skillHpPctAdd = skillModifiers.baseHpPct,
 		skillCriRateAdd = skillModifiers.criRateAdd,
-		masteryDamageMult = masteryDamageMult,
+		skillCritDamageAdd = skillModifiers.critDamageAdd,
+		masteryDamageMult = 1,
 		baseCritRate = if statOptions ~= nil then statOptions.baseCritRate else nil,
 		critRateCap = if statOptions ~= nil then statOptions.critRateCap else nil,
 		defenseConstantK = if statOptions ~= nil then statOptions.defenseConstantK else nil,
@@ -1131,6 +1154,7 @@ function EquipmentSessionDomain.buildSnapshot(
 	return {
 		hunterLevel = copy.hunterLevel,
 		hunterExp = copy.hunterExp,
+		highestClearedFloor = if type(copy.highestClearedFloor) == "number" then copy.highestClearedFloor else 0,
 		skillPoints = copy.skillPoints,
 		gold = copy.gold,
 		materials = copy.materials,

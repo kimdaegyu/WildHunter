@@ -46,12 +46,17 @@ export type IdleConfig = {
 	cageInventoryMaxSlots: number,
 	monsterDismantleGoldSec: number,
 	dummyAuto: DummyAutoTrainRules.DummyAutoConfig,
+	dummyExpPerHitByLevel: { [number]: number },
+	dummyPrefabByLevel: { [number]: string },
 }
 
 export type IdleBonusOptions = {
 	goldBonusMult: number?,
 	offlineCapMult: number?,
 	masteryBonusMult: number?,
+	dummyExpBonusMult: number?,
+	expPassMult: number?,
+	monthlyBoostMult: number?,
 }
 
 export type IdleSnapshot = {
@@ -89,6 +94,30 @@ local function numberField(row: { [string]: string }, key: string): number
 		error("IdleSessionDomain: bad number " .. key, 2)
 	end
 	return value
+end
+
+local function optionalNumber(row: { [string]: string }, key: string): number?
+	local raw = row[key]
+	if type(raw) ~= "string" or raw == "" then
+		return nil
+	end
+	local value = tonumber(raw)
+	if value == nil or value ~= value or value == math.huge or value == -math.huge then
+		return nil
+	end
+	return value
+end
+
+local function optionalText(row: { [string]: string }, key: string): string?
+	local raw = row[key]
+	if type(raw) ~= "string" then
+		return nil
+	end
+	local trimmed = string.match(raw, "^%s*(.-)%s*$")
+	if trimmed == nil or trimmed == "" then
+		return nil
+	end
+	return trimmed
 end
 
 local function constNumber(rows: { { [string]: string } }, key: string): number?
@@ -241,6 +270,9 @@ local function copyWeapons(list: any): { DataConfig.ProfileWeapon }
 		if type(weapon.locked) == "boolean" then
 			entry.locked = weapon.locked
 		end
+		if type(weapon.itemLevel) == "number" then
+			(entry :: any).itemLevel = weapon.itemLevel
+		end
 		table.insert(copy, entry)
 	end
 	return copy
@@ -262,6 +294,9 @@ local function copyArmors(list: any): { DataConfig.ProfileArmor }
 		}
 		if type(armor.locked) == "boolean" then
 			entry.locked = armor.locked
+		end
+		if type(armor.itemLevel) == "number" then
+			(entry :: any).itemLevel = armor.itemLevel
 		end
 		table.insert(copy, entry)
 	end
@@ -286,6 +321,9 @@ local function copyAccessories(list: any): { DataConfig.ProfileAccessory }
 		}
 		if type(accessory.locked) == "boolean" then
 			entry.locked = accessory.locked
+		end
+		if type(accessory.itemLevel) == "number" then
+			(entry :: any).itemLevel = accessory.itemLevel
 		end
 		table.insert(copy, entry)
 	end
@@ -337,7 +375,7 @@ function IdleSessionDomain.cloneProfile(profile: DataConfig.PlayerProfile): Data
 	if type(profile.equippedWeaponUid) == "string" then
 		equippedWeaponUid = profile.equippedWeaponUid
 	end
-	return {
+	local cloned: DataConfig.PlayerProfile = {
 		schemaVersion = profile.schemaVersion,
 		gold = profile.gold,
 		gems = profile.gems,
@@ -368,7 +406,14 @@ function IdleSessionDomain.cloneProfile(profile: DataConfig.PlayerProfile): Data
 			then true
 			elseif profile.tutorialCompleted == false then false
 			else nil,
+		highestClearedFloor = if type(profile.highestClearedFloor) == "number" then profile.highestClearedFloor else 0,
+		expPassTier = if type(profile.expPassTier) == "number" then profile.expPassTier else 0,
+		monthlyBoostExpiresAt = if type(profile.monthlyBoostExpiresAt) == "number"
+			then profile.monthlyBoostExpiresAt
+			else 0,
+		processedReceipts = copyStringNumberMap(profile.processedReceipts),
 	}
+	return cloned
 end
 
 local function toPenState(profile: DataConfig.PlayerProfile): PenIdleRules.PenState
@@ -500,6 +545,8 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 
 	local penLevels: { [number]: PenIdleRules.PenLevelConfig } = {}
 	local dummyLevels: { [number]: { upgradeGoldCost: number, masteryPerHit: number } } = {}
+	local dummyExpPerHitByLevel: { [number]: number } = {}
+	local dummyPrefabByLevel: { [number]: string } = {}
 	for _, row in tables.facilities do
 		local level = numberField(row, "Level")
 		if row.FacilityType == "Pen" then
@@ -513,10 +560,17 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 				penPrefabName = if trimmed ~= "" then trimmed else nil,
 			}
 		elseif row.FacilityType == "Dummy" then
+			local masteryPerHit = numberField(row, "DummyMasteryPerHit")
 			dummyLevels[level] = {
 				upgradeGoldCost = numberField(row, "UpgradeGoldCost"),
-				masteryPerHit = numberField(row, "DummyMasteryPerHit"),
+				masteryPerHit = masteryPerHit,
 			}
+			local dummyExp = optionalNumber(row, "DummyExpPerHit")
+			dummyExpPerHitByLevel[level] = if dummyExp ~= nil then dummyExp else masteryPerHit
+			local dummyPrefab = optionalText(row, "DummyPrefabName")
+			if dummyPrefab ~= nil then
+				dummyPrefabByLevel[level] = dummyPrefab
+			end
 		end
 	end
 
@@ -550,6 +604,8 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 			orbitRadiusStuds = constOr(tables.consts, "DummyAutoOrbitRadiusStuds", 4.5),
 			masteryTickSec = constOr(tables.consts, "DummyAutoMasteryTickSec", 1),
 		},
+		dummyExpPerHitByLevel = dummyExpPerHitByLevel,
+		dummyPrefabByLevel = dummyPrefabByLevel,
 	}
 end
 
@@ -818,17 +874,35 @@ function IdleSessionDomain.hitDummy(
 	weaponType: MasteryRules.WeaponType,
 	bonuses: IdleBonusOptions?
 ): (boolean, DataConfig.PlayerProfile | string, number?)
-	local hitOk, hitOrReason, mastery = MasteryRules.applyDummyHit(
-		toMastery(profile),
-		config.mastery,
-		weaponType,
-		1,
-		if bonuses ~= nil then bonuses.masteryBonusMult else nil
-	)
-	if not hitOk then
-		return false, failureReason(hitOrReason, "InvalidWeapon"), nil
+	if not MasteryRules.isValidWeaponType(weaponType) then
+		return false, "InvalidWeapon", nil
 	end
-	return true, applyMastery(profile, hitOrReason :: MasteryRules.MasteryState), mastery
+	local dummyCfg = config.mastery.dummyLevels[profile.dummyLevel]
+	if dummyCfg == nil then
+		return false, "UnknownDummyLevel", nil
+	end
+	local perHit = dummyCfg.masteryPerHit
+	if type(config.dummyExpPerHitByLevel) == "table" then
+		local loaded = config.dummyExpPerHitByLevel[profile.dummyLevel]
+		if type(loaded) == "number" and loaded == loaded and loaded >= 0 and loaded < math.huge then
+			perHit = loaded
+		end
+	end
+	local dummyExpBonus = 1
+	local expPass = 1
+	local monthly = 1
+	if bonuses ~= nil then
+		dummyExpBonus = safeMult(bonuses.dummyExpBonusMult, safeMult(bonuses.masteryBonusMult, 1))
+		expPass = safeMult(bonuses.expPassMult, 1)
+		monthly = safeMult(bonuses.monthlyBoostMult, 1)
+	end
+	local gained = perHit * 1 * dummyExpBonus * expPass * monthly
+	if gained ~= gained or gained < 0 or gained == math.huge then
+		gained = 0
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	nextProfile.hunterExp = BigNumberRules.add(profile.hunterExp, gained)
+	return true, nextProfile, gained
 end
 
 local function monsterDismantleConfig(config: IdleConfig): DismantleRules.MonsterDismantleConfig

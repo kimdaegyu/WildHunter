@@ -19,6 +19,7 @@ local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local CraftingRules = require(ReplicatedStorage.Shared.Rules.CraftingRules)
 local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules)
+local MonetizationRules = require(ReplicatedStorage.Shared.Rules.MonetizationRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SkillTreeUiRules = require(ReplicatedStorage.Shared.Rules.SkillTreeUiRules)
 local UITheme = require(script.Parent.UI.UITheme)
@@ -82,6 +83,7 @@ type OwnedWeapon = {
 	uid: string,
 	templateId: number,
 	gradeId: number,
+	itemLevel: number?,
 	affixes: { AffixView },
 	locked: boolean,
 }
@@ -91,6 +93,7 @@ type OwnedArmor = {
 	templateId: number,
 	slot: string,
 	gradeId: number,
+	itemLevel: number?,
 	affixes: { AffixView },
 	locked: boolean,
 }
@@ -100,6 +103,7 @@ type OwnedAccessory = {
 	templateId: number,
 	slot: string,
 	gradeId: number,
+	itemLevel: number?,
 	damage: number,
 	hp: number,
 	criRate: number,
@@ -131,6 +135,7 @@ type InspectItem = {
 	uid: string,
 	templateId: number,
 	gradeId: number,
+	itemLevel: number?,
 	slot: string,
 	locked: boolean,
 	affixes: { AffixView },
@@ -140,6 +145,7 @@ type InspectItem = {
 
 type Snapshot = {
 	hunterLevel: number,
+	highestClearedFloor: number,
 	skillPoints: number,
 	gold: number,
 	materials: { [string]: number },
@@ -201,6 +207,20 @@ then
 end
 local actionRemote = actionInstance
 local stateRemote = stateInstance
+local monetizationActionRemote: RemoteEvent? = nil
+local monetizationStateRemote: RemoteEvent? = nil
+do
+	local mAct = remotes:FindFirstChild(RemoteNames.MonetizationAction)
+		or remotes:WaitForChild(RemoteNames.MonetizationAction, 5)
+	if mAct ~= nil and mAct:IsA("RemoteEvent") then
+		monetizationActionRemote = mAct
+	end
+	local mState = remotes:FindFirstChild(RemoteNames.MonetizationStateSync)
+		or remotes:WaitForChild(RemoteNames.MonetizationStateSync, 5)
+	if mState ~= nil and mState:IsA("RemoteEvent") then
+		monetizationStateRemote = mState
+	end
+end
 
 local catalog = EquipmentTableLoader.build({
 	weapons = TableData.rows("WeaponItemDataSheet"),
@@ -388,6 +408,7 @@ do
 						uid = row.uid,
 						templateId = templateId,
 						gradeId = gradeId,
+						itemLevel = readInt(row.itemLevel),
 						affixes = readAffixes(row.affixes),
 						locked = row.locked == true,
 					})
@@ -419,6 +440,7 @@ do
 						templateId = templateId,
 						slot = row.slot,
 						gradeId = gradeId,
+						itemLevel = readInt(row.itemLevel),
 						affixes = readAffixes(row.affixes),
 						locked = row.locked == true,
 					})
@@ -450,6 +472,7 @@ do
 						templateId = templateId,
 						slot = row.slot,
 						gradeId = gradeId,
+						itemLevel = readInt(row.itemLevel),
 						damage = readNonNegative(row.damage, 0),
 						hp = readNonNegative(row.hp, 0),
 						criRate = readNonNegative(row.criRate, 0),
@@ -497,6 +520,13 @@ do
 	function readSnapshot(value: unknown): Snapshot
 		local row = if type(value) == "table" then value :: { [string]: any } else {}
 		local hunterLevel = readInt(row.hunterLevel)
+		local highestClearedFloor = readInt(row.highestClearedFloor)
+		if highestClearedFloor == nil then
+			local attrCleared = player:GetAttribute("HighestClearedFloor")
+			if type(attrCleared) == "number" and attrCleared == attrCleared and attrCleared >= 0 then
+				highestClearedFloor = math.floor(attrCleared)
+			end
+		end
 		local skillPoints = readInt(row.skillPoints)
 		local equippedWeaponUid: string? = nil
 		if type(row.equippedWeaponUid) == "string" and row.equippedWeaponUid ~= "" then
@@ -504,6 +534,9 @@ do
 		end
 		return {
 			hunterLevel = if hunterLevel ~= nil and hunterLevel > 0 then hunterLevel else 1,
+			highestClearedFloor = if highestClearedFloor ~= nil and highestClearedFloor >= 0
+				then highestClearedFloor
+				else 0,
 			skillPoints = if skillPoints ~= nil and skillPoints > 0 then skillPoints else 0,
 			gold = readNonNegative(row.gold, 0),
 			materials = readNumberMap(row.materials),
@@ -1962,6 +1995,7 @@ local function resolveInspect(snapshot: Snapshot): InspectItem?
 			uid = item.uid,
 			templateId = item.templateId,
 			gradeId = item.gradeId,
+			itemLevel = item.itemLevel,
 			slot = "Weapon",
 			locked = item.locked,
 			affixes = item.affixes,
@@ -1979,6 +2013,7 @@ local function resolveInspect(snapshot: Snapshot): InspectItem?
 			uid = item.uid,
 			templateId = item.templateId,
 			gradeId = item.gradeId,
+			itemLevel = item.itemLevel,
 			slot = item.slot,
 			locked = item.locked,
 			affixes = item.affixes,
@@ -1996,6 +2031,7 @@ local function resolveInspect(snapshot: Snapshot): InspectItem?
 		uid = item.uid,
 		templateId = item.templateId,
 		gradeId = item.gradeId,
+		itemLevel = item.itemLevel,
 		slot = item.slot,
 		locked = item.locked,
 		affixes = item.affixes,
@@ -2187,6 +2223,77 @@ local function restoreScrollY(scroll: ScrollingFrame, savedY: number, canvasHeig
 	scroll.CanvasPosition = Vector2.new(0, math.clamp(savedY, 0, maxScrollY))
 end
 
+local function attachItemLevelBadge(tileRoot: GuiObject, itemLevel: number?)
+	local lv = if type(itemLevel) == "number" and itemLevel >= 1 then math.clamp(math.floor(itemLevel), 1, 99) else 1
+	local badge = Instance.new("Frame")
+	badge.Name = "ItemLevelBadge"
+	badge.AnchorPoint = Vector2.new(0, 0)
+	badge.Position = UDim2.fromOffset(4, 4)
+	badge.Size = UDim2.fromOffset(46, 20)
+	badge.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceInset)
+	badge.BackgroundTransparency = 0.15
+	badge.BorderSizePixel = 0
+	badge.Active = false
+	badge.ZIndex = 8
+	UITheme.applyCorner(badge, 6)
+	UITheme.applyStroke(badge, COLOR.strokeColor, 1.5, 0)
+	local label = Instance.new("TextLabel")
+	label.Name = "Text"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBlack
+	label.TextColor3 = COLOR.affixGold
+	label.Text = tr(LocalizationKeys.Equip_ItemLevel_Badge, { level = lv })
+	label.AutoLocalize = false
+	label.Active = false
+	label.ZIndex = 9
+	ResponsiveCanvas.fitText(label, 14, 8)
+	label.Parent = badge
+	badge.Parent = tileRoot
+end
+
+local function attachSlotLockOverlay(tileRoot: GuiObject, unlockFloor: number?)
+	local overlay = Instance.new("Frame")
+	overlay.Name = "SlotLockOverlay"
+	overlay.Size = UDim2.fromScale(1, 1)
+	overlay.BackgroundColor3 = Color3.fromRGB(8, 12, 22)
+	overlay.BackgroundTransparency = 0.28
+	overlay.BorderSizePixel = 0
+	overlay.Active = true
+	overlay.ZIndex = 12
+	UITheme.applyCorner(overlay, UIThemeTokens.CORNERS.slot)
+
+	local padlock = Instance.new("ImageLabel")
+	padlock.Name = "Padlock"
+	padlock.AnchorPoint = Vector2.new(0.5, 0.5)
+	padlock.Position = UDim2.fromScale(0.5, 0.36)
+	padlock.Size = UDim2.fromOffset(28, 28)
+	padlock.BackgroundTransparency = 1
+	padlock.ScaleType = Enum.ScaleType.Fit
+	padlock.Active = false
+	padlock.ZIndex = 13
+	HudIconUtil.applyIcon(padlock, HudIconUtil.Ids.UiLock)
+	padlock.Parent = overlay
+
+	local hint = Instance.new("TextLabel")
+	hint.Name = "UnlockHint"
+	hint.AnchorPoint = Vector2.new(0.5, 1)
+	hint.Position = UDim2.new(0.5, 0, 1, -4)
+	hint.Size = UDim2.new(1, -6, 0, 22)
+	hint.BackgroundTransparency = 1
+	hint.Font = Enum.Font.GothamBlack
+	hint.TextColor3 = COLOR.accentAmber
+	hint.Text = if unlockFloor ~= nil then tr(LocalizationKeys.Equip_Slot_LockedHint, { floor = unlockFloor }) else ""
+	hint.AutoLocalize = false
+	hint.Active = false
+	hint.ZIndex = 13
+	ResponsiveCanvas.fitText(hint, 14, 8)
+	UITheme.applyStroke(hint, COLOR.strokeColor, 1.5, 0)
+	hint.Parent = overlay
+
+	overlay.Parent = tileRoot
+end
+
 local GearView = {}
 
 local function setChip(key: string, valueText: string, valueColor: Color3)
@@ -2274,52 +2381,71 @@ function GearView.buildBoard(snapshot: Snapshot, equippedWeapon: OwnedWeapon?)
 		end))
 	end
 
+	local highestCleared = snapshot.highestClearedFloor
+	if equippedWeapon ~= nil then
+		attachItemLevelBadge(weaponTile.root, equippedWeapon.itemLevel)
+	end
 	for index, slot in ARMOR_SLOTS do
+		local lockState = EquipmentUiRules.getSlotLockState(slot, highestCleared)
 		local armor = findArmor(snapshot, snapshot.equippedArmor[slot])
 		local onPress: (() -> ())? = nil
-		if armor ~= nil then
+		if not lockState.locked and armor ~= nil then
 			local armorUid = armor.uid
 			onPress = function()
 				chooseGear("Armor", armorUid)
 			end
 		end
-		newTile({
+		local tile = newTile({
 			name = slot,
 			parent = ui.armorHost,
 			layoutOrder = index,
 			square = true,
-			gradeId = if armor ~= nil then armor.gradeId else nil,
-			templateId = if armor ~= nil then armor.templateId else nil,
+			gradeId = if not lockState.locked and armor ~= nil then armor.gradeId else nil,
+			templateId = if not lockState.locked and armor ~= nil then armor.templateId else nil,
 			emptyIconId = HudIconUtil.EmptySlotBySlot[slot],
 			slotLabel = slotLabel(slot),
-			selected = armor ~= nil and selectedGear ~= nil and selectedGear.uid == armor.uid,
-			locked = armor ~= nil and armor.locked,
+			selected = not lockState.locked and armor ~= nil and selectedGear ~= nil and selectedGear.uid == armor.uid,
+			locked = not lockState.locked and armor ~= nil and armor.locked,
 			onActivated = onPress,
 		})
+		if lockState.locked then
+			attachSlotLockOverlay(tile.root, lockState.unlockFloor)
+		elseif armor ~= nil then
+			attachItemLevelBadge(tile.root, armor.itemLevel)
+		end
 	end
 
 	for index, slot in ACCESSORY_EQUIP_SLOTS do
+		local lockState = EquipmentUiRules.getSlotLockState(slot, highestCleared)
 		local accessory = findAccessory(snapshot, snapshot.equippedAccessories[slot])
 		local onPress: (() -> ())? = nil
-		if accessory ~= nil then
+		if not lockState.locked and accessory ~= nil then
 			local accessoryUid = accessory.uid
 			onPress = function()
 				chooseGear("Accessory", accessoryUid)
 			end
 		end
-		newTile({
+		local tile = newTile({
 			name = slot,
 			parent = ui.accessoryHost,
 			layoutOrder = index,
 			square = true,
-			gradeId = if accessory ~= nil then accessory.gradeId else nil,
-			templateId = if accessory ~= nil then accessory.templateId else nil,
+			gradeId = if not lockState.locked and accessory ~= nil then accessory.gradeId else nil,
+			templateId = if not lockState.locked and accessory ~= nil then accessory.templateId else nil,
 			emptyIconId = HudIconUtil.EmptySlotBySlot[slot],
 			slotLabel = slotLabel(slot),
-			selected = accessory ~= nil and selectedGear ~= nil and selectedGear.uid == accessory.uid,
-			locked = accessory ~= nil and accessory.locked,
+			selected = not lockState.locked
+				and accessory ~= nil
+				and selectedGear ~= nil
+				and selectedGear.uid == accessory.uid,
+			locked = not lockState.locked and accessory ~= nil and accessory.locked,
 			onActivated = onPress,
 		})
+		if lockState.locked then
+			attachSlotLockOverlay(tile.root, lockState.unlockFloor)
+		elseif accessory ~= nil then
+			attachItemLevelBadge(tile.root, accessory.itemLevel)
+		end
 	end
 
 	polishEmptySlotLabels(ui.armorHost)
@@ -2473,6 +2599,7 @@ function GearView.buildInspector(
 			Enum.TextXAlignment.Left
 		)
 		subtitle.Text = joinDot({
+			tr(LocalizationKeys.Equip_ItemLevel_Badge, { level = detail.itemLevel or 1 }),
 			gradeLabel(detail.gradeId),
 			inspectSlotText(snapshot, detail) .. if tier ~= nil then " " .. tostring(tier) else "",
 		})
@@ -2815,6 +2942,7 @@ function GearView.buildBag(snapshot: Snapshot)
 		category: GearCategory,
 		uid: string,
 		gradeId: number,
+		itemLevel: number?,
 		templateId: number,
 		locked: boolean,
 		equipped: boolean,
@@ -2831,6 +2959,7 @@ function GearView.buildBag(snapshot: Snapshot)
 			category = "Weapon",
 			uid = weapon.uid,
 			gradeId = weapon.gradeId,
+			itemLevel = weapon.itemLevel,
 			templateId = weapon.templateId,
 			locked = weapon.locked,
 			equipped = snapshot.equippedWeaponUid == weapon.uid,
@@ -2841,6 +2970,7 @@ function GearView.buildBag(snapshot: Snapshot)
 			category = "Armor",
 			uid = armor.uid,
 			gradeId = armor.gradeId,
+			itemLevel = armor.itemLevel,
 			templateId = armor.templateId,
 			locked = armor.locked,
 			equipped = snapshot.equippedArmor[armor.slot] == armor.uid,
@@ -2851,6 +2981,7 @@ function GearView.buildBag(snapshot: Snapshot)
 			category = "Accessory",
 			uid = accessory.uid,
 			gradeId = accessory.gradeId,
+			itemLevel = accessory.itemLevel,
 			templateId = accessory.templateId,
 			locked = accessory.locked,
 			equipped = slotHolding(snapshot.equippedAccessories, accessory.uid) ~= nil,
@@ -2868,7 +2999,7 @@ function GearView.buildBag(snapshot: Snapshot)
 	for index, entry in entries do
 		local category = entry.category
 		local uid = entry.uid
-		newTile({
+		local tile = newTile({
 			name = "BagTile",
 			parent = ui.bagScroll,
 			layoutOrder = index,
@@ -2882,6 +3013,7 @@ function GearView.buildBag(snapshot: Snapshot)
 				chooseGear(category, uid)
 			end,
 		})
+		attachItemLevelBadge(tile.root, entry.itemLevel)
 	end
 	ui.emptyLabel.Visible = #entries == 0
 	ui.emptyLabel.Text = tr(LocalizationKeys.Equip_Empty_Inventory)
@@ -3188,9 +3320,134 @@ end
 local gearMenu: PopButton.PopButtonHandle
 local craftMenu: PopButton.PopButtonHandle
 local skillMenu: PopButton.PopButtonHandle
+local stepUpMenu: PopButton.PopButtonHandle
+local monthlyBoostMenu: PopButton.PopButtonHandle
+local quickEquipButton: PopButton.PopButtonHandle
 local gearTab: PopButton.PopButtonHandle
 local craftTab: PopButton.PopButtonHandle
 local skillTab: PopButton.PopButtonHandle
+
+local quickEquipHost = Instance.new("Frame")
+quickEquipHost.Name = "QuickEquipToast"
+quickEquipHost.AnchorPoint = Vector2.new(0.5, 0)
+quickEquipHost.Position = UDim2.new(0.5, 0, 0, 146)
+quickEquipHost.Size = UDim2.fromOffset(280, 56)
+quickEquipHost.BackgroundTransparency = 1
+quickEquipHost.BorderSizePixel = 0
+quickEquipHost.Visible = false
+quickEquipHost.Active = false
+quickEquipHost.ZIndex = 52
+quickEquipHost.Parent = canvas.root
+
+quickEquipButton = PopButton.create({
+	name = "QuickEquipBest",
+	parent = quickEquipHost,
+	size = UDim2.fromScale(1, 1),
+	variant = "Reward",
+	maxTextSize = 22,
+	minTextSize = 10,
+	onActivated = function()
+		quickEquipHost.Visible = false
+		fireAutoEquipBest()
+	end,
+})
+
+local function refreshMonetizationButtons()
+	local rawTier = player:GetAttribute("ExpPassTier")
+	local tier = if type(rawTier) == "number" and rawTier == rawTier then math.clamp(math.floor(rawTier), 0, 5) else 0
+	local nextTier = MonetizationRules.getNextStepUpTier(tier)
+	if nextTier == nil then
+		stepUpMenu.root.Visible = false
+	else
+		stepUpMenu.root.Visible = true
+		stepUpMenu:setText(tr(LocalizationKeys.Hud_StepUpExp_Btn, {
+			mult = nextTier.totalMult,
+			price = nextTier.priceRobux,
+		}))
+	end
+
+	local rawExpires = player:GetAttribute("MonthlyBoostExpiresAt")
+	local expiresAt = if type(rawExpires) == "number" and rawExpires == rawExpires then rawExpires else 0
+	local remainingDays = MonetizationRules.getMonthlyBoostRemainingDays(expiresAt, os.time())
+	if remainingDays > 0 then
+		monthlyBoostMenu:setText(
+			tr(LocalizationKeys.Hud_MonthlyBoost_Active, { days = remainingDays })
+				.. " · "
+				.. tr(LocalizationKeys.Hud_MonthlyBoost_Extend)
+		)
+	else
+		monthlyBoostMenu:setText(tr(LocalizationKeys.Hud_MonthlyBoost_Btn))
+	end
+end
+
+local function refreshQuickEquipToast(snapshot: Snapshot)
+	quickEquipButton:setText(tr(LocalizationKeys.Equip_Btn_AutoBest))
+	if modalOpen then
+		quickEquipHost.Visible = false
+		return
+	end
+	local weaponSummaries: { EquipmentUiRules.GearSummaryItem } = {}
+	for _, weapon in snapshot.weapons do
+		local tmpl = catalog.weaponsById[weapon.templateId]
+		table.insert(weaponSummaries, {
+			uid = weapon.uid,
+			category = "Weapon",
+			templateId = weapon.templateId,
+			slot = "Weapon",
+			gradeId = weapon.gradeId,
+			itemLevel = weapon.itemLevel,
+			tier = if tmpl ~= nil then tmpl.tier else 1,
+			weaponType = if tmpl ~= nil then tmpl.weaponType else nil,
+			affixes = weapon.affixes :: any,
+		})
+	end
+	local armorSummaries: { EquipmentUiRules.GearSummaryItem } = {}
+	for _, armor in snapshot.armors do
+		local tmpl = catalog.armorsById[armor.templateId]
+		table.insert(armorSummaries, {
+			uid = armor.uid,
+			category = "Armor",
+			templateId = armor.templateId,
+			slot = armor.slot,
+			gradeId = armor.gradeId,
+			itemLevel = armor.itemLevel,
+			tier = if tmpl ~= nil then tmpl.tier else 1,
+			affixes = armor.affixes :: any,
+		})
+	end
+	local accSummaries: { EquipmentUiRules.GearSummaryItem } = {}
+	for _, acc in snapshot.accessories do
+		local tmpl = catalog.accessoriesById[acc.templateId]
+		table.insert(accSummaries, {
+			uid = acc.uid,
+			category = "Accessory",
+			templateId = acc.templateId,
+			slot = acc.slot,
+			gradeId = acc.gradeId,
+			itemLevel = acc.itemLevel,
+			tier = if tmpl ~= nil then tmpl.tier else 1,
+			affixes = acc.affixes :: any,
+		})
+	end
+	local preferredType: string? = nil
+	local currentWeapon = findWeapon(snapshot, snapshot.equippedWeaponUid)
+	if currentWeapon ~= nil then
+		local tmpl = catalog.weaponsById[currentWeapon.templateId]
+		if tmpl ~= nil then
+			preferredType = tmpl.weaponType
+		end
+	end
+	quickEquipHost.Visible = EquipmentUiRules.hasBetterGearUpgrade(
+		weaponSummaries,
+		armorSummaries,
+		accSummaries,
+		snapshot.equippedWeaponUid,
+		snapshot.equippedArmor,
+		snapshot.equippedAccessories,
+		snapshot.highestClearedFloor,
+		preferredType
+	)
+end
 
 local function render()
 	local snapshot = latest
@@ -3203,6 +3460,8 @@ local function render()
 	gearMenu:setText(tr(LocalizationKeys.Menu_Equipment_Btn))
 	craftMenu:setText(tr(LocalizationKeys.Menu_Craft_Btn))
 	skillMenu:setText(tr(LocalizationKeys.Menu_Skills_Btn))
+	refreshMonetizationButtons()
+	refreshQuickEquipToast(snapshot)
 	gearTab:setText(tr(LocalizationKeys.Menu_Equipment_Btn))
 	craftTab:setText(tr(LocalizationKeys.Menu_Craft_Btn))
 	skillTab:setText(tr(LocalizationKeys.Menu_Skills_Btn))
@@ -3367,16 +3626,48 @@ craftMenu = PopButton.create({
 		openMenu("Craft")
 	end,
 })
+-- Temporarily hide legacy Craft button until Equipment Enhancement revamp.
+craftMenu.root.Visible = false
 skillMenu = PopButton.create({
 	name = "SkillMenu",
 	parent = rail,
 	size = menuSize,
-	layoutOrder = 3,
+	layoutOrder = 2,
 	variant = "Reward",
 	maxTextSize = 26,
 	minTextSize = 8,
 	onActivated = function()
 		openMenu("Skills")
+	end,
+})
+stepUpMenu = PopButton.create({
+	name = "StepUpExpMenu",
+	parent = rail,
+	size = menuSize,
+	layoutOrder = 3,
+	variant = "Reward",
+	maxTextSize = 22,
+	minTextSize = 8,
+	onActivated = function()
+		SoundManager.playCue("UiClick")
+		if monetizationActionRemote ~= nil then
+			monetizationActionRemote:FireServer("PromptStepUpPass")
+		end
+	end,
+})
+monthlyBoostMenu = PopButton.create({
+	name = "MonthlyBoostMenu",
+	parent = rail,
+	size = menuSize,
+	layoutOrder = 4,
+	variant = "Action",
+	maxTextSize = 20,
+	minTextSize = 8,
+	onActivated = function()
+		SoundManager.playCue("UiClick")
+		if monetizationActionRemote ~= nil then
+			monetizationActionRemote:FireServer("PromptMonthlyBoost")
+		end
 	end,
 })
 
@@ -3458,6 +3749,7 @@ craftTab = PopButton.create({
 		selectTab("Craft")
 	end,
 })
+craftTab.root.Visible = false
 skillTab = PopButton.create({
 	name = "SkillTab",
 	parent = tabHost,
@@ -3523,11 +3815,45 @@ local function cleanup()
 	gearMenu:destroy()
 	craftMenu:destroy()
 	skillMenu:destroy()
+	stepUpMenu:destroy()
+	monthlyBoostMenu:destroy()
+	quickEquipButton:destroy()
 	gearTab:destroy()
 	craftTab:destroy()
 	skillTab:destroy()
 	modal:destroy()
 	canvas.destroy()
+end
+
+table.insert(
+	connections,
+	player:GetAttributeChangedSignal("ExpPassTier"):Connect(function()
+		refreshMonetizationButtons()
+	end)
+)
+table.insert(
+	connections,
+	player:GetAttributeChangedSignal("MonthlyBoostExpiresAt"):Connect(function()
+		refreshMonetizationButtons()
+	end)
+)
+table.insert(
+	connections,
+	player:GetAttributeChangedSignal("HighestClearedFloor"):Connect(function()
+		local attrCleared = player:GetAttribute("HighestClearedFloor")
+		if type(attrCleared) == "number" and attrCleared == attrCleared and attrCleared >= 0 then
+			latest.highestClearedFloor = math.floor(attrCleared)
+		end
+		queueRefresh()
+	end)
+)
+if monetizationStateRemote ~= nil then
+	table.insert(
+		connections,
+		monetizationStateRemote.OnClientEvent:Connect(function()
+			refreshMonetizationButtons()
+		end)
+	)
 end
 
 local function sameExceptGold(previous: Snapshot, nextSnapshot: Snapshot): boolean

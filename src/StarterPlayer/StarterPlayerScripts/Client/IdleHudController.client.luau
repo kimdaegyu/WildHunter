@@ -92,37 +92,6 @@ local function finite(value: any, fallback: number): number
 	return fallback
 end
 
-local function readMasteryPercent(): number
-	local ok, rows = pcall(function()
-		return TableData.rows("ConstDataSheet")
-	end)
-	if not ok or type(rows) ~= "table" then
-		return 1
-	end
-	for _, row in rows do
-		if type(row) == "table" and row.Key == "MasteryDamagePctPerPoint" then
-			local value = tonumber(row.Value)
-			if value ~= nil and value == value and value > 0 and value < math.huge then
-				return value
-			end
-		end
-	end
-	return 1
-end
-
-local function formatPct(value: number): string
-	if value >= 1000 then
-		return BigNumberRules.format(value)
-	end
-	local rounded = math.floor(value * 10 + 0.5) / 10
-	if rounded == math.floor(rounded) then
-		return tostring(math.floor(rounded))
-	end
-	return string.format("%.1f", rounded)
-end
-
-local masteryPercentPerPoint = readMasteryPercent()
-
 local cageNameKeys: { [number]: string } = {}
 local eggGradeById: { [number]: number } = {}
 local gradeNameKeys: { [number]: string } = {}
@@ -477,26 +446,22 @@ addDot(friendIcon, "BodyA", UDim2.fromScale(0.32, 0.72), UDim2.fromOffset(18, 16
 addDot(friendIcon, "HeadB", UDim2.fromScale(0.68, 0.30), UDim2.fromOffset(14, 14), friendSky)
 addDot(friendIcon, "BodyB", UDim2.fromScale(0.70, 0.72), UDim2.fromOffset(18, 16), friendSky)
 
-local masteryRow, masteryIcon, masteryReadout = makeStatRow("WeaponMasteryRow", 2, masteryAccent, 34)
-local function addBlade(rotation: number)
-	local blade = Instance.new("Frame")
-	blade.Name = "Blade"
-	blade.AnchorPoint = Vector2.new(0.5, 0.5)
-	blade.Position = UDim2.fromScale(0.5, 0.5)
-	blade.Size = UDim2.fromOffset(6, 28)
-	blade.Rotation = rotation
-	blade.BackgroundColor3 = masteryAccent
-	blade.BorderSizePixel = 0
-	blade.Active = false
-	blade.ZIndex = 3
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(1, 0)
-	corner.Parent = blade
-	blade.Parent = masteryIcon
-end
-addBlade(-42)
-addBlade(42)
-masteryRow.Visible = true
+local expRow, expIcon, expReadout = makeStatRow("HunterExpRow", 2, masteryAccent, 32)
+local expRateLabel = makeFitLabel(
+	"ExpRate",
+	expRow,
+	UDim2.new(1, -(STAT_ICON + 8), 0, 20),
+	20,
+	12,
+	UITheme.color(UIThemeTokens.COLORS.AccentEmerald),
+	Enum.Font.GothamBold,
+	Enum.TextXAlignment.Left
+)
+expRateLabel.Position = UDim2.new(0, STAT_ICON + 8, 1, -18)
+expRateLabel.Visible = false
+expRateLabel.AutoLocalize = false
+expReadout.AutoLocalize = false
+expRow.Visible = true
 
 local function mountStatHudIcon(host: Frame, iconId: number)
 	local icon = Instance.new("ImageLabel")
@@ -523,7 +488,7 @@ local function mountStatHudIcon(host: Frame, iconId: number)
 end
 
 mountStatHudIcon(friendIcon, HudIconUtil.Ids.FriendBonus)
-mountStatHudIcon(masteryIcon, HudIconUtil.Ids.Mastery)
+mountStatHudIcon(expIcon, HudIconUtil.Ids.Mastery)
 
 local goldRow, goldIconHost, goldAmount = makeStatRow("GoldRow", 3, rewardGold, 38)
 goldRow.Visible = true
@@ -881,13 +846,6 @@ end
 local function render()
 	local current = snapshot
 	local gold = if current ~= nil then finite(current.gold, 0) else 0
-	local weaponType = if current ~= nil and type(current.activeWeaponType) == "string"
-		then current.activeWeaponType
-		else "Greatsword"
-	local masteryMap = if current ~= nil and type(current.masteryByWeapon) == "table"
-		then current.masteryByWeapon
-		else nil
-	local masteryPoints = if masteryMap ~= nil then finite(masteryMap[weaponType], 0) else 0
 	local rawFriendCount = player:GetAttribute("FriendCountInServer")
 	local friendBonus =
 		DiabloHudRules.computeFriendBonus(if type(rawFriendCount) == "number" then rawFriendCount else nil)
@@ -895,7 +853,19 @@ local function render()
 	if friendBonus.visible then
 		friendReadout.Text = friendBonus.text
 	end
-	masteryReadout.Text = formatPct(masteryPoints * masteryPercentPerPoint) .. "%"
+	local hunterExp = finite(player:GetAttribute("HunterExp"), 0)
+	local hunterExpRate = finite(player:GetAttribute("HunterExpRate"), 0)
+	expReadout.Text = BigNumberRules.format(hunterExp)
+	if hunterExpRate > 0 then
+		expRateLabel.Visible = true
+		expRateLabel.Text = Localization.getText(LocalizationKeys.Hud_HunterExpRate, nil, {
+			amount = BigNumberRules.format(hunterExpRate),
+		})
+		expReadout.Size = UDim2.new(1, -(STAT_ICON + 8), 1, -18)
+	else
+		expRateLabel.Visible = false
+		expReadout.Size = UDim2.new(1, -(STAT_ICON + 8), 1, 0)
+	end
 	goldAmount.Text = BigNumberRules.format(gold)
 
 	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
@@ -1024,6 +994,15 @@ track(player:GetAttributeChangedSignal("ActiveFloor"):Connect(function()
 	render()
 end))
 track(player:GetAttributeChangedSignal("FriendCountInServer"):Connect(function()
+	render()
+end))
+track(player:GetAttributeChangedSignal("HunterExp"):Connect(function()
+	render()
+end))
+track(player:GetAttributeChangedSignal("HunterExpRate"):Connect(function()
+	render()
+end))
+track(player:GetAttributeChangedSignal("HunterLevel"):Connect(function()
 	render()
 end))
 track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()

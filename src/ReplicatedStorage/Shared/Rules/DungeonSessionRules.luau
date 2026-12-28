@@ -167,6 +167,27 @@ local function unlockIfBossZoneEmpty(state: DungeonSessionState, wasInBossZone: 
 	state.bossScaling = freshEntity(state.bossScaling.baseMaxHp)
 end
 
+function DungeonSessionRules.canAccessFloor(floor: number, highestClearedFloor: number, totalFloors: number?): boolean
+	if type(floor) ~= "number" or floor ~= floor or floor < 1 or floor == math.huge then
+		return false
+	end
+	local total = if type(totalFloors) == "number"
+			and totalFloors == totalFloors
+			and totalFloors < math.huge
+		then math.max(0, math.floor(totalFloors))
+		else 15
+	local cleared = 0
+	if
+		type(highestClearedFloor) == "number"
+		and highestClearedFloor == highestClearedFloor
+		and highestClearedFloor < math.huge
+	then
+		cleared = math.max(0, math.floor(highestClearedFloor))
+	end
+	local accessible = math.min(total, cleared + 1)
+	return math.floor(floor) <= accessible
+end
+
 function DungeonSessionRules.getFloorOriginY(floor: number, sizeStuds: number?): number
 	local size = if sizeStuds ~= nil then sizeStuds else 500
 	if size ~= size or size == math.huge or size == -math.huge then

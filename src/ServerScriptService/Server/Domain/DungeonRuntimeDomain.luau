@@ -725,11 +725,16 @@ local function memberRuntime(world: DungeonWorldState, userId: number): (number?
 	return ownerId, runtime
 end
 
-local function hunterCanEnter(floorCfg: DungeonTableLoader.FloorConfig, hunterLevel: number): boolean
-	return type(hunterLevel) == "number"
-		and hunterLevel == hunterLevel
-		and hunterLevel < math.huge
-		and hunterLevel >= floorCfg.unlockHunterLv
+local function resolvedClearedFloor(highestClearedFloor: number?): number
+	if type(highestClearedFloor) == "number" then
+		return highestClearedFloor
+	end
+	-- Adapters still omit this field until TASK-201; treat omitted as fully cleared.
+	return 15
+end
+
+local function floorIsAccessible(floorNumber: number, highestClearedFloor: number?): boolean
+	return DungeonSessionRules.canAccessFloor(floorNumber, resolvedClearedFloor(highestClearedFloor), 15)
 end
 
 function DungeonRuntimeDomain.createWorld(data: DungeonTableLoader.LoadedDungeonData): DungeonWorldState
@@ -750,9 +755,10 @@ function DungeonRuntimeDomain.createInstance(
 	userId: number,
 	slotIndex: number,
 	floorNumber: number,
-	hunterLevel: number,
+	_hunterLevel: number,
 	now: number,
-	requestedMode: DungeonTableLoader.DungeonEntryMode?
+	requestedMode: DungeonTableLoader.DungeonEntryMode?,
+	highestClearedFloor: number?
 ): (boolean, DungeonWorldState | string)
 	local floorCfg = data.floorsByNumber[floorNumber]
 	if floorCfg == nil then
@@ -762,8 +768,8 @@ function DungeonRuntimeDomain.createInstance(
 	if originY == nil then
 		return false, "InvalidSlot"
 	end
-	if not hunterCanEnter(floorCfg, hunterLevel) then
-		return false, "HunterLevelTooLow"
+	if not floorIsAccessible(floorNumber, highestClearedFloor) then
+		return false, "FloorLocked"
 	end
 
 	local owned = world.floors[userId]
@@ -774,7 +780,7 @@ function DungeonRuntimeDomain.createInstance(
 		if world.memberOwner[userId] ~= nil then
 			return false, "AlreadyInDungeon"
 		end
-		return DungeonRuntimeDomain.joinInstance(world, data, userId, userId, hunterLevel, now)
+		return DungeonRuntimeDomain.joinInstance(world, data, userId, userId, _hunterLevel, now, highestClearedFloor)
 	end
 	if world.memberOwner[userId] ~= nil then
 		return false, "AlreadyInDungeon"
@@ -879,8 +885,9 @@ function DungeonRuntimeDomain.joinInstance(
 	data: DungeonTableLoader.LoadedDungeonData,
 	userId: number,
 	ownerUserId: number,
-	hunterLevel: number,
-	now: number
+	_hunterLevel: number,
+	now: number,
+	highestClearedFloor: number?
 ): (boolean, DungeonWorldState | string)
 	local runtime = world.floors[ownerUserId]
 	if runtime == nil then
@@ -903,8 +910,8 @@ function DungeonRuntimeDomain.joinInstance(
 	if runtime.entryMode ~= "Party" and userId ~= ownerUserId then
 		return false, "SoloInstance"
 	end
-	if not hunterCanEnter(floorCfg, hunterLevel) then
-		return false, "HunterLevelTooLow"
+	if not floorIsAccessible(runtime.floor, highestClearedFloor) then
+		return false, "FloorLocked"
 	end
 
 	local joined = DungeonSessionRules.joinDungeon(runtime.session, userId, now, floorCfg.hpMults)
@@ -945,7 +952,8 @@ function DungeonRuntimeDomain.enterFloor(
 	floorNumber: number,
 	hunterLevel: number,
 	now: number,
-	slotIndex: number?
+	slotIndex: number?,
+	highestClearedFloor: number?
 ): (boolean, DungeonWorldState | string)
 	local floorCfg = data.floorsByNumber[floorNumber]
 	if floorCfg == nil then
@@ -958,8 +966,8 @@ function DungeonRuntimeDomain.enterFloor(
 		end
 		return false, "AlreadyInDungeon"
 	end
-	if not hunterCanEnter(floorCfg, hunterLevel) then
-		return false, "HunterLevelTooLow"
+	if not floorIsAccessible(floorNumber, highestClearedFloor) then
+		return false, "FloorLocked"
 	end
 
 	local bestOwner: number? = nil
@@ -974,13 +982,23 @@ function DungeonRuntimeDomain.enterFloor(
 		end
 	end
 	if bestOwner ~= nil then
-		return DungeonRuntimeDomain.joinInstance(world, data, userId, bestOwner, hunterLevel, now)
+		return DungeonRuntimeDomain.joinInstance(world, data, userId, bestOwner, hunterLevel, now, highestClearedFloor)
 	end
 	if sawParty then
 		return false, "DungeonFull"
 	end
 	local slot = if slotIndex ~= nil then slotIndex else 1
-	return DungeonRuntimeDomain.createInstance(world, data, userId, slot, floorNumber, hunterLevel, now)
+	return DungeonRuntimeDomain.createInstance(
+		world,
+		data,
+		userId,
+		slot,
+		floorNumber,
+		hunterLevel,
+		now,
+		nil,
+		highestClearedFloor
+	)
 end
 
 function DungeonRuntimeDomain.leaveFloor(

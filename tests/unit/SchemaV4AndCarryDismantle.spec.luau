@@ -124,8 +124,8 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("accepts a v4 default and rejects corrupted cages and lock flags", function()
-		assert.equal(DataConfig.default.schemaVersion, 5)
+	t.test("accepts a v6 default and rejects corrupted cages and lock flags", function()
+		assert.equal(DataConfig.default.schemaVersion, 6)
 		assert.equal(DataConfig.default.carryingCage, nil)
 		assert.equal(#DataConfig.default.cageInventory, 0)
 		assert.truthy(DataConfig.check(DataConfig.default))
@@ -201,77 +201,15 @@ return function(t: any)
 		assert.falsy(DataConfig.check(badArmorLock))
 	end)
 
-	t.test("migrates v1 to v2 to v3 to v4 without mutating sources", function()
+	t.test("rejects stale pre-v6 schema versions under clean v6 dev reset", function()
 		local legacy = legacyV1Profile()
-		local v2 = DataConfig.migrations[1].migrate(legacy)
-		local v3 = DataConfig.migrations[2].migrate(v2)
-		assert.equal(v3.schemaVersion, 3)
-		v3.settings = validSettings()
-		v3.penMonsters[1].locked = true
-		v3.weapons = {
-			{ uid = "w", templateId = 1001, weaponType = "Greatsword", gradeId = 4, locked = false },
-		}
-		v3.carryingCage = {
-			uid = "carry",
-			eggId = 7,
-			acquiredAt = 11,
-			sourceFloor = 15,
-		}
-		v3.cageInventory = {
-			{ uid = "stored", eggId = 8, acquiredAt = 12, locked = true },
-		}
-
-		local v4 = DataConfig.migrations[3].migrate(v3)
-		assert.equal(DataConfig.migrations[3].backwardsCompatible, false)
-		assert.equal(legacy.schemaVersion, 1)
-		assert.equal(v2.schemaVersion, 2)
-		assert.equal(v3.schemaVersion, 3)
-		assert.equal(v4.schemaVersion, 4)
-		assert.truthy(v4 ~= v3)
-		assert.truthy(v4.carryingCage ~= v3.carryingCage)
-		assert.truthy(v4.cageInventory ~= v3.cageInventory)
-		assert.truthy(v4.cageInventory[1] ~= v3.cageInventory[1])
-		assert.truthy(v4.penMonsters[1] ~= v3.penMonsters[1])
-		assert.equal(v4.gold, 80)
-		assert.equal(v4.settings.locale, "ko")
-		assert.equal(v4.carryingCage.uid, "carry")
-		assert.equal(v4.carryingCage.sourceFloor, 15)
-		assert.equal(v4.cageInventory[1].locked, true)
-		assert.equal(v4.penMonsters[1].locked, true)
-		assert.equal(v4.weapons[1].locked, false)
-		assert.equal(v4.weaponMastery.Staff, 1.5)
-		assert.truthy(DataConfig.check(DataConfig.migrations[4].migrate(v4)))
-
-		v4.carryingCage.uid = "changed"
-		v4.cageInventory[1].locked = false
-		v4.penMonsters[1].locked = false
-		v4.settings.sfxVolume = 0
-		assert.equal(v3.carryingCage.uid, "carry")
-		assert.equal(v3.cageInventory[1].locked, true)
-		assert.equal(v3.penMonsters[1].locked, true)
-		assert.equal(v3.settings.sfxVolume, 0.8)
-
-		local again = DataConfig.migrations[3].migrate(v4)
-		assert.equal(v4.schemaVersion, 4)
-		assert.equal(again.schemaVersion, 4)
-		assert.equal(again.carryingCage.uid, "changed")
-		assert.equal(again.cageInventory[1].uid, "stored")
-		assert.equal(again.penMonsters[1].gradeId, 2)
-		assert.truthy(DataConfig.check(DataConfig.migrations[4].migrate(again)))
-
-		local invalidCarry = DataConfig.migrations[2].migrate(v2)
-		invalidCarry.carryingCage = { uid = "", eggId = 1, acquiredAt = 0, sourceFloor = 1 }
-		invalidCarry.cageInventory = {
-			{ uid = "ok", eggId = 0, acquiredAt = 1 },
-		}
-		invalidCarry.penMonsters[1].locked = "no"
-		local cleaned = DataConfig.migrations[3].migrate(invalidCarry)
-		assert.equal(invalidCarry.carryingCage.uid, "")
-		assert.equal(invalidCarry.penMonsters[1].locked, "no")
-		assert.equal(cleaned.carryingCage, nil)
-		assert.equal(#cleaned.cageInventory, 0)
-		assert.equal(cleaned.penMonsters[1].locked, nil)
-		assert.truthy(DataConfig.check(DataConfig.migrations[4].migrate(cleaned)))
+		assert.falsy(DataConfig.check(legacy))
+		local v5 = IdleSessionDomain.cloneProfile(DataConfig.default)
+		v5.schemaVersion = 5
+		assert.falsy(DataConfig.check(v5))
+		local v6 = IdleSessionDomain.cloneProfile(DataConfig.default)
+		v6.settings = validSettings()
+		assert.truthy(DataConfig.check(v6))
 	end)
 
 	t.test("cloneProfile deep-copies cages and optional lock flags", function()

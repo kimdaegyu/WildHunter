@@ -132,11 +132,14 @@ return function(t: any)
 		for _, row in ipairs(readRows("FacilityUpgradeDataSheet.txt")) do
 			if row.FacilityType == "Pen" then
 				penRows += 1
-				expect(row.PenPrefabName, "PenFence", "FacilityUpgradeDataSheet")
-				local level = math.clamp(math.floor(tonumber(row.Level) :: number), 1, 10)
+				local level = math.floor(tonumber(row.Level) :: number)
+				if level <= 10 then
+					expect(row.PenPrefabName, "PenFence", "FacilityUpgradeDataSheet")
+				end
+				local resolvedLevel = math.clamp(level, 1, 10)
 				assert.equal(
-					PrefabContractRules.resolvePenFencePrefabName(level, nil),
-					"PenFence_Lv" .. tostring(level)
+					PrefabContractRules.resolvePenFencePrefabName(resolvedLevel, nil),
+					"PenFence_Lv" .. tostring(resolvedLevel)
 				)
 				assert.equal(row.PenPrefabName, "PenFence_Lv" .. tostring(level))
 			end

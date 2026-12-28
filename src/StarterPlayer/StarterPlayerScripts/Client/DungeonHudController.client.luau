@@ -34,6 +34,22 @@ local ENTRY_WARNING_GAP = 8
 local ENTRY_BLOCK_KEYS: { [string]: string } = {
 	CarryingCage = LocalizationKeys.EntryBlock_CarryingCage,
 	CageInventoryFull = LocalizationKeys.EntryBlock_CageInventoryFull,
+	EquipInventoryOverflow = LocalizationKeys.Equip_InventoryOverflow_Hint,
+}
+local SLOT_NAME_KEYS: { [string]: string } = {
+	Head = LocalizationKeys.Slot_Head,
+	Torso = LocalizationKeys.Slot_Torso,
+	Shoulder = LocalizationKeys.Slot_Shoulder,
+	Hands = LocalizationKeys.Slot_Hands,
+	Bracers = LocalizationKeys.Slot_Bracers,
+	Belt = LocalizationKeys.Slot_Belt,
+	Legs = LocalizationKeys.Slot_Legs,
+	Feet = LocalizationKeys.Slot_Feet,
+	Necklace = LocalizationKeys.Slot_Necklace,
+	Earring = LocalizationKeys.Slot_Earring,
+	RingL = LocalizationKeys.Slot_RingL,
+	RingR = LocalizationKeys.Slot_RingR,
+	Charm = LocalizationKeys.Slot_Charm,
 }
 -- Break-badge strip: Tail is the only breakable seal.
 local PART_ORDER = { "Tail" }
@@ -59,6 +75,9 @@ type FloorRow = {
 	floor: number,
 	nameKey: string,
 	unlockHunterLv: number,
+	recommendedHunterLv: number,
+	floorMaxItemLv: number,
+	unlockEquipSlot: string,
 	entryMode: string?,
 	playerCount: number,
 	maxPlayers: number,
@@ -136,6 +155,7 @@ type BossPreview = {
 
 type DungeonSync = {
 	hunterLevel: number,
+	highestClearedFloor: number,
 	activeFloor: number?,
 	inBossZone: boolean,
 	openSelector: boolean,
@@ -312,10 +332,16 @@ local function readFloor(value: unknown): FloorRow?
 		return nil
 	end
 	local joinOwnerUserId = readUserId(row.joinOwnerUserId)
+	local recommendedHunterLv = readNumber(row.recommendedHunterLv) or unlockHunterLv
+	local floorMaxItemLv = readNumber(row.floorMaxItemLv) or 99
+	local unlockEquipSlot = readString(row.unlockEquipSlot) or ""
 	return {
 		floor = floor,
 		nameKey = nameKey,
 		unlockHunterLv = unlockHunterLv,
+		recommendedHunterLv = recommendedHunterLv,
+		floorMaxItemLv = floorMaxItemLv,
+		unlockEquipSlot = unlockEquipSlot,
 		entryMode = readString(row.entryMode),
 		playerCount = playerCount,
 		maxPlayers = maxPlayers,
@@ -544,13 +570,27 @@ local function readSync(value: unknown): DungeonSync?
 	if row.instanceEntryMode == "Solo" or row.instanceEntryMode == "Party" then
 		instanceEntryMode = row.instanceEntryMode :: string
 	end
+	local highestClearedFloor = readNumber(row.highestClearedFloor)
+	if highestClearedFloor == nil then
+		local attrCleared = player:GetAttribute("HighestClearedFloor")
+		if type(attrCleared) == "number" and attrCleared == attrCleared and attrCleared >= 0 then
+			highestClearedFloor = math.floor(attrCleared)
+		else
+			highestClearedFloor = 0
+		end
+	end
+	local entryBlockReason = readString(row.entryBlockReason)
+	if entryBlockReason == nil and player:GetAttribute("EquipInventoryOverflow") == true then
+		entryBlockReason = "EquipInventoryOverflow"
+	end
 	return {
 		hunterLevel = hunterLevel,
+		highestClearedFloor = math.max(0, math.floor(highestClearedFloor)),
 		activeFloor = activeFloor,
 		inBossZone = row.inBossZone == true,
 		openSelector = row.openSelector == true,
 		openBossPreview = row.openBossPreview == true,
-		entryBlockReason = readString(row.entryBlockReason),
+		entryBlockReason = entryBlockReason,
 		instanceEntryMode = instanceEntryMode,
 		isInstanceOwner = row.isInstanceOwner == true,
 		canOpenToParty = row.canOpenToParty == true,
@@ -1713,7 +1753,8 @@ local function addPartyCard(sync: DungeonSync, floor: FloorRow, party: OpenParty
 
 	local floorNumber = floor.floor
 	local ownerUserId = party.ownerUserId
-	local canJoin = sync.hunterLevel >= floor.unlockHunterLv and sync.entryBlockReason == nil
+	local floorLocked = floor.floor > sync.highestClearedFloor + 1
+	local canJoin = not floorLocked and sync.entryBlockReason == nil
 	local joinButton = PopButton.create({
 		name = "Join",
 		parent = card,
@@ -1765,13 +1806,26 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 		host,
 		"BossName",
 		UDim2.fromOffset(16, 44),
-		UDim2.new(0.5, -24, 0, 28),
+		UDim2.new(1, -490, 0, 28),
 		Enum.Font.GothamBold,
-		22,
+		20,
 		Enum.TextXAlignment.Left
 	)
 	bossLabel.TextColor3 = mutedColor
-	bossLabel.Text = Localization.getText(floor.bossNameKey)
+	local metaParts = {
+		Localization.getText(floor.bossNameKey),
+		Localization.getText(LocalizationKeys.Dungeon_RecommendedLv_Label, nil, {
+			level = math.floor(floor.recommendedHunterLv + 0.5),
+		}),
+		Localization.getText(LocalizationKeys.Dungeon_MaxItemLv_Label, nil, {
+			level = math.floor(floor.floorMaxItemLv + 0.5),
+		}),
+	}
+	local slotKey = SLOT_NAME_KEYS[floor.unlockEquipSlot]
+	if slotKey ~= nil then
+		table.insert(metaParts, Localization.getText(slotKey))
+	end
+	bossLabel.Text = table.concat(metaParts, " · ")
 
 	local pill = Instance.new("TextLabel")
 	pill.Name = "Occupancy"
@@ -1793,15 +1847,15 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 	UITheme.applyStroke(pill, strokeColor, UIThemeTokens.STROKES.text, 0)
 	pill.Parent = host
 
-	local locked = sync.hunterLevel < floor.unlockHunterLv
+	local locked = floor.floor > sync.highestClearedFloor + 1
 	local floorNumber = floor.floor
 	local blocked = sync.entryBlockReason ~= nil
 	local createEnabled = not blocked and not locked
 	if locked then
 		nameLabel.Text = nameLabel.Text
 			.. "  "
-			.. Localization.getText(LocalizationKeys.Dungeon_LockedLv_Label, nil, {
-				level = math.floor(floor.unlockHunterLv + 0.5),
+			.. Localization.getText(LocalizationKeys.Dungeon_LockedFloor_Label, nil, {
+				floor = math.max(1, floor.floor - 1),
 			})
 	end
 
@@ -1845,7 +1899,7 @@ local function addRow(sync: DungeonSync, floor: FloorRow)
 end
 
 local function floorSignature(sync: DungeonSync): string
-	local chunks = { tostring(sync.hunterLevel), sync.entryBlockReason or "" }
+	local chunks = { tostring(sync.hunterLevel), tostring(sync.highestClearedFloor), sync.entryBlockReason or "" }
 	for _, floor in sync.floors do
 		local partyBits = ""
 		for _, party in floor.openParties do

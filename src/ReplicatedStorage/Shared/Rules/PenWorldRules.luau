@@ -125,6 +125,7 @@ local BOSS_WANDER: WanderConfig = {
 local MAX_ROLL = 1 - 2 ^ -53
 
 PenWorldRules.MAX_PEN_VISUAL_TIER = 10
+PenWorldRules.MAX_AUTHORED_VISUAL_TIER = 15
 PenWorldRules.GATE_MIN_CLEARANCE_STUDS = 20
 
 local FENCE_TIER_SPECS: { PenFenceTierSpec } = {
@@ -383,6 +384,64 @@ function PenWorldRules.resolvePenTier(penLevel: number, explicitPrefabName: stri
 		end
 	end
 	return { tier = tier, prefabName = "PenFence_Lv" .. tostring(tier) }
+end
+
+local function requestedPrefabName(prefix: string, level: number, prefabName: string?, dummy: boolean): (number, string)
+	local visualLevel = math.max(1, math.floor(finiteOr(level, 1)))
+	local tier = if dummy
+		then math.clamp(math.ceil(visualLevel / 2), 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER)
+		else math.clamp(visualLevel, 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER)
+	if type(prefabName) == "string" then
+		local trimmed = string.match(prefabName, "^%s*(.-)%s*$")
+		if trimmed ~= nil and trimmed ~= "" then
+			local suffix = string.match(trimmed, "_Lv(%d+)$")
+			local explicitTier = if suffix ~= nil then tonumber(suffix) else nil
+			if explicitTier ~= nil then
+				tier = math.clamp(math.floor(explicitTier), 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER)
+			end
+			return tier, trimmed
+		end
+	end
+	return tier, prefix .. tostring(tier)
+end
+
+local function resolveTierWithFallback(
+	prefix: string,
+	level: number,
+	prefabName: string?,
+	availablePrefabs: { [string]: boolean }?,
+	dummy: boolean
+): string
+	local tier, requested = requestedPrefabName(prefix, level, prefabName, dummy)
+	if type(availablePrefabs) ~= "table" then
+		return requested
+	end
+	if availablePrefabs[requested] == true then
+		return requested
+	end
+	for fallbackTier = math.min(tier, PenWorldRules.MAX_AUTHORED_VISUAL_TIER), 1, -1 do
+		local candidate = prefix .. tostring(fallbackTier)
+		if availablePrefabs[candidate] == true then
+			return candidate
+		end
+	end
+	return prefix .. "1"
+end
+
+function PenWorldRules.resolvePenTierWithFallback(
+	level: number,
+	prefabName: string?,
+	availablePrefabs: { [string]: boolean }?
+): string
+	return resolveTierWithFallback("PenFence_Lv", level, prefabName, availablePrefabs, false)
+end
+
+function PenWorldRules.resolveDummyTierWithFallback(
+	level: number,
+	prefabName: string?,
+	availablePrefabs: { [string]: boolean }?
+): string
+	return resolveTierWithFallback("Dummy_Lv", level, prefabName, availablePrefabs, true)
 end
 
 function PenWorldRules.getPenFenceTierSpec(tier: number): PenFenceTierSpec

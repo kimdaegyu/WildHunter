@@ -531,6 +531,7 @@ return function(t: any)
 		end
 
 		state.profile = IdleSessionDomain.onJoin(state.profile, idle, 0)
+		state.profile.highestClearedFloor = 12
 		local placedOk, placed = IdleSessionDomain.placeEgg(state.profile, idle, 501, "egg-start", 0)
 		if not placedOk or type(placed) ~= "table" then
 			fail("place starter cage", placed)
@@ -571,7 +572,7 @@ return function(t: any)
 		local fiveMinute = IdleSessionDomain.buildSnapshot(state.profile, idle, state.now, false, "Greatsword", 0)
 		assert.truthy(state.profile.penLevel >= 2)
 		assert.truthy(state.profile.dummyLevel >= 2)
-		assert.truthy(state.profile.weaponMastery.Greatsword > 0)
+		assert.truthy(state.profile.hunterExp > 0)
 		assert.truthy(state.profile.hunterLevel >= 2)
 		assert.truthy(state.goldDrops > 0)
 		assert.truthy((state.mats[101] or 0) > 0 and (state.mats[102] or 0) > 0)

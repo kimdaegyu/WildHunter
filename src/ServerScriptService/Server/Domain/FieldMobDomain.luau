@@ -118,6 +118,7 @@ export type CleaveCommand = {
 	range: number,
 	halfAngleDeg: number,
 	damage: number,
+	eliteDamageMult: number?,
 	maxTargets: number?,
 }
 
@@ -2016,16 +2017,24 @@ function FieldMobDomain.applyPlayerCleave(
 	local stamp = if isFinite(now) then now else 0
 	local respawnSec = if isFinite(floorCfg.mobRespawnSec) then floorCfg.mobRespawnSec else 0
 	local limit = math.min(cap, #candidates)
+	local eliteMult = 1
+	if cmd.eliteDamageMult ~= nil and isFinite(cmd.eliteDamageMult) and cmd.eliteDamageMult > 0 then
+		eliteMult = cmd.eliteDamageMult
+	end
 	for hitIndex = 1, limit do
 		local chosen = candidates[hitIndex]
 		local mob = nextSwarm.mobs[chosen.index]
+		local appliedDamage = if mob.isElite == true then cmd.damage * eliteMult else cmd.damage
+		if not isFinite(appliedDamage) or appliedDamage < 0 then
+			appliedDamage = cmd.damage
+		end
 		local previousHp = mob.hp
 		local hpLost = 0
-		if isFinite(previousHp) and previousHp > 0 and isFinite(cmd.damage) and cmd.damage > 0 then
-			hpLost = math.min(previousHp, cmd.damage)
+		if isFinite(previousHp) and previousHp > 0 and isFinite(appliedDamage) and appliedDamage > 0 then
+			hpLost = math.min(previousHp, appliedDamage)
 		end
 		totalHpLost += hpLost
-		mob.hp = previousHp - cmd.damage
+		mob.hp = previousHp - appliedDamage
 		local killed = mob.hp <= 0
 		if killed then
 			mob.hp = 0
@@ -2065,7 +2074,7 @@ function FieldMobDomain.applyPlayerCleave(
 			x = mob.x,
 			y = mob.y,
 			z = mob.z,
-			appliedDamage = cmd.damage,
+			appliedDamage = appliedDamage,
 			hpLost = hpLost,
 			killed = killed,
 			isElite = mob.isElite == true,

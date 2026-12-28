@@ -353,6 +353,7 @@ export type PlayerMobCleave = {
 	halfAngleDeg: number,
 	maxTargets: number,
 	damage: number,
+	eliteDamageMult: number?,
 	weaponType: string?,
 	isCritical: boolean,
 	moveSlot: string,
@@ -2649,7 +2650,11 @@ end
 local function buildPayload(userId: number, openSelector: boolean, openBossPreview: boolean?): { [string]: any }
 	local current = world
 	local data = dungeonData
-	local _, entryBlockReason = IdleLoopAdapter.canEnterDungeon(userId)
+	local _, entryBlockReason: string? = IdleLoopAdapter.canEnterDungeon(userId)
+	if entryBlockReason == nil and IdleLoopAdapter.hasEquipInventoryOverflow(userId) then
+		entryBlockReason = "EquipInventoryOverflow"
+	end
+	local highestClearedFloor = IdleLoopAdapter.getHighestClearedFloor(userId)
 	local floors = {}
 	if current ~= nil and data ~= nil then
 		local memberOwnerId = current.memberOwner[userId]
@@ -2702,6 +2707,9 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 				floor = floorCfg.floor,
 				nameKey = floorCfg.nameKey,
 				unlockHunterLv = floorCfg.unlockHunterLv,
+				recommendedHunterLv = floorCfg.recommendedHunterLv,
+				floorMaxItemLv = floorCfg.floorMaxItemLv,
+				unlockEquipSlot = floorCfg.unlockEquipSlot,
 				entryMode = floorCfg.entryMode,
 				playerCount = playerCount,
 				maxPlayers = maxPlayers,
@@ -2743,6 +2751,7 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 	end
 	return {
 		hunterLevel = IdleLoopAdapter.getHunterLevel(userId),
+		highestClearedFloor = highestClearedFloor,
 		entryBlockReason = entryBlockReason,
 		activeFloor = activeFloor,
 		inBossZone = inBossZone,
@@ -8712,7 +8721,7 @@ local function tryEnter(
 	entryMode: DungeonTableLoader.DungeonEntryMode?
 )
 	local userId = player.UserId
-	if not IdleLoopAdapter.canEnterDungeon(userId) then
+	if not IdleLoopAdapter.canEnterDungeon(userId) or IdleLoopAdapter.hasEquipInventoryOverflow(userId) then
 		pushSync(player, false)
 		return
 	end
@@ -8725,6 +8734,7 @@ local function tryEnter(
 	Present.forgetStageViewer(userId)
 	local now = os.clock()
 	local hunterLevel = IdleLoopAdapter.getHunterLevel(userId)
+	local highestClearedFloor = IdleLoopAdapter.getHighestClearedFloor(userId)
 
 	if joinOwnerUserId == nil then
 		local slotIndex = IdleLoopAdapter.getSlotIndex(userId)
@@ -8769,7 +8779,8 @@ local function tryEnter(
 			floorNumber,
 			hunterLevel,
 			now,
-			entryMode
+			entryMode,
+			highestClearedFloor
 		)
 		if not ok or type(nextWorld) ~= "table" then
 			setActiveFloor(player, 0)
@@ -8804,7 +8815,8 @@ local function tryEnter(
 		end
 		current = world :: DungeonRuntimeDomain.DungeonWorldState
 	end
-	local ok, nextWorld = DungeonRuntimeDomain.joinInstance(current, data, userId, joinOwnerUserId, hunterLevel, now)
+	local ok, nextWorld =
+		DungeonRuntimeDomain.joinInstance(current, data, userId, joinOwnerUserId, hunterLevel, now, highestClearedFloor)
 	if not ok or type(nextWorld) ~= "table" then
 		setActiveFloor(player, 0)
 		pushSync(player, false)
@@ -9105,6 +9117,7 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 			range = cmd.range,
 			halfAngleDeg = cmd.halfAngleDeg,
 			damage = cmd.damage,
+			eliteDamageMult = cmd.eliteDamageMult,
 			maxTargets = cmd.maxTargets,
 		},
 		os.clock(),
@@ -9146,21 +9159,23 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	end
 
 	if outcome.killedCount > 0 then
-		EquipmentRuntimeAdapter.grantHunterExp(player.UserId, outcome.totalHunterExp)
+		local monetization = require(ReplicatedStorage.Shared.Rules.MonetizationRules)
+		local playerProfile = IdleLoopAdapter.getProfile(player.UserId)
+		local unixNow = os.time()
+		local expMult = if playerProfile ~= nil
+			then monetization.getTotalExpMultiplier(
+				playerProfile.expPassTier,
+				playerProfile.monthlyBoostExpiresAt,
+				unixNow
+			)
+			else 1
+		local eliteDropMult = if playerProfile ~= nil
+			then monetization.getEliteBossDropMultiplier(playerProfile.monthlyBoostExpiresAt, unixNow)
+			else 1
+		local boostedExp = outcome.totalHunterExp * expMult
+		EquipmentRuntimeAdapter.grantHunterExp(player.UserId, boostedExp)
 		if outcome.totalGoldDrop > 0 then
 			IdleLoopAdapter.grantGold(player.UserId, outcome.totalGoldDrop)
-		end
-		if #outcome.droppedItems > 0 then
-			EquipmentRuntimeAdapter.grantMaterials(player.UserId, outcome.droppedItems)
-		end
-		local placedEggIds: { number } = {}
-		local penFullEggIds: { number } = {}
-		for _, eggId in outcome.droppedEggIds do
-			if IdleLoopAdapter.grantDroppedEgg(player.UserId, eggId) then
-				table.insert(placedEggIds, eggId)
-			else
-				table.insert(penFullEggIds, eggId)
-			end
 		end
 		local normalKills = 0
 		local eliteKills = 0
@@ -9171,6 +9186,29 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 				else
 					normalKills += 1
 				end
+			end
+		end
+		local finalMatDrops = outcome.droppedItems
+		if #outcome.droppedItems > 0 then
+			if eliteKills > 0 and eliteDropMult > 1 then
+				local doubled: { FieldMobDomain.ItemDrop } = {}
+				for _, item in outcome.droppedItems do
+					table.insert(doubled, {
+						itemId = item.itemId,
+						count = item.count * eliteDropMult,
+					})
+				end
+				finalMatDrops = doubled
+			end
+			EquipmentRuntimeAdapter.grantMaterials(player.UserId, finalMatDrops)
+		end
+		local placedEggIds: { number } = {}
+		local penFullEggIds: { number } = {}
+		for _, eggId in outcome.droppedEggIds do
+			if IdleLoopAdapter.grantDroppedEgg(player.UserId, eggId) then
+				table.insert(placedEggIds, eggId)
+			else
+				table.insert(penFullEggIds, eggId)
 			end
 		end
 		local droppedGear: { EquipmentRuntimeAdapter.GrantedGearDrop } = {}
@@ -9191,7 +9229,8 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 			if type(perElite) == "number" and perElite == perElite and perElite > 0 and perElite < math.huge then
 				eliteRolls = math.floor(eliteKills * perElite)
 			end
-			local eliteGear, eliteFull = EquipmentRuntimeAdapter.grantEliteDrops(player.UserId, floorNumber, eliteRolls)
+			local eliteGear, eliteFull =
+				EquipmentRuntimeAdapter.grantEliteDrops(player.UserId, floorNumber, eliteRolls * eliteDropMult)
 			for _, drop in eliteGear do
 				table.insert(droppedGear, drop)
 			end
@@ -9209,10 +9248,10 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 				x = anchor.x,
 				y = anchor.y,
 				z = anchor.z,
-				hunterExp = outcome.totalHunterExp,
+				hunterExp = boostedExp,
 				placedEggIds = placedEggIds,
 				penFullEggIds = penFullEggIds,
-				items = outcome.droppedItems,
+				items = finalMatDrops,
 				droppedGear = droppedGear,
 				equipInventoryFull = equipInventoryFull,
 			}
@@ -9516,16 +9555,38 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 		if #recipients == 0 then
 			recipients = { player.UserId }
 		end
+		local monetization = require(ReplicatedStorage.Shared.Rules.MonetizationRules)
+		local unixNow = os.time()
 		for _, userId in recipients do
 			local recipient = Players:GetPlayerByUserId(userId)
+			local recipientProfile = IdleLoopAdapter.getProfile(userId)
+			local expMult = if recipientProfile ~= nil
+				then monetization.getTotalExpMultiplier(
+					recipientProfile.expPassTier,
+					recipientProfile.monthlyBoostExpiresAt,
+					unixNow
+				)
+				else 1
+			local dropMult = if recipientProfile ~= nil
+				then monetization.getEliteBossDropMultiplier(recipientProfile.monthlyBoostExpiresAt, unixNow)
+				else 1
+			local tutorialKill = runtimeForHit ~= nil and runtimeForHit.isTutorial == true
+			local newlyUnlockedSlot: string? = nil
+			if tutorialKill then
+				IdleLoopAdapter.markTutorialCompleted(userId)
+			else
+				local _, unlockedSlot = IdleLoopAdapter.recordBossClear(userId, floorNumber, data.floorsByNumber)
+				newlyUnlockedSlot = unlockedSlot
+			end
 			if outcome.goldReward > 0 then
 				local goldOk = IdleLoopAdapter.grantGold(userId, outcome.goldReward)
 				if not goldOk then
 					warn("[Dungeon] IdleLoopAdapter.grantGold failed for userId=" .. tostring(userId))
 				end
 			end
-			local expOk = EquipmentRuntimeAdapter.grantHunterExp(userId, outcome.hunterExpReward)
-			if outcome.hunterExpReward > 0 and not expOk then
+			local boostedBossExp = outcome.hunterExpReward * expMult
+			local expOk = EquipmentRuntimeAdapter.grantHunterExp(userId, boostedBossExp, newlyUnlockedSlot)
+			if boostedBossExp > 0 and not expOk then
 				warn("[Dungeon] EquipmentRuntimeAdapter.grantHunterExp failed for userId=" .. tostring(userId))
 			end
 			local placedEggIds: { number } = {}
@@ -9536,23 +9597,32 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 			local accessory: DataConfig.ProfileAccessory? = nil
 			local droppedGear: { EquipmentRuntimeAdapter.GrantedGearDrop } = {}
 			local equipInventoryFull = false
-			local tutorialKill = runtimeForHit ~= nil and runtimeForHit.isTutorial == true
-			if tutorialKill then
-				IdleLoopAdapter.markTutorialCompleted(userId)
-			end
 			local eggIds: { number } = {}
 			if bossMonster ~= nil then
 				local rolled = FieldMobDomain.rollMonsterDrops(bossMonster, function()
 					return rng:NextNumber()
 				end)
 				items = rolled.droppedItems
+				if dropMult > 1 and #items > 0 then
+					local doubledItems: { FieldMobDomain.ItemDrop } = {}
+					for _, item in items do
+						table.insert(doubledItems, {
+							itemId = item.itemId,
+							count = item.count * dropMult,
+						})
+					end
+					items = doubledItems
+				end
 				if #items > 0 then
 					materialsGranted = EquipmentRuntimeAdapter.grantMaterials(userId, items)
 					if not materialsGranted then
 						warn("[Dungeon] EquipmentRuntimeAdapter.grantMaterials failed for userId=" .. tostring(userId))
 					end
 				end
-				eggIds = rolled.droppedEggIds
+				-- Capture Cage drop count stays strictly fixed at 1 (never doubled by Monthly Boost).
+				if #rolled.droppedEggIds > 0 then
+					eggIds = { rolled.droppedEggIds[1] }
+				end
 			end
 			if tutorialKill then
 				eggIds = { Present.tutorialRules.GUARANTEED_CAGE_EGG_ID }
@@ -9603,7 +9673,7 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 			end
 			if floorCfg ~= nil then
 				droppedGear, equipInventoryFull =
-					EquipmentRuntimeAdapter.grantBossDrops(userId, floorNumber, floorCfg.bossMonsterId)
+					EquipmentRuntimeAdapter.grantBossDrops(userId, floorNumber, floorCfg.bossMonsterId, dropMult)
 				for _, drop in droppedGear do
 					if accessory == nil and drop.category == "Accessory" and drop.accessory ~= nil then
 						accessory = drop.accessory
@@ -9631,7 +9701,8 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 						y = lootY,
 						z = anchorZ,
 						gold = if outcome.goldReward > 0 then outcome.goldReward else nil,
-						hunterExp = outcome.hunterExpReward,
+						hunterExp = boostedBossExp,
+						newlyUnlockedSlot = newlyUnlockedSlot,
 						placedEggIds = placedEggIds,
 						penFullEggIds = penFullEggIds,
 						carriedEggId = carriedEggId,
