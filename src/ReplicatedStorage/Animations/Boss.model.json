@@ -5,28 +5,28 @@
       "Name": "Boss_AshWyvern_Idle",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://83397572104305"
+        "AnimationId": "rbxassetid://114458804001621"
       }
     },
     {
       "Name": "Boss_AshWyvern_Walk",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://90668637842042"
+        "AnimationId": "rbxassetid://78358193598999"
       },
       "Children": [
         {
           "Name": "Boss_Common_Chase_Loop",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://90668637842042"
+            "AnimationId": "rbxassetid://78358193598999"
           }
         },
         {
           "Name": "Boss_Common_Brake",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://98889790019392"
+            "AnimationId": "rbxassetid://101378532572389"
           }
         }
       ]
@@ -35,49 +35,49 @@
       "Name": "Boss_AshWyvern_ClawSwipe_01",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://129320646095947"
+        "AnimationId": "rbxassetid://74534953007596"
       },
       "Children": [
         {
           "Name": "Boss_Common_Basic_Jab",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://136822559058157"
+            "AnimationId": "rbxassetid://78841689509578"
           }
         },
         {
           "Name": "Boss_Common_Basic_RightCross",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://118241852304873"
+            "AnimationId": "rbxassetid://86119782746359"
           }
         },
         {
           "Name": "Boss_Common_Basic_LeftHook",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://135932008799287"
+            "AnimationId": "rbxassetid://102603231941943"
           }
         },
         {
           "Name": "Boss_Common_Basic_OneTwo",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://106135081734080"
+            "AnimationId": "rbxassetid://136292830589226"
           }
         },
         {
           "Name": "Boss_Common_Swipe_Left",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://129320646095947"
+            "AnimationId": "rbxassetid://74534953007596"
           }
         },
         {
           "Name": "Boss_Common_Swipe_Right",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://103429924183586"
+            "AnimationId": "rbxassetid://108809385681918"
           }
         }
       ]
@@ -86,7 +86,7 @@
       "Name": "Boss_AshWyvern_TailSweep_01",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": ""
+        "AnimationId": "rbxassetid://113170801991291"
       }
     },
     {
@@ -100,14 +100,14 @@
           "Name": "Boss_102_P002_Charge",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://109765509942478"
+            "AnimationId": "rbxassetid://78938332423139"
           }
         },
         {
           "Name": "Boss_102_P002_TailBrokenStumble",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://86962710086051"
+            "AnimationId": "rbxassetid://133340348846118"
           }
         }
       ]
@@ -116,42 +116,49 @@
       "Name": "Boss_AshWyvern_AshRoarSlam_01",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://74306211101817"
+        "AnimationId": "rbxassetid://113170801991291"
       },
       "Children": [
         {
           "Name": "Boss_Common_Basic_TwoHandSlam",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://87795727535788"
+            "AnimationId": "rbxassetid://109570573954565"
           }
         },
         {
           "Name": "Boss_Common_Basic_OneTwoSlam",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://104773096948907"
+            "AnimationId": "rbxassetid://103420678932512"
           }
         },
         {
           "Name": "Boss_Common_HeavySlam",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://74306211101817"
+            "AnimationId": "rbxassetid://113170801991291"
+          }
+        },
+        {
+          "Name": "Boss_Common_SkillCast",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://113170801991291"
           }
         },
         {
           "Name": "Boss_Common_LeapSlam",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://140014699628998"
+            "AnimationId": "rbxassetid://70748473939494"
           }
         },
         {
           "Name": "Boss_102_P015_BurstCast",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://88919876742253"
+            "AnimationId": "rbxassetid://113170801991291"
           }
         }
       ]
@@ -160,14 +167,14 @@
       "Name": "Boss_AshWyvern_HitFlinch",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://95981609333919"
+        "AnimationId": "rbxassetid://119819233195556"
       },
       "Children": [
         {
           "Name": "Boss_Common_HitFlinch",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://95981609333919"
+            "AnimationId": "rbxassetid://119819233195556"
           }
         }
       ]
@@ -176,14 +183,14 @@
       "Name": "Boss_AshWyvern_PartBreak",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://90673816890319"
+        "AnimationId": "rbxassetid://120233198161549"
       },
       "Children": [
         {
           "Name": "Boss_Common_PartBreak",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://90673816890319"
+            "AnimationId": "rbxassetid://120233198161549"
           }
         }
       ]
@@ -192,28 +199,28 @@
       "Name": "Boss_AshWyvern_Stun_Loop",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://80346184696306"
+        "AnimationId": "rbxassetid://112182700239913"
       },
       "Children": [
         {
           "Name": "Boss_Common_Stun_Enter",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://129203687287786"
+            "AnimationId": "rbxassetid://86952654165326"
           }
         },
         {
           "Name": "Boss_Common_Stun_Loop",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://80346184696306"
+            "AnimationId": "rbxassetid://112182700239913"
           }
         },
         {
           "Name": "Boss_Common_Stun_Exit",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://135649319237949"
+            "AnimationId": "rbxassetid://110753670601081"
           }
         }
       ]
@@ -222,28 +229,28 @@
       "Name": "Boss_AshWyvern_Knockdown_Loop",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://70701986496752"
+        "AnimationId": "rbxassetid://95498552425853"
       },
       "Children": [
         {
           "Name": "Boss_Common_Knockdown_Enter",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://109608365766123"
+            "AnimationId": "rbxassetid://111210662277770"
           }
         },
         {
           "Name": "Boss_Common_Knockdown_Loop",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://70701986496752"
+            "AnimationId": "rbxassetid://95498552425853"
           }
         },
         {
           "Name": "Boss_Common_Knockdown_Exit",
           "ClassName": "Animation",
           "Properties": {
-            "AnimationId": "rbxassetid://130264106120321"
+            "AnimationId": "rbxassetid://95632864546772"
           }
         }
       ]
@@ -295,6 +302,62 @@
       "ClassName": "Animation",
       "Properties": {
         "AnimationId": "rbxassetid://124260347745807"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Exercise_BicepCurl",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://98790988579781"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Exercise_AirSquat",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://97175848360770"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Exercise_PushUp",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://110724821588254"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Exercise_Burpee",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://90468304876071"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Exercise_Snatch",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://128949260990578"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Exercise_OverheadSquat",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://117433357853472"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Exercise_BackSquat",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://72883013235971"
+      }
+    },
+    {
+      "Name": "Boss_Gym_Exercise_KettlebellSwing",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://129712148228984"
       }
     }
   ]

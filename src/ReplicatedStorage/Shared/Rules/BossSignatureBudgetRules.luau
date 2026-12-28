@@ -16,6 +16,7 @@ export type SignatureBudgetState = {
 	monsterId: number,
 	triggeredSlots: { [number]: boolean },
 	pendingSlot: SignatureSlot?,
+	queuedSlots: { SignatureSlot }?,
 	consumedCount: number,
 	needsNeutralExchange: boolean,
 	encounterStarted: boolean,
@@ -130,10 +131,17 @@ local function copyState(state: SignatureBudgetState): SignatureBudgetState
 	for index, flag in state.triggeredSlots do
 		triggered[index] = flag
 	end
+	local queued: { SignatureSlot } = {}
+	if type(state.queuedSlots) == "table" then
+		for _, slot in state.queuedSlots do
+			table.insert(queued, copySlot(slot))
+		end
+	end
 	return {
 		monsterId = state.monsterId,
 		triggeredSlots = triggered,
 		pendingSlot = if state.pendingSlot ~= nil then copySlot(state.pendingSlot) else nil,
+		queuedSlots = queued,
 		consumedCount = state.consumedCount,
 		needsNeutralExchange = state.needsNeutralExchange == true,
 		encounterStarted = state.encounterStarted == true,
@@ -169,6 +177,7 @@ function BossSignatureBudgetRules.createInitial(monsterId: number): SignatureBud
 		monsterId = monsterId,
 		triggeredSlots = {},
 		pendingSlot = nil,
+		queuedSlots = {},
 		consumedCount = 0,
 		needsNeutralExchange = false,
 		encounterStarted = false,
@@ -233,7 +242,16 @@ function BossSignatureBudgetRules.onHpRatioChanged(
 	end
 
 	if lowestCrossed ~= nil then
-		nextState.pendingSlot = copySlot(lowestCrossed)
+		if nextState.pendingSlot == nil then
+			nextState.pendingSlot = copySlot(lowestCrossed)
+		else
+			local queued = nextState.queuedSlots
+			if queued == nil then
+				queued = {}
+				nextState.queuedSlots = queued
+			end
+			table.insert(queued, copySlot(lowestCrossed))
+		end
 	end
 	return nextState
 end
@@ -256,6 +274,9 @@ function BossSignatureBudgetRules.markSlotConsumed(state: SignatureBudgetState, 
 	nextState.triggeredSlots[slotIndex] = true
 	if nextState.pendingSlot ~= nil and nextState.pendingSlot.slotIndex == slotIndex then
 		nextState.pendingSlot = nil
+		if type(nextState.queuedSlots) == "table" and #(nextState.queuedSlots :: { SignatureSlot }) > 0 then
+			nextState.pendingSlot = table.remove(nextState.queuedSlots :: { SignatureSlot }, 1)
+		end
 	end
 	nextState.consumedCount += 1
 	nextState.needsNeutralExchange = true
@@ -271,6 +292,7 @@ end
 function BossSignatureBudgetRules.clearPending(state: SignatureBudgetState): SignatureBudgetState
 	local nextState = copyState(state)
 	nextState.pendingSlot = nil
+	nextState.queuedSlots = {}
 	return nextState
 end
 

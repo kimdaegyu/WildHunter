@@ -70,3 +70,4 @@ MonthlyBoostDurationDays,30,number,Personal Monthly Boost duration in calendar d
 MonthlyBoostExpMult,2,number,Monthly Boost Hunter EXP multiplier
 MonthlyBoostDropMult,2,number,Monthly Boost Elite/Boss equipment and material drop multiplier
 MonthlyBoostPriceRobux,299,number,Monthly Boost DevProduct price in Robux
+CageSellGoldSec,60,number,Seconds of expected passive Gym income refunded when selling an unhatched Capture Cage

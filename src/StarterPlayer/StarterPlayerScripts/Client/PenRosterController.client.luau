@@ -15,6 +15,7 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local CageCarryRules = require(ReplicatedStorage.Shared.Rules.CageCarryRules)
+local DismantleRules = require(ReplicatedStorage.Shared.Rules.DismantleRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
 local PenUiRules = require(ReplicatedStorage.Shared.Rules.PenUiRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
@@ -94,6 +95,7 @@ local eggInfo: { [number]: EggInfo } = {}
 local eggGradeFallback: { [number]: number } = {}
 local penConfig: PenIdleRules.PenConfig
 local dismantleGoldSec = 120
+local cageSellGoldSec = 60
 
 local function sheetNumber(row: { [string]: string }, key: string): number?
 	local parsed = tonumber(row[key])
@@ -204,6 +206,7 @@ local function buildConfig()
 		end
 	end
 	dismantleGoldSec = readConst("MonsterDismantleGoldSec", 120)
+	cageSellGoldSec = readConst("CageSellGoldSec", 60)
 	penConfig = {
 		maxEggQueue = readConst("PenEggMaxQueue", 8),
 		offlineCapSeconds = 0,
@@ -211,6 +214,30 @@ local function buildConfig()
 		monsters = monsters,
 		eggs = eggs,
 		penLevels = penLevels,
+	}
+end
+
+local function buildCageSellConfig(): DismantleRules.CageSellConfig
+	local gradesMap: { [number]: { penGoldMult: number } } = {}
+	for gradeId, cfg in penConfig.grades do
+		gradesMap[gradeId] = { penGoldMult = cfg.penGoldMult }
+	end
+	local monstersMap: { [number]: { penGoldPerSec: number } } = {}
+	for monsterId, cfg in penConfig.monsters do
+		monstersMap[monsterId] = { penGoldPerSec = cfg.penGoldPerSec }
+	end
+	local eggsMap: { [number]: { gradeId: number?, monsterWeights: { { id: number, weight: number } } } } = {}
+	for eggId, info in eggInfo do
+		eggsMap[eggId] = {
+			gradeId = info.gradeId,
+			monsterWeights = info.weights,
+		}
+	end
+	return {
+		cageSellGoldSec = cageSellGoldSec,
+		grades = gradesMap,
+		monsters = monstersMap,
+		eggs = eggsMap,
 	}
 end
 
@@ -386,6 +413,7 @@ local state = {
 	selectedCage = nil :: string?,
 	swapUid = nil :: string?,
 	batchOpen = false,
+	batchMode = "Beasts" :: "Beasts" | "Cages",
 	latest = nil :: PenSnapshot?,
 	clockOs = os.clock(),
 	clockServer = 0,
@@ -640,9 +668,7 @@ local function buildSlots(snapshot: PenSnapshot?): { PenModalView.EggSlotModel }
 			slots[index] = {
 				occupied = true,
 				gradeId = CageCarryRules.resolveCageVisualGrade(egg.rolledGradeId, fallback),
-				countdown = if ready
-					then string.upper(tr(LocalizationKeys.Common_Ready)) .. "!"
-					else clockText(remaining),
+				countdown = if ready then tr(LocalizationKeys.Pen_Cages_Btn_Claim) else clockText(remaining),
 				ready = ready,
 				progress = progress,
 				uid = egg.uid,
@@ -711,8 +737,11 @@ local function emptyCageInspector()
 		tameValue = "",
 		possibleTitle = "",
 		possible = {},
+		locked = false,
 		placeText = "",
 		placeEnabled = false,
+		sellText = "",
+		sellEnabled = false,
 		slotsNote = "",
 	}
 end
@@ -882,6 +911,8 @@ local function buildCageInspector(snapshot: PenSnapshot, cage: Cage?)
 	local gradeName = gradeTitle(visual)
 	local gradeMult = if grades[visual] ~= nil then grades[visual].mult else 1
 	local queueFull = #snapshot.eggs >= snapshot.maxEggQueue
+	local locked = cage.locked == true
+	local sellGold = DismantleRules.computeCageSellGold(cage.eggId, cage.rolledGradeId, buildCageSellConfig())
 	return {
 		empty = false,
 		emptyText = tr(LocalizationKeys.Pen_Cages_Inspector_EmptyPrompt),
@@ -904,8 +935,13 @@ local function buildCageInspector(snapshot: PenSnapshot, cage: Cage?)
 		}),
 		possibleTitle = tr(LocalizationKeys.Pen_Cages_Inspector_PossibleBeasts),
 		possible = possible,
+		locked = locked,
 		placeText = tr(LocalizationKeys.Carry_Btn_PlacePen),
 		placeEnabled = not queueFull,
+		sellText = if locked
+			then tr(LocalizationKeys.Pen_Cages_Btn_Sell)
+			else tr(LocalizationKeys.Pen_Cages_Btn_SellGold, { amount = BigNumberRules.format(sellGold) }),
+		sellEnabled = not locked,
 		slotsNote = tr(LocalizationKeys.Pen_Cages_Inspector_SlotsNote, {
 			count = #snapshot.eggs,
 			max = snapshot.maxEggQueue,
@@ -957,23 +993,41 @@ local function buildModel(): PenModalView.PenModalModel
 	local stored = #cages
 	local badge = PenUiRules.computeHudBadge(stored, bagMax, 0)
 	local choices: { PenModalView.ChoiceModel } = {}
-	for gradeId = 1, 4 do
-		local count, gold = PenUiRules.computeDismantlePreview(
-			storageSource,
-			deployedMap(deployed),
-			gradeId,
-			penConfig,
-			dismantleGoldSec
-		)
-		table.insert(choices, {
-			gradeId = gradeId,
-			text = tr(LocalizationKeys.Pen_Popup_BatchUpTo, {
-				grade = gradeTitle(gradeId),
-				count = count,
-				amount = BigNumberRules.format(gold),
-			}),
-			enabled = count > 0,
-		})
+	if state.batchMode == "Cages" then
+		local sellCfg = buildCageSellConfig()
+		for gradeId = 1, 4 do
+			local ok, res = DismantleRules.sellCagesByMaxGrade(cages, gradeId, sellCfg)
+			local count = if ok then #res.soldUids else 0
+			local gold = if ok then res.goldGained else 0
+			table.insert(choices, {
+				gradeId = gradeId,
+				text = tr(LocalizationKeys.Pen_Popup_BatchUpTo, {
+					grade = gradeTitle(gradeId),
+					count = count,
+					amount = BigNumberRules.format(gold),
+				}),
+				enabled = count > 0,
+			})
+		end
+	else
+		for gradeId = 1, 4 do
+			local count, gold = PenUiRules.computeDismantlePreview(
+				storageSource,
+				deployedMap(deployed),
+				gradeId,
+				penConfig,
+				dismantleGoldSec
+			)
+			table.insert(choices, {
+				gradeId = gradeId,
+				text = tr(LocalizationKeys.Pen_Popup_BatchUpTo, {
+					grade = gradeTitle(gradeId),
+					count = count,
+					amount = BigNumberRules.format(gold),
+				}),
+				enabled = count > 0,
+			})
+		end
 	end
 	local inspectingDeployed = findBeast(deployed, state.selectedBeast) ~= nil
 	local levelMult = penGoldMult(penLevel)
@@ -1040,6 +1094,7 @@ local function buildModel(): PenModalView.PenModalModel
 			sortText = if state.cageSort == "NewestDesc"
 				then tr(LocalizationKeys.Pen_Sort_NewestDesc)
 				else tr(LocalizationKeys.Pen_Sort_GradeDesc),
+			batchSellText = tr(LocalizationKeys.Pen_Cages_Btn_BatchSell),
 			sortNewest = state.cageSort == "NewestDesc",
 			emptyBag = tr(LocalizationKeys.Pen_Cages_Empty_Bag),
 			slots = buildSlots(snapshot),
@@ -1054,6 +1109,7 @@ local function buildModel(): PenModalView.PenModalModel
 						gradeId = visual,
 						gradeText = gradeTitle(visual),
 						gradeColor = gradeHex(visual),
+						locked = cage.locked == true,
 						selected = cage.uid == state.selectedCage,
 					})
 				end
@@ -1076,8 +1132,12 @@ local function buildModel(): PenModalView.PenModalModel
 		cageInspector = if snapshot ~= nil then buildCageInspector(snapshot, selectedCage) else emptyCageInspector(),
 		batch = {
 			open = state.batchOpen,
-			title = tr(LocalizationKeys.Pen_Popup_BatchTitle),
-			body = tr(LocalizationKeys.Pen_Popup_BatchBody),
+			title = if state.batchMode == "Cages"
+				then tr(LocalizationKeys.Pen_Cages_Popup_BatchTitle)
+				else tr(LocalizationKeys.Pen_Popup_BatchTitle),
+			body = if state.batchMode == "Cages"
+				then tr(LocalizationKeys.Pen_Cages_Popup_BatchBody)
+				else tr(LocalizationKeys.Pen_Popup_BatchBody),
 			choices = choices,
 		},
 	}
@@ -1128,6 +1188,28 @@ local function presentToast(snapshot: PenSnapshot)
 			amount = BigNumberRules.format(snapshot.goldGained or 0),
 		})
 		color = "#22C55E"
+	elseif action == "SetCageLocked" and ok then
+		local foundLocked = false
+		for _, cage in snapshot.cageInventory do
+			if cage.uid == state.selectedCage then
+				foundLocked = cage.locked == true
+				break
+			end
+		end
+		message = if foundLocked
+			then tr(LocalizationKeys.Pen_Cages_Toast_Locked)
+			else tr(LocalizationKeys.Pen_Cages_Toast_Unlocked)
+		color = "#E8EEF7"
+	elseif (action == "SellCages" or action == "SellCagesByGrade") and ok then
+		state.batchOpen = false
+		message = tr(LocalizationKeys.Pen_Cages_Toast_Sold, {
+			count = math.floor(snapshot.dismantledCount or 0),
+			amount = BigNumberRules.format(snapshot.goldGained or 0),
+		})
+		color = "#22C55E"
+	elseif snapshot.actionReason == "NothingToSell" then
+		message = tr(LocalizationKeys.Pen_Cages_Err_NothingToSell)
+		color = "#F59E0B"
 	elseif snapshot.actionReason == "LockedBeast" then
 		message = tr(LocalizationKeys.Pen_Err_LockedBeast)
 		color = "#EF4444"
@@ -1178,6 +1260,17 @@ local function onAction(action: string, uid: string)
 		fire("DismantleMonsters", { monsterUids = { uid } })
 	elseif action == "Place" then
 		fire("PlaceStoredCage", { cageUid = uid })
+	elseif action == "SellCage" then
+		if snapshot ~= nil then
+			for _, cage in snapshot.cageInventory do
+				if cage.uid == uid and cage.locked == true then
+					SoundManager.playCue("UiError")
+					view:showToast(tr(LocalizationKeys.Pen_Cages_Err_LockedCage), "#EF4444")
+					return
+				end
+			end
+		end
+		fire("SellCages", { cageUids = { uid } })
 	end
 end
 
@@ -1204,6 +1297,13 @@ view = PenModalView.create(root, {
 		fire("AutoDeployBest")
 	end,
 	onBatchOpen = function()
+		state.batchMode = "Beasts"
+		state.batchOpen = true
+		SoundManager.playCue("UiClick")
+		refresh()
+	end,
+	onCageBatchOpen = function()
+		state.batchMode = "Cages"
 		state.batchOpen = true
 		SoundManager.playCue("UiClick")
 		refresh()
@@ -1216,6 +1316,16 @@ view = PenModalView.create(root, {
 	onBatchGrade = function(gradeId: number)
 		local snapshot = state.latest
 		if snapshot == nil then
+			return
+		end
+		if state.batchMode == "Cages" then
+			local ok, res = DismantleRules.sellCagesByMaxGrade(snapshot.cageInventory, gradeId, buildCageSellConfig())
+			if not ok or #res.soldUids <= 0 then
+				SoundManager.playCue("UiError")
+				view:showToast(tr(LocalizationKeys.Pen_Cages_Err_NothingToSell), "#F59E0B")
+				return
+			end
+			fire("SellCagesByGrade", { maxGradeId = gradeId })
 			return
 		end
 		local count = PenUiRules.computeDismantlePreview(
@@ -1242,9 +1352,32 @@ view = PenModalView.create(root, {
 		SoundManager.playCue("UiClick")
 		refresh()
 	end,
+	onClaimEgg = function(uid: string)
+		local snapshot = state.latest
+		if snapshot == nil then
+			return
+		end
+		local now = serverNow()
+		local target: Egg? = nil
+		for _, egg in snapshot.eggs do
+			if egg.uid == uid then
+				target = egg
+				break
+			end
+		end
+		if target == nil or target.hatchReadyAt > now then
+			return
+		end
+		player:SetAttribute("NoCameraHatchUntil", os.clock() + 5)
+		setOpen(false)
+		fire("HatchEgg", { eggUid = uid })
+	end,
 	onAction = onAction,
 	onToggleLock = function(uid: string, locked: boolean)
 		fire("SetMonsterLocked", { monsterUid = uid, locked = locked })
+	end,
+	onToggleCageLock = function(uid: string, locked: boolean)
+		fire("SetCageLocked", { cageUid = uid, locked = locked })
 	end,
 })
 

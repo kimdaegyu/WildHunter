@@ -45,6 +45,7 @@ export type IdleConfig = {
 	starterEggId: number,
 	cageInventoryMaxSlots: number,
 	monsterDismantleGoldSec: number,
+	cageSellGoldSec: number,
 	dummyAuto: DummyAutoTrainRules.DummyAutoConfig,
 	dummyExpPerHitByLevel: { [number]: number },
 	dummyPrefabByLevel: { [number]: string },
@@ -78,6 +79,7 @@ export type IdleSnapshot = {
 	pvpEnabled: boolean,
 	offlineEarned: number,
 	offlineElapsedSec: number,
+	pendingOfflineGold: number,
 	serverNow: number,
 	carryingCage: DataConfig.ProfileCarriedCage?,
 	cageInventory: { DataConfig.ProfileStoredCage },
@@ -413,6 +415,14 @@ function IdleSessionDomain.cloneProfile(profile: DataConfig.PlayerProfile): Data
 			then profile.monthlyBoostExpiresAt
 			else 0,
 		processedReceipts = copyStringNumberMap(profile.processedReceipts),
+		pendingOfflineGold = if type(profile.pendingOfflineGold) == "number"
+				and profile.pendingOfflineGold > 0
+			then profile.pendingOfflineGold
+			else nil,
+		pendingOfflineElapsedSec = if type(profile.pendingOfflineElapsedSec) == "number"
+				and profile.pendingOfflineElapsedSec > 0
+			then profile.pendingOfflineElapsedSec
+			else nil,
 	}
 	return cloned
 end
@@ -596,6 +606,7 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 		starterEggId = starterEggId,
 		cageInventoryMaxSlots = constOr(tables.consts, "CageInventoryMaxSlots", 100),
 		monsterDismantleGoldSec = constOr(tables.consts, "MonsterDismantleGoldSec", 120),
+		cageSellGoldSec = constOr(tables.consts, "CageSellGoldSec", 60),
 		dummyAuto = {
 			autoRadiusStuds = constOr(tables.consts, "DummyAutoRadiusStuds", dummyAuto.autoRadiusStuds),
 			exitOffsetRightStuds = constOr(tables.consts, "DummyExitOffsetRightStuds", dummyAuto.exitOffsetRightStuds),
@@ -638,7 +649,7 @@ function IdleSessionDomain.onJoin(
 	local elapsed = cappedOfflineElapsed(profile.lastActiveUnix, now, offlineCapSeconds(config, bonuses))
 	local nextProfile = IdleSessionDomain.cloneProfile(profile)
 	if profile.lastActiveUnix > 0 and type(now) == "number" and now == now and now > profile.lastActiveUnix then
-		local accrued, gained = PenIdleRules.accrueGold(
+		local _accrued, gained = PenIdleRules.accrueGold(
 			toPenState(profile),
 			config.pen,
 			now,
@@ -646,14 +657,44 @@ function IdleSessionDomain.onJoin(
 			if bonuses ~= nil then bonuses.goldBonusMult else nil,
 			if bonuses ~= nil then bonuses.offlineCapMult else nil
 		)
-		nextProfile = applyPen(profile, accrued)
 		earned = gained
+		if earned > 0 then
+			local priorPending = if type(profile.pendingOfflineGold) == "number"
+					and profile.pendingOfflineGold > 0
+				then profile.pendingOfflineGold
+				else 0
+			nextProfile.pendingOfflineGold = BigNumberRules.add(priorPending, earned)
+			local priorElapsed = if type(profile.pendingOfflineElapsedSec) == "number"
+					and profile.pendingOfflineElapsedSec > 0
+				then profile.pendingOfflineElapsedSec
+				else 0
+			nextProfile.pendingOfflineElapsedSec = priorElapsed + elapsed
+		end
 	end
 	nextProfile.lastActiveUnix = unixStamp(now)
 	nextProfile.penEggs = copyEggs(
 		PenIdleRules.normalizeEggSlots(nextProfile.penEggs :: { PenIdleRules.IncubatingEgg }, config.pen.maxEggQueue)
 	)
 	return nextProfile, earned, elapsed
+end
+
+function IdleSessionDomain.claimOfflineGold(
+	profile: DataConfig.PlayerProfile
+): (boolean, DataConfig.PlayerProfile | string, number)
+	local pending = if type(profile.pendingOfflineGold) == "number"
+			and profile.pendingOfflineGold == profile.pendingOfflineGold
+			and profile.pendingOfflineGold > 0
+			and profile.pendingOfflineGold < math.huge
+		then profile.pendingOfflineGold
+		else 0
+	if pending <= 0 then
+		return false, "NoPendingOfflineGold", 0
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	nextProfile.gold = BigNumberRules.add(profile.gold, pending)
+	nextProfile.pendingOfflineGold = nil
+	nextProfile.pendingOfflineElapsedSec = nil
+	return true, nextProfile, pending
 end
 
 function IdleSessionDomain.tick(
@@ -1150,6 +1191,113 @@ function IdleSessionDomain.dismantleMonstersByMaxGrade(
 	return applyMonsterDismantle(profile, ok, result, reason)
 end
 
+local function cageSellConfig(config: IdleConfig): DismantleRules.CageSellConfig
+	local grades: { [number]: { penGoldMult: number } } = {}
+	for gradeId, grade in config.pen.grades do
+		grades[gradeId] = { penGoldMult = grade.penGoldMult }
+	end
+	local monsters: { [number]: { penGoldPerSec: number } } = {}
+	for monsterId, monster in config.pen.monsters do
+		monsters[monsterId] = { penGoldPerSec = monster.penGoldPerSec }
+	end
+	local eggs: {
+		[number]: { gradeId: number?, monsterWeights: { { id: number, weight: number } } },
+	} = {}
+	for eggId, egg in config.pen.eggs do
+		eggs[eggId] = {
+			gradeId = egg.gradeId,
+			monsterWeights = egg.monsterWeights,
+		}
+	end
+	return {
+		cageSellGoldSec = config.cageSellGoldSec,
+		grades = grades,
+		monsters = monsters,
+		eggs = eggs,
+	}
+end
+
+local function applyCageSell(
+	profile: DataConfig.PlayerProfile,
+	ok: boolean,
+	result: DismantleRules.CageSellResult,
+	reason: string?
+): (boolean, DataConfig.PlayerProfile | string, DismantleRules.CageSellResult?)
+	if not ok then
+		return false, failureReason(reason, "NothingToSell"), result
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	nextProfile.cageInventory = copyCageInventory(result.remainingCages)
+	nextProfile.gold = BigNumberRules.add(profile.gold, result.goldGained)
+	return true, nextProfile, result
+end
+
+function IdleSessionDomain.setCageLocked(
+	profile: DataConfig.PlayerProfile,
+	cageUid: string,
+	locked: boolean
+): (boolean, DataConfig.PlayerProfile | string)
+	if type(cageUid) ~= "string" or cageUid == "" or type(locked) ~= "boolean" then
+		return false, "CageNotFound"
+	end
+	local found = false
+	for _, cage in profile.cageInventory do
+		if cage.uid == cageUid then
+			found = true
+			break
+		end
+	end
+	if not found then
+		return false, "CageNotFound"
+	end
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	for _, cage in nextProfile.cageInventory do
+		if cage.uid == cageUid then
+			cage.locked = locked
+			break
+		end
+	end
+	return true, nextProfile
+end
+
+function IdleSessionDomain.sellCages(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig,
+	targetUids: { string }
+): (boolean, DataConfig.PlayerProfile | string, DismantleRules.CageSellResult?)
+	local ok, result, reason = DismantleRules.sellCages(profile.cageInventory, targetUids, cageSellConfig(config))
+	return applyCageSell(profile, ok, result, reason)
+end
+
+function IdleSessionDomain.sellCagesByMaxGrade(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig,
+	maxGradeId: number
+): (
+	boolean,
+	DataConfig.PlayerProfile | string,
+	DismantleRules.CageSellResult?
+)
+	local ok, result, reason =
+		DismantleRules.sellCagesByMaxGrade(profile.cageInventory, maxGradeId, cageSellConfig(config))
+	return applyCageSell(profile, ok, result, reason)
+end
+
+function IdleSessionDomain.sellCarriedCage(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig
+): (boolean, DataConfig.PlayerProfile | string, number)
+	local carried = profile.carryingCage
+	if carried == nil then
+		return false, "NoCarriedCage", 0
+	end
+	local refund = DismantleRules.computeCageSellGold(carried.eggId, carried.rolledGradeId, cageSellConfig(config))
+	local nextProfile = IdleSessionDomain.cloneProfile(profile)
+	nextProfile.carryingCage = nil
+	nextProfile.gold = BigNumberRules.add(profile.gold, refund)
+	return true, nextProfile, refund
+end
+
 function IdleSessionDomain.buildSnapshot(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig,
@@ -1207,6 +1355,10 @@ function IdleSessionDomain.buildSnapshot(
 		pvpEnabled = pvpEnabled,
 		offlineEarned = earned,
 		offlineElapsedSec = elapsedSec,
+		pendingOfflineGold = if type(profile.pendingOfflineGold) == "number"
+				and profile.pendingOfflineGold > 0
+			then profile.pendingOfflineGold
+			else 0,
 		serverNow = finiteTime(now),
 		carryingCage = copyCarryingCage(profile.carryingCage),
 		cageInventory = copyCageInventory(profile.cageInventory),

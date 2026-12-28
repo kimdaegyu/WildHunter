@@ -3,7 +3,7 @@ Id,AnimationGroup,AnimClip,PropType,SfxCue,Weight,CycleSec
 2,DumbbellIntro,Boss_Gym_Intro_Flex,DualDumbbell,BossRoar,100,0
 3,Defeat,Boss_Gym_Defeat_FallBack,None,BossDefeatCrash,100,0
 4,Squat,Boss_Gym_Idle_Squat,None,BossSwing,100,2
-5,Common_Chase_Loop,Boss_Common_Chase_Loop,None,BossStepHeavy,100,0.64
+5,Common_Chase_Loop,Boss_Common_Chase_Loop,None,BossStepHeavy,100,0.88
 6,Common_Brake,Boss_Common_Brake,None,BossStepHeavy,100,0
 7,Common_Swipe_Left,Boss_Common_Swipe_Left,None,BossSwing,100,0
 8,Common_Swipe_Right,Boss_Common_Swipe_Right,None,BossSwing,100,0
@@ -26,3 +26,11 @@ Id,AnimationGroup,AnimClip,PropType,SfxCue,Weight,CycleSec
 25,Common_Basic_OneTwo,Boss_Common_Basic_OneTwo,None,BossSwing,100,0
 26,Common_Basic_TwoHandSlam,Boss_Common_Basic_TwoHandSlam,None,BossDefeatCrash,100,0
 27,Common_Basic_OneTwoSlam,Boss_Common_Basic_OneTwoSlam,None,BossDefeatCrash,100,0
+28,Exercise_BicepCurl,Boss_Gym_Exercise_BicepCurl,DualDumbbell,BossSwing,100,2.2
+29,Exercise_AirSquat,Boss_Gym_Exercise_AirSquat,None,BossSwing,100,2
+30,Exercise_PushUp,Boss_Gym_Exercise_PushUp,None,BossSwing,100,1.8
+31,Exercise_Burpee,Boss_Gym_Exercise_Burpee,None,BossStepHeavy,100,2.4
+32,Exercise_Snatch,Boss_Gym_Exercise_Snatch,Barbell,BossSwing,100,2.6
+33,Exercise_OverheadSquat,Boss_Gym_Exercise_OverheadSquat,Barbell,BossSwing,100,2.4
+34,Exercise_BackSquat,Boss_Gym_Exercise_BackSquat,Barbell,BossSwing,100,2.4
+35,Exercise_KettlebellSwing,Boss_Gym_Exercise_KettlebellSwing,Kettlebell,BossSwing,100,2

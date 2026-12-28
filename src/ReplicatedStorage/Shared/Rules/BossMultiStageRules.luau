@@ -368,6 +368,8 @@ local function copyBlueprint(blueprint: StageBlueprint): StageBlueprint
 		damageOnly = blueprint.damageOnly,
 		playHitVfx = blueprint.playHitVfx,
 		hideTelegraph = blueprint.hideTelegraph,
+		hitstopSec = blueprint.hitstopSec,
+		cameraShakePreset = blueprint.cameraShakePreset,
 		requiresUnbrokenPart = blueprint.requiresUnbrokenPart,
 		spawnsHazardSpec = if blueprint.spawnsHazardSpec ~= nil then copyHazard(blueprint.spawnsHazardSpec) else nil,
 		sequenceIndex = blueprint.sequenceIndex,
@@ -867,37 +869,37 @@ local BASIC_ATTACK_ROTATION: { BasicAttackVariant } = {
 
 local BASIC_ATTACK_TIMINGS: { [BasicAttackVariant]: BasicAttackTiming } = {
 	Jab = {
-		telegraphSec = 0.30,
-		hitStartSec = 0.30,
-		hitEndSec = 0.44,
-		recoveryEndSec = 0.72,
+		telegraphSec = 0.325,
+		hitStartSec = 0.325,
+		hitEndSec = 0.50,
+		recoveryEndSec = 0.90,
 		postAttackDelaySec = 0.44,
 		moveDist = 2.0,
 		moveStartSec = 0.14,
-		moveEndSec = 0.30,
-		trackStopSec = 0.22,
+		moveEndSec = 0.325,
+		trackStopSec = 0.24,
 	},
 	RightCross = {
-		telegraphSec = 0.38,
-		hitStartSec = 0.38,
-		hitEndSec = 0.54,
-		recoveryEndSec = 0.92,
+		telegraphSec = 0.325,
+		hitStartSec = 0.325,
+		hitEndSec = 0.50,
+		recoveryEndSec = 0.90,
 		postAttackDelaySec = 0.52,
 		moveDist = 3.5,
-		moveStartSec = 0.18,
-		moveEndSec = 0.38,
-		trackStopSec = 0.28,
+		moveStartSec = 0.14,
+		moveEndSec = 0.325,
+		trackStopSec = 0.24,
 	},
 	LeftHook = {
-		telegraphSec = 0.46,
-		hitStartSec = 0.46,
-		hitEndSec = 0.64,
-		recoveryEndSec = 1.15,
+		telegraphSec = 0.23,
+		hitStartSec = 0.23,
+		hitEndSec = 0.38,
+		recoveryEndSec = 1.08,
 		postAttackDelaySec = 0.56,
 		moveDist = 3.0,
-		moveStartSec = 0.20,
-		moveEndSec = 0.44,
-		trackStopSec = 0.34,
+		moveStartSec = 0.10,
+		moveEndSec = 0.26,
+		trackStopSec = 0.18,
 	},
 	OneTwo = {
 		telegraphSec = 0.30,
@@ -911,26 +913,26 @@ local BASIC_ATTACK_TIMINGS: { [BasicAttackVariant]: BasicAttackTiming } = {
 		trackStopSec = 0.62,
 	},
 	TwoHandSlam = {
-		telegraphSec = 0.72,
-		hitStartSec = 0.72,
-		hitEndSec = 0.92,
-		recoveryEndSec = 1.85,
+		telegraphSec = 0.92,
+		hitStartSec = 0.92,
+		hitEndSec = 1.08,
+		recoveryEndSec = 2.08,
 		postAttackDelaySec = 1.00,
 		moveDist = 3.5,
-		moveStartSec = 0.28,
-		moveEndSec = 0.68,
-		trackStopSec = 0.48,
+		moveStartSec = 0.32,
+		moveEndSec = 0.88,
+		trackStopSec = 0.62,
 	},
 	OneTwoSlam = {
-		telegraphSec = 0.28,
-		hitStartSec = 0.28,
-		hitEndSec = 1.75,
-		recoveryEndSec = 2.75,
+		telegraphSec = 0.23,
+		hitStartSec = 0.23,
+		hitEndSec = 1.84,
+		recoveryEndSec = 2.84,
 		postAttackDelaySec = 1.16,
 		moveDist = 5.5,
-		moveStartSec = 0.14,
-		moveEndSec = 1.50,
-		trackStopSec = 1.25,
+		moveStartSec = 0.12,
+		moveEndSec = 1.64,
+		trackStopSec = 1.38,
 	},
 }
 
@@ -997,14 +999,14 @@ local function buildBasicAttack(
 			"BasicAttack",
 			"Unblockable",
 			"Instant",
-			{ shape = "Cone", radius = 13.5, halfAngleDeg = 32 },
+			{ shape = "Cone", radius = 15.0, halfAngleDeg = 48 },
 			startTime,
-			startTime + 0.22 * ts,
-			startTime + 0.30 * ts,
-			startTime + 0.44 * ts,
+			startTime + 0.24 * ts,
+			startTime + 0.325 * ts,
+			startTime + 0.50 * ts,
 			nil
 		)
-		return makePlan(patternCode, "BasicAttack_Jab", startTime + 0.72 * ts, {
+		return makePlan(patternCode, "BasicAttack_Jab", startTime + 0.90 * ts, {
 			{
 				stageId = 1,
 				stage = stage,
@@ -1030,14 +1032,14 @@ local function buildBasicAttack(
 			"BasicAttack",
 			"Unblockable",
 			"Instant",
-			{ shape = "Cone", radius = 15.0, halfAngleDeg = 34 },
+			{ shape = "Cone", radius = 16.0, halfAngleDeg = 50 },
 			startTime,
-			startTime + 0.28 * ts,
-			startTime + 0.38 * ts,
-			startTime + 0.54 * ts,
+			startTime + 0.24 * ts,
+			startTime + 0.325 * ts,
+			startTime + 0.50 * ts,
 			nil
 		)
-		return makePlan(patternCode, "BasicAttack_RightCross", startTime + 0.92 * ts, {
+		return makePlan(patternCode, "BasicAttack_RightCross", startTime + 0.90 * ts, {
 			{
 				stageId = 1,
 				stage = stage,
@@ -1063,14 +1065,14 @@ local function buildBasicAttack(
 			"BasicAttack",
 			"Unblockable",
 			"Instant",
-			{ shape = "Cone", radius = 14.5, halfAngleDeg = 52 },
+			{ shape = "Cone", radius = 16.0, halfAngleDeg = 62 },
 			startTime,
-			startTime + 0.34 * ts,
-			startTime + 0.46 * ts,
-			startTime + 0.64 * ts,
+			startTime + 0.18 * ts,
+			startTime + 0.23 * ts,
+			startTime + 0.38 * ts,
 			nil
 		)
-		return makePlan(patternCode, "BasicAttack_LeftHook", startTime + 1.15 * ts, {
+		return makePlan(patternCode, "BasicAttack_LeftHook", startTime + 1.08 * ts, {
 			{
 				stageId = 1,
 				stage = stage,
@@ -1097,7 +1099,7 @@ local function buildBasicAttack(
 			"BasicAttack",
 			"Unblockable",
 			"Instant",
-			{ shape = "Cone", radius = 13.5, halfAngleDeg = 34 },
+			{ shape = "Cone", radius = 15.0, halfAngleDeg = 50 },
 			startTime,
 			startTime + 0.22 * ts,
 			startTime + 0.30 * ts,
@@ -1112,7 +1114,7 @@ local function buildBasicAttack(
 			"BasicAttack",
 			"Unblockable",
 			"Instant",
-			{ shape = "Cone", radius = 15.5, halfAngleDeg = 38 },
+			{ shape = "Cone", radius = 16.0, halfAngleDeg = 54 },
 			startTime + 0.42 * ts,
 			startTime + 0.64 * ts,
 			startTime + 0.78 * ts,
@@ -1133,7 +1135,6 @@ local function buildBasicAttack(
 				hideTelegraph = true,
 				hitstopSec = 0.02,
 				cameraShakePreset = "Light",
-				sequenceIndex = 1,
 			},
 			{
 				stageId = 2,
@@ -1148,7 +1149,6 @@ local function buildBasicAttack(
 				hideTelegraph = true,
 				hitstopSec = 0.04,
 				cameraShakePreset = "Medium",
-				sequenceIndex = 2,
 			},
 		})
 	elseif basicVariant == "TwoHandSlam" then
@@ -1160,11 +1160,11 @@ local function buildBasicAttack(
 			6,
 			15.0,
 			startTime,
-			startTime + 0.48 * ts,
-			startTime + 0.72 * ts,
-			startTime + 0.92 * ts
+			startTime + 0.62 * ts,
+			startTime + 0.92 * ts,
+			startTime + 1.08 * ts
 		)
-		return makePlan(patternCode, "BasicAttack_TwoHandSlam", startTime + 1.85 * ts, {
+		return makePlan(patternCode, "BasicAttack_TwoHandSlam", startTime + 2.08 * ts, {
 			{
 				stageId = 1,
 				stage = stage,
@@ -1191,11 +1191,11 @@ local function buildBasicAttack(
 			"BasicAttack",
 			"Unblockable",
 			"Instant",
-			{ shape = "Cone", radius = 13.5, halfAngleDeg = 34 },
+			{ shape = "Cone", radius = 15.0, halfAngleDeg = 50 },
 			startTime,
-			startTime + 0.20 * ts,
-			startTime + 0.28 * ts,
-			startTime + 0.40 * ts,
+			startTime + 0.16 * ts,
+			startTime + 0.23 * ts,
+			startTime + 0.46 * ts,
 			nil
 		)
 		local stage2 = makeStage(
@@ -1206,11 +1206,11 @@ local function buildBasicAttack(
 			"BasicAttack",
 			"Unblockable",
 			"Instant",
-			{ shape = "Cone", radius = 15.0, halfAngleDeg = 40 },
-			startTime + 0.40 * ts,
-			startTime + 0.60 * ts,
-			startTime + 0.72 * ts,
-			startTime + 0.86 * ts,
+			{ shape = "Cone", radius = 16.0, halfAngleDeg = 54 },
+			startTime + 0.46 * ts,
+			startTime + 0.54 * ts,
+			startTime + 0.61 * ts,
+			startTime + 0.84 * ts,
 			nil
 		)
 		local stage3 = makeForwardCircleStage(
@@ -1221,11 +1221,11 @@ local function buildBasicAttack(
 			6,
 			15.5,
 			startTime + 0.88 * ts,
-			startTime + 1.28 * ts,
-			startTime + 1.55 * ts,
-			startTime + 1.75 * ts
+			startTime + 1.38 * ts,
+			startTime + 1.68 * ts,
+			startTime + 1.84 * ts
 		)
-		return makePlan(patternCode, "BasicAttack_OneTwoSlam", startTime + 2.75 * ts, {
+		return makePlan(patternCode, "BasicAttack_OneTwoSlam", startTime + 2.84 * ts, {
 			{
 				stageId = 1,
 				stage = stage1,
@@ -1239,7 +1239,6 @@ local function buildBasicAttack(
 				hideTelegraph = true,
 				hitstopSec = 0.02,
 				cameraShakePreset = "Light",
-				sequenceIndex = 1,
 			},
 			{
 				stageId = 2,
@@ -1254,7 +1253,6 @@ local function buildBasicAttack(
 				hideTelegraph = true,
 				hitstopSec = 0.03,
 				cameraShakePreset = "Light",
-				sequenceIndex = 2,
 			},
 			{
 				stageId = 3,
@@ -1269,7 +1267,6 @@ local function buildBasicAttack(
 				hideTelegraph = false,
 				hitstopSec = 0.055,
 				cameraShakePreset = "Heavy",
-				sequenceIndex = 3,
 			},
 		})
 	end

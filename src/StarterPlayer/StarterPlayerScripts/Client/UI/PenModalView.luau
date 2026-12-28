@@ -32,6 +32,7 @@ export type CageTileModel = {
 	gradeId: number,
 	gradeText: string,
 	gradeColor: string,
+	locked: boolean?,
 	selected: boolean,
 }
 
@@ -110,6 +111,7 @@ export type PenModalModel = {
 		incubatingTitle: string,
 		bagTitle: string,
 		sortText: string,
+		batchSellText: string,
 		sortNewest: boolean,
 		emptyBag: string,
 		slots: { EggSlotModel },
@@ -159,8 +161,11 @@ export type PenModalModel = {
 		tameValue: string,
 		possibleTitle: string,
 		possible: { PossibleBeastModel },
+		locked: boolean,
 		placeText: string,
 		placeEnabled: boolean,
+		sellText: string,
+		sellEnabled: boolean,
 		slotsNote: string,
 	},
 	batch: {
@@ -178,12 +183,15 @@ export type PenModalCallbacks = {
 	onCageSort: () -> (),
 	onAutoBest: () -> (),
 	onBatchOpen: () -> (),
+	onCageBatchOpen: (() -> ())?,
 	onBatchClose: () -> (),
 	onBatchGrade: (number) -> (),
 	onSelectBeast: (string) -> (),
 	onSelectCage: (string) -> (),
+	onClaimEgg: ((string) -> ())?,
 	onAction: (string, string) -> (),
 	onToggleLock: (string, boolean) -> (),
+	onToggleCageLock: ((string, boolean) -> ())?,
 }
 
 export type PenModalHandle = {
@@ -499,6 +507,20 @@ local function addCageTile(parent: Instance, tile: CageTileModel, order: number,
 	gradeLabel.TextColor3 = Color3.new(1, 1, 1)
 	gradeLabel.ZIndex = 7
 	UITheme.applyStroke(gradeLabel, headerRule, 1.5, 0)
+	if tile.locked == true then
+		local badge = Instance.new("Frame")
+		badge.Name = "LockBadge"
+		badge.AnchorPoint = Vector2.new(1, 0)
+		badge.Position = UDim2.new(1, -6, 0, 6)
+		badge.Size = UDim2.fromOffset(26, 26)
+		badge.BackgroundColor3 = accentGold
+		badge.BorderSizePixel = 0
+		badge.ZIndex = 8
+		UITheme.applyCorner(badge, 6)
+		UITheme.applyStroke(badge, headerRule, 1.5, 0)
+		badge.Parent = slot.root
+		mountIcon(badge, HudIconUtil.Ids.UiLock, 16, 9)
+	end
 end
 
 local function addEmptyCage(parent: Instance, order: number)
@@ -516,8 +538,9 @@ type EggWidgets = {
 	label: TextLabel,
 	fill: Frame,
 	track: Frame,
-	readyPill: Frame,
+	readyPill: TextButton,
 	readyLabel: TextLabel,
+	uid: string?,
 }
 
 local function syncEggSlot(widgets: EggWidgets, slot: EggSlotModel?)
@@ -525,13 +548,17 @@ local function syncEggSlot(widgets: EggWidgets, slot: EggSlotModel?)
 	local ready = false
 	local countdown = ""
 	local progress = 0
+	local uid: string? = nil
 	if slot ~= nil then
 		occupied = slot.occupied
 		ready = slot.occupied and slot.ready
 		countdown = slot.countdown
 		progress = math.clamp(slot.progress, 0, 1)
+		uid = slot.uid
 	end
+	widgets.uid = uid
 	widgets.readyPill.Visible = ready
+	widgets.readyPill.Active = ready
 	widgets.readyLabel.Text = countdown
 	widgets.label.Visible = occupied and not ready
 	widgets.label.Text = countdown
@@ -541,7 +568,13 @@ local function syncEggSlot(widgets: EggWidgets, slot: EggSlotModel?)
 	widgets.fill.BackgroundColor3 = if ready then accentEmerald else accentCyan
 end
 
-local function addEggSlot(parent: Instance, slotModel: EggSlotModel, order: number, sizePx: number): EggWidgets
+local function addEggSlot(
+	parent: Instance,
+	slotModel: EggSlotModel,
+	order: number,
+	sizePx: number,
+	onClaimEgg: ((string) -> ())?
+): EggWidgets
 	local host = Instance.new("Frame")
 	host.Name = "Tile"
 	host.BackgroundTransparency = 1
@@ -596,13 +629,16 @@ local function addEggSlot(parent: Instance, slotModel: EggSlotModel, order: numb
 	label.TextColor3 = accentAmber
 	label.ZIndex = 7
 	UITheme.applyStroke(label, headerRule, 1.5, 0)
-	local readyPill = Instance.new("Frame")
+	local readyPill = Instance.new("TextButton")
 	readyPill.Name = "Ready"
 	readyPill.AnchorPoint = Vector2.new(0.5, 1)
 	readyPill.Position = UDim2.new(0.5, 0, 1, -6)
-	readyPill.Size = UDim2.new(0.84, 0, 0, 22)
+	readyPill.Size = UDim2.new(0.84, 0, 0, 24)
 	readyPill.BackgroundColor3 = accentEmerald
 	readyPill.BorderSizePixel = 0
+	readyPill.Text = ""
+	readyPill.AutoButtonColor = true
+	readyPill.AutoLocalize = false
 	readyPill.ZIndex = 7
 	UITheme.applyCorner(readyPill, 6)
 	UITheme.applyStroke(readyPill, headerRule, 1.5, 0)
@@ -617,7 +653,13 @@ local function addEggSlot(parent: Instance, slotModel: EggSlotModel, order: numb
 		track = track,
 		readyPill = readyPill,
 		readyLabel = readyLabel,
+		uid = slotModel.uid,
 	}
+	readyPill.Activated:Connect(function()
+		if readyPill.Visible and widgets.uid ~= nil and onClaimEgg ~= nil then
+			onClaimEgg(widgets.uid)
+		end
+	end)
 	syncEggSlot(widgets, slotModel)
 	return widgets
 end
@@ -1166,11 +1208,13 @@ type CagePage = {
 	eggHost: Frame,
 	bagGrid: UIGridLayout,
 	sortButton: PopButton.PopButtonHandle,
+	batchSellButton: PopButton.PopButtonHandle,
 	emptyBag: TextLabel,
 	portrait: GradeCard.SlotTileHandle,
 	nameLabel: TextLabel,
 	insideChip: Frame,
 	insideLabel: TextLabel,
+	lockButton: PopButton.PopButtonHandle,
 	detailsTitle: TextLabel,
 	guaranteedLabel: TextLabel,
 	guaranteedValue: TextLabel,
@@ -1179,6 +1223,7 @@ type CagePage = {
 	possibleTitle: TextLabel,
 	possibleHost: Frame,
 	placeButton: PopButton.PopButtonHandle,
+	sellButton: PopButton.PopButtonHandle,
 	slotsNote: TextLabel,
 	emptyLabel: TextLabel,
 	detail: Frame,
@@ -1239,11 +1284,29 @@ local function buildCagePage(
 			name = "CageSort",
 			parent = ui.bag.actions,
 			size = UDim2.fromOffset(152, 42),
+			layoutOrder = 1,
 			variant = "Neutral",
 			maxTextSize = 20,
 			minTextSize = 4,
 			onActivated = function()
 				callbacks.onCageSort()
+			end,
+		})
+	)
+	ui.batchSellButton = trackButton(
+		buttons,
+		PopButton.create({
+			name = "CageBatchSell",
+			parent = ui.bag.actions,
+			size = UDim2.fromOffset(180, 42),
+			layoutOrder = 2,
+			variant = "Danger",
+			maxTextSize = 20,
+			minTextSize = 4,
+			onActivated = function()
+				if callbacks.onCageBatchOpen ~= nil then
+					callbacks.onCageBatchOpen()
+				end
 			end,
 		})
 	)
@@ -1271,14 +1334,36 @@ local function buildCagePage(
 	})
 	ui.portrait.root.Position = UDim2.fromOffset(14, 14)
 	ui.nameLabel =
-		makeLabel(inspector, "Name", UDim2.fromOffset(134, 12), UDim2.new(1, -148, 0, 62), 28, Enum.TextXAlignment.Left)
+		makeLabel(inspector, "Name", UDim2.fromOffset(134, 12), UDim2.new(1, -196, 0, 62), 28, Enum.TextXAlignment.Left)
 	ui.nameLabel.Font = Enum.Font.GothamBlack
 	ui.nameLabel.TextWrapped = true
 	ui.nameLabel.TextYAlignment = Enum.TextYAlignment.Top
+	ui.lockButton = trackButton(
+		buttons,
+		PopButton.create({
+			name = "CageLock",
+			parent = inspector,
+			anchorPoint = Vector2.new(1, 0),
+			position = UDim2.new(1, -14, 0, 14),
+			size = UDim2.fromOffset(46, 46),
+			variant = "Neutral",
+			text = "",
+			maxTextSize = 16,
+			minTextSize = 4,
+			onActivated = function()
+				local uid = ui.detail:GetAttribute("CageUid")
+				local locked = ui.detail:GetAttribute("CageLocked") == true
+				if type(uid) == "string" and callbacks.onToggleCageLock ~= nil then
+					callbacks.onToggleCageLock(uid, not locked)
+				end
+			end,
+		})
+	)
+	mountIcon(ui.lockButton.button, HudIconUtil.Ids.UiLock, 24, 6)
 	ui.insideChip = Instance.new("Frame")
 	ui.insideChip.Name = "Inside"
 	ui.insideChip.Position = UDim2.fromOffset(134, 82)
-	ui.insideChip.Size = UDim2.new(1, -148, 0, 32)
+	ui.insideChip.Size = UDim2.new(1, -196, 0, 32)
 	ui.insideChip.BorderSizePixel = 0
 	ui.insideChip.ZIndex = 4
 	UITheme.applyCorner(ui.insideChip, 8)
@@ -1354,21 +1439,47 @@ local function buildCagePage(
 	possibleLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	possibleLayout.Parent = ui.possibleHost
 
+	local cageFooter = Instance.new("Frame")
+	cageFooter.Name = "CageFooter"
+	cageFooter.BackgroundTransparency = 1
+	cageFooter.AnchorPoint = Vector2.new(0, 1)
+	cageFooter.Position = UDim2.new(0, 14, 1, -42)
+	cageFooter.Size = UDim2.new(1, -28, 0, 56)
+	cageFooter.ZIndex = 4
+	cageFooter.Parent = ui.detail
+
 	ui.placeButton = trackButton(
 		buttons,
 		PopButton.create({
 			name = "Place",
-			parent = ui.detail,
-			anchorPoint = Vector2.new(0, 1),
-			position = UDim2.new(0, 14, 1, -42),
-			size = UDim2.new(1, -28, 0, 56),
+			parent = cageFooter,
+			position = UDim2.fromScale(0, 0),
+			size = UDim2.new(0.5, -6, 1, 0),
 			variant = "Primary",
-			maxTextSize = 24,
+			maxTextSize = 22,
 			minTextSize = 4,
 			onActivated = function()
 				local uid = ui.detail:GetAttribute("CageUid")
 				if type(uid) == "string" then
 					callbacks.onAction("Place", uid)
+				end
+			end,
+		})
+	)
+	ui.sellButton = trackButton(
+		buttons,
+		PopButton.create({
+			name = "Sell",
+			parent = cageFooter,
+			position = UDim2.new(0.5, 6, 0, 0),
+			size = UDim2.new(0.5, -6, 1, 0),
+			variant = "Danger",
+			maxTextSize = 22,
+			minTextSize = 4,
+			onActivated = function()
+				local uid = ui.detail:GetAttribute("CageUid")
+				if type(uid) == "string" then
+					callbacks.onAction("SellCage", uid)
 				end
 			end,
 		})
@@ -1561,7 +1672,15 @@ local function signatureOf(model: PenModalModel): string
 		)
 	end
 	for _, tile in model.cages.bag do
-		table.insert(parts, "c" .. tile.uid .. tile.gradeText .. tostring(tile.gradeId) .. tostring(tile.selected))
+		table.insert(
+			parts,
+			"c"
+				.. tile.uid
+				.. tile.gradeText
+				.. tostring(tile.gradeId)
+				.. tostring(tile.locked == true)
+				.. tostring(tile.selected)
+		)
 	end
 	for _, slot in model.cages.slots do
 		table.insert(parts, "e" .. tostring(slot.uid) .. tostring(slot.gradeId) .. tostring(slot.occupied))
@@ -1672,7 +1791,7 @@ function PenModalView.create(parent: Instance, callbacks: PenModalCallbacks): Pe
 		local widgets: { EggWidgets } = {}
 		local slotSize = math.max(1, model.layout.incubatingSlot)
 		for index, slot in model.cages.slots do
-			table.insert(widgets, addEggSlot(cages.eggHost, slot, index, slotSize))
+			table.insert(widgets, addEggSlot(cages.eggHost, slot, index, slotSize, callbacks.onClaimEgg))
 		end
 		cages.eggs = widgets
 	end
@@ -1806,12 +1925,23 @@ function PenModalView.create(parent: Instance, callbacks: PenModalCallbacks): Pe
 		cages.portrait.root.Visible = not empty
 		cages.nameLabel.Visible = not empty
 		cages.insideChip.Visible = not empty
+		cages.lockButton.root.Visible = not empty
 		cages.emptyLabel.Visible = empty
 		cages.emptyLabel.Text = info.emptyText
 		if empty or info.uid == nil then
 			return
 		end
 		cages.detail:SetAttribute("CageUid", info.uid)
+		cages.detail:SetAttribute("CageLocked", info.locked)
+		cages.lockButton:setVariant(if info.locked then "Reward" else "Neutral")
+		local cageLockIcon = cages.lockButton.button:FindFirstChild("Icon")
+		if cageLockIcon ~= nil and cageLockIcon:IsA("ImageLabel") then
+			HudIconUtil.applyIcon(
+				cageLockIcon,
+				if info.locked then HudIconUtil.Ids.UiLock else HudIconUtil.Ids.UiUnlock
+			)
+			cageLockIcon.ImageColor3 = if info.locked then Color3.new(1, 1, 1) else Color3.fromRGB(226, 232, 240)
+		end
 		UITheme.applySkin(cages.portrait.root, UITheme.gradeSkinKey(info.gradeId))
 		local iconId = HudIconUtil.CageIconByGrade[info.gradeId]
 		if iconId ~= nil then
@@ -1830,6 +1960,8 @@ function PenModalView.create(parent: Instance, callbacks: PenModalCallbacks): Pe
 		fillPossible(cages.possibleHost, info.possible)
 		cages.placeButton:setText(info.placeText)
 		cages.placeButton:setEnabled(info.placeEnabled)
+		cages.sellButton:setText(info.sellText)
+		cages.sellButton:setEnabled(info.sellEnabled)
 		cages.slotsNote.Text = info.slotsNote
 	end
 
@@ -1884,6 +2016,7 @@ function PenModalView.create(parent: Instance, callbacks: PenModalCallbacks): Pe
 		cages.bag.title.Text = model.cages.bagTitle
 		cages.sortButton:setText(model.cages.sortText)
 		cages.sortButton:setVariant(if model.cages.sortNewest then "Action" else "Neutral")
+		cages.batchSellButton:setText(model.cages.batchSellText)
 		cages.emptyBag.Visible = #model.cages.bag == 0
 		cages.emptyBag.Text = model.cages.emptyBag
 		local sig = signatureOf(model)

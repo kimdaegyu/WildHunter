@@ -19,7 +19,30 @@ export type SquatPose = {
 	hipZ: number,
 }
 
-export type StationKind = "Dumbbell" | "Squat"
+export type StationKind =
+	"Dumbbell"
+	| "Squat"
+	| "PushUp"
+	| "Burpee"
+	| "AirSquat"
+	| "Snatch"
+	| "OverheadSquat"
+	| "BackSquat"
+	| "KettlebellSwing"
+
+export type ExerciseId =
+	"DumbbellCurl"
+	| "Squat"
+	| "BicepCurl"
+	| "AirSquat"
+	| "PushUp"
+	| "Burpee"
+	| "Snatch"
+	| "OverheadSquat"
+	| "BackSquat"
+	| "KettlebellSwing"
+
+export type WorkoutPropType = "None" | "DualDumbbell" | "Barbell" | "Kettlebell"
 
 export type WorkoutStation = {
 	id: number,
@@ -29,12 +52,15 @@ export type WorkoutStation = {
 	z: number,
 	yaw: number,
 	radius: number,
+	anchorName: string?,
+	propType: WorkoutPropType?,
+	unlockFloor: number?,
 }
 
 export type WorkoutPlan = {
 	point: number,
 	kind: StationKind,
-	situation: "PenDumbbell" | "PenSquat",
+	situation: string,
 	durationSec: number,
 	restSec: number,
 }
@@ -50,6 +76,8 @@ Rules.approach = 18
 Rules.UNIFORM_WALK_SPEED = 3.2
 Rules.SLIDE_WALK_MIN_SPEED = 0.35
 Rules.MAX_STATIONS = 19
+Rules.MAX_ALL_STATIONS = 26
+Rules.EXERCISE_STATION_START = 20
 Rules.WORKOUT_MIN_SEC = 90
 Rules.WORKOUT_MAX_SEC = 120
 Rules.REST_MIN_SEC = 30
@@ -187,17 +215,227 @@ function Rules.unlockedStationCount(maxPenSlots: number?): number
 	return math.clamp(math.floor(maxPenSlots), 0, Rules.MAX_STATIONS)
 end
 
+local EXERCISE_UNLOCK_FLOOR: { [ExerciseId]: number } = {
+	DumbbellCurl = 0,
+	Squat = 0,
+	BicepCurl = 1,
+	AirSquat = 3,
+	PushUp = 5,
+	Burpee = 7,
+	Snatch = 9,
+	OverheadSquat = 11,
+	BackSquat = 13,
+	KettlebellSwing = 15,
+}
+
+local STATION_UNLOCK_FLOOR: { [StationKind]: number } = {
+	Dumbbell = 0,
+	Squat = 0,
+	AirSquat = 3,
+	PushUp = 5,
+	Burpee = 7,
+	Snatch = 9,
+	OverheadSquat = 11,
+	BackSquat = 13,
+	KettlebellSwing = 15,
+}
+
+local SPECIAL_STATION_KINDS: { [number]: StationKind } = {
+	[20] = "PushUp",
+	[21] = "Burpee",
+	[22] = "AirSquat",
+	[23] = "Snatch",
+	[24] = "OverheadSquat",
+	[25] = "BackSquat",
+	[26] = "KettlebellSwing",
+}
+
+local STATION_SITUATION: { [StationKind]: string } = {
+	Dumbbell = "PenDumbbell",
+	Squat = "PenSquat",
+	PushUp = "PenPushUp",
+	Burpee = "PenBurpee",
+	AirSquat = "PenAirSquat",
+	Snatch = "PenSnatch",
+	OverheadSquat = "PenOverheadSquat",
+	BackSquat = "PenBackSquat",
+	KettlebellSwing = "PenKettlebellSwing",
+}
+
+local function sanitizeFloor(highestClearedFloor: number?): number
+	if type(highestClearedFloor) ~= "number" or not isFinite(highestClearedFloor) or highestClearedFloor < 0 then
+		return 0
+	end
+	return math.floor(highestClearedFloor)
+end
+
+function Rules.unlockedExercisesForFloor(highestClearedFloor: number?): { [ExerciseId]: boolean }
+	local floor = sanitizeFloor(highestClearedFloor)
+	local unlocked: { [ExerciseId]: boolean } = {}
+	for exerciseId, reqFloor in EXERCISE_UNLOCK_FLOOR do
+		unlocked[exerciseId] = floor >= reqFloor
+	end
+	return unlocked
+end
+
+function Rules.isStationKindUnlocked(kind: StationKind, highestClearedFloor: number?): boolean
+	local req = STATION_UNLOCK_FLOOR[kind]
+	if req == nil then
+		return false
+	end
+	return sanitizeFloor(highestClearedFloor) >= req
+end
+
+function Rules.pickClipForStation(
+	kind: StationKind,
+	highestClearedFloor: number?,
+	roll: number
+): (string, WorkoutPropType)
+	local floor = sanitizeFloor(highestClearedFloor)
+	local safeRoll = sanitizeRoll(roll)
+	if kind == "Dumbbell" then
+		if floor >= 1 and safeRoll >= 0.5 then
+			return "Boss_Gym_Exercise_BicepCurl", "DualDumbbell"
+		end
+		return "Boss_Gym_Idle_DumbbellCurl", "DualDumbbell"
+	elseif kind == "Squat" then
+		if floor >= 3 and safeRoll >= 0.5 then
+			return "Boss_Gym_Exercise_AirSquat", "None"
+		end
+		return "Boss_Gym_Idle_Squat", "None"
+	elseif kind == "PushUp" then
+		return "Boss_Gym_Exercise_PushUp", "None"
+	elseif kind == "Burpee" then
+		return "Boss_Gym_Exercise_Burpee", "None"
+	elseif kind == "AirSquat" then
+		return "Boss_Gym_Exercise_AirSquat", "None"
+	elseif kind == "Snatch" then
+		return "Boss_Gym_Exercise_Snatch", "Barbell"
+	elseif kind == "OverheadSquat" then
+		return "Boss_Gym_Exercise_OverheadSquat", "Barbell"
+	elseif kind == "BackSquat" then
+		return "Boss_Gym_Exercise_BackSquat", "Barbell"
+	elseif kind == "KettlebellSwing" then
+		return "Boss_Gym_Exercise_KettlebellSwing", "Kettlebell"
+	end
+	return "Boss_Gym_Idle_DumbbellCurl", "DualDumbbell"
+end
+
+function Rules.buildGymExerciseStations(side: number, depth: number): { WorkoutStation }
+	local safeSide = sanitizeDim(side, DEFAULT_SIDE)
+	local safeDepth = sanitizeDim(depth, DEFAULT_DEPTH)
+	local topX = safeSide * 0.31
+	local bottomX = -safeSide * 0.31
+	return {
+		{
+			id = 20,
+			kind = "PushUp",
+			row = "Center",
+			x = 0,
+			z = safeDepth * -0.25,
+			yaw = 0,
+			radius = Rules.STATION_RADIUS,
+			anchorName = "PenWorkout_PushUp1",
+			propType = "None",
+			unlockFloor = 5,
+		},
+		{
+			id = 21,
+			kind = "Burpee",
+			row = "Center",
+			x = 0,
+			z = safeDepth * -0.11,
+			yaw = 0,
+			radius = Rules.STATION_RADIUS,
+			anchorName = "PenWorkout_Burpee1",
+			propType = "None",
+			unlockFloor = 7,
+		},
+		{
+			id = 22,
+			kind = "AirSquat",
+			row = "Center",
+			x = 0,
+			z = safeDepth * 0.02,
+			yaw = 0,
+			radius = Rules.STATION_RADIUS,
+			anchorName = "PenWorkout_AirSquat1",
+			propType = "None",
+			unlockFloor = 3,
+		},
+		{
+			id = 23,
+			kind = "Snatch",
+			row = "Top",
+			x = topX,
+			z = safeDepth * -0.08,
+			yaw = math.pi / 2,
+			radius = Rules.STATION_RADIUS,
+			anchorName = "PenWorkout_Snatch1",
+			propType = "Barbell",
+			unlockFloor = 9,
+		},
+		{
+			id = 24,
+			kind = "OverheadSquat",
+			row = "Top",
+			x = topX,
+			z = safeDepth * 0.19,
+			yaw = math.pi / 2,
+			radius = Rules.STATION_RADIUS,
+			anchorName = "PenWorkout_OverheadSquat1",
+			propType = "Barbell",
+			unlockFloor = 11,
+		},
+		{
+			id = 25,
+			kind = "BackSquat",
+			row = "Bottom",
+			x = bottomX,
+			z = safeDepth * -0.02,
+			yaw = -math.pi / 2,
+			radius = Rules.STATION_RADIUS,
+			anchorName = "PenWorkout_BackSquat1",
+			propType = "Barbell",
+			unlockFloor = 13,
+		},
+		{
+			id = 26,
+			kind = "KettlebellSwing",
+			row = "Center",
+			x = 0,
+			z = safeDepth * 0.24,
+			yaw = 0,
+			radius = Rules.STATION_RADIUS,
+			anchorName = "PenWorkout_Kettlebell1",
+			propType = "Kettlebell",
+			unlockFloor = 15,
+		},
+	}
+end
+
+function Rules.buildAllStations(side: number, depth: number): { WorkoutStation }
+	local stations = Rules.buildStations(side, depth)
+	for _, extra in Rules.buildGymExerciseStations(side, depth) do
+		stations[extra.id] = extra
+	end
+	return stations
+end
+
 function Rules.stationKind(stationId: number?): StationKind?
 	if type(stationId) ~= "number" or not isFinite(stationId) then
 		return nil
 	end
-	if stationId ~= math.floor(stationId) or stationId < 1 or stationId > Rules.MAX_STATIONS then
+	if stationId ~= math.floor(stationId) or stationId < 1 or stationId > Rules.MAX_ALL_STATIONS then
 		return nil
 	end
-	if stationId % 2 == 1 then
-		return "Dumbbell"
+	if stationId <= Rules.MAX_STATIONS then
+		if stationId % 2 == 1 then
+			return "Dumbbell"
+		end
+		return "Squat"
 	end
-	return "Squat"
+	return SPECIAL_STATION_KINDS[stationId]
 end
 
 function Rules.rollDurationSec(roll: number): number
@@ -215,7 +453,8 @@ function Rules.pickStation(
 	occupied: { [number]: boolean }?,
 	rollStation: number,
 	rollDuration: number,
-	rollRest: number
+	rollRest: number,
+	highestClearedFloor: number?
 ): WorkoutPlan?
 	local unlocked = Rules.unlockedStationCount(maxPenSlots)
 	if unlocked <= 0 then
@@ -227,6 +466,19 @@ function Rules.pickStation(
 			table.insert(free, id)
 		end
 	end
+	if highestClearedFloor ~= nil then
+		local floor = sanitizeFloor(highestClearedFloor)
+		for id = Rules.EXERCISE_STATION_START, Rules.MAX_ALL_STATIONS do
+			local specialKind = SPECIAL_STATION_KINDS[id]
+			if
+				specialKind ~= nil
+				and Rules.isStationKindUnlocked(specialKind, floor)
+				and not (occupied and occupied[id])
+			then
+				table.insert(free, id)
+			end
+		end
+	end
 	if #free == 0 then
 		return nil
 	end
@@ -236,7 +488,7 @@ function Rules.pickStation(
 	return {
 		point = chosen,
 		kind = kind,
-		situation = if kind == "Dumbbell" then "PenDumbbell" else "PenSquat",
+		situation = STATION_SITUATION[kind] or "PenDumbbell",
 		durationSec = Rules.rollDurationSec(rollDuration),
 		restSec = Rules.rollRestSec(rollRest),
 	}

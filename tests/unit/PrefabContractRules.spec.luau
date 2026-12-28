@@ -81,9 +81,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("manifest lists 94 unique Stage1-15 + Tutorial prefabs with matching categories", function()
+	t.test("manifest lists 104 unique Stage1-15 + Tutorial prefabs with matching categories", function()
 		local manifest = PrefabContractRules.expectedManifest()
-		assert.equal(#manifest, 94)
+		assert.equal(#manifest, 104)
 		local seen: { [string]: boolean } = {}
 		local counts: { [string]: number } = {}
 		for _, entry in ipairs(manifest) do
@@ -96,8 +96,8 @@ return function(t: any)
 		assert.deepEqual(counts, {
 			Weapon = 4,
 			MobWeapon = 1,
-			TrainingDummy = 10,
-			PenFence = 10,
+			TrainingDummy = 15,
+			PenFence = 15,
 			CaptureCage = 5,
 			FieldMob = 45,
 			Boss = 16,
@@ -133,10 +133,8 @@ return function(t: any)
 			if row.FacilityType == "Pen" then
 				penRows += 1
 				local level = math.floor(tonumber(row.Level) :: number)
-				if level <= 10 then
-					expect(row.PenPrefabName, "PenFence", "FacilityUpgradeDataSheet")
-				end
-				local resolvedLevel = math.clamp(level, 1, 10)
+				expect(row.PenPrefabName, "PenFence", "FacilityUpgradeDataSheet")
+				local resolvedLevel = math.clamp(level, 1, 15)
 				assert.equal(
 					PrefabContractRules.resolvePenFencePrefabName(resolvedLevel, nil),
 					"PenFence_Lv" .. tostring(resolvedLevel)
@@ -155,7 +153,7 @@ return function(t: any)
 		assert.equal(PrefabContractRules.resolveWeaponPrefabName("Unknown", nil), "Weapon_Greatsword_01")
 	end)
 
-	t.test("dummy levels map 1:1 through 10 and invalid levels fall back", function()
+	t.test("dummy levels map 1:1 through 15 and invalid levels fall back", function()
 		local manifest = PrefabContractRules.expectedManifest()
 		local present: { [string]: boolean } = {}
 		for _, entry in ipairs(manifest) do
@@ -163,7 +161,7 @@ return function(t: any)
 				present[entry.prefabName] = true
 			end
 		end
-		for level = 1, 10 do
+		for level = 1, 15 do
 			local name = "TrainingDummy_Lv" .. tostring(level)
 			assert.truthy(present[name], name)
 			assert.equal(PrefabContractRules.resolveDummyPrefabName(level), name)
@@ -173,9 +171,10 @@ return function(t: any)
 			{ 2, "TrainingDummy_Lv2" },
 			{ 5, "TrainingDummy_Lv5" },
 			{ 10, "TrainingDummy_Lv10" },
-			{ 10.9, "TrainingDummy_Lv10" },
-			{ 99, "TrainingDummy_Lv10" },
-			{ 999, "TrainingDummy_Lv10" },
+			{ 15, "TrainingDummy_Lv15" },
+			{ 15.9, "TrainingDummy_Lv15" },
+			{ 99, "TrainingDummy_Lv15" },
+			{ 999, "TrainingDummy_Lv15" },
 			{ HUGE, "TrainingDummy_Lv1" },
 			{ -HUGE, "TrainingDummy_Lv1" },
 			{ NAN, "TrainingDummy_Lv1" },
@@ -187,13 +186,13 @@ return function(t: any)
 		end
 	end)
 
-	t.test("pen fence names map 1:1 through 10 unless an explicit name is given", function()
-		for level = 1, 10 do
+	t.test("pen fence names map 1:1 through 15 unless an explicit name is given", function()
+		for level = 1, 15 do
 			assert.equal(PrefabContractRules.resolvePenFencePrefabName(level, nil), "PenFence_Lv" .. tostring(level))
 		end
 		assert.equal(PrefabContractRules.resolvePenFencePrefabName(6, nil), "PenFence_Lv6")
-		assert.equal(PrefabContractRules.resolvePenFencePrefabName(10.9, nil), "PenFence_Lv10")
-		assert.equal(PrefabContractRules.resolvePenFencePrefabName(999, nil), "PenFence_Lv10")
+		assert.equal(PrefabContractRules.resolvePenFencePrefabName(15.9, nil), "PenFence_Lv15")
+		assert.equal(PrefabContractRules.resolvePenFencePrefabName(999, nil), "PenFence_Lv15")
 		assert.equal(PrefabContractRules.resolvePenFencePrefabName(NAN, nil), "PenFence_Lv1")
 		assert.equal(PrefabContractRules.resolvePenFencePrefabName(-5, ""), "PenFence_Lv1")
 		assert.equal(PrefabContractRules.resolvePenFencePrefabName(9, "   "), "PenFence_Lv9")

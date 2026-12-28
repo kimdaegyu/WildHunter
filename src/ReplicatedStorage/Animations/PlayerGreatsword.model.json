@@ -5,7 +5,14 @@
       "Name": "Player_Greatsword_Run",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://115960685304897"
+        "AnimationId": "rbxassetid://80343338490881"
+      }
+    },
+    {
+      "Name": "Player_Greatsword_Idle",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://102874059723238"
       }
     },
     {

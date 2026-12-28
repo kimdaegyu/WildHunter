@@ -32,6 +32,25 @@ export type MonsterDismantleResult = {
 	skippedCount: number,
 }
 
+export type CageSellConfig = {
+	cageSellGoldSec: number,
+	grades: { [number]: { penGoldMult: number } },
+	monsters: { [number]: { penGoldPerSec: number } },
+	eggs: {
+		[number]: {
+			gradeId: number?,
+			monsterWeights: { { id: number, weight: number } },
+		},
+	},
+}
+
+export type CageSellResult = {
+	remainingCages: { any },
+	soldUids: { string },
+	goldGained: number,
+	skippedCount: number,
+}
+
 local function isSafeNonNegative(value: any): boolean
 	return type(value) == "number" and value == value and value >= 0 and value < math.huge
 end
@@ -246,6 +265,193 @@ function DismantleRules.computeCraftedEquipRefund(
 		end
 	end
 	return gold, refunds
+end
+
+local function cageConfigRejected(config: any): boolean
+	return type(config) ~= "table"
+		or not isSafeNonNegative(config.cageSellGoldSec)
+		or type(config.grades) ~= "table"
+		or type(config.monsters) ~= "table"
+		or type(config.eggs) ~= "table"
+end
+
+local function copyCage(cage: any): any
+	local copy: { [string]: any } = {
+		uid = cage.uid,
+		eggId = cage.eggId,
+		acquiredAt = cage.acquiredAt,
+	}
+	if type(cage.locked) == "boolean" then
+		copy.locked = cage.locked
+	end
+	if type(cage.rolledGradeId) == "number" then
+		copy.rolledGradeId = cage.rolledGradeId
+	end
+	return copy
+end
+
+local function cloneCages(list: any): { any }
+	local copy: { any } = {}
+	if type(list) ~= "table" then
+		return copy
+	end
+	for _, cage in list do
+		if type(cage) == "table" then
+			table.insert(copy, copyCage(cage))
+		end
+	end
+	return copy
+end
+
+local function resolveCageGrade(rolledGradeId: any, eggCfg: any): number
+	if isMaxGrade(rolledGradeId) then
+		return rolledGradeId
+	end
+	if type(eggCfg) == "table" and isMaxGrade(eggCfg.gradeId) then
+		return eggCfg.gradeId
+	end
+	return 1
+end
+
+function DismantleRules.computeCageSellGold(eggId: number, rolledGradeId: number?, config: CageSellConfig): number
+	if cageConfigRejected(config) then
+		return 0
+	end
+	local eggCfg = config.eggs[eggId]
+	if type(eggCfg) ~= "table" then
+		return 0
+	end
+	local gradeId = resolveCageGrade(rolledGradeId, eggCfg)
+	local gradeCfg = config.grades[gradeId]
+	if type(gradeCfg) ~= "table" or not isSafeNonNegative(gradeCfg.penGoldMult) then
+		return 0
+	end
+	local weightedSum = 0
+	local totalWeight = 0
+	if type(eggCfg.monsterWeights) == "table" then
+		for _, entry in eggCfg.monsterWeights do
+			if type(entry) == "table" and isSafeNonNegative(entry.weight) and entry.weight > 0 then
+				local monsterCfg = config.monsters[entry.id]
+				if type(monsterCfg) == "table" and isSafeNonNegative(monsterCfg.penGoldPerSec) then
+					weightedSum += monsterCfg.penGoldPerSec * entry.weight
+					totalWeight += entry.weight
+				end
+			end
+		end
+	end
+	if totalWeight <= 0 then
+		return 0
+	end
+	local expectedGoldPerSec = weightedSum / totalWeight
+	local raw = expectedGoldPerSec * gradeCfg.penGoldMult * config.cageSellGoldSec
+	return BigNumberRules.clamp(raw)
+end
+
+function DismantleRules.sellCages(
+	cageInventory: { any },
+	targetUids: { string },
+	config: CageSellConfig
+): (boolean, CageSellResult, string?)
+	if cageConfigRejected(config) then
+		return false,
+			{
+				remainingCages = cloneCages(cageInventory),
+				soldUids = {},
+				goldGained = 0,
+				skippedCount = 0,
+			},
+			"InvalidConfig"
+	end
+
+	local remaining = cloneCages(cageInventory)
+	local soldUids: { string } = {}
+	local goldGained = 0
+	local skippedCount = 0
+	local seen: { [string]: boolean } = {}
+
+	if type(targetUids) == "table" then
+		for _, uid in targetUids do
+			if type(uid) ~= "string" or uid == "" then
+				skippedCount += 1
+			elseif seen[uid] ~= true then
+				seen[uid] = true
+				local index = findUid(remaining, uid)
+				local cage = if index ~= nil then remaining[index] else nil
+				if cage == nil or index == nil or cage.locked == true then
+					skippedCount += 1
+				else
+					local refund = DismantleRules.computeCageSellGold(cage.eggId, cage.rolledGradeId, config)
+					goldGained = BigNumberRules.add(goldGained, refund)
+					table.insert(soldUids, uid)
+					table.remove(remaining, index)
+				end
+			end
+		end
+	end
+
+	if #soldUids == 0 then
+		return false,
+			{
+				remainingCages = remaining,
+				soldUids = {},
+				goldGained = 0,
+				skippedCount = skippedCount,
+			},
+			"NothingToSell"
+	end
+
+	return true,
+		{
+			remainingCages = remaining,
+			soldUids = soldUids,
+			goldGained = goldGained,
+			skippedCount = skippedCount,
+		},
+		nil
+end
+
+function DismantleRules.sellCagesByMaxGrade(
+	cageInventory: { any },
+	maxGradeId: number,
+	config: CageSellConfig
+): (boolean, CageSellResult, string?)
+	if cageConfigRejected(config) then
+		return false,
+			{
+				remainingCages = cloneCages(cageInventory),
+				soldUids = {},
+				goldGained = 0,
+				skippedCount = 0,
+			},
+			"InvalidConfig"
+	end
+	if not isMaxGrade(maxGradeId) then
+		return false,
+			{
+				remainingCages = cloneCages(cageInventory),
+				soldUids = {},
+				goldGained = 0,
+				skippedCount = 0,
+			},
+			"InvalidMaxGrade"
+	end
+
+	local targets: { string } = {}
+	local seen: { [string]: boolean } = {}
+	if type(cageInventory) == "table" then
+		for _, cage in cageInventory do
+			if type(cage) == "table" and type(cage.uid) == "string" and cage.uid ~= "" and seen[cage.uid] ~= true then
+				local eggCfg = config.eggs[cage.eggId]
+				local visualGrade = resolveCageGrade(cage.rolledGradeId, eggCfg)
+				if visualGrade <= maxGradeId and cage.locked ~= true then
+					seen[cage.uid] = true
+					table.insert(targets, cage.uid)
+				end
+			end
+		end
+	end
+
+	return DismantleRules.sellCages(cageInventory, targets, config)
 end
 
 function DismantleRules.computeAccessoryRefundGold(

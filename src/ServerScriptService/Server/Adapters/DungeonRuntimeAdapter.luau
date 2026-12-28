@@ -63,7 +63,21 @@ local C = {
 	BOSS_TURN_RATE = 5,
 	TINT_STRENGTH = 0.35,
 	BOSS_CLIP_MARKERS = { "Telegraph", "HitStart", "HitEnd", "MoveStart", "MoveEnd", "SFX" },
-	BOSS_LOOPED_CLIP_SUFFIXES = { "_Idle", "_Walk", "_Chase", "_Loop", "_DumbbellCurl" },
+	BOSS_LOOPED_CLIP_SUFFIXES = {
+		"_Idle",
+		"_Walk",
+		"_Chase",
+		"_Loop",
+		"_DumbbellCurl",
+		"_BicepCurl",
+		"_AirSquat",
+		"_PushUp",
+		"_Burpee",
+		"_Snatch",
+		"_OverheadSquat",
+		"_BackSquat",
+		"_KettlebellSwing",
+	},
 	BOSS_PRELOAD_CLIPS = {
 		"Boss_AshWyvern_Idle",
 		"Boss_AshWyvern_Walk",
@@ -72,6 +86,14 @@ local C = {
 		"Boss_Gym_Idle_DumbbellCurl",
 		"Boss_Gym_Intro_Flex",
 		"Boss_Gym_Defeat_FallBack",
+		"Boss_Gym_Exercise_BicepCurl",
+		"Boss_Gym_Exercise_AirSquat",
+		"Boss_Gym_Exercise_PushUp",
+		"Boss_Gym_Exercise_Burpee",
+		"Boss_Gym_Exercise_Snatch",
+		"Boss_Gym_Exercise_OverheadSquat",
+		"Boss_Gym_Exercise_BackSquat",
+		"Boss_Gym_Exercise_KettlebellSwing",
 		"Boss_AshWyvern_Death",
 		"Boss_Common_Chase_Loop",
 		"Boss_Common_Brake",
@@ -83,6 +105,7 @@ local C = {
 		"Boss_Common_Basic_OneTwo",
 		"Boss_Common_Basic_TwoHandSlam",
 		"Boss_Common_Basic_OneTwoSlam",
+		"Boss_Common_SkillCast",
 		"Boss_Common_HeavySlam",
 		"Boss_Common_LeapSlam",
 		"Boss_Common_HitFlinch",
@@ -220,12 +243,17 @@ type FloorVisual = {
 	activePlan: any,
 	planResetSeq: number,
 	planCastId: number,
+	lastPlayedCastSeq: number,
+	lastPlanVariant: string?,
+	lastPlanCastId: number,
 	planPatternTargetUserId: number?,
 	planTargetByStageId: { [number]: number },
 	planFeel: { hitstopSec: number?, cameraShakePreset: string? },
 	spawnedStageIds: { [number]: boolean },
 	firedStageIds: { [number]: boolean },
 	endedStageIds: { [number]: boolean },
+	activeHitWindowStageIds: { [number]: boolean },
+	stageHitUsers: { [string]: boolean },
 	firedDedupeHits: { [string]: boolean },
 	firstCastUsedByPattern: { [string]: boolean },
 	p047GroggyStartAt: number?,
@@ -2390,12 +2418,17 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		activePlan = nil,
 		planResetSeq = 0,
 		planCastId = 0,
+		lastPlayedCastSeq = -1,
+		lastPlanVariant = nil,
+		lastPlanCastId = 0,
 		planPatternTargetUserId = nil,
 		planTargetByStageId = {},
 		planFeel = {},
 		spawnedStageIds = {},
 		firedStageIds = {},
 		endedStageIds = {},
+		activeHitWindowStageIds = {},
+		stageHitUsers = {},
 		firedDedupeHits = {},
 		firstCastUsedByPattern = {},
 		p047GroggyStartAt = nil,
@@ -5162,9 +5195,13 @@ function Present.cancelPlan(visual: FloorVisual)
 		return
 	end
 	visual.activePlan = nil
+	visual.lastPlanVariant = nil
+	visual.lastPlanCastId = 0
 	visual.planPatternTargetUserId = nil
 	visual.p030GroggyState = nil
 	table.clear(visual.planTargetByStageId)
+	table.clear(visual.activeHitWindowStageIds)
+	table.clear(visual.stageHitUsers)
 	table.clear(visual.firedDedupeHits)
 	visual.p047GroggyStartAt = nil
 	visual.p047GroggyEndAt = nil
@@ -6002,6 +6039,8 @@ function Present.startPlan(
 	visual.activePlan = plan
 	visual.planResetSeq = runtime.bossResetSeq
 	visual.planCastId = castId
+	visual.lastPlanVariant = plan.resolvedVariant
+	visual.lastPlanCastId = castId
 	visual.planPatternTargetUserId = patternTargetId
 	visual.planFeel = { hitstopSec = pattern.hitstopSec, cameraShakePreset = pattern.cameraShakePreset }
 	visual.p030GroggyState = if plan.groggyBreakThreshold ~= nil
@@ -6011,6 +6050,8 @@ function Present.startPlan(
 	table.clear(visual.spawnedStageIds)
 	table.clear(visual.firedStageIds)
 	table.clear(visual.endedStageIds)
+	table.clear(visual.activeHitWindowStageIds)
+	table.clear(visual.stageHitUsers)
 	table.clear(visual.firedDedupeHits)
 	if #planTargets > 0 then
 		for index, bp in plan.stages do
@@ -6235,6 +6276,7 @@ function Present.planStageExtra(visual: FloorVisual, bp: any): { [string]: any }
 		and bp.stage.patternCode ~= "P054"
 		and bp.stage.patternCode ~= "P032"
 		and not (bp.stage.patternCode == "P062" and bp.stageId == 2)
+		and not (bp.stage.patternCode == "BasicAttack" and bp.stage.geometry.shape == "Circle")
 	then
 		extra = extra or {}
 		extra.followBoss = true
@@ -6540,17 +6582,28 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 			else visual.planFeel.cameraShakePreset,
 	}
 	Present.forEachCombatant(runtime, function(userId, player, root, humanoid)
-		if
-			Present.stageRules.isPointInGeometry(
-				stage.originX,
-				stage.originZ,
-				stage.dirX,
-				stage.dirZ,
-				root.Position.X,
-				root.Position.Z,
-				stage.geometry
-			)
-		then
+		local stageUserKey = tostring(bp.stageId) .. ":" .. tostring(userId)
+		if stage.patternCode == "BasicAttack" and visual.stageHitUsers[stageUserKey] then
+			return
+		end
+		local inside = Present.stageRules.isPointInGeometry(
+			stage.originX,
+			stage.originZ,
+			stage.dirX,
+			stage.dirZ,
+			root.Position.X,
+			root.Position.Z,
+			stage.geometry
+		)
+		if not inside and stage.patternCode == "BasicAttack" then
+			-- Point-blank body overlap protection so standing right against the boss chest/feet never slips behind the cone vertex.
+			local pdx = root.Position.X - visual.bossX
+			local pdz = root.Position.Z - visual.bossZ
+			if pdx * pdx + pdz * pdz <= 7.5 * 7.5 then
+				inside = true
+			end
+		end
+		if inside then
 			-- P056 fury wave: players tucked behind a registered CoverRock shadow take 0 damage.
 			if
 				visual.activePlan ~= nil
@@ -6619,6 +6672,9 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 				end
 				visual.firedDedupeHits[dedupeKey] = true
 			end
+			if stage.patternCode == "BasicAttack" then
+				visual.stageHitUsers[stageUserKey] = true
+			end
 			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, impact, stage.defenseTag)
 		end
 	end)
@@ -6655,7 +6711,11 @@ function Present.aimPlanStage(
 		end
 	end
 	local dirX, dirZ = Present.stageAim(visual, targetUserId, stage.dirX, stage.dirZ)
-	if stage.patternCode == "P032" or (stage.patternCode == "P062" and bp.stageId == 2) then
+	if
+		stage.patternCode == "P032"
+		or stage.patternCode == "P051"
+		or (stage.patternCode == "P062" and bp.stageId == 2)
+	then
 		dirX = stage.dirX
 		dirZ = stage.dirZ
 	elseif stage.patternCode == "P044" and targetUserId ~= nil then
@@ -6674,6 +6734,13 @@ function Present.aimPlanStage(
 			visual.cloneDirZ = dirZ
 			visual.cloneModel:SetAttribute("CloneDirX", dirX)
 			visual.cloneModel:SetAttribute("CloneDirZ", dirZ)
+		end
+	end
+	if stage.patternCode == "BasicAttack" and stage.geometry.shape == "Circle" then
+		local dirLen = math.sqrt(dirX * dirX + dirZ * dirZ)
+		if dirLen > 1e-6 then
+			originX += (dirX / dirLen) * 6
+			originZ += (dirZ / dirLen) * 6
 		end
 	end
 	local nextStage, didLock = Present.stageRules.updateAimBeforeLock(stage, aimAt, originX, originZ, dirX, dirZ)
@@ -6701,7 +6768,9 @@ function Present.aimPlanStage(
 			visual.leapTargetX = clampedX
 			visual.leapTargetZ = clampedZ
 		end
-		Present.sendStage(visual, "Lock", nextStage, nil, extra)
+		if bp.hideTelegraph ~= true then
+			Present.sendStage(visual, "Lock", nextStage, nil, extra)
+		end
 		return
 	end
 	local turned = nextStage.dirX * stage.dirX + nextStage.dirZ * stage.dirZ < C.TELEGRAPH_RESEND_AIM_COS
@@ -6709,7 +6778,9 @@ function Present.aimPlanStage(
 	if turned or moved then
 		nextStage.seq += 1
 		bp.stage = nextStage
-		Present.sendStage(visual, "SnapshotSync", nextStage, nil, extra)
+		if bp.hideTelegraph ~= true then
+			Present.sendStage(visual, "SnapshotSync", nextStage, nil, extra)
+		end
 	end
 end
 
@@ -6891,8 +6962,19 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 			end
 			local targetUserId = visual.planPatternTargetUserId or runtime.bossTargetUserId
 			local dirX, dirZ = bp.stage.dirX, bp.stage.dirZ
-			if bp.stage.patternCode ~= "P032" and not (bp.stage.patternCode == "P062" and bp.stageId == 2) then
+			if
+				bp.stage.patternCode ~= "P032"
+				and bp.stage.patternCode ~= "P051"
+				and not (bp.stage.patternCode == "P062" and bp.stageId == 2)
+			then
 				dirX, dirZ = Present.stageAim(visual, targetUserId, bp.stage.dirX, bp.stage.dirZ)
+			end
+			if bp.stage.patternCode == "BasicAttack" and bp.stage.geometry.shape == "Circle" then
+				local dirLen = math.sqrt(dirX * dirX + dirZ * dirZ)
+				if dirLen > 1e-6 then
+					originX += (dirX / dirLen) * 6
+					originZ += (dirZ / dirLen) * 6
+				end
 			end
 			bp.stage = Present.stageRules.updateAimBeforeLock(bp.stage, now, originX, originZ, dirX, dirZ)
 			visual.spawnedStageIds[id] = true
@@ -6900,18 +6982,51 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 				Present.sendStage(visual, "Spawn", bp.stage, nil, Present.planStageExtra(visual, bp))
 			end
 		elseif visual.spawnedStageIds[id] and not visual.firedStageIds[id] then
-			if bp.hideTelegraph ~= true then
-				Present.aimPlanStage(visual, runtime, bp, now, false)
-			end
+			Present.aimPlanStage(visual, runtime, bp, now, false)
 		end
-		if visual.spawnedStageIds[id] and not visual.firedStageIds[id] and now >= bp.stage.hitStartServerTime then
-			if bp.hideTelegraph ~= true then
-				Present.aimPlanStage(visual, runtime, bp, now, true)
+		local isAnimDrivenBasic = bp.stage.patternCode == "BasicAttack"
+			and bp.spawnsHazardSpec == nil
+			and bp.stage.hitMode == "Instant"
+		local bossAnimPlaying = visual.bossModel ~= nil and AnimationDriver.isPlayingNonLooped(visual.bossModel)
+		local hitFallbackGraceSec = if isAnimDrivenBasic then (if bp.hideTelegraph == true then 0.55 else 0.45) else 0
+		if
+			visual.spawnedStageIds[id]
+			and not visual.firedStageIds[id]
+			and now >= bp.stage.hitStartServerTime + hitFallbackGraceSec
+		then
+			Present.aimPlanStage(visual, runtime, bp, now, true)
+			if isAnimDrivenBasic and bp.hideTelegraph == true and bp.stage.originRef == "BossStart" then
+				bp.stage.originX = visual.bossX
+				bp.stage.originZ = visual.bossZ
+				bp.stage.dirX = -math.sin(visual.bossYaw)
+				bp.stage.dirZ = -math.cos(visual.bossYaw)
 			end
 			visual.firedStageIds[id] = true
+			if isAnimDrivenBasic then
+				visual.activeHitWindowStageIds[id] = true
+			end
+			Present.fireStage(visual, runtime, bp, now)
+		elseif isAnimDrivenBasic and visual.activeHitWindowStageIds[id] then
+			-- Keep sweeping while the animation HitStart..HitEnd window is open (deduped per player per stage).
+			if bp.hideTelegraph == true and bp.stage.originRef == "BossStart" then
+				bp.stage.originX = visual.bossX
+				bp.stage.originZ = visual.bossZ
+				bp.stage.dirX = -math.sin(visual.bossYaw)
+				bp.stage.dirZ = -math.cos(visual.bossYaw)
+			end
 			Present.fireStage(visual, runtime, bp, now)
 		end
-		if visual.firedStageIds[id] and not visual.endedStageIds[id] and now >= bp.stage.hitEndServerTime then
+		local keepWindowOpenForAnim = isAnimDrivenBasic
+			and visual.activeHitWindowStageIds[id] == true
+			and bossAnimPlaying
+			and now < bp.stage.hitEndServerTime + 2.5
+		if
+			visual.firedStageIds[id]
+			and not visual.endedStageIds[id]
+			and not keepWindowOpenForAnim
+			and now >= bp.stage.hitEndServerTime + hitFallbackGraceSec
+		then
+			visual.activeHitWindowStageIds[id] = nil
 			visual.endedStageIds[id] = true
 			if bp.hideTelegraph ~= true then
 				Present.sendStage(visual, "End", bp.stage, nil)
@@ -7185,12 +7300,61 @@ local function applyBossTint(visual: FloorVisual, tint: string)
 	end
 end
 
-local function onBossMarker(model: Model, event: AnimationContractRules.MarkerEvent)
+local function onBossMarker(visual: FloorVisual?, model: Model, event: AnimationContractRules.MarkerEvent)
 	local previous = model:GetAttribute("BossMarkerSeq")
 	local seq = if type(previous) == "number" then previous + 1 else 1
 	model:SetAttribute("BossLastMarker", event.kind)
 	model:SetAttribute("BossMarkerParam", event.param)
 	model:SetAttribute("BossMarkerSeq", seq)
+	if visual == nil then
+		return
+	end
+	local plan = visual.activePlan
+	local current = world
+	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+	if plan == nil or runtime == nil or runtime.bossResetSeq ~= visual.planResetSeq then
+		return
+	end
+	local now = Workspace:GetServerTimeNow()
+	if event.kind == "HitStart" then
+		for _, bp in plan.stages do
+			local id = bp.stageId
+			if
+				bp.stage.patternCode == "BasicAttack"
+				and bp.spawnsHazardSpec == nil
+				and bp.stage.hitMode == "Instant"
+				and not visual.firedStageIds[id]
+			then
+				visual.spawnedStageIds[id] = true
+				Present.aimPlanStage(visual, runtime, bp, now, true)
+				if bp.hideTelegraph == true and bp.stage.originRef == "BossStart" then
+					-- Sync hidden melee hitboxes to the boss's exact position and live facing at the animation HitStart marker.
+					bp.stage.originX = visual.bossX
+					bp.stage.originZ = visual.bossZ
+					bp.stage.dirX = -math.sin(visual.bossYaw)
+					bp.stage.dirZ = -math.cos(visual.bossYaw)
+				end
+				visual.firedStageIds[id] = true
+				visual.activeHitWindowStageIds[id] = true
+				Present.fireStage(visual, runtime, bp, now)
+				break
+			end
+		end
+	elseif event.kind == "HitEnd" then
+		for _, bp in plan.stages do
+			local id = bp.stageId
+			if visual.activeHitWindowStageIds[id] then
+				visual.activeHitWindowStageIds[id] = nil
+				if not visual.endedStageIds[id] then
+					visual.endedStageIds[id] = true
+					if bp.hideTelegraph ~= true then
+						Present.sendStage(visual, "End", bp.stage, nil)
+					end
+				end
+				break
+			end
+		end
+	end
 end
 
 local function isLoopedBossClip(clipName: string): boolean
@@ -7205,22 +7369,27 @@ end
 -- Plays the pose clip (optional idle fallback for standing combat phases).
 -- Returns (animated, resolvedClipName, fallbackReason) for clip diagnostics and authored-clip gating.
 local function playBossClip(
+	visual: FloorVisual?,
 	model: Model,
 	clipName: string,
 	targetDurationSec: number?,
 	fallbacks: { string }?,
 	speed: number?,
-	allowIdleFallback: boolean?
+	allowIdleFallback: boolean?,
+	fadeTimeSec: number?,
+	restart: boolean?
 ): (boolean, string, string)
 	local function play(name: string): boolean
 		local ok = AnimationDriver.playClip(model, name, {
 			looped = name == model:GetAttribute("PreCombatClip") or isLoopedBossClip(name),
 			priority = Enum.AnimationPriority.Action,
+			fadeTime = fadeTimeSec,
 			speed = speed,
 			targetDurationSec = targetDurationSec,
+			restart = restart,
 			markers = C.BOSS_CLIP_MARKERS,
 			onMarker = function(event: AnimationContractRules.MarkerEvent)
-				onBossMarker(model, event)
+				onBossMarker(visual, model, event)
 			end,
 		})
 		if ok and speed ~= nil then
@@ -7393,6 +7562,28 @@ local function measureAnimatedGroundSample(visual: FloorVisual): (number?, numbe
 	local liveBottomOffset = if minAllY < math.huge then rootY - minAllY else nil
 	local coreBottomOffset = if minCoreY < math.huge then rootY - minCoreY else nil
 	return liveBottomOffset, coreBottomOffset, isCollapsed
+end
+
+-- Checks whether the active animation itself tilts the Root/Hips bone relative to HumanoidRootPart
+-- (invariant to root pitch/roll applied by renderBossTransform so knockdown pose gating never oscillates).
+local function isAnimationTorsoCollapsed(visual: FloorVisual): boolean
+	local root = visual.bossRoot
+	local model = visual.bossModel
+	if root == nil or root.Parent == nil or model == nil then
+		return false
+	end
+	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
+	if rigDesc == nil then
+		return false
+	end
+	local ok, hips = pcall(function()
+		return (rigDesc :: any).Root
+	end)
+	if not ok or typeof(hips) ~= "Instance" or not hips:IsA("Bone") then
+		return false
+	end
+	local localUp = root.CFrame:VectorToObjectSpace(hips.TransformedWorldCFrame.UpVector)
+	return BossPoseRules.isTorsoCollapsed(localUp.Y)
 end
 
 -- Depth of the lowest animated bone under the root during a Dead fall-back.
@@ -7764,9 +7955,53 @@ function Present.setBossGymPropVisible(visual: FloorVisual, visible: boolean)
 	Present.placeBossGymProp(visual)
 end
 
+function Present.acquireNamedGymProp(propType: string): Model
+	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local template = if gymProps ~= nil then gymProps:FindFirstChild(propType) else nil
+	if template ~= nil and template:IsA("Model") then
+		local copy = template:Clone()
+		for _, descendant in copy:GetDescendants() do
+			if descendant:IsA("LuaSourceContainer") then
+				descendant:Destroy()
+			elseif descendant:IsA("BasePart") then
+				descendant.Anchored = true
+				descendant.CanCollide = false
+				descendant.CanQuery = false
+				descendant.CanTouch = false
+			end
+		end
+		return copy
+	end
+	return Present.acquireGymProp()
+end
+
 function Present.placeBossGymProp(visual: FloorVisual)
 	local boss = visual.bossModel
 	if boss == nil or #visual.gymProps == 0 then
+		return
+	end
+	local routine = visual.gymRoutine
+	if routine == "Barbell" or routine == "Kettlebell" then
+		local prop = visual.gymProps[1]
+		if prop ~= nil then
+			if prop:GetAttribute("GymScaled") ~= true then
+				local _, size = boss:GetBoundingBox()
+				local bossScale = math.clamp(size.Y / 12, 0.75, 2.6)
+				pcall(function()
+					prop:ScaleTo(prop:GetScale() * bossScale)
+				end)
+				prop:SetAttribute("GymScaled", true)
+			end
+			Present.releaseDumbbellParts(prop)
+			prop.Name = "Prop_Gym" .. routine
+			prop:SetAttribute("GymHandSide", if routine == "Barbell" then "BothBarbell" else "BothKettlebell")
+			prop:SetAttribute("GymPropVisible", true)
+			prop.Parent = boss
+			if visual.bossRoot ~= nil then
+				prop:PivotTo(visual.bossRoot.CFrame * CFrame.new(0, 0.5, -2.0))
+			end
+		end
 		return
 	end
 	local anchors = Present.findGymHandAnchors(boss)
@@ -7788,8 +8023,12 @@ function Present.showBossGymProp(visual: FloorVisual, routine: string)
 	end
 	if #visual.gymProps == 0 then
 		visual.gymRoutine = routine
-		for _ = 1, 2 do
-			table.insert(visual.gymProps, Present.acquireGymProp())
+		if routine == "Barbell" or routine == "Kettlebell" then
+			table.insert(visual.gymProps, Present.acquireNamedGymProp(routine))
+		else
+			for _ = 1, 2 do
+				table.insert(visual.gymProps, Present.acquireGymProp())
+			end
 		end
 	end
 	for _, prop in visual.gymProps do
@@ -7844,6 +8083,22 @@ function Present.resolveGymBossClip(
 	local now = os.clock()
 	local freezeUntil = runtime.bossIntroFreezeUntil
 	local hasBossZonePlayer = countPresent(runtime.session.bossZonePlayers) > 0
+	local exercise = rules.resolveBossIntroExercise(runtime.floor)
+	local model = visual.bossModel
+	if model ~= nil then
+		model:SetAttribute("BossIntroFraming", exercise.framingMode)
+		model:SetAttribute("BossIntroProp", exercise.propType)
+		model:SetAttribute("BossIntroExercise", exercise.exerciseId)
+	end
+	local function applyExerciseProp()
+		if exercise.propType == "DualDumbbell" then
+			Present.showBossGymProp(visual, "DumbbellCurl")
+		elseif exercise.propType == "Barbell" or exercise.propType == "Kettlebell" then
+			Present.showBossGymProp(visual, exercise.propType)
+		else
+			Present.setBossGymPropVisible(visual, false)
+		end
+	end
 	if
 		boss.hp > 0
 		and boss.phase == "Idle"
@@ -7851,16 +8106,15 @@ function Present.resolveGymBossClip(
 		and (freezeUntil :: number) == freezeUntil
 		and now < (freezeUntil :: number)
 	then
-		-- Keep dumbbells firmly in both hands throughout the intro flex cutscene!
+		-- Keep the floor's workout prop mounted throughout the boss encounter intro cutscene.
 		visual.gymPropHideAt = freezeUntil :: number
-		return Present.gymVariant(visual, "BossEnter", runtime.bossResetSeq, rules.resolveCutsceneClipName("Intro")),
-			{ "Boss_AshWyvern_Roar_Enrage", "Boss_AshWyvern_Idle" }
+		applyExerciseProp()
+		return exercise.clipName, { rules.resolveCutsceneClipName("Intro"), "Boss_AshWyvern_Idle" }
 	end
 	visual.gymPropHideAt = nil
 	if preCombat and not hasBossZonePlayer then
-		local routine = rules.resolveGymWorkoutRoutine(runtime.floor)
-		return Present.gymVariant(visual, "PreCombat", runtime.bossResetSeq, rules.resolveGymWorkoutClipName(routine)),
-			{ "Boss_AshWyvern_Idle" }
+		applyExerciseProp()
+		return exercise.clipName, { "Boss_AshWyvern_Idle" }
 	end
 	if hasBossZonePlayer or runtime.session.bossEncounterActive == true or boss.phase == "Dead" then
 		Present.setBossGymPropVisible(visual, false)
@@ -7940,7 +8194,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				if movedX * movedX + movedZ * movedZ > 0.05 * 0.05 then
 					approachMoved = true
 					local nowStep = os.clock()
-					if nowStep - visual.lastApproachStepAt >= 0.45 then
+					local stepInterval = if boss.isEnraged then 0.42 else 0.52
+					if nowStep - visual.lastApproachStepAt >= stepInterval then
 						visual.lastApproachStepAt = nowStep
 						Present.sendPacket(visual, {
 							kind = "ApproachStep",
@@ -8008,7 +8263,10 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	local routedFoxCharge = false
 	if isCombatPhase then
 		local brokenNow = Present.brokenPartFlags(boss)
-		local activeVariant = if visual.activePlan ~= nil then visual.activePlan.resolvedVariant else nil
+		local activeVariant = if visual.activePlan ~= nil
+			then visual.activePlan.resolvedVariant
+			elseif visual.lastPlanCastId == runtime.bossCastSeq then visual.lastPlanVariant
+			else nil
 		local routedClip, routedFallbacks = BossPoseRules.resolveBossCombatClip({
 			monsterId = bossMonsterId,
 			phase = boss.phase,
@@ -8035,7 +8293,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	local useWalkFallback = isApproachWalk or isChargeLunge
 	if useWalkFallback then
 		if boss.phase == "Approach" then
-			clipSpeed = if boss.isEnraged then 1.85 else 1.60
+			-- Heavy giant-stomp cadence on the 0.88s Boss_Common_Chase_Loop (~1.04s normal / ~0.84s enraged per 2 stomps).
+			clipSpeed = if boss.isEnraged then 1.05 else 0.85
 		else
 			if gymFallbacks == nil then
 				gymFallbacks = { "Boss_Common_Chase_Loop", "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
@@ -8057,7 +8316,12 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		and (boss.phase == "Telegraph" or boss.phase == "Active" or boss.phase == "Recovery")
 	then
 		local enrageMult = if boss.isEnraged then math.max(1, boss.enrageSpeedMult) else 1
-		targetDuration = boss.activePattern.recoveryEndSec / enrageMult
+		if boss.activePattern.patternCode == "BasicAttack" then
+			-- Play Mixamo basic punch/slam clips at natural mocap speed (only scaled by enrage) so punches never fast-forward abruptly.
+			clipSpeed = enrageMult
+		else
+			targetDuration = boss.activePattern.recoveryEndSec / enrageMult
+		end
 	elseif boss.phase == "PartBreak" or boss.phase == "Flinch" then
 		targetDuration = boss.statusDuration
 	end
@@ -8070,8 +8334,29 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		resolvedClip = AnimationDriver.getActiveClip(model) or gymClip
 		fallbackReason = "Exact"
 	else
-		animated, resolvedClip, fallbackReason =
-			playBossClip(model, gymClip, targetDuration, gymFallbacks, clipSpeed, allowIdleFallback)
+		local clipFadeTime: number? = if boss.phase == "Telegraph"
+				or boss.phase == "Active"
+				or boss.phase == "Recovery"
+				or boss.phase == "Approach"
+				or boss.phase == "Idle"
+			then 0.14
+			else 0.08
+		local isAttackPhase = boss.phase == "Telegraph" or boss.phase == "Active" or boss.phase == "Recovery"
+		local shouldRestart = isAttackPhase and runtime.bossCastSeq ~= visual.lastPlayedCastSeq
+		if shouldRestart then
+			visual.lastPlayedCastSeq = runtime.bossCastSeq
+		end
+		animated, resolvedClip, fallbackReason = playBossClip(
+			visual,
+			model,
+			gymClip,
+			targetDuration,
+			gymFallbacks,
+			clipSpeed,
+			allowIdleFallback,
+			clipFadeTime,
+			shouldRestart
+		)
 	end
 	model:SetAttribute("BossRequestedClip", gymClip)
 	model:SetAttribute("BossResolvedClip", resolvedClip)
@@ -8101,7 +8386,9 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		rollDeg = 0
 		local usedFaceDown = false
 		if isSkinnedBoss then
-			local hasAuthoredKnockdown = boss.phase == "KnockedDown" and hasAuthoredPhaseClip
+			local hasAuthoredKnockdown = boss.phase == "KnockedDown"
+				and hasAuthoredPhaseClip
+				and isAnimationTorsoCollapsed(visual)
 			local useFaceDown, kdPitch, kdRoll, kdOffsetY = BossPoseRules.resolveSkinnedKnockdownPose(
 				boss.phase,
 				visual.bossFootOffset,
@@ -8277,7 +8564,7 @@ function Present.resetBossVisual(visual: FloorVisual)
 	if visual.bossModel ~= nil then
 		AnimationDriver.stop(visual.bossModel)
 		AnimationDriver.setSpeed(visual.bossModel, 1.0)
-		playBossClip(visual.bossModel, "Boss_AshWyvern_Idle")
+		playBossClip(visual, visual.bossModel, "Boss_AshWyvern_Idle")
 	end
 	updateBossTargets(visual, 0)
 	renderBossTransform(visual, 0)

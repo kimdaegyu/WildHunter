@@ -315,7 +315,7 @@ local carryLabel = makeFitLabel(
 	Enum.TextXAlignment.Left
 )
 carryLabel.Position = UDim2.fromOffset(64, 0)
-carryLabel.Size = UDim2.new(1, -422, 1, 0)
+carryLabel.Size = UDim2.new(1, -476, 1, 0)
 carryLabel.TextWrapped = false
 local carrySlot = GradeCard.createSlot({
 	name = "CarryGrade",
@@ -337,19 +337,20 @@ local function makeCarryButton(
 	name: string,
 	rightOffset: number,
 	variant: UIThemeTokens.ButtonVariant,
-	action: string
+	action: string,
+	allowOutsidePen: boolean?
 ): PopButton.PopButtonHandle
 	return PopButton.create({
 		name = name,
 		parent = carryBody,
 		anchorPoint = Vector2.new(1, 0),
 		position = UDim2.new(1, rightOffset, 0, 7),
-		size = UDim2.fromOffset(168, 44),
+		size = UDim2.fromOffset(126, 44),
 		variant = variant,
-		maxTextSize = 22,
+		maxTextSize = 20,
 		minTextSize = 6,
 		onActivated = function()
-			if not carryInsideOwnPen then
+			if not carryInsideOwnPen and allowOutsidePen ~= true then
 				return
 			end
 			sendCageAction(action)
@@ -357,10 +358,12 @@ local function makeCarryButton(
 	})
 end
 
-local carryPlaceButton = makeCarryButton("PlaceInPen", -182, "Primary", "PlaceCarriedCage")
-local carryStoreButton = makeCarryButton("StoreInBag", -8, "Action", "StoreCarriedCage")
+local carryPlaceButton = makeCarryButton("PlaceInPen", -272, "Primary", "PlaceCarriedCage", false)
+local carryStoreButton = makeCarryButton("StoreInBag", -140, "Action", "StoreCarriedCage", false)
+local carrySellButton = makeCarryButton("SellCarried", -8, "Danger", "SellCarriedCage", true)
 carryPlaceButton:setEnabled(false)
 carryStoreButton:setEnabled(false)
+carrySellButton:setEnabled(false)
 
 -- 3. Borderless bottom-left icon + number stack. Position comes from computeBottomLeftStatsRect.
 local STAT_ROW = 54
@@ -541,7 +544,6 @@ local function playVfxAtPlayerRoot(vfxName: string)
 		VfxManager.playAt(vfxName, rootPart.CFrame)
 	end
 end
-local offlineModalShown = false
 local feedbackKey: string? = nil
 local toastToken = 0
 local toastLatched = false
@@ -745,6 +747,7 @@ local function refreshCarryActionGate()
 	local canActivate = CageCarryRules.canActivateCarryActionMenu(carried :: any, playerInDungeon(), carryInsideOwnPen)
 	carryPlaceButton:setEnabled(canActivate)
 	carryStoreButton:setEnabled(canActivate)
+	carrySellButton:setEnabled(carried ~= nil and not playerInDungeon())
 	if carried ~= nil then
 		local eggId = finite(carried.eggId, 0)
 		local rolled = if type(carried.rolledGradeId) == "number" then carried.rolledGradeId else nil
@@ -887,6 +890,7 @@ local function render()
 		})
 		carryPlaceButton:setText(Localization.getText(LocalizationKeys.Carry_Btn_PlacePen))
 		carryStoreButton:setText(Localization.getText(LocalizationKeys.Carry_Btn_StoreBag))
+		carrySellButton:setText(Localization.getText(LocalizationKeys.Pen_Cages_Btn_Sell))
 	end
 	refreshCarryActionGate()
 	renderBanner()
@@ -903,20 +907,45 @@ local function render()
 	end
 end
 
-local function showOfflineModal(current: IdleSnapshot)
-	local earned = finite(current.offlineEarned, 0)
-	if earned <= 0 or offlineModalShown then
-		return
-	end
-	offlineModalShown = true
-	toastLatched = true
-	renderOfflineModal(current)
-	offlineModal:open()
-end
-
 local function showCageFeedback(current: IdleSnapshot)
 	local action = current.lastAction
 	local reason = current.actionReason
+	if action == "ClaimOfflineGold" and current.actionOk == true then
+		local gained = finite((current :: any).goldGained, 0)
+		if gained > 0 then
+			feedbackKey = nil
+			banner.Visible = true
+			bannerText.Text = Localization.getText(LocalizationKeys.Offline_Dumbbell_ToastClaimed, nil, {
+				amount = BigNumberRules.format(gained),
+			})
+			toastToken += 1
+			local token = toastToken
+			task.delay(3.5, function()
+				if not cleaned and token == toastToken then
+					banner.Visible = false
+				end
+			end)
+			SoundManager.playCue("UiSuccess")
+		end
+		return
+	end
+	if action == "SellCarriedCage" and current.actionOk == true then
+		local gained = finite((current :: any).goldGained, 0)
+		feedbackKey = nil
+		banner.Visible = true
+		bannerText.Text = Localization.getText(LocalizationKeys.Pen_Cages_Toast_Sold, nil, {
+			count = 1,
+			amount = BigNumberRules.format(gained),
+		})
+		toastToken += 1
+		local token = toastToken
+		task.delay(3, function()
+			if not cleaned and token == toastToken then
+				banner.Visible = false
+			end
+		end)
+		return
+	end
 	local cageAction = action == "PlaceCarriedCage" or action == "StoreCarriedCage" or action == "PlaceStoredCage"
 	local key: string? = nil
 	if current.actionOk == false then
@@ -979,10 +1008,7 @@ local function acceptSnapshot(value: unknown)
 		playVfxAtPlayerRoot("VFX_CarryCage_AutoReturn")
 	end
 	wasCarryingCage = isCarryingCage
-	local earned = finite(earnedRaw, 0)
-	if earned > 0 then
-		showOfflineModal(current)
-	end
+	-- Offline gold is now collected via touching the Gym Offline Gold Dumbbell Pile (no popup modal).
 	showCageFeedback(current)
 	render()
 end

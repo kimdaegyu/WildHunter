@@ -5,7 +5,26 @@
 local BossCutsceneRules = {}
 
 export type BossCutsceneKind = "Intro" | "Defeat"
-export type GymWorkoutRoutine = "DumbbellCurl"
+export type GymWorkoutRoutine =
+	"DumbbellCurl"
+	| "BicepCurl"
+	| "AirSquat"
+	| "PushUp"
+	| "Burpee"
+	| "Snatch"
+	| "OverheadSquat"
+	| "BackSquat"
+	| "KettlebellSwing"
+export type CameraFramingMode = "UpperBody" | "FullBody"
+export type BossPropType = "None" | "DualDumbbell" | "Barbell" | "Kettlebell"
+
+export type BossIntroExerciseSpec = {
+	exerciseId: GymWorkoutRoutine,
+	clipName: string,
+	propType: BossPropType,
+	framingMode: CameraFramingMode,
+}
+
 export type IntroBeat = "PushIn" | "HeroArc" | "FaceHold" | "Return"
 export type DefeatBeat = "CutIn" | "FallBack" | "DizzyCloseUp" | "Return"
 
@@ -169,10 +188,83 @@ function BossCutsceneRules.select(
 	return fallback
 end
 
+local ODD_FLOOR_EXERCISES: { [number]: BossIntroExerciseSpec } = {
+	[1] = {
+		exerciseId = "BicepCurl",
+		clipName = "Boss_Gym_Exercise_BicepCurl",
+		propType = "DualDumbbell",
+		framingMode = "UpperBody",
+	},
+	[3] = {
+		exerciseId = "AirSquat",
+		clipName = "Boss_Gym_Exercise_AirSquat",
+		propType = "None",
+		framingMode = "FullBody",
+	},
+	[5] = {
+		exerciseId = "PushUp",
+		clipName = "Boss_Gym_Exercise_PushUp",
+		propType = "None",
+		framingMode = "FullBody",
+	},
+	[7] = {
+		exerciseId = "Burpee",
+		clipName = "Boss_Gym_Exercise_Burpee",
+		propType = "None",
+		framingMode = "FullBody",
+	},
+	[9] = {
+		exerciseId = "Snatch",
+		clipName = "Boss_Gym_Exercise_Snatch",
+		propType = "Barbell",
+		framingMode = "FullBody",
+	},
+	[11] = {
+		exerciseId = "OverheadSquat",
+		clipName = "Boss_Gym_Exercise_OverheadSquat",
+		propType = "Barbell",
+		framingMode = "FullBody",
+	},
+	[13] = {
+		exerciseId = "BackSquat",
+		clipName = "Boss_Gym_Exercise_BackSquat",
+		propType = "Barbell",
+		framingMode = "FullBody",
+	},
+	[15] = {
+		exerciseId = "KettlebellSwing",
+		clipName = "Boss_Gym_Exercise_KettlebellSwing",
+		propType = "Kettlebell",
+		framingMode = "FullBody",
+	},
+}
+
+local TUTORIAL_EXERCISE: BossIntroExerciseSpec = {
+	exerciseId = "DumbbellCurl",
+	clipName = "Boss_Gym_Idle_DumbbellCurl",
+	propType = "DualDumbbell",
+	framingMode = "UpperBody",
+}
+
+function BossCutsceneRules.resolveBossIntroExercise(floorNumber: number?): BossIntroExerciseSpec
+	if not finite(floorNumber) or (floorNumber :: number) <= 0 then
+		return table.clone(TUTORIAL_EXERCISE)
+	end
+	local floor = math.clamp(math.floor(floorNumber :: number), 1, 15)
+	local oddFloor = if floor % 2 == 1 then floor else floor - 1
+	local spec = ODD_FLOOR_EXERCISES[oddFloor] or TUTORIAL_EXERCISE
+	return table.clone(spec)
+end
+
 function BossCutsceneRules.resolveGymWorkoutRoutine(_floorNumber: number): GymWorkoutRoutine
 	return "DumbbellCurl"
 end
-function BossCutsceneRules.resolveGymWorkoutClipName(_routine: GymWorkoutRoutine): string
+function BossCutsceneRules.resolveGymWorkoutClipName(routine: GymWorkoutRoutine): string
+	for _, spec in ODD_FLOOR_EXERCISES do
+		if spec.exerciseId == routine then
+			return spec.clipName
+		end
+	end
 	return "Boss_Gym_Idle_DumbbellCurl"
 end
 
@@ -217,6 +309,22 @@ function BossCutsceneRules.computeFaceCloseUpFraming(bossHeightStuds: number?): 
 		baseDistance = math.clamp(height * 0.92, 8.5, 16.0),
 		holdDistance = math.clamp(height * 0.80, 7.5, 14.0),
 		eyeHeightOffset = math.clamp(-height * 0.025, -0.45, 0),
+	}
+end
+
+function BossCutsceneRules.computeFraming(bossHeightStuds: number?, mode: CameraFramingMode?): FaceFramingSpec
+	if mode ~= "FullBody" then
+		return BossCutsceneRules.computeFaceCloseUpFraming(bossHeightStuds)
+	end
+	local height = 10.0
+	if finite(bossHeightStuds) and (bossHeightStuds :: number) > 0 then
+		height = math.clamp(bossHeightStuds :: number, 4.0, 28.0)
+	end
+	return {
+		lookOffsetY = -height * 0.28,
+		baseDistance = math.clamp(height * 1.65, 15.0, 30.0),
+		holdDistance = math.clamp(height * 1.48, 13.5, 27.0),
+		eyeHeightOffset = math.clamp(height * 0.04, 0.3, 1.0),
 	}
 end
 

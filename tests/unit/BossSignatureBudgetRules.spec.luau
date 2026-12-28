@@ -71,6 +71,29 @@ return function(t: any)
 		assert.truthy(state.triggeredSlots[3])
 	end)
 
+	t.test("B5F Crocodile (105): sequential 75% -> 45% crossings preserve P042 before P051 in FIFO queue", function()
+		local state = BossSignatureBudgetRules.createInitial(105)
+		-- First hit crosses 75% -> P042 queued as pendingSlot.
+		state = BossSignatureBudgetRules.onHpRatioChanged(state, 0.80, 0.70)
+		local first = BossSignatureBudgetRules.peekReadySlot(state, 0.70)
+		assert.truthy(first ~= nil)
+		assert.equal((first :: any).patternCode, "P042")
+
+		-- Boss is busy/CC'd while another hit crosses 45%: P042 must NOT be overwritten by P051.
+		state = BossSignatureBudgetRules.onHpRatioChanged(state, 0.50, 0.40)
+		local stillFirst = BossSignatureBudgetRules.peekReadySlot(state, 0.40)
+		assert.truthy(stillFirst ~= nil)
+		assert.equal((stillFirst :: any).patternCode, "P042")
+
+		-- Consuming P042 promotes P051 to pendingSlot behind the neutral exchange gate.
+		state = BossSignatureBudgetRules.markSlotConsumed(state, 1)
+		assert.equal(BossSignatureBudgetRules.peekReadySlot(state, 0.40), nil)
+		state = BossSignatureBudgetRules.markNeutralExchangeStarted(state)
+		local second = BossSignatureBudgetRules.peekReadySlot(state, 0.40)
+		assert.truthy(second ~= nil)
+		assert.equal((second :: any).patternCode, "P051")
+	end)
+
 	t.test("near-death suppression (<= 10% HP) withholds late signature casts without HP locks", function()
 		local state = BossSignatureBudgetRules.createInitial(102)
 		state = BossSignatureBudgetRules.onHpRatioChanged(state, 0.40, 0.08)

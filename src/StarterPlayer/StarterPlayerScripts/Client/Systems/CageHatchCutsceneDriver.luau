@@ -43,6 +43,7 @@ export type CutsceneRequest = {
 	cameraForward: Vector3?,
 	billboardRoot: Instance?,
 	useTempPrefabs: boolean?,
+	skipCameraMove: boolean?,
 	captionTitle: string,
 	captionBeast: string,
 	captionDest: string,
@@ -575,14 +576,21 @@ end
 local function updateLetterbox(shot: Shot, sample: CageHatchCutsceneRules.CutsceneSample)
 	local top = shot.topBar
 	local bottom = shot.bottomBar
+	local hideBars = shot.request.skipCameraMove == true
 	local alpha = sample.letterboxAlpha
 	if top ~= nil then
-		top.Position = UDim2.new(0, 0, -0.07 * (1 - alpha), 0)
-		top.BackgroundTransparency = 1 - alpha
+		top.Visible = not hideBars
+		if not hideBars then
+			top.Position = UDim2.new(0, 0, -0.07 * (1 - alpha), 0)
+			top.BackgroundTransparency = 1 - alpha
+		end
 	end
 	if bottom ~= nil then
-		bottom.Position = UDim2.new(0, 0, 1 + 0.07 * (1 - alpha), 0)
-		bottom.BackgroundTransparency = 1 - alpha
+		bottom.Visible = not hideBars
+		if not hideBars then
+			bottom.Position = UDim2.new(0, 0, 1 + 0.07 * (1 - alpha), 0)
+			bottom.BackgroundTransparency = 1 - alpha
+		end
 	end
 	local banner = shot.banner
 	if banner ~= nil then
@@ -772,6 +780,12 @@ end
 
 local function applyCamera(shot: Shot, sample: CageHatchCutsceneRules.CutsceneSample): Vector3
 	local camera = Workspace.CurrentCamera
+	if shot.request.skipCameraMove == true then
+		if camera ~= nil then
+			return camera.CFrame.Position
+		end
+		return shot.request.padCFrame.Position + Vector3.new(0, 3.8, 11)
+	end
 	if camera == nil then
 		return shot.request.padCFrame.Position + Vector3.new(0, 3.8, 11)
 	end
@@ -804,8 +818,10 @@ local function stepShot(shot: Shot, dt: number)
 		CageHatchCutsceneDriver.finish()
 		return
 	end
-	freezeBody()
-	hideFreshBillboards(shot)
+	if shot.request.skipCameraMove ~= true then
+		freezeBody()
+		hideFreshBillboards(shot)
+	end
 	local sample = CageHatchCutsceneRules.evaluate(elapsed, shot.config, shot.gradeId)
 	updateLetterbox(shot, sample)
 	local cameraPos = applyCamera(shot, sample)
@@ -890,16 +906,18 @@ local function finishShot(shot: Shot)
 	pcall(function()
 		RunService:UnbindFromRenderStep(RENDER_NAME)
 	end)
-	pcall(function()
-		ContextActionService:UnbindAction(SINK_ACTION)
-	end)
-	setControlsEnabled(shot.controls, true)
-	ProximityPromptService.Enabled = shot.savedPrompts
-	restoreBillboards(shot)
-	local camera = Workspace.CurrentCamera
-	if camera ~= nil then
-		camera.FieldOfView = shot.savedFov
-		camera.CameraType = shot.savedCameraType
+	if shot.request.skipCameraMove ~= true then
+		pcall(function()
+			ContextActionService:UnbindAction(SINK_ACTION)
+		end)
+		setControlsEnabled(shot.controls, true)
+		ProximityPromptService.Enabled = shot.savedPrompts
+		restoreBillboards(shot)
+		local camera = Workspace.CurrentCamera
+		if camera ~= nil then
+			camera.FieldOfView = shot.savedFov
+			camera.CameraType = shot.savedCameraType
+		end
 	end
 	if shot.canvas ~= nil then
 		shot.canvas.destroy()
@@ -928,10 +946,12 @@ local function finishShot(shot: Shot)
 	if shot.host.Parent ~= nil then
 		shot.host:Destroy()
 	end
-	player:SetAttribute("InputLockedByCutscene", false)
-	if player:GetAttribute("FullSafeModalOwner") == "Cutscene" then
-		player:SetAttribute("FullSafeModalOwner", nil)
-		player:SetAttribute("FullSafeModalOpen", false)
+	if shot.request.skipCameraMove ~= true then
+		player:SetAttribute("InputLockedByCutscene", false)
+		if player:GetAttribute("FullSafeModalOwner") == "Cutscene" then
+			player:SetAttribute("FullSafeModalOwner", nil)
+			player:SetAttribute("FullSafeModalOpen", false)
+		end
 	end
 	local callback = shot.request.onFinish
 	if callback ~= nil then
@@ -940,9 +960,11 @@ local function finishShot(shot: Shot)
 end
 
 local function bindShot(shot: Shot)
-	ContextActionService:BindActionAtPriority(SINK_ACTION, function()
-		return sinkInput()
-	end, false, Enum.ContextActionPriority.High.Value + 50, table.unpack(SINK_INPUTS))
+	if shot.request.skipCameraMove ~= true then
+		ContextActionService:BindActionAtPriority(SINK_ACTION, function()
+			return sinkInput()
+		end, false, Enum.ContextActionPriority.High.Value + 50, table.unpack(SINK_INPUTS))
+	end
 	table.insert(
 		shot.connections,
 		player.CharacterRemoving:Connect(function()
@@ -1084,13 +1106,15 @@ function CageHatchCutsceneDriver.play(request: CutsceneRequest)
 		jitterUntil = 0,
 	}
 	activeShot = shot
-	player:SetAttribute("FullSafeModalOwner", "Cutscene")
-	player:SetAttribute("FullSafeModalOpen", true)
-	player:SetAttribute("InputLockedByCutscene", true)
-	ProximityPromptService.Enabled = false
-	setControlsEnabled(shot.controls, false)
-	freezeBody()
-	hideFreshBillboards(shot)
+	if shot.request.skipCameraMove ~= true then
+		player:SetAttribute("FullSafeModalOwner", "Cutscene")
+		player:SetAttribute("FullSafeModalOpen", true)
+		player:SetAttribute("InputLockedByCutscene", true)
+		ProximityPromptService.Enabled = false
+		setControlsEnabled(shot.controls, false)
+		freezeBody()
+		hideFreshBillboards(shot)
+	end
 	buildLetterbox(shot, request.captionTitle, request.captionBeast, request.captionDest, request.gradeColor)
 	bindShot(shot)
 	stepShot(shot, 0)

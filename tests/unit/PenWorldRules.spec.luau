@@ -92,16 +92,16 @@ return function(t: any)
 		assert.equal(PenWorldRules.shouldConcealDummyVisual(false, 1, -math.huge), false)
 	end)
 
-	t.test("floors finite levels and resolves pen fences 1:1 through tier 10", function()
-		for level = 1, 10 do
+	t.test("floors finite levels and resolves pen fences 1:1 through tier 15", function()
+		for level = 1, 15 do
 			assert.deepEqual(PenWorldRules.resolvePenTier(level), {
 				tier = level,
 				prefabName = "PenFence_Lv" .. level,
 			})
 			assert.equal(PenWorldRules.resolvePenTier(level + 0.99).tier, level)
 		end
-		assert.deepEqual(PenWorldRules.resolvePenTier(1e308), { tier = 10, prefabName = "PenFence_Lv10" })
-		assert.deepEqual(PenWorldRules.resolvePenTier(11), { tier = 10, prefabName = "PenFence_Lv10" })
+		assert.deepEqual(PenWorldRules.resolvePenTier(1e308), { tier = 15, prefabName = "PenFence_Lv15" })
+		assert.deepEqual(PenWorldRules.resolvePenTier(16), { tier = 15, prefabName = "PenFence_Lv15" })
 		for _, invalid in { 0.99, -10, NAN, math.huge, -math.huge } do
 			assert.deepEqual(PenWorldRules.resolvePenTier(invalid), { tier = 1, prefabName = "PenFence_Lv1" })
 		end
@@ -144,7 +144,8 @@ return function(t: any)
 		assert.equal(citadel.hasCitadelGoldTrim, true)
 		assert.equal(citadel.gateClearanceY, 20)
 		assert.equal(PenWorldRules.getPenFenceTierSpec(0).tier, 1)
-		assert.equal(PenWorldRules.getPenFenceTierSpec(99).tier, 10)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(99).tier, 15)
+		assert.equal(PenWorldRules.getPenFenceTierSpec(15).hasCitadelGoldTrim, true)
 		assert.equal(PenWorldRules.getPenFenceTierSpec(NAN).prefabName, "PenFence_Lv1")
 	end)
 
@@ -153,8 +154,8 @@ return function(t: any)
 		local cases = {
 			{ level = 1, name = "\t Rune Keep_Lv04 \r\n", tier = 4, prefabName = "Rune Keep_Lv04" },
 			{ level = 9, name = "Keep_Lv0", tier = 1, prefabName = "Keep_Lv0" },
-			{ level = 1, name = "Keep_Lv99", tier = 10, prefabName = "Keep_Lv99" },
-			{ level = 1, name = hugeSuffixName, tier = 10, prefabName = hugeSuffixName },
+			{ level = 1, name = "Keep_Lv99", tier = 15, prefabName = "Keep_Lv99" },
+			{ level = 1, name = hugeSuffixName, tier = 15, prefabName = hugeSuffixName },
 			{ level = 5, name = "Keep_Lv2_Alternate", tier = 5, prefabName = "Keep_Lv2_Alternate" },
 			{ level = 7, name = "  Custom Keep  ", tier = 7, prefabName = "Custom Keep" },
 			{ level = 3, name = " \t\r\n", tier = 3, prefabName = "PenFence_Lv3" },

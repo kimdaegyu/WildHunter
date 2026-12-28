@@ -141,6 +141,8 @@ export type PlayerProfile = {
 	expPassTier: number,
 	monthlyBoostExpiresAt: number,
 	processedReceipts: { [string]: number },
+	pendingOfflineGold: number?,
+	pendingOfflineElapsedSec: number?,
 }
 
 local WEAPON_TYPES = { "Greatsword", "Hammer", "DualBlades", "Staff" }
@@ -582,6 +584,8 @@ local DataConfig = {
 			and value.expPassTier <= MAX_EXP_PASS_TIER
 			and isTimestamp(value.monthlyBoostExpiresAt)
 			and isReceiptLedger(value.processedReceipts)
+			and (value.pendingOfflineGold == nil or isCurrency(value.pendingOfflineGold))
+			and (value.pendingOfflineElapsedSec == nil or isNonNegativeFinite(value.pendingOfflineElapsedSec))
 		return valid, value
 	end,
 	migrations = {},

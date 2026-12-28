@@ -127,14 +127,22 @@ return function(t: any)
 		assert.near(earned, capped, math.max(1e-4, math.abs(capped) * 1e-9))
 		assert.truthy(earned < uncapped)
 		assert.equal(elapsed, 12 * 3600)
-		assert.near(nextProfile.gold, 10 + capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		assert.equal(nextProfile.gold, 10)
+		assert.near(nextProfile.pendingOfflineGold :: number, capped, math.max(1e-4, math.abs(capped) * 1e-9))
 		assert.equal(nextProfile.lastActiveUnix, returnedAt)
 		assertValid(nextProfile)
 		local offlineSnap =
 			IdleSessionDomain.buildSnapshot(nextProfile, config, returnedAt, false, "Greatsword", earned, nil, elapsed)
 		assert.near(offlineSnap.offlineEarned, capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		assert.near(offlineSnap.pendingOfflineGold, capped, math.max(1e-4, math.abs(capped) * 1e-9))
 		assert.equal(offlineSnap.offlineElapsedSec, 12 * 3600)
-		assert.near(offlineSnap.gold, 10 + capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		assert.equal(offlineSnap.gold, 10)
+		local claimOk, claimedProfile, claimedAmount = IdleSessionDomain.claimOfflineGold(nextProfile)
+		assert.equal(claimOk, true)
+		assert.near(claimedAmount, capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		assert.near((claimedProfile :: any).gold, 10 + capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		assert.equal((claimedProfile :: any).pendingOfflineGold, nil)
+		assertValid(claimedProfile :: any)
 		local shortAt = 1_000_000 + 90 * 60
 		local _, shortEarned, shortElapsed = IdleSessionDomain.onJoin(profile, config, shortAt)
 		assert.equal(shortElapsed, 90 * 60)
@@ -522,7 +530,8 @@ return function(t: any)
 		local capped = monsterGps * 1.5 * (12 * 3600 * 1.25)
 		assert.near(earned, capped, math.max(1e-4, math.abs(capped) * 1e-9))
 		assert.equal(elapsed, 12 * 3600 * 1.25)
-		assert.near(nextProfile.gold, 10 + capped, math.max(1e-4, math.abs(capped) * 1e-9))
+		assert.equal(nextProfile.gold, 10)
+		assert.near(nextProfile.pendingOfflineGold :: number, capped, math.max(1e-4, math.abs(capped) * 1e-9))
 		local boostedSnap = IdleSessionDomain.buildSnapshot(
 			nextProfile,
 			config,
@@ -806,4 +815,51 @@ return function(t: any)
 		assert.equal(returned.hunterExp, offlineProfile.hunterExp)
 		assert.truthy(earned >= 0)
 	end)
+
+	t.test(
+		"accumulates pendingOfflineGold across joins and supports single, batch, locked, and carried cage selling",
+		function()
+			local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+			profile.gold = 0
+			profile.lastActiveUnix = 1000
+			profile.penMonsters = { { uid = "m1", monsterId = 1, gradeId = 1 } }
+			local j1, e1 = IdleSessionDomain.onJoin(profile, config, 1100)
+			local j2, e2 = IdleSessionDomain.onJoin(j1, config, 1200)
+			assert.equal(j2.gold, 0)
+			assert.near(j2.pendingOfflineGold :: number, e1 + e2, 1e-4)
+			local claimOk, claimed, amount = IdleSessionDomain.claimOfflineGold(j2)
+			assert.equal(claimOk, true)
+			assert.near(amount, e1 + e2, 1e-4)
+			assert.near((claimed :: any).gold, e1 + e2, 1e-4)
+			assert.equal((claimed :: any).pendingOfflineGold, nil)
+			local claimAgain = IdleSessionDomain.claimOfflineGold(claimed :: any)
+			assert.equal(claimAgain, false)
+
+			local withCages = IdleSessionDomain.cloneProfile(DataConfig.default)
+			withCages.cageInventory = {
+				{ uid = "cg-1", eggId = config.starterEggId, acquiredAt = 1, rolledGradeId = 1 },
+				{ uid = "cg-2", eggId = config.starterEggId, acquiredAt = 2, rolledGradeId = 2 },
+				{ uid = "cg-3", eggId = config.starterEggId, acquiredAt = 3, rolledGradeId = 4 },
+			}
+			local lockOk, lockedProfile = IdleSessionDomain.setCageLocked(withCages, "cg-2", true)
+			assert.equal(lockOk, true)
+			assertValid(lockedProfile :: any)
+			local sellOk, afterBatch, batchRes = IdleSessionDomain.sellCagesByMaxGrade(lockedProfile :: any, config, 2)
+			assert.equal(sellOk, true)
+			assert.equal(#(batchRes :: any).soldUids, 1)
+			assert.equal((batchRes :: any).soldUids[1], "cg-1")
+			assert.truthy((afterBatch :: any).gold > 0)
+			assert.equal(#(afterBatch :: any).cageInventory, 2)
+
+			local carried = IdleSessionDomain.cloneProfile(DataConfig.default)
+			carried.carryingCage =
+				{ uid = "cg-carry", eggId = config.starterEggId, acquiredAt = 1, sourceFloor = 1, rolledGradeId = 3 }
+			local carrySellOk, afterCarry, refund = IdleSessionDomain.sellCarriedCage(carried, config)
+			assert.equal(carrySellOk, true)
+			assert.equal((afterCarry :: any).carryingCage, nil)
+			assert.truthy(refund > 0)
+			assert.equal((afterCarry :: any).gold, refund)
+			assertValid(afterCarry :: any)
+		end
+	)
 end

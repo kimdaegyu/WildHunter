@@ -212,6 +212,26 @@ return function(t: any)
 			assert.equal(
 				BossPoseRules.resolveBossCombatClip({
 					monsterId = 101,
+					phase = "Telegraph",
+					patternCode = "P001_RingDonut",
+					patternCategory = "Combo",
+					defaultClip = "Boss_AshWyvern_TailSweep_01",
+				}),
+				"Boss_Common_SkillCast"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 101,
+					phase = "Telegraph",
+					patternCode = "P001_Cross",
+					patternCategory = "AoE",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				}),
+				"Boss_Common_SkillCast"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 101,
 					phase = "Active",
 					patternCode = "P066_LeapSlam",
 					patternCategory = "LeapSlam",

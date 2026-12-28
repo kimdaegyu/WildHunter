@@ -911,10 +911,17 @@ local function stepIntro(shot: Shot, elapsed: number, now: number)
 	local sample = BossCutsceneRules.evaluateIntroShot(elapsed, shot.durationSec)
 	updateLetterbox(shot, sample.letterboxAlpha, sample.bannerAlpha)
 	local facePos, bossHeight = resolveBossHeadAndHeight(shot.bossModel)
-	local framing = BossCutsceneRules.computeFaceCloseUpFraming(bossHeight)
-	local lookTarget = facePos + Vector3.new(0, framing.lookOffsetY, 0)
+	local framingModeAttr = shot.bossModel:GetAttribute("BossIntroFraming")
+	local framingMode: BossCutsceneRules.CameraFramingMode = if framingModeAttr == "FullBody"
+		then "FullBody"
+		else "UpperBody"
+	local framing = BossCutsceneRules.computeFraming(bossHeight, framingMode)
+	local lookTarget = if framingMode == "FullBody"
+		then chestPosition(shot.bossModel)
+		else (facePos + Vector3.new(0, framing.lookOffsetY, 0))
 	local scale = sample.cameraDistance / 11.5
-	local dist = math.max(framing.baseDistance, bossHeight * 0.83) * scale
+	local minDist = if framingMode == "FullBody" then bossHeight * 1.55 else bossHeight * 0.83
+	local dist = math.max(framing.baseDistance, minDist) * scale
 	local eyeOffsetY = framing.eyeHeightOffset + (sample.cameraHeightOffset + 0.25)
 	local bossCf = cameraShot(lookTarget, shot.forward, dist, eyeOffsetY, sample.arcAngleDeg)
 	if sample.returnBlend > 0 then
@@ -923,7 +930,8 @@ local function stepIntro(shot: Shot, elapsed: number, now: number)
 			shot.savedCFrame = returnCf
 		end
 	end
-	applyCamera(shot, bossCf, sample.fov, sample.returnBlend, now)
+	local shotFov = if framingMode == "FullBody" then math.max(sample.fov, 52) else sample.fov
+	applyCamera(shot, bossCf, shotFov, sample.returnBlend, now)
 	if sample.shouldTriggerRoar and not shot.roared then
 		shot.roared = true
 		SoundManager.playCue(
@@ -1350,6 +1358,73 @@ local function pivotDumbbellToHand(prop: Model, rig: HandGripRig)
 	prop:PivotTo(palmCf * gripOffset:Inverse())
 end
 
+local function resolvePropGripOffset(prop: Model, preferredAttachment: string): CFrame
+	local primary = prop.PrimaryPart
+	if primary == nil or not primary:IsA("BasePart") then
+		local named = prop:FindFirstChild("Handle", true) or prop:FindFirstChildWhichIsA("BasePart", true)
+		if named ~= nil and named:IsA("BasePart") then
+			prop.PrimaryPart = named
+			primary = named
+		end
+	end
+	if primary ~= nil and primary:IsA("BasePart") then
+		local grip = primary:FindFirstChild(preferredAttachment)
+			or primary:FindFirstChild("GymPropGrip")
+			or prop:FindFirstChild(preferredAttachment, true)
+		if grip ~= nil and grip:IsA("Attachment") then
+			return grip.CFrame
+		end
+	end
+	return CFrame.identity
+end
+
+local function pivotBarbellToHands(prop: Model, leftRig: HandGripRig?, rightRig: HandGripRig?)
+	if prop.Parent == nil or prop:GetAttribute("GymPropVisible") == false then
+		return
+	end
+	local lCf = if leftRig ~= nil then handWorldCFrame(leftRig) else nil
+	local rCf = if rightRig ~= nil then handWorldCFrame(rightRig) else nil
+	local gripOffset = resolvePropGripOffset(prop, "BarbellGripCenter")
+	if lCf ~= nil and rCf ~= nil then
+		local mid = (lCf.Position + rCf.Position) * 0.5
+		local span = rCf.Position - lCf.Position
+		local axis = if span.Magnitude > 0.05 then span.Unit else rCf.RightVector
+		local avgUp = lCf.UpVector + rCf.UpVector
+		local upRef = if avgUp.Magnitude > 0.05 then avgUp.Unit else Vector3.yAxis
+		local fwd = axis:Cross(upRef)
+		if fwd.Magnitude < 0.05 then
+			fwd = Vector3.zAxis
+		else
+			fwd = fwd.Unit
+		end
+		local orthoUp = fwd:Cross(axis).Unit
+		local targetCf = CFrame.fromMatrix(mid, axis, orthoUp, -fwd)
+		prop:PivotTo(targetCf * gripOffset:Inverse())
+	elseif rCf ~= nil then
+		prop:PivotTo(rCf * gripOffset:Inverse())
+	elseif lCf ~= nil then
+		prop:PivotTo(lCf * gripOffset:Inverse())
+	end
+end
+
+local function pivotKettlebellToHands(prop: Model, leftRig: HandGripRig?, rightRig: HandGripRig?)
+	if prop.Parent == nil or prop:GetAttribute("GymPropVisible") == false then
+		return
+	end
+	local lCf = if leftRig ~= nil then handWorldCFrame(leftRig) else nil
+	local rCf = if rightRig ~= nil then handWorldCFrame(rightRig) else nil
+	local gripOffset = resolvePropGripOffset(prop, "KettlebellGrip")
+	if lCf ~= nil and rCf ~= nil then
+		local mid = (lCf.Position + rCf.Position) * 0.5
+		local avgRot = lCf.Rotation:Lerp(rCf.Rotation, 0.5)
+		prop:PivotTo(CFrame.new(mid) * avgRot * gripOffset:Inverse())
+	elseif rCf ~= nil then
+		prop:PivotTo(rCf * gripOffset:Inverse())
+	elseif lCf ~= nil then
+		prop:PivotTo(lCf * gripOffset:Inverse())
+	end
+end
+
 function BossCutsceneDriver.bindPenWeights(model: Model, left: Model, right: Model): (() -> ())?
 	local l = resolveGymHand(model, "Left")
 	local r = resolveGymHand(model, "Right")
@@ -1361,12 +1436,37 @@ function BossCutsceneDriver.bindPenWeights(model: Model, left: Model, right: Mod
 		pivotDumbbellToHand(right, r)
 	end
 end
+
+function BossCutsceneDriver.bindBarbell(model: Model, barbell: Model): (() -> ())?
+	local l = resolveGymHand(model, "Left")
+	local r = resolveGymHand(model, "Right")
+	if not l and not r then
+		return nil
+	end
+	return function()
+		pivotBarbellToHands(barbell, l, r)
+	end
+end
+
+function BossCutsceneDriver.bindKettlebell(model: Model, kettlebell: Model): (() -> ())?
+	local l = resolveGymHand(model, "Left")
+	local r = resolveGymHand(model, "Right")
+	if not l and not r then
+		return nil
+	end
+	return function()
+		pivotKettlebellToHands(kettlebell, l, r)
+	end
+end
+
 function BossCutsceneDriver.syncBossGymProps(bossModel: Model?)
 	if bossModel == nil or bossModel.Parent == nil then
 		return
 	end
 	local rightProp: Model? = nil
 	local leftProp: Model? = nil
+	local barbellProp: Model? = nil
+	local kettlebellProp: Model? = nil
 	for _, child in bossModel:GetChildren() do
 		if child:IsA("Model") then
 			local side = child:GetAttribute("GymHandSide")
@@ -1374,10 +1474,14 @@ function BossCutsceneDriver.syncBossGymProps(bossModel: Model?)
 				rightProp = child
 			elseif side == "Left" then
 				leftProp = child
+			elseif side == "BothBarbell" then
+				barbellProp = child
+			elseif side == "BothKettlebell" then
+				kettlebellProp = child
 			end
 		end
 	end
-	if rightProp == nil and leftProp == nil then
+	if rightProp == nil and leftProp == nil and barbellProp == nil and kettlebellProp == nil then
 		return
 	end
 	local rightCached = gymSync.right
@@ -1396,6 +1500,12 @@ function BossCutsceneDriver.syncBossGymProps(bossModel: Model?)
 	end
 	if leftProp ~= nil and leftRig ~= nil then
 		pivotDumbbellToHand(leftProp, leftRig)
+	end
+	if barbellProp ~= nil then
+		pivotBarbellToHands(barbellProp, leftRig, rightRig)
+	end
+	if kettlebellProp ~= nil then
+		pivotKettlebellToHands(kettlebellProp, leftRig, rightRig)
 	end
 end
 

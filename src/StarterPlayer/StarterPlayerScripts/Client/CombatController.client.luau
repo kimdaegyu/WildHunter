@@ -891,7 +891,7 @@ function Present.makePopup(): Popup
 	gui.Name = "DamageBillboard"
 	gui.Size = UDim2.fromScale(4, 1.2)
 	gui.StudsOffset = Vector3.new(0, 0.4, 0)
-	gui.AlwaysOnTop = false
+	gui.AlwaysOnTop = true
 	gui.LightInfluence = 0
 	gui.MaxDistance = 90
 	gui.Parent = part
@@ -1054,18 +1054,6 @@ local function resolveAnimation(clipName: string): Animation?
 	if clipName == "" then
 		return nil
 	end
-	local folder = ReplicatedStorage:FindFirstChild("Animations")
-	if folder ~= nil then
-		local found = folder:FindFirstChild(clipName, true)
-		if
-			found ~= nil
-			and found:IsA("Animation")
-			and found.AnimationId ~= ""
-			and found.AnimationId ~= "rbxassetid://0"
-		then
-			return found
-		end
-	end
 	if RunService:IsStudio() then
 		local cachedLocal = animationCache["__localKFS:" .. clipName]
 		if cachedLocal ~= nil then
@@ -1078,6 +1066,18 @@ local function resolveAnimation(clipName: string): Animation?
 		local monster = animationFromLocalKfs("LocalMonsterKFS", clipName)
 		if monster ~= nil then
 			return monster
+		end
+	end
+	local folder = ReplicatedStorage:FindFirstChild("Animations")
+	if folder ~= nil then
+		local found = folder:FindFirstChild(clipName, true)
+		if
+			found ~= nil
+			and found:IsA("Animation")
+			and found.AnimationId ~= ""
+			and found.AnimationId ~= "rbxassetid://0"
+		then
+			return found
 		end
 	end
 	local assetId: string? = nil
@@ -3832,7 +3832,7 @@ local function onCcEvent(payload: unknown)
 	end
 	if body.damageOnly == true then
 		-- Boss basic attacks show lightweight hit VFX/SFX, subtle shake/hitstop, and damage popup without interrupting attacks or applying knockback.
-		-- Ground DoT / residual ticks stay silent and non-disruptive.
+		-- Ground DoT / residual ticks stay non-disruptive (no shake/hitstop/interrupt) while still showing damage numbers.
 		if body.playHitVfx == true then
 			local basicPreset = if type(body.cameraShakePreset) == "string" then body.cameraShakePreset else "None"
 			if basicPreset ~= "None" then
@@ -3847,21 +3847,35 @@ local function onCcEvent(payload: unknown)
 			if hitRoot ~= nil then
 				VfxManager.playAt("VFX_Player_Hit", hitRoot.CFrame)
 			end
-			local dmg = readFinite(body.appliedDamage)
-			if dmg ~= nil and dmg > 0 then
-				Present.popupAbovePlayer("-" .. tostring(math.max(1, math.floor(dmg + 0.5))), C.CRIMSON_COLOR)
-			end
+		end
+		local dmg = readFinite(body.appliedDamage)
+		if dmg ~= nil and dmg > 0 then
+			Present.popupAbovePlayer("-" .. tostring(math.max(1, math.floor(dmg + 0.5))), C.CRIMSON_COLOR)
 		end
 		return
 	end
 	local preset = if type(body.cameraShakePreset) == "string" then body.cameraShakePreset else "Medium"
 	local hitstop = CombatFeelRules.getHitstopForSeconds(readFinite(body.hitstopSec), settings.reducedVfx)
+	local dmg = readFinite(body.appliedDamage)
 	if body.resistedBySuperArmor == true then
 		Present.popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_SuperArmor_Popup), C.AMBER_COLOR)
+		if dmg ~= nil and dmg > 0 then
+			local _, armorRoot = currentBody()
+			if armorRoot ~= nil then
+				Present.showTextPopup(
+					armorRoot.Position + Vector3.new(0, 5.4, 0),
+					"-" .. tostring(math.max(1, math.floor(dmg + 0.5))),
+					C.CRIMSON_COLOR
+				)
+			end
+		end
 		CameraShakeDriver.triggerPreset(preset)
 		SoundManager.playCue("PlayerDamaged")
 		applyHitstop(hitstop)
 		return
+	end
+	if dmg ~= nil and dmg > 0 then
+		Present.popupAbovePlayer("-" .. tostring(math.max(1, math.floor(dmg + 0.5))), C.CRIMSON_COLOR)
 	end
 	CameraShakeDriver.triggerPreset(preset)
 	SoundManager.playCue("PlayerDamaged")

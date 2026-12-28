@@ -17,6 +17,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local OfflineGoldPileRules = require(ReplicatedStorage.Shared.Rules.OfflineGoldPileRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
 local PenWorkoutRules = require(ReplicatedStorage.Shared.Rules.PenWorkoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
@@ -2298,16 +2299,29 @@ local function restoreHiddenCages()
 	table.clear(hiddenCageParts)
 end
 
-local function hidePlotCages(plot: Plot)
+local function hidePlotCages(plot: Plot, targetSlotIndex: number?)
 	restoreHiddenCages()
+	if targetSlotIndex == nil or targetSlotIndex ~= targetSlotIndex then
+		return
+	end
+	local targetSlot = math.floor(targetSlotIndex)
 	for model in plot.cages do
-		for _, descendant in model:GetDescendants() do
-			if descendant:IsA("BasePart") then
-				table.insert(hiddenCageParts, {
-					part = descendant,
-					modifier = descendant.LocalTransparencyModifier,
-				})
-				descendant.LocalTransparencyModifier = 1
+		local modelSlot = model:GetAttribute("CageSlotIndex")
+		if type(modelSlot) ~= "number" then
+			local core = resolveCageCore(model)
+			if core ~= nil then
+				modelSlot = core:GetAttribute("CageSlotIndex")
+			end
+		end
+		if type(modelSlot) == "number" and modelSlot == modelSlot and math.floor(modelSlot) == targetSlot then
+			for _, descendant in model:GetDescendants() do
+				if descendant:IsA("BasePart") then
+					table.insert(hiddenCageParts, {
+						part = descendant,
+						modifier = descendant.LocalTransparencyModifier,
+					})
+					descendant.LocalTransparencyModifier = 1
+				end
 			end
 		end
 	end
@@ -2396,8 +2410,14 @@ local function startHatchCutscene(claim: HatchClaim)
 		holdCompanionNow(part, companion)
 	end
 	clearPopups()
-	hidePlotCages(plot)
+	hidePlotCages(plot, claim.slotIndex)
 	plot.lastCompanionHatchAt = os.clock()
+
+	local noCamUntil = player:GetAttribute("NoCameraHatchUntil")
+	local skipCameraMove = type(noCamUntil) == "number" and noCamUntil == noCamUntil and noCamUntil >= os.clock()
+	if skipCameraMove then
+		player:SetAttribute("NoCameraHatchUntil", nil)
+	end
 
 	local pad: BasePart? = nil
 	if claim.slotIndex ~= nil then
@@ -2432,6 +2452,7 @@ local function startHatchCutscene(claim: HatchClaim)
 		cameraForward = cutsceneForward(plot, padCf.Position),
 		billboardRoot = plot.model,
 		useTempPrefabs = useTempCombatPrefabs == true,
+		skipCameraMove = skipCameraMove,
 		captionTitle = Localization.getText(LocalizationKeys.Cutscene_Cage_TamedTitle),
 		captionBeast = Localization.getText(LocalizationKeys.Cutscene_Cage_BeastLine, nil, {
 			grade = localized(GRADE_NAME_KEYS[gradeId]),
@@ -2498,6 +2519,205 @@ local function onIdleState(payload: unknown)
 		return
 	end
 	startHatchCutscene(claim)
+end
+
+local idleActionRemote: RemoteEvent? = nil
+local offlinePileFolder: Folder? = nil
+local offlinePilePlot: Model? = nil
+local offlinePileGold = 0
+local offlinePilePos: Vector3? = nil
+local offlinePileRadius = OfflineGoldPileRules.DEFAULT_PICKUP_RADIUS
+local offlineClaimCooldownUntil = 0
+
+local function clearOfflineGoldPile()
+	if offlinePileFolder ~= nil then
+		offlinePileFolder:Destroy()
+		offlinePileFolder = nil
+	end
+	offlinePilePlot = nil
+	offlinePileGold = 0
+	offlinePilePos = nil
+end
+
+local function createFallbackGoldDumbbell(): Model
+	local model = Instance.new("Model")
+	model.Name = "OfflineGoldDumbbell"
+	local handle = Instance.new("Part")
+	handle.Name = "Handle"
+	handle.Shape = Enum.PartType.Cylinder
+	handle.Size = Vector3.new(1.5, 0.28, 0.28)
+	handle.Material = Enum.Material.Metal
+	handle.Color = Color3.fromRGB(250, 204, 21)
+	handle.Anchored = true
+	handle.CanCollide = false
+	handle.CanQuery = false
+	handle.CanTouch = false
+	handle.Parent = model
+	for _, side in { -0.7, 0.7 } do
+		local plate = Instance.new("Part")
+		plate.Name = if side < 0 then "PlateL" else "PlateR"
+		plate.Shape = Enum.PartType.Cylinder
+		plate.Size = Vector3.new(0.42, 0.92, 0.92)
+		plate.Material = Enum.Material.Neon
+		plate.Color = Color3.fromRGB(245, 197, 66)
+		plate.Anchored = true
+		plate.CanCollide = false
+		plate.CanQuery = false
+		plate.CanTouch = false
+		plate.CFrame = CFrame.new(side, 0, 0)
+		plate.Parent = model
+	end
+	model.PrimaryPart = handle
+	return model
+end
+
+local function findOfflinePileAnchorCFrame(plot: Plot): CFrame
+	local anchor = plot.model:FindFirstChild("OfflineGoldPileAnchor", true)
+	if anchor ~= nil and anchor:IsA("BasePart") then
+		return CFrame.new(anchor.Position)
+	elseif anchor ~= nil and anchor:IsA("Attachment") then
+		return CFrame.new(anchor.WorldPosition)
+	end
+	local pivot = plot.model:GetPivot()
+	local sign = plot.model:FindFirstChild("PenUpgradeSign", true)
+	if sign ~= nil and sign:IsA("BasePart") then
+		local pos = sign.Position - pivot.RightVector * 8 - pivot.LookVector * 8
+		return CFrame.new(Vector3.new(pos.X, pivot.Position.Y, pos.Z))
+	end
+	local depthAttr = plot.model:GetAttribute("PlotDepth")
+	local depth = if type(depthAttr) == "number" and depthAttr > 0 then depthAttr else 130
+	return CFrame.new(pivot:PointToWorldSpace(Vector3.new(-15, 0, -(depth * 0.5 + 10))))
+end
+
+local function syncOfflineGoldPile(owner: Plot?)
+	if owner == nil or owner.model.Parent == nil then
+		clearOfflineGoldPile()
+		return
+	end
+	local attrGold = owner.model:GetAttribute("PendingOfflineGold")
+	if type(attrGold) ~= "number" or attrGold ~= attrGold then
+		attrGold = player:GetAttribute("PendingOfflineGold")
+	end
+	local pending = if type(attrGold) == "number"
+			and attrGold == attrGold
+			and attrGold > 0
+			and attrGold < math.huge
+		then attrGold
+		else 0
+	if pending <= 0 then
+		clearOfflineGoldPile()
+		return
+	end
+	if offlinePilePlot == owner.model and math.abs(pending - offlinePileGold) <= math.max(1e-3, pending * 1e-6) then
+		return
+	end
+	clearOfflineGoldPile()
+	local pile = OfflineGoldPileRules.computePile(pending, nil)
+	if not pile.visible or #pile.placements == 0 then
+		return
+	end
+	local baseCf = findOfflinePileAnchorCFrame(owner)
+	local folder = Instance.new("Folder")
+	folder.Name = "OfflineGoldDumbbellPile"
+	folder.Parent = fx
+	local prefabs = ReplicatedStorage:FindFirstChild(PREFABS_NAME)
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local template = if gymProps ~= nil then gymProps:FindFirstChild("OfflineGoldDumbbell") else nil
+	for _, entry in pile.placements do
+		local item: Instance
+		if template ~= nil and (template:IsA("Model") or template:IsA("BasePart")) then
+			item = template:Clone()
+		else
+			item = createFallbackGoldDumbbell()
+		end
+		local cf = baseCf * CFrame.new(entry.x, entry.y, entry.z) * CFrame.Angles(0, entry.yawRad, entry.tiltRad)
+		if item:IsA("Model") then
+			for _, desc in item:GetDescendants() do
+				if desc:IsA("BasePart") then
+					desc.Anchored = true
+					desc.CanCollide = false
+					desc.CanQuery = false
+					desc.CanTouch = false
+				end
+			end
+			pcall(function()
+				item:ScaleTo(entry.scale)
+			end)
+			item:PivotTo(cf)
+		elseif item:IsA("BasePart") then
+			item.Anchored = true
+			item.CanCollide = false
+			item.CanQuery = false
+			item.CanTouch = false
+			item.CFrame = cf
+		end
+		item.Parent = folder
+	end
+
+	local signPart = Instance.new("Part")
+	signPart.Name = "PileOverheadAnchor"
+	signPart.Anchored = true
+	signPart.CanCollide = false
+	signPart.CanQuery = false
+	signPart.CanTouch = false
+	signPart.Transparency = 1
+	signPart.Size = Vector3.new(0.2, 0.2, 0.2)
+	signPart.CFrame = baseCf * CFrame.new(0, 3.6, 0)
+	signPart.Parent = folder
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "OfflineGoldLabel"
+	gui.Adornee = signPart
+	gui.AlwaysOnTop = true
+	gui.Size = UDim2.fromScale(7.5, 2.4)
+	gui.MaxDistance = 90
+	gui.Parent = signPart
+	local textLabel = Instance.new("TextLabel")
+	textLabel.Name = "Text"
+	textLabel.BackgroundTransparency = 1
+	textLabel.Size = UDim2.fromScale(1, 1)
+	textLabel.Font = Enum.Font.GothamBlack
+	textLabel.TextScaled = true
+	textLabel.TextColor3 = Color3.fromRGB(253, 224, 71)
+	textLabel.TextStrokeColor3 = Color3.fromRGB(15, 23, 42)
+	textLabel.TextStrokeTransparency = 0.1
+	textLabel.Text = Localization.getText(LocalizationKeys.Offline_Dumbbell_Overhead, nil, {
+		amount = BigNumberRules.format(pending),
+	})
+	textLabel.Parent = gui
+
+	offlinePileFolder = folder
+	offlinePilePlot = owner.model
+	offlinePileGold = pending
+	offlinePilePos = baseCf.Position
+	offlinePileRadius = pile.pickupRadius
+end
+
+local function checkOfflinePilePickup(owner: Plot?)
+	syncOfflineGoldPile(owner)
+	local pos = offlinePilePos
+	if owner == nil or pos == nil or offlinePileGold <= 0 or idleActionRemote == nil then
+		return
+	end
+	local now = os.clock()
+	if now < offlineClaimCooldownUntil then
+		return
+	end
+	local character = player.Character
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local dx = root.Position.X - pos.X
+	local dz = root.Position.Z - pos.Z
+	if dx * dx + dz * dz <= offlinePileRadius * offlinePileRadius then
+		offlineClaimCooldownUntil = now + 1.0
+		VfxManager.playAt("VFX_Cage_Open", CFrame.new(pos + Vector3.new(0, 1.4, 0)), {
+			color = Color3.fromRGB(253, 224, 71),
+		})
+		SoundManager.playCue("CageOpen", { position = pos })
+		idleActionRemote:FireServer("ClaimOfflineGold")
+	end
 end
 
 local function onHeartbeat(dt: number)
@@ -2573,6 +2793,7 @@ local function onHeartbeat(dt: number)
 		end
 		stepCompanions(plot, dynamic, pivot, dt)
 	end
+	checkOfflinePilePickup(owner)
 
 	-- A stall can cross several ticks; older popups would already have expired.
 	goldTickAccum += dt
@@ -2627,6 +2848,7 @@ local function cleanup()
 	cleaned = true
 	CageHatchCutsceneDriver.finish()
 	restoreHiddenCages()
+	clearOfflineGoldPile()
 	disconnectAll(connections)
 	stopLocale()
 	stopSettings()
@@ -2659,6 +2881,10 @@ task.spawn(function()
 		return
 	end
 	local idleState = folder:WaitForChild(RemoteNames.IdleStateSync, 30)
+	local idleAction = folder:FindFirstChild(RemoteNames.IdleAction)
+	if idleAction ~= nil and idleAction:IsA("RemoteEvent") then
+		idleActionRemote = idleAction
+	end
 	if cleaned or idleState == nil or not idleState:IsA("RemoteEvent") then
 		return
 	end

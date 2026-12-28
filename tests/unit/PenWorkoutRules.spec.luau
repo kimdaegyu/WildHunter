@@ -70,7 +70,8 @@ return function(t: any)
 		t.assert.near(stations[18].z, 36.4)
 
 		t.assert.equal(Rules.stationKind(0), nil)
-		t.assert.equal(Rules.stationKind(20), nil)
+		t.assert.equal(Rules.stationKind(20), "PushUp")
+		t.assert.equal(Rules.stationKind(27), nil)
 		t.assert.equal(Rules.stationKind(1.5), nil)
 		t.assert.equal(Rules.stationKind(0 / 0), nil)
 

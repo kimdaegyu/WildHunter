@@ -1289,6 +1289,28 @@ return function(t: any)
 		assert.equal(gapSlam.leapPeakHeight, 14)
 	end)
 
+	t.test("BasicAttack variants never attach P036 3D sequenceIndex badges", function()
+		for _, variant in BossMultiStageRules.BASIC_ATTACK_ROTATION do
+			local plan = BossMultiStageRules.buildCastPlan("BasicAttack", {
+				resetSeq = 1,
+				castId = 1,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = 10,
+				baseDamage = 100,
+				speedMult = 1,
+				basicAttackVariant = variant,
+			})
+			assert.truthy(plan ~= nil, variant)
+			for _, stageBp in (plan :: any).stages do
+				assert.equal(stageBp.sequenceIndex, nil, variant .. " stage " .. tostring(stageBp.stageId))
+			end
+		end
+	end)
+
 	t.test("rules module stays pure Luau with strict mode and dual-imports siblings", function()
 		local source = fs.readFile("src/ReplicatedStorage/Shared/Rules/BossMultiStageRules.luau") :: string
 		assert.equal(string.sub(source, 1, 9), "--!strict")

@@ -60,6 +60,8 @@ function Adapter.step(plot: Model?, rng: Random)
 	end
 	local now = workspace:GetServerTimeNow()
 	local unlocked = Rules.unlockedStationCount(resolveMaxSlots(plot))
+	local floorAttr = plot:GetAttribute("HighestClearedFloor")
+	local highestClearedFloor = if isFiniteNumber(floorAttr) then math.max(0, math.floor(floorAttr)) else 0
 	local occupied: { [number]: boolean } = {}
 	local ready = {}
 	local uninitialized: { BasePart } = {}
@@ -72,17 +74,18 @@ function Adapter.step(plot: Model?, rng: Random)
 			continue
 		end
 		local point = part:GetAttribute("GymPoint")
-		if
-			point ~= nil
-			and (
-				not isFiniteNumber(point)
-				or now >= (part:GetAttribute("GymEnd") or 0)
-				or point < 1
-				or point > unlocked
-				or occupied[point]
-			)
-		then
+		local pointValid = false
+		if isFiniteNumber(point) then
+			if point >= 1 and point <= unlocked then
+				pointValid = true
+			elseif point >= Rules.EXERCISE_STATION_START and point <= Rules.MAX_ALL_STATIONS then
+				local kind = Rules.stationKind(point)
+				pointValid = kind ~= nil and Rules.isStationKindUnlocked(kind, highestClearedFloor)
+			end
+		end
+		if point ~= nil and (not pointValid or now >= (part:GetAttribute("GymEnd") or 0) or occupied[point]) then
 			part:SetAttribute("GymPoint", nil)
+			part:SetAttribute("GymProp", nil)
 			point = nil
 		end
 		if point then
@@ -106,22 +109,51 @@ function Adapter.step(plot: Model?, rng: Random)
 			part:SetAttribute("GymReady", math.max(now + delays[index], hatchFloor))
 		end
 	end
+	local animRows = Tables.rows("BossAnimationDataSheet")
+	local function findClipMeta(clipName: string): (number, string)
+		for _, row in animRows do
+			if row.AnimClip == clipName then
+				local cycle = tonumber(row.CycleSec)
+				local sfx = if type(row.SfxCue) == "string" and row.SfxCue ~= "" then row.SfxCue else "BossSwing"
+				if cycle ~= nil and cycle > 0 and cycle < math.huge then
+					return cycle, sfx
+				end
+				return 2.2, sfx
+			end
+		end
+		return 2.2, "BossSwing"
+	end
 	while #ready > 0 do
 		local part = table.remove(ready, rng:NextInteger(1, #ready)) :: BasePart
-		local plan = Rules.pickStation(unlocked, occupied, rng:NextNumber(), rng:NextNumber(), rng:NextNumber())
+		local plan = Rules.pickStation(
+			unlocked,
+			occupied,
+			rng:NextNumber(),
+			rng:NextNumber(),
+			rng:NextNumber(),
+			highestClearedFloor
+		)
 		if not plan then
 			break
 		end
-		local row = Selection.select(
-			Tables.rows("BossCutsceneDataSheet"),
-			Tables.rows("BossAnimationDataSheet"),
-			plan.situation,
-			rng:NextNumber(),
-			part:GetAttribute("GymClip")
-		)
-		local period = if row then tonumber(row.CycleSec) else nil
-		if not period or period <= 0 or period >= math.huge then
-			continue
+		local clipName, propType = Rules.pickClipForStation(plan.kind, highestClearedFloor, rng:NextNumber())
+		local period, sfxCue = findClipMeta(clipName)
+		if clipName == "" then
+			local row = Selection.select(
+				Tables.rows("BossCutsceneDataSheet"),
+				animRows,
+				plan.situation,
+				rng:NextNumber(),
+				part:GetAttribute("GymClip")
+			)
+			if row then
+				clipName = row.AnimClip
+				sfxCue = row.SfxCue or "BossSwing"
+				local c = tonumber(row.CycleSec)
+				if c and c > 0 and c < math.huge then
+					period = c
+				end
+			end
 		end
 		local start = now
 		local totalDuration = Rules.approach + plan.durationSec
@@ -130,8 +162,9 @@ function Adapter.step(plot: Model?, rng: Random)
 		part:SetAttribute("GymPeriod", period)
 		part:SetAttribute("GymDuration", totalDuration)
 		part:SetAttribute("GymReps", nil)
-		part:SetAttribute("GymClip", row.AnimClip)
-		part:SetAttribute("GymSfx", row.SfxCue)
+		part:SetAttribute("GymClip", clipName)
+		part:SetAttribute("GymProp", propType)
+		part:SetAttribute("GymSfx", sfxCue)
 		part:SetAttribute("GymEnd", finish)
 		part:SetAttribute("GymReady", finish + plan.restSec)
 		part:SetAttribute("GymPoint", plan.point)

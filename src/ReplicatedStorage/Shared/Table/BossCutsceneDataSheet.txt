@@ -4,3 +4,10 @@ Id,Situation,CutsceneCode,CameraPreset,AnimationGroup
 3,BossDefeat,GymDefeat,BossDefeat,Defeat
 4,PenDumbbell,PenCurl,None,DumbbellIdle
 5,PenSquat,PenSquat,None,Squat
+6,PenPushUp,PenPushUp,None,Exercise_PushUp
+7,PenBurpee,PenBurpee,None,Exercise_Burpee
+8,PenAirSquat,PenAirSquat,None,Exercise_AirSquat
+9,PenSnatch,PenSnatch,None,Exercise_Snatch
+10,PenOverheadSquat,PenOverheadSquat,None,Exercise_OverheadSquat
+11,PenBackSquat,PenBackSquat,None,Exercise_BackSquat
+12,PenKettlebellSwing,PenKettlebellSwing,None,Exercise_KettlebellSwing

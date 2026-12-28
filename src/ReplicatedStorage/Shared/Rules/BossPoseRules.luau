@@ -576,8 +576,13 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 		if code == "P066_LeapSlam" or input.patternCategory == "LeapSlam" then
 			return "Boss_Common_LeapSlam", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
 		end
-		if input.defaultClip == "Boss_AshWyvern_AshRoarSlam_01" then
-			return "Boss_Common_HeavySlam", { "Boss_AshWyvern_AshRoarSlam_01" }
+		if
+			input.patternCategory == "AoE"
+			or input.patternCategory == "Combo"
+			or input.defaultClip == "Boss_AshWyvern_TailSweep_01"
+			or input.defaultClip == "Boss_AshWyvern_AshRoarSlam_01"
+		then
+			return "Boss_Common_SkillCast", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
 		end
 		if input.defaultClip == "Boss_AshWyvern_ClawSwipe_01" then
 			return "Boss_Common_Swipe_Left", { "Boss_AshWyvern_ClawSwipe_01" }

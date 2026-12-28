@@ -17,3 +17,7 @@ outputs/
 tmp/
 __pycache__/
 *.pyc
+
+# Local sample footage and Mixamo source animations
+SampleMovie/
+assets/animations/

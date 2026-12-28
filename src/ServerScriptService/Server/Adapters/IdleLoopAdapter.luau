@@ -299,6 +299,22 @@ local function syncSessionAttributes(session: Session)
 			else 0
 	)
 	player:SetAttribute("EquipInventoryOverflow", equipTotalCount(profile) > equipInventoryMaxTotal)
+	local pendingOffline = if type(profile.pendingOfflineGold) == "number" and profile.pendingOfflineGold > 0
+		then profile.pendingOfflineGold
+		else 0
+	player:SetAttribute("PendingOfflineGold", pendingOffline)
+	if session.slotIndex ~= nil then
+		local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
+		if plot ~= nil then
+			plot:SetAttribute("PendingOfflineGold", pendingOffline)
+			plot:SetAttribute(
+				"HighestClearedFloor",
+				if type(profile.highestClearedFloor) == "number"
+					then math.max(0, math.floor(profile.highestClearedFloor))
+					else 0
+			)
+		end
+	end
 end
 
 local function loadHunterLevels()
@@ -2023,13 +2039,14 @@ local function onPlayerAdded(player: Player)
 		closed = false,
 	}
 	sessions[player.UserId] = session
-	local joined, offlineEarned, offlineElapsedSec =
+	local joined, _offlineEarned, offlineElapsedSec =
 		IdleSessionDomain.onJoin(profile, config, os.time(), idleBonuses(player.UserId))
 	session.profile = joined
-	syncSessionAttributes(session)
-	session.offlineEarned = offlineEarned
+	commitProfile(session, joined)
+	session.offlineEarned = 0
 	session.offlineElapsedSec = if type(offlineElapsedSec) == "number" then offlineElapsedSec else 0
-	session.showOfflineUntil = if offlineEarned > 0 then os.clock() + 30 else 0
+	session.showOfflineUntil = 0
+	session.offlineAcked = true
 	setPvpEnabled(session, session.pvpEnabled and entryBlockReason(joined) == nil)
 	if IdleLoopAdapter.needsTutorial(player.UserId) then
 		player:SetAttribute("TutorialActive", true)
@@ -2473,6 +2490,107 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 			goldGained = if ok and result ~= nil then result.goldGained else nil,
 			dismantledCount = if ok and result ~= nil then #result.dismantledUids else nil,
 		}
+	elseif action == "SetCageLocked" then
+		local uid = readUid(payload.cageUid)
+		local locked = payload.locked
+		if uid == nil or type(locked) ~= "boolean" then
+			return
+		end
+		local ok, nextOrReason = IdleSessionDomain.setCageLocked(session.profile, uid, locked)
+		if ok and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason)
+		end
+		feedback = { action = action, ok = ok, reason = if type(nextOrReason) == "string" then nextOrReason else nil }
+	elseif action == "SellCages" or action == "SellCagesByGrade" then
+		local config = requireConfig()
+		if config == nil then
+			return
+		end
+		local ok, nextOrReason, result
+		if action == "SellCages" then
+			local uids = readMonsterUids(payload.cageUids)
+			if uids == nil then
+				return
+			end
+			ok, nextOrReason, result = IdleSessionDomain.sellCages(session.profile, config, uids)
+		else
+			local maxGradeId = payload.maxGradeId
+			if type(maxGradeId) ~= "number" or maxGradeId < 1 or maxGradeId > 5 or maxGradeId % 1 ~= 0 then
+				return
+			end
+			ok, nextOrReason, result = IdleSessionDomain.sellCagesByMaxGrade(session.profile, config, maxGradeId)
+		end
+		if ok and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason)
+		end
+		feedback = {
+			action = action,
+			ok = ok,
+			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+			goldGained = if ok and result ~= nil then result.goldGained else nil,
+			dismantledCount = if ok and result ~= nil then #result.soldUids else nil,
+		}
+	elseif action == "SellCarriedCage" then
+		local config = requireConfig()
+		if config == nil then
+			return
+		end
+		local ok, nextOrReason, refund = IdleSessionDomain.sellCarriedCage(session.profile, config)
+		if ok and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason)
+		end
+		feedback = {
+			action = action,
+			ok = ok,
+			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+			goldGained = if ok then refund else nil,
+			dismantledCount = if ok then 1 else nil,
+		}
+	elseif action == "ClaimOfflineGold" then
+		if not isLobbyFloor(session.player) or session.slotIndex == nil then
+			return
+		end
+		local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
+		local character = session.player.Character
+		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if plot == nil or root == nil or not root:IsA("BasePart") then
+			return
+		end
+		local anchorInst = plot:FindFirstChild("OfflineGoldPileAnchor", true)
+		local anchorPos: Vector3? = nil
+		if anchorInst ~= nil and anchorInst:IsA("BasePart") then
+			anchorPos = anchorInst.Position
+		elseif anchorInst ~= nil and anchorInst:IsA("Attachment") then
+			anchorPos = anchorInst.WorldPosition
+		else
+			local sign = plot:FindFirstChild("PenUpgradeSign", true)
+			if sign ~= nil and sign:IsA("BasePart") then
+				local pivot = plot:GetPivot()
+				anchorPos = sign.Position - pivot.RightVector * 8 - pivot.LookVector * 8
+			else
+				local pivot = plot:GetPivot()
+				local depthAttr = plot:GetAttribute("PlotDepth")
+				local depth = if type(depthAttr) == "number" and depthAttr > 0 then depthAttr else 130
+				anchorPos = pivot:PointToWorldSpace(Vector3.new(-15, 0, -(depth * 0.5 + 10)))
+			end
+		end
+		if anchorPos ~= nil then
+			local dx = root.Position.X - anchorPos.X
+			local dz = root.Position.Z - anchorPos.Z
+			if dx * dx + dz * dz > 18 * 18 then
+				return
+			end
+		end
+		local ok, nextOrReason, claimed = IdleSessionDomain.claimOfflineGold(session.profile)
+		if ok and type(nextOrReason) == "table" then
+			commitProfile(session, nextOrReason)
+		end
+		feedback = {
+			action = action,
+			ok = ok,
+			reason = if type(nextOrReason) == "string" then nextOrReason else nil,
+			goldGained = if ok then claimed else nil,
+		}
 	end
 	pushState(session, feedback)
 end
@@ -2574,6 +2692,11 @@ function IdleLoopAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			PlaceCarriedCage = 0.25,
 			StoreCarriedCage = 0.25,
 			PlaceStoredCage = 0.25,
+			SetCageLocked = 0.15,
+			SellCages = 0.25,
+			SellCagesByGrade = 0.35,
+			SellCarriedCage = 0.25,
+			ClaimOfflineGold = 0.35,
 		},
 		Capacity = 12,
 		RefillPerSecond = 6,
