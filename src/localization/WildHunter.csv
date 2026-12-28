@@ -819,6 +819,10 @@ LevelUp.Milestone.HubUnlock,Lv.{level} Skill Hub,,,Lv.{level} 스킬 허브
 LevelUp.Milestone.MaxLevel,Max Hunter Level,,,최대 헌터 레벨
 LevelUp.Milestone.SlotUnlock,{slot} Slot Unlocked,,,{slot} 슬롯 해금
 LevelUp.Popup.Confirm,Confirm,,,확인
+LevelUp.Stat.Damage,ATK +{amount},,,공격력 +{amount}
+LevelUp.Stat.HP,HP +{amount},,,체력 +{amount}
+LevelUp.Stat.SkillPoints,SP +{points},,,스킬 포인트 +{points}
+LevelUp.Badge.New,NEW,,,NEW
 Equip.Slot.LockedHint,Unlocks on B{floor}F,,,B{floor}F에서 해금
 Equip.ItemLevel.Badge,Lv.{level},,,Lv.{level}
 Equip.InventoryOverflow.Hint,Clear inventory (>200) before entering,,,입장 전 인벤토리를 정리해주세요 (>200)

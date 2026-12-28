@@ -697,26 +697,28 @@ local function ensureCarryGuide(): (Part, Beam, Attachment, Attachment)
 	endAtt.Parent = part
 	beam = Instance.new("Beam")
 	beam.Name = "PenCarryChevron"
-	beam.Attachment0 = startAtt
-	beam.Attachment1 = endAtt
+	-- LineChevron texture points toward V=0 (Attachment0), so bind Attachment0 to the Pen target (endAtt)
+	-- and Attachment1 to the player (startAtt) with negative TextureSpeed so chevrons flow player -> Pen.
+	beam.Attachment0 = endAtt
+	beam.Attachment1 = startAtt
 	local textureUrl = TelegraphVfxAssets.getTextureUrl("LineChevron")
 	beam.Texture = textureUrl
 	beam.TextureMode = Enum.TextureMode.Wrap
 	beam.TextureLength = 5
-	beam.TextureSpeed = 2.4
+	beam.TextureSpeed = -2.4
 	beam.FaceCamera = false
 	beam.Width0 = 2.2
 	beam.Width1 = 2.2
 	beam.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(245, 197, 66)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(52, 211, 153)),
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 211, 153)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(245, 197, 66)),
 	})
 	beam.LightEmission = 0.85
 	beam.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0, 0.7),
 		NumberSequenceKeypoint.new(0.12, 0.12),
 		NumberSequenceKeypoint.new(0.88, 0.12),
-		NumberSequenceKeypoint.new(1, 0.7),
+		NumberSequenceKeypoint.new(1, 0.55),
 	})
 	beam.Parent = part
 	carryGuide.part = part
@@ -727,13 +729,12 @@ local function ensureCarryGuide(): (Part, Beam, Attachment, Attachment)
 end
 
 local function orientGuideAttachment(attachment: Attachment, position: Vector3, direction: Vector3)
-	local flat = Vector3.new(direction.X, 0, direction.Z)
-	if flat.Magnitude < 1e-3 then
-		flat = Vector3.new(0, 0, -1)
-	else
-		flat = flat.Unit
-	end
-	attachment.WorldCFrame = CFrame.lookAt(position, position + flat, Vector3.yAxis)
+	local basis = CageCarryRules.computeGuideBeamBasis(direction.X, direction.Z)
+	local axis = Vector3.new(basis.axisX, basis.axisY, basis.axisZ)
+	local secondary = Vector3.new(basis.secondaryAxisX, basis.secondaryAxisY, basis.secondaryAxisZ)
+	-- FaceCamera = false ground Beam: WorldSecondaryAxis (+Y) is the ribbon's Width direction (horizontal),
+	-- so axis x secondary = (0, 1, 0) faces skyward and the chevron ribbon lies flat on the floor.
+	attachment.WorldCFrame = CFrame.fromMatrix(position, axis, secondary)
 end
 
 local function refreshCarryActionGate()

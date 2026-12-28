@@ -369,7 +369,7 @@ return function(t: any)
 		assert.equal(greatsword.moves.Special.hitstopSec, 0.11)
 
 		local patternRows = readRows("BossPatternDataSheet.txt")
-		assert.equal(#patternRows, 66)
+		assert.equal(#patternRows, 82)
 		for _, row in patternRows do
 			for _, column in BOSS_MHW_COLUMNS do
 				assert.truthy(row[column] ~= nil, row.PatternCode .. " " .. column)
@@ -407,8 +407,8 @@ return function(t: any)
 
 	t.test("Phase 2 and 3 bosses own their new casts and every boss floor keeps a non-empty pool", function()
 		local expectedPhase2 = {
-			[100] = { "P065", "P045", "P041", "P010", "P066_LeapSlam" },
-			[101] = { "P065", "P001_RingDonut", "P001_Cross", "P066_LeapSlam" },
+			[100] = { "P065", "P045", "P041", "P010", "P066_LeapSlam", "BasicAttack" },
+			[101] = { "P065", "P001_RingDonut", "P001_Cross", "P066_LeapSlam", "BasicAttack" },
 		}
 		for monsterId, codes in expectedPhase2 do
 			local found: { string } = {}
@@ -421,20 +421,20 @@ return function(t: any)
 			assert.deepEqual(found, codes)
 		end
 		local expectedPhase3And4 = {
-			[102] = { "P065", "P002", "P015", "P066_LeapSlam" },
-			[103] = { "P065", "P036", "P047", "P066_LeapSlam" },
-			[104] = { "P065", "P023", "P030", "P066_LeapSlam" },
-			[105] = { "P065", "P042", "P051", "P066_LeapSlam" },
-			[106] = { "P065", "P056", "P048", "P066_LeapSlam" },
-			[107] = { "P065", "P058", "P055", "P066_LeapSlam" },
-			[108] = { "P065", "P046", "P059", "P066_LeapSlam" },
-			[109] = { "P065", "P044", "P054", "P066_LeapSlam" },
-			[110] = { "P065", "P062", "P038", "P066_LeapSlam" },
-			[111] = { "P065", "P028", "P032", "P066_LeapSlam" },
-			[112] = { "P065", "P034", "P008", "P014", "P066_LeapSlam" },
-			[113] = { "P065", "P022", "P031", "P066_LeapSlam" },
-			[114] = { "P065", "P006", "P025", "P066_LeapSlam" },
-			[115] = { "P065", "P061", "P035", "P066_LeapSlam" },
+			[102] = { "P065", "P002", "P015", "P066_LeapSlam", "BasicAttack" },
+			[103] = { "P065", "P036", "P047", "P066_LeapSlam", "BasicAttack" },
+			[104] = { "P065", "P023", "P030", "P066_LeapSlam", "BasicAttack" },
+			[105] = { "P065", "P042", "P051", "P066_LeapSlam", "BasicAttack" },
+			[106] = { "P065", "P056", "P048", "P066_LeapSlam", "BasicAttack" },
+			[107] = { "P065", "P058", "P055", "P066_LeapSlam", "BasicAttack" },
+			[108] = { "P065", "P046", "P059", "P066_LeapSlam", "BasicAttack" },
+			[109] = { "P065", "P044", "P054", "P066_LeapSlam", "BasicAttack" },
+			[110] = { "P065", "P062", "P038", "P066_LeapSlam", "BasicAttack" },
+			[111] = { "P065", "P028", "P032", "P066_LeapSlam", "BasicAttack" },
+			[112] = { "P065", "P034", "P008", "P014", "P066_LeapSlam", "BasicAttack" },
+			[113] = { "P065", "P022", "P031", "P066_LeapSlam", "BasicAttack" },
+			[114] = { "P065", "P006", "P025", "P066_LeapSlam", "BasicAttack" },
+			[115] = { "P065", "P061", "P035", "P066_LeapSlam", "BasicAttack" },
 		}
 		for monsterId, codes in expectedPhase3And4 do
 			local found: { string } = {}

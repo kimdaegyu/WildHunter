@@ -410,6 +410,7 @@ local PLAYER_COMMON_CLIPS = {
 }
 
 local WEAPON_MOVE_CLIPS = {
+	"Player_Greatsword_Run",
 	"Player_Greatsword_Attack_01",
 	"Player_Greatsword_Attack_02",
 	"Player_Greatsword_Attack_03",

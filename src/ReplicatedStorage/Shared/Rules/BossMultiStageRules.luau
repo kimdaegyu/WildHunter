@@ -60,6 +60,22 @@ export type CastPlanContext = {
 	prisonWallMaxHp: number?,
 	gazeMode: BossGimmickRules.GazeMode?,
 	leapSlamRadius: number?,
+	p065Variant: ("LeftSwipe" | "RightSwipe" | "FlankCheck")?,
+	basicAttackVariant: BasicAttackVariant?,
+}
+
+export type BasicAttackVariant = "Jab" | "RightCross" | "LeftHook" | "OneTwo" | "TwoHandSlam" | "OneTwoSlam"
+
+export type BasicAttackTiming = {
+	telegraphSec: number,
+	hitStartSec: number,
+	hitEndSec: number,
+	recoveryEndSec: number,
+	postAttackDelaySec: number,
+	moveDist: number,
+	moveStartSec: number,
+	moveEndSec: number,
+	trackStopSec: number,
 }
 
 export type DamageMode = "Fixed" | "MaxHpRatio" | "LethalCurrentHp"
@@ -76,6 +92,11 @@ export type StageBlueprint = {
 	downDurationSec: number,
 	stunDurationSec: number?,
 	noInterrupt: boolean?,
+	damageOnly: boolean?,
+	playHitVfx: boolean?,
+	hideTelegraph: boolean?,
+	hitstopSec: number?,
+	cameraShakePreset: BossCombatFSM.BossCameraShakePreset?,
 	requiresUnbrokenPart: string?,
 	spawnsHazardSpec: BossHazardRules.HazardSpec?,
 	sequenceIndex: number?,
@@ -129,6 +150,7 @@ export type CastPlan = {
 }
 
 local PHASE2_CODES: { [string]: boolean } = {
+	BasicAttack = true,
 	P065 = true,
 	P066_LeapSlam = true,
 	P045 = true,
@@ -343,6 +365,9 @@ local function copyBlueprint(blueprint: StageBlueprint): StageBlueprint
 		downDurationSec = blueprint.downDurationSec,
 		stunDurationSec = blueprint.stunDurationSec,
 		noInterrupt = blueprint.noInterrupt,
+		damageOnly = blueprint.damageOnly,
+		playHitVfx = blueprint.playHitVfx,
+		hideTelegraph = blueprint.hideTelegraph,
 		requiresUnbrokenPart = blueprint.requiresUnbrokenPart,
 		spawnsHazardSpec = if blueprint.spawnsHazardSpec ~= nil then copyHazard(blueprint.spawnsHazardSpec) else nil,
 		sequenceIndex = blueprint.sequenceIndex,
@@ -825,24 +850,520 @@ local function resolveVariant(patternCode: string, ctx: CastPlanContext): string
 	return nil
 end
 
-local function buildP065(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number, ts: number): CastPlan
-	local startTime = ctx.startServerTime
+local function rotateDir2D(dirX: number, dirZ: number, angleRad: number): (number, number)
+	local c = math.cos(angleRad)
+	local s = math.sin(angleRad)
+	return dirX * c - dirZ * s, dirX * s + dirZ * c
+end
+
+local BASIC_ATTACK_ROTATION: { BasicAttackVariant } = {
+	"OneTwo",
+	"Jab",
+	"TwoHandSlam",
+	"LeftHook",
+	"OneTwoSlam",
+	"RightCross",
+}
+
+local BASIC_ATTACK_TIMINGS: { [BasicAttackVariant]: BasicAttackTiming } = {
+	Jab = {
+		telegraphSec = 0.30,
+		hitStartSec = 0.30,
+		hitEndSec = 0.44,
+		recoveryEndSec = 0.72,
+		postAttackDelaySec = 0.44,
+		moveDist = 2.0,
+		moveStartSec = 0.14,
+		moveEndSec = 0.30,
+		trackStopSec = 0.22,
+	},
+	RightCross = {
+		telegraphSec = 0.38,
+		hitStartSec = 0.38,
+		hitEndSec = 0.54,
+		recoveryEndSec = 0.92,
+		postAttackDelaySec = 0.52,
+		moveDist = 3.5,
+		moveStartSec = 0.18,
+		moveEndSec = 0.38,
+		trackStopSec = 0.28,
+	},
+	LeftHook = {
+		telegraphSec = 0.46,
+		hitStartSec = 0.46,
+		hitEndSec = 0.64,
+		recoveryEndSec = 1.15,
+		postAttackDelaySec = 0.56,
+		moveDist = 3.0,
+		moveStartSec = 0.20,
+		moveEndSec = 0.44,
+		trackStopSec = 0.34,
+	},
+	OneTwo = {
+		telegraphSec = 0.30,
+		hitStartSec = 0.30,
+		hitEndSec = 0.94,
+		recoveryEndSec = 1.55,
+		postAttackDelaySec = 0.68,
+		moveDist = 4.5,
+		moveStartSec = 0.15,
+		moveEndSec = 0.78,
+		trackStopSec = 0.62,
+	},
+	TwoHandSlam = {
+		telegraphSec = 0.72,
+		hitStartSec = 0.72,
+		hitEndSec = 0.92,
+		recoveryEndSec = 1.85,
+		postAttackDelaySec = 1.00,
+		moveDist = 3.5,
+		moveStartSec = 0.28,
+		moveEndSec = 0.68,
+		trackStopSec = 0.48,
+	},
+	OneTwoSlam = {
+		telegraphSec = 0.28,
+		hitStartSec = 0.28,
+		hitEndSec = 1.75,
+		recoveryEndSec = 2.75,
+		postAttackDelaySec = 1.16,
+		moveDist = 5.5,
+		moveStartSec = 0.14,
+		moveEndSec = 1.50,
+		trackStopSec = 1.25,
+	},
+}
+
+BossMultiStageRules.BASIC_ATTACK_ROTATION = BASIC_ATTACK_ROTATION
+
+function BossMultiStageRules.pickBasicAttackVariant(swingIndex: number): BasicAttackVariant
+	local n = #BASIC_ATTACK_ROTATION
+	local idx = (math.floor(math.max(0, swingIndex)) % n) + 1
+	return BASIC_ATTACK_ROTATION[idx]
+end
+
+function BossMultiStageRules.getBasicAttackTiming(variant: BasicAttackVariant): BasicAttackTiming
+	return BASIC_ATTACK_TIMINGS[variant] or BASIC_ATTACK_TIMINGS.Jab
+end
+
+local function makeForwardCircleStage(
+	ctx: CastPlanContext,
+	dirX: number,
+	dirZ: number,
+	stageId: number,
+	forwardDist: number,
+	radius: number,
+	telegraphStart: number,
+	lockAt: number,
+	hitStart: number,
+	hitEnd: number
+): BossPatternStageRules.ResolvedStageState
 	local stage = makeStage(
 		ctx,
 		dirX,
 		dirZ,
+		stageId,
+		"BasicAttack",
+		"Unblockable",
+		"Instant",
+		{ shape = "Circle", radius = radius },
+		telegraphStart,
+		lockAt,
+		hitStart,
+		hitEnd,
+		nil
+	)
+	stage.originX += dirX * forwardDist
+	stage.originZ += dirZ * forwardDist
+	return stage
+end
+
+local function buildBasicAttack(
+	patternCode: string,
+	ctx: CastPlanContext,
+	dirX: number,
+	dirZ: number,
+	ts: number
+): CastPlan
+	local startTime = ctx.startServerTime
+	local basicVariant = ctx.basicAttackVariant
+	if basicVariant == "Jab" then
+		local useDirX, useDirZ = rotateDir2D(dirX, dirZ, math.rad(-10))
+		local stage = makeStage(
+			ctx,
+			useDirX,
+			useDirZ,
+			1,
+			"BasicAttack",
+			"Unblockable",
+			"Instant",
+			{ shape = "Cone", radius = 13.5, halfAngleDeg = 32 },
+			startTime,
+			startTime + 0.22 * ts,
+			startTime + 0.30 * ts,
+			startTime + 0.44 * ts,
+			nil
+		)
+		return makePlan(patternCode, "BasicAttack_Jab", startTime + 0.72 * ts, {
+			{
+				stageId = 1,
+				stage = stage,
+				damage = ctx.baseDamage * 0.45,
+				impactType = "Flinch",
+				knockbackDist = 0,
+				downDurationSec = 0,
+				noInterrupt = true,
+				damageOnly = true,
+				playHitVfx = true,
+				hideTelegraph = true,
+				hitstopSec = 0.02,
+				cameraShakePreset = "Light",
+			},
+		})
+	elseif basicVariant == "RightCross" then
+		local useDirX, useDirZ = rotateDir2D(dirX, dirZ, math.rad(10))
+		local stage = makeStage(
+			ctx,
+			useDirX,
+			useDirZ,
+			1,
+			"BasicAttack",
+			"Unblockable",
+			"Instant",
+			{ shape = "Cone", radius = 15.0, halfAngleDeg = 34 },
+			startTime,
+			startTime + 0.28 * ts,
+			startTime + 0.38 * ts,
+			startTime + 0.54 * ts,
+			nil
+		)
+		return makePlan(patternCode, "BasicAttack_RightCross", startTime + 0.92 * ts, {
+			{
+				stageId = 1,
+				stage = stage,
+				damage = ctx.baseDamage * 0.60,
+				impactType = "Flinch",
+				knockbackDist = 4,
+				downDurationSec = 0,
+				noInterrupt = true,
+				damageOnly = true,
+				playHitVfx = true,
+				hideTelegraph = true,
+				hitstopSec = 0.03,
+				cameraShakePreset = "Light",
+			},
+		})
+	elseif basicVariant == "LeftHook" then
+		local useDirX, useDirZ = rotateDir2D(dirX, dirZ, math.rad(-22))
+		local stage = makeStage(
+			ctx,
+			useDirX,
+			useDirZ,
+			1,
+			"BasicAttack",
+			"Unblockable",
+			"Instant",
+			{ shape = "Cone", radius = 14.5, halfAngleDeg = 52 },
+			startTime,
+			startTime + 0.34 * ts,
+			startTime + 0.46 * ts,
+			startTime + 0.64 * ts,
+			nil
+		)
+		return makePlan(patternCode, "BasicAttack_LeftHook", startTime + 1.15 * ts, {
+			{
+				stageId = 1,
+				stage = stage,
+				damage = ctx.baseDamage * 0.75,
+				impactType = "Flinch",
+				knockbackDist = 6,
+				downDurationSec = 0,
+				noInterrupt = true,
+				damageOnly = true,
+				playHitVfx = true,
+				hideTelegraph = true,
+				hitstopSec = 0.04,
+				cameraShakePreset = "Medium",
+			},
+		})
+	elseif basicVariant == "OneTwo" then
+		local jabDirX, jabDirZ = rotateDir2D(dirX, dirZ, math.rad(-12))
+		local crossDirX, crossDirZ = rotateDir2D(dirX, dirZ, math.rad(12))
+		local stage1 = makeStage(
+			ctx,
+			jabDirX,
+			jabDirZ,
+			1,
+			"BasicAttack",
+			"Unblockable",
+			"Instant",
+			{ shape = "Cone", radius = 13.5, halfAngleDeg = 34 },
+			startTime,
+			startTime + 0.22 * ts,
+			startTime + 0.30 * ts,
+			startTime + 0.42 * ts,
+			nil
+		)
+		local stage2 = makeStage(
+			ctx,
+			crossDirX,
+			crossDirZ,
+			2,
+			"BasicAttack",
+			"Unblockable",
+			"Instant",
+			{ shape = "Cone", radius = 15.5, halfAngleDeg = 38 },
+			startTime + 0.42 * ts,
+			startTime + 0.64 * ts,
+			startTime + 0.78 * ts,
+			startTime + 0.94 * ts,
+			nil
+		)
+		return makePlan(patternCode, "BasicAttack_OneTwo", startTime + 1.55 * ts, {
+			{
+				stageId = 1,
+				stage = stage1,
+				damage = ctx.baseDamage * 0.40,
+				impactType = "Flinch",
+				knockbackDist = 0,
+				downDurationSec = 0,
+				noInterrupt = true,
+				damageOnly = true,
+				playHitVfx = true,
+				hideTelegraph = true,
+				hitstopSec = 0.02,
+				cameraShakePreset = "Light",
+				sequenceIndex = 1,
+			},
+			{
+				stageId = 2,
+				stage = stage2,
+				damage = ctx.baseDamage * 0.65,
+				impactType = "Flinch",
+				knockbackDist = 6,
+				downDurationSec = 0,
+				noInterrupt = true,
+				damageOnly = true,
+				playHitVfx = true,
+				hideTelegraph = true,
+				hitstopSec = 0.04,
+				cameraShakePreset = "Medium",
+				sequenceIndex = 2,
+			},
+		})
+	elseif basicVariant == "TwoHandSlam" then
+		local stage = makeForwardCircleStage(
+			ctx,
+			dirX,
+			dirZ,
+			1,
+			6,
+			15.0,
+			startTime,
+			startTime + 0.48 * ts,
+			startTime + 0.72 * ts,
+			startTime + 0.92 * ts
+		)
+		return makePlan(patternCode, "BasicAttack_TwoHandSlam", startTime + 1.85 * ts, {
+			{
+				stageId = 1,
+				stage = stage,
+				damage = ctx.baseDamage * 1.05,
+				impactType = "Knockback",
+				knockbackDist = 10,
+				downDurationSec = 0,
+				noInterrupt = false,
+				damageOnly = false,
+				playHitVfx = true,
+				hideTelegraph = false,
+				hitstopSec = 0.05,
+				cameraShakePreset = "Medium",
+			},
+		})
+	elseif basicVariant == "OneTwoSlam" then
+		local jabDirX, jabDirZ = rotateDir2D(dirX, dirZ, math.rad(-14))
+		local crossDirX, crossDirZ = rotateDir2D(dirX, dirZ, math.rad(14))
+		local stage1 = makeStage(
+			ctx,
+			jabDirX,
+			jabDirZ,
+			1,
+			"BasicAttack",
+			"Unblockable",
+			"Instant",
+			{ shape = "Cone", radius = 13.5, halfAngleDeg = 34 },
+			startTime,
+			startTime + 0.20 * ts,
+			startTime + 0.28 * ts,
+			startTime + 0.40 * ts,
+			nil
+		)
+		local stage2 = makeStage(
+			ctx,
+			crossDirX,
+			crossDirZ,
+			2,
+			"BasicAttack",
+			"Unblockable",
+			"Instant",
+			{ shape = "Cone", radius = 15.0, halfAngleDeg = 40 },
+			startTime + 0.40 * ts,
+			startTime + 0.60 * ts,
+			startTime + 0.72 * ts,
+			startTime + 0.86 * ts,
+			nil
+		)
+		local stage3 = makeForwardCircleStage(
+			ctx,
+			dirX,
+			dirZ,
+			3,
+			6,
+			15.5,
+			startTime + 0.88 * ts,
+			startTime + 1.28 * ts,
+			startTime + 1.55 * ts,
+			startTime + 1.75 * ts
+		)
+		return makePlan(patternCode, "BasicAttack_OneTwoSlam", startTime + 2.75 * ts, {
+			{
+				stageId = 1,
+				stage = stage1,
+				damage = ctx.baseDamage * 0.38,
+				impactType = "Flinch",
+				knockbackDist = 0,
+				downDurationSec = 0,
+				noInterrupt = true,
+				damageOnly = true,
+				playHitVfx = true,
+				hideTelegraph = true,
+				hitstopSec = 0.02,
+				cameraShakePreset = "Light",
+				sequenceIndex = 1,
+			},
+			{
+				stageId = 2,
+				stage = stage2,
+				damage = ctx.baseDamage * 0.52,
+				impactType = "Flinch",
+				knockbackDist = 4,
+				downDurationSec = 0,
+				noInterrupt = true,
+				damageOnly = true,
+				playHitVfx = true,
+				hideTelegraph = true,
+				hitstopSec = 0.03,
+				cameraShakePreset = "Light",
+				sequenceIndex = 2,
+			},
+			{
+				stageId = 3,
+				stage = stage3,
+				damage = ctx.baseDamage * 1.05,
+				impactType = "Knockback",
+				knockbackDist = 12,
+				downDurationSec = 0,
+				noInterrupt = false,
+				damageOnly = false,
+				playHitVfx = true,
+				hideTelegraph = false,
+				hitstopSec = 0.055,
+				cameraShakePreset = "Heavy",
+				sequenceIndex = 3,
+			},
+		})
+	end
+
+	-- Backward-compatible default LeftSwipe / RightSwipe path when basicAttackVariant is omitted.
+	local variant = ctx.p065Variant
+	local useDirX, useDirZ = dirX, dirZ
+	local resolvedVariant = "BasicAttack_LeftSwipe"
+	if variant == "RightSwipe" then
+		useDirX, useDirZ = rotateDir2D(dirX, dirZ, math.rad(14))
+		resolvedVariant = "BasicAttack_RightSwipe"
+	else
+		useDirX, useDirZ = rotateDir2D(dirX, dirZ, math.rad(-14))
+	end
+	local stage = makeStage(
+		ctx,
+		useDirX,
+		useDirZ,
+		1,
+		"BasicAttack",
+		"Unblockable",
+		"Instant",
+		{ shape = "Cone", radius = 14, halfAngleDeg = 42 },
+		startTime,
+		startTime + 0.45 * ts,
+		startTime + 0.70 * ts,
+		startTime + 0.90 * ts,
+		nil
+	)
+	return makePlan(patternCode, resolvedVariant, startTime + 1.95 * ts, {
+		{
+			stageId = 1,
+			stage = stage,
+			damage = ctx.baseDamage * 0.65,
+			impactType = "Flinch",
+			knockbackDist = 0,
+			downDurationSec = 0,
+			noInterrupt = true,
+			damageOnly = true,
+			playHitVfx = true,
+			hideTelegraph = true,
+			hitstopSec = 0.025,
+			cameraShakePreset = "Light",
+		},
+	})
+end
+
+local function buildP065(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number, ts: number): CastPlan
+	local startTime = ctx.startServerTime
+	local variant = ctx.p065Variant
+	local tailBroken = ctx.brokenParts ~= nil and ctx.brokenParts.Tail == true
+	local useDirX, useDirZ = dirX, dirZ
+	local radius = 15
+	local halfAngleDeg = 55
+	local recoverySec = 2.55
+	local resolvedVariant = "P065"
+	if variant == "LeftSwipe" then
+		useDirX, useDirZ = rotateDir2D(dirX, dirZ, math.rad(-18))
+		radius = 15.5
+		halfAngleDeg = 50
+		resolvedVariant = "P065_LeftSwipe"
+	elseif variant == "RightSwipe" then
+		useDirX, useDirZ = rotateDir2D(dirX, dirZ, math.rad(18))
+		radius = 15.5
+		halfAngleDeg = 50
+		resolvedVariant = "P065_RightSwipe"
+	elseif variant == "FlankCheck" then
+		useDirX, useDirZ = -dirX, -dirZ
+		halfAngleDeg = 65
+		if tailBroken then
+			radius = 10
+			recoverySec = 3.05
+			resolvedVariant = "P065_FlankCheck_TailBroken"
+		else
+			radius = 14
+			resolvedVariant = "P065_FlankCheck"
+		end
+	end
+	local stage = makeStage(
+		ctx,
+		useDirX,
+		useDirZ,
 		1,
 		"P065",
 		"Unblockable",
 		"Instant",
-		{ shape = "Cone", radius = 15, halfAngleDeg = 55 },
+		{ shape = "Cone", radius = radius, halfAngleDeg = halfAngleDeg },
 		startTime,
 		startTime + 0.55 * ts,
 		startTime + 1.15 * ts,
 		startTime + 1.35 * ts,
 		nil
 	)
-	return makePlan(patternCode, "P065", startTime + 2.55 * ts, {
+	return makePlan(patternCode, resolvedVariant, startTime + recoverySec * ts, {
 		{
 			stageId = 1,
 			stage = stage,
@@ -1222,13 +1743,10 @@ end
 
 local function resolveP015BurstCount(ctx: CastPlanContext): number
 	local raw = ctx.burstCount
-	if raw == nil then
-		raw = if ctx.isFirstCast == true then 2 else 5
+	if raw == nil or not isFiniteNumber(raw) then
+		return 2
 	end
-	if not isFiniteNumber(raw) then
-		raw = if ctx.isFirstCast == true then 2 else 5
-	end
-	return math.clamp(math.floor(raw :: number), 2, 5)
+	return math.clamp(math.floor(raw :: number), 1, 3)
 end
 
 local function resolveP015Targets(ctx: CastPlanContext): { { userId: number, x: number, z: number } }
@@ -1296,7 +1814,10 @@ local function buildP002(patternCode: string, ctx: CastPlanContext, dirX: number
 		hitEnd,
 		nil
 	)
-	return makePlan(patternCode, "P002", hitEnd + 1.35 * ts, {
+	local tailBroken = ctx.brokenParts ~= nil and ctx.brokenParts.Tail == true
+	local recoveryGap = if tailBroken then 3.75 else 2.85
+	local resolvedVariant = if tailBroken then "P002_TailBrokenStumble" else "P002"
+	return makePlan(patternCode, resolvedVariant, hitEnd + recoveryGap * ts, {
 		{
 			stageId = 1,
 			stage = stage,
@@ -1316,7 +1837,7 @@ local function buildP015(patternCode: string, ctx: CastPlanContext, dirX: number
 	local stages: { StageBlueprint } = {}
 	local stageId = 0
 	for burst = 1, bursts do
-		local stageStart = startTime + (burst - 1) * 0.90
+		local stageStart = startTime + (burst - 1) * 1.15
 		local lockAt = stageStart + 0.20
 		local hitStart = lockAt + 1.10
 		local hitEnd = hitStart + 0.20
@@ -1352,7 +1873,7 @@ local function buildP015(patternCode: string, ctx: CastPlanContext, dirX: number
 		end
 	end
 	local last = stages[#stages]
-	local plan = makePlan(patternCode, "P015", last.stage.hitEndServerTime + 1.50 * ts, stages)
+	local plan = makePlan(patternCode, "P015", last.stage.hitEndServerTime + 2.95 * ts, stages)
 	plan.castDamageState = "HyperArmor"
 	plan.activeDamageState = "Vulnerable"
 	plan.recoveryDamageState = "Vulnerable"
@@ -3290,7 +3811,9 @@ function BossMultiStageRules.buildCastPlan(patternCode: string, ctx: CastPlanCon
 	local speedMult = positiveSpeed(ctx.speedMult)
 	local ts = 1 / speedMult
 	local plan: CastPlan
-	if variant == "P065" then
+	if variant == "BasicAttack" then
+		plan = buildBasicAttack(patternCode, ctx, dirX, dirZ, ts)
+	elseif variant == "P065" then
 		plan = buildP065(patternCode, ctx, dirX, dirZ, ts)
 	elseif variant == "P066_LeapSlam" then
 		plan = buildP066LeapSlam(patternCode, ctx, dirX, dirZ, ts)

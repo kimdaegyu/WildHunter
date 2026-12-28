@@ -31,6 +31,9 @@ local DungeonTableLoader = if configFolder
 local BossCutsceneRules = if rulesFolder
 	then require(rulesFolder.BossCutsceneRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossCutsceneRules")
+local BossSignatureBudgetRules = if rulesFolder
+	then require(rulesFolder.BossSignatureBudgetRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossSignatureBudgetRules")
 local TutorialRules = if rulesFolder
 	then require(rulesFolder.TutorialRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/TutorialRules")
@@ -63,6 +66,11 @@ export type FloorRuntimeState = {
 	p047Triggered70: boolean,
 	p047Triggered35: boolean,
 	pendingP047WaveCount: number?,
+	signatureBudget: BossSignatureBudgetRules.SignatureBudgetState,
+	neutralSwingIndex: number,
+	bossEntryReadyAt: number?,
+	nextPatternAllowedAt: number?,
+	pendingPostAttackDelaySec: number?,
 	isTutorial: boolean?,
 }
 
@@ -134,6 +142,8 @@ export type FloorStepEvent = {
 	mainTargetUserId: number?,
 	patternTargetUserId: number?,
 	p047WaveCount: number?,
+	p065Variant: ("LeftSwipe" | "RightSwipe" | "FlankCheck")?,
+	basicAttackVariant: BossMultiStageRules.BasicAttackVariant?,
 	damage: number?,
 	impactType: string?,
 	knockbackDist: number?,
@@ -364,6 +374,13 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		p047Triggered70 = floorState.p047Triggered70 == true,
 		p047Triggered35 = floorState.p047Triggered35 == true,
 		pendingP047WaveCount = floorState.pendingP047WaveCount,
+		signatureBudget = if floorState.signatureBudget ~= nil
+			then BossSignatureBudgetRules.onHpRatioChanged(floorState.signatureBudget, 1, 1)
+			else BossSignatureBudgetRules.createInitial(0),
+		neutralSwingIndex = floorState.neutralSwingIndex or 0,
+		bossEntryReadyAt = floorState.bossEntryReadyAt,
+		nextPatternAllowedAt = floorState.nextPatternAllowedAt,
+		pendingPostAttackDelaySec = floorState.pendingPostAttackDelaySec,
 		isTutorial = if floorState.isTutorial == true then true else nil,
 	}
 end
@@ -517,6 +534,11 @@ local function resetEncounterBoss(
 	floorState.p047Triggered70 = false
 	floorState.p047Triggered35 = false
 	floorState.pendingP047WaveCount = nil
+	floorState.signatureBudget = BossSignatureBudgetRules.reset(bossMonsterId)
+	floorState.neutralSwingIndex = 0
+	floorState.bossEntryReadyAt = nil
+	floorState.nextPatternAllowedAt = nil
+	floorState.pendingPostAttackDelaySec = nil
 	floorState.bossRespawnAt = nil
 	floorState.bossResetSeq += 1
 	floorState.bossIntroFreezeUntil = nil
@@ -710,6 +732,11 @@ local function makeRuntime(
 		p047Triggered70 = false,
 		p047Triggered35 = false,
 		pendingP047WaveCount = nil,
+		signatureBudget = BossSignatureBudgetRules.createInitial(floorCfg.bossMonsterId),
+		neutralSwingIndex = 0,
+		bossEntryReadyAt = nil,
+		nextPatternAllowedAt = nil,
+		pendingPostAttackDelaySec = nil,
 	}
 end
 
@@ -1176,18 +1203,38 @@ function DungeonRuntimeDomain.applyBossHit(
 		grantHitRewards = hitResult.grantHitRewards,
 	})
 	nextFloor.threatByUserId = nextFloor.aggro.threatByUserId
+	local prevHpRatio = if runtime.boss.maxHp > 0 then runtime.boss.hp / runtime.boss.maxHp else 1
 	if not hitResult.bossKilled and hitResult.state.maxHp > 0 then
-		local patterns = data.bossPatternsByMonsterId[bossMonsterId] or {}
-		if findPatternByCode(patterns, "P047") ~= nil then
-			local waves, trig70, trig35 = BossMultiStageRules.resolveP047Threshold(
-				hitResult.state.hp / hitResult.state.maxHp,
-				nextFloor.p047Triggered70,
-				nextFloor.p047Triggered35
-			)
-			nextFloor.p047Triggered70 = trig70
-			nextFloor.p047Triggered35 = trig35
-			if waves ~= nil then
-				nextFloor.pendingP047WaveCount = math.max(nextFloor.pendingP047WaveCount or 0, waves)
+		local curHpRatio = hitResult.state.hp / hitResult.state.maxHp
+		local budget = nextFloor.signatureBudget
+		if budget == nil or budget.monsterId ~= bossMonsterId then
+			budget = BossSignatureBudgetRules.createInitial(bossMonsterId)
+		end
+		budget = BossSignatureBudgetRules.onHpRatioChanged(budget, prevHpRatio, curHpRatio)
+		nextFloor.signatureBudget = budget
+		-- Keep legacy P047 mirror fields in sync for callers/tests inspecting them directly.
+		local schedule = BossSignatureBudgetRules.getSchedule(bossMonsterId)
+		if #schedule == 0 then
+			local patterns = data.bossPatternsByMonsterId[bossMonsterId] or {}
+			if findPatternByCode(patterns, "P047") ~= nil then
+				local waves, trig70, trig35 = BossMultiStageRules.resolveP047Threshold(
+					curHpRatio,
+					nextFloor.p047Triggered70,
+					nextFloor.p047Triggered35
+				)
+				nextFloor.p047Triggered70 = trig70
+				nextFloor.p047Triggered35 = trig35
+				if waves ~= nil then
+					nextFloor.pendingP047WaveCount = math.max(nextFloor.pendingP047WaveCount or 0, waves)
+				end
+			end
+		else
+			if bossMonsterId == 103 then
+				nextFloor.p047Triggered70 = budget.triggeredSlots[2] == true
+				nextFloor.p047Triggered35 = budget.triggeredSlots[3] == true
+				if budget.pendingSlot ~= nil and budget.pendingSlot.patternCode == "P047" then
+					nextFloor.pendingP047WaveCount = budget.pendingSlot.waveCount
+				end
 			end
 		end
 	end
@@ -1218,6 +1265,7 @@ function DungeonRuntimeDomain.applyBossHit(
 		nextFloor.bossPatternTargetUserId = nil
 		nextFloor.bossTargetUserId = nil
 		nextFloor.pendingP047WaveCount = nil
+		nextFloor.signatureBudget = BossSignatureBudgetRules.clearPending(nextFloor.signatureBudget)
 	end
 
 	return {
@@ -1320,6 +1368,11 @@ function DungeonRuntimeDomain.stepFloor(
 		nextFloor.p047Triggered70 = false
 		nextFloor.p047Triggered35 = false
 		nextFloor.pendingP047WaveCount = nil
+		nextFloor.signatureBudget = BossSignatureBudgetRules.reset(bossMonsterId)
+		nextFloor.neutralSwingIndex = 0
+		nextFloor.bossEntryReadyAt = nil
+		nextFloor.nextPatternAllowedAt = nil
+		nextFloor.pendingPostAttackDelaySec = nil
 		nextFloor.bossRespawnAt = nil
 		nextFloor.patternCooldownUntil = {}
 		nextFloor.reflectCooldownUntil = 0
@@ -1349,6 +1402,12 @@ function DungeonRuntimeDomain.stepFloor(
 			local startedOk, started = DungeonSessionRules.startBossEncounter(session)
 			if startedOk then
 				session = started :: DungeonSessionRules.DungeonSessionState
+				local budget = nextFloor.signatureBudget
+				if budget == nil or budget.monsterId ~= bossMonsterId then
+					budget = BossSignatureBudgetRules.createInitial(bossMonsterId)
+				end
+				nextFloor.signatureBudget = BossSignatureBudgetRules.onEncounterStart(budget)
+				nextFloor.bossEntryReadyAt = now + 0.50
 			end
 		end
 	end
@@ -1382,6 +1441,13 @@ function DungeonRuntimeDomain.stepFloor(
 
 	local mainTargetId: number? = nextFloor.bossMainTargetUserId
 	if session.bossEncounterActive and boss.phase ~= "Dead" then
+		local budgetNow = nextFloor.signatureBudget
+		if budgetNow == nil or budgetNow.monsterId ~= bossMonsterId then
+			budgetNow = BossSignatureBudgetRules.createInitial(bossMonsterId)
+		end
+		if not budgetNow.encounterStarted then
+			nextFloor.signatureBudget = BossSignatureBudgetRules.onEncounterStart(budgetNow)
+		end
 		local excludeAntiKite = BossCombatFSM.resolveDamageState(boss) == "Invulnerable"
 		nextFloor.aggro = BossAggroRules.stepDecay(nextFloor.aggro, dt, aggroCandidates, excludeAntiKite)
 		nextFloor.threatByUserId = nextFloor.aggro.threatByUserId
@@ -1457,6 +1523,8 @@ function DungeonRuntimeDomain.stepFloor(
 		return true
 	end
 
+	local signatureCodeSet = BossSignatureBudgetRules.getSignatureCodeSet(bossMonsterId)
+
 	local function buildSelectContext(hpRatio: number, requireMidRange: boolean?): BossCombatFSM.PatternSelectContext
 		return {
 			hpRatio = hpRatio,
@@ -1466,6 +1534,7 @@ function DungeonRuntimeDomain.stepFloor(
 			now = now,
 			strictRange = true,
 			lastMajorPatternCode = nextFloor.lastMajorPatternCode,
+			excludedPatternCodes = signatureCodeSet,
 			validateCandidate = function(candidate: BossCombatFSM.BossPatternConfig): boolean
 				if requireMidRange == true and candidate.maxRange < 30 then
 					return false
@@ -1475,15 +1544,87 @@ function DungeonRuntimeDomain.stepFloor(
 		}
 	end
 
+	local POST_PATTERN_IDLE_SEC = 0.80
+
 	local function trySelectOrApproach(allowEnterApproach: boolean)
 		if introFrozen or not session.bossEncounterActive or boss.phase ~= "Idle" or mainTargetId == nil then
 			return
 		end
 		local hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1
 		local distToMain = distanceOfAggro(aggroCandidates, mainTargetId)
+		if nextFloor.nextPatternAllowedAt ~= nil and now < (nextFloor.nextPatternAllowedAt :: number) then
+			if allowEnterApproach and BossCombatFSM.shouldEnterApproach(distToMain) then
+				boss = BossCombatFSM.startApproach(boss)
+				nextFloor.bossPatternTargetUserId = nil
+				nextFloor.bossTargetUserId = mainTargetId
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "ApproachStarted",
+					mainTargetUserId = mainTargetId,
+					targetUserId = mainTargetId,
+				})
+			end
+			return
+		end
 
-		-- Priority 1: queued HP-threshold P047 wave trigger (70% -> 1 wave, 35% -> 3 waves).
-		if nextFloor.pendingP047WaveCount ~= nil then
+		-- Priority 1: unified HP-milestone signature slot (2-3 casts/encounter, suppressed <= 10% HP).
+		local budget = nextFloor.signatureBudget
+		if budget == nil or budget.monsterId ~= bossMonsterId then
+			budget = BossSignatureBudgetRules.createInitial(bossMonsterId)
+			nextFloor.signatureBudget = budget
+		end
+		local readySlot = BossSignatureBudgetRules.peekReadySlot(budget, hpRatio)
+		local entrySettled = nextFloor.bossEntryReadyAt == nil or now >= (nextFloor.bossEntryReadyAt :: number)
+		if readySlot ~= nil and (readySlot.triggerOnStart ~= true or entrySettled) then
+			local sigPattern = findPatternByCode(patterns, readySlot.patternCode)
+			if sigPattern ~= nil and validatePatternCandidate(sigPattern) then
+				local rule = resolvePatternTargetRule(sigPattern)
+				local nextAggro, patternTargetId =
+					BossAggroRules.selectPatternTarget(nextFloor.aggro, rule, aggroCandidates, rng)
+				nextFloor.aggro = nextAggro
+				nextFloor.threatByUserId = nextAggro.threatByUserId
+				local chosenTarget = patternTargetId or mainTargetId
+				boss = BossCombatFSM.startPattern(boss, sigPattern)
+				nextFloor.bossPatternTargetUserId = chosenTarget
+				nextFloor.bossTargetUserId = chosenTarget
+				nextFloor.lastMajorPatternCode = sigPattern.patternCode
+				nextFloor.lastPatternCode = sigPattern.patternCode
+				nextFloor.signatureBudget = BossSignatureBudgetRules.markSlotConsumed(budget, readySlot.slotIndex)
+				if sigPattern.patternCode == "P047" then
+					nextFloor.pendingP047WaveCount = nil
+				end
+				local cooldownSec = sigPattern.cooldownSec
+				if cooldownSec ~= nil and cooldownSec > 0 then
+					nextFloor.patternCooldownUntil[sigPattern.id] = now + cooldownSec
+				end
+				if sigPattern.patternCode == "P046" then
+					local clock = finiteCooldownClock(now)
+					local prevUntil = finiteCooldownClock(nextFloor.reflectCooldownUntil)
+					nextFloor.reflectCooldownUntil =
+						math.max(prevUntil, clock + BossGimmickRules.P046_POST_REFLECT_COOLDOWN_SEC)
+				end
+				nextFloor.bossCastSeq += 1
+				table.insert(
+					events,
+					withPatternFeel({
+						floor = floorNumber,
+						kind = "PatternStarted",
+						castId = nextFloor.bossCastSeq,
+						stageId = 1,
+						resetSeq = nextFloor.bossResetSeq,
+						patternCode = sigPattern.patternCode,
+						targetUserId = chosenTarget,
+						mainTargetUserId = mainTargetId,
+						patternTargetUserId = chosenTarget,
+						p047WaveCount = readySlot.waveCount,
+					}, sigPattern)
+				)
+				return
+			end
+		end
+
+		-- Legacy fallback for synthetic test monsters with P047 outside the 100..115 schedule table.
+		if nextFloor.pendingP047WaveCount ~= nil and #BossSignatureBudgetRules.getSchedule(bossMonsterId) == 0 then
 			local p047 = findPatternByCode(patterns, "P047")
 			if p047 ~= nil then
 				local waves = nextFloor.pendingP047WaveCount
@@ -1531,18 +1672,58 @@ function DungeonRuntimeDomain.stepFloor(
 			nextFloor.aggro = nextAggro
 			nextFloor.threatByUserId = nextAggro.threatByUserId
 			local chosenTarget = patternTargetId or mainTargetId
-			boss = BossCombatFSM.startPattern(boss, pattern)
+			local p065Variant: ("LeftSwipe" | "RightSwipe" | "FlankCheck")? = nil
+			local basicAttackVariant: BossMultiStageRules.BasicAttackVariant? = nil
+			local activePattern = pattern
+			if pattern.patternCode == "BasicAttack" then
+				local swingIdx = nextFloor.neutralSwingIndex or 0
+				nextFloor.neutralSwingIndex = swingIdx + 1
+				basicAttackVariant = BossMultiStageRules.pickBasicAttackVariant(swingIdx)
+				local timing = BossMultiStageRules.getBasicAttackTiming(
+					basicAttackVariant :: BossMultiStageRules.BasicAttackVariant
+				)
+				local tunedPattern = table.clone(pattern)
+				tunedPattern.telegraphSec = timing.telegraphSec
+				tunedPattern.hitStartSec = timing.hitStartSec
+				tunedPattern.hitEndSec = timing.hitEndSec
+				tunedPattern.recoveryEndSec = timing.recoveryEndSec
+				tunedPattern.moveDist = timing.moveDist
+				tunedPattern.moveStartSec = timing.moveStartSec
+				tunedPattern.moveEndSec = timing.moveEndSec
+				tunedPattern.trackStopSec = timing.trackStopSec
+				activePattern = tunedPattern
+				nextFloor.pendingPostAttackDelaySec = timing.postAttackDelaySec
+			elseif pattern.patternCode == "P065" then
+				nextFloor.pendingPostAttackDelaySec = nil
+				local idx = (nextFloor.neutralSwingIndex or 0) % 3
+				nextFloor.neutralSwingIndex = (nextFloor.neutralSwingIndex or 0) + 1
+				if idx == 0 then
+					p065Variant = "LeftSwipe"
+				elseif idx == 1 then
+					p065Variant = "RightSwipe"
+				else
+					p065Variant = "FlankCheck"
+				end
+			else
+				nextFloor.pendingPostAttackDelaySec = nil
+			end
+			boss = BossCombatFSM.startPattern(boss, activePattern)
 			nextFloor.bossPatternTargetUserId = chosenTarget
 			nextFloor.bossTargetUserId = chosenTarget
-			nextFloor.lastPatternCode = pattern.patternCode
-			if pattern.patternCode ~= "P065" and pattern.patternCode ~= "ClawSwipe" then
-				nextFloor.lastMajorPatternCode = pattern.patternCode
+			nextFloor.lastPatternCode = activePattern.patternCode
+			nextFloor.signatureBudget = BossSignatureBudgetRules.markNeutralExchangeStarted(nextFloor.signatureBudget)
+			if
+				activePattern.patternCode ~= "BasicAttack"
+				and activePattern.patternCode ~= "P065"
+				and activePattern.patternCode ~= "ClawSwipe"
+			then
+				nextFloor.lastMajorPatternCode = activePattern.patternCode
 			end
-			local cooldownSec = pattern.cooldownSec
+			local cooldownSec = activePattern.cooldownSec
 			if cooldownSec ~= nil and cooldownSec > 0 then
-				nextFloor.patternCooldownUntil[pattern.id] = now + cooldownSec
+				nextFloor.patternCooldownUntil[activePattern.id] = now + cooldownSec
 			end
-			if pattern.patternCode == "P046" then
+			if activePattern.patternCode == "P046" then
 				local clock = finiteCooldownClock(now)
 				local prevUntil = finiteCooldownClock(nextFloor.reflectCooldownUntil)
 				nextFloor.reflectCooldownUntil =
@@ -1557,11 +1738,13 @@ function DungeonRuntimeDomain.stepFloor(
 					castId = nextFloor.bossCastSeq,
 					stageId = 1,
 					resetSeq = nextFloor.bossResetSeq,
-					patternCode = pattern.patternCode,
+					patternCode = activePattern.patternCode,
 					targetUserId = chosenTarget,
 					mainTargetUserId = mainTargetId,
 					patternTargetUserId = chosenTarget,
-				}, pattern)
+					p065Variant = p065Variant,
+					basicAttackVariant = basicAttackVariant,
+				}, activePattern)
 			)
 		elseif allowEnterApproach and BossCombatFSM.shouldEnterApproach(distToMain) then
 			boss = BossCombatFSM.startApproach(boss)
@@ -1585,9 +1768,16 @@ function DungeonRuntimeDomain.stepFloor(
 		else
 			local hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1
 			local distToMain = distanceOfAggro(aggroCandidates, mainTargetId)
-			local hasQueuedP047 = nextFloor.pendingP047WaveCount ~= nil and findPatternByCode(patterns, "P047") ~= nil
+			local readySignature = BossSignatureBudgetRules.peekReadySlot(nextFloor.signatureBudget, hpRatio)
+			local readySigPattern = if readySignature ~= nil
+				then findPatternByCode(patterns, readySignature.patternCode)
+				else nil
+			local hasQueuedSignature = readySigPattern ~= nil and validatePatternCandidate(readySigPattern)
+			local hasLegacyP047 = nextFloor.pendingP047WaveCount ~= nil
+				and #BossSignatureBudgetRules.getSchedule(bossMonsterId) == 0
+				and findPatternByCode(patterns, "P047") ~= nil
 			local midReady = BossCombatFSM.hasEligiblePattern(patterns, distToMain, buildSelectContext(hpRatio, true))
-			if hasQueuedP047 or BossCombatFSM.shouldExitApproach(distToMain, midReady) then
+			if hasQueuedSignature or hasLegacyP047 or BossCombatFSM.shouldExitApproach(distToMain, midReady) then
 				boss = BossCombatFSM.stopApproach(boss)
 				table.insert(events, {
 					floor = floorNumber,
@@ -1660,6 +1850,14 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 	end
 
+	local wasPatternActive = activePattern ~= nil
+	if wasPatternActive and stepped.phase == "Idle" then
+		local extraDelay = nextFloor.pendingPostAttackDelaySec or 0
+		nextFloor.pendingPostAttackDelaySec = nil
+		nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC + extraDelay
+	elseif stepped.phase ~= "Telegraph" and stepped.phase ~= "Active" and stepped.phase ~= "Recovery" then
+		nextFloor.pendingPostAttackDelaySec = nil
+	end
 	boss = stepped
 	if approachTimedOut then
 		-- Immediately re-evaluate patterns (e.g., long-range P002/P015) after 3.0s Approach timeout,

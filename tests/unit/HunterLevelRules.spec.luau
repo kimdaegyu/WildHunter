@@ -186,4 +186,23 @@ return function(t: any)
 		assert.equal(#HunterLevelRules.collectReachedMilestones(98, 99), 1)
 		assert.equal(HunterLevelRules.collectReachedMilestones(98, 99)[1], 99)
 	end)
+
+	t.test("computes positive base stat deltas across single and multi-level gains", function()
+		local levels = {
+			[1] = row(1, 606, 200, 15, 1),
+			[2] = row(2, 609, 245, 21, 1),
+			[5] = row(5, 1750, 380, 39, 1),
+		}
+		local hp1, dmg1 = HunterLevelRules.getBaseStatDelta(1, 2, levels)
+		assert.equal(hp1, 45)
+		assert.equal(dmg1, 6)
+
+		local hp4, dmg4 = HunterLevelRules.getBaseStatDelta(1, 5, levels)
+		assert.equal(hp4, 180)
+		assert.equal(dmg4, 24)
+
+		local hpSame, dmgSame = HunterLevelRules.getBaseStatDelta(2, 2, levels)
+		assert.equal(hpSame, 0)
+		assert.equal(dmgSame, 0)
+	end)
 end

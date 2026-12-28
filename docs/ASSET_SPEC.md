@@ -85,6 +85,13 @@ Replaces legacy "patterned eggs" across both Stage-1 whitebox and Stage-2 Tripo 
 
 ## 2. NoCapMoCap Animations (`assets/nocapmocap/` -> Roblox Animation Assets)
 
+### Entity Rig & Retarget Compatibility Matrix (CRITICAL)
+| Entity Type | Runtime Rig Architecture | Animation Format & Retarget Requirement |
+|---|---|---|
+| **Player Character** | Standard **R15** (`Humanoid` + `Animator`) | Standard R15 `KeyframeSequence` / `AnimationId` plays directly. |
+| **Field Normal Mobs (`Normal1..3`)** | Humanoid-less **R15** (`15 Motor6D MeshParts` + `AnimationController(Animator)`) | Standard R15 `KeyframeSequence` / `AnimationId` plays directly. |
+| **Dungeon Bosses (`Tutorial`, `Stage1..15/Boss`)** | **Skinned `MeshPart` + `Bone` (`mixamorig:*`) + `HumanoidRigDescription` + `AnimationController(Animator)`** (NO `Motor6D` R15 limbs) | **MUST publish with `AnimationRigData` (`HasARD = true`, e.g. `Boss_Gym_Intro_Flex`)** for native Roblox retargeting on **Live servers & Studio**. Publishing plain R15 `KeyframeSequence` without `AnimationRigData` (`HasARD = false`) causes **0 bone matches (frozen boss)** unless the `KeyframeSequence` is also placed in `ReplicatedStorage.LocalMonsterKFS` (Studio-only fallback via `AnimationDriver.resolveRetargetedAnimation`). Always test boss clips on an actual `HumanoidRigDescription` skinned boss rig, not an R15 dummy. |
+
 ### Naming Convention
 `<EntityType>_<EntityId>_<Action>_<Variant>`
 Examples:

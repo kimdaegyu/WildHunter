@@ -1360,7 +1360,36 @@ local function showLootLines(origin: Vector3, lines: { LootLine }, life: number)
 	end
 end
 
+local fieldBatch: { origin: Vector3, deadline: number, gold: number, exp: number }? = nil
+
+local function flushFieldRewards(now: number)
+	local batch = fieldBatch
+	if not batch or now < batch.deadline then
+		return
+	end
+	fieldBatch = nil
+	local lines: { LootLine } = {}
+	if batch.exp > 0 then
+		table.insert(lines, {
+			text = Localization.getText(LocalizationKeys.Loot_ExpGain, player, { amount = batch.exp }),
+			color = GOLD_COLOR,
+		})
+	end
+	if batch.gold > 0 then
+		table.insert(lines, {
+			text = Localization.getText(
+				LocalizationKeys.Loot_GoldGain,
+				player,
+				{ amount = BigNumberRules.format(batch.gold) }
+			),
+			color = GOLD_COLOR,
+		})
+	end
+	showLootLines(batch.origin, lines, LOOT_LIFE)
+end
+
 local function updateLoot(now: number)
+	flushFieldRewards(now)
 	for _, popup in lootPopups do
 		if popup.active then
 			local life = if popup.life > 0 then popup.life else LOOT_LIFE
@@ -1652,7 +1681,8 @@ local function onLoot(payload: unknown)
 	appendEggs(lines, body.penFullEggIds, LocalizationKeys.Loot_EggPenFull, AMBER_COLOR)
 	appendCounted(lines, body.items, CYAN_COLOR)
 	local exp = readFinite(body.hunterExp)
-	if exp ~= nil and exp > 0 then
+	local isBossKill = body.isBossKill == true
+	if isBossKill and exp ~= nil and exp > 0 then
 		table.insert(lines, {
 			text = Localization.getText(LocalizationKeys.Loot_ExpGain, player, { amount = exp }),
 			color = GOLD_COLOR,
@@ -1669,7 +1699,21 @@ local function onLoot(payload: unknown)
 		end
 	end
 	local gold = readFinite(body.gold)
-	if gold ~= nil and gold > 0 then
+	if not isBossKill and ((gold or 0) > 0 or (exp or 0) > 0) then
+		local now = os.clock()
+		flushFieldRewards(now)
+		-- Anchor above the first drop. A fixed deadline keeps continuous kills responsive.
+		local batch = fieldBatch
+			or {
+				origin = Vector3.new(x, y + 3 + #lines * 1.45, z),
+				deadline = now + 0.25,
+				gold = 0,
+				exp = 0,
+			}
+		batch.gold += math.max(0, gold or 0)
+		batch.exp += math.max(0, exp or 0)
+		fieldBatch = batch
+	elseif isBossKill and gold ~= nil and gold > 0 then
 		table.insert(lines, {
 			text = Localization.getText(LocalizationKeys.Loot_GoldGain, player, {
 				amount = BigNumberRules.format(gold),
@@ -1677,7 +1721,6 @@ local function onLoot(payload: unknown)
 			color = GOLD_COLOR,
 		})
 	end
-	local isBossKill = body.isBossKill == true
 	if ClientSettingsStore.get().reducedVfx then
 		local cap = math.max(if isBossKill then 4 else 1, SettingsRules.effectiveVfxCount(#lines, true))
 		while #lines > cap do
@@ -1719,6 +1762,7 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	fieldBatch = nil
 	local stop = stopLocale
 	stopLocale = nil
 	if stop ~= nil then
@@ -1767,6 +1811,9 @@ local projectileRemote = projectileInstance :: RemoteEvent
 track(motionRemote.OnClientEvent:Connect(onMotion))
 track(syncRemote.OnClientEvent:Connect(onDungeonSync))
 track(lootRemote.OnClientEvent:Connect(onLoot))
+track(player:GetAttributeChangedSignal("ActiveDungeonFloor"):Connect(function()
+	fieldBatch = nil
+end))
 track(projectileRemote.OnClientEvent:Connect(onProjectile))
 track(RunService.RenderStepped:Connect(renderMobs))
 script.Destroying:Connect(cleanup)

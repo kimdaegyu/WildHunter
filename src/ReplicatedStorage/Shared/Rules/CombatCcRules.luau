@@ -35,6 +35,7 @@ export type ImpactInput = {
 	targetHasIFrame: boolean?,
 	targetHasSuperArmor: boolean?,
 	targetSuperArmorDmgMult: number?,
+	damageOnly: boolean?,
 }
 
 export type ImpactOutcome = {
@@ -207,6 +208,10 @@ function CombatCcRules.applyImpact(state: CcState, input: ImpactInput): ImpactOu
 	if input.targetHasSuperArmor == true then
 		local mult = math.clamp(finiteOr(input.targetSuperArmorDmgMult, 1), 0, 1)
 		return outcome(copyState(state), rawDamage * mult, false, true, false, { "SuperArmorTanked" })
+	end
+
+	if input.damageOnly == true then
+		return outcome(copyState(state), rawDamage, false, false, false, { "DamageOnlyTick" })
 	end
 
 	local nextState = copyState(state)

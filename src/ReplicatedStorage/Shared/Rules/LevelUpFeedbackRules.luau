@@ -1,10 +1,12 @@
 --!strict
--- Pure Hunter Level-Up presentation planner, Boss-combat deferral queue, and rapid banner coalescer.
+-- Pure Hunter Level-Up presentation planner and rapid banner coalescer.
+-- Non-blocking toast design: never shows a Confirm-gated modal that interrupts combat flow.
 -- 100% pure Luau (zero Roblox engine globals).
 
 local LevelUpFeedbackRules = {}
 
-LevelUpFeedbackRules.BANNER_DURATION_SEC = 1.8
+LevelUpFeedbackRules.BANNER_DURATION_SEC = 2.4
+LevelUpFeedbackRules.MILESTONE_BANNER_DURATION_SEC = 3.4
 
 export type LevelUpEventPayload = {
 	oldLevel: number,
@@ -13,6 +15,8 @@ export type LevelUpEventPayload = {
 	milestones: { number },
 	newlyUnlockedSlot: string?,
 	inBossCombat: boolean,
+	baseHpDelta: number?,
+	baseDamageDelta: number?,
 }
 
 export type PopupHighlight = {
@@ -24,7 +28,12 @@ export type FeedbackAction = {
 	bannerTitleKey: string,
 	oldLevel: number,
 	newLevel: number,
+	baseHpDelta: number,
+	baseDamageDelta: number,
+	skillPointsGained: number,
 	soundCue: "LevelUp" | "LevelUpMilestone",
+	bannerDurationSec: number,
+	requiresConfirm: boolean,
 	showMilestonePopupNow: boolean,
 	deferMilestonePopup: boolean,
 	popupHighlights: { PopupHighlight },
@@ -53,6 +62,13 @@ local function nonNegInt(value: any): number
 	return math.floor(value)
 end
 
+local function nonNegNumber(value: any): number
+	if not isFinite(value) or value <= 0 then
+		return 0
+	end
+	return value
+end
+
 local function cleanSlot(value: any): string?
 	if type(value) ~= "string" then
 		return nil
@@ -75,15 +91,8 @@ local function cloneHighlights(list: { PopupHighlight }): { PopupHighlight }
 	return copy
 end
 
-local function buildHighlights(
-	skillPointsGained: number,
-	milestones: { number },
-	newlyUnlockedSlot: string?
-): { PopupHighlight }
+local function buildHighlights(milestones: { number }, newlyUnlockedSlot: string?): { PopupHighlight }
 	local highlights: { PopupHighlight } = {}
-	if skillPointsGained > 0 then
-		table.insert(highlights, { kind = "SkillPoints", value = skillPointsGained })
-	end
 	local seenMilestones: { [number]: boolean } = {}
 	if type(milestones) == "table" then
 		for _, raw in ipairs(milestones) do
@@ -114,17 +123,24 @@ function LevelUpFeedbackRules.planFeedback(payload: LevelUpEventPayload): Feedba
 	local oldLevel = wholeLevel(payload.oldLevel, 1)
 	local newLevel = math.max(oldLevel, wholeLevel(payload.newLevel, oldLevel))
 	local spGained = nonNegInt(payload.skillPointsGained)
+	local hpDelta = nonNegNumber(payload.baseHpDelta)
+	local dmgDelta = nonNegNumber(payload.baseDamageDelta)
 	local slot = cleanSlot(payload.newlyUnlockedSlot)
 	local milestones = if type(payload.milestones) == "table" then payload.milestones else {}
-	local hasMilestone = #milestones > 0 or slot ~= nil
-	local inBossCombat = payload.inBossCombat == true
+	local highlights = buildHighlights(milestones, slot)
+	local hasMilestone = #highlights > 0
 
 	if not hasMilestone then
 		return {
 			bannerTitleKey = "LevelUp.Banner.Title",
 			oldLevel = oldLevel,
 			newLevel = newLevel,
+			baseHpDelta = hpDelta,
+			baseDamageDelta = dmgDelta,
+			skillPointsGained = spGained,
 			soundCue = "LevelUp",
+			bannerDurationSec = LevelUpFeedbackRules.BANNER_DURATION_SEC,
+			requiresConfirm = false,
 			showMilestonePopupNow = false,
 			deferMilestonePopup = false,
 			popupHighlights = {},
@@ -135,10 +151,15 @@ function LevelUpFeedbackRules.planFeedback(payload: LevelUpEventPayload): Feedba
 		bannerTitleKey = "LevelUp.Milestone.Title",
 		oldLevel = oldLevel,
 		newLevel = newLevel,
+		baseHpDelta = hpDelta,
+		baseDamageDelta = dmgDelta,
+		skillPointsGained = spGained,
 		soundCue = "LevelUpMilestone",
-		showMilestonePopupNow = not inBossCombat,
-		deferMilestonePopup = inBossCombat,
-		popupHighlights = buildHighlights(spGained, milestones, slot),
+		bannerDurationSec = LevelUpFeedbackRules.MILESTONE_BANNER_DURATION_SEC,
+		requiresConfirm = false,
+		showMilestonePopupNow = false,
+		deferMilestonePopup = false,
+		popupHighlights = highlights,
 	}
 end
 
@@ -148,46 +169,51 @@ function LevelUpFeedbackRules.mergePendingMilestone(existing: FeedbackAction?, i
 			bannerTitleKey = incoming.bannerTitleKey,
 			oldLevel = incoming.oldLevel,
 			newLevel = incoming.newLevel,
+			baseHpDelta = incoming.baseHpDelta,
+			baseDamageDelta = incoming.baseDamageDelta,
+			skillPointsGained = incoming.skillPointsGained,
 			soundCue = incoming.soundCue,
-			showMilestonePopupNow = incoming.showMilestonePopupNow,
-			deferMilestonePopup = incoming.deferMilestonePopup,
+			bannerDurationSec = incoming.bannerDurationSec,
+			requiresConfirm = false,
+			showMilestonePopupNow = false,
+			deferMilestonePopup = false,
 			popupHighlights = cloneHighlights(incoming.popupHighlights),
 		}
 	end
 
 	local mergedHighlights: { PopupHighlight } = {}
-	local totalSp = 0
 	local seenKeys: { [string]: boolean } = {}
 	local function absorb(list: { PopupHighlight })
 		for _, item in ipairs(list) do
-			if item.kind == "SkillPoints" and isFinite(item.value) then
-				totalSp += math.floor(item.value :: number)
-			else
-				local key = item.kind .. ":" .. tostring(item.value)
-				if not seenKeys[key] then
-					seenKeys[key] = true
-					table.insert(mergedHighlights, {
-						kind = item.kind,
-						value = item.value,
-					})
-				end
+			local key = item.kind .. ":" .. tostring(item.value)
+			if not seenKeys[key] then
+				seenKeys[key] = true
+				table.insert(mergedHighlights, {
+					kind = item.kind,
+					value = item.value,
+				})
 			end
 		end
 	end
 
 	absorb(existing.popupHighlights)
 	absorb(incoming.popupHighlights)
-	if totalSp > 0 then
-		table.insert(mergedHighlights, 1, { kind = "SkillPoints", value = totalSp })
-	end
+	local hasMilestone = #mergedHighlights > 0
 
 	return {
-		bannerTitleKey = "LevelUp.Milestone.Title",
+		bannerTitleKey = if hasMilestone then "LevelUp.Milestone.Title" else "LevelUp.Banner.Title",
 		oldLevel = math.min(existing.oldLevel, incoming.oldLevel),
 		newLevel = math.max(existing.newLevel, incoming.newLevel),
-		soundCue = "LevelUpMilestone",
-		showMilestonePopupNow = incoming.showMilestonePopupNow,
-		deferMilestonePopup = incoming.deferMilestonePopup,
+		baseHpDelta = existing.baseHpDelta + incoming.baseHpDelta,
+		baseDamageDelta = existing.baseDamageDelta + incoming.baseDamageDelta,
+		skillPointsGained = existing.skillPointsGained + incoming.skillPointsGained,
+		soundCue = if hasMilestone then "LevelUpMilestone" else "LevelUp",
+		bannerDurationSec = if hasMilestone
+			then LevelUpFeedbackRules.MILESTONE_BANNER_DURATION_SEC
+			else LevelUpFeedbackRules.BANNER_DURATION_SEC,
+		requiresConfirm = false,
+		showMilestonePopupNow = false,
+		deferMilestonePopup = false,
 		popupHighlights = mergedHighlights,
 	}
 end
@@ -195,11 +221,15 @@ end
 function LevelUpFeedbackRules.coalesceRapidBanner(
 	activeUntilSec: number,
 	nowSec: number,
-	newLevel: number
+	newLevel: number,
+	durationSec: number?
 ): CoalescedBanner
 	local now = if isFinite(nowSec) and nowSec >= 0 then nowSec else 0
 	local activeUntil = if isFinite(activeUntilSec) and activeUntilSec >= 0 then activeUntilSec else 0
-	local targetUntil = now + LevelUpFeedbackRules.BANNER_DURATION_SEC
+	local dur = if isFinite(durationSec) and (durationSec :: number) > 0
+		then durationSec :: number
+		else LevelUpFeedbackRules.BANNER_DURATION_SEC
+	local targetUntil = now + dur
 	return {
 		extendUntilSec = math.max(activeUntil, targetUntil),
 		displayLevel = wholeLevel(newLevel, 1),

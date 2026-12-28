@@ -82,7 +82,8 @@ local C = {
 	BOSS_SOFT_BODY_MAX_DY = 18,
 	BOSS_SOFT_BODY_BLEND_RATE = 24,
 	BOSS_FADE_REBUILD_SEC = 1,
-	DRAWN_RUN_ANIM_SPEED = 1.2,
+	DRAWN_RUN_ANIM_SPEED = 1.05,
+	BASE_WALK_SPEED = require(ReplicatedStorage.Shared.Rules.EquipmentAffixRules).BASE_WALK_SPEED,
 	HUD = ResponsiveUiRules.COMBAT_HUD,
 	-- Stored on C so this LocalScript does not spend another local register.
 	EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules),
@@ -1053,6 +1054,18 @@ local function resolveAnimation(clipName: string): Animation?
 	if clipName == "" then
 		return nil
 	end
+	local folder = ReplicatedStorage:FindFirstChild("Animations")
+	if folder ~= nil then
+		local found = folder:FindFirstChild(clipName, true)
+		if
+			found ~= nil
+			and found:IsA("Animation")
+			and found.AnimationId ~= ""
+			and found.AnimationId ~= "rbxassetid://0"
+		then
+			return found
+		end
+	end
 	if RunService:IsStudio() then
 		local cachedLocal = animationCache["__localKFS:" .. clipName]
 		if cachedLocal ~= nil then
@@ -1065,18 +1078,6 @@ local function resolveAnimation(clipName: string): Animation?
 		local monster = animationFromLocalKfs("LocalMonsterKFS", clipName)
 		if monster ~= nil then
 			return monster
-		end
-	end
-	local folder = ReplicatedStorage:FindFirstChild("Animations")
-	if folder ~= nil then
-		local found = folder:FindFirstChild(clipName, true)
-		if
-			found ~= nil
-			and found:IsA("Animation")
-			and found.AnimationId ~= ""
-			and found.AnimationId ~= "rbxassetid://0"
-		then
-			return found
 		end
 	end
 	local assetId: string? = nil
@@ -2226,7 +2227,7 @@ local function applyMovement(humanoid: Humanoid?, root: BasePart?, stepped: Comb
 			player:GetAttribute("ShrineBuffActive")
 		)
 		local chillMult = if player:GetAttribute("BossChillDebuff") == true then 0.30 else 1
-		humanoid.WalkSpeed = 16 * (moveMult + nonCombatBonus + hasteBonus + shrineMoveBonus) * chillMult
+		humanoid.WalkSpeed = C.BASE_WALK_SPEED * (moveMult + nonCombatBonus + hasteBonus + shrineMoveBonus) * chillMult
 		humanoid.AutoRotate = true
 		return
 	end
@@ -3827,6 +3828,30 @@ local function onCcEvent(payload: unknown)
 	if body.evaded == true then
 		Present.popupAbovePlayer(Localization.getText(LocalizationKeys.Combat_Evaded_Popup), C.CYAN_COLOR)
 		SoundManager.playCue("Evade")
+		return
+	end
+	if body.damageOnly == true then
+		-- Boss basic attacks show lightweight hit VFX/SFX, subtle shake/hitstop, and damage popup without interrupting attacks or applying knockback.
+		-- Ground DoT / residual ticks stay silent and non-disruptive.
+		if body.playHitVfx == true then
+			local basicPreset = if type(body.cameraShakePreset) == "string" then body.cameraShakePreset else "None"
+			if basicPreset ~= "None" then
+				CameraShakeDriver.triggerPreset(basicPreset)
+			end
+			local basicHitstop = CombatFeelRules.getHitstopForSeconds(readFinite(body.hitstopSec), settings.reducedVfx)
+			if basicHitstop.durationSec > 0 then
+				applyHitstop(basicHitstop)
+			end
+			SoundManager.playCue("PlayerDamaged")
+			local _, hitRoot = currentBody()
+			if hitRoot ~= nil then
+				VfxManager.playAt("VFX_Player_Hit", hitRoot.CFrame)
+			end
+			local dmg = readFinite(body.appliedDamage)
+			if dmg ~= nil and dmg > 0 then
+				Present.popupAbovePlayer("-" .. tostring(math.max(1, math.floor(dmg + 0.5))), C.CRIMSON_COLOR)
+			end
+		end
 		return
 	end
 	local preset = if type(body.cameraShakePreset) == "string" then body.cameraShakePreset else "Medium"

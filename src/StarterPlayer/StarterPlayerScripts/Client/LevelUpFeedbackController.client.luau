@@ -1,26 +1,29 @@
 --!strict
--- High-impact Hunter Level-Up presentation:
--- 1) Non-blocking fullscreen golden edge vignette flash (Active = false; ReducedVfx-aware)
+-- High-impact, strictly non-blocking Hunter Level-Up presentation:
+-- 1) Fullscreen golden edge vignette flash (Active = false; ReducedVfx-aware)
 -- 2) 3D golden light-pillar + rising sparkles attached to HumanoidRootPart (explicitly cleaned up)
--- 3) Top-center animated banner with rapid multi-level coalescing (1.8s)
--- 4) Celebration popup for milestones (Lv.5/10/15/30/50/75/99) and new equipment slot unlocks,
---    safely deferred during Boss combat until Boss combat ends or return to 1F Lobby.
+-- 3) Top-center auto-dismiss toast banner (Active = false; zero Confirm button / zero combat interruption):
+--    - Shows level progression (Lv.X -> Lv.Y)
+--    - Shows increased base stats (ATK +N, HP +N) and gained Skill Points (SP +N) with HUD icons
+--    - Shows unlocked Skills / Equipment Slots / Skill Hubs as compact icon badges
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
 
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
+local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local HunterLevelRules = require(ReplicatedStorage.Shared.Rules.HunterLevelRules)
 local LevelUpFeedbackRules = require(ReplicatedStorage.Shared.Rules.LevelUpFeedbackRules)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 local UITheme = require(script.Parent.UI.UITheme)
-local PopButton = require(script.Parent.UI.Components.PopButton)
 
 local player = Players.LocalPlayer
 if player == nil then
@@ -41,27 +44,37 @@ if levelUpInstance == nil or not levelUpInstance:IsA("RemoteEvent") then
 	return
 end
 local levelUpRemote = levelUpInstance
-local dungeonSyncInstance = remotes:FindFirstChild(RemoteNames.DungeonStateSync)
-	or remotes:WaitForChild(RemoteNames.DungeonStateSync, 5)
-local dungeonSyncRemote: RemoteEvent? = if dungeonSyncInstance ~= nil and dungeonSyncInstance:IsA("RemoteEvent")
-	then dungeonSyncInstance
-	else nil
 
-local SLOT_KEYS: { [string]: string } = {
-	Head = LocalizationKeys.Slot_Head,
-	Torso = LocalizationKeys.Slot_Torso,
-	Shoulder = LocalizationKeys.Slot_Shoulder,
-	Hands = LocalizationKeys.Slot_Hands,
-	Bracers = LocalizationKeys.Slot_Bracers,
-	Belt = LocalizationKeys.Slot_Belt,
-	Legs = LocalizationKeys.Slot_Legs,
-	Feet = LocalizationKeys.Slot_Feet,
-	Necklace = LocalizationKeys.Slot_Necklace,
-	Earring = LocalizationKeys.Slot_Earring,
-	RingL = LocalizationKeys.Slot_RingL,
-	RingR = LocalizationKeys.Slot_RingR,
-	Charm = LocalizationKeys.Slot_Charm,
-}
+local function loadHunterLevels(): { [number]: HunterLevelRules.HunterLevelConfig }
+	local byLevel: { [number]: HunterLevelRules.HunterLevelConfig } = {}
+	local ok, rows = pcall(function()
+		return TableData.rows("HunterLevelDataSheet")
+	end)
+	if not ok or type(rows) ~= "table" then
+		return byLevel
+	end
+	for _, row in rows do
+		if type(row) == "table" then
+			local level = tonumber(row.Level)
+			local requiredExp = tonumber(row.RequiredExp)
+			local baseHP = tonumber(row.BaseHP)
+			local baseDamage = tonumber(row.BaseDamage)
+			local sp = tonumber(row.SkillPointsReward)
+			if level ~= nil and requiredExp ~= nil and baseHP ~= nil and baseDamage ~= nil and sp ~= nil then
+				byLevel[math.floor(level)] = {
+					level = math.floor(level),
+					requiredExp = requiredExp,
+					baseHP = baseHP,
+					baseDamage = baseDamage,
+					skillPointsReward = sp,
+				}
+			end
+		end
+	end
+	return byLevel
+end
+
+local hunterLevelsById = loadHunterLevels()
 
 local COLOR = {
 	gold = UITheme.color(UIThemeTokens.COLORS.AccentGold),
@@ -84,12 +97,9 @@ local root = canvas.root
 local connections: { RBXScriptConnection } = {}
 local activeTweens: { Tween } = {}
 local activeVfxInstances: { Instance } = {}
-local inBossCombat = false
 local bannerActiveUntil = 0
-local bannerStartLevel = 1
 local bannerToken = 0
-local pendingMilestone: LevelUpFeedbackRules.FeedbackAction? = nil
-local activePopupAction: LevelUpFeedbackRules.FeedbackAction? = nil
+local activeBannerAction: LevelUpFeedbackRules.FeedbackAction? = nil
 local cleaned = false
 
 local function track(conn: RBXScriptConnection)
@@ -124,6 +134,13 @@ local function clearVfxInstances()
 		end
 	end
 	table.clear(activeVfxInstances)
+end
+
+local function formatDelta(value: number): string
+	if value >= 1000 then
+		return BigNumberRules.format(value)
+	end
+	return tostring(math.floor(value + 0.5))
 end
 
 -- 1. Non-blocking fullscreen golden edge vignette flash (Active = false so combat input NEVER blocks)
@@ -164,12 +181,19 @@ makeEdge("BottomEdge", UDim2.fromScale(0, 0.78), UDim2.new(1, 0, 0.22, 0), 270)
 makeEdge("LeftEdge", UDim2.fromScale(0, 0), UDim2.new(0.14, 0, 1, 0), 0)
 makeEdge("RightEdge", UDim2.fromScale(0.86, 0), UDim2.new(0.14, 0, 1, 0), 180)
 
--- 2. Non-blocking Top-Center Animated Banner + sunburst rays
+-- 2. Non-blocking Top-Center Auto-Dismiss Toast Banner (level + base stat deltas + unlock icons)
+local BANNER_WIDTH = 560
+local HEADER_HEIGHT = 82
+local STAT_ROW_HEIGHT = 40
+local ICON_ROW_HEIGHT = 80
+local ROW_GAP = 8
+local BOTTOM_PAD = 12
+
 local bannerHost = Instance.new("Frame")
 bannerHost.Name = "LevelUpBanner"
 bannerHost.AnchorPoint = Vector2.new(0.5, 0)
-bannerHost.Position = UDim2.new(0.5, 0, 0, 88)
-bannerHost.Size = UDim2.fromOffset(560, 96)
+bannerHost.Position = UDim2.new(0.5, 0, 0, 74)
+bannerHost.Size = UDim2.fromOffset(BANNER_WIDTH, HEADER_HEIGHT + BOTTOM_PAD)
 bannerHost.BackgroundTransparency = 1
 bannerHost.BorderSizePixel = 0
 bannerHost.Active = false
@@ -181,226 +205,343 @@ local sunburst = Instance.new("Frame")
 sunburst.Name = "Sunburst"
 sunburst.AnchorPoint = Vector2.new(0.5, 0.5)
 sunburst.Position = UDim2.fromScale(0.5, 0.5)
-sunburst.Size = UDim2.fromOffset(640, 132)
+sunburst.Size = UDim2.new(1, 56, 1, 28)
 sunburst.BackgroundColor3 = COLOR.gold
-sunburst.BackgroundTransparency = 0.78
+sunburst.BackgroundTransparency = 0.80
 sunburst.BorderSizePixel = 0
 sunburst.Active = false
 sunburst.ZIndex = 19
-UITheme.applyCorner(sunburst, 32)
+UITheme.applyCorner(sunburst, 28)
 sunburst.Parent = bannerHost
 
-local bannerCard = Instance.new("Frame")
-bannerCard.Name = "Card"
+local bannerCard = UITheme.createPanel("Modal", "Card", bannerHost)
 bannerCard.Size = UDim2.fromScale(1, 1)
-bannerCard.BorderSizePixel = 0
 bannerCard.Active = false
 bannerCard.ZIndex = 21
+
+local headerRibbon = Instance.new("Frame")
+headerRibbon.Name = "HeaderRibbon"
+headerRibbon.Position = UDim2.fromOffset(10, 10)
+headerRibbon.Size = UDim2.new(1, -20, 0, 42)
+headerRibbon.BorderSizePixel = 0
+headerRibbon.Active = false
+headerRibbon.ZIndex = 22
 local rewardGrad = UIThemeTokens.BUTTONS.Reward
-UITheme.applyVerticalGradient(bannerCard, rewardGrad.top, rewardGrad.mid, rewardGrad.bottom)
-UITheme.applyCorner(bannerCard, UIThemeTokens.CORNERS.panel)
-UITheme.applyStroke(bannerCard, COLOR.stroke, UIThemeTokens.STROKES.outer, 0)
-bannerCard.Parent = bannerHost
+UITheme.applyVerticalGradient(headerRibbon, rewardGrad.top, rewardGrad.mid, rewardGrad.bottom)
+UITheme.applyCorner(headerRibbon, 12)
+UITheme.applyStroke(headerRibbon, COLOR.stroke, 2.5, 0)
+headerRibbon.Parent = bannerCard
 
 local bannerTitle = Instance.new("TextLabel")
 bannerTitle.Name = "Title"
 bannerTitle.BackgroundTransparency = 1
-bannerTitle.Position = UDim2.fromOffset(16, 6)
-bannerTitle.Size = UDim2.new(1, -32, 0, 44)
+bannerTitle.Position = UDim2.fromOffset(14, 0)
+bannerTitle.Size = UDim2.new(0.58, -14, 1, 0)
 bannerTitle.Font = Enum.Font.GothamBlack
 bannerTitle.TextColor3 = COLOR.text
+bannerTitle.TextXAlignment = Enum.TextXAlignment.Left
 bannerTitle.Text = ""
 bannerTitle.AutoLocalize = false
 bannerTitle.Active = false
-bannerTitle.ZIndex = 22
-ResponsiveCanvas.fitText(bannerTitle, 38, 20)
+bannerTitle.ZIndex = 23
+ResponsiveCanvas.fitText(bannerTitle, 28, 16)
 UITheme.applyStroke(bannerTitle, COLOR.stroke, UIThemeTokens.STROKES.text, 0)
-bannerTitle.Parent = bannerCard
+bannerTitle.Parent = headerRibbon
 
 local bannerBody = Instance.new("TextLabel")
 bannerBody.Name = "Body"
 bannerBody.BackgroundTransparency = 1
-bannerBody.Position = UDim2.fromOffset(16, 50)
-bannerBody.Size = UDim2.new(1, -32, 0, 36)
-bannerBody.Font = Enum.Font.GothamBold
+bannerBody.Position = UDim2.new(0.58, 0, 0, 0)
+bannerBody.Size = UDim2.new(0.42, -14, 1, 0)
+bannerBody.Font = Enum.Font.GothamBlack
 bannerBody.TextColor3 = COLOR.text
+bannerBody.TextXAlignment = Enum.TextXAlignment.Right
 bannerBody.Text = ""
 bannerBody.AutoLocalize = false
 bannerBody.Active = false
-bannerBody.ZIndex = 22
-ResponsiveCanvas.fitText(bannerBody, 28, 18)
+bannerBody.ZIndex = 23
+ResponsiveCanvas.fitText(bannerBody, 24, 15)
 UITheme.applyStroke(bannerBody, COLOR.stroke, UIThemeTokens.STROKES.text, 0)
-bannerBody.Parent = bannerCard
+bannerBody.Parent = headerRibbon
 
--- 3. Milestone Celebration Popup (Deep Slate Action Pop card)
-local popupBackdrop = Instance.new("Frame")
-popupBackdrop.Name = "MilestonePopupBackdrop"
-popupBackdrop.Size = UDim2.fromScale(1, 1)
-popupBackdrop.BackgroundColor3 = Color3.new(0, 0, 0)
-popupBackdrop.BackgroundTransparency = 0.45
-popupBackdrop.BorderSizePixel = 0
-popupBackdrop.Active = true
-popupBackdrop.Visible = false
-popupBackdrop.ZIndex = 50
-popupBackdrop.Parent = root
+local statRow = Instance.new("Frame")
+statRow.Name = "StatRow"
+statRow.BackgroundTransparency = 1
+statRow.BorderSizePixel = 0
+statRow.Position = UDim2.fromOffset(12, 60)
+statRow.Size = UDim2.new(1, -24, 0, STAT_ROW_HEIGHT)
+statRow.Active = false
+statRow.Visible = false
+statRow.ZIndex = 22
+statRow.Parent = bannerCard
 
-local popupCard = UITheme.createPanel("Modal", "MilestoneCard", popupBackdrop)
-popupCard.AnchorPoint = Vector2.new(0.5, 0.5)
-popupCard.Position = UDim2.fromScale(0.5, 0.5)
-popupCard.Size = UDim2.fromOffset(620, 460)
-popupCard.Active = true
-popupCard.ZIndex = 51
+local statLayout = Instance.new("UIListLayout")
+statLayout.FillDirection = Enum.FillDirection.Horizontal
+statLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+statLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+statLayout.Padding = UDim.new(0, 10)
+statLayout.SortOrder = Enum.SortOrder.LayoutOrder
+statLayout.Parent = statRow
 
-local ribbon = Instance.new("Frame")
-ribbon.Name = "GoldenRibbon"
-ribbon.Position = UDim2.fromOffset(18, 16)
-ribbon.Size = UDim2.new(1, -36, 0, 62)
-ribbon.BorderSizePixel = 0
-ribbon.Active = false
-ribbon.ZIndex = 52
-UITheme.applyVerticalGradient(ribbon, rewardGrad.top, rewardGrad.mid, rewardGrad.bottom)
-UITheme.applyCorner(ribbon, 14)
-UITheme.applyStroke(ribbon, COLOR.stroke, 3, 0)
-ribbon.Parent = popupCard
+local iconRow = Instance.new("Frame")
+iconRow.Name = "UnlockIconRow"
+iconRow.BackgroundTransparency = 1
+iconRow.BorderSizePixel = 0
+iconRow.Position = UDim2.fromOffset(12, 108)
+iconRow.Size = UDim2.new(1, -24, 0, ICON_ROW_HEIGHT)
+iconRow.Active = false
+iconRow.Visible = false
+iconRow.ZIndex = 22
+iconRow.Parent = bannerCard
 
-local popupTitle = Instance.new("TextLabel")
-popupTitle.Name = "Title"
-popupTitle.BackgroundTransparency = 1
-popupTitle.Size = UDim2.fromScale(1, 1)
-popupTitle.Font = Enum.Font.GothamBlack
-popupTitle.TextColor3 = COLOR.text
-popupTitle.Text = ""
-popupTitle.AutoLocalize = false
-popupTitle.Active = false
-popupTitle.ZIndex = 53
-ResponsiveCanvas.fitText(popupTitle, 36, 20)
-UITheme.applyStroke(popupTitle, COLOR.stroke, UIThemeTokens.STROKES.text, 0)
-popupTitle.Parent = ribbon
+local iconLayout = Instance.new("UIListLayout")
+iconLayout.FillDirection = Enum.FillDirection.Horizontal
+iconLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+iconLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+iconLayout.Padding = UDim.new(0, 14)
+iconLayout.SortOrder = Enum.SortOrder.LayoutOrder
+iconLayout.Parent = iconRow
 
-local crest = Instance.new("TextLabel")
-crest.Name = "LevelCrest"
-crest.BackgroundTransparency = 1
-crest.Position = UDim2.fromOffset(24, 92)
-crest.Size = UDim2.new(1, -48, 0, 68)
-crest.Font = Enum.Font.GothamBlack
-crest.TextColor3 = COLOR.gold
-crest.Text = ""
-crest.AutoLocalize = false
-crest.Active = false
-crest.ZIndex = 52
-ResponsiveCanvas.fitText(crest, 48, 24)
-UITheme.applyStroke(crest, COLOR.stroke, UIThemeTokens.STROKES.text, 0)
-crest.Parent = popupCard
-
-local pillsHost = Instance.new("ScrollingFrame")
-pillsHost.Name = "Highlights"
-pillsHost.BackgroundTransparency = 1
-pillsHost.BorderSizePixel = 0
-pillsHost.Position = UDim2.fromOffset(32, 168)
-pillsHost.Size = UDim2.new(1, -64, 0, 192)
-pillsHost.CanvasSize = UDim2.fromOffset(0, 0)
-pillsHost.AutomaticCanvasSize = Enum.AutomaticSize.Y
-pillsHost.ScrollBarThickness = 0
-pillsHost.ScrollBarImageTransparency = 1
-pillsHost.ScrollingDirection = Enum.ScrollingDirection.Y
-pillsHost.Active = false
-pillsHost.ZIndex = 52
-pillsHost.Parent = popupCard
-
-local pillsLayout = Instance.new("UIListLayout")
-pillsLayout.Padding = UDim.new(0, 10)
-pillsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-pillsLayout.SortOrder = Enum.SortOrder.LayoutOrder
-pillsLayout.Parent = pillsHost
-
-local function closePopup()
-	popupBackdrop.Visible = false
-	activePopupAction = nil
-end
-
-local confirmButton = PopButton.create({
-	name = "ConfirmMilestone",
-	parent = popupCard,
-	anchorPoint = Vector2.new(0.5, 1),
-	position = UDim2.new(0.5, 0, 1, -22),
-	size = UDim2.fromOffset(240, 58),
-	variant = "Primary",
-	maxTextSize = 26,
-	minTextSize = 16,
-	onActivated = function()
-		SoundManager.playCue("UiClick")
-		closePopup()
-	end,
-})
-confirmButton.button.AutoLocalize = false
-confirmButton.root.ZIndex = 53
-
-local function formatHighlight(item: LevelUpFeedbackRules.PopupHighlight): string
-	if item.kind == "SkillPoints" then
-		return Localization.getText(LocalizationKeys.LevelUp_Milestone_SkillPoints, player, {
-			points = tonumber(item.value) or 0,
-		})
-	elseif item.kind == "SkillUnlock" then
-		return Localization.getText(LocalizationKeys.LevelUp_Milestone_SkillUnlock, player, {
-			slot = tostring(item.value),
-		})
-	elseif item.kind == "HubUnlock" then
-		return Localization.getText(LocalizationKeys.LevelUp_Milestone_HubUnlock, player, {
-			level = tonumber(item.value) or 1,
-		})
-	elseif item.kind == "MaxLevel" then
-		return Localization.getText(LocalizationKeys.LevelUp_Milestone_MaxLevel, player)
-	elseif item.kind == "SlotUnlock" then
-		local slotKey = SLOT_KEYS[tostring(item.value)]
-		local slotName = if slotKey ~= nil then Localization.getText(slotKey, player) else tostring(item.value)
-		return Localization.getText(LocalizationKeys.LevelUp_Milestone_SlotUnlock, player, {
-			slot = slotName,
-		})
-	end
-	return tostring(item.value)
-end
-
-local function showMilestonePopup(action: LevelUpFeedbackRules.FeedbackAction)
-	activePopupAction = action
-	popupTitle.Text = Localization.getText(LocalizationKeys.LevelUp_Milestone_Title, player)
-	crest.Text = Localization.getText(LocalizationKeys.Hud_HunterLevel, player, { level = action.newLevel })
-	confirmButton:setText(Localization.getText(LocalizationKeys.LevelUp_Popup_Confirm, player))
-
-	for _, child in ipairs(pillsHost:GetChildren()) do
+local function clearChildren(container: Instance)
+	for _, child in ipairs(container:GetChildren()) do
 		if child:IsA("GuiObject") then
 			child:Destroy()
 		end
 	end
-	for index, highlight in ipairs(action.popupHighlights) do
-		local pill = Instance.new("Frame")
-		pill.Name = "Highlight_" .. tostring(index)
-		pill.LayoutOrder = index
-		pill.Size = UDim2.new(1, -12, 0, 48)
-		pill.BackgroundColor3 = COLOR.inset
-		pill.BorderSizePixel = 0
-		pill.Active = false
-		pill.ZIndex = 53
-		UITheme.applyCorner(pill, 12)
-		UITheme.applyStroke(pill, COLOR.gold, 2, 0)
+end
 
-		local label = Instance.new("TextLabel")
-		label.Name = "Label"
-		label.BackgroundTransparency = 1
-		label.Position = UDim2.fromOffset(14, 0)
-		label.Size = UDim2.new(1, -28, 1, 0)
-		label.Font = Enum.Font.GothamBold
-		label.TextColor3 = if highlight.kind == "SlotUnlock" then COLOR.emerald else COLOR.text
-		label.Text = formatHighlight(highlight)
-		label.AutoLocalize = false
-		label.Active = false
-		label.ZIndex = 54
-		ResponsiveCanvas.fitText(label, 24, 14)
-		label.Parent = pill
+local function makeStatChip(order: number, iconId: number, text: string, textColor: Color3)
+	local chip = Instance.new("Frame")
+	chip.Name = "StatChip_" .. tostring(order)
+	chip.LayoutOrder = order
+	chip.AutomaticSize = Enum.AutomaticSize.X
+	chip.Size = UDim2.fromOffset(0, 34)
+	chip.BackgroundColor3 = COLOR.inset
+	chip.BorderSizePixel = 0
+	chip.Active = false
+	chip.ZIndex = 23
+	UITheme.applyCorner(chip, 10)
+	UITheme.applyStroke(chip, COLOR.stroke, 2, 0)
 
-		pill.Parent = pillsHost
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 12)
+	pad.Parent = chip
+
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.Padding = UDim.new(0, 6)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = chip
+
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "Icon"
+	icon.LayoutOrder = 1
+	icon.BackgroundTransparency = 1
+	icon.Size = UDim2.fromOffset(22, 22)
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.ZIndex = 24
+	HudIconUtil.applyIcon(icon, iconId)
+	icon.Parent = chip
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Value"
+	label.LayoutOrder = 2
+	label.BackgroundTransparency = 1
+	label.AutomaticSize = Enum.AutomaticSize.X
+	label.Size = UDim2.fromOffset(0, 26)
+	label.Font = Enum.Font.GothamBlack
+	label.TextSize = 18
+	label.TextColor3 = textColor
+	label.Text = text
+	label.AutoLocalize = false
+	label.Active = false
+	label.ZIndex = 24
+	UITheme.applyStroke(label, COLOR.stroke, 1.5, 0)
+	label.Parent = chip
+
+	chip.Parent = statRow
+end
+
+local function resolveHighlightIcon(item: LevelUpFeedbackRules.PopupHighlight): (number, string?, Color3)
+	if item.kind == "SkillUnlock" then
+		local slotNum = tonumber(item.value) or 1
+		if slotNum == 2 then
+			return HudIconUtil.Ids.Skill2, "R", COLOR.gold
+		end
+		return HudIconUtil.Ids.Skill1, "E", COLOR.gold
+	elseif item.kind == "SlotUnlock" then
+		local slotId = tostring(item.value)
+		local iconId = HudIconUtil.EmptySlotBySlot[slotId] or HudIconUtil.Ids.Equipment
+		return iconId, nil, COLOR.emerald
+	elseif item.kind == "HubUnlock" then
+		return HudIconUtil.Ids.Skills, "Lv." .. tostring(item.value), COLOR.gold
+	elseif item.kind == "MaxLevel" then
+		return HudIconUtil.Ids.Mastery, "MAX", COLOR.gold
+	end
+	return HudIconUtil.Ids.Skills, nil, COLOR.gold
+end
+
+local function makeUnlockIconBadge(order: number, item: LevelUpFeedbackRules.PopupHighlight)
+	local iconId, cornerTag, borderColor = resolveHighlightIcon(item)
+	local badge = Instance.new("Frame")
+	badge.Name = "UnlockBadge_" .. tostring(order)
+	badge.LayoutOrder = order
+	badge.Size = UDim2.fromOffset(66, 66)
+	badge.BackgroundColor3 = COLOR.inset
+	badge.BorderSizePixel = 0
+	badge.Active = false
+	badge.ZIndex = 23
+	UITheme.applyCorner(badge, 14)
+	UITheme.applyStroke(badge, borderColor, 3, 0)
+
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "Icon"
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromScale(0.5, 0.5)
+	icon.Size = UDim2.fromOffset(50, 50)
+	icon.BackgroundTransparency = 1
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.ZIndex = 24
+	HudIconUtil.applyIcon(icon, iconId)
+	icon.Parent = badge
+
+	local newTag = Instance.new("TextLabel")
+	newTag.Name = "NewTag"
+	newTag.AnchorPoint = Vector2.new(0.5, 0)
+	newTag.Position = UDim2.new(0.5, 0, 0, -9)
+	newTag.Size = UDim2.fromOffset(44, 18)
+	newTag.BackgroundColor3 = borderColor
+	newTag.BorderSizePixel = 0
+	newTag.Font = Enum.Font.GothamBlack
+	newTag.TextColor3 = COLOR.stroke
+	newTag.Text = Localization.getText(LocalizationKeys.LevelUp_Badge_New, player)
+	newTag.AutoLocalize = false
+	newTag.Active = false
+	newTag.ZIndex = 26
+	ResponsiveCanvas.fitText(newTag, 12, 9)
+	UITheme.applyCorner(newTag, 6)
+	UITheme.applyStroke(newTag, COLOR.stroke, 1.5, 0)
+	newTag.Parent = badge
+
+	if cornerTag ~= nil and cornerTag ~= "" then
+		local keyPill = Instance.new("TextLabel")
+		keyPill.Name = "CornerTag"
+		keyPill.AnchorPoint = Vector2.new(1, 1)
+		keyPill.Position = UDim2.new(1, -3, 1, -3)
+		keyPill.Size = UDim2.fromOffset(if #cornerTag > 2 then 38 else 22, 20)
+		keyPill.BackgroundColor3 = COLOR.stroke
+		keyPill.BackgroundTransparency = 0.15
+		keyPill.BorderSizePixel = 0
+		keyPill.Font = Enum.Font.GothamBlack
+		keyPill.TextColor3 = COLOR.text
+		keyPill.Text = cornerTag
+		keyPill.AutoLocalize = false
+		keyPill.Active = false
+		keyPill.ZIndex = 25
+		ResponsiveCanvas.fitText(keyPill, 13, 9)
+		UITheme.applyCorner(keyPill, 6)
+		keyPill.Parent = badge
 	end
 
-	popupBackdrop.Visible = true
+	badge.Parent = iconRow
+end
+
+local function renderBannerContents(action: LevelUpFeedbackRules.FeedbackAction)
+	local titleKey = if action.soundCue == "LevelUpMilestone"
+		then LocalizationKeys.LevelUp_Milestone_Title
+		else LocalizationKeys.LevelUp_Banner_Title
+	bannerTitle.Text = Localization.getText(titleKey, player)
+
+	if action.oldLevel < action.newLevel then
+		bannerBody.Text = Localization.getText(LocalizationKeys.LevelUp_Banner_Body, player, {
+			oldLevel = action.oldLevel,
+			newLevel = action.newLevel,
+		})
+	else
+		bannerBody.Text = Localization.getText(LocalizationKeys.Hud_HunterLevel, player, {
+			level = action.newLevel,
+		})
+	end
+
+	clearChildren(statRow)
+	local hpDelta = action.baseHpDelta
+	local dmgDelta = action.baseDamageDelta
+	if (hpDelta <= 0 or dmgDelta <= 0) and action.newLevel > action.oldLevel then
+		local fallbackHp, fallbackDmg =
+			HunterLevelRules.getBaseStatDelta(action.oldLevel, action.newLevel, hunterLevelsById)
+		if hpDelta <= 0 then
+			hpDelta = fallbackHp
+		end
+		if dmgDelta <= 0 then
+			dmgDelta = fallbackDmg
+		end
+	end
+
+	local statCount = 0
+	if dmgDelta > 0 then
+		statCount += 1
+		makeStatChip(
+			statCount,
+			HudIconUtil.Ids.StatAttackPower,
+			Localization.getText(LocalizationKeys.LevelUp_Stat_Damage, player, {
+				amount = formatDelta(dmgDelta),
+			}),
+			COLOR.emerald
+		)
+	end
+	if hpDelta > 0 then
+		statCount += 1
+		makeStatChip(
+			statCount,
+			HudIconUtil.Ids.StatMaxHP,
+			Localization.getText(LocalizationKeys.LevelUp_Stat_HP, player, {
+				amount = formatDelta(hpDelta),
+			}),
+			COLOR.emerald
+		)
+	end
+	if action.skillPointsGained > 0 then
+		statCount += 1
+		makeStatChip(
+			statCount,
+			HudIconUtil.Ids.Skills,
+			Localization.getText(LocalizationKeys.LevelUp_Stat_SkillPoints, player, {
+				points = action.skillPointsGained,
+			}),
+			COLOR.gold
+		)
+	end
+
+	clearChildren(iconRow)
+	local iconCount = 0
+	for _, highlight in ipairs(action.popupHighlights) do
+		iconCount += 1
+		makeUnlockIconBadge(iconCount, highlight)
+	end
+
+	local cursorY = 60
+	if statCount > 0 then
+		statRow.Position = UDim2.fromOffset(12, cursorY)
+		statRow.Visible = true
+		cursorY += STAT_ROW_HEIGHT + ROW_GAP
+	else
+		statRow.Visible = false
+	end
+
+	if iconCount > 0 then
+		iconRow.Position = UDim2.fromOffset(12, cursorY)
+		iconRow.Visible = true
+		cursorY += ICON_ROW_HEIGHT + ROW_GAP
+	else
+		iconRow.Visible = false
+	end
+
+	local totalHeight = math.max(HEADER_HEIGHT, cursorY + BOTTOM_PAD - ROW_GAP)
+	bannerHost.Size = UDim2.fromOffset(BANNER_WIDTH, totalHeight)
 end
 
 local function triggerFlashVfx(strong: boolean)
@@ -499,38 +640,24 @@ end
 
 local function showBanner(action: LevelUpFeedbackRules.FeedbackAction)
 	local now = os.clock()
-	local wasActive = now < bannerActiveUntil
-	local coalesced = LevelUpFeedbackRules.coalesceRapidBanner(bannerActiveUntil, now, action.newLevel)
-	if not wasActive then
-		bannerStartLevel = action.oldLevel
-	else
-		bannerStartLevel = math.min(bannerStartLevel, action.oldLevel)
-	end
+	local wasActive = now < bannerActiveUntil and activeBannerAction ~= nil
+	local merged = if wasActive then LevelUpFeedbackRules.mergePendingMilestone(activeBannerAction, action) else action
+	activeBannerAction = merged
+
+	local coalesced =
+		LevelUpFeedbackRules.coalesceRapidBanner(bannerActiveUntil, now, merged.newLevel, merged.bannerDurationSec)
 	bannerActiveUntil = coalesced.extendUntilSec
 	bannerToken += 1
 	local myToken = bannerToken
 
-	local titleKey = if action.soundCue == "LevelUpMilestone"
-		then LocalizationKeys.LevelUp_Milestone_Title
-		else LocalizationKeys.LevelUp_Banner_Title
-	bannerTitle.Text = Localization.getText(titleKey, player)
-	if bannerStartLevel < coalesced.displayLevel then
-		bannerBody.Text = Localization.getText(LocalizationKeys.LevelUp_Banner_Body, player, {
-			oldLevel = bannerStartLevel,
-			newLevel = coalesced.displayLevel,
-		})
-	else
-		bannerBody.Text = Localization.getText(LocalizationKeys.Hud_HunterLevel, player, {
-			level = coalesced.displayLevel,
-		})
-	end
+	renderBannerContents(merged)
 
 	sunburst.Visible = not isReducedVfx()
 	bannerHost.Visible = true
 	if not wasActive then
-		bannerHost.Position = UDim2.new(0.5, 0, 0, 56)
+		bannerHost.Position = UDim2.new(0.5, 0, 0, 44)
 		playTween(bannerHost, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Position = UDim2.new(0.5, 0, 0, 88),
+			Position = UDim2.new(0.5, 0, 0, 74),
 		})
 	end
 
@@ -541,16 +668,8 @@ local function showBanner(action: LevelUpFeedbackRules.FeedbackAction)
 		end
 		bannerHost.Visible = false
 		bannerActiveUntil = 0
+		activeBannerAction = nil
 	end)
-end
-
-local function flushDeferredMilestoneIfSafe()
-	if inBossCombat or pendingMilestone == nil then
-		return
-	end
-	local toShow = pendingMilestone
-	pendingMilestone = nil
-	showMilestonePopup(toShow)
 end
 
 local function onHunterLevelUp(rawPayload: unknown)
@@ -561,6 +680,18 @@ local function onHunterLevelUp(rawPayload: unknown)
 	local oldLevel = if type(body.oldLevel) == "number" then body.oldLevel else 1
 	local newLevel = if type(body.newLevel) == "number" then body.newLevel else oldLevel
 	local skillPointsGained = if type(body.skillPointsGained) == "number" then body.skillPointsGained else 0
+	local baseHpDelta = if type(body.baseHpDelta) == "number" then body.baseHpDelta else nil
+	local baseDamageDelta = if type(body.baseDamageDelta) == "number" then body.baseDamageDelta else nil
+	if (baseHpDelta == nil or baseDamageDelta == nil) and newLevel > oldLevel then
+		local fallbackHp, fallbackDmg = HunterLevelRules.getBaseStatDelta(oldLevel, newLevel, hunterLevelsById)
+		if baseHpDelta == nil then
+			baseHpDelta = fallbackHp
+		end
+		if baseDamageDelta == nil then
+			baseDamageDelta = fallbackDmg
+		end
+	end
+
 	local milestones: { number } = {}
 	if type(body.milestones) == "table" then
 		for _, v in ipairs(body.milestones :: { any }) do
@@ -577,7 +708,9 @@ local function onHunterLevelUp(rawPayload: unknown)
 		skillPointsGained = skillPointsGained,
 		milestones = milestones,
 		newlyUnlockedSlot = newlyUnlockedSlot,
-		inBossCombat = inBossCombat,
+		inBossCombat = false,
+		baseHpDelta = baseHpDelta,
+		baseDamageDelta = baseDamageDelta,
 	})
 
 	local isMilestone = action.soundCue == "LevelUpMilestone"
@@ -585,63 +718,17 @@ local function onHunterLevelUp(rawPayload: unknown)
 	triggerFlashVfx(isMilestone)
 	spawnCharacterLightPillar(isMilestone)
 	showBanner(action)
-
-	if action.showMilestonePopupNow then
-		if activePopupAction ~= nil then
-			showMilestonePopup(LevelUpFeedbackRules.mergePendingMilestone(activePopupAction, action))
-		else
-			showMilestonePopup(action)
-		end
-	elseif action.deferMilestonePopup then
-		pendingMilestone = LevelUpFeedbackRules.mergePendingMilestone(pendingMilestone, action)
-	end
 end
 
 track(levelUpRemote.OnClientEvent:Connect(onHunterLevelUp))
-
-if dungeonSyncRemote ~= nil then
-	track(dungeonSyncRemote.OnClientEvent:Connect(function(raw: unknown)
-		if type(raw) ~= "table" then
-			return
-		end
-		local sync = raw :: { [string]: any }
-		local boss = sync.boss
-		local bossAlive = type(boss) == "table" and boss.phase ~= "Dead"
-		local activeNow = sync.activeFloor ~= nil and sync.inBossZone == true and bossAlive
-		if inBossCombat ~= activeNow then
-			inBossCombat = activeNow
-			if not inBossCombat then
-				flushDeferredMilestoneIfSafe()
-			end
-		end
-	end))
-end
-
-track(player:GetAttributeChangedSignal("ActiveDungeonFloor"):Connect(function()
-	local floor = player:GetAttribute("ActiveDungeonFloor")
-	if type(floor) ~= "number" or floor <= 0 then
-		inBossCombat = false
-		flushDeferredMilestoneIfSafe()
-	end
-end))
 
 track(player.CharacterRemoving:Connect(function()
 	clearVfxInstances()
 end))
 
-track(UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if processed or not popupBackdrop.Visible then
-		return
-	end
-	if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.Return then
-		SoundManager.playCue("UiClick")
-		closePopup()
-	end
-end))
-
 local stopLocale = Localization.onChanged(function()
-	if popupBackdrop.Visible and activePopupAction ~= nil then
-		showMilestonePopup(activePopupAction)
+	if bannerHost.Visible and activeBannerAction ~= nil then
+		renderBannerContents(activeBannerAction)
 	end
 end)
 
@@ -657,7 +744,6 @@ local function cleanup()
 		conn:Disconnect()
 	end
 	table.clear(connections)
-	confirmButton:destroy()
 	canvas.destroy()
 end
 

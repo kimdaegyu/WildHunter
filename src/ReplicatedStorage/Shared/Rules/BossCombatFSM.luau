@@ -126,6 +126,7 @@ export type PatternSelectContext = {
 	now: number?,
 	strictRange: boolean?,
 	lastMajorPatternCode: string?,
+	excludedPatternCodes: { [string]: boolean }?,
 	validateCandidate: ((BossPatternConfig) -> boolean)?,
 }
 
@@ -888,6 +889,7 @@ local function collectStrictEligible(
 	local brokenParts = context.brokenParts or {}
 	local cooldownUntil = context.cooldownUntil or {}
 	local now = context.now
+	local excluded = context.excludedPatternCodes
 	local validateCandidate = context.validateCandidate
 	local eligible: { BossPatternConfig } = {}
 	for _, pattern in patterns do
@@ -900,8 +902,18 @@ local function collectStrictEligible(
 		local inRange = distance >= pattern.minRange and distance <= pattern.maxRange
 		local readyAt = cooldownUntil[pattern.id]
 		local cooldownOk = readyAt == nil or now == nil or now >= readyAt
+		local notExcluded = excluded == nil or excluded[pattern.patternCode] ~= true
 		local validOk = validateCandidate == nil or validateCandidate(pattern) == true
-		if usableWeight(weight) and hpOk and unbrokenOk and brokenOk and inRange and cooldownOk and validOk then
+		if
+			usableWeight(weight)
+			and hpOk
+			and unbrokenOk
+			and brokenOk
+			and inRange
+			and cooldownOk
+			and notExcluded
+			and validOk
+		then
 			table.insert(eligible, pattern)
 		end
 	end

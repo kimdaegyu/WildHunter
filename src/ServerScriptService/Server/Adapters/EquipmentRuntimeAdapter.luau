@@ -357,6 +357,14 @@ local function replicateHybridAttributes(
 	player:SetAttribute("DummyFreeSpecialActive", dummyMax)
 end
 
+local function applyHumanoidWalkSpeed(player: Player, humanoid: Humanoid)
+	local moveMult = player:GetAttribute("MoveSpeedMult")
+	local bonus = player:GetAttribute("MoveSpeedNonCombatBonus")
+	local move = if type(moveMult) == "number" and moveMult == moveMult and moveMult < math.huge then moveMult else 1
+	local extra = if type(bonus) == "number" and bonus == bonus and bonus < math.huge then bonus else 0
+	humanoid.WalkSpeed = EquipmentAffixRules.BASE_WALK_SPEED * math.max(0, move + extra)
+end
+
 local function applyHumanoidHealth(player: Player, character: Model?, freshSpawn: boolean)
 	local data = equipmentData
 	local profile = IdleLoopAdapter.getProfile(player.UserId)
@@ -391,6 +399,7 @@ local function applyHumanoidHealth(player: Player, character: Model?, freshSpawn
 		activeWeaponType(player.UserId),
 		resolved.totalStats.stages
 	)
+	applyHumanoidWalkSpeed(player, humanoid)
 end
 
 local function fireResult(
@@ -1299,15 +1308,7 @@ local function refreshEquippedPresentation(player: Player)
 	end
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	if humanoid ~= nil then
-		local moveMult = player:GetAttribute("MoveSpeedMult")
-		local bonus = player:GetAttribute("MoveSpeedNonCombatBonus")
-		local move = if type(moveMult) == "number"
-				and moveMult == moveMult
-				and moveMult < math.huge
-			then moveMult
-			else 1
-		local extra = if type(bonus) == "number" and bonus == bonus and bonus < math.huge then bonus else 0
-		humanoid.WalkSpeed = 16 * math.max(0, move + extra)
+		applyHumanoidWalkSpeed(player, humanoid)
 	end
 	-- Drop the cached 3D weapon so the combat visual scan rebuilds it from the new template.
 	local held = character:FindFirstChild("EquippedWeapon")

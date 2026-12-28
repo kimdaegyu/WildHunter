@@ -37,7 +37,7 @@ local PEAK_LEAD_SEC = 0.2
 local PEAK_RIM_SCALE = 1.35
 local MAX_BURST_POOL = 64
 local FAR_AWAY = CFrame.new(0, -10000, 0)
-local PEAK_DEDUPE_SEC = 0.08
+local PEAK_DEDUPE_SEC = 0.15
 local EXPIRY_GRACE_SEC = 0.75
 local BURST_SEC = 0.35
 local PILLAR_RAMP_SEC = 0.32
@@ -2082,11 +2082,47 @@ local function updateRecordFollow(record: Record, dt: number)
 	applyRecordTransform(record)
 end
 
+local function updateFoxCircle(record: Record, now: number)
+	local locked = record.locked
+	local start = record.lockedAt or record.startServerTime
+	local remaining =
+		math.clamp((record.hitStartServerTime - now) / math.max(record.hitStartServerTime - start, 0.001), 0, 1)
+	local radius = record.footprintRadius
+	local segments = #record.rim / 2
+	local step = 2 * math.pi / segments
+	for index, bar in record.rim do
+		local countdown = index > segments
+		if now >= record.hitStartServerTime or now < record.startServerTime or (countdown and not locked) then
+			bar.Transparency = 1
+			continue
+		end
+		-- Keep the actual damage boundary visible while the inner clock contracts.
+		local r = if countdown then radius * math.max(0.04, remaining) else radius
+		local angle = (index - 1) * step
+		local finish = angle + step * (if countdown then 1 else 0.58)
+		bar.Color = if countdown then lerpColor(record.palette.accent, WHITE, 0.45) else record.palette.base
+		bar.Transparency = if countdown then 0.03 elseif locked then 0.28 else 0.45
+		placeBar(
+			bar,
+			record.originX + r * math.cos(angle),
+			record.originZ + r * math.sin(angle),
+			record.originX + r * math.cos(finish),
+			record.originZ + r * math.sin(finish),
+			record.floorY + (if countdown then 0.25 else 0.2),
+			if countdown then 0.42 else 0.16
+		)
+	end
+end
+
 local function updateRecord(record: Record, now: number, isActiveInverted: boolean?, dt: number?)
 	if dt ~= nil and dt > 0 then
 		updateRecordFollow(record, dt)
 	end
 	updateTether(record)
+	if record.patternCode == "P015" and not record.isHazard then
+		updateFoxCircle(record, now)
+		return
+	end
 	local inverted = record.invertedDanger
 	if inverted ~= nil then
 		local active = isActiveInverted == true
@@ -2532,7 +2568,16 @@ local function createRecord(key: string, packet: any, previous: Record?): Record
 			geometry.dangerRadius :: number
 		)
 	end
-	for _, piece in if sweeping or rotating then {} else pieces do
+	local foxCircle = patternCode == "P015" and not isHazard
+	if foxCircle then
+		local segments = if reduced or isMobileClient() then 20 else 32
+		for _ = 1, segments * 2 do
+			local bar = makePart(folder, palette.base, Enum.Material.Neon, 1)
+			bar.Size = Vector3.new(0.16, RIM_HEIGHT, 1)
+			table.insert(rim, bar)
+		end
+	end
+	for _, piece in if sweeping or rotating or foxCircle then {} else pieces do
 		local footprint = createFill(folder, piece, palette.base, footprintT)
 		layoutFill(footprint, originX, originZ, footprintY, 1)
 		decorateFillLayer(folder, footprint, originX, originZ, footprintY, palette.base, footprintT, 1, false)
@@ -2836,6 +2881,41 @@ local function spawnBurst(record: Record)
 			transparency = part.Transparency,
 			pooled = pooled,
 		})
+	end
+	if record.patternCode == "P015" and not record.isHazard then
+		for _, bar in record.rim do
+			bar.Transparency = 1
+		end
+		local count = if reduced then 4 else 7
+		for i = 1, count do
+			local angle = i * 2 * math.pi / count
+			local x, z = record.originX, record.originZ
+			for j = 1, 3 do
+				local a = angle + (if j == 2 then 0.21 else -0.06)
+				local distance = record.footprintRadius * j * (if i % 2 == 0 then 0.21 else 0.29)
+				local nx, nz = record.originX + distance * math.cos(a), record.originZ + distance * math.sin(a)
+				local crack = makeBar(
+					root,
+					x,
+					z,
+					nx,
+					nz,
+					record.floorY + 0.16,
+					0.46 - 0.1 * j,
+					0.04,
+					Color3.fromRGB(93, 39, 27),
+					Enum.Material.SmoothPlastic,
+					0.08
+				)
+				if crack then
+					table.insert(extras, crack)
+					add(crack, Vector3.zero, false)
+				end
+				x, z = nx, nz
+			end
+		end
+		table.insert(bursts, makeBurstRecord(record.key, extras, parts, 0.22))
+		return
 	end
 	local inverted = record.invertedDanger
 	if inverted ~= nil then
@@ -3236,7 +3316,9 @@ local function onRender(dt: number)
 		end
 		if not record.flashed and now >= record.hitStartServerTime - PEAK_LEAD_SEC then
 			record.flashed = true
-			pulseRimParts(record.rim, record.palette.accent)
+			if record.patternCode ~= "P015" then
+				pulseRimParts(record.rim, record.palette.accent)
+			end
 			if record.sweep ~= nil then
 				pulseRimParts(record.sweep.rimBars, record.palette.accent)
 			end

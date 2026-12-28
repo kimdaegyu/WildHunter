@@ -32,6 +32,18 @@ export type PenGuideTarget = {
 	distance: number,
 }
 
+export type GuideBeamBasis = {
+	axisX: number,
+	axisY: number,
+	axisZ: number,
+	secondaryAxisX: number,
+	secondaryAxisY: number,
+	secondaryAxisZ: number,
+	widthX: number,
+	widthY: number,
+	widthZ: number,
+}
+
 local function isPositiveInt(value: any): boolean
 	return type(value) == "number" and value == value and value >= 1 and value % 1 == 0 and value < math.huge
 end
@@ -408,6 +420,36 @@ function CageCarryRules.computeCarryHeightOffset(anchorKind: CarryAnchorKind, he
 		return math.clamp((headTopLocalY :: number) + 0.12, 1.75, 2.35)
 	end
 	return 2.05
+end
+
+-- Computes an orthonormal attachment basis for a horizontal ground Beam (FaceCamera = false).
+-- In Roblox Beams (FaceCamera = false), the ribbon's Width expands along Attachment.WorldSecondaryAxis (+Y),
+-- while the ribbon normal is WorldAxis (+X) x WorldSecondaryAxis (+Y).
+--   WorldAxis (+X)          = horizontal travel direction (ax, 0, az)
+--   WorldSecondaryAxis (+Y) = horizontal perpendicular (az, 0, -ax), so Width lies flat on the ground (Y == 0)
+--   Normal (+Z = X x Y)     = world up (0, 1, 0), so the beam face points skyward
+function CageCarryRules.computeGuideBeamBasis(directionX: number, directionZ: number): GuideBeamBasis
+	local dx = if isFiniteNumber(directionX) then directionX else 0
+	local dz = if isFiniteNumber(directionZ) then directionZ else 0
+	local len = math.sqrt(dx * dx + dz * dz)
+	local ax = 0
+	local az = -1
+	if len > 1e-4 then
+		ax = dx / len
+		az = dz / len
+	end
+	-- Right-handed cross product: (ax, 0, az) x (az, 0, -ax) = (0, ax^2 + az^2, 0) = (0, 1, 0)
+	return {
+		axisX = ax,
+		axisY = 0,
+		axisZ = az,
+		secondaryAxisX = az,
+		secondaryAxisY = 0,
+		secondaryAxisZ = -ax,
+		widthX = az,
+		widthY = 0,
+		widthZ = -ax,
+	}
 end
 
 return CageCarryRules

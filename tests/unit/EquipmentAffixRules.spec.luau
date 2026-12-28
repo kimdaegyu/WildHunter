@@ -841,4 +841,8 @@ return function(t: any)
 		assert.equal(noCommon[1].weight, 4)
 		assert.equal(noCommon[2].weight, 6)
 	end)
+
+	t.test("base player walk speed is 130% of Roblox default (20.8 studs/s)", function()
+		assert.near(EquipmentAffixRules.BASE_WALK_SPEED, 20.8, 1e-6)
+	end)
 end

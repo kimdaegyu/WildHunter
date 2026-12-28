@@ -688,6 +688,13 @@ return function(t: any)
 						counts[monsterId] = (counts[monsterId] or 0) + count
 					end
 				end
+				local centerCounts = parsePackCounts(row.CenterPacks)
+				local centerExp = 0
+				for monsterId, count in centerCounts do
+					local monster = monsters[monsterId]
+					assert(monster ~= nil, "center pack monster " .. tostring(monsterId))
+					centerExp += monster.exp * count
+				end
 				local fieldExp = 0
 				local totalExp = boss.exp
 				for monsterId, count in counts do
@@ -704,16 +711,57 @@ return function(t: any)
 					end
 				end
 
-				local dummyRate = dummyExpPerHit(spec.floor * 2)
-				local fieldRate = fieldExp / FIELD_CLEAR_SEC
-				local fullRate = totalExp / FULL_CLEAR_SEC
-				assert(fieldRate >= dummyRate * 3.0, string.format("B%dF field EXP/s must be >= 3x Dummy", spec.floor))
+				if spec.floor <= 6 then
+					-- Early floors (B1F..B6F): center route + boss clear grants ~1 level-up at recommended level
+					-- so defeating the first boss feels rewarding without jumping straight to Lv.8.
+					local reqAtRec = liveLevels[spec.recLv].requiredExp
+					local centerPlusBoss = centerExp + boss.exp
+					local ratioToReq = centerPlusBoss / reqAtRec
+					assert(
+						ratioToReq >= 0.95 and ratioToReq <= 1.35,
+						string.format(
+							"B%dF center+boss EXP should be 0.95x..1.35x ReqExp(Lv.%d), got %.3fx",
+							spec.floor,
+							spec.recLv,
+							ratioToReq
+						)
+					)
+				else
+					local dummyRate = dummyExpPerHit(spec.floor * 2)
+					local fieldRate = fieldExp / FIELD_CLEAR_SEC
+					local fullRate = totalExp / FULL_CLEAR_SEC
+					assert(
+						fieldRate >= dummyRate * 3.0,
+						string.format("B%dF field EXP/s must be >= 3x Dummy", spec.floor)
+					)
+					assert(
+						fullRate >= dummyRate * 4.0 and fullRate <= dummyRate * 5.0,
+						string.format(
+							"B%dF full-clear EXP/s must be 4x..5x Dummy, got %.3fx",
+							spec.floor,
+							fullRate / dummyRate
+						)
+					)
+				end
+			end
+
+			-- Regression guard: clearing B1F center route + first Boss (AshWyvern) from Lv.1 yields exactly Lv.2 (+1 level)
+			do
+				local b1Row = dungeonByFloor[1]
+				local b1CenterAndBoss = monsters[numberField(b1Row, "BossMonsterId")].exp
+				for monsterId, count in parsePackCounts(b1Row.CenterPacks) do
+					b1CenterAndBoss += monsters[monsterId].exp * count
+				end
+				local afterFirstBoss = HunterLevelRules.addExp(
+					{ hunterLevel = 1, hunterExp = 0, skillPoints = 1 },
+					liveLevels,
+					b1CenterAndBoss
+				)
 				assert(
-					fullRate >= dummyRate * 4.0 and fullRate <= dummyRate * 5.0,
+					afterFirstBoss.state.hunterLevel == 2,
 					string.format(
-						"B%dF full-clear EXP/s must be 4x..5x Dummy, got %.3fx",
-						spec.floor,
-						fullRate / dummyRate
+						"B1F center+boss clear from Lv.1 should reach Lv.2 (+1 level), got Lv.%d",
+						afterFirstBoss.state.hunterLevel
 					)
 				)
 			end

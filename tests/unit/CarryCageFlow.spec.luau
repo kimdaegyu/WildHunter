@@ -387,4 +387,36 @@ return function(t: any)
 		assert.truthy(string.find(source, "Color3.fromRGB(245, 158, 11)", 1, true) ~= nil)
 		assert.truthy(string.find(source, "Color3.fromRGB(239, 68, 68)", 1, true) ~= nil)
 	end)
+
+	t.test(
+		"orients pen guide beam flat on the ground with horizontal secondary axis (width) and skyward normal",
+		function()
+			local basis = CageCarryRules.computeGuideBeamBasis(3, 4)
+			assert.near(basis.axisX, 0.6, 1e-6)
+			assert.near(basis.axisY, 0, 1e-6)
+			assert.near(basis.axisZ, 0.8, 1e-6)
+			assert.near(basis.secondaryAxisX, 0.8, 1e-6)
+			assert.near(basis.secondaryAxisY, 0, 1e-6)
+			assert.near(basis.secondaryAxisZ, -0.6, 1e-6)
+			assert.near(basis.widthX, 0.8, 1e-6)
+			assert.near(basis.widthY, 0, 1e-6)
+			assert.near(basis.widthZ, -0.6, 1e-6)
+			-- Orthonormality: axis . secondary == 0, |secondary| == 1, and axis x secondary == (0, 1, 0)
+			assert.near(basis.axisX * basis.secondaryAxisX + basis.axisZ * basis.secondaryAxisZ, 0, 1e-6)
+			assert.near(
+				math.sqrt(basis.secondaryAxisX * basis.secondaryAxisX + basis.secondaryAxisZ * basis.secondaryAxisZ),
+				1,
+				1e-6
+			)
+			local normalY = basis.axisZ * basis.secondaryAxisX - basis.axisX * basis.secondaryAxisZ
+			assert.near(normalY, 1, 1e-6)
+
+			-- Degenerate / non-finite directions fall back cleanly to flat -Z with horizontal secondary axis
+			local fallback = CageCarryRules.computeGuideBeamBasis(0, 0)
+			assert.near(fallback.axisX, 0, 1e-6)
+			assert.near(fallback.axisZ, -1, 1e-6)
+			assert.near(fallback.secondaryAxisY, 0, 1e-6)
+			assert.near(fallback.widthY, 0, 1e-6)
+		end
+	)
 end

@@ -4,6 +4,9 @@
 
 local EquipmentAffixRules = {}
 
+-- Player baseline WalkSpeed: 130% of Roblox default (16 * 1.3 = 20.8 studs/s).
+EquipmentAffixRules.BASE_WALK_SPEED = 20.8
+
 export type ContinuousStatKey = "AttackPower" | "CritRate" | "MaxHP" | "Defense"
 export type StagedStatKey =
 	"Focus"

@@ -41,22 +41,22 @@ return function(t: any)
 		for _, row in ipairs(patternRows) do
 			perMonster[row.MonsterId] = (perMonster[row.MonsterId] or 0) + 1
 		end
-		assert.equal(perMonster["100"], 5)
-		assert.equal(perMonster["101"], 4)
-		assert.equal(perMonster["102"], 4)
-		assert.equal(perMonster["103"], 4)
-		assert.equal(perMonster["104"], 4)
-		assert.equal(perMonster["105"], 4)
-		assert.equal(perMonster["106"], 4)
-		assert.equal(perMonster["107"], 4)
-		assert.equal(perMonster["108"], 4)
-		assert.equal(perMonster["109"], 4)
-		assert.equal(perMonster["110"], 4)
-		assert.equal(perMonster["111"], 4)
-		assert.equal(perMonster["112"], 5)
-		assert.equal(perMonster["113"], 4)
-		assert.equal(perMonster["114"], 4)
-		assert.equal(perMonster["115"], 4)
+		assert.equal(perMonster["100"], 6)
+		assert.equal(perMonster["101"], 5)
+		assert.equal(perMonster["102"], 5)
+		assert.equal(perMonster["103"], 5)
+		assert.equal(perMonster["104"], 5)
+		assert.equal(perMonster["105"], 5)
+		assert.equal(perMonster["106"], 5)
+		assert.equal(perMonster["107"], 5)
+		assert.equal(perMonster["108"], 5)
+		assert.equal(perMonster["109"], 5)
+		assert.equal(perMonster["110"], 5)
+		assert.equal(perMonster["111"], 5)
+		assert.equal(perMonster["112"], 6)
+		assert.equal(perMonster["113"], 5)
+		assert.equal(perMonster["114"], 5)
+		assert.equal(perMonster["115"], 5)
 		for _, row in ipairs(patternRows) do
 			assert.truthy(manifest[row.AnimClipName], "boss clip " .. row.AnimClipName)
 		end
@@ -105,9 +105,9 @@ return function(t: any)
 		end
 	end)
 
-	t.test("manifest has 83 unique clips with the documented group sizes", function()
+	t.test("manifest has 84 unique clips with the documented group sizes", function()
 		local clips = AnimationContractRules.defaultZone1Clips()
-		assert.equal(#clips, 83)
+		assert.equal(#clips, 84)
 		local seen: { [string]: boolean } = {}
 		for _, clip in ipairs(clips) do
 			assert.falsy(seen[clip], "duplicate " .. clip)
@@ -118,6 +118,7 @@ return function(t: any)
 			"Player_Common_Getup",
 			"Player_CarryCage_Idle",
 			"Player_CarryCage_Walk",
+			"Player_Greatsword_Run",
 			"Player_Staff_DummyAuto",
 			"Boss_AshWyvern_HitFlinch",
 			"Boss_AshWyvern_PartBreak",
@@ -133,7 +134,7 @@ return function(t: any)
 		end
 		-- Callers may mutate the returned list without poisoning the next call.
 		table.insert(clips, "Extra")
-		assert.equal(#AnimationContractRules.defaultZone1Clips(), 83)
+		assert.equal(#AnimationContractRules.defaultZone1Clips(), 84)
 	end)
 
 	t.test("all 14 standard markers parse to their own kind", function()
@@ -522,7 +523,7 @@ return function(t: any)
 
 		local all = AnimationContractRules.validateClipRegistry({}, AnimationContractRules.defaultZone1Clips())
 		assert.falsy(all.valid)
-		assert.equal(#all.missing, 83)
+		assert.equal(#all.missing, 84)
 	end)
 
 	t.test("non-finite numbers never leak into marker stages", function()

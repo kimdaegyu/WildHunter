@@ -75,6 +75,30 @@ export type CameraFadeSphere = {
 	outerRadius: number,
 }
 
+export type AntiSinkGroundInput = {
+	phase: string,
+	standingFootOffset: number,
+	lowestBodyBoneDepth: number?,
+	lowestCoreBoneDepth: number?,
+	surfaceThickness: number?,
+	isAerialJump: boolean?,
+	hasAuthoredPhaseClip: boolean?,
+	lyingHalfHeight: number?,
+}
+
+export type BossClipSelectInput = {
+	monsterId: number?,
+	phase: string,
+	patternCode: string?,
+	patternCategory: string?,
+	resolvedVariant: string?,
+	tailBroken: boolean?,
+	phaseElapsed: number?,
+	statusDuration: number?,
+	approachMoved: boolean?,
+	defaultClip: string,
+}
+
 local DEFAULT_PREFIX = "Boss_AshWyvern"
 local DEFAULT_BOSS_MARGIN = 6
 local GROUND_DROP_THRESHOLD_STUDS = 0.35
@@ -321,23 +345,67 @@ function BossPoseRules.resolveStandingGroundCorrectionY(
 	return 0
 end
 
+-- Full-body anti-sink root Y correction for skinned HumanoidRigDescription bosses.
+-- Guarantees no sampled body/head/hand/elbow/shoulder/knee/ankle bone sinks below the arena floor,
+-- while exempting airborne LeapSlam arcs and allowing controlled lowering only for kneeling/lying phases.
+function BossPoseRules.resolveAntiSinkGroundOffsetY(input: AntiSinkGroundInput): number
+	if type(input) ~= "table" then
+		return 0
+	end
+	local standingFootOffset = input.standingFootOffset
+	if not isFinite(standingFootOffset) or standingFootOffset <= 0 then
+		return 0
+	end
+	if input.isAerialJump == true then
+		return 0
+	end
+	local lowestDepth = input.lowestBodyBoneDepth
+	if lowestDepth == nil or not isFinite(lowestDepth) then
+		return 0
+	end
+	local thickness = 0.45
+	if input.surfaceThickness ~= nil and isFinite(input.surfaceThickness) and input.surfaceThickness >= 0 then
+		thickness = input.surfaceThickness
+	end
+	local sinkDepth = (lowestDepth + thickness) - standingFootOffset
+	if sinkDepth > 0.05 then
+		return math.clamp(sinkDepth, 0, standingFootOffset)
+	end
+	local phase = input.phase
+	local isGroundedCc = phase == "KnockedDown" or phase == "Stunned" or phase == "Dead"
+	if isGroundedCc then
+		if sinkDepth < -0.20 then
+			local maxDrop = math.max(0, standingFootOffset - math.max(0.60, thickness))
+			return math.clamp(sinkDepth, -maxDrop, 0)
+		end
+		return 0
+	end
+	-- Standing / combat phases: never drop underground; allow only gentle crouch settle bounded by lowest bone.
+	if sinkDepth < -0.35 then
+		local maxDrop = math.max(0, standingFootOffset - (lowestDepth + thickness))
+		local cap = math.min(maxDrop, standingFootOffset * 0.35)
+		return math.clamp(sinkDepth, -cap, 0)
+	end
+	return 0
+end
+
 -- Returns (useFaceDownOverride, pitchDeg, rollDeg, rootOffsetY) for skinned HumanoidRigDescription bosses.
--- In Roblox right-handed coordinates (+X right, +Y up, -Z forward), applyBossRenderTransform applies
--- CFrame.Angles(-math.rad(pitchDeg), 0, math.rad(rollDeg)). pitchDeg = +90 maps +Y (head) to -Z (forward),
--- -Z (face/chest) to -Y (straight down at floor), and +Z (back) to +Y (sky).
+-- When hasAuthoredKnockdownClip is true, yields to the authored clip + anti-sink clamp instead of forcing +90 deg.
 function BossPoseRules.resolveSkinnedKnockdownPose(
 	phase: string,
 	standingFootOffset: number,
-	lyingHalfHeight: number?
+	lyingHalfHeight: number?,
+	hasAuthoredKnockdownClip: boolean?
 ): (boolean, number, number, number)
-	if phase ~= "KnockedDown" then
+	if phase ~= "KnockedDown" or hasAuthoredKnockdownClip == true then
 		return false, 0, 0, 0
 	end
 	if not isFinite(standingFootOffset) or standingFootOffset <= 0 then
 		return true, 90, 0, 0
 	end
 	local rawLying = positiveOr(lyingHalfHeight, standingFootOffset * DEFAULT_LYING_HEIGHT_RATIO)
-	local clampedLying = math.clamp(rawLying, math.min(standingFootOffset, MIN_GROUND_HALF_HEIGHT), standingFootOffset)
+	local minSurface = math.min(standingFootOffset, math.max(MIN_GROUND_HALF_HEIGHT, 1.35))
+	local clampedLying = math.clamp(rawLying, minSurface, standingFootOffset)
 	local rootOffsetY = clampedLying - standingFootOffset
 	return true, 90, 0, rootOffsetY
 end
@@ -429,6 +497,94 @@ function BossPoseRules.resolveBossPose(
 		return pose("Attacking", 0, 10, 0, attackClip, enragedTint)
 	end
 	return pose(if enraged then "Enraged" else "Neutral", 0, 0, 0, prefix .. "_Idle", enragedTint)
+end
+
+-- Routes boss combat phases, B2F Fox signature overrides, alternating P065 swipes, LeapSlam,
+-- Chase/Brake, and Knockdown/Stun Enter->Loop->Exit transitions to the authored clip catalog.
+function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (string, { string }?)
+	local phase = input.phase
+	local elapsed = if isFinite(input.phaseElapsed) and (input.phaseElapsed :: number) >= 0
+		then input.phaseElapsed :: number
+		else 0
+	local statusDur = if isFinite(input.statusDuration) and (input.statusDuration :: number) > 0
+		then input.statusDuration :: number
+		else 0
+
+	if phase == "KnockedDown" then
+		if elapsed < 0.45 then
+			return "Boss_Common_Knockdown_Enter", { "Boss_Common_Knockdown_Loop", "Boss_AshWyvern_Knockdown_Loop" }
+		elseif statusDur > 1.2 and elapsed >= statusDur - 0.55 then
+			return "Boss_Common_Knockdown_Exit", { "Boss_Common_Knockdown_Loop", "Boss_AshWyvern_Knockdown_Loop" }
+		end
+		return "Boss_Common_Knockdown_Loop", { "Boss_AshWyvern_Knockdown_Loop" }
+	elseif phase == "Stunned" then
+		if elapsed < 0.40 then
+			return "Boss_Common_Stun_Enter", { "Boss_Common_Stun_Loop", "Boss_AshWyvern_Stun_Loop" }
+		elseif statusDur > 1.1 and elapsed >= statusDur - 0.50 then
+			return "Boss_Common_Stun_Exit", { "Boss_Common_Stun_Loop", "Boss_AshWyvern_Stun_Loop" }
+		end
+		return "Boss_Common_Stun_Loop", { "Boss_AshWyvern_Stun_Loop" }
+	elseif phase == "PartBreak" then
+		return "Boss_Common_PartBreak", { "Boss_AshWyvern_PartBreak" }
+	elseif phase == "Flinch" then
+		return "Boss_Common_HitFlinch", { "Boss_AshWyvern_HitFlinch" }
+	elseif phase == "Approach" then
+		if input.approachMoved == true then
+			return "Boss_Common_Chase_Loop", { "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+		end
+		return "Boss_Common_Brake", { "Boss_AshWyvern_Idle", "Boss_Pen_Idle" }
+	elseif phase == "Telegraph" or phase == "Active" or phase == "Recovery" then
+		local code = input.patternCode
+		local variant = input.resolvedVariant
+		if input.monsterId == 102 then
+			if code == "P002" then
+				if variant == "P002_TailBrokenStumble" or input.tailBroken == true then
+					return "Boss_102_P002_TailBrokenStumble", { "Boss_102_P002_Charge", "Boss_Common_Chase_Loop" }
+				end
+				return "Boss_102_P002_Charge", { "Boss_Common_Chase_Loop" }
+			elseif code == "P015" then
+				return "Boss_102_P015_BurstCast", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
+			end
+		end
+		if code == "BasicAttack" then
+			if variant == "BasicAttack_Jab" then
+				return "Boss_Common_Basic_Jab", { "Boss_Common_Swipe_Left", "Boss_AshWyvern_ClawSwipe_01" }
+			elseif variant == "BasicAttack_RightCross" then
+				return "Boss_Common_Basic_RightCross",
+					{ "Boss_Common_Swipe_Right", "Boss_Common_Swipe_Left", "Boss_AshWyvern_ClawSwipe_01" }
+			elseif variant == "BasicAttack_LeftHook" then
+				return "Boss_Common_Basic_LeftHook", { "Boss_Common_Swipe_Left", "Boss_AshWyvern_ClawSwipe_01" }
+			elseif variant == "BasicAttack_OneTwo" then
+				return "Boss_Common_Basic_OneTwo",
+					{ "Boss_Common_Swipe_Right", "Boss_Common_Swipe_Left", "Boss_AshWyvern_ClawSwipe_01" }
+			elseif variant == "BasicAttack_TwoHandSlam" then
+				return "Boss_Common_Basic_TwoHandSlam", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
+			elseif variant == "BasicAttack_OneTwoSlam" then
+				return "Boss_Common_Basic_OneTwoSlam",
+					{ "Boss_Common_HeavySlam", "Boss_Common_Swipe_Right", "Boss_AshWyvern_AshRoarSlam_01" }
+			elseif variant == "BasicAttack_RightSwipe" then
+				return "Boss_Common_Swipe_Right", { "Boss_Common_Swipe_Left", "Boss_AshWyvern_ClawSwipe_01" }
+			end
+			return "Boss_Common_Swipe_Left", { "Boss_AshWyvern_ClawSwipe_01" }
+		end
+		if code == "P065" then
+			if variant == "P065_RightSwipe" then
+				return "Boss_Common_Swipe_Right", { "Boss_Common_Swipe_Left", "Boss_AshWyvern_ClawSwipe_01" }
+			end
+			return "Boss_Common_Swipe_Left", { "Boss_AshWyvern_ClawSwipe_01" }
+		end
+		if code == "P066_LeapSlam" or input.patternCategory == "LeapSlam" then
+			return "Boss_Common_LeapSlam", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
+		end
+		if input.defaultClip == "Boss_AshWyvern_AshRoarSlam_01" then
+			return "Boss_Common_HeavySlam", { "Boss_AshWyvern_AshRoarSlam_01" }
+		end
+		if input.defaultClip == "Boss_AshWyvern_ClawSwipe_01" then
+			return "Boss_Common_Swipe_Left", { "Boss_AshWyvern_ClawSwipe_01" }
+		end
+	end
+
+	return input.defaultClip, nil
 end
 
 -- Advances the boss along (dirX, dirZ) by moveDelta studs and keeps it inside the arena (minus margin).

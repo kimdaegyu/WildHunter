@@ -329,9 +329,14 @@ return function(t: any)
 		local enraged = mustPlan("P002", { speedMult = 1.5 })
 		local grace = enraged.stages[1].stage.hitStartServerTime - enraged.stages[1].stage.lockAtServerTime
 		assert.truthy(grace >= 0.80 - 1e-9)
+
+		-- Tail-broken payoff adds +0.90s stumble punish recovery.
+		local broken = mustPlan("P002", { brokenParts = { Tail = true } })
+		assert.equal(broken.resolvedVariant, "P002_TailBrokenStumble")
+		assert.near(broken.recoveryEndServerTime - plan.recoveryEndServerTime, 0.90, 1e-9)
 	end)
 
-	t.test("P015 first cast uses 2 bursts, later casts use 5, and grace stays uncompressed", function()
+	t.test("P015 defaults to 2 bursts with 1.15s anti-chain-hit spacing and 2.95s Charge3 punish window", function()
 		local first = mustPlan("P015", {
 			isFirstCast = true,
 			targetPositions = {
@@ -348,16 +353,131 @@ return function(t: any)
 		assert.equal(first.recoveryDamageState, "Vulnerable")
 		assert.near(first.stages[1].stage.lockAtServerTime - first.stages[1].stage.startServerTime, 0.20, 1e-9)
 		assert.near(first.stages[1].stage.hitStartServerTime - first.stages[1].stage.lockAtServerTime, 1.10, 1e-9)
-		assert.near(first.stages[3].stage.startServerTime - first.stages[1].stage.startServerTime, 0.90, 1e-9)
+		assert.near(first.stages[3].stage.startServerTime - first.stages[1].stage.startServerTime, 1.15, 1e-9)
+		assert.near(first.recoveryEndServerTime, first.stages[4].stage.hitEndServerTime + 2.95, 1e-9)
 
 		local later = mustPlan("P015", {
+			burstCount = 3,
 			targetPositions = { { userId = 1, x = 0, z = 5 } },
 			speedMult = 1.5,
 		})
-		assert.equal(#later.stages, 5)
-		assert.near(later.stages[2].stage.startServerTime - later.stages[1].stage.startServerTime, 0.90, 1e-9)
+		assert.equal(#later.stages, 3)
+		assert.near(later.stages[2].stage.startServerTime - later.stages[1].stage.startServerTime, 1.15, 1e-9)
 		assert.near(later.stages[1].stage.hitStartServerTime - later.stages[1].stage.lockAtServerTime, 1.10, 1e-9)
-		assert.near(later.recoveryEndServerTime, later.stages[5].stage.hitEndServerTime + 1.50 / 1.5, 1e-9)
+		assert.near(later.recoveryEndServerTime, later.stages[3].stage.hitEndServerTime + 2.95 / 1.5, 1e-9)
+	end)
+
+	t.test("P065 directional variants alternate cones and weaken FlankCheck when Tail is broken", function()
+		local left = mustPlan("P065", { p065Variant = "LeftSwipe" })
+		local right = mustPlan("P065", { p065Variant = "RightSwipe" })
+		assert.equal(left.resolvedVariant, "P065_LeftSwipe")
+		assert.equal(right.resolvedVariant, "P065_RightSwipe")
+		assert.truthy(left.stages[1].stage.dirX ~= right.stages[1].stage.dirX)
+
+		local flank = mustPlan("P065", { p065Variant = "FlankCheck" })
+		local flankBroken = mustPlan("P065", { p065Variant = "FlankCheck", brokenParts = { Tail = true } })
+		assert.equal(flank.resolvedVariant, "P065_FlankCheck")
+		assert.equal(flankBroken.resolvedVariant, "P065_FlankCheck_TailBroken")
+		assert.truthy(
+			(flankBroken.stages[1].stage.geometry.radius :: number) < (flank.stages[1].stage.geometry.radius :: number)
+		)
+		assert.near(flankBroken.recoveryEndServerTime - flank.recoveryEndServerTime, 0.50, 1e-9)
+	end)
+
+	t.test("BasicAttack builds a non-interrupting damageOnly melee swipe with no red ground telegraph", function()
+		local left = mustPlan("BasicAttack", { p065Variant = "LeftSwipe" })
+		local right = mustPlan("BasicAttack", { p065Variant = "RightSwipe" })
+		assert.equal(left.resolvedVariant, "BasicAttack_LeftSwipe")
+		assert.equal(right.resolvedVariant, "BasicAttack_RightSwipe")
+		assert.equal(#left.stages, 1)
+		assert.equal(left.stages[1].damageOnly, true)
+		assert.equal(left.stages[1].playHitVfx, true)
+		assert.equal(left.stages[1].noInterrupt, true)
+		assert.equal(left.stages[1].hideTelegraph, true)
+		assert.equal(left.stages[1].knockbackDist, 0)
+		assert.near(left.stages[1].damage, 65, 1e-9)
+	end)
+
+	t.test("BasicAttack 6 variants deliver 0.5-3.0s fast boxing/slam tempo with escalating impact feel", function()
+		local start = 10
+		local jab = mustPlan("BasicAttack", { startServerTime = start, basicAttackVariant = "Jab" })
+		local cross = mustPlan("BasicAttack", { startServerTime = start, basicAttackVariant = "RightCross" })
+		local hook = mustPlan("BasicAttack", { startServerTime = start, basicAttackVariant = "LeftHook" })
+		local oneTwo = mustPlan("BasicAttack", { startServerTime = start, basicAttackVariant = "OneTwo" })
+		local slam = mustPlan("BasicAttack", { startServerTime = start, basicAttackVariant = "TwoHandSlam" })
+		local oneTwoSlam = mustPlan("BasicAttack", { startServerTime = start, basicAttackVariant = "OneTwoSlam" })
+
+		-- All 6 variants finish strictly inside the 0.5s..3.0s tempo window.
+		for _, plan in { jab, cross, hook, oneTwo, slam, oneTwoSlam } do
+			local dur = plan.recoveryEndServerTime - start
+			assert.truthy(dur >= 0.5 and dur <= 3.0)
+		end
+
+		assert.equal(jab.resolvedVariant, "BasicAttack_Jab")
+		assert.equal(#jab.stages, 1)
+		assert.equal(jab.stages[1].damageOnly, true)
+		assert.equal(jab.stages[1].cameraShakePreset, "Light")
+		assert.truthy((jab.stages[1].hitstopSec :: number) > 0)
+
+		assert.equal(cross.resolvedVariant, "BasicAttack_RightCross")
+		assert.equal(hook.resolvedVariant, "BasicAttack_LeftHook")
+		assert.equal(hook.stages[1].cameraShakePreset, "Medium")
+
+		-- OneTwo: fast 2-hit boxing combo within 1.55s.
+		assert.equal(oneTwo.resolvedVariant, "BasicAttack_OneTwo")
+		assert.equal(#oneTwo.stages, 2)
+		assert.near(oneTwo.stages[1].stage.hitStartServerTime - start, 0.30, 1e-9)
+		assert.near(oneTwo.stages[2].stage.hitStartServerTime - start, 0.78, 1e-9)
+		assert.equal(oneTwo.stages[1].damageOnly, true)
+		assert.equal(oneTwo.stages[2].damageOnly, true)
+
+		-- TwoHandSlam: heavy overhead slam with telegraph, knockback, and Medium shake.
+		assert.equal(slam.resolvedVariant, "BasicAttack_TwoHandSlam")
+		assert.equal(#slam.stages, 1)
+		assert.equal(slam.stages[1].damageOnly, false)
+		assert.equal(slam.stages[1].hideTelegraph, false)
+		assert.equal(slam.stages[1].impactType, "Knockback")
+		assert.truthy(slam.stages[1].knockbackDist >= 10)
+		assert.equal(slam.stages[1].stage.geometry.shape, "Circle")
+
+		-- OneTwoSlam: 3-hit combo (fast 1-2 punches -> heavy overhead slam finish within 2.75s).
+		assert.equal(oneTwoSlam.resolvedVariant, "BasicAttack_OneTwoSlam")
+		assert.equal(#oneTwoSlam.stages, 3)
+		assert.equal(oneTwoSlam.stages[1].damageOnly, true)
+		assert.equal(oneTwoSlam.stages[2].damageOnly, true)
+		assert.equal(oneTwoSlam.stages[3].damageOnly, false)
+		assert.equal(oneTwoSlam.stages[3].hideTelegraph, false)
+		assert.equal(oneTwoSlam.stages[3].cameraShakePreset, "Heavy")
+		assert.truthy(oneTwoSlam.stages[3].knockbackDist >= 12)
+
+		-- Rotation covers all 6 variants without repeating consecutively.
+		local seen: { [string]: boolean } = {}
+		local prev = ""
+		for i = 0, 5 do
+			local v = BossMultiStageRules.pickBasicAttackVariant(i)
+			assert.truthy(v ~= prev)
+			seen[v] = true
+			prev = v
+			local timing = BossMultiStageRules.getBasicAttackTiming(v)
+			assert.truthy(timing.recoveryEndSec >= 0.5 and timing.recoveryEndSec <= 3.0)
+			assert.truthy(timing.postAttackDelaySec > 0)
+		end
+		assert.near(BossMultiStageRules.getBasicAttackTiming("Jab").postAttackDelaySec, 0.44, 1e-6)
+		assert.near(BossMultiStageRules.getBasicAttackTiming("RightCross").postAttackDelaySec, 0.52, 1e-6)
+		assert.near(BossMultiStageRules.getBasicAttackTiming("LeftHook").postAttackDelaySec, 0.56, 1e-6)
+		assert.near(BossMultiStageRules.getBasicAttackTiming("OneTwo").postAttackDelaySec, 0.68, 1e-6)
+		assert.near(BossMultiStageRules.getBasicAttackTiming("TwoHandSlam").postAttackDelaySec, 1.00, 1e-6)
+		assert.near(BossMultiStageRules.getBasicAttackTiming("OneTwoSlam").postAttackDelaySec, 1.16, 1e-6)
+		assert.truthy(
+			BossMultiStageRules.getBasicAttackTiming("TwoHandSlam").postAttackDelaySec
+				> BossMultiStageRules.getBasicAttackTiming("LeftHook").postAttackDelaySec
+		)
+		assert.equal(seen.Jab, true)
+		assert.equal(seen.RightCross, true)
+		assert.equal(seen.LeftHook, true)
+		assert.equal(seen.OneTwo, true)
+		assert.equal(seen.TwoHandSlam, true)
+		assert.equal(seen.OneTwoSlam, true)
 	end)
 
 	t.test("P036 places three non-overlapping inverted safe circles across 150-stud arena with >=1.60s gaps", function()

@@ -16,6 +16,10 @@
   - **Character & Mob Asset Contract**:
     - **Bosses**: Generate watertight **tailless** A-pose Front/Right/Back renders → model **without tail** in `Tripo3D` → attach breakable `Tail` inside Roblox Studio (`RigidConstraint` to `Hips` bone).
     - **Field Mobs (`Normal1..3`)**: Create R15 rigs via Roblox Studio plugin **`RigWrap`**, dress with official **585×559 px Classic Clothing (`Shirts.png` / `Pants.png`)**, and build mob weapons via **Roblox Studio MCP**.
+    - **Animation Rig Contract (CRITICAL — Prevents Frozen Bosses)**:
+      - **Player Characters & Field Normal Mobs**: Standard **R15** rigs (Players = `Humanoid` R15; Field Mobs = Humanoid-less `Motor6D` R15 + `AnimationController(Animator)`). Standard R15 `AnimationId`s play directly.
+      - **Dungeon Bosses**: **Skinned `MeshPart` + `Bone` (`mixamorig:*`) + `HumanoidRigDescription` + `AnimationController(Animator)`** — NOT standard `Motor6D` R15.
+      - **Boss Publish Rule**: Published Boss R15 animations MUST include **`AnimationRigData`** (`HasARD = true`, like `Boss_Gym_Intro_Flex`) so Roblox natively retargets R15 poses onto `HumanoidRigDescription` bones on **Live servers & Studio**. Plain R15 clips without `AnimationRigData` (`HasARD = false`) leave skinned bosses **completely frozen** unless their `KeyframeSequence` is also registered in `ReplicatedStorage.LocalMonsterKFS` (Studio-only `AnimationDriver` retargeting). Always verify new boss clips on an actual `HumanoidRigDescription` boss rig (e.g. `Stage2/Boss`), never only on an R15 dummy.
     - **Prefab Format**: Strictly preserve `ServerStorage.Prefabs.Stage1` hierarchy for all stages (`Tutorial`, `Stage1`..`Stage15`).
   - **Master Art Workbook**: Track all stage lineups, prompts, common/dedicated 3D & 2D assets in `docs/Dungeon_Art_Production_Master.xlsx` (visual refs in `docs/references/`).
 - **Implementation ownership**: Assign one owner per `docs/tasks/TASK-XXX.md` using the routing rules below. Split mixed work into sequential tickets. Enforce **1 ticket = 1 active agent** and never allow two agents to edit the same working tree concurrently.

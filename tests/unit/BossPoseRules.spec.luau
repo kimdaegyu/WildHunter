@@ -93,4 +93,253 @@ return function(t: any)
 		assert.near(endX, 20, 1e-6)
 		assert.near(endZ, 8, 1e-6)
 	end)
+
+	t.test("resolveAntiSinkGroundOffsetY lifts sinking limbs across Fox, Mammoth, and Pomeranian scales", function()
+		-- Fox (1.0x, footOffset 6.0): leaning P002 drops head/hand to depth 6.8 + 0.5 thickness -> lifts +1.3.
+		local foxLift = BossPoseRules.resolveAntiSinkGroundOffsetY({
+			phase = "Active",
+			standingFootOffset = 6.0,
+			lowestBodyBoneDepth = 6.8,
+			surfaceThickness = 0.5,
+		})
+		assert.near(foxLift, 1.3, 1e-6)
+
+		-- Mammoth (1.5x, footOffset 9.5): heavy slam fist dips to 10.4 + 0.6 -> lifts +1.5.
+		local mammothLift = BossPoseRules.resolveAntiSinkGroundOffsetY({
+			phase = "Active",
+			standingFootOffset = 9.5,
+			lowestBodyBoneDepth = 10.4,
+			surfaceThickness = 0.6,
+		})
+		assert.near(mammothLift, 1.5, 1e-6)
+
+		-- Pomeranian (0.85x, footOffset 3.6): stunned kneeling floats at depth 2.0 + 0.45 -> lowers -1.15 cleanly.
+		local pomDrop = BossPoseRules.resolveAntiSinkGroundOffsetY({
+			phase = "Stunned",
+			standingFootOffset = 3.6,
+			lowestBodyBoneDepth = 2.0,
+			surfaceThickness = 0.45,
+		})
+		assert.near(pomDrop, -1.15, 1e-6)
+
+		-- Airborne LeapSlam is strictly exempted from ground clamping.
+		assert.equal(
+			BossPoseRules.resolveAntiSinkGroundOffsetY({
+				phase = "Active",
+				standingFootOffset = 6.0,
+				lowestBodyBoneDepth = 1.0,
+				surfaceThickness = 0.5,
+				isAerialJump = true,
+			}),
+			0
+		)
+
+		-- Frame 0 nil / NaN bone depth returns 0 (never blind-plunges underground).
+		assert.equal(
+			BossPoseRules.resolveAntiSinkGroundOffsetY({
+				phase = "KnockedDown",
+				standingFootOffset = 6.0,
+				lowestBodyBoneDepth = nil,
+			}),
+			0
+		)
+		assert.equal(
+			BossPoseRules.resolveAntiSinkGroundOffsetY({
+				phase = "KnockedDown",
+				standingFootOffset = 6.0,
+				lowestBodyBoneDepth = 0 / 0,
+			}),
+			0
+		)
+	end)
+
+	t.test("resolveSkinnedKnockdownPose yields when an authored knockdown clip is active", function()
+		local useAuth, pAuth, rAuth, yAuth = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 6.0, 2.2, true)
+		assert.falsy(useAuth)
+		assert.equal(pAuth, 0)
+		assert.equal(rAuth, 0)
+		assert.equal(yAuth, 0)
+
+		-- Fallback without authored clip still prevents burying below 1.35 min surface thickness.
+		local useFb, pFb, _, yFb = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 6.0, 0.8, false)
+		assert.truthy(useFb)
+		assert.equal(pFb, 90)
+		assert.near(yFb, 1.35 - 6.0, 1e-6)
+	end)
+
+	t.test(
+		"resolveBossCombatClip routes Fox 102 overrides, common swipes/leap/brake, and CC enter/loop/exit",
+		function()
+			-- B2F Fox (102) signature overrides
+			local foxCharge = BossPoseRules.resolveBossCombatClip({
+				monsterId = 102,
+				phase = "Telegraph",
+				patternCode = "P002",
+				resolvedVariant = "P002",
+				defaultClip = "Boss_AshWyvern_LungingBite_01",
+			})
+			assert.equal(foxCharge, "Boss_102_P002_Charge")
+
+			local foxStumble = BossPoseRules.resolveBossCombatClip({
+				monsterId = 102,
+				phase = "Recovery",
+				patternCode = "P002",
+				resolvedVariant = "P002_TailBrokenStumble",
+				tailBroken = true,
+				defaultClip = "Boss_AshWyvern_LungingBite_01",
+			})
+			assert.equal(foxStumble, "Boss_102_P002_TailBrokenStumble")
+
+			local foxBurst = BossPoseRules.resolveBossCombatClip({
+				monsterId = 102,
+				phase = "Active",
+				patternCode = "P015",
+				defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+			})
+			assert.equal(foxBurst, "Boss_102_P015_BurstCast")
+
+			-- Alternating P065 Left/Right, LeapSlam, Chase/Brake
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 102,
+					phase = "Active",
+					patternCode = "P065",
+					resolvedVariant = "P065_RightSwipe",
+					defaultClip = "Boss_AshWyvern_ClawSwipe_01",
+				}),
+				"Boss_Common_Swipe_Right"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 101,
+					phase = "Active",
+					patternCode = "P066_LeapSlam",
+					patternCategory = "LeapSlam",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				}),
+				"Boss_Common_LeapSlam"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					phase = "Approach",
+					approachMoved = true,
+					defaultClip = "Boss_AshWyvern_Walk",
+				}),
+				"Boss_Common_Chase_Loop"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					phase = "Approach",
+					approachMoved = false,
+					defaultClip = "Boss_AshWyvern_Idle",
+				}),
+				"Boss_Common_Brake"
+			)
+
+			-- Knockdown & Stun Enter -> Loop -> Exit transitions + PartBreak / Flinch
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					phase = "KnockedDown",
+					phaseElapsed = 0.1,
+					statusDuration = 3.5,
+					defaultClip = "Boss_AshWyvern_Knockdown_Loop",
+				}),
+				"Boss_Common_Knockdown_Enter"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					phase = "KnockedDown",
+					phaseElapsed = 1.5,
+					statusDuration = 3.5,
+					defaultClip = "Boss_AshWyvern_Knockdown_Loop",
+				}),
+				"Boss_Common_Knockdown_Loop"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					phase = "KnockedDown",
+					phaseElapsed = 3.2,
+					statusDuration = 3.5,
+					defaultClip = "Boss_AshWyvern_Knockdown_Loop",
+				}),
+				"Boss_Common_Knockdown_Exit"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					phase = "Stunned",
+					phaseElapsed = 0.1,
+					statusDuration = 3.0,
+					defaultClip = "Boss_AshWyvern_Stun_Loop",
+				}),
+				"Boss_Common_Stun_Enter"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					phase = "Stunned",
+					phaseElapsed = 1.5,
+					statusDuration = 3.0,
+					defaultClip = "Boss_AshWyvern_Stun_Loop",
+				}),
+				"Boss_Common_Stun_Loop"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					phase = "Stunned",
+					phaseElapsed = 2.7,
+					statusDuration = 3.0,
+					defaultClip = "Boss_AshWyvern_Stun_Loop",
+				}),
+				"Boss_Common_Stun_Exit"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({ phase = "PartBreak", defaultClip = "Boss_AshWyvern_PartBreak" }),
+				"Boss_Common_PartBreak"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({ phase = "Flinch", defaultClip = "Boss_AshWyvern_HitFlinch" }),
+				"Boss_Common_HitFlinch"
+			)
+		end
+	)
+
+	t.test("resolveBossCombatClip routes all 6 BasicAttack variants to dedicated clips with safe fallbacks", function()
+		local cases = {
+			{ variant = "BasicAttack_Jab", expected = "Boss_Common_Basic_Jab", fallback = "Boss_Common_Swipe_Left" },
+			{
+				variant = "BasicAttack_RightCross",
+				expected = "Boss_Common_Basic_RightCross",
+				fallback = "Boss_Common_Swipe_Right",
+			},
+			{
+				variant = "BasicAttack_LeftHook",
+				expected = "Boss_Common_Basic_LeftHook",
+				fallback = "Boss_Common_Swipe_Left",
+			},
+			{
+				variant = "BasicAttack_OneTwo",
+				expected = "Boss_Common_Basic_OneTwo",
+				fallback = "Boss_Common_Swipe_Right",
+			},
+			{
+				variant = "BasicAttack_TwoHandSlam",
+				expected = "Boss_Common_Basic_TwoHandSlam",
+				fallback = "Boss_Common_HeavySlam",
+			},
+			{
+				variant = "BasicAttack_OneTwoSlam",
+				expected = "Boss_Common_Basic_OneTwoSlam",
+				fallback = "Boss_Common_HeavySlam",
+			},
+		}
+		for _, c in cases do
+			local clip, fallbacks = BossPoseRules.resolveBossCombatClip({
+				phase = "Active",
+				patternCode = "BasicAttack",
+				resolvedVariant = c.variant,
+				defaultClip = "Boss_AshWyvern_ClawSwipe_01",
+			})
+			assert.equal(clip, c.expected)
+			assert.truthy(fallbacks ~= nil and fallbacks[1] == c.fallback)
+		end
+	end)
 end

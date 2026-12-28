@@ -2,6 +2,13 @@
   "ClassName": "Folder",
   "Children": [
     {
+      "Name": "Player_Greatsword_Run",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://115960685304897"
+      }
+    },
+    {
       "Name": "Player_Greatsword_Attack_01",
       "ClassName": "Animation",
       "Properties": {

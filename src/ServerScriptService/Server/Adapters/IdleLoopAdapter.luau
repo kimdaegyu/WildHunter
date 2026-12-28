@@ -2663,11 +2663,20 @@ function IdleLoopAdapter.fireHunterLevelUp(
 		skillPointsGained: number,
 		milestones: { number },
 		newlyUnlockedSlot: string?,
+		baseHpDelta: number?,
+		baseDamageDelta: number?,
 	}
 )
 	local remote = hunterLevelUpEvent
 	if remote == nil or player == nil or player.Parent == nil then
 		return
+	end
+	local hpDelta, damageDelta = HunterLevelRules.getBaseStatDelta(payload.oldLevel, payload.newLevel, hunterLevels)
+	if type(payload.baseHpDelta) == "number" and payload.baseHpDelta == payload.baseHpDelta then
+		hpDelta = math.max(0, payload.baseHpDelta)
+	end
+	if type(payload.baseDamageDelta) == "number" and payload.baseDamageDelta == payload.baseDamageDelta then
+		damageDelta = math.max(0, payload.baseDamageDelta)
 	end
 	remote:FireClient(player, {
 		oldLevel = payload.oldLevel,
@@ -2675,6 +2684,8 @@ function IdleLoopAdapter.fireHunterLevelUp(
 		skillPointsGained = payload.skillPointsGained,
 		milestones = payload.milestones,
 		newlyUnlockedSlot = payload.newlyUnlockedSlot,
+		baseHpDelta = hpDelta,
+		baseDamageDelta = damageDelta,
 	})
 end
 

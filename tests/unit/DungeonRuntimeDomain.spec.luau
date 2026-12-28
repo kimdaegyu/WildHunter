@@ -560,7 +560,7 @@ return function(t: any)
 		assert.falsy(killed.triggeredStun)
 		assert.falsy(killed.triggeredKnockdown)
 		assert.equal(killed.appliedHpDamage, 10000)
-		assert.equal(killed.hunterExpReward, 9488)
+		assert.equal(killed.hunterExpReward, 450)
 		assert.deepEqual(killed.participantUserIds, { 1, 2 })
 		assert.equal(killed.nextWorld.floors[1].boss.phase, "Dead")
 		assert.equal(killed.nextWorld.floors[1].boss.hp, 0)
@@ -1307,11 +1307,11 @@ return function(t: any)
 		assert.equal((started :: any).patternCode, "P065")
 		assert.equal(step3.floors[1].boss.phase, "Telegraph")
 
-		-- Even when a mid-range pattern (P066_LeapSlam: 18..34) is off cooldown, distance 17 (below minRange=18)
-		-- must NOT prematurely cancel Approach into Idle; once in 18..32 it exits directly into that pattern.
+		-- Even when a mid-range pattern (P066_LeapSlam: 18..34) is off cooldown and P065 is on cooldown,
+		-- distance 17 (below minRange=18) must NOT prematurely cancel Approach into Idle; once in 18..32 it exits directly into P066_LeapSlam.
 		local leapFight = startB1F()
 		for _, p in bossPatterns do
-			if p.patternCode ~= "P065" and p.patternCode ~= "P066_LeapSlam" then
+			if p.patternCode ~= "P066_LeapSlam" then
 				leapFight.floors[1].patternCooldownUntil[p.id] = 100
 			end
 		end
@@ -1491,6 +1491,18 @@ return function(t: any)
 			end
 		end
 		assert.truthy(p046Id ~= nil)
+		-- Trigger B8F Tiger's 75% HP signature milestone so P046 is queued in the signature budget.
+		local tigerMaxHp = world.floors[1].boss.maxHp
+		local chipRes = DungeonRuntimeDomain.applyBossHit(world, rawData, {
+			userId = 1,
+			damage = tigerMaxHp * 0.26,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+		}, 1)
+		assert.truthy(chipRes.accepted)
+		world = chipRes.nextWorld
+		world.floors[1].boss.phase = "Idle"
 
 		world.floors[1].boss.reflectActive = true
 		local blockedActive, activeEvents = DungeonRuntimeDomain.stepFloor(world, rawData, 1, 5, 0.05, {
@@ -1528,6 +1540,14 @@ return function(t: any)
 		readyWorld.floors[1].boss.reflectActive = false
 		readyWorld.floors[1].patternCooldownUntil[p046Id] = 0
 		readyWorld.floors[1].reflectCooldownUntil = 0 / 0
+		readyWorld.floors[1].signatureBudget = {
+			monsterId = floorCfg.bossMonsterId,
+			triggeredSlots = {},
+			pendingSlot = { slotIndex = 1, patternCode = "P046", hpThreshold = 0.75 },
+			consumedCount = 0,
+			needsNeutralExchange = false,
+			encounterStarted = true,
+		}
 		local nanWorld, nanEvents = DungeonRuntimeDomain.stepFloor(readyWorld, rawData, 1, 12, 0.05, {
 			{ userId = 1, distance = 20, alive = true },
 		}, function()
@@ -1538,6 +1558,96 @@ return function(t: any)
 		assert.equal(nanStarted.patternCode, "P046")
 		assert.near(nanWorld.floors[1].reflectCooldownUntil, 15, 1e-9)
 	end)
+
+	t.test(
+		"TASK-206: B2F Fox fires at most 3 signature casts across an encounter with no back-to-back signatures",
+		function()
+			local rawData = loadData()
+			local world = mustWorld(
+				DungeonRuntimeDomain.enterFloor(DungeonRuntimeDomain.createWorld(rawData), rawData, 1, 2, 20, 0)
+			)
+			world = mustWorld(DungeonRuntimeDomain.enterBossZone(world, rawData, 1, 0))
+			world.floors[1].bossIntroFreezeUntil = nil
+			world.floors[1].session.bossEncounterActive = true
+			world.floors[1].session.barrierActive = true
+			world.floors[1].session.encounterParticipants[1] = true
+
+			-- 1) Opening signature: P002.
+			local w1, ev1 = DungeonRuntimeDomain.stepFloor(world, rawData, 1, 1, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+			}, zeroRng)
+			local s1 = findEvent(ev1, "PatternStarted")
+			assert.truthy(s1 ~= nil)
+			assert.equal(s1.patternCode, "P002")
+			assert.equal(w1.floors[1].signatureBudget.consumedCount, 1)
+
+			-- 2) Drop HP below 65% -> P015 is queued, but neutral exchange gate forces P065 first.
+			local maxHp = w1.floors[1].boss.maxHp
+			local hit1 = DungeonRuntimeDomain.applyBossHit(w1, rawData, {
+				userId = 1,
+				damage = maxHp * 0.40,
+				stunDamage = 0,
+				knockdownDamage = 0,
+				partBreakDamage = 0,
+			}, 2)
+			assert.truthy(hit1.accepted)
+			local w2 = hit1.nextWorld
+			w2.floors[1].boss.phase = "Idle"
+			w2.floors[1].boss.activePattern = nil
+			local w3, ev3 = DungeonRuntimeDomain.stepFloor(w2, rawData, 1, 3, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+			}, zeroRng)
+			local sNeutral = findEvent(ev3, "PatternStarted")
+			assert.truthy(sNeutral ~= nil)
+			assert.equal(sNeutral.patternCode, "P065")
+
+			-- 3) After neutral exchange, P015 fires as signature #2.
+			w3.floors[1].boss.phase = "Idle"
+			w3.floors[1].boss.activePattern = nil
+			local w4, ev4 = DungeonRuntimeDomain.stepFloor(w3, rawData, 1, 6, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+			}, zeroRng)
+			local s2 = findEvent(ev4, "PatternStarted")
+			assert.truthy(s2 ~= nil)
+			assert.equal(s2.patternCode, "P015")
+			assert.equal(w4.floors[1].signatureBudget.consumedCount, 2)
+
+			-- 4) Drop HP below 30% -> after 1 neutral P065, P002 fires as signature #3.
+			local hit2 = DungeonRuntimeDomain.applyBossHit(w4, rawData, {
+				userId = 1,
+				damage = maxHp * 0.35,
+				stunDamage = 0,
+				knockdownDamage = 0,
+				partBreakDamage = 0,
+			}, 7)
+			assert.truthy(hit2.accepted)
+			local w5 = hit2.nextWorld
+			w5.floors[1].boss.phase = "Idle"
+			w5.floors[1].boss.activePattern = nil
+			local w6, _ = DungeonRuntimeDomain.stepFloor(w5, rawData, 1, 10, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+			}, zeroRng)
+			w6.floors[1].boss.phase = "Idle"
+			w6.floors[1].boss.activePattern = nil
+			local w7, ev7 = DungeonRuntimeDomain.stepFloor(w6, rawData, 1, 14, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+			}, zeroRng)
+			local s3 = findEvent(ev7, "PatternStarted")
+			assert.truthy(s3 ~= nil)
+			assert.equal(s3.patternCode, "P002")
+			assert.equal(w7.floors[1].signatureBudget.consumedCount, 3)
+
+			-- 5) Further Idle rolls never cast P002/P015 again.
+			w7.floors[1].boss.phase = "Idle"
+			w7.floors[1].boss.activePattern = nil
+			local _, ev8 = DungeonRuntimeDomain.stepFloor(w7, rawData, 1, 30, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+			}, zeroRng)
+			local sAfter = findEvent(ev8, "PatternStarted")
+			assert.truthy(sAfter ~= nil)
+			assert.equal(sAfter.patternCode, "P065")
+		end
+	)
 
 	t.test("Create and Join require floor <= highestClearedFloor + 1", function()
 		local empty = DungeonRuntimeDomain.createWorld(data)

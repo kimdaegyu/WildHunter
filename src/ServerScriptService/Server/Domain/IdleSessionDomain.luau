@@ -84,6 +84,7 @@ export type IdleSnapshot = {
 	cageInventoryMaxSlots: number,
 	entryBlockReason: CageCarryRules.EntryBlockReason?,
 	dummyMasteryPerSec: number,
+	dummyExpPerHit: number,
 }
 
 local FOREST_EGG_KEY = "Egg.ForestEgg.Name"
@@ -868,20 +869,13 @@ function IdleSessionDomain.upgradeDummy(
 	return true, applyMastery(profile, upgradedOrReason :: MasteryRules.MasteryState)
 end
 
-function IdleSessionDomain.hitDummy(
+function IdleSessionDomain.computeDummyExpPerHit(
 	profile: DataConfig.PlayerProfile,
 	config: IdleConfig,
-	weaponType: MasteryRules.WeaponType,
 	bonuses: IdleBonusOptions?
-): (boolean, DataConfig.PlayerProfile | string, number?)
-	if not MasteryRules.isValidWeaponType(weaponType) then
-		return false, "InvalidWeapon", nil
-	end
+): number
 	local dummyCfg = config.mastery.dummyLevels[profile.dummyLevel]
-	if dummyCfg == nil then
-		return false, "UnknownDummyLevel", nil
-	end
-	local perHit = dummyCfg.masteryPerHit
+	local perHit = if dummyCfg ~= nil then dummyCfg.masteryPerHit else 0
 	if type(config.dummyExpPerHitByLevel) == "table" then
 		local loaded = config.dummyExpPerHitByLevel[profile.dummyLevel]
 		if type(loaded) == "number" and loaded == loaded and loaded >= 0 and loaded < math.huge then
@@ -896,10 +890,27 @@ function IdleSessionDomain.hitDummy(
 		expPass = safeMult(bonuses.expPassMult, 1)
 		monthly = safeMult(bonuses.monthlyBoostMult, 1)
 	end
-	local gained = perHit * 1 * dummyExpBonus * expPass * monthly
+	local gained = perHit * dummyExpBonus * expPass * monthly
 	if gained ~= gained or gained < 0 or gained == math.huge then
-		gained = 0
+		return 0
 	end
+	return gained
+end
+
+function IdleSessionDomain.hitDummy(
+	profile: DataConfig.PlayerProfile,
+	config: IdleConfig,
+	weaponType: MasteryRules.WeaponType,
+	bonuses: IdleBonusOptions?
+): (boolean, DataConfig.PlayerProfile | string, number?)
+	if not MasteryRules.isValidWeaponType(weaponType) then
+		return false, "InvalidWeapon", nil
+	end
+	local dummyCfg = config.mastery.dummyLevels[profile.dummyLevel]
+	if dummyCfg == nil then
+		return false, "UnknownDummyLevel", nil
+	end
+	local gained = IdleSessionDomain.computeDummyExpPerHit(profile, config, bonuses)
 	local nextProfile = IdleSessionDomain.cloneProfile(profile)
 	nextProfile.hunterExp = BigNumberRules.add(profile.hunterExp, gained)
 	return true, nextProfile, gained
@@ -1209,6 +1220,7 @@ function IdleSessionDomain.buildSnapshot(
 			masteryPerHit,
 			DummyAutoTrainRules.resolveMasteryTickSec(config.dummyAuto)
 		) * safeMult(if bonuses ~= nil then bonuses.masteryBonusMult else nil, 1),
+		dummyExpPerHit = IdleSessionDomain.computeDummyExpPerHit(profile, config, bonuses),
 	}
 end
 

@@ -15,6 +15,7 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local EquipmentAffixRules = require(ReplicatedStorage.Shared.Rules.EquipmentAffixRules)
 local DummyAutoTrainRules = require(ReplicatedStorage.Shared.Rules.DummyAutoTrainRules)
 local DummyReactionRules = require(ReplicatedStorage.Shared.Rules.DummyReactionRules)
 local SignboardUiRules = require(ReplicatedStorage.Shared.Rules.SignboardUiRules)
@@ -57,6 +58,7 @@ type IdleSnapshot = {
 	masteryByWeapon: { [string]: number }?,
 	activeWeaponType: string?,
 	dummyMasteryPerSec: number?,
+	dummyExpPerHit: number?,
 }
 
 local RING_IDLE_COLOR = Color3.fromRGB(6, 182, 212)
@@ -975,7 +977,7 @@ end
 local function lockTrainingMovement(humanoid: Humanoid)
 	if savedWalkSpeed == nil then
 		local current = humanoid.WalkSpeed
-		savedWalkSpeed = if current > 0 then current else 16
+		savedWalkSpeed = if current > 0 then current else EquipmentAffixRules.BASE_WALK_SPEED
 	end
 	humanoid.WalkSpeed = 0
 	humanoid.AutoRotate = false
@@ -1489,12 +1491,15 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 		local weaponType = if current ~= nil and type(current.activeWeaponType) == "string"
 			then current.activeWeaponType
 			else "Greatsword"
-		local masteryPerSec = if current ~= nil then finite(current.dummyMasteryPerSec, 0) else 0
-		local masteryPerHit = masteryPerSec * DummyAutoTrainRules.resolveMasteryTickSec(dummyAutoConfig)
+		local expPerHit = if current ~= nil and type(current.dummyExpPerHit) == "number"
+			then finite(current.dummyExpPerHit, 0)
+			else finite(player:GetAttribute("HunterExpRate"), 0) * DummyAutoTrainRules.resolveMasteryTickSec(
+				dummyAutoConfig
+			)
 
 		for _ = 1, result.hitCount do
 			actionEvent:FireServer("HitDummy", { weaponType = weaponType, autoTrain = true })
-			showMasteryPopup(dummyRoot.Position + Vector3.new(0, 1.4, 0), masteryPerHit)
+			showMasteryPopup(dummyRoot.Position + Vector3.new(0, 1.4, 0), expPerHit)
 		end
 	else
 		restoreTrainingMovement(humanoid)

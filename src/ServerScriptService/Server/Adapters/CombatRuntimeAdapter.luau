@@ -80,6 +80,8 @@ export type BossImpactInput = {
 	stunDurationSec: number?,
 	bypassIFrame: boolean?,
 	noInterrupt: boolean?,
+	damageOnly: boolean?,
+	playHitVfx: boolean?,
 	hitstopSec: number?,
 	cameraShakePreset: string?,
 	defenseTag: BossPatternStageRules.DefenseTag?,
@@ -1331,8 +1333,8 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 	local now = os.clock()
 	local current = ccStateFor(userId)
 	local bypassIFrame = input.bypassIFrame == true
-	local noInterrupt = input.noInterrupt == true
-	if not bypassIFrame and not noInterrupt and (current.phase == "KnockedDown" or current.phase == "Launched") then
+	local damageOnly = input.damageOnly == true or input.noInterrupt == true
+	if not bypassIFrame and not damageOnly and (current.phase == "KnockedDown" or current.phase == "Launched") then
 		return nil
 	end
 	local hasArmor, armorMult = CombatRuntimeAdapter.getPlayerSuperArmor(userId, now)
@@ -1384,8 +1386,20 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 			syncBuffAttributes(player, combatant, now)
 		end
 	end
-	if noInterrupt then
-		if jd.evaded then
+	if damageOnly then
+		local outcome = CombatCcRules.applyImpact(current, {
+			impactType = impactType,
+			rawDamage = rawDamage,
+			impactDir = { x = dirX, z = dirZ },
+			knockbackDist = 0,
+			launchHeight = 0,
+			downDurationSec = 0,
+			targetHasIFrame = jd.evaded,
+			targetHasSuperArmor = hasArmor,
+			targetSuperArmorDmgMult = armorMult,
+			damageOnly = true,
+		})
+		if outcome.evaded then
 			return {
 				appliedDamage = 0,
 				evaded = true,
@@ -1398,23 +1412,26 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 		end
 		local remote = ccEvent
 		if remote ~= nil and player.Parent == Players then
+			local allowBasicFeel = input.playHitVfx == true
 			remote:FireClient(player, {
 				phase = "None",
 				impactType = "Flinch",
-				appliedDamage = rawDamage,
+				appliedDamage = outcome.appliedDamage,
 				evaded = false,
-				resistedBySuperArmor = false,
+				resistedBySuperArmor = outcome.resistedBySuperArmor,
 				interruptedAction = false,
-				hitstopSec = 0,
-				cameraShakePreset = if type(input.cameraShakePreset) == "string"
+				damageOnly = true,
+				playHitVfx = allowBasicFeel,
+				hitstopSec = if allowBasicFeel and isFiniteNumber(input.hitstopSec) then input.hitstopSec else 0,
+				cameraShakePreset = if allowBasicFeel and type(input.cameraShakePreset) == "string"
 					then input.cameraShakePreset
-					else "Light",
+					else "None",
 			})
 		end
 		return {
-			appliedDamage = rawDamage,
+			appliedDamage = outcome.appliedDamage,
 			evaded = false,
-			resistedBySuperArmor = false,
+			resistedBySuperArmor = outcome.resistedBySuperArmor,
 			interruptedAction = false,
 			justDodged = false,
 			triggerBlockableVuln = false,

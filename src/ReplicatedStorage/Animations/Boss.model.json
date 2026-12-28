@@ -12,15 +12,75 @@
       "Name": "Boss_AshWyvern_Walk",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://130029680591901"
-      }
+        "AnimationId": "rbxassetid://90668637842042"
+      },
+      "Children": [
+        {
+          "Name": "Boss_Common_Chase_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://90668637842042"
+          }
+        },
+        {
+          "Name": "Boss_Common_Brake",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://98889790019392"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_ClawSwipe_01",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": ""
-      }
+        "AnimationId": "rbxassetid://129320646095947"
+      },
+      "Children": [
+        {
+          "Name": "Boss_Common_Basic_Jab",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://136822559058157"
+          }
+        },
+        {
+          "Name": "Boss_Common_Basic_RightCross",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://118241852304873"
+          }
+        },
+        {
+          "Name": "Boss_Common_Basic_LeftHook",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://135932008799287"
+          }
+        },
+        {
+          "Name": "Boss_Common_Basic_OneTwo",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://106135081734080"
+          }
+        },
+        {
+          "Name": "Boss_Common_Swipe_Left",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://129320646095947"
+          }
+        },
+        {
+          "Name": "Boss_Common_Swipe_Right",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://103429924183586"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_TailSweep_01",
@@ -34,42 +94,159 @@
       "ClassName": "Animation",
       "Properties": {
         "AnimationId": ""
-      }
+      },
+      "Children": [
+        {
+          "Name": "Boss_102_P002_Charge",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://109765509942478"
+          }
+        },
+        {
+          "Name": "Boss_102_P002_TailBrokenStumble",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://86962710086051"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_AshRoarSlam_01",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": ""
-      }
+        "AnimationId": "rbxassetid://74306211101817"
+      },
+      "Children": [
+        {
+          "Name": "Boss_Common_Basic_TwoHandSlam",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://87795727535788"
+          }
+        },
+        {
+          "Name": "Boss_Common_Basic_OneTwoSlam",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://104773096948907"
+          }
+        },
+        {
+          "Name": "Boss_Common_HeavySlam",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://74306211101817"
+          }
+        },
+        {
+          "Name": "Boss_Common_LeapSlam",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://140014699628998"
+          }
+        },
+        {
+          "Name": "Boss_102_P015_BurstCast",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://88919876742253"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_HitFlinch",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": ""
-      }
+        "AnimationId": "rbxassetid://95981609333919"
+      },
+      "Children": [
+        {
+          "Name": "Boss_Common_HitFlinch",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://95981609333919"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_PartBreak",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": ""
-      }
+        "AnimationId": "rbxassetid://90673816890319"
+      },
+      "Children": [
+        {
+          "Name": "Boss_Common_PartBreak",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://90673816890319"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_Stun_Loop",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": ""
-      }
+        "AnimationId": "rbxassetid://80346184696306"
+      },
+      "Children": [
+        {
+          "Name": "Boss_Common_Stun_Enter",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://129203687287786"
+          }
+        },
+        {
+          "Name": "Boss_Common_Stun_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://80346184696306"
+          }
+        },
+        {
+          "Name": "Boss_Common_Stun_Exit",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://135649319237949"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_Knockdown_Loop",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": ""
-      }
+        "AnimationId": "rbxassetid://70701986496752"
+      },
+      "Children": [
+        {
+          "Name": "Boss_Common_Knockdown_Enter",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://109608365766123"
+          }
+        },
+        {
+          "Name": "Boss_Common_Knockdown_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://70701986496752"
+          }
+        },
+        {
+          "Name": "Boss_Common_Knockdown_Exit",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://130264106120321"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_Death",

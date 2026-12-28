@@ -171,6 +171,21 @@ function HunterLevelRules.getBaseStats(
 	return config.baseHP, config.baseDamage
 end
 
+function HunterLevelRules.getBaseStatDelta(
+	oldLevel: number,
+	newLevel: number,
+	levelsById: { [number]: HunterLevelConfig }
+): (number, number)
+	local fromLv = if isFiniteNumber(oldLevel) then math.max(1, math.floor(oldLevel)) else 1
+	local toLv = if isFiniteNumber(newLevel) then math.max(fromLv, math.floor(newLevel)) else fromLv
+	if toLv <= fromLv then
+		return 0, 0
+	end
+	local oldHp, oldDamage = HunterLevelRules.getBaseStats(fromLv, levelsById)
+	local newHp, newDamage = HunterLevelRules.getBaseStats(toLv, levelsById)
+	return math.max(0, newHp - oldHp), math.max(0, newDamage - oldDamage)
+end
+
 function HunterLevelRules.isUnlocked(hunterLevel: number, requiredLevel: number): boolean
 	return hunterLevel >= math.max(1, requiredLevel)
 end

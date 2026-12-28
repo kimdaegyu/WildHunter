@@ -610,6 +610,14 @@ function AnimationDriver.isPlaying(model: Model): boolean
 	return (state.track :: AnimationTrack).IsPlaying
 end
 
+function AnimationDriver.isPlayingNonLooped(model: Model): boolean
+	local state = getState(model)
+	if state == nil or state.track == nil or state.looped == true then
+		return false
+	end
+	return (state.track :: AnimationTrack).IsPlaying
+end
+
 function AnimationDriver.getActiveClip(model: Model): string?
 	if not AnimationDriver.isPlaying(model) then
 		return nil

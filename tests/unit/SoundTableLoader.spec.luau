@@ -42,6 +42,8 @@ local REQUIRED_KEYS = {
 	"BossRoar",
 	"Footstep",
 	"DummyHit",
+	"LevelUp",
+	"LevelUpMilestone",
 	"Common",
 }
 
@@ -438,6 +440,16 @@ return function(t: any)
 			assert.equal(row.SpatialMode, "World3D", soundKey)
 			assert.equal(row.Category, "Combat", soundKey)
 			assert.equal(row.Enabled, true, soundKey)
+		end
+		for _, soundKey in { "LevelUp", "LevelUpMilestone" } do
+			local row = SoundTableLoader.resolve(catalog, soundKey)
+			if row == nil then
+				error("missing sound key " .. soundKey)
+			end
+			assert.equal(row.SpatialMode, "Global2D", soundKey)
+			assert.equal(row.Category, "System", soundKey)
+			assert.equal(row.Enabled, true, soundKey)
+			assert.truthy(row.AssetId ~= "", soundKey .. " must have a non-empty AssetId")
 		end
 	end)
 end

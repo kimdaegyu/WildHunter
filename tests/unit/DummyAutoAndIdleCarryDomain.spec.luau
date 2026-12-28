@@ -298,6 +298,15 @@ return function(t: any)
 		local masteryTick = DummyAutoTrainRules.resolveMasteryTickSec(config.dummyAuto)
 		local snapshot = IdleSessionDomain.buildSnapshot(DataConfig.default, config, 0, false, "Greatsword", nil)
 		near(snapshot.dummyMasteryPerSec, perHit / masteryTick)
+		local hitOk, _, actualExp = IdleSessionDomain.hitDummy(DataConfig.default, config, "Greatsword", nil)
+		assert.truthy(hitOk)
+		near(snapshot.dummyExpPerHit, actualExp :: number)
+		local boostedOpts = { dummyExpBonusMult = 1.5, expPassMult = 2, monthlyBoostMult = 2 }
+		local boostedSnap =
+			IdleSessionDomain.buildSnapshot(DataConfig.default, config, 0, false, "Greatsword", nil, boostedOpts)
+		local boostOk, _, boostedExp = IdleSessionDomain.hitDummy(DataConfig.default, config, "Greatsword", boostedOpts)
+		assert.truthy(boostOk)
+		near(boostedSnap.dummyExpPerHit, boostedExp :: number)
 		for _, weaponName in { "Hammer", "DualBlades", "Staff" } do
 			local weaponSnap = IdleSessionDomain.buildSnapshot(DataConfig.default, config, 0, false, weaponName, nil)
 			near(weaponSnap.dummyMasteryPerSec, snapshot.dummyMasteryPerSec)

@@ -2291,11 +2291,85 @@ local function showFieldLootToast(payload: { [string]: any })
 	end)
 end
 
+-- Decorative gate meshes can have CanQuery disabled. Clip the camera segment
+-- against their oriented bounds without changing collision or server state.
+local function crossesGatePart(part: BasePart, eye: Vector3, focus: Vector3): boolean
+	local p = part.CFrame:PointToObjectSpace(eye)
+	local d = part.CFrame:VectorToObjectSpace(focus - eye)
+	local half = part.Size * 0.5
+	local near, far = 0, 1
+	local function clip(start: number, delta: number, radius: number): boolean
+		if math.abs(delta) < 1e-5 then
+			return math.abs(start) <= radius
+		end
+		local a, b = (-radius - start) / delta, (radius - start) / delta
+		near = math.max(near, math.min(a, b))
+		far = math.min(far, math.max(a, b))
+		return near <= far
+	end
+	return clip(p.X, d.X, half.X) and clip(p.Y, d.Y, half.Y) and clip(p.Z, d.Z, half.Z)
+end
+
+local fadedParts: { [BasePart]: number } = {}
+local function updateGateFade(dt: number)
+	local camera = workspace.CurrentCamera
+	local visible: { [BasePart]: boolean } = {}
+	local floor = player:GetAttribute("ActiveDungeonFloor")
+	if camera and not cleaned and player.Character and type(floor) == "number" and floor > 0 then
+		local eye, focus = camera.CFrame.Position, camera.Focus.Position
+		for _, scenery in game:GetService("CollectionService"):GetTagged("WildHunterEnvironment") do
+			if not scenery:IsDescendantOf(workspace) then
+				continue
+			end
+			local gate = scenery:FindFirstChild("Prop_BossEntranceGate")
+			if not gate or not gate:IsA("Model") then
+				continue
+			end
+			if (gate:GetPivot().Position - eye).Magnitude > (focus - eye).Magnitude + 100 then
+				continue
+			end
+			local parts = gate:GetDescendants()
+			for _, part in parts do
+				if part:IsA("BasePart") and part.Transparency < 1 and crossesGatePart(part, eye, focus) then
+					for _, child in parts do
+						if child:IsA("BasePart") and child.LocalTransparencyModifier < 1 then
+							visible[child] = true
+							fadedParts[child] = fadedParts[child] or child.LocalTransparencyModifier
+						end
+					end
+					break
+				end
+			end
+		end
+	end
+	for part, initial in fadedParts do
+		-- EnvironmentController owns full hiding when the active floor changes.
+		if part.LocalTransparencyModifier == 1 then
+			fadedParts[part] = nil
+			continue
+		end
+		local target = if visible[part] then math.max(initial, 0.8) else initial
+		local value = target + (part.LocalTransparencyModifier - target) * math.exp(-16 * dt)
+		if
+			cleaned
+			or not part:IsDescendantOf(workspace)
+			or (not visible[part] and math.abs(value - initial) < 0.005)
+		then
+			part.LocalTransparencyModifier = initial
+			fadedParts[part] = nil
+		else
+			part.LocalTransparencyModifier = value
+		end
+	end
+end
+track(game:GetService("RunService").RenderStepped:Connect(updateGateFade))
+
 local function cleanup()
 	if cleaned then
 		return
 	end
 	cleaned = true
+	updateGateFade(0)
 	dungeonCameraSnap.seq += 1
 	stopTopbarLayout()
 	hideCallout()

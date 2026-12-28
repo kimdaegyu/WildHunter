@@ -217,7 +217,7 @@ return function(t: any)
 		assert.near(defaultOffset, 7.2 * 0.42 - 7.2, 1e-9)
 
 		local _, _, _, minOffset = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 7.2, 0.1)
-		assert.near(minOffset, 0.5 - 7.2, 1e-9)
+		assert.near(minOffset, 1.35 - 7.2, 1e-9)
 		local _, _, _, maxOffset = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 7.2, 20)
 		assert.equal(maxOffset, 0)
 

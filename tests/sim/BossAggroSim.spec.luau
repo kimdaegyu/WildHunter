@@ -329,7 +329,7 @@ return function(t: any)
 		assert.equal((first :: any).activeDamageState, "Vulnerable")
 		local burst1 = (first :: any).stages[1].stage
 		local burst2 = (first :: any).stages[3].stage
-		assert.near(burst2.startServerTime - burst1.startServerTime, 0.90, 1e-9)
+		assert.near(burst2.startServerTime - burst1.startServerTime, 1.15, 1e-9)
 		assert.near(burst1.hitStartServerTime - burst1.lockAtServerTime, 1.10, 1e-9)
 
 		local normal = BossMultiStageRules.buildCastPlan(
@@ -338,7 +338,7 @@ return function(t: any)
 				targetPositions = { { userId = 1, x = 0, z = 6 } },
 			})
 		)
-		assert.equal(#(normal :: any).stages, 5)
+		assert.equal(#(normal :: any).stages, 2)
 
 		local p036 = BossMultiStageRules.buildCastPlan(
 			"P036",

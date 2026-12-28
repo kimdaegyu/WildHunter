@@ -352,4 +352,61 @@ return function(t: any)
 		assert.truthy(clash.playerOutcome.evaded)
 		assert.equal(clash.playerOutcome.state.phase, "Getup")
 	end)
+
+	t.test("damageOnly ticks deal HP damage without interrupting, knocking back, or mutating CC state", function()
+		local base = CombatCcRules.createNone()
+		local tick = CombatCcRules.applyImpact(
+			base,
+			impact("Knockback", { rawDamage = 45, knockbackDist = 12, damageOnly = true })
+		)
+		assert.equal(tick.appliedDamage, 45)
+		assert.falsy(tick.evaded)
+		assert.falsy(tick.resistedBySuperArmor)
+		assert.falsy(tick.interruptedAction)
+		assert.equal(tick.state.phase, "None")
+		assert.truthy(tick.state.canAct)
+		assert.equal(tick.state.animClipName, "")
+		assert.truthy(hasEvent(tick.events, "DamageOnlyTick"))
+
+		-- Respects dodge i-frames.
+		local evaded = CombatCcRules.applyImpact(
+			base,
+			impact("Flinch", { rawDamage = 45, targetHasIFrame = true, damageOnly = true })
+		)
+		assert.truthy(evaded.evaded)
+		assert.equal(evaded.appliedDamage, 0)
+		assert.falsy(evaded.interruptedAction)
+
+		-- Respects Super-Armor damage reduction without interrupting.
+		local armored = CombatCcRules.applyImpact(
+			base,
+			impact("Flinch", {
+				rawDamage = 60,
+				targetHasSuperArmor = true,
+				targetSuperArmorDmgMult = 0.5,
+				damageOnly = true,
+			})
+		)
+		assert.truthy(armored.resistedBySuperArmor)
+		assert.equal(armored.appliedDamage, 30)
+		assert.falsy(armored.interruptedAction)
+		assert.equal(armored.state.phase, "None")
+
+		-- Preserves active KnockedDown state and timers untouched.
+		local down = CombatCcRules.applyImpact(base, impact("Knockdown", { downDurationSec = 1.2 })).state
+		local midDown = CombatCcRules.step(down, 0.5).state
+		local downTick = CombatCcRules.applyImpact(midDown, impact("Flinch", { rawDamage = 25, damageOnly = true }))
+		assert.equal(downTick.appliedDamage, 25)
+		assert.falsy(downTick.interruptedAction)
+		assert.equal(downTick.state.phase, "KnockedDown")
+		assert.near(downTick.state.elapsedSec, 0.5, 1e-9)
+
+		-- Getup i-frames evade damageOnly ticks.
+		local getup = CombatCcRules.step(down, 1.2).state
+		assert.equal(getup.phase, "Getup")
+		local getupTick = CombatCcRules.applyImpact(getup, impact("Flinch", { rawDamage = 25, damageOnly = true }))
+		assert.truthy(getupTick.evaded)
+		assert.equal(getupTick.appliedDamage, 0)
+		assert.equal(getupTick.state.phase, "Getup")
+	end)
 end
