@@ -374,7 +374,7 @@ function SkillTreeUiRules.computeBoardCanvasScale(hubCount: number, isMobile: bo
 	if count <= 5 then
 		return 1.0
 	end
-	local perHub = if isMobile then 0.21 else 0.195
+	local perHub = if isMobile then 0.25 else 0.235
 	return math.max(1.0, math.floor(count * perHub * 100 + 0.5) / 100)
 end
 

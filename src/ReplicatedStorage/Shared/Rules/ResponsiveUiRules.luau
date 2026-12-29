@@ -63,6 +63,7 @@ export type MobileTouchButtonLayout = {
 export type DungeonHudLayout = {
 	topLeftAction: Rect,
 	bossHud: Rect,
+	bossMeta: Rect,
 	bossCallout: Rect,
 	floorModal: Rect,
 }
@@ -163,16 +164,23 @@ ResponsiveUiRules.COMBAT_HUD = {
 	touchPadMarginY = 18,
 }
 
--- Top-left dungeon action, top-center boss gauges, and the centered floor modal.
+-- Top-left dungeon action, slim topbar-aligned boss HP bar, top-right timer/revive pills, and floor modal.
 ResponsiveUiRules.DUNGEON_HUD = {
 	topLeftMarginX = 24,
 	topLeftMarginY = 78,
 	topLeftWidth = 220,
 	topLeftHeight = 56,
-	bossHudOffsetY = 98,
+	bossHudOffsetY = 14,
 	bossHudWidth = 760,
-	bossHudHeight = 134,
-	bossCalloutOffsetY = 242, -- 10px below bossHud (98 + 134 + 10)
+	bossHudHeight = 45,
+	bossMetaMarginX = 24,
+	bossMetaOffsetY = 14,
+	bossMetaGap = 10,
+	bossMetaTimerWidth = 142,
+	bossMetaReviveWidth = 116,
+	bossMetaWidth = 268, -- 142 + 10 + 116
+	bossMetaHeight = 45,
+	bossCalloutOffsetY = 69, -- 10px below bossHud (14 + 45 + 10)
 	bossCalloutWidth = 460,
 	bossCalloutHeight = 46,
 	floorModalWidth = 1120,
@@ -518,6 +526,18 @@ function ResponsiveUiRules.computeDungeonHudLayout(metrics: CanvasMetrics): Dung
 			cfg.bossHudOffsetY,
 			cfg.bossHudWidth,
 			cfg.bossHudHeight
+		),
+		bossMeta = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			1,
+			0,
+			1,
+			-cfg.bossMetaMarginX,
+			0,
+			cfg.bossMetaOffsetY,
+			cfg.bossMetaWidth,
+			cfg.bossMetaHeight
 		),
 		bossCallout = ResponsiveUiRules.resolveAnchoredRect(
 			w,

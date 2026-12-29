@@ -2,6 +2,7 @@
 local RS = game:GetService("ReplicatedStorage")
 local Animation = require(RS.Core.AnimationDriver)
 local Rules = require(RS.Shared.Rules.PenWorkoutRules)
+local BossCutsceneRules = require(RS.Shared.Rules.BossCutsceneRules)
 local Collision = require(RS.Shared.Rules.PenCollisionRules)
 local Pen = require(RS.Shared.Rules.PenWorldRules)
 local Grip = require(script.Parent.BossCutsceneDriver)
@@ -28,6 +29,13 @@ end
 
 local function isFiniteNumber(value: any): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function resolveGroundTopY(base: BasePart?): number?
+	if base == nil or base.Parent == nil then
+		return nil
+	end
+	return base.Position.Y + base.Size.Y * 0.5
 end
 
 local function slimCollisionRadius(bodyRadius: number, isBoss: boolean): number
@@ -81,6 +89,7 @@ function Gym.release(visual: Model)
 	for _, bone in state.bones do
 		bone.Transform = CFrame.identity
 	end
+	Grip.releaseHandGrip(visual)
 	Animation.stop(visual, 0)
 end
 
@@ -178,48 +187,56 @@ local function syncUnlockedEquipment(state: any, plot: any, pivot: CFrame)
 	end
 	state.unlockedCount = unlockedCount
 	state.clearedFloor = clearedFloor
+	if state.groundPropKind == nil then
+		state.groundPropKind = {}
+	end
 	local template = RS:FindFirstChild("PenDumbbell")
 	for id = 1, Rules.MAX_STATIONS do
 		local zone = state.zones[id]
-		local wantsDumbbell = zone ~= nil and zone.kind == "Dumbbell" and id <= unlockedCount
-		if wantsDumbbell then
-			if state.ground[id] == nil and template ~= nil and template:IsA("Model") then
-				local pair = {}
-				for _, sideOffset in { -1, 1 } do
-					local prop = template:Clone()
-					prop:ScaleTo(prop:GetScale() * 1.5)
-					prop:PivotTo(
-						pivot * CFrame.new(zone.x, 1.14, zone.z + sideOffset * 2.4) * CFrame.Angles(0, zone.yaw, 0)
-					)
-					prop.Parent = state.folder
-					table.insert(pair, prop)
-				end
-				state.ground[id] = pair
+		local visible, propKind = Rules.isEquipmentVisibleForStation(id, unlockedCount, clearedFloor)
+		if not visible or zone == nil then
+			if state.ground[id] ~= nil then
+				destroyPair(state.ground[id])
+				state.ground[id] = nil
+				state.groundPropKind[id] = nil
 			end
-		elseif state.ground[id] ~= nil then
-			destroyPair(state.ground[id])
-			state.ground[id] = nil
-		end
-	end
-	for id = Rules.EXERCISE_STATION_START, Rules.MAX_ALL_STATIONS do
-		local zone = state.zones[id]
-		if zone == nil then
 			continue
 		end
-		local propKind = zone.propType
-		local unlocked = Rules.isStationKindUnlocked(zone.kind, clearedFloor)
-		local wantsProp = unlocked and (propKind == "Barbell" or propKind == "Kettlebell")
-		if wantsProp then
-			if state.ground[id] == nil then
-				local prop = cloneGymProp(propKind :: string)
+		if state.ground[id] ~= nil and state.groundPropKind[id] ~= propKind then
+			destroyPair(state.ground[id])
+			state.ground[id] = nil
+			state.groundPropKind[id] = nil
+		end
+		if state.ground[id] == nil then
+			if propKind == "DualDumbbell" then
+				if template ~= nil and template:IsA("Model") then
+					local pair = {}
+					for _, sideOffset in { -1, 1 } do
+						local prop = template:Clone()
+						prop:ScaleTo(prop:GetScale() * 1.5)
+						prop:PivotTo(
+							pivot * CFrame.new(zone.x, 1.14, zone.z + sideOffset * 2.4) * CFrame.Angles(0, zone.yaw, 0)
+						)
+						prop.Parent = state.folder
+						table.insert(pair, prop)
+					end
+					state.ground[id] = pair
+					state.groundPropKind[id] = propKind
+				end
+			elseif propKind == "Barbell" or propKind == "Kettlebell" then
+				local prop = cloneGymProp(propKind)
+				if propKind == "Kettlebell" then
+					pcall(function()
+						prop:ScaleTo(prop:GetScale() * BossCutsceneRules.computePenKettlebellScale(1))
+					end)
+				end
 				local yOffset = if propKind == "Barbell" then 1.0 else 0.9
 				prop:PivotTo(pivot * CFrame.new(zone.x, yOffset, zone.z) * CFrame.Angles(0, zone.yaw, 0))
 				prop.Parent = state.folder
+				Grip.seatPropOnFloor(prop, resolveGroundTopY(state.base))
 				state.ground[id] = { prop }
+				state.groundPropKind[id] = propKind
 			end
-		elseif state.ground[id] ~= nil then
-			destroyPair(state.ground[id])
-			state.ground[id] = nil
 		end
 	end
 	hideHeldGround()
@@ -231,51 +248,24 @@ local function build(plot: any, pivot: CFrame): any
 	end
 	local side = readPlotDim(plot, "PlotSideLength", 50)
 	local depth = readPlotDim(plot, "PlotDepth", 130)
+	local fallbackStations = Rules.buildStations(side, depth)
 	local zones = {}
 	for i = 1, Rules.MAX_STATIONS do
+		local spec = fallbackStations[i]
 		local anchor = plot.ground:FindFirstChild("PenWorkout_Station" .. i)
-		if anchor ~= nil and anchor:IsA("Attachment") then
-			local p = pivot:PointToObjectSpace(anchor.WorldPosition)
-			local kindAttr = anchor:GetAttribute("StationKind")
-			local yawAttr = anchor:GetAttribute("StationYaw")
-			local kind = if kindAttr == "Dumbbell" or kindAttr == "Squat" then kindAttr else Rules.stationKind(i)
-			local yaw = if isFiniteNumber(yawAttr) then yawAttr else 0
-			local row = if kind == "Squat" then "Center" elseif p.X >= 0 then "Top" else "Bottom"
-			zones[i] = {
-				id = i,
-				kind = kind,
-				row = row,
-				x = p.X,
-				z = p.Z,
-				yaw = yaw,
-				radius = Rules.STATION_RADIUS,
-			}
-		end
-	end
-	for _, spec in Rules.buildGymExerciseStations(side, depth) do
 		local x = spec.x
 		local z = spec.z
 		local yaw = spec.yaw
-		if type(spec.anchorName) == "string" then
-			local found = plot.model:FindFirstChild(spec.anchorName, true)
-			if found ~= nil and found:IsA("Attachment") then
-				local p = pivot:PointToObjectSpace(found.WorldPosition)
-				x, z = p.X, p.Z
-				local yawAttr = found:GetAttribute("StationYaw")
-				if isFiniteNumber(yawAttr) then
-					yaw = yawAttr
-				end
-			elseif found ~= nil and found:IsA("BasePart") then
-				local p = pivot:PointToObjectSpace(found.Position)
-				x, z = p.X, p.Z
-				local yawAttr = found:GetAttribute("StationYaw")
-				if isFiniteNumber(yawAttr) then
-					yaw = yawAttr
-				end
+		if anchor ~= nil and anchor:IsA("Attachment") then
+			local p = pivot:PointToObjectSpace(anchor.WorldPosition)
+			x, z = p.X, p.Z
+			local yawAttr = anchor:GetAttribute("StationYaw")
+			if isFiniteNumber(yawAttr) then
+				yaw = yawAttr
 			end
 		end
-		zones[spec.id] = {
-			id = spec.id,
+		zones[i] = {
+			id = i,
 			kind = spec.kind,
 			row = spec.row,
 			x = x,
@@ -283,7 +273,6 @@ local function build(plot: any, pivot: CFrame): any
 			yaw = yaw,
 			radius = Rules.STATION_RADIUS,
 			propType = spec.propType,
-			anchorName = spec.anchorName,
 		}
 	end
 	local folder = Instance.new("Folder")
@@ -292,6 +281,7 @@ local function build(plot: any, pivot: CFrame): any
 	local state = {
 		folder = folder,
 		ground = {},
+		groundPropKind = {},
 		zones = zones,
 		track = Rules.buildPatrolTrack(side, depth),
 		laneTracks = {},
@@ -467,14 +457,12 @@ function Gym.prepare(plot: any, pivot: CFrame, now: number, dt: number, clearanc
 
 	local activeZones: { [number]: Collision.Zone } = {}
 	local clearedFloor = state.clearedFloor or 0
-	for id = 1, Rules.MAX_ALL_STATIONS do
+	for id = 1, Rules.MAX_STATIONS do
 		local zone = state.zones[id]
 		if zone ~= nil then
-			local isUnlockedDumbbell = zone.kind == "Dumbbell" and id <= unlockedCount
-			local isUnlockedEquip = (zone.propType == "Barbell" or zone.propType == "Kettlebell")
-				and Rules.isStationKindUnlocked(zone.kind, clearedFloor)
+			local equipVisible = Rules.isEquipmentVisibleForStation(id, unlockedCount, clearedFloor)
 			local isOccupiedFloor = occupiedSquats[id] == true
-			if isUnlockedDumbbell or isUnlockedEquip or isOccupiedFloor then
+			if equipVisible or isOccupiedFloor then
 				activeZones[id] = { x = zone.x, z = zone.z, radius = zone.radius }
 			end
 		end
@@ -820,13 +808,21 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 			setPairHidden(s.ground, true)
 		elseif propType == "Barbell" or propType == "Kettlebell" then
 			local prop = cloneGymProp(propType)
-			local scaleMult = math.clamp((model:GetAttribute("BossScale") or 1) * 1.15, 0.7, 2.5)
+			local scaleMult = if propType == "Barbell"
+				then BossCutsceneRules.computeWorkoutBarbellBaseScale(model:GetAttribute("BossScale"))
+				else BossCutsceneRules.computePenKettlebellScale(model:GetAttribute("BossScale"))
 			pcall(function()
 				prop:ScaleTo(prop:GetScale() * scaleMult)
 			end)
+			if propType == "Barbell" then
+				prop:SetAttribute("GymBarbellMaxLength", BossCutsceneRules.BARBELL_PEN_MAX_LENGTH_STUDS)
+			end
 			prop.Parent = state.folder
 			table.insert(s.weights, prop)
-			s.bind = if propType == "Barbell" then Grip.bindBarbell(model, prop) else Grip.bindKettlebell(model, prop)
+			local floorY = resolveGroundTopY(state.base)
+			s.bind = if propType == "Barbell"
+				then Grip.bindBarbell(model, prop, floorY)
+				else Grip.bindKettlebell(model, prop, floorY)
 			if not Animation.playClip(model, clip, { looped = true, targetDurationSec = period }) then
 				Gym.release(model)
 				active[model] = { zone = zone, start = start, weights = {}, ground = {}, bones = {}, failed = true }

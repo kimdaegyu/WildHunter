@@ -188,6 +188,28 @@ function CageCarryRules.shouldShowCarryActionBar(carryingCage: CarriedCage?, inD
 	return carryingCage ~= nil and inDungeon ~= true
 end
 
+-- Show the carried-cage Sell button only when BOTH the 1F Pen egg/cage queue AND the cage bag
+-- are full so the player cannot place or store the carried cage anywhere.
+function CageCarryRules.shouldShowCarrySellButton(
+	carryingCage: CarriedCage?,
+	inDungeon: boolean,
+	penEggCount: number,
+	maxEggQueue: number,
+	cageInventory: { StoredCage }?,
+	cageMaxSlots: number
+): boolean
+	if not CageCarryRules.shouldShowCarryActionBar(carryingCage, inDungeon) then
+		return false
+	end
+	local penCount = if isFiniteNumber(penEggCount) and penEggCount > 0 then math.floor(penEggCount) else 0
+	local penFull = if isFiniteSlotLimit(maxEggQueue) then penCount >= maxEggQueue else true
+	if not penFull then
+		return false
+	end
+	local inv: { StoredCage } = if type(cageInventory) == "table" then cageInventory else {}
+	return CageCarryRules.isCageInventoryFull(inv, cageMaxSlots)
+end
+
 -- Returns true if (x, z) lies inside [minX - margin, maxX + margin] x [minZ - margin, maxZ + margin]
 -- (normalizing min/max order automatically). Non-finite inputs return false. Default margin = 0.
 function CageCarryRules.isPointInsidePenBounds(

@@ -704,4 +704,38 @@ return function(t: any)
 		assert.equal(CombatFeelRules.computeSoftStopMoveDist(18, 12, 0 / 0), 6.5)
 		assert.equal(CombatFeelRules.computeSoftStopMoveDist(18, 12, -2), 6.5)
 	end)
+
+	t.test("full-charge burst spec and character scale pulse respect reducedVfx and settle cleanly", function()
+		local normal = CombatFeelRules.getFullChargeBurstSpec(false)
+		local reduced = CombatFeelRules.getFullChargeBurstSpec(true)
+		assert.truthy(normal.characterScalePeak > 1.1)
+		assert.truthy(reduced.characterScalePeak > 1 and reduced.characterScalePeak < normal.characterScalePeak)
+		assert.truthy(normal.fovDeltaDeg < -3)
+		assert.equal(reduced.blurPeakSize, 0)
+		assert.truthy(normal.blurPeakSize > 0)
+
+		assert.equal(CombatFeelRules.computeFullChargeScaleFactor(-0.1, normal), 1)
+		assert.equal(CombatFeelRules.computeFullChargeScaleFactor(0, normal), 1)
+		assert.near(
+			CombatFeelRules.computeFullChargeScaleFactor(normal.scaleExpandSec, normal),
+			normal.characterScalePeak,
+			1e-6
+		)
+		local midRecover =
+			CombatFeelRules.computeFullChargeScaleFactor(normal.scaleExpandSec + normal.scaleRecoverSec * 0.5, normal)
+		assert.truthy(midRecover > 1 and midRecover < normal.characterScalePeak)
+		assert.equal(
+			CombatFeelRules.computeFullChargeScaleFactor(normal.scaleExpandSec + normal.scaleRecoverSec, normal),
+			1
+		)
+		assert.equal(CombatFeelRules.computeFullChargeScaleFactor(0 / 0, normal), 1)
+
+		local impulse = CombatFeelRules.makeFovPunchImpulse(-5.4, 0.28, true, false)
+		assert.near(impulse.deltaDeg, -5.4, 1e-6)
+		assert.near(impulse.durationSec, 0.28, 1e-6)
+		local muted = CombatFeelRules.makeFovPunchImpulse(-5.4, 0.28, false, false)
+		assert.equal(muted.deltaDeg, 0)
+		local clamped = CombatFeelRules.makeFovPunchImpulse(-99, 0.3, true, false)
+		assert.equal(clamped.deltaDeg, -CombatFeelRules.MAX_FOV_PUNCH_DEG)
+	end)
 end

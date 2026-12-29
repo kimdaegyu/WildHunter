@@ -239,9 +239,9 @@ local LOOP_CLIP_SUFFIXES = {
 	"_Squat",
 	"_BicepCurl",
 	"_AirSquat",
+	"_AirSquatBentArms",
 	"_PushUp",
 	"_Burpee",
-	"_Snatch",
 	"_OverheadSquat",
 	"_BackSquat",
 	"_KettlebellSwing",
@@ -254,9 +254,9 @@ AnimationContractRules.GYM_BOSS_CLIPS = table.freeze({
 	DefeatFallBack = "Boss_Gym_Defeat_FallBack",
 	BicepCurl = "Boss_Gym_Exercise_BicepCurl",
 	AirSquat = "Boss_Gym_Exercise_AirSquat",
+	AirSquatBentArms = "Boss_Gym_Exercise_AirSquatBentArms",
 	PushUp = "Boss_Gym_Exercise_PushUp",
 	Burpee = "Boss_Gym_Exercise_Burpee",
-	Snatch = "Boss_Gym_Exercise_Snatch",
 	OverheadSquat = "Boss_Gym_Exercise_OverheadSquat",
 	BackSquat = "Boss_Gym_Exercise_BackSquat",
 	KettlebellSwing = "Boss_Gym_Exercise_KettlebellSwing",
@@ -509,9 +509,9 @@ function AnimationContractRules.defaultZone1Clips(): { string }
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.DefeatFallBack)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.BicepCurl)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.AirSquat)
+	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.AirSquatBentArms)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.PushUp)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.Burpee)
-	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.Snatch)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.OverheadSquat)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.BackSquat)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.KettlebellSwing)

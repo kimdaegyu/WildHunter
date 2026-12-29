@@ -177,6 +177,12 @@ export type LoadedDungeonData = {
 	buffShrineDurationSec: number,
 	buffShrineAtkBonus: number,
 	buffShrineMoveSpeedBonus: number,
+	bossReviveCooldownSec: number?,
+	bossFreeReviveMaxCount: number?,
+	bossReviveInvulnSec: number?,
+	bossReviveDecisionTimeoutSec: number?,
+	bossTimeLimitSec: number?,
+	bossTimeWarnThresholdSec: number?,
 }
 
 local DEFAULT_CONSTS: { [string]: number } = {
@@ -190,6 +196,12 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	BuffShrineDurationSec = 60,
 	BuffShrineAtkBonus = 0.25,
 	BuffShrineMoveSpeedBonus = 0.20,
+	BossReviveCooldownSec = 10,
+	BossFreeReviveMaxCount = 2,
+	BossReviveInvulnSec = 3,
+	BossReviveDecisionTimeoutSec = 30,
+	BossTimeLimitSec = 180,
+	BossTimeWarnThresholdSec = 10,
 }
 
 local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
@@ -710,6 +722,12 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 	local buffShrineDurationSec = constValue(tables.consts, "BuffShrineDurationSec")
 	local buffShrineAtkBonus = constValue(tables.consts, "BuffShrineAtkBonus")
 	local buffShrineMoveSpeedBonus = constValue(tables.consts, "BuffShrineMoveSpeedBonus")
+	local bossReviveCooldownSec = constValue(tables.consts, "BossReviveCooldownSec")
+	local bossFreeReviveMaxCount = constValue(tables.consts, "BossFreeReviveMaxCount")
+	local bossReviveInvulnSec = constValue(tables.consts, "BossReviveInvulnSec")
+	local bossReviveDecisionTimeoutSec = constValue(tables.consts, "BossReviveDecisionTimeoutSec")
+	local bossTimeLimitSec = constValue(tables.consts, "BossTimeLimitSec")
+	local bossTimeWarnThresholdSec = constValue(tables.consts, "BossTimeWarnThresholdSec")
 	local useTempCombatPrefabs = constBool(tables.consts, "UseTempCombatPrefabs", false)
 	local tempSwarmTestCount = constValue(tables.consts, "TempSwarmTestCount")
 	if tempSwarmTestCount < 0 then
@@ -1007,6 +1025,12 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		buffShrineDurationSec = buffShrineDurationSec,
 		buffShrineAtkBonus = buffShrineAtkBonus,
 		buffShrineMoveSpeedBonus = buffShrineMoveSpeedBonus,
+		bossReviveCooldownSec = bossReviveCooldownSec,
+		bossFreeReviveMaxCount = bossFreeReviveMaxCount,
+		bossReviveInvulnSec = bossReviveInvulnSec,
+		bossReviveDecisionTimeoutSec = bossReviveDecisionTimeoutSec,
+		bossTimeLimitSec = bossTimeLimitSec,
+		bossTimeWarnThresholdSec = bossTimeWarnThresholdSec,
 	}
 end
 

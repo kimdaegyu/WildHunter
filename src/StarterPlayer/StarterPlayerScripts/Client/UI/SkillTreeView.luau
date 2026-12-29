@@ -462,9 +462,10 @@ local function makeNode(parent: Instance, node: any, hooks: Hooks): NodeWidget
 		hooks.select(nodeId)
 	end)
 
-	local title = makeLabel(holder, "Title", 17, 8, COLOR.text, Enum.TextXAlignment.Center)
-	title.TextWrapped = false
+	local title = makeLabel(holder, "Title", 22, 13, COLOR.text, Enum.TextXAlignment.Center)
+	title.TextWrapped = true
 	title.ZIndex = 6
+	UITheme.applyStroke(title, COLOR.ink, 1.5, 0)
 
 	local rankPill = Instance.new("Frame")
 	rankPill.Name = "RankPill"
@@ -475,7 +476,7 @@ local function makeNode(parent: Instance, node: any, hooks: Hooks): NodeWidget
 	rankPill.ZIndex = 6
 	UITheme.applyCorner(rankPill, 6)
 	UITheme.applyStroke(rankPill, COLOR.lockedRim, 1.5, 0)
-	local rank = makeLabel(rankPill, "Rank", 16, 7, COLOR.text, Enum.TextXAlignment.Center)
+	local rank = makeLabel(rankPill, "Rank", 20, 11, COLOR.text, Enum.TextXAlignment.Center)
 	rank.Size = UDim2.fromScale(1, 1)
 	rank.TextWrapped = false
 	rank.ZIndex = 7
@@ -535,10 +536,10 @@ local function sizeNode(widget: NodeWidget, mobile: boolean)
 	local side = nodeSide(widget.shape, mobile)
 	local reach = if widget.shape == "Diamond" then math.floor(side * 0.21) else 0
 	widget.holder.Size = UDim2.fromOffset(side, side)
-	local pillW = if mobile then 52 else 56
-	local pillH = if mobile then 20 else 22
-	local titleW = if mobile then 124 else 140
-	local titleH = if mobile then 20 else 24
+	local pillW = if mobile then 58 else 66
+	local pillH = if mobile then 22 else 26
+	local titleW = if mobile then 104 else 116
+	local titleH = if mobile then 34 else 42
 	widget.rankPill.Size = UDim2.fromOffset(pillW, pillH)
 	widget.rankPill.Position = UDim2.new(0.5, 0, 1, reach + 4)
 	widget.title.Size = UDim2.fromOffset(titleW, titleH)
@@ -547,7 +548,7 @@ local function sizeNode(widget: NodeWidget, mobile: boolean)
 		widget.title.Position = UDim2.new(0.5, 0, 0, -(reach + 4))
 	else
 		widget.title.AnchorPoint = Vector2.new(0.5, 0)
-		widget.title.Position = UDim2.new(0.5, 0, 1, reach + 4 + pillH + 2)
+		widget.title.Position = UDim2.new(0.5, 0, 1, reach + 4 + pillH + 3)
 	end
 	local badgeK = if widget.shape == "Square" then 0.46 elseif widget.shape == "Diamond" then 0.38 else 0.4
 	widget.badge.Position = UDim2.new(0.5, math.floor(side * badgeK), 0.5, -math.floor(side * badgeK))
@@ -592,7 +593,7 @@ local function makeHub(parent: Instance): HubWidget
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	medal.Parent = root
 
-	local label = makeLabel(medal, "Level", 22, 8, COLOR.headerWhite, Enum.TextXAlignment.Center)
+	local label = makeLabel(medal, "Level", 25, 12, COLOR.headerWhite, Enum.TextXAlignment.Center)
 	label.Position = UDim2.fromOffset(4, 0)
 	label.Size = UDim2.new(1, -8, 1, 0)
 	label.TextWrapped = false

@@ -1661,4 +1661,165 @@ return function(t: any)
 		local joined = mustWorld(DungeonRuntimeDomain.joinInstance(created, data, 2, 1, 1, 1, 1))
 		assert.equal(joined.playerFloor[2], 2)
 	end)
+
+	t.test(
+		"Boss revive flow: downed holds solo reset, 2 free revives, Monthly unlimited, immediate outside reset",
+		function()
+			local empty = DungeonRuntimeDomain.createWorld(data)
+			local w0 = mustWorld(DungeonRuntimeDomain.createInstance(empty, data, 1, 1, 1, 10, 0))
+			local w1 = mustWorld(DungeonRuntimeDomain.enterBossZone(w0, data, 1, 1))
+			-- Advance past intro freeze and trigger first aggro + 3-minute timer.
+			local w2, ev2 = DungeonRuntimeDomain.stepFloor(w1, data, 1, 10, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+			}, zeroRng)
+			assert.truthy(w2.floors[1].session.bossEncounterActive)
+			assert.truthy(findEvent(ev2, "BossTimerStarted") ~= nil)
+			assert.equal(w2.floors[1].bossTimerExpiresAt, 190)
+
+			-- Downed in solo: boss must NOT reset and downed attacks are rejected.
+			local downOk, downRes = DungeonRuntimeDomain.markPlayerDownedInBoss(w2, data, 1, 20)
+			assert.truthy(downOk)
+			local wDown = downRes :: DungeonRuntimeDomain.DungeonWorldState
+			assert.truthy(wDown.floors[1].session.bossEncounterActive)
+			assert.equal(wDown.floors[1].bossResetSeq, 0)
+			local badHit = DungeonRuntimeDomain.applyBossHit(wDown, data, {
+				userId = 1,
+				damage = 50,
+				stunDamage = 0,
+				knockdownDamage = 0,
+				partBreakDamage = 0,
+			}, 21)
+			assert.falsy(badHit.accepted)
+			assert.equal(badHit.reason, "PlayerDowned")
+
+			-- Boss stops targeting downed solo player without resetting.
+			local wWait, _ = DungeonRuntimeDomain.stepFloor(wDown, data, 1, 25, 0.05, {
+				{ userId = 1, distance = 12, alive = true },
+			}, zeroRng)
+			assert.equal(wWait.floors[1].bossMainTargetUserId, nil)
+			assert.equal(wWait.floors[1].bossResetSeq, 0)
+
+			-- Cannot revive before 10s cooldown
+			local earlyOk, earlyReason = DungeonRuntimeDomain.revivePlayerInDungeon(wWait, data, 1, false, 29.9)
+			assert.falsy(earlyOk)
+			assert.equal(earlyReason, "Cooldown")
+
+			-- Revive #1 succeeds at +10s
+			local rev1Ok, rev1Res = DungeonRuntimeDomain.revivePlayerInDungeon(wWait, data, 1, false, 30)
+			assert.truthy(rev1Ok)
+			local wRev1 = rev1Res :: DungeonRuntimeDomain.DungeonWorldState
+			assert.equal((wRev1.floors[1].revivesUsedByUserId or {})[1], 1)
+
+			-- Down #2 & Revive #2
+			local wDown2 = mustWorld(DungeonRuntimeDomain.markPlayerDownedInBoss(wRev1, data, 1, 40))
+			local wRev2 = mustWorld(DungeonRuntimeDomain.revivePlayerInDungeon(wDown2, data, 1, false, 50))
+			assert.equal((wRev2.floors[1].revivesUsedByUserId or {})[1], 2)
+
+			-- Down #3: blocked without Monthly Boost, succeeds immediately after cooldown with Monthly Boost
+			local wDown3 = mustWorld(DungeonRuntimeDomain.markPlayerDownedInBoss(wRev2, data, 1, 60))
+			local noFreeOk, noFreeReason = DungeonRuntimeDomain.revivePlayerInDungeon(wDown3, data, 1, false, 70)
+			assert.falsy(noFreeOk)
+			assert.equal(noFreeReason, "NoRevivesLeft")
+			local monthlyOk, monthlyRes = DungeonRuntimeDomain.revivePlayerInDungeon(wDown3, data, 1, true, 70)
+			assert.truthy(monthlyOk)
+			local wRev3 = monthlyRes :: DungeonRuntimeDomain.DungeonWorldState
+			assert.equal((wRev3.floors[1].revivesUsedByUserId or {})[1], 3)
+
+			-- Down #4: immediate Revive Outside before 10s cooldown resets boss and clears revive counter
+			local wDown4 = mustWorld(DungeonRuntimeDomain.markPlayerDownedInBoss(wRev3, data, 1, 80))
+			local outOk, outRes = DungeonRuntimeDomain.revivePlayerOutside(wDown4, data, 1, 81)
+			assert.truthy(outOk)
+			local wOut = outRes :: DungeonRuntimeDomain.DungeonWorldState
+			assert.falsy(wOut.floors[1].session.bossEncounterActive)
+			assert.equal(wOut.floors[1].bossResetSeq, 1)
+			assert.equal((wOut.floors[1].revivesUsedByUserId or {})[1], nil)
+			assert.equal(wOut.floors[1].bossTimerExpiresAt, nil)
+		end
+	)
+
+	t.test("AFK downed player auto-exits after cooldown+timeout and resets empty boss", function()
+		local empty = DungeonRuntimeDomain.createWorld(data)
+		local w0 = mustWorld(DungeonRuntimeDomain.createInstance(empty, data, 1, 1, 1, 10, 0))
+		local w1 = mustWorld(DungeonRuntimeDomain.enterBossZone(w0, data, 1, 1))
+		local w2, _ = DungeonRuntimeDomain.stepFloor(w1, data, 1, 10, 0.05, {
+			{ userId = 1, distance = 12, alive = true },
+		}, zeroRng)
+		local wDown = mustWorld(DungeonRuntimeDomain.markPlayerDownedInBoss(w2, data, 1, 20))
+		-- At t=59 (20 + 10 + 29): still downed
+		local wStill, evStill = DungeonRuntimeDomain.stepFloor(wDown, data, 1, 59, 0.05, {
+			{ userId = 1, distance = 12, alive = true },
+		}, zeroRng)
+		assert.equal(findEvent(evStill, "PlayerAutoRevivedOutside"), nil)
+		assert.truthy(wStill.floors[1].session.bossEncounterActive)
+
+		-- At t=60 (20 + 10 + 30): auto outside + boss reset
+		local wAuto, evAuto = DungeonRuntimeDomain.stepFloor(wStill, data, 1, 60, 0.05, {
+			{ userId = 1, distance = 12, alive = true },
+		}, zeroRng)
+		local autoEv = findEvent(evAuto, "PlayerAutoRevivedOutside")
+		assert.truthy(autoEv ~= nil)
+		assert.equal(autoEv.targetUserId, 1)
+		assert.truthy(findEvent(evAuto, "BossReset") ~= nil)
+		assert.falsy(wAuto.floors[1].session.bossEncounterActive)
+	end)
+
+	t.test("Boss 3-minute timer expires, ejects all arena players, resets boss, and skips Tutorial", function()
+		-- 1) Standard B1F timer expiry
+		local empty = DungeonRuntimeDomain.createWorld(data)
+		local w0 = mustWorld(DungeonRuntimeDomain.createInstance(empty, data, 1, 1, 2, 10, 0, "Party", 5))
+		local w1 = mustWorld(DungeonRuntimeDomain.joinInstance(w0, data, 2, 1, 10, 1, 5))
+		local w2 = mustWorld(DungeonRuntimeDomain.enterBossZone(w1, data, 1, 2))
+		local w3 = mustWorld(DungeonRuntimeDomain.enterBossZone(w2, data, 2, 2))
+		local w4, ev4 = DungeonRuntimeDomain.stepFloor(w3, data, 1, 10, 0.05, {
+			{ userId = 1, distance = 12, alive = true },
+			{ userId = 2, distance = 15, alive = true },
+		}, zeroRng)
+		assert.truthy(findEvent(ev4, "BossTimerStarted") ~= nil)
+		assert.equal(w4.floors[1].bossTimerExpiresAt, 190)
+
+		-- Down player 2 shortly before timer expiry -> both 1 (alive) and 2 (downed) ejected & boss reset
+		local w5 = mustWorld(DungeonRuntimeDomain.markPlayerDownedInBoss(w4, data, 2, 175))
+		local wExp, evExp = DungeonRuntimeDomain.stepFloor(w5, data, 1, 190, 0.05, {
+			{ userId = 1, distance = 12, alive = true },
+			{ userId = 2, distance = 15, alive = true },
+		}, zeroRng)
+		local expEv = findEvent(evExp, "BossTimerExpired")
+		assert.truthy(expEv ~= nil)
+		assert.equal(#(expEv.ejectedUserIds or {}), 2)
+		assert.falsy(wExp.floors[1].session.bossEncounterActive)
+		assert.falsy(wExp.floors[1].session.barrierActive)
+		assert.equal(wExp.floors[1].bossTimerExpiresAt, nil)
+		assert.equal(wExp.floors[1].bossResetSeq, 1)
+
+		-- 2) Downed participant still receives Boss Clear rewards
+		local p0 = mustWorld(DungeonRuntimeDomain.enterBossZone(wExp, data, 1, 200))
+		local p1 = mustWorld(DungeonRuntimeDomain.enterBossZone(p0, data, 2, 200))
+		local p2, _ = DungeonRuntimeDomain.stepFloor(p1, data, 1, 210, 0.05, {
+			{ userId = 1, distance = 12, alive = true },
+			{ userId = 2, distance = 15, alive = true },
+		}, zeroRng)
+		local p3 = mustWorld(DungeonRuntimeDomain.markPlayerDownedInBoss(p2, data, 2, 215))
+		local killOutcome = DungeonRuntimeDomain.applyBossHit(p3, data, {
+			userId = 1,
+			damage = 9999999,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+		}, 216)
+		assert.truthy(killOutcome.bossKilled)
+		assert.equal(#killOutcome.participantUserIds, 2)
+		assert.equal((killOutcome.nextWorld.floors[1].downedPlayers or {})[2], nil)
+
+		-- 3) Tutorial excludes both revive and 3-minute timer
+		local tut = mustWorld(DungeonRuntimeDomain.createTutorialInstance(empty, data, 99, 1, 0))
+		local tutIn = mustWorld(DungeonRuntimeDomain.enterBossZone(tut, data, 99, 1))
+		local tutStep, tutEv = DungeonRuntimeDomain.stepFloor(tutIn, data, 99, 10, 0.05, {
+			{ userId = 99, distance = 12, alive = true },
+		}, zeroRng)
+		assert.equal(findEvent(tutEv, "BossTimerStarted"), nil)
+		assert.equal(tutStep.floors[99].bossTimerExpiresAt, nil)
+		local tutDownOk, tutDownReason = DungeonRuntimeDomain.markPlayerDownedInBoss(tutStep, data, 99, 12)
+		assert.falsy(tutDownOk)
+		assert.equal(tutDownReason, "TutorialExcluded")
+	end)
 end

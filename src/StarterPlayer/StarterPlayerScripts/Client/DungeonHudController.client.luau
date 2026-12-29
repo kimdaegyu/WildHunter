@@ -17,6 +17,7 @@ local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules)
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
 local BossCutsceneRules = require(ReplicatedStorage.Shared.Rules.BossCutsceneRules)
+local BossReviveRules = require(ReplicatedStorage.Shared.Rules.BossReviveRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local CameraShakeDriver = require(script.Parent.Systems.CameraShakeDriver)
@@ -114,7 +115,28 @@ type BossHud = {
 	damageState: string?,
 	encounterId: string?,
 	introEpoch: number?,
+	timerActive: boolean,
+	timerRemainingSec: number?,
+	timerLimitSec: number,
+	timerWarnThresholdSec: number,
+	timerExpiredSeq: number,
 	parts: { BossPartRow },
+}
+
+type LocalReviveHud = {
+	isDowned: boolean,
+	usedCount: number,
+	freeMaxCount: number,
+	remainingFreeCount: number,
+	isUnlimited: boolean,
+	canReviveInDungeon: boolean,
+	reason: string,
+	cooldownRemainingSec: number,
+	autoOutsideRemainingSec: number,
+	cooldownSec: number,
+	monthlyPriceRobux: number,
+	reviveSeq: number,
+	syncedAt: number,
 }
 
 type PreviewCage = {
@@ -168,6 +190,8 @@ type DungeonSync = {
 	floors: { FloorRow },
 	boss: BossHud?,
 	bossPreview: BossPreview?,
+	localRevive: LocalReviveHud?,
+	syncedAt: number,
 }
 
 type PartSlot = {
@@ -429,7 +453,34 @@ local function readBoss(value: unknown): BossHud?
 		damageState = readString(row.damageState),
 		encounterId = readString(row.encounterId),
 		introEpoch = readNumber(row.introEpoch),
+		timerActive = row.timerActive == true,
+		timerRemainingSec = readNumber(row.timerRemainingSec),
+		timerLimitSec = readNumber(row.timerLimitSec) or 180,
+		timerWarnThresholdSec = readNumber(row.timerWarnThresholdSec) or 10,
+		timerExpiredSeq = readNumber(row.timerExpiredSeq) or 0,
 		parts = parts,
+	}
+end
+
+local function readLocalRevive(value: unknown, syncedAt: number): LocalReviveHud?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local row = value :: { [string]: any }
+	return {
+		isDowned = row.isDowned == true,
+		usedCount = readNumber(row.usedCount) or 0,
+		freeMaxCount = readNumber(row.freeMaxCount) or 2,
+		remainingFreeCount = readNumber(row.remainingFreeCount) or 0,
+		isUnlimited = row.isUnlimited == true,
+		canReviveInDungeon = row.canReviveInDungeon == true,
+		reason = readString(row.reason) or "NotDowned",
+		cooldownRemainingSec = readNumber(row.cooldownRemainingSec) or 0,
+		autoOutsideRemainingSec = readNumber(row.autoOutsideRemainingSec) or 0,
+		cooldownSec = readNumber(row.cooldownSec) or 10,
+		monthlyPriceRobux = readNumber(row.monthlyPriceRobux) or 299,
+		reviveSeq = readNumber(row.reviveSeq) or 0,
+		syncedAt = syncedAt,
 	}
 end
 
@@ -583,6 +634,7 @@ local function readSync(value: unknown): DungeonSync?
 	if entryBlockReason == nil and player:GetAttribute("EquipInventoryOverflow") == true then
 		entryBlockReason = "EquipInventoryOverflow"
 	end
+	local syncedAt = os.clock()
 	return {
 		hunterLevel = hunterLevel,
 		highestClearedFloor = math.max(0, math.floor(highestClearedFloor)),
@@ -598,6 +650,8 @@ local function readSync(value: unknown): DungeonSync?
 		floors = floors,
 		boss = readBoss(row.boss),
 		bossPreview = readBossPreview(row.bossPreview),
+		localRevive = readLocalRevive(row.localRevive, syncedAt),
+		syncedAt = syncedAt,
 	}
 end
 
@@ -656,6 +710,7 @@ local dungeonTopbar = {
 	partyPressed = false,
 	partyClickable = false,
 	tooltipOwner = nil :: TextButton?,
+	onLayoutChanged = nil :: (() -> ())?,
 }
 
 local function assembleDungeonTopbar()
@@ -904,6 +959,9 @@ local function layoutDungeonTopbar()
 	dungeonTopbar.partyButton.Size = UDim2.fromOffset(partyPlace.size, partyPlace.size)
 	if dungeonTopbar.tooltipOwner ~= nil then
 		showDungeonTooltip(dungeonTopbar.tooltipOwner, dungeonTopbar.tooltip.Text)
+	end
+	if dungeonTopbar.onLayoutChanged ~= nil then
+		dungeonTopbar.onLayoutChanged()
 	end
 end
 
@@ -1222,6 +1280,8 @@ local function renderBossPreview(preview: BossPreview)
 	end
 end
 
+local BOSS_HP_CORNER = UIThemeTokens.CORNERS.panel
+
 local bossPanel = Instance.new("Frame")
 bossPanel.Name = "BossHud"
 bossPanel.AnchorPoint = Vector2.new(0.5, 0)
@@ -1229,14 +1289,14 @@ bossPanel.Position = UDim2.new(0.5, 0, 0, hud.bossHudOffsetY)
 bossPanel.Size = UDim2.fromOffset(hud.bossHudWidth, hud.bossHudHeight)
 bossPanel.Visible = false
 bossPanel.ZIndex = 5
-UITheme.applyPanelStyle(bossPanel)
+UITheme.applyPanelStyle(bossPanel, { corner = BOSS_HP_CORNER })
 bossPanel.Parent = root
 
 local clearReturnBanner = Instance.new("Frame")
 clearReturnBanner.Name = "ClearReturnBanner"
 clearReturnBanner.AnchorPoint = Vector2.new(0.5, 0)
-clearReturnBanner.Position = UDim2.new(0.5, 0, 0, hud.bossHudOffsetY + 12)
-clearReturnBanner.Size = UDim2.fromOffset(920, 72)
+clearReturnBanner.Position = UDim2.new(0.5, 0, 0, hud.bossCalloutOffsetY)
+clearReturnBanner.Size = UDim2.fromOffset(920, 64)
 clearReturnBanner.Visible = false
 clearReturnBanner.Active = false
 clearReturnBanner.ZIndex = 8
@@ -1261,110 +1321,144 @@ clearReturnLabel.TextColor3 = goldColor
 clearReturnLabel.TextWrapped = false
 ResponsiveCanvas.fitText(clearReturnLabel, 28, 6)
 
-local bossName = makeLabel(
-	bossPanel,
-	"BossName",
-	UDim2.fromOffset(14, 6),
-	UDim2.fromOffset(340, 26),
-	Enum.Font.GothamBlack,
-	26,
-	Enum.TextXAlignment.Left
-)
-local phaseLabel = makeLabel(
-	bossPanel,
-	"Phase",
-	UDim2.fromOffset(360, 6),
-	UDim2.fromOffset(210, 26),
-	Enum.Font.GothamBold,
-	20,
-	Enum.TextXAlignment.Center
-)
-local hpLabel = makeLabel(
-	bossPanel,
-	"HpValue",
-	UDim2.fromOffset(576, 6),
-	UDim2.fromOffset(168, 26),
-	Enum.Font.GothamBold,
-	20,
-	Enum.TextXAlignment.Right
-)
 local hpBar = ProgressBar.create({
 	name = "BossHp",
 	parent = bossPanel,
-	position = UDim2.fromOffset(14, 36),
-	size = UDim2.fromOffset(732, 16),
+	position = UDim2.fromScale(0, 0),
+	size = UDim2.fromScale(1, 1),
 	variant = "BossHp",
 	initialRatio = 1,
 })
-hpBar.root.ZIndex = 4
+hpBar.root.ZIndex = 6
+hpBar.root.BackgroundTransparency = 1
+local hpInnerStroke = hpBar.root:FindFirstChildOfClass("UIStroke")
+if hpInnerStroke ~= nil then
+	hpInnerStroke:Destroy()
+end
+local hpCorner = hpBar.root:FindFirstChildOfClass("UICorner")
+if hpCorner ~= nil then
+	hpCorner.CornerRadius = UDim.new(0, BOSS_HP_CORNER)
+end
+local hpFill = hpBar.root:FindFirstChild("Fill")
+if hpFill ~= nil then
+	local fillCorner = hpFill:FindFirstChildOfClass("UICorner")
+	if fillCorner ~= nil then
+		fillCorner.CornerRadius = UDim.new(0, BOSS_HP_CORNER)
+	end
+	local fillGloss = hpFill:FindFirstChild("Gloss")
+	if fillGloss ~= nil then
+		local glossCorner = fillGloss:FindFirstChildOfClass("UICorner")
+		if glossCorner ~= nil then
+			glossCorner.CornerRadius = UDim.new(0, BOSS_HP_CORNER)
+		end
+	end
+end
+
+local bossName = makeLabel(
+	bossPanel,
+	"BossName",
+	UDim2.fromOffset(18, 0),
+	UDim2.new(0.62, -22, 1, 0),
+	Enum.Font.GothamBlack,
+	20,
+	Enum.TextXAlignment.Left
+)
+bossName.TextWrapped = false
+bossName.ZIndex = 9
+ResponsiveCanvas.fitText(bossName, 20, 11)
+local phaseLabel = makeLabel(
+	bossPanel,
+	"Phase",
+	UDim2.fromOffset(0, 0),
+	UDim2.fromOffset(0, 0),
+	Enum.Font.GothamBold,
+	18,
+	Enum.TextXAlignment.Center
+)
+phaseLabel.Visible = false
+local hpLabel = makeLabel(
+	bossPanel,
+	"HpValue",
+	UDim2.new(0.62, 4, 0, 0),
+	UDim2.new(0.38, -22, 1, 0),
+	Enum.Font.GothamBlack,
+	18,
+	Enum.TextXAlignment.Right
+)
+hpLabel.TextWrapped = false
+hpLabel.ZIndex = 9
+ResponsiveCanvas.fitText(hpLabel, 18, 11)
 
 local stunCaption = makeLabel(
 	bossPanel,
 	"StunCaption",
-	UDim2.fromOffset(14, 58),
-	UDim2.fromOffset(76, 24),
+	UDim2.fromOffset(0, 0),
+	UDim2.fromOffset(0, 0),
 	Enum.Font.GothamBold,
 	20,
 	Enum.TextXAlignment.Left
 )
+stunCaption.Visible = false
 local stunBar = ProgressBar.create({
 	name = "Stun",
 	parent = bossPanel,
-	position = UDim2.fromOffset(94, 62),
-	size = UDim2.fromOffset(256, 16),
+	position = UDim2.fromOffset(0, 0),
+	size = UDim2.fromOffset(0, 0),
 	variant = "Stun",
 	initialRatio = 0,
 })
-stunBar.root.ZIndex = 4
+stunBar.root.Visible = false
 local knockdownCaption = makeLabel(
 	bossPanel,
 	"KnockdownCaption",
-	UDim2.fromOffset(364, 58),
-	UDim2.fromOffset(76, 24),
+	UDim2.fromOffset(0, 0),
+	UDim2.fromOffset(0, 0),
 	Enum.Font.GothamBold,
 	20,
 	Enum.TextXAlignment.Left
 )
+knockdownCaption.Visible = false
 local knockdownBar = ProgressBar.create({
 	name = "Knockdown",
 	parent = bossPanel,
-	position = UDim2.fromOffset(444, 62),
-	size = UDim2.fromOffset(302, 16),
+	position = UDim2.fromOffset(0, 0),
+	size = UDim2.fromOffset(0, 0),
 	variant = "CombatGauge",
 	initialRatio = 0,
 })
-knockdownBar.root.ZIndex = 4
+knockdownBar.root.Visible = false
 
 local partsCaption = makeLabel(
 	bossPanel,
 	"PartsCaption",
-	UDim2.fromOffset(14, 96),
-	UDim2.fromOffset(96, 24),
+	UDim2.fromOffset(0, 0),
+	UDim2.fromOffset(0, 0),
 	Enum.Font.GothamBold,
 	20,
 	Enum.TextXAlignment.Left
 )
+partsCaption.Visible = false
 local partSlots: { PartSlot } = {}
-for index, partId in PART_ORDER do
-	local x = 114 + (index - 1) * 210
+for _, partId in PART_ORDER do
 	local label = makeLabel(
 		bossPanel,
 		partId .. "Label",
-		UDim2.fromOffset(x, 96),
-		UDim2.fromOffset(82, 24),
+		UDim2.fromOffset(0, 0),
+		UDim2.fromOffset(0, 0),
 		Enum.Font.GothamBold,
 		20,
 		Enum.TextXAlignment.Left
 	)
+	label.Visible = false
 	local bar = ProgressBar.create({
 		name = partId .. "Break",
 		parent = bossPanel,
-		position = UDim2.fromOffset(x + 86, 100),
-		size = UDim2.fromOffset(112, 16),
+		position = UDim2.fromOffset(0, 0),
+		size = UDim2.fromOffset(0, 0),
 		variant = "PartBreak",
 		initialRatio = 0,
 	})
-	bar.root.ZIndex = 4
+	bar.root.Visible = false
 	table.insert(partSlots, {
 		partId = partId,
 		label = label,
@@ -1374,15 +1468,452 @@ end
 
 local targetBadge = Instance.new("Frame")
 targetBadge.Name = "BossTargetBadge"
-targetBadge.Position = UDim2.fromOffset(420, 94)
-targetBadge.Size = UDim2.fromOffset(326, 26)
+targetBadge.Position = UDim2.fromOffset(0, 0)
+targetBadge.Size = UDim2.fromOffset(0, 0)
 targetBadge.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
 targetBadge.BackgroundTransparency = 0.15
+
+local ReviveUi = {} :: { [string]: any }
+do
+	local metaH = hud.bossMetaHeight
+	local timerW = hud.bossMetaTimerWidth
+	local reviveW = hud.bossMetaReviveWidth
+	local pillGap = hud.bossMetaGap
+
+	local subBar = Instance.new("Frame")
+	subBar.Name = "BossTimerReviveTopRight"
+	subBar.AnchorPoint = Vector2.new(1, 0)
+	subBar.Position = UDim2.new(1, -hud.bossMetaMarginX, 0, hud.bossMetaOffsetY)
+	subBar.Size = UDim2.fromOffset(hud.bossMetaWidth, metaH)
+	subBar.BackgroundTransparency = 1
+	subBar.Visible = false
+	subBar.ZIndex = 6
+	subBar.Parent = root
+
+	local timerPill = Instance.new("Frame")
+	timerPill.Name = "BossTimerPill"
+	timerPill.AnchorPoint = Vector2.new(1, 0)
+	timerPill.Position = UDim2.new(1, -(reviveW + pillGap), 0, 0)
+	timerPill.Size = UDim2.fromOffset(timerW, metaH)
+	timerPill.ZIndex = 6
+	UITheme.applyPanelStyle(timerPill, { corner = UIThemeTokens.CORNERS.pill })
+	timerPill.Parent = subBar
+	local timerStroke = timerPill:FindFirstChildOfClass("UIStroke")
+
+	-- Crisp vector clock icon (circle + hour/minute hands) so it never breaks across fonts.
+	local clockIcon = Instance.new("Frame")
+	clockIcon.Name = "ClockIcon"
+	clockIcon.AnchorPoint = Vector2.new(0, 0.5)
+	clockIcon.Position = UDim2.new(0, 13, 0.5, 0)
+	clockIcon.Size = UDim2.fromOffset(22, 22)
+	clockIcon.BackgroundTransparency = 1
+	clockIcon.BorderSizePixel = 0
+	clockIcon.ZIndex = 7
+	clockIcon.Parent = timerPill
+	local clockCorner = Instance.new("UICorner")
+	clockCorner.CornerRadius = UDim.new(1, 0)
+	clockCorner.Parent = clockIcon
+	local clockRing = UITheme.applyStroke(clockIcon, textColor, 2.2, 0)
+	local clockHandV = Instance.new("Frame")
+	clockHandV.Name = "HandV"
+	clockHandV.AnchorPoint = Vector2.new(0.5, 1)
+	clockHandV.Position = UDim2.fromScale(0.5, 0.52)
+	clockHandV.Size = UDim2.fromOffset(2, 7)
+	clockHandV.BackgroundColor3 = textColor
+	clockHandV.BorderSizePixel = 0
+	clockHandV.ZIndex = 8
+	clockHandV.Parent = clockIcon
+	local clockHandH = Instance.new("Frame")
+	clockHandH.Name = "HandH"
+	clockHandH.AnchorPoint = Vector2.new(0, 0.5)
+	clockHandH.Position = UDim2.fromScale(0.48, 0.52)
+	clockHandH.Size = UDim2.fromOffset(6, 2)
+	clockHandH.BackgroundColor3 = textColor
+	clockHandH.BorderSizePixel = 0
+	clockHandH.ZIndex = 8
+	clockHandH.Parent = clockIcon
+
+	local timerLabel = makeLabel(
+		timerPill,
+		"TimerLabel",
+		UDim2.fromOffset(40, 0),
+		UDim2.new(1, -50, 1, 0),
+		Enum.Font.GothamBlack,
+		24,
+		Enum.TextXAlignment.Center
+	)
+	ResponsiveCanvas.fitText(timerLabel, 24, 14)
+
+	local revivePill = Instance.new("Frame")
+	revivePill.Name = "BossRevivePill"
+	revivePill.AnchorPoint = Vector2.new(1, 0)
+	revivePill.Position = UDim2.new(1, 0, 0, 0)
+	revivePill.Size = UDim2.fromOffset(reviveW, metaH)
+	revivePill.ZIndex = 6
+	UITheme.applyPanelStyle(revivePill, { corner = UIThemeTokens.CORNERS.pill })
+	revivePill.Parent = subBar
+	local reviveStroke = revivePill:FindFirstChildOfClass("UIStroke")
+
+	local reviveIcon = Instance.new("ImageLabel")
+	reviveIcon.Name = "ReviveIcon"
+	reviveIcon.AnchorPoint = Vector2.new(0, 0.5)
+	reviveIcon.Position = UDim2.new(0, 12, 0.5, 0)
+	reviveIcon.Size = UDim2.fromOffset(24, 24)
+	reviveIcon.BackgroundTransparency = 1
+	reviveIcon.BorderSizePixel = 0
+	reviveIcon.ScaleType = Enum.ScaleType.Fit
+	reviveIcon.ZIndex = 7
+	reviveIcon.Parent = revivePill
+	local hasReviveAtlas = HudIconUtil.applyIcon(reviveIcon, HudIconUtil.Ids.StatMaxHP)
+	reviveIcon.Visible = hasReviveAtlas
+
+	-- Fallback plus/revive cross icon if atlas image is unavailable.
+	local reviveFallback = Instance.new("Frame")
+	reviveFallback.Name = "ReviveCross"
+	reviveFallback.AnchorPoint = Vector2.new(0, 0.5)
+	reviveFallback.Position = UDim2.new(0, 13, 0.5, 0)
+	reviveFallback.Size = UDim2.fromOffset(20, 20)
+	reviveFallback.BackgroundTransparency = 1
+	reviveFallback.Visible = not hasReviveAtlas
+	reviveFallback.ZIndex = 7
+	reviveFallback.Parent = revivePill
+	local crossV = Instance.new("Frame")
+	crossV.AnchorPoint = Vector2.new(0.5, 0.5)
+	crossV.Position = UDim2.fromScale(0.5, 0.5)
+	crossV.Size = UDim2.fromOffset(5, 18)
+	crossV.BackgroundColor3 = crimsonColor
+	crossV.BorderSizePixel = 0
+	crossV.ZIndex = 8
+	crossV.Parent = reviveFallback
+	local crossH = Instance.new("Frame")
+	crossH.AnchorPoint = Vector2.new(0.5, 0.5)
+	crossH.Position = UDim2.fromScale(0.5, 0.5)
+	crossH.Size = UDim2.fromOffset(18, 5)
+	crossH.BackgroundColor3 = crimsonColor
+	crossH.BorderSizePixel = 0
+	crossH.ZIndex = 8
+	crossH.Parent = reviveFallback
+
+	local reviveLabel = makeLabel(
+		revivePill,
+		"ReviveCountLabel",
+		UDim2.fromOffset(40, 0),
+		UDim2.new(1, -50, 1, 0),
+		Enum.Font.GothamBlack,
+		24,
+		Enum.TextXAlignment.Center
+	)
+	ResponsiveCanvas.fitText(reviveLabel, 24, 14)
+
+	-- Center Downed / Death Choice Overlay (fits well inside 1280x860 virtual bounds; avoids Bottom-Right mobile zone).
+	local overlay = Instance.new("Frame")
+	overlay.Name = "BossDownedOverlay"
+	overlay.AnchorPoint = Vector2.new(0.5, 0.5)
+	overlay.Position = UDim2.fromScale(0.5, 0.5)
+	overlay.Size = UDim2.fromScale(1.2, 1.2)
+	overlay.BackgroundColor3 = Color3.fromRGB(10, 6, 12)
+	overlay.BackgroundTransparency = 0.35
+	overlay.BorderSizePixel = 0
+	overlay.Visible = false
+	overlay.Active = true
+	overlay.ZIndex = 24
+	overlay.Parent = root
+
+	local modalCard = Instance.new("Frame")
+	modalCard.Name = "ReviveModalCard"
+	modalCard.AnchorPoint = Vector2.new(0.5, 0.5)
+	modalCard.Position = UDim2.fromScale(0.5, 0.48)
+	modalCard.Size = UDim2.fromOffset(620, 380)
+	modalCard.ZIndex = 25
+	UITheme.applyPanelStyle(modalCard, {
+		corner = UIThemeTokens.CORNERS.modal,
+		rimColor = crimsonColor,
+	})
+	modalCard.Parent = overlay
+
+	local modalTitle = makeLabel(
+		modalCard,
+		"Title",
+		UDim2.fromOffset(24, 22),
+		UDim2.new(1, -48, 0, 44),
+		Enum.Font.GothamBlack,
+		38,
+		Enum.TextXAlignment.Center
+	)
+	modalTitle.TextColor3 = crimsonColor
+	modalTitle.ZIndex = 26
+
+	local modalStatus = makeLabel(
+		modalCard,
+		"ReviveStatus",
+		UDim2.fromOffset(24, 78),
+		UDim2.new(1, -48, 0, 34),
+		Enum.Font.GothamBold,
+		24,
+		Enum.TextXAlignment.Center
+	)
+	modalStatus.ZIndex = 26
+
+	local modalAutoNotice = makeLabel(
+		modalCard,
+		"AutoOutsideNotice",
+		UDim2.fromOffset(24, 118),
+		UDim2.new(1, -48, 0, 28),
+		Enum.Font.GothamMedium,
+		20,
+		Enum.TextXAlignment.Center
+	)
+	modalAutoNotice.TextColor3 = mutedColor
+	modalAutoNotice.ZIndex = 26
+
+	local inDungeonBtn = PopButton.create({
+		name = "ReviveInDungeonBtn",
+		parent = modalCard,
+		anchorPoint = Vector2.new(0.5, 0),
+		position = UDim2.new(0.5, 0, 0, 168),
+		size = UDim2.fromOffset(520, 74),
+		variant = "Action",
+		text = "",
+		maxTextSize = 26,
+		minTextSize = 18,
+		onActivated = function()
+			SoundManager.playCue("UiClick")
+			actionRemote:FireServer("ReviveInDungeon", {})
+		end,
+	})
+	inDungeonBtn.root.ZIndex = 26
+
+	local upsellBtn = PopButton.create({
+		name = "ReviveMonthlyUpsellBtn",
+		parent = modalCard,
+		anchorPoint = Vector2.new(0.5, 0),
+		position = UDim2.new(0.5, 0, 0, 168),
+		size = UDim2.fromOffset(520, 74),
+		variant = "Reward",
+		text = "",
+		maxTextSize = 24,
+		minTextSize = 16,
+		onActivated = function()
+			SoundManager.playCue("UiClick")
+			local monRemote = remotes:FindFirstChild(RemoteNames.MonetizationAction)
+			if monRemote ~= nil and monRemote:IsA("RemoteEvent") then
+				monRemote:FireServer("PromptMonthlyBoost", {})
+			end
+		end,
+	})
+	upsellBtn.root.ZIndex = 26
+	upsellBtn.root.Visible = false
+
+	local outsideBtn = PopButton.create({
+		name = "ReviveOutsideBtn",
+		parent = modalCard,
+		anchorPoint = Vector2.new(0.5, 0),
+		position = UDim2.new(0.5, 0, 0, 264),
+		size = UDim2.fromOffset(520, 68),
+		variant = "Danger",
+		text = "",
+		maxTextSize = 24,
+		minTextSize = 18,
+		onActivated = function()
+			SoundManager.playCue("UiClick")
+			actionRemote:FireServer("ReviveOutside", {})
+		end,
+	})
+	outsideBtn.root.ZIndex = 26
+
+	ReviveUi.subBar = subBar
+	ReviveUi.timerPill = timerPill
+	ReviveUi.timerStroke = timerStroke
+	ReviveUi.timerLabel = timerLabel
+	ReviveUi.revivePill = revivePill
+	ReviveUi.reviveStroke = reviveStroke
+	ReviveUi.reviveLabel = reviveLabel
+	ReviveUi.overlay = overlay
+	ReviveUi.modalTitle = modalTitle
+	ReviveUi.modalStatus = modalStatus
+	ReviveUi.modalAutoNotice = modalAutoNotice
+	ReviveUi.inDungeonBtn = inDungeonBtn
+	ReviveUi.upsellBtn = upsellBtn
+	ReviveUi.outsideBtn = outsideBtn
+	ReviveUi.lastWarnSec = -1
+	ReviveUi.lastTimerExpiredSeq = -1
+	ReviveUi.lastReviveSeq = -1
+
+	function ReviveUi.destroy()
+		inDungeonBtn:destroy()
+		upsellBtn:destroy()
+		outsideBtn:destroy()
+	end
+
+	function ReviveUi.render(sync: DungeonSync?)
+		local fullModalOpen = player:GetAttribute("FullSafeModalOpen") == true
+		local boss = if sync ~= nil then sync.boss else nil
+		local revive = if sync ~= nil then sync.localRevive else nil
+		local now = os.clock()
+
+		if boss ~= nil then
+			if ReviveUi.lastTimerExpiredSeq == -1 then
+				ReviveUi.lastTimerExpiredSeq = boss.timerExpiredSeq
+			elseif boss.timerExpiredSeq > ReviveUi.lastTimerExpiredSeq then
+				ReviveUi.lastTimerExpiredSeq = boss.timerExpiredSeq
+				if type(ReviveUi.onTimerExpired) == "function" then
+					ReviveUi.onTimerExpired()
+				end
+				SoundManager.playCue("UiError")
+			end
+		end
+
+		if revive ~= nil then
+			if ReviveUi.lastReviveSeq == -1 then
+				ReviveUi.lastReviveSeq = revive.reviveSeq
+			elseif revive.reviveSeq > ReviveUi.lastReviveSeq then
+				ReviveUi.lastReviveSeq = revive.reviveSeq
+				SoundManager.playCue("PlayerRevive")
+			end
+		end
+
+		local showStrip = sync ~= nil
+			and sync.activeFloor ~= nil
+			and sync.inBossZone
+			and boss ~= nil
+			and boss.phase ~= "Dead"
+			and not fullModalOpen
+			and sync.entryBlockReason ~= "CarryingCage"
+		local showTimer = showStrip and boss ~= nil and boss.timerActive and boss.timerRemainingSec ~= nil
+		local showReviveCount = showStrip and revive ~= nil
+		subBar.Visible = showTimer or showReviveCount
+
+		if showTimer and sync ~= nil and boss ~= nil and boss.timerRemainingSec ~= nil then
+			timerPill.Visible = true
+			local elapsed = math.max(0, now - sync.syncedAt)
+			local remaining = math.max(0, (boss.timerRemainingSec :: number) - elapsed)
+			local warnThreshold = boss.timerWarnThresholdSec
+			local isWarn = remaining > 0 and remaining <= warnThreshold
+			timerLabel.Text = BossReviveRules.formatTimerMMSS(remaining)
+			if isWarn then
+				timerLabel.TextColor3 = crimsonColor
+				clockRing.Color = crimsonColor
+				clockHandV.BackgroundColor3 = crimsonColor
+				clockHandH.BackgroundColor3 = crimsonColor
+				if timerStroke ~= nil then
+					timerStroke.Color = crimsonColor
+				end
+				local secWhole = math.ceil(remaining - 1e-4)
+				if secWhole > 0 and secWhole ~= ReviveUi.lastWarnSec then
+					ReviveUi.lastWarnSec = secWhole
+					SoundManager.playCue("BossTimerWarn")
+				end
+			else
+				ReviveUi.lastWarnSec = -1
+				timerLabel.TextColor3 = textColor
+				clockRing.Color = textColor
+				clockHandV.BackgroundColor3 = textColor
+				clockHandH.BackgroundColor3 = textColor
+				if timerStroke ~= nil then
+					timerStroke.Color = UITheme.color(UIThemeTokens.COLORS.StrokePanel)
+				end
+			end
+		else
+			timerPill.Visible = false
+			ReviveUi.lastWarnSec = -1
+		end
+
+		if showReviveCount and revive ~= nil then
+			revivePill.Visible = true
+			if revive.isUnlimited then
+				reviveLabel.Text = "∞"
+				reviveLabel.TextColor3 = goldColor
+				crossV.BackgroundColor3 = goldColor
+				crossH.BackgroundColor3 = goldColor
+				if reviveStroke ~= nil then
+					reviveStroke.Color = goldColor
+				end
+			else
+				reviveLabel.Text = string.format("%d/%d", revive.remainingFreeCount, revive.freeMaxCount)
+				local tint = if revive.remainingFreeCount > 0 then textColor else crimsonColor
+				reviveLabel.TextColor3 = tint
+				crossV.BackgroundColor3 = crimsonColor
+				crossH.BackgroundColor3 = crimsonColor
+				if reviveStroke ~= nil then
+					reviveStroke.Color = if revive.remainingFreeCount > 0
+						then UITheme.color(UIThemeTokens.COLORS.StrokePanel)
+						else crimsonColor
+				end
+			end
+		else
+			revivePill.Visible = false
+		end
+
+		local showDownedModal = sync ~= nil
+			and sync.activeFloor ~= nil
+			and sync.inBossZone
+			and revive ~= nil
+			and revive.isDowned
+			and not fullModalOpen
+		overlay.Visible = showDownedModal
+		if not showDownedModal or revive == nil then
+			return
+		end
+
+		local elapsedDown = math.max(0, now - revive.syncedAt)
+		local cdRem = math.max(0, revive.cooldownRemainingSec - elapsedDown)
+		local autoRem = math.max(0, revive.autoOutsideRemainingSec - elapsedDown)
+
+		modalTitle.Text = Localization.getText(LocalizationKeys.Boss_Revive_ModalTitle)
+		outsideBtn:setText(Localization.getText(LocalizationKeys.Boss_Revive_OutsideBtn))
+		outsideBtn:setEnabled(true)
+
+		if revive.isUnlimited then
+			modalStatus.Text = Localization.getText(LocalizationKeys.Boss_Revive_HudUnlimited)
+			modalStatus.TextColor3 = goldColor
+		elseif revive.remainingFreeCount > 0 then
+			modalStatus.Text = Localization.getText(LocalizationKeys.Boss_Revive_HudCount, nil, {
+				remaining = revive.remainingFreeCount,
+				max = revive.freeMaxCount,
+			})
+			modalStatus.TextColor3 = textColor
+		else
+			modalStatus.Text = Localization.getText(LocalizationKeys.Boss_Revive_NoRevivesLeft)
+			modalStatus.TextColor3 = crimsonColor
+		end
+
+		if cdRem <= 0 and autoRem > 0 then
+			modalAutoNotice.Visible = true
+			modalAutoNotice.Text = Localization.getText(LocalizationKeys.Boss_Revive_AutoOutsideNotice, nil, {
+				sec = math.max(1, math.ceil(autoRem - 1e-4)),
+			})
+		else
+			modalAutoNotice.Visible = false
+		end
+
+		local showUpsell = not revive.isUnlimited and revive.remainingFreeCount <= 0
+		if showUpsell then
+			inDungeonBtn.root.Visible = false
+			upsellBtn.root.Visible = true
+			upsellBtn:setEnabled(true)
+			upsellBtn:setText(Localization.getText(LocalizationKeys.Boss_Revive_MonthlyUpsellBtn, nil, {
+				price = math.floor(revive.monthlyPriceRobux + 0.5),
+			}))
+		else
+			upsellBtn.root.Visible = false
+			inDungeonBtn.root.Visible = true
+			if cdRem > 0 then
+				inDungeonBtn:setEnabled(false)
+				inDungeonBtn:setText(Localization.getText(LocalizationKeys.Boss_Revive_InDungeonCooldown, nil, {
+					sec = math.max(1, math.ceil(cdRem - 1e-4)),
+				}))
+			else
+				inDungeonBtn:setEnabled(true)
+				inDungeonBtn:setText(Localization.getText(LocalizationKeys.Boss_Revive_InDungeonBtn))
+			end
+		end
+	end
+end
 targetBadge.BorderSizePixel = 0
 targetBadge.Visible = false
 targetBadge.ZIndex = 4
 UITheme.applyCorner(targetBadge, UIThemeTokens.CORNERS.badge)
-local targetBadgeStroke = UITheme.applyStroke(targetBadge, amberColor, UIThemeTokens.STROKES.rim, 0)
+UITheme.applyStroke(targetBadge, amberColor, UIThemeTokens.STROKES.rim, 0)
 targetBadge.Parent = bossPanel
 
 local targetBadgeLabel = makeLabel(
@@ -1509,6 +2040,35 @@ rewardSummary.ZIndex = 8
 rewardSummary.TextWrapped = true
 rewardSummary.AutoLocalize = false
 
+local function alignBossHudToTopbar()
+	if cleaned then
+		return
+	end
+	local inset = GuiService.TopbarInset
+	local rawHeight = dungeonTopbar.gui.AbsoluteSize.Y
+	local topbarHeight = if rawHeight > 0 then rawHeight else (if inset.Max.Y > 0 then inset.Max.Y else 58)
+	local place = ResponsiveUiRules.computeTopbarIconPlacement(1, topbarHeight, inset.Min.X, inset.Max.Y)
+	local buttonTopScreenY = dungeonTopbar.gui.AbsolutePosition.Y
+		+ if place.anchorY == 1 then (topbarHeight - place.size + place.y) else place.y
+	local scale = canvas.uiScale.Scale
+	if type(scale) ~= "number" or scale ~= scale or scale <= 1e-3 then
+		scale = 1
+	end
+	local alignedBossY = math.max(0, math.floor((buttonTopScreenY - root.AbsolutePosition.Y) / scale + 0.5))
+	bossPanel.Position = UDim2.new(0.5, 0, 0, alignedBossY)
+	if ReviveUi.subBar ~= nil then
+		ReviveUi.subBar.Position = UDim2.new(1, -hud.bossMetaMarginX, 0, alignedBossY)
+	end
+	local calloutY = alignedBossY + hud.bossHudHeight + 10
+	calloutPill.Position = UDim2.new(0.5, 0, 0, calloutY)
+	frostBar.Position = UDim2.new(0.5, 0, 0, calloutY + hud.bossCalloutHeight + 8)
+	rewardToast.Position = UDim2.new(0.5, 0, 0, calloutY + hud.bossCalloutHeight + 10)
+end
+
+dungeonTopbar.onLayoutChanged = alignBossHudToTopbar
+alignBossHudToTopbar()
+task.defer(alignBossHudToTopbar)
+
 local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: number? } } = {
 	CarryAutoReturn = {
 		key = LocalizationKeys.Carry_Toast_AutoReturn,
@@ -1617,6 +2177,11 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = Color3.fromRGB(125, 211, 252),
 		durationSec = 2.6,
 	},
+	BossTimerExpired = {
+		key = LocalizationKeys.Boss_Timer_ExpiredBanner,
+		color = crimsonColor,
+		durationSec = 3.2,
+	},
 }
 
 local calloutToken = 0
@@ -1666,6 +2231,10 @@ local function showCallout(eventName: string, partId: string?)
 		calloutPartKey = nil
 		calloutPill.Visible = false
 	end)
+end
+
+ReviveUi.onTimerExpired = function()
+	showCallout("BossTimerExpired")
 end
 
 local function clearRows()
@@ -1980,10 +2549,9 @@ local function renderClearReturn(sync: DungeonSync)
 		clearReturnBanner.Visible = false
 		return
 	end
-	-- bossHudOffsetY is the boss strip's top. Drop the banner below CarryCageBar while extracting.
-	local bossTopMarginY = hud.bossHudOffsetY
-	local y = if sync.entryBlockReason == "CarryingCage" then bossTopMarginY + 140 else bossTopMarginY + 12
-	clearReturnBanner.Position = UDim2.new(0.5, 0, 0, y)
+	-- Keep the lobby-return countdown in the top band (112..184px) above the level-up toast (Y = 216px)
+	-- and below the boss-clear cutscene top letterbox (0..108px); CarryCageBar is hidden inside dungeons.
+	clearReturnBanner.Position = UDim2.new(0.5, 0, 0, 112)
 	clearReturnBanner.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
 	clearReturnLabel.Text = Localization.getText(LocalizationKeys.Dungeon_ClearReturn_Banner, nil, {
 		sec = math.max(1, math.ceil(remaining - 1e-4)),
@@ -2014,12 +2582,9 @@ local function renderBoss(sync: DungeonSync)
 		lastMainTargetUserId = nil
 	end
 	local mainId = boss.mainTargetUserId
+	targetBadge.Visible = false
 	if mainId ~= nil and boss.phase ~= "Dead" and boss.hp > 0 then
-		targetBadge.Visible = true
 		if mainId == player.UserId then
-			targetBadgeLabel.Text = Localization.getText(LocalizationKeys.Boss_Hud_TargetYou)
-			targetBadgeLabel.TextColor3 = crimsonColor
-			targetBadgeStroke.Color = crimsonColor
 			if lastMainTargetUserId ~= player.UserId then
 				SoundManager.playCue("BossAggroSwitch")
 				local character = player.Character
@@ -2028,19 +2593,9 @@ local function renderBoss(sync: DungeonSync)
 					VfxManager.playAt("VFX_Boss_AggroMark", charRoot.CFrame * CFrame.new(0, 3.5, 0))
 				end
 			end
-		else
-			local displayName = if boss.mainTargetName ~= nil and boss.mainTargetName ~= ""
-				then boss.mainTargetName
-				else "Hunter"
-			targetBadgeLabel.Text = Localization.getText(LocalizationKeys.Boss_Hud_TargetBadge, nil, {
-				name = displayName,
-			})
-			targetBadgeLabel.TextColor3 = amberColor
-			targetBadgeStroke.Color = amberColor
 		end
 		lastMainTargetUserId = mainId
 	else
-		targetBadge.Visible = false
 		lastMainTargetUserId = nil
 	end
 	hpBar:setRatio(ratioOf(boss.hp, boss.maxHp), false)
@@ -2107,6 +2662,7 @@ local function render(forceRows: boolean)
 		end
 	end
 	renderBoss(sync)
+	ReviveUi.render(sync)
 	if player:GetAttribute("FullSafeModalOpen") == true then
 		refreshDungeonTopbar()
 		bossPanel.Visible = false
@@ -2114,6 +2670,8 @@ local function render(forceRows: boolean)
 		calloutPill.Visible = false
 		entryWarning.Visible = false
 		rewardToast.Visible = false
+		ReviveUi.subBar.Visible = false
+		ReviveUi.overlay.Visible = false
 	end
 end
 
@@ -2374,6 +2932,7 @@ local function cleanup()
 	stopTopbarLayout()
 	hideCallout()
 	hideBossRewardToast()
+	ReviveUi.destroy()
 	for _, connection in connections do
 		connection:Disconnect()
 	end
@@ -2628,6 +3187,9 @@ track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 		return
 	end
 	latest = parsed
+	if player:GetAttribute("InBossZone") ~= parsed.inBossZone then
+		player:SetAttribute("InBossZone", parsed.inBossZone)
+	end
 	syncBossCutscenes(parsed)
 	if parsed.activeFloor ~= nil then
 		BossCutsceneDriver.setTrackedBoss(
@@ -2729,6 +3291,16 @@ task.spawn(function()
 		if sync ~= nil and sync.activeFloor ~= nil and clearReturnUntil ~= nil then
 			renderClearReturn(sync)
 			renderBoss(sync)
+		end
+		if
+			sync ~= nil
+			and sync.activeFloor ~= nil
+			and (
+				(sync.boss ~= nil and sync.boss.timerActive)
+				or (sync.localRevive ~= nil and sync.localRevive.isDowned)
+			)
+		then
+			ReviveUi.render(sync)
 		end
 	end
 end)

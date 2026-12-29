@@ -322,4 +322,254 @@ return function(t: any)
 		assert.near(guarded.x * guarded.x + guarded.z * guarded.z, 2.4 * 2.4, 1e-4)
 		assert.truthy(guarded.spinDeg >= 0 and guarded.spinDeg < 360)
 	end)
+
+	t.test("barbell floor clamp lifts props only when their lowest point dips below floor", function()
+		assert.near(BossCutsceneRules.computeFloorClampLift(1.5, 2.0, 0.02), 0.52, 1e-6)
+		assert.near(BossCutsceneRules.computeFloorClampLift(2.02, 2.0, 0.02), 0, 1e-6)
+		assert.near(BossCutsceneRules.computeFloorClampLift(3.5, 2.0, 0.02), 0, 1e-6)
+		assert.near(BossCutsceneRules.computeFloorClampLift(-0.8, 0.0, nil), 0.8, 1e-6)
+		assert.near(BossCutsceneRules.computeFloorClampLift(1.0, 2.0, -5), 1.0, 1e-6)
+		assert.near(BossCutsceneRules.computeFloorClampLift(0 / 0, 2.0, 0.02), 0, 1e-6)
+		assert.near(BossCutsceneRules.computeFloorClampLift(1.0, math.huge, 0.02), 0, 1e-6)
+	end)
+
+	t.test("prop ground rest Y seats model bottom flush on floor plus margin", function()
+		-- Pivot at Y=5.0, bottom at Y=3.8 (halfHeight=1.2), floor at Y=4.0 -> target pivot Y=5.22
+		assert.near(BossCutsceneRules.computePropGroundRestY(5.0, 3.8, 4.0, 0.02), 5.22, 1e-6)
+		-- Floating prop above floor lowers flush onto floor
+		assert.near(BossCutsceneRules.computePropGroundRestY(8.0, 6.8, 4.0, 0.0), 5.2, 1e-6)
+		-- Non-finite inputs return safe fallback
+		assert.near(BossCutsceneRules.computePropGroundRestY(5.0, 0 / 0, 4.0, 0.02), 5.0, 1e-6)
+		assert.near(BossCutsceneRules.computePropGroundRestY(0 / 0, 3.8, 4.0, 0.02), 0, 1e-6)
+	end)
+
+	t.test("hand palm frame derives inward normal and curl axis for left and right T-pose hands", function()
+		-- Standard T-pose facing -Z: Right hand points +X, index is toward -Z (pinky -> index = -Z)
+		local rightFrame = BossCutsceneRules.computeHandPalmFrame(
+			"Right",
+			{ x = 1, y = 0, z = 0 },
+			{ x = 0, y = 0, z = -1 }
+		)
+		assert.truthy(rightFrame ~= nil)
+		-- Palm faces down (-Y); positive rotation around curlAxis (-Z) rotates +X toward -Y
+		assert.near(rightFrame.palmInward.x, 0, 1e-6)
+		assert.near(rightFrame.palmInward.y, -1, 1e-6)
+		assert.near(rightFrame.palmInward.z, 0, 1e-6)
+		assert.near(rightFrame.curlAxis.x, 0, 1e-6)
+		assert.near(rightFrame.curlAxis.y, 0, 1e-6)
+		assert.near(rightFrame.curlAxis.z, -1, 1e-6)
+
+		-- Mirror Left hand points -X, index is toward -Z -> palm still faces down (-Y), curlAxis = +Z
+		local leftFrame = BossCutsceneRules.computeHandPalmFrame(
+			"Left",
+			{ x = -1, y = 0, z = 0 },
+			{ x = 0, y = 0, z = -1 }
+		)
+		assert.truthy(leftFrame ~= nil)
+		assert.near(leftFrame.palmInward.x, 0, 1e-6)
+		assert.near(leftFrame.palmInward.y, -1, 1e-6)
+		assert.near(leftFrame.palmInward.z, 0, 1e-6)
+		assert.near(leftFrame.curlAxis.x, 0, 1e-6)
+		assert.near(leftFrame.curlAxis.y, 0, 1e-6)
+		assert.near(leftFrame.curlAxis.z, 1, 1e-6)
+
+		-- Degenerate or invalid inputs safely return nil
+		assert.equal(
+			BossCutsceneRules.computeHandPalmFrame("Right", { x = 1, y = 0, z = 0 }, { x = 2, y = 0, z = 0 }),
+			nil
+		)
+		assert.equal(
+			BossCutsceneRules.computeHandPalmFrame("Left", { x = 0 / 0, y = 0, z = 0 }, { x = 0, y = 0, z = -1 }),
+			nil
+		)
+	end)
+
+	t.test("fist curl angles, barbell open-palm wrist extension, and grip offsets stay finite", function()
+		local barbell = BossCutsceneRules.computeFistCurlAngles("Barbell")
+		-- Barbell uses extended wrist (negative pitch) and nearly flat open palm
+		assert.truthy(barbell.wristPitchRad < -1.0 and barbell.wristPitchRad > -1.4)
+		assert.truthy(barbell.mcpRad > 0 and barbell.mcpRad < 0.25)
+		assert.truthy(barbell.pipRad > 0 and barbell.pipRad < 0.25)
+		assert.truthy(barbell.dipRad > 0 and barbell.dipRad < 0.25)
+		assert.truthy(barbell.thumb1Rad > 0 and barbell.thumb1Rad < 0.25)
+
+		-- Dumbbell/Kettlebell keep closed fist with zero wrist override
+		local dumbbell = BossCutsceneRules.computeFistCurlAngles("DualDumbbell")
+		assert.equal(dumbbell.wristPitchRad, 0)
+		assert.truthy(dumbbell.mcpRad > 1.0 and dumbbell.pipRad > 1.2 and dumbbell.dipRad > 0.8)
+
+		local none = BossCutsceneRules.computeFistCurlAngles("None")
+		assert.equal(none.wristPitchRad, 0)
+		assert.equal(none.mcpRad, 0)
+		assert.equal(none.thumb1Rad, 0)
+
+		-- Closed-fist grip offset shifts from knuckle forward along fingerDir and inward along palmInward
+		local grip = BossCutsceneRules.computeFistGripOffset(
+			{ x = 0.5, y = 0, z = 0 },
+			{ x = 1, y = 0, z = 0 },
+			{ x = 0, y = -1, z = 0 },
+			0.4
+		)
+		assert.near(grip.x, 0.5 + 0.4 * 0.32, 1e-6)
+		assert.near(grip.y, -0.4 * 0.50, 1e-6)
+		assert.near(grip.z, 0, 1e-6)
+
+		-- Open-palm bar seat rests centered on the palm surface (62% knuckle + 175% segLen lift)
+		local openPalm = BossCutsceneRules.computeOpenPalmBarOffset(
+			{ x = 1.0, y = 0, z = 0 },
+			{ x = 0, y = -1, z = 0 },
+			0.5
+		)
+		assert.near(openPalm.x, 0.62, 1e-6)
+		assert.near(openPalm.y, -0.5 * 1.75, 1e-6)
+		assert.near(openPalm.z, 0, 1e-6)
+
+		-- Symmetric overhead palm targets for character facing -Z (barAxis = +X -> charBack = +Z)
+		local targets = BossCutsceneRules.computeOverheadPalmTargets({ x = 1, y = 0, z = 0 }, 0)
+		assert.truthy(targets ~= nil)
+		assert.near(targets.fingerDir.x, 0, 1e-6)
+		assert.near(targets.fingerDir.y, 0, 1e-6)
+		assert.near(targets.fingerDir.z, 1, 1e-6)
+		assert.near(targets.palmInward.x, 0, 1e-6)
+		assert.near(targets.palmInward.y, 1, 1e-6)
+		assert.near(targets.palmInward.z, 0, 1e-6)
+		-- Right-handed curlAxis = fingerDir (+Z) x palmInward (+Y) = -X
+		assert.near(targets.curlAxis.x, -1, 1e-6)
+		assert.near(targets.curlAxis.y, 0, 1e-6)
+		assert.near(targets.curlAxis.z, 0, 1e-6)
+
+		-- Default 8 deg back tilt raises fingerDir slightly above horizontal while keeping palm facing up
+		local tilted = BossCutsceneRules.computeOverheadPalmTargets({ x = 1, y = 0, z = 0 }, nil)
+		assert.truthy(tilted ~= nil)
+		assert.truthy(tilted.fingerDir.z > 0.98 and tilted.fingerDir.y > 0.1)
+		assert.truthy(tilted.palmInward.y > 0.98 and tilted.palmInward.z < -0.1)
+		assert.equal(BossCutsceneRules.computeOverheadPalmTargets({ x = 0, y = 1, z = 0 }, 8), nil)
+
+		-- Non-finite segLen falls back safely to 0.25
+		local fallbackGrip = BossCutsceneRules.computeFistGripOffset(
+			{ x = 0, y = 0, z = 0 },
+			{ x = 0, y = 1, z = 0 },
+			{ x = 0, y = 0, z = 1 },
+			0 / 0
+		)
+		assert.near(fallbackGrip.y, 0.25 * 0.32, 1e-6)
+		assert.near(fallbackGrip.z, 0.25 * 0.50, 1e-6)
+	end)
+
+	t.test("barbell workout base scale, level axis, and length-capped auto-fit stay compact", function()
+		-- Base workout scale scales proportionally with bossScale up to 2.2 for large bosses
+		assert.near(BossCutsceneRules.computeWorkoutBarbellBaseScale(1.0), 1.0, 1e-6)
+		assert.near(BossCutsceneRules.computeWorkoutBarbellBaseScale(0.675), 0.75, 1e-6)
+		assert.near(BossCutsceneRules.computeWorkoutBarbellBaseScale(2.5), 2.2, 1e-6)
+		assert.near(BossCutsceneRules.computeWorkoutBarbellBaseScale(0 / 0), 1.0, 1e-6)
+
+		-- Level barbell axis removes vertical hand-height tilt (Y = 0)
+		local level = BossCutsceneRules.computeLevelBarbellAxis(
+			{ x = 0, y = 8.0, z = 0 },
+			{ x = 4.0, y = 9.2, z = 3.0 },
+			nil
+		)
+		assert.near(level.x, 0.8, 1e-6)
+		assert.near(level.y, 0, 1e-6)
+		assert.near(level.z, 0.6, 1e-6)
+
+		-- Vertical-only span falls back safely to horizontal fallbackAxis
+		local fallbackLevel = BossCutsceneRules.computeLevelBarbellAxis(
+			{ x = 1, y = 5, z = 2 },
+			{ x = 1, y = 7, z = 2 },
+			{ x = 0, y = 0.5, z = -1 }
+		)
+		assert.near(fallbackLevel.x, 0, 1e-6)
+		assert.near(fallbackLevel.y, 0, 1e-6)
+		assert.near(fallbackLevel.z, -1, 1e-6)
+
+		-- Hand-span fit with 1.24 outer-hand margin: requiredInnerSpan = 5.0 * 1.24 = 6.2 -> scale = 1.0 * (6.2 / 4.5)
+		assert.near(BossCutsceneRules.computeBarbellFitScale(1.0, 4.5, 5.0, 1.0, 2.8, 6.25, 15.8), 6.2 / 4.5, 1e-5)
+
+		-- Large monster (e.g. Gorilla) scales cleanly up to 15.8 stud pen cap without clipping plates into palms
+		-- currentTotalLength = 10.0 at scale 1.0 -> lengthCapScale = 1.58 even if handSpan asks for more
+		assert.near(BossCutsceneRules.computeBarbellFitScale(1.0, 7.2, 11.0, 1.0, 2.8, 10.0, 15.8), 1.58, 1e-6)
+
+		-- Narrow grip that already fits inside current innerSpan keeps minScale without shrinking
+		assert.near(BossCutsceneRules.computeBarbellFitScale(1.0, 6.0, 3.0, 1.0, 2.8, 8.3, 15.8), 1.0, 1e-6)
+
+		-- Non-finite or degenerate inputs safely keep minScale
+		assert.near(BossCutsceneRules.computeBarbellFitScale(1.0, 0, 5.0, 1.0, 2.8, 8.0, 15.8), 1.0, 1e-6)
+		assert.near(BossCutsceneRules.computeBarbellFitScale(1.0, 4.0, 0 / 0, 1.0, 2.8, 8.0, 15.8), 1.0, 1e-6)
+	end)
+
+	t.test("kettlebell scales stay compact and swing frame aligns radially with gravity bias", function()
+		-- Compact pen & dungeon boss kettlebell scales
+		assert.near(BossCutsceneRules.computePenKettlebellScale(1.0), 0.62, 1e-6)
+		assert.near(BossCutsceneRules.computePenKettlebellScale(0.5), 0.45, 1e-6)
+		assert.near(BossCutsceneRules.computePenKettlebellScale(3.0), 1.05, 1e-6)
+		assert.near(BossCutsceneRules.computePenKettlebellScale(0 / 0), 0.62, 1e-6)
+
+		assert.near(BossCutsceneRules.computeBossKettlebellScale(1.0), 0.58, 1e-6)
+		assert.near(BossCutsceneRules.computeBossKettlebellScale(0.5), 0.50, 1e-6)
+		assert.near(BossCutsceneRules.computeBossKettlebellScale(3.0), 1.30, 1e-6)
+		assert.near(BossCutsceneRules.computeBossKettlebellScale(0 / 0), 0.58, 1e-6)
+
+		-- Bottom of swing: arms hang straight down (-Y) -> iron bell hangs straight down (-upAxis = -Y)
+		local bottomFrame = BossCutsceneRules.computeKettlebellSwingFrame(
+			{ x = -0.3, y = 2.0, z = 0 },
+			{ x = 0.3, y = 2.0, z = 0 },
+			{ x = 0, y = 2.0, z = 0 },
+			{ x = 0, y = 6.0, z = 0 },
+			{ x = 1, y = 0, z = 0 }
+		)
+		assert.near(bottomFrame.rightAxis.x, 1, 1e-6)
+		assert.near(bottomFrame.upAxis.x, 0, 1e-6)
+		assert.near(bottomFrame.upAxis.y, 1, 1e-6)
+		assert.near(bottomFrame.upAxis.z, 0, 1e-6)
+
+		-- Top of swing: arms extend forward (-Z) -> bell swings outward toward -Z with slight downward gravity tilt
+		local topFrame = BossCutsceneRules.computeKettlebellSwingFrame(
+			{ x = -0.05, y = 6.0, z = -3.0 },
+			{ x = 0.05, y = 6.0, z = -3.0 },
+			{ x = 0, y = 6.0, z = -3.0 },
+			{ x = 0, y = 6.0, z = 0 },
+			{ x = 1, y = 0, z = 0 }
+		)
+		-- Narrow hands (< 0.25) safely fall back to shoulder rightAxis (+X)
+		assert.near(topFrame.rightAxis.x, 1, 1e-6)
+		assert.near(topFrame.rightAxis.y, 0, 1e-6)
+		assert.near(topFrame.rightAxis.z, 0, 1e-6)
+		-- Bell hangs along -upAxis, so -upAxis.z < -0.9 (outward forward) and -upAxis.y < -0.2 (gravity weight)
+		assert.truthy(topFrame.upAxis.z > 0.9 and topFrame.upAxis.y > 0.2)
+		assert.near(topFrame.upAxis.x, 0, 1e-6)
+	end)
+
+	t.test("per-monster barbell grip profile resolves Boar override and preserves default for other rigs", function()
+		assert.equal(BossCutsceneRules.normalizePrefabKey("Stage4/Boss"), "Stage4/Boss")
+		assert.equal(BossCutsceneRules.normalizePrefabKey("Stage4_Boss"), "Stage4/Boss")
+		assert.equal(BossCutsceneRules.normalizePrefabKey("  Tutorial_Boss "), "Tutorial/Boss")
+		assert.equal(BossCutsceneRules.normalizePrefabKey(nil), "")
+
+		-- Standard rigs keep default profile (0.62, 1.75, 8 deg)
+		local defaultProfile = BossCutsceneRules.resolveBarbellGripProfile("Stage1/Boss")
+		assert.near(defaultProfile.knuckleRatio, 0.62, 1e-6)
+		assert.near(defaultProfile.liftMult, 1.75, 1e-6)
+		assert.near(defaultProfile.wristTiltDeg, 8, 1e-6)
+
+		-- Stage4/Boss (MireTusk War Boar) resolves identically from slash or underscore name
+		local boarSlash = BossCutsceneRules.resolveBarbellGripProfile("Stage4/Boss")
+		local boarUnder = BossCutsceneRules.resolveBarbellGripProfile("Stage4_Boss")
+		assert.near(boarSlash.knuckleRatio, 0.38, 1e-6)
+		assert.near(boarSlash.liftMult, 2.15, 1e-6)
+		assert.near(boarSlash.wristTiltDeg, 4, 1e-6)
+		assert.near(boarUnder.knuckleRatio, boarSlash.knuckleRatio, 1e-6)
+		assert.near(boarUnder.liftMult, boarSlash.liftMult, 1e-6)
+
+		-- Passing profile into computeOpenPalmBarOffset applies species-specific forward/lift shift
+		local boarSeat = BossCutsceneRules.computeOpenPalmBarOffset(
+			{ x = 1.0, y = 0, z = 0 },
+			{ x = 0, y = -1, z = 0 },
+			0.5,
+			boarSlash
+		)
+		assert.near(boarSeat.x, 0.38, 1e-6)
+		assert.near(boarSeat.y, -0.5 * 2.15, 1e-6)
+		assert.near(boarSeat.z, 0, 1e-6)
+	end)
 end

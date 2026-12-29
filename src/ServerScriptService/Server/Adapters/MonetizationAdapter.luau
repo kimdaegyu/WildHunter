@@ -26,6 +26,22 @@ local gamePassConnection: RBXScriptConnection? = nil
 local removingConnection: RBXScriptConnection? = nil
 local sessionReadyDisconnect: (() -> ())? = nil
 local busyReceipts: { [string]: boolean } = {}
+local monthlyGrantListeners: { (number) -> () } = {}
+
+function MonetizationAdapter.onMonthlyBoostGranted(listener: (number) -> ()): () -> ()
+	table.insert(monthlyGrantListeners, listener)
+	local active = true
+	return function()
+		if not active then
+			return
+		end
+		active = false
+		local idx = table.find(monthlyGrantListeners, listener)
+		if idx ~= nil then
+			table.remove(monthlyGrantListeners, idx)
+		end
+	end
+end
 
 local function ensureRemote(parent: Instance, name: string): RemoteEvent
 	local existing = parent:FindFirstChild(name)
@@ -232,6 +248,12 @@ local function processReceipt(receiptInfo: { [string]: any }): Enum.ProductPurch
 	end
 
 	pushState(player, "MonthlyBoostGranted", true, nil)
+	for _, listener in table.clone(monthlyGrantListeners) do
+		local ok, err = pcall(listener, playerId)
+		if not ok then
+			warn("[Monetization] MonthlyBoost listener error: " .. tostring(err))
+		end
+	end
 	return finish(Enum.ProductPurchaseDecision.PurchaseGranted)
 end
 

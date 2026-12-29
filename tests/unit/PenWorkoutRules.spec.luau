@@ -19,49 +19,70 @@ local function dist(ax: number, az: number, bx: number, bz: number): number
 end
 
 return function(t: any)
-	t.test("builds 19 stations in unlock order with opposite-facing dumbbells", function()
+	t.test("builds 19 unified stations in unlock order with Barbell, Dumbbell, Squat, and Kettlebell zones", function()
 		local stations = Rules.buildStations(50, 130)
 		t.assert.equal(#stations, 19)
 		t.assert.equal(Rules.MAX_STATIONS, 19)
+		t.assert.equal(Rules.MAX_ALL_STATIONS, 19)
 		t.assert.equal(Rules.STATION_RADIUS, 1.5)
 
-		local topIds = { 1, 3, 5, 7, 9, 11 }
-		local topZ = { -0.38, -0.24, -0.10, 0.04, 0.18, 0.32 }
-		for index, id in topIds do
-			local station = stations[id]
-			t.assert.equal(station.id, id)
-			t.assert.equal(station.kind, "Dumbbell")
+		local topSpecs = {
+			{ id = 1, kind = "Dumbbell", z = -0.38 },
+			{ id = 3, kind = "Dumbbell", z = -0.24 },
+			{ id = 5, kind = "Barbell", z = -0.10 },
+			{ id = 7, kind = "Dumbbell", z = 0.04 },
+			{ id = 9, kind = "Barbell", z = 0.18 },
+			{ id = 11, kind = "Dumbbell", z = 0.32 },
+		}
+		for _, spec in topSpecs do
+			local station = stations[spec.id]
+			t.assert.equal(station.id, spec.id)
+			t.assert.equal(station.kind, spec.kind)
 			t.assert.equal(station.row, "Top")
 			t.assert.near(station.x, 15.5)
-			t.assert.near(station.z, 130 * topZ[index])
+			t.assert.near(station.z, 130 * spec.z)
 			t.assert.near(station.yaw, math.pi / 2)
 			t.assert.equal(station.radius, 1.5)
-			t.assert.equal(Rules.stationKind(id), "Dumbbell")
+			t.assert.equal(Rules.stationKind(spec.id), spec.kind)
 		end
 
-		local bottomIds = { 13, 15, 17, 19 }
-		local bottomZ = { -0.04, 0.10, 0.24, 0.38 }
-		for index, id in bottomIds do
-			local station = stations[id]
-			t.assert.equal(station.id, id)
-			t.assert.equal(station.kind, "Dumbbell")
+		local bottomSpecs = {
+			{ id = 13, kind = "Barbell", z = -0.04 },
+			{ id = 15, kind = "Dumbbell", z = 0.10 },
+			{ id = 17, kind = "Dumbbell", z = 0.24 },
+			{ id = 19, kind = "Dumbbell", z = 0.38 },
+		}
+		for _, spec in bottomSpecs do
+			local station = stations[spec.id]
+			t.assert.equal(station.id, spec.id)
+			t.assert.equal(station.kind, spec.kind)
 			t.assert.equal(station.row, "Bottom")
 			t.assert.near(station.x, -15.5)
-			t.assert.near(station.z, 130 * bottomZ[index])
+			t.assert.near(station.z, 130 * spec.z)
 			t.assert.near(station.yaw, -math.pi / 2)
-			t.assert.equal(Rules.stationKind(id), "Dumbbell")
+			t.assert.equal(Rules.stationKind(spec.id), spec.kind)
 		end
 
-		for k = 1, 9 do
-			local id = k * 2
-			local station = stations[id]
-			t.assert.equal(station.id, id)
-			t.assert.equal(station.kind, "Squat")
+		local centerSpecs = {
+			{ id = 2, kind = "Squat", z = -0.28 },
+			{ id = 4, kind = "Squat", z = -0.21 },
+			{ id = 6, kind = "Squat", z = -0.14 },
+			{ id = 8, kind = "Squat", z = -0.07 },
+			{ id = 10, kind = "Kettlebell", z = 0.21 },
+			{ id = 12, kind = "Squat", z = 0.00 },
+			{ id = 14, kind = "Squat", z = 0.07 },
+			{ id = 16, kind = "Squat", z = 0.14 },
+			{ id = 18, kind = "Squat", z = 0.28 },
+		}
+		for _, spec in centerSpecs do
+			local station = stations[spec.id]
+			t.assert.equal(station.id, spec.id)
+			t.assert.equal(station.kind, spec.kind)
 			t.assert.equal(station.row, "Center")
 			t.assert.near(station.x, 0)
-			t.assert.near(station.z, 130 * (-0.28 + (k - 1) * 0.07))
+			t.assert.near(station.z, 130 * spec.z)
 			t.assert.equal(station.yaw, 0)
-			t.assert.equal(Rules.stationKind(id), "Squat")
+			t.assert.equal(Rules.stationKind(spec.id), spec.kind)
 		end
 
 		t.assert.near(stations[2].z, 130 * -0.28)
@@ -70,7 +91,7 @@ return function(t: any)
 		t.assert.near(stations[18].z, 36.4)
 
 		t.assert.equal(Rules.stationKind(0), nil)
-		t.assert.equal(Rules.stationKind(20), "PushUp")
+		t.assert.equal(Rules.stationKind(20), nil)
 		t.assert.equal(Rules.stationKind(27), nil)
 		t.assert.equal(Rules.stationKind(1.5), nil)
 		t.assert.equal(Rules.stationKind(0 / 0), nil)

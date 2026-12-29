@@ -71,3 +71,9 @@ MonthlyBoostExpMult,2,number,Monthly Boost Hunter EXP multiplier
 MonthlyBoostDropMult,2,number,Monthly Boost Elite/Boss equipment and material drop multiplier
 MonthlyBoostPriceRobux,299,number,Monthly Boost DevProduct price in Robux
 CageSellGoldSec,60,number,Seconds of expected passive Gym income refunded when selling an unhatched Capture Cage
+BossReviveCooldownSec,10,number,Countdown seconds before Revive in Dungeon activates after lethal hit in Boss Arena
+BossFreeReviveMaxCount,2,number,Free in-dungeon revives per player per boss encounter (Monthly Boost grants unlimited)
+BossReviveInvulnSec,3,number,Invulnerability duration in seconds after reviving inside the Boss Arena
+BossReviveDecisionTimeoutSec,30,number,AFK timeout seconds after revive cooldown ends before automatic Revive Outside
+BossTimeLimitSec,180,number,Boss encounter time limit in seconds starting on first aggro target
+BossTimeWarnThresholdSec,10,number,Remaining seconds threshold when boss timer turns red and plays BossTimerWarn SFX

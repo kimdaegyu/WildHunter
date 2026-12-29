@@ -9,12 +9,14 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local CurrencyFeedbackRules = require(ReplicatedStorage.Shared.Rules.CurrencyFeedbackRules)
 local EquipmentAffixRules = require(ReplicatedStorage.Shared.Rules.EquipmentAffixRules)
 local DummyAutoTrainRules = require(ReplicatedStorage.Shared.Rules.DummyAutoTrainRules)
 local DummyReactionRules = require(ReplicatedStorage.Shared.Rules.DummyReactionRules)
@@ -28,7 +30,8 @@ local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local LOBBY_NAME = "WildHunterLobby"
-local POPUP_LIFE = 0.7
+local POPUP_LIFE = 0.85
+local EXP_POPUP_COLOR = Color3.fromRGB(232, 121, 249)
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -832,13 +835,20 @@ task.defer(attachSignboards)
 type Popup = {
 	part: Part,
 	gui: BillboardGui,
+	icon: ImageLabel,
 	label: TextLabel,
+	stroke: UIStroke,
+	scale: UIScale,
 	born: number,
 	base: Vector3,
+	driftX: number,
+	driftZ: number,
 	active: boolean,
 }
 
 local popups: { Popup } = {}
+local visualExpTimer = 0
+local visualPopupSeq = 0
 local fxFolder = Instance.new("Folder")
 fxFolder.Name = "DummyAutoFx"
 fxFolder.Parent = Workspace
@@ -855,43 +865,82 @@ local function makePopup(): Popup
 
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "MasteryBillboard"
-	gui.Size = UDim2.fromScale(4.5, 1.3)
-	gui.StudsOffset = Vector3.new(0, 0.5, 0)
-	gui.AlwaysOnTop = false
+	gui.Size = UDim2.fromScale(5.0, 1.45)
+	gui.StudsOffset = Vector3.new(0, 0.35, 0)
+	gui.AlwaysOnTop = true
 	gui.LightInfluence = 0
-	gui.MaxDistance = 50
+	gui.MaxDistance = 65
 	gui.Parent = part
+
+	local container = Instance.new("Frame")
+	container.Name = "Content"
+	container.AnchorPoint = Vector2.new(0.5, 0.5)
+	container.Position = UDim2.fromScale(0.5, 0.5)
+	container.Size = UDim2.fromScale(1, 1)
+	container.BackgroundTransparency = 1
+	container.BorderSizePixel = 0
+	container.Parent = gui
+
+	local scale = Instance.new("UIScale")
+	scale.Scale = 1
+	scale.Parent = container
+
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.Padding = UDim.new(0.03, 0)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = container
+
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "ExpIcon"
+	icon.LayoutOrder = 1
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.Size = UDim2.fromScale(0.26, 0.84)
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Parent = container
+	local applied = HudIconUtil.applyIcon(icon, HudIconUtil.Ids.Mastery)
+	icon.Visible = applied
 
 	local label = Instance.new("TextLabel")
 	label.Name = "Amount"
+	label.LayoutOrder = 2
 	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
+	label.Size = UDim2.fromScale(if applied then 0.70 else 0.96, 1)
 	label.Font = Enum.Font.GothamBlack
 	label.Text = ""
 	label.TextScaled = true
-	label.TextColor3 = UITheme.color(UIThemeTokens.COLORS.AccentGold)
+	label.TextXAlignment = if applied then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center
+	label.TextColor3 = EXP_POPUP_COLOR
 	label.TextStrokeTransparency = 1
 	label.AutoLocalize = false
-	label.Parent = gui
+	label.Parent = container
 
-	UITheme.applyStroke(label, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
+	local stroke = UITheme.applyStroke(label, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 3.2, 0)
 
 	local constraint = Instance.new("UITextSizeConstraint")
-	constraint.MaxTextSize = 32
-	constraint.MinTextSize = 18
+	constraint.MaxTextSize = 36
+	constraint.MinTextSize = 16
 	constraint.Parent = label
 
 	return {
 		part = part,
 		gui = gui,
+		icon = icon,
 		label = label,
+		stroke = stroke,
+		scale = scale,
 		born = 0,
 		base = Vector3.zero,
+		driftX = 0,
+		driftZ = 0,
 		active = false,
 	}
 end
 
-for _ = 1, 8 do
+for _ = 1, 16 do
 	table.insert(popups, makePopup())
 end
 
@@ -919,21 +968,26 @@ local function formatRate(rate: number): string
 	return string.format("%.1f", rounded)
 end
 
-local function showMasteryPopup(position: Vector3, amount: number)
+local function showMasteryPopup(position: Vector3, amount: number, driftX: number, driftZ: number)
 	local settings = ClientSettingsStore.get()
 	if not settings.showDamageText then
 		return
 	end
-	if settings.reducedVfx and autoState.hitsTriggered > 0 and autoState.hitsTriggered % 3 ~= 0 then
+	if settings.reducedVfx and visualPopupSeq > 0 and visualPopupSeq % 2 ~= 0 then
 		return
 	end
 	local popup = acquirePopup()
 	popup.active = true
 	popup.born = os.clock()
 	popup.base = position
+	popup.driftX = driftX
+	popup.driftZ = driftZ
 	popup.part.Position = position
 	popup.label.Text = "+" .. formatRate(math.max(0, amount))
 	popup.label.TextTransparency = 0
+	popup.stroke.Transparency = 0
+	popup.icon.ImageTransparency = 0
+	popup.scale.Scale = 0.55
 	popup.part.Parent = fxFolder
 end
 
@@ -945,8 +999,22 @@ local function updatePopups(now: number)
 				popup.active = false
 				popup.part.Parent = nil
 			else
-				popup.part.Position = popup.base + Vector3.new(0, alpha * 1.4, 0)
-				popup.label.TextTransparency = math.clamp((alpha - 0.5) / 0.5, 0, 1)
+				local rise = 1.9 * (1 - (1 - alpha) * (1 - alpha))
+				popup.part.Position = popup.base + Vector3.new(popup.driftX * alpha, rise, popup.driftZ * alpha)
+				-- Snappy pop-in scale (0.55 -> 1.18 -> 1.0) matching treadmill stat popups.
+				local s: number
+				if alpha < 0.14 then
+					s = 0.55 + (1.18 - 0.55) * (alpha / 0.14)
+				elseif alpha < 0.30 then
+					s = 1.18 - (1.18 - 1.0) * ((alpha - 0.14) / 0.16)
+				else
+					s = 1.0 - 0.12 * ((alpha - 0.30) / 0.70)
+				end
+				popup.scale.Scale = s
+				local fade = math.clamp((alpha - 0.55) / 0.45, 0, 1)
+				popup.label.TextTransparency = fade
+				popup.stroke.Transparency = fade
+				popup.icon.ImageTransparency = fade
 			end
 		end
 	end
@@ -1033,6 +1101,7 @@ local function stopAutoTrain()
 		autoState = DummyAutoTrainRules.createState()
 		player:SetAttribute("DummyAutoTraining", false)
 	end
+	visualExpTimer = 0
 	reportDummyAutoTrain(false)
 	local character = player.Character
 	local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
@@ -1491,17 +1560,41 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 		local weaponType = if current ~= nil and type(current.activeWeaponType) == "string"
 			then current.activeWeaponType
 			else "Greatsword"
-		local expPerHit = if current ~= nil and type(current.dummyExpPerHit) == "number"
-			then finite(current.dummyExpPerHit, 0)
-			else finite(player:GetAttribute("HunterExpRate"), 0) * DummyAutoTrainRules.resolveMasteryTickSec(
-				dummyAutoConfig
-			)
+		local tickSec = DummyAutoTrainRules.resolveMasteryTickSec(dummyAutoConfig)
+		local attrRate = finite(player:GetAttribute("HunterExpRate"), 0)
+		local expPerSec: number
+		if attrRate > 0 then
+			expPerSec = attrRate
+		elseif current ~= nil and type(current.dummyExpPerHit) == "number" and tickSec > 0 then
+			expPerSec = finite(current.dummyExpPerHit, 0) / tickSec
+		else
+			expPerSec = 0
+		end
 
 		for _ = 1, result.hitCount do
 			actionEvent:FireServer("HitDummy", { weaponType = weaponType, autoTrain = true })
-			showMasteryPopup(dummyRoot.Position + Vector3.new(0, 1.4, 0), expPerHit)
+		end
+
+		-- Client 1/5s visual sub-tick: spawn random popups around the character & pulse bottom-left EXP HUD.
+		local subTickSec = CurrencyFeedbackRules.DUMMY_VISUAL_TICK_SEC
+		local maxSubTicks = CurrencyFeedbackRules.DUMMY_SUB_TICK_COUNT
+		visualExpTimer += dt
+		local subTicks = 0
+		while visualExpTimer >= subTickSec and subTicks < maxSubTicks do
+			visualExpTimer -= subTickSec
+			subTicks += 1
+			local subExp = CurrencyFeedbackRules.computeDummySubTickExp(expPerSec, maxSubTicks)
+			if subExp > 0 then
+				visualPopupSeq += 1
+				local offset = CurrencyFeedbackRules.computeFloatingPopupOffset(visualPopupSeq, math.random)
+				local spawnPos = charRoot.Position + Vector3.new(offset.x, offset.y, offset.z)
+				showMasteryPopup(spawnPos, subExp, offset.x * 0.18, offset.z * 0.18)
+				player:SetAttribute("DummyExpVisualTickAmount", subExp)
+				player:SetAttribute("DummyExpVisualTickSerial", visualPopupSeq)
+			end
 		end
 	else
+		visualExpTimer = 0
 		restoreTrainingMovement(humanoid)
 		restoreCameraToPlayer()
 	end

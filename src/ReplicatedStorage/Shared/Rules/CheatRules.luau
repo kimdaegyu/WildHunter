@@ -7,7 +7,7 @@ local BigNumberRules = if script then require((script.Parent :: any).BigNumberRu
 
 local CheatRules = {}
 
-export type CheatId = "ResetAccountData" | "ZeroDamage" | "SetGold" | "GrantBossCage" | "SetHunterLevel"
+export type CheatId = "ResetAccountData" | "ZeroDamage" | "SetGold" | "GrantBossCage" | "SetHunterLevel" | "DamageMult"
 
 export type CheatDef = {
 	id: CheatId,
@@ -49,6 +49,10 @@ export type SetHunterLevelSpec = {
 	level: number,
 }
 
+export type DamageMultSpec = {
+	mult: number,
+}
+
 -- Narrow slices of the dungeon floor / boss monster rows. The adapter fills these from the live sheets.
 export type BossCageFloor = {
 	bossMonsterId: number,
@@ -74,6 +78,8 @@ CheatRules.MAX_DUNGEON_FLOOR = 15
 -- Parser cap. The live sheet still has to contain the row or the grant is rejected.
 CheatRules.MIN_HUNTER_LEVEL = 1
 CheatRules.MAX_HUNTER_LEVEL = 999
+CheatRules.MIN_DAMAGE_MULT = 1
+CheatRules.MAX_DAMAGE_MULT = 10000
 
 -- Fresh table every call so UI code can never mutate the shared catalog.
 function CheatRules.catalog(): { CheatDef }
@@ -121,6 +127,15 @@ function CheatRules.catalog(): { CheatDef }
 			param1LabelKey = "Cheat.SetHunterLevel.P1",
 			param2LabelKey = "Cheat.SetHunterLevel.P2",
 			param1Default = "1",
+			param2Default = "",
+		},
+		{
+			id = "DamageMult",
+			nameKey = "Cheat.DamageMult.Name",
+			descKey = "Cheat.DamageMult.Desc",
+			param1LabelKey = "Cheat.DamageMult.P1",
+			param2LabelKey = "Cheat.DamageMult.P2",
+			param1Default = "10",
 			param2Default = "",
 		},
 	}
@@ -217,6 +232,34 @@ function CheatRules.parseSetGold(param1: unknown, param2: unknown): (boolean, st
 	end
 
 	return true, nil, { amount = amount, mode = mode }
+end
+
+-- Param 1 is the dealt-damage multiplier. 1 restores normal damage. Param 2 is unused.
+function CheatRules.parseDamageMult(param1: unknown, _param2: unknown): (boolean, string?, DamageMultSpec?)
+	local multText = readParam(param1)
+	if multText == nil or multText == "" then
+		return false, "InvalidParam", nil
+	end
+	local mult = tonumber(multText)
+	if mult == nil or not isFinite(mult) or mult < CheatRules.MIN_DAMAGE_MULT or mult > CheatRules.MAX_DAMAGE_MULT then
+		return false, "InvalidParam", nil
+	end
+	return true, nil, { mult = mult }
+end
+
+-- Scales a sanitized damage amount. A missing or invalid multiplier leaves the amount unchanged.
+function CheatRules.applyDamageMult(amount: number, mult: number?): number
+	if type(amount) ~= "number" or not isFinite(amount) or amount < 0 then
+		return 0
+	end
+	if type(mult) ~= "number" or not isFinite(mult) or mult <= 0 then
+		return amount
+	end
+	local scaled = amount * mult
+	if not isFinite(scaled) or scaled < 0 then
+		return 0
+	end
+	return scaled
 end
 
 -- Param 1 is the hunter level. Param 2 is unused so a leftover panel value cannot reject the grant.

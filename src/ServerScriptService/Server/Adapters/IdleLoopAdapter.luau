@@ -210,6 +210,54 @@ local function equipTotalCount(profile: DataConfig.PlayerProfile): number
 	return #profile.weapons + #profile.armors + #profile.accessories
 end
 
+local function computeTotalExpMultiplier(session: Session): number
+	local bonuses = idleBonuses(session.userId)
+	local dummyMult = if bonuses ~= nil and type(bonuses.dummyExpBonusMult) == "number"
+		then bonuses.dummyExpBonusMult
+		elseif bonuses ~= nil and type(bonuses.masteryBonusMult) == "number" then bonuses.masteryBonusMult
+		else 1
+	local passMult = if bonuses ~= nil and type(bonuses.expPassMult) == "number" then bonuses.expPassMult else 1
+	local monthlyMult = if bonuses ~= nil and type(bonuses.monthlyBoostMult) == "number"
+		then bonuses.monthlyBoostMult
+		else 1
+	if dummyMult ~= dummyMult or dummyMult <= 0 or dummyMult >= math.huge then
+		dummyMult = 1
+	end
+	if passMult ~= passMult or passMult <= 0 or passMult >= math.huge then
+		passMult = 1
+	end
+	if monthlyMult ~= monthlyMult or monthlyMult <= 0 or monthlyMult >= math.huge then
+		monthlyMult = 1
+	end
+	local total = dummyMult * passMult * monthlyMult
+	if total ~= total or total <= 0 or total >= math.huge then
+		return 1
+	end
+	return total
+end
+
+local function computeOfflineCapSec(session: Session): number
+	local config = idleConfig
+	local baseSec = if config ~= nil
+			and type(config.pen.offlineCapSeconds) == "number"
+			and config.pen.offlineCapSeconds > 0
+		then config.pen.offlineCapSeconds
+		else 12 * 3600
+	local bonuses = idleBonuses(session.userId)
+	local mult = if bonuses ~= nil
+			and type(bonuses.offlineCapMult) == "number"
+			and bonuses.offlineCapMult == bonuses.offlineCapMult
+			and bonuses.offlineCapMult > 0
+			and bonuses.offlineCapMult < math.huge
+		then bonuses.offlineCapMult
+		else 1
+	local cap = baseSec * mult
+	if cap ~= cap or cap <= 0 or cap >= math.huge then
+		return 12 * 3600
+	end
+	return cap
+end
+
 local function computeLiveDummyExpRate(session: Session): number
 	if not session.dummyAutoTraining then
 		return 0
@@ -227,16 +275,7 @@ local function computeLiveDummyExpRate(session: Session): number
 	if tickSec <= 0 then
 		tickSec = 1
 	end
-	local bonuses = idleBonuses(session.userId)
-	local dummyMult = if bonuses ~= nil and type(bonuses.dummyExpBonusMult) == "number"
-		then bonuses.dummyExpBonusMult
-		elseif bonuses ~= nil and type(bonuses.masteryBonusMult) == "number" then bonuses.masteryBonusMult
-		else 1
-	local passMult = if bonuses ~= nil and type(bonuses.expPassMult) == "number" then bonuses.expPassMult else 1
-	local monthlyMult = if bonuses ~= nil and type(bonuses.monthlyBoostMult) == "number"
-		then bonuses.monthlyBoostMult
-		else 1
-	local rate = (perHit / tickSec) * dummyMult * passMult * monthlyMult
+	local rate = (perHit / tickSec) * computeTotalExpMultiplier(session)
 	if rate ~= rate or rate < 0 or rate >= math.huge then
 		return 0
 	end
@@ -282,6 +321,7 @@ local function syncSessionAttributes(session: Session)
 	local profile = session.profile
 	syncHunterProgressAttributes(player, profile.hunterLevel, profile.hunterExp, hunterLevels)
 	player:SetAttribute("HunterExpRate", computeLiveDummyExpRate(session))
+	player:SetAttribute("TotalExpMultiplier", computeTotalExpMultiplier(session))
 	player:SetAttribute(
 		"HighestClearedFloor",
 		if type(profile.highestClearedFloor) == "number"
@@ -302,11 +342,22 @@ local function syncSessionAttributes(session: Session)
 	local pendingOffline = if type(profile.pendingOfflineGold) == "number" and profile.pendingOfflineGold > 0
 		then profile.pendingOfflineGold
 		else 0
+	local pendingElapsed = if type(profile.pendingOfflineElapsedSec) == "number"
+			and profile.pendingOfflineElapsedSec == profile.pendingOfflineElapsedSec
+			and profile.pendingOfflineElapsedSec > 0
+			and profile.pendingOfflineElapsedSec < math.huge
+		then profile.pendingOfflineElapsedSec
+		else 0
+	local offlineCapSec = computeOfflineCapSec(session)
 	player:SetAttribute("PendingOfflineGold", pendingOffline)
+	player:SetAttribute("PendingOfflineElapsedSec", pendingElapsed)
+	player:SetAttribute("OfflineGoldCapSec", offlineCapSec)
 	if session.slotIndex ~= nil then
 		local plot = LobbyWhiteboxAdapter.getPlot(session.slotIndex)
 		if plot ~= nil then
 			plot:SetAttribute("PendingOfflineGold", pendingOffline)
+			plot:SetAttribute("PendingOfflineElapsedSec", pendingElapsed)
+			plot:SetAttribute("OfflineGoldCapSec", offlineCapSec)
 			plot:SetAttribute(
 				"HighestClearedFloor",
 				if type(profile.highestClearedFloor) == "number"
@@ -620,6 +671,15 @@ local function buildCaptureCageVisual(
 		if primary ~= nil then
 			clone.Name = "CaptureCage"
 			clone:PivotTo(baseCFrame * CFrame.new(0, 1.5, 0))
+			local okBox, boxCf, boxSize = pcall(clone.GetBoundingBox, clone)
+			if okBox and typeof(boxCf) == "CFrame" and typeof(boxSize) == "Vector3" then
+				local padTopY = baseCFrame.Position.Y + 0.175
+				local lowestY = boxCf.Position.Y - boxSize.Y * 0.5
+				local liftY = padTopY - lowestY
+				if liftY == liftY and math.abs(liftY) < 10 then
+					clone:PivotTo(clone:GetPivot() + Vector3.new(0, liftY, 0))
+				end
+			end
 			ensureGradePresentation(clone, primary, grade, gradeColor, ready)
 			clone.Parent = hostParent
 			return primary

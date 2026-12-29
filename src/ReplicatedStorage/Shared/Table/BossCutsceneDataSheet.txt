@@ -7,7 +7,7 @@ Id,Situation,CutsceneCode,CameraPreset,AnimationGroup
 6,PenPushUp,PenPushUp,None,Exercise_PushUp
 7,PenBurpee,PenBurpee,None,Exercise_Burpee
 8,PenAirSquat,PenAirSquat,None,Exercise_AirSquat
-9,PenSnatch,PenSnatch,None,Exercise_Snatch
+9,PenAirSquatBentArms,PenAirSquatBentArms,None,Exercise_AirSquatBentArms
 10,PenOverheadSquat,PenOverheadSquat,None,Exercise_OverheadSquat
 11,PenBackSquat,PenBackSquat,None,Exercise_BackSquat
 12,PenKettlebellSwing,PenKettlebellSwing,None,Exercise_KettlebellSwing

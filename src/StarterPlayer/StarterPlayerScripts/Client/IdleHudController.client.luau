@@ -20,6 +20,7 @@ local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AudioZoneRules = require(ReplicatedStorage.Shared.Rules.AudioZoneRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local CageCarryRules = require(ReplicatedStorage.Shared.Rules.CageCarryRules)
+local CurrencyFeedbackRules = require(ReplicatedStorage.Shared.Rules.CurrencyFeedbackRules)
 local DiabloHudRules = require(ReplicatedStorage.Shared.Rules.DiabloHudRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
@@ -424,6 +425,8 @@ local function makeStatRow(
 	icon.Name = "Icon"
 	icon.BackgroundTransparency = 1
 	icon.BorderSizePixel = 0
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromOffset(STAT_ICON * 0.5, STAT_ROW * 0.5)
 	icon.Size = UDim2.fromOffset(STAT_ICON, STAT_ICON)
 	icon.Active = false
 	icon.Parent = row
@@ -471,6 +474,14 @@ expReadout.Font = UITheme.resolveFont("display")
 UITheme.applyGradientText(expReadout, "Exp", 3.5)
 expRow.Visible = true
 
+local expIconScale = Instance.new("UIScale")
+expIconScale.Scale = 1
+expIconScale.Parent = expIcon
+
+local expReadoutScale = Instance.new("UIScale")
+expReadoutScale.Scale = 1
+expReadoutScale.Parent = expReadout
+
 local function mountStatHudIcon(host: Frame, iconId: number)
 	local icon = Instance.new("ImageLabel")
 	icon.Name = "HudIcon"
@@ -503,6 +514,24 @@ goldRow.Visible = true
 goldAmount.AutoLocalize = false
 goldAmount.Font = UITheme.resolveFont("display")
 UITheme.applyGradientText(goldAmount, "Gold", 3.5)
+
+local goldIconScale = Instance.new("UIScale")
+goldIconScale.Scale = 1
+goldIconScale.Parent = goldIconHost
+
+local goldAmountScale = Instance.new("UIScale")
+goldAmountScale.Scale = 1
+goldAmountScale.Parent = goldAmount
+
+local coinFxLayer = Instance.new("Frame")
+coinFxLayer.Name = "GoldFlightFxLayer"
+coinFxLayer.Size = UDim2.fromScale(1, 1)
+coinFxLayer.BackgroundTransparency = 1
+coinFxLayer.BorderSizePixel = 0
+coinFxLayer.Active = false
+coinFxLayer.ClipsDescendants = false
+coinFxLayer.ZIndex = 55
+coinFxLayer.Parent = root
 
 local goldIcon = Instance.new("ImageLabel")
 goldIcon.Name = "GoldIcon"
@@ -544,6 +573,287 @@ local actionHandles: { PopButton.PopButtonHandle } = {
 local snapshot: IdleSnapshot? = nil
 local prevIdleAudio: AudioZoneRules.IdleAudioSnapshot? = nil
 local wasCarryingCage = false
+local cleaned = false
+
+-- Bottom-left HUD scale punch, 1/5s EXP interpolation, and offline gold curved flight + rolling counter state.
+type ActiveCoinFlight = {
+	image: ImageLabel,
+	scale: UIScale,
+	spec: CurrencyFeedbackRules.CoinFlightSpec,
+	arrived: boolean,
+}
+
+type GoldRollState = {
+	fromGold: number,
+	toGold: number,
+	startAt: number,
+	durationSec: number,
+}
+
+local expPunchElapsed = 10
+local expPunchPeak = CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE
+local goldPunchElapsed = 10
+local goldPunchPeak = CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE
+
+local lastActualExp = -1
+local lastActualLevel = -1
+local displayedHunterExp = 0
+local lastActualGold = -1
+local displayedGold = 0
+
+local activeCoinFlights: { ActiveCoinFlight } = {}
+local coinFlightStartedAt = 0
+local goldRoll: GoldRollState? = nil
+
+local function triggerExpPunch(peak: number?)
+	expPunchElapsed = 0
+	expPunchPeak = if type(peak) == "number" and peak >= 1 then peak else CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE
+end
+
+local function triggerGoldPunch(peak: number?)
+	goldPunchElapsed = 0
+	goldPunchPeak = if type(peak) == "number" and peak >= 1 then peak else CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE
+end
+
+local function clearCoinFlights()
+	for _, entry in ipairs(activeCoinFlights) do
+		if entry.image.Parent ~= nil then
+			entry.image:Destroy()
+		end
+	end
+	table.clear(activeCoinFlights)
+end
+
+local function resolveActiveExpMultiplier(): number
+	local serverTotal = finite(player:GetAttribute("TotalExpMultiplier"), 0)
+	if serverTotal > 0 then
+		return serverTotal
+	end
+	local tier = finite(player:GetAttribute("ExpPassTier"), 0)
+	local expiresAt = finite(player:GetAttribute("MonthlyBoostExpiresAt"), 0)
+	return CurrencyFeedbackRules.computeDisplayedExpMultiplier(tier, expiresAt, os.time(), nil)
+end
+
+local function formatExpHudRichText(expValue: number): string
+	local baseText = BigNumberRules.format(expValue)
+	local badge = CurrencyFeedbackRules.formatExpMultiplierBadge(resolveActiveExpMultiplier())
+	if badge == nil then
+		return baseText
+	end
+	return string.format('%s <font color="#4ADE80">%s</font>', baseText, badge)
+end
+
+local function resolveGoldTargetCanvasPos(): (number, number)
+	local metrics = canvas.getMetrics()
+	local scale = if metrics.scale > 0 then metrics.scale else 1
+	local rootPos = root.AbsolutePosition
+	local iconPos = goldIconHost.AbsolutePosition
+	local iconSize = goldIconHost.AbsoluteSize
+	if iconSize.X > 1 and iconSize.Y > 1 then
+		local cx = (iconPos.X + iconSize.X * 0.5 - rootPos.X) / scale
+		local cy = (iconPos.Y + iconSize.Y * 0.5 - rootPos.Y) / scale
+		return cx, cy
+	end
+	local rect = ResponsiveUiRules.computeBottomLeftStatsRect(metrics, InputMode.get() == "Touch")
+	return rect.x + STAT_ICON * 0.5, rect.y + rect.h - STAT_ROW * 0.5
+end
+
+local function resolveOfflineClaimStartCanvasPos(): (number, number)
+	local metrics = canvas.getMetrics()
+	local scale = if metrics.scale > 0 then metrics.scale else 1
+	local originAttr = player:GetAttribute("OfflineClaimOrigin")
+	local worldPos: Vector3? = nil
+	if typeof(originAttr) == "Vector3" then
+		worldPos = originAttr
+	else
+		local character = player.Character
+		local rootPart = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if rootPart ~= nil and rootPart:IsA("BasePart") then
+			worldPos = rootPart.Position + Vector3.new(0, 2, 0)
+		end
+	end
+	local camera = Workspace.CurrentCamera
+	if worldPos ~= nil and camera ~= nil then
+		local screenPt, onScreen = camera:WorldToViewportPoint(worldPos)
+		if onScreen and screenPt.Z > 0 then
+			local rootPos = root.AbsolutePosition
+			local vx = (screenPt.X - rootPos.X) / scale
+			local vy = (screenPt.Y - rootPos.Y) / scale
+			if vx == vx and vy == vy then
+				return math.clamp(vx, 80, metrics.virtualWidth - 80), math.clamp(vy, 80, metrics.virtualHeight - 80)
+			end
+		end
+	end
+	return metrics.virtualWidth * 0.52, metrics.virtualHeight * 0.45
+end
+
+local function startOfflineGoldFlight(fromGold: number, toGold: number, gainedGold: number)
+	if gainedGold <= 0 or cleaned then
+		return
+	end
+	clearCoinFlights()
+	local reducedVfx = ClientSettingsStore.get().reducedVfx
+	local count = CurrencyFeedbackRules.computeCoinFlightCount(gainedGold, reducedVfx)
+	if count <= 0 then
+		displayedGold = toGold
+		goldAmount.Text = BigNumberRules.format(toGold)
+		triggerGoldPunch(1.26)
+		return
+	end
+
+	local startX, startY = resolveOfflineClaimStartCanvasPos()
+	local targetX, targetY = resolveGoldTargetCanvasPos()
+	local specs = CurrencyFeedbackRules.computeCoinFlightSpecs(startX, startY, targetX, targetY, count, math.random)
+	local now = os.clock()
+	coinFlightStartedAt = now
+
+	local earliestArrival = math.huge
+	local latestArrival = 0
+	for _, spec in ipairs(specs) do
+		local arrival = spec.delaySec + spec.durationSec
+		if arrival < earliestArrival then
+			earliestArrival = arrival
+		end
+		if arrival > latestArrival then
+			latestArrival = arrival
+		end
+
+		local img = Instance.new("ImageLabel")
+		img.Name = "FlyingGold_" .. tostring(spec.index)
+		img.AnchorPoint = Vector2.new(0.5, 0.5)
+		img.Position = UDim2.fromOffset(spec.startX, spec.startY)
+		img.Size = UDim2.fromOffset(48, 48)
+		img.BackgroundTransparency = 1
+		img.BorderSizePixel = 0
+		img.ScaleType = Enum.ScaleType.Fit
+		img.Active = false
+		img.Visible = false
+		img.ZIndex = 56
+		local applied = HudIconUtil.applyIcon(img, HudIconUtil.Ids.Gold)
+		if not applied then
+			img.BackgroundTransparency = 0
+			img.BackgroundColor3 = rewardGold
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(1, 0)
+			corner.Parent = img
+			UITheme.applyStroke(img, strokeDark, 2, 0)
+		end
+		local sc = Instance.new("UIScale")
+		sc.Scale = spec.startScale
+		sc.Parent = img
+		img.Parent = coinFxLayer
+
+		table.insert(activeCoinFlights, {
+			image = img,
+			scale = sc,
+			spec = spec,
+			arrived = false,
+		})
+	end
+
+	local rollStartDelay = if earliestArrival < math.huge then earliestArrival * 0.85 else 0.35
+	local rollDuration = math.max(0.45, (latestArrival - rollStartDelay) + 0.14)
+	displayedGold = fromGold
+	goldAmount.Text = BigNumberRules.format(displayedGold)
+	goldRoll = {
+		fromGold = fromGold,
+		toGold = toGold,
+		startAt = now + rollStartDelay,
+		durationSec = rollDuration,
+	}
+end
+
+local function stepCurrencyFeedback(dt: number)
+	if cleaned then
+		return
+	end
+	-- 1. Bottom-left EXP & Gold fast scale punch tweens
+	local punchTotal = CurrencyFeedbackRules.HUD_PUNCH_UP_SEC + CurrencyFeedbackRules.HUD_PUNCH_DOWN_SEC
+	if expPunchElapsed < punchTotal then
+		expPunchElapsed += dt
+		local s = CurrencyFeedbackRules.computePunchScale(expPunchElapsed, expPunchPeak)
+		expReadoutScale.Scale = s
+		expIconScale.Scale = 1 + (s - 1) * 0.72
+	else
+		if expReadoutScale.Scale ~= 1 then
+			expReadoutScale.Scale = 1
+			expIconScale.Scale = 1
+		end
+	end
+
+	if goldPunchElapsed < punchTotal then
+		goldPunchElapsed += dt
+		local s = CurrencyFeedbackRules.computePunchScale(goldPunchElapsed, goldPunchPeak)
+		goldAmountScale.Scale = s
+		goldIconScale.Scale = 1 + (s - 1) * 0.85
+	else
+		if goldAmountScale.Scale ~= 1 then
+			goldAmountScale.Scale = 1
+			goldIconScale.Scale = 1
+		end
+	end
+
+	-- 2. Curved Bezier flying gold icons (Offline Gold claim)
+	local now = os.clock()
+	if #activeCoinFlights > 0 then
+		local elapsed = now - coinFlightStartedAt
+		local remaining = 0
+		for _, entry in ipairs(activeCoinFlights) do
+			if not entry.arrived then
+				local spec = entry.spec
+				if elapsed < spec.delaySec then
+					entry.image.Visible = false
+					remaining += 1
+				else
+					local alpha = (elapsed - spec.delaySec) / math.max(0.05, spec.durationSec)
+					if alpha >= 1 then
+						entry.arrived = true
+						entry.image.Visible = false
+						entry.image:Destroy()
+						triggerGoldPunch(1.24)
+						SoundManager.playCue("UiClick")
+					else
+						local x, y = CurrencyFeedbackRules.sampleQuadraticBezier(
+							spec.startX,
+							spec.startY,
+							spec.ctrlX,
+							spec.ctrlY,
+							spec.targetX,
+							spec.targetY,
+							alpha
+						)
+						entry.image.Visible = true
+						entry.image.Position = UDim2.fromOffset(x, y)
+						entry.image.Rotation = spec.spinDeg * alpha
+						entry.scale.Scale = spec.startScale + (spec.endScale - spec.startScale) * alpha
+						remaining += 1
+					end
+				end
+			end
+		end
+		if remaining == 0 then
+			table.clear(activeCoinFlights)
+		end
+	end
+
+	-- 3. Rolling count-up ("따라라라") for bottom-left gold readout
+	local roll = goldRoll
+	if roll ~= nil then
+		if now >= roll.startAt then
+			local progress = (now - roll.startAt) / math.max(0.05, roll.durationSec)
+			if progress >= 1 then
+				displayedGold = roll.toGold
+				goldAmount.Text = BigNumberRules.format(displayedGold)
+				goldRoll = nil
+				triggerGoldPunch(1.30)
+				SoundManager.playCue("Reward")
+			else
+				displayedGold = CurrencyFeedbackRules.computeGoldRollValue(roll.fromGold, roll.toGold, progress)
+				goldAmount.Text = BigNumberRules.format(displayedGold)
+			end
+		end
+	end
+end
 
 local function playVfxAtPlayerRoot(vfxName: string)
 	local character = player.Character
@@ -556,7 +866,6 @@ local feedbackKey: string? = nil
 local toastToken = 0
 local toastLatched = false
 local connections: { RBXScriptConnection } = {}
-local cleaned = false
 
 local function track(connection: RBXScriptConnection)
 	table.insert(connections, connection)
@@ -752,10 +1061,35 @@ local function refreshCarryActionGate()
 	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
 	local bounds = resolveOwnPenBounds()
 	carryInsideOwnPen = computeInsideOwnPen(bounds)
-	local canActivate = CageCarryRules.canActivateCarryActionMenu(carried :: any, playerInDungeon(), carryInsideOwnPen)
+	local inDungeon = playerInDungeon()
+	local canActivate = CageCarryRules.canActivateCarryActionMenu(carried :: any, inDungeon, carryInsideOwnPen)
+	local penEggCount = if current ~= nil and type(current.eggs) == "table" then #current.eggs else 0
+	local maxEggQueue = if current ~= nil then finite(current.maxEggQueue, 0) else 0
+	local cageInventory = if current ~= nil and type(current.cageInventory) == "table"
+		then current.cageInventory
+		else {}
+	local cageMaxSlots = if current ~= nil then finite(current.cageInventoryMaxSlots, 0) else 0
+	local showSell = CageCarryRules.shouldShowCarrySellButton(
+		carried :: any,
+		inDungeon,
+		penEggCount,
+		maxEggQueue,
+		cageInventory :: any,
+		cageMaxSlots
+	)
 	carryPlaceButton:setEnabled(canActivate)
 	carryStoreButton:setEnabled(canActivate)
-	carrySellButton:setEnabled(carried ~= nil and not playerInDungeon())
+	carrySellButton.root.Visible = showSell
+	carrySellButton:setEnabled(showSell)
+	if showSell then
+		carryPlaceButton.root.Position = UDim2.new(1, -272, 0, 7)
+		carryStoreButton.root.Position = UDim2.new(1, -140, 0, 7)
+		carryLabel.Size = UDim2.new(1, -476, 1, 0)
+	else
+		carryPlaceButton.root.Position = UDim2.new(1, -140, 0, 7)
+		carryStoreButton.root.Position = UDim2.new(1, -8, 0, 7)
+		carryLabel.Size = UDim2.new(1, -344, 1, 0)
+	end
 	if carried ~= nil then
 		local eggId = finite(carried.eggId, 0)
 		local rolled = if type(carried.rolledGradeId) == "number" then carried.rolledGradeId else nil
@@ -866,8 +1200,28 @@ local function render()
 		friendReadout.Text = friendBonus.text
 	end
 	local hunterExp = finite(player:GetAttribute("HunterExp"), 0)
+	local hunterLevel = finite(player:GetAttribute("HunterLevel"), 1)
 	local hunterExpRate = finite(player:GetAttribute("HunterExpRate"), 0)
-	expReadout.Text = BigNumberRules.format(hunterExp)
+	local isAutoTraining = player:GetAttribute("DummyAutoTraining") == true
+	if lastActualExp < 0 or hunterLevel ~= lastActualLevel then
+		displayedHunterExp = hunterExp
+		if lastActualLevel >= 0 and hunterLevel ~= lastActualLevel then
+			triggerExpPunch(1.28)
+		end
+	elseif hunterExp ~= lastActualExp then
+		if not isAutoTraining then
+			if hunterExp > lastActualExp then
+				triggerExpPunch(CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE)
+			end
+			displayedHunterExp = hunterExp
+		else
+			-- During 1/5s dummy visual ticks, smoothly reconcile displayed EXP to server authority without double-punching.
+			displayedHunterExp = hunterExp
+		end
+	end
+	lastActualExp = hunterExp
+	lastActualLevel = hunterLevel
+	expReadout.Text = formatExpHudRichText(displayedHunterExp)
 	if hunterExpRate > 0 then
 		expRateLabel.Visible = true
 		expRateLabel.Text = Localization.getText(LocalizationKeys.Hud_HunterExpRate, nil, {
@@ -878,7 +1232,17 @@ local function render()
 		expRateLabel.Visible = false
 		expReadout.Size = UDim2.new(1, -(STAT_ICON + 8), 1, 0)
 	end
-	goldAmount.Text = BigNumberRules.format(gold)
+	if goldRoll ~= nil then
+		goldRoll.toGold = gold
+		goldAmount.Text = BigNumberRules.format(displayedGold)
+	else
+		if lastActualGold >= 0 and gold > lastActualGold then
+			triggerGoldPunch(1.16)
+		end
+		displayedGold = gold
+		goldAmount.Text = BigNumberRules.format(displayedGold)
+	end
+	lastActualGold = gold
 
 	local carried = if current ~= nil and type(current.carryingCage) == "table" then current.carryingCage else nil
 	carryBar.Visible = CageCarryRules.shouldShowCarryActionBar(carried, playerInDungeon())
@@ -921,6 +1285,11 @@ local function showCageFeedback(current: IdleSnapshot)
 	if action == "ClaimOfflineGold" and current.actionOk == true then
 		local gained = finite((current :: any).goldGained, 0)
 		if gained > 0 then
+			local targetGold = finite(current.gold, 0)
+			local startGold = if lastActualGold >= 0
+				then math.min(lastActualGold, math.max(0, targetGold - gained))
+				else math.max(0, targetGold - gained)
+			startOfflineGoldFlight(startGold, targetGold, gained)
 			feedbackKey = nil
 			banner.Visible = true
 			bannerText.Text = Localization.getText(LocalizationKeys.Offline_Dumbbell_ToastClaimed, nil, {
@@ -1039,6 +1408,26 @@ track(player:GetAttributeChangedSignal("HunterExpRate"):Connect(function()
 end))
 track(player:GetAttributeChangedSignal("HunterLevel"):Connect(function()
 	render()
+end))
+track(player:GetAttributeChangedSignal("TotalExpMultiplier"):Connect(function()
+	render()
+end))
+track(player:GetAttributeChangedSignal("ExpPassTier"):Connect(function()
+	render()
+end))
+track(player:GetAttributeChangedSignal("MonthlyBoostExpiresAt"):Connect(function()
+	render()
+end))
+track(player:GetAttributeChangedSignal("DummyExpVisualTickSerial"):Connect(function()
+	if cleaned then
+		return
+	end
+	local subExp = finite(player:GetAttribute("DummyExpVisualTickAmount"), 0)
+	if subExp > 0 then
+		displayedHunterExp = BigNumberRules.add(displayedHunterExp, subExp)
+		expReadout.Text = formatExpHudRichText(displayedHunterExp)
+		triggerExpPunch(CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE)
+	end
 end))
 track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()
 	if player:GetAttribute("FullSafeModalOpen") == true then
@@ -1161,6 +1550,8 @@ local function cleanup()
 	for _, handle in actionHandles do
 		handle:destroy()
 	end
+	clearCoinFlights()
+	goldRoll = nil
 	destroyCarryGuide()
 	carrySlot:destroy()
 	offlineModal:destroy()
@@ -1248,8 +1639,14 @@ stopInputMode = InputMode.onChanged(function(mode: InputMode.Mode)
 end)
 placeBottomLeftStats(InputMode.get() == "Touch")
 
-track(RunService.RenderStepped:Connect(function()
+track(RunService.RenderStepped:Connect(function(dt: number)
+	if dt ~= dt or dt < 0 then
+		dt = 0
+	elseif dt > 0.25 then
+		dt = 0.25
+	end
 	updateCarryGuide()
+	stepCurrencyFeedback(dt)
 end))
 track(Players.PlayerRemoving:Connect(function(leaving: Player)
 	if leaving == player then

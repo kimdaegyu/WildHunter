@@ -164,7 +164,8 @@ return function(t: any)
 				end
 			end
 		end
-		assert.truthy(minDist >= 0.02)
+		-- Paired bottom nodes stay tightly grouped under their own hub so neighboring tiers never collide.
+		assert.truthy(minDist >= 0.06)
 
 		local function isNodePoint(x: number, y: number): boolean
 			return nodeAt[string.format("%.4f,%.4f", x, y)] == true

@@ -37,6 +37,9 @@ local BossSignatureBudgetRules = if rulesFolder
 local TutorialRules = if rulesFolder
 	then require(rulesFolder.TutorialRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/TutorialRules")
+local BossReviveRules = if rulesFolder
+	then require(rulesFolder.BossReviveRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossReviveRules")
 
 local DungeonRuntimeDomain = {}
 
@@ -72,6 +75,11 @@ export type FloorRuntimeState = {
 	nextPatternAllowedAt: number?,
 	pendingPostAttackDelaySec: number?,
 	isTutorial: boolean?,
+	downedPlayers: { [number]: BossReviveRules.DownedPlayerState }?,
+	revivesUsedByUserId: { [number]: number }?,
+	bossTimerStartedAt: number?,
+	bossTimerExpiresAt: number?,
+	bossTimerExpiredSeq: number?,
 }
 
 export type DungeonWorldState = {
@@ -133,12 +141,16 @@ export type FloorStepEvent = {
 		| "ClearReturnExpired"
 		| "MainTargetChanged"
 		| "ApproachStarted"
-		| "ApproachEnded",
+		| "ApproachEnded"
+		| "BossTimerStarted"
+		| "BossTimerExpired"
+		| "PlayerAutoRevivedOutside",
 	castId: number?,
 	stageId: number?,
 	resetSeq: number?,
 	patternCode: string?,
 	targetUserId: number?,
+	ejectedUserIds: { number }?,
 	mainTargetUserId: number?,
 	patternTargetUserId: number?,
 	p047WaveCount: number?,
@@ -193,6 +205,26 @@ local function copyThreat(source: { [number]: number }): { [number]: number }
 		copy[userId] = threat
 	end
 	return copy
+end
+
+local function copyDowned(
+	source: { [number]: BossReviveRules.DownedPlayerState }?
+): { [number]: BossReviveRules.DownedPlayerState }
+	local copy: { [number]: BossReviveRules.DownedPlayerState } = {}
+	if source ~= nil then
+		for userId, entry in source do
+			copy[userId] = {
+				downedAt = entry.downedAt,
+				reviveReadyAt = entry.reviveReadyAt,
+				autoOutsideAt = entry.autoOutsideAt,
+			}
+		end
+	end
+	return copy
+end
+
+local function reviveConfigFrom(data: DungeonTableLoader.LoadedDungeonData): BossReviveRules.ReviveConfig
+	return BossReviveRules.normalizeConfig(data)
 end
 
 local function copyPattern(pattern: BossCombatFSM.BossPatternConfig): BossCombatFSM.BossPatternConfig
@@ -382,6 +414,11 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		nextPatternAllowedAt = floorState.nextPatternAllowedAt,
 		pendingPostAttackDelaySec = floorState.pendingPostAttackDelaySec,
 		isTutorial = if floorState.isTutorial == true then true else nil,
+		downedPlayers = copyDowned(floorState.downedPlayers),
+		revivesUsedByUserId = copyThreat(floorState.revivesUsedByUserId or {}),
+		bossTimerStartedAt = floorState.bossTimerStartedAt,
+		bossTimerExpiresAt = floorState.bossTimerExpiresAt,
+		bossTimerExpiredSeq = floorState.bossTimerExpiredSeq or 0,
 	}
 end
 
@@ -510,6 +547,10 @@ local function resetEncounterBoss(
 	floorCfg: DungeonTableLoader.FloorConfig
 )
 	local session = copySession(floorState.session)
+	session.bossZonePlayers = {}
+	session.encounterParticipants = {}
+	session.bossEncounterActive = false
+	session.barrierActive = false
 	local baseHp = session.bossScaling.baseMaxHp
 	session.bossScaling = {
 		baseMaxHp = baseHp,
@@ -542,6 +583,10 @@ local function resetEncounterBoss(
 	floorState.bossRespawnAt = nil
 	floorState.bossResetSeq += 1
 	floorState.bossIntroFreezeUntil = nil
+	floorState.downedPlayers = {}
+	floorState.revivesUsedByUserId = {}
+	floorState.bossTimerStartedAt = nil
+	floorState.bossTimerExpiresAt = nil
 end
 
 local function bossAggroRadius(monster: DungeonTableLoader.MonsterConfig?): number
@@ -737,6 +782,11 @@ local function makeRuntime(
 		bossEntryReadyAt = nil,
 		nextPatternAllowedAt = nil,
 		pendingPostAttackDelaySec = nil,
+		downedPlayers = {},
+		revivesUsedByUserId = {},
+		bossTimerStartedAt = nil,
+		bossTimerExpiresAt = nil,
+		bossTimerExpiredSeq = 0,
 	}
 end
 
@@ -1053,6 +1103,12 @@ function DungeonRuntimeDomain.leaveFloor(
 	local nextSession = DungeonSessionRules.leaveDungeon(runtime.session, userId, now, floorCfg.hpMults)
 	nextFloor.session = nextSession
 	removeAggroUser(nextFloor, userId)
+	if nextFloor.downedPlayers ~= nil then
+		nextFloor.downedPlayers[userId] = nil
+	end
+	if nextFloor.revivesUsedByUserId ~= nil then
+		nextFloor.revivesUsedByUserId[userId] = nil
+	end
 	if countFlags(nextSession.dungeonPlayers) == 0 then
 		nextWorld.floors[ownerId] = nil
 		return nextWorld
@@ -1158,6 +1214,9 @@ function DungeonRuntimeDomain.applyBossHit(
 	end
 	if runtime.bossCleared or runtime.boss.phase == "Dead" then
 		return rejectedHit(world, "BossDead")
+	end
+	if runtime.downedPlayers ~= nil and runtime.downedPlayers[cmd.userId] ~= nil then
+		return rejectedHit(world, "PlayerDowned")
 	end
 	local session = runtime.session
 	if not session.bossEncounterActive then
@@ -1266,6 +1325,9 @@ function DungeonRuntimeDomain.applyBossHit(
 		nextFloor.bossTargetUserId = nil
 		nextFloor.pendingP047WaveCount = nil
 		nextFloor.signatureBudget = BossSignatureBudgetRules.clearPending(nextFloor.signatureBudget)
+		nextFloor.downedPlayers = {}
+		nextFloor.bossTimerStartedAt = nil
+		nextFloor.bossTimerExpiresAt = nil
 	end
 
 	return {
@@ -1312,6 +1374,9 @@ function DungeonRuntimeDomain.onPlayerDeath(
 	local nextFloor = nextWorld.floors[ownerId]
 	nextFloor.session = nextSession
 	removeAggroUser(nextFloor, userId)
+	if nextFloor.downedPlayers ~= nil then
+		nextFloor.downedPlayers[userId] = nil
+	end
 	if not runtime.bossCleared and zoneShouldReset(wasActive, wasInZone, nextSession) then
 		resetEncounterBoss(nextFloor, data, floorCfg)
 	else
@@ -1319,6 +1384,102 @@ function DungeonRuntimeDomain.onPlayerDeath(
 		nextFloor.boss = syncBossHp(runtime.boss, nextSession.bossScaling, bossPartConfigs(data, bossMonsterId))
 	end
 	return nextWorld, destination
+end
+
+function DungeonRuntimeDomain.getReviveConfig(data: DungeonTableLoader.LoadedDungeonData): BossReviveRules.ReviveConfig
+	return reviveConfigFrom(data)
+end
+
+function DungeonRuntimeDomain.markPlayerDownedInBoss(
+	world: DungeonWorldState,
+	data: DungeonTableLoader.LoadedDungeonData,
+	userId: number,
+	now: number
+): (boolean, DungeonWorldState | string)
+	local ownerId, runtime = memberRuntime(world, userId)
+	if ownerId == nil or runtime == nil then
+		return false, "NotInDungeon"
+	end
+	if runtime.isTutorial == true then
+		return false, "TutorialExcluded"
+	end
+	if runtime.bossCleared or runtime.boss.phase == "Dead" then
+		return false, "BossDead"
+	end
+	if not runtime.session.bossZonePlayers[userId] then
+		return false, "NotInBossZone"
+	end
+	local existingDowned = runtime.downedPlayers
+	if existingDowned ~= nil and existingDowned[userId] ~= nil then
+		return false, "AlreadyDowned"
+	end
+
+	local nextWorld = copyWorld(world)
+	local nextFloor = nextWorld.floors[ownerId]
+	local downedMap = nextFloor.downedPlayers or {}
+	downedMap[userId] = BossReviveRules.createDownedState(now, reviveConfigFrom(data))
+	nextFloor.downedPlayers = downedMap
+	removeAggroUser(nextFloor, userId)
+	return true, nextWorld
+end
+
+function DungeonRuntimeDomain.revivePlayerInDungeon(
+	world: DungeonWorldState,
+	data: DungeonTableLoader.LoadedDungeonData,
+	userId: number,
+	hasMonthlyBoost: boolean,
+	now: number
+): (boolean, DungeonWorldState | string)
+	local ownerId, runtime = memberRuntime(world, userId)
+	if ownerId == nil or runtime == nil then
+		return false, "NotInDungeon"
+	end
+	if runtime.isTutorial == true then
+		return false, "TutorialExcluded"
+	end
+	if runtime.bossCleared or runtime.boss.phase == "Dead" then
+		return false, "BossDead"
+	end
+	if not runtime.session.bossZonePlayers[userId] then
+		return false, "NotInBossZone"
+	end
+
+	local downedMap = runtime.downedPlayers or {}
+	local downed = downedMap[userId]
+	local usedMap = runtime.revivesUsedByUserId or {}
+	local usedCount = usedMap[userId] or 0
+	local eligibility = BossReviveRules.evaluateRevive(downed, usedCount, hasMonthlyBoost, now, reviveConfigFrom(data))
+	if not eligibility.canReviveInDungeon then
+		return false, eligibility.reason
+	end
+
+	local nextWorld = copyWorld(world)
+	local nextFloor = nextWorld.floors[ownerId]
+	local nextDowned = nextFloor.downedPlayers or {}
+	nextDowned[userId] = nil
+	nextFloor.downedPlayers = nextDowned
+	local nextUsed = nextFloor.revivesUsedByUserId or {}
+	nextUsed[userId] = usedCount + 1
+	nextFloor.revivesUsedByUserId = nextUsed
+	return true, nextWorld
+end
+
+function DungeonRuntimeDomain.revivePlayerOutside(
+	world: DungeonWorldState,
+	data: DungeonTableLoader.LoadedDungeonData,
+	userId: number,
+	now: number
+): (boolean, DungeonWorldState | string)
+	local ownerId, runtime = memberRuntime(world, userId)
+	if ownerId == nil or runtime == nil then
+		return false, "NotInDungeon"
+	end
+	if not runtime.session.bossZonePlayers[userId] then
+		return false, "NotInBossZone"
+	end
+
+	local nextWorld, _ = DungeonRuntimeDomain.onPlayerDeath(world, data, userId, now)
+	return true, nextWorld
 end
 
 function DungeonRuntimeDomain.stepFloor(
@@ -1347,6 +1508,71 @@ function DungeonRuntimeDomain.stepFloor(
 	local oldScaling = runtime.session.bossScaling
 	local session = DungeonSessionRules.tick(runtime.session, now, floorCfg.hpMults)
 	local boss = runtime.boss
+
+	-- Auto-eject AFK downed players whose decision timeout has elapsed.
+	local downedMap = nextFloor.downedPlayers
+	if downedMap ~= nil and not runtime.bossCleared then
+		local expiredDownedIds: { number } = {}
+		for userId, downedEntry in downedMap do
+			if BossReviveRules.isAutoOutsideExpired(downedEntry, now) then
+				table.insert(expiredDownedIds, userId)
+			end
+		end
+		table.sort(expiredDownedIds)
+		if #expiredDownedIds > 0 then
+			local wasActiveBeforeAuto = session.bossEncounterActive
+			local removedAnyFromZone = false
+			for _, userId in expiredDownedIds do
+				local inZone = session.bossZonePlayers[userId] == true
+				downedMap[userId] = nil
+				removeAggroUser(nextFloor, userId)
+				if inZone then
+					removedAnyFromZone = true
+					local afterDeathSession, _ =
+						DungeonSessionRules.onPlayerDeath(session, userId, now, floorCfg.hpMults)
+					session = afterDeathSession
+				end
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "PlayerAutoRevivedOutside",
+					targetUserId = userId,
+				})
+			end
+			nextFloor.session = session
+			if zoneShouldReset(wasActiveBeforeAuto, removedAnyFromZone, session) then
+				resetEncounterBoss(nextFloor, data, floorCfg)
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "BossReset",
+				})
+				return nextWorld, events
+			end
+		end
+	end
+
+	-- 3-minute boss encounter time limit expiration (B1F-B15F non-tutorial only).
+	if
+		runtime.isTutorial ~= true
+		and not runtime.bossCleared
+		and boss.phase ~= "Dead"
+		and nextFloor.bossTimerExpiresAt ~= nil
+		and now >= (nextFloor.bossTimerExpiresAt :: number)
+	then
+		local ejected = sortedUserIds(session.bossZonePlayers)
+		nextFloor.bossTimerExpiredSeq = (nextFloor.bossTimerExpiredSeq or 0) + 1
+		resetEncounterBoss(nextFloor, data, floorCfg)
+		table.insert(events, {
+			floor = floorNumber,
+			kind = "BossTimerExpired",
+			resetSeq = nextFloor.bossResetSeq,
+			ejectedUserIds = ejected,
+		})
+		table.insert(events, {
+			floor = floorNumber,
+			kind = "BossReset",
+		})
+		return nextWorld, events
+	end
 
 	if
 		not runtime.bossCleared
@@ -1429,17 +1655,25 @@ function DungeonRuntimeDomain.stepFloor(
 
 	local brokenParts = brokenPartFlags(boss)
 	local patterns = data.bossPatternsByMonsterId[bossMonsterId] or {}
+	local activeDowned = nextFloor.downedPlayers
 	local aggroCandidates: { BossAggroRules.AggroCandidate } = {}
 	for _, candidate in candidates do
-		table.insert(aggroCandidates, {
-			userId = candidate.userId,
-			distance = candidate.distance,
-			alive = candidate.alive,
-			inArena = true,
-		})
+		local isDowned = activeDowned ~= nil and activeDowned[candidate.userId] ~= nil
+		if not isDowned then
+			table.insert(aggroCandidates, {
+				userId = candidate.userId,
+				distance = candidate.distance,
+				alive = candidate.alive,
+				inArena = true,
+			})
+		end
 	end
 
 	local mainTargetId: number? = nextFloor.bossMainTargetUserId
+	if mainTargetId ~= nil and activeDowned ~= nil and activeDowned[mainTargetId] ~= nil then
+		mainTargetId = nil
+		nextFloor.bossMainTargetUserId = nil
+	end
 	if session.bossEncounterActive and boss.phase ~= "Dead" then
 		local budgetNow = nextFloor.signatureBudget
 		if budgetNow == nil or budgetNow.monsterId ~= bossMonsterId then
@@ -1467,6 +1701,28 @@ function DungeonRuntimeDomain.stepFloor(
 					targetUserId = resolvedMain,
 				})
 			end
+		elseif #candidates > 0 then
+			mainTargetId = nil
+			nextFloor.bossMainTargetUserId = nil
+		end
+
+		-- Start 3-minute boss encounter timer when the boss acquires its first aggro target after intro freeze.
+		if
+			runtime.isTutorial ~= true
+			and not runtime.bossCleared
+			and not introFrozen
+			and mainTargetId ~= nil
+			and nextFloor.bossTimerExpiresAt == nil
+		then
+			local reviveCfg = reviveConfigFrom(data)
+			nextFloor.bossTimerStartedAt = now
+			nextFloor.bossTimerExpiresAt = now + reviveCfg.timeLimitSec
+			table.insert(events, {
+				floor = floorNumber,
+				kind = "BossTimerStarted",
+				resetSeq = nextFloor.bossResetSeq,
+				targetUserId = mainTargetId,
+			})
 		end
 
 		-- Pre-lock target loss: cancel and immediately re-evaluate instead of throwing a cast at a dead/absent target.
@@ -1474,7 +1730,7 @@ function DungeonRuntimeDomain.stepFloor(
 			boss.phase == "Telegraph"
 			and not boss.facingLocked
 			and nextFloor.bossPatternTargetUserId ~= nil
-			and #aggroCandidates > 0
+			and #candidates > 0
 			and not isAliveAggroCandidate(aggroCandidates, nextFloor.bossPatternTargetUserId)
 		then
 			if BossAggroRules.resolveTargetLossOutcome(false) == "CancelAndRecast" then

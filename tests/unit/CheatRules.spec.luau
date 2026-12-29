@@ -7,14 +7,15 @@ local NAN = 0 / 0
 return function(t: any)
 	local assert = t.assert
 
-	t.test("catalog lists the five cheats with unique ids and fresh tables", function()
+	t.test("catalog lists the six cheats with unique ids and fresh tables", function()
 		local first = CheatRules.catalog()
-		assert.equal(#first, 5)
+		assert.equal(#first, 6)
 		assert.equal(first[1].id, "ResetAccountData")
 		assert.equal(first[2].id, "ZeroDamage")
 		assert.equal(first[3].id, "SetGold")
 		assert.equal(first[4].id, "GrantBossCage")
 		assert.equal(first[5].id, "SetHunterLevel")
+		assert.equal(first[6].id, "DamageMult")
 		first[1].id = "ZeroDamage" :: any
 		local second = CheatRules.catalog()
 		assert.equal(second[1].id, "ResetAccountData")
@@ -22,6 +23,7 @@ return function(t: any)
 		assert.truthy(CheatRules.find("SetGold") ~= nil)
 		assert.truthy(CheatRules.find("GrantBossCage") ~= nil)
 		assert.truthy(CheatRules.find("SetHunterLevel") ~= nil)
+		assert.truthy(CheatRules.find("DamageMult") ~= nil)
 		assert.falsy(CheatRules.find("Nope"))
 		assert.falsy(CheatRules.find(12))
 	end)
@@ -172,6 +174,42 @@ return function(t: any)
 		local badOk, badReason = CheatRules.resolveBossCageGrant(0, floors, monsters)
 		assert.falsy(badOk)
 		assert.equal(badReason, "InvalidParam")
+	end)
+
+	t.test("damage multiplier parses one factor and scales dealt damage", function()
+		local ok, reason, spec = CheatRules.parseDamageMult("  2.5 ", "leftover")
+		assert.truthy(ok)
+		assert.equal(reason, nil)
+		assert.deepEqual(spec, { mult = 2.5 })
+
+		local oneOk, _, oneSpec = CheatRules.parseDamageMult(1, {})
+		assert.truthy(oneOk)
+		assert.equal((oneSpec :: any).mult, 1)
+
+		local capOk, _, capSpec = CheatRules.parseDamageMult(CheatRules.MAX_DAMAGE_MULT, "")
+		assert.truthy(capOk)
+		assert.equal((capSpec :: any).mult, CheatRules.MAX_DAMAGE_MULT)
+
+		assert.falsy((CheatRules.parseDamageMult("", "")))
+		assert.falsy((CheatRules.parseDamageMult("0", "")))
+		assert.falsy((CheatRules.parseDamageMult("0.5", "")))
+		assert.falsy((CheatRules.parseDamageMult("10001", "")))
+		assert.falsy((CheatRules.parseDamageMult("-2", "")))
+		assert.falsy((CheatRules.parseDamageMult("x10", "")))
+		assert.falsy((CheatRules.parseDamageMult(NAN, "")))
+		assert.falsy((CheatRules.parseDamageMult(math.huge, "")))
+		assert.falsy((CheatRules.parseDamageMult({}, "")))
+		assert.falsy((CheatRules.parseDamageMult(string.rep("1", 40), "")))
+
+		assert.equal(CheatRules.applyDamageMult(40, 2.5), 100)
+		assert.equal(CheatRules.applyDamageMult(40, 1), 40)
+		assert.equal(CheatRules.applyDamageMult(40, nil), 40)
+		assert.equal(CheatRules.applyDamageMult(NAN, 10), 0)
+		assert.equal(CheatRules.applyDamageMult(-4, 10), 0)
+		assert.equal(
+			CheatRules.resolveDamage({ dealZero = true, takeZero = false }, "Deal", CheatRules.applyDamageMult(40, 10)),
+			0
+		)
 	end)
 
 	t.test("zero damage parses mode and toggle with defaults", function()

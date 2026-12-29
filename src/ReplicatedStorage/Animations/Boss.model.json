@@ -322,35 +322,35 @@
       "Name": "Boss_Gym_Exercise_PushUp",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://110724821588254"
+        "AnimationId": "rbxassetid://77231489861661"
       }
     },
     {
       "Name": "Boss_Gym_Exercise_Burpee",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://90468304876071"
+        "AnimationId": "rbxassetid://95435941167752"
       }
     },
     {
-      "Name": "Boss_Gym_Exercise_Snatch",
+      "Name": "Boss_Gym_Exercise_AirSquatBentArms",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://128949260990578"
+        "AnimationId": "rbxassetid://129254988271007"
       }
     },
     {
       "Name": "Boss_Gym_Exercise_OverheadSquat",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://117433357853472"
+        "AnimationId": "rbxassetid://104963748942111"
       }
     },
     {
       "Name": "Boss_Gym_Exercise_BackSquat",
       "ClassName": "Animation",
       "Properties": {
-        "AnimationId": "rbxassetid://72883013235971"
+        "AnimationId": "rbxassetid://121512948887018"
       }
     },
     {

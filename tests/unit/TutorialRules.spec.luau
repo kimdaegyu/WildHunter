@@ -2,9 +2,12 @@
 
 local fs = require("@lune/fs")
 
+local BossScaleRules = require("../../src/ReplicatedStorage/Shared/Rules/BossScaleRules")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local DataConfig = require("../../src/ServerScriptService/Server/Core/DataConfig")
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+local IdleSessionDomain = require("../../src/ServerScriptService/Server/Domain/IdleSessionDomain")
 local PrefabContractRules = require("../../src/ReplicatedStorage/Shared/Rules/PrefabContractRules")
 local TutorialRules = require("../../src/ReplicatedStorage/Shared/Rules/TutorialRules")
 
@@ -100,5 +103,120 @@ return function(t: any)
 		assert.equal(parts[1].breakPartId, "Tail")
 		local patterns = data.bossPatternsByMonsterId[100]
 		assert.truthy(patterns ~= nil and #patterns == 6)
+	end)
+
+	t.test("tutorial Buff Chick cage (504) always tames as Common (Grade 1) with minimum pen scale", function()
+		local eggRows = readRows("EggDataSheet")
+		local gradeRows = readRows("GradeDataSheet")
+		local monsterRows = readRows("MonsterDataSheet")
+		local config = IdleSessionDomain.buildConfig({
+			consts = readRows("ConstDataSheet"),
+			grades = gradeRows,
+			monsters = monsterRows,
+			eggs = eggRows,
+			facilities = readRows("FacilityUpgradeDataSheet"),
+		})
+
+		local chickEggRow: { [string]: string }? = nil
+		for _, row in eggRows do
+			if tonumber(row.Id) == TutorialRules.GUARANTEED_CAGE_EGG_ID then
+				chickEggRow = row
+				break
+			end
+		end
+		assert.truthy(chickEggRow ~= nil)
+		assert.equal((chickEggRow :: { [string]: string }).GradeId, "1")
+		assert.equal((chickEggRow :: { [string]: string }).MonsterWeights, "100:100")
+		assert.equal((chickEggRow :: { [string]: string }).MonsterGradeWeights, "1:100")
+
+		local chickBodyScale = 0
+		for _, row in monsterRows do
+			if tonumber(row.Id) == TutorialRules.BOSS_MONSTER_ID then
+				chickBodyScale = tonumber(row.PenBodyScale) or 0
+				break
+			end
+		end
+		local gradeScales: { [number]: number } = {}
+		local minPenScale = math.huge
+		for _, row in gradeRows do
+			local gradeId = tonumber(row.Id)
+			if gradeId ~= nil then
+				local scale = BossScaleRules.pen(true, row.PenBossScale, chickBodyScale)
+				gradeScales[gradeId] = scale
+				if scale < minPenScale then
+					minPenScale = scale
+				end
+			end
+		end
+
+		for index, rollValue in { 0, 0.5, 0.999999 } do
+			local rng = function(): number
+				return rollValue
+			end
+			local rolledGrade = IdleSessionDomain.rollCageGrade(TutorialRules.GUARANTEED_CAGE_EGG_ID, config, rng)
+			assert.equal(rolledGrade, 1)
+
+			local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
+			local carryOk, carryingOrReason = IdleSessionDomain.startCarryCage(
+				profile,
+				config,
+				"tut-cage-" .. tostring(index),
+				TutorialRules.GUARANTEED_CAGE_EGG_ID,
+				1000,
+				1,
+				rolledGrade
+			)
+			assert.equal(carryOk, true)
+			local carrying = carryingOrReason :: DataConfig.PlayerProfile
+			assert.equal((carrying.carryingCage :: DataConfig.ProfileCarriedCage).rolledGradeId, 1)
+
+			local placeOk, placedOrReason = IdleSessionDomain.placeCarriedCageInPen(carrying, config, 1000)
+			assert.equal(placeOk, true)
+			local placed = placedOrReason :: DataConfig.PlayerProfile
+			assert.equal(placed.penEggs[1].rolledGradeId, 1)
+
+			local hatchOk, _, monster = IdleSessionDomain.hatchEgg(
+				placed,
+				config,
+				placed.penEggs[1].uid,
+				"Pen",
+				"tut-chick-" .. tostring(index),
+				placed.penEggs[1].hatchReadyAt,
+				rng
+			)
+			assert.equal(hatchOk, true)
+			assert.truthy(monster ~= nil)
+			local hatched = monster :: any
+			assert.equal(hatched.monsterId, TutorialRules.BOSS_MONSTER_ID)
+			assert.equal(hatched.gradeId, 1)
+			assert.near(gradeScales[hatched.gradeId], minPenScale, 1e-6)
+			assert.near(gradeScales[hatched.gradeId], 0.45, 1e-6)
+		end
+
+		-- Legacy unrolled cage 504 still hatches as Grade 1 across extreme RNG values.
+		local legacyProfile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		local legacyPlaceOk, legacyPlacedOrReason = IdleSessionDomain.placeEgg(
+			legacyProfile,
+			config,
+			TutorialRules.GUARANTEED_CAGE_EGG_ID,
+			"legacy-tut-504",
+			2000
+		)
+		assert.equal(legacyPlaceOk, true)
+		local legacyPlaced = legacyPlacedOrReason :: DataConfig.PlayerProfile
+		local legacyHatchOk, _, legacyMonster = IdleSessionDomain.hatchEgg(
+			legacyPlaced,
+			config,
+			"legacy-tut-504",
+			"Pen",
+			"legacy-chick",
+			legacyPlaced.penEggs[1].hatchReadyAt,
+			function()
+				return 0.999999
+			end
+		)
+		assert.equal(legacyHatchOk, true)
+		assert.equal((legacyMonster :: any).monsterId, TutorialRules.BOSS_MONSTER_ID)
+		assert.equal((legacyMonster :: any).gradeId, 1)
 	end)
 end

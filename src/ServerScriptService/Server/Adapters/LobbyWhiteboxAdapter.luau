@@ -1818,6 +1818,7 @@ local function placePlot(
 				attachment:SetAttribute("StationId", station.id)
 				attachment:SetAttribute("StationKind", station.kind)
 				attachment:SetAttribute("StationYaw", station.yaw)
+				attachment:SetAttribute("PropType", station.propType or "None")
 			end
 		end
 		local anchor = ground:FindFirstChild("DummyAnchor")

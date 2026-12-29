@@ -434,4 +434,27 @@ return function(t: any)
 		local midRing = shockMesh(20, 0.5)
 		assert.near(midRing.sizeX, 12, 1e-9)
 	end)
+
+	t.test("ground chevron beam local basis lies flat on XZ plane with skyward normal", function()
+		local basis = TelegraphVisualRules.computeGroundChevronLocalBasis()
+		assert.equal(basis.axisX, 0)
+		assert.equal(basis.axisY, 0)
+		assert.equal(basis.axisZ, -1)
+		-- Width axis must be horizontal (Y == 0), never vertical (Y == 1)
+		assert.equal(basis.secondaryAxisY, 0)
+		assert.equal(basis.secondaryAxisX, -1)
+		assert.equal(basis.secondaryAxisZ, 0)
+		-- Orthonormal and right-handed skyward normal: axis x secondary == (0, 1, 0)
+		local dot = basis.axisX * basis.secondaryAxisX
+			+ basis.axisY * basis.secondaryAxisY
+			+ basis.axisZ * basis.secondaryAxisZ
+		assert.near(dot, 0, 1e-9)
+		local nx = basis.axisY * basis.secondaryAxisZ - basis.axisZ * basis.secondaryAxisY
+		local ny = basis.axisZ * basis.secondaryAxisX - basis.axisX * basis.secondaryAxisZ
+		local nz = basis.axisX * basis.secondaryAxisY - basis.axisY * basis.secondaryAxisX
+		assert.near(nx, 0, 1e-9)
+		assert.near(ny, 1, 1e-9)
+		assert.near(nz, 0, 1e-9)
+		assert.equal(basis.normalY, 1)
+	end)
 end

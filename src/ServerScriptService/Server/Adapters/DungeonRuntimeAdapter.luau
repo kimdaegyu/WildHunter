@@ -71,9 +71,9 @@ local C = {
 		"_DumbbellCurl",
 		"_BicepCurl",
 		"_AirSquat",
+		"_AirSquatBentArms",
 		"_PushUp",
 		"_Burpee",
-		"_Snatch",
 		"_OverheadSquat",
 		"_BackSquat",
 		"_KettlebellSwing",
@@ -88,9 +88,9 @@ local C = {
 		"Boss_Gym_Defeat_FallBack",
 		"Boss_Gym_Exercise_BicepCurl",
 		"Boss_Gym_Exercise_AirSquat",
+		"Boss_Gym_Exercise_AirSquatBentArms",
 		"Boss_Gym_Exercise_PushUp",
 		"Boss_Gym_Exercise_Burpee",
-		"Boss_Gym_Exercise_Snatch",
 		"Boss_Gym_Exercise_OverheadSquat",
 		"Boss_Gym_Exercise_BackSquat",
 		"Boss_Gym_Exercise_KettlebellSwing",
@@ -175,6 +175,12 @@ Present.multiStage = require(ReplicatedStorage.Shared.Rules.BossMultiStageRules)
 Present.hazardRules = require(ReplicatedStorage.Shared.Rules.BossHazardRules)
 Present.gimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules)
 Present.justDodge = require(ReplicatedStorage.Shared.Rules.JustDodgeRules)
+Present.bossReviveRules = require(ReplicatedStorage.Shared.Rules.BossReviveRules)
+Present.monetizationRules = require(ReplicatedStorage.Shared.Rules.MonetizationRules)
+Present.monetizationConfig = require(ReplicatedStorage.Shared.Config.MonetizationConfig)
+Present.reviveInvulnUntil = {} :: { [number]: number }
+Present.savedMovement = {} :: { [number]: { walkSpeed: number, jumpPower: number } }
+Present.reviveSeqByUser = {} :: { [number]: number }
 
 type BreakFxPart = {
 	part: BasePart,
@@ -1038,6 +1044,7 @@ local function buildWhiteboxBoss(
 ): Model
 	local model = Instance.new("Model")
 	model.Name = string.gsub(monster.prefabName, "/", "_")
+	model:SetAttribute("PrefabName", monster.prefabName)
 
 	local root =
 		makePart("HumanoidRootPart", Vector3.new(3.2, 2.1, 2.2), CFrame.new(0, 3.2, 0), C.BODY_COLOR, model, false)
@@ -1314,6 +1321,7 @@ local function adoptPrefab(
 	parts: { BossCombatFSM.BossPartConfig }
 ): Model
 	model.Name = string.gsub(monster.prefabName, "/", "_")
+	model:SetAttribute("PrefabName", monster.prefabName)
 	local root = resolveBossRoot(model)
 	if root == nil then
 		warn("[Dungeon] Boss prefab missing HumanoidRootPart; using whitebox")
@@ -2686,6 +2694,13 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 				- now
 				- Present.gymCutsceneRules().INTRO_FREEZE_SEC
 			else nil,
+		timerActive = runtime.isTutorial ~= true and runtime.bossTimerExpiresAt ~= nil and not runtime.bossCleared,
+		timerRemainingSec = if runtime.isTutorial ~= true and runtime.bossTimerExpiresAt ~= nil
+			then math.max(0, (runtime.bossTimerExpiresAt :: number) - now)
+			else nil,
+		timerLimitSec = DungeonRuntimeDomain.getReviveConfig(data).timeLimitSec,
+		timerWarnThresholdSec = DungeonRuntimeDomain.getReviveConfig(data).timeWarnThresholdSec,
+		timerExpiredSeq = runtime.bossTimerExpiredSeq or 0,
 	}
 end
 
@@ -2784,6 +2799,7 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 	local isInstanceOwner = false
 	local canOpenToParty = false
 	local clearReturnRemainingSec = 0
+	local localRevive: { [string]: any }? = nil
 	if current ~= nil and activeFloor ~= nil then
 		local ownerId = current.memberOwner[userId]
 		local runtime = if ownerId ~= nil then current.floors[ownerId] else nil
@@ -2803,6 +2819,32 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 			if inBossZone or runtime.session.bossEncounterActive then
 				boss = bossHudFor(ownerId :: number, os.clock())
 			end
+			if data ~= nil and runtime.isTutorial ~= true and inBossZone then
+				local reviveCfg = DungeonRuntimeDomain.getReviveConfig(data)
+				local downedEntry = if runtime.downedPlayers ~= nil then runtime.downedPlayers[userId] else nil
+				local usedCount = if runtime.revivesUsedByUserId ~= nil
+					then runtime.revivesUsedByUserId[userId] or 0
+					else 0
+				local profile = IdleLoopAdapter.getProfile(userId)
+				local expiresAt = if profile ~= nil then profile.monthlyBoostExpiresAt else 0
+				local hasMonthly = Present.monetizationRules.isMonthlyBoostActive(expiresAt, os.time())
+				local eval =
+					Present.bossReviveRules.evaluateRevive(downedEntry, usedCount, hasMonthly, os.clock(), reviveCfg)
+				localRevive = {
+					isDowned = downedEntry ~= nil,
+					usedCount = eval.usedCount,
+					freeMaxCount = reviveCfg.freeMaxCount,
+					remainingFreeCount = eval.remainingFreeCount,
+					isUnlimited = eval.isUnlimited,
+					canReviveInDungeon = eval.canReviveInDungeon,
+					reason = eval.reason,
+					cooldownRemainingSec = eval.cooldownRemainingSec,
+					autoOutsideRemainingSec = eval.autoOutsideRemainingSec,
+					cooldownSec = reviveCfg.cooldownSec,
+					monthlyPriceRobux = Present.monetizationConfig.MonthlyBoost.priceRobux,
+					reviveSeq = Present.reviveSeqByUser[userId] or 0,
+				}
+			end
 		end
 	end
 	return {
@@ -2820,6 +2862,7 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 		bossPreview = if activeFloor ~= nil then bossPreviewByFloor[activeFloor] else nil,
 		floors = floors,
 		boss = boss,
+		localRevive = localRevive,
 	}
 end
 
@@ -2828,7 +2871,12 @@ local function pushSync(player: Player, openSelector: boolean, openBossPreview: 
 	if remote == nil or player.Parent ~= Players then
 		return
 	end
-	remote:FireClient(player, buildPayload(player.UserId, openSelector, openBossPreview))
+	local payload = buildPayload(player.UserId, openSelector, openBossPreview)
+	local nextInBossZone = payload.inBossZone == true
+	if player:GetAttribute("InBossZone") ~= nextInBossZone then
+		player:SetAttribute("InBossZone", nextInBossZone)
+	end
+	remote:FireClient(player, payload)
 end
 
 openBossPreviewFor = function(player: Player)
@@ -2918,12 +2966,207 @@ local function playerRoot(player: Player): BasePart?
 end
 
 local function isAlive(player: Player): boolean
+	if player:GetAttribute("BossDowned") == true then
+		return false
+	end
 	local character = player.Character
 	if character == nil then
 		return false
 	end
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	return humanoid ~= nil and humanoid.Health > 0
+end
+
+function Present.isBossReviveInvuln(userId: number, now: number): boolean
+	local untilAt = Present.reviveInvulnUntil[userId]
+	return untilAt ~= nil and now < untilAt
+end
+
+function Present.applyDownedState(player: Player)
+	local userId = player.UserId
+	player:SetAttribute("BossDowned", true)
+	player:SetAttribute("BossReviveInvulnUntilServer", 0)
+	Present.reviveInvulnUntil[userId] = nil
+	local character = player.Character
+	if character ~= nil then
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if humanoid ~= nil then
+			if Present.savedMovement[userId] == nil then
+				Present.savedMovement[userId] = {
+					walkSpeed = if humanoid.WalkSpeed > 0 then humanoid.WalkSpeed else 16,
+					jumpPower = if humanoid.JumpPower > 0 then humanoid.JumpPower else 50,
+				}
+			end
+			pcall(function()
+				humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+			end)
+			humanoid.Health = 1
+			humanoid.WalkSpeed = 0
+			humanoid.JumpPower = 0
+			humanoid.PlatformStand = true
+		end
+		local root = character:FindFirstChild("HumanoidRootPart")
+		if root ~= nil and root:IsA("BasePart") then
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
+	local combat = loadCombatAdapter()
+	if type(combat.resetPlayerCombatResources) == "function" then
+		combat.resetPlayerCombatResources(player)
+	end
+end
+
+function Present.restoreFromDowned(player: Player, healFull: boolean)
+	local userId = player.UserId
+	local wasDowned = player:GetAttribute("BossDowned") == true
+	player:SetAttribute("BossDowned", false)
+	local saved = Present.savedMovement[userId]
+	Present.savedMovement[userId] = nil
+	local character = player.Character
+	if character ~= nil then
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if humanoid ~= nil then
+			pcall(function()
+				humanoid:SetStateEnabled(Enum.HumanoidStateType.Dead, true)
+			end)
+			if wasDowned then
+				humanoid.PlatformStand = false
+				humanoid.WalkSpeed = if saved ~= nil then saved.walkSpeed else 16
+				humanoid.JumpPower = if saved ~= nil then saved.jumpPower else 50
+			end
+			if healFull and humanoid.Health > 0 then
+				humanoid.Health = humanoid.MaxHealth
+			end
+		end
+	end
+end
+
+function DungeonRuntimeAdapter.applyBossDamageToPlayer(player: Player, humanoid: Humanoid, hpDamage: number)
+	if player.Parent ~= Players or humanoid.Health <= 0 or hpDamage <= 0 then
+		return
+	end
+	local userId = player.UserId
+	local now = os.clock()
+	if player:GetAttribute("BossDowned") == true or Present.isBossReviveInvuln(userId, now) then
+		return
+	end
+	local data = dungeonData
+	local current = world
+	if data ~= nil and current ~= nil then
+		local ownerId = current.memberOwner[userId]
+		local runtime = if ownerId ~= nil then current.floors[ownerId] else nil
+		if
+			runtime ~= nil
+			and runtime.isTutorial ~= true
+			and not runtime.bossCleared
+			and runtime.session.bossZonePlayers[userId] == true
+			and humanoid.Health - hpDamage <= 0
+		then
+			local ok, nextWorld = DungeonRuntimeDomain.markPlayerDownedInBoss(current, data, userId, now)
+			if ok and type(nextWorld) == "table" then
+				world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
+				Present.applyDownedState(player)
+				pushFloor(ownerId :: number)
+				return
+			end
+		end
+	end
+	humanoid:TakeDamage(hpDamage)
+end
+
+function Present.tryReviveInDungeon(player: Player)
+	local data = dungeonData
+	local current = world
+	if data == nil or current == nil then
+		return
+	end
+	local userId = player.UserId
+	local ownerId = current.memberOwner[userId]
+	if ownerId == nil then
+		return
+	end
+	local profile = IdleLoopAdapter.getProfile(userId)
+	local expiresAt = if profile ~= nil then profile.monthlyBoostExpiresAt else 0
+	local hasMonthly = Present.monetizationRules.isMonthlyBoostActive(expiresAt, os.time())
+	local now = os.clock()
+	local ok, nextWorld = DungeonRuntimeDomain.revivePlayerInDungeon(current, data, userId, hasMonthly, now)
+	if not ok or type(nextWorld) ~= "table" then
+		pushSync(player, false)
+		return
+	end
+	world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
+	local reviveCfg = DungeonRuntimeDomain.getReviveConfig(data)
+	Present.reviveInvulnUntil[userId] = now + reviveCfg.invulnSec
+	player:SetAttribute("BossReviveInvulnUntilServer", Workspace:GetServerTimeNow() + reviveCfg.invulnSec)
+	Present.reviveSeqByUser[userId] = (Present.reviveSeqByUser[userId] or 0) + 1
+	Present.restoreFromDowned(player, true)
+
+	local combat = loadCombatAdapter()
+	if type(combat.resetPlayerCombatResources) == "function" then
+		combat.resetPlayerCombatResources(player)
+	end
+
+	local visual = floorModels[ownerId]
+	if visual ~= nil then
+		local layout = visual.layout
+		local bossPos = { x = visual.bossX, z = visual.bossZ }
+		local safePos = Present.bossReviveRules.computeSafeRevivePosition(
+			bossPos,
+			{ x = layout.bossArenaCenter.x, z = layout.bossArenaCenter.z },
+			layout.bossArenaRadius,
+			{ x = layout.bossEntrance.x, z = layout.bossEntrance.z }
+		)
+		local character = player.Character
+		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if character ~= nil and root ~= nil and root:IsA("BasePart") then
+			local spawnY = layout.bossEntrance.y
+			local origin = Vector3.new(safePos.x, spawnY, safePos.z)
+			local lookAt = Vector3.new(bossPos.x, spawnY, bossPos.z)
+			if (lookAt - origin).Magnitude < 1 then
+				lookAt = origin + Vector3.new(0, 0, -1)
+			end
+			character:PivotTo(CFrame.lookAt(origin, lookAt))
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end
+	end
+	pushFloor(ownerId)
+end
+
+function Present.tryReviveOutside(player: Player)
+	local data = dungeonData
+	local current = world
+	if data == nil or current == nil then
+		return
+	end
+	local userId = player.UserId
+	local ownerId = current.memberOwner[userId]
+	if ownerId == nil then
+		return
+	end
+	local ok, nextWorld = DungeonRuntimeDomain.revivePlayerOutside(current, data, userId, os.clock())
+	if not ok or type(nextWorld) ~= "table" then
+		pushSync(player, false)
+		return
+	end
+	world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
+	Present.reviveInvulnUntil[userId] = nil
+	player:SetAttribute("BossReviveInvulnUntilServer", 0)
+	Present.restoreFromDowned(player, true)
+	local visual = floorModels[ownerId]
+	if visual ~= nil then
+		local entrance = visual.layout.bossEntrance
+		placeFacingNorth(player, entrance.x, entrance.y, entrance.z)
+		local steppedRuntime = world.floors[ownerId]
+		if steppedRuntime ~= nil and steppedRuntime.bossResetSeq ~= visual.lastBossResetSeq then
+			Present.resetBossVisual(visual)
+		end
+		if type(Present.refreshFloorVisual) == "function" then
+			Present.refreshFloorVisual(visual)
+		end
+	end
+	pushFloor(ownerId)
 end
 
 function Present.clearShrineBuff(player: Player)
@@ -6371,11 +6614,11 @@ function Present.applyPhase2Hit(
 	end
 	if type(outcome.appliedDamage) == "number" and outcome.appliedDamage > 0 then
 		if isTrueDamage then
-			humanoid:TakeDamage(outcome.appliedDamage)
+			DungeonRuntimeAdapter.applyBossDamageToPlayer(player, humanoid, outcome.appliedDamage)
 		else
 			local hpDamage = takePlayerDamage(player, outcome.appliedDamage, true)
 			if hpDamage > 0 then
-				humanoid:TakeDamage(hpDamage)
+				DungeonRuntimeAdapter.applyBossDamageToPlayer(player, humanoid, hpDamage)
 			end
 		end
 	end
@@ -7208,13 +7451,13 @@ function Present.damageStage(visual: FloorVisual, event: DungeonRuntimeDomain.Fl
 						then
 							local hpDamage = takePlayerDamage(player, outcome.appliedDamage, true)
 							if hpDamage > 0 then
-								humanoid:TakeDamage(hpDamage)
+								DungeonRuntimeAdapter.applyBossDamageToPlayer(player, humanoid, hpDamage)
 							end
 						end
 					elseif not isInvulnerable(userId, now) and player ~= nil and effectiveDamage > 0 then
 						local hpDamage = takePlayerDamage(player, effectiveDamage, true)
 						if hpDamage > 0 then
-							humanoid:TakeDamage(hpDamage)
+							DungeonRuntimeAdapter.applyBossDamageToPlayer(player, humanoid, hpDamage)
 						end
 					end
 				end
@@ -7987,7 +8230,10 @@ function Present.placeBossGymProp(visual: FloorVisual)
 		if prop ~= nil then
 			if prop:GetAttribute("GymScaled") ~= true then
 				local _, size = boss:GetBoundingBox()
-				local bossScale = math.clamp(size.Y / 12, 0.75, 2.6)
+				local rawScale = size.Y / 12
+				local bossScale = if routine == "Barbell"
+					then math.clamp(rawScale * 1.0, 0.75, 2.4)
+					else math.clamp(rawScale * 0.58, 0.50, 1.30)
 				pcall(function()
 					prop:ScaleTo(prop:GetScale() * bossScale)
 				end)
@@ -8614,6 +8860,7 @@ local function refreshFloorVisual(visual: FloorVisual)
 		end
 	end
 end
+Present.refreshFloorVisual = refreshFloorVisual
 
 local function occupiedFloors(): { number }
 	local list: { number } = {}
@@ -8893,6 +9140,7 @@ local function stepFieldSwarm(ownerUserId: number, dt: number)
 					local hpDamage = takePlayerDamage(player, takenDamage, true)
 					if hpDamage > 0 then
 						humanoid:TakeDamage(hpDamage)
+						loadCombatAdapter().notifyPlayerFieldHit(player, hpDamage)
 					end
 				end
 			end
@@ -8952,6 +9200,9 @@ local function stepFloor(ownerUserId: number, dt: number)
 				pendingRespawn[userId] = nil
 				local player = Players:GetPlayerByUserId(userId)
 				if player ~= nil then
+					Present.reviveInvulnUntil[userId] = nil
+					player:SetAttribute("BossReviveInvulnUntilServer", 0)
+					Present.restoreFromDowned(player, true)
 					Present.clearShrineBuff(player)
 					placeLobbyReturn(player)
 					setActiveFloor(player, 0)
@@ -8960,6 +9211,30 @@ local function stepFloor(ownerUserId: number, dt: number)
 			Present.releaseInstance(ownerUserId)
 			Present.syncRoster()
 			return
+		elseif event.kind == "PlayerAutoRevivedOutside" and event.targetUserId ~= nil then
+			local autoPlayer = Players:GetPlayerByUserId(event.targetUserId)
+			if autoPlayer ~= nil then
+				Present.reviveInvulnUntil[autoPlayer.UserId] = nil
+				autoPlayer:SetAttribute("BossReviveInvulnUntilServer", 0)
+				Present.restoreFromDowned(autoPlayer, true)
+				if visual ~= nil then
+					local entrance = visual.layout.bossEntrance
+					placeFacingNorth(autoPlayer, entrance.x, entrance.y, entrance.z)
+				end
+			end
+		elseif event.kind == "BossTimerExpired" and event.ejectedUserIds ~= nil then
+			for _, ejectedId in event.ejectedUserIds do
+				local ejectedPlayer = Players:GetPlayerByUserId(ejectedId)
+				if ejectedPlayer ~= nil then
+					Present.reviveInvulnUntil[ejectedId] = nil
+					ejectedPlayer:SetAttribute("BossReviveInvulnUntilServer", 0)
+					Present.restoreFromDowned(ejectedPlayer, true)
+					if visual ~= nil then
+						local entrance = visual.layout.bossEntrance
+						placeFacingNorth(ejectedPlayer, entrance.x, entrance.y, entrance.z)
+					end
+				end
+			end
 		end
 	end
 	if visual ~= nil then
@@ -8982,6 +9257,10 @@ local function stepFloor(ownerUserId: number, dt: number)
 end
 
 local function onDied(player: Player)
+	Present.reviveInvulnUntil[player.UserId] = nil
+	Present.savedMovement[player.UserId] = nil
+	player:SetAttribute("BossDowned", false)
+	player:SetAttribute("BossReviveInvulnUntilServer", 0)
 	local data = dungeonData
 	local current = world
 	if data == nil or current == nil then
@@ -9098,6 +9377,9 @@ end
 
 local function forgetPlayer(player: Player)
 	local userId = player.UserId
+	Present.reviveInvulnUntil[userId] = nil
+	Present.savedMovement[userId] = nil
+	Present.reviveSeqByUser[userId] = nil
 	Present.clearShrineBuff(player)
 	cancelAutoReturn(userId)
 	local data = dungeonData
@@ -9261,6 +9543,9 @@ local function tryLeave(player: Player)
 	if ownerId == nil then
 		return
 	end
+	Present.reviveInvulnUntil[userId] = nil
+	player:SetAttribute("BossReviveInvulnUntilServer", 0)
+	Present.restoreFromDowned(player, true)
 	Present.clearShrineBuff(player)
 	world = DungeonRuntimeDomain.leaveFloor(current, data, userId, os.clock())
 	pendingRespawn[userId] = nil
@@ -9341,6 +9626,10 @@ local function onDungeonAction(player: Player, action: unknown, payload: unknown
 		end
 	elseif action == "LeaveFloor" then
 		tryLeave(player)
+	elseif action == "ReviveInDungeon" then
+		Present.tryReviveInDungeon(player)
+	elseif action == "ReviveOutside" then
+		Present.tryReviveOutside(player)
 	elseif action == "RequestSync" then
 		Present.forgetStageViewer(player.UserId)
 		pushSync(player, false)
@@ -9590,15 +9879,10 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 		if outcome.totalGoldDrop > 0 then
 			IdleLoopAdapter.grantGold(player.UserId, outcome.totalGoldDrop)
 		end
-		local normalKills = 0
 		local eliteKills = 0
 		for _, hit in outcome.hits do
-			if hit.killed then
-				if hit.isElite == true then
-					eliteKills += 1
-				else
-					normalKills += 1
-				end
+			if hit.killed and hit.isElite == true then
+				eliteKills += 1
 			end
 		end
 		local finalMatDrops = outcome.droppedItems
@@ -9624,18 +9908,9 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 				table.insert(penFullEggIds, eggId)
 			end
 		end
+		-- Only left-lane Mid-Bosses (Elites) and floor Bosses drop gear/items; normal field mobs grant EXP + Gold only.
 		local droppedGear: { EquipmentRuntimeAdapter.GrantedGearDrop } = {}
 		local equipInventoryFull = false
-		if normalKills > 0 then
-			local normalGear, normalFull =
-				EquipmentRuntimeAdapter.tryGrantFieldDrops(player.UserId, floorNumber, normalKills)
-			for _, drop in normalGear do
-				table.insert(droppedGear, drop)
-			end
-			if normalFull then
-				equipInventoryFull = true
-			end
-		end
 		if eliteKills > 0 then
 			local perElite = data.eliteEquipDropCount
 			local eliteRolls = eliteKills
@@ -9972,6 +10247,9 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 		local unixNow = os.time()
 		for _, userId in recipients do
 			local recipient = Players:GetPlayerByUserId(userId)
+			if recipient ~= nil and recipient:GetAttribute("BossDowned") == true then
+				Present.restoreFromDowned(recipient, true)
+			end
 			local recipientProfile = IdleLoopAdapter.getProfile(userId)
 			local expMult = if recipientProfile ~= nil
 				then monetization.getTotalExpMultiplier(
@@ -10375,6 +10653,8 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 			OpenToParty = 0.5,
 			JoinFloor = 0.5,
 			LeaveFloor = 0.5,
+			ReviveInDungeon = 0.5,
+			ReviveOutside = 0.5,
 			RequestSync = 0.4,
 		},
 		Capacity = 10,
@@ -10447,9 +10727,23 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		end
 		pushSync(player, false)
 	end)
+	local monetizationAdapter = (require :: any)(script.Parent.MonetizationAdapter)
+	local monthlyDisconnect = if type(monetizationAdapter.onMonthlyBoostGranted) == "function"
+		then monetizationAdapter.onMonthlyBoostGranted(function(userId: number)
+			local current = world
+			if current == nil then
+				return
+			end
+			local ownerId = current.memberOwner[userId]
+			if ownerId ~= nil then
+				pushFloor(ownerId)
+			end
+		end)
+		else function() end
 	entryBlockDisconnect = function()
 		sessionReadyDisconnect()
 		entryDisconnect()
+		monthlyDisconnect()
 	end
 	for _, player in Players:GetPlayers() do
 		pushSync(player, false)

@@ -277,6 +277,7 @@ local RESULT_KEYS: { [string]: string } = {
 	AlreadyCarrying = LocalizationKeys.Cheat_Result_AlreadyCarrying,
 	HunterLevelSet = LocalizationKeys.Cheat_Result_HunterLevelSet,
 	UnknownLevel = LocalizationKeys.Cheat_Result_UnknownLevel,
+	DamageMultSet = LocalizationKeys.Cheat_Result_DamageMultSet,
 	InvalidParam = LocalizationKeys.Cheat_Result_InvalidParam,
 	NotAllowed = LocalizationKeys.Cheat_Result_NotAllowed,
 	Failed = LocalizationKeys.Cheat_Result_Failed,
@@ -343,6 +344,10 @@ table.insert(
 		elseif code == "HunterLevelSet" then
 			args = {
 				level = if type(data.level) == "number" then data.level else 0,
+			}
+		elseif code == "DamageMultSet" then
+			args = {
+				mult = if type(data.mult) == "number" then data.mult else 1,
 			}
 		end
 		statusLabel.TextColor3 = if data.ok == true then emeraldColor else crimsonColor

@@ -71,6 +71,13 @@ Shared by **Tamed Pen Beasts**, **Capture Cages**, **Weapons**, **Armor (8 Parts
   - `BossClearReturnDelaySec=10` *(countdown seconds after Boss kill before all hunters in the dungeon instance return to 1F Lobby — unifies cage-carry return)*
   - `EliteEquipDropCount=1` *(guaranteed Diablo equipment drops rolled when killing an `IsElite = TRUE` field monster)*
   - `BuffShrineDurationSec=60`, `BuffShrineAtkBonus=0.25`, `BuffShrineMoveSpeedBonus=0.20` *(Right-lane shrine grants +25% Attack and +20% MoveSpeed until clear or departure. BuffShrineDurationSec remains for legacy loaders and has no effect on duration.)*
+- **Boss Revive System & 3-Minute Encounter Timer (TASK-235..236)**:
+  - `BossReviveCooldownSec=10` *(countdown seconds after lethal hit in B1F–B15F Boss Arena before `Revive in Dungeon` button activates)*
+  - `BossFreeReviveMaxCount=2` *(free in-dungeon revives per player per boss encounter; Monthly Boost grants unlimited)*
+  - `BossReviveInvulnSec=3` *(invulnerability seconds granted immediately after reviving inside the Boss Arena)*
+  - `BossReviveDecisionTimeoutSec=30` *(seconds after revive cooldown expires before an AFK downed player is automatically moved to `Revive Outside`)*
+  - `BossTimeLimitSec=180` *(3-minute encounter time limit starting when the boss acquires its first aggro target after intro freeze)*
+  - `BossTimeWarnThresholdSec=10` *(remaining seconds threshold at which the boss timer turns red and plays `BossTimerWarn` SFX each second)*
 
 ---
 
@@ -567,7 +574,7 @@ Reusable weapon definitions mounted onto Humanoid-less R15 field mobs (`MonsterD
 | GradeDataSheet | PenBossScale in grade order = 0.50, 0.55, 0.60, 0.675, 0.75. |
 | MonsterDataSheet | PenBodyScale in [0.9, 1.1]. Tamed boss size = authored scale × PenBossScale × PenBodyScale. |
 | BossPartDataSheet | TailType (Round, Straight, CurlUp, Droop), TailColorHex, TailAccentColorHex, TailScale. The only damage part remains Tail. |
-| EggDataSheet | Preserve legacy 503. New 504 → Buff Chick 100 and 505 → Iron Rabbit 101 each have one weighted outcome. Keep the existing grade weights. |
+| EggDataSheet | Preserve legacy 503. New 504 → Buff Chick 100 (`GradeId = 1`, `MonsterGradeWeights = 1:100` so tutorial clear always hatches Common at minimum scale `0.45×`) and 505 → Iron Rabbit 101 (keeps existing 1..5 grade weights) each have one weighted species outcome. |
 | BossCutsceneDataSheet | Situation selects AnimationGroup. CutsceneCode and CameraPreset identify the shot for authors. Camera choreography is implemented by the client. |
 | BossAnimationDataSheet | Add variants by repeating AnimationGroup. AnimClip, PropType, SfxCue, positive Weight and CycleSec. Pen cycles require positive seconds. Intro/defeat use their shared shot durations. |
 

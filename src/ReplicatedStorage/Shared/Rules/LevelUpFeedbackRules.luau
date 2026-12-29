@@ -6,7 +6,7 @@
 local LevelUpFeedbackRules = {}
 
 LevelUpFeedbackRules.BANNER_DURATION_SEC = 2.4
-LevelUpFeedbackRules.MILESTONE_BANNER_DURATION_SEC = 3.4
+LevelUpFeedbackRules.MILESTONE_BANNER_DURATION_SEC = 4.2
 
 export type LevelUpEventPayload = {
 	oldLevel: number,

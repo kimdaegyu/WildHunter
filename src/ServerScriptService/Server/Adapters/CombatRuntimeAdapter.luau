@@ -121,6 +121,8 @@ local superArmorByUser: { [number]: SuperArmorWindow } = {}
 local shieldsByUser: { [number]: CombatSessionDomain.TempShieldState } = {}
 local lastCombatAt: { [number]: number } = {}
 local ccByUser: { [number]: CombatCcRules.CcState } = {}
+local lastFieldHitFxAt: { [number]: number } = {}
+local FIELD_HIT_FX_COOLDOWN_SEC = 0.14
 local spawnProtectedUntil: { [number]: number } = {}
 local lastVisualScan = 0
 local rng = Random.new()
@@ -1123,7 +1125,12 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		local current = player.Character
 		local humanoid = if current ~= nil then current:FindFirstChildOfClass("Humanoid") else nil
 		if humanoid ~= nil and humanoid.Health > 0 and hpDamage > 0 then
-			humanoid:TakeDamage(hpDamage)
+			local dungeon = (require :: any)(script.Parent.DungeonRuntimeAdapter)
+			if type(dungeon.applyBossDamageToPlayer) == "function" then
+				dungeon.applyBossDamageToPlayer(player, humanoid, hpDamage)
+			else
+				humanoid:TakeDamage(hpDamage)
+			end
 		end
 	end
 	syncBuffAttributes(player, states[player.UserId], now)
@@ -1254,9 +1261,43 @@ local function onHitMobs(player: Player, payload: { [string]: any })
 	end
 end
 
+function CombatRuntimeAdapter.resetPlayerCombatResources(player: Player)
+	local userId = player.UserId
+	local state = states[userId]
+	if state ~= nil then
+		state.combatGauge = 0
+		state.fullChargeBuffUntil = 0
+		state.fullChargeBuffMult = 1
+		state.fullChargeBuffVfx = ""
+		syncBuffAttributes(player, state, os.clock())
+	else
+		player:SetAttribute("CombatGauge", 0)
+		player:SetAttribute("FullChargeBuffUntilServer", 0)
+		player:SetAttribute("FullChargeBuffMult", 1)
+		player:SetAttribute("FullChargeBuffVfx", "")
+	end
+	ccByUser[userId] = nil
+	iframeByUser[userId] = nil
+	superArmorByUser[userId] = nil
+end
+
 function CombatRuntimeAdapter.isPlayerInvulnerable(userId: number, now: number): boolean
 	if CheatRuntimeAdapter.isTakeZero(userId) then
 		return true
+	end
+	local player = Players:GetPlayerByUserId(userId)
+	if player ~= nil then
+		if player:GetAttribute("BossDowned") == true then
+			return true
+		end
+		local invulnUntilServer = player:GetAttribute("BossReviveInvulnUntilServer")
+		if
+			type(invulnUntilServer) == "number"
+			and invulnUntilServer == invulnUntilServer
+			and Workspace:GetServerTimeNow() < invulnUntilServer
+		then
+			return true
+		end
 	end
 	if type(now) ~= "number" or now ~= now or now >= math.huge or now <= -math.huge then
 		return false
@@ -1323,6 +1364,22 @@ end
 function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: BossImpactInput): BossImpactOutcome?
 	local userId = player.UserId
 	if CheatRuntimeAdapter.isTakeZero(userId) then
+		return {
+			appliedDamage = 0,
+			evaded = true,
+			resistedBySuperArmor = false,
+			interruptedAction = false,
+		}
+	end
+	if player:GetAttribute("BossDowned") == true then
+		return nil
+	end
+	local invulnUntilServer = player:GetAttribute("BossReviveInvulnUntilServer")
+	if
+		type(invulnUntilServer) == "number"
+		and invulnUntilServer == invulnUntilServer
+		and Workspace:GetServerTimeNow() < invulnUntilServer
+	then
 		return {
 			appliedDamage = 0,
 			evaded = true,
@@ -1497,6 +1554,36 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 		triggerBlockableVuln = jd.triggerBlockableVuln,
 		nextGauge = rewardedGauge,
 	}
+end
+
+-- Sends lightweight damage-only hit feedback (VFX/SFX/popup/light shake) when a field mob hits a player.
+function CombatRuntimeAdapter.notifyPlayerFieldHit(player: Player, appliedDamage: number)
+	if player.Parent ~= Players or not isFiniteNumber(appliedDamage) or appliedDamage <= 0 then
+		return
+	end
+	local remote = ccEvent
+	if remote == nil then
+		return
+	end
+	local now = os.clock()
+	local userId = player.UserId
+	local prev = lastFieldHitFxAt[userId] or 0
+	local playFx = (now - prev) >= FIELD_HIT_FX_COOLDOWN_SEC
+	if playFx then
+		lastFieldHitFxAt[userId] = now
+	end
+	remote:FireClient(player, {
+		phase = "None",
+		impactType = "Flinch",
+		appliedDamage = appliedDamage,
+		evaded = false,
+		resistedBySuperArmor = false,
+		interruptedAction = false,
+		damageOnly = true,
+		playHitVfx = playFx,
+		hitstopSec = 0,
+		cameraShakePreset = if playFx then "Light" else "None",
+	})
 end
 
 function CombatRuntimeAdapter.applyIncomingDamageToPlayer(
@@ -1824,6 +1911,9 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 	if requestGate:check(player.UserId, action) ~= true then
 		return
 	end
+	if player:GetAttribute("BossDowned") == true then
+		return
+	end
 	if action ~= "Dodge" and action ~= "SwitchWeapon" and IdleLoopAdapter.isCarryingCage(player.UserId) then
 		return
 	end
@@ -1935,6 +2025,7 @@ local function forgetPlayer(player: Player)
 	lastJustDodgeSerialByUser[userId] = nil
 	superArmorByUser[userId] = nil
 	ccByUser[userId] = nil
+	lastFieldHitFxAt[userId] = nil
 	spawnProtectedUntil[userId] = nil
 	clearCombatPresence(player)
 	player:SetAttribute("FullChargeBuffUntilServer", 0)

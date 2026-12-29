@@ -81,6 +81,18 @@ export type MeshScaleSpec = {
 	sizeZ: number,
 }
 
+export type GroundChevronLocalBasis = {
+	axisX: number,
+	axisY: number,
+	axisZ: number,
+	secondaryAxisX: number,
+	secondaryAxisY: number,
+	secondaryAxisZ: number,
+	normalX: number,
+	normalY: number,
+	normalZ: number,
+}
+
 local FILL_START = 0.68
 local FILL_RANGE = 0.44
 local FILL_EXPONENT = 0.85
@@ -495,6 +507,23 @@ function TelegraphVisualRules.computeShockwaveRingMeshScale(diameterStuds: numbe
 		sizeX = current,
 		sizeY = height,
 		sizeZ = current,
+	}
+end
+
+-- Local attachment basis for a horizontal ground Beam (FaceCamera = false) whose carrier
+-- faces the charge direction along local -Z. Width expands along SecondaryAxis (local -X,
+-- flat on the ground) so Axis x SecondaryAxis = (0, +1, 0) points skyward instead of standing vertically.
+function TelegraphVisualRules.computeGroundChevronLocalBasis(): GroundChevronLocalBasis
+	return {
+		axisX = 0,
+		axisY = 0,
+		axisZ = -1,
+		secondaryAxisX = -1,
+		secondaryAxisY = 0,
+		secondaryAxisZ = 0,
+		normalX = 0,
+		normalY = 1,
+		normalZ = 0,
 	}
 end
 

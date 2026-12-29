@@ -982,5 +982,12 @@ return function(t: any)
 		assert.equal(EquipmentUiRules.hasBetterGearUpgrade({ w1 }, { torso }, {}, "w1", {}, {}, 0, nil), false)
 		-- Once B1 is cleared (highestClearedFloor = 1), Torso unlocks and triggers quick-equip upgrade
 		assert.equal(EquipmentUiRules.hasBetterGearUpgrade({ w1 }, { torso }, {}, "w1", {}, {}, 1, nil), true)
+
+		-- Quick-equip floating Auto Best toast hides inside the boss zone or while modal is open
+		assert.equal(EquipmentUiRules.shouldShowQuickEquipToast(true, false, false), true)
+		assert.equal(EquipmentUiRules.shouldShowQuickEquipToast(true, false, nil), true)
+		assert.equal(EquipmentUiRules.shouldShowQuickEquipToast(true, false, true), false)
+		assert.equal(EquipmentUiRules.shouldShowQuickEquipToast(true, true, false), false)
+		assert.equal(EquipmentUiRules.shouldShowQuickEquipToast(false, false, false), false)
 	end)
 end

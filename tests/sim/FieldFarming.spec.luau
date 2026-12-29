@@ -292,9 +292,29 @@ return function(t: any)
 
 		assert.truthy(kills >= 20)
 		assert.truthy(hunterExp > 0)
-		assert.truthy(materialCount > 0)
+		-- Normal field monsters grant EXP and Gold only; items come from left-lane Mid-Bosses (Elites) and Bosses.
+		assert.equal(materialCount, 0)
 		assert.equal(eggCount, 0)
 		assert.deepEqual(spawned, spawnedSnapshot)
+
+		local eliteSwarm = FieldMobDomain.createCustomSwarm(floorCfg, dungeon, {
+			{ monsterId = 11, count = 2 },
+		})
+		local eliteAnchor = eliteSwarm.mobs[1]
+		local eliteOutcome = FieldMobDomain.applyPlayerCleave(eliteSwarm, floorCfg, dungeon, {
+			userId = hunter.userId,
+			attackerX = eliteAnchor.x,
+			attackerZ = eliteAnchor.z,
+			dirX = 0,
+			dirZ = 1,
+			range = dungeon.dungeonSizeStuds * 2,
+			halfAngleDeg = 180,
+			damage = 5000,
+			maxTargets = 4,
+		}, now, zeroRng)
+		assert.truthy(eliteOutcome.killedCount >= 1)
+		assert.truthy(#eliteOutcome.droppedItems > 0)
+		assert.equal(#eliteOutcome.droppedEggIds, 0)
 	end)
 
 	t.test("party growth scales field HP immediately and holds it through the grace window", function()

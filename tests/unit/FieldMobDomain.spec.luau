@@ -667,7 +667,8 @@ return function(t: any)
 		assert.equal(failed.killedCount, 1)
 		assert.equal(failed.totalHunterExp, 10)
 		assert.equal(#failed.droppedEggIds, 0)
-		assert.deepEqual(failed.droppedItems, { { itemId = 101, count = 2 } })
+		-- Normal field monsters drop no items (EXP + Gold only).
+		assert.deepEqual(failed.droppedItems, {})
 		assert.equal(findMob(failed.nextSwarm, 1).state, "Dead")
 		assert.equal(findMob(failed.nextSwarm, 1).respawnAt, 85)
 		assert.equal(findMob(failed.nextSwarm, 1).hp, 0)
@@ -689,10 +690,15 @@ return function(t: any)
 		assert.truthy(rewarded.hits[1].killed)
 		assert.equal(rewarded.totalHunterExp, 10)
 		assert.deepEqual(rewarded.droppedEggIds, {})
-		assert.deepEqual(rewarded.droppedItems, { { itemId = 101, count = 1 } })
+		assert.deepEqual(rewarded.droppedItems, {})
 
-		local boars = isolate(swarm, { 11, 12 }, 0, 50)
-		local looted = FieldMobDomain.applyPlayerCleave(boars, floorCfg, data, {
+		-- Mid-bosses (Elites) drop materials when cleaved.
+		local eliteSwarm = FieldMobDomain.createCustomSwarm(floorCfg, data, {
+			{ monsterId = 11, count = 1 },
+			{ monsterId = 12, count = 1 },
+		})
+		local elites = isolate(eliteSwarm, { 1, 2 }, 0, 50)
+		local looted = FieldMobDomain.applyPlayerCleave(elites, floorCfg, data, {
 			userId = 2,
 			attackerX = 0,
 			attackerZ = 50,
@@ -700,18 +706,18 @@ return function(t: any)
 			dirZ = 0,
 			range = 40,
 			halfAngleDeg = 180,
-			damage = 999,
+			damage = 5000,
 			maxTargets = 8,
-		}, 90, scriptedRng({ 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0 }))
+		}, 90, zeroRng)
 		assert.equal(looted.killedCount, 2)
-		assert.equal(looted.totalHunterExp, 32)
+		assert.equal(looted.totalHunterExp, 350)
 		assert.deepEqual(looted.droppedEggIds, {})
 		assert.deepEqual(looted.droppedItems, {
-			{ itemId = 101, count = 2 },
-			{ itemId = 102, count = 1 },
+			{ itemId = 101, count = 5 },
+			{ itemId = 102, count = 3 },
 		})
-		assert.equal(looted.hits[1].mobId, 11)
-		assert.equal(looted.hits[2].mobId, 12)
+		assert.equal(looted.hits[1].mobId, 1)
+		assert.equal(looted.hits[2].mobId, 2)
 
 		local fresh = cloneSwarm(swarm)
 		local rejected = FieldMobDomain.applyPlayerCleave(swarm, floorCfg, data, {
@@ -838,6 +844,7 @@ return function(t: any)
 			id = 900,
 			nameKey = "Test.Monster",
 			isBoss = false,
+			isElite = true,
 			baseHp = 10,
 			baseDamage = 1,
 			hunterExp = 1,
@@ -870,6 +877,35 @@ return function(t: any)
 		assert.equal(synthetic.matDrops[2].maxCount, 4)
 		assert.equal(synthetic.matDrops[4].minCount, 3)
 		assert.equal(synthetic.matDrops[4].maxCount, 1)
+
+		-- Normal field monsters (neither boss nor elite/mid-boss) never drop items or cages even if matDrops is set.
+		local normalWithDrops = {
+			id = 904,
+			nameKey = "Test.NormalDrops",
+			isBoss = false,
+			isElite = false,
+			baseHp = 10,
+			baseDamage = 1,
+			hunterExp = 1,
+			stunThreshold = 0,
+			knockdownThreshold = 0,
+			eggDropId = 501,
+			eggDropChance = 1,
+			matDrops = {
+				{ itemId = 101, minCount = 1, maxCount = 3, chance = 1 },
+			},
+			prefabName = "Test",
+		}
+		local normalDropsRoll = FieldMobDomain.rollMonsterDrops(normalWithDrops, function()
+			return 0
+		end)
+		assert.equal(#normalDropsRoll.droppedEggIds, 0)
+		assert.equal(#normalDropsRoll.droppedItems, 0)
+
+		-- Real normal field monsters in MonsterDataSheet have no MatDrops; elites & bosses keep theirs.
+		assert.equal(#data.monstersById[1].matDrops, 0)
+		assert.truthy(#data.monstersById[11].matDrops > 0)
+		assert.truthy(#data.monstersById[101].matDrops > 0)
 
 		local normalWithEgg = {
 			id = 901,

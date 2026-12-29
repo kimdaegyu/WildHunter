@@ -419,4 +419,31 @@ return function(t: any)
 			assert.near(fallback.widthY, 0, 1e-6)
 		end
 	)
+
+	t.test("carry Sell button shows only when both Pen cage slots and cage bag are full in lobby", function()
+		local carried: CageCarryRules.CarriedCage = {
+			uid = "carry_1",
+			eggId = 505,
+			acquiredAt = 100,
+			sourceFloor = 1,
+		}
+		local twoBag: { CageCarryRules.StoredCage } = {
+			{ uid = "s1", eggId = 505, acquiredAt = 10 },
+			{ uid = "s2", eggId = 505, acquiredAt = 20 },
+		}
+		local oneBag: { CageCarryRules.StoredCage } = {
+			{ uid = "s1", eggId = 505, acquiredAt = 10 },
+		}
+		-- Neither full -> hidden
+		assert.equal(CageCarryRules.shouldShowCarrySellButton(carried, false, 1, 4, oneBag, 2), false)
+		-- Only bag full (Pen has open slots) -> hidden
+		assert.equal(CageCarryRules.shouldShowCarrySellButton(carried, false, 2, 4, twoBag, 2), false)
+		-- Only Pen full (bag has open slots) -> hidden
+		assert.equal(CageCarryRules.shouldShowCarrySellButton(carried, false, 4, 4, oneBag, 2), false)
+		-- Both Pen and bag full in lobby -> shown
+		assert.equal(CageCarryRules.shouldShowCarrySellButton(carried, false, 4, 4, twoBag, 2), true)
+		-- Inside dungeon or not carrying -> hidden even when full
+		assert.equal(CageCarryRules.shouldShowCarrySellButton(carried, true, 4, 4, twoBag, 2), false)
+		assert.equal(CageCarryRules.shouldShowCarrySellButton(nil, false, 4, 4, twoBag, 2), false)
+	end)
 end

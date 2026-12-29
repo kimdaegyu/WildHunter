@@ -793,6 +793,9 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 	end
 	local visual = template:Clone()
 	stripUnsafe(visual)
+	if prefabName ~= "" then
+		visual:SetAttribute("PrefabName", prefabName)
+	end
 	-- Item 15: Remove breakable Tail part from tamed Boss companions in 1F Pen before measuring bounds.
 	if companion.isBoss then
 		stripPenBossTailParts(visual)
@@ -2525,6 +2528,8 @@ local idleActionRemote: RemoteEvent? = nil
 local offlinePileFolder: Folder? = nil
 local offlinePilePlot: Model? = nil
 local offlinePileGold = 0
+local offlinePileElapsed = -1
+local offlinePileTopY = 0
 local offlinePilePos: Vector3? = nil
 local offlinePileRadius = OfflineGoldPileRules.DEFAULT_PICKUP_RADIUS
 local offlineClaimCooldownUntil = 0
@@ -2536,6 +2541,8 @@ local function clearOfflineGoldPile()
 	end
 	offlinePilePlot = nil
 	offlinePileGold = 0
+	offlinePileElapsed = -1
+	offlinePileTopY = 0
 	offlinePilePos = nil
 end
 
@@ -2608,11 +2615,36 @@ local function syncOfflineGoldPile(owner: Plot?)
 		clearOfflineGoldPile()
 		return
 	end
-	if offlinePilePlot == owner.model and math.abs(pending - offlinePileGold) <= math.max(1e-3, pending * 1e-6) then
+	local attrElapsed = owner.model:GetAttribute("PendingOfflineElapsedSec")
+	if type(attrElapsed) ~= "number" or attrElapsed ~= attrElapsed then
+		attrElapsed = player:GetAttribute("PendingOfflineElapsedSec")
+	end
+	local elapsedSec: number? = if type(attrElapsed) == "number"
+			and attrElapsed == attrElapsed
+			and attrElapsed > 0
+			and attrElapsed < math.huge
+		then attrElapsed
+		else nil
+	local attrCap = owner.model:GetAttribute("OfflineGoldCapSec")
+	if type(attrCap) ~= "number" or attrCap ~= attrCap then
+		attrCap = player:GetAttribute("OfflineGoldCapSec")
+	end
+	local capSec: number? = if type(attrCap) == "number"
+			and attrCap == attrCap
+			and attrCap > 0
+			and attrCap < math.huge
+		then attrCap
+		else nil
+	local elapsedKey = if elapsedSec ~= nil then elapsedSec else 0
+	if
+		offlinePilePlot == owner.model
+		and math.abs(pending - offlinePileGold) <= math.max(1e-3, pending * 1e-6)
+		and math.abs(elapsedKey - offlinePileElapsed) <= 1
+	then
 		return
 	end
 	clearOfflineGoldPile()
-	local pile = OfflineGoldPileRules.computePile(pending, nil)
+	local pile = OfflineGoldPileRules.computePile(pending, nil, elapsedSec, capSec)
 	if not pile.visible or #pile.placements == 0 then
 		return
 	end
@@ -2662,7 +2694,7 @@ local function syncOfflineGoldPile(owner: Plot?)
 	signPart.CanTouch = false
 	signPart.Transparency = 1
 	signPart.Size = Vector3.new(0.2, 0.2, 0.2)
-	signPart.CFrame = baseCf * CFrame.new(0, 3.6, 0)
+	signPart.CFrame = baseCf * CFrame.new(0, math.max(3.6, pile.topY + 2.2), 0)
 	signPart.Parent = folder
 
 	local gui = Instance.new("BillboardGui")
@@ -2689,6 +2721,8 @@ local function syncOfflineGoldPile(owner: Plot?)
 	offlinePileFolder = folder
 	offlinePilePlot = owner.model
 	offlinePileGold = pending
+	offlinePileElapsed = elapsedKey
+	offlinePileTopY = pile.topY
 	offlinePilePos = baseCf.Position
 	offlinePileRadius = pile.pickupRadius
 end
@@ -2712,6 +2746,8 @@ local function checkOfflinePilePickup(owner: Plot?)
 	local dz = root.Position.Z - pos.Z
 	if dx * dx + dz * dz <= offlinePileRadius * offlinePileRadius then
 		offlineClaimCooldownUntil = now + 1.0
+		local originHeight = math.clamp(offlinePileTopY * 0.45, 1.8, 9.0)
+		player:SetAttribute("OfflineClaimOrigin", pos + Vector3.new(0, originHeight, 0))
 		VfxManager.playAt("VFX_Cage_Open", CFrame.new(pos + Vector3.new(0, 1.4, 0)), {
 			color = Color3.fromRGB(253, 224, 71),
 		})

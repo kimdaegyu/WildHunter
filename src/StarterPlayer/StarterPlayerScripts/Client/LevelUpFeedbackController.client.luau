@@ -76,6 +76,51 @@ end
 
 local hunterLevelsById = loadHunterLevels()
 
+local function loadSkillNamesByUnlockLevel(): { [number]: { string } }
+	local byLevel: { [number]: { string } } = {}
+	local ok, rows = pcall(function()
+		return TableData.rows("SkillTreeDataSheet")
+	end)
+	if not ok or type(rows) ~= "table" then
+		return byLevel
+	end
+	for _, row in rows do
+		if type(row) == "table" then
+			local lv = tonumber(row.UnlockHunterLv)
+			local nameKey = row.NameKey
+			if lv ~= nil and type(nameKey) == "string" and nameKey ~= "" then
+				local whole = math.floor(lv)
+				local bucket = byLevel[whole]
+				if bucket == nil then
+					bucket = {}
+					byLevel[whole] = bucket
+				end
+				table.insert(bucket, nameKey)
+			end
+		end
+	end
+	return byLevel
+end
+
+local skillNameKeysByUnlockLv = loadSkillNamesByUnlockLevel()
+
+local SLOT_NAME_KEYS: { [string]: string } = {
+	Head = LocalizationKeys.Slot_Head,
+	Torso = LocalizationKeys.Slot_Torso,
+	Shoulder = LocalizationKeys.Slot_Shoulder,
+	Hands = LocalizationKeys.Slot_Hands,
+	Bracers = LocalizationKeys.Slot_Bracers,
+	Belt = LocalizationKeys.Slot_Belt,
+	Legs = LocalizationKeys.Slot_Legs,
+	Feet = LocalizationKeys.Slot_Feet,
+	RingL = LocalizationKeys.Slot_RingL,
+	RingR = LocalizationKeys.Slot_RingR,
+	Ring = LocalizationKeys.Equip_Slot_Ring,
+	Earring = LocalizationKeys.Slot_Earring,
+	Necklace = LocalizationKeys.Slot_Necklace,
+	Charm = LocalizationKeys.Slot_Charm,
+}
+
 local COLOR = {
 	gold = UITheme.color(UIThemeTokens.COLORS.AccentGold),
 	amber = UITheme.color(UIThemeTokens.COLORS.AccentAmber),
@@ -88,7 +133,7 @@ local COLOR = {
 }
 
 local canvas = ResponsiveCanvas.create(playerGui, "WildHunterLevelUpFeedback", {
-	displayOrder = 80,
+	displayOrder = 85,
 	resetOnSpawn = false,
 	replaceExisting = true,
 })
@@ -181,19 +226,25 @@ makeEdge("BottomEdge", UDim2.fromScale(0, 0.78), UDim2.new(1, 0, 0.22, 0), 270)
 makeEdge("LeftEdge", UDim2.fromScale(0, 0), UDim2.new(0.14, 0, 1, 0), 0)
 makeEdge("RightEdge", UDim2.fromScale(0.86, 0), UDim2.new(0.14, 0, 1, 0), 180)
 
--- 2. Non-blocking Top-Center Auto-Dismiss Toast Banner (level + base stat deltas + unlock icons)
-local BANNER_WIDTH = 560
-local HEADER_HEIGHT = 82
-local STAT_ROW_HEIGHT = 40
-local ICON_ROW_HEIGHT = 80
-local ROW_GAP = 8
-local BOTTOM_PAD = 12
+-- 2. Non-blocking Upper-Mid Auto-Dismiss Toast Banner (level + large stat deltas + readable unlock cards)
+-- Anchored at top (Y = 0.20) so it stays below boss-clear cutscene top letterbox (0..0.10)
+-- and above the player character in the center of the screen.
+local BANNER_WIDTH = 780
+local HEADER_TOP = 14
+local HEADER_RIBBON_HEIGHT = 58
+local STAT_ROW_HEIGHT = 64
+local UNLOCK_CARD_HEIGHT = 104
+local UNLOCK_CARD_GAP = 10
+local ROW_GAP = 14
+local BOTTOM_PAD = 18
+local BANNER_TARGET_POS = UDim2.fromScale(0.5, 0.20)
+local BANNER_ENTRY_POS = UDim2.fromScale(0.5, 0.16)
 
 local bannerHost = Instance.new("Frame")
 bannerHost.Name = "LevelUpBanner"
 bannerHost.AnchorPoint = Vector2.new(0.5, 0)
-bannerHost.Position = UDim2.new(0.5, 0, 0, 74)
-bannerHost.Size = UDim2.fromOffset(BANNER_WIDTH, HEADER_HEIGHT + BOTTOM_PAD)
+bannerHost.Position = BANNER_TARGET_POS
+bannerHost.Size = UDim2.fromOffset(BANNER_WIDTH, HEADER_TOP + HEADER_RIBBON_HEIGHT + BOTTOM_PAD)
 bannerHost.BackgroundTransparency = 1
 bannerHost.BorderSizePixel = 0
 bannerHost.Active = false
@@ -205,7 +256,7 @@ local sunburst = Instance.new("Frame")
 sunburst.Name = "Sunburst"
 sunburst.AnchorPoint = Vector2.new(0.5, 0.5)
 sunburst.Position = UDim2.fromScale(0.5, 0.5)
-sunburst.Size = UDim2.new(1, 56, 1, 28)
+sunburst.Size = UDim2.new(1, 64, 1, 36)
 sunburst.BackgroundColor3 = COLOR.gold
 sunburst.BackgroundTransparency = 0.80
 sunburst.BorderSizePixel = 0
@@ -221,22 +272,22 @@ bannerCard.ZIndex = 21
 
 local headerRibbon = Instance.new("Frame")
 headerRibbon.Name = "HeaderRibbon"
-headerRibbon.Position = UDim2.fromOffset(10, 10)
-headerRibbon.Size = UDim2.new(1, -20, 0, 42)
+headerRibbon.Position = UDim2.fromOffset(14, HEADER_TOP)
+headerRibbon.Size = UDim2.new(1, -28, 0, HEADER_RIBBON_HEIGHT)
 headerRibbon.BorderSizePixel = 0
 headerRibbon.Active = false
 headerRibbon.ZIndex = 22
 local rewardGrad = UIThemeTokens.BUTTONS.Reward
 UITheme.applyVerticalGradient(headerRibbon, rewardGrad.top, rewardGrad.mid, rewardGrad.bottom)
-UITheme.applyCorner(headerRibbon, 12)
+UITheme.applyCorner(headerRibbon, 14)
 UITheme.applyStroke(headerRibbon, COLOR.stroke, 2.5, 0)
 headerRibbon.Parent = bannerCard
 
 local bannerTitle = Instance.new("TextLabel")
 bannerTitle.Name = "Title"
 bannerTitle.BackgroundTransparency = 1
-bannerTitle.Position = UDim2.fromOffset(14, 0)
-bannerTitle.Size = UDim2.new(0.58, -14, 1, 0)
+bannerTitle.Position = UDim2.fromOffset(18, 0)
+bannerTitle.Size = UDim2.new(0.58, -18, 1, 0)
 bannerTitle.Font = Enum.Font.GothamBlack
 bannerTitle.TextColor3 = COLOR.text
 bannerTitle.TextXAlignment = Enum.TextXAlignment.Left
@@ -244,7 +295,7 @@ bannerTitle.Text = ""
 bannerTitle.AutoLocalize = false
 bannerTitle.Active = false
 bannerTitle.ZIndex = 23
-ResponsiveCanvas.fitText(bannerTitle, 28, 16)
+ResponsiveCanvas.fitText(bannerTitle, 34, 20)
 UITheme.applyStroke(bannerTitle, COLOR.stroke, UIThemeTokens.STROKES.text, 0)
 bannerTitle.Parent = headerRibbon
 
@@ -252,7 +303,7 @@ local bannerBody = Instance.new("TextLabel")
 bannerBody.Name = "Body"
 bannerBody.BackgroundTransparency = 1
 bannerBody.Position = UDim2.new(0.58, 0, 0, 0)
-bannerBody.Size = UDim2.new(0.42, -14, 1, 0)
+bannerBody.Size = UDim2.new(0.42, -18, 1, 0)
 bannerBody.Font = Enum.Font.GothamBlack
 bannerBody.TextColor3 = COLOR.text
 bannerBody.TextXAlignment = Enum.TextXAlignment.Right
@@ -260,7 +311,7 @@ bannerBody.Text = ""
 bannerBody.AutoLocalize = false
 bannerBody.Active = false
 bannerBody.ZIndex = 23
-ResponsiveCanvas.fitText(bannerBody, 24, 15)
+ResponsiveCanvas.fitText(bannerBody, 28, 18)
 UITheme.applyStroke(bannerBody, COLOR.stroke, UIThemeTokens.STROKES.text, 0)
 bannerBody.Parent = headerRibbon
 
@@ -268,8 +319,8 @@ local statRow = Instance.new("Frame")
 statRow.Name = "StatRow"
 statRow.BackgroundTransparency = 1
 statRow.BorderSizePixel = 0
-statRow.Position = UDim2.fromOffset(12, 60)
-statRow.Size = UDim2.new(1, -24, 0, STAT_ROW_HEIGHT)
+statRow.Position = UDim2.fromOffset(14, HEADER_TOP + HEADER_RIBBON_HEIGHT + ROW_GAP)
+statRow.Size = UDim2.new(1, -28, 0, STAT_ROW_HEIGHT)
 statRow.Active = false
 statRow.Visible = false
 statRow.ZIndex = 22
@@ -279,7 +330,7 @@ local statLayout = Instance.new("UIListLayout")
 statLayout.FillDirection = Enum.FillDirection.Horizontal
 statLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 statLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-statLayout.Padding = UDim.new(0, 10)
+statLayout.Padding = UDim.new(0, 18)
 statLayout.SortOrder = Enum.SortOrder.LayoutOrder
 statLayout.Parent = statRow
 
@@ -287,18 +338,18 @@ local iconRow = Instance.new("Frame")
 iconRow.Name = "UnlockIconRow"
 iconRow.BackgroundTransparency = 1
 iconRow.BorderSizePixel = 0
-iconRow.Position = UDim2.fromOffset(12, 108)
-iconRow.Size = UDim2.new(1, -24, 0, ICON_ROW_HEIGHT)
+iconRow.Position = UDim2.fromOffset(18, 134)
+iconRow.Size = UDim2.new(1, -36, 0, UNLOCK_CARD_HEIGHT)
 iconRow.Active = false
 iconRow.Visible = false
 iconRow.ZIndex = 22
 iconRow.Parent = bannerCard
 
 local iconLayout = Instance.new("UIListLayout")
-iconLayout.FillDirection = Enum.FillDirection.Horizontal
+iconLayout.FillDirection = Enum.FillDirection.Vertical
 iconLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-iconLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-iconLayout.Padding = UDim.new(0, 14)
+iconLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+iconLayout.Padding = UDim.new(0, UNLOCK_CARD_GAP)
 iconLayout.SortOrder = Enum.SortOrder.LayoutOrder
 iconLayout.Parent = iconRow
 
@@ -315,23 +366,23 @@ local function makeStatChip(order: number, iconId: number, text: string, textCol
 	chip.Name = "StatChip_" .. tostring(order)
 	chip.LayoutOrder = order
 	chip.AutomaticSize = Enum.AutomaticSize.X
-	chip.Size = UDim2.fromOffset(0, 34)
+	chip.Size = UDim2.fromOffset(0, 58)
 	chip.BackgroundColor3 = COLOR.inset
 	chip.BorderSizePixel = 0
 	chip.Active = false
 	chip.ZIndex = 23
-	UITheme.applyCorner(chip, 10)
-	UITheme.applyStroke(chip, COLOR.stroke, 2, 0)
+	UITheme.applyCorner(chip, 14)
+	UITheme.applyStroke(chip, COLOR.stroke, 2.5, 0)
 
 	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 10)
-	pad.PaddingRight = UDim.new(0, 12)
+	pad.PaddingLeft = UDim.new(0, 18)
+	pad.PaddingRight = UDim.new(0, 20)
 	pad.Parent = chip
 
 	local layout = Instance.new("UIListLayout")
 	layout.FillDirection = Enum.FillDirection.Horizontal
 	layout.VerticalAlignment = Enum.VerticalAlignment.Center
-	layout.Padding = UDim.new(0, 6)
+	layout.Padding = UDim.new(0, 10)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = chip
 
@@ -339,7 +390,7 @@ local function makeStatChip(order: number, iconId: number, text: string, textCol
 	icon.Name = "Icon"
 	icon.LayoutOrder = 1
 	icon.BackgroundTransparency = 1
-	icon.Size = UDim2.fromOffset(22, 22)
+	icon.Size = UDim2.fromOffset(36, 36)
 	icon.ScaleType = Enum.ScaleType.Fit
 	icon.Active = false
 	icon.ZIndex = 24
@@ -351,103 +402,197 @@ local function makeStatChip(order: number, iconId: number, text: string, textCol
 	label.LayoutOrder = 2
 	label.BackgroundTransparency = 1
 	label.AutomaticSize = Enum.AutomaticSize.X
-	label.Size = UDim2.fromOffset(0, 26)
+	label.Size = UDim2.fromOffset(0, 42)
 	label.Font = Enum.Font.GothamBlack
-	label.TextSize = 18
+	label.TextSize = 32
 	label.TextColor3 = textColor
 	label.Text = text
 	label.AutoLocalize = false
 	label.Active = false
 	label.ZIndex = 24
-	UITheme.applyStroke(label, COLOR.stroke, 1.5, 0)
+	UITheme.applyStroke(label, COLOR.stroke, 2.4, 0)
 	label.Parent = chip
 
 	chip.Parent = statRow
 end
 
-local function resolveHighlightIcon(item: LevelUpFeedbackRules.PopupHighlight): (number, string?, Color3)
+local function formatSkillNodesForLevel(level: number): string
+	local keys = skillNameKeysByUnlockLv[level]
+	if keys == nil or #keys == 0 then
+		return ""
+	end
+	local names: { string } = {}
+	for _, key in ipairs(keys) do
+		local localized = Localization.getText(key, player)
+		if localized ~= "" then
+			table.insert(names, localized)
+		end
+	end
+	return table.concat(names, "  ·  ")
+end
+
+local function resolveHighlightDetails(
+	item: LevelUpFeedbackRules.PopupHighlight
+): (number, string?, Color3, string, string)
 	if item.kind == "SkillUnlock" then
 		local slotNum = tonumber(item.value) or 1
-		if slotNum == 2 then
-			return HudIconUtil.Ids.Skill2, "R", COLOR.gold
-		end
-		return HudIconUtil.Ids.Skill1, "E", COLOR.gold
+		local keyTag = if slotNum == 2 then "R" else "E"
+		local iconId = if slotNum == 2 then HudIconUtil.Ids.Skill2 else HudIconUtil.Ids.Skill1
+		local title = Localization.getText(LocalizationKeys.LevelUp_Milestone_SkillUnlock, player, {
+			slot = slotNum,
+		}) .. " [" .. keyTag .. "]"
+		local unlockLv = if slotNum == 2 then 10 else 5
+		return iconId, keyTag, COLOR.gold, title, formatSkillNodesForLevel(unlockLv)
 	elseif item.kind == "SlotUnlock" then
 		local slotId = tostring(item.value)
 		local iconId = HudIconUtil.EmptySlotBySlot[slotId] or HudIconUtil.Ids.Equipment
-		return iconId, nil, COLOR.emerald
+		local slotNameKey = SLOT_NAME_KEYS[slotId]
+		local slotLabel = if slotNameKey ~= nil then Localization.getText(slotNameKey, player) else slotId
+		local title = Localization.getText(LocalizationKeys.LevelUp_Milestone_SlotUnlock, player, {
+			slot = slotLabel,
+		})
+		return iconId, nil, COLOR.emerald, title, ""
 	elseif item.kind == "HubUnlock" then
-		return HudIconUtil.Ids.Skills, "Lv." .. tostring(item.value), COLOR.gold
+		local lv = tonumber(item.value) or 15
+		local title = Localization.getText(LocalizationKeys.LevelUp_Milestone_HubUnlock, player, {
+			level = lv,
+		})
+		return HudIconUtil.Ids.Skills, "Lv." .. tostring(lv), COLOR.gold, title, formatSkillNodesForLevel(lv)
 	elseif item.kind == "MaxLevel" then
-		return HudIconUtil.Ids.Mastery, "MAX", COLOR.gold
+		local title = Localization.getText(LocalizationKeys.LevelUp_Milestone_MaxLevel, player)
+		return HudIconUtil.Ids.Mastery, "MAX", COLOR.gold, title, ""
 	end
-	return HudIconUtil.Ids.Skills, nil, COLOR.gold
+	return HudIconUtil.Ids.Skills, nil, COLOR.gold, "", ""
 end
 
 local function makeUnlockIconBadge(order: number, item: LevelUpFeedbackRules.PopupHighlight)
-	local iconId, cornerTag, borderColor = resolveHighlightIcon(item)
+	local iconId, cornerTag, borderColor, headline, subline = resolveHighlightDetails(item)
+
+	local row = Instance.new("Frame")
+	row.Name = "UnlockCard_" .. tostring(order)
+	row.LayoutOrder = order
+	row.Size = UDim2.new(1, 0, 0, UNLOCK_CARD_HEIGHT)
+	row.BackgroundColor3 = COLOR.inset
+	row.BorderSizePixel = 0
+	row.Active = false
+	row.ZIndex = 23
+	UITheme.applyCorner(row, 16)
+	UITheme.applyStroke(row, borderColor, 3, 0)
+
 	local badge = Instance.new("Frame")
-	badge.Name = "UnlockBadge_" .. tostring(order)
-	badge.LayoutOrder = order
-	badge.Size = UDim2.fromOffset(66, 66)
-	badge.BackgroundColor3 = COLOR.inset
+	badge.Name = "IconFrame"
+	badge.AnchorPoint = Vector2.new(0, 0.5)
+	badge.Position = UDim2.new(0, 12, 0.5, 0)
+	badge.Size = UDim2.fromOffset(82, 82)
+	badge.BackgroundColor3 = COLOR.card
 	badge.BorderSizePixel = 0
 	badge.Active = false
-	badge.ZIndex = 23
+	badge.ZIndex = 24
 	UITheme.applyCorner(badge, 14)
-	UITheme.applyStroke(badge, borderColor, 3, 0)
+	UITheme.applyStroke(badge, borderColor, 2.5, 0)
+	badge.Parent = row
 
 	local icon = Instance.new("ImageLabel")
 	icon.Name = "Icon"
 	icon.AnchorPoint = Vector2.new(0.5, 0.5)
 	icon.Position = UDim2.fromScale(0.5, 0.5)
-	icon.Size = UDim2.fromOffset(50, 50)
+	icon.Size = UDim2.fromOffset(66, 66)
 	icon.BackgroundTransparency = 1
 	icon.ScaleType = Enum.ScaleType.Fit
 	icon.Active = false
-	icon.ZIndex = 24
+	icon.ZIndex = 25
 	HudIconUtil.applyIcon(icon, iconId)
 	icon.Parent = badge
 
+	local newBadge = Instance.new("Frame")
+	newBadge.Name = "NewBadge"
+	newBadge.AnchorPoint = Vector2.new(0.5, 0)
+	newBadge.Position = UDim2.new(0.5, 0, 0, -12)
+	newBadge.Size = UDim2.fromOffset(62, 24)
+	newBadge.BackgroundColor3 = Color3.fromRGB(220, 38, 38)
+	newBadge.BorderSizePixel = 0
+	newBadge.Active = false
+	newBadge.ZIndex = 27
+	UITheme.applyCorner(newBadge, 8)
+	local newBadgeStroke = UITheme.applyStroke(newBadge, COLOR.stroke, 2, 0)
+	newBadgeStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	newBadge.Parent = badge
+
 	local newTag = Instance.new("TextLabel")
 	newTag.Name = "NewTag"
-	newTag.AnchorPoint = Vector2.new(0.5, 0)
-	newTag.Position = UDim2.new(0.5, 0, 0, -9)
-	newTag.Size = UDim2.fromOffset(44, 18)
-	newTag.BackgroundColor3 = borderColor
+	newTag.Size = UDim2.fromScale(1, 1)
+	newTag.BackgroundTransparency = 1
 	newTag.BorderSizePixel = 0
 	newTag.Font = Enum.Font.GothamBlack
-	newTag.TextColor3 = COLOR.stroke
+	newTag.TextColor3 = COLOR.text
 	newTag.Text = Localization.getText(LocalizationKeys.LevelUp_Badge_New, player)
 	newTag.AutoLocalize = false
 	newTag.Active = false
-	newTag.ZIndex = 26
-	ResponsiveCanvas.fitText(newTag, 12, 9)
-	UITheme.applyCorner(newTag, 6)
-	UITheme.applyStroke(newTag, COLOR.stroke, 1.5, 0)
-	newTag.Parent = badge
+	newTag.ZIndex = 28
+	ResponsiveCanvas.fitText(newTag, 16, 11)
+	local newTextStroke = UITheme.applyStroke(newTag, COLOR.stroke, 1.8, 0)
+	newTextStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	newTag.Parent = newBadge
 
 	if cornerTag ~= nil and cornerTag ~= "" then
 		local keyPill = Instance.new("TextLabel")
 		keyPill.Name = "CornerTag"
 		keyPill.AnchorPoint = Vector2.new(1, 1)
 		keyPill.Position = UDim2.new(1, -3, 1, -3)
-		keyPill.Size = UDim2.fromOffset(if #cornerTag > 2 then 38 else 22, 20)
+		keyPill.Size = UDim2.fromOffset(if #cornerTag > 2 then 48 else 26, 22)
 		keyPill.BackgroundColor3 = COLOR.stroke
-		keyPill.BackgroundTransparency = 0.15
+		keyPill.BackgroundTransparency = 0.12
 		keyPill.BorderSizePixel = 0
 		keyPill.Font = Enum.Font.GothamBlack
 		keyPill.TextColor3 = COLOR.text
 		keyPill.Text = cornerTag
 		keyPill.AutoLocalize = false
 		keyPill.Active = false
-		keyPill.ZIndex = 25
-		ResponsiveCanvas.fitText(keyPill, 13, 9)
+		keyPill.ZIndex = 26
+		ResponsiveCanvas.fitText(keyPill, 15, 10)
 		UITheme.applyCorner(keyPill, 6)
 		keyPill.Parent = badge
 	end
 
-	badge.Parent = iconRow
+	local hasSubline = subline ~= ""
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Name = "Headline"
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Position = UDim2.fromOffset(108, if hasSubline then 12 else 0)
+	titleLabel.Size = UDim2.new(1, -124, 0, if hasSubline then 38 else UNLOCK_CARD_HEIGHT)
+	titleLabel.Font = Enum.Font.GothamBlack
+	titleLabel.TextColor3 = COLOR.text
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.TextYAlignment = Enum.TextYAlignment.Center
+	titleLabel.Text = headline
+	titleLabel.AutoLocalize = false
+	titleLabel.Active = false
+	titleLabel.ZIndex = 25
+	ResponsiveCanvas.fitText(titleLabel, 30, 18)
+	UITheme.applyStroke(titleLabel, COLOR.stroke, 2.2, 0)
+	titleLabel.Parent = row
+
+	if hasSubline then
+		local subLabel = Instance.new("TextLabel")
+		subLabel.Name = "Details"
+		subLabel.BackgroundTransparency = 1
+		subLabel.Position = UDim2.fromOffset(108, 52)
+		subLabel.Size = UDim2.new(1, -124, 0, 44)
+		subLabel.Font = Enum.Font.GothamBold
+		subLabel.TextColor3 = borderColor
+		subLabel.TextXAlignment = Enum.TextXAlignment.Left
+		subLabel.TextYAlignment = Enum.TextYAlignment.Center
+		subLabel.TextWrapped = true
+		subLabel.Text = subline
+		subLabel.AutoLocalize = false
+		subLabel.Active = false
+		subLabel.ZIndex = 25
+		ResponsiveCanvas.fitText(subLabel, 21, 14)
+		UITheme.applyStroke(subLabel, COLOR.stroke, 1.8, 0)
+		subLabel.Parent = row
+	end
+
+	row.Parent = iconRow
 end
 
 local function renderBannerContents(action: LevelUpFeedbackRules.FeedbackAction)
@@ -523,9 +668,9 @@ local function renderBannerContents(action: LevelUpFeedbackRules.FeedbackAction)
 		makeUnlockIconBadge(iconCount, highlight)
 	end
 
-	local cursorY = 60
+	local cursorY = HEADER_TOP + HEADER_RIBBON_HEIGHT + ROW_GAP
 	if statCount > 0 then
-		statRow.Position = UDim2.fromOffset(12, cursorY)
+		statRow.Position = UDim2.fromOffset(14, cursorY)
 		statRow.Visible = true
 		cursorY += STAT_ROW_HEIGHT + ROW_GAP
 	else
@@ -533,14 +678,16 @@ local function renderBannerContents(action: LevelUpFeedbackRules.FeedbackAction)
 	end
 
 	if iconCount > 0 then
-		iconRow.Position = UDim2.fromOffset(12, cursorY)
+		local listHeight = iconCount * UNLOCK_CARD_HEIGHT + math.max(0, iconCount - 1) * UNLOCK_CARD_GAP
+		iconRow.Position = UDim2.fromOffset(18, cursorY)
+		iconRow.Size = UDim2.new(1, -36, 0, listHeight)
 		iconRow.Visible = true
-		cursorY += ICON_ROW_HEIGHT + ROW_GAP
+		cursorY += listHeight + ROW_GAP
 	else
 		iconRow.Visible = false
 	end
 
-	local totalHeight = math.max(HEADER_HEIGHT, cursorY + BOTTOM_PAD - ROW_GAP)
+	local totalHeight = math.max(HEADER_TOP + HEADER_RIBBON_HEIGHT + BOTTOM_PAD, cursorY + BOTTOM_PAD - ROW_GAP)
 	bannerHost.Size = UDim2.fromOffset(BANNER_WIDTH, totalHeight)
 end
 
@@ -655,9 +802,9 @@ local function showBanner(action: LevelUpFeedbackRules.FeedbackAction)
 	sunburst.Visible = not isReducedVfx()
 	bannerHost.Visible = true
 	if not wasActive then
-		bannerHost.Position = UDim2.new(0.5, 0, 0, 44)
-		playTween(bannerHost, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Position = UDim2.new(0.5, 0, 0, 74),
+		bannerHost.Position = BANNER_ENTRY_POS
+		playTween(bannerHost, TweenInfo.new(0.20, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Position = BANNER_TARGET_POS,
 		})
 	end
 

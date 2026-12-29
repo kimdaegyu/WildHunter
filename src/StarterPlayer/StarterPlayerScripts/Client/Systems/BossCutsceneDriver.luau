@@ -1134,7 +1134,16 @@ local function beginShot(
 	return true
 end
 
+type FingerCurlJointKind = "mcp" | "pip" | "dip" | "thumb1" | "thumb2" | "thumb3"
+
+type FingerCurlEntry = {
+	bone: Bone,
+	axis: Vector3,
+	kind: FingerCurlJointKind,
+}
+
 type HandGripRig = {
+	side: BossCutsceneRules.HandSide,
 	anchor: Instance,
 	middle: Bone?,
 	middle2: Bone?,
@@ -1144,9 +1153,37 @@ type HandGripRig = {
 	ring3: Bone?,
 	index: Bone?,
 	index2: Bone?,
+	index3: Bone?,
 	pinky: Bone?,
 	pinky2: Bone?,
+	pinky3: Bone?,
 	thumb: Bone?,
+	thumb1: Bone?,
+	thumb2: Bone?,
+	thumb3: Bone?,
+	gripLocalPos: Vector3?,
+	openPalmLocalPos: Vector3?,
+	barAxisLocal: Vector3?,
+	fingerDirLocal: Vector3?,
+	palmInwardLocal: Vector3?,
+	wristCurlAxisLocal: Vector3?,
+	handLocalBasisInv: CFrame?,
+	fingerCurlAxes: { FingerCurlEntry },
+	fistApplied: boolean,
+	wristApplied: boolean,
+	lastWristTransform: CFrame?,
+	wristDeltaApplied: CFrame?,
+	wristWorldRotOverride: CFrame?,
+	barbellProfile: BossCutsceneRules.BarbellGripProfile,
+}
+
+local activeHandRigs: { [Model]: { left: HandGripRig?, right: HandGripRig? } } = setmetatable({}, { __mode = "k" }) :: any
+
+type ShoulderRig = {
+	model: Model,
+	leftShoulder: Instance?,
+	rightShoulder: Instance?,
+	chest: Instance?,
 }
 
 local gymSync: {
@@ -1154,14 +1191,18 @@ local gymSync: {
 	conn: RBXScriptConnection?,
 	right: HandGripRig?,
 	left: HandGripRig?,
+	shoulders: ShoulderRig?,
 	handsFor: Model?,
+	floorY: number?,
 } =
 	{
 		boss = nil,
 		conn = nil,
 		right = nil,
 		left = nil,
+		shoulders = nil,
 		handsFor = nil,
+		floorY = nil,
 	}
 
 local function findFingerBone(hand: Instance, token: string): Bone?
@@ -1190,7 +1231,260 @@ local function findFingerChain(hand: Instance, token: string): (Bone?, Bone?, Bo
 	return b1, b2, b3
 end
 
-local function resolveGymHand(model: Model, side: string): HandGripRig?
+local function boneRestPos(bone: Bone?): Vector3?
+	if bone ~= nil and bone.Parent ~= nil then
+		return bone.WorldPosition
+	end
+	return nil
+end
+
+local function averageRestPos(a: Bone?, b: Bone?): Vector3?
+	local posA = boneRestPos(a)
+	local posB = boneRestPos(b)
+	if posA ~= nil and posB ~= nil then
+		return (posA + posB) * 0.5
+	end
+	return posA or posB
+end
+
+local function toRuleVec3(v: Vector3): BossCutsceneRules.Vec3
+	return { x = v.X, y = v.Y, z = v.Z }
+end
+
+local function fromRuleVec3(v: BossCutsceneRules.Vec3): Vector3
+	return Vector3.new(v.x, v.y, v.z)
+end
+
+local function calibrateHandGripRig(rig: HandGripRig)
+	local anchor = rig.anchor
+	if not anchor:IsA("Bone") then
+		return
+	end
+	local wristPos = anchor.WorldPosition
+	local knucklePos = averageRestPos(rig.middle, rig.ring) or averageRestPos(rig.index, rig.pinky)
+	if knucklePos == nil then
+		return
+	end
+	local fingerVec = knucklePos - wristPos
+	if fingerVec.Magnitude <= 0.02 then
+		return
+	end
+
+	local indexRest = boneRestPos(rig.index) or boneRestPos(rig.middle)
+	local pinkyRest = boneRestPos(rig.pinky) or boneRestPos(rig.ring)
+	local acrossVec = if indexRest ~= nil and pinkyRest ~= nil then indexRest - pinkyRest else Vector3.zero
+	if acrossVec.Magnitude <= 0.02 then
+		return
+	end
+
+	local frame = BossCutsceneRules.computeHandPalmFrame(rig.side, toRuleVec3(fingerVec), toRuleVec3(acrossVec))
+	if frame == nil then
+		return
+	end
+	local fingerDirWorld = fromRuleVec3(frame.fingerDir)
+	local acrossWorld = fromRuleVec3(frame.acrossDir)
+	local palmInwardWorld = fromRuleVec3(frame.palmInward)
+	local curlAxisWorld = fromRuleVec3(frame.curlAxis)
+
+	local function addCurlBone(bone: Bone?, worldAxis: Vector3, kind: FingerCurlJointKind)
+		if bone == nil or bone.Parent == nil then
+			return
+		end
+		local localAxis = bone.WorldCFrame:VectorToObjectSpace(worldAxis)
+		if localAxis.Magnitude > 1e-5 then
+			table.insert(rig.fingerCurlAxes, {
+				bone = bone,
+				axis = localAxis.Unit,
+				kind = kind,
+			})
+		end
+	end
+
+	addCurlBone(rig.index, curlAxisWorld, "mcp")
+	addCurlBone(rig.index2, curlAxisWorld, "pip")
+	addCurlBone(rig.index3, curlAxisWorld, "dip")
+	addCurlBone(rig.middle, curlAxisWorld, "mcp")
+	addCurlBone(rig.middle2, curlAxisWorld, "pip")
+	addCurlBone(rig.middle3, curlAxisWorld, "dip")
+	addCurlBone(rig.ring, curlAxisWorld, "mcp")
+	addCurlBone(rig.ring2, curlAxisWorld, "pip")
+	addCurlBone(rig.ring3, curlAxisWorld, "dip")
+	addCurlBone(rig.pinky, curlAxisWorld, "mcp")
+	addCurlBone(rig.pinky2, curlAxisWorld, "pip")
+	addCurlBone(rig.pinky3, curlAxisWorld, "dip")
+
+	local thumbAxisWorld = curlAxisWorld
+	local thumb1Pos = boneRestPos(rig.thumb1)
+	local thumbTipPos = boneRestPos(rig.thumb2) or boneRestPos(rig.thumb3)
+	if thumb1Pos ~= nil and thumbTipPos ~= nil then
+		local thumbDir = thumbTipPos - thumb1Pos
+		if thumbDir.Magnitude > 0.02 then
+			local thumbTarget = palmInwardWorld * 0.72 - acrossWorld * 0.68
+			if thumbTarget.Magnitude > 0.02 then
+				local thumbCross = thumbDir.Unit:Cross(thumbTarget.Unit)
+				if thumbCross.Magnitude > 0.05 then
+					thumbAxisWorld = thumbCross.Unit
+				end
+			end
+		end
+	end
+	addCurlBone(rig.thumb1, thumbAxisWorld, "thumb1")
+	addCurlBone(rig.thumb2, thumbAxisWorld, "thumb2")
+	addCurlBone(rig.thumb3, thumbAxisWorld, "thumb3")
+
+	local pipPos = averageRestPos(rig.middle2, rig.ring2) or averageRestPos(rig.index2, rig.pinky2)
+	local segLen = if pipPos ~= nil then (pipPos - knucklePos).Magnitude else fingerVec.Magnitude * 0.45
+	local gripOffsetWorld =
+		BossCutsceneRules.computeFistGripOffset(toRuleVec3(fingerVec), frame.fingerDir, frame.palmInward, segLen)
+	local openPalmOffsetWorld =
+		BossCutsceneRules.computeOpenPalmBarOffset(toRuleVec3(fingerVec), frame.palmInward, segLen, rig.barbellProfile)
+	local restAnchorCf = anchor.WorldCFrame
+	rig.gripLocalPos = restAnchorCf:PointToObjectSpace(wristPos + fromRuleVec3(gripOffsetWorld))
+	local seatAttachment = anchor:FindFirstChild("BarbellPalmSeat")
+	if seatAttachment ~= nil and seatAttachment:IsA("Attachment") then
+		rig.openPalmLocalPos = seatAttachment.CFrame.Position
+	else
+		rig.openPalmLocalPos = restAnchorCf:PointToObjectSpace(wristPos + fromRuleVec3(openPalmOffsetWorld))
+	end
+	local barLocal = restAnchorCf:VectorToObjectSpace(acrossWorld)
+	local fingerLocal = restAnchorCf:VectorToObjectSpace(fingerDirWorld)
+	local palmLocal = restAnchorCf:VectorToObjectSpace(palmInwardWorld)
+	local wristCurlLocal = restAnchorCf:VectorToObjectSpace(curlAxisWorld)
+	if barLocal.Magnitude > 1e-5 then
+		rig.barAxisLocal = barLocal.Unit
+	end
+	if fingerLocal.Magnitude > 1e-5 then
+		rig.fingerDirLocal = fingerLocal.Unit
+	end
+	if palmLocal.Magnitude > 1e-5 then
+		rig.palmInwardLocal = palmLocal.Unit
+	end
+	if wristCurlLocal.Magnitude > 1e-5 then
+		rig.wristCurlAxisLocal = wristCurlLocal.Unit
+	end
+	if rig.fingerDirLocal ~= nil and rig.palmInwardLocal ~= nil and rig.wristCurlAxisLocal ~= nil then
+		rig.handLocalBasisInv =
+			CFrame.fromMatrix(Vector3.zero, rig.fingerDirLocal, rig.palmInwardLocal, rig.wristCurlAxisLocal):Inverse()
+	end
+end
+
+local function cframesNearlyEqual(a: CFrame, b: CFrame): boolean
+	if (a.Position - b.Position).Magnitude > 1e-4 then
+		return false
+	end
+	return a.RightVector:Dot(b.RightVector) > 0.9999
+		and a.UpVector:Dot(b.UpVector) > 0.9999
+		and a.LookVector:Dot(b.LookVector) > 0.9999
+end
+
+local function applyFistGrip(
+	rig: HandGripRig?,
+	propType: BossCutsceneRules.BossPropType,
+	overheadTargets: BossCutsceneRules.OverheadPalmTargets?
+)
+	if rig == nil then
+		return
+	end
+	local spec = BossCutsceneRules.computeFistCurlAngles(propType)
+	for _, entry in rig.fingerCurlAxes do
+		if entry.bone.Parent ~= nil then
+			local angle = 0
+			if entry.kind == "mcp" then
+				angle = spec.mcpRad
+			elseif entry.kind == "pip" then
+				angle = spec.pipRad
+			elseif entry.kind == "dip" then
+				angle = spec.dipRad
+			elseif entry.kind == "thumb1" then
+				angle = spec.thumb1Rad
+			elseif entry.kind == "thumb2" then
+				angle = spec.thumb2Rad
+			elseif entry.kind == "thumb3" then
+				angle = spec.thumb3Rad
+			end
+			entry.bone.Transform = CFrame.fromAxisAngle(entry.axis, angle)
+		end
+	end
+	rig.fistApplied = #rig.fingerCurlAxes > 0
+
+	if propType == "Barbell" and overheadTargets ~= nil and rig.anchor:IsA("Bone") and rig.handLocalBasisInv ~= nil then
+		local wristBone = rig.anchor :: Bone
+		local targetBasis = CFrame.fromMatrix(
+			Vector3.zero,
+			fromRuleVec3(overheadTargets.fingerDir),
+			fromRuleVec3(overheadTargets.palmInward),
+			fromRuleVec3(overheadTargets.curlAxis)
+		)
+		local targetWorldRot = targetBasis * rig.handLocalBasisInv
+		local curTransform = wristBone.Transform
+		if rig.lastWristTransform == nil or not cframesNearlyEqual(curTransform, rig.lastWristTransform) then
+			local liveRot = wristBone.TransformedWorldCFrame.Rotation
+			local deltaLocal = liveRot:Inverse() * targetWorldRot
+			local nextTransform = curTransform * deltaLocal
+			wristBone.Transform = nextTransform
+			rig.lastWristTransform = nextTransform
+		end
+		rig.wristWorldRotOverride = targetWorldRot
+		rig.wristDeltaApplied = nil
+		rig.wristApplied = true
+	elseif math.abs(spec.wristPitchRad) > 1e-4 and rig.anchor:IsA("Bone") and rig.wristCurlAxisLocal ~= nil then
+		local wristBone = rig.anchor :: Bone
+		local wristDelta = CFrame.fromAxisAngle(rig.wristCurlAxisLocal, spec.wristPitchRad)
+		local curTransform = wristBone.Transform
+		if rig.lastWristTransform == nil or not cframesNearlyEqual(curTransform, rig.lastWristTransform) then
+			local nextTransform = curTransform * wristDelta
+			wristBone.Transform = nextTransform
+			rig.lastWristTransform = nextTransform
+		end
+		rig.wristDeltaApplied = wristDelta
+		rig.wristWorldRotOverride = nil
+		rig.wristApplied = true
+	else
+		rig.wristDeltaApplied = nil
+		rig.wristWorldRotOverride = nil
+		rig.lastWristTransform = nil
+	end
+end
+
+local function releaseFistGrip(rig: HandGripRig?)
+	if rig == nil or (not rig.fistApplied and not rig.wristApplied) then
+		return
+	end
+	for _, entry in rig.fingerCurlAxes do
+		if entry.bone.Parent ~= nil then
+			entry.bone.Transform = CFrame.identity
+		end
+	end
+	if rig.wristApplied and rig.anchor:IsA("Bone") and rig.anchor.Parent ~= nil then
+		(rig.anchor :: Bone).Transform = CFrame.identity
+	end
+	rig.fistApplied = false
+	rig.wristApplied = false
+	rig.lastWristTransform = nil
+	rig.wristDeltaApplied = nil
+	rig.wristWorldRotOverride = nil
+end
+
+local function resolveModelBarbellProfile(model: Model): BossCutsceneRules.BarbellGripProfile
+	local prefabAttr = model:GetAttribute("PrefabName")
+	local rawKey = if type(prefabAttr) == "string" and prefabAttr ~= "" then prefabAttr else model.Name
+	local profile = BossCutsceneRules.resolveBarbellGripProfile(rawKey)
+	local knuckleAttr = model:GetAttribute("BarbellKnuckleRatio")
+	if type(knuckleAttr) == "number" and knuckleAttr == knuckleAttr and math.abs(knuckleAttr) ~= math.huge then
+		profile.knuckleRatio = math.clamp(knuckleAttr, 0.1, 1.2)
+	end
+	local liftAttr = model:GetAttribute("BarbellLiftMult")
+	if type(liftAttr) == "number" and liftAttr == liftAttr and math.abs(liftAttr) ~= math.huge then
+		profile.liftMult = math.clamp(liftAttr, 0.2, 4.0)
+	end
+	local tiltAttr = model:GetAttribute("BarbellWristTiltDeg")
+	if type(tiltAttr) == "number" and tiltAttr == tiltAttr and math.abs(tiltAttr) ~= math.huge then
+		profile.wristTiltDeg = math.clamp(tiltAttr, -25, 45)
+	end
+	return profile
+end
+
+local function resolveGymHand(model: Model, side: BossCutsceneRules.HandSide): HandGripRig?
 	local anchor: Instance? = nil
 	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
 	if rigDesc ~= nil then
@@ -1223,10 +1517,11 @@ local function resolveGymHand(model: Model, side: string): HandGripRig?
 	end
 	local middle, middle2, middle3 = findFingerChain(anchor, "middle")
 	local ring, ring2, ring3 = findFingerChain(anchor, "ring")
-	local index, index2 = findFingerChain(anchor, "index")
-	local pinky, pinky2 = findFingerChain(anchor, "pinky")
+	local index, index2, index3 = findFingerChain(anchor, "index")
+	local pinky, pinky2, pinky3 = findFingerChain(anchor, "pinky")
 	local thumb1, thumb2, thumb3 = findFingerChain(anchor, "thumb")
-	return {
+	local rig: HandGripRig = {
+		side = side,
 		anchor = anchor,
 		middle = middle,
 		middle2 = middle2,
@@ -1236,10 +1531,41 @@ local function resolveGymHand(model: Model, side: string): HandGripRig?
 		ring3 = ring3,
 		index = index,
 		index2 = index2,
+		index3 = index3,
 		pinky = pinky,
 		pinky2 = pinky2,
+		pinky3 = pinky3,
 		thumb = thumb3 or thumb2 or thumb1,
+		thumb1 = thumb1,
+		thumb2 = thumb2,
+		thumb3 = thumb3,
+		gripLocalPos = nil,
+		openPalmLocalPos = nil,
+		barAxisLocal = nil,
+		fingerDirLocal = nil,
+		palmInwardLocal = nil,
+		wristCurlAxisLocal = nil,
+		handLocalBasisInv = nil,
+		fingerCurlAxes = {},
+		fistApplied = false,
+		wristApplied = false,
+		lastWristTransform = nil,
+		wristDeltaApplied = nil,
+		wristWorldRotOverride = nil,
+		barbellProfile = resolveModelBarbellProfile(model),
 	}
+	calibrateHandGripRig(rig)
+	local cached = activeHandRigs[model]
+	if cached == nil then
+		cached = { left = nil, right = nil }
+		activeHandRigs[model] = cached
+	end
+	if side == "Left" then
+		cached.left = rig
+	else
+		cached.right = rig
+	end
+	return rig
 end
 
 local function boneLivePos(bone: Bone?): Vector3?
@@ -1258,10 +1584,34 @@ local function averageLivePos(a: Bone?, b: Bone?): Vector3?
 	return posA or posB
 end
 
-local function handWorldCFrame(rig: HandGripRig): CFrame?
+local function handWorldCFrame(rig: HandGripRig, useOpenPalm: boolean?): CFrame?
 	local anchor = rig.anchor
 	if anchor:IsA("Bone") then
 		local baseCf = anchor.TransformedWorldCFrame
+		-- Only Barbell open-palm support uses the calibrated wrist-override seat;
+		-- Dumbbell / Kettlebell keep the original live finger-cradle calculation.
+		if useOpenPalm == true and rig.openPalmLocalPos ~= nil then
+			local effectiveCf = if rig.wristWorldRotOverride ~= nil
+				then CFrame.new(baseCf.Position) * rig.wristWorldRotOverride
+				elseif rig.wristDeltaApplied ~= nil then baseCf * rig.wristDeltaApplied
+				else baseCf
+			local palmCenter = effectiveCf:PointToWorldSpace(rig.openPalmLocalPos)
+			if rig.barAxisLocal ~= nil and rig.fingerDirLocal ~= nil then
+				local barAxis = effectiveCf:VectorToWorldSpace(rig.barAxisLocal)
+				local fwd = effectiveCf:VectorToWorldSpace(rig.fingerDirLocal)
+				if barAxis.Magnitude > 1e-5 and fwd.Magnitude > 1e-5 then
+					local barUnit = barAxis.Unit
+					local fwdUnit = fwd.Unit
+					local upRaw = barUnit:Cross(fwdUnit)
+					if upRaw.Magnitude > 0.05 then
+						local up = upRaw.Unit
+						local orthoFwd = up:Cross(barUnit).Unit
+						return CFrame.fromMatrix(palmCenter, barUnit, up, -orthoFwd)
+					end
+				end
+			end
+			return CFrame.new(palmCenter) * effectiveCf.Rotation
+		end
 		local knucklePos = averageLivePos(rig.middle, rig.ring)
 		if knucklePos ~= nil then
 			local wristPos = baseCf.Position
@@ -1291,10 +1641,11 @@ local function handWorldCFrame(rig: HandGripRig): CFrame?
 					if palmInward ~= nil and thumbPos ~= nil and (thumbPos - pipPos):Dot(palmInward) < 0 then
 						palmInward = -palmInward
 					end
+					local gripBase = knucklePos:Lerp(dipPos, 0.35)
 					if palmInward ~= nil then
-						palmCenter = chordMid + palmInward * (segLen * 0.25)
+						palmCenter = gripBase + palmInward * (segLen * 0.45)
 					else
-						palmCenter = chordMid
+						palmCenter = gripBase
 					end
 				elseif pipPos ~= nil then
 					palmCenter = knucklePos:Lerp(pipPos, 0.55)
@@ -1334,8 +1685,10 @@ end
 
 local function pivotDumbbellToHand(prop: Model, rig: HandGripRig)
 	if prop.Parent == nil or prop:GetAttribute("GymPropVisible") == false then
+		releaseFistGrip(rig)
 		return
 	end
+	releaseFistGrip(rig)
 	local palmCf = handWorldCFrame(rig)
 	if palmCf == nil then
 		return
@@ -1378,50 +1731,343 @@ local function resolvePropGripOffset(prop: Model, preferredAttachment: string): 
 	return CFrame.identity
 end
 
-local function pivotBarbellToHands(prop: Model, leftRig: HandGripRig?, rightRig: HandGripRig?)
-	if prop.Parent == nil or prop:GetAttribute("GymPropVisible") == false then
+local BARBELL_FLOOR_MARGIN_STUDS = 0.02
+
+local function isFiniteNumber(value: any): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function computeModelLowestWorldY(prop: Model): number?
+	local lowestY: number? = nil
+	for _, descendant in prop:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			local cf = descendant.CFrame
+			local half = descendant.Size * 0.5
+			local extentY = math.abs(cf.RightVector.Y) * half.X
+				+ math.abs(cf.UpVector.Y) * half.Y
+				+ math.abs(cf.LookVector.Y) * half.Z
+			local partMinY = cf.Position.Y - extentY
+			if lowestY == nil or partMinY < lowestY then
+				lowestY = partMinY
+			end
+		end
+	end
+	return lowestY
+end
+
+local function resolveModelFloorY(model: Model): number?
+	local floorAttr = model:GetAttribute("FloorY")
+	if isFiniteNumber(floorAttr) then
+		return floorAttr :: number
+	end
+	local groundAttr = model:GetAttribute("GroundY")
+	if isFiniteNumber(groundAttr) then
+		return groundAttr :: number
+	end
+	local pivotPos = model:GetPivot().Position
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.FilterDescendantsInstances = { model }
+	rayParams.IgnoreWater = true
+	local hit = Workspace:Raycast(pivotPos + Vector3.new(0, 4, 0), Vector3.new(0, -32, 0), rayParams)
+	if hit ~= nil then
+		return hit.Position.Y
+	end
+	local ok, bboxCf, bboxSize = pcall(function()
+		return model:GetBoundingBox()
+	end)
+	if ok and typeof(bboxCf) == "CFrame" and typeof(bboxSize) == "Vector3" then
+		return bboxCf.Position.Y - bboxSize.Y * 0.5
+	end
+	return nil
+end
+
+function BossCutsceneDriver.seatPropOnFloor(prop: Model, floorY: number?, marginStuds: number?)
+	if prop.Parent == nil or not isFiniteNumber(floorY) then
 		return
 	end
-	local lCf = if leftRig ~= nil then handWorldCFrame(leftRig) else nil
-	local rCf = if rightRig ~= nil then handWorldCFrame(rightRig) else nil
+	local lowestY = computeModelLowestWorldY(prop)
+	if lowestY == nil then
+		return
+	end
+	local currentPivot = prop:GetPivot()
+	local targetY = BossCutsceneRules.computePropGroundRestY(
+		currentPivot.Position.Y,
+		lowestY,
+		floorY :: number,
+		marginStuds or BARBELL_FLOOR_MARGIN_STUDS
+	)
+	local deltaY = targetY - currentPivot.Position.Y
+	if math.abs(deltaY) > 1e-4 then
+		prop:PivotTo(currentPivot + Vector3.new(0, deltaY, 0))
+	end
+end
+
+local BARBELL_INNER_SPAN_RATIO = 0.72
+local BARBELL_SCALE_EPSILON = 0.03
+
+local function measureBarbellTotalLength(prop: Model): number?
+	local currentScale = prop:GetScale()
+	if not isFiniteNumber(currentScale) or currentScale <= 1e-4 then
+		return nil
+	end
+	local cachedBaseLen = prop:GetAttribute("GymBarbellBaseLen")
+	if isFiniteNumber(cachedBaseLen) and (cachedBaseLen :: number) > 0.1 then
+		return (cachedBaseLen :: number) * currentScale
+	end
+	local ok, _, bboxSize = pcall(function()
+		return prop:GetBoundingBox()
+	end)
+	if not ok or typeof(bboxSize) ~= "Vector3" then
+		return nil
+	end
+	local longestAxis = math.max(bboxSize.X, bboxSize.Y, bboxSize.Z)
+	if not isFiniteNumber(longestAxis) or longestAxis <= 0.1 then
+		return nil
+	end
+	prop:SetAttribute("GymBarbellBaseLen", longestAxis / currentScale)
+	return longestAxis
+end
+
+local function ensureBarbellFitsHandSpan(prop: Model, handSpan: number)
+	if not isFiniteNumber(handSpan) or handSpan <= 0.25 then
+		return
+	end
+	local totalLen = measureBarbellTotalLength(prop)
+	if totalLen == nil then
+		return
+	end
+	local innerSpan = totalLen * BARBELL_INNER_SPAN_RATIO
+	local currentScale = prop:GetScale()
+	local maxLenAttr = prop:GetAttribute("GymBarbellMaxLength")
+	local maxTotalLength = if isFiniteNumber(maxLenAttr) and (maxLenAttr :: number) > 1
+		then maxLenAttr :: number
+		else nil
+	local targetScale = BossCutsceneRules.computeBarbellFitScale(
+		currentScale,
+		innerSpan,
+		handSpan,
+		currentScale,
+		2.8,
+		totalLen,
+		maxTotalLength
+	)
+	if math.abs(targetScale - currentScale) > BARBELL_SCALE_EPSILON then
+		pcall(function()
+			prop:ScaleTo(targetScale)
+		end)
+	end
+end
+
+local function anchorWorldPos(rig: HandGripRig?): Vector3?
+	if rig == nil or rig.anchor.Parent == nil then
+		return nil
+	end
+	local anchor = rig.anchor
+	if anchor:IsA("Bone") then
+		return anchor.TransformedWorldCFrame.Position
+	elseif anchor:IsA("BasePart") then
+		return anchor.Position
+	elseif anchor:IsA("Attachment") then
+		return anchor.WorldPosition
+	end
+	return nil
+end
+
+local function pivotBarbellToHands(prop: Model, leftRig: HandGripRig?, rightRig: HandGripRig?, floorY: number?)
+	if prop.Parent == nil or prop:GetAttribute("GymPropVisible") == false then
+		releaseFistGrip(leftRig)
+		releaseFistGrip(rightRig)
+		return
+	end
+	local leftWristPos = anchorWorldPos(leftRig)
+	local rightWristPos = anchorWorldPos(rightRig)
+	local overheadTargets: BossCutsceneRules.OverheadPalmTargets? = nil
+	if leftWristPos ~= nil and rightWristPos ~= nil then
+		local wristAxis =
+			BossCutsceneRules.computeLevelBarbellAxis(toRuleVec3(leftWristPos), toRuleVec3(rightWristPos), nil)
+		local tiltDeg = if leftRig ~= nil
+			then leftRig.barbellProfile.wristTiltDeg
+			elseif rightRig ~= nil then rightRig.barbellProfile.wristTiltDeg
+			else 8
+		overheadTargets = BossCutsceneRules.computeOverheadPalmTargets(wristAxis, tiltDeg)
+	end
+	applyFistGrip(leftRig, "Barbell", overheadTargets)
+	applyFistGrip(rightRig, "Barbell", overheadTargets)
+	local lCf = if leftRig ~= nil then handWorldCFrame(leftRig, true) else nil
+	local rCf = if rightRig ~= nil then handWorldCFrame(rightRig, true) else nil
+	if lCf ~= nil and rCf ~= nil then
+		local horizSpan = Vector3.new(rCf.Position.X - lCf.Position.X, 0, rCf.Position.Z - lCf.Position.Z).Magnitude
+		ensureBarbellFitsHandSpan(prop, horizSpan)
+	end
 	local gripOffset = resolvePropGripOffset(prop, "BarbellGripCenter")
+	local placed = false
 	if lCf ~= nil and rCf ~= nil then
 		local mid = (lCf.Position + rCf.Position) * 0.5
-		local span = rCf.Position - lCf.Position
-		local axis = if span.Magnitude > 0.05 then span.Unit else rCf.RightVector
-		local avgUp = lCf.UpVector + rCf.UpVector
-		local upRef = if avgUp.Magnitude > 0.05 then avgUp.Unit else Vector3.yAxis
+		local axis = fromRuleVec3(
+			BossCutsceneRules.computeLevelBarbellAxis(
+				toRuleVec3(lCf.Position),
+				toRuleVec3(rCf.Position),
+				toRuleVec3(rCf.RightVector)
+			)
+		)
+		local upRef = Vector3.yAxis
 		local fwd = axis:Cross(upRef)
 		if fwd.Magnitude < 0.05 then
 			fwd = Vector3.zAxis
 		else
 			fwd = fwd.Unit
 		end
-		local orthoUp = fwd:Cross(axis).Unit
-		local targetCf = CFrame.fromMatrix(mid, axis, orthoUp, -fwd)
+		local targetCf = CFrame.fromMatrix(mid, axis, upRef, -fwd)
 		prop:PivotTo(targetCf * gripOffset:Inverse())
+		placed = true
 	elseif rCf ~= nil then
 		prop:PivotTo(rCf * gripOffset:Inverse())
+		placed = true
 	elseif lCf ~= nil then
 		prop:PivotTo(lCf * gripOffset:Inverse())
+		placed = true
+	end
+	if placed and isFiniteNumber(floorY) then
+		local lowestY = computeModelLowestWorldY(prop)
+		if lowestY ~= nil then
+			local lift = BossCutsceneRules.computeFloorClampLift(lowestY, floorY :: number, BARBELL_FLOOR_MARGIN_STUDS)
+			if lift > 0 then
+				prop:PivotTo(prop:GetPivot() + Vector3.new(0, lift, 0))
+			end
+		end
 	end
 end
 
-local function pivotKettlebellToHands(prop: Model, leftRig: HandGripRig?, rightRig: HandGripRig?)
+local function instanceLiveWorldPos(inst: Instance?): Vector3?
+	if inst == nil or inst.Parent == nil then
+		return nil
+	end
+	if inst:IsA("Bone") then
+		return inst.TransformedWorldCFrame.Position
+	elseif inst:IsA("BasePart") then
+		return inst.Position
+	elseif inst:IsA("Attachment") then
+		return inst.WorldPosition
+	end
+	return nil
+end
+
+local function resolveKettlebellShoulders(model: Model): ShoulderRig
+	local leftShoulder: Instance? = nil
+	local rightShoulder: Instance? = nil
+	local chest: Instance? = nil
+	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
+	if rigDesc ~= nil then
+		local function pick(field: string): Instance?
+			local ok, inst = pcall(function()
+				return (rigDesc :: any)[field]
+			end)
+			if ok and typeof(inst) == "Instance" and (inst:IsA("Bone") or inst:IsA("BasePart")) then
+				return inst
+			end
+			return nil
+		end
+		leftShoulder = pick("LeftShoulder")
+		rightShoulder = pick("RightShoulder")
+		chest = pick("Chest")
+	end
+	if leftShoulder == nil or rightShoulder == nil then
+		for _, d in model:GetDescendants() do
+			if d:IsA("Bone") then
+				local lower = string.lower(d.Name)
+				if leftShoulder == nil and string.find(lower, "leftarm", 1, true) ~= nil then
+					leftShoulder = d
+				elseif rightShoulder == nil and string.find(lower, "rightarm", 1, true) ~= nil then
+					rightShoulder = d
+				elseif chest == nil and string.find(lower, "spine2", 1, true) ~= nil then
+					chest = d
+				end
+			end
+		end
+	end
+	return {
+		model = model,
+		leftShoulder = leftShoulder,
+		rightShoulder = rightShoulder,
+		chest = chest,
+	}
+end
+
+local function pivotKettlebellToHands(
+	prop: Model,
+	leftRig: HandGripRig?,
+	rightRig: HandGripRig?,
+	floorY: number?,
+	shoulders: ShoulderRig?
+)
 	if prop.Parent == nil or prop:GetAttribute("GymPropVisible") == false then
+		releaseFistGrip(leftRig)
+		releaseFistGrip(rightRig)
 		return
 	end
+	releaseFistGrip(leftRig)
+	releaseFistGrip(rightRig)
 	local lCf = if leftRig ~= nil then handWorldCFrame(leftRig) else nil
 	local rCf = if rightRig ~= nil then handWorldCFrame(rightRig) else nil
 	local gripOffset = resolvePropGripOffset(prop, "KettlebellGrip")
+	local handMid: Vector3? = nil
 	if lCf ~= nil and rCf ~= nil then
-		local mid = (lCf.Position + rCf.Position) * 0.5
-		local avgRot = lCf.Rotation:Lerp(rCf.Rotation, 0.5)
-		prop:PivotTo(CFrame.new(mid) * avgRot * gripOffset:Inverse())
+		handMid = (lCf.Position + rCf.Position) * 0.5
 	elseif rCf ~= nil then
-		prop:PivotTo(rCf * gripOffset:Inverse())
+		handMid = rCf.Position
 	elseif lCf ~= nil then
-		prop:PivotTo(lCf * gripOffset:Inverse())
+		handMid = lCf.Position
+	end
+	if handMid == nil then
+		return
+	end
+
+	local shoulderMid: Vector3? = nil
+	local fallbackRight: Vector3? = nil
+	if shoulders ~= nil then
+		local lSh = instanceLiveWorldPos(shoulders.leftShoulder)
+		local rSh = instanceLiveWorldPos(shoulders.rightShoulder)
+		if lSh ~= nil and rSh ~= nil then
+			shoulderMid = (lSh + rSh) * 0.5
+			fallbackRight = rSh - lSh
+		else
+			shoulderMid = instanceLiveWorldPos(shoulders.chest)
+		end
+		if shoulders.model.Parent ~= nil then
+			local piv = shoulders.model:GetPivot()
+			if fallbackRight == nil or fallbackRight.Magnitude < 0.05 then
+				fallbackRight = piv.RightVector
+			end
+			if shoulderMid == nil then
+				shoulderMid = piv.Position + Vector3.new(0, 4, 0)
+			end
+		end
+	end
+
+	local frame = BossCutsceneRules.computeKettlebellSwingFrame(
+		if lCf ~= nil then toRuleVec3(lCf.Position) else nil,
+		if rCf ~= nil then toRuleVec3(rCf.Position) else nil,
+		toRuleVec3(handMid),
+		if shoulderMid ~= nil then toRuleVec3(shoulderMid) else nil,
+		if fallbackRight ~= nil then toRuleVec3(fallbackRight) else nil
+	)
+	local targetCf = CFrame.fromMatrix(
+		handMid,
+		fromRuleVec3(frame.rightAxis),
+		fromRuleVec3(frame.upAxis),
+		fromRuleVec3(frame.backAxis)
+	)
+	prop:PivotTo(targetCf * gripOffset:Inverse())
+
+	if isFiniteNumber(floorY) then
+		local lowestY = computeModelLowestWorldY(prop)
+		if lowestY ~= nil then
+			local lift = BossCutsceneRules.computeFloorClampLift(lowestY, floorY :: number, BARBELL_FLOOR_MARGIN_STUDS)
+			if lift > 0 then
+				prop:PivotTo(prop:GetPivot() + Vector3.new(0, lift, 0))
+			end
+		end
 	end
 end
 
@@ -1437,25 +2083,40 @@ function BossCutsceneDriver.bindPenWeights(model: Model, left: Model, right: Mod
 	end
 end
 
-function BossCutsceneDriver.bindBarbell(model: Model, barbell: Model): (() -> ())?
+function BossCutsceneDriver.bindBarbell(model: Model, barbell: Model, floorY: number?): (() -> ())?
 	local l = resolveGymHand(model, "Left")
 	local r = resolveGymHand(model, "Right")
 	if not l and not r then
 		return nil
 	end
+	local resolvedFloorY = if isFiniteNumber(floorY) then floorY else resolveModelFloorY(model)
 	return function()
-		pivotBarbellToHands(barbell, l, r)
+		pivotBarbellToHands(barbell, l, r, resolvedFloorY)
 	end
 end
 
-function BossCutsceneDriver.bindKettlebell(model: Model, kettlebell: Model): (() -> ())?
+function BossCutsceneDriver.bindKettlebell(model: Model, kettlebell: Model, floorY: number?): (() -> ())?
 	local l = resolveGymHand(model, "Left")
 	local r = resolveGymHand(model, "Right")
 	if not l and not r then
 		return nil
 	end
+	local resolvedFloorY = if isFiniteNumber(floorY) then floorY else resolveModelFloorY(model)
+	local shoulders = resolveKettlebellShoulders(model)
 	return function()
-		pivotKettlebellToHands(kettlebell, l, r)
+		pivotKettlebellToHands(kettlebell, l, r, resolvedFloorY, shoulders)
+	end
+end
+
+function BossCutsceneDriver.releaseHandGrip(model: Model?)
+	if model == nil then
+		return
+	end
+	local cached = activeHandRigs[model]
+	if cached ~= nil then
+		releaseFistGrip(cached.left)
+		releaseFistGrip(cached.right)
+		activeHandRigs[model] = nil
 	end
 end
 
@@ -1482,6 +2143,10 @@ function BossCutsceneDriver.syncBossGymProps(bossModel: Model?)
 		end
 	end
 	if rightProp == nil and leftProp == nil and barbellProp == nil and kettlebellProp == nil then
+		if gymSync.handsFor == bossModel then
+			releaseFistGrip(gymSync.left)
+			releaseFistGrip(gymSync.right)
+		end
 		return
 	end
 	local rightCached = gymSync.right
@@ -1490,6 +2155,8 @@ function BossCutsceneDriver.syncBossGymProps(bossModel: Model?)
 		gymSync.handsFor = bossModel
 		gymSync.right = resolveGymHand(bossModel, "Right")
 		gymSync.left = resolveGymHand(bossModel, "Left")
+		gymSync.shoulders = resolveKettlebellShoulders(bossModel)
+		gymSync.floorY = resolveModelFloorY(bossModel)
 	elseif leftCached == nil or leftCached.anchor.Parent == nil then
 		gymSync.left = resolveGymHand(bossModel, "Left")
 	end
@@ -1502,10 +2169,10 @@ function BossCutsceneDriver.syncBossGymProps(bossModel: Model?)
 		pivotDumbbellToHand(leftProp, leftRig)
 	end
 	if barbellProp ~= nil then
-		pivotBarbellToHands(barbellProp, leftRig, rightRig)
+		pivotBarbellToHands(barbellProp, leftRig, rightRig, gymSync.floorY)
 	end
 	if kettlebellProp ~= nil then
-		pivotKettlebellToHands(kettlebellProp, leftRig, rightRig)
+		pivotKettlebellToHands(kettlebellProp, leftRig, rightRig, gymSync.floorY, gymSync.shoulders)
 	end
 end
 
@@ -1530,10 +2197,17 @@ function BossCutsceneDriver.setTrackedBoss(bossModel: Model?)
 		end
 		return
 	end
+	if gymSync.boss ~= nil and gymSync.boss ~= nextBoss then
+		releaseFistGrip(gymSync.left)
+		releaseFistGrip(gymSync.right)
+		BossCutsceneDriver.releaseHandGrip(gymSync.boss)
+	end
 	gymSync.boss = nextBoss
 	gymSync.handsFor = nil
 	gymSync.right = nil
 	gymSync.left = nil
+	gymSync.shoulders = nil
+	gymSync.floorY = nil
 	if nextBoss == nil then
 		stopGymSync()
 		return

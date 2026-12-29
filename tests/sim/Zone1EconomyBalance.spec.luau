@@ -221,6 +221,11 @@ return function(t: any)
 		local floorCfg = table.clone(dungeon.floorsByNumber[1])
 		floorCfg.lanePacks = {}
 		floorCfg.mobRespawnSec = 5
+		-- Include B1F left-lane Mid-Bosses (Elites 11/12) alongside normal field mobs so materials drop from Elites.
+		local simPool = table.clone(floorCfg.mobPool)
+		table.insert(simPool, { monsterId = 11, count = 2 })
+		table.insert(simPool, { monsterId = 12, count = 1 })
+		floorCfg.mobPool = simPool
 		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, dungeon)
 		local before = table.clone(swarm)
 		before.mobs = table.clone(swarm.mobs)
@@ -341,6 +346,11 @@ return function(t: any)
 		local floorCfg = table.clone(dungeon.floorsByNumber[1])
 		floorCfg.lanePacks = {}
 		floorCfg.mobRespawnSec = 5
+		-- Include B1F left-lane Mid-Bosses (Elites 11/12) alongside normal field mobs so materials drop from Elites.
+		local simPool = table.clone(floorCfg.mobPool)
+		table.insert(simPool, { monsterId = 11, count = 2 })
+		table.insert(simPool, { monsterId = 12, count = 1 })
+		floorCfg.mobPool = simPool
 		local dismantleConfig = EquipmentSessionDomain.buildDismantleConfig(equipment, constRows)
 		local masteryPct = constValue(constRows, "MasteryDamagePctPerPoint")
 		local broadcastMinGrade = constValue(constRows, "LobbyDropBroadcastMinGrade")

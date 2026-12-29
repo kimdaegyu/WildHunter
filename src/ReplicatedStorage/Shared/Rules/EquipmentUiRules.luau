@@ -1164,6 +1164,17 @@ function EquipmentUiRules.hasBetterGearUpgrade(
 	return false
 end
 
+function EquipmentUiRules.shouldShowQuickEquipToast(
+	hasBetterUpgrade: boolean,
+	modalOpen: boolean,
+	inBossZone: boolean?
+): boolean
+	if modalOpen == true or inBossZone == true then
+		return false
+	end
+	return hasBetterUpgrade == true
+end
+
 function EquipmentUiRules.classifySkillBranch(statType: string): SkillBranchId
 	if statType == "BaseDamagePct" or statType == "BaseHPPct" then
 		return "Core"

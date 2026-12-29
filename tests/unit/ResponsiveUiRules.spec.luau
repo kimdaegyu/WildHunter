@@ -189,6 +189,7 @@ return function(t: any)
 			local dungeonRects = {
 				{ name = "topLeftAction", rect = dungeon.topLeftAction },
 				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "bossMeta", rect = dungeon.bossMeta },
 				{ name = "bossCallout", rect = dungeon.bossCallout },
 				{ name = "floorModal", rect = dungeon.floorModal },
 			}
@@ -210,9 +211,10 @@ return function(t: any)
 			assert.truthy(dungeon.floorModal.w <= 1280, device.name .. " floor modal width")
 			assert.truthy(dungeon.floorModal.h <= 860, device.name .. " floor modal height")
 
-			for _, hudName in { "topLeftAction", "bossHud", "bossCallout" } do
+			for _, hudName in { "topLeftAction", "bossHud", "bossMeta", "bossCallout" } do
 				local hudRect = if hudName == "topLeftAction"
 					then dungeon.topLeftAction
+					elseif hudName == "bossMeta" then dungeon.bossMeta
 					elseif hudName == "bossCallout" then dungeon.bossCallout
 					else dungeon.bossHud
 				for _, reservedEntry in reserved do
@@ -222,6 +224,16 @@ return function(t: any)
 					)
 				end
 			end
+			assert.falsy(
+				ResponsiveUiRules.rectsOverlap(dungeon.bossHud, dungeon.bossMeta),
+				device.name .. " overlap: bossHud vs bossMeta"
+			)
+			assert.near(
+				dungeon.bossMeta.x + dungeon.bossMeta.w,
+				m.virtualWidth - ResponsiveUiRules.DUNGEON_HUD.bossMetaMarginX,
+				1e-4,
+				device.name .. " bossMeta anchored top-right"
+			)
 		end
 	end)
 
@@ -468,7 +480,9 @@ return function(t: any)
 	end)
 
 	t.test("keeps the boss callout inside the canvas and clear of every HUD cluster", function()
-		assert.equal(ResponsiveUiRules.DUNGEON_HUD.bossCalloutOffsetY, 242)
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.bossHudOffsetY, 14)
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.bossHudHeight, 45)
+		assert.equal(ResponsiveUiRules.DUNGEON_HUD.bossCalloutOffsetY, 69)
 		assert.equal(ResponsiveUiRules.DUNGEON_HUD.bossCalloutWidth, 460)
 		assert.equal(ResponsiveUiRules.DUNGEON_HUD.bossCalloutHeight, 46)
 

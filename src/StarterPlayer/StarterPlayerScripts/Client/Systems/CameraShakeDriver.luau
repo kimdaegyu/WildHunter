@@ -52,6 +52,14 @@ function CameraShakeDriver.triggerFovPunch(preset: CombatFeelRules.CameraShakePr
 	activeFovPunch = CombatFeelRules.mergeFovPunch(activeFovPunch, impulse)
 end
 
+-- Custom momentary FOV zoom pulse (e.g. full-charge focus burst). Respects cameraShake and reducedVfx.
+function CameraShakeDriver.triggerFovImpulse(deltaDeg: number, durationSec: number)
+	local settings = ClientSettingsStore.get()
+	local impulse =
+		CombatFeelRules.makeFovPunchImpulse(deltaDeg, durationSec, settings.cameraShake, settings.reducedVfx)
+	activeFovPunch = CombatFeelRules.mergeFovPunch(activeFovPunch, impulse)
+end
+
 function CameraShakeDriver.step(dt: number, humanoid: Humanoid?)
 	if humanoid ~= nil and humanoid ~= lastHumanoid then
 		if wasShaking then

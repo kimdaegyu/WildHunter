@@ -1713,6 +1713,13 @@ function FieldMobDomain.rollMonsterDrops(
 ): MonsterDropResult
 	local droppedEggIds: { number } = {}
 	local droppedItems: { ItemDrop } = {}
+	-- Normal field mobs grant Hunter EXP and Gold only; only mid-bosses (isElite) and floor bosses drop items.
+	if monster.isBoss ~= true and monster.isElite ~= true then
+		return {
+			droppedEggIds = droppedEggIds,
+			droppedItems = droppedItems,
+		}
+	end
 	local eggChance = monster.eggDropChance
 	if
 		monster.isBoss == true

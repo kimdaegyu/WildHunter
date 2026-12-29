@@ -86,6 +86,20 @@ export type ChargeStageFeedback = {
 	layerHeavyThump: boolean, -- true only on stage == 3
 }
 
+export type FullChargeBurstSpec = {
+	characterScalePeak: number,
+	scaleExpandSec: number,
+	scaleRecoverSec: number,
+	fovDeltaDeg: number,
+	fovDurationSec: number,
+	focusVignetteAlpha: number,
+	focusDurationSec: number,
+	blurPeakSize: number,
+	contrastPeak: number,
+	saturationPeak: number,
+	shakePreset: CameraShakePreset,
+}
+
 export type SwingAudioSpec = {
 	cueId: SfxCueId, -- "SwingLight" or "SwingHeavy"
 	playbackSpeed: number, -- pitch-shifted per weapon & move weight
@@ -932,6 +946,89 @@ end
 
 function CombatFeelRules.shouldSuppressSwingAudio(isDummyAutoTraining: boolean, targetKind: string?): boolean
 	return isDummyAutoTraining == true or targetKind == "Dummy"
+end
+
+function CombatFeelRules.getFullChargeBurstSpec(reducedVfx: boolean?): FullChargeBurstSpec
+	if reducedVfx == true then
+		return {
+			characterScalePeak = 1.06,
+			scaleExpandSec = 0.08,
+			scaleRecoverSec = 0.18,
+			fovDeltaDeg = -2.2,
+			fovDurationSec = 0.18,
+			focusVignetteAlpha = 0.24,
+			focusDurationSec = 0.22,
+			blurPeakSize = 0,
+			contrastPeak = 0.06,
+			saturationPeak = 0.08,
+			shakePreset = "Light",
+		}
+	end
+	return {
+		characterScalePeak = 1.16,
+		scaleExpandSec = 0.09,
+		scaleRecoverSec = 0.26,
+		fovDeltaDeg = -5.4,
+		fovDurationSec = 0.28,
+		focusVignetteAlpha = 0.56,
+		focusDurationSec = 0.36,
+		blurPeakSize = 6.5,
+		contrastPeak = 0.18,
+		saturationPeak = 0.22,
+		shakePreset = "Heavy",
+	}
+end
+
+function CombatFeelRules.computeFullChargeScaleFactor(elapsedSec: number, spec: FullChargeBurstSpec): number
+	if not isFinite(elapsedSec) or elapsedSec <= 0 then
+		return 1
+	end
+	local expand = if isFinite(spec.scaleExpandSec) and spec.scaleExpandSec > 0 then spec.scaleExpandSec else 0.09
+	local recover = if isFinite(spec.scaleRecoverSec) and spec.scaleRecoverSec > 0 then spec.scaleRecoverSec else 0.26
+	local peak = if isFinite(spec.characterScalePeak) and spec.characterScalePeak > 1
+		then math.clamp(spec.characterScalePeak, 1, 1.35)
+		else 1
+	local total = expand + recover
+	if elapsedSec >= total or peak <= 1 then
+		return 1
+	end
+	if elapsedSec < expand then
+		local t = math.clamp(elapsedSec / expand, 0, 1)
+		local eased = 1 - (1 - t) ^ 3
+		return 1 + (peak - 1) * eased
+	end
+	local t = math.clamp((elapsedSec - expand) / recover, 0, 1)
+	local eased = (1 - t) ^ 2
+	return 1 + (peak - 1) * eased
+end
+
+function CombatFeelRules.makeFovPunchImpulse(
+	deltaDeg: number,
+	durationSec: number,
+	cameraShake: boolean?,
+	reducedVfx: boolean?
+): FovPunchImpulse
+	if cameraShake == false or not isFinite(deltaDeg) or not isFinite(durationSec) or durationSec <= 0 then
+		return {
+			deltaDeg = 0,
+			durationSec = 0,
+		}
+	end
+	local scaled = deltaDeg
+	if reducedVfx == true then
+		scaled *= REDUCED_FOV_PUNCH_FACTOR
+	end
+	local clamped = math.clamp(scaled, -CombatFeelRules.MAX_FOV_PUNCH_DEG, CombatFeelRules.MAX_FOV_PUNCH_DEG)
+	if math.abs(clamped) <= 1e-4 then
+		return {
+			deltaDeg = 0,
+			durationSec = 0,
+		}
+	end
+	return {
+		deltaDeg = clamped,
+		durationSec = durationSec,
+	}
 end
 
 return CombatFeelRules

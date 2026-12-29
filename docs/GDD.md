@@ -171,8 +171,8 @@ Higher-grade Capture Cages use visibly sturdier construction materials and emit 
      - Progressive multiplicative Gamepasses displayed one step at a time on the Left HUD rail (`Y < 0.66`): **`2x (3 R$)` → `4x (19 R$)` → `8x (79 R$)` → `16x (249 R$)` → `32x (599 R$)`**. Each tier multiplies total EXP by an additional `2x` so earlier purchases are never wasted.
   2. **30-Day Personal Monthly Boost (`DevProduct`, `299 R$`)**:
      - Calendar wall-clock **30 days** (`expiresAt = max(now, currentExpiresAt) + 30 * 86400`; repurchasing stacks `+30 days`).
-     - Grants **`2x` Hunter EXP** (multiplicative with Step-Up EXP Pass, up to `64x` combined) **AND `2x` Equipment & Material Drop Rolls on Elites and Bosses** (`EliteEquipDropCount: 1 -> 2`, `BossEquipDropCount: 2 -> 4`, doubling chances for high-grade gear).
-     - **Edge-Case Guarantees**: Capture Cage drops remain fixed at **`1`** per boss kill; Boss/Elite rewards are permitted to **temporarily overflow** `EquipInventoryMaxTotal (200)` so paid drops are never lost (overflow prompts cleanup before entering the next dungeon).
+     - Grants **`2x` Hunter EXP** (multiplicative with Step-Up EXP Pass, up to `64x` combined), **`2x` Equipment & Material Drop Rolls on Elites and Bosses** (`EliteEquipDropCount: 1 -> 2`, `BossEquipDropCount: 2 -> 4`, doubling chances for high-grade gear), **AND Unlimited In-Dungeon Boss Revives (`∞`)** during active B1F–B15F Boss encounters (subject to the 3-minute boss encounter time limit).
+     - **Edge-Case Guarantees**: Capture Cage drops remain fixed at **`1`** per boss kill; Boss/Elite rewards are permitted to **temporarily overflow** `EquipInventoryMaxTotal (200)` so paid drops are never lost (overflow prompts cleanup before entering the next dungeon). Purchasing Monthly Boost directly from the Boss Death/Downed overlay immediately unlocks unlimited in-dungeon revive on the spot.
 
 ---
 
@@ -362,15 +362,34 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
   - Player count increases -> scales **up immediately**.
   - Player count decreases -> scales **down after 10 seconds**.
 
-### 6.4 Boss Arena Lock, Combat Participation & Respawn Rules
-1. When Boss combat starts:
-   - **Only players currently inside the Boss Arena zone** participate in the encounter.
+### 6.4 Boss Arena Lock, Combat Participation, Revive System & 3-Minute Time Limit
+1. **Encounter Start & Barrier Lock**:
+   - **Only players currently inside the Boss Arena zone** participate in the encounter (`encounterParticipants`).
    - **Arena Collision Barrier activates** around the Boss Arena so participants cannot walk out mid-fight (and outsiders cannot interfere).
-2. **Player Death & Respawn**:
-   - Die **inside Boss Arena** -> Respawn at the **Boss Arena entrance** (outside/threshold).
-   - Die **outside Boss Arena** (in Field Mob zone) -> Respawn at the **Dungeon entrance**.
-3. **Arena Reset / Unlock**:
-   - When **0 players remain inside the Boss Arena**, the **Collision Barrier deactivates** and the boss resets.
+2. **Boss Encounter Time Limit (`BossTimeLimitSec = 180`s / 3 Minutes — B1F–B15F Only)**:
+   - Applies to standard **B1F–B15F** dungeon bosses (excluded from `Tutorial` Buff Chick and Field Mob zones).
+   - Starts ticking the moment the boss **acquires its first aggro target** (`bossEncounterActive` + first `bossMainTargetUserId` after intro freeze) and is displayed live on the Boss HUD (`MM:SS`).
+   - When **`<= BossTimeWarnThresholdSec` (`10`s)** remain, the timer turns **red** and plays a warning SFX (`BossTimerWarn`) every second.
+   - If the timer reaches `00:00` before the boss dies, the encounter fails: all participants (alive or downed) are moved out to `BossEntrance`, HP restored to 100%, barrier unlocks, and the boss resets cleanly.
+3. **Boss Arena Downed & In-Dungeon Revive System (B1F–B15F Only)**:
+   - **Scope**: Standard B1F–B15F Boss Arenas only. Field Mob deaths continue respawning immediately at `DungeonEntrance`, and Tutorial deaths continue respawning at `TutorialStart`.
+   - **Revive Allowance (Per-Player, Reset Per Boss Encounter)**:
+     - **Standard Players**: Up to **`BossFreeReviveMaxCount` (`2`)** in-dungeon revives per boss encounter (resets whenever the boss resets or a new dungeon instance starts).
+     - **Active Monthly Boost Players**: **Unlimited (`∞`)** in-dungeon revives (bounded naturally by the 3-minute encounter timer).
+     - Remaining revive count is displayed on the Boss HUD (`2/2`, `1/2`, `0/2`, or gold `∞` for Monthly Boost).
+   - **Downed (KO) State Instead of Forced Respawn**:
+     - Taking lethal damage inside a B1F–B15F Boss Arena puts the hunter into a **Downed** state (HP clamped to `0`, knocked-out pose, controls locked, removed from boss aggro/damage, still counted in `bossZonePlayers` / `encounterParticipants` so boss HP scaling does not fluctuate and solo/party encounters do not immediately reset).
+     - While all remaining participants in the arena are Downed (including Solo), the boss cancels/finishes its current swing and returns to idle/center standby without resetting until everyone revives outside or the timer expires.
+   - **Death Overlay Choices & Monetization Upsell**:
+     - **`Revive in Dungeon` (`던전내 부활`)**: Enters a **`BossReviveCooldownSec` (`10`s)** countdown defined in `ConstDataSheet.xlsx`, showing live remaining seconds before enabling. If free revives are exhausted (`0/2`) and Monthly Boost is inactive, the button displays the **Monthly Boost purchase upsell (`299 R$ — Unlimited Revive`)**; completing purchase immediately unlocks `Revive in Dungeon` in the same downed session (respecting the remaining 10s cooldown if not yet elapsed).
+     - **`Revive Outside` (`던전밖 부활`)**: **Immediately clickable** upon death (no 10s wait). Exits the boss encounter, restores HP to 100%, teleports to `BossEntrance`, and removes the player from `bossZonePlayers` & `encounterParticipants`.
+     - **AFK Auto-Timeout (`BossReviveDecisionTimeoutSec = 30`s)**: If a downed player makes no choice within `30`s after the 10s cooldown finishes, they are automatically moved to `Revive Outside` to prevent party soft-locks.
+   - **In-Dungeon Revive Execution & Post-Revive State**:
+     - Spawns the hunter at a **safe arena position opposite the boss** (near the arena perimeter/entrance side, away from active boss hazards) with **`BossReviveInvulnSec` (`3`s) invulnerability**.
+     - Restores **HP to `100%`**, **preserves Right-lane Buff Shrine buffs**, and **resets Combat Gauge (`Special Q`) and Full-Charge Overdrive buff**.
+   - **Clear Reward Protection**: If surviving party members defeat the boss while a participant is Downed (awaiting in-dungeon revive), the downed participant automatically recovers and **receives full Boss Clear rewards** (Capture Cage, drops, EXP, Gold). Players who already chose `Revive Outside` are excluded from participants as before.
+4. **Arena Reset / Unlock**:
+   - When **0 participants remain in the Boss Arena** (all participants chose `Revive Outside`, timed out, or left the floor) OR the **3-minute encounter timer expires**, the **Collision Barrier deactivates** and the boss resets (including all players' encounter revive counts).
 
 ---
 

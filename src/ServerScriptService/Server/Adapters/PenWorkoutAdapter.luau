@@ -74,15 +74,7 @@ function Adapter.step(plot: Model?, rng: Random)
 			continue
 		end
 		local point = part:GetAttribute("GymPoint")
-		local pointValid = false
-		if isFiniteNumber(point) then
-			if point >= 1 and point <= unlocked then
-				pointValid = true
-			elseif point >= Rules.EXERCISE_STATION_START and point <= Rules.MAX_ALL_STATIONS then
-				local kind = Rules.stationKind(point)
-				pointValid = kind ~= nil and Rules.isStationKindUnlocked(kind, highestClearedFloor)
-			end
-		end
+		local pointValid = isFiniteNumber(point) and Rules.isStationSelectable(point, unlocked, highestClearedFloor)
 		if point ~= nil and (not pointValid or now >= (part:GetAttribute("GymEnd") or 0) or occupied[point]) then
 			part:SetAttribute("GymPoint", nil)
 			part:SetAttribute("GymProp", nil)

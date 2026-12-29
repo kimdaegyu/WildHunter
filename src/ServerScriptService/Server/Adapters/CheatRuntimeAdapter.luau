@@ -28,6 +28,7 @@ export type CheatResult = {
 	floor: number?,
 	eggId: number?,
 	level: number?,
+	mult: number?,
 }
 
 local started = false
@@ -37,6 +38,7 @@ local resultEvent: RemoteEvent? = nil
 local actionConnection: RBXScriptConnection? = nil
 local removingConnection: RBXScriptConnection? = nil
 local zeroStates: { [number]: CheatRules.ZeroDamageState } = {}
+local damageMults: { [number]: number } = {}
 local bossCageSources: {
 	floors: { [number]: CheatRules.BossCageFloor },
 	monsters: { [number]: CheatRules.BossCageMonster },
@@ -210,6 +212,19 @@ local function runSetHunterLevel(player: Player, param1: unknown, param2: unknow
 	return { cheatId = "SetHunterLevel", ok = true, code = "HunterLevelSet", level = level }
 end
 
+local function runDamageMult(player: Player, param1: unknown, param2: unknown): CheatResult
+	local valid, reason, spec = CheatRules.parseDamageMult(param1, param2)
+	if not valid or spec == nil then
+		return { cheatId = "DamageMult", ok = false, code = reason or "InvalidParam" }
+	end
+	if spec.mult == 1 then
+		damageMults[player.UserId] = nil
+	else
+		damageMults[player.UserId] = spec.mult
+	end
+	return { cheatId = "DamageMult", ok = true, code = "DamageMultSet", mult = spec.mult }
+end
+
 local function runZeroDamage(player: Player, param1: unknown, param2: unknown): CheatResult
 	local valid, reason, spec = CheatRules.parseZeroDamage(param1, param2)
 	if not valid or spec == nil then
@@ -245,6 +260,8 @@ local function onCheatAction(player: Player, cheatId: unknown, param1: unknown, 
 			return runGrantBossCage(player, param1, param2)
 		elseif def.id == "SetHunterLevel" then
 			return runSetHunterLevel(player, param1, param2)
+		elseif def.id == "DamageMult" then
+			return runDamageMult(player, param1, param2)
 		elseif def.id == "ZeroDamage" then
 			return runZeroDamage(player, param1, param2)
 		end
@@ -260,7 +277,8 @@ end
 
 -- Damage the player deals (boss hits, field mob cleaves). Returns 0 while "Damage Fixed to 0" targets the deal channel.
 function CheatRuntimeAdapter.resolveDealtDamage(userId: number, amount: number): number
-	return CheatRules.resolveDamage(zeroStates[userId], "Deal", amount)
+	local scaled = CheatRules.applyDamageMult(amount, damageMults[userId])
+	return CheatRules.resolveDamage(zeroStates[userId], "Deal", scaled)
 end
 
 -- Damage the player receives (boss patterns, field mob attacks). Returns 0 while the take channel is pinned.
@@ -283,6 +301,7 @@ function CheatRuntimeAdapter.stop()
 		removingConnection = nil
 	end
 	table.clear(zeroStates)
+	table.clear(damageMults)
 	bossCageSources = nil
 	started = false
 end
@@ -301,6 +320,7 @@ function CheatRuntimeAdapter.init()
 			SetGold = 0.25,
 			GrantBossCage = 0.4,
 			SetHunterLevel = 0.25,
+			DamageMult = 0.25,
 		},
 		Capacity = 6,
 		RefillPerSecond = 3,
@@ -310,6 +330,7 @@ function CheatRuntimeAdapter.init()
 	actionConnection = action.OnServerEvent:Connect(onCheatAction)
 	removingConnection = Players.PlayerRemoving:Connect(function(player: Player)
 		zeroStates[player.UserId] = nil
+		damageMults[player.UserId] = nil
 		if requestGate ~= nil then
 			requestGate:forget(player.UserId)
 		end

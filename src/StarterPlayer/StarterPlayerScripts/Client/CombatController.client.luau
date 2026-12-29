@@ -51,6 +51,7 @@ type SkillBind = {
 -- Packed into one table so this LocalScript stays under Luau's 200 local-register limit.
 local C = {
 	CollectionService = game:GetService("CollectionService"),
+	Lighting = game:GetService("Lighting"),
 	BossGimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules),
 	HOLD_SEC = 0.18,
 	BOSS_BODY_RADIUS = 8,
@@ -964,7 +965,264 @@ function Present.showTextPopup(position: Vector3, text: string, color: Color3)
 	popup.part.Parent = fxFolder
 end
 
+Present.fullChargeFx = {
+	active = false,
+	startedAt = 0,
+	spec = nil :: CombatFeelRules.FullChargeBurstSpec?,
+	scaledCharacter = nil :: Model?,
+	baseScale = 1,
+	appliedScale = 1,
+	hostParent = nil :: GuiObject?,
+	overlayRoot = nil :: Frame?,
+	vignetteEdges = {} :: { Frame },
+	speedLines = {} :: { { frame: Frame, dirX: number, dirY: number, baseRadius: number } },
+	blur = nil :: BlurEffect?,
+	colorCorrection = nil :: ColorCorrectionEffect?,
+}
+
+function Present.restoreFullChargeCharacterScale()
+	local fx = Present.fullChargeFx
+	local char = fx.scaledCharacter
+	if char ~= nil and char.Parent ~= nil and math.abs(fx.appliedScale - fx.baseScale) > 1e-4 then
+		pcall(function()
+			char:ScaleTo(fx.baseScale)
+		end)
+	end
+	fx.scaledCharacter = nil
+	fx.baseScale = 1
+	fx.appliedScale = 1
+end
+
+function Present.clearFullChargePostEffects()
+	local fx = Present.fullChargeFx
+	if fx.blur ~= nil then
+		if fx.blur.Parent ~= nil then
+			fx.blur:Destroy()
+		end
+		fx.blur = nil
+	end
+	if fx.colorCorrection ~= nil then
+		if fx.colorCorrection.Parent ~= nil then
+			fx.colorCorrection:Destroy()
+		end
+		fx.colorCorrection = nil
+	end
+end
+
+function Present.resetFullChargeFx()
+	local fx = Present.fullChargeFx
+	fx.active = false
+	fx.spec = nil
+	Present.restoreFullChargeCharacterScale()
+	Present.clearFullChargePostEffects()
+	if fx.overlayRoot ~= nil then
+		fx.overlayRoot.Visible = false
+	end
+end
+
+function Present.ensureFullChargeOverlay(): Frame?
+	local fx = Present.fullChargeFx
+	if fx.overlayRoot ~= nil and fx.overlayRoot.Parent ~= nil then
+		return fx.overlayRoot
+	end
+	local hostParent = fx.hostParent
+	if hostParent == nil or hostParent.Parent == nil then
+		return nil
+	end
+	table.clear(fx.vignetteEdges)
+	table.clear(fx.speedLines)
+	local overlay = Instance.new("Frame")
+	overlay.Name = "FullChargeFocusOverlay"
+	overlay.Size = UDim2.fromScale(1, 1)
+	overlay.BackgroundTransparency = 1
+	overlay.BorderSizePixel = 0
+	overlay.Active = false
+	overlay.Visible = false
+	overlay.ZIndex = 3
+	overlay.Parent = hostParent
+
+	local edgeDefs = {
+		{ name = "Top", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(1, 0.24), rot = 90 },
+		{ name = "Bottom", pos = UDim2.fromScale(0, 0.76), size = UDim2.fromScale(1, 0.24), rot = 270 },
+		{ name = "Left", pos = UDim2.fromScale(0, 0), size = UDim2.fromScale(0.18, 1), rot = 0 },
+		{ name = "Right", pos = UDim2.fromScale(0.82, 0), size = UDim2.fromScale(0.18, 1), rot = 180 },
+	}
+	for _, def in ipairs(edgeDefs) do
+		local edge = Instance.new("Frame")
+		edge.Name = "FocusVignette_" .. def.name
+		edge.Position = def.pos
+		edge.Size = def.size
+		edge.BackgroundColor3 = Color3.fromRGB(255, 196, 68)
+		edge.BackgroundTransparency = 1
+		edge.BorderSizePixel = 0
+		edge.Active = false
+		edge.ZIndex = 3
+		local grad = Instance.new("UIGradient")
+		grad.Rotation = def.rot
+		grad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.45, 0.6),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		grad.Parent = edge
+		edge.Parent = overlay
+		table.insert(fx.vignetteEdges, edge)
+	end
+
+	local lineCount = 16
+	for i = 1, lineCount do
+		local angle = ((i - 1) / lineCount) * math.pi * 2 + (if i % 2 == 0 then 0.06 else -0.04)
+		local dirX = math.cos(angle)
+		local dirY = math.sin(angle)
+		local baseRadius = if i % 2 == 0 then 0.42 else 0.46
+		local line = Instance.new("Frame")
+		line.Name = "SpeedLine_" .. tostring(i)
+		line.AnchorPoint = Vector2.new(0.5, 0.5)
+		line.Size = UDim2.fromScale(if i % 2 == 0 then 0.22 else 0.17, if i % 2 == 0 then 0.008 else 0.005)
+		line.Position = UDim2.fromScale(0.5 + dirX * baseRadius, 0.5 + dirY * baseRadius)
+		line.Rotation = math.deg(angle)
+		line.BackgroundColor3 = if i % 2 == 0 then Color3.fromRGB(255, 245, 200) else Color3.fromRGB(255, 130, 64)
+		line.BackgroundTransparency = 1
+		line.BorderSizePixel = 0
+		line.Active = false
+		line.ZIndex = 4
+		local grad = Instance.new("UIGradient")
+		grad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.5, 0.1),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		grad.Parent = line
+		line.Parent = overlay
+		table.insert(fx.speedLines, {
+			frame = line,
+			dirX = dirX,
+			dirY = dirY,
+			baseRadius = baseRadius,
+		})
+	end
+
+	fx.overlayRoot = overlay
+	return overlay
+end
+
+function Present.triggerFullChargeBurst()
+	local settings = ClientSettingsStore.get()
+	local spec = CombatFeelRules.getFullChargeBurstSpec(settings.reducedVfx)
+	local fx = Present.fullChargeFx
+
+	local character = player.Character
+	if character ~= nil and character.Parent ~= nil then
+		if fx.scaledCharacter ~= character then
+			Present.restoreFullChargeCharacterScale()
+			local ok, currentScale = pcall(function()
+				return character:GetScale()
+			end)
+			if ok and type(currentScale) == "number" and currentScale == currentScale and currentScale > 0.1 then
+				fx.scaledCharacter = character
+				fx.baseScale = currentScale
+				fx.appliedScale = currentScale
+			end
+		end
+	end
+
+	-- [Disabled for now] Full-charge converging speedlines & edge vignette overlay:
+	-- local overlay = Present.ensureFullChargeOverlay()
+	-- if overlay ~= nil then
+	-- 	overlay.Visible = true
+	-- end
+	-- [Disabled for now] Full-charge post-process impact effects (Blur / ColorCorrection):
+	-- if spec.blurPeakSize > 0 then
+	-- 	if fx.blur == nil or fx.blur.Parent == nil then
+	-- 		local blur = Instance.new("BlurEffect")
+	-- 		blur.Name = "WildHunterFullChargeBlur"
+	-- 		blur.Size = 0
+	-- 		blur.Parent = C.Lighting
+	-- 		fx.blur = blur
+	-- 	end
+	-- end
+	-- if spec.contrastPeak > 0 or spec.saturationPeak > 0 then
+	-- 	if fx.colorCorrection == nil or fx.colorCorrection.Parent == nil then
+	-- 		local cc = Instance.new("ColorCorrectionEffect")
+	-- 		cc.Name = "WildHunterFullChargeColor"
+	-- 		cc.Contrast = 0
+	-- 		cc.Saturation = 0
+	-- 		cc.TintColor = Color3.fromRGB(255, 255, 255)
+	-- 		cc.Parent = C.Lighting
+	-- 		fx.colorCorrection = cc
+	-- 	end
+	-- end
+
+	fx.active = true
+	fx.startedAt = os.clock()
+	fx.spec = spec
+
+	-- [Disabled for now] Full-charge impact camera shake:
+	-- CameraShakeDriver.triggerPreset(spec.shakePreset)
+	CameraShakeDriver.triggerFovImpulse(spec.fovDeltaDeg, spec.fovDurationSec)
+end
+
+function Present.stepFullChargeFx(now: number)
+	local fx = Present.fullChargeFx
+	if not fx.active or fx.spec == nil then
+		return
+	end
+	local spec = fx.spec
+	local elapsed = math.max(0, now - fx.startedAt)
+	local scaleTotal = spec.scaleExpandSec + spec.scaleRecoverSec
+	local maxDuration = scaleTotal
+
+	local char = fx.scaledCharacter
+	if char ~= nil then
+		if char.Parent == nil or char ~= player.Character then
+			Present.restoreFullChargeCharacterScale()
+		else
+			local factor = CombatFeelRules.computeFullChargeScaleFactor(elapsed, spec)
+			local targetScale = fx.baseScale * factor
+			if math.abs(targetScale - fx.appliedScale) > 1e-4 then
+				local ok = pcall(function()
+					char:ScaleTo(targetScale)
+				end)
+				if ok then
+					fx.appliedScale = targetScale
+				end
+			end
+		end
+	end
+
+	-- [Disabled for now] Full-charge converging speedlines & edge vignette animation:
+	-- local focusProgress = math.clamp(elapsed / math.max(0.05, spec.focusDurationSec), 0, 1)
+	-- local focusEnvelope = if focusProgress < 0.2 then focusProgress / 0.2 else ((1 - focusProgress) / 0.8) ^ 1.7
+	-- local vignetteAlpha = math.clamp(spec.focusVignetteAlpha * focusEnvelope, 0, 1)
+	-- local vignetteTransparency = 1 - vignetteAlpha
+	-- for _, edge in ipairs(fx.vignetteEdges) do
+	-- 	edge.BackgroundTransparency = vignetteTransparency
+	-- end
+	-- local pullIn = 0.08 * math.sin(math.min(focusProgress * math.pi, math.pi))
+	-- local lineTransparency = 1 - math.clamp(vignetteAlpha * 1.25, 0, 0.92)
+	-- for _, entry in ipairs(fx.speedLines) do
+	-- 	local radius = entry.baseRadius - pullIn
+	-- 	entry.frame.Position = UDim2.fromScale(0.5 + entry.dirX * radius, 0.5 + entry.dirY * radius)
+	-- 	entry.frame.BackgroundTransparency = lineTransparency
+	-- end
+
+	-- [Disabled for now] Full-charge post-process impact envelope:
+	-- if fx.blur ~= nil and fx.blur.Parent ~= nil then
+	-- 	local blurEnvelope = if focusProgress < 0.55 then focusEnvelope else 0
+	-- 	fx.blur.Size = spec.blurPeakSize * blurEnvelope
+	-- end
+	-- if fx.colorCorrection ~= nil and fx.colorCorrection.Parent ~= nil then
+	-- 	fx.colorCorrection.Contrast = spec.contrastPeak * focusEnvelope
+	-- 	fx.colorCorrection.Saturation = spec.saturationPeak * focusEnvelope
+	-- end
+
+	if elapsed >= maxDuration then
+		Present.resetFullChargeFx()
+	end
+end
+
 function Present.updateFx(now: number)
+	Present.stepFullChargeFx(now)
 	for _, popup in popups do
 		if popup.active then
 			local alpha = (now - popup.born) / C.POPUP_LIFE
@@ -1624,8 +1882,13 @@ end
 function Present.triggerChargeStageFeedback(stage: number, isOvercharged: boolean)
 	local settings = ClientSettingsStore.get()
 	local fb = CombatFeelRules.getChargeStageFeedback(stage, settings.reducedVfx)
-	local pulseSpec = VfxContractRules.resolveChargePulseSpec(stage, settings.reducedVfx)
-	local stageColor = if fb.stage >= 3 then C.CRIMSON_COLOR elseif fb.stage == 2 then C.AMBER_COLOR else C.GOLD_COLOR
+	local maxChargeStage = if config.moves.Charge3 ~= nil then 3 elseif config.moves.Charge2 ~= nil then 2 else 1
+	local isFullCharge = fb.stage >= maxChargeStage and not isOvercharged
+	local pulseSpec = VfxContractRules.resolveChargePulseSpec(if isFullCharge then 3 else stage, settings.reducedVfx)
+	local stageColor = if isFullCharge or fb.stage >= 3
+		then C.CRIMSON_COLOR
+		elseif fb.stage == 2 then C.AMBER_COLOR
+		else C.GOLD_COLOR
 	Present.flashCharge(stageColor)
 	local humanoid, root = currentBody()
 	if root ~= nil then
@@ -1640,14 +1903,17 @@ function Present.triggerChargeStageFeedback(stage: number, isOvercharged: boolea
 	if not SoundManager.playCue("ChargeTick", { volumeMult = fb.volumeMult, playbackSpeed = fb.pitchScale }) then
 		SoundManager.playCue("Evade", { volumeMult = fb.volumeMult, playbackSpeed = fb.pitchScale })
 	end
-	if fb.stage >= 3 and not isOvercharged and fb.layerHeavyThump then
-		SoundManager.playCue("HitHeavy", { volumeMult = 0.42, playbackSpeed = 1.35 })
-	end
-	if fb.shakePreset ~= "None" then
-		CameraShakeDriver.triggerPreset(fb.shakePreset)
-	end
-	if fb.fovPunchPreset ~= "None" then
-		CameraShakeDriver.triggerFovPunch(fb.fovPunchPreset)
+	if isFullCharge then
+		-- [Disabled for now] Full-charge heavy impact SFX:
+		-- SoundManager.playCue("HitHeavy", { volumeMult = 0.58, playbackSpeed = 1.28 })
+		Present.triggerFullChargeBurst()
+	else
+		if fb.shakePreset ~= "None" then
+			CameraShakeDriver.triggerPreset(fb.shakePreset)
+		end
+		if fb.fovPunchPreset ~= "None" then
+			CameraShakeDriver.triggerFovPunch(fb.fovPunchPreset)
+		end
 	end
 end
 
@@ -1995,6 +2261,9 @@ submit = function(inputType: CombatActionFSM.InputType)
 			return
 		end
 	end
+	if player:GetAttribute("BossDowned") == true then
+		return
+	end
 	if not ccState.canAct and inputType ~= "ChargeCancel" then
 		return
 	end
@@ -2014,7 +2283,7 @@ local function submitDodge()
 	if player:GetAttribute("ClientAssetsLoaded") == false then
 		return
 	end
-	if player:GetAttribute("InputLockedByCutscene") == true then
+	if player:GetAttribute("InputLockedByCutscene") == true or player:GetAttribute("BossDowned") == true then
 		return
 	end
 	local humanoid, rootPart = currentBody()
@@ -2035,7 +2304,7 @@ local function submitDodge()
 end
 
 local function beginAttack(input: InputObject)
-	if player:GetAttribute("InputLockedByCutscene") == true then
+	if player:GetAttribute("InputLockedByCutscene") == true or player:GetAttribute("BossDowned") == true then
 		return
 	end
 	if player:GetAttribute("ClientAssetsLoaded") == false or not Hud.canAttackNow() then
@@ -2304,6 +2573,7 @@ local canvas = ResponsiveCanvas.create(playerGui, "WildHunterCombatHud", {
 	replaceExisting = true,
 })
 local root = canvas.root
+Present.fullChargeFx.hostParent = root
 local popHandles: { PopButton.PopButtonHandle } = {}
 local shownVariant: { [Frame]: UIThemeTokens.ButtonVariant } = {}
 local connections: { RBXScriptConnection } = {}
@@ -2706,7 +2976,7 @@ function Hud.pushHealth(humanoid: Humanoid)
 	if bar == nil then
 		return
 	end
-	local hp = humanoid.Health
+	local hp = if player:GetAttribute("BossDowned") == true then 0 else humanoid.Health
 	local maxHp = humanoid.MaxHealth
 	if hp ~= hp or hp <= -math.huge or hp >= math.huge then
 		hp = 0
@@ -3843,6 +4113,7 @@ local function onCcEvent(payload: unknown)
 				applyHitstop(basicHitstop)
 			end
 			SoundManager.playCue("PlayerDamaged")
+			Present.flashCharge(C.CRIMSON_COLOR)
 			local _, hitRoot = currentBody()
 			if hitRoot ~= nil then
 				VfxManager.playAt("VFX_Player_Hit", hitRoot.CFrame)
@@ -3919,8 +4190,21 @@ Hud.track(player:GetAttributeChangedSignal("DummyAutoSwingSerial"):Connect(playD
 Hud.track(player:GetAttributeChangedSignal("CombatGauge"):Connect(applyServerCombatGauge))
 applyServerCombatGauge()
 
+Hud.track(player:GetAttributeChangedSignal("BossDowned"):Connect(function()
+	if player:GetAttribute("BossDowned") == true then
+		attackHeld = false
+		chargeArmed = false
+		pressConsumed = false
+		heldInput = nil
+	end
+	local humanoid = currentBody()
+	if humanoid ~= nil then
+		Hud.pushHealth(humanoid)
+	end
+end))
+
 Hud.track(UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-	if player:GetAttribute("InputLockedByCutscene") == true then
+	if player:GetAttribute("InputLockedByCutscene") == true or player:GetAttribute("BossDowned") == true then
 		return
 	end
 	if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
@@ -3948,7 +4232,7 @@ end))
 ContextActionService:BindActionAtPriority(
 	"WildHunterCombatDodge",
 	function(_actionName: string, state: Enum.UserInputState, _input: InputObject)
-		if player:GetAttribute("InputLockedByCutscene") == true then
+		if player:GetAttribute("InputLockedByCutscene") == true or player:GetAttribute("BossDowned") == true then
 			return Enum.ContextActionResult.Sink
 		end
 		if player:GetAttribute("DummyAutoTraining") == true then
@@ -4561,6 +4845,7 @@ local function cleanup()
 	stopInputMode()
 	stopLocale()
 	Present.resetBossCameraFade()
+	Present.resetFullChargeFx()
 	Present.resetCameraOffset(currentBody())
 	CameraShakeDriver.cleanup()
 	SoundManager.cleanup()

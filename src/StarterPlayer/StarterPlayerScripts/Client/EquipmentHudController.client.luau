@@ -3338,6 +3338,10 @@ local gearMenu: PopButton.PopButtonHandle
 local craftMenu: PopButton.PopButtonHandle
 local skillMenu: PopButton.PopButtonHandle
 local stepUpMenu: PopButton.PopButtonHandle
+local stepUpTitleLabel: TextLabel? = nil
+local stepUpPriceLabel: TextLabel? = nil
+local stepUpActiveBadge: Frame? = nil
+local stepUpActiveBadgeLabel: TextLabel? = nil
 local monthlyBoostMenu: PopButton.PopButtonHandle
 local quickEquipButton: PopButton.PopButtonHandle
 local gearTab: PopButton.PopButtonHandle
@@ -3369,22 +3373,69 @@ quickEquipButton = PopButton.create({
 	end,
 })
 
+local function formatExpMultNumber(mult: number): string
+	local roundedInt = math.floor(mult + 0.5)
+	if math.abs(mult - roundedInt) < 0.01 then
+		return tostring(roundedInt)
+	end
+	return string.format("%.1f", math.floor(mult * 10 + 0.5) / 10)
+end
+
 local function refreshMonetizationButtons()
 	local rawTier = player:GetAttribute("ExpPassTier")
 	local tier = if type(rawTier) == "number" and rawTier == rawTier then math.clamp(math.floor(rawTier), 0, 5) else 0
 	local nextTier = MonetizationRules.getNextStepUpTier(tier)
-	if nextTier == nil then
-		stepUpMenu.root.Visible = false
-	else
-		stepUpMenu.root.Visible = true
-		stepUpMenu:setText(tr(LocalizationKeys.Hud_StepUpExp_Btn, {
-			mult = nextTier.totalMult,
-			price = nextTier.priceRobux,
-		}))
-	end
-
 	local rawExpires = player:GetAttribute("MonthlyBoostExpiresAt")
 	local expiresAt = if type(rawExpires) == "number" and rawExpires == rawExpires then rawExpires else 0
+	local rawTotalMult = player:GetAttribute("TotalExpMultiplier")
+	local totalMult = if type(rawTotalMult) == "number"
+			and rawTotalMult == rawTotalMult
+			and rawTotalMult > 0
+			and rawTotalMult < math.huge
+		then rawTotalMult
+		else MonetizationRules.getTotalExpMultiplier(tier, expiresAt, os.time())
+
+	stepUpMenu.root.Visible = true
+	stepUpMenu:setText("")
+	local titleLbl = stepUpTitleLabel
+	local priceLbl = stepUpPriceLabel
+	local badgeFrame = stepUpActiveBadge
+	local badgeLbl = stepUpActiveBadgeLabel
+	if nextTier == nil then
+		stepUpMenu:setEnabled(false)
+		local maxMult = MonetizationRules.getStepUpMultiplier(tier)
+		if titleLbl ~= nil then
+			titleLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_Max, { mult = maxMult })
+		end
+		if priceLbl ~= nil then
+			priceLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_ActiveBadge, {
+				mult = formatExpMultNumber(totalMult),
+			})
+			priceLbl.TextColor3 = UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
+		end
+		if badgeFrame ~= nil then
+			badgeFrame.Visible = false
+		end
+	else
+		stepUpMenu:setEnabled(true)
+		if titleLbl ~= nil then
+			titleLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_Title, { mult = nextTier.totalMult })
+		end
+		if priceLbl ~= nil then
+			priceLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_Price, { price = nextTier.priceRobux })
+			priceLbl.TextColor3 = UITheme.color(UIThemeTokens.COLORS.AccentGold)
+		end
+		if badgeFrame ~= nil and badgeLbl ~= nil then
+			local showBadge = totalMult > 1.0001
+			badgeFrame.Visible = showBadge
+			if showBadge then
+				badgeLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_ActiveBadge, {
+					mult = formatExpMultNumber(totalMult),
+				})
+			end
+		end
+	end
+
 	local remainingDays = MonetizationRules.getMonthlyBoostRemainingDays(expiresAt, os.time())
 	if remainingDays > 0 then
 		monthlyBoostMenu:setText(
@@ -3399,7 +3450,8 @@ end
 
 local function refreshQuickEquipToast(snapshot: Snapshot)
 	quickEquipButton:setText(tr(LocalizationKeys.Equip_Btn_AutoBest))
-	if modalOpen then
+	local inBossZone = player:GetAttribute("InBossZone") == true
+	if modalOpen or inBossZone then
 		quickEquipHost.Visible = false
 		return
 	end
@@ -3454,7 +3506,7 @@ local function refreshQuickEquipToast(snapshot: Snapshot)
 			preferredType = tmpl.weaponType
 		end
 	end
-	quickEquipHost.Visible = EquipmentUiRules.hasBetterGearUpgrade(
+	local hasBetter = EquipmentUiRules.hasBetterGearUpgrade(
 		weaponSummaries,
 		armorSummaries,
 		accSummaries,
@@ -3464,6 +3516,7 @@ local function refreshQuickEquipToast(snapshot: Snapshot)
 		snapshot.highestClearedFloor,
 		preferredType
 	)
+	quickEquipHost.Visible = EquipmentUiRules.shouldShowQuickEquipToast(hasBetter, modalOpen, inBossZone)
 end
 
 local function render()
@@ -3662,8 +3715,8 @@ stepUpMenu = PopButton.create({
 	parent = rail,
 	size = menuSize,
 	layoutOrder = 3,
-	variant = "Reward",
-	maxTextSize = 22,
+	variant = "Action",
+	maxTextSize = 24,
 	minTextSize = 8,
 	onActivated = function()
 		SoundManager.playCue("UiClick")
@@ -3719,6 +3772,85 @@ end
 mountRailIcon(gearMenu, HudIconUtil.Ids.Equipment)
 mountRailIcon(craftMenu, HudIconUtil.Ids.Craft)
 mountRailIcon(skillMenu, HudIconUtil.Ids.Skills)
+mountRailIcon(stepUpMenu, HudIconUtil.Ids.Mastery)
+
+-- Reference-style "X8 EXP" bold 2-line HUD card with Robux sub-line & active multiplier pill.
+do
+	local faceHost = stepUpMenu.button.Parent
+	if faceHost ~= nil then
+		local title = Instance.new("TextLabel")
+		title.Name = "StepUpTitle"
+		title.BackgroundTransparency = 1
+		title.BorderSizePixel = 0
+		title.Position = UDim2.new(0, 58, 0, 4)
+		title.Size = UDim2.new(1, -66, 0, 27)
+		title.Font = Enum.Font.GothamBlack
+		title.Text = ""
+		title.TextColor3 = COLOR.textPrimary
+		title.TextXAlignment = Enum.TextXAlignment.Left
+		title.TextYAlignment = Enum.TextYAlignment.Center
+		title.AutoLocalize = false
+		title.Active = false
+		title.ZIndex = 6
+		ResponsiveCanvas.fitText(title, 26, 12)
+		UITheme.applyStroke(title, COLOR.strokeColor, UIThemeTokens.STROKES.text, 0)
+		title.Parent = faceHost
+		stepUpTitleLabel = title
+
+		local price = Instance.new("TextLabel")
+		price.Name = "StepUpPrice"
+		price.BackgroundTransparency = 1
+		price.BorderSizePixel = 0
+		price.Position = UDim2.new(0, 58, 0, 30)
+		price.Size = UDim2.new(1, -66, 0, 20)
+		price.Font = Enum.Font.GothamBold
+		price.Text = ""
+		price.TextColor3 = UITheme.color(UIThemeTokens.COLORS.AccentGold)
+		price.TextXAlignment = Enum.TextXAlignment.Left
+		price.TextYAlignment = Enum.TextYAlignment.Center
+		price.AutoLocalize = false
+		price.Active = false
+		price.ZIndex = 6
+		ResponsiveCanvas.fitText(price, 18, 10)
+		UITheme.applyStroke(price, COLOR.strokeColor, 2, 0)
+		price.Parent = faceHost
+		stepUpPriceLabel = price
+	end
+
+	local badge = Instance.new("Frame")
+	badge.Name = "ActiveExpBadge"
+	badge.AnchorPoint = Vector2.new(1, 0)
+	badge.Position = UDim2.new(1, 6, 0, -8)
+	badge.Size = UDim2.fromOffset(78, 22)
+	badge.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
+	badge.BorderSizePixel = 0
+	badge.Visible = false
+	badge.Active = false
+	badge.ZIndex = 9
+	UITheme.applyCorner(badge, 9)
+	UITheme.applyStroke(badge, COLOR.strokeColor, 2, 0)
+	badge.Parent = stepUpMenu.root
+
+	local badgeLabel = Instance.new("TextLabel")
+	badgeLabel.Name = "Label"
+	badgeLabel.BackgroundTransparency = 1
+	badgeLabel.BorderSizePixel = 0
+	badgeLabel.Size = UDim2.fromScale(1, 1)
+	badgeLabel.Font = Enum.Font.GothamBlack
+	badgeLabel.Text = ""
+	badgeLabel.TextColor3 = COLOR.textPrimary
+	badgeLabel.TextXAlignment = Enum.TextXAlignment.Center
+	badgeLabel.TextYAlignment = Enum.TextYAlignment.Center
+	badgeLabel.AutoLocalize = false
+	badgeLabel.Active = false
+	badgeLabel.ZIndex = 10
+	ResponsiveCanvas.fitText(badgeLabel, 15, 9)
+	UITheme.applyStroke(badgeLabel, COLOR.strokeColor, 1.8, 0)
+	badgeLabel.Parent = badge
+
+	stepUpActiveBadge = badge
+	stepUpActiveBadgeLabel = badgeLabel
+end
 
 do
 	local badge = Instance.new("Frame")
@@ -3851,6 +3983,12 @@ table.insert(
 table.insert(
 	connections,
 	player:GetAttributeChangedSignal("MonthlyBoostExpiresAt"):Connect(function()
+		refreshMonetizationButtons()
+	end)
+)
+table.insert(
+	connections,
+	player:GetAttributeChangedSignal("TotalExpMultiplier"):Connect(function()
 		refreshMonetizationButtons()
 	end)
 )
@@ -4074,10 +4212,19 @@ stopInputMode = InputMode.onChanged(function()
 end)
 track(player:GetAttributeChangedSignal("ActiveFloor"):Connect(function()
 	local tree = skillTreeView
-	if cleaned or tree == nil then
+	if cleaned then
 		return
 	end
-	tree:sync(latest, inDungeonNow(), false)
+	if tree ~= nil then
+		tree:sync(latest, inDungeonNow(), false)
+	end
+	refreshQuickEquipToast(latest)
+end))
+track(player:GetAttributeChangedSignal("InBossZone"):Connect(function()
+	if cleaned then
+		return
+	end
+	refreshQuickEquipToast(latest)
 end))
 track(UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 	if processed or not modalOpen then
