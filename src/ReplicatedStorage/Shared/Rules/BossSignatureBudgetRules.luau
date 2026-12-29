@@ -25,90 +25,80 @@ export type SignatureBudgetState = {
 BossSignatureBudgetRules.NEAR_DEATH_SUPPRESS_HP_RATIO = 0.10
 
 local SCHEDULES: { [number]: { SignatureSlot } } = {
-	-- Tutorial: Buff Chick
-	[100] = {
-		{ slotIndex = 1, patternCode = "P045", hpThreshold = 0.80 },
-		{ slotIndex = 2, patternCode = "P041", hpThreshold = 0.50 },
-		{ slotIndex = 3, patternCode = "P010", hpThreshold = 0.25 },
-	},
-	-- B1F: Rabbit
+	-- Tutorial: Buff Chick (v3.2 neutral-only learning)
+	[100] = {},
+	-- B1F: Rabbit (v3.2 intro single jump-wave)
 	[101] = {
-		{ slotIndex = 1, patternCode = "P001_RingDonut", hpThreshold = 0.75 },
-		{ slotIndex = 2, patternCode = "P001_Cross", hpThreshold = 0.35 },
+		{ slotIndex = 1, patternCode = "P010", hpThreshold = 0.60, waveCount = 1 },
 	},
 	-- B2F: Crimson Striker Fox
 	[102] = {
 		{ slotIndex = 1, patternCode = "P002", triggerOnStart = true },
 		{ slotIndex = 2, patternCode = "P015", hpThreshold = 0.65 },
-		{ slotIndex = 3, patternCode = "P002", hpThreshold = 0.30 },
+		{ slotIndex = 3, patternCode = "P002", hpThreshold = 0.35 },
 	},
 	-- B3F: Wolf
 	[103] = {
-		{ slotIndex = 1, patternCode = "P036", hpThreshold = 0.85 },
-		{ slotIndex = 2, patternCode = "P047", hpThreshold = 0.70, waveCount = 1 },
-		{ slotIndex = 3, patternCode = "P047", hpThreshold = 0.35, waveCount = 3 },
+		{ slotIndex = 1, patternCode = "P047", hpThreshold = 0.70, waveCount = 1 },
+		{ slotIndex = 2, patternCode = "P047", hpThreshold = 0.35, waveCount = 3 },
 	},
 	-- B4F: Boar
 	[104] = {
-		{ slotIndex = 1, patternCode = "P023", hpThreshold = 0.75 },
-		{ slotIndex = 2, patternCode = "P030", hpThreshold = 0.35 },
+		{ slotIndex = 1, patternCode = "P023", hpThreshold = 0.60 },
 	},
 	-- B5F: Crocodile
 	[105] = {
 		{ slotIndex = 1, patternCode = "P042", hpThreshold = 0.75 },
-		{ slotIndex = 2, patternCode = "P051", hpThreshold = 0.45 },
+		{ slotIndex = 2, patternCode = "P042", hpThreshold = 0.40 },
 	},
 	-- B6F: Gorilla
 	[106] = {
-		{ slotIndex = 1, patternCode = "P056", hpThreshold = 0.75 },
-		{ slotIndex = 2, patternCode = "P048", hpThreshold = 0.35 },
+		{ slotIndex = 1, patternCode = "P056", hpThreshold = 0.60 },
 	},
 	-- B7F: Bull
 	[107] = {
-		{ slotIndex = 1, patternCode = "P058", hpThreshold = 0.75 },
-		{ slotIndex = 2, patternCode = "P055", hpThreshold = 0.35 },
+		{ slotIndex = 1, patternCode = "P058", hpThreshold = 0.70 },
+		{ slotIndex = 2, patternCode = "P058", hpThreshold = 0.35 },
 	},
 	-- B8F: Tiger
 	[108] = {
-		{ slotIndex = 1, patternCode = "P046", hpThreshold = 0.75 },
+		{ slotIndex = 1, patternCode = "P046", hpThreshold = 0.70 },
 		{ slotIndex = 2, patternCode = "P059", hpThreshold = 0.35 },
 	},
 	-- B9F: Lion
 	[109] = {
-		{ slotIndex = 1, patternCode = "P044", hpThreshold = 0.75 },
+		{ slotIndex = 1, patternCode = "P044", hpThreshold = 0.70 },
 		{ slotIndex = 2, patternCode = "P054", hpThreshold = 0.35 },
 	},
 	-- B10F: Magma Rhino
 	[110] = {
-		{ slotIndex = 1, patternCode = "P062", hpThreshold = 0.75 },
-		{ slotIndex = 2, patternCode = "P038", hpThreshold = 0.35 },
+		{ slotIndex = 1, patternCode = "P002_Magma", hpThreshold = 0.70 },
+		{ slotIndex = 2, patternCode = "P002_Magma", hpThreshold = 0.35 },
 	},
 	-- B11F: Inferno Bear
 	[111] = {
-		{ slotIndex = 1, patternCode = "P028", hpThreshold = 0.75 },
+		{ slotIndex = 1, patternCode = "P028", hpThreshold = 0.70 },
 		{ slotIndex = 2, patternCode = "P032", hpThreshold = 0.35 },
 	},
 	-- B12F: Magma Dragon
 	[112] = {
-		{ slotIndex = 1, patternCode = "P034", hpThreshold = 0.80 },
-		{ slotIndex = 2, patternCode = "P008", hpThreshold = 0.55 },
-		{ slotIndex = 3, patternCode = "P014", hpThreshold = 0.30 },
+		{ slotIndex = 1, patternCode = "P034", hpThreshold = 0.75 },
+		{ slotIndex = 2, patternCode = "P014", hpThreshold = 0.35 },
 	},
 	-- B13F: Polar Bear
 	[113] = {
-		{ slotIndex = 1, patternCode = "P022", hpThreshold = 0.80 },
+		{ slotIndex = 1, patternCode = "P022", hpThreshold = 0.75 },
 		{ slotIndex = 2, patternCode = "P031", hpThreshold = 0.40 },
 	},
 	-- B14F: Glacier Mammoth
 	[114] = {
-		{ slotIndex = 1, patternCode = "P006", hpThreshold = 0.75 },
+		{ slotIndex = 1, patternCode = "P006", hpThreshold = 0.70 },
 		{ slotIndex = 2, patternCode = "P025", hpThreshold = 0.20 },
 	},
 	-- B15F: Supreme Cute Pomeranian
 	[115] = {
-		{ slotIndex = 1, patternCode = "P061", hpThreshold = 0.80 },
-		{ slotIndex = 2, patternCode = "P061", hpThreshold = 0.55 },
-		{ slotIndex = 3, patternCode = "P035", hpThreshold = 0.30 },
+		{ slotIndex = 1, patternCode = "P044_Hyper", hpThreshold = 0.70 },
+		{ slotIndex = 2, patternCode = "P035", hpThreshold = 0.30 },
 	},
 }
 
@@ -286,6 +276,26 @@ end
 function BossSignatureBudgetRules.markNeutralExchangeStarted(state: SignatureBudgetState): SignatureBudgetState
 	local nextState = copyState(state)
 	nextState.needsNeutralExchange = false
+	return nextState
+end
+
+-- Collapses multiple unstarted queued thresholds crossed during a single punish window into the lowest threshold only.
+function BossSignatureBudgetRules.collapsePendingToLowest(state: SignatureBudgetState): SignatureBudgetState
+	local nextState = copyState(state)
+	local queued = nextState.queuedSlots
+	if nextState.pendingSlot == nil or queued == nil or #queued == 0 then
+		return nextState
+	end
+	local lowest = nextState.pendingSlot
+	for _, slot in queued do
+		local curThreshold = if lowest ~= nil and lowest.hpThreshold ~= nil then lowest.hpThreshold else 2
+		local candThreshold = if slot.hpThreshold ~= nil then slot.hpThreshold else 2
+		if candThreshold < curThreshold then
+			lowest = slot
+		end
+	end
+	nextState.pendingSlot = if lowest ~= nil then copySlot(lowest) else nil
+	nextState.queuedSlots = {}
 	return nextState
 end
 

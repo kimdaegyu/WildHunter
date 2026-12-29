@@ -99,6 +99,10 @@ export type BossPatternConfig = {
 	superArmorHardDmgMult: number?,
 	reflectDamageRatio: number?,
 	targetRule: string?,
+	preserveTimingFloors: boolean?,
+	moveDist2: number?,
+	moveStartSec2: number?,
+	moveEndSec2: number?,
 }
 
 export type PatternEffectiveStats = {
@@ -128,6 +132,7 @@ export type PatternSelectContext = {
 	lastMajorPatternCode: string?,
 	excludedPatternCodes: { [string]: boolean }?,
 	validateCandidate: ((BossPatternConfig) -> boolean)?,
+	weightMultiplier: ((BossPatternConfig) -> number)?,
 }
 
 export type BossPartRuntime = {
@@ -279,6 +284,11 @@ local function copyPattern(pattern: BossPatternConfig): BossPatternConfig
 		recoveryDamageState = pattern.recoveryDamageState,
 		superArmorHardDmgMult = pattern.superArmorHardDmgMult,
 		reflectDamageRatio = pattern.reflectDamageRatio,
+		targetRule = pattern.targetRule,
+		preserveTimingFloors = pattern.preserveTimingFloors,
+		moveDist2 = pattern.moveDist2,
+		moveStartSec2 = pattern.moveStartSec2,
+		moveEndSec2 = pattern.moveEndSec2,
 	}
 end
 
@@ -819,11 +829,22 @@ local function effectiveWeight(pattern: BossPatternConfig, isEnraged: boolean): 
 	return pattern.weight * mult
 end
 
-local function rollWeighted(pool: { BossPatternConfig }, isEnraged: boolean, rng: () -> number): BossPatternConfig?
+local function rollWeighted(
+	pool: { BossPatternConfig },
+	isEnraged: boolean,
+	rng: () -> number,
+	weightMultiplier: ((BossPatternConfig) -> number)?
+): BossPatternConfig?
 	local entries: { WeightedRollRules.WeightedEntry } = {}
 	local byId: { [number]: BossPatternConfig } = {}
 	for _, pattern in pool do
 		local weight = effectiveWeight(pattern, isEnraged)
+		if weightMultiplier ~= nil then
+			local mult = weightMultiplier(pattern)
+			if mult == mult and mult >= 0 and mult < math.huge then
+				weight *= mult
+			end
+		end
 		if usableWeight(weight) and byId[pattern.id] == nil then
 			table.insert(entries, {
 				id = pattern.id,
@@ -945,6 +966,8 @@ function BossCombatFSM.choosePattern(
 	end
 	local isEnraged = context ~= nil and context.isEnraged == true
 
+	local weightMultFn = if context ~= nil then context.weightMultiplier else nil
+
 	local function pickFrom(list: { BossPatternConfig }): BossPatternConfig?
 		local matching: { BossPatternConfig } = {}
 		for _, pattern in list do
@@ -953,7 +976,7 @@ function BossCombatFSM.choosePattern(
 			end
 		end
 		local pool = if #matching > 0 then matching else list
-		return rollWeighted(pool, isEnraged, rng)
+		return rollWeighted(pool, isEnraged, rng, weightMultFn)
 	end
 
 	if context ~= nil and context.strictRange == true then
@@ -970,7 +993,7 @@ function BossCombatFSM.choosePattern(
 				eligible = withoutRepeat
 			end
 		end
-		return rollWeighted(eligible, isEnraged, rng)
+		return rollWeighted(eligible, isEnraged, rng, weightMultFn)
 	end
 
 	if context ~= nil then
@@ -1038,17 +1061,33 @@ function BossCombatFSM.resolvePatternEffectiveStats(
 	}
 end
 
-local function lungeDistanceAt(pattern: BossPatternConfig, elapsed: number): number
-	local total = pattern.moveDist or 0
-	if total ~= total or total <= 0 or total == math.huge then
+local function segmentDistanceAt(total: number?, moveStart: number, moveEnd: number, elapsed: number): number
+	if total == nil or total ~= total or total == 0 or total == math.huge or total == -math.huge then
 		return 0
 	end
-	local moveStart = pattern.moveStartSec or pattern.hitStartSec
-	local moveEnd = pattern.moveEndSec or pattern.hitEndSec
 	if moveEnd <= moveStart then
 		return if elapsed >= moveStart then total else 0
 	end
 	return total * math.clamp((elapsed - moveStart) / (moveEnd - moveStart), 0, 1)
+end
+
+local function lungeDistanceAt(pattern: BossPatternConfig, elapsed: number): number
+	local seg1 = segmentDistanceAt(
+		pattern.moveDist,
+		pattern.moveStartSec or pattern.hitStartSec,
+		pattern.moveEndSec or pattern.hitEndSec,
+		elapsed
+	)
+	local seg2 = 0
+	if pattern.moveDist2 ~= nil and pattern.moveDist2 ~= 0 then
+		seg2 = segmentDistanceAt(
+			pattern.moveDist2,
+			pattern.moveStartSec2 or pattern.hitStartSec,
+			pattern.moveEndSec2 or pattern.hitEndSec,
+			elapsed
+		)
+	end
+	return seg1 + seg2
 end
 
 -- Studs the boss lunges while the pattern clock moves from oldElapsed to newElapsed (pattern-time seconds).
@@ -1103,7 +1142,7 @@ local function advancePattern(state: BossState, dt: number): (BossState, { strin
 		return nextState, {}
 	end
 
-	local speedMult = if state.isEnraged then state.enrageSpeedMult else 1
+	local speedMult = if state.isEnraged and pattern.preserveTimingFloors ~= true then state.enrageSpeedMult else 1
 	local events: { string } = {}
 	local oldElapsed = state.phaseElapsed
 	local newElapsed = oldElapsed + dt * speedMult

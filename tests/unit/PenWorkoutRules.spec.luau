@@ -71,7 +71,7 @@ return function(t: any)
 			{ id = 10, kind = "Kettlebell", z = 0.21 },
 			{ id = 12, kind = "Squat", z = 0.00 },
 			{ id = 14, kind = "Squat", z = 0.07 },
-			{ id = 16, kind = "Squat", z = 0.14 },
+			{ id = 16, kind = "Kettlebell", z = 0.14 },
 			{ id = 18, kind = "Squat", z = 0.28 },
 		}
 		for _, spec in centerSpecs do

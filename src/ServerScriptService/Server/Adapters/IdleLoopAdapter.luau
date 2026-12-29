@@ -133,11 +133,9 @@ local gymRng = Random.new()
 local sessionReadyListeners: { (Player) -> () } = {}
 local entryBlockListeners: { (Player) -> () } = {}
 
-local monsterNames: { [number]: string } = {}
 local monsterPrefabs: { [number]: string } = {}
 local eggNames: { [number]: string } = {}
 local eggGrades: { [number]: number } = {}
-local gradeNames: { [number]: string } = {}
 local gradeColors: { [number]: Color3 } = {}
 local hunterLevels: { [number]: HunterLevelRules.HunterLevelConfig } = {}
 
@@ -167,14 +165,11 @@ local function rememberRowId(map: { [number]: string }, row: { [string]: string 
 end
 
 local function loadPresentation()
-	table.clear(monsterNames)
 	table.clear(monsterPrefabs)
 	table.clear(eggNames)
 	table.clear(eggGrades)
-	table.clear(gradeNames)
 	table.clear(gradeColors)
 	for _, row in TableData.rows("MonsterDataSheet") do
-		rememberRowId(monsterNames, row)
 		local monsterId = tonumber(row.Id)
 		local prefabName = row.PrefabName
 		if monsterId ~= nil and prefabName ~= nil and prefabName ~= "" then
@@ -190,7 +185,6 @@ local function loadPresentation()
 		end
 	end
 	for _, row in TableData.rows("GradeDataSheet") do
-		rememberRowId(gradeNames, row)
 		local id = tonumber(row.Id)
 		if id ~= nil and row.ColorHex ~= nil then
 			gradeColors[id] = colorFromHex(row.ColorHex)
@@ -457,6 +451,7 @@ local function addNameplate(parent: BasePart, text: string, studsOffset: Vector3
 	label.TextColor3 = Color3.fromRGB(255, 248, 230)
 	label.TextStrokeTransparency = 0.45
 	label.Text = text
+	label.Visible = text ~= ""
 	label.AutoLocalize = false
 	label.Parent = gui
 
@@ -1780,15 +1775,8 @@ refreshVisuals = function(session: Session, now: number)
 			)
 			token:SetAttribute("BaseHeight", COMPANION_BASE_HEIGHT)
 			token:SetAttribute("PrefabName", monsterPrefabs[monster.monsterId] or "")
-			local monsterKey = monsterNames[monster.monsterId]
-			local gradeKey = gradeNames[monster.gradeId]
-			if monsterKey ~= nil then
-				local label = textFor(player, monsterKey)
-				if gradeKey ~= nil then
-					label = label .. "\n" .. textFor(player, gradeKey)
-				end
-				addNameplate(token, label)
-			end
+			-- Companion overhead keeps Gold/sec only; names sit at token height and clip through gym bodies.
+			addNameplate(token, "")
 			token.Parent = folder
 		end
 	end

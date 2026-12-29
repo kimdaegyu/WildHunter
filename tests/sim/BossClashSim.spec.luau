@@ -369,7 +369,7 @@ return function(t: any)
 		assert.equal(greatsword.moves.Special.hitstopSec, 0.11)
 
 		local patternRows = readRows("BossPatternDataSheet.txt")
-		assert.equal(#patternRows, 82)
+		assert.equal(#patternRows, 86)
 		for _, row in patternRows do
 			for _, column in BOSS_MHW_COLUMNS do
 				assert.truthy(row[column] ~= nil, row.PatternCode .. " " .. column)
@@ -406,37 +406,25 @@ return function(t: any)
 	end)
 
 	t.test("Phase 2 and 3 bosses own their new casts and every boss floor keeps a non-empty pool", function()
-		local expectedPhase2 = {
-			[100] = { "P065", "P045", "P041", "P010", "P066_LeapSlam", "BasicAttack" },
-			[101] = { "P065", "P001_RingDonut", "P001_Cross", "P066_LeapSlam", "BasicAttack" },
+		local expectedByBoss = {
+			[100] = { "N01", "N02", "N03" },
+			[101] = { "P010", "N01", "N05", "N07", "N08" },
+			[102] = { "P002", "P015", "N01", "N05", "N06", "N08" },
+			[103] = { "P047", "N02", "N04", "N05", "N08" },
+			[104] = { "P023", "N03", "N05", "N06", "N07" },
+			[105] = { "P042", "N04", "N05", "N06", "N10" },
+			[106] = { "P056", "N02", "N03", "N07", "N09" },
+			[107] = { "P058", "N03", "N06", "N09", "N10" },
+			[108] = { "P046", "P059", "N01", "N04", "N05", "N08" },
+			[109] = { "P044", "P054", "N02", "N04", "N05", "N06" },
+			[110] = { "P002_Magma", "N03", "N06", "N09", "N10" },
+			[111] = { "P028", "P032", "N02", "N03", "N04", "N10" },
+			[112] = { "P034", "P014", "N04", "N05", "N07", "N10" },
+			[113] = { "P022", "P031", "N02", "N03", "N09", "N10" },
+			[114] = { "P006", "P025", "N03", "N06", "N07", "N09" },
+			[115] = { "P035", "P044_Hyper", "N01", "N05", "N06", "N08" },
 		}
-		for monsterId, codes in expectedPhase2 do
-			local found: { string } = {}
-			for _, pattern in dungeon.bossPatternsByMonsterId[monsterId] do
-				table.insert(found, pattern.patternCode)
-				assert.equal(pattern.castDamageState, "HyperArmor", pattern.patternCode)
-				assert.equal(pattern.activeDamageState, "HyperArmor", pattern.patternCode)
-				assert.equal(pattern.recoveryDamageState, "Vulnerable", pattern.patternCode)
-			end
-			assert.deepEqual(found, codes)
-		end
-		local expectedPhase3And4 = {
-			[102] = { "P065", "P002", "P015", "P066_LeapSlam", "BasicAttack" },
-			[103] = { "P065", "P036", "P047", "P066_LeapSlam", "BasicAttack" },
-			[104] = { "P065", "P023", "P030", "P066_LeapSlam", "BasicAttack" },
-			[105] = { "P065", "P042", "P051", "P066_LeapSlam", "BasicAttack" },
-			[106] = { "P065", "P056", "P048", "P066_LeapSlam", "BasicAttack" },
-			[107] = { "P065", "P058", "P055", "P066_LeapSlam", "BasicAttack" },
-			[108] = { "P065", "P046", "P059", "P066_LeapSlam", "BasicAttack" },
-			[109] = { "P065", "P044", "P054", "P066_LeapSlam", "BasicAttack" },
-			[110] = { "P065", "P062", "P038", "P066_LeapSlam", "BasicAttack" },
-			[111] = { "P065", "P028", "P032", "P066_LeapSlam", "BasicAttack" },
-			[112] = { "P065", "P034", "P008", "P014", "P066_LeapSlam", "BasicAttack" },
-			[113] = { "P065", "P022", "P031", "P066_LeapSlam", "BasicAttack" },
-			[114] = { "P065", "P006", "P025", "P066_LeapSlam", "BasicAttack" },
-			[115] = { "P065", "P061", "P035", "P066_LeapSlam", "BasicAttack" },
-		}
-		for monsterId, codes in expectedPhase3And4 do
+		for monsterId, codes in expectedByBoss do
 			local found: { string } = {}
 			for _, pattern in dungeon.bossPatternsByMonsterId[monsterId] do
 				table.insert(found, pattern.patternCode)

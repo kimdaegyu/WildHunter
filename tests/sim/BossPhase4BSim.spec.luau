@@ -63,6 +63,8 @@ return function(t: any)
 		}, 4.5)
 		assert.truthy(cover.allReachable)
 		assert.truthy(plan.stages[1].stage.hitStartServerTime >= cover.chargeDurationSec - 1e-9)
+		assert.equal(plan.stages[1].damageMode, "MaxHpRatio")
+		assert.equal(plan.stages[1].damageRatio, 0.28)
 
 		local enraged = mustPlan("P056", {
 			speedMult = 1.5,
@@ -148,7 +150,7 @@ return function(t: any)
 		end
 		assert.truthy(smashed)
 		assert.equal(#live, 0)
-		assert.equal(BossGimmickRules.resolveBossWeakenMult(weakenUntil, now + 0.1), 1.20)
+		assert.equal(BossGimmickRules.resolveBossWeakenMult(weakenUntil, now + 0.1), 1.50)
 		assert.equal(BossGimmickRules.resolveBossWeakenMult(weakenUntil, weakenUntil), 1.0)
 
 		local normalSpin = mustPlan("P055")

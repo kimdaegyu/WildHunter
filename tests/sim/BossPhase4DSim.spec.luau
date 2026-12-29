@@ -143,6 +143,7 @@ return function(t: any)
 		local boom = mustPlan("P032", { speedMult = 1.5 })
 		assert.equal(boom.activeDamageState, "Vulnerable")
 		assert.equal(#boom.stages, 6)
+		assert.equal(boom.stages[4].damageRatio, 0.30)
 		assert.near(boom.stages[4].stage.hitStartServerTime - boom.stages[1].stage.hitStartServerTime, 2.0, 1e-9)
 		local outKeys = 0
 		local retKeys = 0

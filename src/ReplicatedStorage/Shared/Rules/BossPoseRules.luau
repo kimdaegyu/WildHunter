@@ -546,6 +546,30 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 				return "Boss_102_P015_BurstCast", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
 			end
 		end
+		if code == "N01" then
+			return "Boss_Common_Basic_OneTwo",
+				{ "Boss_Common_Swipe_Right", "Boss_Common_Swipe_Left", "Boss_AshWyvern_ClawSwipe_01" }
+		elseif code == "N02" then
+			return "Boss_Common_Basic_OneTwoSlam",
+				{ "Boss_Common_HeavySlam", "Boss_Common_Swipe_Right", "Boss_AshWyvern_AshRoarSlam_01" }
+		elseif code == "N03" then
+			return "Boss_Common_Basic_TwoHandSlam", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
+		elseif code == "N04" then
+			return "Boss_Common_Swipe_Left", { "Boss_Common_Swipe_Right", "Boss_AshWyvern_ClawSwipe_01" }
+		elseif code == "N05" then
+			return "Boss_Common_SkillCast", { "Boss_Common_Swipe_Right", "Boss_AshWyvern_TailSweep_01" }
+		elseif code == "N06" or code == "P002_Magma" or code == "P044_Hyper" then
+			if input.tailBroken == true and (code == "N06" or code == "P002_Magma") then
+				return "Boss_102_P002_TailBrokenStumble", { "Boss_102_P002_Charge", "Boss_Common_Chase_Loop" }
+			end
+			return "Boss_102_P002_Charge", { "Boss_Common_Chase_Loop", "Boss_Common_HeavySlam" }
+		elseif code == "N07" then
+			return "Boss_Common_LeapSlam", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
+		elseif code == "N08" then
+			return "Boss_102_P002_Charge", { "Boss_Common_LeapSlam", "Boss_Common_Swipe_Left" }
+		elseif code == "N09" or code == "N10" then
+			return "Boss_Common_SkillCast", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
+		end
 		if code == "BasicAttack" then
 			if variant == "BasicAttack_Jab" then
 				return "Boss_Common_Basic_Jab", { "Boss_Common_Swipe_Left", "Boss_AshWyvern_ClawSwipe_01" }

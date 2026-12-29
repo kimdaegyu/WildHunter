@@ -55,10 +55,10 @@ return function(t: any)
 		local outside = {
 			{ userId = 1, x = 0, z = 0, alive = true },
 		}
-		for step = 1, 10 do
+		for step = 1, 16 do
 			local result = BossGimmickRules.stepFrostbite(chill, frost.brazierSpawns, outside, 1.0, step, nil)
 			chill = result.nextChillByUser
-			if step < 10 then
+			if step < 16 then
 				assert.equal(#result.frozenUserIds, 0)
 			else
 				assert.equal(result.frozenUserIds[1], 1)
@@ -188,19 +188,20 @@ return function(t: any)
 
 		local shrink = mustPlan("P025")
 		assert.near(shrink.frostShrinkStartServerTime, 1.40, 1e-9)
-		assert.equal(shrink.stages[1].stage.geometry.innerRadius, 20)
+		assert.equal(shrink.stages[1].stage.geometry.radius, 22)
+		assert.equal(shrink.stages[1].damage, 0)
 		local startAt = shrink.frostShrinkStartServerTime
 		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, startAt, startAt), 75, 1e-9)
 		local mid = BossGimmickRules.computeShrinkSafeRadius(75, startAt, startAt + 4.5)
-		assert.truthy(mid < 75 and mid > 20)
+		assert.truthy(mid < 75 and mid > 22)
 		local done = BossGimmickRules.computeShrinkSafeRadius(75, startAt, startAt + 9)
-		assert.near(done, 20, 1e-9)
-		assert.truthy(done >= 20)
-		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, startAt, startAt + 30), 20, 1e-9)
+		assert.near(done, 22, 1e-9)
+		assert.truthy(done >= 22)
+		assert.near(BossGimmickRules.computeShrinkSafeRadius(75, startAt, startAt + 30), 22, 1e-9)
 
 		local enragedShrink = mustPlan("P025", { speedMult = 1.5 })
 		assert.near(enragedShrink.frostShrinkStartServerTime, 1.40, 1e-9)
-		assert.near(enragedShrink.stages[1].stage.hitStartServerTime, 1.80, 1e-9)
+		assert.near(enragedShrink.stages[1].stage.hitStartServerTime, 1.40, 1e-9)
 		local partyShrink = mustPlan("P025", {
 			targetPositions = {
 				{ userId = 1, x = 4, z = 0 },

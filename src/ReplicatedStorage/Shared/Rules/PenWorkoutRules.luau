@@ -123,7 +123,7 @@ local CENTER_STATION_SPECS: { { id: number, kind: StationKind, propType: Workout
 	{ id = 10, kind = "Kettlebell", propType = "Kettlebell", zFrac = 0.21 },
 	{ id = 12, kind = "Squat", propType = "None", zFrac = 0.00 },
 	{ id = 14, kind = "Squat", propType = "None", zFrac = 0.07 },
-	{ id = 16, kind = "Squat", propType = "None", zFrac = 0.14 },
+	{ id = 16, kind = "Kettlebell", propType = "Kettlebell", zFrac = 0.14 },
 	{ id = 18, kind = "Squat", propType = "None", zFrac = 0.28 },
 }
 local STATION_KIND_BY_ID: { [number]: StationKind } = {}

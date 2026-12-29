@@ -1278,7 +1278,7 @@ return function(t: any)
 		local bossPatterns = rawData.bossPatternsByMonsterId[floorCfg.bossMonsterId] or {}
 		assert.truthy(#bossPatterns >= 2)
 		for _, p in bossPatterns do
-			if p.patternCode ~= "P065" then
+			if p.patternCode ~= "N01" then
 				fight.floors[1].patternCooldownUntil[p.id] = 100
 			end
 		end
@@ -1297,21 +1297,25 @@ return function(t: any)
 		assert.equal(step2.floors[1].boss.phase, "Approach")
 		assert.equal(findEvent(ev2, "ApproachEnded"), nil)
 
-		-- Reaching <= 13 studs exits Approach and immediately chains into P065 melee swing.
+		-- Reaching <= 13 studs exits Approach and immediately chains into a close-range neutral (N01/N05/N08).
 		local step3, ev3 = DungeonRuntimeDomain.stepFloor(step2, rawData, 1, 1.2, 0.1, {
 			{ userId = 1, distance = 13, alive = true },
 		}, zeroRng)
 		assert.truthy(findEvent(ev3, "ApproachEnded") ~= nil)
 		local started = findEvent(ev3, "PatternStarted")
 		assert.truthy(started ~= nil)
-		assert.equal((started :: any).patternCode, "P065")
+		assert.truthy(
+			(started :: any).patternCode == "N01"
+				or (started :: any).patternCode == "N05"
+				or (started :: any).patternCode == "N08"
+		)
 		assert.equal(step3.floors[1].boss.phase, "Telegraph")
 
-		-- Even when a mid-range pattern (P066_LeapSlam: 18..34) is off cooldown and P065 is on cooldown,
-		-- distance 17 (below minRange=18) must NOT prematurely cancel Approach into Idle; once in 18..32 it exits directly into P066_LeapSlam.
+		-- Even when a mid-range pattern (N07: 18..38) is off cooldown and close patterns are on cooldown,
+		-- distance 17 (below minRange=18) must NOT prematurely cancel Approach into Idle; once in 18..32 it exits directly into N07.
 		local leapFight = startB1F()
 		for _, p in bossPatterns do
-			if p.patternCode ~= "P066_LeapSlam" then
+			if p.patternCode ~= "N07" then
 				leapFight.floors[1].patternCooldownUntil[p.id] = 100
 			end
 		end
@@ -1331,14 +1335,14 @@ return function(t: any)
 		}, zeroRng)
 		assert.equal(timedOut.floors[1].boss.phase, "Approach")
 
-		-- Stepping into 24 studs (inside P066_LeapSlam 18..34) exits Approach directly into P066_LeapSlam.
+		-- Stepping into 24 studs (inside N07 18..38) exits Approach directly into N07.
 		local inLeapRange, leapEv = DungeonRuntimeDomain.stepFloor(timedOut, rawData, 1, 4.2, 0.1, {
 			{ userId = 1, distance = 24, alive = true },
 		}, zeroRng)
 		assert.truthy(findEvent(leapEv, "ApproachEnded") ~= nil)
 		local leapStarted = findEvent(leapEv, "PatternStarted")
 		assert.truthy(leapStarted ~= nil)
-		assert.equal((leapStarted :: any).patternCode, "P066_LeapSlam")
+		assert.equal((leapStarted :: any).patternCode, "N07")
 		assert.equal(inLeapRange.floors[1].boss.phase, "Telegraph")
 	end)
 
@@ -1456,9 +1460,18 @@ return function(t: any)
 		if started ~= nil then
 			assert.truthy(started.patternCode ~= "P059", "P059 must never follow P046 back-to-back")
 		end
-		-- After an intervening P065 basic cast (lastPatternCode = "P065", lastMajorPatternCode still "P046"),
-		-- P059 must unlock and fire normally instead of staying permanently blocked.
-		world.floors[1].lastPatternCode = "P065"
+		-- After an intervening neutral cast (lastPatternCode = "N01", lastMajorPatternCode still "P046"),
+		-- a queued P059 must unlock and fire normally instead of staying permanently blocked.
+		world.floors[1].lastPatternCode = "N01"
+		world.floors[1].signatureBudget = {
+			monsterId = 108,
+			triggeredSlots = { [1] = true, [2] = true },
+			pendingSlot = { slotIndex = 2, patternCode = "P059", hpThreshold = 0.35 },
+			queuedSlots = {},
+			consumedCount = 1,
+			needsNeutralExchange = false,
+			encounterStarted = true,
+		}
 		local _, afterBasicEvents = DungeonRuntimeDomain.stepFloor(world, rawData, 1, 6, 0.05, {
 			{ userId = 1, distance = 20, alive = true },
 		}, function()
@@ -1466,7 +1479,7 @@ return function(t: any)
 		end)
 		local unlocked = findEvent(afterBasicEvents, "PatternStarted")
 		assert.truthy(unlocked ~= nil)
-		assert.truthy(unlocked.patternCode == "P059" or unlocked.patternCode == "P066_LeapSlam")
+		assert.equal(unlocked.patternCode, "P059")
 	end)
 
 	t.test("P046 cannot recast while reflect is active or during the 3s post-reflect cooldown", function()
@@ -1491,11 +1504,11 @@ return function(t: any)
 			end
 		end
 		assert.truthy(p046Id ~= nil)
-		-- Trigger B8F Tiger's 75% HP signature milestone so P046 is queued in the signature budget.
+		-- Trigger B8F Tiger's 70% HP signature milestone so P046 is queued in the signature budget.
 		local tigerMaxHp = world.floors[1].boss.maxHp
 		local chipRes = DungeonRuntimeDomain.applyBossHit(world, rawData, {
 			userId = 1,
-			damage = tigerMaxHp * 0.26,
+			damage = tigerMaxHp * 0.31,
 			stunDamage = 0,
 			knockdownDamage = 0,
 			partBreakDamage = 0,
@@ -1599,7 +1612,9 @@ return function(t: any)
 			}, zeroRng)
 			local sNeutral = findEvent(ev3, "PatternStarted")
 			assert.truthy(sNeutral ~= nil)
-			assert.equal(sNeutral.patternCode, "P065")
+			assert.truthy(
+				sNeutral.patternCode == "N01" or sNeutral.patternCode == "N05" or sNeutral.patternCode == "N08"
+			)
 
 			-- 3) After neutral exchange, P015 fires as signature #2.
 			w3.floors[1].boss.phase = "Idle"
@@ -1612,7 +1627,7 @@ return function(t: any)
 			assert.equal(s2.patternCode, "P015")
 			assert.equal(w4.floors[1].signatureBudget.consumedCount, 2)
 
-			-- 4) Drop HP below 30% -> after 1 neutral P065, P002 fires as signature #3.
+			-- 4) Drop HP below 35% -> after 1 neutral exchange, P002 fires as signature #3.
 			local hit2 = DungeonRuntimeDomain.applyBossHit(w4, rawData, {
 				userId = 1,
 				damage = maxHp * 0.35,
@@ -1645,7 +1660,7 @@ return function(t: any)
 			}, zeroRng)
 			local sAfter = findEvent(ev8, "PatternStarted")
 			assert.truthy(sAfter ~= nil)
-			assert.equal(sAfter.patternCode, "P065")
+			assert.truthy(sAfter.patternCode ~= "P002" and sAfter.patternCode ~= "P015")
 		end
 	)
 

@@ -1119,21 +1119,11 @@ local function styleCompanionOverhead(part: BasePart)
 	end
 	-- Preserve stud Size / MaxDistance from the server plate.
 	local label = plate:FindFirstChild("Label")
-	if label == nil or not label:IsA("TextLabel") then
-		return
+	if label ~= nil and label:IsA("TextLabel") then
+		label.BackgroundTransparency = 1
+		label.Visible = false
+		label.Text = ""
 	end
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 0.58)
-	label.Position = UDim2.fromScale(0, 0)
-	label.TextStrokeTransparency = 1
-
-	local monsterId = part:GetAttribute("MonsterId")
-	local nameKey = if type(monsterId) == "number" then MONSTER_NAME_KEYS[tostring(math.floor(monsterId))] else nil
-	if nameKey ~= nil then
-		label.Text = Localization.getText(nameKey, nil)
-	end
-	local gradeId = part:GetAttribute("GradeId")
-	applyWorldGradient(label, gradePreset(if type(gradeId) == "number" then gradeId else nil), 3)
 
 	local income = plate:FindFirstChild("IncomeLabel")
 	if income == nil or not income:IsA("TextLabel") then
@@ -1141,8 +1131,6 @@ local function styleCompanionOverhead(part: BasePart)
 		created.Name = "IncomeLabel"
 		created.BackgroundTransparency = 1
 		created.BorderSizePixel = 0
-		created.Position = UDim2.fromScale(0, 0.58)
-		created.Size = UDim2.fromScale(1, 0.42)
 		created.TextScaled = true
 		created.AutoLocalize = false
 		created.Parent = plate
@@ -1153,6 +1141,8 @@ local function styleCompanionOverhead(part: BasePart)
 		income = created
 	end
 	local incomeLabel = income :: TextLabel
+	incomeLabel.Position = UDim2.fromScale(0, 0)
+	incomeLabel.Size = UDim2.fromScale(1, 1)
 	local goldPerSec = part:GetAttribute("GoldPerSec")
 	local amount = if type(goldPerSec) == "number" and goldPerSec == goldPerSec then goldPerSec else 0
 	incomeLabel.Text = Localization.getText(LocalizationKeys.Hud_GoldPerSec, nil, {

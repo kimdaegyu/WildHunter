@@ -738,7 +738,7 @@ local function startOfflineGoldFlight(fromGold: number, toGold: number, gainedGo
 		img.Name = "FlyingGold_" .. tostring(spec.index)
 		img.AnchorPoint = Vector2.new(0.5, 0.5)
 		img.Position = UDim2.fromOffset(spec.startX, spec.startY)
-		img.Size = UDim2.fromOffset(48, 48)
+		img.Size = UDim2.fromOffset(96, 96)
 		img.BackgroundTransparency = 1
 		img.BorderSizePixel = 0
 		img.ScaleType = Enum.ScaleType.Fit

@@ -174,6 +174,7 @@ Present.telegraphEvent = nil :: RemoteEvent?
 Present.multiStage = require(ReplicatedStorage.Shared.Rules.BossMultiStageRules)
 Present.hazardRules = require(ReplicatedStorage.Shared.Rules.BossHazardRules)
 Present.gimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules)
+Present.habitRules = require(ReplicatedStorage.Shared.Rules.BossNeutralHabitRules)
 Present.justDodge = require(ReplicatedStorage.Shared.Rules.JustDodgeRules)
 Present.bossReviveRules = require(ReplicatedStorage.Shared.Rules.BossReviveRules)
 Present.monetizationRules = require(ReplicatedStorage.Shared.Rules.MonetizationRules)
@@ -279,6 +280,9 @@ type FloorVisual = {
 	dumbbellModels: { [number]: Model },
 	nextDumbbellId: number,
 	bossWeakenUntil: number,
+	bossWeakenMult: number,
+	playedBossCues: { [string]: boolean },
+	reflectCancelled: boolean,
 	damageReductionAuraPart: Part?,
 	reflectWindowStartAt: number?,
 	reflectWindowEndAt: number?,
@@ -2456,6 +2460,9 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		dumbbellModels = {},
 		nextDumbbellId = 0,
 		bossWeakenUntil = 0,
+		bossWeakenMult = 1.0,
+		playedBossCues = {},
+		reflectCancelled = false,
 		damageReductionAuraPart = nil,
 		reflectWindowStartAt = nil,
 		reflectWindowEndAt = nil,
@@ -3516,6 +3523,7 @@ function Present.damageStonePrison(visual: FloorVisual, prisonId: number, damage
 			local current = world
 			local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
 			if runtime ~= nil and runtime.boss.phase ~= "Dead" then
+				Present.emitBossSfx(visual, runtime, "BossPrisonShatter", 0)
 				visual.p047GroggyStartAt = now
 				visual.p047GroggyEndAt = now + outcome.bossHeadBowDurationSec
 				runtime.boss.damageStateOverride = "GroggyExpose"
@@ -3618,6 +3626,7 @@ function Present.spawnStonePrison(
 		originZ = state.z,
 		floorY = floorY,
 	}, nil)
+	Present.emitBossSfx(visual, runtime, "BossPrisonTrap", 0, state.x, state.z)
 end
 
 function Present.stepStonePrisons(
@@ -3747,6 +3756,62 @@ function Present.clearReflectShield(visual: FloorVisual)
 		visual.bossModel:SetAttribute("BossReflectActive", false)
 	end
 	destroyNamedChild(visual.model, "BossReflectShield")
+end
+
+function Present.emitBossSfx(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	cueKey: string,
+	stageId: number,
+	originX: number?,
+	originZ: number?
+)
+	if not Present.gimmickRules.shouldPlayBossCue(visual.playedBossCues, runtime.bossCastSeq, stageId, cueKey) then
+		return
+	end
+	Present.sendPacket(visual, {
+		kind = "BossSfx",
+		resetSeq = runtime.bossResetSeq,
+		castId = runtime.bossCastSeq,
+		stageId = stageId,
+		seq = 1,
+		cueKey = cueKey,
+		originX = if originX ~= nil then originX else visual.bossX,
+		originZ = if originZ ~= nil then originZ else visual.bossZ,
+		floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil),
+	}, nil)
+end
+
+function Present.clearP046Reflect(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState?)
+	if runtime ~= nil then
+		if runtime.boss.reflectActive == true then
+			local clock = os.clock()
+			if clock ~= clock or math.abs(clock) == math.huge or clock < 0 then
+				clock = 0
+			end
+			local prevUntil = runtime.reflectCooldownUntil
+			if
+				type(prevUntil) ~= "number"
+				or prevUntil ~= prevUntil
+				or math.abs(prevUntil) == math.huge
+				or prevUntil < 0
+			then
+				prevUntil = 0
+			end
+			runtime.reflectCooldownUntil =
+				math.max(prevUntil, clock + Present.gimmickRules.P046_POST_REFLECT_COOLDOWN_SEC)
+		end
+		runtime.boss.reflectActive = false
+		runtime.boss.reflectStartedAt = nil
+		if runtime.boss.damageStateOverride == "Reflect" then
+			runtime.boss.damageStateOverride = nil
+		end
+	end
+	visual.reflectWindowStartAt = nil
+	visual.reflectWindowEndAt = nil
+	visual.reflectWindowStartClock = nil
+	visual.reflectVfxSent = false
+	Present.clearReflectShield(visual)
 end
 
 function Present.ensureReflectShield(visual: FloorVisual)
@@ -4026,6 +4091,7 @@ function Present.spawnSafeDome(
 	model.Parent = visual.model
 	visual.safeDomeModel = model
 	visual.activeSafeDome = dome
+	Present.emitBossSfx(visual, runtime, "BossDomeOpen", 0, dome.x, dome.z)
 	Present.sendPacket(visual, {
 		kind = "SafeDomeSpawn",
 		resetSeq = runtime.bossResetSeq,
@@ -4095,6 +4161,7 @@ function Present.spawnChainTether(
 		originZ = visual.bossZ,
 		floorY = floorY,
 	}, nil)
+	Present.emitBossSfx(visual, runtime, "BossChainLink", 0)
 end
 
 function Present.clearSpearBarrier(visual: FloorVisual)
@@ -4262,6 +4329,15 @@ function Present.stepPhase4D(
 	end
 	if visual.spearBarrier ~= nil and (visual.spearBarrier.broken or now > visual.spearBarrier.expiresAt + 0.3) then
 		Present.clearSpearBarrier(visual)
+	elseif visual.spearBarrier ~= nil then
+		local aliveCount = 0
+		for _, body in bodies do
+			if body.humanoid.Health > 0 then
+				aliveCount += 1
+			end
+		end
+		visual.spearBarrier.hitsRequired =
+			Present.gimmickRules.resolveSpearHitsRequired(aliveCount, visual.spearBarrier.hitsRequired)
 	end
 	if visual.chainTether ~= nil then
 		local playersById: { [number]: { x: number, z: number, alive: boolean? } } = {}
@@ -4306,6 +4382,9 @@ function Present.stepPhase4D(
 			end
 		end
 		if res.dissolvedNow then
+			if res.nextTether.brokenCleanly then
+				Present.emitBossSfx(visual, runtime, "BossChainSnap", 0)
+			end
 			Present.clearChainTether(visual)
 		end
 	end
@@ -4860,7 +4939,9 @@ function Present.stepPhase5(
 				readBossConstNumber("BossB13WeakenDurationSec", Present.gimmickRules.P031_WEAKEN_DURATION_SEC)
 			if b13WeakenSec > 0 then
 				visual.bossWeakenUntil = math.max(visual.bossWeakenUntil, now + b13WeakenSec)
+				visual.bossWeakenMult = Present.gimmickRules.P031_WEAKEN_DAMAGE_MULT
 			end
+			Present.emitBossSfx(visual, runtime, "BossBoomerangClash", 0)
 			Present.sendPacket(visual, {
 				kind = "FrostPaused",
 				resetSeq = runtime.bossResetSeq,
@@ -5170,7 +5251,10 @@ function Present.stepPhase4B(
 		local b7WeakenSec =
 			readBossConstNumber("BossB7WeakenDurationSec", Present.gimmickRules.P058_WEAKEN_DURATION_SEC)
 		visual.bossWeakenUntil = math.max(visual.bossWeakenUntil, now + b7WeakenSec)
+		visual.bossWeakenMult = Present.gimmickRules.P058_WEAKEN_DAMAGE_MULT
+		Present.emitBossSfx(visual, runtime, "BossWeakenBreak", 0)
 		for _, col in stepResult.pillarCollisions do
+			Present.emitBossSfx(visual, runtime, "BossPillarCrash", 0, col.x, col.z)
 			Present.sendPacket(visual, {
 				kind = "PillarSmash",
 				resetSeq = runtime.bossResetSeq,
@@ -5379,7 +5463,8 @@ function Present.applyMeleeGimmickHits(
 		end
 	end
 	for _, hit in hitPrisons do
-		Present.damageStonePrison(visual, hit.id, damage, now)
+		local wallScore = Present.gimmickRules.computePrisonWallHitScore(moveKey)
+		Present.damageStonePrison(visual, hit.id, wallScore, now)
 		Present.sendPacket(visual, {
 			kind = "GimmickHitFx",
 			resetSeq = runtime.bossResetSeq,
@@ -5400,6 +5485,7 @@ function Present.applyMeleeGimmickHits(
 		then
 			local weight = Present.gimmickRules.resolveSpearHitWeight(weaponType, moveKey)
 			if Present.hitSpearBarrier(visual, weight, now, player.UserId) then
+				Present.emitBossSfx(visual, runtime, "BossSpearHit", 0)
 				Present.sendPacket(visual, {
 					kind = "GimmickHitFx",
 					resetSeq = runtime.bossResetSeq,
@@ -5413,22 +5499,6 @@ function Present.applyMeleeGimmickHits(
 			end
 		end
 	end
-end
-
-local function finiteDomainClock(now: number): number
-	if now ~= now or math.abs(now) == math.huge or now < 0 then
-		return 0
-	end
-	return now
-end
-
-local function armReflectCooldown(runtime: DungeonRuntimeDomain.FloorRuntimeState)
-	local clock = finiteDomainClock(os.clock())
-	local prevUntil = runtime.reflectCooldownUntil
-	if type(prevUntil) ~= "number" or prevUntil ~= prevUntil or math.abs(prevUntil) == math.huge or prevUntil < 0 then
-		prevUntil = 0
-	end
-	runtime.reflectCooldownUntil = math.max(prevUntil, clock + Present.gimmickRules.P046_POST_REFLECT_COOLDOWN_SEC)
 end
 
 -- Interrupts a multi-stage cast. Residual zones (persistOnCancel) stay on the ground.
@@ -5448,18 +5518,11 @@ function Present.cancelPlan(visual: FloorVisual)
 	table.clear(visual.firedDedupeHits)
 	visual.p047GroggyStartAt = nil
 	visual.p047GroggyEndAt = nil
-	visual.reflectWindowStartAt = nil
-	visual.reflectWindowEndAt = nil
-	visual.reflectWindowStartClock = nil
-	visual.reflectVfxSent = false
 	visual.pendingCoverRockSpawn = false
+	visual.reflectCancelled = true
 	local current = world
 	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
-	if runtime ~= nil and runtime.boss.reflectActive == true then
-		armReflectCooldown(runtime)
-		runtime.boss.reflectActive = false
-	end
-	Present.clearReflectShield(visual)
+	Present.clearP046Reflect(visual, runtime)
 	visual.invulnWindowStartAt = nil
 	visual.invulnWindowEndAt = nil
 	visual.invulnVfxSent = false
@@ -5502,16 +5565,15 @@ function Present.resetPhase2(visual: FloorVisual)
 	Present.pruneHazards(visual, true)
 	visual.bossVulnUntil = 0
 	visual.bossWeakenUntil = 0
+	visual.bossWeakenMult = 1.0
+	table.clear(visual.playedBossCues)
+	visual.reflectCancelled = false
 	visual.tutorialP045Used = false
 	table.clear(visual.firstCastUsedByPattern)
 	visual.p047GroggyStartAt = nil
 	visual.p047GroggyEndAt = nil
 	visual.p030GroggyState = nil
-	visual.reflectWindowStartAt = nil
-	visual.reflectWindowEndAt = nil
-	visual.reflectWindowStartClock = nil
-	visual.reflectVfxSent = false
-	Present.clearReflectShield(visual)
+	Present.clearP046Reflect(visual, runtime)
 	visual.invulnWindowStartAt = nil
 	visual.invulnWindowEndAt = nil
 	visual.invulnVfxSent = false
@@ -6273,6 +6335,7 @@ function Present.startPlan(
 		brokenParts = Present.brokenPartFlags(boss),
 		p065Variant = event.p065Variant,
 		basicAttackVariant = event.basicAttackVariant,
+		monsterId = resolveRuntimeBossMonsterId(data, floorCfg, runtime.isTutorial),
 	})
 	if plan == nil then
 		warn("[Dungeon] No cast plan for pattern " .. pattern.patternCode .. ": " .. tostring(reason))
@@ -6356,24 +6419,19 @@ function Present.startPlan(
 	if type(plan.coverRocks) == "table" and #plan.coverRocks > 0 then
 		local lastStage = plan.stages[#plan.stages]
 		local rockExpire = if lastStage ~= nil then lastStage.stage.hitEndServerTime + 1.2 else now + 7.0
-		if arenaCenterLeap then
-			visual.coverRocks = plan.coverRocks
-			visual.coverRocksExpireAt = rockExpire
-			visual.pendingCoverRockSpawn = true
-		else
-			visual.pendingCoverRockSpawn = false
-			Present.spawnCoverRocks(visual, plan.coverRocks, center.x, center.z, rockExpire)
-			Present.sendPacket(visual, {
-				kind = "CoverWarning",
-				resetSeq = runtime.bossResetSeq,
-				castId = castId,
-				stageId = 0,
-				seq = 1,
-				originX = center.x,
-				originZ = center.z,
-				floorY = readTelegraphSurfaceY(visual.layout.originY),
-			}, nil)
-		end
+		visual.pendingCoverRockSpawn = false
+		Present.spawnCoverRocks(visual, plan.coverRocks, center.x, center.z, rockExpire)
+		Present.emitBossSfx(visual, runtime, "BossPillarCrash", 0, center.x, center.z)
+		Present.sendPacket(visual, {
+			kind = "CoverWarning",
+			resetSeq = runtime.bossResetSeq,
+			castId = castId,
+			stageId = 0,
+			seq = 1,
+			originX = center.x,
+			originZ = center.z,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+		}, nil)
 	end
 	if type(plan.arenaPillars) == "table" and #plan.arenaPillars > 0 then
 		Present.spawnArenaPillars(visual, plan.arenaPillars, now + 19.0)
@@ -6381,10 +6439,13 @@ function Present.startPlan(
 	if type(plan.dumbbellSpawns) == "table" and #plan.dumbbellSpawns > 0 then
 		Present.spawnTrackingDumbbells(visual, plan.dumbbellSpawns, now)
 	end
+	visual.reflectCancelled = false
 	visual.reflectWindowStartAt = plan.reflectWindowStartServerTime
 	visual.reflectWindowEndAt = plan.reflectWindowEndServerTime
 	visual.reflectWindowStartClock = nil
 	visual.reflectVfxSent = false
+	local roarId = resolveRuntimeBossMonsterId(data, floorCfg, runtime.isTutorial)
+	Present.emitBossSfx(visual, runtime, "BossRoar_" .. tostring(roarId), 0)
 	visual.invulnWindowStartAt = plan.invulnWindowStartServerTime
 	visual.invulnWindowEndAt = plan.invulnWindowEndServerTime
 	visual.invulnVfxSent = false
@@ -6518,6 +6579,7 @@ function Present.planStageExtra(visual: FloorVisual, bp: any): { [string]: any }
 		and bp.stage.patternCode ~= "P044"
 		and bp.stage.patternCode ~= "P054"
 		and bp.stage.patternCode ~= "P032"
+		and bp.stage.patternCode ~= "P046"
 		and not (bp.stage.patternCode == "P062" and bp.stageId == 2)
 		and not (bp.stage.patternCode == "BasicAttack" and bp.stage.geometry.shape == "Circle")
 	then
@@ -6622,6 +6684,10 @@ function Present.applyPhase2Hit(
 			end
 		end
 	end
+	if visual.chainTether ~= nil and type(impact.knockbackDist) == "number" and impact.knockbackDist > 0 then
+		visual.chainTether =
+			Present.gimmickRules.grantChainKnockbackGrace(visual.chainTether, Workspace:GetServerTimeNow())
+	end
 end
 
 -- Puts a stage's swept or periodic hazard into the world and announces it.
@@ -6650,6 +6716,53 @@ function Present.launchHazard(visual: FloorVisual, bp: any, now: number)
 		return
 	end
 	visual.hazardWorld = nextWorld
+	if spec.groupId == Present.gimmickRules.POISON_GROUP_ID then
+		local pools = {}
+		for _, hazard in visual.hazardWorld.hazards do
+			if hazard.groupId == Present.gimmickRules.POISON_GROUP_ID and hazard.isSafeArea ~= true then
+				table.insert(pools, {
+					hazardId = hazard.hazardId,
+					x = hazard.originX,
+					z = hazard.originZ,
+					radius = hazard.geometry.radius or 24,
+					spawnedAt = hazard.startTime,
+				})
+			end
+		end
+		local center = visual.layout.bossArenaCenter
+		local spawn = visual.layout.bossSpawn
+		local evict = Present.gimmickRules.selectPoisonPoolsToEvict(pools, nil, center.x, center.z, spawn.x, spawn.z)
+		local newestBlocks = false
+		local newestRadius = spec.geometry.radius or 24
+		if
+			math.sqrt((spec.originX - center.x) ^ 2 + (spec.originZ - center.z) ^ 2) <= newestRadius
+			or math.sqrt((spec.originX - spawn.x) ^ 2 + (spec.originZ - spawn.z) ^ 2) <= newestRadius
+		then
+			newestBlocks = true
+		end
+		if newestBlocks and #pools > 1 then
+			table.sort(pools, function(a, b)
+				return a.spawnedAt < b.spawnedAt
+			end)
+			if table.find(evict, pools[1].hazardId) == nil then
+				table.insert(evict, pools[1].hazardId)
+			end
+		end
+		if #evict > 0 then
+			local keep = {}
+			local evictSet: { [number]: boolean } = {}
+			for _, id in evict do
+				evictSet[id] = true
+			end
+			for _, hazard in visual.hazardWorld.hazards do
+				if evictSet[hazard.hazardId] ~= true then
+					table.insert(keep, hazard)
+				end
+			end
+			visual.hazardWorld.hazards = keep
+			Present.pruneHazards(visual, true)
+		end
+	end
 	local packet = {
 		kind = "Spawn",
 		resetSeq = stage.resetSeq,
@@ -6725,12 +6838,71 @@ function Present.beginBossDash(visual: FloorVisual, startX: number, startZ: numb
 end
 
 function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, bp: any, now: number)
-	-- P066_LeapSlam lands directly on the locked target circle.
-	if bp.stage.patternCode == "P066_LeapSlam" then
+	-- P066_LeapSlam and N07 land directly on the locked target circle.
+	if bp.stage.patternCode == "P066_LeapSlam" or bp.stage.patternCode == "N07" then
 		visual.bossX = visual.leapTargetX
 		visual.bossZ = visual.leapTargetZ
 		visual.leapArcStartAt = nil
 		visual.leapArcEndAt = nil
+	end
+	-- P002_Magma lunges strictly to its Lock-frozen endpoint and spawns small magma pools along the trail.
+	if bp.stage.patternCode == "P002_Magma" and visual.activePlan ~= nil then
+		local plan = visual.activePlan
+		local dashStartX = visual.bossX
+		local dashStartZ = visual.bossZ
+		if type(plan.lockedChargeEndX) == "number" and type(plan.lockedChargeEndZ) == "number" then
+			visual.bossX = plan.lockedChargeEndX
+			visual.bossZ = plan.lockedChargeEndZ
+			Present.beginBossDash(visual, dashStartX, dashStartZ, visual.bossX, visual.bossZ)
+		end
+		if type(plan.magmaTrailDrops) == "table" then
+			local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+			for _, drop in plan.magmaTrailDrops do
+				local nextWorld, spawned = Present.hazardRules.addHazard(visual.hazardWorld, {
+					hazardId = 0,
+					resetSeq = runtime.bossResetSeq,
+					castId = bp.stage.castId,
+					groupId = "P002_Magma_Pool",
+					dedupeGroup = "P002_Magma_Pool",
+					hitMode = "Periodic",
+					defenseTag = "Unblockable",
+					geometry = { shape = "Circle", radius = drop.radius },
+					originX = drop.x,
+					originZ = drop.z,
+					dirX = 0,
+					dirZ = 1,
+					floorY = floorY,
+					damage = drop.damage,
+					startTime = now,
+					hitStartTime = now + 0.15,
+					expiresAt = drop.expiresAtServerTime,
+					tickIntervalSec = 0.50,
+					persistOnCancel = true,
+				})
+				visual.hazardWorld = nextWorld
+				if spawned ~= nil then
+					Present.sendHazardSpawn(visual, spawned)
+				end
+			end
+		end
+	end
+	-- P044_Hyper performs rapid arena-clamped dashes along each stage direction.
+	if bp.stage.patternCode == "P044_Hyper" then
+		local stage = bp.stage
+		local layout = visual.layout
+		local dashStartX = visual.bossX
+		local dashStartZ = visual.bossZ
+		visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+			visual.bossX,
+			visual.bossZ,
+			stage.dirX,
+			stage.dirZ,
+			math.min(stage.geometry.length or 42, 42),
+			layout.bossArenaCenter.x,
+			layout.bossArenaCenter.z,
+			layout.bossArenaRadius
+		)
+		Present.beginBossDash(visual, dashStartX, dashStartZ, visual.bossX, visual.bossZ)
 	end
 	-- P002 fox charge actually lunges the boss along the locked telegraph line.
 	if bp.stage.patternCode == "P002" then
@@ -6990,7 +7162,7 @@ function Present.aimPlanStage(
 	local extra = Present.planStageExtra(visual, bp)
 	if didLock then
 		bp.stage = nextStage
-		if nextStage.patternCode == "P066_LeapSlam" then
+		if nextStage.patternCode == "P066_LeapSlam" or nextStage.patternCode == "N07" then
 			local layout = visual.layout
 			local distToTarget = math.sqrt(
 				(nextStage.originX - visual.bossX) * (nextStage.originX - visual.bossX)
@@ -7028,32 +7200,9 @@ function Present.aimPlanStage(
 end
 
 function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, now: number)
-	-- Manage passive Damage Reduction buff for B7 Bull (90%) and B13 Polar Bear (50%) when not weakened.
-	if
-		runtime.boss.phase ~= "Dead"
-		and runtime.boss.phase ~= "Stunned"
-		and runtime.boss.phase ~= "KnockedDown"
-		and runtime.session.bossEncounterActive
-	then
-		local baseReduction = 0
-		if runtime.floor == 7 and runtime.isTutorial ~= true then
-			baseReduction =
-				readBossConstNumber("BossB7DamageReductionRatio", Present.gimmickRules.P058_DEFAULT_DAMAGE_REDUCTION)
-		elseif runtime.floor == 13 and runtime.isTutorial ~= true then
-			baseReduction =
-				readBossConstNumber("BossB13DamageReductionRatio", Present.gimmickRules.P031_DEFAULT_DAMAGE_REDUCTION)
-		end
-		if baseReduction > 0 and now >= visual.bossWeakenUntil then
-			runtime.boss.damageReductionRatio = baseReduction
-			Present.ensureDamageReductionAura(visual, baseReduction)
-		else
-			runtime.boss.damageReductionRatio = 0
-			Present.clearDamageReductionAura(visual)
-		end
-	else
-		runtime.boss.damageReductionRatio = 0
-		Present.clearDamageReductionAura(visual)
-	end
+	-- v3.2 Phase 1: B7 Bull (90%) and B13 Polar Bear (50%) passive damage reduction removed.
+	runtime.boss.damageReductionRatio = 0
+	Present.clearDamageReductionAura(visual)
 	-- Manage P047 post-landing GroggyExpose window (opens strictly after final jump wave landing).
 	if visual.p047GroggyStartAt ~= nil and visual.p047GroggyEndAt ~= nil then
 		if
@@ -7072,23 +7221,25 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 			visual.p047GroggyEndAt = nil
 		end
 	end
-	-- Manage P046 Reflect shield window (independent buff so the boss can keep attacking while reflecting).
-	if visual.reflectWindowStartAt ~= nil and visual.reflectWindowEndAt ~= nil then
-		if
-			now >= visual.reflectWindowStartAt
-			and now < visual.reflectWindowEndAt
-			and runtime.boss.phase ~= "Dead"
-			and runtime.boss.phase ~= "Stunned"
-			and runtime.boss.phase ~= "KnockedDown"
-		then
+	-- Manage P046 single-sequence Reflect (4.0s, facing locked) then 2.0s Exhausted recovery.
+	if visual.reflectCancelled == true then
+		Present.clearP046Reflect(visual, runtime)
+	elseif visual.reflectWindowStartAt ~= nil and visual.reflectWindowEndAt ~= nil then
+		local interrupted = runtime.boss.phase == "Dead"
+			or runtime.boss.phase == "Stunned"
+			or runtime.boss.phase == "KnockedDown"
+			or runtime.boss.phase == "PartBreak"
+		if now >= visual.reflectWindowStartAt and now < visual.reflectWindowEndAt and not interrupted then
 			if visual.reflectWindowStartClock == nil then
 				visual.reflectWindowStartClock = os.clock() - math.max(0, now - visual.reflectWindowStartAt)
 			end
 			runtime.boss.reflectActive = true
 			runtime.boss.reflectStartedAt = visual.reflectWindowStartClock
+			runtime.boss.damageStateOverride = "Reflect"
 			Present.ensureReflectShield(visual)
 			if not visual.reflectVfxSent then
 				visual.reflectVfxSent = true
+				Present.emitBossSfx(visual, runtime, "BossReflectActivate", 0)
 				Present.sendPacket(visual, {
 					kind = "ReflectWindow",
 					resetSeq = runtime.bossResetSeq,
@@ -7101,16 +7252,12 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 				}, nil)
 			end
 		else
-			if runtime.boss.reflectActive == true or now >= visual.reflectWindowEndAt then
-				if runtime.boss.reflectActive == true then
-					armReflectCooldown(runtime)
+			if runtime.boss.reflectActive == true or now >= visual.reflectWindowEndAt or interrupted then
+				if now >= visual.reflectWindowEndAt and not interrupted then
+					Present.emitBossSfx(visual, runtime, "BossReflectBreak", 0)
+					Present.emitBossSfx(visual, runtime, "BossExhaustedPant", 0)
 				end
-				runtime.boss.reflectActive = false
-				runtime.boss.reflectStartedAt = nil
-				Present.clearReflectShield(visual)
-				visual.reflectWindowStartAt = nil
-				visual.reflectWindowEndAt = nil
-				visual.reflectWindowStartClock = nil
+				Present.clearP046Reflect(visual, runtime)
 			end
 		end
 	end
@@ -7207,6 +7354,7 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 			local dirX, dirZ = bp.stage.dirX, bp.stage.dirZ
 			if
 				bp.stage.patternCode ~= "P032"
+				and bp.stage.patternCode ~= "P046"
 				and bp.stage.patternCode ~= "P051"
 				and not (bp.stage.patternCode == "P062" and bp.stageId == 2)
 			then
@@ -7281,6 +7429,9 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 	end
 	if not pending then
 		visual.activePlan = nil
+		if visual.reflectWindowStartAt ~= nil or runtime.boss.reflectActive == true then
+			Present.clearP046Reflect(visual, runtime)
+		end
 	end
 end
 
@@ -8406,7 +8557,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		end
 	end
 
-	-- Approach chase locomotion toward MainTarget (30 studs/s, clamped inside the arena).
+	-- Approach chase locomotion toward MainTarget (per-boss approach speed 24..34 studs/s + Wolf lateral flank).
 	-- Stop distance (12) sits slightly inside APPROACH_EXIT_DIST (13) so Walk never flickers to Idle right before exit.
 	local approachMoved = false
 	if
@@ -8421,15 +8572,28 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			local dz = aim.Z - visual.bossZ
 			local dist = math.sqrt(dx * dx + dz * dz)
 			if dist > 12 then
-				local step = math.min(30 * dt, dist - 12)
+				local data = dungeonData
+				local fCfg = if data ~= nil then data.floorsByNumber[runtime.floor] else nil
+				local approachBossId = if data ~= nil and fCfg ~= nil
+					then resolveRuntimeBossMonsterId(data, fCfg, runtime.isTutorial)
+					else 101
+				local approachCfg = Present.habitRules.getApproachConfig(approachBossId)
+				local step = math.min(approachCfg.approachSpeed * dt, dist - 12)
+				local moveDirX, moveDirZ = Present.habitRules.computeApproachDirection(
+					approachBossId,
+					visual.bossX,
+					visual.bossZ,
+					aim.X,
+					aim.Z
+				)
 				local layout = visual.layout
 				local prevX = visual.bossX
 				local prevZ = visual.bossZ
 				visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
 					visual.bossX,
 					visual.bossZ,
-					dx / dist,
-					dz / dist,
+					moveDirX,
+					moveDirZ,
 					step,
 					layout.bossArenaCenter.x,
 					layout.bossArenaCenter.z,
@@ -8459,20 +8623,22 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		end
 	end
 
-	-- Directional lunge along the locked facing, clamped inside the arena.
+	-- Directional lunge or backstep along the locked facing, clamped inside the arena.
 	local moved = boss.movedDistInPattern
 	local delta = moved - visual.lastMovedDistInPattern
 	visual.lastMovedDistInPattern = moved
-	if delta > 0 and boss.phase ~= "Dead" then
+	if delta ~= 0 and boss.phase ~= "Dead" then
 		local layout = visual.layout
 		local dashStartX = visual.bossX
 		local dashStartZ = visual.bossZ
+		local dirSign = if delta > 0 then 1 else -1
+		local stepDist = math.abs(delta)
 		visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
 			visual.bossX,
 			visual.bossZ,
-			-math.sin(visual.bossYaw),
-			-math.cos(visual.bossYaw),
-			delta,
+			-math.sin(visual.bossYaw) * dirSign,
+			-math.cos(visual.bossYaw) * dirSign,
+			stepDist,
 			layout.bossArenaCenter.x,
 			layout.bossArenaCenter.z,
 			layout.bossArenaRadius
@@ -8481,7 +8647,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		if visual.dashStartAt ~= nil and visual.dashEndAt ~= nil and dashNow <= visual.dashEndAt then
 			visual.dashEndX = visual.bossX
 			visual.dashEndZ = visual.bossZ
-		elseif delta >= 4 then
+		elseif stepDist >= 4 then
 			Present.beginBossDash(visual, dashStartX, dashStartZ, visual.bossX, visual.bossZ)
 		end
 	end
@@ -10099,7 +10265,10 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 		local combined = Present.justDodge.resolveBossDamageMult(vulnVisual.bossVulnUntil, nowServer, isGroggy)
 		-- The FSM applies the groggy bonus itself, so only the extra share is multiplied here.
 		damage *= combined / (if isGroggy then Present.justDodge.GROGGY_DAMAGE_MULT else 1.0)
-		damage *= Present.gimmickRules.resolveBossWeakenMult(vulnVisual.bossWeakenUntil, nowServer)
+		local weakenMult =
+			Present.gimmickRules.resolveBossWeakenMult(vulnVisual.bossWeakenUntil, nowServer, vulnVisual.bossWeakenMult)
+		local stacked = Present.gimmickRules.resolveCombinedVulnerabilityMult(combined, weakenMult)
+		damage *= stacked / math.max(combined, 1e-6)
 	end
 	local outcome = DungeonRuntimeDomain.applyBossHit(current, data, {
 		userId = player.UserId,
@@ -10133,6 +10302,7 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 	broadcastHit(player, shown, outcome, visual, isWeakPoint)
 	if visual ~= nil then
 		if outcome.reflectedDamage > 0 and clearedFloor ~= nil then
+			Present.emitBossSfx(visual, clearedFloor, "BossReflectClang", 0)
 			Present.sendPacket(visual, {
 				kind = "ReflectHit",
 				resetSeq = clearedFloor.bossResetSeq,

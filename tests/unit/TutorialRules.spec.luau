@@ -102,7 +102,7 @@ return function(t: any)
 		assert.truthy(parts ~= nil and #parts == 1)
 		assert.equal(parts[1].breakPartId, "Tail")
 		local patterns = data.bossPatternsByMonsterId[100]
-		assert.truthy(patterns ~= nil and #patterns == 6)
+		assert.truthy(patterns ~= nil and #patterns == 3)
 	end)
 
 	t.test("tutorial Buff Chick cage (504) always tames as Common (Grade 1) with minimum pen scale", function()

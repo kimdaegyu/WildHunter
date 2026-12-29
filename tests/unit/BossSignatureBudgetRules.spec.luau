@@ -6,10 +6,11 @@ local BossCombatFSM = require("../../src/ReplicatedStorage/Shared/Rules/BossComb
 return function(t: any)
 	local assert = t.assert
 
-	t.test("all 16 bosses (100..115) have 2-3 signature slots and unknown monster returns empty", function()
-		for monsterId = 100, 115 do
+	t.test("Tutorial (100) is neutral-only and B1F..B15F (101..115) have 1-3 signature slots", function()
+		assert.equal(#BossSignatureBudgetRules.getSchedule(100), 0)
+		for monsterId = 101, 115 do
 			local schedule = BossSignatureBudgetRules.getSchedule(monsterId)
-			assert.truthy(#schedule >= 2 and #schedule <= 3, "monster " .. tostring(monsterId))
+			assert.truthy(#schedule >= 1 and #schedule <= 3, "monster " .. tostring(monsterId))
 			local codes = BossSignatureBudgetRules.getSignatureCodeSet(monsterId)
 			for _, slot in schedule do
 				assert.truthy(codes[slot.patternCode], "code set includes " .. slot.patternCode)
@@ -71,28 +72,40 @@ return function(t: any)
 		assert.truthy(state.triggeredSlots[3])
 	end)
 
-	t.test("B5F Crocodile (105): sequential 75% -> 45% crossings preserve P042 before P051 in FIFO queue", function()
-		local state = BossSignatureBudgetRules.createInitial(105)
-		-- First hit crosses 75% -> P042 queued as pendingSlot.
-		state = BossSignatureBudgetRules.onHpRatioChanged(state, 0.80, 0.70)
-		local first = BossSignatureBudgetRules.peekReadySlot(state, 0.70)
-		assert.truthy(first ~= nil)
-		assert.equal((first :: any).patternCode, "P042")
+	t.test(
+		"B5F Crocodile (105): sequential 75% -> 40% crossings queue two P042 slots and collapsePendingToLowest keeps lowest",
+		function()
+			local state = BossSignatureBudgetRules.createInitial(105)
+			-- First hit crosses 75% -> slot 1 P042 queued as pendingSlot.
+			state = BossSignatureBudgetRules.onHpRatioChanged(state, 0.80, 0.70)
+			local first = BossSignatureBudgetRules.peekReadySlot(state, 0.70)
+			assert.truthy(first ~= nil)
+			assert.equal((first :: any).patternCode, "P042")
+			assert.equal((first :: any).slotIndex, 1)
 
-		-- Boss is busy/CC'd while another hit crosses 45%: P042 must NOT be overwritten by P051.
-		state = BossSignatureBudgetRules.onHpRatioChanged(state, 0.50, 0.40)
-		local stillFirst = BossSignatureBudgetRules.peekReadySlot(state, 0.40)
-		assert.truthy(stillFirst ~= nil)
-		assert.equal((stillFirst :: any).patternCode, "P042")
+			-- Second hit crosses 40% while slot 1 is still unstarted -> slot 2 queued in FIFO.
+			state = BossSignatureBudgetRules.onHpRatioChanged(state, 0.50, 0.38)
+			local stillFirst = BossSignatureBudgetRules.peekReadySlot(state, 0.38)
+			assert.truthy(stillFirst ~= nil)
+			assert.equal((stillFirst :: any).slotIndex, 1)
 
-		-- Consuming P042 promotes P051 to pendingSlot behind the neutral exchange gate.
-		state = BossSignatureBudgetRules.markSlotConsumed(state, 1)
-		assert.equal(BossSignatureBudgetRules.peekReadySlot(state, 0.40), nil)
-		state = BossSignatureBudgetRules.markNeutralExchangeStarted(state)
-		local second = BossSignatureBudgetRules.peekReadySlot(state, 0.40)
-		assert.truthy(second ~= nil)
-		assert.equal((second :: any).patternCode, "P051")
-	end)
+			-- Collapsing at punish-window end keeps only the lowest remaining threshold (slot 2).
+			local collapsed = BossSignatureBudgetRules.collapsePendingToLowest(state)
+			local lowest = BossSignatureBudgetRules.peekReadySlot(collapsed, 0.38)
+			assert.truthy(lowest ~= nil)
+			assert.equal((lowest :: any).slotIndex, 2)
+			assert.equal((lowest :: any).patternCode, "P042")
+
+			-- Consuming slot 1 without collapsing promotes slot 2 behind the neutral exchange gate.
+			state = BossSignatureBudgetRules.markSlotConsumed(state, 1)
+			assert.equal(BossSignatureBudgetRules.peekReadySlot(state, 0.38), nil)
+			state = BossSignatureBudgetRules.markNeutralExchangeStarted(state)
+			local second = BossSignatureBudgetRules.peekReadySlot(state, 0.38)
+			assert.truthy(second ~= nil)
+			assert.equal((second :: any).slotIndex, 2)
+			assert.equal((second :: any).patternCode, "P042")
+		end
+	)
 
 	t.test("near-death suppression (<= 10% HP) withholds late signature casts without HP locks", function()
 		local state = BossSignatureBudgetRules.createInitial(102)
@@ -109,7 +122,7 @@ return function(t: any)
 		assert.truthy(w1 ~= nil)
 		assert.equal((w1 :: any).patternCode, "P047")
 		assert.equal((w1 :: any).waveCount, 1)
-		state = BossSignatureBudgetRules.markSlotConsumed(state, 2)
+		state = BossSignatureBudgetRules.markSlotConsumed(state, 1)
 		state = BossSignatureBudgetRules.markNeutralExchangeStarted(state)
 
 		state = BossSignatureBudgetRules.onHpRatioChanged(state, 0.40, 0.32)

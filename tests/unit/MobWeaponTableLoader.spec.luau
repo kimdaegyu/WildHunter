@@ -83,7 +83,7 @@ return function(t: any)
 
 		local boss = data.monstersById[101]
 		assert.equal(boss.mobWeaponId, 0)
-		assert.equal(boss.moveSpeed, 0)
+		assert.equal(boss.moveSpeed, 18)
 		assert.equal(boss.aggroRadius, 48)
 		assert.equal(boss.idleAnimClip, nil)
 	end)
@@ -159,7 +159,7 @@ return function(t: any)
 		local unarmed = DungeonTableLoader.resolveMobCombatProfile(data.monstersById[101], data.mobWeaponsById)
 		assert.equal(unarmed.weaponId, 0)
 		assert.equal(unarmed.hitTimingSec, 0)
-		assert.equal(unarmed.moveSpeed, 11)
+		assert.equal(unarmed.moveSpeed, 18)
 		assert.equal(unarmed.aggroRadius, 48)
 
 		local zeroAggro = table.clone(data.monstersById[101])

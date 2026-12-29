@@ -363,6 +363,11 @@ return function(t: any)
 		})
 		assert.equal(#later.stages, 3)
 		assert.near(later.stages[2].stage.startServerTime - later.stages[1].stage.startServerTime, 1.15, 1e-9)
+		local enragedDefault = mustPlan("P015", {
+			isEnraged = true,
+			targetPositions = { { userId = 1, x = 0, z = 5 } },
+		})
+		assert.equal(#enragedDefault.stages, 3)
 		assert.near(later.stages[1].stage.hitStartServerTime - later.stages[1].stage.lockAtServerTime, 1.10, 1e-9)
 		assert.near(later.recoveryEndServerTime, later.stages[3].stage.hitEndServerTime + 2.95 / 1.5, 1e-9)
 	end)
@@ -568,6 +573,9 @@ return function(t: any)
 		assert.equal(#enraged.stages, 3)
 		local gap = enraged.stages[2].stage.hitStartServerTime - enraged.stages[1].stage.hitStartServerTime
 		assert.truthy(gap >= 1.50 - 1e-9)
+		local mild = mustPlan("P047", { p047Threshold = 35, waveCount = 3, speedMult = 1.15 })
+		assert.truthy(mild.stages[2].stage.hitStartServerTime - mild.stages[2].stage.startServerTime >= 0.90 - 1e-9)
+		assert.truthy(mild.stages[3].stage.hitStartServerTime - mild.stages[3].stage.startServerTime >= 0.90 - 1e-9)
 	end)
 
 	t.test("P023 charges Blockable, clamps landing, and rotates a walkable Swept Cone", function()
@@ -646,8 +654,9 @@ return function(t: any)
 		assert.equal(hazard.dedupeGroup, "P042_PoisonTick")
 		assert.equal(hazard.tickIntervalSec, 0.50)
 		assert.equal(hazard.persistOnCancel, true)
-		assert.near(hazard.expiresAt, hazard.hitStartTime + 12.0, 1e-9)
-		assert.near(solo.stages[1].stage.hitStartServerTime - solo.stages[1].stage.lockAtServerTime, 0.80, 1e-9)
+		assert.near(hazard.expiresAt, 10 + 300.0, 1e-9)
+		assert.near(solo.stages[1].stage.lockAtServerTime - solo.stages[1].stage.startServerTime, 2.0, 1e-9)
+		assert.near(solo.stages[1].stage.hitStartServerTime - solo.stages[1].stage.lockAtServerTime, 1.5, 1e-9)
 
 		local party = mustPlan("P042", {
 			targetPositions = {
@@ -662,7 +671,7 @@ return function(t: any)
 		assert.equal(party.stages[2].stage.originX, 8)
 
 		local enraged = mustPlan("P042", { speedMult = 1.5, targetPositions = { { userId = 1, x = 0, z = 4 } } })
-		assert.near(enraged.stages[1].stage.hitStartServerTime - enraged.stages[1].stage.lockAtServerTime, 0.80, 1e-9)
+		assert.near(enraged.stages[1].stage.hitStartServerTime - enraged.stages[1].stage.lockAtServerTime, 1.5, 1e-9)
 	end)
 
 	t.test("P051 spawns a flower and four clockwise cones with dodge gaps", function()
@@ -709,6 +718,8 @@ return function(t: any)
 		assert.truthy(plan.requiresCoverCheck)
 		assert.equal(#plan.coverRocks, 4)
 		assert.near(plan.stages[1].damage, 210, 1e-9)
+		assert.equal(plan.stages[1].damageMode, "MaxHpRatio")
+		assert.equal(plan.stages[1].damageRatio, 0.28)
 		assert.equal(plan.stages[1].impactType, "Knockdown")
 		local charge = plan.stages[1].stage.hitStartServerTime - 10
 		assert.truthy(charge >= 4.5 - 1e-9)
@@ -820,7 +831,7 @@ return function(t: any)
 		assert.truthy(gap >= 1.30 - 1e-9)
 	end)
 
-	t.test("P046 reflect window is an independent 4.0s buff allowing follow-up attacks", function()
+	t.test("P046 is a single reserved 4.0s reflect plus 2.0s exhausted recovery", function()
 		local plan = mustPlan("P046")
 		assert.equal(#plan.stages, 1)
 		assert.equal(plan.stages[1].stage.geometry.shape, "Circle")
@@ -828,14 +839,18 @@ return function(t: any)
 		assert.equal(plan.stages[1].stage.defenseTag, "Gimmick")
 		assert.equal(plan.stages[1].damage, 0)
 		assert.equal(plan.castDamageState, "HyperArmor")
-		assert.equal(plan.activeDamageState, "HyperArmor")
+		assert.equal(plan.activeDamageState, "Reflect")
 		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.near(plan.stages[1].stage.hitStartServerTime, 10.95, 1e-9)
+		assert.near(plan.stages[1].stage.hitEndServerTime, 14.95, 1e-9)
+		assert.near(plan.recoveryEndServerTime, 16.95, 1e-9)
 		assert.near(plan.reflectWindowStartServerTime, 10.95, 1e-9)
 		assert.near(plan.reflectWindowEndServerTime - plan.reflectWindowStartServerTime, 4.0, 1e-9)
 		assert.equal(plan.reflectDamageRatio, 0.40)
 
 		local enraged = mustPlan("P046", { speedMult = 1.5 })
 		assert.near(enraged.reflectWindowEndServerTime - enraged.reflectWindowStartServerTime, 4.0, 1e-9)
+		assert.near(enraged.recoveryEndServerTime, 16.95, 1e-9)
 	end)
 
 	t.test("P059 keeps a fixed 0.80s airborne invuln and 1.30s inner-donut-slam gaps", function()
@@ -937,7 +952,7 @@ return function(t: any)
 		assert.truthy(cloneDist <= 75 - 8 + 1e-6)
 	end)
 
-	t.test("P054 traps one target, points the weak wall inward, and never compresses the 4.0s charge", function()
+	t.test("P054 traps one target, points the weak wall inward, and never compresses the 3.5s charge", function()
 		local solo = mustPlan("P054", {
 			arenaCenterX = 0,
 			arenaCenterZ = 0,
@@ -953,13 +968,13 @@ return function(t: any)
 		assert.near(solo.prisonSpawn.x, 20, 1e-9)
 		assert.near(solo.prisonSpawn.weakDirX, -1, 1e-9)
 		assert.near(solo.prisonSpawn.weakDirZ, 0, 1e-9)
-		assert.near(solo.prisonSpawn.detonateAt, 12, 1e-9)
+		assert.near(solo.prisonSpawn.detonateAt, 13.5, 1e-9)
 		assert.near(solo.stages[1].stage.hitStartServerTime, solo.prisonSpawn.detonateAt, 1e-9)
 		assert.near(solo.stages[1].stage.lockAtServerTime, 10.20, 1e-9)
 		assert.equal(solo.castDamageState, "SuperArmorHard")
 		assert.equal(solo.activeDamageState, "SuperArmorHard")
 		assert.equal(solo.recoveryDamageState, "Vulnerable")
-		assert.near(solo.prisonSpawn.wallHp, 200, 1e-9)
+		assert.near(solo.prisonSpawn.wallHp, 4, 1e-9)
 		assert.equal(solo.stages[1].impactType, "Stun")
 		assert.equal(solo.stages[1].stunDurationSec, 5.0)
 		assert.near(solo.recoveryEndServerTime, solo.stages[1].stage.hitEndServerTime + 1.50, 1e-9)
@@ -983,8 +998,8 @@ return function(t: any)
 			arenaRadius = 75,
 			targetPositions = { { userId = 1, x = 20, z = 0 } },
 		})
-		assert.near(enraged.prisonSpawn.detonateAt, 12, 1e-9)
-		assert.near(enraged.stages[1].stage.hitStartServerTime, 12, 1e-9)
+		assert.near(enraged.prisonSpawn.detonateAt, 13.5, 1e-9)
+		assert.near(enraged.stages[1].stage.hitStartServerTime, 13.5, 1e-9)
 
 		local empty = mustPlan("P054", { arenaCenterX = 0, arenaCenterZ = 0, arenaRadius = 75 })
 		assert.equal(empty.prisonSpawn.targetUserId, 0)
@@ -1074,6 +1089,7 @@ return function(t: any)
 		assert.equal(#boom.stages, 6)
 		assert.equal(boom.stages[1].dedupeGroup, "P032_Out")
 		assert.equal(boom.stages[4].dedupeGroup, "P032_Ret")
+		assert.equal(boom.stages[4].damageRatio, 0.30)
 		assert.equal(boom.activeDamageState, "Vulnerable")
 		assert.near(boom.stages[4].stage.hitStartServerTime - boom.stages[1].stage.hitStartServerTime, 2.0, 1e-9)
 		local enragedBoom = mustPlan("P032", { speedMult = 1.5 })
@@ -1191,8 +1207,9 @@ return function(t: any)
 			arenaCenterZ = 0,
 			arenaRadius = 75,
 		})
-		assert.equal(shrink.stages[1].stage.geometry.shape, "Donut")
-		assert.equal(shrink.stages[1].stage.geometry.innerRadius, 20)
+		assert.equal(shrink.stages[1].stage.geometry.shape, "Circle")
+		assert.equal(shrink.stages[1].stage.geometry.radius, 22)
+		assert.equal(shrink.stages[1].damage, 0)
 		assert.equal(shrink.stages[1].stage.originRef, "ArenaCenter")
 		assert.near(shrink.frostShrinkStartServerTime, 11.4, 1e-9)
 		assert.equal(shrink.castDamageState, "SuperArmorHard")
@@ -1200,7 +1217,7 @@ return function(t: any)
 		local enragedShrink =
 			mustPlan("P025", { speedMult = 1.5, arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 })
 		assert.near(enragedShrink.frostShrinkStartServerTime, 11.4, 1e-9)
-		assert.near(enragedShrink.stages[1].stage.hitStartServerTime, 11.8, 1e-9)
+		assert.near(enragedShrink.stages[1].stage.hitStartServerTime, 11.4, 1e-9)
 
 		local clones = mustPlan("P061", {
 			arenaCenterX = 0,
@@ -1260,7 +1277,13 @@ return function(t: any)
 		assert.equal(climax.stages[2].stage.defenseTag, "Jump")
 		assert.equal(climax.stages[2].spawnsHazardSpec.ringSpeed, 64)
 		assert.equal(climax.stages[2].damageMode, "MaxHpRatio")
-		assert.equal(climax.stages[2].damageRatio, 0.60)
+		assert.equal(climax.stages[2].damageRatio, 0.35)
+		assert.truthy(
+			climax.stages[1].stage.hitStartServerTime - climax.stages[1].stage.lockAtServerTime >= 0.80 - 1e-9
+		)
+		assert.truthy(
+			climax.stages[1].stage.hitEndServerTime <= climax.stages[2].stage.hitStartServerTime - 0.15 + 1e-9
+		)
 		assert.truthy(
 			climax.stages[2].stage.hitStartServerTime - climax.stages[1].stage.hitStartServerTime >= 1.30 - 1e-9
 		)

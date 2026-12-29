@@ -47,3 +47,41 @@ Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMa
 51,BossTimerWarn,Combat,Global2D,rbxassetid://9119144736,0.85,1.25,1.3,0,0.2,1,88,0,0,0,0.08,0.8,1,보스전 제한시간 10초 이하 경고음
 52,PlayerRevive,System,Global2D,rbxassetid://9125641003,0.88,1.05,1.12,0,0.15,2,75,0,0,0,0.1,1.8,1,보스전 던전내 부활 효과음
 53,UiHover,UI,Global2D,rbxassetid://9113651789,0.22,1.48,1.56,0,0.06,2,12,0,0,0,0.03,0.14,1,"UI hover tick (ProSoundEffects Button Push 15, high pitch)"
+54,BossFlashCue,Combat,Global2D,rbxassetid://9119144736,0.88,0.78,0.84,0,0.12,2,84,0,0,0,0.08,2.2,1,N02/N03/N08 hit -0.22s flash cue
+55,BossTailWhistle,Combat,World3D,rbxassetid://9120697984,0.88,0.81,0.87,0,0.12,2,84,16,150,0,0.08,2.2,1,N05 tail telegraph direction
+56,BossChargeScrape,Combat,World3D,rbxassetid://9125403433,0.88,0.84,0.9,0,0.12,2,84,16,150,0,0.08,2.2,1,Charge windup scrape
+57,BossBackstepWhoosh,Combat,World3D,rbxassetid://9118614058,0.88,0.87,0.93,0,0.12,2,84,16,150,0,0.08,2.2,1,N08 backstep MoveStart
+58,BossLeapWhoosh,Combat,World3D,rbxassetid://9119902088,0.88,0.9,0.96,0,0.12,2,84,16,150,0,0.08,2.2,1,Leap ascent whoosh
+59,BossStumbleSlide,Combat,World3D,rbxassetid://9126229490,0.88,0.93,0.99,0,0.12,2,84,16,150,0,0.08,2.2,1,Tail-break stumble slide
+60,BossExhaustedPant,Combat,World3D,rbxassetid://9114863539,0.88,0.96,1.02,1,0.12,1,84,16,150,0.04,0.12,4,1,P046 exhausted pant loop
+61,BossReflectActivate,Combat,Global2D,rbxassetid://9117969584,0.88,0.99,1.05,0,0.12,2,84,0,0,0,0.08,2.2,1,P046 reflect shield activate
+62,BossReflectClang,Combat,Global2D,rbxassetid://9125641003,0.88,1.02,1.08,0,0.12,2,84,0,0,0,0.08,2.2,1,P046 reflect clang once per attackSerial
+63,BossReflectBreak,Combat,Global2D,rbxassetid://9119144736,0.88,1.05,1.11,0,0.12,2,84,0,0,0,0.08,2.2,1,P046 reflect expire to exhausted
+64,BossWeakenBreak,Combat,Global2D,rbxassetid://9120697984,0.88,1.08,1.14,0,0.12,2,84,0,0,0,0.08,2.2,1,P058 pillar weaken activate
+65,BossPillarCrash,Combat,World3D,rbxassetid://9125403433,0.88,0.78,0.84,0,0.12,2,84,16,150,0,0.08,2.2,1,P058 pillar / P056 rock crash
+66,BossDumbbellSpin,Combat,World3D,rbxassetid://9118614058,0.88,0.81,0.87,1,0.12,1,84,16,150,0.04,0.12,4,1,Dumbbell/boomerang flight loop
+67,BossBoomerangClash,Combat,World3D,rbxassetid://9119902088,0.88,0.84,0.9,0,0.12,2,84,16,150,0,0.08,2.2,1,P031 pair/body clash
+68,BossPrisonTrap,Combat,World3D,rbxassetid://9126229490,0.88,0.87,0.93,0,0.12,2,84,16,150,0,0.08,2.2,1,P054 prison spawn
+69,BossPrisonShatter,Combat,Global2D,rbxassetid://9114863539,0.88,0.9,0.96,0,0.12,2,84,0,0,0,0.08,2.2,1,P054 weak wall shatter
+70,BossChainLink,Combat,World3D,rbxassetid://9117969584,0.88,0.93,0.99,0,0.12,2,84,16,150,0,0.08,2.2,1,P028 chain link
+71,BossChainSnap,Combat,Global2D,rbxassetid://9125641003,0.88,0.96,1.02,0,0.12,2,84,0,0,0,0.08,2.2,1,P028 chain snap success
+72,BossSpearHit,Combat,World3D,rbxassetid://9119144736,0.88,0.99,1.05,0,0.12,2,84,16,150,0,0.08,2.2,1,P034 spear hit
+73,BossDomeOpen,Combat,Global2D,rbxassetid://9120697984,0.88,1.02,1.08,0,0.12,2,84,0,0,0,0.08,2.2,1,P014 safe dome open
+74,BossHazardLoop,Combat,World3D,rbxassetid://9125403433,0.88,1.05,1.11,1,0.12,1,84,16,150,0.04,0.12,4,1,Poison/magma/frost/brazier loop
+75,BossBreathCharge,Combat,World3D,rbxassetid://9118614058,0.88,1.08,1.14,0,0.12,2,84,16,150,0,0.08,2.2,1,Breath charge inhale
+76,BossRoar_100,Combat,World3D,rbxassetid://9118614058,0.92,1.65,1.65,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 100
+77,BossRoar_101,Combat,World3D,rbxassetid://9119902088,0.92,1.45,1.45,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 101
+78,BossRoar_102,Combat,World3D,rbxassetid://9126229490,0.92,1.25,1.25,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 102
+79,BossRoar_103,Combat,World3D,rbxassetid://9114863539,0.92,1.05,1.05,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 103
+80,BossRoar_104,Combat,World3D,rbxassetid://9117969584,0.92,0.85,0.85,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 104
+81,BossRoar_105,Combat,World3D,rbxassetid://9125641003,0.92,0.75,0.75,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 105
+82,BossRoar_106,Combat,World3D,rbxassetid://9119144736,0.92,0.72,0.72,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 106
+83,BossRoar_107,Combat,World3D,rbxassetid://9120697984,0.92,0.7,0.7,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 107
+84,BossRoar_108,Combat,World3D,rbxassetid://9125403433,0.92,0.95,0.95,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 108
+85,BossRoar_109,Combat,World3D,rbxassetid://9118614058,0.92,0.88,0.88,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 109
+86,BossRoar_110,Combat,World3D,rbxassetid://9119902088,0.92,0.66,0.66,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 110
+87,BossRoar_111,Combat,World3D,rbxassetid://9126229490,0.92,0.68,0.68,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 111
+88,BossRoar_112,Combat,World3D,rbxassetid://9114863539,0.92,0.58,0.58,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 112
+89,BossRoar_113,Combat,World3D,rbxassetid://9117969584,0.92,0.64,0.64,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 113
+90,BossRoar_114,Combat,World3D,rbxassetid://9125641003,0.92,0.52,0.52,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 114
+91,BossRoar_115,Combat,World3D,rbxassetid://9119144736,0.92,1.75,1.75,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 115

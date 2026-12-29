@@ -215,7 +215,7 @@ return function(t: any)
 
 	t.test("legacy 4-pattern geometry matches DungeonLayoutRules.isPointInTelegraph", function()
 		local rows = CsvParser.parseRows(fs.readFile(TABLE_ROOT .. "BossPatternDataSheet.txt") :: string)
-		assert.equal(#rows, 82)
+		assert.equal(#rows, 86)
 		local opts = {
 			resetSeq = 1,
 			castId = 7,

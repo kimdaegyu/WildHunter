@@ -34,17 +34,21 @@ BossGimmickRules.P058_DUMBBELL_DURATION_SEC = 16.0
 BossGimmickRules.P058_PILLAR_RADIUS = 5.5
 BossGimmickRules.P058_PILLAR_OFFSET = 34.0
 BossGimmickRules.P058_WEAKEN_DURATION_SEC = 10.0
-BossGimmickRules.P058_WEAKEN_DAMAGE_MULT = 1.20
-BossGimmickRules.P058_DUMBBELL_MAX_HP_RATIO = 0.50
+BossGimmickRules.P058_WEAKEN_DAMAGE_MULT = 1.50
+BossGimmickRules.P031_WEAKEN_DAMAGE_MULT = 1.20
+BossGimmickRules.P058_DUMBBELL_MAX_HP_RATIO = 0.28
 BossGimmickRules.P058_DEFAULT_DAMAGE_REDUCTION = 0.90
 BossGimmickRules.P055_WEAKENED_SPIN_DELAY_SEC = 1.80
 BossGimmickRules.PLAYER_WALK_SPEED = 16.0
+BossGimmickRules.PLAYER_BASE_WALK_SPEED = 20.8
 BossGimmickRules.P046_REFLECT_DURATION_SEC = 4.0
+BossGimmickRules.P046_EXHAUSTED_DURATION_SEC = 2.0
 BossGimmickRules.P046_POST_REFLECT_COOLDOWN_SEC = 3.0
 BossGimmickRules.P046_REFLECT_DAMAGE_RATIO = 0.40
 BossGimmickRules.P059_AIRBORNE_DURATION_SEC = 0.80
 BossGimmickRules.P054_PRISON_RADIUS = 9.0
-BossGimmickRules.P054_CHARGE_DURATION_SEC = 2.0
+BossGimmickRules.P054_CHARGE_DURATION_SEC = 3.5
+BossGimmickRules.P054_WALL_SCORE_REQUIRED = 4
 BossGimmickRules.P054_STUN_DURATION_SEC = 5.0
 BossGimmickRules.P054_HEAD_BOW_DURATION_SEC = 2.6
 BossGimmickRules.P044_CLONE_LATERAL_OFFSET = 18.0
@@ -53,7 +57,9 @@ BossGimmickRules.P028_PLAYER_BREAK_DIST = 28.0
 BossGimmickRules.P028_BOSS_MAX_DIST = 16.0
 BossGimmickRules.P028_TICK_INTERVAL_SEC = 0.20
 BossGimmickRules.P028_TICK_MAX_HP_RATIO = 0.03
+BossGimmickRules.P028_KNOCKBACK_GRACE_SEC = 1.6
 BossGimmickRules.P032_RETURN_DELAY_SEC = 2.0
+BossGimmickRules.P032_RECALL_DAMAGE_RATIO = 0.30
 BossGimmickRules.P034_HITS_PER_PLAYER = 6
 BossGimmickRules.P034_DURATION_SEC = 6.0
 BossGimmickRules.P034_BREAK_STUN_SEC = 3.0
@@ -67,7 +73,7 @@ BossGimmickRules.P062_V_WALL_PAD = 10.0
 BossGimmickRules.P014_DOME_LATERAL_OFFSET = 18.0
 BossGimmickRules.P022_BRAZIER_COUNT = 3
 BossGimmickRules.P022_WARMTH_RADIUS = 12.0
-BossGimmickRules.P022_CHILL_RATE_PER_SEC = 10.0
+BossGimmickRules.P022_CHILL_RATE_PER_SEC = 6.5
 BossGimmickRules.P022_WARM_RATE_PER_SEC = 35.0
 BossGimmickRules.P022_FREEZE_THRESHOLD = 100.0
 BossGimmickRules.P022_CHILL_DEBUFF_DURATION_SEC = 10.0
@@ -75,15 +81,17 @@ BossGimmickRules.P022_CHILL_SPEED_MULT = 0.30
 BossGimmickRules.P022_CHILL_WARM_DECAY_MULT = 3.0
 BossGimmickRules.P031_BOOMERANG_SPEED = 14.0
 BossGimmickRules.P031_DURATION_SEC = 16.0
+BossGimmickRules.P031_MAX_DURATION_SEC = 28.0
 BossGimmickRules.P031_PAIR_COLLIDE_RADIUS = 6.0
 BossGimmickRules.P031_BOSS_COLLIDE_RADIUS = 9.0
 BossGimmickRules.P031_FROST_PAUSE_SEC = 5.0
 BossGimmickRules.P031_WEAKEN_DURATION_SEC = 8.0
+BossGimmickRules.P031_BODY_COLLIDE_ARM_SEC = 0.8
 BossGimmickRules.P031_DEFAULT_DAMAGE_REDUCTION = 0.50
 BossGimmickRules.P006_AIRBORNE_DURATION_SEC = 0.70
 BossGimmickRules.P006_POST_LAND_JUMP_DELAY_SEC = 1.35
 BossGimmickRules.P025_HP_THRESHOLD = 0.20
-BossGimmickRules.P025_MIN_SAFE_RADIUS = 20.0
+BossGimmickRules.P025_MIN_SAFE_RADIUS = 22.0
 BossGimmickRules.P025_SHRINK_DURATION_SEC = 9.0
 BossGimmickRules.P025_OUTER_TICK_MAX_HP_RATIO = 0.20
 BossGimmickRules.P061_SAFE_RING_RADIUS = 13.0
@@ -92,6 +100,14 @@ BossGimmickRules.P035_HP_THRESHOLD = 0.30
 BossGimmickRules.P035_CLIMAX_GROGGY_SEC = 3.0
 BossGimmickRules.MELEE_GIMMICK_HALF_ANGLE_DEG = 80.0
 BossGimmickRules.MELEE_GIMMICK_CLOSE_RADIUS = 4.5
+BossGimmickRules.P042_POISON_DURATION_SEC = 300.0
+BossGimmickRules.P042_POISON_POOL_CAP = 6
+BossGimmickRules.P042_BAIT_SEC = 2.0
+BossGimmickRules.P042_ESCAPE_SEC = 1.5
+BossGimmickRules.P056_FAIL_DAMAGE_RATIO = 0.28
+BossGimmickRules.P035_BEAM_ESCAPE_SEC = 0.80
+BossGimmickRules.P035_WAVE_DAMAGE_RATIO = 0.35
+BossGimmickRules.P047_WAVE_TELEGRAPH_FLOOR_SEC = 0.90
 
 export type GroggyBreakState = {
 	castId: number,
@@ -826,11 +842,20 @@ function BossGimmickRules.stepTrackingDumbbells(
 	}
 end
 
-function BossGimmickRules.resolveBossWeakenMult(weakenUntil: number?, now: number): number
+function BossGimmickRules.resolveBossWeakenMult(weakenUntil: number?, now: number, multOverride: number?): number
 	if weakenUntil ~= nil and isFiniteNumber(weakenUntil) and isFiniteNumber(now) and now < weakenUntil then
+		if multOverride ~= nil and isFiniteNumber(multOverride) and (multOverride :: number) > 0 then
+			return multOverride :: number
+		end
 		return BossGimmickRules.P058_WEAKEN_DAMAGE_MULT
 	end
 	return 1.0
+end
+
+function BossGimmickRules.resolveCombinedVulnerabilityMult(justDodgeGroggyMult: number, weakenMult: number): number
+	local groggy = if isFiniteNumber(justDodgeGroggyMult) and justDodgeGroggyMult > 0 then justDodgeGroggyMult else 1.0
+	local weaken = if isFiniteNumber(weakenMult) and weakenMult > 0 then weakenMult else 1.0
+	return math.max(groggy, weaken)
 end
 
 local function copyPrison(prison: StonePrisonState): StonePrisonState
@@ -955,6 +980,7 @@ export type ChainTetherState = {
 	expiresAt: number,
 	resolved: boolean,
 	brokenCleanly: boolean,
+	knockbackGraceUntil: number?,
 }
 
 export type ChainStepResult = {
@@ -1006,6 +1032,7 @@ local function copyChainTether(tether: ChainTetherState): ChainTetherState
 		expiresAt = tether.expiresAt,
 		resolved = tether.resolved,
 		brokenCleanly = tether.brokenCleanly,
+		knockbackGraceUntil = tether.knockbackGraceUntil,
 	}
 end
 
@@ -1074,6 +1101,7 @@ function BossGimmickRules.createChainTether(tetherId: number, userIds: { number 
 		expiresAt = finiteOr(expiresAt, 0),
 		resolved = false,
 		brokenCleanly = false,
+		knockbackGraceUntil = nil,
 	}
 end
 
@@ -1129,11 +1157,15 @@ function BossGimmickRules.stepChainTether(
 	local dueTick = nextTether.lastTickAt == nil or (clock - (nextTether.lastTickAt :: number)) >= tickInterval - 1e-6
 	if dueTick then
 		nextTether.lastTickAt = clock
-		for _, uid in aliveIds do
-			local p = lookup[uid]
-			local distToBoss = dist(finiteOr(p.x, 0), finiteOr(p.z, 0), bx, bz)
-			if distToBoss > BossGimmickRules.P028_BOSS_MAX_DIST then
-				table.insert(tickPenaltyUserIds, uid)
+		local graceUntil = nextTether.knockbackGraceUntil
+		local inGrace = graceUntil ~= nil and isFiniteNumber(graceUntil) and clock < (graceUntil :: number)
+		if not inGrace then
+			for _, uid in aliveIds do
+				local p = lookup[uid]
+				local distToBoss = dist(finiteOr(p.x, 0), finiteOr(p.z, 0), bx, bz)
+				if distToBoss > BossGimmickRules.P028_BOSS_MAX_DIST then
+					table.insert(tickPenaltyUserIds, uid)
+				end
 			end
 		end
 	end
@@ -1165,6 +1197,15 @@ function BossGimmickRules.createSpearBarrier(castId: number, playerCount: number
 		expiresAt = finiteOr(expiresAt, 0),
 		broken = false,
 	}
+end
+
+function BossGimmickRules.resolveSpearHitsRequired(aliveCount: number, currentRequired: number?): number
+	local alive = math.clamp(math.floor(finiteOr(aliveCount, 1)), 1, 4)
+	local nextRequired = math.max(BossGimmickRules.P034_HITS_PER_PLAYER, BossGimmickRules.P034_HITS_PER_PLAYER * alive)
+	if currentRequired ~= nil and isFiniteNumber(currentRequired) then
+		return math.min(currentRequired :: number, nextRequired)
+	end
+	return nextRequired
 end
 
 function BossGimmickRules.recordSpearHit(barrier: SpearBarrierState, hitWeight: number, now: number): SpearHitOutcome
@@ -1213,6 +1254,73 @@ function BossGimmickRules.evaluateGazeCheck(
 		return dot >= BossGimmickRules.P008_GAZE_DOT_THRESHOLD
 	end
 	return dot <= BossGimmickRules.P008_GAZE_DOT_THRESHOLD
+end
+
+function BossGimmickRules.resolveSafeDomeReachability(
+	dome: SafeDomeState,
+	players: { { x: number, z: number } }?,
+	chargeSec: number,
+	centerX: number,
+	centerZ: number
+): (SafeDomeState, number, boolean)
+	local nextDome = {
+		x = dome.x,
+		z = dome.z,
+		radius = dome.radius,
+		expiresAt = dome.expiresAt,
+	}
+	local charge = math.max(0.5, finiteOr(chargeSec, BossGimmickRules.P014_CHARGE_DURATION_SEC))
+	local walk = BossGimmickRules.PLAYER_BASE_WALK_SPEED
+	local farthest = 0
+	local count = 0
+	local sumX = 0
+	local sumZ = 0
+	if type(players) == "table" then
+		for _, player in players do
+			if type(player) == "table" and isFiniteNumber(player.x) and isFiniteNumber(player.z) then
+				count += 1
+				sumX += player.x
+				sumZ += player.z
+				local walkDist = math.max(0, dist(player.x, player.z, nextDome.x, nextDome.z) - nextDome.radius)
+				if walkDist > farthest then
+					farthest = walkDist
+				end
+			end
+		end
+	end
+	local reachable = farthest <= math.max(0, charge - 0.30) * walk
+	if not reachable and count > 0 then
+		local cx = sumX / count
+		local cz = sumZ / count
+		nextDome.x = (nextDome.x + cx) * 0.5
+		nextDome.z = (nextDome.z + cz) * 0.5
+		farthest = 0
+		for _, player in players :: { { x: number, z: number } } do
+			if type(player) == "table" and isFiniteNumber(player.x) and isFiniteNumber(player.z) then
+				local walkDist = math.max(0, dist(player.x, player.z, nextDome.x, nextDome.z) - nextDome.radius)
+				if walkDist > farthest then
+					farthest = walkDist
+				end
+			end
+		end
+		reachable = farthest <= math.max(0, charge - 0.30) * walk
+	end
+	if not reachable then
+		charge = math.max(charge, farthest / walk + 0.45)
+		reachable = true
+	end
+	local cx = finiteOr(centerX, 0)
+	local cz = finiteOr(centerZ, 0)
+	local maxDist = math.max(8, 75 - nextDome.radius - 6)
+	local dx = nextDome.x - cx
+	local dz = nextDome.z - cz
+	local distSq = dx * dx + dz * dz
+	if distSq > maxDist * maxDist and distSq > 1e-12 then
+		local distFromCenter = math.sqrt(distSq)
+		nextDome.x = cx + (dx / distFromCenter) * maxDist
+		nextDome.z = cz + (dz / distFromCenter) * maxDist
+	end
+	return nextDome, charge, reachable
 end
 
 function BossGimmickRules.createSafeDome(
@@ -1287,6 +1395,8 @@ export type CrossBoomerangState = {
 	damage: number,
 	expiresAt: number,
 	destroyed: boolean,
+	launchTime: number?,
+	bodyCollisionMode: boolean?,
 }
 
 export type CrossBoomerangStepResult = {
@@ -1318,7 +1428,6 @@ local P022_ORBIT_MIN = 22.0
 local P022_ORBIT_MAX = 42.0
 local P031_SPAWN_OFFSET = 10.0
 local P031_HIT_RADIUS = 3.5
-local P031_SOLO_MIN_FLIGHT_SEC = 0.8
 local P061_ORBIT_MIN = 16.0
 local P061_ORBIT_MAX = 26.0
 
@@ -1341,6 +1450,8 @@ local function copyCrossBoomerang(boom: CrossBoomerangState): CrossBoomerangStat
 		damage = boom.damage,
 		expiresAt = boom.expiresAt,
 		destroyed = boom.destroyed,
+		launchTime = boom.launchTime,
+		bodyCollisionMode = boom.bodyCollisionMode,
 	}
 end
 
@@ -1463,7 +1574,8 @@ function BossGimmickRules.createCrossBoomerangs(
 	bossZ: number,
 	baseAngleRad: number,
 	damage: number,
-	expiresAt: number
+	expiresAt: number,
+	launchTime: number?
 ): { CrossBoomerangState }
 	local ids: { number } = {}
 	if type(targetUserIds) == "table" then
@@ -1482,6 +1594,13 @@ function BossGimmickRules.createCrossBoomerangs(
 	local leftZ = dirX
 	local dmg = math.max(0, finiteOr(damage, 0))
 	local expire = finiteOr(expiresAt, 0)
+	local launchedAt = if launchTime ~= nil and isFiniteNumber(launchTime)
+		then launchTime :: number
+		else expire - BossGimmickRules.P031_DURATION_SEC
+	local maxExpire = launchedAt + BossGimmickRules.P031_MAX_DURATION_SEC
+	if expire > maxExpire then
+		expire = maxExpire
+	end
 	local firstId = finiteOr(startId, 1)
 	local booms: { CrossBoomerangState } = {}
 	if #ids >= 2 then
@@ -1493,6 +1612,8 @@ function BossGimmickRules.createCrossBoomerangs(
 			damage = dmg,
 			expiresAt = expire,
 			destroyed = false,
+			launchTime = launchedAt,
+			bodyCollisionMode = false,
 		})
 		table.insert(booms, {
 			boomId = firstId + 1,
@@ -1502,6 +1623,8 @@ function BossGimmickRules.createCrossBoomerangs(
 			damage = dmg,
 			expiresAt = expire,
 			destroyed = false,
+			launchTime = launchedAt,
+			bodyCollisionMode = false,
 		})
 		return booms
 	end
@@ -1513,6 +1636,8 @@ function BossGimmickRules.createCrossBoomerangs(
 		damage = dmg,
 		expiresAt = expire,
 		destroyed = false,
+		launchTime = launchedAt,
+		bodyCollisionMode = true,
 	})
 	return booms
 end
@@ -1591,6 +1716,19 @@ function BossGimmickRules.stepCrossBoomerangs(
 			table.insert(activeIndexes, index)
 		end
 	end
+	local survivor = if #alivePlayers == 1 then alivePlayers[1] else nil
+	local convertToBody = soloMode == true or #activeIndexes <= 1 or #alivePlayers <= 1
+	if convertToBody and survivor ~= nil then
+		for _, index in activeIndexes do
+			local boom = nextBoomerangs[index]
+			boom.bodyCollisionMode = true
+			boom.targetUserId = survivor.userId
+		end
+	elseif convertToBody then
+		for _, index in activeIndexes do
+			nextBoomerangs[index].bodyCollisionMode = true
+		end
+	end
 	if #activeIndexes >= 2 then
 		for i = 1, #activeIndexes - 1 do
 			local a = nextBoomerangs[activeIndexes[i]]
@@ -1611,20 +1749,24 @@ function BossGimmickRules.stepCrossBoomerangs(
 			end
 		end
 	end
-	if soloMode == true then
-		local soloMaxRemaining = BossGimmickRules.P031_DURATION_SEC - P031_SOLO_MIN_FLIGHT_SEC
-		for _, boom in nextBoomerangs do
-			if
-				boom.destroyed ~= true
-				and clock < boom.expiresAt
-				and (boom.expiresAt - clock) <= soloMaxRemaining
-				and dist(boom.x, boom.z, originX, originZ) <= BossGimmickRules.P031_BOSS_COLLIDE_RADIUS
-			then
-				boom.destroyed = true
-				shatteredByCrossOrBoss = true
-				frostPauseSec = BossGimmickRules.P031_FROST_PAUSE_SEC
-				weakenDurationSec = BossGimmickRules.P031_WEAKEN_DURATION_SEC
-			end
+	for _, boom in nextBoomerangs do
+		if boom.destroyed == true or clock >= boom.expiresAt then
+			continue
+		end
+		local launchedAt = if boom.launchTime ~= nil and isFiniteNumber(boom.launchTime)
+			then boom.launchTime :: number
+			else boom.expiresAt - BossGimmickRules.P031_DURATION_SEC
+		local elapsedFlight = clock - launchedAt
+		local bodyMode = boom.bodyCollisionMode == true or convertToBody
+		if
+			bodyMode
+			and elapsedFlight >= BossGimmickRules.P031_BODY_COLLIDE_ARM_SEC
+			and dist(boom.x, boom.z, originX, originZ) <= BossGimmickRules.P031_BOSS_COLLIDE_RADIUS
+		then
+			boom.destroyed = true
+			shatteredByCrossOrBoss = true
+			frostPauseSec = BossGimmickRules.P031_FROST_PAUSE_SEC
+			weakenDurationSec = BossGimmickRules.P031_WEAKEN_DURATION_SEC
 		end
 	end
 	for _, boom in nextBoomerangs do
@@ -1642,7 +1784,11 @@ function BossGimmickRules.stepCrossBoomerangs(
 		end
 	end
 	for _, boom in nextBoomerangs do
-		if boom.destroyed ~= true and clock >= boom.expiresAt then
+		local launchedAt = if boom.launchTime ~= nil and isFiniteNumber(boom.launchTime)
+			then boom.launchTime :: number
+			else boom.expiresAt - BossGimmickRules.P031_DURATION_SEC
+		local hardCap = launchedAt + BossGimmickRules.P031_MAX_DURATION_SEC
+		if boom.destroyed ~= true and (clock >= boom.expiresAt or clock >= hardCap) then
 			boom.destroyed = true
 		end
 	end
@@ -1662,6 +1808,22 @@ function BossGimmickRules.computeShrinkSafeRadius(arenaRadius: number, startTime
 	local alpha = math.clamp((clock - startAt) / BossGimmickRules.P025_SHRINK_DURATION_SEC, 0, 1)
 	local minSafe = math.min(radius, BossGimmickRules.P025_MIN_SAFE_RADIUS)
 	return radius + (minSafe - radius) * alpha
+end
+
+function BossGimmickRules.evaluateFrostShrink(
+	arenaRadius: number,
+	startTime: number,
+	now: number,
+	px: number,
+	pz: number,
+	centerX: number,
+	centerZ: number
+): (boolean, number)
+	local safeRadius = BossGimmickRules.computeShrinkSafeRadius(arenaRadius, startTime, now)
+	if not isFiniteNumber(px) or not isFiniteNumber(pz) then
+		return false, safeRadius
+	end
+	return dist(px, pz, finiteOr(centerX, 0), finiteOr(centerZ, 0)) > safeRadius, safeRadius
 end
 
 function BossGimmickRules.createMovingSafeRing(
@@ -1767,6 +1929,30 @@ function BossGimmickRules.resolveSpearHitWeight(weaponType: string?, moveKey: st
 	return math.clamp(math.floor(weight), 1, 4)
 end
 
+function BossGimmickRules.computePrisonWallHitScore(moveSlot: string?): number
+	if type(moveSlot) ~= "string" or moveSlot == "" then
+		return 1
+	end
+	if
+		containsIgnoreCase(moveSlot, "Charge3")
+		or containsIgnoreCase(moveSlot, "Overdrive")
+		or containsIgnoreCase(moveSlot, "Special")
+	then
+		return 4
+	end
+	if containsIgnoreCase(moveSlot, "Charge2") or containsIgnoreCase(moveSlot, "Heavy") then
+		return 3
+	end
+	if
+		containsIgnoreCase(moveSlot, "Charge1")
+		or containsIgnoreCase(moveSlot, "Skill")
+		or containsIgnoreCase(moveSlot, "Finisher")
+	then
+		return 2
+	end
+	return 1
+end
+
 function BossGimmickRules.isTargetInAttackArc(
 	attackerX: number,
 	attackerZ: number,
@@ -1805,6 +1991,81 @@ function BossGimmickRules.isTargetInAttackArc(
 	local cosAngle = (dx / d) * (lookDirX / lookLen) + (dz / d) * (lookDirZ / lookLen)
 	local halfDeg = math.clamp(finiteOr(halfAngleDeg, BossGimmickRules.MELEE_GIMMICK_HALF_ANGLE_DEG), 5, 180)
 	return cosAngle >= math.cos(math.rad(halfDeg)) - 1e-6
+end
+
+function BossGimmickRules.grantChainKnockbackGrace(tether: ChainTetherState, now: number): ChainTetherState
+	local nextTether = copyChainTether(tether)
+	nextTether.knockbackGraceUntil = finiteOr(now, 0) + BossGimmickRules.P028_KNOCKBACK_GRACE_SEC
+	return nextTether
+end
+
+export type PoisonPoolRef = {
+	hazardId: number,
+	x: number,
+	z: number,
+	radius: number,
+	spawnedAt: number,
+}
+
+function BossGimmickRules.selectPoisonPoolsToEvict(
+	pools: { PoisonPoolRef },
+	incoming: { x: number, z: number, radius: number }?,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	spawnX: number,
+	spawnZ: number,
+	cap: number?
+): { number }
+	local limit = math.max(1, math.floor(finiteOr(cap, BossGimmickRules.P042_POISON_POOL_CAP)))
+	local ordered: { PoisonPoolRef } = {}
+	if type(pools) == "table" then
+		for _, pool in pools do
+			if type(pool) == "table" and isFiniteNumber(pool.hazardId) then
+				table.insert(ordered, pool)
+			end
+		end
+	end
+	table.sort(ordered, function(a, b)
+		if a.spawnedAt == b.spawnedAt then
+			return a.hazardId < b.hazardId
+		end
+		return a.spawnedAt < b.spawnedAt
+	end)
+	local evict: { number } = {}
+	local remaining = #ordered + (if incoming ~= nil then 1 else 0)
+	local function blocksCritical(pool: { x: number, z: number, radius: number }): boolean
+		local radius = math.max(0, finiteOr(pool.radius, 24))
+		return dist(pool.x, pool.z, finiteOr(arenaCenterX, 0), finiteOr(arenaCenterZ, 0)) <= radius
+			or dist(pool.x, pool.z, finiteOr(spawnX, 0), finiteOr(spawnZ, 0)) <= radius
+	end
+	if incoming ~= nil and blocksCritical(incoming) and #ordered > 0 then
+		table.insert(evict, ordered[1].hazardId)
+		table.remove(ordered, 1)
+		remaining -= 1
+	end
+	while remaining > limit and #ordered > 0 do
+		table.insert(evict, ordered[1].hazardId)
+		table.remove(ordered, 1)
+		remaining -= 1
+	end
+	return evict
+end
+
+function BossGimmickRules.shouldPlayBossCue(
+	played: { [string]: boolean },
+	castId: number,
+	stageId: number,
+	cueKey: string
+): boolean
+	if type(played) ~= "table" or type(cueKey) ~= "string" or cueKey == "" then
+		return false
+	end
+	local key = tostring(castId) .. ":" .. tostring(stageId) .. ":" .. cueKey
+	if played[key] == true then
+		return false
+	end
+	played[key] = true
+	return true
 end
 
 function BossGimmickRules.computeCloneReadyPose(elapsedSec: number): CloneReadyPose
