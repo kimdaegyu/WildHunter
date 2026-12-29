@@ -3,7 +3,7 @@
 - **Owner**: Cursor (`Grok 4.7 High`)
 - **Recommended Model**: Cursor `Grok 4.7 High`
 - **Fallback Escalation**: Escalate to Antigravity (`Gemini Neon`) directly if `Grok 4.7 High` fails verification after 1 retry.
-- **Status**: TODO
+- **Status**: DONE (1143/1143 tests, verify.ps1 exit 0)
 - **Pillar**: Infra
 - **Depends On**: `TASK-238`
 
@@ -40,9 +40,9 @@ Upgrade WildHunter's UI audio cues in `SoundDataSheet.xlsx` by adding a lightwei
    - Do not modify any non-UI row (`Id` 1–20, 27–52, 99).
 
 ## 5. Acceptance Criteria (Automated Tests Only)
-- [ ] `SoundDataSheet.xlsx` and generated `SoundDataSheet.txt` stay 100% synced (`scripts/verify.ps1` Excel check passes).
-- [ ] `tests/unit/SoundTableLoader.spec.luau` verifies `UiHover`, `UiClick`, `UiOpen`, `UiClose`, `UiError`, `Reward`, `Upgrade` load with valid `UI` category, `Global2D`, `Enabled == true`, and `Reward` no longer shares `BossTelegraph` asset id.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0.
+- [x] `SoundDataSheet.xlsx` and generated `SoundDataSheet.txt` stay 100% synced (`scripts/verify.ps1` Excel check passes).
+- [x] `tests/unit/SoundTableLoader.spec.luau` verifies `UiHover`, `UiClick`, `UiOpen`, `UiClose`, `UiError`, `Reward`, `Upgrade` load with valid `UI` category, `Global2D`, `Enabled == true`, and `Reward` no longer shares `BossTelegraph` asset id.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0. 1143/1143 tests.
 
 ## 6. Handoff Prompt (Copy & Paste)
 > Select model: **`Grok 4.7 High`**

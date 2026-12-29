@@ -3,7 +3,7 @@
 - **Owner**: Cursor (`Grok 4.7 High`)
 - **Recommended Model**: Cursor `Grok 4.7 High`
 - **Fallback Escalation**: Escalate to Antigravity (`Gemini Neon`) directly if `Grok 4.7 High` fails verification after 1 retry.
-- **Status**: TODO
+- **Status**: DONE (1143/1143 tests, verify.ps1 exit 0)
 - **Pillar**: Infra
 - **Depends On**: `TASK-238`, `TASK-240` (works cleanly with native fallback even if `TASK-240` overlays still have `assetId == 0`)
 

@@ -3,7 +3,7 @@
 - **Owner**: Codex (`GPT-6.3 Astra`)
 - **Recommended Model**: Codex `GPT-6.3 Astra` *(2D art, icons, 9-Slice skins, pattern/glow overlays, atlas rebuild)*
 - **Fallback Escalation**: Review visual output in Studio/PNG preview before uploading to Roblox Creator Hub.
-- **Status**: TODO
+- **Status**: DONE
 - **Pillar**: Infra
 
 ## 1. Goal (1-2 sentences)
@@ -51,11 +51,11 @@ Upgrade WildHunter's 2D UI artwork to match the crisp, tactile 3D-illustrated qu
    - Run `powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1 -AtlasesOnly` (or `python scripts/build_atlases.py`) and verify `HudIconsAtlas_1.png` renders cleanly with zero bleeding across cell boundaries.
 
 ## 5. Acceptance Criteria
-- [ ] All remastered `9001..9015` PNGs are `128×128` RGBA with transparent background and packed cleanly into `assets/atlases/HudIcons/pages/HudIconsAtlas_1.png`.
-- [ ] All 9-Slice PNGs preserve exact `128×128` / `128×96` dimensions and `SliceCenter` compatibility with `UiSkinAssets.luau`.
-- [ ] `HeaderStripe_Tile.png`, `ModalPattern_Tile.png`, `RadialAura_Glow.png` exist and are registered cleanly in `UiSkinAssets.luau` (safe fallback when `assetId == 0`).
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0.
-- [ ] Provide a short list of PNGs that need Roblox Creator Hub upload to replace `assetId` values in `HudIconsPages.luau` / `UiSkinAssets.luau`.
+- [x] All remastered `9001..9015` PNGs are `128×128` RGBA with transparent background and packed cleanly into `assets/atlases/HudIcons/pages/HudIconsAtlas_1.png`.
+- [x] All 9-Slice PNGs preserve exact `128×128` / `128×96` dimensions and `SliceCenter` compatibility with `UiSkinAssets.luau`.
+- [x] `HeaderStripe_Tile.png`, `ModalPattern_Tile.png`, `RadialAura_Glow.png` exist and are registered cleanly in `UiSkinAssets.luau` (safe fallback when `assetId == 0`).
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0.
+- [x] Provide a short list of PNGs that need Roblox Creator Hub upload to replace `assetId` values in `HudIconsPages.luau` / `UiSkinAssets.luau`.
 
 ## 6. Handoff Prompt (Copy & Paste)
 > Select model: **`GPT-6.3 Astra`** (Codex)
@@ -65,3 +65,31 @@ Keep exact pixel dimensions and SliceCenter compatibility with src/ReplicatedSto
 Rebuild HudIconsAtlas_1.png via scripts/build_atlases.py, register the 3 new overlay keys in UiSkinAssets.luau (assetId = 0 if not yet uploaded to Roblox), and run `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` until exit 0.
 On exit 0, update `Status` in docs/tasks/TASK-240.md to `DONE` and list the generated PNG paths ready for Roblox asset upload.
 ```
+
+## 7. Verification and Roblox upload
+
+The full gate exited 0 with 1,143/1,143 tests passing. PNG checks confirmed RGBA dimensions, clear atlas gutters, unchanged cells after 9015, periodic tiles and a 12-ray aura with transparent edges. Existing slice rectangles and scales are unchanged.
+
+Upload these 19 files. Set page 1 in `src/ReplicatedStorage/Core/Atlases/HudIconsPages.luau` and the corresponding skin and overlay IDs in `src/ReplicatedStorage/Core/UiSkinAssets.luau`. Existing IDs remain active until replacement. The three overlay IDs are 0 pending upload. The 15 individual HUD sources are already packed.
+
+- `assets/atlases/HudIcons/pages/HudIconsAtlas_1.png`
+- `assets/ui/skins/Btn_Action_9Slice.png`
+- `assets/ui/skins/Btn_Danger_9Slice.png`
+- `assets/ui/skins/Btn_Neutral_9Slice.png`
+- `assets/ui/skins/Btn_Primary_9Slice.png`
+- `assets/ui/skins/Btn_Reward_9Slice.png`
+- `assets/ui/skins/Panel_Card_9Slice.png`
+- `assets/ui/skins/Panel_Inset_9Slice.png`
+- `assets/ui/skins/Panel_Modal_9Slice.png`
+- `assets/ui/skins/Slot_Empty_9Slice.png`
+- `assets/ui/skins/Slot_Grade_1_9Slice.png`
+- `assets/ui/skins/Slot_Grade_2_9Slice.png`
+- `assets/ui/skins/Slot_Grade_3_9Slice.png`
+- `assets/ui/skins/Slot_Grade_4_9Slice.png`
+- `assets/ui/skins/Slot_Grade_5_9Slice.png`
+- `assets/ui/skins/Slot_Selected_9Slice.png`
+- `assets/ui/overlays/HeaderStripe_Tile.png`
+- `assets/ui/overlays/ModalPattern_Tile.png`
+- `assets/ui/overlays/RadialAura_Glow.png`
+
+Pending Studio check after upload and wiring — inspect HUD icons at 64–96 px, stretch modal panels and buttons, check grade rims and the selection ring, then tile both patterns and rotate the aura against a dark background.

@@ -55,6 +55,7 @@ type Companion = {
 	baseHeight: number,
 	uidConnection: RBXScriptConnection?,
 	prefabConnection: RBXScriptConnection?,
+	overheadConnections: Connections,
 	-- Local-only monster prefab clone; the whitebox cube stays server-side and is just hidden locally.
 	visual: Model?,
 	prefabName: string,
@@ -154,12 +155,16 @@ for _ = 1, POPUP_COUNT do
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.GothamBold
+	label.Font = UITheme.resolveFont("display")
 	label.Text = ""
 	label.TextColor3 = gold
 	ResponsiveCanvas.fitText(label, 32, 14)
 	label.Parent = gui
-	local stroke = UITheme.applyStroke(label, dark, UIThemeTokens.STROKES.text, 0)
+	UITheme.applyGradientText(label, "Gold", 2.5)
+	local strokeChild = label:FindFirstChild("ThemeStroke")
+	local stroke = if strokeChild ~= nil and strokeChild:IsA("UIStroke")
+		then strokeChild
+		else UITheme.applyStroke(label, dark, UIThemeTokens.STROKES.text, 0)
 
 	anchor.Parent = fx
 	table.insert(
@@ -904,6 +909,7 @@ local function untrackCompanion(plot: Plot, part: BasePart)
 		if companion.prefabConnection ~= nil then
 			companion.prefabConnection:Disconnect()
 		end
+		disconnectAll(companion.overheadConnections)
 		clearCompanionVisual(part, companion)
 		plot.companions[part] = nil
 	end
@@ -1080,6 +1086,81 @@ for _, row in TableData.rows("ConstDataSheet") do
 	end
 end
 
+local GRADE_TEXT_PRESETS: { [number]: UIThemeTokens.TextGradientKey } = {
+	[1] = "Primary",
+	[2] = "Rare",
+	[3] = "Epic",
+	[4] = "Legendary",
+	[5] = "Mythic",
+}
+
+local function applyWorldGradient(label: TextLabel, preset: UIThemeTokens.TextGradientKey, thickness: number)
+	if label:GetAttribute("WorldTextPreset") == preset and label:FindFirstChild("ThemeGradient") ~= nil then
+		label.Font = UITheme.resolveFont("display")
+		return
+	end
+	label:SetAttribute("WorldTextPreset", preset)
+	label.Font = UITheme.resolveFont("display")
+	label.TextStrokeTransparency = 1
+	UITheme.applyGradientText(label, preset, thickness)
+end
+
+local function gradePreset(gradeId: number?): UIThemeTokens.TextGradientKey
+	if gradeId == nil then
+		return "Primary"
+	end
+	return GRADE_TEXT_PRESETS[math.clamp(math.floor(gradeId), 1, 5)] or "Primary"
+end
+
+local function styleCompanionOverhead(part: BasePart)
+	local plate = part:FindFirstChild("Nameplate")
+	if plate == nil or not plate:IsA("BillboardGui") then
+		return
+	end
+	-- Preserve stud Size / MaxDistance from the server plate.
+	local label = plate:FindFirstChild("Label")
+	if label == nil or not label:IsA("TextLabel") then
+		return
+	end
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 0.58)
+	label.Position = UDim2.fromScale(0, 0)
+	label.TextStrokeTransparency = 1
+
+	local monsterId = part:GetAttribute("MonsterId")
+	local nameKey = if type(monsterId) == "number" then MONSTER_NAME_KEYS[tostring(math.floor(monsterId))] else nil
+	if nameKey ~= nil then
+		label.Text = Localization.getText(nameKey, nil)
+	end
+	local gradeId = part:GetAttribute("GradeId")
+	applyWorldGradient(label, gradePreset(if type(gradeId) == "number" then gradeId else nil), 3)
+
+	local income = plate:FindFirstChild("IncomeLabel")
+	if income == nil or not income:IsA("TextLabel") then
+		local created = Instance.new("TextLabel")
+		created.Name = "IncomeLabel"
+		created.BackgroundTransparency = 1
+		created.BorderSizePixel = 0
+		created.Position = UDim2.fromScale(0, 0.58)
+		created.Size = UDim2.fromScale(1, 0.42)
+		created.TextScaled = true
+		created.AutoLocalize = false
+		created.Parent = plate
+		local constraint = Instance.new("UITextSizeConstraint")
+		constraint.MaxTextSize = 26
+		constraint.MinTextSize = 12
+		constraint.Parent = created
+		income = created
+	end
+	local incomeLabel = income :: TextLabel
+	local goldPerSec = part:GetAttribute("GoldPerSec")
+	local amount = if type(goldPerSec) == "number" and goldPerSec == goldPerSec then goldPerSec else 0
+	incomeLabel.Text = Localization.getText(LocalizationKeys.Hud_GoldPerSec, nil, {
+		amount = BigNumberRules.format(amount),
+	})
+	applyWorldGradient(incomeLabel, "Gold", 2.5)
+end
+
 local function applyCageGradeTint(cage: CageWatch)
 	local gradeId = readCageNumber(cage, "CageGradeId")
 	if gradeId == nil or gradeId ~= gradeId or gradeId % 1 ~= 0 or gradeId < 1 or gradeId > 5 then
@@ -1094,11 +1175,17 @@ local function applyCageGradeTint(cage: CageWatch)
 		local stroke = plate:FindFirstChildWhichIsA("UIStroke", true)
 		if stroke ~= nil then
 			stroke.Color = color
+			stroke.Thickness = 3
+			stroke.Transparency = 0.08
+		end
+		local backdrop = plate:FindFirstChild("Backdrop")
+		if backdrop ~= nil and backdrop:IsA("Frame") then
+			backdrop.BackgroundTransparency = 0.42
 		end
 	end
 	local nameLabel = cage.nameLabel
 	if nameLabel ~= nil and nameLabel.Parent ~= nil then
-		nameLabel.TextColor3 = color
+		applyWorldGradient(nameLabel, gradePreset(gradeId), 3)
 	end
 end
 
@@ -1154,31 +1241,38 @@ local function writeCageTimer(cage: CageWatch)
 		local timeText = PenWorldRules.formatRemainingTime(remaining)
 		if hasTimer and timerLabel ~= nil then
 			timerLabel.Text = timeText
-			timerLabel.TextColor3 = Color3.fromRGB(251, 191, 36)
+			timerLabel.TextTransparency = 0
+			applyWorldGradient(timerLabel, "Gold", 3)
 		elseif hasLegacy and legacy ~= nil then
 			if nameText ~= "" then
 				legacy.Text = nameText .. "\n" .. timeText
 			else
 				legacy.Text = timeText
 			end
+			legacy.TextTransparency = 0
+			applyWorldGradient(legacy, "Gold", 3)
 		end
 	else
 		local readyText = Localization.getText(LocalizationKeys.Common_Ready, nil)
 		if hasTimer and timerLabel ~= nil then
 			timerLabel.Text = readyText
-			timerLabel.TextColor3 = Color3.fromRGB(52, 211, 153)
+			applyWorldGradient(timerLabel, "Friend", 3)
 		elseif hasLegacy and legacy ~= nil then
 			if nameText ~= "" then
 				legacy.Text = nameText .. "\n" .. readyText
 			else
 				legacy.Text = readyText
 			end
+			applyWorldGradient(legacy, "Friend", 3)
 		end
 	end
 	if hasFill and fill ~= nil then
 		fill.Size = UDim2.fromScale(progress, 1)
 	end
 	applyCageGradeTint(cage)
+	if hasName and nameLabel ~= nil then
+		nameLabel.Font = UITheme.resolveFont("display")
+	end
 end
 
 local function relinkCage(plot: Plot, model: Model, watch: CageWatch)
@@ -1243,6 +1337,7 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		baseHeight = 1.5,
 		uidConnection = nil,
 		prefabConnection = nil,
+		overheadConnections = {},
 		visual = nil,
 		prefabName = "",
 		footOffset = 0,
@@ -1284,6 +1379,31 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 	end)
 	readUid()
 	refreshCompanionVisual(plot, child, companion)
+	styleCompanionOverhead(child)
+	table.insert(
+		companion.overheadConnections,
+		child:GetAttributeChangedSignal("GoldPerSec"):Connect(function()
+			if plot.companions[child] == companion then
+				styleCompanionOverhead(child)
+			end
+		end)
+	)
+	table.insert(
+		companion.overheadConnections,
+		child:GetAttributeChangedSignal("GradeId"):Connect(function()
+			if plot.companions[child] == companion then
+				styleCompanionOverhead(child)
+			end
+		end)
+	)
+	table.insert(
+		companion.overheadConnections,
+		child.ChildAdded:Connect(function(added)
+			if added.Name == "Nameplate" and plot.companions[child] == companion then
+				styleCompanionOverhead(child)
+			end
+		end)
+	)
 end
 
 local function clearDynamic(plot: Plot)
@@ -2825,6 +2945,26 @@ local function onHeartbeat(dt: number)
 			end
 			for _, cage in plot.cages do
 				writeCageTimer(cage)
+			end
+			for part in plot.companions do
+				styleCompanionOverhead(part)
+			end
+		end
+		local pulseReady = not reducedVfx
+		for _, cage in plot.cages do
+			local timerLabel = cage.timerLabel
+			local legacy = cage.label
+			local target = if timerLabel ~= nil and timerLabel.Parent ~= nil
+				then timerLabel
+				elseif legacy ~= nil and legacy.Parent ~= nil then legacy
+				else nil
+			if target ~= nil then
+				if pulseReady and target:GetAttribute("WorldTextPreset") == "Friend" then
+					local wave = 0.5 + 0.5 * math.sin(os.clock() * 5.2)
+					target.TextTransparency = 0.08 + 0.28 * wave
+				else
+					target.TextTransparency = 0
+				end
 			end
 		end
 		stepCompanions(plot, dynamic, pivot, dt)

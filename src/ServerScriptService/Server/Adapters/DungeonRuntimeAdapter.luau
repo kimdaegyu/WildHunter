@@ -9649,7 +9649,7 @@ local function attachPortal(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	prompt.ObjectText = Localization.getText(LocalizationKeys.Lobby_DungeonPortal_Name)
 	prompt:SetAttribute("LocActionKey", LocalizationKeys.Prompt_EnterDungeon)
 	prompt:SetAttribute("LocObjectKey", LocalizationKeys.Lobby_DungeonPortal_Name)
-	prompt.MaxActivationDistance = 18
+	prompt.MaxActivationDistance = 26
 	prompt.HoldDuration = 0
 	prompt.RequiresLineOfSight = false
 	prompt.KeyboardKeyCode = Enum.KeyCode.E

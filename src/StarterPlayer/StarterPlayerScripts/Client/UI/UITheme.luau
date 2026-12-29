@@ -3,6 +3,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local UiSkinAssets = require(ReplicatedStorage.Core.UiSkinAssets)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 
@@ -16,6 +17,12 @@ export type PanelStyleOptions = {
 
 export type SkinKey = UiSkinAssets.SkinKey
 export type PanelKind = "Modal" | "Card" | "Inset"
+
+export type ModalOverlayHandle = {
+	setTheme: (self: ModalOverlayHandle, themeKey: UIThemeTokens.ModalThemeKey) -> (),
+	setIcon: (self: ModalOverlayHandle, iconId: number?) -> (),
+	destroy: (self: ModalOverlayHandle) -> (),
+}
 
 local WHITE = Color3.new(1, 1, 1)
 
@@ -320,6 +327,278 @@ end
 function UITheme.applyHeaderTheme(header: GuiObject, themeKey: UIThemeTokens.ModalThemeKey): UIGradient
 	local palette = UIThemeTokens.getModalTheme(themeKey)
 	return UITheme.applyVerticalGradient(header, palette.headerTop, nil, palette.headerBottom)
+end
+
+function UITheme.applyTopHighlightRim(card: GuiObject, colorHex: string?, transparency: number?): Frame
+	local hex = if type(colorHex) == "string" and colorHex ~= "" then colorHex else "#64748B"
+	local fade = if type(transparency) == "number" and transparency == transparency then transparency else 0.55
+	if fade < 0 then
+		fade = 0
+	elseif fade > 1 then
+		fade = 1
+	end
+	local existing = card:FindFirstChild("TopHighlightRim")
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local rim = Instance.new("Frame")
+	rim.Name = "TopHighlightRim"
+	rim.BackgroundColor3 = UITheme.color(hex)
+	rim.BackgroundTransparency = fade
+	rim.BorderSizePixel = 0
+	rim.Position = UDim2.fromOffset(4, 3)
+	rim.Size = UDim2.new(1, -8, 0, 2)
+	rim.Active = false
+	rim.Selectable = false
+	rim.ZIndex = card.ZIndex + 1
+	rim.Parent = card
+	UITheme.applyCorner(rim, 1)
+	return rim
+end
+
+local HEADER_ICON_SIZE = 56
+local HEADER_ICON_SHIFT = 68
+
+local function headerCornerRadius(header: GuiObject): number
+	local corner = header:FindFirstChildOfClass("UICorner")
+	if corner ~= nil then
+		return corner.CornerRadius.Offset
+	end
+	return 14
+end
+
+local function clampHeaderIcon(icon: ImageLabel, _window: GuiObject, header: GuiObject)
+	local headerLeft = header.Position.X.Offset
+	local headerTop = header.Position.Y.Offset
+	local headerH = if header.Size.Y.Offset > 0 then header.Size.Y.Offset else 72
+	local headerMidY = headerTop + headerH * 0.5
+	local headerIconX = headerLeft + 44
+	icon.Size = UDim2.fromOffset(HEADER_ICON_SIZE, HEADER_ICON_SIZE)
+	icon.Rotation = -4
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromOffset(headerIconX, headerMidY)
+end
+
+local function shouldShiftHeaderChild(child: GuiObject): boolean
+	if
+		child.Name == "StripeClip"
+		or child.Name == "HeaderRule"
+		or child.Name == "Rule"
+		or child.Name == "HeaderIcon"
+	then
+		return false
+	end
+	if child.AnchorPoint.X >= 0.9 then
+		return false
+	end
+	return child.Position.X.Scale == 0
+end
+
+function UITheme.attachModalChrome(
+	window: GuiObject,
+	header: GuiObject,
+	themeKey: UIThemeTokens.ModalThemeKey,
+	iconId: number?
+): ModalOverlayHandle
+	window.ClipsDescendants = false
+	local destroyed = false
+	local currentIconId: number? = iconId
+	local iconActive = false
+	local shifted: { [GuiObject]: UDim2 } = {}
+	local connections: { RBXScriptConnection } = {}
+
+	local stripeClip = Instance.new("Frame")
+	stripeClip.Name = "StripeClip"
+	stripeClip.BackgroundTransparency = 1
+	stripeClip.BorderSizePixel = 0
+	stripeClip.Size = UDim2.fromScale(1, 1)
+	stripeClip.ClipsDescendants = true
+	stripeClip.Active = false
+	stripeClip.ZIndex = 1
+	UITheme.applyCorner(stripeClip, headerCornerRadius(header))
+	stripeClip.Parent = header
+
+	local stripeImage: ImageLabel? = nil
+	local stripeInfo = UiSkinAssets.get("HeaderStripe")
+	if stripeInfo ~= nil then
+		local stripe = Instance.new("ImageLabel")
+		stripe.Name = "HeaderStripe"
+		stripe.BackgroundTransparency = 1
+		stripe.BorderSizePixel = 0
+		stripe.Size = UDim2.fromScale(1, 1)
+		stripe.Image = stripeInfo.image
+		stripe.ScaleType = Enum.ScaleType.Tile
+		stripe.TileSize = UDim2.fromOffset(64, 64)
+		stripe.Active = false
+		stripe.ZIndex = 2
+		stripe.Parent = stripeClip
+		stripeImage = stripe
+	else
+		UITheme.applyGlossOverlay(stripeClip, headerCornerRadius(header), 0.72)
+	end
+
+	local pattern: ImageLabel? = nil
+	local patternInfo = UiSkinAssets.get("ModalPattern")
+	if patternInfo ~= nil then
+		local tile = Instance.new("ImageLabel")
+		tile.Name = "ModalPattern"
+		tile.BackgroundTransparency = 1
+		tile.BorderSizePixel = 0
+		tile.Size = UDim2.fromScale(1, 1)
+		tile.Image = patternInfo.image
+		tile.ScaleType = Enum.ScaleType.Tile
+		tile.TileSize = UDim2.fromOffset(96, 96)
+		tile.ImageTransparency = 0.94
+		tile.Active = false
+		tile.ZIndex = 1
+		tile.Parent = window
+		pattern = tile
+	end
+
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "HeaderIcon"
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.Size = UDim2.fromOffset(HEADER_ICON_SIZE, HEADER_ICON_SIZE)
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.Visible = false
+	icon.ZIndex = 12
+	icon.Parent = window
+
+	local function applyShift(active: boolean)
+		if active then
+			for _, child in header:GetChildren() do
+				if child:IsA("GuiObject") and shouldShiftHeaderChild(child) then
+					if shifted[child] == nil then
+						shifted[child] = child.Position
+					end
+					local origin = shifted[child]
+					child.Position =
+						UDim2.new(origin.X.Scale, origin.X.Offset + HEADER_ICON_SHIFT, origin.Y.Scale, origin.Y.Offset)
+					if child.ZIndex < 3 then
+						child.ZIndex = 3
+					end
+				end
+			end
+			return
+		end
+		for child, origin in shifted do
+			if child.Parent ~= nil then
+				child.Position = origin
+			end
+		end
+		table.clear(shifted)
+	end
+
+	local function refreshIcon()
+		if destroyed then
+			return
+		end
+		local id = currentIconId
+		local applied = false
+		if type(id) == "number" and id == id and id > 0 then
+			applied = HudIconUtil.applyIcon(icon, id)
+		end
+		icon.Visible = applied
+		iconActive = applied
+		if applied then
+			clampHeaderIcon(icon, window, header)
+		end
+		applyShift(applied)
+	end
+
+	local function applyTheme(nextTheme: UIThemeTokens.ModalThemeKey)
+		local palette = UIThemeTokens.getModalTheme(nextTheme)
+		UITheme.applyHeaderTheme(header, nextTheme)
+		local stripe = stripeImage
+		if stripe ~= nil then
+			stripe.ImageColor3 = UITheme.color(palette.stripeHex)
+			stripe.ImageTransparency = palette.stripeTransparency
+		end
+	end
+
+	applyTheme(themeKey)
+	refreshIcon()
+
+	table.insert(
+		connections,
+		window:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+			if iconActive then
+				clampHeaderIcon(icon, window, header)
+			end
+		end)
+	)
+	table.insert(
+		connections,
+		window:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			if iconActive then
+				clampHeaderIcon(icon, window, header)
+			end
+		end)
+	)
+	table.insert(
+		connections,
+		header:GetPropertyChangedSignal("Size"):Connect(function()
+			if iconActive then
+				clampHeaderIcon(icon, window, header)
+			end
+		end)
+	)
+	table.insert(
+		connections,
+		header:GetPropertyChangedSignal("Position"):Connect(function()
+			if iconActive then
+				clampHeaderIcon(icon, window, header)
+			end
+		end)
+	)
+
+	return {
+		setTheme = function(_self: ModalOverlayHandle, nextTheme: UIThemeTokens.ModalThemeKey)
+			if destroyed then
+				return
+			end
+			applyTheme(nextTheme)
+		end,
+		setIcon = function(_self: ModalOverlayHandle, nextIconId: number?)
+			if destroyed then
+				return
+			end
+			currentIconId = nextIconId
+			refreshIcon()
+		end,
+		destroy = function(_self: ModalOverlayHandle)
+			if destroyed then
+				return
+			end
+			destroyed = true
+			applyShift(false)
+			for _, connection in connections do
+				connection:Disconnect()
+			end
+			table.clear(connections)
+			if stripeClip.Parent ~= nil then
+				stripeClip:Destroy()
+			end
+			local tile = pattern
+			if tile ~= nil and tile.Parent ~= nil then
+				tile:Destroy()
+			end
+			if icon.Parent ~= nil then
+				icon:Destroy()
+			end
+		end,
+	}
+end
+
+function UITheme.applyModalOverlays(
+	window: GuiObject,
+	header: GuiObject,
+	themeKey: UIThemeTokens.ModalThemeKey,
+	iconId: number?
+): ModalOverlayHandle
+	return UITheme.attachModalChrome(window, header, themeKey, iconId)
 end
 
 return UITheme

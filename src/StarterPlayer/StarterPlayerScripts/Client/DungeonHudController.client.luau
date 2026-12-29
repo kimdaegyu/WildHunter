@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
+local MonsterIconUtil = require(ReplicatedStorage.Core.MonsterIconUtil)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local TableData = require(ReplicatedStorage.Core.TableData)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
@@ -21,6 +22,7 @@ local BossReviveRules = require(ReplicatedStorage.Shared.Rules.BossReviveRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local CameraShakeDriver = require(script.Parent.Systems.CameraShakeDriver)
+local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local UITheme = require(script.Parent.UI.UITheme)
 local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
@@ -1071,6 +1073,8 @@ modal = ModalShell.create({
 	height = hud.floorModalHeight,
 	title = "",
 	badgeText = "",
+	themeKey = "Dungeon",
+	headerIconId = HudIconUtil.Ids.SkillSpecial,
 	onClose = function()
 		SoundManager.playCue("UiClose")
 	end,
@@ -1288,9 +1292,14 @@ bossPanel.AnchorPoint = Vector2.new(0.5, 0)
 bossPanel.Position = UDim2.new(0.5, 0, 0, hud.bossHudOffsetY)
 bossPanel.Size = UDim2.fromOffset(hud.bossHudWidth, hud.bossHudHeight)
 bossPanel.Visible = false
+bossPanel.ClipsDescendants = false
 bossPanel.ZIndex = 5
 UITheme.applyPanelStyle(bossPanel, { corner = BOSS_HP_CORNER })
 bossPanel.Parent = root
+local bossOuterStroke = bossPanel:FindFirstChild("ThemeStroke")
+local bossStrokeRest = UITheme.color(UIThemeTokens.COLORS.StrokeDark)
+local enragedPulseActive = false
+local enragedPulseClock = 0
 
 local clearReturnBanner = Instance.new("Frame")
 clearReturnBanner.Name = "ClearReturnBanner"
@@ -1328,6 +1337,8 @@ local hpBar = ProgressBar.create({
 	size = UDim2.fromScale(1, 1),
 	variant = "BossHp",
 	initialRatio = 1,
+	damageTrail = true,
+	stripeOverlay = true,
 })
 hpBar.root.ZIndex = 6
 hpBar.root.BackgroundTransparency = 1
@@ -1354,18 +1365,45 @@ if hpFill ~= nil then
 	end
 end
 
+local bossPortraitBadge = Instance.new("Frame")
+bossPortraitBadge.Name = "BossPortrait"
+bossPortraitBadge.AnchorPoint = Vector2.new(0, 0.5)
+bossPortraitBadge.Position = UDim2.new(0, -14, 0.5, 0)
+bossPortraitBadge.Size = UDim2.fromOffset(58, 58)
+bossPortraitBadge.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfaceCard)
+bossPortraitBadge.BorderSizePixel = 0
+bossPortraitBadge.ClipsDescendants = true
+bossPortraitBadge.Active = false
+bossPortraitBadge.ZIndex = 10
+UITheme.applyCorner(bossPortraitBadge, 29)
+UITheme.applyStroke(bossPortraitBadge, UITheme.color("#EF4444"), 3, 0)
+bossPortraitBadge.Parent = bossPanel
+
+local bossPortrait = Instance.new("ImageLabel")
+bossPortrait.Name = "Icon"
+bossPortrait.BackgroundTransparency = 1
+bossPortrait.BorderSizePixel = 0
+bossPortrait.AnchorPoint = Vector2.new(0.5, 0.5)
+bossPortrait.Position = UDim2.fromScale(0.5, 0.5)
+bossPortrait.Size = UDim2.fromOffset(50, 50)
+bossPortrait.ScaleType = Enum.ScaleType.Fit
+bossPortrait.Active = false
+bossPortrait.ZIndex = 11
+bossPortrait.Parent = bossPortraitBadge
+
 local bossName = makeLabel(
 	bossPanel,
 	"BossName",
-	UDim2.fromOffset(18, 0),
-	UDim2.new(0.62, -22, 1, 0),
-	Enum.Font.GothamBlack,
+	UDim2.fromOffset(54, 0),
+	UDim2.new(0.62, -58, 1, 0),
+	UITheme.resolveFont("display"),
 	20,
 	Enum.TextXAlignment.Left
 )
 bossName.TextWrapped = false
 bossName.ZIndex = 9
 ResponsiveCanvas.fitText(bossName, 20, 11)
+UITheme.applyGradientText(bossName, "Primary", 3)
 local phaseLabel = makeLabel(
 	bossPanel,
 	"Phase",
@@ -1381,13 +1419,14 @@ local hpLabel = makeLabel(
 	"HpValue",
 	UDim2.new(0.62, 4, 0, 0),
 	UDim2.new(0.38, -22, 1, 0),
-	Enum.Font.GothamBlack,
+	UITheme.resolveFont("display"),
 	18,
 	Enum.TextXAlignment.Right
 )
 hpLabel.TextWrapped = false
 hpLabel.ZIndex = 9
 ResponsiveCanvas.fitText(hpLabel, 18, 11)
+UITheme.applyGradientText(hpLabel, "Gold", 2.5)
 
 local stunCaption = makeLabel(
 	bossPanel,
@@ -2564,6 +2603,7 @@ local function renderBoss(sync: DungeonSync)
 	-- The carry bar and the clear-return banner occupy the boss panel's top-center space.
 	if boss == nil or sync.activeFloor == nil or sync.entryBlockReason == "CarryingCage" or clearReturnActive then
 		bossPanel.Visible = false
+		enragedPulseActive = false
 		targetBadge.Visible = false
 		if boss == nil or sync.activeFloor == nil then
 			lastMainTargetUserId = nil
@@ -2574,6 +2614,12 @@ local function renderBoss(sync: DungeonSync)
 	bossPanel.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
 	bossName.Text = Localization.getText(boss.nameKey)
 	hpLabel.Text = formatPair(boss.hp, boss.maxHp)
+	local portraitApplied = MonsterIconUtil.apply(bossPortrait, boss.monsterId)
+	bossPortrait.Visible = portraitApplied
+	enragedPulseActive = boss.isEnraged == true
+	if not enragedPulseActive and bossOuterStroke ~= nil and bossOuterStroke:IsA("UIStroke") then
+		bossOuterStroke.Color = bossStrokeRest
+	end
 	local phaseText, phaseColor = phasePresentation(boss)
 	phaseLabel.Text = phaseText
 	phaseLabel.TextColor3 = phaseColor
@@ -2635,6 +2681,7 @@ local function render(forceRows: boolean)
 	refreshDungeonTopbar()
 	if sync == nil then
 		bossPanel.Visible = false
+		enragedPulseActive = false
 		clearReturnBanner.Visible = false
 		clearReturnUntil = nil
 		clearReturnStamp = -1
@@ -2921,6 +2968,27 @@ local function updateGateFade(dt: number)
 	end
 end
 track(game:GetService("RunService").RenderStepped:Connect(updateGateFade))
+track(game:GetService("RunService").Heartbeat:Connect(function(dt: number)
+	if cleaned or not enragedPulseActive or not bossPanel.Visible then
+		return
+	end
+	local stroke = bossOuterStroke
+	if stroke == nil or not stroke:IsA("UIStroke") then
+		return
+	end
+	if ClientSettingsStore.get().reducedVfx then
+		stroke.Color = UITheme.color("#EF4444")
+		return
+	end
+	if type(dt) ~= "number" or dt ~= dt or dt <= 0 or dt >= math.huge then
+		return
+	end
+	enragedPulseClock += dt
+	local wave = (math.sin(enragedPulseClock * math.pi * 2) + 1) * 0.5
+	local fromColor = UITheme.color("#EF4444")
+	local toColor = UITheme.color("#FCA5A5")
+	stroke.Color = fromColor:Lerp(toColor, wave)
+end))
 
 local function cleanup()
 	if cleaned then
@@ -2938,6 +3006,7 @@ local function cleanup()
 	end
 	table.clear(connections)
 	clearRows()
+	enragedPulseActive = false
 	hpBar:destroy()
 	stunBar:destroy()
 	knockdownBar:destroy()

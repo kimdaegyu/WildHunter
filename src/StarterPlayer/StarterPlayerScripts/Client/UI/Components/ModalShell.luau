@@ -23,6 +23,7 @@ export type ModalShellOptions = {
 	badgeText: string?,
 	onClose: (() -> ())?,
 	themeKey: UIThemeTokens.ModalThemeKey?,
+	headerIconId: number?,
 }
 
 export type ModalShellHandle = {
@@ -92,7 +93,7 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 	window.Position = UDim2.fromScale(0.5, 0.5)
 	window.Size = fullSize
 	window.Active = true
-	window.ClipsDescendants = true
+	window.ClipsDescendants = false
 	window.ZIndex = 1
 
 	local header = Instance.new("Frame")
@@ -159,6 +160,8 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 	content.Parent = window
 	window.Parent = backdrop
 	backdrop.Parent = options.parent
+
+	local modalChrome = UITheme.attachModalChrome(window, header, themeKey, options.headerIconId)
 
 	local function cancelTweens()
 		for _, connection in tweenConnections do
@@ -295,6 +298,7 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 		end
 		table.clear(connections)
 		closeButton:destroy()
+		modalChrome:destroy()
 		if backdrop.Parent ~= nil then
 			backdrop:Destroy()
 		end

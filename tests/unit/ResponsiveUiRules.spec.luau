@@ -133,7 +133,9 @@ return function(t: any)
 		assert.equal(ResponsiveUiRules.COMBAT_HUD.pcBarHeight, 144)
 		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchBarWidth, 540)
 		assert.equal(ResponsiveUiRules.COMBAT_HUD.touchBarHeight, 132)
-		assert.equal(ResponsiveUiRules.EQUIPMENT_HUD.leftRailWidth, 264)
+		assert.equal(ResponsiveUiRules.EQUIPMENT_HUD.leftRailWidth, 204)
+		assert.equal(ResponsiveUiRules.EQUIPMENT_HUD.leftRailHeight, 208)
+		assert.equal(ResponsiveUiRules.EQUIPMENT_HUD.leftRailAnchorY, 0.40)
 		assert.truthy(ResponsiveUiRules.COMBAT_HUD.pcBarWidth <= 664)
 		assert.truthy(ResponsiveUiRules.COMBAT_HUD.pcBarHeight <= 146)
 		assert.truthy(ResponsiveUiRules.COMBAT_HUD.touchBarWidth <= 540)
@@ -270,7 +272,7 @@ return function(t: any)
 			assert.truthy(equipment.equipmentModal.w <= 1280, device.name .. " equipment modal width")
 			assert.truthy(equipment.equipmentModal.h <= 860, device.name .. " equipment modal height")
 			assert.truthy(
-				(equipment.leftMenuRail.y + equipment.leftMenuRail.h) / m.virtualHeight <= 0.68,
+				(equipment.leftMenuRail.y + equipment.leftMenuRail.h) / m.virtualHeight < 0.66,
 				device.name .. " thumbstick clearance"
 			)
 

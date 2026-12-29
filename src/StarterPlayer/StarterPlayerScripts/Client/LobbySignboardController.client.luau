@@ -145,6 +145,8 @@ local attachSignboards: () -> ()
 local ensureVisitor: (Model) -> ()
 local refreshVisitor: (Model) -> ()
 local destroyVisitor: (Model) -> ()
+local stylePortalBillboard: (BillboardGui) -> ()
+local stylePortalIn: (Instance) -> ()
 
 local function setOwnedPlot(nextPlot: Model?)
 	if ownedPlot == nextPlot then
@@ -182,7 +184,14 @@ end
 
 local function bindLobby(lobby: Instance)
 	setOwnedPlot(findOwnedPlot())
+	stylePortalIn(lobby)
+	stylePortalIn(Workspace)
 	track(lobby.ChildAdded:Connect(watchPlotInstance))
+	track(lobby.DescendantAdded:Connect(function(descendant)
+		if descendant.Name == "PortalName" and descendant:IsA("BillboardGui") then
+			stylePortalBillboard(descendant)
+		end
+	end))
 	track(lobby.ChildRemoved:Connect(function(child)
 		if child:IsA("Model") then
 			destroyVisitor(child)
@@ -279,8 +288,8 @@ local function buildSignBorderRig(panel: Frame): SignBorderRig
 		badge.ZIndex = 3
 		badge.Visible = false
 		badge.Parent = panel
-		UITheme.applyCorner(badge, 3)
-		UITheme.applyStroke(badge, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 1.5, 0)
+		UITheme.applyCorner(badge, 7)
+		UITheme.applyStroke(badge, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 2, 0)
 		table.insert(corners, badge)
 	end
 
@@ -318,9 +327,9 @@ local function applySignBorderStyle(rig: SignBorderRig, level: number)
 	end
 
 	rig.innerRim.Visible = true
-	rig.innerStroke.Color = inner
-	rig.innerStroke.Thickness = style.innerThickness
-	rig.innerStroke.Transparency = if style.hasDoubleRim then 0.08 else 0.55
+	rig.innerStroke.Color = inner:Lerp(Color3.fromRGB(255, 255, 255), 0.38)
+	rig.innerStroke.Thickness = math.max(style.innerThickness, 2.4)
+	rig.innerStroke.Transparency = if style.hasDoubleRim then 0 else 0.22
 
 	local badgeSize = if style.tier >= 9 then 18 elseif style.tier >= 7 then 16 else 13
 	for _, badge in rig.corners do
@@ -330,6 +339,124 @@ local function applySignBorderStyle(rig: SignBorderRig, level: number)
 	end
 
 	rig.shimmerSpeed = style.shimmerSpeedDegPerSec
+end
+
+local function applyWorldGradient(
+	label: TextLabel | TextButton,
+	preset: UIThemeTokens.TextGradientKey,
+	thickness: number
+)
+	if label:GetAttribute("WorldTextPreset") == preset and label:FindFirstChild("ThemeGradient") ~= nil then
+		label.Font = UITheme.resolveFont("display")
+		return
+	end
+	label:SetAttribute("WorldTextPreset", preset)
+	label.Font = UITheme.resolveFont("display")
+	label.TextStrokeTransparency = 1
+	UITheme.applyGradientText(label, preset, thickness)
+end
+
+local function ensureGloss(parent: GuiObject, radius: number)
+	if parent:FindFirstChild("Gloss") ~= nil then
+		return
+	end
+	UITheme.applyGlossOverlay(parent, radius, 0.62)
+end
+
+local function styleSignboardCopy(title: TextLabel, levelLabel: TextLabel, titlePreset: UIThemeTokens.TextGradientKey)
+	applyWorldGradient(title, titlePreset, 3.5)
+	levelLabel.Font = UITheme.resolveFont("display")
+	levelLabel.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
+	levelLabel.TextStrokeTransparency = 1
+	local stroke = levelLabel:FindFirstChild("ThemeStroke")
+	if stroke ~= nil and stroke:IsA("UIStroke") then
+		stroke.Thickness = 3
+		stroke.Transparency = 0
+	end
+end
+
+local function styleUpgradeButton(button: TextButton)
+	button.Font = UITheme.resolveFont("display")
+	ensureGloss(button, UIThemeTokens.CORNERS.button)
+	local costLabel = button:FindFirstChild("CostLabel")
+	if costLabel == nil or not costLabel:IsA("TextLabel") then
+		local created = Instance.new("TextLabel")
+		created.Name = "CostLabel"
+		created.BackgroundTransparency = 1
+		created.BorderSizePixel = 0
+		created.Size = UDim2.fromScale(1, 1)
+		created.TextScaled = true
+		created.AutoLocalize = false
+		created.ZIndex = button.ZIndex + 2
+		created.Parent = button
+		local constraint = Instance.new("UITextSizeConstraint")
+		constraint.MaxTextSize = 36
+		constraint.MinTextSize = 12
+		constraint.Parent = created
+		costLabel = created
+	end
+	local label = costLabel :: TextLabel
+	label.Text = button.Text
+	button.Text = ""
+	applyWorldGradient(label, "Gold", 3.5)
+end
+
+local function setUpgradeCostText(button: TextButton, text: string)
+	local costLabel = button:FindFirstChild("CostLabel")
+	if costLabel ~= nil and costLabel:IsA("TextLabel") then
+		costLabel.Text = text
+		applyWorldGradient(costLabel, "Gold", 3.5)
+	else
+		button.Text = text
+	end
+end
+
+stylePortalBillboard = function(gui: BillboardGui)
+	-- Keep stud-based Size and MaxDistance; restyle children only.
+	local label = gui:FindFirstChild("Label")
+	if label == nil or not label:IsA("TextLabel") then
+		return
+	end
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 0.72)
+	label.Position = UDim2.fromScale(0, 0)
+	applyWorldGradient(label, "Gold", 3.5)
+	local constraint = label:FindFirstChildOfClass("UITextSizeConstraint")
+	if constraint ~= nil then
+		constraint.MaxTextSize = 42
+	end
+
+	local badge = gui:FindFirstChild("SubtitleBadge")
+	if badge == nil or not badge:IsA("Frame") then
+		local created = Instance.new("Frame")
+		created.Name = "SubtitleBadge"
+		created.AnchorPoint = Vector2.new(0.5, 1)
+		created.Position = UDim2.fromScale(0.5, 0.98)
+		created.Size = UDim2.fromScale(0.72, 0.16)
+		created.BackgroundColor3 = Color3.fromRGB(34, 211, 238)
+		created.BackgroundTransparency = 0.12
+		created.BorderSizePixel = 0
+		created.Parent = gui
+		UITheme.applyCorner(created, 8)
+		UITheme.applyStroke(created, Color3.fromRGB(255, 196, 64), 2.2, 0)
+		badge = created
+	end
+	(badge :: Frame).Visible = true
+end
+
+local function findPortalBillboard(root: Instance): BillboardGui?
+	local gui = root:FindFirstChild("PortalName", true)
+	if gui ~= nil and gui:IsA("BillboardGui") then
+		return gui
+	end
+	return nil
+end
+
+stylePortalIn = function(root: Instance)
+	local gui = findPortalBillboard(root)
+	if gui ~= nil then
+		stylePortalBillboard(gui)
+	end
 end
 
 local function removeAnimatedBorder(rig: SignBorderRig)
@@ -391,7 +518,7 @@ local function makeSurfaceSignboard(
 	title.LayoutOrder = 1
 	title.Size = UDim2.new(1, 0, 0, 52)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
+	title.Font = UITheme.resolveFont("display")
 	title.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
 	title.TextSize = 44
 	title.TextScaled = true
@@ -411,7 +538,7 @@ local function makeSurfaceSignboard(
 	levelLabel.LayoutOrder = 2
 	levelLabel.Size = UDim2.new(1, 0, 0, 46)
 	levelLabel.BackgroundTransparency = 1
-	levelLabel.Font = Enum.Font.GothamBold
+	levelLabel.Font = UITheme.resolveFont("display")
 	levelLabel.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextMuted)
 	levelLabel.TextSize = 38
 	levelLabel.TextScaled = true
@@ -431,7 +558,7 @@ local function makeSurfaceSignboard(
 	button.LayoutOrder = 3
 	button.Size = UDim2.new(1, 0, 0, 80)
 	button.BorderSizePixel = 0
-	button.Font = Enum.Font.GothamBlack
+	button.Font = UITheme.resolveFont("display")
 	button.TextSize = 36
 	button.TextScaled = true
 	button.AutoLocalize = false
@@ -446,6 +573,10 @@ local function makeSurfaceSignboard(
 
 	UITheme.applyCorner(button, UIThemeTokens.CORNERS.button)
 	UITheme.applyStroke(button, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.outer, 0)
+	ensureGloss(panel, UIThemeTokens.CORNERS.panel)
+	body.ZIndex = 3
+	styleSignboardCopy(title, levelLabel, if signName == "PenUpgrade" then "Gold" else "Exp")
+	styleUpgradeButton(button)
 
 	local lastClick = 0
 	button.Activated:Connect(function()
@@ -539,7 +670,7 @@ local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui,
 	title.LayoutOrder = 1
 	title.Size = UDim2.new(1, 0, 0, 64)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
+	title.Font = UITheme.resolveFont("display")
 	title.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
 	title.TextSize = 44
 	title.TextScaled = true
@@ -558,7 +689,7 @@ local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui,
 	levelLabel.LayoutOrder = 2
 	levelLabel.Size = UDim2.new(1, 0, 0, 52)
 	levelLabel.BackgroundTransparency = 1
-	levelLabel.Font = Enum.Font.GothamBold
+	levelLabel.Font = UITheme.resolveFont("display")
 	levelLabel.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextMuted)
 	levelLabel.TextSize = 38
 	levelLabel.TextScaled = true
@@ -571,6 +702,9 @@ local function makeVisitorSign(signName: string, titleKey: string): (SurfaceGui,
 	levelConstraint.MinTextSize = 14
 	levelConstraint.Parent = levelLabel
 	UITheme.applyStroke(levelLabel, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
+	ensureGloss(panel, UIThemeTokens.CORNERS.panel)
+	body.ZIndex = 3
+	styleSignboardCopy(title, levelLabel, if signName == "PenUpgrade" then "Gold" else "Exp")
 
 	return gui, title, levelLabel, borderRig
 end
@@ -606,6 +740,8 @@ refreshVisitor = function(plot: Model)
 	local dummyLevel = math.floor(finite(plot:GetAttribute("DummyLevel"), 1))
 	board.penTitle.Text = Localization.getText(LocalizationKeys.Sign_PenUpgrade_Title)
 	board.dummyTitle.Text = Localization.getText(LocalizationKeys.Sign_DummyUpgrade_Title)
+	styleSignboardCopy(board.penTitle, board.penLevel, "Gold")
+	styleSignboardCopy(board.dummyTitle, board.dummyLevel, "Exp")
 	board.penLevel.Text = Localization.getText(LocalizationKeys.Sign_OtherLevel, nil, {
 		level = penLevel,
 	})
@@ -724,23 +860,31 @@ local function updateSignboards()
 	end
 
 	if penView.cost ~= nil then
-		penButton.Text = Localization.getText(LocalizationKeys.Common_GoldAmount, nil, {
-			amount = BigNumberRules.format(penView.cost),
-		})
+		setUpgradeCostText(
+			penButton,
+			Localization.getText(LocalizationKeys.Common_GoldAmount, nil, {
+				amount = BigNumberRules.format(penView.cost),
+			})
+		)
 	else
-		penButton.Text = Localization.getText(LocalizationKeys.Hud_MaxLevel)
+		setUpgradeCostText(penButton, Localization.getText(LocalizationKeys.Hud_MaxLevel))
 	end
 
 	if dummyView.cost ~= nil then
-		dummyButton.Text = Localization.getText(LocalizationKeys.Common_GoldAmount, nil, {
-			amount = BigNumberRules.format(dummyView.cost),
-		})
+		setUpgradeCostText(
+			dummyButton,
+			Localization.getText(LocalizationKeys.Common_GoldAmount, nil, {
+				amount = BigNumberRules.format(dummyView.cost),
+			})
+		)
 	else
-		dummyButton.Text = Localization.getText(LocalizationKeys.Hud_MaxLevel)
+		setUpgradeCostText(dummyButton, Localization.getText(LocalizationKeys.Hud_MaxLevel))
 	end
 
 	applyButtonVariant(penButton, penView.buttonVariant)
 	applyButtonVariant(dummyButton, dummyView.buttonVariant)
+	styleSignboardCopy(penTitleLabel, penLevelLabel, "Gold")
+	styleSignboardCopy(dummyTitleLabel, dummyLevelLabel, "Exp")
 	applySignBorderStyle(penBorderRig, penLevel)
 	applySignBorderStyle(dummyBorderRig, dummyLevel)
 	refreshAllVisitors()
@@ -822,6 +966,7 @@ end
 
 local stopLocale = Localization.onChanged(function()
 	updateSignboards()
+	stylePortalIn(Workspace)
 	local exitButton = dummyExit.button
 	if exitButton ~= nil then
 		exitButton:setText(Localization.getText(LocalizationKeys.Dummy_Auto_ExitBtn))
@@ -909,7 +1054,7 @@ local function makePopup(): Popup
 	label.LayoutOrder = 2
 	label.BackgroundTransparency = 1
 	label.Size = UDim2.fromScale(if applied then 0.70 else 0.96, 1)
-	label.Font = Enum.Font.GothamBlack
+	label.Font = UITheme.resolveFont("display")
 	label.Text = ""
 	label.TextScaled = true
 	label.TextXAlignment = if applied then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center
@@ -918,7 +1063,11 @@ local function makePopup(): Popup
 	label.AutoLocalize = false
 	label.Parent = container
 
-	local stroke = UITheme.applyStroke(label, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 3.2, 0)
+	UITheme.applyGradientText(label, "Exp", 3.2)
+	local strokeChild = label:FindFirstChild("ThemeStroke")
+	local stroke = if strokeChild ~= nil and strokeChild:IsA("UIStroke")
+		then strokeChild
+		else UITheme.applyStroke(label, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 3.2, 0)
 
 	local constraint = Instance.new("UITextSizeConstraint")
 	constraint.MaxTextSize = 36

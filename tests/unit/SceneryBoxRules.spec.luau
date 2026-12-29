@@ -228,16 +228,20 @@ return function(t: any)
 		assert.falsy(SceneryBoxRules.overlaps(walker, rails[2], 2))
 
 		local fountainBoxes = SceneryBoxRules.worldBoxes(fountain, identity)
-		assert.equal(#fountainBoxes, 3)
-		assert.equal(#SceneryBoxRules.keptBoxes(fountainBoxes, { [3] = true }), 2)
-		local plaza = solid(0, 0, 8, 8, 0)
-		local approach = solid(0, 18, 6, 6, 0)
-		assert.truthy(SceneryBoxRules.allowed({ plaza }, fountainBoxes, 2))
-		assert.truthy(SceneryBoxRules.allowed({ approach }, fountainBoxes, 2))
-		assert.falsy(SceneryBoxRules.overlaps(plaza, fountainBoxes[1], 2))
-		assert.falsy(SceneryBoxRules.overlaps(plaza, fountainBoxes[2], 2))
-		assert.falsy(SceneryBoxRules.overlaps(plaza, fountainBoxes[3], 2))
+		assert.equal(#fountainBoxes, 9)
+		assert.equal(#SceneryBoxRules.keptBoxes(fountainBoxes, { [9] = true }), 8)
+		local poolRing = solid(0, 10, 4, 4, 0)
+		local diagonalApproach = solid(8, 19, 4, 4, 0)
+		local centerCrystal = solid(0, 0, 2, 2, 0)
+		assert.truthy(SceneryBoxRules.allowed({ poolRing }, fountainBoxes, 0))
+		assert.truthy(SceneryBoxRules.allowed({ diagonalApproach }, fountainBoxes, 0))
+		for _, box in fountainBoxes do
+			assert.falsy(SceneryBoxRules.overlaps(poolRing, box, 0))
+			assert.falsy(SceneryBoxRules.overlaps(diagonalApproach, box, 0))
+		end
+		assert.truthy(SceneryBoxRules.overlaps(centerCrystal, fountainBoxes[1], 0))
 
+		local plaza = solid(0, 0, 8, 8, 0)
 		local altarBoxes = SceneryBoxRules.worldBoxes(altar, identity)
 		assert.equal(#altarBoxes, 3)
 		assert.truthy(SceneryBoxRules.allowed({ plaza }, altarBoxes, 2))
@@ -302,7 +306,8 @@ return function(t: any)
 			}
 		do
 			local boxes = SceneryBoxRules.worldBoxes(EnvironmentProfiles.get(name), identity)
-			assert.truthy(#boxes >= 1 and #boxes <= 3, name)
+			local maxBoxes = if name == "Env_Lobby_BluePortalFountain" then 9 else 3
+			assert.truthy(#boxes >= 1 and #boxes <= maxBoxes, name)
 			assert.equal(#SceneryBoxRules.keptBoxes(boxes, nil), #boxes)
 		end
 	end)

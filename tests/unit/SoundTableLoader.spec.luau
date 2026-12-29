@@ -32,6 +32,7 @@ local REQUIRED_KEYS = {
 	"UiOpen",
 	"UiClose",
 	"UiError",
+	"UiHover",
 	"Reward",
 	"Upgrade",
 	"SwingLight",
@@ -451,5 +452,83 @@ return function(t: any)
 			assert.equal(row.Enabled, true, soundKey)
 			assert.truthy(row.AssetId ~= "", soundKey .. " must have a non-empty AssetId")
 		end
+	end)
+
+	t.test("UI hover and core cues stay Global2D with valid volume and cooldown", function()
+		local content = fs.readFile(TABLE_PATH) :: string
+		local catalog = SoundTableLoader.build(CsvParser.parseRows(content))
+		local uiKeys = { "UiHover", "UiClick", "UiOpen", "UiClose", "UiError", "Reward", "Upgrade" }
+
+		for _, soundKey in uiKeys do
+			local row = SoundTableLoader.resolve(catalog, soundKey)
+			if row == nil then
+				error("missing sound key " .. soundKey)
+			end
+			assert.equal(row.Category, "UI", soundKey)
+			assert.equal(row.SpatialMode, "Global2D", soundKey)
+			assert.equal(row.Enabled, true, soundKey)
+			assert.truthy(row.Volume >= 0 and row.Volume <= 1, soundKey .. " Volume")
+			assert.truthy(row.Cooldown >= 0, soundKey .. " Cooldown")
+			assert.truthy(row.PlaybackSpeedMin > 0 and row.PlaybackSpeedMin <= row.PlaybackSpeedMax, soundKey)
+			assert.truthy(row.AssetId ~= "", soundKey .. " must have a non-empty AssetId")
+		end
+
+		local hover = catalog.rowsByKey.UiHover
+		assert.equal(hover.Id, 53)
+		assert.equal(hover.AssetId, "rbxassetid://9113651789")
+		assert.equal(hover.Volume, 0.22)
+		assert.equal(hover.PlaybackSpeedMin, 1.48)
+		assert.equal(hover.PlaybackSpeedMax, 1.56)
+		assert.equal(hover.Cooldown, 0.06)
+		assert.equal(hover.MaxConcurrent, 2)
+		assert.equal(hover.Priority, 12)
+		assert.equal(hover.FadeOut, 0.03)
+		assert.equal(hover.MaxDuration, 0.14)
+
+		local click = catalog.rowsByKey.UiClick
+		assert.equal(click.Volume, 0.48)
+		assert.equal(click.PlaybackSpeedMin, 1.06)
+		assert.equal(click.PlaybackSpeedMax, 1.14)
+		assert.equal(click.Cooldown, 0.05)
+		assert.equal(click.MaxDuration, 0.22)
+
+		local open = catalog.rowsByKey.UiOpen
+		assert.equal(open.Volume, 0.36)
+		assert.equal(open.PlaybackSpeedMin, 1.24)
+		assert.equal(open.PlaybackSpeedMax, 1.30)
+		assert.equal(open.Cooldown, 0.10)
+		assert.equal(open.MaxDuration, 0.35)
+		assert.equal(open.FadeOut, 0.08)
+
+		local close = catalog.rowsByKey.UiClose
+		assert.equal(close.Volume, 0.30)
+		assert.equal(close.PlaybackSpeedMin, 0.86)
+		assert.equal(close.PlaybackSpeedMax, 0.90)
+		assert.equal(close.Cooldown, 0.10)
+		assert.equal(close.MaxDuration, 0.30)
+		assert.equal(close.FadeOut, 0.08)
+
+		local err = catalog.rowsByKey.UiError
+		assert.equal(err.Volume, 0.45)
+		assert.equal(err.PlaybackSpeedMin, 0.62)
+		assert.equal(err.PlaybackSpeedMax, 0.68)
+		assert.equal(err.Cooldown, 0.22)
+		assert.equal(err.MaxDuration, 0.40)
+
+		local reward = catalog.rowsByKey.Reward
+		local telegraph = catalog.rowsByKey.BossTelegraph
+		assert.equal(reward.AssetId, "rbxassetid://9125641003")
+		assert.equal(reward.Volume, 0.65)
+		assert.equal(reward.PlaybackSpeedMin, 1.22)
+		assert.equal(reward.PlaybackSpeedMax, 1.30)
+		assert.equal(reward.Cooldown, 0.18)
+		assert.equal(reward.MaxDuration, 1.2)
+		assert.equal(reward.AssetId ~= telegraph.AssetId, true, "Reward must not share BossTelegraph AssetId")
+
+		local upgrade = catalog.rowsByKey.Upgrade
+		assert.equal(upgrade.AssetId, "rbxassetid://9125641003")
+		assert.equal(upgrade.Volume, 0.72)
+		assert.equal(upgrade.PlaybackSpeedMin, 1.04)
+		assert.equal(upgrade.PlaybackSpeedMax, 1.10)
 	end)
 end

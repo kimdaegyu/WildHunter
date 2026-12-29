@@ -21,6 +21,21 @@ local function sides(x: number, w: number, h: number, d: number): Profile
 	return { boxes = { box(-x, h / 2, 0, w, h, d), box(x, h / 2, 0, w, h, d) } }
 end
 
+local function fountainPedestals(): Profile
+	local boxes: { Box } = {
+		-- Central giant ice crystal spire (WH06_66EEFFIce + glowing crystal base)
+		box(0, 4.75, 0, 7.6, 9.5, 7.6),
+	}
+	local radius = 18.8
+	for i = 0, 7 do
+		local angle = i * (math.pi / 4)
+		local x = math.cos(angle) * radius
+		local z = math.sin(angle) * radius
+		table.insert(boxes, box(x, 3.4, z, 4.2, 6.8, 4.2, -angle))
+	end
+	return { boxes = boxes }
+end
+
 -- All five top slabs run from -9 to +9 along Z. Only the rails and posts are solid.
 local function bridge(width: number, inset: number, postX: number, postWidth: number, railHeight: number): Profile
 	local p = sides(postX, postWidth, railHeight, 18)
@@ -122,14 +137,8 @@ local profiles: { [string]: Profile } = {
 		box(0, 4, 0, 13, 4, 13),
 	} },
 
-	-- Protect the portal's radius-16 interaction disc. Leave the +Z approach open.
-	Env_Lobby_BluePortalFountain = {
-		boxes = {
-			box(-18, 2.6, 0, 4, 2, 4),
-			box(18, 2.6, 0, 4, 2, 4),
-			box(0, 2.6, -18, 4, 2, 4),
-		},
-	},
+	-- 1 central crystal spire + 8 outer pedestals; ~10.2-stud gaps keep the blue pool walkable.
+	Env_Lobby_BluePortalFountain = fountainPedestals(),
 	Env_PortalAltar = {
 		boxes = {
 			box(-12.626, 5.734, -12.626, 3.6, 11.468, 3.6, math.pi / 4),

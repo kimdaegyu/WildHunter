@@ -235,6 +235,8 @@ modal = ModalShell.create({
 	width = hud.modalWidth,
 	height = hud.modalHeight,
 	title = "",
+	themeKey = "Settings",
+	headerIconId = HudIconUtil.Ids.Settings,
 	onClose = function()
 		SoundManager.playCue("UiClose")
 	end,

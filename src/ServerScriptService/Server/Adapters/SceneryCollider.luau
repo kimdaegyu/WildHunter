@@ -12,7 +12,7 @@ local SceneryBoxRules = require(ReplicatedStorage.Shared.Rules.SceneryBoxRules)
 local SceneryCollider = {}
 
 local FOLDER_NAME = "SceneryColliders"
-local MAX_BOXES = 3
+local MAX_BOXES = 12
 local diagnosed: { [string]: boolean } = {}
 
 local function clearFolder(model: Model)

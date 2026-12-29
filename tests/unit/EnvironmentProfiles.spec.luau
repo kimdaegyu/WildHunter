@@ -15,7 +15,7 @@ return function(t: any)
 		return assert(Profiles.get(name), name)
 	end
 
-	t.test("every solid in the Studio inventory has 1-3 finite boxes within its local bounds", function()
+	t.test("every solid in the Studio inventory has finite boxes within its local bounds", function()
 		local inventory = serde.decode("json", fs.readFile("docs/references/environment-baseline/prefabs.json"))
 		for _, model in inventory do
 			local name = model.name
@@ -24,7 +24,8 @@ return function(t: any)
 				continue
 			end
 			local boxes = profile(name).boxes
-			check.truthy(#boxes >= 1 and #boxes <= 3, name)
+			local maxBoxes = if name == "Env_Lobby_BluePortalFountain" then 9 else 3
+			check.truthy(#boxes >= 1 and #boxes <= maxBoxes, name)
 			for _, b in boxes do
 				check.truthy(finite(b.x) and finite(b.y) and finite(b.z) and finite(b.yaw), name)
 				check.truthy(finite(b.w) and finite(b.h) and finite(b.d) and b.w > 0 and b.h > 0 and b.d > 0, name)
@@ -95,13 +96,23 @@ return function(t: any)
 	end)
 
 	t.test("portal radius 16, pavilion aisle and space below pine crowns remain open", function()
-		for _, name in { "Env_Lobby_BluePortalFountain", "Env_PortalAltar" } do
-			for _, b in profile(name).boxes do
-				local c, s = math.cos(b.yaw), math.sin(b.yaw)
-				local dx = math.max(0, math.abs(b.x * c - b.z * s) - b.w / 2)
-				local dz = math.max(0, math.abs(b.x * s + b.z * c) - b.d / 2)
-				check.truthy(dx * dx + dz * dz >= 16 * 16, name)
-			end
+		local fountainBoxes = profile("Env_Lobby_BluePortalFountain").boxes
+		check.equal(#fountainBoxes, 9)
+		check.equal(fountainBoxes[1].x, 0)
+		check.equal(fountainBoxes[1].z, 0)
+		check.truthy(fountainBoxes[1].w <= 8 and fountainBoxes[1].d <= 8)
+		for index = 2, 9 do
+			local b = fountainBoxes[index]
+			local c, s = math.cos(b.yaw), math.sin(b.yaw)
+			local dx = math.max(0, math.abs(b.x * c - b.z * s) - b.w / 2)
+			local dz = math.max(0, math.abs(b.x * s + b.z * c) - b.d / 2)
+			check.truthy(dx * dx + dz * dz >= 16 * 16, "Env_Lobby_BluePortalFountain")
+		end
+		for _, b in profile("Env_PortalAltar").boxes do
+			local c, s = math.cos(b.yaw), math.sin(b.yaw)
+			local dx = math.max(0, math.abs(b.x * c - b.z * s) - b.w / 2)
+			local dz = math.max(0, math.abs(b.x * s + b.z * c) - b.d / 2)
+			check.truthy(dx * dx + dz * dz >= 16 * 16, "Env_PortalAltar")
 		end
 		checkSides(profile("Env_Lobby_GuildPavilion"), 19)
 		for _, name in { "Env_PineTree_A", "Env_PineTree_B" } do

@@ -5,6 +5,7 @@
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
@@ -13,7 +14,9 @@ local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local TableData = require(ReplicatedStorage.Core.TableData)
+local UiSkinAssets = require(ReplicatedStorage.Core.UiSkinAssets)
 local EquipmentTableLoader = require(ReplicatedStorage.Shared.Config.EquipmentTableLoader)
+local MonetizationConfig = require(ReplicatedStorage.Shared.Config.MonetizationConfig)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
@@ -26,7 +29,9 @@ local UITheme = require(script.Parent.UI.UITheme)
 local UiMotion = require(script.Parent.UI.UiMotion)
 local SkillTreeView = require(script.Parent.UI.SkillTreeView)
 local GradeCard = require(script.Parent.UI.Components.GradeCard)
+local LootToastStack = require(script.Parent.UI.Components.LootToastStack)
 local PopButton = require(script.Parent.UI.Components.PopButton)
+local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 local UiAssetPreloader = require(ReplicatedStorage.Core.UiAssetPreloader)
 
@@ -182,6 +187,9 @@ type SyncView = {
 }
 
 type TextArgs = { [string]: string | number }
+
+-- Packed helpers so this LocalScript stays under Luau's 200 local-register limit.
+local H = {} :: any
 
 local player = Players.LocalPlayer
 if player == nil then
@@ -617,7 +625,7 @@ do
 	end
 end
 
-local function formatPct(fraction: number): string
+function H.formatPct(fraction: number): string
 	if fraction ~= fraction or fraction >= math.huge or fraction <= -math.huge then
 		return "0"
 	end
@@ -629,11 +637,11 @@ local function formatPct(fraction: number): string
 	return string.format("%.1f", rounded)
 end
 
-local function tr(key: string, args: TextArgs?): string
+function H.tr(key: string, args: TextArgs?): string
 	return Localization.getText(key, player, args)
 end
 
-local function joinDot(parts: { string }): string
+function H.joinDot(parts: { string }): string
 	local kept: { string } = {}
 	for _, part in parts do
 		if part ~= "" then
@@ -643,7 +651,7 @@ local function joinDot(parts: { string }): string
 	return table.concat(kept, " · ")
 end
 
-local function errorKey(reason: string?): string
+function H.errorKey(reason: string?): string
 	if reason == "EquipmentInventoryFull" then
 		return LocalizationKeys.Equip_Err_InventoryFull
 	elseif reason == "NothingToDismantle" then
@@ -664,23 +672,23 @@ local function errorKey(reason: string?): string
 	return LocalizationKeys.Equip_Err_ActionFailed
 end
 
-local function gradeLabel(gradeId: number): string
+function H.gradeLabel(gradeId: number): string
 	local key = gradeNameKeys[gradeId]
 	if key == nil then
 		return ""
 	end
-	return tr(key)
+	return H.tr(key)
 end
 
-local function slotLabel(slot: string): string
+function H.slotLabel(slot: string): string
 	local key = SLOT_KEYS[slot]
 	if key == nil then
 		return ""
 	end
-	return tr(key)
+	return H.tr(key)
 end
 
-local function findWeapon(snapshot: Snapshot, uid: string?): OwnedWeapon?
+function H.findWeapon(snapshot: Snapshot, uid: string?): OwnedWeapon?
 	if uid == nil then
 		return nil
 	end
@@ -692,7 +700,7 @@ local function findWeapon(snapshot: Snapshot, uid: string?): OwnedWeapon?
 	return nil
 end
 
-local function findArmor(snapshot: Snapshot, uid: string?): OwnedArmor?
+function H.findArmor(snapshot: Snapshot, uid: string?): OwnedArmor?
 	if uid == nil then
 		return nil
 	end
@@ -704,7 +712,7 @@ local function findArmor(snapshot: Snapshot, uid: string?): OwnedArmor?
 	return nil
 end
 
-local function findAccessory(snapshot: Snapshot, uid: string?): OwnedAccessory?
+function H.findAccessory(snapshot: Snapshot, uid: string?): OwnedAccessory?
 	if uid == nil then
 		return nil
 	end
@@ -716,7 +724,7 @@ local function findAccessory(snapshot: Snapshot, uid: string?): OwnedAccessory?
 	return nil
 end
 
-local function slotHolding(equipped: { [string]: string }, uid: string): string?
+function H.slotHolding(equipped: { [string]: string }, uid: string): string?
 	for slot, equippedUid in equipped do
 		if equippedUid == uid then
 			return slot
@@ -725,7 +733,7 @@ local function slotHolding(equipped: { [string]: string }, uid: string): string?
 	return nil
 end
 
-local function firstEmpty(equipped: { [string]: string }, slots: { string }, fallback: string): string
+function H.firstEmpty(equipped: { [string]: string }, slots: { string }, fallback: string): string
 	for _, slot in slots do
 		local uid = equipped[slot]
 		if uid == nil or uid == "" then
@@ -735,9 +743,9 @@ local function firstEmpty(equipped: { [string]: string }, slots: { string }, fal
 	return fallback
 end
 
-local function accessoryTarget(kind: string, equipped: { [string]: string }): string
+function H.accessoryTarget(kind: string, equipped: { [string]: string }): string
 	if kind == "Ring" then
-		return firstEmpty(equipped, { "RingL", "RingR" }, "RingL")
+		return H.firstEmpty(equipped, { "RingL", "RingR" }, "RingL")
 	end
 	if kind == "Earring" then
 		return "Earring"
@@ -748,84 +756,84 @@ local function accessoryTarget(kind: string, equipped: { [string]: string }): st
 	return "Necklace"
 end
 
-local function itemName(nameKey: string?): string
+function H.itemName(nameKey: string?): string
 	if nameKey == nil or nameKey == "" then
 		return ""
 	end
-	return tr(nameKey)
+	return H.tr(nameKey)
 end
 
-local function weaponTitle(templateId: number): string
+function H.weaponTitle(templateId: number): string
 	local entry = catalog.weaponsById[templateId]
 	if entry == nil then
 		return ""
 	end
-	return itemName(entry.nameKey)
+	return H.itemName(entry.nameKey)
 end
 
-local function armorTitle(templateId: number): string
+function H.armorTitle(templateId: number): string
 	local entry = catalog.armorsById[templateId]
 	if entry == nil then
 		return ""
 	end
-	return itemName(entry.nameKey)
+	return H.itemName(entry.nameKey)
 end
 
-local function accessoryTitle(templateId: number): string
+function H.accessoryTitle(templateId: number): string
 	local entry = catalog.accessoriesById[templateId]
 	if entry == nil then
 		return ""
 	end
-	return itemName(entry.nameKey)
+	return H.itemName(entry.nameKey)
 end
 
-local function weaponStat(templateId: number): string
+function H.weaponStat(templateId: number): string
 	local entry = catalog.weaponsById[templateId]
 	if entry == nil then
 		return ""
 	end
-	return tr(LocalizationKeys.Equip_Stat_Damage, {
+	return H.tr(LocalizationKeys.Equip_Stat_Damage, {
 		value = BigNumberRules.format(entry.baseDamage),
 	})
 end
 
-local function armorStat(templateId: number): string
+function H.armorStat(templateId: number): string
 	local entry = catalog.armorsById[templateId]
 	if entry == nil then
 		return ""
 	end
 	if entry.bonusDamage > 0 then
-		return tr(LocalizationKeys.Equip_Stat_Damage, {
+		return H.tr(LocalizationKeys.Equip_Stat_Damage, {
 			value = BigNumberRules.format(entry.bonusDamage),
 		})
 	end
-	return tr(LocalizationKeys.Equip_Stat_HP, {
+	return H.tr(LocalizationKeys.Equip_Stat_HP, {
 		value = BigNumberRules.format(entry.bonusHP),
 	})
 end
 
-local function accessoryStat(accessory: OwnedAccessory): string
+function H.accessoryStat(accessory: OwnedAccessory): string
 	if accessory.damage > 0 then
-		return tr(LocalizationKeys.Equip_Stat_Damage, {
+		return H.tr(LocalizationKeys.Equip_Stat_Damage, {
 			value = BigNumberRules.format(accessory.damage),
 		})
 	end
 	if accessory.hp > 0 then
-		return tr(LocalizationKeys.Equip_Stat_HP, {
+		return H.tr(LocalizationKeys.Equip_Stat_HP, {
 			value = BigNumberRules.format(accessory.hp),
 		})
 	end
-	return tr(LocalizationKeys.Equip_Stat_Crit, {
-		pct = formatPct(accessory.criRate),
+	return H.tr(LocalizationKeys.Equip_Stat_Crit, {
+		pct = H.formatPct(accessory.criRate),
 	})
 end
 
-local function matLine(materials: { [number]: number }, costs: { CraftingRules.MaterialCost }): string
+function H.matLine(materials: { [number]: number }, costs: { CraftingRules.MaterialCost }): string
 	local parts: { string } = {}
 	for _, cost in costs do
 		local entry = catalog.itemsById[cost.itemId]
 		local have = materials[cost.itemId] or 0
-		local name = if entry ~= nil then itemName(entry.nameKey) else ""
+		local name = if entry ~= nil then H.itemName(entry.nameKey) else ""
 		table.insert(parts, name .. " " .. tostring(math.floor(have)) .. "/" .. tostring(math.floor(cost.count)))
 	end
 	return table.concat(parts, "  ")
@@ -859,7 +867,7 @@ local METRICS = table.freeze({
 	inspectIconSize = 96,
 })
 
--- Live board sizes written by applyShellLayout and read when the board is rebuilt.
+-- Live board sizes written by H.applyShellLayout and read when the board is rebuilt.
 local boardMetrics = {
 	heroHeight = 190,
 	armorSide = 128,
@@ -911,26 +919,24 @@ rail.Size = UDim2.fromOffset(hud.leftRailWidth, hud.leftRailHeight)
 rail.BackgroundTransparency = 1
 rail.BorderSizePixel = 0
 rail.Active = false
+rail.ClipsDescendants = false
 rail.ZIndex = 50
 rail.Parent = canvas.root
 
-local railPad = Instance.new("UIPadding")
-railPad.PaddingTop = UDim.new(0, 11)
-railPad.PaddingBottom = UDim.new(0, 11)
-railPad.PaddingLeft = UDim.new(0, 12)
-railPad.PaddingRight = UDim.new(0, 12)
-railPad.Parent = rail
+local CARD_SIZE = 88
+local CARD_GAP = 12
+local STICKER_HEIGHT = 92
+local RAIL_PAD = 8
+local COL1_X = RAIL_PAD
+local COL2_X = RAIL_PAD + CARD_SIZE + CARD_GAP
+local ROW1_Y = RAIL_PAD
+local ROW2_Y = RAIL_PAD + CARD_SIZE + CARD_GAP
+local menuSize = UDim2.fromOffset(CARD_SIZE, CARD_SIZE)
+local stickerSize = UDim2.fromOffset(CARD_SIZE, STICKER_HEIGHT)
+local auraNodes: { GuiObject } = {}
+local auraAngle = 0
 
-local railLayout = Instance.new("UIListLayout")
-railLayout.FillDirection = Enum.FillDirection.Vertical
-railLayout.Padding = UDim.new(0, hud.leftButtonGap)
-railLayout.SortOrder = Enum.SortOrder.LayoutOrder
-railLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-railLayout.Parent = rail
-
-local menuSize = UDim2.fromOffset(hud.leftRailWidth - 24, hud.leftButtonHeight)
-
-local function makeLabel(
+function H.makeLabel(
 	parent: Instance,
 	name: string,
 	position: UDim2,
@@ -957,7 +963,7 @@ local function makeLabel(
 end
 
 -- Uppercase 20px slate section header (no outline, matches the mockup's quiet captions).
-local function makeSectionHeader(parent: Instance, name: string, position: UDim2, size: UDim2, color: Color3): TextLabel
+function H.makeSectionHeader(parent: Instance, name: string, position: UDim2, size: UDim2, color: Color3): TextLabel
 	local label = Instance.new("TextLabel")
 	label.Name = name
 	label.BackgroundTransparency = 1
@@ -975,7 +981,7 @@ local function makeSectionHeader(parent: Instance, name: string, position: UDim2
 	return label
 end
 
-local function addPadding(parent: Instance, pixels: number)
+function H.addPadding(parent: Instance, pixels: number)
 	local padding = Instance.new("UIPadding")
 	padding.PaddingTop = UDim.new(0, pixels)
 	padding.PaddingBottom = UDim.new(0, pixels)
@@ -985,7 +991,7 @@ local function addPadding(parent: Instance, pixels: number)
 end
 
 -- PanelInset 9-Slice host with a borderless, scrollbar-free ScrollingFrame inside (ScrollBarThickness = 0).
-local function makeScroll(parent: Instance, name: string, position: UDim2, size: UDim2): ScrollingFrame
+function H.makeScroll(parent: Instance, name: string, position: UDim2, size: UDim2): ScrollingFrame
 	local panel = UITheme.createPanel("Inset", name .. "Panel", parent)
 	panel.Position = position
 	panel.Size = size
@@ -1008,7 +1014,7 @@ local function makeScroll(parent: Instance, name: string, position: UDim2, size:
 	return scroll
 end
 
-local function addList(parent: Instance, padding: number): UIListLayout
+function H.addList(parent: Instance, padding: number): UIListLayout
 	local list = Instance.new("UIListLayout")
 	list.Padding = UDim.new(0, padding)
 	list.SortOrder = Enum.SortOrder.LayoutOrder
@@ -1016,7 +1022,7 @@ local function addList(parent: Instance, padding: number): UIListLayout
 	return list
 end
 
-local function makePill(parent: Instance, name: string, iconId: number, width: number, rightOffset: number): TextLabel
+function H.makePill(parent: Instance, name: string, iconId: number, width: number, rightOffset: number): TextLabel
 	local pill = UITheme.createPanel("Inset", name, parent)
 	pill.AnchorPoint = Vector2.new(1, 0.5)
 	pill.Position = UDim2.new(1, -rightOffset, 0.5, 0)
@@ -1036,11 +1042,11 @@ local function makePill(parent: Instance, name: string, iconId: number, width: n
 	if not HudIconUtil.applyIcon(pillIcon, iconId) then
 		pillIcon.Visible = false
 	end
-	return makeLabel(pill, "Value", UDim2.fromOffset(48, 0), UDim2.new(1, -56, 1, 0), 24, Enum.TextXAlignment.Left)
+	return H.makeLabel(pill, "Value", UDim2.fromOffset(48, 0), UDim2.new(1, -56, 1, 0), 24, Enum.TextXAlignment.Left)
 end
 
 -- The Roblox TopBar inset is read live and converted to design px so the window never overlaps [Roblox][=][Chat][Gear].
-local function computeShellLayout(): ResponsiveUiRules.FullSafeModalLayout
+function H.computeShellLayout(): ResponsiveUiRules.FullSafeModalLayout
 	local metrics = canvas.getMetrics()
 	local scale = if metrics.scale > 0 then metrics.scale else 1
 	local topInsetDesignPx = GuiService:GetGuiInset().Y / scale
@@ -1054,11 +1060,11 @@ end
 
 -- The Skills board switches to its phone layout by physical screen size, never by input mode: InputMode reports
 -- "Touch" on touchscreen laptops and after Studio's device emulator, which put 1080p PCs into the phone layout.
-local function isCompactSkillLayout(): boolean
+function H.isCompactSkillLayout(): boolean
 	return canvas.getMetrics().isCompact == true
 end
 
-local shellLayout = computeShellLayout()
+local shellLayout = H.computeShellLayout()
 
 local backdrop = Instance.new("Frame")
 backdrop.Name = "EquipmentModal"
@@ -1076,8 +1082,11 @@ shellWindow.AnchorPoint = Vector2.new(0.5, 0)
 shellWindow.Position = UDim2.new(0.5, 0, 0, shellLayout.modalTop)
 shellWindow.Size = UDim2.fromOffset(shellLayout.modalWidth, shellLayout.modalHeight)
 shellWindow.Active = true
-shellWindow.ClipsDescendants = true
+shellWindow.ClipsDescendants = false
 shellWindow.ZIndex = 1
+local modalChrome: UITheme.ModalOverlayHandle? = nil
+local gearTabHolder: Frame? = nil
+local skillTabHolder: Frame? = nil
 
 local shellHeader = Instance.new("Frame")
 shellHeader.Name = "Header"
@@ -1118,8 +1127,10 @@ tabLayout.Padding = UDim.new(0, 8)
 tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 tabLayout.Parent = tabHost
 
-local capacityLabel = makePill(shellHeader, "CapacityPill", HudIconUtil.Ids.UiBag, 190, 76)
-local goldLabel = makePill(shellHeader, "GoldPill", HudIconUtil.Ids.Gold, 200, 276)
+modalChrome = UITheme.attachModalChrome(shellWindow, shellHeader, "Gear", HudIconUtil.Ids.Equipment)
+
+local capacityLabel = H.makePill(shellHeader, "CapacityPill", HudIconUtil.Ids.UiBag, 190, 76)
+local goldLabel = H.makePill(shellHeader, "GoldPill", HudIconUtil.Ids.Gold, 200, 276)
 
 -- Skills tab header: `Lv. X` + `SP: free / total` replace the Gold / Bag pills while the tab is active.
 local skillHeader: {
@@ -1132,8 +1143,8 @@ local skillHeader: {
 } =
 	{} :: any
 do
-	local spLabel = makePill(shellHeader, "SkillSpPill", HudIconUtil.Ids.Gold, 230, 76)
-	local levelLabel = makePill(shellHeader, "SkillLevelPill", 0, 132, 316)
+	local spLabel = H.makePill(shellHeader, "SkillSpPill", HudIconUtil.Ids.Gold, 230, 76)
+	local levelLabel = H.makePill(shellHeader, "SkillLevelPill", 0, 132, 316)
 	spLabel.TextColor3 = UITheme.color("#FDE047")
 	levelLabel.TextColor3 = UITheme.color("#F8FAFC")
 	levelLabel.TextXAlignment = Enum.TextXAlignment.Center
@@ -1170,8 +1181,8 @@ do
 		if tree ~= nil then
 			level, free, total = tree:getSummary()
 		end
-		levelLabel.Text = tr(LocalizationKeys.Equip_Req_Level, { level = level })
-		spLabel.Text = tr(LocalizationKeys.SkillUi_SpSummary, { free = free, total = total })
+		levelLabel.Text = H.tr(LocalizationKeys.Equip_Req_Level, { level = level })
+		spLabel.Text = H.tr(LocalizationKeys.SkillUi_SpSummary, { free = free, total = total })
 	end
 
 	-- Called whenever the Skills tab becomes active: re-pick PC vs phone layout and pull a fresh server snapshot
@@ -1179,7 +1190,7 @@ do
 	skillHeader.enter = function()
 		local tree = skillTreeView
 		if tree ~= nil then
-			tree:setLayoutMode(isCompactSkillLayout())
+			tree:setLayoutMode(H.isCompactSkillLayout())
 		end
 		if latest.skillPoints <= 0 and next(latest.skillRanks) == nil then
 			actionRemote:FireServer("RequestSync")
@@ -1194,10 +1205,17 @@ shellBody.BorderSizePixel = 0
 shellBody.Position = UDim2.fromOffset(14, shellLayout.headerHeight + METRICS.bodyTopGap)
 shellBody.Size = UDim2.new(1, -28, 1, -(shellLayout.headerHeight + METRICS.bodyTopGap + METRICS.bodyBottomGap))
 shellBody.Active = false
+shellBody.ZIndex = 2
 shellBody.Parent = shellWindow
 
-local toastLabel =
-	makeLabel(shellWindow, "Toast", UDim2.fromOffset(600, 24), UDim2.fromOffset(600, 40), 22, Enum.TextXAlignment.Left)
+local toastLabel = H.makeLabel(
+	shellWindow,
+	"Toast",
+	UDim2.fromOffset(600, 24),
+	UDim2.fromOffset(600, 40),
+	22,
+	Enum.TextXAlignment.Left
+)
 toastLabel.Visible = false
 toastLabel.ZIndex = 8
 
@@ -1258,7 +1276,7 @@ boardList.FillDirection = Enum.FillDirection.Vertical
 boardList.Padding = UDim.new(0, METRICS.sectionPad)
 boardList.SortOrder = Enum.SortOrder.LayoutOrder
 boardList.Parent = boardBody
-addPadding(boardBody, METRICS.cardPad)
+H.addPadding(boardBody, METRICS.cardPad)
 
 local ui: {
 	boardTitle: TextLabel,
@@ -1293,7 +1311,7 @@ do
 	boardCard.Size = UDim2.fromScale(1, 1)
 	boardBody.Parent = boardCard
 
-	ui.boardTitle = makeSectionHeader(
+	ui.boardTitle = H.makeSectionHeader(
 		boardBody,
 		"BoardTitle",
 		UDim2.fromOffset(0, 0),
@@ -1319,7 +1337,7 @@ do
 		local section = UITheme.createPanel("Inset", name, boardBody)
 		section.LayoutOrder = order
 		section.Size = UDim2.new(1, 0, 0, 200)
-		local title = makeSectionHeader(
+		local title = H.makeSectionHeader(
 			section,
 			"Title",
 			UDim2.fromOffset(METRICS.sectionPad, METRICS.sectionPad),
@@ -1365,7 +1383,7 @@ do
 
 	local statsPad = METRICS.cardPad
 	local togglePillWidth = math.floor(shellLayout.centerColWidth * 0.56)
-	ui.statsTitle = makeSectionHeader(
+	ui.statsTitle = H.makeSectionHeader(
 		statsCard,
 		"StatsTitle",
 		UDim2.fromOffset(statsPad + 2, 10),
@@ -1412,9 +1430,9 @@ do
 			chipIcon.Visible = false
 		end
 		local chipName =
-			makeSectionHeader(chip, "Name", UDim2.new(0, 62, 0, 7), UDim2.new(1, -70, 0, 20), COLOR.textMuted)
+			H.makeSectionHeader(chip, "Name", UDim2.new(0, 62, 0, 7), UDim2.new(1, -70, 0, 20), COLOR.textMuted)
 		local chipValue =
-			makeLabel(chip, "Value", UDim2.new(0, 62, 0, 27), UDim2.new(1, -70, 0, 30), 26, Enum.TextXAlignment.Left)
+			H.makeLabel(chip, "Value", UDim2.new(0, 62, 0, 27), UDim2.new(1, -70, 0, 30), 26, Enum.TextXAlignment.Left)
 		chipViews[key] = {
 			name = chipName,
 			value = chipValue,
@@ -1456,7 +1474,7 @@ do
 	ui.allStatsHost.Parent = ui.lowerHost
 
 	-- Persistent Staged Skills scroller. Rebuilding it on every sync snapped CanvasPosition to (0, 0).
-	ui.stageScroll = makeScroll(
+	ui.stageScroll = H.makeScroll(
 		ui.allStatsHost,
 		"Stages",
 		UDim2.fromOffset(METRICS.cardPad, 54),
@@ -1464,7 +1482,7 @@ do
 	)
 	ui.stageScroll.AutomaticCanvasSize = Enum.AutomaticSize.None
 	ui.stageScroll.CanvasSize = UDim2.fromOffset(0, 0)
-	addList(ui.stageScroll, 6)
+	H.addList(ui.stageScroll, 6)
 end
 
 -- Column 3: INVENTORY BAG (header + Sort pill, segmented filter bar, 1:1 tile grid, Auto Best / Batch Dismantle).
@@ -1473,7 +1491,7 @@ do
 	local bagCard = UITheme.createPanel("Card", "BagCard", rightColumn)
 	bagCard.Size = UDim2.fromScale(1, 1)
 
-	ui.bagTitle = makeSectionHeader(
+	ui.bagTitle = H.makeSectionHeader(
 		bagCard,
 		"BagTitle",
 		UDim2.fromOffset(METRICS.cardPad + 2, 10),
@@ -1504,7 +1522,7 @@ do
 	ui.filterHost.ZIndex = 3
 	ui.filterHost.Parent = filterBar
 
-	ui.bagScroll = makeScroll(
+	ui.bagScroll = H.makeScroll(
 		bagCard,
 		"Inventory",
 		UDim2.fromOffset(METRICS.cardPad, 112),
@@ -1517,7 +1535,7 @@ do
 	ui.bagGrid.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	ui.bagGrid.SortOrder = Enum.SortOrder.LayoutOrder
 	ui.bagGrid.Parent = ui.bagScroll
-	addPadding(ui.bagScroll, 4)
+	H.addPadding(ui.bagScroll, 4)
 	ui.bagScroll.AutomaticCanvasSize = Enum.AutomaticSize.None
 
 	local bagFade = Instance.new("Frame")
@@ -1553,7 +1571,7 @@ do
 	utilityLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	utilityLayout.Parent = ui.utilityHost
 
-	ui.emptyLabel = makeLabel(
+	ui.emptyLabel = H.makeLabel(
 		bagCard,
 		"EmptyInventory",
 		UDim2.fromOffset(METRICS.cardPad + 12, 124),
@@ -1574,12 +1592,24 @@ craftPage.Visible = false
 craftPage.Active = false
 craftPage.Parent = pages
 
-local materialHeader =
-	makeLabel(craftPage, "MaterialHeader", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 30), 32, Enum.TextXAlignment.Left)
-local materialBody =
-	makeLabel(craftPage, "MaterialBody", UDim2.fromOffset(0, 30), UDim2.new(1, 0, 0, 32), 22, Enum.TextXAlignment.Left)
-local craftScroll = makeScroll(craftPage, "Recipes", UDim2.fromOffset(0, 70), UDim2.new(1, 0, 1, -70))
-addList(craftScroll, 8)
+local materialHeader = H.makeLabel(
+	craftPage,
+	"MaterialHeader",
+	UDim2.fromOffset(0, 0),
+	UDim2.new(1, 0, 0, 30),
+	32,
+	Enum.TextXAlignment.Left
+)
+local materialBody = H.makeLabel(
+	craftPage,
+	"MaterialBody",
+	UDim2.fromOffset(0, 30),
+	UDim2.new(1, 0, 0, 32),
+	22,
+	Enum.TextXAlignment.Left
+)
+local craftScroll = H.makeScroll(craftPage, "Recipes", UDim2.fromOffset(0, 70), UDim2.new(1, 0, 1, -70))
+H.addList(craftScroll, 8)
 
 local skillPage = Instance.new("Frame")
 skillPage.Name = "SkillPage"
@@ -1590,13 +1620,13 @@ skillPage.Visible = false
 skillPage.Active = false
 skillPage.Parent = pages
 
-local function pointInside(gui: GuiObject, x: number, y: number): boolean
+function H.pointInside(gui: GuiObject, x: number, y: number): boolean
 	local origin = gui.AbsolutePosition
 	local size = gui.AbsoluteSize
 	return x >= origin.X and y >= origin.Y and x <= origin.X + size.X and y <= origin.Y + size.Y
 end
 
-local function syncRail()
+function H.syncRail()
 	if rail.Parent ~= nil then
 		rail.Visible = player:GetAttribute(FULL_SAFE_ATTR) ~= true
 	end
@@ -1604,7 +1634,7 @@ end
 
 local skillOpenSeq = 0
 
-local function setModalOpen(open: boolean)
+function H.setModalOpen(open: boolean)
 	if not open then
 		skillOpenSeq += 1
 	end
@@ -1631,10 +1661,10 @@ local function setModalOpen(open: boolean)
 			player:SetAttribute(FULL_SAFE_ATTR, false)
 		end
 	end
-	syncRail()
+	H.syncRail()
 end
 
-local function hideForOtherOwner()
+function H.hideForOtherOwner()
 	local owner = player:GetAttribute(FULL_SAFE_OWNER_ATTR)
 	if owner ~= nil and owner ~= FULL_SAFE_OWNER then
 		skillOpenSeq += 1
@@ -1642,15 +1672,15 @@ local function hideForOtherOwner()
 			modalOpen = false
 			UiMotion.setBlurOwner("EquipmentModal", false)
 			backdrop.Visible = false
-			syncRail()
+			H.syncRail()
 		end
 	end
 end
 
 -- Re-derives every size that depends on the live canvas / safe area. Positions of the window stay anchored
 -- at (0.5, 0) + modalTop so the Roblox TopBar is never covered.
-local function applyShellLayout()
-	shellLayout = computeShellLayout()
+function H.applyShellLayout()
+	shellLayout = H.computeShellLayout()
 	shellWindow.AnchorPoint = Vector2.new(0.5, 0)
 	shellWindow.Position = UDim2.new(0.5, 0, 0, shellLayout.modalTop)
 	shellWindow.Size = UDim2.fromOffset(shellLayout.modalWidth, shellLayout.modalHeight)
@@ -1709,8 +1739,8 @@ local modal = {
 	setBadge = function(_self: any, _badgeText: string?) end,
 	open = function(_self: any)
 		if not modalOpen then
-			applyShellLayout()
-			setModalOpen(true)
+			H.applyShellLayout()
+			H.setModalOpen(true)
 		end
 	end,
 	close = function(_self: any)
@@ -1721,13 +1751,13 @@ local modal = {
 		if activeTab == "Skills" and tree ~= nil and tree:isDirty() then
 			tree:requestDiscardConfirm(function()
 				if modalOpen then
-					setModalOpen(false)
+					H.setModalOpen(false)
 					SoundManager.playCue("UiClose")
 				end
 			end)
 			return
 		end
-		setModalOpen(false)
+		H.setModalOpen(false)
 		SoundManager.playCue("UiClose")
 	end,
 	confirmIfSkillDirty = function(_self: any, proceed: () -> ())
@@ -1742,7 +1772,7 @@ local modal = {
 		return modalOpen
 	end,
 	destroy = function(_self: any)
-		setModalOpen(false)
+		H.setModalOpen(false)
 		UiMotion.setBlurOwner("EquipmentModal", false)
 		if backdrop.Parent ~= nil then
 			backdrop:Destroy()
@@ -1750,19 +1780,19 @@ local modal = {
 	end,
 }
 
-local function track(connection: RBXScriptConnection)
+function H.track(connection: RBXScriptConnection)
 	table.insert(connections, connection)
 end
 
-local function trackDynamic(connection: RBXScriptConnection)
+function H.trackDynamic(connection: RBXScriptConnection)
 	table.insert(dynamicConnections, connection)
 end
 
-local function rememberButton(button: PopButton.PopButtonHandle)
+function H.rememberButton(button: PopButton.PopButtonHandle)
 	table.insert(liveButtons, button)
 end
 
-local function clearDynamic()
+function H.clearDynamic()
 	for _, connection in dynamicConnections do
 		connection:Disconnect()
 	end
@@ -1777,7 +1807,7 @@ local function clearDynamic()
 	table.clear(liveButtons)
 end
 
-local function wipe(frame: Instance, preserve: Instance?)
+function H.wipe(frame: Instance, preserve: Instance?)
 	for _, child in frame:GetChildren() do
 		if preserve ~= nil and child == preserve then
 			continue
@@ -1790,7 +1820,7 @@ local function wipe(frame: Instance, preserve: Instance?)
 end
 
 -- Centered icon stamped on top of a PopButton face (UiCloseX / UiLock / UiUnlock).
-local function mountButtonIcon(handle: PopButton.PopButtonHandle, iconId: number, sizePx: number): ImageLabel?
+function H.mountButtonIcon(handle: PopButton.PopButtonHandle, iconId: number, sizePx: number): ImageLabel?
 	local host = handle.button.Parent
 	if host == nil then
 		return nil
@@ -1820,7 +1850,7 @@ type SegmentHandle = {
 }
 
 -- Equal-width segmented tab inside a PanelInset bar. The active segment shows a glossy Pop skin.
-local function makeSegment(
+function H.makeSegment(
 	parent: Instance,
 	name: string,
 	index: number,
@@ -1874,9 +1904,9 @@ local function makeSegment(
 
 	local connection = button.Activated:Connect(onActivated)
 	if dynamic then
-		trackDynamic(connection)
+		H.trackDynamic(connection)
 	else
-		track(connection)
+		H.track(connection)
 	end
 
 	return {
@@ -1892,20 +1922,20 @@ local function makeSegment(
 	}
 end
 
-local function fireAction(action: string, body: { [string]: any })
+function H.fireAction(action: string, body: { [string]: any })
 	actionRemote:FireServer(action, body)
 end
 
-local function fireWeapon(uid: string?)
+function H.fireWeapon(uid: string?)
 	SoundManager.playCue("UiClick")
 	local body: { [string]: any } = {}
 	if uid ~= nil then
 		body.weaponUid = uid
 	end
-	fireAction("EquipWeapon", body)
+	H.fireAction("EquipWeapon", body)
 end
 
-local function fireArmor(slot: string, uid: string?)
+function H.fireArmor(slot: string, uid: string?)
 	SoundManager.playCue("UiClick")
 	local body: { [string]: any } = {
 		slot = slot,
@@ -1913,10 +1943,10 @@ local function fireArmor(slot: string, uid: string?)
 	if uid ~= nil then
 		body.armorUid = uid
 	end
-	fireAction("EquipArmor", body)
+	H.fireAction("EquipArmor", body)
 end
 
-local function fireAccessory(slot: string, uid: string?)
+function H.fireAccessory(slot: string, uid: string?)
 	SoundManager.playCue("UiClick")
 	local body: { [string]: any } = {
 		equipSlot = slot,
@@ -1924,16 +1954,16 @@ local function fireAccessory(slot: string, uid: string?)
 	if uid ~= nil then
 		body.accessoryUid = uid
 	end
-	fireAction("EquipAccessory", body)
+	H.fireAction("EquipAccessory", body)
 end
 
 -- Single atomic request: the server picks and equips the best loadout in one transaction.
-local function fireAutoEquipBest()
+function H.fireAutoEquipBest()
 	SoundManager.playCue("UiClick")
-	fireAction("AutoEquipBest", {})
+	H.fireAction("AutoEquipBest", {})
 end
 
-local function addActionRow(
+function H.addActionRow(
 	parent: Instance,
 	order: number,
 	title: string,
@@ -1947,10 +1977,10 @@ local function addActionRow(
 	row.Size = UDim2.new(1, -8, 0, 96)
 
 	local titleLabel =
-		makeLabel(row, "Title", UDim2.fromOffset(16, 8), UDim2.new(1, -216, 0, 32), 26, Enum.TextXAlignment.Left)
+		H.makeLabel(row, "Title", UDim2.fromOffset(16, 8), UDim2.new(1, -216, 0, 32), 26, Enum.TextXAlignment.Left)
 	titleLabel.Text = title
 	local detailLabel =
-		makeLabel(row, "Detail", UDim2.fromOffset(16, 42), UDim2.new(1, -216, 0, 44), 20, Enum.TextXAlignment.Left)
+		H.makeLabel(row, "Detail", UDim2.fromOffset(16, 42), UDim2.new(1, -216, 0, 44), 20, Enum.TextXAlignment.Left)
 	detailLabel.Text = detail
 	detailLabel.TextColor3 = COLOR.textMuted
 
@@ -1967,18 +1997,18 @@ local function addActionRow(
 		onActivated = onActivated,
 	})
 	button:setEnabled(enabled)
-	rememberButton(button)
+	H.rememberButton(button)
 end
 
-local function statName(statKey: string): string
+function H.statName(statKey: string): string
 	local key = STAT_NAME_KEYS[statKey]
 	if key == nil then
 		return ""
 	end
-	return tr(key)
+	return H.tr(key)
 end
 
-local function queueRefresh()
+function H.queueRefresh()
 	task.defer(function()
 		if not cleaned then
 			refreshGear()
@@ -1986,23 +2016,23 @@ local function queueRefresh()
 	end)
 end
 
-local function chooseGear(category: GearCategory, uid: string)
+function H.chooseGear(category: GearCategory, uid: string)
 	selectedGear = {
 		category = category,
 		uid = uid,
 	}
 	centerView = "Inspector"
 	SoundManager.playCue("UiClick")
-	queueRefresh()
+	H.queueRefresh()
 end
 
-local function resolveInspect(snapshot: Snapshot): InspectItem?
+function H.resolveInspect(snapshot: Snapshot): InspectItem?
 	local picked = selectedGear
 	if picked == nil then
 		return nil
 	end
 	if picked.category == "Weapon" then
-		local item = findWeapon(snapshot, picked.uid)
+		local item = H.findWeapon(snapshot, picked.uid)
 		if item == nil then
 			selectedGear = nil
 			return nil
@@ -2016,11 +2046,11 @@ local function resolveInspect(snapshot: Snapshot): InspectItem?
 			slot = "Weapon",
 			locked = item.locked,
 			affixes = item.affixes,
-			legacyText = weaponStat(item.templateId),
-			title = weaponTitle(item.templateId),
+			legacyText = H.weaponStat(item.templateId),
+			title = H.weaponTitle(item.templateId),
 		}
 	elseif picked.category == "Armor" then
-		local item = findArmor(snapshot, picked.uid)
+		local item = H.findArmor(snapshot, picked.uid)
 		if item == nil then
 			selectedGear = nil
 			return nil
@@ -2034,11 +2064,11 @@ local function resolveInspect(snapshot: Snapshot): InspectItem?
 			slot = item.slot,
 			locked = item.locked,
 			affixes = item.affixes,
-			legacyText = armorStat(item.templateId),
-			title = armorTitle(item.templateId),
+			legacyText = H.armorStat(item.templateId),
+			title = H.armorTitle(item.templateId),
 		}
 	end
-	local item = findAccessory(snapshot, picked.uid)
+	local item = H.findAccessory(snapshot, picked.uid)
 	if item == nil then
 		selectedGear = nil
 		return nil
@@ -2052,64 +2082,64 @@ local function resolveInspect(snapshot: Snapshot): InspectItem?
 		slot = item.slot,
 		locked = item.locked,
 		affixes = item.affixes,
-		legacyText = accessoryStat(item),
-		title = accessoryTitle(item.templateId),
+		legacyText = H.accessoryStat(item),
+		title = H.accessoryTitle(item.templateId),
 	}
 end
 
-local function inspectSlotText(snapshot: Snapshot, item: InspectItem): string
+function H.inspectSlotText(snapshot: Snapshot, item: InspectItem): string
 	if item.category == "Weapon" then
-		return tr(LocalizationKeys.Equip_Section_Weapon)
+		return H.tr(LocalizationKeys.Equip_Section_Weapon)
 	elseif item.category == "Armor" then
-		return slotLabel(item.slot)
+		return H.slotLabel(item.slot)
 	end
-	local held = slotHolding(snapshot.equippedAccessories, item.uid)
+	local held = H.slotHolding(snapshot.equippedAccessories, item.uid)
 	if held ~= nil then
-		return slotLabel(held)
+		return H.slotLabel(held)
 	end
 	if item.slot == "Ring" then
-		return tr(LocalizationKeys.Equip_Slot_Ring)
+		return H.tr(LocalizationKeys.Equip_Slot_Ring)
 	end
-	return slotLabel(item.slot)
+	return H.slotLabel(item.slot)
 end
 
-local function itemEquipped(snapshot: Snapshot, item: InspectItem): boolean
+function H.itemEquipped(snapshot: Snapshot, item: InspectItem): boolean
 	if item.category == "Weapon" then
 		return snapshot.equippedWeaponUid == item.uid
 	elseif item.category == "Armor" then
 		return snapshot.equippedArmor[item.slot] == item.uid
 	end
-	return slotHolding(snapshot.equippedAccessories, item.uid) ~= nil
+	return H.slotHolding(snapshot.equippedAccessories, item.uid) ~= nil
 end
 
-local function toggleEquip(item: InspectItem)
+function H.toggleEquip(item: InspectItem)
 	if item.category == "Weapon" then
 		if latest.equippedWeaponUid == item.uid then
-			fireWeapon(nil)
+			H.fireWeapon(nil)
 		else
-			fireWeapon(item.uid)
+			H.fireWeapon(item.uid)
 		end
 		return
 	end
 	if item.category == "Armor" then
 		if latest.equippedArmor[item.slot] == item.uid then
-			fireArmor(item.slot, nil)
+			H.fireArmor(item.slot, nil)
 		else
-			fireArmor(item.slot, item.uid)
+			H.fireArmor(item.slot, item.uid)
 		end
 		return
 	end
-	local held = slotHolding(latest.equippedAccessories, item.uid)
+	local held = H.slotHolding(latest.equippedAccessories, item.uid)
 	if held ~= nil then
-		fireAccessory(held, nil)
+		H.fireAccessory(held, nil)
 	elseif item.slot == "Ring" then
-		fireAccessory(preferredRing, item.uid)
+		H.fireAccessory(preferredRing, item.uid)
 	else
-		fireAccessory(accessoryTarget(item.slot, latest.equippedAccessories), item.uid)
+		H.fireAccessory(H.accessoryTarget(item.slot, latest.equippedAccessories), item.uid)
 	end
 end
 
-local function catalogTier(category: GearCategory, templateId: number): number?
+function H.catalogTier(category: GearCategory, templateId: number): number?
 	if category == "Weapon" then
 		local entry = catalog.weaponsById[templateId]
 		return if entry ~= nil then entry.tier else nil
@@ -2121,7 +2151,7 @@ local function catalogTier(category: GearCategory, templateId: number): number?
 	return if entry ~= nil then entry.tier else nil
 end
 
-local function summaryItem(
+function H.summaryItem(
 	category: GearCategory,
 	uid: string,
 	templateId: number,
@@ -2135,12 +2165,12 @@ local function summaryItem(
 		templateId = templateId,
 		slot = slot,
 		gradeId = gradeId,
-		tier = catalogTier(category, templateId),
+		tier = H.catalogTier(category, templateId),
 		affixes = affixes :: any,
 	}
 end
 
-local function attackSum(affixes: { AffixView }): number
+function H.attackSum(affixes: { AffixView }): number
 	local total = 0
 	for _, entry in affixes do
 		if entry.statKey == "AttackPower" then
@@ -2150,12 +2180,12 @@ local function attackSum(affixes: { AffixView }): number
 	return total
 end
 
-local function gradeTextColor(gradeId: number): Color3
+function H.gradeTextColor(gradeId: number): Color3
 	return UITheme.color(UIThemeTokens.getGradeStyle(gradeId).textHex)
 end
 
 -- Stat icon (9035..9046) pinned to the left of a row; returns nil when the stat has no dedicated icon.
-local function mountStatIcon(parent: Instance, statKey: string, sizePx: number, x: number): ImageLabel?
+function H.mountStatIcon(parent: Instance, statKey: string, sizePx: number, x: number): ImageLabel?
 	local iconId = HudIconUtil.StatIconByKey[statKey]
 	local stat = Instance.new("ImageLabel")
 	stat.Name = "StatIcon"
@@ -2175,13 +2205,13 @@ local function mountStatIcon(parent: Instance, statKey: string, sizePx: number, 
 	return stat
 end
 
-local function newTile(options: GradeCard.SlotTileOptions): GradeCard.SlotTileHandle
+function H.newTile(options: GradeCard.SlotTileOptions): GradeCard.SlotTileHandle
 	local tile = GradeCard.createSlot(options)
 	table.insert(liveTiles, tile)
 	return tile
 end
 
-local function formatDelta(row: EquipmentUiRules.InlineAffixDiffRow): string
+function H.formatDelta(row: EquipmentUiRules.InlineAffixDiffRow): string
 	if row.direction == "Same" then
 		return ""
 	end
@@ -2195,7 +2225,7 @@ local function formatDelta(row: EquipmentUiRules.InlineAffixDiffRow): string
 	return "▼ -" .. body
 end
 
-local function directionColor(direction: EquipmentUiRules.DiffDirection): Color3
+function H.directionColor(direction: EquipmentUiRules.DiffDirection): Color3
 	if direction == "Up" then
 		return COLOR.accentEmerald
 	elseif direction == "Down" then
@@ -2204,20 +2234,20 @@ local function directionColor(direction: EquipmentUiRules.DiffDirection): Color3
 	return COLOR.textMuted
 end
 
-local function masteryTextForEquipped(snapshot: Snapshot): string?
-	local equipped = findWeapon(snapshot, snapshot.equippedWeaponUid)
+function H.masteryTextForEquipped(snapshot: Snapshot): string?
+	local equipped = H.findWeapon(snapshot, snapshot.equippedWeaponUid)
 	if equipped == nil then
 		return nil
 	end
 	local template = catalog.weaponsById[equipped.templateId]
 	local weaponType = if template ~= nil then template.weaponType else activeWeaponType
 	local points = masteryByWeapon[weaponType] or 0
-	return tr(LocalizationKeys.Hud_Mastery, {
-		pct = formatPct(points * masteryPctPerPoint),
+	return H.tr(LocalizationKeys.Hud_Mastery, {
+		pct = H.formatPct(points * masteryPctPerPoint),
 	})
 end
 
-local function polishEmptySlotLabels(host: Instance)
+function H.polishEmptySlotLabels(host: Instance)
 	for _, child in host:GetChildren() do
 		local caption = child:FindFirstChild("SlotLabel")
 		if caption ~= nil and caption:IsA("TextLabel") then
@@ -2229,7 +2259,7 @@ local function polishEmptySlotLabels(host: Instance)
 	end
 end
 
-local function restoreScrollY(scroll: ScrollingFrame, savedY: number, canvasHeight: number)
+function H.restoreScrollY(scroll: ScrollingFrame, savedY: number, canvasHeight: number)
 	scroll.AutomaticCanvasSize = Enum.AutomaticSize.None
 	scroll.CanvasSize = UDim2.fromOffset(0, canvasHeight)
 	local windowY = scroll.AbsoluteWindowSize.Y
@@ -2240,7 +2270,7 @@ local function restoreScrollY(scroll: ScrollingFrame, savedY: number, canvasHeig
 	scroll.CanvasPosition = Vector2.new(0, math.clamp(savedY, 0, maxScrollY))
 end
 
-local function attachItemLevelBadge(tileRoot: GuiObject, itemLevel: number?)
+function H.attachItemLevelBadge(tileRoot: GuiObject, itemLevel: number?)
 	local lv = if type(itemLevel) == "number" and itemLevel >= 1 then math.clamp(math.floor(itemLevel), 1, 99) else 1
 	local badge = Instance.new("Frame")
 	badge.Name = "ItemLevelBadge"
@@ -2260,7 +2290,7 @@ local function attachItemLevelBadge(tileRoot: GuiObject, itemLevel: number?)
 	label.Size = UDim2.fromScale(1, 1)
 	label.Font = Enum.Font.GothamBlack
 	label.TextColor3 = COLOR.affixGold
-	label.Text = tr(LocalizationKeys.Equip_ItemLevel_Badge, { level = lv })
+	label.Text = H.tr(LocalizationKeys.Equip_ItemLevel_Badge, { level = lv })
 	label.AutoLocalize = false
 	label.Active = false
 	label.ZIndex = 9
@@ -2269,7 +2299,7 @@ local function attachItemLevelBadge(tileRoot: GuiObject, itemLevel: number?)
 	badge.Parent = tileRoot
 end
 
-local function attachSlotLockOverlay(tileRoot: GuiObject, unlockFloor: number?)
+function H.attachSlotLockOverlay(tileRoot: GuiObject, unlockFloor: number?)
 	local overlay = Instance.new("Frame")
 	overlay.Name = "SlotLockOverlay"
 	overlay.Size = UDim2.fromScale(1, 1)
@@ -2300,7 +2330,7 @@ local function attachSlotLockOverlay(tileRoot: GuiObject, unlockFloor: number?)
 	hint.BackgroundTransparency = 1
 	hint.Font = Enum.Font.GothamBlack
 	hint.TextColor3 = COLOR.accentAmber
-	hint.Text = if unlockFloor ~= nil then tr(LocalizationKeys.Equip_Slot_LockedHint, { floor = unlockFloor }) else ""
+	hint.Text = if unlockFloor ~= nil then H.tr(LocalizationKeys.Equip_Slot_LockedHint, { floor = unlockFloor }) else ""
 	hint.AutoLocalize = false
 	hint.Active = false
 	hint.ZIndex = 13
@@ -2313,22 +2343,26 @@ end
 
 local GearView = {}
 
-local function setChip(key: string, valueText: string, valueColor: Color3)
+function H.setChip(key: string, valueText: string, valueColor: Color3)
 	local view = chipViews[key]
 	if view == nil then
 		return
 	end
-	view.name.Text = UITheme.sectionText(statName(key))
+	view.name.Text = UITheme.sectionText(H.statName(key))
 	view.value.Text = valueText
 	view.value.TextColor3 = valueColor
 end
 
 function GearView.buildStatChips(snapshot: Snapshot)
 	local summary = EquipmentUiRules.formatContinuousSummary(snapshot.totalStats :: any, critRateCap)
-	setChip("AttackPower", summary.attackText, COLOR.textPrimary)
-	setChip("CritRate", summary.critRatePctText, if summary.critCapped then COLOR.accentEmerald else COLOR.textPrimary)
-	setChip("MaxHP", summary.maxHpText, COLOR.textPrimary)
-	setChip("Defense", summary.defenseText .. " (" .. summary.defenseDrPctText .. ")", COLOR.textPrimary)
+	H.setChip("AttackPower", summary.attackText, COLOR.textPrimary)
+	H.setChip(
+		"CritRate",
+		summary.critRatePctText,
+		if summary.critCapped then COLOR.accentEmerald else COLOR.textPrimary
+	)
+	H.setChip("MaxHP", summary.maxHpText, COLOR.textPrimary)
+	H.setChip("Defense", summary.defenseText .. " (" .. summary.defenseDrPctText .. ")", COLOR.textPrimary)
 end
 
 function GearView.buildBoard(snapshot: Snapshot, equippedWeapon: OwnedWeapon?)
@@ -2349,7 +2383,7 @@ function GearView.buildBoard(snapshot: Snapshot, equippedWeapon: OwnedWeapon?)
 
 	local boxSide = boardMetrics.heroHeight - 24
 	local weaponSelected = selectedGear ~= nil and equippedWeapon ~= nil and selectedGear.uid == equippedWeapon.uid
-	local weaponTile = newTile({
+	local weaponTile = H.newTile({
 		name = "WeaponIcon",
 		parent = hero,
 		size = UDim2.fromOffset(boxSide, boxSide),
@@ -2364,55 +2398,55 @@ function GearView.buildBoard(snapshot: Snapshot, equippedWeapon: OwnedWeapon?)
 
 	local textX = 12 + boxSide + 18
 	local textSize = UDim2.new(1, -(textX + 14), 0.22, 0)
-	local weaponName = makeLabel(hero, "Name", UDim2.new(0, textX, 0.08, 0), textSize, 30, Enum.TextXAlignment.Left)
-	local weaponMeta = makeLabel(hero, "Meta", UDim2.new(0, textX, 0.31, 0), textSize, 20, Enum.TextXAlignment.Left)
-	local weaponAtk = makeLabel(hero, "Attack", UDim2.new(0, textX, 0.53, 0), textSize, 24, Enum.TextXAlignment.Left)
+	local weaponName = H.makeLabel(hero, "Name", UDim2.new(0, textX, 0.08, 0), textSize, 30, Enum.TextXAlignment.Left)
+	local weaponMeta = H.makeLabel(hero, "Meta", UDim2.new(0, textX, 0.31, 0), textSize, 20, Enum.TextXAlignment.Left)
+	local weaponAtk = H.makeLabel(hero, "Attack", UDim2.new(0, textX, 0.53, 0), textSize, 24, Enum.TextXAlignment.Left)
 	local weaponMastery =
-		makeLabel(hero, "Mastery", UDim2.new(0, textX, 0.75, 0), textSize, 22, Enum.TextXAlignment.Left)
+		H.makeLabel(hero, "Mastery", UDim2.new(0, textX, 0.75, 0), textSize, 22, Enum.TextXAlignment.Left)
 	weaponMeta.TextColor3 = COLOR.textMuted
 	weaponAtk.TextColor3 = COLOR.affixGold
 	weaponMastery.TextColor3 = COLOR.masteryColor
-	local masteryText = masteryTextForEquipped(snapshot)
+	local masteryText = H.masteryTextForEquipped(snapshot)
 	ui.weaponMasteryLabel = if masteryText ~= nil then weaponMastery else nil
 
 	if equippedWeapon == nil then
-		weaponName.Text = tr(LocalizationKeys.Equip_Section_Weapon)
-		weaponMeta.Text = tr(LocalizationKeys.Equip_Empty_Slot)
+		weaponName.Text = H.tr(LocalizationKeys.Equip_Section_Weapon)
+		weaponMeta.Text = H.tr(LocalizationKeys.Equip_Empty_Slot)
 	else
 		local weaponUid = equippedWeapon.uid
 		local template = catalog.weaponsById[equippedWeapon.templateId]
-		weaponName.Text = weaponTitle(equippedWeapon.templateId)
-		weaponName.TextColor3 = gradeTextColor(equippedWeapon.gradeId)
-		weaponMeta.Text = gradeLabel(equippedWeapon.gradeId)
-		local attackValue = attackSum(equippedWeapon.affixes)
+		weaponName.Text = H.weaponTitle(equippedWeapon.templateId)
+		weaponName.TextColor3 = H.gradeTextColor(equippedWeapon.gradeId)
+		weaponMeta.Text = H.gradeLabel(equippedWeapon.gradeId)
+		local attackValue = H.attackSum(equippedWeapon.affixes)
 		if attackValue <= 0 and template ~= nil then
 			attackValue = template.baseDamage
 		end
-		weaponAtk.Text = tr(LocalizationKeys.Equip_Stat_Summary, {
-			name = statName("AttackPower"),
+		weaponAtk.Text = H.tr(LocalizationKeys.Equip_Stat_Summary, {
+			name = H.statName("AttackPower"),
 			value = "+" .. BigNumberRules.format(math.max(attackValue, 0)),
 		})
 		weaponMastery.Text = masteryText or ""
-		trackDynamic(hero.Activated:Connect(function()
-			chooseGear("Weapon", weaponUid)
+		H.trackDynamic(hero.Activated:Connect(function()
+			H.chooseGear("Weapon", weaponUid)
 		end))
 	end
 
 	local highestCleared = snapshot.highestClearedFloor
 	if equippedWeapon ~= nil then
-		attachItemLevelBadge(weaponTile.root, equippedWeapon.itemLevel)
+		H.attachItemLevelBadge(weaponTile.root, equippedWeapon.itemLevel)
 	end
 	for index, slot in ARMOR_SLOTS do
 		local lockState = EquipmentUiRules.getSlotLockState(slot, highestCleared)
-		local armor = findArmor(snapshot, snapshot.equippedArmor[slot])
+		local armor = H.findArmor(snapshot, snapshot.equippedArmor[slot])
 		local onPress: (() -> ())? = nil
 		if not lockState.locked and armor ~= nil then
 			local armorUid = armor.uid
 			onPress = function()
-				chooseGear("Armor", armorUid)
+				H.chooseGear("Armor", armorUid)
 			end
 		end
-		local tile = newTile({
+		local tile = H.newTile({
 			name = slot,
 			parent = ui.armorHost,
 			layoutOrder = index,
@@ -2420,29 +2454,29 @@ function GearView.buildBoard(snapshot: Snapshot, equippedWeapon: OwnedWeapon?)
 			gradeId = if not lockState.locked and armor ~= nil then armor.gradeId else nil,
 			templateId = if not lockState.locked and armor ~= nil then armor.templateId else nil,
 			emptyIconId = HudIconUtil.EmptySlotBySlot[slot],
-			slotLabel = slotLabel(slot),
+			slotLabel = H.slotLabel(slot),
 			selected = not lockState.locked and armor ~= nil and selectedGear ~= nil and selectedGear.uid == armor.uid,
 			locked = not lockState.locked and armor ~= nil and armor.locked,
 			onActivated = onPress,
 		})
 		if lockState.locked then
-			attachSlotLockOverlay(tile.root, lockState.unlockFloor)
+			H.attachSlotLockOverlay(tile.root, lockState.unlockFloor)
 		elseif armor ~= nil then
-			attachItemLevelBadge(tile.root, armor.itemLevel)
+			H.attachItemLevelBadge(tile.root, armor.itemLevel)
 		end
 	end
 
 	for index, slot in ACCESSORY_EQUIP_SLOTS do
 		local lockState = EquipmentUiRules.getSlotLockState(slot, highestCleared)
-		local accessory = findAccessory(snapshot, snapshot.equippedAccessories[slot])
+		local accessory = H.findAccessory(snapshot, snapshot.equippedAccessories[slot])
 		local onPress: (() -> ())? = nil
 		if not lockState.locked and accessory ~= nil then
 			local accessoryUid = accessory.uid
 			onPress = function()
-				chooseGear("Accessory", accessoryUid)
+				H.chooseGear("Accessory", accessoryUid)
 			end
 		end
-		local tile = newTile({
+		local tile = H.newTile({
 			name = slot,
 			parent = ui.accessoryHost,
 			layoutOrder = index,
@@ -2450,7 +2484,7 @@ function GearView.buildBoard(snapshot: Snapshot, equippedWeapon: OwnedWeapon?)
 			gradeId = if not lockState.locked and accessory ~= nil then accessory.gradeId else nil,
 			templateId = if not lockState.locked and accessory ~= nil then accessory.templateId else nil,
 			emptyIconId = HudIconUtil.EmptySlotBySlot[slot],
-			slotLabel = slotLabel(slot),
+			slotLabel = H.slotLabel(slot),
 			selected = not lockState.locked
 				and accessory ~= nil
 				and selectedGear ~= nil
@@ -2459,17 +2493,17 @@ function GearView.buildBoard(snapshot: Snapshot, equippedWeapon: OwnedWeapon?)
 			onActivated = onPress,
 		})
 		if lockState.locked then
-			attachSlotLockOverlay(tile.root, lockState.unlockFloor)
+			H.attachSlotLockOverlay(tile.root, lockState.unlockFloor)
 		elseif accessory ~= nil then
-			attachItemLevelBadge(tile.root, accessory.itemLevel)
+			H.attachItemLevelBadge(tile.root, accessory.itemLevel)
 		end
 	end
 
-	polishEmptySlotLabels(ui.armorHost)
-	polishEmptySlotLabels(ui.accessoryHost)
+	H.polishEmptySlotLabels(ui.armorHost)
+	H.polishEmptySlotLabels(ui.accessoryHost)
 end
 
-local function addAffixRow(scroll: ScrollingFrame, order: number, row: EquipmentUiRules.InlineAffixDiffRow)
+function H.addAffixRow(scroll: ScrollingFrame, order: number, row: EquipmentUiRules.InlineAffixDiffRow)
 	local rowHeight = math.floor(shellLayout.stagedRowHeight * 0.62)
 	local frame = Instance.new("Frame")
 	frame.Name = "AffixRow"
@@ -2481,10 +2515,10 @@ local function addAffixRow(scroll: ScrollingFrame, order: number, row: Equipment
 	frame.Parent = scroll
 
 	local iconSize = math.floor(rowHeight * 0.66)
-	mountStatIcon(frame, row.statKey, iconSize, 4)
+	H.mountStatIcon(frame, row.statKey, iconSize, 4)
 	local nameX = iconSize + 14
 	local fontSize = shellLayout.stagedTitleSize
-	local name = makeLabel(
+	local name = H.makeLabel(
 		frame,
 		"Name",
 		UDim2.fromOffset(nameX, 0),
@@ -2492,9 +2526,9 @@ local function addAffixRow(scroll: ScrollingFrame, order: number, row: Equipment
 		fontSize,
 		Enum.TextXAlignment.Left
 	)
-	local label = statName(row.statKey)
+	local label = H.statName(row.statKey)
 	if row.isFixed then
-		label = tr(LocalizationKeys.Equip_Affix_FixedTag) .. " " .. label
+		label = H.tr(LocalizationKeys.Equip_Affix_FixedTag) .. " " .. label
 		name.TextColor3 = COLOR.affixGold
 	end
 	name.Text = label
@@ -2503,22 +2537,22 @@ local function addAffixRow(scroll: ScrollingFrame, order: number, row: Equipment
 		local beforeLv = math.floor(row.stageBeforeLv or 0)
 		local afterLv = math.floor(row.stageAfterLv or 0)
 		local maxLv = math.floor(row.stageMaxLv or 0)
-		local beforeText = tr(LocalizationKeys.Equip_Stage_Level, { level = beforeLv, max = maxLv })
-		local afterText = tr(LocalizationKeys.Equip_Stage_Level, { level = afterLv, max = maxLv })
+		local beforeText = H.tr(LocalizationKeys.Equip_Stage_Level, { level = beforeLv, max = maxLv })
+		local afterText = H.tr(LocalizationKeys.Equip_Stage_Level, { level = afterLv, max = maxLv })
 		local extra = ""
 		local color = COLOR.textPrimary
 		if (row.stageAfterExcess or 0) > 0 then
-			extra = " " .. tr(LocalizationKeys.Equip_Stage_Excess, { n = math.floor(row.stageAfterExcess or 0) })
+			extra = " " .. H.tr(LocalizationKeys.Equip_Stage_Excess, { n = math.floor(row.stageAfterExcess or 0) })
 			color = COLOR.accentCrimson
 		elseif afterLv >= maxLv and maxLv > 0 then
-			extra = " " .. tr(LocalizationKeys.Equip_Stage_MaxPerk)
+			extra = " " .. H.tr(LocalizationKeys.Equip_Stage_MaxPerk)
 			color = COLOR.affixGold
 		elseif row.direction == "Down" then
 			color = COLOR.accentCrimson
 		elseif row.direction == "Up" then
 			color = COLOR.accentEmerald
 		end
-		local staged = makeLabel(
+		local staged = H.makeLabel(
 			frame,
 			"Staged",
 			UDim2.fromScale(0.5, 0),
@@ -2534,7 +2568,7 @@ local function addAffixRow(scroll: ScrollingFrame, order: number, row: Equipment
 	local valueText = if row.isPercent
 		then string.format("%.1f%%", math.clamp(row.candidateValue * 100, 0, 100))
 		else BigNumberRules.format(math.max(row.candidateValue, 0))
-	local value = makeLabel(
+	local value = H.makeLabel(
 		frame,
 		"Value",
 		UDim2.fromScale(0.5, 0),
@@ -2544,7 +2578,7 @@ local function addAffixRow(scroll: ScrollingFrame, order: number, row: Equipment
 	)
 	value.Text = valueText
 	value.TextColor3 = if row.isFixed then COLOR.affixGold else COLOR.textPrimary
-	local diff = makeLabel(
+	local diff = H.makeLabel(
 		frame,
 		"Diff",
 		UDim2.fromScale(0.74, 0),
@@ -2552,8 +2586,8 @@ local function addAffixRow(scroll: ScrollingFrame, order: number, row: Equipment
 		shellLayout.stagedDescSize,
 		Enum.TextXAlignment.Right
 	)
-	diff.Text = formatDelta(row)
-	diff.TextColor3 = directionColor(row.direction)
+	diff.Text = H.formatDelta(row)
+	diff.TextColor3 = H.directionColor(row.direction)
 end
 
 function GearView.buildInspector(
@@ -2563,10 +2597,10 @@ function GearView.buildInspector(
 )
 	local pad = METRICS.cardPad
 	local headerHeight = METRICS.inspectHeaderHeight
-	local equippedNow = detail ~= nil and itemEquipped(snapshot, detail)
+	local equippedNow = detail ~= nil and H.itemEquipped(snapshot, detail)
 
 	if detail == nil then
-		local hint = makeLabel(
+		local hint = H.makeLabel(
 			ui.inspectorHost,
 			"Hint",
 			UDim2.fromOffset(pad + 6, pad + 6),
@@ -2574,7 +2608,7 @@ function GearView.buildInspector(
 			22,
 			Enum.TextXAlignment.Left
 		)
-		hint.Text = tr(LocalizationKeys.Equip_Detail_SelectHint)
+		hint.Text = H.tr(LocalizationKeys.Equip_Detail_SelectHint)
 		hint.TextColor3 = COLOR.textMuted
 	else
 		local header = Instance.new("Frame")
@@ -2587,7 +2621,7 @@ function GearView.buildInspector(
 		header.Parent = ui.inspectorHost
 
 		local iconSide = METRICS.inspectIconSize
-		newTile({
+		H.newTile({
 			name = "InspectIcon",
 			parent = header,
 			size = UDim2.fromOffset(iconSide, iconSide),
@@ -2595,8 +2629,8 @@ function GearView.buildInspector(
 			templateId = detail.templateId,
 		})
 		local textX = iconSide + 14
-		local gradeColor = gradeTextColor(detail.gradeId)
-		local title = makeLabel(
+		local gradeColor = H.gradeTextColor(detail.gradeId)
+		local title = H.makeLabel(
 			header,
 			"Title",
 			UDim2.fromOffset(textX, 0),
@@ -2606,8 +2640,8 @@ function GearView.buildInspector(
 		)
 		title.Text = detail.title
 		title.TextColor3 = gradeColor
-		local tier = catalogTier(detail.category, detail.templateId)
-		local subtitle = makeLabel(
+		local tier = H.catalogTier(detail.category, detail.templateId)
+		local subtitle = H.makeLabel(
 			header,
 			"Subtitle",
 			UDim2.fromOffset(textX, 42),
@@ -2615,14 +2649,14 @@ function GearView.buildInspector(
 			22,
 			Enum.TextXAlignment.Left
 		)
-		subtitle.Text = joinDot({
-			tr(LocalizationKeys.Equip_ItemLevel_Badge, { level = detail.itemLevel or 1 }),
-			gradeLabel(detail.gradeId),
-			inspectSlotText(snapshot, detail) .. if tier ~= nil then " " .. tostring(tier) else "",
+		subtitle.Text = H.joinDot({
+			H.tr(LocalizationKeys.Equip_ItemLevel_Badge, { level = detail.itemLevel or 1 }),
+			H.gradeLabel(detail.gradeId),
+			H.inspectSlotText(snapshot, detail) .. if tier ~= nil then " " .. tostring(tier) else "",
 		})
 		subtitle.TextColor3 = gradeColor
 		if detail.slot == "Charm" then
-			local shopOnly = makeLabel(
+			local shopOnly = H.makeLabel(
 				header,
 				"ShopExclusive",
 				UDim2.fromOffset(textX, 72),
@@ -2630,7 +2664,7 @@ function GearView.buildInspector(
 				20,
 				Enum.TextXAlignment.Left
 			)
-			shopOnly.Text = tr(LocalizationKeys.Equip_Label_CharmShopOnly)
+			shopOnly.Text = H.tr(LocalizationKeys.Equip_Label_CharmShopOnly)
 			shopOnly.TextColor3 = COLOR.accentAmber
 		end
 
@@ -2645,15 +2679,15 @@ function GearView.buildInspector(
 			text = "",
 			onActivated = function()
 				SoundManager.playCue("UiClick")
-				fireAction("SetGearLocked", {
+				H.fireAction("SetGearLocked", {
 					category = pickedItem.category,
 					uid = pickedItem.uid,
 					locked = not pickedItem.locked,
 				})
 			end,
 		})
-		mountButtonIcon(lockButton, if detail.locked then HudIconUtil.Ids.UiLock else HudIconUtil.Ids.UiUnlock, 30)
-		rememberButton(lockButton)
+		H.mountButtonIcon(lockButton, if detail.locked then HudIconUtil.Ids.UiLock else HudIconUtil.Ids.UiUnlock, 30)
+		H.rememberButton(lockButton)
 
 		local listTop = pad + headerHeight + 8
 		local showRingPick = detail.slot == "Ring" and not equippedNow
@@ -2673,13 +2707,13 @@ function GearView.buildInspector(
 			local choices: { EquipmentUiRules.RingSlotChoice } = { "RingL", "RingR" }
 			for ringIndex, choice in choices do
 				local ringChoice = choice
-				local segment = makeSegment(ringHost, choice, ringIndex, 2, "BtnAction", true, function()
+				local segment = H.makeSegment(ringHost, choice, ringIndex, 2, "BtnAction", true, function()
 					preferredRing = ringChoice
 					SoundManager.playCue("UiClick")
-					queueRefresh()
+					H.queueRefresh()
 				end)
 				segment.setText(
-					tr(
+					H.tr(
 						if choice == "RingL"
 							then LocalizationKeys.Equip_Compare_VsRingL
 							else LocalizationKeys.Equip_Compare_VsRingR
@@ -2691,7 +2725,7 @@ function GearView.buildInspector(
 		end
 
 		local candidate =
-			summaryItem(detail.category, detail.uid, detail.templateId, detail.slot, detail.gradeId, detail.affixes)
+			H.summaryItem(detail.category, detail.uid, detail.templateId, detail.slot, detail.gradeId, detail.affixes)
 		local diff = EquipmentUiRules.computeInlineDiff(
 			candidate,
 			equippedMap,
@@ -2699,16 +2733,16 @@ function GearView.buildInspector(
 			snapshot.totalStats.activeSets,
 			preferredRing
 		)
-		local diffScroll = makeScroll(
+		local diffScroll = H.makeScroll(
 			ui.inspectorHost,
 			"Diff",
 			UDim2.fromOffset(pad, listTop),
 			UDim2.new(1, -pad * 2, 1, -(listTop + METRICS.actionHeight + pad * 2))
 		)
-		addList(diffScroll, 4)
+		H.addList(diffScroll, 4)
 		local rowOrder = 0
 		if diff.compareEquippedUid == nil then
-			local emptyTarget = makeLabel(
+			local emptyTarget = H.makeLabel(
 				diffScroll,
 				"EmptyTarget",
 				UDim2.fromOffset(0, 0),
@@ -2717,12 +2751,12 @@ function GearView.buildInspector(
 				Enum.TextXAlignment.Left
 			)
 			emptyTarget.LayoutOrder = rowOrder
-			emptyTarget.Text = tr(LocalizationKeys.Equip_Compare_NoEquipped)
+			emptyTarget.Text = H.tr(LocalizationKeys.Equip_Compare_NoEquipped)
 			emptyTarget.TextColor3 = COLOR.textMuted
 		end
 		for _, row in diff.rows do
 			rowOrder += 1
-			addAffixRow(diffScroll, rowOrder, row)
+			H.addAffixRow(diffScroll, rowOrder, row)
 		end
 	end
 
@@ -2748,24 +2782,24 @@ function GearView.buildInspector(
 		size = UDim2.new(0.5, -METRICS.gridGap / 2, 1, 0),
 		layoutOrder = 1,
 		variant = "Primary",
-		text = tr(if equippedNow then LocalizationKeys.Equip_Btn_Unequip else LocalizationKeys.Equip_Btn_Equip),
+		text = H.tr(if equippedNow then LocalizationKeys.Equip_Btn_Unequip else LocalizationKeys.Equip_Btn_Equip),
 		maxTextSize = 24,
 		minTextSize = 8,
 		onActivated = function()
 			if detail ~= nil then
-				toggleEquip(detail)
+				H.toggleEquip(detail)
 			end
 		end,
 	})
 	equipButton:setEnabled(detail ~= nil)
-	rememberButton(equipButton)
+	H.rememberButton(equipButton)
 	local dismantleButton = PopButton.create({
 		name = "DismantleOne",
 		parent = actionRow,
 		size = UDim2.new(0.5, -METRICS.gridGap / 2, 1, 0),
 		layoutOrder = 2,
 		variant = "Danger",
-		text = tr(LocalizationKeys.Equip_Btn_Dismantle),
+		text = H.tr(LocalizationKeys.Equip_Btn_Dismantle),
 		maxTextSize = 24,
 		minTextSize = 8,
 		onActivated = function()
@@ -2773,26 +2807,26 @@ function GearView.buildInspector(
 				return
 			end
 			SoundManager.playCue("UiClick")
-			fireAction("DismantleGear", {
+			H.fireAction("DismantleGear", {
 				category = detail.category,
 				uids = { detail.uid },
 			})
 		end,
 	})
 	dismantleButton:setEnabled(detail ~= nil and not detail.locked and not equippedNow)
-	rememberButton(dismantleButton)
+	H.rememberButton(dismantleButton)
 end
 
 function GearView.buildAllStats(snapshot: Snapshot)
 	local pad = METRICS.cardPad
-	local header = makeSectionHeader(
+	local header = H.makeSectionHeader(
 		ui.allStatsHost,
 		"StagedHeader",
 		UDim2.fromOffset(pad + 4, pad),
 		UDim2.new(0.58, 0, 0, 34),
 		COLOR.skillHeaderColor
 	)
-	header.Text = UITheme.sectionText(tr(LocalizationKeys.Equip_Label_StagedSkills))
+	header.Text = UITheme.sectionText(H.tr(LocalizationKeys.Equip_Label_StagedSkills))
 
 	local perkBadge = Instance.new("Frame")
 	perkBadge.Name = "MaxPerkBadge"
@@ -2808,13 +2842,13 @@ function GearView.buildAllStats(snapshot: Snapshot)
 	UITheme.applyStroke(perkBadge, UITheme.color(UIThemeTokens.COLORS.AccentGold), 2, 0)
 	perkBadge.Parent = ui.allStatsHost
 	local perk =
-		makeLabel(perkBadge, "MaxPerk", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), 18, Enum.TextXAlignment.Center)
-	perk.Text = tr(LocalizationKeys.Equip_Label_MaxPerk)
+		H.makeLabel(perkBadge, "MaxPerk", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), 18, Enum.TextXAlignment.Center)
+	perk.Text = H.tr(LocalizationKeys.Equip_Label_MaxPerk)
 	perk.TextColor3 = COLOR.affixGold
 
 	local stageScroll = ui.stageScroll
 	local savedY = stageScroll.CanvasPosition.Y
-	wipe(stageScroll)
+	H.wipe(stageScroll)
 	local rowHeight = shellLayout.stagedRowHeight
 	local iconSize = math.floor(rowHeight * 0.5)
 	local textX = 14 + iconSize + 10
@@ -2845,9 +2879,9 @@ function GearView.buildAllStats(snapshot: Snapshot)
 		accent.Active = false
 		accent.Parent = rowFrame
 		UITheme.applyCorner(accent, 2)
-		mountStatIcon(rowFrame, stage.statKey, iconSize, 14)
+		H.mountStatIcon(rowFrame, stage.statKey, iconSize, 14)
 
-		local title = makeLabel(
+		local title = H.makeLabel(
 			rowFrame,
 			"Title",
 			UDim2.new(0, textX, 0, 4),
@@ -2855,8 +2889,8 @@ function GearView.buildAllStats(snapshot: Snapshot)
 			shellLayout.stagedTitleSize,
 			Enum.TextXAlignment.Left
 		)
-		title.Text = statName(stage.statKey)
-		local pips = makeLabel(
+		title.Text = H.statName(stage.statKey)
+		local pips = H.makeLabel(
 			rowFrame,
 			"Pips",
 			UDim2.new(0.4, 0, 0, 4),
@@ -2869,22 +2903,22 @@ function GearView.buildAllStats(snapshot: Snapshot)
 			then COLOR.affixGold
 			elseif stage.status == "Growing" then COLOR.accentEmerald
 			else COLOR.textMuted
-		local levelText = tr(LocalizationKeys.Equip_Stage_Level, {
+		local levelText = H.tr(LocalizationKeys.Equip_Stage_Level, {
 			level = math.floor(stage.effectiveLevel),
 			max = math.floor(stage.maxLevel),
 		})
 		local badgeText = levelText
 		local badgeColor = COLOR.textMuted
 		if stage.status == "Excess" then
-			badgeText = tr(LocalizationKeys.Equip_Stage_Excess, { n = math.floor(stage.excessPoints) })
+			badgeText = H.tr(LocalizationKeys.Equip_Stage_Excess, { n = math.floor(stage.excessPoints) })
 			badgeColor = COLOR.accentCrimson
 		elseif stage.status == "Max" or stage.maxPerkActive then
-			badgeText = tr(LocalizationKeys.Equip_Stage_MaxPerk)
+			badgeText = H.tr(LocalizationKeys.Equip_Stage_MaxPerk)
 			badgeColor = COLOR.affixGold
 		elseif stage.status == "Growing" then
 			badgeColor = COLOR.textPrimary
 		end
-		local level = makeLabel(
+		local level = H.makeLabel(
 			rowFrame,
 			"Level",
 			UDim2.new(0.68, 0, 0, 4),
@@ -2897,11 +2931,11 @@ function GearView.buildAllStats(snapshot: Snapshot)
 
 		local effect = ""
 		if stage.statKey == "MythicDropDouble" and stage.effectiveLevel >= 1 then
-			effect = tr(LocalizationKeys.Stat_MythicDropDouble_Desc)
+			effect = H.tr(LocalizationKeys.Stat_MythicDropDouble_Desc)
 		elseif stage.effectValue > 0 then
 			effect = string.format("+%.0f%%", stage.effectValue * 100)
 		end
-		local desc = makeLabel(
+		local desc = H.makeLabel(
 			rowFrame,
 			"Desc",
 			UDim2.new(0, textX, 0, math.floor(rowHeight * 0.5)),
@@ -2916,7 +2950,7 @@ function GearView.buildAllStats(snapshot: Snapshot)
 			else COLOR.textMuted
 	end
 	local totalHeight = #stageRows * rowHeight + math.max(0, #stageRows - 1) * 6 + 12
-	restoreScrollY(stageScroll, savedY, totalHeight)
+	H.restoreScrollY(stageScroll, savedY, totalHeight)
 end
 
 function GearView.buildBag(snapshot: Snapshot)
@@ -2925,16 +2959,16 @@ function GearView.buildBag(snapshot: Snapshot)
 		parent = ui.sortHost,
 		size = UDim2.fromScale(1, 1),
 		variant = "Reward",
-		text = tr(LocalizationKeys.Equip_Sort_Grade) .. if gradeSortDesc then " ↓" else " ↑",
+		text = H.tr(LocalizationKeys.Equip_Sort_Grade) .. if gradeSortDesc then " ↓" else " ↑",
 		maxTextSize = 20,
 		minTextSize = 8,
 		onActivated = function()
 			gradeSortDesc = not gradeSortDesc
 			SoundManager.playCue("UiClick")
-			queueRefresh()
+			H.queueRefresh()
 		end,
 	})
-	rememberButton(sortButton)
+	H.rememberButton(sortButton)
 
 	local filters: { { id: GearFilter, key: string } } = {
 		{ id = "All", key = LocalizationKeys.Equip_Filter_All },
@@ -2944,14 +2978,22 @@ function GearView.buildBag(snapshot: Snapshot)
 	}
 	for index, filter in filters do
 		local filterId = filter.id
-		local segment = makeSegment(ui.filterHost, "Filter" .. filterId, index, #filters, "BtnAction", true, function()
-			if gearFilter ~= filterId then
-				gearFilter = filterId
-				SoundManager.playCue("UiClick")
-				queueRefresh()
+		local segment = H.makeSegment(
+			ui.filterHost,
+			"Filter" .. filterId,
+			index,
+			#filters,
+			"BtnAction",
+			true,
+			function()
+				if gearFilter ~= filterId then
+					gearFilter = filterId
+					SoundManager.playCue("UiClick")
+					H.queueRefresh()
+				end
 			end
-		end)
-		segment.setText(tr(filter.key))
+		)
+		segment.setText(H.tr(filter.key))
 		segment.setActive(gearFilter == filterId)
 	end
 
@@ -3001,7 +3043,7 @@ function GearView.buildBag(snapshot: Snapshot)
 			itemLevel = accessory.itemLevel,
 			templateId = accessory.templateId,
 			locked = accessory.locked,
-			equipped = slotHolding(snapshot.equippedAccessories, accessory.uid) ~= nil,
+			equipped = H.slotHolding(snapshot.equippedAccessories, accessory.uid) ~= nil,
 		})
 	end
 	table.sort(entries, function(a: BagEntry, b: BagEntry): boolean
@@ -3016,7 +3058,7 @@ function GearView.buildBag(snapshot: Snapshot)
 	for index, entry in entries do
 		local category = entry.category
 		local uid = entry.uid
-		local tile = newTile({
+		local tile = H.newTile({
 			name = "BagTile",
 			parent = ui.bagScroll,
 			layoutOrder = index,
@@ -3027,13 +3069,13 @@ function GearView.buildBag(snapshot: Snapshot)
 			equipped = entry.equipped,
 			locked = entry.locked,
 			onActivated = function()
-				chooseGear(category, uid)
+				H.chooseGear(category, uid)
 			end,
 		})
-		attachItemLevelBadge(tile.root, entry.itemLevel)
+		H.attachItemLevelBadge(tile.root, entry.itemLevel)
 	end
 	ui.emptyLabel.Visible = #entries == 0
-	ui.emptyLabel.Text = tr(LocalizationKeys.Equip_Empty_Inventory)
+	ui.emptyLabel.Text = H.tr(LocalizationKeys.Equip_Empty_Inventory)
 
 	local halfWidth = UDim2.new(0.5, -METRICS.gridGap / 2, 1, 0)
 	local autoBest = PopButton.create({
@@ -3042,12 +3084,12 @@ function GearView.buildBag(snapshot: Snapshot)
 		size = halfWidth,
 		layoutOrder = 1,
 		variant = "Reward",
-		text = tr(LocalizationKeys.Equip_Btn_AutoBest),
+		text = H.tr(LocalizationKeys.Equip_Btn_AutoBest),
 		maxTextSize = 24,
 		minTextSize = 8,
-		onActivated = fireAutoEquipBest,
+		onActivated = H.fireAutoEquipBest,
 	})
-	rememberButton(autoBest)
+	H.rememberButton(autoBest)
 	local batchCategory: GearCategory? = if gearFilter ~= "All"
 		then gearFilter
 		elseif selectedGear ~= nil then selectedGear.category
@@ -3058,7 +3100,7 @@ function GearView.buildBag(snapshot: Snapshot)
 		size = halfWidth,
 		layoutOrder = 2,
 		variant = "Danger",
-		text = tr(LocalizationKeys.Equip_Btn_BatchDismantle),
+		text = H.tr(LocalizationKeys.Equip_Btn_BatchDismantle),
 		maxTextSize = 24,
 		minTextSize = 8,
 		onActivated = function()
@@ -3066,14 +3108,14 @@ function GearView.buildBag(snapshot: Snapshot)
 				return
 			end
 			SoundManager.playCue("UiClick")
-			fireAction("DismantleGearByGrade", {
+			H.fireAction("DismantleGearByGrade", {
 				category = batchCategory,
 				maxGradeId = 2,
 			})
 		end,
 	})
 	batch:setEnabled(batchCategory ~= nil)
-	rememberButton(batch)
+	H.rememberButton(batch)
 end
 
 local viewInner = Instance.new("Frame")
@@ -3086,7 +3128,7 @@ viewInner.Active = false
 viewInner.ZIndex = 3
 viewInner.Parent = ui.viewHost
 
-local inspectorSeg = makeSegment(viewInner, "InspectorTab", 1, 2, "BtnPrimary", false, function()
+local inspectorSeg = H.makeSegment(viewInner, "InspectorTab", 1, 2, "BtnPrimary", false, function()
 	if centerView == "Inspector" then
 		return
 	end
@@ -3094,7 +3136,7 @@ local inspectorSeg = makeSegment(viewInner, "InspectorTab", 1, 2, "BtnPrimary", 
 	SoundManager.playCue("UiClick")
 	refreshGear()
 end)
-local allStatsSeg = makeSegment(viewInner, "AllStatsTab", 2, 2, "BtnAction", false, function()
+local allStatsSeg = H.makeSegment(viewInner, "AllStatsTab", 2, 2, "BtnAction", false, function()
 	if centerView == "AllStats" then
 		return
 	end
@@ -3103,7 +3145,7 @@ local allStatsSeg = makeSegment(viewInner, "AllStatsTab", 2, 2, "BtnAction", fal
 	refreshGear()
 end)
 
-local function buildGear(snapshot: Snapshot)
+function H.buildGear(snapshot: Snapshot)
 	GearView.buildStatChips(snapshot)
 	inspectorSeg.setActive(centerView == "Inspector")
 	allStatsSeg.setActive(centerView == "AllStats")
@@ -3111,9 +3153,9 @@ local function buildGear(snapshot: Snapshot)
 	ui.allStatsHost.Visible = centerView == "AllStats"
 
 	local equippedMap: { [string]: EquipmentUiRules.GearSummaryItem } = {}
-	local equippedWeapon = findWeapon(snapshot, snapshot.equippedWeaponUid)
+	local equippedWeapon = H.findWeapon(snapshot, snapshot.equippedWeaponUid)
 	if equippedWeapon ~= nil then
-		equippedMap.Weapon = summaryItem(
+		equippedMap.Weapon = H.summaryItem(
 			"Weapon",
 			equippedWeapon.uid,
 			equippedWeapon.templateId,
@@ -3123,16 +3165,16 @@ local function buildGear(snapshot: Snapshot)
 		)
 	end
 	for _, slot in ARMOR_SLOTS do
-		local armor = findArmor(snapshot, snapshot.equippedArmor[slot])
+		local armor = H.findArmor(snapshot, snapshot.equippedArmor[slot])
 		if armor ~= nil then
 			equippedMap[slot] =
-				summaryItem("Armor", armor.uid, armor.templateId, armor.slot, armor.gradeId, armor.affixes)
+				H.summaryItem("Armor", armor.uid, armor.templateId, armor.slot, armor.gradeId, armor.affixes)
 		end
 	end
 	for _, slot in ACCESSORY_EQUIP_SLOTS do
-		local accessory = findAccessory(snapshot, snapshot.equippedAccessories[slot])
+		local accessory = H.findAccessory(snapshot, snapshot.equippedAccessories[slot])
 		if accessory ~= nil then
-			equippedMap[slot] = summaryItem(
+			equippedMap[slot] = H.summaryItem(
 				"Accessory",
 				accessory.uid,
 				accessory.templateId,
@@ -3145,23 +3187,23 @@ local function buildGear(snapshot: Snapshot)
 
 	GearView.buildBoard(snapshot, equippedWeapon)
 	if centerView == "Inspector" then
-		GearView.buildInspector(snapshot, resolveInspect(snapshot), equippedMap)
+		GearView.buildInspector(snapshot, H.resolveInspect(snapshot), equippedMap)
 	else
 		GearView.buildAllStats(snapshot)
 	end
 	GearView.buildBag(snapshot)
 end
 
-local function buildCraft(snapshot: Snapshot)
+function H.buildCraft(snapshot: Snapshot)
 	local materials = numericMap(snapshot.materials)
 	local wallet: CraftingRules.CraftWalletState = {
 		hunterLevel = snapshot.hunterLevel,
 		gold = snapshot.gold,
 		materials = materials,
 	}
-	materialHeader.Text = tr(LocalizationKeys.Equip_Section_Materials)
+	materialHeader.Text = H.tr(LocalizationKeys.Equip_Section_Materials)
 	local chunks: { string } = {
-		tr(LocalizationKeys.Equip_Cost_Gold, {
+		H.tr(LocalizationKeys.Equip_Cost_Gold, {
 			amount = BigNumberRules.format(snapshot.gold),
 		}),
 	}
@@ -3169,7 +3211,7 @@ local function buildCraft(snapshot: Snapshot)
 		local entry = catalog.itemsById[itemId]
 		if entry ~= nil then
 			local have = materials[itemId] or 0
-			table.insert(chunks, itemName(entry.nameKey) .. " " .. tostring(math.floor(have)))
+			table.insert(chunks, H.itemName(entry.nameKey) .. " " .. tostring(math.floor(have)))
 		end
 	end
 	materialBody.Text = table.concat(chunks, "  ")
@@ -3182,21 +3224,21 @@ local function buildCraft(snapshot: Snapshot)
 		end
 		local templateId = entry.id
 		local affordable = CraftingRules.canCraft(wallet, recipe.craftHunterLv, recipe.craftGold, recipe.craftMats)
-		local detail = joinDot({
-			tr(LocalizationKeys.Equip_Section_Weapon),
-			tr(LocalizationKeys.Equip_Req_Level, { level = recipe.craftHunterLv }),
-			tr(LocalizationKeys.Equip_Cost_Gold, { amount = BigNumberRules.format(recipe.craftGold) }),
-			matLine(materials, recipe.craftMats),
+		local detail = H.joinDot({
+			H.tr(LocalizationKeys.Equip_Section_Weapon),
+			H.tr(LocalizationKeys.Equip_Req_Level, { level = recipe.craftHunterLv }),
+			H.tr(LocalizationKeys.Equip_Cost_Gold, { amount = BigNumberRules.format(recipe.craftGold) }),
+			H.matLine(materials, recipe.craftMats),
 		})
-		addActionRow(
+		H.addActionRow(
 			craftScroll,
 			order,
-			itemName(entry.nameKey),
+			H.itemName(entry.nameKey),
 			detail,
-			tr(LocalizationKeys.Equip_Btn_Craft),
+			H.tr(LocalizationKeys.Equip_Btn_Craft),
 			affordable,
 			function()
-				fireAction("CraftWeapon", { templateId = templateId })
+				H.fireAction("CraftWeapon", { templateId = templateId })
 			end
 		)
 		order += 1
@@ -3205,28 +3247,28 @@ local function buildCraft(snapshot: Snapshot)
 		local recipe = entry.recipe
 		local templateId = entry.id
 		local affordable = CraftingRules.canCraft(wallet, recipe.unlockHunterLv, recipe.craftGold, recipe.craftMats)
-		local detail = joinDot({
-			slotLabel(entry.slot),
-			tr(LocalizationKeys.Equip_Req_Level, { level = recipe.unlockHunterLv }),
-			tr(LocalizationKeys.Equip_Cost_Gold, { amount = BigNumberRules.format(recipe.craftGold) }),
-			matLine(materials, recipe.craftMats),
+		local detail = H.joinDot({
+			H.slotLabel(entry.slot),
+			H.tr(LocalizationKeys.Equip_Req_Level, { level = recipe.unlockHunterLv }),
+			H.tr(LocalizationKeys.Equip_Cost_Gold, { amount = BigNumberRules.format(recipe.craftGold) }),
+			H.matLine(materials, recipe.craftMats),
 		})
-		addActionRow(
+		H.addActionRow(
 			craftScroll,
 			order,
-			itemName(entry.nameKey),
+			H.itemName(entry.nameKey),
 			detail,
-			tr(LocalizationKeys.Equip_Btn_Craft),
+			H.tr(LocalizationKeys.Equip_Btn_Craft),
 			affordable,
 			function()
-				fireAction("CraftArmor", { templateId = templateId })
+				H.fireAction("CraftArmor", { templateId = templateId })
 			end
 		)
 		order += 1
 	end
 end
 
-local function inDungeonNow(): boolean
+function H.inDungeonNow(): boolean
 	local floorId = player:GetAttribute("ActiveFloor")
 	return type(floorId) == "number" and floorId > 0
 end
@@ -3234,20 +3276,20 @@ end
 do
 	local tree = SkillTreeView.create(skillPage, catalog, {
 		onApply = function(ranksPayload: { [string]: number })
-			fireAction("ApplySkillTree", { ranks = ranksPayload })
+			H.fireAction("ApplySkillTree", { ranks = ranksPayload })
 		end,
 		onReset = function()
-			fireAction("ResetSkillTree", {})
+			H.fireAction("ResetSkillTree", {})
 		end,
 		onSummary = function()
 			skillHeader.refresh()
 		end,
 	})
-	tree:setLayoutMode(isCompactSkillLayout())
+	tree:setLayoutMode(H.isCompactSkillLayout())
 	skillTreeView = tree
 end
 
-local function showToast(message: string, color: Color3)
+function H.showToast(message: string, color: Color3)
 	toastToken += 1
 	local token = toastToken
 	toastLabel.Text = message
@@ -3260,13 +3302,13 @@ local function showToast(message: string, color: Color3)
 	end)
 end
 
-local function presentToast(view: SyncView)
+function H.presentToast(view: SyncView)
 	if not view.ok or view.inventoryFull then
 		SoundManager.playCue("UiError")
 		local messageKey = if view.inventoryFull
 			then LocalizationKeys.Equip_Err_InventoryFull
-			else errorKey(view.reason)
-		showToast(tr(messageKey), COLOR.accentCrimson)
+			else H.errorKey(view.reason)
+		H.showToast(H.tr(messageKey), COLOR.accentCrimson)
 		return
 	end
 	if view.lastAction == "DismantleGear" or view.lastAction == "DismantleGearByGrade" then
@@ -3275,8 +3317,8 @@ local function presentToast(view: SyncView)
 			return
 		end
 		SoundManager.playCue("Upgrade")
-		showToast(
-			tr(LocalizationKeys.Equip_Toast_Dismantled, {
+		H.showToast(
+			H.tr(LocalizationKeys.Equip_Toast_Dismantled, {
 				count = #result.dismantledUids,
 				gold = BigNumberRules.format(result.goldGained),
 			}),
@@ -3286,24 +3328,24 @@ local function presentToast(view: SyncView)
 	end
 	if view.lastAction == "ApplySkillTree" then
 		SoundManager.playCue("Upgrade")
-		showToast(tr(LocalizationKeys.SkillUi_Toast_Applied), COLOR.accentEmerald)
+		H.showToast(H.tr(LocalizationKeys.SkillUi_Toast_Applied), COLOR.accentEmerald)
 		local tree = skillTreeView
 		if tree ~= nil then
-			tree:sync(view.snapshot, inDungeonNow(), true)
+			tree:sync(view.snapshot, H.inDungeonNow(), true)
 		end
 		return
 	end
 	if view.lastAction == "ResetSkillTree" then
 		SoundManager.playCue("Upgrade")
-		showToast(
-			tr(LocalizationKeys.SkillUi_Toast_Reset, {
+		H.showToast(
+			H.tr(LocalizationKeys.SkillUi_Toast_Reset, {
 				points = view.refundedSkillPoints or 0,
 			}),
 			COLOR.accentEmerald
 		)
 		local tree = skillTreeView
 		if tree ~= nil then
-			tree:sync(view.snapshot, inDungeonNow(), true)
+			tree:sync(view.snapshot, H.inDungeonNow(), true)
 		end
 		return
 	end
@@ -3316,33 +3358,51 @@ local function presentToast(view: SyncView)
 			return
 		end
 		local name = if view.lastAction == "CraftWeapon"
-			then weaponTitle(crafted.templateId)
-			else armorTitle(crafted.templateId)
-		local gradeText = gradeLabel(crafted.gradeId)
+			then H.weaponTitle(crafted.templateId)
+			else H.armorTitle(crafted.templateId)
+		local gradeText = H.gradeLabel(crafted.gradeId)
 		if name == "" or gradeText == "" then
 			return
 		end
-		showToast(
-			tr(LocalizationKeys.Equip_Toast_Crafted, {
+		H.showToast(
+			H.tr(LocalizationKeys.Equip_Toast_Crafted, {
 				grade = gradeText,
 				name = name,
 			}),
 			UITheme.color(UIThemeTokens.getGradeStyle(crafted.gradeId).textHex)
 		)
 	elseif view.lastAction == "UpgradeSkillNode" then
-		showToast(tr(LocalizationKeys.Equip_Toast_SkillUpgraded), UITheme.color(UIThemeTokens.COLORS.AccentEmerald))
+		H.showToast(H.tr(LocalizationKeys.Equip_Toast_SkillUpgraded), UITheme.color(UIThemeTokens.COLORS.AccentEmerald))
 	end
 end
 
-local gearMenu: PopButton.PopButtonHandle
+type RailCardHandle = {
+	root: Frame,
+	button: TextButton,
+	caption: TextLabel,
+	setText: (self: RailCardHandle, text: string) -> (),
+	destroy: (self: RailCardHandle) -> (),
+}
+
+type StickerHandle = {
+	root: TextButton,
+	tag: TextLabel,
+	price: TextLabel,
+	setEnabled: (self: StickerHandle, enabled: boolean) -> (),
+	destroy: (self: StickerHandle) -> (),
+}
+
+local gearMenu: RailCardHandle
 local craftMenu: PopButton.PopButtonHandle
-local skillMenu: PopButton.PopButtonHandle
-local stepUpMenu: PopButton.PopButtonHandle
+local skillMenu: RailCardHandle
+local stepUpMenu: StickerHandle
 local stepUpTitleLabel: TextLabel? = nil
 local stepUpPriceLabel: TextLabel? = nil
 local stepUpActiveBadge: Frame? = nil
 local stepUpActiveBadgeLabel: TextLabel? = nil
-local monthlyBoostMenu: PopButton.PopButtonHandle
+local monthlyBoostMenu: StickerHandle
+local monthlyBoostTitleLabel: TextLabel? = nil
+local monthlyBoostPriceLabel: TextLabel? = nil
 local quickEquipButton: PopButton.PopButtonHandle
 local gearTab: PopButton.PopButtonHandle
 local craftTab: PopButton.PopButtonHandle
@@ -3369,11 +3429,11 @@ quickEquipButton = PopButton.create({
 	minTextSize = 10,
 	onActivated = function()
 		quickEquipHost.Visible = false
-		fireAutoEquipBest()
+		H.fireAutoEquipBest()
 	end,
 })
 
-local function formatExpMultNumber(mult: number): string
+function H.formatExpMultNumber(mult: number): string
 	local roundedInt = math.floor(mult + 0.5)
 	if math.abs(mult - roundedInt) < 0.01 then
 		return tostring(roundedInt)
@@ -3381,7 +3441,7 @@ local function formatExpMultNumber(mult: number): string
 	return string.format("%.1f", math.floor(mult * 10 + 0.5) / 10)
 end
 
-local function refreshMonetizationButtons()
+function H.refreshMonetizationButtons()
 	local rawTier = player:GetAttribute("ExpPassTier")
 	local tier = if type(rawTier) == "number" and rawTier == rawTier then math.clamp(math.floor(rawTier), 0, 5) else 0
 	local nextTier = MonetizationRules.getNextStepUpTier(tier)
@@ -3395,61 +3455,62 @@ local function refreshMonetizationButtons()
 		then rawTotalMult
 		else MonetizationRules.getTotalExpMultiplier(tier, expiresAt, os.time())
 
-	stepUpMenu.root.Visible = true
-	stepUpMenu:setText("")
 	local titleLbl = stepUpTitleLabel
 	local priceLbl = stepUpPriceLabel
 	local badgeFrame = stepUpActiveBadge
 	local badgeLbl = stepUpActiveBadgeLabel
 	if nextTier == nil then
+		stepUpMenu.root.Visible = false
 		stepUpMenu:setEnabled(false)
-		local maxMult = MonetizationRules.getStepUpMultiplier(tier)
-		if titleLbl ~= nil then
-			titleLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_Max, { mult = maxMult })
-		end
-		if priceLbl ~= nil then
-			priceLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_ActiveBadge, {
-				mult = formatExpMultNumber(totalMult),
-			})
-			priceLbl.TextColor3 = UITheme.color(UIThemeTokens.COLORS.AccentEmerald)
-		end
 		if badgeFrame ~= nil then
 			badgeFrame.Visible = false
 		end
 	else
+		stepUpMenu.root.Visible = true
 		stepUpMenu:setEnabled(true)
 		if titleLbl ~= nil then
-			titleLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_Title, { mult = nextTier.totalMult })
+			titleLbl.Text = H.tr(LocalizationKeys.Hud_StepUpExp_Title, { mult = nextTier.totalMult })
 		end
 		if priceLbl ~= nil then
-			priceLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_Price, { price = nextTier.priceRobux })
-			priceLbl.TextColor3 = UITheme.color(UIThemeTokens.COLORS.AccentGold)
+			priceLbl.Text = H.tr(LocalizationKeys.Hud_StepUpExp_Price, { price = nextTier.priceRobux })
+			priceLbl.TextColor3 = UITheme.color("#A3E635")
 		end
 		if badgeFrame ~= nil and badgeLbl ~= nil then
 			local showBadge = totalMult > 1.0001
 			badgeFrame.Visible = showBadge
 			if showBadge then
-				badgeLbl.Text = tr(LocalizationKeys.Hud_StepUpExp_ActiveBadge, {
-					mult = formatExpMultNumber(totalMult),
+				badgeLbl.Text = H.tr(LocalizationKeys.Hud_StepUpExp_ActiveBadge, {
+					mult = H.formatExpMultNumber(totalMult),
 				})
 			end
 		end
 	end
 
 	local remainingDays = MonetizationRules.getMonthlyBoostRemainingDays(expiresAt, os.time())
+	monthlyBoostMenu.root.Visible = true
+	local monthlyTitle = monthlyBoostTitleLabel
+	local monthlyPrice = monthlyBoostPriceLabel
 	if remainingDays > 0 then
-		monthlyBoostMenu:setText(
-			tr(LocalizationKeys.Hud_MonthlyBoost_Active, { days = remainingDays })
-				.. " · "
-				.. tr(LocalizationKeys.Hud_MonthlyBoost_Extend)
-		)
+		if monthlyTitle ~= nil then
+			monthlyTitle.Text = H.tr(LocalizationKeys.Hud_MonthlyBoost_Extend)
+		end
+		if monthlyPrice ~= nil then
+			monthlyPrice.Text = H.tr(LocalizationKeys.Hud_MonthlyBoost_Active, { days = remainingDays })
+		end
 	else
-		monthlyBoostMenu:setText(tr(LocalizationKeys.Hud_MonthlyBoost_Btn))
+		if monthlyTitle ~= nil then
+			monthlyTitle.Text = H.tr(LocalizationKeys.Hud_StepUpExp_Title, { mult = 2 })
+		end
+		if monthlyPrice ~= nil then
+			monthlyPrice.Text = H.tr(LocalizationKeys.Hud_StepUpExp_Price, {
+				price = MonetizationConfig.MonthlyBoost.priceRobux,
+			})
+		end
 	end
 end
 
-local function refreshQuickEquipToast(snapshot: Snapshot)
-	quickEquipButton:setText(tr(LocalizationKeys.Equip_Btn_AutoBest))
+function H.refreshQuickEquipToast(snapshot: Snapshot)
+	quickEquipButton:setText(H.tr(LocalizationKeys.Equip_Btn_AutoBest))
 	local inBossZone = player:GetAttribute("InBossZone") == true
 	if modalOpen or inBossZone then
 		quickEquipHost.Visible = false
@@ -3499,7 +3560,7 @@ local function refreshQuickEquipToast(snapshot: Snapshot)
 		})
 	end
 	local preferredType: string? = nil
-	local currentWeapon = findWeapon(snapshot, snapshot.equippedWeaponUid)
+	local currentWeapon = H.findWeapon(snapshot, snapshot.equippedWeaponUid)
 	if currentWeapon ~= nil then
 		local tmpl = catalog.weaponsById[currentWeapon.templateId]
 		if tmpl ~= nil then
@@ -3519,35 +3580,62 @@ local function refreshQuickEquipToast(snapshot: Snapshot)
 	quickEquipHost.Visible = EquipmentUiRules.shouldShowQuickEquipToast(hasBetter, modalOpen, inBossZone)
 end
 
-local function render()
+function H.applyTabChrome(tab: PopButton.PopButtonHandle, holder: Frame?, active: boolean, _accentHex: string)
+	tab:setDimmed(not active)
+	tab.root.Position = UDim2.fromOffset(0, if active then 0 else 2)
+	local rim = tab.root:FindFirstChild("ActiveTabRim")
+	if rim ~= nil and rim:IsA("UIStroke") then
+		rim.Enabled = false
+	end
+	tab.root.BackgroundTransparency = 1
+	if holder ~= nil then
+		holder.BackgroundTransparency = 1
+	end
+end
+
+function H.styleEquipmentTabs()
+	local gearAccent = if activeTab == "Skills" then "#FDE047" else "#FFFFFF"
+	H.applyTabChrome(gearTab, gearTabHolder, activeTab == "Gear", gearAccent)
+	H.applyTabChrome(skillTab, skillTabHolder, activeTab == "Skills", gearAccent)
+end
+
+function H.render()
 	local snapshot = latest
 	local savedBagY = ui.bagScroll.CanvasPosition.Y
-	modal:setTitle(tr(LocalizationKeys.Equip_Modal_Title))
-	modal:setBadge(tr(LocalizationKeys.Equip_HunterBadge, {
+	modal:setTitle(H.tr(LocalizationKeys.Equip_Modal_Title))
+	modal:setBadge(H.tr(LocalizationKeys.Equip_HunterBadge, {
 		level = snapshot.hunterLevel,
 		sp = snapshot.skillPoints,
 	}))
-	gearMenu:setText(tr(LocalizationKeys.Menu_Equipment_Btn))
-	craftMenu:setText(tr(LocalizationKeys.Menu_Craft_Btn))
-	skillMenu:setText(tr(LocalizationKeys.Menu_Skills_Btn))
-	refreshMonetizationButtons()
-	refreshQuickEquipToast(snapshot)
-	gearTab:setText(tr(LocalizationKeys.Menu_Equipment_Btn))
-	craftTab:setText(tr(LocalizationKeys.Menu_Craft_Btn))
-	skillTab:setText(tr(LocalizationKeys.Menu_Skills_Btn))
+	gearMenu:setText(H.tr(LocalizationKeys.Menu_Equipment_Btn))
+	craftMenu:setText(H.tr(LocalizationKeys.Menu_Craft_Btn))
+	skillMenu:setText(H.tr(LocalizationKeys.Menu_Skills_Btn))
+	gearMenu.caption.Text = H.tr(LocalizationKeys.Menu_Equipment_Btn)
+	skillMenu.caption.Text = H.tr(LocalizationKeys.Menu_Skills_Btn)
+	H.refreshMonetizationButtons()
+	H.refreshQuickEquipToast(snapshot)
+	gearTab:setText(H.tr(LocalizationKeys.Menu_Equipment_Btn))
+	craftTab:setText(H.tr(LocalizationKeys.Menu_Craft_Btn))
+	skillTab:setText(H.tr(LocalizationKeys.Menu_Skills_Btn))
 	gearTab:setDimmed(activeTab ~= "Gear")
 	craftTab:setDimmed(activeTab ~= "Craft")
 	skillTab:setDimmed(activeTab ~= "Skills")
-	inspectorSeg.setText(tr(LocalizationKeys.Equip_Tab_Inspector))
-	allStatsSeg.setText(tr(LocalizationKeys.Equip_Tab_AllStats))
-	ui.boardTitle.Text = UITheme.sectionText(tr(LocalizationKeys.Equip_Section_Board))
-	ui.armorHeaderLabel.Text = UITheme.sectionText(tr(LocalizationKeys.Equip_Section_Armor))
-	ui.accessoryHeaderLabel.Text = UITheme.sectionText(tr(LocalizationKeys.Equip_Section_Accessories))
-	ui.statsTitle.Text = UITheme.sectionText(tr(LocalizationKeys.Equip_Section_TotalStats))
-	ui.bagTitle.Text = UITheme.sectionText(tr(LocalizationKeys.Equip_Section_Bag))
+	H.styleEquipmentTabs()
+	local chrome = modalChrome
+	if chrome ~= nil then
+		chrome:setTheme(if activeTab == "Skills" then "Skills" else "Gear")
+		chrome:setIcon(if activeTab == "Skills" then HudIconUtil.Ids.Skills else HudIconUtil.Ids.Equipment)
+	end
+	inspectorSeg.setText(H.tr(LocalizationKeys.Equip_Tab_Inspector))
+	allStatsSeg.setText(H.tr(LocalizationKeys.Equip_Tab_AllStats))
+	ui.boardTitle.Text = UITheme.sectionText(H.tr(LocalizationKeys.Equip_Section_Board))
+	ui.armorHeaderLabel.Text = UITheme.sectionText(H.tr(LocalizationKeys.Equip_Section_Armor))
+	ui.accessoryHeaderLabel.Text = UITheme.sectionText(H.tr(LocalizationKeys.Equip_Section_Accessories))
+	ui.statsTitle.Text = UITheme.sectionText(H.tr(LocalizationKeys.Equip_Section_TotalStats))
+	ui.bagTitle.Text = UITheme.sectionText(H.tr(LocalizationKeys.Equip_Section_Bag))
 	goldLabel.Text = BigNumberRules.format(snapshot.gold)
 	local ownedCount = #snapshot.weapons + #snapshot.armors + #snapshot.accessories
-	capacityLabel.Text = tr(LocalizationKeys.Equip_Bag_Capacity, {
+	capacityLabel.Text = H.tr(LocalizationKeys.Equip_Bag_Capacity, {
 		count = ownedCount,
 		max = inventoryMaxTotal,
 	})
@@ -3557,17 +3645,17 @@ local function render()
 		else COLOR.textPrimary
 
 	ui.weaponMasteryLabel = nil
-	clearDynamic()
-	wipe(ui.weaponHost)
-	wipe(ui.armorHost)
-	wipe(ui.accessoryHost)
-	wipe(ui.inspectorHost)
-	wipe(ui.allStatsHost, ui.stageScroll.Parent)
-	wipe(ui.sortHost)
-	wipe(ui.filterHost)
-	wipe(ui.bagScroll)
-	wipe(ui.utilityHost)
-	wipe(craftScroll)
+	H.clearDynamic()
+	H.wipe(ui.weaponHost)
+	H.wipe(ui.armorHost)
+	H.wipe(ui.accessoryHost)
+	H.wipe(ui.inspectorHost)
+	H.wipe(ui.allStatsHost, ui.stageScroll.Parent)
+	H.wipe(ui.sortHost)
+	H.wipe(ui.filterHost)
+	H.wipe(ui.bagScroll)
+	H.wipe(ui.utilityHost)
+	H.wipe(craftScroll)
 	ui.emptyLabel.Visible = false
 	gearPage.Visible = activeTab == "Gear"
 	craftPage.Visible = activeTab == "Craft"
@@ -3582,13 +3670,13 @@ local function render()
 		)
 	end
 	if activeTab == "Gear" then
-		buildGear(snapshot)
+		H.buildGear(snapshot)
 	elseif activeTab == "Craft" then
-		buildCraft(snapshot)
+		H.buildCraft(snapshot)
 	end
 	local tree = skillTreeView
 	if activeTab == "Skills" and tree ~= nil then
-		tree:sync(snapshot, inDungeonNow(), false)
+		tree:sync(snapshot, H.inDungeonNow(), false)
 	end
 	skillHeader.refresh()
 
@@ -3603,12 +3691,12 @@ local function render()
 	local tileHeight = ui.bagGrid.CellSize.Y.Offset
 	local tileGap = ui.bagGrid.CellPadding.Y.Offset
 	local bagHeight = if rows > 0 then rows * tileHeight + math.max(0, rows - 1) * tileGap + 8 else 0
-	restoreScrollY(ui.bagScroll, savedBagY, bagHeight)
+	H.restoreScrollY(ui.bagScroll, savedBagY, bagHeight)
 end
 
-refreshGear = render
+refreshGear = H.render
 
-local function runWhenPanelSkinsReady(callback: () -> ())
+function H.runWhenPanelSkinsReady(callback: () -> ())
 	skillOpenSeq += 1
 	local seq = skillOpenSeq
 	if UiAssetPreloader.isPanelSkinsLoaded() then
@@ -3623,7 +3711,7 @@ local function runWhenPanelSkinsReady(callback: () -> ())
 	end)
 end
 
-local function openMenu(tab: TabId)
+function H.openMenu(tab: TabId)
 	if modal:isOpen() and activeTab == tab then
 		modal:close()
 		return
@@ -3633,14 +3721,14 @@ local function openMenu(tab: TabId)
 		if tab == "Skills" then
 			skillHeader.enter()
 		end
-		render()
+		H.render()
 		if not modal:isOpen() then
 			modal:open()
 			SoundManager.playCue("UiOpen")
 		end
 	end
 	if tab == "Skills" then
-		runWhenPanelSkinsReady(proceed)
+		H.runWhenPanelSkinsReady(proceed)
 		return
 	end
 	skillOpenSeq += 1
@@ -3651,17 +3739,17 @@ local function openMenu(tab: TabId)
 	end
 end
 
-local function selectTab(tab: TabId)
+function H.selectTab(tab: TabId)
 	local function proceed()
 		SoundManager.playCue("UiClick")
 		activeTab = tab
 		if tab == "Skills" then
 			skillHeader.enter()
 		end
-		render()
+		H.render()
 	end
 	if tab == "Skills" then
-		runWhenPanelSkinsReady(proceed)
+		H.runWhenPanelSkinsReady(proceed)
 		return
 	end
 	skillOpenSeq += 1
@@ -3672,18 +3760,340 @@ local function selectTab(tab: TabId)
 	end
 end
 
-gearMenu = PopButton.create({
-	name = "GearMenu",
-	parent = rail,
-	size = menuSize,
-	layoutOrder = 1,
-	variant = "Primary",
-	maxTextSize = 26,
-	minTextSize = 8,
-	onActivated = function()
-		openMenu("Gear")
-	end,
-})
+function H.bindCardMotion(root: GuiObject, button: GuiButton, scale: UIScale, connectionsOut: { RBXScriptConnection })
+	local hovering = false
+	local pressed = false
+	local scaleTween: Tween? = nil
+
+	local function applyScale()
+		local goal = 1
+		if pressed then
+			goal = 0.92
+		elseif hovering then
+			goal = 1.06
+		end
+		if scaleTween ~= nil then
+			scaleTween:Cancel()
+		end
+		scaleTween = UiMotion.tweenScale(scale, goal, 0.12, Enum.EasingStyle.Quad)
+	end
+
+	table.insert(
+		connectionsOut,
+		button.MouseEnter:Connect(function()
+			hovering = true
+			if not pressed then
+				applyScale()
+			end
+			UiMotion.tryPlayHoverSfx()
+		end)
+	)
+	table.insert(
+		connectionsOut,
+		button.MouseLeave:Connect(function()
+			hovering = false
+			pressed = false
+			applyScale()
+		end)
+	)
+	table.insert(
+		connectionsOut,
+		button.MouseButton1Down:Connect(function()
+			pressed = true
+			applyScale()
+		end)
+	)
+	table.insert(
+		connectionsOut,
+		button.MouseButton1Up:Connect(function()
+			pressed = false
+			applyScale()
+		end)
+	)
+	root.ClipsDescendants = false
+end
+
+function H.createSquareIconCard(
+	name: string,
+	skinKey: UITheme.SkinKey,
+	iconId: number,
+	position: UDim2,
+	onActivated: () -> ()
+): RailCardHandle
+	local destroyed = false
+	local cardConnections: { RBXScriptConnection } = {}
+	local root = Instance.new("Frame")
+	root.Name = name
+	root.BackgroundTransparency = 1
+	root.BorderSizePixel = 0
+	root.Position = position
+	root.Size = menuSize
+	root.ClipsDescendants = false
+	root.Active = false
+	root.ZIndex = 51
+	root.Parent = rail
+
+	local scale = Instance.new("UIScale")
+	scale.Name = "CardScale"
+	scale.Parent = root
+
+	local face = Instance.new("ImageLabel")
+	face.Name = "Face"
+	face.BackgroundTransparency = 1
+	face.BorderSizePixel = 0
+	face.Size = UDim2.fromScale(1, 1)
+	face.Active = false
+	face.ZIndex = 51
+	UITheme.applySkin(face, skinKey)
+	face.Parent = root
+
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "Icon"
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromScale(0.5, 0.42)
+	icon.Size = UDim2.fromOffset(76, 76)
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.ZIndex = 53
+	icon.Parent = root
+	HudIconUtil.applyIcon(icon, iconId)
+
+	local caption = Instance.new("TextLabel")
+	caption.Name = "Caption"
+	caption.BackgroundTransparency = 1
+	caption.BorderSizePixel = 0
+	caption.AnchorPoint = Vector2.new(0.5, 0.5)
+	caption.Position = UDim2.fromScale(0.5, 0.94)
+	caption.Size = UDim2.fromOffset(104, 26)
+	caption.Font = UITheme.resolveFont("display")
+	caption.Text = ""
+	caption.TextColor3 = COLOR.textPrimary
+	caption.TextXAlignment = Enum.TextXAlignment.Center
+	caption.TextYAlignment = Enum.TextYAlignment.Center
+	caption.AutoLocalize = false
+	caption.Active = false
+	caption.ZIndex = 54
+	ResponsiveCanvas.fitText(caption, 20, 8)
+	UITheme.applyStroke(caption, COLOR.strokeColor, 3, 0)
+	caption.Parent = root
+
+	local button = Instance.new("TextButton")
+	button.Name = "Button"
+	button.BackgroundTransparency = 1
+	button.BorderSizePixel = 0
+	button.Size = UDim2.fromScale(1, 1)
+	button.Text = ""
+	button.AutoButtonColor = false
+	button.AutoLocalize = false
+	button.ZIndex = 55
+	button.Parent = root
+
+	H.bindCardMotion(root, button, scale, cardConnections)
+	table.insert(
+		cardConnections,
+		button.Activated:Connect(function()
+			if destroyed then
+				return
+			end
+			SoundManager.playCue("UiClick")
+			onActivated()
+		end)
+	)
+
+	return {
+		root = root,
+		button = button,
+		caption = caption,
+		setText = function(_self: RailCardHandle, text: string)
+			caption.Text = text
+		end,
+		destroy = function(_self: RailCardHandle)
+			if destroyed then
+				return
+			end
+			destroyed = true
+			for _, connection in cardConnections do
+				connection:Disconnect()
+			end
+			table.clear(cardConnections)
+			if root.Parent ~= nil then
+				root:Destroy()
+			end
+		end,
+	}
+end
+
+function H.mountAura(parent: GuiObject, tint: Color3): GuiObject
+	local auraInfo = UiSkinAssets.get("RadialAura")
+	if auraInfo ~= nil then
+		local aura = Instance.new("ImageLabel")
+		aura.Name = "RadialAura"
+		aura.BackgroundTransparency = 1
+		aura.BorderSizePixel = 0
+		aura.AnchorPoint = Vector2.new(0.5, 0.5)
+		aura.Position = UDim2.fromScale(0.5, 0.42)
+		aura.Size = UDim2.fromOffset(96, 96)
+		aura.Image = auraInfo.image
+		aura.ImageColor3 = tint
+		aura.ScaleType = Enum.ScaleType.Fit
+		aura.Active = false
+		aura.ZIndex = 51
+		aura.Parent = parent
+		table.insert(auraNodes, aura)
+		return aura
+	end
+	local glow = Instance.new("Frame")
+	glow.Name = "RadialAura"
+	glow.AnchorPoint = Vector2.new(0.5, 0.5)
+	glow.Position = UDim2.fromScale(0.5, 0.42)
+	glow.Size = UDim2.fromOffset(78, 78)
+	glow.BackgroundColor3 = tint
+	glow.BackgroundTransparency = 0.55
+	glow.BorderSizePixel = 0
+	glow.Active = false
+	glow.ZIndex = 51
+	UITheme.applyCorner(glow, 39)
+	glow.Parent = parent
+	table.insert(auraNodes, glow)
+	return glow
+end
+
+function H.createStickerPromo(
+	name: string,
+	iconId: number,
+	auraTint: Color3,
+	pillColor: Color3,
+	position: UDim2,
+	onActivated: () -> ()
+): StickerHandle
+	local destroyed = false
+	local enabled = true
+	local stickerConnections: { RBXScriptConnection } = {}
+	local root = Instance.new("TextButton")
+	root.Name = name
+	root.BackgroundTransparency = 1
+	root.BorderSizePixel = 0
+	root.Position = position
+	root.Size = stickerSize
+	root.Text = ""
+	root.AutoButtonColor = false
+	root.AutoLocalize = false
+	root.ClipsDescendants = false
+	root.ZIndex = 51
+	root.Parent = rail
+
+	local scale = Instance.new("UIScale")
+	scale.Name = "StickerScale"
+	scale.Parent = root
+
+	H.mountAura(root, auraTint)
+
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "Icon"
+	icon.BackgroundTransparency = 1
+	icon.BorderSizePixel = 0
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromScale(0.5, 0.42)
+	icon.Size = UDim2.fromOffset(62, 62)
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Active = false
+	icon.ZIndex = 53
+	icon.Parent = root
+	HudIconUtil.applyIcon(icon, iconId)
+
+	local tag = Instance.new("TextLabel")
+	tag.Name = "Tag"
+	tag.BackgroundTransparency = 1
+	tag.BorderSizePixel = 0
+	tag.AnchorPoint = Vector2.new(0.5, 0)
+	tag.Position = UDim2.new(0.5, 0, 0, 0)
+	tag.Size = UDim2.fromOffset(88, 20)
+	tag.Font = UITheme.resolveFont("display")
+	tag.Text = ""
+	tag.TextColor3 = COLOR.textPrimary
+	tag.AutoLocalize = false
+	tag.Active = false
+	tag.ZIndex = 54
+	ResponsiveCanvas.fitText(tag, 20, 8)
+	UITheme.applyGradientText(tag, "Gold", 2)
+	tag.Parent = root
+
+	local pill = Instance.new("Frame")
+	pill.Name = "PricePill"
+	pill.AnchorPoint = Vector2.new(0.5, 1)
+	pill.Position = UDim2.new(0.5, 0, 1, 0)
+	pill.Size = UDim2.fromOffset(78, 22)
+	pill.BackgroundColor3 = pillColor
+	pill.BorderSizePixel = 0
+	pill.Active = false
+	pill.ZIndex = 54
+	UITheme.applyCorner(pill, 11)
+	UITheme.applyStroke(pill, COLOR.strokeColor, 2, 0)
+	pill.Parent = root
+
+	local price = Instance.new("TextLabel")
+	price.Name = "Price"
+	price.BackgroundTransparency = 1
+	price.BorderSizePixel = 0
+	price.Size = UDim2.fromScale(1, 1)
+	price.Font = UITheme.resolveFont("display")
+	price.Text = ""
+	price.TextColor3 = COLOR.strokeColor
+	price.AutoLocalize = false
+	price.Active = false
+	price.ZIndex = 55
+	ResponsiveCanvas.fitText(price, 20, 8)
+	price.Parent = pill
+
+	H.bindCardMotion(root, root, scale, stickerConnections)
+	table.insert(
+		stickerConnections,
+		root.Activated:Connect(function()
+			if destroyed or not enabled then
+				return
+			end
+			SoundManager.playCue("UiClick")
+			onActivated()
+		end)
+	)
+
+	return {
+		root = root,
+		tag = tag,
+		price = price,
+		setEnabled = function(_self: StickerHandle, isEnabled: boolean)
+			enabled = isEnabled
+			root.Active = isEnabled
+			root.AutoButtonColor = false
+			icon.ImageTransparency = if isEnabled then 0 else 0.35
+		end,
+		destroy = function(_self: StickerHandle)
+			if destroyed then
+				return
+			end
+			destroyed = true
+			for _, connection in stickerConnections do
+				connection:Disconnect()
+			end
+			table.clear(stickerConnections)
+			if root.Parent ~= nil then
+				root:Destroy()
+			end
+		end,
+	}
+end
+
+gearMenu = H.createSquareIconCard(
+	"GearMenu",
+	"BtnPrimary",
+	HudIconUtil.Ids.Equipment,
+	UDim2.fromOffset(COL1_X, ROW1_Y),
+	function()
+		H.openMenu("Gear")
+	end
+)
 craftMenu = PopButton.create({
 	name = "CraftMenu",
 	parent = rail,
@@ -3693,130 +4103,50 @@ craftMenu = PopButton.create({
 	maxTextSize = 26,
 	minTextSize = 8,
 	onActivated = function()
-		openMenu("Craft")
+		H.openMenu("Craft")
 	end,
 })
 -- Temporarily hide legacy Craft button until Equipment Enhancement revamp.
 craftMenu.root.Visible = false
-skillMenu = PopButton.create({
-	name = "SkillMenu",
-	parent = rail,
-	size = menuSize,
-	layoutOrder = 2,
-	variant = "Reward",
-	maxTextSize = 26,
-	minTextSize = 8,
-	onActivated = function()
-		openMenu("Skills")
-	end,
-})
-stepUpMenu = PopButton.create({
-	name = "StepUpExpMenu",
-	parent = rail,
-	size = menuSize,
-	layoutOrder = 3,
-	variant = "Action",
-	maxTextSize = 24,
-	minTextSize = 8,
-	onActivated = function()
-		SoundManager.playCue("UiClick")
+skillMenu = H.createSquareIconCard(
+	"SkillMenu",
+	"BtnReward",
+	HudIconUtil.Ids.Skills,
+	UDim2.fromOffset(COL2_X, ROW1_Y),
+	function()
+		H.openMenu("Skills")
+	end
+)
+stepUpMenu = H.createStickerPromo(
+	"StepUpExpMenu",
+	HudIconUtil.Ids.Mastery,
+	UITheme.color("#38BDF8"),
+	UITheme.color("#A3E635"),
+	UDim2.fromOffset(COL1_X, ROW2_Y),
+	function()
 		if monetizationActionRemote ~= nil then
 			monetizationActionRemote:FireServer("PromptStepUpPass")
 		end
-	end,
-})
-monthlyBoostMenu = PopButton.create({
-	name = "MonthlyBoostMenu",
-	parent = rail,
-	size = menuSize,
-	layoutOrder = 4,
-	variant = "Action",
-	maxTextSize = 20,
-	minTextSize = 8,
-	onActivated = function()
-		SoundManager.playCue("UiClick")
+	end
+)
+monthlyBoostMenu = H.createStickerPromo(
+	"MonthlyBoostMenu",
+	HudIconUtil.Ids.Gold,
+	UITheme.color("#FDE047"),
+	UITheme.color("#FDE047"),
+	UDim2.fromOffset(COL2_X, ROW2_Y),
+	function()
 		if monetizationActionRemote ~= nil then
 			monetizationActionRemote:FireServer("PromptMonthlyBoost")
 		end
-	end,
-})
-
-local function mountRailIcon(handle: PopButton.PopButtonHandle, iconId: number)
-	local host = handle.button.Parent
-	if host == nil then
-		return
 	end
-	local icon = Instance.new("ImageLabel")
-	icon.Name = "RailIcon"
-	icon.AnchorPoint = Vector2.new(0, 0.5)
-	icon.Position = UDim2.new(0, 10, 0.5, 0)
-	icon.Size = UDim2.fromOffset(44, 44)
-	icon.BackgroundTransparency = 1
-	icon.BorderSizePixel = 0
-	icon.ScaleType = Enum.ScaleType.Fit
-	icon.Active = false
-	icon.ZIndex = 5
-	icon.Parent = host
-	local applied = HudIconUtil.applyIcon(icon, iconId)
-	icon.Visible = applied
-	if not applied then
-		return
-	end
-	local padding = handle.button:FindFirstChildOfClass("UIPadding")
-	if padding ~= nil and padding:IsA("UIPadding") then
-		padding.PaddingLeft = UDim.new(0, 58)
-	end
-	handle.button.TextXAlignment = Enum.TextXAlignment.Left
-end
+)
+stepUpTitleLabel = stepUpMenu.tag
+stepUpPriceLabel = stepUpMenu.price
+monthlyBoostTitleLabel = monthlyBoostMenu.tag
+monthlyBoostPriceLabel = monthlyBoostMenu.price
 
-mountRailIcon(gearMenu, HudIconUtil.Ids.Equipment)
-mountRailIcon(craftMenu, HudIconUtil.Ids.Craft)
-mountRailIcon(skillMenu, HudIconUtil.Ids.Skills)
-mountRailIcon(stepUpMenu, HudIconUtil.Ids.Mastery)
-
--- Reference-style "X8 EXP" bold 2-line HUD card with Robux sub-line & active multiplier pill.
 do
-	local faceHost = stepUpMenu.button.Parent
-	if faceHost ~= nil then
-		local title = Instance.new("TextLabel")
-		title.Name = "StepUpTitle"
-		title.BackgroundTransparency = 1
-		title.BorderSizePixel = 0
-		title.Position = UDim2.new(0, 58, 0, 4)
-		title.Size = UDim2.new(1, -66, 0, 27)
-		title.Font = Enum.Font.GothamBlack
-		title.Text = ""
-		title.TextColor3 = COLOR.textPrimary
-		title.TextXAlignment = Enum.TextXAlignment.Left
-		title.TextYAlignment = Enum.TextYAlignment.Center
-		title.AutoLocalize = false
-		title.Active = false
-		title.ZIndex = 6
-		ResponsiveCanvas.fitText(title, 26, 12)
-		UITheme.applyStroke(title, COLOR.strokeColor, UIThemeTokens.STROKES.text, 0)
-		title.Parent = faceHost
-		stepUpTitleLabel = title
-
-		local price = Instance.new("TextLabel")
-		price.Name = "StepUpPrice"
-		price.BackgroundTransparency = 1
-		price.BorderSizePixel = 0
-		price.Position = UDim2.new(0, 58, 0, 30)
-		price.Size = UDim2.new(1, -66, 0, 20)
-		price.Font = Enum.Font.GothamBold
-		price.Text = ""
-		price.TextColor3 = UITheme.color(UIThemeTokens.COLORS.AccentGold)
-		price.TextXAlignment = Enum.TextXAlignment.Left
-		price.TextYAlignment = Enum.TextYAlignment.Center
-		price.AutoLocalize = false
-		price.Active = false
-		price.ZIndex = 6
-		ResponsiveCanvas.fitText(price, 18, 10)
-		UITheme.applyStroke(price, COLOR.strokeColor, 2, 0)
-		price.Parent = faceHost
-		stepUpPriceLabel = price
-	end
-
 	local badge = Instance.new("Frame")
 	badge.Name = "ActiveExpBadge"
 	badge.AnchorPoint = Vector2.new(1, 0)
@@ -3826,7 +4156,7 @@ do
 	badge.BorderSizePixel = 0
 	badge.Visible = false
 	badge.Active = false
-	badge.ZIndex = 9
+	badge.ZIndex = 56
 	UITheme.applyCorner(badge, 9)
 	UITheme.applyStroke(badge, COLOR.strokeColor, 2, 0)
 	badge.Parent = stepUpMenu.root
@@ -3843,7 +4173,7 @@ do
 	badgeLabel.TextYAlignment = Enum.TextYAlignment.Center
 	badgeLabel.AutoLocalize = false
 	badgeLabel.Active = false
-	badgeLabel.ZIndex = 10
+	badgeLabel.ZIndex = 57
 	ResponsiveCanvas.fitText(badgeLabel, 15, 9)
 	UITheme.applyStroke(badgeLabel, COLOR.strokeColor, 1.8, 0)
 	badgeLabel.Parent = badge
@@ -3855,13 +4185,13 @@ end
 do
 	local badge = Instance.new("Frame")
 	badge.Name = "SkillPointBadge"
-	badge.AnchorPoint = Vector2.new(1, 0)
-	badge.Position = UDim2.new(1, 2, 0, -2)
-	badge.Size = UDim2.fromOffset(14, 14)
+	badge.AnchorPoint = Vector2.new(0.7, 0.3)
+	badge.Position = UDim2.fromScale(0.98, 0.02)
+	badge.Size = UDim2.fromOffset(16, 16)
 	badge.BackgroundColor3 = COLOR.accentCrimson
 	badge.BorderSizePixel = 0
 	badge.Visible = false
-	badge.ZIndex = 8
+	badge.ZIndex = 58
 	badge.Parent = skillMenu.root
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(1, 0)
@@ -3883,7 +4213,7 @@ gearTab = PopButton.create({
 	maxTextSize = 26,
 	minTextSize = 8,
 	onActivated = function()
-		selectTab("Gear")
+		H.selectTab("Gear")
 	end,
 })
 craftTab = PopButton.create({
@@ -3895,7 +4225,7 @@ craftTab = PopButton.create({
 	maxTextSize = 26,
 	minTextSize = 8,
 	onActivated = function()
-		selectTab("Craft")
+		H.selectTab("Craft")
 	end,
 })
 craftTab.root.Visible = false
@@ -3908,9 +4238,26 @@ skillTab = PopButton.create({
 	maxTextSize = 26,
 	minTextSize = 8,
 	onActivated = function()
-		selectTab("Skills")
+		H.selectTab("Skills")
 	end,
 })
+
+function H.wrapTab(handle: PopButton.PopButtonHandle, order: number): Frame
+	local holder = Instance.new("Frame")
+	holder.Name = handle.root.Name .. "Holder"
+	holder.BackgroundTransparency = 1
+	holder.BorderSizePixel = 0
+	holder.Size = UDim2.fromOffset(176, 54)
+	holder.LayoutOrder = order
+	holder.Parent = tabHost
+	handle.root.Parent = holder
+	handle.root.Position = UDim2.fromOffset(0, 0)
+	return holder
+end
+
+gearTabHolder = H.wrapTab(gearTab, 1)
+skillTabHolder = H.wrapTab(skillTab, 3)
+H.styleEquipmentTabs()
 
 local closeButton = PopButton.create({
 	name = "Close",
@@ -3926,11 +4273,11 @@ local closeButton = PopButton.create({
 		modal:close()
 	end,
 })
-if mountButtonIcon(closeButton, HudIconUtil.Ids.UiCloseX, 30) == nil then
+if H.mountButtonIcon(closeButton, HudIconUtil.Ids.UiCloseX, 30) == nil then
 	closeButton:setText("X")
 end
 
-local function cleanup()
+function H.cleanup()
 	if cleaned then
 		return
 	end
@@ -3950,7 +4297,7 @@ local function cleanup()
 	if stopMode ~= nil then
 		stopMode()
 	end
-	clearDynamic()
+	H.clearDynamic()
 	local tree = skillTreeView
 	if tree ~= nil then
 		tree:destroy()
@@ -3970,26 +4317,54 @@ local function cleanup()
 	gearTab:destroy()
 	craftTab:destroy()
 	skillTab:destroy()
+	local chrome = modalChrome
+	modalChrome = nil
+	if chrome ~= nil then
+		chrome:destroy()
+	end
 	modal:destroy()
 	canvas.destroy()
 end
 
 table.insert(
 	connections,
+	RunService.Heartbeat:Connect(function(dt: number)
+		if cleaned then
+			return
+		end
+		if player:GetAttribute(FULL_SAFE_ATTR) == true then
+			return
+		end
+		if ClientSettingsStore.get().reducedVfx then
+			return
+		end
+		if type(dt) ~= "number" or dt ~= dt or dt <= 0 or dt >= math.huge then
+			return
+		end
+		auraAngle = (auraAngle + 25 * dt) % 360
+		for _, node in auraNodes do
+			if node.Parent ~= nil then
+				node.Rotation = auraAngle
+			end
+		end
+	end)
+)
+table.insert(
+	connections,
 	player:GetAttributeChangedSignal("ExpPassTier"):Connect(function()
-		refreshMonetizationButtons()
+		H.refreshMonetizationButtons()
 	end)
 )
 table.insert(
 	connections,
 	player:GetAttributeChangedSignal("MonthlyBoostExpiresAt"):Connect(function()
-		refreshMonetizationButtons()
+		H.refreshMonetizationButtons()
 	end)
 )
 table.insert(
 	connections,
 	player:GetAttributeChangedSignal("TotalExpMultiplier"):Connect(function()
-		refreshMonetizationButtons()
+		H.refreshMonetizationButtons()
 	end)
 )
 table.insert(
@@ -3999,19 +4374,19 @@ table.insert(
 		if type(attrCleared) == "number" and attrCleared == attrCleared and attrCleared >= 0 then
 			latest.highestClearedFloor = math.floor(attrCleared)
 		end
-		queueRefresh()
+		H.queueRefresh()
 	end)
 )
 if monetizationStateRemote ~= nil then
 	table.insert(
 		connections,
 		monetizationStateRemote.OnClientEvent:Connect(function()
-			refreshMonetizationButtons()
+			H.refreshMonetizationButtons()
 		end)
 	)
 end
 
-local function sameExceptGold(previous: Snapshot, nextSnapshot: Snapshot): boolean
+function H.sameExceptGold(previous: Snapshot, nextSnapshot: Snapshot): boolean
 	if previous.hunterLevel ~= nextSnapshot.hunterLevel or previous.skillPoints ~= nextSnapshot.skillPoints then
 		return false
 	end
@@ -4168,15 +4543,93 @@ local function sameExceptGold(previous: Snapshot, nextSnapshot: Snapshot): boole
 	return true
 end
 
-track(stateRemote.OnClientEvent:Connect(function(payload: unknown)
+local knownEquipUids: { [string]: boolean }? = nil
+
+function H.collectEquipUids(snapshot: Snapshot): { [string]: boolean }
+	local set: { [string]: boolean } = {}
+	for _, weapon in snapshot.weapons do
+		if weapon.uid ~= "" then
+			set[weapon.uid] = true
+		end
+	end
+	for _, armor in snapshot.armors do
+		if armor.uid ~= "" then
+			set[armor.uid] = true
+		end
+	end
+	for _, accessory in snapshot.accessories do
+		if accessory.uid ~= "" then
+			set[accessory.uid] = true
+		end
+	end
+	return set
+end
+
+function H.pushEquipmentLootToasts(snapshot: Snapshot)
+	local nextUids = H.collectEquipUids(snapshot)
+	local previous = knownEquipUids
+	if previous == nil then
+		knownEquipUids = nextUids
+		return
+	end
+	local burst: { { gradeId: number, title: string, subtitle: string, iconId: number } } = {}
+	local function consider(uid: string, title: string, gradeId: number, itemLevel: number?, iconId: number)
+		if uid == "" or previous[uid] == true or title == "" then
+			return
+		end
+		local level = if type(itemLevel) == "number" and itemLevel == itemLevel
+			then math.max(1, math.floor(itemLevel))
+			else 1
+		table.insert(burst, {
+			gradeId = gradeId,
+			title = title,
+			subtitle = H.tr(LocalizationKeys.Equip_Req_Level, { level = level }),
+			iconId = iconId,
+		})
+	end
+	for _, weapon in snapshot.weapons do
+		consider(weapon.uid, H.weaponTitle(weapon.templateId), weapon.gradeId, weapon.itemLevel, weapon.templateId)
+	end
+	for _, armor in snapshot.armors do
+		consider(armor.uid, H.armorTitle(armor.templateId), armor.gradeId, armor.itemLevel, armor.templateId)
+	end
+	for _, accessory in snapshot.accessories do
+		consider(
+			accessory.uid,
+			H.accessoryTitle(accessory.templateId),
+			accessory.gradeId,
+			accessory.itemLevel,
+			accessory.templateId
+		)
+	end
+	table.sort(burst, function(a, b)
+		return a.gradeId > b.gradeId
+	end)
+	local cap = math.min(3, #burst)
+	for index = 1, cap do
+		local entry = burst[index]
+		LootToastStack.pushShared({
+			kind = "Equipment",
+			title = entry.title,
+			subtitle = entry.subtitle,
+			gradeId = entry.gradeId,
+			iconKind = "Equip",
+			iconId = entry.iconId,
+		})
+	end
+	knownEquipUids = nextUids
+end
+
+H.track(stateRemote.OnClientEvent:Connect(function(payload: unknown)
 	local view = readSync(payload)
 	if view == nil then
 		return
 	end
 	local nextSnapshot = view.snapshot
-	local goldOnly = sameExceptGold(latest, nextSnapshot)
+	local goldOnly = H.sameExceptGold(latest, nextSnapshot)
 	latest = nextSnapshot
-	presentToast(view)
+	H.pushEquipmentLootToasts(nextSnapshot)
+	H.presentToast(view)
 	if goldOnly then
 		local gold = nextSnapshot.gold
 		if gold == gold and gold > -math.huge and gold < math.huge then
@@ -4184,49 +4637,49 @@ track(stateRemote.OnClientEvent:Connect(function(payload: unknown)
 		end
 		return
 	end
-	render()
+	H.render()
 end))
 stopLocale = Localization.onChanged(function()
-	render()
+	H.render()
 end)
-track(script.Destroying:Connect(cleanup))
-track(canvas.onResized(function()
-	applyShellLayout()
+H.track(script.Destroying:Connect(H.cleanup))
+H.track(canvas.onResized(function()
+	H.applyShellLayout()
 	local tree = skillTreeView
 	if tree ~= nil then
-		tree:setLayoutMode(isCompactSkillLayout())
+		tree:setLayoutMode(H.isCompactSkillLayout())
 	end
 	if modalOpen and not cleaned then
-		render()
+		H.render()
 	end
 end))
 stopInputMode = InputMode.onChanged(function()
-	applyShellLayout()
+	H.applyShellLayout()
 	local tree = skillTreeView
 	if tree ~= nil then
-		tree:setLayoutMode(isCompactSkillLayout())
+		tree:setLayoutMode(H.isCompactSkillLayout())
 	end
 	if modalOpen and not cleaned then
-		render()
+		H.render()
 	end
 end)
-track(player:GetAttributeChangedSignal("ActiveFloor"):Connect(function()
+H.track(player:GetAttributeChangedSignal("ActiveFloor"):Connect(function()
 	local tree = skillTreeView
 	if cleaned then
 		return
 	end
 	if tree ~= nil then
-		tree:sync(latest, inDungeonNow(), false)
+		tree:sync(latest, H.inDungeonNow(), false)
 	end
-	refreshQuickEquipToast(latest)
+	H.refreshQuickEquipToast(latest)
 end))
-track(player:GetAttributeChangedSignal("InBossZone"):Connect(function()
+H.track(player:GetAttributeChangedSignal("InBossZone"):Connect(function()
 	if cleaned then
 		return
 	end
-	refreshQuickEquipToast(latest)
+	H.refreshQuickEquipToast(latest)
 end))
-track(UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+H.track(UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 	if processed or not modalOpen then
 		return
 	end
@@ -4234,21 +4687,21 @@ track(UserInputService.InputBegan:Connect(function(input: InputObject, processed
 		modal:close()
 	end
 end))
-track(backdrop.InputBegan:Connect(function(input: InputObject)
+H.track(backdrop.InputBegan:Connect(function(input: InputObject)
 	local pointer = input.UserInputType == Enum.UserInputType.MouseButton1
 		or input.UserInputType == Enum.UserInputType.Touch
-	if pointer and not pointInside(shellWindow, input.Position.X, input.Position.Y) then
+	if pointer and not H.pointInside(shellWindow, input.Position.X, input.Position.Y) then
 		modal:close()
 	end
 end))
-track(player:GetAttributeChangedSignal(FULL_SAFE_ATTR):Connect(syncRail))
-track(player:GetAttributeChangedSignal(FULL_SAFE_OWNER_ATTR):Connect(hideForOtherOwner))
-track(player.CharacterAdded:Connect(function()
+H.track(player:GetAttributeChangedSignal(FULL_SAFE_ATTR):Connect(H.syncRail))
+H.track(player:GetAttributeChangedSignal(FULL_SAFE_OWNER_ATTR):Connect(H.hideForOtherOwner))
+H.track(player.CharacterAdded:Connect(function()
 	if player:GetAttribute(FULL_SAFE_OWNER_ATTR) ~= FULL_SAFE_OWNER then
 		if modalOpen then
 			modalOpen = false
 			backdrop.Visible = false
-			syncRail()
+			H.syncRail()
 		end
 		return
 	end
@@ -4261,7 +4714,7 @@ track(player.CharacterAdded:Connect(function()
 end))
 local idleRemote = if remotes ~= nil then remotes:FindFirstChild(RemoteNames.IdleStateSync) else nil
 if idleRemote ~= nil and idleRemote:IsA("RemoteEvent") then
-	track(idleRemote.OnClientEvent:Connect(function(payload: unknown)
+	H.track(idleRemote.OnClientEvent:Connect(function(payload: unknown)
 		if type(payload) ~= "table" then
 			return
 		end
@@ -4281,7 +4734,7 @@ if idleRemote ~= nil and idleRemote:IsA("RemoteEvent") then
 			activeWeaponType = weaponType
 		end
 		local label = ui.weaponMasteryLabel
-		local masteryText = masteryTextForEquipped(latest)
+		local masteryText = H.masteryTextForEquipped(latest)
 		if label ~= nil and label.Parent ~= nil and masteryText ~= nil then
 			label.Text = masteryText
 		end
@@ -4298,6 +4751,6 @@ if player:GetAttribute(FULL_SAFE_OWNER_ATTR) == nil or player:GetAttribute(FULL_
 	player:SetAttribute(FULL_SAFE_OWNER_ATTR, nil)
 	player:SetAttribute(FULL_SAFE_ATTR, false)
 end
-applyShellLayout()
-render()
+H.applyShellLayout()
+H.render()
 actionRemote:FireServer("RequestSync")

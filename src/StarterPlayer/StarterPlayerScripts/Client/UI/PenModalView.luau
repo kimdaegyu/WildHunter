@@ -329,6 +329,7 @@ type CardHandle = {
 local function makeCard(parent: Instance, name: string, withGrid: boolean): CardHandle
 	local root = UITheme.createPanel("Card", name, parent)
 	root.ZIndex = 2
+	UITheme.applyTopHighlightRim(root)
 	local title =
 		makeLabel(root, "Title", UDim2.fromOffset(14, 0), UDim2.new(1, -430, 0, 54), 22, Enum.TextXAlignment.Left)
 	title.Font = Enum.Font.GothamBlack
@@ -1002,6 +1003,7 @@ local function buildBeastPage(
 	local inspector = UITheme.createPanel("Card", "BeastInspector", ui.right)
 	inspector.Size = UDim2.fromScale(1, 1)
 	inspector.ZIndex = 2
+	UITheme.applyTopHighlightRim(inspector)
 	ui.portrait = GradeCard.createSlot({
 		name = "Portrait",
 		parent = inspector,
@@ -1330,6 +1332,7 @@ local function buildCagePage(
 	local inspector = UITheme.createPanel("Card", "CageInspector", ui.right)
 	inspector.Size = UDim2.fromScale(1, 1)
 	inspector.ZIndex = 2
+	UITheme.applyTopHighlightRim(inspector)
 	ui.portrait = GradeCard.createSlot({
 		name = "Portrait",
 		parent = inspector,
@@ -1715,10 +1718,15 @@ function PenModalView.create(parent: Instance, callbacks: PenModalCallbacks): Pe
 	window.Position = UDim2.new(0.5, 0, 0, 84)
 	window.Size = UDim2.fromOffset(1200, 800)
 	window.Active = true
-	window.ClipsDescendants = true
+	window.ClipsDescendants = false
 	window.ZIndex = 21
 
 	local header = buildHeader(window, callbacks, buttons)
+	local headerFrame = window:FindFirstChild("Header")
+	local modalChrome: UITheme.ModalOverlayHandle? = nil
+	if headerFrame ~= nil and headerFrame:IsA("GuiObject") then
+		modalChrome = UITheme.attachModalChrome(window, headerFrame, "Beasts", HudIconUtil.Ids.Beasts)
+	end
 	local body = Instance.new("Frame")
 	body.Name = "Body"
 	body.BackgroundTransparency = 1
@@ -1806,6 +1814,11 @@ function PenModalView.create(parent: Instance, callbacks: PenModalCallbacks): Pe
 		header.cagesTab:setText(model.header.cagesText)
 		header.beastsTab:setVariant(if onBeasts then "Primary" else "Neutral")
 		header.cagesTab:setVariant(if onBeasts then "Neutral" else "Action")
+		local chrome = modalChrome
+		if chrome ~= nil then
+			chrome:setTheme(if onBeasts then "Beasts" else "Cages")
+			chrome:setIcon(if onBeasts then HudIconUtil.Ids.Beasts else HudIconUtil.Ids.UiCageTab)
+		end
 		local badge = model.header.cageBadge
 		header.cageBadge.Visible = badge ~= nil and badge ~= ""
 		header.cageBadgeText.Text = if badge ~= nil then badge else ""
@@ -2090,6 +2103,11 @@ function PenModalView.create(parent: Instance, callbacks: PenModalCallbacks): Pe
 				button:destroy()
 			end
 			table.clear(buttons)
+			local chrome = modalChrome
+			modalChrome = nil
+			if chrome ~= nil then
+				chrome:destroy()
+			end
 			if backdrop.Parent ~= nil then
 				backdrop:Destroy()
 			end

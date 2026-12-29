@@ -27,6 +27,7 @@ local SettingsRules = require(ReplicatedStorage.Shared.Rules.SettingsRules)
 local UITheme = require(script.Parent.UI.UITheme)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local GradeCard = require(script.Parent.UI.Components.GradeCard)
+local LootToastStack = require(script.Parent.UI.Components.LootToastStack)
 local ModalShell = require(script.Parent.UI.Components.ModalShell)
 local PopButton = require(script.Parent.UI.Components.PopButton)
 local SoundManager = require(script.Parent.Systems.SoundManager)
@@ -47,6 +48,7 @@ type StoredCage = {
 	eggId: number,
 	acquiredAt: number,
 	locked: boolean?,
+	rolledGradeId: number?,
 }
 
 type IdleSnapshot = {
@@ -96,6 +98,8 @@ end
 local cageNameKeys: { [number]: string } = {}
 local eggGradeById: { [number]: number } = {}
 local gradeNameKeys: { [number]: string } = {}
+local monsterNameKeys: { [number]: string } = {}
+local monsterGoldPerSec: { [number]: number } = {}
 for _, row in TableData.rows("EggDataSheet") do
 	local id = tonumber(row.Id)
 	if id ~= nil and row.NameKey ~= nil and row.NameKey ~= "" then
@@ -110,6 +114,16 @@ for _, row in TableData.rows("GradeDataSheet") do
 	local id = tonumber(row.Id)
 	if id ~= nil and row.NameKey ~= nil and row.NameKey ~= "" then
 		gradeNameKeys[id] = row.NameKey
+	end
+end
+for _, row in TableData.rows("MonsterDataSheet") do
+	local id = tonumber(row.Id)
+	if id ~= nil and row.NameKey ~= nil and row.NameKey ~= "" then
+		monsterNameKeys[id] = row.NameKey
+	end
+	local rate = tonumber(row.PenGoldPerSec)
+	if id ~= nil and rate ~= nil then
+		monsterGoldPerSec[id] = rate
 	end
 end
 
@@ -572,6 +586,8 @@ local actionHandles: { PopButton.PopButtonHandle } = {
 
 local snapshot: IdleSnapshot? = nil
 local prevIdleAudio: AudioZoneRules.IdleAudioSnapshot? = nil
+local syncLootToasts: (IdleSnapshot) -> () = function(_current: IdleSnapshot) end
+local lootToastStack: LootToastStack.LootToastStackHandle? = nil
 local wasCarryingCage = false
 local cleaned = false
 
@@ -1387,6 +1403,7 @@ local function acceptSnapshot(value: unknown)
 	wasCarryingCage = isCarryingCage
 	-- Offline gold is now collected via touching the Gym Offline Gold Dumbbell Pile (no popup modal).
 	showCageFeedback(current)
+	syncLootToasts(current)
 	render()
 end
 
@@ -1555,6 +1572,11 @@ local function cleanup()
 	destroyCarryGuide()
 	carrySlot:destroy()
 	offlineModal:destroy()
+	local stack = lootToastStack
+	lootToastStack = nil
+	if stack ~= nil then
+		stack:destroy()
+	end
 	canvas.destroy()
 end
 
@@ -1638,6 +1660,151 @@ stopInputMode = InputMode.onChanged(function(mode: InputMode.Mode)
 	placeBottomLeftStats(mode == "Touch")
 end)
 placeBottomLeftStats(InputMode.get() == "Touch")
+
+lootToastStack = LootToastStack.create(root)
+local knownCageUids: { [string]: boolean }? = nil
+local knownBeastUids: { [string]: boolean }? = nil
+
+local function readUid(value: any): string?
+	if type(value) == "table" and type(value.uid) == "string" and value.uid ~= "" then
+		return value.uid
+	end
+	return nil
+end
+
+local function collectCageUids(current: IdleSnapshot): { [string]: boolean }
+	local set: { [string]: boolean } = {}
+	if type(current.cageInventory) == "table" then
+		for _, cage in current.cageInventory do
+			local uid = readUid(cage)
+			if uid ~= nil then
+				set[uid] = true
+			end
+		end
+	end
+	return set
+end
+
+local function collectBeastUids(current: IdleSnapshot): { [string]: boolean }
+	local set: { [string]: boolean } = {}
+	local function addList(list: { any }?)
+		if type(list) ~= "table" then
+			return
+		end
+		for _, beast in list do
+			local uid = readUid(beast)
+			if uid ~= nil then
+				set[uid] = true
+			end
+		end
+	end
+	addList(current.inventoryMonsters)
+	addList(current.deployedMonsters)
+	return set
+end
+
+local function gradeName(gradeId: number): string
+	local key = gradeNameKeys[gradeId]
+	if key == nil then
+		return ""
+	end
+	return Localization.getText(key)
+end
+
+local function pushLootBurst(entries: { { gradeId: number, push: () -> () } })
+	table.sort(entries, function(a, b)
+		return a.gradeId > b.gradeId
+	end)
+	local cap = math.min(3, #entries)
+	for index = 1, cap do
+		entries[index].push()
+	end
+end
+
+syncLootToasts = function(current: IdleSnapshot)
+	local nextCages = collectCageUids(current)
+	local nextBeasts = collectBeastUids(current)
+	local prevCages = knownCageUids
+	local prevBeasts = knownBeastUids
+	if prevCages == nil or prevBeasts == nil then
+		knownCageUids = nextCages
+		knownBeastUids = nextBeasts
+		return
+	end
+	local burst: { { gradeId: number, push: () -> () } } = {}
+	if type(current.cageInventory) == "table" then
+		for _, cage in current.cageInventory do
+			local uid = readUid(cage)
+			if uid ~= nil and prevCages[uid] ~= true then
+				local eggId = finite(cage.eggId, 0)
+				local rolled = if type(cage.rolledGradeId) == "number" then cage.rolledGradeId else nil
+				local gradeId = CageCarryRules.resolveCageVisualGrade(rolled, eggGradeById[eggId])
+				local title = cageName(eggId)
+				local subtitle = gradeName(gradeId)
+				table.insert(burst, {
+					gradeId = gradeId,
+					push = function()
+						local stack = lootToastStack
+						if stack ~= nil then
+							stack:push({
+								kind = "Cage",
+								title = title,
+								subtitle = subtitle,
+								gradeId = gradeId,
+								iconKind = "Hud",
+								iconId = HudIconUtil.CageIconByGrade[gradeId] or HudIconUtil.Ids.UiCageTab,
+							})
+						end
+					end,
+				})
+			end
+		end
+	end
+	local function considerBeasts(list: { any }?)
+		if type(list) ~= "table" then
+			return
+		end
+		for _, beast in list do
+			local uid = readUid(beast)
+			if uid ~= nil and prevBeasts[uid] ~= true then
+				local monsterId = finite(beast.monsterId, 0)
+				local gradeId = finite(beast.gradeId, 1)
+				local nameKey = monsterNameKeys[monsterId]
+				local title = if nameKey ~= nil then Localization.getText(nameKey) else ""
+				if title ~= "" then
+					local rate = monsterGoldPerSec[monsterId]
+					local subtitle = gradeName(gradeId)
+					if rate ~= nil then
+						subtitle = Localization.getText(LocalizationKeys.Hud_GoldPerSec, nil, {
+							amount = BigNumberRules.format(rate),
+						})
+					end
+					table.insert(burst, {
+						gradeId = gradeId,
+						push = function()
+							local stack = lootToastStack
+							if stack ~= nil then
+								stack:push({
+									kind = "Beast",
+									title = title,
+									subtitle = subtitle,
+									gradeId = gradeId,
+									iconKind = "Monster",
+									iconId = monsterId,
+								})
+							end
+						end,
+					})
+				end
+			end
+		end
+	end
+	considerBeasts(current.inventoryMonsters)
+	considerBeasts(current.deployedMonsters)
+	pushLootBurst(burst)
+	knownCageUids = nextCages
+	knownBeastUids = nextBeasts
+end
 
 track(RunService.RenderStepped:Connect(function(dt: number)
 	if dt ~= dt or dt < 0 then
