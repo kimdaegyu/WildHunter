@@ -444,6 +444,8 @@ end
 
 local friendRow, friendIcon, friendReadout = makeStatRow("FriendBonusRow", 1, friendSky, 32)
 friendRow.Visible = false
+friendReadout.Font = UITheme.resolveFont("display")
+UITheme.applyGradientText(friendReadout, "Friend", 3)
 addDot(friendIcon, "HeadA", UDim2.fromScale(0.34, 0.32), UDim2.fromOffset(14, 14), friendGreen)
 addDot(friendIcon, "BodyA", UDim2.fromScale(0.32, 0.72), UDim2.fromOffset(18, 16), friendGreen)
 addDot(friendIcon, "HeadB", UDim2.fromScale(0.68, 0.30), UDim2.fromOffset(14, 14), friendSky)
@@ -464,6 +466,9 @@ expRateLabel.Position = UDim2.new(0, STAT_ICON + 8, 1, -18)
 expRateLabel.Visible = false
 expRateLabel.AutoLocalize = false
 expReadout.AutoLocalize = false
+expReadout.RichText = true
+expReadout.Font = UITheme.resolveFont("display")
+UITheme.applyGradientText(expReadout, "Exp", 3.5)
 expRow.Visible = true
 
 local function mountStatHudIcon(host: Frame, iconId: number)
@@ -495,6 +500,9 @@ mountStatHudIcon(expIcon, HudIconUtil.Ids.Mastery)
 
 local goldRow, goldIconHost, goldAmount = makeStatRow("GoldRow", 3, rewardGold, 38)
 goldRow.Visible = true
+goldAmount.AutoLocalize = false
+goldAmount.Font = UITheme.resolveFont("display")
+UITheme.applyGradientText(goldAmount, "Gold", 3.5)
 
 local goldIcon = Instance.new("ImageLabel")
 goldIcon.Name = "GoldIcon"

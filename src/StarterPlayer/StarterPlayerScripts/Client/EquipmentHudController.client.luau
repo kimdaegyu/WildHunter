@@ -23,6 +23,7 @@ local MonetizationRules = require(ReplicatedStorage.Shared.Rules.MonetizationRul
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
 local SkillTreeUiRules = require(ReplicatedStorage.Shared.Rules.SkillTreeUiRules)
 local UITheme = require(script.Parent.UI.UITheme)
+local UiMotion = require(script.Parent.UI.UiMotion)
 local SkillTreeView = require(script.Parent.UI.SkillTreeView)
 local GradeCard = require(script.Parent.UI.Components.GradeCard)
 local PopButton = require(script.Parent.UI.Components.PopButton)
@@ -1608,13 +1609,27 @@ local function setModalOpen(open: boolean)
 		skillOpenSeq += 1
 	end
 	modalOpen = open
-	backdrop.Visible = open
 	if open then
+		backdrop.Visible = true
 		player:SetAttribute(FULL_SAFE_OWNER_ATTR, FULL_SAFE_OWNER)
 		player:SetAttribute(FULL_SAFE_ATTR, true)
-	elseif player:GetAttribute(FULL_SAFE_OWNER_ATTR) == FULL_SAFE_OWNER then
-		player:SetAttribute(FULL_SAFE_OWNER_ATTR, nil)
-		player:SetAttribute(FULL_SAFE_ATTR, false)
+		UiMotion.setBlurOwner("EquipmentModal", true)
+		UiMotion.playModalOpen(shellWindow)
+	else
+		UiMotion.setBlurOwner("EquipmentModal", false)
+		if backdrop.Visible then
+			UiMotion.playModalClose(shellWindow, nil, function()
+				if not modalOpen then
+					backdrop.Visible = false
+				end
+			end)
+		else
+			backdrop.Visible = false
+		end
+		if player:GetAttribute(FULL_SAFE_OWNER_ATTR) == FULL_SAFE_OWNER then
+			player:SetAttribute(FULL_SAFE_OWNER_ATTR, nil)
+			player:SetAttribute(FULL_SAFE_ATTR, false)
+		end
 	end
 	syncRail()
 end
@@ -1625,6 +1640,7 @@ local function hideForOtherOwner()
 		skillOpenSeq += 1
 		if modalOpen then
 			modalOpen = false
+			UiMotion.setBlurOwner("EquipmentModal", false)
 			backdrop.Visible = false
 			syncRail()
 		end
@@ -1727,6 +1743,7 @@ local modal = {
 	end,
 	destroy = function(_self: any)
 		setModalOpen(false)
+		UiMotion.setBlurOwner("EquipmentModal", false)
 		if backdrop.Parent ~= nil then
 			backdrop:Destroy()
 		end

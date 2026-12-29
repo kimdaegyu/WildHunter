@@ -9,6 +9,7 @@ local HudIconUtil = require(ReplicatedStorage.Core.HudIconUtil)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local UITheme = require(script.Parent.Parent.UITheme)
+local UiMotion = require(script.Parent.Parent.UiMotion)
 
 local GradeCard = {}
 
@@ -69,7 +70,8 @@ local STAT_HEIGHT = 24
 local OCCUPIED_ICON_SCALE = 0.74
 local EMPTY_ICON_SCALE = 0.6
 local EMPTY_ICON_TRANSPARENCY = 0.25
-local HOVER_TRANSPARENCY = 0.88
+local HOVER_TRANSPARENCY = 0.72
+local TILE_HOVER_SCALE = 1.08
 local BADGE_SCALE = 0.3
 
 local function newBadgeBase(parent: GuiObject, name: string, anchorX: number): Frame
@@ -90,6 +92,7 @@ end
 function GradeCard.createSlot(options: SlotTileOptions): SlotTileHandle
 	local destroyed = false
 	local connections: { RBXScriptConnection } = {}
+	local hoverTween: Tween? = nil
 	local occupied = options.gradeId ~= nil and options.gradeId >= 1
 
 	local root = Instance.new("ImageButton")
@@ -137,6 +140,11 @@ function GradeCard.createSlot(options: SlotTileOptions): SlotTileHandle
 		icon.ImageTransparency = EMPTY_ICON_TRANSPARENCY
 	end
 	icon.Parent = root
+
+	local tileScale = Instance.new("UIScale")
+	tileScale.Name = "TileScale"
+	tileScale.Scale = 1
+	tileScale.Parent = icon
 
 	if not occupied and options.slotLabel ~= nil and options.slotLabel ~= "" then
 		local caption = Instance.new("TextLabel")
@@ -221,24 +229,47 @@ function GradeCard.createSlot(options: SlotTileOptions): SlotTileHandle
 		end
 	end
 
+	local function cancelHoverTween()
+		local tween = hoverTween
+		hoverTween = nil
+		if tween ~= nil then
+			tween:Cancel()
+		end
+	end
+
+	local function tweenTile(goal: number)
+		if destroyed then
+			return
+		end
+		cancelHoverTween()
+		hoverTween = UiMotion.tweenScale(tileScale, goal, UIThemeTokens.MOTION.hoverSec, Enum.EasingStyle.Back)
+	end
+
+	table.insert(
+		connections,
+		root.MouseEnter:Connect(function()
+			if destroyed then
+				return
+			end
+			hover.BackgroundTransparency = HOVER_TRANSPARENCY
+			root.ImageColor3 = Color3.new(1, 1, 1)
+			tweenTile(TILE_HOVER_SCALE)
+			UiMotion.tryPlayHoverSfx()
+		end)
+	)
+	table.insert(
+		connections,
+		root.MouseLeave:Connect(function()
+			if destroyed then
+				return
+			end
+			hover.BackgroundTransparency = 1
+			tweenTile(1)
+		end)
+	)
+
 	if options.onActivated ~= nil then
 		local activated = options.onActivated
-		table.insert(
-			connections,
-			root.MouseEnter:Connect(function()
-				if not destroyed then
-					hover.BackgroundTransparency = HOVER_TRANSPARENCY
-				end
-			end)
-		)
-		table.insert(
-			connections,
-			root.MouseLeave:Connect(function()
-				if not destroyed then
-					hover.BackgroundTransparency = 1
-				end
-			end)
-		)
 		table.insert(
 			connections,
 			root.Activated:Connect(function()
@@ -262,6 +293,7 @@ function GradeCard.createSlot(options: SlotTileOptions): SlotTileHandle
 				return
 			end
 			destroyed = true
+			cancelHoverTween()
 			for _, connection in connections do
 				connection:Disconnect()
 			end

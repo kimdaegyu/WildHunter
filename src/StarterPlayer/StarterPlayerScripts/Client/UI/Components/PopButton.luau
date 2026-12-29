@@ -6,7 +6,11 @@ local TweenService = game:GetService("TweenService")
 
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
+local UiMotionRules = require(ReplicatedStorage.Shared.Rules.UiMotionRules)
 local UITheme = require(script.Parent.Parent.UITheme)
+local UiMotion = require(script.Parent.Parent.UiMotion)
+local ClientSettingsStore = require(script.Parent.Parent.Parent.Systems.ClientSettingsStore)
+local SoundManager = require(script.Parent.Parent.Parent.Systems.SoundManager)
 
 local PopButton = {}
 
@@ -23,6 +27,9 @@ export type PopButtonOptions = {
 	minTextSize: number?,
 	cornerRadius: number?,
 	onActivated: (() -> ())?,
+	sheen: boolean?,
+	silentSfx: boolean?,
+	fontRole: ("display" | "headline" | "body")?,
 }
 
 export type PopButtonHandle = {
@@ -37,14 +44,13 @@ export type PopButtonHandle = {
 }
 
 local LIP_OFFSET = 5
-local PRESS_OFFSET = 2
+local PRESS_OFFSET = 3
 local HOVER_OFFSET = -1
 local SKIN_TEXT_PADDING_BOTTOM = 10
 local LEGACY_TEXT_PADDING_BOTTOM = 4
 local DISABLED_SKIN_COLOR = Color3.fromRGB(150, 150, 160)
 local DIMMED_SKIN_COLOR = Color3.fromRGB(165, 170, 180)
-local PRESS_SECONDS = 0.07
-local HOVER_SECONDS = 0.08
+local BUTTON_STROKE = 2.5
 
 local function finiteRadius(value: number?, fallback: number): number
 	if value == nil or value ~= value or value < 0 or value >= math.huge then
@@ -67,6 +73,8 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 	if minTextSize > maxTextSize then
 		minTextSize = maxTextSize
 	end
+	local silentSfx = options.silentSfx == true
+	local fontRole: "display" | "headline" | "body" = if options.fontRole ~= nil then options.fontRole else "display"
 
 	local enabled = true
 	local dimmed = false
@@ -76,6 +84,8 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 	local connections: { RBXScriptConnection } = {}
 	local motionTween: Tween? = nil
 	local motionCompleted: RBXScriptConnection? = nil
+	local scaleTween: Tween? = nil
+	local sheenHandle: UiMotion.SheenHandle? = nil
 
 	local root = Instance.new("Frame")
 	root.Name = options.name
@@ -112,6 +122,11 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 	mover.Active = false
 	mover.ZIndex = 2
 
+	local buttonScale = Instance.new("UIScale")
+	buttonScale.Name = "ButtonScale"
+	buttonScale.Scale = 1
+	buttonScale.Parent = mover
+
 	local face = Instance.new("Frame")
 	face.Name = "Face"
 	face.Size = UDim2.fromScale(1, 1)
@@ -138,13 +153,13 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 	button.BackgroundTransparency = 1
 	button.BorderSizePixel = 0
 	button.AutoButtonColor = false
-	button.Font = Enum.Font.GothamBold
+	button.Font = UITheme.resolveFont(fontRole)
 	button.Text = if options.text ~= nil then options.text else ""
 	button.TextXAlignment = Enum.TextXAlignment.Center
 	button.TextYAlignment = Enum.TextYAlignment.Center
 	button.ZIndex = 2
 	ResponsiveCanvas.fitText(button, maxTextSize, minTextSize)
-	UITheme.applyStroke(button, UITheme.color(UIThemeTokens.COLORS.StrokeDark), UIThemeTokens.STROKES.text, 0)
+	UITheme.applyStroke(button, UITheme.color(UIThemeTokens.COLORS.StrokeDark), BUTTON_STROKE, 0)
 
 	local padding = Instance.new("UIPadding")
 	padding.PaddingTop = UDim.new(0, 4)
@@ -173,6 +188,10 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 
 	applyPalette(if options.variant ~= nil then options.variant else "Neutral")
 
+	if options.sheen == true then
+		sheenHandle = UiMotion.createSheenOverlay(mover, radius)
+	end
+
 	local function clearMotion()
 		local completed = motionCompleted
 		local tween = motionTween
@@ -181,6 +200,14 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 		if completed ~= nil then
 			completed:Disconnect()
 		end
+		if tween ~= nil then
+			tween:Cancel()
+		end
+	end
+
+	local function clearScaleTween()
+		local tween = scaleTween
+		scaleTween = nil
 		if tween ~= nil then
 			tween:Cancel()
 		end
@@ -209,6 +236,20 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 		tween:Play()
 	end
 
+	local function applyScale(duration: number, easing: Enum.EasingStyle)
+		if destroyed then
+			return
+		end
+		clearScaleTween()
+		local goal = UiMotionRules.computeInteractiveScale({
+			enabled = enabled,
+			hovered = hovering,
+			pressed = pressed,
+			reducedVfx = ClientSettingsStore.get().reducedVfx,
+		})
+		scaleTween = UiMotion.tweenScale(buttonScale, goal, duration, easing)
+	end
+
 	local function restingOffset(): number
 		if not enabled then
 			return 0
@@ -230,7 +271,15 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 			end
 			hovering = true
 			if not pressed then
-				moveFace(HOVER_OFFSET, HOVER_SECONDS)
+				moveFace(HOVER_OFFSET, UIThemeTokens.MOTION.hoverSec)
+			end
+			applyScale(UIThemeTokens.MOTION.hoverSec, Enum.EasingStyle.Back)
+			if not silentSfx then
+				UiMotion.tryPlayHoverSfx()
+			end
+			local sheen = sheenHandle
+			if sheen ~= nil then
+				sheen:trigger()
 			end
 		end)
 	)
@@ -240,7 +289,8 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 			hovering = false
 			pressed = false
 			if enabled then
-				moveFace(0, PRESS_SECONDS)
+				moveFace(0, UIThemeTokens.MOTION.pressSec)
+				applyScale(UIThemeTokens.MOTION.hoverSec, Enum.EasingStyle.Quad)
 			end
 		end)
 	)
@@ -251,7 +301,8 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 				return
 			end
 			pressed = true
-			moveFace(PRESS_OFFSET, PRESS_SECONDS)
+			moveFace(PRESS_OFFSET, UIThemeTokens.MOTION.pressSec)
+			applyScale(UIThemeTokens.MOTION.pressSec, Enum.EasingStyle.Quad)
 		end)
 	)
 	table.insert(
@@ -261,13 +312,20 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 				return
 			end
 			pressed = false
-			moveFace(restingOffset(), PRESS_SECONDS)
+			moveFace(restingOffset(), UIThemeTokens.MOTION.pressSec)
+			applyScale(UIThemeTokens.MOTION.hoverSec, Enum.EasingStyle.Back)
 		end)
 	)
 	table.insert(
 		connections,
 		button.Activated:Connect(function()
-			if enabled and options.onActivated ~= nil then
+			if not enabled then
+				return
+			end
+			if not silentSfx then
+				SoundManager.playCue("UiClick")
+			end
+			if options.onActivated ~= nil then
 				options.onActivated()
 			end
 		end)
@@ -296,7 +354,8 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 			if not isEnabled then
 				pressed = false
 				hovering = false
-				moveFace(0, PRESS_SECONDS)
+				moveFace(0, UIThemeTokens.MOTION.pressSec)
+				applyScale(UIThemeTokens.MOTION.pressSec, Enum.EasingStyle.Quad)
 			end
 			local transparency = if isEnabled then 0 else 0.45
 			face.BackgroundTransparency = transparency
@@ -322,6 +381,12 @@ function PopButton.create(options: PopButtonOptions): PopButtonHandle
 			end
 			destroyed = true
 			clearMotion()
+			clearScaleTween()
+			local sheen = sheenHandle
+			sheenHandle = nil
+			if sheen ~= nil then
+				sheen:destroy()
+			end
 			for _, connection in connections do
 				connection:Disconnect()
 			end

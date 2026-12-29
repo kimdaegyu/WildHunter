@@ -8,7 +8,9 @@ local TweenService = game:GetService("TweenService")
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local UITheme = require(script.Parent.Parent.UITheme)
+local UiMotion = require(script.Parent.Parent.UiMotion)
 local PopButton = require(script.Parent.PopButton)
+local SoundManager = require(script.Parent.Parent.Parent.Systems.SoundManager)
 
 local ModalShell = {}
 
@@ -20,11 +22,12 @@ export type ModalShellOptions = {
 	title: string,
 	badgeText: string?,
 	onClose: (() -> ())?,
+	themeKey: UIThemeTokens.ModalThemeKey?,
 }
 
 export type ModalShellHandle = {
 	backdrop: Frame,
-	window: Frame,
+	window: ImageLabel,
 	content: Frame,
 	setTitle: (self: ModalShellHandle, title: string) -> (),
 	setBadge: (self: ModalShellHandle, badgeText: string?) -> (),
@@ -63,9 +66,9 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 	local width = clampDesign(options.width, MAX_MODAL_WIDTH)
 	local height = clampDesign(options.height, MAX_MODAL_HEIGHT)
 	local fullSize = UDim2.fromOffset(width, height)
-	local closedSize =
-		UDim2.fromOffset(math.max(1, math.floor(width * 0.94 + 0.5)), math.max(1, math.floor(height * 0.94 + 0.5)))
 	local onClose = options.onClose
+	local themeKey: UIThemeTokens.ModalThemeKey = if options.themeKey ~= nil then options.themeKey else "Reward"
+	local blurOwnerId = "ModalShell:" .. options.name
 
 	local openFlag = false
 	local destroyed = false
@@ -84,17 +87,13 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 	backdrop.Visible = false
 	backdrop.ZIndex = 40
 
-	local window = Instance.new("Frame")
-	window.Name = "Window"
+	local window = UITheme.createPanel("Modal", "Window", nil)
 	window.AnchorPoint = Vector2.new(0.5, 0.5)
 	window.Position = UDim2.fromScale(0.5, 0.5)
 	window.Size = fullSize
 	window.Active = true
 	window.ClipsDescendants = true
 	window.ZIndex = 1
-	UITheme.applyPanelStyle(window, {
-		corner = UIThemeTokens.CORNERS.modal,
-	})
 
 	local header = Instance.new("Frame")
 	header.Name = "Header"
@@ -102,8 +101,7 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 	header.BorderSizePixel = 0
 	header.Active = false
 	header.ZIndex = 3
-	local reward = UIThemeTokens.BUTTONS.Reward
-	UITheme.applyVerticalGradient(header, reward.top, reward.mid, reward.bottom)
+	UITheme.applyHeaderTheme(header, themeKey)
 
 	local headerRule = Instance.new("Frame")
 	headerRule.Name = "HeaderRule"
@@ -120,7 +118,7 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 	titleLabel.BackgroundTransparency = 1
 	titleLabel.Position = UDim2.fromOffset(20, 0)
 	titleLabel.Size = UDim2.new(1, -250, 1, 0)
-	titleLabel.Font = Enum.Font.GothamBlack
+	titleLabel.Font = UITheme.resolveFont("display")
 	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	titleLabel.TextYAlignment = Enum.TextYAlignment.Center
 	titleLabel.TextColor3 = UITheme.color(UIThemeTokens.COLORS.TextPrimary)
@@ -190,6 +188,10 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 
 	applyBadge(options.badgeText)
 
+	local function releaseBlur()
+		UiMotion.setBlurOwner(blurOwnerId, false)
+	end
+
 	local function closeModal()
 		if destroyed or not openFlag then
 			return
@@ -198,11 +200,10 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 		animToken += 1
 		local token = animToken
 		cancelTweens()
+		releaseBlur()
+		SoundManager.playCue("UiClose")
 		local fade = TweenService:Create(backdrop, CLOSE_INFO, {
 			BackgroundTransparency = 1,
-		})
-		local shrink = TweenService:Create(window, CLOSE_INFO, {
-			Size = closedSize,
 		})
 		table.insert(
 			tweenConnections,
@@ -216,7 +217,12 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 			end)
 		)
 		playTween(fade)
-		playTween(shrink)
+		UiMotion.playModalClose(window, nil, function()
+			if destroyed or token ~= animToken or openFlag then
+				return
+			end
+			backdrop.Visible = false
+		end)
 		if onClose ~= nil then
 			onClose()
 		end
@@ -231,15 +237,15 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 		cancelTweens()
 		if not backdrop.Visible then
 			backdrop.BackgroundTransparency = 1
-			window.Size = closedSize
 		end
+		window.Size = fullSize
 		backdrop.Visible = true
+		UiMotion.setBlurOwner(blurOwnerId, true)
+		SoundManager.playCue("UiOpen")
 		playTween(TweenService:Create(backdrop, OPEN_INFO, {
 			BackgroundTransparency = 0.45,
 		}))
-		playTween(TweenService:Create(window, OPEN_INFO, {
-			Size = fullSize,
-		}))
+		UiMotion.playModalOpen(window)
 	end
 
 	local closeButton = PopButton.create({
@@ -283,6 +289,7 @@ function ModalShell.create(options: ModalShellOptions): ModalShellHandle
 		openFlag = false
 		animToken += 1
 		cancelTweens()
+		releaseBlur()
 		for _, connection in connections do
 			connection:Disconnect()
 		end

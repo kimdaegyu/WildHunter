@@ -273,4 +273,53 @@ function UITheme.sectionText(text: string): string
 	return string.upper(text)
 end
 
+function UITheme.resolveFont(role: "display" | "headline" | "body"): Enum.Font
+	if role == "display" then
+		return Enum.Font.FredokaOne
+	elseif role == "headline" then
+		return Enum.Font.GothamBlack
+	end
+	return Enum.Font.GothamBold
+end
+
+function UITheme.applyGradientText(
+	label: TextLabel | TextButton,
+	preset: UIThemeTokens.TextGradientKey,
+	strokeThickness: number?
+): UIGradient
+	local palette = UIThemeTokens.getTextGradient(preset)
+	label.TextColor3 = WHITE
+
+	local existing = label:FindFirstChild("ThemeGradient")
+	if existing ~= nil then
+		existing:Destroy()
+	end
+	local gradient = Instance.new("UIGradient")
+	gradient.Name = "ThemeGradient"
+	gradient.Rotation = 90
+	gradient.Color = ColorSequence.new(UITheme.color(palette.top), UITheme.color(palette.bottom))
+	gradient.Parent = label
+
+	local thickness = if strokeThickness ~= nil then strokeThickness else 3
+	if thickness ~= thickness or thickness < 0 or thickness >= math.huge then
+		thickness = 3
+	end
+	local strokeChild = label:FindFirstChild("ThemeStroke")
+	local stroke: UIStroke
+	if strokeChild ~= nil and strokeChild:IsA("UIStroke") then
+		stroke = strokeChild
+	else
+		stroke = UITheme.applyStroke(label, UITheme.color(palette.stroke), thickness, 0)
+	end
+	stroke.Color = UITheme.color(palette.stroke)
+	stroke.Thickness = thickness
+	stroke.Transparency = 0
+	return gradient
+end
+
+function UITheme.applyHeaderTheme(header: GuiObject, themeKey: UIThemeTokens.ModalThemeKey): UIGradient
+	local palette = UIThemeTokens.getModalTheme(themeKey)
+	return UITheme.applyVerticalGradient(header, palette.headerTop, nil, palette.headerBottom)
+end
+
 return UITheme

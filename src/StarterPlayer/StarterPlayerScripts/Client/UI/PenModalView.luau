@@ -9,6 +9,7 @@ local MonsterIconUtil = require(ReplicatedStorage.Core.MonsterIconUtil)
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local UITheme = require(script.Parent.UITheme)
+local UiMotion = require(script.Parent.UiMotion)
 local GradeCard = require(script.Parent.Components.GradeCard)
 local PopButton = require(script.Parent.Components.PopButton)
 
@@ -234,6 +235,9 @@ local function makeLabel(
 	label.AutoLocalize = false
 	label.ZIndex = 5
 	ResponsiveCanvas.fitText(label, maxSize, 4)
+	if maxSize >= 20 then
+		UITheme.applyStroke(label, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 2, 0)
+	end
 	label.Parent = parent
 	return label
 end
@@ -1981,15 +1985,29 @@ function PenModalView.create(parent: Instance, callbacks: PenModalCallbacks): Pe
 	end
 
 	local function apply(model: PenModalModel)
+		local wasOpen = opened
 		opened = model.open
 		if not model.open then
-			backdrop.Visible = false
+			if wasOpen then
+				UiMotion.setBlurOwner("PenModal", false)
+				UiMotion.playModalClose(window, nil, function()
+					if not opened then
+						backdrop.Visible = false
+					end
+				end)
+			else
+				backdrop.Visible = false
+			end
 			batch.dimmer.Visible = false
 			batchVisible = false
 			builtSig = ""
 			return
 		end
 		backdrop.Visible = true
+		if not wasOpen then
+			UiMotion.setBlurOwner("PenModal", true)
+			UiMotion.playModalOpen(window)
+		end
 		applyLayout(model)
 		applyHeader(model)
 		beasts.deployed.title.Text = UITheme.sectionText(model.beasts.deployedTitle)
@@ -2067,6 +2085,7 @@ function PenModalView.create(parent: Instance, callbacks: PenModalCallbacks): Pe
 		destroy = function(_self: PenModalHandle)
 			toastToken += 1
 			opened = false
+			UiMotion.setBlurOwner("PenModal", false)
 			for _, button in buttons do
 				button:destroy()
 			end

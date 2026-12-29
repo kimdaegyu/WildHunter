@@ -233,4 +233,131 @@ return function(t: any)
 		assert.equal(UIThemeTokens.BARS.HunterExp.right, "#FDE047")
 		assert.equal(UIThemeTokens.BARS.HunterExp.border, "#78350F")
 	end)
+
+	t.test("v2 display fonts, text gradients, modal themes, and motion tokens stay frozen SSOT", function()
+		assert.equal(UIThemeTokens.FONTS.display, "FredokaOne")
+		assert.equal(UIThemeTokens.FONTS.headline, "GothamBlack")
+		assert.equal(UIThemeTokens.FONTS.body, "GothamBold")
+
+		local function expectGradient(name: string, top: string, bottom: string, stroke: string, shadow: string)
+			local palette = UIThemeTokens.getTextGradient(name)
+			assert.equal(palette.top, top, name)
+			assert.equal(palette.bottom, bottom, name)
+			assert.equal(palette.stroke, stroke, name)
+			assert.equal(palette.shadow, shadow, name)
+			expectRgb(top)
+			expectRgb(bottom)
+			expectRgb(stroke)
+			expectRgb(shadow)
+			assert.deepEqual(palette, UIThemeTokens.TEXT_GRADIENTS[name])
+		end
+
+		expectGradient("Gold", "#FFF066", "#F59E0B", "#090D16", "#451A03")
+		expectGradient("Exp", "#F5D0FE", "#C026D3", "#090D16", "#3B0764")
+		expectGradient("Friend", "#86EFAC", "#16A34A", "#090D16", "#052E16")
+		expectGradient("Mythic", "#FCA5A5", "#DC2626", "#090D16", "#450A0A")
+		expectGradient("Legendary", "#FDE68A", "#D97706", "#090D16", "#451A03")
+		expectGradient("Epic", "#E9D5FF", "#9333EA", "#090D16", "#2E1065")
+		expectGradient("Rare", "#BAE6FD", "#2563EB", "#090D16", "#172554")
+		expectGradient("Primary", "#FFFFFF", "#CBD5E1", "#090D16", "#020617")
+		expectGradient("Danger", "#FECACA", "#EF4444", "#090D16", "#450A0A")
+
+		for _, palette in UIThemeTokens.TEXT_GRADIENTS do
+			expectRgb(palette.top)
+			expectRgb(palette.bottom)
+			expectRgb(palette.stroke)
+			expectRgb(palette.shadow)
+		end
+
+		local function expectModal(
+			name: string,
+			headerTop: string,
+			headerBottom: string,
+			accentHex: string,
+			stripeHex: string,
+			stripeTransparency: number,
+			rimHex: string
+		)
+			local palette = UIThemeTokens.getModalTheme(name)
+			assert.equal(palette.headerTop, headerTop, name)
+			assert.equal(palette.headerBottom, headerBottom, name)
+			assert.equal(palette.accentHex, accentHex, name)
+			assert.equal(palette.stripeHex, stripeHex, name)
+			assert.equal(palette.stripeTransparency, stripeTransparency, name)
+			assert.equal(palette.rimHex, rimHex, name)
+			expectRgb(headerTop)
+			expectRgb(headerBottom)
+			expectRgb(accentHex)
+			expectRgb(stripeHex)
+			expectRgb(rimHex)
+			assert.deepEqual(palette, UIThemeTokens.MODAL_THEMES[name])
+		end
+
+		expectModal("Gear", "#0EA5E9", "#0369A1", "#38BDF8", "#E0F2FE", 0.84, "#38BDF8")
+		expectModal("Skills", "#F59E0B", "#B45309", "#FDE047", "#FEF3C7", 0.84, "#FBBF24")
+		expectModal("Beasts", "#F97316", "#C2410C", "#FDBA74", "#FFEDD5", 0.84, "#FB923C")
+		expectModal("Cages", "#10B981", "#047857", "#6EE7B7", "#D1FAE5", 0.84, "#34D399")
+		expectModal("Dungeon", "#DC2626", "#7F1D1D", "#FCA5A5", "#FEE2E2", 0.84, "#EF4444")
+		expectModal("Settings", "#475569", "#1E293B", "#94A3B8", "#E2E8F0", 0.88, "#64748B")
+		expectModal("Reward", "#FACC15", "#CA8A04", "#FEF08A", "#FEF9C3", 0.82, "#FDE047")
+
+		for _, palette in UIThemeTokens.MODAL_THEMES do
+			expectRgb(palette.headerTop)
+			expectRgb(palette.headerBottom)
+			expectRgb(palette.accentHex)
+			expectRgb(palette.stripeHex)
+			expectRgb(palette.rimHex)
+		end
+
+		assert.equal(UIThemeTokens.MOTION.blurSize, 14)
+		assert.equal(UIThemeTokens.MOTION.blurInSec, 0.18)
+		assert.equal(UIThemeTokens.MOTION.blurOutSec, 0.14)
+		assert.equal(UIThemeTokens.MOTION.modalOpenScale, 0.90)
+		assert.equal(UIThemeTokens.MOTION.modalOpenSec, 0.22)
+		assert.equal(UIThemeTokens.MOTION.modalCloseScale, 0.94)
+		assert.equal(UIThemeTokens.MOTION.modalCloseSec, 0.12)
+		assert.equal(UIThemeTokens.MOTION.hoverScale, 1.04)
+		assert.equal(UIThemeTokens.MOTION.pressScale, 0.94)
+		assert.equal(UIThemeTokens.MOTION.hoverSec, 0.08)
+		assert.equal(UIThemeTokens.MOTION.pressSec, 0.06)
+		assert.equal(UIThemeTokens.MOTION.sheenDurationSec, 0.55)
+		assert.equal(UIThemeTokens.MOTION.sheenCooldownSec, 1.2)
+		assert.equal(UIThemeTokens.MOTION.hoverSfxCooldownSec, 0.06)
+	end)
+
+	t.test("unknown and non-string gradient or modal keys fall back without throwing", function()
+		assert.deepEqual(UIThemeTokens.getTextGradient("Unknown"), UIThemeTokens.TEXT_GRADIENTS.Primary)
+		assert.deepEqual(UIThemeTokens.getTextGradient(""), UIThemeTokens.TEXT_GRADIENTS.Primary)
+		assert.deepEqual((UIThemeTokens.getTextGradient :: any)(nil), UIThemeTokens.TEXT_GRADIENTS.Primary)
+		assert.deepEqual((UIThemeTokens.getTextGradient :: any)(12), UIThemeTokens.TEXT_GRADIENTS.Primary)
+		assert.equal(UIThemeTokens.getTextGradient("Gold").top, "#FFF066")
+
+		assert.deepEqual(UIThemeTokens.getModalTheme("Unknown"), UIThemeTokens.MODAL_THEMES.Settings)
+		assert.deepEqual(UIThemeTokens.getModalTheme(""), UIThemeTokens.MODAL_THEMES.Settings)
+		assert.deepEqual((UIThemeTokens.getModalTheme :: any)(nil), UIThemeTokens.MODAL_THEMES.Settings)
+		assert.deepEqual((UIThemeTokens.getModalTheme :: any)(false), UIThemeTokens.MODAL_THEMES.Settings)
+		assert.equal(UIThemeTokens.getModalTheme("Gear").headerTop, "#0EA5E9")
+	end)
+
+	t.test("UIThemeTokens stays pure Luau with strict mode and no Roblox globals", function()
+		local source = fs.readFile("src/ReplicatedStorage/Shared/Config/UIThemeTokens.luau") :: string
+		assert.equal(string.sub(source, 1, 9), "--!strict")
+		local code = string.gsub(source, "%-%-[^\n]*", "")
+		for _, banned in ipairs({
+			"game",
+			"workspace",
+			"RunService",
+			"Players",
+			"Instance",
+			"task",
+			"tick",
+			"os",
+			"Random",
+			"Enum",
+			"Vector3",
+			"CFrame",
+		}) do
+			assert.falsy(string.find(code, "%f[%w_]" .. banned .. "%f[^%w_]"), "forbidden global " .. banned)
+		end
+	end)
 end

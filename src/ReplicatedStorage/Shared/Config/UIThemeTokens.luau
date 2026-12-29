@@ -51,6 +51,24 @@ export type GradeStyle = {
 	textHex: string,
 }
 
+export type TextGradientKey = "Gold" | "Exp" | "Friend" | "Mythic" | "Legendary" | "Epic" | "Rare" | "Primary" | "Danger"
+export type TextGradientPalette = {
+	top: string,
+	bottom: string,
+	stroke: string,
+	shadow: string,
+}
+
+export type ModalThemeKey = "Gear" | "Skills" | "Beasts" | "Cages" | "Dungeon" | "Settings" | "Reward"
+export type ModalThemePalette = {
+	headerTop: string,
+	headerBottom: string,
+	accentHex: string,
+	stripeHex: string,
+	stripeTransparency: number,
+	rimHex: string,
+}
+
 local COLORS = table.freeze({
 	SurfacePanel = "#141B2D",
 	SurfacePanelTop = "#1D2842",
@@ -203,6 +221,100 @@ local GRADE_STYLES: { GradeStyle } = {
 }
 table.freeze(GRADE_STYLES)
 
+local FONTS = table.freeze({
+	display = "FredokaOne",
+	headline = "GothamBlack",
+	body = "GothamBold",
+})
+
+local function textGradientPalette(top: string, bottom: string, stroke: string, shadow: string): TextGradientPalette
+	return table.freeze({
+		top = top,
+		bottom = bottom,
+		stroke = stroke,
+		shadow = shadow,
+	})
+end
+
+local TEXT_GRADIENTS = table.freeze({
+	Gold = textGradientPalette("#FFF066", "#F59E0B", "#090D16", "#451A03"),
+	Exp = textGradientPalette("#F5D0FE", "#C026D3", "#090D16", "#3B0764"),
+	Friend = textGradientPalette("#86EFAC", "#16A34A", "#090D16", "#052E16"),
+	Mythic = textGradientPalette("#FCA5A5", "#DC2626", "#090D16", "#450A0A"),
+	Legendary = textGradientPalette("#FDE68A", "#D97706", "#090D16", "#451A03"),
+	Epic = textGradientPalette("#E9D5FF", "#9333EA", "#090D16", "#2E1065"),
+	Rare = textGradientPalette("#BAE6FD", "#2563EB", "#090D16", "#172554"),
+	Primary = textGradientPalette("#FFFFFF", "#CBD5E1", "#090D16", "#020617"),
+	Danger = textGradientPalette("#FECACA", "#EF4444", "#090D16", "#450A0A"),
+})
+
+local TEXT_GRADIENT_LOOKUP: { [string]: TextGradientPalette } = {
+	Gold = TEXT_GRADIENTS.Gold,
+	Exp = TEXT_GRADIENTS.Exp,
+	Friend = TEXT_GRADIENTS.Friend,
+	Mythic = TEXT_GRADIENTS.Mythic,
+	Legendary = TEXT_GRADIENTS.Legendary,
+	Epic = TEXT_GRADIENTS.Epic,
+	Rare = TEXT_GRADIENTS.Rare,
+	Primary = TEXT_GRADIENTS.Primary,
+	Danger = TEXT_GRADIENTS.Danger,
+}
+
+local function modalThemePalette(
+	headerTop: string,
+	headerBottom: string,
+	accentHex: string,
+	stripeHex: string,
+	stripeTransparency: number,
+	rimHex: string
+): ModalThemePalette
+	return table.freeze({
+		headerTop = headerTop,
+		headerBottom = headerBottom,
+		accentHex = accentHex,
+		stripeHex = stripeHex,
+		stripeTransparency = stripeTransparency,
+		rimHex = rimHex,
+	})
+end
+
+local MODAL_THEMES = table.freeze({
+	Gear = modalThemePalette("#0EA5E9", "#0369A1", "#38BDF8", "#E0F2FE", 0.84, "#38BDF8"),
+	Skills = modalThemePalette("#F59E0B", "#B45309", "#FDE047", "#FEF3C7", 0.84, "#FBBF24"),
+	Beasts = modalThemePalette("#F97316", "#C2410C", "#FDBA74", "#FFEDD5", 0.84, "#FB923C"),
+	Cages = modalThemePalette("#10B981", "#047857", "#6EE7B7", "#D1FAE5", 0.84, "#34D399"),
+	Dungeon = modalThemePalette("#DC2626", "#7F1D1D", "#FCA5A5", "#FEE2E2", 0.84, "#EF4444"),
+	Settings = modalThemePalette("#475569", "#1E293B", "#94A3B8", "#E2E8F0", 0.88, "#64748B"),
+	Reward = modalThemePalette("#FACC15", "#CA8A04", "#FEF08A", "#FEF9C3", 0.82, "#FDE047"),
+})
+
+local MODAL_THEME_LOOKUP: { [string]: ModalThemePalette } = {
+	Gear = MODAL_THEMES.Gear,
+	Skills = MODAL_THEMES.Skills,
+	Beasts = MODAL_THEMES.Beasts,
+	Cages = MODAL_THEMES.Cages,
+	Dungeon = MODAL_THEMES.Dungeon,
+	Settings = MODAL_THEMES.Settings,
+	Reward = MODAL_THEMES.Reward,
+}
+
+local MOTION = table.freeze({
+	blurSize = 14,
+	blurInSec = 0.18,
+	blurOutSec = 0.14,
+	modalOpenScale = 0.90,
+	modalOpenSec = 0.22,
+	modalCloseScale = 0.94,
+	modalCloseSec = 0.12,
+	hoverScale = 1.04,
+	pressScale = 0.94,
+	hoverSec = 0.08,
+	pressSec = 0.06,
+	sheenDurationSec = 0.55,
+	sheenCooldownSec = 1.2,
+	hoverSfxCooldownSec = 0.06,
+})
+
 local function isInUnitByte(value: number): boolean
 	return value == value and value >= 0 and value <= 255
 end
@@ -299,6 +411,28 @@ function UIThemeTokens.getPvpBadgePalette(enabled: boolean): PvpBadgePalette
 	return PVP_BADGE.Off
 end
 
+function UIThemeTokens.getTextGradient(key: string): TextGradientPalette
+	if type(key) ~= "string" then
+		return TEXT_GRADIENTS.Primary
+	end
+	local palette = TEXT_GRADIENT_LOOKUP[key]
+	if palette == nil then
+		return TEXT_GRADIENTS.Primary
+	end
+	return palette
+end
+
+function UIThemeTokens.getModalTheme(key: string): ModalThemePalette
+	if type(key) ~= "string" then
+		return MODAL_THEMES.Settings
+	end
+	local palette = MODAL_THEME_LOOKUP[key]
+	if palette == nil then
+		return MODAL_THEMES.Settings
+	end
+	return palette
+end
+
 UIThemeTokens.COLORS = COLORS
 UIThemeTokens.CORNERS = CORNERS
 UIThemeTokens.STROKES = STROKES
@@ -307,5 +441,9 @@ UIThemeTokens.BARS = BARS
 UIThemeTokens.ORBS = ORBS
 UIThemeTokens.PVP_BADGE = PVP_BADGE
 UIThemeTokens.GRADES = GRADE_STYLES
+UIThemeTokens.FONTS = FONTS
+UIThemeTokens.TEXT_GRADIENTS = TEXT_GRADIENTS
+UIThemeTokens.MODAL_THEMES = MODAL_THEMES
+UIThemeTokens.MOTION = MOTION
 
 return UIThemeTokens
