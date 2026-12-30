@@ -58,6 +58,8 @@ local NEUTRAL_SET: { [string]: boolean } = {
 }
 
 local DEFAULT_WALK_SPEED = 16
+local BULL_CHARGE_MIN = 8
+local BULL_CHARGE_MAX = 42
 local DEFAULT_APPROACH_SPEED = 28
 
 local PROFILES: { [number]: BossHabitProfile } = {
@@ -182,7 +184,7 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		overlapAltA = "N03",
 		overlapAltB = "N09",
 	},
-	-- B7F: Bull (bait N03 slam in close front <=14; throws N10 at far >=24; contrasts B10F Rhino)
+	-- B7F: Bull (opens with N03 up close, then follows N03/N09 with an N06 charge from 8..42 studs)
 	[107] = {
 		monsterId = 107,
 		walkSpeed = 16,
@@ -193,10 +195,10 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		preferredRangeMax = 14,
 		neutralCodes = { "N03", "N06", "N09", "N10" },
 		closePreferredCode = "N03",
-		midPreferredCode = "N03",
+		midPreferredCode = "N06",
 		farPreferredCode = "N10",
-		followUpAfterCode = { N10 = "N03" },
-		followUpBoost = 2.2,
+		followUpAfterCode = { N03 = "N06", N09 = "N06" },
+		followUpBoost = 2.0,
 	},
 	-- B8F: Tiger (crouch burst approach; N01 quick strike -> after full 1.40s recovery prefers N08 spacing reset)
 	[108] = {
@@ -212,7 +214,7 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		midPreferredCode = "N08",
 		farPreferredCode = "N08",
 		followUpAfterCode = { N01 = "N08", N08 = "N04" },
-		followUpBoost = 2.8,
+		followUpBoost = 1.55,
 		rearCounterCode = "N05",
 	},
 	-- B9F: Lion (frontal pressure N02/N04 with N06 mid-range rush)
@@ -445,11 +447,15 @@ function BossNeutralHabitRules.computeWeightMultiplier(
 	end
 
 	-- Bull vs Magma Rhino explicit separation on shared kit {N03, N06, N09, N10}:
-	-- Bull strongly suppresses N06 at close-mid (<=20) to keep close-front N03 baiting clear;
+	-- Bull favors N06 across 8..42 studs, including close range;
 	-- Magma Rhino strongly suppresses N03 at mid (>=14) so mid-range commits to N06 charge.
 	if monsterId == 107 then
-		if patternCode == "N06" and distance <= 20 then
-			mult *= 0.25
+		if patternCode == "N06" then
+			if distance < BULL_CHARGE_MIN or distance > BULL_CHARGE_MAX then
+				mult *= 0.25
+			elseif distance <= 13 then
+				mult *= 2.0
+			end
 		elseif patternCode == "N09" and distance <= 13 then
 			mult *= 0.40
 		end

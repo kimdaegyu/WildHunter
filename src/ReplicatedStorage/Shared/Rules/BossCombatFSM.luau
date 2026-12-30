@@ -220,9 +220,42 @@ local DEFAULT_HEAD_HIT_HEIGHT = 5
 local THRESHOLD_GROWTH = 1.25
 local DEFAULT_SUPER_ARMOR_HARD_MULT = 0.85
 local DEFAULT_REFLECT_RATIO = 0.35
-local GROGGY_DAMAGE_MULT = 1.25
+local GROGGY_DAMAGE_MULT = 1.50
 local GROGGY_STUN_MULT = 1.5
 local NIL_SERIAL_KEY = -1
+local TAIL_PART_ID = "Tail"
+local TAIL_BREAK_MIN_DOWN_SEC = 5.5
+
+local HEAVY_TURN_RATE = 1.8
+local AGILE_TURN_RATE = 2.8
+local DEFAULT_TURN_RATE = 2.2
+local TURN_RATE_BY_MONSTER: { [number]: number } = {
+	[104] = HEAVY_TURN_RATE,
+	[105] = HEAVY_TURN_RATE,
+	[106] = HEAVY_TURN_RATE,
+	[107] = HEAVY_TURN_RATE,
+	[110] = HEAVY_TURN_RATE,
+	[111] = HEAVY_TURN_RATE,
+	[113] = HEAVY_TURN_RATE,
+	[114] = HEAVY_TURN_RATE,
+	[101] = AGILE_TURN_RATE,
+	[102] = AGILE_TURN_RATE,
+	[103] = AGILE_TURN_RATE,
+	[108] = AGILE_TURN_RATE,
+	[109] = AGILE_TURN_RATE,
+	[115] = AGILE_TURN_RATE,
+}
+local HEAVY_RECOVERY_CATEGORIES: { [string]: boolean } = {
+	Melee = true,
+	Charge = true,
+	LeapSlam = true,
+	AoE = true,
+}
+local POST_RECOVERY_TURN_DELAY = 0.55
+local HEAVY_POST_RECOVERY_TURN_DELAY = 0.70
+local TAIL_BROKEN_TURN_DELAY_BONUS = 0.15
+local MIN_POST_RECOVERY_TURN_DELAY = 0.45
+local MAX_POST_RECOVERY_TURN_DELAY = 0.95
 
 local function nonNegative(value: number): number
 	if value ~= value or value < 0 or value == math.huge then
@@ -755,12 +788,25 @@ function BossCombatFSM.applyHit(
 		and not holdPattern
 	then
 		local flinch = flinchDuration(if partConfig ~= nil then partConfig.partBreakFlinchSec else nil)
-		if flinch <= 0 and pendingPartBreak then
-			flinch = nextState.flinchDurationSec or FLINCH_SEC
-		end
-		if flinch > 0 then
-			enterStatus(nextState, "PartBreak", flinch)
+		local tailRuntime = nextState.parts[TAIL_PART_ID]
+		local isTailBreak = brokenPartId == TAIL_PART_ID
+			or (pendingPartBreak and tailRuntime ~= nil and tailRuntime.broken)
+		if isTailBreak then
+			-- Tail break opens an immediate burst window. Normal knockdown buildup and threshold stay untouched.
+			local tailConfig = partsById[TAIL_PART_ID]
+			local tailFlinch = flinchDuration(if tailConfig ~= nil then tailConfig.partBreakFlinchSec else nil)
+			enterStatus(nextState, "KnockedDown", math.max(TAIL_BREAK_MIN_DOWN_SEC, tailFlinch))
+			nextState.damageStateOverride = "GroggyExpose"
 			triggeredPartBreakStagger = true
+			triggeredKnockdown = true
+		else
+			if flinch <= 0 and pendingPartBreak then
+				flinch = nextState.flinchDurationSec or FLINCH_SEC
+			end
+			if flinch > 0 then
+				enterStatus(nextState, "PartBreak", flinch)
+				triggeredPartBreakStagger = true
+			end
 		end
 	end
 
@@ -860,6 +906,24 @@ local function rollWeighted(
 	return byId[WeightedRollRules.roll(entries, rng)]
 end
 
+-- Yaw turn rate (1/s) by boss weight class. Unknown, nil, and non-finite ids use the medium default.
+function BossCombatFSM.resolveTurnRate(monsterId: number?): number
+	if type(monsterId) ~= "number" or monsterId ~= monsterId or math.abs(monsterId) == math.huge then
+		return DEFAULT_TURN_RATE
+	end
+	return TURN_RATE_BY_MONSTER[monsterId] or DEFAULT_TURN_RATE
+end
+
+-- Seconds the boss holds its facing after Recovery ends, giving hunters time to reach the Tail.
+function BossCombatFSM.computePostRecoveryTurnDelay(patternCategory: string?, tailBroken: boolean?): number
+	local heavy = type(patternCategory) == "string" and HEAVY_RECOVERY_CATEGORIES[patternCategory] == true
+	local delay = if heavy then HEAVY_POST_RECOVERY_TURN_DELAY else POST_RECOVERY_TURN_DELAY
+	if tailBroken == true then
+		delay += TAIL_BROKEN_TURN_DELAY_BONUS
+	end
+	return math.clamp(delay, MIN_POST_RECOVERY_TURN_DELAY, MAX_POST_RECOVERY_TURN_DELAY)
+end
+
 function BossCombatFSM.shouldEnterApproach(targetDistance: number): boolean
 	return targetDistance == targetDistance
 		and targetDistance ~= math.huge
@@ -902,7 +966,7 @@ function BossCombatFSM.stopApproach(state: BossState): BossState
 end
 
 -- Applies a forced wall-crash stun when a charging boss slams into the arena outer wall.
--- Grants GroggyExpose (1.25x damage) for the full stun window without consuming stun threshold buildup.
+-- Grants GroggyExpose (1.5x damage) for the full stun window without consuming stun threshold buildup.
 function BossCombatFSM.applyWallCrashStun(state: BossState, durationSec: number?): (BossState, boolean)
 	local nextState = copyState(state)
 	if state.phase == "Dead" or state.phase == "Stunned" or state.phase == "KnockedDown" then

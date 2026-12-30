@@ -191,6 +191,7 @@ type DungeonSync = {
 	clearReturnRemainingSec: number,
 	floors: { FloorRow },
 	boss: BossHud?,
+	bossTimeout: { seq: number, hpPct: number? }?,
 	bossPreview: BossPreview?,
 	localRevive: LocalReviveHud?,
 	syncedAt: number,
@@ -651,6 +652,9 @@ local function readSync(value: unknown): DungeonSync?
 		clearReturnRemainingSec = if clearReturnRemainingSec ~= nil then math.max(0, clearReturnRemainingSec) else 0,
 		floors = floors,
 		boss = readBoss(row.boss),
+		bossTimeout = if type(row.bossTimeout) == "table" and readNumber(row.bossTimeout.seq) ~= nil
+			then { seq = readNumber(row.bossTimeout.seq) :: number, hpPct = readNumber(row.bossTimeout.hpPct) }
+			else nil,
 		bossPreview = readBossPreview(row.bossPreview),
 		localRevive = readLocalRevive(row.localRevive, syncedAt),
 		syncedAt = syncedAt,
@@ -1776,6 +1780,8 @@ do
 	ReviveUi.outsideBtn = outsideBtn
 	ReviveUi.lastWarnSec = -1
 	ReviveUi.lastTimerExpiredSeq = -1
+	ReviveUi.gimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules)
+	ReviveUi.timeoutSeq = 0
 	ReviveUi.lastReviveSeq = -1
 
 	function ReviveUi.destroy()
@@ -1790,16 +1796,56 @@ do
 		local revive = if sync ~= nil then sync.localRevive else nil
 		local now = os.clock()
 
+		local timeout = if sync ~= nil then sync.bossTimeout else nil
+		local expired = false
 		if boss ~= nil then
-			if ReviveUi.lastTimerExpiredSeq == -1 then
+			if ReviveUi.lastTimerExpiredSeq == -1 or boss.timerExpiredSeq < ReviveUi.lastTimerExpiredSeq then
 				ReviveUi.lastTimerExpiredSeq = boss.timerExpiredSeq
 			elseif boss.timerExpiredSeq > ReviveUi.lastTimerExpiredSeq then
 				ReviveUi.lastTimerExpiredSeq = boss.timerExpiredSeq
-				if type(ReviveUi.onTimerExpired) == "function" then
-					ReviveUi.onTimerExpired()
-				end
-				SoundManager.playCue("UiError")
+				expired = true
 			end
+		end
+		local notice = nil
+		if timeout ~= nil then
+			notice = ReviveUi.gimmickRules.latchTimeoutNotice(
+				ReviveUi.timeoutSeq,
+				timeout.seq,
+				timeout.hpPct,
+				ReviveUi.lastBossHp,
+				ReviveUi.lastBossMaxHp,
+				now
+			)
+			if notice ~= nil then
+				ReviveUi.timeoutSeq = notice.seq
+			end
+		elseif expired and boss ~= nil and ReviveUi.timeoutSeq == 0 then
+			-- Fallback for a payload without the pre-reset HP: use the last values seen in the fight.
+			notice = ReviveUi.gimmickRules.latchTimeoutNotice(
+				0,
+				boss.timerExpiredSeq,
+				nil,
+				ReviveUi.lastBossHp or boss.hp,
+				ReviveUi.lastBossMaxHp or boss.maxHp,
+				now
+			)
+		end
+		if notice ~= nil then
+			ReviveUi.lastTimeoutHpPct = notice.hpPct
+			if type(ReviveUi.onTimerExpired) == "function" then
+				ReviveUi.onTimerExpired(notice)
+			end
+			SoundManager.playCue("UiError")
+		end
+		if boss ~= nil and boss.timerActive then
+			ReviveUi.lastBossHp = boss.hp
+			ReviveUi.lastBossMaxHp = boss.maxHp
+		end
+		if
+			ReviveUi.gimmickRules.isTimeoutNoticeLocked(ReviveUi.timeoutNotice, now)
+			and type(ReviveUi.syncTimeoutVisibility) == "function"
+		then
+			ReviveUi.syncTimeoutVisibility(not fullModalOpen)
 		end
 
 		if revive ~= nil then
@@ -2156,6 +2202,21 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = Color3.fromRGB(248, 250, 252),
 		durationSec = 3.2,
 	},
+	BossReflectCounter = {
+		key = LocalizationKeys.Boss_Banner_P046_Counter,
+		color = UITheme.color(UIThemeTokens.COLORS.AccentEmerald),
+		durationSec = 3.0,
+	},
+	BossDumbbellLure = {
+		key = LocalizationKeys.Boss_Banner_P058_Lure,
+		color = goldColor,
+		durationSec = 3.5,
+	},
+	BossCoverSafe = {
+		key = LocalizationKeys.Boss_Banner_P056_Safe,
+		color = UITheme.color(UIThemeTokens.COLORS.AccentEmerald),
+		durationSec = 2.5,
+	},
 	BossPrisonTrap = {
 		key = LocalizationKeys.Boss_Callout_PrisonTrap,
 		color = cyanColor,
@@ -2217,9 +2278,9 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		durationSec = 2.6,
 	},
 	BossTimerExpired = {
-		key = LocalizationKeys.Boss_Timer_ExpiredBanner,
+		key = LocalizationKeys.Boss_Timeout_Detail,
 		color = crimsonColor,
-		durationSec = 3.2,
+		durationSec = ReviveUi.gimmickRules.TIMEOUT_NOTICE_SEC,
 	},
 }
 
@@ -2229,6 +2290,9 @@ local calloutKey: string? = nil
 local calloutPartKey: string? = nil
 
 local function calloutText(key: string): string
+	if key == LocalizationKeys.Boss_Timeout_Detail then
+		return Localization.getText(key, nil, { pct = ReviveUi.lastTimeoutHpPct or 0 })
+	end
 	local base = Localization.getText(key)
 	if calloutPartKey ~= nil then
 		return string.format("%s  %s", Localization.getText(calloutPartKey), base)
@@ -2237,6 +2301,10 @@ local function calloutText(key: string): string
 end
 
 local function hideCallout()
+	-- The timeout notice outlives the arena exit that follows it.
+	if not cleaned and ReviveUi.gimmickRules.isTimeoutNoticeLocked(ReviveUi.timeoutNotice, os.clock()) then
+		return
+	end
 	calloutToken += 1
 	calloutKey = nil
 	calloutPartKey = nil
@@ -2254,6 +2322,23 @@ local function showCallout(eventName: string, partId: string?)
 	if style == nil then
 		return
 	end
+	local isTimeout = eventName == "BossTimerExpired"
+	if not isTimeout then
+		if ReviveUi.gimmickRules.isTimeoutNoticeLocked(ReviveUi.timeoutNotice, os.clock()) then
+			return
+		end
+		-- A pillar crash knockdown keeps its own banner over the generic one.
+		if
+			eventName == "BossKnockdown"
+			and calloutKey == LocalizationKeys.Boss_Callout_PillarSmash
+			and calloutPill.Visible
+		then
+			return
+		end
+	end
+	calloutPill.Size = if isTimeout
+		then UDim2.fromOffset(760, hud.bossCalloutHeight * 2)
+		else UDim2.fromOffset(hud.bossCalloutWidth, hud.bossCalloutHeight)
 	calloutToken += 1
 	local token = calloutToken
 	calloutKey = style.key
@@ -2269,11 +2354,21 @@ local function showCallout(eventName: string, partId: string?)
 		calloutKey = nil
 		calloutPartKey = nil
 		calloutPill.Visible = false
+		if isTimeout then
+			ReviveUi.timeoutNotice = nil
+		end
 	end)
 end
 
-ReviveUi.onTimerExpired = function()
+ReviveUi.onTimerExpired = function(notice: any)
+	ReviveUi.timeoutNotice = notice
 	showCallout("BossTimerExpired")
+end
+
+ReviveUi.syncTimeoutVisibility = function(visible: boolean)
+	if calloutKey == LocalizationKeys.Boss_Timeout_Detail then
+		calloutPill.Visible = visible
+	end
 end
 
 local function clearRows()
@@ -3448,6 +3543,13 @@ end))
 track(player:GetAttributeChangedSignal("BossPillarSmashSeq"):Connect(function()
 	if player:GetAttribute("BossPillarSmashSeq") ~= nil then
 		showCallout("BossPillarSmash")
+	end
+end))
+track(player:GetAttributeChangedSignal("BossGimmickBanner"):Connect(function()
+	local value = player:GetAttribute("BossGimmickBanner")
+	local eventName = if type(value) == "string" then string.match(value, "^(%w+):") else nil
+	if eventName ~= nil then
+		showCallout(eventName)
 	end
 end))
 track(player:GetAttributeChangedSignal("BossReflectWarnSeq"):Connect(function()

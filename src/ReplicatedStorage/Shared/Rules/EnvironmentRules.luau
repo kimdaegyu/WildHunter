@@ -245,4 +245,36 @@ function EnvironmentRules.getAtmospherePreset(activeFloor: number?): AtmosphereP
 	return copyPreset(PRESETS[biomeId])
 end
 
+export type ArenaFloorPalette = {
+	floorColor: ColorRgb,
+	accentColor: ColorRgb,
+	material: string,
+	isOverride: boolean,
+}
+
+local function arenaPalette(floorColor: ColorRgb, accentColor: ColorRgb, material: string, isOverride: boolean)
+	return { floorColor = floorColor, accentColor = accentColor, material = material, isOverride = isOverride }
+end
+
+-- Biome defaults mirror the arena plate colors authored in DungeonDataSheet.
+local ARENA_BY_BIOME: { [BiomeId]: ArenaFloorPalette } = {
+	Lobby = arenaPalette(rgb(199, 155, 104), rgb(169, 180, 194), "Limestone", false),
+	ForestCavern = arenaPalette(rgb(199, 155, 104), rgb(169, 180, 194), "Sandstone", false),
+	MossyMire = arenaPalette(rgb(143, 122, 84), rgb(132, 148, 140), "Slate", false),
+	SunlitCanyon = arenaPalette(rgb(184, 122, 75), rgb(181, 152, 118), "Sandstone", false),
+	VolcanicDepths = arenaPalette(rgb(110, 88, 82), rgb(92, 84, 94), "Basalt", false),
+	FrostAbyss = arenaPalette(rgb(158, 194, 224), rgb(178, 198, 219), "Glacier", false),
+}
+
+local ARENA_OVERRIDES: { [number]: ArenaFloorPalette } = {
+	-- B8 Sunstripe Temple: muted golden sandstone, kept duller than the amber melee telegraphs.
+	[8] = arenaPalette(rgb(154, 136, 78), rgb(214, 172, 72), "Limestone", true),
+}
+
+function EnvironmentRules.resolveArenaFloorPalette(activeFloor: number?): ArenaFloorPalette
+	local override = if activeFloor ~= nil and isFinite(activeFloor) then ARENA_OVERRIDES[activeFloor] else nil
+	local source = override or ARENA_BY_BIOME[EnvironmentRules.resolveBiomeId(activeFloor)]
+	return arenaPalette(copyRgb(source.floorColor), copyRgb(source.accentColor), source.material, source.isOverride)
+end
+
 return EnvironmentRules

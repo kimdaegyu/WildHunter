@@ -201,4 +201,39 @@ return function(t: any)
 		assert.truthy(mutated.color ~= again.color)
 		assert.truthy(mutated.decay ~= again.decay)
 	end)
+
+	local function colorGap(a: any, b: any): number
+		return math.sqrt((a.r - b.r) ^ 2 + (a.g - b.g) ^ 2 + (a.b - b.b) ^ 2)
+	end
+
+	t.test("floor 8 arena uses a temple palette distinct from floor 7", function()
+		local b7 = EnvironmentRules.resolveArenaFloorPalette(7)
+		local b8 = EnvironmentRules.resolveArenaFloorPalette(8)
+		assert.falsy(b7.isOverride)
+		assert.truthy(b8.isOverride)
+		assert.truthy(colorGap(b7.floorColor, b8.floorColor) >= 30)
+		assert.truthy(b7.material ~= b8.material)
+		-- Warmer gold and less red than the canyon floor.
+		assert.truthy(b8.floorColor.g - b8.floorColor.b > b7.floorColor.g - b7.floorColor.b)
+		assert.truthy(b8.floorColor.r - b8.floorColor.g < b7.floorColor.r - b7.floorColor.g)
+		b8.floorColor.r = 0
+		assert.truthy(EnvironmentRules.resolveArenaFloorPalette(8).floorColor.r > 0)
+	end)
+
+	t.test("floor 8 arena keeps contrast against telegraphs", function()
+		local Telegraph = require("../../src/ReplicatedStorage/Shared/Rules/TelegraphVisualRules")
+		local floor = EnvironmentRules.resolveArenaFloorPalette(8).floorColor
+		for _, code in { "N01", "N08", "N09" } do
+			assert.truthy(colorGap(floor, Telegraph.resolveThreatPalette(code).fillRgb) >= 100)
+		end
+	end)
+
+	t.test("other and invalid floors keep their authored arena floor", function()
+		for floor = 1, 15 do
+			assert.equal(EnvironmentRules.resolveArenaFloorPalette(floor).isOverride, floor == 8)
+		end
+		assert.falsy(EnvironmentRules.resolveArenaFloorPalette(nil).isOverride)
+		assert.falsy(EnvironmentRules.resolveArenaFloorPalette(NAN).isOverride)
+		assert.falsy(EnvironmentRules.resolveArenaFloorPalette(math.huge).isOverride)
+	end)
 end

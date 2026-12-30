@@ -15,6 +15,20 @@ local PARTS = {
 	Horn = HORN,
 }
 
+local TAIL = {
+	breakPartId = "Tail",
+	hitZone = "Weak",
+	hitZoneMult = 1.45,
+	breakThresholdRatio = 0.17,
+	breakRewardItemId = 102,
+	breakRewardCount = 2,
+	partBreakFlinchSec = 5.5,
+}
+
+local TAIL_PARTS = {
+	Tail = TAIL,
+}
+
 local function pattern(id: number, minRange: number, maxRange: number, weight: number): any
 	return {
 		id = id,
@@ -372,13 +386,13 @@ return function(t: any)
 		assert.equal(released.state.pendingStatusBreak, nil)
 	end)
 
-	t.test("GroggyExpose applies 1.25x damage and 1.5x stun without double rewards", function()
+	t.test("GroggyExpose applies 1.5x damage and 1.5x stun without double rewards", function()
 		local state = BossCombatFSM.createInitial(5000, 100, 400, { HORN }, {
 			flinchDamageRatio = 0.01,
 		})
 		state.damageStateOverride = "GroggyExpose"
 		local groggy = BossCombatFSM.applyHit(state, hit(80, 70, 0, state.parts.Horn.threshold, "Horn"), PARTS)
-		assert.near(groggy.appliedHpDamage, 80 * 1.5 * 1.25, 1e-9)
+		assert.near(groggy.appliedHpDamage, 80 * 1.5 * 1.5, 1e-9)
 		assert.truthy(groggy.triggeredStun)
 		assert.equal(groggy.state.phase, "Stunned")
 		assert.equal(groggy.brokenPartId, "Horn")
@@ -546,5 +560,116 @@ return function(t: any)
 		local recovered = BossCombatFSM.step(stunned, BossCombatFSM.WALL_CRASH_STUN_SEC + 0.05)
 		assert.equal(recovered.phase, "Idle")
 		assert.equal(BossCombatFSM.resolveDamageState(recovered), "Vulnerable")
+	end)
+
+	t.test("Tail break enters a 5.5s GroggyExpose knockdown without touching knockdown buildup", function()
+		local state =
+			BossCombatFSM.startPattern(BossCombatFSM.createInitial(1000, 250, 320, { TAIL }), pattern(1, 0, 15, 100))
+		state.knockdownAccum = 40
+		assert.equal(state.parts.Tail.threshold, 170)
+
+		local broke = BossCombatFSM.applyHit(state, hit(100, 0, 0, 170, "Tail"), TAIL_PARTS)
+		assert.near(broke.appliedHpDamage, 145, 1e-9)
+		assert.equal(broke.brokenPartId, "Tail")
+		assert.equal(broke.bonusDrop.itemId, 102)
+		assert.equal(broke.bonusDrop.count, 2)
+		assert.truthy(broke.triggeredPartBreakStagger)
+		assert.truthy(broke.triggeredKnockdown)
+		assert.falsy(broke.triggeredStun)
+		assert.equal(broke.state.phase, "KnockedDown")
+		assert.equal(broke.state.activePattern, nil)
+		assert.equal(broke.state.statusDuration, 5.5)
+		assert.equal(broke.state.damageStateOverride, "GroggyExpose")
+		assert.equal(broke.state.knockdownThreshold, 320)
+		assert.equal(broke.state.knockdownAccum, 40)
+
+		local burst = BossCombatFSM.applyHit(broke.state, hit(100, 0, 0, 0, nil), TAIL_PARTS)
+		assert.equal(burst.damageState, "GroggyExpose")
+		assert.near(burst.appliedHpDamage, 150, 1e-9)
+		assert.falsy(burst.triggeredKnockdown)
+
+		assert.equal(BossCombatFSM.step(broke.state, 5.4).phase, "KnockedDown")
+		local recovered = BossCombatFSM.step(broke.state, 5.5)
+		assert.equal(recovered.phase, "Idle")
+		assert.equal(BossCombatFSM.resolveDamageState(recovered), "Vulnerable")
+	end)
+
+	t.test("Tail break knockdown floors at 5.5s and yields to kills and normal knockdowns", function()
+		local function breakWith(flinchSec: number?): any
+			local cfg: any = table.clone(TAIL)
+			cfg.partBreakFlinchSec = flinchSec
+			local state = BossCombatFSM.createInitial(1000, 250, 320, { cfg })
+			return BossCombatFSM.applyHit(state, hit(10, 0, 0, 170, "Tail"), { Tail = cfg })
+		end
+		assert.equal(breakWith(nil).state.statusDuration, 5.5)
+		assert.equal(breakWith(2.5).state.statusDuration, 5.5)
+		assert.equal(breakWith(0 / 0).state.statusDuration, 5.5)
+		assert.equal(breakWith(math.huge).state.statusDuration, 5.5)
+		assert.equal(breakWith(7).state.statusDuration, 7)
+
+		local state = BossCombatFSM.createInitial(1000, 250, 320, { TAIL })
+		local killed = BossCombatFSM.applyHit(state, hit(5000, 0, 0, 170, "Tail"), TAIL_PARTS)
+		assert.truthy(killed.bossKilled)
+		assert.equal(killed.state.phase, "Dead")
+		assert.falsy(killed.triggeredKnockdown)
+		assert.equal(killed.state.damageStateOverride, nil)
+
+		local normal = BossCombatFSM.applyHit(state, hit(10, 0, 320, 170, "Tail"), TAIL_PARTS)
+		assert.truthy(normal.triggeredKnockdown)
+		assert.falsy(normal.triggeredPartBreakStagger)
+		assert.equal(normal.state.statusDuration, 3.5)
+	end)
+
+	t.test("pending Tail break held by SuperArmorHard releases into a GroggyExpose knockdown", function()
+		local swipe = pattern(1, 0, 15, 100)
+		swipe.activeDamageState = "SuperArmorHard"
+		local started = BossCombatFSM.startPattern(BossCombatFSM.createInitial(1000, 250, 320, { TAIL }), swipe)
+		local active = BossCombatFSM.step(started, swipe.hitStartSec)
+		local held = BossCombatFSM.applyHit(active, hit(10, 0, 0, 170, "Tail"), TAIL_PARTS)
+		assert.equal(held.brokenPartId, "Tail")
+		assert.equal(held.state.phase, "Active")
+		assert.equal(held.state.pendingStatusBreak, "PartBreak")
+		assert.falsy(held.triggeredKnockdown)
+
+		local recovery = BossCombatFSM.step(held.state, swipe.hitEndSec - swipe.hitStartSec)
+		local released = BossCombatFSM.applyHit(recovery, hit(10, 0, 0, 0, nil), TAIL_PARTS)
+		assert.truthy(released.triggeredPartBreakStagger)
+		assert.truthy(released.triggeredKnockdown)
+		assert.equal(released.state.phase, "KnockedDown")
+		assert.equal(released.state.statusDuration, 5.5)
+		assert.equal(released.state.damageStateOverride, "GroggyExpose")
+		assert.equal(released.state.pendingStatusBreak, nil)
+		assert.equal(released.state.knockdownThreshold, 320)
+	end)
+
+	t.test("resolveTurnRate maps heavy, agile, and medium bosses", function()
+		for _, id in { 104, 105, 106, 107, 110, 111, 113, 114 } do
+			assert.equal(BossCombatFSM.resolveTurnRate(id), 1.8)
+		end
+		for _, id in { 101, 102, 103, 108, 109, 115 } do
+			assert.equal(BossCombatFSM.resolveTurnRate(id), 2.8)
+		end
+		assert.equal(BossCombatFSM.resolveTurnRate(100), 2.2)
+		assert.equal(BossCombatFSM.resolveTurnRate(112), 2.2)
+		assert.equal(BossCombatFSM.resolveTurnRate(nil), 2.2)
+		assert.equal(BossCombatFSM.resolveTurnRate(0 / 0), 2.2)
+		assert.equal(BossCombatFSM.resolveTurnRate(math.huge), 2.2)
+	end)
+
+	t.test("computePostRecoveryTurnDelay adds heavy and tail-broken inertia inside the clamp", function()
+		local delay = BossCombatFSM.computePostRecoveryTurnDelay
+		assert.near(delay(nil, nil), 0.55, 1e-9)
+		assert.near(delay("Combo", false), 0.55, 1e-9)
+		assert.near(delay("Roar", true), 0.70, 1e-9)
+		for _, category in { "Melee", "Charge", "LeapSlam", "AoE" } do
+			assert.near(delay(category, false), 0.70, 1e-9)
+			assert.near(delay(category, true), 0.85, 1e-9)
+		end
+		for _, category in { "", "Unknown", "Melee", "Combo" } do
+			for _, broken in { false, true } do
+				local value = delay(category, broken)
+				assert.truthy(value >= 0.45 and value <= 0.95)
+			end
+		end
 	end)
 end

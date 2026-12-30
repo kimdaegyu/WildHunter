@@ -819,6 +819,124 @@ local function showBanner(action: LevelUpFeedbackRules.FeedbackAction)
 	end)
 end
 
+local function presentFeedback(action: LevelUpFeedbackRules.FeedbackAction)
+	local isMilestone = action.soundCue == "LevelUpMilestone"
+	SoundManager.playCue(action.soundCue)
+	triggerFlashVfx(isMilestone)
+	spawnCharacterLightPillar(isMilestone)
+	showBanner(action)
+end
+
+-- The server sends the level-up just before the dungeon sync that starts the Boss KO cutscene.
+local KO_GRACE_SEC = 0.3
+local KO_POLL_SEC = 0.05
+local koStartedAt: number? = nil
+local pendingAction: LevelUpFeedbackRules.FeedbackAction? = nil
+local pendingSince = 0
+local pendingFloor: any = nil
+local pendingReplay = false
+local deferTask: thread? = nil
+
+local function isKoCutsceneActive(): boolean
+	if player:GetAttribute("BossCutsceneActive") ~= true then
+		return false
+	end
+	-- BossCutsceneActive covers both shots; only the defeat shot builds this banner.
+	local overlay = playerGui:FindFirstChild("WildHunterBossCutscene")
+	return overlay ~= nil and overlay:FindFirstChild("DefeatBanner", true) ~= nil
+end
+
+local function shouldHoldFeedback(now: number): boolean
+	if isKoCutsceneActive() then
+		local startedAt = koStartedAt or now
+		koStartedAt = startedAt
+		return LevelUpFeedbackRules.shouldDeferLevelUpBanner(true, now - startedAt)
+	end
+	koStartedAt = nil
+	return false
+end
+
+local function flushPendingFeedback()
+	local action = pendingAction
+	pendingAction = nil
+	deferTask = nil
+	if cleaned or action == nil then
+		return
+	end
+	if pendingReplay then
+		showBanner(action)
+	else
+		presentFeedback(action)
+	end
+	pendingReplay = false
+end
+
+local function pollPendingFeedback()
+	deferTask = nil
+	if cleaned or pendingAction == nil then
+		return
+	end
+	local now = os.clock()
+	local waited = now - pendingSince
+	local leftDungeon = player:GetAttribute("ActiveDungeonFloor") ~= pendingFloor
+	if not leftDungeon and waited < LevelUpFeedbackRules.KO_MAX_DEFER_SEC then
+		local awaitingKo = waited < KO_GRACE_SEC and not isKoCutsceneActive()
+		if awaitingKo or shouldHoldFeedback(now) then
+			deferTask = task.delay(KO_POLL_SEC, pollPendingFeedback)
+			return
+		end
+	end
+	flushPendingFeedback()
+end
+
+local function holdFeedback(action: LevelUpFeedbackRules.FeedbackAction, replay: boolean)
+	if pendingAction == nil then
+		pendingAction = action
+		pendingSince = os.clock()
+		pendingFloor = player:GetAttribute("ActiveDungeonFloor")
+		pendingReplay = replay
+	else
+		pendingAction = LevelUpFeedbackRules.mergePendingMilestone(pendingAction, action)
+		pendingReplay = pendingReplay and replay
+	end
+	if deferTask == nil then
+		deferTask = task.delay(KO_POLL_SEC, pollPendingFeedback)
+	end
+end
+
+local function queueFeedback(action: LevelUpFeedbackRules.FeedbackAction)
+	if
+		pendingAction ~= nil
+		or shouldHoldFeedback(os.clock())
+		or (player:GetAttribute("InBossZone") == true and not isKoCutsceneActive())
+	then
+		holdFeedback(action, false)
+	else
+		presentFeedback(action)
+	end
+end
+
+track(player:GetAttributeChangedSignal("BossCutsceneActive"):Connect(function()
+	koStartedAt = nil
+	-- The defeat banner is built right after the attribute is set.
+	task.defer(function()
+		if cleaned or not shouldHoldFeedback(os.clock()) then
+			return
+		end
+		local shown = activeBannerAction
+		if shown ~= nil and bannerHost.Visible then
+			bannerToken += 1
+			bannerHost.Visible = false
+			bannerActiveUntil = 0
+			activeBannerAction = nil
+			cancelTweens()
+			flashRoot.Visible = false
+			clearVfxInstances()
+			holdFeedback(shown, true)
+		end
+	end)
+end))
+
 local function onHunterLevelUp(rawPayload: unknown)
 	if cleaned or type(rawPayload) ~= "table" then
 		return
@@ -860,11 +978,7 @@ local function onHunterLevelUp(rawPayload: unknown)
 		baseDamageDelta = baseDamageDelta,
 	})
 
-	local isMilestone = action.soundCue == "LevelUpMilestone"
-	SoundManager.playCue(action.soundCue)
-	triggerFlashVfx(isMilestone)
-	spawnCharacterLightPillar(isMilestone)
-	showBanner(action)
+	queueFeedback(action)
 end
 
 track(levelUpRemote.OnClientEvent:Connect(onHunterLevelUp))
@@ -884,6 +998,11 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	pendingAction = nil
+	if deferTask ~= nil then
+		task.cancel(deferTask)
+		deferTask = nil
+	end
 	stopLocale()
 	cancelTweens()
 	clearVfxInstances()

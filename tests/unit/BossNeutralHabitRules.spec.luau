@@ -20,7 +20,7 @@ return function(t: any)
 		end
 	end)
 
-	t.test("B7F Bull (107) and B10F Magma Rhino (110) diverge strongly despite sharing N03/N06/N09/N10", function()
+	t.test("B7F Bull (107) and B10F Magma Rhino (110) keep distinct openers on shared N03/N06/N09/N10", function()
 		-- Close front (10 studs): Bull heavily favors N03 slam; Rhino favors N09 space-maker over N03.
 		local bullCloseN03 = BossNeutralHabitRules.computeWeightMultiplier(107, "N03", { distance = 10 })
 		local bullCloseN09 = BossNeutralHabitRules.computeWeightMultiplier(107, "N09", { distance = 10 })
@@ -30,14 +30,14 @@ return function(t: any)
 		local rhinoCloseN03 = BossNeutralHabitRules.computeWeightMultiplier(110, "N03", { distance = 10 })
 		assert.truthy(rhinoCloseN09 > rhinoCloseN03 * 2, "Rhino favors N09 up close")
 
-		-- Mid range (18 studs): Rhino strongly favors N06 charge; Bull suppresses N06 and prefers N03.
+		-- Mid range (18 studs): both favor the N06 charge.
 		local rhinoMidN06 = BossNeutralHabitRules.computeWeightMultiplier(110, "N06", { distance = 18 })
 		local rhinoMidN03 = BossNeutralHabitRules.computeWeightMultiplier(110, "N03", { distance = 18 })
 		assert.truthy(rhinoMidN06 > rhinoMidN03 * 4, "Rhino commits to N06 at mid range")
 
 		local bullMidN03 = BossNeutralHabitRules.computeWeightMultiplier(107, "N03", { distance = 18 })
 		local bullMidN06 = BossNeutralHabitRules.computeWeightMultiplier(107, "N06", { distance = 18 })
-		assert.truthy(bullMidN03 > bullMidN06 * 4, "Bull suppresses N06 at close-mid range")
+		assert.truthy(bullMidN06 > bullMidN03, "Bull favors N06 at mid range")
 	end)
 
 	t.test("B2F Fox (102) and B15F Pomeranian (115) diverge on shared kit N01/N05/N06/N08", function()
@@ -72,7 +72,7 @@ return function(t: any)
 			distance = 10,
 			lastPatternCode = "N04",
 		})
-		assert.truthy(tigerAfterN01 > tigerAfterN04 * 2, "Tiger boosts N08 after N01 recovery")
+		assert.near(tigerAfterN01 / tigerAfterN04, 1.55, 1e-9)
 	end)
 
 	t.test("B3F Wolf (103) uses angled lateral flank approach direction while direct bosses go straight", function()
@@ -80,5 +80,36 @@ return function(t: any)
 		local dx, dz = BossNeutralHabitRules.computeApproachDirection(104, 0, 0, 0, 30, 1)
 		assert.truthy(math.abs(wx) > 0.3, "Wolf angles laterally")
 		assert.truthy(math.abs(dx) < 0.01 and dz > 0.99, "Boar approaches directly")
+	end)
+
+	t.test("B7F Bull (107) follows N03 and N09 with an N06 charge from 8 to 42 studs", function()
+		local profile = BossNeutralHabitRules.getProfile(107) :: any
+		assert.equal(profile.followUpAfterCode.N03, "N06")
+		assert.equal(profile.followUpAfterCode.N09, "N06")
+		assert.equal(profile.followUpBoost, 2.0)
+		for _, last in { "N03", "N09" } do
+			for _, distance in { 8, 12, 18, 24 } do
+				local best, bestWeight = "", -1
+				for _, code in profile.neutralCodes do
+					local weight = BossNeutralHabitRules.computeWeightMultiplier(
+						107,
+						code,
+						{ distance = distance, lastPatternCode = last }
+					)
+					if weight > bestWeight then
+						best, bestWeight = code, weight
+					end
+				end
+				assert.equal(best, "N06")
+			end
+		end
+		assert.truthy(BossNeutralHabitRules.computeWeightMultiplier(107, "N06", { distance = 42 }) >= 1)
+		assert.truthy(BossNeutralHabitRules.computeWeightMultiplier(107, "N06", { distance = 6 }) < 1)
+	end)
+
+	t.test("B8F Tiger (108) N01 -> N08 follow-up boost is reduced to 1.55", function()
+		local profile = BossNeutralHabitRules.getProfile(108) :: any
+		assert.equal(profile.followUpAfterCode.N01, "N08")
+		assert.equal(profile.followUpBoost, 1.55)
 	end)
 end

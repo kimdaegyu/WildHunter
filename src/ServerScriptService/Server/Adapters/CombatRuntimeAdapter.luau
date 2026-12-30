@@ -11,6 +11,7 @@ local TableData = require(ReplicatedStorage.Core.TableData)
 local CombatTableLoader = require(ReplicatedStorage.Shared.Config.CombatTableLoader)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
+local DamageRules = require(ReplicatedStorage.Shared.Rules.DamageRules)
 local DungeonShrineRules = require(ReplicatedStorage.Shared.Rules.DungeonShrineRules)
 local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
 local BossPatternStageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRules)
@@ -113,6 +114,9 @@ local visuals: { [number]: WeaponVisual } = {}
 local attackUntil: { [number]: number } = {}
 -- Server estimate of when each attack activation began, so a later Reflect does not punish earlier swings.
 local attackStartByUser: { [number]: { serial: number, at: number } } = {}
+-- Distance to the boss when each Skill1 cast began, measured on the server for the gap-close bonus.
+local skillCastByUser: { [number]: { serial: number, at: number, distance: number } } = {}
+local SKILL_CAST_MAX_AGE_SEC = 4
 local iframeByUser: { [number]: { startAt: number, endAt: number, serial: number } } = {}
 -- One Just Dodge reward per roll: the roll's serial is remembered once it has paid out.
 local dodgeSerialByUser: { [number]: number } = {}
@@ -891,6 +895,8 @@ local function onHitDummy(player: Player, payload: { [string]: any })
 			fz = flat.Z,
 			damage = dealtDamage,
 			isCritical = result.isCritical,
+			isBurstWindow = false,
+			isWeakTail = false,
 			evaded = result.evaded,
 			moveSlot = moveSlot,
 			hitstopSec = result.hitstopSec,
@@ -972,6 +978,60 @@ local function resolveFacing(payload: { [string]: any }, root: BasePart): (numbe
 	end
 	local look = root.CFrame.LookVector
 	return look.X, look.Z
+end
+
+local function onSkillStart(player: Player, payload: { [string]: any })
+	local serial = payload.attackSerial
+	if
+		payload.moveSlot ~= "Skill1"
+		or type(serial) ~= "number"
+		or serial ~= serial
+		or math.abs(serial) >= math.huge
+	then
+		return
+	end
+	local userId = player.UserId
+	local now = os.clock()
+	local character = player.Character
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local target = dungeonAdapter().getBossHitTarget(userId, nil, root.Position)
+	if type(target) ~= "table" or typeof(target.pos) ~= "Vector3" then
+		skillCastByUser[userId] = nil
+		return
+	end
+	local offset = target.pos - root.Position
+	skillCastByUser[userId] = { serial = serial, at = now, distance = Vector3.new(offset.X, 0, offset.Z).Magnitude }
+end
+
+local function resolveSkillBonus(
+	userId: number,
+	moveSlot: string,
+	attackSerial: number?,
+	partId: string?,
+	target: any,
+	now: number
+): (DamageRules.ConditionalSkillBonus, number)
+	local cast = skillCastByUser[userId]
+	local startDistance: number? = nil
+	if cast ~= nil and cast.serial == attackSerial and now - cast.at <= SKILL_CAST_MAX_AGE_SEC then
+		startDistance = cast.distance
+	end
+	-- A bonus must never enlarge damage the boss reflects back at the attacker.
+	if target.damageState == "Reflect" or target.damageState == "Invulnerable" then
+		return DamageRules.computeConditionalSkillBonus({ moveKey = "" }), 1.0
+	end
+	local bonus = DamageRules.computeConditionalSkillBonus({
+		moveKey = moveSlot,
+		bossPhase = target.phase,
+		bossDamageState = target.damageState,
+		startDistanceStuds = startDistance,
+		hitPartId = partId,
+		partAlreadyBroken = target.partBroken ~= false,
+	})
+	return bonus, DamageRules.capSkillBonusMult(bonus.hpDamageMult, target.externalDamageMult)
 end
 
 local function onHitBoss(player: Player, payload: { [string]: any })
@@ -1067,7 +1127,8 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		player:GetAttribute("ShrineMoveSpeedBonus"),
 		player:GetAttribute("ShrineBuffActive")
 	)
-	local bossDealt = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult)
+	local skillBonus, skillMult = resolveSkillBonus(player.UserId, moveSlot, attackSerial, partId, target, now)
+	local bossDealt = CheatRuntimeAdapter.resolveDealtDamage(player.UserId, result.damage * shrineAtkMult * skillMult)
 	local isMaxChargeOrSpecial = moveSlot == "Special"
 		or moveSlot == "Charge3"
 		or (moveSlot == "Charge2" and state.weaponType ~= "Greatsword")
@@ -1094,10 +1155,13 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 		damage = bossDealt,
 		stunDamage = result.stunDamage,
 		knockdownDamage = result.knockdownDamage,
-		partBreakDamage = result.partBreakDamage,
+		partBreakDamage = result.partBreakDamage * skillBonus.partBreakMult,
 		partId = partId,
 		weaponType = state.weaponType,
 		isMaxChargeOrSpecial = isMaxChargeOrSpecial,
+		isBurstWindow = DamageRules.isBurstWindow(target.phase, target.damageState),
+		isWeakTail = partId == "Tail" and target.partBroken == false,
+		skillBonusTag = if skillBonus.bonusTag ~= "None" then skillBonus.bonusTag else nil,
 		isCritical = result.isCritical,
 		moveSlot = moveSlot,
 		hitstopSec = result.hitstopSec,
@@ -1279,6 +1343,7 @@ function CombatRuntimeAdapter.resetPlayerCombatResources(player: Player)
 	ccByUser[userId] = nil
 	iframeByUser[userId] = nil
 	superArmorByUser[userId] = nil
+	skillCastByUser[userId] = nil
 end
 
 function CombatRuntimeAdapter.isPlayerInvulnerable(userId: number, now: number): boolean
@@ -1792,6 +1857,8 @@ local function onHitPlayer(player: Player, payload: { [string]: any })
 			fz = flat.Z,
 			damage = pvpResult.damage,
 			isCritical = pvpResult.isCritical,
+			isBurstWindow = false,
+			isWeakTail = false,
 			evaded = pvpResult.evaded,
 			moveSlot = moveSlot,
 			hitstopSec = combatResult.hitstopSec,
@@ -1952,6 +2019,8 @@ local function onCombatAction(player: Player, action: unknown, payload: unknown)
 		onDodge(player)
 	elseif action == "SpecialStart" then
 		onSpecialStart(player, body)
+	elseif action == "SkillStart" then
+		onSkillStart(player, body)
 	end
 end
 
@@ -2020,6 +2089,7 @@ local function forgetPlayer(player: Player)
 	states[userId] = nil
 	attackUntil[userId] = nil
 	attackStartByUser[userId] = nil
+	skillCastByUser[userId] = nil
 	iframeByUser[userId] = nil
 	dodgeSerialByUser[userId] = nil
 	lastJustDodgeSerialByUser[userId] = nil
@@ -2059,6 +2129,7 @@ function CombatRuntimeAdapter.init()
 			HitPlayer = 0.1,
 			Dodge = 0.25,
 			SpecialStart = 0.25,
+			SkillStart = 0.25,
 		},
 		Capacity = 16,
 		RefillPerSecond = 10,

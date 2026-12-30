@@ -83,15 +83,15 @@ local EXPECTED_SFX = {
 return function(t: any)
 	local assert = t.assert
 
-	t.test("P046 reserves a 4.0s facing-locked reflect plus 2.0s exhausted recovery", function()
+	t.test("P046 reserves a 3.0s facing-locked reflect plus 4.5s exhausted recovery", function()
 		local plan = mustPlan("P046")
 		assert.equal(plan.activeDamageState, "Reflect")
-		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.equal(plan.recoveryDamageState, "GroggyExpose")
 		assert.near(plan.stages[1].stage.hitStartServerTime, 10.95, 1e-9)
-		assert.near(plan.stages[1].stage.hitEndServerTime, 14.95, 1e-9)
-		assert.near(plan.recoveryEndServerTime, 16.95, 1e-9)
-		assert.near(plan.reflectWindowEndServerTime - plan.reflectWindowStartServerTime, 4.0, 1e-9)
-		assert.equal(BossGimmickRules.P046_EXHAUSTED_DURATION_SEC, 2.0)
+		assert.near(plan.stages[1].stage.hitEndServerTime, 13.95, 1e-9)
+		assert.near(plan.recoveryEndServerTime, 18.45, 1e-9)
+		assert.near(plan.reflectWindowEndServerTime - plan.reflectWindowStartServerTime, 3.0, 1e-9)
+		assert.equal(BossGimmickRules.P046_EXHAUSTED_DURATION_SEC, 4.5)
 		local adapter = fs.readFile("src/ServerScriptService/Server/Adapters/DungeonRuntimeAdapter.luau") :: string
 		assert.truthy(string.find(adapter, "clearP046Reflect", 1, true) ~= nil)
 		assert.truthy(string.find(adapter, "reflectCancelled", 1, true) ~= nil)

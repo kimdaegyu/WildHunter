@@ -529,6 +529,7 @@ end
 
 export type TelegraphVisualMode =
 	"LimbFlashOnly"
+	| "GroundFillTelegraph"
 	| "ChargeFissure"
 	| "LandingShadow"
 	| "WaveWall3D"
@@ -539,14 +540,14 @@ export type TelegraphVisualMode =
 	| "FrostWall3D"
 	| "SafeObject3D"
 local modes: { [string]: TelegraphVisualMode } = {
-	N01 = "LimbFlashOnly",
-	N02 = "LimbFlashOnly",
-	N03 = "LimbFlashOnly",
-	N04 = "LimbFlashOnly",
-	N05 = "LimbFlashOnly",
-	N08 = "LimbFlashOnly",
-	BasicAttack = "LimbFlashOnly",
-	P065 = "LimbFlashOnly",
+	N01 = "GroundFillTelegraph",
+	N02 = "GroundFillTelegraph",
+	N03 = "GroundFillTelegraph",
+	N04 = "GroundFillTelegraph",
+	N05 = "GroundFillTelegraph",
+	N08 = "GroundFillTelegraph",
+	BasicAttack = "GroundFillTelegraph",
+	P065 = "GroundFillTelegraph",
 	N06 = "ChargeFissure",
 	P002 = "ChargeFissure",
 	P044 = "ChargeFissure",
@@ -590,6 +591,183 @@ function TelegraphVisualRules.resolveTelegraphVisualMode(patternCode: string, sh
 		return "BreathStream3D"
 	end
 	return modes[patternCode] or "LimbFlashOnly"
+end
+
+export type TelegraphThreatTier = "NormalMelee" | "HeavyDanger" | "JumpRing" | "SafeZone"
+
+export type ThreatPaletteSpec = {
+	tier: TelegraphThreatTier,
+	fillRgb: ColorRgb,
+	rimRgb: ColorRgb,
+	lockFlashRgb: ColorRgb,
+}
+
+export type LeapSlamTelegraphSpec = {
+	outerRadiusStuds: number,
+	fillRadiusStuds: number,
+	fillTransparency: number,
+	rimThicknessStuds: number,
+	isLockFlash: boolean,
+}
+
+export type JumpRingPreLaunchSpec = {
+	isWindup: boolean,
+	convergingRadiusStuds: number,
+	ringTransparency: number,
+	pulseAlpha: number,
+	smoothSegmentCount: number,
+	gapFillOverlap: number,
+}
+
+export type BossHighlightKind = "HitFlash" | "StatusTint" | "DamageReduction" | "Afterimage"
+
+export type BossHighlightSpec = {
+	fillTransparency: number,
+	outlineTransparency: number,
+	durationSec: number,
+}
+
+local THREAT_COLORS: { [string]: ColorRgb } = {
+	NormalMelee = rgb(251, 168, 36),
+	HeavyDanger = rgb(239, 48, 48),
+	JumpRing = rgb(56, 210, 255),
+	SafeZone = rgb(52, 211, 153),
+}
+
+local THREAT_TIERS: { [string]: TelegraphThreatTier } = {
+	N01 = "NormalMelee",
+	N04 = "NormalMelee",
+	BasicAttack = "NormalMelee",
+	P065 = "NormalMelee",
+	N09 = "JumpRing",
+	P010 = "JumpRing",
+	P047 = "JumpRing",
+}
+
+-- `shape` lets multi-form patterns (P006, P035) color only their ring stages as JumpRing.
+function TelegraphVisualRules.resolveThreatPalette(
+	patternCode: string,
+	isSafeArea: boolean?,
+	shape: string?
+): ThreatPaletteSpec
+	local tier: TelegraphThreatTier = "HeavyDanger"
+	if isSafeArea == true then
+		tier = "SafeZone"
+	elseif type(patternCode) == "string" then
+		local known = THREAT_TIERS[patternCode]
+		if known ~= nil then
+			tier = known
+		elseif TelegraphVisualRules.resolveTelegraphVisualMode(patternCode, shape) == "WaveWall3D" then
+			tier = "JumpRing"
+		else
+			local base, suffix = string.match(patternCode, "^(P%d+)[_:%-](.+)$")
+			if
+				(base == "P006" or base == "P035")
+				and suffix ~= nil
+				and (
+					string.find(string.lower(suffix), "ring", 1, true) ~= nil
+					or string.find(string.lower(suffix), "wave", 1, true) ~= nil
+				)
+			then
+				tier = "JumpRing"
+			end
+		end
+	end
+	local threat = THREAT_COLORS[tier]
+	return {
+		tier = tier,
+		fillRgb = copyRgb(threat),
+		rimRgb = copyRgb(threat),
+		lockFlashRgb = rgb(255, 255, 255),
+	}
+end
+
+local LEAP_LOCK_FLASH_SEC = 0.25
+local LEAP_FILL_START = 0.62
+local LEAP_FILL_END = 0.32
+local MAX_TELEGRAPH_RADIUS = 500
+
+TelegraphVisualRules.LEAP_LOCK_FLASH_SEC = LEAP_LOCK_FLASH_SEC
+
+local function boundedRadius(value: any, fallback: number): number
+	if not isFinite(value) or value <= 0 then
+		return fallback
+	end
+	return math.min(value, MAX_TELEGRAPH_RADIUS)
+end
+
+-- Exact-radius rim with a fill that grows to meet it. The rim flashes white for the final 0.25s.
+function TelegraphVisualRules.computeLeapSlamTelegraphSpec(
+	radiusStuds: number,
+	progress: number,
+	timeToHitSec: number
+): LeapSlamTelegraphSpec
+	local radius = boundedRadius(radiusStuds, DEFAULT_FOOTPRINT_RADIUS)
+	local t = clamp01(progress)
+	local isLockFlash = isFinite(timeToHitSec) and timeToHitSec > 0 and timeToHitSec <= LEAP_LOCK_FLASH_SEC
+	local thickness = math.clamp(radius * 0.04, 0.35, 0.9)
+	return {
+		outerRadiusStuds = radius,
+		fillRadiusStuds = radius * t,
+		fillTransparency = LEAP_FILL_START + (LEAP_FILL_END - LEAP_FILL_START) * t,
+		rimThicknessStuds = if isLockFlash then thickness * 1.5 else thickness,
+		isLockFlash = isLockFlash,
+	}
+end
+
+local JUMP_PRELAUNCH_SEC = 0.90
+local JUMP_PRELAUNCH_SPREAD = 14
+local DEFAULT_RING_START_RADIUS = 4
+
+TelegraphVisualRules.JUMP_PRELAUNCH_SEC = JUMP_PRELAUNCH_SEC
+
+-- Warning ring that contracts onto the launch radius over the final 0.90s before a jump wave.
+function TelegraphVisualRules.computeJumpRingPreLaunchSpec(
+	startRadiusStuds: number,
+	progress: number,
+	timeToHitSec: number,
+	isMobile: boolean?
+): JumpRingPreLaunchSpec
+	local radius = boundedRadius(startRadiusStuds, DEFAULT_RING_START_RADIUS)
+	local t = clamp01(progress)
+	local isWindup = isFinite(timeToHitSec) and timeToHitSec > 0 and timeToHitSec <= JUMP_PRELAUNCH_SEC
+	local u = if isWindup then 1 - timeToHitSec / JUMP_PRELAUNCH_SEC else 1
+	-- Stages shorter than the window still contract across their whole length.
+	if isWindup and t < 1 and timeToHitSec / (1 - t) < JUMP_PRELAUNCH_SEC then
+		u = t
+	end
+	local remaining = 1 - u
+	return {
+		isWindup = isWindup,
+		convergingRadiusStuds = radius + JUMP_PRELAUNCH_SPREAD * remaining * remaining,
+		ringTransparency = if isWindup then 0.10 + 0.35 * remaining else 1,
+		pulseAlpha = if isWindup then clamp01(0.5 + 0.5 * math.sin(u * math.pi * 6 - math.pi / 2)) else 0,
+		smoothSegmentCount = if isMobile == true then 36 else 56,
+		gapFillOverlap = 1.2,
+	}
+end
+
+local MIN_BOSS_FILL_TRANSPARENCY = 0.84
+local BOSS_HIGHLIGHTS: { [string]: BossHighlightSpec } = {
+	HitFlash = { fillTransparency = 0.88, outlineTransparency = 0.12, durationSec = 0.12 },
+	StatusTint = { fillTransparency = 0.90, outlineTransparency = 0.25, durationSec = 1.0 },
+	DamageReduction = { fillTransparency = 0.86, outlineTransparency = 0.10, durationSec = 1.0 },
+	Afterimage = { fillTransparency = 0.86, outlineTransparency = 0.20, durationSec = 0.24 },
+}
+
+-- Keeps boss highlights to a crisp outline so the pose underneath stays readable.
+function TelegraphVisualRules.resolveBossHighlightSpec(kind: BossHighlightKind, reducedVfx: boolean?): BossHighlightSpec
+	local spec = (if type(kind) == "string" then BOSS_HIGHLIGHTS[kind] else nil) or BOSS_HIGHLIGHTS.StatusTint
+	local reduced = reducedVfx == true
+	return {
+		fillTransparency = math.clamp(
+			spec.fillTransparency + (if reduced then 0.04 else 0),
+			MIN_BOSS_FILL_TRANSPARENCY,
+			1
+		),
+		outlineTransparency = math.clamp(spec.outlineTransparency + (if reduced then 0.08 else 0), 0.05, 0.35),
+		durationSec = spec.durationSec,
+	}
 end
 
 TelegraphVisualRules.OVERLAY = table.freeze({ gap = 12, width = 266, height = 42, edgeBottom = 0.65 })

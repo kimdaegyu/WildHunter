@@ -23,6 +23,8 @@ export type PartSelectResult = {
 local FALLBACK_DIR: Vec3 = { x = 0, y = 0, z = -1 }
 local BEHIND_PENALTY = 1
 local SCORE_EPSILON = 1e-9
+local REAR_TAIL_BONUS = 2.20
+local DEFAULT_REAR_HALF_ANGLE_DEG = 60
 
 local function isFinite(value: number?): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
@@ -81,8 +83,46 @@ local function rayPenalty(partPos: Vec3, attackerPos: Vec3, attackDir: Vec3): nu
 	return penalty
 end
 
-local function tieBreakBonus(candidate: PartHitCandidate): number
+local function isFiniteVec(value: Vec3?): boolean
+	return type(value) == "table"
+		and isFinite((value :: Vec3).x)
+		and isFinite((value :: Vec3).y)
+		and isFinite((value :: Vec3).z)
+end
+
+-- True when the attacker stands inside the rear arc (default 120 degrees wide) on the XZ plane.
+function BossHitboxRules.isAttackerBehindBoss(
+	attackerPos: Vec3,
+	bossPos: Vec3,
+	bossForward: Vec3,
+	rearHalfAngleDeg: number?
+): boolean
+	if not isFiniteVec(attackerPos) or not isFiniteVec(bossPos) or not isFiniteVec(bossForward) then
+		return false
+	end
+	local halfAngle = DEFAULT_REAR_HALF_ANGLE_DEG
+	if rearHalfAngleDeg ~= nil then
+		if not isFinite(rearHalfAngleDeg) then
+			return false
+		end
+		halfAngle = math.clamp(rearHalfAngleDeg, 0, 180)
+	end
+	local toX = attackerPos.x - bossPos.x
+	local toZ = attackerPos.z - bossPos.z
+	local toLen = math.sqrt(toX * toX + toZ * toZ)
+	local fwdLen = math.sqrt(bossForward.x * bossForward.x + bossForward.z * bossForward.z)
+	if not isFinite(toLen) or not isFinite(fwdLen) or toLen < 1e-6 or fwdLen < 1e-6 then
+		return false
+	end
+	local dot = (toX / toLen) * (bossForward.x / fwdLen) + (toZ / toLen) * (bossForward.z / fwdLen)
+	return dot <= -math.cos(math.rad(halfAngle))
+end
+
+local function tieBreakBonus(candidate: PartHitCandidate, preferRearTail: boolean?): number
 	local bonus = 0
+	if preferRearTail == true and candidate.partId == "Tail" and candidate.isBroken ~= true then
+		bonus += REAR_TAIL_BONUS
+	end
 	if candidate.isBreakable == true and candidate.isBroken ~= true then
 		bonus += 0.55
 	end
@@ -96,7 +136,8 @@ function BossHitboxRules.selectBestPart(
 	candidates: { PartHitCandidate },
 	attackerPos: Vec3,
 	attackDir: Vec3,
-	strikeCenter: Vec3
+	strikeCenter: Vec3,
+	preferRearTail: boolean?
 ): PartSelectResult?
 	if candidates == nil or #candidates == 0 then
 		return nil
@@ -111,7 +152,7 @@ function BossHitboxRules.selectBestPart(
 			local partPos = sanitizeVec(candidate.partPos)
 			local distToCenter = distance3D(partPos, strike)
 			local spatialCost = distToCenter * 0.70 + rayPenalty(partPos, origin, facing) * 0.30
-			local score = -spatialCost + tieBreakBonus(candidate)
+			local score = -spatialCost + tieBreakBonus(candidate, preferRearTail)
 			local replace = bestId == nil or score > (bestScore + SCORE_EPSILON)
 			if
 				not replace

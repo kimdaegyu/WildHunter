@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local InputMode = require(ReplicatedStorage.Core.InputMode)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
+local TelegraphVisualRules = require(ReplicatedStorage.Shared.Rules.TelegraphVisualRules)
 local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
 local ClientSettingsStore = require(script.Parent.ClientSettingsStore)
 
@@ -1322,13 +1323,23 @@ function VfxManager.flashModel(model: Model?, spec: VfxContractRules.HitFlashSpe
 	local highlight = state.highlight
 	highlight.Adornee = model
 	highlight.FillColor = rgbColor(spec.color)
-	highlight.FillTransparency = spec.fillTransparency
 	highlight.OutlineColor = highlight.FillColor
-	highlight.OutlineTransparency = math.min(0.6, spec.fillTransparency * 0.25)
+	local durationSec = spec.durationSec
+	if model:GetAttribute("IsBoss") == true or model:HasTag("BossArenaModel") or model.Name == "Boss_AshWyvern" then
+		-- Bosses get a rim flash so their pose stays readable under rapid hits.
+		local bossSpec =
+			TelegraphVisualRules.resolveBossHighlightSpec("HitFlash", ClientSettingsStore.get().reducedVfx == true)
+		highlight.FillTransparency = math.max(0.85, bossSpec.fillTransparency)
+		highlight.OutlineTransparency = bossSpec.outlineTransparency
+		durationSec = math.min(durationSec, bossSpec.durationSec)
+	else
+		highlight.FillTransparency = spec.fillTransparency
+		highlight.OutlineTransparency = math.min(0.6, spec.fillTransparency * 0.25)
+	end
 	highlight.DepthMode = Enum.HighlightDepthMode.Occluded
 	highlight.Enabled = true
 	highlight.Parent = getRuntimeFolder()
-	task.delay(spec.durationSec, function()
+	task.delay(durationSec, function()
 		local current = flashes[model]
 		if current ~= nil and current.token == token then
 			current.highlight.Enabled = false

@@ -77,6 +77,10 @@ local C = {
 	} :: { [string]: string },
 	DUMMY_HIT_VFX_RADIUS = 8,
 	POPUP_LIFE = 0.75,
+	POPUP_WIDTH = 6,
+	POPUP_HEIGHT = 1.8,
+	POPUP_TEXT_SIZE = 44,
+	KO_WEAPON_TELEPORT_STUDS = 40,
 	PREDICTED_HIT_WINDOW_SEC = 0.35,
 	CHARGE_FLASH_SEC = 0.14,
 	FALLBACK_BOSS_CORE_RADIUS = 4.8,
@@ -134,10 +138,18 @@ bossSweepParams.IgnoreWater = true
 
 type Popup = {
 	part: Part,
+	gui: BillboardGui,
 	label: TextLabel,
+	stroke: UIStroke,
+	constraint: UITextSizeConstraint,
 	born: number,
 	base: Vector3,
 	active: boolean,
+	life: number,
+	width: number,
+	height: number,
+	textSize: number,
+	peak: number,
 }
 
 type ActiveBladeSweep = {
@@ -569,6 +581,17 @@ local function computeStrikeBox(
 	return boxCFrame, Vector3.new(width, below + above, depth), flatFacing
 end
 
+-- True when the attacker stands in the boss' rear arc. A face-down boss points its LookVector at the floor,
+-- so its UpVector carries the horizontal facing then.
+function Present.preferRearTail(root: BasePart, bossRoot: BasePart): boolean
+	local cf = bossRoot.CFrame
+	local forward = cf.LookVector
+	if math.abs(forward.Y) > 0.7 then
+		forward = if forward.Y < 0 then cf.UpVector else -cf.UpVector
+	end
+	return BossHitboxRules.isAttackerBehindBoss(toVec3(root.Position), toVec3(cf.Position), toVec3(forward))
+end
+
 -- 1 hit = 1 part: scans the live 3D strike box against the boss and lets BossHitboxRules pick one winner.
 local function detectOverlappedBossPart(
 	boss: Model,
@@ -612,7 +635,8 @@ local function detectOverlappedBossPart(
 			candidates,
 			toVec3(root.Position),
 			{ x = attackDir.X, y = attackDir.Y, z = attackDir.Z },
-			toVec3(boxCFrame.Position)
+			toVec3(boxCFrame.Position),
+			Present.preferRearTail(root, bossRoot)
 		)
 		if winner ~= nil then
 			local meta = candidateMeta[winner.partId]
@@ -681,7 +705,8 @@ local function sweepBladeAgainstBoss(
 	move: CombatActionFSM.MoveConfig?,
 	prevSamples: { Vector3 }?,
 	currSamples: { Vector3 },
-	bladeLength: number
+	bladeLength: number,
+	bossRoot: BasePart
 ): BossStrikeResult
 	local radius = BossHitboxRules.computeBladeSweepRadius(bladeLength, if move ~= nil then move.hitCount else 1)
 	bossSweepParams.FilterDescendantsInstances = { boss }
@@ -733,9 +758,25 @@ local function sweepBladeAgainstBoss(
 		end
 	end
 
+	local preferRearTail = (touchedBody or #candidates > 0) and Present.preferRearTail(root, bossRoot)
+	if preferRearTail and candidateMeta.Tail == nil then
+		-- The sweep commits on first contact, which is often the body. Offer any unbroken Tail in reach.
+		local boxCFrame, boxSize = computeStrikeBox(root, facing, move)
+		for _, part in Workspace:GetPartBoundsInBox(boxCFrame, boxSize, bossOverlapParams) do
+			if part:GetAttribute("BreakPartId") == "Tail" and part:GetAttribute("PartBroken") ~= true then
+				recordPart(part, part.Position)
+			end
+		end
+	end
+
 	if #candidates > 0 then
-		local winner =
-			BossHitboxRules.selectBestPart(candidates, toVec3(root.Position), toVec3(facing), toVec3(strikeAnchor))
+		local winner = BossHitboxRules.selectBestPart(
+			candidates,
+			toVec3(root.Position),
+			toVec3(facing),
+			toVec3(strikeAnchor),
+			preferRearTail
+		)
 		if winner ~= nil then
 			local meta = candidateMeta[winner.partId]
 			return {
@@ -907,7 +948,7 @@ function Present.makePopup(): Popup
 	label.TextColor3 = C.TEXT_COLOR
 	label.TextStrokeTransparency = 1
 	label.AutoLocalize = false
-	UITheme.applyStroke(label, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
+	local stroke = UITheme.applyStroke(label, C.DARK_COLOR, UIThemeTokens.STROKES.text, 0)
 	label.Parent = gui
 
 	local constraint = Instance.new("UITextSizeConstraint")
@@ -917,10 +958,18 @@ function Present.makePopup(): Popup
 
 	return {
 		part = part,
+		gui = gui,
 		label = label,
+		stroke = stroke,
+		constraint = constraint,
 		born = 0,
 		base = Vector3.zero,
 		active = false,
+		life = C.POPUP_LIFE,
+		width = 4,
+		height = 1.2,
+		textSize = 36,
+		peak = 1,
 	}
 end
 
@@ -941,19 +990,17 @@ function Present.acquirePopup(): Popup
 	return oldest
 end
 
-function Present.showDamage(position: Vector3, amount: number, crit: boolean)
-	local popup = Present.acquirePopup()
-	popup.active = true
-	popup.born = os.clock()
-	popup.base = position
-	popup.part.Position = position
-	popup.label.Text = tostring(math.floor(amount + 0.5))
-	popup.label.TextColor3 = if crit then C.GOLD_COLOR else C.TEXT_COLOR
-	popup.label.TextTransparency = 0
-	popup.part.Parent = fxFolder
+function Present.sizePopup(popup: Popup, scale: number)
+	popup.gui.Size = UDim2.fromScale(popup.width * scale, popup.height * scale)
+	popup.constraint.MaxTextSize = math.clamp(math.floor(popup.textSize * scale + 0.5), 20, 100)
 end
 
-function Present.showTextPopup(position: Vector3, text: string, color: Color3)
+function Present.openPopup(
+	position: Vector3,
+	text: string,
+	color: Color3,
+	style: CombatFeelRules.DamagePopupStyle?
+): Popup
 	local popup = Present.acquirePopup()
 	popup.active = true
 	popup.born = os.clock()
@@ -962,7 +1009,34 @@ function Present.showTextPopup(position: Vector3, text: string, color: Color3)
 	popup.label.Text = text
 	popup.label.TextColor3 = color
 	popup.label.TextTransparency = 0
+	popup.stroke.Transparency = 0
+	if style ~= nil then
+		popup.life = style.lifetimeSec
+		popup.width = C.POPUP_WIDTH * style.scaleMult
+		popup.height = C.POPUP_HEIGHT * style.scaleMult
+		popup.textSize = C.POPUP_TEXT_SIZE * style.scaleMult
+		popup.peak = style.bounceScalePeak
+		popup.stroke.Thickness = UIThemeTokens.STROKES.text * style.scaleMult
+	else
+		popup.life = C.POPUP_LIFE
+		popup.width = 4
+		popup.height = 1.2
+		popup.textSize = 36
+		popup.peak = 1
+		popup.stroke.Thickness = UIThemeTokens.STROKES.text
+	end
+	Present.sizePopup(popup, popup.peak)
 	popup.part.Parent = fxFolder
+	return popup
+end
+
+function Present.showDamage(position: Vector3, amount: number, style: CombatFeelRules.DamagePopupStyle)
+	local rgb = style.colorRgb
+	Present.openPopup(position, tostring(math.floor(amount + 0.5)), Color3.fromRGB(rgb.r, rgb.g, rgb.b), style)
+end
+
+function Present.showTextPopup(position: Vector3, text: string, color: Color3)
+	Present.openPopup(position, text, color, nil)
 end
 
 Present.fullChargeFx = {
@@ -1221,17 +1295,103 @@ function Present.stepFullChargeFx(now: number)
 	end
 end
 
+Present.justDodgeFx = {
+	label = nil :: TextLabel?,
+	stroke = nil :: UIStroke?,
+	scale = nil :: UIScale?,
+	spec = nil :: CombatFeelRules.JustDodgeFeedbackSpec?,
+	born = 0,
+}
+
+function Present.hideJustDodgeCallout()
+	local fx = Present.justDodgeFx
+	fx.spec = nil
+	if fx.label ~= nil then
+		fx.label.Visible = false
+	end
+end
+
+function Present.showJustDodgeCallout(spec: CombatFeelRules.JustDodgeFeedbackSpec)
+	local fx = Present.justDodgeFx
+	local host = Present.fullChargeFx.hostParent
+	if host == nil or host.Parent == nil then
+		return
+	end
+	local layout = CombatFeelRules.BANNER_LAYOUT
+	local label = fx.label
+	if label == nil or label.Parent == nil then
+		local created = Instance.new("TextLabel")
+		created.Name = "JustDodgeCallout"
+		created.AnchorPoint = Vector2.new(0.5, 0.5)
+		created.Size = UDim2.fromOffset(layout.dodgeWidth, layout.dodgeHeight)
+		created.BackgroundTransparency = 1
+		created.Font = Enum.Font.GothamBlack
+		created.AutoLocalize = false
+		created.Active = false
+		created.ZIndex = 20
+		local scale = Instance.new("UIScale")
+		scale.Parent = created
+		fx.stroke = UITheme.applyStroke(created, C.DARK_COLOR, 4, 0)
+		fx.scale = scale
+		fx.label = created
+		created.Parent = host
+		label = created
+	end
+	local shown = label :: TextLabel
+	ResponsiveCanvas.fitText(shown, spec.textSize, 24)
+	shown.Text = Localization.getText(LocalizationKeys.Combat_JustDodge_Callout)
+	shown.TextColor3 = Color3.fromRGB(spec.colorRgb.r, spec.colorRgb.g, spec.colorRgb.b)
+	shown.Rotation = spec.tiltDeg
+	shown.Visible = true
+	fx.spec = spec
+	fx.born = os.clock()
+	Present.stepJustDodgeCallout(fx.born)
+end
+
+function Present.stepJustDodgeCallout(now: number)
+	local fx = Present.justDodgeFx
+	local spec, label = fx.spec, fx.label
+	if spec == nil or label == nil then
+		return
+	end
+	local elapsed = now - fx.born
+	local alpha = elapsed / spec.lifetimeSec
+	if alpha >= 1 or player:GetAttribute("FullSafeModalOpen") == true then
+		Present.hideJustDodgeCallout()
+		return
+	end
+	local fade = math.clamp((alpha - 0.7) / 0.3, 0, 1)
+	label.Position = UDim2.new(0.5, 0, CombatFeelRules.BANNER_LAYOUT.dodgeCenterY, -math.floor(alpha * 24))
+	label.TextTransparency = fade
+	if fx.stroke ~= nil then
+		fx.stroke.Transparency = fade
+	end
+	if fx.scale ~= nil then
+		fx.scale.Scale = CombatFeelRules.computePopupBounceScale(elapsed, spec.bounceScalePeak, spec.settleSec)
+	end
+end
+
 function Present.updateFx(now: number)
 	Present.stepFullChargeFx(now)
+	Present.stepJustDodgeCallout(now)
 	for _, popup in popups do
 		if popup.active then
-			local alpha = (now - popup.born) / C.POPUP_LIFE
+			local alpha = (now - popup.born) / popup.life
 			if alpha >= 1 then
 				popup.active = false
 				popup.part.Parent = nil
 			else
 				popup.part.Position = popup.base + Vector3.new(0, alpha * 2.2, 0)
-				popup.label.TextTransparency = math.clamp((alpha - 0.55) / 0.45, 0, 1)
+				local fade = math.clamp((alpha - 0.55) / 0.45, 0, 1)
+				popup.label.TextTransparency = fade
+				popup.stroke.Transparency = fade
+				if popup.peak > 1 then
+					local scale = CombatFeelRules.computePopupBounceScale(now - popup.born, popup.peak)
+					Present.sizePopup(popup, scale)
+					if scale == 1 then
+						popup.peak = 1
+					end
+				end
 			end
 		end
 	end
@@ -1655,7 +1815,8 @@ local function stepBladeSweep(forceFallback: boolean)
 	local startAtt, endAtt = findWeaponBladeAttachments(player.Character)
 	if boss ~= nil and bossRoot ~= nil and startAtt ~= nil and endAtt ~= nil then
 		local currSamples, bladeLength = sampleBladeWorldPoints(startAtt, endAtt)
-		local strike = sweepBladeAgainstBoss(boss, root, facingVec, move, sweep.prevSamples, currSamples, bladeLength)
+		local strike =
+			sweepBladeAgainstBoss(boss, root, facingVec, move, sweep.prevSamples, currSamples, bladeLength, bossRoot)
 		sweep.prevSamples = currSamples
 		if strike.hit then
 			sweep.resolved = true
@@ -2203,6 +2364,9 @@ processEvents = function(events: { string }, slotAtStart: CombatActionFSM.MoveSl
 					fireAction("SpecialStart", { attackSerial = attackSerial })
 					gaugeSync.specialGraceUntil = os.clock() + 0.5
 					gaugeSync.graceArmed = true
+				elseif slotName == "Skill1" and Hud.isInDungeon() then
+					-- The server measures the cast distance now, before the gap closer moves the player.
+					fireAction("SkillStart", { moveSlot = "Skill1", attackSerial = attackSerial })
 				end
 			end
 		elseif string.sub(eventName, 1, 12) == "ChargeFlash:" then
@@ -2512,10 +2676,16 @@ local function applyMovement(humanoid: Humanoid?, root: BasePart?, stepped: Comb
 		if fsmState.phase == "Dodging" and stepDist > 1e-4 then
 			local params = RaycastParams.new()
 			params.FilterType = Enum.RaycastFilterType.Exclude
+			local excluded: { Instance } = {}
 			local character = root.Parent
 			if character ~= nil then
-				params.FilterDescendantsInstances = { character }
+				table.insert(excluded, character)
 			end
+			local dodgeBoss = findLiveBoss(root.Position)
+			if dodgeBoss ~= nil then
+				table.insert(excluded, dodgeBoss)
+			end
+			params.FilterDescendantsInstances = excluded
 			params.RespectCanCollide = true
 			local hit = Workspace:Raycast(root.Position, slide.Unit * (stepDist + 1.5), params)
 			if hit ~= nil then
@@ -3883,8 +4053,25 @@ local function onHitBroadcast(payload: unknown)
 	end
 	local position = Vector3.new(x, y, z)
 	local isCrit = body.isCritical == true
+	local isHeavyHit = body.isMaxChargeOrSpecial == true
+		or (
+			isLocalAttacker
+			and CombatFeelRules.isFullChargeOrSpecial(
+				if type(body.moveSlot) == "string" then body.moveSlot else nil,
+				weaponType
+			)
+		)
+	local popupStyle = CombatFeelRules.resolveDamagePopupTier(
+		body.isWeakTail == true or body.isWeakPoint == true,
+		isCrit,
+		body.isBurstWindow == true,
+		isHeavyHit
+	)
 	if damage > 0 and settings.showDamageText then
-		Present.showDamage(position, damage, isCrit)
+		Present.showDamage(position, damage, popupStyle)
+	end
+	local function tierHitstop(base: CombatFeelRules.HitstopSpec)
+		applyHitstop(CombatFeelRules.boostHitstop(base, popupStyle.hitstopBoostSec, settings.reducedVfx))
 	end
 	local hitCFrame = CFrame.new(position)
 	local brokenPartId: string? = if type(body.brokenPartId) == "string" and body.brokenPartId ~= ""
@@ -3959,16 +4146,14 @@ local function onHitBroadcast(payload: unknown)
 		if isPartBreak then
 			-- Visceral break: heavy hitstop (never shorter than the move's own) plus Heavy / Ultra shake & FOV punch.
 			local breakHitstop = math.max(C.PART_BREAK_HITSTOP_SEC, moveHitstop or 0)
-			applyHitstop(CombatFeelRules.getHitstopForHitZone(breakHitstop, "Weak", false, true, settings.reducedVfx))
+			tierHitstop(CombatFeelRules.getHitstopForHitZone(breakHitstop, "Weak", false, true, settings.reducedVfx))
 			local breakPreset = if staggered then "Ultra" else "Heavy"
 			CameraShakeDriver.triggerPreset(breakPreset)
 			CameraShakeDriver.triggerFovPunch(breakPreset)
 		elseif body.triggeredFlinch == true then
 			-- MHW damage stagger flinch: punchy hitstop + Heavy camera shake & FOV punch.
 			local flinchHitstop = math.max(0.08, moveHitstop or 0)
-			applyHitstop(
-				CombatFeelRules.getHitstopForHitZone(flinchHitstop, "Weak", false, isCrit, settings.reducedVfx)
-			)
+			tierHitstop(CombatFeelRules.getHitstopForHitZone(flinchHitstop, "Weak", false, isCrit, settings.reducedVfx))
 			CameraShakeDriver.triggerPreset("Heavy")
 			CameraShakeDriver.triggerFovPunch("Heavy")
 		elseif not alreadyPredicted then
@@ -3981,11 +4166,9 @@ local function onHitBroadcast(payload: unknown)
 				applyHitstop(CombatFeelRules.getHitstopForSeconds(capped, false))
 			elseif moveHitstop ~= nil then
 				local zone: "Weak" | "Normal" = if body.isWeakPoint == true then "Weak" else "Normal"
-				applyHitstop(
-					CombatFeelRules.getHitstopForHitZone(moveHitstop, zone, false, isCrit, settings.reducedVfx)
-				)
+				tierHitstop(CombatFeelRules.getHitstopForHitZone(moveHitstop, zone, false, isCrit, settings.reducedVfx))
 			else
-				Present.triggerHitstop(event)
+				tierHitstop(CombatFeelRules.getHitstop(event, settings.reducedVfx))
 			end
 			if type(body.cameraShakePreset) == "string" then
 				CameraShakeDriver.triggerPreset(body.cameraShakePreset)
@@ -3993,9 +4176,18 @@ local function onHitBroadcast(payload: unknown)
 			else
 				Present.triggerShake(event)
 			end
-		elseif isCrit then
-			-- Upgrade local hit with extra crit punch when server confirms a critical strike.
-			CameraShakeDriver.triggerFovPunch("Medium")
+		else
+			if isCrit then
+				-- Upgrade local hit with extra crit punch when server confirms a critical strike.
+				CameraShakeDriver.triggerFovPunch("Medium")
+			end
+			if damage > 0 then
+				-- Prediction already played the base hitstop, so only the tier boost is added here.
+				tierHitstop({ durationSec = math.max(0, hitstopUntil - os.clock()), timeScale = 0.12 })
+			end
+		end
+		if damage > 0 and popupStyle.fovPunchPreset ~= "None" then
+			CameraShakeDriver.triggerFovPunch(popupStyle.fovPunchPreset)
 		end
 	end
 	if isLocalAttacker then
@@ -4073,22 +4265,26 @@ local function onCcEvent(payload: unknown)
 	local settings = ClientSettingsStore.get()
 	if body.justDodged == true then
 		local _, hitRoot = currentBody()
-		if hitRoot ~= nil and not VfxManager.playAt("VFX_JustDodge_Flash", hitRoot.CFrame) then
-			-- The Phase 2 VFX manifest is not registered in VfxManager yet, so flash a pulse instead.
+		local perfect = body.triggerBlockableVuln == true
+		local spec = CombatFeelRules.resolveJustDodgeFeedbackSpec(perfect, settings.reducedVfx)
+		if hitRoot ~= nil then
+			VfxManager.playAt("VFX_JustDodge_Flash", hitRoot.CFrame)
 			VfxManager.playChargePulse(hitRoot.Position, {
-				stage = 1,
-				color = { r = 103, g = 232, b = 249 },
-				durationSec = 0.4,
-				sparkCount = 18,
-				ringDiameter = 7,
+				stage = if perfect then 3 else 2,
+				color = spec.colorRgb,
+				durationSec = 0.45,
+				sparkCount = spec.sparkCount,
+				ringDiameter = spec.ringDiameter,
 				essential = true,
 			})
 		end
-		Present.popupAbovePlayer(
-			Localization.getText(LocalizationKeys.Combat_Evaded_Popup),
-			if body.triggerBlockableVuln == true then C.AMBER_COLOR else C.CYAN_COLOR
-		)
-		SoundManager.playCue("Evade")
+		if settings.showDamageText then
+			Present.showJustDodgeCallout(spec)
+		end
+		applyHitstop(CombatFeelRules.getHitstopForSeconds(spec.hitstopSec, false))
+		CameraShakeDriver.triggerPreset(spec.shakePreset)
+		CameraShakeDriver.triggerFovPunch(spec.fovPunchPreset)
+		SoundManager.playCue("Evade", { volumeMult = spec.volumeMult })
 		local nextGauge = readFinite(body.nextGauge)
 		if nextGauge ~= nil then
 			fsmState = CombatActionFSM.syncGaugeFromServer(fsmState, config, nextGauge)
@@ -4251,7 +4447,117 @@ ContextActionService:BindActionAtPriority(
 	Enum.KeyCode.LeftShift
 )
 
+-- Hides the local weapon during the Boss KO cutscene and restores each saved value afterward.
+Present.koWeapon = {
+	active = false,
+	dismissed = false,
+	character = nil :: Model?,
+	origin = Vector3.zero,
+	floor = nil :: any,
+	saved = {} :: { [Instance]: number },
+	effects = {} :: { [Instance]: boolean },
+}
+
+function Present.isKoCutsceneActive(): boolean
+	if player:GetAttribute("BossCutsceneActive") ~= true then
+		return false
+	end
+	-- BossCutsceneActive covers both shots; only the defeat shot builds this banner.
+	local overlay = playerGui:FindFirstChild("WildHunterBossCutscene")
+	return overlay ~= nil and overlay:FindFirstChild("DefeatBanner", true) ~= nil
+end
+
+function Present.restoreKoWeapon()
+	local state = Present.koWeapon
+	for item, value in state.saved do
+		if item.Parent ~= nil then
+			(item :: any).LocalTransparencyModifier = value
+		end
+	end
+	for item, enabled in state.effects do
+		if item.Parent ~= nil then
+			(item :: any).Enabled = enabled
+		end
+	end
+	table.clear(state.saved)
+	table.clear(state.effects)
+	state.active = false
+	state.character = nil
+end
+
+function Present.dismissKoWeapon()
+	if Present.koWeapon.active then
+		Present.koWeapon.dismissed = true
+	end
+	Present.restoreKoWeapon()
+end
+
+function Present.stepKoWeapon(rootPart: BasePart?)
+	local state = Present.koWeapon
+	if not Present.isKoCutsceneActive() then
+		state.dismissed = false
+		if state.active then
+			Present.restoreKoWeapon()
+		end
+		return
+	end
+	if state.dismissed then
+		return
+	end
+	local character = player.Character
+	local floor = player:GetAttribute("ActiveDungeonFloor")
+	if not state.active then
+		if character == nil or rootPart == nil then
+			return
+		end
+		state.active = true
+		state.character = character
+		state.origin = rootPart.Position
+		state.floor = floor
+	elseif
+		character ~= state.character
+		or rootPart == nil
+		or floor ~= state.floor
+		or (rootPart.Position - state.origin).Magnitude > C.KO_WEAPON_TELEPORT_STUDS
+	then
+		Present.dismissKoWeapon()
+		return
+	end
+	local weapon = if character ~= nil then character:FindFirstChild("EquippedWeapon") else nil
+	if weapon == nil then
+		return
+	end
+	-- Re-applied every frame so late-replicated parts hide too and camera fading cannot undo it.
+	for _, item in weapon:GetDescendants() do
+		if item:IsA("BasePart") or item:IsA("Decal") then
+			local surface = item :: any
+			if state.saved[item] == nil then
+				state.saved[item] = surface.LocalTransparencyModifier
+			end
+			surface.LocalTransparencyModifier = 1
+		elseif item:IsA("ParticleEmitter") or item:IsA("Beam") or item:IsA("Light") then
+			local effect = item :: any
+			if state.effects[item] == nil then
+				state.effects[item] = effect.Enabled
+			end
+			effect.Enabled = false
+		end
+	end
+end
+
+Hud.track(player:GetAttributeChangedSignal("BossCutsceneActive"):Connect(function()
+	if player:GetAttribute("BossCutsceneActive") ~= true then
+		Present.koWeapon.dismissed = false
+		Present.restoreKoWeapon()
+	end
+end))
+Hud.track(player.CharacterRemoving:Connect(function()
+	Present.dismissKoWeapon()
+	Present.hideJustDodgeCallout()
+end))
+
 Hud.track(player.CharacterAdded:Connect(function(character: Model)
+	Present.dismissKoWeapon()
 	VfxManager.setCharacterAura(character, nil)
 	Present.jumpLocked = false
 	stopTrack()
@@ -4429,7 +4735,7 @@ function Present.updateBossCameraFade(boss: Model?, bossRoot: BasePart?)
 	end
 end
 
--- Hard multi-circle XZ barrier. Runs during CC/dodge; never changes Y or rotation.
+-- Hard multi-circle XZ barrier. Runs during CC, lets dodge rolls pass through; never changes Y or rotation.
 function Present.applyBossSoftBody(
 	humanoid: Humanoid?,
 	rootPart: BasePart?,
@@ -4493,7 +4799,12 @@ function Present.applyBossSoftBody(
 	for index = circleCount + 1, #bossPushCircles do
 		bossPushCircles[index].radius = 0
 	end
-	local nextX, nextZ, pushed = BossPoseRules.computeMultiCirclePushout(rootPos.X, rootPos.Z, bossPushCircles, false)
+	local nextX, nextZ, pushed = BossPoseRules.computeMultiCirclePushout(
+		rootPos.X,
+		rootPos.Z,
+		bossPushCircles,
+		fsmState.phase == "Dodging" and ccState.phase == "None"
+	)
 	if not pushed then
 		return
 	end
@@ -4631,6 +4942,7 @@ Hud.track(RunService.RenderStepped:Connect(function(dt: number)
 		flashHighlight.Enabled = false
 	end
 	local humanoid, rootPart = currentBody()
+	Present.stepKoWeapon(rootPart)
 	if player:GetAttribute("InputLockedByCutscene") == true then
 		attackHeld = false
 		chargeArmed = false
@@ -4845,6 +5157,8 @@ local function cleanup()
 	stopInputMode()
 	stopLocale()
 	Present.resetBossCameraFade()
+	Present.restoreKoWeapon()
+	Present.hideJustDodgeCallout()
 	Present.resetFullChargeFx()
 	Present.resetCameraOffset(currentBody())
 	CameraShakeDriver.cleanup()

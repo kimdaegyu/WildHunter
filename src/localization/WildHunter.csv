@@ -874,3 +874,10 @@ Boss.Status.Weakened,WEAKENED +50% DMG,,,약화! 받는 피해 +50%
 Boss.Status.Exhausted,EXHAUSTED!,,,지침!
 Boss.Status.WallStun,WALL CRASH! STUNNED,,,벽 충돌! 기절!
 Boss.Guide.Boomerang,Collide the boomerangs!,,,부메랑을 충돌시키세요!
+Boss.Banner.P058.Lure,LURE THE DUMBBELL INTO A PILLAR!,,,덤벨을 기둥으로 유인하세요!
+Boss.Banner.P046.Counter,COUNTER NOW!,,,지금 반격하세요!
+Boss.Banner.P056.Safe,SAFE! STAY BEHIND COVER!,,,안전! 엄폐물 뒤에서 버티세요!
+Boss.Timeout.Detail,TIME UP! Boss had {pct}% HP left. Upgrade your gear or team up with a party!,,,시간 초과! 보스 HP {pct}% 남음. 장비를 강화하거나 파티를 모아 도전하세요!
+Boss.Banner.Burst.Groggy,GROGGY! BURST TIME!,,,그로기! 극딜 타임!
+Boss.Banner.Burst.TailBreak,TAIL BROKEN! DMG x1.5,,,꼬리 파괴! 피해 x1.5
+Combat.JustDodge.Callout,JUST DODGE!,,,저스트 회피!

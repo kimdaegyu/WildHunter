@@ -262,7 +262,7 @@ return function(t: any)
 	end)
 
 	t.test("P046/P059 downtime guard and P054 prison wall escape exclude trapped snipes", function()
-		assert.equal(BossGimmickRules.P046_REFLECT_DURATION_SEC, 4.0)
+		assert.equal(BossGimmickRules.P046_REFLECT_DURATION_SEC, 3.0)
 		assert.equal(BossGimmickRules.P046_POST_REFLECT_COOLDOWN_SEC, 3.0)
 		assert.equal(BossGimmickRules.P046_REFLECT_DAMAGE_RATIO, 0.40)
 		assert.equal(BossGimmickRules.P059_AIRBORNE_DURATION_SEC, 0.80)
@@ -803,5 +803,79 @@ return function(t: any)
 			assert.falsy(string.find(code, "%f[%w_]" .. banned .. "%f[^%w_]"), "forbidden global " .. banned)
 		end
 		assert.truthy(string.find(code, 'loadModule("./BossHazardRules")', 1, true) ~= nil)
+	end)
+
+	t.test("P056 grants a 5.5s groggy at any HP and shares its cover test with the client", function()
+		assert.equal(BossGimmickRules.P056_GROGGY_HP_THRESHOLD, 1.0)
+		assert.equal(BossGimmickRules.resolveP056GroggySec(0.6), 5.5)
+		assert.equal(BossGimmickRules.resolveP056GroggySec(1.0), 5.5)
+		local rocks = { { rockId = 1, x = 30, z = 0, radius = 5 } }
+		assert.truthy(BossGimmickRules.isPlayerCovered(0, 0, 40, 0, rocks))
+		assert.falsy(BossGimmickRules.isPlayerCovered(0, 0, 20, 0, rocks))
+		assert.falsy(BossGimmickRules.isPlayerCovered(0, 0, 40, 10, rocks))
+		assert.falsy(BossGimmickRules.isPlayerCovered(NAN, 0, 40, 0, rocks))
+	end)
+
+	t.test("P058 dumbbell holds still and harmless while arming, then chases into a pillar crash", function()
+		assert.equal(BossGimmickRules.P058_ARM_DELAY_SEC, 1.5)
+		assert.equal(BossGimmickRules.P058_SPAWN_BACK_OFFSET, 6.0)
+		assert.equal(BossGimmickRules.createTrackingDumbbell(1, 9, 0, 0, 130, 10).armedAt, 0)
+		local orb = BossGimmickRules.createTrackingDumbbell(1, 9, 0, 0, 130, 10, 11.5)
+		local overlapping = { { userId = 9, x = 3, z = 0 } }
+		local live = { orb }
+		for _, at in { 10.1, 10.8, 11.49 } do
+			local held = BossGimmickRules.stepTrackingDumbbells(live, {}, overlapping, 0.5, at)
+			assert.equal(#held.hitEvents, 0)
+			assert.equal(#held.nextDumbbells, 1)
+			assert.equal(held.nextDumbbells[1].x, 0)
+			assert.equal(held.nextDumbbells[1].z, 0)
+			assert.equal(held.nextDumbbells[1].armedAt, 11.5)
+			assert.equal(held.bossKnockdownSec, 0)
+			live = held.nextDumbbells
+		end
+
+		local pillars = { { pillarId = 1, x = 34, z = 0, radius = 5.5 } }
+		local bait = { { userId = 9, x = 50, z = 0 } }
+		local chased = BossGimmickRules.stepTrackingDumbbells(live, pillars, bait, 1.0, 11.5)
+		assert.near(chased.nextDumbbells[1].x, 11.5, 1e-9)
+		local crash = BossGimmickRules.stepTrackingDumbbells(chased.nextDumbbells, pillars, bait, 1.2, 12.7)
+		assert.equal(#crash.pillarCollisions, 1)
+		assert.equal(crash.weakenDurationSec, 10.0)
+		assert.equal(crash.weakenDamageMult, 1.5)
+		assert.equal(crash.bossKnockdownSec, 6.0)
+		assert.equal(crash.bossDamageState, "GroggyExpose")
+		-- Weaken and the FSM's 1.5x groggy resolve to 1.5x total.
+		assert.near(BossGimmickRules.resolveWeakenShare(1.25, 1.5, true, 1.25), 1.0, 1e-9)
+		assert.near(BossGimmickRules.resolveWeakenShare(1.0, 1.5, false, 1.25), 1.5, 1e-9)
+
+		local ring = BossGimmickRules.buildArenaPillars(0, 0, 75, 0)
+		local nearest = BossGimmickRules.findNearestPillar(20, 2, ring)
+		assert.equal((nearest :: any).pillarId, 1)
+		assert.equal(BossGimmickRules.findNearestPillar(0, 0, {}), nil)
+	end)
+
+	t.test("P046 reflects for 3.0s, warns 0.7s early, then opens 4.5s of GroggyExpose", function()
+		local timeline = BossGimmickRules.buildP046Timeline(10)
+		assert.near(timeline.reflectEndAt - timeline.reflectStartAt, 3.0, 1e-9)
+		assert.near(timeline.reflectEndAt - timeline.crackWarnAt, 0.7, 1e-9)
+		assert.near(timeline.exhaustedEndAt - timeline.reflectEndAt, 4.5, 1e-9)
+		assert.equal(timeline.damageStateOverride, "GroggyExpose")
+		assert.falsy(BossGimmickRules.isP046CrackWarning(13, 12.2))
+		assert.truthy(BossGimmickRules.isP046CrackWarning(13, 12.4))
+		assert.falsy(BossGimmickRules.isP046CrackWarning(13, 13))
+		assert.falsy(BossGimmickRules.isP046CrackWarning(nil, 12))
+	end)
+
+	t.test("timeout notice latches the remaining HP for 5.0s once per expiry", function()
+		assert.equal(BossGimmickRules.computeTimeoutHpPct(383, 1000), 39)
+		assert.equal(BossGimmickRules.computeTimeoutHpPct(0, 0), 0)
+		assert.equal(BossGimmickRules.computeTimeoutHpPct(NAN, 100), 0)
+		local notice = BossGimmickRules.latchTimeoutNotice(0, 1, nil, 383, 1000, 50) :: any
+		assert.equal(notice.hpPct, 39)
+		assert.truthy(BossGimmickRules.isTimeoutNoticeLocked(notice, 54.9))
+		assert.falsy(BossGimmickRules.isTimeoutNoticeLocked(notice, 55))
+		assert.falsy(BossGimmickRules.isTimeoutNoticeLocked(nil, 50))
+		assert.equal(BossGimmickRules.latchTimeoutNotice(1, 1, 39, 1000, 1000, 51), nil)
+		assert.equal((BossGimmickRules.latchTimeoutNotice(1, 2, 39, 1000, 1000, 60) :: any).hpPct, 39)
 	end)
 end

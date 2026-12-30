@@ -77,7 +77,7 @@ return function(t: any)
 		local groggy = mustPlan("P056", { hpRatio = 0.48 })
 		assert.equal(groggy.castDamageState, "SuperArmorHard")
 		assert.truthy(groggy.postLandingGroggyStartServerTime >= groggy.stages[1].stage.hitEndServerTime + 0.50 - 1e-9)
-		assert.equal(groggy.postLandingGroggyDurationSec, 3.0)
+		assert.equal(groggy.postLandingGroggyDurationSec, 5.5)
 		assert.truthy(groggy.postLandingGroggyDurationSec > 2.41)
 	end)
 

@@ -153,18 +153,65 @@ return function(t: any)
 		)
 	end)
 
-	t.test("resolveSkinnedKnockdownPose yields when an authored knockdown clip is active", function()
-		local useAuth, pAuth, rAuth, yAuth = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 6.0, 2.2, true)
-		assert.falsy(useAuth)
-		assert.equal(pAuth, 0)
-		assert.equal(rAuth, 0)
-		assert.equal(yAuth, 0)
+	t.test("resolveSkinnedKnockdownPose always lies flat and wiggles, even with an authored clip", function()
+		local elapsed = (math.pi * 2.5) / 7.5
+		local useAuth, pAuth, rAuth, yAuth =
+			BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 6.0, 2.2, true, elapsed, 5.5)
+		assert.truthy(useAuth)
+		assert.equal(pAuth, 90)
+		assert.near(rAuth, 11, 1e-6)
+		assert.near(rAuth, BossPoseRules.computeKnockdownWiggleRollDeg(elapsed, 5.5), 1e-9)
+		assert.near(yAuth, 2.2 - 6.0, 1e-6)
 
-		-- Fallback without authored clip still prevents burying below 1.35 min surface thickness.
-		local useFb, pFb, _, yFb = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 6.0, 0.8, false)
+		-- Thin bodies still keep 1.35 studs of surface thickness above the floor.
+		local useFb, pFb, rFb, yFb = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 6.0, 0.8, false)
 		assert.truthy(useFb)
 		assert.equal(pFb, 90)
+		assert.equal(rFb, 0)
 		assert.near(yFb, 1.35 - 6.0, 1e-6)
+
+		for _, phase in { "Stunned", "Idle", "Dead", "Recovery" } do
+			local use, p, r, y = BossPoseRules.resolveSkinnedKnockdownPose(phase, 6.0, 2.2, true, elapsed, 5.5)
+			assert.falsy(use)
+			assert.equal(p, 0)
+			assert.equal(r, 0)
+			assert.equal(y, 0)
+		end
+	end)
+
+	t.test("computeKnockdownWiggleRollDeg stays bounded, eases at both edges, and rejects bad input", function()
+		local wiggle = BossPoseRules.computeKnockdownWiggleRollDeg
+		local peak = 0
+		for i = 0, 600 do
+			local roll = wiggle(i * 0.01, 5.5)
+			assert.truthy(roll >= -12 and roll <= 12)
+			peak = math.max(peak, math.abs(roll))
+		end
+		assert.truthy(peak > 10)
+
+		-- Ramp-in: the first crest is damped; the same crest mid-window is full.
+		local firstCrest = (math.pi * 0.5) / 7.5
+		local midCrest = (math.pi * 2.5) / 7.5
+		assert.truthy(wiggle(firstCrest, 5.5) > 0 and wiggle(firstCrest, 5.5) < 10)
+		assert.near(wiggle(midCrest, 5.5), 11, 1e-6)
+		assert.near(wiggle((math.pi * 3.5) / 7.5, 5.5), -11, 1e-6)
+
+		-- Ramp-out over the final 0.45s.
+		local fading = wiggle(midCrest, midCrest + 0.2)
+		assert.truthy(fading > 0 and fading < 10)
+		assert.equal(wiggle(5.5, 5.5), 0)
+		assert.equal(wiggle(6, 5.5), 0)
+		-- Short windows and missing durations skip the ramp-out.
+		assert.near(wiggle(0.6, 0.7), math.sin(0.6 * 7.5) * 11, 1e-6)
+		assert.near(wiggle(midCrest, nil), 11, 1e-6)
+
+		assert.equal(wiggle(0, 5.5), 0)
+		assert.equal(wiggle(-1, 5.5), 0)
+		assert.equal(wiggle(0 / 0, 5.5), 0)
+		assert.equal(wiggle(math.huge, 5.5), 0)
+		assert.equal(wiggle(1, 0 / 0), 0)
+		assert.equal(wiggle(1, math.huge), 0)
+		assert.equal(wiggle(1, -2), 0)
 	end)
 
 	t.test(

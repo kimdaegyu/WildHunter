@@ -58,4 +58,75 @@ function DamageRules.calculateHit(ctx: HitContext): HitResult
 	}
 end
 
+export type ConditionalSkillInput = {
+	moveKey: string, -- "Special" (Q), "Skill1" (E), "Skill2" (R), or normal move
+	bossPhase: string?,
+	bossDamageState: string?,
+	startDistanceStuds: number?, -- attacker to boss at skill cast start
+	hitPartId: string?,
+	partAlreadyBroken: boolean?,
+}
+
+export type ConditionalSkillTag = "None" | "BurstFinisher" | "GapClose" | "TailBreaker"
+
+export type ConditionalSkillBonus = {
+	hpDamageMult: number, -- [1.0, 1.45]
+	partBreakMult: number, -- [1.0, 2.0]
+	bonusTag: ConditionalSkillTag,
+}
+
+DamageRules.MAX_SKILL_HP_MULT = 1.45
+DamageRules.MAX_SKILL_PART_BREAK_MULT = 2.0
+DamageRules.MAX_COMBINED_EXTERNAL_MULT = 1.85
+DamageRules.BURST_FINISHER_MULT = 1.35
+DamageRules.GAP_CLOSE_MULT = 1.30
+DamageRules.GAP_CLOSE_MIN_DIST = 12
+DamageRules.TAIL_BREAKER_MULT = 2.0
+
+local function skillBonus(hpMult: number, partMult: number, tag: ConditionalSkillTag): ConditionalSkillBonus
+	return {
+		hpDamageMult = math.clamp(hpMult, 1.0, DamageRules.MAX_SKILL_HP_MULT),
+		partBreakMult = math.clamp(partMult, 1.0, DamageRules.MAX_SKILL_PART_BREAK_MULT),
+		bonusTag = tag,
+	}
+end
+
+function DamageRules.isBurstWindow(bossPhase: string?, bossDamageState: string?): boolean
+	return bossPhase == "KnockedDown" or bossPhase == "Stunned" or bossDamageState == "GroggyExpose"
+end
+
+function DamageRules.computeConditionalSkillBonus(input: ConditionalSkillInput): ConditionalSkillBonus
+	if type(input) ~= "table" then
+		return skillBonus(1.0, 1.0, "None")
+	end
+	local moveKey = input.moveKey
+	if moveKey == "Special" then
+		if DamageRules.isBurstWindow(input.bossPhase, input.bossDamageState) then
+			return skillBonus(DamageRules.BURST_FINISHER_MULT, 1.0, "BurstFinisher")
+		end
+	elseif moveKey == "Skill1" then
+		local distance = input.startDistanceStuds
+		if finitePositive(distance) and (distance :: number) >= DamageRules.GAP_CLOSE_MIN_DIST then
+			return skillBonus(DamageRules.GAP_CLOSE_MULT, 1.0, "GapClose")
+		end
+	elseif moveKey == "Skill2" then
+		local broken: any = input.partAlreadyBroken
+		if input.hitPartId == "Tail" and (broken == nil or broken == false) then
+			return skillBonus(1.0, DamageRules.TAIL_BREAKER_MULT, "TailBreaker")
+		end
+	end
+	return skillBonus(1.0, 1.0, "None")
+end
+
+-- Share of a skill bonus left once boss-side multipliers (groggy, weaken, just dodge) are counted.
+-- Never drops below 1.0, so an already-capped external multiplier is left untouched.
+function DamageRules.capSkillBonusMult(skillMult: number?, externalMult: number?): number
+	if not finitePositive(skillMult) or (skillMult :: number) <= 1 then
+		return 1.0
+	end
+	local external = if finitePositive(externalMult) then math.max(1.0, externalMult :: number) else 1.0
+	local capped = math.min(skillMult :: number, DamageRules.MAX_SKILL_HP_MULT)
+	return math.max(1.0, math.min(capped, DamageRules.MAX_COMBINED_EXTERNAL_MULT / external))
+end
+
 return DamageRules

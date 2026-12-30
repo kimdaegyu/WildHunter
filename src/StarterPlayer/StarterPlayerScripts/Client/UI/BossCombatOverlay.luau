@@ -1,6 +1,9 @@
 --!strict
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ResponsiveCanvas = require(ReplicatedStorage.Core.ResponsiveCanvas)
+local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local Feel = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local Localization = require(ReplicatedStorage.Core.Localization)
 local Keys = require(ReplicatedStorage.Core.LocalizationKeys)
 local Tokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
@@ -24,6 +27,166 @@ local function frame(parent: Instance, name: string, color: Color3, size: UDim2,
 	f.BackgroundColor3 = color
 	f.Parent = parent
 	return f
+end
+
+-- A tail break during a held pattern opens its burst window a little later.
+local TAIL_BREAK_GRACE_SEC = 8
+
+-- Burst window banner, driven by the authoritative dungeon sync so it lasts exactly as long as the window.
+local function createBurstBanner(gui: PlayerGui, root: Frame)
+	local layout = Feel.BANNER_LAYOUT
+	local player = Players.LocalPlayer
+	local orange = Color3.fromRGB(255, 145, 40)
+	local banner = frame(
+		root,
+		"BurstBanner",
+		Theme.color(colors.SurfacePanel),
+		UDim2.fromOffset(layout.burstWidth, layout.burstHeight),
+		UDim2.new(0.5, 0, 0, layout.burstTop + layout.burstHeight / 2)
+	)
+	banner.AnchorPoint = Vector2.new(0.5, 0.5)
+	banner.BackgroundTransparency = 0.15
+	banner.Active = false
+	banner.Visible = false
+	banner.ZIndex = 5
+	Theme.applyCorner(banner, Tokens.CORNERS.card)
+	local outline = Theme.applyStroke(banner, gold, 3, 0)
+	local scale = Instance.new("UIScale")
+	scale.Parent = banner
+	local text = Instance.new("TextLabel")
+	text.Name = "BurstText"
+	text.AutoLocalize = false
+	text.BackgroundTransparency = 1
+	text.Font = Theme.resolveFont("headline")
+	text.Position = UDim2.fromOffset(16, 6)
+	text.Size = UDim2.new(1, -32, 1, -12)
+	text.Text = ""
+	text.ZIndex = 6
+	ResponsiveCanvas.fitText(text, 40, 8)
+	Theme.applyStroke(text, Color3.new(0, 0, 0), 2, 0)
+	text.Parent = banner
+
+	local kind: Feel.BurstBannerKind = "None"
+	local shownAt = 0
+	local encounter: string? = nil
+	local tailBroken = false
+	local tailBrokenAt: number? = nil
+	local tailWindowOpen = false
+	local toast: GuiObject? = nil
+	local connection: RBXScriptConnection? = nil
+	local destroyed = false
+
+	local function show(nextKind: Feel.BurstBannerKind)
+		if nextKind == kind then
+			return
+		end
+		kind = nextKind
+		if nextKind == "None" then
+			banner.Visible = false
+			return
+		end
+		local isTail = nextKind == "TailBreak"
+		local color = if isTail then orange else gold
+		outline.Color = color
+		text.TextColor3 = color
+		text.Text =
+			Localization.getText(if isTail then Keys.Boss_Banner_Burst_TailBreak else Keys.Boss_Banner_Burst_Groggy)
+		shownAt = os.clock()
+	end
+
+	local function clear()
+		encounter = nil
+		tailBroken = false
+		tailBrokenAt = nil
+		tailWindowOpen = false
+		show("None")
+	end
+
+	local function onSync(data: any)
+		if type(data) ~= "table" then
+			return
+		end
+		local boss = data.boss
+		if data.inBossZone ~= true or type(boss) ~= "table" or (type(boss.hp) == "number" and boss.hp <= 0) then
+			clear()
+			return
+		end
+		local broken = false
+		if type(boss.parts) == "table" then
+			for _, part in boss.parts do
+				if type(part) == "table" and part.partId == "Tail" and part.broken == true then
+					broken = true
+				end
+			end
+		end
+		local key = `{data.activeFloor}:{boss.encounterId}:{boss.resetSeq}`
+		local now = os.clock()
+		if key ~= encounter then
+			-- Joining after the break is not a fresh tail break.
+			encounter = key
+			tailBrokenAt = nil
+			tailWindowOpen = false
+		elseif broken and not tailBroken then
+			tailBrokenAt = now
+			tailWindowOpen = false
+		end
+		tailBroken = broken
+		local phase = if type(boss.phase) == "string" then boss.phase else nil
+		local state = if type(boss.damageState) == "string" then boss.damageState else nil
+		local nextKind = Feel.resolveBurstBanner(phase, state, tailBrokenAt ~= nil)
+		if nextKind == "TailBreak" then
+			tailWindowOpen = true
+		elseif tailBrokenAt ~= nil and (tailWindowOpen or now - tailBrokenAt > TAIL_BREAK_GRACE_SEC) then
+			tailBrokenAt = nil
+			tailWindowOpen = false
+		end
+		show(nextKind)
+	end
+
+	local function step()
+		if kind == "None" then
+			return
+		end
+		local visible = player:GetAttribute("FullSafeModalOpen") ~= true and player:GetAttribute("InBossZone") ~= false
+		banner.Visible = visible
+		if not visible then
+			return
+		end
+		if toast == nil or toast.Parent == nil then
+			local hud = gui:FindFirstChild("WildHunterDungeonHud")
+			local found = if hud then hud:FindFirstChild("BossRewardToast", true) else nil
+			toast = if found and found:IsA("GuiObject") then found else nil
+		end
+		local top = layout.burstTop
+		if toast ~= nil and toast.Visible then
+			top = math.max(top, toast.Position.Y.Offset + toast.Size.Y.Offset + 12)
+		end
+		banner.Position = UDim2.new(0.5, 0, 0, top + layout.burstHeight / 2)
+		scale.Scale = Feel.computePopupBounceScale(os.clock() - shownAt, layout.burstPopPeak, 0.3)
+	end
+
+	task.spawn(function()
+		local folder = ReplicatedStorage:WaitForChild(RemoteNames.Folder, 30)
+		local sync = if folder then folder:WaitForChild(RemoteNames.DungeonStateSync, 30) else nil
+		if not destroyed and sync and sync:IsA("RemoteEvent") then
+			connection = sync.OnClientEvent:Connect(onSync)
+		end
+	end)
+
+	return {
+		step = step,
+		hide = function()
+			show("None")
+		end,
+		destroy = function()
+			destroyed = true
+			if connection ~= nil then
+				connection:Disconnect()
+				connection = nil
+			end
+			banner:Destroy()
+		end,
+	}
 end
 
 function Overlay.create(gui: PlayerGui)
@@ -97,6 +260,7 @@ function Overlay.create(gui: PlayerGui)
 	})
 	sheen.Rotation = 32
 	sheen.Parent = metal
+	local burst = createBurstBanner(gui, canvas.root)
 	local panel: Frame? = nil
 	local status = ""
 	local untilAt, duration, spark, pulse, chill = 0, 1, 0, 0, 0
@@ -142,6 +306,7 @@ function Overlay.create(gui: PlayerGui)
 		untilAt = now + duration
 	end
 	local function step(now: number, dt: number, ratio: number)
+		burst.step()
 		chill += (ratio - chill) * (1 - math.exp(-dt * 9))
 		for _, corner in frost do
 			corner.BackgroundTransparency = 1 - 0.7 * chill
@@ -198,6 +363,7 @@ function Overlay.create(gui: PlayerGui)
 		status = ""
 		guide = false
 		spark, pulse, chill = 0, 0, 0
+		burst.hide()
 		step(0, 0, 0)
 	end
 	reset()
@@ -213,6 +379,7 @@ function Overlay.create(gui: PlayerGui)
 			flash(Theme.color(colors.AccentCrimson), now)
 		end,
 		destroy = function()
+			burst.destroy()
 			badge:Destroy()
 			border:Destroy()
 			canvas.destroy()

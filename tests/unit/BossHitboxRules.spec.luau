@@ -146,4 +146,71 @@ return function(t: any)
 		assert.near(rHuge, 2.4, 1e-6)
 		assert.near(BossHitboxRules.computeBladeSweepRadius(NAN, nil), 1.2, 1e-6)
 	end)
+
+	t.test("isAttackerBehindBoss covers the rear 120 degree arc only", function()
+		local behind = BossHitboxRules.isAttackerBehindBoss
+		local boss = { x = 10, y = 8, z = 20 }
+		local forward = { x = 0, y = 0, z = -2 }
+		-- Position at `deg` away from directly behind the boss.
+		local function at(deg: number): BossHitboxRules.Vec3
+			local rad = math.rad(deg)
+			return { x = 10 + math.sin(rad) * 8, y = 3, z = 20 + math.cos(rad) * 8 }
+		end
+		assert.truthy(behind(at(0), boss, forward))
+		assert.truthy(behind(at(59), boss, forward))
+		assert.truthy(behind(at(-59), boss, forward))
+		assert.falsy(behind(at(61), boss, forward))
+		assert.falsy(behind(at(90), boss, forward))
+		assert.falsy(behind(at(-90), boss, forward))
+		assert.falsy(behind(at(180), boss, forward))
+		assert.falsy(behind(at(45), boss, forward, 30))
+		assert.truthy(behind(at(75), boss, forward, 80))
+	end)
+
+	t.test("isAttackerBehindBoss rejects degenerate and non-finite input", function()
+		local behind = BossHitboxRules.isAttackerBehindBoss
+		local origin = { x = 0, y = 0, z = 0 }
+		local rear = { x = 0, y = 0, z = 5 }
+		local forward = { x = 0, y = 0, z = -1 }
+		assert.falsy(behind(origin, origin, forward))
+		assert.falsy(behind({ x = 0, y = 9, z = 0 }, origin, forward))
+		assert.falsy(behind(rear, origin, origin))
+		assert.falsy(behind(rear, origin, { x = 0, y = -1, z = 0 }))
+		assert.falsy(behind({ x = NAN, y = 0, z = 5 }, origin, forward))
+		assert.falsy(behind(rear, { x = 0, y = 0, z = math.huge }, forward))
+		assert.falsy(behind(rear, origin, { x = 0, y = 0, z = -math.huge }))
+		assert.falsy(behind(rear, origin, forward, NAN))
+		assert.falsy(behind(rear, origin, forward, math.huge))
+	end)
+
+	t.test("preferRearTail favors an unbroken Tail and drops the boost once broken", function()
+		local attacker = { x = 0, y = 0, z = 10 }
+		local dir = { x = 0, y = 0, z = -1 }
+		local strike = { x = 0, y = 0, z = 4 }
+		local torso = part("Back", 0, 0, 4, "Normal", true, false)
+		local tail = part("Tail", 0, 0, 6, "Normal", true, false)
+		local select = BossHitboxRules.selectBestPart
+
+		assert.equal(select({ torso, tail }, attacker, dir, strike).partId, "Back")
+		assert.equal(select({ torso, tail }, attacker, dir, strike, false).partId, "Back")
+		assert.equal(select({ torso, tail }, attacker, dir, strike, true).partId, "Tail")
+		assert.near(
+			select({ tail }, attacker, dir, strike, true).score - select({ tail }, attacker, dir, strike).score,
+			2.2,
+			1e-9
+		)
+		assert.near(
+			select({ torso }, attacker, dir, strike, true).score,
+			select({ torso }, attacker, dir, strike).score,
+			1e-9
+		)
+
+		local brokenTail = part("Tail", 0, 0, 6, "Normal", true, true)
+		assert.equal(select({ torso, brokenTail }, attacker, dir, strike, true).partId, "Back")
+		assert.near(
+			select({ brokenTail }, attacker, dir, strike, true).score,
+			select({ brokenTail }, attacker, dir, strike).score,
+			1e-9
+		)
+	end)
 end

@@ -146,4 +146,25 @@ return function(t: any)
 		assert.near(b2.extendUntilSec, 10.6 + LevelUpFeedbackRules.MILESTONE_BANNER_DURATION_SEC, 1e-6)
 		assert.equal(b2.displayLevel, 5)
 	end)
+
+	t.test("defers the banner for the first 2.2s of a Boss KO cutscene", function()
+		local defer = LevelUpFeedbackRules.shouldDeferLevelUpBanner
+		for _, elapsed in { 0, 0.5, 1.5, 2.19 } do
+			assert.truthy(defer(true, elapsed))
+			assert.falsy(defer(false, elapsed))
+			assert.falsy(defer(nil, elapsed))
+		end
+		for _, elapsed in { 2.2, 2.6, 3.0, 100 } do
+			assert.falsy(defer(true, elapsed))
+		end
+		assert.truthy(LevelUpFeedbackRules.KO_DEFER_SEC <= LevelUpFeedbackRules.KO_MAX_DEFER_SEC)
+	end)
+
+	t.test("never stalls the banner on invalid KO timing", function()
+		local defer = LevelUpFeedbackRules.shouldDeferLevelUpBanner
+		assert.falsy(defer(true, nil))
+		assert.falsy(defer(true, 0 / 0))
+		assert.falsy(defer(true, math.huge))
+		assert.falsy(defer(true, -math.huge))
+	end)
 end

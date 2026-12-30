@@ -358,9 +358,10 @@ return function(t: any)
 		assert.near(n08.stages[1].stage.geometry.width :: number, 12, 1e-6)
 		assert.near(n08.stages[1].stage.hitStartServerTime, 11.20, 1e-9)
 		assert.near(n08.stages[1].stage.hitEndServerTime, 11.46, 1e-9)
-		assert.equal(n08.stages[1].impactType, "Launch")
-		assert.equal(n08.stages[1].knockbackDist, 24)
-		assert.equal(n08.stages[1].launchHeight, 11)
+		assert.equal(n08.stages[1].impactType, "Knockback")
+		assert.equal(n08.stages[1].knockbackDist, 10)
+		assert.equal(n08.stages[1].downDurationSec, 0)
+		assert.equal(n08.stages[1].launchHeight, nil)
 
 		local n08Broken = mustPlan("N08", { brokenParts = { Tail = true } })
 		assert.near(n08Broken.stages[1].stage.geometry.length :: number, 32, 1e-6)
@@ -730,7 +731,7 @@ return function(t: any)
 		end
 	end)
 
-	t.test("P056 places cover rocks, never compresses charge, and opens 50 percent groggy after the wave", function()
+	t.test("P056 places cover rocks, never compresses charge, and always opens groggy after the wave", function()
 		local plan = mustPlan("P056", {
 			arenaCenterX = 0,
 			arenaCenterZ = 0,
@@ -744,7 +745,8 @@ return function(t: any)
 		assert.equal(plan.stages[1].stage.defenseTag, "Unblockable")
 		assert.equal(plan.castDamageState, "SuperArmorHard")
 		assert.equal(plan.activeDamageState, "SuperArmorHard")
-		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.equal(plan.recoveryDamageState, "GroggyExpose")
+		assert.equal(plan.postLandingGroggyDurationSec, 5.5)
 		assert.truthy(plan.requiresCoverCheck)
 		assert.equal(#plan.coverRocks, 4)
 		assert.near(plan.stages[1].damage, 210, 1e-9)
@@ -772,9 +774,9 @@ return function(t: any)
 		assert.equal(groggy.castDamageState, "SuperArmorHard")
 		assert.equal(groggy.recoveryDamageState, "GroggyExpose")
 		assert.truthy(groggy.postLandingGroggyStartServerTime >= groggy.stages[1].stage.hitEndServerTime + 0.50 - 1e-9)
-		assert.equal(groggy.postLandingGroggyDurationSec, 3.0)
+		assert.equal(groggy.postLandingGroggyDurationSec, 5.5)
 		assert.truthy(groggy.postLandingGroggyDurationSec > 2.41)
-		assert.near(groggy.recoveryEndServerTime, groggy.stages[1].stage.hitEndServerTime + 0.50 + 3.0, 1e-9)
+		assert.near(groggy.recoveryEndServerTime, groggy.stages[1].stage.hitEndServerTime + 0.50 + 5.5, 1e-9)
 	end)
 
 	t.test("P048 is a jump-only two-wave ExpandingJumpRing with 1.50s gaps and no Reflect", function()
@@ -861,7 +863,7 @@ return function(t: any)
 		assert.truthy(gap >= 1.30 - 1e-9)
 	end)
 
-	t.test("P046 is a single reserved 4.0s reflect plus 2.0s exhausted recovery", function()
+	t.test("P046 is a single reserved 3.0s reflect plus 4.5s exhausted recovery", function()
 		local plan = mustPlan("P046")
 		assert.equal(#plan.stages, 1)
 		assert.equal(plan.stages[1].stage.geometry.shape, "Circle")
@@ -870,17 +872,17 @@ return function(t: any)
 		assert.equal(plan.stages[1].damage, 0)
 		assert.equal(plan.castDamageState, "HyperArmor")
 		assert.equal(plan.activeDamageState, "Reflect")
-		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.equal(plan.recoveryDamageState, "GroggyExpose")
 		assert.near(plan.stages[1].stage.hitStartServerTime, 10.95, 1e-9)
-		assert.near(plan.stages[1].stage.hitEndServerTime, 14.95, 1e-9)
-		assert.near(plan.recoveryEndServerTime, 16.95, 1e-9)
+		assert.near(plan.stages[1].stage.hitEndServerTime, 13.95, 1e-9)
+		assert.near(plan.recoveryEndServerTime, 18.45, 1e-9)
 		assert.near(plan.reflectWindowStartServerTime, 10.95, 1e-9)
-		assert.near(plan.reflectWindowEndServerTime - plan.reflectWindowStartServerTime, 4.0, 1e-9)
+		assert.near(plan.reflectWindowEndServerTime - plan.reflectWindowStartServerTime, 3.0, 1e-9)
 		assert.equal(plan.reflectDamageRatio, 0.40)
 
 		local enraged = mustPlan("P046", { speedMult = 1.5 })
-		assert.near(enraged.reflectWindowEndServerTime - enraged.reflectWindowStartServerTime, 4.0, 1e-9)
-		assert.near(enraged.recoveryEndServerTime, 16.95, 1e-9)
+		assert.near(enraged.reflectWindowEndServerTime - enraged.reflectWindowStartServerTime, 3.0, 1e-9)
+		assert.near(enraged.recoveryEndServerTime, 18.45, 1e-9)
 	end)
 
 	t.test("P059 keeps a fixed 0.80s airborne invuln and 1.30s inner-donut-slam gaps", function()
@@ -1439,5 +1441,71 @@ return function(t: any)
 		assert.truthy(string.find(code, 'loadModule("./BossHazardRules")', 1, true) ~= nil)
 		assert.truthy(string.find(code, 'loadModule("./BossCombatFSM")', 1, true) ~= nil)
 		assert.truthy(string.find(code, 'loadModule("./BossGimmickRules")', 1, true) ~= nil)
+	end)
+	t.test("neutral melee and heavy stages broadcast their telegraphs", function()
+		for _, code in { "N01", "N02", "N03", "N04", "N05", "N08" } do
+			local plan = mustPlan(code)
+			assert.truthy(#plan.stages > 0)
+			for _, blueprint in plan.stages do
+				assert.truthy(blueprint.hideTelegraph ~= true, code)
+			end
+		end
+	end)
+
+	t.test("B6-B8 neutral attacks use Small and Medium burst recovery windows", function()
+		local function recovery(code: string, monsterId: number, broken: boolean?): number
+			local plan = mustPlan(code, { monsterId = monsterId, brokenParts = { Tail = broken == true } })
+			return plan.recoveryEndServerTime - plan.stages[#plan.stages].stage.hitEndServerTime
+		end
+		assert.near(recovery("N01", 108), 1.40, 1e-9)
+		assert.near(recovery("N04", 108), 1.50, 1e-9)
+		for _, case in
+			{
+				{ "N03", 106, 2.80, 3.30 },
+				{ "N03", 107, 2.80, 3.30 },
+				{ "N06", 107, 2.70, 3.20 },
+				{ "N07", 106, 2.70, 3.20 },
+				{ "N08", 108, 2.70, 3.10 },
+			}
+		do
+			local intact = recovery(case[1], case[2])
+			assert.truthy(intact >= 2.6 and intact <= 3.2, case[1])
+			assert.near(intact, case[3], 1e-9)
+			assert.near(recovery(case[1], case[2], true), case[4], 1e-9)
+			assert.truthy(mustPlan(case[1], { monsterId = case[2] }).syncFsmTiming)
+		end
+		-- Other floors keep their own tuning.
+		assert.near(recovery("N03", 104), 2.10, 1e-9)
+		assert.near(recovery("N04", 103), 1.60, 1e-9)
+	end)
+
+	t.test("P058 spawns dumbbells behind the boss and arms them after 1.5s", function()
+		local plan = mustPlan("P058", {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			mainTargetUserId = 1,
+			targetPositions = {
+				{ userId = 1, x = 0, z = 6 },
+				{ userId = 2, x = 2, z = 6 },
+				{ userId = 3, x = -2, z = 6 },
+			},
+		})
+		assert.equal(#plan.dumbbellSpawns, 2)
+		assert.near(plan.dumbbellSpawns[1].z, -6, 1e-9)
+		for _, spawn in plan.dumbbellSpawns do
+			assert.truthy(spawn.z < 0)
+			assert.near(math.sqrt(spawn.x * spawn.x + spawn.z * spawn.z), 6, 1e-9)
+			assert.near(spawn.armedAt, 11.5, 1e-9)
+		end
+		local copied = BossMultiStageRules.filterStagesForBrokenParts(plan, {}) :: any
+		assert.near(copied.dumbbellSpawns[1].armedAt, 11.5, 1e-9)
+	end)
+
+	t.test("P046 opens a 4.5s GroggyExpose window when reflect ends", function()
+		local plan = BossMultiStageRules.filterStagesForBrokenParts(mustPlan("P046"), {}) :: any
+		assert.equal(plan.damageStateOverride, "GroggyExpose")
+		assert.near(plan.exhaustedStartServerTime, plan.reflectWindowEndServerTime, 1e-9)
+		assert.equal(plan.exhaustedDurationSec, 4.5)
 	end)
 end

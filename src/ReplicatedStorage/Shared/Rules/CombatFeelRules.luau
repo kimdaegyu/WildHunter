@@ -1031,4 +1031,150 @@ function CombatFeelRules.makeFovPunchImpulse(
 	}
 end
 
+export type DamagePopupTier = "Normal" | "WeakTail" | "BurstCrit"
+
+export type ColorRgb = { r: number, g: number, b: number }
+
+export type DamagePopupStyle = {
+	tier: DamagePopupTier,
+	scaleMult: number,
+	colorRgb: ColorRgb,
+	bounceScalePeak: number,
+	lifetimeSec: number,
+	hitstopBoostSec: number,
+	fovPunchPreset: CameraShakePreset,
+}
+
+local function popupStyle(
+	tier: DamagePopupTier,
+	scaleMult: number,
+	colorRgb: ColorRgb,
+	bounceScalePeak: number,
+	lifetimeSec: number,
+	hitstopBoostSec: number,
+	fovPunchPreset: CameraShakePreset
+): DamagePopupStyle
+	return {
+		tier = tier,
+		scaleMult = scaleMult,
+		colorRgb = colorRgb,
+		bounceScalePeak = bounceScalePeak,
+		lifetimeSec = lifetimeSec,
+		hitstopBoostSec = hitstopBoostSec,
+		fovPunchPreset = fovPunchPreset,
+	}
+end
+
+function CombatFeelRules.resolveDamagePopupTier(
+	isWeakPoint: boolean?,
+	isCrit: boolean?,
+	isBurstWindow: boolean?,
+	isFullChargeOrSpecial: boolean?
+): DamagePopupStyle
+	local weak = isWeakPoint == true
+	local heavy = isFullChargeOrSpecial == true
+	if (isBurstWindow == true and (isCrit == true or heavy)) or (weak and heavy) then
+		return popupStyle("BurstCrit", 1.60, { r = 255, g = 215, b = 64 }, 1.55, 1.15, 0.035, "Medium")
+	elseif weak then
+		return popupStyle("WeakTail", 1.28, { r = 255, g = 145, b = 40 }, 1.35, 0.95, 0.015, "Light")
+	end
+	return popupStyle("Normal", 1.0, { r = 248, g = 250, b = 252 }, 1.12, 0.75, 0, "None")
+end
+
+-- Mirrors the server's max-charge rule: only the Greatsword has a third charge stage.
+function CombatFeelRules.isFullChargeOrSpecial(moveSlot: string?, weaponType: string?): boolean
+	return moveSlot == "Special"
+		or moveSlot == "Charge3"
+		or (moveSlot == "Charge2" and weaponType ~= nil and weaponType ~= "Greatsword")
+end
+
+-- Pops in at `peak` and settles back to 1.0 with one small undershoot.
+function CombatFeelRules.computePopupBounceScale(elapsedSec: number, peak: number, settleSec: number?): number
+	local settle = if settleSec ~= nil and isFinite(settleSec) and settleSec > 0 then settleSec else 0.24
+	if not isFinite(elapsedSec) or not isFinite(peak) or peak <= 1 or elapsedSec >= settle then
+		return 1
+	end
+	local t = math.clamp(elapsedSec / settle, 0, 1)
+	return 1 + (peak - 1) * (1 - t) ^ 2 * math.cos(t * math.pi * 1.5)
+end
+
+-- Extends a hitstop by the tier boost, keeping the zone cap.
+function CombatFeelRules.boostHitstop(base: HitstopSpec, boostSec: number, reducedVfx: boolean?): HitstopSpec
+	if not isFinite(boostSec) or boostSec <= 0 then
+		return base
+	end
+	local boost = if reducedVfx == true then boostSec * REDUCED_HITSTOP_FACTOR else boostSec
+	return {
+		durationSec = clampRange(base.durationSec + boost, 0, CombatFeelRules.MAX_ZONE_HITSTOP_SEC),
+		timeScale = if base.durationSec > 0 then base.timeScale else 0.12,
+	}
+end
+
+export type JustDodgeFeedbackSpec = {
+	textSize: number,
+	colorRgb: ColorRgb,
+	bounceScalePeak: number,
+	settleSec: number,
+	lifetimeSec: number,
+	tiltDeg: number,
+	hitstopSec: number,
+	fovPunchPreset: CameraShakePreset,
+	shakePreset: CameraShakePreset,
+	ringDiameter: number,
+	sparkCount: number,
+	volumeMult: number,
+}
+
+-- `perfect` marks a just dodge that also opens the boss to bonus damage.
+function CombatFeelRules.resolveJustDodgeFeedbackSpec(perfect: boolean?, reducedVfx: boolean?): JustDodgeFeedbackSpec
+	local strong = perfect == true
+	local reduced = reducedVfx == true
+	return {
+		textSize = if strong then 68 else 60,
+		colorRgb = if strong then { r = 255, g = 215, b = 64 } else { r = 103, g = 232, b = 249 },
+		bounceScalePeak = if reduced then 1.15 elseif strong then 1.8 else 1.6,
+		settleSec = 0.28,
+		lifetimeSec = if strong then 1.2 else 1.0,
+		tiltDeg = if reduced then 0 else -6,
+		hitstopSec = if reduced then 0.02 elseif strong then 0.06 else 0.045,
+		fovPunchPreset = if strong then "Heavy" else "Medium",
+		shakePreset = if strong then "Medium" else "Light",
+		ringDiameter = if strong then 14 else 11,
+		sparkCount = if reduced then 10 elseif strong then 36 else 28,
+		volumeMult = if strong then 1.3 else 1.15,
+	}
+end
+
+-- Design-pixel placement inside the ResponsiveCanvas. The burst banner sits below the boss callout and
+-- frost bar; the just dodge callout sits above the player, clear of the mobile combat buttons.
+CombatFeelRules.BANNER_LAYOUT = table.freeze({
+	burstWidth = 640,
+	burstHeight = 64,
+	burstTop = 170,
+	burstPopPeak = 1.25,
+	dodgeWidth = 560,
+	dodgeHeight = 88,
+	dodgeCenterY = 0.36,
+})
+
+export type BurstBannerKind = "None" | "Groggy" | "TailBreak"
+
+function CombatFeelRules.resolveBurstBanner(
+	bossPhase: string?,
+	bossDamageState: string?,
+	tailJustBroken: boolean?
+): BurstBannerKind
+	if bossPhase == "Dead" then
+		return "None"
+	end
+	local down = bossPhase == "KnockedDown" or bossPhase == "Stunned" or bossPhase == "PartBreak"
+	if tailJustBroken == true and down then
+		return "TailBreak"
+	end
+	if bossPhase == "KnockedDown" or bossPhase == "Stunned" or bossDamageState == "GroggyExpose" then
+		return "Groggy"
+	end
+	return "None"
+end
+
 return CombatFeelRules

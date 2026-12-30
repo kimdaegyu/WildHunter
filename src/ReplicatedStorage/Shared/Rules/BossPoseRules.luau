@@ -401,25 +401,61 @@ function BossPoseRules.resolveAntiSinkGroundOffsetY(input: AntiSinkGroundInput):
 	return 0
 end
 
+local WIGGLE_FREQUENCY = 7.5
+local WIGGLE_AMPLITUDE_DEG = 11.0
+local WIGGLE_MAX_DEG = 12
+local WIGGLE_RAMP_IN_SEC = 0.35
+local WIGGLE_RAMP_OUT_SEC = 0.45
+local WIGGLE_MIN_RAMP_OUT_DURATION = 0.8
+
+local function smoothstep01(value: number): number
+	local t = math.clamp(value, 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
+-- Comical side-to-side roll while a boss lies knocked down, eased in at the start and out before getup.
+function BossPoseRules.computeKnockdownWiggleRollDeg(elapsedSec: number, durationSec: number?): number
+	if not isFinite(elapsedSec) or elapsedSec <= 0 then
+		return 0
+	end
+	local envelope = smoothstep01(elapsedSec / WIGGLE_RAMP_IN_SEC)
+	if durationSec ~= nil then
+		if not isFinite(durationSec) or durationSec < 0 then
+			return 0
+		end
+		if durationSec > WIGGLE_MIN_RAMP_OUT_DURATION then
+			envelope *= smoothstep01((durationSec - elapsedSec) / WIGGLE_RAMP_OUT_SEC)
+		end
+	end
+	local roll = math.sin(elapsedSec * WIGGLE_FREQUENCY) * WIGGLE_AMPLITUDE_DEG * envelope
+	if not isFinite(roll) then
+		return 0
+	end
+	return math.clamp(roll, -WIGGLE_MAX_DEG, WIGGLE_MAX_DEG)
+end
+
 -- Returns (useFaceDownOverride, pitchDeg, rollDeg, rootOffsetY) for skinned HumanoidRigDescription bosses.
--- When hasAuthoredKnockdownClip is true, yields to the authored clip + anti-sink clamp instead of forcing +90 deg.
+-- KnockedDown always uses the grounded face-down wiggle; hasAuthoredKnockdownClip is accepted and ignored.
 function BossPoseRules.resolveSkinnedKnockdownPose(
 	phase: string,
 	standingFootOffset: number,
 	lyingHalfHeight: number?,
-	hasAuthoredKnockdownClip: boolean?
+	_hasAuthoredKnockdownClip: boolean?,
+	elapsedSec: number?,
+	statusDurationSec: number?
 ): (boolean, number, number, number)
-	if phase ~= "KnockedDown" or hasAuthoredKnockdownClip == true then
+	if phase ~= "KnockedDown" then
 		return false, 0, 0, 0
 	end
+	local rollDeg = BossPoseRules.computeKnockdownWiggleRollDeg(elapsedSec or 0, statusDurationSec)
 	if not isFinite(standingFootOffset) or standingFootOffset <= 0 then
-		return true, 90, 0, 0
+		return true, 90, rollDeg, 0
 	end
 	local rawLying = positiveOr(lyingHalfHeight, standingFootOffset * DEFAULT_LYING_HEIGHT_RATIO)
 	local minSurface = math.min(standingFootOffset, math.max(MIN_GROUND_HALF_HEIGHT, 1.35))
 	local clampedLying = math.clamp(rawLying, minSurface, standingFootOffset)
 	local rootOffsetY = clampedLying - standingFootOffset
-	return true, 90, 0, rootOffsetY
+	return true, 90, rollDeg, rootOffsetY
 end
 
 -- Comedic backward starfish KO fall-back pose for Dead phase (elapsedSec since death).

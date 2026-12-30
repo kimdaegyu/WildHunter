@@ -236,4 +236,16 @@ function LevelUpFeedbackRules.coalesceRapidBanner(
 	}
 end
 
+LevelUpFeedbackRules.KO_DEFER_SEC = 2.2
+LevelUpFeedbackRules.KO_MAX_DEFER_SEC = 3.0
+
+-- Holds level-up feedback through the opening beat of a Boss KO cutscene.
+function LevelUpFeedbackRules.shouldDeferLevelUpBanner(bossKoCutsceneActive: boolean?, koElapsedSec: number?): boolean
+	if bossKoCutsceneActive ~= true or not isFinite(koElapsedSec) then
+		return false
+	end
+	local window = math.clamp(LevelUpFeedbackRules.KO_DEFER_SEC, 0, LevelUpFeedbackRules.KO_MAX_DEFER_SEC)
+	return math.max(0, koElapsedSec :: number) < window
+end
+
 return LevelUpFeedbackRules

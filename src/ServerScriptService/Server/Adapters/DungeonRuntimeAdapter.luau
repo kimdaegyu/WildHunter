@@ -62,7 +62,7 @@ local C = {
 	BARRIER_PREFAB_NAME = "Prop_BossArenaBarrier",
 	PART_ORDER = { "Tail" },
 	BREAK_FX_NAME = "BreakFx",
-	-- Tail (1.1x) stays below the weak-point threshold; plain skinned-body hits use 1.0x.
+	-- An intact Tail (1.45x) counts as a weak point; plain skinned-body hits use 1.0x.
 	WEAK_POINT_MIN_MULT = 1.25,
 	TAIL_SWAY_HZ = 2.6,
 	TAIL_SWAY_RAD = math.rad(14),
@@ -71,7 +71,24 @@ local C = {
 	LOBBY_RETURN = Vector3.new(0, 4, 28),
 	-- placeBoss looks along +Z; yaw convention: forward = (-sin yaw, -cos yaw).
 	BOSS_SPAWN_YAW = math.pi,
-	BOSS_TURN_RATE = 5,
+	-- Published Knockdown clips tilt the hips themselves, which would cancel the +90 deg face-down root pitch.
+	-- An upright loop keeps the skinned body flat on the floor while its limbs paddle.
+	KNOCKDOWN_BASE_CLIP = "Boss_Pen_Walk",
+	KNOCKDOWN_BASE_FALLBACKS = { "Boss_Pen_Idle", "Boss_AshWyvern_Idle" },
+	KNOCKDOWN_BASE_CLIP_SPEED = 1.6,
+	KNOCKDOWN_LIFT_SETTLE_RATE = 1.5,
+	-- Share of the lying half height kept between each bone and the floor while face down.
+	KNOCKDOWN_BONE_CLEARANCE = {
+		Root = 1.0,
+		Chest = 1.0,
+		HeadBase = 0.8,
+		LeftShoulder = 0.5,
+		RightShoulder = 0.5,
+		LeftKnee = 0.35,
+		RightKnee = 0.35,
+		LeftAnkle = 0.25,
+		RightAnkle = 0.25,
+	} :: { [string]: number },
 	TINT_STRENGTH = 0.35,
 	BOSS_CLIP_MARKERS = { "Telegraph", "HitStart", "HitEnd", "MoveStart", "MoveEnd", "SFX" },
 	BOSS_LOOPED_CLIP_SUFFIXES = {
@@ -195,6 +212,7 @@ Present.telegraphEvent = nil :: RemoteEvent?
 Present.multiStage = require(ReplicatedStorage.Shared.Rules.BossMultiStageRules)
 Present.hazardRules = require(ReplicatedStorage.Shared.Rules.BossHazardRules)
 Present.gimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules)
+Present.telegraphVisualRules = require(ReplicatedStorage.Shared.Rules.TelegraphVisualRules)
 Present.habitRules = require(ReplicatedStorage.Shared.Rules.BossNeutralHabitRules)
 Present.justDodge = require(ReplicatedStorage.Shared.Rules.JustDodgeRules)
 Present.bossReviveRules = require(ReplicatedStorage.Shared.Rules.BossReviveRules)
@@ -203,6 +221,8 @@ Present.monetizationConfig = require(ReplicatedStorage.Shared.Config.Monetizatio
 Present.reviveInvulnUntil = {} :: { [number]: number }
 Present.savedMovement = {} :: { [number]: { walkSpeed: number, jumpPower: number } }
 Present.reviveSeqByUser = {} :: { [number]: number }
+Present.timeoutSeq = 0
+Present.timeoutNoticeByUser = {} :: { [number]: { seq: number, hpPct: number, expiresAt: number } }
 
 type BreakFxPart = {
 	part: BasePart,
@@ -320,6 +340,8 @@ type FloorVisual = {
 	reflectWindowStartClock: number?,
 	reflectVfxSent: boolean,
 	reflectShieldPart: Part?,
+	burstHoldUntil: number?,
+	burstStartAt: number?,
 	invulnWindowStartAt: number?,
 	invulnWindowEndAt: number?,
 	invulnVfxSent: boolean,
@@ -409,6 +431,14 @@ type FloorVisual = {
 	bossFootBones: { Bone },
 	bossZ: number,
 	bossYaw: number,
+	-- os.clock() time before which the boss holds its facing after Recovery ends.
+	turnLockedUntil: number?,
+	-- True while the current KnockedDown came from a Tail break and owes GroggyExpose.
+	tailBreakGroggy: boolean?,
+	knockdownElapsed: number?,
+	knockdownDuration: number?,
+	knockdownSampledAt: number?,
+	knockdownLying: number?,
 	lastMovedDistInPattern: number,
 	whiteboxBoss: boolean,
 	riggedBoss: boolean,
@@ -480,6 +510,9 @@ export type PlayerBossHit = {
 	fullChargeBuffTriggered: boolean?,
 	fullChargeBuffMult: number?,
 	isOverdriveFinish: boolean?,
+	isBurstWindow: boolean?,
+	isWeakTail: boolean?,
+	skillBonusTag: string?,
 }
 
 export type BossHitTarget = {
@@ -487,6 +520,10 @@ export type BossHitTarget = {
 	pos: Vector3,
 	hitPos: Vector3,
 	bossRadius: number,
+	phase: string?,
+	damageState: string?,
+	partBroken: boolean?,
+	externalDamageMult: number?,
 }
 
 type PendingRespawn = {
@@ -1380,6 +1417,8 @@ local function adoptPrefab(
 	local footOffset = math.max(0.5, root.Position.Y - bodyMinY)
 	visual.bossFootOffset = footOffset
 	visual.bossLyingHalfHeight = measureLyingHalfHeight(model, bodyBoxSize, footOffset)
+	-- Added after measuring so the enlarged hit volume never shifts foot or body measurements.
+	require(script.Parent.GymTailAssets)(model)
 	local footBones: { Bone } = {}
 	local solePadding = 0
 	if rigDesc ~= nil then
@@ -2292,6 +2331,20 @@ function Present.buildLegoIsland(
 		decal.Transparency = rune.transparency
 		decal.Parent = carrier
 	end
+	local arenaLook = EnvironmentRules.resolveArenaFloorPalette(layout.floor)
+	local function applyArenaLook(arena: BasePart)
+		if not arenaLook.isOverride then
+			return
+		end
+		local tint, runeTint = arenaLook.floorColor, arenaLook.accentColor
+		arena.Color = Color3.fromRGB(tint.r, tint.g, tint.b)
+		LegoMaterialUtil.applyBiomeSurface(arena, { baseMaterial = arenaLook.material, materialVariant = nil })
+		local carrier = model:FindFirstChild("ArenaRune")
+		local decal = if carrier ~= nil then carrier:FindFirstChildOfClass("Decal") else nil
+		if decal ~= nil then
+			decal.Color3 = Color3.fromRGB(runeTint.r, runeTint.g, runeTint.b)
+		end
+	end
 
 	local shape = layout.bossArenaShape or "Circle"
 	if shape == "Circle" then
@@ -2308,6 +2361,7 @@ function Present.buildLegoIsland(
 		arena.CanCollide = true
 		arena.Material = Enum.Material.SmoothPlastic
 		Present.applySurface(arena, palette, "Arena")
+		applyArenaLook(arena)
 	else
 		local r = map.bossArenaRadius
 		local octagon = shape == "Octagon"
@@ -2328,6 +2382,7 @@ function Present.buildLegoIsland(
 			arena.CanQuery = true
 			arena.CanCollide = true
 			Present.applySurface(arena, palette, "Arena")
+			applyArenaLook(arena)
 		end
 	end
 end
@@ -2752,6 +2807,27 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 	}
 end
 
+function Present.recordTimeoutNotice(userId: number, hp: number, maxHp: number)
+	Present.timeoutSeq += 1
+	Present.timeoutNoticeByUser[userId] = {
+		seq = Present.timeoutSeq,
+		hpPct = Present.gimmickRules.computeTimeoutHpPct(hp, maxHp),
+		expiresAt = os.clock() + Present.gimmickRules.TIMEOUT_NOTICE_SEC,
+	}
+end
+
+function Present.readTimeoutNotice(userId: number): { seq: number, hpPct: number }?
+	local notice = Present.timeoutNoticeByUser[userId]
+	if notice == nil then
+		return nil
+	end
+	if os.clock() >= notice.expiresAt then
+		Present.timeoutNoticeByUser[userId] = nil
+		return nil
+	end
+	return { seq = notice.seq, hpPct = notice.hpPct }
+end
+
 function Present.ownerDisplayName(ownerUserId: number): string
 	local owner = Players:GetPlayerByUserId(ownerUserId)
 	if owner == nil then
@@ -2910,6 +2986,8 @@ local function buildPayload(userId: number, openSelector: boolean, openBossPrevi
 		bossPreview = if activeFloor ~= nil then bossPreviewByFloor[activeFloor] else nil,
 		floors = floors,
 		boss = boss,
+		-- Sent outside `boss`, which is dropped once the timeout ejects players from the arena.
+		bossTimeout = Present.readTimeoutNotice(userId),
 		localRevive = localRevive,
 	}
 end
@@ -3773,8 +3851,9 @@ function Present.ensureDamageReductionAura(visual: FloorVisual, ratio: number)
 	local typed = highlight :: Highlight
 	typed.Adornee = visual.bossModel
 	typed.DepthMode = Enum.HighlightDepthMode.Occluded
-	typed.FillTransparency = 0.82
-	typed.OutlineTransparency = 0.0
+	local spec = Present.telegraphVisualRules.resolveBossHighlightSpec("DamageReduction")
+	typed.FillTransparency = spec.fillTransparency
+	typed.OutlineTransparency = spec.outlineTransparency
 	if ratio >= 0.8 then
 		typed.FillColor = Color3.fromRGB(250, 204, 21)
 		typed.OutlineColor = Color3.fromRGB(254, 240, 138)
@@ -3855,16 +3934,111 @@ function Present.clearP046Reflect(visual: FloorVisual, runtime: DungeonRuntimeDo
 	Present.clearReflectShield(visual)
 end
 
-function Present.ensureReflectShield(visual: FloorVisual)
-	if visual.reflectShieldPart ~= nil then
-		if visual.reflectShieldPart.Parent ~= nil then
-			visual.reflectShieldPart:Destroy()
-		end
-		visual.reflectShieldPart = nil
-	end
+-- Translucent icosahedron barrier. Lives beside the boss model so it never skews the boss bounds.
+function Present.buildReflectShield(visual: FloorVisual, bossModel: Model)
 	destroyNamedChild(visual.model, "BossReflectShield")
+	local cyan = Color3.fromRGB(34, 211, 238)
+	local purple = Color3.fromRGB(168, 85, 247)
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local measured = bossModel:GetAttribute("GymBodyHeight")
+	local height = math.clamp(if type(measured) == "number" then measured else bossModel:GetExtentsSize().Y, 10, 36)
+	local radius = height * 0.72
+	local center = CFrame.new(visual.bossX, floorY + height * 0.5, visual.bossZ)
+
+	local shell = makePart("BossReflectShield", Vector3.one * radius * 2, center, purple, visual.model, false)
+	shell.Shape = Enum.PartType.Ball
+	shell.Material = Enum.Material.ForceField
+	shell.Transparency = 0.35
+	shell.CastShadow = false
+	shell:SetAttribute("ReflectEndAt", visual.reflectWindowEndAt)
+	shell:SetAttribute("ReflectRadius", radius)
+	visual.reflectShieldPart = shell
+
+	local function piece(name: string, size: Vector3, cf: CFrame, color: Color3, transparency: number): Part
+		local part = makePart(name, size, center * cf, color, shell, false, Enum.Material.Neon)
+		part.Transparency = transparency
+		part.CastShadow = false
+		part:SetAttribute("BaseTransparency", transparency)
+		part:SetAttribute("BaseOffset", cf)
+		return part
+	end
+	local function edge(name: string, a: Vector3, b: Vector3, width: number, color: Color3, transparency: number)
+		local mid = (a + b) / 2
+		piece(name, Vector3.new(width, width, (b - a).Magnitude), CFrame.lookAt(mid, b), color, transparency)
+	end
+
+	local phi = (1 + math.sqrt(5)) / 2
+	local verts: { Vector3 } = {}
+	for _, s1 in { -1, 1 } do
+		for _, s2 in { -1, 1 } do
+			table.insert(verts, Vector3.new(0, s1, s2 * phi).Unit * radius)
+			table.insert(verts, Vector3.new(s1, s2 * phi, 0).Unit * radius)
+			table.insert(verts, Vector3.new(s2 * phi, 0, s1).Unit * radius)
+		end
+	end
+	local edgeLen = radius * 1.0515
+	for i, a in verts do
+		for j = i + 1, #verts do
+			local b = verts[j]
+			if (b - a).Magnitude < edgeLen * 1.1 then
+				edge("ShieldEdge", a, b, 0.4, if (i + j) % 2 == 0 then cyan else purple, 0.3)
+			end
+		end
+		local out = a.Unit
+		local spikeLen = radius * 0.28
+		local tip = a + out * spikeLen * 0.5
+		piece(
+			"ShieldSpike",
+			Vector3.new(0.9, 0.9, spikeLen),
+			CFrame.lookAt(tip, tip + out) * CFrame.Angles(0, 0, math.pi / 4),
+			purple,
+			0.2
+		)
+	end
+	-- Hexagonal band around the waist.
+	for i = 0, 5 do
+		local a0, a1 = i * math.pi / 3, (i + 1) * math.pi / 3
+		local r = radius * 1.08
+		edge(
+			"ShieldRing",
+			Vector3.new(math.cos(a0) * r, 0, math.sin(a0) * r),
+			Vector3.new(math.cos(a1) * r, 0, math.sin(a1) * r),
+			0.6,
+			cyan,
+			0.15
+		)
+	end
+	-- Zigzag cracks, revealed shortly before the barrier breaks.
+	for i = 0, 5 do
+		local face = CFrame.Angles(0, i * math.pi / 3 + 0.5, 0)
+		local prev = face * Vector3.new(0, radius * 0.6, -radius * 0.82)
+		for k = 1, 4 do
+			local y = radius * (0.6 - k * 0.3)
+			local x = (if k % 2 == 0 then 0.14 else -0.14) * radius
+			local z = -math.sqrt(math.max(1, radius * radius - x * x - y * y)) * 1.03
+			local point = face * Vector3.new(x, y, z)
+			edge("ShieldCrack", prev, point, 0.45, Color3.fromRGB(255, 255, 255), 1)
+			prev = point
+		end
+	end
+	game:GetService("CollectionService"):AddTag(shell, "BossReflectShield")
+end
+
+function Present.ensureReflectShield(visual: FloorVisual, cracking: boolean?)
 	if visual.bossModel == nil then
 		return
+	end
+	if visual.reflectShieldPart == nil or visual.reflectShieldPart.Parent == nil then
+		Present.buildReflectShield(visual, visual.bossModel)
+	end
+	local shell = visual.reflectShieldPart
+	if shell ~= nil and cracking == true and shell:GetAttribute("ReflectCracking") ~= true then
+		shell:SetAttribute("ReflectCracking", true)
+		for _, child in shell:GetChildren() do
+			if child:IsA("BasePart") and child.Name == "ShieldCrack" then
+				child.Transparency = 0
+			end
+		end
 	end
 	visual.bossModel:SetAttribute("BossReflectActive", true)
 	destroyNamedChild(visual.bossModel, "BossReflectShield")
@@ -3880,10 +4054,11 @@ function Present.ensureReflectShield(visual: FloorVisual)
 	local typed = highlight :: Highlight
 	typed.Adornee = visual.bossModel
 	typed.DepthMode = Enum.HighlightDepthMode.Occluded
-	typed.FillColor = Color3.fromRGB(224, 242, 254)
-	typed.FillTransparency = 0.72
-	typed.OutlineColor = Color3.fromRGB(255, 255, 255)
-	typed.OutlineTransparency = 0.0
+	local spec = Present.telegraphVisualRules.resolveBossHighlightSpec("StatusTint")
+	typed.FillColor = Color3.fromRGB(168, 85, 247)
+	typed.FillTransparency = spec.fillTransparency
+	typed.OutlineColor = Color3.fromRGB(34, 211, 238)
+	typed.OutlineTransparency = spec.outlineTransparency
 end
 
 function Present.clearBossClone(visual: FloorVisual)
@@ -3913,6 +4088,7 @@ function Present.buildBossCloneModel(
 	local model: Model? = nil
 	local pivotY = floorY + 5.0
 	local sourceBoss = visual.bossModel
+	local cloneSpec = Present.telegraphVisualRules.resolveBossHighlightSpec("Afterimage")
 	if sourceBoss ~= nil and sourceBoss.Parent ~= nil then
 		local prevArchivable = sourceBoss.Archivable
 		sourceBoss.Archivable = true
@@ -3959,9 +4135,9 @@ function Present.buildBossCloneModel(
 			local highlight = Instance.new("Highlight")
 			highlight.Name = "CloneSilhouetteHighlight"
 			highlight.FillColor = fillColor
-			highlight.FillTransparency = 0.15
+			highlight.FillTransparency = cloneSpec.fillTransparency
 			highlight.OutlineColor = outlineColor
-			highlight.OutlineTransparency = 0.0
+			highlight.OutlineTransparency = cloneSpec.outlineTransparency
 			highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 			highlight.Adornee = cloned
 			highlight.Parent = cloned
@@ -3977,8 +4153,17 @@ function Present.buildBossCloneModel(
 		local lookCf = CFrame.lookAt(Vector3.new(x, pivotY, z), Vector3.new(x + dirX, pivotY, z + dirZ))
 		local torso = makePart("CloneTorso", Vector3.new(6.5, 9.0, 5.2), lookCf, fillColor, fallback, false)
 		torso.Material = Enum.Material.Neon
-		torso.Transparency = 0.20
+		torso.Transparency = cloneSpec.fillTransparency
 		fallback.PrimaryPart = torso
+		local highlight = Instance.new("Highlight")
+		highlight.Name = "CloneSilhouetteHighlight"
+		highlight.FillColor = fillColor
+		highlight.FillTransparency = cloneSpec.fillTransparency
+		highlight.OutlineColor = outlineColor
+		highlight.OutlineTransparency = cloneSpec.outlineTransparency
+		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		highlight.Adornee = fallback
+		highlight.Parent = fallback
 		model = fallback
 	end
 	local aura = makePart(
@@ -5149,8 +5334,15 @@ function Present.spawnTrackingDumbbells(visual: FloorVisual, spawns: { any }, no
 	for _, spawn in spawns do
 		visual.nextDumbbellId += 1
 		local orbId = visual.nextDumbbellId
-		local state =
-			Present.gimmickRules.createTrackingDumbbell(orbId, spawn.targetUserId, spawn.x, spawn.z, spawn.damage, now)
+		local state = Present.gimmickRules.createTrackingDumbbell(
+			orbId,
+			spawn.targetUserId,
+			spawn.x,
+			spawn.z,
+			spawn.damage,
+			now,
+			spawn.armedAt
+		)
 		table.insert(visual.trackingDumbbells, state)
 		local model = Instance.new("Model")
 		model.Name = "TrackingDumbbell_" .. tostring(orbId)
@@ -5192,10 +5384,50 @@ function Present.spawnTrackingDumbbells(visual: FloorVisual, spawns: { any }, no
 		model:SetAttribute("MotionVelZ", 0)
 		model:SetAttribute("MotionUpdatedAt", now)
 		model:SetAttribute("MotionSpinSpeed", 18.0)
+		if type(spawn.armedAt) == "number" then
+			model:SetAttribute("DumbbellArmedAt", spawn.armedAt)
+		end
 		game:GetService("CollectionService"):AddTag(model, "BossSmoothMover")
 		model.Parent = visual.model
 		visual.dumbbellModels[orbId] = model
 	end
+end
+
+-- P058 pillar crash: knock the boss down with GroggyExpose for the whole window.
+function Present.triggerPillarCrashKnockdown(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	downSec: number
+): boolean
+	local boss = runtime.boss
+	if downSec <= 0 or boss.phase == "Dead" or boss.hp <= 0 then
+		return false
+	end
+	local remaining = if boss.phase == "KnockedDown" or boss.phase == "Stunned"
+		then math.max(0, boss.statusDuration - boss.phaseElapsed)
+		else 0
+	Present.cancelStage(visual)
+	visual.p047GroggyStartAt = nil
+	visual.p047GroggyEndAt = nil
+	visual.exhaustedStartAt = nil
+	visual.exhaustedEndAt = nil
+	visual.exhaustedCueSent = false
+	visual.pendingWallCrashAt = nil
+	visual.pendingWallCrashCastId = nil
+	visual.leapArcStartAt = nil
+	visual.leapArcEndAt = nil
+	local nextBoss = table.clone(runtime.boss)
+	nextBoss.phase = "KnockedDown"
+	nextBoss.phaseElapsed = 0
+	nextBoss.statusDuration = math.max(downSec, remaining)
+	nextBoss.activePattern = nil
+	nextBoss.facingLocked = false
+	nextBoss.movedDistInPattern = 0
+	nextBoss.damageStateOverride = "GroggyExpose"
+	runtime.boss = nextBoss
+	-- Shares the Tail-break guard that keeps GroggyExpose through plan cleanup.
+	visual.tailBreakGroggy = true
+	return true
 end
 
 function Present.stepPhase4B(
@@ -5292,7 +5524,8 @@ function Present.stepPhase4B(
 		local b7WeakenSec =
 			readBossConstNumber("BossB7WeakenDurationSec", Present.gimmickRules.P058_WEAKEN_DURATION_SEC)
 		visual.bossWeakenUntil = math.max(visual.bossWeakenUntil, now + b7WeakenSec)
-		visual.bossWeakenMult = Present.gimmickRules.P058_WEAKEN_DAMAGE_MULT
+		visual.bossWeakenMult = stepResult.weakenDamageMult
+		local knockedDown = Present.triggerPillarCrashKnockdown(visual, runtime, stepResult.bossKnockdownSec)
 		Present.emitBossSfx(visual, runtime, "BossWeakenBreak", 0)
 		for _, col in stepResult.pillarCollisions do
 			Present.emitBossSfx(visual, runtime, "BossPillarCrash", 0, col.x, col.z)
@@ -5302,6 +5535,9 @@ function Present.stepPhase4B(
 				castId = runtime.bossCastSeq,
 				stageId = 0,
 				seq = 1,
+				knockedDown = knockedDown,
+				bossX = visual.bossX,
+				bossZ = visual.bossZ,
 				originX = col.x,
 				originZ = col.z,
 				floorY = floorY,
@@ -5543,6 +5779,11 @@ function Present.applyMeleeGimmickHits(
 end
 
 -- Interrupts a multi-stage cast. Residual zones (persistOnCancel) stay on the ground.
+-- True while a Tail-break knockdown is running, so plan cleanup leaves its GroggyExpose window intact.
+function Present.holdsTailBreakGroggy(visual: FloorVisual, boss: BossCombatFSM.BossState): boolean
+	return visual.tailBreakGroggy == true and boss.phase == "KnockedDown"
+end
+
 function Present.cancelPlan(visual: FloorVisual)
 	local plan = visual.activePlan
 	if plan == nil then
@@ -5580,7 +5821,10 @@ function Present.cancelPlan(visual: FloorVisual)
 	Present.clearSpearBarrier(visual)
 	Present.clearCrossBoomerangs(visual)
 	Present.clearMovingSafeRing(visual)
-	if
+	if runtime ~= nil and Present.holdsTailBreakGroggy(visual, runtime.boss) then
+		runtime.boss.damageStateOverride = "GroggyExpose"
+		runtime.boss.reflectStartedAt = nil
+	elseif
 		runtime ~= nil
 		and (
 			runtime.boss.damageStateOverride == "GroggyExpose"
@@ -5602,6 +5846,12 @@ end
 
 -- Encounter reset, respawn, or boss death: nothing from the previous fight survives.
 function Present.resetPhase2(visual: FloorVisual)
+	visual.burstHoldUntil = nil
+	visual.burstStartAt = nil
+	visual.tailBreakGroggy = nil
+	visual.turnLockedUntil = nil
+	visual.knockdownElapsed = nil
+	visual.knockdownLying = nil
 	Present.cancelPlan(visual)
 	Present.clearCleanseFlowers(visual)
 	Present.clearPhase4BProps(visual)
@@ -5910,7 +6160,13 @@ function Present.reconcileBreaks(visual: FloorVisual, boss: DungeonRuntimeDomain
 		local hideMesh = BossPoseRules.shouldHideBrokenPartMesh(partId, broken)
 		local bundle: BasePart? = nil
 		for _, entry in entries do
-			if alive and partId == "Tail" and broken and not entry.wasBroken then
+			if
+				alive
+				and partId == "Tail"
+				and broken
+				and not entry.wasBroken
+				and entry.part:GetAttribute("TailCollider") ~= true
+			then
 				bundle = Present.spawnSeveredTail(visual, entry, bundle)
 			end
 			entry.wasBroken = broken
@@ -6072,6 +6328,12 @@ local function shiftCastPlanTimes(plan: any, delaySec: number)
 	plan.postLandingGroggyStartServerTime = shiftOptionalTime(plan.postLandingGroggyStartServerTime, delaySec)
 	plan.reflectWindowStartServerTime = shiftOptionalTime(plan.reflectWindowStartServerTime, delaySec)
 	plan.reflectWindowEndServerTime = shiftOptionalTime(plan.reflectWindowEndServerTime, delaySec)
+	plan.exhaustedStartServerTime = shiftOptionalTime(plan.exhaustedStartServerTime, delaySec)
+	if type(plan.dumbbellSpawns) == "table" then
+		for _, spawn in plan.dumbbellSpawns do
+			spawn.armedAt = shiftOptionalTime(spawn.armedAt, delaySec)
+		end
+	end
 	plan.invulnWindowStartServerTime = shiftOptionalTime(plan.invulnWindowStartServerTime, delaySec)
 	plan.invulnWindowEndServerTime = shiftOptionalTime(plan.invulnWindowEndServerTime, delaySec)
 	plan.frostShrinkStartServerTime = shiftOptionalTime(plan.frostShrinkStartServerTime, delaySec)
@@ -6470,6 +6732,30 @@ function Present.startPlan(
 		if activePattern ~= nil then
 			activePattern.recoveryEndSec += ARENA_CENTER_LEAP_DURATION_SEC * speedMult
 		end
+	end
+	visual.burstHoldUntil = nil
+	visual.burstStartAt = nil
+	local livePattern = runtime.boss.activePattern
+	if plan.syncFsmTiming == true and livePattern ~= nil and livePattern.patternCode == pattern.patternCode then
+		-- The live FSM clock follows the plan, so tail-broken and enraged windows keep their full length.
+		local fsmMult = if livePattern.preserveTimingFloors == true then 1 else speedMult
+		local elapsed = runtime.boss.phaseElapsed
+		local function toFsm(at: number): number
+			return math.max(0, elapsed + (at - now) * fsmMult)
+		end
+		local lastStage = plan.stages[#plan.stages]
+		if plan.damageStateOverride ~= nil and lastStage ~= nil then
+			livePattern.telegraphSec = toFsm(lastStage.stage.hitStartServerTime)
+			livePattern.hitStartSec = livePattern.telegraphSec
+			livePattern.hitEndSec = toFsm(lastStage.stage.hitEndServerTime)
+			-- The plan windows own GroggyExpose; a stale FSM Active phase must not keep reflecting.
+			if livePattern.activeDamageState == "Reflect" then
+				livePattern.activeDamageState = "HyperArmor"
+			end
+			visual.burstHoldUntil = plan.recoveryEndServerTime
+			visual.burstStartAt = plan.postLandingGroggyStartServerTime or plan.exhaustedStartServerTime
+		end
+		livePattern.recoveryEndSec = math.max(livePattern.hitEndSec, toFsm(plan.recoveryEndServerTime))
 	end
 	if type(plan.coverRocks) == "table" and #plan.coverRocks > 0 then
 		local lastStage = plan.stages[#plan.stages]
@@ -7310,6 +7596,32 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 	-- v3.2 Phase 1: B7 Bull (90%) and B13 Polar Bear (50%) passive damage reduction removed.
 	runtime.boss.damageReductionRatio = 0
 	Present.clearDamageReductionAura(visual)
+	-- A flinch or stagger inside a Large burst window keeps both the window and its GroggyExpose.
+	if visual.burstHoldUntil ~= nil then
+		local holdUntil = visual.burstHoldUntil
+		local phase = runtime.boss.phase
+		local startAt = visual.burstStartAt or holdUntil
+		local reflectCut = now < startAt and runtime.boss.activePattern == nil and visual.reflectWindowEndAt ~= nil
+		if now >= holdUntil or phase == "Dead" or reflectCut then
+			visual.burstHoldUntil = nil
+			visual.burstStartAt = nil
+		elseif now >= startAt and runtime.boss.activePattern == nil then
+			runtime.nextPatternAllowedAt = math.max(runtime.nextPatternAllowedAt or 0, os.clock() + (holdUntil - now))
+			if phase == "Approach" then
+				runtime.boss = BossCombatFSM.stopApproach(runtime.boss)
+			end
+			if phase == "Stunned" or phase == "KnockedDown" or phase == "PartBreak" then
+				runtime.boss.damageStateOverride = "GroggyExpose"
+			end
+			if visual.exhaustedStartAt ~= nil then
+				visual.exhaustedStartAt = nil
+				visual.exhaustedEndAt = nil
+				visual.exhaustedCueSent = false
+			end
+			visual.p047GroggyStartAt = startAt
+			visual.p047GroggyEndAt = holdUntil
+		end
+	end
 	-- Manage P047 post-landing GroggyExpose window (opens strictly after final jump wave landing).
 	if visual.p047GroggyStartAt ~= nil and visual.p047GroggyEndAt ~= nil then
 		if
@@ -7321,7 +7633,10 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 		then
 			runtime.boss.damageStateOverride = "GroggyExpose"
 		elseif now >= visual.p047GroggyEndAt then
-			if runtime.boss.damageStateOverride == "GroggyExpose" then
+			if
+				runtime.boss.damageStateOverride == "GroggyExpose"
+				and not Present.holdsTailBreakGroggy(visual, runtime.boss)
+			then
 				runtime.boss.damageStateOverride = nil
 			end
 			visual.p047GroggyStartAt = nil
@@ -7358,7 +7673,11 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 				Present.emitBossSfx(visual, runtime, "BossExhaustedPant", 0)
 			end
 		elseif now >= visual.exhaustedEndAt or exhaustedBlocked then
-			if runtime.boss.damageStateOverride == "GroggyExpose" and runtime.boss.phase ~= "Stunned" then
+			if
+				runtime.boss.damageStateOverride == "GroggyExpose"
+				and runtime.boss.phase ~= "Stunned"
+				and not Present.holdsTailBreakGroggy(visual, runtime.boss)
+			then
 				runtime.boss.damageStateOverride = nil
 			end
 			visual.exhaustedStartAt = nil
@@ -7366,7 +7685,7 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 			visual.exhaustedCueSent = false
 		end
 	end
-	-- Manage P046 single-sequence Reflect (4.0s, facing locked) then 2.0s Exhausted recovery.
+	-- Manage P046 single-sequence Reflect (3.0s, facing locked, cracks 0.7s early) then 4.5s GroggyExpose.
 	if visual.reflectCancelled == true then
 		Present.clearP046Reflect(visual, runtime)
 	elseif visual.reflectWindowStartAt ~= nil and visual.reflectWindowEndAt ~= nil then
@@ -7381,7 +7700,8 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 			runtime.boss.reflectActive = true
 			runtime.boss.reflectStartedAt = visual.reflectWindowStartClock
 			runtime.boss.damageStateOverride = "Reflect"
-			Present.ensureReflectShield(visual)
+			local cracking = Present.gimmickRules.isP046CrackWarning(visual.reflectWindowEndAt, now)
+			Present.ensureReflectShield(visual, cracking)
 			if not visual.reflectVfxSent then
 				visual.reflectVfxSent = true
 				Present.emitBossSfx(visual, runtime, "BossReflectActivate", 0)
@@ -7396,11 +7716,24 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 					floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil),
 				}, nil)
 			end
+			if cracking then
+				Present.emitBossSfx(visual, runtime, "BossReflectBreak", 0)
+			end
 		else
 			if runtime.boss.reflectActive == true or now >= visual.reflectWindowEndAt or interrupted then
 				if now >= visual.reflectWindowEndAt and not interrupted then
 					Present.emitBossSfx(visual, runtime, "BossReflectBreak", 0)
 					Present.emitBossSfx(visual, runtime, "BossExhaustedPant", 0)
+					Present.sendPacket(visual, {
+						kind = "ReflectBroken",
+						resetSeq = runtime.bossResetSeq,
+						castId = runtime.bossCastSeq,
+						stageId = 0,
+						seq = 1,
+						originX = visual.bossX,
+						originZ = visual.bossZ,
+						floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil),
+					}, nil)
 				end
 				Present.clearP046Reflect(visual, runtime)
 			end
@@ -7838,10 +8171,26 @@ local function applyBossTint(visual: FloorVisual, tint: string)
 		return
 	end
 	local tintColor = C.TINT_COLORS[tint]
+	local spec = Present.telegraphVisualRules.resolveBossHighlightSpec("StatusTint")
+	local strength = math.min(C.TINT_STRENGTH, 1 - spec.fillTransparency)
 	for _, entry in visual.bodyParts do
-		entry.part.Color = if tintColor ~= nil
-			then entry.baseColor:Lerp(tintColor, C.TINT_STRENGTH)
-			else entry.baseColor
+		entry.part.Color = if tintColor ~= nil then entry.baseColor:Lerp(tintColor, strength) else entry.baseColor
+	end
+	local model = visual.bossModel
+	if model == nil then
+		return
+	end
+	destroyNamedChild(model, "BossStatusTintHighlight")
+	if tintColor ~= nil then
+		local highlight = Instance.new("Highlight")
+		highlight.Name = "BossStatusTintHighlight"
+		highlight.FillColor = tintColor
+		highlight.FillTransparency = spec.fillTransparency
+		highlight.OutlineColor = tintColor
+		highlight.OutlineTransparency = spec.outlineTransparency
+		highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+		highlight.Adornee = model
+		highlight.Parent = model
 	end
 end
 
@@ -8134,6 +8483,38 @@ local function isAnimationTorsoCollapsed(visual: FloorVisual): boolean
 	end
 	local localUp = root.CFrame:VectorToObjectSpace(hips.TransformedWorldCFrame.UpVector)
 	return BossPoseRules.isTorsoCollapsed(localUp.Y)
+end
+
+-- Root height above the floor that keeps every sampled bone clear in the target face-down pose.
+-- Bones are read in root space, so the result does not depend on how far the fall has progressed.
+function Present.measureKnockdownLying(visual: FloorVisual, pitchDeg: number, rollDeg: number, dt: number): number
+	local base = visual.bossLyingHalfHeight
+	local needed = base
+	local root = visual.bossRoot
+	local model = visual.bossModel
+	local rigDesc = if model ~= nil then model:FindFirstChildOfClass("HumanoidRigDescription") else nil
+	if root ~= nil and rigDesc ~= nil then
+		local tilt = CFrame.Angles(-math.rad(pitchDeg), 0, math.rad(rollDeg))
+		for boneName, share in C.KNOCKDOWN_BONE_CLEARANCE do
+			local ok, bone = pcall(function()
+				return (rigDesc :: any)[boneName]
+			end)
+			if ok and typeof(bone) == "Instance" and bone:IsA("Bone") then
+				local localPos = root.CFrame:PointToObjectSpace(bone.TransformedWorldCFrame.Position)
+				local clearance = base * share - tilt:VectorToWorldSpace(localPos).Y
+				if clearance == clearance and clearance < math.huge and clearance > needed then
+					needed = clearance
+				end
+			end
+		end
+	end
+	-- Rise at once to avoid clipping, settle slowly so paddling limbs do not bob the whole body.
+	local previous = visual.knockdownLying
+	if previous ~= nil and needed < previous then
+		needed = math.max(needed, previous - C.KNOCKDOWN_LIFT_SETTLE_RATE * math.max(0, dt))
+	end
+	visual.knockdownLying = needed
+	return needed
 end
 
 -- Depth of the lowest animated bone under the root during a Dead fall-back.
@@ -8693,10 +9074,20 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		return
 	end
 	local boss = runtime.boss
+	local floorCfg = if dungeonData ~= nil then dungeonData.floorsByNumber[runtime.floor] else nil
+	local bossMonsterId: number? = if runtime.isTutorial == true
+		then Present.tutorialRules.BOSS_MONSTER_ID
+		elseif floorCfg ~= nil then floorCfg.bossMonsterId
+		else nil
+	local turnLocked = visual.turnLockedUntil ~= nil and os.clock() < visual.turnLockedUntil
+	if not turnLocked then
+		visual.turnLockedUntil = nil
+	end
 
-	-- Turn toward the target unless the pattern locked facing or the boss is incapacitated.
+	-- Turn toward the target unless the pattern locked facing, recovery inertia holds, or the boss is incapacitated.
 	if
 		not boss.facingLocked
+		and not turnLocked
 		and C.PHASES_THAT_CANNOT_TURN[boss.phase] ~= true
 		and runtime.session.bossEncounterActive
 		and runtime.bossTargetUserId ~= nil
@@ -8707,7 +9098,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			local dz = aim.Z - visual.bossZ
 			if dx * dx + dz * dz >= 0.25 * 0.25 then
 				local desiredYaw = math.atan2(-dx, -dz)
-				local alpha = math.clamp(dt * C.BOSS_TURN_RATE, 0, 1)
+				local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId), 0, 1)
 				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
 			end
 		end
@@ -8833,11 +9224,6 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		or boss.phase == "Telegraph"
 		or boss.phase == "Active"
 		or boss.phase == "Recovery"
-	local floorCfg = if dungeonData ~= nil then dungeonData.floorsByNumber[runtime.floor] else nil
-	local bossMonsterId: number? = if runtime.isTutorial == true
-		then Present.tutorialRules.BOSS_MONSTER_ID
-		elseif floorCfg ~= nil then floorCfg.bossMonsterId
-		else nil
 	local isCombatPhase = boss.phase ~= "Dead"
 		and (runtime.session.bossEncounterActive == true or boss.phase ~= "Idle")
 		and gymClip == pose.animClipName
@@ -8887,6 +9273,12 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			gymFallbacks = routedFallbacks
 		end
 		routedFoxCharge = string.sub(gymClip, 1, 14) == "Boss_102_P002_"
+	end
+	local isSkinnedBoss = model:FindFirstChildOfClass("HumanoidRigDescription") ~= nil
+	if isSkinnedBoss and boss.phase == "KnockedDown" then
+		gymClip = C.KNOCKDOWN_BASE_CLIP
+		gymFallbacks = C.KNOCKDOWN_BASE_FALLBACKS
+		clipSpeed = C.KNOCKDOWN_BASE_CLIP_SPEED
 	end
 	local isChargeLunge = not routedFoxCharge
 		and delta > 0
@@ -9060,7 +9452,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	model:SetAttribute("BossClipFallbackReason", fallbackReason)
 	local hasAuthoredPhaseClip = animated and fallbackReason ~= "IdleFallback" and fallbackReason ~= "None"
 	local useTilt = AnimationContractRules.shouldUseWhiteboxTilt(animated)
-	local isSkinnedBoss = model:FindFirstChildOfClass("HumanoidRigDescription") ~= nil
+	visual.knockdownElapsed = nil
 	local rootOffsetY: number
 	local pitchDeg: number
 	local rollDeg: number
@@ -9082,21 +9474,32 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		pitchDeg = 0
 		rollDeg = 0
 		local usedFaceDown = false
-		if isSkinnedBoss then
-			local hasAuthoredKnockdown = boss.phase == "KnockedDown"
-				and hasAuthoredPhaseClip
-				and isAnimationTorsoCollapsed(visual)
-			local useFaceDown, kdPitch, kdRoll, kdOffsetY = BossPoseRules.resolveSkinnedKnockdownPose(
+		if isSkinnedBoss and boss.phase == "KnockedDown" then
+			local hasAuthoredKnockdown = hasAuthoredPhaseClip and isAnimationTorsoCollapsed(visual)
+			local _, posePitch, poseRoll = BossPoseRules.resolveSkinnedKnockdownPose(
 				boss.phase,
 				visual.bossFootOffset,
 				visual.bossLyingHalfHeight,
-				hasAuthoredKnockdown
+				hasAuthoredKnockdown,
+				boss.phaseElapsed,
+				boss.statusDuration
+			)
+			local useFaceDown, kdPitch, kdRoll, kdOffsetY = BossPoseRules.resolveSkinnedKnockdownPose(
+				boss.phase,
+				visual.bossFootOffset,
+				Present.measureKnockdownLying(visual, posePitch, poseRoll, dt),
+				hasAuthoredKnockdown,
+				boss.phaseElapsed,
+				boss.statusDuration
 			)
 			if useFaceDown then
 				usedFaceDown = true
 				rootOffsetY = kdOffsetY
 				pitchDeg = kdPitch
 				rollDeg = kdRoll
+				visual.knockdownElapsed = boss.phaseElapsed
+				visual.knockdownDuration = boss.statusDuration
+				visual.knockdownSampledAt = os.clock()
 			end
 		end
 		if not usedFaceDown then
@@ -9145,6 +9548,10 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				)
 			end
 		end
+	end
+
+	if visual.knockdownElapsed == nil then
+		visual.knockdownLying = nil
 	end
 
 	local floorSurfaceY = readTelegraphSurfaceY(visual.layout.originY)
@@ -9208,13 +9615,27 @@ local function renderBossTransform(visual: FloorVisual, dt: number)
 			visual.dashEndAt = nil
 		end
 	end
+	local targetRollDeg = visual.targetRollDeg
+	if visual.knockdownElapsed ~= nil and visual.knockdownSampledAt ~= nil then
+		-- Extrapolate the 10Hz phase clock so the knockdown wiggle stays smooth at render rate.
+		local sinceSample = math.clamp(os.clock() - visual.knockdownSampledAt, 0, C.STEP_SEC * 2)
+		local _, _, wiggleRoll = BossPoseRules.resolveSkinnedKnockdownPose(
+			"KnockedDown",
+			visual.bossFootOffset,
+			visual.knockdownLying,
+			nil,
+			visual.knockdownElapsed + sinceSample,
+			visual.knockdownDuration
+		)
+		targetRollDeg = wiggleRoll
+	end
 	local target: BossPoseRules.BossRenderTransform = {
 		x = targetX,
 		y = targetY,
 		z = targetZ,
 		yaw = visual.targetYaw,
 		pitchDeg = visual.targetPitchDeg,
-		rollDeg = visual.targetRollDeg,
+		rollDeg = targetRollDeg,
 	}
 	local current = visual.render
 	local nextRender = BossPoseRules.stepSmoothedBossTransform(current, target, dt)
@@ -9677,6 +10098,8 @@ local function stepFloor(ownerUserId: number, dt: number)
 			for _, ejectedId in event.ejectedUserIds do
 				local ejectedPlayer = Players:GetPlayerByUserId(ejectedId)
 				if ejectedPlayer ~= nil then
+					-- `runtime` is the pre-step snapshot, so it still holds the HP from before the reset.
+					Present.recordTimeoutNotice(ejectedId, runtime.boss.hp, runtime.boss.maxHp)
 					Present.reviveInvulnUntil[ejectedId] = nil
 					ejectedPlayer:SetAttribute("BossReviveInvulnUntilServer", 0)
 					Present.restoreFromDowned(ejectedPlayer, true)
@@ -9692,6 +10115,16 @@ local function stepFloor(ownerUserId: number, dt: number)
 		local steppedRuntime = world.floors[ownerUserId]
 		if steppedRuntime ~= nil and steppedRuntime.bossResetSeq ~= visual.lastBossResetSeq then
 			Present.resetBossVisual(visual)
+		elseif steppedRuntime ~= nil and runtime.boss.phase == "Recovery" and steppedRuntime.boss.phase == "Idle" then
+			local prevPattern = runtime.boss.activePattern
+			visual.turnLockedUntil = now
+				+ BossCombatFSM.computePostRecoveryTurnDelay(
+					if prevPattern ~= nil then prevPattern.patternCategory else nil,
+					Present.brokenPartFlags(steppedRuntime.boss).Tail == true
+				)
+		end
+		if steppedRuntime ~= nil and steppedRuntime.boss.phase ~= "KnockedDown" then
+			visual.tailBreakGroggy = nil
 		end
 		for _, event in events do
 			Present.applyStepEvent(visual, event, now)
@@ -9831,6 +10264,7 @@ local function forgetPlayer(player: Player)
 	Present.reviveInvulnUntil[userId] = nil
 	Present.savedMovement[userId] = nil
 	Present.reviveSeqByUser[userId] = nil
+	Present.timeoutNoticeByUser[userId] = nil
 	Present.clearShrineBuff(player)
 	cancelAutoReturn(userId)
 	local data = dungeonData
@@ -10185,6 +10619,10 @@ local function broadcastHit(
 		cameraShakePreset = cmd.cameraShakePreset,
 		partId = cmd.partId,
 		isWeakPoint = isWeakPoint,
+		isBurstWindow = cmd.isBurstWindow == true,
+		isWeakTail = cmd.isWeakTail == true and isWeakPoint,
+		isMaxChargeOrSpecial = cmd.isMaxChargeOrSpecial == true,
+		skillBonusTag = cmd.skillBonusTag,
 		brokenPartId = outcome.brokenPartId,
 		fullChargeBuffTriggered = cmd.fullChargeBuffTriggered == true,
 		fullChargeBuffMult = cmd.fullChargeBuffMult,
@@ -10434,10 +10872,26 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?,
 			hitPos = struck.Position
 		end
 	end
+	-- Same boss-side multiplier applyPlayerBossHit will apply, so callers can cap their own bonus.
+	local damageState = BossCombatFSM.resolveDamageState(runtime.boss)
+	local isGroggy = damageState == "GroggyExpose"
+	local nowServer = Workspace:GetServerTimeNow()
+	local combined = Present.justDodge.resolveBossDamageMult(visual.bossVulnUntil, nowServer, isGroggy)
+	if isGroggy then
+		combined = combined / Present.justDodge.GROGGY_DAMAGE_MULT * Present.gimmickRules.GROGGY_EXPOSE_DAMAGE_MULT
+	end
+	local runtimePart = if partId ~= nil then runtime.boss.parts[partId] else nil
 	return {
 		floor = runtime.floor,
 		pos = visual.bossRoot.Position,
 		hitPos = hitPos,
+		phase = runtime.boss.phase,
+		damageState = damageState,
+		partBroken = runtimePart == nil or runtimePart.broken == true,
+		externalDamageMult = Present.gimmickRules.resolveCombinedVulnerabilityMult(
+			combined,
+			Present.gimmickRules.resolveBossWeakenMult(visual.bossWeakenUntil, nowServer, visual.bossWeakenMult)
+		),
 		bossRadius = C.BOSS_HIT_RADIUS
 			* (if visual.bossModel then visual.bossModel:GetAttribute("BossScale") or 1 else 1),
 	}
@@ -10552,8 +11006,12 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 		damage *= combined / (if isGroggy then Present.justDodge.GROGGY_DAMAGE_MULT else 1.0)
 		local weakenMult =
 			Present.gimmickRules.resolveBossWeakenMult(vulnVisual.bossWeakenUntil, nowServer, vulnVisual.bossWeakenMult)
-		local stacked = Present.gimmickRules.resolveCombinedVulnerabilityMult(combined, weakenMult)
-		damage *= stacked / math.max(combined, 1e-6)
+		damage *= Present.gimmickRules.resolveWeakenShare(
+			combined,
+			weakenMult,
+			isGroggy,
+			Present.justDodge.GROGGY_DAMAGE_MULT
+		)
 	end
 	local outcome = DungeonRuntimeDomain.applyBossHit(current, data, {
 		userId = player.UserId,
@@ -10629,7 +11087,15 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 			or outcome.triggeredPartBreakStagger == true
 			or outcome.triggeredFlinch == true
 		then
+			if outcome.triggeredPartBreakStagger == true and outcome.triggeredKnockdown == true then
+				visual.tailBreakGroggy = true
+			elseif clearedFloor ~= nil and clearedFloor.boss.phase ~= "KnockedDown" then
+				visual.tailBreakGroggy = nil
+			end
 			Present.cancelStage(visual)
+			if clearedFloor ~= nil and Present.holdsTailBreakGroggy(visual, clearedFloor.boss) then
+				clearedFloor.boss.damageStateOverride = "GroggyExpose"
+			end
 		elseif visual.p030GroggyState ~= nil and visual.activePlan ~= nil and outcome.appliedHpDamage > 0 then
 			local groggyOut =
 				Present.gimmickRules.recordGroggyDamage(visual.p030GroggyState, outcome.appliedHpDamage, cmd.stunDamage)

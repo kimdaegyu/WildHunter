@@ -82,15 +82,8 @@ return function(t: any)
 		local mode = TelegraphVisualRules.resolveTelegraphVisualMode
 		for expected, codes in
 			{
+				GroundFillTelegraph = { "BasicAttack", "N01", "N02", "N03", "N04", "N05", "N08", "P065" },
 				LimbFlashOnly = {
-					"BasicAttack",
-					"N01",
-					"N02",
-					"N03",
-					"N04",
-					"N05",
-					"N08",
-					"P065",
 					"P046",
 					"P008",
 					"P030",
@@ -674,5 +667,117 @@ return function(t: any)
 		assert.equal(type(partial), "string")
 		assert.truthy(#partial > 0)
 		assert.truthy(string.find(partial, "?", 1, true) ~= nil)
+	end)
+
+	local function assertRgb(actual: any, r: number, g: number, b: number)
+		assert.equal(actual.r, r)
+		assert.equal(actual.g, g)
+		assert.equal(actual.b, b)
+	end
+	local function assertFinite(value: number)
+		assert.truthy(value == value and math.abs(value) ~= math.huge)
+	end
+
+	t.test("threat palette maps patterns to amber, crimson, cyan and emerald", function()
+		local resolve = TelegraphVisualRules.resolveThreatPalette
+		local cases: { any } = {
+			{ "NormalMelee", { 251, 168, 36 }, { "N01", "N04", "BasicAttack", "P065" } },
+			{ "HeavyDanger", { 239, 48, 48 }, { "N02", "N03", "N05", "N06", "N07", "N08", "N10", "P059", "P062" } },
+			{ "JumpRing", { 56, 210, 255 }, { "N09", "P010", "P047" } },
+		}
+		for _, case in cases do
+			for _, code in case[3] do
+				local spec = resolve(code, false)
+				assert.equal(spec.tier, case[1])
+				assertRgb(spec.fillRgb, case[2][1], case[2][2], case[2][3])
+				assertRgb(spec.rimRgb, case[2][1], case[2][2], case[2][3])
+				assertRgb(spec.lockFlashRgb, 255, 255, 255)
+			end
+		end
+		for _, code in { "P006", "P035" } do
+			assert.equal(resolve(code, false, "ExpandingJumpRing").tier, "JumpRing")
+			assert.equal(resolve(code .. "_Ring").tier, "JumpRing")
+			assert.equal(resolve(code, false, "Circle").tier, "HeavyDanger")
+		end
+		local safe = resolve("N07", true)
+		assert.equal(safe.tier, "SafeZone")
+		assertRgb(safe.fillRgb, 52, 211, 153)
+		assertRgb(safe.rimRgb, 52, 211, 153)
+		assert.equal(resolve(nil :: any).tier, "HeavyDanger")
+		safe.fillRgb.r = 0
+		assertRgb(resolve("N07", true).fillRgb, 52, 211, 153)
+	end)
+
+	t.test("leap slam fill grows to the exact rim and flashes for the final 0.25s", function()
+		local leap = TelegraphVisualRules.computeLeapSlamTelegraphSpec
+		local start, mid, full = leap(20, 0, 1), leap(20, 0.5, 0.5), leap(20, 1, 0)
+		assert.equal(mid.outerRadiusStuds, 20)
+		assert.near(start.fillRadiusStuds, 0, 1e-9)
+		assert.near(mid.fillRadiusStuds, 10, 1e-9)
+		assert.near(full.fillRadiusStuds, 20, 1e-9)
+		assert.truthy(full.fillTransparency < start.fillTransparency)
+		assert.falsy(leap(20, 0.7, 0.26).isLockFlash)
+		assert.truthy(leap(20, 0.75, 0.25).isLockFlash)
+		assert.truthy(leap(20, 0.95, 0.05).isLockFlash)
+		assert.falsy(full.isLockFlash)
+		assert.truthy(leap(20, 0.9, 0.1).rimThicknessStuds > mid.rimThicknessStuds)
+		assert.near(leap(20, -3, 1).fillRadiusStuds, 0, 1e-9)
+		assert.near(leap(20, 7, 1).fillRadiusStuds, 20, 1e-9)
+		for _, bad in { NAN, math.huge, -math.huge, 0, -5 } do
+			local spec = leap(bad, bad, bad)
+			assert.truthy(spec.outerRadiusStuds > 0)
+			for _, value in
+				{ spec.outerRadiusStuds, spec.fillRadiusStuds, spec.fillTransparency, spec.rimThicknessStuds }
+			do
+				assertFinite(value)
+			end
+			assert.truthy(spec.fillRadiusStuds <= spec.outerRadiusStuds)
+		end
+	end)
+
+	t.test("jump ring warning contracts over 0.90s and keeps seamless segments", function()
+		local ring = TelegraphVisualRules.computeJumpRingPreLaunchSpec
+		assert.falsy(ring(4, 0.2, 1.2).isWindup)
+		local early, mid, late = ring(4, 0, 0.9), ring(4, 0.5, 0.45), ring(4, 0.99, 0.009)
+		assert.truthy(early.isWindup and mid.isWindup and late.isWindup)
+		assert.truthy(early.convergingRadiusStuds > mid.convergingRadiusStuds)
+		assert.truthy(mid.convergingRadiusStuds > late.convergingRadiusStuds)
+		assert.near(late.convergingRadiusStuds, 4, 0.01)
+		assert.truthy(late.ringTransparency < early.ringTransparency)
+		local launched = ring(4, 1, 0)
+		assert.falsy(launched.isWindup)
+		assert.near(launched.convergingRadiusStuds, 4, 1e-9)
+		-- A 0.6s stage contracts across its full length.
+		assert.near(ring(4, 0, 0.6).convergingRadiusStuds, early.convergingRadiusStuds, 1e-9)
+		for i = 1, 18 do
+			local spec = ring(4, i / 20, 0.9 * (1 - i / 20))
+			assert.truthy(spec.pulseAlpha >= 0 and spec.pulseAlpha <= 1)
+		end
+		local mobile = ring(4, 0.5, 0.45, true)
+		assert.truthy(mid.smoothSegmentCount >= 48)
+		assert.truthy(mobile.smoothSegmentCount >= 32 and mobile.smoothSegmentCount <= mid.smoothSegmentCount)
+		assert.truthy(mid.gapFillOverlap >= 1.18 and mobile.gapFillOverlap >= 1.18)
+		assert.near(ring(4, -2, 0.45).convergingRadiusStuds, ring(4, 0, 0.45).convergingRadiusStuds, 1e-9)
+		assert.near(ring(4, 5, 0.45).convergingRadiusStuds, ring(4, 1, 0.45).convergingRadiusStuds, 1e-9)
+		for _, bad in { NAN, math.huge, -math.huge, 0, -5 } do
+			local spec = ring(bad, bad, bad)
+			assert.truthy(spec.convergingRadiusStuds > 0)
+			for _, value in { spec.convergingRadiusStuds, spec.ringTransparency, spec.pulseAlpha } do
+				assertFinite(value)
+			end
+		end
+	end)
+
+	t.test("boss highlights cap fill opacity and keep a crisp outline", function()
+		local kinds: { any } = { "HitFlash", "StatusTint", "DamageReduction", "Afterimage", "Unknown" }
+		for _, kind in kinds do
+			for _, reduced in { false, true } do
+				local spec = TelegraphVisualRules.resolveBossHighlightSpec(kind, reduced)
+				assert.truthy(spec.fillTransparency >= 0.84 and spec.fillTransparency <= 1)
+				assert.truthy(spec.outlineTransparency >= 0.05 and spec.outlineTransparency <= 0.35)
+				assert.truthy(spec.durationSec > 0)
+			end
+		end
+		assert.truthy(TelegraphVisualRules.resolveBossHighlightSpec("HitFlash").fillTransparency >= 0.85)
 	end)
 end

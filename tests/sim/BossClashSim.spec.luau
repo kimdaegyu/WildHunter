@@ -697,7 +697,7 @@ return function(t: any)
 
 	t.test("breaking Tail removes TailSweep from the pattern pool without crashing", function()
 		local boss = freshWyvern()
-		assert.equal(boss.parts.Tail.threshold, 1125)
+		assert.equal(boss.parts.Tail.threshold, 765)
 		local broken = bossHit(boss, 10, 0, 0, 1125, "Tail")
 		assert.equal(broken.brokenPartId, "Tail")
 		assert.truthy(broken.state.parts.Tail.broken)

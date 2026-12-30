@@ -37,21 +37,21 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("P046 reflect is a single 4.0s reserved sequence plus 2.0s exhausted recovery", function()
+	t.test("P046 reflect is a single 3.0s reserved sequence plus 4.5s exhausted recovery", function()
 		local plan = mustPlan("P046")
-		assert.near(plan.reflectWindowEndServerTime - plan.reflectWindowStartServerTime, 4.0, 1e-9)
+		assert.near(plan.reflectWindowEndServerTime - plan.reflectWindowStartServerTime, 3.0, 1e-9)
 		assert.equal(plan.activeDamageState, "Reflect")
-		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.equal(plan.recoveryDamageState, "GroggyExpose")
 		assert.equal(plan.stages[1].damage, 0)
 		assert.near(plan.stages[1].stage.hitStartServerTime, 0.95, 1e-9)
-		assert.near(plan.stages[1].stage.hitEndServerTime, 4.95, 1e-9)
-		assert.near(plan.recoveryEndServerTime, 6.95, 1e-9)
+		assert.near(plan.stages[1].stage.hitEndServerTime, 3.95, 1e-9)
+		assert.near(plan.recoveryEndServerTime, 8.45, 1e-9)
 		assert.falsy(BossGimmickRules.isBackToBackDowntimeBlocked("P046", "P059"))
 		assert.falsy(BossGimmickRules.isBackToBackDowntimeBlocked("P065", "P059"))
 
 		local enraged = mustPlan("P046", { speedMult = 1.5 })
-		assert.near(enraged.reflectWindowEndServerTime - enraged.reflectWindowStartServerTime, 4.0, 1e-9)
-		assert.near(enraged.recoveryEndServerTime, 6.95, 1e-9)
+		assert.near(enraged.reflectWindowEndServerTime - enraged.reflectWindowStartServerTime, 3.0, 1e-9)
+		assert.near(enraged.recoveryEndServerTime, 8.45, 1e-9)
 	end)
 
 	t.test("P059 airborne invuln stays 0.80s and inner-donut-slam gaps stay >= 1.30s", function()

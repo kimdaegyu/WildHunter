@@ -738,4 +738,138 @@ return function(t: any)
 		local clamped = CombatFeelRules.makeFovPunchImpulse(-99, 0.3, true, false)
 		assert.equal(clamped.deltaDeg, -CombatFeelRules.MAX_FOV_PUNCH_DEG)
 	end)
+
+	t.test("resolves Normal, WeakTail and BurstCrit damage popup tiers", function()
+		local function tier(weak: any, crit: any, burst: any, heavy: any): string
+			return CombatFeelRules.resolveDamagePopupTier(weak, crit, burst, heavy).tier
+		end
+		assert.equal(tier(nil, nil, nil, nil), "Normal")
+		assert.equal(tier(false, true, false, false), "Normal")
+		assert.equal(tier(false, false, true, false), "Normal")
+		assert.equal(tier(false, false, false, true), "Normal")
+		assert.equal(tier("yes", 1, 0 / 0, {}), "Normal")
+		assert.equal(tier(true, false, false, false), "WeakTail")
+		assert.equal(tier(true, true, false, false), "WeakTail")
+		assert.equal(tier(false, true, true, false), "BurstCrit")
+		assert.equal(tier(false, false, true, true), "BurstCrit")
+		assert.equal(tier(true, false, false, true), "BurstCrit")
+	end)
+
+	t.test("damage popup tiers scale up in size, bounce, lifetime, hitstop and FOV", function()
+		local normal = CombatFeelRules.resolveDamagePopupTier(false, false, false, false)
+		local weak = CombatFeelRules.resolveDamagePopupTier(true, false, false, false)
+		local burst = CombatFeelRules.resolveDamagePopupTier(true, false, true, true)
+		local expected: { { any } } = {
+			{ normal, 1.0, 1.12, 0.75, 0, "None", 248, 250, 252 },
+			{ weak, 1.28, 1.35, 0.95, 0.015, "Light", 255, 145, 40 },
+			{ burst, 1.60, 1.55, 1.15, 0.035, "Medium", 255, 215, 64 },
+		}
+		for _, row in expected do
+			local style = row[1]
+			assert.equal(style.scaleMult, row[2])
+			assert.equal(style.bounceScalePeak, row[3])
+			assert.equal(style.lifetimeSec, row[4])
+			assert.equal(style.hitstopBoostSec, row[5])
+			assert.equal(style.fovPunchPreset, row[6])
+			assert.equal(style.colorRgb.r, row[7])
+			assert.equal(style.colorRgb.g, row[8])
+			assert.equal(style.colorRgb.b, row[9])
+		end
+		local function fov(style: any): number
+			return math.abs(CombatFeelRules.getFovPunchForPreset(style.fovPunchPreset, true, false).deltaDeg)
+		end
+		assert.truthy(fov(normal) < fov(weak) and fov(weak) < fov(burst))
+		normal.colorRgb.r = 0
+		assert.equal(CombatFeelRules.resolveDamagePopupTier().colorRgb.r, 248)
+	end)
+
+	t.test("popup bounce settles and hitstop boost respects the cap", function()
+		local bounce = CombatFeelRules.computePopupBounceScale
+		assert.near(bounce(0, 1.55), 1.55, 1e-9)
+		assert.truthy(bounce(0.05, 1.55) < 1.55)
+		assert.equal(bounce(0.24, 1.55), 1)
+		assert.equal(bounce(0 / 0, 1.55), 1)
+		assert.equal(bounce(0.1, 0 / 0), 1)
+
+		local base = { durationSec = 0.05, timeScale = 0.1 }
+		assert.near(CombatFeelRules.boostHitstop(base, 0.035).durationSec, 0.085, 1e-9)
+		assert.near(CombatFeelRules.boostHitstop(base, 0.04, true).durationSec, 0.07, 1e-9)
+		assert.equal(CombatFeelRules.boostHitstop(base, 0).durationSec, 0.05)
+		assert.equal(CombatFeelRules.boostHitstop(base, 1).durationSec, CombatFeelRules.MAX_ZONE_HITSTOP_SEC)
+
+		assert.truthy(CombatFeelRules.isFullChargeOrSpecial("Special", "Greatsword"))
+		assert.truthy(CombatFeelRules.isFullChargeOrSpecial("Charge2", "Hammer"))
+		assert.falsy(CombatFeelRules.isFullChargeOrSpecial("Charge2", "Greatsword"))
+		assert.falsy(CombatFeelRules.isFullChargeOrSpecial(nil, nil))
+	end)
+
+	t.test("just dodge feedback is punchier for perfect dodges and calmer under reduced VFX", function()
+		local base = CombatFeelRules.resolveJustDodgeFeedbackSpec(false, false)
+		local perfect = CombatFeelRules.resolveJustDodgeFeedbackSpec(true, false)
+		local reduced = CombatFeelRules.resolveJustDodgeFeedbackSpec(true, true)
+		assert.truthy(base.textSize >= 48 and perfect.textSize > base.textSize)
+		assert.truthy(perfect.bounceScalePeak > base.bounceScalePeak)
+		assert.truthy(perfect.hitstopSec > base.hitstopSec and perfect.hitstopSec <= CombatFeelRules.MAX_HITSTOP_SEC)
+		assert.truthy(reduced.bounceScalePeak < perfect.bounceScalePeak)
+		assert.truthy(reduced.hitstopSec < perfect.hitstopSec)
+		assert.equal(reduced.tiltDeg, 0)
+		assert.equal(CombatFeelRules.resolveJustDodgeFeedbackSpec().fovPunchPreset, "Medium")
+	end)
+
+	t.test("burst banner picks tail break, groggy or nothing", function()
+		local resolve = CombatFeelRules.resolveBurstBanner
+		assert.equal(resolve("KnockedDown", "GroggyExpose", true), "TailBreak")
+		assert.equal(resolve("KnockedDown", "Vulnerable", false), "Groggy")
+		assert.equal(resolve("Stunned", "GroggyExpose", false), "Groggy")
+		assert.equal(resolve("Recovery", "GroggyExpose", false), "Groggy")
+		assert.equal(resolve("Recovery", "Vulnerable", true), "None")
+		assert.equal(resolve("Dead", "GroggyExpose", true), "None")
+		assert.equal(resolve(nil, nil, nil), "None")
+	end)
+
+	t.test("burst banner and just dodge callout stay clear of HUD and mobile buttons", function()
+		local Ui = require("../../src/ReplicatedStorage/Shared/Rules/ResponsiveUiRules")
+		local layout = CombatFeelRules.BANNER_LAYOUT
+		local peak = CombatFeelRules.resolveJustDodgeFeedbackSpec(true, false).bounceScalePeak
+		for _, size in
+			{ { 667, 375 }, { 844, 390 }, { 1024, 768 }, { 960, 540 }, { 800, 600 }, { 1920, 1080 }, { 3840, 2160 } }
+		do
+			local metrics = Ui.computeCanvas(size[1], size[2])
+			local w, h = metrics.virtualWidth, metrics.virtualHeight
+			local hud = Ui.computeDungeonHudLayout(metrics)
+			local combat = Ui.computeCombatHudLayout(metrics, "Touch")
+			local burst = Ui.resolveAnchoredRect(
+				w,
+				h,
+				0.5,
+				0.5,
+				0.5,
+				0,
+				0,
+				layout.burstTop + layout.burstHeight / 2,
+				layout.burstWidth * layout.burstPopPeak,
+				layout.burstHeight * layout.burstPopPeak
+			)
+			local dodge = Ui.resolveAnchoredRect(
+				w,
+				h,
+				0.5,
+				0.5,
+				0.5,
+				0,
+				layout.dodgeCenterY,
+				0,
+				layout.dodgeWidth * peak,
+				layout.dodgeHeight * peak
+			)
+			for _, rect in { burst, dodge } do
+				assert.truthy(Ui.rectInsideCanvas(rect, w, h))
+				assert.truthy(rect.y + rect.h < h * 0.66)
+				assert.falsy(Ui.rectsOverlap(rect, hud.bossHud))
+				assert.falsy(Ui.rectsOverlap(rect, hud.bossCallout))
+				assert.falsy(Ui.rectsOverlap(rect, combat.touchPad))
+			end
+			assert.falsy(Ui.rectsOverlap(burst, dodge))
+		end
+	end)
 end

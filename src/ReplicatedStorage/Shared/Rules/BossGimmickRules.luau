@@ -26,8 +26,8 @@ BossGimmickRules.P056_COVER_ROCK_RADIUS = 5.0
 BossGimmickRules.P056_COVER_SHADOW_DEPTH = 26.0
 BossGimmickRules.P056_COVER_SHADOW_HALF_PAD = 1.2
 BossGimmickRules.P056_BASE_CHARGE_SEC = 4.5
-BossGimmickRules.P056_GROGGY_HP_THRESHOLD = 0.50
-BossGimmickRules.P056_GROGGY_DURATION_SEC = 3.0
+BossGimmickRules.P056_GROGGY_HP_THRESHOLD = 1.0
+BossGimmickRules.P056_GROGGY_DURATION_SEC = 5.5
 BossGimmickRules.P058_DUMBBELL_SPEED = 11.5
 BossGimmickRules.P058_DUMBBELL_RADIUS = 4.5
 BossGimmickRules.P058_DUMBBELL_DURATION_SEC = 16.0
@@ -35,14 +35,18 @@ BossGimmickRules.P058_PILLAR_RADIUS = 5.5
 BossGimmickRules.P058_PILLAR_OFFSET = 34.0
 BossGimmickRules.P058_WEAKEN_DURATION_SEC = 10.0
 BossGimmickRules.P058_WEAKEN_DAMAGE_MULT = 1.50
+BossGimmickRules.P058_ARM_DELAY_SEC = 1.5
+BossGimmickRules.P058_SPAWN_BACK_OFFSET = 6.0 -- spawns behind/above boss, never 8 studs in front on top of melee player
+BossGimmickRules.P058_PILLAR_DOWN_SEC = 6.0
 BossGimmickRules.P031_WEAKEN_DAMAGE_MULT = 1.20
 BossGimmickRules.P058_DUMBBELL_MAX_HP_RATIO = 0.28
 BossGimmickRules.P058_DEFAULT_DAMAGE_REDUCTION = 0.90
 BossGimmickRules.P055_WEAKENED_SPIN_DELAY_SEC = 1.80
 BossGimmickRules.PLAYER_WALK_SPEED = 16.0
 BossGimmickRules.PLAYER_BASE_WALK_SPEED = 20.8
-BossGimmickRules.P046_REFLECT_DURATION_SEC = 4.0
-BossGimmickRules.P046_EXHAUSTED_DURATION_SEC = 2.0
+BossGimmickRules.P046_REFLECT_DURATION_SEC = 3.0
+BossGimmickRules.P046_CRACK_WARN_LEAD_SEC = 0.7
+BossGimmickRules.P046_EXHAUSTED_DURATION_SEC = 4.5
 BossGimmickRules.P046_POST_REFLECT_COOLDOWN_SEC = 3.0
 BossGimmickRules.P046_REFLECT_DAMAGE_RATIO = 0.40
 BossGimmickRules.P059_AIRBORNE_DURATION_SEC = 0.80
@@ -108,6 +112,8 @@ BossGimmickRules.P056_FAIL_DAMAGE_RATIO = 0.28
 BossGimmickRules.P035_BEAM_ESCAPE_SEC = 0.80
 BossGimmickRules.P035_WAVE_DAMAGE_RATIO = 0.35
 BossGimmickRules.P047_WAVE_TELEGRAPH_FLOOR_SEC = 0.90
+BossGimmickRules.GROGGY_EXPOSE_DAMAGE_MULT = 1.50 -- mirrors BossCombatFSM
+BossGimmickRules.TIMEOUT_NOTICE_SEC = 5.0
 
 export type GroggyBreakState = {
 	castId: number,
@@ -189,6 +195,7 @@ export type TrackingDumbbellState = {
 	expiresAt: number,
 	destroyed: boolean,
 	hitTarget: boolean,
+	armedAt: number?, -- hovers harmlessly until this time; nil means armed
 }
 
 export type DumbbellStepResult = {
@@ -196,6 +203,23 @@ export type DumbbellStepResult = {
 	hitEvents: { { userId: number, orbId: number, damage: number } },
 	pillarCollisions: { { orbId: number, pillarId: number, x: number, z: number } },
 	weakenDurationSec: number,
+	weakenDamageMult: number,
+	bossKnockdownSec: number,
+	bossDamageState: string?,
+}
+
+export type TimeoutNotice = {
+	seq: number,
+	hpPct: number,
+	lockedUntil: number,
+}
+
+export type ReflectTimeline = {
+	reflectStartAt: number,
+	crackWarnAt: number,
+	reflectEndAt: number,
+	exhaustedEndAt: number,
+	damageStateOverride: "GroggyExpose",
 }
 
 export type StonePrisonState = {
@@ -526,6 +550,7 @@ local function copyDumbbell(orb: TrackingDumbbellState): TrackingDumbbellState
 		expiresAt = orb.expiresAt,
 		destroyed = orb.destroyed,
 		hitTarget = orb.hitTarget,
+		armedAt = orb.armedAt,
 	}
 end
 
@@ -641,6 +666,73 @@ function BossGimmickRules.isCoveredByRock(
 	return false
 end
 
+-- Same shadow test the server uses, for client-side cover feedback.
+function BossGimmickRules.isPlayerCovered(
+	blastOriginX: number,
+	blastOriginZ: number,
+	px: number,
+	pz: number,
+	rocks: { CoverRock }
+): boolean
+	return BossGimmickRules.isCoveredByRock(blastOriginX, blastOriginZ, px, pz, rocks)
+end
+
+function BossGimmickRules.resolveP056GroggySec(hpRatio: number?): number
+	local ratio = finiteOr(hpRatio, 1)
+	return if ratio <= BossGimmickRules.P056_GROGGY_HP_THRESHOLD then BossGimmickRules.P056_GROGGY_DURATION_SEC else 0
+end
+
+function BossGimmickRules.buildP046Timeline(reflectStartAt: number): ReflectTimeline
+	local startAt = finiteOr(reflectStartAt, 0)
+	local reflectEndAt = startAt + BossGimmickRules.P046_REFLECT_DURATION_SEC
+	return {
+		reflectStartAt = startAt,
+		crackWarnAt = reflectEndAt - BossGimmickRules.P046_CRACK_WARN_LEAD_SEC,
+		reflectEndAt = reflectEndAt,
+		exhaustedEndAt = reflectEndAt + BossGimmickRules.P046_EXHAUSTED_DURATION_SEC,
+		damageStateOverride = "GroggyExpose",
+	}
+end
+
+function BossGimmickRules.isP046CrackWarning(reflectEndAt: number?, now: number): boolean
+	if not isFiniteNumber(reflectEndAt) or not isFiniteNumber(now) then
+		return false
+	end
+	local endAt = reflectEndAt :: number
+	return now >= endAt - BossGimmickRules.P046_CRACK_WARN_LEAD_SEC and now < endAt
+end
+
+function BossGimmickRules.computeTimeoutHpPct(hp: number?, maxHp: number?): number
+	local pct = math.ceil((finiteOr(hp, 0) / math.max(1, finiteOr(maxHp, 1))) * 100)
+	return math.clamp(pct, 0, 100)
+end
+
+-- The server resets boss HP when the timer expires, so its pre-reset percentage wins over live HUD values.
+function BossGimmickRules.latchTimeoutNotice(
+	lastSeq: number?,
+	seq: number?,
+	serverHpPct: number?,
+	hp: number?,
+	maxHp: number?,
+	now: number
+): TimeoutNotice?
+	if not isFiniteNumber(seq) or not isFiniteNumber(now) or (seq :: number) <= finiteOr(lastSeq, 0) then
+		return nil
+	end
+	local pct = if isFiniteNumber(serverHpPct)
+		then math.clamp(math.ceil(serverHpPct :: number), 0, 100)
+		else BossGimmickRules.computeTimeoutHpPct(hp, maxHp)
+	return {
+		seq = seq :: number,
+		hpPct = pct,
+		lockedUntil = now + BossGimmickRules.TIMEOUT_NOTICE_SEC,
+	}
+end
+
+function BossGimmickRules.isTimeoutNoticeLocked(notice: TimeoutNotice?, now: number): boolean
+	return notice ~= nil and isFiniteNumber(now) and now < notice.lockedUntil
+end
+
 function BossGimmickRules.selectDumbbellTargets(
 	candidates: { { userId: number, alive: boolean? } },
 	mainTargetUserId: number?
@@ -707,7 +799,8 @@ function BossGimmickRules.createTrackingDumbbell(
 	x: number,
 	z: number,
 	damage: number,
-	now: number
+	now: number,
+	armedAt: number?
 ): TrackingDumbbellState
 	local clock = finiteOr(now, 0)
 	return {
@@ -721,6 +814,7 @@ function BossGimmickRules.createTrackingDumbbell(
 		expiresAt = clock + BossGimmickRules.P058_DUMBBELL_DURATION_SEC,
 		destroyed = false,
 		hitTarget = false,
+		armedAt = if isFiniteNumber(armedAt) then armedAt else 0,
 	}
 end
 
@@ -762,6 +856,9 @@ function BossGimmickRules.stepTrackingDumbbells(
 			hitEvents = hitEvents,
 			pillarCollisions = pillarCollisions,
 			weakenDurationSec = weakenDurationSec,
+			weakenDamageMult = 1.0,
+			bossKnockdownSec = 0,
+			bossDamageState = nil,
 		}
 	end
 
@@ -788,6 +885,10 @@ function BossGimmickRules.stepTrackingDumbbells(
 		if type(source) == "table" then
 			local orb = copyDumbbell(source)
 			if orb.destroyed == true or clock > orb.expiresAt then
+				continue
+			end
+			if clock < finiteOr(orb.armedAt, 0) then
+				table.insert(nextDumbbells, orb)
 				continue
 			end
 			local target = aliveById[orb.targetUserId]
@@ -839,7 +940,27 @@ function BossGimmickRules.stepTrackingDumbbells(
 		hitEvents = hitEvents,
 		pillarCollisions = pillarCollisions,
 		weakenDurationSec = weakenDurationSec,
+		weakenDamageMult = if #pillarCollisions > 0 then BossGimmickRules.P058_WEAKEN_DAMAGE_MULT else 1.0,
+		bossKnockdownSec = if #pillarCollisions > 0 then BossGimmickRules.P058_PILLAR_DOWN_SEC else 0,
+		bossDamageState = if #pillarCollisions > 0 then "GroggyExpose" else nil,
 	}
+end
+
+function BossGimmickRules.findNearestPillar(x: number, z: number, pillars: { ArenaPillar }): ArenaPillar?
+	if type(pillars) ~= "table" or not isFiniteNumber(x) or not isFiniteNumber(z) then
+		return nil
+	end
+	local best: ArenaPillar? = nil
+	local bestDist = math.huge
+	for _, pillar in pillars do
+		if type(pillar) == "table" and isFiniteNumber(pillar.x) and isFiniteNumber(pillar.z) then
+			local d = dist(x, z, pillar.x, pillar.z)
+			if d < bestDist then
+				best, bestDist = pillar, d
+			end
+		end
+	end
+	return best
 end
 
 function BossGimmickRules.resolveBossWeakenMult(weakenUntil: number?, now: number, multOverride: number?): number
@@ -856,6 +977,21 @@ function BossGimmickRules.resolveCombinedVulnerabilityMult(justDodgeGroggyMult: 
 	local groggy = if isFiniteNumber(justDodgeGroggyMult) and justDodgeGroggyMult > 0 then justDodgeGroggyMult else 1.0
 	local weaken = if isFiniteNumber(weakenMult) and weakenMult > 0 then weakenMult else 1.0
 	return math.max(groggy, weaken)
+end
+
+-- Extra factor applied before the FSM, so weaken and the FSM's own groggy bonus resolve to their max.
+function BossGimmickRules.resolveWeakenShare(
+	combinedMult: number,
+	weakenMult: number,
+	isGroggy: boolean,
+	combinedGroggyMult: number
+): number
+	local combined = if isFiniteNumber(combinedMult) and combinedMult > 0 then combinedMult else 1.0
+	local applied = combined
+	if isGroggy and isFiniteNumber(combinedGroggyMult) and combinedGroggyMult > 0 then
+		applied = combined / combinedGroggyMult * BossGimmickRules.GROGGY_EXPOSE_DAMAGE_MULT
+	end
+	return BossGimmickRules.resolveCombinedVulnerabilityMult(applied, weakenMult) / applied
 end
 
 local function copyPrison(prison: StonePrisonState): StonePrisonState

@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 local TelegraphVfxAssets = require(ReplicatedStorage.Core.TelegraphVfxAssets)
 local AnimationDriver = require(ReplicatedStorage.Core.AnimationDriver)
 local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
+local BossCutsceneRules = require(ReplicatedStorage.Shared.Rules.BossCutsceneRules)
 local BossGimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules)
 local BossPatternStageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRules)
 local TelegraphVisualRules = require(ReplicatedStorage.Shared.Rules.TelegraphVisualRules)
@@ -63,6 +64,8 @@ local HEAVY_PATTERNS: { [string]: boolean } = {
 type Record = {
 	folder: Folder,
 	draw: (CFrame, number, number) -> (),
+	drawThreat: ((any, CFrame, number, number) -> ())?,
+	lockedAt: number?,
 	mode: TelegraphVisualRules.TelegraphVisualMode,
 	castId: number,
 	stageId: number,
@@ -906,6 +909,555 @@ local function eruption(
 	end
 end
 
+-- Threat-colored ground telegraphs. Everything lives under the record folder, so
+-- destroyRecord cleans it up on Cancel, End, expiry, reset and teardown.
+local Threat: any = {
+	inputMode = require(ReplicatedStorage.Core.InputMode),
+	layers = require(ReplicatedStorage.Shared.Rules.EnvironmentRules).DUNGEON_FLOOR_LAYERS,
+	rimWidth = 0.4,
+	rimHeight = 0.08,
+	discTilt = CFrame.Angles(0, 0, math.pi / 2),
+	wedgeRight = CFrame.Angles(0, 0, -math.pi / 2),
+	wedgeLeft = CFrame.Angles(0, 0, math.pi / 2),
+	-- Later stages of these casts reuse the same floor, so they wait for the earlier hit to land.
+	sequenced = { P059 = true, P062 = true },
+}
+Threat.baseY = Threat.layers.telegraphBaseTopOffset - Threat.layers.telegraphBaseThickness / 2
+Threat.fillY = Threat.layers.telegraphFillTopOffset - Threat.layers.telegraphFillThickness / 2
+Threat.rimY = Threat.layers.telegraphFillTopOffset + 0.04
+
+-- Local frame facing `yaw` radians from forward (-Z). Positive yaw turns toward -X.
+function Threat.facing(yaw: number): CFrame
+	return CFrame.Angles(0, yaw, 0)
+end
+
+function Threat.sector(yaw: number, half: number, inner: number, outer: number, safe: boolean?): any
+	return { sector = true, yaw = yaw, half = half, inner = inner, outer = outer, safe = safe == true }
+end
+
+function Threat.rect(yaw: number, from: number, to: number, width: number): any
+	return { sector = false, yaw = yaw, from = from, to = to, width = width, safe = false }
+end
+
+function Threat.pieces(geo: any): { any }
+	local pieces = {}
+	local shape = geo.shape
+	local angle = if isFinite(geo.angleRad) then geo.angleRad else 0
+	if shape == "Circle" then
+		table.insert(pieces, Threat.sector(0, math.pi, 0, geo.radius))
+	elseif shape == "Cone" then
+		table.insert(pieces, Threat.sector(0, math.rad(math.clamp(geo.halfAngleDeg, 0, 180)), 0, geo.radius))
+	elseif shape == "Donut" then
+		table.insert(pieces, Threat.sector(0, math.pi, geo.innerRadius, geo.outerRadius))
+	elseif shape == "Line" or shape == "Rect" then
+		table.insert(pieces, Threat.rect(0, 0, geo.length, geo.width))
+	elseif shape == "Cross" then
+		table.insert(pieces, Threat.rect(-angle, -geo.length, geo.length, geo.width))
+		table.insert(pieces, Threat.rect(-angle - math.pi / 2, -geo.length, geo.length, geo.width))
+	elseif shape == "Star" then
+		for i = 0, geo.rayCount - 1 do
+			table.insert(pieces, Threat.rect(-(angle + 2 * math.pi * i / geo.rayCount), 0, geo.length, geo.width))
+		end
+	elseif shape == "Pizza" then
+		-- Merge neighbouring slices so each danger or safe run has one clean outline.
+		local count = geo.sliceCount
+		local span = 2 * math.pi / count
+		local mask = geo.activeMask or {}
+		local function active(i: number): boolean
+			return mask[(i - 1) % count + 1] == true
+		end
+		local first = 1
+		for i = 1, count do
+			if active(i) ~= active(i - 1) then
+				first = i
+				break
+			end
+		end
+		local offset = 0
+		while offset < count do
+			local on = active(first + offset)
+			local run = 1
+			while offset + run < count and active(first + offset + run) == on do
+				run += 1
+			end
+			local center = angle + (first - 1 + offset + run / 2) * span
+			table.insert(pieces, Threat.sector(center, run * span / 2, 0, geo.radius, not on))
+			offset += run
+		end
+	end
+	return pieces
+end
+
+function Threat.isFull(piece: any): boolean
+	return piece.sector and piece.half >= math.pi - 1e-4
+end
+
+function Threat.arcCount(piece: any, mobile: boolean): number
+	local perTurn = if mobile then 28 else 40
+	if piece.outer > 30 then
+		perTurn += 16
+	end
+	return math.max(3, math.ceil(perTurn * piece.half / math.pi))
+end
+
+-- Flat fill for one piece. `layout(cf, y, t)` grows it from the origin (or inner edge) outward.
+function Threat.fill(parent: Instance, piece: any, tint: Color3, mobile: boolean): any
+	local parts: { BasePart } = {}
+	local thickness = Threat.layers.telegraphFillThickness
+	local base = Threat.facing(piece.yaw)
+	local function add(wedge: boolean?): BasePart
+		local part = makePart(parent, tint, Enum.Material.SmoothPlastic, 1, wedge)
+		table.insert(parts, part)
+		return part
+	end
+	local layout: (CFrame, number, number) -> ()
+	if not piece.sector then
+		local part = add()
+		layout = function(cf, y, t)
+			local from, to = piece.from * t, piece.to * t
+			part.Size = Vector3.new(piece.width, thickness, math.max(0.05, to - from))
+			part.CFrame = cf * base * CFrame.new(0, y, -(from + to) / 2)
+		end
+	elseif piece.inner <= 0 and Threat.isFull(piece) then
+		local disc = add() :: Part
+		disc.Shape = Enum.PartType.Cylinder
+		layout = function(cf, y, t)
+			local d = math.max(0.05, piece.outer * 2 * t)
+			disc.Size = Vector3.new(thickness, d, d)
+			disc.CFrame = cf * CFrame.new(0, y, 0) * Threat.discTilt
+		end
+	else
+		local count = math.max(2, math.ceil(math.deg(piece.half) * 2 / (if mobile then 18 else 12)))
+		local step = piece.half * 2 / count
+		local sinHalf, cosHalf = math.sin(step / 2), math.cos(step / 2)
+		local slices = {}
+		for i = 1, count do
+			-- +Z of each slice points outward, which puts the wedge tips toward the origin.
+			slices[i] = base * Threat.facing(-piece.half + (i - 0.5) * step + math.pi)
+			add(true)
+			add(true)
+			if piece.inner > 0 then
+				add()
+			end
+		end
+		local stride = if piece.inner > 0 then 3 else 2
+		layout = function(cf, y, t)
+			local radius = piece.inner + (piece.outer - piece.inner) * t
+			local near, far = piece.inner * cosHalf, radius * cosHalf
+			local innerHalf = piece.inner * sinHalf
+			local side = math.max(0.05, (radius - piece.inner) * sinHalf)
+			local depth = math.max(0.05, far - near)
+			local mid = (near + far) / 2
+			local size = Vector3.new(thickness, side, depth)
+			local offset = innerHalf + side / 2
+			for i, slice in slices do
+				local at = cf * slice * CFrame.new(0, y, mid)
+				local k = (i - 1) * stride
+				parts[k + 1].Size = size
+				parts[k + 1].CFrame = at * CFrame.new(offset, 0, 0) * Threat.wedgeRight
+				parts[k + 2].Size = size
+				parts[k + 2].CFrame = at * CFrame.new(-offset, 0, 0) * Threat.wedgeLeft
+				if stride == 3 then
+					parts[k + 3].Size = Vector3.new(innerHalf * 2, thickness, depth)
+					parts[k + 3].CFrame = at
+				end
+			end
+		end
+	end
+	return { parts = parts, layout = layout }
+end
+
+-- A set of rim bars. Each edge is stored in local space as { a, b }.
+function Threat.bars(parent: Instance, count: number, tint: Color3, material: Enum.Material?): { BasePart }
+	local bars = {}
+	for i = 1, count do
+		bars[i] = makePart(parent, tint, material or Enum.Material.Neon, 1)
+	end
+	return bars
+end
+
+function Threat.placeBar(bar: BasePart, cf: CFrame, a: Vector3, b: Vector3, y: number, width: number, overlap: number)
+	local delta = b - a
+	local mid = (a + b) / 2 + Vector3.new(0, y, 0)
+	bar.Size = Vector3.new(width, Threat.rimHeight, math.max(0.05, delta.Magnitude + overlap))
+	bar.CFrame = cf * CFrame.lookAt(mid, mid + delta)
+end
+
+function Threat.arcEdges(edges: { any }, piece: any, radius: number, count: number)
+	local base = Threat.facing(piece.yaw)
+	local step = piece.half * 2 / count
+	local prev = (base * Threat.facing(-piece.half)).LookVector * radius
+	for i = 1, count do
+		local nextPoint = (base * Threat.facing(-piece.half + i * step)).LookVector * radius
+		table.insert(edges, { prev, nextPoint })
+		prev = nextPoint
+	end
+end
+
+function Threat.outline(piece: any, count: number): { any }
+	local edges = {}
+	local base = Threat.facing(piece.yaw)
+	if not piece.sector then
+		local w = piece.width / 2
+		local function at(x: number, z: number): Vector3
+			return base * Vector3.new(x, 0, -z)
+		end
+		local c1, c2 = at(-w, piece.from), at(w, piece.from)
+		local c3, c4 = at(w, piece.to), at(-w, piece.to)
+		return { { c1, c2 }, { c2, c3 }, { c3, c4 }, { c4, c1 } }
+	end
+	Threat.arcEdges(edges, piece, piece.outer, count)
+	if not Threat.isFull(piece) then
+		for _, side in { -piece.half, piece.half } do
+			local dir = (base * Threat.facing(side)).LookVector
+			table.insert(edges, { dir * piece.inner, dir * piece.outer })
+		end
+	end
+	return edges
+end
+
+function Threat.leadingEdges(piece: any, t: number, count: number): { any }
+	local edges = {}
+	if piece.sector then
+		Threat.arcEdges(edges, piece, math.max(0.1, piece.inner + (piece.outer - piece.inner) * t), count)
+		return edges
+	end
+	local base = Threat.facing(piece.yaw)
+	local w = piece.width / 2
+	for _, z in if piece.from < 0 then { piece.from, piece.to } else { piece.to } do
+		table.insert(edges, { base * Vector3.new(-w, 0, -z * t), base * Vector3.new(w, 0, -z * t) })
+	end
+	return edges
+end
+
+function Threat.paint(parts: { BasePart }, tint: Color3, transparency: number)
+	for _, part in parts do
+		part.Color = tint
+		part.Transparency = transparency
+	end
+end
+
+-- Full ring of overlapping bars around a center.
+function Threat.ring(parent: Instance, count: number, tint: Color3, material: Enum.Material?): any
+	local bars = Threat.bars(parent, count, tint, material)
+	local turns = {}
+	for i = 1, count do
+		turns[i] = Threat.facing(i * 2 * math.pi / count)
+	end
+	local chord = 2 * math.tan(math.pi / count)
+	local shown = true
+	return {
+		bars = bars,
+		turns = turns,
+		chord = chord,
+		place = function(cf: CFrame, radius: number, y: number, width: number, height: number, overlap: number)
+			local size = Vector3.new(math.max(0.05, radius * chord * overlap), height, width)
+			local offset = CFrame.new(0, y, -radius)
+			for i, bar in bars do
+				bar.Size = size
+				bar.CFrame = cf * turns[i] * offset
+			end
+		end,
+		show = function(visible: boolean, transparency: number)
+			if not visible and not shown then
+				return
+			end
+			shown = visible
+			for _, bar in bars do
+				bar.Transparency = if visible then transparency else 1
+			end
+		end,
+	}
+end
+
+function Threat.palette(p: any, geo: any, safe: boolean?): (Color3, Color3, Color3)
+	local isSafe = safe == true or p.isSafeArea == true or geo.isSafeArea == true or geo.invertHit == true
+	local spec = TelegraphVisualRules.resolveThreatPalette(p.patternCode, isSafe, geo.shape)
+	return color(spec.fillRgb), color(spec.rimRgb), color(spec.lockFlashRgb)
+end
+
+-- Ground fill-in for any stage shape. `leap` swaps in the leap-slam ramp and 0.25s lock flash.
+function Threat.buildGround(p: any, folder: Folder, geo: any, leap: boolean): (any, CFrame, number, number) -> ()
+	local reduced = currentReducedVfx()
+	local mobile = Threat.inputMode.isTouch()
+	local backing = TelegraphVisualRules.resolveBiomeBackingSpec(currentFloor())
+	local fillColor, rimColor, flashColor = Threat.palette(p, geo)
+	local safeFill, safeRim = Threat.palette(p, geo, true)
+	local reach = geo.outerRadius or geo.radius or geo.length or 12
+	local layers = {}
+	for _, piece in Threat.pieces(geo) do
+		local count = if piece.sector then Threat.arcCount(piece, mobile) else 1
+		local tint = if piece.safe then safeFill else fillColor
+		local rimTint = if piece.safe then safeRim else rimColor
+		local edges = Threat.outline(piece, count)
+		local layer: any = {
+			piece = piece,
+			count = count,
+			tint = tint,
+			rimTint = rimTint,
+			edges = edges,
+			rim = Threat.bars(folder, #edges, rimTint),
+			backing = Threat.bars(folder, #edges, CHARCOAL, Enum.Material.SmoothPlastic),
+			footprint = Threat.fill(folder, piece, tint, mobile),
+		}
+		if not piece.safe then
+			layer.fill = Threat.fill(folder, piece, tint, mobile)
+			layer.lead = Threat.bars(folder, #Threat.leadingEdges(piece, 1, count), rimTint)
+		end
+		if piece.sector and piece.inner > 0 then
+			-- The hole of a donut is the safe spot.
+			local innerEdges = {}
+			Threat.arcEdges(innerEdges, piece, piece.inner, count)
+			layer.innerEdges = innerEdges
+			layer.inner = Threat.bars(folder, count, safeRim)
+		end
+		table.insert(layers, layer)
+	end
+	local lastCf: CFrame? = nil
+	local lastWidth = -1
+	local lastFlash = -1
+	local lastRimAlpha = -1
+	local duration = math.max(0.01, p.hitEndServerTime - p.hitStartServerTime)
+	return function(record: any, cf: CFrame, progress: number, elapsed: number)
+		local now = record.hitStartServerTime + elapsed
+		local sinceLock = if record.lockedAt then now - record.lockedAt else nil
+		local vis = TelegraphVisualRules.computeFillVisualState(progress, record.locked, -elapsed, sinceLock, reduced)
+		local t, fillAlpha, flash, width = progress, vis.fillTransparency, vis.lockFlashAlpha, Threat.rimWidth
+		if leap then
+			local spec = TelegraphVisualRules.computeLeapSlamTelegraphSpec(reach, progress, -elapsed)
+			t = spec.fillRadiusStuds / spec.outerRadiusStuds
+			fillAlpha = spec.fillTransparency
+			flash = if spec.isLockFlash then 1 else 0
+			width = spec.rimThicknessStuds
+		else
+			width *= 1 + (vis.lockSnapScale - 1) * 8
+		end
+		local fade = if elapsed > 0 then math.clamp(elapsed / duration, 0, 1) * 0.6 else 0
+		local moved = lastCf ~= cf
+		local rimAlpha = (if record.locked then 0.08 else 0.3) * (1 - flash)
+		local restyle = flash ~= lastFlash or rimAlpha ~= lastRimAlpha
+		local reshape = moved or width ~= lastWidth
+		local footAlpha = math.clamp(0.72 - backing.footprintContrastBoost, 0, 1)
+		footAlpha += (1 - footAlpha) * fade
+		fillAlpha += (1 - fillAlpha) * fade
+		local pulse = vis.peakPulseAlpha * 0.35
+		for _, layer in layers do
+			if moved then
+				layer.footprint.layout(cf, Threat.baseY, 1)
+				for i, edge in layer.edges do
+					Threat.placeBar(
+						layer.backing[i],
+						cf,
+						edge[1],
+						edge[2],
+						Threat.rimY - 0.06,
+						width * 2.2 * backing.backingWidthMult,
+						width
+					)
+				end
+				if layer.inner then
+					for i, edge in layer.innerEdges do
+						Threat.placeBar(layer.inner[i], cf, edge[1], edge[2], Threat.rimY, width * 1.6, width)
+					end
+					Threat.paint(layer.inner, safeRim, 0.05)
+				end
+			end
+			if reshape then
+				for i, edge in layer.edges do
+					local y = Threat.rimY + (if layer.piece.safe then 0.03 else 0)
+					Threat.placeBar(layer.rim[i], cf, edge[1], edge[2], y, width, width * 0.5)
+				end
+			end
+			if restyle then
+				Threat.paint(layer.rim, layer.rimTint:Lerp(flashColor, flash), rimAlpha)
+				Threat.paint(layer.backing, CHARCOAL, backing.backingTransparency)
+			end
+			Threat.paint(layer.footprint.parts, layer.tint, footAlpha)
+			if layer.fill then
+				if t > 0.01 then
+					layer.fill.layout(cf, Threat.fillY, t)
+					Threat.paint(layer.fill.parts, layer.tint:Lerp(flashColor, pulse), fillAlpha)
+				end
+				if t > 0.02 and elapsed < 0 then
+					local leadWidth = math.max(0.25, vis.leadingEdgeWidth * 1.6)
+					for i, edge in Threat.leadingEdges(layer.piece, t, layer.count) do
+						Threat.placeBar(layer.lead[i], cf, edge[1], edge[2], Threat.rimY - 0.02, leadWidth, 0.1)
+					end
+					Threat.paint(layer.lead, layer.rimTint:Lerp(flashColor, 0.25 + pulse), vis.leadingEdgeTransparency)
+				else
+					Threat.paint(layer.lead, layer.rimTint, 1)
+				end
+			end
+		end
+		lastCf, lastWidth, lastFlash, lastRimAlpha = cf, width, flash, rimAlpha
+	end
+end
+
+-- Continuous 3D energy wall: beams share vertices around the ring, so there are no seams.
+function Threat.waveWall(parent: Instance, count: number, tint: Color3, texture: string, speed: number, alpha: number)
+	local anchor = carrier(parent)
+	local nodes: { Attachment } = {}
+	local dirs: { Vector3 } = {}
+	for i = 1, count do
+		local turn = Threat.facing(i * 2 * math.pi / count)
+		dirs[i] = turn.LookVector
+		nodes[i] = socket(anchor, turn)
+	end
+	local beams: { Beam } = {}
+	for i = 1, count do
+		local beam = Instance.new("Beam")
+		beam.Attachment0 = nodes[i]
+		beam.Attachment1 = nodes[i % count + 1]
+		beam.FaceCamera = false
+		beam.Segments = 1
+		beam.LightEmission = 1
+		beam.LightInfluence = 0
+		beam.Color = ColorSequence.new(tint)
+		beam.Transparency = NumberSequence.new(alpha)
+		if texture ~= "" then
+			beam.Texture = texture
+			beam.TextureMode = Enum.TextureMode.Stretch
+			beam.TextureSpeed = speed
+		end
+		beam.Enabled = false
+		beam.Parent = anchor
+		beams[i] = beam
+	end
+	return function(cf: CFrame, radius: number, bottom: number, height: number)
+		anchor.CFrame = cf
+		local lift = Vector3.new(0, bottom + height / 2, 0)
+		for i, node in nodes do
+			node.Position = dirs[i] * radius + lift
+		end
+		for _, beam in beams do
+			beam.Width0 = height
+			beam.Width1 = height
+			beam.Enabled = true
+		end
+	end
+end
+
+function Threat.buildWave(p: any, folder: Folder): (any, CFrame, number, number) -> ()
+	local geo = p.geometry
+	local reduced = currentReducedVfx()
+	local mobile = Threat.inputMode.isTouch()
+	local fillColor, rimColor = Threat.palette(p, geo)
+	local startR = if isFinite(p.ringStartR)
+		then p.ringStartR
+		elseif p.patternCode == "P006" or p.patternCode == "P035" then 5
+		else 4
+	local speed = if isFinite(p.ringSpeed) then p.ringSpeed else 0
+	local maxR = if isFinite(p.ringMaxR) then p.ringMaxR else math.huge
+	local layout = TelegraphVisualRules.computeJumpRingPreLaunchSpec(startR, 0, 0, mobile)
+	local count, overlap = layout.smoothSegmentCount, layout.gapFillOverlap
+	local wall = TelegraphVisualRules.computeJumpWaveWallSpec(geo.waveHeight, reduced, mobile)
+	local thickness = geo.ringThickness or 4.5
+	local crestColor = rimColor:Lerp(WHITE, 0.45)
+
+	local converge = if p.isHazard then nil else Threat.ring(folder, count, rimColor)
+	local anchorRing = if p.isHazard then nil else Threat.ring(folder, count, rimColor)
+	local crest, band, core, skin, glow
+	return function(_record: any, cf: CFrame, progress: number, elapsed: number)
+		if converge and anchorRing then
+			local spec = TelegraphVisualRules.computeJumpRingPreLaunchSpec(startR, progress, -elapsed, mobile)
+			if elapsed < 0 then
+				anchorRing.place(cf, startR, Threat.rimY, 0.35, Threat.rimHeight, overlap)
+				anchorRing.show(true, if spec.isWindup then 0.35 - 0.3 * spec.pulseAlpha else 0.5)
+				if spec.isWindup then
+					local width = 0.6 + 0.4 * spec.pulseAlpha
+					converge.place(cf, spec.convergingRadiusStuds, Threat.rimY + 0.04, width, 0.16, overlap)
+				end
+				converge.show(spec.isWindup, spec.ringTransparency)
+				return
+			end
+			converge.show(false, 1)
+			anchorRing.show(false, 1)
+		end
+		if not crest then
+			local height = wall.wallHeightStuds
+			crest = Threat.ring(folder, count, crestColor)
+			band = Threat.ring(folder, count, fillColor, Enum.Material.SmoothPlastic)
+			core = Threat.waveWall(folder, count, fillColor, "", 0, 0.55)
+			local texture = TelegraphVfxAssets.getTextureUrl("JumpWaveWall")
+			skin = Threat.waveWall(folder, count, crestColor, texture, wall.textureScrollSpeed, 0.15)
+			if wall.showWallBeam then
+				glow = Threat.waveWall(folder, count, rimColor, texture, -wall.textureScrollSpeed, 0.5)
+			end
+			crest.show(true, 0.05)
+			band.show(true, 0.45)
+			crest.height = height
+		end
+		local r = math.min(maxR, startR + math.max(0, elapsed) * speed)
+		local h = crest.height
+		crest.place(cf, r, h, wall.crestThicknessStuds, wall.crestThicknessStuds, overlap)
+		band.place(cf, r, Threat.rimY, math.min(thickness, r * 1.5), Threat.rimHeight, overlap)
+		core(cf, r, 0, h)
+		skin(cf, r + 0.05, 0, h * 1.1)
+		if glow then
+			glow(cf, math.max(0.5, r - thickness * 0.35), 0, h * 0.7)
+		end
+	end
+end
+
+-- Wraps a ground telegraph with live lock state, reshaped geometry and leap audio.
+function Threat.attach(p: any, folder: Folder, mode: string): ((any, CFrame, number, number) -> ())?
+	if mode == "WaveWall3D" then
+		return Threat.buildWave(p, folder)
+	end
+	local leap = mode == "LandingShadow" or mode == "DonutFissureBurst"
+	if not leap and mode ~= "GroundFillTelegraph" and mode ~= "ChargeFissure" then
+		return nil
+	end
+	local geo = p.geometry
+	local holder = Instance.new("Folder")
+	holder.Name = "GroundTelegraph"
+	holder.Parent = folder
+	local draw = Threat.buildGround(p, holder, geo, leap)
+	local whooshed, peaked = false, false
+	local revealAt = p.startServerTime
+	return function(record: any, cf: CFrame, progress: number, elapsed: number)
+		local now = record.hitStartServerTime + elapsed
+		if Threat.sequenced[p.patternCode] then
+			for _, other in records do
+				if
+					other ~= record
+					and other.castId == record.castId
+					and not other.isHazard
+					and other.hitStartServerTime < record.hitStartServerTime
+				then
+					revealAt = math.max(revealAt, math.min(other.hitEndServerTime, record.hitStartServerTime - 0.5))
+				end
+			end
+			if revealAt > p.startServerTime then
+				if now < revealAt then
+					return
+				end
+				progress = math.clamp((now - revealAt) / math.max(0.01, record.hitStartServerTime - revealAt), 0, 1)
+			end
+		end
+		local live = record.geometry
+		if live ~= geo then
+			local reshaped = live.radius ~= geo.radius or live.length ~= geo.length or live.width ~= geo.width
+			geo = live
+			if reshaped then
+				holder:ClearAllChildren()
+				draw = Threat.buildGround(p, holder, geo, leap)
+			end
+		end
+		draw(record, cf, progress, elapsed)
+		if leap and elapsed < 0 then
+			if not whooshed and (record.locked or p.patternCode == "N07") then
+				whooshed = true
+				cue(record.castId, record.stageId, "BossLeapWhoosh", cf.Position)
+			end
+			if not peaked and -elapsed <= TelegraphVisualRules.LEAP_LOCK_FLASH_SEC then
+				peaked = true
+				cue(record.castId, record.stageId, "BossTelegraphPeak", cf.Position)
+			end
+		end
+	end
+end
+
 local function buildVisual(
 	p: any,
 	folder: Folder,
@@ -936,7 +1488,7 @@ local function buildVisual(
 			end
 		end
 	end
-	if mode == "LimbFlashOnly" then
+	if mode == "LimbFlashOnly" or mode == "GroundFillTelegraph" then
 		return strike(folder, p, primary, accent)
 	elseif mode == "ChargeFissure" then
 		local length = geo.length or radius
@@ -945,8 +1497,10 @@ local function buildVisual(
 		local pads = {}
 		local count = math.clamp(math.ceil(length / width), 1, 18)
 		for i = 1, count do
-			local pad = ground(folder, "DecalScorch", CHARCOAL, width, length / count)
-			local crack = ground(folder, "DecalCrack", primary, width, length / count)
+			local pad, ash = ground(folder, "DecalScorch", CHARCOAL, width, length / count)
+			ash.Transparency = 0.6
+			local crack, veins = ground(folder, "DecalCrack", primary, width, length / count)
+			veins.Transparency = 0.55
 			pads[i] = { pad, crack }
 		end
 		local rails = {}
@@ -968,7 +1522,7 @@ local function buildVisual(
 			for i, pair in pads do
 				for j, pad in pair do
 					pad.CFrame = cf
-						* CFrame.new(0, 0.035 * j, -(i - 0.5) * length / count)
+						* CFrame.new(0, Threat.fillY + 0.08 + 0.02 * j, -(i - 0.5) * length / count)
 						* CFrame.Angles(0, i % 2 * math.pi, 0)
 				end
 			end
@@ -986,25 +1540,20 @@ local function buildVisual(
 			end
 		end
 	elseif mode == "LandingShadow" then
-		local shadow = ground(folder, "DiscRadial", CHARCOAL, 2 * radius, 2 * radius)
-		local rim = makePart(folder, CHARCOAL, Enum.Material.Slate, 0.1)
-		local mesh = Instance.new("SpecialMesh")
-		mesh.MeshType = Enum.MeshType.FileMesh
-		mesh.MeshId = TelegraphVfxAssets.getMeshUrl("ShockwaveRing")
-		mesh.Scale = Vector3.new(radius, 0.24, radius)
-		mesh.Parent = rim
+		-- Threat.attach draws the rim and fill; only decorative gravel lives here.
+		if not decorative or geo.shape ~= "Circle" then
+			return function(_cf: CFrame, _progress: number, _elapsed: number) end
+		end
 		local gravel = {}
-		for i = 1, if decorative then 24 else 12 do
+		for i = 1, 16 do
 			local stone = makePart(folder, CHARCOAL, Enum.Material.Rock, 0)
 			stone.Size = Vector3.new(0.35, 0.46, 0.28)
-			if i % (if decorative then 3 else 2) == 0 then
-				mist(stone, dust, true, scaledRate(if decorative then 6 else 8))
+			if i % 4 == 0 then
+				mist(stone, dust, true, scaledRate(5))
 			end
 			gravel[i] = stone
 		end
 		return function(cf: CFrame, progress: number, elapsed: number)
-			shadow.CFrame = cf * CFrame.new(0, 0.055, 0)
-			rim.CFrame = cf * CFrame.new(0, 0.1, 0)
 			for i, stone in gravel do
 				local t = (elapsed * 1.8 + i * 0.618) % 1
 				stone.CFrame = cf
@@ -1035,31 +1584,6 @@ local function buildVisual(
 					* CFrame.Angles(0, i * 2.4, 0)
 					* CFrame.new(0, f * f * 3, -radius * (0.2 + 0.72 * (i % 5) / 5))
 					* CFrame.Angles(f * 5, 0, i)
-			end
-		end
-	elseif mode == "WaveWall3D" then
-		local wall = {}
-		for i = 1, 40 do
-			local block = part(if i % 4 == 0 then accent else primary, 0.18)
-			block.Material = if i % 4 == 0
-				then Enum.Material.Neon
-				elseif theme.motif == "Glacier" then Enum.Material.Ice
-				else Enum.Material.Slate
-			table.insert(wall, block)
-		end
-		return function(cf: CFrame, progress: number, elapsed: number)
-			local r = math.min(
-				p.ringMaxR or math.huge,
-				(p.ringStartR or (if p.patternCode == "P006" or p.patternCode == "P035" then 5 else 4))
-					+ math.max(0, elapsed) * (p.ringSpeed or 0)
-			)
-			local h = (geo.waveHeight or 2) * (0.35 + 0.65 * progress)
-			for i, block in wall do
-				block.Size = Vector3.new(2 * r * math.tan(math.pi / #wall) + 0.12, h, geo.ringThickness or 1.5)
-				block.CFrame = cf
-					* CFrame.Angles(0, i * math.pi * 2 / #wall, 0)
-					* CFrame.new(0, h * 0.5, -r)
-					* CFrame.Angles(-0.13, 0, 0)
 			end
 		end
 	elseif mode == "BreathStream3D" then
@@ -1261,6 +1785,246 @@ local function stepObjects(now: number)
 		end
 	end
 end
+-- Signature gimmick guidance: P056 safe footing, P058 pillar guides, P046 barrier motion.
+local Gimmick: any = {
+	green = Color3.fromRGB(57, 255, 120),
+	yellow = Color3.fromRGB(255, 214, 10),
+	dashCount = 24,
+	dashPitch = 5,
+	guides = {},
+	shields = {},
+	covered = false,
+	bannerSeq = 0,
+}
+
+-- Asks the HUD to show `name` in the shared boss callout slot.
+function Gimmick.banner(name: string)
+	Gimmick.bannerSeq += 1
+	Players.LocalPlayer:SetAttribute("BossGimmickBanner", name .. ":" .. tostring(Gimmick.bannerSeq))
+end
+
+function Gimmick.clearCover()
+	if Gimmick.coverFolder then
+		Gimmick.coverFolder:Destroy()
+	end
+	Gimmick.coverFolder = nil
+	Gimmick.coverRing = nil
+	Gimmick.coverDisc = nil
+	Gimmick.coverShell = nil
+	Gimmick.covered = false
+end
+
+function Gimmick.clear()
+	Gimmick.clearCover()
+	Gimmick.coverCast = nil
+	Gimmick.coverUntil = nil
+	Gimmick.coverAnnounced = nil
+	for _, link in Gimmick.guides do
+		link.folder:Destroy()
+	end
+	table.clear(Gimmick.guides)
+end
+
+function Gimmick.stepCover(now: number, arena: Instance?)
+	local origin = coverOrigin
+	if Gimmick.coverUntil == nil or origin == nil then
+		return
+	end
+	if now >= Gimmick.coverUntil then
+		Gimmick.clearCover()
+		Gimmick.coverCast = nil
+		Gimmick.coverUntil = nil
+		return
+	end
+	local character = Players.LocalPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local safe = false
+	if arena and root and root:IsA("BasePart") and humanoid and humanoid.Health > 0 then
+		local rocks = {}
+		for _, model in arena:GetChildren() do
+			if model:IsA("Model") and string.match(model.Name, "^CoverRock_") then
+				local body = model.PrimaryPart or model:FindFirstChild("RockBody")
+				if body and body:IsA("BasePart") then
+					table.insert(rocks, {
+						rockId = #rocks + 1,
+						x = body.Position.X,
+						z = body.Position.Z,
+						radius = body.Size.X / 2,
+					})
+				end
+			end
+		end
+		safe = BossGimmickRules.isPlayerCovered(origin.X, origin.Z, root.Position.X, root.Position.Z, rocks)
+	end
+	if not safe or not root or not root:IsA("BasePart") or not humanoid then
+		if Gimmick.covered then
+			Gimmick.clearCover()
+		end
+		return
+	end
+	if not Gimmick.coverFolder or not Gimmick.coverFolder.Parent then
+		local folder = Instance.new("Folder")
+		folder.Name = "CoverSafeIndicator"
+		folder.Parent = ensureRoot()
+		Gimmick.coverFolder = folder
+		Gimmick.coverRing = Threat.ring(folder, 20, Gimmick.green)
+		Gimmick.coverRing.show(true, 0)
+		local disc = makePart(folder, Gimmick.green, Enum.Material.Neon, 0.55) :: Part
+		disc.Shape = Enum.PartType.Cylinder
+		disc.Size = Vector3.new(0.12, 6.4, 6.4)
+		Gimmick.coverDisc = disc
+		local shell = makePart(folder, Gimmick.green, Enum.Material.ForceField, 0.1) :: Part
+		shell.Shape = Enum.PartType.Ball
+		shell.Size = Vector3.one * 7.5
+		Gimmick.coverShell = shell
+	end
+	Gimmick.covered = true
+	if Gimmick.coverAnnounced ~= Gimmick.coverCast then
+		Gimmick.coverAnnounced = Gimmick.coverCast
+		Gimmick.banner("BossCoverSafe")
+	end
+	local footY = math.max(origin.Y, root.Position.Y - humanoid.HipHeight - root.Size.Y / 2)
+	local cf = CFrame.new(root.Position.X, footY, root.Position.Z)
+	local pulse = 0.5 + 0.5 * math.sin(now * 8)
+	Gimmick.coverRing.place(cf * CFrame.Angles(0, now * 1.5, 0), 3.3 + pulse * 0.3, 0.45, 0.55, 0.3, 1.15)
+	Gimmick.coverDisc.CFrame = cf * CFrame.new(0, 0.35, 0) * Threat.discTilt
+	Gimmick.coverShell.CFrame = CFrame.new(root.Position)
+end
+
+function Gimmick.stepGuides(now: number, arena: Instance?)
+	for model, link in Gimmick.guides do
+		if not motionTrackers.smoothMovers[model] or model.Parent == nil or model.Parent ~= arena then
+			link.folder:Destroy()
+			Gimmick.guides[model] = nil
+		end
+	end
+	if not arena then
+		return
+	end
+	local pillars: { any }? = nil
+	for model in motionTrackers.smoothMovers do
+		local body = model.PrimaryPart
+		if model.Parent ~= arena or not body or not string.match(model.Name, "^TrackingDumbbell_") then
+			continue
+		end
+		if pillars == nil then
+			local found = {}
+			for _, child in arena:GetChildren() do
+				if child:IsA("Model") and string.match(child.Name, "^ArenaPillar_") and child.PrimaryPart then
+					local col = child.PrimaryPart
+					table.insert(found, {
+						pillarId = #found + 1,
+						x = col.Position.X,
+						z = col.Position.Z,
+						radius = col.Size.Y / 2,
+						y = col.Position.Y - 2,
+					})
+				end
+			end
+			pillars = found
+		end
+		local from = body.Position
+		local target: any = BossGimmickRules.findNearestPillar(from.X, from.Z, pillars :: any)
+		local link = Gimmick.guides[model]
+		if target == nil then
+			if link then
+				link.folder:Destroy()
+				Gimmick.guides[model] = nil
+			end
+			continue
+		end
+		if not link then
+			local folder = Instance.new("Folder")
+			folder.Name = "DumbbellPillarGuide"
+			folder.Parent = ensureRoot()
+			link = {
+				folder = folder,
+				dashes = Threat.bars(folder, Gimmick.dashCount, Gimmick.yellow),
+				ring = Threat.ring(folder, 16, Gimmick.yellow),
+			}
+			link.ring.show(true, 0.1)
+			Gimmick.guides[model] = link
+		end
+		local center = Vector3.new(target.x, target.y, target.z)
+		local delta = center - from
+		local length = math.max(0, delta.Magnitude - target.radius)
+		local pitch = math.max(Gimmick.dashPitch, length / Gimmick.dashCount)
+		local shift = (now * 12) % pitch
+		local frame = if delta.Magnitude > 0.05 then CFrame.lookAt(from, center) else CFrame.new(from)
+		for i, dash in link.dashes do
+			local start = (i - 1) * pitch + shift
+			local stop = math.min(length, start + pitch * 0.55)
+			if stop - start > 0.1 then
+				dash.Size = Vector3.new(0.55, 0.55, stop - start)
+				dash.CFrame = frame * CFrame.new(0, 0, -(start + stop) / 2)
+				dash.Transparency = 0.05
+			else
+				dash.Transparency = 1
+			end
+		end
+		link.ring.place(CFrame.new(center), target.radius + 0.9 + 0.4 * math.sin(now * 6), 0, 0.5, 1.1, 1.15)
+	end
+end
+
+function Gimmick.stepShields(now: number)
+	for shell, state in Gimmick.shields do
+		if shell.Parent == nil then
+			Gimmick.shields[shell] = nil
+			continue
+		end
+		local endAt = shell:GetAttribute("ReflectEndAt")
+		local cracking = shell:GetAttribute("ReflectCracking") == true
+			or (isFinite(endAt) and now >= (endAt :: number) - BossGimmickRules.P046_CRACK_WARN_LEAD_SEC)
+		local shake = if cracking then 0.35 * math.sin(now * 70) else 0
+		local flicker = if cracking then 0.5 + 0.5 * math.sin(now * 40) else 0
+		local frame = state.center * CFrame.new(shake, 0, -shake) * CFrame.Angles(0, now * 0.8, 0)
+		shell.Transparency = if cracking then 0.1 + 0.6 * flicker else 0.35
+		for _, child in shell:GetChildren() do
+			if child:IsA("BasePart") then
+				local offset = child:GetAttribute("BaseOffset")
+				local base = child:GetAttribute("BaseTransparency")
+				if typeof(offset) == "CFrame" and isFinite(base) then
+					child.CFrame = frame * offset
+					if child.Name == "ShieldCrack" then
+						child.Transparency = if cracking then 0.25 * flicker else 1
+					elseif cracking then
+						child.Transparency = math.clamp((base :: number) + 0.6 * flicker, 0, 1)
+					end
+				end
+			end
+		end
+	end
+end
+
+function Gimmick.step(now: number)
+	if Gimmick.coverUntil == nil and next(motionTrackers.smoothMovers) == nil and next(Gimmick.guides) == nil then
+		Gimmick.stepShields(now)
+		return
+	end
+	local root = findArenaBossRoot()
+	local arena = root and root.Parent and root.Parent.Parent
+	if arena and arena:GetAttribute("EncounterId") ~= instanceId then
+		arena = nil
+	end
+	Gimmick.stepCover(now, arena)
+	Gimmick.stepGuides(now, arena)
+	Gimmick.stepShields(now)
+end
+
+-- Dumbbells hover overhead while arming, then drop to chase height.
+function Gimmick.hoverLift(model: Model, now: number): number
+	local armedAt = model:GetAttribute("DumbbellArmedAt")
+	if not isFinite(armedAt) then
+		return 0
+	end
+	local left = (armedAt :: number) - now
+	if left <= 0 then
+		return 0
+	end
+	return (9 + math.sin(now * 6) * 0.8) * math.clamp(left / 0.4, 0, 1)
+end
+
 local function createRecord(key: string, p: any): Record
 	local folder = Instance.new("Folder")
 	folder.Name = key
@@ -1271,6 +2035,8 @@ local function createRecord(key: string, p: any): Record
 	local pos = Vector3.new(p.originX, p.floorY, p.originZ)
 	if p.patternCode == "P056" then
 		coverOrigin = pos
+		Gimmick.coverCast = p.castId
+		Gimmick.coverUntil = p.hitEndServerTime
 	end
 	if p.isHazard then
 		-- The server launches a new, independently numbered hazard at impact.
@@ -1304,10 +2070,17 @@ local function createRecord(key: string, p: any): Record
 		if p.patternCode == "P032" or p.patternCode == "P058" then
 			cue(p.castId, p.stageId, "BossDumbbellSpin", pos, nil, p.hitEndServerTime)
 		end
+		if p.patternCode == "P058" and p.stageId == 1 then
+			Gimmick.banner("BossDumbbellLure")
+		end
 	end
 	return {
 		folder = folder,
 		draw = draw,
+		drawThreat = Threat.attach(p, folder, mode),
+		lockedAt = if p.locked == true or p.kind == "Lock"
+			then (if isFinite(p.lockAtServerTime) then p.lockAtServerTime else p.startServerTime)
+			else nil,
 		mode = mode,
 		castId = p.castId,
 		stageId = p.stageId,
@@ -1454,7 +2227,7 @@ local function markerStep(now: number)
 		else
 			cue(record.castId, record.stageId, "BossFlashCue", root.Position)
 		end
-	elseif marker == "HitStart" and record.mode == "LimbFlashOnly" then
+	elseif marker == "HitStart" and (record.mode == "LimbFlashOnly" or record.mode == "GroundFillTelegraph") then
 		record.flashed = true
 	end
 end
@@ -1480,6 +2253,9 @@ local function stepRecords(now: number, dt: number)
 		local pos = Vector3.new(record.originX, record.floorY, record.originZ)
 		local cf = CFrame.lookAt(pos, pos + Vector3.new(record.dirX, 0, record.dirZ))
 		record.draw(cf, progress, if record.flashed and elapsed < -FLASH_LEAD then -FLASH_LEAD else elapsed)
+		if record.drawThreat then
+			record.drawThreat(record, cf, progress, elapsed)
+		end
 		debugSyncRecord(key, record)
 		if not record.folder.Parent then
 			record.folder.Parent = ensureRoot()
@@ -1647,9 +2423,10 @@ local function dashEcho(state: Charge, now: number)
 	ghost.CanQuery = false
 	ghost.CastShadow = false
 	ghost.TextureID = ""
-	ghost.Material = Enum.Material.Neon
+	ghost.Material = Enum.Material.SmoothPlastic
 	ghost.Color = color(palette().primary)
-	ghost.Transparency = 0.58
+	ghost.Transparency =
+		TelegraphVisualRules.resolveBossHighlightSpec("Afterimage", currentReducedVfx()).fillTransparency
 	ghost.Parent = ensureRoot()
 	table.insert(state.echoes, { part = ghost, born = now })
 end
@@ -1691,14 +2468,15 @@ local function stepCharge(now: number)
 			clearCharge()
 			return
 		end
+		local echoSpec = TelegraphVisualRules.resolveBossHighlightSpec("Afterimage", currentReducedVfx())
 		for i = #state.echoes, 1, -1 do
 			local echo = state.echoes[i]
-			local t = (now - echo.born) / 0.24
+			local t = (now - echo.born) / echoSpec.durationSec
 			if t >= 1 then
 				echo.part:Destroy()
 				table.remove(state.echoes, i)
 			else
-				echo.part.Transparency = 0.58 + 0.42 * t
+				echo.part.Transparency = echoSpec.fillTransparency + (1 - echoSpec.fillTransparency) * t
 			end
 		end
 		for i = #state.wakes, 1, -1 do
@@ -1759,6 +2537,223 @@ local function stepCharge(now: number)
 	clearCharge()
 end
 
+type StunDizzy = {
+	folder: Folder,
+	bars: { BasePart },
+	crosses: { BasePart },
+	halo: BasePart,
+	head: Instance?,
+	lift: number,
+	fallbackOffset: Vector3,
+	startedAt: number,
+	nextSfxAt: number,
+	connections: { RBXScriptConnection },
+}
+local stunDizzyByBoss: { [Model]: StunDizzy } = {}
+-- Bosses whose reset arrived before BossPhase replicated; held off until the phase leaves Stunned.
+local stunDizzyResetHold: { [Model]: number } = {}
+local STUN_DIZZY = {
+	STAR_COUNT = 5,
+	RADIUS = 2.4,
+	STAR_COLOR = Color3.fromRGB(253, 224, 71),
+	HALO_COLOR = Color3.fromRGB(186, 230, 253),
+	SFX_INTERVAL = 1.35,
+	MAX_DY = 80,
+	MAX_DIST = 400,
+	RESET_HOLD_SEC = 1.0,
+}
+
+local function clearStunDizzy(model: Model)
+	local entry = stunDizzyByBoss[model]
+	if entry == nil then
+		return
+	end
+	stunDizzyByBoss[model] = nil
+	for _, connection in entry.connections do
+		connection:Disconnect()
+	end
+	table.clear(entry.connections)
+	entry.folder:Destroy()
+end
+
+local function clearAllStunDizzy(holdUntilPhaseChange: boolean?)
+	for model in stunDizzyByBoss do
+		if holdUntilPhaseChange == true then
+			stunDizzyResetHold[model] = os.clock() + STUN_DIZZY.RESET_HOLD_SEC
+		end
+		clearStunDizzy(model)
+	end
+end
+
+local function findStunDizzyHead(model: Model): (Instance?, boolean)
+	local rigDesc = model:FindFirstChildOfClass("HumanoidRigDescription")
+	if rigDesc ~= nil then
+		for _, propName in { "HeadBase", "Head" } do
+			local ok, bone = pcall(function()
+				return (rigDesc :: any)[propName]
+			end)
+			if ok and typeof(bone) == "Instance" and bone:IsA("Bone") then
+				return bone, true
+			end
+		end
+	end
+	local headPart: BasePart? = nil
+	local primaryBone: Bone? = nil
+	local tipBone: Bone? = nil
+	for _, descendant in model:GetDescendants() do
+		if headPart == nil and descendant:IsA("BasePart") and descendant.Name == "Head" then
+			headPart = descendant
+		elseif descendant:IsA("Bone") then
+			local lower = string.lower(descendant.Name)
+			if string.find(lower, "head", 1, true) ~= nil then
+				local isTip = string.find(lower, "top", 1, true) ~= nil or string.find(lower, "end", 1, true) ~= nil
+				if not isTip and primaryBone == nil then
+					primaryBone = descendant
+				elseif tipBone == nil then
+					tipBone = descendant
+				end
+			end
+		end
+	end
+	return headPart or primaryBone or tipBone, false
+end
+
+local function layoutStunDizzy(entry: StunDizzy, root: BasePart, now: number)
+	local elapsed = math.max(0, now - entry.startedAt)
+	local origin = bonePosition(entry.head, root.Position + entry.fallbackOffset) + Vector3.new(0, entry.lift, 0)
+	for index = 1, STUN_DIZZY.STAR_COUNT do
+		local point = BossCutsceneRules.computeDizzyStarOffset(elapsed, index, STUN_DIZZY.STAR_COUNT, STUN_DIZZY.RADIUS)
+		local cf = CFrame.new(origin + Vector3.new(point.x, point.y, point.z))
+			* CFrame.Angles(0, math.rad(point.spinDeg), math.rad(45))
+		entry.bars[index].CFrame = cf
+		entry.crosses[index].CFrame = cf * CFrame.Angles(0, 0, math.rad(90))
+	end
+	entry.halo.CFrame = CFrame.new(origin + Vector3.new(0, 0.2, 0))
+		* CFrame.Angles(math.rad(68), math.rad(elapsed * 80), math.rad(16))
+end
+
+local function spawnStunDizzy(model: Model, root: BasePart, now: number): StunDizzy
+	clearStunDizzy(model)
+	local folder = Instance.new("Folder")
+	folder.Name = "VFX_Boss_DizzyStars"
+	local bars: { BasePart } = {}
+	local crosses: { BasePart } = {}
+	for index = 1, STUN_DIZZY.STAR_COUNT do
+		local bar = makePart(folder, STUN_DIZZY.STAR_COLOR, Enum.Material.Neon, 0)
+		bar.Name = "Star" .. tostring(index) .. "A"
+		bar.Size = Vector3.new(1.15, 0.14, 0.14)
+		local cross = makePart(folder, STUN_DIZZY.STAR_COLOR, Enum.Material.Neon, 0)
+		cross.Name = "Star" .. tostring(index) .. "B"
+		cross.Size = Vector3.new(1.15, 0.14, 0.14)
+		bars[index] = bar
+		crosses[index] = cross
+	end
+	local halo = makePart(folder, STUN_DIZZY.HALO_COLOR, Enum.Material.Neon, 0.28) :: Part
+	halo.Name = "Halo"
+	halo.Size = Vector3.new(0.12, 4.8, 4.8)
+	halo.Shape = Enum.PartType.Cylinder
+
+	local boxCf, boxSize = model:GetBoundingBox()
+	local heightAttr = model:GetAttribute("GymBodyHeight")
+	local bossHeight = math.clamp(if isFinite(heightAttr) then heightAttr :: number else boxSize.Y, 4.0, 36.0)
+	local head, isRigBone = findStunDizzyHead(model)
+	local entry: StunDizzy = {
+		folder = folder,
+		bars = bars,
+		crosses = crosses,
+		halo = halo,
+		head = head,
+		lift = math.clamp(bossHeight * 0.2, 1.8, 2.8) + (if isRigBone then bossHeight * 0.06 else 0),
+		fallbackOffset = boxCf.Position + Vector3.new(0, boxSize.Y * 0.34, 0) - root.Position,
+		startedAt = now,
+		nextSfxAt = now,
+		connections = {},
+	}
+	stunDizzyByBoss[model] = entry
+	local function onStateChanged()
+		if model:GetAttribute("BossPhase") ~= "Stunned" or model:GetAttribute("Alive") == false then
+			clearStunDizzy(model)
+		end
+	end
+	table.insert(entry.connections, model:GetAttributeChangedSignal("BossPhase"):Connect(onStateChanged))
+	table.insert(entry.connections, model:GetAttributeChangedSignal("Alive"):Connect(onStateChanged))
+	table.insert(
+		entry.connections,
+		model.Destroying:Connect(function()
+			clearStunDizzy(model)
+		end)
+	)
+	layoutStunDizzy(entry, root, now)
+	folder.Parent = ensureRoot()
+	return entry
+end
+
+-- Returns the boss root only for a living, stunned boss in the local player's encounter.
+-- BossDizzySpin is a 2D cue, so bosses in other instances must stay silent.
+local function stunnedBossRoot(model: Model, viewerPos: Vector3?): BasePart?
+	if
+		viewerPos == nil
+		or model.Parent == nil
+		or model:GetAttribute("BossPhase") ~= "Stunned"
+		or model:GetAttribute("Alive") == false
+	then
+		return nil
+	end
+	local attr = model:GetAttribute("BossInstanceId")
+	if instanceId ~= nil and attr ~= nil and attr ~= instanceId then
+		return nil
+	end
+	local root = model.PrimaryPart or model:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return nil
+	end
+	local delta = root.Position - viewerPos
+	if math.abs(delta.Y) > STUN_DIZZY.MAX_DY or delta.Magnitude > STUN_DIZZY.MAX_DIST then
+		return nil
+	end
+	return root
+end
+
+local function stepStunDizzy(now: number)
+	local viewerPos: Vector3? = nil
+	if (currentFloor() or 0) > 0 then
+		local character = Players.LocalPlayer.Character
+		local viewerRoot = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if viewerRoot ~= nil and viewerRoot:IsA("BasePart") then
+			viewerPos = viewerRoot.Position
+		end
+	end
+	for model in stunDizzyByBoss do
+		if trackedBossModels[model] == nil then
+			clearStunDizzy(model)
+		end
+	end
+	for model in trackedBossModels do
+		local holdUntil = stunDizzyResetHold[model]
+		if holdUntil ~= nil then
+			if model:GetAttribute("BossPhase") == "Stunned" and os.clock() < holdUntil then
+				continue
+			end
+			stunDizzyResetHold[model] = nil
+		end
+		local root = stunnedBossRoot(model, viewerPos)
+		if root == nil then
+			clearStunDizzy(model)
+			continue
+		end
+		local entry = stunDizzyByBoss[model]
+		if entry == nil or entry.folder.Parent == nil then
+			entry = spawnStunDizzy(model, root, now)
+		else
+			layoutStunDizzy(entry, root, now)
+		end
+		if now >= entry.nextSfxAt then
+			entry.nextSfxAt = now + STUN_DIZZY.SFX_INTERVAL
+			SoundManager.playCue("BossDizzySpin")
+		end
+	end
+end
+
 local function clearAll()
 	clearCharge()
 	clearSteam(nil)
@@ -1771,6 +2766,7 @@ local function clearAll()
 	clearBasic()
 	clearBlindVisual()
 	clearGuide()
+	Gimmick.clear()
 	for key in records do
 		destroyRecord(key)
 	end
@@ -1794,6 +2790,7 @@ local function clearAll()
 end
 local function resetState()
 	clearAll()
+	clearAllStunDizzy()
 	table.clear(closed)
 	instanceId = nil
 	resetSeq = -1
@@ -1880,6 +2877,7 @@ local function onRender(dt: number)
 	local now = Workspace:GetServerTimeNow()
 	updateBlindVisual(now)
 	updateChillAuras()
+	stepStunDizzy(now)
 	stepCharge(now)
 
 	stepRecords(now, dt)
@@ -2069,10 +3067,14 @@ local function onRender(dt: number)
 		end
 		local spinSpeed = if isFinite(spinAttr) then spinAttr :: number else 6.0
 		local spinAngle = (now * spinSpeed) % (math.pi * 2)
-		moverModel:PivotTo(CFrame.new(state.curX, my :: number, state.curZ) * CFrame.Angles(0, spinAngle, 0))
+		moverModel:PivotTo(
+			CFrame.new(state.curX, (my :: number) + Gimmick.hoverLift(moverModel, now), state.curZ)
+				* CFrame.Angles(0, spinAngle, 0)
+		)
 	end
 
 	stepObjects(now)
+	Gimmick.step(now)
 	-- 60 FPS client-side Frost Shrink Ring (P025) matching BossGimmickRules.computeShrinkSafeRadius.
 	for anchor, visual in motionTrackers.frostShrinks do
 		if anchor.Parent == nil then
@@ -2206,6 +3208,7 @@ local function onPacket(packet: any)
 		resetSeq = packet.resetSeq
 	elseif packet.resetSeq > resetSeq then
 		clearAll()
+		clearAllStunDizzy(true)
 		table.clear(closed)
 		resetSeq = packet.resetSeq
 	elseif packet.resetSeq < resetSeq then
@@ -2231,6 +3234,13 @@ local function onPacket(packet: any)
 			return
 		end
 		local name = packet.cueKey
+		if name == "BossReflectBreak" then
+			-- Early crack warning: the overlay switches to Exhausted only when the barrier actually breaks.
+			if BossGimmickRules.shouldPlayBossCue(playedCues, packet.castId, packet.stageId, name) then
+				SoundManager.playCue(name, { position = Vector3.new(packet.originX, packet.floorY, packet.originZ) })
+			end
+			return
+		end
 		if name == "BossExhaustedPant" then
 			startSteam(packet.castId)
 		end
@@ -2334,8 +3344,27 @@ local function onPacket(packet: any)
 				CFrame.new(packet.originX, packet.floorY + 2.5, packet.originZ)
 			)
 		end
+		if packet.knockedDown == true then
+			clearSteam(nil)
+			clearCharge()
+			stopCast(nil)
+			CameraShakeDriver.triggerPreset("Heavy")
+			if isFinite(packet.bossX) and isFinite(packet.bossZ) and isFinite(packet.floorY) then
+				VfxManager.playAt("VFX_Boss_StateGroggy", CFrame.new(packet.bossX, packet.floorY + 3.0, packet.bossZ))
+			end
+		end
 		pillarSmashSeq += 1
 		Players.LocalPlayer:SetAttribute("BossPillarSmashSeq", pillarSmashSeq)
+		return
+	end
+	if kind == "ReflectBroken" then
+		if overlay then
+			overlay.event("BossReflectBreak", Workspace:GetServerTimeNow())
+		end
+		if isFinite(packet.originX) and isFinite(packet.originZ) and isFinite(packet.floorY) then
+			VfxManager.playAt("VFX_Boss_StateGroggy", CFrame.new(packet.originX, packet.floorY + 3.0, packet.originZ))
+		end
+		Gimmick.banner("BossReflectCounter")
 		return
 	end
 	if kind == "ReflectWindow" then
@@ -2512,6 +3541,11 @@ local function onPacket(packet: any)
 				if guideCast == packet.castId then
 					clearGuide()
 				end
+				if Gimmick.coverCast == packet.castId then
+					Gimmick.clearCover()
+					Gimmick.coverCast = nil
+					Gimmick.coverUntil = nil
+				end
 				if overlay then
 					overlay.event("Interrupt", 0)
 				end
@@ -2547,6 +3581,9 @@ local function onPacket(packet: any)
 		previous.targetDirX = ndx
 		previous.targetDirZ = ndz
 		if kind == "Lock" or packet.locked == true then
+			if not previous.locked then
+				previous.lockedAt = Workspace:GetServerTimeNow()
+			end
 			previous.locked = true
 			previous.originX = packet.originX
 			previous.originZ = packet.originZ
@@ -2613,8 +3650,10 @@ function BossTelegraphController.destroy()
 	table.clear(trackedClones)
 	table.clear(trackedMovingRings)
 	table.clear(trackedBossModels)
+	table.clear(stunDizzyResetHold)
 	clearAllChillAuras()
 	table.clear(motionTrackers.smoothMovers)
+	table.clear(Gimmick.shields)
 	for anchor, visual in motionTrackers.frostShrinks do
 		visual.folder:Destroy()
 		motionTrackers.frostShrinks[anchor] = nil
@@ -2763,6 +3802,8 @@ function BossTelegraphController.init()
 				clearSteam(nil)
 			end
 			trackedBossModels[inst] = nil
+			stunDizzyResetHold[inst] = nil
+			clearStunDizzy(inst)
 		end
 	end
 	for _, inst in CollectionService:GetTagged("BossArenaModel") do
@@ -2770,6 +3811,22 @@ function BossTelegraphController.init()
 	end
 	table.insert(connections, CollectionService:GetInstanceAddedSignal("BossArenaModel"):Connect(registerBossModel))
 	table.insert(connections, CollectionService:GetInstanceRemovedSignal("BossArenaModel"):Connect(unregisterBossModel))
+
+	local function registerShield(inst: Instance)
+		if inst:IsA("BasePart") then
+			Gimmick.shields[inst] = { center = inst.CFrame }
+		end
+	end
+	for _, inst in CollectionService:GetTagged("BossReflectShield") do
+		registerShield(inst)
+	end
+	table.insert(connections, CollectionService:GetInstanceAddedSignal("BossReflectShield"):Connect(registerShield))
+	table.insert(
+		connections,
+		CollectionService:GetInstanceRemovedSignal("BossReflectShield"):Connect(function(inst: Instance)
+			Gimmick.shields[inst] = nil
+		end)
+	)
 
 	local function registerChainTether(inst: Instance)
 		if inst:IsA("BasePart") then
@@ -2823,6 +3880,7 @@ function BossTelegraphController.init()
 							end
 							if boss.phase == "Dead" then
 								clearAll()
+								clearAllStunDizzy(true)
 							end
 						end
 					end)
