@@ -76,7 +76,7 @@ local C = {
 	-- Prefer dedicated In-Place flail loop (TASK-260); fall back to lively In-Place CrossJump/Knockdown_Loop instead of walking.
 	KNOCKDOWN_BASE_CLIP = "Boss_Common_Knockdown_Flail_Loop",
 	KNOCKDOWN_BASE_FALLBACKS = { "Boss_Idle_CrossJump", "Boss_Common_Knockdown_Loop", "Boss_AshWyvern_Knockdown_Loop" },
-	KNOCKDOWN_BASE_CLIP_SPEED = 1.45,
+	KNOCKDOWN_BASE_CLIP_SPEED = 1.015,
 	KNOCKDOWN_LIFT_SETTLE_RATE = 1.5,
 	-- Share of the lying half height kept between each bone and the floor while face down.
 	KNOCKDOWN_BONE_CLEARANCE = {

@@ -191,7 +191,7 @@ return function(t: any)
 	end)
 
 	t.test("resolveSkinnedKnockdownPose always lies flat and wiggles, even with an authored clip", function()
-		local elapsed = (math.pi * 2.5) / 7.5
+		local elapsed = (math.pi * 2.5) / 5.25
 		local useAuth, pAuth, rAuth, yAuth =
 			BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 6.0, 2.2, true, elapsed, 5.5)
 		assert.truthy(useAuth)
@@ -227,11 +227,11 @@ return function(t: any)
 		assert.truthy(peak > 10)
 
 		-- Ramp-in: the first crest is damped; the same crest mid-window is full.
-		local firstCrest = (math.pi * 0.5) / 7.5
-		local midCrest = (math.pi * 2.5) / 7.5
-		assert.truthy(wiggle(firstCrest, 5.5) > 0 and wiggle(firstCrest, 5.5) < 10)
+		local firstCrest = (math.pi * 0.5) / 5.25
+		local midCrest = (math.pi * 2.5) / 5.25
+		assert.truthy(wiggle(firstCrest, 5.5) > 0 and wiggle(firstCrest, 5.5) < 11)
 		assert.near(wiggle(midCrest, 5.5), 11, 1e-6)
-		assert.near(wiggle((math.pi * 3.5) / 7.5, 5.5), -11, 1e-6)
+		assert.near(wiggle((math.pi * 3.5) / 5.25, 5.5), -11, 1e-6)
 
 		-- Ramp-out over the final 0.45s.
 		local fading = wiggle(midCrest, midCrest + 0.2)
@@ -239,7 +239,7 @@ return function(t: any)
 		assert.equal(wiggle(5.5, 5.5), 0)
 		assert.equal(wiggle(6, 5.5), 0)
 		-- Short windows and missing durations skip the ramp-out.
-		assert.near(wiggle(0.6, 0.7), math.sin(0.6 * 7.5) * 11, 1e-6)
+		assert.near(wiggle(0.6, 0.7), math.sin(0.6 * 5.25) * 11, 1e-6)
 		assert.near(wiggle(midCrest, nil), 11, 1e-6)
 
 		assert.equal(wiggle(0, 5.5), 0)
