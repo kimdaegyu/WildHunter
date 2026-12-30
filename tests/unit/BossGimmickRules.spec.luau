@@ -49,6 +49,10 @@ return function(t: any)
 		assert.falsy(nanHit.triggeredBreak)
 	end)
 
+	t.test("P042 poison pools outlast any boss encounter", function()
+		assert.truthy(BossGimmickRules.P042_POISON_DURATION_SEC >= 600)
+	end)
+
 	t.test("P051 flower placement avoids boss/poison, clamps walls, and never returns empty", function()
 		assert.equal(BossGimmickRules.P051_FLOWER_SAFE_RADIUS, 16.0)
 		assert.equal(BossGimmickRules.POISON_GROUP_ID, "P042_Poison")

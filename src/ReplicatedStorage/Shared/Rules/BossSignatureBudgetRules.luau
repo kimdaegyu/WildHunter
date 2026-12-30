@@ -44,7 +44,8 @@ local SCHEDULES: { [number]: { SignatureSlot } } = {
 	},
 	-- B4F: Boar
 	[104] = {
-		{ slotIndex = 1, patternCode = "P023", hpThreshold = 0.60 },
+		{ slotIndex = 1, patternCode = "P023", hpThreshold = 0.70 },
+		{ slotIndex = 2, patternCode = "P023", hpThreshold = 0.35 },
 	},
 	-- B5F: Crocodile
 	[105] = {
@@ -53,7 +54,8 @@ local SCHEDULES: { [number]: { SignatureSlot } } = {
 	},
 	-- B6F: Gorilla
 	[106] = {
-		{ slotIndex = 1, patternCode = "P056", hpThreshold = 0.60 },
+		{ slotIndex = 1, patternCode = "P056", hpThreshold = 0.70 },
+		{ slotIndex = 2, patternCode = "P056", hpThreshold = 0.30 },
 	},
 	-- B7F: Bull
 	[107] = {

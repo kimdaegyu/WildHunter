@@ -104,7 +104,8 @@ BossGimmickRules.P035_HP_THRESHOLD = 0.30
 BossGimmickRules.P035_CLIMAX_GROGGY_SEC = 3.0
 BossGimmickRules.MELEE_GIMMICK_HALF_ANGLE_DEG = 80.0
 BossGimmickRules.MELEE_GIMMICK_CLOSE_RADIUS = 4.5
-BossGimmickRules.P042_POISON_DURATION_SEC = 300.0
+-- Outlasts any encounter so pools only clear on boss death or reset.
+BossGimmickRules.P042_POISON_DURATION_SEC = 600.0
 BossGimmickRules.P042_POISON_POOL_CAP = 6
 BossGimmickRules.P042_BAIT_SEC = 2.0
 BossGimmickRules.P042_ESCAPE_SEC = 1.5

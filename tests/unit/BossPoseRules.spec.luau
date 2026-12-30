@@ -81,17 +81,54 @@ return function(t: any)
 		assert.near(backZ, 1, 1e-6)
 	end)
 
-	t.test("boss dash EaseOutQuad reaches the destination in 0.28s without overshoot", function()
+	t.test("boss dash EaseOutQuad reaches the destination smoothly without overshoot", function()
 		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10, 10), 0, 1e-6)
-		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10.14, 10), 0.75, 1e-6)
-		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10.28, 10), 1, 1e-6)
-		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10.40, 10), 1, 1e-6)
+		local half = BossPoseRules.BOSS_DASH_LERP_SEC * 0.5
+		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10 + half, 10), 0.75, 1e-6)
+		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10 + BossPoseRules.BOSS_DASH_LERP_SEC, 10), 1, 1e-6)
+		assert.near(BossPoseRules.computeBossDashEaseOutQuad(10 + BossPoseRules.BOSS_DASH_LERP_SEC + 0.12, 10), 1, 1e-6)
 		local midX, midZ = BossPoseRules.lerpBossDash(0, 0, 20, 0, 0.75)
 		assert.near(midX, 15, 1e-6)
 		assert.near(midZ, 0, 1e-6)
 		local endX, endZ = BossPoseRules.lerpBossDash(0, 0, 20, 8, 1)
 		assert.near(endX, 20, 1e-6)
 		assert.near(endZ, 8, 1e-6)
+	end)
+
+	t.test("computeApproachMoveScale blocks backward sliding while turning or turn-locked", function()
+		assert.equal(BossPoseRules.computeApproachMoveScale(0, true), 0)
+		assert.equal(BossPoseRules.computeApproachMoveScale(0, false), 1)
+		assert.equal(BossPoseRules.computeApproachMoveScale(math.rad(30), false), 1)
+		assert.equal(BossPoseRules.computeApproachMoveScale(math.rad(80), false), 0)
+		assert.equal(BossPoseRules.computeApproachMoveScale(math.rad(-140), false), 0)
+		local mid = BossPoseRules.computeApproachMoveScale(math.rad(55), false)
+		assert.truthy(mid > 0.4 and mid < 0.6)
+		assert.equal(BossPoseRules.computeApproachMoveScale(0 / 0, false), 1)
+	end)
+
+	t.test("computePatternMoveDeltaStep never emits a reverse slide when a pattern finishes or resets", function()
+		-- Normal forward charge tick inside cast 5: 0 -> 16 -> 32.
+		local d1, c1, m1 = BossPoseRules.computePatternMoveDeltaStep(true, "Active", 5, 5, 16, 0)
+		assert.equal(d1, 16)
+		assert.equal(c1, 5)
+		assert.equal(m1, 16)
+		local d2, c2, m2 = BossPoseRules.computePatternMoveDeltaStep(true, "Active", 5, c1, 32, m1)
+		assert.equal(d2, 16)
+		assert.equal(m2, 32)
+		-- Pattern ends (Idle, activePattern=nil, moved=0): MUST return delta 0, NOT -32!
+		local dEnd, cEnd, mEnd = BossPoseRules.computePatternMoveDeltaStep(false, "Idle", 5, c2, 0, m2)
+		assert.equal(dEnd, 0)
+		assert.equal(cEnd, 5)
+		assert.equal(mEnd, 0)
+		-- Back-to-back cast transition (cast 6 starts at moved=0 while lastMoved=32): MUST return delta 0, NOT -32!
+		local dNext, cNext, mNext = BossPoseRules.computePatternMoveDeltaStep(true, "Telegraph", 6, c2, 0, m2)
+		assert.equal(dNext, 0)
+		assert.equal(cNext, 6)
+		assert.equal(mNext, 0)
+		-- Explicit N08 backstep inside the same cast still emits negative delta (-16).
+		local dBack, _, mBack = BossPoseRules.computePatternMoveDeltaStep(true, "Telegraph", 7, 7, -16, 0)
+		assert.equal(dBack, -16)
+		assert.equal(mBack, -16)
 	end)
 
 	t.test("resolveAntiSinkGroundOffsetY lifts sinking limbs across Fox, Mammoth, and Pomeranian scales", function()
@@ -218,7 +255,7 @@ return function(t: any)
 		"resolveBossCombatClip routes Fox 102 overrides, common swipes/leap/brake, and CC enter/loop/exit",
 		function()
 			-- B2F Fox (102) 3-stage signature routing (Windup -> Charge -> Brake/Stumble -> Exhausted_Tired)
-			local foxWindup = BossPoseRules.resolveBossCombatClip({
+			local foxWindup, foxWindupFb = BossPoseRules.resolveBossCombatClip({
 				monsterId = 102,
 				phase = "Telegraph",
 				patternCode = "P002",
@@ -226,15 +263,20 @@ return function(t: any)
 				defaultClip = "Boss_AshWyvern_LungingBite_01",
 			})
 			assert.equal(foxWindup, "Boss_Common_Charge_Windup_Loop")
+			assert.deepEqual(foxWindupFb, { "Boss_Common_Charge_Sprint_Loop", "Boss_Common_Chase_Loop" })
 
-			local foxCharge = BossPoseRules.resolveBossCombatClip({
+			local foxCharge, foxChargeFb = BossPoseRules.resolveBossCombatClip({
 				monsterId = 102,
 				phase = "Active",
 				patternCode = "P002",
 				resolvedVariant = "P002",
 				defaultClip = "Boss_AshWyvern_LungingBite_01",
 			})
-			assert.equal(foxCharge, "Boss_102_P002_Charge")
+			assert.equal(foxCharge, "Boss_Common_Charge_Sprint_Loop")
+			assert.deepEqual(
+				foxChargeFb,
+				{ "Boss_Common_Charge_Tackle", "Boss_Common_Chase_Loop", "Boss_102_P002_Charge" }
+			)
 
 			local foxBrake = BossPoseRules.resolveBossCombatClip({
 				monsterId = 102,
@@ -267,13 +309,38 @@ return function(t: any)
 			})
 			assert.equal(foxStumble, "Boss_102_P002_TailBrokenStumble")
 
-			local foxBurst = BossPoseRules.resolveBossCombatClip({
+			for _, burstPhase in { "Telegraph", "Active" } do
+				local foxBurst, foxBurstFb = BossPoseRules.resolveBossCombatClip({
+					monsterId = 102,
+					phase = burstPhase,
+					patternCode = "P015",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				})
+				assert.equal(foxBurst, "Boss_Common_Slam_Overhead_L")
+				assert.deepEqual(
+					foxBurstFb,
+					{ "Boss_Common_HeavySlam", "Boss_102_P015_BurstCast", "Boss_AshWyvern_AshRoarSlam_01" }
+				)
+			end
+			local foxBurstRest, foxBurstRestFb = BossPoseRules.resolveBossCombatClip({
 				monsterId = 102,
-				phase = "Active",
+				phase = "Recovery",
 				patternCode = "P015",
 				defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
 			})
-			assert.equal(foxBurst, "Boss_102_P015_BurstCast")
+			assert.equal(foxBurstRest, "Boss_Common_Brake")
+			assert.deepEqual(foxBurstRestFb, { "Boss_AshWyvern_Idle" })
+
+			-- N06 routes Active sprint charge to Boss_Common_Charge_Sprint_Loop with Charge_Tackle / Chase fallbacks.
+			local n06Charge, n06Fb = BossPoseRules.resolveBossCombatClip({
+				monsterId = 104,
+				phase = "Active",
+				patternCode = "N06",
+				defaultClip = "Boss_AshWyvern_LungingBite_01",
+			})
+			assert.equal(n06Charge, "Boss_Common_Charge_Sprint_Loop")
+			assert.equal((n06Fb :: any)[1], "Boss_Common_Charge_Tackle")
+			assert.equal((n06Fb :: any)[2], "Boss_Common_Chase_Loop")
 
 			-- N04 alternates Left (stage 1) -> Right (stage 2)
 			assert.equal(
@@ -364,11 +431,13 @@ return function(t: any)
 				"Boss_Common_Swipe_Right"
 			)
 
-			-- Dynamic idle & crisp chase walk across all 16 bosses (heavy bosses differentiate via stomp cadence)
+			-- Dynamic idle & dedicated walk approach clip across all 16 bosses (safe fallback to Chase_Loop)
 			for mid = 100, 115 do
 				local idleClip = BossPoseRules.resolveBossIdleClip(mid)
 				assert.truthy(idleClip ~= "Boss_Idle_Warrior" and idleClip ~= "Boss_Idle_Orc")
-				assert.equal(BossPoseRules.resolveBossApproachClip(mid), "Boss_Common_Chase_Loop")
+				local approachClip, approachFb = BossPoseRules.resolveBossApproachClip(mid)
+				assert.equal(approachClip, "Boss_Common_Walk_Loop")
+				assert.equal(approachFb[1], "Boss_Common_Chase_Loop")
 			end
 			assert.near(BossPoseRules.resolveBossApproachSpeed(105, false), 0.80, 1e-6)
 			assert.near(BossPoseRules.resolveBossApproachSpeed(105, true), 0.98, 1e-6)
@@ -463,7 +532,7 @@ return function(t: any)
 					approachMoved = true,
 					defaultClip = "Boss_AshWyvern_Walk",
 				}),
-				"Boss_Common_Chase_Loop"
+				"Boss_Common_Walk_Loop"
 			)
 			assert.equal(
 				BossPoseRules.resolveBossCombatClip({

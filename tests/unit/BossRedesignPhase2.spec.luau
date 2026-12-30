@@ -165,7 +165,7 @@ return function(t: any)
 		local plan = mustPlan("P042", { targetPositions = { { userId = 1, x = 4, z = 5 } } })
 		assert.near(plan.stages[1].stage.lockAtServerTime - plan.stages[1].stage.startServerTime, 2.0, 1e-9)
 		assert.near(plan.stages[1].stage.hitStartServerTime - plan.stages[1].stage.lockAtServerTime, 1.5, 1e-9)
-		assert.near(plan.stages[1].spawnsHazardSpec.expiresAt, 310, 1e-9)
+		assert.near(plan.stages[1].spawnsHazardSpec.expiresAt, 610, 1e-9)
 		assert.equal(BossGimmickRules.P042_POISON_POOL_CAP, 6)
 		local pools = {}
 		for i = 1, 7 do

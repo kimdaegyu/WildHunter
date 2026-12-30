@@ -192,6 +192,10 @@ end
 function Overlay.create(gui: PlayerGui)
 	local canvas = ResponsiveCanvas.create(gui, "BossCombatOverlay", { displayOrder = 9 })
 	local frost, edges = {}, {}
+	local blastCover = frame(canvas.root, "BlastFlash", white, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0))
+	blastCover.BackgroundTransparency = 1
+	blastCover.ZIndex = 4
+	blastCover.Active = false
 	-- The lower two corners end at the mobile combat cut-off.
 	for _, side in { 0, 1 } do
 		local edge =
@@ -264,6 +268,7 @@ function Overlay.create(gui: PlayerGui)
 	local panel: Frame? = nil
 	local status = ""
 	local untilAt, duration, spark, pulse, chill = 0, 1, 0, 0, 0
+	local blastUntil, blastDur, blastPeak = 0, 0.55, 0.45
 	local guide = false
 	local lastLabel = ""
 	local function flash(color: Color3, now: number)
@@ -271,6 +276,13 @@ function Overlay.create(gui: PlayerGui)
 		for _, edge in edges do
 			edge.BackgroundColor3 = color
 		end
+	end
+	local function blast(color: Color3, now: number, reduced: boolean?)
+		blastCover.BackgroundColor3 = color
+		blastDur = if reduced == true then 0.32 else 0.55
+		blastPeak = if reduced == true then 0.22 else 0.48
+		blastUntil = now + blastDur
+		flash(color, now)
 	end
 	local function event(key: string, now: number)
 		if key == "BossReflectActivate" then
@@ -314,6 +326,8 @@ function Overlay.create(gui: PlayerGui)
 		for _, edge in edges do
 			edge.BackgroundTransparency = 1 - 0.45 * math.clamp((pulse - now) / 0.3, 0, 1) ^ 2
 		end
+		local blastAlpha = math.clamp((blastUntil - now) / math.max(0.05, blastDur), 0, 1)
+		blastCover.BackgroundTransparency = 1 - blastPeak * (blastAlpha ^ 1.6)
 		if now >= untilAt then
 			status = ""
 		end
@@ -363,6 +377,7 @@ function Overlay.create(gui: PlayerGui)
 		status = ""
 		guide = false
 		spark, pulse, chill = 0, 0, 0
+		blastUntil = 0
 		burst.hide()
 		step(0, 0, 0)
 	end
@@ -372,6 +387,7 @@ function Overlay.create(gui: PlayerGui)
 		step = step,
 		reset = reset,
 		flash = flash,
+		blast = blast,
 		dodge = function(now: number, perfect: boolean)
 			flash(if perfect then gold else cyan, now)
 		end,

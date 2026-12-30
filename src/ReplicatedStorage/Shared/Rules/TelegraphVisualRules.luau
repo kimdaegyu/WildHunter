@@ -770,6 +770,19 @@ function TelegraphVisualRules.resolveBossHighlightSpec(kind: BossHighlightKind, 
 	}
 end
 
+export type DashEchoSpec = {
+	startTransparency: number,
+	durationSec: number,
+}
+
+-- Separate translucent ghost spec for trailing charge afterimages (distinct from live-body highlights).
+function TelegraphVisualRules.resolveDashEchoSpec(reducedVfx: boolean?): DashEchoSpec
+	if reducedVfx == true then
+		return { startTransparency = 0.62, durationSec = 0.26 }
+	end
+	return { startTransparency = 0.45, durationSec = 0.36 }
+end
+
 TelegraphVisualRules.OVERLAY = table.freeze({ gap = 12, width = 266, height = 42, edgeBottom = 0.65 })
 function TelegraphVisualRules.resolveStrikeLimbName(patternCode: string, stageId: number): string
 	if patternCode == "N05" or patternCode == "N08" then

@@ -218,8 +218,9 @@ return function(t: any)
 
 		local _, _, _, minOffset = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 7.2, 0.1)
 		assert.near(minOffset, 1.35 - 7.2, 1e-9)
+		-- Allows lifting above standingFootOffset (clamped to 2.5x) so deep bone clearance never sinks underground.
 		local _, _, _, maxOffset = BossPoseRules.resolveSkinnedKnockdownPose("KnockedDown", 7.2, 20)
-		assert.equal(maxOffset, 0)
+		assert.near(maxOffset, 7.2 * 2.5 - 7.2, 1e-9)
 
 		for _, phase in { "Idle", "Stunned", "Dead", "Telegraph", "Active", "Flinch", "PartBreak" } do
 			local use, pitch, roll, offset = BossPoseRules.resolveSkinnedKnockdownPose(phase, 7.2, 3.0)
@@ -916,7 +917,7 @@ return function(t: any)
 			assert.equal(rRec, "Boss_Common_Exhausted_Tired")
 			assert.truthy(rRecFb ~= nil and #(rRecFb :: any) > 0)
 
-			-- P056 / P014 / P023: Cast_Charge_Loop -> Release_Roar or Breath_Fire_Loop -> Exhausted_Tired.
+			-- Structure/area-summon signatures (P056, P058, P042, P022, P025, P054) route to mixamo_boss_selfmagic clips.
 			assert.equal(
 				BossPoseRules.resolveBossCombatClip({
 					monsterId = 106,
@@ -924,7 +925,7 @@ return function(t: any)
 					patternCode = "P056",
 					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
 				}),
-				"Boss_Common_Cast_Charge_Loop"
+				"Boss_Common_Summon_GroundSlam"
 			)
 			assert.equal(
 				BossPoseRules.resolveBossCombatClip({
@@ -934,6 +935,33 @@ return function(t: any)
 					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
 				}),
 				"Boss_Common_Cast_Release_Roar"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 105,
+					phase = "Telegraph",
+					patternCode = "P042",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				}),
+				"Boss_Common_Reflect_Guard_Loop"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 105,
+					phase = "Active",
+					patternCode = "P042",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				}),
+				"Boss_Common_Summon_GroundSlam"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 107,
+					phase = "Active",
+					patternCode = "P058",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				}),
+				"Boss_Common_Summon_GroundSlam"
 			)
 			assert.equal(
 				BossPoseRules.resolveBossCombatClip({
@@ -1037,12 +1065,42 @@ return function(t: any)
 			assert.equal(BossPoseRules.resolveBossIdleClip(115), "Boss_Idle_SwingDance")
 
 			local heavyWalk, heavyFb = BossPoseRules.resolveBossApproachClip(106)
-			assert.equal(heavyWalk, "Boss_Common_Chase_Loop")
-			assert.equal(heavyFb[1], "Boss_AshWyvern_Walk")
-			assert.equal(BossPoseRules.resolveBossApproachClip(102), "Boss_Common_Chase_Loop")
+			assert.equal(heavyWalk, "Boss_Common_Walk_Loop")
+			assert.equal(heavyFb[1], "Boss_Common_Chase_Loop")
+			assert.equal(BossPoseRules.resolveBossApproachClip(102), "Boss_Common_Walk_Loop")
 			assert.truthy(
 				BossPoseRules.resolveBossApproachSpeed(106, false) < BossPoseRules.resolveBossApproachSpeed(102, false)
 			)
 		end
 	)
+
+	t.test("B2F Fox sprints through P002 and replays one overhead slam per P015 burst", function()
+		local charge, chargeFb = BossPoseRules.resolveBossCombatClip({
+			monsterId = 102,
+			phase = "Active",
+			patternCode = "P002",
+			defaultClip = "Boss_AshWyvern_LungingBite_01",
+		})
+		assert.equal(charge, "Boss_Common_Charge_Sprint_Loop")
+		assert.equal((chargeFb :: any)[1], "Boss_Common_Charge_Tackle")
+
+		assert.truthy(BossPoseRules.shouldRestartClipPerStage("P015"))
+		local ended: { [number]: boolean } = {}
+		for burst = 1, 3 do
+			local stageIndex = BossPoseRules.resolveClipStageId({ 1, 2, 3 }, ended)
+			assert.equal(stageIndex, burst)
+			for _, burstPhase in { "Telegraph", "Active" } do
+				local slam, slamFb = BossPoseRules.resolveBossCombatClip({
+					monsterId = 102,
+					phase = burstPhase,
+					patternCode = "P015",
+					stageIndex = stageIndex,
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				})
+				assert.equal(slam, "Boss_Common_Slam_Overhead_L")
+				assert.equal((slamFb :: any)[1], "Boss_Common_HeavySlam")
+			end
+			ended[burst] = true
+		end
+	end)
 end

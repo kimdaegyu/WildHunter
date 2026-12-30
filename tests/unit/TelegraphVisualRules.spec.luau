@@ -779,5 +779,11 @@ return function(t: any)
 			end
 		end
 		assert.truthy(TelegraphVisualRules.resolveBossHighlightSpec("HitFlash").fillTransparency >= 0.85)
+
+		local normalEcho = TelegraphVisualRules.resolveDashEchoSpec(false)
+		local reducedEcho = TelegraphVisualRules.resolveDashEchoSpec(true)
+		assert.truthy(normalEcho.startTransparency >= 0.35 and normalEcho.startTransparency <= 0.55)
+		assert.truthy(reducedEcho.startTransparency > normalEcho.startTransparency)
+		assert.truthy(normalEcho.durationSec >= 0.30 and reducedEcho.durationSec > 0)
 	end)
 end

@@ -4328,7 +4328,7 @@ local function buildN06(patternCode: string, ctx: CastPlanContext, dirX: number,
 	local dz = endZ - ctx.originZ
 	local actualLen = math.max(8, math.sqrt(dx * dx + dz * dz))
 	local hitStart = startTime + 0.90
-	local hitEnd = hitStart + 0.30
+	local hitEnd = hitStart + 0.55
 	local burstSec = burstRecovery(ctx, "N06")
 	local recoverySec = burstSec or (if tailBroken then 2.20 else 1.80)
 	local s1 = makeStage(
@@ -4370,7 +4370,7 @@ local function buildN06(patternCode: string, ctx: CastPlanContext, dirX: number,
 	plan.recoveryDamageState = "GroggyExpose"
 	plan.exhaustedStartServerTime = hitEnd + brakeLead
 	plan.exhaustedDurationSec = math.max(1.40, recoverySec - brakeLead)
-	plan.syncFsmTiming = if burstSec ~= nil then true else nil
+	plan.syncFsmTiming = true
 	return plan
 end
 
@@ -4444,7 +4444,7 @@ local function buildN08(patternCode: string, ctx: CastPlanContext, dirX: number,
 	local backstepEnd = startTime + 0.55
 	local pounceWindup = if tailBroken then 0.76 else 0.65 -- >= 0.65s heavy floor after wall-clamped retarget
 	local hitStart = backstepEnd + pounceWindup
-	local hitEnd = hitStart + 0.26
+	local hitEnd = hitStart + 0.42
 	local s1 = makeStage(
 		ctx,
 		dirX,

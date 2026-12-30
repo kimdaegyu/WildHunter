@@ -89,6 +89,7 @@ type Record = {
 	isHazard: boolean,
 	locked: boolean,
 	flashed: boolean,
+	blastFired: boolean?,
 	handedOff: boolean,
 	geometry: any,
 	defenseTag: string?,
@@ -1564,26 +1565,73 @@ local function buildVisual(
 			end
 		end
 	elseif mode == "ResidualPool3D" then
-		local base = orb(primary, 0.28)
-		base.Material = if p.patternCode == "P042" then Enum.Material.Glass else Enum.Material.CrackedLava
-		local grit = {}
-		for i = 1, if decorative then 15 else 7 do
-			local stone = orb(if i % 2 == 0 then accent else dust, 0.3)
-			if i % 3 == 0 then
-				mist(stone, dust, true, 5)
-			end
-			table.insert(grit, stone)
+		-- Persistent pools keep full opacity for the whole hazard lifetime; only `folder` owns their parts.
+		local toxic = p.patternCode == "P042"
+		local fillColor = if toxic then Color3.fromRGB(70, 235, 40) else primary
+		local rimColor = if toxic then Color3.fromRGB(190, 255, 50) else accent
+		local fumeColor = if toxic then Color3.fromRGB(120, 245, 80) else dust
+		local function disc(tint: Color3, material: Enum.Material, alpha: number, thickness: number, d: number)
+			local layer = makePart(folder, tint, material, alpha) :: Part
+			layer.Shape = Enum.PartType.Cylinder
+			layer.Size = Vector3.new(thickness, d, d)
+			return layer
 		end
+		local base = disc(
+			fillColor,
+			if toxic then Enum.Material.Neon else Enum.Material.CrackedLava,
+			if toxic then 0.42 else 0.20,
+			0.24,
+			radius * 2
+		)
+		local surface = 0.26
+		local sheen: Part? = nil
+		local rim: any = nil
+		local rimWidth = math.clamp(radius * 0.05, 0.5, 1.2)
+		if toxic then
+			sheen = disc(rimColor, Enum.Material.ForceField, 0.42, 0.08, radius * 1.9)
+			local count = Threat.arcCount(Threat.sector(0, math.pi, 0, radius), Threat.inputMode.isTouch())
+			rim = Threat.ring(folder, count, rimColor)
+			rim.show(true, 0.22)
+		end
+		-- An upright emitter spreads fumes and sparks across the pool, inside its rim.
+		local fumes = carrier(folder)
+		fumes.Size = Vector3.new(radius * 1.4, 0.1, radius * 1.4)
+		local vapor = mist(fumes, fumeColor, toxic, scaledRate(radius * (if toxic then 0.6 else 1.6)))
+		vapor.Lifetime = NumberRange.new(1.0, 1.8)
+		vapor.Speed = NumberRange.new(1.5, 4)
+		vapor.SpreadAngle = Vector2.new(12, 12)
+		if toxic then
+			vapor.LightEmission = 0.6
+			vapor.Size = NumberSequence.new(2.5, 5)
+			vapor.Transparency = NumberSequence.new(0.6, 1)
+		end
+		local grit = {}
+		local bubbleScale = math.clamp(radius / 12, 0.8, 1.8)
+		for i = 1, if decorative then 15 else 7 do
+			grit[i] = orb(if i % 2 == 0 then rimColor else fumeColor, 0.3)
+		end
+		local lastCf: CFrame? = nil
 		return function(cf: CFrame, _progress: number, elapsed: number)
-			base.Size = Vector3.new(radius * 2, 1.1, radius * 2)
-			base.CFrame = cf * CFrame.new(0, 0.08, 0)
-			for i, stone in grit do
-				local f = (elapsed * 1.6 + i * 0.618) % 1
-				stone.Size = Vector3.one * (1.5 - f)
-				stone.CFrame = cf
+			if lastCf ~= cf then
+				lastCf = cf
+				base.CFrame = cf * CFrame.new(0, 0.14, 0) * CFrame.Angles(0, 0, math.pi / 2)
+				fumes.CFrame = cf * CFrame.new(0, surface, 0)
+				if sheen then
+					sheen.CFrame = cf * CFrame.new(0, surface + 0.05, 0) * Threat.discTilt
+				end
+				if rim then
+					rim.place(cf, radius - rimWidth / 2, surface + 0.06, rimWidth, 0.2, 1.1)
+				end
+			end
+			for i, bubble in grit do
+				local f = (elapsed * 0.8 + i * 0.618) % 1
+				-- Swell on the surface, then drift up and pop.
+				local swell = math.min(1, f * 3)
+				bubble.Size = Vector3.one * (0.4 + 1.1 * swell + 0.3 * (i % 3)) * bubbleScale
+				bubble.Transparency = 0.2 + 0.8 * f ^ 3
+				bubble.CFrame = cf
 					* CFrame.Angles(0, i * 2.4, 0)
-					* CFrame.new(0, f * f * 3, -radius * (0.2 + 0.72 * (i % 5) / 5))
-					* CFrame.Angles(f * 5, 0, i)
+					* CFrame.new(0, surface + f * f * 3.5, -radius * (0.15 + 0.7 * math.sqrt((i - 0.5) / #grit)))
 			end
 		end
 	elseif mode == "BreathStream3D" then
@@ -2231,6 +2279,8 @@ local function markerStep(now: number)
 		record.flashed = true
 	end
 end
+local fireP056ArenaBlast: (Vector3, number, number) -> ()
+
 local function stepRecords(now: number, dt: number)
 	markerStep(now)
 	for key, record in records do
@@ -2263,6 +2313,13 @@ local function stepRecords(now: number, dt: number)
 		if record.patternCode == "P014" and elapsed >= 0 and not record.isHazard then
 			cue(record.castId, record.stageId, "BossLaserBeam", pos, nil, record.hitEndServerTime)
 		end
+		if record.patternCode == "P056" and elapsed >= 0 and not record.isHazard and record.blastFired ~= true then
+			record.blastFired = true
+			local blastRadius = if type(record.geometry) == "table" and isFinite(record.geometry.radius)
+				then math.max(55, record.geometry.radius :: number)
+				else 75
+			fireP056ArenaBlast(pos, blastRadius, now)
+		end
 		if not record.flashed and elapsed >= -FLASH_LEAD then
 			record.flashed = true
 			local code = record.patternCode
@@ -2271,6 +2328,112 @@ local function stepRecords(now: number, dt: number)
 			end
 		end
 	end
+end
+
+type ArenaBlast = {
+	folder: Folder,
+	dome: BasePart,
+	ring: BasePart,
+	pillar: BasePart,
+	origin: Vector3,
+	maxRadius: number,
+	born: number,
+	duration: number,
+}
+local arenaBlasts: { ArenaBlast } = {}
+
+local function clearArenaBlasts()
+	for _, blast in arenaBlasts do
+		blast.folder:Destroy()
+	end
+	table.clear(arenaBlasts)
+end
+
+local function stepArenaBlasts(now: number)
+	for i = #arenaBlasts, 1, -1 do
+		local blast = arenaBlasts[i]
+		local t = (now - blast.born) / blast.duration
+		if t >= 1 then
+			blast.folder:Destroy()
+			table.remove(arenaBlasts, i)
+		else
+			local eased = 1 - (1 - t) * (1 - t)
+			local curDiam = math.max(8, blast.maxRadius * 2 * eased)
+			blast.dome.Size = Vector3.new(curDiam, curDiam * 0.55, curDiam)
+			blast.dome.CFrame = CFrame.new(blast.origin.X, blast.origin.Y, blast.origin.Z)
+			blast.dome.Transparency = 0.25 + 0.75 * (t * t)
+
+			blast.ring.Size = Vector3.new(math.max(1.2, 5.5 * (1 - t)), curDiam * 1.06, curDiam * 1.06)
+			blast.ring.CFrame = CFrame.new(blast.origin.X, blast.origin.Y + 0.6, blast.origin.Z)
+				* CFrame.Angles(0, 0, math.pi / 2)
+			blast.ring.Transparency = 0.12 + 0.88 * t
+
+			local pillarHeight = 36 * (0.4 + 0.6 * eased)
+			local pillarDiam = math.max(2, 22 * (1 - t * 0.7))
+			blast.pillar.Size = Vector3.new(pillarHeight, pillarDiam, pillarDiam)
+			blast.pillar.CFrame = CFrame.new(blast.origin.X, blast.origin.Y + pillarHeight * 0.5, blast.origin.Z)
+				* CFrame.Angles(0, 0, math.pi / 2)
+			blast.pillar.Transparency = 0.18 + 0.82 * (t * t)
+		end
+	end
+end
+
+fireP056ArenaBlast = function(origin: Vector3, maxRadius: number, now: number)
+	local reduced = currentReducedVfx()
+	local theme = palette()
+	local blastColor = color(theme.accent)
+	local primaryColor = color(theme.primary)
+	local folder = Instance.new("Folder")
+	folder.Name = "P056ArenaBlast"
+	folder.Parent = ensureRoot()
+
+	local dome = makePart(folder, blastColor, Enum.Material.Neon, 0.25)
+	dome.Shape = Enum.PartType.Ball
+	dome.Size = Vector3.new(12, 8, 12)
+	dome.CFrame = CFrame.new(origin)
+
+	local ring = makePart(folder, primaryColor, Enum.Material.Neon, 0.12)
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(5.5, 12, 12)
+	ring.CFrame = CFrame.new(origin.X, origin.Y + 0.6, origin.Z) * CFrame.Angles(0, 0, math.pi / 2)
+
+	local pillar = makePart(folder, WHITE, Enum.Material.Neon, 0.18)
+	pillar.Shape = Enum.PartType.Cylinder
+	pillar.Size = Vector3.new(28, 18, 18)
+	pillar.CFrame = CFrame.new(origin.X, origin.Y + 14, origin.Z) * CFrame.Angles(0, 0, math.pi / 2)
+
+	local burstAnchor = carrier(folder)
+	burstAnchor.CFrame = CFrame.new(origin + Vector3.yAxis * 3)
+	local sparks = mist(burstAnchor, blastColor, false, 0)
+	sparks.Speed = NumberRange.new(38, 82)
+	sparks.Lifetime = NumberRange.new(0.45, 0.85)
+	sparks.Size = NumberSequence.new(2.2, 0.4)
+	sparks.Acceleration = Vector3.new(0, -35, 0)
+	emit(sparks, if reduced then 14 else 42)
+
+	local smoke = mist(burstAnchor, primaryColor, true, 0)
+	smoke.Speed = NumberRange.new(24, 58)
+	smoke.Lifetime = NumberRange.new(0.55, 1.0)
+	smoke.Size = NumberSequence.new(3.0, 9.0)
+	emit(smoke, if reduced then 10 else 28)
+
+	table.insert(arenaBlasts, {
+		folder = folder,
+		dome = dome,
+		ring = ring,
+		pillar = pillar,
+		origin = origin,
+		maxRadius = maxRadius,
+		born = now,
+		duration = 0.70,
+	})
+
+	if overlay and type(overlay.blast) == "function" then
+		overlay.blast(blastColor, now, reduced)
+	end
+	CameraShakeDriver.triggerPreset(if reduced then "Medium" else "Ultra")
+	CameraShakeDriver.triggerFovPunch(if reduced then "Medium" else "Ultra")
+	SoundManager.playCue("BossPillarCrash", { position = origin })
 end
 
 type Echo = { part: MeshPart, born: number }
@@ -2320,19 +2483,19 @@ local function stepSteam(now: number)
 		return
 	end
 	local root = findArenaBossRoot()
-	if not root or now - s.born >= 2.4 then
+	if not root or now - s.born >= 4.8 then
 		clearSteam(nil)
 		return
 	end
-	if now >= s.nextPuff and now - s.born < 1.78 then
+	if now >= s.nextPuff and now - s.born < 4.2 then
 		local head = bonePosition(s.head, root.Position + Vector3.yAxis * 3)
 		for _, sign in { -1, 1 } do
-			s.part.CFrame = CFrame.new(head + root.CFrame.RightVector * sign * 1.1)
+			s.part.CFrame = CFrame.new(head + root.CFrame.RightVector * sign * 1.15)
 				* root.CFrame.Rotation
 				* CFrame.Angles(0, 0, -sign * 0.38)
-			emit(s.puff, 6)
+			emit(s.puff, 8)
 		end
-		s.nextPuff = now + 0.34
+		s.nextPuff = now + 0.28
 	end
 end
 
@@ -2425,8 +2588,7 @@ local function dashEcho(state: Charge, now: number)
 	ghost.TextureID = ""
 	ghost.Material = Enum.Material.SmoothPlastic
 	ghost.Color = color(palette().primary)
-	ghost.Transparency =
-		TelegraphVisualRules.resolveBossHighlightSpec("Afterimage", currentReducedVfx()).fillTransparency
+	ghost.Transparency = TelegraphVisualRules.resolveDashEchoSpec(currentReducedVfx()).startTransparency
 	ghost.Parent = ensureRoot()
 	table.insert(state.echoes, { part = ghost, born = now })
 end
@@ -2462,13 +2624,14 @@ end
 
 local function stepCharge(now: number)
 	stepSteam(now)
+	stepArenaBlasts(now)
 	local state = charge
 	if state then
 		if not state.model.Parent or state.model:GetAttribute("BossInstanceId") ~= instanceId then
 			clearCharge()
 			return
 		end
-		local echoSpec = TelegraphVisualRules.resolveBossHighlightSpec("Afterimage", currentReducedVfx())
+		local echoSpec = TelegraphVisualRules.resolveDashEchoSpec(currentReducedVfx())
 		for i = #state.echoes, 1, -1 do
 			local echo = state.echoes[i]
 			local t = (now - echo.born) / echoSpec.durationSec
@@ -2476,7 +2639,7 @@ local function stepCharge(now: number)
 				echo.part:Destroy()
 				table.remove(state.echoes, i)
 			else
-				echo.part.Transparency = echoSpec.fillTransparency + (1 - echoSpec.fillTransparency) * t
+				echo.part.Transparency = echoSpec.startTransparency + (1 - echoSpec.startTransparency) * t
 			end
 		end
 		for i = #state.wakes, 1, -1 do
@@ -2757,6 +2920,7 @@ end
 local function clearAll()
 	clearCharge()
 	clearSteam(nil)
+	clearArenaBlasts()
 	arenaY = nil
 	for model in trackedBossModels do
 		trackedBossModels[model] = {}

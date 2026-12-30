@@ -86,6 +86,13 @@
           "Properties": {
             "AnimationId": "rbxassetid://128802057584723"
           }
+        },
+        {
+          "Name": "Boss_Common_Walk_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://123942644802599"
+          }
         }
       ]
     },
@@ -224,6 +231,20 @@
           "ClassName": "Animation",
           "Properties": {
             "AnimationId": "rbxassetid://104839844138052"
+          }
+        },
+        {
+          "Name": "Boss_Common_Charge_Sprint_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://92884287741841"
+          }
+        },
+        {
+          "Name": "Boss_Common_Charge_Tackle",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://84372056088023"
           }
         }
       ]
@@ -430,6 +451,13 @@
           "ClassName": "Animation",
           "Properties": {
             "AnimationId": "rbxassetid://95498552425853"
+          }
+        },
+        {
+          "Name": "Boss_Common_Knockdown_Flail_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://78645707892974"
           }
         },
         {

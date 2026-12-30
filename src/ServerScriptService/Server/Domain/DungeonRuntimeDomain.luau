@@ -1965,15 +1965,22 @@ function DungeonRuntimeDomain.stepFloor(
 					tunedPattern.hitEndSec = 1.15
 					tunedPattern.recoveryEndSec = 2.85
 					tunedPattern.trackStopSec = 0.60
-				elseif pattern.patternCode == "N06" and tailBroken then
-					tunedPattern.recoveryEndSec = pattern.hitEndSec + 2.20
+				elseif pattern.patternCode == "N06" then
+					-- Smooth 0.55s sprint charge (prevents 0.30s teleport-like snap).
+					tunedPattern.hitEndSec = pattern.hitStartSec + 0.55
+					tunedPattern.moveEndSec = tunedPattern.hitEndSec
+					if tailBroken then
+						tunedPattern.recoveryEndSec = tunedPattern.hitEndSec + 2.20
+					else
+						tunedPattern.recoveryEndSec = math.max(pattern.recoveryEndSec, tunedPattern.hitEndSec + 1.80)
+					end
 				elseif pattern.patternCode == "N08" then
 					tunedPattern.moveDist = -16
 					tunedPattern.moveStartSec = 0
 					tunedPattern.moveEndSec = 0.55
 					tunedPattern.moveDist2 = if tailBroken then 26 else 34
 					tunedPattern.moveStartSec2 = if tailBroken then 1.31 else 1.20
-					tunedPattern.moveEndSec2 = if tailBroken then 1.57 else 1.46
+					tunedPattern.moveEndSec2 = if tailBroken then 1.73 else 1.62
 				end
 				activePattern = tunedPattern
 				nextFloor.pendingPostAttackDelaySec = nil

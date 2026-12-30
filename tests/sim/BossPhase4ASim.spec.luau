@@ -183,7 +183,7 @@ return function(t: any)
 		assert.equal(#party.stages, 2)
 
 		local puddleA = solo.stages[1].spawnsHazardSpec
-		assert.near(puddleA.expiresAt, 300.0, 1e-9)
+		assert.near(puddleA.expiresAt, 600.0, 1e-9)
 		assert.equal(puddleA.persistOnCancel, true)
 		assert.equal(puddleA.tickIntervalSec, 0.50)
 		assert.equal(puddleA.dedupeGroup, "P042_PoisonTick")

@@ -73,9 +73,10 @@ local C = {
 	BOSS_SPAWN_YAW = math.pi,
 	-- Published Knockdown clips tilt the hips themselves, which would cancel the +90 deg face-down root pitch.
 	-- An upright loop keeps the skinned body flat on the floor while its limbs paddle.
-	KNOCKDOWN_BASE_CLIP = "Boss_Pen_Walk",
-	KNOCKDOWN_BASE_FALLBACKS = { "Boss_Pen_Idle", "Boss_AshWyvern_Idle" },
-	KNOCKDOWN_BASE_CLIP_SPEED = 1.6,
+	-- Prefer dedicated In-Place flail loop (TASK-260); fall back to lively In-Place CrossJump/Knockdown_Loop instead of walking.
+	KNOCKDOWN_BASE_CLIP = "Boss_Common_Knockdown_Flail_Loop",
+	KNOCKDOWN_BASE_FALLBACKS = { "Boss_Idle_CrossJump", "Boss_Common_Knockdown_Loop", "Boss_AshWyvern_Knockdown_Loop" },
+	KNOCKDOWN_BASE_CLIP_SPEED = 1.45,
 	KNOCKDOWN_LIFT_SETTLE_RATE = 1.5,
 	-- Share of the lying half height kept between each bone and the floor while face down.
 	KNOCKDOWN_BONE_CLEARANCE = {
@@ -439,6 +440,9 @@ type FloorVisual = {
 	knockdownDuration: number?,
 	knockdownSampledAt: number?,
 	knockdownLying: number?,
+	lastPlanStageCastSeq: number,
+	lastPlanStageId: number?,
+	lastMovedCastSeq: number,
 	lastMovedDistInPattern: number,
 	whiteboxBoss: boolean,
 	riggedBoss: boolean,
@@ -2641,6 +2645,9 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		bossFootBones = {},
 		bossZ = layout.bossSpawn.z,
 		bossYaw = C.BOSS_SPAWN_YAW,
+		lastPlanStageCastSeq = -1,
+		lastPlanStageId = nil,
+		lastMovedCastSeq = -1,
 		lastMovedDistInPattern = 0,
 		whiteboxBoss = false,
 		riggedBoss = false,
@@ -7064,53 +7071,8 @@ function Present.launchHazard(visual: FloorVisual, bp: any, now: number)
 		return
 	end
 	visual.hazardWorld = nextWorld
-	if spec.groupId == Present.gimmickRules.POISON_GROUP_ID then
-		local pools = {}
-		for _, hazard in visual.hazardWorld.hazards do
-			if hazard.groupId == Present.gimmickRules.POISON_GROUP_ID and hazard.isSafeArea ~= true then
-				table.insert(pools, {
-					hazardId = hazard.hazardId,
-					x = hazard.originX,
-					z = hazard.originZ,
-					radius = hazard.geometry.radius or 24,
-					spawnedAt = hazard.startTime,
-				})
-			end
-		end
-		local center = visual.layout.bossArenaCenter
-		local spawn = visual.layout.bossSpawn
-		local evict = Present.gimmickRules.selectPoisonPoolsToEvict(pools, nil, center.x, center.z, spawn.x, spawn.z)
-		local newestBlocks = false
-		local newestRadius = spec.geometry.radius or 24
-		if
-			math.sqrt((spec.originX - center.x) ^ 2 + (spec.originZ - center.z) ^ 2) <= newestRadius
-			or math.sqrt((spec.originX - spawn.x) ^ 2 + (spec.originZ - spawn.z) ^ 2) <= newestRadius
-		then
-			newestBlocks = true
-		end
-		if newestBlocks and #pools > 1 then
-			table.sort(pools, function(a, b)
-				return a.spawnedAt < b.spawnedAt
-			end)
-			if table.find(evict, pools[1].hazardId) == nil then
-				table.insert(evict, pools[1].hazardId)
-			end
-		end
-		if #evict > 0 then
-			local keep = {}
-			local evictSet: { [number]: boolean } = {}
-			for _, id in evict do
-				evictSet[id] = true
-			end
-			for _, hazard in visual.hazardWorld.hazards do
-				if evictSet[hazard.hazardId] ~= true then
-					table.insert(keep, hazard)
-				end
-			end
-			visual.hazardWorld.hazards = keep
-			Present.pruneHazards(visual, true)
-		end
-	end
+	-- P042 poison pools persist for the entire boss encounter without evicting earlier pools;
+	-- floor reset / boss death clears all hazards via resetFloor.
 	local packet = {
 		kind = "Spawn",
 		resetSeq = stage.resetSeq,
@@ -7327,12 +7289,28 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 			visual.pendingWallCrashCastId = runtime.bossCastSeq
 		end
 	end
-	-- P023 Stage 1 short charge repositions the boss to the clamped non-wall-pinned landing center.
+	-- P023 Stage 1 short charge repositions the boss to the clamped non-wall-pinned landing center
+	-- via a brief leap arc instead of a hard coordinate teleport.
 	if bp.stage.patternCode == "P023" and bp.stageId == 1 and visual.activePlan ~= nil then
 		local stage2 = visual.activePlan.stages[2]
 		if stage2 ~= nil then
-			visual.bossX = stage2.stage.originX
-			visual.bossZ = stage2.stage.originZ
+			local jumpStartX = visual.bossX
+			local jumpStartZ = visual.bossZ
+			local targetX = stage2.stage.originX
+			local targetZ = stage2.stage.originZ
+			local dx = targetX - jumpStartX
+			local dz = targetZ - jumpStartZ
+			visual.bossX = targetX
+			visual.bossZ = targetZ
+			if dx * dx + dz * dz > 1.0 then
+				visual.leapStartX = jumpStartX
+				visual.leapStartZ = jumpStartZ
+				visual.leapTargetX = targetX
+				visual.leapTargetZ = targetZ
+				visual.leapArcStartAt = now
+				visual.leapArcEndAt = now + 0.42
+				visual.leapPeakHeight = 9.0
+			end
 		end
 	end
 	if bp.spawnsHazardSpec ~= nil then
@@ -8149,6 +8127,7 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 		visual.bossX = visual.layout.bossSpawn.x
 		visual.bossZ = visual.layout.bossSpawn.z
 		visual.bossYaw = C.BOSS_SPAWN_YAW
+		visual.lastMovedCastSeq = -1
 		visual.lastMovedDistInPattern = 0
 		visual.snapRenderPending = true
 		Present.resetPhase2(visual)
@@ -9098,7 +9077,12 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			local dz = aim.Z - visual.bossZ
 			if dx * dx + dz * dz >= 0.25 * 0.25 then
 				local desiredYaw = math.atan2(-dx, -dz)
-				local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId), 0, 1)
+				local turnMult = if boss.phase == "Telegraph"
+						and boss.activePattern ~= nil
+						and boss.activePattern.patternCategory == "Charge"
+					then 2.6
+					else 1.0
+				local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * turnMult, 0, 1)
 				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
 			end
 		end
@@ -9106,7 +9090,9 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 
 	-- Approach chase locomotion toward MainTarget (per-boss approach speed 24..34 studs/s + Wolf lateral flank).
 	-- Stop distance (12) sits slightly inside APPROACH_EXIT_DIST (13) so Walk never flickers to Idle right before exit.
+	-- Pivot toward the target before stepping forward so bosses never slide backwards while turning.
 	local approachMoved = false
+	local approachSpeedRatio = 1
 	if
 		boss.phase == "Approach"
 		and runtime.session.bossEncounterActive
@@ -9125,7 +9111,6 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 					then resolveRuntimeBossMonsterId(data, fCfg, runtime.isTutorial)
 					else 101
 				local approachCfg = Present.habitRules.getApproachConfig(approachBossId)
-				local step = math.min(approachCfg.approachSpeed * dt, dist - 12)
 				local moveDirX, moveDirZ = Present.habitRules.computeApproachDirection(
 					approachBossId,
 					visual.bossX,
@@ -9133,38 +9118,53 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 					aim.X,
 					aim.Z
 				)
-				local layout = visual.layout
-				local prevX = visual.bossX
-				local prevZ = visual.bossZ
-				visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
-					visual.bossX,
-					visual.bossZ,
-					moveDirX,
-					moveDirZ,
-					step,
-					layout.bossArenaCenter.x,
-					layout.bossArenaCenter.z,
-					layout.bossArenaRadius
-				)
-				local movedX = visual.bossX - prevX
-				local movedZ = visual.bossZ - prevZ
-				local minStep = math.min(0.05, math.max(1e-4, dt))
-				if movedX * movedX + movedZ * movedZ > minStep * minStep then
-					approachMoved = true
-					local nowStep = os.clock()
-					local stepInterval = if boss.isEnraged then 0.42 else 0.52
-					if nowStep - visual.lastApproachStepAt >= stepInterval then
-						visual.lastApproachStepAt = nowStep
-						Present.sendPacket(visual, {
-							kind = "ApproachStep",
-							resetSeq = runtime.bossResetSeq,
-							castId = 0,
-							stageId = 0,
-							seq = 0,
-							originX = visual.bossX,
-							originZ = visual.bossZ,
-							floorY = readTelegraphSurfaceY(layout.originY),
-						}, nil)
+				-- Align facing toward the actual approach direction (prevents LateralFlank sideways crab-sliding).
+				local desiredMoveYaw = math.atan2(-moveDirX, -moveDirZ)
+				local yawErr = shortestAngle(visual.bossYaw, desiredMoveYaw)
+				if not boss.facingLocked and not turnLocked then
+					local turnAlpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(approachBossId) * 1.15, 0, 1)
+					visual.bossYaw += yawErr * turnAlpha
+					yawErr = shortestAngle(visual.bossYaw, desiredMoveYaw)
+				end
+				local moveScale = BossPoseRules.computeApproachMoveScale(yawErr, turnLocked)
+				local step = math.min(approachCfg.approachSpeed * moveScale * dt, dist - 12)
+				if step > 1e-4 then
+					local layout = visual.layout
+					local prevX = visual.bossX
+					local prevZ = visual.bossZ
+					visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+						visual.bossX,
+						visual.bossZ,
+						moveDirX,
+						moveDirZ,
+						step,
+						layout.bossArenaCenter.x,
+						layout.bossArenaCenter.z,
+						layout.bossArenaRadius
+					)
+					local movedX = visual.bossX - prevX
+					local movedZ = visual.bossZ - prevZ
+					local movedDist = math.sqrt(movedX * movedX + movedZ * movedZ)
+					local minStep = math.min(0.05, math.max(1e-4, dt))
+					if movedDist > minStep then
+						approachMoved = true
+						approachSpeedRatio =
+							math.clamp(movedDist / math.max(0.01, approachCfg.approachSpeed * dt), 0.35, 1.15)
+						local nowStep = os.clock()
+						local stepInterval = if boss.isEnraged then 0.42 else 0.52
+						if nowStep - visual.lastApproachStepAt >= stepInterval then
+							visual.lastApproachStepAt = nowStep
+							Present.sendPacket(visual, {
+								kind = "ApproachStep",
+								resetSeq = runtime.bossResetSeq,
+								castId = 0,
+								stageId = 0,
+								seq = 0,
+								originX = visual.bossX,
+								originZ = visual.bossZ,
+								floorY = readTelegraphSurfaceY(layout.originY),
+							}, nil)
+						end
 					end
 				end
 			end
@@ -9172,15 +9172,43 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	end
 
 	-- Directional lunge or backstep along the locked facing, clamped inside the arena.
+	-- CRITICAL: Never interpret a pattern-end/cast-change reset (movedDistInPattern -> 0) as a reverse lunge.
 	local moved = boss.movedDistInPattern
-	local delta = moved - visual.lastMovedDistInPattern
-	visual.lastMovedDistInPattern = moved
+	local delta, nextMovedCastSeq, nextMovedDist = BossPoseRules.computePatternMoveDeltaStep(
+		boss.activePattern ~= nil,
+		boss.phase,
+		runtime.bossCastSeq,
+		visual.lastMovedCastSeq,
+		moved,
+		visual.lastMovedDistInPattern
+	)
+	visual.lastMovedCastSeq = nextMovedCastSeq
+	visual.lastMovedDistInPattern = nextMovedDist
 	if delta ~= 0 and boss.phase ~= "Dead" then
 		local layout = visual.layout
 		local dashStartX = visual.bossX
 		local dashStartZ = visual.bossZ
 		local dirSign = if delta > 0 then 1 else -1
 		local stepDist = math.abs(delta)
+		local isChargePattern = boss.activePattern ~= nil and boss.activePattern.patternCategory == "Charge"
+		local moveDirX = -math.sin(visual.bossYaw) * dirSign
+		local moveDirZ = -math.cos(visual.bossYaw) * dirSign
+		-- Align Charge lunges strictly with the locked ground telegraph corridor so boss never charges off-axis.
+		if isChargePattern and visual.activePlan ~= nil and type(visual.activePlan.stages) == "table" then
+			local firstBp = visual.activePlan.stages[1]
+			if firstBp ~= nil and firstBp.stage ~= nil then
+				local sx = firstBp.stage.dirX
+				local sz = firstBp.stage.dirZ
+				local slen = math.sqrt(sx * sx + sz * sz)
+				if slen > 1e-4 then
+					local nx = sx / slen
+					local nz = sz / slen
+					visual.bossYaw = math.atan2(-nx, -nz)
+					moveDirX = nx * dirSign
+					moveDirZ = nz * dirSign
+				end
+			end
+		end
 		local isWallCrashCharge = delta > 0
 			and boss.activePattern ~= nil
 			and BossPoseRules.isWallCrashChargePattern(boss.activePattern.patternCode)
@@ -9188,8 +9216,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		visual.bossX, visual.bossZ, hitWall = BossPoseRules.computeArenaClampedLungeWithWallHit(
 			visual.bossX,
 			visual.bossZ,
-			-math.sin(visual.bossYaw) * dirSign,
-			-math.cos(visual.bossYaw) * dirSign,
+			moveDirX,
+			moveDirZ,
 			stepDist,
 			layout.bossArenaCenter.x,
 			layout.bossArenaCenter.z,
@@ -9244,9 +9272,16 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		end
 		local resolvedStageId, allEnded = BossPoseRules.resolveClipStageId(stageIds, visual.endedStageIds)
 		activeStageIndex = resolvedStageId
+		if resolvedStageId ~= nil then
+			visual.lastPlanStageCastSeq = runtime.bossCastSeq
+			visual.lastPlanStageId = resolvedStageId
+		end
 		if not allEnded and resolvedStageId ~= nil then
 			activeStageBlueprint = bpByStageId[resolvedStageId]
 		end
+	elseif visual.lastPlanStageCastSeq == runtime.bossCastSeq and visual.lastPlanStageId ~= nil then
+		-- Keep the final stageId pinned even after activePlan clears at stage End so N04 never reverts to stage 1 (ghost 3rd swipe).
+		activeStageIndex = visual.lastPlanStageId
 	end
 	if isCombatPhase then
 		local brokenNow = Present.brokenPartFlags(boss)
@@ -9288,13 +9323,16 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	local useWalkFallback = isApproachWalk or isChargeLunge
 	if useWalkFallback then
 		if boss.phase == "Approach" then
-			clipSpeed = BossPoseRules.resolveBossApproachSpeed(bossMonsterId, boss.isEnraged)
+			clipSpeed = BossPoseRules.resolveBossApproachSpeed(bossMonsterId, boss.isEnraged) * approachSpeedRatio
 		else
 			if gymFallbacks == nil then
 				gymFallbacks = { "Boss_Common_Chase_Loop", "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
 			end
 			clipSpeed = if boss.isEnraged then 1.85 else 1.60
 		end
+	elseif gymClip == "Boss_Common_Exhausted_Tired" then
+		-- Faster panting cadence so groggy breathing heaves clearly from top-down camera.
+		clipSpeed = 1.35
 	end
 	model:SetAttribute("BossPhase", boss.phase)
 	model:SetAttribute("IsEnraged", boss.isEnraged == true)
@@ -9360,7 +9398,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				BossPoseRules.resolveBossRecoveryRestClip(bossMonsterId, boss.activePattern.patternCode)
 			gymClip = restClip
 			gymFallbacks = restFallbacks
-			clipSpeed = 1
+			clipSpeed = if restClip == "Boss_Common_Exhausted_Tired" then 1.35 else 1
 			shouldRestart = false
 		elseif boss.activePattern.patternCode == "BasicAttack" then
 			clipSpeed = enrageMult
@@ -9670,6 +9708,7 @@ function Present.resetBossVisual(visual: FloorVisual)
 	visual.bossX = visual.layout.bossSpawn.x
 	visual.bossZ = visual.layout.bossSpawn.z
 	visual.bossYaw = C.BOSS_SPAWN_YAW
+	visual.lastMovedCastSeq = -1
 	visual.lastMovedDistInPattern = 0
 	visual.leapArcStartAt = nil
 	visual.leapArcEndAt = nil

@@ -453,7 +453,8 @@ function BossPoseRules.resolveSkinnedKnockdownPose(
 	end
 	local rawLying = positiveOr(lyingHalfHeight, standingFootOffset * DEFAULT_LYING_HEIGHT_RATIO)
 	local minSurface = math.min(standingFootOffset, math.max(MIN_GROUND_HALF_HEIGHT, 1.35))
-	local clampedLying = math.clamp(rawLying, minSurface, standingFootOffset)
+	local maxSurface = math.max(standingFootOffset * 2.5, minSurface)
+	local clampedLying = math.clamp(rawLying, minSurface, maxSurface)
 	local rootOffsetY = clampedLying - standingFootOffset
 	return true, 90, rollDeg, rootOffsetY
 end
@@ -583,10 +584,57 @@ function BossPoseRules.resolveBossRecoveryRestClip(monsterId: number?, patternCo
 	return BossPoseRules.resolveBossIdleClip(monsterId)
 end
 
--- Resolves approach walk clip: all bosses use the crisp 0.88s Boss_Common_Chase_Loop (heavy bosses differentiate
--- via stomp cadence in resolveBossApproachSpeed so they never look frozen during short approaches).
+-- Resolves approach walk clip: prefers the dedicated Mixamo walk.fbx loop (Boss_Common_Walk_Loop)
+-- with safe fallback to Boss_Common_Chase_Loop until published.
 function BossPoseRules.resolveBossApproachClip(_monsterId: number?): (string, { string })
-	return "Boss_Common_Chase_Loop", { "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+	return "Boss_Common_Walk_Loop", { "Boss_Common_Chase_Loop", "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+end
+
+-- Returns an Approach movement speed multiplier in [0, 1] based on how closely the boss is facing the move target.
+-- Prevents backwards moonwalk sliding while the boss is still turning (or turn-locked after recovery):
+--   * turnLocked == true or |yawErrorRad| >= 75 deg -> 0 (pivot in place before walking)
+--   * 35 deg < |yawErrorRad| < 75 deg -> smooth ramp 0..1
+--   * |yawErrorRad| <= 35 deg -> 1 (full walk speed)
+local APPROACH_FULL_WALK_RAD = math.rad(35)
+local APPROACH_PIVOT_ONLY_RAD = math.rad(75)
+
+function BossPoseRules.computeApproachMoveScale(yawErrorRad: number, turnLocked: boolean?): number
+	if turnLocked == true then
+		return 0
+	end
+	if not isFinite(yawErrorRad) then
+		return 1
+	end
+	local absErr = math.abs(yawErrorRad)
+	if absErr <= APPROACH_FULL_WALK_RAD then
+		return 1
+	end
+	if absErr >= APPROACH_PIVOT_ONLY_RAD then
+		return 0
+	end
+	return 1 - (absErr - APPROACH_FULL_WALK_RAD) / (APPROACH_PIVOT_ONLY_RAD - APPROACH_FULL_WALK_RAD)
+end
+
+-- Computes the per-tick lunge/backstep delta along a pattern while guaranteeing that
+-- pattern-end resets (movedDistInPattern -> 0) or cast transitions NEVER emit a reverse slide.
+-- Returns (delta, nextLastCastSeq, nextLastMovedDist).
+function BossPoseRules.computePatternMoveDeltaStep(
+	hasActivePattern: boolean,
+	phase: string,
+	currentCastSeq: number,
+	lastCastSeq: number,
+	movedDist: number,
+	lastMovedDist: number
+): (number, number, number)
+	local safeMoved = if isFinite(movedDist) then movedDist else 0
+	local safeLast = if isFinite(lastMovedDist) then lastMovedDist else 0
+	if not hasActivePattern or phase == "Idle" or phase == "Approach" or phase == "Dead" then
+		return 0, currentCastSeq, 0
+	end
+	if currentCastSeq ~= lastCastSeq then
+		return safeMoved, currentCastSeq, safeMoved
+	end
+	return safeMoved - safeLast, currentCastSeq, safeMoved
 end
 
 function BossPoseRules.resolveBossApproachSpeed(monsterId: number?, isEnraged: boolean?): number
@@ -663,11 +711,12 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 		local variant = input.resolvedVariant
 		local mid = input.monsterId
 
-		-- B2F Fox signature routing (v3.2 3-stage charge + exhaustion + burst cast).
+		-- B2F Fox signature routing (v3.2 3-stage sprint charge + exhaustion + per-burst overhead slam).
 		if mid == 102 then
 			if code == "P002" then
 				if phase == "Telegraph" then
-					return "Boss_Common_Charge_Windup_Loop", { "Boss_102_P002_Charge", "Boss_Common_Chase_Loop" }
+					return "Boss_Common_Charge_Windup_Loop",
+						{ "Boss_Common_Charge_Sprint_Loop", "Boss_Common_Chase_Loop" }
 				elseif phase == "Recovery" then
 					if input.isExhausted == true then
 						return "Boss_Common_Exhausted_Tired", { "Boss_Common_Brake", "Boss_AshWyvern_Idle" }
@@ -676,35 +725,50 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 					end
 					return "Boss_Common_Brake", { "Boss_Common_Exhausted_Tired", "Boss_AshWyvern_Idle" }
 				end
-				return "Boss_102_P002_Charge", { "Boss_Common_Chase_Loop" }
+				return "Boss_Common_Charge_Sprint_Loop",
+					{ "Boss_Common_Charge_Tackle", "Boss_Common_Chase_Loop", "Boss_102_P002_Charge" }
 			elseif code == "P015" then
-				if phase == "Telegraph" then
-					return "Boss_Common_Cast_Charge_Loop",
-						{ "Boss_102_P015_BurstCast", "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
-				elseif phase == "Recovery" then
+				if phase == "Recovery" then
 					return "Boss_Common_Brake", { "Boss_AshWyvern_Idle" }
 				end
-				return "Boss_102_P015_BurstCast", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
+				-- shouldRestartClipPerStage("P015") replays this slam once per ground burst.
+				return "Boss_Common_Slam_Overhead_L",
+					{ "Boss_Common_HeavySlam", "Boss_102_P015_BurstCast", "Boss_AshWyvern_AshRoarSlam_01" }
 			end
 		end
 
 		-- v3.2 3-Stage Signature Casting State Machine (Windup/Cast_Loop -> Fire/Breath -> Exhausted_Tired)
+		-- Structure-summon / area-gimmick patterns use mixamo_boss_selfmagic (hands raised to sky).
 		if code == "P046" then
 			if phase == "Recovery" then
 				return "Boss_Common_Exhausted_Tired", { "Boss_Common_Brake", "Boss_AshWyvern_Idle" }
 			end
 			return "Boss_Common_Reflect_Guard_Loop",
 				{ "Boss_Gym_Intro_Flex", "Boss_Common_SkillCast", "Boss_AshWyvern_AshRoarSlam_01" }
-		elseif code == "P056" or code == "P014" or code == "P034" or code == "P025" then
+		elseif code == "P056" or code == "P025" or code == "P034" then
 			if phase == "Telegraph" then
-				return "Boss_Common_Cast_Charge_Loop", { "Boss_Common_SkillCast", "Boss_AshWyvern_AshRoarSlam_01" }
+				return "Boss_Common_Summon_GroundSlam",
+					{ "Boss_Common_Reflect_Guard_Loop", "Boss_Common_Cast_Charge_Loop", "Boss_Common_SkillCast" }
 			elseif phase == "Active" then
-				if code == "P014" then
-					return "Boss_Common_Breath_Fire_Loop", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
-				end
 				return "Boss_Common_Cast_Release_Roar", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
 			end
 			return "Boss_Common_Exhausted_Tired", { "Boss_Common_Brake", "Boss_AshWyvern_Idle" }
+		elseif code == "P014" then
+			if phase == "Telegraph" then
+				return "Boss_Common_Cast_Charge_Loop", { "Boss_Common_SkillCast", "Boss_AshWyvern_AshRoarSlam_01" }
+			elseif phase == "Active" then
+				return "Boss_Common_Breath_Fire_Loop", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
+			end
+			return "Boss_Common_Exhausted_Tired", { "Boss_Common_Brake", "Boss_AshWyvern_Idle" }
+		elseif code == "P042" or code == "P022" or code == "P028" or code == "P058" then
+			if phase == "Telegraph" then
+				return "Boss_Common_Reflect_Guard_Loop",
+					{ "Boss_Common_Summon_GroundSlam", "Boss_Common_Cast_Charge_Loop", "Boss_Common_SkillCast" }
+			elseif phase == "Active" then
+				return "Boss_Common_Summon_GroundSlam",
+					{ "Boss_Common_Throw_Dumbbell", "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
+			end
+			return "Boss_Common_Brake", { "Boss_AshWyvern_Idle" }
 		elseif code == "P023" or code == "P035" then
 			if phase == "Telegraph" then
 				return "Boss_Common_Cast_Charge_Loop", { "Boss_Common_SkillCast", "Boss_AshWyvern_AshRoarSlam_01" }
@@ -714,7 +778,7 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 			return "Boss_Common_Exhausted_Tired", { "Boss_Common_Brake", "Boss_AshWyvern_Idle" }
 		elseif code == "P054" then
 			return "Boss_Common_Summon_GroundSlam", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
-		elseif code == "P058" or code == "P032" or code == "P031" then
+		elseif code == "P032" or code == "P031" then
 			return "Boss_Common_Throw_Dumbbell", { "Boss_Common_Swipe_Right", "Boss_AshWyvern_TailSweep_01" }
 		elseif code == "P010" or code == "P047" then
 			return "Boss_Common_StompWave", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
@@ -727,7 +791,7 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 			return "Boss_Common_LeapSlam", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
 		elseif code == "P002_Magma" or code == "P044" or code == "P044_Hyper" then
 			if phase == "Telegraph" then
-				return "Boss_Common_Charge_Windup_Loop", { "Boss_102_P002_Charge", "Boss_Common_Chase_Loop" }
+				return "Boss_Common_Charge_Windup_Loop", { "Boss_Common_Charge_Sprint_Loop", "Boss_Common_Chase_Loop" }
 			elseif phase == "Recovery" then
 				if code == "P044_Hyper" or input.isExhausted == true then
 					return "Boss_Common_Exhausted_Tired", { "Boss_Common_Brake", "Boss_AshWyvern_Idle" }
@@ -736,7 +800,8 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 				end
 				return "Boss_Common_Brake", { "Boss_Common_Exhausted_Tired", "Boss_AshWyvern_Idle" }
 			end
-			return "Boss_102_P002_Charge", { "Boss_Common_Chase_Loop", "Boss_Common_HeavySlam" }
+			return "Boss_Common_Charge_Sprint_Loop",
+				{ "Boss_Common_Charge_Tackle", "Boss_Common_Chase_Loop", "Boss_102_P002_Charge" }
 		end
 
 		-- v3.2 Neutral Pool N01..N10 with Mixamo clips + published fallbacks.
@@ -772,7 +837,7 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 			return "Boss_Common_TailSpinSweep", { "Boss_Common_SkillCast", "Boss_AshWyvern_TailSweep_01" }
 		elseif code == "N06" then
 			if phase == "Telegraph" then
-				return "Boss_Common_Charge_Windup_Loop", { "Boss_102_P002_Charge", "Boss_Common_Chase_Loop" }
+				return "Boss_Common_Charge_Windup_Loop", { "Boss_Common_Charge_Sprint_Loop", "Boss_Common_Chase_Loop" }
 			elseif phase == "Recovery" then
 				if input.isExhausted == true then
 					return "Boss_Common_Exhausted_Tired", { "Boss_Common_Brake", "Boss_AshWyvern_Idle" }
@@ -782,9 +847,11 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 				return "Boss_Common_Brake", { "Boss_Common_Exhausted_Tired", "Boss_AshWyvern_Idle" }
 			end
 			if mid == 115 then
-				return "Boss_Common_DropKick", { "Boss_102_P002_Charge", "Boss_Common_Chase_Loop" }
+				return "Boss_Common_DropKick",
+					{ "Boss_Common_Charge_Tackle", "Boss_Common_Charge_Sprint_Loop", "Boss_Common_Chase_Loop" }
 			end
-			return "Boss_102_P002_Charge", { "Boss_Common_Chase_Loop", "Boss_Common_HeavySlam" }
+			return "Boss_Common_Charge_Sprint_Loop",
+				{ "Boss_Common_Charge_Tackle", "Boss_Common_Chase_Loop", "Boss_Common_Walk_Loop" }
 		elseif code == "N07" then
 			return "Boss_Common_LeapSlam", { "Boss_Common_HeavySlam", "Boss_AshWyvern_AshRoarSlam_01" }
 		elseif code == "N08" then
@@ -1282,8 +1349,8 @@ function BossPoseRules.rotateTelegraphFillDir(
 	return bx * c - bz * s, bx * s + bz * c
 end
 
-BossPoseRules.BOSS_DASH_LERP_SEC = 0.28
-BossPoseRules.BOSS_DASH_ATTR_SEC = 0.30
+BossPoseRules.BOSS_DASH_LERP_SEC = 0.45
+BossPoseRules.BOSS_DASH_ATTR_SEC = 0.50
 
 function BossPoseRules.computeBossDashEaseOutQuad(now: number, startAt: number, durationSec: number?): number
 	local duration = if isFinite(durationSec) and (durationSec :: number) > 0
