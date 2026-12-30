@@ -249,6 +249,29 @@ return function(t: any)
 		assert.equal(LobbyLayoutRules.shouldGripWeapon(true, true, true, true), false)
 	end)
 
+	t.test("places the owner avatar at the front quarter of the gym and 150% of the previous height", function()
+		local rows = CsvParser.parseRows(fs.readFile("src/ReplicatedStorage/Shared/Table/ConstDataSheet.txt") :: string)
+		local height: number? = nil
+		local depth = 130
+		for _, row in rows do
+			if row.Key == "LobbyOwnerAvatarHeightY" then
+				height = tonumber(row.Value)
+			elseif row.Key == "LobbyPlotDepth" then
+				depth = tonumber(row.Value) or depth
+			end
+		end
+		assert.equal(height, 37.125)
+		assert.equal(depth, 130)
+		local anchor = LobbyLayoutRules.computeOwnerAvatarAnchor(depth, height)
+		assert.equal(anchor.x, 0)
+		assert.equal(anchor.y, 37.125)
+		assert.near(anchor.z, -32.5)
+		assert.near(anchor.z + depth / 2, depth / 4)
+		assert.equal(LobbyLayoutRules.resolveOwnerAvatarHeightY(nil), 37.125)
+		assert.equal(LobbyLayoutRules.resolveOwnerAvatarHeightY(0 / 0), 37.125)
+		assert.equal(LobbyLayoutRules.computeOwnerAvatarAnchor(0 / 0, 24.75).z, 0)
+	end)
+
 	t.test("ConstDataSheet centers the dummy at local X +16 and the lobby spawn at local X +2", function()
 		local rows = CsvParser.parseRows(fs.readFile("src/ReplicatedStorage/Shared/Table/ConstDataSheet.txt") :: string)
 		local lateral: number? = nil

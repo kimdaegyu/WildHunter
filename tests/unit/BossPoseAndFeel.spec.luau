@@ -894,4 +894,155 @@ return function(t: any)
 		assert.equal(CombatFeelRules.shouldSuppressSwingAudio(false, "Dummy"), true)
 		assert.equal(CombatFeelRules.shouldSuppressSwingAudio(false, "Boss"), false)
 	end)
+
+	t.test(
+		"v3.2 3-stage casting state machine & 16-boss Idle/Approach/N01-N10 clip routing with published fallbacks",
+		function()
+			-- P046: Reflect_Guard_Loop during Telegraph/Active -> Exhausted_Tired during 2s Recovery.
+			local rTel, rTelFb = BossPoseRules.resolveBossCombatClip({
+				monsterId = 108,
+				phase = "Telegraph",
+				patternCode = "P046",
+				defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+			})
+			assert.equal(rTel, "Boss_Common_Reflect_Guard_Loop")
+			assert.truthy(rTelFb ~= nil and #(rTelFb :: any) > 0)
+			local rRec, rRecFb = BossPoseRules.resolveBossCombatClip({
+				monsterId = 108,
+				phase = "Recovery",
+				patternCode = "P046",
+				defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+			})
+			assert.equal(rRec, "Boss_Common_Exhausted_Tired")
+			assert.truthy(rRecFb ~= nil and #(rRecFb :: any) > 0)
+
+			-- P056 / P014 / P023: Cast_Charge_Loop -> Release_Roar or Breath_Fire_Loop -> Exhausted_Tired.
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 106,
+					phase = "Telegraph",
+					patternCode = "P056",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				}),
+				"Boss_Common_Cast_Charge_Loop"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 106,
+					phase = "Active",
+					patternCode = "P056",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				}),
+				"Boss_Common_Cast_Release_Roar"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 112,
+					phase = "Active",
+					patternCode = "P014",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				}),
+				"Boss_Common_Breath_Fire_Loop"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 112,
+					phase = "Recovery",
+					patternCode = "P014",
+					defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
+				}),
+				"Boss_Common_Exhausted_Tired"
+			)
+
+			-- N05 intact -> TailSpinSweep; tail broken -> short Swipe_Right hip shove.
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 103,
+					phase = "Active",
+					patternCode = "N05",
+					tailBroken = false,
+					defaultClip = "Boss_AshWyvern_TailSweep_01",
+				}),
+				"Boss_Common_TailSpinSweep"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 103,
+					phase = "Active",
+					patternCode = "N05",
+					tailBroken = true,
+					defaultClip = "Boss_AshWyvern_TailSweep_01",
+				}),
+				"Boss_Common_Swipe_Right"
+			)
+
+			-- N08: Backstep during <0.55s Telegraph -> FlyingKick on Active pounce.
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 102,
+					phase = "Telegraph",
+					patternCode = "N08",
+					phaseElapsed = 0.25,
+					defaultClip = "Boss_AshWyvern_LungingBite_01",
+				}),
+				"Boss_Common_Backstep"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 102,
+					phase = "Active",
+					patternCode = "N08",
+					phaseElapsed = 1.25,
+					defaultClip = "Boss_AshWyvern_LungingBite_01",
+				}),
+				"Boss_Common_FlyingKick_L"
+			)
+
+			-- N06 & P002_Magma: Windup_Loop -> Charge/DropKick -> Stumble (tail broken) or Brake.
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 115,
+					phase = "Active",
+					patternCode = "N06",
+					defaultClip = "Boss_AshWyvern_LungingBite_01",
+				}),
+				"Boss_Common_DropKick"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 110,
+					phase = "Recovery",
+					patternCode = "P002_Magma",
+					tailBroken = true,
+					defaultClip = "Boss_AshWyvern_LungingBite_01",
+				}),
+				"Boss_102_P002_TailBrokenStumble"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 115,
+					phase = "Recovery",
+					patternCode = "P044_Hyper",
+					defaultClip = "Boss_AshWyvern_LungingBite_01",
+				}),
+				"Boss_Common_Exhausted_Tired"
+			)
+
+			-- 16-boss dynamic Idle & unified crisp Chase Approach with non-empty fallbacks.
+			local idle101, fb101 = BossPoseRules.resolveBossIdleClip(101)
+			assert.equal(idle101, "Boss_Idle_CrossJump")
+			assert.truthy(#fb101 > 0)
+			assert.equal(BossPoseRules.resolveBossIdleClip(106), "Boss_AshWyvern_Idle")
+			assert.equal(BossPoseRules.resolveBossIdleClip(108), "Boss_AshWyvern_Idle")
+			assert.equal(BossPoseRules.resolveBossIdleClip(115), "Boss_Idle_SwingDance")
+
+			local heavyWalk, heavyFb = BossPoseRules.resolveBossApproachClip(106)
+			assert.equal(heavyWalk, "Boss_Common_Chase_Loop")
+			assert.equal(heavyFb[1], "Boss_AshWyvern_Walk")
+			assert.equal(BossPoseRules.resolveBossApproachClip(102), "Boss_Common_Chase_Loop")
+			assert.truthy(
+				BossPoseRules.resolveBossApproachSpeed(106, false) < BossPoseRules.resolveBossApproachSpeed(102, false)
+			)
+		end
+	)
 end

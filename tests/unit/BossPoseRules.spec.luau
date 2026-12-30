@@ -170,15 +170,44 @@ return function(t: any)
 	t.test(
 		"resolveBossCombatClip routes Fox 102 overrides, common swipes/leap/brake, and CC enter/loop/exit",
 		function()
-			-- B2F Fox (102) signature overrides
-			local foxCharge = BossPoseRules.resolveBossCombatClip({
+			-- B2F Fox (102) 3-stage signature routing (Windup -> Charge -> Brake/Stumble -> Exhausted_Tired)
+			local foxWindup = BossPoseRules.resolveBossCombatClip({
 				monsterId = 102,
 				phase = "Telegraph",
 				patternCode = "P002",
 				resolvedVariant = "P002",
 				defaultClip = "Boss_AshWyvern_LungingBite_01",
 			})
+			assert.equal(foxWindup, "Boss_Common_Charge_Windup_Loop")
+
+			local foxCharge = BossPoseRules.resolveBossCombatClip({
+				monsterId = 102,
+				phase = "Active",
+				patternCode = "P002",
+				resolvedVariant = "P002",
+				defaultClip = "Boss_AshWyvern_LungingBite_01",
+			})
 			assert.equal(foxCharge, "Boss_102_P002_Charge")
+
+			local foxBrake = BossPoseRules.resolveBossCombatClip({
+				monsterId = 102,
+				phase = "Recovery",
+				patternCode = "P002",
+				resolvedVariant = "P002",
+				isExhausted = false,
+				defaultClip = "Boss_AshWyvern_LungingBite_01",
+			})
+			assert.equal(foxBrake, "Boss_Common_Brake")
+
+			local foxExhausted = BossPoseRules.resolveBossCombatClip({
+				monsterId = 102,
+				phase = "Recovery",
+				patternCode = "P002",
+				resolvedVariant = "P002",
+				isExhausted = true,
+				defaultClip = "Boss_AshWyvern_LungingBite_01",
+			})
+			assert.equal(foxExhausted, "Boss_Common_Exhausted_Tired")
 
 			local foxStumble = BossPoseRules.resolveBossCombatClip({
 				monsterId = 102,
@@ -186,6 +215,7 @@ return function(t: any)
 				patternCode = "P002",
 				resolvedVariant = "P002_TailBrokenStumble",
 				tailBroken = true,
+				isExhausted = false,
 				defaultClip = "Boss_AshWyvern_LungingBite_01",
 			})
 			assert.equal(foxStumble, "Boss_102_P002_TailBrokenStumble")
@@ -197,6 +227,147 @@ return function(t: any)
 				defaultClip = "Boss_AshWyvern_AshRoarSlam_01",
 			})
 			assert.equal(foxBurst, "Boss_102_P015_BurstCast")
+
+			-- N04 alternates Left (stage 1) -> Right (stage 2)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 103,
+					phase = "Active",
+					patternCode = "N04",
+					stageIndex = 1,
+					defaultClip = "Boss_AshWyvern_ClawSwipe_01",
+				}),
+				"Boss_Common_Swipe_Left"
+			)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 103,
+					phase = "Active",
+					patternCode = "N04",
+					stageIndex = 2,
+					defaultClip = "Boss_AshWyvern_ClawSwipe_01",
+				}),
+				"Boss_Common_Swipe_Right"
+			)
+
+			-- Option C attack playback speed curve: aligns clip HitStart to targetHitStart, snaps during strike, natural follow-through
+			local windupSpd = BossPoseRules.computeBossAttackPlaybackSpeed({
+				clipLengthSec = 2.667,
+				clipHitStartSec = 1.333,
+				clipHitEndSec = 1.433,
+				targetHitStartSec = 0.90,
+				targetHitEndSec = 1.15,
+				elapsedInClipSec = 0.20,
+				enrageSpeedMult = 1.0,
+			})
+			assert.near(windupSpd, 1.333 / 0.90, 1e-6)
+			local snapSpd = BossPoseRules.computeBossAttackPlaybackSpeed({
+				clipLengthSec = 2.667,
+				clipHitStartSec = 1.333,
+				clipHitEndSec = 1.433,
+				targetHitStartSec = 0.90,
+				targetHitEndSec = 1.15,
+				elapsedInClipSec = 0.95,
+				enrageSpeedMult = 1.0,
+			})
+			assert.truthy(snapSpd > windupSpd)
+			local followSpd = BossPoseRules.computeBossAttackPlaybackSpeed({
+				clipLengthSec = 2.667,
+				clipHitStartSec = 1.333,
+				clipHitEndSec = 1.433,
+				targetHitStartSec = 0.90,
+				targetHitEndSec = 1.15,
+				elapsedInClipSec = 1.30,
+				enrageSpeedMult = 1.0,
+			})
+			assert.near(followSpd, 1.05, 1e-6)
+			-- Recovery rest clip: heavy moves use Exhausted_Tired; Warrior bosses use AshWyvern_Idle on light recovery
+			assert.equal(BossPoseRules.resolveBossRecoveryRestClip(102, "N06"), "Boss_Common_Exhausted_Tired")
+			assert.equal(BossPoseRules.resolveBossRecoveryRestClip(102, "N08"), "Boss_Common_Exhausted_Tired")
+			assert.equal(BossPoseRules.resolveBossRecoveryRestClip(102, "N01"), "Boss_AshWyvern_Idle")
+			assert.equal(BossPoseRules.resolveBossRecoveryRestClip(101, "N01"), "Boss_Idle_CrossJump")
+
+			-- Multi-stage repeated actions restart per stage; single-clip multi-hit combos keep one steady speed
+			assert.equal(BossPoseRules.shouldRestartClipPerStage("P047"), true)
+			assert.equal(BossPoseRules.shouldRestartClipPerStage("P015"), true)
+			assert.equal(BossPoseRules.shouldRestartClipPerStage("P044_Hyper"), true)
+			assert.equal(BossPoseRules.shouldRestartClipPerStage("N04"), true)
+			assert.equal(BossPoseRules.shouldRestartClipPerStage("N02"), false)
+			assert.near(BossPoseRules.computeMultiHitComboSpeed(1.60, 1.76, 1.0), 1.60 / 1.76, 1e-6)
+			assert.equal(BossPoseRules.computeMultiHitComboSpeed(nil, 1.76, 1.0), 1.0)
+
+			-- Pinning resolveClipStageId to the final stage prevents N04 from reverting to Swipe_Left (ghost 3rd swipe)
+			local s1, done1 = BossPoseRules.resolveClipStageId({ 1, 2 }, {})
+			assert.equal(s1, 1)
+			assert.equal(done1, false)
+			local s2, done2 = BossPoseRules.resolveClipStageId({ 1, 2 }, { [1] = true })
+			assert.equal(s2, 2)
+			assert.equal(done2, false)
+			local sAfter, doneAfter = BossPoseRules.resolveClipStageId({ 1, 2 }, { [1] = true, [2] = true })
+			assert.equal(sAfter, 2)
+			assert.equal(doneAfter, true)
+			assert.equal(
+				BossPoseRules.resolveBossCombatClip({
+					monsterId = 105,
+					phase = "Recovery",
+					patternCode = "N04",
+					stageIndex = sAfter,
+					defaultClip = "Boss_AshWyvern_ClawSwipe_01",
+				}),
+				"Boss_Common_Swipe_Right"
+			)
+
+			-- Dynamic idle & crisp chase walk across all 16 bosses (heavy bosses differentiate via stomp cadence)
+			for mid = 100, 115 do
+				local idleClip = BossPoseRules.resolveBossIdleClip(mid)
+				assert.truthy(idleClip ~= "Boss_Idle_Warrior" and idleClip ~= "Boss_Idle_Orc")
+				assert.equal(BossPoseRules.resolveBossApproachClip(mid), "Boss_Common_Chase_Loop")
+			end
+			assert.near(BossPoseRules.resolveBossApproachSpeed(105, false), 0.80, 1e-6)
+			assert.near(BossPoseRules.resolveBossApproachSpeed(105, true), 0.98, 1e-6)
+			assert.near(BossPoseRules.resolveBossApproachSpeed(102, false), 0.95, 1e-6)
+			assert.near(BossPoseRules.resolveBossApproachSpeed(102, true), 1.15, 1e-6)
+
+			-- Hybrid charge punish: all charge patterns route to Exhausted_Tired during exhausted recovery
+			for _, chargeCode in { "N06", "P002", "P002_Magma", "P044", "P044_Hyper" } do
+				assert.truthy(BossPoseRules.isWallCrashChargePattern(chargeCode))
+				assert.equal(
+					BossPoseRules.resolveBossCombatClip({
+						monsterId = if chargeCode == "P002" then 102 else 110,
+						phase = "Recovery",
+						patternCode = chargeCode,
+						isExhausted = true,
+						defaultClip = "Boss_AshWyvern_LungingBite_01",
+					}),
+					"Boss_Common_Exhausted_Tired"
+				)
+			end
+			assert.falsy(BossPoseRules.isWallCrashChargePattern("N01"))
+
+			-- Wall-crash detection: head-on impact triggers true, open floor or short/tangential slide returns false
+			local _, _, openHit = BossPoseRules.computeArenaClampedLungeWithWallHit(0, 0, 0, 1, 32, 0, 0, 75, 6)
+			assert.falsy(openHit)
+			local wallX, wallZ, wallHit =
+				BossPoseRules.computeArenaClampedLungeWithWallHit(0, 50, 0, 1, 32, 0, 0, 75, 6)
+			assert.truthy(wallHit)
+			assert.near(wallX, 0, 1e-6)
+			assert.near(wallZ, 69, 1e-6)
+			local _, _, shortHit = BossPoseRules.computeArenaClampedLungeWithWallHit(0, 68, 0, 1, 2, 0, 0, 75, 6)
+			assert.falsy(shortHit)
+			local _, _, incrementalHit =
+				BossPoseRules.computeArenaClampedLungeWithWallHit(0, 68, 0, 1, 1.8, 0, 0, 75, 6, 20)
+			assert.truthy(incrementalHit)
+			local _, _, tangentHit = BossPoseRules.computeArenaClampedLungeWithWallHit(68.9, 0, 0, 1, 12, 0, 0, 75, 6)
+			assert.falsy(tangentHit)
+
+			-- Guards bad/nil inputs cleanly
+			assert.equal(
+				BossPoseRules.computeBossAttackPlaybackSpeed({
+					clipLengthSec = 0,
+					elapsedInClipSec = 0 / 0,
+				}),
+				1
+			)
 
 			-- Alternating P065 Left/Right, LeapSlam, Chase/Brake
 			assert.equal(

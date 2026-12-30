@@ -6,6 +6,7 @@ local LobbyLayoutRules = {}
 
 LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y = 12.5
 LobbyLayoutRules.DEFAULT_DUMMY_FRONT_YAW_DEG = 0
+LobbyLayoutRules.DEFAULT_OWNER_AVATAR_HEIGHT_Y = 37.125
 
 export type Vec3 = { x: number, y: number, z: number }
 export type Vec2 = { x: number, z: number }
@@ -301,6 +302,23 @@ function LobbyLayoutRules.resolveDummySignHeightY(value: number?): number
 		return LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y
 	end
 	return value
+end
+
+function LobbyLayoutRules.resolveOwnerAvatarHeightY(value: number?): number
+	if type(value) ~= "number" or value ~= value or value <= 0 or value >= math.huge or value <= -math.huge then
+		return LobbyLayoutRules.DEFAULT_OWNER_AVATAR_HEIGHT_Y
+	end
+	return value
+end
+
+-- Local -Z is the gym gate. Place the owner portrait 1/4 of the way from the front toward the back.
+function LobbyLayoutRules.computeOwnerAvatarAnchor(depth: number, heightY: number?): Vec3
+	local safeDepth = math.max(finite(depth, 0), 0)
+	return {
+		x = 0,
+		y = LobbyLayoutRules.resolveOwnerAvatarHeightY(heightY),
+		z = -safeDepth / 4,
+	}
 end
 
 function LobbyLayoutRules.inferDummyFrontYawDeg(

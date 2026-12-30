@@ -527,4 +527,316 @@ function TelegraphVisualRules.computeGroundChevronLocalBasis(): GroundChevronLoc
 	}
 end
 
+export type TelegraphVisualMode =
+	"LimbFlashOnly"
+	| "ChargeFissure"
+	| "LandingShadow"
+	| "WaveWall3D"
+	| "FissurePillar"
+	| "BreathStream3D"
+	| "ResidualPool3D"
+	| "DonutFissureBurst"
+	| "FrostWall3D"
+	| "SafeObject3D"
+local modes: { [string]: TelegraphVisualMode } = {
+	N01 = "LimbFlashOnly",
+	N02 = "LimbFlashOnly",
+	N03 = "LimbFlashOnly",
+	N04 = "LimbFlashOnly",
+	N05 = "LimbFlashOnly",
+	N08 = "LimbFlashOnly",
+	BasicAttack = "LimbFlashOnly",
+	P065 = "LimbFlashOnly",
+	N06 = "ChargeFissure",
+	P002 = "ChargeFissure",
+	P044 = "ChargeFissure",
+	P044_Hyper = "ChargeFissure",
+	P002_Magma = "ChargeFissure",
+	N07 = "LandingShadow",
+	P006 = "LandingShadow",
+	P066_LeapSlam = "LandingShadow",
+	P032 = "ChargeFissure",
+	P062 = "LandingShadow",
+	N09 = "WaveWall3D",
+	P010 = "WaveWall3D",
+	P047 = "WaveWall3D",
+	P015 = "FissurePillar",
+	N10 = "BreathStream3D",
+	P023 = "BreathStream3D",
+	P035 = "BreathStream3D",
+	P038 = "BreathStream3D",
+	P042 = "ResidualPool3D",
+	P059 = "DonutFissureBurst",
+	P025 = "FrostWall3D",
+	P056 = "SafeObject3D",
+	P014 = "SafeObject3D",
+	P058 = "SafeObject3D",
+	P054 = "SafeObject3D",
+	P034 = "SafeObject3D",
+	P022 = "SafeObject3D",
+	P028 = "SafeObject3D",
+	P031 = "SafeObject3D",
+	P051 = "SafeObject3D",
+	P061 = "SafeObject3D",
+}
+function TelegraphVisualRules.resolveTelegraphVisualMode(patternCode: string, shape: string?): TelegraphVisualMode
+	if (patternCode == "P006" or patternCode == "P035") and (shape == "ExpandingJumpRing" or shape == "Wave") then
+		return "WaveWall3D"
+	end
+	if patternCode == "P002_Magma" and (shape == "Circle" or shape == "Pool") then
+		return "ResidualPool3D"
+	end
+	if patternCode == "P014" and (shape == "Cone" or shape == "Line" or shape == "Breath") then
+		return "BreathStream3D"
+	end
+	return modes[patternCode] or "LimbFlashOnly"
+end
+
+TelegraphVisualRules.OVERLAY = table.freeze({ gap = 12, width = 266, height = 42, edgeBottom = 0.65 })
+function TelegraphVisualRules.resolveStrikeLimbName(patternCode: string, stageId: number): string
+	if patternCode == "N05" or patternCode == "N08" then
+		return "LeftFoot"
+	end
+	if patternCode == "N04" then
+		return if stageId == 2 then "RightHand" else "LeftHand"
+	end
+	return if stageId % 2 == 0 then "LeftHand" else "RightHand"
+end
+
+local fullBudget = table.freeze({ rate = 1, echoes = 5 })
+local reducedBudget = table.freeze({ rate = 0.5, echoes = 2 })
+function TelegraphVisualRules.vfxBudget(reduced: boolean)
+	return if reduced then reducedBudget else fullBudget
+end
+function TelegraphVisualRules.burstCount(count: number, reduced: boolean): number
+	return math.max(0, math.ceil(count * TelegraphVisualRules.vfxBudget(reduced).rate))
+end
+
+function TelegraphVisualRules.hasFlashCue(code: string, stage: number): boolean
+	return code == "N03" or code == "N08" or (code == "N02" and stage == 3)
+end
+
+function TelegraphVisualRules.isEffectVisible(effect: string, reducedVfx: boolean): boolean
+	return effect ~= "Decoration" or not reducedVfx
+end
+
+export type BossThemePalette = { primary: ColorRgb, accent: ColorRgb, particle: ColorRgb, motif: string }
+local function theme(motif: string, primary: ColorRgb, accent: ColorRgb, particle: ColorRgb): BossThemePalette
+	return table.freeze({
+		motif = motif,
+		primary = table.freeze(primary),
+		accent = table.freeze(accent),
+		particle = table.freeze(particle),
+	})
+end
+local themes: { [number]: BossThemePalette } = {
+	[100] = theme("SunFeather", rgb(255, 189, 30), rgb(255, 251, 180), rgb(255, 224, 74)),
+	[101] = theme("ForestLeaf", rgb(75, 169, 67), rgb(204, 255, 125), rgb(155, 113, 65)),
+	[102] = theme("EmberWind", rgb(255, 110, 22), rgb(255, 225, 140), rgb(255, 159, 48)),
+	[103] = theme("MoonClaw", rgb(173, 195, 232), rgb(251, 254, 255), rgb(192, 226, 255)),
+	[104] = theme("MudRock", rgb(127, 78, 49), rgb(226, 185, 122), rgb(150, 108, 73)),
+	[105] = theme("ToxicBubble", rgb(142, 239, 26), rgb(225, 255, 92), rgb(91, 218, 60)),
+	[106] = theme("MossBoulder", rgb(69, 115, 83), rgb(170, 244, 87), rgb(130, 155, 104)),
+	[107] = theme("BrassSand", rgb(175, 43, 38), rgb(255, 204, 86), rgb(224, 139, 66)),
+	[108] = theme("TigerLightning", rgb(255, 197, 35), rgb(255, 255, 255), rgb(255, 235, 125)),
+	[109] = theme("SolarFlame", rgb(255, 151, 11), rgb(255, 246, 158), rgb(255, 205, 48)),
+	[110] = theme("Magma", rgb(217, 64, 9), rgb(255, 200, 31), rgb(255, 121, 23)),
+	[111] = theme("ChainFire", rgb(247, 84, 17), rgb(255, 228, 105), rgb(254, 151, 34)),
+	[112] = theme("Dragonfire", rgb(197, 19, 48), rgb(255, 209, 58), rgb(255, 87, 53)),
+	[113] = theme("FrostMist", rgb(133, 214, 251), rgb(255, 184, 85), rgb(214, 248, 255)),
+	[114] = theme("Glacier", rgb(49, 163, 235), rgb(190, 253, 255), rgb(235, 251, 255)),
+	[115] = theme("HeartStars", rgb(255, 104, 190), rgb(255, 211, 66), rgb(255, 206, 240)),
+}
+function TelegraphVisualRules.resolveBossThemePalette(monsterId: number): BossThemePalette
+	return themes[monsterId] or themes[100]
+end
+
+export type DebugTelegraphPhase = "Pending" | "Aiming" | "Locked" | "ActiveHit" | "Expired"
+
+export type DebugTelegraphStyle = {
+	phase: DebugTelegraphPhase,
+	progress: number,
+	rimRgb: ColorRgb,
+	fillRgb: ColorRgb,
+	fillTransparency: number,
+	rimTransparency: number,
+}
+
+export type DebugTimingInput = {
+	patternCode: string,
+	stageId: number,
+	shape: string,
+	radius: number?,
+	innerRadius: number?,
+	outerRadius: number?,
+	length: number?,
+	width: number?,
+	halfAngleDeg: number?,
+	elapsedFromStartSec: number,
+	castDurationSec: number,
+	hitWindowSec: number,
+	phase: DebugTelegraphPhase,
+	bossPhase: string?,
+	bossAnimClip: string?,
+	bossLastMarker: string?,
+}
+
+local DEBUG_FILL_START = 0.72
+local DEBUG_FILL_END = 0.38
+
+local function debugRgb(r: number, g: number, b: number): ColorRgb
+	return { r = r, g = g, b = b }
+end
+
+local function finiteOr(value: any, fallback: number): number
+	if isFinite(value) then
+		return value
+	end
+	return fallback
+end
+
+local function formatDim(value: any): string
+	if not isFinite(value) then
+		return "?"
+	end
+	return string.format("%.1f", value)
+end
+
+local function formatSec(value: any): string
+	if not isFinite(value) then
+		return "?"
+	end
+	return string.format("%.2f", value)
+end
+
+function TelegraphVisualRules.resolveDebugTelegraphState(
+	now: number,
+	startServerTime: number,
+	hitStartServerTime: number,
+	hitEndServerTime: number,
+	isLocked: boolean,
+	defenseTag: string?,
+	isSafeArea: boolean?
+): DebugTelegraphStyle
+	local safeNow = finiteOr(now, 0)
+	local startAt = finiteOr(startServerTime, 0)
+	local hitStart = finiteOr(hitStartServerTime, startAt)
+	local hitEnd = finiteOr(hitEndServerTime, hitStart)
+	local duration = math.max(0.001, hitStart - startAt)
+	local progress = clamp01((safeNow - startAt) / duration)
+
+	if not isFinite(now) or not isFinite(startServerTime) or safeNow < startAt then
+		return {
+			phase = "Pending",
+			progress = 0,
+			rimRgb = debugRgb(180, 180, 180),
+			fillRgb = debugRgb(140, 140, 140),
+			fillTransparency = DEBUG_FILL_START,
+			rimTransparency = 0.28,
+		}
+	end
+	if isFinite(hitEndServerTime) and safeNow > hitEnd then
+		return {
+			phase = "Expired",
+			progress = 1,
+			rimRgb = debugRgb(90, 90, 90),
+			fillRgb = debugRgb(70, 70, 70),
+			fillTransparency = DEBUG_FILL_END,
+			rimTransparency = 0.45,
+		}
+	end
+	if safeNow >= hitStart and (not isFinite(hitEndServerTime) or safeNow <= hitEnd) then
+		local jump = defenseTag == "Jump"
+		return {
+			phase = "ActiveHit",
+			progress = 1,
+			rimRgb = debugRgb(255, 255, 255),
+			fillRgb = if jump then debugRgb(255, 64, 210) else debugRgb(0, 235, 255),
+			fillTransparency = 0.25,
+			rimTransparency = 0.05,
+		}
+	end
+
+	local fillTransparency = DEBUG_FILL_START - (DEBUG_FILL_START - DEBUG_FILL_END) * progress
+	if isSafeArea == true then
+		return {
+			phase = if isLocked == true then "Locked" else "Aiming",
+			progress = progress,
+			rimRgb = debugRgb(64, 240, 140),
+			fillRgb = debugRgb(40, 200, 110),
+			fillTransparency = fillTransparency,
+			rimTransparency = if isLocked == true then 0.10 else 0.20,
+		}
+	end
+	if defenseTag == "Jump" then
+		return {
+			phase = if isLocked == true then "Locked" else "Aiming",
+			progress = progress,
+			rimRgb = debugRgb(70, 210, 255),
+			fillRgb = debugRgb(40, 150, 235),
+			fillTransparency = fillTransparency,
+			rimTransparency = if isLocked == true then 0.10 else 0.20,
+		}
+	end
+	if isLocked == true then
+		return {
+			phase = "Locked",
+			progress = progress,
+			rimRgb = debugRgb(255, 55, 55),
+			fillRgb = debugRgb(225, 35, 35),
+			fillTransparency = fillTransparency,
+			rimTransparency = 0.10,
+		}
+	end
+	return {
+		phase = "Aiming",
+		progress = progress,
+		rimRgb = debugRgb(255, 190, 45),
+		fillRgb = debugRgb(240, 140, 25),
+		fillTransparency = fillTransparency,
+		rimTransparency = 0.22,
+	}
+end
+
+function TelegraphVisualRules.formatDebugTelegraphLine(input: DebugTimingInput): string
+	local data: any = if type(input) == "table" then input else {}
+	local patternCode = if type(data.patternCode) == "string" and data.patternCode ~= "" then data.patternCode else "?"
+	local stageId = if isFinite(data.stageId) then tostring(math.floor(data.stageId)) else "?"
+	local shape = if type(data.shape) == "string" and data.shape ~= "" then data.shape else "?"
+	local dims = shape
+	if shape == "Circle" or shape == "Pizza" or shape == "ExpandingJumpRing" then
+		dims ..= " r=" .. formatDim(data.radius)
+	elseif shape == "Cone" then
+		dims ..= " r=" .. formatDim(data.radius) .. " a=" .. formatDim(data.halfAngleDeg)
+	elseif shape == "Donut" then
+		dims ..= " in=" .. formatDim(data.innerRadius) .. " out=" .. formatDim(data.outerRadius)
+	elseif shape == "Rect" or shape == "Line" or shape == "Cross" or shape == "Star" then
+		dims ..= " l=" .. formatDim(data.length) .. " w=" .. formatDim(data.width)
+	end
+	local phase = if type(data.phase) == "string" and data.phase ~= "" then data.phase else "?"
+	local line = patternCode
+		.. " #"
+		.. stageId
+		.. " "
+		.. dims
+		.. " cast="
+		.. formatSec(data.elapsedFromStartSec)
+		.. "/"
+		.. formatSec(data.castDurationSec)
+		.. " hit="
+		.. formatSec(data.hitWindowSec)
+		.. " "
+		.. phase
+	if type(data.bossPhase) == "string" and data.bossPhase ~= "" then
+		line ..= " boss=" .. data.bossPhase
+	end
+	if type(data.bossAnimClip) == "string" and data.bossAnimClip ~= "" then
+		line ..= " anim=" .. data.bossAnimClip
+	end
+	if type(data.bossLastMarker) == "string" and data.bossLastMarker ~= "" then
+		line ..= " mk=" .. data.bossLastMarker
+	end
+	return line
+end
+
 return TelegraphVisualRules

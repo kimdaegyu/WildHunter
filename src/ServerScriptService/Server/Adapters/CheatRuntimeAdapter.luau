@@ -29,6 +29,8 @@ export type CheatResult = {
 	eggId: number?,
 	level: number?,
 	mult: number?,
+	enabled: number?,
+	timing: number?,
 }
 
 local started = false
@@ -225,6 +227,27 @@ local function runDamageMult(player: Player, param1: unknown, param2: unknown): 
 	return { cheatId = "DamageMult", ok = true, code = "DamageMultSet", mult = spec.mult }
 end
 
+local function clearDebugTelegraphAttributes(player: Player)
+	player:SetAttribute("CheatBossDebugTelegraph", nil)
+	player:SetAttribute("CheatBossDebugTiming", nil)
+end
+
+local function runBossDebugTelegraph(player: Player, param1: unknown, param2: unknown): CheatResult
+	local valid, reason, spec = CheatRules.parseBossDebugTelegraph(param1, param2)
+	if not valid or spec == nil then
+		return { cheatId = "BossDebugTelegraph", ok = false, code = reason or "InvalidParam" }
+	end
+	player:SetAttribute("CheatBossDebugTelegraph", spec.enabled)
+	player:SetAttribute("CheatBossDebugTiming", spec.enabled and spec.showTiming)
+	return {
+		cheatId = "BossDebugTelegraph",
+		ok = true,
+		code = "DebugTelegraphSet",
+		enabled = if spec.enabled then 1 else 0,
+		timing = if spec.enabled and spec.showTiming then 1 else 0,
+	}
+end
+
 local function runZeroDamage(player: Player, param1: unknown, param2: unknown): CheatResult
 	local valid, reason, spec = CheatRules.parseZeroDamage(param1, param2)
 	if not valid or spec == nil then
@@ -264,6 +287,8 @@ local function onCheatAction(player: Player, cheatId: unknown, param1: unknown, 
 			return runDamageMult(player, param1, param2)
 		elseif def.id == "ZeroDamage" then
 			return runZeroDamage(player, param1, param2)
+		elseif def.id == "BossDebugTelegraph" then
+			return runBossDebugTelegraph(player, param1, param2)
 		end
 		return { cheatId = def.id, ok = false, code = "Failed" }
 	end)
@@ -303,6 +328,9 @@ function CheatRuntimeAdapter.stop()
 	table.clear(zeroStates)
 	table.clear(damageMults)
 	bossCageSources = nil
+	for _, player in Players:GetPlayers() do
+		clearDebugTelegraphAttributes(player)
+	end
 	started = false
 end
 
@@ -321,6 +349,7 @@ function CheatRuntimeAdapter.init()
 			GrantBossCage = 0.4,
 			SetHunterLevel = 0.25,
 			DamageMult = 0.25,
+			BossDebugTelegraph = 0.15,
 		},
 		Capacity = 6,
 		RefillPerSecond = 3,
@@ -331,6 +360,7 @@ function CheatRuntimeAdapter.init()
 	removingConnection = Players.PlayerRemoving:Connect(function(player: Player)
 		zeroStates[player.UserId] = nil
 		damageMults[player.UserId] = nil
+		clearDebugTelegraphAttributes(player)
 		if requestGate ~= nil then
 			requestGate:forget(player.UserId)
 		end

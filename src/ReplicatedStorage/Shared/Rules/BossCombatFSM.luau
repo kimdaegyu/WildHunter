@@ -211,6 +211,7 @@ BossCombatFSM.APPROACH_ENTER_DIST = 16
 BossCombatFSM.APPROACH_EXIT_DIST = 13
 BossCombatFSM.APPROACH_MIDRANGE_EXIT_DIST = 32
 BossCombatFSM.APPROACH_TIMEOUT_SEC = 3.0
+BossCombatFSM.WALL_CRASH_STUN_SEC = 3.0
 
 local STUN_SEC = 3
 local KNOCKDOWN_SEC = 3.5
@@ -900,6 +901,18 @@ function BossCombatFSM.stopApproach(state: BossState): BossState
 	return nextState
 end
 
+-- Applies a forced wall-crash stun when a charging boss slams into the arena outer wall.
+-- Grants GroggyExpose (1.25x damage) for the full stun window without consuming stun threshold buildup.
+function BossCombatFSM.applyWallCrashStun(state: BossState, durationSec: number?): (BossState, boolean)
+	local nextState = copyState(state)
+	if state.phase == "Dead" or state.phase == "Stunned" or state.phase == "KnockedDown" then
+		return nextState, false
+	end
+	enterStatus(nextState, "Stunned", positiveOr(durationSec, BossCombatFSM.WALL_CRASH_STUN_SEC))
+	nextState.damageStateOverride = "GroggyExpose"
+	return nextState, true
+end
+
 local function collectStrictEligible(
 	patterns: { BossPatternConfig },
 	distance: number,
@@ -1124,6 +1137,9 @@ local function advanceStatus(state: BossState, dt: number): BossState
 		nextState.phaseElapsed = 0
 		nextState.statusDuration = 0
 		nextState.activePattern = nil
+		if nextState.damageStateOverride == "GroggyExpose" then
+			nextState.damageStateOverride = nil
+		end
 		return nextState
 	end
 	nextState.phaseElapsed = state.phaseElapsed + dt

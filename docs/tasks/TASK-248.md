@@ -3,7 +3,7 @@
 - **Owner**: Codex (`GPT-6.3 Astra`)
 - **Recommended Model**: Codex `GPT-6.3 Astra` — *3D/2D visual effects, diegetic telegraphs, 16-boss color/particle palettes, HUD visual polish, and client audio-visual sync*
 - **Fallback Escalation**: Escalate to Antigravity (`Gemini Neon`) if verification fails after 1 retry.
-- **Status**: TODO
+- **Status**: DONE (Telegraph 26/26, full 1183/1183 across 125 files, verify.ps1 exit 0)
 - **Pillar**: BossAction
 
 ## 1. Goal (1-2 sentences)

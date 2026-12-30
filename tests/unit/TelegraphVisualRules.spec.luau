@@ -2,6 +2,7 @@
 
 local TelegraphVisualRules = require("../../src/ReplicatedStorage/Shared/Rules/TelegraphVisualRules")
 
+local Responsive = require("../../src/ReplicatedStorage/Shared/Rules/ResponsiveUiRules")
 local NAN = 0 / 0
 
 local function fillAt(progress: number): number
@@ -10,6 +11,123 @@ end
 
 return function(t: any)
 	local assert = t.assert
+	t.test("strike limb follows kick, combo and alternating hand stages", function()
+		local limb = TelegraphVisualRules.resolveStrikeLimbName
+		for _, code in { "N05", "N08" } do
+			assert.truthy(limb(code, 1) == "LeftFoot" and limb(code, 2) == "LeftFoot")
+		end
+		assert.truthy(limb("N04", 1) == "LeftHand" and limb("N04", 2) == "RightHand" and limb("N04", 3) == "LeftHand")
+		for _, code in { "N01", "N02", "N03", "BasicAttack", "P065" } do
+			assert.truthy(limb(code, 1) == "RightHand" and limb(code, 2) == "LeftHand" and limb(code, 3) == "RightHand")
+		end
+	end)
+	t.test("reduced effects halve emissions and retain at least one particle per burst", function()
+		local budget = TelegraphVisualRules.vfxBudget
+		assert.truthy(budget(false).echoes == 5 and budget(true).echoes == 2)
+		assert.truthy(budget(false).rate == 1 and budget(true).rate == 0.5)
+		local burst = TelegraphVisualRules.burstCount
+		assert.truthy(burst(16, true) == 8 and burst(1, true) == 1 and burst(0, true) == 0 and burst(7, false) == 7)
+	end)
+	t.test("only the N02 finisher, N03 and N08 have an early flash cue", function()
+		local has = TelegraphVisualRules.hasFlashCue
+		assert.falsy(has("N02", 1))
+		assert.falsy(has("N02", 2))
+		assert.truthy(has("N02", 3))
+		assert.truthy(has("N03", 1))
+		assert.truthy(has("N08", 1))
+		assert.falsy(has("N05", 1))
+	end)
+	t.test("status and guide clear the boss timer, callout and touch zone", function()
+		local cfg = TelegraphVisualRules.OVERLAY
+		for _, device in
+			{
+				{ 667, 375 },
+				{ 844, 390 },
+				{ 1024, 768 },
+				{ 960, 540 },
+				{ 800, 600 },
+				{ 1920, 1080 },
+				{ 2560, 1440 },
+				{
+					3840,
+					2160,
+				},
+			}
+		do
+			local metrics = Responsive.computeCanvas(device[1], device[2])
+			local layout = Responsive.computeDungeonHudLayout(metrics)
+			local hp = layout.bossHud
+			local rect = { x = hp.x + hp.w + cfg.gap, y = hp.y, w = cfg.width, h = cfg.height }
+			assert.falsy(Responsive.rectsOverlap(rect, layout.bossMeta))
+			assert.falsy(Responsive.rectsOverlap(rect, layout.bossCallout))
+			assert.truthy(rect.y + rect.h < metrics.virtualHeight * 0.66 and cfg.edgeBottom < 0.66)
+		end
+	end)
+	t.test("16 distinct boss themes have complete RGB channels", function()
+		local seen = {}
+		for id = 100, 115 do
+			local p = TelegraphVisualRules.resolveBossThemePalette(id)
+			assert.falsy(seen[p.motif])
+			seen[p.motif] = true
+			for _, color in { p.primary, p.accent, p.particle } do
+				for _, channel in { color.r, color.g, color.b } do
+					assert.truthy(channel >= 0 and channel <= 255)
+				end
+			end
+		end
+		assert.equal(TelegraphVisualRules.resolveBossThemePalette(115).motif, "HeartStars")
+		assert.equal(TelegraphVisualRules.resolveBossThemePalette(NAN).motif, "SunFeather")
+	end)
+	t.test("neutral and signature cues use diegetic modes, including multi-form stages", function()
+		local mode = TelegraphVisualRules.resolveTelegraphVisualMode
+		for expected, codes in
+			{
+				LimbFlashOnly = {
+					"BasicAttack",
+					"N01",
+					"N02",
+					"N03",
+					"N04",
+					"N05",
+					"N08",
+					"P065",
+					"P046",
+					"P008",
+					"P030",
+					"P048",
+					"P055",
+				},
+				ChargeFissure = { "N06", "P002", "P044", "P002_Magma", "P044_Hyper", "P032" },
+				LandingShadow = { "N07", "P006", "P066_LeapSlam", "P062" },
+				WaveWall3D = { "N09", "P010", "P047" },
+				FissurePillar = { "P015" },
+				BreathStream3D = { "N10", "P023", "P035", "P038" },
+				ResidualPool3D = { "P042" },
+				DonutFissureBurst = { "P059" },
+				FrostWall3D = { "P025" },
+				SafeObject3D = { "P056", "P014", "P058", "P054", "P034", "P022", "P028", "P031", "P051", "P061" },
+			}
+		do
+			for _, code in codes do
+				assert.equal(mode(code, nil), expected)
+			end
+		end
+		for _, code in { "P006", "P035" } do
+			assert.equal(mode(code, "ExpandingJumpRing"), "WaveWall3D")
+		end
+		assert.equal(mode("P014", "Cone"), "BreathStream3D")
+		assert.equal(mode("P014", "Circle"), "SafeObject3D")
+		assert.equal(mode("P002_Magma", "Circle"), "ResidualPool3D")
+		assert.equal(mode("P059", "Donut"), "DonutFissureBurst")
+		assert.equal(mode("P059", "Circle"), "DonutFissureBurst")
+	end)
+	t.test("reduced effects only trim decoration", function()
+		for _, name in { "Direction", "LimbFlash", "ShieldBreak", "CoverShadow", "FrostBoundary", "DomeBoundary" } do
+			assert.truthy(TelegraphVisualRules.isEffectVisible(name, true))
+		end
+		assert.falsy(TelegraphVisualRules.isEffectVisible("Decoration", true))
+		assert.truthy(TelegraphVisualRules.isEffectVisible("Decoration", false))
+	end)
 	local fill = TelegraphVisualRules.computeFillVisualState
 	local curtain = TelegraphVisualRules.computeVerticalCurtainSpec
 	local backing = TelegraphVisualRules.resolveBiomeBackingSpec
@@ -456,5 +574,105 @@ return function(t: any)
 		assert.near(ny, 1, 1e-9)
 		assert.near(nz, 0, 1e-9)
 		assert.equal(basis.normalY, 1)
+	end)
+
+	t.test("debug telegraph state covers pending aiming locked hit expired jump and safe tints", function()
+		local pending = TelegraphVisualRules.resolveDebugTelegraphState(1, 2, 4, 5, false, "Unblockable", false)
+		assert.equal(pending.phase, "Pending")
+		assert.equal(pending.progress, 0)
+		assert.near(pending.fillTransparency, 0.72, 1e-9)
+
+		local aiming = TelegraphVisualRules.resolveDebugTelegraphState(3, 2, 4, 5, false, "Unblockable", false)
+		assert.equal(aiming.phase, "Aiming")
+		assert.near(aiming.progress, 0.5, 1e-9)
+		assert.equal(aiming.rimRgb.r, 255)
+		assert.equal(aiming.rimRgb.g, 190)
+		assert.equal(aiming.fillRgb.r, 240)
+		assert.near(aiming.fillTransparency, 0.72 - 0.34 * 0.5, 1e-9)
+
+		local locked = TelegraphVisualRules.resolveDebugTelegraphState(3, 2, 4, 5, true, "Blockable", false)
+		assert.equal(locked.phase, "Locked")
+		assert.equal(locked.rimRgb.r, 255)
+		assert.equal(locked.rimRgb.g, 55)
+		assert.equal(locked.fillRgb.g, 35)
+
+		local jump = TelegraphVisualRules.resolveDebugTelegraphState(3, 2, 4, 5, false, "Jump", false)
+		assert.equal(jump.phase, "Aiming")
+		assert.equal(jump.rimRgb.b, 255)
+		assert.equal(jump.fillRgb.b, 235)
+
+		local safe = TelegraphVisualRules.resolveDebugTelegraphState(3, 2, 4, 5, true, "Gimmick", true)
+		assert.equal(safe.phase, "Locked")
+		assert.equal(safe.rimRgb.g, 240)
+		assert.equal(safe.fillRgb.g, 200)
+
+		local hit = TelegraphVisualRules.resolveDebugTelegraphState(4.2, 2, 4, 5, true, "Unblockable", false)
+		assert.equal(hit.phase, "ActiveHit")
+		assert.equal(hit.progress, 1)
+		assert.equal(hit.rimRgb.r, 255)
+		assert.equal(hit.rimRgb.g, 255)
+		assert.equal(hit.fillRgb.g, 235)
+		assert.near(hit.fillTransparency, 0.25, 1e-9)
+		assert.near(hit.rimTransparency, 0.05, 1e-9)
+
+		local jumpHit = TelegraphVisualRules.resolveDebugTelegraphState(4.2, 2, 4, 5, true, "Jump", false)
+		assert.equal(jumpHit.phase, "ActiveHit")
+		assert.equal(jumpHit.fillRgb.r, 255)
+		assert.equal(jumpHit.fillRgb.g, 64)
+		assert.equal(jumpHit.fillRgb.b, 210)
+
+		local expired = TelegraphVisualRules.resolveDebugTelegraphState(5.1, 2, 4, 5, true, "Unblockable", false)
+		assert.equal(expired.phase, "Expired")
+		assert.equal(expired.progress, 1)
+
+		local nanState = TelegraphVisualRules.resolveDebugTelegraphState(NAN, 2, 4, 5, false, nil, nil)
+		assert.equal(nanState.phase, "Pending")
+		assert.equal(nanState.progress, 0)
+
+		local zeroDur = TelegraphVisualRules.resolveDebugTelegraphState(3, 3, 3, 3.2, false, "Unblockable", false)
+		assert.equal(zeroDur.phase, "ActiveHit")
+		assert.equal(zeroDur.progress, 1)
+
+		local nanTimes = TelegraphVisualRules.resolveDebugTelegraphState(3, NAN, NAN, NAN, false, "Unblockable", false)
+		assert.equal(nanTimes.phase, "Pending")
+		assert.equal(nanTimes.progress, 0)
+	end)
+
+	t.test("debug telegraph timing line stays compact and never errors on partial inputs", function()
+		local full = TelegraphVisualRules.formatDebugTelegraphLine({
+			patternCode = "P012",
+			stageId = 2,
+			shape = "Cone",
+			radius = 8,
+			halfAngleDeg = 45,
+			elapsedFromStartSec = 0.4,
+			castDurationSec = 1.2,
+			hitWindowSec = 0.3,
+			phase = "Locked",
+			bossPhase = "Telegraph",
+			bossAnimClip = "Boss_Slam",
+			bossLastMarker = "HitStart",
+		})
+		assert.truthy(string.find(full, "P012", 1, true) ~= nil)
+		assert.truthy(string.find(full, "#2", 1, true) ~= nil)
+		assert.truthy(string.find(full, "Cone", 1, true) ~= nil)
+		assert.truthy(string.find(full, "cast=0.40/1.20", 1, true) ~= nil)
+		assert.truthy(string.find(full, "hit=0.30", 1, true) ~= nil)
+		assert.truthy(string.find(full, "Locked", 1, true) ~= nil)
+		assert.truthy(string.find(full, "anim=Boss_Slam", 1, true) ~= nil)
+		assert.truthy(string.find(full, "mk=HitStart", 1, true) ~= nil)
+
+		local partial = TelegraphVisualRules.formatDebugTelegraphLine({
+			patternCode = nil :: any,
+			stageId = NAN,
+			shape = nil :: any,
+			elapsedFromStartSec = NAN,
+			castDurationSec = math.huge,
+			hitWindowSec = nil :: any,
+			phase = nil :: any,
+		})
+		assert.equal(type(partial), "string")
+		assert.truthy(#partial > 0)
+		assert.truthy(string.find(partial, "?", 1, true) ~= nil)
 	end)
 end

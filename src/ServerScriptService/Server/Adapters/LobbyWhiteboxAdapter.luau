@@ -922,10 +922,11 @@ local function buildWhiteboxTemplate(
 	addAttachment(ground, "DummyAnchor", Vector3.new(lateral, topLocal, -config.dummyOffset))
 	ensureDummyDirtPad(model, lateral, config.dummyOffset, studTextureId)
 
-	-- Owner profile floats over the front third of the pen. OwnerSign is not created.
+	-- Owner profile floats over the front quarter of the gym. OwnerSign is not created.
+	local avatarLocal = LobbyLayoutRules.computeOwnerAvatarAnchor(depth, avatarHeightY)
 	local avatarAnchor = Instance.new("Attachment")
 	avatarAnchor.Name = "OwnerAvatarAnchor"
-	avatarAnchor.Position = Vector3.new(0, avatarHeightY, -depth / 6)
+	avatarAnchor.Position = Vector3.new(avatarLocal.x, avatarLocal.y, avatarLocal.z)
 	avatarAnchor.Parent = ground
 
 	local avatarBillboard = Instance.new("BillboardGui")
@@ -1762,7 +1763,8 @@ local function placePlot(
 	config: LobbyLayoutRules.LobbyLayoutConfig,
 	autoRadius: number,
 	dummySignHeightY: number,
-	studTextureId: string
+	studTextureId: string,
+	avatarHeightY: number
 )
 	local side = config.plotSideLength
 	local depth = if config.plotDepth ~= nil then config.plotDepth else side
@@ -1824,6 +1826,11 @@ local function placePlot(
 		local anchor = ground:FindFirstChild("DummyAnchor")
 		if anchor ~= nil and anchor:IsA("Attachment") then
 			anchor.Position = Vector3.new(lateral, ground.Size.Y * 0.5, -config.dummyOffset)
+		end
+		local avatarLocal = LobbyLayoutRules.computeOwnerAvatarAnchor(depth, avatarHeightY)
+		local avatarAnchor = ground:FindFirstChild("OwnerAvatarAnchor")
+		if avatarAnchor ~= nil and avatarAnchor:IsA("Attachment") then
+			avatarAnchor.Position = Vector3.new(avatarLocal.x, avatarLocal.y, avatarLocal.z)
 		end
 	end
 	ensureDummyDirtPad(clone, lateral, config.dummyOffset, studTextureId)
@@ -1966,7 +1973,9 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	local rows = TableData.rows("ConstDataSheet")
 	local config = LobbyWhiteboxAdapter.readLayoutConfig(rows)
 	local autoRadius = readConstOptional(rows, "DummyAutoRadiusStuds", 5)
-	local avatarHeightY = readConstOptional(rows, "LobbyOwnerAvatarHeightY", 24.75)
+	local avatarHeightY = LobbyLayoutRules.resolveOwnerAvatarHeightY(
+		readConstOptional(rows, "LobbyOwnerAvatarHeightY", LobbyLayoutRules.DEFAULT_OWNER_AVATAR_HEIGHT_Y)
+	)
 	local dummySignHeightY = LobbyLayoutRules.resolveDummySignHeightY(
 		readConstOptional(rows, "LobbyDummySignHeightY", LobbyLayoutRules.DEFAULT_DUMMY_SIGN_HEIGHT_Y)
 	)
@@ -1993,7 +2002,7 @@ function LobbyWhiteboxAdapter.init(): LobbyBoot
 	end
 
 	for _, plot in plots do
-		placePlot(template, folder, plot, config, autoRadius, dummySignHeightY, studTextureId)
+		placePlot(template, folder, plot, config, autoRadius, dummySignHeightY, studTextureId, avatarHeightY)
 	end
 	folder:SetAttribute("LobbyMaxPlayers", config.maxPlayers)
 

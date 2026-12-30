@@ -15,6 +15,7 @@ local BossCombatFSM = if script then require((script.Parent :: any).BossCombatFS
 local BossGimmickRules = if script
 	then require((script.Parent :: any).BossGimmickRules)
 	else loadModule("./BossGimmickRules")
+local BossPoseRules = if script then require((script.Parent :: any).BossPoseRules) else loadModule("./BossPoseRules")
 
 local BossMultiStageRules = {}
 
@@ -163,6 +164,7 @@ export type CastPlan = {
 	p044HyperCloneCount: number?,
 	exhaustedStartServerTime: number?,
 	exhaustedDurationSec: number?,
+	chargeHitsWall: boolean?,
 }
 
 local PHASE2_CODES: { [string]: boolean } = {
@@ -594,6 +596,7 @@ local function copyPlan(plan: CastPlan): CastPlan
 		p044HyperCloneCount = plan.p044HyperCloneCount,
 		exhaustedStartServerTime = plan.exhaustedStartServerTime,
 		exhaustedDurationSec = plan.exhaustedDurationSec,
+		chargeHitsWall = plan.chargeHitsWall,
 	}
 end
 
@@ -1866,17 +1869,22 @@ local function buildP002(patternCode: string, ctx: CastPlanContext, dirX: number
 	local tailBroken = ctx.brokenParts ~= nil and ctx.brokenParts.Tail == true
 	local recoveryGap = if tailBroken then 3.75 else 2.85
 	local resolvedVariant = if tailBroken then "P002_TailBrokenStumble" else "P002"
-	return makePlan(patternCode, resolvedVariant, hitEnd + recoveryGap * ts, {
+	local plan = makePlan(patternCode, resolvedVariant, hitEnd + recoveryGap * ts, {
 		{
 			stageId = 1,
 			stage = stage,
 			damage = ctx.baseDamage * 1.45,
 			impactType = "Launch",
-			knockbackDist = 20,
-			launchHeight = 14,
+			knockbackDist = 38,
+			launchHeight = 18,
 			downDurationSec = 1.2,
 		},
 	})
+	local brakeLead = (if tailBroken then 0.85 else 0.45) * ts
+	plan.recoveryDamageState = "GroggyExpose"
+	plan.exhaustedStartServerTime = hitEnd + brakeLead
+	plan.exhaustedDurationSec = math.max(1.5, recoveryGap * ts - brakeLead)
+	return plan
 end
 
 local function buildP015(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number, ts: number): CastPlan
@@ -2956,7 +2964,9 @@ local function buildP044(patternCode: string, ctx: CastPlanContext, dirX: number
 	)
 	stage.originX = cloneX
 	stage.originZ = cloneZ
-	local plan = makePlan(patternCode, "P044", hitEnd + 1.40 * ts, {
+	local recoveryGap = 1.40 * ts
+	local brakeLead = 0.25 * ts
+	local plan = makePlan(patternCode, "P044", hitEnd + recoveryGap, {
 		{
 			stageId = 1,
 			stage = stage,
@@ -2967,6 +2977,9 @@ local function buildP044(patternCode: string, ctx: CastPlanContext, dirX: number
 		},
 	})
 	plan.cloneOrigin = { x = cloneX, z = cloneZ }
+	plan.recoveryDamageState = "GroggyExpose"
+	plan.exhaustedStartServerTime = hitEnd + brakeLead
+	plan.exhaustedDurationSec = math.max(1.15, recoveryGap - brakeLead)
 	return plan
 end
 
@@ -4154,11 +4167,12 @@ end
 
 local function buildN05(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number): CastPlan
 	-- Rear tail sweep: 270-deg cone (leaving opposite-shoulder escape arc).
+	-- Synced to Boss_Common_TailSpinSweep (Crescent Kick peak) with active sweep window.
 	-- When Tail is broken: converts into short 10-stud hip shove (zero phantom tail reach).
 	local startTime = ctx.startServerTime
 	local tailBroken = isTailBroken(ctx)
-	local hitStart = startTime + 0.75
-	local hitEnd = hitStart + 0.22
+	local hitStart = startTime + 0.90
+	local hitEnd = hitStart + 0.25
 	if tailBroken then
 		local shove = makeStage(
 			ctx,
@@ -4168,9 +4182,9 @@ local function buildN05(patternCode: string, ctx: CastPlanContext, dirX: number,
 			patternCode,
 			"Unblockable",
 			"Instant",
-			{ shape = "Circle", radius = 10.0 },
+			{ shape = "Circle", radius = 13.5 },
 			startTime,
-			startTime + 0.50,
+			startTime + 0.60,
 			hitStart,
 			hitEnd,
 			nil
@@ -4203,7 +4217,7 @@ local function buildN05(patternCode: string, ctx: CastPlanContext, dirX: number,
 		"Instant",
 		{ shape = "Cone", radius = 20.0, halfAngleDeg = 135 },
 		startTime,
-		startTime + 0.50,
+		startTime + 0.60,
 		hitStart,
 		hitEnd,
 		nil
@@ -4213,9 +4227,10 @@ local function buildN05(patternCode: string, ctx: CastPlanContext, dirX: number,
 			stageId = 1,
 			stage = sweep,
 			damage = ctx.baseDamage * 1.30,
-			impactType = "Knockdown",
-			knockbackDist = 16,
-			downDurationSec = 1.1,
+			impactType = "Launch",
+			knockbackDist = 22,
+			launchHeight = 10,
+			downDurationSec = 1.0,
 			noInterrupt = false,
 			damageOnly = false,
 			playHitVfx = true,
@@ -4235,13 +4250,17 @@ local function buildN06(patternCode: string, ctx: CastPlanContext, dirX: number,
 	local centerX = if isFiniteNumber(ctx.arenaCenterX) then ctx.arenaCenterX :: number else 0
 	local centerZ = if isFiniteNumber(ctx.arenaCenterZ) then ctx.arenaCenterZ :: number else 0
 	local desiredDist = math.min(32, math.max(12, arenaR - 10))
-	local endX, endZ = clampPointInArena(
-		ctx.originX + dirX * desiredDist,
-		ctx.originZ + dirZ * desiredDist,
+	local endX, endZ, hitWall = BossPoseRules.computeArenaClampedLungeWithWallHit(
+		ctx.originX,
+		ctx.originZ,
+		dirX,
+		dirZ,
+		desiredDist,
 		centerX,
 		centerZ,
 		arenaR,
-		8
+		8,
+		desiredDist
 	)
 	local dx = endX - ctx.originX
 	local dz = endZ - ctx.originZ
@@ -4271,8 +4290,8 @@ local function buildN06(patternCode: string, ctx: CastPlanContext, dirX: number,
 			stage = s1,
 			damage = ctx.baseDamage * 1.35,
 			impactType = "Launch",
-			knockbackDist = 18,
-			launchHeight = 12,
+			knockbackDist = 34,
+			launchHeight = 16,
 			downDurationSec = 1.1,
 			noInterrupt = false,
 			damageOnly = false,
@@ -4283,9 +4302,11 @@ local function buildN06(patternCode: string, ctx: CastPlanContext, dirX: number,
 	})
 	plan.lockedChargeEndX = endX
 	plan.lockedChargeEndZ = endZ
-	if tailBroken then
-		plan.recoveryDamageState = "GroggyExpose"
-	end
+	plan.chargeHitsWall = hitWall
+	local brakeLead = if tailBroken then 0.55 else 0.30
+	plan.recoveryDamageState = "GroggyExpose"
+	plan.exhaustedStartServerTime = hitEnd + brakeLead
+	plan.exhaustedDurationSec = math.max(1.40, recoverySec - brakeLead)
 	return plan
 end
 
@@ -4337,7 +4358,8 @@ local function buildN07(patternCode: string, ctx: CastPlanContext, dirX: number,
 end
 
 local function buildN08(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number): CastPlan
-	-- 2-segment backstep (-16 studs over 0..0.55s, wall-clamped) -> pounce (+24 studs, >=0.65s windup).
+	-- 2-segment backstep (-16 studs over 0..0.55s, wall-clamped) -> flying-kick pounce (+34 studs, >=0.65s windup).
+	-- Covers backstep (16) + close/mid trigger range (0..18) so stationary targets are cleanly hit; tail break shortens to 24.
 	local startTime = ctx.startServerTime
 	local tailBroken = isTailBroken(ctx)
 	local arenaR = if isFiniteNumber(ctx.arenaRadius) and (ctx.arenaRadius :: number) > 12
@@ -4347,14 +4369,16 @@ local function buildN08(patternCode: string, ctx: CastPlanContext, dirX: number,
 	local centerZ = if isFiniteNumber(ctx.arenaCenterZ) then ctx.arenaCenterZ :: number else 0
 	local backX, backZ =
 		clampPointInArena(ctx.originX - dirX * 16, ctx.originZ - dirZ * 16, centerX, centerZ, arenaR, 8)
-	local pounceDist = if tailBroken then 24 * 0.70 else 24
+	local pounceDist = if tailBroken then 26 else 34
 	local endX, endZ =
 		clampPointInArena(backX + dirX * pounceDist, backZ + dirZ * pounceDist, centerX, centerZ, arenaR, 8)
 	local actualLen = math.max(8, math.sqrt((endX - backX) * (endX - backX) + (endZ - backZ) * (endZ - backZ)))
+	-- Add +6 studs past boss center travel to cover the extended kicking foot & boss torso radius at landing.
+	local hitboxLen = actualLen + 6
 	local backstepEnd = startTime + 0.55
 	local pounceWindup = if tailBroken then 0.76 else 0.65 -- >= 0.65s heavy floor after wall-clamped retarget
 	local hitStart = backstepEnd + pounceWindup
-	local hitEnd = hitStart + 0.22
+	local hitEnd = hitStart + 0.26
 	local s1 = makeStage(
 		ctx,
 		dirX,
@@ -4363,7 +4387,7 @@ local function buildN08(patternCode: string, ctx: CastPlanContext, dirX: number,
 		patternCode,
 		"Unblockable",
 		"Instant",
-		{ shape = "Line", length = actualLen, width = 10.0 },
+		{ shape = "Line", length = hitboxLen, width = 12.0 },
 		backstepEnd,
 		backstepEnd + 0.30,
 		hitStart,
@@ -4377,9 +4401,10 @@ local function buildN08(patternCode: string, ctx: CastPlanContext, dirX: number,
 			stageId = 1,
 			stage = s1,
 			damage = ctx.baseDamage * 1.25,
-			impactType = "Knockback",
-			knockbackDist = 14,
-			downDurationSec = 0,
+			impactType = "Launch",
+			knockbackDist = 24,
+			launchHeight = 11,
+			downDurationSec = 0.9,
 			noInterrupt = false,
 			damageOnly = false,
 			playHitVfx = true,
@@ -4516,13 +4541,17 @@ local function buildP002Magma(patternCode: string, ctx: CastPlanContext, dirX: n
 	local centerX = if isFiniteNumber(ctx.arenaCenterX) then ctx.arenaCenterX :: number else 0
 	local centerZ = if isFiniteNumber(ctx.arenaCenterZ) then ctx.arenaCenterZ :: number else 0
 	local desiredDist = 54
-	local endX, endZ = clampPointInArena(
-		ctx.originX + dirX * desiredDist,
-		ctx.originZ + dirZ * desiredDist,
+	local endX, endZ, hitWall = BossPoseRules.computeArenaClampedLungeWithWallHit(
+		ctx.originX,
+		ctx.originZ,
+		dirX,
+		dirZ,
+		desiredDist,
 		centerX,
 		centerZ,
 		arenaR,
-		10
+		10,
+		desiredDist
 	)
 	local actualLen = math.max(
 		12,
@@ -4556,8 +4585,8 @@ local function buildP002Magma(patternCode: string, ctx: CastPlanContext, dirX: n
 				stage = s1,
 				damage = ctx.baseDamage * 1.45,
 				impactType = "Launch",
-				knockbackDist = 18,
-				launchHeight = 12,
+				knockbackDist = 38,
+				launchHeight = 18,
 				downDurationSec = 1.2,
 				noInterrupt = false,
 				damageOnly = false,
@@ -4569,9 +4598,11 @@ local function buildP002Magma(patternCode: string, ctx: CastPlanContext, dirX: n
 	)
 	plan.lockedChargeEndX = endX
 	plan.lockedChargeEndZ = endZ
-	if tailBroken then
-		plan.recoveryDamageState = "GroggyExpose"
-	end
+	plan.chargeHitsWall = hitWall
+	local brakeLead = if tailBroken then 0.60 else 0.35
+	plan.recoveryDamageState = "GroggyExpose"
+	plan.exhaustedStartServerTime = hitEnd + brakeLead
+	plan.exhaustedDurationSec = math.max(1.40, recoverySec - brakeLead)
 	local drops = {}
 	local maxDropDist = math.max(0, actualLen - 10)
 	local step = 10
@@ -4623,9 +4654,10 @@ local function buildP044Hyper(patternCode: string, ctx: CastPlanContext, dirX: n
 			stageId = i,
 			stage = st,
 			damage = ctx.baseDamage * 1.30,
-			impactType = if i == 3 then "Knockdown" else "Knockback",
-			knockbackDist = 14,
-			downDurationSec = if i == 3 then 1.1 else 0,
+			impactType = "Launch",
+			knockbackDist = if i == 3 then 36 else 32,
+			launchHeight = if i == 3 then 16 else 14,
+			downDurationSec = if i == 3 then 1.1 else 0.9,
 			noInterrupt = false,
 			damageOnly = false,
 			playHitVfx = true,

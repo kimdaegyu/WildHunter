@@ -321,19 +321,49 @@ return function(t: any)
 		assert.near(plan.stages[1].stage.hitStartServerTime, 11.60, 1e-9)
 		assert.near(plan.stages[1].damage, 145, 1e-9)
 		assert.equal(plan.stages[1].impactType, "Launch")
-		assert.equal(plan.stages[1].launchHeight, 14)
+		assert.equal(plan.stages[1].knockbackDist, 38)
+		assert.equal(plan.stages[1].launchHeight, 18)
 		assert.equal(plan.castDamageState, "HyperArmor")
 		assert.equal(plan.activeDamageState, "HyperArmor")
-		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.equal(plan.recoveryDamageState, "GroggyExpose")
+		assert.near(plan.exhaustedStartServerTime :: number, 11.85 + 0.45, 1e-9)
+		assert.near(plan.exhaustedDurationSec :: number, 2.40, 1e-9)
 
 		local enraged = mustPlan("P002", { speedMult = 1.5 })
 		local grace = enraged.stages[1].stage.hitStartServerTime - enraged.stages[1].stage.lockAtServerTime
 		assert.truthy(grace >= 0.80 - 1e-9)
 
-		-- Tail-broken payoff adds +0.90s stumble punish recovery.
+		-- Tail-broken payoff adds +0.90s stumble punish recovery and keeps GroggyExpose + Exhausted.
 		local broken = mustPlan("P002", { brokenParts = { Tail = true } })
 		assert.equal(broken.resolvedVariant, "P002_TailBrokenStumble")
+		assert.equal(broken.recoveryDamageState, "GroggyExpose")
 		assert.near(broken.recoveryEndServerTime - plan.recoveryEndServerTime, 0.90, 1e-9)
+		assert.near(broken.exhaustedStartServerTime :: number, 11.85 + 0.85, 1e-9)
+		assert.near(broken.exhaustedDurationSec :: number, 2.90, 1e-9)
+	end)
+
+	t.test("N05 crescent kick aligns hit window and N08 flying kick covers backstep + close/mid range", function()
+		local n05 = mustPlan("N05")
+		assert.near(n05.stages[1].stage.hitStartServerTime, 10.90, 1e-9)
+		assert.near(n05.stages[1].stage.hitEndServerTime, 11.15, 1e-9)
+		assert.near(n05.recoveryEndServerTime, 11.15 + 1.70, 1e-9)
+		assert.equal(n05.stages[1].impactType, "Launch")
+		assert.equal(n05.stages[1].knockbackDist, 22)
+		assert.equal(n05.stages[1].launchHeight, 10)
+
+		local n08 = mustPlan("N08")
+		assert.equal(n08.stages[1].stage.geometry.shape, "Line")
+		-- Covers -16 backstep + up to 18 trigger range (34 center travel + 6 extended kicking foot reach = 40 studs).
+		assert.near(n08.stages[1].stage.geometry.length :: number, 40, 1e-6)
+		assert.near(n08.stages[1].stage.geometry.width :: number, 12, 1e-6)
+		assert.near(n08.stages[1].stage.hitStartServerTime, 11.20, 1e-9)
+		assert.near(n08.stages[1].stage.hitEndServerTime, 11.46, 1e-9)
+		assert.equal(n08.stages[1].impactType, "Launch")
+		assert.equal(n08.stages[1].knockbackDist, 24)
+		assert.equal(n08.stages[1].launchHeight, 11)
+
+		local n08Broken = mustPlan("N08", { brokenParts = { Tail = true } })
+		assert.near(n08Broken.stages[1].stage.geometry.length :: number, 32, 1e-6)
 	end)
 
 	t.test("P015 defaults to 2 bursts with 1.15s anti-chain-hit spacing and 2.95s Charge3 punish window", function()
@@ -904,7 +934,8 @@ return function(t: any)
 		assert.equal(plan.stages[1].stage.originZ, plan.cloneOrigin.z)
 		assert.equal(plan.castDamageState, "HyperArmor")
 		assert.equal(plan.activeDamageState, "HyperArmor")
-		assert.equal(plan.recoveryDamageState, "Vulnerable")
+		assert.equal(plan.recoveryDamageState, "GroggyExpose")
+		assert.truthy(plan.exhaustedStartServerTime ~= nil and (plan.exhaustedDurationSec :: number) >= 1.15)
 		local grace = plan.stages[1].stage.hitStartServerTime - plan.stages[1].stage.lockAtServerTime
 		assert.truthy(grace >= 0.80 - 1e-9)
 		assert.near(plan.recoveryEndServerTime, plan.stages[1].stage.hitEndServerTime + 1.40, 1e-9)
@@ -950,6 +981,56 @@ return function(t: any)
 		})
 		local cloneDist = math.sqrt(edge.cloneOrigin.x * edge.cloneOrigin.x + edge.cloneOrigin.z * edge.cloneOrigin.z)
 		assert.truthy(cloneDist <= 75 - 8 + 1e-6)
+	end)
+
+	t.test("N06 and P002_Magma provide default post-charge Exhausted GroggyExpose and flag wall impacts", function()
+		local n06Open = mustPlan("N06", {
+			originX = 0,
+			originZ = 0,
+			dirX = 0,
+			dirZ = 1,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(n06Open.recoveryDamageState, "GroggyExpose")
+		assert.truthy(n06Open.exhaustedStartServerTime ~= nil and (n06Open.exhaustedDurationSec :: number) >= 1.4)
+		assert.falsy(n06Open.chargeHitsWall)
+
+		local n06Wall = mustPlan("N06", {
+			originX = 0,
+			originZ = 50,
+			dirX = 0,
+			dirZ = 1,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.truthy(n06Wall.chargeHitsWall)
+
+		local magmaOpen = mustPlan("P002_Magma", {
+			originX = 0,
+			originZ = 0,
+			dirX = 0,
+			dirZ = 1,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.equal(magmaOpen.recoveryDamageState, "GroggyExpose")
+		assert.truthy(magmaOpen.exhaustedStartServerTime ~= nil and (magmaOpen.exhaustedDurationSec :: number) >= 1.4)
+		assert.falsy(magmaOpen.chargeHitsWall)
+
+		local magmaWall = mustPlan("P002_Magma", {
+			originX = 0,
+			originZ = 30,
+			dirX = 0,
+			dirZ = 1,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+		})
+		assert.truthy(magmaWall.chargeHitsWall)
 	end)
 
 	t.test("P054 traps one target, points the weak wall inward, and never compresses the 3.5s charge", function()

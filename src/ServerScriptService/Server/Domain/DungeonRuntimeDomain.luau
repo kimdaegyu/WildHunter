@@ -1959,15 +1959,21 @@ function DungeonRuntimeDomain.stepFloor(
 					tunedPattern.recoveryEndSec = pattern.recoveryEndSec + 0.40
 				elseif pattern.patternCode == "N03" and tailBroken then
 					tunedPattern.recoveryEndSec = pattern.recoveryEndSec + 0.60
+				elseif pattern.patternCode == "N05" then
+					tunedPattern.telegraphSec = 0.90
+					tunedPattern.hitStartSec = 0.90
+					tunedPattern.hitEndSec = 1.15
+					tunedPattern.recoveryEndSec = 2.85
+					tunedPattern.trackStopSec = 0.60
 				elseif pattern.patternCode == "N06" and tailBroken then
 					tunedPattern.recoveryEndSec = pattern.hitEndSec + 2.20
 				elseif pattern.patternCode == "N08" then
 					tunedPattern.moveDist = -16
 					tunedPattern.moveStartSec = 0
 					tunedPattern.moveEndSec = 0.55
-					tunedPattern.moveDist2 = if tailBroken then 24 * 0.70 else 24
+					tunedPattern.moveDist2 = if tailBroken then 26 else 34
 					tunedPattern.moveStartSec2 = if tailBroken then 1.31 else 1.20
-					tunedPattern.moveEndSec2 = if tailBroken then 1.53 else 1.42
+					tunedPattern.moveEndSec2 = if tailBroken then 1.57 else 1.46
 				end
 				activePattern = tunedPattern
 				nextFloor.pendingPostAttackDelaySec = nil

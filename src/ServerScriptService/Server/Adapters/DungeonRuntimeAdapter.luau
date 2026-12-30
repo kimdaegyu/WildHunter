@@ -45,6 +45,17 @@ local C = {
 	STEP_SEC = 0.1,
 	SYNC_SEC = 0.5,
 	BOSS_HIT_RADIUS = 8,
+	CLIP_TIMINGS = require(ReplicatedStorage.Shared.Config.BossClipTimingConfig),
+	ACTIVE_WINDOW_PATTERNS = {
+		BasicAttack = true,
+		N01 = true,
+		N02 = true,
+		N03 = true,
+		N04 = true,
+		N05 = true,
+		N06 = true,
+		N08 = true,
+	} :: { [string]: boolean },
 	ARENA_PERIMETER_SEGMENTS = 36,
 	ARENA_WALL_HEIGHT = 13,
 	DOOR_SEAL_OPEN_TRANSPARENCY = 0.92,
@@ -68,6 +79,12 @@ local C = {
 		"_Walk",
 		"_Chase",
 		"_Loop",
+		"_Tired",
+		"_Orc",
+		"_Warrior",
+		"_CrossJump",
+		"_SwingDance",
+		"_Heavy",
 		"_DumbbellCurl",
 		"_BicepCurl",
 		"_AirSquat",
@@ -95,6 +112,10 @@ local C = {
 		"Boss_Gym_Exercise_BackSquat",
 		"Boss_Gym_Exercise_KettlebellSwing",
 		"Boss_AshWyvern_Death",
+		"Boss_Idle_CrossJump",
+		"Boss_Idle_SwingDance",
+		"Boss_Common_Exhausted_Tired",
+		"Boss_Common_Charge_Windup_Loop",
 		"Boss_Common_Chase_Loop",
 		"Boss_Common_Brake",
 		"Boss_Common_Swipe_Left",
@@ -251,6 +272,9 @@ type FloorVisual = {
 	planResetSeq: number,
 	planCastId: number,
 	lastPlayedCastSeq: number,
+	lastPlayedStageId: number,
+	recoveryIdleLatchedCastSeq: number,
+	finishedOneShotKeys: { [string]: boolean },
 	lastPlanVariant: string?,
 	lastPlanCastId: number,
 	planPatternTargetUserId: number?,
@@ -265,6 +289,13 @@ type FloorVisual = {
 	firstCastUsedByPattern: { [string]: boolean },
 	p047GroggyStartAt: number?,
 	p047GroggyEndAt: number?,
+	exhaustedStartAt: number?,
+	exhaustedEndAt: number?,
+	exhaustedCueSent: boolean,
+	pendingWallCrashAt: number?,
+	pendingWallCrashCastId: number?,
+	clipStartedAt: number,
+	lastClipName: string?,
 	p030GroggyState: any,
 	p023SweepDir: number,
 	cleanseFlowers: { [number]: { state: any, model: Model, fillFrame: Frame? } },
@@ -2431,6 +2462,9 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		planResetSeq = 0,
 		planCastId = 0,
 		lastPlayedCastSeq = -1,
+		lastPlayedStageId = -1,
+		recoveryIdleLatchedCastSeq = -1,
+		finishedOneShotKeys = {},
 		lastPlanVariant = nil,
 		lastPlanCastId = 0,
 		planPatternTargetUserId = nil,
@@ -2445,6 +2479,13 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		firstCastUsedByPattern = {},
 		p047GroggyStartAt = nil,
 		p047GroggyEndAt = nil,
+		exhaustedStartAt = nil,
+		exhaustedEndAt = nil,
+		exhaustedCueSent = false,
+		pendingWallCrashAt = nil,
+		pendingWallCrashCastId = nil,
+		clipStartedAt = 0,
+		lastClipName = nil,
 		p030GroggyState = nil,
 		p023SweepDir = 1,
 		cleanseFlowers = {},
@@ -5518,6 +5559,13 @@ function Present.cancelPlan(visual: FloorVisual)
 	table.clear(visual.firedDedupeHits)
 	visual.p047GroggyStartAt = nil
 	visual.p047GroggyEndAt = nil
+	visual.exhaustedStartAt = nil
+	visual.exhaustedEndAt = nil
+	visual.exhaustedCueSent = false
+	visual.pendingWallCrashAt = nil
+	visual.pendingWallCrashCastId = nil
+	visual.lastPlayedStageId = -1
+	table.clear(visual.finishedOneShotKeys)
 	visual.pendingCoverRockSpawn = false
 	visual.reflectCancelled = true
 	local current = world
@@ -5572,6 +5620,13 @@ function Present.resetPhase2(visual: FloorVisual)
 	table.clear(visual.firstCastUsedByPattern)
 	visual.p047GroggyStartAt = nil
 	visual.p047GroggyEndAt = nil
+	visual.exhaustedStartAt = nil
+	visual.exhaustedEndAt = nil
+	visual.exhaustedCueSent = false
+	visual.pendingWallCrashAt = nil
+	visual.pendingWallCrashCastId = nil
+	visual.lastPlayedStageId = -1
+	table.clear(visual.finishedOneShotKeys)
 	visual.p030GroggyState = nil
 	Present.clearP046Reflect(visual, runtime)
 	visual.invulnWindowStartAt = nil
@@ -6544,6 +6599,13 @@ function Present.startPlan(
 	visual.p047GroggyEndAt = if plan.postLandingGroggyStartServerTime ~= nil
 		then plan.postLandingGroggyStartServerTime + (plan.postLandingGroggyDurationSec or 3.0)
 		else nil
+	visual.exhaustedStartAt = plan.exhaustedStartServerTime
+	visual.exhaustedEndAt = if plan.exhaustedStartServerTime ~= nil
+		then plan.exhaustedStartServerTime + (plan.exhaustedDurationSec or 2.0)
+		else nil
+	visual.exhaustedCueSent = false
+	visual.pendingWallCrashAt = nil
+	visual.pendingWallCrashCastId = nil
 	for _, bp in plan.stages do
 		if now >= bp.stage.startServerTime then
 			visual.spawnedStageIds[bp.stageId] = true
@@ -6837,6 +6899,35 @@ function Present.beginBossDash(visual: FloorVisual, startX: number, startZ: numb
 	end
 end
 
+function Present.triggerChargeWallCrashStun(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	_now: number
+): boolean
+	local stunnedBoss, applied = BossCombatFSM.applyWallCrashStun(runtime.boss, BossCombatFSM.WALL_CRASH_STUN_SEC)
+	if not applied then
+		return false
+	end
+	Present.cancelPlan(visual)
+	runtime.boss = stunnedBoss
+	visual.exhaustedStartAt = nil
+	visual.exhaustedEndAt = nil
+	visual.exhaustedCueSent = false
+	visual.pendingWallCrashAt = nil
+	visual.pendingWallCrashCastId = nil
+	Present.sendPacket(visual, {
+		kind = "ChargeWallCrash",
+		resetSeq = runtime.bossResetSeq,
+		castId = runtime.bossCastSeq,
+		stageId = 0,
+		seq = 1,
+		originX = visual.bossX,
+		originZ = visual.bossZ,
+		floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil),
+	}, nil)
+	return true
+end
+
 function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, bp: any, now: number)
 	-- P066_LeapSlam and N07 land directly on the locked target circle.
 	if bp.stage.patternCode == "P066_LeapSlam" or bp.stage.patternCode == "N07" then
@@ -6850,10 +6941,15 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 		local plan = visual.activePlan
 		local dashStartX = visual.bossX
 		local dashStartZ = visual.bossZ
+		local hitWall = plan.chargeHitsWall == true
 		if type(plan.lockedChargeEndX) == "number" and type(plan.lockedChargeEndZ) == "number" then
 			visual.bossX = plan.lockedChargeEndX
 			visual.bossZ = plan.lockedChargeEndZ
 			Present.beginBossDash(visual, dashStartX, dashStartZ, visual.bossX, visual.bossZ)
+		end
+		if hitWall then
+			visual.pendingWallCrashAt = now + BossPoseRules.BOSS_DASH_LERP_SEC
+			visual.pendingWallCrashCastId = runtime.bossCastSeq
 		end
 		if type(plan.magmaTrailDrops) == "table" then
 			local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
@@ -6892,7 +6988,8 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 		local layout = visual.layout
 		local dashStartX = visual.bossX
 		local dashStartZ = visual.bossZ
-		visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+		local hitWall = false
+		visual.bossX, visual.bossZ, hitWall = BossPoseRules.computeArenaClampedLungeWithWallHit(
 			visual.bossX,
 			visual.bossZ,
 			stage.dirX,
@@ -6903,6 +7000,10 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 			layout.bossArenaRadius
 		)
 		Present.beginBossDash(visual, dashStartX, dashStartZ, visual.bossX, visual.bossZ)
+		if hitWall then
+			visual.pendingWallCrashAt = now + BossPoseRules.BOSS_DASH_LERP_SEC
+			visual.pendingWallCrashCastId = runtime.bossCastSeq
+		end
 	end
 	-- P002 fox charge actually lunges the boss along the locked telegraph line.
 	if bp.stage.patternCode == "P002" then
@@ -6923,7 +7024,8 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 		local layout = visual.layout
 		local dashStartX = visual.bossX
 		local dashStartZ = visual.bossZ
-		visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+		local hitWall = false
+		visual.bossX, visual.bossZ, hitWall = BossPoseRules.computeArenaClampedLungeWithWallHit(
 			stage.originX,
 			stage.originZ,
 			stage.dirX,
@@ -6934,6 +7036,10 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 			layout.bossArenaRadius
 		)
 		Present.beginBossDash(visual, dashStartX, dashStartZ, visual.bossX, visual.bossZ)
+		if hitWall then
+			visual.pendingWallCrashAt = now + BossPoseRules.BOSS_DASH_LERP_SEC
+			visual.pendingWallCrashCastId = runtime.bossCastSeq
+		end
 	end
 	-- P023 Stage 1 short charge repositions the boss to the clamped non-wall-pinned landing center.
 	if bp.stage.patternCode == "P023" and bp.stageId == 1 and visual.activePlan ~= nil then
@@ -6998,7 +7104,8 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 	}
 	Present.forEachCombatant(runtime, function(userId, player, root, humanoid)
 		local stageUserKey = tostring(bp.stageId) .. ":" .. tostring(userId)
-		if stage.patternCode == "BasicAttack" and visual.stageHitUsers[stageUserKey] then
+		local usesWindowDedupe = C.ACTIVE_WINDOW_PATTERNS[stage.patternCode] == true
+		if usesWindowDedupe and visual.stageHitUsers[stageUserKey] then
 			return
 		end
 		local inside = Present.stageRules.isPointInGeometry(
@@ -7087,7 +7194,7 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 				end
 				visual.firedDedupeHits[dedupeKey] = true
 			end
-			if stage.patternCode == "BasicAttack" then
+			if usesWindowDedupe then
 				visual.stageHitUsers[stageUserKey] = true
 			end
 			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, impact, stage.defenseTag)
@@ -7219,6 +7326,44 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 			end
 			visual.p047GroggyStartAt = nil
 			visual.p047GroggyEndAt = nil
+		end
+	end
+	-- Trigger scheduled charge wall-crash stun at the exact moment the dash slams into the arena wall.
+	if visual.pendingWallCrashAt ~= nil then
+		local validCast = visual.pendingWallCrashCastId == runtime.bossCastSeq
+		if
+			not validCast
+			or runtime.boss.phase == "Dead"
+			or runtime.boss.phase == "Stunned"
+			or runtime.boss.phase == "KnockedDown"
+		then
+			visual.pendingWallCrashAt = nil
+			visual.pendingWallCrashCastId = nil
+		elseif now >= visual.pendingWallCrashAt then
+			visual.pendingWallCrashAt = nil
+			visual.pendingWallCrashCastId = nil
+			Present.triggerChargeWallCrashStun(visual, runtime, now)
+		end
+	end
+	-- Manage post-charge / post-signature Exhausted punish window (e.g. N06, P002, P002_Magma, P044, P044_Hyper).
+	if visual.exhaustedStartAt ~= nil and visual.exhaustedEndAt ~= nil then
+		local exhaustedBlocked = runtime.boss.phase == "Dead"
+			or runtime.boss.phase == "Stunned"
+			or runtime.boss.phase == "KnockedDown"
+			or runtime.boss.phase == "PartBreak"
+		if now >= visual.exhaustedStartAt and now < visual.exhaustedEndAt and not exhaustedBlocked then
+			runtime.boss.damageStateOverride = "GroggyExpose"
+			if not visual.exhaustedCueSent then
+				visual.exhaustedCueSent = true
+				Present.emitBossSfx(visual, runtime, "BossExhaustedPant", 0)
+			end
+		elseif now >= visual.exhaustedEndAt or exhaustedBlocked then
+			if runtime.boss.damageStateOverride == "GroggyExpose" and runtime.boss.phase ~= "Stunned" then
+				runtime.boss.damageStateOverride = nil
+			end
+			visual.exhaustedStartAt = nil
+			visual.exhaustedEndAt = nil
+			visual.exhaustedCueSent = false
 		end
 	end
 	-- Manage P046 single-sequence Reflect (4.0s, facing locked) then 2.0s Exhausted recovery.
@@ -7378,8 +7523,14 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 		local isAnimDrivenBasic = bp.stage.patternCode == "BasicAttack"
 			and bp.spawnsHazardSpec == nil
 			and bp.stage.hitMode == "Instant"
+		local isActiveWindowMelee = C.ACTIVE_WINDOW_PATTERNS[bp.stage.patternCode] == true
+			and bp.spawnsHazardSpec == nil
+			and bp.stage.hitMode == "Instant"
 		local bossAnimPlaying = visual.bossModel ~= nil and AnimationDriver.isPlayingNonLooped(visual.bossModel)
-		local hitFallbackGraceSec = if isAnimDrivenBasic then (if bp.hideTelegraph == true then 0.55 else 0.45) else 0
+		local hitFallbackGraceSec = if isAnimDrivenBasic
+			then (if bp.hideTelegraph == true then 0.55 else 0.45)
+			elseif isActiveWindowMelee then 0.14
+			else 0
 		if
 			visual.spawnedStageIds[id]
 			and not visual.firedStageIds[id]
@@ -7393,13 +7544,13 @@ function Present.stepPlan(visual: FloorVisual, runtime: DungeonRuntimeDomain.Flo
 				bp.stage.dirZ = -math.cos(visual.bossYaw)
 			end
 			visual.firedStageIds[id] = true
-			if isAnimDrivenBasic then
+			if isActiveWindowMelee then
 				visual.activeHitWindowStageIds[id] = true
 			end
 			Present.fireStage(visual, runtime, bp, now)
-		elseif isAnimDrivenBasic and visual.activeHitWindowStageIds[id] then
+		elseif isActiveWindowMelee and visual.activeHitWindowStageIds[id] then
 			-- Keep sweeping while the animation HitStart..HitEnd window is open (deduped per player per stage).
-			if bp.hideTelegraph == true and bp.stage.originRef == "BossStart" then
+			if isAnimDrivenBasic and bp.hideTelegraph == true and bp.stage.originRef == "BossStart" then
 				bp.stage.originX = visual.bossX
 				bp.stage.originZ = visual.bossZ
 				bp.stage.dirX = -math.sin(visual.bossYaw)
@@ -7713,15 +7864,20 @@ local function onBossMarker(visual: FloorVisual?, model: Model, event: Animation
 	if event.kind == "HitStart" then
 		for _, bp in plan.stages do
 			local id = bp.stageId
+			local isBasic = bp.stage.patternCode == "BasicAttack"
+			local isWindowMelee = C.ACTIVE_WINDOW_PATTERNS[bp.stage.patternCode] == true
+			local withinMarkerWindow = isBasic
+				or (now >= bp.stage.startServerTime and now >= bp.stage.hitStartServerTime - 0.35)
 			if
-				bp.stage.patternCode == "BasicAttack"
+				isWindowMelee
+				and withinMarkerWindow
 				and bp.spawnsHazardSpec == nil
 				and bp.stage.hitMode == "Instant"
 				and not visual.firedStageIds[id]
 			then
 				visual.spawnedStageIds[id] = true
 				Present.aimPlanStage(visual, runtime, bp, now, true)
-				if bp.hideTelegraph == true and bp.stage.originRef == "BossStart" then
+				if isBasic and bp.hideTelegraph == true and bp.stage.originRef == "BossStart" then
 					-- Sync hidden melee hitboxes to the boss's exact position and live facing at the animation HitStart marker.
 					bp.stage.originX = visual.bossX
 					bp.stage.originZ = visual.bossZ
@@ -8601,7 +8757,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				)
 				local movedX = visual.bossX - prevX
 				local movedZ = visual.bossZ - prevZ
-				if movedX * movedX + movedZ * movedZ > 0.05 * 0.05 then
+				local minStep = math.min(0.05, math.max(1e-4, dt))
+				if movedX * movedX + movedZ * movedZ > minStep * minStep then
 					approachMoved = true
 					local nowStep = os.clock()
 					local stepInterval = if boss.isEnraged then 0.42 else 0.52
@@ -8633,7 +8790,11 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		local dashStartZ = visual.bossZ
 		local dirSign = if delta > 0 then 1 else -1
 		local stepDist = math.abs(delta)
-		visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+		local isWallCrashCharge = delta > 0
+			and boss.activePattern ~= nil
+			and BossPoseRules.isWallCrashChargePattern(boss.activePattern.patternCode)
+		local hitWall = false
+		visual.bossX, visual.bossZ, hitWall = BossPoseRules.computeArenaClampedLungeWithWallHit(
 			visual.bossX,
 			visual.bossZ,
 			-math.sin(visual.bossYaw) * dirSign,
@@ -8641,7 +8802,9 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			stepDist,
 			layout.bossArenaCenter.x,
 			layout.bossArenaCenter.z,
-			layout.bossArenaRadius
+			layout.bossArenaRadius,
+			nil,
+			if isWallCrashCharge then moved else nil
 		)
 		local dashNow = Workspace:GetServerTimeNow()
 		if visual.dashStartAt ~= nil and visual.dashEndAt ~= nil and dashNow <= visual.dashEndAt then
@@ -8649,6 +8812,12 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			visual.dashEndZ = visual.bossZ
 		elseif stepDist >= 4 then
 			Present.beginBossDash(visual, dashStartX, dashStartZ, visual.bossX, visual.bossZ)
+		end
+		if isWallCrashCharge and hitWall then
+			if Present.triggerChargeWallCrashStun(visual, runtime, dashNow) then
+				boss = runtime.boss
+				visual.lastMovedDistInPattern = 0
+			end
 		end
 	end
 
@@ -8673,6 +8842,26 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		and (runtime.session.bossEncounterActive == true or boss.phase ~= "Idle")
 		and gymClip == pose.animClipName
 	local routedFoxCharge = false
+	local nowServer = Workspace:GetServerTimeNow()
+	local isExhaustedNow = visual.exhaustedStartAt ~= nil
+		and visual.exhaustedEndAt ~= nil
+		and nowServer >= (visual.exhaustedStartAt :: number)
+		and nowServer < (visual.exhaustedEndAt :: number)
+	local activeStageIndex: number? = nil
+	local activeStageBlueprint: any = nil
+	if visual.activePlan ~= nil and type(visual.activePlan.stages) == "table" and #visual.activePlan.stages > 0 then
+		local stageIds: { number } = {}
+		local bpByStageId: { [number]: any } = {}
+		for _, bp in visual.activePlan.stages do
+			table.insert(stageIds, bp.stageId)
+			bpByStageId[bp.stageId] = bp
+		end
+		local resolvedStageId, allEnded = BossPoseRules.resolveClipStageId(stageIds, visual.endedStageIds)
+		activeStageIndex = resolvedStageId
+		if not allEnded and resolvedStageId ~= nil then
+			activeStageBlueprint = bpByStageId[resolvedStageId]
+		end
+	end
 	if isCombatPhase then
 		local brokenNow = Present.brokenPartFlags(boss)
 		local activeVariant = if visual.activePlan ~= nil
@@ -8689,6 +8878,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			phaseElapsed = boss.phaseElapsed,
 			statusDuration = boss.statusDuration,
 			approachMoved = approachMoved,
+			stageIndex = activeStageIndex,
+			isExhausted = isExhaustedNow,
 			defaultClip = gymClip,
 		})
 		gymClip = routedClip
@@ -8705,8 +8896,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	local useWalkFallback = isApproachWalk or isChargeLunge
 	if useWalkFallback then
 		if boss.phase == "Approach" then
-			-- Heavy giant-stomp cadence on the 0.88s Boss_Common_Chase_Loop (~1.04s normal / ~0.84s enraged per 2 stomps).
-			clipSpeed = if boss.isEnraged then 1.05 else 0.85
+			clipSpeed = BossPoseRules.resolveBossApproachSpeed(bossMonsterId, boss.isEnraged)
 		else
 			if gymFallbacks == nil then
 				gymFallbacks = { "Boss_Common_Chase_Loop", "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
@@ -8720,19 +8910,119 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	model:SetAttribute("BossStatusTint", pose.statusTint)
 	applyBossTint(visual, pose.statusTint)
 
-	-- Rigged bosses animate through authored clips; whitebox bosses keep the exact pose tilt below.
+	-- Option C: decouple attack clip playback from recoveryEndSec (no slow-motion stretching across punish windows).
+	-- Universal anti-ghost guard across B1F-B15F:
+	--   * Multi-stage repeated actions (P047 3-wave stomp, P015 bursts, P044_Hyper dashes, N04 2-hit) restart cleanly on stage advance.
+	--   * Multi-hit single clips (N01, N02) use one steady speed aligned to the final combo strike.
+	--   * Every non-looped one-shot clip (clipName:stageKey) can play at most once per cast/stage and latches into rest pose on finish.
 	local targetDuration: number? = nil
-	if
-		not useWalkFallback
-		and boss.activePattern ~= nil
-		and (boss.phase == "Telegraph" or boss.phase == "Active" or boss.phase == "Recovery")
-	then
-		local enrageMult = if boss.isEnraged then math.max(1, boss.enrageSpeedMult) else 1
-		if boss.activePattern.patternCode == "BasicAttack" then
-			-- Play Mixamo basic punch/slam clips at natural mocap speed (only scaled by enrage) so punches never fast-forward abruptly.
+	local isAttackPhase = boss.phase == "Telegraph" or boss.phase == "Active" or boss.phase == "Recovery"
+	local activeCode = if boss.activePattern ~= nil then boss.activePattern.patternCode else nil
+	local perStageRestart = BossPoseRules.shouldRestartClipPerStage(activeCode)
+	local stageKey = if perStageRestart then (activeStageIndex or 0) else 0
+	local isNewCast = isAttackPhase and runtime.bossCastSeq ~= visual.lastPlayedCastSeq
+	local isNewRepeatedStage = isAttackPhase
+		and perStageRestart
+		and activeStageIndex ~= nil
+		and activeStageIndex ~= visual.lastPlayedStageId
+	local shouldRestart = isNewCast or isNewRepeatedStage
+	if isNewCast then
+		visual.lastPlayedCastSeq = runtime.bossCastSeq
+		visual.lastPlayedStageId = activeStageIndex or -1
+		visual.recoveryIdleLatchedCastSeq = -1
+		table.clear(visual.finishedOneShotKeys)
+		visual.clipStartedAt = nowServer
+		visual.lastClipName = gymClip
+	elseif isNewRepeatedStage then
+		visual.lastPlayedStageId = activeStageIndex :: number
+		visual.clipStartedAt = nowServer
+		visual.lastClipName = gymClip
+	elseif gymClip ~= visual.lastClipName then
+		visual.clipStartedAt = nowServer
+		visual.lastClipName = gymClip
+	end
+	if not useWalkFallback and boss.activePattern ~= nil and isAttackPhase then
+		local enrageMult = if boss.isEnraged and boss.activePattern.preserveTimingFloors ~= true
+			then math.max(1, boss.enrageSpeedMult)
+			else 1
+		local oneShotKey = gymClip .. ":" .. tostring(stageKey)
+		local finishedOneShot = not shouldRestart
+			and not isExhaustedNow
+			and not isLoopedBossClip(gymClip)
+			and AnimationDriver.hasClipState(model, gymClip)
+			and not AnimationDriver.isPlayingNonLooped(model)
+		if finishedOneShot then
+			visual.finishedOneShotKeys[oneShotKey] = true
+			if boss.phase == "Recovery" then
+				visual.recoveryIdleLatchedCastSeq = runtime.bossCastSeq
+			end
+		end
+		if
+			not isExhaustedNow
+			and (
+				visual.finishedOneShotKeys[oneShotKey] == true
+				or (boss.phase == "Recovery" and visual.recoveryIdleLatchedCastSeq == runtime.bossCastSeq)
+			)
+		then
+			local restClip, restFallbacks =
+				BossPoseRules.resolveBossRecoveryRestClip(bossMonsterId, boss.activePattern.patternCode)
+			gymClip = restClip
+			gymFallbacks = restFallbacks
+			clipSpeed = 1
+			shouldRestart = false
+		elseif boss.activePattern.patternCode == "BasicAttack" then
 			clipSpeed = enrageMult
 		else
-			targetDuration = boss.activePattern.recoveryEndSec / enrageMult
+			local clipTiming = C.CLIP_TIMINGS.get(gymClip)
+			if
+				clipTiming ~= nil
+				and not clipTiming.looped
+				and clipTiming.hitWindows ~= nil
+				and #clipTiming.hitWindows >= 2
+			then
+				local lastWin = clipTiming.hitWindows[#clipTiming.hitWindows]
+				local planLastHitRel: number? = nil
+				if
+					visual.activePlan ~= nil
+					and type(visual.activePlan.stages) == "table"
+					and #visual.activePlan.stages > 0
+				then
+					local lastBp = visual.activePlan.stages[#visual.activePlan.stages]
+					if lastBp ~= nil and lastBp.stage ~= nil then
+						local rel = lastBp.stage.hitStartServerTime - visual.clipStartedAt
+						if rel > 0.1 then
+							planLastHitRel = rel
+						end
+					end
+				end
+				clipSpeed = BossPoseRules.computeMultiHitComboSpeed(lastWin.hitStart, planLastHitRel, enrageMult)
+			elseif clipTiming ~= nil and not clipTiming.looped and clipTiming.hitStartSec ~= nil then
+				local targetHitStartInClip: number? = nil
+				local targetHitEndInClip: number? = nil
+				if activeStageBlueprint ~= nil and activeStageBlueprint.stage ~= nil then
+					local st = activeStageBlueprint.stage
+					local relStart = st.hitStartServerTime - visual.clipStartedAt
+					local relEnd = st.hitEndServerTime - visual.clipStartedAt
+					if relStart > 0.05 then
+						targetHitStartInClip = relStart
+						targetHitEndInClip = math.max(relStart + 0.16, relEnd)
+					end
+				elseif boss.activePattern.hitStartSec > 0.05 then
+					targetHitStartInClip = boss.activePattern.hitStartSec
+					targetHitEndInClip = math.max(boss.activePattern.hitStartSec + 0.16, boss.activePattern.hitEndSec)
+				end
+				clipSpeed = BossPoseRules.computeBossAttackPlaybackSpeed({
+					clipLengthSec = clipTiming.lengthSec,
+					clipHitStartSec = clipTiming.hitStartSec,
+					clipHitEndSec = clipTiming.hitEndSec,
+					targetHitStartSec = targetHitStartInClip,
+					targetHitEndSec = targetHitEndInClip,
+					elapsedInClipSec = math.max(0, nowServer - visual.clipStartedAt),
+					enrageSpeedMult = enrageMult,
+				})
+			else
+				clipSpeed = enrageMult
+			end
 		end
 	elseif boss.phase == "PartBreak" or boss.phase == "Flinch" then
 		targetDuration = boss.statusDuration
@@ -8753,11 +9043,6 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				or boss.phase == "Idle"
 			then 0.14
 			else 0.08
-		local isAttackPhase = boss.phase == "Telegraph" or boss.phase == "Active" or boss.phase == "Recovery"
-		local shouldRestart = isAttackPhase and runtime.bossCastSeq ~= visual.lastPlayedCastSeq
-		if shouldRestart then
-			visual.lastPlayedCastSeq = runtime.bossCastSeq
-		end
 		animated, resolvedClip, fallbackReason = playBossClip(
 			visual,
 			model,

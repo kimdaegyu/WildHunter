@@ -7,7 +7,14 @@ local BigNumberRules = if script then require((script.Parent :: any).BigNumberRu
 
 local CheatRules = {}
 
-export type CheatId = "ResetAccountData" | "ZeroDamage" | "SetGold" | "GrantBossCage" | "SetHunterLevel" | "DamageMult"
+export type CheatId =
+	"ResetAccountData"
+	| "ZeroDamage"
+	| "SetGold"
+	| "GrantBossCage"
+	| "SetHunterLevel"
+	| "DamageMult"
+	| "BossDebugTelegraph"
 
 export type CheatDef = {
 	id: CheatId,
@@ -51,6 +58,11 @@ export type SetHunterLevelSpec = {
 
 export type DamageMultSpec = {
 	mult: number,
+}
+
+export type BossDebugTelegraphSpec = {
+	enabled: boolean,
+	showTiming: boolean,
 }
 
 -- Narrow slices of the dungeon floor / boss monster rows. The adapter fills these from the live sheets.
@@ -137,6 +149,15 @@ function CheatRules.catalog(): { CheatDef }
 			param2LabelKey = "Cheat.DamageMult.P2",
 			param1Default = "10",
 			param2Default = "",
+		},
+		{
+			id = "BossDebugTelegraph",
+			nameKey = "Cheat.DebugTelegraph.Name",
+			descKey = "Cheat.DebugTelegraph.Desc",
+			param1LabelKey = "Cheat.DebugTelegraph.P1",
+			param2LabelKey = "Cheat.DebugTelegraph.P2",
+			param1Default = "1",
+			param2Default = "1",
 		},
 	}
 end
@@ -335,6 +356,37 @@ function CheatRules.resolveBossCageGrant(
 		return false, "NoCageDrop", nil
 	end
 	return true, nil, { eggId = eggId, sourceFloor = floor }
+end
+
+local function parseToggle(token: string, defaultOn: boolean): boolean?
+	if token == "" then
+		return defaultOn
+	end
+	if token == "1" or token == "on" or token == "true" then
+		return true
+	end
+	if token == "0" or token == "off" or token == "false" then
+		return false
+	end
+	return nil
+end
+
+-- Param 1 enables the Studio ground overlay. Param 2 shows the timing HUD. Empty defaults to on.
+function CheatRules.parseBossDebugTelegraph(
+	param1: unknown,
+	param2: unknown
+): (boolean, string?, BossDebugTelegraphSpec?)
+	local enabledText = readParam(param1)
+	local timingText = readParam(param2)
+	if enabledText == nil or timingText == nil then
+		return false, "InvalidParam", nil
+	end
+	local enabled = parseToggle(enabledText, true)
+	local showTiming = parseToggle(timingText, true)
+	if enabled == nil or showTiming == nil then
+		return false, "InvalidParam", nil
+	end
+	return true, nil, { enabled = enabled, showTiming = showTiming }
 end
 
 function CheatRules.parseZeroDamage(param1: unknown, param2: unknown): (boolean, string?, ZeroDamageSpec?)

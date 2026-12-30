@@ -531,4 +531,20 @@ return function(t: any)
 		assert.equal(again.bonusDrop, nil)
 		assert.falsy(again.grantHitRewards)
 	end)
+
+	t.test("applyWallCrashStun enters 3.0s Stunned with GroggyExpose and clears override on recovery", function()
+		local state = BossCombatFSM.createInitial(1000, 250, 320, { HORN })
+		local stunned, applied = BossCombatFSM.applyWallCrashStun(state)
+		assert.truthy(applied)
+		assert.equal(stunned.phase, "Stunned")
+		assert.equal(stunned.statusDuration, BossCombatFSM.WALL_CRASH_STUN_SEC)
+		assert.equal(BossCombatFSM.resolveDamageState(stunned), "GroggyExpose")
+		-- Does not re-trigger while already Stunned
+		local _, second = BossCombatFSM.applyWallCrashStun(stunned)
+		assert.falsy(second)
+		-- Recovers to Idle and clears GroggyExpose override
+		local recovered = BossCombatFSM.step(stunned, BossCombatFSM.WALL_CRASH_STUN_SEC + 0.05)
+		assert.equal(recovered.phase, "Idle")
+		assert.equal(BossCombatFSM.resolveDamageState(recovered), "Vulnerable")
+	end)
 end

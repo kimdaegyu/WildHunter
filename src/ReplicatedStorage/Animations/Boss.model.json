@@ -6,7 +6,44 @@
       "ClassName": "Animation",
       "Properties": {
         "AnimationId": "rbxassetid://114458804001621"
-      }
+      },
+      "Children": [
+        {
+          "Name": "Boss_Common_Exhausted_Tired",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://120383750498195"
+          }
+        },
+        {
+          "Name": "Boss_Idle_Orc",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://83127779446690"
+          }
+        },
+        {
+          "Name": "Boss_Idle_Warrior",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://116264545450946"
+          }
+        },
+        {
+          "Name": "Boss_Idle_CrossJump",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://89841381559108"
+          }
+        },
+        {
+          "Name": "Boss_Idle_SwingDance",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://101320260748366"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_Walk",
@@ -27,6 +64,27 @@
           "ClassName": "Animation",
           "Properties": {
             "AnimationId": "rbxassetid://101378532572389"
+          }
+        },
+        {
+          "Name": "Boss_Common_Backstep",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://116871044132644"
+          }
+        },
+        {
+          "Name": "Boss_Common_AirJump",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://124083428635202"
+          }
+        },
+        {
+          "Name": "Boss_Walk_Heavy",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://128802057584723"
           }
         }
       ]
@@ -79,6 +137,41 @@
           "Properties": {
             "AnimationId": "rbxassetid://108809385681918"
           }
+        },
+        {
+          "Name": "Boss_Common_QuadPunch",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://71618648921200"
+          }
+        },
+        {
+          "Name": "Boss_Common_DropKick",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://118911901396416"
+          }
+        },
+        {
+          "Name": "Boss_Common_FlyingKick_L",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://128180595726673"
+          }
+        },
+        {
+          "Name": "Boss_Common_FlyingKneeCombo",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://122048412051813"
+          }
+        },
+        {
+          "Name": "Boss_Common_BodyJabCross",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://105672856262209"
+          }
         }
       ]
     },
@@ -87,7 +180,23 @@
       "ClassName": "Animation",
       "Properties": {
         "AnimationId": "rbxassetid://113170801991291"
-      }
+      },
+      "Children": [
+        {
+          "Name": "Boss_Common_TailSpinSweep",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://105077379043463"
+          }
+        },
+        {
+          "Name": "Boss_Common_CrescentKick_L",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://105077379043463"
+          }
+        }
+      ]
     },
     {
       "Name": "Boss_AshWyvern_LungingBite_01",
@@ -108,6 +217,13 @@
           "ClassName": "Animation",
           "Properties": {
             "AnimationId": "rbxassetid://133340348846118"
+          }
+        },
+        {
+          "Name": "Boss_Common_Charge_Windup_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://104839844138052"
           }
         }
       ]
@@ -159,6 +275,76 @@
           "ClassName": "Animation",
           "Properties": {
             "AnimationId": "rbxassetid://113170801991291"
+          }
+        },
+        {
+          "Name": "Boss_Common_StompWave",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://120799737564174"
+          }
+        },
+        {
+          "Name": "Boss_Common_Cast_Charge_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://115415140270869"
+          }
+        },
+        {
+          "Name": "Boss_Common_Cast_Release_Roar",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://74912150075549"
+          }
+        },
+        {
+          "Name": "Boss_Common_Cast_Fire_2H",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://101367188400084"
+          }
+        },
+        {
+          "Name": "Boss_Common_Breath_Fire_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://111954755975936"
+          }
+        },
+        {
+          "Name": "Boss_Common_FrontFireball",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://116219257459125"
+          }
+        },
+        {
+          "Name": "Boss_Common_Throw_Dumbbell",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://74849853635213"
+          }
+        },
+        {
+          "Name": "Boss_Common_Reflect_Guard_Loop",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://102474396181159"
+          }
+        },
+        {
+          "Name": "Boss_Common_Summon_GroundSlam",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://101599231139403"
+          }
+        },
+        {
+          "Name": "Boss_Common_Slam_Overhead_L",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://108717263883844"
           }
         }
       ]

@@ -81,7 +81,7 @@ return function(t: any)
 			BossMultiStageRules.buildCastPlan("N05", baseCtx({ brokenParts = { Tail = true } })) :: BossMultiStageRules.CastPlan
 		assert.equal(n05Broken.resolvedVariant, "N05_TailBrokenHipShove")
 		assert.equal(n05Broken.stages[1].stage.geometry.shape, "Circle")
-		assert.equal(n05Broken.stages[1].stage.geometry.radius, 10.0) -- zero phantom tail reach
+		assert.equal(n05Broken.stages[1].stage.geometry.radius, 13.5) -- shortened body/arm reach, zero phantom tail reach
 	end)
 
 	t.test(

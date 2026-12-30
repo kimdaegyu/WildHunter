@@ -51,7 +51,7 @@ BuffShrineAtkBonus,0.25,number,Attack bonus fraction granted by a Buff Shrine
 BuffShrineMoveSpeedBonus,0.2,number,Move speed bonus fraction granted by a Buff Shrine
 LobbyPlotDepth,130,number,"Radial depth, entrance 105 and rear wall 235"
 LobbyPlotDummyLateralOffset,16,number,Lateral offset along plot local +X (viewer-left of gate) in studs for Training Dummy
-LobbyOwnerAvatarHeightY,24.75,number,Height in studs of OwnerAvatarAnchor above PlotGround (1.5x original 16.5)
+LobbyOwnerAvatarHeightY,37.125,number,Height in studs of OwnerAvatarAnchor above PlotGround (150% of previous 24.75)
 DummyAutoOrbitSpeedDegPerSec,45,number,Clockwise angular orbit speed in degrees/sec around Training Dummy during auto-train
 DummyAutoOrbitRadiusStuds,4.5,number,Common orbit radius in studs around Training Dummy for all weapons during auto-train
 DummyAutoMasteryTickSec,1,number,Fixed interval in seconds for silent Mastery accrual and UI popup during auto-train
