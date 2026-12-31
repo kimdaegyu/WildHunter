@@ -101,3 +101,11 @@ BossG01RageDurationSec,8,number,G01 protein rage buff duration in seconds after 
 BossG01RageDamageMult,1.4,number,G01 boss attack damage multiplier during protein rage (+40%)
 BossG01RageSpeedMult,1.3,number,G01 boss attack speed multiplier during protein rage (+30%)
 BossG01RageExhaustedSec,2,number,G01 post-rage exhaustion duration in seconds
+BossG04TotalSwings,3,number,G04 kettlebell swing count before slipping on final swing
+BossG04FlightSpeed,92,number,G04 slipped kettlebell straight flight speed in studs per second
+BossG04FlightDamageMult,1.15,number,G04 slipped kettlebell straight-line hit damage multiplier
+BossG04BounceDamageMult,0.95,number,G04 kettlebell wall-bounce landing AoE damage multiplier
+BossG04BounceDurationSec,0.6,number,G04 airborne duration in seconds from wall impact to bounce landing
+BossG04OffBalanceSec,3.8,number,G04 off-balance counter-topple window duration in seconds after recoil
+BossG04CounterDpsSec,1.6,number,G04 reference party DPS seconds required during off-balance to topple boss
+BossG04ToppleDownSec,5,number,G04 boss knockdown GroggyExpose duration after off-balance counter topple

@@ -2342,6 +2342,31 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = Color3.fromRGB(56, 189, 248),
 		durationSec = 2.2,
 	},
+	BossG04Spawn = {
+		key = LocalizationKeys.Boss_Callout_G04_Spawn,
+		color = Color3.fromRGB(251, 146, 60),
+		durationSec = 2.6,
+	},
+	BossG04Slip = {
+		key = LocalizationKeys.Boss_Callout_G04_Slip,
+		color = Color3.fromRGB(249, 115, 22),
+		durationSec = 2.8,
+	},
+	BossG04OffBalance = {
+		key = LocalizationKeys.Boss_Callout_G04_OffBalance,
+		color = Color3.fromRGB(250, 204, 21),
+		durationSec = 3.2,
+	},
+	BossG04Topple = {
+		key = LocalizationKeys.Boss_Callout_G04_Topple,
+		color = goldColor,
+		durationSec = 2.6,
+	},
+	BossG04Recovered = {
+		key = LocalizationKeys.Boss_Callout_G04_Recovered,
+		color = Color3.fromRGB(148, 163, 184),
+		durationSec = 2.0,
+	},
 }
 
 local Callout = {

@@ -337,6 +337,14 @@ type FloorVisual = {
 	g01ShakerLiquidStage: number?,
 	g01ShakerHeld: boolean?,
 	g01ShakerScale: number?,
+	g04KettlebellModel: Model?,
+	g04KettlebellInstanceId: number?,
+	g04KettlebellHeld: boolean?,
+	g04KettlebellScale: number?,
+	g04KettlebellPrevX: number?,
+	g04KettlebellPrevZ: number?,
+	g04KettlebellHitUsers: { [number]: boolean }?,
+	g04KettlebellFlightDamage: number?,
 	nextFlowerId: number,
 	coverRocks: { any },
 	coverRockModels: { Model },
@@ -2579,6 +2587,14 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		g01ShakerLiquidStage = nil,
 		g01ShakerHeld = nil,
 		g01ShakerScale = nil,
+		g04KettlebellModel = nil,
+		g04KettlebellInstanceId = nil,
+		g04KettlebellHeld = nil,
+		g04KettlebellScale = nil,
+		g04KettlebellPrevX = nil,
+		g04KettlebellPrevZ = nil,
+		g04KettlebellHitUsers = nil,
+		g04KettlebellFlightDamage = nil,
 		nextFlowerId = 0,
 		coverRocks = {},
 		coverRockModels = {},
@@ -2862,13 +2878,23 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 					legBuildup = (runtime.activeComedy :: any).legBuildup,
 					legToppleThreshold = (runtime.activeComedy :: any).legToppleThreshold,
 				}
-				else {
+				elseif runtime.activeComedy.patternId == "G01" then {
 					patternId = "G01",
 					subPhase = runtime.activeComedy.subPhase,
 					instanceId = runtime.activeComedy.instanceId,
 					liquidStage = (runtime.activeComedy :: any).liquidStage,
 					damageDealt = (runtime.activeComedy :: any).damageDealt,
 					interruptThreshold = (runtime.activeComedy :: any).interruptThreshold,
+				}
+				else {
+					patternId = "G04",
+					subPhase = runtime.activeComedy.subPhase,
+					instanceId = runtime.activeComedy.instanceId,
+					swingIndex = (runtime.activeComedy :: any).swingIndex,
+					totalSwings = (runtime.activeComedy :: any).totalSwings,
+					projectilePhase = (runtime.activeComedy :: any).projectilePhase,
+					counterDamageDealt = (runtime.activeComedy :: any).counterDamageDealt,
+					counterThreshold = (runtime.activeComedy :: any).counterThreshold,
 				})
 			else nil,
 		proteinBuff = if runtime.proteinBuff ~= nil
@@ -6276,6 +6302,222 @@ function Present.mountG01ShakerToBoss(visual: FloorVisual, protein: any, monster
 	end
 end
 
+function Present.clearG04Kettlebell(visual: FloorVisual)
+	if visual.g04KettlebellModel ~= nil then
+		if visual.g04KettlebellModel.Parent ~= nil then
+			visual.g04KettlebellModel:Destroy()
+		end
+		visual.g04KettlebellModel = nil
+	end
+	visual.g04KettlebellInstanceId = nil
+	visual.g04KettlebellHeld = nil
+	visual.g04KettlebellScale = nil
+	visual.g04KettlebellPrevX = nil
+	visual.g04KettlebellPrevZ = nil
+	visual.g04KettlebellHitUsers = nil
+	visual.g04KettlebellFlightDamage = nil
+end
+
+function Present.spawnG04Kettlebell(visual: FloorVisual, kb: any)
+	Present.clearG04Kettlebell(visual)
+	local scale = if type(kb.kettlebellScale) == "number" and kb.kettlebellScale > 0 then kb.kettlebellScale else 1.0
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local template = if gymProps ~= nil then gymProps:FindFirstChild("G04DisasterKettlebell") else nil
+	local kbModel: Model
+	if template ~= nil and template:IsA("Model") then
+		kbModel = template:Clone()
+		kbModel.Name = "G04DisasterKettlebell"
+		pcall(function()
+			kbModel:ScaleTo(scale)
+		end)
+		for _, desc in kbModel:GetDescendants() do
+			if desc:IsA("BasePart") then
+				desc.Anchored = true
+				desc.CanCollide = false
+				desc.CanTouch = false
+				desc.CanQuery = false
+				desc.CastShadow = false
+			end
+		end
+	else
+		local fallback = Instance.new("Model")
+		fallback.Name = "G04DisasterKettlebell"
+		local body = Instance.new("Part")
+		body.Name = "KettlebellBody"
+		body.Shape = Enum.PartType.Ball
+		body.Size = Vector3.new(2.8, 2.8, 2.8) * scale
+		body.Color = Color3.fromRGB(48, 52, 62)
+		body.Material = Enum.Material.Metal
+		body.Anchored = true
+		body.CanCollide = false
+		body.CanTouch = false
+		body.CanQuery = false
+		body.CastShadow = false
+		body.Parent = fallback
+		local grip = Instance.new("Attachment")
+		grip.Name = "KettlebellGrip"
+		grip.Position = Vector3.new(0, 1.76 * scale, 0)
+		grip.Parent = body
+		fallback.PrimaryPart = body
+		kbModel = fallback
+	end
+	kbModel:SetAttribute("GymPropVisible", true)
+	kbModel:SetAttribute("GymHandSide", nil)
+	local restY = Present.comedyRules.computeKettlebellRestY(floorY, scale)
+	kbModel:PivotTo(CFrame.new(kb.kettlebellX, restY, kb.kettlebellZ))
+	kbModel.Parent = visual.model
+	visual.g04KettlebellModel = kbModel
+	visual.g04KettlebellInstanceId = kb.instanceId
+	visual.g04KettlebellHeld = false
+	visual.g04KettlebellScale = scale
+end
+
+function Present.mountG04KettlebellToBoss(visual: FloorVisual, kb: any)
+	if visual.g04KettlebellModel == nil then
+		Present.spawnG04Kettlebell(visual, kb)
+	end
+	local model = visual.g04KettlebellModel
+	local boss = visual.bossModel
+	if model == nil or boss == nil then
+		return
+	end
+	model:SetAttribute("GymHandSide", "BothKettlebell")
+	model:SetAttribute("GymPropVisible", true)
+	model.Parent = boss
+	visual.g04KettlebellHeld = true
+	if visual.bossRoot ~= nil then
+		model:PivotTo(visual.bossRoot.CFrame * CFrame.new(0, 3, -3))
+	end
+end
+
+function Present.launchG04Kettlebell(visual: FloorVisual, kb: any, flightDamage: number)
+	-- Hand off flight/bounce visual rendering to 60 FPS client RenderStepped (BossGymComedyVfx)
+	-- so high-speed travel never stutters at server replication cadence; server keeps 100% hit authority.
+	if visual.g04KettlebellModel ~= nil then
+		if visual.g04KettlebellModel.Parent ~= nil then
+			visual.g04KettlebellModel:Destroy()
+		end
+		visual.g04KettlebellModel = nil
+	end
+	visual.g04KettlebellHeld = false
+	visual.g04KettlebellHitUsers = {}
+	visual.g04KettlebellFlightDamage = if type(flightDamage) == "number" and flightDamage > 0 then flightDamage else 10
+	local sample = Present.comedyRules.sampleKettlebellProjectile(kb)
+	visual.g04KettlebellPrevX = sample.x
+	visual.g04KettlebellPrevZ = sample.z
+end
+
+function Present.sweepG04FlightHit(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	prevX: number,
+	prevZ: number,
+	curX: number,
+	curZ: number,
+	traj: any
+)
+	if type(traj) ~= "table" then
+		return
+	end
+	local hitUsers = visual.g04KettlebellHitUsers
+	if hitUsers == nil then
+		hitUsers = {}
+		visual.g04KettlebellHitUsers = hitUsers
+	end
+	local hitRadius = if type(traj.lineHalfWidth) == "number" and traj.lineHalfWidth > 0
+		then traj.lineHalfWidth
+		else 3.8
+	local dmg = visual.g04KettlebellFlightDamage or 10
+	Present.forEachCombatant(runtime, function(userId, player, root, humanoid)
+		if hitUsers[userId] then
+			return
+		end
+		local pos = root.Position
+		if Present.comedyRules.isPointHitByKettlebellSweep(prevX, prevZ, curX, curZ, pos.X, pos.Z, hitRadius) then
+			hitUsers[userId] = true
+			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, {
+				damage = dmg,
+				damageMode = "Fixed",
+				bypassIFrame = false,
+				impactType = "Knockback",
+				knockbackDist = 14,
+				downDurationSec = 0,
+				originX = prevX,
+				originZ = prevZ,
+				dirX = traj.dirX or 0,
+				dirZ = traj.dirZ or 1,
+				hitstopSec = 0.07,
+				cameraShakePreset = "Heavy",
+			}, "Dodge")
+		end
+	end)
+end
+
+function Present.applyG04BounceLandingHit(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	traj: any,
+	bounceDamage: number
+)
+	if type(traj) ~= "table" then
+		return
+	end
+	local hitUsers = visual.g04KettlebellHitUsers
+	if hitUsers == nil then
+		hitUsers = {}
+		visual.g04KettlebellHitUsers = hitUsers
+	end
+	local radius = if type(traj.bounceRadius) == "number" and traj.bounceRadius > 0 then traj.bounceRadius else 9.0
+	local dmg = if type(bounceDamage) == "number" and bounceDamage > 0 then bounceDamage else 10
+	local bx = traj.bounceX
+	local bz = traj.bounceZ
+	Present.forEachCombatant(runtime, function(userId, player, root, humanoid)
+		if hitUsers[userId] then
+			return
+		end
+		local pos = root.Position
+		local dx = pos.X - bx
+		local dz = pos.Z - bz
+		if dx * dx + dz * dz <= radius * radius then
+			hitUsers[userId] = true
+			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, {
+				damage = dmg,
+				damageMode = "Fixed",
+				bypassIFrame = false,
+				impactType = "Knockback",
+				knockbackDist = 10,
+				downDurationSec = 0,
+				originX = bx,
+				originZ = bz,
+				dirX = 0,
+				dirZ = 1,
+				hitstopSec = 0.05,
+				cameraShakePreset = "Medium",
+			}, "JumpOrDodge")
+		end
+	end)
+end
+
+function Present.stepG04KettlebellProjectile(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	kb: any
+)
+	if kb.projectilePhase == "Held" or kb.projectilePhase == "Cancelled" then
+		return
+	end
+	local sample = Present.comedyRules.sampleKettlebellProjectile(kb)
+	if sample.activeHazard and kb.trajectory ~= nil then
+		local prevX = visual.g04KettlebellPrevX or sample.x
+		local prevZ = visual.g04KettlebellPrevZ or sample.z
+		Present.sweepG04FlightHit(visual, runtime, prevX, prevZ, sample.x, sample.z, kb.trajectory)
+	end
+	visual.g04KettlebellPrevX = sample.x
+	visual.g04KettlebellPrevZ = sample.z
+end
+
 function Present.spawnG03RepTelegraph(visual: FloorVisual, runtime: any, event: any)
 	local serverNow = Workspace:GetServerTimeNow()
 	local surfaceY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
@@ -6702,6 +6944,7 @@ function Present.resetPhase2(visual: FloorVisual)
 	Present.clearEgoMirror(visual)
 	Present.clearG03Barbell(visual, true)
 	Present.clearG01Shaker(visual)
+	Present.clearG04Kettlebell(visual)
 	Present.clearCleanseFlowers(visual)
 	Present.clearPhase4BProps(visual)
 	Present.clearStonePrisons(visual)
@@ -9308,6 +9551,185 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 			reason = event.comedyReason or "Ended",
 			liquidStage = event.liquidStage or visual.g01ShakerLiquidStage or 0,
 		}, nil)
+	elseif event.kind == "ComedyKettlebellSpawned" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G04" then
+			local kb = runtime.activeComedy :: any
+			Present.spawnG04Kettlebell(visual, kb)
+			Present.sendPacket(visual, {
+				kind = "G04KettlebellSpawn",
+				resetSeq = runtime.bossResetSeq,
+				castId = runtime.bossCastSeq,
+				stageId = 0,
+				seq = kb.instanceId,
+				originX = kb.kettlebellX,
+				originZ = kb.kettlebellZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				kettlebellScale = kb.kettlebellScale,
+				totalSwings = kb.totalSwings,
+				counterThreshold = kb.counterThreshold,
+			}, nil)
+		end
+	elseif event.kind == "ComedyKettlebellRunStarted" then
+		Present.sendPacket(visual, {
+			kind = "G04KettlebellRun",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			targetX = event.kettlebellX or visual.bossX,
+			targetZ = event.kettlebellZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+		}, nil)
+	elseif event.kind == "ComedyKettlebellPickupStarted" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G04" then
+			Present.mountG04KettlebellToBoss(visual, runtime.activeComedy :: any)
+		end
+	elseif event.kind == "ComedyKettlebellSwingStarted" then
+		Present.sendPacket(visual, {
+			kind = "G04KettlebellSwing",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			swingIndex = event.swingIndex or 1,
+			totalSwings = event.totalSwings or 3,
+			swingSpeedMult = event.swingSpeedMult or 1.0,
+			kettlebellScale = event.kettlebellScale or visual.g04KettlebellScale or 1.0,
+		}, nil)
+	elseif event.kind == "ComedyKettlebellAimLocked" then
+		local traj = event.trajectory
+		if traj ~= nil then
+			Present.sendPacket(visual, {
+				kind = "G04KettlebellAimLock",
+				resetSeq = event.resetSeq or 0,
+				castId = event.castId or 0,
+				stageId = 0,
+				seq = event.comedyInstanceId or 0,
+				originX = traj.startX,
+				originZ = traj.startZ,
+				impactX = traj.impactX,
+				impactZ = traj.impactZ,
+				bounceX = traj.bounceX,
+				bounceZ = traj.bounceZ,
+				lineHalfWidth = traj.lineHalfWidth,
+				bounceRadius = traj.bounceRadius,
+				flightDurationSec = traj.flightDurationSec,
+				bounceDurationSec = traj.bounceDurationSec,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+			}, nil)
+		end
+	elseif event.kind == "ComedyKettlebellSlipLaunched" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G04" then
+			Present.launchG04Kettlebell(visual, runtime.activeComedy :: any, event.flightDamage or 10)
+		end
+		local traj = event.trajectory
+		if traj ~= nil then
+			Present.sendPacket(visual, {
+				kind = "G04KettlebellLaunch",
+				resetSeq = event.resetSeq or 0,
+				castId = event.castId or 0,
+				stageId = 0,
+				seq = event.comedyInstanceId or 0,
+				originX = traj.startX,
+				originZ = traj.startZ,
+				startHeight = traj.startHeight,
+				dirX = traj.dirX,
+				dirZ = traj.dirZ,
+				impactX = traj.impactX,
+				impactZ = traj.impactZ,
+				bounceX = traj.bounceX,
+				bounceZ = traj.bounceZ,
+				lineHalfWidth = traj.lineHalfWidth,
+				bounceRadius = traj.bounceRadius,
+				bounceApexHeight = traj.bounceApexHeight,
+				flightDurationSec = traj.flightDurationSec,
+				bounceDurationSec = traj.bounceDurationSec,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				kettlebellScale = event.kettlebellScale or visual.g04KettlebellScale or 1.0,
+			}, nil)
+		end
+	elseif event.kind == "ComedyKettlebellWallBounced" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		local traj = event.trajectory
+		if runtime ~= nil and traj ~= nil then
+			local prevX = visual.g04KettlebellPrevX or traj.startX
+			local prevZ = visual.g04KettlebellPrevZ or traj.startZ
+			Present.sweepG04FlightHit(visual, runtime, prevX, prevZ, traj.impactX, traj.impactZ, traj)
+			visual.g04KettlebellPrevX = traj.impactX
+			visual.g04KettlebellPrevZ = traj.impactZ
+			Present.sendPacket(visual, {
+				kind = "G04KettlebellWallBounce",
+				resetSeq = event.resetSeq or 0,
+				castId = event.castId or 0,
+				stageId = 0,
+				seq = event.comedyInstanceId or 0,
+				originX = traj.impactX,
+				originZ = traj.impactZ,
+				targetX = traj.bounceX,
+				targetZ = traj.bounceZ,
+				bounceRadius = traj.bounceRadius,
+				bounceDurationSec = traj.bounceDurationSec,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+			}, nil)
+		end
+	elseif event.kind == "ComedyKettlebellBounceLanded" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		local traj = event.trajectory
+		if runtime ~= nil and traj ~= nil then
+			Present.applyG04BounceLandingHit(visual, runtime, traj, event.bounceDamage or 10)
+			Present.sendPacket(visual, {
+				kind = "G04KettlebellBounceLand",
+				resetSeq = event.resetSeq or 0,
+				castId = event.castId or 0,
+				stageId = 0,
+				seq = event.comedyInstanceId or 0,
+				originX = traj.bounceX,
+				originZ = traj.bounceZ,
+				bounceRadius = traj.bounceRadius,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+			}, nil)
+		end
+	elseif event.kind == "ComedyKettlebellOffBalanceStarted" then
+		Present.sendPacket(visual, {
+			kind = "G04KettlebellOffBalance",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			offBalanceSec = event.offBalanceSec or 3.8,
+			counterThreshold = event.counterThreshold or 80,
+		}, nil)
+	elseif event.kind == "ComedyKettlebellToppleDown" then
+		Present.clearG04Kettlebell(visual)
+	elseif event.kind == "ComedyKettlebellEnded" then
+		Present.clearG04Kettlebell(visual)
+		Present.sendPacket(visual, {
+			kind = "G04KettlebellEnd",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			reason = event.comedyReason or "Ended",
+		}, nil)
 	elseif event.kind == "BossRespawned" or event.kind == "BossReset" then
 		visual.bossX = visual.layout.bossSpawn.x
 		visual.bossZ = visual.layout.bossSpawn.z
@@ -10431,6 +10853,55 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 3.0, 0, 1)
 				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
 			end
+		elseif activeComedy.patternId == "G04" then
+			local kb = activeComedy :: any
+			if kb.subPhase == "KettlebellDrop" then
+				local dx = kb.kettlebellX - visual.bossX
+				local dz = kb.kettlebellZ - visual.bossZ
+				if dx * dx + dz * dz > 1e-4 then
+					local desiredYaw = math.atan2(-dx, -dz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.4, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+				end
+			elseif kb.subPhase == "RunningToKettlebell" then
+				local dx = kb.standX - visual.bossX
+				local dz = kb.standZ - visual.bossZ
+				local distToStand = math.sqrt(dx * dx + dz * dz)
+				if distToStand > 0.5 then
+					local nx = dx / distToStand
+					local nz = dz / distToStand
+					local desiredYaw = math.atan2(-nx, -nz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.6, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+					local approachCfg = Present.habitRules.getApproachConfig(bossMonsterId or 113)
+					local runSpeed = math.max(28, approachCfg.approachSpeed * 1.20)
+					local step = math.min(runSpeed * dt, distToStand)
+					if step > 1e-4 then
+						local layout = visual.layout
+						visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+							visual.bossX,
+							visual.bossZ,
+							nx,
+							nz,
+							step,
+							layout.bossArenaCenter.x,
+							layout.bossArenaCenter.z,
+							layout.bossArenaRadius
+						)
+						comedyMoved = true
+					end
+				end
+			elseif
+				kb.subPhase == "Swinging"
+				or kb.subPhase == "SlipRecoil"
+				or kb.subPhase == "OffBalance"
+				or kb.subPhase == "ToppleFall"
+			then
+				local desiredYaw = math.atan2(-kb.bossFaceX, -kb.bossFaceZ)
+				local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 3.0, 0, 1)
+				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+			end
+			Present.stepG04KettlebellProjectile(visual, runtime, kb)
 		end
 	end
 	if
@@ -10744,6 +11215,36 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 					clipSpeed = 1.0
 					comedyForceLooped = false
 				end
+			end
+		elseif activeComedy.patternId == "G04" then
+			local kb = activeComedy :: any
+			if kb.subPhase == "RunningToKettlebell" and comedyMoved then
+				gymClip = "Boss_Common_Chase_Loop"
+				gymFallbacks = { "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+				clipSpeed = BossPoseRules.resolveBossApproachSpeed(bossMonsterId, boss.isEnraged) * 1.20
+				comedyForceLooped = true
+			elseif kb.subPhase == "Swinging" then
+				gymClip = Present.comedyRules.KETTLEBELL_SWING_CLIP_NAME
+				gymFallbacks = { "Boss_Common_SkillCast", "Boss_AshWyvern_Idle" }
+				clipSpeed = if type(kb.swingSpeedMult) == "number" and kb.swingSpeedMult > 0
+					then kb.swingSpeedMult
+					else 1.0
+				comedyForceLooped = true
+			elseif kb.subPhase == "SlipRecoil" then
+				gymClip = Present.comedyRules.KETTLEBELL_STUMBLE_ENTRY_CLIP_NAME
+				gymFallbacks = { "Boss_Common_HitFlinch", "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.0
+				comedyForceLooped = false
+			elseif kb.subPhase == "OffBalance" then
+				gymClip = Present.comedyRules.KETTLEBELL_STUMBLE_LOOP_CLIP_NAME
+				gymFallbacks = { "Boss_Common_Exhausted_Tired", "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.15
+				comedyForceLooped = true
+			elseif kb.subPhase == "ToppleFall" then
+				gymClip = Present.comedyRules.FALLBACK_CLIP_NAME
+				gymFallbacks = { "Boss_Common_Knockdown_Enter", "Boss_AshWyvern_Knockdown_Loop" }
+				clipSpeed = 1.0
+				comedyForceLooped = false
 			end
 		end
 	elseif
@@ -11576,6 +12077,11 @@ local function stepFloor(ownerUserId: number, dt: number)
 				})
 			end
 		end
+		local aimUserId = runtime.bossMainTargetUserId or runtime.bossTargetUserId
+		local aimPos = if aimUserId ~= nil then Present.targetPosition(aimUserId) else nil
+		if aimPos == nil and #candidates > 0 then
+			aimPos = Present.targetPosition(candidates[1].userId)
+		end
 		comedyContext = {
 			bossX = visual.bossX,
 			bossZ = visual.bossZ,
@@ -11585,6 +12091,8 @@ local function stepFloor(ownerUserId: number, dt: number)
 			bossScale = if floorCfgForComedy ~= nil then floorCfgForComedy.bossScale else nil,
 			doorways = doorways,
 			forbiddenCircles = forbidden,
+			aimTargetX = if aimPos ~= nil then aimPos.X else nil,
+			aimTargetZ = if aimPos ~= nil then aimPos.Z else nil,
 		}
 	end
 	local now = os.clock()
@@ -12648,6 +13156,26 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 				liquidStage = outcome.comedyProteinLiquidStage or 1,
 			}, nil)
 		end
+		if outcome.comedyKettlebellToppled == true and clearedFloor ~= nil then
+			local kbScale = visual.g04KettlebellScale
+				or (
+					if clearedFloor.activeComedy ~= nil and clearedFloor.activeComedy.patternId == "G04"
+						then (clearedFloor.activeComedy :: any).kettlebellScale
+						else 1.0
+				)
+			Present.clearG04Kettlebell(visual)
+			Present.sendPacket(visual, {
+				kind = "G04KettlebellTopple",
+				resetSeq = clearedFloor.bossResetSeq,
+				castId = clearedFloor.bossCastSeq,
+				stageId = 0,
+				seq = outcome.comedyKettlebellInstanceId or 0,
+				originX = visual.bossX,
+				originZ = visual.bossZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				kettlebellScale = kbScale,
+			}, nil)
+		end
 		if outcome.comedyCancelledReason ~= nil and clearedFloor ~= nil then
 			if outcome.comedyCancelledPattern == "G03" then
 				Present.clearG03Barbell(visual, true)
@@ -12676,6 +13204,19 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 					floorY = readTelegraphSurfaceY(visual.layout.originY),
 					reason = outcome.comedyCancelledReason,
 					liquidStage = outcome.comedyCancelledLiquidStage or 0,
+				}, nil)
+			elseif outcome.comedyCancelledPattern == "G04" then
+				Present.clearG04Kettlebell(visual)
+				Present.sendPacket(visual, {
+					kind = "G04KettlebellEnd",
+					resetSeq = clearedFloor.bossResetSeq,
+					castId = clearedFloor.bossCastSeq,
+					stageId = 0,
+					seq = outcome.comedyCancelledInstanceId or 0,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					floorY = readTelegraphSurfaceY(visual.layout.originY),
+					reason = outcome.comedyCancelledReason,
 				}, nil)
 			else
 				Present.clearEgoMirror(visual)

@@ -99,9 +99,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("pilot candidate pool is G02 then G03 then G01 for B13/B15 only", function()
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(113), { "G02", "G03", "G01" })
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(115), { "G02", "G03", "G01" })
+	t.test("pilot candidate pool is G02 then G03 then G01 then G04 for B13/B15 only", function()
+		assert.deepEqual(BossGymComedyRules.getCandidatePool(113), { "G02", "G03", "G01", "G04" })
+		assert.deepEqual(BossGymComedyRules.getCandidatePool(115), { "G02", "G03", "G01", "G04" })
 		assert.deepEqual(BossGymComedyRules.getCandidatePool(112), {})
 		assert.deepEqual(BossGymComedyRules.getCandidatePool(100), {})
 		assert.deepEqual(BossGymComedyRules.getCandidatePool(0 / 0), {})
@@ -131,7 +131,7 @@ return function(t: any)
 		assert.falsy(BossGymComedyRules.canSelectComedy(capped, idleCtx()))
 	end)
 
-	t.test("single-use G02/G03/G01, non-Idle zero queueing, and non-pilot bosses never select", function()
+	t.test("single-use G02/G03/G01/G04, non-Idle zero queueing, and non-pilot bosses never select", function()
 		local scheduler = BossGymComedyRules.createSchedulerState(113)
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx()), "G02")
 		assert.equal(scheduler.usedCount, 0)
@@ -412,6 +412,17 @@ return function(t: any)
 		assert.equal((comedy :: any).g01RageExhaustedSec, 2)
 		assert.equal((comedy :: any).g01SpottedSec, 1.0)
 		assert.equal((comedy :: any).g01MaxCombinedSpeedMult, 1.45)
+		assert.equal((comedy :: any).g04TotalSwings, 3)
+		assert.equal((comedy :: any).g04FlightSpeed, 92)
+		assert.equal((comedy :: any).g04FlightDamageMult, 1.15)
+		assert.equal((comedy :: any).g04BounceDamageMult, 0.95)
+		assert.equal((comedy :: any).g04BounceDurationSec, 0.6)
+		assert.equal((comedy :: any).g04OffBalanceSec, 3.8)
+		assert.equal((comedy :: any).g04CounterDpsSec, 1.6)
+		assert.equal((comedy :: any).g04ToppleDownSec, 5)
+		assert.equal((comedy :: any).g04DropSec, 0.80)
+		assert.equal((comedy :: any).g04SlipRecoilSec, 0.70)
+		assert.equal((comedy :: any).g04ToppleFallSec, 1.15)
 
 		local tables = loadTables()
 		tables.consts = {}
@@ -424,6 +435,10 @@ return function(t: any)
 		assert.equal((fallback :: any).g01TargetClearSec, 55)
 		assert.equal((fallback :: any).g01RageDamageMult, 1.4)
 		assert.equal((fallback :: any).g01DrinkDurationSec, 5)
+		assert.equal((fallback :: any).g04TotalSwings, 3)
+		assert.equal((fallback :: any).g04FlightSpeed, 92)
+		assert.equal((fallback :: any).g04OffBalanceSec, 3.8)
+		assert.equal((fallback :: any).g04ToppleDownSec, 5)
 	end)
 
 	local function barbellCtx(overrides: { [string]: any }?): BossGymComedyRules.BarbellPlacementContext
@@ -475,18 +490,22 @@ return function(t: any)
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 / 0 })), "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = math.huge })), "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.33 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.34 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.50 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.67 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.24 })), "G02")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.25 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.49 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.50 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.74 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.75 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 })), "G04")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = -0.2 })), "G02")
 
 		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.49 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.50 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.99 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.33 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.34 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.66 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.67 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.99 })), "G04")
 	end)
 
 	t.test("barbell scale, rest Y, and tangential placement honor TASK-280 constants", function()
@@ -1147,6 +1166,380 @@ return function(t: any)
 		local toss = BossClipTimingConfig.get("Boss_Common_Throw_Dumbbell")
 		assert.truthy(toss ~= nil)
 		assert.near((toss :: any).hitStartSec, 1.033)
+	end)
+
+	local function kettlebellCtx(overrides: { [string]: any }?): BossGymComedyRules.KettlebellPlacementContext
+		local ctx: any = {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			bossScale = 1.30,
+			monsterId = 113,
+			doorways = {
+				{ x = 0, z = 75, widthStuds = 16 },
+				{ x = -75, z = 0, widthStuds = 16 },
+				{ x = 75, z = 0, widthStuds = 16 },
+			},
+			forbiddenCircles = {},
+			baseAngleRad = 0,
+		}
+		if overrides ~= nil then
+			for key, value in overrides do
+				ctx[key] = value
+			end
+		end
+		return ctx
+	end
+
+	local function mustKettlebell(
+		ctx: BossGymComedyRules.KettlebellPlacementContext
+	): BossGymComedyRules.KettlebellPlacement
+		local placement = BossGymComedyRules.resolveKettlebellPlacement(ctx)
+		if placement == nil then
+			error("expected kettlebell placement", 2)
+		end
+		return placement
+	end
+
+	local function startKettlebell(
+		monsterId: number?,
+		scaledHp: number?,
+		config: BossGymComedyRules.ComedyConfig?
+	): BossGymComedyRules.KettlebellState
+		local id = monsterId or 113
+		local scale = if id == 115 then 0.85 else 1.30
+		local placement = mustKettlebell(kettlebellCtx({ monsterId = id, bossScale = scale }))
+		return BossGymComedyRules.createKettlebellState(13, placement, 0, 0, 75, id, scaledHp or 980000, 12, config)
+	end
+
+	local function enterSwinging(state: BossGymComedyRules.KettlebellState): BossGymComedyRules.KettlebellState
+		state = select(1, BossGymComedyRules.stepKettlebell(state, 0.80, 0, 0, nil, nil))
+		return select(1, BossGymComedyRules.stepKettlebell(state, 0.05, state.standX, state.standZ, nil, nil))
+	end
+
+	t.test("kettlebell scale, rest Y, release offsets, and swing speed honor TASK-288 constants", function()
+		assert.equal(BossGymComedyRules.computeKettlebellScale(1.30, 113), 1.30)
+		assert.equal(BossGymComedyRules.computeKettlebellScale(0.85, 115), 0.85)
+		assert.equal(BossGymComedyRules.computeKettlebellScale(nil, 113), 1.30)
+		assert.equal(BossGymComedyRules.computeKettlebellScale(nil, 115), 0.85)
+		assert.equal(BossGymComedyRules.computeKettlebellScale(0 / 0, nil), 1.0)
+		assert.equal(BossGymComedyRules.computeKettlebellScale(9, nil), 2.5)
+		assert.equal(BossGymComedyRules.computeKettlebellScale(0.1, nil), 0.5)
+		assert.equal(BossGymComedyRules.KETTLEBELL_REST_OFFSET_Y, 0.81)
+		assert.equal(BossGymComedyRules.KETTLEBELL_BODY_RADIUS_STUDS, 1.40)
+		assert.equal(BossGymComedyRules.KETTLEBELL_DIST_RATIO, 40 / 75)
+		assert.equal(BossGymComedyRules.KETTLEBELL_STAND_OFFSET_STUDS, 10)
+		assert.near(BossGymComedyRules.computeKettlebellRestY(0, 1.30), 0.81 * 1.30)
+		assert.near(BossGymComedyRules.computeKettlebellRestY(4, 0.85), 4 + 0.81 * 0.85)
+		assert.near(BossGymComedyRules.computeKettlebellRestY(0 / 0, 0 / 0), 0.81)
+
+		local b13 = BossGymComedyRules.getKettlebellReleaseOffset(113)
+		assert.equal(b13.right, 0.96723)
+		assert.equal(b13.height, 3.87972)
+		assert.equal(b13.forward, 7.35286)
+		local b15 = BossGymComedyRules.getKettlebellReleaseOffset(115)
+		assert.equal(b15.right, 0.63055)
+		assert.equal(b15.height, 4.47154)
+		assert.equal(b15.forward, 7.12450)
+		local fallback = BossGymComedyRules.getKettlebellReleaseOffset(nil)
+		assert.equal(fallback.right, 0.80)
+		assert.equal(fallback.height, 4.18)
+		assert.equal(fallback.forward, 7.24)
+
+		assert.near(BossGymComedyRules.computeKettlebellSwingSpeed(1, 3), 1.00)
+		assert.near(BossGymComedyRules.computeKettlebellSwingSpeed(2, 3), 1.25)
+		assert.near(BossGymComedyRules.computeKettlebellSwingSpeed(3, 3), 1.50)
+		assert.near(BossGymComedyRules.computeKettlebellSwingSpeed(0 / 0, 0 / 0), 1.00)
+		assert.near(BossGymComedyRules.KETTLEBELL_SWING_CLIP_LENGTH_SEC, 59 / 30)
+		assert.near(BossGymComedyRules.KETTLEBELL_SWING_RELEASE_SEC, 11 / 30)
+	end)
+
+	t.test("kettlebell placement solver honors wall clearance, doorways, braziers, and all-blocked nil", function()
+		local b13 = mustKettlebell(kettlebellCtx({ monsterId = 113, bossScale = 1.30 }))
+		assert.equal(b13.kettlebellScale, 1.30)
+		assert.equal(b13.standOffsetStuds, 10)
+		assert.near(dist(b13.kettlebellX, b13.kettlebellZ, 0, 0), 40, 1e-6)
+		assert.near(dist(b13.standX, b13.standZ, 0, 0), 30, 1e-6)
+		assert.truthy(dist(b13.kettlebellX, b13.kettlebellZ, 0, 0) <= 75 - 12)
+		assert.truthy(dist(b13.standX, b13.standZ, 75, 0) >= 16)
+
+		local b15 = mustKettlebell(kettlebellCtx({ monsterId = 115, bossScale = 0.85 }))
+		assert.equal(b15.kettlebellScale, 0.85)
+
+		assert.equal(BossGymComedyRules.resolveKettlebellPlacement(kettlebellCtx({ arenaRadius = 10 })), nil)
+		assert.equal(BossGymComedyRules.resolveKettlebellPlacement(kettlebellCtx({ arenaRadius = 0 / 0 })), nil)
+
+		local blockedDoor = BossGymComedyRules.resolveKettlebellPlacement(kettlebellCtx({
+			doorways = {
+				{ x = 40, z = 0, widthStuds = 200 },
+			},
+		}))
+		assert.equal(blockedDoor, nil)
+
+		local braziers = {
+			{ x = 37.5, z = 0, radius = 12 },
+			{ x = -18.75, z = 32.475, radius = 12 },
+			{ x = -18.75, z = -32.475, radius = 12 },
+		}
+		local aroundBraziers = mustKettlebell(kettlebellCtx({ forbiddenCircles = braziers }))
+		for _, brazier in braziers do
+			assert.truthy(dist(aroundBraziers.kettlebellX, aroundBraziers.kettlebellZ, brazier.x, brazier.z) >= 22)
+			assert.truthy(dist(aroundBraziers.standX, aroundBraziers.standZ, brazier.x, brazier.z) >= 22)
+		end
+
+		local coverAll = {}
+		for i = 0, 15 do
+			local angle = i * (math.pi * 2 / 16)
+			table.insert(coverAll, {
+				x = math.cos(angle) * 40,
+				z = math.sin(angle) * 40,
+				radius = 20,
+			})
+		end
+		assert.equal(BossGymComedyRules.resolveKettlebellPlacement(kettlebellCtx({ forbiddenCircles = coverAll })), nil)
+	end)
+
+	t.test("ray-circle trajectory, inward bounce, and swept-segment hits prevent tunneling", function()
+		local traj = BossGymComedyRules.computeKettlebellTrajectory(0, 0, 75, 0, 0, 1, 0, 1.30, 113, nil)
+		assert.near(traj.dirX, 1, 1e-6)
+		assert.near(traj.dirZ, 0, 1e-6)
+		assert.truthy(traj.flightDist >= 6)
+		assert.near(dist(traj.impactX, traj.impactZ, 0, 0), 75 - math.max(4.0, 1.40 * 1.30 + 2.0), 1e-4)
+		assert.truthy(traj.flightDurationSec >= 0.35 and traj.flightDurationSec <= 1.40)
+		assert.truthy(traj.lineHalfWidth >= 3.5)
+		local bounceInward = (0 - traj.impactX) * (traj.bounceX - traj.impactX)
+			+ (0 - traj.impactZ) * (traj.bounceZ - traj.impactZ)
+		assert.truthy(bounceInward > 0)
+		assert.truthy(traj.bounceDist >= 16 and traj.bounceDist <= 28)
+		assert.equal(traj.bounceDurationSec, 0.60)
+
+		local degenerate = BossGymComedyRules.computeKettlebellTrajectory(0, 0, 75, 0, 0, 0, 0, 1.30, 113, nil)
+		assert.near(degenerate.dirX, 0, 1e-6)
+		assert.near(degenerate.dirZ, -1, 1e-6)
+
+		assert.truthy(BossGymComedyRules.isPointHitByKettlebellSweep(0, 0, 10, 0, 5, 0, 0.5))
+		assert.truthy(BossGymComedyRules.isPointHitByKettlebellSweep(-20, 0, 20, 0, 0, 0.2, 0.5))
+		assert.falsy(BossGymComedyRules.isPointHitByKettlebellSweep(0, 0, 10, 0, 5, 3, 0.5))
+		assert.truthy(BossGymComedyRules.isPointHitByKettlebellSweep(2, 2, 2, 2, 2.1, 2, 0.2))
+		assert.falsy(BossGymComedyRules.isPointHitByKettlebellSweep(0, 0, 1, 0, 0, 0, 0))
+		assert.falsy(BossGymComedyRules.isPointHitByKettlebellSweep(0 / 0, 0, 1, 0, 0, 0, 1))
+	end)
+
+	t.test("frozen off-balance counter threshold scales once with party HP and floors at 80", function()
+		assert.equal(BossGymComedyRules.computeKettlebellCounterThreshold(0 / 0), 80)
+		assert.equal(BossGymComedyRules.computeKettlebellCounterThreshold(0), 80)
+		assert.equal(BossGymComedyRules.computeKettlebellCounterThreshold(-10), 80)
+		assert.equal(BossGymComedyRules.computeKettlebellCounterThreshold(1000), 80)
+
+		local soloHp = 980000
+		local partyHp = soloHp * 3.2
+		local solo = BossGymComedyRules.computeKettlebellCounterThreshold(soloHp)
+		local party = BossGymComedyRules.computeKettlebellCounterThreshold(partyHp)
+		assert.equal(solo, math.ceil((soloHp / 55) * 1.6))
+		assert.equal(party, math.ceil((partyHp / 55) * 1.6))
+		assert.truthy(party ~= math.ceil(solo * 3.2))
+
+		local state = startKettlebell(113, partyHp)
+		assert.equal(state.counterThreshold, party)
+	end)
+
+	t.test(
+		"G04 recovery walks Drop -> Run -> 3 accelerating swings -> slip at 11/30 -> OffBalance -> Recovered",
+		function()
+			local state = startKettlebell(113)
+			local events: { string }
+			state, events = BossGymComedyRules.stepKettlebell(state, 0.80, 0, 0, 20, 0)
+			assert.equal(state.subPhase, "RunningToKettlebell")
+			assert.equal(countEvents(events, "KettlebellRunStarted"), 1)
+
+			state, events = BossGymComedyRules.stepKettlebell(state, 0.05, state.standX, state.standZ, 20, 0)
+			assert.equal(state.subPhase, "Swinging")
+			assert.equal(state.swingIndex, 1)
+			assert.near(state.swingSpeedMult, 1.00)
+			assert.equal(countEvents(events, "KettlebellPickupStarted"), 1)
+			assert.equal(countEvents(events, "KettlebellSwingStarted"), 1)
+
+			local clip = BossGymComedyRules.KETTLEBELL_SWING_CLIP_LENGTH_SEC
+			state, events = BossGymComedyRules.stepKettlebell(state, clip / 1.00, state.standX, state.standZ, 20, 0)
+			assert.equal(state.swingIndex, 2)
+			assert.near(state.swingSpeedMult, 1.25)
+			assert.equal(countEvents(events, "KettlebellSwingStarted"), 1)
+			assert.falsy(state.aimLocked)
+
+			state, events = BossGymComedyRules.stepKettlebell(state, clip / 1.25, state.standX, state.standZ, 20, 0)
+			assert.equal(state.swingIndex, 3)
+			assert.near(state.swingSpeedMult, 1.50)
+			assert.truthy(state.aimLocked)
+			assert.equal(countEvents(events, "KettlebellAimLocked"), 1)
+			assert.truthy(state.trajectory ~= nil)
+
+			local releaseReal = BossGymComedyRules.KETTLEBELL_SWING_RELEASE_SEC / 1.50
+			state, events = BossGymComedyRules.stepKettlebell(state, releaseReal, state.standX, state.standZ, 20, 0)
+			assert.equal(state.subPhase, "SlipRecoil")
+			assert.equal(state.projectilePhase, "Flying")
+			assert.equal(countEvents(events, "KettlebellSlipLaunched"), 1)
+			local flying = BossGymComedyRules.sampleKettlebellProjectile(state)
+			assert.equal(flying.phase, "Flying")
+			assert.truthy(flying.activeHazard)
+
+			state, events = BossGymComedyRules.stepKettlebell(state, 0.70, state.standX, state.standZ, 20, 0)
+			assert.equal(state.subPhase, "OffBalance")
+			assert.equal(countEvents(events, "KettlebellOffBalanceStarted"), 1)
+			assert.truthy(
+				state.projectilePhase == "Bouncing"
+					or state.projectilePhase == "Landed"
+					or state.projectilePhase == "Flying"
+			)
+
+			local landGuard = 0
+			while state.projectilePhase ~= "Landed" and landGuard < 40 do
+				state, events = BossGymComedyRules.stepKettlebell(state, 0.05, state.standX, state.standZ, 20, 0)
+				landGuard += 1
+			end
+			assert.equal(state.projectilePhase, "Landed")
+			local landed = BossGymComedyRules.sampleKettlebellProjectile(state)
+			assert.equal(landed.phase, "Landed")
+			assert.falsy(landed.activeHazard)
+
+			state, events = BossGymComedyRules.stepKettlebell(state, 3.80, state.standX, state.standZ, 20, 0)
+			assert.equal(state.subPhase, "Resolved_Recovered")
+			assert.truthy(state.resolved)
+			assert.falsy(state.grantToppleDownReward)
+			assert.equal(state.downDurationSec, 0)
+			assert.equal(countEvents(events, "KettlebellRecovered"), 1)
+			assert.truthy(BossGymComedyRules.isTerminal(state))
+		end
+	)
+
+	t.test("G04 off-balance counter-topple cancels remaining flight and grants 5.0s down", function()
+		local state = enterSwinging(startKettlebell(115, 980000 * 3.2))
+		local clip = BossGymComedyRules.KETTLEBELL_SWING_CLIP_LENGTH_SEC
+		state = select(1, BossGymComedyRules.stepKettlebell(state, clip / 1.00, state.standX, state.standZ, -20, 0))
+		state = select(1, BossGymComedyRules.stepKettlebell(state, clip / 1.25, state.standX, state.standZ, -20, 0))
+		state = select(
+			1,
+			BossGymComedyRules.stepKettlebell(
+				state,
+				BossGymComedyRules.KETTLEBELL_SWING_RELEASE_SEC / 1.50,
+				state.standX,
+				state.standZ,
+				-20,
+				0
+			)
+		)
+		assert.equal(state.subPhase, "SlipRecoil")
+		assert.equal(state.projectilePhase, "Flying")
+
+		local swingingHit: boolean
+		local applied: number
+		local beforeSlip = enterSwinging(startKettlebell(115))
+		beforeSlip, swingingHit, applied = BossGymComedyRules.applyKettlebellCounterDamage(beforeSlip, 500)
+		assert.falsy(swingingHit)
+		assert.equal(applied, 0)
+
+		local toppled: boolean
+		state, toppled, applied = BossGymComedyRules.applyKettlebellCounterDamage(state, state.counterThreshold)
+		assert.truthy(toppled)
+		assert.equal(applied, state.counterThreshold)
+		assert.equal(state.subPhase, "ToppleFall")
+		assert.equal(state.projectilePhase, "Cancelled")
+		local cancelledSample = BossGymComedyRules.sampleKettlebellProjectile(state)
+		assert.falsy(cancelledSample.activeHazard)
+
+		local events: { string }
+		state, events = BossGymComedyRules.stepKettlebell(state, 1.15, state.standX, state.standZ, nil, nil)
+		assert.equal(state.subPhase, "Resolved_Toppled")
+		assert.truthy(state.grantToppleDownReward)
+		assert.equal(state.downDurationSec, 5.0)
+		assert.equal(countEvents(events, "KettlebellToppleKnockdown"), 1)
+	end)
+
+	t.test("Tail-break and abort cancel every G04 subPhase and halt the projectile hazard", function()
+		local drop = startKettlebell()
+		local cancelled: boolean
+		drop, cancelled = BossGymComedyRules.onKettlebellBossTailBroken(drop)
+		assert.truthy(cancelled)
+		assert.equal(drop.subPhase, "Cancelled_TailBroken")
+		assert.equal(drop.projectilePhase, "Cancelled")
+
+		local swinging = enterSwinging(startKettlebell())
+		swinging, cancelled = BossGymComedyRules.onKettlebellBossTailBroken(swinging)
+		assert.truthy(cancelled)
+		assert.equal(swinging.subPhase, "Cancelled_TailBroken")
+		swinging =
+			select(1, BossGymComedyRules.stepKettlebell(swinging, 1.0, swinging.standX, swinging.standZ, nil, nil))
+		assert.equal(swinging.subPhase, "Cancelled_TailBroken")
+
+		local flying = enterSwinging(startKettlebell())
+		local clip = BossGymComedyRules.KETTLEBELL_SWING_CLIP_LENGTH_SEC
+		flying = select(1, BossGymComedyRules.stepKettlebell(flying, clip / 1.00, flying.standX, flying.standZ, 20, 0))
+		flying = select(1, BossGymComedyRules.stepKettlebell(flying, clip / 1.25, flying.standX, flying.standZ, 20, 0))
+		flying = select(
+			1,
+			BossGymComedyRules.stepKettlebell(
+				flying,
+				BossGymComedyRules.KETTLEBELL_SWING_RELEASE_SEC / 1.50,
+				flying.standX,
+				flying.standZ,
+				20,
+				0
+			)
+		)
+		assert.equal(flying.projectilePhase, "Flying")
+		flying, cancelled = BossGymComedyRules.onKettlebellBossTailBroken(flying)
+		assert.truthy(cancelled)
+		assert.equal(flying.projectilePhase, "Cancelled")
+		assert.falsy(flying.grantToppleDownReward)
+
+		local aborted = BossGymComedyRules.cancelKettlebell(startKettlebell())
+		assert.equal(aborted.subPhase, "Cancelled_Aborted")
+		assert.equal(aborted.projectilePhase, "Cancelled")
+		assert.truthy(BossGymComedyRules.isTerminal(aborted))
+	end)
+
+	t.test("G04 sanitizes NaN/Inf/negative dt and counter damage", function()
+		local state = startKettlebell()
+		local events: { string }
+		state, events = BossGymComedyRules.stepKettlebell(state, 0 / 0, 0, 0, nil, nil)
+		assert.equal(state.subPhase, "KettlebellDrop")
+		assert.equal(#events, 0)
+		state, events = BossGymComedyRules.stepKettlebell(state, -1, 0, 0, nil, nil)
+		assert.equal(state.subPhaseElapsed, 0)
+
+		state = enterSwinging(state)
+		local toppled: boolean
+		local applied: number
+		state, toppled, applied = BossGymComedyRules.applyKettlebellCounterDamage(state, 0 / 0)
+		assert.equal(applied, 0)
+		state, toppled, applied = BossGymComedyRules.applyKettlebellCounterDamage(state, math.huge)
+		assert.equal(applied, 0)
+
+		local defaults = BossGymComedyRules.resolveConfig({ g04FlightSpeed = 0 / 0, g04OffBalanceSec = 4.1 })
+		assert.equal(defaults.g04FlightSpeed, 92.0)
+		assert.equal(defaults.g04OffBalanceSec, 4.1)
+		assert.equal(BossGymComedyRules.resolveConfig({ g04TotalSwings = 9 }).g04TotalSwings, 5)
+		assert.equal(BossGymComedyRules.resolveConfig({ g04TotalSwings = 1 }).g04TotalSwings, 2)
+	end)
+
+	t.test("BossClipTimingConfig exposes measured KettlebellSwing and Stun_Loop", function()
+		local swing = BossClipTimingConfig.get("Boss_Gym_Exercise_KettlebellSwing")
+		assert.truthy(swing ~= nil)
+		assert.near((swing :: any).lengthSec, 1.967)
+		assert.truthy((swing :: any).looped)
+		assert.equal((swing :: any).hitStartSec, nil)
+		local stun = BossClipTimingConfig.get("Boss_Common_Stun_Loop")
+		assert.truthy(stun ~= nil)
+		assert.near((stun :: any).lengthSec, 2.200)
+		assert.truthy((stun :: any).looped)
+		local brake = BossClipTimingConfig.get("Boss_Common_Brake")
+		assert.truthy(brake ~= nil)
+		assert.near((brake :: any).lengthSec, 0.700)
+		assert.falsy((brake :: any).looped)
+		assert.equal(BossGymComedyRules.KETTLEBELL_SWING_CLIP_NAME, "Boss_Gym_Exercise_KettlebellSwing")
+		assert.equal(BossGymComedyRules.KETTLEBELL_STUMBLE_ENTRY_CLIP_NAME, "Boss_Common_Brake")
+		assert.equal(BossGymComedyRules.KETTLEBELL_STUMBLE_LOOP_CLIP_NAME, "Boss_Common_Stun_Loop")
 	end)
 
 	t.test("rules module stays pure Luau with strict mode and zero engine globals", function()

@@ -60,6 +60,8 @@ export type ComedyStepContext = {
 	forbiddenCircles: { BossGymComedyRules.ForbiddenCircle }?,
 	baseAngleRad: number?,
 	candidateRoll: number?,
+	aimTargetX: number?,
+	aimTargetZ: number?,
 }
 
 export type ComedyMirrorHitOutcome = {
@@ -175,6 +177,8 @@ export type BossHitOutcome = {
 	comedyProteinInterrupted: boolean?,
 	comedyProteinInstanceId: number?,
 	comedyProteinLiquidStage: number?,
+	comedyKettlebellToppled: boolean?,
+	comedyKettlebellInstanceId: number?,
 }
 
 export type FloorStepEvent = {
@@ -219,7 +223,18 @@ export type FloorStepEvent = {
 		| "ComedyProteinRageStarted"
 		| "ComedyProteinExhaustedStarted"
 		| "ComedyProteinBuffEnded"
-		| "ComedyProteinEnded",
+		| "ComedyProteinEnded"
+		| "ComedyKettlebellSpawned"
+		| "ComedyKettlebellRunStarted"
+		| "ComedyKettlebellPickupStarted"
+		| "ComedyKettlebellSwingStarted"
+		| "ComedyKettlebellAimLocked"
+		| "ComedyKettlebellSlipLaunched"
+		| "ComedyKettlebellWallBounced"
+		| "ComedyKettlebellBounceLanded"
+		| "ComedyKettlebellOffBalanceStarted"
+		| "ComedyKettlebellToppleDown"
+		| "ComedyKettlebellEnded",
 	castId: number?,
 	stageId: number?,
 	resetSeq: number?,
@@ -269,6 +284,17 @@ export type FloorStepEvent = {
 	rageDurationSec: number?,
 	rageDamageMult: number?,
 	rageSpeedMult: number?,
+	kettlebellX: number?,
+	kettlebellZ: number?,
+	kettlebellScale: number?,
+	swingIndex: number?,
+	totalSwings: number?,
+	swingSpeedMult: number?,
+	trajectory: BossGymComedyRules.KettlebellTrajectory?,
+	counterThreshold: number?,
+	flightDamage: number?,
+	bounceDamage: number?,
+	offBalanceSec: number?,
 }
 
 -- Attaches pattern impact/feel metadata (nil fields for legacy synthetic patterns stay nil).
@@ -1487,6 +1513,8 @@ function DungeonRuntimeDomain.applyBossHit(
 	local comedyProteinInterrupted = false
 	local comedyProteinInstanceId: number? = nil
 	local comedyProteinLiquidStage: number? = nil
+	local comedyKettlebellToppled = false
+	local comedyKettlebellInstanceId: number? = nil
 	if hitResult.brokenPartId ~= nil then
 		breakRecipientUserIds = sortedUserIds(session.encounterParticipants)
 	end
@@ -1625,6 +1653,53 @@ function DungeonRuntimeDomain.applyBossHit(
 					comedyProteinLiquidStage = nextProtein.liquidStage
 				end
 			end
+		elseif activeComedy.patternId == "G04" then
+			local activeKb = activeComedy :: BossGymComedyRules.KettlebellState
+			if hitResult.bossKilled then
+				BossGymComedyRules.cancelKettlebell(activeKb)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "BossDead"
+				comedyCancelledPattern = "G04"
+				comedyCancelledInstanceId = activeKb.instanceId
+			elseif hitResult.brokenPartId == "Tail" then
+				local _, cancelledNow = BossGymComedyRules.onKettlebellBossTailBroken(activeKb)
+				if cancelledNow then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					comedyCancelledReason = "TailBroken"
+					comedyCancelledPattern = "G04"
+					comedyCancelledInstanceId = activeKb.instanceId
+				end
+			elseif
+				hitResult.state.phase == "KnockedDown"
+				or (
+					activeKb.subPhase ~= "ToppleFall"
+					and (hitResult.triggeredStun or hitResult.triggeredPartBreakStagger)
+				)
+			then
+				BossGymComedyRules.cancelKettlebell(activeKb)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "Interrupted"
+				comedyCancelledPattern = "G04"
+				comedyCancelledInstanceId = activeKb.instanceId
+			elseif
+				(activeKb.subPhase == "SlipRecoil" or activeKb.subPhase == "OffBalance")
+				and hitResult.grantHitRewards
+				and hitResult.appliedHpDamage > 0
+			then
+				local nextKb, toppledNow =
+					BossGymComedyRules.applyKettlebellCounterDamage(activeKb, hitResult.appliedHpDamage, comedyCfg)
+				nextFloor.activeComedy = nextKb
+				if toppledNow then
+					comedyKettlebellToppled = true
+					comedyKettlebellInstanceId = nextKb.instanceId
+				end
+			end
 		end
 	end
 	if hitResult.bossKilled then
@@ -1684,6 +1759,8 @@ function DungeonRuntimeDomain.applyBossHit(
 		comedyProteinInterrupted = comedyProteinInterrupted,
 		comedyProteinInstanceId = comedyProteinInstanceId,
 		comedyProteinLiquidStage = comedyProteinLiquidStage,
+		comedyKettlebellToppled = comedyKettlebellToppled,
+		comedyKettlebellInstanceId = comedyKettlebellInstanceId,
 	}
 end
 
@@ -2490,6 +2567,49 @@ function DungeonRuntimeDomain.stepFloor(
 					})
 					return
 				end
+			elseif comedyId == "G04" then
+				local placement = BossGymComedyRules.resolveKettlebellPlacement({
+					arenaCenterX = comedyContext.arenaCenterX,
+					arenaCenterZ = comedyContext.arenaCenterZ,
+					arenaRadius = comedyContext.arenaRadius,
+					bossX = comedyContext.bossX,
+					bossZ = comedyContext.bossZ,
+					bossScale = comedyContext.bossScale or floorCfg.bossScale,
+					monsterId = bossMonsterId,
+					doorways = comedyContext.doorways,
+					forbiddenCircles = comedyContext.forbiddenCircles,
+					baseAngleRad = comedyContext.baseAngleRad,
+				})
+				if placement ~= nil then
+					local instanceId = (nextFloor.comedySeq or 0) + 1
+					nextFloor.comedySeq = instanceId
+					local kbState = BossGymComedyRules.createKettlebellState(
+						instanceId,
+						placement,
+						comedyContext.arenaCenterX,
+						comedyContext.arenaCenterZ,
+						comedyContext.arenaRadius,
+						bossMonsterId,
+						boss.maxHp,
+						now,
+						comedyCfg
+					)
+					nextFloor.comedyScheduler = BossGymComedyRules.markComedyStarted(scheduler, "G04")
+					nextFloor.activeComedy = kbState
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellSpawned",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = instanceId,
+						kettlebellX = kbState.kettlebellX,
+						kettlebellZ = kbState.kettlebellZ,
+						kettlebellScale = kbState.kettlebellScale,
+						totalSwings = kbState.totalSwings,
+						counterThreshold = kbState.counterThreshold,
+					})
+					return
+				end
 			end
 		end
 
@@ -2771,6 +2891,30 @@ function DungeonRuntimeDomain.stepFloor(
 					shakerZ = activeProtein.shakerZ,
 					shakerScale = activeProtein.shakerScale,
 					liquidStage = activeProtein.liquidStage,
+				})
+			end
+		elseif activeComedy.patternId == "G04" then
+			local activeKb = activeComedy :: BossGymComedyRules.KettlebellState
+			if
+				not session.bossEncounterActive
+				or boss.phase == "Dead"
+				or boss.phase == "KnockedDown"
+				or (activeKb.subPhase ~= "ToppleFall" and (boss.phase == "Stunned" or boss.phase == "PartBreak"))
+			then
+				BossGymComedyRules.cancelKettlebell(activeKb)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "ComedyKettlebellEnded",
+					resetSeq = nextFloor.bossResetSeq,
+					castId = nextFloor.bossCastSeq,
+					comedyInstanceId = activeKb.instanceId,
+					comedyReason = "Interrupted",
+					kettlebellX = activeKb.kettlebellX,
+					kettlebellZ = activeKb.kettlebellZ,
+					kettlebellScale = activeKb.kettlebellScale,
 				})
 			end
 		end
@@ -3146,6 +3290,159 @@ function DungeonRuntimeDomain.stepFloor(
 						shakerZ = nextProtein.shakerZ,
 						shakerScale = nextProtein.shakerScale,
 						liquidStage = 0,
+					})
+				end
+			end
+		elseif activeComedy.patternId == "G04" then
+			local activeKb = activeComedy :: BossGymComedyRules.KettlebellState
+			local bossPosX = if comedyContext ~= nil then comedyContext.bossX else activeKb.standX
+			local bossPosZ = if comedyContext ~= nil then comedyContext.bossZ else activeKb.standZ
+			local aimX = if comedyContext ~= nil then comedyContext.aimTargetX else nil
+			local aimZ = if comedyContext ~= nil then comedyContext.aimTargetZ else nil
+			local nextKb, kbEvents =
+				BossGymComedyRules.stepKettlebell(activeKb, dt, bossPosX, bossPosZ, aimX, aimZ, comedyCfg)
+			nextFloor.activeComedy = nextKb
+			local kbDmgMods = BossGymComedyRules.resolveProteinCombatModifiers(
+				boss.enrageSpeedMult,
+				boss.enrageDamageMult,
+				boss.isEnraged,
+				nextFloor.proteinBuff,
+				comedyCfg
+			)
+			for _, kbEvent in kbEvents do
+				if kbEvent == "KettlebellRunStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellRunStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						kettlebellX = nextKb.kettlebellX,
+						kettlebellZ = nextKb.kettlebellZ,
+						kettlebellScale = nextKb.kettlebellScale,
+					})
+				elseif kbEvent == "KettlebellPickupStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellPickupStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						kettlebellX = nextKb.kettlebellX,
+						kettlebellZ = nextKb.kettlebellZ,
+						kettlebellScale = nextKb.kettlebellScale,
+						totalSwings = nextKb.totalSwings,
+					})
+				elseif kbEvent == "KettlebellSwingStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellSwingStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						swingIndex = nextKb.swingIndex,
+						totalSwings = nextKb.totalSwings,
+						swingSpeedMult = nextKb.swingSpeedMult,
+						kettlebellScale = nextKb.kettlebellScale,
+					})
+				elseif kbEvent == "KettlebellAimLocked" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellAimLocked",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						kettlebellScale = nextKb.kettlebellScale,
+						trajectory = nextKb.trajectory,
+					})
+				elseif kbEvent == "KettlebellSlipLaunched" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellSlipLaunched",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						kettlebellScale = nextKb.kettlebellScale,
+						trajectory = nextKb.trajectory,
+						flightDamage = baseDamage * comedyCfg.g04FlightDamageMult * kbDmgMods.damageMult,
+					})
+				elseif kbEvent == "KettlebellWallBounced" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellWallBounced",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						kettlebellScale = nextKb.kettlebellScale,
+						trajectory = nextKb.trajectory,
+					})
+				elseif kbEvent == "KettlebellBounceLanded" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellBounceLanded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						kettlebellScale = nextKb.kettlebellScale,
+						trajectory = nextKb.trajectory,
+						bounceDamage = baseDamage * comedyCfg.g04BounceDamageMult * kbDmgMods.damageMult,
+					})
+				elseif kbEvent == "KettlebellOffBalanceStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellOffBalanceStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						offBalanceSec = comedyCfg.g04OffBalanceSec,
+						counterThreshold = nextKb.counterThreshold,
+					})
+				elseif kbEvent == "KettlebellToppleKnockdown" then
+					local downedBoss, appliedDown = BossCombatFSM.applyComedyKnockdown(boss, nextKb.downDurationSec)
+					if appliedDown then
+						boss = downedBoss
+						local fallRemaining = math.max(0, nextKb.subPhaseElapsed - activeKb.subPhaseElapsed)
+						bossStepDt = math.max(0, dt - fallRemaining)
+					end
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellToppleDown",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						downDurationSec = nextKb.downDurationSec,
+						kettlebellScale = nextKb.kettlebellScale,
+					})
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						comedyReason = "Toppled",
+						kettlebellX = nextKb.kettlebellX,
+						kettlebellZ = nextKb.kettlebellZ,
+						kettlebellScale = nextKb.kettlebellScale,
+					})
+				elseif kbEvent == "KettlebellRecovered" then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyKettlebellEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextKb.instanceId,
+						comedyReason = "Recovered",
+						kettlebellX = nextKb.kettlebellX,
+						kettlebellZ = nextKb.kettlebellZ,
+						kettlebellScale = nextKb.kettlebellScale,
 					})
 				end
 			end

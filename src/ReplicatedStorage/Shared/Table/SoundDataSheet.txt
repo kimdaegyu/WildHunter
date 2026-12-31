@@ -97,3 +97,8 @@ Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMa
 102,BossProteinSpit,Combat,Global2D,rbxassetid://9114863539,0.96,1.18,1.28,0,0.15,2,92,0,0,0,0.15,2.2,1,G01 chug interrupt spit-take and shaker launch
 103,BossProteinToss,Combat,World3D,rbxassetid://9119902088,0.76,1.05,1.18,0,0.15,2,82,16,150,0,0.1,1.2,1,G01 empty shaker bottle toss
 104,BossProteinRage,Combat,Global2D,rbxassetid://9114863539,0.92,0.74,0.84,0,0.2,2,90,0,0,0,0.18,2.4,1,G01 protein rage roar and surge
+105,BossKettlebellDrop,Combat,World3D,rbxassetid://9114863539,0.86,0.72,0.82,0,0.2,2,86,18,160,0,0.12,1.6,1,G04 heavy iron kettlebell arena drop thud
+106,BossKettlebellSwing,Combat,World3D,rbxassetid://9119144736,0.72,0.86,1.12,0,0.15,2,80,16,150,0,0.08,1,1,G04 accelerating kettlebell whoosh swing
+107,BossKettlebellSlip,Combat,Global2D,rbxassetid://9119902088,0.9,1.28,1.38,0,0.15,2,90,0,0,0,0.12,1.6,1,G04 kettlebell slip-launch comic zip and chime
+108,BossKettlebellBounce,Combat,World3D,rbxassetid://9114863539,0.92,0.88,1.02,0,0.12,3,88,18,170,0,0.12,1.8,1,G04 kettlebell wall ricochet and landing slam
+109,BossKettlebellTopple,Combat,Global2D,rbxassetid://9114863539,0.96,1.06,1.16,0,0.15,2,92,0,0,0,0.15,2.2,1,G04 off-balance boss counter topple crash

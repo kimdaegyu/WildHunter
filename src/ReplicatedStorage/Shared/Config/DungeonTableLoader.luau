@@ -230,6 +230,14 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	BossG01RageDamageMult = 1.4,
 	BossG01RageSpeedMult = 1.3,
 	BossG01RageExhaustedSec = 2,
+	BossG04TotalSwings = 3,
+	BossG04FlightSpeed = 92,
+	BossG04FlightDamageMult = 1.15,
+	BossG04BounceDamageMult = 0.95,
+	BossG04BounceDurationSec = 0.6,
+	BossG04OffBalanceSec = 3.8,
+	BossG04CounterDpsSec = 1.6,
+	BossG04ToppleDownSec = 5,
 }
 
 local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
@@ -781,6 +789,14 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		g01RageDamageMult = constValue(tables.consts, "BossG01RageDamageMult"),
 		g01RageSpeedMult = constValue(tables.consts, "BossG01RageSpeedMult"),
 		g01RageExhaustedSec = constValue(tables.consts, "BossG01RageExhaustedSec"),
+		g04TotalSwings = constValue(tables.consts, "BossG04TotalSwings"),
+		g04FlightSpeed = constValue(tables.consts, "BossG04FlightSpeed"),
+		g04FlightDamageMult = constValue(tables.consts, "BossG04FlightDamageMult"),
+		g04BounceDamageMult = constValue(tables.consts, "BossG04BounceDamageMult"),
+		g04BounceDurationSec = constValue(tables.consts, "BossG04BounceDurationSec"),
+		g04OffBalanceSec = constValue(tables.consts, "BossG04OffBalanceSec"),
+		g04CounterDpsSec = constValue(tables.consts, "BossG04CounterDpsSec"),
+		g04ToppleDownSec = constValue(tables.consts, "BossG04ToppleDownSec"),
 	})
 	local useTempCombatPrefabs = constBool(tables.consts, "UseTempCombatPrefabs", false)
 	local tempSwarmTestCount = constValue(tables.consts, "TempSwarmTestCount")

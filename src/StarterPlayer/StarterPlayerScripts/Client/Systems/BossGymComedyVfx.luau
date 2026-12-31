@@ -1,6 +1,7 @@
 --!strict
--- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush).
+-- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster).
 -- Extracted from BossTelegraphController to keep both modules well below Luau's 200-local register limit.
+-- G04 runtime state lives in a single module-level table (`g04State`) for the same register budget.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -1219,10 +1220,813 @@ local function handleG01Packet(packet: any, deps: ComedyVfxDeps): boolean
 	return false
 end
 
+local g04State: any = {
+	folder = nil,
+	landingRing = nil,
+	landingBornAt = 0,
+	corridor = nil,
+	impactMarker = nil,
+	bounceBeam = nil,
+	bounceDisc = nil,
+	slamRing = nil,
+	slamBornAt = 0,
+	slamRadius = 8.5,
+	wallFlash = nil,
+	wallFlashBornAt = 0,
+	toppleBurst = nil,
+	toppleBornAt = 0,
+	swingBadge = nil,
+	dizzy = nil,
+	dizzyBornAt = 0,
+	dizzyDuration = 3.8,
+	dust = {},
+	sweat = {},
+	sparks = {},
+	debris = {},
+	projectile = nil,
+	scale = 1,
+	floorY = 0,
+	originX = 0,
+	originZ = 0,
+	flightBright = false,
+	RING_SEC = 1.0,
+	DUST_SEC = 0.6,
+	SWEAT_SEC = 0.75,
+	SPARK_SEC = 0.65,
+	WALL_SEC = 0.55,
+	SLAM_SEC = 0.45,
+	DEBRIS_SEC = 0.85,
+	TOPPLE_SEC = 0.55,
+	GRAVITY = 30,
+	AMBER = Color3.fromRGB(251, 146, 60),
+	ORANGE = Color3.fromRGB(249, 115, 22),
+	GOLD = Color3.fromRGB(250, 204, 21),
+	RED = Color3.fromRGB(239, 68, 68),
+	IRON = Color3.fromRGB(55, 65, 81),
+	ICE = Color3.fromRGB(186, 230, 253),
+	DUST_COLOR = Color3.fromRGB(226, 214, 196),
+}
+
+function g04State.ensureFolder(deps: ComedyVfxDeps): Folder
+	local existing = g04State.folder
+	if existing ~= nil and existing.Parent ~= nil then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "G04KettlebellVfx"
+	folder.Parent = deps.ensureRoot()
+	g04State.folder = folder
+	return folder
+end
+
+function g04State.bossAnchor(
+	deps: ComedyVfxDeps?,
+	originX: number,
+	originZ: number,
+	floorY: number,
+	scale: number
+): Vector3
+	local root = if deps ~= nil then deps.findArenaBossRoot() else nil
+	if root ~= nil then
+		return root.Position + Vector3.new(0, 6.2 * scale, 0)
+	end
+	return Vector3.new(originX, floorY + 9.6 * scale, originZ)
+end
+
+function g04State.destroyPart(slot: string)
+	local part = g04State[slot]
+	if part ~= nil then
+		part:Destroy()
+		g04State[slot] = nil
+	end
+end
+
+function g04State.destroyBadge(slot: string)
+	local badge = g04State[slot]
+	if badge ~= nil then
+		badge.host:Destroy()
+		g04State[slot] = nil
+	end
+end
+
+function g04State.destroyList(slot: string)
+	local list = g04State[slot]
+	for _, item in list do
+		if item.host ~= nil then
+			item.host:Destroy()
+		elseif item.inst ~= nil then
+			item.inst:Destroy()
+		end
+	end
+	table.clear(list)
+end
+
+function g04State.clearTelegraphs()
+	g04State.destroyPart("corridor")
+	g04State.destroyPart("impactMarker")
+	g04State.destroyPart("bounceBeam")
+	g04State.destroyPart("bounceDisc")
+	g04State.destroyPart("slamRing")
+	g04State.destroyPart("wallFlash")
+	g04State.flightBright = false
+end
+
+function g04State.destroyProjectile()
+	local proj = g04State.projectile
+	if proj ~= nil then
+		if proj.inst ~= nil then
+			proj.inst:Destroy()
+		end
+		g04State.projectile = nil
+	end
+end
+
+function g04State.spawnProjectile(deps: ComedyVfxDeps, packet: any, floorY: number)
+	g04State.destroyProjectile()
+	if
+		not isFinite(packet.originX)
+		or not isFinite(packet.originZ)
+		or not isFinite(packet.impactX)
+		or not isFinite(packet.impactZ)
+		or not isFinite(packet.bounceX)
+		or not isFinite(packet.bounceZ)
+	then
+		return
+	end
+	local scale = g04State.scale
+	local folder = g04State.ensureFolder(deps)
+	local prefabs = ReplicatedStorage:FindFirstChild("Prefabs")
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local template = if gymProps ~= nil then gymProps:FindFirstChild("G04DisasterKettlebell") else nil
+	local inst: Instance
+	if template ~= nil and template:IsA("Model") then
+		local cloned = template:Clone()
+		cloned.Name = "G04FlyingKettlebell"
+		pcall(function()
+			cloned:ScaleTo(scale)
+		end)
+		for _, desc in cloned:GetDescendants() do
+			if desc:IsA("BasePart") then
+				desc.Anchored = true
+				desc.CanCollide = false
+				desc.CanTouch = false
+				desc.CanQuery = false
+				desc.CastShadow = false
+			end
+		end
+		cloned.Parent = folder
+		inst = cloned
+	else
+		local body = makePart(folder, g04State.IRON, Enum.Material.Metal, 0)
+		body.Name = "G04FlyingKettlebell"
+		body.Shape = Enum.PartType.Ball
+		body.Size = Vector3.one * (2.8 * scale)
+		inst = body
+	end
+
+	local startX = packet.originX :: number
+	local startZ = packet.originZ :: number
+	local impactX = packet.impactX :: number
+	local impactZ = packet.impactZ :: number
+	local bounceX = packet.bounceX :: number
+	local bounceZ = packet.bounceZ :: number
+	local dx = impactX - startX
+	local dz = impactZ - startZ
+	local dirX = if isFinite(packet.dirX) then packet.dirX :: number else dx
+	local dirZ = if isFinite(packet.dirZ) then packet.dirZ :: number else dz
+	local yaw = if dirX * dirX + dirZ * dirZ > 1e-6 then math.atan2(-dirX, -dirZ) else 0
+	local restOffsetY = BossGymComedyRules.KETTLEBELL_REST_OFFSET_Y * scale
+	local startHeight = if isFinite(packet.startHeight) and (packet.startHeight :: number) > 0
+		then packet.startHeight :: number
+		else math.max(1.2, 4.18 * scale)
+	local flightDuration = if isFinite(packet.flightDurationSec)
+			and (packet.flightDurationSec :: number) > 0.05
+		then packet.flightDurationSec :: number
+		else 0.85
+	local bounceDuration = if isFinite(packet.bounceDurationSec)
+			and (packet.bounceDurationSec :: number) > 0.05
+		then packet.bounceDurationSec :: number
+		else 0.60
+	local bounceApexHeight = if isFinite(packet.bounceApexHeight) and (packet.bounceApexHeight :: number) > 0
+		then packet.bounceApexHeight :: number
+		else math.max(7.0, 8.5 * scale)
+	local now = Workspace:GetServerTimeNow()
+	local proj = {
+		inst = inst,
+		phase = "Flying",
+		phaseStartedAt = now,
+		floorY = floorY,
+		restOffsetY = restOffsetY,
+		startX = startX,
+		startZ = startZ,
+		startHeight = startHeight,
+		impactX = impactX,
+		impactZ = impactZ,
+		bounceX = bounceX,
+		bounceZ = bounceZ,
+		flightDurationSec = flightDuration,
+		bounceDurationSec = bounceDuration,
+		bounceApexHeight = bounceApexHeight,
+		yaw = yaw,
+		spin = 0,
+		bounceStartSpin = 0,
+	}
+	g04State.projectile = proj
+	pivotInst(inst, CFrame.new(startX, floorY + startHeight, startZ) * CFrame.Angles(0, yaw, 0))
+end
+
+function g04State.stepProjectile(now: number)
+	local proj = g04State.projectile
+	if proj == nil then
+		return
+	end
+	if proj.inst == nil or proj.inst.Parent == nil then
+		g04State.projectile = nil
+		return
+	end
+	if proj.phase == "Flying" then
+		local elapsed = math.max(0, now - proj.phaseStartedAt)
+		local t = math.clamp(elapsed / proj.flightDurationSec, 0, 1)
+		local x = proj.startX + (proj.impactX - proj.startX) * t
+		local z = proj.startZ + (proj.impactZ - proj.startZ) * t
+		local baseY = proj.startHeight + ((proj.restOffsetY + 1.2) - proj.startHeight) * t
+		local y = proj.floorY + baseY + 2.0 * math.sin(math.pi * t)
+		proj.spin = elapsed * 14
+		pivotInst(proj.inst, CFrame.new(x, y, z) * CFrame.Angles(0, proj.yaw, 0) * CFrame.Angles(proj.spin, 0, 0))
+		if t >= 1 then
+			proj.phase = "Bouncing"
+			proj.phaseStartedAt = now
+			proj.bounceStartSpin = proj.spin
+		end
+	elseif proj.phase == "Bouncing" then
+		local elapsed = math.max(0, now - proj.phaseStartedAt)
+		local t = math.clamp(elapsed / proj.bounceDurationSec, 0, 1)
+		local x = proj.impactX + (proj.bounceX - proj.impactX) * t
+		local z = proj.impactZ + (proj.bounceZ - proj.impactZ) * t
+		local arcY = proj.restOffsetY + (proj.bounceApexHeight - proj.restOffsetY) * 4 * t * (1 - t)
+		proj.spin = proj.bounceStartSpin + elapsed * 9
+		pivotInst(
+			proj.inst,
+			CFrame.new(x, proj.floorY + arcY, z) * CFrame.Angles(0, proj.yaw, 0) * CFrame.Angles(proj.spin, 0, 0)
+		)
+		if t >= 1 then
+			proj.phase = "Landed"
+			proj.phaseStartedAt = now
+		end
+	elseif proj.phase == "Landed" then
+		local elapsed = math.max(0, now - proj.phaseStartedAt)
+		local settle = math.exp(-elapsed * 10) * math.sin(elapsed * 22) * 0.18
+		pivotInst(
+			proj.inst,
+			CFrame.new(proj.bounceX, proj.floorY + proj.restOffsetY, proj.bounceZ)
+				* CFrame.Angles(0, proj.yaw, 0)
+				* CFrame.Angles(settle, 0, 0)
+		)
+	end
+end
+
+function g04State.clearAll(includeFolder: boolean)
+	g04State.destroyPart("landingRing")
+	g04State.clearTelegraphs()
+	g04State.destroyProjectile()
+	g04State.destroyPart("toppleBurst")
+	g04State.destroyBadge("swingBadge")
+	g04State.destroyBadge("dizzy")
+	g04State.destroyList("dust")
+	g04State.destroyList("sweat")
+	g04State.destroyList("sparks")
+	g04State.destroyList("debris")
+	g04State.scale = 1
+	if includeFolder and g04State.folder ~= nil then
+		g04State.folder:Destroy()
+		g04State.folder = nil
+	end
+end
+
+function g04State.makeRing(
+	deps: ComedyVfxDeps,
+	name: string,
+	originX: number,
+	originZ: number,
+	floorY: number,
+	yOff: number,
+	diameter: number,
+	color: Color3
+): BasePart
+	local ring = makePart(g04State.ensureFolder(deps), color, Enum.Material.Neon, 0.18) :: Part
+	ring.Name = name
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.16, diameter, diameter)
+	ring.CFrame = CFrame.new(originX, floorY + yOff, originZ) * CFrame.Angles(0, 0, math.rad(90))
+	return ring
+end
+
+function g04State.makeBeam(
+	deps: ComedyVfxDeps,
+	name: string,
+	fromX: number,
+	fromZ: number,
+	toX: number,
+	toZ: number,
+	floorY: number,
+	yOff: number,
+	width: number,
+	height: number,
+	color: Color3,
+	transparency: number
+): BasePart
+	local dx = toX - fromX
+	local dz = toZ - fromZ
+	local length = math.max(math.sqrt(dx * dx + dz * dz), 0.2)
+	local midX = (fromX + toX) * 0.5
+	local midZ = (fromZ + toZ) * 0.5
+	local beam = makePart(g04State.ensureFolder(deps), color, Enum.Material.Neon, transparency)
+	beam.Name = name
+	beam.Size = Vector3.new(width, height, length)
+	beam.CFrame = CFrame.lookAt(Vector3.new(midX, floorY + yOff, midZ), Vector3.new(toX, floorY + yOff, toZ))
+	return beam
+end
+
+function g04State.makeBadge(
+	deps: ComedyVfxDeps,
+	name: string,
+	size: UDim2,
+	text: string,
+	color: Color3,
+	originX: number,
+	originZ: number,
+	floorY: number,
+	scale: number
+): any
+	local host = makePart(g04State.ensureFolder(deps), color, Enum.Material.Neon, 1)
+	host.Name = name
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.Position = g04State.bossAnchor(deps, originX, originZ, floorY, scale)
+	local gui = Instance.new("BillboardGui")
+	gui.Name = name .. "Gui"
+	gui.Size = size
+	gui.AlwaysOnTop = true
+	gui.LightInfluence = 0
+	gui.MaxDistance = 180
+	gui.ResetOnSpawn = false
+	gui.Parent = host
+	local label = Instance.new("TextLabel")
+	label.Name = "Glyph"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBold
+	label.TextScaled = true
+	label.Text = text
+	label.TextColor3 = color
+	label.Parent = gui
+	return {
+		host = host,
+		label = label,
+		originX = originX,
+		originZ = originZ,
+		floorY = floorY,
+		scale = scale,
+	}
+end
+
+function g04State.spawnFloaters(
+	deps: ComedyVfxDeps,
+	slot: string,
+	count: number,
+	origin: Vector3,
+	color: Color3,
+	lifeSec: number,
+	name: string
+)
+	g04State.destroyList(slot)
+	local now = Workspace:GetServerTimeNow()
+	local folder = g04State.ensureFolder(deps)
+	local list = g04State[slot]
+	for i = 1, count do
+		local host = makePart(folder, color, Enum.Material.Neon, 0.12) :: Part
+		host.Name = name
+		host.Shape = Enum.PartType.Ball
+		host.Size = Vector3.new(0.42, 0.42, 0.42)
+		table.insert(list, {
+			host = host,
+			bornAt = now,
+			origin = origin,
+			angle = ((i - 1) / math.max(count, 1)) * math.pi * 2,
+			radius = 0.85 + (i % 3) * 0.26,
+			rise = 1.4 + (i % 2) * 0.4,
+			lifeSec = lifeSec,
+		})
+	end
+end
+
+function g04State.spawnDebris(deps: ComedyVfxDeps, count: number, origin: Vector3, floorY: number)
+	g04State.destroyList("debris")
+	local now = Workspace:GetServerTimeNow()
+	local folder = g04State.ensureFolder(deps)
+	for i = 1, count do
+		local color = if i % 2 == 0 then g04State.IRON else g04State.ICE
+		local chunk = makePart(folder, color, Enum.Material.SmoothPlastic, 0.08)
+		chunk.Name = "G04BounceDebris"
+		chunk.Size = Vector3.new(0.38, 0.28, 0.34)
+		local angle = ((i - 1) / math.max(count, 1)) * math.pi * 2
+		table.insert(g04State.debris, {
+			inst = chunk,
+			bornAt = now,
+			origin = origin,
+			velocity = Vector3.new(math.cos(angle) * (7 + (i % 3)), 8 + (i % 2) * 1.4, math.sin(angle) * (7 + (i % 3))),
+			spin = Vector3.new(4 + i * 0.2, 6, 3),
+			floorY = floorY,
+			lifeSec = g04State.DEBRIS_SEC,
+		})
+	end
+end
+
+function g04State.swingColor(swingIndex: number, totalSwings: number): Color3
+	if totalSwings <= 1 or swingIndex >= totalSwings then
+		return g04State.RED
+	end
+	local t = math.clamp((swingIndex - 1) / math.max(1, totalSwings - 1), 0, 1)
+	if t < 0.5 then
+		return g04State.AMBER:Lerp(g04State.ORANGE, t * 2)
+	end
+	return g04State.ORANGE:Lerp(g04State.RED, (t - 0.5) * 2)
+end
+
+function g04State.drawAimTelegraph(deps: ComedyVfxDeps, packet: any, floorY: number)
+	if
+		not isFinite(packet.originX)
+		or not isFinite(packet.originZ)
+		or not isFinite(packet.impactX)
+		or not isFinite(packet.impactZ)
+		or not isFinite(packet.bounceX)
+		or not isFinite(packet.bounceZ)
+	then
+		return
+	end
+	local originX = packet.originX :: number
+	local originZ = packet.originZ :: number
+	local impactX = packet.impactX :: number
+	local impactZ = packet.impactZ :: number
+	local bounceX = packet.bounceX :: number
+	local bounceZ = packet.bounceZ :: number
+	local halfWidth = if isFinite(packet.lineHalfWidth) and (packet.lineHalfWidth :: number) > 0
+		then packet.lineHalfWidth
+		else 3.5
+	local bounceRadius = if isFinite(packet.bounceRadius) and (packet.bounceRadius :: number) > 0
+		then packet.bounceRadius
+		else 8.5
+	g04State.clearTelegraphs()
+	g04State.corridor = g04State.makeBeam(
+		deps,
+		"G04FlightCorridor",
+		originX,
+		originZ,
+		impactX,
+		impactZ,
+		floorY,
+		0.22,
+		halfWidth * 2,
+		0.16,
+		g04State.ORANGE,
+		0.28
+	)
+	g04State.impactMarker = g04State.makeRing(deps, "G04WallImpact", impactX, impactZ, floorY, 0.28, 3.4, g04State.GOLD)
+	g04State.bounceBeam = g04State.makeBeam(
+		deps,
+		"G04BounceBeam",
+		impactX,
+		impactZ,
+		bounceX,
+		bounceZ,
+		floorY,
+		0.20,
+		math.max(1.2, halfWidth * 0.55),
+		0.10,
+		g04State.AMBER,
+		0.38
+	)
+	g04State.bounceDisc =
+		g04State.makeRing(deps, "G04BounceLanding", bounceX, bounceZ, floorY, 0.20, bounceRadius * 2, g04State.ORANGE)
+	g04State.slamRadius = bounceRadius
+end
+
+function g04State.stepFloaters(slot: string, now: number)
+	local list = g04State[slot]
+	for index = #list, 1, -1 do
+		local item = list[index]
+		local alpha = math.clamp((now - item.bornAt) / math.max(item.lifeSec, 0.05), 0, 1)
+		if alpha >= 1 or item.host.Parent == nil then
+			item.host:Destroy()
+			table.remove(list, index)
+		else
+			local fan = item.radius + alpha * 1.9
+			item.host.Position = item.origin
+				+ Vector3.new(math.cos(item.angle) * fan, item.rise * alpha, math.sin(item.angle) * fan)
+			item.host.Transparency = 0.12 + 0.88 * alpha
+		end
+	end
+end
+
+function g04State.step(now: number, deps: ComedyVfxDeps?)
+	if g04State.landingRing ~= nil then
+		local alpha = math.clamp((now - g04State.landingBornAt) / g04State.RING_SEC, 0, 1)
+		if alpha >= 1 or g04State.landingRing.Parent == nil then
+			g04State.destroyPart("landingRing")
+		else
+			g04State.landingRing.Transparency = 0.18 + 0.72 * alpha
+			local diameter = 3.6 * g04State.scale * (1 + alpha * 1.2)
+			g04State.landingRing.Size = Vector3.new(0.16, diameter, diameter)
+		end
+	end
+	if g04State.corridor ~= nil and g04State.flightBright then
+		g04State.corridor.Transparency = 0.12 + 0.10 * (0.5 + 0.5 * math.sin(now * 10))
+	end
+	if g04State.bounceDisc ~= nil then
+		g04State.bounceDisc.Transparency = 0.16 + 0.18 * (0.5 + 0.5 * math.sin(now * 8))
+	end
+	if g04State.wallFlash ~= nil then
+		local alpha = math.clamp((now - g04State.wallFlashBornAt) / g04State.WALL_SEC, 0, 1)
+		if alpha >= 1 or g04State.wallFlash.Parent == nil then
+			g04State.destroyPart("wallFlash")
+		else
+			g04State.wallFlash.Transparency = 0.12 + 0.88 * alpha
+			local diameter = 3.2 + alpha * 4.5
+			g04State.wallFlash.Size = Vector3.new(0.16, diameter, diameter)
+		end
+	end
+	if g04State.slamRing ~= nil then
+		local alpha = math.clamp((now - g04State.slamBornAt) / g04State.SLAM_SEC, 0, 1)
+		if alpha >= 1 or g04State.slamRing.Parent == nil then
+			g04State.destroyPart("slamRing")
+		else
+			g04State.slamRing.Transparency = 0.14 + 0.86 * alpha
+			local diameter = g04State.slamRadius * 2 * (1 + alpha * 0.35)
+			g04State.slamRing.Size = Vector3.new(0.18, diameter, diameter)
+		end
+	end
+	if g04State.toppleBurst ~= nil then
+		local alpha = math.clamp((now - g04State.toppleBornAt) / g04State.TOPPLE_SEC, 0, 1)
+		if alpha >= 1 or g04State.toppleBurst.Parent == nil then
+			g04State.destroyPart("toppleBurst")
+		else
+			g04State.toppleBurst.Transparency = 0.10 + 0.90 * alpha
+			g04State.toppleBurst.Size = Vector3.one * (1.4 * g04State.scale * (1 + alpha * 1.4))
+		end
+	end
+	local badge = g04State.swingBadge
+	if badge ~= nil then
+		if badge.host.Parent == nil then
+			g04State.destroyBadge("swingBadge")
+		else
+			badge.host.Position = g04State.bossAnchor(deps, badge.originX, badge.originZ, badge.floorY, badge.scale)
+		end
+	end
+	local dizzy = g04State.dizzy
+	if dizzy ~= nil then
+		local alpha = math.clamp((now - g04State.dizzyBornAt) / math.max(g04State.dizzyDuration, 0.05), 0, 1)
+		if alpha >= 1 or dizzy.host.Parent == nil then
+			g04State.destroyBadge("dizzy")
+		else
+			dizzy.host.Position = g04State.bossAnchor(deps, dizzy.originX, dizzy.originZ, dizzy.floorY, dizzy.scale)
+			local phase = math.floor((now - g04State.dizzyBornAt) * 4) % 3
+			dizzy.label.Text = if phase == 0 then "💫 ???" elseif phase == 1 then "★ 💫 ★" else "💫 ★ 💫"
+		end
+	end
+	g04State.stepProjectile(now)
+	g04State.stepFloaters("dust", now)
+	g04State.stepFloaters("sweat", now)
+	g04State.stepFloaters("sparks", now)
+	for index = #g04State.debris, 1, -1 do
+		local item = g04State.debris[index]
+		local elapsed = now - item.bornAt
+		local alpha = math.clamp(elapsed / item.lifeSec, 0, 1)
+		if alpha >= 1 or item.inst.Parent == nil then
+			item.inst:Destroy()
+			table.remove(g04State.debris, index)
+		else
+			local pos = item.origin
+				+ item.velocity * elapsed
+				+ Vector3.new(0, -0.5 * g04State.GRAVITY * elapsed * elapsed, 0)
+			local minY = item.floorY + 0.28
+			if pos.Y < minY then
+				pos = Vector3.new(pos.X, minY, pos.Z)
+			end
+			item.inst.CFrame = CFrame.new(pos)
+				* CFrame.Angles(item.spin.X * elapsed, item.spin.Y * elapsed, item.spin.Z * elapsed)
+			item.inst.Transparency = 0.08 + 0.92 * alpha
+		end
+	end
+end
+
+function g04State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
+	if not isFinite(packet.originX) or not isFinite(packet.originZ) or not isFinite(packet.floorY) then
+		return true
+	end
+	local originX = packet.originX :: number
+	local originZ = packet.originZ :: number
+	local floorY = packet.floorY :: number
+	if isFinite(packet.kettlebellScale) and (packet.kettlebellScale :: number) > 0 then
+		g04State.scale = packet.kettlebellScale
+	end
+	g04State.originX = originX
+	g04State.originZ = originZ
+	g04State.floorY = floorY
+	local kind = packet.kind
+	local counts = BossGymComedyRules.resolveKettlebellVfxCounts(deps.currentReducedVfx())
+	if kind == "G04KettlebellSpawn" then
+		g04State.clearAll(true)
+		SoundManager.playCue("BossKettlebellDrop", {
+			position = Vector3.new(originX, floorY + 2.0, originZ),
+		})
+		deps.banner("BossG04Spawn")
+		g04State.landingRing = g04State.makeRing(
+			deps,
+			"G04LandingRing",
+			originX,
+			originZ,
+			floorY,
+			0.35,
+			3.6 * g04State.scale,
+			g04State.AMBER
+		)
+		g04State.landingBornAt = Workspace:GetServerTimeNow()
+		return true
+	end
+	if kind == "G04KettlebellRun" then
+		g04State.spawnFloaters(
+			deps,
+			"dust",
+			if deps.currentReducedVfx() then 2 else 4,
+			Vector3.new(originX, floorY + 1.0, originZ),
+			g04State.DUST_COLOR,
+			g04State.DUST_SEC,
+			"G04ChaseDust"
+		)
+		return true
+	end
+	if kind == "G04KettlebellSwing" then
+		g04State.destroyPart("landingRing")
+		SoundManager.playCue("BossKettlebellSwing", {
+			position = Vector3.new(originX, floorY + 4.5, originZ),
+		})
+		local swingIndex = if isFinite(packet.swingIndex) then math.max(1, math.floor(packet.swingIndex)) else 1
+		local totalSwings = if isFinite(packet.totalSwings) then math.max(1, math.floor(packet.totalSwings)) else 3
+		g04State.destroyBadge("swingBadge")
+		g04State.swingBadge = g04State.makeBadge(
+			deps,
+			"G04SwingBadge",
+			UDim2.fromScale(4.6, 1.8),
+			"SWING " .. tostring(swingIndex) .. "/" .. tostring(totalSwings),
+			g04State.swingColor(swingIndex, totalSwings),
+			originX,
+			originZ,
+			floorY,
+			g04State.scale
+		)
+		if swingIndex >= 2 then
+			g04State.spawnFloaters(
+				deps,
+				"sweat",
+				counts.swingSweat,
+				g04State.bossAnchor(deps, originX, originZ, floorY, g04State.scale),
+				g04State.GOLD,
+				g04State.SWEAT_SEC,
+				"G04SwingSweat"
+			)
+		end
+		return true
+	end
+	if kind == "G04KettlebellAimLock" then
+		g04State.drawAimTelegraph(deps, packet, floorY)
+		return true
+	end
+	if kind == "G04KettlebellLaunch" then
+		g04State.destroyBadge("swingBadge")
+		if g04State.corridor == nil then
+			g04State.drawAimTelegraph(deps, packet, floorY)
+		end
+		g04State.spawnProjectile(deps, packet, floorY)
+		g04State.flightBright = true
+		SoundManager.playCue("BossKettlebellSlip")
+		deps.banner("BossG04Slip")
+		g04State.spawnFloaters(
+			deps,
+			"sparks",
+			counts.slipSparks,
+			Vector3.new(originX, floorY + 4.0, originZ),
+			g04State.GOLD,
+			g04State.SPARK_SEC,
+			"G04SlipSparks"
+		)
+		return true
+	end
+	if kind == "G04KettlebellWallBounce" then
+		g04State.destroyPart("corridor")
+		g04State.flightBright = false
+		local proj = g04State.projectile
+		if proj ~= nil and proj.phase == "Flying" then
+			proj.phase = "Bouncing"
+			proj.phaseStartedAt = Workspace:GetServerTimeNow()
+			proj.bounceStartSpin = proj.spin
+		end
+		SoundManager.playCue("BossKettlebellBounce", {
+			position = Vector3.new(originX, floorY + 3.0, originZ),
+		})
+		g04State.destroyPart("wallFlash")
+		g04State.wallFlash = g04State.makeRing(deps, "G04WallFlash", originX, originZ, floorY, 1.5, 3.2, g04State.GOLD)
+		g04State.wallFlashBornAt = Workspace:GetServerTimeNow()
+		g04State.spawnFloaters(
+			deps,
+			"sparks",
+			counts.slipSparks,
+			Vector3.new(originX, floorY + 1.5, originZ),
+			g04State.ORANGE,
+			g04State.WALL_SEC,
+			"G04WallSparks"
+		)
+		return true
+	end
+	if kind == "G04KettlebellBounceLand" then
+		g04State.destroyPart("bounceDisc")
+		g04State.destroyPart("bounceBeam")
+		g04State.destroyPart("impactMarker")
+		local proj = g04State.projectile
+		if proj ~= nil and proj.phase ~= "Landed" then
+			proj.phase = "Landed"
+			proj.phaseStartedAt = Workspace:GetServerTimeNow()
+		end
+		SoundManager.playCue("BossKettlebellBounce", {
+			position = Vector3.new(originX, floorY + 1.5, originZ),
+		})
+		local bounceRadius = if isFinite(packet.bounceRadius) and (packet.bounceRadius :: number) > 0
+			then packet.bounceRadius
+			else g04State.slamRadius
+		g04State.slamRadius = bounceRadius
+		g04State.destroyPart("slamRing")
+		g04State.slamRing =
+			g04State.makeRing(deps, "G04SlamRing", originX, originZ, floorY, 0.35, bounceRadius * 2, g04State.AMBER)
+		g04State.slamBornAt = Workspace:GetServerTimeNow()
+		g04State.spawnDebris(deps, counts.bounceDebris, Vector3.new(originX, floorY + 0.35, originZ), floorY)
+		return true
+	end
+	if kind == "G04KettlebellOffBalance" then
+		deps.banner("BossG04OffBalance")
+		local duration = if isFinite(packet.offBalanceSec) and (packet.offBalanceSec :: number) > 0
+			then packet.offBalanceSec
+			else 3.8
+		g04State.destroyBadge("dizzy")
+		g04State.dizzy = g04State.makeBadge(
+			deps,
+			"G04Dizzy",
+			UDim2.fromScale(4.8, 2.0),
+			"💫 ???",
+			g04State.GOLD,
+			originX,
+			originZ,
+			floorY,
+			g04State.scale
+		)
+		g04State.dizzyBornAt = Workspace:GetServerTimeNow()
+		g04State.dizzyDuration = duration
+		return true
+	end
+	if kind == "G04KettlebellTopple" then
+		g04State.clearTelegraphs()
+		g04State.destroyProjectile()
+		g04State.destroyPart("landingRing")
+		g04State.destroyBadge("swingBadge")
+		g04State.destroyBadge("dizzy")
+		SoundManager.playCue("BossKettlebellTopple")
+		deps.banner("BossG04Topple")
+		g04State.destroyPart("toppleBurst")
+		local burst = makePart(g04State.ensureFolder(deps), g04State.GOLD, Enum.Material.Neon, 0.10)
+		burst.Name = "G04ToppleBurst"
+		burst.Shape = Enum.PartType.Ball
+		burst.Size = Vector3.one * (1.4 * g04State.scale)
+		burst.Position = Vector3.new(originX, floorY + 1.2, originZ)
+		g04State.toppleBurst = burst
+		g04State.toppleBornAt = Workspace:GetServerTimeNow()
+		return true
+	end
+	if kind == "G04KettlebellEnd" then
+		g04State.clearTelegraphs()
+		g04State.destroyProjectile()
+		g04State.destroyPart("landingRing")
+		g04State.destroyBadge("swingBadge")
+		g04State.destroyBadge("dizzy")
+		if packet.reason == "Recovered" then
+			deps.banner("BossG04Recovered")
+		end
+		return true
+	end
+	return false
+end
+
 function BossGymComedyVfx.clear()
 	clearG02MirrorVfx(true)
 	clearG03SquatVfx(true)
 	clearG01ProteinVfx(true)
+	g04State.clearAll(true)
 end
 
 function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
@@ -1335,6 +2139,7 @@ function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
 		end
 	end
 	stepG01(now)
+	g04State.step(now, if deps ~= nil then deps else state.deps)
 end
 
 function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
@@ -1475,6 +2280,10 @@ function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolea
 
 	if type(kind) == "string" and string.sub(kind, 1, 10) == "G01Protein" then
 		return handleG01Packet(packet, deps)
+	end
+
+	if type(kind) == "string" and string.sub(kind, 1, 13) == "G04Kettlebell" then
+		return g04State.handlePacket(packet, deps)
 	end
 
 	return false

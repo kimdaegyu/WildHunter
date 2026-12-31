@@ -503,4 +503,194 @@ return function(t: any)
 		})
 		assert.equal(allowed, "G02")
 	end)
+
+	local function g04Placement(monsterId: number, bossScale: number): BossGymComedyRules.KettlebellPlacement
+		local placement = BossGymComedyRules.resolveKettlebellPlacement({
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			bossScale = bossScale,
+			monsterId = monsterId,
+		})
+		assert.truthy(placement ~= nil)
+		return placement :: BossGymComedyRules.KettlebellPlacement
+	end
+
+	local function launchG04(monsterId: number, bossScale: number, scaledHp: number): BossGymComedyRules.KettlebellState
+		local placement = g04Placement(monsterId, bossScale)
+		local state = BossGymComedyRules.createKettlebellState(1, placement, 0, 0, 75, monsterId, scaledHp, 20, nil)
+		state = select(1, BossGymComedyRules.stepKettlebell(state, 0.80, 0, 0, 24, 0))
+		state = select(1, BossGymComedyRules.stepKettlebell(state, 0.05, state.standX, state.standZ, 24, 0))
+		local clip = BossGymComedyRules.KETTLEBELL_SWING_CLIP_LENGTH_SEC
+		state = select(1, BossGymComedyRules.stepKettlebell(state, clip / 1.00, state.standX, state.standZ, 24, 0))
+		state = select(1, BossGymComedyRules.stepKettlebell(state, clip / 1.25, state.standX, state.standZ, 24, 0))
+		state = select(
+			1,
+			BossGymComedyRules.stepKettlebell(
+				state,
+				BossGymComedyRules.KETTLEBELL_SWING_RELEASE_SEC / 1.50,
+				state.standX,
+				state.standZ,
+				24,
+				0
+			)
+		)
+		return state
+	end
+
+	t.test("B13/B15 G04 slip-launch, wall bounce, dodge, counter-topple, and 5.0s GroggyExpose", function()
+		for _, spec in { { id = 113, scale = 1.30 }, { id = 115, scale = 0.85 } } do
+			local state = launchG04(spec.id, spec.scale, 980000)
+			assert.equal(state.subPhase, "SlipRecoil")
+			assert.equal(state.projectilePhase, "Flying")
+			assert.truthy(state.trajectory ~= nil)
+			local traj = state.trajectory :: BossGymComedyRules.KettlebellTrajectory
+			local midX = (traj.startX + traj.impactX) * 0.5
+			local midZ = (traj.startZ + traj.impactZ) * 0.5
+			assert.truthy(
+				BossGymComedyRules.isPointHitByKettlebellSweep(
+					traj.startX,
+					traj.startZ,
+					traj.impactX,
+					traj.impactZ,
+					midX,
+					midZ,
+					traj.lineHalfWidth
+				)
+			)
+			local dodgeX = midX - traj.dirZ * (traj.lineHalfWidth + 6)
+			local dodgeZ = midZ + traj.dirX * (traj.lineHalfWidth + 6)
+			assert.falsy(
+				BossGymComedyRules.isPointHitByKettlebellSweep(
+					traj.startX,
+					traj.startZ,
+					traj.impactX,
+					traj.impactZ,
+					dodgeX,
+					dodgeZ,
+					traj.lineHalfWidth
+				)
+			)
+
+			local bounced = 0
+			local landed = 0
+			local t = 0
+			local events: { string }
+			while (state.projectilePhase == "Flying" or state.projectilePhase == "Bouncing") and t < 3 do
+				state, events = BossGymComedyRules.stepKettlebell(state, DT, state.standX, state.standZ, 24, 0)
+				bounced += countEvents(events, "KettlebellWallBounced")
+				landed += countEvents(events, "KettlebellBounceLanded")
+				t += DT
+			end
+			assert.equal(bounced, 1)
+			assert.equal(landed, 1)
+			assert.equal(state.projectilePhase, "Landed")
+			assert.equal(state.subPhase, "OffBalance")
+
+			local toppled: boolean
+			state, toppled = BossGymComedyRules.applyKettlebellCounterDamage(state, state.counterThreshold)
+			assert.truthy(toppled)
+			assert.equal(state.subPhase, "ToppleFall")
+			state, events = BossGymComedyRules.stepKettlebell(state, 1.15, state.standX, state.standZ, nil, nil)
+			assert.equal(state.subPhase, "Resolved_Toppled")
+			assert.truthy(state.grantToppleDownReward)
+			assert.equal(state.downDurationSec, 5.0)
+			assert.equal(countEvents(events, "KettlebellToppleKnockdown"), 1)
+		end
+	end)
+
+	t.test("G04 missed counter recovers cleanly without a topple reward", function()
+		local state = launchG04(113, 1.30, 980000)
+		state = select(1, BossGymComedyRules.stepKettlebell(state, 0.70, state.standX, state.standZ, 24, 0))
+		assert.equal(state.subPhase, "OffBalance")
+		local events: { string }
+		state, events = BossGymComedyRules.stepKettlebell(state, 3.80, state.standX, state.standZ, 24, 0)
+		assert.equal(state.subPhase, "Resolved_Recovered")
+		assert.falsy(state.grantToppleDownReward)
+		assert.equal(state.downDurationSec, 0)
+		assert.equal(countEvents(events, "KettlebellRecovered"), 1)
+	end)
+
+	t.test("Tail-break during G04 swinging and OffBalance cancels the projectile hazard", function()
+		local placement = g04Placement(113, 1.30)
+		local swinging = BossGymComedyRules.createKettlebellState(2, placement, 0, 0, 75, 113, 980000, 20, nil)
+		swinging = select(1, BossGymComedyRules.stepKettlebell(swinging, 0.80, 0, 0, nil, nil))
+		swinging =
+			select(1, BossGymComedyRules.stepKettlebell(swinging, 0.05, swinging.standX, swinging.standZ, nil, nil))
+		assert.equal(swinging.subPhase, "Swinging")
+		local cancelled: boolean
+		swinging, cancelled = BossGymComedyRules.onKettlebellBossTailBroken(swinging)
+		assert.truthy(cancelled)
+		assert.equal(swinging.subPhase, "Cancelled_TailBroken")
+		assert.equal(swinging.projectilePhase, "Cancelled")
+
+		local offBalance = launchG04(115, 0.85, 980000)
+		offBalance =
+			select(1, BossGymComedyRules.stepKettlebell(offBalance, 0.70, offBalance.standX, offBalance.standZ, 24, 0))
+		assert.equal(offBalance.subPhase, "OffBalance")
+		offBalance, cancelled = BossGymComedyRules.onKettlebellBossTailBroken(offBalance)
+		assert.truthy(cancelled)
+		assert.equal(offBalance.subPhase, "Cancelled_TailBroken")
+		assert.equal(offBalance.projectilePhase, "Cancelled")
+		assert.falsy(offBalance.grantToppleDownReward)
+		local sample = BossGymComedyRules.sampleKettlebellProjectile(offBalance)
+		assert.falsy(sample.activeHazard)
+	end)
+
+	t.test("4-candidate pool scheduling respects maxPerEncounter = 3 and the 40s cooldown", function()
+		for _, monsterId in { 113, 115 } do
+			local comedy = BossGymComedyRules.createSchedulerState(monsterId)
+			local selectedIds: { string } = {}
+			local starts: { number } = {}
+			local rolls = { 0.80, 0.10, 0.90 }
+			local rollIndex = 1
+			local activeUntil: number? = nil
+			local t = 0
+			while t <= 180 + 1e-9 do
+				if activeUntil ~= nil and t + 1e-9 >= activeUntil then
+					comedy = BossGymComedyRules.markComedyEnded(comedy, t)
+					activeUntil = nil
+				end
+				local selected = BossGymComedyRules.trySelectComedy(comedy, {
+					now = t,
+					elapsedSec = t,
+					hpRatio = 0.50,
+					bossPhase = "Idle",
+					introFrozen = false,
+					hasActiveComedy = activeUntil ~= nil,
+					hasReadySignatureSlot = false,
+					b15ClimaxConsumed = true,
+					candidateRoll = rolls[rollIndex],
+				})
+				if selected ~= nil then
+					comedy = BossGymComedyRules.markComedyStarted(comedy, selected)
+					table.insert(selectedIds, selected)
+					table.insert(starts, t)
+					activeUntil = t + 8
+					rollIndex += 1
+				end
+				t += DT
+			end
+			assert.equal(#selectedIds, 3)
+			assert.equal(comedy.usedCount, 3)
+			assert.equal(selectedIds[1], "G04")
+			assert.truthy(selectedIds[2] ~= selectedIds[1])
+			assert.truthy(selectedIds[3] ~= selectedIds[1] and selectedIds[3] ~= selectedIds[2])
+			assert.truthy(starts[2] >= starts[1] + 40)
+			assert.truthy(starts[3] >= starts[2] + 40)
+			assert.equal(
+				BossGymComedyRules.trySelectComedy(comedy, {
+					now = 220,
+					elapsedSec = 220,
+					hpRatio = 0.50,
+					bossPhase = "Idle",
+					b15ClimaxConsumed = true,
+					candidateRoll = 0.99,
+				}),
+				nil
+			)
+		end
+	end)
 end

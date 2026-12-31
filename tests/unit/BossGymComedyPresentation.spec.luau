@@ -101,6 +101,42 @@ local EXPECTED_STRINGS = {
 		source = "Protein Shaker",
 		ko = "단백질 셰이커",
 	},
+	{
+		key = "Boss.Callout.G04.Spawn",
+		localizationKey = "Boss_Callout_G04_Spawn",
+		source = "Boss grabbed a heavy kettlebell! Watch the swing!",
+		ko = "보스가 초대형 케틀벨을 잡았다! 스윙을 주시하라!",
+	},
+	{
+		key = "Boss.Callout.G04.Slip",
+		localizationKey = "Boss_Callout_G04_Slip",
+		source = "Kettlebell slipped! Dodge the path and wall bounce!",
+		ko = "케틀벨이 손에서 미끄러졌다! 궤도와 벽 바운스를 피해라!",
+	},
+	{
+		key = "Boss.Callout.G04.OffBalance",
+		localizationKey = "Boss_Callout_G04_OffBalance",
+		source = "Boss lost its balance! Strike now to knock it down!",
+		ko = "보스가 균형을 잃고 휘청인다! 지금 공격해 넘어뜨려라!",
+	},
+	{
+		key = "Boss.Callout.G04.Topple",
+		localizationKey = "Boss_Callout_G04_Topple",
+		source = "Timber! Off-balance boss knocked flat — strike now!",
+		ko = "균형 붕괴 성공! 보스가 완전히 쓰러졌다 — 지금 공격하라!",
+	},
+	{
+		key = "Boss.Callout.G04.Recovered",
+		localizationKey = "Boss_Callout_G04_Recovered",
+		source = "Boss caught its footing just in time!",
+		ko = "보스가 간신히 균형을 되찾았다!",
+	},
+	{
+		key = "Boss.Gimmick.DisasterKettlebell",
+		localizationKey = "Boss_Gimmick_DisasterKettlebell",
+		source = "Disaster Kettlebell",
+		ko = "대참사 케틀벨",
+	},
 }
 
 local EXPECTED_SFX = {
@@ -230,7 +266,7 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("WildHunter.csv and LocalizationKeys expose all G02, G03, and G01 EN+KO strings", function()
+	t.test("WildHunter.csv and LocalizationKeys expose all G02, G03, G01, and G04 EN+KO strings", function()
 		local rows = CsvParser.parseRows(fs.readFile(LOCALIZATION_PATH) :: string)
 		for _, expected in EXPECTED_STRINGS do
 			local row = findLocalizationRow(rows, expected.key)
@@ -556,5 +592,160 @@ return function(t: any)
 		assert.equal(reduced.spitDroplets, 5)
 		assert.equal(reduced.gulpSplashes, 2)
 		assert.equal(reduced.chaseDustPuffs, 2)
+	end)
+
+	t.test("SoundDataSheet contains G04 cues BossKettlebellDrop/Swing/Slip/Bounce/Topple at Id 105..109", function()
+		local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+		local expectedG04 = {
+			{
+				id = 105,
+				key = "BossKettlebellDrop",
+				spatial = "World3D",
+				assetId = "rbxassetid://9114863539",
+				volume = 0.86,
+				speedMin = 0.72,
+				speedMax = 0.82,
+				cooldown = 0.2,
+				maxConcurrent = 2,
+				priority = 86,
+				minDist = 18,
+				maxDist = 160,
+				fadeOut = 0.12,
+				maxDuration = 1.6,
+			},
+			{
+				id = 106,
+				key = "BossKettlebellSwing",
+				spatial = "World3D",
+				assetId = "rbxassetid://9119144736",
+				volume = 0.72,
+				speedMin = 0.86,
+				speedMax = 1.12,
+				cooldown = 0.15,
+				maxConcurrent = 2,
+				priority = 80,
+				minDist = 16,
+				maxDist = 150,
+				fadeOut = 0.08,
+				maxDuration = 1.0,
+			},
+			{
+				id = 107,
+				key = "BossKettlebellSlip",
+				spatial = "Global2D",
+				assetId = "rbxassetid://9119902088",
+				volume = 0.90,
+				speedMin = 1.28,
+				speedMax = 1.38,
+				cooldown = 0.15,
+				maxConcurrent = 2,
+				priority = 90,
+				minDist = 0,
+				maxDist = 0,
+				fadeOut = 0.12,
+				maxDuration = 1.6,
+			},
+			{
+				id = 108,
+				key = "BossKettlebellBounce",
+				spatial = "World3D",
+				assetId = "rbxassetid://9114863539",
+				volume = 0.92,
+				speedMin = 0.88,
+				speedMax = 1.02,
+				cooldown = 0.12,
+				maxConcurrent = 3,
+				priority = 88,
+				minDist = 18,
+				maxDist = 170,
+				fadeOut = 0.12,
+				maxDuration = 1.8,
+			},
+			{
+				id = 109,
+				key = "BossKettlebellTopple",
+				spatial = "Global2D",
+				assetId = "rbxassetid://9114863539",
+				volume = 0.96,
+				speedMin = 1.06,
+				speedMax = 1.16,
+				cooldown = 0.15,
+				maxConcurrent = 2,
+				priority = 92,
+				minDist = 0,
+				maxDist = 0,
+				fadeOut = 0.15,
+				maxDuration = 2.2,
+			},
+		}
+		for _, expected in expectedG04 do
+			local row = SoundTableLoader.resolve(catalog, expected.key)
+			if row == nil then
+				error("missing sound key " .. expected.key)
+			end
+			assert.equal(row.Id, expected.id)
+			assert.equal(row.SoundKey, expected.key)
+			assert.equal(row.Category, "Combat")
+			assert.equal(row.SpatialMode, expected.spatial)
+			assert.equal(row.AssetId, expected.assetId)
+			assert.near(row.Volume, expected.volume)
+			assert.near(row.PlaybackSpeedMin, expected.speedMin)
+			assert.near(row.PlaybackSpeedMax, expected.speedMax)
+			assert.equal(row.Looped, false)
+			assert.near(row.Cooldown, expected.cooldown)
+			assert.equal(row.MaxConcurrent, expected.maxConcurrent)
+			assert.equal(row.Priority, expected.priority)
+			assert.equal(row.RollOffMinDistance, expected.minDist)
+			assert.equal(row.RollOffMaxDistance, expected.maxDist)
+			assert.near(row.FadeIn, 0)
+			assert.near(row.FadeOut, expected.fadeOut)
+			assert.near(row.MaxDuration, expected.maxDuration)
+			assert.equal(row.Enabled, true)
+		end
+	end)
+
+	t.test("shouldPreemptCallout blocks low-priority G04 banners over climax, part-break, and timeout", function()
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG04Spawn"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG04Slip"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG04OffBalance"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG04Recovered"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG04Spawn", "BossG04Topple"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG04Slip", "BossPartBreak"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossEyeLock", "BossG04Spawn"))
+
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG04Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG04Slip"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG04OffBalance"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG04Recovered"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG04Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG04Slip"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG04OffBalance"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG04Recovered"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG04Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG04Slip"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG04OffBalance"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG04Recovered"))
+
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG04Topple"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG04Topple"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG04Topple"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG04Spawn", "BossG04Spawn"))
+	end)
+
+	t.test("resolveKettlebellVfxCounts returns full and reduced spark/debris/sweat budgets", function()
+		local full = BossGymComedyRules.resolveKettlebellVfxCounts(false)
+		assert.equal(full.slipSparks, 8)
+		assert.equal(full.bounceDebris, 10)
+		assert.equal(full.swingSweat, 4)
+
+		local defaulted = BossGymComedyRules.resolveKettlebellVfxCounts(nil)
+		assert.equal(defaulted.slipSparks, 8)
+		assert.equal(defaulted.bounceDebris, 10)
+		assert.equal(defaulted.swingSweat, 4)
+
+		local reduced = BossGymComedyRules.resolveKettlebellVfxCounts(true)
+		assert.equal(reduced.slipSparks, 4)
+		assert.equal(reduced.bounceDebris, 5)
+		assert.equal(reduced.swingSweat, 2)
 	end)
 end

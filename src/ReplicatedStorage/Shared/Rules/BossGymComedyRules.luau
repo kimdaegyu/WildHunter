@@ -1,10 +1,10 @@
 --!strict
--- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, and G01 Protein Rush state machines.
+-- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, and G04 Kettlebell Disaster state machines.
 -- Zero Roblox engine globals. Callers inject clocks, HP, and arena samples.
 
 local BossGymComedyRules = {}
 
-export type ComedyPatternId = "G02" | "G03" | "G01"
+export type ComedyPatternId = "G02" | "G03" | "G01" | "G04"
 
 export type ComedyConfig = {
 	minElapsedSec: number,
@@ -42,6 +42,18 @@ export type ComedyConfig = {
 	g01RageSpeedMult: number,
 	g01RageExhaustedSec: number,
 	g01MaxCombinedSpeedMult: number,
+	g04TotalSwings: number,
+	g04DropSec: number,
+	g04RunTimeoutSec: number,
+	g04FlightSpeed: number,
+	g04FlightDamageMult: number,
+	g04BounceDamageMult: number,
+	g04BounceDurationSec: number,
+	g04SlipRecoilSec: number,
+	g04OffBalanceSec: number,
+	g04CounterDpsSec: number,
+	g04ToppleFallSec: number,
+	g04ToppleDownSec: number,
 }
 
 export type SchedulerState = {
@@ -328,7 +340,125 @@ export type ProteinCombatModifiers = {
 	isExhausted: boolean,
 }
 
-export type ActiveComedyState = MirrorState | SquatState | ProteinState
+export type KettlebellReleaseOffset = {
+	right: number,
+	height: number,
+	forward: number,
+}
+
+export type KettlebellPlacementContext = {
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	bossX: number,
+	bossZ: number,
+	bossScale: number?,
+	monsterId: number?,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?,
+	baseAngleRad: number?,
+}
+
+export type KettlebellPlacement = {
+	kettlebellX: number,
+	kettlebellZ: number,
+	kettlebellScale: number,
+	standX: number,
+	standZ: number,
+	bossFaceX: number,
+	bossFaceZ: number,
+	standOffsetStuds: number,
+}
+
+export type KettlebellTrajectory = {
+	startX: number,
+	startZ: number,
+	startHeight: number,
+	dirX: number,
+	dirZ: number,
+	impactX: number,
+	impactZ: number,
+	flightDist: number,
+	flightDurationSec: number,
+	lineHalfWidth: number,
+	bounceX: number,
+	bounceZ: number,
+	bounceDist: number,
+	bounceDurationSec: number,
+	bounceRadius: number,
+	bounceApexHeight: number,
+}
+
+export type KettlebellProjectilePhase = "Held" | "Flying" | "Bouncing" | "Landed" | "Cancelled"
+
+export type KettlebellProjectileSample = {
+	phase: KettlebellProjectilePhase,
+	x: number,
+	y: number,
+	z: number,
+	progress: number,
+	activeHazard: boolean,
+}
+
+export type G04SubPhase =
+	"KettlebellDrop"
+	| "RunningToKettlebell"
+	| "Swinging"
+	| "SlipRecoil"
+	| "OffBalance"
+	| "ToppleFall"
+	| "Resolved_Toppled"
+	| "Resolved_Recovered"
+	| "Cancelled_TailBroken"
+	| "Cancelled_Aborted"
+
+export type G04StepEvent =
+	"KettlebellRunStarted"
+	| "KettlebellPickupStarted"
+	| "KettlebellSwingStarted"
+	| "KettlebellAimLocked"
+	| "KettlebellSlipLaunched"
+	| "KettlebellWallBounced"
+	| "KettlebellBounceLanded"
+	| "KettlebellOffBalanceStarted"
+	| "KettlebellToppleKnockdown"
+	| "KettlebellRecovered"
+
+export type KettlebellState = {
+	patternId: "G04",
+	instanceId: number,
+	subPhase: G04SubPhase,
+	startedAt: number,
+	subPhaseElapsed: number,
+	kettlebellX: number,
+	kettlebellZ: number,
+	kettlebellScale: number,
+	standX: number,
+	standZ: number,
+	bossFaceX: number,
+	bossFaceZ: number,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	monsterId: number,
+	swingIndex: number,
+	totalSwings: number,
+	swingElapsed: number,
+	swingSpeedMult: number,
+	aimLocked: boolean,
+	aimDirX: number,
+	aimDirZ: number,
+	trajectory: KettlebellTrajectory?,
+	projectilePhase: KettlebellProjectilePhase,
+	projectileElapsed: number,
+	counterDamageDealt: number,
+	counterThreshold: number,
+	resolved: boolean,
+	grantToppleDownReward: boolean,
+	downDurationSec: number,
+}
+
+export type ActiveComedyState = MirrorState | SquatState | ProteinState | KettlebellState
 
 BossGymComedyRules.MIRROR_DIST_RATIO = 0.72
 BossGymComedyRules.FLEX_CLIP_NAME = "Boss_Gym_Intro_Flex"
@@ -365,6 +495,18 @@ BossGymComedyRules.SHAKER_ARRIVAL_TOLERANCE_STUDS = 2.5
 BossGymComedyRules.SHAKER_LIQUID_MAX_STAGE = 4
 BossGymComedyRules.SHAKER_SPOUT_LOCAL = { x = 0, y = 3.36, z = 0.69 }
 BossGymComedyRules.MIN_PROTEIN_INTERRUPT_DAMAGE = 100
+BossGymComedyRules.KETTLEBELL_SWING_CLIP_NAME = "Boss_Gym_Exercise_KettlebellSwing"
+BossGymComedyRules.KETTLEBELL_SWING_CLIP_LENGTH_SEC = 59 / 30
+BossGymComedyRules.KETTLEBELL_SWING_BOTTOM_SEC = 0
+BossGymComedyRules.KETTLEBELL_SWING_RELEASE_SEC = 11 / 30
+BossGymComedyRules.KETTLEBELL_STUMBLE_ENTRY_CLIP_NAME = "Boss_Common_Brake"
+BossGymComedyRules.KETTLEBELL_STUMBLE_LOOP_CLIP_NAME = "Boss_Common_Stun_Loop"
+BossGymComedyRules.KETTLEBELL_REST_OFFSET_Y = 0.81
+BossGymComedyRules.KETTLEBELL_BODY_RADIUS_STUDS = 1.40
+BossGymComedyRules.KETTLEBELL_DIST_RATIO = 40 / 75
+BossGymComedyRules.KETTLEBELL_STAND_OFFSET_STUDS = 10
+BossGymComedyRules.KETTLEBELL_ARRIVAL_TOLERANCE_STUDS = 2.5
+BossGymComedyRules.MIN_KETTLEBELL_COUNTER_DAMAGE = 80
 
 local PILOT_B13 = 113
 local PILOT_B15 = 115
@@ -385,6 +527,9 @@ local BARBELL_PREFERRED_DIST_TARGET = 28
 local SHAKER_PREFERRED_DIST_MIN = 16
 local SHAKER_PREFERRED_DIST_MAX = 56
 local SHAKER_PREFERRED_DIST_TARGET = 34
+local KETTLEBELL_PREFERRED_DIST_MIN = 14
+local KETTLEBELL_PREFERRED_DIST_MAX = 54
+local KETTLEBELL_PREFERRED_DIST_TARGET = 30
 local DEFAULT_BOSS_SCALE = 1
 local BEAT_EPS = 1e-9
 local CANDIDATE_ROLL_MAX = 1 - 1e-9
@@ -429,6 +574,18 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g01RageSpeedMult = 1.30,
 	g01RageExhaustedSec = 2.0,
 	g01MaxCombinedSpeedMult = 1.45,
+	g04TotalSwings = 3,
+	g04DropSec = 0.80,
+	g04RunTimeoutSec = 3.0,
+	g04FlightSpeed = 92.0,
+	g04FlightDamageMult = 1.15,
+	g04BounceDamageMult = 0.95,
+	g04BounceDurationSec = 0.60,
+	g04SlipRecoilSec = 0.70,
+	g04OffBalanceSec = 3.80,
+	g04CounterDpsSec = 1.60,
+	g04ToppleFallSec = 1.15,
+	g04ToppleDownSec = 5.00,
 }
 
 local function isFinite(value: any): boolean
@@ -485,6 +642,18 @@ local function copyConfig(config: ComedyConfig): ComedyConfig
 		g01RageSpeedMult = config.g01RageSpeedMult,
 		g01RageExhaustedSec = config.g01RageExhaustedSec,
 		g01MaxCombinedSpeedMult = config.g01MaxCombinedSpeedMult,
+		g04TotalSwings = config.g04TotalSwings,
+		g04DropSec = config.g04DropSec,
+		g04RunTimeoutSec = config.g04RunTimeoutSec,
+		g04FlightSpeed = config.g04FlightSpeed,
+		g04FlightDamageMult = config.g04FlightDamageMult,
+		g04BounceDamageMult = config.g04BounceDamageMult,
+		g04BounceDurationSec = config.g04BounceDurationSec,
+		g04SlipRecoilSec = config.g04SlipRecoilSec,
+		g04OffBalanceSec = config.g04OffBalanceSec,
+		g04CounterDpsSec = config.g04CounterDpsSec,
+		g04ToppleFallSec = config.g04ToppleFallSec,
+		g04ToppleDownSec = config.g04ToppleDownSec,
 	}
 end
 
@@ -603,9 +772,74 @@ local function copyProteinBuff(buff: ProteinBuffState): ProteinBuffState
 	}
 end
 
+local function copyTrajectory(trajectory: KettlebellTrajectory?): KettlebellTrajectory?
+	if trajectory == nil then
+		return nil
+	end
+	return {
+		startX = trajectory.startX,
+		startZ = trajectory.startZ,
+		startHeight = trajectory.startHeight,
+		dirX = trajectory.dirX,
+		dirZ = trajectory.dirZ,
+		impactX = trajectory.impactX,
+		impactZ = trajectory.impactZ,
+		flightDist = trajectory.flightDist,
+		flightDurationSec = trajectory.flightDurationSec,
+		lineHalfWidth = trajectory.lineHalfWidth,
+		bounceX = trajectory.bounceX,
+		bounceZ = trajectory.bounceZ,
+		bounceDist = trajectory.bounceDist,
+		bounceDurationSec = trajectory.bounceDurationSec,
+		bounceRadius = trajectory.bounceRadius,
+		bounceApexHeight = trajectory.bounceApexHeight,
+	}
+end
+
+local function copyKettlebell(state: KettlebellState): KettlebellState
+	return {
+		patternId = "G04",
+		instanceId = state.instanceId,
+		subPhase = state.subPhase,
+		startedAt = state.startedAt,
+		subPhaseElapsed = state.subPhaseElapsed,
+		kettlebellX = state.kettlebellX,
+		kettlebellZ = state.kettlebellZ,
+		kettlebellScale = state.kettlebellScale,
+		standX = state.standX,
+		standZ = state.standZ,
+		bossFaceX = state.bossFaceX,
+		bossFaceZ = state.bossFaceZ,
+		arenaCenterX = state.arenaCenterX,
+		arenaCenterZ = state.arenaCenterZ,
+		arenaRadius = state.arenaRadius,
+		monsterId = state.monsterId,
+		swingIndex = state.swingIndex,
+		totalSwings = state.totalSwings,
+		swingElapsed = state.swingElapsed,
+		swingSpeedMult = state.swingSpeedMult,
+		aimLocked = state.aimLocked == true,
+		aimDirX = state.aimDirX,
+		aimDirZ = state.aimDirZ,
+		trajectory = copyTrajectory(state.trajectory),
+		projectilePhase = state.projectilePhase,
+		projectileElapsed = state.projectileElapsed,
+		counterDamageDealt = state.counterDamageDealt,
+		counterThreshold = state.counterThreshold,
+		resolved = state.resolved == true,
+		grantToppleDownReward = state.grantToppleDownReward == true,
+		downDurationSec = state.downDurationSec,
+	}
+end
+
 local function clampTotalReps(value: any, fallback: number): number
 	local raw = finiteOr(value, fallback)
 	return math.clamp(math.floor(raw), 1, 5)
+end
+
+local function clampTotalSwings(value: any, fallback: number): number
+	local raw = finiteOr(value, fallback)
+	return math.clamp(math.floor(raw), 2, 5)
 end
 
 local function resolveActiveConfig(config: ComedyConfig?): ComedyConfig
@@ -820,12 +1054,24 @@ function BossGymComedyRules.resolveConfig(overrides: { [string]: any }?): Comedy
 	resolved.g01RageSpeedMult = finiteOr(source.g01RageSpeedMult, DEFAULT_CONFIG.g01RageSpeedMult)
 	resolved.g01RageExhaustedSec = finiteOr(source.g01RageExhaustedSec, DEFAULT_CONFIG.g01RageExhaustedSec)
 	resolved.g01MaxCombinedSpeedMult = finiteOr(source.g01MaxCombinedSpeedMult, DEFAULT_CONFIG.g01MaxCombinedSpeedMult)
+	resolved.g04TotalSwings = clampTotalSwings(source.g04TotalSwings, DEFAULT_CONFIG.g04TotalSwings)
+	resolved.g04DropSec = finiteOr(source.g04DropSec, DEFAULT_CONFIG.g04DropSec)
+	resolved.g04RunTimeoutSec = finiteOr(source.g04RunTimeoutSec, DEFAULT_CONFIG.g04RunTimeoutSec)
+	resolved.g04FlightSpeed = finiteOr(source.g04FlightSpeed, DEFAULT_CONFIG.g04FlightSpeed)
+	resolved.g04FlightDamageMult = finiteOr(source.g04FlightDamageMult, DEFAULT_CONFIG.g04FlightDamageMult)
+	resolved.g04BounceDamageMult = finiteOr(source.g04BounceDamageMult, DEFAULT_CONFIG.g04BounceDamageMult)
+	resolved.g04BounceDurationSec = finiteOr(source.g04BounceDurationSec, DEFAULT_CONFIG.g04BounceDurationSec)
+	resolved.g04SlipRecoilSec = finiteOr(source.g04SlipRecoilSec, DEFAULT_CONFIG.g04SlipRecoilSec)
+	resolved.g04OffBalanceSec = finiteOr(source.g04OffBalanceSec, DEFAULT_CONFIG.g04OffBalanceSec)
+	resolved.g04CounterDpsSec = finiteOr(source.g04CounterDpsSec, DEFAULT_CONFIG.g04CounterDpsSec)
+	resolved.g04ToppleFallSec = finiteOr(source.g04ToppleFallSec, DEFAULT_CONFIG.g04ToppleFallSec)
+	resolved.g04ToppleDownSec = finiteOr(source.g04ToppleDownSec, DEFAULT_CONFIG.g04ToppleDownSec)
 	return resolved
 end
 
 function BossGymComedyRules.getCandidatePool(monsterId: number): { ComedyPatternId }
 	if monsterId == PILOT_B13 or monsterId == PILOT_B15 then
-		return { "G02", "G03", "G01" }
+		return { "G02", "G03", "G01", "G04" }
 	end
 	return {}
 end
@@ -1309,6 +1555,7 @@ function BossGymComedyRules.isTerminal(state: ActiveComedyState?): boolean
 		or state.subPhase == "Resolved_Completed"
 		or state.subPhase == "Resolved_Interrupted"
 		or state.subPhase == "Resolved_Enraged"
+		or state.subPhase == "Resolved_Recovered"
 		or state.subPhase == "Cancelled_TailBroken"
 		or state.subPhase == "Cancelled_Aborted"
 end
@@ -1941,13 +2188,18 @@ local LOW_PRIORITY_COMEDY_CALLOUTS: { [string]: boolean } = {
 	BossG01Drink = true,
 	BossG01Rage = true,
 	BossG01Exhausted = true,
+	BossG04Spawn = true,
+	BossG04Slip = true,
+	BossG04OffBalance = true,
+	BossG04Recovered = true,
 }
 
 -- Returns false when an incoming low-priority comedy callout
 -- (BossG02Mirror / BossG02MirrorNoTail / BossG03Squat / BossG03FinalRep / BossG03Exhausted
--- / BossG01Protein / BossG01Drink / BossG01Rage / BossG01Exhausted)
+-- / BossG01Protein / BossG01Drink / BossG01Rage / BossG01Exhausted
+-- / BossG04Spawn / BossG04Slip / BossG04OffBalance / BossG04Recovered)
 -- would overwrite a higher-priority active callout (BossClimaxCombo, BossPartBreak, BossTimerExpired).
--- BossG02Shatter, BossG03Topple, and BossG01Interrupt remain allowed to preempt.
+-- BossG02Shatter, BossG03Topple, BossG01Interrupt, and BossG04Topple remain allowed to preempt.
 function BossGymComedyRules.shouldPreemptCallout(activeName: string?, incomingName: string): boolean
 	if type(incomingName) ~= "string" or incomingName == "" then
 		return false
@@ -2020,6 +2272,29 @@ function BossGymComedyRules.resolveProteinVfxCounts(reducedVfx: boolean?): Prote
 		spitDroplets = 10,
 		gulpSplashes = 4,
 		chaseDustPuffs = 5,
+	}
+end
+
+export type KettlebellVfxCounts = {
+	slipSparks: number,
+	bounceDebris: number,
+	swingSweat: number,
+}
+
+-- Normal: { slipSparks = 8, bounceDebris = 10, swingSweat = 4 }
+-- reducedVfx = true: { slipSparks = 4, bounceDebris = 5, swingSweat = 2 }
+function BossGymComedyRules.resolveKettlebellVfxCounts(reducedVfx: boolean?): KettlebellVfxCounts
+	if reducedVfx == true then
+		return {
+			slipSparks = 4,
+			bounceDebris = 5,
+			swingSweat = 2,
+		}
+	end
+	return {
+		slipSparks = 8,
+		bounceDebris = 10,
+		swingSweat = 4,
 	}
 end
 
@@ -2690,6 +2965,847 @@ function BossGymComedyRules.resolveProteinCombatModifiers(
 		isRageActive = isRage,
 		isExhausted = isExhausted,
 	}
+end
+
+local function normalize2(x: number, z: number, fallbackX: number, fallbackZ: number): (number, number)
+	if not isFinite(x) or not isFinite(z) then
+		return fallbackX, fallbackZ
+	end
+	local len = math.sqrt(x * x + z * z)
+	if len <= 1e-9 then
+		return fallbackX, fallbackZ
+	end
+	return x / len, z / len
+end
+
+local function clampToRadius(x: number, z: number, centerX: number, centerZ: number, radius: number): (number, number)
+	local dx = x - centerX
+	local dz = z - centerZ
+	local distSq = dx * dx + dz * dz
+	if distSq > radius * radius and distSq > 1e-12 then
+		local scale = radius / math.sqrt(distSq)
+		return centerX + dx * scale, centerZ + dz * scale
+	end
+	return x, z
+end
+
+local function kettlebellCandidateBlocked(
+	kettlebellX: number,
+	kettlebellZ: number,
+	standX: number,
+	standZ: number,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): boolean
+	if arenaRadius <= 0 then
+		return true
+	end
+	if dist(kettlebellX, kettlebellZ, arenaCenterX, arenaCenterZ) > arenaRadius - WALL_CLEARANCE_STUDS then
+		return true
+	end
+	if not (dist(standX, standZ, arenaCenterX, arenaCenterZ) < arenaRadius - STAND_INSET_STUDS) then
+		return true
+	end
+	if type(doorways) == "table" then
+		for _, doorway in doorways do
+			if isFinite(doorway.x) and isFinite(doorway.z) then
+				local required = doorwayClearance(doorway)
+				if
+					dist(kettlebellX, kettlebellZ, doorway.x, doorway.z) < required
+					or dist(standX, standZ, doorway.x, doorway.z) < required
+				then
+					return true
+				end
+			end
+		end
+	end
+	if type(forbiddenCircles) == "table" then
+		for _, circle in forbiddenCircles do
+			if isFinite(circle.x) and isFinite(circle.z) then
+				local radius = 0
+				if isFinite(circle.radius) then
+					radius = math.max(0, circle.radius)
+				end
+				local required = radius + FORBIDDEN_PAD_STUDS
+				if
+					dist(kettlebellX, kettlebellZ, circle.x, circle.z) < required
+					or dist(standX, standZ, circle.x, circle.z) < required
+				then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function kettlebellMinClearance(
+	kettlebellX: number,
+	kettlebellZ: number,
+	standX: number,
+	standZ: number,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	kettlebellDist: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): number
+	local minClearance = arenaRadius - kettlebellDist
+	local standWall = (arenaRadius - STAND_INSET_STUDS) - dist(standX, standZ, arenaCenterX, arenaCenterZ)
+	if standWall < minClearance then
+		minClearance = standWall
+	end
+	if type(doorways) == "table" then
+		for _, doorway in doorways do
+			if isFinite(doorway.x) and isFinite(doorway.z) then
+				local required = doorwayClearance(doorway)
+				local kettlebellGap = dist(kettlebellX, kettlebellZ, doorway.x, doorway.z) - required
+				local standGap = dist(standX, standZ, doorway.x, doorway.z) - required
+				if kettlebellGap < minClearance then
+					minClearance = kettlebellGap
+				end
+				if standGap < minClearance then
+					minClearance = standGap
+				end
+			end
+		end
+	end
+	if type(forbiddenCircles) == "table" then
+		for _, circle in forbiddenCircles do
+			if isFinite(circle.x) and isFinite(circle.z) then
+				local radius = 0
+				if isFinite(circle.radius) then
+					radius = math.max(0, circle.radius)
+				end
+				local required = radius + FORBIDDEN_PAD_STUDS
+				local kettlebellGap = dist(kettlebellX, kettlebellZ, circle.x, circle.z) - required
+				local standGap = dist(standX, standZ, circle.x, circle.z) - required
+				if kettlebellGap < minClearance then
+					minClearance = kettlebellGap
+				end
+				if standGap < minClearance then
+					minClearance = standGap
+				end
+			end
+		end
+	end
+	return minClearance
+end
+
+local function updateKettlebellAim(
+	state: KettlebellState,
+	bossX: number,
+	bossZ: number,
+	aimTargetX: number?,
+	aimTargetZ: number?
+)
+	if state.aimLocked then
+		return
+	end
+	if not isFinite(aimTargetX) or not isFinite(aimTargetZ) then
+		return
+	end
+	local dx = (aimTargetX :: number) - bossX
+	local dz = (aimTargetZ :: number) - bossZ
+	if dist(bossX, bossZ, aimTargetX :: number, aimTargetZ :: number) <= 0.5 then
+		return
+	end
+	local dirX, dirZ = normalize2(dx, dz, state.aimDirX, state.aimDirZ)
+	state.aimDirX = dirX
+	state.aimDirZ = dirZ
+	state.bossFaceX = dirX
+	state.bossFaceZ = dirZ
+end
+
+local function lockKettlebellAim(
+	state: KettlebellState,
+	bossX: number,
+	bossZ: number,
+	config: ComedyConfig?,
+	events: { G04StepEvent }?
+)
+	if state.aimLocked and state.trajectory ~= nil then
+		return
+	end
+	local trajectory = BossGymComedyRules.computeKettlebellTrajectory(
+		state.arenaCenterX,
+		state.arenaCenterZ,
+		state.arenaRadius,
+		bossX,
+		bossZ,
+		state.aimDirX,
+		state.aimDirZ,
+		state.kettlebellScale,
+		state.monsterId,
+		config
+	)
+	state.trajectory = trajectory
+	state.aimLocked = true
+	state.aimDirX = trajectory.dirX
+	state.aimDirZ = trajectory.dirZ
+	state.bossFaceX = trajectory.dirX
+	state.bossFaceZ = trajectory.dirZ
+	if events ~= nil then
+		table.insert(events, "KettlebellAimLocked")
+	end
+end
+
+local function enterKettlebellSwinging(state: KettlebellState, events: { G04StepEvent })
+	state.subPhase = "Swinging"
+	state.subPhaseElapsed = 0
+	state.swingIndex = 1
+	state.swingElapsed = 0
+	state.swingSpeedMult = BossGymComedyRules.computeKettlebellSwingSpeed(1, state.totalSwings)
+	state.aimLocked = false
+	table.insert(events, "KettlebellPickupStarted")
+	table.insert(events, "KettlebellSwingStarted")
+end
+
+local function advanceKettlebellProjectile(state: KettlebellState, dt: number, events: { G04StepEvent })
+	if state.trajectory == nil or not isFinite(dt) or dt <= 0 then
+		return
+	end
+	local trajectory = state.trajectory :: KettlebellTrajectory
+	local remaining = dt
+	if state.projectilePhase == "Flying" then
+		local need = trajectory.flightDurationSec - state.projectileElapsed
+		if remaining + BEAT_EPS >= need then
+			remaining = math.max(0, remaining - math.max(0, need))
+			state.projectilePhase = "Bouncing"
+			state.projectileElapsed = 0
+			table.insert(events, "KettlebellWallBounced")
+		else
+			state.projectileElapsed += remaining
+			return
+		end
+	end
+	if state.projectilePhase == "Bouncing" then
+		local need = trajectory.bounceDurationSec - state.projectileElapsed
+		if remaining + BEAT_EPS >= need then
+			state.projectilePhase = "Landed"
+			state.projectileElapsed = trajectory.bounceDurationSec
+			table.insert(events, "KettlebellBounceLanded")
+		else
+			state.projectileElapsed += remaining
+		end
+	end
+end
+
+function BossGymComedyRules.computeKettlebellScale(bossScale: number?, monsterId: number?): number
+	if isFinite(bossScale) and (bossScale :: number) > 0 then
+		return math.clamp(math.round((bossScale :: number) * 100) / 100, 0.5, 2.5)
+	end
+	if monsterId == PILOT_B13 then
+		return 1.30
+	end
+	if monsterId == PILOT_B15 then
+		return 0.85
+	end
+	return 1.0
+end
+
+function BossGymComedyRules.computeKettlebellRestY(floorY: number, kettlebellScale: number): number
+	local safeScale = if isFinite(kettlebellScale) and kettlebellScale > 0 then kettlebellScale else 1
+	return finiteOr(floorY, 0) + BossGymComedyRules.KETTLEBELL_REST_OFFSET_Y * safeScale
+end
+
+function BossGymComedyRules.getKettlebellReleaseOffset(monsterId: number?): KettlebellReleaseOffset
+	if monsterId == PILOT_B13 then
+		return { right = 0.96723, height = 3.87972, forward = 7.35286 }
+	end
+	if monsterId == PILOT_B15 then
+		return { right = 0.63055, height = 4.47154, forward = 7.12450 }
+	end
+	return { right = 0.80, height = 4.18, forward = 7.24 }
+end
+
+function BossGymComedyRules.computeKettlebellSwingSpeed(swingIndex: number, totalSwings: number): number
+	local total = math.clamp(math.floor(finiteOr(totalSwings, 3)), 2, 5)
+	local idx = math.clamp(math.floor(finiteOr(swingIndex, 1)), 1, total)
+	return 1.00 + 0.50 * ((idx - 1) / (total - 1))
+end
+
+function BossGymComedyRules.computeKettlebellCounterThreshold(scaledBossMaxHp: number, config: ComedyConfig?): number
+	local active = resolveActiveConfig(config)
+	if not isFinite(scaledBossMaxHp) or scaledBossMaxHp <= 0 then
+		return BossGymComedyRules.MIN_KETTLEBELL_COUNTER_DAMAGE
+	end
+	local clearSec = active.g01TargetClearSec
+	if not isFinite(clearSec) or clearSec <= 0 then
+		clearSec = DEFAULT_CONFIG.g01TargetClearSec
+	end
+	local dpsSec = active.g04CounterDpsSec
+	if not isFinite(dpsSec) or dpsSec <= 0 then
+		dpsSec = DEFAULT_CONFIG.g04CounterDpsSec
+	end
+	local refPartyDps = scaledBossMaxHp / clearSec
+	local raw = math.ceil(refPartyDps * dpsSec)
+	return math.max(BossGymComedyRules.MIN_KETTLEBELL_COUNTER_DAMAGE, raw)
+end
+
+function BossGymComedyRules.resolveKettlebellPlacement(ctx: KettlebellPlacementContext): KettlebellPlacement?
+	if type(ctx) ~= "table" then
+		return nil
+	end
+	if
+		not isFinite(ctx.arenaCenterX)
+		or not isFinite(ctx.arenaCenterZ)
+		or not isFinite(ctx.arenaRadius)
+		or not isFinite(ctx.bossX)
+		or not isFinite(ctx.bossZ)
+		or ctx.arenaRadius <= 0
+	then
+		return nil
+	end
+
+	local arenaRadius = ctx.arenaRadius
+	local kettlebellDist = arenaRadius * BossGymComedyRules.KETTLEBELL_DIST_RATIO
+	local kettlebellScale = BossGymComedyRules.computeKettlebellScale(ctx.bossScale, ctx.monsterId)
+	local standOffset = BossGymComedyRules.KETTLEBELL_STAND_OFFSET_STUDS
+	local baseAngle = finiteOr(ctx.baseAngleRad, 0)
+	local doorways = ctx.doorways
+	local forbiddenCircles = ctx.forbiddenCircles
+
+	type Candidate = {
+		index: number,
+		placement: KettlebellPlacement,
+		bossStandDist: number,
+		minClearance: number,
+	}
+
+	local valid: { Candidate } = {}
+	for i = 0, ANGLE_SAMPLES - 1 do
+		local angle = baseAngle + i * (TWO_PI / ANGLE_SAMPLES)
+		local kettlebellX = ctx.arenaCenterX + math.cos(angle) * kettlebellDist
+		local kettlebellZ = ctx.arenaCenterZ + math.sin(angle) * kettlebellDist
+		local inwardX = -math.cos(angle)
+		local inwardZ = -math.sin(angle)
+		local standX = kettlebellX + inwardX * standOffset
+		local standZ = kettlebellZ + inwardZ * standOffset
+		if
+			kettlebellCandidateBlocked(
+				kettlebellX,
+				kettlebellZ,
+				standX,
+				standZ,
+				ctx.arenaCenterX,
+				ctx.arenaCenterZ,
+				arenaRadius,
+				doorways,
+				forbiddenCircles
+			)
+		then
+			continue
+		end
+		table.insert(valid, {
+			index = i,
+			placement = {
+				kettlebellX = kettlebellX,
+				kettlebellZ = kettlebellZ,
+				kettlebellScale = kettlebellScale,
+				standX = standX,
+				standZ = standZ,
+				bossFaceX = -inwardX,
+				bossFaceZ = -inwardZ,
+				standOffsetStuds = standOffset,
+			},
+			bossStandDist = dist(ctx.bossX, ctx.bossZ, standX, standZ),
+			minClearance = kettlebellMinClearance(
+				kettlebellX,
+				kettlebellZ,
+				standX,
+				standZ,
+				ctx.arenaCenterX,
+				ctx.arenaCenterZ,
+				arenaRadius,
+				kettlebellDist,
+				doorways,
+				forbiddenCircles
+			),
+		})
+	end
+
+	if #valid == 0 then
+		return nil
+	end
+
+	local preferred: { Candidate } = {}
+	for _, candidate in valid do
+		if
+			candidate.bossStandDist >= KETTLEBELL_PREFERRED_DIST_MIN
+			and candidate.bossStandDist <= KETTLEBELL_PREFERRED_DIST_MAX
+		then
+			table.insert(preferred, candidate)
+		end
+	end
+
+	local chosen: Candidate? = nil
+	if #preferred > 0 then
+		for _, candidate in preferred do
+			local replace = chosen == nil
+			if chosen ~= nil then
+				local bestDelta = math.abs(chosen.bossStandDist - KETTLEBELL_PREFERRED_DIST_TARGET)
+				local candDelta = math.abs(candidate.bossStandDist - KETTLEBELL_PREFERRED_DIST_TARGET)
+				replace = candDelta < bestDelta - 1e-9
+					or (math.abs(candDelta - bestDelta) <= 1e-9 and candidate.index < chosen.index)
+			end
+			if replace then
+				chosen = candidate
+			end
+		end
+	else
+		for _, candidate in valid do
+			local replace = chosen == nil
+			if chosen ~= nil then
+				replace = candidate.minClearance > chosen.minClearance + 1e-9
+					or (
+						math.abs(candidate.minClearance - chosen.minClearance) <= 1e-9
+						and candidate.index < chosen.index
+					)
+			end
+			if replace then
+				chosen = candidate
+			end
+		end
+	end
+
+	if chosen == nil then
+		return nil
+	end
+	return chosen.placement
+end
+
+function BossGymComedyRules.computeKettlebellTrajectory(
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	bossX: number,
+	bossZ: number,
+	aimDirX: number,
+	aimDirZ: number,
+	kettlebellScale: number,
+	monsterId: number?,
+	config: ComedyConfig?
+): KettlebellTrajectory
+	local active = resolveActiveConfig(config)
+	local centerX = finiteOr(arenaCenterX, 0)
+	local centerZ = finiteOr(arenaCenterZ, 0)
+	local safeBossX = finiteOr(bossX, centerX)
+	local safeBossZ = finiteOr(bossZ, centerZ)
+	local fallbackX, fallbackZ = normalize2(centerX - safeBossX, centerZ - safeBossZ, 0, -1)
+	local dirX, dirZ = normalize2(aimDirX, aimDirZ, fallbackX, fallbackZ)
+	local off = BossGymComedyRules.getKettlebellReleaseOffset(monsterId)
+	local safeScale = BossGymComedyRules.computeKettlebellScale(kettlebellScale, monsterId)
+	local rightX = -dirZ
+	local rightZ = dirX
+	local rawStartX = safeBossX + dirX * (off.forward * safeScale) + rightX * (off.right * safeScale)
+	local rawStartZ = safeBossZ + dirZ * (off.forward * safeScale) + rightZ * (off.right * safeScale)
+	local startHeight = math.max(1.2, off.height * safeScale)
+	local wallMargin = math.max(4.0, BossGymComedyRules.KETTLEBELL_BODY_RADIUS_STUDS * safeScale + 2.0)
+	local effR = math.max(12.0, finiteOr(arenaRadius, 75) - wallMargin)
+	local startX, startZ = clampToRadius(rawStartX, rawStartZ, centerX, centerZ, math.max(0, effR - 4.0))
+	local ox = startX - centerX
+	local oz = startZ - centerZ
+	local b = ox * dirX + oz * dirZ
+	local c = ox * ox + oz * oz - effR * effR
+	local disc = math.max(0, b * b - c)
+	local flightDist = math.max(6.0, -b + math.sqrt(disc))
+	local impactX = startX + dirX * flightDist
+	local impactZ = startZ + dirZ * flightDist
+	local speed = math.max(20.0, active.g04FlightSpeed)
+	local flightDurationSec = math.clamp(flightDist / speed, 0.35, 1.40)
+	local lineHalfWidth = math.max(3.5, BossGymComedyRules.KETTLEBELL_BODY_RADIUS_STUDS * safeScale + 2.2)
+	local nx, nz = normalize2(centerX - impactX, centerZ - impactZ, -dirX, -dirZ)
+	local dotDN = dirX * nx + dirZ * nz
+	local rx = dirX - 2 * dotDN * nx
+	local rz = dirZ - 2 * dotDN * nz
+	if rx * nx + rz * nz <= 0.15 then
+		rx = nx
+		rz = nz
+	end
+	rx, rz = normalize2(rx, rz, nx, nz)
+	local bounceDist = math.clamp(effR * 0.34, 16.0, 28.0)
+	local bounceX = impactX + rx * bounceDist
+	local bounceZ = impactZ + rz * bounceDist
+	bounceX, bounceZ = clampToRadius(bounceX, bounceZ, centerX, centerZ, math.max(0, effR - 2.0))
+	return {
+		startX = startX,
+		startZ = startZ,
+		startHeight = startHeight,
+		dirX = dirX,
+		dirZ = dirZ,
+		impactX = impactX,
+		impactZ = impactZ,
+		flightDist = flightDist,
+		flightDurationSec = flightDurationSec,
+		lineHalfWidth = lineHalfWidth,
+		bounceX = bounceX,
+		bounceZ = bounceZ,
+		bounceDist = bounceDist,
+		bounceDurationSec = math.clamp(active.g04BounceDurationSec, 0.30, 1.50),
+		bounceRadius = math.max(8.5, BossGymComedyRules.KETTLEBELL_BODY_RADIUS_STUDS * safeScale * 5.0 + 3.0),
+		bounceApexHeight = math.max(7.0, 8.5 * safeScale),
+	}
+end
+
+function BossGymComedyRules.sampleKettlebellProjectile(state: KettlebellState): KettlebellProjectileSample
+	local restY = BossGymComedyRules.KETTLEBELL_REST_OFFSET_Y
+		* (if isFinite(state.kettlebellScale) and state.kettlebellScale > 0 then state.kettlebellScale else 1)
+	local held: KettlebellProjectileSample = {
+		phase = if state.projectilePhase == "Cancelled" then "Cancelled" else "Held",
+		x = finiteOr(state.kettlebellX, 0),
+		y = restY,
+		z = finiteOr(state.kettlebellZ, 0),
+		progress = 0,
+		activeHazard = false,
+	}
+	if state.trajectory == nil then
+		return held
+	end
+	local trajectory = state.trajectory :: KettlebellTrajectory
+	if state.projectilePhase == "Flying" then
+		local duration = math.max(trajectory.flightDurationSec, 1e-9)
+		local t = math.clamp(finiteOr(state.projectileElapsed, 0) / duration, 0, 1)
+		return {
+			phase = "Flying",
+			x = trajectory.startX + (trajectory.impactX - trajectory.startX) * t,
+			y = trajectory.startHeight + ((restY + 1.2) - trajectory.startHeight) * t + 2.0 * math.sin(math.pi * t),
+			z = trajectory.startZ + (trajectory.impactZ - trajectory.startZ) * t,
+			progress = t,
+			activeHazard = true,
+		}
+	end
+	if state.projectilePhase == "Bouncing" then
+		local duration = math.max(trajectory.bounceDurationSec, 1e-9)
+		local t = math.clamp(finiteOr(state.projectileElapsed, 0) / duration, 0, 1)
+		return {
+			phase = "Bouncing",
+			x = trajectory.impactX + (trajectory.bounceX - trajectory.impactX) * t,
+			y = restY + (trajectory.bounceApexHeight - restY) * 4 * t * (1 - t),
+			z = trajectory.impactZ + (trajectory.bounceZ - trajectory.impactZ) * t,
+			progress = t,
+			activeHazard = false,
+		}
+	end
+	if state.projectilePhase == "Landed" then
+		return {
+			phase = "Landed",
+			x = trajectory.bounceX,
+			y = restY,
+			z = trajectory.bounceZ,
+			progress = 1,
+			activeHazard = false,
+		}
+	end
+	return held
+end
+
+function BossGymComedyRules.isPointHitByKettlebellSweep(
+	prevX: number,
+	prevZ: number,
+	curX: number,
+	curZ: number,
+	targetX: number,
+	targetZ: number,
+	hitRadius: number
+): boolean
+	if
+		not isFinite(prevX)
+		or not isFinite(prevZ)
+		or not isFinite(curX)
+		or not isFinite(curZ)
+		or not isFinite(targetX)
+		or not isFinite(targetZ)
+		or not isFinite(hitRadius)
+		or hitRadius <= 0
+	then
+		return false
+	end
+	local dx = curX - prevX
+	local dz = curZ - prevZ
+	local lenSq = dx * dx + dz * dz
+	local closestX = prevX
+	local closestZ = prevZ
+	if lenSq > 1e-12 then
+		local t = math.clamp(((targetX - prevX) * dx + (targetZ - prevZ) * dz) / lenSq, 0, 1)
+		closestX = prevX + dx * t
+		closestZ = prevZ + dz * t
+	end
+	local ox = targetX - closestX
+	local oz = targetZ - closestZ
+	return ox * ox + oz * oz <= hitRadius * hitRadius
+end
+
+function BossGymComedyRules.createKettlebellState(
+	instanceId: number,
+	placement: KettlebellPlacement,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	monsterId: number,
+	scaledBossMaxHp: number,
+	startedAt: number,
+	config: ComedyConfig?
+): KettlebellState
+	local active = resolveActiveConfig(config)
+	local faceX = finiteOr(placement.bossFaceX, 0)
+	local faceZ = finiteOr(placement.bossFaceZ, 1)
+	local aimX, aimZ = normalize2(faceX, faceZ, 0, 1)
+	return {
+		patternId = "G04",
+		instanceId = if isFinite(instanceId) then instanceId else 0,
+		subPhase = "KettlebellDrop",
+		startedAt = finiteOr(startedAt, 0),
+		subPhaseElapsed = 0,
+		kettlebellX = finiteOr(placement.kettlebellX, 0),
+		kettlebellZ = finiteOr(placement.kettlebellZ, 0),
+		kettlebellScale = finiteOr(placement.kettlebellScale, 1),
+		standX = finiteOr(placement.standX, 0),
+		standZ = finiteOr(placement.standZ, 0),
+		bossFaceX = aimX,
+		bossFaceZ = aimZ,
+		arenaCenterX = finiteOr(arenaCenterX, 0),
+		arenaCenterZ = finiteOr(arenaCenterZ, 0),
+		arenaRadius = finiteOr(arenaRadius, 75),
+		monsterId = if isFinite(monsterId) then monsterId else 0,
+		swingIndex = 0,
+		totalSwings = active.g04TotalSwings,
+		swingElapsed = 0,
+		swingSpeedMult = 1,
+		aimLocked = false,
+		aimDirX = aimX,
+		aimDirZ = aimZ,
+		trajectory = nil,
+		projectilePhase = "Held",
+		projectileElapsed = 0,
+		counterDamageDealt = 0,
+		counterThreshold = BossGymComedyRules.computeKettlebellCounterThreshold(scaledBossMaxHp, active),
+		resolved = false,
+		grantToppleDownReward = false,
+		downDurationSec = 0,
+	}
+end
+
+function BossGymComedyRules.stepKettlebell(
+	state: KettlebellState,
+	dt: number,
+	bossX: number,
+	bossZ: number,
+	aimTargetX: number?,
+	aimTargetZ: number?,
+	config: ComedyConfig?
+): (KettlebellState, { G04StepEvent })
+	local nextState = copyKettlebell(state)
+	local events: { G04StepEvent } = {}
+	if nextState.resolved or BossGymComedyRules.isTerminal(nextState) then
+		return nextState, events
+	end
+	if not isFinite(dt) or dt <= 0 then
+		return nextState, events
+	end
+
+	local active = resolveActiveConfig(config)
+	local remaining = dt
+	local safeBossX = finiteOr(bossX, nextState.standX)
+	local safeBossZ = finiteOr(bossZ, nextState.standZ)
+	local clipLength = BossGymComedyRules.KETTLEBELL_SWING_CLIP_LENGTH_SEC
+	local releaseSec = BossGymComedyRules.KETTLEBELL_SWING_RELEASE_SEC
+
+	local guard = 0
+	while guard < 64 do
+		guard += 1
+		if nextState.resolved then
+			break
+		end
+
+		if nextState.subPhase == "KettlebellDrop" then
+			local need = active.g04DropSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "RunningToKettlebell"
+				nextState.subPhaseElapsed = 0
+				table.insert(events, "KettlebellRunStarted")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "RunningToKettlebell" then
+			local arrived = dist(safeBossX, safeBossZ, nextState.standX, nextState.standZ)
+				<= BossGymComedyRules.KETTLEBELL_ARRIVAL_TOLERANCE_STUDS
+			if arrived then
+				enterKettlebellSwinging(nextState, events)
+			else
+				local need = active.g04RunTimeoutSec - nextState.subPhaseElapsed
+				if remaining + BEAT_EPS >= need then
+					remaining = math.max(0, remaining - math.max(0, need))
+					enterKettlebellSwinging(nextState, events)
+				else
+					nextState.subPhaseElapsed += remaining
+					remaining = 0
+					break
+				end
+			end
+		elseif nextState.subPhase == "Swinging" then
+			updateKettlebellAim(nextState, safeBossX, safeBossZ, aimTargetX, aimTargetZ)
+			local speed = math.max(nextState.swingSpeedMult, 1e-6)
+			if nextState.swingIndex >= nextState.totalSwings then
+				if nextState.aimLocked ~= true or nextState.trajectory == nil then
+					lockKettlebellAim(nextState, safeBossX, safeBossZ, active, events)
+				end
+				local needClip = releaseSec - nextState.swingElapsed
+				local needReal = math.max(0, needClip) / speed
+				if remaining + BEAT_EPS >= needReal then
+					remaining = math.max(0, remaining - needReal)
+					nextState.swingElapsed = releaseSec
+					nextState.subPhaseElapsed += needReal
+					lockKettlebellAim(nextState, safeBossX, safeBossZ, active, nil)
+					nextState.projectilePhase = "Flying"
+					nextState.projectileElapsed = 0
+					nextState.subPhase = "SlipRecoil"
+					nextState.subPhaseElapsed = 0
+					table.insert(events, "KettlebellSlipLaunched")
+				else
+					nextState.swingElapsed += remaining * speed
+					nextState.subPhaseElapsed += remaining
+					remaining = 0
+					break
+				end
+			else
+				local needClip = clipLength - nextState.swingElapsed
+				local needReal = math.max(0, needClip) / speed
+				if remaining + BEAT_EPS >= needReal then
+					remaining = math.max(0, remaining - needReal)
+					nextState.subPhaseElapsed += needReal
+					nextState.swingIndex += 1
+					nextState.swingElapsed = 0
+					nextState.swingSpeedMult =
+						BossGymComedyRules.computeKettlebellSwingSpeed(nextState.swingIndex, nextState.totalSwings)
+					table.insert(events, "KettlebellSwingStarted")
+					if nextState.swingIndex >= nextState.totalSwings and nextState.aimLocked ~= true then
+						lockKettlebellAim(nextState, safeBossX, safeBossZ, active, events)
+					end
+				else
+					nextState.swingElapsed += remaining * speed
+					nextState.subPhaseElapsed += remaining
+					remaining = 0
+					break
+				end
+			end
+		elseif nextState.subPhase == "SlipRecoil" then
+			local need = active.g04SlipRecoilSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				local step = math.max(0, need)
+				advanceKettlebellProjectile(nextState, step, events)
+				remaining = math.max(0, remaining - step)
+				nextState.subPhase = "OffBalance"
+				nextState.subPhaseElapsed = 0
+				table.insert(events, "KettlebellOffBalanceStarted")
+			else
+				advanceKettlebellProjectile(nextState, remaining, events)
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "OffBalance" then
+			local need = active.g04OffBalanceSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				local step = math.max(0, need)
+				advanceKettlebellProjectile(nextState, step, events)
+				remaining = math.max(0, remaining - step)
+				nextState.subPhase = "Resolved_Recovered"
+				nextState.resolved = true
+				nextState.grantToppleDownReward = false
+				nextState.downDurationSec = 0
+				table.insert(events, "KettlebellRecovered")
+			else
+				advanceKettlebellProjectile(nextState, remaining, events)
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "ToppleFall" then
+			local need = active.g04ToppleFallSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "Resolved_Toppled"
+				nextState.subPhaseElapsed = active.g04ToppleFallSec
+				nextState.resolved = true
+				nextState.grantToppleDownReward = true
+				nextState.downDurationSec = active.g04ToppleDownSec
+				table.insert(events, "KettlebellToppleKnockdown")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		else
+			break
+		end
+
+		if remaining <= BEAT_EPS then
+			break
+		end
+	end
+
+	return nextState, events
+end
+
+function BossGymComedyRules.applyKettlebellCounterDamage(
+	state: KettlebellState,
+	validDamage: number,
+	_config: ComedyConfig?
+): (KettlebellState, boolean, number)
+	local nextState = copyKettlebell(state)
+	if nextState.resolved then
+		return nextState, false, 0
+	end
+	if nextState.subPhase ~= "SlipRecoil" and nextState.subPhase ~= "OffBalance" then
+		return nextState, false, 0
+	end
+	if not isFinite(validDamage) or validDamage <= 0 then
+		return nextState, false, 0
+	end
+	nextState.counterDamageDealt = math.min(nextState.counterThreshold, nextState.counterDamageDealt + validDamage)
+	if nextState.counterDamageDealt >= nextState.counterThreshold then
+		nextState.subPhase = "ToppleFall"
+		nextState.subPhaseElapsed = 0
+		if nextState.projectilePhase == "Flying" or nextState.projectilePhase == "Bouncing" then
+			nextState.projectilePhase = "Cancelled"
+		end
+		return nextState, true, validDamage
+	end
+	return nextState, false, validDamage
+end
+
+function BossGymComedyRules.onKettlebellBossTailBroken(state: KettlebellState): (KettlebellState, boolean)
+	local nextState = copyKettlebell(state)
+	if nextState.resolved then
+		return nextState, false
+	end
+	nextState.subPhase = "Cancelled_TailBroken"
+	nextState.resolved = true
+	nextState.projectilePhase = "Cancelled"
+	nextState.grantToppleDownReward = false
+	nextState.downDurationSec = 0
+	return nextState, true
+end
+
+function BossGymComedyRules.cancelKettlebell(state: KettlebellState): KettlebellState
+	local nextState = copyKettlebell(state)
+	if nextState.resolved then
+		return nextState
+	end
+	nextState.subPhase = "Cancelled_Aborted"
+	nextState.resolved = true
+	nextState.projectilePhase = "Cancelled"
+	nextState.grantToppleDownReward = false
+	nextState.downDurationSec = 0
+	return nextState
 end
 
 return BossGymComedyRules

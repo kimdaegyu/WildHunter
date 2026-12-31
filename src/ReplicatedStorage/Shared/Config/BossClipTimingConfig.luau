@@ -82,6 +82,7 @@ local CLIPS: { [string]: ClipTimingEntry } = {
 	}),
 	Boss_Common_Slam_Overhead_L = entry(1.400, false, 0.600, 0.700),
 	Boss_Common_StompWave = entry(1.867, false, 0.733, 0.900),
+	Boss_Common_Stun_Loop = entry(2.200, true, nil, nil),
 	Boss_Common_Summon_GroundSlam = entry(2.967, false, 1.400, 1.567),
 	Boss_Common_Swipe_Left = entry(2.220, false, 1.082, 1.193),
 	Boss_Common_Swipe_Right = entry(2.220, false, 1.082, 1.193),
@@ -89,6 +90,7 @@ local CLIPS: { [string]: ClipTimingEntry } = {
 	Boss_Common_Throw_Dumbbell = entry(2.467, false, 1.033, 1.133),
 	Boss_Gym_Comedy_ProteinDrink = entry(1.800, true, nil, nil),
 	Boss_Gym_Defeat_FallBack = entry(1.967, false, nil, nil),
+	Boss_Gym_Exercise_KettlebellSwing = entry(1.967, true, nil, nil),
 	Boss_Gym_Exercise_OverheadSquat = entry(1.867, true, nil, nil),
 	Boss_Gym_Intro_Flex = entry(1.967, true, nil, nil),
 }
