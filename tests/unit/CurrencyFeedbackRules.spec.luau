@@ -3,6 +3,23 @@
 local CurrencyFeedbackRules = require("../../src/ReplicatedStorage/Shared/Rules/CurrencyFeedbackRules")
 
 local NAN = 0 / 0
+local INVALID_PILE_VALUES = { 0, -0.5, -10, NAN, math.huge, -math.huge }
+
+local function fixedRng(): number
+	return 0.5
+end
+
+local function isFiniteNumber(value: number): boolean
+	return value == value and math.abs(value) ~= math.huge
+end
+
+local function flightSpan(specs: { CurrencyFeedbackRules.CoinFlightSpec }): number
+	local span = 0
+	for _, spec in ipairs(specs) do
+		span = math.max(span, spec.delaySec + spec.durationSec)
+	end
+	return span
+end
 
 return function(t: any)
 	local assert = t.assert
@@ -149,6 +166,127 @@ return function(t: any)
 			assert.near(ex, spec.targetX, 1e-4)
 			assert.near(ey, spec.targetY, 1e-4)
 			assert.truthy(mx == mx and my == my)
+		end
+	end)
+
+	t.test("computeCoinFlightCount keeps legacy counts when no pile args are given", function()
+		assert.equal(CurrencyFeedbackRules.MIN_COIN_FLIGHT_COUNT, 12)
+		assert.equal(CurrencyFeedbackRules.MAX_COIN_FLIGHT_COUNT, 18)
+		assert.equal(CurrencyFeedbackRules.REDUCED_VFX_COIN_COUNT, 5)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, false), 15)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, true), 5)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, false, nil, nil), 15)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1, false), 12)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e100, false), 18)
+	end)
+
+	t.test("computeCoinFlightCount scales with pile fill ratio and dumbbell count", function()
+		assert.equal(CurrencyFeedbackRules.PILE_MIN_COIN_FLIGHT_COUNT, 6)
+		assert.equal(CurrencyFeedbackRules.PILE_MAX_COIN_FLIGHT_COUNT, 48)
+
+		local function byRatio(ratio: number): number
+			return CurrencyFeedbackRules.computeCoinFlightCount(1e6, false, ratio)
+		end
+		local function byDumbbells(dumbbells: number): number
+			return CurrencyFeedbackRules.computeCoinFlightCount(1e6, false, nil, dumbbells)
+		end
+
+		-- The specified curve 6 + (ratio ^ 0.85) * 42 rounds to 8 at fillRatio 0.02.
+		assert.equal(byRatio(0.001), 6)
+		assert.equal(byRatio(0.02), 8)
+		assert.equal(byRatio(0.5), 29)
+		assert.equal(byRatio(1), 48)
+		assert.equal(byRatio(5), 48)
+		assert.truthy(byRatio(0.02) < byRatio(0.5) and byRatio(0.5) < byRatio(1))
+
+		assert.equal(byDumbbells(1), 6)
+		assert.equal(byDumbbells(37), byRatio(0.5))
+		assert.equal(byDumbbells(73), 48)
+		assert.equal(byDumbbells(500), 48)
+		assert.truthy(byDumbbells(1) < byDumbbells(37) and byDumbbells(37) < byDumbbells(73))
+
+		local previous = 0
+		for dumbbells = 1, 73 do
+			local count = byDumbbells(dumbbells)
+			assert.truthy(count >= previous and count >= 6 and count <= 48)
+			previous = count
+		end
+
+		-- A valid fill ratio wins over dumbbell count; pile size, not gold amount, drives the count.
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, false, 1, 1), 48)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e200, false, 0.5), 29)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(0, false, 1, 73), 0)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(NAN, true, 1, 73), 0)
+	end)
+
+	t.test("computeCoinFlightCount scales 3..10 with pile size under reduced VFX", function()
+		assert.equal(CurrencyFeedbackRules.REDUCED_VFX_MAX_COIN_COUNT, 10)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, true, 0.02), 3)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, true, nil, 1), 3)
+		local medium = CurrencyFeedbackRules.computeCoinFlightCount(1e6, true, 0.5)
+		assert.truthy(medium > 3 and medium < 10)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, true, 1), 10)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, true, nil, 73), 10)
+		assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, true, 3), 10)
+	end)
+
+	t.test("computeCoinFlightStaggerSec grows from 0.16s to 1.45s with pile size", function()
+		assert.equal(CurrencyFeedbackRules.COIN_STAGGER_MIN_SEC, 0.16)
+		assert.equal(CurrencyFeedbackRules.COIN_STAGGER_MAX_SEC, 1.45)
+		assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(6), 0.16, 1e-9)
+		assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(27), 0.805, 1e-9)
+		assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(48), 1.45, 1e-9)
+		assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(3), 0.16, 1e-9)
+		assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(100), 1.45, 1e-9)
+		assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(10, 0.5), 0.805, 1e-9)
+		assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(10, 1), 1.45, 1e-9)
+		assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(10, 4), 1.45, 1e-9)
+	end)
+
+	t.test("computeCoinFlightSpecs stretches stagger and flight time for taller piles", function()
+		local function specsFor(count: number, ratio: number?): { CurrencyFeedbackRules.CoinFlightSpec }
+			return CurrencyFeedbackRules.computeCoinFlightSpecs(960, 540, 120, 1000, count, fixedRng, ratio)
+		end
+
+		local small = specsFor(CurrencyFeedbackRules.computeCoinFlightCount(1e6, false, 0.02), 0.02)
+		local full = specsFor(CurrencyFeedbackRules.computeCoinFlightCount(1e6, false, 1), 1)
+		assert.equal(#full, 48)
+		assert.equal(#specsFor(200, 1), 48)
+		assert.truthy(flightSpan(full) > flightSpan(small))
+		assert.near(full[48].delaySec, 1.45 + 0.025, 1e-9)
+		assert.near(full[1].durationSec, 0.48 + 0.24 + 0.11, 1e-9)
+		assert.near(small[1].durationSec, 0.48 + 0.02 * 0.24 + 0.11, 1e-9)
+
+		-- Same coin count (e.g. reduced VFX) still lasts longer for a fuller pile.
+		assert.truthy(flightSpan(specsFor(10, 1)) > flightSpan(specsFor(10, 0.02)))
+
+		-- Legacy callers keep the 0.28s stagger and unscaled duration.
+		local legacy = specsFor(18, nil)
+		assert.near(legacy[18].delaySec, 0.28 + 0.025, 1e-9)
+		assert.near(legacy[1].durationSec, 0.48 + 0.11, 1e-9)
+
+		-- Counts above the legacy max use the count-derived stagger.
+		local large = specsFor(48, nil)
+		assert.near(large[48].delaySec, 1.45 + 0.025, 1e-9)
+		assert.near(large[1].durationSec, 0.48 + 0.11, 1e-9)
+	end)
+
+	t.test("invalid pile args degrade gracefully without NaN outputs", function()
+		for _, invalid in INVALID_PILE_VALUES do
+			assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, false, invalid, invalid), 15)
+			assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, true, invalid, invalid), 5)
+			assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, false, invalid, 73), 48)
+			assert.equal(CurrencyFeedbackRules.computeCoinFlightCount(1e6, false, 1, invalid), 48)
+
+			assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(48, invalid), 1.45, 1e-9)
+			assert.near(CurrencyFeedbackRules.computeCoinFlightStaggerSec(invalid, invalid), 0.16, 1e-9)
+
+			local specs = CurrencyFeedbackRules.computeCoinFlightSpecs(960, 540, 120, 1000, 12, fixedRng, invalid)
+			assert.equal(#specs, 12)
+			for _, spec in ipairs(specs) do
+				assert.truthy(isFiniteNumber(spec.delaySec) and spec.delaySec >= 0)
+				assert.near(spec.durationSec, 0.48 + 0.11, 1e-9)
+			end
 		end
 	end)
 

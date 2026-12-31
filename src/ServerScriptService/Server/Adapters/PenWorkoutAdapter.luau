@@ -11,13 +11,20 @@ local function isFiniteNumber(value: any): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
 
+local function resolvePenLevel(plot: Model): number
+	local levelAttr = plot:GetAttribute("PenLevel")
+	if isFiniteNumber(levelAttr) and levelAttr >= 1 then
+		return math.floor(levelAttr)
+	end
+	return 1
+end
+
 local function resolveMaxSlots(plot: Model): number
 	local attr = plot:GetAttribute("PenSlots")
 	if isFiniteNumber(attr) then
 		return attr
 	end
-	local levelAttr = plot:GetAttribute("PenLevel")
-	local penLevel = if isFiniteNumber(levelAttr) then math.floor(levelAttr) else 1
+	local penLevel = resolvePenLevel(plot)
 	for _, row in Tables.rows("FacilityUpgradeDataSheet") do
 		if row.FacilityType == "Pen" and tonumber(row.Level) == penLevel then
 			local slots = tonumber(row.PenSlots)
@@ -59,6 +66,7 @@ function Adapter.step(plot: Model?, rng: Random)
 		return
 	end
 	local now = workspace:GetServerTimeNow()
+	local penLevel = resolvePenLevel(plot)
 	local unlocked = Rules.unlockedStationCount(resolveMaxSlots(plot))
 	local floorAttr = plot:GetAttribute("HighestClearedFloor")
 	local highestClearedFloor = if isFiniteNumber(floorAttr) then math.max(0, math.floor(floorAttr)) else 0
@@ -74,7 +82,8 @@ function Adapter.step(plot: Model?, rng: Random)
 			continue
 		end
 		local point = part:GetAttribute("GymPoint")
-		local pointValid = isFiniteNumber(point) and Rules.isStationSelectable(point, unlocked, highestClearedFloor)
+		local pointValid = isFiniteNumber(point)
+			and Rules.isStationSelectable(point, unlocked, highestClearedFloor, penLevel)
 		if point ~= nil and (not pointValid or now >= (part:GetAttribute("GymEnd") or 0) or occupied[point]) then
 			part:SetAttribute("GymPoint", nil)
 			part:SetAttribute("GymProp", nil)
@@ -123,13 +132,24 @@ function Adapter.step(plot: Model?, rng: Random)
 			rng:NextNumber(),
 			rng:NextNumber(),
 			rng:NextNumber(),
-			highestClearedFloor
+			highestClearedFloor,
+			penLevel
 		)
 		if not plan then
 			break
 		end
 		local clipName, propType = Rules.pickClipForStation(plan.kind, highestClearedFloor, rng:NextNumber())
+		if plan.kind == "Barbell" and clipName == "" then
+			clipName = "Boss_Gym_Exercise_OverheadSquat"
+			propType = "Barbell"
+		elseif plan.kind == "PullUp" and clipName == "" then
+			clipName = "Boss_Gym_Exercise_PullUp"
+			propType = "PullUpBar"
+		end
 		local period, sfxCue = findClipMeta(clipName)
+		if plan.kind == "PullUp" and period == 2.2 then
+			period = 2.4
+		end
 		if clipName == "" then
 			local row = Selection.select(
 				Tables.rows("BossCutsceneDataSheet"),

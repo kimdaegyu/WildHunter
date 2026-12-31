@@ -4,6 +4,7 @@ local Animation = require(RS.Core.AnimationDriver)
 local Rules = require(RS.Shared.Rules.PenWorkoutRules)
 local BossCutsceneRules = require(RS.Shared.Rules.BossCutsceneRules)
 local Collision = require(RS.Shared.Rules.PenCollisionRules)
+local GradeVisual = require(RS.Shared.Rules.CompanionGradeVisualRules)
 local Pen = require(RS.Shared.Rules.PenWorldRules)
 local Grip = require(script.Parent.BossCutsceneDriver)
 local Sound = require(script.Parent.SoundManager)
@@ -21,6 +22,13 @@ type SquatRest = {
 	bL: Rules.Vec3,
 	aR: Rules.Vec3?,
 	bR: Rules.Vec3?,
+}
+
+type PullUpRest = {
+	axes: { [string]: Vector3 },
+	reachAbovePivot: number,
+	footBelowPivot: number,
+	strokeStuds: number,
 }
 
 local function toRuleVec3(v: Vector3): Rules.Vec3
@@ -50,6 +58,14 @@ local function readPlotDim(plot: any, name: string, fallback: number): number
 		return attr
 	end
 	return fallback
+end
+
+local function readPlotPenLevel(plot: any): number
+	local attr = plot.model and plot.model:GetAttribute("PenLevel")
+	if isFiniteNumber(attr) and attr >= 1 then
+		return math.floor(attr)
+	end
+	return 1
 end
 
 local function setPairHidden(pair: any, hidden: boolean)
@@ -127,6 +143,73 @@ end
 local function makeFallbackProp(propName: string): Model
 	local model = Instance.new("Model")
 	model.Name = propName
+	if propName == "PullUpBar" then
+		local barHeight = Rules.PULL_UP_BAR_HEIGHT_STUDS
+		local span = Rules.PULL_UP_BAR_WIDTH_STUDS
+		local halfSpan = span * 0.5
+		local origin = Instance.new("Part")
+		origin.Name = "MountOrigin"
+		origin.Size = Vector3.new(1, 0.2, 1)
+		origin.Transparency = 1
+		origin.Anchored = true
+		origin.CanCollide = false
+		origin.CanQuery = false
+		origin.CanTouch = false
+		origin.CFrame = CFrame.new(0, 0, 0)
+		origin.Parent = model
+
+		local iron = Color3.fromRGB(34, 38, 50)
+		local gold = Color3.fromRGB(235, 190, 75)
+		local steel = Color3.fromRGB(190, 200, 214)
+		local function addPart(name: string, size: Vector3, cf: CFrame, color: Color3, shape: Enum.PartType?): Part
+			local p = Instance.new("Part")
+			p.Name = name
+			if shape ~= nil then
+				p.Shape = shape
+			end
+			p.Size = size
+			p.CFrame = cf
+			p.Material = Enum.Material.Metal
+			p.Color = color
+			p.Anchored = true
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.Parent = model
+			return p
+		end
+
+		for _, side in { -1, 1 } do
+			local x = side * halfSpan
+			local tag = if side < 0 then "L" else "R"
+			addPart("BasePlate" .. tag, Vector3.new(2.4, 0.5, 4.4), CFrame.new(x, 0.25, 0), iron, nil)
+			addPart(
+				"Upright" .. tag,
+				Vector3.new(1.1, barHeight + 0.8, 1.1),
+				CFrame.new(x, (barHeight + 0.8) * 0.5, 0),
+				iron,
+				nil
+			)
+			addPart("GoldCap" .. tag, Vector3.new(1.4, 0.55, 1.4), CFrame.new(x, barHeight + 1.05, 0), gold, nil)
+			addPart(
+				"Collar" .. tag,
+				Vector3.new(0.7, 1.15, 1.15),
+				CFrame.new(x - side * 0.65, barHeight, 0),
+				gold,
+				Enum.PartType.Cylinder
+			)
+		end
+		addPart(
+			"TopBar",
+			Vector3.new(span + 0.6, 0.72, 0.72),
+			CFrame.new(0, barHeight, 0),
+			steel,
+			Enum.PartType.Cylinder
+		)
+		model:SetAttribute("BarHeightStuds", barHeight)
+		model.PrimaryPart = origin
+		return model
+	end
 	local bar = Instance.new("Part")
 	bar.Name = "Handle"
 	bar.Material = Enum.Material.Metal
@@ -177,23 +260,166 @@ local function cloneGymProp(propName: string): Model
 	return prop
 end
 
+local SKIN_MATERIALS: { [string]: Enum.Material } = {
+	Metal = Enum.Material.Metal,
+	Slate = Enum.Material.Slate,
+	Foil = Enum.Material.Foil,
+	Neon = Enum.Material.Neon,
+}
+local HANDLE_TOKENS = { "handle", "bar", "grip", "shaft" }
+local ACCENT_TOKENS = { "accent", "core", "ring", "trim", "band" }
+
+local function hasAnyToken(name: string, tokens: { string }): boolean
+	for _, token in tokens do
+		if string.find(name, token, 1, true) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+local function classifyPropPart(name: string): string?
+	-- Drop the "barbell" prefix so a part such as "BarbellPlate" is not read as a handle.
+	local lower = string.gsub(string.lower(name), "barbell", "")
+	if hasAnyToken(lower, ACCENT_TOKENS) then
+		return "Accent"
+	elseif hasAnyToken(lower, HANDLE_TOKENS) then
+		return "Handle"
+	end
+	return nil
+end
+
+local function partVolume(part: BasePart): number
+	local size = part.Size
+	return size.X * size.Y * size.Z
+end
+
+-- Longest local axis of a part as (length, thickness, axis in part space).
+local function partLongAxis(part: BasePart): (number, number, Vector3)
+	local size = part.Size
+	if size.X >= size.Y and size.X >= size.Z then
+		return size.X, math.max(size.Y, size.Z), Vector3.xAxis
+	elseif size.Y >= size.Z then
+		return size.Y, math.max(size.X, size.Z), Vector3.yAxis
+	end
+	return size.Z, math.max(size.X, size.Y), Vector3.zAxis
+end
+
+local function paintPropPart(part: BasePart, color: GradeVisual.RgbColor, material: string)
+	part.Color = Color3.fromRGB(color.r, color.g, color.b)
+	part.Material = SKIN_MATERIALS[material] or Enum.Material.Metal
+end
+
+local function attachAccentBand(prop: Model, handle: BasePart, color: GradeVisual.RgbColor)
+	local length, thickness, axis = partLongAxis(handle)
+	local band = Instance.new("Part")
+	band.Name = "GradeAccentBand"
+	band.Shape = Enum.PartType.Cylinder
+	band.Size = Vector3.new(math.max(0.05, math.min(length * 0.12, thickness * 1.5)), thickness * 1.2, thickness * 1.2)
+	local align = if axis == Vector3.yAxis
+		then CFrame.Angles(0, 0, math.pi / 2)
+		elseif axis == Vector3.zAxis then CFrame.Angles(0, math.pi / 2, 0)
+		else CFrame.identity
+	band.CFrame = handle.CFrame * align
+	band.Anchored = true
+	band.CanCollide = false
+	band.CanQuery = false
+	band.CanTouch = false
+	band.CastShadow = false
+	band.Massless = true
+	paintPropPart(band, color, "Neon")
+	band.Parent = prop
+end
+
+-- Skins one freshly cloned held prop. Ground props keep their neutral look.
+local function applyGradeEquipmentSkin(prop: Model, gradeId: number)
+	local skin = GradeVisual.getEquipmentSkin(gradeId)
+	local handle: BasePart? = nil
+	local handleLength = 0
+	local hasAccent = false
+	local plates: { BasePart } = {}
+	for _, part in prop:GetDescendants() do
+		if not part:IsA("BasePart") or part.Transparency >= 1 then
+			continue
+		end
+		local role = classifyPropPart(part.Name)
+		if role == "Accent" then
+			hasAccent = true
+			paintPropPart(part, skin.accentColor, skin.accentMaterial)
+		elseif role == "Handle" then
+			paintPropPart(part, skin.handleColor, skin.handleMaterial)
+			local length = partLongAxis(part)
+			if length > handleLength then
+				handle, handleLength = part, length
+			end
+		else
+			paintPropPart(part, skin.plateColor, skin.plateMaterial)
+			table.insert(plates, part)
+		end
+	end
+
+	-- Unnamed geometry: the most elongated part acts as the handle.
+	if handle == nil and #plates > 1 then
+		local bestIndex, bestRatio = 0, 2.5
+		for index, part in plates do
+			local length, thickness = partLongAxis(part)
+			local ratio = length / math.max(thickness, 1e-3)
+			if ratio > bestRatio then
+				bestIndex, bestRatio = index, ratio
+			end
+		end
+		local found = if bestIndex > 0 then table.remove(plates, bestIndex) else nil
+		if found ~= nil then
+			handle = found
+			paintPropPart(found, skin.handleColor, skin.handleMaterial)
+		end
+	end
+
+	if skin.hasAccentGlow and not hasAccent then
+		local smallest, largest = math.huge, 0
+		for _, part in plates do
+			local volume = partVolume(part)
+			smallest = math.min(smallest, volume)
+			largest = math.max(largest, volume)
+		end
+		if #plates > 1 and smallest < largest * 0.5 then
+			-- Include the mirrored twin so both ends of a bar glow.
+			for _, part in plates do
+				if partVolume(part) <= smallest * 1.05 then
+					paintPropPart(part, skin.accentColor, skin.accentMaterial)
+				end
+			end
+		elseif handle ~= nil then
+			attachAccentBand(prop, handle, skin.accentColor)
+		end
+	end
+
+	if skin.plateScaleBonus ~= 1 then
+		pcall(function()
+			prop:ScaleTo(prop:GetScale() * skin.plateScaleBonus)
+		end)
+	end
+end
+
 local function syncUnlockedEquipment(state: any, plot: any, pivot: CFrame)
 	local unlockedCount = Rules.unlockedStationCount(plot.model:GetAttribute("PenSlots") or 4)
 	local floorAttr = plot.model:GetAttribute("HighestClearedFloor")
 	local clearedFloor = if isFiniteNumber(floorAttr) then math.max(0, math.floor(floorAttr)) else 0
-	if state.unlockedCount == unlockedCount and state.clearedFloor == clearedFloor then
+	local penLevel = readPlotPenLevel(plot)
+	if state.unlockedCount == unlockedCount and state.clearedFloor == clearedFloor and state.penLevel == penLevel then
 		hideHeldGround()
 		return
 	end
 	state.unlockedCount = unlockedCount
 	state.clearedFloor = clearedFloor
+	state.penLevel = penLevel
 	if state.groundPropKind == nil then
 		state.groundPropKind = {}
 	end
 	local template = RS:FindFirstChild("PenDumbbell")
 	for id = 1, Rules.MAX_STATIONS do
 		local zone = state.zones[id]
-		local visible, propKind = Rules.isEquipmentVisibleForStation(id, unlockedCount, clearedFloor)
+		local visible, propKind = Rules.isEquipmentVisibleForStation(id, unlockedCount, clearedFloor, penLevel)
 		if not visible or zone == nil then
 			if state.ground[id] ~= nil then
 				destroyPair(state.ground[id])
@@ -232,6 +458,13 @@ local function syncUnlockedEquipment(state: any, plot: any, pivot: CFrame)
 				end
 				local yOffset = if propKind == "Barbell" then 1.0 else 0.9
 				prop:PivotTo(pivot * CFrame.new(zone.x, yOffset, zone.z) * CFrame.Angles(0, zone.yaw, 0))
+				prop.Parent = state.folder
+				Grip.seatPropOnFloor(prop, resolveGroundTopY(state.base))
+				state.ground[id] = { prop }
+				state.groundPropKind[id] = propKind
+			elseif propKind == "PullUpBar" then
+				local prop = cloneGymProp("PullUpBar")
+				prop:PivotTo(pivot * CFrame.new(zone.x, 0, zone.z) * CFrame.Angles(0, zone.yaw, 0))
 				prop.Parent = state.folder
 				Grip.seatPropOnFloor(prop, resolveGroundTopY(state.base))
 				state.ground[id] = { prop }
@@ -292,6 +525,7 @@ local function build(plot: any, pivot: CFrame): any
 		activeZones = {},
 		unlockedCount = nil,
 		clearedFloor = nil,
+		penLevel = nil,
 		arrivedByPart = {},
 		branchEnteredByPart = {},
 		seenPart = {},
@@ -457,10 +691,11 @@ function Gym.prepare(plot: any, pivot: CFrame, now: number, dt: number, clearanc
 
 	local activeZones: { [number]: Collision.Zone } = {}
 	local clearedFloor = state.clearedFloor or 0
+	local penLevel = state.penLevel or 1
 	for id = 1, Rules.MAX_STATIONS do
 		local zone = state.zones[id]
 		if zone ~= nil then
-			local equipVisible = Rules.isEquipmentVisibleForStation(id, unlockedCount, clearedFloor)
+			local equipVisible = Rules.isEquipmentVisibleForStation(id, unlockedCount, clearedFloor, penLevel)
 			local isOccupiedFloor = occupiedSquats[id] == true
 			if equipVisible or isOccupiedFloor then
 				activeZones[id] = { x = zone.x, z = zone.z, radius = zone.radius }
@@ -643,8 +878,9 @@ function Gym.move(
 	end
 	-- Keep a hysteresis side when near x == 0 (e.g. leaving a center Squat station) so tiny nudges
 	-- cannot flip nearestTrackDistance 180 degrees between the opposite straights.
+	-- Skip side-bias beyond the rear/front straight (e.g. exiting the rear Pull-Up Bar along the yellow arc).
 	local sampleX = agent.x
-	if state ~= nil then
+	if state ~= nil and math.abs(agent.z) <= laneTrack.straightZ then
 		if state.laneSideByPart == nil then
 			state.laneSideByPart = {}
 		end
@@ -752,9 +988,99 @@ local function squat(bones: any, rest: SquatRest?, u: number)
 	end
 end
 
+local function resolvePullUpBarWorldY(groundPair: any, groundTopY: number?): number
+	local floorY = if isFiniteNumber(groundTopY) then groundTopY :: number else 0
+	if type(groundPair) == "table" and groundPair[1] ~= nil and groundPair[1]:IsA("Model") then
+		local rack = groundPair[1] :: Model
+		local topBar = rack:FindFirstChild("TopBar", true)
+		if topBar ~= nil and topBar:IsA("BasePart") then
+			return topBar.Position.Y
+		end
+		local attr = rack:GetAttribute("BarHeightStuds")
+		if isFiniteNumber(attr) and attr > 0 then
+			return floorY + attr
+		end
+	end
+	return floorY + Rules.PULL_UP_BAR_HEIGHT_STUDS
+end
+
+local function calibratePullUpRest(model: Model, bones: any, restFrame: CFrame): PullUpRest
+	local rightWorld = restFrame.RightVector
+	local axes: { [string]: Vector3 } = {}
+	for name, b in bones do
+		local localAxis = b.WorldCFrame:VectorToObjectSpace(rightWorld)
+		if localAxis.Magnitude > 1e-6 then
+			axes[name] = localAxis.Unit
+		end
+	end
+	local pivotY = restFrame.Position.Y
+	local ok, boxCf, boxSize = pcall(model.GetBoundingBox, model)
+	local bodyHeight = 8.0
+	local topAbovePivot = 4.0
+	local footBelowPivot = 4.0
+	if ok and typeof(boxCf) == "CFrame" and typeof(boxSize) == "Vector3" and boxSize.Y > 0.5 then
+		bodyHeight = boxSize.Y
+		topAbovePivot = math.max(0.5, (boxCf.Position.Y + boxSize.Y * 0.5) - pivotY)
+		footBelowPivot = math.max(0.5, pivotY - (boxCf.Position.Y - boxSize.Y * 0.5))
+	end
+	local reachAbovePivot = topAbovePivot + bodyHeight * 0.22
+	if bones.LeftArm and bones.LeftHand then
+		local armLen = (bones.LeftHand.WorldPosition - bones.LeftArm.WorldPosition).Magnitude
+		local shoulderAbovePivot = bones.LeftArm.WorldPosition.Y - pivotY
+		if armLen > 0.3 then
+			reachAbovePivot = math.max(topAbovePivot, shoulderAbovePivot + armLen * 0.92)
+		end
+	end
+	local strokeStuds = math.clamp(bodyHeight * 0.2, 1.2, Rules.PULL_UP_STROKE_STUDS)
+	return {
+		axes = axes,
+		reachAbovePivot = reachAbovePivot,
+		footBelowPivot = footBelowPivot,
+		strokeStuds = strokeStuds,
+	}
+end
+
+local function applyPullUp(
+	model: Model,
+	bones: any,
+	rest: PullUpRest,
+	basePivot: CFrame,
+	barWorldY: number,
+	floorY: number,
+	u: number
+)
+	local pose = Rules.pullUpPose(u, rest.strokeStuds)
+	local function rotate(name: string, angle: number)
+		local b = bones[name]
+		local axis = rest.axes[name]
+		if b and axis then
+			b.Transform = CFrame.fromAxisAngle(axis, angle)
+		end
+	end
+	rotate("Spine", pose.spineArchAngle)
+	for _, side in { "Left", "Right" } do
+		rotate(side .. "Arm", pose.armRaiseAngle)
+		rotate(side .. "ForeArm", pose.foreArmBendAngle)
+		rotate(side .. "UpLeg", -pose.kneeBendAngle * 0.35)
+		rotate(side .. "Leg", pose.kneeBendAngle)
+	end
+	local hangPivotY = barWorldY - rest.reachAbovePivot
+	local minSafePivotY = floorY + rest.footBelowPivot + 1.5
+	local targetY = math.max(hangPivotY, minSafePivotY) + pose.liftStuds
+	local dy = targetY - basePivot.Position.Y
+	model:PivotTo(basePivot + Vector3.new(0, dy, 0))
+end
+
 function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, now: number): boolean
 	local s = active[model]
-	if s and (s.zone ~= zone or s.start ~= part:GetAttribute("GymStart")) then
+	if
+		s
+		and (
+			s.zone ~= zone
+			or s.start ~= part:GetAttribute("GymStart")
+			or (s.gradeId ~= nil and s.gradeId ~= GradeVisual.sanitizeGradeId(part:GetAttribute("GradeId")))
+		)
+	then
 		Gym.release(model)
 		s = nil
 	end
@@ -792,9 +1118,11 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 				Gym.release(model)
 				return false
 			end
+			s.gradeId = GradeVisual.sanitizeGradeId(part:GetAttribute("GradeId"))
 			for _ = 1, 2 do
 				local prop = template:Clone()
 				prop:ScaleTo(prop:GetScale() * (model:GetAttribute("BossScale") or 1) * 7.26 / 4.2)
+				applyGradeEquipmentSkin(prop, s.gradeId)
 				prop.Parent = state.folder
 				table.insert(s.weights, prop)
 			end
@@ -814,6 +1142,8 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 			pcall(function()
 				prop:ScaleTo(prop:GetScale() * scaleMult)
 			end)
+			s.gradeId = GradeVisual.sanitizeGradeId(part:GetAttribute("GradeId"))
+			applyGradeEquipmentSkin(prop, s.gradeId)
 			if propType == "Barbell" then
 				prop:SetAttribute("GymBarbellMaxLength", BossCutsceneRules.BARBELL_PEN_MAX_LENGTH_STUDS)
 			end
@@ -830,6 +1160,32 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 			end
 			s.ground = state.ground[zone]
 			setPairHidden(s.ground, true)
+		elseif propType == "PullUpBar" then
+			local playedClip = Animation.playClip(model, clip, { looped = true, targetDurationSec = period })
+			if not playedClip then
+				Animation.stop(model, 0)
+				local animator = model:FindFirstChildWhichIsA("Animator", true)
+				if animator then
+					for _, track in animator:GetPlayingAnimationTracks() do
+						track:Stop(0)
+					end
+				end
+				for _, bone in model:GetDescendants() do
+					if bone:IsA("Bone") then
+						bone.Transform = CFrame.identity
+						if bone.Name:match("mixamorig:") then
+							s.bones[bone.Name:gsub("^.*:", "")] = bone
+						end
+					end
+				end
+				s.pullUpRest = calibratePullUpRest(model, s.bones, model:GetPivot())
+				s.pullUpProcedural = true
+			else
+				s.pullUpRest = calibratePullUpRest(model, s.bones, model:GetPivot())
+				s.pullUpClip = true
+			end
+			s.pullUpBarY = resolvePullUpBarWorldY(state.ground[zone], resolveGroundTopY(state.base))
+			s.pullUpFloorY = resolveGroundTopY(state.base) or 0
 		elseif not Animation.playClip(model, clip, { looped = true, targetDurationSec = period }) then
 			Animation.stop(model, 0)
 			local animator = model:FindFirstChildWhichIsA("Animator", true)
@@ -853,7 +1209,16 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 	if s.failed then
 		return false
 	end
-	if s.procedural then
+	if s.pullUpProcedural and s.pullUpRest then
+		applyPullUp(model, s.bones, s.pullUpRest, model:GetPivot(), s.pullUpBarY, s.pullUpFloorY, u)
+	elseif s.pullUpClip and s.pullUpRest then
+		Animation.syncLoop(model, u)
+		local basePivot = model:GetPivot()
+		local hangPivotY = s.pullUpBarY - s.pullUpRest.reachAbovePivot
+		local minSafePivotY = s.pullUpFloorY + s.pullUpRest.footBelowPivot + 1.5
+		local dy = math.max(hangPivotY, minSafePivotY) - basePivot.Position.Y
+		model:PivotTo(basePivot + Vector3.new(0, dy, 0))
+	elseif s.procedural then
 		squat(s.bones, s.squatRest, u)
 	else
 		Animation.syncLoop(model, u)

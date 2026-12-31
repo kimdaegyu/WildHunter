@@ -66,6 +66,14 @@ type Session = {
 	closed: boolean,
 }
 
+type PlacedResult = {
+	uid: string,
+	eggId: number,
+	gradeId: number,
+	slotIndex: number,
+	hatchDurationSec: number,
+}
+
 type HatchedResult = {
 	uid: string,
 	monsterId: number,
@@ -83,6 +91,7 @@ type ActionFeedback = {
 	goldGained: number?,
 	dismantledCount: number?,
 	hatchedResult: HatchedResult?,
+	placedResult: PlacedResult?,
 }
 
 local started = false
@@ -1146,22 +1155,48 @@ local function rollAcquisitionGrade(config: IdleSessionDomain.IdleConfig, eggId:
 	end)
 end
 
-local function placeStarterEgg(session: Session)
+local function commitPlacement(
+	session: Session,
+	action: string,
+	uid: string,
+	ok: boolean,
+	nextProfile: DataConfig.PlayerProfile | string
+): ActionFeedback
+	if not ok or type(nextProfile) ~= "table" then
+		return { action = action, ok = false, reason = if type(nextProfile) == "string" then nextProfile else nil }
+	end
+	local result: PlacedResult? = nil
+	for _, egg in nextProfile.penEggs do
+		if egg.uid == uid and egg.slotIndex ~= nil then
+			result = {
+				uid = egg.uid,
+				eggId = egg.eggId,
+				gradeId = CageCarryRules.resolveCageVisualGrade(egg.rolledGradeId, eggGrades[egg.eggId]),
+				slotIndex = egg.slotIndex,
+				hatchDurationSec = math.max(0, egg.hatchReadyAt - egg.placedAt),
+			}
+			break
+		end
+	end
+	commitProfile(session, nextProfile)
+	return { action = action, ok = true, placedResult = result }
+end
+
+local function placeStarterEgg(session: Session): ActionFeedback
 	local config = requireConfig()
 	if config == nil then
-		return
+		return { action = "PlaceStarterEgg", ok = false }
 	end
-	local placedOk, nextProfile = IdleSessionDomain.placeEgg(
+	local uid = newUid("egg")
+	local ok, nextProfile = IdleSessionDomain.placeEgg(
 		session.profile,
 		config,
 		config.starterEggId,
-		newUid("egg"),
+		uid,
 		os.time(),
 		rollAcquisitionGrade(config, config.starterEggId)
 	)
-	if placedOk and type(nextProfile) == "table" then
-		commitProfile(session, nextProfile :: DataConfig.PlayerProfile)
-	end
+	return commitPlacement(session, "PlaceStarterEgg", uid, ok, nextProfile)
 end
 
 local function hatchEgg(
@@ -1812,6 +1847,9 @@ pushState = function(session: Session, feedback: ActionFeedback?)
 		outgoing.actionChanged = feedback.changed
 		outgoing.goldGained = feedback.goldGained
 		outgoing.dismantledCount = feedback.dismantledCount
+		if feedback.placedResult ~= nil then
+			outgoing.placedResult = feedback.placedResult
+		end
 		if feedback.hatchedResult ~= nil then
 			outgoing.hatchedResult = feedback.hatchedResult
 		end
@@ -2243,7 +2281,7 @@ end
 local function applyRemote(session: Session, action: string, payload: { [string]: any })
 	local feedback: ActionFeedback? = nil
 	if action == "PlaceStarterEgg" then
-		placeStarterEgg(session)
+		feedback = placeStarterEgg(session)
 	elseif action == "HatchEgg" then
 		local eggUid = payload.eggUid
 		if eggUid ~= nil and (type(eggUid) ~= "string" or #eggUid == 0 or #eggUid > 80) then
@@ -2326,22 +2364,20 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 			)
 			if not allowed then
 				feedback = { action = action, ok = false, reason = blockReason }
-			else
-				local ok: boolean
-				local nextOrReason: DataConfig.PlayerProfile | string
-				if action == "PlaceCarriedCage" then
-					ok, nextOrReason = IdleSessionDomain.placeCarriedCageInPen(session.profile, config, os.time())
-				else
-					ok, nextOrReason = IdleSessionDomain.storeCarriedCageInInventory(session.profile, config)
+			elseif action == "PlaceCarriedCage" then
+				local carried = session.profile.carryingCage
+				if carried == nil then
+					return
 				end
+				local ok, nextOrReason = IdleSessionDomain.placeCarriedCageInPen(session.profile, config, os.time())
+				feedback = commitPlacement(session, action, carried.uid, ok, nextOrReason)
+			else
+				local ok, nextOrReason = IdleSessionDomain.storeCarriedCageInInventory(session.profile, config)
 				if ok and type(nextOrReason) == "table" then
 					commitProfile(session, nextOrReason)
 				end
-				feedback = {
-					action = action,
-					ok = ok,
-					reason = if type(nextOrReason) == "string" then nextOrReason else nil,
-				}
+				feedback =
+					{ action = action, ok = ok, reason = if type(nextOrReason) == "string" then nextOrReason else nil }
 			end
 		else
 			local cageUid = readUid(payload.cageUid)
@@ -2349,14 +2385,7 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 				return
 			end
 			local ok, nextOrReason = IdleSessionDomain.placeStoredCageInPen(session.profile, config, cageUid, os.time())
-			if ok and type(nextOrReason) == "table" then
-				commitProfile(session, nextOrReason)
-			end
-			feedback = {
-				action = action,
-				ok = ok,
-				reason = if type(nextOrReason) == "string" then nextOrReason else nil,
-			}
+			feedback = commitPlacement(session, action, cageUid, ok, nextOrReason)
 		end
 	elseif action == "AckOfflineReward" then
 		session.offlineAcked = true

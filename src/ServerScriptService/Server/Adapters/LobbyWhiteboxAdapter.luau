@@ -449,7 +449,19 @@ local function buildWhiteboxFenceTier(width: number, depth: number, tier: number
 			).Transparency =
 				0.72
 		end
-		if spec.hasRuneCrystals then
+		if spec.hasRuneCrystals and spec.tier >= 11 then
+			local center = corner + Vector3.new(0, pillarHeight + 2.1, 0)
+			local gold = Color3.fromRGB(235, 190, 75)
+			local iron = Color3.fromRGB(32, 36, 48)
+			local function disc(name: string, thickness: number, diameter: number, color: Color3)
+				local size = Vector3.new(thickness, diameter, diameter)
+				local plate = addFence(name, size, center, color, Enum.Material.Metal, false)
+				plate.Shape = Enum.PartType.Cylinder
+			end
+			disc("OlympiaRim", 0.55, 3.2, gold)
+			disc("OlympiaPlate", 0.65, 2.86, iron)
+			disc("OlympiaHub", 0.75, 0.88, gold)
+		elseif spec.hasRuneCrystals then
 			local crystal = addFence(
 				"RuneCrystal",
 				Vector3.new(0.9, 2.4, 0.9),

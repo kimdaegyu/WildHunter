@@ -517,11 +517,14 @@ local function buildLetterbox(shot: Shot, title: string, beastLine: string, dest
 	banner.Size = UDim2.fromOffset(720, 156)
 	banner.BackgroundTransparency = 1
 	banner.GroupTransparency = 1
+	-- Clicks must pass through to the Pen modal, which stays open during camera-less claims.
+	banner.Active = false
 	banner.ZIndex = 4
 	banner.Parent = root
 	shot.banner = banner
 
 	local panel = UITheme.createPanel("PanelInset", "RevealPanel", banner)
+	panel.Active = false
 	panel.Size = UDim2.fromScale(1, 1)
 	panel.BackgroundTransparency = 0
 	panel.ZIndex = 4

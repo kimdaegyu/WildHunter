@@ -138,7 +138,7 @@ return function(t: any)
 
 	t.test("equipment visibility and pickStation gate Barbells and Kettlebell by BOTH PenSlots and floor", function()
 		assert.equal(#PenWorkoutRules.buildGymExerciseStations(50, 130), 0)
-		assert.equal(#PenWorkoutRules.buildAllStations(50, 130), 19)
+		assert.equal(#PenWorkoutRules.buildAllStations(50, 130), 20)
 
 		-- Lv.1 (PenSlots = 4) even at floor 15: only slots 1..4 (2 Dumbbells + 2 Squats)
 		local v1, p1 = PenWorkoutRules.isEquipmentVisibleForStation(1, 4, 15)
@@ -224,6 +224,41 @@ return function(t: any)
 		assert.equal(prop16f7, "Kettlebell")
 		assert.equal(PenWorkoutRules.isStationSelectable(16, 16, 6), true)
 		assert.equal(PenWorkoutRules.isStationSelectable(16, 16, 7), true)
+
+		-- Station 19 (rear-bottom Barbell) unlocks at Pen Level 10; Station 20 (Pull-Up Bar) unlocks at Pen Level 15.
+		local v19Lv9, p19Lv9 = PenWorkoutRules.isEquipmentVisibleForStation(19, 12, 15, 9)
+		assert.equal(v19Lv9, false)
+		assert.equal(p19Lv9, "None")
+		assert.equal(PenWorkoutRules.isStationSelectable(19, 12, 15, 9), false)
+
+		local v19Lv10, p19Lv10 = PenWorkoutRules.isEquipmentVisibleForStation(19, 13, 0, 10)
+		assert.equal(v19Lv10, true)
+		assert.equal(p19Lv10, "Barbell")
+		assert.equal(PenWorkoutRules.isStationSelectable(19, 13, 0, 10), true)
+
+		local v20Lv14, p20Lv14 = PenWorkoutRules.isEquipmentVisibleForStation(20, 17, 15, 14)
+		assert.equal(v20Lv14, false)
+		assert.equal(p20Lv14, "None")
+		assert.equal(PenWorkoutRules.isStationSelectable(20, 17, 15, 14), false)
+
+		local v20Lv15, p20Lv15 = PenWorkoutRules.isEquipmentVisibleForStation(20, 18, 0, 15)
+		assert.equal(v20Lv15, true)
+		assert.equal(p20Lv15, "PullUpBar")
+		assert.equal(PenWorkoutRules.isStationSelectable(20, 18, 0, 15), true)
+
+		local puClip20, puProp20 = PenWorkoutRules.pickClipForStation("PullUp", 0, 0.5)
+		assert.equal(puClip20, "Boss_Gym_Exercise_PullUp")
+		assert.equal(puProp20, "PullUpBar")
+
+		local occ1to19: { [number]: boolean } = {}
+		for id = 1, 19 do
+			occ1to19[id] = true
+		end
+		local plan20 = PenWorkoutRules.pickStation(18, occ1to19, 0.5, 0.5, 0.5, 0, 15)
+		assert.truthy(plan20 ~= nil)
+		assert.equal((plan20 :: any).point, 20)
+		assert.equal((plan20 :: any).kind, "PullUp")
+		assert.equal((plan20 :: any).situation, "PenPullUp")
 	end)
 
 	t.test("resolveBossIntroExercise maps tutorial, odd floors, and even floors to the new order", function()

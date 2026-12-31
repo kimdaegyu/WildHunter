@@ -9,6 +9,7 @@ local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local InputMode = require(ReplicatedStorage.Core.InputMode)
+local CompanionGradeVisualRules = require(ReplicatedStorage.Shared.Rules.CompanionGradeVisualRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local TelegraphVisualRules = require(ReplicatedStorage.Shared.Rules.TelegraphVisualRules)
 local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
@@ -1827,6 +1828,189 @@ function VfxManager.setCharacterAura(character: Model, vfxName: string?)
 	buildCharacterAura(character, spec)
 end
 
+type CompanionAuraState = {
+	gradeId: number,
+	attachment: Attachment,
+	steam: ParticleEmitter,
+	sparks: ParticleEmitter?,
+	bodyScale: number,
+	depthOffset: number,
+	visible: boolean,
+	destroying: RBXScriptConnection?,
+}
+
+local companionAuras: { [Model]: CompanionAuraState } = {}
+
+local function noopCleanup() end
+
+local function companionAuraHost(visual: Model): (BasePart?, boolean)
+	local torso = visual:FindFirstChild("UpperTorso", true)
+	if torso ~= nil and torso:IsA("BasePart") then
+		return torso, true
+	end
+	return visual.PrimaryPart or visual:FindFirstChildWhichIsA("BasePart", true), false
+end
+
+local function makePumpingSparks(state: CompanionAuraState, spec: CompanionGradeVisualRules.PumpingAuraSpec)
+	local scale = state.bodyScale * spec.sizeScale
+	local sparks = Instance.new("ParticleEmitter")
+	sparks.Name = "PumpingSparks"
+	sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	sparks.Color = ColorSequence.new(rgbColor(spec.accentColor), rgbColor(spec.primaryColor))
+	sparks.LightEmission = 0.9
+	sparks.LightInfluence = 0
+	sparks.EmissionDirection = Enum.NormalId.Top
+	sparks.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45 * scale),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	sparks.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.7, 0.2),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	sparks.Lifetime = NumberRange.new(0.5, 0.9)
+	sparks.Speed = NumberRange.new(3 * state.bodyScale, 5.5 * state.bodyScale)
+	sparks.SpreadAngle = Vector2.new(55, 55)
+	sparks.Acceleration = Vector3.new(0, 2 * state.bodyScale, 0)
+	sparks.Drag = 1.5
+	sparks.ZOffset = state.depthOffset
+	sparks.Rate = spec.sparkRate
+	sparks.Enabled = state.visible
+	sparks.Parent = state.attachment
+	return sparks
+end
+
+local function applyCompanionAuraRates(state: CompanionAuraState, spec: CompanionGradeVisualRules.PumpingAuraSpec)
+	state.steam.Rate = spec.steamRate
+	state.steam.Enabled = state.visible
+	local sparks = state.sparks
+	if spec.sparkRate > 0 then
+		if sparks == nil then
+			state.sparks = makePumpingSparks(state, spec)
+		else
+			sparks.Rate = spec.sparkRate
+			sparks.Enabled = state.visible
+		end
+	elseif sparks ~= nil then
+		state.sparks = nil
+		sparks:Destroy()
+	end
+end
+
+function VfxManager.detachCompanionGradeAura(visual: Model)
+	local state = companionAuras[visual]
+	if state == nil then
+		return
+	end
+	companionAuras[visual] = nil
+	if state.destroying ~= nil then
+		state.destroying:Disconnect()
+		state.destroying = nil
+	end
+	state.attachment:Destroy()
+end
+
+-- Attaches rising heat steam (and embers on higher grades) to a tamed companion. Replaces any previous aura.
+function VfxManager.attachCompanionGradeAura(visual: Model, gradeId: number): () -> ()
+	if typeof(visual) ~= "Instance" or not visual:IsA("Model") then
+		return noopCleanup
+	end
+	VfxManager.detachCompanionGradeAura(visual)
+	local spec = CompanionGradeVisualRules.getPumpingAura(gradeId, ClientSettingsStore.get().reducedVfx)
+	if not spec.enabled then
+		return noopCleanup
+	end
+	local host, isTorso = companionAuraHost(visual)
+	if host == nil then
+		return noopCleanup
+	end
+
+	local boxCf, boxSize = host.CFrame, host.Size
+	local ok, measuredCf, measuredSize = pcall(visual.GetBoundingBox, visual)
+	if ok and typeof(measuredCf) == "CFrame" and typeof(measuredSize) == "Vector3" then
+		boxCf, boxSize = measuredCf, measuredSize
+	end
+	local bodyHeight = math.max(1, boxSize.Y)
+	local bodyScale = math.clamp(bodyHeight / 5.5, 0.7, 3)
+	local chest = if isTorso
+		then host.Position + Vector3.new(0, host.Size.Y * 0.2, 0)
+		else boxCf.Position + Vector3.new(0, bodyHeight * 0.15, 0)
+	-- Emitters sit inside the body, so pull particles toward the camera to keep them visible.
+	local depthOffset = math.clamp(math.min(boxSize.X, boxSize.Z) * 0.4, 0.5, 3)
+
+	local attachment = Instance.new("Attachment")
+	attachment.Name = "CompanionGradeAuraAttachment"
+	attachment.CFrame = host.CFrame:ToObjectSpace(CFrame.new(chest))
+	attachment.Parent = host
+
+	local scale = bodyScale * spec.sizeScale
+	local steam = Instance.new("ParticleEmitter")
+	steam.Name = "PumpingSteam"
+	steam.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	steam.Color = ColorSequence.new(rgbColor(spec.primaryColor), rgbColor(spec.accentColor))
+	steam.LightEmission = spec.lightEmission
+	steam.LightInfluence = 0.3
+	steam.EmissionDirection = Enum.NormalId.Top
+	steam.Speed = NumberRange.new(1.2, 2.8)
+	steam.Lifetime = NumberRange.new(0.7, 1.2)
+	steam.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	steam.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1.0 * scale),
+		NumberSequenceKeypoint.new(1, 2.4 * scale),
+	})
+	steam.SpreadAngle = Vector2.new(50, 50)
+	steam.Acceleration = Vector3.new(0, 1.5 * bodyScale, 0)
+	steam.Rotation = NumberRange.new(0, 360)
+	steam.RotSpeed = NumberRange.new(-30, 30)
+	steam.ZOffset = depthOffset
+	steam.Parent = attachment
+
+	local state: CompanionAuraState = {
+		gradeId = spec.gradeId,
+		attachment = attachment,
+		steam = steam,
+		sparks = nil,
+		bodyScale = bodyScale,
+		depthOffset = depthOffset,
+		visible = true,
+		destroying = nil,
+	}
+	applyCompanionAuraRates(state, spec)
+	state.destroying = visual.Destroying:Connect(function()
+		VfxManager.detachCompanionGradeAura(visual)
+	end)
+	companionAuras[visual] = state
+	return function()
+		if companionAuras[visual] == state then
+			VfxManager.detachCompanionGradeAura(visual)
+		end
+	end
+end
+
+-- Pauses or resumes a companion's aura emitters (distance culling, concealed companions).
+function VfxManager.setCompanionGradeAuraVisible(visual: Model, visible: boolean)
+	local state = companionAuras[visual]
+	if state == nil or state.visible == visible then
+		return
+	end
+	state.visible = visible
+	state.steam.Enabled = visible
+	if not visible then
+		state.steam:Clear()
+	end
+	local sparks = state.sparks
+	if sparks ~= nil then
+		sparks.Enabled = visible
+		if not visible then
+			sparks:Clear()
+		end
+	end
+end
+
 export type PoofCloudHandle = {
 	fadeOut: (durationSec: number?) -> (),
 	destroy: () -> (),
@@ -2306,6 +2490,10 @@ function VfxManager.refreshSettings()
 			VfxManager.setCharacterAura(character, vfxName)
 		end
 	end
+	local reduced = ClientSettingsStore.get().reducedVfx
+	for _, state in companionAuras do
+		applyCompanionAuraRates(state, CompanionGradeVisualRules.getPumpingAura(state.gradeId, reduced))
+	end
 end
 
 -- Destroys every live burst, trail, and aura and empties the pools.
@@ -2323,6 +2511,9 @@ function VfxManager.cleanup()
 	end
 	for character in table.clone(characterAuras) do
 		detachCharacterAura(character)
+	end
+	for visual in table.clone(companionAuras) do
+		VfxManager.detachCompanionGradeAura(visual)
 	end
 	for model in table.clone(flashes) do
 		destroyFlash(model)

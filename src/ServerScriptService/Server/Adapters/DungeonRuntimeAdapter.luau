@@ -3051,6 +3051,24 @@ local function placeCharacter(player: Player, x: number, y: number, z: number)
 	root.AssemblyAngularVelocity = Vector3.zero
 end
 
+local function clampCharacterToArenaEdge(player: Player, x: number, fallbackY: number, floorY: number, z: number)
+	local character = player.Character
+	if character == nil then
+		return
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return
+	end
+	local currentPos = root.Position
+	local keepY = if currentPos.Y >= floorY - 4 and currentPos.Y <= floorY + 60 then currentPos.Y else fallbackY
+	local delta = Vector3.new(x - currentPos.X, keepY - currentPos.Y, z - currentPos.Z)
+	character:PivotTo(character:GetPivot() + delta)
+	local vel = root.AssemblyLinearVelocity
+	root.AssemblyLinearVelocity = Vector3.new(0, math.min(vel.Y, 0), 0)
+	root.AssemblyAngularVelocity = Vector3.zero
+end
+
 local function placeLobbyReturn(player: Player)
 	local cf = IdleLoopAdapter.getLobbyReturnCFrame(player.UserId)
 	if cf ~= nil then
@@ -9836,7 +9854,8 @@ local function resolveZones()
 			local center = layout.bossArenaCenter
 			local dx = snap.x - center.x
 			local dz = snap.z - center.z
-			local outsideWall = dx * dx + dz * dz > layout.bossArenaRadius * layout.bossArenaRadius
+			local outsideWall =
+				not DungeonLayoutRules.containsArenaOffset(layout.bossArenaShape, dx, dz, layout.bossArenaRadius)
 			local inside = DungeonLayoutRules.isInsideBossArena(snap.x, snap.z, layout)
 			local inZone = runtime.session.bossZonePlayers[snap.userId] == true
 			local now = os.clock()
@@ -9860,7 +9879,8 @@ local function resolveZones()
 				end
 			elseif inZone and outsideWall then
 				if runtime.session.barrierActive then
-					placeCharacter(snap.player, layout.bossSpawn.x, layout.bossSpawn.y, layout.bossSpawn.z)
+					local edge = DungeonLayoutRules.clampInsideBossArena(snap.x, snap.z, layout)
+					clampCharacterToArenaEdge(snap.player, edge.x, layout.bossSpawn.y, layout.originY, edge.z)
 				else
 					local ok, nextWorld = DungeonRuntimeDomain.leaveBossZone(world, data, snap.userId, now)
 					if ok then

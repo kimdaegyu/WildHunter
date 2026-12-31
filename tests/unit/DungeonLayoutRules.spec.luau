@@ -490,4 +490,80 @@ return function(t: any)
 		assert.equal(broken.y, 0)
 		assert.equal(broken.z, 11)
 	end)
+
+	t.test("clamps knocked-out positions to the boss arena edge for Circle, SquareCourt, and Octagon", function()
+		assert.near(DungeonLayoutRules.ARENA_EDGE_CLAMP_INSET, 2.5, 1e-6)
+
+		-- 1) Circle arena
+		local circle = DungeonLayoutRules.computeFloorLayout(1, -500, 500, { arenaShape = "Circle" })
+		local cx, cz = circle.bossArenaCenter.x, circle.bossArenaCenter.z
+		local r = circle.bossArenaRadius
+		local safeR = r - DungeonLayoutRules.ARENA_EDGE_CLAMP_INSET
+
+		local alreadyInside = DungeonLayoutRules.clampInsideBossArena(cx + 20, cz - 15, circle)
+		assert.near(alreadyInside.x, cx + 20, 1e-6)
+		assert.near(alreadyInside.z, cz - 15, 1e-6)
+		assert.equal(alreadyInside.y, circle.originY)
+
+		local pushedEast = DungeonLayoutRules.clampInsideBossArena(cx + r + 14, cz, circle)
+		assert.near(pushedEast.x, cx + safeR, 1e-4)
+		assert.near(pushedEast.z, cz, 1e-4)
+		assert.truthy(DungeonLayoutRules.isInsideBossArena(pushedEast.x, pushedEast.z, circle))
+
+		local pushedDiag = DungeonLayoutRules.clampInsideBossArena(cx - 120, cz + 120, circle)
+		assert.near(xzDistance(pushedDiag.x, pushedDiag.z, cx, cz), safeR, 1e-4)
+		assert.truthy(pushedDiag.x < cx and pushedDiag.z > cz)
+		assert.truthy(DungeonLayoutRules.isInsideBossArena(pushedDiag.x, pushedDiag.z, circle))
+
+		local customInset = DungeonLayoutRules.clampInsideBossArena(cx + r + 10, cz, circle, 5)
+		assert.near(customInset.x, cx + r - 5, 1e-4)
+
+		-- 2) SquareCourt arena
+		local square = DungeonLayoutRules.computeFloorLayout(1, -500, 500, { arenaShape = "SquareCourt" })
+		local sqEdge = DungeonLayoutRules.clampInsideBossArena(
+			square.bossArenaCenter.x + r + 25,
+			square.bossArenaCenter.z - 30,
+			square
+		)
+		assert.near(sqEdge.x, square.bossArenaCenter.x + safeR, 1e-4)
+		assert.near(sqEdge.z, square.bossArenaCenter.z - 30, 1e-4)
+		assert.truthy(DungeonLayoutRules.isInsideBossArena(sqEdge.x, sqEdge.z, square))
+
+		local sqCorner = DungeonLayoutRules.clampInsideBossArena(
+			square.bossArenaCenter.x - r - 20,
+			square.bossArenaCenter.z + r + 20,
+			square
+		)
+		assert.near(sqCorner.x, square.bossArenaCenter.x - safeR, 1e-4)
+		assert.near(sqCorner.z, square.bossArenaCenter.z + safeR, 1e-4)
+		assert.truthy(DungeonLayoutRules.isInsideBossArena(sqCorner.x, sqCorner.z, square))
+
+		-- 3) Octagon arena (flat edge, diagonal face, and corner vertex clamping)
+		local oct = DungeonLayoutRules.computeFloorLayout(1, -500, 500, { arenaShape = "Octagon" })
+		local octFlat =
+			DungeonLayoutRules.clampInsideBossArena(oct.bossArenaCenter.x + r + 20, oct.bossArenaCenter.z + 10, oct)
+		assert.near(octFlat.x, oct.bossArenaCenter.x + safeR, 1e-4)
+		assert.near(octFlat.z, oct.bossArenaCenter.z + 10, 1e-4)
+		assert.truthy(DungeonLayoutRules.isInsideBossArena(octFlat.x, octFlat.z, oct))
+
+		local octDiag =
+			DungeonLayoutRules.clampInsideBossArena(oct.bossArenaCenter.x + r, oct.bossArenaCenter.z + r, oct)
+		local octDx = math.abs(octDiag.x - oct.bossArenaCenter.x)
+		local octDz = math.abs(octDiag.z - oct.bossArenaCenter.z)
+		assert.near(octDx, octDz, 1e-4)
+		assert.truthy((octDx + octDz) * 0.7071067811865476 <= safeR + 1e-5)
+		assert.truthy(DungeonLayoutRules.isInsideBossArena(octDiag.x, octDiag.z, oct))
+
+		-- Extreme off-axis outside diagonal clamps to octagon vertex (safeR, diagLimit - safeR)
+		local octVertex =
+			DungeonLayoutRules.clampInsideBossArena(oct.bossArenaCenter.x + 1000, oct.bossArenaCenter.z + 100, oct)
+		assert.near(octVertex.x, oct.bossArenaCenter.x + safeR, 1e-3)
+		assert.truthy(DungeonLayoutRules.isInsideBossArena(octVertex.x, octVertex.z, oct))
+
+		-- 4) Invalid inputs fall back safely to arena center
+		local nanClamp = DungeonLayoutRules.clampInsideBossArena(0 / 0, math.huge, circle)
+		assert.near(nanClamp.x, cx, 1e-6)
+		assert.near(nanClamp.z, cz, 1e-6)
+		assert.equal(nanClamp.y, circle.originY)
+	end)
 end

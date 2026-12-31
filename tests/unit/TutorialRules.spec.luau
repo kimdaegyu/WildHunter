@@ -190,7 +190,7 @@ return function(t: any)
 			assert.equal(hatched.monsterId, TutorialRules.BOSS_MONSTER_ID)
 			assert.equal(hatched.gradeId, 1)
 			assert.near(gradeScales[hatched.gradeId], minPenScale, 1e-6)
-			assert.near(gradeScales[hatched.gradeId], 0.45, 1e-6)
+			assert.near(gradeScales[hatched.gradeId], 0.36, 1e-6)
 		end
 
 		-- Legacy unrolled cage 504 still hatches as Grade 1 across extreme RNG values.

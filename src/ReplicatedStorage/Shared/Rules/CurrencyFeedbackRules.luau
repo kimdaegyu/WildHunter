@@ -27,6 +27,16 @@ CurrencyFeedbackRules.GOLD_ROLL_DURATION_SEC = 0.72
 CurrencyFeedbackRules.MIN_COIN_FLIGHT_COUNT = 12
 CurrencyFeedbackRules.MAX_COIN_FLIGHT_COUNT = 18
 CurrencyFeedbackRules.REDUCED_VFX_COIN_COUNT = 5
+-- Offline gold flights scaled by the dumbbell pile size.
+CurrencyFeedbackRules.PILE_MIN_COIN_FLIGHT_COUNT = 6
+CurrencyFeedbackRules.PILE_MAX_COIN_FLIGHT_COUNT = 48
+CurrencyFeedbackRules.REDUCED_VFX_MAX_COIN_COUNT = 10
+CurrencyFeedbackRules.COIN_STAGGER_MIN_SEC = 0.16
+CurrencyFeedbackRules.COIN_STAGGER_MAX_SEC = 1.45
+
+local REDUCED_VFX_MIN_COIN_COUNT = 3
+local PILE_DUMBBELL_SPAN = 72 -- OfflineGoldPileRules.MAX_DUMBBELLS (73) - 1
+local LEGACY_COIN_STAGGER_SEC = 0.28
 
 export type Vec3 = {
 	x: number,
@@ -186,9 +196,32 @@ function CurrencyFeedbackRules.formatExpMultiplierBadge(totalMult: number): stri
 end
 
 -- Chooses how many gold coin icons fly to the bottom-left HUD on offline gold claim.
-function CurrencyFeedbackRules.computeCoinFlightCount(gainedGold: number, reducedVfx: boolean): number
+-- Scales with the dumbbell pile when pile args are given; otherwise keeps the legacy gold-based count.
+function CurrencyFeedbackRules.computeCoinFlightCount(
+	gainedGold: number,
+	reducedVfx: boolean,
+	pileFillRatio: number?,
+	dumbbellCount: number?
+): number
 	if not isPositiveFinite(gainedGold) then
 		return 0
+	end
+	local ratio: number? = nil
+	if isPositiveFinite(pileFillRatio) then
+		ratio = math.clamp(pileFillRatio :: number, 0, 1)
+	elseif isPositiveFinite(dumbbellCount) then
+		ratio = math.clamp(((dumbbellCount :: number) - 1) / PILE_DUMBBELL_SPAN, 0, 1)
+	end
+	if ratio ~= nil then
+		if reducedVfx == true then
+			local reducedMax = CurrencyFeedbackRules.REDUCED_VFX_MAX_COIN_COUNT
+			local reduced = REDUCED_VFX_MIN_COIN_COUNT + ratio * (reducedMax - REDUCED_VFX_MIN_COIN_COUNT)
+			return math.clamp(math.floor(reduced + 0.5), REDUCED_VFX_MIN_COIN_COUNT, reducedMax)
+		end
+		local minCount = CurrencyFeedbackRules.PILE_MIN_COIN_FLIGHT_COUNT
+		local maxCount = CurrencyFeedbackRules.PILE_MAX_COIN_FLIGHT_COUNT
+		local scaled = minCount + (ratio ^ 0.85) * (maxCount - minCount)
+		return math.clamp(math.floor(scaled + 0.5), minCount, maxCount)
 	end
 	if reducedVfx == true then
 		return CurrencyFeedbackRules.REDUCED_VFX_COIN_COUNT
@@ -201,6 +234,21 @@ function CurrencyFeedbackRules.computeCoinFlightCount(gainedGold: number, reduce
 	)
 end
 
+-- Time span over which coin launches are staggered: a quick burst for small piles, a shower for full towers.
+function CurrencyFeedbackRules.computeCoinFlightStaggerSec(count: number, pileFillRatio: number?): number
+	local ratio: number
+	if isPositiveFinite(pileFillRatio) then
+		ratio = math.clamp(pileFillRatio :: number, 0, 1)
+	else
+		local minCount = CurrencyFeedbackRules.PILE_MIN_COIN_FLIGHT_COUNT
+		local span = math.max(1, CurrencyFeedbackRules.PILE_MAX_COIN_FLIGHT_COUNT - minCount)
+		local safeCount = if isFinite(count) then math.max(1, count) else 1
+		ratio = math.clamp((safeCount - minCount) / span, 0, 1)
+	end
+	local minSec = CurrencyFeedbackRules.COIN_STAGGER_MIN_SEC
+	return minSec + (CurrencyFeedbackRules.COIN_STAGGER_MAX_SEC - minSec) * ratio
+end
+
 -- Generates randomized curved quadratic-Bezier coin trajectories from world-projected origin to HUD target.
 function CurrencyFeedbackRules.computeCoinFlightSpecs(
 	startX: number,
@@ -208,7 +256,8 @@ function CurrencyFeedbackRules.computeCoinFlightSpecs(
 	targetX: number,
 	targetY: number,
 	count: number,
-	rngNext: (() -> number)?
+	rngNext: (() -> number)?,
+	pileFillRatio: number?
 ): { CoinFlightSpec }
 	local specs: { CoinFlightSpec } = {}
 	if not isFinite(startX) or not isFinite(startY) or not isFinite(targetX) or not isFinite(targetY) then
@@ -217,7 +266,13 @@ function CurrencyFeedbackRules.computeCoinFlightSpecs(
 	if not isPositiveFinite(count) then
 		return specs
 	end
-	local total = math.clamp(math.floor(count), 1, 32)
+	local total = math.clamp(math.floor(count), 1, CurrencyFeedbackRules.PILE_MAX_COIN_FLIGHT_COUNT)
+	local staggerSpan = if pileFillRatio ~= nil or total > CurrencyFeedbackRules.MAX_COIN_FLIGHT_COUNT
+		then CurrencyFeedbackRules.computeCoinFlightStaggerSec(total, pileFillRatio)
+		else LEGACY_COIN_STAGGER_SEC
+	local pileDurationBonus = if isPositiveFinite(pileFillRatio)
+		then math.clamp(pileFillRatio :: number, 0, 1) * 0.24
+		else 0
 	local fallback = makeDeterministicRng(total * 131 + math.floor(math.abs(startX + startY)))
 	local dx = targetX - startX
 	local dy = targetY - startY
@@ -250,8 +305,8 @@ function CurrencyFeedbackRules.computeCoinFlightSpecs(
 
 		specs[i] = {
 			index = i,
-			delaySec = ((i - 1) / math.max(1, total - 1)) * 0.28 + uDelay * 0.05,
-			durationSec = 0.48 + uDur * 0.22,
+			delaySec = ((i - 1) / math.max(1, total - 1)) * staggerSpan + uDelay * 0.05,
+			durationSec = 0.48 + pileDurationBonus + uDur * 0.22,
 			startX = spawnX,
 			startY = spawnY,
 			ctrlX = midX + perpX * bend,

@@ -33,9 +33,13 @@ return function(t: any)
 		t.assert.equal(Scale.factor(0 / 0), 1)
 		t.assert.equal(Scale.factor(math.huge), 1)
 		local last = 0
-		for _, grade in rows("Grade") do
+		local expected = { 0.40, 0.48, 0.56, 0.65, 0.75 }
+		local grades = rows("Grade")
+		t.assert.equal(#grades, #expected)
+		for index, grade in grades do
 			local value = Scale.factor(grade.PenBossScale)
 			t.assert.truthy(value > last)
+			t.assert.near(value, expected[index], 1e-6)
 			last = value
 		end
 		for _, floor in rows("Dungeon") do

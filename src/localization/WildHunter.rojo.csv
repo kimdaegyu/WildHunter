@@ -630,6 +630,8 @@ Pen.Cages.Inspector.PossibleBeasts,POSSIBLE BEASTS,,,출현 가능 야수
 Pen.Cages.Inspector.SlotsNote,{count} / {max} Gym Cage Slots Used,,,헬스장 케이지 슬롯 {count} / {max} 사용 중
 Pen.Cages.Inspector.EmptyPrompt,Select a Capture Cage to inspect,,,포획 케이지를 선택해 상세 정보를 확인하세요
 Carry.Banner.LabelGraded,Carrying: [{grade}] {name},,,운반 중: [{grade}] {name}
+Cutscene.Cage.PlaceTitle,TAMING STARTED!,,,길들이기 시작!
+Cutscene.Cage.PlaceDuration,Taming · {time},,,길들이기 · {time}
 Cutscene.Cage.TamedTitle,TAMED!,,,길들이기 성공!
 Cutscene.Cage.BeastLine,{grade} · {name},,,{grade} · {name}
 Cutscene.Cage.DestPen,Deployed to Gym · +{amount}/s,,,헬스장 배치 완료 · +{amount}/초

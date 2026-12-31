@@ -101,6 +101,7 @@ local BORDER_HEIGHT = 30
 local BORDER_THICKNESS = 10
 local SLOT_ORIGIN_STRIDE = 500
 local ARENA_INNER_MARGIN = 1
+local ARENA_EDGE_CLAMP_INSET = 2.5
 
 DungeonLayoutRules.DEFAULT_BOSS_DIAMETER = DEFAULT_BOSS_DIAMETER
 DungeonLayoutRules.DEFAULT_PORTAL_TO_BOSS = DEFAULT_PORTAL_TO_BOSS
@@ -108,6 +109,7 @@ DungeonLayoutRules.PORTAL_EDGE_INSET = PORTAL_EDGE_INSET
 DungeonLayoutRules.BORDER_HEIGHT = BORDER_HEIGHT
 DungeonLayoutRules.BORDER_THICKNESS = BORDER_THICKNESS
 DungeonLayoutRules.SLOT_ORIGIN_STRIDE = SLOT_ORIGIN_STRIDE
+DungeonLayoutRules.ARENA_EDGE_CLAMP_INSET = ARENA_EDGE_CLAMP_INSET
 local FALLBACK_RADIUS = 8
 local WARP_SAFE_RADIUS = 22
 local BOSS_ENTRANCE_SAFE_RADIUS = 18
@@ -782,6 +784,85 @@ function DungeonLayoutRules.isInsideBossArena(x: number, z: number, layout: Floo
 	local dx = x - center.x
 	local dz = z - center.z
 	return DungeonLayoutRules.containsArenaOffset(layout.bossArenaShape, dx, dz, inner)
+end
+
+-- Clamps an XZ position to the nearest point inside the boss arena edge (inset from the barrier wall).
+-- Used when knockback pushes a player past the active boss arena barrier so they stay at the edge
+-- instead of teleporting back to the arena center.
+function DungeonLayoutRules.clampInsideBossArena(x: number, z: number, layout: FloorLayout, inset: number?): Vec3
+	local originY = finiteOr(layout.originY, 0)
+	local center = layout.bossArenaCenter
+	local centerX = if type(center) == "table" then finiteOr(center.x, 0) else 0
+	local centerZ = if type(center) == "table" then finiteOr(center.z, 0) else 0
+	local radius = finiteOr(layout.bossArenaRadius, 0)
+	if not isFinite(x) or not isFinite(z) or radius <= 0 then
+		return { x = centerX, y = originY, z = centerZ }
+	end
+	local rawInset = if inset ~= nil and isFinite(inset) then inset :: number else ARENA_EDGE_CLAMP_INSET
+	local safeInset = math.clamp(rawInset, 0, math.max(0, radius - 1))
+	local safeR = math.max(0, radius - safeInset)
+	if safeR <= 0 then
+		return { x = centerX, y = originY, z = centerZ }
+	end
+
+	local dx = x - centerX
+	local dz = z - centerZ
+	local shape = layout.bossArenaShape
+	if DungeonLayoutRules.containsArenaOffset(shape, dx, dz, safeR) then
+		return { x = x, y = originY, z = z }
+	end
+
+	local clampedDx = dx
+	local clampedDz = dz
+	if shape == "SquareCourt" then
+		clampedDx = math.clamp(dx, -safeR, safeR)
+		clampedDz = math.clamp(dz, -safeR, safeR)
+	elseif shape == "Octagon" then
+		local ax = math.abs(dx)
+		local az = math.abs(dz)
+		local diagLimit = safeR / INV_SQRT2
+		if diagLimit > 1e-5 then
+			diagLimit -= 1e-6
+		end
+		local cx = ax
+		local cz = az
+		local excess = (ax + az) - diagLimit
+		if excess > 0 then
+			local px = ax - excess * 0.5
+			local pz = az - excess * 0.5
+			if px > safeR then
+				cx = safeR
+				cz = math.min(az, math.max(0, diagLimit - safeR))
+			elseif pz > safeR then
+				cz = safeR
+				cx = math.min(ax, math.max(0, diagLimit - safeR))
+			else
+				cx = px
+				cz = pz
+			end
+		else
+			cx = math.min(ax, safeR)
+			cz = math.min(az, safeR)
+		end
+		clampedDx = if dx < 0 then -cx else cx
+		clampedDz = if dz < 0 then -cz else cz
+	else
+		local dist = math.sqrt(dx * dx + dz * dz)
+		if dist > 1e-6 then
+			local scale = safeR / dist
+			clampedDx = dx * scale
+			clampedDz = dz * scale
+		else
+			clampedDx = 0
+			clampedDz = 0
+		end
+	end
+
+	return {
+		x = centerX + clampedDx,
+		y = originY,
+		z = centerZ + clampedDz,
+	}
 end
 
 local function inCircle(x: number, z: number, centerX: number, centerZ: number, radius: number): boolean

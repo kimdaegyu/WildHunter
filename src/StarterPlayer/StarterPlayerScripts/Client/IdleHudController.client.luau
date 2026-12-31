@@ -469,19 +469,8 @@ addDot(friendIcon, "HeadB", UDim2.fromScale(0.68, 0.30), UDim2.fromOffset(14, 14
 addDot(friendIcon, "BodyB", UDim2.fromScale(0.70, 0.72), UDim2.fromOffset(18, 16), friendSky)
 
 local expRow, expIcon, expReadout = makeStatRow("HunterExpRow", 2, masteryAccent, 32)
-local expRateLabel = makeFitLabel(
-	"ExpRate",
-	expRow,
-	UDim2.new(1, -(STAT_ICON + 8), 0, 20),
-	20,
-	12,
-	UITheme.color(UIThemeTokens.COLORS.AccentEmerald),
-	Enum.Font.GothamBold,
-	Enum.TextXAlignment.Left
-)
-expRateLabel.Position = UDim2.new(0, STAT_ICON + 8, 1, -18)
-expRateLabel.Visible = false
-expRateLabel.AutoLocalize = false
+-- The EXP number always fills the row; the dummy EXP/s rate is shown only on the world signboard.
+expReadout.Size = UDim2.new(1, -(STAT_ICON + 8), 1, 0)
 expReadout.AutoLocalize = false
 expReadout.RichText = true
 expReadout.Font = UITheme.resolveFont("display")
@@ -621,6 +610,9 @@ local displayedGold = 0
 
 local activeCoinFlights: { ActiveCoinFlight } = {}
 local coinFlightStartedAt = 0
+local lastCoinCueAt = -math.huge
+-- The server zeroes PendingOfflineElapsedSec before confirming a claim, so keep the last positive value.
+local lastPendingOfflineElapsedSec = finite(player:GetAttribute("PendingOfflineElapsedSec"), 0)
 local goldRoll: GoldRollState? = nil
 
 local function triggerExpPunch(peak: number?, upSec: number?, downSec: number?)
@@ -709,13 +701,34 @@ local function resolveOfflineClaimStartCanvasPos(): (number, number)
 	return metrics.virtualWidth * 0.52, metrics.virtualHeight * 0.45
 end
 
+local function consumeOfflineClaimPile(): (number?, number?)
+	local rawCount = finite(player:GetAttribute("OfflineClaimDumbbellCount"), 0)
+	local rawRatio = finite(player:GetAttribute("OfflineClaimFillRatio"), 0)
+	player:SetAttribute("OfflineClaimDumbbellCount", nil)
+	player:SetAttribute("OfflineClaimFillRatio", nil)
+	local dumbbellCount: number? = if rawCount > 0 then rawCount else nil
+	local fillRatio: number? = if rawRatio > 0 then rawRatio else nil
+
+	local liveElapsed = finite(player:GetAttribute("PendingOfflineElapsedSec"), 0)
+	local elapsedSec = if liveElapsed > 0 then liveElapsed else lastPendingOfflineElapsedSec
+	lastPendingOfflineElapsedSec = math.max(0, liveElapsed)
+	if fillRatio == nil and dumbbellCount == nil then
+		local capSec = finite(player:GetAttribute("OfflineGoldCapSec"), 0)
+		if elapsedSec > 0 and capSec > 0 then
+			fillRatio = math.clamp(elapsedSec / capSec, 0, 1)
+		end
+	end
+	return fillRatio, dumbbellCount
+end
+
 local function startOfflineGoldFlight(fromGold: number, toGold: number, gainedGold: number)
 	if gainedGold <= 0 or cleaned then
 		return
 	end
 	clearCoinFlights()
 	local reducedVfx = ClientSettingsStore.get().reducedVfx
-	local count = CurrencyFeedbackRules.computeCoinFlightCount(gainedGold, reducedVfx)
+	local fillRatio, dumbbellCount = consumeOfflineClaimPile()
+	local count = CurrencyFeedbackRules.computeCoinFlightCount(gainedGold, reducedVfx, fillRatio, dumbbellCount)
 	if count <= 0 then
 		displayedGold = toGold
 		goldAmount.Text = BigNumberRules.format(toGold)
@@ -725,7 +738,8 @@ local function startOfflineGoldFlight(fromGold: number, toGold: number, gainedGo
 
 	local startX, startY = resolveOfflineClaimStartCanvasPos()
 	local targetX, targetY = resolveGoldTargetCanvasPos()
-	local specs = CurrencyFeedbackRules.computeCoinFlightSpecs(startX, startY, targetX, targetY, count, math.random)
+	local specs =
+		CurrencyFeedbackRules.computeCoinFlightSpecs(startX, startY, targetX, targetY, count, math.random, fillRatio)
 	local now = os.clock()
 	coinFlightStartedAt = now
 
@@ -833,7 +847,11 @@ local function stepCurrencyFeedback(dt: number)
 						entry.image.Visible = false
 						entry.image:Destroy()
 						triggerGoldPunch(1.24)
-						SoundManager.playCue("UiClick")
+						-- Throttle arrivals so a full 48-coin shower doesn't saturate audio channels.
+						if now - lastCoinCueAt >= 0.045 then
+							lastCoinCueAt = now
+							SoundManager.playCue("UiClick")
+						end
 					else
 						local x, y = CurrencyFeedbackRules.sampleQuadraticBezier(
 							spec.startX,
@@ -1223,7 +1241,6 @@ local function render()
 	end
 	local hunterExp = finite(player:GetAttribute("HunterExp"), 0)
 	local hunterLevel = finite(player:GetAttribute("HunterLevel"), 1)
-	local hunterExpRate = finite(player:GetAttribute("HunterExpRate"), 0)
 	local isAutoTraining = player:GetAttribute("DummyAutoTraining") == true
 	if lastActualExp < 0 or hunterLevel ~= lastActualLevel then
 		displayedHunterExp = hunterExp
@@ -1244,16 +1261,6 @@ local function render()
 	lastActualExp = hunterExp
 	lastActualLevel = hunterLevel
 	expReadout.Text = formatExpHudRichText(displayedHunterExp)
-	if hunterExpRate > 0 then
-		expRateLabel.Visible = true
-		expRateLabel.Text = Localization.getText(LocalizationKeys.Hud_HunterExpRate, nil, {
-			amount = BigNumberRules.format(hunterExpRate),
-		})
-		expReadout.Size = UDim2.new(1, -(STAT_ICON + 8), 1, -18)
-	else
-		expRateLabel.Visible = false
-		expReadout.Size = UDim2.new(1, -(STAT_ICON + 8), 1, 0)
-	end
 	if goldRoll ~= nil then
 		goldRoll.toGold = gold
 		goldAmount.Text = BigNumberRules.format(displayedGold)
@@ -1426,8 +1433,11 @@ end))
 track(player:GetAttributeChangedSignal("HunterExp"):Connect(function()
 	render()
 end))
-track(player:GetAttributeChangedSignal("HunterExpRate"):Connect(function()
-	render()
+track(player:GetAttributeChangedSignal("PendingOfflineElapsedSec"):Connect(function()
+	local elapsedSec = finite(player:GetAttribute("PendingOfflineElapsedSec"), 0)
+	if elapsedSec > 0 then
+		lastPendingOfflineElapsedSec = elapsedSec
+	end
 end))
 track(player:GetAttributeChangedSignal("HunterLevel"):Connect(function()
 	render()

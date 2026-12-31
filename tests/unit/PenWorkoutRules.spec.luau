@@ -19,89 +19,112 @@ local function dist(ax: number, az: number, bx: number, bz: number): number
 end
 
 return function(t: any)
-	t.test("builds 19 unified stations in unlock order with Barbell, Dumbbell, Squat, and Kettlebell zones", function()
-		local stations = Rules.buildStations(50, 130)
-		t.assert.equal(#stations, 19)
-		t.assert.equal(Rules.MAX_STATIONS, 19)
-		t.assert.equal(Rules.MAX_ALL_STATIONS, 19)
-		t.assert.equal(Rules.STATION_RADIUS, 1.5)
+	t.test(
+		"builds 20 unified stations including Lv.10 rear-bottom Barbell (19) and Lv.15 rear Pull-Up Bar (20)",
+		function()
+			local stations = Rules.buildStations(50, 130)
+			t.assert.equal(#stations, 20)
+			t.assert.equal(Rules.MAX_STATIONS, 20)
+			t.assert.equal(Rules.MAX_ALL_STATIONS, 20)
+			t.assert.equal(Rules.STATION_RADIUS, 1.5)
+			t.assert.equal(Rules.PULL_UP_BAR_HEIGHT_STUDS, 19.5)
+			t.assert.equal(Rules.PULL_UP_BAR_WIDTH_STUDS, 18.0)
+			t.assert.equal(Rules.BARBELL_REAR_UNLOCK_PEN_LEVEL, 10)
+			t.assert.equal(Rules.PULL_UP_UNLOCK_PEN_LEVEL, 15)
 
-		local topSpecs = {
-			{ id = 1, kind = "Dumbbell", z = -0.38 },
-			{ id = 3, kind = "Dumbbell", z = -0.24 },
-			{ id = 5, kind = "Barbell", z = -0.10 },
-			{ id = 7, kind = "Dumbbell", z = 0.04 },
-			{ id = 9, kind = "Barbell", z = 0.18 },
-			{ id = 11, kind = "Dumbbell", z = 0.32 },
-		}
-		for _, spec in topSpecs do
-			local station = stations[spec.id]
-			t.assert.equal(station.id, spec.id)
-			t.assert.equal(station.kind, spec.kind)
-			t.assert.equal(station.row, "Top")
-			t.assert.near(station.x, 15.5)
-			t.assert.near(station.z, 130 * spec.z)
-			t.assert.near(station.yaw, math.pi / 2)
-			t.assert.equal(station.radius, 1.5)
-			t.assert.equal(Rules.stationKind(spec.id), spec.kind)
+			local topSpecs = {
+				{ id = 1, kind = "Dumbbell", z = -0.38 },
+				{ id = 3, kind = "Dumbbell", z = -0.24 },
+				{ id = 5, kind = "Barbell", z = -0.10 },
+				{ id = 7, kind = "Dumbbell", z = 0.04 },
+				{ id = 9, kind = "Barbell", z = 0.18 },
+				{ id = 11, kind = "Dumbbell", z = 0.32 },
+			}
+			for _, spec in topSpecs do
+				local station = stations[spec.id]
+				t.assert.equal(station.id, spec.id)
+				t.assert.equal(station.kind, spec.kind)
+				t.assert.equal(station.row, "Top")
+				t.assert.near(station.x, 15.5)
+				t.assert.near(station.z, 130 * spec.z)
+				t.assert.near(station.yaw, math.pi / 2)
+				t.assert.equal(station.radius, 1.5)
+				t.assert.equal(Rules.stationKind(spec.id), spec.kind)
+			end
+
+			local bottomSpecs = {
+				{ id = 13, kind = "Barbell", z = -0.04 },
+				{ id = 15, kind = "Dumbbell", z = 0.10 },
+				{ id = 17, kind = "Dumbbell", z = 0.24 },
+				{ id = 19, kind = "Barbell", z = 0.38, unlockPenLevel = 10 },
+			}
+			for _, spec in bottomSpecs do
+				local station = stations[spec.id]
+				t.assert.equal(station.id, spec.id)
+				t.assert.equal(station.kind, spec.kind)
+				t.assert.equal(station.row, "Bottom")
+				t.assert.near(station.x, -15.5)
+				t.assert.near(station.z, 130 * spec.z)
+				t.assert.near(station.yaw, -math.pi / 2)
+				t.assert.equal(station.radius, 1.5)
+				t.assert.equal(station.unlockPenLevel, spec.unlockPenLevel)
+				t.assert.equal(Rules.stationKind(spec.id), spec.kind)
+			end
+
+			local backStation = stations[20]
+			t.assert.equal(backStation.id, 20)
+			t.assert.equal(backStation.kind, "PullUp")
+			t.assert.equal(backStation.row, "Back")
+			t.assert.equal(backStation.propType, "PullUpBar")
+			t.assert.equal(backStation.unlockPenLevel, 15)
+			t.assert.near(backStation.x, 0)
+			t.assert.near(backStation.z, 130 * 0.445)
+			t.assert.equal(backStation.yaw, 0)
+			t.assert.equal(Rules.stationKind(20), "PullUp")
+			t.assert.equal(Rules.stationUnlockPenLevel(19), 10)
+			t.assert.equal(Rules.stationUnlockPenLevel(20), 15)
+			t.assert.equal(Rules.stationUnlockPenLevel(1), nil)
+
+			local centerSpecs = {
+				{ id = 2, kind = "Squat", z = -0.28 },
+				{ id = 4, kind = "Squat", z = -0.21 },
+				{ id = 6, kind = "Squat", z = -0.14 },
+				{ id = 8, kind = "Squat", z = -0.07 },
+				{ id = 10, kind = "Kettlebell", z = 0.21 },
+				{ id = 12, kind = "Squat", z = 0.00 },
+				{ id = 14, kind = "Squat", z = 0.07 },
+				{ id = 16, kind = "Kettlebell", z = 0.14 },
+				{ id = 18, kind = "Squat", z = 0.28 },
+			}
+			for _, spec in centerSpecs do
+				local station = stations[spec.id]
+				t.assert.equal(station.id, spec.id)
+				t.assert.equal(station.kind, spec.kind)
+				t.assert.equal(station.row, "Center")
+				t.assert.near(station.x, 0)
+				t.assert.near(station.z, 130 * spec.z)
+				t.assert.equal(station.yaw, 0)
+				t.assert.equal(Rules.stationKind(spec.id), spec.kind)
+			end
+
+			t.assert.near(stations[2].z, 130 * -0.28)
+			t.assert.near(stations[18].z, 130 * 0.28)
+			t.assert.near(stations[2].z, -36.4)
+			t.assert.near(stations[18].z, 36.4)
+
+			t.assert.equal(Rules.stationKind(0), nil)
+			t.assert.equal(Rules.stationKind(21), nil)
+			t.assert.equal(Rules.stationKind(27), nil)
+			t.assert.equal(Rules.stationKind(1.5), nil)
+			t.assert.equal(Rules.stationKind(0 / 0), nil)
+
+			local fallback = Rules.buildStations(0 / 0, -4)
+			t.assert.near(fallback[1].x, 15.5)
+			t.assert.near(fallback[1].z, 130 * -0.38)
 		end
+	)
 
-		local bottomSpecs = {
-			{ id = 13, kind = "Barbell", z = -0.04 },
-			{ id = 15, kind = "Dumbbell", z = 0.10 },
-			{ id = 17, kind = "Dumbbell", z = 0.24 },
-			{ id = 19, kind = "Dumbbell", z = 0.38 },
-		}
-		for _, spec in bottomSpecs do
-			local station = stations[spec.id]
-			t.assert.equal(station.id, spec.id)
-			t.assert.equal(station.kind, spec.kind)
-			t.assert.equal(station.row, "Bottom")
-			t.assert.near(station.x, -15.5)
-			t.assert.near(station.z, 130 * spec.z)
-			t.assert.near(station.yaw, -math.pi / 2)
-			t.assert.equal(Rules.stationKind(spec.id), spec.kind)
-		end
-
-		local centerSpecs = {
-			{ id = 2, kind = "Squat", z = -0.28 },
-			{ id = 4, kind = "Squat", z = -0.21 },
-			{ id = 6, kind = "Squat", z = -0.14 },
-			{ id = 8, kind = "Squat", z = -0.07 },
-			{ id = 10, kind = "Kettlebell", z = 0.21 },
-			{ id = 12, kind = "Squat", z = 0.00 },
-			{ id = 14, kind = "Squat", z = 0.07 },
-			{ id = 16, kind = "Kettlebell", z = 0.14 },
-			{ id = 18, kind = "Squat", z = 0.28 },
-		}
-		for _, spec in centerSpecs do
-			local station = stations[spec.id]
-			t.assert.equal(station.id, spec.id)
-			t.assert.equal(station.kind, spec.kind)
-			t.assert.equal(station.row, "Center")
-			t.assert.near(station.x, 0)
-			t.assert.near(station.z, 130 * spec.z)
-			t.assert.equal(station.yaw, 0)
-			t.assert.equal(Rules.stationKind(spec.id), spec.kind)
-		end
-
-		t.assert.near(stations[2].z, 130 * -0.28)
-		t.assert.near(stations[18].z, 130 * 0.28)
-		t.assert.near(stations[2].z, -36.4)
-		t.assert.near(stations[18].z, 36.4)
-
-		t.assert.equal(Rules.stationKind(0), nil)
-		t.assert.equal(Rules.stationKind(20), nil)
-		t.assert.equal(Rules.stationKind(27), nil)
-		t.assert.equal(Rules.stationKind(1.5), nil)
-		t.assert.equal(Rules.stationKind(0 / 0), nil)
-
-		local fallback = Rules.buildStations(0 / 0, -4)
-		t.assert.near(fallback[1].x, 15.5)
-		t.assert.near(fallback[1].z, 130 * -0.38)
-	end)
-
-	t.test("unlocks stations 1..19 in order and never picks occupied or locked spots", function()
+	t.test("unlocks stations 1..20 in order and never picks occupied or locked spots", function()
 		t.assert.equal(Rules.unlockedStationCount(nil), 0)
 		t.assert.equal(Rules.unlockedStationCount(0), 0)
 		t.assert.equal(Rules.unlockedStationCount(-3), 0)
@@ -110,7 +133,8 @@ return function(t: any)
 		t.assert.equal(Rules.unlockedStationCount(4), 4)
 		t.assert.equal(Rules.unlockedStationCount(4.9), 4)
 		t.assert.equal(Rules.unlockedStationCount(19), 19)
-		t.assert.equal(Rules.unlockedStationCount(25), 19)
+		t.assert.equal(Rules.unlockedStationCount(20), 20)
+		t.assert.equal(Rules.unlockedStationCount(25), 20)
 
 		t.assert.equal(Rules.pickStation(0, nil, 0, 0, 0), nil)
 		t.assert.equal(Rules.pickStation(4, { [1] = true, [2] = true, [3] = true, [4] = true }, 0, 0, 0), nil)
@@ -573,6 +597,47 @@ return function(t: any)
 		t.assert.near(zeroX, 2)
 		t.assert.near(zeroZ, 2)
 	end)
+
+	t.test(
+		"rear-bottom Barbell (19) and rear Pull-Up Bar (20) branch cleanly off the yellow rear arc and animate pull-ups",
+		function()
+			local track = Rules.buildPatrolTrack(50, 130)
+			local stations = Rules.buildStations(50, 130)
+			local rearBarbell = stations[19]
+			local pullUp = stations[20]
+
+			-- Pull-Up Bar (Back row) enters straight off the rear-arc apex (x = 0, z = +trackHalfZ).
+			local backEntryS = Rules.stationEntryDistance(track, pullUp)
+			local backEx, backEz = Rules.samplePatrolTrack(track, backEntryS)
+			t.assert.near(backEx, 0, 1e-4)
+			t.assert.near(backEz, track.trackHalfZ, 1e-4)
+			local _, _, _, backDirect = Rules.approachStep(track, pullUp, backEx, backEz, Rules.PATROL_LOOKAHEAD)
+			t.assert.truthy(backDirect)
+
+			-- Rear-bottom Barbell (19) enters off the lower-rear curve of the yellow arc.
+			local rbEntryS = Rules.stationEntryDistance(track, rearBarbell)
+			local rbEx, rbEz = Rules.samplePatrolTrack(track, rbEntryS)
+			t.assert.truthy(rbEx < 0)
+			t.assert.truthy(rbEz > track.straightZ)
+			local _, _, _, rbDirect = Rules.approachStep(track, rearBarbell, rbEx, rbEz, Rules.PATROL_LOOKAHEAD)
+			t.assert.truthy(rbDirect)
+
+			-- Pull-up kinematics: hanging at u = 0 / 1, chin-over-bar peak at u = 0.5, safe on NaN/Inf.
+			local hang = Rules.pullUpPose(0)
+			local peak = Rules.pullUpPose(0.5)
+			local endHang = Rules.pullUpPose(1)
+			local nanPose = Rules.pullUpPose(0 / 0, -5)
+			t.assert.near(hang.pull, 0, 1e-9)
+			t.assert.near(hang.liftStuds, 0, 1e-9)
+			t.assert.near(peak.pull, 1, 1e-9)
+			t.assert.near(peak.liftStuds, Rules.PULL_UP_STROKE_STUDS, 1e-9)
+			t.assert.truthy(peak.foreArmBendAngle > hang.foreArmBendAngle)
+			t.assert.truthy(peak.kneeBendAngle > hang.kneeBendAngle)
+			t.assert.near(endHang.liftStuds, 0, 1e-9)
+			t.assert.near(nanPose.pull, 0, 1e-9)
+			t.assert.near(nanPose.liftStuds, 0, 1e-9)
+		end
+	)
 
 	t.test("PenWorkoutRules stays pure Luau with no Roblox globals", function()
 		local source = fs.readFile("src/ReplicatedStorage/Shared/Rules/PenWorkoutRules.luau") :: string

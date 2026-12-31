@@ -36,6 +36,7 @@
 ---
 
 ## 4. Open Watchlist & Pending User Playtests
+- **SSOT Drift (`TASK-268`)**: `docs/DATA_SCHEMA.md` still lists `PenBossScale` = `0.50, 0.55, 0.60, 0.675, 0.75`; `GradeDataSheet` now uses `0.40, 0.48, 0.56, 0.65, 0.75`.
 - **Pending User Playtests (`docs/tasks/GYM-STATUS.md`)**:
   1. Tutorial → B1 → fresh instance (once per encounter/reset, no duplicate on re-entry) + B14/B15 framing, dual dumbbells & tail hitboxes.
   2. Tame cages `504`/`505` in Pen & Inventory (same species, grade scaling, grounding, tail stripped).

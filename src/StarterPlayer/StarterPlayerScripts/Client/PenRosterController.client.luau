@@ -1368,8 +1368,8 @@ view = PenModalView.create(root, {
 		if target == nil or target.hatchReadyAt > now then
 			return
 		end
+		-- Keep the modal open so several ready cages can be claimed in a row.
 		player:SetAttribute("NoCameraHatchUntil", os.clock() + 5)
-		setOpen(false)
 		fire("HatchEgg", { eggUid = uid })
 	end,
 	onAction = onAction,

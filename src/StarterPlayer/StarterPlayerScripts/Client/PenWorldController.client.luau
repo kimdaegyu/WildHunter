@@ -22,6 +22,7 @@ local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
 local PenWorkoutRules = require(ReplicatedStorage.Shared.Rules.PenWorkoutRules)
 local PenWorldRules = require(ReplicatedStorage.Shared.Rules.PenWorldRules)
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
+local CagePlaceCutsceneDriver = require(script.Parent.Systems.CagePlaceCutsceneDriver)
 local CageHatchCutsceneDriver = require(script.Parent.Systems.CageHatchCutsceneDriver)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local MobR15AnimFallback = require(script.Parent.Systems.MobR15AnimFallback)
@@ -611,6 +612,7 @@ local function clearCompanionVisual(part: BasePart, companion: Companion)
 	table.clear(companion.rootBones)
 	companion.rootMotor = nil
 	if visual ~= nil then
+		VfxManager.detachCompanionGradeAura(visual)
 		Gym.release(visual)
 		AnimationDriver.cleanup(visual)
 		visual:Destroy()
@@ -649,6 +651,7 @@ local function concealCompanion(companion: Companion)
 			descendant.LocalTransparencyModifier = 1
 		end
 	end
+	VfxManager.setCompanionGradeAuraVisible(visual, false)
 end
 
 local function showCompanion(companion: Companion)
@@ -661,6 +664,7 @@ local function showCompanion(companion: Companion)
 			descendant.LocalTransparencyModifier = 0
 		end
 	end
+	VfxManager.setCompanionGradeAuraVisible(visual, true)
 end
 
 local function hatchIsRecent(part: BasePart): boolean
@@ -867,6 +871,8 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 	visual.Parent = fx
 	companion.visual = visual
 	part.LocalTransparencyModifier = 1
+	-- Attach at full scale, before any hatch pop-in shrinks the model.
+	VfxManager.attachCompanionGradeAura(visual, part:GetAttribute("GradeId") or 1)
 
 	if shouldHoldFreshHatch(plot, part, companion) then
 		holdCompanionNow(part, companion)
@@ -1125,7 +1131,52 @@ local function styleCompanionOverhead(part: BasePart)
 		label.Text = ""
 	end
 
-	local income = plate:FindFirstChild("IncomeLabel")
+	local existingFrame = plate:FindFirstChild("GradeFrame")
+	local gradeFrame: Frame
+	if existingFrame ~= nil and existingFrame:IsA("Frame") then
+		gradeFrame = existingFrame
+	else
+		gradeFrame = Instance.new("Frame")
+		gradeFrame.Name = "GradeFrame"
+		gradeFrame.Size = UDim2.fromScale(0.96, 0.86)
+		gradeFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+		gradeFrame.Position = UDim2.fromScale(0.5, 0.5)
+		gradeFrame.BorderSizePixel = 0
+		Instance.new("UICorner").Parent = gradeFrame
+		local stroke = Instance.new("UIStroke")
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Transparency = 0.05
+		stroke.Parent = gradeFrame
+		local padding = Instance.new("UIPadding")
+		padding.PaddingLeft = UDim.new(0.08, 0)
+		padding.PaddingRight = UDim.new(0.08, 0)
+		padding.PaddingTop = UDim.new(0.12, 0)
+		padding.PaddingBottom = UDim.new(0.12, 0)
+		padding.Parent = gradeFrame
+		gradeFrame.Parent = plate
+	end
+
+	-- This runs on a timer, so restyle only when the grade actually changes.
+	local gradeRules = require(ReplicatedStorage.Shared.Rules.CompanionGradeVisualRules)
+	local gradeId = gradeRules.sanitizeGradeId(part:GetAttribute("GradeId"))
+	if gradeFrame:GetAttribute("StyledGradeId") ~= gradeId then
+		gradeFrame:SetAttribute("StyledGradeId", gradeId)
+		local borderSpec = gradeRules.getOverheadBorder(gradeId)
+		local bg, rim = borderSpec.bgColor, borderSpec.strokeColor
+		gradeFrame.BackgroundColor3 = Color3.fromRGB(bg.r, bg.g, bg.b)
+		gradeFrame.BackgroundTransparency = borderSpec.bgTransparency
+		local corner = gradeFrame:FindFirstChildOfClass("UICorner")
+		if corner ~= nil then
+			corner.CornerRadius = UDim.new(borderSpec.cornerRadiusScale, 0)
+		end
+		local stroke = gradeFrame:FindFirstChildOfClass("UIStroke")
+		if stroke ~= nil then
+			stroke.Color = Color3.fromRGB(rim.r, rim.g, rim.b)
+			stroke.Thickness = borderSpec.strokeThickness
+		end
+	end
+
+	local income = gradeFrame:FindFirstChild("IncomeLabel") or plate:FindFirstChild("IncomeLabel")
 	if income == nil or not income:IsA("TextLabel") then
 		local created = Instance.new("TextLabel")
 		created.Name = "IncomeLabel"
@@ -1133,7 +1184,7 @@ local function styleCompanionOverhead(part: BasePart)
 		created.BorderSizePixel = 0
 		created.TextScaled = true
 		created.AutoLocalize = false
-		created.Parent = plate
+		created.Parent = gradeFrame
 		local constraint = Instance.new("UITextSizeConstraint")
 		constraint.MaxTextSize = 26
 		constraint.MinTextSize = 12
@@ -1141,6 +1192,9 @@ local function styleCompanionOverhead(part: BasePart)
 		income = created
 	end
 	local incomeLabel = income :: TextLabel
+	if incomeLabel.Parent ~= gradeFrame then
+		incomeLabel.Parent = gradeFrame
+	end
 	incomeLabel.Position = UDim2.fromScale(0, 0)
 	incomeLabel.Size = UDim2.fromScale(1, 1)
 	local goldPerSec = part:GetAttribute("GoldPerSec")
@@ -1265,11 +1319,17 @@ local function writeCageTimer(cage: CageWatch)
 	end
 end
 
+-- Server feedback can arrive before the corresponding plot model or its parts.
+local hideIncomingPlacement: ((Plot, CageWatch) -> ())? = nil
+
 local function relinkCage(plot: Plot, model: Model, watch: CageWatch)
 	if plot.cages[model] ~= watch then
 		return
 	end
 	watch.core = resolveCageCore(model)
+	if hideIncomingPlacement then
+		hideIncomingPlacement(plot, watch)
+	end
 	bindCageWidgets(watch)
 	writeCageTimer(watch)
 end
@@ -1289,6 +1349,9 @@ local function trackCage(plot: Plot, model: Model)
 		connections = {},
 	}
 	plot.cages[model] = watch
+	if hideIncomingPlacement then
+		hideIncomingPlacement(plot, watch)
+	end
 	table.insert(
 		watch.connections,
 		model.DescendantAdded:Connect(function()
@@ -1383,6 +1446,13 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		child:GetAttributeChangedSignal("GradeId"):Connect(function()
 			if plot.companions[child] == companion then
 				styleCompanionOverhead(child)
+				local visual = companion.visual
+				if visual ~= nil then
+					VfxManager.attachCompanionGradeAura(visual, child:GetAttribute("GradeId") or 1)
+					if companion.cutsceneHold and not companion.cutscenePosing then
+						VfxManager.setCompanionGradeAuraVisible(visual, false)
+					end
+				end
 			end
 		end)
 	)
@@ -2515,6 +2585,7 @@ local function startHatchCutscene(claim: HatchClaim)
 	if plot == nil or not isOwned(plot) then
 		return
 	end
+	CagePlaceCutsceneDriver.finish()
 	cutscenePlayedUids[claim.uid] = true
 	activeHatch = claim
 	cancelLegacyRelease(claim.uid)
@@ -2526,11 +2597,11 @@ local function startHatchCutscene(claim: HatchClaim)
 	hidePlotCages(plot, claim.slotIndex)
 	plot.lastCompanionHatchAt = os.clock()
 
+	-- NoCameraHatchUntil is left to expire so rapid consecutive claims all skip the camera move.
 	local noCamUntil = player:GetAttribute("NoCameraHatchUntil")
-	local skipCameraMove = type(noCamUntil) == "number" and noCamUntil == noCamUntil and noCamUntil >= os.clock()
-	if skipCameraMove then
-		player:SetAttribute("NoCameraHatchUntil", nil)
-	end
+	local penModalOpen = player:GetAttribute("FullSafeModalOwner") == "Pen"
+	local skipCameraMove = penModalOpen
+		or (type(noCamUntil) == "number" and noCamUntil == noCamUntil and noCamUntil >= os.clock())
 
 	local pad: BasePart? = nil
 	if claim.slotIndex ~= nil then
@@ -2620,9 +2691,115 @@ local function readHatchClaim(payload: unknown): HatchClaim?
 	}
 end
 
+local placeCutscenePlayedUids: { [string]: boolean } = {}
+local function startPlacement(row: { [string]: any })
+	if
+		row.actionOk ~= true
+		or (
+			row.lastAction ~= "PlaceCarriedCage"
+			and row.lastAction ~= "PlaceStoredCage"
+			and row.lastAction ~= "PlaceStarterEgg"
+		)
+	then
+		return
+	end
+	local result = row.placedResult
+	if type(result) ~= "table" then
+		return
+	end
+	local uid = result.uid
+	if type(uid) ~= "string" or uid == "" or placeCutscenePlayedUids[uid] then
+		return
+	end
+	for _, key in { "gradeId", "eggId", "slotIndex", "hatchDurationSec" } do
+		local value = result[key]
+		if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then
+			return
+		end
+	end
+	refreshOwnedPlot()
+	local plot = ownedPlot
+	if not plot or not isOwned(plot) then
+		return
+	end
+	local slotIndex = math.floor(result.slotIndex)
+	local pad = plot.model:FindFirstChild("EggSlot_" .. tostring(slotIndex), true)
+	local padCf = if pad and pad:IsA("BasePart")
+		then pad.CFrame
+		else plot.model:GetPivot() * CFrame.new((slotIndex - 2.5) * 4, 0, 4)
+	local character = player.Character
+	local root = if character then character:FindFirstChild("HumanoidRootPart") else nil
+	local grade = math.clamp(math.floor(result.gradeId), 1, 5)
+	local name = ""
+	for _, egg in TableData.rows("EggDataSheet") do
+		if tonumber(egg.Id) == result.eggId then
+			name = localized(egg.NameKey)
+			break
+		end
+	end
+	local timeText = PenWorldRules.formatRemainingTime(result.hatchDurationSec)
+	placeCutscenePlayedUids[uid] = true
+	if CageHatchCutsceneDriver.isPlaying() then
+		CageHatchCutsceneDriver.finish()
+	end
+	CagePlaceCutsceneDriver.finish()
+	clearPopups()
+	local hiddenEffects: { [ParticleEmitter | PointLight]: boolean } = {}
+	local function conceal(owner: Plot, watch: CageWatch)
+		if owner ~= plot or readCageAttribute(watch, "CageSlotIndex") ~= slotIndex then
+			return
+		end
+		hidePlotCages(plot, slotIndex)
+		for _, effect in watch.model:GetDescendants() do
+			if (effect:IsA("ParticleEmitter") or effect:IsA("PointLight")) and effect.Enabled then
+				hiddenEffects[effect] = true
+				effect.Enabled = false
+				if effect:IsA("ParticleEmitter") then
+					effect:Clear()
+				end
+			end
+		end
+	end
+	hideIncomingPlacement = conceal
+	for _, watch in plot.cages do
+		conceal(plot, watch)
+	end
+	CagePlaceCutsceneDriver.play({
+		padCFrame = padCf * CFrame.new(0, 0.175, 0),
+		startWorldPos = if root and root:IsA("BasePart") then root.Position else nil,
+		gradeId = grade,
+		gradeColor = CAGE_GRADE_COLORS[grade] or Color3.fromRGB(184, 192, 204),
+		cameraForward = cutsceneForward(plot, padCf.Position),
+		billboardRoot = plot.model,
+		captionTitle = Localization.getText(LocalizationKeys.Cutscene_Cage_PlaceTitle),
+		captionCage = Localization.getText(
+			LocalizationKeys.Cutscene_Cage_BeastLine,
+			nil,
+			{ grade = localized(GRADE_NAME_KEYS[grade]), name = name }
+		),
+		captionDuration = Localization.getText(
+			LocalizationKeys.Cutscene_Cage_PlaceDuration,
+			nil,
+			{ time = if timeText ~= "" then timeText else "0:00" }
+		),
+		onFinish = function()
+			hideIncomingPlacement = nil
+			restoreHiddenCages()
+			for effect in hiddenEffects do
+				if effect.Parent then
+					effect.Enabled = true
+				end
+			end
+		end,
+	})
+end
+
 local function onIdleState(payload: unknown)
 	if cleaned then
 		return
+	end
+	if typeof(payload) == "table" then
+		startPlacement(payload :: { [string]: any })
 	end
 	local claim = readHatchClaim(payload)
 	if claim == nil or cutscenePlayedUids[claim.uid] == true then
@@ -2640,6 +2817,8 @@ local offlinePilePlot: Model? = nil
 local offlinePileGold = 0
 local offlinePileElapsed = -1
 local offlinePileTopY = 0
+local offlinePileCount = 0
+local offlinePileFillRatio = 0
 local offlinePilePos: Vector3? = nil
 local offlinePileRadius = OfflineGoldPileRules.DEFAULT_PICKUP_RADIUS
 local offlineClaimCooldownUntil = 0
@@ -2653,6 +2832,8 @@ local function clearOfflineGoldPile()
 	offlinePileGold = 0
 	offlinePileElapsed = -1
 	offlinePileTopY = 0
+	offlinePileCount = 0
+	offlinePileFillRatio = 0
 	offlinePilePos = nil
 end
 
@@ -2833,6 +3014,8 @@ local function syncOfflineGoldPile(owner: Plot?)
 	offlinePileGold = pending
 	offlinePileElapsed = elapsedKey
 	offlinePileTopY = pile.topY
+	offlinePileCount = pile.dumbbellCount
+	offlinePileFillRatio = pile.fillRatio
 	offlinePilePos = baseCf.Position
 	offlinePileRadius = pile.pickupRadius
 end
@@ -2858,6 +3041,8 @@ local function checkOfflinePilePickup(owner: Plot?)
 		offlineClaimCooldownUntil = now + 1.0
 		local originHeight = math.clamp(offlinePileTopY * 0.45, 1.8, 9.0)
 		player:SetAttribute("OfflineClaimOrigin", pos + Vector3.new(0, originHeight, 0))
+		player:SetAttribute("OfflineClaimDumbbellCount", offlinePileCount)
+		player:SetAttribute("OfflineClaimFillRatio", offlinePileFillRatio)
 		VfxManager.playAt("VFX_Cage_Open", CFrame.new(pos + Vector3.new(0, 1.4, 0)), {
 			color = Color3.fromRGB(253, 224, 71),
 		})
@@ -2922,6 +3107,13 @@ local function onHeartbeat(dt: number)
 		end
 		if refreshFenceVfx then
 			applyFenceVfx(model, reducedVfx, nearby)
+			for _, companion in plot.companions do
+				local visual = companion.visual
+				if visual ~= nil then
+					local concealed = companion.cutsceneHold and not companion.cutscenePosing
+					VfxManager.setCompanionGradeAuraVisible(visual, nearby and not concealed)
+				end
+			end
 		end
 		if plot ~= owner and not nearby then
 			Gym.clear(plot)
@@ -3012,6 +3204,7 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	CagePlaceCutsceneDriver.finish()
 	CageHatchCutsceneDriver.finish()
 	restoreHiddenCages()
 	clearOfflineGoldPile()
