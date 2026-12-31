@@ -13,6 +13,9 @@ local postSize = Vector3.new(3.60, 0.42, 2.82)
 local wood = Color3.fromRGB(153, 96, 56)
 local gap = 0.008
 local rootY = height * 0.48
+-- Roblox's GLB importer reverses the normalized front in mesh-local space.
+-- Keep the root facing -Z and bake the compensating yaw into the Waist rest pose.
+local bodyFrame = CFrame.new(0, height / 2, 0) * CFrame.Angles(0, math.pi, 0)
 local sizes: { [number]: Vector3 } = {
 	[16] = Vector3.new(5.076703, height, 2.351607),
 	[17] = Vector3.new(5.602357, height, 3.098588),
@@ -75,7 +78,7 @@ local function assemble(level: number, source: MeshPart)
 	if body.DoubleSided then
 		body.DoubleSided = false
 	end
-	configure(body, CFrame.new(0, height / 2, 0), false)
+	configure(body, bodyFrame, false)
 	body.Parent = model
 	local waist = Instance.new("Motor6D")
 	waist.Name = "Waist"
@@ -117,7 +120,7 @@ local function audit(model: Model, level: number)
 	assert(motor:IsA("Motor6D") and motor.Part0 == root and motor.Part1 == b and motor.C1 == CFrame.identity)
 	assert(motor.C0 == root.CFrame:ToObjectSpace(b.CFrame))
 	assert(b:IsA("MeshPart") and not b.DoubleSided and not b.Anchored and b.Massless and b.Transparency == 0)
-	assert(b.MeshId ~= "" and texture(b) ~= "" and b.CFrame == CFrame.new(0, height / 2, 0))
+	assert(b.MeshId ~= "" and texture(b) ~= "" and b.CFrame == bodyFrame)
 	assert((b.Size - sizes[level]).Magnitude < 0.0001 and b.Size.X <= 6.70)
 	assert(post.Anchored and post.Size == postSize and post.Material == Enum.Material.Wood and post.Color == wood)
 	local parts, motors = 0, 0
