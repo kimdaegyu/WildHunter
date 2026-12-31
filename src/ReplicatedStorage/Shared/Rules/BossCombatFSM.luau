@@ -176,6 +176,7 @@ export type BossState = {
 
 export type BossHitInput = {
 	damage: number,
+	suppressFlinch: boolean?,
 	stunDamage: number,
 	knockdownDamage: number,
 	partBreakDamage: number,
@@ -810,7 +811,8 @@ function BossCombatFSM.applyHit(
 		end
 	end
 
-	local suppressFlinch = damageState == "HyperArmor" or damageState == "SuperArmorHard"
+	-- Armor banks damage for later. Explicit suppression leaves the pre-hit buildup untouched.
+	local armorBanksFlinch = damageState == "HyperArmor" or damageState == "SuperArmorHard"
 	local flinchRatioNow = nextState.flinchDamageRatio or 0
 	local flinchAccumNow = nextState.flinchAccum or 0
 	local flinchDurNow = nextState.flinchDurationSec or FLINCH_SEC
@@ -820,7 +822,8 @@ function BossCombatFSM.applyHit(
 		and not triggeredKnockdown
 		and not triggeredStun
 		and not triggeredPartBreakStagger
-		and not suppressFlinch
+		and not hit.suppressFlinch
+		and not armorBanksFlinch
 		and flinchRatioNow > 0
 		and nextState.maxHp > 0
 		and state.phase ~= "Stunned"
@@ -837,7 +840,7 @@ function BossCombatFSM.applyHit(
 		else
 			nextState.flinchAccum = flinchAccumNow
 		end
-	elseif suppressFlinch and not bossKilled and flinchRatioNow > 0 then
+	elseif armorBanksFlinch and not hit.suppressFlinch and not bossKilled and flinchRatioNow > 0 then
 		nextState.flinchAccum = flinchAccumNow + applied
 	end
 
@@ -973,6 +976,18 @@ function BossCombatFSM.applyWallCrashStun(state: BossState, durationSec: number?
 		return nextState, false
 	end
 	enterStatus(nextState, "Stunned", positiveOr(durationSec, BossCombatFSM.WALL_CRASH_STUN_SEC))
+	nextState.damageStateOverride = "GroggyExpose"
+	return nextState, true
+end
+
+-- Applies a forced knockdown from a successfully disrupted gym comedy pattern (e.g. G02 Ego Mirror shatter).
+-- Grants GroggyExpose (1.5x damage) for the knockdown window without consuming normal knockdown threshold buildup.
+function BossCombatFSM.applyComedyKnockdown(state: BossState, durationSec: number?): (BossState, boolean)
+	local nextState = copyState(state)
+	if state.phase == "Dead" or state.phase == "KnockedDown" then
+		return nextState, false
+	end
+	enterStatus(nextState, "KnockedDown", positiveOr(durationSec, nextState.knockdownDurationSec))
 	nextState.damageStateOverride = "GroggyExpose"
 	return nextState, true
 end
@@ -1210,7 +1225,7 @@ local function advanceStatus(state: BossState, dt: number): BossState
 	return nextState
 end
 
-local function advancePattern(state: BossState, dt: number): (BossState, { string })
+local function advancePattern(state: BossState, dt: number, externalSpeedMult: number?): (BossState, { string })
 	local pattern = state.activePattern
 	if pattern == nil then
 		local nextState = copyState(state)
@@ -1222,7 +1237,17 @@ local function advancePattern(state: BossState, dt: number): (BossState, { strin
 		return nextState, {}
 	end
 
-	local speedMult = if state.isEnraged and pattern.preserveTimingFloors ~= true then state.enrageSpeedMult else 1
+	local speedMult: number
+	if
+		type(externalSpeedMult) == "number"
+		and externalSpeedMult == externalSpeedMult
+		and externalSpeedMult > 0
+		and externalSpeedMult < math.huge
+	then
+		speedMult = externalSpeedMult
+	else
+		speedMult = if state.isEnraged and pattern.preserveTimingFloors ~= true then state.enrageSpeedMult else 1
+	end
 	local events: { string } = {}
 	local oldElapsed = state.phaseElapsed
 	local newElapsed = oldElapsed + dt * speedMult
@@ -1265,7 +1290,7 @@ local function advancePattern(state: BossState, dt: number): (BossState, { strin
 	return nextState, events
 end
 
-function BossCombatFSM.step(state: BossState, dt: number): (BossState, { string })
+function BossCombatFSM.step(state: BossState, dt: number, externalSpeedMult: number?): (BossState, { string })
 	local elapsed = dt
 	if elapsed ~= elapsed or elapsed < 0 or elapsed == math.huge then
 		elapsed = 0
@@ -1292,7 +1317,7 @@ function BossCombatFSM.step(state: BossState, dt: number): (BossState, { string 
 	then
 		return advanceStatus(state, elapsed), {}
 	end
-	return advancePattern(state, elapsed)
+	return advancePattern(state, elapsed, externalSpeedMult)
 end
 
 return BossCombatFSM

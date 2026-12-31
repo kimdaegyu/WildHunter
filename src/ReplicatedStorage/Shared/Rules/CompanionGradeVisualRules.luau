@@ -248,6 +248,14 @@ local GEAR: { GearSpec } = {
 	},
 }
 
+local GOLD_POPUP_OUTLINES: { RgbColor } = {
+	rgb(68, 76, 92), -- 1 Common: cool dark slate
+	rgb(37, 99, 235), -- 2 Rare: royal blue (#2563EB)
+	rgb(147, 51, 234), -- 3 Epic: vivid purple (#9333EA)
+	rgb(234, 88, 12), -- 4 Legendary: deep amber-orange (#EA580C, crisp contrast against gold fill)
+	rgb(220, 38, 38), -- 5 Mythic: crimson red (#DC2626)
+}
+
 local function isFinite(v: any): boolean
 	return type(v) == "number" and v == v and math.abs(v) ~= math.huge
 end
@@ -269,6 +277,10 @@ function CompanionGradeVisualRules.getEquipmentSkin(gradeId: any): EquipmentSkin
 	spec.yellowAccentColor = copyColor(spec.yellowAccentColor)
 	spec.outerGreyColor = copyColor(spec.outerGreyColor)
 	return spec
+end
+
+function CompanionGradeVisualRules.getGoldPopupOutlineColor(gradeId: any): RgbColor
+	return copyColor(GOLD_POPUP_OUTLINES[CompanionGradeVisualRules.sanitizeGradeId(gradeId)])
 end
 
 function CompanionGradeVisualRules.getGearSpec(gradeId: any): GearSpec

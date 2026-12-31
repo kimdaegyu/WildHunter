@@ -72,6 +72,7 @@ export type GoldEarner = {
 	y: number,
 	z: number,
 	goldPerSec: number,
+	gradeId: number?,
 }
 
 export type FencePoofNode = {
@@ -96,6 +97,7 @@ export type GoldPopupSpec = {
 	z: number,
 	amount: number,
 	aggregated: boolean,
+	gradeId: number?,
 }
 
 local DEFAULT_WANDER: WanderConfig = {
@@ -709,8 +711,15 @@ function PenWorldRules.selectGoldPopups(
 	local popups: { GoldPopupSpec } = {}
 	for i = 1, math.min(count, cap) do
 		local entry = valid[i]
-		popups[i] =
-			{ uid = entry.uid, x = entry.x, y = entry.y, z = entry.z, amount = entry.goldPerSec, aggregated = false }
+		popups[i] = {
+			uid = entry.uid,
+			x = entry.x,
+			y = entry.y,
+			z = entry.z,
+			amount = entry.goldPerSec,
+			aggregated = false,
+			gradeId = entry.gradeId,
+		}
 	end
 	return popups
 end

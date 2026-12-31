@@ -87,6 +87,10 @@ local CLIPS: { [string]: ClipTimingEntry } = {
 	Boss_Common_Swipe_Right = entry(2.220, false, 1.082, 1.193),
 	Boss_Common_TailSpinSweep = entry(2.667, false, 1.333, 1.433),
 	Boss_Common_Throw_Dumbbell = entry(2.467, false, 1.033, 1.133),
+	Boss_Gym_Comedy_ProteinDrink = entry(1.800, true, nil, nil),
+	Boss_Gym_Defeat_FallBack = entry(1.967, false, nil, nil),
+	Boss_Gym_Exercise_OverheadSquat = entry(1.867, true, nil, nil),
+	Boss_Gym_Intro_Flex = entry(1.967, true, nil, nil),
 }
 
 BossClipTimingConfig.CLIPS = table.freeze(CLIPS)

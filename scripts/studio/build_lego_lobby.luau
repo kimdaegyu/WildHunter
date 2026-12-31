@@ -7,6 +7,7 @@ local env = game:GetService("ServerStorage").Prefabs.Environment
 local rules = require(ReplicatedStorage.Shared.Rules.LegoTerrainRules)
 local Garden = require(ReplicatedStorage.Shared.Rules.LobbyGardenRules)
 local adapters = game:GetService("ServerScriptService").Server.Adapters
+local LobbyDaylight = require(adapters.LobbyDaylight)
 local GroundPatchRenderer = require(adapters.GroundPatchRenderer)
 local SceneryCollider = require(adapters.SceneryCollider)
 local LobbyWhiteboxAdapter = require(adapters.LobbyWhiteboxAdapter)
@@ -153,6 +154,10 @@ local function buildPlaza(map: Model)
 	preview.Name = "PortalPreview"
 	local fountain = env:FindFirstChild("Env_Lobby_BluePortalFountain")
 	place(preview, if fountain and fountain:IsA("Model") then fountain.Name else "Env_PortalAltar", CFrame.identity)
+	local altar = preview:FindFirstChild("Env_Lobby_BluePortalFountain")
+	if altar and altar:IsA("Model") then
+		LobbyDaylight.fountain(altar)
+	end
 	local pit = makeBlock(
 		preview,
 		"PortalPit",
@@ -380,6 +385,7 @@ for i = 1, 4 do
 	task.wait()
 end
 -- Complete the new map before replacing the prior authored model.
+LobbyDaylight.landscape(map)
 for _, previous in Workspace:GetChildren() do
 	if previous.Name == MAP_NAME and previous:IsA("Model") and previous:GetAttribute("AuthoredLegoFloorY") ~= nil then
 		previous:Destroy()

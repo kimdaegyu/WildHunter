@@ -420,7 +420,8 @@ function BossVisual.applyPen(model: Model, prefab: string, grade: number)
 	local mult = Scale.pen(true, (grades[tostring(grade)] or {}).PenBossScale, row.PenBodyScale)
 	model:ScaleTo(model:GetScale() * mult)
 	model:SetAttribute("BossScale", mult)
-	BossVisual.applyPenGear(model, grade, prefab)
+	-- Temporarily disabled: grade fitness accessories (wristbands/belts) kept in codebase for later polish.
+	-- BossVisual.applyPenGear(model, grade, prefab)
 end
 function BossVisual.applyArena(model: Model, floor: number, tutorial: boolean, monster: number)
 	local mult = Scale.factor(

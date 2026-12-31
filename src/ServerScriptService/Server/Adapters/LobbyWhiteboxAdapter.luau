@@ -22,6 +22,8 @@ local TerrainFloorProbe = require(script.Parent.Parent.Core.TerrainFloorProbe)
 local SceneryCollider = require(script.Parent.SceneryCollider)
 
 local LobbyWhiteboxAdapter = {}
+local LobbyDaylight = require(script.Parent.LobbyDaylight)
+local PenAccentVisual = require(ReplicatedStorage.Core.PenAccentVisual)
 
 export type LobbyBoot = {
 	folder: Folder,
@@ -1142,6 +1144,7 @@ local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 	if template and template:IsA("Model") then
 		local altar = template:Clone()
 		altar:PivotTo(CFrame.new(0, groundY, 0))
+		LobbyDaylight.fountain(altar)
 		local cf = altar:GetPivot()
 		local _, yaw = cf:ToOrientation()
 		SceneryCollider.attach(altar, template.Name, {
@@ -1193,18 +1196,20 @@ local function buildPortal(folder: Folder, groundY: number, legoMap: boolean)
 			name = "RingSegment",
 			size = if hasAltar then Vector3.new(chord, 0.12, 0.5) else Vector3.new(chord * 1.08, 2.2, 1.8),
 			cframe = CFrame.lookAt(position, Vector3.new(0, position.Y, 0)),
-			color = PORTAL_COLOR,
-			material = Enum.Material.Neon,
+			color = if hasAltar then Color3.fromRGB(193, 149, 81) else PORTAL_COLOR,
+			material = if hasAltar then Enum.Material.Metal else Enum.Material.Neon,
 			parent = portal,
 			canCollide = false,
 		})
 	end
 
-	local light = Instance.new("PointLight")
-	light.Color = PORTAL_COLOR
-	light.Range = 28
-	light.Brightness = 2
-	light.Parent = pit
+	if not hasAltar then
+		local light = Instance.new("PointLight")
+		light.Color = PORTAL_COLOR
+		light.Range = 28
+		light.Brightness = 2
+		light.Parent = pit
+	end
 	addLocalizedBillboard(
 		pit,
 		"PortalName",
@@ -1273,6 +1278,9 @@ local function applySignboard3DFrame(plot: Model, signName: string, level: numbe
 	local style = SignboardUiRules.resolveBorderStyle(level, false)
 	local color = Color3.fromRGB(style.frame3DColor.r, style.frame3DColor.g, style.frame3DColor.b)
 	local material = resolve3DMaterial(style.frame3DMaterial)
+	if material == Enum.Material.Neon then
+		color = color:Lerp(Color3.new(), 0.45)
+	end
 	local borderThick = 0.16 + (style.tier - 1) * 0.022
 	local depth = sign.Size.Z + 0.12
 	local halfW = sign.Size.X * 0.5
@@ -1363,7 +1371,7 @@ local function applySignboard3DFrame(plot: Model, signName: string, level: numbe
 			end
 			cap.Size = Vector3.new(cornerSize, cornerSize, depth + 0.08)
 			cap.CFrame = sign.CFrame * CFrame.new(corner.x, corner.y, 0)
-			cap.Color = accentColor
+			cap.Color = if style.tier >= 5 then accentColor:Lerp(Color3.new(), 0.45) else accentColor
 			cap.Material = if style.tier >= 5 then Enum.Material.Neon else Enum.Material.Metal
 		elseif existing ~= nil then
 			existing:Destroy()
@@ -1484,6 +1492,7 @@ function LobbyWhiteboxAdapter.setPlotPenTier(
 	local usedPrefab = assembly ~= nil
 	if assembly ~= nil then
 		assembly.Name = FENCE_ASSEMBLY_NAME
+		PenAccentVisual.gate(assembly, resolvedTier)
 		-- Fit a fresh tier clone. Preserve doorway, towers and end cap detail.
 		local authored = assembly:FindFirstChild("FenceLeft", true)
 		local depth = plot:GetAttribute("PlotDepth")

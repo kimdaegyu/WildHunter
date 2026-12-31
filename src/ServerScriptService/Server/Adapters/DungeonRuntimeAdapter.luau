@@ -121,6 +121,8 @@ local C = {
 		"Boss_Gym_Idle_DumbbellCurl",
 		"Boss_Gym_Intro_Flex",
 		"Boss_Gym_Defeat_FallBack",
+		"Boss_Gym_Comedy_ProteinDrink",
+		"Boss_Common_Throw_Dumbbell",
 		"Boss_Gym_Exercise_BicepCurl",
 		"Boss_Gym_Exercise_AirSquat",
 		"Boss_Gym_Exercise_AirSquatBentArms",
@@ -213,6 +215,7 @@ Present.telegraphEvent = nil :: RemoteEvent?
 Present.multiStage = require(ReplicatedStorage.Shared.Rules.BossMultiStageRules)
 Present.hazardRules = require(ReplicatedStorage.Shared.Rules.BossHazardRules)
 Present.gimmickRules = require(ReplicatedStorage.Shared.Rules.BossGimmickRules)
+Present.comedyRules = require(ReplicatedStorage.Shared.Rules.BossGymComedyRules)
 Present.telegraphVisualRules = require(ReplicatedStorage.Shared.Rules.TelegraphVisualRules)
 Present.habitRules = require(ReplicatedStorage.Shared.Rules.BossNeutralHabitRules)
 Present.justDodge = require(ReplicatedStorage.Shared.Rules.JustDodgeRules)
@@ -320,6 +323,20 @@ type FloorVisual = {
 	p030GroggyState: any,
 	p023SweepDir: number,
 	cleanseFlowers: { [number]: { state: any, model: Model, fillFrame: Frame? } },
+	egoMirrorModel: Model?,
+	egoMirrorFillFrame: Frame?,
+	egoMirrorInstanceId: number?,
+	g03BarbellModel: Model?,
+	g03BarbellInstanceId: number?,
+	g03BarbellCastId: number?,
+	g03BarbellPlatePairs: number?,
+	g03BarbellHeld: boolean?,
+	g03PreLaunchStages: { { resetSeq: number, castId: number, stageId: number } }?,
+	g01ShakerModel: Model?,
+	g01ShakerInstanceId: number?,
+	g01ShakerLiquidStage: number?,
+	g01ShakerHeld: boolean?,
+	g01ShakerScale: number?,
 	nextFlowerId: number,
 	coverRocks: { any },
 	coverRockModels: { Model },
@@ -2548,6 +2565,20 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		p030GroggyState = nil,
 		p023SweepDir = 1,
 		cleanseFlowers = {},
+		egoMirrorModel = nil,
+		egoMirrorFillFrame = nil,
+		egoMirrorInstanceId = nil,
+		g03BarbellModel = nil,
+		g03BarbellInstanceId = nil,
+		g03BarbellCastId = nil,
+		g03BarbellPlatePairs = nil,
+		g03BarbellHeld = nil,
+		g03PreLaunchStages = nil,
+		g01ShakerModel = nil,
+		g01ShakerInstanceId = nil,
+		g01ShakerLiquidStage = nil,
+		g01ShakerHeld = nil,
+		g01ShakerScale = nil,
 		nextFlowerId = 0,
 		coverRocks = {},
 		coverRockModels = {},
@@ -2811,6 +2842,43 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 		timerLimitSec = DungeonRuntimeDomain.getReviveConfig(data).timeLimitSec,
 		timerWarnThresholdSec = DungeonRuntimeDomain.getReviveConfig(data).timeWarnThresholdSec,
 		timerExpiredSeq = runtime.bossTimerExpiredSeq or 0,
+		comedy = if runtime.activeComedy ~= nil
+			then (if runtime.activeComedy.patternId == "G02"
+				then {
+					patternId = "G02",
+					subPhase = runtime.activeComedy.subPhase,
+					instanceId = runtime.activeComedy.instanceId,
+					mirrorHp = (runtime.activeComedy :: any).mirrorHp,
+					mirrorMaxHp = (runtime.activeComedy :: any).mirrorMaxHp,
+					showTailHint = (runtime.activeComedy :: any).showTailHint,
+				}
+				elseif runtime.activeComedy.patternId == "G03" then {
+					patternId = "G03",
+					subPhase = runtime.activeComedy.subPhase,
+					instanceId = runtime.activeComedy.instanceId,
+					repIndex = (runtime.activeComedy :: any).repIndex,
+					totalReps = (runtime.activeComedy :: any).totalReps,
+					platePairs = (runtime.activeComedy :: any).platePairs,
+					legBuildup = (runtime.activeComedy :: any).legBuildup,
+					legToppleThreshold = (runtime.activeComedy :: any).legToppleThreshold,
+				}
+				else {
+					patternId = "G01",
+					subPhase = runtime.activeComedy.subPhase,
+					instanceId = runtime.activeComedy.instanceId,
+					liquidStage = (runtime.activeComedy :: any).liquidStage,
+					damageDealt = (runtime.activeComedy :: any).damageDealt,
+					interruptThreshold = (runtime.activeComedy :: any).interruptThreshold,
+				})
+			else nil,
+		proteinBuff = if runtime.proteinBuff ~= nil
+			then {
+				phase = runtime.proteinBuff.phase,
+				remainingSec = runtime.proteinBuff.remainingSec,
+				damageMult = runtime.proteinBuff.damageMult,
+				speedMult = runtime.proteinBuff.speedMult,
+			}
+			else nil,
 	}
 end
 
@@ -5698,6 +5766,729 @@ function Present.stepCleanseFlowers(visual: FloorVisual, now: number)
 	end
 end
 
+function Present.clearEgoMirror(visual: FloorVisual)
+	if visual.egoMirrorModel ~= nil then
+		if visual.egoMirrorModel.Parent ~= nil then
+			visual.egoMirrorModel:Destroy()
+		end
+		visual.egoMirrorModel = nil
+	end
+	visual.egoMirrorFillFrame = nil
+	visual.egoMirrorInstanceId = nil
+end
+
+function Present.spawnEgoMirror(visual: FloorVisual, mirror: any)
+	Present.clearEgoMirror(visual)
+	if type(mirror) ~= "table" then
+		return
+	end
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local scale = if type(mirror.mirrorScale) == "number" and mirror.mirrorScale > 0 then mirror.mirrorScale else 1.4
+	local model: Model? = nil
+	local serverPrefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if serverPrefabs ~= nil then serverPrefabs:FindFirstChild("GymProps") else nil
+	local template = if gymProps ~= nil then gymProps:FindFirstChild("EgoMirror") else nil
+	if template ~= nil and template:IsA("Model") then
+		local cloned = template:Clone()
+		pcall(function()
+			cloned:ScaleTo(scale)
+		end)
+		model = cloned
+	end
+	if model == nil then
+		local fallback = Instance.new("Model")
+		fallback.Name = "EgoMirror"
+		local hitbox = makePart(
+			"Hitbox",
+			Vector3.new(8 * scale, 14.5 * scale, 2.2 * scale),
+			CFrame.new(0, 7.25 * scale, 0),
+			Color3.fromRGB(56, 189, 248),
+			fallback,
+			false
+		)
+		hitbox.Transparency = 1
+		hitbox.CanQuery = true
+		hitbox.PivotOffset = CFrame.new(0, -7.25 * scale, 0)
+		local glass = makePart(
+			"Glass",
+			Vector3.new(7.2 * scale, 13.4 * scale, 0.35 * scale),
+			CFrame.new(0, 7.25 * scale, -0.35 * scale),
+			Color3.fromRGB(125, 211, 252),
+			fallback,
+			false
+		)
+		glass.Material = Enum.Material.SmoothPlastic
+		local frame = makePart(
+			"Frame",
+			Vector3.new(8 * scale, 14.4 * scale, 0.6 * scale),
+			CFrame.new(0, 7.25 * scale, 0.1 * scale),
+			Color3.fromRGB(234, 179, 8),
+			fallback,
+			false
+		)
+		frame.Material = Enum.Material.Metal
+		local overhead = Instance.new("Attachment")
+		overhead.Name = "UI_Overhead"
+		overhead.Position = Vector3.new(0, 8.75 * scale, 0)
+		overhead.Parent = hitbox
+		fallback.PrimaryPart = hitbox
+		model = fallback
+	end
+	local mirrorModel = model :: Model
+	local primary = mirrorModel.PrimaryPart or mirrorModel:FindFirstChild("Hitbox")
+	if primary ~= nil and primary:IsA("BasePart") then
+		mirrorModel.PrimaryPart = primary
+	end
+	for _, desc in mirrorModel:GetDescendants() do
+		if desc:IsA("BasePart") then
+			desc.Anchored = true
+			desc.CanCollide = false
+			desc.CanTouch = false
+			desc.CastShadow = false
+			desc.CanQuery = desc == mirrorModel.PrimaryPart
+		end
+	end
+	local origin = Vector3.new(mirror.mirrorX, floorY, mirror.mirrorZ)
+	local lookTarget =
+		Vector3.new(mirror.mirrorX + mirror.mirrorFaceX * 10, floorY, mirror.mirrorZ + mirror.mirrorFaceZ * 10)
+	mirrorModel:PivotTo(CFrame.lookAt(origin, lookTarget))
+
+	local hpAnchor: Instance? = if mirrorModel.PrimaryPart ~= nil
+		then mirrorModel.PrimaryPart:FindFirstChild("UI_Overhead") or mirrorModel.PrimaryPart
+		else nil
+	local fillFrame: Frame? = nil
+	if hpAnchor ~= nil then
+		local gui = Instance.new("BillboardGui")
+		gui.Name = "EgoMirrorHud"
+		gui.Size = UDim2.fromScale(8.5, 1.5)
+		if not hpAnchor:IsA("Attachment") then
+			gui.StudsOffset = Vector3.new(0, 16 * scale, 0)
+		end
+		gui.AlwaysOnTop = true
+		gui.MaxDistance = 200
+		gui.Parent = hpAnchor
+		local barBg = Instance.new("Frame")
+		barBg.Position = UDim2.fromScale(0.08, 0.25)
+		barBg.Size = UDim2.fromScale(0.84, 0.5)
+		barBg.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+		barBg.BorderSizePixel = 0
+		barBg.Parent = gui
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.fromScale(1, 1)
+		fill.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+		fill.BorderSizePixel = 0
+		fill.Parent = barBg
+		fillFrame = fill
+	end
+
+	mirrorModel:SetAttribute("GimmickKind", "EgoMirror")
+	mirrorModel:SetAttribute("ComedyInstanceId", mirror.instanceId)
+	game:GetService("CollectionService"):AddTag(mirrorModel, "BossGimmickTarget")
+	mirrorModel.Parent = visual.model
+	visual.egoMirrorModel = mirrorModel
+	visual.egoMirrorFillFrame = fillFrame
+	visual.egoMirrorInstanceId = mirror.instanceId
+end
+
+function Present.cancelG03Shockwaves(visual: FloorVisual)
+	local preLaunch = visual.g03PreLaunchStages
+	if preLaunch ~= nil then
+		for _, entry in preLaunch do
+			Present.sendPacket(visual, {
+				kind = "End",
+				resetSeq = entry.resetSeq,
+				castId = entry.castId,
+				stageId = entry.stageId,
+				seq = 1,
+			}, nil)
+		end
+		visual.g03PreLaunchStages = nil
+	end
+	local castId = visual.g03BarbellCastId
+	if castId == nil then
+		return
+	end
+	visual.hazardWorld = Present.hazardRules.cancelUnfired(visual.hazardWorld, castId)
+	Present.pruneHazards(visual, true)
+end
+
+function Present.clearG03Barbell(visual: FloorVisual, cancelWaves: boolean?)
+	if cancelWaves ~= false then
+		Present.cancelG03Shockwaves(visual)
+	end
+	if visual.g03BarbellModel ~= nil then
+		if visual.g03BarbellModel.Parent ~= nil then
+			visual.g03BarbellModel:Destroy()
+		end
+		visual.g03BarbellModel = nil
+	end
+	visual.g03BarbellInstanceId = nil
+	visual.g03BarbellCastId = nil
+	visual.g03BarbellPlatePairs = nil
+	visual.g03BarbellHeld = nil
+end
+
+function Present.setG03PlatePairs(model: Model, platePairs: number)
+	local visibleCount = math.clamp(math.floor(platePairs), 1, 5)
+	for _, desc in model:GetDescendants() do
+		if desc:IsA("BasePart") then
+			local idxAttr = desc:GetAttribute("PlatePairIndex")
+			local pairIdx: number? = if type(idxAttr) == "number" then idxAttr else nil
+			if pairIdx == nil then
+				local cur: Instance? = desc.Parent
+				while cur ~= nil and cur ~= model do
+					local matched = string.match(cur.Name, "^PlatePair_(%d+)$")
+					if matched ~= nil then
+						pairIdx = tonumber(matched)
+						break
+					end
+					cur = cur.Parent
+				end
+			end
+			if pairIdx ~= nil then
+				local baseAttr = desc:GetAttribute("G03BaseTransparency")
+				local baseTrans = if type(baseAttr) == "number" then baseAttr else desc.Transparency
+				if baseAttr == nil then
+					desc:SetAttribute("G03BaseTransparency", baseTrans)
+				end
+				desc.Transparency = if pairIdx <= visibleCount then baseTrans else 1
+			end
+		end
+	end
+end
+
+local function g03BarbellFloorCFrame(x: number, restY: number, z: number, axisX: number, axisZ: number): CFrame
+	local axis = Vector3.new(axisX, 0, axisZ)
+	if axis.Magnitude <= 1e-4 then
+		axis = Vector3.xAxis
+	else
+		axis = axis.Unit
+	end
+	local up = Vector3.yAxis
+	local back = axis:Cross(up)
+	if back.Magnitude <= 1e-4 then
+		back = Vector3.zAxis
+	else
+		back = back.Unit
+	end
+	return CFrame.fromMatrix(Vector3.new(x, restY, z), axis, up, back)
+end
+
+function Present.spawnG03Barbell(visual: FloorVisual, squat: any)
+	Present.clearG03Barbell(visual, true)
+	if type(squat) ~= "table" then
+		return
+	end
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local scale = if type(squat.barbellScale) == "number" and squat.barbellScale > 0 then squat.barbellScale else 1.0
+	local platePairs = if type(squat.platePairs) == "number" then math.clamp(math.floor(squat.platePairs), 1, 5) else 1
+	local model: Model? = nil
+	local serverPrefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if serverPrefabs ~= nil then serverPrefabs:FindFirstChild("GymProps") else nil
+	local template = if gymProps ~= nil then gymProps:FindFirstChild("G03OverloadBarbell") else nil
+	if template ~= nil and template:IsA("Model") then
+		local cloned = template:Clone()
+		pcall(function()
+			cloned:ScaleTo(scale)
+		end)
+		model = cloned
+	end
+	if model == nil then
+		local fallback = Instance.new("Model")
+		fallback.Name = "G03OverloadBarbell"
+		local shaft = makePart(
+			"BarShaft",
+			Vector3.new(26.0 * scale, 0.45 * scale, 0.45 * scale),
+			CFrame.identity,
+			Color3.fromRGB(203, 213, 225),
+			fallback,
+			false
+		)
+		shaft.Material = Enum.Material.Metal
+		local grip = Instance.new("Attachment")
+		grip.Name = "BarbellGripCenter"
+		grip.Parent = shaft
+		local radii = Present.comedyRules.BARBELL_PLATE_RADII
+		local xOffsets = { 8.68, 9.47, 10.26, 11.05, 11.93 }
+		local colors = {
+			Color3.fromRGB(71, 85, 105),
+			Color3.fromRGB(59, 130, 246),
+			Color3.fromRGB(234, 179, 8),
+			Color3.fromRGB(239, 68, 68),
+			Color3.fromRGB(245, 158, 11),
+		}
+		for i = 1, 5 do
+			local pairFolder = Instance.new("Folder")
+			pairFolder.Name = "PlatePair_" .. tostring(i)
+			pairFolder.Parent = fallback
+			local r = radii[i] * scale
+			local ox = xOffsets[i] * scale
+			for _, side in { { name = "Left", sign = -1 }, { name = "Right", sign = 1 } } do
+				local plate = makePart(
+					"Plate_" .. side.name,
+					Vector3.new(0.45 * scale, r * 2, r * 2),
+					CFrame.new(side.sign * ox, 0, 0),
+					colors[i],
+					pairFolder,
+					false
+				)
+				plate.Shape = Enum.PartType.Cylinder
+				plate:SetAttribute("PlatePairIndex", i)
+				plate:SetAttribute("PlateSide", side.name)
+			end
+		end
+		fallback.PrimaryPart = shaft
+		model = fallback
+	end
+	local barbellModel = model :: Model
+	local primary = barbellModel.PrimaryPart or barbellModel:FindFirstChild("BarShaft")
+	if primary ~= nil and primary:IsA("BasePart") then
+		barbellModel.PrimaryPart = primary
+	end
+	for _, desc in barbellModel:GetDescendants() do
+		if desc:IsA("LuaSourceContainer") then
+			desc:Destroy()
+		elseif desc:IsA("BasePart") then
+			desc.Anchored = true
+			desc.CanCollide = false
+			desc.CanTouch = false
+			desc.CanQuery = false
+			desc.CastShadow = false
+		end
+	end
+	barbellModel:SetAttribute("GymBarbellBaseLen", 26.10)
+	barbellModel:SetAttribute("GymPropVisible", false)
+	barbellModel:SetAttribute("ComedyInstanceId", squat.instanceId)
+	Present.setG03PlatePairs(barbellModel, platePairs)
+	local restY = Present.comedyRules.computeBarbellRestY(floorY, platePairs, scale)
+	barbellModel:PivotTo(
+		g03BarbellFloorCFrame(squat.barbellX, restY, squat.barbellZ, squat.barAxisX or 1, squat.barAxisZ or 0)
+	)
+	barbellModel.Parent = visual.model
+	visual.g03BarbellModel = barbellModel
+	visual.g03BarbellInstanceId = squat.instanceId
+	visual.g03BarbellCastId = 900000 + (if type(squat.instanceId) == "number" then squat.instanceId else 0)
+	visual.g03BarbellPlatePairs = platePairs
+	visual.g03BarbellHeld = false
+end
+
+function Present.mountG03BarbellToBoss(visual: FloorVisual, squat: any)
+	if visual.g03BarbellModel == nil then
+		Present.spawnG03Barbell(visual, squat)
+	end
+	local model = visual.g03BarbellModel
+	local boss = visual.bossModel
+	if model == nil or boss == nil then
+		return
+	end
+	model:SetAttribute("GymHandSide", "BothBarbell")
+	model:SetAttribute("GymPropVisible", true)
+	model.Parent = boss
+	visual.g03BarbellHeld = true
+	if visual.bossRoot ~= nil then
+		model:PivotTo(visual.bossRoot.CFrame * CFrame.new(0, 6, 0))
+	end
+end
+
+function Present.dropG03BarbellToFloor(visual: FloorVisual, platePairs: number, barbellScale: number)
+	local model = visual.g03BarbellModel
+	if model == nil then
+		return
+	end
+	model:SetAttribute("GymHandSide", nil)
+	model:SetAttribute("GymPropVisible", false)
+	model.Parent = visual.model
+	visual.g03BarbellHeld = false
+	Present.setG03PlatePairs(model, platePairs)
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local restY = Present.comedyRules.computeBarbellRestY(floorY, platePairs, barbellScale)
+	local fwdX = -math.sin(visual.bossYaw)
+	local fwdZ = -math.cos(visual.bossYaw)
+	local rightX = math.cos(visual.bossYaw)
+	local rightZ = -math.sin(visual.bossYaw)
+	model:PivotTo(g03BarbellFloorCFrame(visual.bossX + fwdX * 6, restY, visual.bossZ + fwdZ * 6, rightX, rightZ))
+end
+
+function Present.clearG01Shaker(visual: FloorVisual)
+	if visual.g01ShakerModel ~= nil then
+		if visual.g01ShakerModel.Parent ~= nil then
+			visual.g01ShakerModel:Destroy()
+		end
+		visual.g01ShakerModel = nil
+	end
+	visual.g01ShakerInstanceId = nil
+	visual.g01ShakerLiquidStage = nil
+	visual.g01ShakerHeld = nil
+	visual.g01ShakerScale = nil
+end
+
+function Present.setG01LiquidStage(model: Model, liquidStage: number)
+	local targetStage = math.clamp(math.floor(liquidStage), 0, Present.comedyRules.SHAKER_LIQUID_MAX_STAGE)
+	for _, desc in model:GetDescendants() do
+		if desc:IsA("BasePart") then
+			local role = desc:GetAttribute("ShakerRole")
+			local stageAttr = desc:GetAttribute("LiquidStage")
+			if role == "Liquid" or type(stageAttr) == "number" then
+				local idx = if type(stageAttr) == "number" then math.floor(stageAttr) else 0
+				local baseAttr = desc:GetAttribute("G01BaseTransparency")
+				local baseTrans = if type(baseAttr) == "number" then baseAttr else desc.Transparency
+				if baseAttr == nil then
+					desc:SetAttribute("G01BaseTransparency", baseTrans)
+				end
+				desc.Transparency = if idx >= 1 and idx <= targetStage then baseTrans else 1
+			end
+		end
+	end
+end
+
+function Present.spawnG01Shaker(visual: FloorVisual, protein: any, monsterId: number?)
+	Present.clearG01Shaker(visual)
+	if type(protein) ~= "table" then
+		return
+	end
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local scale = if type(protein.shakerScale) == "number" and protein.shakerScale > 0 then protein.shakerScale else 1.0
+	local liquidStage = if type(protein.liquidStage) == "number"
+		then protein.liquidStage
+		else Present.comedyRules.SHAKER_LIQUID_MAX_STAGE
+	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local template = if gymProps ~= nil then gymProps:FindFirstChild("G01ProteinShaker") else nil
+	local model: Model? = nil
+	if template ~= nil and template:IsA("Model") then
+		local ok, cloned = pcall(function()
+			return template:Clone()
+		end)
+		if ok and cloned ~= nil then
+			model = cloned
+			pcall(function()
+				(cloned :: Model):ScaleTo(scale)
+			end)
+		end
+	end
+	if model == nil then
+		local fallback = Instance.new("Model")
+		fallback.Name = "G01ProteinShaker"
+		local body = makePart(
+			"ShakerBody",
+			Vector3.new(2.6 * scale, 4.4 * scale, 2.6 * scale),
+			CFrame.identity,
+			Color3.fromRGB(230, 236, 245),
+			fallback,
+			false
+		)
+		body.Transparency = 0.55
+		body:SetAttribute("ShakerRole", "Body")
+		local grip = Instance.new("Attachment")
+		grip.Name = "GymPropGrip"
+		grip.Parent = body
+		local spout = Instance.new("Attachment")
+		spout.Name = "VFX_Spout"
+		spout.Position = Vector3.new(0, 3.36 * scale, 0.69 * scale)
+		spout.Parent = body
+		local lid = makePart(
+			"Lid",
+			Vector3.new(2.8 * scale, 0.9 * scale, 2.8 * scale),
+			CFrame.new(0, 2.55 * scale, 0),
+			Color3.fromRGB(244, 63, 142),
+			fallback,
+			false
+		)
+		lid:SetAttribute("ShakerRole", "Lid")
+		local stageYs = { -1.44, -0.48, 0.48, 1.44 }
+		for i = 1, 4 do
+			local liq = makePart(
+				"Liquid_" .. tostring(i),
+				Vector3.new(2.15 * scale, 0.92 * scale, 2.15 * scale),
+				CFrame.new(0, stageYs[i] * scale, 0),
+				Color3.fromRGB(251, 113, 168),
+				fallback,
+				false
+			)
+			liq:SetAttribute("ShakerRole", "Liquid")
+			liq:SetAttribute("LiquidStage", i)
+		end
+		fallback.PrimaryPart = body
+		model = fallback
+	end
+	local shakerModel = model :: Model
+	local primary = shakerModel.PrimaryPart or shakerModel:FindFirstChild("ShakerBody")
+	if primary ~= nil and primary:IsA("BasePart") then
+		shakerModel.PrimaryPart = primary
+		primary.PivotOffset = CFrame.identity
+		local gripSpec = Present.comedyRules.getShakerGripSpec(monsterId)
+		local grip = primary:FindFirstChild("GymPropGrip")
+		if grip == nil or not grip:IsA("Attachment") then
+			local created = Instance.new("Attachment")
+			created.Name = "GymPropGrip"
+			created.Parent = primary
+			grip = created
+		end
+		if grip ~= nil and grip:IsA("Attachment") and gripSpec.isOverride then
+			-- ScaleTo already scaled the prefab default grip; apply B15 override scaled once.
+			grip.CFrame = CFrame.new(gripSpec.posX * scale, gripSpec.posY * scale, gripSpec.posZ * scale)
+				* CFrame.fromEulerAnglesXYZ(
+					math.rad(gripSpec.rotXDeg),
+					math.rad(gripSpec.rotYDeg),
+					math.rad(gripSpec.rotZDeg)
+				)
+		end
+	end
+	for _, desc in shakerModel:GetDescendants() do
+		if desc:IsA("LuaSourceContainer") then
+			desc:Destroy()
+		elseif desc:IsA("BasePart") then
+			desc.Anchored = true
+			desc.CanCollide = false
+			desc.CanTouch = false
+			desc.CanQuery = false
+			desc.CastShadow = false
+		end
+	end
+	shakerModel:SetAttribute("GymPropVisible", false)
+	shakerModel:SetAttribute("ComedyInstanceId", protein.instanceId)
+	Present.setG01LiquidStage(shakerModel, liquidStage)
+	local restY = Present.comedyRules.computeShakerRestY(floorY, scale)
+	shakerModel:PivotTo(CFrame.new(protein.shakerX, restY, protein.shakerZ))
+	shakerModel.Parent = visual.model
+	visual.g01ShakerModel = shakerModel
+	visual.g01ShakerInstanceId = protein.instanceId
+	visual.g01ShakerLiquidStage = liquidStage
+	visual.g01ShakerHeld = false
+	visual.g01ShakerScale = scale
+end
+
+function Present.mountG01ShakerToBoss(visual: FloorVisual, protein: any, monsterId: number?)
+	if visual.g01ShakerModel == nil then
+		Present.spawnG01Shaker(visual, protein, monsterId)
+	end
+	local model = visual.g01ShakerModel
+	local boss = visual.bossModel
+	if model == nil or boss == nil then
+		return
+	end
+	model:SetAttribute("GymHandSide", "Right")
+	model:SetAttribute("GymPropVisible", true)
+	model.Parent = boss
+	visual.g01ShakerHeld = true
+	if visual.bossRoot ~= nil then
+		model:PivotTo(visual.bossRoot.CFrame * CFrame.new(2, 4, -2))
+	end
+end
+
+function Present.spawnG03RepTelegraph(visual: FloorVisual, runtime: any, event: any)
+	local serverNow = Workspace:GetServerTimeNow()
+	local surfaceY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local arenaRadius = visual.layout.bossArenaRadius
+	local maxReach = Present.multiStage.computeMaxArenaReach(
+		visual.layout.bossArenaShape,
+		arenaRadius,
+		visual.bossX,
+		visual.bossZ,
+		visual.layout.bossArenaCenter.x,
+		visual.layout.bossArenaCenter.z
+	)
+	local repIdx = if type(event.repIndex) == "number" then math.max(1, math.floor(event.repIndex)) else 1
+	local totalReps = if type(event.totalReps) == "number" then math.max(1, math.floor(event.totalReps)) else 5
+	local isFinisher = repIdx >= totalReps
+	local profile = Present.comedyRules.getSquatWaveProfile(repIdx, totalReps, nil)
+	local leadSec = Present.comedyRules.SQUAT_BOTTOM_SEC
+	local castId = visual.g03BarbellCastId or (900000 + (event.comedyInstanceId or 0))
+	visual.g03BarbellCastId = castId
+	local stageId = 100 + repIdx
+	local packet = {
+		kind = "Spawn",
+		resetSeq = runtime.bossResetSeq,
+		castId = castId,
+		stageId = stageId,
+		patternCode = if isFinisher then "G03_Finisher" else "G03_SquatWave",
+		defenseTag = "Jump",
+		hitMode = "Swept",
+		geometry = {
+			shape = "ExpandingJumpRing",
+			radius = maxReach,
+			ringThickness = 4.5,
+			waveHeight = 4.0,
+		},
+		originX = visual.bossX,
+		originZ = visual.bossZ,
+		dirX = 0,
+		dirZ = 1,
+		floorY = surfaceY,
+		startServerTime = serverNow,
+		lockAtServerTime = serverNow,
+		hitStartServerTime = serverNow + leadSec,
+		hitEndServerTime = serverNow + leadSec + 0.20,
+		locked = true,
+		seq = 0,
+		serverNow = serverNow,
+		isHazard = false,
+		isResidual = false,
+		ringStartR = 4.5,
+		ringSpeed = profile.ringSpeed,
+		ringMaxR = maxReach,
+	}
+	local list = visual.g03PreLaunchStages
+	if list == nil then
+		list = {}
+		visual.g03PreLaunchStages = list
+	end
+	table.insert(list, {
+		resetSeq = runtime.bossResetSeq,
+		castId = castId,
+		stageId = stageId,
+	})
+	Present.sendPacket(visual, packet, nil)
+end
+
+function Present.spawnG03Shockwave(visual: FloorVisual, runtime: any, event: any, _stepNow: number)
+	local serverNow = Workspace:GetServerTimeNow()
+	local surfaceY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local arenaRadius = visual.layout.bossArenaRadius
+	local maxReach = Present.multiStage.computeMaxArenaReach(
+		visual.layout.bossArenaShape,
+		arenaRadius,
+		visual.bossX,
+		visual.bossZ,
+		visual.layout.bossArenaCenter.x,
+		visual.layout.bossArenaCenter.z
+	)
+	local ringStartR = 4.5
+	local ringSpeed = if type(event.ringSpeed) == "number" and event.ringSpeed > 0 then event.ringSpeed else 24
+	local travelSec = math.max(0.8, (maxReach - ringStartR) / ringSpeed)
+	local castId = visual.g03BarbellCastId or (900000 + (event.comedyInstanceId or 0))
+	visual.g03BarbellCastId = castId
+	local isFinisher = event.isFinisher == true
+	local repIdx = event.repIndex or 1
+	local spec: any = {
+		hazardId = 0,
+		resetSeq = runtime.bossResetSeq,
+		castId = castId,
+		groupId = "G03_" .. tostring(event.comedyInstanceId or 0),
+		dedupeGroup = "G03Wave_" .. tostring(event.comedyInstanceId or 0) .. "_" .. tostring(repIdx),
+		hitMode = "Swept",
+		defenseTag = "Jump",
+		geometry = {
+			shape = "ExpandingJumpRing",
+			radius = maxReach,
+			ringThickness = 4.5,
+			waveHeight = 4.0,
+		},
+		originX = visual.bossX,
+		originZ = visual.bossZ,
+		dirX = 0,
+		dirZ = 1,
+		floorY = surfaceY,
+		damage = if type(event.damage) == "number" and event.damage > 0 then event.damage else 10,
+		startTime = serverNow,
+		hitStartTime = serverNow,
+		expiresAt = serverNow + travelSec,
+		ringStartR = ringStartR,
+		ringSpeed = ringSpeed,
+		ringMaxR = maxReach,
+		persistOnCancel = false,
+	}
+	local reserved, nextWorld, ids = Present.hazardRules.reserveGroup(visual.hazardWorld, { spec })
+	local hazardId = ids[1]
+	if not reserved or hazardId == nil then
+		return
+	end
+	visual.hazardWorld = nextWorld
+	local packet = {
+		kind = "Spawn",
+		resetSeq = runtime.bossResetSeq,
+		castId = castId,
+		stageId = 1000 + hazardId,
+		patternCode = if isFinisher then "G03_Finisher" else "G03_SquatWave",
+		defenseTag = "Jump",
+		hitMode = "Swept",
+		geometry = spec.geometry,
+		originX = spec.originX,
+		originZ = spec.originZ,
+		dirX = 0,
+		dirZ = 1,
+		floorY = surfaceY,
+		startServerTime = serverNow,
+		lockAtServerTime = serverNow,
+		hitStartServerTime = serverNow,
+		hitEndServerTime = spec.expiresAt,
+		locked = true,
+		seq = 0,
+		serverNow = serverNow,
+		isHazard = true,
+		isResidual = false,
+		ringStartR = ringStartR,
+		ringSpeed = ringSpeed,
+		ringMaxR = maxReach,
+	}
+	visual.liveHazards[hazardId] = {
+		packet = packet,
+		impact = {
+			damage = spec.damage,
+			damageMode = "Fixed",
+			bypassIFrame = false,
+			impactType = if isFinisher then "Knockback" else "Flinch",
+			knockbackDist = if isFinisher then 14 else 6,
+			downDurationSec = 0,
+			originX = spec.originX,
+			originZ = spec.originZ,
+			dirX = 0,
+			dirZ = 1,
+			hitstopSec = if isFinisher then 0.08 else 0.04,
+			cameraShakePreset = if isFinisher then "Heavy" else "Light",
+		},
+	}
+	Present.sendPacket(visual, packet, nil)
+end
+
+function Present.hitEgoMirror(visual: FloorVisual, player: Player, damage: number, now: number)
+	local current = world
+	local data = dungeonData
+	if current == nil or data == nil then
+		return
+	end
+	local outcome = DungeonRuntimeDomain.applyComedyMirrorHit(current, data, player.UserId, damage, now)
+	if not outcome.accepted then
+		return
+	end
+	world = outcome.nextWorld
+	local updatedRuntime = world.floors[visual.ownerUserId]
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	if visual.egoMirrorFillFrame ~= nil then
+		local ratio = math.clamp(outcome.mirrorHp / math.max(1, outcome.mirrorMaxHp), 0, 1)
+		visual.egoMirrorFillFrame.Size = UDim2.fromScale(ratio, 1)
+	end
+	if updatedRuntime ~= nil then
+		Present.sendPacket(visual, {
+			kind = "GimmickHitFx",
+			resetSeq = updatedRuntime.bossResetSeq,
+			castId = updatedRuntime.bossCastSeq,
+			stageId = 0,
+			seq = outcome.instanceId,
+			originX = outcome.mirrorX,
+			originZ = outcome.mirrorZ,
+			floorY = floorY,
+		}, nil)
+	end
+	if outcome.shatteredNow then
+		Present.clearEgoMirror(visual)
+		if updatedRuntime ~= nil then
+			Present.sendPacket(visual, {
+				kind = "G02MirrorShatter",
+				resetSeq = updatedRuntime.bossResetSeq,
+				castId = updatedRuntime.bossCastSeq,
+				stageId = 0,
+				seq = outcome.instanceId,
+				originX = outcome.mirrorX,
+				originZ = outcome.mirrorZ,
+				floorY = floorY,
+				mirrorScale = outcome.mirrorScale,
+			}, nil)
+		end
+		pushFloor(visual.ownerUserId)
+	end
+end
+
 function Present.applyMeleeGimmickHits(
 	visual: FloorVisual,
 	runtime: DungeonRuntimeDomain.FloorRuntimeState,
@@ -5801,6 +6592,36 @@ function Present.applyMeleeGimmickHits(
 			end
 		end
 	end
+
+	if
+		visual.egoMirrorModel ~= nil
+		and visual.egoMirrorModel.PrimaryPart ~= nil
+		and runtime.activeComedy ~= nil
+		and runtime.activeComedy.patternId == "G02"
+	then
+		local hitbox = visual.egoMirrorModel.PrimaryPart
+		local mp = hitbox.Position
+		-- Measure close contact from the scaled, rotated footprint, including the ends of B13's wide pane.
+		local offset = hitbox.CFrame:PointToObjectSpace(Vector3.new(attackerX, mp.Y, attackerZ))
+		local gapX = math.max(math.abs(offset.X) - hitbox.Size.X * 0.5, 0)
+		local gapZ = math.max(math.abs(offset.Z) - hitbox.Size.Z * 0.5, 0)
+		local closeRadius = Present.gimmickRules.MELEE_GIMMICK_CLOSE_RADIUS
+		local mirrorReach = math.max(14, range + 5)
+		if
+			gapX * gapX + gapZ * gapZ <= closeRadius * closeRadius
+			or Present.gimmickRules.isTargetInAttackArc(
+				attackerX,
+				attackerZ,
+				lookDirX,
+				lookDirZ,
+				mp.X,
+				mp.Z,
+				mirrorReach
+			)
+		then
+			Present.hitEgoMirror(visual, player, damage, now)
+		end
+	end
 end
 
 -- Interrupts a multi-stage cast. Residual zones (persistOnCancel) stay on the ground.
@@ -5878,6 +6699,9 @@ function Present.resetPhase2(visual: FloorVisual)
 	visual.knockdownElapsed = nil
 	visual.knockdownLying = nil
 	Present.cancelPlan(visual)
+	Present.clearEgoMirror(visual)
+	Present.clearG03Barbell(visual, true)
+	Present.clearG01Shaker(visual)
 	Present.clearCleanseFlowers(visual)
 	Present.clearPhase4BProps(visual)
 	Present.clearStonePrisons(visual)
@@ -6296,9 +7120,32 @@ local function readTelegraphSurfaceY(floorY: number): number
 	return EnvironmentRules.resolveTelegraphSurfaceY(floorY, nil)
 end
 
+-- Resolved Enrage + G01 ProteinRage combat multipliers (speed capped at 1.45x when overlapping Enrage).
+function Present.resolveBossCombatModifiers(
+	boss: BossCombatFSM.BossState,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState?
+): {
+	damageMult: number,
+	speedMult: number,
+	isRageActive: boolean,
+	isExhausted: boolean,
+}
+	local data = dungeonData
+	local comedyCfg = if data ~= nil then data.bossComedyConfig else nil
+	local buff = if runtime ~= nil then runtime.proteinBuff else nil
+	return Present.comedyRules.resolveProteinCombatModifiers(
+		boss.enrageSpeedMult,
+		boss.enrageDamageMult,
+		boss.isEnraged,
+		buff,
+		comedyCfg
+	)
+end
+
 -- Speed of the FSM pattern clock; telegraph server times divide by it.
-function Present.bossSpeedMult(boss: BossCombatFSM.BossState): number
-	local mult = if boss.isEnraged then boss.enrageSpeedMult else 1
+function Present.bossSpeedMult(boss: BossCombatFSM.BossState, runtime: DungeonRuntimeDomain.FloorRuntimeState?): number
+	local mods = Present.resolveBossCombatModifiers(boss, runtime)
+	local mult = mods.speedMult
 	if mult ~= mult or mult <= 0 or mult >= math.huge then
 		return 1
 	end
@@ -6427,7 +7274,7 @@ function Present.spawnStage(visual: FloorVisual, event: DungeonRuntimeDomain.Flo
 		return
 	end
 	local boss = runtime.boss
-	local speedMult = Present.bossSpeedMult(boss)
+	local speedMult = Present.bossSpeedMult(boss, runtime)
 	local effective = BossCombatFSM.resolvePatternEffectiveStats(pattern, Present.brokenPartFlags(boss))
 	local dirX, dirZ = Present.stageAim(visual, event.targetUserId, 0, 1)
 	local stage, reason = Present.stageRules.buildLegacyStageFromPattern(pattern, {
@@ -6506,13 +7353,14 @@ end
 function Present.retimeStage(
 	visual: FloorVisual,
 	boss: BossCombatFSM.BossState,
-	pattern: BossCombatFSM.BossPatternConfig
+	pattern: BossCombatFSM.BossPatternConfig,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState?
 )
 	local stage = visual.activeStage
 	if stage == nil or boss.phaseElapsed >= pattern.hitStartSec then
 		return
 	end
-	local speedMult = Present.bossSpeedMult(boss)
+	local speedMult = Present.bossSpeedMult(boss, runtime)
 	local now = Workspace:GetServerTimeNow()
 	local hitStart = now + (pattern.hitStartSec - boss.phaseElapsed) / speedMult
 	if math.abs(hitStart - stage.hitStartServerTime) <= C.TELEGRAPH_RETIME_TOLERANCE_SEC then
@@ -6543,11 +7391,9 @@ function Present.startPlan(
 	end
 	local boss = runtime.boss
 	local monster = data.monstersById[resolveRuntimeBossMonsterId(data, floorCfg, runtime.isTutorial)]
-	local baseDamage = if monster ~= nil then monster.baseDamage else 0
-	if boss.isEnraged then
-		baseDamage *= boss.enrageDamageMult
-	end
-	local speedMult = Present.bossSpeedMult(boss)
+	local combatMods = Present.resolveBossCombatModifiers(boss, runtime)
+	local baseDamage = (if monster ~= nil then monster.baseDamage else 0) * combatMods.damageMult
+	local speedMult = Present.bossSpeedMult(boss, runtime)
 	local patternTargetId = event.patternTargetUserId or event.targetUserId or runtime.bossTargetUserId
 	local dirX, dirZ = Present.stageAim(visual, patternTargetId, 0, 1)
 	local tutorialFirstCast = runtime.isTutorial == true
@@ -8000,7 +8846,7 @@ function Present.stepStage(visual: FloorVisual)
 	local effective = BossCombatFSM.resolvePatternEffectiveStats(pattern, Present.brokenPartFlags(boss))
 	Present.reshapeStage(visual, effective.hitboxRange)
 	Present.updateStageAim(visual, false)
-	Present.retimeStage(visual, boss, pattern)
+	Present.retimeStage(visual, boss, pattern, runtime)
 	for userId, ownerId in current.memberOwner do
 		if ownerId == visual.ownerUserId and visual.stageViewers[userId] ~= true then
 			Present.sendStage(visual, "SnapshotSync", visual.activeStage, userId)
@@ -8130,6 +8976,338 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 		Present.damageStage(visual, event, now)
 	elseif event.kind == "BossHitEnd" then
 		Present.closeStage(visual, "End")
+	elseif event.kind == "ComedyMirrorSpawned" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G02" then
+			local mirror = runtime.activeComedy :: any
+			Present.spawnEgoMirror(visual, mirror)
+			Present.sendPacket(visual, {
+				kind = "G02MirrorSpawn",
+				resetSeq = runtime.bossResetSeq,
+				castId = runtime.bossCastSeq,
+				stageId = 0,
+				seq = mirror.instanceId,
+				originX = mirror.mirrorX,
+				originZ = mirror.mirrorZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				mirrorScale = mirror.mirrorScale,
+				showTailHint = mirror.showTailHint,
+			}, nil)
+		end
+	elseif event.kind == "ComedyMirrorFlexStarted" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G02" then
+			local mirror = runtime.activeComedy :: any
+			Present.sendPacket(visual, {
+				kind = "G02MirrorFlexStart",
+				resetSeq = runtime.bossResetSeq,
+				castId = runtime.bossCastSeq,
+				stageId = 0,
+				seq = mirror.instanceId,
+				originX = mirror.mirrorX,
+				originZ = mirror.mirrorZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				showTailHint = mirror.showTailHint,
+			}, nil)
+		end
+	elseif event.kind == "ComedyMirrorFlexBeat" then
+		Present.sendPacket(visual, {
+			kind = "G02MirrorFlexBeat",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.mirrorX or visual.bossX,
+			originZ = event.mirrorZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			beatCount = event.flexBeatCount or 1,
+		}, nil)
+	elseif event.kind == "ComedyMirrorShatterDown" then
+		Present.clearEgoMirror(visual)
+	elseif event.kind == "ComedyMirrorEnded" then
+		Present.clearEgoMirror(visual)
+		Present.sendPacket(visual, {
+			kind = "G02MirrorEnd",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.mirrorX or visual.bossX,
+			originZ = event.mirrorZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			reason = event.comedyReason or "Ended",
+		}, nil)
+	elseif event.kind == "ComedySquatSpawned" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G03" then
+			local squat = runtime.activeComedy :: any
+			Present.spawnG03Barbell(visual, squat)
+			Present.sendPacket(visual, {
+				kind = "G03SquatSpawn",
+				resetSeq = runtime.bossResetSeq,
+				castId = runtime.bossCastSeq,
+				stageId = 0,
+				seq = squat.instanceId,
+				originX = squat.barbellX,
+				originZ = squat.barbellZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				barbellScale = squat.barbellScale,
+				totalReps = squat.totalReps,
+				platePairs = squat.platePairs,
+			}, nil)
+		end
+	elseif event.kind == "ComedySquatLiftStarted" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G03" then
+			local squat = runtime.activeComedy :: any
+			Present.mountG03BarbellToBoss(visual, squat)
+			Present.sendPacket(visual, {
+				kind = "G03SquatLift",
+				resetSeq = runtime.bossResetSeq,
+				castId = runtime.bossCastSeq,
+				stageId = 0,
+				seq = squat.instanceId,
+				originX = visual.bossX,
+				originZ = visual.bossZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				barbellScale = squat.barbellScale,
+				totalReps = squat.totalReps,
+			}, nil)
+		end
+	elseif event.kind == "ComedySquatRepStarted" then
+		local platePairs = event.platePairs or 1
+		if visual.g03BarbellModel ~= nil then
+			Present.setG03PlatePairs(visual.g03BarbellModel, platePairs)
+		end
+		visual.g03BarbellPlatePairs = platePairs
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil then
+			Present.spawnG03RepTelegraph(visual, runtime, event)
+		end
+		Present.sendPacket(visual, {
+			kind = "G03SquatRep",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			repIndex = event.repIndex or 1,
+			totalReps = event.totalReps or 5,
+			platePairs = platePairs,
+			barbellScale = event.barbellScale or 1.0,
+		}, nil)
+	elseif event.kind == "ComedySquatShockwave" or event.kind == "ComedySquatFinisherSlam" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil then
+			Present.spawnG03Shockwave(visual, runtime, event, now)
+		end
+		Present.sendPacket(visual, {
+			kind = "G03SquatShockwave",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			repIndex = event.repIndex or 1,
+			totalReps = event.totalReps or 5,
+			platePairs = event.platePairs or 1,
+			waveTier = event.waveTier or "Slow",
+			isFinisher = event.isFinisher == true,
+		}, nil)
+	elseif event.kind == "ComedySquatExhausted" then
+		Present.dropG03BarbellToFloor(visual, event.platePairs or 5, event.barbellScale or 1.0)
+		Present.sendPacket(visual, {
+			kind = "G03SquatExhausted",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			platePairs = event.platePairs or 5,
+			exhaustedSec = event.exhaustedSec or 2.5,
+		}, nil)
+	elseif event.kind == "ComedySquatToppleDown" then
+		Present.clearG03Barbell(visual, true)
+	elseif event.kind == "ComedySquatEnded" then
+		Present.clearG03Barbell(visual, true)
+		Present.sendPacket(visual, {
+			kind = "G03SquatEnd",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			reason = event.comedyReason or "Ended",
+			platePairs = event.platePairs or visual.g03BarbellPlatePairs or 1,
+		}, nil)
+	elseif event.kind == "ComedyProteinSpawned" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G01" then
+			local protein = runtime.activeComedy :: any
+			local data = dungeonData
+			local floorCfg = if data ~= nil then data.floorsByNumber[runtime.floor] else nil
+			local bossMonsterId = if data ~= nil and floorCfg ~= nil
+				then resolveRuntimeBossMonsterId(data, floorCfg, runtime.isTutorial)
+				else nil
+			Present.spawnG01Shaker(visual, protein, bossMonsterId)
+			Present.sendPacket(visual, {
+				kind = "G01ProteinSpawn",
+				resetSeq = runtime.bossResetSeq,
+				castId = runtime.bossCastSeq,
+				stageId = 0,
+				seq = protein.instanceId,
+				originX = protein.shakerX,
+				originZ = protein.shakerZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				shakerScale = protein.shakerScale,
+				interruptThreshold = protein.interruptThreshold,
+			}, nil)
+		end
+	elseif event.kind == "ComedyProteinRunStarted" then
+		Present.sendPacket(visual, {
+			kind = "G01ProteinRun",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			targetX = event.shakerX or visual.bossX,
+			targetZ = event.shakerZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+		}, nil)
+	elseif event.kind == "ComedyProteinDrinkStarted" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G01" then
+			local protein = runtime.activeComedy :: any
+			local data = dungeonData
+			local floorCfg = if data ~= nil then data.floorsByNumber[runtime.floor] else nil
+			local bossMonsterId = if data ~= nil and floorCfg ~= nil
+				then resolveRuntimeBossMonsterId(data, floorCfg, runtime.isTutorial)
+				else nil
+			Present.mountG01ShakerToBoss(visual, protein, bossMonsterId)
+			Present.sendPacket(visual, {
+				kind = "G01ProteinDrink",
+				resetSeq = runtime.bossResetSeq,
+				castId = runtime.bossCastSeq,
+				stageId = 0,
+				seq = protein.instanceId,
+				originX = visual.bossX,
+				originZ = visual.bossZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				shakerScale = protein.shakerScale,
+				liquidStage = protein.liquidStage,
+				drinkDurationSec = event.drinkDurationSec or 5.0,
+				interruptThreshold = protein.interruptThreshold,
+			}, nil)
+		end
+	elseif event.kind == "ComedyProteinGulpBeat" then
+		Present.sendPacket(visual, {
+			kind = "G01ProteinGulp",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			liquidStage = event.liquidStage or visual.g01ShakerLiquidStage or 4,
+		}, nil)
+	elseif event.kind == "ComedyProteinLiquidDrained" then
+		local stage = event.liquidStage or 0
+		if visual.g01ShakerModel ~= nil then
+			Present.setG01LiquidStage(visual.g01ShakerModel, stage)
+		end
+		visual.g01ShakerLiquidStage = stage
+	elseif event.kind == "ComedyProteinDrinkCompleted" then
+		if visual.g01ShakerModel ~= nil then
+			Present.setG01LiquidStage(visual.g01ShakerModel, 0)
+		end
+		visual.g01ShakerLiquidStage = 0
+	elseif event.kind == "ComedyProteinBottleTossed" then
+		local scale = event.shakerScale or visual.g01ShakerScale or 1.0
+		Present.clearG01Shaker(visual)
+		Present.sendPacket(visual, {
+			kind = "G01ProteinBottleToss",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			shakerScale = scale,
+		}, nil)
+	elseif event.kind == "ComedyProteinInterruptDown" then
+		Present.clearG01Shaker(visual)
+	elseif event.kind == "ComedyProteinRageStarted" then
+		Present.clearG01Shaker(visual)
+		Present.sendPacket(visual, {
+			kind = "G01ProteinRage",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			rageDurationSec = event.rageDurationSec or 8.0,
+			rageDamageMult = event.rageDamageMult or 1.4,
+			rageSpeedMult = event.rageSpeedMult or 1.3,
+		}, nil)
+	elseif event.kind == "ComedyProteinExhaustedStarted" then
+		Present.sendPacket(visual, {
+			kind = "G01ProteinExhausted",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			exhaustedSec = event.exhaustedSec or 2.0,
+		}, nil)
+	elseif event.kind == "ComedyProteinBuffEnded" then
+		Present.sendPacket(visual, {
+			kind = "G01ProteinBuffEnd",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+		}, nil)
+	elseif event.kind == "ComedyProteinEnded" then
+		Present.clearG01Shaker(visual)
+		Present.sendPacket(visual, {
+			kind = "G01ProteinEnd",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			reason = event.comedyReason or "Ended",
+			liquidStage = event.liquidStage or visual.g01ShakerLiquidStage or 0,
+		}, nil)
 	elseif event.kind == "BossRespawned" or event.kind == "BossReset" then
 		visual.bossX = visual.layout.bossSpawn.x
 		visual.bossZ = visual.layout.bossSpawn.z
@@ -8262,11 +9440,12 @@ local function playBossClip(
 	speed: number?,
 	allowIdleFallback: boolean?,
 	fadeTimeSec: number?,
-	restart: boolean?
+	restart: boolean?,
+	forceLooped: boolean?
 ): (boolean, string, string)
 	local function play(name: string): boolean
 		local ok = AnimationDriver.playClip(model, name, {
-			looped = name == model:GetAttribute("PreCombatClip") or isLoopedBossClip(name),
+			looped = forceLooped == true or name == model:GetAttribute("PreCombatClip") or isLoopedBossClip(name),
 			priority = Enum.AnimationPriority.Action,
 			fadeTime = fadeTimeSec,
 			speed = speed,
@@ -9070,9 +10249,11 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		visual.turnLockedUntil = nil
 	end
 
-	-- Turn toward the target unless the pattern locked facing, recovery inertia holds, or the boss is incapacitated.
+	local activeComedy = runtime.activeComedy
+	-- Turn toward the target unless the pattern locked facing, recovery inertia holds, comedy owns facing, or the boss is incapacitated.
 	if
-		not boss.facingLocked
+		activeComedy == nil
+		and not boss.facingLocked
 		and not turnLocked
 		and C.PHASES_THAT_CANNOT_TURN[boss.phase] ~= true
 		and runtime.session.bossEncounterActive
@@ -9100,8 +10281,161 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	-- Pivot toward the target before stepping forward so bosses never slide backwards while turning.
 	local approachMoved = false
 	local approachSpeedRatio = 1
+	local comedyMoved = false
+	local comedyForceLooped = false
+	if activeComedy ~= nil and boss.phase == "Idle" and runtime.session.bossEncounterActive and dt > 0 then
+		if activeComedy.patternId == "G02" then
+			local mirror = activeComedy :: any
+			if mirror.subPhase == "Spotted" then
+				local dx = mirror.mirrorX - visual.bossX
+				local dz = mirror.mirrorZ - visual.bossZ
+				if dx * dx + dz * dz > 1e-4 then
+					local desiredYaw = math.atan2(-dx, -dz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.2, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+				end
+			elseif mirror.subPhase == "RunningToMirror" then
+				local dx = mirror.standX - visual.bossX
+				local dz = mirror.standZ - visual.bossZ
+				local distToStand = math.sqrt(dx * dx + dz * dz)
+				if distToStand > 0.5 then
+					local nx = dx / distToStand
+					local nz = dz / distToStand
+					local desiredYaw = math.atan2(-nx, -nz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.5, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+					local approachCfg = Present.habitRules.getApproachConfig(bossMonsterId or 113)
+					local runSpeed = math.max(28, approachCfg.approachSpeed * 1.15)
+					local step = math.min(runSpeed * dt, distToStand)
+					if step > 1e-4 then
+						local layout = visual.layout
+						visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+							visual.bossX,
+							visual.bossZ,
+							nx,
+							nz,
+							step,
+							layout.bossArenaCenter.x,
+							layout.bossArenaCenter.z,
+							layout.bossArenaRadius
+						)
+						comedyMoved = true
+					end
+				end
+			elseif mirror.subPhase == "Flexing" or mirror.subPhase == "ShockFreeze" then
+				local desiredYaw = math.atan2(-mirror.bossFaceX, -mirror.bossFaceZ)
+				local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 3.0, 0, 1)
+				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+			end
+		elseif activeComedy.patternId == "G03" then
+			local squat = activeComedy :: any
+			if squat.subPhase == "BarbellDrop" then
+				local dx = squat.barbellX - visual.bossX
+				local dz = squat.barbellZ - visual.bossZ
+				if dx * dx + dz * dz > 1e-4 then
+					local desiredYaw = math.atan2(-dx, -dz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.2, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+				end
+			elseif squat.subPhase == "RunningToBarbell" then
+				local dx = squat.standX - visual.bossX
+				local dz = squat.standZ - visual.bossZ
+				local distToStand = math.sqrt(dx * dx + dz * dz)
+				if distToStand > 0.5 then
+					local nx = dx / distToStand
+					local nz = dz / distToStand
+					local desiredYaw = math.atan2(-nx, -nz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.5, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+					local approachCfg = Present.habitRules.getApproachConfig(bossMonsterId or 113)
+					local runSpeed = math.max(28, approachCfg.approachSpeed * 1.15)
+					local step = math.min(runSpeed * dt, distToStand)
+					if step > 1e-4 then
+						local layout = visual.layout
+						visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+							visual.bossX,
+							visual.bossZ,
+							nx,
+							nz,
+							step,
+							layout.bossArenaCenter.x,
+							layout.bossArenaCenter.z,
+							layout.bossArenaRadius
+						)
+						comedyMoved = true
+					end
+				end
+			elseif squat.subPhase == "Squatting" or squat.subPhase == "ToppleFall" or squat.subPhase == "Exhausted" then
+				local desiredYaw = math.atan2(-squat.bossFaceX, -squat.bossFaceZ)
+				local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 3.0, 0, 1)
+				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+			end
+		elseif activeComedy.patternId == "G01" then
+			local protein = activeComedy :: any
+			if protein.subPhase == "Spotted" then
+				local dx = protein.shakerX - visual.bossX
+				local dz = protein.shakerZ - visual.bossZ
+				if dx * dx + dz * dz > 1e-4 then
+					local desiredYaw = math.atan2(-dx, -dz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.4, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+				end
+				-- Subtle double bounce on the dropped shaker during the ~1s discovery telegraph.
+				if visual.g01ShakerModel ~= nil and visual.g01ShakerHeld ~= true then
+					local scale = visual.g01ShakerScale or protein.shakerScale or 1.0
+					local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+					local restY = Present.comedyRules.computeShakerRestY(floorY, scale)
+					local t = protein.subPhaseElapsed or 0
+					local bounceY = 0
+					if t >= 0 and t < 0.42 then
+						bounceY = math.sin((t / 0.42) * math.pi) * (2.6 * scale)
+					elseif t >= 0.46 and t < 0.86 then
+						bounceY = math.sin(((t - 0.46) / 0.40) * math.pi) * (1.7 * scale)
+					end
+					visual.g01ShakerModel:PivotTo(CFrame.new(protein.shakerX, restY + bounceY, protein.shakerZ))
+				end
+			elseif protein.subPhase == "RunningToShaker" then
+				local dx = protein.standX - visual.bossX
+				local dz = protein.standZ - visual.bossZ
+				local distToStand = math.sqrt(dx * dx + dz * dz)
+				if distToStand > 0.5 then
+					local nx = dx / distToStand
+					local nz = dz / distToStand
+					local desiredYaw = math.atan2(-nx, -nz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.6, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+					local approachCfg = Present.habitRules.getApproachConfig(bossMonsterId or 113)
+					local runSpeed = math.max(30, approachCfg.approachSpeed * 1.25)
+					local step = math.min(runSpeed * dt, distToStand)
+					if step > 1e-4 then
+						local layout = visual.layout
+						visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+							visual.bossX,
+							visual.bossZ,
+							nx,
+							nz,
+							step,
+							layout.bossArenaCenter.x,
+							layout.bossArenaCenter.z,
+							layout.bossArenaRadius
+						)
+						comedyMoved = true
+					end
+				end
+			elseif
+				protein.subPhase == "Drinking"
+				or protein.subPhase == "SpitTake"
+				or protein.subPhase == "TossAndFlex"
+			then
+				local desiredYaw = math.atan2(-protein.bossFaceX, -protein.bossFaceZ)
+				local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 3.0, 0, 1)
+				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+			end
+		end
+	end
 	if
-		boss.phase == "Approach"
+		activeComedy == nil
+		and boss.phase == "Approach"
 		and runtime.session.bossEncounterActive
 		and runtime.bossMainTargetUserId ~= nil
 		and dt > 0
@@ -9341,8 +10675,93 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		-- Faster panting cadence so groggy breathing heaves clearly from top-down camera.
 		clipSpeed = 1.35
 	end
+	if activeComedy ~= nil and boss.phase == "Idle" then
+		if activeComedy.patternId == "G02" then
+			if activeComedy.subPhase == "RunningToMirror" and comedyMoved then
+				gymClip = "Boss_Common_Chase_Loop"
+				gymFallbacks = { "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+				clipSpeed = BossPoseRules.resolveBossApproachSpeed(bossMonsterId, boss.isEnraged) * 1.15
+				comedyForceLooped = true
+			elseif activeComedy.subPhase == "Flexing" then
+				gymClip = Present.comedyRules.FLEX_CLIP_NAME
+				gymFallbacks = { "Boss_Common_SkillCast", "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.0
+				comedyForceLooped = true
+			elseif activeComedy.subPhase == "ShockFreeze" then
+				gymClip = Present.comedyRules.FLEX_CLIP_NAME
+				gymFallbacks = { "Boss_Common_SkillCast", "Boss_AshWyvern_Idle" }
+				clipSpeed = 0.0
+				comedyForceLooped = true
+			end
+		elseif activeComedy.patternId == "G03" then
+			if activeComedy.subPhase == "RunningToBarbell" and comedyMoved then
+				gymClip = "Boss_Common_Chase_Loop"
+				gymFallbacks = { "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+				clipSpeed = BossPoseRules.resolveBossApproachSpeed(bossMonsterId, boss.isEnraged) * 1.15
+				comedyForceLooped = true
+			elseif activeComedy.subPhase == "Squatting" then
+				gymClip = Present.comedyRules.SQUAT_CLIP_NAME
+				gymFallbacks = { "Boss_Common_SkillCast", "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.0
+				comedyForceLooped = true
+			elseif activeComedy.subPhase == "ToppleFall" then
+				gymClip = Present.comedyRules.FALLBACK_CLIP_NAME
+				gymFallbacks = { "Boss_Common_Knockdown_Enter", "Boss_AshWyvern_Knockdown_Loop" }
+				clipSpeed = 1.0
+				comedyForceLooped = false
+			elseif activeComedy.subPhase == "Exhausted" then
+				gymClip = "Boss_Common_Exhausted_Tired"
+				gymFallbacks = { "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.35
+				comedyForceLooped = true
+			end
+		elseif activeComedy.patternId == "G01" then
+			local protein = activeComedy :: any
+			if protein.subPhase == "RunningToShaker" and comedyMoved then
+				gymClip = "Boss_Common_Chase_Loop"
+				gymFallbacks = { "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+				clipSpeed = BossPoseRules.resolveBossApproachSpeed(bossMonsterId, boss.isEnraged) * 1.25
+				comedyForceLooped = true
+			elseif protein.subPhase == "Drinking" then
+				gymClip = Present.comedyRules.PROTEIN_DRINK_CLIP_NAME
+				gymFallbacks = { "Boss_Gym_Idle_DumbbellCurl", "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.0
+				comedyForceLooped = true
+			elseif protein.subPhase == "SpitTake" then
+				gymClip = "Boss_Common_HitFlinch"
+				gymFallbacks = { "Boss_Common_PartBreak", "Boss_AshWyvern_Idle" }
+				clipSpeed = 0.85
+				comedyForceLooped = false
+			elseif protein.subPhase == "TossAndFlex" then
+				if protein.tossReleased == true then
+					gymClip = Present.comedyRules.FLEX_CLIP_NAME
+					gymFallbacks = { "Boss_Common_SkillCast", "Boss_AshWyvern_Idle" }
+					clipSpeed = 1.25
+					comedyForceLooped = true
+				else
+					gymClip = Present.comedyRules.PROTEIN_THROW_CLIP_NAME
+					gymFallbacks = { "Boss_Common_SkillCast", "Boss_AshWyvern_Idle" }
+					clipSpeed = 1.0
+					comedyForceLooped = false
+				end
+			end
+		end
+	elseif
+		activeComedy == nil
+		and boss.phase == "Idle"
+		and runtime.proteinBuff ~= nil
+		and runtime.proteinBuff.phase == "Exhausted"
+	then
+		gymClip = "Boss_Common_Exhausted_Tired"
+		gymFallbacks = { "Boss_AshWyvern_Idle" }
+		clipSpeed = 1.25
+		comedyForceLooped = true
+	end
+	local proteinCombatMods = Present.resolveBossCombatModifiers(boss, runtime)
 	model:SetAttribute("BossPhase", boss.phase)
 	model:SetAttribute("IsEnraged", boss.isEnraged == true)
+	model:SetAttribute("ProteinRage", proteinCombatMods.isRageActive)
+	model:SetAttribute("ProteinExhausted", proteinCombatMods.isExhausted)
 	model:SetAttribute("BossAnimClip", gymClip)
 	model:SetAttribute("BossStatusTint", pose.statusTint)
 	applyBossTint(visual, pose.statusTint)
@@ -9379,8 +10798,12 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		visual.lastClipName = gymClip
 	end
 	if not useWalkFallback and boss.activePattern ~= nil and isAttackPhase then
-		local enrageMult = if boss.isEnraged and boss.activePattern.preserveTimingFloors ~= true
-			then math.max(1, boss.enrageSpeedMult)
+		local enrageMult = if proteinCombatMods.isRageActive
+			then math.max(1, proteinCombatMods.speedMult)
+			elseif boss.isEnraged and boss.activePattern.preserveTimingFloors ~= true then math.max(
+				1,
+				boss.enrageSpeedMult
+			)
 			else 1
 		local oneShotKey = gymClip .. ":" .. tostring(stageKey)
 		local finishedOneShot = not shouldRestart
@@ -9467,7 +10890,12 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	local animated: boolean
 	local resolvedClip: string
 	local fallbackReason: string
-	if boss.phase == "Idle" and AnimationDriver.isPlayingNonLooped(model) then
+	if
+		boss.phase == "Idle"
+		and activeComedy == nil
+		and AnimationDriver.isPlayingNonLooped(model)
+		and AnimationDriver.getActiveClip(model) ~= Present.comedyRules.FALLBACK_CLIP_NAME
+	then
 		-- Let finishing non-looped attack clips complete their final follow-through frames before blending to Idle.
 		animated = true
 		resolvedClip = AnimationDriver.getActiveClip(model) or gymClip
@@ -9489,7 +10917,8 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			clipSpeed,
 			allowIdleFallback,
 			clipFadeTime,
-			shouldRestart
+			shouldRestart,
+			comedyForceLooped
 		)
 	end
 	model:SetAttribute("BossRequestedClip", gymClip)
@@ -10106,10 +11535,62 @@ local function stepFloor(ownerUserId: number, dt: number)
 			})
 		end
 	end
+	local comedyContext: DungeonRuntimeDomain.ComedyStepContext? = nil
+	if visual ~= nil and runtime.isTutorial ~= true then
+		local layout = visual.layout
+		local floorCfgForComedy = data.floorsByNumber[runtime.floor]
+		local doorways: { { x: number, z: number, widthStuds: number? } } = {}
+		for _, door in layout.bossDoorways do
+			table.insert(doorways, {
+				x = door.center.x,
+				z = door.center.z,
+				widthStuds = door.widthStuds,
+			})
+		end
+		local forbidden: { { x: number, z: number, radius: number } } = {}
+		for _, brazier in visual.braziers do
+			if type(brazier) == "table" and type(brazier.x) == "number" and type(brazier.z) == "number" then
+				table.insert(forbidden, {
+					x = brazier.x,
+					z = brazier.z,
+					radius = Present.gimmickRules.P022_WARMTH_RADIUS,
+				})
+			end
+		end
+		for _, pillar in visual.arenaPillars do
+			if type(pillar) == "table" and type(pillar.x) == "number" and type(pillar.z) == "number" then
+				table.insert(forbidden, {
+					x = pillar.x,
+					z = pillar.z,
+					radius = pillar.radius or Present.gimmickRules.P058_PILLAR_RADIUS,
+				})
+			end
+		end
+		for _, hazard in visual.hazardWorld.hazards do
+			if hazard.isSafeArea ~= true and hazard.geometry.shape ~= "ExpandingJumpRing" then
+				local hazardRadius = hazard.geometry.radius or hazard.geometry.outerRadius or 12
+				table.insert(forbidden, {
+					x = hazard.originX,
+					z = hazard.originZ,
+					radius = math.min(24, hazardRadius),
+				})
+			end
+		end
+		comedyContext = {
+			bossX = visual.bossX,
+			bossZ = visual.bossZ,
+			arenaCenterX = layout.bossArenaCenter.x,
+			arenaCenterZ = layout.bossArenaCenter.z,
+			arenaRadius = layout.bossArenaRadius,
+			bossScale = if floorCfgForComedy ~= nil then floorCfgForComedy.bossScale else nil,
+			doorways = doorways,
+			forbiddenCircles = forbidden,
+		}
+	end
 	local now = os.clock()
 	local nextWorld, events = DungeonRuntimeDomain.stepFloor(current, data, ownerUserId, now, dt, candidates, function()
 		return rng:NextNumber()
-	end)
+	end, comedyContext)
 	world = nextWorld
 	for _, event in events do
 		if event.kind == "ClearReturnExpired" then
@@ -11125,6 +12606,90 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 					cmd.weaponType,
 					cmd.moveSlot
 				)
+			end
+		end
+		if outcome.comedySquatToppled == true and clearedFloor ~= nil then
+			local toppleScale = if clearedFloor.activeComedy ~= nil
+					and clearedFloor.activeComedy.patternId == "G03"
+				then (clearedFloor.activeComedy :: any).barbellScale
+				else 1.0
+			Present.clearG03Barbell(visual, true)
+			Present.sendPacket(visual, {
+				kind = "G03SquatTopple",
+				resetSeq = clearedFloor.bossResetSeq,
+				castId = clearedFloor.bossCastSeq,
+				stageId = 0,
+				seq = outcome.comedySquatInstanceId or 0,
+				originX = visual.bossX,
+				originZ = visual.bossZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				platePairs = outcome.comedySquatPlatePairs or 1,
+				barbellScale = toppleScale,
+			}, nil)
+		end
+		if outcome.comedyProteinInterrupted == true and clearedFloor ~= nil then
+			local shakerScale = visual.g01ShakerScale
+				or (
+					if clearedFloor.activeComedy ~= nil and clearedFloor.activeComedy.patternId == "G01"
+						then (clearedFloor.activeComedy :: any).shakerScale
+						else 1.0
+				)
+			Present.clearG01Shaker(visual)
+			Present.sendPacket(visual, {
+				kind = "G01ProteinSpitTake",
+				resetSeq = clearedFloor.bossResetSeq,
+				castId = clearedFloor.bossCastSeq,
+				stageId = 0,
+				seq = outcome.comedyProteinInstanceId or 0,
+				originX = visual.bossX,
+				originZ = visual.bossZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				shakerScale = shakerScale,
+				liquidStage = outcome.comedyProteinLiquidStage or 1,
+			}, nil)
+		end
+		if outcome.comedyCancelledReason ~= nil and clearedFloor ~= nil then
+			if outcome.comedyCancelledPattern == "G03" then
+				Present.clearG03Barbell(visual, true)
+				Present.sendPacket(visual, {
+					kind = "G03SquatEnd",
+					resetSeq = clearedFloor.bossResetSeq,
+					castId = clearedFloor.bossCastSeq,
+					stageId = 0,
+					seq = outcome.comedyCancelledInstanceId or 0,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					floorY = readTelegraphSurfaceY(visual.layout.originY),
+					reason = outcome.comedyCancelledReason,
+					platePairs = outcome.comedyCancelledPlatePairs or 1,
+				}, nil)
+			elseif outcome.comedyCancelledPattern == "G01" then
+				Present.clearG01Shaker(visual)
+				Present.sendPacket(visual, {
+					kind = "G01ProteinEnd",
+					resetSeq = clearedFloor.bossResetSeq,
+					castId = clearedFloor.bossCastSeq,
+					stageId = 0,
+					seq = outcome.comedyCancelledInstanceId or 0,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					floorY = readTelegraphSurfaceY(visual.layout.originY),
+					reason = outcome.comedyCancelledReason,
+					liquidStage = outcome.comedyCancelledLiquidStage or 0,
+				}, nil)
+			else
+				Present.clearEgoMirror(visual)
+				Present.sendPacket(visual, {
+					kind = "G02MirrorEnd",
+					resetSeq = clearedFloor.bossResetSeq,
+					castId = clearedFloor.bossCastSeq,
+					stageId = 0,
+					seq = outcome.comedyCancelledInstanceId or 0,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					floorY = readTelegraphSurfaceY(visual.layout.originY),
+					reason = outcome.comedyCancelledReason,
+				}, nil)
 			end
 		end
 		if outcome.bossKilled == true then

@@ -17,6 +17,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local CompanionGradeVisualRules = require(ReplicatedStorage.Shared.Rules.CompanionGradeVisualRules)
 local OfflineGoldPileRules = require(ReplicatedStorage.Shared.Rules.OfflineGoldPileRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
 local PenWorkoutRules = require(ReplicatedStorage.Shared.Rules.PenWorkoutRules)
@@ -161,11 +162,11 @@ for _ = 1, POPUP_COUNT do
 	label.TextColor3 = gold
 	ResponsiveCanvas.fitText(label, 32, 14)
 	label.Parent = gui
-	UITheme.applyGradientText(label, "Gold", 2.5)
+	UITheme.applyGradientText(label, "Gold", 3.0)
 	local strokeChild = label:FindFirstChild("ThemeStroke")
 	local stroke = if strokeChild ~= nil and strokeChild:IsA("UIStroke")
 		then strokeChild
-		else UITheme.applyStroke(label, dark, UIThemeTokens.STROKES.text, 0)
+		else UITheme.applyStroke(label, dark, 3.0, 0)
 
 	anchor.Parent = fx
 	table.insert(
@@ -1363,17 +1364,18 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 	readUid()
 	refreshCompanionVisual(plot, child, companion)
 	hideCompanionOverhead(child)
-	table.insert(
-		companion.overheadConnections,
-		child:GetAttributeChangedSignal("GradeId"):Connect(function()
-			if plot.companions[child] == companion and companion.isBoss and companion.visual ~= nil then
-				require(ReplicatedStorage.Core.BossVisual).applyPenGear(
-					companion.visual,
-					child:GetAttribute("GradeId") or 1
-				)
-			end
-		end)
-	)
+	-- Temporarily disabled: grade fitness accessories (wristbands/belts) kept in codebase for later polish.
+	-- table.insert(
+	-- 	companion.overheadConnections,
+	-- 	child:GetAttributeChangedSignal("GradeId"):Connect(function()
+	-- 		if plot.companions[child] == companion and companion.isBoss and companion.visual ~= nil then
+	-- 			require(ReplicatedStorage.Core.BossVisual).applyPenGear(
+	-- 				companion.visual,
+	-- 				child:GetAttribute("GradeId") or 1
+	-- 			)
+	-- 		end
+	-- 	end)
+	-- )
 	table.insert(
 		companion.overheadConnections,
 		child.ChildAdded:Connect(function(added)
@@ -2372,7 +2374,9 @@ local function emitGoldTick(plot: Plot, dynamic: Folder, age: number)
 			local amount = part:GetAttribute("GoldPerSec")
 			if type(amount) == "number" and amount > 0 then
 				local p = part.Position + GOLD_OFFSET
-				table.insert(earners, { uid = uid, x = p.X, y = p.Y, z = p.Z, goldPerSec = amount })
+				local gradeAttr = part:GetAttribute("GradeId")
+				local gradeId = if type(gradeAttr) == "number" then gradeAttr else nil
+				table.insert(earners, { uid = uid, x = p.X, y = p.Y, z = p.Z, goldPerSec = amount, gradeId = gradeId })
 			end
 		end
 	end
@@ -2383,6 +2387,12 @@ local function emitGoldTick(plot: Plot, dynamic: Folder, age: number)
 		local popup = popups[index]
 		popup.origin = Vector3.new(spec.x, spec.y, spec.z)
 		popup.amount = BigNumberRules.format(spec.amount)
+		if spec.aggregated or spec.gradeId == nil then
+			popup.stroke.Color = dark
+		else
+			local outline = CompanionGradeVisualRules.getGoldPopupOutlineColor(spec.gradeId)
+			popup.stroke.Color = Color3.fromRGB(outline.r, outline.g, outline.b)
+		end
 		refreshPopupText(popup)
 	end
 	animatePopups()

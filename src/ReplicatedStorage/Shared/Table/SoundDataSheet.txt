@@ -85,3 +85,15 @@ Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMa
 89,BossRoar_113,Combat,World3D,rbxassetid://9117969584,0.92,0.64,0.64,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 113
 90,BossRoar_114,Combat,World3D,rbxassetid://9125641003,0.92,0.52,0.52,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 114
 91,BossRoar_115,Combat,World3D,rbxassetid://9119144736,0.92,1.75,1.75,0,0.35,1,86,22,160,0.04,0.15,2.4,1,Per-boss roar placeholder for MonsterId 115
+92,BossMirrorAppear,Combat,World3D,rbxassetid://9119902088,0.85,1.35,1.45,0,0.2,2,86,18,160,0,0.1,1.8,1,G02 Ego Mirror sparkle spawn chime
+93,BossMirrorSparkle,Combat,World3D,rbxassetid://9119144736,0.55,1.45,1.55,0,0.15,2,78,16,150,0,0.08,0.9,1,G02 flex pose beat sparkle pop
+94,BossMirrorShatter,Combat,Global2D,rbxassetid://9114863539,0.95,1.15,1.25,0,0.15,2,92,0,0,0,0.12,2.2,1,G02 Ego Mirror shatter crash
+95,BossBarbellDrop,Combat,World3D,rbxassetid://9114863539,0.88,0.78,0.86,0,0.2,2,86,18,160,0,0.12,1.8,1,G03 overload barbell ground drop thud
+96,BossBarbellClank,Combat,World3D,rbxassetid://9119902088,0.72,0.92,1.04,0,0.15,2,80,16,150,0,0.08,1,1,G03 weight plate pair added clank
+97,BossSquatWave,Combat,World3D,rbxassetid://9114863539,0.82,0.9,1.02,0,0.15,3,85,18,170,0,0.12,1.6,1,G03 squat bottom shockwave release
+98,BossSquatTopple,Combat,Global2D,rbxassetid://9114863539,0.96,1.08,1.18,0,0.15,2,92,0,0,0,0.15,2.4,1,G03 boss topple and scattering plates crash
+100,BossProteinSpot,Combat,World3D,rbxassetid://9119902088,0.85,1.22,1.34,0,0.2,2,86,18,160,0,0.1,1.6,1,G01 pink protein shaker bounce and spot chime
+101,BossProteinGulp,Combat,World3D,rbxassetid://9119144736,0.68,0.78,0.94,0,0.15,2,80,16,150,0,0.08,0.9,1,G01 rhythmic protein gulp beat
+102,BossProteinSpit,Combat,Global2D,rbxassetid://9114863539,0.96,1.18,1.28,0,0.15,2,92,0,0,0,0.15,2.2,1,G01 chug interrupt spit-take and shaker launch
+103,BossProteinToss,Combat,World3D,rbxassetid://9119902088,0.76,1.05,1.18,0,0.15,2,82,16,150,0,0.1,1.2,1,G01 empty shaker bottle toss
+104,BossProteinRage,Combat,Global2D,rbxassetid://9114863539,0.92,0.74,0.84,0,0.2,2,90,0,0,0,0.18,2.4,1,G01 protein rage roar and surge

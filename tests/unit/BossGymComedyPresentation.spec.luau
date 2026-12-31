@@ -1,0 +1,560 @@
+--!strict
+
+local fs = require("@lune/fs")
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local LocalizationKeys = require("../../src/ReplicatedStorage/Core/LocalizationKeys")
+local SoundTableLoader = require("../../src/ReplicatedStorage/Shared/Config/SoundTableLoader")
+local BossGymComedyRules = require("../../src/ReplicatedStorage/Shared/Rules/BossGymComedyRules")
+local TelegraphVisualRules = require("../../src/ReplicatedStorage/Shared/Rules/TelegraphVisualRules")
+
+local LOCALIZATION_PATH = "src/localization/WildHunter.csv"
+local SOUND_PATH = "src/ReplicatedStorage/Shared/Table/SoundDataSheet.txt"
+
+local EXPECTED_STRINGS = {
+	{
+		key = "Boss.Callout.G02.Mirror",
+		localizationKey = "Boss_Callout_G02_Mirror",
+		source = "Boss is flexing! Smash the mirror or strike the Tail!",
+		ko = "거울 보며 근육 자랑 중! 거울을 깨거나 꼬리를 노려라!",
+	},
+	{
+		key = "Boss.Callout.G02.MirrorNoTail",
+		localizationKey = "Boss_Callout_G02_MirrorNoTail",
+		source = "Boss is flexing! Smash the mirror to topple it!",
+		ko = "거울 보며 근육 자랑 중! 거울을 깨서 넘어뜨려라!",
+	},
+	{
+		key = "Boss.Callout.G02.Shatter",
+		localizationKey = "Boss_Callout_G02_Shatter",
+		source = "Mirror shattered! Boss is devastated!",
+		ko = "거울이 깨졌다! 보스가 충격을 받아 쓰러졌다!",
+	},
+	{
+		key = "Boss.Gimmick.EgoMirror",
+		localizationKey = "Boss_Gimmick_EgoMirror",
+		source = "Ego Mirror",
+		ko = "자아도취 거울",
+	},
+	{
+		key = "Boss.Callout.G03.Squat",
+		localizationKey = "Boss_Callout_G03_Squat",
+		source = "Boss is overloading squats! Jump/dodge waves & strike its legs!",
+		ko = "보스가 무리한 스쿼트 시작! 충격파를 넘고 다리를 노려라!",
+	},
+	{
+		key = "Boss.Callout.G03.FinalRep",
+		localizationKey = "Boss_Callout_G03_FinalRep",
+		source = "Final Rep! Heavy shockwave incoming!",
+		ko = "마지막 1회! 거대한 마무리 충격파가 온다!",
+	},
+	{
+		key = "Boss.Callout.G03.Topple",
+		localizationKey = "Boss_Callout_G03_Topple",
+		source = "Overload topple! Plates scattered — strike now!",
+		ko = "스쿼트 저지 성공! 원판이 흩어지며 엉덩방아를 찧었다!",
+	},
+	{
+		key = "Boss.Callout.G03.Exhausted",
+		localizationKey = "Boss_Callout_G03_Exhausted",
+		source = "All reps done — boss is catching its breath!",
+		ko = "5회 완주! 보스가 잠깐 숨을 고르고 있다!",
+	},
+	{
+		key = "Boss.Gimmick.OverloadBarbell",
+		localizationKey = "Boss_Gimmick_OverloadBarbell",
+		source = "Overload Barbell",
+		ko = "과적 바벨",
+	},
+	{
+		key = "Boss.Callout.G01.Protein",
+		localizationKey = "Boss_Callout_G01_Protein",
+		source = "Boss spotted a protein shake! Chase and burst it down!",
+		ko = "보스가 단백질 셰이커를 발견했다! 따라가서 화력을 집중하라!",
+	},
+	{
+		key = "Boss.Callout.G01.Drink",
+		localizationKey = "Boss_Callout_G01_Drink",
+		source = "Boss is chugging protein! Deal heavy damage to interrupt!",
+		ko = "보스가 단백질 폭풍 섭취 중! 집중 공격으로 저지하라!",
+	},
+	{
+		key = "Boss.Callout.G01.Interrupt",
+		localizationKey = "Boss_Callout_G01_Interrupt",
+		source = "Spit-take! Boss dropped the shaker — strike now!",
+		ko = "섭취 저지 성공! 음료를 뿜으며 쓰러졌다 — 지금 공격하라!",
+	},
+	{
+		key = "Boss.Callout.G01.Rage",
+		localizationKey = "Boss_Callout_G01_Rage",
+		source = "Protein Rush! Boss power & speed surged — watch out!",
+		ko = "단백질 폭주! 보스의 공격력과 속도가 급상승했다!",
+	},
+	{
+		key = "Boss.Callout.G01.Exhausted",
+		localizationKey = "Boss_Callout_G01_Exhausted",
+		source = "Protein crash! Boss is catching its breath!",
+		ko = "폭주 반동! 보스가 잠깐 숨을 고르고 있다!",
+	},
+	{
+		key = "Boss.Gimmick.ProteinShaker",
+		localizationKey = "Boss_Gimmick_ProteinShaker",
+		source = "Protein Shaker",
+		ko = "단백질 셰이커",
+	},
+}
+
+local EXPECTED_SFX = {
+	{
+		id = 92,
+		key = "BossMirrorAppear",
+		spatial = "World3D",
+		assetId = "rbxassetid://9119902088",
+		volume = 0.85,
+		speedMin = 1.35,
+		speedMax = 1.45,
+		cooldown = 0.2,
+		priority = 86,
+		minDist = 18,
+		maxDist = 160,
+		fadeOut = 0.1,
+		maxDuration = 1.8,
+	},
+	{
+		id = 93,
+		key = "BossMirrorSparkle",
+		spatial = "World3D",
+		assetId = "rbxassetid://9119144736",
+		volume = 0.55,
+		speedMin = 1.45,
+		speedMax = 1.55,
+		cooldown = 0.15,
+		priority = 78,
+		minDist = 16,
+		maxDist = 150,
+		fadeOut = 0.08,
+		maxDuration = 0.9,
+	},
+	{
+		id = 94,
+		key = "BossMirrorShatter",
+		spatial = "Global2D",
+		assetId = "rbxassetid://9114863539",
+		volume = 0.95,
+		speedMin = 1.15,
+		speedMax = 1.25,
+		cooldown = 0.15,
+		priority = 92,
+		minDist = 0,
+		maxDist = 0,
+		fadeOut = 0.12,
+		maxDuration = 2.2,
+	},
+}
+
+local EXPECTED_G03_SFX = {
+	{
+		id = 95,
+		key = "BossBarbellDrop",
+		spatial = "World3D",
+		assetId = "rbxassetid://9114863539",
+		volume = 0.88,
+		speedMin = 0.78,
+		speedMax = 0.86,
+		cooldown = 0.2,
+		maxConcurrent = 2,
+		priority = 86,
+		minDist = 18,
+		maxDist = 160,
+		fadeOut = 0.12,
+		maxDuration = 1.8,
+	},
+	{
+		id = 96,
+		key = "BossBarbellClank",
+		spatial = "World3D",
+		assetId = "rbxassetid://9119902088",
+		volume = 0.72,
+		speedMin = 0.92,
+		speedMax = 1.04,
+		cooldown = 0.15,
+		maxConcurrent = 2,
+		priority = 80,
+		minDist = 16,
+		maxDist = 150,
+		fadeOut = 0.08,
+		maxDuration = 1.0,
+	},
+	{
+		id = 97,
+		key = "BossSquatWave",
+		spatial = "World3D",
+		assetId = "rbxassetid://9114863539",
+		volume = 0.82,
+		speedMin = 0.90,
+		speedMax = 1.02,
+		cooldown = 0.15,
+		maxConcurrent = 3,
+		priority = 85,
+		minDist = 18,
+		maxDist = 170,
+		fadeOut = 0.12,
+		maxDuration = 1.6,
+	},
+	{
+		id = 98,
+		key = "BossSquatTopple",
+		spatial = "Global2D",
+		assetId = "rbxassetid://9114863539",
+		volume = 0.96,
+		speedMin = 1.08,
+		speedMax = 1.18,
+		cooldown = 0.15,
+		maxConcurrent = 2,
+		priority = 92,
+		minDist = 0,
+		maxDist = 0,
+		fadeOut = 0.15,
+		maxDuration = 2.4,
+	},
+}
+
+local function findLocalizationRow(rows: { { [string]: string } }, key: string): { [string]: string }?
+	for _, row in rows do
+		if row.Key == key then
+			return row
+		end
+	end
+	return nil
+end
+
+return function(t: any)
+	local assert = t.assert
+
+	t.test("WildHunter.csv and LocalizationKeys expose all G02, G03, and G01 EN+KO strings", function()
+		local rows = CsvParser.parseRows(fs.readFile(LOCALIZATION_PATH) :: string)
+		for _, expected in EXPECTED_STRINGS do
+			local row = findLocalizationRow(rows, expected.key)
+			if row == nil then
+				error("missing localization key " .. expected.key)
+			end
+			assert.equal(row.Source, expected.source)
+			assert.equal(row.ko, expected.ko)
+			assert.equal((LocalizationKeys :: any)[expected.localizationKey], expected.key)
+		end
+	end)
+
+	t.test("SoundDataSheet contains G02 cues BossMirrorAppear/Sparkle/Shatter at Id 92..94", function()
+		local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+		for _, expected in EXPECTED_SFX do
+			local row = SoundTableLoader.resolve(catalog, expected.key)
+			if row == nil then
+				error("missing sound key " .. expected.key)
+			end
+			assert.equal(row.Id, expected.id)
+			assert.equal(row.SoundKey, expected.key)
+			assert.equal(row.Category, "Combat")
+			assert.equal(row.SpatialMode, expected.spatial)
+			assert.equal(row.AssetId, expected.assetId)
+			assert.near(row.Volume, expected.volume)
+			assert.near(row.PlaybackSpeedMin, expected.speedMin)
+			assert.near(row.PlaybackSpeedMax, expected.speedMax)
+			assert.equal(row.Looped, false)
+			assert.near(row.Cooldown, expected.cooldown)
+			assert.equal(row.MaxConcurrent, 2)
+			assert.equal(row.Priority, expected.priority)
+			assert.equal(row.RollOffMinDistance, expected.minDist)
+			assert.equal(row.RollOffMaxDistance, expected.maxDist)
+			assert.near(row.FadeIn, 0)
+			assert.near(row.FadeOut, expected.fadeOut)
+			assert.near(row.MaxDuration, expected.maxDuration)
+			assert.equal(row.Enabled, true)
+		end
+	end)
+
+	t.test("shouldPreemptCallout blocks low-priority G02 banners over climax, part-break, and timeout", function()
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG02Mirror"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG02MirrorNoTail"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG02Mirror", "BossG02Shatter"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG02Mirror", "BossPartBreak"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossEyeLock", "BossG02Mirror"))
+
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG02Mirror"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG02MirrorNoTail"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG02Mirror"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG02MirrorNoTail"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG02Mirror"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG02MirrorNoTail"))
+
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG02Shatter"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossKnockdown"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG02Mirror", "BossG02Mirror"))
+	end)
+
+	t.test("resolveMirrorVfxCounts returns full and reduced sparkle/shard budgets", function()
+		local full = BossGymComedyRules.resolveMirrorVfxCounts(false)
+		assert.equal(full.sparkleHearts, 6)
+		assert.equal(full.shatterShards, 12)
+
+		local defaulted = BossGymComedyRules.resolveMirrorVfxCounts(nil)
+		assert.equal(defaulted.sparkleHearts, 6)
+		assert.equal(defaulted.shatterShards, 12)
+
+		local reduced = BossGymComedyRules.resolveMirrorVfxCounts(true)
+		assert.equal(reduced.sparkleHearts, 3)
+		assert.equal(reduced.shatterShards, 6)
+	end)
+
+	t.test("SoundDataSheet contains G03 cues BossBarbellDrop/Clank and BossSquatWave/Topple at Id 95..98", function()
+		local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+		for _, expected in EXPECTED_G03_SFX do
+			local row = SoundTableLoader.resolve(catalog, expected.key)
+			if row == nil then
+				error("missing sound key " .. expected.key)
+			end
+			assert.equal(row.Id, expected.id)
+			assert.equal(row.SoundKey, expected.key)
+			assert.equal(row.Category, "Combat")
+			assert.equal(row.SpatialMode, expected.spatial)
+			assert.equal(row.AssetId, expected.assetId)
+			assert.near(row.Volume, expected.volume)
+			assert.near(row.PlaybackSpeedMin, expected.speedMin)
+			assert.near(row.PlaybackSpeedMax, expected.speedMax)
+			assert.equal(row.Looped, false)
+			assert.near(row.Cooldown, expected.cooldown)
+			assert.equal(row.MaxConcurrent, expected.maxConcurrent)
+			assert.equal(row.Priority, expected.priority)
+			assert.equal(row.RollOffMinDistance, expected.minDist)
+			assert.equal(row.RollOffMaxDistance, expected.maxDist)
+			assert.near(row.FadeIn, 0)
+			assert.near(row.FadeOut, expected.fadeOut)
+			assert.near(row.MaxDuration, expected.maxDuration)
+			assert.equal(row.Enabled, true)
+		end
+	end)
+
+	t.test("shouldPreemptCallout blocks low-priority G03 banners over climax, part-break, and timeout", function()
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG03Squat"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG03FinalRep"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG03Exhausted"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG03Squat", "BossG03Topple"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG03Squat", "BossPartBreak"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossEyeLock", "BossG03Squat"))
+
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG03Squat"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG03FinalRep"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG03Exhausted"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG03Squat"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG03FinalRep"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG03Exhausted"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG03Squat"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG03FinalRep"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG03Exhausted"))
+
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG03Topple"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG03Topple"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG03Topple"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG03Squat", "BossG03Squat"))
+	end)
+
+	t.test("resolveSquatVfxCounts returns full, reduced, and clamped sweat/plate budgets", function()
+		local full = BossGymComedyRules.resolveSquatVfxCounts(false, 3)
+		assert.equal(full.sweatDrops, 6)
+		assert.equal(full.scatterPlates, 6)
+
+		local defaulted = BossGymComedyRules.resolveSquatVfxCounts(nil, nil)
+		assert.equal(defaulted.sweatDrops, 6)
+		assert.equal(defaulted.scatterPlates, 2)
+
+		local reduced = BossGymComedyRules.resolveSquatVfxCounts(true, 3)
+		assert.equal(reduced.sweatDrops, 3)
+		assert.equal(reduced.scatterPlates, 3)
+
+		local reducedNil = BossGymComedyRules.resolveSquatVfxCounts(true, nil)
+		assert.equal(reducedNil.sweatDrops, 3)
+		assert.equal(reducedNil.scatterPlates, 1)
+
+		local minPairs = BossGymComedyRules.resolveSquatVfxCounts(false, 1)
+		assert.equal(minPairs.scatterPlates, 2)
+		local maxPairs = BossGymComedyRules.resolveSquatVfxCounts(false, 5)
+		assert.equal(maxPairs.scatterPlates, 10)
+		local overPairs = BossGymComedyRules.resolveSquatVfxCounts(false, 99)
+		assert.equal(overPairs.scatterPlates, 10)
+		local reducedOver = BossGymComedyRules.resolveSquatVfxCounts(true, 99)
+		assert.equal(reducedOver.scatterPlates, 5)
+		local reducedMin = BossGymComedyRules.resolveSquatVfxCounts(true, 0)
+		assert.equal(reducedMin.scatterPlates, 1)
+
+		local nanPairs = BossGymComedyRules.resolveSquatVfxCounts(false, 0 / 0)
+		assert.equal(nanPairs.sweatDrops, 6)
+		assert.equal(nanPairs.scatterPlates, 2)
+		local infPairs = BossGymComedyRules.resolveSquatVfxCounts(true, math.huge)
+		assert.equal(infPairs.sweatDrops, 3)
+		assert.equal(infPairs.scatterPlates, 1)
+	end)
+
+	t.test("G03 squat waves resolve to WaveWall3D telegraph visual mode", function()
+		assert.equal(
+			TelegraphVisualRules.resolveTelegraphVisualMode("G03_SquatWave", "ExpandingJumpRing"),
+			"WaveWall3D"
+		)
+		assert.equal(TelegraphVisualRules.resolveTelegraphVisualMode("G03_Finisher", "ExpandingJumpRing"), "WaveWall3D")
+	end)
+
+	t.test("SoundDataSheet contains G01 cues BossProteinSpot/Gulp/Spit/Toss/Rage at Id 100..104", function()
+		local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+		local expectedG01 = {
+			{
+				id = 100,
+				key = "BossProteinSpot",
+				spatial = "World3D",
+				assetId = "rbxassetid://9119902088",
+				volume = 0.85,
+				speedMin = 1.22,
+				speedMax = 1.34,
+				cooldown = 0.2,
+				maxConcurrent = 2,
+				priority = 86,
+				minDist = 18,
+				maxDist = 160,
+				fadeOut = 0.1,
+				maxDuration = 1.6,
+			},
+			{
+				id = 101,
+				key = "BossProteinGulp",
+				spatial = "World3D",
+				assetId = "rbxassetid://9119144736",
+				volume = 0.68,
+				speedMin = 0.78,
+				speedMax = 0.94,
+				cooldown = 0.15,
+				maxConcurrent = 2,
+				priority = 80,
+				minDist = 16,
+				maxDist = 150,
+				fadeOut = 0.08,
+				maxDuration = 0.9,
+			},
+			{
+				id = 102,
+				key = "BossProteinSpit",
+				spatial = "Global2D",
+				assetId = "rbxassetid://9114863539",
+				volume = 0.96,
+				speedMin = 1.18,
+				speedMax = 1.28,
+				cooldown = 0.15,
+				maxConcurrent = 2,
+				priority = 92,
+				minDist = 0,
+				maxDist = 0,
+				fadeOut = 0.15,
+				maxDuration = 2.2,
+			},
+			{
+				id = 103,
+				key = "BossProteinToss",
+				spatial = "World3D",
+				assetId = "rbxassetid://9119902088",
+				volume = 0.76,
+				speedMin = 1.05,
+				speedMax = 1.18,
+				cooldown = 0.15,
+				maxConcurrent = 2,
+				priority = 82,
+				minDist = 16,
+				maxDist = 150,
+				fadeOut = 0.1,
+				maxDuration = 1.2,
+			},
+			{
+				id = 104,
+				key = "BossProteinRage",
+				spatial = "Global2D",
+				assetId = "rbxassetid://9114863539",
+				volume = 0.92,
+				speedMin = 0.74,
+				speedMax = 0.84,
+				cooldown = 0.2,
+				maxConcurrent = 2,
+				priority = 90,
+				minDist = 0,
+				maxDist = 0,
+				fadeOut = 0.18,
+				maxDuration = 2.4,
+			},
+		}
+		for _, expected in expectedG01 do
+			local row = SoundTableLoader.resolve(catalog, expected.key)
+			if row == nil then
+				error("missing sound key " .. expected.key)
+			end
+			assert.equal(row.Id, expected.id)
+			assert.equal(row.SoundKey, expected.key)
+			assert.equal(row.Category, "Combat")
+			assert.equal(row.SpatialMode, expected.spatial)
+			assert.equal(row.AssetId, expected.assetId)
+			assert.near(row.Volume, expected.volume)
+			assert.near(row.PlaybackSpeedMin, expected.speedMin)
+			assert.near(row.PlaybackSpeedMax, expected.speedMax)
+			assert.equal(row.Looped, false)
+			assert.near(row.Cooldown, expected.cooldown)
+			assert.equal(row.MaxConcurrent, expected.maxConcurrent)
+			assert.equal(row.Priority, expected.priority)
+			assert.equal(row.RollOffMinDistance, expected.minDist)
+			assert.equal(row.RollOffMaxDistance, expected.maxDist)
+			assert.near(row.FadeIn, 0)
+			assert.near(row.FadeOut, expected.fadeOut)
+			assert.near(row.MaxDuration, expected.maxDuration)
+			assert.equal(row.Enabled, true)
+		end
+		local common = SoundTableLoader.resolve(catalog, "Common")
+		assert.truthy(common ~= nil)
+		assert.equal((common :: any).Id, 99)
+	end)
+
+	t.test("shouldPreemptCallout blocks low-priority G01 banners over climax, part-break, and timeout", function()
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG01Protein"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG01Drink"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG01Rage"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG01Exhausted"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG01Protein", "BossG01Interrupt"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG01Drink", "BossPartBreak"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossEyeLock", "BossG01Protein"))
+
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG01Protein"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG01Drink"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG01Rage"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG01Exhausted"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG01Protein"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG01Drink"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG01Rage"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG01Exhausted"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG01Protein"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG01Drink"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG01Rage"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG01Exhausted"))
+
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG01Interrupt"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG01Interrupt"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG01Interrupt"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG01Protein", "BossG01Protein"))
+	end)
+
+	t.test("resolveProteinVfxCounts returns full and reduced spit/gulp/dust budgets", function()
+		local full = BossGymComedyRules.resolveProteinVfxCounts(false)
+		assert.equal(full.spitDroplets, 10)
+		assert.equal(full.gulpSplashes, 4)
+		assert.equal(full.chaseDustPuffs, 5)
+
+		local defaulted = BossGymComedyRules.resolveProteinVfxCounts(nil)
+		assert.equal(defaulted.spitDroplets, 10)
+		assert.equal(defaulted.gulpSplashes, 4)
+		assert.equal(defaulted.chaseDustPuffs, 5)
+
+		local reduced = BossGymComedyRules.resolveProteinVfxCounts(true)
+		assert.equal(reduced.spitDroplets, 5)
+		assert.equal(reduced.gulpSplashes, 2)
+		assert.equal(reduced.chaseDustPuffs, 2)
+	end)
+end

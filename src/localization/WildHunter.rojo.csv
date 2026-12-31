@@ -883,3 +883,18 @@ Boss.Timeout.Detail,TIME UP! Boss had {pct}% HP left. Upgrade your gear or team 
 Boss.Banner.Burst.Groggy,GROGGY! BURST TIME!,,,그로기! 극딜 타임!
 Boss.Banner.Burst.TailBreak,TAIL BROKEN! DMG x1.5,,,꼬리 파괴! 피해 x1.5
 Combat.JustDodge.Callout,JUST DODGE!,,,저스트 회피!
+Boss.Callout.G02.Mirror,Boss is flexing! Smash the mirror or strike the Tail!,,,거울 보며 근육 자랑 중! 거울을 깨거나 꼬리를 노려라!
+Boss.Callout.G02.MirrorNoTail,Boss is flexing! Smash the mirror to topple it!,,,거울 보며 근육 자랑 중! 거울을 깨서 넘어뜨려라!
+Boss.Callout.G02.Shatter,Mirror shattered! Boss is devastated!,,,거울이 깨졌다! 보스가 충격을 받아 쓰러졌다!
+Boss.Gimmick.EgoMirror,Ego Mirror,,,자아도취 거울
+Boss.Callout.G03.Squat,Boss is overloading squats! Jump/dodge waves & strike its legs!,,,보스가 무리한 스쿼트 시작! 충격파를 넘고 다리를 노려라!
+Boss.Callout.G03.FinalRep,Final Rep! Heavy shockwave incoming!,,,마지막 1회! 거대한 마무리 충격파가 온다!
+Boss.Callout.G03.Topple,Overload topple! Plates scattered — strike now!,,,스쿼트 저지 성공! 원판이 흩어지며 엉덩방아를 찧었다!
+Boss.Callout.G03.Exhausted,All reps done — boss is catching its breath!,,,5회 완주! 보스가 잠깐 숨을 고르고 있다!
+Boss.Gimmick.OverloadBarbell,Overload Barbell,,,과적 바벨
+Boss.Callout.G01.Protein,Boss spotted a protein shake! Chase and burst it down!,,,보스가 단백질 셰이커를 발견했다! 따라가서 화력을 집중하라!
+Boss.Callout.G01.Drink,Boss is chugging protein! Deal heavy damage to interrupt!,,,보스가 단백질 폭풍 섭취 중! 집중 공격으로 저지하라!
+Boss.Callout.G01.Interrupt,Spit-take! Boss dropped the shaker — strike now!,,,섭취 저지 성공! 음료를 뿜으며 쓰러졌다 — 지금 공격하라!
+Boss.Callout.G01.Rage,Protein Rush! Boss power & speed surged — watch out!,,,단백질 폭주! 보스의 공격력과 속도가 급상승했다!
+Boss.Callout.G01.Exhausted,Protein crash! Boss is catching its breath!,,,폭주 반동! 보스가 잠깐 숨을 고르고 있다!
+Boss.Gimmick.ProteinShaker,Protein Shaker,,,단백질 셰이커

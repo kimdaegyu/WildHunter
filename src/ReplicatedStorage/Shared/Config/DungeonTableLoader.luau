@@ -14,6 +14,9 @@ local DungeonSessionRules = if rulesFolder
 local LegoTerrainRules = if rulesFolder
 	then require(rulesFolder.LegoTerrainRules)
 	else loadModule("../Rules/LegoTerrainRules")
+local BossGymComedyRules = if rulesFolder
+	then require(rulesFolder.BossGymComedyRules)
+	else loadModule("../Rules/BossGymComedyRules")
 
 local DungeonTableLoader = {}
 
@@ -183,6 +186,7 @@ export type LoadedDungeonData = {
 	bossReviveDecisionTimeoutSec: number?,
 	bossTimeLimitSec: number?,
 	bossTimeWarnThresholdSec: number?,
+	bossComedyConfig: BossGymComedyRules.ComedyConfig?,
 }
 
 local DEFAULT_CONSTS: { [string]: number } = {
@@ -202,6 +206,30 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	BossReviveDecisionTimeoutSec = 30,
 	BossTimeLimitSec = 180,
 	BossTimeWarnThresholdSec = 10,
+	BossComedyMinElapsedSec = 12,
+	BossComedyHpGateRatio = 0.65,
+	BossComedyFallbackElapsedSec = 35,
+	BossComedyMinHpRatio = 0.15,
+	BossComedyCooldownSec = 40,
+	BossComedyMaxPerEncounter = 3,
+	BossG02MirrorHpRatio = 0.04,
+	BossG02FlexDurationSec = 7.5,
+	BossG02ShatterDownSec = 5.5,
+	BossG02TailBreakMult = 3,
+	BossG03TotalReps = 5,
+	BossG03LegKnockdownMult = 3,
+	BossG03ToppleThresholdRatio = 0.75,
+	BossG03ToppleDownSec = 5,
+	BossG03ExhaustedSec = 2.5,
+	BossG03ShockwaveDamageMult = 0.85,
+	BossG01TargetClearSec = 55,
+	BossG01InterruptDpsSec = 3,
+	BossG01DrinkDurationSec = 5,
+	BossG01InterruptDownSec = 5,
+	BossG01RageDurationSec = 8,
+	BossG01RageDamageMult = 1.4,
+	BossG01RageSpeedMult = 1.3,
+	BossG01RageExhaustedSec = 2,
 }
 
 local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
@@ -728,6 +756,32 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 	local bossReviveDecisionTimeoutSec = constValue(tables.consts, "BossReviveDecisionTimeoutSec")
 	local bossTimeLimitSec = constValue(tables.consts, "BossTimeLimitSec")
 	local bossTimeWarnThresholdSec = constValue(tables.consts, "BossTimeWarnThresholdSec")
+	local bossComedyConfig = BossGymComedyRules.resolveConfig({
+		minElapsedSec = constValue(tables.consts, "BossComedyMinElapsedSec"),
+		hpGateRatio = constValue(tables.consts, "BossComedyHpGateRatio"),
+		fallbackElapsedSec = constValue(tables.consts, "BossComedyFallbackElapsedSec"),
+		minHpRatio = constValue(tables.consts, "BossComedyMinHpRatio"),
+		cooldownSec = constValue(tables.consts, "BossComedyCooldownSec"),
+		maxPerEncounter = constValue(tables.consts, "BossComedyMaxPerEncounter"),
+		g02MirrorHpRatio = constValue(tables.consts, "BossG02MirrorHpRatio"),
+		g02FlexDurationSec = constValue(tables.consts, "BossG02FlexDurationSec"),
+		g02ShatterDownSec = constValue(tables.consts, "BossG02ShatterDownSec"),
+		g02TailBreakMult = constValue(tables.consts, "BossG02TailBreakMult"),
+		g03TotalReps = constValue(tables.consts, "BossG03TotalReps"),
+		g03LegKnockdownMult = constValue(tables.consts, "BossG03LegKnockdownMult"),
+		g03ToppleThresholdRatio = constValue(tables.consts, "BossG03ToppleThresholdRatio"),
+		g03ToppleDownSec = constValue(tables.consts, "BossG03ToppleDownSec"),
+		g03ExhaustedSec = constValue(tables.consts, "BossG03ExhaustedSec"),
+		g03ShockwaveDamageMult = constValue(tables.consts, "BossG03ShockwaveDamageMult"),
+		g01TargetClearSec = constValue(tables.consts, "BossG01TargetClearSec"),
+		g01InterruptDpsSec = constValue(tables.consts, "BossG01InterruptDpsSec"),
+		g01DrinkDurationSec = constValue(tables.consts, "BossG01DrinkDurationSec"),
+		g01InterruptDownSec = constValue(tables.consts, "BossG01InterruptDownSec"),
+		g01RageDurationSec = constValue(tables.consts, "BossG01RageDurationSec"),
+		g01RageDamageMult = constValue(tables.consts, "BossG01RageDamageMult"),
+		g01RageSpeedMult = constValue(tables.consts, "BossG01RageSpeedMult"),
+		g01RageExhaustedSec = constValue(tables.consts, "BossG01RageExhaustedSec"),
+	})
 	local useTempCombatPrefabs = constBool(tables.consts, "UseTempCombatPrefabs", false)
 	local tempSwarmTestCount = constValue(tables.consts, "TempSwarmTestCount")
 	if tempSwarmTestCount < 0 then
@@ -1031,6 +1085,7 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		bossReviveDecisionTimeoutSec = bossReviveDecisionTimeoutSec,
 		bossTimeLimitSec = bossTimeLimitSec,
 		bossTimeWarnThresholdSec = bossTimeWarnThresholdSec,
+		bossComedyConfig = bossComedyConfig,
 	}
 end
 

@@ -58,17 +58,17 @@ end
 local PRESETS: { [BiomeId]: AtmospherePreset } = {
 	Lobby = {
 		biomeId = "Lobby",
-		clockTime = 14.2,
-		brightness = 2.6,
+		clockTime = 9.75,
+		brightness = 2,
 		ambient = rgb(112, 126, 148),
 		outdoorAmbient = rgb(138, 154, 174),
 		density = 0.24,
 		offset = 0.15,
 		color = rgb(184, 218, 248),
 		decay = rgb(112, 152, 206),
-		glare = 0.35,
-		haze = 1.6,
-		sunRaysIntensity = 0.08,
+		glare = 0.08,
+		haze = 1.2,
+		sunRaysIntensity = 0.025,
 		sunRaysSpread = 0.85,
 	},
 	ForestCavern = {

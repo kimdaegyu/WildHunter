@@ -2282,20 +2282,84 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = crimsonColor,
 		durationSec = ReviveUi.gimmickRules.TIMEOUT_NOTICE_SEC,
 	},
+	BossG02Mirror = {
+		key = LocalizationKeys.Boss_Callout_G02_Mirror,
+		color = Color3.fromRGB(56, 189, 248),
+		durationSec = 3.2,
+	},
+	BossG02MirrorNoTail = {
+		key = LocalizationKeys.Boss_Callout_G02_MirrorNoTail,
+		color = Color3.fromRGB(56, 189, 248),
+		durationSec = 3.2,
+	},
+	BossG02Shatter = {
+		key = LocalizationKeys.Boss_Callout_G02_Shatter,
+		color = goldColor,
+		durationSec = 2.6,
+	},
+	BossG03Squat = {
+		key = LocalizationKeys.Boss_Callout_G03_Squat,
+		color = Color3.fromRGB(251, 146, 60),
+		durationSec = 3.2,
+	},
+	BossG03FinalRep = {
+		key = LocalizationKeys.Boss_Callout_G03_FinalRep,
+		color = Color3.fromRGB(248, 113, 113),
+		durationSec = 2.4,
+	},
+	BossG03Topple = {
+		key = LocalizationKeys.Boss_Callout_G03_Topple,
+		color = goldColor,
+		durationSec = 2.6,
+	},
+	BossG03Exhausted = {
+		key = LocalizationKeys.Boss_Callout_G03_Exhausted,
+		color = Color3.fromRGB(56, 189, 248),
+		durationSec = 2.4,
+	},
+	BossG01Protein = {
+		key = LocalizationKeys.Boss_Callout_G01_Protein,
+		color = Color3.fromRGB(244, 114, 182),
+		durationSec = 2.8,
+	},
+	BossG01Drink = {
+		key = LocalizationKeys.Boss_Callout_G01_Drink,
+		color = Color3.fromRGB(251, 113, 133),
+		durationSec = 3.2,
+	},
+	BossG01Interrupt = {
+		key = LocalizationKeys.Boss_Callout_G01_Interrupt,
+		color = goldColor,
+		durationSec = 2.6,
+	},
+	BossG01Rage = {
+		key = LocalizationKeys.Boss_Callout_G01_Rage,
+		color = Color3.fromRGB(239, 68, 68),
+		durationSec = 2.8,
+	},
+	BossG01Exhausted = {
+		key = LocalizationKeys.Boss_Callout_G01_Exhausted,
+		color = Color3.fromRGB(56, 189, 248),
+		durationSec = 2.2,
+	},
 }
 
-local calloutToken = 0
-local calloutKey: string? = nil
--- Localization key of the broken part named inside a BossPartBreak banner (nil for other callouts).
-local calloutPartKey: string? = nil
+local Callout = {
+	rules = require(ReplicatedStorage.Shared.Rules.BossGymComedyRules),
+	token = 0,
+	key = nil :: string?,
+	activeName = nil :: string?,
+	-- Localization key of the broken part named inside a BossPartBreak banner (nil for other callouts).
+	partKey = nil :: string?,
+}
 
 local function calloutText(key: string): string
 	if key == LocalizationKeys.Boss_Timeout_Detail then
 		return Localization.getText(key, nil, { pct = ReviveUi.lastTimeoutHpPct or 0 })
 	end
 	local base = Localization.getText(key)
-	if calloutPartKey ~= nil then
-		return string.format("%s  %s", Localization.getText(calloutPartKey), base)
+	if Callout.partKey ~= nil then
+		return string.format("%s  %s", Localization.getText(Callout.partKey), base)
 	end
 	return base
 end
@@ -2305,15 +2369,16 @@ local function hideCallout()
 	if not cleaned and ReviveUi.gimmickRules.isTimeoutNoticeLocked(ReviveUi.timeoutNotice, os.clock()) then
 		return
 	end
-	calloutToken += 1
-	calloutKey = nil
-	calloutPartKey = nil
+	Callout.token += 1
+	Callout.key = nil
+	Callout.partKey = nil
+	Callout.activeName = nil
 	calloutPill.Visible = false
 end
 
 local function refreshCalloutText()
-	if calloutPill.Visible and calloutKey ~= nil then
-		calloutLabel.Text = calloutText(calloutKey)
+	if calloutPill.Visible and Callout.key ~= nil then
+		calloutLabel.Text = calloutText(Callout.key)
 	end
 end
 
@@ -2330,29 +2395,34 @@ local function showCallout(eventName: string, partId: string?)
 		-- A pillar crash knockdown keeps its own banner over the generic one.
 		if
 			eventName == "BossKnockdown"
-			and calloutKey == LocalizationKeys.Boss_Callout_PillarSmash
+			and Callout.key == LocalizationKeys.Boss_Callout_PillarSmash
 			and calloutPill.Visible
 		then
 			return
 		end
 	end
+	if Callout.activeName ~= nil and not Callout.rules.shouldPreemptCallout(Callout.activeName, eventName) then
+		return
+	end
 	calloutPill.Size = if isTimeout
 		then UDim2.fromOffset(760, hud.bossCalloutHeight * 2)
 		else UDim2.fromOffset(hud.bossCalloutWidth, hud.bossCalloutHeight)
-	calloutToken += 1
-	local token = calloutToken
-	calloutKey = style.key
-	calloutPartKey = if eventName == "BossPartBreak" and partId ~= nil then PART_KEYS[partId] else nil
+	Callout.token += 1
+	local token = Callout.token
+	Callout.key = style.key
+	Callout.activeName = eventName
+	Callout.partKey = if eventName == "BossPartBreak" and partId ~= nil then PART_KEYS[partId] else nil
 	calloutLabel.Text = calloutText(style.key)
 	calloutLabel.TextColor3 = style.color
 	calloutStroke.Color = style.color
 	calloutPill.Visible = player:GetAttribute("FullSafeModalOpen") ~= true
 	task.delay(style.durationSec or CALLOUT_SEC, function()
-		if cleaned or token ~= calloutToken then
+		if cleaned or token ~= Callout.token then
 			return
 		end
-		calloutKey = nil
-		calloutPartKey = nil
+		Callout.key = nil
+		Callout.partKey = nil
+		Callout.activeName = nil
 		calloutPill.Visible = false
 		if isTimeout then
 			ReviveUi.timeoutNotice = nil
@@ -2366,7 +2436,7 @@ ReviveUi.onTimerExpired = function(notice: any)
 end
 
 ReviveUi.syncTimeoutVisibility = function(visible: boolean)
-	if calloutKey == LocalizationKeys.Boss_Timeout_Detail then
+	if Callout.key == LocalizationKeys.Boss_Timeout_Detail then
 		calloutPill.Visible = visible
 	end
 end
@@ -3381,7 +3451,7 @@ track(syncRemote.OnClientEvent:Connect(function(payload: unknown)
 	end
 	local bossChanged = prevBossSnapshot ~= nil and nextBoss ~= nil and prevBossSnapshot.monsterId ~= nextBoss.monsterId
 	-- The carry notice owns this slot during the countdown, including the return sync.
-	if calloutKey ~= LocalizationKeys.Carry_Toast_AutoReturn then
+	if Callout.key ~= LocalizationKeys.Carry_Toast_AutoReturn then
 		if nextBoss == nil or bossChanged then
 			hideCallout()
 		elseif #delta.feedbackEvents > 0 then

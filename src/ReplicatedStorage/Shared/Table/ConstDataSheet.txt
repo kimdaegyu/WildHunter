@@ -77,3 +77,27 @@ BossReviveInvulnSec,3,number,Invulnerability duration in seconds after reviving 
 BossReviveDecisionTimeoutSec,30,number,AFK timeout seconds after revive cooldown ends before automatic Revive Outside
 BossTimeLimitSec,180,number,Boss encounter time limit in seconds starting on first aggro target
 BossTimeWarnThresholdSec,10,number,Remaining seconds threshold when boss timer turns red and plays BossTimerWarn SFX
+BossComedyMinElapsedSec,12,number,Minimum boss encounter seconds before comedy pattern check
+BossComedyHpGateRatio,0.65,number,Boss HP ratio threshold for first comedy pattern check
+BossComedyFallbackElapsedSec,35,number,Fallback encounter seconds to allow comedy pattern above HP gate
+BossComedyMinHpRatio,0.15,number,Boss HP ratio at or below which new comedy triggers are suppressed
+BossComedyCooldownSec,40,number,Minimum seconds after a comedy ends before another can trigger
+BossComedyMaxPerEncounter,3,number,Maximum comedy pattern triggers per boss encounter
+BossG02MirrorHpRatio,0.04,number,G02 Ego Mirror HP as fraction of scaled boss max HP
+BossG02FlexDurationSec,7.5,number,G02 Ego Mirror flexing window duration in seconds
+BossG02ShatterDownSec,5.5,number,G02 boss knockdown GroggyExpose duration after mirror shatter
+BossG02TailBreakMult,3,number,G02 Tail-only part-break accumulation multiplier during flexing
+BossG03TotalReps,5,number,G03 overhead squat reps before finisher and exhaustion
+BossG03LegKnockdownMult,3,number,G03 knockdown buildup multiplier during squat window
+BossG03ToppleThresholdRatio,0.75,number,G03 leg-topple buildup threshold ratio of base boss knockdown threshold
+BossG03ToppleDownSec,5,number,G03 boss knockdown GroggyExpose duration after squat topple
+BossG03ExhaustedSec,2.5,number,G03 short exhaustion window after completing all reps
+BossG03ShockwaveDamageMult,0.85,number,G03 base damage multiplier for slow squat shockwaves
+BossG01TargetClearSec,55,number,G01 reference clear seconds for on-tier party DPS baseline
+BossG01InterruptDpsSec,3,number,G01 reference party DPS seconds required during drinking to interrupt
+BossG01DrinkDurationSec,5,number,G01 active drinking window duration in seconds after reaching shaker
+BossG01InterruptDownSec,5,number,G01 boss knockdown GroggyExpose duration after spit-take interrupt
+BossG01RageDurationSec,8,number,G01 protein rage buff duration in seconds after completing drink
+BossG01RageDamageMult,1.4,number,G01 boss attack damage multiplier during protein rage (+40%)
+BossG01RageSpeedMult,1.3,number,G01 boss attack speed multiplier during protein rage (+30%)
+BossG01RageExhaustedSec,2,number,G01 post-rage exhaustion duration in seconds

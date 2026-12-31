@@ -367,6 +367,13 @@
           "Properties": {
             "AnimationId": "rbxassetid://108717263883844"
           }
+        },
+        {
+          "Name": "Boss_Gym_Comedy_ProteinDrink",
+          "ClassName": "Animation",
+          "Properties": {
+            "AnimationId": "rbxassetid://131205038728761"
+          }
         }
       ]
     },

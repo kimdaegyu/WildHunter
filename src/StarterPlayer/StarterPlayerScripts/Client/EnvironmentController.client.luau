@@ -48,13 +48,10 @@ end
 local atmosphere = ensureEffect(ATMOSPHERE_NAME, "Atmosphere") :: Atmosphere
 local sunRays = ensureEffect(SUN_RAYS_NAME, "SunRaysEffect") :: SunRaysEffect
 local bloom = ensureEffect("WildHunterBloom", "BloomEffect") :: BloomEffect
-bloom.Intensity = 0.32
+local defaultShadows = Lighting.GlobalShadows
 bloom.Size = 18
 bloom.Threshold = 1.15
 local correction = ensureEffect("WildHunterColorCorrection", "ColorCorrectionEffect") :: ColorCorrectionEffect
-correction.Saturation = 0.14
-correction.Contrast = 0.06
-correction.Brightness = 0.02
 correction.Enabled = true
 
 local function cancelTweens()
@@ -86,6 +83,13 @@ local function applyPreset(activeFloor: number?, animate: boolean)
 	end
 	currentPresetKey = key
 	cancelTweens()
+	local lobby = preset.biomeId == "Lobby"
+	Lighting.GlobalShadows = lobby or defaultShadows
+	bloom.Intensity = if lobby then 0.055 else 0.32
+	correction.Saturation = if lobby then -0.06 else 0.14
+	correction.Contrast = if lobby then 0.025 else 0.06
+	correction.Brightness = if lobby then 0 else 0.02
+	correction.TintColor = if lobby then Color3.fromRGB(255, 249, 238) else Color3.new(1, 1, 1)
 	local lightingGoals = {
 		ClockTime = preset.clockTime,
 		Brightness = preset.brightness,
@@ -153,11 +157,20 @@ local function syncWater(visibleRoot: Instance?)
 	stopWater = WaterFlowController.bind(visibleRoot, biome, ClientSettingsStore.get().reducedVfx)
 end
 
+-- Restore only lights this client switched off. Streamed-out lights must not be retained.
+local mutedLights: { [Instance]: boolean } = setmetatable({}, { __mode = "k" })
+
 local function setSceneryHidden(item: Instance, hide: boolean)
 	if item:IsA("BasePart") or item:IsA("Texture") then
 		item.LocalTransparencyModifier = if hide then 1 else 0
 	elseif item:IsA("PointLight") then
-		item.Enabled = not hide
+		if hide and item.Enabled then
+			mutedLights[item] = true
+			item.Enabled = false
+		elseif not hide and mutedLights[item] then
+			mutedLights[item] = nil
+			item.Enabled = true
+		end
 	end
 end
 

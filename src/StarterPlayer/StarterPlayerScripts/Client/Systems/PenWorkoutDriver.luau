@@ -1,6 +1,7 @@
 --!strict
 local RS = game:GetService("ReplicatedStorage")
 local Animation = require(RS.Core.AnimationDriver)
+local PenAccentVisual = require(RS.Core.PenAccentVisual)
 local Rules = require(RS.Shared.Rules.PenWorkoutRules)
 local BossCutsceneRules = require(RS.Shared.Rules.BossCutsceneRules)
 local Collision = require(RS.Shared.Rules.PenCollisionRules)
@@ -24,7 +25,10 @@ type SquatRest = {
 	bR: Rules.Vec3?,
 }
 
+type PullUpPair = { left: Bone, right: Bone, roll: CFrame }
+
 type PullUpRest = {
+	mirror: { PullUpPair },
 	axes: { [string]: Vector3 },
 	reachAbovePivot: number,
 	footBelowPivot: number,
@@ -373,6 +377,7 @@ local function syncUnlockedEquipment(state: any, plot: any, pivot: CFrame)
 				state.groundPropKind[id] = propKind
 			elseif propKind == "PullUpBar" then
 				local prop = cloneGymProp("PullUpBar")
+				PenAccentVisual.pullUp(prop)
 				prop:PivotTo(pivot * CFrame.new(zone.x, 0, zone.z) * CFrame.Angles(0, zone.yaw, 0))
 				prop.Parent = state.folder
 				Grip.seatPropOnFloor(prop, resolveGroundTopY(state.base))
@@ -913,6 +918,57 @@ local function resolvePullUpBarWorldY(groundPair: any, groundTopY: number?): num
 	return floorY + Rules.PULL_UP_BAR_HEIGHT_STUDS
 end
 
+-- Reflect the anatomical right arm in the character's sagittal plane.
+-- Mixamo bind axes differ across sides, so preserve the left bone's own roll.
+local function reflectVector(v: Vector3, normal: Vector3): Vector3
+	return v - normal * (2 * v:Dot(normal))
+end
+
+local function mirrorRotation(frame: CFrame, normal: Vector3): CFrame
+	return CFrame.fromMatrix(
+		Vector3.zero,
+		reflectVector(frame.RightVector, normal),
+		reflectVector(frame.UpVector, normal)
+	)
+end
+
+local function calibratePullUpMirror(bones: { [string]: Bone }, normal: Vector3): { PullUpPair }
+	local pairsByJoint: { PullUpPair } = {}
+	for _, joint in { "Shoulder", "Arm", "ForeArm" } do
+		local left = bones["Left" .. joint]
+		local right = bones["Right" .. joint]
+		if not left or not right then
+			return {}
+		end
+		-- Local +Y follows the limb. Compensate only twist, never the
+		-- rest-pose difference in elevation that we want to remove.
+		local reflected = mirrorRotation(right.WorldCFrame, normal)
+		local x = reflected:VectorToObjectSpace(left.WorldCFrame.RightVector)
+		table.insert(pairsByJoint, { left = left, right = right, roll = CFrame.Angles(0, math.atan2(-x.Z, x.X), 0) })
+	end
+	return pairsByJoint
+end
+
+local function mirrorPullUpArm(chain: { PullUpPair }, normal: Vector3)
+	local shoulders = chain[1]
+	if not shoulders then
+		return
+	end
+	local chest = shoulders.right.Parent
+	if not chest or not chest:IsA("Bone") or shoulders.left.Parent ~= chest then
+		return
+	end
+	local parent = chest.TransformedWorldCFrame
+	local center = parent:PointToWorldSpace((shoulders.left.Position + shoulders.right.Position) * 0.5)
+	for _, pair in chain do
+		local source = pair.right.TransformedWorldCFrame
+		local position = center + reflectVector(source.Position - center, normal)
+		local target = mirrorRotation(source, normal) * pair.roll + position
+		pair.left.Transform = (parent * pair.left.CFrame):ToObjectSpace(target)
+		parent = target
+	end
+end
+
 local function calibratePullUpRest(model: Model, bones: any, restFrame: CFrame): PullUpRest
 	local rightWorld = restFrame.RightVector
 	local axes: { [string]: Vector3 } = {}
@@ -943,6 +999,7 @@ local function calibratePullUpRest(model: Model, bones: any, restFrame: CFrame):
 	local strokeStuds = math.clamp(bodyHeight * 0.2, 1.2, Rules.PULL_UP_STROKE_STUDS)
 	return {
 		axes = axes,
+		mirror = calibratePullUpMirror(bones, rightWorld),
 		reachAbovePivot = reachAbovePivot,
 		footBelowPivot = footBelowPivot,
 		strokeStuds = strokeStuds,
@@ -1250,6 +1307,9 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 			return false
 		end
 		stepPullUpStage(model, s, stage, pullU, enterSec, period, exitSec)
+		if stage == "HangPause" or stage == "Loop" then
+			mirrorPullUpArm(s.pullUpRest.mirror, model:GetPivot().RightVector)
+		end
 		local pair = state.ground[zone]
 		local bar = pair and pair[1] and pair[1]:FindFirstChild("TopBar", true)
 		if s.pullUpGrip and bar and bar:IsA("BasePart") then

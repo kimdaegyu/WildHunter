@@ -19,6 +19,7 @@ local CameraShakeDriver = require(script.Parent.CameraShakeDriver)
 local SoundManager = require(script.Parent.SoundManager)
 local VfxManager = require(script.Parent.VfxManager)
 local BossDebugTelegraphOverlay = require(script.Parent.BossDebugTelegraphOverlay)
+local BossGymComedyVfx = require(script.Parent.BossGymComedyVfx)
 
 local BossTelegraphController = {}
 
@@ -1862,6 +1863,13 @@ function Gimmick.clearCover()
 	Gimmick.covered = false
 end
 
+local comedyVfxDeps: BossGymComedyVfx.ComedyVfxDeps = {
+	ensureRoot = ensureRoot,
+	findArenaBossRoot = findArenaBossRoot,
+	currentReducedVfx = currentReducedVfx,
+	banner = Gimmick.banner,
+}
+
 function Gimmick.clear()
 	Gimmick.clearCover()
 	Gimmick.coverCast = nil
@@ -1871,6 +1879,7 @@ function Gimmick.clear()
 		link.folder:Destroy()
 	end
 	table.clear(Gimmick.guides)
+	BossGymComedyVfx.clear()
 end
 
 function Gimmick.stepCover(now: number, arena: Instance?)
@@ -3239,6 +3248,7 @@ local function onRender(dt: number)
 
 	stepObjects(now)
 	Gimmick.step(now)
+	BossGymComedyVfx.step(now, comedyVfxDeps)
 	-- 60 FPS client-side Frost Shrink Ring (P025) matching BossGimmickRules.computeShrinkSafeRadius.
 	for anchor, visual in motionTrackers.frostShrinks do
 		if anchor.Parent == nil then
@@ -3691,6 +3701,9 @@ local function onPacket(packet: any)
 			SoundManager.playCue("BossPartBreak", { position = pos, volumeMult = 0.65, playbackSpeed = 1.25 })
 			VfxManager.playAt("VFX_Boss_GimmickHit", CFrame.new(pos))
 		end
+		return
+	end
+	if BossGymComedyVfx.handlePacket(packet, comedyVfxDeps) then
 		return
 	end
 	if kind == "Cancel" or kind == "End" then

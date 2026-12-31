@@ -1,0 +1,506 @@
+--!strict
+-- Deterministic B13/B15 gym-comedy encounter timelines. No wall clock, no RNG.
+
+local BossGymComedyRules = require("../../src/ReplicatedStorage/Shared/Rules/BossGymComedyRules")
+local BossSignatureBudgetRules = require("../../src/ReplicatedStorage/Shared/Rules/BossSignatureBudgetRules")
+
+local DT = 0.05
+
+local function hpAt(elapsed: number, killSec: number): number
+	if elapsed >= killSec then
+		return 0
+	end
+	return 1 - elapsed / killSec
+end
+
+type EncounterResult = {
+	comedyStarts: { number },
+	comedyCount: number,
+	p035Triggered: boolean,
+	p035ConsumedAt: number?,
+	firstComedyHp: number?,
+	signatureCodes: { string },
+}
+
+local function simulateEncounter(monsterId: number, killSec: number, durationSec: number): EncounterResult
+	local comedy = BossGymComedyRules.createSchedulerState(monsterId)
+	local signature = BossSignatureBudgetRules.createInitial(monsterId)
+	signature = BossSignatureBudgetRules.onEncounterStart(signature)
+	local prevHp = 1
+	local starts: { number } = {}
+	local codes: { string } = {}
+	local p035Triggered = false
+	local p035ConsumedAt: number? = nil
+	local firstComedyHp: number? = nil
+	local activeUntil: number? = nil
+	local comedyDuration = 0.75 + 3.0 + 7.5
+
+	local t = 0
+	while t <= durationSec + 1e-9 do
+		local hp = hpAt(t, killSec)
+		signature = BossSignatureBudgetRules.onHpRatioChanged(signature, prevHp, hp)
+		prevHp = hp
+
+		if hp <= 0 then
+			break
+		end
+
+		local ready = BossSignatureBudgetRules.peekReadySlot(signature, hp)
+		if ready ~= nil then
+			table.insert(codes, ready.patternCode)
+			if ready.patternCode == "P035" then
+				p035Triggered = true
+				p035ConsumedAt = t
+			end
+			signature = BossSignatureBudgetRules.markSlotConsumed(signature, ready.slotIndex)
+			signature = BossSignatureBudgetRules.markNeutralExchangeStarted(signature)
+		end
+
+		if activeUntil ~= nil and t + 1e-9 >= activeUntil then
+			comedy = BossGymComedyRules.markComedyEnded(comedy, t)
+			activeUntil = nil
+		end
+
+		local ctx: BossGymComedyRules.ComedySelectContext = {
+			now = t,
+			elapsedSec = t,
+			hpRatio = hp,
+			bossPhase = "Idle",
+			introFrozen = false,
+			hasActiveComedy = activeUntil ~= nil,
+			hasReadySignatureSlot = BossSignatureBudgetRules.peekReadySlot(signature, hp) ~= nil,
+			b15ClimaxConsumed = p035Triggered,
+		}
+		local selected = BossGymComedyRules.trySelectComedy(comedy, ctx)
+		if selected ~= nil then
+			comedy = BossGymComedyRules.markComedyStarted(comedy, selected)
+			table.insert(starts, t)
+			if firstComedyHp == nil then
+				firstComedyHp = hp
+			end
+			activeUntil = t + comedyDuration
+		end
+
+		t += DT
+	end
+
+	return {
+		comedyStarts = starts,
+		comedyCount = comedy.usedCount,
+		p035Triggered = p035Triggered,
+		p035ConsumedAt = p035ConsumedAt,
+		firstComedyHp = firstComedyHp,
+		signatureCodes = codes,
+	}
+end
+
+return function(t: any)
+	local assert = t.assert
+
+	t.test("15s high-DPS farm can finish before comedy or allow at most one G02", function()
+		local fastKill = simulateEncounter(113, 10, 10)
+		assert.equal(fastKill.comedyCount, 0)
+		assert.equal(#fastKill.comedyStarts, 0)
+
+		local farm = simulateEncounter(113, 15, 15)
+		assert.truthy(farm.comedyCount <= 1)
+		if farm.comedyCount == 1 then
+			assert.truthy(farm.comedyStarts[1] >= 12)
+			assert.truthy((farm.firstComedyHp :: number) > 0.15)
+		end
+	end)
+
+	t.test("60s target-gear B13 fight yields about one G02 after signature windows", function()
+		local fight = simulateEncounter(113, 60, 60)
+		assert.equal(fight.comedyCount, 1)
+		assert.equal(#fight.comedyStarts, 1)
+		assert.truthy(fight.comedyStarts[1] >= 12)
+		assert.truthy(fight.comedyStarts[1] < 45)
+		local sawP022 = false
+		local sawP031 = false
+		for _, code in fight.signatureCodes do
+			if code == "P022" then
+				sawP022 = true
+			end
+			if code == "P031" then
+				sawP031 = true
+			end
+		end
+		assert.truthy(sawP022)
+		assert.truthy(sawP031)
+	end)
+
+	t.test("60s target-gear B15 fight preserves P035 and still allows one G02", function()
+		local fight = simulateEncounter(115, 60, 60)
+		assert.truthy(fight.p035Triggered)
+		assert.equal(fight.comedyCount, 1)
+		assert.truthy(fight.p035ConsumedAt ~= nil)
+		if fight.firstComedyHp ~= nil then
+			assert.truthy(
+				(fight.firstComedyHp :: number) > 0.30 or fight.comedyStarts[1] >= (fight.p035ConsumedAt :: number)
+			)
+		end
+		local sawClimax = false
+		for _, code in fight.signatureCodes do
+			if code == "P035" then
+				sawClimax = true
+			end
+		end
+		assert.truthy(sawClimax)
+	end)
+
+	t.test("120s low-DPS fight cycles G02 then G03 after the 40s cooldown", function()
+		local fight = simulateEncounter(113, 120, 120)
+		assert.equal(fight.comedyCount, 2)
+		assert.equal(#fight.comedyStarts, 2)
+		assert.truthy(fight.comedyStarts[1] >= 12)
+		assert.truthy(fight.comedyStarts[1] <= 35 + 1e-6)
+		assert.truthy(fight.comedyStarts[2] >= fight.comedyStarts[1] + 40)
+	end)
+
+	t.test("Tail-vs-Mirror race: tail break wins and mirror knockdown is never granted", function()
+		local placement = BossGymComedyRules.resolveMirrorPlacement({
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			bossScale = 1.30,
+		})
+		assert.truthy(placement ~= nil)
+		local state = BossGymComedyRules.createMirrorState(
+			1,
+			placement :: BossGymComedyRules.MirrorPlacement,
+			BossGymComedyRules.computeMirrorMaxHp(980000),
+			false,
+			20,
+			nil
+		)
+		state = select(1, BossGymComedyRules.stepMirror(state, 0.75, 0, 0))
+		state = select(1, BossGymComedyRules.stepMirror(state, 0.1, state.standX, state.standZ))
+		assert.equal(state.subPhase, "Flexing")
+		assert.equal(BossGymComedyRules.getTailBreakMultiplier(state, false), 3.0)
+
+		local shattered: boolean
+		state, shattered = BossGymComedyRules.damageMirror(state, state.mirrorHp)
+		assert.truthy(shattered)
+		local cancelled: boolean
+		state, cancelled = BossGymComedyRules.onBossTailBroken(state)
+		assert.truthy(cancelled)
+		assert.equal(state.subPhase, "Cancelled_TailBroken")
+		assert.falsy(state.grantMirrorDownReward)
+
+		local events: { string }
+		state, events = BossGymComedyRules.stepMirror(state, 1.0, state.standX, state.standZ)
+		assert.equal(#events, 0)
+		assert.falsy(state.grantMirrorDownReward)
+		assert.equal(BossGymComedyRules.getTailBreakMultiplier(state, true), 1.0)
+	end)
+
+	local function countEvents(events: { string }, name: string): number
+		local count = 0
+		for _, eventName in events do
+			if eventName == name then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	local function g03Placement(monsterId: number, bossScale: number): BossGymComedyRules.BarbellPlacement
+		local placement = BossGymComedyRules.resolveBarbellPlacement({
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			bossScale = bossScale,
+			monsterId = monsterId,
+		})
+		assert.truthy(placement ~= nil)
+		return placement :: BossGymComedyRules.BarbellPlacement
+	end
+
+	t.test("G03 full 5-rep completion emits 4 waves, 1 finisher, then exhaustion", function()
+		local placement = g03Placement(113, 1.30)
+		local state = BossGymComedyRules.createSquatState(1, placement, 200, 20, nil)
+		local events: { string }
+		state, events = BossGymComedyRules.stepSquat(state, 0.80, 0, 0)
+		assert.equal(countEvents(events, "SquatRunStarted"), 1)
+		state, events = BossGymComedyRules.stepSquat(state, 0, state.standX, state.standZ)
+		assert.equal(state.subPhase, "Squatting")
+
+		local shockwaves = 0
+		local finishers = 0
+		local t = 0
+		while state.subPhase == "Squatting" and t < 20 do
+			state, events = BossGymComedyRules.stepSquat(state, DT, state.standX, state.standZ)
+			shockwaves += countEvents(events, "SquatShockwave")
+			finishers += countEvents(events, "SquatFinisherSlam")
+			t += DT
+		end
+		assert.equal(shockwaves, 4)
+		assert.equal(finishers, 1)
+		assert.equal(state.subPhase, "Exhausted")
+		assert.equal(state.platePairs, 5)
+		assert.truthy(state.finisherEmitted)
+
+		state, events = BossGymComedyRules.stepSquat(state, 2.5, state.standX, state.standZ)
+		assert.equal(state.subPhase, "Resolved_Completed")
+		assert.equal(countEvents(events, "SquatCompleted"), 1)
+		assert.falsy(state.grantToppleDownReward)
+	end)
+
+	t.test("G03 mid-squat 3x leg-topple cancels remaining waves and grants 5.0s down", function()
+		local placement = g03Placement(115, 0.85)
+		local state = BossGymComedyRules.createSquatState(2, placement, 200, 20, nil)
+		state = select(1, BossGymComedyRules.stepSquat(state, 0.80, 0, 0))
+		state = select(1, BossGymComedyRules.stepSquat(state, 0, state.standX, state.standZ))
+		state = select(1, BossGymComedyRules.stepSquat(state, 0.40, state.standX, state.standZ))
+		assert.equal(state.subPhase, "Squatting")
+		assert.equal(BossGymComedyRules.getSquatKnockdownMultiplier(state), 3.0)
+
+		local toppled: boolean
+		local applied: number
+		state, toppled, applied = BossGymComedyRules.applySquatKnockdownBuildup(state, 50)
+		assert.truthy(toppled)
+		assert.equal(applied, 150)
+		assert.equal(state.subPhase, "ToppleFall")
+
+		local events: { string }
+		state, events = BossGymComedyRules.stepSquat(state, 1.0, state.standX, state.standZ)
+		assert.equal(countEvents(events, "SquatShockwave"), 0)
+		assert.equal(countEvents(events, "SquatFinisherSlam"), 0)
+		assert.equal(state.subPhase, "ToppleFall")
+
+		state, events = BossGymComedyRules.stepSquat(state, 0.15, state.standX, state.standZ)
+		assert.equal(state.subPhase, "Resolved_Toppled")
+		assert.truthy(state.grantToppleDownReward)
+		assert.equal(state.downDurationSec, 5.0)
+		assert.equal(countEvents(events, "SquatToppleKnockdown"), 1)
+		assert.equal(state.shockwavesEmitted, 0)
+	end)
+
+	t.test(
+		"120s B13/B15 encounter cycles G02 -> 40s cooldown -> G03 -> 40s cooldown -> G01 -> pool exhausted",
+		function()
+			for _, monsterId in { 113, 115 } do
+				local comedy = BossGymComedyRules.createSchedulerState(monsterId)
+				local selectedIds: { string } = {}
+				local starts: { number } = {}
+				local activeUntil: number? = nil
+				local g02Duration = 0.75 + 3.0 + 7.5
+				local g03Duration = 0.80 + 0.0 + 5 * BossGymComedyRules.SQUAT_CLIP_LENGTH_SEC + 2.5
+				local g01Duration = 1.0 + 0.0 + 5.0 + 1.65
+				local t = 0
+				while t <= 180 + 1e-9 do
+					if activeUntil ~= nil and t + 1e-9 >= activeUntil then
+						comedy = BossGymComedyRules.markComedyEnded(comedy, t)
+						activeUntil = nil
+					end
+					local selected = BossGymComedyRules.trySelectComedy(comedy, {
+						now = t,
+						elapsedSec = t,
+						hpRatio = 0.50,
+						bossPhase = "Idle",
+						introFrozen = false,
+						hasActiveComedy = activeUntil ~= nil,
+						hasReadySignatureSlot = false,
+						b15ClimaxConsumed = true,
+					})
+					if selected ~= nil then
+						comedy = BossGymComedyRules.markComedyStarted(comedy, selected)
+						table.insert(selectedIds, selected)
+						table.insert(starts, t)
+						activeUntil = t
+							+ if selected == "G03"
+								then g03Duration
+								elseif selected == "G01" then g01Duration
+								else g02Duration
+					end
+					t += DT
+				end
+				assert.deepEqual(selectedIds, { "G02", "G03", "G01" })
+				assert.equal(comedy.usedCount, 3)
+				assert.truthy(starts[2] >= starts[1] + 40)
+				assert.truthy(starts[3] >= starts[2] + 40)
+				assert.equal(
+					BossGymComedyRules.trySelectComedy(comedy, {
+						now = 220,
+						elapsedSec = 220,
+						hpRatio = 0.50,
+						bossPhase = "Idle",
+						b15ClimaxConsumed = true,
+					}),
+					nil
+				)
+			end
+		end
+	)
+
+	t.test("Tail-break during G03 ToppleFall wins and never grants the topple down reward", function()
+		local placement = g03Placement(113, 1.30)
+		local state = BossGymComedyRules.createSquatState(3, placement, 200, 20, nil)
+		state = select(1, BossGymComedyRules.stepSquat(state, 0.80, 0, 0))
+		state = select(1, BossGymComedyRules.stepSquat(state, 0, state.standX, state.standZ))
+		state = select(1, BossGymComedyRules.stepSquat(state, 0.40, state.standX, state.standZ))
+		local toppled: boolean
+		state, toppled = BossGymComedyRules.applySquatKnockdownBuildup(state, 50)
+		assert.truthy(toppled)
+		assert.equal(state.subPhase, "ToppleFall")
+
+		local cancelled: boolean
+		state, cancelled = BossGymComedyRules.onSquatBossTailBroken(state)
+		assert.truthy(cancelled)
+		assert.equal(state.subPhase, "Cancelled_TailBroken")
+		assert.falsy(state.grantToppleDownReward)
+		assert.equal(state.downDurationSec, 0)
+
+		local events: { string }
+		state, events = BossGymComedyRules.stepSquat(state, 2.0, state.standX, state.standZ)
+		assert.equal(#events, 0)
+		assert.falsy(state.grantToppleDownReward)
+		assert.equal(state.subPhase, "Cancelled_TailBroken")
+	end)
+
+	local function g01Placement(monsterId: number, bossScale: number): BossGymComedyRules.ShakerPlacement
+		local placement = BossGymComedyRules.resolveShakerPlacement({
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			bossScale = bossScale,
+			monsterId = monsterId,
+		})
+		assert.truthy(placement ~= nil)
+		return placement :: BossGymComedyRules.ShakerPlacement
+	end
+
+	t.test("G01 full chug completion tosses the bottle then runs 8s ProteinRage and 2s Exhausted", function()
+		local placement = g01Placement(113, 1.30)
+		local state = BossGymComedyRules.createProteinState(1, placement, 980000, 20, nil)
+		local events: { string }
+		state, events = BossGymComedyRules.stepProtein(state, 1.0, 0, 0)
+		assert.equal(countEvents(events, "ProteinRunStarted"), 1)
+		state, events = BossGymComedyRules.stepProtein(state, 0, state.standX, state.standZ)
+		assert.equal(state.subPhase, "Drinking")
+
+		local gulps = 0
+		local drains = 0
+		local t = 0
+		while state.subPhase == "Drinking" and t < 8 do
+			state, events = BossGymComedyRules.stepProtein(state, DT, state.standX, state.standZ)
+			gulps += countEvents(events, "ProteinGulpBeat")
+			drains += countEvents(events, "ProteinLiquidDrained")
+			t += DT
+		end
+		assert.equal(state.subPhase, "TossAndFlex")
+		assert.equal(state.liquidStage, 0)
+		assert.equal(gulps, 6)
+		assert.truthy(drains >= 3)
+
+		local tossed = 0
+		t = 0
+		while state.subPhase == "TossAndFlex" and t < 3 do
+			state, events = BossGymComedyRules.stepProtein(state, DT, state.standX, state.standZ)
+			tossed += countEvents(events, "ProteinBottleTossed")
+			t += DT
+		end
+		assert.equal(tossed, 1)
+		assert.equal(state.subPhase, "Resolved_Enraged")
+		assert.truthy(state.grantProteinRageBuff)
+
+		local buff = BossGymComedyRules.createProteinBuffState()
+		local overlap = BossGymComedyRules.resolveProteinCombatModifiers(1.25, 1.40, true, buff)
+		assert.near(overlap.speedMult, 1.45)
+		assert.near(overlap.damageMult, 1.40 * 1.40)
+
+		local buffEvents: { string }
+		buff, buffEvents = BossGymComedyRules.stepProteinBuff(buff, 8.0)
+		assert.equal(buff.phase, "Exhausted")
+		assert.equal(countEvents(buffEvents, "ProteinExhaustedStarted"), 1)
+		buff, buffEvents = BossGymComedyRules.stepProteinBuff(buff, 2.0)
+		assert.equal(buff.phase, "Ended")
+		assert.equal(countEvents(buffEvents, "ProteinBuffEnded"), 1)
+	end)
+
+	t.test("G01 mid-chug DPS interrupt spit-takes into 5s knockdown with a frozen party threshold", function()
+		local placement = g01Placement(115, 0.85)
+		local partyHp = 980000 * 3.2
+		local state = BossGymComedyRules.createProteinState(2, placement, partyHp, 20, nil)
+		local frozen = state.interruptThreshold
+		assert.equal(frozen, BossGymComedyRules.computeProteinInterruptThreshold(partyHp))
+		state = select(1, BossGymComedyRules.stepProtein(state, 1.0, 0, 0))
+		state = select(1, BossGymComedyRules.stepProtein(state, 0, state.standX, state.standZ))
+		state = select(1, BossGymComedyRules.stepProtein(state, 1.5, state.standX, state.standZ))
+		assert.equal(state.subPhase, "Drinking")
+
+		-- Party shrinks mid-drink; the frozen threshold must stay at the 4P baseline.
+		assert.equal(state.interruptThreshold, frozen)
+		local interrupted: boolean
+		state, interrupted = BossGymComedyRules.applyProteinDamage(state, frozen)
+		assert.truthy(interrupted)
+		assert.equal(state.subPhase, "SpitTake")
+		assert.equal(state.interruptThreshold, frozen)
+
+		local events: { string }
+		state, events = BossGymComedyRules.stepProtein(state, 0.65, state.standX, state.standZ)
+		assert.equal(state.subPhase, "Resolved_Interrupted")
+		assert.truthy(state.grantInterruptDownReward)
+		assert.equal(state.downDurationSec, 5.0)
+		assert.equal(countEvents(events, "ProteinInterruptKnockdown"), 1)
+		assert.falsy(state.grantProteinRageBuff)
+	end)
+
+	t.test("Tail-break during G01 SpitTake and TossAndFlex wins and never grants comedy rewards", function()
+		local placement = g01Placement(113, 1.30)
+		local spit = BossGymComedyRules.createProteinState(3, placement, 980000, 20, nil)
+		spit = select(1, BossGymComedyRules.stepProtein(spit, 1.0, 0, 0))
+		spit = select(1, BossGymComedyRules.stepProtein(spit, 0, spit.standX, spit.standZ))
+		spit = select(1, BossGymComedyRules.applyProteinDamage(spit, spit.interruptThreshold))
+		assert.equal(spit.subPhase, "SpitTake")
+		local cancelled: boolean
+		spit, cancelled = BossGymComedyRules.onProteinBossTailBroken(spit)
+		assert.truthy(cancelled)
+		assert.equal(spit.subPhase, "Cancelled_TailBroken")
+		assert.falsy(spit.grantInterruptDownReward)
+		local events: { string }
+		spit, events = BossGymComedyRules.stepProtein(spit, 1.0, spit.standX, spit.standZ)
+		assert.equal(#events, 0)
+		assert.falsy(spit.grantInterruptDownReward)
+
+		local toss = BossGymComedyRules.createProteinState(4, placement, 980000, 20, nil)
+		toss = select(1, BossGymComedyRules.stepProtein(toss, 1.0, 0, 0))
+		toss = select(1, BossGymComedyRules.stepProtein(toss, 0, toss.standX, toss.standZ))
+		toss = select(1, BossGymComedyRules.stepProtein(toss, 5.0, toss.standX, toss.standZ))
+		assert.equal(toss.subPhase, "TossAndFlex")
+		toss, cancelled = BossGymComedyRules.onProteinBossTailBroken(toss)
+		assert.truthy(cancelled)
+		assert.equal(toss.subPhase, "Cancelled_TailBroken")
+		assert.falsy(toss.grantProteinRageBuff)
+		toss, events = BossGymComedyRules.stepProtein(toss, 2.0, toss.standX, toss.standZ)
+		assert.equal(#events, 0)
+		assert.falsy(toss.grantProteinRageBuff)
+	end)
+
+	t.test("B15 P035 preservation blocks comedy at or below 30% until the climax is consumed", function()
+		local scheduler = BossGymComedyRules.createSchedulerState(115)
+		local blocked = BossGymComedyRules.trySelectComedy(scheduler, {
+			now = 50,
+			elapsedSec = 50,
+			hpRatio = 0.28,
+			bossPhase = "Idle",
+			b15ClimaxConsumed = false,
+		})
+		assert.equal(blocked, nil)
+		local allowed = BossGymComedyRules.trySelectComedy(scheduler, {
+			now = 50,
+			elapsedSec = 50,
+			hpRatio = 0.28,
+			bossPhase = "Idle",
+			b15ClimaxConsumed = true,
+		})
+		assert.equal(allowed, "G02")
+	end)
+end

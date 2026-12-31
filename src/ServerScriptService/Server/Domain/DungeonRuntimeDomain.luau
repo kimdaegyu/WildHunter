@@ -43,8 +43,37 @@ local TutorialRules = if rulesFolder
 local BossReviveRules = if rulesFolder
 	then require(rulesFolder.BossReviveRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossReviveRules")
+local BossGymComedyRules = if rulesFolder
+	then require(rulesFolder.BossGymComedyRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossGymComedyRules")
 
 local DungeonRuntimeDomain = {}
+
+export type ComedyStepContext = {
+	bossX: number,
+	bossZ: number,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	bossScale: number?,
+	doorways: { BossGymComedyRules.ArenaDoorwaySample }?,
+	forbiddenCircles: { BossGymComedyRules.ForbiddenCircle }?,
+	baseAngleRad: number?,
+	candidateRoll: number?,
+}
+
+export type ComedyMirrorHitOutcome = {
+	accepted: boolean,
+	reason: string?,
+	nextWorld: DungeonWorldState,
+	shatteredNow: boolean,
+	instanceId: number,
+	mirrorHp: number,
+	mirrorMaxHp: number,
+	mirrorX: number,
+	mirrorZ: number,
+	mirrorScale: number,
+}
 
 export type FloorRuntimeState = {
 	floor: number,
@@ -83,6 +112,11 @@ export type FloorRuntimeState = {
 	bossTimerStartedAt: number?,
 	bossTimerExpiresAt: number?,
 	bossTimerExpiredSeq: number?,
+	bossEncounterElapsedSec: number?,
+	comedyScheduler: BossGymComedyRules.SchedulerState?,
+	activeComedy: BossGymComedyRules.ActiveComedyState?,
+	proteinBuff: BossGymComedyRules.ProteinBuffState?,
+	comedySeq: number?,
 }
 
 export type DungeonWorldState = {
@@ -130,6 +164,17 @@ export type BossHitOutcome = {
 	-- False for Invulnerable/Reflect/rejected hits: callers must not grant gauge, buffs, or lifesteal.
 	grantHitRewards: boolean,
 	reflectedDamage: number,
+	comedyCancelledReason: string?,
+	comedyCancelledPattern: BossGymComedyRules.ComedyPatternId?,
+	comedyCancelledInstanceId: number?,
+	comedyCancelledPlatePairs: number?,
+	comedyCancelledLiquidStage: number?,
+	comedySquatToppled: boolean?,
+	comedySquatInstanceId: number?,
+	comedySquatPlatePairs: number?,
+	comedyProteinInterrupted: boolean?,
+	comedyProteinInstanceId: number?,
+	comedyProteinLiquidStage: number?,
 }
 
 export type FloorStepEvent = {
@@ -147,7 +192,34 @@ export type FloorStepEvent = {
 		| "ApproachEnded"
 		| "BossTimerStarted"
 		| "BossTimerExpired"
-		| "PlayerAutoRevivedOutside",
+		| "PlayerAutoRevivedOutside"
+		| "ComedyMirrorSpawned"
+		| "ComedyMirrorRunStarted"
+		| "ComedyMirrorFlexStarted"
+		| "ComedyMirrorFlexBeat"
+		| "ComedyMirrorShatterDown"
+		| "ComedyMirrorEnded"
+		| "ComedySquatSpawned"
+		| "ComedySquatRunStarted"
+		| "ComedySquatLiftStarted"
+		| "ComedySquatRepStarted"
+		| "ComedySquatShockwave"
+		| "ComedySquatFinisherSlam"
+		| "ComedySquatExhausted"
+		| "ComedySquatToppleDown"
+		| "ComedySquatEnded"
+		| "ComedyProteinSpawned"
+		| "ComedyProteinRunStarted"
+		| "ComedyProteinDrinkStarted"
+		| "ComedyProteinGulpBeat"
+		| "ComedyProteinLiquidDrained"
+		| "ComedyProteinDrinkCompleted"
+		| "ComedyProteinBottleTossed"
+		| "ComedyProteinInterruptDown"
+		| "ComedyProteinRageStarted"
+		| "ComedyProteinExhaustedStarted"
+		| "ComedyProteinBuffEnded"
+		| "ComedyProteinEnded",
 	castId: number?,
 	stageId: number?,
 	resetSeq: number?,
@@ -168,6 +240,35 @@ export type FloorStepEvent = {
 	cameraShakePreset: string?,
 	moveDist: number?,
 	effectiveHitboxRange: number?,
+	comedyInstanceId: number?,
+	comedyReason: string?,
+	mirrorX: number?,
+	mirrorZ: number?,
+	mirrorScale: number?,
+	showTailHint: boolean?,
+	flexBeatCount: number?,
+	barbellX: number?,
+	barbellZ: number?,
+	barAxisX: number?,
+	barAxisZ: number?,
+	barbellScale: number?,
+	repIndex: number?,
+	totalReps: number?,
+	platePairs: number?,
+	waveTier: BossGymComedyRules.SquatWaveTier?,
+	ringSpeed: number?,
+	telegraphLeadSec: number?,
+	isFinisher: boolean?,
+	exhaustedSec: number?,
+	shakerX: number?,
+	shakerZ: number?,
+	shakerScale: number?,
+	liquidStage: number?,
+	interruptThreshold: number?,
+	drinkDurationSec: number?,
+	rageDurationSec: number?,
+	rageDamageMult: number?,
+	rageSpeedMult: number?,
 }
 
 -- Attaches pattern impact/feel metadata (nil fields for legacy synthetic patterns stay nil).
@@ -422,6 +523,13 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		bossTimerStartedAt = floorState.bossTimerStartedAt,
 		bossTimerExpiresAt = floorState.bossTimerExpiresAt,
 		bossTimerExpiredSeq = floorState.bossTimerExpiredSeq or 0,
+		bossEncounterElapsedSec = floorState.bossEncounterElapsedSec or 0,
+		comedyScheduler = if floorState.comedyScheduler ~= nil
+			then BossGymComedyRules.markComedyEnded(floorState.comedyScheduler, 0 / 0)
+			else nil,
+		activeComedy = if floorState.activeComedy ~= nil then table.clone(floorState.activeComedy) else nil,
+		proteinBuff = if floorState.proteinBuff ~= nil then table.clone(floorState.proteinBuff) else nil,
+		comedySeq = floorState.comedySeq or 0,
 	}
 end
 
@@ -590,6 +698,57 @@ local function resetEncounterBoss(
 	floorState.revivesUsedByUserId = {}
 	floorState.bossTimerStartedAt = nil
 	floorState.bossTimerExpiresAt = nil
+	floorState.bossEncounterElapsedSec = 0
+	floorState.comedyScheduler = BossGymComedyRules.resetScheduler(bossMonsterId)
+	floorState.activeComedy = nil
+	floorState.proteinBuff = nil
+end
+
+local function comedyConfigFrom(data: DungeonTableLoader.LoadedDungeonData): BossGymComedyRules.ComedyConfig
+	if data.bossComedyConfig ~= nil then
+		return data.bossComedyConfig
+	end
+	return BossGymComedyRules.getDefaultConfig()
+end
+
+local function ensureComedyScheduler(
+	floorState: FloorRuntimeState,
+	bossMonsterId: number
+): BossGymComedyRules.SchedulerState
+	local scheduler = floorState.comedyScheduler
+	if scheduler == nil or scheduler.monsterId ~= bossMonsterId then
+		scheduler = BossGymComedyRules.createSchedulerState(bossMonsterId)
+	end
+	return scheduler
+end
+
+local function isB15ClimaxConsumed(
+	budget: BossSignatureBudgetRules.SignatureBudgetState?,
+	bossMonsterId: number
+): boolean
+	if bossMonsterId ~= 115 or budget == nil then
+		return true
+	end
+	local schedule = BossSignatureBudgetRules.getSchedule(115)
+	for _, slot in schedule do
+		if slot.patternCode == "P035" then
+			if budget.triggeredSlots[slot.slotIndex] ~= true then
+				return false
+			end
+			if budget.pendingSlot ~= nil and budget.pendingSlot.patternCode == "P035" then
+				return false
+			end
+			if type(budget.queuedSlots) == "table" then
+				for _, queued in budget.queuedSlots do
+					if queued.patternCode == "P035" then
+						return false
+					end
+				end
+			end
+			return true
+		end
+	end
+	return true
 end
 
 local function bossAggroRadius(monster: DungeonTableLoader.MonsterConfig?): number
@@ -790,6 +949,11 @@ local function makeRuntime(
 		bossTimerStartedAt = nil,
 		bossTimerExpiresAt = nil,
 		bossTimerExpiredSeq = 0,
+		bossEncounterElapsedSec = 0,
+		comedyScheduler = BossGymComedyRules.createSchedulerState(floorCfg.bossMonsterId),
+		activeComedy = nil,
+		proteinBuff = nil,
+		comedySeq = 0,
 	}
 end
 
@@ -1237,11 +1401,18 @@ function DungeonRuntimeDomain.applyBossHit(
 
 	local bossMonsterId = resolveBossMonsterId(data, floorCfg, runtime.isTutorial)
 	local monster = data.monstersById[bossMonsterId]
+	local comedyCfg = comedyConfigFrom(data)
+	local tailRuntimeBefore = runtime.boss.parts.Tail
+	local tailBrokenBefore = tailRuntimeBefore ~= nil and tailRuntimeBefore.broken == true
+	local partBreakMult = if cmd.partId == "Tail"
+		then BossGymComedyRules.getTailBreakMultiplier(runtime.activeComedy, tailBrokenBefore, comedyCfg)
+		else 1
 	local hitResult = BossCombatFSM.applyHit(runtime.boss, {
 		damage = cmd.damage,
+		suppressFlinch = runtime.activeComedy ~= nil,
 		stunDamage = cmd.stunDamage,
 		knockdownDamage = cmd.knockdownDamage,
-		partBreakDamage = cmd.partBreakDamage,
+		partBreakDamage = cmd.partBreakDamage * partBreakMult,
 		partId = cmd.partId,
 		attackSerial = cmd.attackSerial,
 		attackerUserId = cmd.userId,
@@ -1305,8 +1476,156 @@ function DungeonRuntimeDomain.applyBossHit(
 	local hunterExpReward = 0
 	local goldReward = 0
 	local breakRecipientUserIds: { number } = {}
+	local comedyCancelledReason: string? = nil
+	local comedyCancelledPattern: BossGymComedyRules.ComedyPatternId? = nil
+	local comedyCancelledInstanceId: number? = nil
+	local comedyCancelledPlatePairs: number? = nil
+	local comedyCancelledLiquidStage: number? = nil
+	local comedySquatToppled = false
+	local comedySquatInstanceId: number? = nil
+	local comedySquatPlatePairs: number? = nil
+	local comedyProteinInterrupted = false
+	local comedyProteinInstanceId: number? = nil
+	local comedyProteinLiquidStage: number? = nil
 	if hitResult.brokenPartId ~= nil then
 		breakRecipientUserIds = sortedUserIds(session.encounterParticipants)
+	end
+	if nextFloor.activeComedy ~= nil then
+		local activeComedy = nextFloor.activeComedy
+		if activeComedy.patternId == "G02" then
+			local activeMirror = activeComedy :: BossGymComedyRules.MirrorState
+			if hitResult.bossKilled then
+				BossGymComedyRules.cancelMirror(activeMirror)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "BossDead"
+				comedyCancelledPattern = "G02"
+				comedyCancelledInstanceId = activeMirror.instanceId
+			elseif hitResult.brokenPartId == "Tail" then
+				local _, cancelledNow = BossGymComedyRules.onBossTailBroken(activeMirror)
+				if cancelledNow then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					comedyCancelledReason = "TailBroken"
+					comedyCancelledPattern = "G02"
+					comedyCancelledInstanceId = activeMirror.instanceId
+				end
+			elseif
+				hitResult.state.phase == "KnockedDown"
+				or (
+					activeMirror.subPhase ~= "ShockFreeze"
+					and (hitResult.triggeredStun or hitResult.triggeredPartBreakStagger)
+				)
+			then
+				BossGymComedyRules.cancelMirror(activeMirror)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "Interrupted"
+				comedyCancelledPattern = "G02"
+				comedyCancelledInstanceId = activeMirror.instanceId
+			end
+		elseif activeComedy.patternId == "G03" then
+			local activeSquat = activeComedy :: BossGymComedyRules.SquatState
+			if hitResult.bossKilled then
+				BossGymComedyRules.cancelSquat(activeSquat)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "BossDead"
+				comedyCancelledPattern = "G03"
+				comedyCancelledInstanceId = activeSquat.instanceId
+				comedyCancelledPlatePairs = activeSquat.platePairs
+			elseif hitResult.brokenPartId == "Tail" then
+				local _, cancelledNow = BossGymComedyRules.onSquatBossTailBroken(activeSquat)
+				if cancelledNow then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					comedyCancelledReason = "TailBroken"
+					comedyCancelledPattern = "G03"
+					comedyCancelledInstanceId = activeSquat.instanceId
+					comedyCancelledPlatePairs = activeSquat.platePairs
+				end
+			elseif
+				hitResult.state.phase == "KnockedDown"
+				or (
+					activeSquat.subPhase ~= "ToppleFall"
+					and (hitResult.triggeredStun or hitResult.triggeredPartBreakStagger)
+				)
+			then
+				BossGymComedyRules.cancelSquat(activeSquat)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "Interrupted"
+				comedyCancelledPattern = "G03"
+				comedyCancelledInstanceId = activeSquat.instanceId
+				comedyCancelledPlatePairs = activeSquat.platePairs
+			elseif activeSquat.subPhase == "Squatting" and hitResult.grantHitRewards then
+				local nextSquat, toppledNow =
+					BossGymComedyRules.applySquatKnockdownBuildup(activeSquat, cmd.knockdownDamage, comedyCfg)
+				nextFloor.activeComedy = nextSquat
+				if toppledNow then
+					comedySquatToppled = true
+					comedySquatInstanceId = nextSquat.instanceId
+					comedySquatPlatePairs = nextSquat.platePairs
+				end
+			end
+		elseif activeComedy.patternId == "G01" then
+			local activeProtein = activeComedy :: BossGymComedyRules.ProteinState
+			if hitResult.bossKilled then
+				BossGymComedyRules.cancelProtein(activeProtein)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "BossDead"
+				comedyCancelledPattern = "G01"
+				comedyCancelledInstanceId = activeProtein.instanceId
+				comedyCancelledLiquidStage = activeProtein.liquidStage
+			elseif hitResult.brokenPartId == "Tail" then
+				local _, cancelledNow = BossGymComedyRules.onProteinBossTailBroken(activeProtein)
+				if cancelledNow then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					comedyCancelledReason = "TailBroken"
+					comedyCancelledPattern = "G01"
+					comedyCancelledInstanceId = activeProtein.instanceId
+					comedyCancelledLiquidStage = activeProtein.liquidStage
+				end
+			elseif
+				hitResult.state.phase == "KnockedDown"
+				or (
+					activeProtein.subPhase ~= "SpitTake"
+					and (hitResult.triggeredStun or hitResult.triggeredPartBreakStagger)
+				)
+			then
+				BossGymComedyRules.cancelProtein(activeProtein)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "Interrupted"
+				comedyCancelledPattern = "G01"
+				comedyCancelledInstanceId = activeProtein.instanceId
+				comedyCancelledLiquidStage = activeProtein.liquidStage
+			elseif
+				activeProtein.subPhase == "Drinking"
+				and hitResult.grantHitRewards
+				and hitResult.appliedHpDamage > 0
+			then
+				local nextProtein, interruptedNow =
+					BossGymComedyRules.applyProteinDamage(activeProtein, hitResult.appliedHpDamage, comedyCfg)
+				nextFloor.activeComedy = nextProtein
+				if interruptedNow then
+					comedyProteinInterrupted = true
+					comedyProteinInstanceId = nextProtein.instanceId
+					comedyProteinLiquidStage = nextProtein.liquidStage
+				end
+			end
+		end
 	end
 	if hitResult.bossKilled then
 		nextFloor.bossCleared = true
@@ -1331,6 +1650,8 @@ function DungeonRuntimeDomain.applyBossHit(
 		nextFloor.downedPlayers = {}
 		nextFloor.bossTimerStartedAt = nil
 		nextFloor.bossTimerExpiresAt = nil
+		nextFloor.activeComedy = nil
+		nextFloor.proteinBuff = nil
 	end
 
 	return {
@@ -1352,6 +1673,88 @@ function DungeonRuntimeDomain.applyBossHit(
 		damageState = hitResult.damageState,
 		grantHitRewards = hitResult.grantHitRewards,
 		reflectedDamage = hitResult.reflectedDamage,
+		comedyCancelledReason = comedyCancelledReason,
+		comedyCancelledPattern = comedyCancelledPattern,
+		comedyCancelledInstanceId = comedyCancelledInstanceId,
+		comedyCancelledPlatePairs = comedyCancelledPlatePairs,
+		comedyCancelledLiquidStage = comedyCancelledLiquidStage,
+		comedySquatToppled = comedySquatToppled,
+		comedySquatInstanceId = comedySquatInstanceId,
+		comedySquatPlatePairs = comedySquatPlatePairs,
+		comedyProteinInterrupted = comedyProteinInterrupted,
+		comedyProteinInstanceId = comedyProteinInstanceId,
+		comedyProteinLiquidStage = comedyProteinLiquidStage,
+	}
+end
+
+function DungeonRuntimeDomain.applyComedyMirrorHit(
+	world: DungeonWorldState,
+	data: DungeonTableLoader.LoadedDungeonData,
+	userId: number,
+	damage: number,
+	_now: number
+): ComedyMirrorHitOutcome
+	local function rejected(reason: string): ComedyMirrorHitOutcome
+		return {
+			accepted = false,
+			reason = reason,
+			nextWorld = world,
+			shatteredNow = false,
+			instanceId = 0,
+			mirrorHp = 0,
+			mirrorMaxHp = 0,
+			mirrorX = 0,
+			mirrorZ = 0,
+			mirrorScale = 1.4,
+		}
+	end
+	if type(damage) ~= "number" or damage ~= damage or damage <= 0 or damage == math.huge then
+		return rejected("InvalidDamage")
+	end
+	local ownerId, runtime = memberRuntime(world, userId)
+	if ownerId == nil or runtime == nil then
+		return rejected("NotInDungeon")
+	end
+	if data.floorsByNumber[runtime.floor] == nil then
+		return rejected("NotInDungeon")
+	end
+	if runtime.bossCleared or runtime.boss.phase == "Dead" then
+		return rejected("BossDead")
+	end
+	if runtime.downedPlayers ~= nil and runtime.downedPlayers[userId] ~= nil then
+		return rejected("PlayerDowned")
+	end
+	if runtime.session.bossZonePlayers[userId] ~= true and runtime.session.encounterParticipants[userId] ~= true then
+		return rejected("NotBossParticipant")
+	end
+	local activeComedy = runtime.activeComedy
+	if
+		activeComedy == nil
+		or activeComedy.patternId ~= "G02"
+		or activeComedy.resolved
+		or activeComedy.subPhase == "ShockFreeze"
+	then
+		return rejected("NoActiveMirror")
+	end
+	local activeMirror = activeComedy :: BossGymComedyRules.MirrorState
+	local nextMirror, shatteredNow = BossGymComedyRules.damageMirror(activeMirror, damage)
+	if nextMirror.mirrorHp == activeMirror.mirrorHp and not shatteredNow then
+		return rejected("MirrorNotDamageable")
+	end
+	local nextWorld = copyWorld(world)
+	local nextFloor = nextWorld.floors[ownerId]
+	nextFloor.activeComedy = nextMirror
+	return {
+		accepted = true,
+		reason = nil,
+		nextWorld = nextWorld,
+		shatteredNow = shatteredNow,
+		instanceId = nextMirror.instanceId,
+		mirrorHp = nextMirror.mirrorHp,
+		mirrorMaxHp = nextMirror.mirrorMaxHp,
+		mirrorX = nextMirror.mirrorX,
+		mirrorZ = nextMirror.mirrorZ,
+		mirrorScale = nextMirror.mirrorScale,
 	}
 end
 
@@ -1492,7 +1895,8 @@ function DungeonRuntimeDomain.stepFloor(
 	now: number,
 	dt: number,
 	candidates: { PlayerCandidateInput },
-	rng: () -> number
+	rng: () -> number,
+	comedyContext: ComedyStepContext?
 ): (DungeonWorldState, { FloorStepEvent })
 	local runtime = world.floors[ownerUserId]
 	if runtime == nil then
@@ -1606,6 +2010,9 @@ function DungeonRuntimeDomain.stepFloor(
 		nextFloor.patternCooldownUntil = {}
 		nextFloor.reflectCooldownUntil = 0
 		nextFloor.bossIntroFreezeUntil = nil
+		nextFloor.bossEncounterElapsedSec = 0
+		nextFloor.comedyScheduler = BossGymComedyRules.resetScheduler(bossMonsterId)
+		nextFloor.activeComedy = nil
 		table.insert(events, {
 			floor = floorNumber,
 			kind = "BossRespawned",
@@ -1678,6 +2085,16 @@ function DungeonRuntimeDomain.stepFloor(
 		nextFloor.bossMainTargetUserId = nil
 	end
 	if session.bossEncounterActive and boss.phase ~= "Dead" then
+		if
+			not introFrozen
+			and not runtime.bossCleared
+			and type(dt) == "number"
+			and dt == dt
+			and dt > 0
+			and dt < math.huge
+		then
+			nextFloor.bossEncounterElapsedSec = (nextFloor.bossEncounterElapsedSec or 0) + dt
+		end
 		local budgetNow = nextFloor.signatureBudget
 		if budgetNow == nil or budgetNow.monsterId ~= bossMonsterId then
 			budgetNow = BossSignatureBudgetRules.createInitial(bossMonsterId)
@@ -1818,9 +2235,17 @@ function DungeonRuntimeDomain.stepFloor(
 	end
 
 	local POST_PATTERN_IDLE_SEC = 0.80
+	local comedyCfg = comedyConfigFrom(data)
 
 	local function trySelectOrApproach(allowEnterApproach: boolean)
-		if introFrozen or not session.bossEncounterActive or boss.phase ~= "Idle" or mainTargetId == nil then
+		if
+			introFrozen
+			or not session.bossEncounterActive
+			or boss.phase ~= "Idle"
+			or mainTargetId == nil
+			or nextFloor.activeComedy ~= nil
+			or (nextFloor.proteinBuff ~= nil and nextFloor.proteinBuff.phase == "Exhausted")
+		then
 			return
 		end
 		local hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1
@@ -1933,6 +2358,138 @@ function DungeonRuntimeDomain.stepFloor(
 					}, p047)
 				)
 				return
+			end
+		end
+
+		-- Priority 2: Gym-comedy patterns (G02 Ego Mirror / G03 Overhead Squat on B13/B15),
+		-- strictly AFTER signature budget & B15 P035.
+		if comedyContext ~= nil and nextFloor.activeComedy == nil then
+			local scheduler = ensureComedyScheduler(nextFloor, bossMonsterId)
+			local roll = if comedyContext.candidateRoll ~= nil
+				then comedyContext.candidateRoll
+				elseif type(rng) == "function" then rng()
+				else nil
+			local comedyId = BossGymComedyRules.trySelectComedy(scheduler, {
+				now = now,
+				elapsedSec = nextFloor.bossEncounterElapsedSec or 0,
+				hpRatio = hpRatio,
+				bossPhase = boss.phase,
+				introFrozen = introFrozen,
+				hasActiveComedy = false,
+				hasReadySignatureSlot = readySlot ~= nil,
+				b15ClimaxConsumed = isB15ClimaxConsumed(budget, bossMonsterId),
+				candidateRoll = roll,
+			}, comedyCfg)
+			if comedyId == "G02" then
+				local placement = BossGymComedyRules.resolveMirrorPlacement({
+					arenaCenterX = comedyContext.arenaCenterX,
+					arenaCenterZ = comedyContext.arenaCenterZ,
+					arenaRadius = comedyContext.arenaRadius,
+					bossX = comedyContext.bossX,
+					bossZ = comedyContext.bossZ,
+					bossScale = comedyContext.bossScale or floorCfg.bossScale,
+					doorways = comedyContext.doorways,
+					forbiddenCircles = comedyContext.forbiddenCircles,
+					baseAngleRad = comedyContext.baseAngleRad,
+				})
+				if placement ~= nil then
+					local instanceId = (nextFloor.comedySeq or 0) + 1
+					nextFloor.comedySeq = instanceId
+					local mirrorMaxHp = BossGymComedyRules.computeMirrorMaxHp(boss.maxHp, comedyCfg)
+					local mirrorState = BossGymComedyRules.createMirrorState(
+						instanceId,
+						placement,
+						mirrorMaxHp,
+						brokenParts.Tail == true,
+						now,
+						comedyCfg
+					)
+					nextFloor.comedyScheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
+					nextFloor.activeComedy = mirrorState
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyMirrorSpawned",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = instanceId,
+						mirrorX = mirrorState.mirrorX,
+						mirrorZ = mirrorState.mirrorZ,
+						mirrorScale = mirrorState.mirrorScale,
+						showTailHint = mirrorState.showTailHint,
+					})
+					return
+				end
+			elseif comedyId == "G03" then
+				local placement = BossGymComedyRules.resolveBarbellPlacement({
+					arenaCenterX = comedyContext.arenaCenterX,
+					arenaCenterZ = comedyContext.arenaCenterZ,
+					arenaRadius = comedyContext.arenaRadius,
+					bossX = comedyContext.bossX,
+					bossZ = comedyContext.bossZ,
+					bossScale = comedyContext.bossScale or floorCfg.bossScale,
+					monsterId = bossMonsterId,
+					doorways = comedyContext.doorways,
+					forbiddenCircles = comedyContext.forbiddenCircles,
+					baseAngleRad = comedyContext.baseAngleRad,
+				})
+				if placement ~= nil then
+					local instanceId = (nextFloor.comedySeq or 0) + 1
+					nextFloor.comedySeq = instanceId
+					local baseKdThreshold = if boss.knockdownThreshold > 0 then boss.knockdownThreshold else 100
+					local squatState =
+						BossGymComedyRules.createSquatState(instanceId, placement, baseKdThreshold, now, comedyCfg)
+					nextFloor.comedyScheduler = BossGymComedyRules.markComedyStarted(scheduler, "G03")
+					nextFloor.activeComedy = squatState
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedySquatSpawned",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = instanceId,
+						barbellX = squatState.barbellX,
+						barbellZ = squatState.barbellZ,
+						barAxisX = squatState.barAxisX,
+						barAxisZ = squatState.barAxisZ,
+						barbellScale = squatState.barbellScale,
+						totalReps = squatState.totalReps,
+						platePairs = squatState.platePairs,
+					})
+					return
+				end
+			elseif comedyId == "G01" then
+				local placement = BossGymComedyRules.resolveShakerPlacement({
+					arenaCenterX = comedyContext.arenaCenterX,
+					arenaCenterZ = comedyContext.arenaCenterZ,
+					arenaRadius = comedyContext.arenaRadius,
+					bossX = comedyContext.bossX,
+					bossZ = comedyContext.bossZ,
+					bossScale = comedyContext.bossScale or floorCfg.bossScale,
+					monsterId = bossMonsterId,
+					doorways = comedyContext.doorways,
+					forbiddenCircles = comedyContext.forbiddenCircles,
+					baseAngleRad = comedyContext.baseAngleRad,
+				})
+				if placement ~= nil then
+					local instanceId = (nextFloor.comedySeq or 0) + 1
+					nextFloor.comedySeq = instanceId
+					local proteinState =
+						BossGymComedyRules.createProteinState(instanceId, placement, boss.maxHp, now, comedyCfg)
+					nextFloor.comedyScheduler = BossGymComedyRules.markComedyStarted(scheduler, "G01")
+					nextFloor.activeComedy = proteinState
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinSpawned",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = instanceId,
+						shakerX = proteinState.shakerX,
+						shakerZ = proteinState.shakerZ,
+						shakerScale = proteinState.shakerScale,
+						liquidStage = proteinState.liquidStage,
+						interruptThreshold = proteinState.interruptThreshold,
+					})
+					return
+				end
 			end
 		end
 
@@ -2069,10 +2626,52 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 	end
 
-	-- Exit Approach only when target is lost, an HP-queued P047 is ready, we closed to melee range (<= 13),
-	-- or an actual eligible mid-range pattern can immediately fire (<= 32) without stalling in Idle.
+	-- Step post-drink ProteinRage -> Exhausted buff before approach/pattern evaluation.
+	if nextFloor.proteinBuff ~= nil then
+		if not session.bossEncounterActive or boss.phase == "Dead" then
+			nextFloor.proteinBuff = nil
+			table.insert(events, {
+				floor = floorNumber,
+				kind = "ComedyProteinBuffEnded",
+				resetSeq = nextFloor.bossResetSeq,
+				castId = nextFloor.bossCastSeq,
+			})
+		else
+			local nextBuff, buffEvents = BossGymComedyRules.stepProteinBuff(nextFloor.proteinBuff, dt)
+			if nextBuff.phase == "Ended" then
+				nextFloor.proteinBuff = nil
+			else
+				nextFloor.proteinBuff = nextBuff
+			end
+			for _, buffEvent in buffEvents do
+				if buffEvent == "ProteinExhaustedStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinExhaustedStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						exhaustedSec = nextBuff.exhaustedSec,
+					})
+				elseif buffEvent == "ProteinBuffEnded" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinBuffEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+					})
+				end
+			end
+		end
+	end
+
+	-- Exit Approach only when target is lost, boss enters post-rage Exhausted, an HP-queued P047 is ready,
+	-- we closed to melee range (<= 13), or an actual eligible mid-range pattern can immediately fire (<= 32) without stalling in Idle.
 	if session.bossEncounterActive and boss.phase == "Approach" then
-		if mainTargetId == nil or #aggroCandidates == 0 then
+		if
+			mainTargetId == nil
+			or #aggroCandidates == 0
+			or (nextFloor.proteinBuff ~= nil and nextFloor.proteinBuff.phase == "Exhausted")
+		then
 			boss = BossCombatFSM.stopApproach(boss)
 			table.insert(events, { floor = floorNumber, kind = "ApproachEnded" })
 		else
@@ -2100,13 +2699,470 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 	end
 
+	if nextFloor.activeComedy ~= nil then
+		local activeComedy = nextFloor.activeComedy
+		if activeComedy.patternId == "G02" then
+			local activeMirror = activeComedy :: BossGymComedyRules.MirrorState
+			if
+				not session.bossEncounterActive
+				or boss.phase == "Dead"
+				or boss.phase == "KnockedDown"
+				or (activeMirror.subPhase ~= "ShockFreeze" and (boss.phase == "Stunned" or boss.phase == "PartBreak"))
+			then
+				BossGymComedyRules.cancelMirror(activeMirror)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "ComedyMirrorEnded",
+					resetSeq = nextFloor.bossResetSeq,
+					castId = nextFloor.bossCastSeq,
+					comedyInstanceId = activeMirror.instanceId,
+					comedyReason = "Interrupted",
+					mirrorX = activeMirror.mirrorX,
+					mirrorZ = activeMirror.mirrorZ,
+				})
+			end
+		elseif activeComedy.patternId == "G03" then
+			local activeSquat = activeComedy :: BossGymComedyRules.SquatState
+			if
+				not session.bossEncounterActive
+				or boss.phase == "Dead"
+				or boss.phase == "KnockedDown"
+				or (activeSquat.subPhase ~= "ToppleFall" and (boss.phase == "Stunned" or boss.phase == "PartBreak"))
+			then
+				BossGymComedyRules.cancelSquat(activeSquat)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "ComedySquatEnded",
+					resetSeq = nextFloor.bossResetSeq,
+					castId = nextFloor.bossCastSeq,
+					comedyInstanceId = activeSquat.instanceId,
+					comedyReason = "Interrupted",
+					barbellX = activeSquat.barbellX,
+					barbellZ = activeSquat.barbellZ,
+					platePairs = activeSquat.platePairs,
+				})
+			end
+		elseif activeComedy.patternId == "G01" then
+			local activeProtein = activeComedy :: BossGymComedyRules.ProteinState
+			if
+				not session.bossEncounterActive
+				or boss.phase == "Dead"
+				or boss.phase == "KnockedDown"
+				or (activeProtein.subPhase ~= "SpitTake" and (boss.phase == "Stunned" or boss.phase == "PartBreak"))
+			then
+				BossGymComedyRules.cancelProtein(activeProtein)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "ComedyProteinEnded",
+					resetSeq = nextFloor.bossResetSeq,
+					castId = nextFloor.bossCastSeq,
+					comedyInstanceId = activeProtein.instanceId,
+					comedyReason = "Interrupted",
+					shakerX = activeProtein.shakerX,
+					shakerZ = activeProtein.shakerZ,
+					shakerScale = activeProtein.shakerScale,
+					liquidStage = activeProtein.liquidStage,
+				})
+			end
+		end
+	end
+
 	trySelectOrApproach(true)
 
-	local activePattern = boss.activePattern
-	local stepped, fsmEvents = BossCombatFSM.step(boss, dt)
-	local approachTimedOut = false
 	local monster = data.monstersById[bossMonsterId]
 	local baseDamage = if monster ~= nil then monster.baseDamage else 0
+	local bossStepDt = dt
+	if nextFloor.activeComedy ~= nil then
+		local activeComedy = nextFloor.activeComedy
+		if activeComedy.patternId == "G02" then
+			local activeMirror = activeComedy :: BossGymComedyRules.MirrorState
+			local bossPosX = if comedyContext ~= nil then comedyContext.bossX else activeMirror.mirrorX
+			local bossPosZ = if comedyContext ~= nil then comedyContext.bossZ else activeMirror.mirrorZ
+			local nextMirror, comedyEvents =
+				BossGymComedyRules.stepMirror(activeMirror, dt, bossPosX, bossPosZ, comedyCfg)
+			nextFloor.activeComedy = nextMirror
+			for _, comedyEvent in comedyEvents do
+				if comedyEvent == "RunStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyMirrorRunStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextMirror.instanceId,
+						mirrorX = nextMirror.mirrorX,
+						mirrorZ = nextMirror.mirrorZ,
+					})
+				elseif comedyEvent == "FlexStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyMirrorFlexStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextMirror.instanceId,
+						mirrorX = nextMirror.mirrorX,
+						mirrorZ = nextMirror.mirrorZ,
+						showTailHint = nextMirror.showTailHint,
+					})
+				elseif comedyEvent == "FlexSparkleBeat" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyMirrorFlexBeat",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextMirror.instanceId,
+						mirrorX = nextMirror.mirrorX,
+						mirrorZ = nextMirror.mirrorZ,
+						flexBeatCount = nextMirror.flexBeatCount,
+					})
+				elseif comedyEvent == "MirrorShatterKnockdown" then
+					local downedBoss, appliedDown = BossCombatFSM.applyComedyKnockdown(boss, nextMirror.downDurationSec)
+					if appliedDown then
+						boss = downedBoss
+						-- Only time after ShockFreeze expires belongs to the new down window.
+						local freezeRemaining = math.max(0, nextMirror.subPhaseElapsed - activeMirror.subPhaseElapsed)
+						bossStepDt = math.max(0, dt - freezeRemaining)
+					end
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyMirrorShatterDown",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextMirror.instanceId,
+						mirrorX = nextMirror.mirrorX,
+						mirrorZ = nextMirror.mirrorZ,
+						mirrorScale = nextMirror.mirrorScale,
+						downDurationSec = nextMirror.downDurationSec,
+					})
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyMirrorEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextMirror.instanceId,
+						comedyReason = "MirrorShattered",
+						mirrorX = nextMirror.mirrorX,
+						mirrorZ = nextMirror.mirrorZ,
+					})
+				elseif comedyEvent == "MirrorExpired" then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyMirrorEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextMirror.instanceId,
+						comedyReason = "Expired",
+						mirrorX = nextMirror.mirrorX,
+						mirrorZ = nextMirror.mirrorZ,
+					})
+				end
+			end
+		elseif activeComedy.patternId == "G03" then
+			local activeSquat = activeComedy :: BossGymComedyRules.SquatState
+			local bossPosX = if comedyContext ~= nil then comedyContext.bossX else activeSquat.standX
+			local bossPosZ = if comedyContext ~= nil then comedyContext.bossZ else activeSquat.standZ
+			local nextSquat, squatEvents = BossGymComedyRules.stepSquat(activeSquat, dt, bossPosX, bossPosZ, comedyCfg)
+			nextFloor.activeComedy = nextSquat
+			local startedRep = activeSquat.repIndex
+			local emittedWaveRep = activeSquat.shockwavesEmitted
+			for _, squatEvent in squatEvents do
+				if squatEvent == "SquatRunStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedySquatRunStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextSquat.instanceId,
+						barbellX = nextSquat.barbellX,
+						barbellZ = nextSquat.barbellZ,
+					})
+				elseif squatEvent == "SquatLiftStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedySquatLiftStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextSquat.instanceId,
+						barbellX = nextSquat.barbellX,
+						barbellZ = nextSquat.barbellZ,
+						barbellScale = nextSquat.barbellScale,
+						totalReps = nextSquat.totalReps,
+						platePairs = 1,
+					})
+				elseif squatEvent == "SquatRepStarted" then
+					startedRep = math.clamp(startedRep + 1, 1, nextSquat.totalReps)
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedySquatRepStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextSquat.instanceId,
+						barbellX = nextSquat.barbellX,
+						barbellZ = nextSquat.barbellZ,
+						barbellScale = nextSquat.barbellScale,
+						repIndex = startedRep,
+						totalReps = nextSquat.totalReps,
+						platePairs = math.clamp(startedRep, 1, 5),
+					})
+				elseif squatEvent == "SquatShockwave" or squatEvent == "SquatFinisherSlam" then
+					local isFinisher = squatEvent == "SquatFinisherSlam"
+					local waveRep: number
+					if isFinisher then
+						waveRep = nextSquat.totalReps
+					else
+						emittedWaveRep = math.clamp(emittedWaveRep + 1, 1, math.max(1, nextSquat.totalReps - 1))
+						waveRep = emittedWaveRep
+					end
+					local profile = BossGymComedyRules.getSquatWaveProfile(waveRep, nextSquat.totalReps, comedyCfg)
+					local waveDamage = math.max(1, math.floor(baseDamage * profile.damageMult + 0.5))
+					table.insert(events, {
+						floor = floorNumber,
+						kind = if isFinisher then "ComedySquatFinisherSlam" else "ComedySquatShockwave",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextSquat.instanceId,
+						barbellX = nextSquat.barbellX,
+						barbellZ = nextSquat.barbellZ,
+						barbellScale = nextSquat.barbellScale,
+						repIndex = waveRep,
+						totalReps = nextSquat.totalReps,
+						platePairs = math.clamp(waveRep, 1, 5),
+						waveTier = profile.tier,
+						ringSpeed = profile.ringSpeed,
+						damage = waveDamage,
+						telegraphLeadSec = profile.telegraphLeadSec,
+						isFinisher = profile.isFinisher,
+					})
+				elseif squatEvent == "SquatExhaustedStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedySquatExhausted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextSquat.instanceId,
+						barbellX = nextSquat.barbellX,
+						barbellZ = nextSquat.barbellZ,
+						barbellScale = nextSquat.barbellScale,
+						platePairs = nextSquat.platePairs,
+						exhaustedSec = comedyCfg.g03ExhaustedSec,
+					})
+				elseif squatEvent == "SquatToppleKnockdown" then
+					local downedBoss, appliedDown = BossCombatFSM.applyComedyKnockdown(boss, nextSquat.downDurationSec)
+					if appliedDown then
+						boss = downedBoss
+						-- Only time after ToppleFall expires belongs to the new GroggyExpose down window.
+						local fallRemaining = math.max(0, nextSquat.subPhaseElapsed - activeSquat.subPhaseElapsed)
+						bossStepDt = math.max(0, dt - fallRemaining)
+					end
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedySquatToppleDown",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextSquat.instanceId,
+						downDurationSec = nextSquat.downDurationSec,
+						platePairs = nextSquat.platePairs,
+					})
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedySquatEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextSquat.instanceId,
+						comedyReason = "Toppled",
+						barbellX = nextSquat.barbellX,
+						barbellZ = nextSquat.barbellZ,
+						platePairs = nextSquat.platePairs,
+					})
+				elseif squatEvent == "SquatCompleted" then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedySquatEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextSquat.instanceId,
+						comedyReason = "Completed",
+						barbellX = nextSquat.barbellX,
+						barbellZ = nextSquat.barbellZ,
+						platePairs = nextSquat.platePairs,
+					})
+				end
+			end
+		elseif activeComedy.patternId == "G01" then
+			local activeProtein = activeComedy :: BossGymComedyRules.ProteinState
+			local bossPosX = if comedyContext ~= nil then comedyContext.bossX else activeProtein.standX
+			local bossPosZ = if comedyContext ~= nil then comedyContext.bossZ else activeProtein.standZ
+			local nextProtein, proteinEvents =
+				BossGymComedyRules.stepProtein(activeProtein, dt, bossPosX, bossPosZ, comedyCfg)
+			nextFloor.activeComedy = nextProtein
+			for _, proteinEvent in proteinEvents do
+				if proteinEvent == "ProteinRunStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinRunStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						shakerX = nextProtein.shakerX,
+						shakerZ = nextProtein.shakerZ,
+						shakerScale = nextProtein.shakerScale,
+					})
+				elseif proteinEvent == "ProteinDrinkStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinDrinkStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						shakerX = nextProtein.shakerX,
+						shakerZ = nextProtein.shakerZ,
+						shakerScale = nextProtein.shakerScale,
+						liquidStage = nextProtein.liquidStage,
+						drinkDurationSec = comedyCfg.g01DrinkDurationSec,
+						interruptThreshold = nextProtein.interruptThreshold,
+					})
+				elseif proteinEvent == "ProteinGulpBeat" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinGulpBeat",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						shakerX = nextProtein.shakerX,
+						shakerZ = nextProtein.shakerZ,
+						liquidStage = nextProtein.liquidStage,
+					})
+				elseif proteinEvent == "ProteinLiquidDrained" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinLiquidDrained",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						liquidStage = nextProtein.liquidStage,
+					})
+				elseif proteinEvent == "ProteinDrinkCompleted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinDrinkCompleted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						shakerScale = nextProtein.shakerScale,
+						liquidStage = 0,
+					})
+				elseif proteinEvent == "ProteinBottleTossed" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinBottleTossed",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						shakerScale = nextProtein.shakerScale,
+					})
+				elseif proteinEvent == "ProteinInterruptKnockdown" then
+					local downedBoss, appliedDown =
+						BossCombatFSM.applyComedyKnockdown(boss, nextProtein.downDurationSec)
+					if appliedDown then
+						boss = downedBoss
+						local spitRemaining = math.max(0, nextProtein.subPhaseElapsed - activeProtein.subPhaseElapsed)
+						bossStepDt = math.max(0, dt - spitRemaining)
+					end
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinInterruptDown",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						downDurationSec = nextProtein.downDurationSec,
+						liquidStage = nextProtein.liquidStage,
+					})
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						comedyReason = "Interrupted",
+						shakerX = nextProtein.shakerX,
+						shakerZ = nextProtein.shakerZ,
+						shakerScale = nextProtein.shakerScale,
+						liquidStage = nextProtein.liquidStage,
+					})
+				elseif proteinEvent == "ProteinRageGranted" then
+					local newBuff = BossGymComedyRules.createProteinBuffState(comedyCfg)
+					nextFloor.proteinBuff = newBuff
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + 0.35
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinRageStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						rageDurationSec = newBuff.remainingSec,
+						rageDamageMult = newBuff.damageMult,
+						rageSpeedMult = newBuff.speedMult,
+						exhaustedSec = newBuff.exhaustedSec,
+					})
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyProteinEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextProtein.instanceId,
+						comedyReason = "Enraged",
+						shakerX = nextProtein.shakerX,
+						shakerZ = nextProtein.shakerZ,
+						shakerScale = nextProtein.shakerScale,
+						liquidStage = 0,
+					})
+				end
+			end
+		end
+	end
+
+	local proteinMods = BossGymComedyRules.resolveProteinCombatModifiers(
+		boss.enrageSpeedMult,
+		boss.enrageDamageMult,
+		boss.isEnraged,
+		nextFloor.proteinBuff,
+		comedyCfg
+	)
+	local activePattern = boss.activePattern
+	local stepped, fsmEvents =
+		BossCombatFSM.step(boss, bossStepDt, if proteinMods.isRageActive then proteinMods.speedMult else nil)
+	local approachTimedOut = false
 	for _, eventName in fsmEvents do
 		if eventName == "ApproachTimeout" then
 			approachTimedOut = true
@@ -2131,7 +3187,6 @@ function DungeonRuntimeDomain.stepFloor(
 				then BossCombatFSM.resolvePatternEffectiveStats(activePattern, brokenParts)
 				else nil
 			local damageMult = if effective ~= nil then effective.damageMult else 1
-			local enrageMult = if boss.isEnraged then boss.enrageDamageMult else 1
 			local hitEvent: FloorStepEvent = {
 				floor = floorNumber,
 				kind = "BossHitStart",
@@ -2140,7 +3195,7 @@ function DungeonRuntimeDomain.stepFloor(
 				resetSeq = nextFloor.bossResetSeq,
 				patternCode = if activePattern ~= nil then activePattern.patternCode else nil,
 				targetUserId = nextFloor.bossTargetUserId,
-				damage = baseDamage * damageMult * enrageMult,
+				damage = baseDamage * damageMult * proteinMods.damageMult,
 			}
 			if activePattern ~= nil and effective ~= nil then
 				withPatternFeel(hitEvent, activePattern)

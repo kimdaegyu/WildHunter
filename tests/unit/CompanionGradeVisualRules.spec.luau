@@ -245,6 +245,23 @@ return function(t: any)
 		t.assert.near(Rules.getSpeciesGearFit("Stage2/Boss").beltScaleMult, 1.025, 1e-9)
 	end)
 
+	t.test("getGoldPopupOutlineColor returns distinct high-contrast colors for all five grades", function()
+		local seen: { [string]: boolean } = {}
+		for grade = 1, 5 do
+			local c = Rules.getGoldPopupOutlineColor(grade)
+			local key = hex(c)
+			t.assert.falsy(seen[key], "duplicate outline color " .. key)
+			seen[key] = true
+		end
+		t.assert.deepEqual(Rules.getGoldPopupOutlineColor(nil), Rules.getGoldPopupOutlineColor(1))
+		t.assert.deepEqual(Rules.getGoldPopupOutlineColor(0 / 0), Rules.getGoldPopupOutlineColor(1))
+		t.assert.deepEqual(Rules.getGoldPopupOutlineColor(99), Rules.getGoldPopupOutlineColor(5))
+
+		local copy = Rules.getGoldPopupOutlineColor(3)
+		copy.r = 0
+		t.assert.truthy(Rules.getGoldPopupOutlineColor(3).r > 0)
+	end)
+
 	t.test("returned specs are independent copies", function()
 		Rules.getEquipmentSkin(3).yellowAccentColor.r = 0
 		Rules.getEquipmentSkin(3).outerGreyColor.r = 0
