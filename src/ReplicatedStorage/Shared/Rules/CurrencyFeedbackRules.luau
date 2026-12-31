@@ -1,6 +1,6 @@
 --!strict
 -- Pure currency & EXP gain presentation rules:
--- 1) Training Dummy 1/5s visual sub-tick EXP split & character-around random popup offsets
+-- 1) Training Dummy 1/10s visual sub-tick EXP split & character-around random popup offsets
 -- 2) Bottom-left HUD fast scale punch tween curve
 -- 3) Active EXP multiplier calculation & compact "(xN)" badge formatting
 -- 4) Offline gold curved-arc coin flights (quadratic Bezier) & rolling gold counter interpolation
@@ -14,11 +14,15 @@ local MonetizationRules = if script
 
 local CurrencyFeedbackRules = {}
 
-CurrencyFeedbackRules.DUMMY_SUB_TICK_COUNT = 5
-CurrencyFeedbackRules.DUMMY_VISUAL_TICK_SEC = 1 / 5
+CurrencyFeedbackRules.DUMMY_SUB_TICK_COUNT = 10
+CurrencyFeedbackRules.DUMMY_VISUAL_TICK_SEC = 1 / 10
 CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE = 1.24
 CurrencyFeedbackRules.HUD_PUNCH_UP_SEC = 0.055
 CurrencyFeedbackRules.HUD_PUNCH_DOWN_SEC = 0.145
+-- Micro-pulse (0.09s total) finishes inside one 1/10s dummy visual tick.
+CurrencyFeedbackRules.DUMMY_EXP_PUNCH_PEAK_SCALE = 1.12
+CurrencyFeedbackRules.DUMMY_EXP_PUNCH_UP_SEC = 0.025
+CurrencyFeedbackRules.DUMMY_EXP_PUNCH_DOWN_SEC = 0.065
 CurrencyFeedbackRules.GOLD_ROLL_DURATION_SEC = 0.72
 CurrencyFeedbackRules.MIN_COIN_FLIGHT_COUNT = 12
 CurrencyFeedbackRules.MAX_COIN_FLIGHT_COUNT = 18
@@ -72,7 +76,7 @@ local function nextUnit(rngNext: (() -> number)?, fallback: () -> number): numbe
 	return math.clamp(raw, 0, 1)
 end
 
--- Divides per-second dummy EXP into equal sub-ticks (default 1/5 second).
+-- Divides per-second dummy EXP into equal sub-ticks (default 1/10 second).
 function CurrencyFeedbackRules.computeDummySubTickExp(expPerSec: number, subTickCount: number?): number
 	if not isPositiveFinite(expPerSec) then
 		return 0
@@ -104,7 +108,7 @@ function CurrencyFeedbackRules.computeFloatingPopupOffset(
 	local yLo = if isFinite(minY) then minY :: number else 0.7
 	local yHi = if isFinite(maxY) and (maxY :: number) >= yLo then maxY :: number else 3.5
 
-	-- Golden-angle base keeps consecutive popups spread around the character even with fast 1/5s cadence.
+	-- Golden-angle base keeps consecutive popups spread around the character even with fast 1/10s cadence.
 	local jitterAngle = (nextUnit(rngNext, fallback) - 0.5) * 1.15
 	local angle = idx * 2.39996323 + jitterAngle
 	local radius = rMin + (rMax - rMin) * nextUnit(rngNext, fallback)
@@ -117,25 +121,31 @@ function CurrencyFeedbackRules.computeFloatingPopupOffset(
 end
 
 -- Fast scale punch curve (1.0 -> peakScale -> 1.0) for bottom-left HUD readouts.
-function CurrencyFeedbackRules.computePunchScale(elapsedSec: number, peakScale: number?): number
+-- Optional upSec/downSec override the default HUD punch timing.
+function CurrencyFeedbackRules.computePunchScale(
+	elapsedSec: number,
+	peakScale: number?,
+	upSec: number?,
+	downSec: number?
+): number
 	local peak = if isFinite(peakScale) and (peakScale :: number) >= 1
 		then math.clamp(peakScale :: number, 1, 2.0)
 		else CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE
 	if not isFinite(elapsedSec) or elapsedSec <= 0 then
 		return 1
 	end
-	local upSec = CurrencyFeedbackRules.HUD_PUNCH_UP_SEC
-	local downSec = CurrencyFeedbackRules.HUD_PUNCH_DOWN_SEC
-	local totalSec = upSec + downSec
+	local up = if isPositiveFinite(upSec) then upSec :: number else CurrencyFeedbackRules.HUD_PUNCH_UP_SEC
+	local down = if isPositiveFinite(downSec) then downSec :: number else CurrencyFeedbackRules.HUD_PUNCH_DOWN_SEC
+	local totalSec = up + down
 	if elapsedSec >= totalSec then
 		return 1
 	end
-	if elapsedSec < upSec then
-		local t = elapsedSec / upSec
+	if elapsedSec < up then
+		local t = elapsedSec / up
 		local eased = 1 - (1 - t) * (1 - t)
 		return 1 + (peak - 1) * eased
 	end
-	local t = (elapsedSec - upSec) / downSec
+	local t = (elapsedSec - up) / down
 	local eased = 1 - (1 - t) * (1 - t) * (1 - t)
 	return peak - (peak - 1) * eased
 end

@@ -7,11 +7,12 @@ local NAN = 0 / 0
 return function(t: any)
 	local assert = t.assert
 
-	t.test("computeDummySubTickExp divides per-second EXP into 1/5s chunks and guards invalid inputs", function()
-		assert.equal(CurrencyFeedbackRules.DUMMY_SUB_TICK_COUNT, 5)
-		assert.near(CurrencyFeedbackRules.DUMMY_VISUAL_TICK_SEC, 0.2, 1e-6)
-		assert.near(CurrencyFeedbackRules.computeDummySubTickExp(30), 6, 1e-6)
-		assert.near(CurrencyFeedbackRules.computeDummySubTickExp(100), 20, 1e-6)
+	t.test("computeDummySubTickExp divides per-second EXP into 1/10s chunks and guards invalid inputs", function()
+		assert.equal(CurrencyFeedbackRules.DUMMY_SUB_TICK_COUNT, 10)
+		assert.near(CurrencyFeedbackRules.DUMMY_VISUAL_TICK_SEC, 0.1, 1e-6)
+		assert.near(CurrencyFeedbackRules.computeDummySubTickExp(30), 3, 1e-6)
+		assert.near(CurrencyFeedbackRules.computeDummySubTickExp(100), 10, 1e-6)
+		assert.near(CurrencyFeedbackRules.computeDummySubTickExp(100, 5), 20, 1e-6)
 		assert.near(CurrencyFeedbackRules.computeDummySubTickExp(30, 3), 10, 1e-6)
 		assert.equal(CurrencyFeedbackRules.computeDummySubTickExp(0), 0)
 		assert.equal(CurrencyFeedbackRules.computeDummySubTickExp(-50), 0)
@@ -42,6 +43,44 @@ return function(t: any)
 		local midDown = CurrencyFeedbackRules.computePunchScale(CurrencyFeedbackRules.HUD_PUNCH_UP_SEC + 0.05)
 		assert.truthy(midDown > 1 and midDown < peakAt)
 		assert.equal(CurrencyFeedbackRules.computePunchScale(1), 1)
+	end)
+
+	t.test("computePunchScale keeps the default 0.20s / 1.24x punch for existing callers", function()
+		assert.near(CurrencyFeedbackRules.HUD_PUNCH_UP_SEC + CurrencyFeedbackRules.HUD_PUNCH_DOWN_SEC, 0.2, 1e-9)
+		assert.near(CurrencyFeedbackRules.computePunchScale(0.055), 1.24, 1e-6)
+		assert.truthy(CurrencyFeedbackRules.computePunchScale(0.1) > 1)
+		assert.equal(CurrencyFeedbackRules.computePunchScale(0.2), 1)
+		for _, elapsed in { 0.02, 0.055, 0.1, 0.19 } do
+			local expected = CurrencyFeedbackRules.computePunchScale(elapsed, 1.24)
+			assert.equal(CurrencyFeedbackRules.computePunchScale(elapsed, 1.24, 0.055, 0.145), expected)
+			assert.equal(CurrencyFeedbackRules.computePunchScale(elapsed, 1.24, nil, nil), expected)
+			for _, invalid in { 0, -1, NAN, math.huge } do
+				assert.equal(CurrencyFeedbackRules.computePunchScale(elapsed, 1.24, invalid, invalid), expected)
+			end
+		end
+	end)
+
+	t.test("computePunchScale runs the Dummy EXP micro-pulse (1.12x, 0.09s) inside one visual tick", function()
+		local peak = CurrencyFeedbackRules.DUMMY_EXP_PUNCH_PEAK_SCALE
+		local up = CurrencyFeedbackRules.DUMMY_EXP_PUNCH_UP_SEC
+		local down = CurrencyFeedbackRules.DUMMY_EXP_PUNCH_DOWN_SEC
+		assert.equal(peak, 1.12)
+		assert.equal(up, 0.025)
+		assert.equal(down, 0.065)
+		assert.near(up + down, 0.09, 1e-9)
+		assert.truthy(up + down < CurrencyFeedbackRules.DUMMY_VISUAL_TICK_SEC)
+
+		local function sample(elapsed: number): number
+			return CurrencyFeedbackRules.computePunchScale(elapsed, peak, up, down)
+		end
+		assert.equal(sample(0), 1)
+		local rising = sample(up * 0.5)
+		assert.truthy(rising > 1 and rising < peak)
+		assert.near(sample(up), 1.12, 1e-6)
+		local falling = sample(up + down * 0.5)
+		assert.truthy(falling > 1 and falling < peak)
+		assert.equal(sample(up + down), 1)
+		assert.equal(sample(CurrencyFeedbackRules.DUMMY_VISUAL_TICK_SEC), 1)
 	end)
 
 	t.test("formatExpMultiplierBadge hides 1x and formats integer and decimal multipliers", function()

@@ -105,6 +105,15 @@ export type StageBlueprint = {
 	dedupeGroup: string?,
 }
 
+export type MagmaTrailDrop = {
+	x: number,
+	z: number,
+	radius: number,
+	spawnAtServerTime: number,
+	expiresAtServerTime: number,
+	damage: number,
+}
+
 export type DumbbellSpawn = { targetUserId: number, x: number, z: number, damage: number, armedAt: number? }
 
 export type CastPlan = {
@@ -153,16 +162,7 @@ export type CastPlan = {
 	leapPeakHeight: number?,
 	lockedChargeEndX: number?,
 	lockedChargeEndZ: number?,
-	magmaTrailDrops: {
-		{
-			x: number,
-			z: number,
-			radius: number,
-			spawnAtServerTime: number,
-			expiresAtServerTime: number,
-			damage: number,
-		}
-	}?,
+	magmaTrailDrops: { MagmaTrailDrop }?,
 	p044HyperCloneCount: number?,
 	exhaustedStartServerTime: number?,
 	exhaustedDurationSec: number?,
@@ -4601,20 +4601,40 @@ local function buildN10(patternCode: string, ctx: CastPlanContext, dirX: number,
 	})
 end
 
-local function buildP002Magma(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number): CastPlan
-	-- B10F Magma Rhino signature: locks wall-clamped charge endpoint & small magma pool drops (r=9, TTL=12s) at Lock time.
-	-- Stops magma drops 10 studs before the endpoint so the boss's punish side remains walkable.
-	local startTime = ctx.startServerTime
-	local tailBroken = isTailBroken(ctx)
-	local arenaR = if isFiniteNumber(ctx.arenaRadius) and (ctx.arenaRadius :: number) > 16
-		then ctx.arenaRadius :: number
-		else 75
-	local centerX = if isFiniteNumber(ctx.arenaCenterX) then ctx.arenaCenterX :: number else 0
-	local centerZ = if isFiniteNumber(ctx.arenaCenterZ) then ctx.arenaCenterZ :: number else 0
-	local desiredDist = 54
+local P002_MAGMA_CHARGE_DIST = 54
+local P002_MAGMA_CHARGE_DAMAGE_MULT = 1.45
+local P002_MAGMA_POOL_DAMAGE_MULT = 0.35
+local P002_MAGMA_POOL_TICK_SEC = 0.50
+local P002_MAGMA_POOL_GROUP = "P002_Magma_Pool"
+
+export type MagmaChargeLayout = {
+	endX: number,
+	endZ: number,
+	length: number,
+	hitsWall: boolean,
+	drops: { MagmaTrailDrop },
+}
+
+-- Wall-clamped P002_Magma endpoint plus the magma drops along that line.
+-- Stops magma drops 10 studs before the endpoint so the boss's punish side remains walkable.
+local function layoutMagmaCharge(
+	originX: number,
+	originZ: number,
+	dirX: number,
+	dirZ: number,
+	arenaCenterX: number?,
+	arenaCenterZ: number?,
+	arenaRadius: number?,
+	hitStart: number,
+	dropDamage: number
+): MagmaChargeLayout
+	local arenaR = if isFiniteNumber(arenaRadius) and (arenaRadius :: number) > 16 then arenaRadius :: number else 75
+	local centerX = if isFiniteNumber(arenaCenterX) then arenaCenterX :: number else 0
+	local centerZ = if isFiniteNumber(arenaCenterZ) then arenaCenterZ :: number else 0
+	local desiredDist = P002_MAGMA_CHARGE_DIST
 	local endX, endZ, hitWall = BossPoseRules.computeArenaClampedLungeWithWallHit(
-		ctx.originX,
-		ctx.originZ,
+		originX,
+		originZ,
 		dirX,
 		dirZ,
 		desiredDist,
@@ -4624,11 +4644,43 @@ local function buildP002Magma(patternCode: string, ctx: CastPlanContext, dirX: n
 		10,
 		desiredDist
 	)
-	local actualLen = math.max(
-		12,
-		math.sqrt((endX - ctx.originX) * (endX - ctx.originX) + (endZ - ctx.originZ) * (endZ - ctx.originZ))
-	)
+	local actualLen = math.max(12, math.sqrt((endX - originX) * (endX - originX) + (endZ - originZ) * (endZ - originZ)))
+	local drops: { MagmaTrailDrop } = {}
+	local maxDropDist = math.max(0, actualLen - 10)
+	local step = 10
+	local d = 8
+	while d <= maxDropDist and #drops < 4 do
+		local frac = d / actualLen
+		table.insert(drops, {
+			x = originX + dirX * d,
+			z = originZ + dirZ * d,
+			radius = 9.0,
+			spawnAtServerTime = hitStart + frac * 0.25,
+			expiresAtServerTime = hitStart + 12.0,
+			damage = dropDamage,
+		})
+		d += step
+	end
+	return { endX = endX, endZ = endZ, length = actualLen, hitsWall = hitWall, drops = drops }
+end
+
+local function buildP002Magma(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number): CastPlan
+	-- B10F Magma Rhino signature: locks wall-clamped charge endpoint & small magma pool drops (r=9, TTL=12s) at Lock time.
+	local startTime = ctx.startServerTime
+	local tailBroken = isTailBroken(ctx)
 	local hitStart = startTime + 1.15
+	local charge = layoutMagmaCharge(
+		ctx.originX,
+		ctx.originZ,
+		dirX,
+		dirZ,
+		ctx.arenaCenterX,
+		ctx.arenaCenterZ,
+		ctx.arenaRadius,
+		hitStart,
+		ctx.baseDamage * P002_MAGMA_POOL_DAMAGE_MULT
+	)
+	local endX, endZ, hitWall, actualLen = charge.endX, charge.endZ, charge.hitsWall, charge.length
 	local hitEnd = hitStart + 0.30
 	local recoverySec = if tailBroken then 2.20 else 1.85
 	local s1 = makeStage(
@@ -4654,7 +4706,7 @@ local function buildP002Magma(patternCode: string, ctx: CastPlanContext, dirX: n
 			{
 				stageId = 1,
 				stage = s1,
-				damage = ctx.baseDamage * 1.45,
+				damage = ctx.baseDamage * P002_MAGMA_CHARGE_DAMAGE_MULT,
 				impactType = "Launch",
 				knockbackDist = 38,
 				launchHeight = 18,
@@ -4674,24 +4726,88 @@ local function buildP002Magma(patternCode: string, ctx: CastPlanContext, dirX: n
 	plan.recoveryDamageState = "GroggyExpose"
 	plan.exhaustedStartServerTime = hitEnd + brakeLead
 	plan.exhaustedDurationSec = math.max(1.40, recoverySec - brakeLead)
-	local drops = {}
-	local maxDropDist = math.max(0, actualLen - 10)
-	local step = 10
-	local d = 8
-	while d <= maxDropDist and #drops < 4 do
-		local frac = d / actualLen
-		table.insert(drops, {
-			x = ctx.originX + dirX * d,
-			z = ctx.originZ + dirZ * d,
-			radius = 9.0,
-			spawnAtServerTime = hitStart + frac * 0.25,
-			expiresAtServerTime = hitStart + 12.0,
-			damage = ctx.baseDamage * 0.35,
-		})
-		d += step
-	end
-	plan.magmaTrailDrops = drops
+	plan.magmaTrailDrops = charge.drops
 	return plan
+end
+
+-- Re-resolves the P002_Magma endpoint and trail along the aim the stage holds when it locks.
+-- Call once at Lock time; the result stays frozen until the charge fires.
+function BossMultiStageRules.resolveMagmaChargeAtLock(
+	blueprint: StageBlueprint,
+	arenaCenterX: number?,
+	arenaCenterZ: number?,
+	arenaRadius: number?
+): MagmaChargeLayout
+	local stage = blueprint.stage
+	local dirX, dirZ = normalizeDir(stage.dirX, stage.dirZ)
+	local baseDamage = if isFiniteNumber(blueprint.damage) then blueprint.damage / P002_MAGMA_CHARGE_DAMAGE_MULT else 0
+	return layoutMagmaCharge(
+		stage.originX,
+		stage.originZ,
+		dirX,
+		dirZ,
+		arenaCenterX,
+		arenaCenterZ,
+		arenaRadius,
+		stage.hitStartServerTime,
+		baseDamage * P002_MAGMA_POOL_DAMAGE_MULT
+	)
+end
+
+-- One hazard-carrier blueprint per magma drop, shaped like any other residual pool stage.
+-- Every pool shares one tick clock and dedupe group, so overlapping pools hit once per tick.
+function BossMultiStageRules.buildMagmaTrailHazards(plan: CastPlan): { StageBlueprint }
+	local carriers: { StageBlueprint } = {}
+	if type(plan) ~= "table" or type(plan.stages) ~= "table" then
+		return carriers
+	end
+	local drops = plan.magmaTrailDrops
+	local charge = plan.stages[1]
+	if type(drops) ~= "table" or charge == nil then
+		return carriers
+	end
+	local hitStart = charge.stage.hitStartServerTime
+	for index, drop in drops do
+		local stage = copyStage(charge.stage)
+		stage.originX = drop.x
+		stage.originZ = drop.z
+		stage.geometry = { shape = "Circle", radius = drop.radius }
+		-- Stays "Instant" so the shared residual-pool path delays the first tick by one interval.
+		stage.hitMode = "Instant"
+		table.insert(carriers, {
+			stageId = index,
+			stage = stage,
+			damage = drop.damage,
+			impactType = "Flinch",
+			knockbackDist = 0,
+			launchHeight = 0,
+			downDurationSec = 0,
+			noInterrupt = true,
+			damageOnly = true,
+			spawnsHazardSpec = {
+				hazardId = 0,
+				resetSeq = stage.resetSeq,
+				castId = stage.castId,
+				groupId = P002_MAGMA_POOL_GROUP,
+				dedupeGroup = P002_MAGMA_POOL_GROUP,
+				hitMode = "Periodic",
+				defenseTag = "Unblockable",
+				geometry = { shape = "Circle", radius = drop.radius },
+				originX = drop.x,
+				originZ = drop.z,
+				dirX = stage.dirX,
+				dirZ = stage.dirZ,
+				floorY = stage.floorY,
+				damage = drop.damage,
+				startTime = hitStart,
+				hitStartTime = hitStart,
+				expiresAt = drop.expiresAtServerTime,
+				tickIntervalSec = P002_MAGMA_POOL_TICK_SEC,
+				persistOnCancel = true,
+			},
+		})
+	end
+	return carriers
 end
 
 local function buildP044Hyper(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number): CastPlan

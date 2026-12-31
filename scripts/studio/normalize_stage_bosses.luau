@@ -139,6 +139,8 @@ local function normalizeStageBosses(minStage: number, maxStage: number, removeWo
 	for stage = minStage, maxStage do
 		local source = workspace:FindFirstChild("boss" .. tostring(stage))
 			or workspace:FindFirstChild("Boss" .. tostring(stage))
+			or workspace:FindFirstChild("stage" .. tostring(stage) .. "boss")
+			or workspace:FindFirstChild("Stage" .. tostring(stage) .. "Boss")
 		if not source or not source:IsA("Model") then
 			table.insert(report, { stage = stage, status = "missing" })
 			continue
@@ -208,6 +210,7 @@ local function normalizeStageBosses(minStage: number, maxStage: number, removeWo
 			end
 		end
 		local rd = templateRd:Clone()
+		rd:ClearAllChildren()
 		local boundCount = 0
 		for prop, boneName in RIG_BONE_MAP do
 			local bone = bonesByName[boneName]

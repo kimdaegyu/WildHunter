@@ -608,6 +608,8 @@ type GoldRollState = {
 
 local expPunchElapsed = 10
 local expPunchPeak = CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE
+local expPunchUpSec = CurrencyFeedbackRules.HUD_PUNCH_UP_SEC
+local expPunchDownSec = CurrencyFeedbackRules.HUD_PUNCH_DOWN_SEC
 local goldPunchElapsed = 10
 local goldPunchPeak = CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE
 
@@ -621,9 +623,13 @@ local activeCoinFlights: { ActiveCoinFlight } = {}
 local coinFlightStartedAt = 0
 local goldRoll: GoldRollState? = nil
 
-local function triggerExpPunch(peak: number?)
+local function triggerExpPunch(peak: number?, upSec: number?, downSec: number?)
 	expPunchElapsed = 0
 	expPunchPeak = if type(peak) == "number" and peak >= 1 then peak else CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE
+	expPunchUpSec = if type(upSec) == "number" and upSec > 0 then upSec else CurrencyFeedbackRules.HUD_PUNCH_UP_SEC
+	expPunchDownSec = if type(downSec) == "number" and downSec > 0
+		then downSec
+		else CurrencyFeedbackRules.HUD_PUNCH_DOWN_SEC
 end
 
 local function triggerGoldPunch(peak: number?)
@@ -785,9 +791,9 @@ local function stepCurrencyFeedback(dt: number)
 	end
 	-- 1. Bottom-left EXP & Gold fast scale punch tweens
 	local punchTotal = CurrencyFeedbackRules.HUD_PUNCH_UP_SEC + CurrencyFeedbackRules.HUD_PUNCH_DOWN_SEC
-	if expPunchElapsed < punchTotal then
+	if expPunchElapsed < expPunchUpSec + expPunchDownSec then
 		expPunchElapsed += dt
-		local s = CurrencyFeedbackRules.computePunchScale(expPunchElapsed, expPunchPeak)
+		local s = CurrencyFeedbackRules.computePunchScale(expPunchElapsed, expPunchPeak, expPunchUpSec, expPunchDownSec)
 		expReadoutScale.Scale = s
 		expIconScale.Scale = 1 + (s - 1) * 0.72
 	else
@@ -1443,7 +1449,11 @@ track(player:GetAttributeChangedSignal("DummyExpVisualTickSerial"):Connect(funct
 	if subExp > 0 then
 		displayedHunterExp = BigNumberRules.add(displayedHunterExp, subExp)
 		expReadout.Text = formatExpHudRichText(displayedHunterExp)
-		triggerExpPunch(CurrencyFeedbackRules.HUD_PUNCH_PEAK_SCALE)
+		triggerExpPunch(
+			CurrencyFeedbackRules.DUMMY_EXP_PUNCH_PEAK_SCALE,
+			CurrencyFeedbackRules.DUMMY_EXP_PUNCH_UP_SEC,
+			CurrencyFeedbackRules.DUMMY_EXP_PUNCH_DOWN_SEC
+		)
 	end
 end))
 track(player:GetAttributeChangedSignal("FullSafeModalOpen"):Connect(function()

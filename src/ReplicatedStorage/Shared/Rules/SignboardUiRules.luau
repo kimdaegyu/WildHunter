@@ -278,6 +278,23 @@ function SignboardUiRules.evaluateUpgrade(currentLevel: number, gold: number, ne
 	}
 end
 
+local function isFinitePositive(value: number?): boolean
+	return type(value) == "number" and value == value and value > 0 and value < math.huge
+end
+
+-- Base Training Dummy EXP per second before any multiplier; 0 when the rate is unusable.
+function SignboardUiRules.computeBaseDummyExpPerSec(dummyExpPerHit: number?, tickSec: number?): number
+	if not isFinitePositive(dummyExpPerHit) then
+		return 0
+	end
+	local safeTick = if isFinitePositive(tickSec) then tickSec :: number else 1
+	local rate = (dummyExpPerHit :: number) / safeTick
+	if not isFinitePositive(rate) then
+		return 0
+	end
+	return rate
+end
+
 function SignboardUiRules.formatAvatarHeadshotUri(userId: number, sizePx: number?): string
 	if type(userId) ~= "number" or userId ~= userId or userId >= math.huge or userId <= -math.huge then
 		return ""

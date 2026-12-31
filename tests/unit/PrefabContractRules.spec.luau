@@ -81,9 +81,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("manifest lists 104 unique Stage1-15 + Tutorial prefabs with matching categories", function()
+	t.test("manifest lists 119 unique Stage1-15 + Tutorial prefabs with matching categories", function()
 		local manifest = PrefabContractRules.expectedManifest()
-		assert.equal(#manifest, 104)
+		assert.equal(#manifest, 119)
 		local seen: { [string]: boolean } = {}
 		local counts: { [string]: number } = {}
 		for _, entry in ipairs(manifest) do
@@ -96,7 +96,7 @@ return function(t: any)
 		assert.deepEqual(counts, {
 			Weapon = 4,
 			MobWeapon = 1,
-			TrainingDummy = 15,
+			TrainingDummy = 30,
 			PenFence = 15,
 			CaptureCage = 5,
 			FieldMob = 45,
@@ -153,7 +153,7 @@ return function(t: any)
 		assert.equal(PrefabContractRules.resolveWeaponPrefabName("Unknown", nil), "Weapon_Greatsword_01")
 	end)
 
-	t.test("dummy levels map 1:1 through 15 and invalid levels fall back", function()
+	t.test("dummy levels map 1:1 through 30 and invalid levels fall back", function()
 		local manifest = PrefabContractRules.expectedManifest()
 		local present: { [string]: boolean } = {}
 		for _, entry in ipairs(manifest) do
@@ -161,7 +161,8 @@ return function(t: any)
 				present[entry.prefabName] = true
 			end
 		end
-		for level = 1, 15 do
+		assert.falsy(present["TrainingDummy_Lv31"])
+		for level = 1, 30 do
 			local name = "TrainingDummy_Lv" .. tostring(level)
 			assert.truthy(present[name], name)
 			assert.equal(PrefabContractRules.resolveDummyPrefabName(level), name)
@@ -173,8 +174,11 @@ return function(t: any)
 			{ 10, "TrainingDummy_Lv10" },
 			{ 15, "TrainingDummy_Lv15" },
 			{ 15.9, "TrainingDummy_Lv15" },
-			{ 99, "TrainingDummy_Lv15" },
-			{ 999, "TrainingDummy_Lv15" },
+			{ 16, "TrainingDummy_Lv16" },
+			{ 30, "TrainingDummy_Lv30" },
+			{ 30.9, "TrainingDummy_Lv30" },
+			{ 99, "TrainingDummy_Lv30" },
+			{ 999, "TrainingDummy_Lv30" },
 			{ HUGE, "TrainingDummy_Lv1" },
 			{ -HUGE, "TrainingDummy_Lv1" },
 			{ NAN, "TrainingDummy_Lv1" },

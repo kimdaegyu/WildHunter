@@ -20,7 +20,7 @@ DodgeMoveDist,15,number,Distance in studs traveled during a dodge roll
 LobbyPlotCenterDist,170,number,"Radial center, keeping gate at 105"
 LobbyPlotSideLength,50,number,Front width in studs of each player plot (Pen width)
 LobbyPlotDummyOffset,74,number,Radial offset to training dummy at 96
-DummyAutoRadiusStuds,6,number,Auto-training trigger radius in studs around Training Dummy
+DummyAutoRadiusStuds,7.2,number,Auto-training trigger radius in studs around Training Dummy
 DummyExitOffsetRightStuds,-14,number,"Signed offset along plot local +X from Training Dummy on exit (negative = viewer-right / gate side, local x = +2)"
 DummyAutoAttackIntervalSec,0.85,number,Seconds between automatic Training Dummy strikes
 CageCarryAutoReturnDelaySec,2.5,number,Seconds before auto-returning to 1F Lobby while carrying a Boss Capture Cage
@@ -53,7 +53,7 @@ LobbyPlotDepth,130,number,"Radial depth, entrance 105 and rear wall 235"
 LobbyPlotDummyLateralOffset,16,number,Lateral offset along plot local +X (viewer-left of gate) in studs for Training Dummy
 LobbyOwnerAvatarHeightY,37.125,number,Height in studs of OwnerAvatarAnchor above PlotGround (150% of previous 24.75)
 DummyAutoOrbitSpeedDegPerSec,45,number,Clockwise angular orbit speed in degrees/sec around Training Dummy during auto-train
-DummyAutoOrbitRadiusStuds,4.5,number,Common orbit radius in studs around Training Dummy for all weapons during auto-train
+DummyAutoOrbitRadiusStuds,5.4,number,Common orbit radius in studs around Training Dummy for all weapons during auto-train
 DummyAutoMasteryTickSec,1,number,Fixed interval in seconds for silent Mastery accrual and UI popup during auto-train
 LobbyDummySignHeightY,12.5,number,Center height in studs of DummyUpgradeSign above PlotGround (board height 4.0 -> bottom at Y=10.5)
 DummyAutoAttackAnimSpeedMult,2,number,Animation playback speed multiplier during Training Dummy auto-training

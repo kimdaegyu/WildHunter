@@ -748,33 +748,97 @@ return function(t: any)
 		assert.equal(VfxContractRules.resolveCharacterAuraSpec(nil :: any, false), nil)
 	end)
 
-	t.test("resolveDummyTierRingSpec skips Lv.1..2 and escalates 2-stud-wider upward rings for Lv.3..10", function()
+	local function ringSpec(lv: number, base: number?, reduced: boolean?): VfxContractRules.DummyTierRingSpec
+		local spec = VfxContractRules.resolveDummyTierRingSpec(lv, base, reduced)
+		assert.truthy(spec ~= nil, "missing ring spec for Lv." .. lv)
+		return spec :: VfxContractRules.DummyTierRingSpec
+	end
+
+	t.test("resolveDummyTierRingSpec skips Lv.1..2 and escalates 120%-scaled rings for Lv.3..10", function()
 		assert.equal(VfxContractRules.resolveDummyTierRingSpec(1, 12, false), nil)
 		assert.equal(VfxContractRules.resolveDummyTierRingSpec(2, 12, false), nil)
 		assert.equal(VfxContractRules.resolveDummyTierRingSpec(0, 12, false), nil)
 		assert.equal(VfxContractRules.resolveDummyTierRingSpec(0 / 0, 12, false), nil)
+		assert.equal(VfxContractRules.resolveDummyTierRingSpec(math.huge, 12, false), nil)
 
-		local prevParticles = 0
-		local prevHeight = 0
+		assert.near(ringSpec(3).ringDiameterStuds, 16.8, 1e-6)
+		assert.near(ringSpec(3, 0).ringDiameterStuds, 16.8, 1e-6)
+		assert.near(ringSpec(3, 0 / 0).ringDiameterStuds, 16.8, 1e-6)
+		assert.deepEqual(ringSpec(3).primaryColor, { r = 203, g = 213, b = 225 })
+		assert.deepEqual(ringSpec(10).primaryColor, { r = 250, g = 204, b = 21 })
+
 		for lv = 3, 10 do
-			local spec = VfxContractRules.resolveDummyTierRingSpec(lv, 12, false)
-			assert.truthy(spec ~= nil)
-			local s = spec :: VfxContractRules.DummyTierRingSpec
+			local s = ringSpec(lv, 12, false)
+			local step = lv - 3
 			assert.equal(s.tier, lv)
-			assert.equal(s.ringDiameterStuds, 14)
-			assert.truthy(s.particleCount > prevParticles)
-			assert.truthy(s.riseHeightStuds > prevHeight)
-			prevParticles = s.particleCount
-			prevHeight = s.riseHeightStuds
+			assert.near(s.ringDiameterStuds, 14.4, 1e-6)
+			assert.near(s.intensity, (lv - 2) / 8, 1e-6)
+			assert.near(s.riseHeightStuds, (4.5 + step) * 1.2, 1e-6)
+			assert.near(s.ringThicknessStuds, (0.18 + step * 0.042) * 1.2, 1e-6)
+			assert.equal(s.particleCount, 10 + step * 5)
+			assert.equal(s.emitterPoints, 6 + math.floor(step * 1.5))
+			assert.near(s.durationSec, 0.45 + step * 0.05, 1e-6)
 			assert.equal(s.hasDoubleRing, lv >= 6)
 		end
+	end)
 
-		local reduced = VfxContractRules.resolveDummyTierRingSpec(10, 12, true) :: VfxContractRules.DummyTierRingSpec
-		local full = VfxContractRules.resolveDummyTierRingSpec(10, 12, false) :: VfxContractRules.DummyTierRingSpec
-		assert.equal(reduced.ringDiameterStuds, 14)
-		assert.equal(reduced.hasDoubleRing, false)
-		assert.truthy(reduced.particleCount < full.particleCount)
-		assert.truthy(reduced.emitterPoints < full.emitterPoints)
+	t.test("resolveDummyTierRingSpec reuses the Lv.10 look for Lv.11..15", function()
+		for lv = 11, 15 do
+			local expected = ringSpec(10)
+			expected.tier = lv
+			assert.deepEqual(ringSpec(lv), expected)
+			assert.equal(ringSpec(lv).intensity, 1)
+		end
+	end)
+
+	t.test("resolveDummyTierRingSpec adds distinct capped tiers for Lv.16..30", function()
+		local bands = {
+			{ 16, 18, 1.05, 1.15, 8 },
+			{ 19, 22, 1.18, 1.26, 10 },
+			{ 23, 26, 1.28, 1.35, 10 },
+			{ 27, 30, 1.38, 1.45, 12 },
+		}
+		local seenColors: { [string]: boolean } = {}
+		local prev = ringSpec(15)
+		for _, band in ipairs(bands) do
+			assert.near(ringSpec(band[1]).intensity, band[3], 1e-6)
+			assert.near(ringSpec(band[2]).intensity, band[4], 1e-6)
+			for lv = band[1], band[2] do
+				local s = ringSpec(lv)
+				assert.equal(s.tier, lv)
+				assert.equal(s.pillarCount, band[5])
+				assert.equal(s.hasDoubleRing, true)
+				assert.truthy(s.intensity > prev.intensity)
+				assert.truthy(s.riseHeightStuds > prev.riseHeightStuds)
+				assert.truthy(s.particleCount > prev.particleCount)
+				assert.truthy(s.emitterPoints >= prev.emitterPoints)
+				assert.truthy(s.ringThicknessStuds > prev.ringThicknessStuds)
+				assert.truthy(s.durationSec > prev.durationSec)
+				assert.truthy(s.emitterPoints <= 18)
+				assert.truthy(s.particleCount <= 60)
+				assert.truthy(s.riseHeightStuds <= 17.5)
+				local c = s.primaryColor
+				local key = c.r .. "," .. c.g .. "," .. c.b
+				assert.truthy(seenColors[key] == nil, "duplicate palette at Lv." .. lv)
+				seenColors[key] = true
+				prev = s
+			end
+		end
+		assert.truthy(ringSpec(30).emitterPoints > ringSpec(15).emitterPoints)
+		assert.deepEqual(ringSpec(999), ringSpec(30))
+	end)
+
+	t.test("resolveDummyTierRingSpec thins every tier when reducedVfx is on", function()
+		for lv = 3, 30 do
+			local full = ringSpec(lv, nil, false)
+			local reduced = ringSpec(lv, nil, true)
+			assert.equal(reduced.ringDiameterStuds, full.ringDiameterStuds)
+			assert.equal(reduced.hasDoubleRing, false)
+			assert.equal(reduced.pillarCount, math.floor(full.pillarCount / 2))
+			assert.truthy(reduced.particleCount < full.particleCount)
+			assert.truthy(reduced.emitterPoints < full.emitterPoints)
+			assert.truthy(reduced.durationSec < full.durationSec)
+		end
 	end)
 
 	t.test("computeGroundFeetY places charge rings under the feet and falls back safely", function()

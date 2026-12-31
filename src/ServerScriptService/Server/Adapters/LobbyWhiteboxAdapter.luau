@@ -211,7 +211,8 @@ local function ensureDummyDirtPad(model: Model, lateral: number, dummyOffset: nu
 	pad.Name = "DummyDirtPad"
 	local dirt = rgbColor(spec.colors.dirt)
 	local rim = rgbColor(spec.colors.dirtRim)
-	for _, piece in LegoTerrainRules.computeDummyDirtPadTiles(lateral, -dummyOffset, 0) do
+	-- Pad top sits just above PlotGround (Y = 0) to avoid Z-fighting.
+	for _, piece in LegoTerrainRules.computeDummyDirtPadTiles(lateral, -dummyOffset, 0.015) do
 		local color = if piece.kind == "Rim" then rim else dirt
 		local part = makePart({
 			name = piece.name,
@@ -1009,8 +1010,9 @@ local function buildWhiteboxTemplate(
 	-- Thickness is the cylinder's local X; a 90° Z roll lays that axis on world Y.
 	makePart({
 		name = "DummyAutoRing",
-		size = Vector3.new(0.06, autoRadius * 2, autoRadius * 2),
-		cframe = CFrame.new(lateral, 0.04, -config.dummyOffset) * CFrame.Angles(0, 0, math.rad(90)),
+		-- Spans Y = 0.035..0.075, between DummyDirtPad (0.015) and the dummy base (0.085).
+		size = Vector3.new(0.04, autoRadius * 2, autoRadius * 2),
+		cframe = CFrame.new(lateral, 0.055, -config.dummyOffset) * CFrame.Angles(0, 0, math.rad(90)),
 		color = Color3.fromRGB(6, 182, 212),
 		material = Enum.Material.Neon,
 		parent = model,
@@ -1408,7 +1410,7 @@ local function resolveAvailablePenPrefab(penLevel: number, explicitPrefabName: s
 end
 
 local function resolveAvailableDummyPrefab(dummyLevel: number): string
-	local visualTier = math.clamp(math.ceil(math.max(1, dummyLevel) / 2), 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER)
+	local visualTier = math.clamp(math.floor(math.max(1, dummyLevel)), 1, PenWorldRules.MAX_DUMMY_VISUAL_TIER)
 	local directCandidates = {
 		"Dummy_Lv" .. tostring(visualTier),
 		"TrainingDummy_Lv" .. tostring(visualTier),
@@ -1418,8 +1420,8 @@ local function resolveAvailableDummyPrefab(dummyLevel: number): string
 			return candidate
 		end
 	end
-	-- Fallback down from visualTier (e.g. 11..15 -> 10) across both Dummy_LvN and TrainingDummy_LvN naming.
-	for fallbackTier = math.min(visualTier, PenWorldRules.MAX_AUTHORED_VISUAL_TIER), 1, -1 do
+	-- Fallback down from visualTier (e.g. 16..30 -> 15) across both Dummy_LvN and TrainingDummy_LvN naming.
+	for fallbackTier = visualTier, 1, -1 do
 		local dummyName = "Dummy_Lv" .. tostring(fallbackTier)
 		if PrefabRegistry.has(dummyName) then
 			return dummyName
@@ -1645,7 +1647,9 @@ local function seatDummyVisual(visual: Model, mountFrame: CFrame)
 	visual:PivotTo(facing)
 	local boxCf, boxSize = visual:GetBoundingBox()
 	local bottom = Vector3.new(boxCf.Position.X, boxCf.Position.Y - boxSize.Y * 0.5, boxCf.Position.Z)
-	visual:PivotTo(visual:GetPivot() + (mountFrame.Position - bottom))
+	-- Keep the dummy base clear of DummyDirtPad and DummyAutoRing.
+	local seat = mountFrame.Position + Vector3.new(0, 0.085, 0)
+	visual:PivotTo(visual:GetPivot() + (seat - bottom))
 end
 
 local function getDummyMountFrame(plot: Model, dummy: Model): CFrame?
@@ -1666,7 +1670,7 @@ local function getDummyMountFrame(plot: Model, dummy: Model): CFrame?
 	return nil
 end
 
--- Swaps the visible training dummy for TrainingDummy_Lv1..10 when authored. The whitebox
+-- Swaps the visible training dummy for Dummy_Lv1..30 when authored. The whitebox
 -- TrainingDummy model and its HumanoidRootPart anchors stay so auto-train, camera, and the
 -- overhead upgrade board keep working.
 function LobbyWhiteboxAdapter.setPlotDummyTier(slotIndex: number, dummyLevel: number)
@@ -1847,7 +1851,8 @@ local function placePlot(
 	end
 	local autoRing = clone:FindFirstChild("DummyAutoRing", true)
 	if autoRing ~= nil and autoRing:IsA("BasePart") then
-		autoRing.CFrame = CFrame.new(lateral, 0.04, -config.dummyOffset) * CFrame.Angles(0, 0, math.rad(90))
+		autoRing.Size = Vector3.new(0.04, autoRadius * 2, autoRadius * 2)
+		autoRing.CFrame = CFrame.new(lateral, 0.055, -config.dummyOffset) * CFrame.Angles(0, 0, math.rad(90))
 	end
 	local existingDummySign = clone:FindFirstChild("DummyUpgradeSign", true)
 	if existingDummySign ~= nil and existingDummySign:IsA("BasePart") then
@@ -1921,7 +1926,7 @@ local function publishDummyAssetCatalog(lobby: Folder)
 	if prefabs == nil then
 		return
 	end
-	for level = 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER do
+	for level = 1, PenWorldRules.MAX_DUMMY_VISUAL_TIER do
 		local prefab = prefabs:FindFirstChild("Dummy_Lv" .. tostring(level))
 			or prefabs:FindFirstChild("TrainingDummy_Lv" .. tostring(level))
 		if prefab == nil then

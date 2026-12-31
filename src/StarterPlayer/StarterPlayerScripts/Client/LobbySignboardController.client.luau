@@ -177,8 +177,11 @@ local function watchPlotInstance(child: Instance)
 	track(child:GetAttributeChangedSignal("OwnerUserId"):Connect(onPlotChanged))
 	track(child:GetAttributeChangedSignal("PenLevel"):Connect(onPlotChanged))
 	track(child:GetAttributeChangedSignal("DummyLevel"):Connect(onPlotChanged))
-	track(child.DescendantAdded:Connect(function()
+	track(child.DescendantAdded:Connect(function(descendant: Instance)
 		refreshVisitor(child)
+		if ownedPlot == child and descendant.Name == "DummyUpgradeSign" then
+			attachSignboards()
+		end
 	end))
 end
 
@@ -610,6 +613,108 @@ local dummyGui, dummyTitleLabel, dummyLevelLabel, dummyButton, dummyBorderRig =
 penGui.Parent = playerGui
 dummyGui.Parent = playerGui
 
+-- Base (pre-multiplier) Training Dummy EXP per hit, keyed by dummy level.
+local baseDummyExpPerHitByLevel: { [number]: number } = {}
+do
+	local ok, rows = pcall(function()
+		return TableData.rows("FacilityUpgradeDataSheet")
+	end)
+	if ok and type(rows) == "table" then
+		for _, row in rows do
+			if type(row) == "table" and row.FacilityType == "Dummy" then
+				local level = finite(tonumber(row.Level), 0)
+				local expPerHit = finite(tonumber(row.DummyExpPerHit), 0)
+				if level >= 1 and expPerHit > 0 then
+					baseDummyExpPerHitByLevel[math.floor(level)] = expPerHit
+				end
+			end
+		end
+	end
+end
+
+-- Text-only overhead badge showing the dummy's base EXP/s above DummyUpgradeSign.
+local function makeBaseExpBillboard(name: string): (BillboardGui, TextLabel)
+	local gui = Instance.new("BillboardGui")
+	gui.Name = name
+	gui.Size = UDim2.fromScale(6.2, 1.35)
+	gui.StudsOffsetWorldSpace = Vector3.new(0, 3.05, 0)
+	gui.AlwaysOnTop = false
+	gui.MaxDistance = 200
+	gui.LightInfluence = 0
+	gui.ResetOnSpawn = false
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Enabled = false
+
+	local badge = Instance.new("Frame")
+	badge.Name = "Badge"
+	badge.AnchorPoint = Vector2.new(0.5, 0.5)
+	badge.Position = UDim2.fromScale(0.5, 0.5)
+	-- Slight inset keeps the outer stroke inside the billboard bounds.
+	badge.Size = UDim2.fromScale(0.96, 0.86)
+	badge.BackgroundColor3 = UITheme.color(UIThemeTokens.COLORS.SurfacePanel)
+	badge.BackgroundTransparency = 0.08
+	badge.BorderSizePixel = 0
+	badge.ZIndex = 1
+	badge.Parent = gui
+	UITheme.applyVerticalGradient(badge, UIThemeTokens.COLORS.SurfacePanelTop, nil, UIThemeTokens.COLORS.SurfaceInset)
+	local corner = UITheme.applyCorner(badge, UIThemeTokens.CORNERS.inset)
+	corner.CornerRadius = UDim.new(0.3, 0)
+	UITheme.applyStroke(badge, UITheme.color(UIThemeTokens.COLORS.StrokeRim), UIThemeTokens.STROKES.outer, 0)
+
+	local gloss = UITheme.applyGlossOverlay(badge, UIThemeTokens.CORNERS.inset, 0.86)
+	gloss.AnchorPoint = Vector2.new(0.5, 0)
+	gloss.Position = UDim2.fromScale(0.5, 0.06)
+	gloss.Size = UDim2.fromScale(0.96, 0.42)
+	local glossCorner = gloss:FindFirstChildOfClass("UICorner")
+	if glossCorner ~= nil then
+		glossCorner.CornerRadius = UDim.new(0.5, 0)
+	end
+
+	local label = Instance.new("TextLabel")
+	label.Name = "BaseExpRate"
+	label.AnchorPoint = Vector2.new(0.5, 0.5)
+	label.Position = UDim2.fromScale(0.5, 0.5)
+	label.Size = UDim2.fromScale(0.9, 0.8)
+	label.BackgroundTransparency = 1
+	label.BorderSizePixel = 0
+	label.Font = UITheme.resolveFont("display")
+	label.Text = ""
+	label.TextScaled = true
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextStrokeTransparency = 1
+	label.AutoLocalize = false
+	label.ZIndex = 3
+	label.Parent = badge
+	UITheme.applyGradientText(label, "Exp", 3.0)
+
+	local constraint = Instance.new("UITextSizeConstraint")
+	constraint.MinTextSize = 12
+	constraint.MaxTextSize = 40
+	constraint.Parent = label
+
+	gui.Parent = playerGui
+	return gui, label
+end
+
+local function syncBaseExpBillboard(gui: BillboardGui, label: TextLabel, adornee: BasePart?, rawLevel: any)
+	local level = math.floor(finite(rawLevel, 0))
+	local tickSec = DummyAutoTrainRules.resolveMasteryTickSec(dummyAutoConfig)
+	local baseRate = SignboardUiRules.computeBaseDummyExpPerSec(baseDummyExpPerHitByLevel[level], tickSec)
+	if adornee == nil or baseRate <= 0 then
+		gui.Enabled = false
+		gui.Adornee = nil
+		return
+	end
+	label.Text = Localization.getText(LocalizationKeys.Hud_HunterExpRate, nil, {
+		amount = BigNumberRules.format(baseRate),
+	})
+	gui.Adornee = adornee
+	gui.Enabled = true
+end
+
+local ownedBaseExpGui, ownedBaseExpLabel = makeBaseExpBillboard("DummyBaseExpBillboard")
+
 type VisitorBoard = {
 	penGui: SurfaceGui,
 	penTitle: TextLabel,
@@ -619,6 +724,8 @@ type VisitorBoard = {
 	dummyTitle: TextLabel,
 	dummyLevel: TextLabel,
 	dummyBorder: SignBorderRig,
+	baseExpGui: BillboardGui,
+	baseExpLabel: TextLabel,
 }
 
 local visitorByPlot: { [Model]: VisitorBoard } = {}
@@ -734,6 +841,7 @@ refreshVisitor = function(plot: Model)
 		board.dummyGui.Enabled = false
 		board.penGui.Adornee = nil
 		board.dummyGui.Adornee = nil
+		syncBaseExpBillboard(board.baseExpGui, board.baseExpLabel, nil, nil)
 		return
 	end
 	local penLevel = math.floor(finite(plot:GetAttribute("PenLevel"), 1))
@@ -766,6 +874,7 @@ refreshVisitor = function(plot: Model)
 		board.dummyGui.Enabled = false
 		board.dummyGui.Adornee = nil
 	end
+	syncBaseExpBillboard(board.baseExpGui, board.baseExpLabel, dummyAdornee, plot:GetAttribute("DummyLevel"))
 end
 
 local function refreshAllVisitors()
@@ -785,6 +894,7 @@ ensureVisitor = function(plot: Model)
 		makeVisitorSign("DummyUpgrade", LocalizationKeys.Sign_DummyUpgrade_Title)
 	penVisitor.Parent = playerGui
 	dummyVisitor.Parent = playerGui
+	local baseExpGui, baseExpLabel = makeBaseExpBillboard("DummyBaseExpBillboardVisitor")
 	visitorByPlot[plot] = {
 		penGui = penVisitor,
 		penTitle = penTitle,
@@ -794,6 +904,8 @@ ensureVisitor = function(plot: Model)
 		dummyTitle = dummyTitle,
 		dummyLevel = dummyLevel,
 		dummyBorder = dummyBorder,
+		baseExpGui = baseExpGui,
+		baseExpLabel = baseExpLabel,
 	}
 	refreshVisitor(plot)
 end
@@ -807,7 +919,21 @@ destroyVisitor = function(plot: Model)
 	removeAnimatedBorder(board.dummyBorder)
 	board.penGui:Destroy()
 	board.dummyGui:Destroy()
+	board.baseExpGui:Destroy()
 	visitorByPlot[plot] = nil
+end
+
+local function syncOwnedBaseExp()
+	if cleaned then
+		return
+	end
+	local plot = ownedPlot
+	local current = snapshot
+	if plot == nil or current == nil then
+		syncBaseExpBillboard(ownedBaseExpGui, ownedBaseExpLabel, nil, nil)
+		return
+	end
+	syncBaseExpBillboard(ownedBaseExpGui, ownedBaseExpLabel, findDummyUpgradeAdornee(plot), current.dummyLevel)
 end
 
 local function applyButtonVariant(button: TextButton, variant: SignboardUiRules.UpgradeButtonVariant)
@@ -829,6 +955,7 @@ end
 local function updateSignboards()
 	penTitleLabel.Text = Localization.getText(LocalizationKeys.Sign_PenUpgrade_Title)
 	dummyTitleLabel.Text = Localization.getText(LocalizationKeys.Sign_DummyUpgrade_Title)
+	syncOwnedBaseExp()
 	local current = snapshot
 	if current == nil then
 		return
@@ -891,6 +1018,7 @@ local function updateSignboards()
 end
 
 attachSignboards = function()
+	syncOwnedBaseExp()
 	local plot = ownedPlot
 	if plot == nil then
 		penGui.Enabled = false
@@ -1053,7 +1181,7 @@ local function makePopup(): Popup
 	label.Name = "Amount"
 	label.LayoutOrder = 2
 	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(if applied then 0.70 else 0.96, 1)
+	label.Size = UDim2.fromScale(if applied then 0.56 else 0.77, 0.80)
 	label.Font = UITheme.resolveFont("display")
 	label.Text = ""
 	label.TextScaled = true
@@ -1063,15 +1191,15 @@ local function makePopup(): Popup
 	label.AutoLocalize = false
 	label.Parent = container
 
-	UITheme.applyGradientText(label, "Exp", 3.2)
+	UITheme.applyGradientText(label, "Exp", 2.6)
 	local strokeChild = label:FindFirstChild("ThemeStroke")
 	local stroke = if strokeChild ~= nil and strokeChild:IsA("UIStroke")
 		then strokeChild
-		else UITheme.applyStroke(label, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 3.2, 0)
+		else UITheme.applyStroke(label, UITheme.color(UIThemeTokens.COLORS.StrokeDark), 2.6, 0)
 
 	local constraint = Instance.new("UITextSizeConstraint")
-	constraint.MaxTextSize = 36
-	constraint.MinTextSize = 16
+	constraint.MaxTextSize = 29
+	constraint.MinTextSize = 13
 	constraint.Parent = label
 
 	return {
@@ -1089,7 +1217,7 @@ local function makePopup(): Popup
 	}
 end
 
-for _ = 1, 16 do
+for _ = 1, 32 do
 	table.insert(popups, makePopup())
 end
 
@@ -1290,6 +1418,11 @@ type DummyMotorCache = {
 	matched: number,
 	basePivot: CFrame,
 	pivoted: boolean,
+	-- Stationary base of an unrigged prefab; held at postBase while the body spins.
+	post: BasePart?,
+	postBase: CFrame,
+	-- Where the last PivotTo left Post, so the next pivot stays consistent even if Post is PrimaryPart.
+	postPivoted: CFrame,
 }
 
 local dummyMotorCache: DummyMotorCache? = nil
@@ -1315,6 +1448,27 @@ local function eulerForJoint(
 	return pose.rightUpperArm
 end
 
+local function pivotDummyBody(cache: DummyMotorCache, animTarget: Model, target: CFrame)
+	local post = cache.post
+	if post == nil then
+		local found = animTarget:FindFirstChild("Post", true)
+		if found ~= nil and found:IsA("BasePart") then
+			post = found
+			cache.post = found
+			cache.postBase = found.CFrame
+			cache.postPivoted = found.CFrame
+		end
+	end
+	if post == nil or post.Parent == nil then
+		animTarget:PivotTo(target)
+		return
+	end
+	post.CFrame = cache.postPivoted
+	animTarget:PivotTo(target)
+	cache.postPivoted = post.CFrame
+	post.CFrame = cache.postBase
+end
+
 local function releaseDummyMotorPose(cache: DummyMotorCache, animTarget: Model)
 	for _, entry in cache.motors do
 		if entry.motor.Parent ~= nil then
@@ -1322,7 +1476,7 @@ local function releaseDummyMotorPose(cache: DummyMotorCache, animTarget: Model)
 		end
 	end
 	if cache.pivoted and animTarget.Parent ~= nil then
-		animTarget:PivotTo(cache.basePivot)
+		pivotDummyBody(cache, animTarget, cache.basePivot)
 		cache.pivoted = false
 	end
 end
@@ -1359,6 +1513,9 @@ local function ensureDummyMotors(animTarget: Model): DummyMotorCache
 		matched = matched,
 		basePivot = animTarget:GetPivot(),
 		pivoted = false,
+		post = nil,
+		postBase = CFrame.identity,
+		postPivoted = CFrame.identity,
 	}
 	dummyMotorCache = created
 	dummyMotorTarget = animTarget
@@ -1384,7 +1541,7 @@ local function applyDummyPose(dummy: Model, pose: DummyReactionRules.DummyPoseSa
 		return
 	end
 	if cache.matched == 0 and animTarget.Name == "DummyPrefabVisual" then
-		animTarget:PivotTo(cache.basePivot * CFrame.Angles(0, math.rad(pose.upperTorso.yaw), 0))
+		pivotDummyBody(cache, animTarget, cache.basePivot * CFrame.Angles(0, math.rad(pose.upperTorso.yaw), 0))
 		cache.pivoted = true
 		return
 	end
@@ -1724,7 +1881,7 @@ track(RunService.Heartbeat:Connect(function(dt: number)
 			actionEvent:FireServer("HitDummy", { weaponType = weaponType, autoTrain = true })
 		end
 
-		-- Client 1/5s visual sub-tick: spawn random popups around the character & pulse bottom-left EXP HUD.
+		-- Client 1/10s visual sub-tick: spawn random popups around the character & pulse bottom-left EXP HUD.
 		local subTickSec = CurrencyFeedbackRules.DUMMY_VISUAL_TICK_SEC
 		local maxSubTicks = CurrencyFeedbackRules.DUMMY_SUB_TICK_COUNT
 		visualExpTimer += dt
@@ -1809,6 +1966,7 @@ local function cleanup()
 	end
 	penGui:Destroy()
 	dummyGui:Destroy()
+	ownedBaseExpGui:Destroy()
 	for plot in visitorByPlot do
 		destroyVisitor(plot)
 	end

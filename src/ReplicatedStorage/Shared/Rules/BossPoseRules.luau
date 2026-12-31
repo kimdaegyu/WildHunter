@@ -401,7 +401,7 @@ function BossPoseRules.resolveAntiSinkGroundOffsetY(input: AntiSinkGroundInput):
 	return 0
 end
 
-local WIGGLE_FREQUENCY = 5.25
+local WIGGLE_FREQUENCY = 3.675
 local WIGGLE_AMPLITUDE_DEG = 11.0
 local WIGGLE_MAX_DEG = 12
 local WIGGLE_RAMP_IN_SEC = 0.35

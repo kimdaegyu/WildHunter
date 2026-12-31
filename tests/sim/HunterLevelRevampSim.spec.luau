@@ -72,7 +72,7 @@ local function dummyExpPerHit(dummyLv: number): number
 end
 
 local function dummyVisualTier(dummyLv: number): number
-	return math.clamp(math.ceil(dummyLv / 2), 1, 15)
+	return math.clamp(math.floor(dummyLv), 1, 30)
 end
 
 local function resolvePrefabWithFallback(prefix: string, tier: number, maxAuthoredTier: number): string
@@ -285,13 +285,13 @@ return function(t: any)
 		assert(avgSecPhase3 > avgSecPhase2 * 10, "Phase 3 (Lv.51..99) must slow down further vs Phase 2")
 	end)
 
-	t.test("Dummy Lv.1..30 (15 tiers) and Pen Lv.1..15 fallback contracts hold", function()
-		assert(dummyVisualTier(1) == 1 and dummyVisualTier(2) == 1, "Dummy Lv.1..2 map to tier 1")
-		assert(dummyVisualTier(19) == 10 and dummyVisualTier(20) == 10, "Dummy Lv.19..20 map to tier 10")
-		assert(dummyVisualTier(21) == 11 and dummyVisualTier(30) == 15, "Dummy Lv.21..30 map to tiers 11..15")
+	t.test("Dummy Lv.1..30 (30 tiers) and Pen Lv.1..15 fallback contracts hold", function()
+		assert(dummyVisualTier(1) == 1 and dummyVisualTier(2) == 2, "Dummy Lv.1..2 map 1:1")
+		assert(dummyVisualTier(19) == 19 and dummyVisualTier(20) == 20, "Dummy Lv.19..20 map 1:1")
+		assert(dummyVisualTier(21) == 21 and dummyVisualTier(30) == 30, "Dummy Lv.21..30 map 1:1")
 		assert(
-			resolvePrefabWithFallback("Dummy_Lv", dummyVisualTier(25), 10) == "Dummy_Lv10",
-			"Unauthored Dummy tiers 11..15 must fallback to Dummy_Lv10"
+			resolvePrefabWithFallback("Dummy_Lv", dummyVisualTier(25), 15) == "Dummy_Lv15",
+			"Unauthored Dummy tiers 16..30 must fallback to Dummy_Lv15"
 		)
 		assert(
 			resolvePrefabWithFallback("PenFence_Lv", 15, 10) == "PenFence_Lv10",

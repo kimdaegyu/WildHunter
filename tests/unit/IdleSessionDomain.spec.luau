@@ -796,7 +796,7 @@ return function(t: any)
 		local config = IdleSessionDomain.buildConfig(tables)
 		assert.equal(config.dummyExpPerHitByLevel[1], 10)
 		assert.equal(config.dummyPrefabByLevel[1], "Dummy_Lv1")
-		assert.equal(config.dummyPrefabByLevel[21], "Dummy_Lv11")
+		assert.equal(config.dummyPrefabByLevel[21], "Dummy_Lv21")
 		local profile = IdleSessionDomain.cloneProfile(DataConfig.default)
 		local beforeExp = profile.hunterExp
 		local hitOk, afterHit, gained = IdleSessionDomain.hitDummy(profile, config, "Greatsword", {

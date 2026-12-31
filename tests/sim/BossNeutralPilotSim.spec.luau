@@ -1,7 +1,11 @@
 --!strict
 
+local fs = require("@lune/fs")
+local loadModule = require :: any
 local BossCombatFSM = require("../../src/ReplicatedStorage/Shared/Rules/BossCombatFSM")
+local BossHazardRules = require("../../src/ReplicatedStorage/Shared/Rules/BossHazardRules")
 local BossMultiStageRules = require("../../src/ReplicatedStorage/Shared/Rules/BossMultiStageRules")
+local TelegraphVisualRules = require("../../src/ReplicatedStorage/Shared/Rules/TelegraphVisualRules")
 
 local function baseCtx(overrides: { [string]: any }?): BossMultiStageRules.CastPlanContext
 	local ctx: { [string]: any } = {
@@ -159,6 +163,112 @@ return function(t: any)
 			assert.equal(drop.radius, 9.0)
 			assert.truthy(drop.z <= (plan.lockedChargeEndZ :: number) - 9.9, "stops before endpoint punish area")
 		end
+	end)
+
+	t.test("P002_Magma re-resolves endpoint and trail along the aim frozen at Lock", function()
+		local plan =
+			BossMultiStageRules.buildCastPlan("P002_Magma", baseCtx({ dirZ = 1 })) :: BossMultiStageRules.CastPlan
+		local bp = plan.stages[1]
+		local same = BossMultiStageRules.resolveMagmaChargeAtLock(bp, 0, 0, 75)
+		assert.near(same.endZ, plan.lockedChargeEndZ :: number, 1e-9)
+		assert.equal(same.hitsWall, plan.chargeHitsWall)
+		assert.equal(#same.drops, #(plan.magmaTrailDrops :: any))
+		assert.near(same.drops[1].damage, 35, 1e-9)
+
+		bp.stage.dirX, bp.stage.dirZ = 1, 0
+		local turned = BossMultiStageRules.resolveMagmaChargeAtLock(bp, 0, 0, 75)
+		assert.near(turned.endX, 54, 1e-9)
+		assert.near(turned.endZ, 0, 1e-9)
+		for _, drop in turned.drops do
+			assert.near(drop.z, 0, 1e-9)
+			assert.truthy(drop.x > 0 and drop.x <= turned.endX - 9.9)
+		end
+
+		bp.stage.originX = 50
+		local walled = BossMultiStageRules.resolveMagmaChargeAtLock(bp, 0, 0, 75)
+		assert.truthy(walled.hitsWall)
+		assert.near(walled.length, 15, 1e-9)
+		assert.equal(#walled.drops, 0)
+	end)
+
+	t.test("P002_Magma trail pools enter the hazard world, tick once per player, and expire after 12s", function()
+		local plan =
+			BossMultiStageRules.buildCastPlan("P002_Magma", baseCtx({ floorY = 4 })) :: BossMultiStageRules.CastPlan
+		local drops = plan.magmaTrailDrops :: { BossMultiStageRules.MagmaTrailDrop }
+		local pools = BossMultiStageRules.buildMagmaTrailHazards(plan)
+		assert.equal(#pools, #drops)
+		local hitStart = plan.stages[1].stage.hitStartServerTime
+
+		local world = BossHazardRules.createWorld(1)
+		for index, pool in pools do
+			local spec = pool.spawnsHazardSpec :: BossHazardRules.HazardSpec
+			-- The adapter launches each hazard at its carrier stage origin.
+			assert.equal(pool.stage.originX, drops[index].x)
+			assert.equal(pool.stage.originZ, drops[index].z)
+			assert.equal(spec.originZ, drops[index].z)
+			assert.equal(spec.floorY, 4)
+			assert.equal(spec.geometry.radius, 9.0)
+			assert.equal(pool.launchHeight, 0)
+			assert.equal(
+				TelegraphVisualRules.resolveTelegraphVisualMode(pool.stage.patternCode, spec.geometry.shape),
+				"ResidualPool3D"
+			)
+			local reserved, nextWorld = BossHazardRules.reserveGroup(world, { spec })
+			assert.truthy(reserved)
+			world = nextWorld
+		end
+		assert.equal(plan.stages[1].stage.originZ, 0, "charge stage keeps its origin")
+
+		-- Midway between the first two drops both pools overlap.
+		local z = (drops[1].z + drops[2].z) / 2
+		local samples = { { userId = 7, prevX = 0, prevZ = z, x = 0, z = z, footY = 4 } }
+		local hits
+		world, hits = BossHazardRules.step(world, hitStart, 0.05, samples)
+		assert.equal(#hits, 1)
+		assert.near(hits[1].damage, 35, 1e-9)
+		world, hits = BossHazardRules.step(world, hitStart + 0.25, 0.25, samples)
+		assert.equal(#hits, 0)
+		world, hits = BossHazardRules.step(world, hitStart + 0.5, 0.25, samples)
+		assert.equal(#hits, 1)
+
+		world = BossHazardRules.cancelUnfired(world, plan.stages[1].stage.castId)
+		assert.equal(#world.hazards, #drops, "pools outlive a wall-crash cancel")
+		world = BossHazardRules.step(world, hitStart + 12.1, 0.05, samples)
+		assert.equal(#world.hazards, 0)
+
+		local other = BossMultiStageRules.buildCastPlan("N01", baseCtx()) :: BossMultiStageRules.CastPlan
+		assert.equal(#BossMultiStageRules.buildMagmaTrailHazards(other), 0)
+	end)
+
+	t.test("DungeonRuntimeAdapter only calls Present helpers and rule functions that exist", function()
+		local adapter = fs.readFile("src/ServerScriptService/Server/Adapters/DungeonRuntimeAdapter.luau") :: string
+		local defined: { [string]: boolean } = {}
+		for name in string.gmatch(adapter, "function Present%.([%w_]+)") do
+			defined[name] = true
+		end
+		for name in string.gmatch(adapter, "Present%.([%w_]+)%s*=[^=]") do
+			defined[name] = true
+		end
+		local missing: { string } = {}
+		for name in string.gmatch(adapter, "Present%.([%w_]+)%(") do
+			if not defined[name] then
+				table.insert(missing, "Present." .. name)
+			end
+		end
+		local checked = 0
+		for alias, folder, moduleName in
+			string.gmatch(adapter, "Present%.([%w_]+) = require%(ReplicatedStorage%.Shared%.(%w+)%.(%w+)%)")
+		do
+			local module = loadModule("../../src/ReplicatedStorage/Shared/" .. folder .. "/" .. moduleName)
+			for name in string.gmatch(adapter, "Present%." .. alias .. "%.([%w_]+)%(") do
+				checked += 1
+				if type(module[name]) ~= "function" then
+					table.insert(missing, moduleName .. "." .. name)
+				end
+			end
+		end
+		assert.truthy(checked > 0)
+		assert.equal(table.concat(missing, ", "), "")
 	end)
 
 	t.test(

@@ -621,12 +621,45 @@ return function(t: any)
 		}
 		assert.equal(PenWorldRules.resolvePenTierWithFallback(11, "PenFence_Lv11", available), "PenFence_Lv10")
 		assert.equal(PenWorldRules.resolvePenTierWithFallback(15, "PenFence_Lv15", available), "PenFence_Lv10")
-		assert.equal(PenWorldRules.resolveDummyTierWithFallback(21, "Dummy_Lv11", available), "Dummy_Lv10")
-		assert.equal(PenWorldRules.resolveDummyTierWithFallback(30, "Dummy_Lv15", available), "Dummy_Lv10")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(21, "Dummy_Lv21", available), "Dummy_Lv10")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(30, "Dummy_Lv30", available), "Dummy_Lv10")
 		assert.equal(PenWorldRules.resolvePenTierWithFallback(15, "PenFence_Lv15", nil), "PenFence_Lv15")
 		assert.equal(
-			PenWorldRules.resolveDummyTierWithFallback(30, "Dummy_Lv15", { Dummy_Lv15 = true, Dummy_Lv10 = true }),
+			PenWorldRules.resolveDummyTierWithFallback(30, "Dummy_Lv30", { Dummy_Lv15 = true, Dummy_Lv10 = true }),
 			"Dummy_Lv15"
+		)
+	end)
+
+	t.test("maps Dummy levels 1:1 through tier 30 while PenFence stays capped at 15", function()
+		assert.equal(PenWorldRules.MAX_PEN_VISUAL_TIER, 15)
+		assert.equal(PenWorldRules.MAX_AUTHORED_VISUAL_TIER, 15)
+		assert.equal(PenWorldRules.MAX_DUMMY_VISUAL_TIER, 30)
+
+		for level = 1, 30 do
+			assert.equal(PenWorldRules.resolveDummyTierWithFallback(level, nil, nil), "Dummy_Lv" .. level)
+		end
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(7.9, nil, nil), "Dummy_Lv7")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(999, nil, nil), "Dummy_Lv30")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(0, nil, nil), "Dummy_Lv1")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(NAN, nil, nil), "Dummy_Lv1")
+
+		local available = { Dummy_Lv1 = true, Dummy_Lv15 = true, Dummy_Lv22 = true }
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(22, nil, available), "Dummy_Lv22")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(20, nil, available), "Dummy_Lv15")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(28, nil, available), "Dummy_Lv22")
+		-- The explicit suffix wins over the level and clamps to 30.
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(5, "Dummy_Lv25", available), "Dummy_Lv22")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(5, "Dummy_Lv99", available), "Dummy_Lv22")
+		assert.equal(PenWorldRules.resolveDummyTierWithFallback(12, nil, {}), "Dummy_Lv1")
+
+		assert.equal(PenWorldRules.resolvePenTierWithFallback(25, nil, nil), "PenFence_Lv15")
+		assert.equal(
+			PenWorldRules.resolvePenTierWithFallback(
+				25,
+				"PenFence_Lv25",
+				{ PenFence_Lv15 = true, PenFence_Lv20 = true }
+			),
+			"PenFence_Lv15"
 		)
 	end)
 end

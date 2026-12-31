@@ -132,7 +132,7 @@ function PrefabContractRules.expectedManifest(): { ManifestEntry }
 		add("UserWeapon/" .. WEAPON_PREFABS[weaponType], "Weapon")
 	end
 	add("MonsterWeapon/Sword1", "MobWeapon")
-	for level = 1, 15 do
+	for level = 1, 30 do
 		add("TrainingDummy_Lv" .. level, "TrainingDummy")
 	end
 	for tier = 1, 15 do
@@ -206,7 +206,7 @@ function PrefabContractRules.resolveWeaponPrefabPath(weaponType: string, explici
 end
 
 function PrefabContractRules.resolveDummyPrefabName(dummyLevel: number): string
-	local level = if isFinite(dummyLevel) and dummyLevel >= 1 then math.clamp(math.floor(dummyLevel), 1, 15) else 1
+	local level = if isFinite(dummyLevel) and dummyLevel >= 1 then math.clamp(math.floor(dummyLevel), 1, 30) else 1
 	return "TrainingDummy_Lv" .. level
 end
 

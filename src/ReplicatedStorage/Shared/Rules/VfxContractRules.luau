@@ -76,9 +76,9 @@ export type CharacterAuraSpec = {
 }
 
 export type DummyTierRingSpec = {
-	tier: number, -- 3..10
-	ringDiameterStuds: number, -- baseRingDiameter + 2
-	intensity: number, -- (tier - 2) / 8 in (0, 1]
+	tier: number, -- 3..30
+	ringDiameterStuds: number, -- baseRingDiameter + 2.4
+	intensity: number, -- 0.125..1.0 for Lv.3..15, 1.05..1.45 for Lv.16..30
 	primaryColor: RgbColor,
 	secondaryColor: RgbColor,
 	riseHeightStuds: number,
@@ -717,10 +717,50 @@ local DUMMY_TIER_PALETTE: { [number]: { primary: RgbColor, secondary: RgbColor }
 	[8] = { primary = { r = 16, g = 185, b = 129 }, secondary = { r = 167, g = 243, b = 208 } },
 	[9] = { primary = { r = 217, g = 70, b = 239 }, secondary = { r = 244, g = 63, b = 94 } },
 	[10] = { primary = { r = 250, g = 204, b = 21 }, secondary = { r = 255, g = 251, b = 235 } },
+	-- Fire Dragon / Magma Golem / Astral Knight
+	[16] = { primary = { r = 232, g = 52, b = 28 }, secondary = { r = 255, g = 128, b = 40 } },
+	[17] = { primary = { r = 255, g = 106, b = 0 }, secondary = { r = 255, g = 184, b = 28 } },
+	[18] = { primary = { r = 99, g = 102, b = 241 }, secondary = { r = 199, g = 210, b = 254 } },
+	-- Beast Lion / Solar Paladin / Bamboo Panda / Oni Samurai
+	[19] = { primary = { r = 220, g = 38, b = 38 }, secondary = { r = 251, g = 191, b = 36 } },
+	[20] = { primary = { r = 255, g = 214, b = 64 }, secondary = { r = 255, g = 244, b = 170 } },
+	[21] = { primary = { r = 0, g = 168, b = 107 }, secondary = { r = 110, g = 231, b = 160 } },
+	[22] = { primary = { r = 255, g = 36, b = 0 }, secondary = { r = 255, g = 200, b = 60 } },
+	-- Kitsune / Coral Shark / Anubis / Emerald Beetle
+	[23] = { primary = { r = 255, g = 105, b = 180 }, secondary = { r = 236, g = 72, b = 200 } },
+	[24] = { primary = { r = 14, g = 165, b = 233 }, secondary = { r = 103, g = 232, b = 249 } },
+	[25] = { primary = { r = 218, g = 165, b = 32 }, secondary = { r = 59, g = 130, b = 246 } },
+	[26] = { primary = { r = 34, g = 197, b = 94 }, secondary = { r = 163, g = 230, b = 53 } },
+	-- Clockwork Owl / Lunar Rabbit / Phoenix / Cosmic Lion
+	[27] = { primary = { r = 205, g = 127, b = 50 }, secondary = { r = 245, g = 158, b = 11 } },
+	[28] = { primary = { r = 139, g = 92, b = 246 }, secondary = { r = 221, g = 214, b = 254 } },
+	[29] = { primary = { r = 255, g = 69, b = 0 }, secondary = { r = 255, g = 215, b = 0 } },
+	[30] = { primary = { r = 255, g = 215, b = 40 }, secondary = { r = 232, g = 40, b = 220 } },
 }
 
--- Upward ring VFX triggered when striking Training Dummy Lv.3..10.
--- Spawns around a circle 2 studs wider in diameter than the base DummyAutoRing.
+local DUMMY_RING_SCALE = 1.2
+local DUMMY_RING_MAX_TIER = 30
+local DUMMY_RING_LEGACY_MAX_TIER = 10
+local DUMMY_RING_EXPANSION_START = 16
+
+type DummyRingBand = {
+	firstTier: number,
+	lastTier: number,
+	minIntensity: number,
+	maxIntensity: number,
+	pillarCount: number,
+}
+
+local DUMMY_RING_EXPANSION_BANDS: { DummyRingBand } = {
+	{ firstTier = 16, lastTier = 18, minIntensity = 1.05, maxIntensity = 1.15, pillarCount = 8 },
+	{ firstTier = 19, lastTier = 22, minIntensity = 1.18, maxIntensity = 1.26, pillarCount = 10 },
+	{ firstTier = 23, lastTier = 26, minIntensity = 1.28, maxIntensity = 1.35, pillarCount = 10 },
+	{ firstTier = 27, lastTier = 30, minIntensity = 1.38, maxIntensity = 1.45, pillarCount = 12 },
+}
+
+-- Upward ring VFX triggered when striking Training Dummy Lv.3..30.
+-- Lv.11..15 share the Lv.10 look; Lv.16..30 escalate further within mobile-safe caps.
+-- Spawns around a circle 2.4 studs wider in diameter than the base DummyAutoRing.
 -- Returns nil for Lv.1..2 or invalid dummyLevel.
 function VfxContractRules.resolveDummyTierRingSpec(
 	dummyLevel: number,
@@ -734,20 +774,22 @@ function VfxContractRules.resolveDummyTierRingSpec(
 	if tier < 3 then
 		return nil
 	end
-	tier = math.clamp(tier, 3, 10)
-	local baseDiameter = 12
+	tier = math.clamp(tier, 3, DUMMY_RING_MAX_TIER)
+	local baseDiameter = 14.4
 	if type(baseRingDiameterStuds) == "number" and isFinite(baseRingDiameterStuds) and baseRingDiameterStuds > 0 then
 		baseDiameter = baseRingDiameterStuds
 	end
-	local ringDiameterStuds = baseDiameter + 2
-	local step = tier - 3 -- 0..7
-	local intensity = (tier - 2) / 8 -- 0.125 .. 1.0
-	local palette = DUMMY_TIER_PALETTE[tier] or DUMMY_TIER_PALETTE[3]
+	local ringDiameterStuds = baseDiameter + 2.4
+	local legacyTier = math.min(tier, DUMMY_RING_LEGACY_MAX_TIER)
+	local step = legacyTier - 3 -- 0..7
+	local intensity = (legacyTier - 2) / 8 -- 0.125 .. 1.0
+	local paletteTier = if tier >= DUMMY_RING_EXPANSION_START then tier else legacyTier
+	local palette = DUMMY_TIER_PALETTE[paletteTier] or DUMMY_TIER_PALETTE[3]
 
-	local riseHeightStuds = 4.5 + step * 1.0 -- 4.5 .. 11.5
+	local riseHeightStuds = (4.5 + step * 1.0) * DUMMY_RING_SCALE -- 5.4 .. 13.8
 	local particleCount = 10 + step * 5 -- 10 .. 45
 	local emitterPoints = 6 + math.floor(step * 1.5) -- 6 .. 16
-	local ringThicknessStuds = 0.18 + step * 0.042 -- 0.18 .. 0.474
+	local ringThicknessStuds = (0.18 + step * 0.042) * DUMMY_RING_SCALE -- 0.216 .. 0.5688
 	local pillarCount = 0
 	if tier >= 9 then
 		pillarCount = 8
@@ -758,6 +800,26 @@ function VfxContractRules.resolveDummyTierRingSpec(
 	end
 	local hasDoubleRing = tier >= 6
 	local durationSec = 0.45 + step * 0.05 -- 0.45 .. 0.80
+
+	if tier >= DUMMY_RING_EXPANSION_START then
+		local extra = tier - DUMMY_RING_EXPANSION_START + 1 -- 1..15
+		local span = DUMMY_RING_MAX_TIER - DUMMY_RING_EXPANSION_START + 1
+		local progress = extra / span
+		for _, band in ipairs(DUMMY_RING_EXPANSION_BANDS) do
+			if tier >= band.firstTier and tier <= band.lastTier then
+				local alpha = (tier - band.firstTier) / (band.lastTier - band.firstTier)
+				intensity = band.minIntensity + (band.maxIntensity - band.minIntensity) * alpha
+				pillarCount = band.pillarCount
+				break
+			end
+		end
+		hasDoubleRing = true
+		riseHeightStuds = math.min(17.5, riseHeightStuds + (17.5 - riseHeightStuds) * progress) -- .. 17.5
+		particleCount = math.min(60, particleCount + extra) -- .. 60
+		emitterPoints = math.min(18, emitterPoints + math.ceil(progress * 2)) -- 17 .. 18
+		ringThicknessStuds += 0.15 * progress -- .. 0.7188
+		durationSec += 0.15 * progress -- .. 0.95
+	end
 
 	if reducedVfx == true then
 		particleCount = math.max(4, math.floor(particleCount * 0.4))

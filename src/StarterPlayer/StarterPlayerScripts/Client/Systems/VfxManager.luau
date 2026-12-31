@@ -1832,8 +1832,8 @@ export type PoofCloudHandle = {
 	destroy: () -> (),
 }
 
--- Item 10: Upward rising ring + perimeter particles + energy pillars for Training Dummy Lv.3..10.
--- Spawns at `groundCenter` around a circle 2 studs wider in diameter than `baseRingDiameter`.
+-- Item 10: Upward rising ring + perimeter particles + energy pillars for Training Dummy Lv.3..30.
+-- Spawns at `groundCenter` around a circle 2.4 studs wider in diameter than `baseRingDiameter`.
 function VfxManager.playDummyTierRingBurst(groundCenter: Vector3, baseRingDiameter: number, dummyLevel: number)
 	if not finiteVector(groundCenter) then
 		return
@@ -1864,8 +1864,8 @@ function VfxManager.playDummyTierRingBurst(groundCenter: Vector3, baseRingDiamet
 	local radius = spec.ringDiameterStuds * 0.5
 	local created: { Instance } = {}
 
-	-- Build perimeter ring segments around radius R = (D + 2) / 2 so it forms an open glowing halo.
-	local segCount = math.clamp(spec.emitterPoints, 6, 16)
+	-- Build perimeter ring segments around radius R = (D + 2.4) / 2 so it forms an open glowing halo.
+	local segCount = math.clamp(spec.emitterPoints, 6, 18)
 	local segArcLen = (2 * math.pi * radius) / segCount * 1.08
 	local ringHost = Instance.new("Model")
 	ringHost.Name = "DummyTierRingVfx"
@@ -1930,8 +1930,8 @@ function VfxManager.playDummyTierRingBurst(groundCenter: Vector3, baseRingDiamet
 		emitter.SpreadAngle = Vector2.new(8, 8)
 		emitter.Acceleration = Vector3.new(0, 8, 0)
 		emitter.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.28 + spec.intensity * 0.42),
-			NumberSequenceKeypoint.new(0.6, 0.42 + spec.intensity * 0.55),
+			NumberSequenceKeypoint.new(0, (0.28 + spec.intensity * 0.42) * 1.2),
+			NumberSequenceKeypoint.new(0.6, (0.42 + spec.intensity * 0.55) * 1.2),
 			NumberSequenceKeypoint.new(1, 0),
 		})
 		emitter.Transparency = NumberSequence.new({
@@ -1944,10 +1944,10 @@ function VfxManager.playDummyTierRingBurst(groundCenter: Vector3, baseRingDiamet
 		emitter:Emit(perEmitterCount)
 	end
 
-	-- Rising vertical energy pillars on higher dummy tiers (Lv.5..10).
+	-- Rising vertical energy pillars on higher dummy tiers (Lv.5..30).
 	if spec.pillarCount > 0 then
 		local pillarHeight = spec.riseHeightStuds * 0.85
-		local pillarWidth = 0.2 + spec.intensity * 0.28
+		local pillarWidth = (0.2 + spec.intensity * 0.28) * 1.2
 		for i = 1, spec.pillarCount do
 			local angle = (i - 1) * (2 * math.pi / spec.pillarCount) + math.pi / spec.pillarCount
 			local pillar = Instance.new("Part")

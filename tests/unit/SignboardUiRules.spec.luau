@@ -165,4 +165,24 @@ return function(t: any)
 		assert.equal(SignboardUiRules.resolveBorderStyle(-5, false).tier, 1)
 		assert.equal(SignboardUiRules.resolveBorderStyle(99, false).tier, 10)
 	end)
+
+	t.test("computeBaseDummyExpPerSec divides EXP per hit by the tick interval", function()
+		assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(10, 1), 10)
+		assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(25, 0.5), 50)
+		assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(100, 4), 25)
+		assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(1.39e12, 1), 1.39e12)
+	end)
+
+	t.test("computeBaseDummyExpPerSec guards invalid EXP and falls back to a 1s tick", function()
+		assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(nil, 1), 0)
+		assert.equal(SignboardUiRules.computeBaseDummyExpPerSec("10" :: any, 1), 0)
+		assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(62.5, nil), 62.5)
+		for _, invalid in { 0, -10, 0 / 0, math.huge, -math.huge } do
+			assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(invalid, 1), 0)
+			assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(62.5, invalid), 62.5)
+		end
+		-- Overflowing and underflowing results are rejected.
+		assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(1e308, 0.01), 0)
+		assert.equal(SignboardUiRules.computeBaseDummyExpPerSec(5e-324, 1e10), 0)
+	end)
 end

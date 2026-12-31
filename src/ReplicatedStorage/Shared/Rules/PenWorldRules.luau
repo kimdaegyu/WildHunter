@@ -126,6 +126,7 @@ local MAX_ROLL = 1 - 2 ^ -53
 
 PenWorldRules.MAX_PEN_VISUAL_TIER = 15
 PenWorldRules.MAX_AUTHORED_VISUAL_TIER = 15
+PenWorldRules.MAX_DUMMY_VISUAL_TIER = 30
 PenWorldRules.GATE_MIN_CLEARANCE_STUDS = 20
 
 local FENCE_TIER_SPECS: { PenFenceTierSpec } = {
@@ -458,16 +459,15 @@ end
 
 local function requestedPrefabName(prefix: string, level: number, prefabName: string?, dummy: boolean): (number, string)
 	local visualLevel = math.max(1, math.floor(finiteOr(level, 1)))
-	local tier = if dummy
-		then math.clamp(math.ceil(visualLevel / 2), 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER)
-		else math.clamp(visualLevel, 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER)
+	local maxTier = if dummy then PenWorldRules.MAX_DUMMY_VISUAL_TIER else PenWorldRules.MAX_AUTHORED_VISUAL_TIER
+	local tier = math.clamp(visualLevel, 1, maxTier)
 	if type(prefabName) == "string" then
 		local trimmed = string.match(prefabName, "^%s*(.-)%s*$")
 		if trimmed ~= nil and trimmed ~= "" then
 			local suffix = string.match(trimmed, "_Lv(%d+)$")
 			local explicitTier = if suffix ~= nil then tonumber(suffix) else nil
 			if explicitTier ~= nil then
-				tier = math.clamp(math.floor(explicitTier), 1, PenWorldRules.MAX_AUTHORED_VISUAL_TIER)
+				tier = math.clamp(math.floor(explicitTier), 1, maxTier)
 			end
 			return tier, trimmed
 		end
@@ -489,7 +489,8 @@ local function resolveTierWithFallback(
 	if availablePrefabs[requested] == true then
 		return requested
 	end
-	for fallbackTier = math.min(tier, PenWorldRules.MAX_AUTHORED_VISUAL_TIER), 1, -1 do
+	local maxTier = if dummy then PenWorldRules.MAX_DUMMY_VISUAL_TIER else PenWorldRules.MAX_AUTHORED_VISUAL_TIER
+	for fallbackTier = math.min(tier, maxTier), 1, -1 do
 		local candidate = prefix .. tostring(fallbackTier)
 		if availablePrefabs[candidate] == true then
 			return candidate

@@ -76,7 +76,7 @@ local C = {
 	-- Prefer dedicated In-Place flail loop (TASK-260); fall back to lively In-Place CrossJump/Knockdown_Loop instead of walking.
 	KNOCKDOWN_BASE_CLIP = "Boss_Common_Knockdown_Flail_Loop",
 	KNOCKDOWN_BASE_FALLBACKS = { "Boss_Idle_CrossJump", "Boss_Common_Knockdown_Loop", "Boss_AshWyvern_Knockdown_Loop" },
-	KNOCKDOWN_BASE_CLIP_SPEED = 1.015,
+	KNOCKDOWN_BASE_CLIP_SPEED = 0.7105,
 	KNOCKDOWN_LIFT_SETTLE_RATE = 1.5,
 	-- Share of the lying half height kept between each bone and the floor while face down.
 	KNOCKDOWN_BONE_CLEARANCE = {
@@ -7199,35 +7199,8 @@ function Present.fireStage(visual: FloorVisual, runtime: DungeonRuntimeDomain.Fl
 			visual.pendingWallCrashAt = now + BossPoseRules.BOSS_DASH_LERP_SEC
 			visual.pendingWallCrashCastId = runtime.bossCastSeq
 		end
-		if type(plan.magmaTrailDrops) == "table" then
-			local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
-			for _, drop in plan.magmaTrailDrops do
-				local nextWorld, spawned = Present.hazardRules.addHazard(visual.hazardWorld, {
-					hazardId = 0,
-					resetSeq = runtime.bossResetSeq,
-					castId = bp.stage.castId,
-					groupId = "P002_Magma_Pool",
-					dedupeGroup = "P002_Magma_Pool",
-					hitMode = "Periodic",
-					defenseTag = "Unblockable",
-					geometry = { shape = "Circle", radius = drop.radius },
-					originX = drop.x,
-					originZ = drop.z,
-					dirX = 0,
-					dirZ = 1,
-					floorY = floorY,
-					damage = drop.damage,
-					startTime = now,
-					hitStartTime = now + 0.15,
-					expiresAt = drop.expiresAtServerTime,
-					tickIntervalSec = 0.50,
-					persistOnCancel = true,
-				})
-				visual.hazardWorld = nextWorld
-				if spawned ~= nil then
-					Present.sendHazardSpawn(visual, spawned)
-				end
-			end
+		for _, pool in Present.multiStage.buildMagmaTrailHazards(plan) do
+			Present.launchHazard(visual, pool, now)
 		end
 	end
 	-- P044_Hyper performs rapid arena-clamped dashes along each stage direction.
@@ -7533,6 +7506,22 @@ function Present.aimPlanStage(
 	local extra = Present.planStageExtra(visual, bp)
 	if didLock then
 		bp.stage = nextStage
+		if nextStage.patternCode == "P002_Magma" and visual.activePlan ~= nil then
+			-- Freeze the endpoint and magma trail on the same line the locked telegraph shows.
+			local plan = visual.activePlan
+			local layout = visual.layout
+			local charge = Present.multiStage.resolveMagmaChargeAtLock(
+				bp,
+				layout.bossArenaCenter.x,
+				layout.bossArenaCenter.z,
+				layout.bossArenaRadius
+			)
+			nextStage.geometry.length = charge.length
+			plan.lockedChargeEndX = charge.endX
+			plan.lockedChargeEndZ = charge.endZ
+			plan.chargeHitsWall = charge.hitsWall
+			plan.magmaTrailDrops = charge.drops
+		end
 		if nextStage.patternCode == "P066_LeapSlam" or nextStage.patternCode == "N07" then
 			local layout = visual.layout
 			local distToTarget = math.sqrt(
