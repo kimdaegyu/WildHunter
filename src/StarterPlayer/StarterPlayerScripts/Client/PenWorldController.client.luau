@@ -612,7 +612,6 @@ local function clearCompanionVisual(part: BasePart, companion: Companion)
 	table.clear(companion.rootBones)
 	companion.rootMotor = nil
 	if visual ~= nil then
-		VfxManager.detachCompanionGradeAura(visual)
 		Gym.release(visual)
 		AnimationDriver.cleanup(visual)
 		visual:Destroy()
@@ -651,7 +650,6 @@ local function concealCompanion(companion: Companion)
 			descendant.LocalTransparencyModifier = 1
 		end
 	end
-	VfxManager.setCompanionGradeAuraVisible(visual, false)
 end
 
 local function showCompanion(companion: Companion)
@@ -664,7 +662,6 @@ local function showCompanion(companion: Companion)
 			descendant.LocalTransparencyModifier = 0
 		end
 	end
-	VfxManager.setCompanionGradeAuraVisible(visual, true)
 end
 
 local function hatchIsRecent(part: BasePart): boolean
@@ -838,9 +835,10 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 		ensureAnimController(visual)
 		companion.rootBones, companion.rootMotor = collectRootMotionTargets(visual, root)
 	end
+	local gear = visual:FindFirstChild("GymGradeGear")
 	for _, descendant in visual:GetDescendants() do
 		if descendant:IsA("BasePart") then
-			descendant.Anchored = not rigged or descendant == root
+			descendant.Anchored = not rigged or descendant == root or (gear ~= nil and descendant:IsDescendantOf(gear))
 			if rigged then
 				descendant.Massless = descendant ~= root
 			end
@@ -871,8 +869,6 @@ local function refreshCompanionVisual(plot: Plot, part: BasePart, companion: Com
 	visual.Parent = fx
 	companion.visual = visual
 	part.LocalTransparencyModifier = 1
-	-- Attach at full scale, before any hatch pop-in shrinks the model.
-	VfxManager.attachCompanionGradeAura(visual, part:GetAttribute("GradeId") or 1)
 
 	if shouldHoldFreshHatch(plot, part, companion) then
 		holdCompanionNow(part, companion)
@@ -1118,91 +1114,25 @@ local function gradePreset(gradeId: number?): UIThemeTokens.TextGradientKey
 	return GRADE_TEXT_PRESETS[math.clamp(math.floor(gradeId), 1, 5)] or "Primary"
 end
 
-local function styleCompanionOverhead(part: BasePart)
+local function hideCompanionOverhead(part: BasePart)
 	local plate = part:FindFirstChild("Nameplate")
 	if plate == nil or not plate:IsA("BillboardGui") then
 		return
 	end
-	-- Preserve stud Size / MaxDistance from the server plate.
+	plate.Enabled = false
 	local label = plate:FindFirstChild("Label")
 	if label ~= nil and label:IsA("TextLabel") then
-		label.BackgroundTransparency = 1
 		label.Visible = false
 		label.Text = ""
 	end
-
 	local existingFrame = plate:FindFirstChild("GradeFrame")
-	local gradeFrame: Frame
-	if existingFrame ~= nil and existingFrame:IsA("Frame") then
-		gradeFrame = existingFrame
-	else
-		gradeFrame = Instance.new("Frame")
-		gradeFrame.Name = "GradeFrame"
-		gradeFrame.Size = UDim2.fromScale(0.96, 0.86)
-		gradeFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-		gradeFrame.Position = UDim2.fromScale(0.5, 0.5)
-		gradeFrame.BorderSizePixel = 0
-		Instance.new("UICorner").Parent = gradeFrame
-		local stroke = Instance.new("UIStroke")
-		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		stroke.Transparency = 0.05
-		stroke.Parent = gradeFrame
-		local padding = Instance.new("UIPadding")
-		padding.PaddingLeft = UDim.new(0.08, 0)
-		padding.PaddingRight = UDim.new(0.08, 0)
-		padding.PaddingTop = UDim.new(0.12, 0)
-		padding.PaddingBottom = UDim.new(0.12, 0)
-		padding.Parent = gradeFrame
-		gradeFrame.Parent = plate
+	if existingFrame ~= nil then
+		existingFrame:Destroy()
 	end
-
-	-- This runs on a timer, so restyle only when the grade actually changes.
-	local gradeRules = require(ReplicatedStorage.Shared.Rules.CompanionGradeVisualRules)
-	local gradeId = gradeRules.sanitizeGradeId(part:GetAttribute("GradeId"))
-	if gradeFrame:GetAttribute("StyledGradeId") ~= gradeId then
-		gradeFrame:SetAttribute("StyledGradeId", gradeId)
-		local borderSpec = gradeRules.getOverheadBorder(gradeId)
-		local bg, rim = borderSpec.bgColor, borderSpec.strokeColor
-		gradeFrame.BackgroundColor3 = Color3.fromRGB(bg.r, bg.g, bg.b)
-		gradeFrame.BackgroundTransparency = borderSpec.bgTransparency
-		local corner = gradeFrame:FindFirstChildOfClass("UICorner")
-		if corner ~= nil then
-			corner.CornerRadius = UDim.new(borderSpec.cornerRadiusScale, 0)
-		end
-		local stroke = gradeFrame:FindFirstChildOfClass("UIStroke")
-		if stroke ~= nil then
-			stroke.Color = Color3.fromRGB(rim.r, rim.g, rim.b)
-			stroke.Thickness = borderSpec.strokeThickness
-		end
+	local income = plate:FindFirstChild("IncomeLabel")
+	if income ~= nil then
+		income:Destroy()
 	end
-
-	local income = gradeFrame:FindFirstChild("IncomeLabel") or plate:FindFirstChild("IncomeLabel")
-	if income == nil or not income:IsA("TextLabel") then
-		local created = Instance.new("TextLabel")
-		created.Name = "IncomeLabel"
-		created.BackgroundTransparency = 1
-		created.BorderSizePixel = 0
-		created.TextScaled = true
-		created.AutoLocalize = false
-		created.Parent = gradeFrame
-		local constraint = Instance.new("UITextSizeConstraint")
-		constraint.MaxTextSize = 26
-		constraint.MinTextSize = 12
-		constraint.Parent = created
-		income = created
-	end
-	local incomeLabel = income :: TextLabel
-	if incomeLabel.Parent ~= gradeFrame then
-		incomeLabel.Parent = gradeFrame
-	end
-	incomeLabel.Position = UDim2.fromScale(0, 0)
-	incomeLabel.Size = UDim2.fromScale(1, 1)
-	local goldPerSec = part:GetAttribute("GoldPerSec")
-	local amount = if type(goldPerSec) == "number" and goldPerSec == goldPerSec then goldPerSec else 0
-	incomeLabel.Text = Localization.getText(LocalizationKeys.Hud_GoldPerSec, nil, {
-		amount = BigNumberRules.format(amount),
-	})
-	applyWorldGradient(incomeLabel, "Gold", 2.5)
 end
 
 local function applyCageGradeTint(cage: CageWatch)
@@ -1432,27 +1362,15 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 	end)
 	readUid()
 	refreshCompanionVisual(plot, child, companion)
-	styleCompanionOverhead(child)
-	table.insert(
-		companion.overheadConnections,
-		child:GetAttributeChangedSignal("GoldPerSec"):Connect(function()
-			if plot.companions[child] == companion then
-				styleCompanionOverhead(child)
-			end
-		end)
-	)
+	hideCompanionOverhead(child)
 	table.insert(
 		companion.overheadConnections,
 		child:GetAttributeChangedSignal("GradeId"):Connect(function()
-			if plot.companions[child] == companion then
-				styleCompanionOverhead(child)
-				local visual = companion.visual
-				if visual ~= nil then
-					VfxManager.attachCompanionGradeAura(visual, child:GetAttribute("GradeId") or 1)
-					if companion.cutsceneHold and not companion.cutscenePosing then
-						VfxManager.setCompanionGradeAuraVisible(visual, false)
-					end
-				end
+			if plot.companions[child] == companion and companion.isBoss and companion.visual ~= nil then
+				require(ReplicatedStorage.Core.BossVisual).applyPenGear(
+					companion.visual,
+					child:GetAttribute("GradeId") or 1
+				)
 			end
 		end)
 	)
@@ -1460,7 +1378,7 @@ local function trackCompanion(plot: Plot, dynamic: Folder, child: Instance)
 		companion.overheadConnections,
 		child.ChildAdded:Connect(function(added)
 			if added.Name == "Nameplate" and plot.companions[child] == companion then
-				styleCompanionOverhead(child)
+				hideCompanionOverhead(child)
 			end
 		end)
 	)
@@ -3107,13 +3025,6 @@ local function onHeartbeat(dt: number)
 		end
 		if refreshFenceVfx then
 			applyFenceVfx(model, reducedVfx, nearby)
-			for _, companion in plot.companions do
-				local visual = companion.visual
-				if visual ~= nil then
-					local concealed = companion.cutsceneHold and not companion.cutscenePosing
-					VfxManager.setCompanionGradeAuraVisible(visual, nearby and not concealed)
-				end
-			end
 		end
 		if plot ~= owner and not nearby then
 			Gym.clear(plot)
@@ -3127,9 +3038,6 @@ local function onHeartbeat(dt: number)
 			end
 			for _, cage in plot.cages do
 				writeCageTimer(cage)
-			end
-			for part in plot.companions do
-				styleCompanionOverhead(part)
 			end
 		end
 		local pulseReady = not reducedVfx

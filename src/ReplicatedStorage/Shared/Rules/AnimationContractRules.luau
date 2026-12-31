@@ -260,6 +260,9 @@ AnimationContractRules.GYM_BOSS_CLIPS = table.freeze({
 	OverheadSquat = "Boss_Gym_Exercise_OverheadSquat",
 	BackSquat = "Boss_Gym_Exercise_BackSquat",
 	KettlebellSwing = "Boss_Gym_Exercise_KettlebellSwing",
+	PullUpEnter = "Boss_Gym_PullUp_Enter",
+	PullUpLoop = "Boss_Gym_PullUp_Loop",
+	PullUpExit = "Boss_Gym_PullUp_Exit",
 })
 
 export type MobAnimOverrides = {
@@ -515,6 +518,9 @@ function AnimationContractRules.defaultZone1Clips(): { string }
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.OverheadSquat)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.BackSquat)
 	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.KettlebellSwing)
+	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.PullUpEnter)
+	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.PullUpLoop)
+	table.insert(clips, AnimationContractRules.GYM_BOSS_CLIPS.PullUpExit)
 	table.insert(clips, "Mob_R15_Idle")
 	table.insert(clips, "Mob_R15_Move")
 	table.insert(clips, "Mob_R15_Attack_Melee")

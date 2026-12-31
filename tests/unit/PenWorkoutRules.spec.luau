@@ -79,7 +79,7 @@ return function(t: any)
 			t.assert.equal(backStation.unlockPenLevel, 15)
 			t.assert.near(backStation.x, 0)
 			t.assert.near(backStation.z, 130 * 0.445)
-			t.assert.equal(backStation.yaw, 0)
+			t.assert.near(backStation.yaw, math.pi)
 			t.assert.equal(Rules.stationKind(20), "PullUp")
 			t.assert.equal(Rules.stationUnlockPenLevel(19), 10)
 			t.assert.equal(Rules.stationUnlockPenLevel(20), 15)
@@ -622,6 +622,19 @@ return function(t: any)
 			local _, _, _, rbDirect = Rules.approachStep(track, rearBarbell, rbEx, rbEz, Rules.PATROL_LOOKAHEAD)
 			t.assert.truthy(rbDirect)
 
+			-- Contact follows actual reach during jump/drop, including different rig scales.
+			t.assert.equal(Rules.pullUpGripWeight("Enter", -1, 4), 0)
+			t.assert.equal(Rules.pullUpGripWeight("Enter", 3.8, 4), 1)
+			t.assert.equal(Rules.pullUpGripWeight("HangPause", 1, 4), 1)
+			t.assert.equal(Rules.pullUpGripWeight("Loop", 0, 4), 1)
+			t.assert.equal(Rules.pullUpGripWeight("Exit", 1, 4), 0)
+			local contact = Rules.pullUpGripWeight("Exit", 3, 4)
+			t.assert.truthy(contact > 0 and contact < 1)
+			t.assert.equal(contact, Rules.pullUpGripWeight("Enter", 6, 8))
+			t.assert.equal(Rules.pullUpGripWeight("Done", 4, 4), 0)
+			t.assert.equal(Rules.pullUpGripWeight("Enter", 0 / 0, 4), 0)
+			t.assert.equal(Rules.pullUpGripWeight("Exit", 4, 0), 0)
+
 			-- Pull-up kinematics: hanging at u = 0 / 1, chin-over-bar peak at u = 0.5, safe on NaN/Inf.
 			local hang = Rules.pullUpPose(0)
 			local peak = Rules.pullUpPose(0.5)
@@ -636,6 +649,46 @@ return function(t: any)
 			t.assert.near(endHang.liftStuds, 0, 1e-9)
 			t.assert.near(nanPose.pull, 0, 1e-9)
 			t.assert.near(nanPose.liftStuds, 0, 1e-9)
+
+			-- 4-stage PullUp timeline: Enter -> HangPause -> Loop (90..150s) -> Exit -> Done.
+			t.assert.equal(Rules.PULL_UP_MIN_LOOP_SEC, 90)
+			t.assert.equal(Rules.PULL_UP_MAX_LOOP_SEC, 150)
+			t.assert.equal(Rules.rollPullUpLoopSec(0), 90)
+			t.assert.equal(Rules.rollPullUpLoopSec(0.9999), 150)
+			t.assert.equal(Rules.rollPullUpLoopSec(1), 150)
+			t.assert.equal(Rules.rollPullUpLoopSec(-1), 90)
+			t.assert.equal(Rules.rollPullUpLoopSec(0 / 0), 90)
+
+			local arrived = 100
+			local enterSec = 1.6
+			local hangSec = 1.2
+			local loopSec = 120
+			local exitSec = 1.5
+			local gymEnd = arrived + enterSec + hangSec + loopSec + exitSec
+
+			local stApproach = Rules.pullUpStage(99, arrived, gymEnd, enterSec, hangSec, exitSec, 2.0)
+			t.assert.equal(stApproach, "Approach")
+
+			local stEnter, _, uEnter = Rules.pullUpStage(100.8, arrived, gymEnd, enterSec, hangSec, exitSec, 2.0)
+			t.assert.equal(stEnter, "Enter")
+			t.assert.near(uEnter, 0.5, 1e-6)
+
+			local stHang, _, uHang = Rules.pullUpStage(102.2, arrived, gymEnd, enterSec, hangSec, exitSec, 2.0)
+			t.assert.equal(stHang, "HangPause")
+			t.assert.near(uHang, 0.5, 1e-6)
+
+			local stLoop, repLoop, uLoop = Rules.pullUpStage(105.8, arrived, gymEnd, enterSec, hangSec, exitSec, 2.0)
+			t.assert.equal(stLoop, "Loop")
+			t.assert.equal(repLoop, 2)
+			t.assert.near(uLoop, 0.5, 1e-6)
+
+			local stExit, _, uExit = Rules.pullUpStage(gymEnd - 0.75, arrived, gymEnd, enterSec, hangSec, exitSec, 2.0)
+			t.assert.equal(stExit, "Exit")
+			t.assert.near(uExit, 0.5, 1e-6)
+
+			local stDone = Rules.pullUpStage(gymEnd, arrived, gymEnd, enterSec, hangSec, exitSec, 2.0)
+			t.assert.equal(stDone, "Done")
+			t.assert.equal(Rules.pullUpStage(0 / 0, arrived, gymEnd), "Done")
 		end
 	)
 

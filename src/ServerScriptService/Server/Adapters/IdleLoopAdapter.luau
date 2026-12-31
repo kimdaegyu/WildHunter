@@ -443,34 +443,6 @@ local function textFor(player: Player, key: string, args: { [string]: string | n
 	return Localization.getText(key, player, args)
 end
 
-local function addNameplate(parent: BasePart, text: string, studsOffset: Vector3?, maxDistance: number?)
-	local gui = Instance.new("BillboardGui")
-	gui.Name = "Nameplate"
-	gui.Size = UDim2.fromScale(5.5, 1.5)
-	gui.StudsOffset = if studsOffset ~= nil then studsOffset else Vector3.new(0, 2.1, 0)
-	gui.MaxDistance = if maxDistance ~= nil then maxDistance else 65
-	gui.LightInfluence = 0
-
-	local label = Instance.new("TextLabel")
-	label.Name = "Label"
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.GothamBold
-	label.TextScaled = true
-	label.TextColor3 = Color3.fromRGB(255, 248, 230)
-	label.TextStrokeTransparency = 0.45
-	label.Text = text
-	label.Visible = text ~= ""
-	label.AutoLocalize = false
-	label.Parent = gui
-
-	local constraint = Instance.new("UITextSizeConstraint")
-	constraint.MaxTextSize = 32
-	constraint.Parent = label
-
-	gui.Parent = parent
-end
-
 local function makeTokenPart(name: string, color: Color3, size: Vector3, cframe: CFrame): Part
 	local part = Instance.new("Part")
 	part.Name = name
@@ -1810,8 +1782,7 @@ refreshVisuals = function(session: Session, now: number)
 			)
 			token:SetAttribute("BaseHeight", COMPANION_BASE_HEIGHT)
 			token:SetAttribute("PrefabName", monsterPrefabs[monster.monsterId] or "")
-			-- Companion overhead keeps Gold/sec only; names sit at token height and clip through gym bodies.
-			addNameplate(token, "")
+			-- Companion gold feedback uses rising tick popups only; no persistent mid-body Gold/sec nameplate.
 			token.Parent = folder
 		end
 	end

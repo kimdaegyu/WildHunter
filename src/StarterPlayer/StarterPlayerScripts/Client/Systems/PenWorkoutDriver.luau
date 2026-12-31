@@ -201,7 +201,7 @@ local function makeFallbackProp(propName: string): Model
 		end
 		addPart(
 			"TopBar",
-			Vector3.new(span + 0.6, 0.72, 0.72),
+			Vector3.new(span + 0.6, 0.44, 0.44),
 			CFrame.new(0, barHeight, 0),
 			steel,
 			Enum.PartType.Cylinder
@@ -220,7 +220,7 @@ local function makeFallbackProp(propName: string): Model
 	bar.CanTouch = false
 	if propName == "Barbell" then
 		bar.Shape = Enum.PartType.Cylinder
-		bar.Size = Vector3.new(8.5, 0.28, 0.28)
+		bar.Size = Vector3.new(7, 0.28, 0.28)
 		bar.Parent = model
 		for _, side in { -3.5, 3.5 } do
 			local plate = Instance.new("Part")
@@ -266,131 +266,40 @@ local SKIN_MATERIALS: { [string]: Enum.Material } = {
 	Foil = Enum.Material.Foil,
 	Neon = Enum.Material.Neon,
 }
-local HANDLE_TOKENS = { "handle", "bar", "grip", "shaft" }
-local ACCENT_TOKENS = { "accent", "core", "ring", "trim", "band" }
 
-local function hasAnyToken(name: string, tokens: { string }): boolean
-	for _, token in tokens do
-		if string.find(name, token, 1, true) ~= nil then
-			return true
-		end
-	end
-	return false
-end
-
-local function classifyPropPart(name: string): string?
-	-- Drop the "barbell" prefix so a part such as "BarbellPlate" is not read as a handle.
-	local lower = string.gsub(string.lower(name), "barbell", "")
-	if hasAnyToken(lower, ACCENT_TOKENS) then
-		return "Accent"
-	elseif hasAnyToken(lower, HANDLE_TOKENS) then
-		return "Handle"
-	end
-	return nil
-end
-
-local function partVolume(part: BasePart): number
-	local size = part.Size
-	return size.X * size.Y * size.Z
-end
-
--- Longest local axis of a part as (length, thickness, axis in part space).
-local function partLongAxis(part: BasePart): (number, number, Vector3)
-	local size = part.Size
-	if size.X >= size.Y and size.X >= size.Z then
-		return size.X, math.max(size.Y, size.Z), Vector3.xAxis
-	elseif size.Y >= size.Z then
-		return size.Y, math.max(size.X, size.Z), Vector3.yAxis
-	end
-	return size.Z, math.max(size.X, size.Y), Vector3.zAxis
-end
-
-local function paintPropPart(part: BasePart, color: GradeVisual.RgbColor, material: string)
-	part.Color = Color3.fromRGB(color.r, color.g, color.b)
-	part.Material = SKIN_MATERIALS[material] or Enum.Material.Metal
-end
-
-local function attachAccentBand(prop: Model, handle: BasePart, color: GradeVisual.RgbColor)
-	local length, thickness, axis = partLongAxis(handle)
-	local band = Instance.new("Part")
-	band.Name = "GradeAccentBand"
-	band.Shape = Enum.PartType.Cylinder
-	band.Size = Vector3.new(math.max(0.05, math.min(length * 0.12, thickness * 1.5)), thickness * 1.2, thickness * 1.2)
-	local align = if axis == Vector3.yAxis
-		then CFrame.Angles(0, 0, math.pi / 2)
-		elseif axis == Vector3.zAxis then CFrame.Angles(0, math.pi / 2, 0)
-		else CFrame.identity
-	band.CFrame = handle.CFrame * align
-	band.Anchored = true
-	band.CanCollide = false
-	band.CanQuery = false
-	band.CanTouch = false
-	band.CastShadow = false
-	band.Massless = true
-	paintPropPart(band, color, "Neon")
-	band.Parent = prop
-end
-
--- Skins one freshly cloned held prop. Ground props keep their neutral look.
+-- Skins one freshly cloned held prop: dark parts stay untouched, yellow parts recolor by grade,
+-- and outermost light-grey parts keep the improved metallic grade finish.
 local function applyGradeEquipmentSkin(prop: Model, gradeId: number)
 	local skin = GradeVisual.getEquipmentSkin(gradeId)
-	local handle: BasePart? = nil
-	local handleLength = 0
-	local hasAccent = false
-	local plates: { BasePart } = {}
+	local pivot = prop:GetPivot()
+	local visibleParts: { BasePart } = {}
+	local samples: { GradeVisual.PropPartSample } = {}
 	for _, part in prop:GetDescendants() do
 		if not part:IsA("BasePart") or part.Transparency >= 1 then
 			continue
 		end
-		local role = classifyPropPart(part.Name)
-		if role == "Accent" then
-			hasAccent = true
-			paintPropPart(part, skin.accentColor, skin.accentMaterial)
-		elseif role == "Handle" then
-			paintPropPart(part, skin.handleColor, skin.handleMaterial)
-			local length = partLongAxis(part)
-			if length > handleLength then
-				handle, handleLength = part, length
-			end
-		else
-			paintPropPart(part, skin.plateColor, skin.plateMaterial)
-			table.insert(plates, part)
-		end
+		local c = part.Color
+		local rel = pivot:PointToObjectSpace(part.Position)
+		table.insert(visibleParts, part)
+		table.insert(samples, {
+			r = math.round(c.R * 255),
+			g = math.round(c.G * 255),
+			b = math.round(c.B * 255),
+			distFromPivot = rel.Magnitude,
+		})
 	end
 
-	-- Unnamed geometry: the most elongated part acts as the handle.
-	if handle == nil and #plates > 1 then
-		local bestIndex, bestRatio = 0, 2.5
-		for index, part in plates do
-			local length, thickness = partLongAxis(part)
-			local ratio = length / math.max(thickness, 1e-3)
-			if ratio > bestRatio then
-				bestIndex, bestRatio = index, ratio
-			end
-		end
-		local found = if bestIndex > 0 then table.remove(plates, bestIndex) else nil
-		if found ~= nil then
-			handle = found
-			paintPropPart(found, skin.handleColor, skin.handleMaterial)
-		end
-	end
-
-	if skin.hasAccentGlow and not hasAccent then
-		local smallest, largest = math.huge, 0
-		for _, part in plates do
-			local volume = partVolume(part)
-			smallest = math.min(smallest, volume)
-			largest = math.max(largest, volume)
-		end
-		if #plates > 1 and smallest < largest * 0.5 then
-			-- Include the mirrored twin so both ends of a bar glow.
-			for _, part in plates do
-				if partVolume(part) <= smallest * 1.05 then
-					paintPropPart(part, skin.accentColor, skin.accentMaterial)
-				end
-			end
-		elseif handle ~= nil then
-			attachAccentBand(prop, handle, skin.accentColor)
+	local roles = GradeVisual.classifyPropParts(samples)
+	local yellow = skin.yellowAccentColor
+	local outer = skin.outerGreyColor
+	local outerMaterial = SKIN_MATERIALS[skin.outerGreyMaterial] or Enum.Material.Metal
+	for i, part in visibleParts do
+		local role = roles[i]
+		if role == "YellowAccent" then
+			part.Color = Color3.fromRGB(yellow.r, yellow.g, yellow.b)
+		elseif role == "OuterGrey" then
+			part.Color = Color3.fromRGB(outer.r, outer.g, outer.b)
+			part.Material = outerMaterial
 		end
 	end
 
@@ -493,7 +402,7 @@ local function build(plot: any, pivot: CFrame): any
 			local p = pivot:PointToObjectSpace(anchor.WorldPosition)
 			x, z = p.X, p.Z
 			local yawAttr = anchor:GetAttribute("StationYaw")
-			if isFiniteNumber(yawAttr) then
+			if spec.row ~= "Back" and isFiniteNumber(yawAttr) then
 				yaw = yawAttr
 			end
 		end
@@ -1040,16 +949,22 @@ local function calibratePullUpRest(model: Model, bones: any, restFrame: CFrame):
 	}
 end
 
-local function applyPullUp(
+local function computePullUpHangY(barWorldY: number, floorY: number, rest: PullUpRest): number
+	local hangPivotY = barWorldY - rest.reachAbovePivot
+	local minSafePivotY = floorY + rest.footBelowPivot + 1.5
+	return math.max(hangPivotY, minSafePivotY)
+end
+
+local function applyProceduralPullUpStage(
 	model: Model,
 	bones: any,
 	rest: PullUpRest,
 	basePivot: CFrame,
 	barWorldY: number,
 	floorY: number,
+	stage: Rules.PullUpStage,
 	u: number
 )
-	local pose = Rules.pullUpPose(u, rest.strokeStuds)
 	local function rotate(name: string, angle: number)
 		local b = bones[name]
 		local axis = rest.axes[name]
@@ -1057,18 +972,137 @@ local function applyPullUp(
 			b.Transform = CFrame.fromAxisAngle(axis, angle)
 		end
 	end
-	rotate("Spine", pose.spineArchAngle)
-	for _, side in { "Left", "Right" } do
-		rotate(side .. "Arm", pose.armRaiseAngle)
-		rotate(side .. "ForeArm", pose.foreArmBendAngle)
-		rotate(side .. "UpLeg", -pose.kneeBendAngle * 0.35)
-		rotate(side .. "Leg", pose.kneeBendAngle)
+	local hangY = computePullUpHangY(barWorldY, floorY, rest)
+	local groundY = basePivot.Position.Y
+	local targetY = groundY
+	if stage == "Enter" then
+		local t = math.clamp(u, 0, 1)
+		local ease = 1 - (1 - t) * (1 - t)
+		local armRaise = -math.rad(165) * ease
+		rotate("Spine", math.rad(6) * ease)
+		for _, side in { "Left", "Right" } do
+			rotate(side .. "Arm", armRaise)
+			rotate(side .. "ForeArm", math.rad(14) * ease)
+			rotate(side .. "UpLeg", -math.rad(10) * ease)
+			rotate(side .. "Leg", math.rad(28) * ease)
+		end
+		targetY = groundY + (hangY - groundY) * ease
+	elseif stage == "HangPause" then
+		local pose = Rules.pullUpPose(0, rest.strokeStuds)
+		rotate("Spine", pose.spineArchAngle)
+		for _, side in { "Left", "Right" } do
+			rotate(side .. "Arm", pose.armRaiseAngle)
+			rotate(side .. "ForeArm", pose.foreArmBendAngle)
+			rotate(side .. "UpLeg", -pose.kneeBendAngle * 0.35)
+			rotate(side .. "Leg", pose.kneeBendAngle)
+		end
+		targetY = hangY
+	elseif stage == "Loop" then
+		local pose = Rules.pullUpPose(u, rest.strokeStuds)
+		rotate("Spine", pose.spineArchAngle)
+		for _, side in { "Left", "Right" } do
+			rotate(side .. "Arm", pose.armRaiseAngle)
+			rotate(side .. "ForeArm", pose.foreArmBendAngle)
+			rotate(side .. "UpLeg", -pose.kneeBendAngle * 0.35)
+			rotate(side .. "Leg", pose.kneeBendAngle)
+		end
+		targetY = hangY + pose.liftStuds
+	elseif stage == "Exit" then
+		local t = math.clamp(u, 0, 1)
+		local ease = t * t
+		local remain = 1 - ease
+		rotate("Spine", math.rad(6) * remain)
+		for _, side in { "Left", "Right" } do
+			rotate(side .. "Arm", -math.rad(165) * remain)
+			rotate(side .. "ForeArm", math.rad(14) * remain)
+			rotate(side .. "UpLeg", -math.rad(10) * remain)
+			rotate(side .. "Leg", math.rad(28) * remain)
+		end
+		targetY = hangY + (groundY - hangY) * ease
 	end
-	local hangPivotY = barWorldY - rest.reachAbovePivot
-	local minSafePivotY = floorY + rest.footBelowPivot + 1.5
-	local targetY = math.max(hangPivotY, minSafePivotY) + pose.liftStuds
-	local dy = targetY - basePivot.Position.Y
-	model:PivotTo(basePivot + Vector3.new(0, dy, 0))
+	model:PivotTo(basePivot + Vector3.new(0, targetY - basePivot.Position.Y, 0))
+end
+
+local function stepPullUpStage(
+	model: Model,
+	s: any,
+	stage: Rules.PullUpStage,
+	u: number,
+	enterSec: number,
+	period: number,
+	exitSec: number
+)
+	local basePivot = model:GetPivot()
+	local rest = s.pullUpRest :: PullUpRest
+	local hangY = computePullUpHangY(s.pullUpBarY, s.pullUpFloorY, rest)
+	local groundY = basePivot.Position.Y
+
+	if s.pullUpStage ~= stage then
+		s.pullUpStage = stage
+		s.pullUpStageClip = false
+		if stage == "Enter" then
+			s.pullUpStageClip = Animation.playClip(model, Rules.PULL_UP_CLIP_ENTER, {
+				looped = false,
+				targetDurationSec = enterSec,
+				restart = true,
+			})
+		elseif stage == "HangPause" then
+			local played = Animation.playClip(model, Rules.PULL_UP_CLIP_LOOP, {
+				looped = true,
+				fadeTime = 0.08,
+			})
+			if played then
+				Animation.syncLoop(model, 0)
+				Animation.setSpeed(model, 0)
+				s.pullUpStageClip = true
+			end
+		elseif stage == "Loop" then
+			local played = Animation.playClip(model, Rules.PULL_UP_CLIP_LOOP, {
+				looped = true,
+				targetDurationSec = period,
+				fadeTime = 0.1,
+			})
+			if played then
+				Animation.setSpeed(model, 1)
+				s.pullUpStageClip = true
+			end
+		elseif stage == "Exit" then
+			s.pullUpStageClip = Animation.playClip(model, Rules.PULL_UP_CLIP_EXIT, {
+				looped = false,
+				targetDurationSec = exitSec,
+				restart = true,
+			})
+		end
+		if not s.pullUpStageClip then
+			Animation.stop(model, 0)
+			for _, bone in s.bones do
+				bone.Transform = CFrame.identity
+			end
+		end
+	end
+
+	if s.pullUpStageClip then
+		local targetY = hangY
+		if stage == "Enter" then
+			local t = math.clamp(u, 0, 1)
+			local ease = 1 - (1 - t) * (1 - t)
+			targetY = groundY + (hangY - groundY) * ease
+		elseif stage == "HangPause" then
+			Animation.syncLoop(model, 0)
+			Animation.setSpeed(model, 0)
+			targetY = hangY
+		elseif stage == "Loop" then
+			Animation.syncLoop(model, u)
+			targetY = hangY
+		elseif stage == "Exit" then
+			local t = math.clamp(u, 0, 1)
+			local ease = t * t
+			targetY = hangY + (groundY - hangY) * ease
+		end
+		model:PivotTo(basePivot + Vector3.new(0, targetY - basePivot.Position.Y, 0))
+	else
+		applyProceduralPullUpStage(model, s.bones, rest, basePivot, s.pullUpBarY, s.pullUpFloorY, stage, u)
+	end
 end
 
 function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, now: number): boolean
@@ -1161,31 +1195,22 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 			s.ground = state.ground[zone]
 			setPairHidden(s.ground, true)
 		elseif propType == "PullUpBar" then
-			local playedClip = Animation.playClip(model, clip, { looped = true, targetDurationSec = period })
-			if not playedClip then
-				Animation.stop(model, 0)
-				local animator = model:FindFirstChildWhichIsA("Animator", true)
-				if animator then
-					for _, track in animator:GetPlayingAnimationTracks() do
-						track:Stop(0)
+			for _, bone in model:GetDescendants() do
+				if bone:IsA("Bone") then
+					bone.Transform = CFrame.identity
+					if bone.Name:match("mixamorig:") then
+						s.bones[bone.Name:gsub("^.*:", "")] = bone
 					end
 				end
-				for _, bone in model:GetDescendants() do
-					if bone:IsA("Bone") then
-						bone.Transform = CFrame.identity
-						if bone.Name:match("mixamorig:") then
-							s.bones[bone.Name:gsub("^.*:", "")] = bone
-						end
-					end
-				end
-				s.pullUpRest = calibratePullUpRest(model, s.bones, model:GetPivot())
-				s.pullUpProcedural = true
-			else
-				s.pullUpRest = calibratePullUpRest(model, s.bones, model:GetPivot())
-				s.pullUpClip = true
 			end
+			s.pullUpRest = calibratePullUpRest(model, s.bones, model:GetPivot())
+			s.pullUpGrip = Grip.bindPullUp(model)
 			s.pullUpBarY = resolvePullUpBarWorldY(state.ground[zone], resolveGroundTopY(state.base))
 			s.pullUpFloorY = resolveGroundTopY(state.base) or 0
+			s.pullUpActive = true
+			s.arrivedAt = now
+			s.pullUpStage = nil
+			s.pullUpStageClip = false
 		elseif not Animation.playClip(model, clip, { looped = true, targetDurationSec = period }) then
 			Animation.stop(model, 0)
 			local animator = model:FindFirstChildWhichIsA("Animator", true)
@@ -1209,15 +1234,55 @@ function Gym.animate(state: any, part: BasePart, model: Model, zone: number?, no
 	if s.failed then
 		return false
 	end
-	if s.pullUpProcedural and s.pullUpRest then
-		applyPullUp(model, s.bones, s.pullUpRest, model:GetPivot(), s.pullUpBarY, s.pullUpFloorY, u)
-	elseif s.pullUpClip and s.pullUpRest then
-		Animation.syncLoop(model, u)
-		local basePivot = model:GetPivot()
-		local hangPivotY = s.pullUpBarY - s.pullUpRest.reachAbovePivot
-		local minSafePivotY = s.pullUpFloorY + s.pullUpRest.footBelowPivot + 1.5
-		local dy = math.max(hangPivotY, minSafePivotY) - basePivot.Position.Y
-		model:PivotTo(basePivot + Vector3.new(0, dy, 0))
+	if s.pullUpActive and s.pullUpRest then
+		local gymEnd = part:GetAttribute("GymEnd")
+		local endAt = if isFiniteNumber(gymEnd) then gymEnd else start + duration
+		local enterAttr = part:GetAttribute("GymEnterSec")
+		local hangAttr = part:GetAttribute("GymHangSec")
+		local exitAttr = part:GetAttribute("GymExitSec")
+		local enterSec = if isFiniteNumber(enterAttr) and enterAttr > 0 then enterAttr else Rules.PULL_UP_ENTER_SEC
+		local hangSec = if isFiniteNumber(hangAttr) and hangAttr >= 0 then hangAttr else Rules.PULL_UP_HANG_PAUSE_SEC
+		local exitSec = if isFiniteNumber(exitAttr) and exitAttr > 0 then exitAttr else Rules.PULL_UP_EXIT_SEC
+		local stage, pullRep, pullU =
+			Rules.pullUpStage(now, s.arrivedAt or now, endAt, enterSec, hangSec, exitSec, period)
+		if stage == "Done" then
+			Gym.release(model)
+			return false
+		end
+		stepPullUpStage(model, s, stage, pullU, enterSec, period, exitSec)
+		local pair = state.ground[zone]
+		local bar = pair and pair[1] and pair[1]:FindFirstChild("TopBar", true)
+		if s.pullUpGrip and bar and bar:IsA("BasePart") then
+			local reach = 1
+			for _, side in { "Left", "Right" } do
+				local arm = s.bones[side .. "Arm"]
+				local elbow = s.bones[side .. "ForeArm"]
+				local hand = s.bones[side .. "Hand"]
+				if arm and elbow and hand then
+					local length = elbow.Position.Magnitude + hand.Position.Magnitude
+					local rise = (elbow.TransformedWorldCFrame * hand.CFrame).Y - arm.TransformedWorldCFrame.Y
+					reach = math.min(reach, Rules.pullUpGripWeight(stage, rise, length))
+				end
+			end
+			-- A small recoil after catching the bar must not reopen the fingers.
+			if stage == "Enter" then
+				reach = math.max(s.lastGripWeight or 0, reach)
+			elseif stage == "Exit" then
+				reach = math.min(s.lastGripWeight or 1, reach)
+			end
+			s.lastGripWeight = reach
+			s.pullUpGrip(bar, reach)
+		end
+		if stage == "Loop" and s.last ~= pullRep and pullU >= 0.5 then
+			s.last = pullRep
+			local pos = model:GetPivot().Position
+			local camera = workspace.CurrentCamera
+			local cue = part:GetAttribute("GymSfx")
+			if cue and cue ~= "" and camera and (camera.CFrame.Position - pos).Magnitude < 42 then
+				Sound.playCue(cue, { position = pos, volumeMult = 0.13 })
+			end
+		end
+		return true
 	elseif s.procedural then
 		squat(s.bones, s.squatRest, u)
 	else

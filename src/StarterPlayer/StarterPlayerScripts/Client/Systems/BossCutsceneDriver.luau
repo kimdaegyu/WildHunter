@@ -2083,6 +2083,79 @@ function BossCutsceneDriver.bindPenWeights(model: Model, left: Model, right: Mod
 	end
 end
 
+-- The rack stays fixed. Move the body by the common error, then seat each fist
+-- independently so asymmetric retargeting cannot pull one hand off the bar.
+function BossCutsceneDriver.bindPullUp(model: Model): ((BasePart, number) -> ())?
+	local left = resolveGymHand(model, "Left")
+	local right = resolveGymHand(model, "Right")
+	if not left or not right or not left.anchor:IsA("Bone") or not right.anchor:IsA("Bone") then
+		return nil
+	end
+	local hands = { left, right }
+	local halfSpan: number? = nil
+	return function(bar: BasePart, weight: number)
+		if weight <= 0 then
+			for _, hand in hands do
+				releaseFistGrip(hand)
+			end
+			halfSpan = nil
+			return
+		end
+		local axis = bar.CFrame.RightVector
+		local up = Vector3.yAxis
+		local forward = up:Cross(axis)
+		if forward:Dot(model:GetPivot().LookVector) < 0 then
+			forward = -forward
+		end
+		local basis = CFrame.fromMatrix(Vector3.zero, up, forward, up:Cross(forward))
+		local centers = {}
+		local bases = {}
+		local rotations = {}
+		for i, hand in hands do
+			local wrist = hand.anchor :: Bone
+			local parent = wrist.Parent
+			if not parent or not parent:IsA("Bone") then
+				return
+			end
+			-- Exclude last frame's wrist adjustment even when the hang track is paused.
+			local base = parent.TransformedWorldCFrame * wrist.CFrame
+			local rot = if hand.handLocalBasisInv then basis * hand.handLocalBasisInv else base.Rotation
+			bases[i] = base
+			rotations[i] = rot
+			-- The hanging bar sits below the knuckles, inside the curled fingers.
+			-- Scale the lift with the wrist-to-grip distance on each skinned rig.
+			local grip = hand.gripLocalPos or Vector3.zero
+			centers[i] = base.Position + rot:VectorToWorldSpace(grip) - up * (grip.Magnitude * 0.39)
+		end
+		local span = (centers[2] - centers[1]):Dot(axis) * 0.5
+		local limit = math.max(0, bar.Size.X * 0.5 - bar.Size.Y * 2)
+		if not halfSpan or weight < 1 then
+			halfSpan = math.clamp(span, -limit, limit)
+		end
+		local shift = bar.Position - (centers[1] + centers[2]) * 0.5
+		model:PivotTo(model:GetPivot() + shift * weight)
+		for i, hand in hands do
+			local wrist = hand.anchor :: Bone
+			local target = bar.Position + axis * (if i == 1 then -1 else 1) * (halfSpan :: number)
+			local correction = target - centers[i] - shift
+			local desired = bases[i]:ToObjectSpace(rotations[i] + bases[i].Position + correction)
+			local source = wrist.Transform
+			if hand.lastWristTransform and cframesNearlyEqual(source, hand.lastWristTransform) then
+				source = CFrame.identity
+			end
+			applyFistGrip(hand, "DualDumbbell", nil)
+			for _, joint in hand.fingerCurlAxes do
+				-- Leave room for the shaft between the palm and the middle phalanges.
+				local curl = if joint.kind == "pip" then weight * 0.74 else weight
+				joint.bone.Transform = joint.bone.Transform:Lerp(CFrame.identity, 1 - curl)
+			end
+			wrist.Transform = source:Lerp(desired, weight)
+			hand.lastWristTransform = wrist.Transform
+			hand.wristApplied = true
+		end
+	end
+end
+
 function BossCutsceneDriver.bindBarbell(model: Model, barbell: Model, floorY: number?): (() -> ())?
 	local l = resolveGymHand(model, "Left")
 	local r = resolveGymHand(model, "Right")

@@ -1,7 +1,46 @@
 --!strict
 
+local fs = require("@lune/fs")
+local serde = require("@lune/serde")
+local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local AnimationContractRules = require("../../src/ReplicatedStorage/Shared/Rules/AnimationContractRules")
 local BossCutsceneRules = require("../../src/ReplicatedStorage/Shared/Rules/BossCutsceneRules")
 local PenWorkoutRules = require("../../src/ReplicatedStorage/Shared/Rules/PenWorkoutRules")
+
+local function readRows(fileName: string): { { [string]: string } }
+	return CsvParser.parseRows(fs.readFile("src/ReplicatedStorage/Shared/Table/" .. fileName) :: string)
+end
+
+-- Published IDs and measured durations from the TASK-270 Delivery Record.
+local PULL_UP_CLIPS = {
+	{
+		id = "36",
+		group = "Exercise_PullUp_Enter",
+		clip = PenWorkoutRules.PULL_UP_CLIP_ENTER,
+		assetId = "rbxassetid://123724781342134",
+		sfxCue = "BossStepHeavy",
+		cycleSec = 1.7,
+		looped = false,
+	},
+	{
+		id = "37",
+		group = "Exercise_PullUp_Loop",
+		clip = PenWorkoutRules.PULL_UP_CLIP_LOOP,
+		assetId = "rbxassetid://84216220289999",
+		sfxCue = "BossSwing",
+		cycleSec = 2.1,
+		looped = true,
+	},
+	{
+		id = "38",
+		group = "Exercise_PullUp_Exit",
+		clip = PenWorkoutRules.PULL_UP_CLIP_EXIT,
+		assetId = "rbxassetid://126756505291119",
+		sfxCue = "BossStepHeavy",
+		cycleSec = 4 / 3,
+		looped = false,
+	},
+}
 
 return function(t: any)
 	local assert = t.assert
@@ -247,18 +286,19 @@ return function(t: any)
 		assert.equal(PenWorkoutRules.isStationSelectable(20, 18, 0, 15), true)
 
 		local puClip20, puProp20 = PenWorkoutRules.pickClipForStation("PullUp", 0, 0.5)
-		assert.equal(puClip20, "Boss_Gym_Exercise_PullUp")
+		assert.equal(puClip20, "Boss_Gym_PullUp_Loop")
 		assert.equal(puProp20, "PullUpBar")
 
 		local occ1to19: { [number]: boolean } = {}
 		for id = 1, 19 do
 			occ1to19[id] = true
 		end
-		local plan20 = PenWorkoutRules.pickStation(18, occ1to19, 0.5, 0.5, 0.5, 0, 15)
+		local plan20 = PenWorkoutRules.pickStation(18, occ1to19, 0.5, 0.999, 0.5, 0, 15)
 		assert.truthy(plan20 ~= nil)
 		assert.equal((plan20 :: any).point, 20)
 		assert.equal((plan20 :: any).kind, "PullUp")
 		assert.equal((plan20 :: any).situation, "PenPullUp")
+		assert.equal((plan20 :: any).durationSec, 150)
 	end)
 
 	t.test("resolveBossIntroExercise maps tutorial, odd floors, and even floors to the new order", function()
@@ -303,5 +343,51 @@ return function(t: any)
 		assert.truthy(full.baseDistance > upper.baseDistance)
 		assert.truthy(full.holdDistance > upper.holdDistance)
 		assert.truthy(full.lookOffsetY < upper.lookOffsetY)
+	end)
+
+	t.test("pull-up clips are registered in Boss.model.json and BossAnimationDataSheet", function()
+		local model =
+			serde.decode("json", fs.readFile("src/ReplicatedStorage/Animations/Boss.model.json") :: string) :: any
+		local registry: { [string]: string } = {}
+		for _, child in ipairs(model.Children) do
+			if child.ClassName == "Animation" then
+				registry[child.Name] = child.Properties.AnimationId
+			end
+		end
+
+		local rowsByClip: { [string]: { [string]: string } } = {}
+		for _, row in ipairs(readRows("BossAnimationDataSheet.txt")) do
+			rowsByClip[row.AnimClip] = row
+		end
+		local cues: { [string]: boolean } = {}
+		for _, row in ipairs(readRows("SoundDataSheet.txt")) do
+			cues[row.SoundKey] = true
+		end
+
+		assert.equal(PenWorkoutRules.PULL_UP_CLIP_ENTER, "Boss_Gym_PullUp_Enter")
+		assert.equal(PenWorkoutRules.PULL_UP_CLIP_LOOP, "Boss_Gym_PullUp_Loop")
+		assert.equal(PenWorkoutRules.PULL_UP_CLIP_EXIT, "Boss_Gym_PullUp_Exit")
+
+		for _, expected in ipairs(PULL_UP_CLIPS) do
+			local clip = expected.clip
+			local assetId = registry[clip]
+			assert.truthy(type(assetId) == "string" and string.match(assetId, "^rbxassetid://%d+$") ~= nil, clip)
+			assert.truthy(AnimationContractRules.isValidAnimationId(assetId), clip)
+			assert.equal(assetId, expected.assetId, clip)
+			assert.equal(AnimationContractRules.shouldLoopClip(clip), expected.looped, clip)
+
+			local row = rowsByClip[clip]
+			assert.truthy(row ~= nil, clip)
+			assert.equal(row.Id, expected.id, clip)
+			assert.equal(row.AnimationGroup, expected.group, clip)
+			assert.equal(row.PropType, "PullUpBar", clip)
+			assert.truthy(cues[row.SfxCue], clip .. " SfxCue " .. tostring(row.SfxCue))
+			assert.equal(row.SfxCue, expected.sfxCue, clip)
+			assert.equal(tonumber(row.Weight), 100, clip)
+
+			local cycleSec = tonumber(row.CycleSec) or 0
+			assert.truthy(cycleSec > 0 and cycleSec < math.huge, clip)
+			assert.near(cycleSec, expected.cycleSec, 1e-9, clip)
+		end
 	end)
 end

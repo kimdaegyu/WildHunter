@@ -573,6 +573,27 @@
       "Properties": {
         "AnimationId": "rbxassetid://129712148228984"
       }
+    },
+    {
+      "Name": "Boss_Gym_PullUp_Enter",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://123724781342134"
+      }
+    },
+    {
+      "Name": "Boss_Gym_PullUp_Loop",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://84216220289999"
+      }
+    },
+    {
+      "Name": "Boss_Gym_PullUp_Exit",
+      "ClassName": "Animation",
+      "Properties": {
+        "AnimationId": "rbxassetid://126756505291119"
+      }
     }
   ]
 }

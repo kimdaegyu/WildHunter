@@ -390,7 +390,7 @@ function PrefabRegistry.init(): { AuditEntry }
 				end
 			end
 			removeStaleMirrors(stageMirror, stageMirrored)
-		elseif child:IsA("Folder") and child.Name == "GymProps" then
+		elseif child:IsA("Folder") and (child.Name == "GymProps" or child.Name == "GymGear") then
 			mirroredFolders[child.Name] = true
 			local propMirror = ensureMirrorSubfolder(mirrorFolder, child.Name)
 			local propMirrored: { [string]: boolean } = {}

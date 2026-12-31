@@ -19,6 +19,8 @@ export type SquatPose = {
 	hipZ: number,
 }
 
+export type PullUpStage = "Approach" | "Enter" | "HangPause" | "Loop" | "Exit" | "Done"
+
 export type PullUpPose = {
 	pull: number,
 	armRaiseAngle: number,
@@ -94,6 +96,14 @@ Rules.EXERCISE_STATION_START = 21
 Rules.PULL_UP_BAR_HEIGHT_STUDS = 19.5
 Rules.PULL_UP_BAR_WIDTH_STUDS = 18.0
 Rules.PULL_UP_STROKE_STUDS = 2.6
+Rules.PULL_UP_MIN_LOOP_SEC = 90
+Rules.PULL_UP_MAX_LOOP_SEC = 150
+Rules.PULL_UP_ENTER_SEC = 1.6
+Rules.PULL_UP_HANG_PAUSE_SEC = 1.2
+Rules.PULL_UP_EXIT_SEC = 1.5
+Rules.PULL_UP_CLIP_ENTER = "Boss_Gym_PullUp_Enter"
+Rules.PULL_UP_CLIP_LOOP = "Boss_Gym_PullUp_Loop"
+Rules.PULL_UP_CLIP_EXIT = "Boss_Gym_PullUp_Exit"
 Rules.BARBELL_REAR_UNLOCK_PEN_LEVEL = 10
 Rules.PULL_UP_UNLOCK_PEN_LEVEL = 15
 Rules.WORKOUT_MIN_SEC = 90
@@ -299,8 +309,16 @@ function Rules.buildStations(side: number, depth: number): { WorkoutStation }
 			makeStation(spec.id, spec.kind, "Center", 0, safeDepth * spec.zFrac, 0, spec.propType, spec.unlockPenLevel)
 	end
 	for _, spec in BACK_STATION_SPECS do
-		stations[spec.id] =
-			makeStation(spec.id, spec.kind, "Back", 0, safeDepth * spec.zFrac, 0, spec.propType, spec.unlockPenLevel)
+		stations[spec.id] = makeStation(
+			spec.id,
+			spec.kind,
+			"Back",
+			0,
+			safeDepth * spec.zFrac,
+			math.pi,
+			spec.propType,
+			spec.unlockPenLevel
+		)
 	end
 	return stations
 end
@@ -430,7 +448,7 @@ function Rules.pickClipForStation(
 		end
 		return Rules.pickClipForStation("Squat", floor, roll)
 	elseif kind == "PullUp" then
-		return "Boss_Gym_Exercise_PullUp", "PullUpBar"
+		return Rules.PULL_UP_CLIP_LOOP, "PullUpBar"
 	elseif kind == "AirSquat" then
 		return "Boss_Gym_Exercise_AirSquat", "None"
 	elseif kind == "AirSquatBentArms" then
@@ -551,6 +569,12 @@ function Rules.rollDurationSec(roll: number): number
 	return Rules.WORKOUT_MIN_SEC + math.clamp(math.floor(safeRoll * 31), 0, 30)
 end
 
+function Rules.rollPullUpLoopSec(roll: number): number
+	local safeRoll = sanitizeRoll(roll)
+	local span = Rules.PULL_UP_MAX_LOOP_SEC - Rules.PULL_UP_MIN_LOOP_SEC
+	return Rules.PULL_UP_MIN_LOOP_SEC + math.clamp(math.floor(safeRoll * (span + 1)), 0, span)
+end
+
 function Rules.rollRestSec(roll: number): number
 	local safeRoll = sanitizeRoll(roll)
 	return Rules.REST_MIN_SEC + math.clamp(math.floor(safeRoll * 31), 0, 30)
@@ -587,13 +611,57 @@ function Rules.pickStation(
 	if kind == "Kettlebell" and floor < EXERCISE_UNLOCK_FLOOR.KettlebellSwing then
 		situation = "PenSquat"
 	end
+	local durationSec = if kind == "PullUp"
+		then Rules.rollPullUpLoopSec(rollDuration)
+		else Rules.rollDurationSec(rollDuration)
 	return {
 		point = chosen,
 		kind = kind,
 		situation = situation,
-		durationSec = Rules.rollDurationSec(rollDuration),
+		durationSec = durationSec,
 		restSec = Rules.rollRestSec(rollRest),
 	}
+end
+
+function Rules.pullUpStage(
+	now: number,
+	arrivedAt: number,
+	gymEnd: number,
+	enterSec: number?,
+	hangPauseSec: number?,
+	exitSec: number?,
+	cycleSec: number?
+): (PullUpStage, number, number)
+	if not isFinite(now) or not isFinite(arrivedAt) or not isFinite(gymEnd) or now >= gymEnd then
+		return "Done", 0, 0
+	end
+	if now < arrivedAt then
+		return "Approach", 0, 0
+	end
+	local safeEnter = if isFinite(enterSec) and (enterSec :: number) > 0
+		then enterSec :: number
+		else Rules.PULL_UP_ENTER_SEC
+	local safeHang = if isFinite(hangPauseSec) and (hangPauseSec :: number) >= 0
+		then hangPauseSec :: number
+		else Rules.PULL_UP_HANG_PAUSE_SEC
+	local safeExit = if isFinite(exitSec) and (exitSec :: number) > 0 then exitSec :: number else Rules.PULL_UP_EXIT_SEC
+	local safeCycle = if isFinite(cycleSec) and (cycleSec :: number) > 0 then cycleSec :: number else 2.2
+
+	local exitStart = math.max(arrivedAt, gymEnd - safeExit)
+	if now >= exitStart then
+		return "Exit", 0, math.clamp((now - exitStart) / safeExit, 0, 1)
+	end
+	local elapsed = now - arrivedAt
+	if elapsed < safeEnter then
+		return "Enter", 0, math.clamp(elapsed / safeEnter, 0, 1)
+	end
+	if elapsed < safeEnter + safeHang then
+		local hangU = if safeHang > 0 then math.clamp((elapsed - safeEnter) / safeHang, 0, 1) else 1
+		return "HangPause", 0, hangU
+	end
+	local loopElapsed = elapsed - safeEnter - safeHang
+	local cycles = loopElapsed / safeCycle
+	return "Loop", math.floor(cycles) + 1, cycles % 1
 end
 
 function Rules.phase(now: number, start: number, period: number, durationSec: number): (string, number, number)
@@ -988,6 +1056,18 @@ function Rules.squatPose(u: number, aL: Vec3, bL: Vec3, aR: Vec3?, bR: Vec3?): S
 end
 
 -- Pure procedural pull-up kinematics: hanging grip at u = 0/1, chin-over-bar peak at u = 0.5.
+-- Keep contact through bent-elbow reps. During catch/release use reach, independent of clip speed.
+function Rules.pullUpGripWeight(stage: PullUpStage, rise: number, armLength: number): number
+	if stage == "Loop" or stage == "HangPause" then
+		return 1
+	end
+	if (stage ~= "Enter" and stage ~= "Exit") or not isFinite(rise) or not isFinite(armLength) or armLength <= 0 then
+		return 0
+	end
+	local t = math.clamp((rise / armLength - 0.55) / 0.26, 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
 function Rules.pullUpPose(u: number, maxStrokeStuds: number?): PullUpPose
 	local safeU = if isFinite(u) then math.clamp(u, 0, 1) else 0
 	local pull = math.sin(math.pi * safeU) ^ 2

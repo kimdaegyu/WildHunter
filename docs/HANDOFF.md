@@ -37,6 +37,7 @@
 
 ## 4. Open Watchlist & Pending User Playtests
 - **SSOT Drift (`TASK-268`)**: `docs/DATA_SCHEMA.md` still lists `PenBossScale` = `0.50, 0.55, 0.60, 0.675, 0.75`; `GradeDataSheet` now uses `0.40, 0.48, 0.56, 0.65, 0.75`.
+- **Studio watchlist (`TASK-274`/`TASK-275`)**: Per-species belt scale/Y-offset from TASK-274 are live. Measured wrist diameters `1.59`–`2.24` clamp to TASK-275's `1.45` cap, and the preview forward belt offset is not in the fit contract. Recheck wrist clearance, rear lumbar clipping, and buckle visibility on animated Pen companions.
 - **Pending User Playtests (`docs/tasks/GYM-STATUS.md`)**:
   1. Tutorial → B1 → fresh instance (once per encounter/reset, no duplicate on re-entry) + B14/B15 framing, dual dumbbells & tail hitboxes.
   2. Tame cages `504`/`505` in Pen & Inventory (same species, grade scaling, grounding, tail stripped).

@@ -56,6 +56,10 @@ function Adapter.cancel(folder: Folder)
 	for _, part in folder:GetChildren() do
 		if part:GetAttribute("GymPoint") then
 			part:SetAttribute("GymPoint", nil)
+			part:SetAttribute("GymProp", nil)
+			part:SetAttribute("GymEnterSec", nil)
+			part:SetAttribute("GymHangSec", nil)
+			part:SetAttribute("GymExitSec", nil)
 			part:SetAttribute("GymReady", workspace:GetServerTimeNow() + 30)
 		end
 	end
@@ -87,6 +91,9 @@ function Adapter.step(plot: Model?, rng: Random)
 		if point ~= nil and (not pointValid or now >= (part:GetAttribute("GymEnd") or 0) or occupied[point]) then
 			part:SetAttribute("GymPoint", nil)
 			part:SetAttribute("GymProp", nil)
+			part:SetAttribute("GymEnterSec", nil)
+			part:SetAttribute("GymHangSec", nil)
+			part:SetAttribute("GymExitSec", nil)
 			point = nil
 		end
 		if point then
@@ -111,7 +118,8 @@ function Adapter.step(plot: Model?, rng: Random)
 		end
 	end
 	local animRows = Tables.rows("BossAnimationDataSheet")
-	local function findClipMeta(clipName: string): (number, string)
+	local function findClipMeta(clipName: string, defaultCycle: number?): (number, string)
+		local fallback = if defaultCycle ~= nil and defaultCycle > 0 then defaultCycle else 2.2
 		for _, row in animRows do
 			if row.AnimClip == clipName then
 				local cycle = tonumber(row.CycleSec)
@@ -119,10 +127,10 @@ function Adapter.step(plot: Model?, rng: Random)
 				if cycle ~= nil and cycle > 0 and cycle < math.huge then
 					return cycle, sfx
 				end
-				return 2.2, sfx
+				return fallback, sfx
 			end
 		end
-		return 2.2, "BossSwing"
+		return fallback, "BossSwing"
 	end
 	while #ready > 0 do
 		local part = table.remove(ready, rng:NextInteger(1, #ready)) :: BasePart
@@ -143,13 +151,10 @@ function Adapter.step(plot: Model?, rng: Random)
 			clipName = "Boss_Gym_Exercise_OverheadSquat"
 			propType = "Barbell"
 		elseif plan.kind == "PullUp" and clipName == "" then
-			clipName = "Boss_Gym_Exercise_PullUp"
+			clipName = Rules.PULL_UP_CLIP_LOOP
 			propType = "PullUpBar"
 		end
-		local period, sfxCue = findClipMeta(clipName)
-		if plan.kind == "PullUp" and period == 2.2 then
-			period = 2.4
-		end
+		local period, sfxCue = findClipMeta(clipName, if plan.kind == "PullUp" then 2.2 else nil)
 		if clipName == "" then
 			local row = Selection.select(
 				Tables.rows("BossCutsceneDataSheet"),
@@ -168,11 +173,29 @@ function Adapter.step(plot: Model?, rng: Random)
 			end
 		end
 		local start = now
+		local enterSec: number? = nil
+		local hangSec: number? = nil
+		local exitSec: number? = nil
 		local totalDuration = Rules.approach + plan.durationSec
+		if plan.kind == "PullUp" then
+			local resolvedEnter = findClipMeta(Rules.PULL_UP_CLIP_ENTER, Rules.PULL_UP_ENTER_SEC)
+			local resolvedExit = findClipMeta(Rules.PULL_UP_CLIP_EXIT, Rules.PULL_UP_EXIT_SEC)
+			enterSec = resolvedEnter
+			hangSec = Rules.PULL_UP_HANG_PAUSE_SEC
+			exitSec = resolvedExit
+			totalDuration = Rules.approach
+				+ resolvedEnter
+				+ Rules.PULL_UP_HANG_PAUSE_SEC
+				+ plan.durationSec
+				+ resolvedExit
+		end
 		local finish = start + totalDuration
 		part:SetAttribute("GymStart", start)
 		part:SetAttribute("GymPeriod", period)
 		part:SetAttribute("GymDuration", totalDuration)
+		part:SetAttribute("GymEnterSec", enterSec)
+		part:SetAttribute("GymHangSec", hangSec)
+		part:SetAttribute("GymExitSec", exitSec)
 		part:SetAttribute("GymReps", nil)
 		part:SetAttribute("GymClip", clipName)
 		part:SetAttribute("GymProp", propType)
