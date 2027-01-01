@@ -22,7 +22,12 @@ type EncounterResult = {
 	signatureCodes: { string },
 }
 
-local function simulateEncounter(monsterId: number, killSec: number, durationSec: number): EncounterResult
+local function simulateEncounter(
+	monsterId: number,
+	killSec: number,
+	durationSec: number,
+	pool: { BossGymComedyRules.ComedyPatternId }
+): EncounterResult
 	local comedy = BossGymComedyRules.createSchedulerState(monsterId)
 	local signature = BossSignatureBudgetRules.createInitial(monsterId)
 	signature = BossSignatureBudgetRules.onEncounterStart(signature)
@@ -70,6 +75,7 @@ local function simulateEncounter(monsterId: number, killSec: number, durationSec
 			hasActiveComedy = activeUntil ~= nil,
 			hasReadySignatureSlot = BossSignatureBudgetRules.peekReadySlot(signature, hp) ~= nil,
 			b15ClimaxConsumed = p035Triggered,
+			pool = pool,
 		}
 		local selected = BossGymComedyRules.trySelectComedy(comedy, ctx)
 		if selected ~= nil then
@@ -98,11 +104,12 @@ return function(t: any)
 	local assert = t.assert
 
 	t.test("15s high-DPS farm can finish before comedy or allow at most one G02", function()
-		local fastKill = simulateEncounter(113, 10, 10)
+		local g02Pool = { "G02" } :: { BossGymComedyRules.ComedyPatternId }
+		local fastKill = simulateEncounter(113, 10, 10, g02Pool)
 		assert.equal(fastKill.comedyCount, 0)
 		assert.equal(#fastKill.comedyStarts, 0)
 
-		local farm = simulateEncounter(113, 15, 15)
+		local farm = simulateEncounter(113, 15, 15, g02Pool)
 		assert.truthy(farm.comedyCount <= 1)
 		if farm.comedyCount == 1 then
 			assert.truthy(farm.comedyStarts[1] >= 12)
@@ -111,7 +118,7 @@ return function(t: any)
 	end)
 
 	t.test("60s target-gear B13 fight yields about one G02 after signature windows", function()
-		local fight = simulateEncounter(113, 60, 60)
+		local fight = simulateEncounter(113, 60, 60, { "G02" })
 		assert.equal(fight.comedyCount, 1)
 		assert.equal(#fight.comedyStarts, 1)
 		assert.truthy(fight.comedyStarts[1] >= 12)
@@ -131,7 +138,7 @@ return function(t: any)
 	end)
 
 	t.test("60s target-gear B15 fight preserves P035 and still allows one G02", function()
-		local fight = simulateEncounter(115, 60, 60)
+		local fight = simulateEncounter(115, 60, 60, { "G02" })
 		assert.truthy(fight.p035Triggered)
 		assert.equal(fight.comedyCount, 1)
 		assert.truthy(fight.p035ConsumedAt ~= nil)
@@ -150,7 +157,7 @@ return function(t: any)
 	end)
 
 	t.test("120s low-DPS fight cycles G02 then G03 after the 40s cooldown", function()
-		local fight = simulateEncounter(113, 120, 120)
+		local fight = simulateEncounter(113, 120, 120, { "G02", "G03" })
 		assert.equal(fight.comedyCount, 2)
 		assert.equal(#fight.comedyStarts, 2)
 		assert.truthy(fight.comedyStarts[1] >= 12)
@@ -307,6 +314,7 @@ return function(t: any)
 						hasActiveComedy = activeUntil ~= nil,
 						hasReadySignatureSlot = false,
 						b15ClimaxConsumed = true,
+						pool = { "G02", "G03", "G01" },
 					})
 					if selected ~= nil then
 						comedy = BossGymComedyRules.markComedyStarted(comedy, selected)
@@ -331,6 +339,7 @@ return function(t: any)
 						hpRatio = 0.50,
 						bossPhase = "Idle",
 						b15ClimaxConsumed = true,
+						pool = { "G02", "G03", "G01" },
 					}),
 					nil
 				)
@@ -492,6 +501,7 @@ return function(t: any)
 			hpRatio = 0.28,
 			bossPhase = "Idle",
 			b15ClimaxConsumed = false,
+			pool = { "G02" },
 		})
 		assert.equal(blocked, nil)
 		local allowed = BossGymComedyRules.trySelectComedy(scheduler, {
@@ -500,6 +510,7 @@ return function(t: any)
 			hpRatio = 0.28,
 			bossPhase = "Idle",
 			b15ClimaxConsumed = true,
+			pool = { "G02" },
 		})
 		assert.equal(allowed, "G02")
 	end)
@@ -639,60 +650,66 @@ return function(t: any)
 		assert.falsy(sample.activeHazard)
 	end)
 
-	t.test("8-candidate pool scheduling respects maxPerEncounter = 3 and the 40s cooldown", function()
-		for _, monsterId in { 113, 115 } do
-			local comedy = BossGymComedyRules.createSchedulerState(monsterId)
-			local selectedIds: { string } = {}
-			local starts: { number } = {}
-			local rolls = { 0.90, 0.10, 0.90 }
-			local rollIndex = 1
-			local activeUntil: number? = nil
-			local t = 0
-			while t <= 180 + 1e-9 do
-				if activeUntil ~= nil and t + 1e-9 >= activeUntil then
-					comedy = BossGymComedyRules.markComedyEnded(comedy, t)
-					activeUntil = nil
+	t.test(
+		"3-entry floor pool scheduling respects first-clear signature, maxPerEncounter = 3 and the 40s cooldown",
+		function()
+			for _, monsterId in { 113, 115 } do
+				local comedy = BossGymComedyRules.createSchedulerState(monsterId)
+				local selectedIds: { string } = {}
+				local starts: { number } = {}
+				local rolls = { 0.90, 0.10, 0.90 }
+				local rollIndex = 1
+				local activeUntil: number? = nil
+				local pool = { "G05", "G07", "G06" } :: { BossGymComedyRules.ComedyPatternId }
+				local t = 0
+				while t <= 180 + 1e-9 do
+					if activeUntil ~= nil and t + 1e-9 >= activeUntil then
+						comedy = BossGymComedyRules.markComedyEnded(comedy, t)
+						activeUntil = nil
+					end
+					local selected = BossGymComedyRules.trySelectComedy(comedy, {
+						now = t,
+						elapsedSec = t,
+						hpRatio = 0.50,
+						bossPhase = "Idle",
+						introFrozen = false,
+						hasActiveComedy = activeUntil ~= nil,
+						hasReadySignatureSlot = false,
+						b15ClimaxConsumed = true,
+						candidateRoll = rolls[rollIndex],
+						pool = pool,
+					})
+					if selected ~= nil then
+						comedy = BossGymComedyRules.markComedyStarted(comedy, selected)
+						table.insert(selectedIds, selected)
+						table.insert(starts, t)
+						activeUntil = t + 8
+						rollIndex += 1
+					end
+					t += DT
 				end
-				local selected = BossGymComedyRules.trySelectComedy(comedy, {
-					now = t,
-					elapsedSec = t,
-					hpRatio = 0.50,
-					bossPhase = "Idle",
-					introFrozen = false,
-					hasActiveComedy = activeUntil ~= nil,
-					hasReadySignatureSlot = false,
-					b15ClimaxConsumed = true,
-					candidateRoll = rolls[rollIndex],
-				})
-				if selected ~= nil then
-					comedy = BossGymComedyRules.markComedyStarted(comedy, selected)
-					table.insert(selectedIds, selected)
-					table.insert(starts, t)
-					activeUntil = t + 8
-					rollIndex += 1
-				end
-				t += DT
+				assert.equal(#selectedIds, 3)
+				assert.equal(comedy.usedCount, 3)
+				assert.equal(selectedIds[1], "G05")
+				assert.truthy(selectedIds[2] ~= selectedIds[1])
+				assert.truthy(selectedIds[3] ~= selectedIds[1] and selectedIds[3] ~= selectedIds[2])
+				assert.truthy(starts[2] >= starts[1] + 40)
+				assert.truthy(starts[3] >= starts[2] + 40)
+				assert.equal(
+					BossGymComedyRules.trySelectComedy(comedy, {
+						now = 220,
+						elapsedSec = 220,
+						hpRatio = 0.50,
+						bossPhase = "Idle",
+						b15ClimaxConsumed = true,
+						candidateRoll = 0.99,
+						pool = pool,
+					}),
+					nil
+				)
 			end
-			assert.equal(#selectedIds, 3)
-			assert.equal(comedy.usedCount, 3)
-			assert.equal(selectedIds[1], "G08")
-			assert.truthy(selectedIds[2] ~= selectedIds[1])
-			assert.truthy(selectedIds[3] ~= selectedIds[1] and selectedIds[3] ~= selectedIds[2])
-			assert.truthy(starts[2] >= starts[1] + 40)
-			assert.truthy(starts[3] >= starts[2] + 40)
-			assert.equal(
-				BossGymComedyRules.trySelectComedy(comedy, {
-					now = 220,
-					elapsedSec = 220,
-					hpRatio = 0.50,
-					bossPhase = "Idle",
-					b15ClimaxConsumed = true,
-					candidateRoll = 0.99,
-				}),
-				nil
-			)
 		end
-	end)
+	)
 
 	local function g06Placement(monsterId: number, bossScale: number): BossGymComedyRules.TreadmillPlacement
 		local placement = BossGymComedyRules.resolveTreadmillPlacement({
@@ -1202,4 +1219,81 @@ return function(t: any)
 		assert.falsy(collapse.grantCollapseDownReward)
 		assert.equal(collapse.downDurationSec, 0)
 	end)
+
+	t.test(
+		"TASK-313: B6 repeat-clear vs first-clear timeline uses roll 0.95 without repeats and preserves B15 P035",
+		function()
+			local b6Pool = { "G03", "G05", "G01" } :: { BossGymComedyRules.ComedyPatternId }
+
+			local function runB6Cycle(repeatClear: boolean): { string }
+				local scheduler = BossGymComedyRules.createSchedulerState(106)
+				local selectedIds: { string } = {}
+				local activeUntil: number? = nil
+				local t = 0
+				while t <= 180 + 1e-9 do
+					if activeUntil ~= nil and t + 1e-9 >= activeUntil then
+						scheduler = BossGymComedyRules.markComedyEnded(scheduler, t)
+						activeUntil = nil
+					end
+					local selected = BossGymComedyRules.trySelectComedy(scheduler, {
+						now = t,
+						elapsedSec = t,
+						hpRatio = 0.50,
+						bossPhase = "Idle",
+						introFrozen = false,
+						hasActiveComedy = activeUntil ~= nil,
+						hasReadySignatureSlot = false,
+						b15ClimaxConsumed = true,
+						candidateRoll = 0.95,
+						pool = b6Pool,
+						repeatClear = repeatClear,
+					})
+					if selected ~= nil then
+						scheduler = BossGymComedyRules.markComedyStarted(scheduler, selected)
+						table.insert(selectedIds, selected)
+						activeUntil = t + 8
+					end
+					t += DT
+				end
+				return selectedIds
+			end
+
+			local firstClearSeq = runB6Cycle(false)
+			assert.equal(#firstClearSeq, 3)
+			assert.equal(firstClearSeq[1], "G03")
+			assert.truthy(firstClearSeq[2] ~= firstClearSeq[1])
+			assert.truthy(firstClearSeq[3] ~= firstClearSeq[1] and firstClearSeq[3] ~= firstClearSeq[2])
+
+			local repeatClearSeq = runB6Cycle(true)
+			assert.equal(#repeatClearSeq, 3)
+			assert.equal(repeatClearSeq[1], "G01")
+			assert.truthy(repeatClearSeq[2] ~= repeatClearSeq[1])
+			assert.truthy(repeatClearSeq[3] ~= repeatClearSeq[1] and repeatClearSeq[3] ~= repeatClearSeq[2])
+
+			-- B15 repeat-clear still blocks comedy until P035 is consumed.
+			local b15Scheduler = BossGymComedyRules.createSchedulerState(115)
+			local blocked = BossGymComedyRules.trySelectComedy(b15Scheduler, {
+				now = 45,
+				elapsedSec = 45,
+				hpRatio = 0.28,
+				bossPhase = "Idle",
+				b15ClimaxConsumed = false,
+				candidateRoll = 0.95,
+				pool = { "G08", "G02", "G07" },
+				repeatClear = true,
+			})
+			assert.equal(blocked, nil)
+			local allowed = BossGymComedyRules.trySelectComedy(b15Scheduler, {
+				now = 45,
+				elapsedSec = 45,
+				hpRatio = 0.28,
+				bossPhase = "Idle",
+				b15ClimaxConsumed = true,
+				candidateRoll = 0.95,
+				pool = { "G08", "G02", "G07" },
+				repeatClear = true,
+			})
+			assert.equal(allowed, "G07")
+		end
+	)
 end

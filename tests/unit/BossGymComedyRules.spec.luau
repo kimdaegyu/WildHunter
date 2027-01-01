@@ -33,6 +33,7 @@ local function idleCtx(overrides: { [string]: any }?): BossGymComedyRules.Comedy
 		hasActiveComedy = false,
 		hasReadySignatureSlot = false,
 		b15ClimaxConsumed = false,
+		pool = { "G02", "G03", "G01" },
 	}
 	if overrides ~= nil then
 		for key, value in overrides do
@@ -99,23 +100,58 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test(
-		"pilot candidate pool is G02 then G03 then G01 then G04 then G06 then G05 then G07 then G08 for B13/B15 only",
-		function()
-			assert.deepEqual(
-				BossGymComedyRules.getCandidatePool(113),
-				{ "G02", "G03", "G01", "G04", "G06", "G05", "G07", "G08" }
-			)
-			assert.deepEqual(
-				BossGymComedyRules.getCandidatePool(115),
-				{ "G02", "G03", "G01", "G04", "G06", "G05", "G07", "G08" }
-			)
-			assert.deepEqual(BossGymComedyRules.getCandidatePool(112), {})
-			assert.deepEqual(BossGymComedyRules.getCandidatePool(100), {})
-			assert.deepEqual(BossGymComedyRules.getCandidatePool(0 / 0), {})
-			assert.deepEqual(BossGymComedyRules.getCandidatePool(math.huge), {})
+	t.test("parsePool splits, trims, preserves order, and disables malformed pools", function()
+		assert.deepEqual(BossGymComedyRules.parsePool("G02"), { "G02" })
+		assert.deepEqual(BossGymComedyRules.parsePool(" G03 ; G05 ; G01 "), { "G03", "G05", "G01" })
+		assert.deepEqual(BossGymComedyRules.parsePool(nil), {})
+		assert.deepEqual(BossGymComedyRules.parsePool(""), {})
+		assert.deepEqual(BossGymComedyRules.parsePool("   "), {})
+		assert.deepEqual(BossGymComedyRules.parsePool("G09"), {})
+		assert.deepEqual(BossGymComedyRules.parsePool("g02"), {})
+		assert.deepEqual(BossGymComedyRules.parsePool("G02;G02"), {})
+		assert.deepEqual(BossGymComedyRules.parsePool("G02;"), {})
+		assert.deepEqual(BossGymComedyRules.parsePool(";G02"), {})
+		assert.deepEqual(BossGymComedyRules.parsePool("G02;;G03"), {})
+		assert.deepEqual(BossGymComedyRules.parsePool("G01;G02;G03;G04"), {})
+	end)
+
+	t.test("serialized DungeonDataSheet authors 15 valid comedy pools; B1 is G02 and all eight appear by B9", function()
+		local loaded = DungeonTableLoader.build(loadTables())
+		local expected = {
+			{ "G02" },
+			{ "G01", "G02" },
+			{ "G04", "G01" },
+			{ "G07", "G04" },
+			{ "G05", "G07" },
+			{ "G03", "G05", "G01" },
+			{ "G06", "G03", "G04" },
+			{ "G04", "G06", "G05" },
+			{ "G08", "G02", "G03" },
+			{ "G06", "G04", "G03" },
+			{ "G07", "G01", "G05" },
+			{ "G08", "G05", "G02" },
+			{ "G05", "G07", "G06" },
+			{ "G03", "G04", "G08" },
+			{ "G08", "G02", "G07" },
+		}
+		assert.equal(#loaded.floorList, 15)
+		local introduced: { [string]: boolean } = {}
+		for floor = 1, 15 do
+			local pool = loaded.floorsByNumber[floor].bossComedyPool
+			assert.truthy(pool ~= nil, "floor " .. tostring(floor) .. " pool")
+			assert.deepEqual(pool, expected[floor])
+			assert.deepEqual(BossGymComedyRules.parsePool(table.concat(expected[floor], ";")), expected[floor])
+			if floor <= 9 then
+				for _, patternId in expected[floor] do
+					introduced[patternId] = true
+				end
+			end
 		end
-	)
+		assert.deepEqual(loaded.floorsByNumber[1].bossComedyPool, { "G02" })
+		for _, patternId in { "G01", "G02", "G03", "G04", "G05", "G06", "G07", "G08" } do
+			assert.truthy(introduced[patternId], patternId .. " introduced by B9")
+		end
+	end)
 
 	t.test("scheduler boundaries: 12s, 0.65 HP, 35s fallback, 0.15 suppress, 40s cooldown, max 3", function()
 		local scheduler = BossGymComedyRules.createSchedulerState(113)
@@ -140,35 +176,37 @@ return function(t: any)
 		assert.falsy(BossGymComedyRules.canSelectComedy(capped, idleCtx()))
 	end)
 
-	t.test(
-		"single-use G02/G03/G01/G04/G06/G05/G07/G08, non-Idle zero queueing, and non-pilot bosses never select",
-		function()
-			local scheduler = BossGymComedyRules.createSchedulerState(113)
-			assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx()), "G02")
-			assert.equal(scheduler.usedCount, 0)
-			scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
-			assert.equal(scheduler.usedCount, 1)
-			assert.truthy(scheduler.usedPatterns.G02)
-			scheduler = BossGymComedyRules.markComedyEnded(scheduler, 20)
-			assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 70, elapsedSec = 70 })), "G03")
-			scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G03")
-			scheduler = BossGymComedyRules.markComedyEnded(scheduler, 70)
-			assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 120, elapsedSec = 120 })), "G01")
-			scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G01")
-			scheduler = BossGymComedyRules.markComedyEnded(scheduler, 120)
-			assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 170, elapsedSec = 170 })), nil)
+	t.test("single-use pool draws, non-Idle zero queueing, and tutorial or out-of-range bosses never select", function()
+		local scheduler = BossGymComedyRules.createSchedulerState(113)
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx()), "G02")
+		assert.equal(scheduler.usedCount, 0)
+		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
+		assert.equal(scheduler.usedCount, 1)
+		assert.truthy(scheduler.usedPatterns.G02)
+		scheduler = BossGymComedyRules.markComedyEnded(scheduler, 20)
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 70, elapsedSec = 70 })), "G03")
+		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G03")
+		scheduler = BossGymComedyRules.markComedyEnded(scheduler, 70)
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 120, elapsedSec = 120 })), "G01")
+		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G01")
+		scheduler = BossGymComedyRules.markComedyEnded(scheduler, 120)
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 170, elapsedSec = 170 })), nil)
 
-			local fresh = BossGymComedyRules.createSchedulerState(113)
-			assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ bossPhase = "Telegraph" })))
-			assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ introFrozen = true })))
-			assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ hasActiveComedy = true })))
-			assert.equal(
-				BossGymComedyRules.trySelectComedy(BossGymComedyRules.createSchedulerState(101), idleCtx()),
-				nil
-			)
-			assert.equal(BossGymComedyRules.resetScheduler(113).usedCount, 0)
-		end
-	)
+		local fresh = BossGymComedyRules.createSchedulerState(113)
+		assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ bossPhase = "Telegraph" })))
+		assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ introFrozen = true })))
+		assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ hasActiveComedy = true })))
+		assert.equal(BossGymComedyRules.trySelectComedy(BossGymComedyRules.createSchedulerState(101), idleCtx()), "G02")
+		assert.equal(BossGymComedyRules.trySelectComedy(BossGymComedyRules.createSchedulerState(100), idleCtx()), nil)
+		assert.equal(BossGymComedyRules.trySelectComedy(BossGymComedyRules.createSchedulerState(116), idleCtx()), nil)
+		assert.equal(BossGymComedyRules.trySelectComedy(BossGymComedyRules.createSchedulerState(101.5), idleCtx()), nil)
+		local missingPool = idleCtx()
+		missingPool.pool = nil
+		assert.equal(BossGymComedyRules.trySelectComedy(fresh, missingPool), nil)
+		assert.equal(BossGymComedyRules.trySelectComedy(fresh, idleCtx({ pool = {} })), nil)
+		assert.equal(BossGymComedyRules.trySelectComedy(fresh, idleCtx({ isTutorial = true })), nil)
+		assert.equal(BossGymComedyRules.resetScheduler(113).usedCount, 0)
+	end)
 
 	t.test("signature slot and B15 P035 climax take priority over comedy", function()
 		local b13 = BossGymComedyRules.createSchedulerState(113)
@@ -570,60 +608,148 @@ return function(t: any)
 		return select(1, BossGymComedyRules.stepSquat(state, 0, state.standX, state.standZ))
 	end
 
-	t.test("nil candidateRoll keeps G02 first; finite rolls pick unused candidates", function()
+	t.test("first clear always picks pool[1]; later draws use remaining without replacement", function()
 		local scheduler = BossGymComedyRules.createSchedulerState(113)
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx()), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 / 0 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = math.huge })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.12 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 / 8 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.18 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 2 / 8 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.31 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 3 / 8 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.43 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 4 / 8 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.56 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 5 / 8 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.68 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 6 / 8 })), "G07")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.81 })), "G07")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 7 / 8 })), "G08")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 })), "G08")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = -0.2 })), "G02")
+		local sharedPool = { "G03", "G05", "G01" }
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = sharedPool })), "G03")
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = sharedPool, candidateRoll = 0.99 })),
+			"G03"
+		)
+		assert.deepEqual(sharedPool, { "G03", "G05", "G01" })
 
-		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.14 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 / 7 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.28 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 2 / 7 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.42 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 3 / 7 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.57 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 4 / 7 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.71 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 5 / 7 })), "G07")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.85 })), "G07")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 6 / 7 })), "G08")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.99 })), "G08")
+		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G03")
+		assert.equal(scheduler.usedCount, 1)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = sharedPool, candidateRoll = 0 })),
+			"G05"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = sharedPool, candidateRoll = 0.49 })),
+			"G05"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = sharedPool, candidateRoll = 0.50 })),
+			"G01"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = sharedPool, candidateRoll = 1 })),
+			"G01"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = sharedPool, candidateRoll = 0 / 0 })),
+			"G05"
+		)
 
-		local afterThree = BossGymComedyRules.createSchedulerState(113)
-		afterThree = BossGymComedyRules.markComedyStarted(afterThree, "G02")
-		afterThree = BossGymComedyRules.markComedyEnded(afterThree, 20)
-		afterThree = BossGymComedyRules.markComedyStarted(afterThree, "G03")
-		afterThree = BossGymComedyRules.markComedyEnded(afterThree, 70)
-		afterThree = BossGymComedyRules.markComedyStarted(afterThree, "G01")
-		afterThree = BossGymComedyRules.markComedyEnded(afterThree, 120)
-		assert.equal(afterThree.usedCount, 3)
-		assert.equal(BossGymComedyRules.trySelectComedy(afterThree, idleCtx({ now = 170, elapsedSec = 170 })), nil)
+		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G05")
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = sharedPool, candidateRoll = 0.99 })),
+			"G01"
+		)
+		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G01")
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = sharedPool, candidateRoll = 0.99 })),
+			nil
+		)
+		assert.deepEqual(sharedPool, { "G03", "G05", "G01" })
+	end)
+
+	t.test("repeat-clear first draw uses size weights and clamps rolls", function()
+		local scheduler = BossGymComedyRules.createSchedulerState(106)
+		local size1 = { "G02" }
 		assert.equal(
 			BossGymComedyRules.trySelectComedy(
-				afterThree,
-				idleCtx({ now = 170, elapsedSec = 170, candidateRoll = 0.99 })
+				scheduler,
+				idleCtx({ pool = size1, repeatClear = true, candidateRoll = 0.99 })
 			),
-			nil
+			"G02"
+		)
+
+		local size2 = { "G01", "G02" }
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				scheduler,
+				idleCtx({ pool = size2, repeatClear = true, candidateRoll = 0.69999 })
+			),
+			"G01"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				scheduler,
+				idleCtx({ pool = size2, repeatClear = true, candidateRoll = 0.70 })
+			),
+			"G02"
+		)
+
+		local size3 = { "G03", "G05", "G01" }
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				scheduler,
+				idleCtx({ pool = size3, repeatClear = true, candidateRoll = 0.59999 })
+			),
+			"G03"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				scheduler,
+				idleCtx({ pool = size3, repeatClear = true, candidateRoll = 0.60 })
+			),
+			"G05"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				scheduler,
+				idleCtx({ pool = size3, repeatClear = true, candidateRoll = 0.79999 })
+			),
+			"G05"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				scheduler,
+				idleCtx({ pool = size3, repeatClear = true, candidateRoll = 0.80 })
+			),
+			"G01"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				scheduler,
+				idleCtx({ pool = size3, repeatClear = true, candidateRoll = 1 })
+			),
+			"G01"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				scheduler,
+				idleCtx({ pool = size3, repeatClear = true, candidateRoll = 0 / 0 })
+			),
+			"G03"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				scheduler,
+				idleCtx({ pool = size3, repeatClear = true, candidateRoll = math.huge })
+			),
+			"G03"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ pool = size3, repeatClear = true })),
+			"G03"
+		)
+
+		local afterFirst = BossGymComedyRules.markComedyStarted(scheduler, "G05")
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				afterFirst,
+				idleCtx({ pool = size3, repeatClear = true, candidateRoll = 0 })
+			),
+			"G03"
+		)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				afterFirst,
+				idleCtx({ pool = size3, repeatClear = true, candidateRoll = 0.50 })
+			),
+			"G01"
 		)
 	end)
 

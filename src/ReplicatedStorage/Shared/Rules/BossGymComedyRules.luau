@@ -141,6 +141,9 @@ export type ComedySelectContext = {
 	hasReadySignatureSlot: boolean?,
 	b15ClimaxConsumed: boolean?,
 	candidateRoll: number?,
+	pool: { ComedyPatternId }?,
+	repeatClear: boolean?,
+	isTutorial: boolean?,
 }
 
 export type ForbiddenCircle = {
@@ -1088,6 +1091,18 @@ BossGymComedyRules.FLEX_BATTLE_FORBIDDEN_PAD_STUDS = 12.0
 
 local PILOT_B13 = 113
 local PILOT_B15 = 115
+local FLOOR_BOSS_ID_MIN = 101
+local FLOOR_BOSS_ID_MAX = 115
+local COMEDY_PATTERN_IDS: { [string]: ComedyPatternId } = {
+	G01 = "G01",
+	G02 = "G02",
+	G03 = "G03",
+	G04 = "G04",
+	G05 = "G05",
+	G06 = "G06",
+	G07 = "G07",
+	G08 = "G08",
+}
 local ANGLE_SAMPLES = 16
 local TWO_PI = math.pi * 2
 local WALL_CLEARANCE_STUDS = 12
@@ -1674,6 +1689,74 @@ local function unusedCandidates(scheduler: SchedulerState, pool: { ComedyPattern
 	return remaining
 end
 
+local function isFloorBossMonsterId(monsterId: any): boolean
+	return isFinite(monsterId)
+		and monsterId == math.floor(monsterId)
+		and monsterId >= FLOOR_BOSS_ID_MIN
+		and monsterId <= FLOOR_BOSS_ID_MAX
+end
+
+local function resolveSelectPool(ctx: ComedySelectContext): { ComedyPatternId }?
+	local pool = ctx.pool
+	if type(pool) ~= "table" or #pool == 0 then
+		return nil
+	end
+	return pool
+end
+
+local function clampCandidateRoll(roll: any): number
+	if not isFinite(roll) then
+		return 0
+	end
+	return math.clamp(roll :: number, 0, CANDIDATE_ROLL_MAX)
+end
+
+local function pickRepeatClearFirst(remaining: { ComedyPatternId }, roll: number): ComedyPatternId?
+	local size = #remaining
+	if size <= 0 then
+		return nil
+	end
+	if size == 1 then
+		return remaining[1]
+	end
+	if size == 2 then
+		return if roll < 0.70 then remaining[1] else remaining[2]
+	end
+	if size == 3 then
+		if roll < 0.60 then
+			return remaining[1]
+		end
+		if roll < 0.80 then
+			return remaining[2]
+		end
+		return remaining[3]
+	end
+	return remaining[math.floor(roll * size) + 1]
+end
+
+local function pickComedyPattern(
+	scheduler: SchedulerState,
+	pool: { ComedyPatternId },
+	ctx: ComedySelectContext
+): ComedyPatternId?
+	local remaining = unusedCandidates(scheduler, pool)
+	if #remaining == 0 then
+		return nil
+	end
+	local roll = clampCandidateRoll(ctx.candidateRoll)
+	if scheduler.usedCount == 0 then
+		if ctx.repeatClear == true then
+			return pickRepeatClearFirst(remaining, roll)
+		end
+		local signature = pool[1]
+		if signature ~= nil and scheduler.usedPatterns[signature] ~= true then
+			return signature
+		end
+		return remaining[1]
+	end
+	return remaining[math.floor(roll * #remaining) + 1]
+end
+
 local function doorwayClearance(doorway: ArenaDoorwaySample): number
 	local width = DEFAULT_DOORWAY_WIDTH
 	if isFinite(doorway.widthStuds) and (doorway.widthStuds :: number) > 0 then
@@ -1933,6 +2016,41 @@ function BossGymComedyRules.resolveConfig(overrides: { [string]: any }?): Comedy
 	return resolved
 end
 
+function BossGymComedyRules.parsePool(raw: string?): { ComedyPatternId }
+	local parsed: { ComedyPatternId } = {}
+	if type(raw) ~= "string" then
+		return parsed
+	end
+	if string.match(raw, "^%s*$") ~= nil then
+		return parsed
+	end
+	local seen: { [string]: boolean } = {}
+	local index = 1
+	local length = #raw
+	while index <= length + 1 do
+		local sepStart, sepEnd = string.find(raw, ";", index, true)
+		local segment = if sepStart ~= nil then string.sub(raw, index, sepStart - 1) else string.sub(raw, index)
+		local token = string.match(segment, "^%s*(.-)%s*$")
+		if token == nil or token == "" then
+			return {}
+		end
+		local patternId = COMEDY_PATTERN_IDS[token]
+		if patternId == nil or seen[token] == true then
+			return {}
+		end
+		seen[token] = true
+		table.insert(parsed, patternId)
+		if #parsed > 3 then
+			return {}
+		end
+		if sepStart == nil then
+			break
+		end
+		index = (sepEnd :: number) + 1
+	end
+	return parsed
+end
+
 function BossGymComedyRules.getCandidatePool(monsterId: number): { ComedyPatternId }
 	if monsterId == PILOT_B13 or monsterId == PILOT_B15 then
 		return { "G02", "G03", "G01", "G04", "G06", "G05", "G07", "G08" }
@@ -1962,8 +2080,11 @@ function BossGymComedyRules.canSelectComedy(
 		return false
 	end
 	local active = resolveActiveConfig(config)
-	local pool = BossGymComedyRules.getCandidatePool(scheduler.monsterId)
-	if unusedCandidate(scheduler, pool) == nil then
+	if ctx.isTutorial == true or not isFloorBossMonsterId(scheduler.monsterId) then
+		return false
+	end
+	local pool = resolveSelectPool(ctx)
+	if pool == nil or unusedCandidate(scheduler, pool) == nil then
 		return false
 	end
 	if not isFinite(scheduler.usedCount) or scheduler.usedCount >= active.maxPerEncounter then
@@ -2010,15 +2131,11 @@ function BossGymComedyRules.trySelectComedy(
 	if not BossGymComedyRules.canSelectComedy(scheduler, ctx, config) then
 		return nil
 	end
-	local remaining = unusedCandidates(scheduler, BossGymComedyRules.getCandidatePool(scheduler.monsterId))
-	if #remaining == 0 then
+	local pool = resolveSelectPool(ctx)
+	if pool == nil then
 		return nil
 	end
-	if not isFinite(ctx.candidateRoll) then
-		return remaining[1]
-	end
-	local roll = math.clamp(ctx.candidateRoll :: number, 0, CANDIDATE_ROLL_MAX)
-	return remaining[math.floor(roll * #remaining) + 1]
+	return pickComedyPattern(scheduler, pool, ctx)
 end
 
 function BossGymComedyRules.markComedyStarted(scheduler: SchedulerState, patternId: ComedyPatternId): SchedulerState

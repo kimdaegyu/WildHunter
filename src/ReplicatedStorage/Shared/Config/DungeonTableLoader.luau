@@ -118,6 +118,7 @@ export type FloorConfig = {
 	sideFeatures: { SideFeatureSpec },
 	mobRespawnSec: number,
 	bossMonsterId: number,
+	bossComedyPool: { BossGymComedyRules.ComedyPatternId }?,
 	bossRespawnSec: number,
 	hpMults: DungeonSessionRules.HpMultipliers,
 	floorColorHex: string,
@@ -941,6 +942,7 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 			appendLanePacks(lanePacks, row.RightPacks, "Right")
 			local floorMaxItemLv = readNumber(row, "FloorMaxItemLv")
 			local unlockEquipSlot = readText(row, "UnlockEquipSlot")
+			local comedyPool = BossGymComedyRules.parsePool(row.BossComedyPool)
 			floorsByNumber[floor] = {
 				floor = floor,
 				nameKey = nameKey,
@@ -960,6 +962,7 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				sideFeatures = parseSideFeatures(row.SideFeatures),
 				mobRespawnSec = if mobRespawnSec ~= nil then mobRespawnSec else 0,
 				bossMonsterId = bossMonsterId,
+				bossComedyPool = if #comedyPool > 0 then comedyPool else nil,
 				bossRespawnSec = if bossRespawnSec ~= nil then bossRespawnSec else 0,
 				hpMults = {
 					[1] = 1,

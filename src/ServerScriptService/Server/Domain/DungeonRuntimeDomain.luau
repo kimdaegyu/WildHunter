@@ -134,6 +134,8 @@ export type FloorRuntimeState = {
 	bossTimerExpiredSeq: number?,
 	bossEncounterElapsedSec: number?,
 	comedyScheduler: BossGymComedyRules.SchedulerState?,
+	comedyClearsByUser: { [number]: number }?,
+	comedyRepeatClear: boolean?,
 	activeComedy: BossGymComedyRules.ActiveComedyState?,
 	proteinBuff: BossGymComedyRules.ProteinBuffState?,
 	cheatDayBuffs: { [number]: BossGymComedyRules.CheatDayBuffState }?,
@@ -686,6 +688,8 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 		comedyScheduler = if floorState.comedyScheduler ~= nil
 			then BossGymComedyRules.markComedyEnded(floorState.comedyScheduler, 0 / 0)
 			else nil,
+		comedyClearsByUser = copyThreat(floorState.comedyClearsByUser or {}),
+		comedyRepeatClear = floorState.comedyRepeatClear,
 		activeComedy = if floorState.activeComedy ~= nil then table.clone(floorState.activeComedy) else nil,
 		proteinBuff = if floorState.proteinBuff ~= nil then table.clone(floorState.proteinBuff) else nil,
 		cheatDayBuffs = (function(): { [number]: BossGymComedyRules.CheatDayBuffState }
@@ -868,6 +872,7 @@ local function resetEncounterBoss(
 	floorState.bossTimerExpiresAt = nil
 	floorState.bossEncounterElapsedSec = 0
 	floorState.comedyScheduler = BossGymComedyRules.resetScheduler(bossMonsterId)
+	floorState.comedyRepeatClear = nil
 	floorState.activeComedy = nil
 	floorState.proteinBuff = nil
 	floorState.cheatDayBuffs = {}
@@ -889,6 +894,41 @@ local function ensureComedyScheduler(
 		scheduler = BossGymComedyRules.createSchedulerState(bossMonsterId)
 	end
 	return scheduler
+end
+
+local function setUserComedyClearedFloor(floorState: FloorRuntimeState, userId: number, highestClearedFloor: number?)
+	local clears = floorState.comedyClearsByUser
+	if clears == nil then
+		clears = {}
+		floorState.comedyClearsByUser = clears
+	end
+	if type(highestClearedFloor) == "number" then
+		clears[userId] = highestClearedFloor
+	else
+		clears[userId] = nil
+	end
+end
+
+local function isRepeatParty(floor: number, userIds: { number }, clears: { [number]: number }?): boolean
+	if type(floor) ~= "number" or floor ~= floor or math.abs(floor) == math.huge then
+		return false
+	end
+	if #userIds == 0 or clears == nil then
+		return false
+	end
+	for _, userId in userIds do
+		local cleared = clears[userId]
+		if
+			type(cleared) ~= "number"
+			or cleared ~= cleared
+			or math.abs(cleared) == math.huge
+			or math.floor(cleared) ~= cleared
+			or cleared < floor
+		then
+			return false
+		end
+	end
+	return true
 end
 
 local function isB15ClimaxConsumed(
@@ -1120,6 +1160,8 @@ local function makeRuntime(
 		bossTimerExpiredSeq = 0,
 		bossEncounterElapsedSec = 0,
 		comedyScheduler = BossGymComedyRules.createSchedulerState(floorCfg.bossMonsterId),
+		comedyClearsByUser = {},
+		comedyRepeatClear = nil,
 		activeComedy = nil,
 		proteinBuff = nil,
 		cheatDayBuffs = {},
@@ -1189,7 +1231,9 @@ function DungeonRuntimeDomain.createInstance(
 	local owned = world.floors[userId]
 	if owned ~= nil and owned.floor == floorNumber then
 		if world.memberOwner[userId] == userId then
-			return true, copyWorld(world)
+			local existingWorld = copyWorld(world)
+			setUserComedyClearedFloor(existingWorld.floors[userId], userId, highestClearedFloor)
+			return true, existingWorld
 		end
 		if world.memberOwner[userId] ~= nil then
 			return false, "AlreadyInDungeon"
@@ -1211,6 +1255,7 @@ function DungeonRuntimeDomain.createInstance(
 		return false, joined
 	end
 	runtime.session = joined
+	setUserComedyClearedFloor(runtime, userId, highestClearedFloor)
 	nextWorld.floors[userId] = runtime
 	nextWorld.memberOwner[userId] = userId
 	nextWorld.playerFloor[userId] = floorNumber
@@ -1313,7 +1358,9 @@ function DungeonRuntimeDomain.joinInstance(
 	end
 	local currentOwner = world.memberOwner[userId]
 	if currentOwner == ownerUserId then
-		return true, copyWorld(world)
+		local existingWorld = copyWorld(world)
+		setUserComedyClearedFloor(existingWorld.floors[ownerUserId], userId, highestClearedFloor)
+		return true, existingWorld
 	end
 	if currentOwner ~= nil then
 		return false, "AlreadyInDungeon"
@@ -1334,6 +1381,7 @@ function DungeonRuntimeDomain.joinInstance(
 	end
 	local nextWorld = copyWorld(world)
 	nextWorld.floors[ownerUserId].session = joined
+	setUserComedyClearedFloor(nextWorld.floors[ownerUserId], userId, highestClearedFloor)
 	nextWorld.memberOwner[userId] = ownerUserId
 	nextWorld.playerFloor[userId] = runtime.floor
 	return true, nextWorld
@@ -1448,6 +1496,9 @@ function DungeonRuntimeDomain.leaveFloor(
 	end
 	if nextFloor.cheatDayBuffs ~= nil then
 		nextFloor.cheatDayBuffs[userId] = nil
+	end
+	if nextFloor.comedyClearsByUser ~= nil then
+		nextFloor.comedyClearsByUser[userId] = nil
 	end
 	if countFlags(nextSession.dungeonPlayers) == 0 then
 		nextWorld.floors[ownerId] = nil
@@ -1570,6 +1621,7 @@ function DungeonRuntimeDomain.applyBossHit(
 		return rejectedHit(world, "PlayerDowned")
 	end
 	local session = runtime.session
+	local startedEncounterNow = false
 	if not session.bossEncounterActive then
 		if session.bossZonePlayers[cmd.userId] ~= true then
 			return rejectedHit(world, "NotBossParticipant")
@@ -1579,6 +1631,7 @@ function DungeonRuntimeDomain.applyBossHit(
 			return rejectedHit(world, if type(started) == "string" then started else "NotBossParticipant")
 		end
 		session = started :: DungeonSessionRules.DungeonSessionState
+		startedEncounterNow = true
 	elseif session.encounterParticipants[cmd.userId] ~= true then
 		return rejectedHit(world, "NotBossParticipant")
 	end
@@ -1613,6 +1666,13 @@ function DungeonRuntimeDomain.applyBossHit(
 	nextSession.bossScaling.currentHp = hitResult.state.hp
 	nextFloor.boss = hitResult.state
 	nextFloor.session = nextSession
+	if startedEncounterNow then
+		nextFloor.comedyRepeatClear = isRepeatParty(
+			nextFloor.floor,
+			sortedUserIds(nextSession.encounterParticipants),
+			nextFloor.comedyClearsByUser
+		)
+	end
 	nextFloor.aggro = BossAggroRules.recordHitThreat(nextFloor.aggro, {
 		userId = cmd.userId,
 		appliedDamage = hitResult.appliedHpDamage,
@@ -2066,6 +2126,7 @@ function DungeonRuntimeDomain.applyBossHit(
 		nextFloor.downedPlayers = {}
 		nextFloor.bossTimerStartedAt = nil
 		nextFloor.bossTimerExpiresAt = nil
+		nextFloor.comedyRepeatClear = nil
 		nextFloor.activeComedy = nil
 		nextFloor.proteinBuff = nil
 		nextFloor.cheatDayBuffs = {}
@@ -2512,6 +2573,7 @@ function DungeonRuntimeDomain.stepFloor(
 		nextFloor.bossIntroFreezeUntil = nil
 		nextFloor.bossEncounterElapsedSec = 0
 		nextFloor.comedyScheduler = BossGymComedyRules.resetScheduler(bossMonsterId)
+		nextFloor.comedyRepeatClear = nil
 		nextFloor.activeComedy = nil
 		table.insert(events, {
 			floor = floorNumber,
@@ -2538,6 +2600,11 @@ function DungeonRuntimeDomain.stepFloor(
 			local startedOk, started = DungeonSessionRules.startBossEncounter(session)
 			if startedOk then
 				session = started :: DungeonSessionRules.DungeonSessionState
+				nextFloor.comedyRepeatClear = isRepeatParty(
+					nextFloor.floor,
+					sortedUserIds(session.encounterParticipants),
+					nextFloor.comedyClearsByUser
+				)
 				local budget = nextFloor.signatureBudget
 				if budget == nil or budget.monsterId ~= bossMonsterId then
 					budget = BossSignatureBudgetRules.createInitial(bossMonsterId)
@@ -2861,7 +2928,7 @@ function DungeonRuntimeDomain.stepFloor(
 			end
 		end
 
-		-- Priority 2: Gym-comedy patterns (G02 Ego Mirror / G03 Overhead Squat on B13/B15),
+		-- Priority 2: Gym-comedy patterns from the floor BossComedyPool,
 		-- strictly AFTER signature budget & B15 P035.
 		if comedyContext ~= nil and nextFloor.activeComedy == nil then
 			local scheduler = ensureComedyScheduler(nextFloor, bossMonsterId)
@@ -2879,6 +2946,9 @@ function DungeonRuntimeDomain.stepFloor(
 				hasReadySignatureSlot = readySlot ~= nil,
 				b15ClimaxConsumed = isB15ClimaxConsumed(budget, bossMonsterId),
 				candidateRoll = roll,
+				pool = if runtime.isTutorial == true then nil else floorCfg.bossComedyPool,
+				isTutorial = runtime.isTutorial == true,
+				repeatClear = nextFloor.comedyRepeatClear == true,
 			}, comedyCfg)
 			if comedyId == "G02" then
 				local placement = BossGymComedyRules.resolveMirrorPlacement({
