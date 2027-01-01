@@ -2442,6 +2442,41 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = Color3.fromRGB(148, 163, 184),
 		durationSec = 2.0,
 	},
+	BossG08Spawn = {
+		key = LocalizationKeys.Boss_Callout_G08_Spawn,
+		color = Color3.fromRGB(251, 191, 36),
+		durationSec = 2.6,
+	},
+	BossG08Window = {
+		key = LocalizationKeys.Boss_Callout_G08_Window,
+		color = Color3.fromRGB(34, 197, 94),
+		durationSec = 0.85,
+	},
+	BossG08EarlyMiss = {
+		key = LocalizationKeys.Boss_Callout_G08_EarlyMiss,
+		color = Color3.fromRGB(245, 158, 11),
+		durationSec = 1.1,
+	},
+	BossG08PlayerRound = {
+		key = LocalizationKeys.Boss_Callout_G08_PlayerRound,
+		color = Color3.fromRGB(52, 211, 153),
+		durationSec = 1.8,
+	},
+	BossG08BossRound = {
+		key = LocalizationKeys.Boss_Callout_G08_BossRound,
+		color = Color3.fromRGB(249, 115, 22),
+		durationSec = 1.8,
+	},
+	BossG08PlayerWin = {
+		key = LocalizationKeys.Boss_Callout_G08_PlayerWin,
+		color = goldColor,
+		durationSec = 2.8,
+	},
+	BossG08BossWin = {
+		key = LocalizationKeys.Boss_Callout_G08_BossWin,
+		color = Color3.fromRGB(148, 163, 184),
+		durationSec = 2.0,
+	},
 }
 
 local Callout = {

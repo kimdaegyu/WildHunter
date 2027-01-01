@@ -1,10 +1,10 @@
 --!strict
--- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, G05 Push-Up Madness, and G07 Cheat Day state machines.
+-- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, G05 Push-Up Madness, G07 Cheat Day, and G08 Flex Battle state machines.
 -- Zero Roblox engine globals. Callers inject clocks, HP, and arena samples.
 
 local BossGymComedyRules = {}
 
-export type ComedyPatternId = "G02" | "G03" | "G01" | "G04" | "G06" | "G05" | "G07"
+export type ComedyPatternId = "G02" | "G03" | "G01" | "G04" | "G06" | "G05" | "G07" | "G08"
 
 export type ComedyConfig = {
 	minElapsedSec: number,
@@ -90,6 +90,23 @@ export type ComedyConfig = {
 	g07TantrumSec: number,
 	g07TantrumDownSec: number,
 	g07ExhaustedSec: number,
+	g08DropSec: number,
+	g08RunTimeoutSec: number,
+	g08WinsRequired: number,
+	g08TelegraphBaseSec: number,
+	g08WindowBaseSec: number,
+	g08EarlyGraceSec: number,
+	g08EarlyLockoutSec: number,
+	g08PlayerWinBeatSec: number,
+	g08BossShockwaveSec: number,
+	g08RoundShockwaveRadius: number,
+	g08RoundShockwaveDamageMult: number,
+	g08ChampionPoseSec: number,
+	g08ChampionShockwaveRadius: number,
+	g08ChampionShockwaveDamageMult: number,
+	g08CollapseSec: number,
+	g08CollapseDownSec: number,
+	g08ExhaustedSec: number,
 }
 
 export type SchedulerState = {
@@ -836,6 +853,108 @@ export type CheatDayState = {
 	downDurationSec: number,
 }
 
+export type FlexBattleTimingRadii = {
+	outerRadius: number,
+	innerRadius: number,
+}
+
+export type FlexBattlePlacementContext = {
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	bossX: number,
+	bossZ: number,
+	monsterId: number?,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?,
+	baseAngleRad: number?,
+}
+
+export type FlexBattlePlacement = {
+	podiumX: number,
+	podiumZ: number,
+	facingYawRad: number,
+	podiumScale: number,
+	deckTopY: number,
+	outerRingRadius: number,
+	innerRingRadius: number,
+}
+
+export type G08SubPhase =
+	"PodiumDrop"
+	| "RunToPodium"
+	| "RoundTelegraph"
+	| "FlexWindow"
+	| "RoundResult"
+	| "PrideCollapse"
+	| "ChampionPose"
+	| "Exhausted"
+	| "Resolved_PlayerWin"
+	| "Resolved_BossWin"
+	| "Cancelled_TailBroken"
+	| "Cancelled_Aborted"
+
+export type G08StepEventKind =
+	"FlexBattleRunStarted"
+	| "FlexBattleRoundStarted"
+	| "FlexBattleWindowOpened"
+	| "FlexBattleEarlyMiss"
+	| "FlexBattleRoundWonByPlayer"
+	| "FlexBattleRoundWonByBoss"
+	| "FlexBattleShockwaveImpact"
+	| "FlexBattlePrideCollapseStarted"
+	| "FlexBattleCollapseKnockdown"
+	| "FlexBattleChampionPoseStarted"
+	| "FlexBattleExhausted"
+	| "FlexBattleCompleted"
+
+export type G08StepEvent = {
+	kind: G08StepEventKind,
+	roundIndex: number?,
+	playerWins: number?,
+	bossWins: number?,
+	userId: number?,
+	x: number?,
+	z: number?,
+	radius: number?,
+	damageMult: number?,
+	isChampion: boolean?,
+	telegraphSec: number?,
+	windowSec: number?,
+}
+
+export type FlexBattleHitOutcome = "Ignored" | "EarlyLockedOut" | "LockedOut" | "PlayerRoundWon"
+
+export type FlexBattleState = {
+	patternId: "G08",
+	instanceId: number,
+	subPhase: G08SubPhase,
+	startedAt: number,
+	totalElapsed: number,
+	subPhaseElapsed: number,
+	monsterId: number,
+	podiumX: number,
+	podiumZ: number,
+	facingYawRad: number,
+	podiumScale: number,
+	deckTopY: number,
+	outerRingRadius: number,
+	innerRingRadius: number,
+	roundIndex: number,
+	roundTelegraphSec: number,
+	roundWindowSec: number,
+	playerWins: number,
+	bossWins: number,
+	lastRoundWinner: "None" | "Player" | "Boss",
+	lastWinnerUserId: number?,
+	earlyLockoutUntil: { [number]: number },
+	roundShockwaveFired: boolean,
+	shockwaveCount: number,
+	resolved: boolean,
+	grantCollapseDownReward: boolean,
+	downDurationSec: number,
+}
+
 export type ActiveComedyState =
 	MirrorState
 	| SquatState
@@ -844,6 +963,7 @@ export type ActiveComedyState =
 	| TreadmillState
 	| PushUpState
 	| CheatDayState
+	| FlexBattleState
 
 BossGymComedyRules.MIRROR_DIST_RATIO = 0.72
 BossGymComedyRules.FLEX_CLIP_NAME = "Boss_Gym_Intro_Flex"
@@ -930,6 +1050,26 @@ BossGymComedyRules.CHEAT_DAY_FOOD_SCALE = 1.20
 BossGymComedyRules.CHEAT_DAY_FOOD_DIST_RATIO = 24 / 75
 BossGymComedyRules.CHEAT_DAY_PICKUP_RADIUS = 7.0
 BossGymComedyRules.CHEAT_DAY_BOSS_RUN_SPEED = 14.0
+BossGymComedyRules.FLEX_BATTLE_PODIUM_PREFAB_NAME = "G08FlexPodium"
+BossGymComedyRules.FLEX_BATTLE_POSE_CLIP_NAME = "Boss_Gym_Intro_Flex"
+BossGymComedyRules.FLEX_BATTLE_POSE_CLIP_LENGTH_SEC = 1.967
+BossGymComedyRules.FLEX_BATTLE_POSE_SPEED_MULT = 1.0
+BossGymComedyRules.FLEX_BATTLE_POSE_LOOPED = true
+BossGymComedyRules.FLEX_BATTLE_FLINCH_CLIP_NAME = "Boss_Common_HitFlinch"
+BossGymComedyRules.FLEX_BATTLE_FLINCH_CLIP_LENGTH_SEC = 0.320
+BossGymComedyRules.FLEX_BATTLE_FLINCH_SPEED_MULT = 0.58181818
+BossGymComedyRules.FLEX_BATTLE_COLLAPSE_CLIP_NAME = "Boss_Gym_Defeat_FallBack"
+BossGymComedyRules.FLEX_BATTLE_COLLAPSE_CLIP_LENGTH_SEC = 1.967
+BossGymComedyRules.FLEX_BATTLE_COLLAPSE_PAUSE_NORMALIZED = 0.97
+BossGymComedyRules.FLEX_BATTLE_COLLAPSE_GROGGY_CROSSFADE_SEC = 0.35
+BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_CLIP_NAME = "Boss_Common_StompWave"
+BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_CLIP_LENGTH_SEC = 1.867
+BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_SPEED_MULT = 1.77777778
+BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_IMPACT_NORMALIZED = 0.39285715
+BossGymComedyRules.FLEX_BATTLE_ARRIVAL_TOLERANCE_STUDS = 3.5
+BossGymComedyRules.FLEX_BATTLE_WALL_CLEARANCE_STUDS = 14.0
+BossGymComedyRules.FLEX_BATTLE_DOORWAY_PAD_STUDS = 12.0
+BossGymComedyRules.FLEX_BATTLE_FORBIDDEN_PAD_STUDS = 12.0
 
 local PILOT_B13 = 113
 local PILOT_B15 = 115
@@ -980,6 +1120,13 @@ local CHEAT_DAY_MIN_ARENA_RADIUS = 16
 local CHEAT_DAY_BOSS_CLEARANCE_STUDS = 12
 local CHEAT_DAY_FOOD_KINDS: { CheatDayFoodKind } = { "Burger", "Pizza", "Chicken" }
 local CHEAT_DAY_FOOD_PREFABS: { string } = { "G07CheatBurger", "G07CheatPizza", "G07CheatChicken" }
+local FLEX_BATTLE_ANGLE_SAMPLES = 12
+local FLEX_BATTLE_RADIAL_DIST_MAX = 20
+local FLEX_BATTLE_RADIAL_DIST_RATIO = 0.28
+local FLEX_BATTLE_TELEGRAPH_STEP_SEC = 0.15
+local FLEX_BATTLE_TELEGRAPH_FLOOR_SEC = 0.55
+local FLEX_BATTLE_WINDOW_STEP_SEC = 0.07
+local FLEX_BATTLE_WINDOW_FLOOR_SEC = 0.35
 local INV_SQRT2 = math.sqrt(0.5)
 local DEFAULT_BOSS_SCALE = 1
 local BEAT_EPS = 1e-9
@@ -1073,6 +1220,23 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g07TantrumSec = 1.60,
 	g07TantrumDownSec = 5.00,
 	g07ExhaustedSec = 1.80,
+	g08DropSec = 0.85,
+	g08RunTimeoutSec = 4.0,
+	g08WinsRequired = 2,
+	g08TelegraphBaseSec = 1.15,
+	g08WindowBaseSec = 0.65,
+	g08EarlyGraceSec = 0.20,
+	g08EarlyLockoutSec = 0.40,
+	g08PlayerWinBeatSec = 0.55,
+	g08BossShockwaveSec = 1.05,
+	g08RoundShockwaveRadius = 22.0,
+	g08RoundShockwaveDamageMult = 1.00,
+	g08ChampionPoseSec = 1.05,
+	g08ChampionShockwaveRadius = 26.0,
+	g08ChampionShockwaveDamageMult = 1.25,
+	g08CollapseSec = 1.90,
+	g08CollapseDownSec = 5.50,
+	g08ExhaustedSec = 1.80,
 }
 
 local function isFinite(value: any): boolean
@@ -1184,6 +1348,23 @@ local function copyConfig(config: ComedyConfig): ComedyConfig
 		g07TantrumSec = config.g07TantrumSec,
 		g07TantrumDownSec = config.g07TantrumDownSec,
 		g07ExhaustedSec = config.g07ExhaustedSec,
+		g08DropSec = config.g08DropSec,
+		g08RunTimeoutSec = config.g08RunTimeoutSec,
+		g08WinsRequired = config.g08WinsRequired,
+		g08TelegraphBaseSec = config.g08TelegraphBaseSec,
+		g08WindowBaseSec = config.g08WindowBaseSec,
+		g08EarlyGraceSec = config.g08EarlyGraceSec,
+		g08EarlyLockoutSec = config.g08EarlyLockoutSec,
+		g08PlayerWinBeatSec = config.g08PlayerWinBeatSec,
+		g08BossShockwaveSec = config.g08BossShockwaveSec,
+		g08RoundShockwaveRadius = config.g08RoundShockwaveRadius,
+		g08RoundShockwaveDamageMult = config.g08RoundShockwaveDamageMult,
+		g08ChampionPoseSec = config.g08ChampionPoseSec,
+		g08ChampionShockwaveRadius = config.g08ChampionShockwaveRadius,
+		g08ChampionShockwaveDamageMult = config.g08ChampionShockwaveDamageMult,
+		g08CollapseSec = config.g08CollapseSec,
+		g08CollapseDownSec = config.g08CollapseDownSec,
+		g08ExhaustedSec = config.g08ExhaustedSec,
 	}
 end
 
@@ -1714,12 +1895,32 @@ function BossGymComedyRules.resolveConfig(overrides: { [string]: any }?): Comedy
 	resolved.g07TantrumSec = finiteOr(source.g07TantrumSec, DEFAULT_CONFIG.g07TantrumSec)
 	resolved.g07TantrumDownSec = finiteOr(source.g07TantrumDownSec, DEFAULT_CONFIG.g07TantrumDownSec)
 	resolved.g07ExhaustedSec = finiteOr(source.g07ExhaustedSec, DEFAULT_CONFIG.g07ExhaustedSec)
+	resolved.g08DropSec = finiteOr(source.g08DropSec, DEFAULT_CONFIG.g08DropSec)
+	resolved.g08RunTimeoutSec = finiteOr(source.g08RunTimeoutSec, DEFAULT_CONFIG.g08RunTimeoutSec)
+	resolved.g08WinsRequired = finiteOr(source.g08WinsRequired, DEFAULT_CONFIG.g08WinsRequired)
+	resolved.g08TelegraphBaseSec = finiteOr(source.g08TelegraphBaseSec, DEFAULT_CONFIG.g08TelegraphBaseSec)
+	resolved.g08WindowBaseSec = finiteOr(source.g08WindowBaseSec, DEFAULT_CONFIG.g08WindowBaseSec)
+	resolved.g08EarlyGraceSec = finiteOr(source.g08EarlyGraceSec, DEFAULT_CONFIG.g08EarlyGraceSec)
+	resolved.g08EarlyLockoutSec = finiteOr(source.g08EarlyLockoutSec, DEFAULT_CONFIG.g08EarlyLockoutSec)
+	resolved.g08PlayerWinBeatSec = finiteOr(source.g08PlayerWinBeatSec, DEFAULT_CONFIG.g08PlayerWinBeatSec)
+	resolved.g08BossShockwaveSec = finiteOr(source.g08BossShockwaveSec, DEFAULT_CONFIG.g08BossShockwaveSec)
+	resolved.g08RoundShockwaveRadius = finiteOr(source.g08RoundShockwaveRadius, DEFAULT_CONFIG.g08RoundShockwaveRadius)
+	resolved.g08RoundShockwaveDamageMult =
+		finiteOr(source.g08RoundShockwaveDamageMult, DEFAULT_CONFIG.g08RoundShockwaveDamageMult)
+	resolved.g08ChampionPoseSec = finiteOr(source.g08ChampionPoseSec, DEFAULT_CONFIG.g08ChampionPoseSec)
+	resolved.g08ChampionShockwaveRadius =
+		finiteOr(source.g08ChampionShockwaveRadius, DEFAULT_CONFIG.g08ChampionShockwaveRadius)
+	resolved.g08ChampionShockwaveDamageMult =
+		finiteOr(source.g08ChampionShockwaveDamageMult, DEFAULT_CONFIG.g08ChampionShockwaveDamageMult)
+	resolved.g08CollapseSec = finiteOr(source.g08CollapseSec, DEFAULT_CONFIG.g08CollapseSec)
+	resolved.g08CollapseDownSec = finiteOr(source.g08CollapseDownSec, DEFAULT_CONFIG.g08CollapseDownSec)
+	resolved.g08ExhaustedSec = finiteOr(source.g08ExhaustedSec, DEFAULT_CONFIG.g08ExhaustedSec)
 	return resolved
 end
 
 function BossGymComedyRules.getCandidatePool(monsterId: number): { ComedyPatternId }
 	if monsterId == PILOT_B13 or monsterId == PILOT_B15 then
-		return { "G02", "G03", "G01", "G04", "G06", "G05", "G07" }
+		return { "G02", "G03", "G01", "G04", "G06", "G05", "G07", "G08" }
 	end
 	return {}
 end
@@ -2209,6 +2410,8 @@ function BossGymComedyRules.isTerminal(state: ActiveComedyState?): boolean
 		or state.subPhase == "Resolved_Crushed"
 		or state.subPhase == "Resolved_TantrumDown"
 		or state.subPhase == "Resolved_Fed"
+		or state.subPhase == "Resolved_PlayerWin"
+		or state.subPhase == "Resolved_BossWin"
 		or state.subPhase == "Cancelled_TailBroken"
 		or state.subPhase == "Cancelled_Aborted"
 end
@@ -2857,6 +3060,12 @@ local LOW_PRIORITY_COMEDY_CALLOUTS: { [string]: boolean } = {
 	BossG07PlayerClaim = true,
 	BossG07BellySlam = true,
 	BossG07Fed = true,
+	BossG08Spawn = true,
+	BossG08Window = true,
+	BossG08EarlyMiss = true,
+	BossG08PlayerRound = true,
+	BossG08BossRound = true,
+	BossG08BossWin = true,
 }
 
 -- Returns false when an incoming low-priority comedy callout
@@ -2865,9 +3074,10 @@ local LOW_PRIORITY_COMEDY_CALLOUTS: { [string]: boolean } = {
 -- / BossG04Spawn / BossG04Slip / BossG04OffBalance / BossG04Recovered
 -- / BossG06Spawn / BossG06SpeedUp / BossG06Overdrive / BossG06Finished
 -- / BossG05Spawn / BossG05BackPlate / BossG05Finisher / BossG05Completed
--- / BossG07Spawn / BossG07PlayerClaim / BossG07BellySlam / BossG07Fed)
+-- / BossG07Spawn / BossG07PlayerClaim / BossG07BellySlam / BossG07Fed
+-- / BossG08Spawn / BossG08Window / BossG08EarlyMiss / BossG08PlayerRound / BossG08BossRound / BossG08BossWin)
 -- would overwrite a higher-priority active callout (BossClimaxCombo, BossPartBreak, BossTimerExpired).
--- BossG02Shatter, BossG03Topple, BossG01Interrupt, BossG04Topple, BossG06WallCrash, BossG05Crush, and BossG07Tantrum remain allowed to preempt.
+-- BossG02Shatter, BossG03Topple, BossG01Interrupt, BossG04Topple, BossG06WallCrash, BossG05Crush, BossG07Tantrum, and BossG08PlayerWin remain allowed to preempt.
 function BossGymComedyRules.shouldPreemptCallout(activeName: string?, incomingName: string): boolean
 	if type(incomingName) ~= "string" or incomingName == "" then
 		return false
@@ -3032,6 +3242,29 @@ function BossGymComedyRules.resolveCheatDayVfxCounts(reducedVfx: boolean?): Chea
 		claimSparks = 8,
 		bellySlamDebris = 10,
 		tantrumSparks = 12,
+	}
+end
+
+export type FlexBattleVfxCounts = {
+	counterSparks: number,
+	shockwaveDebris: number,
+	collapseSparks: number,
+}
+
+-- Normal: { counterSparks = 10, shockwaveDebris = 10, collapseSparks = 12 }
+-- reducedVfx = true: { counterSparks = 5, shockwaveDebris = 5, collapseSparks = 6 }
+function BossGymComedyRules.resolveFlexBattleVfxCounts(reducedVfx: boolean?): FlexBattleVfxCounts
+	if reducedVfx == true then
+		return {
+			counterSparks = 5,
+			shockwaveDebris = 5,
+			collapseSparks = 6,
+		}
+	end
+	return {
+		counterSparks = 10,
+		shockwaveDebris = 10,
+		collapseSparks = 12,
 	}
 end
 
@@ -6582,6 +6815,689 @@ function BossGymComedyRules.cancelCheatDay(state: CheatDayState): CheatDayState
 	nextState.subPhase = "Cancelled_Aborted"
 	nextState.resolved = true
 	nextState.grantTantrumDownReward = false
+	nextState.downDurationSec = 0
+	return nextState
+end
+
+function BossGymComedyRules.getFlexBattlePodiumScale(monsterId: number?): number
+	if monsterId == PILOT_B13 then
+		return 1.22
+	end
+	if monsterId == PILOT_B15 then
+		return 1.00
+	end
+	return 1.00
+end
+
+function BossGymComedyRules.getFlexBattleDeckTopY(monsterId: number?): number
+	if monsterId == PILOT_B13 then
+		return 1.0004
+	end
+	if monsterId == PILOT_B15 then
+		return 0.8200
+	end
+	return 0.8200
+end
+
+function BossGymComedyRules.getFlexBattleTimingRadii(monsterId: number?): FlexBattleTimingRadii
+	if monsterId == PILOT_B13 then
+		return { outerRadius = 22, innerRadius = 12 }
+	end
+	if monsterId == PILOT_B15 then
+		return { outerRadius = 22, innerRadius = 11 }
+	end
+	return { outerRadius = 22, innerRadius = 11 }
+end
+
+function BossGymComedyRules.getFlexBattleCollapseBaselineLift(monsterId: number?): number
+	if monsterId == PILOT_B13 then
+		return 0.10
+	end
+	if monsterId == PILOT_B15 then
+		return 0.20
+	end
+	return 0.15
+end
+
+function BossGymComedyRules.getFlexBattleRoundDurations(roundIndex: number, config: ComedyConfig?): (number, number)
+	local active = resolveActiveConfig(config)
+	local idx = math.max(1, math.floor(finiteOr(roundIndex, 1)))
+	local telegraphSec = math.max(
+		FLEX_BATTLE_TELEGRAPH_FLOOR_SEC,
+		active.g08TelegraphBaseSec - (idx - 1) * FLEX_BATTLE_TELEGRAPH_STEP_SEC
+	)
+	local windowSec =
+		math.max(FLEX_BATTLE_WINDOW_FLOOR_SEC, active.g08WindowBaseSec - (idx - 1) * FLEX_BATTLE_WINDOW_STEP_SEC)
+	return telegraphSec, windowSec
+end
+
+local function copyFlexBattleLockout(lockout: { [number]: number }?): { [number]: number }
+	local copied: { [number]: number } = {}
+	if type(lockout) ~= "table" then
+		return copied
+	end
+	for userId, untilElapsed in lockout do
+		copied[userId] = untilElapsed
+	end
+	return copied
+end
+
+local function copyFlexBattle(state: FlexBattleState): FlexBattleState
+	return {
+		patternId = "G08",
+		instanceId = state.instanceId,
+		subPhase = state.subPhase,
+		startedAt = state.startedAt,
+		totalElapsed = state.totalElapsed,
+		subPhaseElapsed = state.subPhaseElapsed,
+		monsterId = state.monsterId,
+		podiumX = state.podiumX,
+		podiumZ = state.podiumZ,
+		facingYawRad = state.facingYawRad,
+		podiumScale = state.podiumScale,
+		deckTopY = state.deckTopY,
+		outerRingRadius = state.outerRingRadius,
+		innerRingRadius = state.innerRingRadius,
+		roundIndex = state.roundIndex,
+		roundTelegraphSec = state.roundTelegraphSec,
+		roundWindowSec = state.roundWindowSec,
+		playerWins = state.playerWins,
+		bossWins = state.bossWins,
+		lastRoundWinner = state.lastRoundWinner,
+		lastWinnerUserId = state.lastWinnerUserId,
+		earlyLockoutUntil = copyFlexBattleLockout(state.earlyLockoutUntil),
+		roundShockwaveFired = state.roundShockwaveFired == true,
+		shockwaveCount = state.shockwaveCount,
+		resolved = state.resolved == true,
+		grantCollapseDownReward = state.grantCollapseDownReward == true,
+		downDurationSec = state.downDurationSec,
+	}
+end
+
+local function flexBattleDoorwayClearance(doorway: ArenaDoorwaySample): number
+	local width = DEFAULT_DOORWAY_WIDTH
+	if isFinite(doorway.widthStuds) and (doorway.widthStuds :: number) > 0 then
+		width = doorway.widthStuds :: number
+	end
+	return width * 0.5 + BossGymComedyRules.FLEX_BATTLE_DOORWAY_PAD_STUDS
+end
+
+local function flexBattleMinClearance(
+	x: number,
+	z: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): number
+	local minClearance = math.huge
+	if type(doorways) == "table" then
+		for _, doorway in doorways do
+			if isFinite(doorway.x) and isFinite(doorway.z) then
+				local gap = dist(x, z, doorway.x, doorway.z) - flexBattleDoorwayClearance(doorway)
+				if gap < minClearance then
+					minClearance = gap
+				end
+			end
+		end
+	end
+	if type(forbiddenCircles) == "table" then
+		for _, circle in forbiddenCircles do
+			if isFinite(circle.x) and isFinite(circle.z) then
+				local radius = 0
+				if isFinite(circle.radius) then
+					radius = math.max(0, circle.radius)
+				end
+				local gap = dist(x, z, circle.x, circle.z)
+					- (radius + BossGymComedyRules.FLEX_BATTLE_FORBIDDEN_PAD_STUDS)
+				if gap < minClearance then
+					minClearance = gap
+				end
+			end
+		end
+	end
+	return minClearance
+end
+
+local function flexBattleCandidateValid(
+	x: number,
+	z: number,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): boolean
+	local distFromCenter = dist(x, z, arenaCenterX, arenaCenterZ)
+	if distFromCenter + BossGymComedyRules.FLEX_BATTLE_WALL_CLEARANCE_STUDS > arenaRadius then
+		return false
+	end
+	if type(doorways) == "table" then
+		for _, doorway in doorways do
+			if isFinite(doorway.x) and isFinite(doorway.z) then
+				if dist(x, z, doorway.x, doorway.z) < flexBattleDoorwayClearance(doorway) then
+					return false
+				end
+			end
+		end
+	end
+	if type(forbiddenCircles) == "table" then
+		for _, circle in forbiddenCircles do
+			if isFinite(circle.x) and isFinite(circle.z) then
+				local radius = 0
+				if isFinite(circle.radius) then
+					radius = math.max(0, circle.radius)
+				end
+				if dist(x, z, circle.x, circle.z) < radius + BossGymComedyRules.FLEX_BATTLE_FORBIDDEN_PAD_STUDS then
+					return false
+				end
+			end
+		end
+	end
+	return true
+end
+
+local function makeFlexBattlePlacement(
+	podiumX: number,
+	podiumZ: number,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	monsterId: number?
+): FlexBattlePlacement
+	local facingYawRad = 0
+	if math.abs(podiumX - arenaCenterX) > 1e-9 or math.abs(podiumZ - arenaCenterZ) > 1e-9 then
+		facingYawRad = math.atan2(arenaCenterX - podiumX, arenaCenterZ - podiumZ)
+	end
+	local radii = BossGymComedyRules.getFlexBattleTimingRadii(monsterId)
+	return {
+		podiumX = podiumX,
+		podiumZ = podiumZ,
+		facingYawRad = facingYawRad,
+		podiumScale = BossGymComedyRules.getFlexBattlePodiumScale(monsterId),
+		deckTopY = BossGymComedyRules.getFlexBattleDeckTopY(monsterId),
+		outerRingRadius = radii.outerRadius,
+		innerRingRadius = radii.innerRadius,
+	}
+end
+
+function BossGymComedyRules.resolveFlexBattlePlacement(
+	ctx: FlexBattlePlacementContext,
+	_config: ComedyConfig?
+): FlexBattlePlacement?
+	if type(ctx) ~= "table" then
+		return nil
+	end
+	if
+		not isFinite(ctx.arenaCenterX)
+		or not isFinite(ctx.arenaCenterZ)
+		or not isFinite(ctx.arenaRadius)
+		or not isFinite(ctx.bossX)
+		or not isFinite(ctx.bossZ)
+		or ctx.arenaRadius <= 0
+	then
+		return nil
+	end
+
+	local arenaRadius = ctx.arenaRadius
+	local doorways = ctx.doorways
+	local forbiddenCircles = ctx.forbiddenCircles
+	local baseAngle = finiteOr(ctx.baseAngleRad, 0)
+	local radialDist = math.min(FLEX_BATTLE_RADIAL_DIST_MAX, arenaRadius * FLEX_BATTLE_RADIAL_DIST_RATIO)
+
+	type Candidate = {
+		index: number,
+		x: number,
+		z: number,
+		minClearance: number,
+	}
+
+	local valid: { Candidate } = {}
+	if
+		flexBattleCandidateValid(
+			ctx.arenaCenterX,
+			ctx.arenaCenterZ,
+			ctx.arenaCenterX,
+			ctx.arenaCenterZ,
+			arenaRadius,
+			doorways,
+			forbiddenCircles
+		)
+	then
+		table.insert(valid, {
+			index = -1,
+			x = ctx.arenaCenterX,
+			z = ctx.arenaCenterZ,
+			minClearance = flexBattleMinClearance(ctx.arenaCenterX, ctx.arenaCenterZ, doorways, forbiddenCircles),
+		})
+	end
+	for i = 0, FLEX_BATTLE_ANGLE_SAMPLES - 1 do
+		local angle = baseAngle + i * (TWO_PI / FLEX_BATTLE_ANGLE_SAMPLES)
+		local x = ctx.arenaCenterX + math.cos(angle) * radialDist
+		local z = ctx.arenaCenterZ + math.sin(angle) * radialDist
+		if
+			flexBattleCandidateValid(x, z, ctx.arenaCenterX, ctx.arenaCenterZ, arenaRadius, doorways, forbiddenCircles)
+		then
+			table.insert(valid, {
+				index = i,
+				x = x,
+				z = z,
+				minClearance = flexBattleMinClearance(x, z, doorways, forbiddenCircles),
+			})
+		end
+	end
+
+	if #valid == 0 then
+		return nil
+	end
+
+	local chosen: Candidate? = nil
+	for _, candidate in valid do
+		local replace = chosen == nil
+		if chosen ~= nil then
+			if
+				candidate.minClearance > chosen.minClearance + 1e-12
+				or (math.abs(candidate.minClearance - chosen.minClearance) <= 1e-12 and candidate.index < chosen.index)
+			then
+				replace = true
+			end
+		end
+		if replace then
+			chosen = candidate
+		end
+	end
+
+	if chosen == nil then
+		return nil
+	end
+
+	return makeFlexBattlePlacement(chosen.x, chosen.z, ctx.arenaCenterX, ctx.arenaCenterZ, ctx.monsterId)
+end
+
+function BossGymComedyRules.evaluateFlexBattleShockwaveHit(
+	originX: number,
+	originZ: number,
+	radius: number,
+	targetX: number,
+	targetZ: number
+): boolean
+	if
+		not isFinite(originX)
+		or not isFinite(originZ)
+		or not isFinite(radius)
+		or not isFinite(targetX)
+		or not isFinite(targetZ)
+		or radius <= 0
+	then
+		return false
+	end
+	return distSq(targetX, targetZ, originX, originZ) <= radius * radius
+end
+
+function BossGymComedyRules.createFlexBattleState(
+	instanceId: number,
+	placement: FlexBattlePlacement,
+	monsterId: number,
+	startedAt: number,
+	config: ComedyConfig?
+): FlexBattleState
+	local active = resolveActiveConfig(config)
+	local safeMonsterId = if isFinite(monsterId) then monsterId else 0
+	local radii = BossGymComedyRules.getFlexBattleTimingRadii(safeMonsterId)
+	local podiumX = 0
+	local podiumZ = 0
+	local facingYawRad = 0
+	local podiumScale = BossGymComedyRules.getFlexBattlePodiumScale(safeMonsterId)
+	local deckTopY = BossGymComedyRules.getFlexBattleDeckTopY(safeMonsterId)
+	local outerRingRadius = radii.outerRadius
+	local innerRingRadius = radii.innerRadius
+	if type(placement) == "table" then
+		podiumX = finiteOr(placement.podiumX, 0)
+		podiumZ = finiteOr(placement.podiumZ, 0)
+		facingYawRad = finiteOr(placement.facingYawRad, 0)
+		podiumScale = finiteOr(placement.podiumScale, podiumScale)
+		deckTopY = finiteOr(placement.deckTopY, deckTopY)
+		outerRingRadius = finiteOr(placement.outerRingRadius, outerRingRadius)
+		innerRingRadius = finiteOr(placement.innerRingRadius, innerRingRadius)
+	end
+	local telegraphSec, windowSec = BossGymComedyRules.getFlexBattleRoundDurations(1, active)
+	return {
+		patternId = "G08",
+		instanceId = if isFinite(instanceId) then instanceId else 0,
+		subPhase = "PodiumDrop",
+		startedAt = finiteOr(startedAt, 0),
+		totalElapsed = 0,
+		subPhaseElapsed = 0,
+		monsterId = safeMonsterId,
+		podiumX = podiumX,
+		podiumZ = podiumZ,
+		facingYawRad = facingYawRad,
+		podiumScale = podiumScale,
+		deckTopY = deckTopY,
+		outerRingRadius = outerRingRadius,
+		innerRingRadius = innerRingRadius,
+		roundIndex = 1,
+		roundTelegraphSec = telegraphSec,
+		roundWindowSec = windowSec,
+		playerWins = 0,
+		bossWins = 0,
+		lastRoundWinner = "None",
+		lastWinnerUserId = nil,
+		earlyLockoutUntil = {},
+		roundShockwaveFired = false,
+		shockwaveCount = 0,
+		resolved = false,
+		grantCollapseDownReward = false,
+		downDurationSec = 0,
+	}
+end
+
+local function enterFlexBattleRound(
+	state: FlexBattleState,
+	roundIndex: number,
+	config: ComedyConfig,
+	events: { G08StepEvent }
+)
+	local telegraphSec, windowSec = BossGymComedyRules.getFlexBattleRoundDurations(roundIndex, config)
+	state.roundIndex = roundIndex
+	state.roundTelegraphSec = telegraphSec
+	state.roundWindowSec = windowSec
+	state.subPhase = "RoundTelegraph"
+	state.subPhaseElapsed = 0
+	table.insert(events, {
+		kind = "FlexBattleRoundStarted",
+		roundIndex = roundIndex,
+		playerWins = state.playerWins,
+		bossWins = state.bossWins,
+		telegraphSec = telegraphSec,
+		windowSec = windowSec,
+	})
+end
+
+local function fireFlexBattleShockwave(
+	state: FlexBattleState,
+	radius: number,
+	damageMult: number,
+	isChampion: boolean,
+	events: { G08StepEvent }
+)
+	state.roundShockwaveFired = true
+	state.shockwaveCount += 1
+	table.insert(events, {
+		kind = "FlexBattleShockwaveImpact",
+		roundIndex = state.roundIndex,
+		x = state.podiumX,
+		z = state.podiumZ,
+		radius = radius,
+		damageMult = damageMult,
+		isChampion = isChampion,
+	})
+end
+
+function BossGymComedyRules.stepFlexBattle(
+	state: FlexBattleState,
+	dt: number,
+	bossX: number,
+	bossZ: number,
+	config: ComedyConfig?
+): (FlexBattleState, { G08StepEvent })
+	local nextState = copyFlexBattle(state)
+	local events: { G08StepEvent } = {}
+	if nextState.resolved or BossGymComedyRules.isTerminal(nextState) then
+		return nextState, events
+	end
+	if not isFinite(dt) or dt <= 0 then
+		return nextState, events
+	end
+
+	local active = resolveActiveConfig(config)
+	nextState.totalElapsed += dt
+	nextState.subPhaseElapsed += dt
+
+	if nextState.subPhase == "PodiumDrop" then
+		if nextState.subPhaseElapsed + BEAT_EPS >= active.g08DropSec then
+			nextState.subPhase = "RunToPodium"
+			nextState.subPhaseElapsed = 0
+			table.insert(events, {
+				kind = "FlexBattleRunStarted",
+				x = nextState.podiumX,
+				z = nextState.podiumZ,
+			})
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "RunToPodium" then
+		local arrived = false
+		if isFinite(bossX) and isFinite(bossZ) then
+			arrived = dist(bossX, bossZ, nextState.podiumX, nextState.podiumZ)
+				<= BossGymComedyRules.FLEX_BATTLE_ARRIVAL_TOLERANCE_STUDS
+		end
+		if arrived or nextState.subPhaseElapsed + BEAT_EPS >= active.g08RunTimeoutSec then
+			enterFlexBattleRound(nextState, 1, active, events)
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "RoundTelegraph" then
+		if nextState.subPhaseElapsed + BEAT_EPS >= nextState.roundTelegraphSec then
+			nextState.subPhase = "FlexWindow"
+			nextState.subPhaseElapsed = 0
+			table.insert(events, {
+				kind = "FlexBattleWindowOpened",
+				roundIndex = nextState.roundIndex,
+				playerWins = nextState.playerWins,
+				bossWins = nextState.bossWins,
+				windowSec = nextState.roundWindowSec,
+			})
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "FlexWindow" then
+		if nextState.subPhaseElapsed + BEAT_EPS >= nextState.roundWindowSec then
+			nextState.bossWins += 1
+			nextState.lastRoundWinner = "Boss"
+			nextState.lastWinnerUserId = nil
+			nextState.roundShockwaveFired = false
+			nextState.subPhase = "RoundResult"
+			nextState.subPhaseElapsed = 0
+			table.insert(events, {
+				kind = "FlexBattleRoundWonByBoss",
+				roundIndex = nextState.roundIndex,
+				playerWins = nextState.playerWins,
+				bossWins = nextState.bossWins,
+				x = nextState.podiumX,
+				z = nextState.podiumZ,
+				radius = active.g08RoundShockwaveRadius,
+			})
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "RoundResult" then
+		if nextState.lastRoundWinner == "Player" then
+			if nextState.subPhaseElapsed + BEAT_EPS >= active.g08PlayerWinBeatSec then
+				if nextState.playerWins >= active.g08WinsRequired then
+					nextState.subPhase = "PrideCollapse"
+					nextState.subPhaseElapsed = 0
+					table.insert(events, {
+						kind = "FlexBattlePrideCollapseStarted",
+						playerWins = nextState.playerWins,
+						bossWins = nextState.bossWins,
+					})
+				else
+					enterFlexBattleRound(nextState, nextState.roundIndex + 1, active, events)
+				end
+			end
+			return nextState, events
+		end
+
+		if nextState.lastRoundWinner == "Boss" then
+			local duration = math.max(0.05, active.g08BossShockwaveSec)
+			local norm = nextState.subPhaseElapsed / duration
+			if
+				not nextState.roundShockwaveFired
+				and norm + BEAT_EPS >= BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_IMPACT_NORMALIZED
+			then
+				fireFlexBattleShockwave(
+					nextState,
+					active.g08RoundShockwaveRadius,
+					active.g08RoundShockwaveDamageMult,
+					false,
+					events
+				)
+			end
+			if nextState.subPhaseElapsed + BEAT_EPS >= active.g08BossShockwaveSec then
+				if nextState.bossWins >= active.g08WinsRequired then
+					nextState.roundShockwaveFired = false
+					nextState.subPhase = "ChampionPose"
+					nextState.subPhaseElapsed = 0
+					table.insert(events, {
+						kind = "FlexBattleChampionPoseStarted",
+						playerWins = nextState.playerWins,
+						bossWins = nextState.bossWins,
+						x = nextState.podiumX,
+						z = nextState.podiumZ,
+						radius = active.g08ChampionShockwaveRadius,
+					})
+				else
+					enterFlexBattleRound(nextState, nextState.roundIndex + 1, active, events)
+				end
+			end
+			return nextState, events
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "PrideCollapse" then
+		if nextState.subPhaseElapsed + BEAT_EPS >= active.g08CollapseSec then
+			nextState.subPhase = "Resolved_PlayerWin"
+			nextState.resolved = true
+			nextState.grantCollapseDownReward = true
+			nextState.downDurationSec = active.g08CollapseDownSec
+			table.insert(events, {
+				kind = "FlexBattleCollapseKnockdown",
+				playerWins = nextState.playerWins,
+				bossWins = nextState.bossWins,
+			})
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "ChampionPose" then
+		local duration = math.max(0.05, active.g08ChampionPoseSec)
+		local norm = nextState.subPhaseElapsed / duration
+		if
+			not nextState.roundShockwaveFired
+			and norm + BEAT_EPS >= BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_IMPACT_NORMALIZED
+		then
+			fireFlexBattleShockwave(
+				nextState,
+				active.g08ChampionShockwaveRadius,
+				active.g08ChampionShockwaveDamageMult,
+				true,
+				events
+			)
+		end
+		if nextState.subPhaseElapsed + BEAT_EPS >= active.g08ChampionPoseSec then
+			nextState.subPhase = "Exhausted"
+			nextState.subPhaseElapsed = 0
+			table.insert(events, {
+				kind = "FlexBattleExhausted",
+				playerWins = nextState.playerWins,
+				bossWins = nextState.bossWins,
+			})
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "Exhausted" then
+		if nextState.subPhaseElapsed + BEAT_EPS >= active.g08ExhaustedSec then
+			nextState.subPhase = "Resolved_BossWin"
+			nextState.resolved = true
+			nextState.grantCollapseDownReward = false
+			nextState.downDurationSec = 0
+			table.insert(events, {
+				kind = "FlexBattleCompleted",
+				playerWins = nextState.playerWins,
+				bossWins = nextState.bossWins,
+			})
+		end
+		return nextState, events
+	end
+
+	return nextState, events
+end
+
+function BossGymComedyRules.onFlexBattleBossHit(
+	state: FlexBattleState,
+	userId: number,
+	config: ComedyConfig?
+): (FlexBattleState, FlexBattleHitOutcome, { G08StepEvent })
+	local nextState = copyFlexBattle(state)
+	local events: { G08StepEvent } = {}
+	if not isFinite(userId) or nextState.resolved or BossGymComedyRules.isTerminal(nextState) then
+		return nextState, "Ignored", events
+	end
+
+	local active = resolveActiveConfig(config)
+	if nextState.subPhase == "RoundTelegraph" then
+		if nextState.subPhaseElapsed < active.g08EarlyGraceSec then
+			return nextState, "Ignored", events
+		end
+		nextState.earlyLockoutUntil[userId] = nextState.totalElapsed + active.g08EarlyLockoutSec
+		table.insert(events, {
+			kind = "FlexBattleEarlyMiss",
+			roundIndex = nextState.roundIndex,
+			userId = userId,
+		})
+		return nextState, "EarlyLockedOut", events
+	end
+
+	if nextState.subPhase == "FlexWindow" then
+		local lockoutUntil = nextState.earlyLockoutUntil[userId]
+		if lockoutUntil ~= nil and nextState.totalElapsed < lockoutUntil then
+			return nextState, "LockedOut", events
+		end
+		nextState.playerWins += 1
+		nextState.lastRoundWinner = "Player"
+		nextState.lastWinnerUserId = userId
+		nextState.subPhase = "RoundResult"
+		nextState.subPhaseElapsed = 0
+		nextState.roundShockwaveFired = false
+		table.insert(events, {
+			kind = "FlexBattleRoundWonByPlayer",
+			roundIndex = nextState.roundIndex,
+			playerWins = nextState.playerWins,
+			bossWins = nextState.bossWins,
+			userId = userId,
+			x = nextState.podiumX,
+			z = nextState.podiumZ,
+		})
+		return nextState, "PlayerRoundWon", events
+	end
+
+	return nextState, "Ignored", events
+end
+
+function BossGymComedyRules.onFlexBattleBossTailBroken(state: FlexBattleState): (FlexBattleState, boolean)
+	local nextState = copyFlexBattle(state)
+	if nextState.resolved then
+		return nextState, false
+	end
+	nextState.subPhase = "Cancelled_TailBroken"
+	nextState.resolved = true
+	nextState.grantCollapseDownReward = false
+	nextState.downDurationSec = 0
+	return nextState, true
+end
+
+function BossGymComedyRules.cancelFlexBattle(state: FlexBattleState): FlexBattleState
+	local nextState = copyFlexBattle(state)
+	if nextState.resolved then
+		return nextState
+	end
+	nextState.subPhase = "Cancelled_Aborted"
+	nextState.resolved = true
+	nextState.grantCollapseDownReward = false
 	nextState.downDurationSec = 0
 	return nextState
 end

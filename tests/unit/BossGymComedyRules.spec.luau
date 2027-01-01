@@ -100,15 +100,15 @@ return function(t: any)
 	local assert = t.assert
 
 	t.test(
-		"pilot candidate pool is G02 then G03 then G01 then G04 then G06 then G05 then G07 for B13/B15 only",
+		"pilot candidate pool is G02 then G03 then G01 then G04 then G06 then G05 then G07 then G08 for B13/B15 only",
 		function()
 			assert.deepEqual(
 				BossGymComedyRules.getCandidatePool(113),
-				{ "G02", "G03", "G01", "G04", "G06", "G05", "G07" }
+				{ "G02", "G03", "G01", "G04", "G06", "G05", "G07", "G08" }
 			)
 			assert.deepEqual(
 				BossGymComedyRules.getCandidatePool(115),
-				{ "G02", "G03", "G01", "G04", "G06", "G05", "G07" }
+				{ "G02", "G03", "G01", "G04", "G06", "G05", "G07", "G08" }
 			)
 			assert.deepEqual(BossGymComedyRules.getCandidatePool(112), {})
 			assert.deepEqual(BossGymComedyRules.getCandidatePool(100), {})
@@ -141,7 +141,7 @@ return function(t: any)
 	end)
 
 	t.test(
-		"single-use G02/G03/G01/G04/G06/G05/G07, non-Idle zero queueing, and non-pilot bosses never select",
+		"single-use G02/G03/G01/G04/G06/G05/G07/G08, non-Idle zero queueing, and non-pilot bosses never select",
 		function()
 			local scheduler = BossGymComedyRules.createSchedulerState(113)
 			assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx()), "G02")
@@ -472,6 +472,14 @@ return function(t: any)
 		assert.equal((comedy :: any).g07BellySlamSec, 1.25)
 		assert.equal((comedy :: any).g07TantrumSec, 1.60)
 		assert.equal((comedy :: any).g07ExhaustedSec, 1.80)
+		assert.equal((comedy :: any).g08WinsRequired, 2)
+		assert.equal((comedy :: any).g08TelegraphBaseSec, 1.15)
+		assert.equal((comedy :: any).g08WindowBaseSec, 0.65)
+		assert.equal((comedy :: any).g08EarlyLockoutSec, 0.4)
+		assert.equal((comedy :: any).g08RoundShockwaveRadius, 22)
+		assert.equal((comedy :: any).g08ChampionShockwaveRadius, 26)
+		assert.equal((comedy :: any).g08ChampionShockwaveDamageMult, 1.25)
+		assert.equal((comedy :: any).g08CollapseDownSec, 5.5)
 
 		local tables = loadTables()
 		tables.consts = {}
@@ -509,6 +517,14 @@ return function(t: any)
 		assert.equal((fallback :: any).g07PlayerAtkBonusPerStack, 0.25)
 		assert.equal((fallback :: any).g07PlayerBuffDurationSec, 10)
 		assert.equal((fallback :: any).g07TantrumDownSec, 5)
+		assert.equal((fallback :: any).g08WinsRequired, 2)
+		assert.equal((fallback :: any).g08TelegraphBaseSec, 1.15)
+		assert.equal((fallback :: any).g08WindowBaseSec, 0.65)
+		assert.equal((fallback :: any).g08EarlyLockoutSec, 0.4)
+		assert.equal((fallback :: any).g08RoundShockwaveRadius, 22)
+		assert.equal((fallback :: any).g08ChampionShockwaveRadius, 26)
+		assert.equal((fallback :: any).g08ChampionShockwaveDamageMult, 1.25)
+		assert.equal((fallback :: any).g08CollapseDownSec, 5.5)
 	end)
 
 	local function barbellCtx(overrides: { [string]: any }?): BossGymComedyRules.BarbellPlacementContext
@@ -560,34 +576,38 @@ return function(t: any)
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 / 0 })), "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = math.huge })), "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.14 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 / 7 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.28 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 2 / 7 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.42 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 3 / 7 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.50 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 4 / 7 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.64 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 5 / 7 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.78 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 6 / 7 })), "G07")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 })), "G07")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.12 })), "G02")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 / 8 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.18 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 2 / 8 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.31 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 3 / 8 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.43 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 4 / 8 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.56 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 5 / 8 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.68 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 6 / 8 })), "G07")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.81 })), "G07")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 7 / 8 })), "G08")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 })), "G08")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = -0.2 })), "G02")
 
 		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.16 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 / 6 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.33 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 2 / 6 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.49 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 3 / 6 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.66 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 4 / 6 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.83 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 5 / 6 })), "G07")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.99 })), "G07")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.14 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 / 7 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.28 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 2 / 7 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.42 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 3 / 7 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.57 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 4 / 7 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.71 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 5 / 7 })), "G07")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.85 })), "G07")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 6 / 7 })), "G08")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.99 })), "G08")
 
 		local afterThree = BossGymComedyRules.createSchedulerState(113)
 		afterThree = BossGymComedyRules.markComedyStarted(afterThree, "G02")
@@ -2853,6 +2873,458 @@ return function(t: any)
 		assert.equal((comedy :: any).g07PlayerAtkBonusPerStack, 0.25)
 		assert.equal((comedy :: any).g07PlayerBuffDurationSec, 10)
 		assert.equal((comedy :: any).g07TantrumDownSec, 5)
+	end)
+
+	local function flexBattleCtx(overrides: { [string]: any }?): BossGymComedyRules.FlexBattlePlacementContext
+		local ctx: any = {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			monsterId = 113,
+			doorways = {
+				{ x = 0, z = 75, widthStuds = 16 },
+				{ x = -75, z = 0, widthStuds = 16 },
+				{ x = 75, z = 0, widthStuds = 16 },
+			},
+			forbiddenCircles = {},
+			baseAngleRad = 0,
+		}
+		if overrides ~= nil then
+			for key, value in overrides do
+				ctx[key] = value
+			end
+		end
+		return ctx
+	end
+
+	local function mustFlexBattle(
+		ctx: BossGymComedyRules.FlexBattlePlacementContext
+	): BossGymComedyRules.FlexBattlePlacement
+		local placement = BossGymComedyRules.resolveFlexBattlePlacement(ctx)
+		if placement == nil then
+			error("expected flex-battle placement", 2)
+		end
+		return placement
+	end
+
+	local function startFlexBattle(
+		monsterId: number?,
+		config: BossGymComedyRules.ComedyConfig?
+	): BossGymComedyRules.FlexBattleState
+		local id = monsterId or 113
+		local placement = mustFlexBattle(flexBattleCtx({ monsterId = id }))
+		return BossGymComedyRules.createFlexBattleState(21, placement, id, 12, config)
+	end
+
+	local function enterFlexBattleTelegraph(
+		state: BossGymComedyRules.FlexBattleState
+	): BossGymComedyRules.FlexBattleState
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.85, state.podiumX, state.podiumZ))
+		return select(1, BossGymComedyRules.stepFlexBattle(state, 0.05, state.podiumX, state.podiumZ))
+	end
+
+	local function enterFlexBattleWindow(state: BossGymComedyRules.FlexBattleState): BossGymComedyRules.FlexBattleState
+		state = enterFlexBattleTelegraph(state)
+		return select(
+			1,
+			BossGymComedyRules.stepFlexBattle(state, state.roundTelegraphSec, state.podiumX, state.podiumZ)
+		)
+	end
+
+	local function countG08Events(events: { BossGymComedyRules.G08StepEvent }, kind: string): number
+		local count = 0
+		for _, event in events do
+			if event.kind == kind then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	t.test("G08 TASK-305 constants and B13/B15 helpers", function()
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_PODIUM_PREFAB_NAME, "G08FlexPodium")
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_POSE_CLIP_NAME, "Boss_Gym_Intro_Flex")
+		assert.near(BossGymComedyRules.FLEX_BATTLE_POSE_CLIP_LENGTH_SEC, 1.967)
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_POSE_SPEED_MULT, 1.0)
+		assert.truthy(BossGymComedyRules.FLEX_BATTLE_POSE_LOOPED)
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_FLINCH_CLIP_NAME, "Boss_Common_HitFlinch")
+		assert.near(BossGymComedyRules.FLEX_BATTLE_FLINCH_CLIP_LENGTH_SEC, 0.320)
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_FLINCH_SPEED_MULT, 0.58181818)
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_COLLAPSE_CLIP_NAME, "Boss_Gym_Defeat_FallBack")
+		assert.near(BossGymComedyRules.FLEX_BATTLE_COLLAPSE_CLIP_LENGTH_SEC, 1.967)
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_COLLAPSE_GROGGY_CROSSFADE_SEC, 0.35)
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_CLIP_NAME, "Boss_Common_StompWave")
+		assert.near(BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_CLIP_LENGTH_SEC, 1.867)
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_SPEED_MULT, 1.77777778)
+		assert.equal(BossGymComedyRules.FLEX_BATTLE_SHOCKWAVE_IMPACT_NORMALIZED, 0.39285715)
+		assert.equal(BossGymComedyRules.getFlexBattlePodiumScale(113), 1.22)
+		assert.equal(BossGymComedyRules.getFlexBattlePodiumScale(115), 1.00)
+		assert.equal(BossGymComedyRules.getFlexBattlePodiumScale(nil), 1.00)
+		assert.equal(BossGymComedyRules.getFlexBattleDeckTopY(113), 1.0004)
+		assert.equal(BossGymComedyRules.getFlexBattleDeckTopY(115), 0.82)
+		assert.equal(BossGymComedyRules.getFlexBattleDeckTopY(nil), 0.82)
+		assert.deepEqual(BossGymComedyRules.getFlexBattleTimingRadii(113), { outerRadius = 22, innerRadius = 12 })
+		assert.deepEqual(BossGymComedyRules.getFlexBattleTimingRadii(115), { outerRadius = 22, innerRadius = 11 })
+		assert.deepEqual(BossGymComedyRules.getFlexBattleTimingRadii(nil), { outerRadius = 22, innerRadius = 11 })
+		assert.equal(BossGymComedyRules.getFlexBattleCollapseBaselineLift(113), 0.10)
+		assert.equal(BossGymComedyRules.getFlexBattleCollapseBaselineLift(115), 0.20)
+		assert.equal(BossGymComedyRules.getFlexBattleCollapseBaselineLift(nil), 0.15)
+		local t1, w1 = BossGymComedyRules.getFlexBattleRoundDurations(1)
+		local t2, w2 = BossGymComedyRules.getFlexBattleRoundDurations(2)
+		local t3, w3 = BossGymComedyRules.getFlexBattleRoundDurations(3)
+		assert.near(t1, 1.15)
+		assert.near(w1, 0.65)
+		assert.near(t2, 1.00)
+		assert.near(w2, 0.58)
+		assert.near(t3, 0.85)
+		assert.near(w3, 0.51)
+	end)
+
+	t.test("flex-battle placement prefers center and honors doorways, B13 braziers, and all-blocked nil", function()
+		local open = mustFlexBattle(flexBattleCtx({ doorways = {}, forbiddenCircles = {} }))
+		assert.equal(open.podiumX, 0)
+		assert.equal(open.podiumZ, 0)
+		assert.equal(open.facingYawRad, 0)
+		assert.equal(open.podiumScale, 1.22)
+		assert.equal(open.deckTopY, 1.0004)
+		assert.equal(open.outerRingRadius, 22)
+		assert.equal(open.innerRingRadius, 12)
+
+		local withDoors = mustFlexBattle(flexBattleCtx())
+		assert.truthy(dist(withDoors.podiumX, withDoors.podiumZ, 0, 0) + 14 <= 75)
+		assert.truthy(dist(withDoors.podiumX, withDoors.podiumZ, 0, 75) >= 20)
+		assert.truthy(dist(withDoors.podiumX, withDoors.podiumZ, -75, 0) >= 20)
+		assert.truthy(dist(withDoors.podiumX, withDoors.podiumZ, 75, 0) >= 20)
+
+		local b15 = mustFlexBattle(flexBattleCtx({ monsterId = 115 }))
+		assert.equal(b15.podiumScale, 1.00)
+		assert.equal(b15.deckTopY, 0.82)
+		assert.equal(b15.innerRingRadius, 11)
+
+		assert.equal(BossGymComedyRules.resolveFlexBattlePlacement(flexBattleCtx({ arenaRadius = 0 })), nil)
+		assert.equal(BossGymComedyRules.resolveFlexBattlePlacement(flexBattleCtx({ arenaRadius = 0 / 0 })), nil)
+		assert.equal(BossGymComedyRules.resolveFlexBattlePlacement(flexBattleCtx({ bossX = 0 / 0 })), nil)
+		assert.equal(BossGymComedyRules.resolveFlexBattlePlacement(flexBattleCtx({ arenaRadius = -4 })), nil)
+
+		local blockedCenter = mustFlexBattle(flexBattleCtx({
+			forbiddenCircles = {
+				{ x = 0, z = 0, radius = 4 },
+			},
+		}))
+		assert.truthy(dist(blockedCenter.podiumX, blockedCenter.podiumZ, 0, 0) > 1)
+		assert.truthy(dist(blockedCenter.podiumX, blockedCenter.podiumZ, 0, 0) + 14 <= 75)
+
+		local braziers = {
+			{ x = 37.5, z = 0, radius = 12 },
+			{ x = -18.75, z = 32.475, radius = 12 },
+			{ x = -18.75, z = -32.475, radius = 12 },
+		}
+		local aroundBraziers = mustFlexBattle(flexBattleCtx({ forbiddenCircles = braziers }))
+		for _, brazier in braziers do
+			assert.truthy(dist(aroundBraziers.podiumX, aroundBraziers.podiumZ, brazier.x, brazier.z) >= 24)
+		end
+
+		local blockedDoor = BossGymComedyRules.resolveFlexBattlePlacement(flexBattleCtx({
+			doorways = {
+				{ x = 0, z = 0, widthStuds = 400 },
+			},
+		}))
+		assert.equal(blockedDoor, nil)
+
+		assert.equal(
+			BossGymComedyRules.resolveFlexBattlePlacement(flexBattleCtx({
+				forbiddenCircles = {
+					{ x = 0, z = 0, radius = 80 },
+				},
+			})),
+			nil
+		)
+	end)
+
+	t.test("G08 PodiumDrop to RunToPodium arrival and timeout fallback", function()
+		local state = startFlexBattle(113)
+		assert.equal(state.subPhase, "PodiumDrop")
+		local events: { BossGymComedyRules.G08StepEvent }
+		state, events = BossGymComedyRules.stepFlexBattle(state, 0.84, 40, 0)
+		assert.equal(state.subPhase, "PodiumDrop")
+		assert.equal(#events, 0)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 0.02, 40, 0)
+		assert.equal(state.subPhase, "RunToPodium")
+		assert.equal(countG08Events(events, "FlexBattleRunStarted"), 1)
+
+		local arrived = select(1, BossGymComedyRules.stepFlexBattle(state, 0.05, state.podiumX, state.podiumZ))
+		assert.equal(arrived.subPhase, "RoundTelegraph")
+		assert.equal(arrived.roundIndex, 1)
+		assert.near(arrived.roundTelegraphSec, 1.15)
+		assert.near(arrived.roundWindowSec, 0.65)
+
+		local timedOut = select(1, BossGymComedyRules.stepFlexBattle(state, 4.0, 40, 0))
+		assert.equal(timedOut.subPhase, "RoundTelegraph")
+		assert.equal(timedOut.roundIndex, 1)
+	end)
+
+	t.test("G08 round telegraph and window shorten across rounds 1..3", function()
+		local state = enterFlexBattleTelegraph(startFlexBattle(113))
+		assert.equal(state.subPhase, "RoundTelegraph")
+		assert.near(state.roundTelegraphSec, 1.15)
+		assert.near(state.roundWindowSec, 0.65)
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.15, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "FlexWindow")
+		state = select(1, BossGymComedyRules.onFlexBattleBossHit(state, 11))
+		assert.equal(state.subPhase, "RoundResult")
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.55, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "RoundTelegraph")
+		assert.equal(state.roundIndex, 2)
+		assert.near(state.roundTelegraphSec, 1.00)
+		assert.near(state.roundWindowSec, 0.58)
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.00, state.podiumX, state.podiumZ))
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.58, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "RoundResult")
+		assert.equal(state.lastRoundWinner, "Boss")
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.05, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "RoundTelegraph")
+		assert.equal(state.roundIndex, 3)
+		assert.near(state.roundTelegraphSec, 0.85)
+		assert.near(state.roundWindowSec, 0.51)
+	end)
+
+	t.test("G08 FlexWindow counter walks RoundResult, PrideCollapse, and 5.5s Resolved_PlayerWin", function()
+		local state = enterFlexBattleWindow(startFlexBattle(113))
+		assert.equal(state.subPhase, "FlexWindow")
+		local outcome: BossGymComedyRules.FlexBattleHitOutcome
+		local events: { BossGymComedyRules.G08StepEvent }
+		state, outcome, events = BossGymComedyRules.onFlexBattleBossHit(state, 11)
+		assert.equal(outcome, "PlayerRoundWon")
+		assert.equal(countG08Events(events, "FlexBattleRoundWonByPlayer"), 1)
+		assert.equal(state.playerWins, 1)
+		assert.equal(state.lastWinnerUserId, 11)
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.55, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "RoundTelegraph")
+		assert.equal(state.roundIndex, 2)
+		state =
+			select(1, BossGymComedyRules.stepFlexBattle(state, state.roundTelegraphSec, state.podiumX, state.podiumZ))
+		state = select(1, BossGymComedyRules.onFlexBattleBossHit(state, 11))
+		assert.equal(state.playerWins, 2)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 0.55, state.podiumX, state.podiumZ)
+		assert.equal(state.subPhase, "PrideCollapse")
+		assert.equal(countG08Events(events, "FlexBattlePrideCollapseStarted"), 1)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 1.90, state.podiumX, state.podiumZ)
+		assert.equal(state.subPhase, "Resolved_PlayerWin")
+		assert.equal(countG08Events(events, "FlexBattleCollapseKnockdown"), 1)
+		assert.truthy(state.grantCollapseDownReward)
+		assert.equal(state.downDurationSec, 5.5)
+		assert.truthy(BossGymComedyRules.isTerminal(state))
+	end)
+
+	t.test("G08 2-1 player victory still grants PrideCollapse after a boss round win", function()
+		local state = enterFlexBattleWindow(startFlexBattle(115))
+		state = select(1, BossGymComedyRules.onFlexBattleBossHit(state, 21))
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.55, state.podiumX, state.podiumZ))
+		state =
+			select(1, BossGymComedyRules.stepFlexBattle(state, state.roundTelegraphSec, state.podiumX, state.podiumZ))
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, state.roundWindowSec, state.podiumX, state.podiumZ))
+		assert.equal(state.bossWins, 1)
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.05, state.podiumX, state.podiumZ))
+		assert.equal(state.roundIndex, 3)
+		state =
+			select(1, BossGymComedyRules.stepFlexBattle(state, state.roundTelegraphSec, state.podiumX, state.podiumZ))
+		state = select(1, BossGymComedyRules.onFlexBattleBossHit(state, 21))
+		assert.equal(state.playerWins, 2)
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.55, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "PrideCollapse")
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.90, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "Resolved_PlayerWin")
+		assert.equal(state.downDurationSec, 5.5)
+	end)
+
+	t.test("G08 early grace ignores trailing swings; per-userId lockout blocks the spammer only", function()
+		local state = enterFlexBattleTelegraph(startFlexBattle(113))
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.19, state.podiumX, state.podiumZ))
+		local outcome: BossGymComedyRules.FlexBattleHitOutcome
+		local events: { BossGymComedyRules.G08StepEvent }
+		state, outcome, events = BossGymComedyRules.onFlexBattleBossHit(state, 11)
+		assert.equal(outcome, "Ignored")
+		assert.equal(#events, 0)
+		assert.equal(state.earlyLockoutUntil[11], nil)
+
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.90, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "RoundTelegraph")
+		state, outcome, events = BossGymComedyRules.onFlexBattleBossHit(state, 11)
+		assert.equal(outcome, "EarlyLockedOut")
+		assert.equal(countG08Events(events, "FlexBattleEarlyMiss"), 1)
+		assert.truthy(state.earlyLockoutUntil[11] ~= nil)
+
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.06, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "FlexWindow")
+		state, outcome, events = BossGymComedyRules.onFlexBattleBossHit(state, 11)
+		assert.equal(outcome, "LockedOut")
+		assert.equal(#events, 0)
+		assert.equal(state.subPhase, "FlexWindow")
+
+		state, outcome, events = BossGymComedyRules.onFlexBattleBossHit(state, 22)
+		assert.equal(outcome, "PlayerRoundWon")
+		assert.equal(state.lastWinnerUserId, 22)
+		assert.equal(state.playerWins, 1)
+	end)
+
+	t.test("G08 boss 2-0 win fires one round shockwave then champion shockwave into Resolved_BossWin", function()
+		local state = enterFlexBattleWindow(startFlexBattle(113))
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, state.roundWindowSec, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "RoundResult")
+		assert.equal(state.bossWins, 1)
+		local events: { BossGymComedyRules.G08StepEvent }
+		state, events = BossGymComedyRules.stepFlexBattle(state, 0.40, state.podiumX, state.podiumZ)
+		assert.equal(countG08Events(events, "FlexBattleShockwaveImpact"), 0)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 0.02, state.podiumX, state.podiumZ)
+		assert.equal(countG08Events(events, "FlexBattleShockwaveImpact"), 1)
+		assert.equal(events[1].radius, 22)
+		assert.equal(events[1].damageMult, 1.00)
+		assert.falsy(events[1].isChampion)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 0.20, state.podiumX, state.podiumZ)
+		assert.equal(countG08Events(events, "FlexBattleShockwaveImpact"), 0)
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.43, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "RoundTelegraph")
+		assert.equal(state.roundIndex, 2)
+		assert.equal(state.shockwaveCount, 1)
+
+		state =
+			select(1, BossGymComedyRules.stepFlexBattle(state, state.roundTelegraphSec, state.podiumX, state.podiumZ))
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, state.roundWindowSec, state.podiumX, state.podiumZ))
+		assert.equal(state.bossWins, 2)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 1.05, state.podiumX, state.podiumZ)
+		assert.equal(countG08Events(events, "FlexBattleShockwaveImpact"), 1)
+		assert.equal(state.subPhase, "ChampionPose")
+		assert.equal(state.shockwaveCount, 2)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 0.42, state.podiumX, state.podiumZ)
+		assert.equal(countG08Events(events, "FlexBattleShockwaveImpact"), 1)
+		assert.equal(events[1].radius, 26)
+		assert.equal(events[1].damageMult, 1.25)
+		assert.truthy(events[1].isChampion)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 0.20, state.podiumX, state.podiumZ)
+		assert.equal(countG08Events(events, "FlexBattleShockwaveImpact"), 0)
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.43, state.podiumX, state.podiumZ))
+		assert.equal(state.subPhase, "Exhausted")
+		assert.equal(state.shockwaveCount, 3)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 1.80, state.podiumX, state.podiumZ)
+		assert.equal(state.subPhase, "Resolved_BossWin")
+		assert.equal(countG08Events(events, "FlexBattleCompleted"), 1)
+		assert.falsy(state.grantCollapseDownReward)
+		assert.equal(state.downDurationSec, 0)
+	end)
+
+	t.test("evaluateFlexBattleShockwaveHit rejects NaN/Inf and uses radius", function()
+		assert.truthy(BossGymComedyRules.evaluateFlexBattleShockwaveHit(0, 0, 22, 10, 0))
+		assert.truthy(BossGymComedyRules.evaluateFlexBattleShockwaveHit(0, 0, 22, 22, 0))
+		assert.falsy(BossGymComedyRules.evaluateFlexBattleShockwaveHit(0, 0, 22, 22.01, 0))
+		assert.falsy(BossGymComedyRules.evaluateFlexBattleShockwaveHit(0, 0, 0, 0, 0))
+		assert.falsy(BossGymComedyRules.evaluateFlexBattleShockwaveHit(0 / 0, 0, 22, 0, 0))
+		assert.falsy(BossGymComedyRules.evaluateFlexBattleShockwaveHit(0, 0, math.huge, 0, 0))
+		assert.falsy(BossGymComedyRules.evaluateFlexBattleShockwaveHit(0, 0, 22, 0 / 0, 0))
+	end)
+
+	t.test("Tail-break and abort cancel every G08 subPhase and never grant the collapse reward", function()
+		local phases: { BossGymComedyRules.FlexBattleState } = {}
+		local drop = startFlexBattle(113)
+		table.insert(phases, drop)
+		local running = select(1, BossGymComedyRules.stepFlexBattle(drop, 0.85, 40, 0))
+		assert.equal(running.subPhase, "RunToPodium")
+		table.insert(phases, running)
+		local telegraph = enterFlexBattleTelegraph(startFlexBattle(113))
+		table.insert(phases, telegraph)
+		local window = enterFlexBattleWindow(startFlexBattle(113))
+		table.insert(phases, window)
+		local playerResult = select(1, BossGymComedyRules.onFlexBattleBossHit(window, 11))
+		table.insert(phases, playerResult)
+		local collapse = playerResult
+		collapse = select(1, BossGymComedyRules.stepFlexBattle(collapse, 0.55, collapse.podiumX, collapse.podiumZ))
+		collapse = select(
+			1,
+			BossGymComedyRules.stepFlexBattle(collapse, collapse.roundTelegraphSec, collapse.podiumX, collapse.podiumZ)
+		)
+		collapse = select(1, BossGymComedyRules.onFlexBattleBossHit(collapse, 11))
+		collapse = select(1, BossGymComedyRules.stepFlexBattle(collapse, 0.55, collapse.podiumX, collapse.podiumZ))
+		assert.equal(collapse.subPhase, "PrideCollapse")
+		table.insert(phases, collapse)
+
+		local bossWindow = enterFlexBattleWindow(startFlexBattle(115))
+		local bossResult = select(
+			1,
+			BossGymComedyRules.stepFlexBattle(
+				bossWindow,
+				bossWindow.roundWindowSec,
+				bossWindow.podiumX,
+				bossWindow.podiumZ
+			)
+		)
+		table.insert(phases, bossResult)
+		local champion = bossResult
+		champion = select(1, BossGymComedyRules.stepFlexBattle(champion, 1.05, champion.podiumX, champion.podiumZ))
+		champion = select(
+			1,
+			BossGymComedyRules.stepFlexBattle(champion, champion.roundTelegraphSec, champion.podiumX, champion.podiumZ)
+		)
+		champion = select(
+			1,
+			BossGymComedyRules.stepFlexBattle(champion, champion.roundWindowSec, champion.podiumX, champion.podiumZ)
+		)
+		champion = select(1, BossGymComedyRules.stepFlexBattle(champion, 1.05, champion.podiumX, champion.podiumZ))
+		assert.equal(champion.subPhase, "ChampionPose")
+		table.insert(phases, champion)
+		local exhausted =
+			select(1, BossGymComedyRules.stepFlexBattle(champion, 1.05, champion.podiumX, champion.podiumZ))
+		assert.equal(exhausted.subPhase, "Exhausted")
+		table.insert(phases, exhausted)
+
+		for _, phaseState in phases do
+			local cancelled: boolean
+			local nextState: BossGymComedyRules.FlexBattleState
+			nextState, cancelled = BossGymComedyRules.onFlexBattleBossTailBroken(phaseState)
+			assert.truthy(cancelled)
+			assert.equal(nextState.subPhase, "Cancelled_TailBroken")
+			assert.falsy(nextState.grantCollapseDownReward)
+			assert.equal(nextState.downDurationSec, 0)
+			assert.truthy(BossGymComedyRules.isTerminal(nextState))
+		end
+
+		local aborted = BossGymComedyRules.cancelFlexBattle(enterFlexBattleWindow(startFlexBattle(113)))
+		assert.equal(aborted.subPhase, "Cancelled_Aborted")
+		assert.falsy(aborted.grantCollapseDownReward)
+		assert.truthy(BossGymComedyRules.isTerminal(aborted))
+	end)
+
+	t.test("G08 sanitizes NaN/Inf/negative dt and loads BossG08 consts", function()
+		local state = startFlexBattle(113)
+		local events: { BossGymComedyRules.G08StepEvent }
+		state, events = BossGymComedyRules.stepFlexBattle(state, 0 / 0, 0, 0)
+		assert.equal(state.subPhase, "PodiumDrop")
+		assert.equal(#events, 0)
+		state, events = BossGymComedyRules.stepFlexBattle(state, -1, 0, 0)
+		assert.equal(state.subPhaseElapsed, 0)
+		state, events = BossGymComedyRules.stepFlexBattle(state, math.huge, 0, 0)
+		assert.equal(state.subPhase, "PodiumDrop")
+
+		local ignored: BossGymComedyRules.FlexBattleHitOutcome
+		state, ignored = BossGymComedyRules.onFlexBattleBossHit(state, 0 / 0)
+		assert.equal(ignored, "Ignored")
+
+		local defaults = BossGymComedyRules.resolveConfig({ g08WinsRequired = 0 / 0, g08CollapseDownSec = 4.5 })
+		assert.equal(defaults.g08WinsRequired, 2)
+		assert.equal(defaults.g08CollapseDownSec, 4.5)
+		assert.equal(BossGymComedyRules.resolveConfig({ g08TelegraphBaseSec = math.huge }).g08TelegraphBaseSec, 1.15)
+
+		local loaded = DungeonTableLoader.build(loadTables())
+		local comedy = loaded.bossComedyConfig
+		assert.truthy(comedy ~= nil)
+		assert.equal((comedy :: any).g08WinsRequired, 2)
+		assert.equal((comedy :: any).g08TelegraphBaseSec, 1.15)
+		assert.equal((comedy :: any).g08WindowBaseSec, 0.65)
+		assert.equal((comedy :: any).g08EarlyLockoutSec, 0.4)
+		assert.equal((comedy :: any).g08RoundShockwaveRadius, 22)
+		assert.equal((comedy :: any).g08ChampionShockwaveRadius, 26)
+		assert.equal((comedy :: any).g08ChampionShockwaveDamageMult, 1.25)
+		assert.equal((comedy :: any).g08CollapseDownSec, 5.5)
 	end)
 
 	t.test("rules module stays pure Luau with strict mode and zero engine globals", function()

@@ -202,6 +202,16 @@ export type BossHitOutcome = {
 	comedyPushUpCrushed: boolean?,
 	comedyPushUpInstanceId: number?,
 	comedyPushUpBackPlates: number?,
+	comedyFlexBattleHit: {
+		outcome: BossGymComedyRules.FlexBattleHitOutcome,
+		instanceId: number,
+		roundIndex: number,
+		playerWins: number,
+		bossWins: number,
+		userId: number,
+		podiumX: number,
+		podiumZ: number,
+	}?,
 }
 
 export type FloorStepEvent = {
@@ -286,7 +296,20 @@ export type FloorStepEvent = {
 		| "ComedyCheatDayTantrumStarted"
 		| "ComedyCheatDayTantrumKnockdown"
 		| "ComedyCheatDayExhausted"
-		| "ComedyCheatDayEnded",
+		| "ComedyCheatDayEnded"
+		| "ComedyFlexBattleSpawned"
+		| "ComedyFlexBattleRunStarted"
+		| "ComedyFlexBattleRoundStarted"
+		| "ComedyFlexBattleWindowOpened"
+		| "ComedyFlexBattleEarlyMiss"
+		| "ComedyFlexBattleRoundWonByPlayer"
+		| "ComedyFlexBattleRoundWonByBoss"
+		| "ComedyFlexBattleShockwaveImpact"
+		| "ComedyFlexBattlePrideCollapseStarted"
+		| "ComedyFlexBattleCollapseKnockdown"
+		| "ComedyFlexBattleChampionPoseStarted"
+		| "ComedyFlexBattleExhausted"
+		| "ComedyFlexBattleEnded",
 	castId: number?,
 	stageId: number?,
 	resetSeq: number?,
@@ -391,6 +414,20 @@ export type FloorStepEvent = {
 	bellySlamRadius: number?,
 	bellySlamDamage: number?,
 	targetSlotIndex: number?,
+	podiumX: number?,
+	podiumZ: number?,
+	facingYawRad: number?,
+	podiumScale: number?,
+	deckTopY: number?,
+	outerRingRadius: number?,
+	innerRingRadius: number?,
+	roundIndex: number?,
+	playerWins: number?,
+	bossWins: number?,
+	telegraphSec: number?,
+	windowSec: number?,
+	shockwaveRadius: number?,
+	isChampion: boolean?,
 }
 
 -- Attaches pattern impact/feel metadata (nil fields for legacy synthetic patterns stay nil).
@@ -1643,6 +1680,17 @@ function DungeonRuntimeDomain.applyBossHit(
 	local comedyPushUpCrushed = false
 	local comedyPushUpInstanceId: number? = nil
 	local comedyPushUpBackPlates: number? = nil
+	local comedyFlexBattleHit: {
+		outcome: BossGymComedyRules.FlexBattleHitOutcome,
+		instanceId: number,
+		roundIndex: number,
+		playerWins: number,
+		bossWins: number,
+		userId: number,
+		podiumX: number,
+		podiumZ: number,
+	}? =
+		nil
 	if hitResult.brokenPartId ~= nil then
 		breakRecipientUserIds = sortedUserIds(session.encounterParticipants)
 	end
@@ -1945,6 +1993,54 @@ function DungeonRuntimeDomain.applyBossHit(
 				comedyCancelledPattern = "G07"
 				comedyCancelledInstanceId = activeCd.instanceId
 			end
+		elseif activeComedy.patternId == "G08" then
+			local activeFlex = activeComedy :: BossGymComedyRules.FlexBattleState
+			if hitResult.bossKilled then
+				BossGymComedyRules.cancelFlexBattle(activeFlex)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "BossDead"
+				comedyCancelledPattern = "G08"
+				comedyCancelledInstanceId = activeFlex.instanceId
+			elseif hitResult.brokenPartId == "Tail" then
+				local _, cancelledNow = BossGymComedyRules.onFlexBattleBossTailBroken(activeFlex)
+				if cancelledNow then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					comedyCancelledReason = "TailBroken"
+					comedyCancelledPattern = "G08"
+					comedyCancelledInstanceId = activeFlex.instanceId
+				end
+			elseif
+				hitResult.state.phase == "KnockedDown"
+				or hitResult.triggeredStun
+				or hitResult.triggeredPartBreakStagger
+			then
+				BossGymComedyRules.cancelFlexBattle(activeFlex)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "Interrupted"
+				comedyCancelledPattern = "G08"
+				comedyCancelledInstanceId = activeFlex.instanceId
+			elseif hitResult.grantHitRewards and hitResult.appliedHpDamage > 0 then
+				local nextFlex, flexOutcome = BossGymComedyRules.onFlexBattleBossHit(activeFlex, cmd.userId, comedyCfg)
+				nextFloor.activeComedy = nextFlex
+				if flexOutcome == "EarlyLockedOut" or flexOutcome == "PlayerRoundWon" then
+					comedyFlexBattleHit = {
+						outcome = flexOutcome,
+						instanceId = nextFlex.instanceId,
+						roundIndex = nextFlex.roundIndex,
+						playerWins = nextFlex.playerWins,
+						bossWins = nextFlex.bossWins,
+						userId = cmd.userId,
+						podiumX = nextFlex.podiumX,
+						podiumZ = nextFlex.podiumZ,
+					}
+				end
+			end
 		end
 	end
 	if hitResult.bossKilled then
@@ -2011,6 +2107,7 @@ function DungeonRuntimeDomain.applyBossHit(
 		comedyPushUpCrushed = comedyPushUpCrushed,
 		comedyPushUpInstanceId = comedyPushUpInstanceId,
 		comedyPushUpBackPlates = comedyPushUpBackPlates,
+		comedyFlexBattleHit = comedyFlexBattleHit,
 	}
 end
 
@@ -3046,6 +3143,41 @@ function DungeonRuntimeDomain.stepFloor(
 					})
 					return
 				end
+			elseif comedyId == "G08" then
+				local placement = BossGymComedyRules.resolveFlexBattlePlacement({
+					arenaCenterX = comedyContext.arenaCenterX,
+					arenaCenterZ = comedyContext.arenaCenterZ,
+					arenaRadius = comedyContext.arenaRadius,
+					bossX = comedyContext.bossX,
+					bossZ = comedyContext.bossZ,
+					monsterId = bossMonsterId,
+					doorways = comedyContext.doorways,
+					forbiddenCircles = comedyContext.forbiddenCircles,
+					baseAngleRad = comedyContext.baseAngleRad,
+				}, comedyCfg)
+				if placement ~= nil then
+					local instanceId = (nextFloor.comedySeq or 0) + 1
+					nextFloor.comedySeq = instanceId
+					local flexState =
+						BossGymComedyRules.createFlexBattleState(instanceId, placement, bossMonsterId, now, comedyCfg)
+					nextFloor.comedyScheduler = BossGymComedyRules.markComedyStarted(scheduler, "G08")
+					nextFloor.activeComedy = flexState
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleSpawned",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = instanceId,
+						podiumX = flexState.podiumX,
+						podiumZ = flexState.podiumZ,
+						facingYawRad = flexState.facingYawRad,
+						podiumScale = flexState.podiumScale,
+						deckTopY = flexState.deckTopY,
+						outerRingRadius = flexState.outerRingRadius,
+						innerRingRadius = flexState.innerRingRadius,
+					})
+					return
+				end
 			end
 		end
 
@@ -3431,6 +3563,30 @@ function DungeonRuntimeDomain.stepFloor(
 					castId = nextFloor.bossCastSeq,
 					comedyInstanceId = activeCd.instanceId,
 					comedyReason = "Interrupted",
+				})
+			end
+		elseif activeComedy.patternId == "G08" then
+			local activeFlex = activeComedy :: BossGymComedyRules.FlexBattleState
+			if
+				not session.bossEncounterActive
+				or boss.phase == "Dead"
+				or boss.phase == "KnockedDown"
+				or boss.phase == "Stunned"
+				or boss.phase == "PartBreak"
+			then
+				BossGymComedyRules.cancelFlexBattle(activeFlex)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "ComedyFlexBattleEnded",
+					resetSeq = nextFloor.bossResetSeq,
+					castId = nextFloor.bossCastSeq,
+					comedyInstanceId = activeFlex.instanceId,
+					comedyReason = "Interrupted",
+					playerWins = activeFlex.playerWins,
+					bossWins = activeFlex.bossWins,
 				})
 			end
 		end
@@ -4423,6 +4579,179 @@ function DungeonRuntimeDomain.stepFloor(
 					})
 				end
 			end
+		elseif activeComedy.patternId == "G08" then
+			local activeFlex = activeComedy :: BossGymComedyRules.FlexBattleState
+			local bossPosX = if comedyContext ~= nil then comedyContext.bossX else activeFlex.podiumX
+			local bossPosZ = if comedyContext ~= nil then comedyContext.bossZ else activeFlex.podiumZ
+			local nextFlex, flexEvents =
+				BossGymComedyRules.stepFlexBattle(activeFlex, dt, bossPosX, bossPosZ, comedyCfg)
+			nextFloor.activeComedy = nextFlex
+			local flexDmgMods = BossGymComedyRules.resolveProteinCombatModifiers(
+				boss.enrageSpeedMult,
+				boss.enrageDamageMult,
+				boss.isEnraged,
+				nextFloor.proteinBuff,
+				comedyCfg
+			)
+			for _, flexEvent in flexEvents do
+				if flexEvent.kind == "FlexBattleRunStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleRunStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						podiumX = nextFlex.podiumX,
+						podiumZ = nextFlex.podiumZ,
+					})
+				elseif flexEvent.kind == "FlexBattleRoundStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleRoundStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						podiumX = nextFlex.podiumX,
+						podiumZ = nextFlex.podiumZ,
+						roundIndex = flexEvent.roundIndex or nextFlex.roundIndex,
+						playerWins = flexEvent.playerWins or nextFlex.playerWins,
+						bossWins = flexEvent.bossWins or nextFlex.bossWins,
+						telegraphSec = flexEvent.telegraphSec or nextFlex.roundTelegraphSec,
+						windowSec = flexEvent.windowSec or nextFlex.roundWindowSec,
+						outerRingRadius = nextFlex.outerRingRadius,
+						innerRingRadius = nextFlex.innerRingRadius,
+					})
+				elseif flexEvent.kind == "FlexBattleWindowOpened" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleWindowOpened",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						podiumX = nextFlex.podiumX,
+						podiumZ = nextFlex.podiumZ,
+						roundIndex = flexEvent.roundIndex or nextFlex.roundIndex,
+						playerWins = flexEvent.playerWins or nextFlex.playerWins,
+						bossWins = flexEvent.bossWins or nextFlex.bossWins,
+						windowSec = flexEvent.windowSec or nextFlex.roundWindowSec,
+						outerRingRadius = nextFlex.outerRingRadius,
+						innerRingRadius = nextFlex.innerRingRadius,
+					})
+				elseif flexEvent.kind == "FlexBattleRoundWonByBoss" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleRoundWonByBoss",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						podiumX = nextFlex.podiumX,
+						podiumZ = nextFlex.podiumZ,
+						roundIndex = flexEvent.roundIndex or nextFlex.roundIndex,
+						playerWins = flexEvent.playerWins or nextFlex.playerWins,
+						bossWins = flexEvent.bossWins or nextFlex.bossWins,
+						shockwaveRadius = flexEvent.radius or comedyCfg.g08RoundShockwaveRadius,
+					})
+				elseif flexEvent.kind == "FlexBattleShockwaveImpact" then
+					local mult = flexEvent.damageMult or comedyCfg.g08RoundShockwaveDamageMult
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleShockwaveImpact",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						podiumX = flexEvent.x or nextFlex.podiumX,
+						podiumZ = flexEvent.z or nextFlex.podiumZ,
+						roundIndex = flexEvent.roundIndex or nextFlex.roundIndex,
+						shockwaveRadius = flexEvent.radius or comedyCfg.g08RoundShockwaveRadius,
+						shockwaveDamage = baseDamage * mult * flexDmgMods.damageMult,
+						isChampion = flexEvent.isChampion == true,
+					})
+				elseif flexEvent.kind == "FlexBattlePrideCollapseStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattlePrideCollapseStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						podiumX = nextFlex.podiumX,
+						podiumZ = nextFlex.podiumZ,
+						playerWins = flexEvent.playerWins or nextFlex.playerWins,
+						bossWins = flexEvent.bossWins or nextFlex.bossWins,
+					})
+				elseif flexEvent.kind == "FlexBattleCollapseKnockdown" then
+					local downedBoss, appliedDown = BossCombatFSM.applyComedyKnockdown(boss, nextFlex.downDurationSec)
+					if appliedDown then
+						boss = downedBoss
+						local collapseStep = math.max(0, nextFlex.subPhaseElapsed - activeFlex.subPhaseElapsed)
+						bossStepDt = math.max(0, dt - collapseStep)
+					end
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleCollapseKnockdown",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						podiumX = nextFlex.podiumX,
+						podiumZ = nextFlex.podiumZ,
+						playerWins = flexEvent.playerWins or nextFlex.playerWins,
+						bossWins = flexEvent.bossWins or nextFlex.bossWins,
+						downDurationSec = nextFlex.downDurationSec,
+					})
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						comedyReason = "PlayerWin",
+						playerWins = flexEvent.playerWins or nextFlex.playerWins,
+						bossWins = flexEvent.bossWins or nextFlex.bossWins,
+					})
+				elseif flexEvent.kind == "FlexBattleChampionPoseStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleChampionPoseStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						podiumX = nextFlex.podiumX,
+						podiumZ = nextFlex.podiumZ,
+						playerWins = flexEvent.playerWins or nextFlex.playerWins,
+						bossWins = flexEvent.bossWins or nextFlex.bossWins,
+						shockwaveRadius = flexEvent.radius or comedyCfg.g08ChampionShockwaveRadius,
+					})
+				elseif flexEvent.kind == "FlexBattleExhausted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleExhausted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						playerWins = flexEvent.playerWins or nextFlex.playerWins,
+						bossWins = flexEvent.bossWins or nextFlex.bossWins,
+						exhaustedSec = comedyCfg.g08ExhaustedSec,
+					})
+				elseif flexEvent.kind == "FlexBattleCompleted" then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyFlexBattleEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextFlex.instanceId,
+						comedyReason = "BossWin",
+						playerWins = flexEvent.playerWins or nextFlex.playerWins,
+						bossWins = flexEvent.bossWins or nextFlex.bossWins,
+					})
+				end
+			end
 		end
 	end
 
@@ -4652,6 +4981,22 @@ local function appendInterruptedComedyEvents(
 			castId = nextFloor.bossCastSeq,
 			comedyInstanceId = activeCd.instanceId,
 			comedyReason = "Interrupted",
+		})
+	elseif activeComedy.patternId == "G08" then
+		local activeFlex = activeComedy :: BossGymComedyRules.FlexBattleState
+		BossGymComedyRules.cancelFlexBattle(activeFlex)
+		nextFloor.activeComedy = nil
+		nextFloor.comedyScheduler =
+			BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+		table.insert(events, {
+			floor = floorNumber,
+			kind = "ComedyFlexBattleEnded",
+			resetSeq = nextFloor.bossResetSeq,
+			castId = nextFloor.bossCastSeq,
+			comedyInstanceId = activeFlex.instanceId,
+			comedyReason = "Interrupted",
+			playerWins = activeFlex.playerWins,
+			bossWins = activeFlex.bossWins,
 		})
 	end
 end
@@ -4956,6 +5301,42 @@ function DungeonRuntimeDomain.forceTriggerGymComedy(
 				foodScale = cdState.foodScale,
 				pickupRadius = cdState.pickupRadius,
 				cheatDayFoods = cdState.foods,
+			})
+			spawned = true
+		end
+	elseif patternId == "G08" then
+		local placement = BossGymComedyRules.resolveFlexBattlePlacement({
+			arenaCenterX = comedyContext.arenaCenterX,
+			arenaCenterZ = comedyContext.arenaCenterZ,
+			arenaRadius = comedyContext.arenaRadius,
+			bossX = comedyContext.bossX,
+			bossZ = comedyContext.bossZ,
+			monsterId = bossMonsterId,
+			doorways = comedyContext.doorways,
+			forbiddenCircles = comedyContext.forbiddenCircles,
+			baseAngleRad = comedyContext.baseAngleRad,
+		}, comedyCfg)
+		if placement ~= nil then
+			local instanceId = (nextFloor.comedySeq or 0) + 1
+			nextFloor.comedySeq = instanceId
+			local flexState =
+				BossGymComedyRules.createFlexBattleState(instanceId, placement, bossMonsterId, now, comedyCfg)
+			nextFloor.comedyScheduler =
+				BossGymComedyRules.markComedyStarted(ensureComedyScheduler(nextFloor, bossMonsterId), "G08")
+			nextFloor.activeComedy = flexState
+			table.insert(events, {
+				floor = floorNumber,
+				kind = "ComedyFlexBattleSpawned",
+				resetSeq = nextFloor.bossResetSeq,
+				castId = nextFloor.bossCastSeq,
+				comedyInstanceId = instanceId,
+				podiumX = flexState.podiumX,
+				podiumZ = flexState.podiumZ,
+				facingYawRad = flexState.facingYawRad,
+				podiumScale = flexState.podiumScale,
+				deckTopY = flexState.deckTopY,
+				outerRingRadius = flexState.outerRingRadius,
+				innerRingRadius = flexState.innerRingRadius,
 			})
 			spawned = true
 		end

@@ -132,3 +132,11 @@ BossG07PlayerHealRatio,0.25,number,G07 instant player HP heal ratio per claimed 
 BossG07PlayerAtkBonusPerStack,0.25,number,G07 player ATK bonus per claimed dish stack
 BossG07PlayerBuffDurationSec,10,number,G07 player Cheat Day ATK buff duration in seconds
 BossG07TantrumDownSec,5,number,G07 boss knockdown GroggyExpose duration after 3/3 all-stolen tantrum
+BossG08WinsRequired,2,number,G08 Flex Battle rounds required to win (Best of 3)
+BossG08TelegraphBaseSec,1.15,number,G08 Round 1 pose telegraph duration in seconds
+BossG08WindowBaseSec,0.65,number,G08 Round 1 valid attack timing window in seconds
+BossG08EarlyLockoutSec,0.4,number,G08 per-player early-attack spam lockout duration in seconds
+BossG08RoundShockwaveRadius,22,number,G08 boss round-win flex shockwave radius in studs
+BossG08ChampionShockwaveRadius,26,number,G08 boss champion finale shockwave radius in studs
+BossG08ChampionShockwaveDamageMult,1.25,number,G08 boss champion finale shockwave damage multiplier
+BossG08CollapseDownSec,5.5,number,G08 boss GroggyExpose knockdown duration after player 2-win victory

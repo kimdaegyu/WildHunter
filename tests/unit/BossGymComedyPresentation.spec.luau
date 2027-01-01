@@ -257,6 +257,54 @@ local EXPECTED_STRINGS = {
 		source = "Cheat Chicken",
 		ko = "치팅 치킨",
 	},
+	{
+		key = "Boss.Callout.G08.Spawn",
+		localizationKey = "Boss_Callout_G08_Spawn",
+		source = "Flex Battle! Wait for the green flash, then strike to win the Best-of-3!",
+		ko = "근육 대결! 초록 신호가 뜰 때 공격해 3판 2선승으로 자존심을 꺾어라!",
+	},
+	{
+		key = "Boss.Callout.G08.Window",
+		localizationKey = "Boss_Callout_G08_Window",
+		source = "ATTACK NOW! Strike to counter the boss's pose!",
+		ko = "지금 공격! 보스의 포즈를 받아쳐라!",
+	},
+	{
+		key = "Boss.Callout.G08.EarlyMiss",
+		localizationKey = "Boss_Callout_G08_EarlyMiss",
+		source = "Too early! Wait for the ring to flash before attacking!",
+		ko = "너무 빨랐다! 링이 초록으로 빛날 때까지 기다려라!",
+	},
+	{
+		key = "Boss.Callout.G08.PlayerRound",
+		localizationKey = "Boss_Callout_G08_PlayerRound",
+		source = "FLEX COUNTER! Boss's pride is cracking!",
+		ko = "포즈 카운터 성공! 보스의 자존심에 금이 갔다!",
+	},
+	{
+		key = "Boss.Callout.G08.BossRound",
+		localizationKey = "Boss_Callout_G08_BossRound",
+		source = "Boss won the pose! Dodge the Flex Shockwave!",
+		ko = "보스가 포즈에서 이겼다! 근육 압박 충격파를 회피하라!",
+	},
+	{
+		key = "Boss.Callout.G08.PlayerWin",
+		localizationKey = "Boss_Callout_G08_PlayerWin",
+		source = "PRIDE SHATTERED! Boss collapsed — unleash everything!",
+		ko = "자존심 완전 붕괴! 보스가 쓰러졌다 — 지금 총공격하라!",
+	},
+	{
+		key = "Boss.Callout.G08.BossWin",
+		localizationKey = "Boss_Callout_G08_BossWin",
+		source = "Boss claimed the Flex Crown and is catching its breath!",
+		ko = "보스가 근육 대결에서 승리하고 숨을 고른다!",
+	},
+	{
+		key = "Boss.Gimmick.FlexPodium",
+		localizationKey = "Boss_Gimmick_FlexPodium",
+		source = "FLEX BATTLE",
+		ko = "근육 대결",
+	},
 }
 
 local EXPECTED_SFX = {
@@ -387,7 +435,7 @@ return function(t: any)
 	local assert = t.assert
 
 	t.test(
-		"WildHunter.csv and LocalizationKeys expose all G02, G03, G01, G04, G06, G05, and G07 EN+KO strings",
+		"WildHunter.csv and LocalizationKeys expose all G02, G03, G01, G04, G06, G05, G07, and G08 EN+KO strings",
 		function()
 			local rows = CsvParser.parseRows(fs.readFile(LOCALIZATION_PATH) :: string)
 			for _, expected in EXPECTED_STRINGS do
@@ -1344,5 +1392,171 @@ return function(t: any)
 		assert.equal(reduced.claimSparks, 4)
 		assert.equal(reduced.bellySlamDebris, 5)
 		assert.equal(reduced.tantrumSparks, 6)
+	end)
+
+	t.test(
+		"SoundDataSheet contains G08 cues BossFlexBattleSpawn/Window/Counter/Shockwave/Collapse at Id 125..129",
+		function()
+			local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+			local expectedG08 = {
+				{
+					id = 125,
+					key = "BossFlexBattleSpawn",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119902088",
+					volume = 0.88,
+					speedMin = 1.04,
+					speedMax = 1.14,
+					cooldown = 0.2,
+					maxConcurrent = 2,
+					priority = 86,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.10,
+					maxDuration = 1.5,
+				},
+				{
+					id = 126,
+					key = "BossFlexBattleWindow",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119144736",
+					volume = 0.92,
+					speedMin = 1.28,
+					speedMax = 1.38,
+					cooldown = 0.1,
+					maxConcurrent = 2,
+					priority = 92,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.06,
+					maxDuration = 0.9,
+				},
+				{
+					id = 127,
+					key = "BossFlexBattleCounter",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119144736",
+					volume = 0.94,
+					speedMin = 1.12,
+					speedMax = 1.24,
+					cooldown = 0.1,
+					maxConcurrent = 2,
+					priority = 92,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.08,
+					maxDuration = 1.2,
+				},
+				{
+					id = 128,
+					key = "BossFlexBattleShockwave",
+					spatial = "World3D",
+					assetId = "rbxassetid://9114863539",
+					volume = 0.96,
+					speedMin = 0.78,
+					speedMax = 0.88,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 94,
+					minDist = 20,
+					maxDist = 180,
+					fadeOut = 0.14,
+					maxDuration = 1.9,
+				},
+				{
+					id = 129,
+					key = "BossFlexBattleCollapse",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119902088",
+					volume = 0.94,
+					speedMin = 0.82,
+					speedMax = 0.92,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 94,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.14,
+					maxDuration = 1.9,
+				},
+			}
+			for _, expected in expectedG08 do
+				local row = SoundTableLoader.resolve(catalog, expected.key)
+				if row == nil then
+					error("missing sound key " .. expected.key)
+				end
+				assert.equal(row.Id, expected.id)
+				assert.equal(row.SoundKey, expected.key)
+				assert.equal(row.Category, "Combat")
+				assert.equal(row.SpatialMode, expected.spatial)
+				assert.equal(row.AssetId, expected.assetId)
+				assert.near(row.Volume, expected.volume)
+				assert.near(row.PlaybackSpeedMin, expected.speedMin)
+				assert.near(row.PlaybackSpeedMax, expected.speedMax)
+				assert.equal(row.Looped, false)
+				assert.near(row.Cooldown, expected.cooldown)
+				assert.equal(row.MaxConcurrent, expected.maxConcurrent)
+				assert.equal(row.Priority, expected.priority)
+				assert.equal(row.RollOffMinDistance, expected.minDist)
+				assert.equal(row.RollOffMaxDistance, expected.maxDist)
+				assert.near(row.FadeIn, 0)
+				assert.near(row.FadeOut, expected.fadeOut)
+				assert.near(row.MaxDuration, expected.maxDuration)
+				assert.equal(row.Enabled, true)
+			end
+		end
+	)
+
+	t.test("shouldPreemptCallout blocks low-priority G08 banners over climax, part-break, and timeout", function()
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG08Spawn"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG08Window"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG08EarlyMiss"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG08PlayerRound"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG08BossRound"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG08BossWin"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG08Spawn", "BossG08PlayerWin"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG08Window", "BossPartBreak"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossEyeLock", "BossG08Spawn"))
+
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG08Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG08Window"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG08EarlyMiss"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG08PlayerRound"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG08BossRound"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG08BossWin"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG08Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG08Window"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG08EarlyMiss"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG08PlayerRound"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG08BossRound"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG08BossWin"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG08Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG08Window"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG08EarlyMiss"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG08PlayerRound"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG08BossRound"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG08BossWin"))
+
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG08PlayerWin"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG08PlayerWin"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG08PlayerWin"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG08Spawn", "BossG08Spawn"))
+	end)
+
+	t.test("resolveFlexBattleVfxCounts returns full and reduced counter/shockwave/collapse budgets", function()
+		local full = BossGymComedyRules.resolveFlexBattleVfxCounts(false)
+		assert.equal(full.counterSparks, 10)
+		assert.equal(full.shockwaveDebris, 10)
+		assert.equal(full.collapseSparks, 12)
+
+		local defaulted = BossGymComedyRules.resolveFlexBattleVfxCounts(nil)
+		assert.equal(defaulted.counterSparks, 10)
+		assert.equal(defaulted.shockwaveDebris, 10)
+		assert.equal(defaulted.collapseSparks, 12)
+
+		local reduced = BossGymComedyRules.resolveFlexBattleVfxCounts(true)
+		assert.equal(reduced.counterSparks, 5)
+		assert.equal(reduced.shockwaveDebris, 5)
+		assert.equal(reduced.collapseSparks, 6)
 	end)
 end

@@ -1,7 +1,7 @@
 --!strict
--- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, G05 Push-Up Madness, G07 Cheat Day).
+-- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, G05 Push-Up Madness, G07 Cheat Day, G08 Flex Battle).
 -- Extracted from BossTelegraphController to keep both modules well below Luau's 200-local register limit.
--- G04/G06/G05/G07 runtime state lives in single module-level tables (`g04State`, `g06State`, `g05State`, `g07State`) for the same register budget.
+-- G04/G06/G05/G07/G08 runtime state lives in single module-level tables (`g04State`, `g06State`, `g05State`, `g07State`, `g08State`) for the same register budget.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -3863,6 +3863,720 @@ function g07State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 	return false
 end
 
+local g08State: any = {
+	folder = nil,
+	innerRing = nil,
+	shrinkRing = nil,
+	nearArc = {},
+	scoreboardHost = nil,
+	scoreboardTitle = nil,
+	scoreboardSubtitle = nil,
+	counterSparks = {},
+	shockwaveDebris = {},
+	collapseSparks = {},
+	clankPuff = nil,
+	clankBornAt = 0,
+	flashRing = nil,
+	flashBornAt = 0,
+	warningRing = nil,
+	warningBornAt = 0,
+	shockRing = nil,
+	shockBornAt = 0,
+	knockdownRing = nil,
+	knockdownBornAt = 0,
+	floorY = 0,
+	originX = 0,
+	originZ = 0,
+	podiumScale = 1,
+	facingYawRad = 0,
+	outerRingRadius = 22,
+	innerRingRadius = 11,
+	playerWins = 0,
+	bossWins = 0,
+	roundIndex = 1,
+	telegraphSec = 1.2,
+	windowSec = 0.55,
+	telegraphBornAt = 0,
+	windowBornAt = 0,
+	phase = "",
+	shrinkActive = false,
+	shockDiameter = 44,
+	championShock = false,
+	CLANK_SEC = 0.35,
+	FLASH_SEC = 0.55,
+	WARN_SEC = 0.42,
+	SHOCK_SEC = 0.55,
+	COLLAPSE_SEC = 1.2,
+	DOWN_SEC = 0.75,
+	GOLD = Color3.fromRGB(251, 191, 36),
+	AMBER = Color3.fromRGB(245, 158, 11),
+	EMERALD = Color3.fromRGB(34, 197, 94),
+	EMERALD_GOLD = Color3.fromRGB(52, 211, 153),
+	ORANGE = Color3.fromRGB(249, 115, 22),
+	CRIMSON = Color3.fromRGB(220, 38, 38),
+}
+
+function g08State.ensureFolder(deps: ComedyVfxDeps): Folder
+	local existing = g08State.folder
+	if existing ~= nil and existing.Parent ~= nil then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "G08FlexBattleVfx"
+	folder.Parent = deps.ensureRoot()
+	g08State.folder = folder
+	return folder
+end
+
+function g08State.destroyPart(slot: string)
+	local part = g08State[slot]
+	if part ~= nil then
+		part:Destroy()
+		g08State[slot] = nil
+	end
+end
+
+function g08State.destroyList(slot: string)
+	local list = g08State[slot]
+	for _, item in list do
+		if typeof(item) == "Instance" then
+			item:Destroy()
+		elseif type(item) == "table" then
+			if item.host ~= nil then
+				item.host:Destroy()
+			elseif item.inst ~= nil then
+				item.inst:Destroy()
+			end
+		end
+	end
+	table.clear(list)
+end
+
+function g08State.destroyScoreboard()
+	if g08State.scoreboardHost ~= nil then
+		g08State.scoreboardHost:Destroy()
+		g08State.scoreboardHost = nil
+		g08State.scoreboardTitle = nil
+		g08State.scoreboardSubtitle = nil
+	end
+end
+
+function g08State.hideTimingRings()
+	g08State.destroyPart("shrinkRing")
+	g08State.destroyList("nearArc")
+	g08State.shrinkActive = false
+	g08State.phase = ""
+end
+
+function g08State.hidePersistent()
+	g08State.hideTimingRings()
+	g08State.destroyPart("innerRing")
+	g08State.destroyScoreboard()
+end
+
+function g08State.clearAll(includeFolder: boolean)
+	g08State.hidePersistent()
+	g08State.destroyList("counterSparks")
+	g08State.destroyList("shockwaveDebris")
+	g08State.destroyList("collapseSparks")
+	g08State.destroyPart("clankPuff")
+	g08State.destroyPart("flashRing")
+	g08State.destroyPart("warningRing")
+	g08State.destroyPart("shockRing")
+	g08State.destroyPart("knockdownRing")
+	if includeFolder and g08State.folder ~= nil then
+		g08State.folder:Destroy()
+		g08State.folder = nil
+	end
+end
+
+function g08State.makeRing(
+	deps: ComedyVfxDeps,
+	name: string,
+	originX: number,
+	originZ: number,
+	floorY: number,
+	yOff: number,
+	diameter: number,
+	color: Color3,
+	transparency: number?
+): BasePart
+	local ring = makePart(g08State.ensureFolder(deps), color, Enum.Material.Neon, transparency or 0.42) :: Part
+	ring.Name = name
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.18, diameter, diameter)
+	ring.CFrame = CFrame.new(originX, floorY + yOff, originZ) * CFrame.Angles(0, 0, math.rad(90))
+	return ring
+end
+
+function g08State.nearDir(): Vector3
+	local yaw = g08State.facingYawRad
+	return Vector3.new(-math.sin(yaw), 0, -math.cos(yaw))
+end
+
+function g08State.placeNearArc(deps: ComedyVfxDeps, radius: number, color: Color3)
+	g08State.destroyList("nearArc")
+	local folder = g08State.ensureFolder(deps)
+	local near = g08State.nearDir()
+	local tangent = Vector3.new(-near.Z, 0, near.X)
+	local safeRadius = math.max(radius, 1)
+	for i = 1, 5 do
+		local t = (i - 3) / 2
+		local offset = near * safeRadius + tangent * (t * safeRadius * 0.28)
+		local marker = makePart(folder, color, Enum.Material.Neon, 0.12)
+		marker.Name = "G08NearArc"
+		marker.Size = Vector3.new(1.15, 0.28, 0.42)
+		marker.CFrame = CFrame.lookAt(
+			Vector3.new(g08State.originX, g08State.floorY + 0.28, g08State.originZ) + offset,
+			Vector3.new(g08State.originX, g08State.floorY + 0.28, g08State.originZ)
+		)
+		table.insert(g08State.nearArc, marker)
+	end
+end
+
+function g08State.updateNearArc(radius: number, color: Color3)
+	if #g08State.nearArc ~= 5 then
+		return
+	end
+	local near = g08State.nearDir()
+	local tangent = Vector3.new(-near.Z, 0, near.X)
+	local safeRadius = math.max(radius, 1)
+	for i = 1, 5 do
+		local marker = g08State.nearArc[i]
+		if marker ~= nil and marker.Parent ~= nil then
+			local t = (i - 3) / 2
+			local offset = near * safeRadius + tangent * (t * safeRadius * 0.28)
+			marker.Color = color
+			marker.CFrame = CFrame.lookAt(
+				Vector3.new(g08State.originX, g08State.floorY + 0.28, g08State.originZ) + offset,
+				Vector3.new(g08State.originX, g08State.floorY + 0.28, g08State.originZ)
+			)
+		end
+	end
+end
+
+function g08State.scoreboardText(): string
+	local title = Localization.getText(LocalizationKeys.Boss_Gimmick_FlexPodium)
+	return string.format("%s  %d : %d  R%d", title, g08State.playerWins, g08State.bossWins, g08State.roundIndex)
+end
+
+function g08State.refreshScoreboard()
+	if g08State.scoreboardTitle ~= nil then
+		g08State.scoreboardTitle.Text = g08State.scoreboardText()
+	end
+end
+
+function g08State.setSubtitle(text: string, color: Color3)
+	if g08State.scoreboardSubtitle ~= nil then
+		g08State.scoreboardSubtitle.Text = text
+		g08State.scoreboardSubtitle.TextColor3 = color
+	end
+end
+
+function g08State.ensureScoreboard(deps: ComedyVfxDeps)
+	if g08State.scoreboardHost ~= nil and g08State.scoreboardHost.Parent ~= nil then
+		g08State.scoreboardHost.Position =
+			Vector3.new(g08State.originX, g08State.floorY + 23.5 * g08State.podiumScale, g08State.originZ)
+		g08State.refreshScoreboard()
+		return
+	end
+	g08State.destroyScoreboard()
+	local host = makePart(g08State.ensureFolder(deps), g08State.GOLD, Enum.Material.Neon, 1)
+	host.Name = "G08Scoreboard"
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.Position = Vector3.new(g08State.originX, g08State.floorY + 23.5 * g08State.podiumScale, g08State.originZ)
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "G08ScoreboardGui"
+	gui.Size = UDim2.fromScale(7.5, 2.4)
+	gui.AlwaysOnTop = true
+	gui.LightInfluence = 0
+	gui.MaxDistance = 180
+	gui.ResetOnSpawn = false
+	gui.Parent = host
+	local title = Instance.new("TextLabel")
+	title.Name = "ScoreText"
+	title.BackgroundTransparency = 1
+	title.Size = UDim2.fromScale(1, 0.58)
+	title.Position = UDim2.fromScale(0, 0)
+	title.Font = Enum.Font.GothamBold
+	title.TextScaled = true
+	title.Text = g08State.scoreboardText()
+	title.TextColor3 = g08State.GOLD
+	title.TextStrokeTransparency = 0.25
+	title.TextStrokeColor3 = Color3.fromRGB(18, 22, 32)
+	title.AutoLocalize = false
+	title.Parent = gui
+	local subtitle = Instance.new("TextLabel")
+	subtitle.Name = "PromptText"
+	subtitle.BackgroundTransparency = 1
+	subtitle.Size = UDim2.fromScale(1, 0.42)
+	subtitle.Position = UDim2.fromScale(0, 0.58)
+	subtitle.Font = Enum.Font.GothamBold
+	subtitle.TextScaled = true
+	subtitle.Text = ""
+	subtitle.TextColor3 = g08State.AMBER
+	subtitle.TextStrokeTransparency = 0.25
+	subtitle.TextStrokeColor3 = Color3.fromRGB(18, 22, 32)
+	subtitle.AutoLocalize = false
+	subtitle.Parent = gui
+	g08State.scoreboardHost = host
+	g08State.scoreboardTitle = title
+	g08State.scoreboardSubtitle = subtitle
+end
+
+function g08State.spawnFloaters(
+	deps: ComedyVfxDeps,
+	slot: string,
+	count: number,
+	origin: Vector3,
+	colorA: Color3,
+	colorB: Color3,
+	lifeSec: number,
+	rise: number
+)
+	g08State.destroyList(slot)
+	local folder = g08State.ensureFolder(deps)
+	local list = g08State[slot]
+	local safeCount = math.max(0, math.floor(count))
+	for i = 1, safeCount do
+		local color = if i % 2 == 0 then colorA else colorB
+		local host = makePart(folder, color, Enum.Material.Neon, 0.08)
+		host.Name = "G08Spark"
+		host.Size = Vector3.new(0.28, 0.28, 0.28)
+		host.Position = origin
+		table.insert(list, {
+			host = host,
+			bornAt = Workspace:GetServerTimeNow(),
+			origin = origin,
+			angle = (i / math.max(safeCount, 1)) * math.pi * 2,
+			radius = 0.35,
+			rise = rise,
+			lifeSec = lifeSec,
+		})
+	end
+end
+
+function g08State.spawnDebris(deps: ComedyVfxDeps, count: number, origin: Vector3, floorY: number, champion: boolean)
+	g08State.destroyList("shockwaveDebris")
+	local folder = g08State.ensureFolder(deps)
+	local safeCount = math.max(0, math.floor(count))
+	local colorA = if champion then g08State.CRIMSON else g08State.ORANGE
+	for i = 1, safeCount do
+		local color = if i % 2 == 0 then colorA else g08State.GOLD
+		local spark = makePart(folder, color, Enum.Material.Neon, 0.06)
+		spark.Name = "G08ShockDebris"
+		spark.Size = Vector3.new(0.32, 0.32, 0.32)
+		spark.Position = origin
+		local angle = (i / math.max(safeCount, 1)) * math.pi * 2
+		table.insert(g08State.shockwaveDebris, {
+			inst = spark,
+			bornAt = Workspace:GetServerTimeNow(),
+			origin = origin,
+			velocity = Vector3.new(math.cos(angle) * 14, 10 + (i % 3), math.sin(angle) * 14),
+			spin = Vector3.new(2, 3, 1),
+			floorY = floorY,
+			lifeSec = g08State.SHOCK_SEC,
+		})
+	end
+end
+
+function g08State.stepFloaters(slot: string, now: number)
+	local list = g08State[slot]
+	for index = #list, 1, -1 do
+		local item = list[index]
+		local alpha = math.clamp((now - item.bornAt) / math.max(item.lifeSec, 0.05), 0, 1)
+		if alpha >= 1 or item.host.Parent == nil then
+			item.host:Destroy()
+			table.remove(list, index)
+		else
+			local fan = item.radius + alpha * 1.9
+			item.host.Position = item.origin
+				+ Vector3.new(math.cos(item.angle) * fan, item.rise * alpha, math.sin(item.angle) * fan)
+			item.host.Transparency = 0.12 + 0.88 * alpha
+		end
+	end
+end
+
+function g08State.stepDebris(now: number)
+	local list = g08State.shockwaveDebris
+	for index = #list, 1, -1 do
+		local item = list[index]
+		local elapsed = now - item.bornAt
+		local alpha = math.clamp(elapsed / math.max(item.lifeSec, 0.05), 0, 1)
+		if alpha >= 1 or item.inst.Parent == nil then
+			item.inst:Destroy()
+			table.remove(list, index)
+		else
+			local pos = item.origin + item.velocity * elapsed + Vector3.new(0, -0.5 * 28 * elapsed * elapsed, 0)
+			if pos.Y < item.floorY + 0.12 then
+				pos = Vector3.new(pos.X, item.floorY + 0.12, pos.Z)
+			end
+			item.inst.CFrame = CFrame.new(pos)
+				* CFrame.Angles(item.spin.X * elapsed, item.spin.Y * elapsed, item.spin.Z * elapsed)
+			item.inst.Transparency = 0.08 + 0.92 * alpha
+		end
+	end
+end
+
+function g08State.stepRing(
+	slot: string,
+	bornKey: string,
+	lifeSec: number,
+	now: number,
+	baseDiameter: number,
+	grow: number
+)
+	local ring = g08State[slot]
+	if ring == nil then
+		return
+	end
+	local alpha = math.clamp((now - g08State[bornKey]) / lifeSec, 0, 1)
+	if alpha >= 1 or ring.Parent == nil then
+		g08State.destroyPart(slot)
+	else
+		ring.Transparency = 0.42 + 0.58 * alpha
+		local diameter = baseDiameter * (1 + alpha * grow)
+		ring.Size = Vector3.new(0.18, diameter, diameter)
+	end
+end
+
+function g08State.currentShrinkRadius(now: number): number
+	if g08State.phase == "Window" then
+		return g08State.innerRingRadius
+	end
+	if not g08State.shrinkActive then
+		return g08State.outerRingRadius
+	end
+	local alpha = math.clamp((now - g08State.telegraphBornAt) / math.max(g08State.telegraphSec, 0.05), 0, 1)
+	return g08State.outerRingRadius + (g08State.innerRingRadius - g08State.outerRingRadius) * alpha
+end
+
+function g08State.applyWins(packet: any)
+	if isFinite(packet.playerWins) then
+		g08State.playerWins = math.max(0, math.floor(packet.playerWins))
+	end
+	if isFinite(packet.bossWins) then
+		g08State.bossWins = math.max(0, math.floor(packet.bossWins))
+	end
+	if isFinite(packet.roundIndex) then
+		g08State.roundIndex = math.max(1, math.floor(packet.roundIndex))
+	end
+	g08State.refreshScoreboard()
+end
+
+function g08State.step(now: number, _deps: ComedyVfxDeps?)
+	if g08State.innerRing ~= nil and g08State.innerRing.Parent ~= nil then
+		local pulse = 0.5 + 0.5 * math.sin(now * 5)
+		if g08State.phase == "Window" then
+			g08State.innerRing.Color = g08State.EMERALD
+			g08State.innerRing.Transparency = 0.12 + 0.18 * pulse
+		else
+			g08State.innerRing.Color = g08State.GOLD
+			g08State.innerRing.Transparency = 0.38 + 0.16 * pulse
+		end
+	end
+	if g08State.shrinkRing ~= nil and g08State.shrinkRing.Parent ~= nil then
+		local radius = g08State.currentShrinkRadius(now)
+		local diameter = math.max(radius * 2, 1)
+		g08State.shrinkRing.Size = Vector3.new(0.2, diameter, diameter)
+		if g08State.phase == "Window" then
+			g08State.shrinkRing.Color = g08State.EMERALD
+			g08State.shrinkRing.Transparency = 0.08
+		else
+			g08State.shrinkRing.Color = g08State.GOLD
+			g08State.shrinkRing.Transparency = 0.28
+		end
+		g08State.updateNearArc(radius, if g08State.phase == "Window" then g08State.EMERALD else g08State.AMBER)
+	end
+	if g08State.phase == "Window" and now - g08State.windowBornAt >= g08State.windowSec then
+		g08State.setSubtitle("", g08State.AMBER)
+	end
+	g08State.stepRing("flashRing", "flashBornAt", g08State.FLASH_SEC, now, 3.2, 1.4)
+	g08State.stepRing("warningRing", "warningBornAt", g08State.WARN_SEC, now, g08State.shockDiameter * 0.35, 1.86)
+	g08State.stepRing("shockRing", "shockBornAt", g08State.SHOCK_SEC, now, g08State.shockDiameter, 0.18)
+	g08State.stepRing("knockdownRing", "knockdownBornAt", g08State.DOWN_SEC, now, 5.5, 1.4)
+	if g08State.clankPuff ~= nil then
+		local alpha = math.clamp((now - g08State.clankBornAt) / g08State.CLANK_SEC, 0, 1)
+		if alpha >= 1 or g08State.clankPuff.Parent == nil then
+			g08State.destroyPart("clankPuff")
+		else
+			g08State.clankPuff.Transparency = 0.12 + 0.88 * alpha
+			g08State.clankPuff.Size = Vector3.one * (1.1 + alpha * 2.2)
+		end
+	end
+	g08State.stepFloaters("counterSparks", now)
+	g08State.stepFloaters("collapseSparks", now)
+	g08State.stepDebris(now)
+end
+
+function g08State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
+	if not isFinite(packet.originX) or not isFinite(packet.originZ) or not isFinite(packet.floorY) then
+		return true
+	end
+	local originX = packet.originX :: number
+	local originZ = packet.originZ :: number
+	local floorY = packet.floorY :: number
+	g08State.originX = originX
+	g08State.originZ = originZ
+	g08State.floorY = floorY
+	local kind = packet.kind
+	local counts = BossGymComedyRules.resolveFlexBattleVfxCounts(deps.currentReducedVfx())
+
+	if kind == "G08FlexBattleSpawn" then
+		g08State.clearAll(true)
+		g08State.originX = originX
+		g08State.originZ = originZ
+		g08State.floorY = floorY
+		g08State.playerWins = 0
+		g08State.bossWins = 0
+		g08State.roundIndex = 1
+		if isFinite(packet.podiumScale) and packet.podiumScale > 0 then
+			g08State.podiumScale = packet.podiumScale
+		else
+			g08State.podiumScale = 1
+		end
+		if isFinite(packet.facingYawRad) then
+			g08State.facingYawRad = packet.facingYawRad
+		else
+			g08State.facingYawRad = 0
+		end
+		if isFinite(packet.innerRingRadius) and packet.innerRingRadius > 0 then
+			g08State.innerRingRadius = packet.innerRingRadius
+		else
+			g08State.innerRingRadius = 11
+		end
+		if isFinite(packet.outerRingRadius) and packet.outerRingRadius > 0 then
+			g08State.outerRingRadius = packet.outerRingRadius
+		else
+			g08State.outerRingRadius = 22
+		end
+		SoundManager.playCue("BossFlexBattleSpawn")
+		deps.banner("BossG08Spawn")
+		g08State.destroyPart("innerRing")
+		g08State.innerRing = g08State.makeRing(
+			deps,
+			"G08InnerRing",
+			originX,
+			originZ,
+			floorY,
+			0.24,
+			math.max(g08State.innerRingRadius * 2, 1),
+			g08State.GOLD,
+			0.38
+		)
+		g08State.ensureScoreboard(deps)
+		g08State.setSubtitle("", g08State.AMBER)
+		return true
+	end
+
+	if kind == "G08FlexBattleRound" then
+		g08State.applyWins(packet)
+		g08State.ensureScoreboard(deps)
+		if isFinite(packet.outerRingRadius) and packet.outerRingRadius > 0 then
+			g08State.outerRingRadius = packet.outerRingRadius
+		end
+		if isFinite(packet.innerRingRadius) and packet.innerRingRadius > 0 then
+			g08State.innerRingRadius = packet.innerRingRadius
+		end
+		if packet.phase == "Telegraph" then
+			g08State.phase = "Telegraph"
+			g08State.shrinkActive = true
+			g08State.telegraphSec = if isFinite(packet.telegraphSec) and packet.telegraphSec > 0
+				then packet.telegraphSec
+				else 1.2
+			g08State.telegraphBornAt = Workspace:GetServerTimeNow()
+			g08State.destroyPart("shrinkRing")
+			g08State.shrinkRing = g08State.makeRing(
+				deps,
+				"G08ShrinkRing",
+				originX,
+				originZ,
+				floorY,
+				0.24,
+				math.max(g08State.outerRingRadius * 2, 1),
+				g08State.GOLD,
+				0.28
+			)
+			g08State.placeNearArc(deps, g08State.outerRingRadius, g08State.AMBER)
+			g08State.setSubtitle("WAIT...", g08State.AMBER)
+			return true
+		end
+		if packet.phase == "Window" then
+			g08State.phase = "Window"
+			g08State.shrinkActive = false
+			g08State.windowSec = if isFinite(packet.windowSec) and packet.windowSec > 0 then packet.windowSec else 0.55
+			g08State.windowBornAt = Workspace:GetServerTimeNow()
+			SoundManager.playCue("BossFlexBattleWindow")
+			deps.banner("BossG08Window")
+			if g08State.innerRing ~= nil then
+				g08State.innerRing.Color = g08State.EMERALD
+				g08State.innerRing.Transparency = 0.12
+			end
+			if g08State.shrinkRing == nil then
+				g08State.shrinkRing = g08State.makeRing(
+					deps,
+					"G08ShrinkRing",
+					originX,
+					originZ,
+					floorY,
+					0.24,
+					math.max(g08State.innerRingRadius * 2, 1),
+					g08State.EMERALD,
+					0.08
+				)
+			else
+				g08State.shrinkRing.Color = g08State.EMERALD
+				g08State.shrinkRing.Transparency = 0.08
+				g08State.shrinkRing.Size = Vector3.new(
+					0.2,
+					math.max(g08State.innerRingRadius * 2, 1),
+					math.max(g08State.innerRingRadius * 2, 1)
+				)
+			end
+			g08State.placeNearArc(deps, g08State.innerRingRadius, g08State.EMERALD)
+			g08State.setSubtitle("ATTACK NOW!", g08State.EMERALD)
+			return true
+		end
+		return true
+	end
+
+	if kind == "G08FlexBattleHit" then
+		g08State.applyWins(packet)
+		if packet.outcome == "EarlyLockedOut" then
+			deps.banner("BossG08EarlyMiss")
+			g08State.destroyPart("clankPuff")
+			local puff = makePart(g08State.ensureFolder(deps), g08State.AMBER, Enum.Material.Neon, 0.12)
+			puff.Name = "G08ClankPuff"
+			puff.Shape = Enum.PartType.Ball
+			puff.Size = Vector3.one * 1.1
+			puff.Position = Vector3.new(originX, floorY + 2.2, originZ)
+			g08State.clankPuff = puff
+			g08State.clankBornAt = Workspace:GetServerTimeNow()
+			return true
+		end
+		if packet.outcome == "PlayerRoundWon" then
+			g08State.hideTimingRings()
+			SoundManager.playCue("BossFlexBattleCounter")
+			deps.banner("BossG08PlayerRound")
+			g08State.destroyPart("flashRing")
+			g08State.flashRing = g08State.makeRing(
+				deps,
+				"G08CounterFlash",
+				originX,
+				originZ,
+				floorY,
+				2.5,
+				3.2,
+				g08State.EMERALD_GOLD,
+				0.18
+			)
+			g08State.flashBornAt = Workspace:GetServerTimeNow()
+			g08State.spawnFloaters(
+				deps,
+				"counterSparks",
+				counts.counterSparks,
+				Vector3.new(originX, floorY + 2.5, originZ),
+				g08State.EMERALD,
+				g08State.GOLD,
+				g08State.FLASH_SEC,
+				2.4
+			)
+			g08State.setSubtitle("", g08State.GOLD)
+			return true
+		end
+		if packet.outcome == "BossRoundWon" then
+			g08State.hideTimingRings()
+			deps.banner("BossG08BossRound")
+			g08State.setSubtitle("", g08State.ORANGE)
+			return true
+		end
+		return true
+	end
+
+	if kind == "G08FlexBattleShockwave" then
+		local radius = if isFinite(packet.radius) and packet.radius > 0 then packet.radius else 22
+		g08State.shockDiameter = math.max(radius * 2, 2)
+		g08State.championShock = packet.isChampion == true
+		local warnColor = if g08State.championShock then g08State.CRIMSON else g08State.ORANGE
+		if packet.isImpact == true then
+			SoundManager.playCue("BossFlexBattleShockwave", {
+				position = Vector3.new(originX, floorY + 1.5, originZ),
+			})
+			g08State.destroyPart("warningRing")
+			g08State.destroyPart("shockRing")
+			g08State.shockRing = g08State.makeRing(
+				deps,
+				"G08ShockRing",
+				originX,
+				originZ,
+				floorY,
+				0.24,
+				g08State.shockDiameter,
+				warnColor,
+				0.12
+			)
+			g08State.shockBornAt = Workspace:GetServerTimeNow()
+			g08State.spawnDebris(
+				deps,
+				counts.shockwaveDebris,
+				Vector3.new(originX, floorY + 1.5, originZ),
+				floorY,
+				g08State.championShock
+			)
+		else
+			g08State.destroyPart("warningRing")
+			g08State.warningRing = g08State.makeRing(
+				deps,
+				"G08WarnRing",
+				originX,
+				originZ,
+				floorY,
+				0.24,
+				g08State.shockDiameter,
+				warnColor,
+				0.32
+			)
+			g08State.warningBornAt = Workspace:GetServerTimeNow()
+		end
+		return true
+	end
+
+	if kind == "G08FlexBattleCollapse" then
+		g08State.applyWins(packet)
+		g08State.hidePersistent()
+		if packet.isKnockdown == true then
+			g08State.destroyPart("knockdownRing")
+			g08State.knockdownRing =
+				g08State.makeRing(deps, "G08KnockdownRing", originX, originZ, floorY, 0.3, 5.5, g08State.GOLD, 0.18)
+			g08State.knockdownBornAt = Workspace:GetServerTimeNow()
+			return true
+		end
+		SoundManager.playCue("BossFlexBattleCollapse")
+		deps.banner("BossG08PlayerWin")
+		g08State.spawnFloaters(
+			deps,
+			"collapseSparks",
+			counts.collapseSparks,
+			Vector3.new(originX, floorY + 3.0, originZ),
+			g08State.GOLD,
+			g08State.CRIMSON,
+			g08State.COLLAPSE_SEC,
+			3.2
+		)
+		return true
+	end
+
+	if kind == "G08FlexBattleEnd" then
+		g08State.clearAll(true)
+		if packet.reason == "BossWin" then
+			deps.banner("BossG08BossWin")
+		end
+		return true
+	end
+
+	return false
+end
+
 function BossGymComedyVfx.clear()
 	clearG02MirrorVfx(true)
 	clearG03SquatVfx(true)
@@ -3871,6 +4585,7 @@ function BossGymComedyVfx.clear()
 	g06State.clearAll(true)
 	g05State.clearAll(true)
 	g07State.clearAll(true)
+	g08State.clearAll(true)
 end
 
 function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
@@ -3987,6 +4702,7 @@ function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
 	g06State.step(now, if deps ~= nil then deps else state.deps)
 	g05State.step(now, if deps ~= nil then deps else state.deps)
 	g07State.step(now, if deps ~= nil then deps else state.deps)
+	g08State.step(now, if deps ~= nil then deps else state.deps)
 end
 
 function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
@@ -4143,6 +4859,10 @@ function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolea
 
 	if type(kind) == "string" and string.sub(kind, 1, 11) == "G07CheatDay" then
 		return g07State.handlePacket(packet, deps)
+	end
+
+	if type(kind) == "string" and string.sub(kind, 1, 13) == "G08FlexBattle" then
+		return g08State.handlePacket(packet, deps)
 	end
 
 	return false

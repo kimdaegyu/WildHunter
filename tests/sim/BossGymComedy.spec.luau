@@ -639,7 +639,7 @@ return function(t: any)
 		assert.falsy(sample.activeHazard)
 	end)
 
-	t.test("7-candidate pool scheduling respects maxPerEncounter = 3 and the 40s cooldown", function()
+	t.test("8-candidate pool scheduling respects maxPerEncounter = 3 and the 40s cooldown", function()
 		for _, monsterId in { 113, 115 } do
 			local comedy = BossGymComedyRules.createSchedulerState(monsterId)
 			local selectedIds: { string } = {}
@@ -675,7 +675,7 @@ return function(t: any)
 			end
 			assert.equal(#selectedIds, 3)
 			assert.equal(comedy.usedCount, 3)
-			assert.equal(selectedIds[1], "G07")
+			assert.equal(selectedIds[1], "G08")
 			assert.truthy(selectedIds[2] ~= selectedIds[1])
 			assert.truthy(selectedIds[3] ~= selectedIds[1] and selectedIds[3] ~= selectedIds[2])
 			assert.truthy(starts[2] >= starts[1] + 40)
@@ -1079,5 +1079,127 @@ return function(t: any)
 		assert.equal(tantrum.subPhase, "Cancelled_TailBroken")
 		assert.falsy(tantrum.grantTantrumDownReward)
 		assert.equal(tantrum.downDurationSec, 0)
+	end)
+
+	local function g08Placement(monsterId: number): BossGymComedyRules.FlexBattlePlacement
+		local placement = BossGymComedyRules.resolveFlexBattlePlacement({
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			monsterId = monsterId,
+		})
+		assert.truthy(placement ~= nil)
+		return placement :: BossGymComedyRules.FlexBattlePlacement
+	end
+
+	local function mountG08(monsterId: number): BossGymComedyRules.FlexBattleState
+		local placement = g08Placement(monsterId)
+		local state = BossGymComedyRules.createFlexBattleState(1, placement, monsterId, 20, nil)
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.85, placement.podiumX, placement.podiumZ))
+		return select(1, BossGymComedyRules.stepFlexBattle(state, 0.05, placement.podiumX, placement.podiumZ))
+	end
+
+	local function winFlexRound(
+		state: BossGymComedyRules.FlexBattleState,
+		userId: number
+	): BossGymComedyRules.FlexBattleState
+		state =
+			select(1, BossGymComedyRules.stepFlexBattle(state, state.roundTelegraphSec, state.podiumX, state.podiumZ))
+		state = select(1, BossGymComedyRules.onFlexBattleBossHit(state, userId))
+		return select(1, BossGymComedyRules.stepFlexBattle(state, 0.55, state.podiumX, state.podiumZ))
+	end
+
+	local function loseFlexRound(state: BossGymComedyRules.FlexBattleState): BossGymComedyRules.FlexBattleState
+		state =
+			select(1, BossGymComedyRules.stepFlexBattle(state, state.roundTelegraphSec, state.podiumX, state.podiumZ))
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, state.roundWindowSec, state.podiumX, state.podiumZ))
+		return select(1, BossGymComedyRules.stepFlexBattle(state, 1.05, state.podiumX, state.podiumZ))
+	end
+
+	t.test("B13/B15 G08 solo clean 2-0 player victory grants 5.5s GroggyExpose", function()
+		for _, monsterId in { 113, 115 } do
+			local state = mountG08(monsterId)
+			assert.equal(state.subPhase, "RoundTelegraph")
+			state = winFlexRound(state, 101)
+			assert.equal(state.playerWins, 1)
+			assert.equal(state.roundIndex, 2)
+			state = winFlexRound(state, 101)
+			assert.equal(state.subPhase, "PrideCollapse")
+			assert.equal(state.playerWins, 2)
+			state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.90, state.podiumX, state.podiumZ))
+			assert.equal(state.subPhase, "Resolved_PlayerWin")
+			assert.truthy(state.grantCollapseDownReward)
+			assert.equal(state.downDurationSec, 5.5)
+		end
+	end)
+
+	t.test("B13/B15 G08 4-player party early spammer is locked out while teammate counters into 2-1 win", function()
+		for _, monsterId in { 113, 115 } do
+			local state = mountG08(monsterId)
+			state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.09, state.podiumX, state.podiumZ))
+			assert.equal(state.subPhase, "RoundTelegraph")
+			local outcome: BossGymComedyRules.FlexBattleHitOutcome
+			state, outcome = BossGymComedyRules.onFlexBattleBossHit(state, 201)
+			assert.equal(outcome, "EarlyLockedOut")
+			state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.06, state.podiumX, state.podiumZ))
+			assert.equal(state.subPhase, "FlexWindow")
+			state, outcome = BossGymComedyRules.onFlexBattleBossHit(state, 201)
+			assert.equal(outcome, "LockedOut")
+			state, outcome = BossGymComedyRules.onFlexBattleBossHit(state, 202)
+			assert.equal(outcome, "PlayerRoundWon")
+			assert.equal(state.lastWinnerUserId, 202)
+			state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.55, state.podiumX, state.podiumZ))
+			state = loseFlexRound(state)
+			assert.equal(state.playerWins, 1)
+			assert.equal(state.bossWins, 1)
+			state = winFlexRound(state, 203)
+			assert.equal(state.subPhase, "PrideCollapse")
+			assert.equal(state.playerWins, 2)
+			assert.equal(state.bossWins, 1)
+			state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.90, state.podiumX, state.podiumZ))
+			assert.equal(state.subPhase, "Resolved_PlayerWin")
+			assert.equal(state.downDurationSec, 5.5)
+		end
+	end)
+
+	t.test("B13/B15 G08 boss 2-0 win walks shockwaves, Exhausted, and Resolved_BossWin", function()
+		for _, monsterId in { 113, 115 } do
+			local state = mountG08(monsterId)
+			state = loseFlexRound(state)
+			assert.equal(state.bossWins, 1)
+			assert.equal(state.shockwaveCount, 1)
+			state = loseFlexRound(state)
+			assert.equal(state.subPhase, "ChampionPose")
+			assert.equal(state.bossWins, 2)
+			state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.05, state.podiumX, state.podiumZ))
+			assert.equal(state.subPhase, "Exhausted")
+			assert.equal(state.shockwaveCount, 3)
+			state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.80, state.podiumX, state.podiumZ))
+			assert.equal(state.subPhase, "Resolved_BossWin")
+			assert.falsy(state.grantCollapseDownReward)
+			assert.equal(state.downDurationSec, 0)
+		end
+	end)
+
+	t.test("Tail-break during G08 mid-round and mid-collapse cancels without a collapse reward", function()
+		local racing = mountG08(113)
+		racing = select(1, BossGymComedyRules.stepFlexBattle(racing, 0.40, racing.podiumX, racing.podiumZ))
+		local cancelled: boolean
+		racing, cancelled = BossGymComedyRules.onFlexBattleBossTailBroken(racing)
+		assert.truthy(cancelled)
+		assert.equal(racing.subPhase, "Cancelled_TailBroken")
+		assert.falsy(racing.grantCollapseDownReward)
+
+		local collapse = mountG08(115)
+		collapse = winFlexRound(collapse, 301)
+		collapse = winFlexRound(collapse, 301)
+		assert.equal(collapse.subPhase, "PrideCollapse")
+		collapse, cancelled = BossGymComedyRules.onFlexBattleBossTailBroken(collapse)
+		assert.truthy(cancelled)
+		assert.equal(collapse.subPhase, "Cancelled_TailBroken")
+		assert.falsy(collapse.grantCollapseDownReward)
+		assert.equal(collapse.downDurationSec, 0)
 	end)
 end

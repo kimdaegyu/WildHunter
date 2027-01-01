@@ -356,6 +356,9 @@ type FloorVisual = {
 	g05BackPlateCount: number?,
 	g07FoodModels: { [number]: Model }?,
 	g07InstanceId: number?,
+	g08PodiumModel: Model?,
+	g08InstanceId: number?,
+	g08PodiumScale: number?,
 	comedyElevationY: number?,
 	comedyPitchDeg: number?,
 	nextFlowerId: number,
@@ -2619,6 +2622,9 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		g05BackPlateCount = nil,
 		g07FoodModels = nil,
 		g07InstanceId = nil,
+		g08PodiumModel = nil,
+		g08InstanceId = nil,
+		g08PodiumScale = nil,
 		comedyElevationY = 0,
 		comedyPitchDeg = 0,
 		nextFlowerId = 0,
@@ -2941,7 +2947,7 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 					backLoadDamage = (runtime.activeComedy :: any).backLoadDamage,
 					backLoadThreshold = (runtime.activeComedy :: any).backLoadThreshold,
 				}
-				else {
+				elseif runtime.activeComedy.patternId == "G07" then {
 					patternId = "G07",
 					subPhase = runtime.activeComedy.subPhase,
 					instanceId = runtime.activeComedy.instanceId,
@@ -2956,6 +2962,16 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 							)
 					),
 					targetSlotIndex = (runtime.activeComedy :: any).targetSlotIndex,
+				}
+				else {
+					patternId = "G08",
+					subPhase = runtime.activeComedy.subPhase,
+					instanceId = runtime.activeComedy.instanceId,
+					roundIndex = (runtime.activeComedy :: any).roundIndex or 1,
+					playerWins = (runtime.activeComedy :: any).playerWins or 0,
+					bossWins = (runtime.activeComedy :: any).bossWins or 0,
+					outerRingRadius = (runtime.activeComedy :: any).outerRingRadius or 22,
+					innerRingRadius = (runtime.activeComedy :: any).innerRingRadius or 11,
 				})
 			else nil,
 		proteinBuff = if runtime.proteinBuff ~= nil
@@ -6960,6 +6976,98 @@ function Present.applyG07BellySlamHits(visual: FloorVisual, runtime: DungeonRunt
 	end)
 end
 
+function Present.clearG08Podium(visual: FloorVisual)
+	if visual.g08PodiumModel ~= nil then
+		if visual.g08PodiumModel.Parent ~= nil then
+			visual.g08PodiumModel:Destroy()
+		end
+		visual.g08PodiumModel = nil
+	end
+	visual.g08InstanceId = nil
+	visual.g08PodiumScale = nil
+	visual.comedyElevationY = 0
+	visual.comedyPitchDeg = 0
+end
+
+function Present.spawnG08Podium(visual: FloorVisual, flex: any)
+	Present.clearG08Podium(visual)
+	local scale = if type(flex.podiumScale) == "number" and flex.podiumScale > 0 then flex.podiumScale else 1.0
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local prefabName = Present.comedyRules.FLEX_BATTLE_PODIUM_PREFAB_NAME or "G08FlexPodium"
+	local template = if gymProps ~= nil then gymProps:FindFirstChild(prefabName) else nil
+	local podiumModel: Model
+	if template ~= nil and template:IsA("Model") then
+		podiumModel = template:Clone()
+		pcall(function()
+			podiumModel:ScaleTo(scale)
+		end)
+	else
+		local fallback = Instance.new("Model")
+		fallback.Name = prefabName
+		local root = makePart(
+			"PodiumRoot",
+			Vector3.new(15.0 * scale, 0.82 * scale, 15.0 * scale),
+			CFrame.new(0, 0.41 * scale, 0),
+			Color3.fromRGB(30, 36, 48),
+			Enum.Material.SmoothPlastic,
+			fallback
+		)
+		root.PivotOffset = CFrame.new(0, -0.41 * scale, 0)
+		fallback.PrimaryPart = root
+		podiumModel = fallback
+	end
+	for _, desc in podiumModel:GetDescendants() do
+		if desc:IsA("BasePart") then
+			desc.Anchored = true
+			desc.CanCollide = false
+			desc.CanTouch = false
+			desc.CanQuery = false
+			desc.CastShadow = false
+		end
+	end
+	podiumModel.Name = prefabName
+	podiumModel:SetAttribute("ComedyInstanceId", flex.instanceId)
+	local yaw = if type(flex.facingYawRad) == "number" then flex.facingYawRad else 0
+	podiumModel:PivotTo(CFrame.new(flex.podiumX, floorY, flex.podiumZ) * CFrame.Angles(0, yaw, 0))
+	podiumModel.Parent = visual.model
+	visual.g08PodiumModel = podiumModel
+	visual.g08InstanceId = flex.instanceId
+	visual.g08PodiumScale = scale
+end
+
+function Present.applyG08ShockwaveHits(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, event: any)
+	local originX = event.podiumX or visual.bossX
+	local originZ = event.podiumZ or visual.bossZ
+	local radius = if type(event.shockwaveRadius) == "number" and event.shockwaveRadius > 0
+		then event.shockwaveRadius
+		else 22.0
+	local dmg = if type(event.shockwaveDamage) == "number" and event.shockwaveDamage > 0
+		then event.shockwaveDamage
+		else 14
+	local isChampion = event.isChampion == true
+	Present.forEachCombatant(runtime, function(_userId, player, root, humanoid)
+		local pos = root.Position
+		if Present.comedyRules.evaluateFlexBattleShockwaveHit(originX, originZ, radius, pos.X, pos.Z) then
+			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, {
+				damage = dmg,
+				damageMode = "Fixed",
+				bypassIFrame = false,
+				impactType = "Knockback",
+				knockbackDist = if isChampion then 20 else 14,
+				downDurationSec = 0,
+				originX = originX,
+				originZ = originZ,
+				dirX = 0,
+				dirZ = 1,
+				hitstopSec = if isChampion then 0.08 else 0.05,
+				cameraShakePreset = if isChampion then "Heavy" else "Medium",
+			}, "JumpOrDodge")
+		end
+	end)
+end
+
 function Present.spawnG05PushUpMat(visual: FloorVisual, pu: any)
 	Present.clearG05PushUpMat(visual)
 	local scale = if type(pu.matScale) == "number" and pu.matScale > 0 then pu.matScale else 2.0
@@ -7552,6 +7660,7 @@ function Present.resetPhase2(visual: FloorVisual)
 	Present.clearG06Treadmill(visual)
 	Present.clearG05PushUpMat(visual)
 	Present.clearG07Foods(visual)
+	Present.clearG08Podium(visual)
 	Present.clearCleanseFlowers(visual)
 	Present.clearPhase4BProps(visual)
 	Present.clearStonePrisons(visual)
@@ -10723,6 +10832,177 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 			floorY = readTelegraphSurfaceY(visual.layout.originY),
 			reason = event.comedyReason or "Ended",
 		}, nil)
+	elseif event.kind == "ComedyFlexBattleSpawned" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G08" then
+			Present.spawnG08Podium(visual, runtime.activeComedy)
+		end
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleSpawn",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.podiumX or visual.bossX,
+			originZ = event.podiumZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			facingYawRad = event.facingYawRad or 0,
+			podiumScale = event.podiumScale or 1.0,
+			deckTopY = event.deckTopY or 0.82,
+			outerRingRadius = event.outerRingRadius or 22,
+			innerRingRadius = event.innerRingRadius or 11,
+		}, nil)
+	elseif event.kind == "ComedyFlexBattleRoundStarted" then
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleRound",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.podiumX or visual.bossX,
+			originZ = event.podiumZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			roundIndex = event.roundIndex or 1,
+			playerWins = event.playerWins or 0,
+			bossWins = event.bossWins or 0,
+			phase = "Telegraph",
+			telegraphSec = event.telegraphSec or 1.15,
+			windowSec = event.windowSec or 0.65,
+			outerRingRadius = event.outerRingRadius or 22,
+			innerRingRadius = event.innerRingRadius or 11,
+		}, nil)
+	elseif event.kind == "ComedyFlexBattleWindowOpened" then
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleRound",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.podiumX or visual.bossX,
+			originZ = event.podiumZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			roundIndex = event.roundIndex or 1,
+			playerWins = event.playerWins or 0,
+			bossWins = event.bossWins or 0,
+			phase = "Window",
+			telegraphSec = 0,
+			windowSec = event.windowSec or 0.65,
+			outerRingRadius = event.outerRingRadius or 22,
+			innerRingRadius = event.innerRingRadius or 11,
+		}, nil)
+	elseif event.kind == "ComedyFlexBattleRoundWonByBoss" then
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleHit",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.podiumX or visual.bossX,
+			originZ = event.podiumZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			roundIndex = event.roundIndex or 1,
+			playerWins = event.playerWins or 0,
+			bossWins = event.bossWins or 0,
+			outcome = "BossRoundWon",
+			userId = nil,
+		}, nil)
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleShockwave",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.podiumX or visual.bossX,
+			originZ = event.podiumZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			roundIndex = event.roundIndex or 1,
+			radius = event.shockwaveRadius or 22,
+			isChampion = false,
+			isImpact = false,
+		}, nil)
+	elseif event.kind == "ComedyFlexBattleChampionPoseStarted" then
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleShockwave",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.podiumX or visual.bossX,
+			originZ = event.podiumZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			roundIndex = event.roundIndex or 3,
+			radius = event.shockwaveRadius or 26,
+			isChampion = true,
+			isImpact = false,
+		}, nil)
+	elseif event.kind == "ComedyFlexBattleShockwaveImpact" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil then
+			Present.applyG08ShockwaveHits(visual, runtime, event)
+		end
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleShockwave",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.podiumX or visual.bossX,
+			originZ = event.podiumZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			roundIndex = event.roundIndex or 1,
+			radius = event.shockwaveRadius or 22,
+			isChampion = event.isChampion == true,
+			isImpact = true,
+		}, nil)
+	elseif event.kind == "ComedyFlexBattlePrideCollapseStarted" then
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleCollapse",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.podiumX or visual.bossX,
+			originZ = event.podiumZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			playerWins = event.playerWins or 2,
+			bossWins = event.bossWins or 0,
+			isKnockdown = false,
+			downDurationSec = 0,
+		}, nil)
+	elseif event.kind == "ComedyFlexBattleCollapseKnockdown" then
+		visual.comedyElevationY = 0
+		visual.comedyPitchDeg = 0
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleCollapse",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.podiumX or visual.bossX,
+			originZ = event.podiumZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			playerWins = event.playerWins or 2,
+			bossWins = event.bossWins or 0,
+			isKnockdown = true,
+			downDurationSec = event.downDurationSec or 5.5,
+		}, nil)
+	elseif event.kind == "ComedyFlexBattleEnded" then
+		Present.clearG08Podium(visual)
+		Present.sendPacket(visual, {
+			kind = "G08FlexBattleEnd",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			reason = event.comedyReason or "Ended",
+			playerWins = event.playerWins or 0,
+			bossWins = event.bossWins or 0,
+		}, nil)
 	elseif event.kind == "BossRespawned" or event.kind == "BossReset" then
 		visual.bossX = visual.layout.bossSpawn.x
 		visual.bossZ = visual.layout.bossSpawn.z
@@ -12068,15 +12348,63 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 					end
 				end
 			elseif cd.subPhase == "Tantrum" then
-				-- Boss_Common_Knockdown_Flail_Loop is authored upright; pitch -90 deg face-down
-				-- and anchor root Y to visual.bossLyingHalfHeight (matching KnockedDown) so the boss
-				-- stays cleanly on the floor surface and never sinks underground on B13 or B15.
-				visual.comedyPitchDeg = -90
-				local lyingOffset = math.max(1.2, visual.bossLyingHalfHeight)
-				visual.comedyElevationY = lyingOffset - visual.bossFootOffset
+				-- Handled by the shared skinned face-down grounding path (resolveSkinnedKnockdownPose +
+				-- measureKnockdownLying) below so pitch (+90 face-down) and rootOffsetY are never double-applied.
+				visual.comedyPitchDeg = 0
+				visual.comedyElevationY = 0
 			else
 				visual.comedyElevationY = 0
 				visual.comedyPitchDeg = 0
+			end
+		elseif activeComedy.patternId == "G08" then
+			local flex = activeComedy :: any
+			visual.comedyPitchDeg = 0
+			if flex.subPhase == "PodiumDrop" then
+				visual.comedyElevationY = 0
+				local dx = (flex.podiumX or visual.bossX) - visual.bossX
+				local dz = (flex.podiumZ or visual.bossZ) - visual.bossZ
+				if dx * dx + dz * dz > 1e-4 then
+					local desiredYaw = math.atan2(-dx, -dz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.4, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+				end
+			elseif flex.subPhase == "RunToPodium" then
+				visual.comedyElevationY = 0
+				local dx = (flex.podiumX or visual.bossX) - visual.bossX
+				local dz = (flex.podiumZ or visual.bossZ) - visual.bossZ
+				local distToPodium = math.sqrt(dx * dx + dz * dz)
+				if distToPodium > 0.5 then
+					local nx = dx / distToPodium
+					local nz = dz / distToPodium
+					local desiredYaw = math.atan2(-nx, -nz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.8, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+					local step = math.min(16.0 * dt, distToPodium)
+					if step > 1e-4 then
+						local layout = visual.layout
+						visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+							visual.bossX,
+							visual.bossZ,
+							nx,
+							nz,
+							step,
+							layout.bossArenaCenter.x,
+							layout.bossArenaCenter.z,
+							layout.bossArenaRadius
+						)
+						comedyMoved = true
+					end
+				end
+			elseif flex.subPhase == "PrideCollapse" then
+				local deckY = if type(flex.deckTopY) == "number" then flex.deckTopY else 0.82
+				local lift = Present.comedyRules.getFlexBattleCollapseBaselineLift(bossMonsterId)
+				visual.comedyElevationY = deckY + lift
+			else
+				local deckY = if type(flex.deckTopY) == "number" then flex.deckTopY else 0.82
+				visual.comedyElevationY = deckY
+				local desiredYaw = if type(flex.facingYawRad) == "number" then flex.facingYawRad else visual.bossYaw
+				local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 3.0, 0, 1)
+				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
 			end
 		else
 			visual.comedyElevationY = 0
@@ -12509,6 +12837,47 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				clipSpeed = 1.15
 				comedyForceLooped = true
 			end
+		elseif activeComedy.patternId == "G08" then
+			local flex = activeComedy :: any
+			if flex.subPhase == "RunToPodium" and comedyMoved then
+				gymClip = "Boss_Common_Chase_Loop"
+				gymFallbacks = { "Boss_Common_Walk_Loop", "Boss_AshWyvern_Walk" }
+				clipSpeed = 1.0
+				comedyForceLooped = true
+			elseif flex.subPhase == "RoundTelegraph" or flex.subPhase == "FlexWindow" then
+				gymClip = Present.comedyRules.FLEX_BATTLE_POSE_CLIP_NAME or "Boss_Gym_Intro_Flex"
+				gymFallbacks = { "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.0
+				comedyForceLooped = true
+			elseif flex.subPhase == "RoundResult" then
+				if flex.lastRoundWinner == "Player" then
+					gymClip = Present.comedyRules.FLEX_BATTLE_FLINCH_CLIP_NAME or "Boss_Common_HitFlinch"
+					gymFallbacks = { "Boss_AshWyvern_HitFlinch" }
+					clipSpeed = Present.comedyRules.FLEX_BATTLE_FLINCH_SPEED_MULT or 0.58181818
+					comedyForceLooped = false
+				else
+					gymClip = Present.comedyRules.FLEX_BATTLE_SHOCKWAVE_CLIP_NAME or "Boss_Common_StompWave"
+					gymFallbacks = { "Boss_AshWyvern_AshRoarSlam_01" }
+					clipSpeed = Present.comedyRules.FLEX_BATTLE_SHOCKWAVE_SPEED_MULT or 1.77777778
+					comedyForceLooped = false
+				end
+			elseif flex.subPhase == "ChampionPose" then
+				gymClip = Present.comedyRules.FLEX_BATTLE_SHOCKWAVE_CLIP_NAME or "Boss_Common_StompWave"
+				gymFallbacks = { "Boss_AshWyvern_AshRoarSlam_01" }
+				clipSpeed = Present.comedyRules.FLEX_BATTLE_SHOCKWAVE_SPEED_MULT or 1.77777778
+				comedyForceLooped = false
+			elseif flex.subPhase == "PrideCollapse" then
+				-- TASK-305: Defeat_FallBack is published with Looped=true; override Looped=false so it collapses once.
+				gymClip = Present.comedyRules.FLEX_BATTLE_COLLAPSE_CLIP_NAME or "Boss_Gym_Defeat_FallBack"
+				gymFallbacks = { "Boss_Common_Knockdown_Loop", "Boss_AshWyvern_Knockdown_Loop" }
+				clipSpeed = 1.0
+				comedyForceLooped = false
+			elseif flex.subPhase == "Exhausted" then
+				gymClip = "Boss_Common_Exhausted_Tired"
+				gymFallbacks = { "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.15
+				comedyForceLooped = true
+			end
 		end
 	elseif
 		activeComedy == nil
@@ -12712,31 +13081,36 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		pitchDeg = 0
 		rollDeg = 0
 		local usedFaceDown = false
-		if isSkinnedBoss and boss.phase == "KnockedDown" then
+		local isG07Tantrum = activeComedy ~= nil
+			and activeComedy.patternId == "G07"
+			and activeComedy.subPhase == "Tantrum"
+		if isSkinnedBoss and (boss.phase == "KnockedDown" or isG07Tantrum) then
+			local kdElapsed = if isG07Tantrum then ((activeComedy :: any).subPhaseElapsed or 0) else boss.phaseElapsed
+			local kdDuration = if isG07Tantrum then 1.60 else boss.statusDuration
 			local hasAuthoredKnockdown = hasAuthoredPhaseClip and isAnimationTorsoCollapsed(visual)
 			local _, posePitch, poseRoll = BossPoseRules.resolveSkinnedKnockdownPose(
-				boss.phase,
+				"KnockedDown",
 				visual.bossFootOffset,
 				visual.bossLyingHalfHeight,
 				hasAuthoredKnockdown,
-				boss.phaseElapsed,
-				boss.statusDuration
+				kdElapsed,
+				kdDuration
 			)
 			local useFaceDown, kdPitch, kdRoll, kdOffsetY = BossPoseRules.resolveSkinnedKnockdownPose(
-				boss.phase,
+				"KnockedDown",
 				visual.bossFootOffset,
 				Present.measureKnockdownLying(visual, posePitch, poseRoll, dt),
 				hasAuthoredKnockdown,
-				boss.phaseElapsed,
-				boss.statusDuration
+				kdElapsed,
+				kdDuration
 			)
 			if useFaceDown then
 				usedFaceDown = true
 				rootOffsetY = kdOffsetY
 				pitchDeg = kdPitch
 				rollDeg = kdRoll
-				visual.knockdownElapsed = boss.phaseElapsed
-				visual.knockdownDuration = boss.statusDuration
+				visual.knockdownElapsed = kdElapsed
+				visual.knockdownDuration = kdDuration
 				visual.knockdownSampledAt = os.clock()
 			end
 		end
@@ -14479,6 +14853,24 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 				crushed = outcome.comedyPushUpCrushed == true,
 			}, nil)
 		end
+		if outcome.comedyFlexBattleHit ~= nil and clearedFloor ~= nil then
+			local flexHit = outcome.comedyFlexBattleHit
+			Present.sendPacket(visual, {
+				kind = "G08FlexBattleHit",
+				resetSeq = clearedFloor.bossResetSeq,
+				castId = clearedFloor.bossCastSeq,
+				stageId = 0,
+				seq = flexHit.instanceId,
+				originX = flexHit.podiumX,
+				originZ = flexHit.podiumZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				roundIndex = flexHit.roundIndex,
+				playerWins = flexHit.playerWins,
+				bossWins = flexHit.bossWins,
+				outcome = flexHit.outcome,
+				userId = flexHit.userId,
+			}, nil)
+		end
 		if outcome.comedyCancelledReason ~= nil and clearedFloor ~= nil then
 			if outcome.comedyCancelledPattern == "G03" then
 				Present.clearG03Barbell(visual, true)
@@ -14559,6 +14951,21 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 					originZ = visual.bossZ,
 					floorY = readTelegraphSurfaceY(visual.layout.originY),
 					reason = outcome.comedyCancelledReason,
+				}, nil)
+			elseif outcome.comedyCancelledPattern == "G08" then
+				Present.clearG08Podium(visual)
+				Present.sendPacket(visual, {
+					kind = "G08FlexBattleEnd",
+					resetSeq = clearedFloor.bossResetSeq,
+					castId = clearedFloor.bossCastSeq,
+					stageId = 0,
+					seq = outcome.comedyCancelledInstanceId or 0,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					floorY = readTelegraphSurfaceY(visual.layout.originY),
+					reason = outcome.comedyCancelledReason,
+					playerWins = 0,
+					bossWins = 0,
 				}, nil)
 			else
 				Present.clearEgoMirror(visual)

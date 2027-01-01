@@ -261,6 +261,14 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	BossG07PlayerAtkBonusPerStack = 0.25,
 	BossG07PlayerBuffDurationSec = 10,
 	BossG07TantrumDownSec = 5,
+	BossG08WinsRequired = 2,
+	BossG08TelegraphBaseSec = 1.15,
+	BossG08WindowBaseSec = 0.65,
+	BossG08EarlyLockoutSec = 0.4,
+	BossG08RoundShockwaveRadius = 22,
+	BossG08ChampionShockwaveRadius = 26,
+	BossG08ChampionShockwaveDamageMult = 1.25,
+	BossG08CollapseDownSec = 5.5,
 }
 
 local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
@@ -843,6 +851,14 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		g07PlayerAtkBonusPerStack = constValue(tables.consts, "BossG07PlayerAtkBonusPerStack"),
 		g07PlayerBuffDurationSec = constValue(tables.consts, "BossG07PlayerBuffDurationSec"),
 		g07TantrumDownSec = constValue(tables.consts, "BossG07TantrumDownSec"),
+		g08WinsRequired = constValue(tables.consts, "BossG08WinsRequired"),
+		g08TelegraphBaseSec = constValue(tables.consts, "BossG08TelegraphBaseSec"),
+		g08WindowBaseSec = constValue(tables.consts, "BossG08WindowBaseSec"),
+		g08EarlyLockoutSec = constValue(tables.consts, "BossG08EarlyLockoutSec"),
+		g08RoundShockwaveRadius = constValue(tables.consts, "BossG08RoundShockwaveRadius"),
+		g08ChampionShockwaveRadius = constValue(tables.consts, "BossG08ChampionShockwaveRadius"),
+		g08ChampionShockwaveDamageMult = constValue(tables.consts, "BossG08ChampionShockwaveDamageMult"),
+		g08CollapseDownSec = constValue(tables.consts, "BossG08CollapseDownSec"),
 	})
 	local useTempCombatPrefabs = constBool(tables.consts, "UseTempCombatPrefabs", false)
 	local tempSwarmTestCount = constValue(tables.consts, "TempSwarmTestCount")
