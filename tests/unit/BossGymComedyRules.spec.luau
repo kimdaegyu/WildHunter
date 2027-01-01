@@ -246,7 +246,7 @@ return function(t: any)
 		assert.equal(state.subPhase, "Spotted")
 		assert.truthy(state.showTailHint)
 		local events: { string }
-		state, events = BossGymComedyRules.stepMirror(state, 0.75, 0, 0)
+		state, events = BossGymComedyRules.stepMirror(state, 1.20, 0, 0)
 		assert.equal(state.subPhase, "RunningToMirror")
 		assert.equal(countEvents(events, "RunStarted"), 1)
 
@@ -284,7 +284,7 @@ return function(t: any)
 
 	t.test("FlexSparkleBeat fires at 0.20s and 1.40s across cycles without skip or duplicate", function()
 		local state = startMirror(false)
-		state = select(1, BossGymComedyRules.stepMirror(state, 0.75, 0, 0))
+		state = select(1, BossGymComedyRules.stepMirror(state, 1.20, 0, 0))
 		state = select(1, BossGymComedyRules.stepMirror(state, 3.0, 0, 0))
 		assert.equal(state.subPhase, "Flexing")
 
@@ -307,7 +307,7 @@ return function(t: any)
 	t.test("Tail 3x multiplier applies only while Flexing with an intact tail", function()
 		local intact = startMirror(false)
 		assert.equal(BossGymComedyRules.getTailBreakMultiplier(intact, false), 1.0)
-		intact = select(1, BossGymComedyRules.stepMirror(intact, 0.75, 0, 0))
+		intact = select(1, BossGymComedyRules.stepMirror(intact, 1.20, 0, 0))
 		assert.equal(BossGymComedyRules.getTailBreakMultiplier(intact, false), 1.0)
 		intact = select(1, BossGymComedyRules.stepMirror(intact, 0.1, intact.standX, intact.standZ))
 		assert.equal(intact.subPhase, "Flexing")
@@ -316,7 +316,7 @@ return function(t: any)
 
 		local prebroken = startMirror(true)
 		assert.falsy(prebroken.showTailHint)
-		prebroken = select(1, BossGymComedyRules.stepMirror(prebroken, 0.75, 0, 0))
+		prebroken = select(1, BossGymComedyRules.stepMirror(prebroken, 1.20, 0, 0))
 		prebroken = select(1, BossGymComedyRules.stepMirror(prebroken, 0.1, prebroken.standX, prebroken.standZ))
 		assert.equal(prebroken.subPhase, "Flexing")
 		assert.equal(BossGymComedyRules.getTailBreakMultiplier(prebroken, false), 1.0)
@@ -406,7 +406,7 @@ return function(t: any)
 		assert.equal((comedy :: any).g02FlexDurationSec, 7.5)
 		assert.equal((comedy :: any).g02ShatterDownSec, 5.5)
 		assert.equal((comedy :: any).g02TailBreakMult, 3)
-		assert.equal((comedy :: any).g02SpottedSec, 0.75)
+		assert.equal((comedy :: any).g02SpottedSec, 1.20)
 		assert.equal((comedy :: any).g02ShockFreezeSec, 0.55)
 		assert.equal((comedy :: any).g03TotalReps, 5)
 		assert.equal((comedy :: any).g03LegKnockdownMult, 3)
@@ -414,7 +414,7 @@ return function(t: any)
 		assert.equal((comedy :: any).g03ToppleDownSec, 5)
 		assert.equal((comedy :: any).g03ExhaustedSec, 2.5)
 		assert.equal((comedy :: any).g03ShockwaveDamageMult, 0.85)
-		assert.equal((comedy :: any).g03DropSec, 0.80)
+		assert.equal((comedy :: any).g03DropSec, 1.20)
 		assert.equal((comedy :: any).g03RunTimeoutSec, 3.0)
 		assert.equal((comedy :: any).g03ToppleFallSec, 1.15)
 		assert.equal((comedy :: any).g01TargetClearSec, 55)
@@ -425,17 +425,17 @@ return function(t: any)
 		assert.equal((comedy :: any).g01RageDamageMult, 1.4)
 		assert.equal((comedy :: any).g01RageSpeedMult, 1.3)
 		assert.equal((comedy :: any).g01RageExhaustedSec, 2)
-		assert.equal((comedy :: any).g01SpottedSec, 1.0)
+		assert.equal((comedy :: any).g01SpottedSec, 1.20)
 		assert.equal((comedy :: any).g01MaxCombinedSpeedMult, 1.45)
 		assert.equal((comedy :: any).g04TotalSwings, 3)
-		assert.equal((comedy :: any).g04FlightSpeed, 92)
+		assert.equal((comedy :: any).g04FlightSpeed, 184)
 		assert.equal((comedy :: any).g04FlightDamageMult, 1.15)
 		assert.equal((comedy :: any).g04BounceDamageMult, 0.95)
 		assert.equal((comedy :: any).g04BounceDurationSec, 0.6)
 		assert.equal((comedy :: any).g04OffBalanceSec, 3.8)
 		assert.equal((comedy :: any).g04CounterDpsSec, 1.6)
 		assert.equal((comedy :: any).g04ToppleDownSec, 5)
-		assert.equal((comedy :: any).g04DropSec, 0.80)
+		assert.equal((comedy :: any).g04DropSec, 1.20)
 		assert.equal((comedy :: any).g04SlipRecoilSec, 0.70)
 		assert.equal((comedy :: any).g04ToppleFallSec, 1.15)
 		assert.equal((comedy :: any).g06RunDurationSec, 10)
@@ -445,7 +445,7 @@ return function(t: any)
 		assert.equal((comedy :: any).g06WallCrashFallSec, 1.15)
 		assert.equal((comedy :: any).g06WallCrashDownSec, 5)
 		assert.equal((comedy :: any).g06LaunchApexHeight, 10)
-		assert.equal((comedy :: any).g06DropSec, 0.80)
+		assert.equal((comedy :: any).g06DropSec, 1.20)
 		assert.equal((comedy :: any).g06RunTimeoutSec, 3.0)
 		assert.equal((comedy :: any).g05TotalReps, 5)
 		assert.equal((comedy :: any).g05ShockwaveDamageMult, 0.85)
@@ -455,7 +455,7 @@ return function(t: any)
 		assert.equal((comedy :: any).g05CrushDpsSec, 2.6)
 		assert.equal((comedy :: any).g05CrushDownSec, 5)
 		assert.equal((comedy :: any).g05ExhaustedSec, 2)
-		assert.equal((comedy :: any).g05DropSec, 0.75)
+		assert.equal((comedy :: any).g05DropSec, 1.20)
 		assert.equal((comedy :: any).g05RunTimeoutSec, 3.0)
 		assert.equal((comedy :: any).g05CrushCollapseSec, 0.55)
 		assert.equal((comedy :: any).g05FinisherFlexSec, 1.15)
@@ -467,7 +467,7 @@ return function(t: any)
 		assert.equal((comedy :: any).g07PlayerAtkBonusPerStack, 0.25)
 		assert.equal((comedy :: any).g07PlayerBuffDurationSec, 10)
 		assert.equal((comedy :: any).g07TantrumDownSec, 5)
-		assert.equal((comedy :: any).g07DropSec, 0.35)
+		assert.equal((comedy :: any).g07DropSec, 1.20)
 		assert.equal((comedy :: any).g07BossEatSec, 0.857)
 		assert.equal((comedy :: any).g07BellySlamSec, 1.25)
 		assert.equal((comedy :: any).g07TantrumSec, 1.60)
@@ -493,7 +493,7 @@ return function(t: any)
 		assert.equal((fallback :: any).g01RageDamageMult, 1.4)
 		assert.equal((fallback :: any).g01DrinkDurationSec, 5)
 		assert.equal((fallback :: any).g04TotalSwings, 3)
-		assert.equal((fallback :: any).g04FlightSpeed, 92)
+		assert.equal((fallback :: any).g04FlightSpeed, 184)
 		assert.equal((fallback :: any).g04OffBalanceSec, 3.8)
 		assert.equal((fallback :: any).g04ToppleDownSec, 5)
 		assert.equal((fallback :: any).g06RunDurationSec, 10)
@@ -566,7 +566,7 @@ return function(t: any)
 	end
 
 	local function enterSquatting(state: BossGymComedyRules.SquatState): BossGymComedyRules.SquatState
-		state = select(1, BossGymComedyRules.stepSquat(state, 0.80, 0, 0))
+		state = select(1, BossGymComedyRules.stepSquat(state, 1.20, 0, 0))
 		return select(1, BossGymComedyRules.stepSquat(state, 0, state.standX, state.standZ))
 	end
 
@@ -729,7 +729,7 @@ return function(t: any)
 		assert.equal(state.subPhase, "BarbellDrop")
 		assert.equal(state.repIndex, 0)
 		local events: { string }
-		state, events = BossGymComedyRules.stepSquat(state, 0.80, 0, 0)
+		state, events = BossGymComedyRules.stepSquat(state, 1.20, 0, 0)
 		assert.equal(state.subPhase, "RunningToBarbell")
 		assert.equal(countEvents(events, "SquatRunStarted"), 1)
 
@@ -957,7 +957,7 @@ return function(t: any)
 	end
 
 	local function enterDrinking(state: BossGymComedyRules.ProteinState): BossGymComedyRules.ProteinState
-		state = select(1, BossGymComedyRules.stepProtein(state, 1.0, 0, 0))
+		state = select(1, BossGymComedyRules.stepProtein(state, 1.20, 0, 0))
 		return select(1, BossGymComedyRules.stepProtein(state, 0, state.standX, state.standZ))
 	end
 
@@ -1083,7 +1083,7 @@ return function(t: any)
 		assert.equal(state.subPhase, "Spotted")
 		assert.equal(state.liquidStage, 4)
 		local events: { string }
-		state, events = BossGymComedyRules.stepProtein(state, 1.0, 0, 0)
+		state, events = BossGymComedyRules.stepProtein(state, 1.20, 0, 0)
 		assert.equal(state.subPhase, "RunningToShaker")
 		assert.equal(countEvents(events, "ProteinRunStarted"), 1)
 
@@ -1226,7 +1226,7 @@ return function(t: any)
 		assert.truthy(cancelled)
 		assert.equal(spit.subPhase, "Cancelled_TailBroken")
 		assert.falsy(spit.grantInterruptDownReward)
-		spit = select(1, BossGymComedyRules.stepProtein(spit, 1.0, 0, 0))
+		spit = select(1, BossGymComedyRules.stepProtein(spit, 1.20, 0, 0))
 		assert.equal(spit.subPhase, "Cancelled_TailBroken")
 
 		local toss = enterDrinking(startProtein())
@@ -1334,7 +1334,7 @@ return function(t: any)
 	end
 
 	local function enterSwinging(state: BossGymComedyRules.KettlebellState): BossGymComedyRules.KettlebellState
-		state = select(1, BossGymComedyRules.stepKettlebell(state, 0.80, 0, 0, nil, nil))
+		state = select(1, BossGymComedyRules.stepKettlebell(state, 1.20, 0, 0, nil, nil))
 		return select(1, BossGymComedyRules.stepKettlebell(state, 0.05, state.standX, state.standZ, nil, nil))
 	end
 
@@ -1469,7 +1469,7 @@ return function(t: any)
 		function()
 			local state = startKettlebell(113)
 			local events: { string }
-			state, events = BossGymComedyRules.stepKettlebell(state, 0.80, 0, 0, 20, 0)
+			state, events = BossGymComedyRules.stepKettlebell(state, 1.20, 0, 0, 20, 0)
 			assert.equal(state.subPhase, "RunningToKettlebell")
 			assert.equal(countEvents(events, "KettlebellRunStarted"), 1)
 
@@ -1636,7 +1636,7 @@ return function(t: any)
 		assert.equal(applied, 0)
 
 		local defaults = BossGymComedyRules.resolveConfig({ g04FlightSpeed = 0 / 0, g04OffBalanceSec = 4.1 })
-		assert.equal(defaults.g04FlightSpeed, 92.0)
+		assert.equal(defaults.g04FlightSpeed, 184.0)
 		assert.equal(defaults.g04OffBalanceSec, 4.1)
 		assert.equal(BossGymComedyRules.resolveConfig({ g04TotalSwings = 9 }).g04TotalSwings, 5)
 		assert.equal(BossGymComedyRules.resolveConfig({ g04TotalSwings = 1 }).g04TotalSwings, 2)
@@ -1704,7 +1704,7 @@ return function(t: any)
 	end
 
 	local function enterBelt(state: BossGymComedyRules.TreadmillState): BossGymComedyRules.TreadmillState
-		state = select(1, BossGymComedyRules.stepTreadmill(state, 0.80, 0, 0))
+		state = select(1, BossGymComedyRules.stepTreadmill(state, 1.20, 0, 0))
 		return select(1, BossGymComedyRules.stepTreadmill(state, 0.05, state.bossDeckX, state.bossDeckZ))
 	end
 
@@ -1852,7 +1852,7 @@ return function(t: any)
 		function()
 			local state = startTreadmill(113, 1.30)
 			local events: { string }
-			state, events = BossGymComedyRules.stepTreadmill(state, 0.80, 0, 0)
+			state, events = BossGymComedyRules.stepTreadmill(state, 1.20, 0, 0)
 			assert.equal(state.subPhase, "RunningToTreadmill")
 			assert.equal(countEvents(events, "TreadmillRunStarted"), 1)
 
@@ -1946,7 +1946,7 @@ return function(t: any)
 		local phases: { BossGymComedyRules.TreadmillState } = {}
 		local drop = startTreadmill()
 		table.insert(phases, drop)
-		local running = select(1, BossGymComedyRules.stepTreadmill(drop, 0.80, 0, 0))
+		local running = select(1, BossGymComedyRules.stepTreadmill(drop, 1.20, 0, 0))
 		table.insert(phases, running)
 		local belt = enterBelt(startTreadmill())
 		table.insert(phases, belt)
@@ -2068,7 +2068,7 @@ return function(t: any)
 	end
 
 	local function enterPushUps(state: BossGymComedyRules.PushUpState): BossGymComedyRules.PushUpState
-		state = select(1, BossGymComedyRules.stepPushUp(state, 0.75, 0, 0))
+		state = select(1, BossGymComedyRules.stepPushUp(state, 1.20, 0, 0))
 		return select(1, BossGymComedyRules.stepPushUp(state, 0.05, state.matX, state.matZ))
 	end
 
@@ -2224,7 +2224,7 @@ return function(t: any)
 			assert.equal(state.subPhase, "MatDrop")
 			assert.equal(state.repIndex, 0)
 			local events: { string }
-			state, events = BossGymComedyRules.stepPushUp(state, 0.75, 0, 0)
+			state, events = BossGymComedyRules.stepPushUp(state, 1.20, 0, 0)
 			assert.equal(state.subPhase, "RunningToMat")
 			assert.equal(countEvents(events, "PushUpRunStarted"), 1)
 
@@ -2339,7 +2339,7 @@ return function(t: any)
 		local phases: { BossGymComedyRules.PushUpState } = {}
 		local drop = startPushUp()
 		table.insert(phases, drop)
-		local running = select(1, BossGymComedyRules.stepPushUp(drop, 0.75, 0, 0))
+		local running = select(1, BossGymComedyRules.stepPushUp(drop, 1.20, 0, 0))
 		table.insert(phases, running)
 		local madness = enterPushUps(startPushUp())
 		table.insert(phases, madness)
@@ -2460,7 +2460,7 @@ return function(t: any)
 	end
 
 	local function enterFoodRace(state: BossGymComedyRules.CheatDayState): BossGymComedyRules.CheatDayState
-		return select(1, BossGymComedyRules.stepCheatDay(state, 0.85, 0, 0, {}))
+		return select(1, BossGymComedyRules.stepCheatDay(state, 1.20, 0, 0, {}))
 	end
 
 	local function countG07Events(events: { BossGymComedyRules.G07StepEvent }, kind: string): number
@@ -2921,7 +2921,7 @@ return function(t: any)
 	local function enterFlexBattleTelegraph(
 		state: BossGymComedyRules.FlexBattleState
 	): BossGymComedyRules.FlexBattleState
-		state = select(1, BossGymComedyRules.stepFlexBattle(state, 0.85, state.podiumX, state.podiumZ))
+		state = select(1, BossGymComedyRules.stepFlexBattle(state, 1.20, state.podiumX, state.podiumZ))
 		return select(1, BossGymComedyRules.stepFlexBattle(state, 0.05, state.podiumX, state.podiumZ))
 	end
 
@@ -3047,7 +3047,7 @@ return function(t: any)
 		local state = startFlexBattle(113)
 		assert.equal(state.subPhase, "PodiumDrop")
 		local events: { BossGymComedyRules.G08StepEvent }
-		state, events = BossGymComedyRules.stepFlexBattle(state, 0.84, 40, 0)
+		state, events = BossGymComedyRules.stepFlexBattle(state, 1.19, 40, 0)
 		assert.equal(state.subPhase, "PodiumDrop")
 		assert.equal(#events, 0)
 		state, events = BossGymComedyRules.stepFlexBattle(state, 0.02, 40, 0)
@@ -3228,7 +3228,7 @@ return function(t: any)
 		local phases: { BossGymComedyRules.FlexBattleState } = {}
 		local drop = startFlexBattle(113)
 		table.insert(phases, drop)
-		local running = select(1, BossGymComedyRules.stepFlexBattle(drop, 0.85, 40, 0))
+		local running = select(1, BossGymComedyRules.stepFlexBattle(drop, 1.20, 40, 0))
 		assert.equal(running.subPhase, "RunToPodium")
 		table.insert(phases, running)
 		local telegraph = enterFlexBattleTelegraph(startFlexBattle(113))
@@ -3325,6 +3325,61 @@ return function(t: any)
 		assert.equal((comedy :: any).g08ChampionShockwaveRadius, 26)
 		assert.equal((comedy :: any).g08ChampionShockwaveDamageMult, 1.25)
 		assert.equal((comedy :: any).g08CollapseDownSec, 5.5)
+	end)
+
+	t.test("TASK-310 unified 1.20s intro flow, pattern emote profiles, and 150% presentation scale", function()
+		assert.near(BossGymComedyRules.EMOTE_NOTICE_DELAY_SEC, 0.20)
+		assert.near(BossGymComedyRules.EMOTE_DURATION_SEC, 1.00)
+		assert.near(BossGymComedyRules.EMOTE_TOTAL_INTRO_SEC, 1.20)
+		assert.near(BossGymComedyRules.PRESENTATION_SCALE_MULT, 1.50)
+
+		local cfg = BossGymComedyRules.getDefaultConfig()
+		assert.near(cfg.g01SpottedSec, 1.20)
+		assert.near(cfg.g02SpottedSec, 1.20)
+		assert.near(cfg.g03DropSec, 1.20)
+		assert.near(cfg.g04DropSec, 1.20)
+		assert.near(cfg.g05DropSec, 1.20)
+		assert.near(cfg.g06DropSec, 1.20)
+		assert.near(cfg.g07DropSec, 1.20)
+		assert.near(cfg.g08DropSec, 1.20)
+
+		-- Verify G03 Barbell stays in BarbellDrop at 1.00s (no premature run) and transitions at 1.20s
+		local barbellPlacement = BossGymComedyRules.resolveBarbellPlacement({
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			bossScale = 1.30,
+			monsterId = 113,
+		})
+		assert.truthy(barbellPlacement ~= nil)
+		local g03 = BossGymComedyRules.createSquatState(1, barbellPlacement :: any, 1000, 0)
+		local g03At1s, g03Ev1 = BossGymComedyRules.stepSquat(g03, 1.00, 0, 0)
+		assert.equal(g03At1s.subPhase, "BarbellDrop")
+		assert.equal(#g03Ev1, 0)
+		local g03At12s, g03Ev2 = BossGymComedyRules.stepSquat(g03At1s, 0.20, 0, 0)
+		assert.equal(g03At12s.subPhase, "RunningToBarbell")
+		assert.equal(#g03Ev2, 1)
+
+		local patterns: { BossGymComedyRules.ComedyPatternId } =
+			{ "G01", "G02", "G03", "G04", "G05", "G06", "G07", "G08" }
+		for _, pid in ipairs(patterns) do
+			local profile = BossGymComedyRules.getPatternEmoteProfile(pid)
+			assert.equal(profile.patternId, pid)
+			assert.equal(profile.initialEmote, "Surprised")
+			assert.near(profile.noticeDelaySec, 0.20)
+			assert.near(profile.durationSec, 1.00)
+			assert.truthy(profile.flipAtSec > 0 and profile.flipAtSec < profile.durationSec)
+			assert.truthy(type(profile.sfxCue) == "string" and #profile.sfxCue > 0)
+		end
+
+		local sw, sh = BossGymComedyRules.scalePresentationSize(4.6, 1.8)
+		assert.near(sw, 6.9)
+		assert.near(sh, 2.7)
+		local zw, zh = BossGymComedyRules.scalePresentationSize(-2, 0 / 0)
+		assert.equal(zw, 0)
+		assert.equal(zh, 0)
 	end)
 
 	t.test("rules module stays pure Luau with strict mode and zero engine globals", function()

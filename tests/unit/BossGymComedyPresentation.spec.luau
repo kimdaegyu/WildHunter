@@ -6,6 +6,7 @@ local LocalizationKeys = require("../../src/ReplicatedStorage/Core/LocalizationK
 local SoundTableLoader = require("../../src/ReplicatedStorage/Shared/Config/SoundTableLoader")
 local BossGymComedyRules = require("../../src/ReplicatedStorage/Shared/Rules/BossGymComedyRules")
 local TelegraphVisualRules = require("../../src/ReplicatedStorage/Shared/Rules/TelegraphVisualRules")
+local BossEmotesSlots = require("../../src/ReplicatedStorage/Core/Atlases/BossEmotesSlots")
 
 local LOCALIZATION_PATH = "src/localization/WildHunter.csv"
 local SOUND_PATH = "src/ReplicatedStorage/Shared/Table/SoundDataSheet.txt"
@@ -1558,5 +1559,159 @@ return function(t: any)
 		assert.equal(reduced.counterSparks, 5)
 		assert.equal(reduced.shockwaveDebris, 5)
 		assert.equal(reduced.collapseSparks, 6)
+	end)
+
+	t.test("SoundDataSheet contains unified BossPropSpawnPop and BossEmote cues at Id 130..135", function()
+		local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+		local expectedEmoteSfx = {
+			{
+				id = 130,
+				key = "BossPropSpawnPop",
+				spatial = "World3D",
+				assetId = "rbxassetid://9119902088",
+				volume = 0.86,
+				speedMin = 1.12,
+				speedMax = 1.24,
+				cooldown = 0.10,
+				maxConcurrent = 4,
+				priority = 86,
+				minDist = 18,
+				maxDist = 170,
+				fadeOut = 0.08,
+				maxDuration = 1.1,
+			},
+			{
+				id = 131,
+				key = "BossEmoteSurprised",
+				spatial = "Global2D",
+				assetId = "rbxassetid://9119144736",
+				volume = 0.88,
+				speedMin = 1.26,
+				speedMax = 1.36,
+				cooldown = 0.10,
+				maxConcurrent = 2,
+				priority = 90,
+				minDist = 0,
+				maxDist = 0,
+				fadeOut = 0.06,
+				maxDuration = 0.8,
+			},
+			{
+				id = 132,
+				key = "BossEmoteHappy",
+				spatial = "Global2D",
+				assetId = "rbxassetid://9119902088",
+				volume = 0.88,
+				speedMin = 1.18,
+				speedMax = 1.28,
+				cooldown = 0.10,
+				maxConcurrent = 2,
+				priority = 90,
+				minDist = 0,
+				maxDist = 0,
+				fadeOut = 0.08,
+				maxDuration = 1.0,
+			},
+			{
+				id = 133,
+				key = "BossEmoteExcited",
+				spatial = "Global2D",
+				assetId = "rbxassetid://9119144736",
+				volume = 0.90,
+				speedMin = 1.08,
+				speedMax = 1.18,
+				cooldown = 0.10,
+				maxConcurrent = 2,
+				priority = 90,
+				minDist = 0,
+				maxDist = 0,
+				fadeOut = 0.08,
+				maxDuration = 1.0,
+			},
+			{
+				id = 134,
+				key = "BossEmoteFiredUp",
+				spatial = "Global2D",
+				assetId = "rbxassetid://9114863539",
+				volume = 0.88,
+				speedMin = 1.16,
+				speedMax = 1.26,
+				cooldown = 0.10,
+				maxConcurrent = 2,
+				priority = 90,
+				minDist = 0,
+				maxDist = 0,
+				fadeOut = 0.08,
+				maxDuration = 1.0,
+			},
+			{
+				id = 135,
+				key = "BossEmoteSmug",
+				spatial = "Global2D",
+				assetId = "rbxassetid://9119902088",
+				volume = 0.90,
+				speedMin = 0.96,
+				speedMax = 1.06,
+				cooldown = 0.10,
+				maxConcurrent = 2,
+				priority = 90,
+				minDist = 0,
+				maxDist = 0,
+				fadeOut = 0.08,
+				maxDuration = 1.1,
+			},
+		}
+		for _, expected in expectedEmoteSfx do
+			local row = SoundTableLoader.resolve(catalog, expected.key)
+			if row == nil then
+				error("missing sound key " .. expected.key)
+			end
+			assert.equal(row.Id, expected.id)
+			assert.equal(row.SoundKey, expected.key)
+			assert.equal(row.Category, "Combat")
+			assert.equal(row.SpatialMode, expected.spatial)
+			assert.equal(row.AssetId, expected.assetId)
+			assert.near(row.Volume, expected.volume)
+			assert.near(row.PlaybackSpeedMin, expected.speedMin)
+			assert.near(row.PlaybackSpeedMax, expected.speedMax)
+			assert.equal(row.Looped, false)
+			assert.near(row.Cooldown, expected.cooldown)
+			assert.equal(row.MaxConcurrent, expected.maxConcurrent)
+			assert.equal(row.Priority, expected.priority)
+			assert.equal(row.RollOffMinDistance, expected.minDist)
+			assert.equal(row.RollOffMaxDistance, expected.maxDist)
+			assert.near(row.FadeIn, 0)
+			assert.near(row.FadeOut, expected.fadeOut)
+			assert.near(row.MaxDuration, expected.maxDuration)
+			assert.equal(row.Enabled, true)
+		end
+	end)
+
+	t.test("getPatternEmoteProfile SFX cues exist in SoundDataSheet for G01..G08", function()
+		local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+		local patternIds = { "G01", "G02", "G03", "G04", "G05", "G06", "G07", "G08" }
+		for _, patternId in patternIds do
+			local profile = BossGymComedyRules.getPatternEmoteProfile(patternId :: any)
+			local row = SoundTableLoader.resolve(catalog, profile.sfxCue)
+			if row == nil then
+				error("missing emote sfx cue " .. tostring(profile.sfxCue) .. " for " .. patternId)
+			end
+			assert.equal(row.SoundKey, profile.sfxCue)
+			assert.equal(row.Enabled, true)
+		end
+		assert.truthy(SoundTableLoader.resolve(catalog, "BossEmoteSurprised") ~= nil)
+		assert.truthy(SoundTableLoader.resolve(catalog, "BossPropSpawnPop") ~= nil)
+	end)
+
+	t.test("BossEmotesSlots covers IDs 1..6 and PRESENTATION_SCALE_MULT is 1.5", function()
+		for id = 1, 6 do
+			assert.equal(type(BossEmotesSlots.Slots[id]), "number")
+		end
+		assert.equal(BossEmotesSlots.Slots[1], 0)
+		assert.equal(BossEmotesSlots.Slots[6], 5)
+		assert.near(BossGymComedyRules.PRESENTATION_SCALE_MULT, 1.5)
+		local scaledW, scaledH = BossGymComedyRules.scalePresentationSize(3.6, 3.6)
+		assert.near(scaledW, 5.4)
+		assert.near(scaledH, 5.4)
 	end)
 end

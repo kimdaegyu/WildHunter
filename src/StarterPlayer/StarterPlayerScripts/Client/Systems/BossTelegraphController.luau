@@ -3391,6 +3391,13 @@ local function onPacket(packet: any)
 
 	local key = tostring(packet.castId) .. ":" .. tostring(packet.stageId)
 	local kind = packet.kind
+	if kind == "Reset" then
+		clearAll()
+		clearAllStunDizzy(true)
+		table.clear(closed)
+		resetSeq = math.max(resetSeq, packet.resetSeq)
+		return
+	end
 	if isFinite(packet.floorY) then
 		arenaY = packet.floorY
 	end

@@ -375,6 +375,7 @@ Bosses use the `HumanoidRigDescription` single-skinned-mesh rig (`docs/ASSET_SPE
 | Column | Type | Example | Notes |
 |---|---|---|---|
 | `Floor` | int (PK) | `1` .. `15` | `1` = B1F, ..., `15` = B15F |
+| `BossComedyPool` | ordered string | `G03;G05;G01` | 1–3 distinct G01–G08 IDs separated by semicolons. First is the signature. Empty disables automatic comedy. Runtime integration tracked in TASK-312/313. |
 | `NameKey` | locKey | `Dungeon.Floor1.Name` | Localization key |
 | `UnlockHunterLv` | int | `1` .. `94` | **Advisory Recommended Hunter Level** (displayed in UI; entry/join is gated by `floor <= highestClearedFloor + 1`, NOT a Hunter Level hard-lock) |
 | `FloorMaxItemLv` | int | `10` .. `99` | Hard upper cap on `ItemStatLevel = math.min(HunterLevel, FloorMaxItemLv)` for equipment dropped on this floor |

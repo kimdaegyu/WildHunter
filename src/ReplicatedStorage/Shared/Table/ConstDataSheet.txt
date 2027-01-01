@@ -102,7 +102,7 @@ BossG01RageDamageMult,1.4,number,G01 boss attack damage multiplier during protei
 BossG01RageSpeedMult,1.3,number,G01 boss attack speed multiplier during protein rage (+30%)
 BossG01RageExhaustedSec,2,number,G01 post-rage exhaustion duration in seconds
 BossG04TotalSwings,3,number,G04 kettlebell swing count before slipping on final swing
-BossG04FlightSpeed,92,number,G04 slipped kettlebell straight flight speed in studs per second
+BossG04FlightSpeed,184,number,G04 slipped kettlebell straight flight speed in studs per second
 BossG04FlightDamageMult,1.15,number,G04 slipped kettlebell straight-line hit damage multiplier
 BossG04BounceDamageMult,0.95,number,G04 kettlebell wall-bounce landing AoE damage multiplier
 BossG04BounceDurationSec,0.6,number,G04 airborne duration in seconds from wall impact to bounce landing

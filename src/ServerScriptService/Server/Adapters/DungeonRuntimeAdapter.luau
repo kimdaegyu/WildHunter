@@ -361,6 +361,7 @@ type FloorVisual = {
 	g08PodiumScale: number?,
 	comedyElevationY: number?,
 	comedyPitchDeg: number?,
+	knockdownKeepFallBack: boolean?,
 	nextFlowerId: number,
 	coverRocks: { any },
 	coverRockModels: { Model },
@@ -7652,6 +7653,7 @@ function Present.resetPhase2(visual: FloorVisual)
 	visual.turnLockedUntil = nil
 	visual.knockdownElapsed = nil
 	visual.knockdownLying = nil
+	visual.knockdownKeepFallBack = nil
 	Present.cancelPlan(visual)
 	Present.clearEgoMirror(visual)
 	Present.clearG03Barbell(visual, true)
@@ -9943,6 +9945,11 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 			Present.spawnEgoMirror(visual, mirror)
 			Present.sendPacket(visual, {
 				kind = "G02MirrorSpawn",
+				patternId = "G02",
+				emoteNoticeDelaySec = Present.comedyRules.EMOTE_NOTICE_DELAY_SEC,
+				emoteDurationSec = Present.comedyRules.EMOTE_DURATION_SEC,
+				bossX = visual.bossX,
+				bossZ = visual.bossZ,
 				resetSeq = runtime.bossResetSeq,
 				castId = runtime.bossCastSeq,
 				stageId = 0,
@@ -10006,6 +10013,11 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 			Present.spawnG03Barbell(visual, squat)
 			Present.sendPacket(visual, {
 				kind = "G03SquatSpawn",
+				patternId = "G03",
+				emoteNoticeDelaySec = Present.comedyRules.EMOTE_NOTICE_DELAY_SEC,
+				emoteDurationSec = Present.comedyRules.EMOTE_DURATION_SEC,
+				bossX = visual.bossX,
+				bossZ = visual.bossZ,
 				resetSeq = runtime.bossResetSeq,
 				castId = runtime.bossCastSeq,
 				stageId = 0,
@@ -10126,6 +10138,11 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 			Present.spawnG01Shaker(visual, protein, bossMonsterId)
 			Present.sendPacket(visual, {
 				kind = "G01ProteinSpawn",
+				patternId = "G01",
+				emoteNoticeDelaySec = Present.comedyRules.EMOTE_NOTICE_DELAY_SEC,
+				emoteDurationSec = Present.comedyRules.EMOTE_DURATION_SEC,
+				bossX = visual.bossX,
+				bossZ = visual.bossZ,
 				resetSeq = runtime.bossResetSeq,
 				castId = runtime.bossCastSeq,
 				stageId = 0,
@@ -10275,6 +10292,11 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 			Present.spawnG04Kettlebell(visual, kb)
 			Present.sendPacket(visual, {
 				kind = "G04KettlebellSpawn",
+				patternId = "G04",
+				emoteNoticeDelaySec = Present.comedyRules.EMOTE_NOTICE_DELAY_SEC,
+				emoteDurationSec = Present.comedyRules.EMOTE_DURATION_SEC,
+				bossX = visual.bossX,
+				bossZ = visual.bossZ,
 				resetSeq = runtime.bossResetSeq,
 				castId = runtime.bossCastSeq,
 				stageId = 0,
@@ -10454,6 +10476,11 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 		end
 		Present.sendPacket(visual, {
 			kind = "G06TreadmillSpawn",
+			patternId = "G06",
+			emoteNoticeDelaySec = Present.comedyRules.EMOTE_NOTICE_DELAY_SEC,
+			emoteDurationSec = Present.comedyRules.EMOTE_DURATION_SEC,
+			bossX = visual.bossX,
+			bossZ = visual.bossZ,
 			resetSeq = event.resetSeq or 0,
 			castId = event.castId or 0,
 			stageId = 0,
@@ -10562,6 +10589,11 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 		end
 		Present.sendPacket(visual, {
 			kind = "G05PushUpSpawn",
+			patternId = "G05",
+			emoteNoticeDelaySec = Present.comedyRules.EMOTE_NOTICE_DELAY_SEC,
+			emoteDurationSec = Present.comedyRules.EMOTE_DURATION_SEC,
+			bossX = visual.bossX,
+			bossZ = visual.bossZ,
 			resetSeq = event.resetSeq or 0,
 			castId = event.castId or 0,
 			stageId = 0,
@@ -10710,6 +10742,11 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 		end
 		Present.sendPacket(visual, {
 			kind = "G07CheatDaySpawn",
+			patternId = "G07",
+			emoteNoticeDelaySec = Present.comedyRules.EMOTE_NOTICE_DELAY_SEC,
+			emoteDurationSec = Present.comedyRules.EMOTE_DURATION_SEC,
+			bossX = visual.bossX,
+			bossZ = visual.bossZ,
 			resetSeq = event.resetSeq or 0,
 			castId = event.castId or 0,
 			stageId = 0,
@@ -10840,6 +10877,11 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 		end
 		Present.sendPacket(visual, {
 			kind = "G08FlexBattleSpawn",
+			patternId = "G08",
+			emoteNoticeDelaySec = Present.comedyRules.EMOTE_NOTICE_DELAY_SEC,
+			emoteDurationSec = Present.comedyRules.EMOTE_DURATION_SEC,
+			bossX = visual.bossX,
+			bossZ = visual.bossZ,
 			resetSeq = event.resetSeq or 0,
 			castId = event.castId or 0,
 			stageId = 0,
@@ -10974,6 +11016,7 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 	elseif event.kind == "ComedyFlexBattleCollapseKnockdown" then
 		visual.comedyElevationY = 0
 		visual.comedyPitchDeg = 0
+		visual.knockdownKeepFallBack = true
 		Present.sendPacket(visual, {
 			kind = "G08FlexBattleCollapse",
 			resetSeq = event.resetSeq or 0,
@@ -11014,6 +11057,17 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 		Present.restoreBossPresentation(visual)
 		Present.presentBoss(visual, true)
 		Present.rearmBossZone(visual.ownerUserId, now)
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil then
+			Present.sendPacket(visual, {
+				kind = "Reset",
+				resetSeq = runtime.bossResetSeq,
+				castId = runtime.bossCastSeq,
+				stageId = 0,
+				seq = 0,
+			}, nil)
+		end
 	end
 end
 
@@ -12632,7 +12686,16 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		routedFoxCharge = string.sub(gymClip, 1, 14) == "Boss_102_P002_"
 	end
 	local isSkinnedBoss = model:FindFirstChildOfClass("HumanoidRigDescription") ~= nil
-	if isSkinnedBoss and boss.phase == "KnockedDown" then
+	if boss.phase ~= "KnockedDown" then
+		visual.knockdownKeepFallBack = nil
+	end
+	local keepFallBackKnockdown = isSkinnedBoss and boss.phase == "KnockedDown" and visual.knockdownKeepFallBack == true
+	if keepFallBackKnockdown then
+		gymClip = Present.comedyRules.FLEX_BATTLE_COLLAPSE_CLIP_NAME or "Boss_Gym_Defeat_FallBack"
+		gymFallbacks = { "Boss_Common_Knockdown_Loop", "Boss_AshWyvern_Knockdown_Loop" }
+		clipSpeed = 1.0
+		comedyForceLooped = false
+	elseif isSkinnedBoss and boss.phase == "KnockedDown" then
 		gymClip = C.KNOCKDOWN_BASE_CLIP
 		gymFallbacks = C.KNOCKDOWN_BASE_FALLBACKS
 		clipSpeed = C.KNOCKDOWN_BASE_CLIP_SPEED
@@ -13054,6 +13117,20 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			comedyForceLooped
 		)
 	end
+	if keepFallBackKnockdown then
+		local animator = model:FindFirstChildWhichIsA("Animator", true)
+		if animator ~= nil then
+			for _, track in animator:GetPlayingAnimationTracks() do
+				local animation = track.Animation
+				if animation ~= nil and animation.Name == "Boss_Gym_Defeat_FallBack" then
+					track.Looped = false
+					if track.Length > 0 and track.TimePosition >= track.Length - 0.12 then
+						track:AdjustSpeed(0)
+					end
+				end
+			end
+		end
+	end
 	model:SetAttribute("BossRequestedClip", gymClip)
 	model:SetAttribute("BossResolvedClip", resolvedClip)
 	model:SetAttribute("BossClipFallbackReason", fallbackReason)
@@ -13084,7 +13161,22 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 		local isG07Tantrum = activeComedy ~= nil
 			and activeComedy.patternId == "G07"
 			and activeComedy.subPhase == "Tantrum"
-		if isSkinnedBoss and (boss.phase == "KnockedDown" or isG07Tantrum) then
+		if keepFallBackKnockdown then
+			-- G08 PrideCollapse already laid the boss supine via Boss_Gym_Defeat_FallBack;
+			-- keep pitchDeg = 0 (no 180-deg flip into face-down knockdown) and hold in place on the floor.
+			local lowestDepth = Present.measureBossDeadLowestBoneDepth(visual)
+			local surfaceThickness = math.max(visual.bossBoneSolePadding, visual.bossLyingHalfHeight * 0.65, 1.2)
+			rootOffsetY = math.max(
+				0,
+				BossPoseRules.resolveDeadFallBackGroundOffsetY(visual.bossFootOffset, lowestDepth, surfaceThickness)
+			)
+			pitchDeg = 0
+			rollDeg = BossPoseRules.computeKnockdownWiggleRollDeg(boss.phaseElapsed, boss.statusDuration) * 0.35
+			visual.knockdownElapsed = boss.phaseElapsed
+			visual.knockdownDuration = boss.statusDuration
+			visual.knockdownSampledAt = os.clock()
+			usedFaceDown = true
+		elseif isSkinnedBoss and (boss.phase == "KnockedDown" or isG07Tantrum) then
 			local kdElapsed = if isG07Tantrum then ((activeComedy :: any).subPhaseElapsed or 0) else boss.phaseElapsed
 			local kdDuration = if isG07Tantrum then 1.60 else boss.statusDuration
 			local hasAuthoredKnockdown = hasAuthoredPhaseClip and isAnimationTorsoCollapsed(visual)
@@ -13290,6 +13382,13 @@ function Present.resetBossVisual(visual: FloorVisual)
 	Present.cancelStage(visual)
 	Present.resetPhase2(visual)
 	Present.restoreBossPresentation(visual)
+	Present.sendPacket(visual, {
+		kind = "Reset",
+		resetSeq = runtime.bossResetSeq,
+		castId = runtime.bossCastSeq,
+		stageId = 0,
+		seq = 0,
+	}, nil)
 	applyBossTint(visual, "None")
 	Present.presentBoss(visual, true)
 	if visual.bossModel ~= nil then

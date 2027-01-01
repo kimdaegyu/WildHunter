@@ -179,8 +179,8 @@ return function(t: any)
 			local w1, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 			local mirror = w1.floors[ownerId].activeComedy
 			assert.truthy(mirror ~= nil)
-			-- Advance through Spotted (0.75s) -> RunningToMirror -> arrive at standPos -> Flexing.
-			local w2, _ = DungeonRuntimeDomain.stepFloor(w1, data, ownerId, now + 2, 0.8, candidates, zeroRng, ctx)
+			-- Advance through Spotted (1.20s) -> RunningToMirror -> arrive at standPos -> Flexing.
+			local w2, _ = DungeonRuntimeDomain.stepFloor(w1, data, ownerId, now + 2.3, 1.25, candidates, zeroRng, ctx)
 			assert.equal(w2.floors[ownerId].activeComedy.subPhase, "RunningToMirror")
 			local standCtx = makeContext(mirror.standX, mirror.standZ, 1.3)
 			local w3, flexEvents =
@@ -266,9 +266,9 @@ return function(t: any)
 		local ctx = makeContext(0, 0, 1.3)
 		local spotted = DungeonRuntimeDomain.stepFloor(world, data, owner, now + 1, 0.1, candidates, zeroRng, ctx)
 		local mirror = spotted.floors[owner].activeComedy
-		local running = DungeonRuntimeDomain.stepFloor(spotted, data, owner, now + 1.8, 0.8, candidates, zeroRng, ctx)
+		local running = DungeonRuntimeDomain.stepFloor(spotted, data, owner, now + 2.25, 1.25, candidates, zeroRng, ctx)
 		local stand = makeContext(mirror.standX, mirror.standZ, 1.3)
-		local flex = DungeonRuntimeDomain.stepFloor(running, data, owner, now + 1.9, 0.1, candidates, zeroRng, stand)
+		local flex = DungeonRuntimeDomain.stepFloor(running, data, owner, now + 2.35, 0.1, candidates, zeroRng, stand)
 		assert.equal(flex.floors[owner].activeComedy.subPhase, "Flexing")
 		local boss = flex.floors[owner].boss
 		boss.flinchDamageRatio = 0.01
@@ -537,10 +537,10 @@ return function(t: any)
 			local ctx = makeContext(0, 0, 1.30)
 			ctx.candidateRoll = 0.18
 			local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
-			-- Advance through BarbellDrop (0.8s) and arrive immediately in RunningToBarbell.
+			-- Advance through BarbellDrop (1.20s) and arrive immediately in RunningToBarbell.
 			local squat0 = w.floors[ownerId].activeComedy :: BossGymComedyRules.SquatState
 			local standCtx = makeContext(squat0.standX, squat0.standZ, 1.30)
-			w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.0, 1.0, candidates, zeroRng, standCtx)
+			w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.25, 1.25, candidates, zeroRng, standCtx)
 			local squatting = w.floors[ownerId].activeComedy :: BossGymComedyRules.SquatState
 			assert.equal(squatting.subPhase, "Squatting")
 			assert.truthy(BossGymComedyRules.isInSquatVulnerabilityWindow(squatting))
@@ -1542,8 +1542,8 @@ return function(t: any)
 			assert.equal(w.floors[ownerId].activeComedy.subPhase, "MatDrop")
 
 			local pu = w.floors[ownerId].activeComedy :: BossGymComedyRules.PushUpState
-			-- Advance MatDrop -> RunningToMat
-			w, events = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.80, 0.80, candidates, zeroRng, ctx)
+			-- Advance MatDrop (1.20s) -> RunningToMat
+			w, events = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.25, 1.25, candidates, zeroRng, ctx)
 			assert.truthy(hasEvent(events, "ComedyPushUpRunStarted") ~= nil)
 			assert.equal(w.floors[ownerId].activeComedy.subPhase, "RunningToMat")
 
@@ -1608,9 +1608,9 @@ return function(t: any)
 
 		local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 		local pu = w.floors[ownerId].activeComedy :: BossGymComedyRules.PushUpState
-		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.80, 0.80, candidates, zeroRng, ctx)
+		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.25, 1.25, candidates, zeroRng, ctx)
 		local matCtx = makeContext(pu.matX, pu.matZ, 0.85)
-		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.90, 0.10, candidates, zeroRng, matCtx)
+		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.35, 0.10, candidates, zeroRng, matCtx)
 		assert.equal(w.floors[ownerId].activeComedy.subPhase, "PushUpMadness")
 
 		local threshold = (w.floors[ownerId].activeComedy :: BossGymComedyRules.PushUpState).backLoadThreshold
@@ -1679,12 +1679,12 @@ return function(t: any)
 		local okTrig, _, w, _ = DungeonRuntimeDomain.forceTriggerGymComedy(world, data, 942, "G05", now, ctx)
 		assert.equal(okTrig, true)
 		local pu = w.floors[ownerId].activeComedy :: BossGymComedyRules.PushUpState
-		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 0.80, 0.80, candidates, zeroRng, ctx)
+		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.25, 1.25, candidates, zeroRng, ctx)
 		w, _ = DungeonRuntimeDomain.stepFloor(
 			w,
 			data,
 			ownerId,
-			now + 0.90,
+			now + 1.35,
 			0.10,
 			candidates,
 			zeroRng,
@@ -1826,9 +1826,9 @@ return function(t: any)
 			local cd = w.floors[ownerId].activeComedy :: BossGymComedyRules.CheatDayState
 			assert.equal(#cd.foods, 3)
 
-			-- Advance past FoodDrop (0.85s) -> FoodRace
+			-- Advance past FoodDrop (1.20s) -> FoodRace
 			local raceEvents
-			w, raceEvents = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.0, 1.0, candidates, zeroRng, ctx)
+			w, raceEvents = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.25, 1.25, candidates, zeroRng, ctx)
 			assert.truthy(hasEvent(raceEvents, "ComedyCheatDayRaceStarted") ~= nil)
 			assert.equal(w.floors[ownerId].activeComedy.subPhase, "FoodRace")
 
@@ -1921,8 +1921,8 @@ return function(t: any)
 		local cd = w.floors[ownerId].activeComedy :: BossGymComedyRules.CheatDayState
 		local f1, f2, f3 = cd.foods[1], cd.foods[2], cd.foods[3]
 
-		-- Drop -> Race
-		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 0.9, 0.9, candidates, zeroRng, ctx)
+		-- Drop (1.20s) -> Race
+		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.25, 1.25, candidates, zeroRng, ctx)
 		assert.equal(w.floors[ownerId].activeComedy.subPhase, "FoodRace")
 
 		-- Boss reaches dish 1 -> BossClaimed -> BossEat
@@ -2039,10 +2039,10 @@ return function(t: any)
 			assert.equal(w.floors[ownerId].activeComedy.patternId, "G08")
 			assert.equal(w.floors[ownerId].activeComedy.subPhase, "PodiumDrop")
 
-			-- Advance through PodiumDrop (0.85s) -> RunToPodium -> arrive at podium -> RoundTelegraph (R1)
-			local tNow = now + 2
+			-- Advance through PodiumDrop (1.20s) -> RunToPodium -> arrive at podium -> RoundTelegraph (R1)
+			local tNow = now + 2.25
 			local runEvs
-			w, runEvs = DungeonRuntimeDomain.stepFloor(w, data, ownerId, tNow, 0.9, candidates, zeroRng, ctx)
+			w, runEvs = DungeonRuntimeDomain.stepFloor(w, data, ownerId, tNow, 1.25, candidates, zeroRng, ctx)
 			assert.truthy(hasEvent(runEvs, "ComedyFlexBattleRunStarted") ~= nil)
 			local flex = w.floors[ownerId].activeComedy :: BossGymComedyRules.FlexBattleState
 			ctx.bossX = flex.podiumX

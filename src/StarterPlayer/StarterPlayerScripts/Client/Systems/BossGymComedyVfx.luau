@@ -9,6 +9,7 @@ local Workspace = game:GetService("Workspace")
 local Localization = require(ReplicatedStorage.Core.Localization)
 local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local BossGymComedyRules = require(ReplicatedStorage.Shared.Rules.BossGymComedyRules)
+local BossEmoteUtil = require(ReplicatedStorage.Core.BossEmoteUtil)
 local SoundManager = require(script.Parent.SoundManager)
 
 local BossGymComedyVfx = {}
@@ -122,8 +123,6 @@ local G03_WHITE = Color3.fromRGB(248, 250, 252)
 local G03_RED = Color3.fromRGB(248, 113, 113)
 
 local G01_BEACON_SEC = 1.1
-local G01_REACT_SEC = 1.0
-local G01_REACT_FLIP_SEC = 0.45
 local G01_DUST_SEC = 0.65
 local G01_SPLASH_SEC = 0.55
 local G01_SPIT_SEC = 0.95
@@ -132,7 +131,6 @@ local G01_FLY_TOSS_SEC = 0.95
 local G01_SWEAT_SEC = 0.85
 local G01_GRAVITY = 30
 local G01_PINK = Color3.fromRGB(244, 114, 182)
-local G01_AMBER = Color3.fromRGB(251, 191, 36)
 local G01_CRIMSON = Color3.fromRGB(239, 68, 68)
 local G01_CYAN = Color3.fromRGB(56, 189, 248)
 local G01_DUST = Color3.fromRGB(226, 214, 220)
@@ -158,7 +156,6 @@ local state = {
 	g01Folder = nil :: Folder?,
 	g01Beacon = nil :: BasePart?,
 	g01BeaconBornAt = 0,
-	g01Reaction = nil :: G01Badge?,
 	g01Drink = nil :: G01Badge?,
 	g01Dust = {} :: { G01Floater },
 	g01Splashes = {} :: { G01Floater },
@@ -179,6 +176,11 @@ local function isFinite(value: any): boolean
 	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
 end
 
+local function scaledBillboardSize(w: number, h: number): UDim2
+	local scaledW, scaledH = BossGymComedyRules.scalePresentationSize(w, h)
+	return UDim2.fromScale(scaledW, scaledH)
+end
+
 local function makePart(
 	parent: Instance,
 	color: Color3,
@@ -197,6 +199,431 @@ local function makePart(
 	part.Transparency = transparency
 	part.Parent = parent
 	return part
+end
+
+local bossEmoteState: any = {
+	folder = nil,
+	host = nil,
+	gui = nil,
+	image = nil,
+	label = nil,
+	sparks = {},
+	deps = nil,
+	bornAt = 0,
+	noticeDelaySec = 0.20,
+	durationSec = 1.00,
+	flipAtSec = 0.35,
+	originX = 0,
+	originZ = 0,
+	floorY = 0,
+	bossX = 0,
+	bossZ = 0,
+	profile = nil,
+	noticed = false,
+	flipped = false,
+	popBornAt = 0,
+	GLYPHS = {
+		Surprised = "!",
+		Joy = "★",
+		Love = "❤",
+		FiredUp = "🔥",
+		Drool = "🤤",
+		Smug = "👑",
+	},
+	SURPRISED_COLOR = Color3.fromRGB(250, 204, 21),
+}
+
+local propAppearState: any = {
+	folder = nil,
+	bursts = {},
+	RING_SEC = 0.50,
+	PILLAR_SEC = 0.38,
+	SPARK_SEC = 0.55,
+}
+
+function bossEmoteState.ensureFolder(deps: ComedyVfxDeps): Folder
+	local existing = bossEmoteState.folder
+	if existing ~= nil and existing.Parent ~= nil then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "BossEmoteVfx"
+	folder.Parent = deps.ensureRoot()
+	bossEmoteState.folder = folder
+	return folder
+end
+
+function bossEmoteState.anchor(): Vector3
+	local deps = bossEmoteState.deps
+	local root = if deps ~= nil then deps.findArenaBossRoot() else nil
+	if root ~= nil then
+		return root.Position + Vector3.new(0, 7.6, 0)
+	end
+	return Vector3.new(bossEmoteState.bossX, bossEmoteState.floorY + 11.2, bossEmoteState.bossZ)
+end
+
+function bossEmoteState.destroySparks()
+	for _, spark in bossEmoteState.sparks do
+		spark.host:Destroy()
+	end
+	table.clear(bossEmoteState.sparks)
+end
+
+function bossEmoteState.destroyGui()
+	if bossEmoteState.host ~= nil then
+		bossEmoteState.host:Destroy()
+	end
+	bossEmoteState.host = nil
+	bossEmoteState.gui = nil
+	bossEmoteState.image = nil
+	bossEmoteState.label = nil
+end
+
+function bossEmoteState.clear()
+	bossEmoteState.destroySparks()
+	bossEmoteState.destroyGui()
+	bossEmoteState.profile = nil
+	bossEmoteState.noticed = false
+	bossEmoteState.flipped = false
+	bossEmoteState.deps = nil
+	if bossEmoteState.folder ~= nil then
+		bossEmoteState.folder:Destroy()
+		bossEmoteState.folder = nil
+	end
+end
+
+function bossEmoteState.spawnSparks(count: number, color: Color3)
+	local deps = bossEmoteState.deps
+	if deps == nil then
+		return
+	end
+	bossEmoteState.destroySparks()
+	local origin = bossEmoteState.anchor()
+	local now = Workspace:GetServerTimeNow()
+	local folder = bossEmoteState.ensureFolder(deps)
+	local safeCount = math.max(1, count)
+	for i = 1, safeCount do
+		local host = makePart(folder, color, Enum.Material.Neon, 0.08) :: Part
+		host.Name = "BossEmoteSpark"
+		host.Shape = Enum.PartType.Ball
+		host.Size = Vector3.new(0.28, 0.28, 0.28)
+		host.Position = origin
+		table.insert(bossEmoteState.sparks, {
+			host = host,
+			bornAt = now,
+			origin = origin,
+			angle = ((i - 1) / safeCount) * math.pi * 2,
+			radius = 0.55 + (i % 3) * 0.18,
+			rise = 0.85 + (i % 2) * 0.35,
+		})
+	end
+end
+
+function bossEmoteState.applyEmote(kind: string, color: Color3)
+	local deps = bossEmoteState.deps
+	if deps == nil then
+		return
+	end
+	local folder = bossEmoteState.ensureFolder(deps)
+	if bossEmoteState.host == nil or bossEmoteState.host.Parent == nil then
+		local host = makePart(folder, color, Enum.Material.Neon, 1)
+		host.Name = "BossEmoteHost"
+		host.Size = Vector3.new(0.2, 0.2, 0.2)
+		host.Position = bossEmoteState.anchor()
+		local gui = Instance.new("BillboardGui")
+		gui.Name = "BossEmoteGui"
+		gui.Size = scaledBillboardSize(3.6, 3.6)
+		gui.AlwaysOnTop = true
+		gui.LightInfluence = 0
+		gui.MaxDistance = 180
+		gui.ResetOnSpawn = false
+		gui.Parent = host
+		bossEmoteState.host = host
+		bossEmoteState.gui = gui
+	end
+	local gui = bossEmoteState.gui
+	if gui == nil then
+		return
+	end
+	if bossEmoteState.image ~= nil then
+		bossEmoteState.image:Destroy()
+		bossEmoteState.image = nil
+	end
+	if bossEmoteState.label ~= nil then
+		bossEmoteState.label:Destroy()
+		bossEmoteState.label = nil
+	end
+	local emoteId = (BossEmoteUtil.Ids :: any)[kind]
+	if type(emoteId) == "number" and BossEmoteUtil.hasAsset(emoteId) then
+		local image = Instance.new("ImageLabel")
+		image.Name = "EmoteImage"
+		image.BackgroundTransparency = 1
+		image.Size = UDim2.fromScale(1, 1)
+		image.ScaleType = Enum.ScaleType.Fit
+		image.Parent = gui
+		BossEmoteUtil.apply(image, emoteId)
+		bossEmoteState.image = image
+	else
+		local label = Instance.new("TextLabel")
+		label.Name = "Glyph"
+		label.BackgroundTransparency = 1
+		label.Size = UDim2.fromScale(1, 1)
+		label.Font = Enum.Font.GothamBold
+		label.TextScaled = true
+		label.Text = bossEmoteState.GLYPHS[kind] or "!"
+		label.TextColor3 = color
+		label.Parent = gui
+		bossEmoteState.label = label
+	end
+	if bossEmoteState.host ~= nil then
+		bossEmoteState.host.Position = bossEmoteState.anchor()
+	end
+end
+
+function bossEmoteState.popSize(now: number): UDim2
+	local restW, restH = BossGymComedyRules.scalePresentationSize(3.6, 3.6)
+	local peak = restW * (6.075 / 5.4)
+	local startSize = if bossEmoteState.flipped then restW else 3.2 * BossGymComedyRules.PRESENTATION_SCALE_MULT
+	local elapsed = now - bossEmoteState.popBornAt
+	local size = restW
+	if elapsed < 0.07 then
+		size = startSize + (peak - startSize) * math.clamp(elapsed / 0.07, 0, 1)
+	elseif elapsed < 0.14 then
+		size = peak + (restW - peak) * math.clamp((elapsed - 0.07) / 0.07, 0, 1)
+	end
+	return UDim2.fromScale(size, size * (restH / math.max(restW, 1e-6)))
+end
+
+function bossEmoteState.trigger(deps: ComedyVfxDeps, patternId: string, packet: any)
+	bossEmoteState.destroySparks()
+	bossEmoteState.destroyGui()
+	local resolvedId = patternId
+	if
+		packet.patternId == "G01"
+		or packet.patternId == "G02"
+		or packet.patternId == "G03"
+		or packet.patternId == "G04"
+		or packet.patternId == "G05"
+		or packet.patternId == "G06"
+		or packet.patternId == "G07"
+		or packet.patternId == "G08"
+	then
+		resolvedId = packet.patternId
+	end
+	local profile = BossGymComedyRules.getPatternEmoteProfile(resolvedId :: any)
+	bossEmoteState.deps = deps
+	bossEmoteState.profile = profile
+	bossEmoteState.bornAt = Workspace:GetServerTimeNow()
+	bossEmoteState.noticeDelaySec = if isFinite(packet.emoteNoticeDelaySec)
+		then packet.emoteNoticeDelaySec
+		else profile.noticeDelaySec
+	bossEmoteState.durationSec = if isFinite(packet.emoteDurationSec)
+		then packet.emoteDurationSec
+		else profile.durationSec
+	bossEmoteState.flipAtSec = profile.flipAtSec
+	bossEmoteState.originX = if isFinite(packet.originX) then packet.originX else 0
+	bossEmoteState.originZ = if isFinite(packet.originZ) then packet.originZ else 0
+	bossEmoteState.floorY = if isFinite(packet.floorY) then packet.floorY else 0
+	bossEmoteState.bossX = if isFinite(packet.bossX) then packet.bossX else bossEmoteState.originX
+	bossEmoteState.bossZ = if isFinite(packet.bossZ) then packet.bossZ else bossEmoteState.originZ
+	bossEmoteState.noticed = false
+	bossEmoteState.flipped = false
+	bossEmoteState.popBornAt = 0
+	bossEmoteState.ensureFolder(deps)
+end
+
+function bossEmoteState.step(now: number, deps: ComedyVfxDeps?)
+	if bossEmoteState.profile == nil then
+		return
+	end
+	if deps ~= nil then
+		bossEmoteState.deps = deps
+	end
+	local elapsed = now - bossEmoteState.bornAt
+	local noticeDelay = bossEmoteState.noticeDelaySec
+	local duration = bossEmoteState.durationSec
+	if elapsed >= noticeDelay + duration then
+		bossEmoteState.destroySparks()
+		bossEmoteState.destroyGui()
+		bossEmoteState.profile = nil
+		bossEmoteState.noticed = false
+		bossEmoteState.flipped = false
+		return
+	end
+	if elapsed < noticeDelay then
+		return
+	end
+	local profile = bossEmoteState.profile
+	if not bossEmoteState.noticed then
+		bossEmoteState.noticed = true
+		bossEmoteState.popBornAt = now
+		SoundManager.playCue("BossEmoteSurprised")
+		bossEmoteState.applyEmote(profile.initialEmote, bossEmoteState.SURPRISED_COLOR)
+		local reduced = if bossEmoteState.deps ~= nil then bossEmoteState.deps.currentReducedVfx() else false
+		bossEmoteState.spawnSparks(if reduced then 2 else 4, bossEmoteState.SURPRISED_COLOR)
+	elseif not bossEmoteState.flipped and elapsed >= noticeDelay + bossEmoteState.flipAtSec then
+		bossEmoteState.flipped = true
+		bossEmoteState.popBornAt = now
+		SoundManager.playCue(profile.sfxCue)
+		local accent = Color3.fromRGB(profile.accentR, profile.accentG, profile.accentB)
+		bossEmoteState.applyEmote(profile.followUpEmote, accent)
+		local reduced = if bossEmoteState.deps ~= nil then bossEmoteState.deps.currentReducedVfx() else false
+		bossEmoteState.spawnSparks(if reduced then 3 else 6, accent)
+	end
+	if bossEmoteState.host ~= nil then
+		bossEmoteState.host.Position = bossEmoteState.anchor()
+	end
+	if bossEmoteState.gui ~= nil then
+		bossEmoteState.gui.Size = bossEmoteState.popSize(now)
+	end
+	for index = #bossEmoteState.sparks, 1, -1 do
+		local spark = bossEmoteState.sparks[index]
+		local sparkAlpha = math.clamp((now - spark.bornAt) / 0.42, 0, 1)
+		if sparkAlpha >= 1 or spark.host.Parent == nil then
+			spark.host:Destroy()
+			table.remove(bossEmoteState.sparks, index)
+		else
+			local fan = spark.radius + sparkAlpha * 1.6
+			spark.host.Position = spark.origin
+				+ Vector3.new(math.cos(spark.angle) * fan, spark.rise * sparkAlpha, math.sin(spark.angle) * fan)
+			spark.host.Transparency = 0.08 + 0.92 * sparkAlpha
+		end
+	end
+end
+
+function propAppearState.ensureFolder(deps: ComedyVfxDeps): Folder
+	local existing = propAppearState.folder
+	if existing ~= nil and existing.Parent ~= nil then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "ComedyPropAppearVfx"
+	folder.Parent = deps.ensureRoot()
+	propAppearState.folder = folder
+	return folder
+end
+
+function propAppearState.clear()
+	for _, burst in propAppearState.bursts do
+		if burst.ring ~= nil then
+			burst.ring:Destroy()
+		end
+		if burst.pillar ~= nil then
+			burst.pillar:Destroy()
+		end
+		for _, spark in burst.sparks do
+			spark.host:Destroy()
+		end
+	end
+	table.clear(propAppearState.bursts)
+	if propAppearState.folder ~= nil then
+		propAppearState.folder:Destroy()
+		propAppearState.folder = nil
+	end
+end
+
+function propAppearState.burst(
+	deps: ComedyVfxDeps,
+	x: number,
+	z: number,
+	floorY: number,
+	propScale: number,
+	accentColor: Color3,
+	playSound: boolean?
+)
+	if not isFinite(x) or not isFinite(z) or not isFinite(floorY) then
+		return
+	end
+	local scale = if isFinite(propScale) and propScale > 0 then propScale else 1
+	if playSound ~= false then
+		SoundManager.playCue("BossPropSpawnPop", {
+			position = Vector3.new(x, floorY + 2.0, z),
+		})
+	end
+	local folder = propAppearState.ensureFolder(deps)
+	local now = Workspace:GetServerTimeNow()
+	local ring = makePart(folder, accentColor, Enum.Material.Neon, 0.25) :: Part
+	ring.Name = "PropAppearRing"
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.16, 2.0 * scale, 2.0 * scale)
+	ring.CFrame = CFrame.new(x, floorY + 0.18, z) * CFrame.Angles(0, 0, math.rad(90))
+	local pillarHeight = 9.0 * scale
+	local pillar = makePart(folder, accentColor, Enum.Material.Neon, 0.35) :: Part
+	pillar.Name = "PropAppearPillar"
+	pillar.Shape = Enum.PartType.Cylinder
+	pillar.Size = Vector3.new(pillarHeight, 0.85 * scale, 0.85 * scale)
+	pillar.CFrame = CFrame.new(x, floorY + pillarHeight * 0.5, z) * CFrame.Angles(0, 0, math.rad(90))
+	local sparkCount = if deps.currentReducedVfx() then 3 else 6
+	local sparks = {}
+	local origin = Vector3.new(x, floorY + 1.0, z)
+	for i = 1, sparkCount do
+		local host = makePart(folder, accentColor, Enum.Material.Neon, 0.08)
+		host.Name = "PropAppearSpark"
+		host.Size = Vector3.new(0.28, 0.28, 0.28)
+		host.Position = origin
+		table.insert(sparks, {
+			host = host,
+			bornAt = now,
+			origin = origin,
+			angle = ((i - 1) / sparkCount) * math.pi * 2,
+			radius = 0.7 + (i % 3) * 0.22,
+			rise = 2.4 + (i % 2) * 0.7,
+		})
+	end
+	table.insert(propAppearState.bursts, {
+		ring = ring,
+		pillar = pillar,
+		sparks = sparks,
+		bornAt = now,
+		scale = scale,
+		x = x,
+		z = z,
+		floorY = floorY,
+	})
+end
+
+function propAppearState.step(now: number)
+	for burstIndex = #propAppearState.bursts, 1, -1 do
+		local burst = propAppearState.bursts[burstIndex]
+		local elapsed = now - burst.bornAt
+		local ringAlive = burst.ring ~= nil and burst.ring.Parent ~= nil and elapsed < propAppearState.RING_SEC
+		local pillarAlive = burst.pillar ~= nil and burst.pillar.Parent ~= nil and elapsed < propAppearState.PILLAR_SEC
+		if ringAlive then
+			local alpha = math.clamp(elapsed / propAppearState.RING_SEC, 0, 1)
+			local diameter = (2.0 + (7.5 - 2.0) * alpha) * burst.scale
+			burst.ring.Size = Vector3.new(0.16, diameter, diameter)
+			burst.ring.Transparency = 0.25 + 0.75 * alpha
+			burst.ring.CFrame = CFrame.new(burst.x, burst.floorY + 0.18, burst.z) * CFrame.Angles(0, 0, math.rad(90))
+		elseif burst.ring ~= nil then
+			burst.ring:Destroy()
+			burst.ring = nil
+		end
+		if pillarAlive then
+			local alpha = math.clamp(elapsed / propAppearState.PILLAR_SEC, 0, 1)
+			burst.pillar.Transparency = 0.35 + 0.65 * alpha
+		elseif burst.pillar ~= nil then
+			burst.pillar:Destroy()
+			burst.pillar = nil
+		end
+		local sparksAlive = false
+		for sparkIndex = #burst.sparks, 1, -1 do
+			local spark = burst.sparks[sparkIndex]
+			local alpha = math.clamp((now - spark.bornAt) / propAppearState.SPARK_SEC, 0, 1)
+			if alpha >= 1 or spark.host.Parent == nil then
+				spark.host:Destroy()
+				table.remove(burst.sparks, sparkIndex)
+			else
+				sparksAlive = true
+				local fan = spark.radius + alpha * 1.8
+				spark.host.Position = spark.origin
+					+ Vector3.new(math.cos(spark.angle) * fan, spark.rise * alpha, math.sin(spark.angle) * fan)
+				spark.host.Transparency = 0.08 + 0.92 * alpha
+			end
+		end
+		if not ringAlive and not pillarAlive and not sparksAlive then
+			table.remove(propAppearState.bursts, burstIndex)
+		end
+	end
 end
 
 local function hardenVisual(inst: Instance)
@@ -335,7 +762,7 @@ local function spawnG02Sparkles(deps: ComedyVfxDeps, originX: number, originZ: n
 		host.Size = Vector3.new(0.2, 0.2, 0.2)
 		local gui = Instance.new("BillboardGui")
 		gui.Name = "G02SparkleGui"
-		gui.Size = UDim2.fromScale(1.35, 1.35)
+		gui.Size = scaledBillboardSize(1.35, 1.35)
 		gui.AlwaysOnTop = true
 		gui.LightInfluence = 0
 		gui.MaxDistance = 180
@@ -527,7 +954,7 @@ local function showG03RepBadge(
 	host.Position = g03BossAnchor(deps, originX, originZ, floorY, scale)
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "G03RepBadgeGui"
-	gui.Size = UDim2.fromScale(4.6, 1.8)
+	gui.Size = scaledBillboardSize(4.6, 1.8)
 	gui.AlwaysOnTop = true
 	gui.LightInfluence = 0
 	gui.MaxDistance = 180
@@ -565,7 +992,7 @@ local function spawnG03Sweat(deps: ComedyVfxDeps, originX: number, originZ: numb
 		host.Size = Vector3.new(0.18, 0.18, 0.18)
 		local gui = Instance.new("BillboardGui")
 		gui.Name = "G03SweatGui"
-		gui.Size = UDim2.fromScale(0.95, 0.95)
+		gui.Size = scaledBillboardSize(0.95, 0.95)
 		gui.AlwaysOnTop = true
 		gui.LightInfluence = 0
 		gui.MaxDistance = 180
@@ -700,15 +1127,11 @@ local function destroyG01Beacon()
 	end
 end
 
-local function destroyG01Badge(slot: "reaction" | "drink")
-	local badge = if slot == "reaction" then state.g01Reaction else state.g01Drink
+local function destroyG01Badge()
+	local badge = state.g01Drink
 	if badge ~= nil then
 		badge.host:Destroy()
-		if slot == "reaction" then
-			state.g01Reaction = nil
-		else
-			state.g01Drink = nil
-		end
+		state.g01Drink = nil
 	end
 end
 
@@ -721,8 +1144,7 @@ end
 
 local function clearG01AmbientVfx()
 	destroyG01Beacon()
-	destroyG01Badge("reaction")
-	destroyG01Badge("drink")
+	destroyG01Badge()
 	destroyG01Floaters(state.g01Dust)
 	destroyG01Aura()
 end
@@ -834,7 +1256,7 @@ local function spawnG01Floaters(
 		if glyph ~= nil then
 			local gui = Instance.new("BillboardGui")
 			gui.Name = name .. "Gui"
-			gui.Size = UDim2.fromScale(0.95, 0.95)
+			gui.Size = scaledBillboardSize(0.95, 0.95)
 			gui.AlwaysOnTop = true
 			gui.LightInfluence = 0
 			gui.MaxDistance = 180
@@ -1033,30 +1455,10 @@ local function stepG01(now: number)
 			state.g01Beacon.Size = Vector3.new(0.18, diameter, diameter)
 		end
 	end
-	local reaction = state.g01Reaction
-	if reaction ~= nil then
-		local elapsed = now - reaction.bornAt
-		if elapsed >= G01_REACT_SEC or reaction.host.Parent == nil then
-			destroyG01Badge("reaction")
-		else
-			reaction.host.Position =
-				g01BossAnchor(state.deps, reaction.originX, reaction.originZ, reaction.floorY, reaction.scale)
-			if elapsed < G01_REACT_FLIP_SEC then
-				reaction.label.Text = "!"
-				reaction.label.TextColor3 = G01_AMBER
-				reaction.gui.Size = UDim2.fromScale(3.6, 3.6)
-			else
-				reaction.label.Text = "❤"
-				reaction.label.TextColor3 = G01_PINK
-				local pop = 3.6 + 0.45 * math.clamp((elapsed - G01_REACT_FLIP_SEC) / 0.18, 0, 1)
-				reaction.gui.Size = UDim2.fromScale(pop, pop)
-			end
-		end
-	end
 	local drink = state.g01Drink
 	if drink ~= nil then
 		if drink.host.Parent == nil then
-			destroyG01Badge("drink")
+			destroyG01Badge()
 		else
 			drink.host.Position = g01BossAnchor(state.deps, drink.originX, drink.originZ, drink.floorY, drink.scale)
 		end
@@ -1100,19 +1502,8 @@ local function handleG01Packet(packet: any, deps: ComedyVfxDeps): boolean
 		deps.banner("BossG01Protein")
 		state.g01BannerSeq = packet.seq
 		spawnG01Beacon(deps, originX, originZ, floorY, scale)
-		destroyG01Badge("reaction")
-		state.g01Reaction = makeG01Badge(
-			deps,
-			"G01ProteinReact",
-			UDim2.fromScale(3.6, 3.6),
-			"!",
-			G01_AMBER,
-			originX,
-			originZ,
-			floorY,
-			scale,
-			"react"
-		)
+		bossEmoteState.trigger(deps, "G01", packet)
+		propAppearState.burst(deps, originX, originZ, floorY, scale, G01_PINK, true)
 		return true
 	end
 	if kind == "G01ProteinRun" then
@@ -1131,14 +1522,13 @@ local function handleG01Packet(packet: any, deps: ComedyVfxDeps): boolean
 	end
 	if kind == "G01ProteinDrink" then
 		destroyG01Beacon()
-		destroyG01Badge("reaction")
 		deps.banner("BossG01Drink")
-		destroyG01Badge("drink")
+		destroyG01Badge()
 		local liquidStage = if isFinite(packet.liquidStage) then packet.liquidStage else 4
 		state.g01Drink = makeG01Badge(
 			deps,
 			"G01ProteinDrink",
-			UDim2.fromScale(4.8, 1.8),
+			scaledBillboardSize(4.8, 1.8),
 			drinkPipText(liquidStage),
 			G01_PINK,
 			originX,
@@ -1170,7 +1560,7 @@ local function handleG01Packet(packet: any, deps: ComedyVfxDeps): boolean
 		return true
 	end
 	if kind == "G01ProteinSpitTake" then
-		destroyG01Badge("drink")
+		destroyG01Badge()
 		SoundManager.playCue("BossProteinSpit")
 		deps.banner("BossG01Interrupt")
 		spawnG01Spit(deps, originX, originZ, floorY, scale)
@@ -1178,7 +1568,7 @@ local function handleG01Packet(packet: any, deps: ComedyVfxDeps): boolean
 		return true
 	end
 	if kind == "G01ProteinBottleToss" then
-		destroyG01Badge("drink")
+		destroyG01Badge()
 		SoundManager.playCue("BossProteinToss", {
 			position = Vector3.new(originX, floorY + 5, originZ),
 		})
@@ -1215,8 +1605,7 @@ local function handleG01Packet(packet: any, deps: ComedyVfxDeps): boolean
 	end
 	if kind == "G01ProteinEnd" then
 		destroyG01Beacon()
-		destroyG01Badge("reaction")
-		destroyG01Badge("drink")
+		destroyG01Badge()
 		return true
 	end
 	return false
@@ -1852,6 +2241,8 @@ function g04State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 			g04State.AMBER
 		)
 		g04State.landingBornAt = Workspace:GetServerTimeNow()
+		bossEmoteState.trigger(deps, "G04", packet)
+		propAppearState.burst(deps, originX, originZ, floorY, g04State.scale, g04State.AMBER, true)
 		return true
 	end
 	if kind == "G04KettlebellRun" then
@@ -1877,7 +2268,7 @@ function g04State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 		g04State.swingBadge = g04State.makeBadge(
 			deps,
 			"G04SwingBadge",
-			UDim2.fromScale(4.6, 1.8),
+			scaledBillboardSize(4.6, 1.8),
 			"SWING " .. tostring(swingIndex) .. "/" .. tostring(totalSwings),
 			g04State.swingColor(swingIndex, totalSwings),
 			originX,
@@ -1980,7 +2371,7 @@ function g04State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 		g04State.dizzy = g04State.makeBadge(
 			deps,
 			"G04Dizzy",
-			UDim2.fromScale(4.8, 2.0),
+			scaledBillboardSize(4.8, 2.0),
 			"💫 ???",
 			g04State.GOLD,
 			originX,
@@ -2242,7 +2633,7 @@ function g06State.makeBadge(deps: ComedyVfxDeps, text: string, color: Color3): a
 	host.Position = g06State.badgeAnchor()
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "G06SpeedBadgeGui"
-	gui.Size = UDim2.fromScale(6.2, 2.4)
+	gui.Size = scaledBillboardSize(6.2, 2.4)
 	gui.AlwaysOnTop = true
 	gui.LightInfluence = 0
 	gui.MaxDistance = 180
@@ -2498,6 +2889,8 @@ function g06State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 			g06State.LIME
 		)
 		g06State.landingBornAt = Workspace:GetServerTimeNow()
+		bossEmoteState.trigger(deps, "G06", packet)
+		propAppearState.burst(deps, originX, originZ, floorY, g06State.scale * 0.65, Color3.fromRGB(56, 189, 248), true)
 		return true
 	end
 	if kind == "G06TreadmillRun" then
@@ -2841,7 +3234,7 @@ function g05State.makeBadge(deps: ComedyVfxDeps, text: string, color: Color3): a
 	host.Position = g05State.badgeAnchor()
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "G05RepBadgeGui"
-	gui.Size = UDim2.fromScale(7.2, 2.4)
+	gui.Size = scaledBillboardSize(7.2, 2.4)
 	gui.AlwaysOnTop = true
 	gui.LightInfluence = 0
 	gui.MaxDistance = 180
@@ -3223,6 +3616,8 @@ function g05State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 		)
 		g05State.landingBornAt = Workspace:GetServerTimeNow()
 		g05State.bindPalmPads()
+		bossEmoteState.trigger(deps, "G05", packet)
+		propAppearState.burst(deps, originX, originZ, floorY, g05State.scale * 0.65, Color3.fromRGB(239, 68, 68), true)
 		return true
 	end
 	if kind == "G05PushUpRun" then
@@ -3513,7 +3908,7 @@ function g07State.makeBadge(deps: ComedyVfxDeps, x: number, z: number, floorY: n
 	host.Position = Vector3.new(x, floorY + 6.8, z)
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "G07FoodBadgeGui"
-	gui.Size = UDim2.fromScale(5.6, 1.8)
+	gui.Size = scaledBillboardSize(5.6, 1.8)
 	gui.AlwaysOnTop = true
 	gui.LightInfluence = 0
 	gui.MaxDistance = 180
@@ -3740,6 +4135,24 @@ function g07State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 						bornAt = Workspace:GetServerTimeNow(),
 						diameter = diameter,
 					}
+				end
+			end
+		end
+		bossEmoteState.trigger(deps, "G07", packet)
+		if type(packet.foods) == "table" then
+			local foodIndex = 0
+			for _, food in packet.foods do
+				if type(food) == "table" and isFinite(food.x) and isFinite(food.z) then
+					foodIndex += 1
+					propAppearState.burst(
+						deps,
+						food.x,
+						food.z,
+						floorY,
+						g07State.foodScale,
+						Color3.fromRGB(251, 191, 36),
+						foodIndex == 1
+					)
 				end
 			end
 		end
@@ -4087,7 +4500,7 @@ function g08State.ensureScoreboard(deps: ComedyVfxDeps)
 	host.Position = Vector3.new(g08State.originX, g08State.floorY + 23.5 * g08State.podiumScale, g08State.originZ)
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "G08ScoreboardGui"
-	gui.Size = UDim2.fromScale(7.5, 2.4)
+	gui.Size = scaledBillboardSize(7.5, 2.4)
 	gui.AlwaysOnTop = true
 	gui.LightInfluence = 0
 	gui.MaxDistance = 180
@@ -4366,6 +4779,16 @@ function g08State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 		)
 		g08State.ensureScoreboard(deps)
 		g08State.setSubtitle("", g08State.AMBER)
+		bossEmoteState.trigger(deps, "G08", packet)
+		propAppearState.burst(
+			deps,
+			originX,
+			originZ,
+			floorY,
+			g08State.podiumScale * 1.4,
+			Color3.fromRGB(245, 185, 66),
+			true
+		)
 		return true
 	end
 
@@ -4586,6 +5009,8 @@ function BossGymComedyVfx.clear()
 	g05State.clearAll(true)
 	g07State.clearAll(true)
 	g08State.clearAll(true)
+	bossEmoteState.clear()
+	propAppearState.clear()
 end
 
 function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
@@ -4703,6 +5128,8 @@ function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
 	g05State.step(now, if deps ~= nil then deps else state.deps)
 	g07State.step(now, if deps ~= nil then deps else state.deps)
 	g08State.step(now, if deps ~= nil then deps else state.deps)
+	bossEmoteState.step(now, if deps ~= nil then deps else state.deps)
+	propAppearState.step(now)
 end
 
 function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
@@ -4729,6 +5156,8 @@ function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolea
 			spawnG02Flash(deps, originX, originZ, floorY, scale)
 			deps.banner(g02BannerName(packet))
 			state.g02BannerSeq = packet.seq
+			bossEmoteState.trigger(deps, "G02", packet)
+			propAppearState.burst(deps, originX, originZ, floorY, scale, G02_SKY, true)
 			return true
 		end
 		if kind == "G02MirrorFlexStart" then
@@ -4780,6 +5209,8 @@ function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolea
 			spawnG03Flash(deps, originX, originZ, floorY, scale)
 			deps.banner("BossG03Squat")
 			state.g03BannerSeq = packet.seq
+			bossEmoteState.trigger(deps, "G03", packet)
+			propAppearState.burst(deps, originX, originZ, floorY, scale, G03_AMBER, true)
 			return true
 		end
 		local scale = resolveG03Scale(packet)

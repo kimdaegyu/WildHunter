@@ -6,6 +6,21 @@ local BossGymComedyRules = {}
 
 export type ComedyPatternId = "G02" | "G03" | "G01" | "G04" | "G06" | "G05" | "G07" | "G08"
 
+export type BossEmoteKind = "Surprised" | "Joy" | "Love" | "FiredUp" | "Drool" | "Smug"
+
+export type BossEmoteProfile = {
+	patternId: ComedyPatternId,
+	initialEmote: BossEmoteKind,
+	followUpEmote: BossEmoteKind,
+	noticeDelaySec: number,
+	flipAtSec: number,
+	durationSec: number,
+	sfxCue: string,
+	accentR: number,
+	accentG: number,
+	accentB: number,
+}
+
 export type ComedyConfig = {
 	minElapsedSec: number,
 	hpGateRatio: number,
@@ -1144,14 +1159,14 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	cooldownSec = 40,
 	maxPerEncounter = 3,
 	g02MirrorHpRatio = 0.04,
-	g02SpottedSec = 0.75,
+	g02SpottedSec = 1.20,
 	g02RunTimeoutSec = 3.0,
 	g02FlexDurationSec = 7.5,
 	g02ShockFreezeSec = 0.55,
 	g02ShatterDownSec = 5.5,
 	g02TailBreakMult = 3.0,
 	g03TotalReps = 5,
-	g03DropSec = 0.80,
+	g03DropSec = 1.20,
 	g03RunTimeoutSec = 3.0,
 	g03LegKnockdownMult = 3.0,
 	g03ToppleThresholdRatio = 0.75,
@@ -1159,7 +1174,7 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g03ToppleDownSec = 5.0,
 	g03ExhaustedSec = 2.5,
 	g03ShockwaveDamageMult = 0.85,
-	g01SpottedSec = 1.0,
+	g01SpottedSec = 1.20,
 	g01RunTimeoutSec = 3.0,
 	g01DrinkDurationSec = 5.0,
 	g01TargetClearSec = 55.0,
@@ -1173,9 +1188,9 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g01RageExhaustedSec = 2.0,
 	g01MaxCombinedSpeedMult = 1.45,
 	g04TotalSwings = 3,
-	g04DropSec = 0.80,
+	g04DropSec = 1.20,
 	g04RunTimeoutSec = 3.0,
-	g04FlightSpeed = 92.0,
+	g04FlightSpeed = 184.0,
 	g04FlightDamageMult = 1.15,
 	g04BounceDamageMult = 0.95,
 	g04BounceDurationSec = 0.60,
@@ -1184,7 +1199,7 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g04CounterDpsSec = 1.60,
 	g04ToppleFallSec = 1.15,
 	g04ToppleDownSec = 5.00,
-	g06DropSec = 0.80,
+	g06DropSec = 1.20,
 	g06RunTimeoutSec = 3.00,
 	g06RunDurationSec = 10.00,
 	g06ButtonCooldownSec = 0.45,
@@ -1193,7 +1208,7 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g06WallCrashFallSec = 1.15,
 	g06WallCrashDownSec = 5.00,
 	g06LaunchApexHeight = 10.00,
-	g05DropSec = 0.75,
+	g05DropSec = 1.20,
 	g05RunTimeoutSec = 3.00,
 	g05TotalReps = 5,
 	g05ShockwaveDamageMult = 0.85,
@@ -1205,7 +1220,7 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g05CrushDownSec = 5.00,
 	g05FinisherFlexSec = 1.15,
 	g05ExhaustedSec = 2.00,
-	g07DropSec = 0.35,
+	g07DropSec = 1.20,
 	g07RaceTimeoutSec = 14.0,
 	g07PickupRadius = 7.0,
 	g07BossStolenPauseSec = 1.10,
@@ -1220,7 +1235,7 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g07TantrumSec = 1.60,
 	g07TantrumDownSec = 5.00,
 	g07ExhaustedSec = 1.80,
-	g08DropSec = 0.85,
+	g08DropSec = 1.20,
 	g08RunTimeoutSec = 4.0,
 	g08WinsRequired = 2,
 	g08TelegraphBaseSec = 1.15,
@@ -7500,6 +7515,122 @@ function BossGymComedyRules.cancelFlexBattle(state: FlexBattleState): FlexBattle
 	nextState.grantCollapseDownReward = false
 	nextState.downDurationSec = 0
 	return nextState
+end
+
+BossGymComedyRules.EMOTE_NOTICE_DELAY_SEC = 0.20
+BossGymComedyRules.EMOTE_DURATION_SEC = 1.00
+BossGymComedyRules.EMOTE_TOTAL_INTRO_SEC = 1.20
+BossGymComedyRules.PRESENTATION_SCALE_MULT = 1.50
+
+local PATTERN_EMOTE_PROFILES: { [string]: BossEmoteProfile } = {
+	G01 = {
+		patternId = "G01",
+		initialEmote = "Surprised",
+		followUpEmote = "Love",
+		noticeDelaySec = 0.20,
+		flipAtSec = 0.35,
+		durationSec = 1.00,
+		sfxCue = "BossEmoteHappy",
+		accentR = 244,
+		accentG = 114,
+		accentB = 182,
+	},
+	G02 = {
+		patternId = "G02",
+		initialEmote = "Surprised",
+		followUpEmote = "Love",
+		noticeDelaySec = 0.20,
+		flipAtSec = 0.35,
+		durationSec = 1.00,
+		sfxCue = "BossEmoteHappy",
+		accentR = 251,
+		accentG = 113,
+		accentB = 133,
+	},
+	G03 = {
+		patternId = "G03",
+		initialEmote = "Surprised",
+		followUpEmote = "Joy",
+		noticeDelaySec = 0.20,
+		flipAtSec = 0.35,
+		durationSec = 1.00,
+		sfxCue = "BossEmoteExcited",
+		accentR = 251,
+		accentG = 146,
+		accentB = 60,
+	},
+	G04 = {
+		patternId = "G04",
+		initialEmote = "Surprised",
+		followUpEmote = "Joy",
+		noticeDelaySec = 0.20,
+		flipAtSec = 0.35,
+		durationSec = 1.00,
+		sfxCue = "BossEmoteExcited",
+		accentR = 250,
+		accentG = 204,
+		accentB = 21,
+	},
+	G05 = {
+		patternId = "G05",
+		initialEmote = "Surprised",
+		followUpEmote = "FiredUp",
+		noticeDelaySec = 0.20,
+		flipAtSec = 0.35,
+		durationSec = 1.00,
+		sfxCue = "BossEmoteFiredUp",
+		accentR = 239,
+		accentG = 68,
+		accentB = 68,
+	},
+	G06 = {
+		patternId = "G06",
+		initialEmote = "Surprised",
+		followUpEmote = "Joy",
+		noticeDelaySec = 0.20,
+		flipAtSec = 0.35,
+		durationSec = 1.00,
+		sfxCue = "BossEmoteExcited",
+		accentR = 56,
+		accentG = 189,
+		accentB = 248,
+	},
+	G07 = {
+		patternId = "G07",
+		initialEmote = "Surprised",
+		followUpEmote = "Drool",
+		noticeDelaySec = 0.20,
+		flipAtSec = 0.35,
+		durationSec = 1.00,
+		sfxCue = "BossEmoteSmug",
+		accentR = 251,
+		accentG = 191,
+		accentB = 36,
+	},
+	G08 = {
+		patternId = "G08",
+		initialEmote = "Surprised",
+		followUpEmote = "Smug",
+		noticeDelaySec = 0.20,
+		flipAtSec = 0.35,
+		durationSec = 1.00,
+		sfxCue = "BossEmoteSmug",
+		accentR = 245,
+		accentG = 185,
+		accentB = 66,
+	},
+}
+
+function BossGymComedyRules.getPatternEmoteProfile(patternId: ComedyPatternId): BossEmoteProfile
+	local profile = PATTERN_EMOTE_PROFILES[patternId] or PATTERN_EMOTE_PROFILES.G03
+	return table.clone(profile)
+end
+
+function BossGymComedyRules.scalePresentationSize(baseW: number, baseH: number): (number, number)
+	local w = if isFinite(baseW) and baseW > 0 then baseW else 0
+	local h = if isFinite(baseH) and baseH > 0 then baseH else 0
+	local mult = BossGymComedyRules.PRESENTATION_SCALE_MULT
+	return w * mult, h * mult
 end
 
 return BossGymComedyRules
