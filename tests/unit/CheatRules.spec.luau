@@ -24,7 +24,7 @@ return function(t: any)
 		assert.equal(first[7].descKey, "Cheat.DebugTelegraph.Desc")
 		assert.equal(first[7].param1LabelKey, "Cheat.DebugTelegraph.P1")
 		assert.equal(first[7].param2LabelKey, "Cheat.DebugTelegraph.P2")
-		assert.equal(first[8].param1Default, "G05")
+		assert.equal(first[8].param1Default, "G07")
 		assert.equal(first[8].param2Default, "")
 		assert.equal(first[8].nameKey, "Cheat.TriggerGymComedy.Name")
 		assert.equal(first[8].descKey, "Cheat.TriggerGymComedy.Desc")
@@ -330,9 +330,16 @@ return function(t: any)
 			{ "5", "G05" },
 			{ "pushup", "G05" },
 			{ "PUSH-UP", "G05" },
+			{ "G07", "G07" },
+			{ "g07", "G07" },
+			{ "7", "G07" },
+			{ "cheatday", "G07" },
+			{ "CHEAT-DAY", "G07" },
+			{ "food", "G07" },
 			{ 2, "G02" },
 			{ 5, "G05" },
 			{ 6, "G06" },
+			{ 7, "G07" },
 		}
 		for _, case in cases do
 			local ok, reason, spec = CheatRules.parseTriggerGymComedy(case[1], "ignored")
@@ -343,8 +350,8 @@ return function(t: any)
 
 		assert.falsy((CheatRules.parseTriggerGymComedy("", "")))
 		assert.falsy((CheatRules.parseTriggerGymComedy(nil, "")))
-		assert.falsy((CheatRules.parseTriggerGymComedy("G07", "")))
-		assert.falsy((CheatRules.parseTriggerGymComedy("7", "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy("G08", "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy("8", "")))
 		assert.falsy((CheatRules.parseTriggerGymComedy("bench", "")))
 		assert.falsy((CheatRules.parseTriggerGymComedy(NAN, "")))
 		assert.falsy((CheatRules.parseTriggerGymComedy(math.huge, "")))

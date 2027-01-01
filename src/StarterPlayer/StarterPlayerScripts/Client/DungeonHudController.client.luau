@@ -2417,6 +2417,31 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = Color3.fromRGB(148, 163, 184),
 		durationSec = 2.0,
 	},
+	BossG07Spawn = {
+		key = LocalizationKeys.Boss_Callout_G07_Spawn,
+		color = Color3.fromRGB(251, 191, 36),
+		durationSec = 2.6,
+	},
+	BossG07PlayerClaim = {
+		key = LocalizationKeys.Boss_Callout_G07_PlayerClaim,
+		color = Color3.fromRGB(52, 211, 153),
+		durationSec = 2.0,
+	},
+	BossG07BellySlam = {
+		key = LocalizationKeys.Boss_Callout_G07_BellySlam,
+		color = Color3.fromRGB(249, 115, 22),
+		durationSec = 2.2,
+	},
+	BossG07Tantrum = {
+		key = LocalizationKeys.Boss_Callout_G07_Tantrum,
+		color = goldColor,
+		durationSec = 2.8,
+	},
+	BossG07Fed = {
+		key = LocalizationKeys.Boss_Callout_G07_Fed,
+		color = Color3.fromRGB(148, 163, 184),
+		durationSec = 2.0,
+	},
 }
 
 local Callout = {

@@ -639,7 +639,7 @@ return function(t: any)
 		assert.falsy(sample.activeHazard)
 	end)
 
-	t.test("6-candidate pool scheduling respects maxPerEncounter = 3 and the 40s cooldown", function()
+	t.test("7-candidate pool scheduling respects maxPerEncounter = 3 and the 40s cooldown", function()
 		for _, monsterId in { 113, 115 } do
 			local comedy = BossGymComedyRules.createSchedulerState(monsterId)
 			local selectedIds: { string } = {}
@@ -675,7 +675,7 @@ return function(t: any)
 			end
 			assert.equal(#selectedIds, 3)
 			assert.equal(comedy.usedCount, 3)
-			assert.equal(selectedIds[1], "G05")
+			assert.equal(selectedIds[1], "G07")
 			assert.truthy(selectedIds[2] ~= selectedIds[1])
 			assert.truthy(selectedIds[3] ~= selectedIds[1] and selectedIds[3] ~= selectedIds[2])
 			assert.truthy(starts[2] >= starts[1] + 40)
@@ -966,5 +966,118 @@ return function(t: any)
 		assert.equal(collapsing.subPhase, "Cancelled_TailBroken")
 		assert.falsy(collapsing.grantCrushDownReward)
 		assert.equal(collapsing.downDurationSec, 0)
+	end)
+
+	local function g07Placement(): BossGymComedyRules.CheatDayPlacement
+		local placement = BossGymComedyRules.resolveCheatDayPlacement({
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+		})
+		assert.truthy(placement ~= nil)
+		return placement :: BossGymComedyRules.CheatDayPlacement
+	end
+
+	local function mountG07(monsterId: number): BossGymComedyRules.CheatDayState
+		local placement = g07Placement()
+		local state = BossGymComedyRules.createCheatDayState(1, placement, monsterId, 20, nil)
+		return select(1, BossGymComedyRules.stepCheatDay(state, 0.85, 0, 0, {}))
+	end
+
+	local function g07Food(
+		state: BossGymComedyRules.CheatDayState,
+		slotIndex: number
+	): BossGymComedyRules.CheatDayFoodSlot
+		for _, food in state.foods do
+			if food.slotIndex == slotIndex then
+				return food
+			end
+		end
+		error("missing G07 food", 2)
+	end
+
+	t.test("B13/B15 G07 4-player party spread claims all 3 dishes into 5.0s TantrumDown", function()
+		for _, monsterId in { 113, 115 } do
+			local state = mountG07(monsterId)
+			assert.equal(state.subPhase, "FoodRace")
+			local burger = g07Food(state, 1)
+			local pizza = g07Food(state, 2)
+			local chicken = g07Food(state, 3)
+			state = select(
+				1,
+				BossGymComedyRules.stepCheatDay(state, 0.05, 0, 0, {
+					{ userId = 101, x = burger.x, z = burger.z, alive = true },
+					{ userId = 102, x = pizza.x, z = pizza.z, alive = true },
+					{ userId = 103, x = chicken.x, z = chicken.z, alive = true },
+					{ userId = 104, x = 0, z = 0, alive = true },
+				})
+			)
+			assert.equal(state.playerClaimedCount, 3)
+			assert.equal(state.bossClaimedCount, 0)
+			assert.equal(state.subPhase, "Tantrum")
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 1.60, 0, 0, {}))
+			assert.equal(state.subPhase, "Resolved_TantrumDown")
+			assert.truthy(state.grantTantrumDownReward)
+			assert.equal(state.downDurationSec, 5.0)
+		end
+	end)
+
+	t.test("B13/B15 G07 boss eating dishes walks BellySlam to Exhausted and Resolved_Fed", function()
+		for _, monsterId in { 113, 115 } do
+			local state = mountG07(monsterId)
+			local first = g07Food(state, state.targetSlotIndex :: number)
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 0.05, first.x, first.z, {}))
+			assert.equal(state.subPhase, "BossEat")
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 0.857, first.x, first.z, {}))
+			assert.equal(state.subPhase, "BellySlam")
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 1.25, first.x, first.z, {}))
+			assert.equal(state.subPhase, "FoodRace")
+			assert.equal(state.bellySlamCount, 1)
+			assert.truthy(state.bellySlamImpactFired)
+
+			local second = g07Food(state, state.targetSlotIndex :: number)
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 0.05, second.x, second.z, {}))
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 0.857, second.x, second.z, {}))
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 1.25, second.x, second.z, {}))
+			local third = g07Food(state, state.targetSlotIndex :: number)
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 0.05, third.x, third.z, {}))
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 0.857, third.x, third.z, {}))
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 1.25, third.x, third.z, {}))
+			assert.equal(state.subPhase, "Exhausted")
+			assert.equal(state.bossClaimedCount, 3)
+			state = select(1, BossGymComedyRules.stepCheatDay(state, 1.80, third.x, third.z, {}))
+			assert.equal(state.subPhase, "Resolved_Fed")
+			assert.falsy(state.grantTantrumDownReward)
+			assert.equal(state.downDurationSec, 0)
+		end
+	end)
+
+	t.test("Tail-break during G07 race and mid-tantrum cancels without a tantrum reward", function()
+		local racing = mountG07(113)
+		racing = select(1, BossGymComedyRules.stepCheatDay(racing, 0.40, 0, 0, {}))
+		local cancelled: boolean
+		racing, cancelled = BossGymComedyRules.onCheatDayBossTailBroken(racing)
+		assert.truthy(cancelled)
+		assert.equal(racing.subPhase, "Cancelled_TailBroken")
+		assert.falsy(racing.grantTantrumDownReward)
+
+		local tantrum = mountG07(115)
+		for slotIndex = 1, 3 do
+			local food = g07Food(tantrum, slotIndex)
+			tantrum = select(
+				1,
+				BossGymComedyRules.stepCheatDay(tantrum, 0.05, 0, 0, {
+					{ userId = 200 + slotIndex, x = food.x, z = food.z, alive = true },
+				})
+			)
+		end
+		assert.equal(tantrum.subPhase, "Tantrum")
+		tantrum, cancelled = BossGymComedyRules.onCheatDayBossTailBroken(tantrum)
+		assert.truthy(cancelled)
+		assert.equal(tantrum.subPhase, "Cancelled_TailBroken")
+		assert.falsy(tantrum.grantTantrumDownReward)
+		assert.equal(tantrum.downDurationSec, 0)
 	end)
 end

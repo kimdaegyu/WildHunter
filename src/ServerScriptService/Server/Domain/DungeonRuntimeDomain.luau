@@ -62,6 +62,7 @@ export type ComedyStepContext = {
 	candidateRoll: number?,
 	aimTargetX: number?,
 	aimTargetZ: number?,
+	players: { BossGymComedyRules.CheatDayPlayerSample }?,
 }
 
 export type ComedyMirrorHitOutcome = {
@@ -135,6 +136,7 @@ export type FloorRuntimeState = {
 	comedyScheduler: BossGymComedyRules.SchedulerState?,
 	activeComedy: BossGymComedyRules.ActiveComedyState?,
 	proteinBuff: BossGymComedyRules.ProteinBuffState?,
+	cheatDayBuffs: { [number]: BossGymComedyRules.CheatDayBuffState }?,
 	comedySeq: number?,
 }
 
@@ -272,7 +274,19 @@ export type FloorStepEvent = {
 		| "ComedyPushUpFinisherFlex"
 		| "ComedyPushUpFinisherPulse"
 		| "ComedyPushUpExhausted"
-		| "ComedyPushUpEnded",
+		| "ComedyPushUpEnded"
+		| "ComedyCheatDaySpawned"
+		| "ComedyCheatDayRaceStarted"
+		| "ComedyCheatDayPlayerClaimed"
+		| "ComedyCheatDayBossRetargeted"
+		| "ComedyCheatDayBossClaimed"
+		| "ComedyCheatDayBellySlamStarted"
+		| "ComedyCheatDayBellySlamImpact"
+		| "ComedyCheatDayRaceResumed"
+		| "ComedyCheatDayTantrumStarted"
+		| "ComedyCheatDayTantrumKnockdown"
+		| "ComedyCheatDayExhausted"
+		| "ComedyCheatDayEnded",
 	castId: number?,
 	stageId: number?,
 	resetSeq: number?,
@@ -360,6 +374,23 @@ export type FloorStepEvent = {
 	backPlates: number?,
 	shockwaveDamage: number?,
 	finisherDamage: number?,
+	foodScale: number?,
+	pickupRadius: number?,
+	cheatDayFoods: { BossGymComedyRules.CheatDayFoodSlot }?,
+	foodSlotIndex: number?,
+	foodKind: BossGymComedyRules.CheatDayFoodKind?,
+	claimedBy: BossGymComedyRules.CheatDayClaimer?,
+	playerClaimedCount: number?,
+	bossClaimedCount: number?,
+	cheatDayBuffStacks: number?,
+	healRatio: number?,
+	foodX: number?,
+	foodZ: number?,
+	bellySlamOriginX: number?,
+	bellySlamOriginZ: number?,
+	bellySlamRadius: number?,
+	bellySlamDamage: number?,
+	targetSlotIndex: number?,
 }
 
 -- Attaches pattern impact/feel metadata (nil fields for legacy synthetic patterns stay nil).
@@ -620,6 +651,15 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 			else nil,
 		activeComedy = if floorState.activeComedy ~= nil then table.clone(floorState.activeComedy) else nil,
 		proteinBuff = if floorState.proteinBuff ~= nil then table.clone(floorState.proteinBuff) else nil,
+		cheatDayBuffs = (function(): { [number]: BossGymComedyRules.CheatDayBuffState }
+			local copied: { [number]: BossGymComedyRules.CheatDayBuffState } = {}
+			if floorState.cheatDayBuffs ~= nil then
+				for uid, buff in floorState.cheatDayBuffs do
+					copied[uid] = table.clone(buff)
+				end
+			end
+			return copied
+		end)(),
 		comedySeq = floorState.comedySeq or 0,
 	}
 end
@@ -793,6 +833,7 @@ local function resetEncounterBoss(
 	floorState.comedyScheduler = BossGymComedyRules.resetScheduler(bossMonsterId)
 	floorState.activeComedy = nil
 	floorState.proteinBuff = nil
+	floorState.cheatDayBuffs = {}
 end
 
 local function comedyConfigFrom(data: DungeonTableLoader.LoadedDungeonData): BossGymComedyRules.ComedyConfig
@@ -1044,6 +1085,7 @@ local function makeRuntime(
 		comedyScheduler = BossGymComedyRules.createSchedulerState(floorCfg.bossMonsterId),
 		activeComedy = nil,
 		proteinBuff = nil,
+		cheatDayBuffs = {},
 		comedySeq = 0,
 	}
 end
@@ -1367,6 +1409,9 @@ function DungeonRuntimeDomain.leaveFloor(
 	if nextFloor.revivesUsedByUserId ~= nil then
 		nextFloor.revivesUsedByUserId[userId] = nil
 	end
+	if nextFloor.cheatDayBuffs ~= nil then
+		nextFloor.cheatDayBuffs[userId] = nil
+	end
 	if countFlags(nextSession.dungeonPlayers) == 0 then
 		nextWorld.floors[ownerId] = nil
 		return nextWorld
@@ -1452,8 +1497,19 @@ function DungeonRuntimeDomain.leaveBossZone(
 		local bossMonsterId = resolveBossMonsterId(data, floorCfg, runtime.isTutorial)
 		nextFloor.boss = syncBossHp(runtime.boss, session.bossScaling, bossPartConfigs(data, bossMonsterId))
 		removeAggroUser(nextFloor, userId)
+		if nextFloor.cheatDayBuffs ~= nil then
+			nextFloor.cheatDayBuffs[userId] = nil
+		end
 	end
 	return true, nextWorld
+end
+
+function DungeonRuntimeDomain.getPlayerCheatDayAtkMult(world: DungeonWorldState, userId: number, now: number): number
+	local _, runtime = memberRuntime(world, userId)
+	if runtime == nil or runtime.cheatDayBuffs == nil then
+		return 1
+	end
+	return BossGymComedyRules.getCheatDayBuffAtkMult(runtime.cheatDayBuffs[userId], now)
 end
 
 function DungeonRuntimeDomain.applyBossHit(
@@ -1498,8 +1554,11 @@ function DungeonRuntimeDomain.applyBossHit(
 	local partBreakMult = if cmd.partId == "Tail"
 		then BossGymComedyRules.getTailBreakMultiplier(runtime.activeComedy, tailBrokenBefore, comedyCfg)
 		else 1
+	local cheatDayAtkMult = if runtime.cheatDayBuffs ~= nil
+		then BossGymComedyRules.getCheatDayBuffAtkMult(runtime.cheatDayBuffs[cmd.userId], now)
+		else 1
 	local hitResult = BossCombatFSM.applyHit(runtime.boss, {
-		damage = cmd.damage,
+		damage = cmd.damage * cheatDayAtkMult,
 		suppressFlinch = runtime.activeComedy ~= nil,
 		stunDamage = cmd.stunDamage,
 		knockdownDamage = cmd.knockdownDamage,
@@ -1853,6 +1912,39 @@ function DungeonRuntimeDomain.applyBossHit(
 					comedyPushUpBackPlates = nextPushUp.backPlates
 				end
 			end
+		elseif activeComedy.patternId == "G07" then
+			local activeCd = activeComedy :: BossGymComedyRules.CheatDayState
+			if hitResult.bossKilled then
+				BossGymComedyRules.cancelCheatDay(activeCd)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "BossDead"
+				comedyCancelledPattern = "G07"
+				comedyCancelledInstanceId = activeCd.instanceId
+			elseif hitResult.brokenPartId == "Tail" then
+				local _, cancelledNow = BossGymComedyRules.onCheatDayBossTailBroken(activeCd)
+				if cancelledNow then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					comedyCancelledReason = "TailBroken"
+					comedyCancelledPattern = "G07"
+					comedyCancelledInstanceId = activeCd.instanceId
+				end
+			elseif
+				hitResult.state.phase == "KnockedDown"
+				or hitResult.triggeredStun
+				or hitResult.triggeredPartBreakStagger
+			then
+				BossGymComedyRules.cancelCheatDay(activeCd)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "Interrupted"
+				comedyCancelledPattern = "G07"
+				comedyCancelledInstanceId = activeCd.instanceId
+			end
 		end
 	end
 	if hitResult.bossKilled then
@@ -1880,6 +1972,7 @@ function DungeonRuntimeDomain.applyBossHit(
 		nextFloor.bossTimerExpiresAt = nil
 		nextFloor.activeComedy = nil
 		nextFloor.proteinBuff = nil
+		nextFloor.cheatDayBuffs = {}
 	end
 
 	return {
@@ -2923,6 +3016,36 @@ function DungeonRuntimeDomain.stepFloor(
 					})
 					return
 				end
+			elseif comedyId == "G07" then
+				local placement = BossGymComedyRules.resolveCheatDayPlacement({
+					arenaCenterX = comedyContext.arenaCenterX,
+					arenaCenterZ = comedyContext.arenaCenterZ,
+					arenaRadius = comedyContext.arenaRadius,
+					bossX = comedyContext.bossX,
+					bossZ = comedyContext.bossZ,
+					doorways = comedyContext.doorways,
+					forbiddenCircles = comedyContext.forbiddenCircles,
+					baseAngleRad = comedyContext.baseAngleRad,
+				}, comedyCfg)
+				if placement ~= nil then
+					local instanceId = (nextFloor.comedySeq or 0) + 1
+					nextFloor.comedySeq = instanceId
+					local cdState =
+						BossGymComedyRules.createCheatDayState(instanceId, placement, bossMonsterId, now, comedyCfg)
+					nextFloor.comedyScheduler = BossGymComedyRules.markComedyStarted(scheduler, "G07")
+					nextFloor.activeComedy = cdState
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDaySpawned",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = instanceId,
+						foodScale = cdState.foodScale,
+						pickupRadius = cdState.pickupRadius,
+						cheatDayFoods = cdState.foods,
+					})
+					return
+				end
 			end
 		end
 
@@ -3060,6 +3183,16 @@ function DungeonRuntimeDomain.stepFloor(
 	end
 
 	-- Step post-drink ProteinRage -> Exhausted buff before approach/pattern evaluation.
+	if nextFloor.cheatDayBuffs ~= nil then
+		if not session.bossEncounterActive or boss.phase == "Dead" then
+			nextFloor.cheatDayBuffs = {}
+		else
+			for uid, buff in nextFloor.cheatDayBuffs do
+				local nextBuff = BossGymComedyRules.stepCheatDayBuff(buff, now)
+				nextFloor.cheatDayBuffs[uid] = nextBuff
+			end
+		end
+	end
 	if nextFloor.proteinBuff ~= nil then
 		if not session.bossEncounterActive or boss.phase == "Dead" then
 			nextFloor.proteinBuff = nil
@@ -3276,6 +3409,28 @@ function DungeonRuntimeDomain.stepFloor(
 					matX = activePushUp.matX,
 					matZ = activePushUp.matZ,
 					matScale = activePushUp.matScale,
+				})
+			end
+		elseif activeComedy.patternId == "G07" then
+			local activeCd = activeComedy :: BossGymComedyRules.CheatDayState
+			if
+				not session.bossEncounterActive
+				or boss.phase == "Dead"
+				or boss.phase == "KnockedDown"
+				or boss.phase == "Stunned"
+				or boss.phase == "PartBreak"
+			then
+				BossGymComedyRules.cancelCheatDay(activeCd)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "ComedyCheatDayEnded",
+					resetSeq = nextFloor.bossResetSeq,
+					castId = nextFloor.bossCastSeq,
+					comedyInstanceId = activeCd.instanceId,
+					comedyReason = "Interrupted",
 				})
 			end
 		end
@@ -4098,6 +4253,176 @@ function DungeonRuntimeDomain.stepFloor(
 					})
 				end
 			end
+		elseif activeComedy.patternId == "G07" then
+			local activeCd = activeComedy :: BossGymComedyRules.CheatDayState
+			local bossPosX = if comedyContext ~= nil then comedyContext.bossX else 0
+			local bossPosZ = if comedyContext ~= nil then comedyContext.bossZ else 0
+			local playerSamples = if comedyContext ~= nil then comedyContext.players else nil
+			local nextCd, cdEvents =
+				BossGymComedyRules.stepCheatDay(activeCd, dt, bossPosX, bossPosZ, playerSamples, comedyCfg)
+			nextFloor.activeComedy = nextCd
+			local cdDmgMods = BossGymComedyRules.resolveProteinCombatModifiers(
+				boss.enrageSpeedMult,
+				boss.enrageDamageMult,
+				boss.isEnraged,
+				nextFloor.proteinBuff,
+				comedyCfg
+			)
+			for _, cdEvent in cdEvents do
+				if cdEvent.kind == "CheatDayRaceStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayRaceStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						targetSlotIndex = cdEvent.targetSlotIndex,
+					})
+				elseif cdEvent.kind == "CheatDayPlayerClaimed" then
+					local claimerId = cdEvent.userId
+					local stacks = 1
+					if claimerId ~= nil then
+						local buffs = nextFloor.cheatDayBuffs
+						if buffs == nil then
+							buffs = {}
+							nextFloor.cheatDayBuffs = buffs
+						end
+						local granted = BossGymComedyRules.grantCheatDayBuff(buffs[claimerId], now, comedyCfg)
+						buffs[claimerId] = granted
+						stacks = granted.stacks
+					end
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayPlayerClaimed",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						targetUserId = claimerId,
+						foodSlotIndex = cdEvent.slotIndex,
+						foodKind = cdEvent.foodKind,
+						claimedBy = "Player",
+						playerClaimedCount = nextCd.playerClaimedCount,
+						bossClaimedCount = nextCd.bossClaimedCount,
+						cheatDayBuffStacks = stacks,
+						healRatio = comedyCfg.g07PlayerHealRatio,
+						foodX = cdEvent.x,
+						foodZ = cdEvent.z,
+					})
+				elseif cdEvent.kind == "CheatDayBossRetargeted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayBossRetargeted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						targetSlotIndex = cdEvent.targetSlotIndex,
+					})
+				elseif cdEvent.kind == "CheatDayBossClaimed" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayBossClaimed",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						foodSlotIndex = cdEvent.slotIndex,
+						foodKind = cdEvent.foodKind,
+						claimedBy = "Boss",
+						playerClaimedCount = nextCd.playerClaimedCount,
+						bossClaimedCount = nextCd.bossClaimedCount,
+						foodX = cdEvent.x,
+						foodZ = cdEvent.z,
+					})
+				elseif cdEvent.kind == "CheatDayBellySlamStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayBellySlamStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						bellySlamOriginX = cdEvent.x,
+						bellySlamOriginZ = cdEvent.z,
+						bellySlamRadius = cdEvent.radius or nextCd.bellySlamRadius,
+					})
+				elseif cdEvent.kind == "CheatDayBellySlamImpact" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayBellySlamImpact",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						bellySlamOriginX = cdEvent.x,
+						bellySlamOriginZ = cdEvent.z,
+						bellySlamRadius = cdEvent.radius or nextCd.bellySlamRadius,
+						bellySlamDamage = baseDamage * nextCd.bellySlamDamageMult * cdDmgMods.damageMult,
+					})
+				elseif cdEvent.kind == "CheatDayRaceResumed" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayRaceResumed",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						targetSlotIndex = cdEvent.targetSlotIndex,
+					})
+				elseif cdEvent.kind == "CheatDayTantrumStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayTantrumStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+					})
+				elseif cdEvent.kind == "CheatDayTantrumKnockdown" then
+					local downedBoss, appliedDown = BossCombatFSM.applyComedyKnockdown(boss, nextCd.downDurationSec)
+					if appliedDown then
+						boss = downedBoss
+						local tantrumStep = math.max(0, nextCd.subPhaseElapsed - activeCd.subPhaseElapsed)
+						bossStepDt = math.max(0, dt - tantrumStep)
+					end
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayTantrumKnockdown",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						downDurationSec = nextCd.downDurationSec,
+					})
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						comedyReason = "TantrumDown",
+					})
+				elseif cdEvent.kind == "CheatDayExhausted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayExhausted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						exhaustedSec = comedyCfg.g07ExhaustedSec,
+					})
+				elseif cdEvent.kind == "CheatDayCompleted" then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyCheatDayEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextCd.instanceId,
+						comedyReason = "Fed",
+					})
+				end
+			end
 		end
 	end
 
@@ -4313,6 +4638,20 @@ local function appendInterruptedComedyEvents(
 			matX = activePushUp.matX,
 			matZ = activePushUp.matZ,
 			matScale = activePushUp.matScale,
+		})
+	elseif activeComedy.patternId == "G07" then
+		local activeCd = activeComedy :: BossGymComedyRules.CheatDayState
+		BossGymComedyRules.cancelCheatDay(activeCd)
+		nextFloor.activeComedy = nil
+		nextFloor.comedyScheduler =
+			BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+		table.insert(events, {
+			floor = floorNumber,
+			kind = "ComedyCheatDayEnded",
+			resetSeq = nextFloor.bossResetSeq,
+			castId = nextFloor.bossCastSeq,
+			comedyInstanceId = activeCd.instanceId,
+			comedyReason = "Interrupted",
 		})
 	end
 end
@@ -4587,6 +4926,36 @@ function DungeonRuntimeDomain.forceTriggerGymComedy(
 				faceX = pushUpState.faceX,
 				faceZ = pushUpState.faceZ,
 				totalReps = pushUpState.totalReps,
+			})
+			spawned = true
+		end
+	elseif patternId == "G07" then
+		local placement = BossGymComedyRules.resolveCheatDayPlacement({
+			arenaCenterX = comedyContext.arenaCenterX,
+			arenaCenterZ = comedyContext.arenaCenterZ,
+			arenaRadius = comedyContext.arenaRadius,
+			bossX = comedyContext.bossX,
+			bossZ = comedyContext.bossZ,
+			doorways = comedyContext.doorways,
+			forbiddenCircles = comedyContext.forbiddenCircles,
+			baseAngleRad = comedyContext.baseAngleRad,
+		}, comedyCfg)
+		if placement ~= nil then
+			local instanceId = (nextFloor.comedySeq or 0) + 1
+			nextFloor.comedySeq = instanceId
+			local cdState = BossGymComedyRules.createCheatDayState(instanceId, placement, bossMonsterId, now, comedyCfg)
+			nextFloor.comedyScheduler =
+				BossGymComedyRules.markComedyStarted(ensureComedyScheduler(nextFloor, bossMonsterId), "G07")
+			nextFloor.activeComedy = cdState
+			table.insert(events, {
+				floor = floorNumber,
+				kind = "ComedyCheatDaySpawned",
+				resetSeq = nextFloor.bossResetSeq,
+				castId = nextFloor.bossCastSeq,
+				comedyInstanceId = instanceId,
+				foodScale = cdState.foodScale,
+				pickupRadius = cdState.pickupRadius,
+				cheatDayFoods = cdState.foods,
 			})
 			spawned = true
 		end

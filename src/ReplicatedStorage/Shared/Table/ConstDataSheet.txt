@@ -124,3 +124,11 @@ BossG05LaneLength,68,number,G05 reach in studs of each shockwave lane from mat c
 BossG05CrushDpsSec,2.6,number,G05 reference party DPS seconds required during push-ups to stack 3 back plates and crush boss
 BossG05CrushDownSec,5,number,G05 boss knockdown GroggyExpose duration after 3-plate overload crush
 BossG05ExhaustedSec,2,number,G05 brief exhaustion duration after completing all 5 push-up reps
+BossG07RaceTimeoutSec,14,number,G07 Cheat Day food race timeout in seconds
+BossG07PickupRadius,7,number,G07 Cheat Day dish pickup radius in world studs
+BossG07BellySlamRadius,24,number,G07 belly slam shockwave radius in studs after boss eats a dish
+BossG07BellySlamDamageMult,1.15,number,G07 belly slam shockwave damage multiplier
+BossG07PlayerHealRatio,0.25,number,G07 instant player HP heal ratio per claimed dish
+BossG07PlayerAtkBonusPerStack,0.25,number,G07 player ATK bonus per claimed dish stack
+BossG07PlayerBuffDurationSec,10,number,G07 player Cheat Day ATK buff duration in seconds
+BossG07TantrumDownSec,5,number,G07 boss knockdown GroggyExpose duration after 3/3 all-stolen tantrum

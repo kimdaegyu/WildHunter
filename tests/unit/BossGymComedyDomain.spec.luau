@@ -1036,7 +1036,7 @@ return function(t: any)
 				world.floors[ownerId].boss.phase = "Idle"
 				world.floors[ownerId].nextPatternAllowedAt = nil
 				local ctx = makeContext(0, 0, bossScale)
-				ctx.candidateRoll = 0.58
+				ctx.candidateRoll = 0.50
 				ctx.aimTargetX = 25
 				ctx.aimTargetZ = -18
 				local w, spawnEvs =
@@ -1127,7 +1127,7 @@ return function(t: any)
 			world.floors[ownerId].boss.phase = "Idle"
 			world.floors[ownerId].nextPatternAllowedAt = nil
 			local ctx = makeContext(0, 0, 1.30)
-			ctx.candidateRoll = 0.58
+			ctx.candidateRoll = 0.50
 			ctx.aimTargetX = 30
 			ctx.aimTargetZ = 10
 			local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
@@ -1224,7 +1224,7 @@ return function(t: any)
 			world.floors[ownerId].boss.phase = "Idle"
 			world.floors[ownerId].nextPatternAllowedAt = nil
 			local ctx = makeContext(0, 0, 0.85)
-			ctx.candidateRoll = 0.58
+			ctx.candidateRoll = 0.50
 			ctx.aimTargetX = -20
 			ctx.aimTargetZ = 15
 			local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
@@ -1266,7 +1266,7 @@ return function(t: any)
 			world2.floors[ownerId2].boss.phase = "Idle"
 			world2.floors[ownerId2].nextPatternAllowedAt = nil
 			local ctx2 = makeContext(0, 0, 1.30)
-			ctx2.candidateRoll = 0.58
+			ctx2.candidateRoll = 0.50
 			local w2, _ =
 				DungeonRuntimeDomain.stepFloor(world2, data, ownerId2, now2 + 1, 0.1, candidates2, zeroRng, ctx2)
 			local killOut = DungeonRuntimeDomain.applyBossHit(w2, data, {
@@ -1296,7 +1296,7 @@ return function(t: any)
 			world.floors[ownerId].nextPatternAllowedAt = nil
 
 			local ctx = makeContext(0, 0, 1.30)
-			ctx.candidateRoll = 0.75
+			ctx.candidateRoll = 0.64
 			local w, spawnEvents =
 				DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 			assert.equal(hasEvent(spawnEvents, "ComedyTreadmillSpawned") ~= nil, true)
@@ -1423,7 +1423,7 @@ return function(t: any)
 		world.floors[ownerId].nextPatternAllowedAt = nil
 
 		local ctx = makeContext(0, 0, 0.85)
-		ctx.candidateRoll = 0.75
+		ctx.candidateRoll = 0.64
 		local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 		local tNow = now + 1
 		local finishedEv = nil
@@ -1464,7 +1464,7 @@ return function(t: any)
 		world.floors[ownerId].boss.phase = "Idle"
 		world.floors[ownerId].nextPatternAllowedAt = nil
 		local ctx = makeContext(0, 0, 0.85)
-		ctx.candidateRoll = 0.75
+		ctx.candidateRoll = 0.64
 		local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 		local tNow = now + 1
 		for _ = 1, 20 do
@@ -1505,7 +1505,7 @@ return function(t: any)
 		world2.floors[ownerId2].boss.phase = "Idle"
 		world2.floors[ownerId2].nextPatternAllowedAt = nil
 		local ctx2 = makeContext(0, 0, 1.30)
-		ctx2.candidateRoll = 0.75
+		ctx2.candidateRoll = 0.64
 		local w2, _ = DungeonRuntimeDomain.stepFloor(world2, data, ownerId2, now2 + 1, 0.1, candidates2, zeroRng, ctx2)
 		local killOut = DungeonRuntimeDomain.applyBossHit(w2, data, {
 			userId = 934,
@@ -1532,7 +1532,7 @@ return function(t: any)
 			world.floors[ownerId].boss.phase = "Idle"
 			world.floors[ownerId].nextPatternAllowedAt = nil
 			local ctx = makeContext(0, 0, 1.3)
-			ctx.candidateRoll = 0.92 -- index 6 -> G05
+			ctx.candidateRoll = 0.78 -- index 6 -> G05
 
 			local w, events =
 				DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
@@ -1604,7 +1604,7 @@ return function(t: any)
 		world.floors[ownerId].boss.phase = "Idle"
 		world.floors[ownerId].nextPatternAllowedAt = nil
 		local ctx = makeContext(0, 0, 0.85)
-		ctx.candidateRoll = 0.92
+		ctx.candidateRoll = 0.78
 
 		local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 		local pu = w.floors[ownerId].activeComedy :: BossGymComedyRules.PushUpState
@@ -1804,5 +1804,218 @@ return function(t: any)
 		assert.equal(deadCode, "BossDead")
 		assert.equal(#deadEvents, 0)
 		assert.equal(deadWorld.floors[ownerId].activeComedy, nil)
+	end)
+
+	t.test(
+		"G07 party 3/3 all-stolen grants heal + stackable ATK buff in applyBossHit and triggers Tantrum -> 5.0s GroggyExpose",
+		function()
+			local world, ownerId, candidates, now = setupBossEncounter(data, 13, { 991, 992, 993 })
+			world.floors[ownerId].bossEncounterElapsedSec = 20
+			world.floors[ownerId].boss.hp = math.floor(world.floors[ownerId].boss.maxHp * 0.55)
+			world.floors[ownerId].signatureBudget.triggeredSlots[1] = true
+			world.floors[ownerId].signatureBudget.triggeredSlots[2] = true
+			world.floors[ownerId].boss.phase = "Idle"
+			world.floors[ownerId].nextPatternAllowedAt = nil
+			local ctx = makeContext(0, 0, 1.3)
+			ctx.candidateRoll = 0.92 -- index 7 -> G07
+
+			local w, spawnEvents =
+				DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
+			assert.truthy(hasEvent(spawnEvents, "ComedyCheatDaySpawned") ~= nil)
+			assert.equal(w.floors[ownerId].activeComedy.patternId, "G07")
+			local cd = w.floors[ownerId].activeComedy :: BossGymComedyRules.CheatDayState
+			assert.equal(#cd.foods, 3)
+
+			-- Advance past FoodDrop (0.85s) -> FoodRace
+			local raceEvents
+			w, raceEvents = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.0, 1.0, candidates, zeroRng, ctx)
+			assert.truthy(hasEvent(raceEvents, "ComedyCheatDayRaceStarted") ~= nil)
+			assert.equal(w.floors[ownerId].activeComedy.subPhase, "FoodRace")
+
+			-- Simultaneous tie-break: player 991 & player 992 both equidistant on food 1, plus boss on food 1 -> lowest userId (991) wins!
+			local f1, f2, f3 = cd.foods[1], cd.foods[2], cd.foods[3]
+			local claimCtx1 = makeContext(f1.x, f1.z, 1.3)
+			claimCtx1.players = {
+				{ userId = 992, x = f1.x, z = f1.z, alive = true },
+				{ userId = 991, x = f1.x, z = f1.z, alive = true },
+				{ userId = 993, x = f2.x, z = f2.z, alive = true },
+			}
+			local claimEvents1
+			w, claimEvents1 =
+				DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.1, 0.1, candidates, zeroRng, claimCtx1)
+			local claimed1, claimed2 = false, false
+			for _, ev in claimEvents1 do
+				if ev.kind == "ComedyCheatDayPlayerClaimed" then
+					if ev.foodSlotIndex == 1 then
+						assert.equal(ev.targetUserId, 991)
+						assert.equal(ev.healRatio, 0.25)
+						assert.equal(ev.cheatDayBuffStacks, 1)
+						claimed1 = true
+					elseif ev.foodSlotIndex == 2 then
+						assert.equal(ev.targetUserId, 993)
+						assert.equal(ev.cheatDayBuffStacks, 1)
+						claimed2 = true
+					end
+				end
+			end
+			assert.equal(claimed1, true)
+			assert.equal(claimed2, true)
+			assert.equal(DungeonRuntimeDomain.getPlayerCheatDayAtkMult(w, 991, now + 2.1), 1.25)
+			assert.equal(DungeonRuntimeDomain.getPlayerCheatDayAtkMult(w, 992, now + 2.1), 1.0)
+
+			-- Player 991 claims dish 3 as well -> 2 stacks (+50% ATK) and 3/3 all-stolen -> Tantrum!
+			local claimCtx2 = makeContext(0, 0, 1.3)
+			claimCtx2.players = {
+				{ userId = 991, x = f3.x, z = f3.z, alive = true },
+			}
+			local claimEvents2
+			w, claimEvents2 =
+				DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.2, 0.1, candidates, zeroRng, claimCtx2)
+			assert.truthy(hasEvent(claimEvents2, "ComedyCheatDayTantrumStarted") ~= nil)
+			assert.equal(w.floors[ownerId].activeComedy.subPhase, "Tantrum")
+			assert.equal(DungeonRuntimeDomain.getPlayerCheatDayAtkMult(w, 991, now + 2.2), 1.50)
+
+			-- Verify applyBossHit applies the 1.50x Cheat Day ATK multiplier for player 991 vs 1.0x for player 992
+			local hit991 = DungeonRuntimeDomain.applyBossHit(w, data, {
+				userId = 991,
+				damage = 100,
+				stunDamage = 0,
+				knockdownDamage = 0,
+				partBreakDamage = 0,
+				partId = "Body",
+			}, now + 2.3)
+			local hit992 = DungeonRuntimeDomain.applyBossHit(hit991.nextWorld, data, {
+				userId = 992,
+				damage = 100,
+				stunDamage = 0,
+				knockdownDamage = 0,
+				partBreakDamage = 0,
+				partId = "Body",
+			}, now + 2.3)
+			assert.truthy(hit991.appliedHpDamage > hit992.appliedHpDamage)
+			w = hit992.nextWorld
+
+			-- Step through Tantrum (1.60s) -> 5.0s GroggyExpose knockdown
+			local downEvents
+			w, downEvents = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 4.0, 1.7, candidates, zeroRng, ctx)
+			local downEv = hasEvent(downEvents, "ComedyCheatDayTantrumKnockdown")
+			local endEv = hasEvent(downEvents, "ComedyCheatDayEnded")
+			assert.truthy(downEv ~= nil and downEv.downDurationSec == 5.0)
+			assert.truthy(endEv ~= nil and endEv.comedyReason == "TantrumDown")
+			assert.equal(w.floors[ownerId].activeComedy, nil)
+			assert.equal(w.floors[ownerId].boss.phase, "KnockedDown")
+			assert.equal(w.floors[ownerId].boss.damageStateOverride, "GroggyExpose")
+
+			-- Leaving floor clears player's Cheat Day buff cleanly
+			local afterLeave = DungeonRuntimeDomain.leaveFloor(w, data, 991, now + 4.1)
+			assert.equal(DungeonRuntimeDomain.getPlayerCheatDayAtkMult(afterLeave, 991, now + 4.1), 1.0)
+		end
+	)
+
+	t.test("G07 boss eats a dish -> BellySlam impact -> race resumes -> Exhausted -> Resolved_Fed", function()
+		local world, ownerId, candidates, now = setupBossEncounter(data, 15, { 994 })
+		local ctx = makeContext(0, 0, 0.85)
+		local okTrig, _, w, spawnEvents = DungeonRuntimeDomain.forceTriggerGymComedy(world, data, 994, "G07", now, ctx)
+		assert.equal(okTrig, true)
+		assert.truthy(hasEvent(spawnEvents, "ComedyCheatDaySpawned") ~= nil)
+		local cd = w.floors[ownerId].activeComedy :: BossGymComedyRules.CheatDayState
+		local f1, f2, f3 = cd.foods[1], cd.foods[2], cd.foods[3]
+
+		-- Drop -> Race
+		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 0.9, 0.9, candidates, zeroRng, ctx)
+		assert.equal(w.floors[ownerId].activeComedy.subPhase, "FoodRace")
+
+		-- Boss reaches dish 1 -> BossClaimed -> BossEat
+		local bossOnF1 = makeContext(f1.x, f1.z, 0.85)
+		local eatEvents
+		w, eatEvents = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.0, 0.1, candidates, zeroRng, bossOnF1)
+		assert.truthy(hasEvent(eatEvents, "ComedyCheatDayBossClaimed") ~= nil)
+		assert.equal(w.floors[ownerId].activeComedy.subPhase, "BossEat")
+
+		-- BossEat (0.857s) -> BellySlam -> Impact (once) -> RaceResumed
+		local slamEvents1
+		w, slamEvents1 = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.9, 0.9, candidates, zeroRng, bossOnF1)
+		assert.truthy(hasEvent(slamEvents1, "ComedyCheatDayBellySlamStarted") ~= nil)
+		assert.equal(w.floors[ownerId].activeComedy.subPhase, "BellySlam")
+
+		local impactCount = 0
+		local resumed = false
+		local tNow = now + 1.9
+		for _ = 1, 20 do
+			tNow += 0.1
+			local evs
+			w, evs = DungeonRuntimeDomain.stepFloor(w, data, ownerId, tNow, 0.1, candidates, zeroRng, bossOnF1)
+			for _, ev in evs do
+				if ev.kind == "ComedyCheatDayBellySlamImpact" then
+					impactCount += 1
+					assert.truthy((ev.bellySlamDamage or 0) > 0)
+				elseif ev.kind == "ComedyCheatDayRaceResumed" then
+					resumed = true
+				end
+			end
+			if resumed then
+				break
+			end
+		end
+		assert.equal(impactCount, 1)
+		assert.equal(resumed, true)
+		assert.equal(w.floors[ownerId].activeComedy.subPhase, "FoodRace")
+
+		-- Player claims remaining 2 dishes -> Exhausted (not Tantrum, since boss ate 1) -> Resolved_Fed
+		local claimRest = makeContext(0, 0, 0.85)
+		claimRest.players = {
+			{ userId = 994, x = f2.x, z = f2.z, alive = true },
+		}
+		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, tNow + 0.1, 0.1, candidates, zeroRng, claimRest)
+		claimRest.players = {
+			{ userId = 994, x = f3.x, z = f3.z, alive = true },
+		}
+		local exEvents
+		w, exEvents = DungeonRuntimeDomain.stepFloor(w, data, ownerId, tNow + 0.2, 0.1, candidates, zeroRng, claimRest)
+		assert.truthy(hasEvent(exEvents, "ComedyCheatDayExhausted") ~= nil)
+		assert.equal(w.floors[ownerId].activeComedy.subPhase, "Exhausted")
+
+		local endEvents
+		w, endEvents = DungeonRuntimeDomain.stepFloor(w, data, ownerId, tNow + 2.2, 2.0, candidates, zeroRng, ctx)
+		local endEv = hasEvent(endEvents, "ComedyCheatDayEnded")
+		assert.truthy(endEv ~= nil and endEv.comedyReason == "Fed")
+		assert.equal(w.floors[ownerId].activeComedy, nil)
+		assert.truthy(w.floors[ownerId].boss.phase ~= "KnockedDown")
+	end)
+
+	t.test("G07 respects TailBreak and BossDead cancellation priority", function()
+		local world, ownerId, _, now = setupBossEncounter(data, 13, { 995 })
+		local ctx = makeContext(0, 0, 1.3)
+		local okTrig, _, w, _ = DungeonRuntimeDomain.forceTriggerGymComedy(world, data, 995, "G07", now, ctx)
+		assert.equal(okTrig, true)
+
+		local tailOut = DungeonRuntimeDomain.applyBossHit(w, data, {
+			userId = 995,
+			damage = 10,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 999999,
+			partId = "Tail",
+		}, now + 0.2)
+		assert.equal(tailOut.brokenPartId, "Tail")
+		assert.equal(tailOut.comedyCancelledPattern, "G07")
+		assert.equal(tailOut.comedyCancelledReason, "TailBroken")
+		assert.equal(tailOut.nextWorld.floors[ownerId].activeComedy, nil)
+
+		local world2, ownerId2, _, now2 = setupBossEncounter(data, 13, { 996 })
+		local okTrig2, _, w2, _ = DungeonRuntimeDomain.forceTriggerGymComedy(world2, data, 996, "G07", now2, ctx)
+		assert.equal(okTrig2, true)
+		local killOut = DungeonRuntimeDomain.applyBossHit(w2, data, {
+			userId = 996,
+			damage = 999999999,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			partId = "Body",
+		}, now2 + 0.2)
+		assert.equal(killOut.bossKilled, true)
+		assert.equal(killOut.comedyCancelledPattern, "G07")
+		assert.equal(killOut.comedyCancelledReason, "BossDead")
+		assert.equal(killOut.nextWorld.floors[ownerId2].activeComedy, nil)
 	end)
 end

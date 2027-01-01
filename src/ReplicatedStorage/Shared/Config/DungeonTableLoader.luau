@@ -253,6 +253,14 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	BossG05CrushDpsSec = 2.6,
 	BossG05CrushDownSec = 5,
 	BossG05ExhaustedSec = 2,
+	BossG07RaceTimeoutSec = 14,
+	BossG07PickupRadius = 7,
+	BossG07BellySlamRadius = 24,
+	BossG07BellySlamDamageMult = 1.15,
+	BossG07PlayerHealRatio = 0.25,
+	BossG07PlayerAtkBonusPerStack = 0.25,
+	BossG07PlayerBuffDurationSec = 10,
+	BossG07TantrumDownSec = 5,
 }
 
 local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
@@ -827,6 +835,14 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		g05CrushDpsSec = constValue(tables.consts, "BossG05CrushDpsSec"),
 		g05CrushDownSec = constValue(tables.consts, "BossG05CrushDownSec"),
 		g05ExhaustedSec = constValue(tables.consts, "BossG05ExhaustedSec"),
+		g07RaceTimeoutSec = constValue(tables.consts, "BossG07RaceTimeoutSec"),
+		g07PickupRadius = constValue(tables.consts, "BossG07PickupRadius"),
+		g07BellySlamRadius = constValue(tables.consts, "BossG07BellySlamRadius"),
+		g07BellySlamDamageMult = constValue(tables.consts, "BossG07BellySlamDamageMult"),
+		g07PlayerHealRatio = constValue(tables.consts, "BossG07PlayerHealRatio"),
+		g07PlayerAtkBonusPerStack = constValue(tables.consts, "BossG07PlayerAtkBonusPerStack"),
+		g07PlayerBuffDurationSec = constValue(tables.consts, "BossG07PlayerBuffDurationSec"),
+		g07TantrumDownSec = constValue(tables.consts, "BossG07TantrumDownSec"),
 	})
 	local useTempCombatPrefabs = constBool(tables.consts, "UseTempCombatPrefabs", false)
 	local tempSwarmTestCount = constValue(tables.consts, "TempSwarmTestCount")

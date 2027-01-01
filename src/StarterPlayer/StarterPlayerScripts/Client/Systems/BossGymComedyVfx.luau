@@ -1,11 +1,13 @@
 --!strict
--- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, G05 Push-Up Madness).
+-- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, G05 Push-Up Madness, G07 Cheat Day).
 -- Extracted from BossTelegraphController to keep both modules well below Luau's 200-local register limit.
--- G04/G06/G05 runtime state lives in single module-level tables (`g04State`, `g06State`, `g05State`) for the same register budget.
+-- G04/G06/G05/G07 runtime state lives in single module-level tables (`g04State`, `g06State`, `g05State`, `g07State`) for the same register budget.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+local Localization = require(ReplicatedStorage.Core.Localization)
+local LocalizationKeys = require(ReplicatedStorage.Core.LocalizationKeys)
 local BossGymComedyRules = require(ReplicatedStorage.Shared.Rules.BossGymComedyRules)
 local SoundManager = require(script.Parent.SoundManager)
 
@@ -3094,7 +3096,7 @@ function g05State.stepRing(
 	if alpha >= 1 or ring.Parent == nil then
 		g05State.destroyPart(slot)
 	else
-		ring.Transparency = 0.16 + 0.84 * alpha
+		ring.Transparency = 0.50 + 0.50 * alpha
 		local diameter = baseDiameter * (1 + alpha * grow)
 		ring.Size = Vector3.new(0.16, diameter, diameter)
 	end
@@ -3370,6 +3372,497 @@ function g05State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 	return false
 end
 
+local g07State: any = {
+	folder = nil,
+	slots = {},
+	claimSparks = {},
+	claimRing = nil,
+	claimBornAt = 0,
+	chompPuff = nil,
+	chompBornAt = 0,
+	warningRing = nil,
+	warningBornAt = 0,
+	shockRing = nil,
+	shockBornAt = 0,
+	slamDebris = {},
+	tantrumSparks = {},
+	tantrumRing = nil,
+	tantrumBornAt = 0,
+	knockdownRing = nil,
+	knockdownBornAt = 0,
+	floorY = 0,
+	originX = 0,
+	originZ = 0,
+	pickupRadius = 5.5,
+	foodScale = 1.2,
+	slamDiameter = 48,
+	CLAIM_SEC = 0.65,
+	CHOMP_SEC = 0.55,
+	WARN_SEC = 0.58,
+	SLAM_SEC = 0.55,
+	TANTRUM_SEC = 1.55,
+	DOWN_SEC = 0.75,
+	EMERALD = Color3.fromRGB(52, 211, 153),
+	GOLD = Color3.fromRGB(251, 191, 36),
+	ORANGE = Color3.fromRGB(249, 115, 22),
+	CRIMSON = Color3.fromRGB(220, 38, 38),
+}
+
+function g07State.ensureFolder(deps: ComedyVfxDeps): Folder
+	local existing = g07State.folder
+	if existing ~= nil and existing.Parent ~= nil then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "G07CheatDayVfx"
+	folder.Parent = deps.ensureRoot()
+	g07State.folder = folder
+	return folder
+end
+
+function g07State.destroyPart(slot: string)
+	local part = g07State[slot]
+	if part ~= nil then
+		part:Destroy()
+		g07State[slot] = nil
+	end
+end
+
+function g07State.destroyList(slot: string)
+	local list = g07State[slot]
+	for _, item in list do
+		if item.host ~= nil then
+			item.host:Destroy()
+		elseif item.inst ~= nil then
+			item.inst:Destroy()
+		end
+	end
+	table.clear(list)
+end
+
+function g07State.destroySlot(slotIndex: number)
+	local slot = g07State.slots[slotIndex]
+	if slot == nil then
+		return
+	end
+	if slot.ring ~= nil then
+		slot.ring:Destroy()
+	end
+	if slot.badgeHost ~= nil then
+		slot.badgeHost:Destroy()
+	end
+	g07State.slots[slotIndex] = nil
+end
+
+function g07State.clearSlots()
+	for slotIndex in g07State.slots do
+		g07State.destroySlot(slotIndex)
+	end
+	table.clear(g07State.slots)
+end
+
+function g07State.clearAll(includeFolder: boolean)
+	g07State.clearSlots()
+	g07State.destroyList("claimSparks")
+	g07State.destroyList("slamDebris")
+	g07State.destroyList("tantrumSparks")
+	g07State.destroyPart("claimRing")
+	g07State.destroyPart("chompPuff")
+	g07State.destroyPart("warningRing")
+	g07State.destroyPart("shockRing")
+	g07State.destroyPart("tantrumRing")
+	g07State.destroyPart("knockdownRing")
+	if includeFolder and g07State.folder ~= nil then
+		g07State.folder:Destroy()
+		g07State.folder = nil
+	end
+end
+
+function g07State.dishLabel(kind: any): string
+	if kind == "Pizza" then
+		return Localization.getText(LocalizationKeys.Boss_Gimmick_CheatPizza)
+	end
+	if kind == "Chicken" then
+		return Localization.getText(LocalizationKeys.Boss_Gimmick_CheatChicken)
+	end
+	return Localization.getText(LocalizationKeys.Boss_Gimmick_CheatBurger)
+end
+
+function g07State.makeRing(
+	deps: ComedyVfxDeps,
+	name: string,
+	originX: number,
+	originZ: number,
+	floorY: number,
+	yOff: number,
+	diameter: number,
+	color: Color3
+): BasePart
+	local ring = makePart(g07State.ensureFolder(deps), color, Enum.Material.Neon, 0.55) :: Part
+	ring.Name = name
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.16, diameter, diameter)
+	ring.CFrame = CFrame.new(originX, floorY + yOff, originZ) * CFrame.Angles(0, 0, math.rad(90))
+	return ring
+end
+
+function g07State.makeBadge(deps: ComedyVfxDeps, x: number, z: number, floorY: number, text: string): any
+	local host = makePart(g07State.ensureFolder(deps), g07State.GOLD, Enum.Material.Neon, 1)
+	host.Name = "G07FoodBadge"
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.Position = Vector3.new(x, floorY + 6.8, z)
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "G07FoodBadgeGui"
+	gui.Size = UDim2.fromScale(5.6, 1.8)
+	gui.AlwaysOnTop = true
+	gui.LightInfluence = 0
+	gui.MaxDistance = 180
+	gui.ResetOnSpawn = false
+	gui.Parent = host
+	local label = Instance.new("TextLabel")
+	label.Name = "DishText"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBold
+	label.TextScaled = true
+	label.Text = text
+	label.TextColor3 = g07State.GOLD
+	label.TextStrokeTransparency = 0.25
+	label.TextStrokeColor3 = Color3.fromRGB(18, 22, 32)
+	label.AutoLocalize = false
+	label.Parent = gui
+	return {
+		host = host,
+		label = label,
+	}
+end
+
+function g07State.spawnFloaters(
+	deps: ComedyVfxDeps,
+	slot: string,
+	count: number,
+	origin: Vector3,
+	colorA: Color3,
+	colorB: Color3,
+	lifeSec: number,
+	rise: number
+)
+	g07State.destroyList(slot)
+	local folder = g07State.ensureFolder(deps)
+	local list = g07State[slot]
+	local safeCount = math.max(0, math.floor(count))
+	for i = 1, safeCount do
+		local color = if i % 2 == 0 then colorA else colorB
+		local host = makePart(folder, color, Enum.Material.Neon, 0.08)
+		host.Name = "G07Spark"
+		host.Size = Vector3.new(0.28, 0.28, 0.28)
+		host.Position = origin
+		table.insert(list, {
+			host = host,
+			bornAt = Workspace:GetServerTimeNow(),
+			origin = origin,
+			angle = (i / math.max(safeCount, 1)) * math.pi * 2,
+			radius = 0.35,
+			rise = rise,
+			lifeSec = lifeSec,
+		})
+	end
+end
+
+function g07State.spawnDebris(deps: ComedyVfxDeps, count: number, origin: Vector3, floorY: number)
+	g07State.destroyList("slamDebris")
+	local folder = g07State.ensureFolder(deps)
+	local safeCount = math.max(0, math.floor(count))
+	for i = 1, safeCount do
+		local color = if i % 2 == 0 then g07State.CRIMSON else g07State.GOLD
+		local spark = makePart(folder, color, Enum.Material.Neon, 0.06)
+		spark.Name = "G07SlamDebris"
+		spark.Size = Vector3.new(0.32, 0.32, 0.32)
+		spark.Position = origin
+		local angle = (i / math.max(safeCount, 1)) * math.pi * 2
+		table.insert(g07State.slamDebris, {
+			inst = spark,
+			bornAt = Workspace:GetServerTimeNow(),
+			origin = origin,
+			velocity = Vector3.new(math.cos(angle) * 14, 10 + (i % 3), math.sin(angle) * 14),
+			spin = Vector3.new(2, 3, 1),
+			floorY = floorY,
+			lifeSec = g07State.SLAM_SEC,
+		})
+	end
+end
+
+function g07State.stepFloaters(slot: string, now: number)
+	local list = g07State[slot]
+	for index = #list, 1, -1 do
+		local item = list[index]
+		local alpha = math.clamp((now - item.bornAt) / math.max(item.lifeSec, 0.05), 0, 1)
+		if alpha >= 1 or item.host.Parent == nil then
+			item.host:Destroy()
+			table.remove(list, index)
+		else
+			local fan = item.radius + alpha * 1.9
+			item.host.Position = item.origin
+				+ Vector3.new(math.cos(item.angle) * fan, item.rise * alpha, math.sin(item.angle) * fan)
+			item.host.Transparency = 0.12 + 0.88 * alpha
+		end
+	end
+end
+
+function g07State.stepDebris(now: number)
+	local list = g07State.slamDebris
+	for index = #list, 1, -1 do
+		local item = list[index]
+		local elapsed = now - item.bornAt
+		local alpha = math.clamp(elapsed / math.max(item.lifeSec, 0.05), 0, 1)
+		if alpha >= 1 or item.inst.Parent == nil then
+			item.inst:Destroy()
+			table.remove(list, index)
+		else
+			local pos = item.origin + item.velocity * elapsed + Vector3.new(0, -0.5 * 28 * elapsed * elapsed, 0)
+			if pos.Y < item.floorY + 0.12 then
+				pos = Vector3.new(pos.X, item.floorY + 0.12, pos.Z)
+			end
+			item.inst.CFrame = CFrame.new(pos)
+				* CFrame.Angles(item.spin.X * elapsed, item.spin.Y * elapsed, item.spin.Z * elapsed)
+			item.inst.Transparency = 0.08 + 0.92 * alpha
+		end
+	end
+end
+
+function g07State.stepRing(
+	slot: string,
+	bornKey: string,
+	lifeSec: number,
+	now: number,
+	baseDiameter: number,
+	grow: number
+)
+	local ring = g07State[slot]
+	if ring == nil then
+		return
+	end
+	local alpha = math.clamp((now - g07State[bornKey]) / lifeSec, 0, 1)
+	if alpha >= 1 or ring.Parent == nil then
+		g07State.destroyPart(slot)
+	else
+		ring.Transparency = 0.50 + 0.50 * alpha
+		local diameter = baseDiameter * (1 + alpha * grow)
+		ring.Size = Vector3.new(0.16, diameter, diameter)
+	end
+end
+
+function g07State.step(now: number, _deps: ComedyVfxDeps?)
+	for _, slot in g07State.slots do
+		if slot.ring ~= nil and slot.ring.Parent ~= nil then
+			local pulse = 0.5 + 0.5 * math.sin((now - slot.bornAt) * 6)
+			slot.ring.Transparency = 0.62 + 0.20 * pulse
+			local diameter = slot.diameter * (1 + 0.08 * pulse)
+			slot.ring.Size = Vector3.new(0.16, diameter, diameter)
+		end
+	end
+	g07State.stepRing("claimRing", "claimBornAt", g07State.CLAIM_SEC, now, 2.4, 1.6)
+	g07State.stepRing("warningRing", "warningBornAt", g07State.WARN_SEC, now, g07State.slamDiameter * 0.35, 1.86)
+	g07State.stepRing("shockRing", "shockBornAt", g07State.SLAM_SEC, now, g07State.slamDiameter, 0.18)
+	g07State.stepRing("tantrumRing", "tantrumBornAt", g07State.TANTRUM_SEC, now, 4.2, 0.85)
+	g07State.stepRing("knockdownRing", "knockdownBornAt", g07State.DOWN_SEC, now, 5.5, 1.4)
+	if g07State.chompPuff ~= nil then
+		local alpha = math.clamp((now - g07State.chompBornAt) / g07State.CHOMP_SEC, 0, 1)
+		if alpha >= 1 or g07State.chompPuff.Parent == nil then
+			g07State.destroyPart("chompPuff")
+		else
+			g07State.chompPuff.Transparency = 0.12 + 0.88 * alpha
+			g07State.chompPuff.Size = Vector3.one * (1.2 + alpha * 2.4)
+		end
+	end
+	g07State.stepFloaters("claimSparks", now)
+	g07State.stepFloaters("tantrumSparks", now)
+	g07State.stepDebris(now)
+end
+
+function g07State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
+	if not isFinite(packet.originX) or not isFinite(packet.originZ) or not isFinite(packet.floorY) then
+		return true
+	end
+	local originX = packet.originX :: number
+	local originZ = packet.originZ :: number
+	local floorY = packet.floorY :: number
+	g07State.originX = originX
+	g07State.originZ = originZ
+	g07State.floorY = floorY
+	local kind = packet.kind
+	local counts = BossGymComedyRules.resolveCheatDayVfxCounts(deps.currentReducedVfx())
+
+	if kind == "G07CheatDaySpawn" then
+		g07State.clearAll(true)
+		g07State.originX = originX
+		g07State.originZ = originZ
+		g07State.floorY = floorY
+		if isFinite(packet.pickupRadius) and packet.pickupRadius > 0 then
+			g07State.pickupRadius = packet.pickupRadius
+		else
+			g07State.pickupRadius = 5.5
+		end
+		if isFinite(packet.foodScale) and packet.foodScale > 0 then
+			g07State.foodScale = packet.foodScale
+		end
+		SoundManager.playCue("BossCheatDaySpawn")
+		deps.banner("BossG07Spawn")
+		if type(packet.foods) == "table" then
+			for _, food in packet.foods do
+				if type(food) == "table" and isFinite(food.slotIndex) and isFinite(food.x) and isFinite(food.z) then
+					local slotIndex = math.floor(food.slotIndex)
+					g07State.destroySlot(slotIndex)
+					local diameter = math.max(g07State.pickupRadius * 2, 1)
+					local ring = g07State.makeRing(
+						deps,
+						"G07PickupRing",
+						food.x,
+						food.z,
+						floorY,
+						0.22,
+						diameter,
+						g07State.EMERALD
+					)
+					local badge = g07State.makeBadge(
+						deps,
+						food.x,
+						food.z,
+						floorY,
+						g07State.dishLabel(food.foodKind) .. "  HEAL + ATK"
+					)
+					g07State.slots[slotIndex] = {
+						ring = ring,
+						badgeHost = badge.host,
+						badgeLabel = badge.label,
+						x = food.x,
+						z = food.z,
+						bornAt = Workspace:GetServerTimeNow(),
+						diameter = diameter,
+					}
+				end
+			end
+		end
+		return true
+	end
+
+	if kind == "G07CheatDayClaim" then
+		if isFinite(packet.slotIndex) then
+			g07State.destroySlot(math.floor(packet.slotIndex))
+		end
+		if packet.claimedBy == "Player" then
+			SoundManager.playCue("BossCheatDayPlayerEat")
+			deps.banner("BossG07PlayerClaim")
+			g07State.destroyPart("claimRing")
+			g07State.claimRing =
+				g07State.makeRing(deps, "G07ClaimRing", originX, originZ, floorY, 1.8, 2.4, g07State.EMERALD)
+			g07State.claimBornAt = Workspace:GetServerTimeNow()
+			g07State.spawnFloaters(
+				deps,
+				"claimSparks",
+				counts.claimSparks,
+				Vector3.new(originX, floorY + 1.8, originZ),
+				g07State.EMERALD,
+				g07State.GOLD,
+				g07State.CLAIM_SEC,
+				2.4
+			)
+		else
+			SoundManager.playCue("BossCheatDayBossEat", {
+				position = Vector3.new(originX, floorY + 2.0, originZ),
+			})
+			g07State.destroyPart("chompPuff")
+			local puff = makePart(g07State.ensureFolder(deps), g07State.ORANGE, Enum.Material.Neon, 0.12)
+			puff.Name = "G07ChompPuff"
+			puff.Shape = Enum.PartType.Ball
+			puff.Size = Vector3.one * 1.2
+			puff.Position = Vector3.new(originX, floorY + 2.5, originZ)
+			g07State.chompPuff = puff
+			g07State.chompBornAt = Workspace:GetServerTimeNow()
+		end
+		return true
+	end
+
+	if kind == "G07CheatDayBellySlam" then
+		local radius = if isFinite(packet.radius) and packet.radius > 0 then packet.radius else 24
+		g07State.slamDiameter = math.max(radius * 2, 2)
+		if packet.isImpact == true then
+			SoundManager.playCue("BossCheatDayBellySlam", {
+				position = Vector3.new(originX, floorY + 1.5, originZ),
+			})
+			g07State.destroyPart("warningRing")
+			g07State.destroyPart("shockRing")
+			g07State.shockRing = g07State.makeRing(
+				deps,
+				"G07BellyShock",
+				originX,
+				originZ,
+				floorY,
+				0.22,
+				math.max(radius * 2, 2),
+				g07State.CRIMSON
+			)
+			g07State.shockBornAt = Workspace:GetServerTimeNow()
+			g07State.spawnDebris(deps, counts.bellySlamDebris, Vector3.new(originX, floorY + 1.2, originZ), floorY)
+		else
+			deps.banner("BossG07BellySlam")
+			g07State.destroyPart("warningRing")
+			g07State.warningRing = g07State.makeRing(
+				deps,
+				"G07BellyWarn",
+				originX,
+				originZ,
+				floorY,
+				0.22,
+				math.max(radius * 2, 2),
+				g07State.ORANGE
+			)
+			g07State.warningBornAt = Workspace:GetServerTimeNow()
+		end
+		return true
+	end
+
+	if kind == "G07CheatDayTantrum" then
+		g07State.clearSlots()
+		if packet.isKnockdown == true then
+			g07State.destroyPart("tantrumRing")
+			g07State.destroyList("tantrumSparks")
+			g07State.destroyPart("knockdownRing")
+			g07State.knockdownRing =
+				g07State.makeRing(deps, "G07TantrumDown", originX, originZ, floorY, 0.3, 5.5, g07State.GOLD)
+			g07State.knockdownBornAt = Workspace:GetServerTimeNow()
+		else
+			SoundManager.playCue("BossCheatDayTantrum")
+			deps.banner("BossG07Tantrum")
+			g07State.destroyPart("tantrumRing")
+			g07State.tantrumRing =
+				g07State.makeRing(deps, "G07TantrumRing", originX, originZ, floorY, 2.0, 4.2, g07State.CRIMSON)
+			g07State.tantrumBornAt = Workspace:GetServerTimeNow()
+			g07State.spawnFloaters(
+				deps,
+				"tantrumSparks",
+				counts.tantrumSparks,
+				Vector3.new(originX, floorY + 2.0, originZ),
+				g07State.CRIMSON,
+				g07State.GOLD,
+				g07State.TANTRUM_SEC,
+				2.8
+			)
+		end
+		return true
+	end
+
+	if kind == "G07CheatDayEnd" then
+		g07State.clearAll(true)
+		if packet.reason == "Fed" then
+			deps.banner("BossG07Fed")
+		end
+		return true
+	end
+
+	return false
+end
+
 function BossGymComedyVfx.clear()
 	clearG02MirrorVfx(true)
 	clearG03SquatVfx(true)
@@ -3377,6 +3870,7 @@ function BossGymComedyVfx.clear()
 	g04State.clearAll(true)
 	g06State.clearAll(true)
 	g05State.clearAll(true)
+	g07State.clearAll(true)
 end
 
 function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
@@ -3492,6 +3986,7 @@ function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
 	g04State.step(now, if deps ~= nil then deps else state.deps)
 	g06State.step(now, if deps ~= nil then deps else state.deps)
 	g05State.step(now, if deps ~= nil then deps else state.deps)
+	g07State.step(now, if deps ~= nil then deps else state.deps)
 end
 
 function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
@@ -3644,6 +4139,10 @@ function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolea
 
 	if type(kind) == "string" and string.sub(kind, 1, 9) == "G05PushUp" then
 		return g05State.handlePacket(packet, deps)
+	end
+
+	if type(kind) == "string" and string.sub(kind, 1, 11) == "G07CheatDay" then
+		return g07State.handlePacket(packet, deps)
 	end
 
 	return false

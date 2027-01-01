@@ -391,8 +391,8 @@ Cheat.Result.NotAllowed,Cheats are only available in Studio.,,,치트는 스튜�
 Cheat.Result.Failed,Cheat failed.,,,치트 실행에 실패했습니다.
 Cheat.Result.Busy,Too many requests. Try again.,,,요청이 너무 빠릅니다. 잠시 후 다시 시도하세요.
 Cheat.TriggerGymComedy.Name,Trigger Gym Comedy,,,헬스 코미디 즉시 발동
-Cheat.TriggerGymComedy.Desc,"Immediately starts a boss gym-comedy pattern (G02/G03/G01/G04/G06/G05), bypassing timers & cooldowns.",,,타이머·쿨다운을 무시하고 보스 헬스 코미디 패턴(G02/G03/G01/G04/G06/G05)을 즉시 발동합니다.
-Cheat.TriggerGymComedy.P1,Pattern (G02/G03/G01/G04/G06/G05),,,패턴 (G02/G03/G01/G04/G06/G05)
+Cheat.TriggerGymComedy.Desc,"Immediately starts a boss gym-comedy pattern (G02/G03/G01/G04/G06/G05/G07), bypassing timers & cooldowns.",,,타이머·쿨다운을 무시하고 보스 헬스 코미디 패턴(G02/G03/G01/G04/G06/G05/G07)을 즉시 발동합니다.
+Cheat.TriggerGymComedy.P1,Pattern (G02/G03/G01/G04/G06/G05/G07),,,패턴 (G02/G03/G01/G04/G06/G05/G07)
 Cheat.TriggerGymComedy.P2,Unused,,,미사용
 Cheat.Result.GymComedyTriggered,Triggered gym comedy: {pattern},,,헬스 코미디 발동 완료: {pattern}
 Cheat.Result.NotInBossFight,Enter a boss fight first.,,,먼저 보스전에 입장해 주세요.
@@ -924,3 +924,11 @@ Boss.Callout.G05.Crush,OVERLOAD CRUSH! Boss flattened under 3 plates — strike 
 Boss.Callout.G05.Finisher,Boss finished all 5 push-ups! Watch out for the chest-pump wave!,,,팔굽혀펴기 5회 완주! 가슴 펌핑 충격파를 조심하라!
 Boss.Callout.G05.Completed,Boss is catching its breath after push-ups!,,,보스가 팔굽혀펴기를 마치고 숨을 고른다!
 Boss.Gimmick.PushUpMat,Push-Up Mat,,,팔굽혀펴기 매트
+Boss.Callout.G07.Spawn,Cheat Day feast! Grab the 3 dishes first for Heal + ATK Buff!,,,치팅데이 음식 쟁탈전! 3개 음식을 먼저 먹어 회복+공격 버프를 챙겨라!
+Boss.Callout.G07.PlayerClaim,Dish claimed! HP healed & Cheat Day ATK Buff active!,,,음식 선점! 체력 회복 & 치팅데이 공격력 버프 발동!
+Boss.Callout.G07.BellySlam,Boss ate the food! Watch out for the Belly Slam shockwave!,,,보스가 음식을 먹었다! 거대한 배치기 충격파를 조심하라!
+Boss.Callout.G07.Tantrum,ALL 3 STOLEN! Boss is throwing a tantrum — strike while it's down!,,,3개 모두 빼앗겼다! 보스가 바닥에서 떼를 쓴다 — 지금 공격하라!
+Boss.Callout.G07.Fed,Boss is stuffed and catching its breath!,,,보스가 배부르게 먹고 숨을 고른다!
+Boss.Gimmick.CheatBurger,Cheat Burger,,,치팅 버거
+Boss.Gimmick.CheatPizza,Cheat Pizza,,,치팅 피자
+Boss.Gimmick.CheatChicken,Cheat Chicken,,,치팅 치킨

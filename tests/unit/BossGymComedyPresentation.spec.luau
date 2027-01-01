@@ -209,6 +209,54 @@ local EXPECTED_STRINGS = {
 		source = "Push-Up Mat",
 		ko = "팔굽혀펴기 매트",
 	},
+	{
+		key = "Boss.Callout.G07.Spawn",
+		localizationKey = "Boss_Callout_G07_Spawn",
+		source = "Cheat Day feast! Grab the 3 dishes first for Heal + ATK Buff!",
+		ko = "치팅데이 음식 쟁탈전! 3개 음식을 먼저 먹어 회복+공격 버프를 챙겨라!",
+	},
+	{
+		key = "Boss.Callout.G07.PlayerClaim",
+		localizationKey = "Boss_Callout_G07_PlayerClaim",
+		source = "Dish claimed! HP healed & Cheat Day ATK Buff active!",
+		ko = "음식 선점! 체력 회복 & 치팅데이 공격력 버프 발동!",
+	},
+	{
+		key = "Boss.Callout.G07.BellySlam",
+		localizationKey = "Boss_Callout_G07_BellySlam",
+		source = "Boss ate the food! Watch out for the Belly Slam shockwave!",
+		ko = "보스가 음식을 먹었다! 거대한 배치기 충격파를 조심하라!",
+	},
+	{
+		key = "Boss.Callout.G07.Tantrum",
+		localizationKey = "Boss_Callout_G07_Tantrum",
+		source = "ALL 3 STOLEN! Boss is throwing a tantrum — strike while it's down!",
+		ko = "3개 모두 빼앗겼다! 보스가 바닥에서 떼를 쓴다 — 지금 공격하라!",
+	},
+	{
+		key = "Boss.Callout.G07.Fed",
+		localizationKey = "Boss_Callout_G07_Fed",
+		source = "Boss is stuffed and catching its breath!",
+		ko = "보스가 배부르게 먹고 숨을 고른다!",
+	},
+	{
+		key = "Boss.Gimmick.CheatBurger",
+		localizationKey = "Boss_Gimmick_CheatBurger",
+		source = "Cheat Burger",
+		ko = "치팅 버거",
+	},
+	{
+		key = "Boss.Gimmick.CheatPizza",
+		localizationKey = "Boss_Gimmick_CheatPizza",
+		source = "Cheat Pizza",
+		ko = "치팅 피자",
+	},
+	{
+		key = "Boss.Gimmick.CheatChicken",
+		localizationKey = "Boss_Gimmick_CheatChicken",
+		source = "Cheat Chicken",
+		ko = "치팅 치킨",
+	},
 }
 
 local EXPECTED_SFX = {
@@ -338,18 +386,21 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("WildHunter.csv and LocalizationKeys expose all G02, G03, G01, G04, G06, and G05 EN+KO strings", function()
-		local rows = CsvParser.parseRows(fs.readFile(LOCALIZATION_PATH) :: string)
-		for _, expected in EXPECTED_STRINGS do
-			local row = findLocalizationRow(rows, expected.key)
-			if row == nil then
-				error("missing localization key " .. expected.key)
+	t.test(
+		"WildHunter.csv and LocalizationKeys expose all G02, G03, G01, G04, G06, G05, and G07 EN+KO strings",
+		function()
+			local rows = CsvParser.parseRows(fs.readFile(LOCALIZATION_PATH) :: string)
+			for _, expected in EXPECTED_STRINGS do
+				local row = findLocalizationRow(rows, expected.key)
+				if row == nil then
+					error("missing localization key " .. expected.key)
+				end
+				assert.equal(row.Source, expected.source)
+				assert.equal(row.ko, expected.ko)
+				assert.equal((LocalizationKeys :: any)[expected.localizationKey], expected.key)
 			end
-			assert.equal(row.Source, expected.source)
-			assert.equal(row.ko, expected.ko)
-			assert.equal((LocalizationKeys :: any)[expected.localizationKey], expected.key)
 		end
-	end)
+	)
 
 	t.test("SoundDataSheet contains G02 cues BossMirrorAppear/Sparkle/Shatter at Id 92..94", function()
 		local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
@@ -1135,5 +1186,163 @@ return function(t: any)
 		assert.equal(reduced.laneSparks, 4)
 		assert.equal(reduced.plateSparks, 3)
 		assert.equal(reduced.crushDebris, 6)
+	end)
+
+	t.test(
+		"SoundDataSheet contains G07 cues BossCheatDaySpawn/PlayerEat/BossEat/BellySlam/Tantrum at Id 120..124",
+		function()
+			local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+			local expectedG07 = {
+				{
+					id = 120,
+					key = "BossCheatDaySpawn",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119902088",
+					volume = 0.86,
+					speedMin = 1.10,
+					speedMax = 1.22,
+					cooldown = 0.2,
+					maxConcurrent = 2,
+					priority = 86,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.10,
+					maxDuration = 1.4,
+				},
+				{
+					id = 121,
+					key = "BossCheatDayPlayerEat",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119144736",
+					volume = 0.90,
+					speedMin = 1.18,
+					speedMax = 1.32,
+					cooldown = 0.1,
+					maxConcurrent = 3,
+					priority = 90,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.08,
+					maxDuration = 1.2,
+				},
+				{
+					id = 122,
+					key = "BossCheatDayBossEat",
+					spatial = "World3D",
+					assetId = "rbxassetid://9114863539",
+					volume = 0.86,
+					speedMin = 0.92,
+					speedMax = 1.04,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 88,
+					minDist = 18,
+					maxDist = 160,
+					fadeOut = 0.10,
+					maxDuration = 1.3,
+				},
+				{
+					id = 123,
+					key = "BossCheatDayBellySlam",
+					spatial = "World3D",
+					assetId = "rbxassetid://9114863539",
+					volume = 0.98,
+					speedMin = 0.74,
+					speedMax = 0.84,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 94,
+					minDist = 22,
+					maxDist = 190,
+					fadeOut = 0.15,
+					maxDuration = 2.0,
+				},
+				{
+					id = 124,
+					key = "BossCheatDayTantrum",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119902088",
+					volume = 0.94,
+					speedMin = 1.35,
+					speedMax = 1.50,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 94,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.12,
+					maxDuration = 1.8,
+				},
+			}
+			for _, expected in expectedG07 do
+				local row = SoundTableLoader.resolve(catalog, expected.key)
+				if row == nil then
+					error("missing sound key " .. expected.key)
+				end
+				assert.equal(row.Id, expected.id)
+				assert.equal(row.SoundKey, expected.key)
+				assert.equal(row.Category, "Combat")
+				assert.equal(row.SpatialMode, expected.spatial)
+				assert.equal(row.AssetId, expected.assetId)
+				assert.near(row.Volume, expected.volume)
+				assert.near(row.PlaybackSpeedMin, expected.speedMin)
+				assert.near(row.PlaybackSpeedMax, expected.speedMax)
+				assert.equal(row.Looped, false)
+				assert.near(row.Cooldown, expected.cooldown)
+				assert.equal(row.MaxConcurrent, expected.maxConcurrent)
+				assert.equal(row.Priority, expected.priority)
+				assert.equal(row.RollOffMinDistance, expected.minDist)
+				assert.equal(row.RollOffMaxDistance, expected.maxDist)
+				assert.near(row.FadeIn, 0)
+				assert.near(row.FadeOut, expected.fadeOut)
+				assert.near(row.MaxDuration, expected.maxDuration)
+				assert.equal(row.Enabled, true)
+			end
+		end
+	)
+
+	t.test("shouldPreemptCallout blocks low-priority G07 banners over climax, part-break, and timeout", function()
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG07Spawn"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG07PlayerClaim"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG07BellySlam"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG07Fed"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG07Spawn", "BossG07Tantrum"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG07PlayerClaim", "BossPartBreak"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossEyeLock", "BossG07Spawn"))
+
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG07Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG07PlayerClaim"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG07BellySlam"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG07Fed"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG07Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG07PlayerClaim"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG07BellySlam"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG07Fed"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG07Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG07PlayerClaim"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG07BellySlam"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG07Fed"))
+
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG07Tantrum"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG07Tantrum"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG07Tantrum"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG07Spawn", "BossG07Spawn"))
+	end)
+
+	t.test("resolveCheatDayVfxCounts returns full and reduced claim/slam/tantrum budgets", function()
+		local full = BossGymComedyRules.resolveCheatDayVfxCounts(false)
+		assert.equal(full.claimSparks, 8)
+		assert.equal(full.bellySlamDebris, 10)
+		assert.equal(full.tantrumSparks, 12)
+
+		local defaulted = BossGymComedyRules.resolveCheatDayVfxCounts(nil)
+		assert.equal(defaulted.claimSparks, 8)
+		assert.equal(defaulted.bellySlamDebris, 10)
+		assert.equal(defaulted.tantrumSparks, 12)
+
+		local reduced = BossGymComedyRules.resolveCheatDayVfxCounts(true)
+		assert.equal(reduced.claimSparks, 4)
+		assert.equal(reduced.bellySlamDebris, 5)
+		assert.equal(reduced.tantrumSparks, 6)
 	end)
 end

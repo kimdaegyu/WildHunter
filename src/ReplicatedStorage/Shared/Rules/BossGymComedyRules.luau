@@ -1,10 +1,10 @@
 --!strict
--- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, and G05 Push-Up Madness state machines.
+-- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, G05 Push-Up Madness, and G07 Cheat Day state machines.
 -- Zero Roblox engine globals. Callers inject clocks, HP, and arena samples.
 
 local BossGymComedyRules = {}
 
-export type ComedyPatternId = "G02" | "G03" | "G01" | "G04" | "G06" | "G05"
+export type ComedyPatternId = "G02" | "G03" | "G01" | "G04" | "G06" | "G05" | "G07"
 
 export type ComedyConfig = {
 	minElapsedSec: number,
@@ -75,6 +75,21 @@ export type ComedyConfig = {
 	g05CrushDownSec: number,
 	g05FinisherFlexSec: number,
 	g05ExhaustedSec: number,
+	g07DropSec: number,
+	g07RaceTimeoutSec: number,
+	g07PickupRadius: number,
+	g07BossStolenPauseSec: number,
+	g07BossEatSec: number,
+	g07BellySlamSec: number,
+	g07BellySlamRadius: number,
+	g07BellySlamDamageMult: number,
+	g07PlayerHealRatio: number,
+	g07PlayerAtkBonusPerStack: number,
+	g07PlayerBuffMaxStacks: number,
+	g07PlayerBuffDurationSec: number,
+	g07TantrumSec: number,
+	g07TantrumDownSec: number,
+	g07ExhaustedSec: number,
 }
 
 export type SchedulerState = {
@@ -706,7 +721,129 @@ export type PushUpState = {
 	downDurationSec: number,
 }
 
-export type ActiveComedyState = MirrorState | SquatState | ProteinState | KettlebellState | TreadmillState | PushUpState
+export type CheatDayFoodKind = "Burger" | "Pizza" | "Chicken"
+export type CheatDayClaimer = "None" | "Player" | "Boss"
+
+export type CheatDayFoodSpawn = {
+	slotIndex: number,
+	kind: CheatDayFoodKind,
+	prefabName: string,
+	x: number,
+	z: number,
+}
+
+export type CheatDayFoodSlot = {
+	slotIndex: number,
+	kind: CheatDayFoodKind,
+	prefabName: string,
+	x: number,
+	z: number,
+	claimedBy: CheatDayClaimer,
+	claimedByUserId: number?,
+}
+
+export type CheatDayPlacementContext = {
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	bossX: number,
+	bossZ: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?,
+	baseAngleRad: number?,
+}
+
+export type CheatDayPlacement = {
+	foodScale: number,
+	pickupRadius: number,
+	foods: { CheatDayFoodSpawn },
+}
+
+export type CheatDayPlayerSample = {
+	userId: number,
+	x: number,
+	z: number,
+	alive: boolean?,
+}
+
+export type CheatDayBuffState = {
+	stacks: number,
+	atkBonus: number,
+	atkMult: number,
+	expiresAt: number,
+}
+
+export type G07SubPhase =
+	"FoodDrop"
+	| "FoodRace"
+	| "BossEat"
+	| "BellySlam"
+	| "Tantrum"
+	| "Exhausted"
+	| "Resolved_TantrumDown"
+	| "Resolved_Fed"
+	| "Cancelled_TailBroken"
+	| "Cancelled_Aborted"
+
+export type G07StepEventKind =
+	"CheatDayRaceStarted"
+	| "CheatDayPlayerClaimed"
+	| "CheatDayBossRetargeted"
+	| "CheatDayBossClaimed"
+	| "CheatDayBellySlamStarted"
+	| "CheatDayBellySlamImpact"
+	| "CheatDayRaceResumed"
+	| "CheatDayTantrumStarted"
+	| "CheatDayTantrumKnockdown"
+	| "CheatDayExhausted"
+	| "CheatDayCompleted"
+
+export type G07StepEvent = {
+	kind: G07StepEventKind,
+	slotIndex: number?,
+	foodKind: CheatDayFoodKind?,
+	userId: number?,
+	x: number?,
+	z: number?,
+	radius: number?,
+	targetSlotIndex: number?,
+}
+
+export type CheatDayState = {
+	patternId: "G07",
+	instanceId: number,
+	subPhase: G07SubPhase,
+	startedAt: number,
+	subPhaseElapsed: number,
+	raceElapsed: number,
+	monsterId: number,
+	foodScale: number,
+	pickupRadius: number,
+	foods: { CheatDayFoodSlot },
+	targetSlotIndex: number?,
+	activeEatSlotIndex: number?,
+	bossStolenPauseRemaining: number,
+	playerClaimedCount: number,
+	bossClaimedCount: number,
+	bellySlamCount: number,
+	bellySlamImpactFired: boolean,
+	bellySlamOriginX: number,
+	bellySlamOriginZ: number,
+	bellySlamRadius: number,
+	bellySlamDamageMult: number,
+	resolved: boolean,
+	grantTantrumDownReward: boolean,
+	downDurationSec: number,
+}
+
+export type ActiveComedyState =
+	MirrorState
+	| SquatState
+	| ProteinState
+	| KettlebellState
+	| TreadmillState
+	| PushUpState
+	| CheatDayState
 
 BossGymComedyRules.MIRROR_DIST_RATIO = 0.72
 BossGymComedyRules.FLEX_CLIP_NAME = "Boss_Gym_Intro_Flex"
@@ -779,6 +916,20 @@ BossGymComedyRules.PUSHUP_MAT_DIST_RATIO = 18 / 75
 BossGymComedyRules.PUSHUP_MAT_TOP_Y = 0.43
 BossGymComedyRules.PUSHUP_BOSS_FORWARD_OFFSET_Z = 0
 BossGymComedyRules.PUSHUP_ARRIVAL_TOLERANCE_STUDS = 2.5
+BossGymComedyRules.CHEAT_DAY_TANTRUM_CLIP_NAME = "Boss_Common_Knockdown_Flail_Loop"
+BossGymComedyRules.CHEAT_DAY_TANTRUM_CLIP_LENGTH_SEC = 0.800
+BossGymComedyRules.CHEAT_DAY_TANTRUM_GROGGY_CROSSFADE_SEC = 0.35
+BossGymComedyRules.CHEAT_DAY_BELLY_SLAM_CLIP_NAME = "Boss_Common_LeapSlam"
+BossGymComedyRules.CHEAT_DAY_BELLY_SLAM_SPEED_MULT = 2.20
+BossGymComedyRules.CHEAT_DAY_BELLY_SLAM_CAST_SEC = 1.250
+BossGymComedyRules.CHEAT_DAY_BELLY_SLAM_IMPACT_NORMALIZED = 1.25 / 2.75
+BossGymComedyRules.CHEAT_DAY_BOSS_EAT_CLIP_NAME = "Boss_Gym_Comedy_ProteinDrink"
+BossGymComedyRules.CHEAT_DAY_BOSS_EAT_SPEED_MULT = 2.10
+BossGymComedyRules.CHEAT_DAY_BOSS_EAT_SEC = 0.857
+BossGymComedyRules.CHEAT_DAY_FOOD_SCALE = 1.20
+BossGymComedyRules.CHEAT_DAY_FOOD_DIST_RATIO = 24 / 75
+BossGymComedyRules.CHEAT_DAY_PICKUP_RADIUS = 7.0
+BossGymComedyRules.CHEAT_DAY_BOSS_RUN_SPEED = 14.0
 
 local PILOT_B13 = 113
 local PILOT_B15 = 115
@@ -819,6 +970,16 @@ local PUSHUP_PREFERRED_DIST_MIN = 8
 local PUSHUP_PREFERRED_DIST_MAX = 48
 local PUSHUP_PREFERRED_DIST_TARGET = 20
 local PUSHUP_FINISHER_PULSE_SEC = 0.55
+local CHEAT_DAY_ANGLE_SAMPLES = 12
+local CHEAT_DAY_DOORWAY_PAD_STUDS = 10
+local CHEAT_DAY_FORBIDDEN_PAD_STUDS = 10
+local CHEAT_DAY_WALL_PAD_STUDS = 6.0
+local CHEAT_DAY_MIN_DIST_STUDS = 8
+local CHEAT_DAY_CLAMP_INSET_STUDS = 8
+local CHEAT_DAY_MIN_ARENA_RADIUS = 16
+local CHEAT_DAY_BOSS_CLEARANCE_STUDS = 12
+local CHEAT_DAY_FOOD_KINDS: { CheatDayFoodKind } = { "Burger", "Pizza", "Chicken" }
+local CHEAT_DAY_FOOD_PREFABS: { string } = { "G07CheatBurger", "G07CheatPizza", "G07CheatChicken" }
 local INV_SQRT2 = math.sqrt(0.5)
 local DEFAULT_BOSS_SCALE = 1
 local BEAT_EPS = 1e-9
@@ -897,6 +1058,21 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g05CrushDownSec = 5.00,
 	g05FinisherFlexSec = 1.15,
 	g05ExhaustedSec = 2.00,
+	g07DropSec = 0.35,
+	g07RaceTimeoutSec = 14.0,
+	g07PickupRadius = 7.0,
+	g07BossStolenPauseSec = 1.10,
+	g07BossEatSec = 0.857,
+	g07BellySlamSec = 1.25,
+	g07BellySlamRadius = 24.0,
+	g07BellySlamDamageMult = 1.15,
+	g07PlayerHealRatio = 0.25,
+	g07PlayerAtkBonusPerStack = 0.25,
+	g07PlayerBuffMaxStacks = 2,
+	g07PlayerBuffDurationSec = 10.0,
+	g07TantrumSec = 1.60,
+	g07TantrumDownSec = 5.00,
+	g07ExhaustedSec = 1.80,
 }
 
 local function isFinite(value: any): boolean
@@ -993,6 +1169,21 @@ local function copyConfig(config: ComedyConfig): ComedyConfig
 		g05CrushDownSec = config.g05CrushDownSec,
 		g05FinisherFlexSec = config.g05FinisherFlexSec,
 		g05ExhaustedSec = config.g05ExhaustedSec,
+		g07DropSec = config.g07DropSec,
+		g07RaceTimeoutSec = config.g07RaceTimeoutSec,
+		g07PickupRadius = config.g07PickupRadius,
+		g07BossStolenPauseSec = config.g07BossStolenPauseSec,
+		g07BossEatSec = config.g07BossEatSec,
+		g07BellySlamSec = config.g07BellySlamSec,
+		g07BellySlamRadius = config.g07BellySlamRadius,
+		g07BellySlamDamageMult = config.g07BellySlamDamageMult,
+		g07PlayerHealRatio = config.g07PlayerHealRatio,
+		g07PlayerAtkBonusPerStack = config.g07PlayerAtkBonusPerStack,
+		g07PlayerBuffMaxStacks = config.g07PlayerBuffMaxStacks,
+		g07PlayerBuffDurationSec = config.g07PlayerBuffDurationSec,
+		g07TantrumSec = config.g07TantrumSec,
+		g07TantrumDownSec = config.g07TantrumDownSec,
+		g07ExhaustedSec = config.g07ExhaustedSec,
 	}
 end
 
@@ -1506,12 +1697,29 @@ function BossGymComedyRules.resolveConfig(overrides: { [string]: any }?): Comedy
 	resolved.g05CrushDownSec = finiteOr(source.g05CrushDownSec, DEFAULT_CONFIG.g05CrushDownSec)
 	resolved.g05FinisherFlexSec = finiteOr(source.g05FinisherFlexSec, DEFAULT_CONFIG.g05FinisherFlexSec)
 	resolved.g05ExhaustedSec = finiteOr(source.g05ExhaustedSec, DEFAULT_CONFIG.g05ExhaustedSec)
+	resolved.g07DropSec = finiteOr(source.g07DropSec, DEFAULT_CONFIG.g07DropSec)
+	resolved.g07RaceTimeoutSec = finiteOr(source.g07RaceTimeoutSec, DEFAULT_CONFIG.g07RaceTimeoutSec)
+	resolved.g07PickupRadius = finiteOr(source.g07PickupRadius, DEFAULT_CONFIG.g07PickupRadius)
+	resolved.g07BossStolenPauseSec = finiteOr(source.g07BossStolenPauseSec, DEFAULT_CONFIG.g07BossStolenPauseSec)
+	resolved.g07BossEatSec = finiteOr(source.g07BossEatSec, DEFAULT_CONFIG.g07BossEatSec)
+	resolved.g07BellySlamSec = finiteOr(source.g07BellySlamSec, DEFAULT_CONFIG.g07BellySlamSec)
+	resolved.g07BellySlamRadius = finiteOr(source.g07BellySlamRadius, DEFAULT_CONFIG.g07BellySlamRadius)
+	resolved.g07BellySlamDamageMult = finiteOr(source.g07BellySlamDamageMult, DEFAULT_CONFIG.g07BellySlamDamageMult)
+	resolved.g07PlayerHealRatio = finiteOr(source.g07PlayerHealRatio, DEFAULT_CONFIG.g07PlayerHealRatio)
+	resolved.g07PlayerAtkBonusPerStack =
+		finiteOr(source.g07PlayerAtkBonusPerStack, DEFAULT_CONFIG.g07PlayerAtkBonusPerStack)
+	resolved.g07PlayerBuffMaxStacks = finiteOr(source.g07PlayerBuffMaxStacks, DEFAULT_CONFIG.g07PlayerBuffMaxStacks)
+	resolved.g07PlayerBuffDurationSec =
+		finiteOr(source.g07PlayerBuffDurationSec, DEFAULT_CONFIG.g07PlayerBuffDurationSec)
+	resolved.g07TantrumSec = finiteOr(source.g07TantrumSec, DEFAULT_CONFIG.g07TantrumSec)
+	resolved.g07TantrumDownSec = finiteOr(source.g07TantrumDownSec, DEFAULT_CONFIG.g07TantrumDownSec)
+	resolved.g07ExhaustedSec = finiteOr(source.g07ExhaustedSec, DEFAULT_CONFIG.g07ExhaustedSec)
 	return resolved
 end
 
 function BossGymComedyRules.getCandidatePool(monsterId: number): { ComedyPatternId }
 	if monsterId == PILOT_B13 or monsterId == PILOT_B15 then
-		return { "G02", "G03", "G01", "G04", "G06", "G05" }
+		return { "G02", "G03", "G01", "G04", "G06", "G05", "G07" }
 	end
 	return {}
 end
@@ -1999,6 +2207,8 @@ function BossGymComedyRules.isTerminal(state: ActiveComedyState?): boolean
 		or state.subPhase == "Resolved_WallCrashed"
 		or state.subPhase == "Resolved_Finished"
 		or state.subPhase == "Resolved_Crushed"
+		or state.subPhase == "Resolved_TantrumDown"
+		or state.subPhase == "Resolved_Fed"
 		or state.subPhase == "Cancelled_TailBroken"
 		or state.subPhase == "Cancelled_Aborted"
 end
@@ -2643,6 +2853,10 @@ local LOW_PRIORITY_COMEDY_CALLOUTS: { [string]: boolean } = {
 	BossG05BackPlate = true,
 	BossG05Finisher = true,
 	BossG05Completed = true,
+	BossG07Spawn = true,
+	BossG07PlayerClaim = true,
+	BossG07BellySlam = true,
+	BossG07Fed = true,
 }
 
 -- Returns false when an incoming low-priority comedy callout
@@ -2650,9 +2864,10 @@ local LOW_PRIORITY_COMEDY_CALLOUTS: { [string]: boolean } = {
 -- / BossG01Protein / BossG01Drink / BossG01Rage / BossG01Exhausted
 -- / BossG04Spawn / BossG04Slip / BossG04OffBalance / BossG04Recovered
 -- / BossG06Spawn / BossG06SpeedUp / BossG06Overdrive / BossG06Finished
--- / BossG05Spawn / BossG05BackPlate / BossG05Finisher / BossG05Completed)
+-- / BossG05Spawn / BossG05BackPlate / BossG05Finisher / BossG05Completed
+-- / BossG07Spawn / BossG07PlayerClaim / BossG07BellySlam / BossG07Fed)
 -- would overwrite a higher-priority active callout (BossClimaxCombo, BossPartBreak, BossTimerExpired).
--- BossG02Shatter, BossG03Topple, BossG01Interrupt, BossG04Topple, BossG06WallCrash, and BossG05Crush remain allowed to preempt.
+-- BossG02Shatter, BossG03Topple, BossG01Interrupt, BossG04Topple, BossG06WallCrash, BossG05Crush, and BossG07Tantrum remain allowed to preempt.
 function BossGymComedyRules.shouldPreemptCallout(activeName: string?, incomingName: string): boolean
 	if type(incomingName) ~= "string" or incomingName == "" then
 		return false
@@ -2794,6 +3009,29 @@ function BossGymComedyRules.resolvePushUpVfxCounts(reducedVfx: boolean?): PushUp
 		laneSparks = 8,
 		plateSparks = 6,
 		crushDebris = 12,
+	}
+end
+
+export type CheatDayVfxCounts = {
+	claimSparks: number,
+	bellySlamDebris: number,
+	tantrumSparks: number,
+}
+
+-- Normal: { claimSparks = 8, bellySlamDebris = 10, tantrumSparks = 12 }
+-- reducedVfx = true: { claimSparks = 4, bellySlamDebris = 5, tantrumSparks = 6 }
+function BossGymComedyRules.resolveCheatDayVfxCounts(reducedVfx: boolean?): CheatDayVfxCounts
+	if reducedVfx == true then
+		return {
+			claimSparks = 4,
+			bellySlamDebris = 5,
+			tantrumSparks = 6,
+		}
+	end
+	return {
+		claimSparks = 8,
+		bellySlamDebris = 10,
+		tantrumSparks = 12,
 	}
 end
 
@@ -5533,6 +5771,817 @@ function BossGymComedyRules.cancelPushUp(state: PushUpState): PushUpState
 	nextState.subPhase = "Cancelled_Aborted"
 	nextState.resolved = true
 	nextState.grantCrushDownReward = false
+	nextState.downDurationSec = 0
+	return nextState
+end
+
+local function copyCheatDayFood(food: CheatDayFoodSlot): CheatDayFoodSlot
+	return {
+		slotIndex = food.slotIndex,
+		kind = food.kind,
+		prefabName = food.prefabName,
+		x = food.x,
+		z = food.z,
+		claimedBy = food.claimedBy,
+		claimedByUserId = food.claimedByUserId,
+	}
+end
+
+local function copyCheatDayFoods(foods: { CheatDayFoodSlot }?): { CheatDayFoodSlot }
+	local copied: { CheatDayFoodSlot } = {}
+	if type(foods) ~= "table" then
+		return copied
+	end
+	for _, food in foods do
+		table.insert(copied, copyCheatDayFood(food))
+	end
+	return copied
+end
+
+local function copyCheatDay(state: CheatDayState): CheatDayState
+	return {
+		patternId = "G07",
+		instanceId = state.instanceId,
+		subPhase = state.subPhase,
+		startedAt = state.startedAt,
+		subPhaseElapsed = state.subPhaseElapsed,
+		raceElapsed = state.raceElapsed,
+		monsterId = state.monsterId,
+		foodScale = state.foodScale,
+		pickupRadius = state.pickupRadius,
+		foods = copyCheatDayFoods(state.foods),
+		targetSlotIndex = state.targetSlotIndex,
+		activeEatSlotIndex = state.activeEatSlotIndex,
+		bossStolenPauseRemaining = state.bossStolenPauseRemaining,
+		playerClaimedCount = state.playerClaimedCount,
+		bossClaimedCount = state.bossClaimedCount,
+		bellySlamCount = state.bellySlamCount,
+		bellySlamImpactFired = state.bellySlamImpactFired == true,
+		bellySlamOriginX = state.bellySlamOriginX,
+		bellySlamOriginZ = state.bellySlamOriginZ,
+		bellySlamRadius = state.bellySlamRadius,
+		bellySlamDamageMult = state.bellySlamDamageMult,
+		resolved = state.resolved == true,
+		grantTantrumDownReward = state.grantTantrumDownReward == true,
+		downDurationSec = state.downDurationSec,
+	}
+end
+
+local function copyCheatDayBuff(buff: CheatDayBuffState): CheatDayBuffState
+	return {
+		stacks = buff.stacks,
+		atkBonus = buff.atkBonus,
+		atkMult = buff.atkMult,
+		expiresAt = buff.expiresAt,
+	}
+end
+
+local function distSq(ax: number, az: number, bx: number, bz: number): number
+	local dx = ax - bx
+	local dz = az - bz
+	return dx * dx + dz * dz
+end
+
+local function cheatDayFoodBySlot(foods: { CheatDayFoodSlot }, slotIndex: number): CheatDayFoodSlot?
+	for _, food in foods do
+		if food.slotIndex == slotIndex then
+			return food
+		end
+	end
+	return nil
+end
+
+local function countUnclaimedCheatDayFoods(foods: { CheatDayFoodSlot }): number
+	local remaining = 0
+	for slotIndex = 1, 3 do
+		local food = cheatDayFoodBySlot(foods, slotIndex)
+		if food ~= nil and food.claimedBy == "None" then
+			remaining += 1
+		end
+	end
+	return remaining
+end
+
+local function nearestUnclaimedCheatDaySlot(foods: { CheatDayFoodSlot }, x: number, z: number): number?
+	local bestSlot: number? = nil
+	local bestDistSq = math.huge
+	for slotIndex = 1, 3 do
+		local food = cheatDayFoodBySlot(foods, slotIndex)
+		if food ~= nil and food.claimedBy == "None" and isFinite(food.x) and isFinite(food.z) then
+			local foodDistSq = distSq(x, z, food.x, food.z)
+			if
+				bestSlot == nil
+				or foodDistSq < bestDistSq - 1e-12
+				or (math.abs(foodDistSq - bestDistSq) <= 1e-12 and slotIndex < bestSlot)
+			then
+				bestSlot = slotIndex
+				bestDistSq = foodDistSq
+			end
+		end
+	end
+	return bestSlot
+end
+
+local function nearestUnclaimedCheatDaySlotInRadius(
+	foods: { CheatDayFoodSlot },
+	x: number,
+	z: number,
+	radius: number
+): number?
+	local radiusSq = radius * radius
+	local bestSlot: number? = nil
+	local bestDistSq = math.huge
+	for slotIndex = 1, 3 do
+		local food = cheatDayFoodBySlot(foods, slotIndex)
+		if food ~= nil and food.claimedBy == "None" and isFinite(food.x) and isFinite(food.z) then
+			local foodDistSq = distSq(x, z, food.x, food.z)
+			if foodDistSq <= radiusSq then
+				if
+					bestSlot == nil
+					or foodDistSq < bestDistSq - 1e-12
+					or (math.abs(foodDistSq - bestDistSq) <= 1e-12 and slotIndex < bestSlot)
+				then
+					bestSlot = slotIndex
+					bestDistSq = foodDistSq
+				end
+			end
+		end
+	end
+	return bestSlot
+end
+
+local function cheatDayDoorwayClearance(doorway: ArenaDoorwaySample): number
+	local width = DEFAULT_DOORWAY_WIDTH
+	if isFinite(doorway.widthStuds) and (doorway.widthStuds :: number) > 0 then
+		width = doorway.widthStuds :: number
+	end
+	return width * 0.5 + CHEAT_DAY_DOORWAY_PAD_STUDS
+end
+
+local function cheatDayDishBlocked(
+	x: number,
+	z: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): boolean
+	if type(doorways) == "table" then
+		for _, doorway in doorways do
+			if isFinite(doorway.x) and isFinite(doorway.z) then
+				if dist(x, z, doorway.x, doorway.z) < cheatDayDoorwayClearance(doorway) then
+					return true
+				end
+			end
+		end
+	end
+	if type(forbiddenCircles) == "table" then
+		for _, circle in forbiddenCircles do
+			if isFinite(circle.x) and isFinite(circle.z) then
+				local radius = 0
+				if isFinite(circle.radius) then
+					radius = math.max(0, circle.radius)
+				end
+				if dist(x, z, circle.x, circle.z) < radius + CHEAT_DAY_FORBIDDEN_PAD_STUDS then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function cheatDayMinClearance(
+	foods: { CheatDayFoodSpawn },
+	arenaRadius: number,
+	foodDist: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): number
+	local minClearance = arenaRadius - foodDist
+	for _, food in foods do
+		if type(doorways) == "table" then
+			for _, doorway in doorways do
+				if isFinite(doorway.x) and isFinite(doorway.z) then
+					local gap = dist(food.x, food.z, doorway.x, doorway.z) - cheatDayDoorwayClearance(doorway)
+					if gap < minClearance then
+						minClearance = gap
+					end
+				end
+			end
+		end
+		if type(forbiddenCircles) == "table" then
+			for _, circle in forbiddenCircles do
+				if isFinite(circle.x) and isFinite(circle.z) then
+					local radius = 0
+					if isFinite(circle.radius) then
+						radius = math.max(0, circle.radius)
+					end
+					local gap = dist(food.x, food.z, circle.x, circle.z) - (radius + CHEAT_DAY_FORBIDDEN_PAD_STUDS)
+					if gap < minClearance then
+						minClearance = gap
+					end
+				end
+			end
+		end
+	end
+	return minClearance
+end
+
+local function cheatDayMinBossDist(foods: { CheatDayFoodSpawn }, bossX: number, bossZ: number): number
+	local minDist = math.huge
+	for _, food in foods do
+		local foodDist = dist(bossX, bossZ, food.x, food.z)
+		if foodDist < minDist then
+			minDist = foodDist
+		end
+	end
+	return minDist
+end
+
+local function makeCheatDayFoods(
+	centerX: number,
+	centerZ: number,
+	foodDist: number,
+	angle: number
+): { CheatDayFoodSpawn }
+	local foods: { CheatDayFoodSpawn } = {}
+	for slotIndex = 1, 3 do
+		local dishAngle = angle + (slotIndex - 1) * (TWO_PI / 3)
+		table.insert(foods, {
+			slotIndex = slotIndex,
+			kind = CHEAT_DAY_FOOD_KINDS[slotIndex],
+			prefabName = CHEAT_DAY_FOOD_PREFABS[slotIndex],
+			x = centerX + math.cos(dishAngle) * foodDist,
+			z = centerZ + math.sin(dishAngle) * foodDist,
+		})
+	end
+	return foods
+end
+
+local function enterCheatDayFoodRace(
+	state: CheatDayState,
+	bossX: number,
+	bossZ: number,
+	events: { G07StepEvent },
+	kind: G07StepEventKind
+)
+	state.subPhase = "FoodRace"
+	state.subPhaseElapsed = 0
+	local targetSlot: number? = nil
+	if isFinite(bossX) and isFinite(bossZ) then
+		targetSlot = nearestUnclaimedCheatDaySlot(state.foods, bossX, bossZ)
+	else
+		targetSlot = nearestUnclaimedCheatDaySlot(state.foods, 0, 0)
+	end
+	state.targetSlotIndex = targetSlot
+	table.insert(events, {
+		kind = kind,
+		targetSlotIndex = targetSlot,
+	})
+end
+
+local function enterCheatDayExhausted(state: CheatDayState, events: { G07StepEvent })
+	state.subPhase = "Exhausted"
+	state.subPhaseElapsed = 0
+	state.targetSlotIndex = nil
+	table.insert(events, { kind = "CheatDayExhausted" })
+end
+
+function BossGymComedyRules.getCheatDayTantrumDownwardTrim(monsterId: number?): number
+	if monsterId == PILOT_B13 then
+		return 8.469599
+	end
+	if monsterId == PILOT_B15 then
+		return 5.913044
+	end
+	return 7.20
+end
+
+function BossGymComedyRules.getCheatDayFoodPrefabName(kind: CheatDayFoodKind): string
+	if kind == "Pizza" then
+		return "G07CheatPizza"
+	end
+	if kind == "Chicken" then
+		return "G07CheatChicken"
+	end
+	return "G07CheatBurger"
+end
+
+function BossGymComedyRules.resolveCheatDayPlacement(
+	ctx: CheatDayPlacementContext,
+	config: ComedyConfig?
+): CheatDayPlacement?
+	if type(ctx) ~= "table" then
+		return nil
+	end
+	if
+		not isFinite(ctx.arenaCenterX)
+		or not isFinite(ctx.arenaCenterZ)
+		or not isFinite(ctx.arenaRadius)
+		or not isFinite(ctx.bossX)
+		or not isFinite(ctx.bossZ)
+		or ctx.arenaRadius < CHEAT_DAY_MIN_ARENA_RADIUS
+	then
+		return nil
+	end
+
+	local arenaRadius = ctx.arenaRadius
+	local foodDist = arenaRadius * BossGymComedyRules.CHEAT_DAY_FOOD_DIST_RATIO
+	if foodDist + CHEAT_DAY_WALL_PAD_STUDS > arenaRadius then
+		if arenaRadius >= CHEAT_DAY_MIN_ARENA_RADIUS then
+			foodDist = math.max(CHEAT_DAY_MIN_DIST_STUDS, arenaRadius - CHEAT_DAY_CLAMP_INSET_STUDS)
+		else
+			return nil
+		end
+	end
+
+	local active = resolveActiveConfig(config)
+	local pickupRadius = finiteOr(active.g07PickupRadius, BossGymComedyRules.CHEAT_DAY_PICKUP_RADIUS)
+	local baseAngle = finiteOr(ctx.baseAngleRad, 0)
+	local doorways = ctx.doorways
+	local forbiddenCircles = ctx.forbiddenCircles
+
+	type Candidate = {
+		index: number,
+		foods: { CheatDayFoodSpawn },
+		minClearance: number,
+		minBossDist: number,
+	}
+
+	local valid: { Candidate } = {}
+	for i = 0, CHEAT_DAY_ANGLE_SAMPLES - 1 do
+		local angle = baseAngle + i * (TWO_PI / CHEAT_DAY_ANGLE_SAMPLES)
+		local foods = makeCheatDayFoods(ctx.arenaCenterX, ctx.arenaCenterZ, foodDist, angle)
+		local blocked = false
+		for _, food in foods do
+			if cheatDayDishBlocked(food.x, food.z, doorways, forbiddenCircles) then
+				blocked = true
+				break
+			end
+		end
+		if not blocked then
+			table.insert(valid, {
+				index = i,
+				foods = foods,
+				minClearance = cheatDayMinClearance(foods, arenaRadius, foodDist, doorways, forbiddenCircles),
+				minBossDist = cheatDayMinBossDist(foods, ctx.bossX, ctx.bossZ),
+			})
+		end
+	end
+
+	if #valid == 0 then
+		return nil
+	end
+
+	local preferred: { Candidate } = {}
+	for _, candidate in valid do
+		if candidate.minBossDist >= CHEAT_DAY_BOSS_CLEARANCE_STUDS then
+			table.insert(preferred, candidate)
+		end
+	end
+	local pool = if #preferred > 0 then preferred else valid
+
+	local chosen: Candidate? = nil
+	for _, candidate in pool do
+		local replace = chosen == nil
+		if chosen ~= nil then
+			if
+				candidate.minClearance > chosen.minClearance + 1e-12
+				or (math.abs(candidate.minClearance - chosen.minClearance) <= 1e-12 and candidate.index < chosen.index)
+			then
+				replace = true
+			end
+		end
+		if replace then
+			chosen = candidate
+		end
+	end
+
+	if chosen == nil then
+		return nil
+	end
+
+	return {
+		foodScale = BossGymComedyRules.CHEAT_DAY_FOOD_SCALE,
+		pickupRadius = pickupRadius,
+		foods = chosen.foods,
+	}
+end
+
+function BossGymComedyRules.evaluateCheatDayBellySlamHit(
+	originX: number,
+	originZ: number,
+	radius: number,
+	targetX: number,
+	targetZ: number
+): boolean
+	if
+		not isFinite(originX)
+		or not isFinite(originZ)
+		or not isFinite(radius)
+		or not isFinite(targetX)
+		or not isFinite(targetZ)
+		or radius <= 0
+	then
+		return false
+	end
+	return distSq(targetX, targetZ, originX, originZ) <= radius * radius
+end
+
+function BossGymComedyRules.grantCheatDayBuff(
+	current: CheatDayBuffState?,
+	now: number,
+	config: ComedyConfig?
+): CheatDayBuffState
+	local active = resolveActiveConfig(config)
+	local maxStacks =
+		math.max(1, math.floor(finiteOr(active.g07PlayerBuffMaxStacks, DEFAULT_CONFIG.g07PlayerBuffMaxStacks)))
+	local stacks = 1
+	if current ~= nil and isFinite(now) and now < current.expiresAt then
+		stacks = math.min(maxStacks, math.max(0, math.floor(finiteOr(current.stacks, 0))) + 1)
+	end
+	local atkBonus = stacks * active.g07PlayerAtkBonusPerStack
+	return {
+		stacks = stacks,
+		atkBonus = atkBonus,
+		atkMult = 1 + atkBonus,
+		expiresAt = finiteOr(now, 0) + active.g07PlayerBuffDurationSec,
+	}
+end
+
+function BossGymComedyRules.getCheatDayBuffAtkMult(buff: CheatDayBuffState?, now: number): number
+	if buff ~= nil and isFinite(now) and now < buff.expiresAt then
+		return finiteOr(buff.atkMult, 1.0)
+	end
+	return 1.0
+end
+
+function BossGymComedyRules.stepCheatDayBuff(buff: CheatDayBuffState?, now: number): (CheatDayBuffState?, boolean)
+	if buff == nil then
+		return nil, false
+	end
+	if isFinite(now) and now >= buff.expiresAt then
+		return nil, true
+	end
+	return copyCheatDayBuff(buff), false
+end
+
+function BossGymComedyRules.createCheatDayState(
+	instanceId: number,
+	placement: CheatDayPlacement,
+	monsterId: number,
+	startedAt: number,
+	config: ComedyConfig?
+): CheatDayState
+	local active = resolveActiveConfig(config)
+	local foods: { CheatDayFoodSlot } = {}
+	if type(placement) == "table" and type(placement.foods) == "table" then
+		for slotIndex = 1, 3 do
+			local spawn: CheatDayFoodSpawn? = nil
+			for _, food in placement.foods do
+				if food.slotIndex == slotIndex then
+					spawn = food
+					break
+				end
+			end
+			local kind = CHEAT_DAY_FOOD_KINDS[slotIndex]
+			local prefabName = CHEAT_DAY_FOOD_PREFABS[slotIndex]
+			local x = 0
+			local z = 0
+			if spawn ~= nil then
+				if spawn.kind == "Burger" or spawn.kind == "Pizza" or spawn.kind == "Chicken" then
+					kind = spawn.kind
+				end
+				if type(spawn.prefabName) == "string" and spawn.prefabName ~= "" then
+					prefabName = spawn.prefabName
+				end
+				x = finiteOr(spawn.x, 0)
+				z = finiteOr(spawn.z, 0)
+			end
+			table.insert(foods, {
+				slotIndex = slotIndex,
+				kind = kind,
+				prefabName = prefabName,
+				x = x,
+				z = z,
+				claimedBy = "None",
+				claimedByUserId = nil,
+			})
+		end
+	else
+		for slotIndex = 1, 3 do
+			table.insert(foods, {
+				slotIndex = slotIndex,
+				kind = CHEAT_DAY_FOOD_KINDS[slotIndex],
+				prefabName = CHEAT_DAY_FOOD_PREFABS[slotIndex],
+				x = 0,
+				z = 0,
+				claimedBy = "None",
+				claimedByUserId = nil,
+			})
+		end
+	end
+
+	local foodScale = BossGymComedyRules.CHEAT_DAY_FOOD_SCALE
+	local pickupRadius = active.g07PickupRadius
+	if type(placement) == "table" then
+		foodScale = finiteOr(placement.foodScale, foodScale)
+		pickupRadius = finiteOr(placement.pickupRadius, pickupRadius)
+	end
+
+	return {
+		patternId = "G07",
+		instanceId = if isFinite(instanceId) then instanceId else 0,
+		subPhase = "FoodDrop",
+		startedAt = finiteOr(startedAt, 0),
+		subPhaseElapsed = 0,
+		raceElapsed = 0,
+		monsterId = if isFinite(monsterId) then monsterId else 0,
+		foodScale = foodScale,
+		pickupRadius = pickupRadius,
+		foods = foods,
+		targetSlotIndex = nil,
+		activeEatSlotIndex = nil,
+		bossStolenPauseRemaining = 0,
+		playerClaimedCount = 0,
+		bossClaimedCount = 0,
+		bellySlamCount = 0,
+		bellySlamImpactFired = false,
+		bellySlamOriginX = 0,
+		bellySlamOriginZ = 0,
+		bellySlamRadius = active.g07BellySlamRadius,
+		bellySlamDamageMult = active.g07BellySlamDamageMult,
+		resolved = false,
+		grantTantrumDownReward = false,
+		downDurationSec = 0,
+	}
+end
+
+local function collectPlayerCheatDayClaims(
+	nextState: CheatDayState,
+	players: { CheatDayPlayerSample }?,
+	pickupRadiusSq: number,
+	active: ComedyConfig,
+	events: { G07StepEvent }
+): boolean
+	local anyClaimed = false
+	for slotIndex = 1, 3 do
+		local food = cheatDayFoodBySlot(nextState.foods, slotIndex)
+		if food ~= nil and food.claimedBy == "None" and isFinite(food.x) and isFinite(food.z) then
+			local winnerUserId: number? = nil
+			local winnerDistSq = math.huge
+			if type(players) == "table" then
+				for _, player in players do
+					if
+						type(player) == "table"
+						and player.alive ~= false
+						and isFinite(player.userId)
+						and isFinite(player.x)
+						and isFinite(player.z)
+					then
+						local playerDistSq = distSq(player.x, player.z, food.x, food.z)
+						if playerDistSq <= pickupRadiusSq then
+							local replace = winnerUserId == nil
+							if winnerUserId ~= nil then
+								if
+									playerDistSq < winnerDistSq - 1e-12
+									or (math.abs(playerDistSq - winnerDistSq) <= 1e-12 and player.userId < winnerUserId)
+								then
+									replace = true
+								end
+							end
+							if replace then
+								winnerUserId = player.userId
+								winnerDistSq = playerDistSq
+							end
+						end
+					end
+				end
+			end
+			if winnerUserId ~= nil then
+				food.claimedBy = "Player"
+				food.claimedByUserId = winnerUserId
+				nextState.playerClaimedCount += 1
+				anyClaimed = true
+				table.insert(events, {
+					kind = "CheatDayPlayerClaimed",
+					slotIndex = food.slotIndex,
+					foodKind = food.kind,
+					userId = winnerUserId,
+					x = food.x,
+					z = food.z,
+				})
+				if nextState.targetSlotIndex == food.slotIndex then
+					nextState.bossStolenPauseRemaining = active.g07BossStolenPauseSec
+					nextState.targetSlotIndex = nil
+				end
+			end
+		end
+	end
+	return anyClaimed
+end
+
+function BossGymComedyRules.stepCheatDay(
+	state: CheatDayState,
+	dt: number,
+	bossX: number,
+	bossZ: number,
+	players: { CheatDayPlayerSample }?,
+	config: ComedyConfig?
+): (CheatDayState, { G07StepEvent })
+	local nextState = copyCheatDay(state)
+	local events: { G07StepEvent } = {}
+	if nextState.resolved or BossGymComedyRules.isTerminal(nextState) then
+		return nextState, events
+	end
+	if not isFinite(dt) or dt <= 0 then
+		return nextState, events
+	end
+
+	local active = resolveActiveConfig(config)
+	local pickupRadius = finiteOr(nextState.pickupRadius, active.g07PickupRadius)
+	local pickupRadiusSq = pickupRadius * pickupRadius
+
+	if nextState.subPhase == "FoodDrop" then
+		nextState.subPhaseElapsed += dt
+		collectPlayerCheatDayClaims(nextState, players, pickupRadiusSq, active, events)
+		if countUnclaimedCheatDayFoods(nextState.foods) == 0 then
+			nextState.subPhase = "Tantrum"
+			nextState.subPhaseElapsed = 0
+			nextState.targetSlotIndex = nil
+			table.insert(events, { kind = "CheatDayTantrumStarted" })
+			return nextState, events
+		end
+		if nextState.subPhaseElapsed + BEAT_EPS >= active.g07DropSec then
+			enterCheatDayFoodRace(nextState, bossX, bossZ, events, "CheatDayRaceStarted")
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "FoodRace" then
+		nextState.subPhaseElapsed += dt
+		nextState.raceElapsed += dt
+		nextState.bossStolenPauseRemaining = math.max(0, nextState.bossStolenPauseRemaining - dt)
+
+		collectPlayerCheatDayClaims(nextState, players, pickupRadiusSq, active, events)
+
+		local remaining = countUnclaimedCheatDayFoods(nextState.foods)
+		if remaining == 0 then
+			if nextState.bossClaimedCount == 0 then
+				nextState.subPhase = "Tantrum"
+				nextState.subPhaseElapsed = 0
+				nextState.targetSlotIndex = nil
+				table.insert(events, { kind = "CheatDayTantrumStarted" })
+			else
+				enterCheatDayExhausted(nextState, events)
+			end
+			return nextState, events
+		end
+
+		local targetFood = if nextState.targetSlotIndex ~= nil
+			then cheatDayFoodBySlot(nextState.foods, nextState.targetSlotIndex)
+			else nil
+		if nextState.targetSlotIndex == nil or targetFood == nil or targetFood.claimedBy ~= "None" then
+			local nextTarget: number? = nil
+			if isFinite(bossX) and isFinite(bossZ) then
+				nextTarget = nearestUnclaimedCheatDaySlot(nextState.foods, bossX, bossZ)
+			else
+				nextTarget = nearestUnclaimedCheatDaySlot(nextState.foods, 0, 0)
+			end
+			nextState.targetSlotIndex = nextTarget
+			if nextTarget ~= nil then
+				table.insert(events, {
+					kind = "CheatDayBossRetargeted",
+					targetSlotIndex = nextTarget,
+				})
+			end
+		end
+
+		if nextState.bossStolenPauseRemaining <= 0 and isFinite(bossX) and isFinite(bossZ) then
+			local claimSlot = nearestUnclaimedCheatDaySlotInRadius(nextState.foods, bossX, bossZ, pickupRadius)
+			if claimSlot ~= nil then
+				local food = cheatDayFoodBySlot(nextState.foods, claimSlot)
+				if food ~= nil then
+					food.claimedBy = "Boss"
+					food.claimedByUserId = nil
+					nextState.bossClaimedCount += 1
+					nextState.activeEatSlotIndex = food.slotIndex
+					nextState.targetSlotIndex = nil
+					nextState.subPhase = "BossEat"
+					nextState.subPhaseElapsed = 0
+					table.insert(events, {
+						kind = "CheatDayBossClaimed",
+						slotIndex = food.slotIndex,
+						foodKind = food.kind,
+						x = food.x,
+						z = food.z,
+					})
+					return nextState, events
+				end
+			end
+		end
+
+		if nextState.raceElapsed + BEAT_EPS >= active.g07RaceTimeoutSec then
+			enterCheatDayExhausted(nextState, events)
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "BossEat" then
+		nextState.subPhaseElapsed += dt
+		collectPlayerCheatDayClaims(nextState, players, pickupRadiusSq, active, events)
+		if nextState.subPhaseElapsed + BEAT_EPS >= active.g07BossEatSec then
+			nextState.subPhase = "BellySlam"
+			nextState.subPhaseElapsed = 0
+			nextState.bellySlamImpactFired = false
+			nextState.bellySlamOriginX = finiteOr(bossX, 0)
+			nextState.bellySlamOriginZ = finiteOr(bossZ, 0)
+			nextState.activeEatSlotIndex = nil
+			table.insert(events, {
+				kind = "CheatDayBellySlamStarted",
+				x = nextState.bellySlamOriginX,
+				z = nextState.bellySlamOriginZ,
+				radius = nextState.bellySlamRadius,
+			})
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "BellySlam" then
+		nextState.subPhaseElapsed += dt
+		collectPlayerCheatDayClaims(nextState, players, pickupRadiusSq, active, events)
+		local duration = math.max(0.05, active.g07BellySlamSec)
+		local norm = nextState.subPhaseElapsed / duration
+		if
+			not nextState.bellySlamImpactFired
+			and norm + BEAT_EPS >= BossGymComedyRules.CHEAT_DAY_BELLY_SLAM_IMPACT_NORMALIZED
+		then
+			nextState.bellySlamImpactFired = true
+			nextState.bellySlamCount += 1
+			table.insert(events, {
+				kind = "CheatDayBellySlamImpact",
+				x = nextState.bellySlamOriginX,
+				z = nextState.bellySlamOriginZ,
+				radius = nextState.bellySlamRadius,
+			})
+		end
+		if nextState.subPhaseElapsed + BEAT_EPS >= active.g07BellySlamSec then
+			local remaining = countUnclaimedCheatDayFoods(nextState.foods)
+			if remaining > 0 and nextState.raceElapsed < active.g07RaceTimeoutSec then
+				enterCheatDayFoodRace(nextState, bossX, bossZ, events, "CheatDayRaceResumed")
+			else
+				enterCheatDayExhausted(nextState, events)
+			end
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "Tantrum" then
+		nextState.subPhaseElapsed += dt
+		if nextState.subPhaseElapsed + BEAT_EPS >= active.g07TantrumSec then
+			nextState.subPhase = "Resolved_TantrumDown"
+			nextState.resolved = true
+			nextState.grantTantrumDownReward = true
+			nextState.downDurationSec = active.g07TantrumDownSec
+			table.insert(events, { kind = "CheatDayTantrumKnockdown" })
+		end
+		return nextState, events
+	end
+
+	if nextState.subPhase == "Exhausted" then
+		nextState.subPhaseElapsed += dt
+		if nextState.subPhaseElapsed + BEAT_EPS >= active.g07ExhaustedSec then
+			nextState.subPhase = "Resolved_Fed"
+			nextState.resolved = true
+			nextState.grantTantrumDownReward = false
+			nextState.downDurationSec = 0
+			table.insert(events, { kind = "CheatDayCompleted" })
+		end
+		return nextState, events
+	end
+
+	return nextState, events
+end
+
+function BossGymComedyRules.onCheatDayBossTailBroken(state: CheatDayState): (CheatDayState, boolean)
+	local nextState = copyCheatDay(state)
+	if nextState.resolved then
+		return nextState, false
+	end
+	nextState.subPhase = "Cancelled_TailBroken"
+	nextState.resolved = true
+	nextState.grantTantrumDownReward = false
+	nextState.downDurationSec = 0
+	return nextState, true
+end
+
+function BossGymComedyRules.cancelCheatDay(state: CheatDayState): CheatDayState
+	local nextState = copyCheatDay(state)
+	if nextState.resolved then
+		return nextState
+	end
+	nextState.subPhase = "Cancelled_Aborted"
+	nextState.resolved = true
+	nextState.grantTantrumDownReward = false
 	nextState.downDurationSec = 0
 	return nextState
 end

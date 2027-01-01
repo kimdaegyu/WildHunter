@@ -354,7 +354,10 @@ type FloorVisual = {
 	g05PushUpMatScale: number?,
 	g05BackPlateModels: { Model }?,
 	g05BackPlateCount: number?,
+	g07FoodModels: { [number]: Model }?,
+	g07InstanceId: number?,
 	comedyElevationY: number?,
+	comedyPitchDeg: number?,
 	nextFlowerId: number,
 	coverRocks: { any },
 	coverRockModels: { Model },
@@ -2614,7 +2617,10 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		g05PushUpMatScale = nil,
 		g05BackPlateModels = nil,
 		g05BackPlateCount = nil,
+		g07FoodModels = nil,
+		g07InstanceId = nil,
 		comedyElevationY = 0,
+		comedyPitchDeg = 0,
 		nextFlowerId = 0,
 		coverRocks = {},
 		coverRockModels = {},
@@ -2924,7 +2930,7 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 					speedValue = (runtime.activeComedy :: any).speedValue,
 					buttonHitCount = (runtime.activeComedy :: any).buttonHitCount,
 				}
-				else {
+				elseif runtime.activeComedy.patternId == "G05" then {
 					patternId = "G05",
 					subPhase = runtime.activeComedy.subPhase,
 					instanceId = runtime.activeComedy.instanceId,
@@ -2934,6 +2940,22 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 					backPlates = (runtime.activeComedy :: any).backPlates,
 					backLoadDamage = (runtime.activeComedy :: any).backLoadDamage,
 					backLoadThreshold = (runtime.activeComedy :: any).backLoadThreshold,
+				}
+				else {
+					patternId = "G07",
+					subPhase = runtime.activeComedy.subPhase,
+					instanceId = runtime.activeComedy.instanceId,
+					playerClaimedCount = (runtime.activeComedy :: any).playerClaimedCount or 0,
+					bossClaimedCount = (runtime.activeComedy :: any).bossClaimedCount or 0,
+					remainingCount = math.max(
+						0,
+						3
+							- (
+								((runtime.activeComedy :: any).playerClaimedCount or 0)
+								+ ((runtime.activeComedy :: any).bossClaimedCount or 0)
+							)
+					),
+					targetSlotIndex = (runtime.activeComedy :: any).targetSlotIndex,
 				})
 			else nil,
 		proteinBuff = if runtime.proteinBuff ~= nil
@@ -6807,6 +6829,135 @@ function Present.clearG05PushUpMat(visual: FloorVisual)
 	visual.g05PushUpInstanceId = nil
 	visual.g05PushUpMatScale = nil
 	visual.comedyElevationY = 0
+	visual.comedyPitchDeg = 0
+end
+
+function Present.clearG07Foods(visual: FloorVisual)
+	if visual.g07FoodModels ~= nil then
+		for _, model in visual.g07FoodModels do
+			if model.Parent ~= nil then
+				model:Destroy()
+			end
+		end
+		visual.g07FoodModels = nil
+	end
+	visual.g07InstanceId = nil
+	visual.comedyElevationY = 0
+	visual.comedyPitchDeg = 0
+end
+
+function Present.removeG07FoodSlot(visual: FloorVisual, slotIndex: number?)
+	if slotIndex == nil or visual.g07FoodModels == nil then
+		return
+	end
+	local model = visual.g07FoodModels[slotIndex]
+	if model ~= nil then
+		if model.Parent ~= nil then
+			model:Destroy()
+		end
+		visual.g07FoodModels[slotIndex] = nil
+	end
+end
+
+function Present.spawnG07Foods(visual: FloorVisual, cd: any)
+	Present.clearG07Foods(visual)
+	local scale = if type(cd.foodScale) == "number" and cd.foodScale > 0
+		then cd.foodScale
+		else Present.comedyRules.CHEAT_DAY_FOOD_SCALE
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local models: { [number]: Model } = {}
+	local foods = cd.foods or {}
+	for _, food in foods do
+		if food.claimedBy == "None" then
+			local prefabName = food.prefabName or Present.comedyRules.getCheatDayFoodPrefabName(food.kind)
+			local template = if gymProps ~= nil then gymProps:FindFirstChild(prefabName) else nil
+			local foodModel: Model
+			if template ~= nil and template:IsA("Model") then
+				foodModel = template:Clone()
+				pcall(function()
+					foodModel:ScaleTo(scale)
+				end)
+			else
+				local fallback = Instance.new("Model")
+				fallback.Name = prefabName
+				local root = makePart(
+					"FoodRoot",
+					Vector3.new(4.9 * scale, 2.8 * scale, 4.9 * scale),
+					CFrame.new(0, 1.4 * scale, 0),
+					Color3.fromRGB(245, 158, 11),
+					Enum.Material.SmoothPlastic,
+					fallback
+				)
+				root.PivotOffset = CFrame.new(0, -1.4 * scale, 0)
+				fallback.PrimaryPart = root
+				foodModel = fallback
+			end
+			for _, desc in foodModel:GetDescendants() do
+				if desc:IsA("BasePart") then
+					desc.Anchored = true
+					desc.CanCollide = false
+					desc.CanTouch = false
+					desc.CanQuery = false
+					desc.CastShadow = false
+				end
+			end
+			foodModel.Name = prefabName
+			foodModel:SetAttribute("ComedyInstanceId", cd.instanceId)
+			foodModel:SetAttribute("FoodSlotIndex", food.slotIndex)
+			foodModel:PivotTo(CFrame.new(food.x, floorY, food.z))
+			foodModel.Parent = visual.model
+			models[food.slotIndex] = foodModel
+		end
+	end
+	visual.g07FoodModels = models
+	visual.g07InstanceId = cd.instanceId
+end
+
+function Present.healPlayerByRatio(userId: number?, healRatio: number?)
+	if userId == nil or type(healRatio) ~= "number" or healRatio <= 0 then
+		return
+	end
+	local player = Players:GetPlayerByUserId(userId)
+	if player == nil or player.Character == nil then
+		return
+	end
+	local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+	if humanoid == nil or humanoid.Health <= 0 or humanoid.MaxHealth <= 0 then
+		return
+	end
+	humanoid.Health = math.min(humanoid.MaxHealth, humanoid.Health + humanoid.MaxHealth * healRatio)
+end
+
+function Present.applyG07BellySlamHits(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, event: any)
+	local originX = event.bellySlamOriginX or visual.bossX
+	local originZ = event.bellySlamOriginZ or visual.bossZ
+	local radius = if type(event.bellySlamRadius) == "number" and event.bellySlamRadius > 0
+		then event.bellySlamRadius
+		else 24.0
+	local dmg = if type(event.bellySlamDamage) == "number" and event.bellySlamDamage > 0
+		then event.bellySlamDamage
+		else 14
+	Present.forEachCombatant(runtime, function(_userId, player, root, humanoid)
+		local pos = root.Position
+		if Present.comedyRules.evaluateCheatDayBellySlamHit(originX, originZ, radius, pos.X, pos.Z) then
+			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, {
+				damage = dmg,
+				damageMode = "Fixed",
+				bypassIFrame = false,
+				impactType = "Knockback",
+				knockbackDist = 16,
+				downDurationSec = 0,
+				originX = originX,
+				originZ = originZ,
+				dirX = 0,
+				dirZ = 1,
+				hitstopSec = 0.06,
+				cameraShakePreset = "Heavy",
+			}, "JumpOrDodge")
+		end
+	end)
 end
 
 function Present.spawnG05PushUpMat(visual: FloorVisual, pu: any)
@@ -7400,6 +7551,7 @@ function Present.resetPhase2(visual: FloorVisual)
 	Present.clearG04Kettlebell(visual)
 	Present.clearG06Treadmill(visual)
 	Present.clearG05PushUpMat(visual)
+	Present.clearG07Foods(visual)
 	Present.clearCleanseFlowers(visual)
 	Present.clearPhase4BProps(visual)
 	Present.clearStonePrisons(visual)
@@ -10430,6 +10582,147 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 			floorY = readTelegraphSurfaceY(visual.layout.originY),
 			reason = event.comedyReason or "Ended",
 		}, nil)
+	elseif event.kind == "ComedyCheatDaySpawned" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G07" then
+			Present.spawnG07Foods(visual, runtime.activeComedy)
+		end
+		local foodList = {}
+		if event.cheatDayFoods ~= nil then
+			for _, food in event.cheatDayFoods do
+				table.insert(foodList, {
+					slotIndex = food.slotIndex,
+					foodKind = food.kind,
+					x = food.x,
+					z = food.z,
+				})
+			end
+		end
+		Present.sendPacket(visual, {
+			kind = "G07CheatDaySpawn",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			foodScale = event.foodScale or Present.comedyRules.CHEAT_DAY_FOOD_SCALE,
+			pickupRadius = event.pickupRadius or Present.comedyRules.CHEAT_DAY_PICKUP_RADIUS,
+			foods = foodList,
+		}, nil)
+	elseif event.kind == "ComedyCheatDayPlayerClaimed" then
+		Present.removeG07FoodSlot(visual, event.foodSlotIndex)
+		Present.healPlayerByRatio(event.targetUserId, event.healRatio)
+		Present.sendPacket(visual, {
+			kind = "G07CheatDayClaim",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.foodX or visual.bossX,
+			originZ = event.foodZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			slotIndex = event.foodSlotIndex or 1,
+			foodKind = event.foodKind or "Burger",
+			claimedBy = "Player",
+			userId = event.targetUserId,
+			playerClaimedCount = event.playerClaimedCount or 1,
+			bossClaimedCount = event.bossClaimedCount or 0,
+			stacks = event.cheatDayBuffStacks or 1,
+			healRatio = event.healRatio or 0.25,
+		}, nil)
+	elseif event.kind == "ComedyCheatDayBossClaimed" then
+		Present.removeG07FoodSlot(visual, event.foodSlotIndex)
+		Present.sendPacket(visual, {
+			kind = "G07CheatDayClaim",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.foodX or visual.bossX,
+			originZ = event.foodZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			slotIndex = event.foodSlotIndex or 1,
+			foodKind = event.foodKind or "Burger",
+			claimedBy = "Boss",
+			playerClaimedCount = event.playerClaimedCount or 0,
+			bossClaimedCount = event.bossClaimedCount or 1,
+		}, nil)
+	elseif event.kind == "ComedyCheatDayBellySlamStarted" then
+		Present.sendPacket(visual, {
+			kind = "G07CheatDayBellySlam",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.bellySlamOriginX or visual.bossX,
+			originZ = event.bellySlamOriginZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			radius = event.bellySlamRadius or 24.0,
+			isImpact = false,
+		}, nil)
+	elseif event.kind == "ComedyCheatDayBellySlamImpact" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil then
+			Present.applyG07BellySlamHits(visual, runtime, event)
+		end
+		Present.sendPacket(visual, {
+			kind = "G07CheatDayBellySlam",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.bellySlamOriginX or visual.bossX,
+			originZ = event.bellySlamOriginZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			radius = event.bellySlamRadius or 24.0,
+			isImpact = true,
+		}, nil)
+	elseif event.kind == "ComedyCheatDayTantrumStarted" then
+		Present.clearG07Foods(visual)
+		Present.sendPacket(visual, {
+			kind = "G07CheatDayTantrum",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			isKnockdown = false,
+			downDurationSec = 0,
+		}, nil)
+	elseif event.kind == "ComedyCheatDayTantrumKnockdown" then
+		visual.comedyElevationY = 0
+		visual.comedyPitchDeg = 0
+		Present.sendPacket(visual, {
+			kind = "G07CheatDayTantrum",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			isKnockdown = true,
+			downDurationSec = event.downDurationSec or 5.0,
+		}, nil)
+	elseif event.kind == "ComedyCheatDayEnded" then
+		Present.clearG07Foods(visual)
+		Present.sendPacket(visual, {
+			kind = "G07CheatDayEnd",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			reason = event.comedyReason or "Ended",
+		}, nil)
 	elseif event.kind == "BossRespawned" or event.kind == "BossReset" then
 		visual.bossX = visual.layout.bossSpawn.x
 		visual.bossZ = visual.layout.bossSpawn.z
@@ -11723,12 +12016,75 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				Present.clearG05BackPlates(visual)
 			else
 				visual.comedyElevationY = 0
+				visual.comedyPitchDeg = 0
+			end
+		elseif activeComedy.patternId == "G07" then
+			local cd = activeComedy :: any
+			visual.comedyPitchDeg = 0
+			if cd.subPhase == "FoodDrop" then
+				visual.comedyElevationY = 0
+				local firstFood = if cd.foods ~= nil then cd.foods[1] else nil
+				if firstFood ~= nil then
+					local dx = firstFood.x - visual.bossX
+					local dz = firstFood.z - visual.bossZ
+					if dx * dx + dz * dz > 1e-4 then
+						local desiredYaw = math.atan2(-dx, -dz)
+						local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.4, 0, 1)
+						visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+					end
+				end
+			elseif cd.subPhase == "FoodRace" then
+				visual.comedyElevationY = 0
+				local targetFood = nil
+				if cd.foods ~= nil and cd.targetSlotIndex ~= nil then
+					targetFood = cd.foods[cd.targetSlotIndex]
+				end
+				if targetFood ~= nil and (cd.bossStolenPauseRemaining or 0) <= 0 then
+					local dx = targetFood.x - visual.bossX
+					local dz = targetFood.z - visual.bossZ
+					local distToFood = math.sqrt(dx * dx + dz * dz)
+					if distToFood > 0.5 then
+						local nx = dx / distToFood
+						local nz = dz / distToFood
+						local desiredYaw = math.atan2(-nx, -nz)
+						local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.8, 0, 1)
+						visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+						local runSpeed = Present.comedyRules.CHEAT_DAY_BOSS_RUN_SPEED or 14.0
+						local step = math.min(runSpeed * dt, distToFood)
+						if step > 1e-4 then
+							local layout = visual.layout
+							visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+								visual.bossX,
+								visual.bossZ,
+								nx,
+								nz,
+								step,
+								layout.bossArenaCenter.x,
+								layout.bossArenaCenter.z,
+								layout.bossArenaRadius
+							)
+							comedyMoved = true
+						end
+					end
+				end
+			elseif cd.subPhase == "Tantrum" then
+				-- Boss_Common_Knockdown_Flail_Loop is authored upright; pitch -90 deg face-down
+				-- and anchor root Y to visual.bossLyingHalfHeight (matching KnockedDown) so the boss
+				-- stays cleanly on the floor surface and never sinks underground on B13 or B15.
+				visual.comedyPitchDeg = -90
+				local lyingOffset = math.max(1.2, visual.bossLyingHalfHeight)
+				visual.comedyElevationY = lyingOffset - visual.bossFootOffset
+			else
+				visual.comedyElevationY = 0
+				visual.comedyPitchDeg = 0
 			end
 		else
 			visual.comedyElevationY = 0
+			visual.comedyPitchDeg = 0
 		end
 	else
 		visual.comedyElevationY = 0
+		visual.comedyPitchDeg = 0
 	end
 	if
 		activeComedy == nil
@@ -12125,6 +12481,34 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				clipSpeed = 1.15
 				comedyForceLooped = true
 			end
+		elseif activeComedy.patternId == "G07" then
+			local cd = activeComedy :: any
+			if cd.subPhase == "FoodRace" and comedyMoved then
+				gymClip = "Boss_Common_Chase_Loop"
+				gymFallbacks = { "Boss_Common_Walk_Loop", "Boss_AshWyvern_Walk" }
+				clipSpeed = 1.0
+				comedyForceLooped = true
+			elseif cd.subPhase == "BossEat" then
+				gymClip = Present.comedyRules.CHEAT_DAY_BOSS_EAT_CLIP_NAME
+				gymFallbacks = { "Boss_AshWyvern_Idle" }
+				clipSpeed = Present.comedyRules.CHEAT_DAY_BOSS_EAT_SPEED_MULT
+				comedyForceLooped = false
+			elseif cd.subPhase == "BellySlam" then
+				gymClip = Present.comedyRules.CHEAT_DAY_BELLY_SLAM_CLIP_NAME
+				gymFallbacks = { "Boss_Common_StompWave", "Boss_AshWyvern_AshRoarSlam_01" }
+				clipSpeed = Present.comedyRules.CHEAT_DAY_BELLY_SLAM_SPEED_MULT
+				comedyForceLooped = false
+			elseif cd.subPhase == "Tantrum" then
+				gymClip = Present.comedyRules.CHEAT_DAY_TANTRUM_CLIP_NAME
+				gymFallbacks = { "Boss_Common_Knockdown_Loop", "Boss_AshWyvern_Knockdown_Loop" }
+				clipSpeed = 1.0
+				comedyForceLooped = true
+			elseif cd.subPhase == "Exhausted" then
+				gymClip = "Boss_Common_Exhausted_Tired"
+				gymFallbacks = { "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.15
+				comedyForceLooped = true
+			end
 		end
 	elseif
 		activeComedy == nil
@@ -12414,7 +12798,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	visual.targetY = baseBossRootY + rootOffsetY + (visual.comedyElevationY or 0)
 	visual.targetZ = visual.bossZ
 	visual.targetYaw = visual.bossYaw
-	visual.targetPitchDeg = pitchDeg
+	visual.targetPitchDeg = pitchDeg + (visual.comedyPitchDeg or 0)
 	visual.targetRollDeg = rollDeg
 
 	if visual.snapRenderPending then
@@ -12961,6 +13345,18 @@ local function stepFloor(ownerUserId: number, dt: number)
 		if aimPos == nil and #candidates > 0 then
 			aimPos = Present.targetPosition(candidates[1].userId)
 		end
+		local playerSamples: { { userId: number, x: number, z: number, alive: boolean? } } = {}
+		for _, cand in candidates do
+			local pos = Present.targetPosition(cand.userId)
+			if pos ~= nil then
+				table.insert(playerSamples, {
+					userId = cand.userId,
+					x = pos.X,
+					z = pos.Z,
+					alive = cand.alive ~= false,
+				})
+			end
+		end
 		comedyContext = {
 			bossX = visual.bossX,
 			bossZ = visual.bossZ,
@@ -12972,6 +13368,7 @@ local function stepFloor(ownerUserId: number, dt: number)
 			forbiddenCircles = forbidden,
 			aimTargetX = if aimPos ~= nil then aimPos.X else nil,
 			aimTargetZ = if aimPos ~= nil then aimPos.Z else nil,
+			players = playerSamples,
 		}
 	end
 	local now = os.clock()
@@ -14141,6 +14538,19 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 				Present.clearG05PushUpMat(visual)
 				Present.sendPacket(visual, {
 					kind = "G05PushUpEnd",
+					resetSeq = clearedFloor.bossResetSeq,
+					castId = clearedFloor.bossCastSeq,
+					stageId = 0,
+					seq = outcome.comedyCancelledInstanceId or 0,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					floorY = readTelegraphSurfaceY(visual.layout.originY),
+					reason = outcome.comedyCancelledReason,
+				}, nil)
+			elseif outcome.comedyCancelledPattern == "G07" then
+				Present.clearG07Foods(visual)
+				Present.sendPacket(visual, {
+					kind = "G07CheatDayEnd",
 					resetSeq = clearedFloor.bossResetSeq,
 					castId = clearedFloor.bossCastSeq,
 					stageId = 0,

@@ -99,14 +99,23 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("pilot candidate pool is G02 then G03 then G01 then G04 then G06 then G05 for B13/B15 only", function()
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(113), { "G02", "G03", "G01", "G04", "G06", "G05" })
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(115), { "G02", "G03", "G01", "G04", "G06", "G05" })
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(112), {})
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(100), {})
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(0 / 0), {})
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(math.huge), {})
-	end)
+	t.test(
+		"pilot candidate pool is G02 then G03 then G01 then G04 then G06 then G05 then G07 for B13/B15 only",
+		function()
+			assert.deepEqual(
+				BossGymComedyRules.getCandidatePool(113),
+				{ "G02", "G03", "G01", "G04", "G06", "G05", "G07" }
+			)
+			assert.deepEqual(
+				BossGymComedyRules.getCandidatePool(115),
+				{ "G02", "G03", "G01", "G04", "G06", "G05", "G07" }
+			)
+			assert.deepEqual(BossGymComedyRules.getCandidatePool(112), {})
+			assert.deepEqual(BossGymComedyRules.getCandidatePool(100), {})
+			assert.deepEqual(BossGymComedyRules.getCandidatePool(0 / 0), {})
+			assert.deepEqual(BossGymComedyRules.getCandidatePool(math.huge), {})
+		end
+	)
 
 	t.test("scheduler boundaries: 12s, 0.65 HP, 35s fallback, 0.15 suppress, 40s cooldown, max 3", function()
 		local scheduler = BossGymComedyRules.createSchedulerState(113)
@@ -131,29 +140,35 @@ return function(t: any)
 		assert.falsy(BossGymComedyRules.canSelectComedy(capped, idleCtx()))
 	end)
 
-	t.test("single-use G02/G03/G01/G04/G06/G05, non-Idle zero queueing, and non-pilot bosses never select", function()
-		local scheduler = BossGymComedyRules.createSchedulerState(113)
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx()), "G02")
-		assert.equal(scheduler.usedCount, 0)
-		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
-		assert.equal(scheduler.usedCount, 1)
-		assert.truthy(scheduler.usedPatterns.G02)
-		scheduler = BossGymComedyRules.markComedyEnded(scheduler, 20)
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 70, elapsedSec = 70 })), "G03")
-		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G03")
-		scheduler = BossGymComedyRules.markComedyEnded(scheduler, 70)
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 120, elapsedSec = 120 })), "G01")
-		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G01")
-		scheduler = BossGymComedyRules.markComedyEnded(scheduler, 120)
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 170, elapsedSec = 170 })), nil)
+	t.test(
+		"single-use G02/G03/G01/G04/G06/G05/G07, non-Idle zero queueing, and non-pilot bosses never select",
+		function()
+			local scheduler = BossGymComedyRules.createSchedulerState(113)
+			assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx()), "G02")
+			assert.equal(scheduler.usedCount, 0)
+			scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
+			assert.equal(scheduler.usedCount, 1)
+			assert.truthy(scheduler.usedPatterns.G02)
+			scheduler = BossGymComedyRules.markComedyEnded(scheduler, 20)
+			assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 70, elapsedSec = 70 })), "G03")
+			scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G03")
+			scheduler = BossGymComedyRules.markComedyEnded(scheduler, 70)
+			assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 120, elapsedSec = 120 })), "G01")
+			scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G01")
+			scheduler = BossGymComedyRules.markComedyEnded(scheduler, 120)
+			assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ now = 170, elapsedSec = 170 })), nil)
 
-		local fresh = BossGymComedyRules.createSchedulerState(113)
-		assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ bossPhase = "Telegraph" })))
-		assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ introFrozen = true })))
-		assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ hasActiveComedy = true })))
-		assert.equal(BossGymComedyRules.trySelectComedy(BossGymComedyRules.createSchedulerState(101), idleCtx()), nil)
-		assert.equal(BossGymComedyRules.resetScheduler(113).usedCount, 0)
-	end)
+			local fresh = BossGymComedyRules.createSchedulerState(113)
+			assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ bossPhase = "Telegraph" })))
+			assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ introFrozen = true })))
+			assert.falsy(BossGymComedyRules.canSelectComedy(fresh, idleCtx({ hasActiveComedy = true })))
+			assert.equal(
+				BossGymComedyRules.trySelectComedy(BossGymComedyRules.createSchedulerState(101), idleCtx()),
+				nil
+			)
+			assert.equal(BossGymComedyRules.resetScheduler(113).usedCount, 0)
+		end
+	)
 
 	t.test("signature slot and B15 P035 climax take priority over comedy", function()
 		local b13 = BossGymComedyRules.createSchedulerState(113)
@@ -444,6 +459,19 @@ return function(t: any)
 		assert.equal((comedy :: any).g05RunTimeoutSec, 3.0)
 		assert.equal((comedy :: any).g05CrushCollapseSec, 0.55)
 		assert.equal((comedy :: any).g05FinisherFlexSec, 1.15)
+		assert.equal((comedy :: any).g07RaceTimeoutSec, 14)
+		assert.equal((comedy :: any).g07PickupRadius, 7)
+		assert.equal((comedy :: any).g07BellySlamRadius, 24)
+		assert.equal((comedy :: any).g07BellySlamDamageMult, 1.15)
+		assert.equal((comedy :: any).g07PlayerHealRatio, 0.25)
+		assert.equal((comedy :: any).g07PlayerAtkBonusPerStack, 0.25)
+		assert.equal((comedy :: any).g07PlayerBuffDurationSec, 10)
+		assert.equal((comedy :: any).g07TantrumDownSec, 5)
+		assert.equal((comedy :: any).g07DropSec, 0.35)
+		assert.equal((comedy :: any).g07BossEatSec, 0.857)
+		assert.equal((comedy :: any).g07BellySlamSec, 1.25)
+		assert.equal((comedy :: any).g07TantrumSec, 1.60)
+		assert.equal((comedy :: any).g07ExhaustedSec, 1.80)
 
 		local tables = loadTables()
 		tables.consts = {}
@@ -473,6 +501,14 @@ return function(t: any)
 		assert.equal((fallback :: any).g05CrushDpsSec, 2.6)
 		assert.equal((fallback :: any).g05CrushDownSec, 5)
 		assert.equal((fallback :: any).g05ExhaustedSec, 2)
+		assert.equal((fallback :: any).g07RaceTimeoutSec, 14)
+		assert.equal((fallback :: any).g07PickupRadius, 7)
+		assert.equal((fallback :: any).g07BellySlamRadius, 24)
+		assert.equal((fallback :: any).g07BellySlamDamageMult, 1.15)
+		assert.equal((fallback :: any).g07PlayerHealRatio, 0.25)
+		assert.equal((fallback :: any).g07PlayerAtkBonusPerStack, 0.25)
+		assert.equal((fallback :: any).g07PlayerBuffDurationSec, 10)
+		assert.equal((fallback :: any).g07TantrumDownSec, 5)
 	end)
 
 	local function barbellCtx(overrides: { [string]: any }?): BossGymComedyRules.BarbellPlacementContext
@@ -524,30 +560,34 @@ return function(t: any)
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 / 0 })), "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = math.huge })), "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.16 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 / 6 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.32 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 2 / 6 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.49 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.14 })), "G02")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 / 7 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.28 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 2 / 7 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.42 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 3 / 7 })), "G04")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.50 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.66 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 4 / 6 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.83 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 5 / 6 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 4 / 7 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.64 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 5 / 7 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.78 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 6 / 7 })), "G07")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 })), "G07")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = -0.2 })), "G02")
 
 		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.19 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.20 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.39 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.40 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.59 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.60 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.79 })), "G06")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.80 })), "G05")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.99 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.16 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 / 6 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.33 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 2 / 6 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.49 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 3 / 6 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.66 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 4 / 6 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.83 })), "G05")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 5 / 6 })), "G07")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.99 })), "G07")
 
 		local afterThree = BossGymComedyRules.createSchedulerState(113)
 		afterThree = BossGymComedyRules.markComedyStarted(afterThree, "G02")
@@ -2357,6 +2397,462 @@ return function(t: any)
 		assert.truthy((pushUp :: any).looped)
 		assert.equal((pushUp :: any).hitStartSec, nil)
 		assert.equal(BossGymComedyRules.PUSHUP_CLIP_NAME, "Boss_Gym_Exercise_PushUp")
+	end)
+
+	local function cheatDayCtx(overrides: { [string]: any }?): BossGymComedyRules.CheatDayPlacementContext
+		local ctx: any = {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			doorways = {
+				{ x = 0, z = 75, widthStuds = 16 },
+				{ x = -75, z = 0, widthStuds = 16 },
+				{ x = 75, z = 0, widthStuds = 16 },
+			},
+			forbiddenCircles = {},
+			baseAngleRad = 0,
+		}
+		if overrides ~= nil then
+			for key, value in overrides do
+				ctx[key] = value
+			end
+		end
+		return ctx
+	end
+
+	local function mustCheatDay(ctx: BossGymComedyRules.CheatDayPlacementContext): BossGymComedyRules.CheatDayPlacement
+		local placement = BossGymComedyRules.resolveCheatDayPlacement(ctx)
+		if placement == nil then
+			error("expected cheat-day placement", 2)
+		end
+		return placement
+	end
+
+	local function startCheatDay(
+		monsterId: number?,
+		config: BossGymComedyRules.ComedyConfig?
+	): BossGymComedyRules.CheatDayState
+		local id = monsterId or 113
+		local placement = mustCheatDay(cheatDayCtx())
+		return BossGymComedyRules.createCheatDayState(17, placement, id, 12, config)
+	end
+
+	local function enterFoodRace(state: BossGymComedyRules.CheatDayState): BossGymComedyRules.CheatDayState
+		return select(1, BossGymComedyRules.stepCheatDay(state, 0.85, 0, 0, {}))
+	end
+
+	local function countG07Events(events: { BossGymComedyRules.G07StepEvent }, kind: string): number
+		local count = 0
+		for _, event in events do
+			if event.kind == kind then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	local function foodBySlot(
+		state: BossGymComedyRules.CheatDayState,
+		slotIndex: number
+	): BossGymComedyRules.CheatDayFoodSlot
+		for _, food in state.foods do
+			if food.slotIndex == slotIndex then
+				return food
+			end
+		end
+		error("missing food slot", 2)
+	end
+
+	t.test("G07 TASK-301 constants, tantrum trims, and food prefab names", function()
+		assert.equal(BossGymComedyRules.CHEAT_DAY_TANTRUM_CLIP_NAME, "Boss_Common_Knockdown_Flail_Loop")
+		assert.near(BossGymComedyRules.CHEAT_DAY_TANTRUM_CLIP_LENGTH_SEC, 0.800)
+		assert.equal(BossGymComedyRules.CHEAT_DAY_TANTRUM_GROGGY_CROSSFADE_SEC, 0.35)
+		assert.equal(BossGymComedyRules.CHEAT_DAY_BELLY_SLAM_CLIP_NAME, "Boss_Common_LeapSlam")
+		assert.equal(BossGymComedyRules.CHEAT_DAY_BELLY_SLAM_SPEED_MULT, 2.20)
+		assert.equal(BossGymComedyRules.CHEAT_DAY_BELLY_SLAM_CAST_SEC, 1.250)
+		assert.near(BossGymComedyRules.CHEAT_DAY_BELLY_SLAM_IMPACT_NORMALIZED, 1.25 / 2.75)
+		assert.equal(BossGymComedyRules.CHEAT_DAY_BOSS_EAT_CLIP_NAME, "Boss_Gym_Comedy_ProteinDrink")
+		assert.equal(BossGymComedyRules.CHEAT_DAY_BOSS_EAT_SPEED_MULT, 2.10)
+		assert.equal(BossGymComedyRules.CHEAT_DAY_BOSS_EAT_SEC, 0.857)
+		assert.equal(BossGymComedyRules.CHEAT_DAY_FOOD_SCALE, 1.20)
+		assert.equal(BossGymComedyRules.CHEAT_DAY_FOOD_DIST_RATIO, 24 / 75)
+		assert.equal(BossGymComedyRules.CHEAT_DAY_PICKUP_RADIUS, 7.0)
+		assert.equal(BossGymComedyRules.CHEAT_DAY_BOSS_RUN_SPEED, 14.0)
+		assert.equal(BossGymComedyRules.getCheatDayTantrumDownwardTrim(113), 8.469599)
+		assert.equal(BossGymComedyRules.getCheatDayTantrumDownwardTrim(115), 5.913044)
+		assert.equal(BossGymComedyRules.getCheatDayTantrumDownwardTrim(nil), 7.20)
+		assert.equal(BossGymComedyRules.getCheatDayFoodPrefabName("Burger"), "G07CheatBurger")
+		assert.equal(BossGymComedyRules.getCheatDayFoodPrefabName("Pizza"), "G07CheatPizza")
+		assert.equal(BossGymComedyRules.getCheatDayFoodPrefabName("Chicken"), "G07CheatChicken")
+	end)
+
+	t.test("cheat-day placement solver honors doorways, B13 braziers, and all-blocked nil", function()
+		local open = mustCheatDay(cheatDayCtx())
+		assert.equal(open.foodScale, 1.20)
+		assert.equal(open.pickupRadius, 7.0)
+		assert.equal(#open.foods, 3)
+		assert.equal(open.foods[1].kind, "Burger")
+		assert.equal(open.foods[2].kind, "Pizza")
+		assert.equal(open.foods[3].kind, "Chicken")
+		assert.equal(open.foods[1].prefabName, "G07CheatBurger")
+		assert.equal(open.foods[2].prefabName, "G07CheatPizza")
+		assert.equal(open.foods[3].prefabName, "G07CheatChicken")
+		for _, food in open.foods do
+			assert.near(dist(food.x, food.z, 0, 0), 24, 1e-6)
+			assert.truthy(dist(food.x, food.z, 0, 0) >= 12)
+		end
+
+		assert.equal(BossGymComedyRules.resolveCheatDayPlacement(cheatDayCtx({ arenaRadius = 10 })), nil)
+		assert.equal(BossGymComedyRules.resolveCheatDayPlacement(cheatDayCtx({ arenaRadius = 0 / 0 })), nil)
+		assert.equal(BossGymComedyRules.resolveCheatDayPlacement(cheatDayCtx({ bossX = 0 / 0 })), nil)
+		assert.equal(BossGymComedyRules.resolveCheatDayPlacement(cheatDayCtx({ arenaRadius = 0 })), nil)
+
+		local blockedDoor = BossGymComedyRules.resolveCheatDayPlacement(cheatDayCtx({
+			doorways = {
+				{ x = 34, z = 0, widthStuds = 400 },
+			},
+		}))
+		assert.equal(blockedDoor, nil)
+
+		local braziers = {
+			{ x = 37.5, z = 0, radius = 12 },
+			{ x = -18.75, z = 32.475, radius = 12 },
+			{ x = -18.75, z = -32.475, radius = 12 },
+		}
+		local aroundBraziers = mustCheatDay(cheatDayCtx({ forbiddenCircles = braziers }))
+		for _, food in aroundBraziers.foods do
+			for _, brazier in braziers do
+				assert.truthy(dist(food.x, food.z, brazier.x, brazier.z) >= 22)
+			end
+		end
+
+		local coverAll = {}
+		for i = 0, 11 do
+			local angle = i * (math.pi * 2 / 12)
+			table.insert(coverAll, {
+				x = math.cos(angle) * 24,
+				z = math.sin(angle) * 24,
+				radius = 20,
+			})
+		end
+		assert.equal(BossGymComedyRules.resolveCheatDayPlacement(cheatDayCtx({ forbiddenCircles = coverAll })), nil)
+	end)
+
+	t.test("G07 simultaneous pickup prefers players, closer players, then lowest userId", function()
+		local state = enterFoodRace(startCheatDay())
+		assert.equal(state.subPhase, "FoodRace")
+		local burger = foodBySlot(state, 1)
+		local pizza = foodBySlot(state, 2)
+
+		local sameFrame: { BossGymComedyRules.G07StepEvent }
+		state, sameFrame = BossGymComedyRules.stepCheatDay(state, 0.05, burger.x, burger.z, {
+			{ userId = 22, x = burger.x, z = burger.z, alive = true },
+		})
+		assert.equal(countG07Events(sameFrame, "CheatDayPlayerClaimed"), 1)
+		assert.equal(countG07Events(sameFrame, "CheatDayBossClaimed"), 0)
+		assert.equal(foodBySlot(state, 1).claimedBy, "Player")
+		assert.equal(foodBySlot(state, 1).claimedByUserId, 22)
+		assert.equal(state.playerClaimedCount, 1)
+		assert.equal(state.bossClaimedCount, 0)
+
+		state = enterFoodRace(startCheatDay())
+		burger = foodBySlot(state, 1)
+		local closer: { BossGymComedyRules.G07StepEvent }
+		state, closer = BossGymComedyRules.stepCheatDay(state, 0.05, 0, 0, {
+			{ userId = 9, x = burger.x + 3, z = burger.z, alive = true },
+			{ userId = 4, x = burger.x + 1, z = burger.z, alive = true },
+		})
+		assert.equal(countG07Events(closer, "CheatDayPlayerClaimed"), 1)
+		assert.equal(foodBySlot(state, 1).claimedByUserId, 4)
+
+		state = enterFoodRace(startCheatDay())
+		burger = foodBySlot(state, 1)
+		local tied: { BossGymComedyRules.G07StepEvent }
+		state, tied = BossGymComedyRules.stepCheatDay(state, 0.05, 0, 0, {
+			{ userId = 30, x = burger.x, z = burger.z, alive = true },
+			{ userId = 11, x = burger.x, z = burger.z, alive = true },
+		})
+		assert.equal(countG07Events(tied, "CheatDayPlayerClaimed"), 1)
+		assert.equal(foodBySlot(state, 1).claimedByUserId, 11)
+
+		state = enterFoodRace(startCheatDay())
+		burger = foodBySlot(state, 1)
+		pizza = foodBySlot(state, 2)
+		local deadIgnored: { BossGymComedyRules.G07StepEvent }
+		state, deadIgnored = BossGymComedyRules.stepCheatDay(state, 0.05, 0, 0, {
+			{ userId = 2, x = burger.x, z = burger.z, alive = false },
+			{ userId = 8, x = pizza.x, z = pizza.z },
+		})
+		assert.equal(foodBySlot(state, 1).claimedBy, "None")
+		assert.equal(foodBySlot(state, 2).claimedBy, "Player")
+		assert.equal(foodBySlot(state, 2).claimedByUserId, 8)
+		assert.equal(countG07Events(deadIgnored, "CheatDayPlayerClaimed"), 1)
+	end)
+
+	t.test("G07 boss stolen pause retargets after a player steals the targeted dish", function()
+		local state = enterFoodRace(startCheatDay())
+		local target = state.targetSlotIndex
+		assert.truthy(target ~= nil)
+		local dish = foodBySlot(state, target :: number)
+		local events: { BossGymComedyRules.G07StepEvent }
+		state, events = BossGymComedyRules.stepCheatDay(state, 0.05, 0, 0, {
+			{ userId = 5, x = dish.x, z = dish.z, alive = true },
+		})
+		assert.equal(countG07Events(events, "CheatDayPlayerClaimed"), 1)
+		assert.equal(countG07Events(events, "CheatDayBossRetargeted"), 1)
+		assert.truthy(state.targetSlotIndex ~= nil and state.targetSlotIndex ~= target)
+		assert.near(state.bossStolenPauseRemaining, 1.10)
+
+		local pausedBoss = foodBySlot(state, state.targetSlotIndex :: number)
+		state, events = BossGymComedyRules.stepCheatDay(state, 0.50, pausedBoss.x, pausedBoss.z, {})
+		assert.equal(countG07Events(events, "CheatDayBossClaimed"), 0)
+		assert.equal(state.subPhase, "FoodRace")
+		assert.truthy(state.bossStolenPauseRemaining > 0)
+
+		state, events = BossGymComedyRules.stepCheatDay(state, 0.70, pausedBoss.x, pausedBoss.z, {})
+		assert.equal(countG07Events(events, "CheatDayBossClaimed"), 1)
+		assert.equal(state.subPhase, "BossEat")
+		assert.equal(state.bossClaimedCount, 1)
+	end)
+
+	t.test("G07 players can claim remaining dishes by contact during FoodDrop, BossEat, and BellySlam", function()
+		-- During FoodDrop
+		local state = startCheatDay()
+		local f1 = foodBySlot(state, 1)
+		local evDrop: { BossGymComedyRules.G07StepEvent }
+		state, evDrop = BossGymComedyRules.stepCheatDay(state, 0.1, 0, 0, {
+			{ userId = 11, x = f1.x, z = f1.z, alive = true },
+		})
+		assert.equal(countG07Events(evDrop, "CheatDayPlayerClaimed"), 1)
+		assert.equal(state.playerClaimedCount, 1)
+
+		-- Enter FoodRace, boss eats dish 2 -> BossEat, player claims dish 3 during BossEat!
+		state = enterFoodRace(state)
+		local f2 = foodBySlot(state, 2)
+		local f3 = foodBySlot(state, 3)
+		state, _ = BossGymComedyRules.stepCheatDay(state, 0.1, f2.x, f2.z, {})
+		assert.equal(state.subPhase, "BossEat")
+		local evEat: { BossGymComedyRules.G07StepEvent }
+		state, evEat = BossGymComedyRules.stepCheatDay(state, 0.1, f2.x, f2.z, {
+			{ userId = 12, x = f3.x, z = f3.z, alive = true },
+		})
+		assert.equal(countG07Events(evEat, "CheatDayPlayerClaimed"), 1)
+		assert.equal(state.playerClaimedCount, 2)
+		assert.equal(state.bossClaimedCount, 1)
+	end)
+
+	t.test("G07 boss eat walks BellySlam single impact, race resume, Exhausted, and Resolved_Fed", function()
+		local state = enterFoodRace(startCheatDay())
+		local dish = foodBySlot(state, state.targetSlotIndex :: number)
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 0.05, dish.x, dish.z, {}))
+		assert.equal(state.subPhase, "BossEat")
+		assert.equal(state.bossClaimedCount, 1)
+
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 0.857, dish.x, dish.z, {}))
+		assert.equal(state.subPhase, "BellySlam")
+		assert.falsy(state.bellySlamImpactFired)
+
+		local impactAt = 1.25 * (1.25 / 2.75)
+		state = select(1, BossGymComedyRules.stepCheatDay(state, impactAt - 0.001, dish.x, dish.z, {}))
+		assert.falsy(state.bellySlamImpactFired)
+		local events: { BossGymComedyRules.G07StepEvent }
+		state, events = BossGymComedyRules.stepCheatDay(state, 0.002, dish.x, dish.z, {})
+		assert.equal(countG07Events(events, "CheatDayBellySlamImpact"), 1)
+		assert.truthy(state.bellySlamImpactFired)
+		assert.equal(state.bellySlamCount, 1)
+		state, events = BossGymComedyRules.stepCheatDay(state, 0.05, dish.x, dish.z, {})
+		assert.equal(countG07Events(events, "CheatDayBellySlamImpact"), 0)
+		assert.equal(state.bellySlamCount, 1)
+
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 1.25, dish.x, dish.z, {}))
+		assert.equal(state.subPhase, "FoodRace")
+		assert.truthy(state.targetSlotIndex ~= nil)
+
+		local remainingA = foodBySlot(state, state.targetSlotIndex :: number)
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 0.05, remainingA.x, remainingA.z, {}))
+		assert.equal(state.subPhase, "BossEat")
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 0.857, remainingA.x, remainingA.z, {}))
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 1.25, remainingA.x, remainingA.z, {}))
+		assert.equal(state.subPhase, "FoodRace")
+
+		local last = foodBySlot(state, state.targetSlotIndex :: number)
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 0.05, last.x, last.z, {}))
+		assert.equal(state.subPhase, "BossEat")
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 0.857, last.x, last.z, {}))
+		state, events = BossGymComedyRules.stepCheatDay(state, 1.25, last.x, last.z, {})
+		assert.equal(state.subPhase, "Exhausted")
+		assert.equal(countG07Events(events, "CheatDayExhausted"), 1)
+		state, events = BossGymComedyRules.stepCheatDay(state, 1.80, last.x, last.z, {})
+		assert.equal(state.subPhase, "Resolved_Fed")
+		assert.truthy(state.resolved)
+		assert.falsy(state.grantTantrumDownReward)
+		assert.equal(state.downDurationSec, 0)
+		assert.equal(countG07Events(events, "CheatDayCompleted"), 1)
+		assert.truthy(BossGymComedyRules.isTerminal(state))
+	end)
+
+	t.test("G07 3/3 all-stolen tantrum grants 5.0s Resolved_TantrumDown", function()
+		local state = enterFoodRace(startCheatDay())
+		for slotIndex = 1, 3 do
+			local dish = foodBySlot(state, slotIndex)
+			state = select(
+				1,
+				BossGymComedyRules.stepCheatDay(state, 0.05, 0, 0, {
+					{ userId = 10 + slotIndex, x = dish.x, z = dish.z, alive = true },
+				})
+			)
+		end
+		assert.equal(state.subPhase, "Tantrum")
+		assert.equal(state.playerClaimedCount, 3)
+		assert.equal(state.bossClaimedCount, 0)
+		local events: { BossGymComedyRules.G07StepEvent }
+		state, events = BossGymComedyRules.stepCheatDay(state, 1.60, 0, 0, {})
+		assert.equal(state.subPhase, "Resolved_TantrumDown")
+		assert.truthy(state.resolved)
+		assert.truthy(state.grantTantrumDownReward)
+		assert.equal(state.downDurationSec, 5.0)
+		assert.equal(countG07Events(events, "CheatDayTantrumKnockdown"), 1)
+		assert.truthy(BossGymComedyRules.isTerminal(state))
+	end)
+
+	t.test("G07 race timeout exhausts remaining dishes into Resolved_Fed", function()
+		local state = enterFoodRace(startCheatDay())
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 13.99, 0, 0, {}))
+		assert.equal(state.subPhase, "FoodRace")
+		local events: { BossGymComedyRules.G07StepEvent }
+		state, events = BossGymComedyRules.stepCheatDay(state, 0.02, 0, 0, {})
+		assert.equal(state.subPhase, "Exhausted")
+		assert.equal(countG07Events(events, "CheatDayExhausted"), 1)
+		state = select(1, BossGymComedyRules.stepCheatDay(state, 1.80, 0, 0, {}))
+		assert.equal(state.subPhase, "Resolved_Fed")
+		assert.falsy(state.grantTantrumDownReward)
+	end)
+
+	t.test("G07 player buff stacks to 2, refreshes duration, and expires", function()
+		local first = BossGymComedyRules.grantCheatDayBuff(nil, 10, nil)
+		assert.equal(first.stacks, 1)
+		assert.equal(first.atkBonus, 0.25)
+		assert.equal(first.atkMult, 1.25)
+		assert.equal(first.expiresAt, 20)
+		assert.equal(BossGymComedyRules.getCheatDayBuffAtkMult(first, 10), 1.25)
+
+		local second = BossGymComedyRules.grantCheatDayBuff(first, 12, nil)
+		assert.equal(second.stacks, 2)
+		assert.equal(second.atkBonus, 0.50)
+		assert.equal(second.atkMult, 1.50)
+		assert.equal(second.expiresAt, 22)
+
+		local capped = BossGymComedyRules.grantCheatDayBuff(second, 13, nil)
+		assert.equal(capped.stacks, 2)
+		assert.equal(capped.atkMult, 1.50)
+		assert.equal(capped.expiresAt, 23)
+
+		local stepped: BossGymComedyRules.CheatDayBuffState?
+		local expired: boolean
+		stepped, expired = BossGymComedyRules.stepCheatDayBuff(capped, 22.9)
+		assert.truthy(stepped ~= nil)
+		assert.falsy(expired)
+		stepped, expired = BossGymComedyRules.stepCheatDayBuff(capped, 23)
+		assert.equal(stepped, nil)
+		assert.truthy(expired)
+		assert.equal(BossGymComedyRules.getCheatDayBuffAtkMult(capped, 23), 1.0)
+		stepped, expired = BossGymComedyRules.stepCheatDayBuff(nil, 23)
+		assert.equal(stepped, nil)
+		assert.falsy(expired)
+
+		local refreshed = BossGymComedyRules.grantCheatDayBuff(capped, 23, nil)
+		assert.equal(refreshed.stacks, 1)
+		assert.equal(refreshed.expiresAt, 33)
+	end)
+
+	t.test("evaluateCheatDayBellySlamHit rejects NaN/Inf and uses radius", function()
+		assert.truthy(BossGymComedyRules.evaluateCheatDayBellySlamHit(0, 0, 24, 10, 0))
+		assert.truthy(BossGymComedyRules.evaluateCheatDayBellySlamHit(0, 0, 24, 24, 0))
+		assert.falsy(BossGymComedyRules.evaluateCheatDayBellySlamHit(0, 0, 24, 24.01, 0))
+		assert.falsy(BossGymComedyRules.evaluateCheatDayBellySlamHit(0, 0, 0, 0, 0))
+		assert.falsy(BossGymComedyRules.evaluateCheatDayBellySlamHit(0 / 0, 0, 24, 0, 0))
+		assert.falsy(BossGymComedyRules.evaluateCheatDayBellySlamHit(0, 0, math.huge, 0, 0))
+		assert.falsy(BossGymComedyRules.evaluateCheatDayBellySlamHit(0, 0, 24, 0 / 0, 0))
+	end)
+
+	t.test("Tail-break and abort cancel every G07 subPhase and never grant the tantrum reward", function()
+		local phases: { BossGymComedyRules.CheatDayState } = {}
+		local drop = startCheatDay()
+		table.insert(phases, drop)
+		local racing = enterFoodRace(drop)
+		table.insert(phases, racing)
+		local dish = foodBySlot(racing, racing.targetSlotIndex :: number)
+		local eating = select(1, BossGymComedyRules.stepCheatDay(racing, 0.05, dish.x, dish.z, {}))
+		assert.equal(eating.subPhase, "BossEat")
+		table.insert(phases, eating)
+		local slamming = select(1, BossGymComedyRules.stepCheatDay(eating, 0.857, dish.x, dish.z, {}))
+		assert.equal(slamming.subPhase, "BellySlam")
+		table.insert(phases, slamming)
+
+		local tantrum = enterFoodRace(startCheatDay())
+		for slotIndex = 1, 3 do
+			local food = foodBySlot(tantrum, slotIndex)
+			tantrum = select(
+				1,
+				BossGymComedyRules.stepCheatDay(tantrum, 0.05, 0, 0, {
+					{ userId = slotIndex, x = food.x, z = food.z, alive = true },
+				})
+			)
+		end
+		assert.equal(tantrum.subPhase, "Tantrum")
+		table.insert(phases, tantrum)
+
+		local exhausted = enterFoodRace(startCheatDay())
+		exhausted = select(1, BossGymComedyRules.stepCheatDay(exhausted, 14.0, 0, 0, {}))
+		assert.equal(exhausted.subPhase, "Exhausted")
+		table.insert(phases, exhausted)
+
+		for _, phaseState in phases do
+			local cancelled: boolean
+			local nextState: BossGymComedyRules.CheatDayState
+			nextState, cancelled = BossGymComedyRules.onCheatDayBossTailBroken(phaseState)
+			assert.truthy(cancelled)
+			assert.equal(nextState.subPhase, "Cancelled_TailBroken")
+			assert.falsy(nextState.grantTantrumDownReward)
+			assert.equal(nextState.downDurationSec, 0)
+			assert.truthy(BossGymComedyRules.isTerminal(nextState))
+		end
+
+		local aborted = BossGymComedyRules.cancelCheatDay(enterFoodRace(startCheatDay()))
+		assert.equal(aborted.subPhase, "Cancelled_Aborted")
+		assert.falsy(aborted.grantTantrumDownReward)
+		assert.truthy(BossGymComedyRules.isTerminal(aborted))
+	end)
+
+	t.test("G07 sanitizes NaN/Inf/negative dt and loads BossG07 consts", function()
+		local state = startCheatDay()
+		local events: { BossGymComedyRules.G07StepEvent }
+		state, events = BossGymComedyRules.stepCheatDay(state, 0 / 0, 0, 0, {})
+		assert.equal(state.subPhase, "FoodDrop")
+		assert.equal(#events, 0)
+		state, events = BossGymComedyRules.stepCheatDay(state, -1, 0, 0, {})
+		assert.equal(state.subPhaseElapsed, 0)
+		state, events = BossGymComedyRules.stepCheatDay(state, math.huge, 0, 0, {})
+		assert.equal(state.subPhase, "FoodDrop")
+
+		local defaults = BossGymComedyRules.resolveConfig({ g07PickupRadius = 0 / 0, g07TantrumDownSec = 4.5 })
+		assert.equal(defaults.g07PickupRadius, 7.0)
+		assert.equal(defaults.g07TantrumDownSec, 4.5)
+		assert.equal(BossGymComedyRules.resolveConfig({ g07RaceTimeoutSec = math.huge }).g07RaceTimeoutSec, 14.0)
+
+		local loaded = DungeonTableLoader.build(loadTables())
+		local comedy = loaded.bossComedyConfig
+		assert.truthy(comedy ~= nil)
+		assert.equal((comedy :: any).g07RaceTimeoutSec, 14)
+		assert.equal((comedy :: any).g07PickupRadius, 7)
+		assert.equal((comedy :: any).g07BellySlamRadius, 24)
+		assert.equal((comedy :: any).g07BellySlamDamageMult, 1.15)
+		assert.equal((comedy :: any).g07PlayerHealRatio, 0.25)
+		assert.equal((comedy :: any).g07PlayerAtkBonusPerStack, 0.25)
+		assert.equal((comedy :: any).g07PlayerBuffDurationSec, 10)
+		assert.equal((comedy :: any).g07TantrumDownSec, 5)
 	end)
 
 	t.test("rules module stays pure Luau with strict mode and zero engine globals", function()
