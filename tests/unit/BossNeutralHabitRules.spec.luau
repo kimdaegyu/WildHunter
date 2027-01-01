@@ -112,4 +112,107 @@ return function(t: any)
 		assert.equal(profile.followUpAfterCode.N01, "N08")
 		assert.equal(profile.followUpBoost, 1.55)
 	end)
+
+	t.test("recordObservedBehavior clamps per-tag scores to [0, 3.0] and ignores invalid tags", function()
+		local memory = BossNeutralHabitRules.recordObservedBehavior(nil, "FarKite", 0, 1)
+		assert.near(memory.scores.FarKite, 1, 1e-9)
+		assert.equal(memory.lastUpdatedAt, 0)
+
+		memory = BossNeutralHabitRules.recordObservedBehavior(memory, "FarKite", 0, 5)
+		assert.near(memory.scores.FarKite, 3.0, 1e-9)
+
+		memory = BossNeutralHabitRules.recordObservedBehavior(memory, "FarKite", 0, 1)
+		assert.near(memory.scores.FarKite, 3.0, 1e-9)
+
+		local reduced = BossNeutralHabitRules.recordObservedBehavior(memory, "FarKite", 0, -10)
+		assert.near(reduced.scores.FarKite, 0, 1e-9)
+
+		local ignored = BossNeutralHabitRules.recordObservedBehavior(memory, "NotATag" :: any, 1, 1)
+		assert.near(ignored.scores.FarKite, 3.0, 1e-9)
+		assert.equal(ignored.lastUpdatedAt, 0)
+	end)
+
+	t.test("decayBehaviorMemory linearly fades scores over elapsed time and floors at 0", function()
+		assert.equal(BossNeutralHabitRules.decayBehaviorMemory(nil, 4), nil)
+
+		local memory = BossNeutralHabitRules.recordObservedBehavior(nil, "CloseSpam", 10, 2)
+		local sameTick = BossNeutralHabitRules.decayBehaviorMemory(memory, 10)
+		assert.truthy(sameTick ~= nil)
+		assert.near((sameTick :: any).scores.CloseSpam, 2, 1e-9)
+
+		local faded = BossNeutralHabitRules.decayBehaviorMemory(memory, 14)
+		assert.truthy(faded ~= nil)
+		assert.near((faded :: any).scores.CloseSpam, 1, 1e-9)
+		assert.equal((faded :: any).lastUpdatedAt, 14)
+
+		local gone = BossNeutralHabitRules.decayBehaviorMemory(memory, 40)
+		assert.truthy(gone ~= nil)
+		assert.near((gone :: any).scores.CloseSpam, 0, 1e-9)
+
+		local recordedAfterGap = BossNeutralHabitRules.recordObservedBehavior(memory, "CloseSpam", 14, 1)
+		assert.near(recordedAfterGap.scores.CloseSpam, 2, 1e-9)
+	end)
+
+	t.test("habit memories stay isolated per target and never leak scores across copies", function()
+		local playerA = BossNeutralHabitRules.recordObservedBehavior(nil, "FarKite", 0, 3)
+		local playerB = BossNeutralHabitRules.recordObservedBehavior(nil, "CloseSpam", 0, 3)
+		playerA = BossNeutralHabitRules.recordObservedBehavior(playerA, "FarKite", 0, 0)
+
+		assert.near(playerA.scores.FarKite, 3, 1e-9)
+		assert.near(playerA.scores.CloseSpam, 0, 1e-9)
+		assert.near(playerB.scores.CloseSpam, 3, 1e-9)
+		assert.near(playerB.scores.FarKite, 0, 1e-9)
+
+		local aN06 = BossNeutralHabitRules.computeAdaptiveWeightMultiplier(107, "N06", playerA, false)
+		local aN08 = BossNeutralHabitRules.computeAdaptiveWeightMultiplier(107, "N08", playerA, false)
+		local bN06 = BossNeutralHabitRules.computeAdaptiveWeightMultiplier(107, "N06", playerB, false)
+		local bN08 = BossNeutralHabitRules.computeAdaptiveWeightMultiplier(107, "N08", playerB, false)
+		assert.truthy(aN06 > aN08)
+		assert.truthy(bN08 > bN06)
+		assert.near(aN08, 1.0, 1e-9)
+		assert.near(bN06, 1.0, 1e-9)
+	end)
+
+	t.test("adaptive multipliers map habits to next-exchange patterns and cap at 2.2", function()
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(107, "N06", nil, false), 1.0, 1e-9)
+
+		local far = BossNeutralHabitRules.recordObservedBehavior(nil, "FarKite", 0, 3)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(107, "N06", far, false), 2.2, 1e-9)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(107, "N04", far, false), 1.0, 1e-9)
+
+		local rear = BossNeutralHabitRules.recordObservedBehavior(nil, "RearLinger", 0, 3)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(105, "N05", rear, false), 2.2, 1e-9)
+
+		local close = BossNeutralHabitRules.recordObservedBehavior(nil, "CloseSpam", 0, 3)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(102, "N08", close, false), 2.2, 1e-9)
+
+		local strafe = BossNeutralHabitRules.recordObservedBehavior(nil, "SameSideStrafe", 0, 3)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(103, "N04", strafe, false), 2.2, 1e-9)
+
+		local ranged = BossNeutralHabitRules.recordObservedBehavior(nil, "RangedChargeHold", 0, 3)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(111, "N10", ranged, false), 2.2, 1e-9)
+
+		local sideDodge = BossNeutralHabitRules.recordObservedBehavior(nil, "ChargeSideDodge", 0, 3)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(115, "N08", sideDodge, false), 2.2, 1e-9)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(107, "N18", sideDodge, false), 2.2, 1e-9)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(115, "N20", sideDodge, false), 2.2, 1e-9)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(115, "N06", sideDodge, false), 1.0, 1e-9)
+
+		local stacked = BossNeutralHabitRules.recordObservedBehavior(close, "ChargeSideDodge", 0, 3)
+		local stackedN08 = BossNeutralHabitRules.computeAdaptiveWeightMultiplier(102, "N08", stacked, false)
+		assert.near(stackedN08, 2.2, 1e-9)
+		assert.truthy(stackedN08 <= 2.2)
+		assert.truthy(stackedN08 >= 1.0)
+	end)
+
+	t.test("tail-broken RearLinger weakens the N05 adaptive boost without dropping below 1.0", function()
+		local rear = BossNeutralHabitRules.recordObservedBehavior(nil, "RearLinger", 0, 3)
+		local intact = BossNeutralHabitRules.computeAdaptiveWeightMultiplier(112, "N05", rear, false)
+		local broken = BossNeutralHabitRules.computeAdaptiveWeightMultiplier(112, "N05", rear, true)
+		assert.near(intact, 2.2, 1e-9)
+		assert.truthy(broken < intact)
+		assert.truthy(broken >= 1.0)
+		assert.truthy(broken <= 2.2)
+		assert.near(BossNeutralHabitRules.computeAdaptiveWeightMultiplier(112, "N04", rear, true), 1.0, 1e-9)
+	end)
 end

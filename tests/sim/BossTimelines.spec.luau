@@ -3,7 +3,12 @@
 
 local fs = require("@lune/fs")
 local BossCombatFSM = require("../../src/ReplicatedStorage/Shared/Rules/BossCombatFSM")
+local BossMultiStageRules = require("../../src/ReplicatedStorage/Shared/Rules/BossMultiStageRules")
+local BossNeutralComboRules = require("../../src/ReplicatedStorage/Shared/Rules/BossNeutralComboRules")
+local BossNeutralHabitRules = require("../../src/ReplicatedStorage/Shared/Rules/BossNeutralHabitRules")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
+local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+local DungeonRuntimeDomain = require("../../src/ServerScriptService/Server/Domain/DungeonRuntimeDomain")
 local LobbyLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/LobbyLayoutRules")
 local TargetSelectionRules = require("../../src/ReplicatedStorage/Shared/Rules/TargetSelectionRules")
 
@@ -359,4 +364,839 @@ return function(t: any)
 		assert.equal(result.reflectedDamage, 0)
 		assert.equal(BossCombatFSM.resolveDamageState(boss), "Vulnerable")
 	end)
+
+	t.test("MonsterDataSheet multiplier columns default to 1 and loader falls back on invalid values", function()
+		local monsterRows = readRows("MonsterDataSheet.txt")
+		assert.truthy(#monsterRows > 0)
+		local roster: { [string]: { [string]: string } } = {
+			["101"] = {
+				PatternCastSpeedMult = "1.05",
+				ChargeWidthMult = "1",
+				ChargeSpeedMult = "1",
+				AttackIntervalMult = "0.95",
+				RecoveryMult = "1",
+			},
+			["102"] = {
+				PatternCastSpeedMult = "1.05",
+				ChargeWidthMult = "0.9",
+				ChargeSpeedMult = "1.15",
+				AttackIntervalMult = "0.85",
+				RecoveryMult = "0.95",
+			},
+			["103"] = {
+				PatternCastSpeedMult = "1.05",
+				ChargeWidthMult = "1",
+				ChargeSpeedMult = "1",
+				AttackIntervalMult = "0.9",
+				RecoveryMult = "0.95",
+			},
+			["104"] = {
+				PatternCastSpeedMult = "1",
+				ChargeWidthMult = "1.15",
+				ChargeSpeedMult = "1.05",
+				AttackIntervalMult = "1",
+				RecoveryMult = "1.05",
+			},
+			["105"] = {
+				PatternCastSpeedMult = "0.95",
+				ChargeWidthMult = "1.2",
+				ChargeSpeedMult = "0.95",
+				AttackIntervalMult = "1.05",
+				RecoveryMult = "1.1",
+			},
+			["106"] = {
+				PatternCastSpeedMult = "0.9",
+				ChargeWidthMult = "1",
+				ChargeSpeedMult = "1",
+				AttackIntervalMult = "1.15",
+				RecoveryMult = "1.2",
+			},
+			["107"] = {
+				PatternCastSpeedMult = "1",
+				ChargeWidthMult = "1.3",
+				ChargeSpeedMult = "1",
+				AttackIntervalMult = "1",
+				RecoveryMult = "1.05",
+			},
+			["108"] = {
+				PatternCastSpeedMult = "1.1",
+				ChargeWidthMult = "1",
+				ChargeSpeedMult = "1",
+				AttackIntervalMult = "0.75",
+				RecoveryMult = "1",
+			},
+			["109"] = {
+				PatternCastSpeedMult = "1.05",
+				ChargeWidthMult = "1.1",
+				ChargeSpeedMult = "1.08",
+				AttackIntervalMult = "0.9",
+				RecoveryMult = "1",
+			},
+			["110"] = {
+				PatternCastSpeedMult = "0.95",
+				ChargeWidthMult = "1.6",
+				ChargeSpeedMult = "0.9",
+				AttackIntervalMult = "1.1",
+				RecoveryMult = "1.1",
+			},
+			["111"] = {
+				PatternCastSpeedMult = "0.95",
+				ChargeWidthMult = "1",
+				ChargeSpeedMult = "1",
+				AttackIntervalMult = "1.1",
+				RecoveryMult = "1.15",
+			},
+			["112"] = {
+				PatternCastSpeedMult = "1",
+				ChargeWidthMult = "1",
+				ChargeSpeedMult = "1",
+				AttackIntervalMult = "1.05",
+				RecoveryMult = "1.1",
+			},
+			["113"] = {
+				PatternCastSpeedMult = "0.95",
+				ChargeWidthMult = "1",
+				ChargeSpeedMult = "1",
+				AttackIntervalMult = "1.1",
+				RecoveryMult = "1.15",
+			},
+			["114"] = {
+				PatternCastSpeedMult = "0.9",
+				ChargeWidthMult = "1.8",
+				ChargeSpeedMult = "0.8",
+				AttackIntervalMult = "1.2",
+				RecoveryMult = "1.4",
+			},
+			["115"] = {
+				PatternCastSpeedMult = "1.15",
+				ChargeWidthMult = "1.2",
+				ChargeSpeedMult = "1.2",
+				AttackIntervalMult = "0.8",
+				RecoveryMult = "0.95",
+			},
+		}
+		for _, row in monsterRows do
+			local want = roster[row.Id]
+			if want ~= nil then
+				assert.equal(row.PatternCastSpeedMult, want.PatternCastSpeedMult)
+				assert.equal(row.ChargeWidthMult, want.ChargeWidthMult)
+				assert.equal(row.ChargeSpeedMult, want.ChargeSpeedMult)
+				assert.equal(row.AttackIntervalMult, want.AttackIntervalMult)
+				assert.equal(row.RecoveryMult, want.RecoveryMult)
+			else
+				assert.equal(row.PatternCastSpeedMult, "1")
+				assert.equal(row.ChargeWidthMult, "1")
+				assert.equal(row.ChargeSpeedMult, "1")
+				assert.equal(row.AttackIntervalMult, "1")
+				assert.equal(row.RecoveryMult, "1")
+			end
+		end
+
+		local tables = {
+			consts = readRows("ConstDataSheet.txt"),
+			dungeons = readRows("DungeonDataSheet.txt"),
+			monsters = monsterRows,
+			bossParts = readRows("BossPartDataSheet.txt"),
+			bossPatterns = readRows("BossPatternDataSheet.txt"),
+			mobWeapons = readRows("MobWeaponDataSheet.txt"),
+		}
+		local loaded = DungeonTableLoader.build(tables)
+		local loadedRoster: { [number]: { number } } = {
+			[101] = { 1.05, 1.00, 1.00, 0.95, 1.00 },
+			[102] = { 1.05, 0.90, 1.15, 0.85, 0.95 },
+			[103] = { 1.05, 1.00, 1.00, 0.90, 0.95 },
+			[104] = { 1.00, 1.15, 1.05, 1.00, 1.05 },
+			[105] = { 0.95, 1.20, 0.95, 1.05, 1.10 },
+			[106] = { 0.90, 1.00, 1.00, 1.15, 1.20 },
+			[107] = { 1.00, 1.30, 1.00, 1.00, 1.05 },
+			[108] = { 1.10, 1.00, 1.00, 0.75, 1.00 },
+			[109] = { 1.05, 1.10, 1.08, 0.90, 1.00 },
+			[110] = { 0.95, 1.60, 0.90, 1.10, 1.10 },
+			[111] = { 0.95, 1.00, 1.00, 1.10, 1.15 },
+			[112] = { 1.00, 1.00, 1.00, 1.05, 1.10 },
+			[113] = { 0.95, 1.00, 1.00, 1.10, 1.15 },
+			[114] = { 0.90, 1.80, 0.80, 1.20, 1.40 },
+			[115] = { 1.15, 1.20, 1.20, 0.80, 0.95 },
+		}
+		for id, monster in loaded.monstersById do
+			local want = loadedRoster[id]
+			if want ~= nil then
+				assert.near(monster.patternCastSpeedMult, want[1], 1e-9, "patternCast " .. tostring(id))
+				assert.near(monster.chargeWidthMult, want[2], 1e-9, "chargeWidth " .. tostring(id))
+				assert.near(monster.chargeSpeedMult, want[3], 1e-9, "chargeSpeed " .. tostring(id))
+				assert.near(monster.attackIntervalMult, want[4], 1e-9, "interval " .. tostring(id))
+				assert.near(monster.recoveryMult, want[5], 1e-9, "recovery " .. tostring(id))
+			else
+				assert.equal(monster.patternCastSpeedMult, 1, "patternCast " .. tostring(id))
+				assert.equal(monster.chargeWidthMult, 1, "chargeWidth " .. tostring(id))
+				assert.equal(monster.chargeSpeedMult, 1, "chargeSpeed " .. tostring(id))
+				assert.equal(monster.attackIntervalMult, 1, "interval " .. tostring(id))
+				assert.equal(monster.recoveryMult, 1, "recovery " .. tostring(id))
+			end
+		end
+		assert.equal(loaded.monstersById[100].attackSpeedMult, 0.9)
+		assert.equal(loaded.monstersById[108].attackSpeedMult, 1.20)
+		assert.equal(loaded.monstersById[114].attackSpeedMult, 0.85)
+		assert.equal(loaded.monstersById[115].attackSpeedMult, 1.25)
+
+		local mutated = table.clone(monsterRows[1])
+		mutated.PatternCastSpeedMult = "NaN"
+		mutated.ChargeWidthMult = "0"
+		mutated.ChargeSpeedMult = "-2"
+		mutated.AttackIntervalMult = "Inf"
+		mutated.RecoveryMult = ""
+		local fallback = DungeonTableLoader.build({
+			consts = tables.consts,
+			dungeons = tables.dungeons,
+			monsters = { mutated },
+			bossParts = tables.bossParts,
+			bossPatterns = tables.bossPatterns,
+			mobWeapons = tables.mobWeapons,
+		})
+		local parsed = fallback.monstersById[tonumber(mutated.Id) :: number]
+		assert.equal(parsed.patternCastSpeedMult, 1)
+		assert.equal(parsed.chargeWidthMult, 1)
+		assert.equal(parsed.chargeSpeedMult, 1)
+		assert.equal(parsed.attackIntervalMult, 1)
+		assert.equal(parsed.recoveryMult, 1)
+
+		local moss = loaded.monstersById[1]
+		local profile = DungeonTableLoader.resolveMobCombatProfile(moss, loaded.mobWeaponsById)
+		local faster = table.clone(moss)
+		faster.attackSpeedMult = 2
+		faster.patternCastSpeedMult = 4
+		faster.chargeWidthMult = 3
+		local fasterProfile = DungeonTableLoader.resolveMobCombatProfile(faster, loaded.mobWeaponsById)
+		assert.near(fasterProfile.attackCooldownSec, profile.attackCooldownSec / 2, 1e-9)
+		assert.near(fasterProfile.attackDurationSec, profile.attackDurationSec / 2, 1e-9)
+	end)
+
+	t.test("multiplier identity keeps boss, tutorial, and structured timelines identical to baseline", function()
+		local patternRows = readRows("BossPatternDataSheet.txt")
+		local codesByMonster: { [number]: { string } } = {}
+		for _, row in patternRows do
+			local monsterId = numberField(row, "MonsterId")
+			local list = codesByMonster[monsterId]
+			if list == nil then
+				list = {}
+				codesByMonster[monsterId] = list
+			end
+			table.insert(list, row.PatternCode)
+		end
+
+		local function ctx(overrides: { [string]: any }?): any
+			local value = {
+				resetSeq = 1,
+				castId = 1,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = 10,
+				baseDamage = 100,
+				arenaShape = "Circle",
+				arenaRadius = 75,
+				arenaCenterX = 0,
+				arenaCenterZ = 0,
+			}
+			if overrides ~= nil then
+				for key, child in overrides do
+					value[key] = child
+				end
+			end
+			return value
+		end
+
+		local function fingerprint(plan: any): string
+			local parts = {
+				plan.resolvedVariant,
+				tostring(plan.recoveryEndServerTime),
+				tostring(plan.exhaustedDurationSec),
+			}
+			for _, blueprint in plan.stages do
+				local stage = blueprint.stage
+				table.insert(parts, tostring(stage.hitStartServerTime))
+				table.insert(parts, tostring(stage.hitEndServerTime))
+				table.insert(parts, tostring(stage.lockAtServerTime))
+				table.insert(parts, tostring(stage.geometry.width or stage.geometry.radius or 0))
+				table.insert(parts, tostring(stage.geometry.length or 0))
+			end
+			return table.concat(parts, "|")
+		end
+
+		local identity = {
+			neutralSpeedMult = 1,
+			patternCastSpeedMult = 1,
+			chargeWidthMult = 1,
+			chargeSpeedMult = 1,
+			recoveryMult = 1,
+		}
+		local invalid = {
+			neutralSpeedMult = 0 / 0,
+			patternCastSpeedMult = math.huge,
+			chargeWidthMult = 0,
+			chargeSpeedMult = -1,
+			recoveryMult = 0,
+		}
+
+		for monsterId = 100, 115 do
+			local codes = codesByMonster[monsterId] or {}
+			for _, code in codes do
+				if BossMultiStageRules.isStructuredPattern(code) then
+					local baseline = BossMultiStageRules.buildCastPlan(code, ctx({ monsterId = monsterId }))
+					assert.truthy(baseline ~= nil, code)
+					local same = BossMultiStageRules.buildCastPlan(
+						code,
+						ctx({
+							monsterId = monsterId,
+							neutralSpeedMult = identity.neutralSpeedMult,
+							patternCastSpeedMult = identity.patternCastSpeedMult,
+							chargeWidthMult = identity.chargeWidthMult,
+							chargeSpeedMult = identity.chargeSpeedMult,
+							recoveryMult = identity.recoveryMult,
+						})
+					)
+					local bad = BossMultiStageRules.buildCastPlan(
+						code,
+						ctx({
+							monsterId = monsterId,
+							neutralSpeedMult = invalid.neutralSpeedMult,
+							patternCastSpeedMult = invalid.patternCastSpeedMult,
+							chargeWidthMult = invalid.chargeWidthMult,
+							chargeSpeedMult = invalid.chargeSpeedMult,
+							recoveryMult = invalid.recoveryMult,
+						})
+					)
+					assert.equal(fingerprint(same), fingerprint(baseline), code .. " identity")
+					assert.equal(fingerprint(bad), fingerprint(baseline), code .. " invalid")
+				end
+			end
+		end
+	end)
+
+	t.test(
+		"single-timeline FSM sync prevents double speed multiplication and matches N06 dash lerp duration",
+		function()
+			local monster: DungeonTableLoader.MonsterConfig = {
+				id = 110,
+				nameKey = "Monster.Stage10Boss.Name",
+				isBoss = true,
+				baseHp = 340000,
+				baseDamage = 530,
+				goldReward = 1,
+				expReward = 1,
+				stunThreshold = 3752,
+				knockdownThreshold = 4807,
+				chaseSpeed = 22,
+				captureCageId = 514,
+				respawnSec = 10,
+				dropTable = {},
+				modelPath = "Stage10/Boss",
+				attackRange = 12,
+				aggroRange = 80,
+				enrageHpRatio = 0.4,
+				enrageSpeedMult = 1.25,
+				enrageDamageMult = 1.2,
+				attackSpeedMult = 1.20,
+				patternCastSpeedMult = 1.15,
+				chargeWidthMult = 1.60,
+				chargeSpeedMult = 1.50,
+				attackIntervalMult = 1,
+				recoveryMult = 1.25,
+			}
+			local mults = DungeonRuntimeDomain.resolveBossCastPlanMultipliers(monster)
+			assert.near(mults.neutralSpeedMult, 1.20, 1e-9)
+			assert.near(mults.patternCastSpeedMult, 1.15, 1e-9)
+			assert.near(mults.chargeWidthMult, 1.60, 1e-9)
+			assert.near(mults.chargeSpeedMult, 1.50, 1e-9)
+			assert.near(mults.recoveryMult, 1.25, 1e-9)
+
+			local startTime = 10.0
+			local plan = BossMultiStageRules.buildCastPlan("N06", {
+				resetSeq = 1,
+				castId = 7,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = startTime,
+				baseDamage = 530,
+				arenaShape = "Circle",
+				arenaRadius = 75,
+				arenaCenterX = 0,
+				arenaCenterZ = 0,
+				monsterId = 110,
+				isEnraged = true,
+				neutralSpeedMult = mults.neutralSpeedMult,
+				patternCastSpeedMult = mults.patternCastSpeedMult,
+				chargeWidthMult = mults.chargeWidthMult,
+				chargeSpeedMult = mults.chargeSpeedMult,
+				recoveryMult = mults.recoveryMult,
+			}) :: BossMultiStageRules.CastPlan
+			assert.truthy(plan ~= nil)
+			assert.equal(plan.syncFsmTiming, true)
+
+			local stage = plan.stages[1].stage
+			local expectedWindup = stage.hitStartServerTime - startTime
+			local expectedDashDur = stage.hitEndServerTime - stage.hitStartServerTime
+			local expectedTotalDur = plan.recoveryEndServerTime - startTime
+
+			local boss = BossCombatFSM.createInitial(340000, 3752, 4807, {}, {
+				enrageHpRatio = 0.4,
+				enrageSpeedMult = 1.25,
+			})
+			boss.isEnraged = true
+			local rawPattern: BossCombatFSM.BossPatternConfig = {
+				id = 1006,
+				patternCode = "N06",
+				weight = 30,
+				minRange = 10,
+				maxRange = 36,
+				telegraphSec = 0.90,
+				hitStartSec = 0.90,
+				hitEndSec = 1.45,
+				recoveryEndSec = 3.25,
+				damageMult = 1.35,
+				targetThreatWeight = 1.0,
+				targetDistWeight = 1.0,
+				animClipName = "Boss_102_P002_Charge",
+				moveDist = 32,
+				moveStartSec = 0.90,
+				moveEndSec = 1.45,
+				preserveTimingFloors = false,
+			}
+			boss = BossCombatFSM.startPattern(boss, rawPattern)
+
+			local sync = DungeonRuntimeDomain.syncActivePatternWithCastPlan(boss, plan, startTime, mults)
+			assert.equal(sync.synced, true)
+			assert.near(sync.dashDurationSec :: number, expectedDashDur, 1e-9)
+			assert.truthy(boss.activePattern ~= nil)
+			local live = boss.activePattern :: BossCombatFSM.BossPatternConfig
+			assert.equal(live.preserveTimingFloors, true, "synced CastPlan locks FSM clock to 1.0x")
+			assert.equal(live.moveDist, nil, "N06 incremental FSM move cleared in favor of dash lerp")
+			assert.near(live.telegraphSec, expectedWindup, 1e-6)
+			assert.near(live.hitStartSec, expectedWindup, 1e-6)
+			assert.near(live.hitEndSec, expectedWindup + expectedDashDur, 1e-6)
+			assert.near(live.recoveryEndSec, expectedTotalDur, 1e-6)
+
+			-- Step enraged boss at dt = 0.01s; verify HitStart, HitEnd, and Idle match CastPlan with ZERO double speed-up.
+			local hitStartAt: number? = nil
+			local hitEndAt: number? = nil
+			local idleAt: number? = nil
+			local elapsed = 0
+			local dt = 0.01
+			while elapsed < 10 and boss.phase ~= "Idle" do
+				elapsed += dt
+				local nextBoss, events = BossCombatFSM.step(boss, dt)
+				for _, ev in events do
+					if ev == "HitStart" and hitStartAt == nil then
+						hitStartAt = elapsed
+					elseif ev == "HitEnd" and hitEndAt == nil then
+						hitEndAt = elapsed
+					end
+				end
+				boss = nextBoss
+				if boss.phase == "Idle" then
+					idleAt = elapsed
+				end
+			end
+			assert.truthy(hitStartAt ~= nil and hitEndAt ~= nil and idleAt ~= nil)
+			assert.near(
+				hitStartAt :: number,
+				expectedWindup,
+				dt + 1e-6,
+				"HitStart matches CastPlan without enrage double-mult"
+			)
+			assert.near(
+				hitEndAt :: number,
+				expectedWindup + expectedDashDur,
+				dt + 1e-6,
+				"HitEnd matches N06 dash duration"
+			)
+			assert.near(
+				idleAt :: number,
+				expectedTotalDur,
+				dt + 1e-6,
+				"RecoveryEnd matches CastPlan recoveryEndServerTime"
+			)
+		end
+	)
+
+	t.test("pilot combo timelines N17/N18/N16/N20 sync with FSM without double speed multiplication", function()
+		local loaded = DungeonTableLoader.build({
+			consts = readRows("ConstDataSheet.txt"),
+			dungeons = readRows("DungeonDataSheet.txt"),
+			monsters = readRows("MonsterDataSheet.txt"),
+			bossParts = readRows("BossPartDataSheet.txt"),
+			bossPatterns = readRows("BossPatternDataSheet.txt"),
+		})
+		local pilotCombos = {
+			{ monsterId = 102, code = "N17", steps = { "N01", "N08" } },
+			{ monsterId = 107, code = "N18", steps = { "N06", "N06" } },
+			{ monsterId = 110, code = "N16", steps = { "N10", "N06" } },
+			{ monsterId = 115, code = "N20", steps = { "N01", "N08", "N06" } },
+		}
+		for _, entry in pilotCombos do
+			local monster = loaded.monstersById[entry.monsterId]
+			local mults = DungeonRuntimeDomain.resolveBossCastPlanMultipliers(monster)
+			local startTime = 10.0
+			local plan = BossMultiStageRules.buildCastPlan(entry.code, {
+				resetSeq = 1,
+				castId = 11,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = startTime,
+				baseDamage = monster.baseDamage,
+				arenaShape = "Circle",
+				arenaRadius = 75,
+				arenaCenterX = 0,
+				arenaCenterZ = 0,
+				monsterId = entry.monsterId,
+				isEnraged = true,
+				neutralSpeedMult = mults.neutralSpeedMult,
+				patternCastSpeedMult = mults.patternCastSpeedMult,
+				chargeWidthMult = mults.chargeWidthMult,
+				chargeSpeedMult = mults.chargeSpeedMult,
+				recoveryMult = mults.recoveryMult,
+				comboSteps = entry.steps,
+				comboRecoverySec = monster.comboRecoverySec,
+			}) :: BossMultiStageRules.CastPlan
+			assert.truthy(plan ~= nil, entry.code)
+			assert.equal(plan.syncFsmTiming, true, entry.code)
+			-- Verify monotonic timestamps across all combo stages.
+			for idx, bp in plan.stages do
+				local st = bp.stage
+				assert.truthy(st.startServerTime <= st.lockAtServerTime, entry.code)
+				assert.truthy(st.lockAtServerTime <= st.hitStartServerTime, entry.code)
+				assert.truthy(st.hitStartServerTime <= st.hitEndServerTime, entry.code)
+				if idx > 1 then
+					assert.truthy(
+						st.hitStartServerTime >= plan.stages[idx - 1].stage.hitStartServerTime,
+						entry.code .. " monotonic hitStart"
+					)
+				end
+			end
+			local lastStage = plan.stages[#plan.stages].stage
+			assert.truthy(plan.recoveryEndServerTime > lastStage.hitEndServerTime, entry.code)
+
+			local boss = BossCombatFSM.createInitial(
+				monster.baseHp,
+				monster.stunThreshold,
+				monster.knockdownThreshold,
+				{},
+				{
+					enrageHpRatio = monster.enrageHpRatio,
+					enrageSpeedMult = monster.enrageSpeedMult,
+				}
+			)
+			boss.isEnraged = true
+			local rawCombo: BossCombatFSM.BossPatternConfig = {
+				id = 9000 + entry.monsterId,
+				patternCode = entry.code,
+				weight = 30,
+				minRange = 0,
+				maxRange = 36,
+				telegraphSec = 0.5,
+				hitStartSec = 0.5,
+				hitEndSec = 1.0,
+				recoveryEndSec = 2.5,
+				damageMult = 1.0,
+				targetThreatWeight = 1.0,
+				targetDistWeight = 1.0,
+				animClipName = "Boss_Common_Combo",
+				patternCategory = "Combo",
+				moveDist = 10,
+				preserveTimingFloors = false,
+			}
+			boss = BossCombatFSM.startPattern(boss, rawCombo)
+			local sync = DungeonRuntimeDomain.syncActivePatternWithCastPlan(boss, plan, startTime, mults)
+			assert.equal(sync.synced, true, entry.code)
+			assert.equal((boss.activePattern :: any).preserveTimingFloors, true, entry.code)
+			assert.equal((boss.activePattern :: any).moveDist, nil, entry.code)
+			assert.near(
+				(boss.activePattern :: any).recoveryEndSec,
+				plan.recoveryEndServerTime - startTime,
+				1e-6,
+				entry.code
+			)
+		end
+	end)
+
+	t.test("enrage preserves guaranteed recovery windows and whiff exposure extends recovery cleanly", function()
+		local loaded = DungeonTableLoader.build({
+			consts = readRows("ConstDataSheet.txt"),
+			dungeons = readRows("DungeonDataSheet.txt"),
+			monsters = readRows("MonsterDataSheet.txt"),
+			bossParts = readRows("BossPartDataSheet.txt"),
+			bossPatterns = readRows("BossPatternDataSheet.txt"),
+		})
+
+		local pilotIds = { 102, 107, 110, 115 }
+		for _, monsterId in pilotIds do
+			local monster = loaded.monstersById[monsterId]
+			local mults = DungeonRuntimeDomain.resolveBossCastPlanMultipliers(monster)
+			local normalPlan = BossMultiStageRules.buildCastPlan("N06", {
+				resetSeq = 1,
+				castId = 1,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = 10,
+				baseDamage = monster.baseDamage,
+				arenaShape = "Circle",
+				arenaRadius = 75,
+				arenaCenterX = 0,
+				arenaCenterZ = 0,
+				monsterId = monsterId,
+				isEnraged = false,
+				neutralSpeedMult = mults.neutralSpeedMult,
+				patternCastSpeedMult = mults.patternCastSpeedMult,
+				chargeWidthMult = mults.chargeWidthMult,
+				chargeSpeedMult = mults.chargeSpeedMult,
+				recoveryMult = mults.recoveryMult,
+			}) :: BossMultiStageRules.CastPlan
+			local enragedPlan = BossMultiStageRules.buildCastPlan("N06", {
+				resetSeq = 1,
+				castId = 2,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = 10,
+				baseDamage = monster.baseDamage,
+				arenaShape = "Circle",
+				arenaRadius = 75,
+				arenaCenterX = 0,
+				arenaCenterZ = 0,
+				monsterId = monsterId,
+				isEnraged = true,
+				neutralSpeedMult = mults.neutralSpeedMult,
+				patternCastSpeedMult = mults.patternCastSpeedMult,
+				chargeWidthMult = mults.chargeWidthMult,
+				chargeSpeedMult = mults.chargeSpeedMult,
+				recoveryMult = mults.recoveryMult,
+			}) :: BossMultiStageRules.CastPlan
+
+			local normalRec = normalPlan.recoveryEndServerTime - normalPlan.stages[1].stage.hitEndServerTime
+			local enragedRec = enragedPlan.recoveryEndServerTime - enragedPlan.stages[1].stage.hitEndServerTime
+			assert.truthy(
+				enragedRec >= normalRec - 1e-6,
+				"enrage never shrinks guaranteed recovery for monster " .. tostring(monsterId)
+			)
+
+			local whiffRes = BossCombatFSM.resolveAttackOutcomeExposure(
+				"AllMissed",
+				enragedRec,
+				DungeonRuntimeDomain.WHIFF_BONUS_EXPOSURE_SEC_BY_PATTERN.N06,
+				BossCombatFSM.WALL_CRASH_STUN_SEC
+			)
+			local hitAnyRes = BossCombatFSM.resolveAttackOutcomeExposure(
+				"HitAny",
+				enragedRec,
+				DungeonRuntimeDomain.WHIFF_BONUS_EXPOSURE_SEC_BY_PATTERN.N06,
+				BossCombatFSM.WALL_CRASH_STUN_SEC
+			)
+			local wallRes = BossCombatFSM.resolveAttackOutcomeExposure(
+				"WallCrash",
+				enragedRec,
+				DungeonRuntimeDomain.WHIFF_BONUS_EXPOSURE_SEC_BY_PATTERN.N06,
+				BossCombatFSM.WALL_CRASH_STUN_SEC
+			)
+			assert.near(whiffRes.totalRecoverySec, enragedRec + 0.55, 1e-6)
+			assert.near(hitAnyRes.totalRecoverySec, enragedRec, 1e-6)
+			assert.near(wallRes.totalRecoverySec, enragedRec + BossCombatFSM.WALL_CRASH_STUN_SEC, 1e-6)
+		end
+	end)
+
+	t.test(
+		"full roster timelines honor floors, B8 vs B14 contrast, B14 shrunk-arena escape, and Tutorial immutability",
+		function()
+			local loaded = DungeonTableLoader.build({
+				consts = readRows("ConstDataSheet.txt"),
+				dungeons = readRows("DungeonDataSheet.txt"),
+				monsters = readRows("MonsterDataSheet.txt"),
+				bossParts = readRows("BossPartDataSheet.txt"),
+				bossPatterns = readRows("BossPatternDataSheet.txt"),
+			})
+			local tutorial = loaded.monstersById[100]
+			assert.equal(tutorial.attackSpeedMult, 0.9)
+			assert.equal(tutorial.patternCastSpeedMult, 1)
+			assert.equal(tutorial.chargeWidthMult, 1)
+			assert.equal(tutorial.chargeSpeedMult, 1)
+			assert.equal(tutorial.attackIntervalMult, 1)
+			assert.equal(tutorial.recoveryMult, 1)
+			assert.equal(tutorial.maxComboCount, 1)
+			assert.falsy(BossCombatFSM.shouldApplyAimLeadTime(100))
+
+			local function planFor(
+				monsterId: number,
+				code: string,
+				extra: { [string]: any }?
+			): BossMultiStageRules.CastPlan
+				local monster = loaded.monstersById[monsterId]
+				local ctx: { [string]: any } = {
+					resetSeq = 1,
+					castId = 1,
+					originX = 0,
+					originZ = 0,
+					dirX = 0,
+					dirZ = 1,
+					floorY = 0,
+					startServerTime = 10,
+					baseDamage = monster.baseDamage,
+					arenaShape = "Circle",
+					arenaRadius = 75,
+					arenaCenterX = 0,
+					arenaCenterZ = 0,
+					monsterId = monsterId,
+					neutralSpeedMult = monster.attackSpeedMult,
+					patternCastSpeedMult = monster.patternCastSpeedMult,
+					chargeWidthMult = monster.chargeWidthMult,
+					chargeSpeedMult = monster.chargeSpeedMult,
+					recoveryMult = monster.recoveryMult,
+				}
+				if extra ~= nil then
+					for key, value in extra do
+						ctx[key] = value
+					end
+				end
+				local plan, err = BossMultiStageRules.buildCastPlan(code, ctx :: any)
+				assert.equal(err, nil, code .. " " .. tostring(monsterId))
+				return plan :: BossMultiStageRules.CastPlan
+			end
+
+			for monsterId = 100, 115 do
+				local codes = loaded.bossPatternsByMonsterId[monsterId]
+				if codes ~= nil then
+					for _, pattern in codes do
+						if BossMultiStageRules.isStructuredPattern(pattern.patternCode) then
+							local plan = planFor(monsterId, pattern.patternCode)
+							for index, blueprint in plan.stages do
+								local stage = blueprint.stage
+								assert.truthy(stage.startServerTime <= stage.lockAtServerTime)
+								assert.truthy(stage.lockAtServerTime <= stage.hitStartServerTime)
+								assert.truthy(stage.hitStartServerTime <= stage.hitEndServerTime)
+								if index == 1 then
+									local windup = stage.hitStartServerTime - stage.startServerTime
+									assert.truthy(windup >= 0.45 - 1e-6, pattern.patternCode .. " melee floor")
+								end
+							end
+							local last = plan.stages[#plan.stages]
+							assert.truthy(plan.recoveryEndServerTime >= last.stage.hitEndServerTime)
+							if pattern.patternCode == "N06" or pattern.patternCode == "N01" then
+								local recovery = plan.recoveryEndServerTime - last.stage.hitEndServerTime
+								assert.truthy(recovery >= 1.40 - 1e-6, pattern.patternCode .. " punish floor")
+							end
+						end
+					end
+				end
+			end
+
+			local tutorialN01 = BossMultiStageRules.buildCastPlan("N01", {
+				resetSeq = 1,
+				castId = 1,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = 10,
+				baseDamage = tutorial.baseDamage,
+				monsterId = 100,
+			}) :: BossMultiStageRules.CastPlan
+			local bareN01 = BossMultiStageRules.buildCastPlan("N01", {
+				resetSeq = 1,
+				castId = 1,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = 10,
+				baseDamage = tutorial.baseDamage,
+			}) :: BossMultiStageRules.CastPlan
+			assert.near(
+				tutorialN01.stages[1].stage.lockAtServerTime,
+				bareN01.stages[1].stage.lockAtServerTime,
+				1e-9,
+				"Tutorial lock stays unchanged"
+			)
+
+			local tiger = loaded.monstersById[108]
+			local mammoth = loaded.monstersById[114]
+			assert.near(tiger.attackSpeedMult, 1.20, 1e-9)
+			assert.near(tiger.patternCastSpeedMult, 1.10, 1e-9)
+			assert.near(tiger.attackIntervalMult, 0.75, 1e-9)
+			assert.near(tiger.recoveryMult, 1.00, 1e-9)
+			assert.near(mammoth.attackSpeedMult, 0.85, 1e-9)
+			assert.near(mammoth.patternCastSpeedMult, 0.90, 1e-9)
+			assert.near(mammoth.attackIntervalMult, 1.20, 1e-9)
+			assert.near(mammoth.recoveryMult, 1.40, 1e-9)
+			assert.falsy(BossNeutralHabitRules.getProfile(108).neutralCodes[1] == "N06")
+			local tigerHasN06 = false
+			for _, code in BossNeutralHabitRules.getProfile(108).neutralCodes do
+				if code == "N06" then
+					tigerHasN06 = true
+				end
+			end
+			assert.falsy(tigerHasN06, "B8 must not receive a forced N06")
+
+			local tigerN01 = planFor(108, "N01")
+			local mammothN03 = planFor(114, "N03")
+			assert.near(
+				tigerN01.stages[1].stage.hitStartServerTime - tigerN01.stages[1].stage.lockAtServerTime,
+				0.35,
+				1e-6
+			)
+			assert.truthy(
+				(mammothN03.stages[1].stage.hitStartServerTime - mammothN03.stages[1].stage.startServerTime)
+					> (tigerN01.stages[1].stage.hitStartServerTime - tigerN01.stages[1].stage.startServerTime)
+			)
+
+			local mammothCharge = planFor(114, "N06")
+			assert.near(mammothCharge.stages[1].stage.geometry.width :: number, 19.8, 1e-6)
+			local shrunk = DungeonRuntimeDomain.resolveSafeN06ChargeWidth(19.8, 14, 0, 0, 0, 0, 0, 1, 32, nil)
+			assert.equal(shrunk.viable, true)
+			assert.equal(shrunk.clamped, true)
+			assert.near(shrunk.finalWidth, 16.0, 1e-6)
+
+			local foxP002 = planFor(102, "P002")
+			assert.near(foxP002.stages[1].stage.geometry.width :: number, 12 * 0.90, 1e-6)
+			local magma = planFor(110, "P002_Magma")
+			assert.near(magma.stages[1].stage.geometry.width :: number, 12 * 1.60, 1e-6)
+			local hyper = planFor(115, "P044_Hyper")
+			assert.near(hyper.stages[1].stage.geometry.width :: number, 10 * 1.20, 1e-6)
+			assert.near(hyper.stages[2].stage.hitStartServerTime - hyper.stages[1].stage.hitStartServerTime, 1.35, 1e-9)
+			assert.near(hyper.exhaustedDurationSec :: number, 2.50, 1e-9)
+			assert.equal(hyper.p044HyperCloneCount, 2)
+
+			local n12 = BossNeutralComboRules.getDefinition("N12")
+			assert.truthy(n12 ~= nil)
+			assert.equal((n12 :: any).requiresUnbrokenTailForStep[2], true)
+			assert.equal(BossNeutralComboRules.getDefinition("N11"), nil)
+			local n15 = BossMultiStageRules.buildCastPlan("N15", {
+				resetSeq = 1,
+				castId = 1,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = 10,
+				baseDamage = 100,
+				monsterId = 106,
+				arenaRadius = 75,
+			}) :: BossMultiStageRules.CastPlan
+			local n15Gap = n15.stages[2].stage.hitStartServerTime - n15.stages[1].stage.hitStartServerTime
+			assert.truthy(n15Gap >= 1.75 - 1e-6, "N15 post-jump movement buffer")
+		end
+	)
 end

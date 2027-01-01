@@ -3,7 +3,7 @@
 - **Owner**: Antigravity (`Gemini Neon`)
 - **Recommended Model**: Antigravity `Gemini Neon` *(multi-step combo state machine across BossMultiStageRules, Domain, and Adapter with safe cancellation & gimmick/signature handoff)*
 - **Fallback Escalation**: N/A (handled directly by Antigravity `Gemini Neon`).
-- **Status**: TODO
+- **Status**: DONE (`scripts/verify.ps1` exit 0 — PASS 1484/1484 tests, 132 files)
 - **Pillar**: BossAction
 - **Prerequisites**: `TASK-320` must be `DONE`.
 
@@ -40,9 +40,9 @@ Build and wire the 4 pilot neutral combos sequentially (`B2 N17` -> `B7 N18` -> 
   4. Check pending HP signature slots and comedy gimmicks at safe exchange boundaries; combos must never consume signature slots or starve first-clear/repeat-clear comedy gimmicks.
 
 ## 5. Acceptance Criteria (Automated Tests Only)
-- [ ] Sim tests verify all 4 pilot combos (`N17`, `N18`, `N16`, `N20`) including B7 N18 wall-crash step-2 cancel, B15 N20/P044_Hyper separation, mid-combo target leave/boss CC/reset cleanup, and zero signature/comedy starvation.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0.
-- [ ] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
+- [x] Sim tests verify all 4 pilot combos (`N17`, `N18`, `N16`, `N20`) including B7 N18 wall-crash step-2 cancel, B15 N20/P044_Hyper separation, mid-combo target leave/boss CC/reset cleanup, and zero signature/comedy starvation.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0.
+- [x] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
 
 ## 6. Handoff Prompt (Copy & Paste)
 > Select model: **`Gemini Neon` (Antigravity direct)**

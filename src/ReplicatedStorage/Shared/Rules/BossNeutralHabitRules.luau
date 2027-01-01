@@ -7,6 +7,18 @@ local BossNeutralHabitRules = {}
 
 export type NeutralPatternCode = "N01" | "N02" | "N03" | "N04" | "N05" | "N06" | "N07" | "N08" | "N09" | "N10"
 export type ApproachStyle = "Direct" | "LateralFlank" | "CrouchBurst"
+export type BehaviorTag =
+	"FarKite"
+	| "RearLinger"
+	| "CloseSpam"
+	| "SameSideStrafe"
+	| "RangedChargeHold"
+	| "ChargeSideDodge"
+
+export type TargetHabitMemory = {
+	scores: { [BehaviorTag]: number },
+	lastUpdatedAt: number,
+}
 
 export type ApproachConfig = {
 	walkSpeed: number,
@@ -28,7 +40,6 @@ export type BossHabitProfile = {
 	walkSpeed: number,
 	approachSpeed: number,
 	approachStyle: ApproachStyle,
-	attackSpeedMult: number,
 	preferredRangeMin: number,
 	preferredRangeMax: number,
 	neutralCodes: { NeutralPatternCode },
@@ -61,6 +72,31 @@ local DEFAULT_WALK_SPEED = 16
 local BULL_CHARGE_MIN = 8
 local BULL_CHARGE_MAX = 42
 local DEFAULT_APPROACH_SPEED = 28
+local SCORE_MIN = 0
+local SCORE_MAX = 3.0
+local ADAPTIVE_MULT_MIN = 1.0
+local ADAPTIVE_MULT_MAX = 2.2
+local DEFAULT_RECORD_AMOUNT = 1.0
+local DECAY_PER_SEC = 0.25
+local TAIL_BROKEN_REAR_SCALE = 0.35
+
+local BEHAVIOR_TAGS: { BehaviorTag } = {
+	"FarKite",
+	"RearLinger",
+	"CloseSpam",
+	"SameSideStrafe",
+	"RangedChargeHold",
+	"ChargeSideDodge",
+}
+
+local BEHAVIOR_TAG_SET: { [string]: boolean } = {
+	FarKite = true,
+	RearLinger = true,
+	CloseSpam = true,
+	SameSideStrafe = true,
+	RangedChargeHold = true,
+	ChargeSideDodge = true,
+}
 
 local PROFILES: { [number]: BossHabitProfile } = {
 	-- Tutorial: Buff Chick (neutral-only learning: N01 quick check, N02 3-hit, N03 delayed slam)
@@ -69,7 +105,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 14,
 		approachSpeed = 24, -- Tutorial exception below B1F..B15F 26..34 range
 		approachStyle = "Direct",
-		attackSpeedMult = 0.90,
 		preferredRangeMin = 4,
 		preferredRangeMax = 15,
 		neutralCodes = { "N01", "N02", "N03" },
@@ -85,7 +120,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 18,
 		approachSpeed = 30,
 		approachStyle = "Direct",
-		attackSpeedMult = 1.10,
 		preferredRangeMin = 10,
 		preferredRangeMax = 28,
 		neutralCodes = { "N01", "N05", "N07", "N08" },
@@ -102,7 +136,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 20,
 		approachSpeed = 32,
 		approachStyle = "Direct",
-		attackSpeedMult = 1.15,
 		preferredRangeMin = 8,
 		preferredRangeMax = 24,
 		neutralCodes = { "N01", "N05", "N06", "N08" },
@@ -119,7 +152,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 19,
 		approachSpeed = 32,
 		approachStyle = "LateralFlank",
-		attackSpeedMult = 1.10,
 		preferredRangeMin = 6,
 		preferredRangeMax = 17,
 		neutralCodes = { "N02", "N04", "N05", "N08" },
@@ -136,7 +168,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 16,
 		approachSpeed = 28,
 		approachStyle = "Direct",
-		attackSpeedMult = 0.95,
 		preferredRangeMin = 14,
 		preferredRangeMax = 34,
 		neutralCodes = { "N03", "N05", "N06", "N07" },
@@ -155,7 +186,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 15,
 		approachSpeed = 26,
 		approachStyle = "Direct",
-		attackSpeedMult = 0.95,
 		preferredRangeMin = 10,
 		preferredRangeMax = 28,
 		neutralCodes = { "N04", "N05", "N06", "N10" },
@@ -172,7 +202,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 15,
 		approachSpeed = 26,
 		approachStyle = "Direct",
-		attackSpeedMult = 0.90,
 		preferredRangeMin = 6,
 		preferredRangeMax = 20,
 		neutralCodes = { "N02", "N03", "N07", "N09" },
@@ -190,7 +219,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 16,
 		approachSpeed = 28,
 		approachStyle = "Direct",
-		attackSpeedMult = 0.95,
 		preferredRangeMin = 4,
 		preferredRangeMax = 14,
 		neutralCodes = { "N03", "N06", "N09", "N10" },
@@ -206,7 +234,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 20,
 		approachSpeed = 32,
 		approachStyle = "CrouchBurst",
-		attackSpeedMult = 1.15,
 		preferredRangeMin = 6,
 		preferredRangeMax = 16,
 		neutralCodes = { "N01", "N04", "N05", "N08" },
@@ -223,7 +250,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 18,
 		approachSpeed = 30,
 		approachStyle = "Direct",
-		attackSpeedMult = 1.05,
 		preferredRangeMin = 8,
 		preferredRangeMax = 24,
 		neutralCodes = { "N02", "N04", "N05", "N06" },
@@ -240,7 +266,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 16,
 		approachSpeed = 30,
 		approachStyle = "Direct",
-		attackSpeedMult = 0.95,
 		preferredRangeMin = 15,
 		preferredRangeMax = 36,
 		neutralCodes = { "N03", "N06", "N09", "N10" },
@@ -256,7 +281,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 15,
 		approachSpeed = 26,
 		approachStyle = "Direct",
-		attackSpeedMult = 0.95,
 		preferredRangeMin = 8,
 		preferredRangeMax = 26,
 		neutralCodes = { "N02", "N03", "N04", "N10" },
@@ -272,7 +296,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 17,
 		approachSpeed = 28,
 		approachStyle = "Direct",
-		attackSpeedMult = 1.00,
 		preferredRangeMin = 12,
 		preferredRangeMax = 34,
 		neutralCodes = { "N04", "N05", "N07", "N10" },
@@ -287,7 +310,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 15,
 		approachSpeed = 26,
 		approachStyle = "Direct",
-		attackSpeedMult = 0.95,
 		preferredRangeMin = 6,
 		preferredRangeMax = 24,
 		neutralCodes = { "N02", "N03", "N09", "N10" },
@@ -303,7 +325,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 14,
 		approachSpeed = 26,
 		approachStyle = "Direct",
-		attackSpeedMult = 0.85,
 		preferredRangeMin = 10,
 		preferredRangeMax = 32,
 		neutralCodes = { "N03", "N06", "N07", "N09" },
@@ -319,7 +340,6 @@ local PROFILES: { [number]: BossHabitProfile } = {
 		walkSpeed = 22,
 		approachSpeed = 34,
 		approachStyle = "Direct",
-		attackSpeedMult = 1.25,
 		preferredRangeMin = 6,
 		preferredRangeMax = 22,
 		neutralCodes = { "N01", "N05", "N06", "N08" },
@@ -481,6 +501,30 @@ function BossNeutralHabitRules.computeWeightMultiplier(
 		end
 	end
 
+	-- Remaining-floor enrage evolutions apply on the next safe exchange only.
+	if ctx.isEnraged == true then
+		if monsterId == 101 and patternCode == "N07" then
+			mult *= 1.55
+		elseif monsterId == 103 and patternCode == "N04" then
+			mult *= 1.50
+		elseif
+			(monsterId == 105 and patternCode == "N04" and lastCode == "N10")
+			or (monsterId == 109 and patternCode == "N06" and lastCode == "N04")
+			or (monsterId == 111 and patternCode == "N04" and lastCode == "N10")
+			or (monsterId == 113 and patternCode == "N02" and (lastCode == "N09" or lastCode == "N10"))
+		then
+			mult *= 1.70
+		elseif monsterId == 106 and patternCode == "N09" and lastCode == "N03" then
+			mult *= 1.75
+		elseif monsterId == 108 and (patternCode == "N01" or patternCode == "N08") then
+			mult *= 1.35
+		elseif monsterId == 112 and patternCode == "N04" and lastCode == "N10" then
+			mult *= 1.65
+		elseif monsterId == 114 and patternCode == "N09" then
+			mult *= 1.40
+		end
+	end
+
 	return mult
 end
 
@@ -516,6 +560,163 @@ function BossNeutralHabitRules.computeApproachDirection(
 		end
 	end
 	return dirX, dirZ
+end
+
+local function clampScore(value: number): number
+	if value < SCORE_MIN then
+		return SCORE_MIN
+	end
+	if value > SCORE_MAX then
+		return SCORE_MAX
+	end
+	return value
+end
+
+local function emptyScores(): { [BehaviorTag]: number }
+	return {
+		FarKite = 0,
+		RearLinger = 0,
+		CloseSpam = 0,
+		SameSideStrafe = 0,
+		RangedChargeHold = 0,
+		ChargeSideDodge = 0,
+	}
+end
+
+local function copyMemory(memory: TargetHabitMemory?, fallbackNow: number): TargetHabitMemory
+	local scores = emptyScores()
+	local lastUpdatedAt = fallbackNow
+	if memory ~= nil then
+		if isFinite(memory.lastUpdatedAt) then
+			lastUpdatedAt = memory.lastUpdatedAt
+		end
+		local source = memory.scores
+		if type(source) == "table" then
+			for _, tag in BEHAVIOR_TAGS do
+				local raw = source[tag]
+				if isFinite(raw) then
+					scores[tag] = clampScore(raw)
+				end
+			end
+		end
+	end
+	return {
+		scores = scores,
+		lastUpdatedAt = lastUpdatedAt,
+	}
+end
+
+local function decayCopiedMemory(memory: TargetHabitMemory, now: number): TargetHabitMemory
+	if not isFinite(now) then
+		return memory
+	end
+	local elapsed = now - memory.lastUpdatedAt
+	if elapsed > 0 then
+		local drop = DECAY_PER_SEC * elapsed
+		for _, tag in BEHAVIOR_TAGS do
+			memory.scores[tag] = clampScore(memory.scores[tag] - drop)
+		end
+	end
+	memory.lastUpdatedAt = now
+	return memory
+end
+
+local function scoreOf(memory: TargetHabitMemory?, tag: BehaviorTag): number
+	if memory == nil or type(memory.scores) ~= "table" then
+		return 0
+	end
+	local raw = memory.scores[tag]
+	if not isFinite(raw) then
+		return 0
+	end
+	return clampScore(raw)
+end
+
+local function boostFromScore(score: number): number
+	return (score / SCORE_MAX) * (ADAPTIVE_MULT_MAX - ADAPTIVE_MULT_MIN)
+end
+
+-- Records a server-observed player habit for one target. Callers keep one memory per userId.
+function BossNeutralHabitRules.recordObservedBehavior(
+	memory: TargetHabitMemory?,
+	tag: BehaviorTag,
+	now: number,
+	amount: number?
+): TargetHabitMemory
+	local stamp = if isFinite(now) then now else 0
+	local nextMemory = copyMemory(memory, stamp)
+	if type(tag) ~= "string" or BEHAVIOR_TAG_SET[tag] ~= true then
+		return nextMemory
+	end
+	if isFinite(now) then
+		nextMemory = decayCopiedMemory(nextMemory, now)
+	end
+	local delta = DEFAULT_RECORD_AMOUNT
+	if amount ~= nil then
+		if isFinite(amount) then
+			delta = amount
+		else
+			delta = 0
+		end
+	end
+	nextMemory.scores[tag] = clampScore(nextMemory.scores[tag] + delta)
+	return nextMemory
+end
+
+-- Fades stored habit scores by elapsed time. Nil memory stays nil so callers can skip empty slots.
+function BossNeutralHabitRules.decayBehaviorMemory(memory: TargetHabitMemory?, now: number): TargetHabitMemory?
+	if memory == nil then
+		return nil
+	end
+	local nextMemory = copyMemory(memory, if isFinite(now) then now else 0)
+	if isFinite(now) then
+		return decayCopiedMemory(nextMemory, now)
+	end
+	return nextMemory
+end
+
+-- Next-exchange weight nudge from observed habits. Never drops below 1.0 so range/cooldown/part/anti-repeat gates stay first.
+function BossNeutralHabitRules.computeAdaptiveWeightMultiplier(
+	monsterId: number,
+	patternCode: string,
+	memory: TargetHabitMemory?,
+	tailBroken: boolean?
+): number
+	if memory == nil or type(patternCode) ~= "string" then
+		return ADAPTIVE_MULT_MIN
+	end
+	if not isFinite(monsterId) then
+		return ADAPTIVE_MULT_MIN
+	end
+
+	local extra = 0
+	if patternCode == "N06" then
+		extra += boostFromScore(scoreOf(memory, "FarKite"))
+	elseif patternCode == "N05" then
+		local rear = boostFromScore(scoreOf(memory, "RearLinger"))
+		if tailBroken == true then
+			rear *= TAIL_BROKEN_REAR_SCALE
+		end
+		extra += rear
+	elseif patternCode == "N04" then
+		extra += boostFromScore(scoreOf(memory, "SameSideStrafe"))
+	elseif patternCode == "N10" then
+		extra += boostFromScore(scoreOf(memory, "RangedChargeHold"))
+	elseif patternCode == "N08" then
+		extra += boostFromScore(scoreOf(memory, "CloseSpam"))
+		extra += boostFromScore(scoreOf(memory, "ChargeSideDodge"))
+	elseif patternCode == "N18" or patternCode == "N20" then
+		extra += boostFromScore(scoreOf(memory, "ChargeSideDodge"))
+	end
+
+	local mult = ADAPTIVE_MULT_MIN + extra
+	if mult < ADAPTIVE_MULT_MIN then
+		return ADAPTIVE_MULT_MIN
+	end
+	if mult > ADAPTIVE_MULT_MAX then
+		return ADAPTIVE_MULT_MAX
+	end
+	return mult
 end
 
 return BossNeutralHabitRules

@@ -54,6 +54,14 @@ export type BossImpactType = "Flinch" | "Knockback" | "Launch" | "Knockdown" | "
 export type BossCameraShakePreset = "None" | "Light" | "Medium" | "Heavy" | "Ultra"
 export type BossDamageState = "Vulnerable" | "HyperArmor" | "SuperArmorHard" | "Invulnerable" | "Reflect" | "GroggyExpose"
 export type PendingStatusBreak = "Knockdown" | "Stun" | "PartBreak"
+export type AttackOutcome = "AllMissed" | "HitAny" | "WallCrash"
+
+export type ExposureResolution = {
+	baseRecoverySec: number,
+	bonusExposureSec: number,
+	totalRecoverySec: number,
+	outcome: AttackOutcome,
+}
 
 export type BossPatternConfig = {
 	id: number,
@@ -915,6 +923,180 @@ function BossCombatFSM.resolveTurnRate(monsterId: number?): number
 		return DEFAULT_TURN_RATE
 	end
 	return TURN_RATE_BY_MONSTER[monsterId] or DEFAULT_TURN_RATE
+end
+
+-- Remaining aim time after lock, measured back from hit start. Full roster is recorded.
+local AIM_LEAD_TIME_SEC_BY_MONSTER: { [number]: number } = {
+	[101] = 0.65,
+	[102] = 0.40,
+	[103] = 0.40,
+	[104] = 0.55,
+	[105] = 0.55,
+	[106] = 0.60,
+	[107] = 0.45,
+	[108] = 0.35,
+	[109] = 0.40,
+	[110] = 0.50,
+	[111] = 0.55,
+	[112] = 0.50,
+	[113] = 0.50,
+	[114] = 0.70,
+	[115] = 0.30,
+}
+local PILOT_AIM_LEAD_MONSTER: { [number]: boolean } = {
+	[102] = true,
+	[107] = true,
+	[110] = true,
+	[115] = true,
+}
+local ROSTER_AIM_LEAD_MONSTER: { [number]: boolean } = {
+	[101] = true,
+	[102] = true,
+	[103] = true,
+	[104] = true,
+	[105] = true,
+	[106] = true,
+	[107] = true,
+	[108] = true,
+	[109] = true,
+	[110] = true,
+	[111] = true,
+	[112] = true,
+	[113] = true,
+	[114] = true,
+	[115] = true,
+}
+
+local function finiteNumber(value: number?): boolean
+	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local function positiveFiniteMult(value: number?): number
+	if not finiteNumber(value) or (value :: number) <= 0 then
+		return 1
+	end
+	return value :: number
+end
+
+function BossCombatFSM.resolveAimLeadTimeSec(monsterId: number?): number?
+	if type(monsterId) ~= "number" or monsterId ~= monsterId or math.abs(monsterId) == math.huge then
+		return nil
+	end
+	return AIM_LEAD_TIME_SEC_BY_MONSTER[monsterId]
+end
+
+function BossCombatFSM.shouldApplyPilotAimLeadTime(monsterId: number?): boolean
+	if type(monsterId) ~= "number" or monsterId ~= monsterId or math.abs(monsterId) == math.huge then
+		return false
+	end
+	return PILOT_AIM_LEAD_MONSTER[monsterId] == true
+end
+
+-- Full B1..B15 roster rewrites live lock times. Tutorial (100) stays on sheet TrackStopSec.
+function BossCombatFSM.shouldApplyAimLeadTime(monsterId: number?): boolean
+	if type(monsterId) ~= "number" or monsterId ~= monsterId or math.abs(monsterId) == math.huge then
+		return false
+	end
+	return ROSTER_AIM_LEAD_MONSTER[monsterId] == true
+end
+
+-- lockAt = clamp(hitStart - leadTime, stageStart, hitStart). Times share one clock base.
+function BossCombatFSM.computeLockAtFromLeadTime(
+	hitStartSec: number,
+	leadTimeSec: number,
+	stageStartSec: number
+): number
+	if not finiteNumber(hitStartSec) then
+		return if finiteNumber(stageStartSec) then stageStartSec else 0
+	end
+	local hitStart = hitStartSec
+	local stageStart = if finiteNumber(stageStartSec) then stageStartSec else 0
+	local leadTime = if finiteNumber(leadTimeSec) and leadTimeSec > 0 then leadTimeSec else 0
+	if stageStart > hitStart then
+		stageStart = hitStart
+	end
+	return math.clamp(hitStart - leadTime, stageStart, hitStart)
+end
+
+-- Post-recovery idle wait. Distinct from per-pattern CooldownSec.
+function BossCombatFSM.computeAttackIntervalWait(baseIdleWait: number, attackIntervalMult: number?): number
+	local wait = if finiteNumber(baseIdleWait) and baseIdleWait > 0 then baseIdleWait else 0
+	return wait * positiveFiniteMult(attackIntervalMult)
+end
+
+-- finalRecovery = max(patternGuaranteedRecovery, baseRecovery * recoveryMult).
+function BossCombatFSM.computeFinalRecovery(
+	baseRecovery: number,
+	recoveryMult: number?,
+	patternGuaranteedRecovery: number
+): number
+	local base = if finiteNumber(baseRecovery) and baseRecovery > 0 then baseRecovery else 0
+	local guarantee = if finiteNumber(patternGuaranteedRecovery) and patternGuaranteedRecovery > 0
+		then patternGuaranteedRecovery
+		else 0
+	return math.max(guarantee, base * positiveFiniteMult(recoveryMult))
+end
+
+local function nonNegativeFiniteSec(value: number): number
+	if not finiteNumber(value) or value < 0 then
+		return 0
+	end
+	return value
+end
+
+-- Resolves post-attack exposure from party hit outcome. WallCrash never stacks with the whiff bonus.
+function BossCombatFSM.resolveAttackOutcomeExposure(
+	outcome: AttackOutcome,
+	baseRecoverySec: number,
+	whiffBonusSec: number,
+	wallCrashBonusSec: number
+): ExposureResolution
+	local base = nonNegativeFiniteSec(baseRecoverySec)
+	local whiff = nonNegativeFiniteSec(whiffBonusSec)
+	local wall = nonNegativeFiniteSec(wallCrashBonusSec)
+	local resolved: AttackOutcome = "HitAny"
+	local bonus = 0
+	if outcome == "WallCrash" then
+		resolved = "WallCrash"
+		bonus = wall
+	elseif outcome == "AllMissed" then
+		resolved = "AllMissed"
+		bonus = whiff
+	elseif outcome == "HitAny" then
+		resolved = "HitAny"
+		bonus = 0
+	end
+	return {
+		baseRecoverySec = base,
+		bonusExposureSec = bonus,
+		totalRecoverySec = base + bonus,
+		outcome = resolved,
+	}
+end
+
+local function shortestYawDelta(currentYaw: number, targetYaw: number): number
+	local delta = targetYaw - currentYaw
+	return math.atan2(math.sin(delta), math.cos(delta))
+end
+
+-- Strict turn-rate cap during tracking. After lock, rotation is zero.
+function BossCombatFSM.computeTrackingTurnDelta(
+	currentYaw: number,
+	targetYaw: number,
+	turnRate: number,
+	dt: number,
+	facingLocked: boolean?
+): number
+	if facingLocked == true then
+		return 0
+	end
+	if not finiteNumber(currentYaw) or not finiteNumber(targetYaw) then
+		return 0
+	end
+	local rate = if finiteNumber(turnRate) and turnRate > 0 then turnRate else 0
+	local stepDt = if finiteNumber(dt) and dt > 0 then dt else 0
+	local maxStep = rate * stepDt
+	return math.clamp(shortestYawDelta(currentYaw, targetYaw), -maxStep, maxStep)
 end
 
 -- Seconds the boss holds its facing after Recovery ends, giving hunters time to reach the Tail.

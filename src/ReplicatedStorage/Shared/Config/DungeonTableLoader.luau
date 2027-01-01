@@ -157,6 +157,15 @@ export type MonsterConfig = {
 	mobWeaponId: number?,
 	moveSpeed: number?,
 	attackSpeedMult: number?,
+	patternCastSpeedMult: number,
+	chargeWidthMult: number,
+	chargeSpeedMult: number,
+	attackIntervalMult: number,
+	recoveryMult: number,
+	minComboCount: number,
+	maxComboCount: number,
+	comboContinueChance: number,
+	comboRecoverySec: number?,
 	aggroRadius: number?,
 	idleAnimClip: string?,
 	moveAnimClip: string?,
@@ -383,6 +392,51 @@ local function positiveOr(value: number?, fallback: number): number
 		return value
 	end
 	return fallback
+end
+
+local function parseFiniteNumber(raw: any): number?
+	local value: number? = nil
+	if type(raw) == "number" then
+		value = raw
+	elseif type(raw) == "string" and raw ~= "" then
+		value = tonumber(raw)
+	end
+	if value == nil or value ~= value or value >= math.huge or value <= -math.huge then
+		return nil
+	end
+	return value
+end
+
+local function positiveFiniteOr(raw: any, fallback: number): number
+	local value = parseFiniteNumber(raw)
+	if value ~= nil and value > 0 then
+		return value
+	end
+	return fallback
+end
+
+local function positiveIntOr(raw: any, fallback: number): number
+	local value = parseFiniteNumber(raw)
+	if value ~= nil and value >= 1 and value == math.floor(value) then
+		return value
+	end
+	return fallback
+end
+
+local function clampChanceOr(raw: any, fallback: number): number
+	local value = parseFiniteNumber(raw)
+	if value == nil then
+		return fallback
+	end
+	return math.clamp(value, 0, 1)
+end
+
+local function optionalPositiveFinite(raw: any): number?
+	local value = parseFiniteNumber(raw)
+	if value ~= nil and value > 0 then
+		return value
+	end
+	return nil
 end
 
 local function blankToEmpty(value: string?): string
@@ -913,6 +967,15 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 				mobWeaponId = readOptionalNumber(row, "MobWeaponId"),
 				moveSpeed = readOptionalNumber(row, "MoveSpeed"),
 				attackSpeedMult = readOptionalNumber(row, "AttackSpeedMult"),
+				patternCastSpeedMult = positiveFiniteOr(row.PatternCastSpeedMult, 1),
+				chargeWidthMult = positiveFiniteOr(row.ChargeWidthMult, 1),
+				chargeSpeedMult = positiveFiniteOr(row.ChargeSpeedMult, 1),
+				attackIntervalMult = positiveFiniteOr(row.AttackIntervalMult, 1),
+				recoveryMult = positiveFiniteOr(row.RecoveryMult, 1),
+				minComboCount = positiveIntOr(row.MinComboCount, 1),
+				maxComboCount = math.max(positiveIntOr(row.MinComboCount, 1), positiveIntOr(row.MaxComboCount, 1)),
+				comboContinueChance = clampChanceOr(row.ComboContinueChance, 0),
+				comboRecoverySec = optionalPositiveFinite(row.ComboRecoverySec),
 				aggroRadius = readOptionalNumber(row, "AggroRadius"),
 				idleAnimClip = readText(row, "IdleAnimClip"),
 				moveAnimClip = readText(row, "MoveAnimClip"),

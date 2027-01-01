@@ -3,7 +3,7 @@
 - **Owner**: Codex (`GPT-6.3 Astra`)
 - **Recommended Model**: Codex `GPT-6.3 Astra` *(2D/3D visual polish, telegraph dust/ground trail, charge afterimage & shockwave width alignment)*
 - **Fallback Escalation**: Escalate to Antigravity (`Gemini Neon`) if network packet contract needs adjustment.
-- **Status**: TODO
+- **Status**: DONE (`scripts/verify.ps1` exit 0 — PASS 1468/1468 tests, 131 files)
 - **Pillar**: BossAction
 - **Prerequisites**: `TASK-317` must be `DONE`.
 

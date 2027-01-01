@@ -46,8 +46,34 @@ local BossReviveRules = if rulesFolder
 local BossGymComedyRules = if rulesFolder
 	then require(rulesFolder.BossGymComedyRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossGymComedyRules")
+local BossNeutralComboRules = if rulesFolder
+	then require(rulesFolder.BossNeutralComboRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/BossNeutralComboRules")
 
 local DungeonRuntimeDomain = {}
+
+DungeonRuntimeDomain.N06_BASE_WIDTH = 11.0
+DungeonRuntimeDomain.N06_BASE_DIST = 32
+DungeonRuntimeDomain.N06_BASE_TRAVEL_SEC = 0.55
+DungeonRuntimeDomain.N06_BASE_CHARGE_SPEED = 32 / 0.55
+DungeonRuntimeDomain.MIN_N06_ESCAPE_LANE_STUDS = 6.0
+DungeonRuntimeDomain.MIN_N06_CLAMPED_WIDTH = 4.0
+DungeonRuntimeDomain.B2_ENRAGE_BACKSTEP_WEIGHT_MULT = 1.65
+DungeonRuntimeDomain.B2_ENRAGE_N17_CHANCE_MULT = 1.45
+DungeonRuntimeDomain.B10_ENRAGE_MAGMA_TRAIL_BONUS_SEC = 4.0
+DungeonRuntimeDomain.DEFAULT_WHIFF_BONUS_SEC = 0.35
+DungeonRuntimeDomain.WHIFF_BONUS_EXPOSURE_SEC_BY_PATTERN = {
+	N03 = 0.45,
+	N06 = 0.55,
+	N07 = 0.45,
+	N08 = 0.50,
+	N16 = 0.55,
+	N17 = 0.50,
+	N18 = 0.55,
+	N20 = 0.55,
+	P002 = 0.55,
+	P002_Magma = 0.55,
+} :: { [string]: number }
 
 export type ComedyStepContext = {
 	bossX: number,
@@ -63,6 +89,28 @@ export type ComedyStepContext = {
 	aimTargetX: number?,
 	aimTargetZ: number?,
 	players: { BossGymComedyRules.CheatDayPlayerSample }?,
+	safeArenaRadius: number?,
+	activeGroundHazards: { { x: number, z: number, radius: number } }?,
+}
+
+export type BossCastPlanMultipliers = {
+	neutralSpeedMult: number,
+	patternCastSpeedMult: number,
+	chargeWidthMult: number,
+	chargeSpeedMult: number,
+	recoveryMult: number,
+}
+
+export type SafeChargeWidthResult = {
+	viable: boolean,
+	finalWidth: number,
+	clamped: boolean,
+	maxSafeWidth: number,
+}
+
+export type CastPlanFsmSyncResult = {
+	synced: boolean,
+	dashDurationSec: number?,
 }
 
 export type ComedyMirrorHitOutcome = {
@@ -140,6 +188,15 @@ export type FloorRuntimeState = {
 	proteinBuff: BossGymComedyRules.ProteinBuffState?,
 	cheatDayBuffs: { [number]: BossGymComedyRules.CheatDayBuffState }?,
 	comedySeq: number?,
+	activeComboCode: BossNeutralComboRules.ComboCode?,
+	activeComboSteps: { string }?,
+	activeComboRecoverySec: number?,
+	habitMemoryByUserId: { [number]: BossNeutralHabitRules.TargetHabitMemory }?,
+	castHitUserCount: number?,
+	castHitUserIds: { [number]: boolean }?,
+	castWallCrashed: boolean?,
+	castOutcomeResolvedCastId: number?,
+	lastAttackExposure: BossCombatFSM.ExposureResolution?,
 }
 
 export type DungeonWorldState = {
@@ -430,6 +487,10 @@ export type FloorStepEvent = {
 	windowSec: number?,
 	shockwaveRadius: number?,
 	isChampion: boolean?,
+	comboCode: string?,
+	comboSteps: { string }?,
+	comboRecoverySec: number?,
+	comboCancelReason: BossNeutralComboRules.ComboCancelReason?,
 }
 
 -- Attaches pattern impact/feel metadata (nil fields for legacy synthetic patterns stay nil).
@@ -470,6 +531,34 @@ local function copyThreat(source: { [number]: number }): { [number]: number }
 		copy[userId] = threat
 	end
 	return copy
+end
+
+local function copyHabitMemoryByUserId(
+	source: { [number]: BossNeutralHabitRules.TargetHabitMemory }?
+): { [number]: BossNeutralHabitRules.TargetHabitMemory }
+	local copy: { [number]: BossNeutralHabitRules.TargetHabitMemory } = {}
+	if source ~= nil then
+		for userId, memory in source do
+			local scores: { [BossNeutralHabitRules.BehaviorTag]: number } = {}
+			if type(memory.scores) == "table" then
+				for tag, score in memory.scores do
+					scores[tag] = score
+				end
+			end
+			copy[userId] = {
+				scores = scores,
+				lastUpdatedAt = memory.lastUpdatedAt,
+			}
+		end
+	end
+	return copy
+end
+
+local function resetCastOutcomeTracking(floorState: FloorRuntimeState)
+	floorState.castHitUserCount = 0
+	floorState.castHitUserIds = {}
+	floorState.castWallCrashed = false
+	floorState.castOutcomeResolvedCastId = nil
 end
 
 local function copyDowned(
@@ -702,6 +791,17 @@ local function copyFloor(floorState: FloorRuntimeState): FloorRuntimeState
 			return copied
 		end)(),
 		comedySeq = floorState.comedySeq or 0,
+		activeComboCode = floorState.activeComboCode,
+		activeComboSteps = if floorState.activeComboSteps ~= nil then table.clone(floorState.activeComboSteps) else nil,
+		activeComboRecoverySec = floorState.activeComboRecoverySec,
+		habitMemoryByUserId = copyHabitMemoryByUserId(floorState.habitMemoryByUserId),
+		castHitUserCount = floorState.castHitUserCount or 0,
+		castHitUserIds = copyFlags(floorState.castHitUserIds or {}),
+		castWallCrashed = floorState.castWallCrashed == true,
+		castOutcomeResolvedCastId = floorState.castOutcomeResolvedCastId,
+		lastAttackExposure = if floorState.lastAttackExposure ~= nil
+			then table.clone(floorState.lastAttackExposure)
+			else nil,
 	}
 end
 
@@ -876,6 +976,12 @@ local function resetEncounterBoss(
 	floorState.activeComedy = nil
 	floorState.proteinBuff = nil
 	floorState.cheatDayBuffs = {}
+	floorState.activeComboCode = nil
+	floorState.activeComboSteps = nil
+	floorState.activeComboRecoverySec = nil
+	floorState.habitMemoryByUserId = {}
+	resetCastOutcomeTracking(floorState)
+	floorState.lastAttackExposure = nil
 end
 
 local function comedyConfigFrom(data: DungeonTableLoader.LoadedDungeonData): BossGymComedyRules.ComedyConfig
@@ -1166,6 +1272,15 @@ local function makeRuntime(
 		proteinBuff = nil,
 		cheatDayBuffs = {},
 		comedySeq = 0,
+		activeComboCode = nil,
+		activeComboSteps = nil,
+		activeComboRecoverySec = nil,
+		habitMemoryByUserId = {},
+		castHitUserCount = 0,
+		castHitUserIds = {},
+		castWallCrashed = false,
+		castOutcomeResolvedCastId = nil,
+		lastAttackExposure = nil,
 	}
 end
 
@@ -1500,6 +1615,9 @@ function DungeonRuntimeDomain.leaveFloor(
 	if nextFloor.comedyClearsByUser ~= nil then
 		nextFloor.comedyClearsByUser[userId] = nil
 	end
+	if nextFloor.habitMemoryByUserId ~= nil then
+		nextFloor.habitMemoryByUserId[userId] = nil
+	end
 	if countFlags(nextSession.dungeonPlayers) == 0 then
 		nextWorld.floors[ownerId] = nil
 		return nextWorld
@@ -1587,6 +1705,9 @@ function DungeonRuntimeDomain.leaveBossZone(
 		removeAggroUser(nextFloor, userId)
 		if nextFloor.cheatDayBuffs ~= nil then
 			nextFloor.cheatDayBuffs[userId] = nil
+		end
+		if nextFloor.habitMemoryByUserId ~= nil then
+			nextFloor.habitMemoryByUserId[userId] = nil
 		end
 	end
 	return true, nextWorld
@@ -2103,6 +2224,17 @@ function DungeonRuntimeDomain.applyBossHit(
 			end
 		end
 	end
+	if
+		hitResult.bossKilled
+		or hitResult.triggeredStun
+		or hitResult.triggeredKnockdown
+		or hitResult.triggeredPartBreakStagger
+		or hitResult.triggeredFlinch
+	then
+		nextFloor.activeComboCode = nil
+		nextFloor.activeComboSteps = nil
+		nextFloor.activeComboRecoverySec = nil
+	end
 	if hitResult.bossKilled then
 		nextFloor.bossCleared = true
 		nextFloor.bossRespawnAt = nil
@@ -2130,6 +2262,8 @@ function DungeonRuntimeDomain.applyBossHit(
 		nextFloor.activeComedy = nil
 		nextFloor.proteinBuff = nil
 		nextFloor.cheatDayBuffs = {}
+		nextFloor.habitMemoryByUserId = {}
+		resetCastOutcomeTracking(nextFloor)
 	end
 
 	return {
@@ -2575,6 +2709,9 @@ function DungeonRuntimeDomain.stepFloor(
 		nextFloor.comedyScheduler = BossGymComedyRules.resetScheduler(bossMonsterId)
 		nextFloor.comedyRepeatClear = nil
 		nextFloor.activeComedy = nil
+		nextFloor.activeComboCode = nil
+		nextFloor.activeComboSteps = nil
+		nextFloor.activeComboRecoverySec = nil
 		table.insert(events, {
 			floor = floorNumber,
 			kind = "BossRespawned",
@@ -2713,28 +2850,39 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 
 		-- Pre-lock target loss: cancel and immediately re-evaluate instead of throwing a cast at a dead/absent target.
+		-- Mid-combo target loss: cancel remaining combo steps and never snap a locked strike onto a new target.
 		if
-			boss.phase == "Telegraph"
-			and not boss.facingLocked
-			and nextFloor.bossPatternTargetUserId ~= nil
+			nextFloor.bossPatternTargetUserId ~= nil
 			and #candidates > 0
 			and not isAliveAggroCandidate(aggroCandidates, nextFloor.bossPatternTargetUserId)
 		then
-			if BossAggroRules.resolveTargetLossOutcome(false) == "CancelAndRecast" then
-				boss = copyBoss(boss)
-				boss.phase = "Idle"
-				boss.phaseElapsed = 0
-				boss.statusDuration = 0
-				boss.activePattern = nil
-				boss.facingLocked = false
-				boss.movedDistInPattern = 0
-				nextFloor.bossPatternTargetUserId = nil
-				table.insert(events, {
-					floor = floorNumber,
-					kind = "PatternCancelled",
-					castId = nextFloor.bossCastSeq,
-					resetSeq = nextFloor.bossResetSeq,
-				})
+			if boss.phase == "Telegraph" and not boss.facingLocked then
+				if BossAggroRules.resolveTargetLossOutcome(false) == "CancelAndRecast" then
+					local wasCombo = nextFloor.activeComboCode ~= nil
+					boss = copyBoss(boss)
+					boss.phase = "Idle"
+					boss.phaseElapsed = 0
+					boss.statusDuration = 0
+					boss.activePattern = nil
+					boss.facingLocked = false
+					boss.movedDistInPattern = 0
+					nextFloor.bossPatternTargetUserId = nil
+					nextFloor.activeComboCode = nil
+					nextFloor.activeComboSteps = nil
+					nextFloor.activeComboRecoverySec = nil
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "PatternCancelled",
+						castId = nextFloor.bossCastSeq,
+						resetSeq = nextFloor.bossResetSeq,
+						comboCancelReason = if wasCombo then "TargetLost" else nil,
+					})
+				end
+			elseif nextFloor.activeComboCode ~= nil then
+				-- Current step is already locked/active: clear remaining combo tracking so no follow-up snaps to another player.
+				nextFloor.activeComboCode = nil
+				nextFloor.activeComboSteps = nil
+				nextFloor.activeComboRecoverySec = nil
 			end
 		end
 	end
@@ -2787,16 +2935,63 @@ function DungeonRuntimeDomain.stepFloor(
 				if requireMidRange == true and candidate.maxRange < 30 then
 					return false
 				end
+				if candidate.patternCode == "N06" and comedyContext ~= nil then
+					local mults = DungeonRuntimeDomain.resolveBossCastPlanMultipliers(data.monstersById[bossMonsterId])
+					local safeRadius = comedyContext.safeArenaRadius or comedyContext.arenaRadius
+					local dirX = 0
+					local dirZ = 1
+					if comedyContext.aimTargetX ~= nil and comedyContext.aimTargetZ ~= nil then
+						local dx = comedyContext.aimTargetX - comedyContext.bossX
+						local dz = comedyContext.aimTargetZ - comedyContext.bossZ
+						local len = math.sqrt(dx * dx + dz * dz)
+						if len > 1e-4 then
+							dirX = dx / len
+							dirZ = dz / len
+						end
+					end
+					local widthCheck = DungeonRuntimeDomain.resolveSafeN06ChargeWidth(
+						DungeonRuntimeDomain.N06_BASE_WIDTH * mults.chargeWidthMult,
+						safeRadius,
+						comedyContext.arenaCenterX,
+						comedyContext.arenaCenterZ,
+						comedyContext.bossX,
+						comedyContext.bossZ,
+						dirX,
+						dirZ,
+						DungeonRuntimeDomain.N06_BASE_DIST,
+						comedyContext.activeGroundHazards
+					)
+					if not widthCheck.viable then
+						return false
+					end
+				end
 				return validatePatternCandidate(candidate)
 			end,
 			weightMultiplier = function(candidate: BossCombatFSM.BossPatternConfig): number
-				return BossNeutralHabitRules.computeWeightMultiplier(bossMonsterId, candidate.patternCode, {
+				local mult = BossNeutralHabitRules.computeWeightMultiplier(bossMonsterId, candidate.patternCode, {
 					distance = evalDist,
 					targetBehindBoss = false,
 					lastPatternCode = nextFloor.lastPatternCode,
 					tailBroken = brokenParts.Tail == true,
 					isEnraged = boss.isEnraged,
 				})
+				if mainTargetId ~= nil and nextFloor.habitMemoryByUserId ~= nil then
+					local rawMemory = nextFloor.habitMemoryByUserId[mainTargetId]
+					if rawMemory ~= nil then
+						local decayed = BossNeutralHabitRules.decayBehaviorMemory(rawMemory, now)
+						mult *= BossNeutralHabitRules.computeAdaptiveWeightMultiplier(
+							bossMonsterId,
+							candidate.patternCode,
+							decayed,
+							brokenParts.Tail == true
+						)
+					end
+				end
+				-- Pilot enrage evolution (B2 Fox): increase backstep-counter (N08) preference on next safe exchange.
+				if bossMonsterId == 102 and boss.isEnraged == true and candidate.patternCode == "N08" then
+					mult *= DungeonRuntimeDomain.B2_ENRAGE_BACKSTEP_WEIGHT_MULT
+				end
+				return mult
 			end,
 		}
 	end
@@ -2840,7 +3035,10 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 		local readySlot = BossSignatureBudgetRules.peekReadySlot(budget, hpRatio)
 		local entrySettled = nextFloor.bossEntryReadyAt == nil or now >= (nextFloor.bossEntryReadyAt :: number)
-		if readySlot ~= nil and (readySlot.triggerOnStart ~= true or entrySettled) then
+		local p044BlockedAfterN20 = readySlot ~= nil
+			and readySlot.patternCode == "P044_Hyper"
+			and nextFloor.lastPatternCode == "N20"
+		if readySlot ~= nil and not p044BlockedAfterN20 and (readySlot.triggerOnStart ~= true or entrySettled) then
 			local sigPattern = findPatternByCode(patterns, readySlot.patternCode)
 			if sigPattern ~= nil and validatePatternCandidate(sigPattern) then
 				local rule = resolvePatternTargetRule(sigPattern)
@@ -2869,6 +3067,7 @@ function DungeonRuntimeDomain.stepFloor(
 						math.max(prevUntil, clock + BossGimmickRules.P046_POST_REFLECT_COOLDOWN_SEC)
 				end
 				nextFloor.bossCastSeq += 1
+				resetCastOutcomeTracking(nextFloor)
 				table.insert(
 					events,
 					withPatternFeel({
@@ -2909,6 +3108,7 @@ function DungeonRuntimeDomain.stepFloor(
 					nextFloor.patternCooldownUntil[p047.id] = now + cooldownSec
 				end
 				nextFloor.bossCastSeq += 1
+				resetCastOutcomeTracking(nextFloor)
 				table.insert(
 					events,
 					withPatternFeel({
@@ -3251,6 +3451,173 @@ function DungeonRuntimeDomain.stepFloor(
 			end
 		end
 
+		-- Priority 3A: Pilot neutral combos (N17/N18/N16/N20) — never consumes HP signature slots
+		-- and only runs when no signature slot or comedy gimmick is pending at this safe exchange boundary.
+		-- B7 Bull (N18) and B15 Pomeranian (N20) unlock on enrage at the next safe exchange.
+		local bossMonster = data.monstersById[bossMonsterId]
+		if
+			bossMonster ~= nil
+			and bossMonster.maxComboCount >= 2
+			and DungeonRuntimeDomain.isPilotComboUnlocked(bossMonsterId, boss.isEnraged)
+		then
+			local availableCodes: { [string]: boolean } = {}
+			local cooldownReadyByCode: { [string]: boolean } = {}
+			local patternByCode: { [string]: BossCombatFSM.BossPatternConfig } = {}
+			local comboSelectCtx = buildSelectContext(hpRatio, false, distToMain)
+			for _, candidate in patterns do
+				if BossNeutralHabitRules.isNeutralCode(candidate.patternCode) then
+					patternByCode[candidate.patternCode] = candidate
+					local cdUntil = nextFloor.patternCooldownUntil[candidate.id]
+					local cdReady = cdUntil == nil or now >= cdUntil
+					cooldownReadyByCode[candidate.patternCode] = cdReady
+					local valid = true
+					if comboSelectCtx.validateCandidate ~= nil then
+						valid = comboSelectCtx.validateCandidate(candidate)
+					end
+					if valid then
+						availableCodes[candidate.patternCode] = true
+					end
+				end
+			end
+			local effectiveComboChance = bossMonster.comboContinueChance
+			if bossMonsterId == 102 and boss.isEnraged == true then
+				effectiveComboChance =
+					math.min(0.90, effectiveComboChance * DungeonRuntimeDomain.B2_ENRAGE_N17_CHANCE_MULT)
+			end
+			if mainTargetId ~= nil and nextFloor.habitMemoryByUserId ~= nil then
+				local rawMemory = nextFloor.habitMemoryByUserId[mainTargetId]
+				if rawMemory ~= nil then
+					local decayed = BossNeutralHabitRules.decayBehaviorMemory(rawMemory, now)
+					local adaptiveCode = if bossMonsterId == 102
+						then "N08"
+						elseif bossMonsterId == 107 then "N18"
+						elseif bossMonsterId == 115 then "N20"
+						else "N06"
+					local adaptiveMult = BossNeutralHabitRules.computeAdaptiveWeightMultiplier(
+						bossMonsterId,
+						adaptiveCode,
+						decayed,
+						brokenParts.Tail == true
+					)
+					effectiveComboChance = math.min(0.90, effectiveComboChance * adaptiveMult)
+				end
+			end
+			local comboPlan = BossNeutralComboRules.selectPilotCombo({
+				monsterId = bossMonsterId,
+				distance = distToMain,
+				tailBroken = brokenParts.Tail == true,
+				lastPatternCode = nextFloor.lastPatternCode,
+				minComboCount = bossMonster.minComboCount,
+				maxComboCount = bossMonster.maxComboCount,
+				comboContinueChance = effectiveComboChance,
+				comboRecoverySec = bossMonster.comboRecoverySec,
+				availableCodes = availableCodes,
+				cooldownReadyByCode = cooldownReadyByCode,
+				arenaHasSpace = true,
+				bossCanAct = true,
+				targetPresent = mainTargetId ~= nil,
+				inExhaustedOrRecovery = false,
+				atSafeExchangeBoundary = true,
+				pendingSignature = readySlot ~= nil or (budget ~= nil and budget.pendingSlot ~= nil),
+				pendingComedyGimmick = false,
+			}, rng)
+			if comboPlan ~= nil and comboPlan.comboCode ~= nil and #comboPlan.steps >= 2 then
+				local comboCode = comboPlan.comboCode
+				local firstStepPattern = patternByCode[comboPlan.steps[1]]
+				if firstStepPattern ~= nil then
+					local rule = resolvePatternTargetRule(firstStepPattern)
+					local nextAggro, patternTargetId =
+						BossAggroRules.selectPatternTarget(nextFloor.aggro, rule, aggroCandidates, rng)
+					nextFloor.aggro = nextAggro
+					nextFloor.threatByUserId = nextAggro.threatByUserId
+					local chosenTarget = patternTargetId or mainTargetId
+					local comboPattern = table.clone(firstStepPattern)
+					comboPattern.patternCode = comboCode
+					comboPattern.patternCategory = "Combo"
+					comboPattern.preserveTimingFloors = true
+					comboPattern.moveDist = nil
+					comboPattern.moveStartSec = nil
+					comboPattern.moveEndSec = nil
+					comboPattern.moveDist2 = nil
+					comboPattern.moveStartSec2 = nil
+					comboPattern.moveEndSec2 = nil
+
+					local mults = DungeonRuntimeDomain.resolveBossCastPlanMultipliers(bossMonster)
+					local previewPlan = BossMultiStageRules.buildCastPlan(comboCode, {
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq + 1,
+						originX = if comedyContext ~= nil then comedyContext.bossX else 0,
+						originZ = if comedyContext ~= nil then comedyContext.bossZ else 0,
+						dirX = 0,
+						dirZ = 1,
+						floorY = 0,
+						startServerTime = 0,
+						baseDamage = bossMonster.baseDamage,
+						arenaShape = floorCfg.arenaShape,
+						arenaRadius = if comedyContext ~= nil then comedyContext.arenaRadius else 75,
+						arenaCenterX = if comedyContext ~= nil then comedyContext.arenaCenterX else 0,
+						arenaCenterZ = if comedyContext ~= nil then comedyContext.arenaCenterZ else 0,
+						isEnraged = boss.isEnraged,
+						brokenParts = brokenParts,
+						monsterId = bossMonsterId,
+						neutralSpeedMult = mults.neutralSpeedMult,
+						patternCastSpeedMult = mults.patternCastSpeedMult,
+						chargeWidthMult = mults.chargeWidthMult,
+						chargeSpeedMult = mults.chargeSpeedMult,
+						recoveryMult = mults.recoveryMult,
+						comboSteps = comboPlan.steps,
+						comboRecoverySec = bossMonster.comboRecoverySec,
+					})
+					if previewPlan ~= nil and #previewPlan.stages > 0 then
+						local firstStage = previewPlan.stages[1].stage
+						local lastStage = previewPlan.stages[#previewPlan.stages].stage
+						comboPattern.telegraphSec = firstStage.hitStartServerTime
+						comboPattern.hitStartSec = firstStage.hitStartServerTime
+						comboPattern.hitEndSec = lastStage.hitEndServerTime
+						comboPattern.trackStopSec = firstStage.lockAtServerTime
+						comboPattern.recoveryEndSec = previewPlan.recoveryEndServerTime
+					end
+
+					boss = BossCombatFSM.startPattern(boss, comboPattern)
+					nextFloor.bossPatternTargetUserId = chosenTarget
+					nextFloor.bossTargetUserId = chosenTarget
+					nextFloor.lastPatternCode = comboCode
+					nextFloor.activeComboCode = comboCode
+					nextFloor.activeComboSteps = table.clone(comboPlan.steps)
+					nextFloor.activeComboRecoverySec = bossMonster.comboRecoverySec
+					nextFloor.pendingPostAttackDelaySec = nil
+					nextFloor.signatureBudget =
+						BossSignatureBudgetRules.markNeutralExchangeStarted(nextFloor.signatureBudget)
+					for _, stepCode in comboPlan.steps do
+						local stepPat = patternByCode[stepCode]
+						if stepPat ~= nil and stepPat.cooldownSec ~= nil and stepPat.cooldownSec > 0 then
+							nextFloor.patternCooldownUntil[stepPat.id] = now + stepPat.cooldownSec
+						end
+					end
+					nextFloor.bossCastSeq += 1
+					resetCastOutcomeTracking(nextFloor)
+					table.insert(
+						events,
+						withPatternFeel({
+							floor = floorNumber,
+							kind = "PatternStarted",
+							castId = nextFloor.bossCastSeq,
+							stageId = 1,
+							resetSeq = nextFloor.bossResetSeq,
+							patternCode = comboCode,
+							targetUserId = chosenTarget,
+							mainTargetUserId = mainTargetId,
+							patternTargetUserId = chosenTarget,
+							comboCode = comboCode,
+							comboSteps = table.clone(comboPlan.steps),
+							comboRecoverySec = bossMonster.comboRecoverySec,
+						}, comboPattern)
+					)
+					return
+				end
+			end
+		end
+
 		local selectContext = buildSelectContext(hpRatio, false, distToMain)
 		local pattern = BossCombatFSM.choosePattern(patterns, distToMain, rng, selectContext)
 		if pattern ~= nil then
@@ -3290,12 +3657,21 @@ function DungeonRuntimeDomain.stepFloor(
 						tunedPattern.recoveryEndSec = math.max(pattern.recoveryEndSec, tunedPattern.hitEndSec + 1.80)
 					end
 				elseif pattern.patternCode == "N08" then
+					local hitStartSec = if tailBroken then 1.31 else 1.20
+					local hitEndSec = hitStartSec + 0.42
+					local recoverySec = if tailBroken then 3.10 else 2.70
+					tunedPattern.telegraphSec = hitStartSec
+					tunedPattern.hitStartSec = hitStartSec
+					tunedPattern.hitEndSec = hitEndSec
+					tunedPattern.recoveryEndSec = math.max(pattern.recoveryEndSec, hitEndSec + recoverySec)
+					tunedPattern.trackStopSec = 0.85
 					tunedPattern.moveDist = -16
 					tunedPattern.moveStartSec = 0
 					tunedPattern.moveEndSec = 0.55
-					tunedPattern.moveDist2 = if tailBroken then 26 else 34
-					tunedPattern.moveStartSec2 = if tailBroken then 1.31 else 1.20
-					tunedPattern.moveEndSec2 = if tailBroken then 1.73 else 1.62
+					-- Post-backstep pounce movement is owned by lock-time lockedChargeEndX/Z in DungeonRuntimeAdapter.
+					tunedPattern.moveDist2 = nil
+					tunedPattern.moveStartSec2 = nil
+					tunedPattern.moveEndSec2 = nil
 				end
 				activePattern = tunedPattern
 				nextFloor.pendingPostAttackDelaySec = nil
@@ -3355,6 +3731,7 @@ function DungeonRuntimeDomain.stepFloor(
 					math.max(prevUntil, clock + BossGimmickRules.P046_POST_REFLECT_COOLDOWN_SEC)
 			end
 			nextFloor.bossCastSeq += 1
+			resetCastOutcomeTracking(nextFloor)
 			table.insert(
 				events,
 				withPatternFeel({
@@ -4893,12 +5270,20 @@ function DungeonRuntimeDomain.stepFloor(
 	if wasPatternActive and stepped.phase == "Idle" then
 		local extraDelay = nextFloor.pendingPostAttackDelaySec or 0
 		nextFloor.pendingPostAttackDelaySec = nil
-		nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC + extraDelay
+		nextFloor.activeComboCode = nil
+		nextFloor.activeComboSteps = nil
+		nextFloor.activeComboRecoverySec = nil
+		local intervalMult = if monster ~= nil then monster.attackIntervalMult else 1
+		local idleWait = BossCombatFSM.computeAttackIntervalWait(POST_PATTERN_IDLE_SEC + extraDelay, intervalMult)
+		nextFloor.nextPatternAllowedAt = now + idleWait
 		if nextFloor.signatureBudget ~= nil then
 			nextFloor.signatureBudget = BossSignatureBudgetRules.collapsePendingToLowest(nextFloor.signatureBudget)
 		end
 	elseif stepped.phase ~= "Telegraph" and stepped.phase ~= "Active" and stepped.phase ~= "Recovery" then
 		nextFloor.pendingPostAttackDelaySec = nil
+		nextFloor.activeComboCode = nil
+		nextFloor.activeComboSteps = nil
+		nextFloor.activeComboRecoverySec = nil
 	end
 	boss = stepped
 	if approachTimedOut then
@@ -5416,6 +5801,457 @@ function DungeonRuntimeDomain.forceTriggerGymComedy(
 		return false, "NoPlacement", world, {}
 	end
 	return true, "GymComedyTriggered", nextWorld, events
+end
+
+local function positiveFiniteMultiplier(raw: any, fallback: number): number
+	if type(raw) == "number" and raw == raw and raw > 0 and raw < math.huge then
+		return raw
+	end
+	return fallback
+end
+
+function DungeonRuntimeDomain.resolveBossCastPlanMultipliers(
+	monster: DungeonTableLoader.MonsterConfig?
+): BossCastPlanMultipliers
+	return {
+		neutralSpeedMult = positiveFiniteMultiplier(if monster ~= nil then monster.attackSpeedMult else nil, 1),
+		patternCastSpeedMult = positiveFiniteMultiplier(
+			if monster ~= nil then monster.patternCastSpeedMult else nil,
+			1
+		),
+		chargeWidthMult = positiveFiniteMultiplier(if monster ~= nil then monster.chargeWidthMult else nil, 1),
+		chargeSpeedMult = positiveFiniteMultiplier(if monster ~= nil then monster.chargeSpeedMult else nil, 1),
+		recoveryMult = positiveFiniteMultiplier(if monster ~= nil then monster.recoveryMult else nil, 1),
+	}
+end
+
+local function subtractIntervals(
+	baseStart: number,
+	baseEnd: number,
+	blocked: { { a: number, b: number } }
+): { { a: number, b: number } }
+	if baseEnd <= baseStart then
+		return {}
+	end
+	local current: { { a: number, b: number } } = { { a = baseStart, b = baseEnd } }
+	for _, hole in blocked do
+		local nextList: { { a: number, b: number } } = {}
+		for _, seg in current do
+			if hole.b <= seg.a or hole.a >= seg.b then
+				table.insert(nextList, seg)
+			else
+				if hole.a > seg.a then
+					table.insert(nextList, { a = seg.a, b = hole.a })
+				end
+				if hole.b < seg.b then
+					table.insert(nextList, { a = hole.b, b = seg.b })
+				end
+			end
+		end
+		current = nextList
+		if #current == 0 then
+			break
+		end
+	end
+	return current
+end
+
+function DungeonRuntimeDomain.resolveSafeN06ChargeWidth(
+	requestedWidth: number,
+	effectiveArenaRadius: number,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	originX: number,
+	originZ: number,
+	dirX: number,
+	dirZ: number,
+	chargeLength: number?,
+	activeGroundHazards: { { x: number, z: number, radius: number } }?
+): SafeChargeWidthResult
+	local reqW = positiveFiniteMultiplier(requestedWidth, DungeonRuntimeDomain.N06_BASE_WIDTH)
+	local radius = if type(effectiveArenaRadius) == "number"
+			and effectiveArenaRadius == effectiveArenaRadius
+			and effectiveArenaRadius > 0
+			and effectiveArenaRadius < math.huge
+		then effectiveArenaRadius
+		else 75
+	local len = if type(chargeLength) == "number"
+			and chargeLength == chargeLength
+			and chargeLength >= 0
+			and chargeLength < math.huge
+		then chargeLength
+		else DungeonRuntimeDomain.N06_BASE_DIST
+
+	local ndx = if type(dirX) == "number" and dirX == dirX then dirX else 0
+	local ndz = if type(dirZ) == "number" and dirZ == dirZ then dirZ else 1
+	local dLen = math.sqrt(ndx * ndx + ndz * ndz)
+	if dLen <= 1e-6 then
+		ndx, ndz = 0, 1
+	else
+		ndx /= dLen
+		ndz /= dLen
+	end
+	local perpX = -ndz
+	local perpZ = ndx
+
+	local relX = originX - arenaCenterX
+	local relZ = originZ - arenaCenterZ
+	local tClosest = math.clamp(-(relX * ndx + relZ * ndz), 0, len)
+	local sampleX = originX + ndx * tClosest
+	local sampleZ = originZ + ndz * tClosest
+	local dAlong = (sampleX - arenaCenterX) * ndx + (sampleZ - arenaCenterZ) * ndz
+	local dPerp = (sampleX - arenaCenterX) * perpX + (sampleZ - arenaCenterZ) * perpZ
+
+	local chordHalfSq = radius * radius - dAlong * dAlong
+	if chordHalfSq <= 0 then
+		return {
+			viable = false,
+			finalWidth = 0,
+			clamped = true,
+			maxSafeWidth = 0,
+		}
+	end
+	local chordHalf = math.sqrt(chordHalfSq)
+	local posBoundary = math.max(0, chordHalf - dPerp)
+	local negBoundary = math.max(0, chordHalf + dPerp)
+
+	local posBlocked: { { a: number, b: number } } = {}
+	local negBlocked: { { a: number, b: number } } = {}
+	if type(activeGroundHazards) == "table" then
+		for _, hazard in activeGroundHazards do
+			if
+				type(hazard) == "table"
+				and type(hazard.x) == "number"
+				and type(hazard.z) == "number"
+				and type(hazard.radius) == "number"
+				and hazard.radius > 0
+			then
+				local hAlong = (hazard.x - originX) * ndx + (hazard.z - originZ) * ndz
+				if hAlong >= -hazard.radius and hAlong <= len + hazard.radius then
+					local hPerp = (hazard.x - originX) * perpX + (hazard.z - originZ) * perpZ
+					local lo = hPerp - hazard.radius
+					local hi = hPerp + hazard.radius
+					if hi > 0 then
+						table.insert(posBlocked, { a = math.max(0, lo), b = hi })
+					end
+					if lo < 0 then
+						table.insert(negBlocked, { a = math.max(0, -hi), b = -lo })
+					end
+				end
+			end
+		end
+	end
+
+	local minLane = DungeonRuntimeDomain.MIN_N06_ESCAPE_LANE_STUDS
+	local maxHalfWidth = -1
+	local function scanIntervals(intervals: { { a: number, b: number } })
+		for _, seg in intervals do
+			if seg.b - seg.a >= minLane then
+				local candidateHalf = seg.b - minLane
+				if candidateHalf > maxHalfWidth then
+					maxHalfWidth = candidateHalf
+				end
+			end
+		end
+	end
+	scanIntervals(subtractIntervals(0, posBoundary, posBlocked))
+	scanIntervals(subtractIntervals(0, negBoundary, negBlocked))
+
+	local maxSafeWidth = if maxHalfWidth > 0 then maxHalfWidth * 2 else 0
+	if maxSafeWidth < DungeonRuntimeDomain.MIN_N06_CLAMPED_WIDTH then
+		return {
+			viable = false,
+			finalWidth = 0,
+			clamped = true,
+			maxSafeWidth = maxSafeWidth,
+		}
+	end
+	local finalWidth = math.min(reqW, maxSafeWidth)
+	return {
+		viable = true,
+		finalWidth = finalWidth,
+		clamped = finalWidth < reqW - 1e-6,
+		maxSafeWidth = maxSafeWidth,
+	}
+end
+
+function DungeonRuntimeDomain.syncActivePatternWithCastPlan(
+	boss: BossCombatFSM.BossState,
+	plan: BossMultiStageRules.CastPlan,
+	now: number,
+	multipliers: BossCastPlanMultipliers?
+): CastPlanFsmSyncResult
+	local livePattern = boss.activePattern
+	if livePattern == nil or livePattern.patternCode ~= plan.patternCode then
+		return { synced = false, dashDurationSec = nil }
+	end
+	local hasCustomMult = multipliers ~= nil
+		and (
+			multipliers.neutralSpeedMult ~= 1
+			or multipliers.patternCastSpeedMult ~= 1
+			or multipliers.chargeSpeedMult ~= 1
+			or multipliers.recoveryMult ~= 1
+		)
+	if plan.syncFsmTiming ~= true and not hasCustomMult then
+		return { synced = false, dashDurationSec = nil }
+	end
+
+	-- Prevent double speed multiplication in BossCombatFSM.step now that the CastPlan owns the timeline.
+	livePattern.preserveTimingFloors = true
+	local elapsed = boss.phaseElapsed
+	local function toFsm(at: number): number
+		return math.max(0, elapsed + (at - now))
+	end
+
+	local firstBp = plan.stages[1]
+	local lastBp = plan.stages[#plan.stages]
+	local firstStage = if firstBp ~= nil then firstBp.stage else nil
+	local lastStage = if lastBp ~= nil then lastBp.stage else nil
+
+	if plan.damageStateOverride ~= nil and lastStage ~= nil then
+		livePattern.telegraphSec = toFsm(lastStage.hitStartServerTime)
+		livePattern.hitStartSec = livePattern.telegraphSec
+		livePattern.hitEndSec = math.max(livePattern.hitStartSec, toFsm(lastStage.hitEndServerTime))
+		if livePattern.activeDamageState == "Reflect" then
+			livePattern.activeDamageState = "HyperArmor"
+		end
+	elseif firstStage ~= nil and lastStage ~= nil then
+		livePattern.telegraphSec = toFsm(firstStage.hitStartServerTime)
+		livePattern.hitStartSec = livePattern.telegraphSec
+		livePattern.hitEndSec = math.max(livePattern.hitStartSec, toFsm(lastStage.hitEndServerTime))
+		livePattern.trackStopSec = toFsm(firstStage.lockAtServerTime)
+	end
+	livePattern.recoveryEndSec = math.max(livePattern.hitEndSec, toFsm(plan.recoveryEndServerTime))
+
+	local dashDurationSec: number? = nil
+	if
+		(plan.patternCode == "N06" or BossMultiStageRules.isPilotComboPattern(plan.patternCode))
+		and firstStage ~= nil
+	then
+		if plan.patternCode == "N06" then
+			dashDurationSec = math.max(0.05, firstStage.hitEndServerTime - firstStage.hitStartServerTime)
+		end
+		-- Charge/combo movement is driven by lock-time lockedChargeEndX/Z and per-stage trajectories in the adapter.
+		livePattern.moveDist = nil
+		livePattern.moveStartSec = nil
+		livePattern.moveEndSec = nil
+		livePattern.moveDist2 = nil
+		livePattern.moveStartSec2 = nil
+		livePattern.moveEndSec2 = nil
+	end
+
+	return {
+		synced = true,
+		dashDurationSec = dashDurationSec,
+	}
+end
+
+function DungeonRuntimeDomain.applySingleWallCrash(
+	boss: BossCombatFSM.BossState,
+	castId: number,
+	lastWallCrashCastId: number?
+): (BossCombatFSM.BossState, boolean, number)
+	if lastWallCrashCastId ~= nil and lastWallCrashCastId == castId then
+		return boss, false, lastWallCrashCastId
+	end
+	local stunnedBoss, applied = BossCombatFSM.applyWallCrashStun(boss, BossCombatFSM.WALL_CRASH_STUN_SEC)
+	if not applied then
+		return boss, false, lastWallCrashCastId or 0
+	end
+	return stunnedBoss, true, castId
+end
+
+function DungeonRuntimeDomain.cancelActiveCombo(
+	floorState: FloorRuntimeState,
+	reason: BossNeutralComboRules.ComboCancelReason
+): boolean
+	if floorState.activeComboCode == nil then
+		return false
+	end
+	local inExhaustedOrRecovery = floorState.boss.phase == "Recovery"
+	if not BossNeutralComboRules.shouldCancelRemainingSteps(reason, inExhaustedOrRecovery) then
+		return false
+	end
+	floorState.activeComboCode = nil
+	floorState.activeComboSteps = nil
+	floorState.activeComboRecoverySec = nil
+	if
+		not inExhaustedOrRecovery
+		and (floorState.boss.phase == "Telegraph" or floorState.boss.phase == "Active")
+		and floorState.boss.activePattern ~= nil
+		and BossMultiStageRules.isPilotComboPattern(floorState.boss.activePattern.patternCode)
+	then
+		local nextBoss = copyBoss(floorState.boss)
+		nextBoss.phase = "Idle"
+		nextBoss.phaseElapsed = 0
+		nextBoss.statusDuration = 0
+		nextBoss.activePattern = nil
+		nextBoss.facingLocked = false
+		nextBoss.movedDistInPattern = 0
+		floorState.boss = nextBoss
+		floorState.bossPatternTargetUserId = nil
+	end
+	return true
+end
+
+-- Pilot enrage combo unlock gate:
+-- B7 Bull (107) unlocks N18 on enrage; B15 Pomeranian (115) unlocks N20 on enrage.
+-- B2 Fox (102) N17 and B10 Rhino (110) N16 are available in neutral (their enrage evolutions are weight / magma trail).
+function DungeonRuntimeDomain.isPilotComboUnlocked(monsterId: number, isEnraged: boolean): boolean
+	if monsterId == 107 or monsterId == 115 then
+		return isEnraged == true
+	end
+	if monsterId == 102 or monsterId == 110 then
+		return true
+	end
+	return false
+end
+
+-- Records a server-observed target behavior at an exchange boundary.
+-- Never mutates an in-flight attack's direction, target, or selection.
+function DungeonRuntimeDomain.recordObservedTargetBehavior(
+	world: DungeonWorldState,
+	ownerUserId: number,
+	targetUserId: number,
+	tag: BossNeutralHabitRules.BehaviorTag,
+	now: number,
+	amount: number?
+): DungeonWorldState
+	local nextWorld = copyWorld(world)
+	local nextFloor = nextWorld.floors[ownerUserId]
+	if nextFloor == nil or nextFloor.session.bossZonePlayers[targetUserId] ~= true then
+		return nextWorld
+	end
+	local map = nextFloor.habitMemoryByUserId
+	if map == nil then
+		map = {}
+		nextFloor.habitMemoryByUserId = map
+	end
+	map[targetUserId] = BossNeutralHabitRules.recordObservedBehavior(map[targetUserId], tag, now, amount)
+	return nextWorld
+end
+
+-- Tracks unique players hit by the current cast so whiff exposure only triggers when castHitUserCount == 0.
+function DungeonRuntimeDomain.recordCastPlayerHit(floorState: FloorRuntimeState, castId: number, userId: number): number
+	if floorState.bossCastSeq ~= castId then
+		return floorState.castHitUserCount or 0
+	end
+	local hitIds = floorState.castHitUserIds
+	if hitIds == nil then
+		hitIds = {}
+		floorState.castHitUserIds = hitIds
+	end
+	if hitIds[userId] ~= true then
+		hitIds[userId] = true
+		floorState.castHitUserCount = (floorState.castHitUserCount or 0) + 1
+	end
+	return floorState.castHitUserCount or 0
+end
+
+-- Resolves AllMissed vs HitAny vs WallCrash exposure once per cast on active window end.
+-- Whiff bonus applies ONLY when castHitUserCount == 0 and NEVER stacks with WallCrash.
+function DungeonRuntimeDomain.resolveCastActiveWindowEnd(
+	floorState: FloorRuntimeState,
+	castId: number,
+	baseRecoverySec: number,
+	whiffBonusSec: number?,
+	wallCrashBonusSec: number?
+): BossCombatFSM.ExposureResolution?
+	if floorState.bossCastSeq ~= castId then
+		return nil
+	end
+	if floorState.castOutcomeResolvedCastId == castId then
+		return floorState.lastAttackExposure
+	end
+	local outcome: BossCombatFSM.AttackOutcome
+	if floorState.castWallCrashed == true then
+		outcome = "WallCrash"
+	elseif (floorState.castHitUserCount or 0) > 0 then
+		outcome = "HitAny"
+	else
+		outcome = "AllMissed"
+	end
+	local patternCode = if floorState.boss.activePattern ~= nil
+		then floorState.boss.activePattern.patternCode
+		else floorState.lastPatternCode
+	local defaultWhiff = if type(patternCode) == "string"
+		then (
+			DungeonRuntimeDomain.WHIFF_BONUS_EXPOSURE_SEC_BY_PATTERN[patternCode]
+			or DungeonRuntimeDomain.DEFAULT_WHIFF_BONUS_SEC
+		)
+		else DungeonRuntimeDomain.DEFAULT_WHIFF_BONUS_SEC
+	local resolvedWhiff = if whiffBonusSec ~= nil then whiffBonusSec else defaultWhiff
+	local resolvedWall = if wallCrashBonusSec ~= nil then wallCrashBonusSec else BossCombatFSM.WALL_CRASH_STUN_SEC
+	local resolution = BossCombatFSM.resolveAttackOutcomeExposure(outcome, baseRecoverySec, resolvedWhiff, resolvedWall)
+	floorState.castOutcomeResolvedCastId = castId
+	floorState.lastAttackExposure = resolution
+	if
+		resolution.outcome == "AllMissed"
+		and resolution.bonusExposureSec > 0
+		and floorState.boss.activePattern ~= nil
+	then
+		floorState.boss.activePattern.recoveryEndSec += resolution.bonusExposureSec
+	end
+	return resolution
+end
+
+-- Pilot enrage evolution (B10 Magma Rhino): enhances magma trail persistence ONLY when escape-lane check passes.
+function DungeonRuntimeDomain.resolveB10EnrageMagmaTrailPersistence(
+	monsterId: number,
+	isEnraged: boolean,
+	baseDurationSec: number,
+	effectiveArenaRadius: number,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	originX: number,
+	originZ: number,
+	dirX: number,
+	dirZ: number,
+	chargeLength: number?,
+	activeGroundHazards: { { x: number, z: number, radius: number } }?
+): {
+	enhanced: boolean,
+	durationSec: number,
+	bonusSec: number,
+}
+	local safeBase = if type(baseDurationSec) == "number"
+			and baseDurationSec == baseDurationSec
+			and baseDurationSec >= 0
+			and baseDurationSec < math.huge
+		then baseDurationSec
+		else 0
+	if monsterId ~= 110 or isEnraged ~= true then
+		return {
+			enhanced = false,
+			durationSec = safeBase,
+			bonusSec = 0,
+		}
+	end
+	local widthCheck = DungeonRuntimeDomain.resolveSafeN06ChargeWidth(
+		DungeonRuntimeDomain.N06_BASE_WIDTH * 1.60,
+		effectiveArenaRadius,
+		arenaCenterX,
+		arenaCenterZ,
+		originX,
+		originZ,
+		dirX,
+		dirZ,
+		chargeLength,
+		activeGroundHazards
+	)
+	if not widthCheck.viable then
+		return {
+			enhanced = false,
+			durationSec = safeBase,
+			bonusSec = 0,
+		}
+	end
+	local bonus = DungeonRuntimeDomain.B10_ENRAGE_MAGMA_TRAIL_BONUS_SEC
+	return {
+		enhanced = true,
+		durationSec = safeBase + bonus,
+		bonusSec = bonus,
+	}
 end
 
 return DungeonRuntimeDomain

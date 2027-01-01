@@ -3,7 +3,7 @@
 - **Owner**: Antigravity (`Gemini Neon`)
 - **Recommended Model**: Antigravity `Gemini Neon` *(cross-system server domain + adapter lock-time movement and telegraph synchronization)*
 - **Fallback Escalation**: N/A (handled directly by Antigravity `Gemini Neon`).
-- **Status**: TODO
+- **Status**: DONE (`scripts/verify.ps1` exit 0 — PASS 1461/1461 tests, 131 files)
 - **Pillar**: BossAction
 - **Prerequisites**: `TASK-314` must be `DONE`.
 
@@ -38,9 +38,9 @@ Wire `BossMultiStageRules.resolveN08PounceAtLock` into `DungeonRuntimeAdapter` a
   4. **Single-Hit Guarantee**: Ensure a player hit during the N08 active stage cannot be damaged twice in the same active window. Preserve normal vs tail-broken windup (`0.65s` / `0.76s`) and recovery windows.
 
 ## 5. Acceptance Criteria (Automated Tests Only)
-- [ ] Domain/sim tests verify N08 lock-time retargeting, post-lock immutability, wall-clamped trajectory shortening, tail-broken cap (`26`), and single-hit deduplication.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0 (`stylua` + `selene` + `lune`).
-- [ ] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
+- [x] Domain/sim tests verify N08 lock-time retargeting, post-lock immutability, wall-clamped trajectory shortening, tail-broken cap (`26`), and single-hit deduplication.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0 (`stylua` + `selene` + `lune`).
+- [x] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
 
 ## 6. Handoff Prompt (Copy & Paste)
 > Select model: **`Gemini Neon` (Antigravity direct)**

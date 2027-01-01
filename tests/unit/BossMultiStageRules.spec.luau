@@ -4,6 +4,38 @@ local fs = require("@lune/fs")
 local BossMultiStageRules = require("../../src/ReplicatedStorage/Shared/Rules/BossMultiStageRules")
 local BossPatternStageRules = require("../../src/ReplicatedStorage/Shared/Rules/BossPatternStageRules")
 
+local function n08Hits(plan: any, px: number, pz: number): boolean
+	local stage = plan.stages[1].stage
+	return BossPatternStageRules.isPointInGeometry(
+		stage.originX,
+		stage.originZ,
+		stage.dirX,
+		stage.dirZ,
+		px,
+		pz,
+		stage.geometry
+	)
+end
+
+local function n08TargetCtx(targetX: number, targetZ: number, overrides: { [string]: any }?): any
+	local extra: { [string]: any } = {
+		arenaShape = "Circle",
+		arenaRadius = 75,
+		arenaCenterX = 0,
+		arenaCenterZ = 0,
+		mainTargetUserId = 7,
+		targetPositions = {
+			{ userId = 7, x = targetX, z = targetZ },
+		},
+	}
+	if overrides ~= nil then
+		for key, value in overrides do
+			extra[key] = value
+		end
+	end
+	return extra
+end
+
 local NAN = 0 / 0
 local HUGE = math.huge
 
@@ -353,8 +385,8 @@ return function(t: any)
 
 		local n08 = mustPlan("N08")
 		assert.equal(n08.stages[1].stage.geometry.shape, "Line")
-		-- Covers -16 backstep + up to 18 trigger range (34 center travel + 6 extended kicking foot reach = 40 studs).
-		assert.near(n08.stages[1].stage.geometry.length :: number, 40, 1e-6)
+		-- Fallback (no locked target): facing-axis 34-stud pounce; hitbox equals travel (no extra +6).
+		assert.near(n08.stages[1].stage.geometry.length :: number, 34, 1e-6)
 		assert.near(n08.stages[1].stage.geometry.width :: number, 12, 1e-6)
 		assert.near(n08.stages[1].stage.hitStartServerTime, 11.20, 1e-9)
 		assert.near(n08.stages[1].stage.hitEndServerTime, 11.62, 1e-9)
@@ -364,7 +396,109 @@ return function(t: any)
 		assert.equal(n08.stages[1].launchHeight, nil)
 
 		local n08Broken = mustPlan("N08", { brokenParts = { Tail = true } })
-		assert.near(n08Broken.stages[1].stage.geometry.length :: number, 32, 1e-6)
+		assert.near(n08Broken.stages[1].stage.geometry.length :: number, 26, 1e-6)
+		assert.near(n08Broken.stages[1].stage.hitStartServerTime, 11.31, 1e-9)
+		assert.near(n08Broken.recoveryEndServerTime - n08Broken.stages[1].stage.hitEndServerTime, 3.10, 1e-9)
+	end)
+
+	t.test("N08 lock-time retarget hits stationary in-range targets and misses post-lock dodges", function()
+		local function planAt(dist: number, broken: boolean?, originX: number?, originZ: number?): any
+			return mustPlan(
+				"N08",
+				n08TargetCtx(0, dist, {
+					originX = originX or 0,
+					originZ = originZ or 0,
+					brokenParts = { Tail = broken == true },
+				})
+			)
+		end
+
+		for _, dist in { 0, 9, 18 } do
+			local plan = planAt(dist, false)
+			local stage = plan.stages[1].stage
+			assert.near(stage.originZ, -16, 1e-6, "backstep origin dist " .. tostring(dist))
+			assert.near(stage.geometry.width :: number, 12, 1e-6)
+			assert.near(stage.geometry.length :: number, stage.originZ * -1 + (plan.lockedChargeEndZ :: number), 1e-6)
+			assert.truthy(n08Hits(plan, 0, dist), "stationary open-space hit at " .. tostring(dist))
+			assert.falsy(n08Hits(plan, 8, dist), "post-lock side-step miss at " .. tostring(dist))
+			assert.near(plan.recoveryEndServerTime - stage.hitEndServerTime, 2.70, 1e-9)
+			assert.near(stage.hitStartServerTime - stage.startServerTime, 0.65, 1e-9)
+		end
+
+		-- Initial 18: lock after backstep is 34 studs away; +6 overshoot hits the 40 cap.
+		local far = planAt(18, false)
+		assert.near(far.stages[1].stage.geometry.length :: number, 40, 1e-6)
+		assert.near(far.lockedChargeEndZ :: number, 24, 1e-6)
+		assert.falsy(n08Hits(far, 0, 34), "post-lock retreat beyond travel has no phantom reach")
+
+		-- Tail-broken cap 26: stationary 0 and 9 still hit; 18 is outside the shortened travel.
+		assert.truthy(n08Hits(planAt(0, true), 0, 0), "tail-broken stationary 0")
+		assert.truthy(n08Hits(planAt(9, true), 0, 9), "tail-broken stationary 9")
+		local brokenFar = planAt(18, true)
+		assert.near(brokenFar.stages[1].stage.geometry.length :: number, 26, 1e-6)
+		assert.falsy(n08Hits(brokenFar, 0, 18), "tail-broken out-of-range 18 has no phantom extra reach")
+		assert.near(
+			brokenFar.stages[1].stage.hitStartServerTime - brokenFar.stages[1].stage.startServerTime,
+			0.76,
+			1e-9
+		)
+		assert.near(brokenFar.recoveryEndServerTime - brokenFar.stages[1].stage.hitEndServerTime, 3.10, 1e-9)
+
+		-- Overlap at the backstep origin uses fallback facing and at least 8 studs of travel.
+		local overlap = BossMultiStageRules.resolveN08PounceAtLock(0, -16, 0, -16, 0, 1, false, 0, 0, 75)
+		assert.near(overlap.dirX, 0, 1e-9)
+		assert.near(overlap.dirZ, 1, 1e-9)
+		assert.near(overlap.travelDist, 8, 1e-6)
+		assert.near(overlap.hitboxLength, overlap.travelDist, 1e-9)
+		local overlapPlan = mustPlan("N08", n08TargetCtx(0, -16))
+		assert.near(overlapPlan.stages[1].stage.geometry.length :: number, 8, 1e-6)
+		assert.truthy(n08Hits(overlapPlan, 0, -16), "overlapping lock still covers the frozen point")
+
+		-- Degenerate fallback dir becomes +Z.
+		local degenerate = BossMultiStageRules.resolveN08PounceAtLock(0, 0, 0, 0, 0, 0, false, 0, 0, 75)
+		assert.near(degenerate.dirX, 0, 1e-9)
+		assert.near(degenerate.dirZ, 1, 1e-9)
+
+		-- Back-wall clamp: originZ=-65 facing +Z clamps backstep inside radius 75-8.
+		local backWall = mustPlan(
+			"N08",
+			n08TargetCtx(0, -56, {
+				originZ = -65,
+			})
+		)
+		assert.truthy(backWall.stages[1].stage.originZ >= -67.01, "back-wall backstep stays inside arena")
+		assert.truthy(n08Hits(backWall, 0, -56), "stationary target after back-wall clamp is hit")
+
+		-- Landing-wall clamp shortens travel and hitbox together.
+		local landWall = mustPlan(
+			"N08",
+			n08TargetCtx(0, 64, {
+				originZ = 55,
+			})
+		)
+		local landStage = landWall.stages[1].stage
+		assert.truthy((landWall.lockedChargeEndZ :: number) <= 67.01, "landing stays inside arena pad")
+		assert.near(
+			landStage.geometry.length :: number,
+			(landWall.lockedChargeEndZ :: number) - landStage.originZ,
+			1e-6
+		)
+		assert.truthy((landStage.geometry.length :: number) < 40, "wall clamp shortens travel below the open-space cap")
+		assert.falsy(n08Hits(landWall, 0, 72), "beyond-wall target has no phantom extra reach")
+
+		-- Direct resolver: normal vs tail-broken caps on a long lock distance.
+		local intactCap = BossMultiStageRules.resolveN08PounceAtLock(0, -16, 0, 40, 0, 1, false, 0, 0, 75)
+		assert.near(intactCap.travelDist, 40, 1e-6)
+		assert.equal(intactCap.hitboxLength, intactCap.travelDist)
+		local brokenCap = BossMultiStageRules.resolveN08PounceAtLock(0, -16, 0, 40, 0, 1, true, 0, 0, 75)
+		assert.near(brokenCap.travelDist, 26, 1e-6)
+		assert.equal(brokenCap.hitboxLength, brokenCap.travelDist)
+
+		-- Non-finite target falls back to facing and the overlap travel floor.
+		local nanTarget = BossMultiStageRules.resolveN08PounceAtLock(0, -16, NAN, 0, 1, 0, false, 0, 0, 75)
+		assert.near(nanTarget.dirX, 1, 1e-9)
+		assert.near(nanTarget.dirZ, 0, 1e-9)
+		assert.near(nanTarget.travelDist, 8, 1e-6)
 	end)
 
 	t.test("P015 defaults to 2 bursts with 1.15s anti-chain-hit spacing and 2.95s Charge3 punish window", function()
@@ -1507,5 +1641,148 @@ return function(t: any)
 		assert.equal(plan.damageStateOverride, "GroggyExpose")
 		assert.near(plan.exhaustedStartServerTime, plan.reflectWindowEndServerTime, 1e-9)
 		assert.equal(plan.exhaustedDurationSec, 4.5)
+	end)
+
+	t.test("identity or invalid multipliers keep baseline N06 and P044_Hyper timings", function()
+		local function snapshot(plan: any): { number }
+			local stage = plan.stages[1].stage
+			return {
+				stage.hitStartServerTime,
+				stage.hitEndServerTime,
+				plan.recoveryEndServerTime,
+				stage.geometry.width or 0,
+				stage.geometry.length or 0,
+			}
+		end
+		local baseline = snapshot(mustPlan("N06", { arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 }))
+		for _, bad in { 1, 0, -2, NAN, HUGE, -HUGE } do
+			local plan = mustPlan("N06", {
+				arenaRadius = 75,
+				arenaCenterX = 0,
+				arenaCenterZ = 0,
+				neutralSpeedMult = bad,
+				patternCastSpeedMult = bad,
+				chargeWidthMult = bad,
+				chargeSpeedMult = bad,
+				recoveryMult = bad,
+			})
+			local got = snapshot(plan)
+			for i = 1, #baseline do
+				assert.near(got[i], baseline[i], 1e-9)
+			end
+		end
+		local hyper = mustPlan("P044_Hyper", { monsterId = 115 })
+		assert.near(hyper.stages[2].stage.hitStartServerTime - hyper.stages[1].stage.hitStartServerTime, 1.35, 1e-9)
+		assert.equal(hyper.exhaustedDurationSec, 2.50)
+		local hyperBad = mustPlan("P044_Hyper", {
+			monsterId = 115,
+			patternCastSpeedMult = NAN,
+			recoveryMult = 0,
+			chargeWidthMult = 2,
+			chargeSpeedMult = 2,
+		})
+		assert.near(
+			hyperBad.stages[2].stage.hitStartServerTime - hyperBad.stages[1].stage.hitStartServerTime,
+			1.35,
+			1e-9
+		)
+		assert.equal(hyperBad.exhaustedDurationSec, 2.50)
+		assert.equal(hyperBad.stages[1].stage.geometry.width, 20.0)
+	end)
+
+	t.test("isolated multipliers change only their intended N06 or cast segment and honor floors", function()
+		local n03 = mustPlan("N03")
+		local n03Fast = mustPlan("N03", { neutralSpeedMult = 2 })
+		assert.near(n03Fast.stages[1].stage.hitStartServerTime - 10, 0.65, 1e-9)
+		assert.near(
+			n03Fast.recoveryEndServerTime - n03Fast.stages[1].stage.hitEndServerTime,
+			n03.recoveryEndServerTime - n03.stages[1].stage.hitEndServerTime,
+			1e-9
+		)
+		local n03Cast = mustPlan("N03", { patternCastSpeedMult = 2 })
+		assert.near(n03Cast.stages[1].stage.hitStartServerTime, n03.stages[1].stage.hitStartServerTime, 1e-9)
+
+		local n06 = mustPlan("N06", { arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 })
+		local wide = mustPlan("N06", {
+			arenaRadius = 75,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			chargeWidthMult = 1.3,
+		})
+		assert.near(wide.stages[1].stage.geometry.width, 14.3, 1e-9)
+		assert.near(wide.stages[1].stage.hitEndServerTime, n06.stages[1].stage.hitEndServerTime, 1e-9)
+		assert.near(wide.recoveryEndServerTime - wide.stages[1].stage.hitEndServerTime, 1.80, 1e-9)
+
+		local fastCharge = mustPlan("N06", {
+			arenaRadius = 75,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			chargeSpeedMult = 2,
+		})
+		assert.near(fastCharge.stages[1].stage.hitStartServerTime, n06.stages[1].stage.hitStartServerTime, 1e-9)
+		assert.near(
+			fastCharge.stages[1].stage.hitEndServerTime - fastCharge.stages[1].stage.hitStartServerTime,
+			0.275,
+			1e-9
+		)
+		assert.near(
+			fastCharge.recoveryEndServerTime - fastCharge.stages[1].stage.hitEndServerTime,
+			n06.recoveryEndServerTime - n06.stages[1].stage.hitEndServerTime,
+			1e-9
+		)
+		assert.truthy((fastCharge.exhaustedDurationSec :: number) >= 1.40 - 1e-9)
+
+		local longRecover = mustPlan("N06", {
+			arenaRadius = 75,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			recoveryMult = 2,
+		})
+		assert.near(longRecover.stages[1].stage.hitStartServerTime, n06.stages[1].stage.hitStartServerTime, 1e-9)
+		assert.near(longRecover.recoveryEndServerTime - longRecover.stages[1].stage.hitEndServerTime, 3.60, 1e-9)
+
+		local shortRecover = mustPlan("N01", { recoveryMult = 0.5 })
+		local n01 = mustPlan("N01")
+		assert.near(
+			shortRecover.recoveryEndServerTime - shortRecover.stages[2].stage.hitEndServerTime,
+			n01.recoveryEndServerTime - n01.stages[2].stage.hitEndServerTime,
+			1e-9
+		)
+		assert.truthy(shortRecover.recoveryEndServerTime - shortRecover.stages[2].stage.hitEndServerTime >= 1.40 - 1e-9)
+
+		local p065 = mustPlan("P065")
+		local p065Fast = mustPlan("P065", { patternCastSpeedMult = 2 })
+		assert.truthy(p065Fast.stages[1].stage.hitStartServerTime < p065.stages[1].stage.hitStartServerTime)
+		assert.truthy(p065Fast.stages[1].stage.hitStartServerTime - 10 >= 0.45 - 1e-9)
+		assert.near(
+			p065Fast.recoveryEndServerTime - p065Fast.stages[1].stage.hitEndServerTime,
+			p065.recoveryEndServerTime - p065.stages[1].stage.hitEndServerTime,
+			1e-9
+		)
+		local p065Neutral = mustPlan("P065", { neutralSpeedMult = 2 })
+		assert.near(p065Neutral.stages[1].stage.hitStartServerTime, p065.stages[1].stage.hitStartServerTime, 1e-9)
+
+		local n09 = mustPlan("N09", { arenaRadius = 75, arenaCenterX = 0, arenaCenterZ = 0 })
+		local n09Fast = mustPlan("N09", {
+			arenaRadius = 75,
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			neutralSpeedMult = 2,
+		})
+		assert.near(n09Fast.stages[1].stage.hitStartServerTime - 10, 0.90, 1e-9)
+		assert.equal(n09Fast.stages[1].spawnsHazardSpec.ringSpeed, n09.stages[1].spawnsHazardSpec.ringSpeed)
+
+		local n08 = mustPlan("N08")
+		assert.truthy(n08.stages[1].stage.hitStartServerTime - n08.stages[1].stage.startServerTime >= 0.65 - 1e-9)
+		local n08Fast = mustPlan("N08", { neutralSpeedMult = 2 })
+		assert.truthy(
+			n08Fast.stages[1].stage.hitStartServerTime - n08Fast.stages[1].stage.startServerTime >= 0.65 - 1e-9
+		)
+
+		local hyperFast = mustPlan("P044_Hyper", { monsterId = 115, patternCastSpeedMult = 2, recoveryMult = 0.5 })
+		assert.truthy(
+			hyperFast.stages[2].stage.hitStartServerTime - hyperFast.stages[1].stage.hitStartServerTime >= 1.35 - 1e-9
+		)
+		assert.equal(hyperFast.exhaustedDurationSec, 2.50)
 	end)
 end

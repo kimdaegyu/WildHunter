@@ -3,7 +3,7 @@
 - **Owner**: Antigravity (`Gemini Neon`)
 - **Recommended Model**: Antigravity `Gemini Neon` *(cross-system domain/adapter wiring for adaptive tracking, party hit/whiff outcome, pilot enrage changes, and full pilot gate simulation)*
 - **Fallback Escalation**: N/A (handled directly by Antigravity `Gemini Neon`).
-- **Status**: TODO
+- **Status**: DONE (`scripts/verify.ps1` exit 0 — PASS 1495/1495 tests, 132 files)
 - **Pillar**: BossAction
 - **Prerequisites**: `TASK-322` must be `DONE`.
 
@@ -40,9 +40,9 @@ Wire per-target behavior observation, `AllMissed / HitAny / WallCrash` outcome t
   - Assert and log before/after comparison metrics for B2, B7, B10, B15: attack selection distribution, average combo length, lock-to-hit time, player regain-control timing, and punish window length (`nextDangerStart - max(playerControlAt, reachPunishAt, bossExposeStart)`).
 
 ## 5. Acceptance Criteria (Automated Tests Only)
-- [ ] Sim tests verify adaptive response changes next-exchange distribution when player repeats a behavior, party `HitAny` suppresses whiff bonus, `WallCrash` does not double-stack, and all 4 pilot enrage evolutions preserve tail-break rewards, signatures, comedy gimmicks, and downed protection.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0.
-- [ ] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
+- [x] Sim tests verify adaptive response changes next-exchange distribution when player repeats a behavior, party `HitAny` suppresses whiff bonus, `WallCrash` does not double-stack, and all 4 pilot enrage evolutions preserve tail-break rewards, signatures, comedy gimmicks, and downed protection.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0.
+- [x] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
 
 ## 6. Handoff Prompt (Copy & Paste)
 > Select model: **`Gemini Neon` (Antigravity direct)**

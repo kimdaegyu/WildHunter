@@ -3,7 +3,7 @@
 - **Owner**: Antigravity (`Gemini Neon`)
 - **Recommended Model**: Antigravity `Gemini Neon` *(cross-system domain + adapter + network telegraph payload synchronization)*
 - **Fallback Escalation**: N/A (handled directly by Antigravity `Gemini Neon`).
-- **Status**: TODO
+- **Status**: DONE (`scripts/verify.ps1` exit 0 — PASS 1468/1468 tests, 131 files)
 - **Pillar**: BossAction
 - **Prerequisites**: `TASK-316` must be `DONE`.
 
@@ -37,9 +37,9 @@ Plumb the boss speed and charge multipliers from `MonsterDataSheet` through `Dun
   4. On wall crash, terminate the active charge path and emit a single wall-crash event (no duplicate triggers, no phantom post-wall hit or trail).
 
 ## 5. Acceptance Criteria (Automated Tests Only)
-- [ ] Tests verify N06 width boundary inside/outside (`halfWidth - eps` hit vs `halfWidth + eps` miss), wall-crash single-trigger cancellation, escape-lane width clamp under shrunk arena, and zero double-speed multiplication.
-- [ ] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0.
-- [ ] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
+- [x] Tests verify N06 width boundary inside/outside (`halfWidth - eps` hit vs `halfWidth + eps` miss), wall-crash single-trigger cancellation, escape-lane width clamp under shrunk arena, and zero double-speed multiplication.
+- [x] `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` exits 0.
+- [x] Zero Roblox engine globals inside `Shared/Rules/` or `Server/Domain/`.
 
 ## 6. Handoff Prompt (Copy & Paste)
 > Select model: **`Gemini Neon` (Antigravity direct)**

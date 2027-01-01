@@ -16,6 +16,9 @@ local BossGimmickRules = if script
 	then require((script.Parent :: any).BossGimmickRules)
 	else loadModule("./BossGimmickRules")
 local BossPoseRules = if script then require((script.Parent :: any).BossPoseRules) else loadModule("./BossPoseRules")
+local BossNeutralComboRules = if script
+	then require((script.Parent :: any).BossNeutralComboRules)
+	else loadModule("./BossNeutralComboRules")
 
 local BossMultiStageRules = {}
 
@@ -64,6 +67,13 @@ export type CastPlanContext = {
 	p065Variant: ("LeftSwipe" | "RightSwipe" | "FlankCheck")?,
 	basicAttackVariant: BasicAttackVariant?,
 	monsterId: number?,
+	neutralSpeedMult: number?,
+	patternCastSpeedMult: number?,
+	chargeWidthMult: number?,
+	chargeSpeedMult: number?,
+	recoveryMult: number?,
+	comboSteps: { string }?,
+	comboRecoverySec: number?,
 }
 
 export type BasicAttackVariant = "Jab" | "RightCross" | "LeftHook" | "OneTwo" | "TwoHandSlam" | "OneTwoSlam"
@@ -103,6 +113,16 @@ export type StageBlueprint = {
 	spawnsHazardSpec: BossHazardRules.HazardSpec?,
 	sequenceIndex: number?,
 	dedupeGroup: string?,
+	comboStepIndex: number?,
+	comboStepCode: string?,
+	comboStepVariant: string?,
+	comboContinuationCue: string?,
+	backstepStartServerTime: number?,
+	backstepEndServerTime: number?,
+	backstepDist: number?,
+	lockedEndX: number?,
+	lockedEndZ: number?,
+	chargeHitsWall: boolean?,
 }
 
 export type MagmaTrailDrop = {
@@ -169,6 +189,20 @@ export type CastPlan = {
 	damageStateOverride: BossCombatFSM.BossDamageState?,
 	syncFsmTiming: boolean?,
 	chargeHitsWall: boolean?,
+	comboCode: string?,
+	comboSteps: { string }?,
+}
+
+export type N08PounceResolution = {
+	originX: number,
+	originZ: number,
+	dirX: number,
+	dirZ: number,
+	endX: number,
+	endZ: number,
+	travelDist: number,
+	hitboxLength: number,
+	hitWall: boolean,
 }
 
 local PHASE2_CODES: { [string]: boolean } = {
@@ -246,6 +280,18 @@ local V3_NEUTRAL_CODES: { [string]: boolean } = {
 local V3_SUPPLEMENT_CODES: { [string]: boolean } = {
 	P002_Magma = true,
 	P044_Hyper = true,
+}
+
+local V3_PILOT_COMBO_CODES: { [string]: boolean } = {
+	N12 = true,
+	N13 = true,
+	N14 = true,
+	N15 = true,
+	N16 = true,
+	N17 = true,
+	N18 = true,
+	N19 = true,
+	N20 = true,
 }
 
 local P006_RING_START_R = 5.0
@@ -414,6 +460,16 @@ local function copyBlueprint(blueprint: StageBlueprint): StageBlueprint
 		spawnsHazardSpec = if blueprint.spawnsHazardSpec ~= nil then copyHazard(blueprint.spawnsHazardSpec) else nil,
 		sequenceIndex = blueprint.sequenceIndex,
 		dedupeGroup = blueprint.dedupeGroup,
+		comboStepIndex = blueprint.comboStepIndex,
+		comboStepCode = blueprint.comboStepCode,
+		comboStepVariant = blueprint.comboStepVariant,
+		comboContinuationCue = blueprint.comboContinuationCue,
+		backstepStartServerTime = blueprint.backstepStartServerTime,
+		backstepEndServerTime = blueprint.backstepEndServerTime,
+		backstepDist = blueprint.backstepDist,
+		lockedEndX = blueprint.lockedEndX,
+		lockedEndZ = blueprint.lockedEndZ,
+		chargeHitsWall = blueprint.chargeHitsWall,
 	}
 end
 
@@ -603,6 +659,8 @@ local function copyPlan(plan: CastPlan): CastPlan
 		damageStateOverride = plan.damageStateOverride,
 		syncFsmTiming = plan.syncFsmTiming,
 		chargeHitsWall = plan.chargeHitsWall,
+		comboCode = plan.comboCode,
+		comboSteps = if plan.comboSteps ~= nil then table.clone(plan.comboSteps) else nil,
 	}
 end
 
@@ -634,6 +692,12 @@ local function shiftBlueprint(blueprint: StageBlueprint, delta: number)
 	stage.lockAtServerTime += delta
 	stage.hitStartServerTime += delta
 	stage.hitEndServerTime += delta
+	if blueprint.backstepStartServerTime ~= nil then
+		blueprint.backstepStartServerTime += delta
+	end
+	if blueprint.backstepEndServerTime ~= nil then
+		blueprint.backstepEndServerTime += delta
+	end
 	local hazard = blueprint.spawnsHazardSpec
 	if hazard ~= nil then
 		hazard.startTime += delta
@@ -805,6 +869,10 @@ function BossMultiStageRules.isV3SupplementPattern(patternCode: string): boolean
 	return type(patternCode) == "string" and V3_SUPPLEMENT_CODES[patternCode] == true
 end
 
+function BossMultiStageRules.isPilotComboPattern(patternCode: string): boolean
+	return type(patternCode) == "string" and V3_PILOT_COMBO_CODES[patternCode] == true
+end
+
 function BossMultiStageRules.isStructuredPattern(patternCode: string): boolean
 	return BossMultiStageRules.isPhase2Pattern(patternCode)
 		or BossMultiStageRules.isPhase3Pattern(patternCode)
@@ -815,6 +883,7 @@ function BossMultiStageRules.isStructuredPattern(patternCode: string): boolean
 		or BossMultiStageRules.isPhase5Pattern(patternCode)
 		or BossMultiStageRules.isV3NeutralPattern(patternCode)
 		or BossMultiStageRules.isV3SupplementPattern(patternCode)
+		or BossMultiStageRules.isPilotComboPattern(patternCode)
 end
 
 function BossMultiStageRules.resolveP047Threshold(
@@ -907,6 +976,7 @@ local function resolveVariant(patternCode: string, ctx: CastPlanContext): string
 		or PHASE5_CODES[patternCode] == true
 		or V3_NEUTRAL_CODES[patternCode] == true
 		or V3_SUPPLEMENT_CODES[patternCode] == true
+		or V3_PILOT_COMBO_CODES[patternCode] == true
 	then
 		return patternCode
 	end
@@ -4379,6 +4449,10 @@ local function buildN07(patternCode: string, ctx: CastPlanContext, dirX: number,
 	local startTime = ctx.startServerTime
 	local tailBroken = isTailBroken(ctx)
 	local hitStart = startTime + 0.85
+	-- B1 enrage telegraphs the extra landing jump before the slam.
+	if ctx.monsterId == 101 and ctx.isEnraged == true then
+		hitStart += 0.20
+	end
 	local hitEnd = hitStart + 0.22
 	local burstSec = burstRecovery(ctx, "N07")
 	local recoverySec = burstSec or (if tailBroken then 2.30 else 1.90)
@@ -4423,9 +4497,106 @@ local function buildN07(patternCode: string, ctx: CastPlanContext, dirX: number,
 	return plan
 end
 
+local N08_OVERSHOOT_STUDS = 6
+local N08_STATE_CAP_STUDS = 40
+local N08_TAIL_BROKEN_CAP_STUDS = 26
+local N08_OVERLAP_MIN_DIST = 8
+local N08_ARENA_PAD = 8
+local N08_OVERLAP_EPS = 1e-4
+local N08_FALLBACK_POUNCE_STUDS = 34
+local N08_FALLBACK_TAIL_BROKEN_POUNCE_STUDS = 26
+
+-- Lock-time N08 flying-kick: retarget from the wall-clamped backstep origin toward the frozen target.
+-- Travel overshoots the locked point by 6 studs, then caps at 40 (26 if the tail is broken) and the arena wall.
+-- Hitbox length equals actual travel so the old +6 reach margin is not stacked on the overshoot.
+function BossMultiStageRules.resolveN08PounceAtLock(
+	backX: number,
+	backZ: number,
+	targetX: number,
+	targetZ: number,
+	fallbackDirX: number,
+	fallbackDirZ: number,
+	tailBroken: boolean,
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number
+): N08PounceResolution
+	local originX = if isFiniteNumber(backX) then backX else 0
+	local originZ = if isFiniteNumber(backZ) then backZ else 0
+	local dx = targetX - originX
+	local dz = targetZ - originZ
+	local distSq = dx * dx + dz * dz
+	local distToLockedTarget = math.sqrt(distSq)
+	local overlapping = (not isFiniteNumber(targetX))
+		or (not isFiniteNumber(targetZ))
+		or (not isFiniteNumber(distToLockedTarget))
+		or distToLockedTarget <= N08_OVERLAP_EPS
+	local dirX: number
+	local dirZ: number
+	if overlapping then
+		dirX, dirZ = normalizeDir(fallbackDirX, fallbackDirZ)
+		distToLockedTarget = 0
+	else
+		dirX = dx / distToLockedTarget
+		dirZ = dz / distToLockedTarget
+	end
+	local stateCap = if tailBroken == true then N08_TAIL_BROKEN_CAP_STUDS else N08_STATE_CAP_STUDS
+	local desiredDist = math.min(distToLockedTarget + N08_OVERSHOOT_STUDS, stateCap)
+	if overlapping then
+		desiredDist = math.max(desiredDist, N08_OVERLAP_MIN_DIST)
+	end
+	local centerX = if isFiniteNumber(arenaCenterX) then arenaCenterX else 0
+	local centerZ = if isFiniteNumber(arenaCenterZ) then arenaCenterZ else 0
+	local radius = if isFiniteNumber(arenaRadius) then arenaRadius else 75
+	local endX, endZ, hitWall = BossPoseRules.computeArenaClampedLungeWithWallHit(
+		originX,
+		originZ,
+		dirX,
+		dirZ,
+		desiredDist,
+		centerX,
+		centerZ,
+		radius,
+		N08_ARENA_PAD
+	)
+	local travelX = endX - originX
+	local travelZ = endZ - originZ
+	local travelDist = math.sqrt(travelX * travelX + travelZ * travelZ)
+	return {
+		originX = originX,
+		originZ = originZ,
+		dirX = dirX,
+		dirZ = dirZ,
+		endX = endX,
+		endZ = endZ,
+		travelDist = travelDist,
+		hitboxLength = travelDist,
+		hitWall = hitWall,
+	}
+end
+
+local function findLockedN08Target(ctx: CastPlanContext): (number?, number?)
+	local mainId = ctx.mainTargetUserId
+	if mainId == nil or not isFiniteNumber(mainId) or type(ctx.targetPositions) ~= "table" then
+		return nil, nil
+	end
+	for _, entry in ctx.targetPositions do
+		if
+			type(entry) == "table"
+			and entry.userId == mainId
+			and isFiniteNumber(entry.x)
+			and isFiniteNumber(entry.z)
+		then
+			return entry.x, entry.z
+		end
+	end
+	return nil, nil
+end
+
 local function buildN08(patternCode: string, ctx: CastPlanContext, dirX: number, dirZ: number): CastPlan
-	-- 2-segment backstep (-16 studs over 0..0.55s, wall-clamped) -> flying-kick pounce (+34 studs, >=0.65s windup).
-	-- Covers backstep (16) + close/mid trigger range (0..18) so stationary targets are cleanly hit; tail break shortens to 24.
+	-- 2-segment backstep (-16 studs over 0..0.55s, wall-clamped) -> flying-kick pounce (>=0.65s windup).
+	-- With a finite main-target lock, retarget from the backstep origin and size the hitbox to actual travel.
+	-- Without a lock, keep the facing-axis 34/26 pounce and still omit the old +6 hitbox margin.
 	local startTime = ctx.startServerTime
 	local tailBroken = isTailBroken(ctx)
 	local arenaR = if isFiniteNumber(ctx.arenaRadius) and (ctx.arenaRadius :: number) > 12
@@ -4435,20 +4606,47 @@ local function buildN08(patternCode: string, ctx: CastPlanContext, dirX: number,
 	local centerZ = if isFiniteNumber(ctx.arenaCenterZ) then ctx.arenaCenterZ :: number else 0
 	local backX, backZ =
 		clampPointInArena(ctx.originX - dirX * 16, ctx.originZ - dirZ * 16, centerX, centerZ, arenaR, 8)
-	local pounceDist = if tailBroken then 26 else 34
-	local endX, endZ =
-		clampPointInArena(backX + dirX * pounceDist, backZ + dirZ * pounceDist, centerX, centerZ, arenaR, 8)
-	local actualLen = math.max(8, math.sqrt((endX - backX) * (endX - backX) + (endZ - backZ) * (endZ - backZ)))
-	-- Add +6 studs past boss center travel to cover the extended kicking foot & boss torso radius at landing.
-	local hitboxLen = actualLen + 6
+	local pounceDirX = dirX
+	local pounceDirZ = dirZ
+	local endX: number
+	local endZ: number
+	local hitboxLen: number
+	local targetX, targetZ = findLockedN08Target(ctx)
+	if targetX ~= nil and targetZ ~= nil then
+		local resolved = BossMultiStageRules.resolveN08PounceAtLock(
+			backX,
+			backZ,
+			targetX,
+			targetZ,
+			dirX,
+			dirZ,
+			tailBroken,
+			centerX,
+			centerZ,
+			arenaR
+		)
+		pounceDirX = resolved.dirX
+		pounceDirZ = resolved.dirZ
+		endX = resolved.endX
+		endZ = resolved.endZ
+		hitboxLen = resolved.hitboxLength
+	else
+		local pounceDist = if tailBroken then N08_FALLBACK_TAIL_BROKEN_POUNCE_STUDS else N08_FALLBACK_POUNCE_STUDS
+		endX, endZ =
+			clampPointInArena(backX + dirX * pounceDist, backZ + dirZ * pounceDist, centerX, centerZ, arenaR, 8)
+		hitboxLen = math.sqrt((endX - backX) * (endX - backX) + (endZ - backZ) * (endZ - backZ))
+	end
+	if hitboxLen <= 0 then
+		hitboxLen = N08_OVERLAP_MIN_DIST
+	end
 	local backstepEnd = startTime + 0.55
 	local pounceWindup = if tailBroken then 0.76 else 0.65 -- >= 0.65s heavy floor after wall-clamped retarget
 	local hitStart = backstepEnd + pounceWindup
 	local hitEnd = hitStart + 0.42
 	local s1 = makeStage(
 		ctx,
-		dirX,
-		dirZ,
+		pounceDirX,
+		pounceDirZ,
 		1,
 		patternCode,
 		"Unblockable",
@@ -4505,6 +4703,11 @@ local function buildN09(patternCode: string, ctx: CastPlanContext, dirX: number,
 	local travelSec = math.max(0.8, (maxReach - RING_START_R) / ringSpeed)
 	local hitEnd = hitStart + 0.22
 	local recoverySec = if tailBroken then 2.15 else 1.75
+	-- B14 enrage adds a readable off-beat before the shockwave without shrinking recovery.
+	if ctx.monsterId == 114 and ctx.isEnraged == true then
+		hitStart += 0.20
+		hitEnd = hitStart + 0.22
+	end
 	local ringGeo: BossPatternStageRules.StageGeometry = {
 		shape = "ExpandingJumpRing",
 		radius = maxReach,
@@ -4599,6 +4802,206 @@ local function buildN10(patternCode: string, ctx: CastPlanContext, dirX: number,
 			cameraShakePreset = "Medium",
 		},
 	})
+end
+
+local function buildNeutralStep(stepCode: string, ctx: CastPlanContext, dirX: number, dirZ: number): CastPlan
+	if stepCode == "N01" then
+		return buildN01("N01", ctx, dirX, dirZ)
+	elseif stepCode == "N02" then
+		return buildN02("N02", ctx, dirX, dirZ)
+	elseif stepCode == "N03" then
+		return buildN03("N03", ctx, dirX, dirZ)
+	elseif stepCode == "N04" then
+		return buildN04("N04", ctx, dirX, dirZ)
+	elseif stepCode == "N05" then
+		return buildN05("N05", ctx, dirX, dirZ)
+	elseif stepCode == "N06" then
+		return buildN06("N06", ctx, dirX, dirZ)
+	elseif stepCode == "N07" then
+		return buildN07("N07", ctx, dirX, dirZ)
+	elseif stepCode == "N08" then
+		return buildN08("N08", ctx, dirX, dirZ)
+	elseif stepCode == "N09" then
+		return buildN09("N09", ctx, dirX, dirZ)
+	elseif stepCode == "N10" then
+		return buildN10("N10", ctx, dirX, dirZ)
+	end
+	return buildN01("N01", ctx, dirX, dirZ)
+end
+
+local function resolveComboContinuationCue(comboCode: string, stepIndex: number, totalSteps: number): string?
+	if stepIndex >= totalSteps then
+		return nil
+	end
+	if comboCode == "N17" then
+		return "BackstepCue"
+	elseif comboCode == "N18" then
+		return "BrakeTurnCue"
+	elseif comboCode == "N16" or comboCode == "N14" then
+		return "ChargeLineCue"
+	elseif comboCode == "N12" then
+		return "TailSweepCue"
+	elseif comboCode == "N13" or comboCode == "N15" then
+		return "LeapCue"
+	elseif comboCode == "N19" then
+		return "WaveCue"
+	elseif comboCode == "N20" then
+		if stepIndex == 1 then
+			return "BackstepCue"
+		elseif stepIndex == 2 then
+			return "ThroughDropKickCue"
+		end
+	end
+	return nil
+end
+
+local function resolveComboSteps(comboCode: string, requestedSteps: { string }?): { string }
+	local def = BossNeutralComboRules.getDefinition(comboCode)
+	local defaultSteps = if def ~= nil then def.steps else { "N01", "N08" }
+	if type(requestedSteps) == "table" and #requestedSteps >= 2 and #requestedSteps <= #defaultSteps then
+		local valid = true
+		for index = 1, #requestedSteps do
+			if requestedSteps[index] ~= defaultSteps[index] then
+				valid = false
+				break
+			end
+		end
+		if valid then
+			return table.clone(requestedSteps)
+		end
+	end
+	return table.clone(defaultSteps)
+end
+
+local function buildPilotCombo(comboCode: string, ctx: CastPlanContext, dirX: number, dirZ: number): CastPlan
+	local steps = resolveComboSteps(comboCode, ctx.comboSteps)
+	local totalSteps = #steps
+	local cursorOriginX = ctx.originX
+	local cursorOriginZ = ctx.originZ
+	local cursorDirX = dirX
+	local cursorDirZ = dirZ
+	local cursorStartTime = ctx.startServerTime
+	local lastDistinctHitStart: number? = nil
+	local nextStageId = 1
+	local allStages: { StageBlueprint } = {}
+	local lastStepPlan: CastPlan? = nil
+	local firstChargeEndX: number? = nil
+	local firstChargeEndZ: number? = nil
+	local firstChargeHitsWall: boolean? = nil
+
+	for stepIdx, stepCode in steps do
+		local isFinalStep = stepIdx == totalSteps
+		local cue = resolveComboContinuationCue(comboCode, stepIdx, totalSteps)
+		local stepCtx = table.clone(ctx)
+		stepCtx.originX = cursorOriginX
+		stepCtx.originZ = cursorOriginZ
+		stepCtx.dirX = cursorDirX
+		stepCtx.dirZ = cursorDirZ
+		stepCtx.startServerTime = cursorStartTime
+
+		local stepPlan = buildNeutralStep(stepCode, stepCtx, cursorDirX, cursorDirZ)
+		local firstBp = stepPlan.stages[1]
+		if stepIdx > 1 and lastDistinctHitStart ~= nil and firstBp ~= nil then
+			local extraGap = if comboCode == "N15" then 0.45 else 0
+			local minHitStart = lastDistinctHitStart :: number
+				+ BossMultiStageRules.MIN_MANDATORY_DODGE_GAP_SEC
+				+ extraGap
+			if firstBp.stage.hitStartServerTime < minHitStart then
+				local shift = minHitStart - firstBp.stage.hitStartServerTime
+				for _, bp in stepPlan.stages do
+					shiftBlueprint(bp, shift)
+				end
+				stepPlan.recoveryEndServerTime += shift
+				if stepPlan.exhaustedStartServerTime ~= nil then
+					stepPlan.exhaustedStartServerTime += shift
+				end
+			end
+		end
+
+		for _, bp in stepPlan.stages do
+			bp.stageId = nextStageId
+			bp.stage.stageId = nextStageId
+			bp.sequenceIndex = stepIdx
+			bp.comboStepIndex = stepIdx
+			bp.comboStepCode = stepCode
+			bp.comboStepVariant = stepPlan.resolvedVariant
+			bp.comboContinuationCue = cue
+			if stepCode == "N08" then
+				bp.backstepEndServerTime = bp.stage.startServerTime
+				bp.backstepStartServerTime = bp.stage.startServerTime - 0.55
+				bp.backstepDist = 16
+			end
+			if stepCode == "N06" or stepCode == "N08" then
+				bp.lockedEndX = stepPlan.lockedChargeEndX
+				bp.lockedEndZ = stepPlan.lockedChargeEndZ
+				bp.chargeHitsWall = stepPlan.chargeHitsWall
+			end
+			if not isFinalStep then
+				-- Intermediate hits prefer light stagger; heavy knockback/launch goes on final step only.
+				bp.impactType = "Flinch"
+				bp.knockbackDist = 0
+				bp.launchHeight = nil
+				bp.downDurationSec = 0
+				bp.cameraShakePreset = "Light"
+			end
+			table.insert(allStages, bp)
+			nextStageId += 1
+		end
+
+		if firstChargeEndX == nil and stepPlan.lockedChargeEndX ~= nil then
+			firstChargeEndX = stepPlan.lockedChargeEndX
+			firstChargeEndZ = stepPlan.lockedChargeEndZ
+			firstChargeHitsWall = stepPlan.chargeHitsWall
+		end
+
+		local stepLastBp = stepPlan.stages[#stepPlan.stages]
+		if stepLastBp ~= nil then
+			lastDistinctHitStart = stepLastBp.stage.hitStartServerTime
+			local transitionGap = if comboCode == "N18" then 0.35 else 0.25
+			cursorStartTime = stepLastBp.stage.hitEndServerTime + transitionGap
+		end
+		if stepPlan.lockedChargeEndX ~= nil and stepPlan.lockedChargeEndZ ~= nil then
+			cursorOriginX = stepPlan.lockedChargeEndX
+			cursorOriginZ = stepPlan.lockedChargeEndZ
+			if comboCode == "N18" and not isFinalStep then
+				-- Return charge reverses along the arena corridor by default until lock-time aim.
+				cursorDirX = -cursorDirX
+				cursorDirZ = -cursorDirZ
+			end
+		end
+		lastStepPlan = stepPlan
+	end
+
+	local finalBp = allStages[#allStages]
+	local finalHitEnd = if finalBp ~= nil then finalBp.stage.hitEndServerTime else ctx.startServerTime + 1.0
+	local lastStepGuaranteed = if lastStepPlan ~= nil
+		then math.max(1.40, lastStepPlan.recoveryEndServerTime - finalHitEnd)
+		else 1.80
+	local finalRecovery =
+		BossNeutralComboRules.computeComboRecoverySec(lastStepGuaranteed, lastStepGuaranteed, ctx.comboRecoverySec)
+
+	local tailBroken = isTailBroken(ctx)
+	local variantName = if tailBroken then comboCode .. "_TailBroken" else comboCode
+	local plan = makePlan(comboCode, variantName, finalHitEnd + finalRecovery, allStages)
+	plan.comboCode = comboCode
+	plan.comboSteps = steps
+	plan.syncFsmTiming = true
+	plan.lockedChargeEndX = firstChargeEndX
+	plan.lockedChargeEndZ = firstChargeEndZ
+	plan.chargeHitsWall = firstChargeHitsWall
+
+	local finalStepCode = steps[totalSteps]
+	if comboCode == "N20" then
+		plan.recoveryDamageState = "GroggyExpose"
+		plan.exhaustedStartServerTime = finalHitEnd
+		plan.exhaustedDurationSec = finalRecovery
+	elseif finalStepCode == "N06" then
+		local brakeLead = if tailBroken then 0.55 else 0.30
+		plan.recoveryDamageState = "GroggyExpose"
+		plan.exhaustedStartServerTime = finalHitEnd + brakeLead
+		plan.exhaustedDurationSec = math.max(1.40, finalRecovery - brakeLead)
+	end
+	return plan
 end
 
 local P002_MAGMA_CHARGE_DIST = 54
@@ -4868,6 +5271,383 @@ local function buildP044Hyper(patternCode: string, ctx: CastPlanContext, dirX: n
 	return plan
 end
 
+local N06_BASE_WIDTH = 11.0
+local N06_BASE_DIST = 32.0
+local N06_BASE_TRAVEL_SEC = 0.55
+local N06_BASE_CHARGE_SPEED = N06_BASE_DIST / N06_BASE_TRAVEL_SEC
+local MELEE_TELEGRAPH_FLOOR_SEC = 0.45
+local HEAVY_TELEGRAPH_FLOOR_SEC = 0.65
+local JUMP_WAVE_TELEGRAPH_FLOOR_SEC = 0.90
+local PUNISH_WINDOW_FLOOR_SEC = 1.40
+local P044_HYPER_HIT_GAP_SEC = 1.35
+local P044_HYPER_EXHAUST_SEC = 2.50
+local P047_MIN_WAVE_GAP_SEC = 1.50
+
+local JUMP_WAVE_CODES: { [string]: boolean } = {
+	N09 = true,
+	P010 = true,
+	P047 = true,
+	P006 = true,
+	P035 = true,
+}
+
+local HEAVY_TELEGRAPH_CODES: { [string]: boolean } = {
+	N03 = true,
+	N04 = true,
+	N05 = true,
+	N06 = true,
+	N07 = true,
+	N08 = true,
+}
+
+local function positiveFiniteOr(raw: any, fallback: number): number
+	if type(raw) == "number" and isFiniteNumber(raw) and raw > 0 then
+		return raw
+	end
+	return fallback
+end
+
+local function telegraphFloorFor(patternCode: string, stageIndex: number, stageCount: number): number
+	if JUMP_WAVE_CODES[patternCode] == true then
+		return JUMP_WAVE_TELEGRAPH_FLOOR_SEC
+	end
+	if patternCode == "N02" and stageIndex == stageCount then
+		return HEAVY_TELEGRAPH_FLOOR_SEC
+	end
+	if HEAVY_TELEGRAPH_CODES[patternCode] == true then
+		return HEAVY_TELEGRAPH_FLOOR_SEC
+	end
+	return MELEE_TELEGRAPH_FLOOR_SEC
+end
+
+local function selectAppliedSpeed(patternCode: string, ctx: CastPlanContext): number
+	if V3_NEUTRAL_CODES[patternCode] == true or V3_PILOT_COMBO_CODES[patternCode] == true then
+		return positiveFiniteOr(ctx.neutralSpeedMult, 1)
+	end
+	return positiveFiniteOr(ctx.patternCastSpeedMult, 1)
+end
+
+local function repairStageOrder(stage: BossPatternStageRules.ResolvedStageState)
+	if stage.lockAtServerTime < stage.startServerTime then
+		stage.lockAtServerTime = stage.startServerTime
+	end
+	if stage.hitStartServerTime < stage.lockAtServerTime then
+		stage.hitStartServerTime = stage.lockAtServerTime
+	end
+	if stage.hitEndServerTime < stage.hitStartServerTime then
+		stage.hitEndServerTime = stage.hitStartServerTime
+	end
+end
+
+local function shiftPlanTail(plan: CastPlan, delta: number)
+	if delta == 0 then
+		return
+	end
+	plan.recoveryEndServerTime += delta
+	if plan.exhaustedStartServerTime ~= nil then
+		plan.exhaustedStartServerTime += delta
+	end
+	if plan.postLandingGroggyStartServerTime ~= nil then
+		plan.postLandingGroggyStartServerTime += delta
+	end
+	if plan.leapArcStartServerTime ~= nil then
+		plan.leapArcStartServerTime += delta
+	end
+	if plan.leapArcEndServerTime ~= nil then
+		plan.leapArcEndServerTime += delta
+	end
+	if plan.reflectWindowStartServerTime ~= nil then
+		plan.reflectWindowStartServerTime += delta
+	end
+	if plan.reflectWindowEndServerTime ~= nil then
+		plan.reflectWindowEndServerTime += delta
+	end
+	if plan.invulnWindowStartServerTime ~= nil then
+		plan.invulnWindowStartServerTime += delta
+	end
+	if plan.invulnWindowEndServerTime ~= nil then
+		plan.invulnWindowEndServerTime += delta
+	end
+	if plan.frostShrinkStartServerTime ~= nil then
+		plan.frostShrinkStartServerTime += delta
+	end
+end
+
+local function applyWindupSpeed(plan: CastPlan, patternCode: string, appliedSpeed: number)
+	if appliedSpeed == 1 then
+		return
+	end
+	local carry = 0
+	local stageCount = #plan.stages
+	for index, blueprint in plan.stages do
+		if carry ~= 0 then
+			shiftBlueprint(blueprint, carry)
+		end
+		local stage = blueprint.stage
+		local windup = stage.hitStartServerTime - stage.startServerTime
+		local stepCode = blueprint.comboStepCode or patternCode
+		local floor = math.min(windup, telegraphFloorFor(stepCode, index, stageCount))
+		local newWindup = math.max(floor, windup / appliedSpeed)
+		local delta = newWindup - windup
+		if delta ~= 0 then
+			stage.lockAtServerTime += delta
+			stage.hitStartServerTime += delta
+			stage.hitEndServerTime += delta
+			local hazard = blueprint.spawnsHazardSpec
+			if hazard ~= nil then
+				hazard.startTime += delta
+				hazard.hitStartTime += delta
+				hazard.expiresAt += delta
+			end
+			carry += delta
+		end
+		repairStageOrder(stage)
+	end
+	shiftPlanTail(plan, carry)
+end
+
+local function applyN06Charge(plan: CastPlan, ctx: CastPlanContext)
+	local isStandaloneN06 = plan.patternCode == "N06"
+		or plan.resolvedVariant == "N06"
+		or plan.resolvedVariant == "N06_DropKick"
+		or plan.resolvedVariant == "N06_TailBrokenStumble"
+	local isPilotCombo = V3_PILOT_COMBO_CODES[plan.patternCode] == true
+	if not isStandaloneN06 and not isPilotCombo then
+		return
+	end
+	local widthMult = positiveFiniteOr(ctx.chargeWidthMult, 1)
+	local speedMult = positiveFiniteOr(ctx.chargeSpeedMult, 1)
+	local totalDelta = 0
+	for _, blueprint in plan.stages do
+		if totalDelta ~= 0 then
+			shiftBlueprint(blueprint, totalDelta)
+		end
+		if blueprint.stage.patternCode == "N06" and blueprint.stage.geometry.shape == "Line" then
+			local geometry = blueprint.stage.geometry
+			geometry.width = N06_BASE_WIDTH * widthMult
+			if speedMult ~= 1 then
+				local actualLen = if isFiniteNumber(geometry.length) and (geometry.length :: number) > 0
+					then geometry.length :: number
+					else N06_BASE_DIST
+				local travelDuration = actualLen / (N06_BASE_CHARGE_SPEED * speedMult)
+				local oldHitEnd = blueprint.stage.hitEndServerTime
+				blueprint.stage.hitEndServerTime = blueprint.stage.hitStartServerTime + travelDuration
+				totalDelta += blueprint.stage.hitEndServerTime - oldHitEnd
+				repairStageOrder(blueprint.stage)
+			end
+		end
+	end
+	if totalDelta ~= 0 then
+		shiftPlanTail(plan, totalDelta)
+	end
+end
+
+local SIGNATURE_CHARGE_WIDTH_CODES: { [string]: boolean } = {
+	P002 = true,
+	P002_Magma = true,
+	P044_Hyper = true,
+}
+
+-- Width-only: lava pool radii, clone counts, and projectile widths stay independent.
+local function applySignatureChargeWidth(plan: CastPlan, ctx: CastPlanContext)
+	local code = plan.patternCode
+	local variant = plan.resolvedVariant
+	local allowed = SIGNATURE_CHARGE_WIDTH_CODES[code] == true
+		or variant == "P002"
+		or variant == "P002_TailBrokenStumble"
+		or variant == "P002_Magma"
+		or variant == "P002_Magma_TailBrokenStumble"
+		or variant == "P044_Hyper"
+		or variant == "P044_Hyper_TailBroken"
+	if not allowed then
+		return
+	end
+	local widthMult = positiveFiniteOr(ctx.chargeWidthMult, 1)
+	if widthMult == 1 then
+		return
+	end
+	for _, blueprint in plan.stages do
+		local geometry = blueprint.stage.geometry
+		if geometry.shape == "Line" and isFiniteNumber(geometry.width) then
+			geometry.width = (geometry.width :: number) * widthMult
+		end
+	end
+end
+
+local function recoveryAnchor(plan: CastPlan, patternCode: string): number
+	local last = plan.stages[#plan.stages]
+	if last == nil then
+		return plan.recoveryEndServerTime
+	end
+	if patternCode == "N09" then
+		return last.stage.hitStartServerTime + 0.22
+	end
+	return last.stage.hitEndServerTime
+end
+
+local function applyRecoveryMult(plan: CastPlan, patternCode: string, ctx: CastPlanContext, baselineRecovery: number)
+	local recoveryMult = positiveFiniteOr(ctx.recoveryMult, 1)
+	local newRecovery = baselineRecovery
+	if recoveryMult ~= 1 then
+		-- Keep the pattern's current recovery as the floor so B6-B8 bursts, tail-break
+		-- bonuses, and P044_Hyper 2.50s exhaustion cannot be shortened or double-added.
+		local guarantee = math.max(PUNISH_WINDOW_FLOOR_SEC, baselineRecovery)
+		if patternCode == "P044_Hyper" then
+			guarantee = math.max(guarantee, P044_HYPER_EXHAUST_SEC)
+		end
+		newRecovery = BossCombatFSM.computeFinalRecovery(baselineRecovery, recoveryMult, guarantee)
+	end
+	if V3_PILOT_COMBO_CODES[patternCode] == true then
+		newRecovery = BossNeutralComboRules.computeComboRecoverySec(baselineRecovery, newRecovery, ctx.comboRecoverySec)
+	end
+	local anchor = recoveryAnchor(plan, patternCode)
+	plan.recoveryEndServerTime = anchor + newRecovery
+	if patternCode == "P044_Hyper" then
+		local last = plan.stages[#plan.stages]
+		if last ~= nil then
+			plan.exhaustedStartServerTime = last.stage.hitEndServerTime
+		end
+	end
+	if plan.exhaustedStartServerTime ~= nil then
+		local exhaustedDur = plan.recoveryEndServerTime - plan.exhaustedStartServerTime
+		if recoveryMult ~= 1 then
+			if patternCode == "P044_Hyper" then
+				exhaustedDur = math.max(P044_HYPER_EXHAUST_SEC, exhaustedDur)
+				plan.recoveryEndServerTime = plan.exhaustedStartServerTime + exhaustedDur
+			elseif exhaustedDur < PUNISH_WINDOW_FLOOR_SEC then
+				exhaustedDur = PUNISH_WINDOW_FLOOR_SEC
+				plan.recoveryEndServerTime =
+					math.max(plan.recoveryEndServerTime, plan.exhaustedStartServerTime + exhaustedDur)
+			end
+		elseif patternCode == "P044_Hyper" then
+			exhaustedDur = math.max(P044_HYPER_EXHAUST_SEC, exhaustedDur)
+			plan.recoveryEndServerTime = plan.exhaustedStartServerTime + exhaustedDur
+		end
+		plan.exhaustedDurationSec = exhaustedDur
+	end
+	if plan.postLandingGroggyDurationSec ~= nil and plan.postLandingGroggyStartServerTime ~= nil then
+		plan.postLandingGroggyDurationSec = math.max(
+			plan.postLandingGroggyDurationSec,
+			plan.recoveryEndServerTime - plan.postLandingGroggyStartServerTime
+		)
+	end
+end
+
+local function enforceTimelineFloors(
+	plan: CastPlan,
+	patternCode: string,
+	originalHitStarts: { number },
+	originalWindups: { number }
+)
+	if #plan.stages > 1 then
+		if patternCode == "P044_Hyper" then
+			applyHitStartGaps(plan.stages, P044_HYPER_HIT_GAP_SEC)
+		elseif patternCode == "P010" then
+			applyHitStartGaps(plan.stages, P010_MIN_WAVE_GAP_SEC)
+		elseif patternCode == "P047" then
+			applyHitStartGaps(plan.stages, P047_MIN_WAVE_GAP_SEC)
+		else
+			for index = 2, #plan.stages do
+				local isNewComboStep = plan.stages[index].comboStepIndex ~= nil
+					and plan.stages[index].comboStepIndex ~= plan.stages[index - 1].comboStepIndex
+				local originalGap = originalHitStarts[index] - originalHitStarts[index - 1]
+				local requiredGap = if isNewComboStep
+					then math.max(BossMultiStageRules.MIN_MANDATORY_DODGE_GAP_SEC, originalGap)
+					elseif originalGap >= BossMultiStageRules.MIN_MANDATORY_DODGE_GAP_SEC then originalGap
+					else 0
+				if requiredGap > 0 then
+					local gap = plan.stages[index].stage.hitStartServerTime
+						- plan.stages[index - 1].stage.hitStartServerTime
+					if gap < requiredGap then
+						local shift = requiredGap - gap
+						for tailIdx = index, #plan.stages do
+							shiftBlueprint(plan.stages[tailIdx], shift)
+						end
+					end
+				end
+			end
+		end
+	end
+	local stageCount = #plan.stages
+	for index, blueprint in plan.stages do
+		local stage = blueprint.stage
+		local originalWindup = originalWindups[index] or (stage.hitStartServerTime - stage.startServerTime)
+		local stepCode = blueprint.comboStepCode or patternCode
+		local floor = math.min(originalWindup, telegraphFloorFor(stepCode, index, stageCount))
+		local windup = stage.hitStartServerTime - stage.startServerTime
+		if windup < floor then
+			local delta = floor - windup
+			stage.lockAtServerTime += delta
+			stage.hitStartServerTime += delta
+			stage.hitEndServerTime += delta
+			local hazard = blueprint.spawnsHazardSpec
+			if hazard ~= nil then
+				hazard.startTime += delta
+				hazard.hitStartTime += delta
+				hazard.expiresAt += delta
+			end
+		end
+		repairStageOrder(stage)
+	end
+	local last = plan.stages[#plan.stages]
+	if last ~= nil and plan.recoveryEndServerTime < last.stage.hitEndServerTime then
+		plan.recoveryEndServerTime = last.stage.hitEndServerTime
+	end
+end
+
+local function applyCastPlanMultipliers(plan: CastPlan, patternCode: string, ctx: CastPlanContext)
+	local appliedSpeed = selectAppliedSpeed(patternCode, ctx)
+	local chargeWidth = positiveFiniteOr(ctx.chargeWidthMult, 1)
+	local chargeSpeed = positiveFiniteOr(ctx.chargeSpeedMult, 1)
+	local recoveryMult = positiveFiniteOr(ctx.recoveryMult, 1)
+	local isCombo = V3_PILOT_COMBO_CODES[patternCode] == true
+	local n06Charge = (patternCode == "N06" or isCombo) and (chargeWidth ~= 1 or chargeSpeed ~= 1)
+	local signatureWidth = SIGNATURE_CHARGE_WIDTH_CODES[patternCode] == true and chargeWidth ~= 1
+	if appliedSpeed == 1 and recoveryMult == 1 and not n06Charge and not signatureWidth then
+		applySignatureChargeWidth(plan, ctx)
+		return
+	end
+	local baselineRecovery = plan.recoveryEndServerTime - recoveryAnchor(plan, patternCode)
+	local originalHitStarts: { number } = {}
+	local originalWindups: { number } = {}
+	for index, blueprint in plan.stages do
+		originalHitStarts[index] = blueprint.stage.hitStartServerTime
+		originalWindups[index] = blueprint.stage.hitStartServerTime - blueprint.stage.startServerTime
+	end
+	applyWindupSpeed(plan, patternCode, appliedSpeed)
+	if patternCode == "N06" or isCombo then
+		applyN06Charge(plan, ctx)
+	end
+	applySignatureChargeWidth(plan, ctx)
+	if appliedSpeed ~= 1 or isCombo then
+		enforceTimelineFloors(plan, patternCode, originalHitStarts, originalWindups)
+	end
+	applyRecoveryMult(plan, patternCode, ctx, baselineRecovery)
+	if appliedSpeed ~= 1 or chargeSpeed ~= 1 then
+		local last = plan.stages[#plan.stages]
+		if last ~= nil and plan.recoveryEndServerTime < last.stage.hitEndServerTime then
+			plan.recoveryEndServerTime = last.stage.hitEndServerTime
+		end
+	end
+end
+
+local function applyPilotAimLeadTimes(plan: CastPlan, ctx: CastPlanContext)
+	if not BossCombatFSM.shouldApplyAimLeadTime(ctx.monsterId) then
+		return
+	end
+	local leadTime = BossCombatFSM.resolveAimLeadTimeSec(ctx.monsterId)
+	if leadTime == nil then
+		return
+	end
+	for _, blueprint in plan.stages do
+		local stage = blueprint.stage
+		stage.lockAtServerTime =
+			BossCombatFSM.computeLockAtFromLeadTime(stage.hitStartServerTime, leadTime, stage.startServerTime)
+		repairStageOrder(stage)
+	end
+	plan.syncFsmTiming = true
+end
+
 function BossMultiStageRules.buildCastPlan(patternCode: string, ctx: CastPlanContext): (CastPlan?, string?)
 	if type(patternCode) ~= "string" or type(ctx) ~= "table" then
 		return nil, "InvalidContext"
@@ -4985,6 +5765,8 @@ function BossMultiStageRules.buildCastPlan(patternCode: string, ctx: CastPlanCon
 		plan = buildN09(patternCode, ctx, dirX, dirZ)
 	elseif variant == "N10" then
 		plan = buildN10(patternCode, ctx, dirX, dirZ)
+	elseif V3_PILOT_COMBO_CODES[variant] == true then
+		plan = buildPilotCombo(variant, ctx, dirX, dirZ)
 	elseif variant == "P002_Magma" then
 		plan = buildP002Magma(patternCode, ctx, dirX, dirZ)
 	elseif variant == "P044_Hyper" then
@@ -4992,6 +5774,8 @@ function BossMultiStageRules.buildCastPlan(patternCode: string, ctx: CastPlanCon
 	else
 		plan = buildP001RingDonut(patternCode, ctx, dirX, dirZ, ts)
 	end
+	applyCastPlanMultipliers(plan, patternCode, ctx)
+	applyPilotAimLeadTimes(plan, ctx)
 	local ok, err = validateStages(plan.stages)
 	if not ok then
 		return nil, err

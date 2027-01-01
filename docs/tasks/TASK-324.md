@@ -3,7 +3,7 @@
 - **Owner**: Cursor (`Grok 4.7 High`)
 - **Recommended Model**: Cursor `Grok 4.7 High`
 - **Fallback Escalation**: Escalate to Antigravity (`Gemini Neon`) directly if cross-system adapter conflicts occur or `Grok 4.7 High` fails verification after 1 retry.
-- **Status**: BLOCKED *(Start ONLY after `TASK-323` is `DONE` AND the user completes the B2/B7/B10/B15 Studio pilot playtest gate and approves adopted values)*
+- **Status**: DONE (`scripts/verify.ps1` exit 0 — PASS 1496/1496 tests, 132 files)
 - **Pillar**: BossAction
 - **Prerequisites**: `TASK-323` `DONE` + user pilot playtest sign-off.
 

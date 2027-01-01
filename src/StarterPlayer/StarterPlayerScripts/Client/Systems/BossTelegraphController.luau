@@ -1460,10 +1460,13 @@ function Threat.attach(p: any, folder: Folder, mode: string): ((any, CFrame, num
 	end
 end
 
+local N06_BASE_WIDTH = 11.0
+
 local function buildVisual(
 	p: any,
 	folder: Folder,
-	mode: TelegraphVisualRules.TelegraphVisualMode
+	mode: TelegraphVisualRules.TelegraphVisualMode,
+	key: string?
 ): (CFrame, number, number) -> ()
 	local theme = palette()
 	local primary, accent, dust = color(theme.primary), color(theme.accent), color(theme.particle)
@@ -1497,7 +1500,9 @@ local function buildVisual(
 		local width = geo.width or 10
 		local weight = if p.patternCode == "P032" then dumbbell() else nil
 		local pads = {}
-		local count = math.clamp(math.ceil(length / width), 1, 18)
+		-- Keep scrape spacing along the charge independent of its lateral span.
+		local spacing = if p.patternCode == "N06" then N06_BASE_WIDTH else width
+		local count = math.clamp(math.ceil(length / spacing), 1, 18)
 		for i = 1, count do
 			local pad, ash = ground(folder, "DecalScorch", CHARCOAL, width, length / count)
 			ash.Transparency = 0.6
@@ -1521,6 +1526,15 @@ local function buildVisual(
 			rails[sign] = rail
 		end
 		return function(cf: CFrame, _progress: number, elapsed: number)
+			local live = if key and p.patternCode == "N06" then records[key] else nil
+			if live and live.geometry.width ~= width then
+				width = live.geometry.width
+				for _, pair in pads do
+					for _, pad in pair do
+						pad.Size = Vector3.new(width, pad.Size.Y, pad.Size.Z)
+					end
+				end
+			end
 			for i, pair in pads do
 				for j, pad in pair do
 					pad.CFrame = cf
@@ -2088,7 +2102,7 @@ local function createRecord(key: string, p: any): Record
 	local dx, dz = normalizeDir2(p.dirX, p.dirZ)
 	local mode = TelegraphVisualRules.resolveTelegraphVisualMode(p.patternCode, p.geometry.shape)
 	-- P014 arrives as an arena Circle. The dome is replicated separately.
-	local draw = buildVisual(p, folder, if p.patternCode == "P014" then "BreathStream3D" else mode)
+	local draw = buildVisual(p, folder, if p.patternCode == "P014" then "BreathStream3D" else mode, key)
 	local pos = Vector3.new(p.originX, p.floorY, p.originZ)
 	if p.patternCode == "P056" then
 		coverOrigin = pos
@@ -2445,9 +2459,11 @@ fireP056ArenaBlast = function(origin: Vector3, maxRadius: number, now: number)
 	SoundManager.playCue("BossPillarCrash", { position = origin })
 end
 
-type Echo = { part: MeshPart, born: number }
+type Echo = { part: MeshPart, born: number, streak: Beam? }
 type Wake = { part: BasePart, born: number, lines: { Beam } }
 type Charge = {
+	width: number?,
+	castId: number?,
 	model: Model,
 	wind: BasePart?,
 	body: MeshPart?,
@@ -2525,13 +2541,31 @@ local function clearCharge()
 	charge = nil
 end
 
-local function windStreaks(cf: CFrame)
+-- Dash attributes can outlive a stop packet. Ignore that dash and residual
+-- velocity until a new dash or cast arrives.
+local stoppedAt: number? = nil
+local function stopCharge(castId: number?)
+	local matches = castId == nil or (charge ~= nil and charge.castId == castId)
+	for key, record in records do
+		if record.patternCode == "N06" and (castId == nil or record.castId == castId) then
+			matches = true
+			closed[key] = true
+			destroyRecord(key)
+		end
+	end
+	if matches then
+		stoppedAt = Workspace:GetServerTimeNow()
+		clearCharge()
+	end
+end
+
+local function windStreaks(cf: CFrame, width: number?)
 	local wind = carrier(ensureRoot())
 	wind.Name = "ChargeWind"
 	wind.CFrame = cf
 	local theme = palette()
 	for i = -1, 1 do
-		local pos = Vector3.new(i * 2.4, if i == 0 then 2.5 else 0, -3.4)
+		local pos = Vector3.new(i * (if width then width / 2 else 2.4), if i == 0 then 2.5 else 0, -3.4)
 		local trail = Instance.new("Trail")
 		trail.Attachment0 = socket(wind, CFrame.new(pos - Vector3.yAxis * 0.175))
 		trail.Attachment1 = socket(wind, CFrame.new(pos + Vector3.yAxis * 0.175))
@@ -2598,8 +2632,19 @@ local function dashEcho(state: Charge, now: number)
 	ghost.Material = Enum.Material.SmoothPlastic
 	ghost.Color = color(palette().primary)
 	ghost.Transparency = TelegraphVisualRules.resolveDashEchoSpec(currentReducedVfx()).startTransparency
+	-- Span the lane in dash space without stretching the posed mesh or its bones.
+	local streak: Beam? = nil
+	if state.width then
+		local frame = ghost.CFrame:ToObjectSpace(state.ground)
+		local half = state.width / 2
+		local left = socket(ghost, frame * CFrame.new(-half, 2.5, 0))
+		local right = socket(ghost, frame * CFrame.new(half, 2.5, 0))
+		streak = stroke(ghost, left, right, color(palette().accent), 0.18)
+		streak.Width1 = streak.Width0
+		streak.Transparency = NumberSequence.new(ghost.Transparency)
+	end
 	ghost.Parent = ensureRoot()
-	table.insert(state.echoes, { part = ghost, born = now })
+	table.insert(state.echoes, { part = ghost, born = now, streak = streak })
 end
 
 local function rupture(state: Charge, now: number, braking: boolean)
@@ -2607,15 +2652,18 @@ local function rupture(state: Charge, now: number, braking: boolean)
 	part.CFrame = state.ground
 	local theme = palette()
 	local lines = {}
+	local half = if state.width then state.width / 2 else 4.6
+	local scale = if state.width then state.width / N06_BASE_WIDTH else 1
 	for _, sign in { -1, 1 } do
-		local tip = socket(part, CFrame.new(sign * 4.6, 1.25, 4))
+		local tip = socket(part, CFrame.new(sign * half, 1.25, 4))
 		if not braking then
-			local fin = stroke(part, socket(part, CFrame.new(sign * 0.45, 0, 0)), tip, color(theme.primary), 0.86)
+			local fin =
+				stroke(part, socket(part, CFrame.new(sign * 0.45 * scale, 0, 0)), tip, color(theme.primary), 0.86)
 			fin.Color = ColorSequence.new(color(theme.accent), color(theme.primary))
 			fin.Texture = "rbxasset://textures/particles/smoke_main.dds"
 			table.insert(lines, fin)
 		end
-		local origin = socket(part, CFrame.new(sign * 1.1, 0, 0) * CFrame.Angles(0, 0, -sign * 0.95))
+		local origin = socket(part, CFrame.new(sign * 1.1 * scale, 0, 0) * CFrame.Angles(0, 0, -sign * 0.95))
 		for _, dust in { true, false } do
 			local e = mist(part, if dust then color(theme.particle) else color(theme.accent), dust, 0)
 			e.Parent = origin
@@ -2649,6 +2697,9 @@ local function stepCharge(now: number)
 				table.remove(state.echoes, i)
 			else
 				echo.part.Transparency = echoSpec.startTransparency + (1 - echoSpec.startTransparency) * t
+				if echo.streak then
+					echo.streak.Transparency = NumberSequence.new(echo.part.Transparency)
+				end
 			end
 		end
 		for i = #state.wakes, 1, -1 do
@@ -2680,15 +2731,52 @@ local function stepCharge(now: number)
 		local dt = now - (track.lastAt or now)
 		track.lastX, track.lastZ, track.lastAt = pos.X, pos.Z, now
 		local speeding = dt > 0.0001 and delta.Magnitude / dt > 45 and delta.Magnitude < 35
+		if stoppedAt then
+			if not dashing or start <= stoppedAt then
+				return
+			end
+			stoppedAt = nil
+		end
 		if dashing or speeding then
+			local width, castId = nil, nil
+			for _, record in records do
+				if
+					record.patternCode == "N06"
+					and now >= record.hitStartServerTime
+					and now <= record.hitEndServerTime
+				then
+					width, castId = record.geometry.width, record.castId
+					break
+				end
+			end
+			if
+				state
+				and (
+					state.model ~= model
+					or (castId and (castId ~= state.castId or width ~= state.width))
+					or (not state.wind and state.castId ~= castId)
+				)
+			then
+				clearCharge()
+				state = nil
+			end
 			local facing = if delta.Magnitude > 0.05 then delta.Unit else root.CFrame.LookVector
 			local cf = CFrame.lookAt(pos, pos + facing)
 			if not state then
-				state =
-					{ model = model, wind = nil, body = nil, last = -math.huge, echoes = {}, wakes = {}, ground = cf }
+				state = {
+					model = model,
+					castId = castId,
+					width = width,
+					wind = nil,
+					body = nil,
+					last = -math.huge,
+					echoes = {},
+					wakes = {},
+					ground = cf,
+				}
 				charge = state
 			end
-			local wind = state.wind or windStreaks(cf)
+			local wind = state.wind or windStreaks(cf, state.width)
 			state.wind = wind
 			wind.CFrame = cf
 			state.ground = CFrame.new(pos.X, arenaY or pos.Y - root.Size.Y / 2, pos.Z) * cf.Rotation
@@ -2927,7 +3015,7 @@ local function stepStunDizzy(now: number)
 end
 
 local function clearAll()
-	clearCharge()
+	stopCharge()
 	clearSteam(nil)
 	clearArenaBlasts()
 	arenaY = nil
@@ -3403,7 +3491,7 @@ local function onPacket(packet: any)
 	end
 	if kind == "Interrupt" then
 		clearSteam(nil)
-		clearCharge()
+		stopCharge()
 	end
 	if kind == "BossSfx" then
 		if
@@ -3450,7 +3538,7 @@ local function onPacket(packet: any)
 	end
 	if kind == "ChargeWallCrash" then
 		clearSteam(nil)
-		clearCharge()
+		stopCharge()
 		stopCast(nil)
 		CameraShakeDriver.triggerPreset("Heavy")
 		CameraShakeDriver.triggerFovPunch("Heavy")
@@ -3473,7 +3561,7 @@ local function onPacket(packet: any)
 	end
 	if kind == "Stun" or kind == "Knockdown" or kind == "PartBreak" or kind == "GroggyBreak" then
 		clearSteam(nil)
-		clearCharge()
+		stopCharge()
 		stopCast(nil)
 		if overlay then
 			overlay.event("Interrupt", 0)
@@ -3527,7 +3615,7 @@ local function onPacket(packet: any)
 		end
 		if packet.knockedDown == true then
 			clearSteam(nil)
-			clearCharge()
+			stopCharge()
 			stopCast(nil)
 			CameraShakeDriver.triggerPreset("Heavy")
 			if isFinite(packet.bossX) and isFinite(packet.bossZ) and isFinite(packet.floorY) then
@@ -3716,6 +3804,7 @@ local function onPacket(packet: any)
 	if kind == "Cancel" or kind == "End" then
 		closed[key] = true
 		if kind == "Cancel" and packet.stageId < 1000 then
+			stopCharge(packet.castId)
 			clearBasic()
 		end
 		if packet.stageId < 1000 then
@@ -3742,6 +3831,17 @@ local function onPacket(packet: any)
 		return
 	end
 	local previous = records[key]
+	local geo = packet.geometry
+	if
+		(packet.patternCode == "N06" or (previous and previous.patternCode == "N06"))
+		and type(geo) == "table"
+		and (geo.shape == "Line" or geo.shape == "Rect")
+		and not isFinite(geo.width)
+	then
+		packet = table.clone(packet)
+		packet.geometry = table.clone(geo)
+		packet.geometry.width = if isFinite(packet.width) then packet.width else N06_BASE_WIDTH
+	end
 	if
 		closed[key]
 		or not isValidStage(packet)
@@ -3757,6 +3857,9 @@ local function onPacket(packet: any)
 		return
 	end
 	-- Lock and snapshot packets update the same instances.
+	if not packet.isHazard and packet.stageId < 1000 then
+		stoppedAt = nil
+	end
 	if previous then
 		previous.seq = packet.seq
 		local ndx, ndz = normalizeDir2(packet.dirX, packet.dirZ)
@@ -4057,7 +4160,7 @@ function BossTelegraphController.init()
 							or boss.phase == "Dead"
 						then
 							clearSteam(nil)
-							clearCharge()
+							stopCharge()
 							stopCast(nil)
 							if overlay then
 								overlay.event("Interrupt", 0)
