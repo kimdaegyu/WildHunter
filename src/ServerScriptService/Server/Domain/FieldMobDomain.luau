@@ -17,6 +17,9 @@ local LegoTerrainRules = if rulesFolder
 local FieldRouteRules = if rulesFolder
 	then require(rulesFolder.FieldRouteRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/FieldRouteRules")
+local FieldFormationRules = if rulesFolder
+	then require(rulesFolder.FieldFormationRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/FieldFormationRules")
 local BigNumberRules = if rulesFolder
 	then require(rulesFolder.BigNumberRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BigNumberRules")
@@ -60,6 +63,17 @@ export type FieldMobState = {
 	attackDirZ: number,
 	deadAt: number?,
 	isElite: boolean,
+	routeWaypointX: number?,
+	routeWaypointZ: number?,
+	routeBestDist: number?,
+	routeStuckSec: number?,
+	routeOffset: number?,
+	routeHopSkip: number?,
+	routeStage: number?,
+	routeStaging: boolean?,
+	routeIntentX: number?,
+	routeIntentZ: number?,
+	chargeMoved: number?,
 }
 
 export type PackLifecycle = "Pending" | "Active" | "Sleeping" | "Cleared"
@@ -89,6 +103,8 @@ export type MobProjectileState = {
 	damage: number,
 	traveled: number,
 	maxDistSq: number,
+	lastStepAt: number,
+	lob: boolean?,
 	expiresAt: number,
 }
 
@@ -97,9 +113,13 @@ export type FloorMobSwarmState = {
 	hpMultiplier: number,
 	mobs: { FieldMobState },
 	projectiles: { MobProjectileState },
+	previousHunters: { [number]: { x: number, z: number } }?,
 	nextProjectileId: number,
 	packs: { MobPackState },
 	nextMobId: number,
+	routeGraph: FieldRouteRules.Graph?,
+	routeMap: LegoTerrainRules.DungeonWalkableMap?,
+	routeFloor: number?,
 }
 
 export type FieldPlayerInput = {
@@ -164,6 +184,10 @@ export type MobAttackEvent = {
 
 export type MobProjectileEvent = {
 	kind: "Spawn" | "Hit" | "Expire",
+	vx: number?,
+	vz: number?,
+	maxRange: number?,
+	natural: boolean?,
 	projectileId: number,
 	mobId: number,
 	monsterId: number,
@@ -244,7 +268,31 @@ local function copyMob(mob: FieldMobState): FieldMobState
 		attackDirZ = finiteOr(mob.attackDirZ, 1),
 		deadAt = mob.deadAt,
 		isElite = mob.isElite == true,
+		routeWaypointX = mob.routeWaypointX,
+		routeWaypointZ = mob.routeWaypointZ,
+		routeBestDist = mob.routeBestDist,
+		routeStuckSec = mob.routeStuckSec,
+		routeOffset = mob.routeOffset,
+		routeHopSkip = mob.routeHopSkip,
+		routeStage = mob.routeStage,
+		routeStaging = mob.routeStaging,
+		routeIntentX = mob.routeIntentX,
+		routeIntentZ = mob.routeIntentZ,
+		chargeMoved = mob.chargeMoved,
 	}
+end
+
+local function clearRouteProgress(mob: FieldMobState)
+	mob.routeWaypointX = nil
+	mob.routeWaypointZ = nil
+	mob.routeBestDist = nil
+	mob.routeStuckSec = nil
+	mob.routeOffset = nil
+	mob.routeHopSkip = nil
+	mob.routeStage = nil
+	mob.routeStaging = nil
+	mob.routeIntentX = nil
+	mob.routeIntentZ = nil
 end
 
 local function copyPack(pack: MobPackState): MobPackState
@@ -286,6 +334,8 @@ local function copyProjectile(proj: MobProjectileState): MobProjectileState
 		damage = proj.damage,
 		traveled = proj.traveled,
 		maxDistSq = proj.maxDistSq,
+		lastStepAt = proj.lastStepAt,
+		lob = proj.lob,
 		expiresAt = proj.expiresAt,
 	}
 end
@@ -328,9 +378,13 @@ local function copySwarm(swarm: FloorMobSwarmState): FloorMobSwarmState
 		hpMultiplier = swarm.hpMultiplier,
 		mobs = mobs,
 		projectiles = projectiles,
+		previousHunters = swarm.previousHunters,
 		nextProjectileId = nextProjectileId,
 		packs = packs,
 		nextMobId = nextMobId,
+		routeGraph = swarm.routeGraph,
+		routeMap = swarm.routeMap,
+		routeFloor = swarm.routeFloor,
 	}
 end
 
@@ -854,6 +908,7 @@ local function acquireTarget(
 	end
 
 	mob.targetUserId = nil
+	clearRouteProgress(mob)
 	local candidates: { TargetSelectionRules.TargetCandidate } = {}
 	local aggro = if isFinite(aggroRadius) and aggroRadius > 0 then aggroRadius else AGGRO_RADIUS
 	local aggroSq = aggro * aggro
@@ -928,6 +983,26 @@ local function monsterDamage(data: DungeonTableLoader.LoadedDungeonData, monster
 	return 0
 end
 
+local function isHammerProfile(profile: DungeonTableLoader.MobCombatProfile): boolean
+	return profile.weaponPrefabName == "DumbbellHammer" or profile.attackAnimClip == "Mob_R15_Attack_Slam"
+end
+
+local function isSpearProfile(profile: DungeonTableLoader.MobCombatProfile): boolean
+	return profile.weaponPrefabName == "BarbellSpear"
+		or profile.attackAnimClip == "Mob_R15_Attack_Thrust"
+		or profile.weaponId == 5
+end
+
+local function isChargeProfile(profile: DungeonTableLoader.MobCombatProfile): boolean
+	return profile.weaponId == 7
+		or profile.attackAnimClip == "Mob_R15_Attack_Charge"
+		or profile.weaponPrefabName == "ChargeHorn"
+end
+
+local function locksFacing(profile: DungeonTableLoader.MobCombatProfile): boolean
+	return isHammerProfile(profile) or isSpearProfile(profile) or isChargeProfile(profile)
+end
+
 local function inMeleeCone(
 	mob: FieldMobState,
 	target: FieldPlayerInput,
@@ -936,7 +1011,8 @@ local function inMeleeCone(
 	local dx = target.x - mob.x
 	local dz = target.z - mob.z
 	local distSq = dx * dx + dz * dz
-	if distSq <= POINT_BLANK_STUDS * POINT_BLANK_STUDS then
+	local committed = locksFacing(profile)
+	if not committed and distSq <= POINT_BLANK_STUDS * POINT_BLANK_STUDS then
 		return true
 	end
 	local reach = profile.attackRange + profile.hitRadius * 0.5
@@ -945,6 +1021,9 @@ local function inMeleeCone(
 	end
 	if distSq > reach * reach then
 		return false
+	end
+	if distSq <= 1e-8 then
+		return true
 	end
 	local dist = math.sqrt(distSq)
 	local nx = dx / dist
@@ -960,7 +1039,13 @@ local function inMeleeCone(
 		dirX /= dirLen
 		dirZ /= dirLen
 	end
-	local halfAngle = if isFinite(profile.hitAngleDeg) then profile.hitAngleDeg * 0.5 else 0
+	local angle = profile.hitAngleDeg
+	if isHammerProfile(profile) then
+		angle = 180
+	elseif isSpearProfile(profile) or isChargeProfile(profile) then
+		angle = math.min(if isFinite(angle) then angle else 32, 32)
+	end
+	local halfAngle = if isFinite(angle) then angle * 0.5 else 0
 	local limit = math.cos(math.rad(halfAngle))
 	return nx * dirX + nz * dirZ + 1e-9 >= limit
 end
@@ -973,6 +1058,9 @@ local function emitProjectileEvent(
 )
 	table.insert(events, {
 		kind = kind,
+		vx = if kind == "Spawn" then proj.vx else nil,
+		vz = if kind == "Spawn" then proj.vz else nil,
+		maxRange = if kind == "Spawn" then math.sqrt(proj.maxDistSq) else nil,
 		projectileId = proj.projectileId,
 		mobId = proj.mobId,
 		monsterId = proj.monsterId,
@@ -1014,6 +1102,21 @@ local function spawnProjectile(
 		dirZ /= dirLen
 	end
 
+	local speed = profile.projectileSpeed
+	local maxRange = profile.projectileMaxRange
+	if not isFinite(speed) or not isFinite(maxRange) or speed <= 0 or maxRange < 0.25 or maxRange > 1023 then
+		return
+	end
+	local lob = profile.attackMode == "Lob"
+	local flightSec = maxRange / speed
+	if lob then
+		if not target then
+			return
+		end
+		local distance = math.sqrt(distanceSquared(mob.x, mob.z, target.x, target.z))
+		maxRange = math.clamp(math.round(distance * 64) / 64, 0.25, maxRange)
+		speed = maxRange / flightSec
+	end
 	if #swarm.projectiles >= FieldMobDomain.MAX_ACTIVE_PROJECTILES then
 		local oldest = table.remove(swarm.projectiles, 1)
 		if oldest ~= nil then
@@ -1021,11 +1124,8 @@ local function spawnProjectile(
 		end
 	end
 
-	local speed = if isFinite(profile.projectileSpeed) then profile.projectileSpeed else 0
-	local maxRange = if isFinite(profile.projectileMaxRange) and profile.projectileMaxRange > 0
-		then profile.projectileMaxRange
-		else 0
 	local proj: MobProjectileState = {
+		lob = lob,
 		projectileId = swarm.nextProjectileId,
 		mobId = mob.mobId,
 		monsterId = mob.monsterId,
@@ -1038,7 +1138,8 @@ local function spawnProjectile(
 		damage = damage,
 		traveled = 0,
 		maxDistSq = maxRange * maxRange,
-		expiresAt = now + (maxRange / math.max(1, speed)) + 0.25,
+		lastStepAt = now,
+		expiresAt = now + flightSec + 0.25,
 	}
 	swarm.nextProjectileId += 1
 	table.insert(swarm.projectiles, proj)
@@ -1061,9 +1162,24 @@ local function resolveAttackHit(
 	end
 	local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
 	local damage = monsterDamage(data, mob.monsterId)
-	if profile.attackMode == "Projectile" then
+	if profile.attackMode == "Projectile" or profile.attackMode == "Lob" then
 		local liveTarget = if target ~= nil and isEligible(target, layout) then target else nil
 		spawnProjectile(swarm, mob, liveTarget, profile, damage, now, projectileEvents)
+		return
+	end
+	if isHammerProfile(profile) or isSpearProfile(profile) or isChargeProfile(profile) then
+		local seen: { [number]: boolean } = {}
+		for _, hunter in players do
+			if isEligible(hunter, layout) and not seen[hunter.userId] and inMeleeCone(mob, hunter, profile) then
+				seen[hunter.userId] = true
+				table.insert(attacks, {
+					mobId = mob.mobId,
+					monsterId = mob.monsterId,
+					targetUserId = hunter.userId,
+					damage = damage,
+				})
+			end
+		end
 		return
 	end
 	if target ~= nil and isEligible(target, layout) and inMeleeCone(mob, target, profile) then
@@ -1076,54 +1192,153 @@ local function resolveAttackHit(
 	end
 end
 
+-- Fraction of a relative-motion segment at first entry into a disk.
+local function contact(x: number, z: number, dx: number, dz: number, r: number): number?
+	local c = x * x + z * z - r * r
+	if c <= 0 then
+		return 0
+	end
+	local a = dx * dx + dz * dz
+	local b = x * dx + z * dz
+	local disc = b * b - a * c
+	if a <= 1e-12 or b >= 0 or disc < 0 then
+		return nil
+	end
+	local t = c / (-b + math.sqrt(disc))
+	return if t <= 1 then t else nil
+end
+
+-- Clip against the outside face of the physical arena, including polygonal floors.
+local function arenaEntry(x: number, z: number, dx: number, dz: number, layout: DungeonLayoutRules.FloorLayout): number?
+	local r = layout.bossArenaRadius
+	x -= layout.bossArenaCenter.x
+	z -= layout.bossArenaCenter.z
+	if math.min(math.abs(x), math.abs(x + dx)) > r and x * (x + dx) > 0 then
+		return nil
+	end
+	if math.min(math.abs(z), math.abs(z + dz)) > r and z * (z + dz) > 0 then
+		return nil
+	end
+	if layout.bossArenaShape == "Circle" then
+		return contact(x, z, dx, dz, r)
+	end
+	local first, last = 0, 1
+	local function slab(v: number, dv: number, extent: number): boolean
+		if math.abs(dv) < 1e-9 then
+			return math.abs(v) <= extent
+		end
+		local a, b = (-extent - v) / dv, (extent - v) / dv
+		first = math.max(first, math.min(a, b))
+		last = math.min(last, math.max(a, b))
+		return first <= last
+	end
+	if not slab(x, dx, r) or not slab(z, dz, r) then
+		return nil
+	end
+	if
+		layout.bossArenaShape == "Octagon"
+		and (not slab(x + z, dx + dz, r * math.sqrt(2)) or not slab(x - z, dx - dz, r * math.sqrt(2)))
+	then
+		return nil
+	end
+	return first
+end
+
 local function stepProjectiles(
 	swarm: FloorMobSwarmState,
 	players: { FieldPlayerInput },
 	layout: DungeonLayoutRules.FloorLayout,
 	now: number,
-	stepDt: number,
 	attacks: { MobAttackEvent },
 	projectileEvents: { MobProjectileEvent }
 )
+	if #swarm.projectiles == 0 then
+		swarm.previousHunters = nil
+		return
+	end
 	local remaining: { MobProjectileState } = {}
 	local limit = layout.sizeStuds * 0.5 - DECK_WALL_PADDING
-	for _, proj in swarm.projectiles do
-		proj.x += proj.vx * stepDt
-		proj.z += proj.vz * stepDt
-		local speed = math.sqrt(proj.vx * proj.vx + proj.vz * proj.vz)
-		proj.traveled += speed * stepDt
-
-		local hitPlayer: FieldPlayerInput? = nil
-		local hitReach = (if isFinite(proj.radius) then proj.radius else 0) + PROJECTILE_HIT_PAD
-		local hitSq = hitReach * hitReach
-		for _, player in players do
-			if isEligible(player, layout) then
-				if distanceSquared(proj.x, proj.z, player.x, player.z) <= hitSq then
-					hitPlayer = player
-					break
-				end
-			end
+	local previous = swarm.previousHunters
+	local current: { [number]: { x: number, z: number } } = {}
+	for _, player in players do
+		if isEligible(player, layout) then
+			current[player.userId] = { x = player.x, z = player.z }
 		end
-
-		if hitPlayer ~= nil then
-			table.insert(attacks, {
-				mobId = proj.mobId,
-				monsterId = proj.monsterId,
-				targetUserId = hitPlayer.userId,
-				damage = proj.damage,
-			})
-			emitProjectileEvent(projectileEvents, "Hit", proj, hitPlayer.userId)
-		else
-			local outsideWall = isFinite(limit) and (math.abs(proj.x) > limit or math.abs(proj.z) > limit)
-			local expired = (proj.traveled * proj.traveled >= proj.maxDistSq)
-				or (isFinite(now) and now >= proj.expiresAt)
-				or outsideWall
-				or DungeonLayoutRules.isInsideBossArena(proj.x, proj.z, layout)
-			if expired then
+	end
+	swarm.previousHunters = current
+	for _, proj in swarm.projectiles do
+		local dt = math.max(0, now - proj.lastStepAt)
+		if dt == 0 then
+			table.insert(remaining, proj)
+			continue
+		end
+		proj.lastStepAt = now
+		local dx, dz = proj.vx * dt, proj.vz * dt
+		local distance = math.sqrt(dx * dx + dz * dz)
+		local fraction = math.max(0, (math.sqrt(proj.maxDistSq) - proj.traveled) / math.max(distance, 1e-9))
+		local wall = arenaEntry(proj.x, proj.z, dx, dz, layout) or math.huge
+		if math.abs(proj.x + dx) > limit and dx ~= 0 then
+			wall = math.min(wall, (math.sign(dx) * limit - proj.x) / dx)
+		end
+		if math.abs(proj.z + dz) > limit and dz ~= 0 then
+			wall = math.min(wall, (math.sign(dz) * limit - proj.z) / dz)
+		end
+		local best = math.clamp(math.min(fraction, wall), 0, 1)
+		if proj.lob then
+			proj.x += dx * best
+			proj.z += dz * best
+			proj.traveled += distance * best
+			if wall <= 1 and wall <= fraction then
 				emitProjectileEvent(projectileEvents, "Expire", proj, nil)
+			elseif fraction <= 1 + 1e-8 then
+				for id, p in current do
+					if distanceSquared(p.x, p.z, proj.x, proj.z) <= proj.radius ^ 2 then
+						table.insert(
+							attacks,
+							{ mobId = proj.mobId, monsterId = proj.monsterId, targetUserId = id, damage = proj.damage }
+						)
+					end
+				end
+				emitProjectileEvent(projectileEvents, "Expire", proj, nil)
+				projectileEvents[#projectileEvents].natural = true
 			else
 				table.insert(remaining, proj)
 			end
+			continue
+		end
+		local victim: number? = nil
+		for id, p in current do
+			local q = if previous then previous[id] else nil
+			-- Respawns and teleports must not leave a hittable trail across the map.
+			if not q or distanceSquared(p.x, p.z, q.x, q.z) > 32 ^ 2 then
+				q = p
+			end
+			local t = contact(
+				proj.x - q.x,
+				proj.z - q.z,
+				dx - (p.x - q.x),
+				dz - (p.z - q.z),
+				proj.radius + PROJECTILE_HIT_PAD
+			)
+			if t and t < wall and t <= best and (t < best or not victim or id < victim) then
+				victim = id
+				best = t
+			end
+		end
+		proj.x += dx * best
+		proj.z += dz * best
+		proj.traveled += distance * best
+		if victim then
+			table.insert(
+				attacks,
+				{ mobId = proj.mobId, monsterId = proj.monsterId, targetUserId = victim, damage = proj.damage }
+			)
+			emitProjectileEvent(projectileEvents, "Hit", proj, victim)
+		elseif fraction <= 1 or wall <= 1 or now >= proj.expiresAt then
+			emitProjectileEvent(projectileEvents, "Expire", proj, nil)
+			projectileEvents[#projectileEvents].natural = fraction <= 1 and fraction < wall
+		else
+			table.insert(remaining, proj)
 		end
 	end
 	swarm.projectiles = remaining
@@ -1324,6 +1539,152 @@ function walkableMapFor(
 	layout: DungeonLayoutRules.FloorLayout
 ): LegoTerrainRules.DungeonWalkableMap
 	return LegoTerrainRules.computeDungeonWalkableMap(layout, floorCfg.layoutVariant, false)
+end
+
+local function resolveRouteCache(
+	swarm: FloorMobSwarmState,
+	floorCfg: DungeonTableLoader.FloorConfig,
+	layout: DungeonLayoutRules.FloorLayout
+): (LegoTerrainRules.DungeonWalkableMap, FieldRouteRules.Graph)
+	local cachedMap = swarm.routeMap
+	local cachedGraph = swarm.routeGraph
+	if
+		cachedMap ~= nil
+		and cachedGraph ~= nil
+		and swarm.routeFloor == floorCfg.floor
+		and FieldRouteRules.matches(cachedGraph, cachedMap, floorCfg.floor)
+		and cachedMap.worldSize == layout.sizeStuds
+		and cachedMap.originY == layout.originY
+		and cachedMap.variant == LegoTerrainRules.normalizeLayoutVariant(floorCfg.layoutVariant)
+		and cachedMap.bossArenaCenterX == layout.bossArenaCenter.x
+		and cachedMap.bossArenaCenterZ == layout.bossArenaCenter.z
+		and cachedMap.bossArenaRadius == layout.bossArenaRadius
+		and cachedMap.bossArenaShape == layout.bossArenaShape
+	then
+		return cachedMap, cachedGraph
+	end
+	local map = walkableMapFor(floorCfg, layout)
+	local graph = FieldRouteRules.build(map, floorCfg.floor)
+	swarm.routeMap = map
+	swarm.routeGraph = graph
+	swarm.routeFloor = floorCfg.floor
+	return map, graph
+end
+
+local function routeToward(
+	mob: FieldMobState,
+	map: LegoTerrainRules.DungeonWalkableMap,
+	graph: FieldRouteRules.Graph,
+	tx: number,
+	tz: number,
+	useLanes: boolean
+): (number, number)
+	local laneId = if useLanes then mob.mobId else nil
+	if mob.routeStaging == true then
+		return FieldRouteRules.stagingPoint(map, mob.x, mob.z, tx, tz, graph, laneId)
+	end
+	return FieldRouteRules.nextPoint(
+		map,
+		mob.x,
+		mob.z,
+		tx,
+		tz,
+		graph,
+		laneId,
+		mob.routeOffset or 0,
+		mob.routeHopSkip or 0,
+		false
+	)
+end
+
+local function resolveFlankPoint(
+	targetX: number,
+	targetZ: number,
+	angle: number,
+	radius: number,
+	map: LegoTerrainRules.DungeonWalkableMap
+): (number, number)
+	for ring = 0, 3 do
+		local tryRadius = radius + ring * 4.5
+		for step = 0, 7 do
+			local tryAngle = angle + step * (math.pi / 4)
+			local fx = targetX + math.sin(tryAngle) * tryRadius
+			local fz = targetZ + math.cos(tryAngle) * tryRadius
+			if LegoTerrainRules.isWalkablePoint(fx, fz, map, 2) then
+				return fx, fz
+			end
+		end
+	end
+	local cx, cz =
+		LegoTerrainRules.clampToWalkable(targetX + math.sin(angle) * radius, targetZ + math.cos(angle) * radius, map, 2)
+	if LegoTerrainRules.isWalkablePoint(cx, cz, map, 2) then
+		local away = math.sqrt((cx - targetX) ^ 2 + (cz - targetZ) ^ 2)
+		if away >= 2 then
+			return cx, cz
+		end
+	end
+	return targetX + math.sin(angle) * math.max(radius, 4.5), targetZ + math.cos(angle) * math.max(radius, 4.5)
+end
+
+local function noteRouteIntent(mob: FieldMobState, intentX: number, intentZ: number)
+	local same = mob.routeIntentX ~= nil
+		and mob.routeIntentZ ~= nil
+		and math.abs((mob.routeIntentX :: number) - intentX) <= 0.05
+		and math.abs((mob.routeIntentZ :: number) - intentZ) <= 0.05
+	if not same then
+		mob.routeIntentX = intentX
+		mob.routeIntentZ = intentZ
+		mob.routeBestDist = nil
+		mob.routeStuckSec = 0
+		mob.routeStage = 0
+		mob.routeOffset = nil
+		mob.routeHopSkip = nil
+		mob.routeStaging = nil
+	end
+end
+
+local function noteRouteRequest(mob: FieldMobState, px: number, pz: number)
+	local changed = mob.routeWaypointX ~= px or mob.routeWaypointZ ~= pz
+	mob.routeWaypointX = px
+	mob.routeWaypointZ = pz
+	if changed then
+		mob.routeBestDist = nil
+	end
+end
+
+local function updateRouteProgress(mob: FieldMobState, dt: number)
+	local wx = mob.routeWaypointX
+	local wz = mob.routeWaypointZ
+	if wx == nil or wz == nil or not isFinite(wx) or not isFinite(wz) then
+		return
+	end
+	local dist = math.sqrt(distanceSquared(mob.x, mob.z, wx, wz))
+	local best = mob.routeBestDist
+	if best == nil or not isFinite(best) then
+		mob.routeBestDist = dist
+		return
+	end
+	if best - dist >= 0.5 then
+		mob.routeBestDist = dist
+		mob.routeStuckSec = 0
+		mob.routeStage = 0
+		mob.routeHopSkip = nil
+		mob.routeStaging = nil
+		return
+	end
+	local stuck = (mob.routeStuckSec or 0) + dt
+	mob.routeStuckSec = stuck
+	local stage = mob.routeStage or 0
+	if stuck >= 2 and stage < 3 then
+		mob.routeStage = 3
+		mob.routeStaging = true
+	elseif stuck >= 1 and stage < 2 then
+		mob.routeStage = 2
+		mob.routeHopSkip = (mob.routeHopSkip or 0) + 1
+	elseif stuck >= 0.5 and stage < 1 then
+		mob.routeStage = 1
+		mob.routeOffset = (mob.routeOffset or 0) + 1
+	end
 end
 
 local function preferredLaneKinds(lane: string): { string }
@@ -1612,6 +1973,55 @@ local function packAllIdle(pack: MobPackState, indexed: { [number]: FieldMobStat
 	return anyAlive
 end
 
+-- Lane anchors also cover the banks beyond the legacy rectangular hunting field.
+-- Reserve the entire formation before assigning IDs so a failed placement is atomic.
+local function laneHomes(
+	pack: MobPackState,
+	swarm: FloorMobSwarmState,
+	total: number,
+	layout: DungeonLayoutRules.FloorLayout,
+	map: LegoTerrainRules.DungeonWalkableMap
+)
+	local homes: { { x: number, z: number } } = {}
+	local function available(x: number, z: number): boolean
+		if
+			not isLegacyHome(x, z, layout)
+			or not anchorClear(x, z, layout)
+			or DungeonLayoutRules.isSafeFromFieldMobs(x, z, layout)
+			or not LegoTerrainRules.isWalkablePoint(x, z, map, SPAWN_WALK_MARGIN)
+		then
+			return false
+		end
+		for _, m in swarm.mobs do
+			if distanceSquared(x, z, m.homeX, m.homeZ) < MIN_HOME_GAP ^ 2 then
+				return false
+			end
+		end
+		for _, point in homes do
+			if distanceSquared(x, z, point.x, point.z) < MIN_HOME_GAP ^ 2 then
+				return false
+			end
+		end
+		return true
+	end
+	for ring = 1, 8 do
+		local radius = ring * 6
+		local n = math.max(total, 6 * ring)
+		for i = 0, n - 1 do
+			local angle = i * 2 * math.pi / n
+			local x = snapHome(pack.anchorX + radius * math.cos(angle))
+			local z = snapHome(pack.anchorZ + radius * math.sin(angle))
+			if available(x, z) then
+				table.insert(homes, { x = x, z = z })
+				if #homes == total then
+					return homes
+				end
+			end
+		end
+	end
+	return nil
+end
+
 local function materializePack(
 	pack: MobPackState,
 	swarm: FloorMobSwarmState,
@@ -1629,16 +2039,18 @@ local function materializePack(
 	if total <= 0 then
 		return
 	end
+	local homes = laneHomes(pack, swarm, total, layout, map)
+	if not homes then
+		return
+	end
 	local slot = 0
-	local radius = FieldMobDomain.PACK_RADIUS_STUDS
 	for _, entry in pack.spawns do
 		local monster = data.monstersById[entry.monsterId]
 		if monster ~= nil and entry.count > 0 then
 			local count = math.floor(entry.count)
 			for _spawn = 1, count do
 				slot += 1
-				local home = placePackMob(pack.anchorX, pack.anchorZ, slot, total, layout, radius)
-				local homeX, homeZ = clampLanePoint(home.x, home.z, map, layout, pack.lane)
+				local homeX, homeZ = homes[slot].x, homes[slot].z
 				local mobId = swarm.nextMobId
 				swarm.nextMobId = mobId + 1
 				table.insert(swarm.mobs, makeMob(mobId, monster, homeX, homeZ, floorCfg.originY, swarm.hpMultiplier))
@@ -1659,12 +2071,17 @@ local function updatePackLifecycles(
 	layout: DungeonLayoutRules.FloorLayout,
 	map: LegoTerrainRules.DungeonWalkableMap
 )
+	if #swarm.packs == 0 then
+		return
+	end
 	for _, pack in swarm.packs do
 		if pack.lifecycle == "Pending" and anyPlayerWithin(players, pack.anchorX, pack.anchorZ, pack.triggerRadius) then
 			materializePack(pack, swarm, floorCfg, data, layout, map)
 		end
+	end
+	local indexed = mobById(swarm.mobs)
+	for _, pack in swarm.packs do
 		if pack.lifecycle == "Active" then
-			local indexed = mobById(swarm.mobs)
 			if packAllGone(pack, indexed) then
 				pack.lifecycle = "Cleared"
 			elseif
@@ -1744,14 +2161,23 @@ function FieldMobDomain.rollMonsterDrops(
 	}
 end
 
+local function attachRouteCache(
+	swarm: FloorMobSwarmState,
+	floorCfg: DungeonTableLoader.FloorConfig,
+	data: DungeonTableLoader.LoadedDungeonData
+): FloorMobSwarmState
+	resolveRouteCache(swarm, floorCfg, layoutForFloor(floorCfg, data))
+	return swarm
+end
+
 function FieldMobDomain.createFloorSwarm(
 	floorCfg: DungeonTableLoader.FloorConfig,
 	data: DungeonTableLoader.LoadedDungeonData
 ): FloorMobSwarmState
 	if floorCfg.lanePacks ~= nil and #floorCfg.lanePacks > 0 then
-		return createLazySwarm(floorCfg, data)
+		return attachRouteCache(createLazySwarm(floorCfg, data), floorCfg, data)
 	end
-	return spawnFromPool(floorCfg, data, floorCfg.mobPool)
+	return attachRouteCache(spawnFromPool(floorCfg, data, floorCfg.mobPool), floorCfg, data)
 end
 
 function FieldMobDomain.createCustomSwarm(
@@ -1759,7 +2185,7 @@ function FieldMobDomain.createCustomSwarm(
 	data: DungeonTableLoader.LoadedDungeonData,
 	customPool: { DungeonTableLoader.MobSpawnEntry }
 ): FloorMobSwarmState
-	return spawnFromPool(floorCfg, data, customPool)
+	return attachRouteCache(spawnFromPool(floorCfg, data, customPool), floorCfg, data)
 end
 
 function FieldMobDomain.syncPartyHpMultiplier(swarm: FloorMobSwarmState, hpMultiplier: number): FloorMobSwarmState
@@ -1793,12 +2219,43 @@ function FieldMobDomain.stepSwarm(
 ): (FloorMobSwarmState, { MobAttackEvent }, { MobProjectileEvent })
 	local stepDt = if isFinite(dt) then math.clamp(dt, 0, 0.5) else 0
 	local layout = layoutForFloor(floorCfg, data)
-	local map = walkableMapFor(floorCfg, layout)
 	local nextSwarm = copySwarm(swarm)
+	local map, graph = resolveRouteCache(nextSwarm, floorCfg, layout)
 	local attacks: { MobAttackEvent } = {}
 	local projectileEvents: { MobProjectileEvent } = {}
 	updatePackLifecycles(nextSwarm, floorCfg, data, players, layout, map)
 	local sleeping = sleepingMobIds(nextSwarm)
+	local routeRequested: { [number]: boolean } = {}
+	local useLanes = #nextSwarm.packs > 0
+	local packed: { [number]: boolean } = {}
+	for _, pack in nextSwarm.packs do
+		for _, mobId in pack.mobIds do
+			packed[mobId] = true
+		end
+	end
+	local formation: { [number]: FieldFormationRules.Slot } = {}
+	if #nextSwarm.packs > 0 then
+		local candidates: { FieldFormationRules.Candidate } = {}
+		for _, mob in nextSwarm.mobs do
+			if mob.alive and sleeping[mob.mobId] ~= true and packed[mob.mobId] == true then
+				local profile = combatProfile(data, mob.monsterId)
+				acquireTarget(mob, players, layout, map, rng, profile.aggroRadius)
+				local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
+				if target ~= nil then
+					local winding = mob.attackEndAt ~= nil and isFinite(now) and now < (mob.attackEndAt :: number)
+					table.insert(candidates, {
+						mobId = mob.mobId,
+						targetId = target.userId,
+						weaponId = profile.weaponId,
+						distance = math.sqrt(distanceSquared(mob.x, mob.z, target.x, target.z)),
+						range = if isFinite(profile.attackRange) then profile.attackRange else 5.5,
+						wasAttacking = winding,
+					})
+				end
+			end
+		end
+		formation = FieldFormationRules.plan(candidates)
+	end
 
 	for _, mob in nextSwarm.mobs do
 		if not mob.alive and mob.respawnAt ~= nil and isFinite(now) and now >= mob.respawnAt then
@@ -1813,6 +2270,7 @@ function FieldMobDomain.stepSwarm(
 			mob.attackEndAt = nil
 			mob.attackHitResolved = false
 			mob.deadAt = nil
+			clearRouteProgress(mob)
 		end
 
 		if mob.alive and sleeping[mob.mobId] ~= true then
@@ -1822,10 +2280,37 @@ function FieldMobDomain.stepSwarm(
 			local winding = mob.attackEndAt ~= nil and isFinite(now) and now < (mob.attackEndAt :: number)
 			if winding then
 				mob.state = "Attack"
-				if target ~= nil and isEligible(target, layout) then
+				if target ~= nil and isEligible(target, layout) and not locksFacing(profile) then
 					faceToward(mob, target.x, target.z)
 				else
 					mob.yawRad = math.atan2(mob.attackDirX, mob.attackDirZ)
+				end
+				if isChargeProfile(profile) then
+					local moved = if isFinite(mob.chargeMoved) then mob.chargeMoved :: number else 0
+					if moved < 4 then
+						local travel =
+							math.min(4 - moved, (if profile.moveSpeed > 0 then profile.moveSpeed else 11) * stepDt)
+						local nx = mob.x + mob.attackDirX * travel
+						local nz = mob.z + mob.attackDirZ * travel
+						local blocked = false
+						if target ~= nil then
+							local remain = math.sqrt(distanceSquared(nx, nz, target.x, target.z))
+							if remain <= MobCollisionRules.PLAYER_RADIUS + 0.8 then
+								blocked = true
+							end
+						end
+						if
+							not blocked
+							and LegoTerrainRules.isWalkablePoint(nx, nz, map, 2)
+							and not DungeonLayoutRules.isInsideBossArena(nx, nz, layout)
+						then
+							mob.x = nx
+							mob.z = nz
+							mob.chargeMoved = moved + travel
+						else
+							mob.chargeMoved = 4
+						end
+					end
 				end
 				if
 					not mob.attackHitResolved
@@ -1839,14 +2324,41 @@ function FieldMobDomain.stepSwarm(
 			elseif target ~= nil then
 				local distSq = distanceSquared(mob.x, mob.z, target.x, target.z)
 				local attackRange = if isFinite(profile.attackRange) then profile.attackRange else 5.5
+				local slot = formation[mob.mobId]
+				local dist = math.sqrt(distSq)
+				local desired = FieldFormationRules.desiredRadius(profile.weaponId, attackRange)
 				if isEligible(target, layout) and distSq <= attackRange * attackRange then
 					storeAttackDir(mob, target.x, target.z)
-					if isFinite(now) and now >= mob.attackCooldownEnd then
+					local retreated = false
+					if
+						slot ~= nil
+						and not FieldFormationRules.isMelee(profile.weaponId)
+						and dist < 0.55 * desired
+						and stepDt > 0
+					then
+						local awayX = mob.x - target.x
+						local awayZ = mob.z - target.z
+						local awayLen = math.sqrt(awayX * awayX + awayZ * awayZ)
+						if awayLen > 1e-6 then
+							local speed = if profile.moveSpeed > 0 then profile.moveSpeed else MOB_MOVE_SPEED
+							local travel = math.min(speed * stepDt, desired - dist)
+							local nx = mob.x + awayX / awayLen * travel
+							local nz = mob.z + awayZ / awayLen * travel
+							if LegoTerrainRules.isWalkablePoint(nx, nz, map, 2) then
+								mob.x, mob.z = nx, nz
+								retreated = true
+							end
+						end
+					end
+					if retreated then
+						mob.state = "Chase"
+					elseif isFinite(now) and now >= mob.attackCooldownEnd and (slot == nil or slot.canStart) then
 						mob.state = "Attack"
 						mob.attackSeq = (mob.attackSeq + 1) % 256
 						mob.attackCooldownEnd = now + profile.attackCooldownSec
 						mob.attackHitAt = now + profile.hitTimingSec
 						mob.attackHitResolved = false
+						mob.chargeMoved = 0
 						if profile.hitTimingSec <= 0 then
 							-- Instant-hit fallback ends the windup on this tick so cooldown waits stay Chase.
 							mob.attackEndAt = now
@@ -1867,14 +2379,27 @@ function FieldMobDomain.stepSwarm(
 								projectileEvents
 							)
 						end
-					elseif profile.hitTimingSec <= 0 then
+					elseif slot ~= nil and not slot.canStart then
+						local fx, fz = resolveFlankPoint(target.x, target.z, slot.angle, slot.radius, map)
+						noteRouteIntent(mob, fx, fz)
+						local px, pz = routeToward(mob, map, graph, fx, fz, useLanes)
+						noteRouteRequest(mob, px, pz)
+						routeRequested[mob.mobId] = true
+						moveToward(mob, px, pz, stepDt, profile.moveSpeed)
 						mob.state = "Chase"
 					else
-						mob.state = "Idle"
+						mob.state = if profile.hitTimingSec <= 0 then "Chase" else "Idle"
 					end
 				else
 					if isEligible(target, layout) or distSq > SAFE_FOLLOW_DISTANCE ^ 2 then
-						local px, pz = FieldRouteRules.nextPoint(map, mob.x, mob.z, target.x, target.z)
+						local goalX, goalZ = target.x, target.z
+						if slot ~= nil then
+							goalX, goalZ = resolveFlankPoint(target.x, target.z, slot.angle, slot.radius, map)
+						end
+						noteRouteIntent(mob, goalX, goalZ)
+						local px, pz = routeToward(mob, map, graph, goalX, goalZ, useLanes)
+						noteRouteRequest(mob, px, pz)
+						routeRequested[mob.mobId] = true
 						moveToward(mob, px, pz, stepDt, profile.moveSpeed)
 					else
 						faceToward(mob, target.x, target.z)
@@ -1883,12 +2408,17 @@ function FieldMobDomain.stepSwarm(
 				end
 			else
 				mob.targetUserId = nil
-				local hx, hz = FieldRouteRules.nextPoint(map, mob.x, mob.z, mob.homeX, mob.homeZ)
+				noteRouteIntent(mob, mob.homeX, mob.homeZ)
+				local hx, hz = routeToward(mob, map, graph, mob.homeX, mob.homeZ, useLanes)
+				noteRouteRequest(mob, hx, hz)
+				routeRequested[mob.mobId] = true
 				moveToward(mob, hx, hz, stepDt, profile.moveSpeed)
 				if distanceSquared(mob.x, mob.z, mob.homeX, mob.homeZ) <= HOME_IDLE_DISTANCE ^ 2 then
 					mob.x = mob.homeX
 					mob.z = mob.homeZ
 					mob.state = "Idle"
+					clearRouteProgress(mob)
+					routeRequested[mob.mobId] = nil
 				else
 					mob.state = "Chase"
 				end
@@ -1936,9 +2466,12 @@ function FieldMobDomain.stepSwarm(
 			end
 			clampAliveMob(mob, layout)
 			clampMobToLand(mob, map, layout)
+			if routeRequested[mob.mobId] == true then
+				updateRouteProgress(mob, stepDt)
+			end
 		end
 	end
-	stepProjectiles(nextSwarm, players, layout, now, stepDt, attacks, projectileEvents)
+	stepProjectiles(nextSwarm, players, layout, now, attacks, projectileEvents)
 	pruneDeadMobs(nextSwarm, now)
 	return nextSwarm, attacks, projectileEvents
 end
@@ -2048,6 +2581,7 @@ function FieldMobDomain.applyPlayerCleave(
 			mob.alive = false
 			mob.state = "Dead"
 			mob.targetUserId = nil
+			clearRouteProgress(mob)
 			if respawnSec > 0 then
 				mob.respawnAt = stamp + respawnSec
 			else

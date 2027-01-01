@@ -29,7 +29,7 @@ export type DungeonTablesInput = {
 	mobWeapons: { { [string]: string } }?,
 }
 
-export type MobAttackMode = "Melee" | "Projectile"
+export type MobAttackMode = "Melee" | "Projectile" | "Lob"
 
 export type MobWeaponConfig = {
 	id: number,
@@ -281,7 +281,7 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	BossG08CollapseDownSec = 5.5,
 }
 
-local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
+local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile", "Lob" }
 local DEFAULT_MOVE_SPEED = 11
 local DEFAULT_AGGRO_RADIUS = 55
 local DEFAULT_GRIP_CSV = "0,0,0"

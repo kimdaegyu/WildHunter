@@ -209,6 +209,8 @@ local C = {
 }
 
 local Present = {}
+Present.fieldReplication = require(ReplicatedStorage.Shared.Util.FieldReplication)
+Present.fieldTicks = {} :: { [number]: number }
 Present.tutorialRules = require(ReplicatedStorage.Shared.Rules.TutorialRules)
 Present.stageRules = require(ReplicatedStorage.Shared.Rules.BossPatternStageRules)
 Present.telegraphEvent = nil :: RemoteEvent?
@@ -1822,55 +1824,56 @@ local function firstBasePart(root: Instance): BasePart?
 	return nil
 end
 
-local function attachStudBillboard(
-	host: BasePart,
-	name: string,
-	studsW: number,
-	studsH: number,
-	key: string,
-	worldAnchor: Vector3?
-): TextLabel
-	local attachment = Instance.new("Attachment")
-	attachment.Name = name .. "Anchor"
-	attachment.Position = if worldAnchor
-		then host.CFrame:PointToObjectSpace(worldAnchor)
-		else Vector3.new(0, host.Size.Y * 0.5 + 1.2, 0)
-	attachment.Parent = host
-
-	local gui = Instance.new("BillboardGui")
-	gui.Name = name
-	gui.Size = UDim2.fromScale(studsW, studsH)
-	gui.MaxDistance = 140
-	gui.LightInfluence = 0
-	gui.AlwaysOnTop = false
-	gui.Parent = attachment
-
-	local label = Instance.new("TextLabel")
-	label.Name = "Label"
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.GothamBlack
-	label.TextScaled = true
-	label.TextColor3 = Color3.fromRGB(248, 250, 252)
-	label.TextStrokeTransparency = 0.35
-	label.Text = Localization.getText(key)
-	label.AutoLocalize = false
-	label:SetAttribute("LocKey", key)
-	label.Parent = gui
-
-	local constraint = Instance.new("UITextSizeConstraint")
-	constraint.MaxTextSize = 36
-	constraint.MinTextSize = 20
-	constraint.Parent = label
-	return label
-end
-
-local function trackGateSignGui(visual: FloorVisual, label: TextLabel)
-	local gui = label.Parent
-	if gui ~= nil and gui:IsA("BillboardGui") then
-		table.insert(visual.gateSignGuis, gui)
-	end
-end
+-- Dungeon object overhead names are hidden.
+-- local function attachStudBillboard(
+-- 	host: BasePart,
+-- 	name: string,
+-- 	studsW: number,
+-- 	studsH: number,
+-- 	key: string,
+-- 	worldAnchor: Vector3?
+-- ): TextLabel
+-- 	local attachment = Instance.new("Attachment")
+-- 	attachment.Name = name .. "Anchor"
+-- 	attachment.Position = if worldAnchor
+-- 		then host.CFrame:PointToObjectSpace(worldAnchor)
+-- 		else Vector3.new(0, host.Size.Y * 0.5 + 1.2, 0)
+-- 	attachment.Parent = host
+--
+-- 	local gui = Instance.new("BillboardGui")
+-- 	gui.Name = name
+-- 	gui.Size = UDim2.fromScale(studsW, studsH)
+-- 	gui.MaxDistance = 140
+-- 	gui.LightInfluence = 0
+-- 	gui.AlwaysOnTop = false
+-- 	gui.Parent = attachment
+--
+-- 	local label = Instance.new("TextLabel")
+-- 	label.Name = "Label"
+-- 	label.BackgroundTransparency = 1
+-- 	label.Size = UDim2.fromScale(1, 1)
+-- 	label.Font = Enum.Font.GothamBlack
+-- 	label.TextScaled = true
+-- 	label.TextColor3 = Color3.fromRGB(248, 250, 252)
+-- 	label.TextStrokeTransparency = 0.35
+-- 	label.Text = Localization.getText(key)
+-- 	label.AutoLocalize = false
+-- 	label:SetAttribute("LocKey", key)
+-- 	label.Parent = gui
+--
+-- 	local constraint = Instance.new("UITextSizeConstraint")
+-- 	constraint.MaxTextSize = 36
+-- 	constraint.MinTextSize = 20
+-- 	constraint.Parent = label
+-- 	return label
+-- end
+--
+-- local function trackGateSignGui(visual: FloorVisual, label: TextLabel)
+-- 	local gui = label.Parent
+-- 	if gui ~= nil and gui:IsA("BillboardGui") then
+-- 		table.insert(visual.gateSignGuis, gui)
+-- 	end
+-- end
 
 local function attachZonePrompt(
 	host: BasePart,
@@ -2039,22 +2042,23 @@ function Present.buildBossGates(visual: FloorVisual, tutorial: boolean, scenery:
 		end
 		if doorway.id ~= "South" then
 			gate.Name = "Prop_BossEntranceGate_" .. doorway.id
-		elseif not tutorial then
-			local host = firstBasePart(gate)
-			if host then
-				local bounds, size = gate:GetBoundingBox()
-				local aboveCrest = Vector3.new(center.X, bounds.Position.Y + size.Y / 2 + 3.5, center.Z)
-				visual.gateStatusLabel = attachStudBillboard(
-					host,
-					"BossGateStatus",
-					14,
-					3,
-					LocalizationKeys.Boss_Gate_StatusReady,
-					aboveCrest
-				)
-				trackGateSignGui(visual, visual.gateStatusLabel)
-			end
 		end
+		-- elseif not tutorial then
+		-- 	local host = firstBasePart(gate)
+		-- 	if host then
+		-- 		local bounds, size = gate:GetBoundingBox()
+		-- 		local aboveCrest = Vector3.new(center.X, bounds.Position.Y + size.Y / 2 + 3.5, center.Z)
+		-- 		visual.gateStatusLabel = attachStudBillboard(
+		-- 			host,
+		-- 			"BossGateStatus",
+		-- 			14,
+		-- 			3,
+		-- 			LocalizationKeys.Boss_Gate_StatusReady,
+		-- 			aboveCrest
+		-- 		)
+		-- 		trackGateSignGui(visual, visual.gateStatusLabel)
+		-- 	end
+		-- end
 	end
 end
 
@@ -2068,11 +2072,11 @@ local function buildZoneLandmarks(visual: FloorVisual, palette: IslandPalette)
 
 	local gatePos = DungeonLayoutRules.computeWarpGatePos(layout)
 	local warpPivot = CFrame.new(gatePos.x, gatePos.y, gatePos.z)
-	local warpGate = Present.placeGate("Env_DungeonWarpGate", "Prop_DungeonWarpGate", warpPivot, parent)
-	local warpHost = firstBasePart(warpGate)
-	if warpHost ~= nil then
-		attachStudBillboard(warpHost, "WarpArrivalSign", 12, 2.8, LocalizationKeys.Dungeon_Zone_WarpArrival)
-	end
+	Present.placeGate("Env_DungeonWarpGate", "Prop_DungeonWarpGate", warpPivot, parent)
+	-- local warpHost = firstBasePart(warpGate)
+	-- if warpHost ~= nil then
+	-- 	attachStudBillboard(warpHost, "WarpArrivalSign", 12, 2.8, LocalizationKeys.Dungeon_Zone_WarpArrival)
+	-- end
 
 	local zone = layout.fieldHuntZone
 	local corners = {
@@ -2110,10 +2114,10 @@ local function buildZoneLandmarks(visual: FloorVisual, palette: IslandPalette)
 		trim(Vector3.new(0.34, 1.1, 0.15), 1.91 * side, 0, 0.35, C.AMBER)
 	end
 	trim(Vector3.new(2.25, 0.38, 0.15), 0, 0, 0.35, ivory)
-	trackGateSignGui(
-		visual,
-		attachStudBillboard(sign, "BossInfoSignLabel", 10, 2.4, LocalizationKeys.Prompt_InspectBossGate)
-	)
+	-- trackGateSignGui(
+	-- 	visual,
+	-- 	attachStudBillboard(sign, "BossInfoSignLabel", 10, 2.4, LocalizationKeys.Prompt_InspectBossGate)
+	-- )
 	attachZonePrompt(
 		sign,
 		"Prompt_InspectBossGate",
@@ -2819,6 +2823,7 @@ function Present.releaseInstance(ownerUserId: number)
 		floorModels[ownerUserId] = nil
 	end
 	swarms[ownerUserId] = nil
+	Present.fieldTicks[ownerUserId] = nil
 end
 
 local function countPresent(flags: { [number]: boolean }): number
@@ -3677,9 +3682,9 @@ function Present.buildBuffShrine(visual: FloorVisual)
 		shrineLight.Parent = crystal
 	end
 
-	local bounds, size = shrineModel:GetBoundingBox()
-	local aboveShrine = bounds.Position + Vector3.new(0, size.Y / 2 + 2, 0)
-	local label = attachStudBillboard(crystal, "ShrineName", 10, 2.4, LocalizationKeys.Dungeon_Shrine_Name, aboveShrine)
+	-- local bounds, size = shrineModel:GetBoundingBox()
+	-- local aboveShrine = bounds.Position + Vector3.new(0, size.Y / 2 + 2, 0)
+	-- local label = attachStudBillboard(crystal, "ShrineName", 10, 2.4, LocalizationKeys.Dungeon_Shrine_Name, aboveShrine)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "ActivateShrine"
 	prompt.ActionText = Localization.getText(LocalizationKeys.Prompt_ActivateShrine)
@@ -3702,7 +3707,8 @@ function Present.buildBuffShrine(visual: FloorVisual)
 	visual.shrineCrystal = crystal
 	visual.shrineLight = shrineLight
 	visual.shrinePrompt = prompt
-	visual.shrineLabel = label
+	-- visual.shrineLabel = label
+	visual.shrineLabel = nil
 end
 
 -- Sends the active stage to floor members: one recipient, or everyone in this instance.
@@ -14117,7 +14123,7 @@ local function ensureSwarm(ownerUserId: number): FieldMobDomain.FloorMobSwarmSta
 	return swarm
 end
 
-local function broadcastMobMotion(ownerUserId: number)
+local function broadcastMobMotion(ownerUserId: number, tick: number?)
 	local event = mobMotionEvent
 	local swarm = swarms[ownerUserId]
 	local current = world
@@ -14128,19 +14134,37 @@ local function broadcastMobMotion(ownerUserId: number)
 	if runtime == nil then
 		return
 	end
-	local chunks = MobMotionCodec.encodeChunked(
-		runtime.floor,
-		Workspace:GetServerTimeNow(),
-		FieldMobDomain.toMotionEntries(swarm, os.clock(), 0.6)
-	)
+	local entries = FieldMobDomain.toMotionEntries(swarm, os.clock(), 0.6)
+	if #entries == 0 then
+		return
+	end
+	local stamp = Workspace:GetServerTimeNow()
+	local full: { buffer }? = nil
 	for userId, ownerId in current.memberOwner do
-		if ownerId == ownerUserId then
-			local player = Players:GetPlayerByUserId(userId)
-			if player ~= nil then
-				for _, chunk in chunks do
-					event:FireClient(player, chunk)
+		if ownerId ~= ownerUserId then
+			continue
+		end
+		local player = Players:GetPlayerByUserId(userId)
+		if not player then
+			continue
+		end
+		local root = playerRoot(player)
+		local chunks
+		if not root or not tick or tick % 6 == 0 then
+			full = full or MobMotionCodec.encodeChunked(runtime.floor, stamp, entries)
+			chunks = full
+		else
+			local pos = root.Position
+			local visible = {}
+			for _, entry in entries do
+				if Present.fieldReplication.due(tick, pos.X, pos.Z, entry.x, entry.z, entry.state) then
+					table.insert(visible, entry)
 				end
 			end
+			chunks = MobMotionCodec.encodeChunked(runtime.floor, stamp, visible)
+		end
+		for _, chunk in chunks do
+			event:FireClient(player, chunk)
 		end
 	end
 end
@@ -14189,6 +14213,7 @@ local function stepFieldSwarm(ownerUserId: number, dt: number)
 		end
 	end
 	local now = os.clock()
+	local shotTime = Workspace:GetServerTimeNow()
 	local nextSwarm, mobAttacks, projectileEvents = FieldMobDomain.stepSwarm(
 		swarm,
 		floorCfg,
@@ -14203,15 +14228,14 @@ local function stepFieldSwarm(ownerUserId: number, dt: number)
 	swarms[ownerUserId] = nextSwarm
 	local projectileRemote = mobProjectileEvent
 	if projectileRemote ~= nil and #projectileEvents > 0 then
-		local payload = {
-			floor = runtime.floor,
-			events = projectileEvents,
-		}
-		for userId, ownerId in current.memberOwner do
-			if ownerId == ownerUserId then
-				local player = Players:GetPlayerByUserId(userId)
-				if player ~= nil then
-					projectileRemote:FireClient(player, payload)
+		local payload = Present.fieldReplication.encode(runtime.floor, shotTime, projectileEvents)
+		if payload then
+			for userId, ownerId in current.memberOwner do
+				if ownerId == ownerUserId then
+					local player = Players:GetPlayerByUserId(userId)
+					if player ~= nil then
+						projectileRemote:FireClient(player, payload)
+					end
 				end
 			end
 		end
@@ -14233,7 +14257,9 @@ local function stepFieldSwarm(ownerUserId: number, dt: number)
 			end
 		end
 	end
-	broadcastMobMotion(ownerUserId)
+	local tickIndex = (Present.fieldTicks[ownerUserId] or 0) + 1
+	Present.fieldTicks[ownerUserId] = tickIndex
+	broadcastMobMotion(ownerUserId, tickIndex)
 end
 
 local function cancelAutoReturn(userId: number)

@@ -4,6 +4,7 @@ local fs = require("@lune/fs")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
+local LegoTerrainRules = require("../../src/ReplicatedStorage/Shared/Rules/LegoTerrainRules")
 local FieldMobDomain = require("../../src/ServerScriptService/Server/Domain/FieldMobDomain")
 local MobCollisionRules = require("../../src/ReplicatedStorage/Shared/Rules/MobCollisionRules")
 local MobMotionCodec = require("../../src/ReplicatedStorage/Shared/Util/MobMotionCodec")
@@ -74,7 +75,15 @@ local function cloneSwarm(swarm)
 			})
 		end
 	end
+	local previousHunters
+	if swarm.previousHunters then
+		previousHunters = {}
+		for id, p in swarm.previousHunters do
+			previousHunters[id] = table.clone(p)
+		end
+	end
 	return {
+		previousHunters = previousHunters,
 		floor = swarm.floor,
 		hpMultiplier = swarm.hpMultiplier,
 		mobs = mobs,
@@ -82,6 +91,9 @@ local function cloneSwarm(swarm)
 		nextProjectileId = swarm.nextProjectileId,
 		packs = packs,
 		nextMobId = swarm.nextMobId,
+		routeGraph = swarm.routeGraph,
+		routeMap = swarm.routeMap,
+		routeFloor = swarm.routeFloor,
 	}
 end
 
@@ -250,6 +262,67 @@ return function(t: any)
 			FieldMobDomain.stepSwarm(killed.nextSwarm, floorCfg, data, { melee }, 0.34, 0.24, zeroRng)
 		assert.equal(#deathEvents, 0)
 		assert.falsy(findMob(afterDeath, 1).alive)
+	end)
+
+	t.test("authoritative bolts start at the muzzle and sweep the nearest moving target", function()
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 3, count = 1 } })
+		local shooter = isolate(swarm, 1, 20, 60)
+		local aim = { userId = 4, x = 20, z = 80, alive = true }
+		local crossing = { userId = 5, x = 10, z = 69.5, alive = true }
+		local wind = FieldMobDomain.stepSwarm(shooter, floorCfg, data, { aim }, 0, 0.1, zeroRng)
+		local fired, _, events = FieldMobDomain.stepSwarm(wind, floorCfg, data, { aim, crossing }, 0.4, 0.1, zeroRng)
+		local bolt = fired.projectiles[1]
+		assert.near(bolt.z, 60, 1e-6)
+		assert.near(events[1].vz, 38, 1e-6)
+		assert.near(events[1].vx, 0, 1e-6)
+		local near = { userId = 6, x = 20, z = 69, alive = true }
+		local _, hits, impacts = FieldMobDomain.stepSwarm(fired, floorCfg, data, { aim, near }, 0.9, 0.5, zeroRng)
+		assert.equal(#hits, 1)
+		assert.equal(hits[1].targetUserId, 6)
+		assert.near(impacts[1].z, 65.7, 0.001)
+		crossing.x = 30
+		local _, moving = FieldMobDomain.stepSwarm(fired, floorCfg, data, { crossing }, 0.9, 0.5, zeroRng)
+		assert.equal(#moving, 1)
+		bolt.maxDistSq = 4
+		local expired, miss = FieldMobDomain.stepSwarm(fired, floorCfg, data, { near }, 0.9, 0.5, zeroRng)
+		assert.equal(#miss, 0)
+		assert.equal(#expired.projectiles, 0)
+	end)
+
+	t.test("lob locks touchdown, skips interceptors and resolves one area hit per hunter", function()
+		local cfg = table.clone(data)
+		cfg.mobWeaponsById = table.clone(data.mobWeaponsById)
+		local lob = table.clone(data.mobWeaponsById[3])
+		lob.attackMode = "Lob"
+		lob.projectileSpeed = 30
+		lob.projectileMaxRange = 30
+		lob.hitRadius = 5
+		cfg.mobWeaponsById[3] = lob
+		local shooter =
+			isolate(FieldMobDomain.createCustomSwarm(floorCfg, cfg, { { monsterId = 3, count = 1 } }), 1, 20, 60)
+		local aim = { userId = 4, x = 20, z = 80, alive = true }
+		local wind = FieldMobDomain.stepSwarm(shooter, floorCfg, cfg, { aim }, 0, 0.1, zeroRng)
+		local fired, _, events = FieldMobDomain.stepSwarm(wind, floorCfg, cfg, { aim }, 0.4, 0.1, zeroRng)
+		assert.equal(#events, 1)
+		assert.near(events[1].maxRange, 20, 1e-5)
+		assert.near(events[1].vz, 20, 1e-5)
+		aim.x = 30
+		local players = {
+			aim,
+			{ userId = 5, x = 20, z = 70, alive = true },
+			{ userId = 6, x = 20, z = 80, alive = true },
+			{ userId = 7, x = 23, z = 80, alive = true },
+			{ userId = 8, x = 20, z = 80, alive = false },
+		}
+		local mid, early = FieldMobDomain.stepSwarm(fired, floorCfg, cfg, players, 0.9, 0.5, zeroRng)
+		assert.equal(#early, 0)
+		assert.equal(#mid.projectiles, 1)
+		local landed, hits = FieldMobDomain.stepSwarm(mid, floorCfg, cfg, players, 1.4, 0.5, zeroRng)
+		assert.equal(#hits, 2)
+		assert.equal(hits[1].targetUserId + hits[2].targetUserId, 13)
+		assert.equal(#landed.projectiles, 0)
+		local _, late = FieldMobDomain.stepSwarm(landed, floorCfg, cfg, players, 1.5, 0.1, zeroRng)
+		assert.equal(#late, 0)
 	end)
 
 	t.test("projectile mobs spawn at HitTimingSec, travel, hit, expire, and cap at 128", function()
@@ -447,6 +520,150 @@ return function(t: any)
 		for index, source in entries do
 			assert.equal(restored[index].mobId, source.mobId)
 			assert.equal(restored[index].attackSeq, source.attackSeq)
+		end
+	end)
+
+	t.test("authored packs reserve attack slots and keep spawn homes apart", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local pack = swarm.packs[1]
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, {
+			{ userId = 1, x = pack.anchorX, z = pack.anchorZ, alive = true },
+		}, 0, 0, zeroRng)
+		assert.truthy(#swarm.mobs >= 4)
+		for i, mob in swarm.mobs do
+			for j = 1, i - 1 do
+				local other = swarm.mobs[j]
+				local gap = math.sqrt((mob.x - other.x) ^ 2 + (mob.z - other.z) ^ 2)
+				assert.truthy(gap >= 4.5 - 0.05, "spawn overlap")
+			end
+		end
+		local hunter = { userId = 42, x = pack.anchorX, z = pack.anchorZ + 4, alive = true }
+		if DungeonLayoutRules.isSafeFromFieldMobs(hunter.x, hunter.z, layout) then
+			hunter.z = pack.anchorZ - 4
+		end
+		for _, mob in swarm.mobs do
+			mob.x = hunter.x + 3
+			mob.z = hunter.z
+			mob.targetUserId = 42
+			mob.attackCooldownEnd = 0
+		end
+		local attacking = 0
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 1, 0.1, zeroRng)
+		for _, mob in swarm.mobs do
+			if mob.state == "Attack" then
+				attacking += 1
+			end
+		end
+		assert.truthy(attacking <= 7, "windup slot cap")
+		assert.truthy(attacking >= 1, "at least one committed attacker")
+	end)
+
+	t.test("authored packs do not fire from safety and heavy swings miss behind", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local pack = swarm.packs[1]
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, {
+			{ userId = 1, x = pack.anchorX, z = pack.anchorZ, alive = true },
+		}, 0, 0, zeroRng)
+		local safe = { userId = 7, x = 0, z = layout.dungeonEntrance.z, alive = true }
+		assert.truthy(DungeonLayoutRules.isSafeFromFieldMobs(safe.x, safe.z, layout))
+		local guarded, safeHits = FieldMobDomain.stepSwarm(swarm, authored, data, { safe }, 1, 0.1, zeroRng)
+		assert.equal(#safeHits, 0)
+		for _, mob in guarded.mobs do
+			assert.falsy(mob.state == "Attack")
+		end
+
+		local heavy = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 2, count = 1 } })
+		local attacker = isolate(heavy, 1, 20, 40)
+		local front = { userId = 8, x = 20, z = 45, alive = true }
+		local started = FieldMobDomain.stepSwarm(attacker, floorCfg, data, { front }, 0, 0.1, zeroRng)
+		assert.equal(findMob(started, 1).state, "Attack")
+		local behind = { userId = 8, x = 20, z = 35, alive = true }
+		local _, behindHits = FieldMobDomain.stepSwarm(started, floorCfg, data, { behind }, 0.46, 0.46, zeroRng)
+		assert.equal(#behindHits, 0)
+	end)
+
+	t.test("authored shooters retreat by speed times dt and skip zero-dt ticks", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local pack = swarm.packs[1]
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, {
+			{ userId = 1, x = pack.anchorX, z = pack.anchorZ, alive = true },
+		}, 0, 0, zeroRng)
+		local wandId = nil
+		for _, mob in swarm.mobs do
+			if data.monstersById[mob.monsterId].mobWeaponId == 3 then
+				wandId = mob.mobId
+				break
+			end
+		end
+		if wandId == nil then
+			wandId = swarm.mobs[1].mobId
+		end
+		local hunter = { userId = 42, x = pack.anchorX, z = pack.anchorZ, alive = true }
+		for _, mob in swarm.mobs do
+			if mob.mobId == wandId then
+				mob.x = hunter.x + 8
+				mob.z = hunter.z
+				mob.targetUserId = 42
+			else
+				mob.alive = false
+				mob.hp = 0
+				mob.state = "Dead"
+			end
+		end
+		local before = swarm.mobs[1]
+		for _, mob in swarm.mobs do
+			if mob.mobId == wandId then
+				before = mob
+			end
+		end
+		local frozen = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 1, 0, zeroRng)
+		local frozenMob = findMob(frozen, wandId)
+		assert.near(frozenMob.x, before.x, 1e-6)
+		assert.near(frozenMob.z, before.z, 1e-6)
+		local stepped = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 1, 0.1, zeroRng)
+		local moved = findMob(stepped, wandId)
+		local travel = math.sqrt((moved.x - before.x) ^ 2 + (moved.z - before.z) ^ 2)
+		assert.truthy(travel <= 1.3, "retreat uses speed*dt")
+	end)
+
+	t.test("authored packs keep illegal flank reservations off water and the hunter center", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local pack = swarm.packs[1]
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, {
+			{ userId = 1, x = pack.anchorX, z = pack.anchorZ, alive = true },
+		}, 0, 0, zeroRng)
+		local floorLayout =
+			DungeonLayoutRules.computeFloorLayout(authored.floor, authored.originY, data.dungeonSizeStuds, {
+				bossArenaDiameter = authored.bossArenaDiameter,
+				portalToBossDist = authored.portalToBossDist,
+				arenaShape = authored.arenaShape,
+			})
+		local map = LegoTerrainRules.computeDungeonWalkableMap(floorLayout, authored.layoutVariant, false)
+		local hunterX, hunterZ = 52, 100
+		assert.truthy(LegoTerrainRules.isWalkablePoint(hunterX, hunterZ, map, 2), "canal-edge hunter")
+		assert.falsy(LegoTerrainRules.isWalkablePoint(hunterX + 6, hunterZ, map, 2), "canal flank is illegal")
+		assert.falsy(DungeonLayoutRules.isSafeFromFieldMobs(hunterX, hunterZ, floorLayout))
+		local hunter = { userId = 42, x = hunterX, z = hunterZ, alive = true }
+		for index, mob in swarm.mobs do
+			mob.x = hunter.x - 4 - (index % 3)
+			mob.z = hunter.z + ((index % 2) * 0.4)
+			mob.targetUserId = 42
+			mob.attackCooldownEnd = 0
+			assert.truthy(LegoTerrainRules.isWalkablePoint(mob.x, mob.z, map, 2), "crowd start")
+		end
+		for step = 1, 20 do
+			swarm = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 1 + step * 0.1, 0.1, zeroRng)
+			for _, mob in swarm.mobs do
+				if mob.alive then
+					assert.truthy(LegoTerrainRules.isWalkablePoint(mob.x, mob.z, map, 2), "flank stays on land")
+					local gap = math.sqrt((mob.x - hunter.x) ^ 2 + (mob.z - hunter.z) ^ 2)
+					assert.truthy(gap >= 1.2, "reservation does not collapse onto the hunter")
+				end
+			end
 		end
 	end)
 end

@@ -550,7 +550,7 @@ Reusable weapon definitions mounted onto Humanoid-less R15 field mobs (`MonsterD
 | `Id` | int (PK) | `1` | — | Mob weapon ID (`MonsterDataSheet.MobWeaponId` FK) |
 | `Code` | string | `Sword_Basic` | — | Unique internal code |
 | `PrefabName` | string | `Sword1` | `""` | Prefab (`MeshPart` or `Model`) in `ServerStorage/Prefabs/MonsterWeapon` (auto-prefixed `MonsterWeapon/` unless already a path; usable by any monster on any stage) |
-| `AttackMode` | enum | `Melee` / `Projectile` | `Melee` | 근거리 휘두르기 vs 원거리 발사체 |
+| `AttackMode` | enum | `Melee` / `Projectile` / `Lob` | `Melee` | Lob locks XZ at release, hits eligible hunters once within HitRadius at landing, and uses ProjectileMaxRange / ProjectileSpeed seconds of flight at all distances. Shot range 0.25–1023 studs and speed > 0. |
 | `AttackRange` | number | `6.0` (Melee) / `26.0` (Projectile) | `5.5` | Attack initiation distance (studs) |
 | `AttackCooldownSec` | number | `1.4` | `1.4` | Base time between attack starts (sec; divided by `Monster.AttackSpeedMult`) |
 | `AttackDurationSec` | number | `0.72` | `0.75` | Full attack animation duration (sec; used to normalize R15 attack clip playback speed) |

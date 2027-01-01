@@ -5,6 +5,7 @@ local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
 local DungeonLayoutRules = require("../../src/ReplicatedStorage/Shared/Rules/DungeonLayoutRules")
 local LegoTerrainRules = require("../../src/ReplicatedStorage/Shared/Rules/LegoTerrainRules")
+local MobCollisionRules = require("../../src/ReplicatedStorage/Shared/Rules/MobCollisionRules")
 local MobMotionCodec = require("../../src/ReplicatedStorage/Shared/Util/MobMotionCodec")
 local FieldMobDomain = require("../../src/ServerScriptService/Server/Domain/FieldMobDomain")
 
@@ -83,6 +84,9 @@ local function cloneSwarm(swarm)
 		nextProjectileId = swarm.nextProjectileId,
 		packs = packs,
 		nextMobId = swarm.nextMobId,
+		routeGraph = swarm.routeGraph,
+		routeMap = swarm.routeMap,
+		routeFloor = swarm.routeFloor,
 	}
 end
 
@@ -1326,6 +1330,50 @@ return function(t: any)
 		assert.truthy(hitNormal)
 	end)
 
+	t.test("all authored lane homes stay distinct and settle without a hunter", function()
+		for _, cfg in data.floorList do
+			local swarm = FieldMobDomain.createFloorSwarm(cfg, data)
+			local expected = 0
+			for i, pack in swarm.packs do
+				for _, spawn in pack.spawns do
+					expected += spawn.count
+				end
+				swarm = FieldMobDomain.stepSwarm(swarm, cfg, data, {
+					{ userId = i, x = pack.anchorX, z = pack.anchorZ, alive = true },
+				}, i, 0, zeroRng)
+			end
+			assert.equal(#swarm.mobs, expected)
+			swarm = FieldMobDomain.stepSwarm(swarm, cfg, data, {}, 20, 0.1, zeroRng)
+			for i, mob in swarm.mobs do
+				assert.equal(mob.state, "Idle")
+				assert.near(mob.homeX, mob.x, 0.001)
+				assert.near(mob.homeZ, mob.z, 0.001)
+				for j = 1, i - 1 do
+					local other = swarm.mobs[j]
+					assert.truthy(
+						(mob.homeX - other.homeX) ^ 2 + (mob.homeZ - other.homeZ) ^ 2 >= 4.5 ^ 2,
+						"B" .. cfg.floor
+					)
+				end
+			end
+		end
+	end)
+
+	t.test("B15 safe arrival does not sustain targetless Chase", function()
+		local cfg = data.floorsByNumber[15]
+		local swarm = FieldMobDomain.createFloorSwarm(cfg, data)
+		for i = 1, 100 do
+			swarm = FieldMobDomain.stepSwarm(swarm, cfg, data, {
+				{ userId = 42, x = 0, z = 210, alive = true },
+			}, i / 10, 0.1, zeroRng)
+		end
+		assert.truthy(#swarm.mobs > 0)
+		for _, mob in swarm.mobs do
+			assert.equal(mob.targetUserId, nil)
+			assert.equal(mob.state, "Idle")
+		end
+	end)
+
 	t.test("pack homes and chase steps stay off the water canals", function()
 		local layout =
 			DungeonLayoutRules.computeFloorLayout(sheetFloor.floor, sheetFloor.originY, data.dungeonSizeStuds, {
@@ -1385,5 +1433,258 @@ return function(t: any)
 				end
 			end
 		end
+	end)
+
+	t.test("B1-15 groups of six cross both ways with spread, land safety and cache reuse", function()
+		for _, row in data.floorList do
+			local cfg = table.clone(row)
+			cfg.lanePacks = {}
+			local layout = DungeonLayoutRules.computeFloorLayout(cfg.floor, cfg.originY, data.dungeonSizeStuds, {
+				bossArenaDiameter = cfg.bossArenaDiameter,
+				portalToBossDist = cfg.portalToBossDist,
+				arenaShape = cfg.arenaShape,
+			})
+			local map = LegoTerrainRules.computeDungeonWalkableMap(layout, cfg.layoutVariant, false)
+			local plazaZ = layout.dungeonEntrance.z
+			for _, dir in { 1, -1 } do
+				local swarm = FieldMobDomain.createCustomSwarm(cfg, data, { { monsterId = 1, count = 6 } })
+				assert.equal(#swarm.mobs, 6)
+				local startX = if dir > 0 then 0 else 150
+				local goalX = if dir > 0 then 150 else 0
+				for i, mob in swarm.mobs do
+					mob.x = startX
+					mob.z = plazaZ + (i - 3.5) * 0.8
+					mob.homeX = mob.x
+					mob.homeZ = mob.z
+					mob.targetUserId = 42
+					assert.truthy(LegoTerrainRules.isWalkablePoint(mob.x, mob.z, map, 2), "B" .. cfg.floor .. " start")
+				end
+				local target = { userId = 42, x = goalX, z = plazaZ, alive = true }
+				assert.truthy(LegoTerrainRules.isWalkablePoint(target.x, target.z, map, 2), "B" .. cfg.floor .. " goal")
+				local crossed = 0
+				local spread = 0
+				local graphRef = nil
+				for step = 1, 520 do
+					local input = swarm
+					local beforeX = input.mobs[1].x
+					local beforeZ = input.mobs[1].z
+					swarm = FieldMobDomain.stepSwarm(input, cfg, data, { target }, step * 0.1, 0.1, zeroRng)
+					if graphRef == nil then
+						graphRef = swarm.routeGraph
+					else
+						assert.equal(swarm.routeGraph, graphRef, "cache reuse B" .. cfg.floor)
+					end
+					assert.near(input.mobs[1].x, beforeX, 1e-6)
+					assert.near(input.mobs[1].z, beforeZ, 1e-6)
+					local minZ, maxZ = math.huge, -math.huge
+					local onBridge = 0
+					crossed = 0
+					for _, mob in swarm.mobs do
+						assert.truthy(LegoTerrainRules.isWalkablePoint(mob.x, mob.z, map, 2), "land B" .. cfg.floor)
+						assert.falsy(DungeonLayoutRules.isInsideBossArena(mob.x, mob.z, layout), "arena B" .. cfg.floor)
+						if (dir > 0 and mob.x >= 96) or (dir < 0 and mob.x <= 32) then
+							crossed += 1
+						end
+						if mob.x > 32 and mob.x < 96 then
+							onBridge += 1
+							if mob.z < minZ then
+								minZ = mob.z
+							end
+							if mob.z > maxZ then
+								maxZ = mob.z
+							end
+						end
+					end
+					if onBridge >= 2 then
+						spread = math.max(spread, maxZ - minZ)
+					end
+					if crossed == 6 then
+						break
+					end
+				end
+				assert.equal(crossed, 6, string.format("B%d dir %d opposite bank", cfg.floor, dir))
+				assert.truthy(spread > 0.5, string.format("B%d dir %d spread %.2f", cfg.floor, dir, spread))
+			end
+		end
+	end)
+
+	t.test("route cache rebuilds when the incoming arena shape changes", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		local first = swarm.routeGraph
+		assert.truthy(first ~= nil)
+		local shifted = table.clone(floorCfg)
+		shifted.arenaShape = "SquareCourt"
+		swarm = FieldMobDomain.stepSwarm(swarm, shifted, data, {}, 1, 0.1, zeroRng)
+		assert.truthy(swarm.routeGraph ~= first)
+		assert.equal(swarm.routeMap.bossArenaShape, "SquareCourt")
+	end)
+
+	t.test("stuck recovery escalates at 0.5 1 and 2 seconds without waypoint resets", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		swarm.mobs = { swarm.mobs[1] }
+		local mob = swarm.mobs[1]
+		mob.x, mob.z, mob.homeX, mob.homeZ = 0, 210, 0, 210
+		mob.targetUserId = 42
+		local players = { { userId = 42, x = 40, z = 210, alive = true } }
+		local seenOffset, seenHop, seenStage = false, false, false
+		for step = 1, 60 do
+			swarm.mobs[1].x, swarm.mobs[1].z = 0, 210
+			swarm = FieldMobDomain.stepSwarm(swarm, floorCfg, data, players, step * 0.04, 0.04, zeroRng)
+			local live = swarm.mobs[1]
+			if (live.routeOffset or 0) > 0 then
+				seenOffset = true
+			end
+			if (live.routeHopSkip or 0) > 0 then
+				seenHop = true
+			end
+			if live.routeStaging == true then
+				seenStage = true
+			end
+		end
+		assert.truthy(seenOffset, "0.5s adjacent slot")
+		assert.truthy(seenHop, "1s hop reselect")
+		assert.truthy(seenStage, "2s staging")
+	end)
+
+	t.test("route progress fields copy cleanly and clear after target loss", function()
+		local swarm = FieldMobDomain.createFloorSwarm(floorCfg, data)
+		swarm.mobs = { swarm.mobs[1] }
+		local mob = swarm.mobs[1]
+		mob.x, mob.z, mob.homeX, mob.homeZ = 0, 130, 0, 130
+		mob.targetUserId = 42
+		local players = { { userId = 42, x = 150, z = 140, alive = true } }
+		swarm = FieldMobDomain.stepSwarm(swarm, floorCfg, data, players, 1, 0.1, zeroRng)
+		assert.truthy(swarm.routeGraph ~= nil)
+		local moved = swarm.mobs[1]
+		assert.truthy(moved.routeWaypointX ~= nil)
+		local copied = FieldMobDomain.stepSwarm(swarm, floorCfg, data, players, 1.1, 0.1, zeroRng)
+		assert.equal(copied.routeGraph, swarm.routeGraph)
+		assert.equal(swarm.mobs[1].x, moved.x)
+		copied = FieldMobDomain.stepSwarm(copied, floorCfg, data, {}, 1.2, 0.1, zeroRng)
+		assert.equal(copied.mobs[1].targetUserId, nil)
+		assert.truthy(copied.mobs[1].routeStuckSec == nil or copied.mobs[1].routeStuckSec == 0)
+	end)
+
+	t.test("Sword_Heavy keeps the original 130-degree single-target swing", function()
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 2, count = 1 } })
+		local attacker = isolate(swarm, { 1 }, 0, 100)
+		local front = { userId = 8, x = 0, z = 105, alive = true }
+		local started = FieldMobDomain.stepSwarm(attacker, floorCfg, data, { front }, 0, 0.1, zeroRng)
+		assert.equal(findMob(started, 1).state, "Attack")
+		local _, frontHits = FieldMobDomain.stepSwarm(started, floorCfg, data, { front }, 0.46, 0.46, zeroRng)
+		assert.equal(#frontHits, 1)
+		local rear = { userId = 8, x = 0, z = 94, alive = true }
+		local _, rearHits = FieldMobDomain.stepSwarm(started, floorCfg, data, { rear }, 0.46, 0.46, zeroRng)
+		assert.equal(#rearHits, 0)
+		local side = { userId = 9, x = 5, z = 101, alive = true }
+		local _, sideHits = FieldMobDomain.stepSwarm(started, floorCfg, data, { front, side }, 0.46, 0.46, zeroRng)
+		assert.equal(#sideHits, 1)
+		assert.equal(sideHits[1].targetUserId, 8)
+	end)
+
+	t.test("synthetic hammer spear and charge profiles keep committed facing", function()
+		local hammerData = table.clone(data)
+		hammerData.mobWeaponsById = table.clone(data.mobWeaponsById)
+		local hammer = table.clone(data.mobWeaponsById[2])
+		hammer.prefabName = "DumbbellHammer"
+		hammer.attackAnimClip = "Mob_R15_Attack_Slam"
+		hammer.hitAngleDeg = 180
+		hammerData.mobWeaponsById[2] = hammer
+		local spear = table.clone(hammer)
+		spear.id = 5
+		spear.prefabName = "BarbellSpear"
+		spear.attackAnimClip = "Mob_R15_Attack_Thrust"
+		spear.hitAngleDeg = 32
+		spear.attackRange = 10
+		hammerData.mobWeaponsById[5] = spear
+		local charge = table.clone(spear)
+		charge.id = 7
+		charge.prefabName = "ChargeHorn"
+		charge.attackAnimClip = "Mob_R15_Attack_Charge"
+		hammerData.mobWeaponsById[7] = charge
+		hammerData.monstersById = table.clone(data.monstersById)
+		local hammerMob = table.clone(data.monstersById[2])
+		hammerMob.mobWeaponId = 2
+		hammerData.monstersById[2] = hammerMob
+
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, hammerData, { { monsterId = 2, count = 1 } })
+		local attacker = isolate(swarm, { 1 }, 0, 100)
+		local front = { userId = 8, x = 0, z = 105, alive = true }
+		local started = FieldMobDomain.stepSwarm(attacker, floorCfg, hammerData, { front }, 0, 0.1, zeroRng)
+		local _, frontHits = FieldMobDomain.stepSwarm(started, floorCfg, hammerData, { front }, 0.46, 0.46, zeroRng)
+		assert.equal(#frontHits, 1)
+		local rear = { userId = 8, x = 0, z = 99, alive = true }
+		local _, rearHits = FieldMobDomain.stepSwarm(started, floorCfg, hammerData, { rear }, 0.46, 0.46, zeroRng)
+		assert.equal(#rearHits, 0)
+		local side = { userId = 8, x = 6, z = 96, alive = true }
+		local _, sideHits = FieldMobDomain.stepSwarm(started, floorCfg, hammerData, { side }, 0.46, 0.46, zeroRng)
+		assert.equal(#sideHits, 0)
+
+		local spearMob = table.clone(hammerMob)
+		spearMob.mobWeaponId = 5
+		hammerData.monstersById[2] = spearMob
+		local spearSwarm = FieldMobDomain.createCustomSwarm(floorCfg, hammerData, { { monsterId = 2, count = 1 } })
+		local spearAtk = isolate(spearSwarm, { 1 }, 0, 100)
+		local spearStart = FieldMobDomain.stepSwarm(spearAtk, floorCfg, hammerData, { front }, 0, 0.1, zeroRng)
+		local _, spearFront = FieldMobDomain.stepSwarm(spearStart, floorCfg, hammerData, { front }, 0.46, 0.46, zeroRng)
+		assert.truthy(#spearFront >= 1)
+		local _, spearRear = FieldMobDomain.stepSwarm(spearStart, floorCfg, hammerData, { rear }, 0.46, 0.46, zeroRng)
+		assert.equal(#spearRear, 0)
+		local spearSideTarget = { userId = 8, x = 8, z = 100, alive = true }
+		local _, spearSide =
+			FieldMobDomain.stepSwarm(spearStart, floorCfg, hammerData, { spearSideTarget }, 0.46, 0.46, zeroRng)
+		assert.equal(#spearSide, 0)
+
+		local chargeMob = table.clone(hammerMob)
+		chargeMob.mobWeaponId = 7
+		hammerData.monstersById[2] = chargeMob
+		local chargeSwarm = FieldMobDomain.createCustomSwarm(floorCfg, hammerData, { { monsterId = 2, count = 1 } })
+		local map = chargeSwarm.routeMap :: any
+		local travelPrey = { userId = 3, x = 30, z = 100, alive = true }
+		local travelAtk = isolate(chargeSwarm, { 1 }, 20, 100)
+		local travelCharge = FieldMobDomain.stepSwarm(travelAtk, floorCfg, hammerData, { travelPrey }, 0, 0.1, zeroRng)
+		local travelStartX = findMob(travelCharge, 1).x
+		local travelMoved = travelCharge
+		for step = 1, 8 do
+			travelMoved =
+				FieldMobDomain.stepSwarm(travelMoved, floorCfg, hammerData, { travelPrey }, step * 0.1, 0.1, zeroRng)
+		end
+		local traveler = findMob(travelMoved, 1)
+		assert.truthy(traveler.x - travelStartX <= 4.05, "charge travel cap")
+		assert.truthy(LegoTerrainRules.isWalkablePoint(traveler.x, traveler.z, map, 2), "charge stays on land")
+		local frozen = FieldMobDomain.stepSwarm(travelCharge, floorCfg, hammerData, { travelPrey }, 0.1, 0, zeroRng)
+		assert.near(findMob(frozen, 1).x, findMob(travelCharge, 1).x, 1e-6)
+
+		local canalPrey = { userId = 3, x = 54, z = 100, alive = true }
+		local canalAtk = isolate(chargeSwarm, { 1 }, 50, 100)
+		local canalCharge = FieldMobDomain.stepSwarm(canalAtk, floorCfg, hammerData, { canalPrey }, 0, 0.1, zeroRng)
+		local canalMoved = canalCharge
+		for step = 1, 6 do
+			canalMoved =
+				FieldMobDomain.stepSwarm(canalMoved, floorCfg, hammerData, { canalPrey }, step * 0.1, 0.1, zeroRng)
+			local canalCharger = findMob(canalMoved, 1)
+			assert.truthy(
+				LegoTerrainRules.isWalkablePoint(canalCharger.x, canalCharger.z, map, 2),
+				"charge stays on land"
+			)
+			assert.truthy(canalCharger.x <= 54.05, "charge does not cross the canal")
+		end
+
+		local contactPrey = { userId = 3, x = 53, z = 100, alive = true }
+		local contactAtk = isolate(chargeSwarm, { 1 }, 50, 100)
+		local contactCharge =
+			FieldMobDomain.stepSwarm(contactAtk, floorCfg, hammerData, { contactPrey }, 0, 0.1, zeroRng)
+		local contactMoved = contactCharge
+		for step = 1, 6 do
+			contactMoved =
+				FieldMobDomain.stepSwarm(contactMoved, floorCfg, hammerData, { contactPrey }, step * 0.1, 0.1, zeroRng)
+			local contactCharger = findMob(contactMoved, 1)
+			local contactGap =
+				math.sqrt((contactCharger.x - contactPrey.x) ^ 2 + (contactCharger.z - contactPrey.z) ^ 2)
+			assert.truthy(contactGap >= MobCollisionRules.PLAYER_RADIUS, "charge stops on hunter contact")
+			assert.truthy(contactCharger.x <= contactPrey.x, "charge does not cross the hunter")
+		end
+		local held = FieldMobDomain.stepSwarm(contactMoved, floorCfg, hammerData, { contactPrey }, 0.7, 0.1, zeroRng)
+		assert.near(findMob(held, 1).x, findMob(contactMoved, 1).x, 1e-6)
 	end)
 end

@@ -1,8 +1,8 @@
 # TASK-XXX: <Short Imperative Title>
 
-- **Owner**: Cursor (`Grok 4.7 High`) / Antigravity (`Gemini Neon`) / Codex (`GPT-6.3 Astra`)
-- **Recommended Model**: Cursor `Grok 4.7 High` *(default for pure-logic, UI, VFX/SFX, and well-scoped adapter tickets; complex cross-system server/client sync, concurrency, save migrations, difficult debugging, or retries after Grok 4.7 High fail are handled directly by Antigravity `Gemini Neon`; 2D/3D art & visual placement by Codex `GPT-6.3 Astra`)*
-- **Fallback Escalation**: Escalate to Antigravity (`Gemini Neon`) directly if `Grok 4.7 High` fails verification after 1 retry.
+- **Owner**: Cursor (`Grok 4.7 High`) / Codex (`GPT-6.3 Astra`)
+- **Recommended Model**: Cursor `Grok 4.7 High` *(default for pure-logic, UI, VFX/SFX, and well-scoped adapter tickets; complex cross-system server/client sync, concurrency, save migrations, difficult debugging, retries after Grok 4.7 High fail, and 2D/3D art & visual placement are handled directly by Codex `GPT-6.3 Astra`)*
+- **Fallback Escalation**: Escalate to Codex (`GPT-6.3 Astra`) directly if `Grok 4.7 High` fails verification after 1 retry.
 - **Status**: TODO | IN_PROGRESS | REVIEW | DONE
 - **Pillar**: Idle | HackAndSlash | BossAction | Infra
 

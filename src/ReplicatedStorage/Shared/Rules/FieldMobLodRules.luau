@@ -108,4 +108,123 @@ function FieldMobLodRules.resolveMobFootY(poseY: number, footOffset: number?): n
 	return FieldMobLodRules.resolveMobRootY(poseY, footOffset)
 end
 
+FieldMobLodRules.MAX_SHOTS = 128
+FieldMobLodRules.EMPTY_SHOT_KEY = ""
+FieldMobLodRules.LANDING_SHOT_KEY = "__landing"
+FieldMobLodRules.SHOT_ACCENT_HEX = { "95E640", "C593FF", "FFB329", "FF543A", "F049D5" }
+
+export type ShotVfxPolicy = {
+	tier: LodTier,
+	showBody: boolean,
+	showDisk: boolean,
+	showTail: boolean,
+	showTrail: boolean,
+}
+
+export type ShotCleanupLedger = {
+	capacity: number,
+	active: number,
+	retained: number,
+	destroyed: number,
+	released: number,
+}
+
+local function clampCapacity(capacity: number): number
+	if not isFinite(capacity) or capacity < 1 then
+		return FieldMobLodRules.MAX_SHOTS
+	end
+	return math.floor(capacity)
+end
+
+function FieldMobLodRules.floorBand(floor: number): number
+	if not isFinite(floor) or floor < 1 then
+		return 1
+	end
+	local band = math.floor((math.floor(floor) - 1) / 3) + 1
+	if band < 1 then
+		return 1
+	end
+	if band > 5 then
+		return 5
+	end
+	return band
+end
+
+function FieldMobLodRules.shotAccentHex(floor: number): string
+	return FieldMobLodRules.SHOT_ACCENT_HEX[FieldMobLodRules.floorBand(floor)]
+end
+
+function FieldMobLodRules.shotPoolKey(path: string?): string
+	if type(path) ~= "string" or path == "" then
+		return FieldMobLodRules.EMPTY_SHOT_KEY
+	end
+	return path
+end
+
+function FieldMobLodRules.shotResetKey(path: string?, floor: number): string
+	return FieldMobLodRules.shotPoolKey(path) .. "#" .. tostring(FieldMobLodRules.floorBand(floor))
+end
+
+function FieldMobLodRules.resolveShotVfx(distanceStuds: number): ShotVfxPolicy
+	local lod = FieldMobLodRules.resolveLod(distanceStuds, false)
+	return {
+		tier = lod.tier,
+		showBody = true,
+		showDisk = true,
+		showTail = lod.tier == "Near",
+		showTrail = lod.tier ~= "Far",
+	}
+end
+
+function FieldMobLodRules.canActivateShot(activeCount: number, capacity: number): boolean
+	if not isFinite(activeCount) or activeCount < 0 then
+		return false
+	end
+	return math.floor(activeCount) < clampCapacity(capacity)
+end
+
+function FieldMobLodRules.shouldRetainShot(retainedCount: number, capacity: number): boolean
+	if not isFinite(retainedCount) or retainedCount < 0 then
+		return false
+	end
+	return math.floor(retainedCount) < clampCapacity(capacity)
+end
+
+function FieldMobLodRules.newShotLedger(capacity: number): ShotCleanupLedger
+	return {
+		capacity = clampCapacity(capacity),
+		active = 0,
+		retained = 0,
+		destroyed = 0,
+		released = 0,
+	}
+end
+
+function FieldMobLodRules.ledgerAcquire(ledger: ShotCleanupLedger): boolean
+	if ledger.active >= ledger.capacity then
+		return false
+	end
+	ledger.active += 1
+	return true
+end
+
+function FieldMobLodRules.ledgerRelease(ledger: ShotCleanupLedger): "Retain" | "Destroy"
+	if ledger.active > 0 then
+		ledger.active -= 1
+	end
+	ledger.released += 1
+	if ledger.retained < ledger.capacity then
+		ledger.retained += 1
+		return "Retain"
+	end
+	ledger.destroyed += 1
+	return "Destroy"
+end
+
+function FieldMobLodRules.ledgerTeardown(ledger: ShotCleanupLedger)
+	ledger.destroyed += ledger.active + ledger.retained
+	ledger.active = 0
+	ledger.retained = 0
+end
+
 return FieldMobLodRules

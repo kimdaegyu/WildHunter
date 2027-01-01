@@ -1,4 +1,4 @@
-# WildHunter — Lightweight Agent Handoff (`Antigravity ↔ Codex ↔ Cursor`)
+# WildHunter — Lightweight Agent Handoff (`Codex ↔ Cursor`)
 
 > **갱신 규칙 (토큰 절약)**: 매 티켓마다 갱신하지 않습니다. **오케스트레이터 전환(`Antigravity ↔ Codex`) 시**, 또는 **SSOT 문서 미반영 사항 / Studio 미해결 이슈가 생겼을 때만** 이 문서를 55줄 이내로 유지하며 덮어씁니다.
 > 과거 상세 원장(`TASK-050`~`TASK-128`): `docs/archive/CURSOR_SOLO_LEDGER_050_128.md` · Gymnimals 상세 기록(`TASK-155`~`160`): `docs/tasks/GYM-STATUS.md`
@@ -6,8 +6,8 @@
 ---
 
 ## 1. Current Snapshot
-- **Last Updated**: `2026-12-22` (Orchestrator Switched: **Codex → Antigravity**)
-- **Active Orchestrator**: **Antigravity** (synced with Codex's `TASK-133`~`160`; routes routine Luau to Cursor CLI `Grok 4.7 High`, complex/visual work to Codex per `AGENTS.md`).
+- **Last Updated**: `2027-01-02` (Orchestrator Switched: **Antigravity → Codex**, **Codex + Cursor only** mode)
+- **Active Orchestrator**: **Codex** (sole orchestrator; Antigravity paused due to token exhaustion. Routes routine Luau via copy-paste handoff to Cursor `Grok 4.7 High`, and handles complex cross-system code, retries, and 2D/3D art/Studio MCP directly per `AGENTS.md`).
 - **Latest Completed Tickets**: `TASK-133` ~ `TASK-162` (`DONE`, `scripts/verify.ps1` exit `0`, 95 files / **862/862 PASS**) — `TASK-160` on `main` (`cbe7590`), `TASK-161`~`162` local uncommitted.
 - **Active Ticket**: None (Next ticket: `TASK-163`).
 - **Roblox Studio Cloud Place**: `와일드 헌터 (placeId: 94325734099221)` — `GymTails` 4종 + `Stage2..13/Boss` 12종 Edit 정규화 완료 (별도 클라우드 저장/게시 미실행).
@@ -36,6 +36,8 @@
 ---
 
 ## 4. Open Watchlist & Pending User Playtests
+- **Art workbook drift** — The checked-in `docs/Dungeon_Art_Production_Master.xlsx` is authoritative. A full rebuild with `scripts/build_dungeon_art_master.py` differs in 113 existing `02_Boss_Monsters` cells and omits `06_Field_Armory`. Reconcile both before regenerating.
+- **Studio field attacks** — Cloud save 213 contains five local R15 attack sequences in `LocalMonsterKFS` and eight `MonsterWeapon` models. Live animation IDs are pending. Verify hand poses and touchdown visuals after sheet binding. No live publish.
 - **SSOT Drift (`TASK-268`)**: `docs/DATA_SCHEMA.md` still lists `PenBossScale` = `0.50, 0.55, 0.60, 0.675, 0.75`; `GradeDataSheet` now uses `0.40, 0.48, 0.56, 0.65, 0.75`.
 - **SSOT Drift (`TASK-287`)**: Ticket lists G01 SFX Ids `99..103`, but `SoundDataSheet` Id `99` is already `Common`. Live rows are `BossProteinSpot/Gulp/Spit/Toss/Rage` at Ids `100..104`.
 - **Studio watchlist (`TASK-274`/`TASK-275`)**: Per-species belt scale/Y-offset from TASK-274 are live. Measured wrist diameters `1.59`–`2.24` clamp to TASK-275's `1.45` cap, and the preview forward belt offset is not in the fit contract. Recheck wrist clearance, rear lumbar clipping, and buckle visibility on animated Pen companions.

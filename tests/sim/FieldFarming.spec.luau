@@ -109,6 +109,9 @@ local function cloneSwarm(swarm)
 		nextProjectileId = swarm.nextProjectileId,
 		packs = packs,
 		nextMobId = swarm.nextMobId,
+		routeGraph = swarm.routeGraph,
+		routeMap = swarm.routeMap,
+		routeFloor = swarm.routeFloor,
 	}
 end
 

@@ -1,0 +1,121 @@
+--!strict
+
+local FieldFormationRules = require("../../src/ReplicatedStorage/Shared/Rules/FieldFormationRules")
+
+local function candidate(mobId: number, targetId: number, weaponId: number, distance: number, wasAttacking: boolean?)
+	return {
+		mobId = mobId,
+		targetId = targetId,
+		weaponId = weaponId,
+		distance = distance,
+		range = 12,
+		wasAttacking = wasAttacking == true,
+	}
+end
+
+return function(t: any)
+	local assert = t.assert
+
+	t.test("plan is deterministic across input permutations", function()
+		local base = {
+			candidate(3, 7, 1, 8),
+			candidate(1, 7, 1, 6),
+			candidate(2, 7, 3, 20),
+			candidate(4, 7, 1, 6),
+		}
+		local first = FieldFormationRules.plan(base)
+		local shuffled = { base[3], base[1], base[4], base[2] }
+		local second = FieldFormationRules.plan(shuffled)
+		for mobId, slot in first do
+			assert.equal(second[mobId].canStart, slot.canStart)
+			assert.near(second[mobId].angle, slot.angle, 1e-9)
+			assert.near(second[mobId].radius, slot.radius, 1e-9)
+		end
+	end)
+
+	t.test("honors committed attacks and releases overflow slots", function()
+		local attacking = {
+			candidate(1, 1, 1, 5, true),
+			candidate(2, 1, 1, 5, true),
+			candidate(3, 1, 1, 5, true),
+			candidate(4, 1, 1, 5, true),
+			candidate(5, 1, 1, 4, false),
+		}
+		local busy = FieldFormationRules.plan(attacking)
+		assert.equal(busy[1].canStart, true)
+		assert.equal(busy[5].canStart, false)
+		attacking[1].wasAttacking = false
+		local freed = FieldFormationRules.plan(attacking)
+		assert.equal(freed[5].canStart, true)
+	end)
+
+	t.test("caps simultaneous melee and ranged windups independently", function()
+		local list = {}
+		for mobId = 1, 6 do
+			table.insert(list, candidate(mobId, 9, 1, mobId))
+		end
+		for mobId = 7, 11 do
+			table.insert(list, candidate(mobId, 9, 3, 20 + mobId))
+		end
+		local slots = FieldFormationRules.plan(list)
+		local melee, ranged = 0, 0
+		for mobId = 1, 6 do
+			if slots[mobId].canStart then
+				melee += 1
+			end
+		end
+		for mobId = 7, 11 do
+			if slots[mobId].canStart then
+				ranged += 1
+			end
+		end
+		assert.equal(melee, 4)
+		assert.equal(ranged, 3)
+	end)
+
+	t.test("different targets keep independent slot budgets", function()
+		local slots = FieldFormationRules.plan({
+			candidate(1, 1, 1, 5),
+			candidate(2, 1, 1, 5),
+			candidate(3, 1, 1, 5),
+			candidate(4, 1, 1, 5),
+			candidate(5, 2, 1, 5),
+		})
+		assert.equal(slots[4].canStart, true)
+		assert.equal(slots[5].canStart, true)
+	end)
+
+	t.test("desired radius stays inside weapon range", function()
+		assert.near(FieldFormationRules.desiredRadius(1, 5.5), 5, 1e-9)
+		assert.near(FieldFormationRules.desiredRadius(6, 32), 28, 1e-9)
+		assert.near(FieldFormationRules.desiredRadius(7, 11), 10, 1e-9)
+		assert.truthy(FieldFormationRules.isMelee(2))
+		assert.falsy(FieldFormationRules.isMelee(4))
+	end)
+
+	t.test("assigns unique spaced slots and overflow rings", function()
+		local slots = FieldFormationRules.plan({
+			candidate(1, 1, 1, 5),
+			candidate(7, 1, 1, 5),
+			candidate(2, 1, 1, 6),
+			candidate(3, 1, 1, 7),
+			candidate(4, 1, 1, 8),
+			candidate(5, 1, 1, 9),
+			candidate(6, 1, 1, 10),
+			candidate(8, 1, 1, 11),
+		})
+		local seen: { [string]: boolean } = {}
+		local overflow = false
+		for _, mobId in { 1, 2, 3, 4, 5, 6, 7, 8 } do
+			local slot = slots[mobId]
+			local key = string.format("%.4f:%.4f", slot.angle, slot.radius)
+			assert.falsy(seen[key], "duplicate slot " .. key)
+			seen[key] = true
+			if slot.radius > 5.1 then
+				overflow = true
+			end
+		end
+		assert.truthy(slots[1].angle ~= slots[7].angle or slots[1].radius ~= slots[7].radius)
+		assert.truthy(overflow, "overflow ring")
+	end)
+end
