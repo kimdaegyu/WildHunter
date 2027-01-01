@@ -137,6 +137,42 @@ local EXPECTED_STRINGS = {
 		source = "Disaster Kettlebell",
 		ko = "대참사 케틀벨",
 	},
+	{
+		key = "Boss.Callout.G06.Spawn",
+		localizationKey = "Boss_Callout_G06_Spawn",
+		source = "Treadmill dropped! Hit the front Speed + button!",
+		ko = "러닝머신 등장! 전면 속도 + 버튼을 공격하라!",
+	},
+	{
+		key = "Boss.Callout.G06.SpeedUp",
+		localizationKey = "Boss_Callout_G06_SpeedUp",
+		source = "Speed up! Keep hitting the Speed + button to 999!",
+		ko = "속도 상승! 속도 + 버튼을 계속 쳐서 999까지 올려라!",
+	},
+	{
+		key = "Boss.Callout.G06.Overdrive",
+		localizationKey = "Boss_Callout_G06_Overdrive",
+		source = "SPEED 999 OVERDRIVE! Boss is flying into the wall!",
+		ko = "속도 999 폭주! 보스가 벽으로 날아간다!",
+	},
+	{
+		key = "Boss.Callout.G06.WallCrash",
+		localizationKey = "Boss_Callout_G06_WallCrash",
+		source = "CRASH! Boss slammed into the wall — strike now!",
+		ko = "벽 충돌 성공! 보스가 뻗었다 — 지금 공격하라!",
+	},
+	{
+		key = "Boss.Callout.G06.Finished",
+		localizationKey = "Boss_Callout_G06_Finished",
+		source = "Boss finished its cardio warm-up!",
+		ko = "보스가 유산소 운동을 무사히 마쳤다!",
+	},
+	{
+		key = "Boss.Gimmick.OverdriveTreadmill",
+		localizationKey = "Boss_Gimmick_OverdriveTreadmill",
+		source = "Overdrive Treadmill",
+		ko = "폭주 러닝머신",
+	},
 }
 
 local EXPECTED_SFX = {
@@ -266,7 +302,7 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("WildHunter.csv and LocalizationKeys expose all G02, G03, G01, and G04 EN+KO strings", function()
+	t.test("WildHunter.csv and LocalizationKeys expose all G02, G03, G01, G04, and G06 EN+KO strings", function()
 		local rows = CsvParser.parseRows(fs.readFile(LOCALIZATION_PATH) :: string)
 		for _, expected in EXPECTED_STRINGS do
 			local row = findLocalizationRow(rows, expected.key)
@@ -747,5 +783,163 @@ return function(t: any)
 		assert.equal(reduced.slipSparks, 4)
 		assert.equal(reduced.bounceDebris, 5)
 		assert.equal(reduced.swingSweat, 2)
+	end)
+
+	t.test(
+		"SoundDataSheet contains G06 cues BossTreadmillDrop/ButtonBeep/Overdrive/Launch/WallCrash at Id 110..114",
+		function()
+			local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+			local expectedG06 = {
+				{
+					id = 110,
+					key = "BossTreadmillDrop",
+					spatial = "World3D",
+					assetId = "rbxassetid://9114863539",
+					volume = 0.86,
+					speedMin = 0.76,
+					speedMax = 0.86,
+					cooldown = 0.2,
+					maxConcurrent = 2,
+					priority = 86,
+					minDist = 18,
+					maxDist = 160,
+					fadeOut = 0.12,
+					maxDuration = 1.6,
+				},
+				{
+					id = 111,
+					key = "BossTreadmillButtonBeep",
+					spatial = "World3D",
+					assetId = "rbxassetid://9119902088",
+					volume = 0.88,
+					speedMin = 1.05,
+					speedMax = 1.45,
+					cooldown = 0.1,
+					maxConcurrent = 3,
+					priority = 88,
+					minDist = 18,
+					maxDist = 160,
+					fadeOut = 0.08,
+					maxDuration = 1.0,
+				},
+				{
+					id = 112,
+					key = "BossTreadmillOverdrive",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119902088",
+					volume = 0.94,
+					speedMin = 1.45,
+					speedMax = 1.60,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 92,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.12,
+					maxDuration = 1.8,
+				},
+				{
+					id = 113,
+					key = "BossTreadmillLaunch",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119144736",
+					volume = 0.90,
+					speedMin = 1.20,
+					speedMax = 1.35,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 90,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.12,
+					maxDuration = 1.4,
+				},
+				{
+					id = 114,
+					key = "BossTreadmillWallCrash",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9114863539",
+					volume = 0.98,
+					speedMin = 0.86,
+					speedMax = 0.96,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 94,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.15,
+					maxDuration = 2.2,
+				},
+			}
+			for _, expected in expectedG06 do
+				local row = SoundTableLoader.resolve(catalog, expected.key)
+				if row == nil then
+					error("missing sound key " .. expected.key)
+				end
+				assert.equal(row.Id, expected.id)
+				assert.equal(row.SoundKey, expected.key)
+				assert.equal(row.Category, "Combat")
+				assert.equal(row.SpatialMode, expected.spatial)
+				assert.equal(row.AssetId, expected.assetId)
+				assert.near(row.Volume, expected.volume)
+				assert.near(row.PlaybackSpeedMin, expected.speedMin)
+				assert.near(row.PlaybackSpeedMax, expected.speedMax)
+				assert.equal(row.Looped, false)
+				assert.near(row.Cooldown, expected.cooldown)
+				assert.equal(row.MaxConcurrent, expected.maxConcurrent)
+				assert.equal(row.Priority, expected.priority)
+				assert.equal(row.RollOffMinDistance, expected.minDist)
+				assert.equal(row.RollOffMaxDistance, expected.maxDist)
+				assert.near(row.FadeIn, 0)
+				assert.near(row.FadeOut, expected.fadeOut)
+				assert.near(row.MaxDuration, expected.maxDuration)
+				assert.equal(row.Enabled, true)
+			end
+		end
+	)
+
+	t.test("shouldPreemptCallout blocks low-priority G06 banners over climax, part-break, and timeout", function()
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG06Spawn"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG06SpeedUp"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG06Overdrive"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG06Finished"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG06Spawn", "BossG06WallCrash"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG06SpeedUp", "BossPartBreak"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossEyeLock", "BossG06Spawn"))
+
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG06Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG06SpeedUp"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG06Overdrive"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG06Finished"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG06Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG06SpeedUp"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG06Overdrive"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG06Finished"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG06Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG06SpeedUp"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG06Overdrive"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG06Finished"))
+
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG06WallCrash"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG06WallCrash"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG06WallCrash"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG06Spawn", "BossG06Spawn"))
+	end)
+
+	t.test("resolveTreadmillVfxCounts returns full and reduced spark/debris budgets", function()
+		local full = BossGymComedyRules.resolveTreadmillVfxCounts(false)
+		assert.equal(full.buttonSparks, 6)
+		assert.equal(full.launchSparks, 10)
+		assert.equal(full.wallDebris, 12)
+
+		local defaulted = BossGymComedyRules.resolveTreadmillVfxCounts(nil)
+		assert.equal(defaulted.buttonSparks, 6)
+		assert.equal(defaulted.launchSparks, 10)
+		assert.equal(defaulted.wallDebris, 12)
+
+		local reduced = BossGymComedyRules.resolveTreadmillVfxCounts(true)
+		assert.equal(reduced.buttonSparks, 3)
+		assert.equal(reduced.launchSparks, 5)
+		assert.equal(reduced.wallDebris, 6)
 	end)
 end

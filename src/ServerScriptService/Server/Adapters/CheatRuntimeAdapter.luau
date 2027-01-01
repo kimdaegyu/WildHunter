@@ -31,6 +31,7 @@ export type CheatResult = {
 	mult: number?,
 	enabled: number?,
 	timing: number?,
+	patternId: string?,
 }
 
 local started = false
@@ -46,6 +47,7 @@ local bossCageSources: {
 	monsters: { [number]: CheatRules.BossCageMonster },
 }? =
 	nil
+local gymComedyTriggerHandler: ((number, string) -> (boolean, string))? = nil
 
 local function ensureRemote(parent: Instance, name: string): RemoteEvent
 	local existing = parent:FindFirstChild(name)
@@ -248,6 +250,19 @@ local function runBossDebugTelegraph(player: Player, param1: unknown, param2: un
 	}
 end
 
+local function runTriggerGymComedy(player: Player, param1: unknown, param2: unknown): CheatResult
+	local valid, reason, spec = CheatRules.parseTriggerGymComedy(param1, param2)
+	if not valid or spec == nil then
+		return { cheatId = "TriggerGymComedy", ok = false, code = reason or "InvalidParam" }
+	end
+	local handler = gymComedyTriggerHandler
+	if handler == nil then
+		return { cheatId = "TriggerGymComedy", ok = false, code = "Failed" }
+	end
+	local ok, code = handler(player.UserId, spec.patternId)
+	return { cheatId = "TriggerGymComedy", ok = ok, code = code, patternId = spec.patternId }
+end
+
 local function runZeroDamage(player: Player, param1: unknown, param2: unknown): CheatResult
 	local valid, reason, spec = CheatRules.parseZeroDamage(param1, param2)
 	if not valid or spec == nil then
@@ -289,6 +304,8 @@ local function onCheatAction(player: Player, cheatId: unknown, param1: unknown, 
 			return runZeroDamage(player, param1, param2)
 		elseif def.id == "BossDebugTelegraph" then
 			return runBossDebugTelegraph(player, param1, param2)
+		elseif def.id == "TriggerGymComedy" then
+			return runTriggerGymComedy(player, param1, param2)
 		end
 		return { cheatId = def.id, ok = false, code = "Failed" }
 	end)
@@ -316,6 +333,10 @@ function CheatRuntimeAdapter.isTakeZero(userId: number): boolean
 	return CheatRules.isTakeZero(zeroStates[userId])
 end
 
+function CheatRuntimeAdapter.registerGymComedyTrigger(handler: ((number, string) -> (boolean, string))?)
+	gymComedyTriggerHandler = handler
+end
+
 function CheatRuntimeAdapter.stop()
 	if actionConnection ~= nil then
 		actionConnection:Disconnect()
@@ -328,6 +349,7 @@ function CheatRuntimeAdapter.stop()
 	table.clear(zeroStates)
 	table.clear(damageMults)
 	bossCageSources = nil
+	gymComedyTriggerHandler = nil
 	for _, player in Players:GetPlayers() do
 		clearDebugTelegraphAttributes(player)
 	end
@@ -350,6 +372,7 @@ function CheatRuntimeAdapter.init()
 			SetHunterLevel = 0.25,
 			DamageMult = 0.25,
 			BossDebugTelegraph = 0.15,
+			TriggerGymComedy = 0.25,
 		},
 		Capacity = 6,
 		RefillPerSecond = 3,

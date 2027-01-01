@@ -390,6 +390,14 @@ Cheat.Result.InvalidParam,Invalid parameter.,,,파라미터가 올바르지 않�
 Cheat.Result.NotAllowed,Cheats are only available in Studio.,,,치트는 스튜디오에서만 사용할 수 있습니다.
 Cheat.Result.Failed,Cheat failed.,,,치트 실행에 실패했습니다.
 Cheat.Result.Busy,Too many requests. Try again.,,,요청이 너무 빠릅니다. 잠시 후 다시 시도하세요.
+Cheat.TriggerGymComedy.Name,Trigger Gym Comedy,,,헬스 코미디 즉시 발동
+Cheat.TriggerGymComedy.Desc,"Immediately starts a boss gym-comedy pattern (G02/G03/G01/G04/G06), bypassing timers & cooldowns.",,,타이머·쿨다운을 무시하고 보스 헬스 코미디 패턴(G02/G03/G01/G04/G06)을 즉시 발동합니다.
+Cheat.TriggerGymComedy.P1,Pattern (G02/G03/G01/G04/G06),,,패턴 (G02/G03/G01/G04/G06)
+Cheat.TriggerGymComedy.P2,Unused,,,미사용
+Cheat.Result.GymComedyTriggered,Triggered gym comedy: {pattern},,,헬스 코미디 발동 완료: {pattern}
+Cheat.Result.NotInBossFight,Enter a boss fight first.,,,먼저 보스전에 입장해 주세요.
+Cheat.Result.NoPlacement,No valid arena space for this pattern.,,,아레나에 배치할 수 있는 공간이 없습니다.
+Cheat.Result.BossDead,Boss is already defeated.,,,보스가 이미 처치되었습니다.
 Loading.Title,HUNT & TAME: Wild Beasts,,,HUNT & TAME: 야생 사냥과 테이밍
 Loading.Subtitle,Preparing the hunting grounds...,,,사냥터를 준비하는 중...
 Loading.Stage.Init,Loading game data...,,,게임 데이터를 불러오는 중...
@@ -904,3 +912,9 @@ Boss.Callout.G04.OffBalance,Boss lost its balance! Strike now to knock it down!,
 Boss.Callout.G04.Topple,Timber! Off-balance boss knocked flat — strike now!,,,균형 붕괴 성공! 보스가 완전히 쓰러졌다 — 지금 공격하라!
 Boss.Callout.G04.Recovered,Boss caught its footing just in time!,,,보스가 간신히 균형을 되찾았다!
 Boss.Gimmick.DisasterKettlebell,Disaster Kettlebell,,,대참사 케틀벨
+Boss.Callout.G06.Spawn,Treadmill dropped! Hit the front Speed + button!,,,러닝머신 등장! 전면 속도 + 버튼을 공격하라!
+Boss.Callout.G06.SpeedUp,Speed up! Keep hitting the Speed + button to 999!,,,속도 상승! 속도 + 버튼을 계속 쳐서 999까지 올려라!
+Boss.Callout.G06.Overdrive,SPEED 999 OVERDRIVE! Boss is flying into the wall!,,,속도 999 폭주! 보스가 벽으로 날아간다!
+Boss.Callout.G06.WallCrash,CRASH! Boss slammed into the wall — strike now!,,,벽 충돌 성공! 보스가 뻗었다 — 지금 공격하라!
+Boss.Callout.G06.Finished,Boss finished its cardio warm-up!,,,보스가 유산소 운동을 무사히 마쳤다!
+Boss.Gimmick.OverdriveTreadmill,Overdrive Treadmill,,,폭주 러닝머신

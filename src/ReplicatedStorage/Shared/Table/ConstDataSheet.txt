@@ -109,3 +109,10 @@ BossG04BounceDurationSec,0.6,number,G04 airborne duration in seconds from wall i
 BossG04OffBalanceSec,3.8,number,G04 off-balance counter-topple window duration in seconds after recoil
 BossG04CounterDpsSec,1.6,number,G04 reference party DPS seconds required during off-balance to topple boss
 BossG04ToppleDownSec,5,number,G04 boss knockdown GroggyExpose duration after off-balance counter topple
+BossG06RunDurationSec,10,number,G06 active treadmill running window duration in seconds before clean finish
+BossG06ButtonCooldownSec,0.45,number,G06 minimum seconds between speed button tier increments (10-20-40-80-999)
+BossG06OverdriveWindupSec,0.45,number,G06 frantic 999 overdrive spin duration before launching boss backward
+BossG06LaunchDurationSec,0.7,number,G06 airborne backward flail flight duration from treadmill to wall rebound
+BossG06WallCrashFallSec,1.15,number,G06 FallBack animation duration after wall impact before GroggyExpose
+BossG06WallCrashDownSec,5,number,G06 boss knockdown GroggyExpose duration after 999 treadmill wall crash
+BossG06LaunchApexHeight,10,number,G06 airborne backward launch arc peak height in studs above floor

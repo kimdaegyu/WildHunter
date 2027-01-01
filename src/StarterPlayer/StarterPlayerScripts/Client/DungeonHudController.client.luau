@@ -2367,6 +2367,31 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = Color3.fromRGB(148, 163, 184),
 		durationSec = 2.0,
 	},
+	BossG06Spawn = {
+		key = LocalizationKeys.Boss_Callout_G06_Spawn,
+		color = Color3.fromRGB(74, 222, 128),
+		durationSec = 2.6,
+	},
+	BossG06SpeedUp = {
+		key = LocalizationKeys.Boss_Callout_G06_SpeedUp,
+		color = Color3.fromRGB(250, 204, 21),
+		durationSec = 2.2,
+	},
+	BossG06Overdrive = {
+		key = LocalizationKeys.Boss_Callout_G06_Overdrive,
+		color = Color3.fromRGB(249, 115, 22),
+		durationSec = 2.6,
+	},
+	BossG06WallCrash = {
+		key = LocalizationKeys.Boss_Callout_G06_WallCrash,
+		color = goldColor,
+		durationSec = 2.6,
+	},
+	BossG06Finished = {
+		key = LocalizationKeys.Boss_Callout_G06_Finished,
+		color = Color3.fromRGB(148, 163, 184),
+		durationSec = 2.0,
+	},
 }
 
 local Callout = {

@@ -238,6 +238,13 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	BossG04OffBalanceSec = 3.8,
 	BossG04CounterDpsSec = 1.6,
 	BossG04ToppleDownSec = 5,
+	BossG06RunDurationSec = 10,
+	BossG06ButtonCooldownSec = 0.45,
+	BossG06OverdriveWindupSec = 0.45,
+	BossG06LaunchDurationSec = 0.7,
+	BossG06WallCrashFallSec = 1.15,
+	BossG06WallCrashDownSec = 5,
+	BossG06LaunchApexHeight = 10,
 }
 
 local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
@@ -797,6 +804,13 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		g04OffBalanceSec = constValue(tables.consts, "BossG04OffBalanceSec"),
 		g04CounterDpsSec = constValue(tables.consts, "BossG04CounterDpsSec"),
 		g04ToppleDownSec = constValue(tables.consts, "BossG04ToppleDownSec"),
+		g06RunDurationSec = constValue(tables.consts, "BossG06RunDurationSec"),
+		g06ButtonCooldownSec = constValue(tables.consts, "BossG06ButtonCooldownSec"),
+		g06OverdriveWindupSec = constValue(tables.consts, "BossG06OverdriveWindupSec"),
+		g06LaunchDurationSec = constValue(tables.consts, "BossG06LaunchDurationSec"),
+		g06WallCrashFallSec = constValue(tables.consts, "BossG06WallCrashFallSec"),
+		g06WallCrashDownSec = constValue(tables.consts, "BossG06WallCrashDownSec"),
+		g06LaunchApexHeight = constValue(tables.consts, "BossG06LaunchApexHeight"),
 	})
 	local useTempCombatPrefabs = constBool(tables.consts, "UseTempCombatPrefabs", false)
 	local tempSwarmTestCount = constValue(tables.consts, "TempSwarmTestCount")

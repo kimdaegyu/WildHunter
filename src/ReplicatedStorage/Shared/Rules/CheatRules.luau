@@ -15,6 +15,7 @@ export type CheatId =
 	| "SetHunterLevel"
 	| "DamageMult"
 	| "BossDebugTelegraph"
+	| "TriggerGymComedy"
 
 export type CheatDef = {
 	id: CheatId,
@@ -63,6 +64,10 @@ export type DamageMultSpec = {
 export type BossDebugTelegraphSpec = {
 	enabled: boolean,
 	showTiming: boolean,
+}
+
+export type TriggerGymComedySpec = {
+	patternId: "G02" | "G03" | "G01" | "G04" | "G06",
 }
 
 -- Narrow slices of the dungeon floor / boss monster rows. The adapter fills these from the live sheets.
@@ -158,6 +163,15 @@ function CheatRules.catalog(): { CheatDef }
 			param2LabelKey = "Cheat.DebugTelegraph.P2",
 			param1Default = "1",
 			param2Default = "1",
+		},
+		{
+			id = "TriggerGymComedy",
+			nameKey = "Cheat.TriggerGymComedy.Name",
+			descKey = "Cheat.TriggerGymComedy.Desc",
+			param1LabelKey = "Cheat.TriggerGymComedy.P1",
+			param2LabelKey = "Cheat.TriggerGymComedy.P2",
+			param1Default = "G06",
+			param2Default = "",
 		},
 	}
 end
@@ -387,6 +401,30 @@ function CheatRules.parseBossDebugTelegraph(
 		return false, "InvalidParam", nil
 	end
 	return true, nil, { enabled = enabled, showTiming = showTiming }
+end
+
+-- Param 1 selects a gym-comedy pattern. Param 2 is unused so a leftover panel value cannot reject the trigger.
+function CheatRules.parseTriggerGymComedy(param1: unknown, _param2: unknown): (boolean, string?, TriggerGymComedySpec?)
+	local token = readParam(param1)
+	if token == nil or token == "" then
+		return false, "InvalidParam", nil
+	end
+	local patternId: ("G02" | "G03" | "G01" | "G04" | "G06")? = nil
+	if token == "g02" or token == "2" or token == "mirror" then
+		patternId = "G02"
+	elseif token == "g03" or token == "3" or token == "squat" then
+		patternId = "G03"
+	elseif token == "g01" or token == "1" or token == "protein" then
+		patternId = "G01"
+	elseif token == "g04" or token == "4" or token == "kettlebell" or token == "kb" then
+		patternId = "G04"
+	elseif token == "g06" or token == "6" or token == "treadmill" or token == "tm" then
+		patternId = "G06"
+	end
+	if patternId == nil then
+		return false, "InvalidParam", nil
+	end
+	return true, nil, { patternId = patternId }
 end
 
 function CheatRules.parseZeroDamage(param1: unknown, param2: unknown): (boolean, string?, ZeroDamageSpec?)

@@ -1,10 +1,10 @@
 --!strict
--- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, and G04 Kettlebell Disaster state machines.
+-- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, and G06 Treadmill Overdrive state machines.
 -- Zero Roblox engine globals. Callers inject clocks, HP, and arena samples.
 
 local BossGymComedyRules = {}
 
-export type ComedyPatternId = "G02" | "G03" | "G01" | "G04"
+export type ComedyPatternId = "G02" | "G03" | "G01" | "G04" | "G06"
 
 export type ComedyConfig = {
 	minElapsedSec: number,
@@ -54,6 +54,15 @@ export type ComedyConfig = {
 	g04CounterDpsSec: number,
 	g04ToppleFallSec: number,
 	g04ToppleDownSec: number,
+	g06DropSec: number,
+	g06RunTimeoutSec: number,
+	g06RunDurationSec: number,
+	g06ButtonCooldownSec: number,
+	g06OverdriveWindupSec: number,
+	g06LaunchDurationSec: number,
+	g06WallCrashFallSec: number,
+	g06WallCrashDownSec: number,
+	g06LaunchApexHeight: number,
 }
 
 export type SchedulerState = {
@@ -458,7 +467,132 @@ export type KettlebellState = {
 	downDurationSec: number,
 }
 
-export type ActiveComedyState = MirrorState | SquatState | ProteinState | KettlebellState
+export type TreadmillSpeedTierInfo = {
+	tier: number,
+	speedLabel: number,
+	clipName: string,
+	animSpeed: number,
+	trimKind: "walk" | "chase" | "sprint",
+}
+
+export type TreadmillContactTrims = {
+	walk: number,
+	chase: number,
+	sprint: number,
+}
+
+export type TreadmillReboundProfile = {
+	wallInsetStuds: number,
+	lateralOffsetStuds: number,
+	yawOffsetDeg: number,
+}
+
+export type TreadmillPlacementContext = {
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	bossX: number,
+	bossZ: number,
+	bossScale: number?,
+	monsterId: number?,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?,
+	baseAngleRad: number?,
+}
+
+export type TreadmillPlacement = {
+	treadmillX: number,
+	treadmillZ: number,
+	treadmillScale: number,
+	beltTopY: number,
+	bossDeckX: number,
+	bossDeckZ: number,
+	consoleX: number,
+	consoleZ: number,
+	faceX: number,
+	faceZ: number,
+	rearX: number,
+	rearZ: number,
+	wallImpactX: number,
+	wallImpactZ: number,
+	reboundX: number,
+	reboundZ: number,
+	reboundFaceX: number,
+	reboundFaceZ: number,
+	reboundYawOffsetDeg: number,
+}
+
+export type TreadmillFlightSample = {
+	x: number,
+	y: number,
+	z: number,
+	progress: number,
+	inFlight: boolean,
+}
+
+export type G06SubPhase =
+	"TreadmillDrop"
+	| "RunningToTreadmill"
+	| "RunningOnBelt"
+	| "OverdriveSpin"
+	| "LaunchingBackward"
+	| "WallCrashFall"
+	| "Resolved_WallCrashed"
+	| "Resolved_Finished"
+	| "Cancelled_TailBroken"
+	| "Cancelled_Aborted"
+
+export type G06StepEvent =
+	"TreadmillRunStarted"
+	| "TreadmillMounted"
+	| "TreadmillSpeedUp"
+	| "TreadmillOverdrive999"
+	| "TreadmillLaunched"
+	| "TreadmillWallImpact"
+	| "TreadmillCrashKnockdown"
+	| "TreadmillFinished"
+
+export type TreadmillState = {
+	patternId: "G06",
+	instanceId: number,
+	subPhase: G06SubPhase,
+	startedAt: number,
+	subPhaseElapsed: number,
+	treadmillX: number,
+	treadmillZ: number,
+	treadmillScale: number,
+	beltTopY: number,
+	bossDeckX: number,
+	bossDeckZ: number,
+	consoleX: number,
+	consoleZ: number,
+	faceX: number,
+	faceZ: number,
+	rearX: number,
+	rearZ: number,
+	wallImpactX: number,
+	wallImpactZ: number,
+	reboundX: number,
+	reboundZ: number,
+	reboundFaceX: number,
+	reboundFaceZ: number,
+	reboundYawOffsetDeg: number,
+	monsterId: number,
+	speedTier: number,
+	speedValue: number,
+	buttonHitCount: number,
+	buttonCooldownRemaining: number,
+	launchStartX: number,
+	launchStartZ: number,
+	launchDurationSec: number,
+	launchApexHeight: number,
+	despawnTreadmillOnLaunch: boolean,
+	resolved: boolean,
+	grantWallCrashDownReward: boolean,
+	downDurationSec: number,
+}
+
+export type ActiveComedyState = MirrorState | SquatState | ProteinState | KettlebellState | TreadmillState
 
 BossGymComedyRules.MIRROR_DIST_RATIO = 0.72
 BossGymComedyRules.FLEX_CLIP_NAME = "Boss_Gym_Intro_Flex"
@@ -507,6 +641,19 @@ BossGymComedyRules.KETTLEBELL_DIST_RATIO = 40 / 75
 BossGymComedyRules.KETTLEBELL_STAND_OFFSET_STUDS = 10
 BossGymComedyRules.KETTLEBELL_ARRIVAL_TOLERANCE_STUDS = 2.5
 BossGymComedyRules.MIN_KETTLEBELL_COUNTER_DAMAGE = 80
+BossGymComedyRules.TREADMILL_WALK_CLIP_NAME = "Boss_Common_Walk_Loop"
+BossGymComedyRules.TREADMILL_CHASE_CLIP_NAME = "Boss_Common_Chase_Loop"
+BossGymComedyRules.TREADMILL_SPRINT_CLIP_NAME = "Boss_Common_Charge_Sprint_Loop"
+BossGymComedyRules.TREADMILL_FLAIL_CLIP_NAME = "Boss_Common_Knockdown_Flail_Loop"
+BossGymComedyRules.TREADMILL_FLAIL_ANIM_SPEED = 1.30
+BossGymComedyRules.TREADMILL_SPEED_VALUES = { 10, 20, 40, 80, 999 }
+BossGymComedyRules.TREADMILL_DIST_RATIO = 28 / 75
+BossGymComedyRules.TREADMILL_BELT_TOP_Y = 1.28
+BossGymComedyRules.TREADMILL_BOSS_DECK_OFFSET_Z = 1.55
+BossGymComedyRules.TREADMILL_CONSOLE_HITBOX_OFFSET_Z = -5.80
+BossGymComedyRules.TREADMILL_REAR_LIP_OFFSET_Z = 7.67
+BossGymComedyRules.TREADMILL_ARRIVAL_TOLERANCE_STUDS = 2.5
+BossGymComedyRules.TREADMILL_FLIGHT_APEX_HEIGHT = 10.0
 
 local PILOT_B13 = 113
 local PILOT_B15 = 115
@@ -530,6 +677,15 @@ local SHAKER_PREFERRED_DIST_TARGET = 34
 local KETTLEBELL_PREFERRED_DIST_MIN = 14
 local KETTLEBELL_PREFERRED_DIST_MAX = 54
 local KETTLEBELL_PREFERRED_DIST_TARGET = 30
+local TREADMILL_PREFERRED_DIST_MIN = 10
+local TREADMILL_PREFERRED_DIST_MAX = 56
+local TREADMILL_PREFERRED_DIST_TARGET = 28
+local TREADMILL_REAR_LANE_CLEARANCE = 18
+local TREADMILL_WALL_IMPACT_PAD = 8
+local TREADMILL_WALL_IMPACT_INSET = 5
+local TREADMILL_REBOUND_LIP_PAD = 4
+local TREADMILL_REBOUND_WALL_INSET = 10
+local TREADMILL_LAUNCH_WALL_SPLIT = 0.78
 local DEFAULT_BOSS_SCALE = 1
 local BEAT_EPS = 1e-9
 local CANDIDATE_ROLL_MAX = 1 - 1e-9
@@ -586,6 +742,15 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g04CounterDpsSec = 1.60,
 	g04ToppleFallSec = 1.15,
 	g04ToppleDownSec = 5.00,
+	g06DropSec = 0.80,
+	g06RunTimeoutSec = 3.00,
+	g06RunDurationSec = 10.00,
+	g06ButtonCooldownSec = 0.45,
+	g06OverdriveWindupSec = 0.45,
+	g06LaunchDurationSec = 0.70,
+	g06WallCrashFallSec = 1.15,
+	g06WallCrashDownSec = 5.00,
+	g06LaunchApexHeight = 10.00,
 }
 
 local function isFinite(value: any): boolean
@@ -654,6 +819,15 @@ local function copyConfig(config: ComedyConfig): ComedyConfig
 		g04CounterDpsSec = config.g04CounterDpsSec,
 		g04ToppleFallSec = config.g04ToppleFallSec,
 		g04ToppleDownSec = config.g04ToppleDownSec,
+		g06DropSec = config.g06DropSec,
+		g06RunTimeoutSec = config.g06RunTimeoutSec,
+		g06RunDurationSec = config.g06RunDurationSec,
+		g06ButtonCooldownSec = config.g06ButtonCooldownSec,
+		g06OverdriveWindupSec = config.g06OverdriveWindupSec,
+		g06LaunchDurationSec = config.g06LaunchDurationSec,
+		g06WallCrashFallSec = config.g06WallCrashFallSec,
+		g06WallCrashDownSec = config.g06WallCrashDownSec,
+		g06LaunchApexHeight = config.g06LaunchApexHeight,
 	}
 end
 
@@ -828,6 +1002,48 @@ local function copyKettlebell(state: KettlebellState): KettlebellState
 		counterThreshold = state.counterThreshold,
 		resolved = state.resolved == true,
 		grantToppleDownReward = state.grantToppleDownReward == true,
+		downDurationSec = state.downDurationSec,
+	}
+end
+
+local function copyTreadmill(state: TreadmillState): TreadmillState
+	return {
+		patternId = "G06",
+		instanceId = state.instanceId,
+		subPhase = state.subPhase,
+		startedAt = state.startedAt,
+		subPhaseElapsed = state.subPhaseElapsed,
+		treadmillX = state.treadmillX,
+		treadmillZ = state.treadmillZ,
+		treadmillScale = state.treadmillScale,
+		beltTopY = state.beltTopY,
+		bossDeckX = state.bossDeckX,
+		bossDeckZ = state.bossDeckZ,
+		consoleX = state.consoleX,
+		consoleZ = state.consoleZ,
+		faceX = state.faceX,
+		faceZ = state.faceZ,
+		rearX = state.rearX,
+		rearZ = state.rearZ,
+		wallImpactX = state.wallImpactX,
+		wallImpactZ = state.wallImpactZ,
+		reboundX = state.reboundX,
+		reboundZ = state.reboundZ,
+		reboundFaceX = state.reboundFaceX,
+		reboundFaceZ = state.reboundFaceZ,
+		reboundYawOffsetDeg = state.reboundYawOffsetDeg,
+		monsterId = state.monsterId,
+		speedTier = state.speedTier,
+		speedValue = state.speedValue,
+		buttonHitCount = state.buttonHitCount,
+		buttonCooldownRemaining = state.buttonCooldownRemaining,
+		launchStartX = state.launchStartX,
+		launchStartZ = state.launchStartZ,
+		launchDurationSec = state.launchDurationSec,
+		launchApexHeight = state.launchApexHeight,
+		despawnTreadmillOnLaunch = state.despawnTreadmillOnLaunch == true,
+		resolved = state.resolved == true,
+		grantWallCrashDownReward = state.grantWallCrashDownReward == true,
 		downDurationSec = state.downDurationSec,
 	}
 end
@@ -1066,12 +1282,21 @@ function BossGymComedyRules.resolveConfig(overrides: { [string]: any }?): Comedy
 	resolved.g04CounterDpsSec = finiteOr(source.g04CounterDpsSec, DEFAULT_CONFIG.g04CounterDpsSec)
 	resolved.g04ToppleFallSec = finiteOr(source.g04ToppleFallSec, DEFAULT_CONFIG.g04ToppleFallSec)
 	resolved.g04ToppleDownSec = finiteOr(source.g04ToppleDownSec, DEFAULT_CONFIG.g04ToppleDownSec)
+	resolved.g06DropSec = finiteOr(source.g06DropSec, DEFAULT_CONFIG.g06DropSec)
+	resolved.g06RunTimeoutSec = finiteOr(source.g06RunTimeoutSec, DEFAULT_CONFIG.g06RunTimeoutSec)
+	resolved.g06RunDurationSec = finiteOr(source.g06RunDurationSec, DEFAULT_CONFIG.g06RunDurationSec)
+	resolved.g06ButtonCooldownSec = finiteOr(source.g06ButtonCooldownSec, DEFAULT_CONFIG.g06ButtonCooldownSec)
+	resolved.g06OverdriveWindupSec = finiteOr(source.g06OverdriveWindupSec, DEFAULT_CONFIG.g06OverdriveWindupSec)
+	resolved.g06LaunchDurationSec = finiteOr(source.g06LaunchDurationSec, DEFAULT_CONFIG.g06LaunchDurationSec)
+	resolved.g06WallCrashFallSec = finiteOr(source.g06WallCrashFallSec, DEFAULT_CONFIG.g06WallCrashFallSec)
+	resolved.g06WallCrashDownSec = finiteOr(source.g06WallCrashDownSec, DEFAULT_CONFIG.g06WallCrashDownSec)
+	resolved.g06LaunchApexHeight = finiteOr(source.g06LaunchApexHeight, DEFAULT_CONFIG.g06LaunchApexHeight)
 	return resolved
 end
 
 function BossGymComedyRules.getCandidatePool(monsterId: number): { ComedyPatternId }
 	if monsterId == PILOT_B13 or monsterId == PILOT_B15 then
-		return { "G02", "G03", "G01", "G04" }
+		return { "G02", "G03", "G01", "G04", "G06" }
 	end
 	return {}
 end
@@ -1556,6 +1781,8 @@ function BossGymComedyRules.isTerminal(state: ActiveComedyState?): boolean
 		or state.subPhase == "Resolved_Interrupted"
 		or state.subPhase == "Resolved_Enraged"
 		or state.subPhase == "Resolved_Recovered"
+		or state.subPhase == "Resolved_WallCrashed"
+		or state.subPhase == "Resolved_Finished"
 		or state.subPhase == "Cancelled_TailBroken"
 		or state.subPhase == "Cancelled_Aborted"
 end
@@ -2192,14 +2419,19 @@ local LOW_PRIORITY_COMEDY_CALLOUTS: { [string]: boolean } = {
 	BossG04Slip = true,
 	BossG04OffBalance = true,
 	BossG04Recovered = true,
+	BossG06Spawn = true,
+	BossG06SpeedUp = true,
+	BossG06Overdrive = true,
+	BossG06Finished = true,
 }
 
 -- Returns false when an incoming low-priority comedy callout
 -- (BossG02Mirror / BossG02MirrorNoTail / BossG03Squat / BossG03FinalRep / BossG03Exhausted
 -- / BossG01Protein / BossG01Drink / BossG01Rage / BossG01Exhausted
--- / BossG04Spawn / BossG04Slip / BossG04OffBalance / BossG04Recovered)
+-- / BossG04Spawn / BossG04Slip / BossG04OffBalance / BossG04Recovered
+-- / BossG06Spawn / BossG06SpeedUp / BossG06Overdrive / BossG06Finished)
 -- would overwrite a higher-priority active callout (BossClimaxCombo, BossPartBreak, BossTimerExpired).
--- BossG02Shatter, BossG03Topple, BossG01Interrupt, and BossG04Topple remain allowed to preempt.
+-- BossG02Shatter, BossG03Topple, BossG01Interrupt, BossG04Topple, and BossG06WallCrash remain allowed to preempt.
 function BossGymComedyRules.shouldPreemptCallout(activeName: string?, incomingName: string): boolean
 	if type(incomingName) ~= "string" or incomingName == "" then
 		return false
@@ -2295,6 +2527,29 @@ function BossGymComedyRules.resolveKettlebellVfxCounts(reducedVfx: boolean?): Ke
 		slipSparks = 8,
 		bounceDebris = 10,
 		swingSweat = 4,
+	}
+end
+
+export type TreadmillVfxCounts = {
+	buttonSparks: number,
+	launchSparks: number,
+	wallDebris: number,
+}
+
+-- Normal: { buttonSparks = 6, launchSparks = 10, wallDebris = 12 }
+-- reducedVfx = true: { buttonSparks = 3, launchSparks = 5, wallDebris = 6 }
+function BossGymComedyRules.resolveTreadmillVfxCounts(reducedVfx: boolean?): TreadmillVfxCounts
+	if reducedVfx == true then
+		return {
+			buttonSparks = 3,
+			launchSparks = 5,
+			wallDebris = 6,
+		}
+	end
+	return {
+		buttonSparks = 6,
+		launchSparks = 10,
+		wallDebris = 12,
 	}
 end
 
@@ -3804,6 +4059,614 @@ function BossGymComedyRules.cancelKettlebell(state: KettlebellState): Kettlebell
 	nextState.resolved = true
 	nextState.projectilePhase = "Cancelled"
 	nextState.grantToppleDownReward = false
+	nextState.downDurationSec = 0
+	return nextState
+end
+
+local function rotateYaw(x: number, z: number, yawDeg: number): (number, number)
+	local radians = math.rad(finiteOr(yawDeg, 0))
+	local cosine = math.cos(radians)
+	local sine = math.sin(radians)
+	return normalize2(x * cosine + z * sine, -x * sine + z * cosine, x, z)
+end
+
+local function treadmillPointBlocked(
+	x: number,
+	z: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): boolean
+	if type(doorways) == "table" then
+		for _, doorway in doorways do
+			if isFinite(doorway.x) and isFinite(doorway.z) then
+				if dist(x, z, doorway.x, doorway.z) < doorwayClearance(doorway) then
+					return true
+				end
+			end
+		end
+	end
+	if type(forbiddenCircles) == "table" then
+		for _, circle in forbiddenCircles do
+			if isFinite(circle.x) and isFinite(circle.z) then
+				local radius = 0
+				if isFinite(circle.radius) then
+					radius = math.max(0, circle.radius)
+				end
+				if dist(x, z, circle.x, circle.z) < radius + FORBIDDEN_PAD_STUDS then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function treadmillCandidateBlocked(
+	placement: TreadmillPlacement,
+	rearLipDist: number,
+	arenaRadius: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): boolean
+	if rearLipDist >= arenaRadius - TREADMILL_REAR_LANE_CLEARANCE then
+		return true
+	end
+	return treadmillPointBlocked(placement.treadmillX, placement.treadmillZ, doorways, forbiddenCircles)
+		or treadmillPointBlocked(placement.bossDeckX, placement.bossDeckZ, doorways, forbiddenCircles)
+		or treadmillPointBlocked(placement.consoleX, placement.consoleZ, doorways, forbiddenCircles)
+		or treadmillPointBlocked(placement.reboundX, placement.reboundZ, doorways, forbiddenCircles)
+end
+
+local function treadmillMinClearance(
+	placement: TreadmillPlacement,
+	rearLipDist: number,
+	arenaRadius: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): number
+	local minClearance = (arenaRadius - TREADMILL_REAR_LANE_CLEARANCE) - rearLipDist
+	local points = {
+		{ placement.treadmillX, placement.treadmillZ },
+		{ placement.bossDeckX, placement.bossDeckZ },
+		{ placement.consoleX, placement.consoleZ },
+		{ placement.reboundX, placement.reboundZ },
+	}
+	if type(doorways) == "table" then
+		for _, doorway in doorways do
+			if isFinite(doorway.x) and isFinite(doorway.z) then
+				local required = doorwayClearance(doorway)
+				for _, point in points do
+					local gap = dist(point[1], point[2], doorway.x, doorway.z) - required
+					if gap < minClearance then
+						minClearance = gap
+					end
+				end
+			end
+		end
+	end
+	if type(forbiddenCircles) == "table" then
+		for _, circle in forbiddenCircles do
+			if isFinite(circle.x) and isFinite(circle.z) then
+				local radius = 0
+				if isFinite(circle.radius) then
+					radius = math.max(0, circle.radius)
+				end
+				local required = radius + FORBIDDEN_PAD_STUDS
+				for _, point in points do
+					local gap = dist(point[1], point[2], circle.x, circle.z) - required
+					if gap < minClearance then
+						minClearance = gap
+					end
+				end
+			end
+		end
+	end
+	return minClearance
+end
+
+local function enterRunningOnBelt(state: TreadmillState, events: { G06StepEvent })
+	state.subPhase = "RunningOnBelt"
+	state.subPhaseElapsed = 0
+	state.speedTier = 1
+	state.speedValue = BossGymComedyRules.TREADMILL_SPEED_VALUES[1]
+	state.buttonCooldownRemaining = 0
+	table.insert(events, "TreadmillMounted")
+end
+
+function BossGymComedyRules.computeTreadmillScale(bossScale: number?, monsterId: number?): number
+	if isFinite(bossScale) and (bossScale :: number) > 0 then
+		return math.clamp(math.round(((bossScale :: number) * 2) * 100) / 100, 1.0, 4.0)
+	end
+	if monsterId == PILOT_B13 then
+		return 2.60
+	end
+	if monsterId == PILOT_B15 then
+		return 1.70
+	end
+	return 2.00
+end
+
+function BossGymComedyRules.computeTreadmillBeltTopY(treadmillScale: number): number
+	local safeScale = if isFinite(treadmillScale) and treadmillScale > 0 then treadmillScale else 2.0
+	return BossGymComedyRules.TREADMILL_BELT_TOP_Y * safeScale
+end
+
+function BossGymComedyRules.getTreadmillContactTrims(monsterId: number?): TreadmillContactTrims
+	if monsterId == PILOT_B13 then
+		return { walk = 0.45, chase = 0.11, sprint = 0.46 }
+	end
+	if monsterId == PILOT_B15 then
+		return { walk = 0.26, chase = 0.10, sprint = 0.25 }
+	end
+	return { walk = 0.35, chase = 0.10, sprint = 0.35 }
+end
+
+function BossGymComedyRules.getTreadmillReboundProfile(monsterId: number?): TreadmillReboundProfile
+	if monsterId == PILOT_B13 then
+		return { wallInsetStuds = 14.0, lateralOffsetStuds = -3.0, yawOffsetDeg = 101.0 }
+	end
+	if monsterId == PILOT_B15 then
+		return { wallInsetStuds = 12.0, lateralOffsetStuds = 0.0, yawOffsetDeg = 90.0 }
+	end
+	return { wallInsetStuds = 13.0, lateralOffsetStuds = 0.0, yawOffsetDeg = 95.0 }
+end
+
+function BossGymComedyRules.getTreadmillSpeedTierInfo(tier: number): TreadmillSpeedTierInfo
+	local clamped = math.clamp(math.floor(finiteOr(tier, 1)), 1, 5)
+	if clamped == 1 then
+		return {
+			tier = 1,
+			speedLabel = 10,
+			clipName = BossGymComedyRules.TREADMILL_WALK_CLIP_NAME,
+			animSpeed = 1.05,
+			trimKind = "walk",
+		}
+	end
+	if clamped == 2 then
+		return {
+			tier = 2,
+			speedLabel = 20,
+			clipName = BossGymComedyRules.TREADMILL_CHASE_CLIP_NAME,
+			animSpeed = 1.15,
+			trimKind = "chase",
+		}
+	end
+	if clamped == 3 then
+		return {
+			tier = 3,
+			speedLabel = 40,
+			clipName = BossGymComedyRules.TREADMILL_SPRINT_CLIP_NAME,
+			animSpeed = 1.35,
+			trimKind = "sprint",
+		}
+	end
+	if clamped == 4 then
+		return {
+			tier = 4,
+			speedLabel = 80,
+			clipName = BossGymComedyRules.TREADMILL_SPRINT_CLIP_NAME,
+			animSpeed = 1.80,
+			trimKind = "sprint",
+		}
+	end
+	return {
+		tier = 5,
+		speedLabel = 999,
+		clipName = BossGymComedyRules.TREADMILL_SPRINT_CLIP_NAME,
+		animSpeed = 2.20,
+		trimKind = "sprint",
+	}
+end
+
+function BossGymComedyRules.resolveTreadmillPlacement(ctx: TreadmillPlacementContext): TreadmillPlacement?
+	if type(ctx) ~= "table" then
+		return nil
+	end
+	if
+		not isFinite(ctx.arenaCenterX)
+		or not isFinite(ctx.arenaCenterZ)
+		or not isFinite(ctx.arenaRadius)
+		or not isFinite(ctx.bossX)
+		or not isFinite(ctx.bossZ)
+		or ctx.arenaRadius <= 0
+	then
+		return nil
+	end
+
+	local arenaRadius = ctx.arenaRadius
+	local treadmillDist = arenaRadius * BossGymComedyRules.TREADMILL_DIST_RATIO
+	local treadmillScale = BossGymComedyRules.computeTreadmillScale(ctx.bossScale, ctx.monsterId)
+	local beltTopY = BossGymComedyRules.computeTreadmillBeltTopY(treadmillScale)
+	local reboundProfile = BossGymComedyRules.getTreadmillReboundProfile(ctx.monsterId)
+	local baseAngle = finiteOr(ctx.baseAngleRad, 0)
+	local doorways = ctx.doorways
+	local forbiddenCircles = ctx.forbiddenCircles
+	local deckOffset = BossGymComedyRules.TREADMILL_BOSS_DECK_OFFSET_Z * treadmillScale
+	local consoleOffset = math.abs(BossGymComedyRules.TREADMILL_CONSOLE_HITBOX_OFFSET_Z) * treadmillScale
+	local rearLipDist = treadmillDist + BossGymComedyRules.TREADMILL_REAR_LIP_OFFSET_Z * treadmillScale
+
+	type Candidate = {
+		index: number,
+		placement: TreadmillPlacement,
+		bossDeckDist: number,
+		minClearance: number,
+	}
+
+	local valid: { Candidate } = {}
+	for i = 0, ANGLE_SAMPLES - 1 do
+		local angle = baseAngle + i * (TWO_PI / ANGLE_SAMPLES)
+		local rearX = math.cos(angle)
+		local rearZ = math.sin(angle)
+		local faceX = -rearX
+		local faceZ = -rearZ
+		local rightX = -faceZ
+		local rightZ = faceX
+		local treadmillX = ctx.arenaCenterX + rearX * treadmillDist
+		local treadmillZ = ctx.arenaCenterZ + rearZ * treadmillDist
+		local wallImpactRadius =
+			math.max(rearLipDist + TREADMILL_WALL_IMPACT_PAD, arenaRadius - TREADMILL_WALL_IMPACT_INSET)
+		local reboundMin = rearLipDist + TREADMILL_REBOUND_LIP_PAD
+		local reboundMax = arenaRadius - TREADMILL_REBOUND_WALL_INSET
+		local reboundRadius = arenaRadius - reboundProfile.wallInsetStuds
+		if reboundMin <= reboundMax then
+			reboundRadius = math.clamp(reboundRadius, reboundMin, reboundMax)
+		end
+		local reboundFaceX, reboundFaceZ = rotateYaw(faceX, faceZ, reboundProfile.yawOffsetDeg)
+		local placement: TreadmillPlacement = {
+			treadmillX = treadmillX,
+			treadmillZ = treadmillZ,
+			treadmillScale = treadmillScale,
+			beltTopY = beltTopY,
+			bossDeckX = treadmillX + rearX * deckOffset,
+			bossDeckZ = treadmillZ + rearZ * deckOffset,
+			consoleX = treadmillX + faceX * consoleOffset,
+			consoleZ = treadmillZ + faceZ * consoleOffset,
+			faceX = faceX,
+			faceZ = faceZ,
+			rearX = rearX,
+			rearZ = rearZ,
+			wallImpactX = ctx.arenaCenterX + rearX * wallImpactRadius,
+			wallImpactZ = ctx.arenaCenterZ + rearZ * wallImpactRadius,
+			reboundX = ctx.arenaCenterX + rearX * reboundRadius + rightX * reboundProfile.lateralOffsetStuds,
+			reboundZ = ctx.arenaCenterZ + rearZ * reboundRadius + rightZ * reboundProfile.lateralOffsetStuds,
+			reboundFaceX = reboundFaceX,
+			reboundFaceZ = reboundFaceZ,
+			reboundYawOffsetDeg = reboundProfile.yawOffsetDeg,
+		}
+		if treadmillCandidateBlocked(placement, rearLipDist, arenaRadius, doorways, forbiddenCircles) then
+			continue
+		end
+		table.insert(valid, {
+			index = i,
+			placement = placement,
+			bossDeckDist = dist(ctx.bossX, ctx.bossZ, placement.bossDeckX, placement.bossDeckZ),
+			minClearance = treadmillMinClearance(placement, rearLipDist, arenaRadius, doorways, forbiddenCircles),
+		})
+	end
+
+	if #valid == 0 then
+		return nil
+	end
+
+	local preferred: { Candidate } = {}
+	for _, candidate in valid do
+		if
+			candidate.bossDeckDist >= TREADMILL_PREFERRED_DIST_MIN
+			and candidate.bossDeckDist <= TREADMILL_PREFERRED_DIST_MAX
+		then
+			table.insert(preferred, candidate)
+		end
+	end
+
+	local chosen: Candidate? = nil
+	if #preferred > 0 then
+		for _, candidate in preferred do
+			local replace = chosen == nil
+			if chosen ~= nil then
+				local bestDelta = math.abs(chosen.bossDeckDist - TREADMILL_PREFERRED_DIST_TARGET)
+				local candDelta = math.abs(candidate.bossDeckDist - TREADMILL_PREFERRED_DIST_TARGET)
+				replace = candDelta < bestDelta - 1e-9
+					or (math.abs(candDelta - bestDelta) <= 1e-9 and candidate.index < chosen.index)
+			end
+			if replace then
+				chosen = candidate
+			end
+		end
+	else
+		for _, candidate in valid do
+			local replace = chosen == nil
+			if chosen ~= nil then
+				replace = candidate.minClearance > chosen.minClearance + 1e-9
+					or (
+						math.abs(candidate.minClearance - chosen.minClearance) <= 1e-9
+						and candidate.index < chosen.index
+					)
+			end
+			if replace then
+				chosen = candidate
+			end
+		end
+	end
+
+	if chosen == nil then
+		return nil
+	end
+	return chosen.placement
+end
+
+function BossGymComedyRules.sampleTreadmillLaunch(state: TreadmillState): TreadmillFlightSample
+	if type(state) ~= "table" then
+		return { x = 0, y = 0, z = 0, progress = 0, inFlight = false }
+	end
+	if state.subPhase == "LaunchingBackward" then
+		local duration = math.max(0.1, finiteOr(state.launchDurationSec, DEFAULT_CONFIG.g06LaunchDurationSec))
+		local t = math.clamp(finiteOr(state.subPhaseElapsed, 0) / duration, 0, 1)
+		local startX = finiteOr(state.launchStartX, state.bossDeckX)
+		local startZ = finiteOr(state.launchStartZ, state.bossDeckZ)
+		local impactX = finiteOr(state.wallImpactX, startX)
+		local impactZ = finiteOr(state.wallImpactZ, startZ)
+		local reboundX = finiteOr(state.reboundX, impactX)
+		local reboundZ = finiteOr(state.reboundZ, impactZ)
+		local x: number
+		local z: number
+		if t <= TREADMILL_LAUNCH_WALL_SPLIT then
+			local u = t / TREADMILL_LAUNCH_WALL_SPLIT
+			x = startX + (impactX - startX) * u
+			z = startZ + (impactZ - startZ) * u
+		else
+			local u = (t - TREADMILL_LAUNCH_WALL_SPLIT) / (1 - TREADMILL_LAUNCH_WALL_SPLIT)
+			x = impactX + (reboundX - impactX) * u
+			z = impactZ + (reboundZ - impactZ) * u
+		end
+		local beltTopY = finiteOr(state.beltTopY, 0)
+		local apex = finiteOr(state.launchApexHeight, DEFAULT_CONFIG.g06LaunchApexHeight)
+		local y = beltTopY * (1 - t) + apex * 4 * t * (1 - t)
+		return { x = x, y = y, z = z, progress = t, inFlight = true }
+	end
+	if state.subPhase == "WallCrashFall" or state.subPhase == "Resolved_WallCrashed" then
+		return {
+			x = finiteOr(state.reboundX, 0),
+			y = 0,
+			z = finiteOr(state.reboundZ, 0),
+			progress = 1,
+			inFlight = false,
+		}
+	end
+	return {
+		x = finiteOr(state.bossDeckX, 0),
+		y = finiteOr(state.beltTopY, 0),
+		z = finiteOr(state.bossDeckZ, 0),
+		progress = 0,
+		inFlight = false,
+	}
+end
+
+function BossGymComedyRules.createTreadmillState(
+	instanceId: number,
+	placement: TreadmillPlacement,
+	monsterId: number,
+	startedAt: number,
+	config: ComedyConfig?
+): TreadmillState
+	local active = resolveActiveConfig(config)
+	local faceX, faceZ = normalize2(finiteOr(placement.faceX, 0), finiteOr(placement.faceZ, -1), 0, -1)
+	local rearX, rearZ =
+		normalize2(finiteOr(placement.rearX, -faceX), finiteOr(placement.rearZ, -faceZ), -faceX, -faceZ)
+	local reboundFaceX, reboundFaceZ =
+		normalize2(finiteOr(placement.reboundFaceX, faceX), finiteOr(placement.reboundFaceZ, faceZ), faceX, faceZ)
+	local bossDeckX = finiteOr(placement.bossDeckX, 0)
+	local bossDeckZ = finiteOr(placement.bossDeckZ, 0)
+	return {
+		patternId = "G06",
+		instanceId = if isFinite(instanceId) then instanceId else 0,
+		subPhase = "TreadmillDrop",
+		startedAt = finiteOr(startedAt, 0),
+		subPhaseElapsed = 0,
+		treadmillX = finiteOr(placement.treadmillX, 0),
+		treadmillZ = finiteOr(placement.treadmillZ, 0),
+		treadmillScale = finiteOr(placement.treadmillScale, 2),
+		beltTopY = finiteOr(placement.beltTopY, BossGymComedyRules.computeTreadmillBeltTopY(2)),
+		bossDeckX = bossDeckX,
+		bossDeckZ = bossDeckZ,
+		consoleX = finiteOr(placement.consoleX, 0),
+		consoleZ = finiteOr(placement.consoleZ, 0),
+		faceX = faceX,
+		faceZ = faceZ,
+		rearX = rearX,
+		rearZ = rearZ,
+		wallImpactX = finiteOr(placement.wallImpactX, 0),
+		wallImpactZ = finiteOr(placement.wallImpactZ, 0),
+		reboundX = finiteOr(placement.reboundX, 0),
+		reboundZ = finiteOr(placement.reboundZ, 0),
+		reboundFaceX = reboundFaceX,
+		reboundFaceZ = reboundFaceZ,
+		reboundYawOffsetDeg = finiteOr(placement.reboundYawOffsetDeg, 0),
+		monsterId = if isFinite(monsterId) then monsterId else 0,
+		speedTier = 1,
+		speedValue = BossGymComedyRules.TREADMILL_SPEED_VALUES[1],
+		buttonHitCount = 0,
+		buttonCooldownRemaining = 0,
+		launchStartX = bossDeckX,
+		launchStartZ = bossDeckZ,
+		launchDurationSec = active.g06LaunchDurationSec,
+		launchApexHeight = active.g06LaunchApexHeight,
+		despawnTreadmillOnLaunch = true,
+		resolved = false,
+		grantWallCrashDownReward = false,
+		downDurationSec = 0,
+	}
+end
+
+function BossGymComedyRules.stepTreadmill(
+	state: TreadmillState,
+	dt: number,
+	bossX: number,
+	bossZ: number,
+	config: ComedyConfig?
+): (TreadmillState, { G06StepEvent })
+	local nextState = copyTreadmill(state)
+	local events: { G06StepEvent } = {}
+	if nextState.resolved or BossGymComedyRules.isTerminal(nextState) then
+		return nextState, events
+	end
+	if not isFinite(dt) or dt <= 0 then
+		return nextState, events
+	end
+
+	local active = resolveActiveConfig(config)
+	nextState.buttonCooldownRemaining = math.max(0, finiteOr(nextState.buttonCooldownRemaining, 0) - dt)
+	local remaining = dt
+	local safeBossX = finiteOr(bossX, nextState.bossDeckX)
+	local safeBossZ = finiteOr(bossZ, nextState.bossDeckZ)
+
+	local guard = 0
+	while guard < 64 do
+		guard += 1
+		if nextState.resolved then
+			break
+		end
+
+		if nextState.subPhase == "TreadmillDrop" then
+			local need = active.g06DropSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "RunningToTreadmill"
+				nextState.subPhaseElapsed = 0
+				table.insert(events, "TreadmillRunStarted")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "RunningToTreadmill" then
+			local arrived = dist(safeBossX, safeBossZ, nextState.bossDeckX, nextState.bossDeckZ)
+				<= BossGymComedyRules.TREADMILL_ARRIVAL_TOLERANCE_STUDS
+			if arrived then
+				enterRunningOnBelt(nextState, events)
+			else
+				local need = active.g06RunTimeoutSec - nextState.subPhaseElapsed
+				if remaining + BEAT_EPS >= need then
+					remaining = math.max(0, remaining - math.max(0, need))
+					enterRunningOnBelt(nextState, events)
+				else
+					nextState.subPhaseElapsed += remaining
+					remaining = 0
+					break
+				end
+			end
+		elseif nextState.subPhase == "RunningOnBelt" then
+			local need = active.g06RunDurationSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "Resolved_Finished"
+				nextState.subPhaseElapsed = active.g06RunDurationSec
+				nextState.resolved = true
+				nextState.grantWallCrashDownReward = false
+				nextState.downDurationSec = 0
+				table.insert(events, "TreadmillFinished")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "OverdriveSpin" then
+			local need = active.g06OverdriveWindupSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "LaunchingBackward"
+				nextState.subPhaseElapsed = 0
+				nextState.launchStartX = nextState.bossDeckX
+				nextState.launchStartZ = nextState.bossDeckZ
+				table.insert(events, "TreadmillLaunched")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "LaunchingBackward" then
+			local need = nextState.launchDurationSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "WallCrashFall"
+				nextState.subPhaseElapsed = 0
+				table.insert(events, "TreadmillWallImpact")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "WallCrashFall" then
+			local need = active.g06WallCrashFallSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "Resolved_WallCrashed"
+				nextState.subPhaseElapsed = active.g06WallCrashFallSec
+				nextState.resolved = true
+				nextState.grantWallCrashDownReward = true
+				nextState.downDurationSec = active.g06WallCrashDownSec
+				table.insert(events, "TreadmillCrashKnockdown")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		else
+			break
+		end
+
+		if remaining <= BEAT_EPS then
+			break
+		end
+	end
+
+	return nextState, events
+end
+
+function BossGymComedyRules.hitTreadmillSpeedButton(
+	state: TreadmillState,
+	config: ComedyConfig?
+): (TreadmillState, boolean, boolean)
+	local nextState = copyTreadmill(state)
+	if nextState.resolved or nextState.subPhase ~= "RunningOnBelt" then
+		return nextState, false, false
+	end
+	if nextState.speedTier >= 5 or finiteOr(nextState.buttonCooldownRemaining, 0) > 0 then
+		return nextState, false, false
+	end
+	local active = resolveActiveConfig(config)
+	nextState.speedTier += 1
+	nextState.buttonHitCount += 1
+	local tierInfo = BossGymComedyRules.getTreadmillSpeedTierInfo(nextState.speedTier)
+	nextState.speedValue = tierInfo.speedLabel
+	nextState.buttonCooldownRemaining = active.g06ButtonCooldownSec
+	if nextState.speedTier >= 5 then
+		nextState.subPhase = "OverdriveSpin"
+		nextState.subPhaseElapsed = 0
+		return nextState, true, true
+	end
+	return nextState, true, false
+end
+
+function BossGymComedyRules.onTreadmillBossTailBroken(state: TreadmillState): (TreadmillState, boolean)
+	local nextState = copyTreadmill(state)
+	if nextState.resolved then
+		return nextState, false
+	end
+	nextState.subPhase = "Cancelled_TailBroken"
+	nextState.resolved = true
+	nextState.grantWallCrashDownReward = false
+	nextState.downDurationSec = 0
+	return nextState, true
+end
+
+function BossGymComedyRules.cancelTreadmill(state: TreadmillState): TreadmillState
+	local nextState = copyTreadmill(state)
+	if nextState.resolved then
+		return nextState
+	end
+	nextState.subPhase = "Cancelled_Aborted"
+	nextState.resolved = true
+	nextState.grantWallCrashDownReward = false
 	nextState.downDurationSec = 0
 	return nextState
 end

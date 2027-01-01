@@ -7,9 +7,9 @@ local NAN = 0 / 0
 return function(t: any)
 	local assert = t.assert
 
-	t.test("catalog lists the seven cheats with unique ids and fresh tables", function()
+	t.test("catalog lists the eight cheats with unique ids and fresh tables", function()
 		local first = CheatRules.catalog()
-		assert.equal(#first, 7)
+		assert.equal(#first, 8)
 		assert.equal(first[1].id, "ResetAccountData")
 		assert.equal(first[2].id, "ZeroDamage")
 		assert.equal(first[3].id, "SetGold")
@@ -17,12 +17,19 @@ return function(t: any)
 		assert.equal(first[5].id, "SetHunterLevel")
 		assert.equal(first[6].id, "DamageMult")
 		assert.equal(first[7].id, "BossDebugTelegraph")
+		assert.equal(first[8].id, "TriggerGymComedy")
 		assert.equal(first[7].param1Default, "1")
 		assert.equal(first[7].param2Default, "1")
 		assert.equal(first[7].nameKey, "Cheat.DebugTelegraph.Name")
 		assert.equal(first[7].descKey, "Cheat.DebugTelegraph.Desc")
 		assert.equal(first[7].param1LabelKey, "Cheat.DebugTelegraph.P1")
 		assert.equal(first[7].param2LabelKey, "Cheat.DebugTelegraph.P2")
+		assert.equal(first[8].param1Default, "G06")
+		assert.equal(first[8].param2Default, "")
+		assert.equal(first[8].nameKey, "Cheat.TriggerGymComedy.Name")
+		assert.equal(first[8].descKey, "Cheat.TriggerGymComedy.Desc")
+		assert.equal(first[8].param1LabelKey, "Cheat.TriggerGymComedy.P1")
+		assert.equal(first[8].param2LabelKey, "Cheat.TriggerGymComedy.P2")
 		first[1].id = "ZeroDamage" :: any
 		local second = CheatRules.catalog()
 		assert.equal(second[1].id, "ResetAccountData")
@@ -32,6 +39,7 @@ return function(t: any)
 		assert.truthy(CheatRules.find("SetHunterLevel") ~= nil)
 		assert.truthy(CheatRules.find("DamageMult") ~= nil)
 		assert.truthy(CheatRules.find("BossDebugTelegraph") ~= nil)
+		assert.truthy(CheatRules.find("TriggerGymComedy") ~= nil)
 		assert.falsy(CheatRules.find("Nope"))
 		assert.falsy(CheatRules.find(12))
 	end)
@@ -295,5 +303,47 @@ return function(t: any)
 		assert.falsy((CheatRules.parseBossDebugTelegraph("1", {})))
 		assert.falsy((CheatRules.parseBossDebugTelegraph(string.rep("1", 40), "1")))
 		assert.falsy((CheatRules.parseBossDebugTelegraph("1", string.rep("0", 40))))
+	end)
+
+	t.test("trigger gym comedy parses pattern ids, aliases, and rejects invalid inputs", function()
+		local cases = {
+			{ "G02", "G02" },
+			{ "g02", "G02" },
+			{ "  2  ", "G02" },
+			{ "mirror", "G02" },
+			{ "G03", "G03" },
+			{ "3", "G03" },
+			{ "SQUAT", "G03" },
+			{ "G01", "G01" },
+			{ "1", "G01" },
+			{ "protein", "G01" },
+			{ "G04", "G04" },
+			{ "4", "G04" },
+			{ "kettlebell", "G04" },
+			{ "KB", "G04" },
+			{ "G06", "G06" },
+			{ "6", "G06" },
+			{ "treadmill", "G06" },
+			{ "TM", "G06" },
+			{ 2, "G02" },
+			{ 6, "G06" },
+		}
+		for _, case in cases do
+			local ok, reason, spec = CheatRules.parseTriggerGymComedy(case[1], "ignored")
+			assert.truthy(ok, tostring(case[1]))
+			assert.equal(reason, nil)
+			assert.equal((spec :: any).patternId, case[2])
+		end
+
+		assert.falsy((CheatRules.parseTriggerGymComedy("", "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy(nil, "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy("G05", "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy("5", "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy("bench", "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy(NAN, "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy(math.huge, "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy(true, "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy({}, "")))
+		assert.falsy((CheatRules.parseTriggerGymComedy(string.rep("g", 40), "")))
 	end)
 end

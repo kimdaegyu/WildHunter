@@ -99,9 +99,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("pilot candidate pool is G02 then G03 then G01 then G04 for B13/B15 only", function()
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(113), { "G02", "G03", "G01", "G04" })
-		assert.deepEqual(BossGymComedyRules.getCandidatePool(115), { "G02", "G03", "G01", "G04" })
+	t.test("pilot candidate pool is G02 then G03 then G01 then G04 then G06 for B13/B15 only", function()
+		assert.deepEqual(BossGymComedyRules.getCandidatePool(113), { "G02", "G03", "G01", "G04", "G06" })
+		assert.deepEqual(BossGymComedyRules.getCandidatePool(115), { "G02", "G03", "G01", "G04", "G06" })
 		assert.deepEqual(BossGymComedyRules.getCandidatePool(112), {})
 		assert.deepEqual(BossGymComedyRules.getCandidatePool(100), {})
 		assert.deepEqual(BossGymComedyRules.getCandidatePool(0 / 0), {})
@@ -131,7 +131,7 @@ return function(t: any)
 		assert.falsy(BossGymComedyRules.canSelectComedy(capped, idleCtx()))
 	end)
 
-	t.test("single-use G02/G03/G01/G04, non-Idle zero queueing, and non-pilot bosses never select", function()
+	t.test("single-use G02/G03/G01/G04/G06, non-Idle zero queueing, and non-pilot bosses never select", function()
 		local scheduler = BossGymComedyRules.createSchedulerState(113)
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx()), "G02")
 		assert.equal(scheduler.usedCount, 0)
@@ -423,6 +423,15 @@ return function(t: any)
 		assert.equal((comedy :: any).g04DropSec, 0.80)
 		assert.equal((comedy :: any).g04SlipRecoilSec, 0.70)
 		assert.equal((comedy :: any).g04ToppleFallSec, 1.15)
+		assert.equal((comedy :: any).g06RunDurationSec, 10)
+		assert.equal((comedy :: any).g06ButtonCooldownSec, 0.45)
+		assert.equal((comedy :: any).g06OverdriveWindupSec, 0.45)
+		assert.equal((comedy :: any).g06LaunchDurationSec, 0.7)
+		assert.equal((comedy :: any).g06WallCrashFallSec, 1.15)
+		assert.equal((comedy :: any).g06WallCrashDownSec, 5)
+		assert.equal((comedy :: any).g06LaunchApexHeight, 10)
+		assert.equal((comedy :: any).g06DropSec, 0.80)
+		assert.equal((comedy :: any).g06RunTimeoutSec, 3.0)
 
 		local tables = loadTables()
 		tables.consts = {}
@@ -439,6 +448,11 @@ return function(t: any)
 		assert.equal((fallback :: any).g04FlightSpeed, 92)
 		assert.equal((fallback :: any).g04OffBalanceSec, 3.8)
 		assert.equal((fallback :: any).g04ToppleDownSec, 5)
+		assert.equal((fallback :: any).g06RunDurationSec, 10)
+		assert.equal((fallback :: any).g06ButtonCooldownSec, 0.45)
+		assert.equal((fallback :: any).g06LaunchDurationSec, 0.7)
+		assert.equal((fallback :: any).g06WallCrashDownSec, 5)
+		assert.equal((fallback :: any).g06LaunchApexHeight, 10)
 	end)
 
 	local function barbellCtx(overrides: { [string]: any }?): BossGymComedyRules.BarbellPlacementContext
@@ -490,22 +504,43 @@ return function(t: any)
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 / 0 })), "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = math.huge })), "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.24 })), "G02")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.25 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.49 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.50 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.74 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.75 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.19 })), "G02")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.20 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.39 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.40 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.59 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.60 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.79 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.80 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 1 })), "G06")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = -0.2 })), "G02")
 
 		scheduler = BossGymComedyRules.markComedyStarted(scheduler, "G02")
 		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.33 })), "G03")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.34 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.66 })), "G01")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.67 })), "G04")
-		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.99 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.24 })), "G03")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.25 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.49 })), "G01")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.50 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.74 })), "G04")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.75 })), "G06")
+		assert.equal(BossGymComedyRules.trySelectComedy(scheduler, idleCtx({ candidateRoll = 0.99 })), "G06")
+
+		local afterThree = BossGymComedyRules.createSchedulerState(113)
+		afterThree = BossGymComedyRules.markComedyStarted(afterThree, "G02")
+		afterThree = BossGymComedyRules.markComedyEnded(afterThree, 20)
+		afterThree = BossGymComedyRules.markComedyStarted(afterThree, "G03")
+		afterThree = BossGymComedyRules.markComedyEnded(afterThree, 70)
+		afterThree = BossGymComedyRules.markComedyStarted(afterThree, "G01")
+		afterThree = BossGymComedyRules.markComedyEnded(afterThree, 120)
+		assert.equal(afterThree.usedCount, 3)
+		assert.equal(BossGymComedyRules.trySelectComedy(afterThree, idleCtx({ now = 170, elapsedSec = 170 })), nil)
+		assert.equal(
+			BossGymComedyRules.trySelectComedy(
+				afterThree,
+				idleCtx({ now = 170, elapsedSec = 170, candidateRoll = 0.99 })
+			),
+			nil
+		)
 	end)
 
 	t.test("barbell scale, rest Y, and tangential placement honor TASK-280 constants", function()
@@ -1540,6 +1575,368 @@ return function(t: any)
 		assert.equal(BossGymComedyRules.KETTLEBELL_SWING_CLIP_NAME, "Boss_Gym_Exercise_KettlebellSwing")
 		assert.equal(BossGymComedyRules.KETTLEBELL_STUMBLE_ENTRY_CLIP_NAME, "Boss_Common_Brake")
 		assert.equal(BossGymComedyRules.KETTLEBELL_STUMBLE_LOOP_CLIP_NAME, "Boss_Common_Stun_Loop")
+	end)
+
+	local function treadmillCtx(overrides: { [string]: any }?): BossGymComedyRules.TreadmillPlacementContext
+		local ctx: any = {
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			bossScale = 1.30,
+			monsterId = 113,
+			doorways = {
+				{ x = 0, z = 75, widthStuds = 16 },
+				{ x = -75, z = 0, widthStuds = 16 },
+				{ x = 75, z = 0, widthStuds = 16 },
+			},
+			forbiddenCircles = {},
+			baseAngleRad = 0,
+		}
+		if overrides ~= nil then
+			for key, value in overrides do
+				ctx[key] = value
+			end
+		end
+		return ctx
+	end
+
+	local function mustTreadmill(
+		ctx: BossGymComedyRules.TreadmillPlacementContext
+	): BossGymComedyRules.TreadmillPlacement
+		local placement = BossGymComedyRules.resolveTreadmillPlacement(ctx)
+		if placement == nil then
+			error("expected treadmill placement", 2)
+		end
+		return placement
+	end
+
+	local function startTreadmill(monsterId: number?, bossScale: number?): BossGymComedyRules.TreadmillState
+		local id = monsterId or 113
+		local scale = bossScale or if id == 115 then 0.85 else 1.30
+		local placement = mustTreadmill(treadmillCtx({ monsterId = id, bossScale = scale }))
+		return BossGymComedyRules.createTreadmillState(11, placement, id, 12, nil)
+	end
+
+	local function enterBelt(state: BossGymComedyRules.TreadmillState): BossGymComedyRules.TreadmillState
+		state = select(1, BossGymComedyRules.stepTreadmill(state, 0.80, 0, 0))
+		return select(1, BossGymComedyRules.stepTreadmill(state, 0.05, state.bossDeckX, state.bossDeckZ))
+	end
+
+	local function mashToOverdrive(state: BossGymComedyRules.TreadmillState): BossGymComedyRules.TreadmillState
+		for _ = 1, 4 do
+			local increased: boolean
+			state, increased = BossGymComedyRules.hitTreadmillSpeedButton(state)
+			assert.truthy(increased)
+			if state.subPhase == "RunningOnBelt" then
+				state = select(1, BossGymComedyRules.stepTreadmill(state, 0.45, state.bossDeckX, state.bossDeckZ))
+			end
+		end
+		return state
+	end
+
+	t.test("treadmill scale, belt Y, contact trims, rebound profiles, and speed tiers honor TASK-292", function()
+		assert.equal(BossGymComedyRules.computeTreadmillScale(1.30, 113), 2.60)
+		assert.equal(BossGymComedyRules.computeTreadmillScale(0.85, 115), 1.70)
+		assert.equal(BossGymComedyRules.computeTreadmillScale(0 / 0, 113), 2.60)
+		assert.equal(BossGymComedyRules.computeTreadmillScale(0 / 0, 115), 1.70)
+		assert.equal(BossGymComedyRules.computeTreadmillScale(0 / 0, nil), 2.00)
+		assert.equal(BossGymComedyRules.computeTreadmillScale(3.0, nil), 4.00)
+		assert.near(BossGymComedyRules.computeTreadmillBeltTopY(2.60), 3.328)
+		assert.near(BossGymComedyRules.computeTreadmillBeltTopY(1.70), 2.176)
+		assert.near(BossGymComedyRules.computeTreadmillBeltTopY(0 / 0), 2.56)
+
+		local b13Trims = BossGymComedyRules.getTreadmillContactTrims(113)
+		assert.equal(b13Trims.walk, 0.45)
+		assert.equal(b13Trims.chase, 0.11)
+		assert.equal(b13Trims.sprint, 0.46)
+		local b15Trims = BossGymComedyRules.getTreadmillContactTrims(115)
+		assert.equal(b15Trims.walk, 0.26)
+		assert.equal(b15Trims.chase, 0.10)
+		assert.equal(b15Trims.sprint, 0.25)
+		local fallbackTrims = BossGymComedyRules.getTreadmillContactTrims(nil)
+		assert.equal(fallbackTrims.walk, 0.35)
+		assert.equal(fallbackTrims.chase, 0.10)
+		assert.equal(fallbackTrims.sprint, 0.35)
+
+		local b13Rebound = BossGymComedyRules.getTreadmillReboundProfile(113)
+		assert.equal(b13Rebound.wallInsetStuds, 14.0)
+		assert.equal(b13Rebound.lateralOffsetStuds, -3.0)
+		assert.equal(b13Rebound.yawOffsetDeg, 101.0)
+		local b15Rebound = BossGymComedyRules.getTreadmillReboundProfile(115)
+		assert.equal(b15Rebound.wallInsetStuds, 12.0)
+		assert.equal(b15Rebound.lateralOffsetStuds, 0.0)
+		assert.equal(b15Rebound.yawOffsetDeg, 90.0)
+		local fallbackRebound = BossGymComedyRules.getTreadmillReboundProfile(nil)
+		assert.equal(fallbackRebound.wallInsetStuds, 13.0)
+		assert.equal(fallbackRebound.lateralOffsetStuds, 0.0)
+		assert.equal(fallbackRebound.yawOffsetDeg, 95.0)
+
+		local expected = {
+			{ 1, 10, "Boss_Common_Walk_Loop", 1.05, "walk" },
+			{ 2, 20, "Boss_Common_Chase_Loop", 1.15, "chase" },
+			{ 3, 40, "Boss_Common_Charge_Sprint_Loop", 1.35, "sprint" },
+			{ 4, 80, "Boss_Common_Charge_Sprint_Loop", 1.80, "sprint" },
+			{ 5, 999, "Boss_Common_Charge_Sprint_Loop", 2.20, "sprint" },
+		}
+		for _, row in expected do
+			local info = BossGymComedyRules.getTreadmillSpeedTierInfo(row[1] :: number)
+			assert.equal(info.tier, row[1])
+			assert.equal(info.speedLabel, row[2])
+			assert.equal(info.clipName, row[3])
+			assert.near(info.animSpeed, row[4] :: number)
+			assert.equal(info.trimKind, row[5])
+		end
+		assert.equal(BossGymComedyRules.getTreadmillSpeedTierInfo(0 / 0).tier, 1)
+		assert.equal(BossGymComedyRules.getTreadmillSpeedTierInfo(99).speedLabel, 999)
+		assert.deepEqual(BossGymComedyRules.TREADMILL_SPEED_VALUES, { 10, 20, 40, 80, 999 })
+		assert.equal(BossGymComedyRules.TREADMILL_DIST_RATIO, 28 / 75)
+	end)
+
+	t.test(
+		"treadmill placement solver honors rear flight clearance, doorways, braziers, and all-blocked nil",
+		function()
+			local b13 = mustTreadmill(treadmillCtx({ monsterId = 113, bossScale = 1.30 }))
+			assert.equal(b13.treadmillScale, 2.60)
+			assert.near(b13.beltTopY, 3.328)
+			assert.near(dist(b13.treadmillX, b13.treadmillZ, 0, 0), 28, 1e-6)
+			assert.near(b13.faceX, -b13.rearX, 1e-6)
+			assert.near(b13.faceZ, -b13.rearZ, 1e-6)
+			assert.near(dist(b13.bossDeckX, b13.bossDeckZ, 0, 0), 28 + 1.55 * 2.60, 1e-6)
+			assert.truthy((28 + 7.67 * 2.60) < 75 - 18)
+			assert.near(b13.reboundYawOffsetDeg, 101)
+			local b13RightX = -b13.faceZ
+			local b13RightZ = b13.faceX
+			assert.near(b13.reboundX, b13.rearX * 61 + b13RightX * -3, 1e-5)
+			assert.near(b13.reboundZ, b13.rearZ * 61 + b13RightZ * -3, 1e-5)
+			local yaw = math.rad(101)
+			local expectFaceX = b13.faceX * math.cos(yaw) + b13.faceZ * math.sin(yaw)
+			local expectFaceZ = -b13.faceX * math.sin(yaw) + b13.faceZ * math.cos(yaw)
+			assert.near(b13.reboundFaceX, expectFaceX, 1e-5)
+			assert.near(b13.reboundFaceZ, expectFaceZ, 1e-5)
+
+			local b15 = mustTreadmill(treadmillCtx({ monsterId = 115, bossScale = 0.85 }))
+			assert.equal(b15.treadmillScale, 1.70)
+			assert.near(b15.beltTopY, 2.176)
+			assert.near(b15.reboundYawOffsetDeg, 90)
+			assert.near(dist(b15.reboundX, b15.reboundZ, 0, 0), 63, 1e-5)
+			assert.truthy((28 + 7.67 * 1.70) < 75 - 18)
+
+			assert.equal(BossGymComedyRules.resolveTreadmillPlacement(treadmillCtx({ arenaRadius = 20 })), nil)
+			assert.equal(BossGymComedyRules.resolveTreadmillPlacement(treadmillCtx({ arenaRadius = 0 / 0 })), nil)
+			assert.equal(BossGymComedyRules.resolveTreadmillPlacement(treadmillCtx({ bossX = 0 / 0 })), nil)
+
+			local blockedDoor = BossGymComedyRules.resolveTreadmillPlacement(treadmillCtx({
+				doorways = {
+					{ x = 28, z = 0, widthStuds = 400 },
+				},
+			}))
+			assert.equal(blockedDoor, nil)
+
+			local braziers = {
+				{ x = 37.5, z = 0, radius = 12 },
+				{ x = -18.75, z = 32.475, radius = 12 },
+				{ x = -18.75, z = -32.475, radius = 12 },
+			}
+			local aroundBraziers = mustTreadmill(treadmillCtx({ forbiddenCircles = braziers }))
+			for _, brazier in braziers do
+				assert.truthy(dist(aroundBraziers.treadmillX, aroundBraziers.treadmillZ, brazier.x, brazier.z) >= 22)
+				assert.truthy(dist(aroundBraziers.bossDeckX, aroundBraziers.bossDeckZ, brazier.x, brazier.z) >= 22)
+				assert.truthy(dist(aroundBraziers.consoleX, aroundBraziers.consoleZ, brazier.x, brazier.z) >= 22)
+				assert.truthy(dist(aroundBraziers.reboundX, aroundBraziers.reboundZ, brazier.x, brazier.z) >= 22)
+			end
+
+			local coverAll = {}
+			for i = 0, 15 do
+				local angle = i * (math.pi * 2 / 16)
+				table.insert(coverAll, {
+					x = math.cos(angle) * 28,
+					z = math.sin(angle) * 28,
+					radius = 24,
+				})
+			end
+			assert.equal(
+				BossGymComedyRules.resolveTreadmillPlacement(treadmillCtx({ forbiddenCircles = coverAll })),
+				nil
+			)
+		end
+	)
+
+	t.test(
+		"G06 crash path walks Drop -> Run -> Belt 10-20-40-80-999 -> Overdrive -> Launch -> WallCrash -> 5.0s down",
+		function()
+			local state = startTreadmill(113, 1.30)
+			local events: { string }
+			state, events = BossGymComedyRules.stepTreadmill(state, 0.80, 0, 0)
+			assert.equal(state.subPhase, "RunningToTreadmill")
+			assert.equal(countEvents(events, "TreadmillRunStarted"), 1)
+
+			state, events = BossGymComedyRules.stepTreadmill(state, 0.05, state.bossDeckX, state.bossDeckZ)
+			assert.equal(state.subPhase, "RunningOnBelt")
+			assert.equal(state.speedTier, 1)
+			assert.equal(state.speedValue, 10)
+			assert.equal(countEvents(events, "TreadmillMounted"), 1)
+			assert.truthy(state.despawnTreadmillOnLaunch)
+
+			local increased: boolean
+			local overdrive: boolean
+			state, increased, overdrive = BossGymComedyRules.hitTreadmillSpeedButton(state)
+			assert.truthy(increased)
+			assert.falsy(overdrive)
+			assert.equal(state.speedTier, 2)
+			assert.equal(state.speedValue, 20)
+			state, increased, overdrive = BossGymComedyRules.hitTreadmillSpeedButton(state)
+			assert.falsy(increased)
+			assert.equal(state.speedTier, 2)
+
+			state = select(1, BossGymComedyRules.stepTreadmill(state, 0.45, state.bossDeckX, state.bossDeckZ))
+			state, increased, overdrive = BossGymComedyRules.hitTreadmillSpeedButton(state)
+			assert.truthy(increased)
+			assert.equal(state.speedValue, 40)
+			state = select(1, BossGymComedyRules.stepTreadmill(state, 0.45, state.bossDeckX, state.bossDeckZ))
+			state, increased, overdrive = BossGymComedyRules.hitTreadmillSpeedButton(state)
+			assert.equal(state.speedValue, 80)
+			state = select(1, BossGymComedyRules.stepTreadmill(state, 0.45, state.bossDeckX, state.bossDeckZ))
+			state, increased, overdrive = BossGymComedyRules.hitTreadmillSpeedButton(state)
+			assert.truthy(increased)
+			assert.truthy(overdrive)
+			assert.equal(state.speedTier, 5)
+			assert.equal(state.speedValue, 999)
+			assert.equal(state.buttonHitCount, 4)
+			assert.equal(state.subPhase, "OverdriveSpin")
+
+			local dropHit = startTreadmill()
+			dropHit, increased, overdrive = BossGymComedyRules.hitTreadmillSpeedButton(dropHit)
+			assert.falsy(increased)
+
+			state, events = BossGymComedyRules.stepTreadmill(state, 0.45, state.bossDeckX, state.bossDeckZ)
+			assert.equal(state.subPhase, "LaunchingBackward")
+			assert.equal(countEvents(events, "TreadmillLaunched"), 1)
+			local startSample = BossGymComedyRules.sampleTreadmillLaunch(state)
+			assert.truthy(startSample.inFlight)
+			assert.near(startSample.progress, 0)
+			assert.near(startSample.y, state.beltTopY, 1e-6)
+
+			state = select(1, BossGymComedyRules.stepTreadmill(state, 0.35, state.bossDeckX, state.bossDeckZ))
+			local mid = BossGymComedyRules.sampleTreadmillLaunch(state)
+			assert.truthy(mid.inFlight)
+			assert.near(mid.progress, 0.5, 1e-6)
+			assert.truthy(mid.y > 8)
+			assert.truthy(mid.y < state.beltTopY + state.launchApexHeight + 1e-6)
+
+			state, events = BossGymComedyRules.stepTreadmill(state, 0.35, state.bossDeckX, state.bossDeckZ)
+			assert.equal(state.subPhase, "WallCrashFall")
+			assert.equal(countEvents(events, "TreadmillWallImpact"), 1)
+			local landed = BossGymComedyRules.sampleTreadmillLaunch(state)
+			assert.falsy(landed.inFlight)
+			assert.near(landed.x, state.reboundX, 1e-6)
+			assert.near(landed.z, state.reboundZ, 1e-6)
+			assert.equal(landed.y, 0)
+			assert.equal(landed.progress, 1)
+
+			state, events = BossGymComedyRules.stepTreadmill(state, 1.15, state.bossDeckX, state.bossDeckZ)
+			assert.equal(state.subPhase, "Resolved_WallCrashed")
+			assert.truthy(state.resolved)
+			assert.truthy(state.grantWallCrashDownReward)
+			assert.equal(state.downDurationSec, 5.0)
+			assert.equal(countEvents(events, "TreadmillCrashKnockdown"), 1)
+			assert.truthy(BossGymComedyRules.isTerminal(state))
+		end
+	)
+
+	t.test("ignored treadmill finishes cleanly after the 10s cardio window", function()
+		local state = enterBelt(startTreadmill(115, 0.85))
+		assert.equal(state.subPhase, "RunningOnBelt")
+		local events: { string }
+		state, events = BossGymComedyRules.stepTreadmill(state, 10.0, state.bossDeckX, state.bossDeckZ)
+		assert.equal(state.subPhase, "Resolved_Finished")
+		assert.truthy(state.resolved)
+		assert.falsy(state.grantWallCrashDownReward)
+		assert.equal(state.downDurationSec, 0)
+		assert.equal(countEvents(events, "TreadmillFinished"), 1)
+		assert.truthy(BossGymComedyRules.isTerminal(state))
+	end)
+
+	t.test("Tail-break and abort cancel every G06 subPhase and never grant the wall-crash reward", function()
+		local phases: { BossGymComedyRules.TreadmillState } = {}
+		local drop = startTreadmill()
+		table.insert(phases, drop)
+		local running = select(1, BossGymComedyRules.stepTreadmill(drop, 0.80, 0, 0))
+		table.insert(phases, running)
+		local belt = enterBelt(startTreadmill())
+		table.insert(phases, belt)
+		local overdrive = mashToOverdrive(enterBelt(startTreadmill()))
+		assert.equal(overdrive.subPhase, "OverdriveSpin")
+		table.insert(phases, overdrive)
+		local launching =
+			select(1, BossGymComedyRules.stepTreadmill(overdrive, 0.45, overdrive.bossDeckX, overdrive.bossDeckZ))
+		assert.equal(launching.subPhase, "LaunchingBackward")
+		table.insert(phases, launching)
+		local wallFall =
+			select(1, BossGymComedyRules.stepTreadmill(launching, 0.70, launching.bossDeckX, launching.bossDeckZ))
+		assert.equal(wallFall.subPhase, "WallCrashFall")
+		table.insert(phases, wallFall)
+
+		for _, phaseState in phases do
+			local cancelled: boolean
+			local nextState: BossGymComedyRules.TreadmillState
+			nextState, cancelled = BossGymComedyRules.onTreadmillBossTailBroken(phaseState)
+			assert.truthy(cancelled)
+			assert.equal(nextState.subPhase, "Cancelled_TailBroken")
+			assert.falsy(nextState.grantWallCrashDownReward)
+			assert.equal(nextState.downDurationSec, 0)
+			assert.truthy(BossGymComedyRules.isTerminal(nextState))
+		end
+
+		local aborted = BossGymComedyRules.cancelTreadmill(enterBelt(startTreadmill()))
+		assert.equal(aborted.subPhase, "Cancelled_Aborted")
+		assert.falsy(aborted.grantWallCrashDownReward)
+		assert.truthy(BossGymComedyRules.isTerminal(aborted))
+	end)
+
+	t.test("G06 sanitizes NaN/Inf/negative dt and ignores speed hits outside RunningOnBelt", function()
+		local state = startTreadmill()
+		local events: { string }
+		state, events = BossGymComedyRules.stepTreadmill(state, 0 / 0, 0, 0)
+		assert.equal(state.subPhase, "TreadmillDrop")
+		assert.equal(#events, 0)
+		state, events = BossGymComedyRules.stepTreadmill(state, -1, 0, 0)
+		assert.equal(state.subPhaseElapsed, 0)
+		state, events = BossGymComedyRules.stepTreadmill(state, math.huge, 0, 0)
+		assert.equal(state.subPhase, "TreadmillDrop")
+
+		state = enterBelt(state)
+		local increased: boolean
+		state, increased = BossGymComedyRules.hitTreadmillSpeedButton(state)
+		assert.truthy(increased)
+		state = select(1, BossGymComedyRules.stepTreadmill(state, 0 / 0, state.bossDeckX, state.bossDeckZ))
+		assert.equal(state.speedTier, 2)
+
+		local defaults = BossGymComedyRules.resolveConfig({ g06LaunchDurationSec = 0 / 0, g06WallCrashDownSec = 4.5 })
+		assert.equal(defaults.g06LaunchDurationSec, 0.70)
+		assert.equal(defaults.g06WallCrashDownSec, 4.5)
+		assert.equal(BossGymComedyRules.resolveConfig({ g06ButtonCooldownSec = math.huge }).g06ButtonCooldownSec, 0.45)
+	end)
+
+	t.test("BossClipTimingConfig exposes measured Boss_Common_Chase_Loop", function()
+		local chase = BossClipTimingConfig.get("Boss_Common_Chase_Loop")
+		assert.truthy(chase ~= nil)
+		assert.near((chase :: any).lengthSec, 0.880)
+		assert.truthy((chase :: any).looped)
+		assert.equal((chase :: any).hitStartSec, nil)
+		local walk = BossClipTimingConfig.get("Boss_Common_Walk_Loop")
+		assert.truthy(walk ~= nil)
+		assert.near((walk :: any).lengthSec, 0.867)
+		local sprint = BossClipTimingConfig.get("Boss_Common_Charge_Sprint_Loop")
+		assert.truthy(sprint ~= nil)
+		assert.near((sprint :: any).lengthSec, 1.067)
+		local flail = BossClipTimingConfig.get("Boss_Common_Knockdown_Flail_Loop")
+		assert.truthy(flail ~= nil)
+		assert.near((flail :: any).lengthSec, 0.800)
+		assert.equal(BossGymComedyRules.TREADMILL_CHASE_CLIP_NAME, "Boss_Common_Chase_Loop")
+		assert.equal(BossGymComedyRules.TREADMILL_FLAIL_CLIP_NAME, "Boss_Common_Knockdown_Flail_Loop")
+		assert.near(BossGymComedyRules.TREADMILL_FLAIL_ANIM_SPEED, 1.30)
 	end)
 
 	t.test("rules module stays pure Luau with strict mode and zero engine globals", function()

@@ -60,6 +60,7 @@ local CLIPS: { [string]: ClipTimingEntry } = {
 	Boss_Common_Charge_Windup_Loop = entry(2.500, true, nil, nil),
 	Boss_Common_Charge_Sprint_Loop = entry(1.067, true, nil, nil),
 	Boss_Common_Charge_Tackle = entry(1.767, false, 0.333, 0.700),
+	Boss_Common_Chase_Loop = entry(0.880, true, nil, nil),
 	Boss_Common_Walk_Loop = entry(0.867, true, nil, nil),
 	Boss_Common_Knockdown_Flail_Loop = entry(0.800, true, nil, nil),
 	Boss_Common_CrescentKick_L = entry(2.667, false, 1.333, 1.433),

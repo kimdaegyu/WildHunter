@@ -279,6 +279,10 @@ local RESULT_KEYS: { [string]: string } = {
 	UnknownLevel = LocalizationKeys.Cheat_Result_UnknownLevel,
 	DamageMultSet = LocalizationKeys.Cheat_Result_DamageMultSet,
 	DebugTelegraphSet = LocalizationKeys.Cheat_Result_DebugTelegraphSet,
+	GymComedyTriggered = LocalizationKeys.Cheat_Result_GymComedyTriggered,
+	NotInBossFight = LocalizationKeys.Cheat_Result_NotInBossFight,
+	NoPlacement = LocalizationKeys.Cheat_Result_NoPlacement,
+	BossDead = LocalizationKeys.Cheat_Result_BossDead,
 	InvalidParam = LocalizationKeys.Cheat_Result_InvalidParam,
 	NotAllowed = LocalizationKeys.Cheat_Result_NotAllowed,
 	Failed = LocalizationKeys.Cheat_Result_Failed,
@@ -354,6 +358,10 @@ table.insert(
 			args = {
 				enabled = if type(data.enabled) == "number" then data.enabled else 0,
 				timing = if type(data.timing) == "number" then data.timing else 0,
+			}
+		elseif code == "GymComedyTriggered" then
+			args = {
+				pattern = if type(data.patternId) == "string" then data.patternId else "",
 			}
 		end
 		statusLabel.TextColor3 = if data.ok == true then emeraldColor else crimsonColor

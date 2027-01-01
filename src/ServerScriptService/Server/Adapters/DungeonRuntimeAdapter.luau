@@ -345,6 +345,11 @@ type FloorVisual = {
 	g04KettlebellPrevZ: number?,
 	g04KettlebellHitUsers: { [number]: boolean }?,
 	g04KettlebellFlightDamage: number?,
+	g06TreadmillModel: Model?,
+	g06TreadmillInstanceId: number?,
+	g06TreadmillScale: number?,
+	g06TreadmillSpeedTier: number?,
+	comedyElevationY: number?,
 	nextFlowerId: number,
 	coverRocks: { any },
 	coverRockModels: { Model },
@@ -2595,6 +2600,11 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		g04KettlebellPrevZ = nil,
 		g04KettlebellHitUsers = nil,
 		g04KettlebellFlightDamage = nil,
+		g06TreadmillModel = nil,
+		g06TreadmillInstanceId = nil,
+		g06TreadmillScale = nil,
+		g06TreadmillSpeedTier = nil,
+		comedyElevationY = 0,
 		nextFlowerId = 0,
 		coverRocks = {},
 		coverRockModels = {},
@@ -2886,7 +2896,7 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 					damageDealt = (runtime.activeComedy :: any).damageDealt,
 					interruptThreshold = (runtime.activeComedy :: any).interruptThreshold,
 				}
-				else {
+				elseif runtime.activeComedy.patternId == "G04" then {
 					patternId = "G04",
 					subPhase = runtime.activeComedy.subPhase,
 					instanceId = runtime.activeComedy.instanceId,
@@ -2895,6 +2905,14 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 					projectilePhase = (runtime.activeComedy :: any).projectilePhase,
 					counterDamageDealt = (runtime.activeComedy :: any).counterDamageDealt,
 					counterThreshold = (runtime.activeComedy :: any).counterThreshold,
+				}
+				else {
+					patternId = "G06",
+					subPhase = runtime.activeComedy.subPhase,
+					instanceId = runtime.activeComedy.instanceId,
+					speedTier = (runtime.activeComedy :: any).speedTier,
+					speedValue = (runtime.activeComedy :: any).speedValue,
+					buttonHitCount = (runtime.activeComedy :: any).buttonHitCount,
 				})
 			else nil,
 		proteinBuff = if runtime.proteinBuff ~= nil
@@ -6731,6 +6749,142 @@ function Present.hitEgoMirror(visual: FloorVisual, player: Player, damage: numbe
 	end
 end
 
+function Present.clearG06Treadmill(visual: FloorVisual)
+	if visual.g06TreadmillModel ~= nil then
+		if visual.g06TreadmillModel.Parent ~= nil then
+			visual.g06TreadmillModel:Destroy()
+		end
+		visual.g06TreadmillModel = nil
+	end
+	visual.g06TreadmillInstanceId = nil
+	visual.g06TreadmillScale = nil
+	visual.g06TreadmillSpeedTier = nil
+	visual.comedyElevationY = 0
+end
+
+function Present.spawnG06Treadmill(visual: FloorVisual, tm: any)
+	Present.clearG06Treadmill(visual)
+	local scale = if type(tm.treadmillScale) == "number" and tm.treadmillScale > 0 then tm.treadmillScale else 2.0
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local template = if gymProps ~= nil then gymProps:FindFirstChild("G06OverdriveTreadmill") else nil
+	local tmModel: Model
+	if template ~= nil and template:IsA("Model") then
+		tmModel = template:Clone()
+		pcall(function()
+			tmModel:ScaleTo(scale)
+		end)
+	else
+		local fallback = Instance.new("Model")
+		fallback.Name = "G06OverdriveTreadmill"
+		local hitbox = makePart(
+			"Hitbox",
+			Vector3.new(12 * scale, 8.2 * scale, 4 * scale),
+			CFrame.new(0, 4.3 * scale, -5.8 * scale),
+			Color3.fromRGB(34, 197, 94),
+			Enum.Material.SmoothPlastic,
+			fallback
+		)
+		hitbox.Transparency = 1
+		hitbox.CanCollide = false
+		hitbox.CanTouch = false
+		hitbox.CanQuery = true
+		hitbox.CastShadow = false
+		hitbox.PivotOffset = CFrame.new(0, -4.3 * scale, 5.8 * scale)
+		local deck = makePart(
+			"Deck",
+			Vector3.new(10 * scale, 1.28 * scale, 14 * scale),
+			CFrame.new(0, 0.64 * scale, 0),
+			Color3.fromRGB(45, 52, 64),
+			Enum.Material.Metal,
+			fallback
+		)
+		deck.CanCollide = false
+		deck.CanTouch = false
+		deck.CanQuery = false
+		deck.CastShadow = false
+		fallback.PrimaryPart = hitbox
+		tmModel = fallback
+	end
+	local primary = tmModel.PrimaryPart or tmModel:FindFirstChild("Hitbox")
+	if primary ~= nil and primary:IsA("BasePart") then
+		tmModel.PrimaryPart = primary
+	end
+	for _, desc in tmModel:GetDescendants() do
+		if desc:IsA("BasePart") then
+			desc.Anchored = true
+			desc.CanCollide = false
+			desc.CanTouch = false
+			desc.CastShadow = false
+			desc.CanQuery = desc == tmModel.PrimaryPart
+		end
+	end
+	tmModel.Name = "G06OverdriveTreadmill"
+	tmModel:SetAttribute("GimmickKind", "TreadmillSpeedButton")
+	tmModel:SetAttribute("ComedyInstanceId", tm.instanceId)
+	tmModel:SetAttribute("TreadmillSpeedTier", tm.speedTier or 1)
+	tmModel:SetAttribute("TreadmillSpeedValue", tm.speedValue or 10)
+	local origin = Vector3.new(tm.treadmillX, floorY, tm.treadmillZ)
+	local lookTarget = Vector3.new(tm.treadmillX + (tm.faceX or 0) * 10, floorY, tm.treadmillZ + (tm.faceZ or -1) * 10)
+	tmModel:PivotTo(CFrame.lookAt(origin, lookTarget))
+	game:GetService("CollectionService"):AddTag(tmModel, "BossGimmickTarget")
+	tmModel.Parent = visual.model
+	visual.g06TreadmillModel = tmModel
+	visual.g06TreadmillInstanceId = tm.instanceId
+	visual.g06TreadmillScale = scale
+	visual.g06TreadmillSpeedTier = tm.speedTier or 1
+end
+
+function Present.hitG06Treadmill(visual: FloorVisual, player: Player, now: number)
+	local current = world
+	local data = dungeonData
+	if current == nil or data == nil then
+		return
+	end
+	local outcome = DungeonRuntimeDomain.applyComedyTreadmillHit(current, data, player.UserId, now)
+	if not outcome.accepted then
+		return
+	end
+	world = outcome.nextWorld
+	local updatedRuntime = world.floors[visual.ownerUserId]
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	visual.g06TreadmillSpeedTier = outcome.speedTier
+	if visual.g06TreadmillModel ~= nil then
+		visual.g06TreadmillModel:SetAttribute("TreadmillSpeedTier", outcome.speedTier)
+		visual.g06TreadmillModel:SetAttribute("TreadmillSpeedValue", outcome.speedValue)
+	end
+	if updatedRuntime ~= nil then
+		Present.sendPacket(visual, {
+			kind = "GimmickHitFx",
+			resetSeq = updatedRuntime.bossResetSeq,
+			castId = updatedRuntime.bossCastSeq,
+			stageId = 0,
+			seq = outcome.instanceId,
+			originX = outcome.consoleX,
+			originZ = outcome.consoleZ,
+			floorY = floorY,
+		}, nil)
+		Present.sendPacket(visual, {
+			kind = "G06TreadmillSpeedUp",
+			resetSeq = updatedRuntime.bossResetSeq,
+			castId = updatedRuntime.bossCastSeq,
+			stageId = 0,
+			seq = outcome.instanceId,
+			originX = outcome.consoleX,
+			originZ = outcome.consoleZ,
+			treadmillX = outcome.treadmillX,
+			treadmillZ = outcome.treadmillZ,
+			floorY = floorY,
+			treadmillScale = outcome.treadmillScale,
+			speedTier = outcome.speedTier,
+			speedValue = outcome.speedValue,
+			reachedOverdrive999 = outcome.reachedOverdrive999,
+		}, nil)
+	end
+	pushFloor(visual.ownerUserId)
+end
+
 function Present.applyMeleeGimmickHits(
 	visual: FloorVisual,
 	runtime: DungeonRuntimeDomain.FloorRuntimeState,
@@ -6864,6 +7018,36 @@ function Present.applyMeleeGimmickHits(
 			Present.hitEgoMirror(visual, player, damage, now)
 		end
 	end
+
+	if
+		visual.g06TreadmillModel ~= nil
+		and visual.g06TreadmillModel.PrimaryPart ~= nil
+		and runtime.activeComedy ~= nil
+		and runtime.activeComedy.patternId == "G06"
+		and runtime.activeComedy.subPhase == "RunningOnBelt"
+	then
+		local hitbox = visual.g06TreadmillModel.PrimaryPart
+		local cp = hitbox.Position
+		local offset = hitbox.CFrame:PointToObjectSpace(Vector3.new(attackerX, cp.Y, attackerZ))
+		local gapX = math.max(math.abs(offset.X) - hitbox.Size.X * 0.5, 0)
+		local gapZ = math.max(math.abs(offset.Z) - hitbox.Size.Z * 0.5, 0)
+		local closeRadius = Present.gimmickRules.MELEE_GIMMICK_CLOSE_RADIUS
+		local consoleReach = math.max(14, range + 5)
+		if
+			gapX * gapX + gapZ * gapZ <= closeRadius * closeRadius
+			or Present.gimmickRules.isTargetInAttackArc(
+				attackerX,
+				attackerZ,
+				lookDirX,
+				lookDirZ,
+				cp.X,
+				cp.Z,
+				consoleReach
+			)
+		then
+			Present.hitG06Treadmill(visual, player, now)
+		end
+	end
 end
 
 -- Interrupts a multi-stage cast. Residual zones (persistOnCancel) stay on the ground.
@@ -6945,6 +7129,7 @@ function Present.resetPhase2(visual: FloorVisual)
 	Present.clearG03Barbell(visual, true)
 	Present.clearG01Shaker(visual)
 	Present.clearG04Kettlebell(visual)
+	Present.clearG06Treadmill(visual)
 	Present.clearCleanseFlowers(visual)
 	Present.clearPhase4BProps(visual)
 	Present.clearStonePrisons(visual)
@@ -9730,6 +9915,114 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 			floorY = readTelegraphSurfaceY(visual.layout.originY),
 			reason = event.comedyReason or "Ended",
 		}, nil)
+	elseif event.kind == "ComedyTreadmillSpawned" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G06" then
+			Present.spawnG06Treadmill(visual, runtime.activeComedy)
+		end
+		Present.sendPacket(visual, {
+			kind = "G06TreadmillSpawn",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.treadmillX or visual.bossX,
+			originZ = event.treadmillZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			treadmillScale = event.treadmillScale or 2.0,
+			speedTier = event.speedTier or 1,
+			speedValue = event.speedValue or 10,
+		}, nil)
+	elseif event.kind == "ComedyTreadmillRunStarted" then
+		Present.sendPacket(visual, {
+			kind = "G06TreadmillRun",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			targetX = event.bossDeckX or visual.bossX,
+			targetZ = event.bossDeckZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+		}, nil)
+	elseif event.kind == "ComedyTreadmillMounted" then
+		Present.sendPacket(visual, {
+			kind = "G06TreadmillMount",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.treadmillX or visual.bossX,
+			originZ = event.treadmillZ or visual.bossZ,
+			consoleX = event.consoleX or visual.bossX,
+			consoleZ = event.consoleZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			treadmillScale = event.treadmillScale or 2.0,
+			speedTier = event.speedTier or 1,
+			speedValue = event.speedValue or 10,
+		}, nil)
+	elseif event.kind == "ComedyTreadmillLaunched" then
+		-- Per TASK-292: clear the treadmill on launch before WallCrashFall/GroggyExpose.
+		Present.clearG06Treadmill(visual)
+		Present.sendPacket(visual, {
+			kind = "G06TreadmillLaunch",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.bossDeckX or visual.bossX,
+			originZ = event.bossDeckZ or visual.bossZ,
+			targetX = event.wallImpactX or visual.bossX,
+			targetZ = event.wallImpactZ or visual.bossZ,
+			reboundX = event.reboundX or visual.bossX,
+			reboundZ = event.reboundZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			treadmillScale = event.treadmillScale or 2.0,
+			launchDurationSec = event.launchDurationSec or 0.70,
+			launchApexHeight = event.launchApexHeight or 10.0,
+		}, nil)
+	elseif event.kind == "ComedyTreadmillWallImpact" then
+		Present.sendPacket(visual, {
+			kind = "G06TreadmillWallCrash",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.wallImpactX or visual.bossX,
+			originZ = event.wallImpactZ or visual.bossZ,
+			reboundX = event.reboundX or visual.bossX,
+			reboundZ = event.reboundZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			treadmillScale = event.treadmillScale or 2.0,
+		}, nil)
+	elseif event.kind == "ComedyTreadmillCrashDown" then
+		Present.clearG06Treadmill(visual)
+		Present.sendPacket(visual, {
+			kind = "G06TreadmillKnockdown",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.reboundX or visual.bossX,
+			originZ = event.reboundZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			downDurationSec = event.downDurationSec or 5.0,
+		}, nil)
+	elseif event.kind == "ComedyTreadmillEnded" then
+		Present.clearG06Treadmill(visual)
+		Present.sendPacket(visual, {
+			kind = "G06TreadmillEnd",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			reason = event.comedyReason or "Ended",
+		}, nil)
 	elseif event.kind == "BossRespawned" or event.kind == "BossReset" then
 		visual.bossX = visual.layout.bossSpawn.x
 		visual.bossZ = visual.layout.bossSpawn.z
@@ -10902,7 +11195,76 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
 			end
 			Present.stepG04KettlebellProjectile(visual, runtime, kb)
+		elseif activeComedy.patternId == "G06" then
+			local tm = activeComedy :: any
+			if tm.subPhase == "TreadmillDrop" then
+				visual.comedyElevationY = 0
+				local dx = tm.treadmillX - visual.bossX
+				local dz = tm.treadmillZ - visual.bossZ
+				if dx * dx + dz * dz > 1e-4 then
+					local desiredYaw = math.atan2(-dx, -dz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.4, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+				end
+			elseif tm.subPhase == "RunningToTreadmill" then
+				visual.comedyElevationY = 0
+				local dx = tm.bossDeckX - visual.bossX
+				local dz = tm.bossDeckZ - visual.bossZ
+				local distToDeck = math.sqrt(dx * dx + dz * dz)
+				if distToDeck > 0.5 then
+					local nx = dx / distToDeck
+					local nz = dz / distToDeck
+					local desiredYaw = math.atan2(-nx, -nz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.6, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+					local approachCfg = Present.habitRules.getApproachConfig(bossMonsterId or 113)
+					local runSpeed = math.max(28, approachCfg.approachSpeed * 1.20)
+					local step = math.min(runSpeed * dt, distToDeck)
+					if step > 1e-4 then
+						local layout = visual.layout
+						visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+							visual.bossX,
+							visual.bossZ,
+							nx,
+							nz,
+							step,
+							layout.bossArenaCenter.x,
+							layout.bossArenaCenter.z,
+							layout.bossArenaRadius
+						)
+						comedyMoved = true
+					end
+				end
+			elseif tm.subPhase == "RunningOnBelt" or tm.subPhase == "OverdriveSpin" then
+				visual.bossX = tm.bossDeckX
+				visual.bossZ = tm.bossDeckZ
+				visual.bossYaw = math.atan2(-tm.faceX, -tm.faceZ)
+				local tierInfo = Present.comedyRules.getTreadmillSpeedTierInfo(tm.speedTier or 1)
+				local trims = Present.comedyRules.getTreadmillContactTrims(bossMonsterId)
+				local trim = if tierInfo.trimKind == "walk"
+					then trims.walk
+					elseif tierInfo.trimKind == "chase" then trims.chase
+					else trims.sprint
+				visual.comedyElevationY = math.max(0, (tm.beltTopY or 0) - trim)
+			elseif tm.subPhase == "LaunchingBackward" then
+				local flightSample = Present.comedyRules.sampleTreadmillLaunch(tm)
+				visual.bossX = flightSample.x
+				visual.bossZ = flightSample.z
+				visual.comedyElevationY = flightSample.y
+				visual.bossYaw = math.atan2(-tm.faceX, -tm.faceZ)
+			elseif tm.subPhase == "WallCrashFall" then
+				visual.bossX = tm.reboundX
+				visual.bossZ = tm.reboundZ
+				visual.comedyElevationY = 0
+				visual.bossYaw = math.atan2(-tm.reboundFaceX, -tm.reboundFaceZ)
+			else
+				visual.comedyElevationY = 0
+			end
+		else
+			visual.comedyElevationY = 0
 		end
+	else
+		visual.comedyElevationY = 0
 	end
 	if
 		activeComedy == nil
@@ -11246,6 +11608,30 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				clipSpeed = 1.0
 				comedyForceLooped = false
 			end
+		elseif activeComedy.patternId == "G06" then
+			local tm = activeComedy :: any
+			if tm.subPhase == "RunningToTreadmill" and comedyMoved then
+				gymClip = "Boss_Common_Chase_Loop"
+				gymFallbacks = { "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+				clipSpeed = BossPoseRules.resolveBossApproachSpeed(bossMonsterId, boss.isEnraged) * 1.20
+				comedyForceLooped = true
+			elseif tm.subPhase == "RunningOnBelt" or tm.subPhase == "OverdriveSpin" then
+				local tierInfo = Present.comedyRules.getTreadmillSpeedTierInfo(tm.speedTier or 1)
+				gymClip = tierInfo.clipName
+				gymFallbacks = { "Boss_Common_Chase_Loop", "Boss_AshWyvern_Walk" }
+				clipSpeed = tierInfo.animSpeed
+				comedyForceLooped = true
+			elseif tm.subPhase == "LaunchingBackward" then
+				gymClip = Present.comedyRules.TREADMILL_FLAIL_CLIP_NAME
+				gymFallbacks = { "Boss_Common_Knockdown_Loop", "Boss_AshWyvern_Knockdown_Loop" }
+				clipSpeed = 1.30
+				comedyForceLooped = true
+			elseif tm.subPhase == "WallCrashFall" then
+				gymClip = Present.comedyRules.FALLBACK_CLIP_NAME
+				gymFallbacks = { "Boss_Common_Knockdown_Enter", "Boss_AshWyvern_Knockdown_Loop" }
+				clipSpeed = 1.0
+				comedyForceLooped = false
+			end
 		end
 	elseif
 		activeComedy == nil
@@ -11532,7 +11918,7 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 	local floorSurfaceY = readTelegraphSurfaceY(visual.layout.originY)
 	local baseBossRootY = floorSurfaceY + 0.02 + visual.bossFootOffset
 	visual.targetX = visual.bossX
-	visual.targetY = baseBossRootY + rootOffsetY
+	visual.targetY = baseBossRootY + rootOffsetY + (visual.comedyElevationY or 0)
 	visual.targetZ = visual.bossZ
 	visual.targetYaw = visual.bossYaw
 	visual.targetPitchDeg = pitchDeg
@@ -13218,6 +13604,19 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 					floorY = readTelegraphSurfaceY(visual.layout.originY),
 					reason = outcome.comedyCancelledReason,
 				}, nil)
+			elseif outcome.comedyCancelledPattern == "G06" then
+				Present.clearG06Treadmill(visual)
+				Present.sendPacket(visual, {
+					kind = "G06TreadmillEnd",
+					resetSeq = clearedFloor.bossResetSeq,
+					castId = clearedFloor.bossCastSeq,
+					stageId = 0,
+					seq = outcome.comedyCancelledInstanceId or 0,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					floorY = readTelegraphSurfaceY(visual.layout.originY),
+					reason = outcome.comedyCancelledReason,
+				}, nil)
 			else
 				Present.clearEgoMirror(visual)
 				Present.sendPacket(visual, {
@@ -13681,6 +14080,88 @@ function Present.startTutorialFor(player: Player)
 	Present.syncRoster()
 end
 
+function DungeonRuntimeAdapter.triggerGymComedyCheat(userId: number, patternId: string): (boolean, string)
+	local data = dungeonData
+	local current = world
+	if data == nil or current == nil then
+		return false, "NotInBossFight"
+	end
+	local ownerId = current.memberOwner[userId]
+	if ownerId == nil then
+		return false, "NotInBossFight"
+	end
+	local runtime = current.floors[ownerId]
+	local visual = floorModels[ownerId]
+	if runtime == nil or visual == nil then
+		return false, "NotInBossFight"
+	end
+
+	local layout = visual.layout
+	local floorCfgForComedy = data.floorsByNumber[runtime.floor]
+	local doorways: { { x: number, z: number, widthStuds: number? } } = {}
+	for _, door in layout.bossDoorways do
+		table.insert(doorways, {
+			x = door.center.x,
+			z = door.center.z,
+			widthStuds = door.widthStuds,
+		})
+	end
+	local forbidden: { { x: number, z: number, radius: number } } = {}
+	for _, brazier in visual.braziers do
+		if type(brazier) == "table" and type(brazier.x) == "number" and type(brazier.z) == "number" then
+			table.insert(forbidden, {
+				x = brazier.x,
+				z = brazier.z,
+				radius = Present.gimmickRules.P022_WARMTH_RADIUS,
+			})
+		end
+	end
+	for _, pillar in visual.arenaPillars do
+		if type(pillar) == "table" and type(pillar.x) == "number" and type(pillar.z) == "number" then
+			table.insert(forbidden, {
+				x = pillar.x,
+				z = pillar.z,
+				radius = pillar.radius or Present.gimmickRules.P058_PILLAR_RADIUS,
+			})
+		end
+	end
+	for _, hazard in visual.hazardWorld.hazards do
+		if hazard.isSafeArea ~= true and hazard.geometry.shape ~= "ExpandingJumpRing" then
+			local hazardRadius = hazard.geometry.radius or hazard.geometry.outerRadius or 12
+			table.insert(forbidden, {
+				x = hazard.originX,
+				z = hazard.originZ,
+				radius = math.min(24, hazardRadius),
+			})
+		end
+	end
+	local comedyContext: DungeonRuntimeDomain.ComedyStepContext = {
+		bossX = visual.bossX,
+		bossZ = visual.bossZ,
+		arenaCenterX = layout.bossArenaCenter.x,
+		arenaCenterZ = layout.bossArenaCenter.z,
+		arenaRadius = layout.bossArenaRadius,
+		bossScale = if floorCfgForComedy ~= nil then floorCfgForComedy.bossScale else nil,
+		doorways = doorways,
+		forbiddenCircles = forbidden,
+	}
+
+	local now = os.clock()
+	local ok, code, nextWorld, events =
+		DungeonRuntimeDomain.forceTriggerGymComedy(current, data, userId, patternId :: any, now, comedyContext)
+	if not ok then
+		return false, code
+	end
+	Present.cancelPlan(visual)
+	world = nextWorld
+	for _, event in events do
+		Present.applyStepEvent(visual, event, now)
+	end
+	Present.presentBoss(visual, true)
+	pushFloor(ownerId)
+	return true, code
+end
+
 function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	local ensureGymTails = require(script.Parent.GymTailAssets)
 	ensureGymTails()
@@ -13823,6 +14304,8 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	for _, player in Players:GetPlayers() do
 		pushSync(player, false)
 	end
+
+	CheatRuntimeAdapter.registerGymComedyTrigger(DungeonRuntimeAdapter.triggerGymComedyCheat)
 
 	game:BindToClose(function()
 		for _, visual in floorModels do

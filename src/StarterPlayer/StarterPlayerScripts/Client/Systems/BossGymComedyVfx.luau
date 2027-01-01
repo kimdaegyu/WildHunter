@@ -1,7 +1,7 @@
 --!strict
--- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster).
+-- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive).
 -- Extracted from BossTelegraphController to keep both modules well below Luau's 200-local register limit.
--- G04 runtime state lives in a single module-level table (`g04State`) for the same register budget.
+-- G04/G06 runtime state lives in single module-level tables (`g04State`, `g06State`) for the same register budget.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -2022,11 +2022,631 @@ function g04State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 	return false
 end
 
+local g06State: any = {
+	folder = nil,
+	landingRing = nil,
+	landingBornAt = 0,
+	speedBadge = nil,
+	trail = nil,
+	trailBornAt = 0,
+	crashRing = nil,
+	crashBornAt = 0,
+	knockdownBurst = nil,
+	knockdownBornAt = 0,
+	dust = {},
+	sparks = {},
+	debris = {},
+	scale = 2,
+	floorY = 0,
+	originX = 0,
+	originZ = 0,
+	consoleX = 0,
+	consoleZ = 0,
+	speedTier = 1,
+	speedValue = 10,
+	pulseActive = false,
+	buttonPart = nil,
+	buttonColor = nil,
+	buttonMaterial = nil,
+	slats = {},
+	RING_SEC = 1.0,
+	DUST_SEC = 0.6,
+	SPARK_SEC = 0.55,
+	LAUNCH_SEC = 0.70,
+	CRASH_SEC = 0.85,
+	KNOCKDOWN_SEC = 0.55,
+	GRAVITY = 30,
+	LIME = Color3.fromRGB(74, 222, 128),
+	YELLOW = Color3.fromRGB(250, 204, 21),
+	ORANGE = Color3.fromRGB(249, 115, 22),
+	HOT = Color3.fromRGB(239, 68, 68),
+	CRIMSON = Color3.fromRGB(220, 38, 38),
+	GOLD = Color3.fromRGB(250, 204, 21),
+	ICE = Color3.fromRGB(186, 230, 253),
+	STONE = Color3.fromRGB(120, 113, 108),
+	DUST_COLOR = Color3.fromRGB(226, 214, 196),
+}
+
+function g06State.ensureFolder(deps: ComedyVfxDeps): Folder
+	local existing = g06State.folder
+	if existing ~= nil and existing.Parent ~= nil then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "G06TreadmillVfx"
+	folder.Parent = deps.ensureRoot()
+	g06State.folder = folder
+	return folder
+end
+
+function g06State.destroyPart(slot: string)
+	local part = g06State[slot]
+	if part ~= nil then
+		part:Destroy()
+		g06State[slot] = nil
+	end
+end
+
+function g06State.destroyBadge()
+	local badge = g06State.speedBadge
+	if badge ~= nil then
+		badge.host:Destroy()
+		g06State.speedBadge = nil
+	end
+end
+
+function g06State.destroyList(slot: string)
+	local list = g06State[slot]
+	for _, item in list do
+		if item.host ~= nil then
+			item.host:Destroy()
+		elseif item.inst ~= nil then
+			item.inst:Destroy()
+		end
+	end
+	table.clear(list)
+end
+
+function g06State.findTreadmill(): Model?
+	local found = Workspace:FindFirstChild("G06OverdriveTreadmill", true)
+	if found ~= nil and found:IsA("Model") then
+		return found
+	end
+	return nil
+end
+
+function g06State.tierColor(tier: number): Color3
+	if tier >= 5 then
+		return g06State.CRIMSON
+	end
+	if tier >= 4 then
+		return g06State.HOT
+	end
+	if tier >= 3 then
+		return g06State.ORANGE
+	end
+	if tier >= 2 then
+		return g06State.YELLOW
+	end
+	return g06State.LIME
+end
+
+function g06State.badgeText(speedValue: number, speedTier: number): string
+	if speedTier >= 5 or speedValue >= 999 then
+		return "SPEED 999!!"
+	end
+	return "SPEED " .. tostring(speedValue) .. "  ·  HIT +"
+end
+
+function g06State.restoreTreadmillVisuals()
+	local button = g06State.buttonPart
+	if button ~= nil and button.Parent ~= nil then
+		if g06State.buttonColor ~= nil then
+			button.Color = g06State.buttonColor
+		end
+		if g06State.buttonMaterial ~= nil then
+			button.Material = g06State.buttonMaterial
+		end
+	end
+	for _, slat in g06State.slats do
+		if slat.part ~= nil and slat.part.Parent ~= nil then
+			slat.part.Color = slat.color
+			slat.part.Material = slat.material
+			slat.part.Transparency = slat.transparency
+		end
+	end
+	g06State.buttonPart = nil
+	g06State.buttonColor = nil
+	g06State.buttonMaterial = nil
+	table.clear(g06State.slats)
+	g06State.pulseActive = false
+end
+
+function g06State.bindTreadmillVisuals()
+	g06State.restoreTreadmillVisuals()
+	local model = g06State.findTreadmill()
+	if model == nil then
+		return
+	end
+	for _, desc in model:GetDescendants() do
+		if desc:IsA("BasePart") then
+			local role = desc:GetAttribute("TreadmillRole")
+			if role == "SpeedButton" then
+				g06State.buttonPart = desc
+				g06State.buttonColor = desc.Color
+				g06State.buttonMaterial = desc.Material
+			elseif role == "BeltSlat" then
+				table.insert(g06State.slats, {
+					part = desc,
+					color = desc.Color,
+					material = desc.Material,
+					transparency = desc.Transparency,
+					index = if type(desc:GetAttribute("BeltSlatIndex")) == "number"
+						then desc:GetAttribute("BeltSlatIndex")
+						else #g06State.slats + 1,
+				})
+			end
+		end
+	end
+	g06State.tintSpeedButton()
+	g06State.pulseActive = true
+end
+
+function g06State.tintSpeedButton()
+	local button = g06State.buttonPart
+	if button ~= nil and button.Parent ~= nil then
+		button.Color = g06State.tierColor(g06State.speedTier)
+		button.Material = Enum.Material.Neon
+	end
+end
+
+function g06State.badgeAnchor(): Vector3
+	local model = g06State.findTreadmill()
+	if model ~= nil then
+		local hitbox = model.PrimaryPart or model:FindFirstChild("Hitbox")
+		if hitbox ~= nil then
+			local overhead = hitbox:FindFirstChild("UI_Overhead")
+			if overhead ~= nil and overhead:IsA("Attachment") then
+				return overhead.WorldPosition
+			end
+		end
+	end
+	return Vector3.new(g06State.consoleX, g06State.floorY + 8.4 * g06State.scale, g06State.consoleZ)
+end
+
+function g06State.makeRing(
+	deps: ComedyVfxDeps,
+	name: string,
+	originX: number,
+	originZ: number,
+	floorY: number,
+	yOff: number,
+	diameter: number,
+	color: Color3
+): BasePart
+	local ring = makePart(g06State.ensureFolder(deps), color, Enum.Material.Neon, 0.18) :: Part
+	ring.Name = name
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.16, diameter, diameter)
+	ring.CFrame = CFrame.new(originX, floorY + yOff, originZ) * CFrame.Angles(0, 0, math.rad(90))
+	return ring
+end
+
+function g06State.makeBadge(deps: ComedyVfxDeps, text: string, color: Color3): any
+	g06State.destroyBadge()
+	local host = makePart(g06State.ensureFolder(deps), color, Enum.Material.Neon, 1)
+	host.Name = "G06SpeedBadge"
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.Position = g06State.badgeAnchor()
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "G06SpeedBadgeGui"
+	gui.Size = UDim2.fromScale(6.2, 2.4)
+	gui.AlwaysOnTop = true
+	gui.LightInfluence = 0
+	gui.MaxDistance = 180
+	gui.ResetOnSpawn = false
+	gui.Parent = host
+	local label = Instance.new("TextLabel")
+	label.Name = "Glyph"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBold
+	label.TextScaled = true
+	label.Text = text
+	label.TextColor3 = color
+	label.Parent = gui
+	return {
+		host = host,
+		label = label,
+	}
+end
+
+function g06State.spawnFloaters(
+	deps: ComedyVfxDeps,
+	slot: string,
+	count: number,
+	origin: Vector3,
+	color: Color3,
+	lifeSec: number,
+	name: string
+)
+	g06State.destroyList(slot)
+	local now = Workspace:GetServerTimeNow()
+	local folder = g06State.ensureFolder(deps)
+	local list = g06State[slot]
+	for i = 1, count do
+		local host = makePart(folder, color, Enum.Material.Neon, 0.12) :: Part
+		host.Name = name
+		host.Shape = Enum.PartType.Ball
+		host.Size = Vector3.new(0.42, 0.42, 0.42)
+		table.insert(list, {
+			host = host,
+			bornAt = now,
+			origin = origin,
+			angle = ((i - 1) / math.max(count, 1)) * math.pi * 2,
+			radius = 0.85 + (i % 3) * 0.26,
+			rise = 1.4 + (i % 2) * 0.4,
+			lifeSec = lifeSec,
+		})
+	end
+end
+
+function g06State.spawnDebris(deps: ComedyVfxDeps, count: number, origin: Vector3, floorY: number)
+	g06State.destroyList("debris")
+	local now = Workspace:GetServerTimeNow()
+	local folder = g06State.ensureFolder(deps)
+	for i = 1, count do
+		local color = if i % 2 == 0 then g06State.STONE else g06State.ICE
+		local chunk = makePart(folder, color, Enum.Material.SmoothPlastic, 0.08)
+		chunk.Name = "G06WallDebris"
+		chunk.Size = Vector3.new(0.38, 0.28, 0.34)
+		local angle = ((i - 1) / math.max(count, 1)) * math.pi * 2
+		table.insert(g06State.debris, {
+			inst = chunk,
+			bornAt = now,
+			origin = origin,
+			velocity = Vector3.new(math.cos(angle) * (7 + (i % 3)), 8 + (i % 2) * 1.4, math.sin(angle) * (7 + (i % 3))),
+			spin = Vector3.new(4 + i * 0.2, 6, 3),
+			floorY = floorY,
+			lifeSec = g06State.CRASH_SEC,
+		})
+	end
+end
+
+function g06State.clearAll(includeFolder: boolean)
+	g06State.restoreTreadmillVisuals()
+	g06State.destroyPart("landingRing")
+	g06State.destroyPart("trail")
+	g06State.destroyPart("crashRing")
+	g06State.destroyPart("knockdownBurst")
+	g06State.destroyBadge()
+	g06State.destroyList("dust")
+	g06State.destroyList("sparks")
+	g06State.destroyList("debris")
+	g06State.scale = 2
+	g06State.speedTier = 1
+	g06State.speedValue = 10
+	if includeFolder and g06State.folder ~= nil then
+		g06State.folder:Destroy()
+		g06State.folder = nil
+	end
+end
+
+function g06State.stepFloaters(slot: string, now: number)
+	local list = g06State[slot]
+	for index = #list, 1, -1 do
+		local item = list[index]
+		local alpha = math.clamp((now - item.bornAt) / math.max(item.lifeSec, 0.05), 0, 1)
+		if alpha >= 1 or item.host.Parent == nil then
+			item.host:Destroy()
+			table.remove(list, index)
+		else
+			local fan = item.radius + alpha * 1.9
+			item.host.Position = item.origin
+				+ Vector3.new(math.cos(item.angle) * fan, item.rise * alpha, math.sin(item.angle) * fan)
+			item.host.Transparency = 0.12 + 0.88 * alpha
+		end
+	end
+end
+
+function g06State.stepBeltPulse(now: number)
+	if g06State.pulseActive ~= true then
+		return
+	end
+	if g06State.buttonPart == nil or g06State.buttonPart.Parent == nil then
+		g06State.bindTreadmillVisuals()
+	end
+	g06State.tintSpeedButton()
+	local slatCount = math.max(#g06State.slats, 1)
+	local chaseHz = 1.1 + g06State.speedTier * 1.15
+	local wave = (now * chaseHz) % slatCount
+	local glowColor = g06State.tierColor(g06State.speedTier)
+	for _, slat in g06State.slats do
+		if slat.part ~= nil and slat.part.Parent ~= nil then
+			local idx = math.max(1, math.floor(slat.index)) - 1
+			local dist = math.abs(idx - wave)
+			dist = math.min(dist, slatCount - dist)
+			local glow = math.clamp(1 - dist / 1.35, 0, 1)
+			slat.part.Color = slat.color:Lerp(glowColor, 0.25 + 0.75 * glow)
+			slat.part.Material = if glow > 0.35 then Enum.Material.Neon else slat.material
+			slat.part.Transparency = slat.transparency * (1 - 0.35 * glow)
+		end
+	end
+end
+
+function g06State.step(now: number, _deps: ComedyVfxDeps?)
+	if g06State.landingRing ~= nil then
+		local alpha = math.clamp((now - g06State.landingBornAt) / g06State.RING_SEC, 0, 1)
+		if alpha >= 1 or g06State.landingRing.Parent == nil then
+			g06State.destroyPart("landingRing")
+		else
+			g06State.landingRing.Transparency = 0.18 + 0.72 * alpha
+			local diameter = 3.8 * g06State.scale * (1 + alpha * 1.2)
+			g06State.landingRing.Size = Vector3.new(0.16, diameter, diameter)
+		end
+	end
+	local badge = g06State.speedBadge
+	if badge ~= nil then
+		if badge.host.Parent == nil then
+			g06State.destroyBadge()
+		else
+			badge.host.Position = g06State.badgeAnchor()
+			if g06State.speedTier >= 5 then
+				badge.label.TextTransparency = 0.08 + 0.42 * (0.5 + 0.5 * math.sin(now * 14))
+			else
+				badge.label.TextTransparency = 0
+			end
+		end
+	end
+	if g06State.trail ~= nil then
+		local alpha = math.clamp((now - g06State.trailBornAt) / g06State.LAUNCH_SEC, 0, 1)
+		if alpha >= 1 or g06State.trail.Parent == nil then
+			g06State.destroyPart("trail")
+		else
+			g06State.trail.Transparency = 0.12 + 0.88 * alpha
+		end
+	end
+	if g06State.crashRing ~= nil then
+		local alpha = math.clamp((now - g06State.crashBornAt) / g06State.CRASH_SEC, 0, 1)
+		if alpha >= 1 or g06State.crashRing.Parent == nil then
+			g06State.destroyPart("crashRing")
+		else
+			g06State.crashRing.Transparency = 0.12 + 0.88 * alpha
+			local diameter = 3.4 * g06State.scale * (1 + alpha * 1.6)
+			g06State.crashRing.Size = Vector3.new(0.18, diameter, diameter)
+		end
+	end
+	if g06State.knockdownBurst ~= nil then
+		local alpha = math.clamp((now - g06State.knockdownBornAt) / g06State.KNOCKDOWN_SEC, 0, 1)
+		if alpha >= 1 or g06State.knockdownBurst.Parent == nil then
+			g06State.destroyPart("knockdownBurst")
+		else
+			g06State.knockdownBurst.Transparency = 0.10 + 0.90 * alpha
+			g06State.knockdownBurst.Size = Vector3.one * (1.4 * g06State.scale * (1 + alpha * 1.4))
+		end
+	end
+	g06State.stepBeltPulse(now)
+	g06State.stepFloaters("dust", now)
+	g06State.stepFloaters("sparks", now)
+	for index = #g06State.debris, 1, -1 do
+		local item = g06State.debris[index]
+		local elapsed = now - item.bornAt
+		local alpha = math.clamp(elapsed / item.lifeSec, 0, 1)
+		if alpha >= 1 or item.inst.Parent == nil then
+			item.inst:Destroy()
+			table.remove(g06State.debris, index)
+		else
+			local pos = item.origin
+				+ item.velocity * elapsed
+				+ Vector3.new(0, -0.5 * g06State.GRAVITY * elapsed * elapsed, 0)
+			local minY = item.floorY + 0.28
+			if pos.Y < minY then
+				pos = Vector3.new(pos.X, minY, pos.Z)
+			end
+			item.inst.CFrame = CFrame.new(pos)
+				* CFrame.Angles(item.spin.X * elapsed, item.spin.Y * elapsed, item.spin.Z * elapsed)
+			item.inst.Transparency = 0.08 + 0.92 * alpha
+		end
+	end
+end
+
+function g06State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
+	if not isFinite(packet.originX) or not isFinite(packet.originZ) or not isFinite(packet.floorY) then
+		return true
+	end
+	local originX = packet.originX :: number
+	local originZ = packet.originZ :: number
+	local floorY = packet.floorY :: number
+	if isFinite(packet.treadmillScale) and (packet.treadmillScale :: number) > 0 then
+		g06State.scale = packet.treadmillScale
+	end
+	g06State.originX = originX
+	g06State.originZ = originZ
+	g06State.floorY = floorY
+	if isFinite(packet.consoleX) then
+		g06State.consoleX = packet.consoleX
+	end
+	if isFinite(packet.consoleZ) then
+		g06State.consoleZ = packet.consoleZ
+	end
+	if isFinite(packet.speedTier) then
+		g06State.speedTier = math.clamp(math.floor(packet.speedTier), 1, 5)
+	end
+	if isFinite(packet.speedValue) then
+		g06State.speedValue = packet.speedValue
+	end
+	local kind = packet.kind
+	local counts = BossGymComedyRules.resolveTreadmillVfxCounts(deps.currentReducedVfx())
+	if kind == "G06TreadmillSpawn" then
+		g06State.clearAll(true)
+		g06State.consoleX = originX
+		g06State.consoleZ = originZ
+		SoundManager.playCue("BossTreadmillDrop", {
+			position = Vector3.new(originX, floorY + 2.0, originZ),
+		})
+		deps.banner("BossG06Spawn")
+		g06State.landingRing = g06State.makeRing(
+			deps,
+			"G06LandingRing",
+			originX,
+			originZ,
+			floorY,
+			0.35,
+			3.8 * g06State.scale,
+			g06State.LIME
+		)
+		g06State.landingBornAt = Workspace:GetServerTimeNow()
+		return true
+	end
+	if kind == "G06TreadmillRun" then
+		g06State.spawnFloaters(
+			deps,
+			"dust",
+			if deps.currentReducedVfx() then 2 else 4,
+			Vector3.new(originX, floorY + 1.0, originZ),
+			g06State.DUST_COLOR,
+			g06State.DUST_SEC,
+			"G06ChaseDust"
+		)
+		return true
+	end
+	if kind == "G06TreadmillMount" then
+		g06State.destroyPart("landingRing")
+		if not isFinite(packet.consoleX) then
+			g06State.consoleX = originX
+		end
+		if not isFinite(packet.consoleZ) then
+			g06State.consoleZ = originZ
+		end
+		g06State.speedTier = 1
+		g06State.speedValue = 10
+		g06State.bindTreadmillVisuals()
+		g06State.speedBadge = g06State.makeBadge(deps, g06State.badgeText(10, 1), g06State.LIME)
+		return true
+	end
+	if kind == "G06TreadmillSpeedUp" then
+		if isFinite(packet.treadmillX) then
+			g06State.originX = packet.treadmillX
+		end
+		if isFinite(packet.treadmillZ) then
+			g06State.originZ = packet.treadmillZ
+		end
+		g06State.consoleX = originX
+		g06State.consoleZ = originZ
+		if g06State.buttonPart == nil or g06State.buttonPart.Parent == nil then
+			g06State.bindTreadmillVisuals()
+		else
+			g06State.tintSpeedButton()
+			g06State.pulseActive = true
+		end
+		local color = g06State.tierColor(g06State.speedTier)
+		local text = g06State.badgeText(g06State.speedValue, g06State.speedTier)
+		if g06State.speedBadge == nil then
+			g06State.speedBadge = g06State.makeBadge(deps, text, color)
+		else
+			g06State.speedBadge.label.Text = text
+			g06State.speedBadge.label.TextColor3 = color
+		end
+		g06State.spawnFloaters(
+			deps,
+			"sparks",
+			counts.buttonSparks,
+			Vector3.new(originX, floorY + 5.0, originZ),
+			color,
+			g06State.SPARK_SEC,
+			"G06ButtonSparks"
+		)
+		if packet.reachedOverdrive999 == true then
+			SoundManager.playCue("BossTreadmillOverdrive")
+			deps.banner("BossG06Overdrive")
+		else
+			SoundManager.playCue("BossTreadmillButtonBeep", {
+				position = Vector3.new(originX, floorY + 4.5, originZ),
+			})
+			if g06State.speedTier == 2 or g06State.speedTier == 4 then
+				deps.banner("BossG06SpeedUp")
+			end
+		end
+		return true
+	end
+	if kind == "G06TreadmillLaunch" then
+		g06State.restoreTreadmillVisuals()
+		g06State.destroyBadge()
+		g06State.destroyPart("landingRing")
+		SoundManager.playCue("BossTreadmillLaunch")
+		g06State.spawnFloaters(
+			deps,
+			"sparks",
+			counts.launchSparks,
+			Vector3.new(originX, floorY + 3.0, originZ),
+			g06State.ORANGE,
+			g06State.LAUNCH_SEC,
+			"G06LaunchSparks"
+		)
+		if isFinite(packet.targetX) and isFinite(packet.targetZ) then
+			g06State.destroyPart("trail")
+			local targetX = packet.targetX :: number
+			local targetZ = packet.targetZ :: number
+			local dx = targetX - originX
+			local dz = targetZ - originZ
+			local length = math.max(math.sqrt(dx * dx + dz * dz), 0.2)
+			local trail = makePart(g06State.ensureFolder(deps), g06State.GOLD, Enum.Material.Neon, 0.18)
+			trail.Name = "G06LaunchTrail"
+			trail.Size = Vector3.new(0.55 * g06State.scale, 0.35, length)
+			trail.CFrame = CFrame.lookAt(
+				Vector3.new((originX + targetX) * 0.5, floorY + 5.0, (originZ + targetZ) * 0.5),
+				Vector3.new(targetX, floorY + 5.0, targetZ)
+			)
+			g06State.trail = trail
+			g06State.trailBornAt = Workspace:GetServerTimeNow()
+		end
+		return true
+	end
+	if kind == "G06TreadmillWallCrash" then
+		SoundManager.playCue("BossTreadmillWallCrash")
+		deps.banner("BossG06WallCrash")
+		g06State.destroyPart("crashRing")
+		g06State.crashRing = g06State.makeRing(
+			deps,
+			"G06WallCrashRing",
+			originX,
+			originZ,
+			floorY,
+			0.45,
+			3.4 * g06State.scale,
+			g06State.GOLD
+		)
+		g06State.crashBornAt = Workspace:GetServerTimeNow()
+		g06State.spawnDebris(deps, counts.wallDebris, Vector3.new(originX, floorY + 3.5, originZ), floorY)
+		return true
+	end
+	if kind == "G06TreadmillKnockdown" then
+		g06State.destroyPart("knockdownBurst")
+		local burst = makePart(g06State.ensureFolder(deps), g06State.GOLD, Enum.Material.Neon, 0.10)
+		burst.Name = "G06KnockdownBurst"
+		burst.Shape = Enum.PartType.Ball
+		burst.Size = Vector3.one * (1.4 * g06State.scale)
+		burst.Position = Vector3.new(originX, floorY + 1.2, originZ)
+		g06State.knockdownBurst = burst
+		g06State.knockdownBornAt = Workspace:GetServerTimeNow()
+		return true
+	end
+	if kind == "G06TreadmillEnd" then
+		g06State.clearAll(false)
+		if packet.reason == "Finished" then
+			deps.banner("BossG06Finished")
+		end
+		return true
+	end
+	return false
+end
+
 function BossGymComedyVfx.clear()
 	clearG02MirrorVfx(true)
 	clearG03SquatVfx(true)
 	clearG01ProteinVfx(true)
 	g04State.clearAll(true)
+	g06State.clearAll(true)
 end
 
 function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
@@ -2140,6 +2760,7 @@ function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
 	end
 	stepG01(now)
 	g04State.step(now, if deps ~= nil then deps else state.deps)
+	g06State.step(now, if deps ~= nil then deps else state.deps)
 end
 
 function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
@@ -2284,6 +2905,10 @@ function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolea
 
 	if type(kind) == "string" and string.sub(kind, 1, 13) == "G04Kettlebell" then
 		return g04State.handlePacket(packet, deps)
+	end
+
+	if type(kind) == "string" and string.sub(kind, 1, 12) == "G06Treadmill" then
+		return g06State.handlePacket(packet, deps)
 	end
 
 	return false
