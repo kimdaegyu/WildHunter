@@ -67,7 +67,7 @@ export type BossDebugTelegraphSpec = {
 }
 
 export type TriggerGymComedySpec = {
-	patternId: "G02" | "G03" | "G01" | "G04" | "G06",
+	patternId: "G02" | "G03" | "G01" | "G04" | "G06" | "G05",
 }
 
 -- Narrow slices of the dungeon floor / boss monster rows. The adapter fills these from the live sheets.
@@ -170,7 +170,7 @@ function CheatRules.catalog(): { CheatDef }
 			descKey = "Cheat.TriggerGymComedy.Desc",
 			param1LabelKey = "Cheat.TriggerGymComedy.P1",
 			param2LabelKey = "Cheat.TriggerGymComedy.P2",
-			param1Default = "G06",
+			param1Default = "G05",
 			param2Default = "",
 		},
 	}
@@ -409,7 +409,7 @@ function CheatRules.parseTriggerGymComedy(param1: unknown, _param2: unknown): (b
 	if token == nil or token == "" then
 		return false, "InvalidParam", nil
 	end
-	local patternId: ("G02" | "G03" | "G01" | "G04" | "G06")? = nil
+	local patternId: ("G02" | "G03" | "G01" | "G04" | "G06" | "G05")? = nil
 	if token == "g02" or token == "2" or token == "mirror" then
 		patternId = "G02"
 	elseif token == "g03" or token == "3" or token == "squat" then
@@ -420,6 +420,8 @@ function CheatRules.parseTriggerGymComedy(param1: unknown, _param2: unknown): (b
 		patternId = "G04"
 	elseif token == "g06" or token == "6" or token == "treadmill" or token == "tm" then
 		patternId = "G06"
+	elseif token == "g05" or token == "5" or token == "pushup" or token == "push-up" then
+		patternId = "G05"
 	end
 	if patternId == nil then
 		return false, "InvalidParam", nil

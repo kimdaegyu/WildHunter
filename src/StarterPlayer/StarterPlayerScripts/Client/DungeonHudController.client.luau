@@ -2392,6 +2392,31 @@ local CALLOUT_STYLES: { [string]: { key: string, color: Color3, durationSec: num
 		color = Color3.fromRGB(148, 163, 184),
 		durationSec = 2.0,
 	},
+	BossG05Spawn = {
+		key = LocalizationKeys.Boss_Callout_G05_Spawn,
+		color = Color3.fromRGB(45, 212, 191),
+		durationSec = 2.6,
+	},
+	BossG05BackPlate = {
+		key = LocalizationKeys.Boss_Callout_G05_BackPlate,
+		color = Color3.fromRGB(250, 204, 21),
+		durationSec = 2.0,
+	},
+	BossG05Crush = {
+		key = LocalizationKeys.Boss_Callout_G05_Crush,
+		color = goldColor,
+		durationSec = 2.6,
+	},
+	BossG05Finisher = {
+		key = LocalizationKeys.Boss_Callout_G05_Finisher,
+		color = Color3.fromRGB(249, 115, 22),
+		durationSec = 2.4,
+	},
+	BossG05Completed = {
+		key = LocalizationKeys.Boss_Callout_G05_Completed,
+		color = Color3.fromRGB(148, 163, 184),
+		durationSec = 2.0,
+	},
 }
 
 local Callout = {

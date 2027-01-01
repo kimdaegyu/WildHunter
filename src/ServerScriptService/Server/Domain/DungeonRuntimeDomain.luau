@@ -196,6 +196,10 @@ export type BossHitOutcome = {
 	comedyProteinLiquidStage: number?,
 	comedyKettlebellToppled: boolean?,
 	comedyKettlebellInstanceId: number?,
+	comedyPushUpPlateIncreased: boolean?,
+	comedyPushUpCrushed: boolean?,
+	comedyPushUpInstanceId: number?,
+	comedyPushUpBackPlates: number?,
 }
 
 export type FloorStepEvent = {
@@ -258,7 +262,17 @@ export type FloorStepEvent = {
 		| "ComedyTreadmillLaunched"
 		| "ComedyTreadmillWallImpact"
 		| "ComedyTreadmillCrashDown"
-		| "ComedyTreadmillEnded",
+		| "ComedyTreadmillEnded"
+		| "ComedyPushUpSpawned"
+		| "ComedyPushUpRunStarted"
+		| "ComedyPushUpStarted"
+		| "ComedyPushUpRepStarted"
+		| "ComedyPushUpShockwave"
+		| "ComedyPushUpCrushKnockdown"
+		| "ComedyPushUpFinisherFlex"
+		| "ComedyPushUpFinisherPulse"
+		| "ComedyPushUpExhausted"
+		| "ComedyPushUpEnded",
 	castId: number?,
 	stageId: number?,
 	resetSeq: number?,
@@ -334,6 +348,18 @@ export type FloorStepEvent = {
 	speedValue: number?,
 	launchDurationSec: number?,
 	launchApexHeight: number?,
+	matX: number?,
+	matZ: number?,
+	matScale: number?,
+	faceX: number?,
+	faceZ: number?,
+	wavePattern: BossGymComedyRules.PushUpWavePattern?,
+	repDurationSec: number?,
+	laneHalfWidth: number?,
+	laneLength: number?,
+	backPlates: number?,
+	shockwaveDamage: number?,
+	finisherDamage: number?,
 }
 
 -- Attaches pattern impact/feel metadata (nil fields for legacy synthetic patterns stay nil).
@@ -1554,6 +1580,10 @@ function DungeonRuntimeDomain.applyBossHit(
 	local comedyProteinLiquidStage: number? = nil
 	local comedyKettlebellToppled = false
 	local comedyKettlebellInstanceId: number? = nil
+	local comedyPushUpPlateIncreased = false
+	local comedyPushUpCrushed = false
+	local comedyPushUpInstanceId: number? = nil
+	local comedyPushUpBackPlates: number? = nil
 	if hitResult.brokenPartId ~= nil then
 		breakRecipientUserIds = sortedUserIds(session.encounterParticipants)
 	end
@@ -1774,6 +1804,55 @@ function DungeonRuntimeDomain.applyBossHit(
 				comedyCancelledPattern = "G06"
 				comedyCancelledInstanceId = activeTm.instanceId
 			end
+		elseif activeComedy.patternId == "G05" then
+			local activePushUp = activeComedy :: BossGymComedyRules.PushUpState
+			if hitResult.bossKilled then
+				BossGymComedyRules.cancelPushUp(activePushUp)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "BossDead"
+				comedyCancelledPattern = "G05"
+				comedyCancelledInstanceId = activePushUp.instanceId
+			elseif hitResult.brokenPartId == "Tail" then
+				local _, cancelledNow = BossGymComedyRules.onPushUpBossTailBroken(activePushUp)
+				if cancelledNow then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					comedyCancelledReason = "TailBroken"
+					comedyCancelledPattern = "G05"
+					comedyCancelledInstanceId = activePushUp.instanceId
+				end
+			elseif
+				hitResult.state.phase == "KnockedDown"
+				or (
+					activePushUp.subPhase ~= "CrushCollapse"
+					and (hitResult.triggeredStun or hitResult.triggeredPartBreakStagger)
+				)
+			then
+				BossGymComedyRules.cancelPushUp(activePushUp)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				comedyCancelledReason = "Interrupted"
+				comedyCancelledPattern = "G05"
+				comedyCancelledInstanceId = activePushUp.instanceId
+			elseif
+				activePushUp.subPhase == "PushUpMadness"
+				and hitResult.grantHitRewards
+				and hitResult.appliedHpDamage > 0
+			then
+				local nextPushUp, plateIncreased, crushedNow =
+					BossGymComedyRules.applyPushUpBackDamage(activePushUp, hitResult.appliedHpDamage, comedyCfg)
+				nextFloor.activeComedy = nextPushUp
+				if plateIncreased or crushedNow then
+					comedyPushUpPlateIncreased = plateIncreased
+					comedyPushUpCrushed = crushedNow
+					comedyPushUpInstanceId = nextPushUp.instanceId
+					comedyPushUpBackPlates = nextPushUp.backPlates
+				end
+			end
 		end
 	end
 	if hitResult.bossKilled then
@@ -1835,6 +1914,10 @@ function DungeonRuntimeDomain.applyBossHit(
 		comedyProteinLiquidStage = comedyProteinLiquidStage,
 		comedyKettlebellToppled = comedyKettlebellToppled,
 		comedyKettlebellInstanceId = comedyKettlebellInstanceId,
+		comedyPushUpPlateIncreased = comedyPushUpPlateIncreased,
+		comedyPushUpCrushed = comedyPushUpCrushed,
+		comedyPushUpInstanceId = comedyPushUpInstanceId,
+		comedyPushUpBackPlates = comedyPushUpBackPlates,
 	}
 end
 
@@ -2798,6 +2881,48 @@ function DungeonRuntimeDomain.stepFloor(
 					})
 					return
 				end
+			elseif comedyId == "G05" then
+				local placement = BossGymComedyRules.resolvePushUpPlacement({
+					arenaCenterX = comedyContext.arenaCenterX,
+					arenaCenterZ = comedyContext.arenaCenterZ,
+					arenaRadius = comedyContext.arenaRadius,
+					bossX = comedyContext.bossX,
+					bossZ = comedyContext.bossZ,
+					bossScale = comedyContext.bossScale or floorCfg.bossScale,
+					monsterId = bossMonsterId,
+					doorways = comedyContext.doorways,
+					forbiddenCircles = comedyContext.forbiddenCircles,
+					baseAngleRad = comedyContext.baseAngleRad,
+				})
+				if placement ~= nil then
+					local instanceId = (nextFloor.comedySeq or 0) + 1
+					nextFloor.comedySeq = instanceId
+					local refDps = boss.maxHp / math.max(1, comedyCfg.g01TargetClearSec)
+					local pushUpState = BossGymComedyRules.createPushUpState(
+						instanceId,
+						placement,
+						bossMonsterId,
+						refDps,
+						now,
+						comedyCfg
+					)
+					nextFloor.comedyScheduler = BossGymComedyRules.markComedyStarted(scheduler, "G05")
+					nextFloor.activeComedy = pushUpState
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpSpawned",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = instanceId,
+						matX = pushUpState.matX,
+						matZ = pushUpState.matZ,
+						matScale = pushUpState.matScale,
+						faceX = pushUpState.faceX,
+						faceZ = pushUpState.faceZ,
+						totalReps = pushUpState.totalReps,
+					})
+					return
+				end
 			end
 		end
 
@@ -3127,6 +3252,30 @@ function DungeonRuntimeDomain.stepFloor(
 					treadmillX = activeTm.treadmillX,
 					treadmillZ = activeTm.treadmillZ,
 					treadmillScale = activeTm.treadmillScale,
+				})
+			end
+		elseif activeComedy.patternId == "G05" then
+			local activePushUp = activeComedy :: BossGymComedyRules.PushUpState
+			if
+				not session.bossEncounterActive
+				or boss.phase == "Dead"
+				or boss.phase == "KnockedDown"
+				or (activePushUp.subPhase ~= "CrushCollapse" and (boss.phase == "Stunned" or boss.phase == "PartBreak"))
+			then
+				BossGymComedyRules.cancelPushUp(activePushUp)
+				nextFloor.activeComedy = nil
+				nextFloor.comedyScheduler =
+					BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+				table.insert(events, {
+					floor = floorNumber,
+					kind = "ComedyPushUpEnded",
+					resetSeq = nextFloor.bossResetSeq,
+					castId = nextFloor.bossCastSeq,
+					comedyInstanceId = activePushUp.instanceId,
+					comedyReason = "Interrupted",
+					matX = activePushUp.matX,
+					matZ = activePushUp.matZ,
+					matScale = activePushUp.matScale,
 				})
 			end
 		end
@@ -3780,6 +3929,175 @@ function DungeonRuntimeDomain.stepFloor(
 					})
 				end
 			end
+		elseif activeComedy.patternId == "G05" then
+			local activePushUp = activeComedy :: BossGymComedyRules.PushUpState
+			local bossPosX = if comedyContext ~= nil then comedyContext.bossX else activePushUp.matX
+			local bossPosZ = if comedyContext ~= nil then comedyContext.bossZ else activePushUp.matZ
+			local preWaveRep = activePushUp.repIndex
+			local preWavePattern = activePushUp.wavePattern
+			local nextPushUp, pushUpEvents =
+				BossGymComedyRules.stepPushUp(activePushUp, dt, bossPosX, bossPosZ, comedyCfg)
+			nextFloor.activeComedy = nextPushUp
+			local pushUpDmgMods = BossGymComedyRules.resolveProteinCombatModifiers(
+				boss.enrageSpeedMult,
+				boss.enrageDamageMult,
+				boss.isEnraged,
+				nextFloor.proteinBuff,
+				comedyCfg
+			)
+			for _, pushUpEvent in pushUpEvents do
+				if pushUpEvent == "PushUpRunStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpRunStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+					})
+				elseif pushUpEvent == "PushUpStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+						faceX = nextPushUp.faceX,
+						faceZ = nextPushUp.faceZ,
+						totalReps = nextPushUp.totalReps,
+					})
+				elseif pushUpEvent == "PushUpRepStarted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpRepStarted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+						faceX = nextPushUp.faceX,
+						faceZ = nextPushUp.faceZ,
+						repIndex = nextPushUp.repIndex,
+						totalReps = nextPushUp.totalReps,
+						wavePattern = nextPushUp.wavePattern,
+						repDurationSec = nextPushUp.repDurationSec,
+						laneHalfWidth = nextPushUp.laneHalfWidth,
+						laneLength = nextPushUp.laneLength,
+						backPlates = nextPushUp.backPlates,
+					})
+				elseif pushUpEvent == "PushUpShockwave" then
+					local waveRep = if preWaveRep >= 1 then preWaveRep else nextPushUp.repIndex
+					local wavePat = if preWaveRep >= 1 then preWavePattern else nextPushUp.wavePattern
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpShockwave",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+						faceX = nextPushUp.faceX,
+						faceZ = nextPushUp.faceZ,
+						repIndex = waveRep,
+						totalReps = nextPushUp.totalReps,
+						wavePattern = wavePat,
+						laneHalfWidth = nextPushUp.laneHalfWidth,
+						laneLength = nextPushUp.laneLength,
+						shockwaveDamage = baseDamage * nextPushUp.shockwaveDamageMult * pushUpDmgMods.damageMult,
+					})
+				elseif pushUpEvent == "PushUpCrushKnockdown" then
+					local downedBoss, appliedDown = BossCombatFSM.applyComedyKnockdown(boss, nextPushUp.downDurationSec)
+					if appliedDown then
+						boss = downedBoss
+						local collapseRemaining = math.max(0, nextPushUp.subPhaseElapsed - activePushUp.subPhaseElapsed)
+						bossStepDt = math.max(0, dt - collapseRemaining)
+					end
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpCrushKnockdown",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+						downDurationSec = nextPushUp.downDurationSec,
+					})
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						comedyReason = "Crushed",
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+					})
+				elseif pushUpEvent == "PushUpFinisherFlex" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpFinisherFlex",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+					})
+				elseif pushUpEvent == "PushUpFinisherPulse" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpFinisherPulse",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+						finisherDamage = baseDamage * nextPushUp.finisherDamageMult * pushUpDmgMods.damageMult,
+					})
+				elseif pushUpEvent == "PushUpExhausted" then
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpExhausted",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+						exhaustedSec = comedyCfg.g05ExhaustedSec,
+					})
+				elseif pushUpEvent == "PushUpCompleted" then
+					nextFloor.activeComedy = nil
+					nextFloor.comedyScheduler =
+						BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+					nextFloor.nextPatternAllowedAt = now + POST_PATTERN_IDLE_SEC
+					table.insert(events, {
+						floor = floorNumber,
+						kind = "ComedyPushUpEnded",
+						resetSeq = nextFloor.bossResetSeq,
+						castId = nextFloor.bossCastSeq,
+						comedyInstanceId = nextPushUp.instanceId,
+						comedyReason = "Completed",
+						matX = nextPushUp.matX,
+						matZ = nextPushUp.matZ,
+						matScale = nextPushUp.matScale,
+					})
+				end
+			end
 		end
 	end
 
@@ -3978,6 +4296,23 @@ local function appendInterruptedComedyEvents(
 			treadmillX = activeTm.treadmillX,
 			treadmillZ = activeTm.treadmillZ,
 			treadmillScale = activeTm.treadmillScale,
+		})
+	elseif activeComedy.patternId == "G05" then
+		local activePushUp = activeComedy :: BossGymComedyRules.PushUpState
+		BossGymComedyRules.cancelPushUp(activePushUp)
+		nextFloor.activeComedy = nil
+		nextFloor.comedyScheduler =
+			BossGymComedyRules.markComedyEnded(ensureComedyScheduler(nextFloor, bossMonsterId), now)
+		table.insert(events, {
+			floor = floorNumber,
+			kind = "ComedyPushUpEnded",
+			resetSeq = nextFloor.bossResetSeq,
+			castId = nextFloor.bossCastSeq,
+			comedyInstanceId = activePushUp.instanceId,
+			comedyReason = "Interrupted",
+			matX = activePushUp.matX,
+			matZ = activePushUp.matZ,
+			matScale = activePushUp.matScale,
 		})
 	end
 end
@@ -4215,6 +4550,43 @@ function DungeonRuntimeDomain.forceTriggerGymComedy(
 				consoleZ = tmState.consoleZ,
 				speedTier = tmState.speedTier,
 				speedValue = tmState.speedValue,
+			})
+			spawned = true
+		end
+	elseif patternId == "G05" then
+		local placement = BossGymComedyRules.resolvePushUpPlacement({
+			arenaCenterX = comedyContext.arenaCenterX,
+			arenaCenterZ = comedyContext.arenaCenterZ,
+			arenaRadius = comedyContext.arenaRadius,
+			bossX = comedyContext.bossX,
+			bossZ = comedyContext.bossZ,
+			bossScale = comedyContext.bossScale or floorCfg.bossScale,
+			monsterId = bossMonsterId,
+			doorways = comedyContext.doorways,
+			forbiddenCircles = comedyContext.forbiddenCircles,
+			baseAngleRad = comedyContext.baseAngleRad,
+		})
+		if placement ~= nil then
+			local instanceId = (nextFloor.comedySeq or 0) + 1
+			nextFloor.comedySeq = instanceId
+			local refDps = boss.maxHp / math.max(1, comedyCfg.g01TargetClearSec)
+			local pushUpState =
+				BossGymComedyRules.createPushUpState(instanceId, placement, bossMonsterId, refDps, now, comedyCfg)
+			nextFloor.comedyScheduler =
+				BossGymComedyRules.markComedyStarted(ensureComedyScheduler(nextFloor, bossMonsterId), "G05")
+			nextFloor.activeComedy = pushUpState
+			table.insert(events, {
+				floor = floorNumber,
+				kind = "ComedyPushUpSpawned",
+				resetSeq = nextFloor.bossResetSeq,
+				castId = nextFloor.bossCastSeq,
+				comedyInstanceId = instanceId,
+				matX = pushUpState.matX,
+				matZ = pushUpState.matZ,
+				matScale = pushUpState.matScale,
+				faceX = pushUpState.faceX,
+				faceZ = pushUpState.faceZ,
+				totalReps = pushUpState.totalReps,
 			})
 			spawned = true
 		end

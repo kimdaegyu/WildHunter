@@ -93,6 +93,7 @@ local CLIPS: { [string]: ClipTimingEntry } = {
 	Boss_Gym_Defeat_FallBack = entry(1.967, false, nil, nil),
 	Boss_Gym_Exercise_KettlebellSwing = entry(1.967, true, nil, nil),
 	Boss_Gym_Exercise_OverheadSquat = entry(1.867, true, nil, nil),
+	Boss_Gym_Exercise_PushUp = entry(1.533, true, nil, nil),
 	Boss_Gym_Intro_Flex = entry(1.967, true, nil, nil),
 }
 

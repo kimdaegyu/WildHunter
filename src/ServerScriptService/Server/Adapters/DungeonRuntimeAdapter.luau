@@ -349,6 +349,11 @@ type FloorVisual = {
 	g06TreadmillInstanceId: number?,
 	g06TreadmillScale: number?,
 	g06TreadmillSpeedTier: number?,
+	g05PushUpMatModel: Model?,
+	g05PushUpInstanceId: number?,
+	g05PushUpMatScale: number?,
+	g05BackPlateModels: { Model }?,
+	g05BackPlateCount: number?,
 	comedyElevationY: number?,
 	nextFlowerId: number,
 	coverRocks: { any },
@@ -2604,6 +2609,11 @@ local function buildFloor(ownerUserId: number): FloorVisual?
 		g06TreadmillInstanceId = nil,
 		g06TreadmillScale = nil,
 		g06TreadmillSpeedTier = nil,
+		g05PushUpMatModel = nil,
+		g05PushUpInstanceId = nil,
+		g05PushUpMatScale = nil,
+		g05BackPlateModels = nil,
+		g05BackPlateCount = nil,
 		comedyElevationY = 0,
 		nextFlowerId = 0,
 		coverRocks = {},
@@ -2906,13 +2916,24 @@ local function bossHudFor(ownerUserId: number, now: number): { [string]: any }?
 					counterDamageDealt = (runtime.activeComedy :: any).counterDamageDealt,
 					counterThreshold = (runtime.activeComedy :: any).counterThreshold,
 				}
-				else {
+				elseif runtime.activeComedy.patternId == "G06" then {
 					patternId = "G06",
 					subPhase = runtime.activeComedy.subPhase,
 					instanceId = runtime.activeComedy.instanceId,
 					speedTier = (runtime.activeComedy :: any).speedTier,
 					speedValue = (runtime.activeComedy :: any).speedValue,
 					buttonHitCount = (runtime.activeComedy :: any).buttonHitCount,
+				}
+				else {
+					patternId = "G05",
+					subPhase = runtime.activeComedy.subPhase,
+					instanceId = runtime.activeComedy.instanceId,
+					repIndex = (runtime.activeComedy :: any).repIndex,
+					totalReps = (runtime.activeComedy :: any).totalReps,
+					wavePattern = (runtime.activeComedy :: any).wavePattern,
+					backPlates = (runtime.activeComedy :: any).backPlates,
+					backLoadDamage = (runtime.activeComedy :: any).backLoadDamage,
+					backLoadThreshold = (runtime.activeComedy :: any).backLoadThreshold,
 				})
 			else nil,
 		proteinBuff = if runtime.proteinBuff ~= nil
@@ -6762,6 +6783,254 @@ function Present.clearG06Treadmill(visual: FloorVisual)
 	visual.comedyElevationY = 0
 end
 
+function Present.clearG05BackPlates(visual: FloorVisual)
+	local plates = visual.g05BackPlateModels
+	if plates ~= nil then
+		for _, plate in plates do
+			if plate.Parent ~= nil then
+				plate:Destroy()
+			end
+		end
+	end
+	visual.g05BackPlateModels = nil
+	visual.g05BackPlateCount = nil
+end
+
+function Present.clearG05PushUpMat(visual: FloorVisual)
+	Present.clearG05BackPlates(visual)
+	if visual.g05PushUpMatModel ~= nil then
+		if visual.g05PushUpMatModel.Parent ~= nil then
+			visual.g05PushUpMatModel:Destroy()
+		end
+		visual.g05PushUpMatModel = nil
+	end
+	visual.g05PushUpInstanceId = nil
+	visual.g05PushUpMatScale = nil
+	visual.comedyElevationY = 0
+end
+
+function Present.spawnG05PushUpMat(visual: FloorVisual, pu: any)
+	Present.clearG05PushUpMat(visual)
+	local scale = if type(pu.matScale) == "number" and pu.matScale > 0 then pu.matScale else 2.0
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local template = if gymProps ~= nil then gymProps:FindFirstChild("G05PushUpMat") else nil
+	local matModel: Model
+	if template ~= nil and template:IsA("Model") then
+		matModel = template:Clone()
+		pcall(function()
+			matModel:ScaleTo(scale)
+		end)
+	else
+		local fallback = Instance.new("Model")
+		fallback.Name = "G05PushUpMat"
+		local root = makePart(
+			"MatRoot",
+			Vector3.new(11.8 * scale, 0.43 * scale, 16.8 * scale),
+			CFrame.new(0, 0.215 * scale, 0),
+			Color3.fromRGB(36, 42, 52),
+			Enum.Material.Rubber,
+			fallback
+		)
+		root.PivotOffset = CFrame.new(0, -0.215 * scale, 0)
+		fallback.PrimaryPart = root
+		matModel = fallback
+	end
+	for _, desc in matModel:GetDescendants() do
+		if desc:IsA("BasePart") then
+			desc.Anchored = true
+			desc.CanCollide = false
+			desc.CanTouch = false
+			desc.CanQuery = false
+			desc.CastShadow = false
+		end
+	end
+	matModel.Name = "G05PushUpMat"
+	matModel:SetAttribute("ComedyInstanceId", pu.instanceId)
+	local origin = Vector3.new(pu.matX, floorY, pu.matZ)
+	local lookTarget = Vector3.new(pu.matX + (pu.faceX or 0) * 10, floorY, pu.matZ + (pu.faceZ or -1) * 10)
+	matModel:PivotTo(CFrame.lookAt(origin, lookTarget))
+	matModel.Parent = visual.model
+	visual.g05PushUpMatModel = matModel
+	visual.g05PushUpInstanceId = pu.instanceId
+	visual.g05PushUpMatScale = scale
+end
+
+function Present.syncG05BackPlates(visual: FloorVisual, pu: any, bossMonsterId: number?, bossScale: number)
+	local targetCount = math.clamp(math.floor(pu.backPlates or 0), 0, Present.comedyRules.PUSHUP_MAX_BACK_PLATES)
+	if targetCount <= 0 then
+		Present.clearG05BackPlates(visual)
+		return
+	end
+	local profile = Present.comedyRules.getPushUpBackPlateProfile(bossMonsterId, bossScale)
+	local plates = visual.g05BackPlateModels
+	if plates == nil then
+		plates = {}
+		visual.g05BackPlateModels = plates
+	end
+	local prefabs = game:GetService("ServerStorage"):FindFirstChild("Prefabs")
+	local gymProps = if prefabs ~= nil then prefabs:FindFirstChild("GymProps") else nil
+	local plateTemplate = if gymProps ~= nil then gymProps:FindFirstChild("G03WeightPlate") else nil
+	while #plates < targetCount do
+		local plateModel: Model
+		if plateTemplate ~= nil and plateTemplate:IsA("Model") then
+			plateModel = plateTemplate:Clone()
+			pcall(function()
+				plateModel:ScaleTo(profile.plateScale)
+			end)
+		else
+			local fallback = Instance.new("Model")
+			fallback.Name = "G05BackPlate"
+			local disc = makePart(
+				"PlateDisc",
+				Vector3.new(0.8 * profile.plateScale, 3.6 * profile.plateScale, 3.6 * profile.plateScale),
+				CFrame.new(),
+				Color3.fromRGB(220, 38, 38),
+				Enum.Material.Metal,
+				fallback
+			)
+			disc.Shape = Enum.PartType.Cylinder
+			fallback.PrimaryPart = disc
+			plateModel = fallback
+		end
+		for _, desc in plateModel:GetDescendants() do
+			if desc:IsA("BasePart") then
+				desc.Anchored = true
+				desc.CanCollide = false
+				desc.CanTouch = false
+				desc.CanQuery = false
+				desc.CastShadow = false
+			end
+		end
+		plateModel.Name = "G05BackPlate_" .. tostring(#plates + 1)
+		plateModel.Parent = visual.model
+		table.insert(plates, plateModel)
+	end
+	while #plates > targetCount do
+		local removed = table.remove(plates)
+		if removed ~= nil and removed.Parent ~= nil then
+			removed:Destroy()
+		end
+	end
+	visual.g05BackPlateCount = targetCount
+
+	local floorY = EnvironmentRules.resolveTelegraphSurfaceY(visual.layout.originY, nil)
+	local matOrigin = Vector3.new(pu.matX, floorY, pu.matZ)
+	local matLook = Vector3.new(pu.matX + (pu.faceX or 0) * 10, floorY, pu.matZ + (pu.faceZ or -1) * 10)
+	local matCf = CFrame.lookAt(matOrigin, matLook)
+	local safeScale = if type(bossScale) == "number" and bossScale > 0 then bossScale else 1.0
+	local spineY = (pu.matTopY or 0.86) + 5.0 * safeScale
+	local spineZ = 0
+	local u = 0.5
+	local bossModel = visual.bossModel
+	if bossModel ~= nil then
+		local spineBone = bossModel:FindFirstChild("mixamorig:Spine2", true)
+		if spineBone ~= nil and spineBone:IsA("Bone") then
+			local worldPos = spineBone.TransformedWorldCFrame.Position
+			local inMat = matCf:PointToObjectSpace(worldPos)
+			spineY = inMat.Y
+			spineZ = inMat.Z
+			local rootPart = bossModel.PrimaryPart
+			if rootPart ~= nil then
+				local inBody = rootPart.CFrame:PointToObjectSpace(worldPos)
+				local _, clampedU = Present.comedyRules.computePushUpPitchDeg(bossMonsterId, inBody.Y)
+				u = clampedU
+			end
+		end
+	end
+	local baseLocalPos = Vector3.new(
+		0,
+		spineY + safeScale * (profile.backHeightFactor - profile.backHeightDropU * u),
+		spineZ + profile.backOffsetZFactor * safeScale
+	)
+	local tiltRad = math.rad(profile.backTiltDeg * u)
+	local rotZ90 = CFrame.Angles(0, 0, math.rad(90))
+	for j, plateModel in plates do
+		local stackOffset = CFrame.new(0, (j - 1) * profile.stackSpacingStuds, 0)
+		local localCf = CFrame.new(baseLocalPos) * CFrame.Angles(tiltRad, 0, 0) * stackOffset * rotZ90
+		plateModel:PivotTo(matCf * localCf)
+	end
+end
+
+function Present.applyG05ShockwaveHits(visual: FloorVisual, runtime: DungeonRuntimeDomain.FloorRuntimeState, event: any)
+	local matX = event.matX or visual.bossX
+	local matZ = event.matZ or visual.bossZ
+	local faceX = event.faceX or 0
+	local faceZ = event.faceZ or -1
+	local wavePattern: any = event.wavePattern or "Plus"
+	local laneHalfWidth = if type(event.laneHalfWidth) == "number" and event.laneHalfWidth > 0
+		then event.laneHalfWidth
+		else 5.5
+	local laneLength = if type(event.laneLength) == "number" and event.laneLength > 0 then event.laneLength else 68.0
+	local dmg = if type(event.shockwaveDamage) == "number" and event.shockwaveDamage > 0
+		then event.shockwaveDamage
+		else 10
+	Present.forEachCombatant(runtime, function(_userId, player, root, humanoid)
+		local pos = root.Position
+		if
+			Present.comedyRules.evaluatePushUpCrossHit(
+				matX,
+				matZ,
+				faceX,
+				faceZ,
+				wavePattern,
+				laneHalfWidth,
+				laneLength,
+				pos.X,
+				pos.Z
+			)
+		then
+			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, {
+				damage = dmg,
+				damageMode = "Fixed",
+				bypassIFrame = false,
+				impactType = "Knockback",
+				knockbackDist = 9,
+				downDurationSec = 0,
+				originX = matX,
+				originZ = matZ,
+				dirX = faceX,
+				dirZ = faceZ,
+				hitstopSec = 0.04,
+				cameraShakePreset = "Medium",
+			}, "JumpOrDodge")
+		end
+	end)
+end
+
+function Present.applyG05FinisherPulseHits(
+	visual: FloorVisual,
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	event: any
+)
+	local matX = event.matX or visual.bossX
+	local matZ = event.matZ or visual.bossZ
+	local radius = 28.0
+	local dmg = if type(event.finisherDamage) == "number" and event.finisherDamage > 0 then event.finisherDamage else 12
+	Present.forEachCombatant(runtime, function(_userId, player, root, humanoid)
+		local pos = root.Position
+		local dx = pos.X - matX
+		local dz = pos.Z - matZ
+		if dx * dx + dz * dz <= radius * radius then
+			Present.applyPhase2Hit(visual, runtime, player, root, humanoid, {
+				damage = dmg,
+				damageMode = "Fixed",
+				bypassIFrame = false,
+				impactType = "Knockback",
+				knockbackDist = 14,
+				downDurationSec = 0,
+				originX = matX,
+				originZ = matZ,
+				dirX = 0,
+				dirZ = 1,
+				hitstopSec = 0.06,
+				cameraShakePreset = "Heavy",
+			}, "JumpOrDodge")
+		end
+	end)
+end
+
 function Present.spawnG06Treadmill(visual: FloorVisual, tm: any)
 	Present.clearG06Treadmill(visual)
 	local scale = if type(tm.treadmillScale) == "number" and tm.treadmillScale > 0 then tm.treadmillScale else 2.0
@@ -7130,6 +7399,7 @@ function Present.resetPhase2(visual: FloorVisual)
 	Present.clearG01Shaker(visual)
 	Present.clearG04Kettlebell(visual)
 	Present.clearG06Treadmill(visual)
+	Present.clearG05PushUpMat(visual)
 	Present.clearCleanseFlowers(visual)
 	Present.clearPhase4BProps(visual)
 	Present.clearStonePrisons(visual)
@@ -10023,6 +10293,143 @@ function Present.applyStepEvent(visual: FloorVisual, event: DungeonRuntimeDomain
 			floorY = readTelegraphSurfaceY(visual.layout.originY),
 			reason = event.comedyReason or "Ended",
 		}, nil)
+	elseif event.kind == "ComedyPushUpSpawned" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil and runtime.activeComedy ~= nil and runtime.activeComedy.patternId == "G05" then
+			Present.spawnG05PushUpMat(visual, runtime.activeComedy)
+		end
+		Present.sendPacket(visual, {
+			kind = "G05PushUpSpawn",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.matX or visual.bossX,
+			originZ = event.matZ or visual.bossZ,
+			faceX = event.faceX or 0,
+			faceZ = event.faceZ or -1,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			matScale = event.matScale or 2.0,
+			totalReps = event.totalReps or 5,
+		}, nil)
+	elseif event.kind == "ComedyPushUpRunStarted" then
+		Present.sendPacket(visual, {
+			kind = "G05PushUpRun",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			targetX = event.matX or visual.bossX,
+			targetZ = event.matZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+		}, nil)
+	elseif event.kind == "ComedyPushUpRepStarted" then
+		Present.sendPacket(visual, {
+			kind = "G05PushUpRep",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.matX or visual.bossX,
+			originZ = event.matZ or visual.bossZ,
+			faceX = event.faceX or 0,
+			faceZ = event.faceZ or -1,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			matScale = event.matScale or 2.0,
+			repIndex = event.repIndex or 1,
+			totalReps = event.totalReps or 5,
+			wavePattern = event.wavePattern or "Plus",
+			repDurationSec = event.repDurationSec or 1.53,
+			laneHalfWidth = event.laneHalfWidth or 5.5,
+			laneLength = event.laneLength or 68.0,
+			backPlates = event.backPlates or 0,
+		}, nil)
+	elseif event.kind == "ComedyPushUpShockwave" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil then
+			Present.applyG05ShockwaveHits(visual, runtime, event)
+		end
+		Present.sendPacket(visual, {
+			kind = "G05PushUpShockwave",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.matX or visual.bossX,
+			originZ = event.matZ or visual.bossZ,
+			faceX = event.faceX or 0,
+			faceZ = event.faceZ or -1,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			matScale = event.matScale or 2.0,
+			repIndex = event.repIndex or 1,
+			totalReps = event.totalReps or 5,
+			wavePattern = event.wavePattern or "Plus",
+			laneHalfWidth = event.laneHalfWidth or 5.5,
+			laneLength = event.laneLength or 68.0,
+		}, nil)
+	elseif event.kind == "ComedyPushUpCrushKnockdown" then
+		Present.clearG05BackPlates(visual)
+		Present.sendPacket(visual, {
+			kind = "G05PushUpCrush",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.matX or visual.bossX,
+			originZ = event.matZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			matScale = event.matScale or 2.0,
+			downDurationSec = event.downDurationSec or 5.0,
+		}, nil)
+	elseif event.kind == "ComedyPushUpFinisherFlex" then
+		Present.clearG05BackPlates(visual)
+		Present.sendPacket(visual, {
+			kind = "G05PushUpFinisher",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.matX or visual.bossX,
+			originZ = event.matZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			matScale = event.matScale or 2.0,
+			isPulse = false,
+		}, nil)
+	elseif event.kind == "ComedyPushUpFinisherPulse" then
+		local current = world
+		local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
+		if runtime ~= nil then
+			Present.applyG05FinisherPulseHits(visual, runtime, event)
+		end
+		Present.sendPacket(visual, {
+			kind = "G05PushUpFinisher",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = event.matX or visual.bossX,
+			originZ = event.matZ or visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			matScale = event.matScale or 2.0,
+			isPulse = true,
+		}, nil)
+	elseif event.kind == "ComedyPushUpEnded" then
+		Present.clearG05PushUpMat(visual)
+		Present.sendPacket(visual, {
+			kind = "G05PushUpEnd",
+			resetSeq = event.resetSeq or 0,
+			castId = event.castId or 0,
+			stageId = 0,
+			seq = event.comedyInstanceId or 0,
+			originX = visual.bossX,
+			originZ = visual.bossZ,
+			floorY = readTelegraphSurfaceY(visual.layout.originY),
+			reason = event.comedyReason or "Ended",
+		}, nil)
 	elseif event.kind == "BossRespawned" or event.kind == "BossReset" then
 		visual.bossX = visual.layout.bossSpawn.x
 		visual.bossZ = visual.layout.bossSpawn.z
@@ -11260,6 +11667,63 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			else
 				visual.comedyElevationY = 0
 			end
+		elseif activeComedy.patternId == "G05" then
+			local pu = activeComedy :: any
+			if pu.subPhase == "MatDrop" then
+				visual.comedyElevationY = 0
+				local dx = pu.matX - visual.bossX
+				local dz = pu.matZ - visual.bossZ
+				if dx * dx + dz * dz > 1e-4 then
+					local desiredYaw = math.atan2(-dx, -dz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.4, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+				end
+			elseif pu.subPhase == "RunningToMat" then
+				visual.comedyElevationY = 0
+				local dx = pu.matX - visual.bossX
+				local dz = pu.matZ - visual.bossZ
+				local distToMat = math.sqrt(dx * dx + dz * dz)
+				if distToMat > 0.5 then
+					local nx = dx / distToMat
+					local nz = dz / distToMat
+					local desiredYaw = math.atan2(-nx, -nz)
+					local alpha = math.clamp(dt * BossCombatFSM.resolveTurnRate(bossMonsterId) * 2.6, 0, 1)
+					visual.bossYaw += shortestAngle(visual.bossYaw, desiredYaw) * alpha
+					local approachCfg = Present.habitRules.getApproachConfig(bossMonsterId or 113)
+					local runSpeed = math.max(28, approachCfg.approachSpeed * 1.20)
+					local step = math.min(runSpeed * dt, distToMat)
+					if step > 1e-4 then
+						local layout = visual.layout
+						visual.bossX, visual.bossZ = BossPoseRules.computeArenaClampedLunge(
+							visual.bossX,
+							visual.bossZ,
+							nx,
+							nz,
+							step,
+							layout.bossArenaCenter.x,
+							layout.bossArenaCenter.z,
+							layout.bossArenaRadius
+						)
+						comedyMoved = true
+					end
+				end
+			elseif pu.subPhase == "PushUpMadness" then
+				visual.bossX = pu.matX
+				visual.bossZ = pu.matZ
+				visual.bossYaw = math.atan2(-pu.faceX, -pu.faceZ)
+				local trim = Present.comedyRules.getPushUpDownwardTrim(bossMonsterId)
+				visual.comedyElevationY = (pu.matTopY or 0) - trim
+				local bScale = if type(pu.matScale) == "number" and pu.matScale > 0 then pu.matScale * 0.5 else 1.0
+				Present.syncG05BackPlates(visual, pu, bossMonsterId, bScale)
+			elseif pu.subPhase == "CrushCollapse" or pu.subPhase == "FinisherFlex" or pu.subPhase == "Exhausted" then
+				visual.bossX = pu.matX
+				visual.bossZ = pu.matZ
+				visual.bossYaw = math.atan2(-pu.faceX, -pu.faceZ)
+				visual.comedyElevationY = 0
+				Present.clearG05BackPlates(visual)
+			else
+				visual.comedyElevationY = 0
+			end
 		else
 			visual.comedyElevationY = 0
 		end
@@ -11631,6 +12095,35 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 				gymFallbacks = { "Boss_Common_Knockdown_Enter", "Boss_AshWyvern_Knockdown_Loop" }
 				clipSpeed = 1.0
 				comedyForceLooped = false
+			end
+		elseif activeComedy.patternId == "G05" then
+			local pu = activeComedy :: any
+			if pu.subPhase == "RunningToMat" and comedyMoved then
+				gymClip = "Boss_Common_Chase_Loop"
+				gymFallbacks = { "Boss_AshWyvern_Walk", "Boss_Pen_Walk" }
+				clipSpeed = BossPoseRules.resolveBossApproachSpeed(bossMonsterId, boss.isEnraged) * 1.20
+				comedyForceLooped = true
+			elseif pu.subPhase == "PushUpMadness" then
+				gymClip = Present.comedyRules.PUSHUP_CLIP_NAME
+				gymFallbacks = { "Boss_Gym_Exercise_OverheadSquat", "Boss_AshWyvern_Idle" }
+				clipSpeed = pu.repSpeedMult or 1.0
+				comedyForceLooped = true
+			elseif pu.subPhase == "CrushCollapse" then
+				-- Per TASK-297: blend directly to Boss_Common_Knockdown_Loop to preserve prone crush silhouette.
+				gymClip = Present.comedyRules.PUSHUP_CRUSH_CLIP_NAME
+				gymFallbacks = { "Boss_AshWyvern_Knockdown_Loop" }
+				clipSpeed = 1.0
+				comedyForceLooped = true
+			elseif pu.subPhase == "FinisherFlex" then
+				gymClip = "Boss_Gym_Intro_Flex"
+				gymFallbacks = { "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.15
+				comedyForceLooped = false
+			elseif pu.subPhase == "Exhausted" then
+				gymClip = "Boss_Common_Exhausted_Tired"
+				gymFallbacks = { "Boss_AshWyvern_Idle" }
+				clipSpeed = 1.15
+				comedyForceLooped = true
 			end
 		end
 	elseif
@@ -13562,6 +14055,33 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 				kettlebellScale = kbScale,
 			}, nil)
 		end
+		if
+			(outcome.comedyPushUpPlateIncreased == true or outcome.comedyPushUpCrushed == true)
+			and clearedFloor ~= nil
+		then
+			local matScale = visual.g05PushUpMatScale
+				or (
+					if clearedFloor.activeComedy ~= nil and clearedFloor.activeComedy.patternId == "G05"
+						then (clearedFloor.activeComedy :: any).matScale
+						else 2.0
+				)
+			if outcome.comedyPushUpCrushed == true then
+				Present.clearG05BackPlates(visual)
+			end
+			Present.sendPacket(visual, {
+				kind = "G05PushUpBackPlate",
+				resetSeq = clearedFloor.bossResetSeq,
+				castId = clearedFloor.bossCastSeq,
+				stageId = 0,
+				seq = outcome.comedyPushUpInstanceId or 0,
+				originX = visual.bossX,
+				originZ = visual.bossZ,
+				floorY = readTelegraphSurfaceY(visual.layout.originY),
+				matScale = matScale,
+				backPlates = outcome.comedyPushUpBackPlates or 1,
+				crushed = outcome.comedyPushUpCrushed == true,
+			}, nil)
+		end
 		if outcome.comedyCancelledReason ~= nil and clearedFloor ~= nil then
 			if outcome.comedyCancelledPattern == "G03" then
 				Present.clearG03Barbell(visual, true)
@@ -13608,6 +14128,19 @@ function DungeonRuntimeAdapter.applyPlayerBossHit(
 				Present.clearG06Treadmill(visual)
 				Present.sendPacket(visual, {
 					kind = "G06TreadmillEnd",
+					resetSeq = clearedFloor.bossResetSeq,
+					castId = clearedFloor.bossCastSeq,
+					stageId = 0,
+					seq = outcome.comedyCancelledInstanceId or 0,
+					originX = visual.bossX,
+					originZ = visual.bossZ,
+					floorY = readTelegraphSurfaceY(visual.layout.originY),
+					reason = outcome.comedyCancelledReason,
+				}, nil)
+			elseif outcome.comedyCancelledPattern == "G05" then
+				Present.clearG05PushUpMat(visual)
+				Present.sendPacket(visual, {
+					kind = "G05PushUpEnd",
 					resetSeq = clearedFloor.bossResetSeq,
 					castId = clearedFloor.bossCastSeq,
 					stageId = 0,

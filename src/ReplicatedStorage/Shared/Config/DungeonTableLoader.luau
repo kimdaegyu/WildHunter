@@ -245,6 +245,14 @@ local DEFAULT_CONSTS: { [string]: number } = {
 	BossG06WallCrashFallSec = 1.15,
 	BossG06WallCrashDownSec = 5,
 	BossG06LaunchApexHeight = 10,
+	BossG05TotalReps = 5,
+	BossG05ShockwaveDamageMult = 0.85,
+	BossG05FinisherDamageMult = 1.1,
+	BossG05LaneHalfWidth = 5.5,
+	BossG05LaneLength = 68,
+	BossG05CrushDpsSec = 2.6,
+	BossG05CrushDownSec = 5,
+	BossG05ExhaustedSec = 2,
 }
 
 local MOB_ATTACK_MODES: { string } = { "Melee", "Projectile" }
@@ -811,6 +819,14 @@ function DungeonTableLoader.build(tables: DungeonTablesInput): LoadedDungeonData
 		g06WallCrashFallSec = constValue(tables.consts, "BossG06WallCrashFallSec"),
 		g06WallCrashDownSec = constValue(tables.consts, "BossG06WallCrashDownSec"),
 		g06LaunchApexHeight = constValue(tables.consts, "BossG06LaunchApexHeight"),
+		g05TotalReps = constValue(tables.consts, "BossG05TotalReps"),
+		g05ShockwaveDamageMult = constValue(tables.consts, "BossG05ShockwaveDamageMult"),
+		g05FinisherDamageMult = constValue(tables.consts, "BossG05FinisherDamageMult"),
+		g05LaneHalfWidth = constValue(tables.consts, "BossG05LaneHalfWidth"),
+		g05LaneLength = constValue(tables.consts, "BossG05LaneLength"),
+		g05CrushDpsSec = constValue(tables.consts, "BossG05CrushDpsSec"),
+		g05CrushDownSec = constValue(tables.consts, "BossG05CrushDownSec"),
+		g05ExhaustedSec = constValue(tables.consts, "BossG05ExhaustedSec"),
 	})
 	local useTempCombatPrefabs = constBool(tables.consts, "UseTempCombatPrefabs", false)
 	local tempSwarmTestCount = constValue(tables.consts, "TempSwarmTestCount")

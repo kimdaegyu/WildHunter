@@ -639,12 +639,12 @@ return function(t: any)
 		assert.falsy(sample.activeHazard)
 	end)
 
-	t.test("5-candidate pool scheduling respects maxPerEncounter = 3 and the 40s cooldown", function()
+	t.test("6-candidate pool scheduling respects maxPerEncounter = 3 and the 40s cooldown", function()
 		for _, monsterId in { 113, 115 } do
 			local comedy = BossGymComedyRules.createSchedulerState(monsterId)
 			local selectedIds: { string } = {}
 			local starts: { number } = {}
-			local rolls = { 0.80, 0.10, 0.90 }
+			local rolls = { 0.90, 0.10, 0.90 }
 			local rollIndex = 1
 			local activeUntil: number? = nil
 			local t = 0
@@ -675,7 +675,7 @@ return function(t: any)
 			end
 			assert.equal(#selectedIds, 3)
 			assert.equal(comedy.usedCount, 3)
-			assert.equal(selectedIds[1], "G06")
+			assert.equal(selectedIds[1], "G05")
 			assert.truthy(selectedIds[2] ~= selectedIds[1])
 			assert.truthy(selectedIds[3] ~= selectedIds[1] and selectedIds[3] ~= selectedIds[2])
 			assert.truthy(starts[2] >= starts[1] + 40)
@@ -803,5 +803,168 @@ return function(t: any)
 		assert.falsy(launching.grantWallCrashDownReward)
 		local sample = BossGymComedyRules.sampleTreadmillLaunch(launching)
 		assert.falsy(sample.inFlight)
+	end)
+
+	local function g05Placement(monsterId: number, bossScale: number): BossGymComedyRules.PushUpPlacement
+		local placement = BossGymComedyRules.resolvePushUpPlacement({
+			arenaCenterX = 0,
+			arenaCenterZ = 0,
+			arenaRadius = 75,
+			bossX = 0,
+			bossZ = 0,
+			bossScale = bossScale,
+			monsterId = monsterId,
+		})
+		assert.truthy(placement ~= nil)
+		return placement :: BossGymComedyRules.PushUpPlacement
+	end
+
+	local function mountG05(monsterId: number, bossScale: number): BossGymComedyRules.PushUpState
+		local placement = g05Placement(monsterId, bossScale)
+		local state = BossGymComedyRules.createPushUpState(1, placement, monsterId, 100, 20, nil)
+		state = select(1, BossGymComedyRules.stepPushUp(state, 0.75, 0, 0))
+		return select(1, BossGymComedyRules.stepPushUp(state, 0.05, state.matX, state.matZ))
+	end
+
+	t.test("B13/B15 G05 full 5-rep alternating Plus/Cross completion through FinisherFlex and Exhausted", function()
+		for _, spec in { { id = 113, scale = 1.30 }, { id = 115, scale = 0.85 } } do
+			local state = mountG05(spec.id, spec.scale)
+			assert.equal(state.subPhase, "PushUpMadness")
+			local waves = 0
+			local plusHits = 0
+			local crossHits = 0
+			local safeMisses = 0
+			for rep = 1, 5 do
+				assert.equal(state.repIndex, rep)
+				assert.equal(state.wavePattern, BossGymComedyRules.getPushUpWavePattern(rep))
+				local duration = state.repDurationSec
+				local impactAt = duration * BossGymComedyRules.PUSHUP_IMPACT_NORMALIZED
+				local beforeImpact = impactAt - state.repElapsed - 0.001
+				if beforeImpact > 0 then
+					state = select(1, BossGymComedyRules.stepPushUp(state, beforeImpact, state.matX, state.matZ))
+				end
+				assert.falsy(state.repShockwaveFired)
+				local events: { string }
+				state, events = BossGymComedyRules.stepPushUp(state, 0.002, state.matX, state.matZ)
+				assert.equal(#events, 1)
+				assert.equal(events[1], "PushUpShockwave")
+				waves += 1
+				local laneX = state.matX + state.faceX * 12
+				local laneZ = state.matZ + state.faceZ * 12
+				local safeX = state.matX + (state.faceX + -state.faceZ) * 8
+				local safeZ = state.matZ + (state.faceZ + state.faceX) * 8
+				if state.wavePattern == "Plus" then
+					assert.truthy(
+						BossGymComedyRules.evaluatePushUpCrossHit(
+							state.matX,
+							state.matZ,
+							state.faceX,
+							state.faceZ,
+							state.wavePattern,
+							state.laneHalfWidth,
+							state.laneLength,
+							laneX,
+							laneZ
+						)
+					)
+					assert.falsy(
+						BossGymComedyRules.evaluatePushUpCrossHit(
+							state.matX,
+							state.matZ,
+							state.faceX,
+							state.faceZ,
+							state.wavePattern,
+							state.laneHalfWidth,
+							state.laneLength,
+							safeX,
+							safeZ
+						)
+					)
+					plusHits += 1
+					safeMisses += 1
+				else
+					assert.truthy(
+						BossGymComedyRules.evaluatePushUpCrossHit(
+							state.matX,
+							state.matZ,
+							state.faceX,
+							state.faceZ,
+							state.wavePattern,
+							state.laneHalfWidth,
+							state.laneLength,
+							safeX,
+							safeZ
+						)
+					)
+					assert.falsy(
+						BossGymComedyRules.evaluatePushUpCrossHit(
+							state.matX,
+							state.matZ,
+							state.faceX,
+							state.faceZ,
+							state.wavePattern,
+							state.laneHalfWidth,
+							state.laneLength,
+							laneX,
+							laneZ
+						)
+					)
+					crossHits += 1
+				end
+				state = select(
+					1,
+					BossGymComedyRules.stepPushUp(state, duration - state.repElapsed + 1e-6, state.matX, state.matZ)
+				)
+			end
+			assert.equal(waves, 5)
+			assert.equal(plusHits, 3)
+			assert.equal(crossHits, 2)
+			assert.equal(safeMisses, 3)
+			assert.equal(state.subPhase, "FinisherFlex")
+			state = select(1, BossGymComedyRules.stepPushUp(state, 0.55, state.matX, state.matZ))
+			assert.truthy(state.finisherPulseFired)
+			state = select(1, BossGymComedyRules.stepPushUp(state, 0.60, state.matX, state.matZ))
+			assert.equal(state.subPhase, "Exhausted")
+			state = select(1, BossGymComedyRules.stepPushUp(state, 2.0, state.matX, state.matZ))
+			assert.equal(state.subPhase, "Resolved_Completed")
+			assert.falsy(state.grantCrushDownReward)
+			assert.equal(state.downDurationSec, 0)
+		end
+	end)
+
+	t.test("B13/B15 G05 3-plate overload crush mid-rep grants 5.0s GroggyExpose", function()
+		for _, spec in { { id = 113, scale = 1.30 }, { id = 115, scale = 0.85 } } do
+			local state = mountG05(spec.id, spec.scale)
+			state = select(1, BossGymComedyRules.stepPushUp(state, 0.40, state.matX, state.matZ))
+			assert.equal(state.subPhase, "PushUpMadness")
+			local crushed: boolean
+			state, _, crushed = BossGymComedyRules.applyPushUpBackDamage(state, state.backLoadThreshold)
+			assert.truthy(crushed)
+			assert.equal(state.subPhase, "CrushCollapse")
+			assert.equal(state.backPlates, 3)
+			state = select(1, BossGymComedyRules.stepPushUp(state, 0.55, state.matX, state.matZ))
+			assert.equal(state.subPhase, "Resolved_Crushed")
+			assert.truthy(state.grantCrushDownReward)
+			assert.equal(state.downDurationSec, 5.0)
+		end
+	end)
+
+	t.test("Tail-break during G05 push-up and mid-collapse cancels without a crush reward", function()
+		local madness = mountG05(113, 1.30)
+		madness = select(1, BossGymComedyRules.stepPushUp(madness, 0.40, madness.matX, madness.matZ))
+		local cancelled: boolean
+		madness, cancelled = BossGymComedyRules.onPushUpBossTailBroken(madness)
+		assert.truthy(cancelled)
+		assert.equal(madness.subPhase, "Cancelled_TailBroken")
+		assert.falsy(madness.grantCrushDownReward)
+
+		local collapsing = mountG05(115, 0.85)
+		collapsing = select(1, BossGymComedyRules.applyPushUpBackDamage(collapsing, collapsing.backLoadThreshold))
+		assert.equal(collapsing.subPhase, "CrushCollapse")
+		collapsing, cancelled = BossGymComedyRules.onPushUpBossTailBroken(collapsing)
+		assert.truthy(cancelled)
+		assert.equal(collapsing.subPhase, "Cancelled_TailBroken")
+		assert.falsy(collapsing.grantCrushDownReward)
+		assert.equal(collapsing.downDurationSec, 0)
 	end)
 end

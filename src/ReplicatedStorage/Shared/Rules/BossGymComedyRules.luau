@@ -1,10 +1,10 @@
 --!strict
--- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, and G06 Treadmill Overdrive state machines.
+-- Pure boss gym-comedy scheduler, G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, and G05 Push-Up Madness state machines.
 -- Zero Roblox engine globals. Callers inject clocks, HP, and arena samples.
 
 local BossGymComedyRules = {}
 
-export type ComedyPatternId = "G02" | "G03" | "G01" | "G04" | "G06"
+export type ComedyPatternId = "G02" | "G03" | "G01" | "G04" | "G06" | "G05"
 
 export type ComedyConfig = {
 	minElapsedSec: number,
@@ -63,6 +63,18 @@ export type ComedyConfig = {
 	g06WallCrashFallSec: number,
 	g06WallCrashDownSec: number,
 	g06LaunchApexHeight: number,
+	g05DropSec: number,
+	g05RunTimeoutSec: number,
+	g05TotalReps: number,
+	g05ShockwaveDamageMult: number,
+	g05FinisherDamageMult: number,
+	g05LaneHalfWidth: number,
+	g05LaneLength: number,
+	g05CrushDpsSec: number,
+	g05CrushCollapseSec: number,
+	g05CrushDownSec: number,
+	g05FinisherFlexSec: number,
+	g05ExhaustedSec: number,
 }
 
 export type SchedulerState = {
@@ -592,7 +604,109 @@ export type TreadmillState = {
 	downDurationSec: number,
 }
 
-export type ActiveComedyState = MirrorState | SquatState | ProteinState | KettlebellState | TreadmillState
+export type PushUpWavePattern = "Plus" | "Cross"
+
+export type PushUpPitchProfile = {
+	spineBaseY: number,
+	spineSpan: number,
+	dipPitchDeg: number,
+	extendPitchDeg: number,
+}
+
+export type PushUpBackPlateProfile = {
+	plateScale: number,
+	stackSpacingStuds: number,
+	backHeightFactor: number,
+	backHeightDropU: number,
+	backOffsetZFactor: number,
+	backTiltDeg: number,
+}
+
+export type PushUpPlacementContext = {
+	arenaCenterX: number,
+	arenaCenterZ: number,
+	arenaRadius: number,
+	bossX: number,
+	bossZ: number,
+	bossScale: number?,
+	monsterId: number?,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?,
+	baseAngleRad: number?,
+}
+
+export type PushUpPlacement = {
+	matX: number,
+	matZ: number,
+	matScale: number,
+	matTopY: number,
+	faceX: number,
+	faceZ: number,
+	rearX: number,
+	rearZ: number,
+}
+
+export type G05SubPhase =
+	"MatDrop"
+	| "RunningToMat"
+	| "PushUpMadness"
+	| "CrushCollapse"
+	| "FinisherFlex"
+	| "Exhausted"
+	| "Resolved_Crushed"
+	| "Resolved_Completed"
+	| "Cancelled_TailBroken"
+	| "Cancelled_Aborted"
+
+export type G05StepEvent =
+	"PushUpRunStarted"
+	| "PushUpStarted"
+	| "PushUpRepStarted"
+	| "PushUpShockwave"
+	| "PushUpCrushCollapse"
+	| "PushUpCrushKnockdown"
+	| "PushUpFinisherFlex"
+	| "PushUpFinisherPulse"
+	| "PushUpExhausted"
+	| "PushUpCompleted"
+
+export type PushUpState = {
+	patternId: "G05",
+	instanceId: number,
+	subPhase: G05SubPhase,
+	startedAt: number,
+	subPhaseElapsed: number,
+	matX: number,
+	matZ: number,
+	matScale: number,
+	matTopY: number,
+	faceX: number,
+	faceZ: number,
+	rearX: number,
+	rearZ: number,
+	monsterId: number,
+	repIndex: number,
+	totalReps: number,
+	repElapsed: number,
+	repDurationSec: number,
+	repSpeedMult: number,
+	wavePattern: PushUpWavePattern,
+	repShockwaveFired: boolean,
+	shockwavesEmitted: number,
+	finisherPulseFired: boolean,
+	backLoadDamage: number,
+	backLoadThreshold: number,
+	backPlates: number,
+	laneHalfWidth: number,
+	laneLength: number,
+	shockwaveDamageMult: number,
+	finisherDamageMult: number,
+	resolved: boolean,
+	grantCrushDownReward: boolean,
+	downDurationSec: number,
+}
+
+export type ActiveComedyState = MirrorState | SquatState | ProteinState | KettlebellState | TreadmillState | PushUpState
 
 BossGymComedyRules.MIRROR_DIST_RATIO = 0.72
 BossGymComedyRules.FLEX_CLIP_NAME = "Boss_Gym_Intro_Flex"
@@ -654,6 +768,17 @@ BossGymComedyRules.TREADMILL_CONSOLE_HITBOX_OFFSET_Z = -5.80
 BossGymComedyRules.TREADMILL_REAR_LIP_OFFSET_Z = 7.67
 BossGymComedyRules.TREADMILL_ARRIVAL_TOLERANCE_STUDS = 2.5
 BossGymComedyRules.TREADMILL_FLIGHT_APEX_HEIGHT = 10.0
+BossGymComedyRules.PUSHUP_CLIP_NAME = "Boss_Gym_Exercise_PushUp"
+BossGymComedyRules.PUSHUP_CRUSH_CLIP_NAME = "Boss_Common_Knockdown_Loop"
+BossGymComedyRules.PUSHUP_CLIP_LENGTH_SEC = 1.5333333
+BossGymComedyRules.PUSHUP_BOTTOM_NORMALIZED = 1 / 46
+BossGymComedyRules.PUSHUP_IMPACT_NORMALIZED = 45 / 46
+BossGymComedyRules.PUSHUP_REP_SPEED_MULTS = { 1.00, 1.10, 1.22, 1.38, 1.55 }
+BossGymComedyRules.PUSHUP_MAX_BACK_PLATES = 3
+BossGymComedyRules.PUSHUP_MAT_DIST_RATIO = 18 / 75
+BossGymComedyRules.PUSHUP_MAT_TOP_Y = 0.43
+BossGymComedyRules.PUSHUP_BOSS_FORWARD_OFFSET_Z = 0
+BossGymComedyRules.PUSHUP_ARRIVAL_TOLERANCE_STUDS = 2.5
 
 local PILOT_B13 = 113
 local PILOT_B15 = 115
@@ -686,6 +811,15 @@ local TREADMILL_WALL_IMPACT_INSET = 5
 local TREADMILL_REBOUND_LIP_PAD = 4
 local TREADMILL_REBOUND_WALL_INSET = 10
 local TREADMILL_LAUNCH_WALL_SPLIT = 0.78
+local PUSHUP_DOORWAY_PAD_STUDS = 10
+local PUSHUP_FORBIDDEN_PAD_STUDS = 12
+local PUSHUP_WALL_CLEARANCE_STUDS = 8.0
+local PUSHUP_MAT_HALF_EXTENT = 8.4
+local PUSHUP_PREFERRED_DIST_MIN = 8
+local PUSHUP_PREFERRED_DIST_MAX = 48
+local PUSHUP_PREFERRED_DIST_TARGET = 20
+local PUSHUP_FINISHER_PULSE_SEC = 0.55
+local INV_SQRT2 = math.sqrt(0.5)
 local DEFAULT_BOSS_SCALE = 1
 local BEAT_EPS = 1e-9
 local CANDIDATE_ROLL_MAX = 1 - 1e-9
@@ -751,6 +885,18 @@ local DEFAULT_CONFIG: ComedyConfig = {
 	g06WallCrashFallSec = 1.15,
 	g06WallCrashDownSec = 5.00,
 	g06LaunchApexHeight = 10.00,
+	g05DropSec = 0.75,
+	g05RunTimeoutSec = 3.00,
+	g05TotalReps = 5,
+	g05ShockwaveDamageMult = 0.85,
+	g05FinisherDamageMult = 1.10,
+	g05LaneHalfWidth = 5.50,
+	g05LaneLength = 68.0,
+	g05CrushDpsSec = 2.60,
+	g05CrushCollapseSec = 0.55,
+	g05CrushDownSec = 5.00,
+	g05FinisherFlexSec = 1.15,
+	g05ExhaustedSec = 2.00,
 }
 
 local function isFinite(value: any): boolean
@@ -760,6 +906,13 @@ end
 local function finiteOr(value: any, fallback: number): number
 	if isFinite(value) then
 		return value
+	end
+	return fallback
+end
+
+local function finitePositive(value: any, fallback: number): number
+	if isFinite(value) and (value :: number) > 0 then
+		return value :: number
 	end
 	return fallback
 end
@@ -828,6 +981,18 @@ local function copyConfig(config: ComedyConfig): ComedyConfig
 		g06WallCrashFallSec = config.g06WallCrashFallSec,
 		g06WallCrashDownSec = config.g06WallCrashDownSec,
 		g06LaunchApexHeight = config.g06LaunchApexHeight,
+		g05DropSec = config.g05DropSec,
+		g05RunTimeoutSec = config.g05RunTimeoutSec,
+		g05TotalReps = config.g05TotalReps,
+		g05ShockwaveDamageMult = config.g05ShockwaveDamageMult,
+		g05FinisherDamageMult = config.g05FinisherDamageMult,
+		g05LaneHalfWidth = config.g05LaneHalfWidth,
+		g05LaneLength = config.g05LaneLength,
+		g05CrushDpsSec = config.g05CrushDpsSec,
+		g05CrushCollapseSec = config.g05CrushCollapseSec,
+		g05CrushDownSec = config.g05CrushDownSec,
+		g05FinisherFlexSec = config.g05FinisherFlexSec,
+		g05ExhaustedSec = config.g05ExhaustedSec,
 	}
 end
 
@@ -1044,6 +1209,44 @@ local function copyTreadmill(state: TreadmillState): TreadmillState
 		despawnTreadmillOnLaunch = state.despawnTreadmillOnLaunch == true,
 		resolved = state.resolved == true,
 		grantWallCrashDownReward = state.grantWallCrashDownReward == true,
+		downDurationSec = state.downDurationSec,
+	}
+end
+
+local function copyPushUp(state: PushUpState): PushUpState
+	return {
+		patternId = "G05",
+		instanceId = state.instanceId,
+		subPhase = state.subPhase,
+		startedAt = state.startedAt,
+		subPhaseElapsed = state.subPhaseElapsed,
+		matX = state.matX,
+		matZ = state.matZ,
+		matScale = state.matScale,
+		matTopY = state.matTopY,
+		faceX = state.faceX,
+		faceZ = state.faceZ,
+		rearX = state.rearX,
+		rearZ = state.rearZ,
+		monsterId = state.monsterId,
+		repIndex = state.repIndex,
+		totalReps = state.totalReps,
+		repElapsed = state.repElapsed,
+		repDurationSec = state.repDurationSec,
+		repSpeedMult = state.repSpeedMult,
+		wavePattern = state.wavePattern,
+		repShockwaveFired = state.repShockwaveFired == true,
+		shockwavesEmitted = state.shockwavesEmitted,
+		finisherPulseFired = state.finisherPulseFired == true,
+		backLoadDamage = state.backLoadDamage,
+		backLoadThreshold = state.backLoadThreshold,
+		backPlates = state.backPlates,
+		laneHalfWidth = state.laneHalfWidth,
+		laneLength = state.laneLength,
+		shockwaveDamageMult = state.shockwaveDamageMult,
+		finisherDamageMult = state.finisherDamageMult,
+		resolved = state.resolved == true,
+		grantCrushDownReward = state.grantCrushDownReward == true,
 		downDurationSec = state.downDurationSec,
 	}
 end
@@ -1291,12 +1494,24 @@ function BossGymComedyRules.resolveConfig(overrides: { [string]: any }?): Comedy
 	resolved.g06WallCrashFallSec = finiteOr(source.g06WallCrashFallSec, DEFAULT_CONFIG.g06WallCrashFallSec)
 	resolved.g06WallCrashDownSec = finiteOr(source.g06WallCrashDownSec, DEFAULT_CONFIG.g06WallCrashDownSec)
 	resolved.g06LaunchApexHeight = finiteOr(source.g06LaunchApexHeight, DEFAULT_CONFIG.g06LaunchApexHeight)
+	resolved.g05DropSec = finiteOr(source.g05DropSec, DEFAULT_CONFIG.g05DropSec)
+	resolved.g05RunTimeoutSec = finiteOr(source.g05RunTimeoutSec, DEFAULT_CONFIG.g05RunTimeoutSec)
+	resolved.g05TotalReps = clampTotalReps(source.g05TotalReps, DEFAULT_CONFIG.g05TotalReps)
+	resolved.g05ShockwaveDamageMult = finiteOr(source.g05ShockwaveDamageMult, DEFAULT_CONFIG.g05ShockwaveDamageMult)
+	resolved.g05FinisherDamageMult = finiteOr(source.g05FinisherDamageMult, DEFAULT_CONFIG.g05FinisherDamageMult)
+	resolved.g05LaneHalfWidth = finiteOr(source.g05LaneHalfWidth, DEFAULT_CONFIG.g05LaneHalfWidth)
+	resolved.g05LaneLength = finiteOr(source.g05LaneLength, DEFAULT_CONFIG.g05LaneLength)
+	resolved.g05CrushDpsSec = finiteOr(source.g05CrushDpsSec, DEFAULT_CONFIG.g05CrushDpsSec)
+	resolved.g05CrushCollapseSec = finiteOr(source.g05CrushCollapseSec, DEFAULT_CONFIG.g05CrushCollapseSec)
+	resolved.g05CrushDownSec = finiteOr(source.g05CrushDownSec, DEFAULT_CONFIG.g05CrushDownSec)
+	resolved.g05FinisherFlexSec = finiteOr(source.g05FinisherFlexSec, DEFAULT_CONFIG.g05FinisherFlexSec)
+	resolved.g05ExhaustedSec = finiteOr(source.g05ExhaustedSec, DEFAULT_CONFIG.g05ExhaustedSec)
 	return resolved
 end
 
 function BossGymComedyRules.getCandidatePool(monsterId: number): { ComedyPatternId }
 	if monsterId == PILOT_B13 or monsterId == PILOT_B15 then
-		return { "G02", "G03", "G01", "G04", "G06" }
+		return { "G02", "G03", "G01", "G04", "G06", "G05" }
 	end
 	return {}
 end
@@ -1783,6 +1998,7 @@ function BossGymComedyRules.isTerminal(state: ActiveComedyState?): boolean
 		or state.subPhase == "Resolved_Recovered"
 		or state.subPhase == "Resolved_WallCrashed"
 		or state.subPhase == "Resolved_Finished"
+		or state.subPhase == "Resolved_Crushed"
 		or state.subPhase == "Cancelled_TailBroken"
 		or state.subPhase == "Cancelled_Aborted"
 end
@@ -2423,15 +2639,20 @@ local LOW_PRIORITY_COMEDY_CALLOUTS: { [string]: boolean } = {
 	BossG06SpeedUp = true,
 	BossG06Overdrive = true,
 	BossG06Finished = true,
+	BossG05Spawn = true,
+	BossG05BackPlate = true,
+	BossG05Finisher = true,
+	BossG05Completed = true,
 }
 
 -- Returns false when an incoming low-priority comedy callout
 -- (BossG02Mirror / BossG02MirrorNoTail / BossG03Squat / BossG03FinalRep / BossG03Exhausted
 -- / BossG01Protein / BossG01Drink / BossG01Rage / BossG01Exhausted
 -- / BossG04Spawn / BossG04Slip / BossG04OffBalance / BossG04Recovered
--- / BossG06Spawn / BossG06SpeedUp / BossG06Overdrive / BossG06Finished)
+-- / BossG06Spawn / BossG06SpeedUp / BossG06Overdrive / BossG06Finished
+-- / BossG05Spawn / BossG05BackPlate / BossG05Finisher / BossG05Completed)
 -- would overwrite a higher-priority active callout (BossClimaxCombo, BossPartBreak, BossTimerExpired).
--- BossG02Shatter, BossG03Topple, BossG01Interrupt, BossG04Topple, and BossG06WallCrash remain allowed to preempt.
+-- BossG02Shatter, BossG03Topple, BossG01Interrupt, BossG04Topple, BossG06WallCrash, and BossG05Crush remain allowed to preempt.
 function BossGymComedyRules.shouldPreemptCallout(activeName: string?, incomingName: string): boolean
 	if type(incomingName) ~= "string" or incomingName == "" then
 		return false
@@ -2550,6 +2771,29 @@ function BossGymComedyRules.resolveTreadmillVfxCounts(reducedVfx: boolean?): Tre
 		buttonSparks = 6,
 		launchSparks = 10,
 		wallDebris = 12,
+	}
+end
+
+export type PushUpVfxCounts = {
+	laneSparks: number,
+	plateSparks: number,
+	crushDebris: number,
+}
+
+-- Normal: { laneSparks = 8, plateSparks = 6, crushDebris = 12 }
+-- reducedVfx = true: { laneSparks = 4, plateSparks = 3, crushDebris = 6 }
+function BossGymComedyRules.resolvePushUpVfxCounts(reducedVfx: boolean?): PushUpVfxCounts
+	if reducedVfx == true then
+		return {
+			laneSparks = 4,
+			plateSparks = 3,
+			crushDebris = 6,
+		}
+	end
+	return {
+		laneSparks = 8,
+		plateSparks = 6,
+		crushDebris = 12,
 	}
 end
 
@@ -4667,6 +4911,628 @@ function BossGymComedyRules.cancelTreadmill(state: TreadmillState): TreadmillSta
 	nextState.subPhase = "Cancelled_Aborted"
 	nextState.resolved = true
 	nextState.grantWallCrashDownReward = false
+	nextState.downDurationSec = 0
+	return nextState
+end
+
+function BossGymComedyRules.computePushUpMatScale(bossScale: number?, monsterId: number?): number
+	if isFinite(bossScale) and (bossScale :: number) > 0 then
+		return math.clamp(math.round(((bossScale :: number) * 2) * 100) / 100, 1.0, 4.0)
+	end
+	if monsterId == PILOT_B13 then
+		return 2.60
+	end
+	if monsterId == PILOT_B15 then
+		return 1.70
+	end
+	return 2.00
+end
+
+function BossGymComedyRules.computePushUpMatTopY(matScale: number): number
+	local safeScale = if isFinite(matScale) and matScale > 0 then matScale else 2.0
+	return BossGymComedyRules.PUSHUP_MAT_TOP_Y * safeScale
+end
+
+function BossGymComedyRules.getPushUpDownwardTrim(monsterId: number?): number
+	if monsterId == PILOT_B13 then
+		return 1.55
+	end
+	if monsterId == PILOT_B15 then
+		return 1.04
+	end
+	return 1.30
+end
+
+function BossGymComedyRules.getPushUpPitchProfile(monsterId: number?): PushUpPitchProfile
+	if monsterId == PILOT_B13 then
+		return { spineBaseY = -7.80536, spineSpan = 6.2721, dipPitchDeg = 2.8, extendPitchDeg = -1.2 }
+	end
+	if monsterId == PILOT_B15 then
+		return { spineBaseY = -5.1873, spineSpan = 3.882, dipPitchDeg = 2.3, extendPitchDeg = -1.2 }
+	end
+	return { spineBaseY = -6.5, spineSpan = 5.0, dipPitchDeg = 2.5, extendPitchDeg = -1.2 }
+end
+
+function BossGymComedyRules.computePushUpPitchDeg(monsterId: number?, spineLocalY: number): (number, number)
+	local profile = BossGymComedyRules.getPushUpPitchProfile(monsterId)
+	local span = if profile.spineSpan > 1e-9 then profile.spineSpan else 1
+	local u = math.clamp((finiteOr(spineLocalY, profile.spineBaseY) - profile.spineBaseY) / span, 0, 1)
+	local pitchDeg = profile.dipPitchDeg * (1 - u) + profile.extendPitchDeg * u
+	return pitchDeg, u
+end
+
+function BossGymComedyRules.getPushUpBackPlateProfile(monsterId: number?, bossScale: number?): PushUpBackPlateProfile
+	local safeBossScale = 1.0
+	if isFinite(bossScale) and (bossScale :: number) > 0 then
+		safeBossScale = bossScale :: number
+	elseif monsterId == PILOT_B13 then
+		safeBossScale = 1.30
+	elseif monsterId == PILOT_B15 then
+		safeBossScale = 0.85
+	end
+	local backHeightFactor = 3.10
+	if monsterId == PILOT_B13 then
+		backHeightFactor = 3.32
+	elseif monsterId == PILOT_B15 then
+		backHeightFactor = 2.91
+	end
+	return {
+		plateScale = 2.22 * safeBossScale,
+		stackSpacingStuds = 1.045 * safeBossScale,
+		backHeightFactor = backHeightFactor,
+		backHeightDropU = 0.30,
+		backOffsetZFactor = 0.80,
+		backTiltDeg = 16.0,
+	}
+end
+
+function BossGymComedyRules.getPushUpRepSpeedMult(repIndex: number): number
+	local idx = math.clamp(math.floor(finiteOr(repIndex, 1)), 1, #BossGymComedyRules.PUSHUP_REP_SPEED_MULTS)
+	return BossGymComedyRules.PUSHUP_REP_SPEED_MULTS[idx]
+end
+
+function BossGymComedyRules.getPushUpWavePattern(repIndex: number): PushUpWavePattern
+	local idx = math.max(1, math.floor(finiteOr(repIndex, 1)))
+	if idx % 2 == 0 then
+		return "Cross"
+	end
+	return "Plus"
+end
+
+function BossGymComedyRules.computePushUpBackLoadThreshold(referencePartyDps: number, config: ComedyConfig?): number
+	local active = resolveActiveConfig(config)
+	return math.max(1, finitePositive(referencePartyDps, 1) * active.g05CrushDpsSec)
+end
+
+local function pushUpDoorwayClearance(doorway: ArenaDoorwaySample): number
+	local width = DEFAULT_DOORWAY_WIDTH
+	if isFinite(doorway.widthStuds) and (doorway.widthStuds :: number) > 0 then
+		width = doorway.widthStuds :: number
+	end
+	return width * 0.5 + PUSHUP_DOORWAY_PAD_STUDS
+end
+
+local function pushUpCandidateBlocked(
+	matX: number,
+	matZ: number,
+	matDist: number,
+	matScale: number,
+	arenaRadius: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): boolean
+	if matDist + PUSHUP_MAT_HALF_EXTENT * matScale > arenaRadius - PUSHUP_WALL_CLEARANCE_STUDS then
+		return true
+	end
+	if type(doorways) == "table" then
+		for _, doorway in doorways do
+			if isFinite(doorway.x) and isFinite(doorway.z) then
+				if dist(matX, matZ, doorway.x, doorway.z) < pushUpDoorwayClearance(doorway) then
+					return true
+				end
+			end
+		end
+	end
+	if type(forbiddenCircles) == "table" then
+		for _, circle in forbiddenCircles do
+			if isFinite(circle.x) and isFinite(circle.z) then
+				local radius = 0
+				if isFinite(circle.radius) then
+					radius = math.max(0, circle.radius)
+				end
+				if dist(matX, matZ, circle.x, circle.z) < radius + PUSHUP_FORBIDDEN_PAD_STUDS then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function pushUpMinClearance(
+	matX: number,
+	matZ: number,
+	matDist: number,
+	matScale: number,
+	arenaRadius: number,
+	doorways: { ArenaDoorwaySample }?,
+	forbiddenCircles: { ForbiddenCircle }?
+): number
+	local minClearance = (arenaRadius - PUSHUP_WALL_CLEARANCE_STUDS) - (matDist + PUSHUP_MAT_HALF_EXTENT * matScale)
+	if type(doorways) == "table" then
+		for _, doorway in doorways do
+			if isFinite(doorway.x) and isFinite(doorway.z) then
+				local gap = dist(matX, matZ, doorway.x, doorway.z) - pushUpDoorwayClearance(doorway)
+				if gap < minClearance then
+					minClearance = gap
+				end
+			end
+		end
+	end
+	if type(forbiddenCircles) == "table" then
+		for _, circle in forbiddenCircles do
+			if isFinite(circle.x) and isFinite(circle.z) then
+				local radius = 0
+				if isFinite(circle.radius) then
+					radius = math.max(0, circle.radius)
+				end
+				local gap = dist(matX, matZ, circle.x, circle.z) - (radius + PUSHUP_FORBIDDEN_PAD_STUDS)
+				if gap < minClearance then
+					minClearance = gap
+				end
+			end
+		end
+	end
+	return minClearance
+end
+
+function BossGymComedyRules.resolvePushUpPlacement(ctx: PushUpPlacementContext): PushUpPlacement?
+	if type(ctx) ~= "table" then
+		return nil
+	end
+	if
+		not isFinite(ctx.arenaCenterX)
+		or not isFinite(ctx.arenaCenterZ)
+		or not isFinite(ctx.arenaRadius)
+		or not isFinite(ctx.bossX)
+		or not isFinite(ctx.bossZ)
+		or ctx.arenaRadius <= 0
+	then
+		return nil
+	end
+
+	local arenaRadius = ctx.arenaRadius
+	local matDist = arenaRadius * BossGymComedyRules.PUSHUP_MAT_DIST_RATIO
+	local matScale = BossGymComedyRules.computePushUpMatScale(ctx.bossScale, ctx.monsterId)
+	local matTopY = BossGymComedyRules.computePushUpMatTopY(matScale)
+	local baseAngle = finiteOr(ctx.baseAngleRad, 0)
+	local doorways = ctx.doorways
+	local forbiddenCircles = ctx.forbiddenCircles
+
+	type Candidate = {
+		index: number,
+		placement: PushUpPlacement,
+		bossMatDist: number,
+		minClearance: number,
+	}
+
+	local valid: { Candidate } = {}
+	for i = 0, ANGLE_SAMPLES - 1 do
+		local angle = baseAngle + i * (TWO_PI / ANGLE_SAMPLES)
+		local rearX = math.cos(angle)
+		local rearZ = math.sin(angle)
+		local faceX = -rearX
+		local faceZ = -rearZ
+		local matX = ctx.arenaCenterX + rearX * matDist
+		local matZ = ctx.arenaCenterZ + rearZ * matDist
+		if pushUpCandidateBlocked(matX, matZ, matDist, matScale, arenaRadius, doorways, forbiddenCircles) then
+			continue
+		end
+		table.insert(valid, {
+			index = i,
+			placement = {
+				matX = matX,
+				matZ = matZ,
+				matScale = matScale,
+				matTopY = matTopY,
+				faceX = faceX,
+				faceZ = faceZ,
+				rearX = rearX,
+				rearZ = rearZ,
+			},
+			bossMatDist = dist(ctx.bossX, ctx.bossZ, matX, matZ),
+			minClearance = pushUpMinClearance(matX, matZ, matDist, matScale, arenaRadius, doorways, forbiddenCircles),
+		})
+	end
+
+	if #valid == 0 then
+		return nil
+	end
+
+	local preferred: { Candidate } = {}
+	for _, candidate in valid do
+		if
+			candidate.bossMatDist >= PUSHUP_PREFERRED_DIST_MIN
+			and candidate.bossMatDist <= PUSHUP_PREFERRED_DIST_MAX
+		then
+			table.insert(preferred, candidate)
+		end
+	end
+
+	local chosen: Candidate? = nil
+	if #preferred > 0 then
+		for _, candidate in preferred do
+			local replace = chosen == nil
+			if chosen ~= nil then
+				local bestDelta = math.abs(chosen.bossMatDist - PUSHUP_PREFERRED_DIST_TARGET)
+				local candDelta = math.abs(candidate.bossMatDist - PUSHUP_PREFERRED_DIST_TARGET)
+				replace = candDelta < bestDelta - 1e-9
+					or (math.abs(candDelta - bestDelta) <= 1e-9 and candidate.index < chosen.index)
+			end
+			if replace then
+				chosen = candidate
+			end
+		end
+	else
+		for _, candidate in valid do
+			local replace = chosen == nil
+			if chosen ~= nil then
+				replace = candidate.minClearance > chosen.minClearance + 1e-9
+					or (
+						math.abs(candidate.minClearance - chosen.minClearance) <= 1e-9
+						and candidate.index < chosen.index
+					)
+			end
+			if replace then
+				chosen = candidate
+			end
+		end
+	end
+
+	if chosen == nil then
+		return nil
+	end
+	return chosen.placement
+end
+
+function BossGymComedyRules.evaluatePushUpCrossHit(
+	matX: number,
+	matZ: number,
+	faceX: number,
+	faceZ: number,
+	wavePattern: PushUpWavePattern,
+	laneHalfWidth: number,
+	laneLength: number,
+	targetX: number,
+	targetZ: number
+): boolean
+	if
+		not isFinite(matX)
+		or not isFinite(matZ)
+		or not isFinite(faceX)
+		or not isFinite(faceZ)
+		or not isFinite(laneHalfWidth)
+		or not isFinite(laneLength)
+		or not isFinite(targetX)
+		or not isFinite(targetZ)
+		or laneHalfWidth <= 0
+		or laneLength <= 0
+	then
+		return false
+	end
+	local fx, fz = normalize2(faceX, faceZ, 0, -1)
+	local rightX = -fz
+	local rightZ = fx
+	local dx = targetX - matX
+	local dz = targetZ - matZ
+	local lz = dx * fx + dz * fz
+	local lx = dx * rightX + dz * rightZ
+	if lx * lx + lz * lz > laneLength * laneLength then
+		return false
+	end
+	if wavePattern == "Plus" then
+		return math.abs(lx) <= laneHalfWidth or math.abs(lz) <= laneHalfWidth
+	end
+	if wavePattern == "Cross" then
+		local rx = (lx + lz) * INV_SQRT2
+		local rz = (-lx + lz) * INV_SQRT2
+		return math.abs(rx) <= laneHalfWidth or math.abs(rz) <= laneHalfWidth
+	end
+	return false
+end
+
+local function beginPushUpRep(state: PushUpState, events: { G05StepEvent }, isFirst: boolean)
+	state.subPhase = "PushUpMadness"
+	state.subPhaseElapsed = 0
+	state.repElapsed = 0
+	state.repShockwaveFired = false
+	state.repSpeedMult = BossGymComedyRules.getPushUpRepSpeedMult(state.repIndex)
+	state.repDurationSec = BossGymComedyRules.PUSHUP_CLIP_LENGTH_SEC / math.max(0.05, state.repSpeedMult)
+	state.wavePattern = BossGymComedyRules.getPushUpWavePattern(state.repIndex)
+	if isFirst then
+		table.insert(events, "PushUpStarted")
+	end
+	table.insert(events, "PushUpRepStarted")
+end
+
+local function enterPushUpMadness(state: PushUpState, events: { G05StepEvent })
+	state.repIndex = 1
+	beginPushUpRep(state, events, true)
+end
+
+function BossGymComedyRules.createPushUpState(
+	instanceId: number,
+	placement: PushUpPlacement,
+	monsterId: number,
+	referencePartyDps: number,
+	startedAt: number,
+	config: ComedyConfig?
+): PushUpState
+	local active = resolveActiveConfig(config)
+	local faceX, faceZ = normalize2(finiteOr(placement.faceX, 0), finiteOr(placement.faceZ, -1), 0, -1)
+	local rearX, rearZ =
+		normalize2(finiteOr(placement.rearX, -faceX), finiteOr(placement.rearZ, -faceZ), -faceX, -faceZ)
+	local matScale = finiteOr(placement.matScale, BossGymComedyRules.computePushUpMatScale(nil, monsterId))
+	return {
+		patternId = "G05",
+		instanceId = if isFinite(instanceId) then instanceId else 0,
+		subPhase = "MatDrop",
+		startedAt = finiteOr(startedAt, 0),
+		subPhaseElapsed = 0,
+		matX = finiteOr(placement.matX, 0),
+		matZ = finiteOr(placement.matZ, 0),
+		matScale = matScale,
+		matTopY = finiteOr(placement.matTopY, BossGymComedyRules.computePushUpMatTopY(matScale)),
+		faceX = faceX,
+		faceZ = faceZ,
+		rearX = rearX,
+		rearZ = rearZ,
+		monsterId = if isFinite(monsterId) then monsterId else 0,
+		repIndex = 0,
+		totalReps = active.g05TotalReps,
+		repElapsed = 0,
+		repDurationSec = BossGymComedyRules.PUSHUP_CLIP_LENGTH_SEC,
+		repSpeedMult = 1.00,
+		wavePattern = "Plus",
+		repShockwaveFired = false,
+		shockwavesEmitted = 0,
+		finisherPulseFired = false,
+		backLoadDamage = 0,
+		backLoadThreshold = BossGymComedyRules.computePushUpBackLoadThreshold(referencePartyDps, active),
+		backPlates = 0,
+		laneHalfWidth = active.g05LaneHalfWidth,
+		laneLength = active.g05LaneLength,
+		shockwaveDamageMult = active.g05ShockwaveDamageMult,
+		finisherDamageMult = active.g05FinisherDamageMult,
+		resolved = false,
+		grantCrushDownReward = false,
+		downDurationSec = 0,
+	}
+end
+
+function BossGymComedyRules.stepPushUp(
+	state: PushUpState,
+	dt: number,
+	bossX: number,
+	bossZ: number,
+	config: ComedyConfig?
+): (PushUpState, { G05StepEvent })
+	local nextState = copyPushUp(state)
+	local events: { G05StepEvent } = {}
+	if nextState.resolved or BossGymComedyRules.isTerminal(nextState) then
+		return nextState, events
+	end
+	if not isFinite(dt) or dt <= 0 then
+		return nextState, events
+	end
+
+	local active = resolveActiveConfig(config)
+	local remaining = dt
+	local safeBossX = finiteOr(bossX, nextState.matX)
+	local safeBossZ = finiteOr(bossZ, nextState.matZ)
+
+	local guard = 0
+	while guard < 64 do
+		guard += 1
+		if nextState.resolved then
+			break
+		end
+
+		if nextState.subPhase == "MatDrop" then
+			local need = active.g05DropSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "RunningToMat"
+				nextState.subPhaseElapsed = 0
+				table.insert(events, "PushUpRunStarted")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "RunningToMat" then
+			local arrived = dist(safeBossX, safeBossZ, nextState.matX, nextState.matZ)
+				<= BossGymComedyRules.PUSHUP_ARRIVAL_TOLERANCE_STUDS
+			if arrived then
+				enterPushUpMadness(nextState, events)
+			else
+				local need = active.g05RunTimeoutSec - nextState.subPhaseElapsed
+				if remaining + BEAT_EPS >= need then
+					remaining = math.max(0, remaining - math.max(0, need))
+					enterPushUpMadness(nextState, events)
+				else
+					nextState.subPhaseElapsed += remaining
+					remaining = 0
+					break
+				end
+			end
+		elseif nextState.subPhase == "PushUpMadness" then
+			local duration =
+				math.max(0.05, finiteOr(nextState.repDurationSec, BossGymComedyRules.PUSHUP_CLIP_LENGTH_SEC))
+			if not nextState.repShockwaveFired then
+				local impactAt = duration * BossGymComedyRules.PUSHUP_IMPACT_NORMALIZED
+				local needImpact = impactAt - nextState.repElapsed
+				if remaining + BEAT_EPS >= needImpact then
+					local step = math.max(0, needImpact)
+					nextState.repElapsed += step
+					nextState.subPhaseElapsed += step
+					remaining = math.max(0, remaining - step)
+					nextState.repShockwaveFired = true
+					nextState.shockwavesEmitted += 1
+					table.insert(events, "PushUpShockwave")
+				else
+					nextState.repElapsed += remaining
+					nextState.subPhaseElapsed += remaining
+					remaining = 0
+					break
+				end
+			end
+			local needEnd = duration - nextState.repElapsed
+			if remaining + BEAT_EPS >= needEnd then
+				local step = math.max(0, needEnd)
+				nextState.repElapsed += step
+				nextState.subPhaseElapsed += step
+				remaining = math.max(0, remaining - step)
+				if nextState.repIndex < nextState.totalReps then
+					nextState.repIndex += 1
+					beginPushUpRep(nextState, events, false)
+				else
+					nextState.subPhase = "FinisherFlex"
+					nextState.subPhaseElapsed = 0
+					nextState.finisherPulseFired = false
+					table.insert(events, "PushUpFinisherFlex")
+				end
+			else
+				nextState.repElapsed += remaining
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "CrushCollapse" then
+			local need = active.g05CrushCollapseSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "Resolved_Crushed"
+				nextState.subPhaseElapsed = active.g05CrushCollapseSec
+				nextState.resolved = true
+				nextState.grantCrushDownReward = true
+				nextState.downDurationSec = active.g05CrushDownSec
+				table.insert(events, "PushUpCrushKnockdown")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "FinisherFlex" then
+			if not nextState.finisherPulseFired then
+				local needPulse = PUSHUP_FINISHER_PULSE_SEC - nextState.subPhaseElapsed
+				if remaining + BEAT_EPS >= needPulse then
+					local step = math.max(0, needPulse)
+					nextState.subPhaseElapsed += step
+					remaining = math.max(0, remaining - step)
+					nextState.finisherPulseFired = true
+					table.insert(events, "PushUpFinisherPulse")
+				else
+					nextState.subPhaseElapsed += remaining
+					remaining = 0
+					break
+				end
+			end
+			local needEnd = active.g05FinisherFlexSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= needEnd then
+				local step = math.max(0, needEnd)
+				nextState.subPhaseElapsed += step
+				remaining = math.max(0, remaining - step)
+				nextState.subPhase = "Exhausted"
+				nextState.subPhaseElapsed = 0
+				table.insert(events, "PushUpExhausted")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		elseif nextState.subPhase == "Exhausted" then
+			local need = active.g05ExhaustedSec - nextState.subPhaseElapsed
+			if remaining + BEAT_EPS >= need then
+				remaining = math.max(0, remaining - math.max(0, need))
+				nextState.subPhase = "Resolved_Completed"
+				nextState.subPhaseElapsed = active.g05ExhaustedSec
+				nextState.resolved = true
+				nextState.grantCrushDownReward = false
+				nextState.downDurationSec = 0
+				table.insert(events, "PushUpCompleted")
+			else
+				nextState.subPhaseElapsed += remaining
+				remaining = 0
+				break
+			end
+		else
+			break
+		end
+
+		if remaining <= BEAT_EPS then
+			break
+		end
+	end
+
+	return nextState, events
+end
+
+function BossGymComedyRules.applyPushUpBackDamage(
+	state: PushUpState,
+	damage: number,
+	_config: ComedyConfig?
+): (PushUpState, boolean, boolean)
+	local nextState = copyPushUp(state)
+	if nextState.resolved or nextState.subPhase ~= "PushUpMadness" then
+		return nextState, false, false
+	end
+	if not isFinite(damage) or damage <= 0 then
+		return nextState, false, false
+	end
+	local nextDamage = math.min(nextState.backLoadThreshold, nextState.backLoadDamage + damage)
+	local ratio = nextDamage / math.max(1e-6, nextState.backLoadThreshold)
+	local nextPlates = 0
+	if ratio >= 1 - 1e-6 then
+		nextPlates = 3
+	elseif ratio >= (2 / 3) - 1e-6 then
+		nextPlates = 2
+	elseif ratio >= (1 / 3) - 1e-6 then
+		nextPlates = 1
+	end
+	local plateIncreased = nextPlates > nextState.backPlates
+	nextState.backLoadDamage = nextDamage
+	nextState.backPlates = nextPlates
+	if nextPlates >= BossGymComedyRules.PUSHUP_MAX_BACK_PLATES then
+		nextState.subPhase = "CrushCollapse"
+		nextState.subPhaseElapsed = 0
+		nextState.backPlates = 3
+		nextState.backLoadDamage = nextState.backLoadThreshold
+		return nextState, plateIncreased, true
+	end
+	return nextState, plateIncreased, false
+end
+
+function BossGymComedyRules.onPushUpBossTailBroken(state: PushUpState): (PushUpState, boolean)
+	local nextState = copyPushUp(state)
+	if nextState.resolved then
+		return nextState, false
+	end
+	nextState.subPhase = "Cancelled_TailBroken"
+	nextState.resolved = true
+	nextState.grantCrushDownReward = false
+	nextState.downDurationSec = 0
+	return nextState, true
+end
+
+function BossGymComedyRules.cancelPushUp(state: PushUpState): PushUpState
+	local nextState = copyPushUp(state)
+	if nextState.resolved then
+		return nextState
+	end
+	nextState.subPhase = "Cancelled_Aborted"
+	nextState.resolved = true
+	nextState.grantCrushDownReward = false
 	nextState.downDurationSec = 0
 	return nextState
 end

@@ -391,8 +391,8 @@ Cheat.Result.NotAllowed,Cheats are only available in Studio.,,,치트는 스튜�
 Cheat.Result.Failed,Cheat failed.,,,치트 실행에 실패했습니다.
 Cheat.Result.Busy,Too many requests. Try again.,,,요청이 너무 빠릅니다. 잠시 후 다시 시도하세요.
 Cheat.TriggerGymComedy.Name,Trigger Gym Comedy,,,헬스 코미디 즉시 발동
-Cheat.TriggerGymComedy.Desc,"Immediately starts a boss gym-comedy pattern (G02/G03/G01/G04/G06), bypassing timers & cooldowns.",,,타이머·쿨다운을 무시하고 보스 헬스 코미디 패턴(G02/G03/G01/G04/G06)을 즉시 발동합니다.
-Cheat.TriggerGymComedy.P1,Pattern (G02/G03/G01/G04/G06),,,패턴 (G02/G03/G01/G04/G06)
+Cheat.TriggerGymComedy.Desc,"Immediately starts a boss gym-comedy pattern (G02/G03/G01/G04/G06/G05), bypassing timers & cooldowns.",,,타이머·쿨다운을 무시하고 보스 헬스 코미디 패턴(G02/G03/G01/G04/G06/G05)을 즉시 발동합니다.
+Cheat.TriggerGymComedy.P1,Pattern (G02/G03/G01/G04/G06/G05),,,패턴 (G02/G03/G01/G04/G06/G05)
 Cheat.TriggerGymComedy.P2,Unused,,,미사용
 Cheat.Result.GymComedyTriggered,Triggered gym comedy: {pattern},,,헬스 코미디 발동 완료: {pattern}
 Cheat.Result.NotInBossFight,Enter a boss fight first.,,,먼저 보스전에 입장해 주세요.
@@ -918,3 +918,9 @@ Boss.Callout.G06.Overdrive,SPEED 999 OVERDRIVE! Boss is flying into the wall!,,,
 Boss.Callout.G06.WallCrash,CRASH! Boss slammed into the wall — strike now!,,,벽 충돌 성공! 보스가 뻗었다 — 지금 공격하라!
 Boss.Callout.G06.Finished,Boss finished its cardio warm-up!,,,보스가 유산소 운동을 무사히 마쳤다!
 Boss.Gimmick.OverdriveTreadmill,Overdrive Treadmill,,,폭주 러닝머신
+Boss.Callout.G05.Spawn,Push-up mat! Dodge the +/× lanes & attack to stack plates!,,,팔굽혀펴기 매트! +/× 충격파 사이로 파고들어 원판을 쌓아라!
+Boss.Callout.G05.BackPlate,Weight plate stacked on the boss's back! Keep attacking!,,,보스 등에 원판 적재! 계속 공격해 짓눌러라!
+Boss.Callout.G05.Crush,OVERLOAD CRUSH! Boss flattened under 3 plates — strike now!,,,과부하 붕괴! 보스가 원판에 깔렸다 — 지금 공격하라!
+Boss.Callout.G05.Finisher,Boss finished all 5 push-ups! Watch out for the chest-pump wave!,,,팔굽혀펴기 5회 완주! 가슴 펌핑 충격파를 조심하라!
+Boss.Callout.G05.Completed,Boss is catching its breath after push-ups!,,,보스가 팔굽혀펴기를 마치고 숨을 고른다!
+Boss.Gimmick.PushUpMat,Push-Up Mat,,,팔굽혀펴기 매트

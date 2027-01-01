@@ -455,7 +455,7 @@ return function(t: any)
 				world.floors[ownerId].nextPatternAllowedAt = nil
 
 				local ctx = makeContext(0, 0, bossScale)
-				ctx.candidateRoll = 0.35
+				ctx.candidateRoll = 0.25
 				local w, spawnEvs =
 					DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 				assert.truthy(hasEvent(spawnEvs, "ComedySquatSpawned") ~= nil)
@@ -535,7 +535,7 @@ return function(t: any)
 			local baseKdThreshold = world.floors[ownerId].boss.knockdownThreshold
 
 			local ctx = makeContext(0, 0, 1.30)
-			ctx.candidateRoll = 0.35
+			ctx.candidateRoll = 0.25
 			local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 			-- Advance through BarbellDrop (0.8s) and arrive immediately in RunningToBarbell.
 			local squat0 = w.floors[ownerId].activeComedy :: BossGymComedyRules.SquatState
@@ -594,7 +594,7 @@ return function(t: any)
 				world.floors[ownerId].boss.phase = "Idle"
 				world.floors[ownerId].nextPatternAllowedAt = nil
 				local ctx = makeContext(0, 0, 1.30)
-				ctx.candidateRoll = 0.35
+				ctx.candidateRoll = 0.25
 				local w, _ =
 					DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 				local sq = w.floors[ownerId].activeComedy :: BossGymComedyRules.SquatState
@@ -722,7 +722,7 @@ return function(t: any)
 				world.floors[ownerId].boss.phase = "Idle"
 				world.floors[ownerId].nextPatternAllowedAt = nil
 				local ctx = makeContext(0, 0, bossScale)
-				ctx.candidateRoll = 0.50
+				ctx.candidateRoll = 0.42
 				local w, spawnEvs =
 					DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 				assert.truthy(hasEvent(spawnEvs, "ComedyProteinSpawned") ~= nil, "G01 should spawn")
@@ -904,7 +904,7 @@ return function(t: any)
 			world.floors[ownerId].boss.phase = "Idle"
 			world.floors[ownerId].nextPatternAllowedAt = nil
 			local ctx = makeContext(0, 0, 1.30)
-			ctx.candidateRoll = 0.50
+			ctx.candidateRoll = 0.42
 			local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 			local spawned = w.floors[ownerId].activeComedy :: BossGymComedyRules.ProteinState
 			assert.equal(spawned.patternId, "G01")
@@ -977,7 +977,7 @@ return function(t: any)
 			world.floors[ownerId].boss.phase = "Idle"
 			world.floors[ownerId].nextPatternAllowedAt = nil
 			local ctx = makeContext(0, 0, 1.30)
-			ctx.candidateRoll = 0.50
+			ctx.candidateRoll = 0.42
 			local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 
 			-- Advance into TossAndFlex (drink finished, rage NOT granted yet).
@@ -1036,7 +1036,7 @@ return function(t: any)
 				world.floors[ownerId].boss.phase = "Idle"
 				world.floors[ownerId].nextPatternAllowedAt = nil
 				local ctx = makeContext(0, 0, bossScale)
-				ctx.candidateRoll = 0.70
+				ctx.candidateRoll = 0.58
 				ctx.aimTargetX = 25
 				ctx.aimTargetZ = -18
 				local w, spawnEvs =
@@ -1127,7 +1127,7 @@ return function(t: any)
 			world.floors[ownerId].boss.phase = "Idle"
 			world.floors[ownerId].nextPatternAllowedAt = nil
 			local ctx = makeContext(0, 0, 1.30)
-			ctx.candidateRoll = 0.70
+			ctx.candidateRoll = 0.58
 			ctx.aimTargetX = 30
 			ctx.aimTargetZ = 10
 			local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
@@ -1224,7 +1224,7 @@ return function(t: any)
 			world.floors[ownerId].boss.phase = "Idle"
 			world.floors[ownerId].nextPatternAllowedAt = nil
 			local ctx = makeContext(0, 0, 0.85)
-			ctx.candidateRoll = 0.70
+			ctx.candidateRoll = 0.58
 			ctx.aimTargetX = -20
 			ctx.aimTargetZ = 15
 			local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
@@ -1266,7 +1266,7 @@ return function(t: any)
 			world2.floors[ownerId2].boss.phase = "Idle"
 			world2.floors[ownerId2].nextPatternAllowedAt = nil
 			local ctx2 = makeContext(0, 0, 1.30)
-			ctx2.candidateRoll = 0.70
+			ctx2.candidateRoll = 0.58
 			local w2, _ =
 				DungeonRuntimeDomain.stepFloor(world2, data, ownerId2, now2 + 1, 0.1, candidates2, zeroRng, ctx2)
 			local killOut = DungeonRuntimeDomain.applyBossHit(w2, data, {
@@ -1296,7 +1296,7 @@ return function(t: any)
 			world.floors[ownerId].nextPatternAllowedAt = nil
 
 			local ctx = makeContext(0, 0, 1.30)
-			ctx.candidateRoll = 0.90
+			ctx.candidateRoll = 0.75
 			local w, spawnEvents =
 				DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 			assert.equal(hasEvent(spawnEvents, "ComedyTreadmillSpawned") ~= nil, true)
@@ -1423,7 +1423,7 @@ return function(t: any)
 		world.floors[ownerId].nextPatternAllowedAt = nil
 
 		local ctx = makeContext(0, 0, 0.85)
-		ctx.candidateRoll = 0.90
+		ctx.candidateRoll = 0.75
 		local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 		local tNow = now + 1
 		local finishedEv = nil
@@ -1464,7 +1464,7 @@ return function(t: any)
 		world.floors[ownerId].boss.phase = "Idle"
 		world.floors[ownerId].nextPatternAllowedAt = nil
 		local ctx = makeContext(0, 0, 0.85)
-		ctx.candidateRoll = 0.90
+		ctx.candidateRoll = 0.75
 		local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
 		local tNow = now + 1
 		for _ = 1, 20 do
@@ -1505,7 +1505,7 @@ return function(t: any)
 		world2.floors[ownerId2].boss.phase = "Idle"
 		world2.floors[ownerId2].nextPatternAllowedAt = nil
 		local ctx2 = makeContext(0, 0, 1.30)
-		ctx2.candidateRoll = 0.90
+		ctx2.candidateRoll = 0.75
 		local w2, _ = DungeonRuntimeDomain.stepFloor(world2, data, ownerId2, now2 + 1, 0.1, candidates2, zeroRng, ctx2)
 		local killOut = DungeonRuntimeDomain.applyBossHit(w2, data, {
 			userId = 934,
@@ -1521,13 +1521,216 @@ return function(t: any)
 		assert.equal(killOut.nextWorld.floors[ownerId2].activeComedy, nil)
 	end)
 
-	t.test("forceTriggerGymComedy spawns all five patterns at elapsed 0 and 100% HP including B1F", function()
+	t.test(
+		"G05 push-up madness full 5-rep alternating cross completion, finisher pulse, and exhausted finish",
+		function()
+			local world, ownerId, candidates, now = setupBossEncounter(data, 13, { 940 })
+			world.floors[ownerId].bossEncounterElapsedSec = 20
+			world.floors[ownerId].boss.hp = math.floor(world.floors[ownerId].boss.maxHp * 0.55)
+			world.floors[ownerId].signatureBudget.triggeredSlots[1] = true
+			world.floors[ownerId].signatureBudget.triggeredSlots[2] = true
+			world.floors[ownerId].boss.phase = "Idle"
+			world.floors[ownerId].nextPatternAllowedAt = nil
+			local ctx = makeContext(0, 0, 1.3)
+			ctx.candidateRoll = 0.92 -- index 6 -> G05
+
+			local w, events =
+				DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
+			local spawned = hasEvent(events, "ComedyPushUpSpawned")
+			assert.truthy(spawned ~= nil, "should spawn G05 push-up mat on B13")
+			assert.equal(w.floors[ownerId].activeComedy.patternId, "G05")
+			assert.equal(w.floors[ownerId].activeComedy.subPhase, "MatDrop")
+
+			local pu = w.floors[ownerId].activeComedy :: BossGymComedyRules.PushUpState
+			-- Advance MatDrop -> RunningToMat
+			w, events = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.80, 0.80, candidates, zeroRng, ctx)
+			assert.truthy(hasEvent(events, "ComedyPushUpRunStarted") ~= nil)
+			assert.equal(w.floors[ownerId].activeComedy.subPhase, "RunningToMat")
+
+			-- Boss arrives at mat -> PushUpMadness Rep 1 ("Plus")
+			local matCtx = makeContext(pu.matX, pu.matZ, 1.3)
+			w, events = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.90, 0.1, candidates, zeroRng, matCtx)
+			assert.truthy(hasEvent(events, "ComedyPushUpStarted") ~= nil)
+			local rep1 = hasEvent(events, "ComedyPushUpRepStarted")
+			assert.truthy(rep1 ~= nil)
+			assert.equal(rep1.repIndex, 1)
+			assert.equal(rep1.wavePattern, "Plus")
+
+			-- Step through all 5 reps collecting shockwaves and verifying Plus/Cross alternation
+			local wavePatterns: { string } = {}
+			local sawFinisherFlex = false
+			local sawFinisherPulse = false
+			local sawExhausted = false
+			local endedReason: string? = nil
+			local tNow = now + 1.90
+			for _ = 1, 200 do
+				tNow += 0.10
+				w, events = DungeonRuntimeDomain.stepFloor(w, data, ownerId, tNow, 0.10, candidates, zeroRng, matCtx)
+				for _, ev in events do
+					if ev.kind == "ComedyPushUpShockwave" then
+						table.insert(wavePatterns, ev.wavePattern :: string)
+						assert.truthy((ev.shockwaveDamage or 0) > 0)
+					elseif ev.kind == "ComedyPushUpFinisherFlex" then
+						sawFinisherFlex = true
+					elseif ev.kind == "ComedyPushUpFinisherPulse" then
+						sawFinisherPulse = true
+						assert.truthy((ev.finisherDamage or 0) > 0)
+					elseif ev.kind == "ComedyPushUpExhausted" then
+						sawExhausted = true
+					elseif ev.kind == "ComedyPushUpEnded" then
+						endedReason = ev.comedyReason
+					end
+				end
+				if endedReason ~= nil then
+					break
+				end
+			end
+			assert.deepEqual(wavePatterns, { "Plus", "Cross", "Plus", "Cross", "Plus" })
+			assert.equal(sawFinisherFlex, true)
+			assert.equal(sawFinisherPulse, true)
+			assert.equal(sawExhausted, true)
+			assert.equal(endedReason, "Completed")
+			assert.equal(w.floors[ownerId].activeComedy, nil)
+			assert.truthy(w.floors[ownerId].boss.phase ~= "KnockedDown")
+		end
+	)
+
+	t.test("G05 1->2->3 back-plate overload crush triggers CrushCollapse and 5.0s GroggyExpose knockdown", function()
+		local world, ownerId, candidates, now = setupBossEncounter(data, 15, { 941 })
+		world.floors[ownerId].bossEncounterElapsedSec = 20
+		world.floors[ownerId].boss.hp = math.floor(world.floors[ownerId].boss.maxHp * 0.55)
+		world.floors[ownerId].signatureBudget.triggeredSlots[1] = true
+		world.floors[ownerId].signatureBudget.triggeredSlots[2] = true
+		world.floors[ownerId].boss.phase = "Idle"
+		world.floors[ownerId].nextPatternAllowedAt = nil
+		local ctx = makeContext(0, 0, 0.85)
+		ctx.candidateRoll = 0.92
+
+		local w, _ = DungeonRuntimeDomain.stepFloor(world, data, ownerId, now + 1, 0.1, candidates, zeroRng, ctx)
+		local pu = w.floors[ownerId].activeComedy :: BossGymComedyRules.PushUpState
+		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.80, 0.80, candidates, zeroRng, ctx)
+		local matCtx = makeContext(pu.matX, pu.matZ, 0.85)
+		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 1.90, 0.10, candidates, zeroRng, matCtx)
+		assert.equal(w.floors[ownerId].activeComedy.subPhase, "PushUpMadness")
+
+		local threshold = (w.floors[ownerId].activeComedy :: BossGymComedyRules.PushUpState).backLoadThreshold
+		local chunk = math.ceil(threshold * 0.36)
+
+		-- Hit 1 -> 1 plate
+		local h1 = DungeonRuntimeDomain.applyBossHit(w, data, {
+			userId = 941,
+			damage = chunk,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			partId = "Body",
+		}, now + 2.0)
+		assert.equal(h1.comedyPushUpPlateIncreased, true)
+		assert.equal(h1.comedyPushUpCrushed, false)
+		assert.equal(h1.comedyPushUpBackPlates, 1)
+		w = h1.nextWorld
+
+		-- Hit 2 -> 2 plates
+		local h2 = DungeonRuntimeDomain.applyBossHit(w, data, {
+			userId = 941,
+			damage = chunk,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			partId = "Body",
+		}, now + 2.1)
+		assert.equal(h2.comedyPushUpPlateIncreased, true)
+		assert.equal(h2.comedyPushUpCrushed, false)
+		assert.equal(h2.comedyPushUpBackPlates, 2)
+		w = h2.nextWorld
+
+		-- Hit 3 -> 3 plates -> CrushCollapse
+		local h3 = DungeonRuntimeDomain.applyBossHit(w, data, {
+			userId = 941,
+			damage = chunk,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			partId = "Body",
+		}, now + 2.2)
+		assert.equal(h3.comedyPushUpPlateIncreased, true)
+		assert.equal(h3.comedyPushUpCrushed, true)
+		assert.equal(h3.comedyPushUpBackPlates, 3)
+		w = h3.nextWorld
+		assert.equal(w.floors[ownerId].activeComedy.subPhase, "CrushCollapse")
+
+		-- Step CrushCollapse -> 5.0s KnockedDown GroggyExpose
+		local events
+		w, events = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 2.80, 0.60, candidates, zeroRng, matCtx)
+		local downEv = hasEvent(events, "ComedyPushUpCrushKnockdown")
+		local endEv = hasEvent(events, "ComedyPushUpEnded")
+		assert.truthy(downEv ~= nil)
+		assert.equal(downEv.downDurationSec, 5.0)
+		assert.truthy(endEv ~= nil and endEv.comedyReason == "Crushed")
+		assert.equal(w.floors[ownerId].activeComedy, nil)
+		assert.equal(w.floors[ownerId].boss.phase, "KnockedDown")
+		assert.equal(w.floors[ownerId].boss.damageStateOverride, "GroggyExpose")
+	end)
+
+	t.test("G05 respects TailBreak and BossDead priority over CrushCollapse and PushUpMadness", function()
+		-- Tail break cancels G05 cleanly with zero crush knockdown
+		local world, ownerId, candidates, now = setupBossEncounter(data, 13, { 942 })
+		local ctx = makeContext(0, 0, 1.3)
+		local okTrig, _, w, _ = DungeonRuntimeDomain.forceTriggerGymComedy(world, data, 942, "G05", now, ctx)
+		assert.equal(okTrig, true)
+		local pu = w.floors[ownerId].activeComedy :: BossGymComedyRules.PushUpState
+		w, _ = DungeonRuntimeDomain.stepFloor(w, data, ownerId, now + 0.80, 0.80, candidates, zeroRng, ctx)
+		w, _ = DungeonRuntimeDomain.stepFloor(
+			w,
+			data,
+			ownerId,
+			now + 0.90,
+			0.10,
+			candidates,
+			zeroRng,
+			makeContext(pu.matX, pu.matZ, 1.3)
+		)
+		assert.equal(w.floors[ownerId].activeComedy.subPhase, "PushUpMadness")
+
+		local tailOut = DungeonRuntimeDomain.applyBossHit(w, data, {
+			userId = 942,
+			damage = 10,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 999999,
+			partId = "Tail",
+		}, now + 1.0)
+		assert.equal(tailOut.brokenPartId, "Tail")
+		assert.equal(tailOut.comedyCancelledPattern, "G05")
+		assert.equal(tailOut.comedyCancelledReason, "TailBroken")
+		assert.equal(tailOut.nextWorld.floors[ownerId].activeComedy, nil)
+
+		-- Boss death cancels G05 cleanly
+		local world2, ownerId2, _, now2 = setupBossEncounter(data, 13, { 943 })
+		local okTrig2, _, w2, _ = DungeonRuntimeDomain.forceTriggerGymComedy(world2, data, 943, "G05", now2, ctx)
+		assert.equal(okTrig2, true)
+		local killOut = DungeonRuntimeDomain.applyBossHit(w2, data, {
+			userId = 943,
+			damage = w2.floors[ownerId2].boss.hp + 5000,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = 0,
+			partId = "Body",
+		}, now2 + 0.2)
+		assert.equal(killOut.bossKilled, true)
+		assert.equal(killOut.comedyCancelledPattern, "G05")
+		assert.equal(killOut.comedyCancelledReason, "BossDead")
+		assert.equal(killOut.nextWorld.floors[ownerId2].activeComedy, nil)
+	end)
+
+	t.test("forceTriggerGymComedy spawns all six patterns at elapsed 0 and 100% HP including B1F", function()
 		local spawnCases = {
 			{ patternId = "G02", floor = 1, userId = 960, eventKind = "ComedyMirrorSpawned" },
 			{ patternId = "G03", floor = 1, userId = 961, eventKind = "ComedySquatSpawned" },
 			{ patternId = "G01", floor = 13, userId = 962, eventKind = "ComedyProteinSpawned" },
 			{ patternId = "G04", floor = 13, userId = 963, eventKind = "ComedyKettlebellSpawned" },
 			{ patternId = "G06", floor = 1, userId = 964, eventKind = "ComedyTreadmillSpawned" },
+			{ patternId = "G05", floor = 1, userId = 965, eventKind = "ComedyPushUpSpawned" },
 		}
 		for _, case in spawnCases do
 			local world, ownerId, _, now = setupBossEncounter(data, case.floor, { case.userId })

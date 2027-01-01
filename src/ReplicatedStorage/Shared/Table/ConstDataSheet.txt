@@ -116,3 +116,11 @@ BossG06LaunchDurationSec,0.7,number,G06 airborne backward flail flight duration 
 BossG06WallCrashFallSec,1.15,number,G06 FallBack animation duration after wall impact before GroggyExpose
 BossG06WallCrashDownSec,5,number,G06 boss knockdown GroggyExpose duration after 999 treadmill wall crash
 BossG06LaunchApexHeight,10,number,G06 airborne backward launch arc peak height in studs above floor
+BossG05TotalReps,5,number,G05 push-up rep count with alternating plus and cross ground shockwaves
+BossG05ShockwaveDamageMult,0.85,number,G05 per-rep alternating cross shockwave damage multiplier
+BossG05FinisherDamageMult,1.1,number,G05 completion chest-pump finisher pulse damage multiplier
+BossG05LaneHalfWidth,5.5,number,G05 half-width in studs of each of the 4 shockwave lanes
+BossG05LaneLength,68,number,G05 reach in studs of each shockwave lane from mat center
+BossG05CrushDpsSec,2.6,number,G05 reference party DPS seconds required during push-ups to stack 3 back plates and crush boss
+BossG05CrushDownSec,5,number,G05 boss knockdown GroggyExpose duration after 3-plate overload crush
+BossG05ExhaustedSec,2,number,G05 brief exhaustion duration after completing all 5 push-up reps

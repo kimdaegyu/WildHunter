@@ -1,7 +1,7 @@
 --!strict
--- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive).
+-- Client-only VFX & SFX presentation for boss gym-comedy patterns (G02 Ego Mirror, G03 Overhead Squat, G01 Protein Rush, G04 Kettlebell Disaster, G06 Treadmill Overdrive, G05 Push-Up Madness).
 -- Extracted from BossTelegraphController to keep both modules well below Luau's 200-local register limit.
--- G04/G06 runtime state lives in single module-level tables (`g04State`, `g06State`) for the same register budget.
+-- G04/G06/G05 runtime state lives in single module-level tables (`g04State`, `g06State`, `g05State`) for the same register budget.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
@@ -2641,12 +2641,742 @@ function g06State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
 	return false
 end
 
+local g05State: any = {
+	folder = nil,
+	landingRing = nil,
+	landingBornAt = 0,
+	telegraphA = nil,
+	telegraphB = nil,
+	telegraphBornAt = 0,
+	shockA = nil,
+	shockB = nil,
+	shockBornAt = 0,
+	crushRing = nil,
+	crushBornAt = 0,
+	warningRing = nil,
+	warningBornAt = 0,
+	pulseRing = nil,
+	pulseBornAt = 0,
+	overheadBadge = nil,
+	dust = {},
+	sparks = {},
+	plateSparks = {},
+	crushDebris = {},
+	palmPads = {},
+	scale = 2,
+	floorY = 0,
+	originX = 0,
+	originZ = 0,
+	faceX = 0,
+	faceZ = -1,
+	repIndex = 0,
+	totalReps = 5,
+	backPlates = 0,
+	wavePattern = "Plus",
+	laneHalfWidth = 5.5,
+	laneLength = 68,
+	repDurationSec = 1.5333333,
+	RING_SEC = 0.9,
+	DUST_SEC = 0.6,
+	SHOCK_SEC = 0.38,
+	PLATE_SEC = 0.55,
+	CRUSH_SEC = 0.85,
+	WARN_SEC = 0.55,
+	PULSE_SEC = 0.45,
+	GRAVITY = 30,
+	TEAL = Color3.fromRGB(45, 212, 191),
+	GOLD = Color3.fromRGB(250, 204, 21),
+	AMBER = Color3.fromRGB(251, 191, 36),
+	CYAN = Color3.fromRGB(56, 189, 248),
+	ORANGE = Color3.fromRGB(249, 115, 22),
+	CRIMSON = Color3.fromRGB(220, 38, 38),
+	DUST_COLOR = Color3.fromRGB(226, 214, 196),
+}
+
+function g05State.ensureFolder(deps: ComedyVfxDeps): Folder
+	local existing = g05State.folder
+	if existing ~= nil and existing.Parent ~= nil then
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "G05PushUpVfx"
+	folder.Parent = deps.ensureRoot()
+	g05State.folder = folder
+	return folder
+end
+
+function g05State.destroyPart(slot: string)
+	local part = g05State[slot]
+	if part ~= nil then
+		part:Destroy()
+		g05State[slot] = nil
+	end
+end
+
+function g05State.destroyBadge()
+	local badge = g05State.overheadBadge
+	if badge ~= nil then
+		badge.host:Destroy()
+		g05State.overheadBadge = nil
+	end
+end
+
+function g05State.destroyList(slot: string)
+	local list = g05State[slot]
+	for _, item in list do
+		if item.host ~= nil then
+			item.host:Destroy()
+		elseif item.inst ~= nil then
+			item.inst:Destroy()
+		end
+	end
+	table.clear(list)
+end
+
+function g05State.findMat(): Model?
+	local found = Workspace:FindFirstChild("G05PushUpMat", true)
+	if found ~= nil and found:IsA("Model") then
+		return found
+	end
+	return nil
+end
+
+function g05State.restorePalmPads()
+	for _, pad in g05State.palmPads do
+		if pad.part ~= nil and pad.part.Parent ~= nil then
+			if pad.color ~= nil then
+				pad.part.Color = pad.color
+			end
+			if pad.material ~= nil then
+				pad.part.Material = pad.material
+			end
+		end
+	end
+	table.clear(g05State.palmPads)
+end
+
+function g05State.bindPalmPads()
+	g05State.restorePalmPads()
+	local model = g05State.findMat()
+	if model == nil then
+		return
+	end
+	for _, desc in model:GetDescendants() do
+		if desc:IsA("BasePart") then
+			local role = desc:GetAttribute("MatRole")
+			if role == "PalmPadL" or role == "PalmPadR" then
+				table.insert(g05State.palmPads, {
+					part = desc,
+					color = desc.Color,
+					material = desc.Material,
+				})
+			end
+		end
+	end
+end
+
+function g05State.pulsePalmPads()
+	if #g05State.palmPads == 0 then
+		g05State.bindPalmPads()
+	end
+	for _, pad in g05State.palmPads do
+		if pad.part ~= nil and pad.part.Parent ~= nil then
+			pad.part.Material = Enum.Material.Neon
+			pad.part.Color = g05State.CYAN
+		end
+	end
+end
+
+function g05State.badgeAnchor(): Vector3
+	local model = g05State.findMat()
+	if model ~= nil then
+		local overhead = model:FindFirstChild("UI_Overhead", true)
+		if overhead ~= nil and overhead:IsA("Attachment") then
+			return overhead.WorldPosition
+		end
+		if model.PrimaryPart ~= nil then
+			return model.PrimaryPart.Position + Vector3.new(0, 8.0 * g05State.scale, -3.0 * g05State.scale)
+		end
+	end
+	return Vector3.new(g05State.originX, g05State.floorY + 8.0 * g05State.scale, g05State.originZ)
+end
+
+function g05State.badgeText(): string
+	local icon = if g05State.wavePattern == "Cross" then "×" else "+"
+	return "REP "
+		.. tostring(g05State.repIndex)
+		.. "/"
+		.. tostring(g05State.totalReps)
+		.. "  •  PLATES "
+		.. tostring(g05State.backPlates)
+		.. "/3  "
+		.. icon
+end
+
+function g05State.makeRing(
+	deps: ComedyVfxDeps,
+	name: string,
+	originX: number,
+	originZ: number,
+	floorY: number,
+	yOff: number,
+	diameter: number,
+	color: Color3
+): BasePart
+	local ring = makePart(g05State.ensureFolder(deps), color, Enum.Material.Neon, 0.18) :: Part
+	ring.Name = name
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.16, diameter, diameter)
+	ring.CFrame = CFrame.new(originX, floorY + yOff, originZ) * CFrame.Angles(0, 0, math.rad(90))
+	return ring
+end
+
+function g05State.makeBadge(deps: ComedyVfxDeps, text: string, color: Color3): any
+	g05State.destroyBadge()
+	local host = makePart(g05State.ensureFolder(deps), color, Enum.Material.Neon, 1)
+	host.Name = "G05RepBadge"
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.Position = g05State.badgeAnchor()
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "G05RepBadgeGui"
+	gui.Size = UDim2.fromScale(7.2, 2.4)
+	gui.AlwaysOnTop = true
+	gui.LightInfluence = 0
+	gui.MaxDistance = 180
+	gui.ResetOnSpawn = false
+	gui.Parent = host
+	local label = Instance.new("TextLabel")
+	label.Name = "Glyph"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBold
+	label.TextScaled = true
+	label.Text = text
+	label.TextColor3 = color
+	label.Parent = gui
+	return {
+		host = host,
+		label = label,
+	}
+end
+
+function g05State.faceBasis(): (Vector3, Vector3)
+	local face = Vector3.new(g05State.faceX, 0, g05State.faceZ)
+	if face.Magnitude <= 1e-6 then
+		face = Vector3.new(0, 0, -1)
+	else
+		face = face.Unit
+	end
+	local right = Vector3.new(-face.Z, 0, face.X)
+	return face, right
+end
+
+function g05State.laneDirs(): (Vector3, Vector3)
+	local face, right = g05State.faceBasis()
+	if g05State.wavePattern == "Cross" then
+		return (face + right).Unit, (face - right).Unit
+	end
+	return face, right
+end
+
+function g05State.makeStrip(
+	deps: ComedyVfxDeps,
+	name: string,
+	dir: Vector3,
+	length: number,
+	width: number,
+	color: Color3,
+	transparency: number
+): BasePart
+	local strip = makePart(g05State.ensureFolder(deps), color, Enum.Material.Neon, transparency)
+	strip.Name = name
+	strip.Size = Vector3.new(width, 0.18, length)
+	local origin = Vector3.new(g05State.originX, g05State.floorY + 0.16, g05State.originZ)
+	strip.CFrame = CFrame.lookAt(origin, origin + dir)
+	return strip
+end
+
+function g05State.clearTelegraphs()
+	g05State.destroyPart("telegraphA")
+	g05State.destroyPart("telegraphB")
+end
+
+function g05State.spawnTelegraphs(deps: ComedyVfxDeps)
+	g05State.clearTelegraphs()
+	local dirA, dirB = g05State.laneDirs()
+	local length = math.max(2 * g05State.laneLength, 1)
+	local width = math.max(2 * g05State.laneHalfWidth, 0.4)
+	local color = if g05State.wavePattern == "Cross" then g05State.AMBER else g05State.TEAL
+	g05State.telegraphA = g05State.makeStrip(deps, "G05TelegraphA", dirA, length, width, color, 0.56)
+	g05State.telegraphB = g05State.makeStrip(deps, "G05TelegraphB", dirB, length, width, color, 0.56)
+	g05State.telegraphBornAt = Workspace:GetServerTimeNow()
+end
+
+function g05State.spawnFloaters(
+	deps: ComedyVfxDeps,
+	slot: string,
+	count: number,
+	origin: Vector3,
+	color: Color3,
+	lifeSec: number,
+	name: string
+)
+	g05State.destroyList(slot)
+	local now = Workspace:GetServerTimeNow()
+	local folder = g05State.ensureFolder(deps)
+	local list = g05State[slot]
+	for i = 1, count do
+		local host = makePart(folder, color, Enum.Material.Neon, 0.12) :: Part
+		host.Name = name
+		host.Shape = Enum.PartType.Ball
+		host.Size = Vector3.new(0.42, 0.42, 0.42)
+		table.insert(list, {
+			host = host,
+			bornAt = now,
+			origin = origin,
+			angle = ((i - 1) / math.max(count, 1)) * math.pi * 2,
+			radius = 0.85 + (i % 3) * 0.26,
+			rise = 1.4 + (i % 2) * 0.4,
+			lifeSec = lifeSec,
+		})
+	end
+end
+
+function g05State.spawnLaneSparks(deps: ComedyVfxDeps, count: number)
+	g05State.destroyList("sparks")
+	local now = Workspace:GetServerTimeNow()
+	local folder = g05State.ensureFolder(deps)
+	local dirA, dirB = g05State.laneDirs()
+	local dirs = { dirA, -dirA, dirB, -dirB }
+	local origin = Vector3.new(g05State.originX, g05State.floorY + 0.45, g05State.originZ)
+	for i = 1, count do
+		local dir = dirs[((i - 1) % 4) + 1]
+		local color = if i % 2 == 0 then g05State.CYAN else g05State.AMBER
+		local host = makePart(folder, color, Enum.Material.Neon, 0.08)
+		host.Name = "G05LaneSpark"
+		host.Size = Vector3.new(0.28, 0.28, 0.55)
+		table.insert(g05State.sparks, {
+			inst = host,
+			bornAt = now,
+			origin = origin,
+			velocity = dir * (18 + (i % 3) * 4) + Vector3.new(0, 3.2, 0),
+			spin = Vector3.new(3, 5, 2),
+			floorY = g05State.floorY,
+			lifeSec = g05State.SHOCK_SEC,
+		})
+	end
+end
+
+function g05State.spawnCrushDebris(deps: ComedyVfxDeps, count: number, origin: Vector3, floorY: number)
+	g05State.destroyList("crushDebris")
+	local now = Workspace:GetServerTimeNow()
+	local folder = g05State.ensureFolder(deps)
+	local plateDiameter = math.clamp(2.2 * g05State.scale, 2.8, 6.2)
+	local plateThickness = math.clamp(0.45 * g05State.scale, 0.6, 1.3)
+	-- 3 flying weight-plate discs scattering outward at 120° intervals
+	for p = 1, 3 do
+		local disc = makePart(folder, g05State.CRIMSON, Enum.Material.Metal, 0.02) :: Part
+		disc.Name = "G05ScatteredPlate_" .. tostring(p)
+		disc.Shape = Enum.PartType.Cylinder
+		disc.Size = Vector3.new(plateThickness, plateDiameter, plateDiameter)
+		local angle = ((p - 1) / 3) * math.pi * 2 + 0.4
+		table.insert(g05State.crushDebris, {
+			inst = disc,
+			bornAt = now,
+			origin = origin + Vector3.new(0, 1.2 + (p - 1) * 0.8, 0),
+			velocity = Vector3.new(math.cos(angle) * 18, 12 + p * 1.5, math.sin(angle) * 18),
+			spin = Vector3.new(7 + p, 9, 6),
+			floorY = floorY + plateDiameter * 0.25,
+			lifeSec = g05State.CRUSH_SEC + 0.35,
+		})
+	end
+	for i = 1, count do
+		local color = if i % 2 == 0 then g05State.CRIMSON else g05State.GOLD
+		local chunk = makePart(folder, color, Enum.Material.SmoothPlastic, 0.08)
+		chunk.Name = "G05CrushDebris"
+		chunk.Size = Vector3.new(0.55, 0.24, 0.55)
+		local angle = ((i - 1) / math.max(count, 1)) * math.pi * 2
+		table.insert(g05State.crushDebris, {
+			inst = chunk,
+			bornAt = now,
+			origin = origin,
+			velocity = Vector3.new(
+				math.cos(angle) * (10 + (i % 3) * 2),
+				8.5 + (i % 2) * 1.5,
+				math.sin(angle) * (10 + (i % 3) * 2)
+			),
+			spin = Vector3.new(5 + i * 0.2, 7, 4),
+			floorY = floorY,
+			lifeSec = g05State.CRUSH_SEC,
+		})
+	end
+end
+
+function g05State.clearAll(includeFolder: boolean)
+	g05State.restorePalmPads()
+	g05State.destroyPart("landingRing")
+	g05State.clearTelegraphs()
+	g05State.destroyPart("shockA")
+	g05State.destroyPart("shockB")
+	g05State.destroyPart("crushRing")
+	g05State.destroyPart("warningRing")
+	g05State.destroyPart("pulseRing")
+	g05State.destroyBadge()
+	g05State.destroyList("dust")
+	g05State.destroyList("sparks")
+	g05State.destroyList("plateSparks")
+	g05State.destroyList("crushDebris")
+	g05State.scale = 2
+	g05State.repIndex = 0
+	g05State.totalReps = 5
+	g05State.backPlates = 0
+	g05State.wavePattern = "Plus"
+	if includeFolder and g05State.folder ~= nil then
+		g05State.folder:Destroy()
+		g05State.folder = nil
+	end
+end
+
+function g05State.stepFloaters(slot: string, now: number)
+	local list = g05State[slot]
+	for index = #list, 1, -1 do
+		local item = list[index]
+		local alpha = math.clamp((now - item.bornAt) / math.max(item.lifeSec, 0.05), 0, 1)
+		if alpha >= 1 or item.host.Parent == nil then
+			item.host:Destroy()
+			table.remove(list, index)
+		else
+			local fan = item.radius + alpha * 1.9
+			item.host.Position = item.origin
+				+ Vector3.new(math.cos(item.angle) * fan, item.rise * alpha, math.sin(item.angle) * fan)
+			item.host.Transparency = 0.12 + 0.88 * alpha
+		end
+	end
+end
+
+function g05State.stepMovers(slot: string, now: number, gravity: number)
+	local list = g05State[slot]
+	for index = #list, 1, -1 do
+		local item = list[index]
+		local elapsed = now - item.bornAt
+		local alpha = math.clamp(elapsed / math.max(item.lifeSec, 0.05), 0, 1)
+		if alpha >= 1 or item.inst.Parent == nil then
+			item.inst:Destroy()
+			table.remove(list, index)
+		else
+			local pos = item.origin + item.velocity * elapsed
+			if gravity > 0 then
+				pos += Vector3.new(0, -0.5 * gravity * elapsed * elapsed, 0)
+				if pos.Y < item.floorY + 0.12 then
+					pos = Vector3.new(pos.X, item.floorY + 0.12, pos.Z)
+				end
+			end
+			item.inst.CFrame = CFrame.new(pos)
+				* CFrame.Angles(item.spin.X * elapsed, item.spin.Y * elapsed, item.spin.Z * elapsed)
+			item.inst.Transparency = 0.08 + 0.92 * alpha
+		end
+	end
+end
+
+function g05State.stepRing(
+	slot: string,
+	bornKey: string,
+	lifeSec: number,
+	now: number,
+	baseDiameter: number,
+	grow: number
+)
+	local ring = g05State[slot]
+	if ring == nil then
+		return
+	end
+	local alpha = math.clamp((now - g05State[bornKey]) / lifeSec, 0, 1)
+	if alpha >= 1 or ring.Parent == nil then
+		g05State.destroyPart(slot)
+	else
+		ring.Transparency = 0.16 + 0.84 * alpha
+		local diameter = baseDiameter * (1 + alpha * grow)
+		ring.Size = Vector3.new(0.16, diameter, diameter)
+	end
+end
+
+function g05State.step(now: number, _deps: ComedyVfxDeps?)
+	g05State.stepRing("landingRing", "landingBornAt", g05State.RING_SEC, now, 3.6 * g05State.scale, 1.15)
+	g05State.stepRing("crushRing", "crushBornAt", g05State.CRUSH_SEC, now, 4.2 * g05State.scale, 1.8)
+	g05State.stepRing("warningRing", "warningBornAt", g05State.WARN_SEC, now, 28, 0.12)
+	g05State.stepRing("pulseRing", "pulseBornAt", g05State.PULSE_SEC, now, 6, 28 / 6 - 1)
+	if g05State.telegraphA ~= nil or g05State.telegraphB ~= nil then
+		local duration = math.max(g05State.repDurationSec, 0.05)
+		local alpha = math.clamp((now - g05State.telegraphBornAt) / duration, 0, 1)
+		local transparency = 0.56 - 0.40 * alpha
+		if g05State.telegraphA ~= nil then
+			if g05State.telegraphA.Parent == nil then
+				g05State.telegraphA = nil
+			else
+				g05State.telegraphA.Transparency = transparency
+			end
+		end
+		if g05State.telegraphB ~= nil then
+			if g05State.telegraphB.Parent == nil then
+				g05State.telegraphB = nil
+			else
+				g05State.telegraphB.Transparency = transparency
+			end
+		end
+	end
+	if g05State.shockA ~= nil or g05State.shockB ~= nil then
+		local alpha = math.clamp((now - g05State.shockBornAt) / g05State.SHOCK_SEC, 0, 1)
+		if alpha >= 1 then
+			g05State.destroyPart("shockA")
+			g05State.destroyPart("shockB")
+			g05State.restorePalmPads()
+		else
+			if g05State.shockA ~= nil and g05State.shockA.Parent ~= nil then
+				g05State.shockA.Transparency = 0.08 + 0.92 * alpha
+			end
+			if g05State.shockB ~= nil and g05State.shockB.Parent ~= nil then
+				g05State.shockB.Transparency = 0.08 + 0.92 * alpha
+			end
+		end
+	end
+	local badge = g05State.overheadBadge
+	if badge ~= nil then
+		if badge.host.Parent == nil then
+			g05State.destroyBadge()
+		else
+			badge.host.Position = g05State.badgeAnchor()
+		end
+	end
+	g05State.stepFloaters("dust", now)
+	g05State.stepFloaters("plateSparks", now)
+	g05State.stepMovers("sparks", now, 0)
+	g05State.stepMovers("crushDebris", now, g05State.GRAVITY)
+end
+
+function g05State.applyPacketPose(packet: any)
+	if isFinite(packet.matScale) and (packet.matScale :: number) > 0 then
+		g05State.scale = packet.matScale
+	end
+	if isFinite(packet.faceX) then
+		g05State.faceX = packet.faceX
+	end
+	if isFinite(packet.faceZ) then
+		g05State.faceZ = packet.faceZ
+	end
+	if isFinite(packet.repIndex) then
+		g05State.repIndex = math.max(0, math.floor(packet.repIndex))
+	end
+	if isFinite(packet.totalReps) then
+		g05State.totalReps = math.max(1, math.floor(packet.totalReps))
+	end
+	if isFinite(packet.backPlates) then
+		g05State.backPlates = math.clamp(math.floor(packet.backPlates), 0, 3)
+	end
+	if packet.wavePattern == "Cross" or packet.wavePattern == "Plus" then
+		g05State.wavePattern = packet.wavePattern
+	end
+	if isFinite(packet.laneHalfWidth) and (packet.laneHalfWidth :: number) > 0 then
+		g05State.laneHalfWidth = packet.laneHalfWidth
+	end
+	if isFinite(packet.laneLength) and (packet.laneLength :: number) > 0 then
+		g05State.laneLength = packet.laneLength
+	end
+	if isFinite(packet.repDurationSec) and (packet.repDurationSec :: number) > 0 then
+		g05State.repDurationSec = packet.repDurationSec
+	end
+end
+
+function g05State.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
+	if not isFinite(packet.originX) or not isFinite(packet.originZ) or not isFinite(packet.floorY) then
+		return true
+	end
+	local originX = packet.originX :: number
+	local originZ = packet.originZ :: number
+	local floorY = packet.floorY :: number
+	g05State.originX = originX
+	g05State.originZ = originZ
+	g05State.floorY = floorY
+	g05State.applyPacketPose(packet)
+	local kind = packet.kind
+	local counts = BossGymComedyRules.resolvePushUpVfxCounts(deps.currentReducedVfx())
+	if kind == "G05PushUpSpawn" then
+		g05State.clearAll(true)
+		g05State.originX = originX
+		g05State.originZ = originZ
+		g05State.floorY = floorY
+		g05State.applyPacketPose(packet)
+		SoundManager.playCue("BossPushUpMatDrop", {
+			position = Vector3.new(originX, floorY + 1.5, originZ),
+		})
+		deps.banner("BossG05Spawn")
+		g05State.landingRing = g05State.makeRing(
+			deps,
+			"G05LandingRing",
+			originX,
+			originZ,
+			floorY,
+			0.35,
+			3.6 * g05State.scale,
+			g05State.TEAL
+		)
+		g05State.landingBornAt = Workspace:GetServerTimeNow()
+		g05State.bindPalmPads()
+		return true
+	end
+	if kind == "G05PushUpRun" then
+		g05State.spawnFloaters(
+			deps,
+			"dust",
+			if deps.currentReducedVfx() then 2 else 4,
+			Vector3.new(originX, floorY + 1.0, originZ),
+			g05State.DUST_COLOR,
+			g05State.DUST_SEC,
+			"G05ChaseDust"
+		)
+		return true
+	end
+	if kind == "G05PushUpRep" then
+		g05State.destroyPart("landingRing")
+		g05State.clearTelegraphs()
+		g05State.spawnTelegraphs(deps)
+		local text = g05State.badgeText()
+		if g05State.overheadBadge == nil then
+			g05State.overheadBadge = g05State.makeBadge(deps, text, g05State.TEAL)
+		else
+			g05State.overheadBadge.label.Text = text
+		end
+		return true
+	end
+	if kind == "G05PushUpShockwave" then
+		g05State.clearTelegraphs()
+		SoundManager.playCue("BossPushUpShockwave", {
+			position = Vector3.new(originX, floorY + 1.5, originZ),
+		})
+		g05State.pulsePalmPads()
+		local dirA, dirB = g05State.laneDirs()
+		local length = math.max(2 * g05State.laneLength, 1)
+		local width = math.max(2 * g05State.laneHalfWidth, 0.4)
+		g05State.destroyPart("shockA")
+		g05State.destroyPart("shockB")
+		g05State.shockA = g05State.makeStrip(deps, "G05ShockA", dirA, length, width, g05State.CYAN, 0.08)
+		g05State.shockB = g05State.makeStrip(deps, "G05ShockB", dirB, length, width, g05State.AMBER, 0.08)
+		g05State.shockBornAt = Workspace:GetServerTimeNow()
+		g05State.spawnLaneSparks(deps, counts.laneSparks)
+		return true
+	end
+	if kind == "G05PushUpBackPlate" then
+		local text = g05State.badgeText()
+		if g05State.overheadBadge == nil then
+			g05State.overheadBadge = g05State.makeBadge(deps, text, g05State.GOLD)
+		else
+			g05State.overheadBadge.label.Text = text
+			g05State.overheadBadge.label.TextColor3 = g05State.GOLD
+		end
+		SoundManager.playCue("BossPushUpPlateClang")
+		g05State.spawnFloaters(
+			deps,
+			"plateSparks",
+			counts.plateSparks,
+			Vector3.new(originX, floorY + 4.5, originZ),
+			g05State.GOLD,
+			g05State.PLATE_SEC,
+			"G05PlateSpark"
+		)
+		for index, item in g05State.plateSparks do
+			if index % 2 == 0 and item.host ~= nil then
+				item.host.Color = g05State.CRIMSON
+			end
+		end
+		if packet.crushed == true then
+			g05State.clearTelegraphs()
+			g05State.destroyBadge()
+			deps.banner("BossG05Crush")
+			SoundManager.playCue("BossPushUpCrush")
+			g05State.destroyPart("crushRing")
+			g05State.crushRing = g05State.makeRing(
+				deps,
+				"G05CrushRing",
+				originX,
+				originZ,
+				floorY,
+				0.28,
+				4.2 * g05State.scale,
+				g05State.GOLD
+			)
+			g05State.crushBornAt = Workspace:GetServerTimeNow()
+			g05State.spawnCrushDebris(deps, counts.crushDebris, Vector3.new(originX, floorY + 2.5, originZ), floorY)
+		elseif g05State.backPlates == 1 or g05State.backPlates == 2 then
+			deps.banner("BossG05BackPlate")
+		end
+		return true
+	end
+	if kind == "G05PushUpCrush" then
+		g05State.clearTelegraphs()
+		g05State.destroyBadge()
+		if g05State.crushRing == nil and #g05State.crushDebris == 0 then
+			SoundManager.playCue("BossPushUpCrush")
+			g05State.crushRing = g05State.makeRing(
+				deps,
+				"G05CrushRing",
+				originX,
+				originZ,
+				floorY,
+				0.28,
+				4.2 * g05State.scale,
+				g05State.GOLD
+			)
+			g05State.crushBornAt = Workspace:GetServerTimeNow()
+			g05State.spawnCrushDebris(deps, counts.crushDebris, Vector3.new(originX, floorY + 2.5, originZ), floorY)
+		end
+		return true
+	end
+	if kind == "G05PushUpFinisher" then
+		g05State.clearTelegraphs()
+		g05State.destroyBadge()
+		if packet.isPulse == true then
+			SoundManager.playCue("BossPushUpFinisherPulse")
+			g05State.destroyPart("pulseRing")
+			g05State.pulseRing =
+				g05State.makeRing(deps, "G05FinisherPulse", originX, originZ, floorY, 0.25, 6, g05State.ORANGE)
+			g05State.pulseBornAt = Workspace:GetServerTimeNow()
+		else
+			deps.banner("BossG05Finisher")
+			g05State.destroyPart("warningRing")
+			g05State.warningRing =
+				g05State.makeRing(deps, "G05FinisherWarn", originX, originZ, floorY, 0.25, 28, g05State.ORANGE)
+			g05State.warningBornAt = Workspace:GetServerTimeNow()
+		end
+		return true
+	end
+	if kind == "G05PushUpEnd" then
+		if packet.reason == "Crushed" then
+			-- Keep crush ring and scattered plates alive so they finish fading naturally in step().
+			g05State.restorePalmPads()
+			g05State.destroyPart("landingRing")
+			g05State.clearTelegraphs()
+			g05State.destroyPart("shockA")
+			g05State.destroyPart("shockB")
+			g05State.destroyPart("warningRing")
+			g05State.destroyPart("pulseRing")
+			g05State.destroyBadge()
+		else
+			g05State.clearAll(false)
+		end
+		if packet.reason == "Completed" then
+			deps.banner("BossG05Completed")
+		end
+		return true
+	end
+	return false
+end
+
 function BossGymComedyVfx.clear()
 	clearG02MirrorVfx(true)
 	clearG03SquatVfx(true)
 	clearG01ProteinVfx(true)
 	g04State.clearAll(true)
 	g06State.clearAll(true)
+	g05State.clearAll(true)
 end
 
 function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
@@ -2761,6 +3491,7 @@ function BossGymComedyVfx.step(now: number, deps: ComedyVfxDeps?)
 	stepG01(now)
 	g04State.step(now, if deps ~= nil then deps else state.deps)
 	g06State.step(now, if deps ~= nil then deps else state.deps)
+	g05State.step(now, if deps ~= nil then deps else state.deps)
 end
 
 function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolean
@@ -2909,6 +3640,10 @@ function BossGymComedyVfx.handlePacket(packet: any, deps: ComedyVfxDeps): boolea
 
 	if type(kind) == "string" and string.sub(kind, 1, 12) == "G06Treadmill" then
 		return g06State.handlePacket(packet, deps)
+	end
+
+	if type(kind) == "string" and string.sub(kind, 1, 9) == "G05PushUp" then
+		return g05State.handlePacket(packet, deps)
 	end
 
 	return false

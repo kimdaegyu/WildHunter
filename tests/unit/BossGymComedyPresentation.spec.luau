@@ -173,6 +173,42 @@ local EXPECTED_STRINGS = {
 		source = "Overdrive Treadmill",
 		ko = "폭주 러닝머신",
 	},
+	{
+		key = "Boss.Callout.G05.Spawn",
+		localizationKey = "Boss_Callout_G05_Spawn",
+		source = "Push-up mat! Dodge the +/× lanes & attack to stack plates!",
+		ko = "팔굽혀펴기 매트! +/× 충격파 사이로 파고들어 원판을 쌓아라!",
+	},
+	{
+		key = "Boss.Callout.G05.BackPlate",
+		localizationKey = "Boss_Callout_G05_BackPlate",
+		source = "Weight plate stacked on the boss's back! Keep attacking!",
+		ko = "보스 등에 원판 적재! 계속 공격해 짓눌러라!",
+	},
+	{
+		key = "Boss.Callout.G05.Crush",
+		localizationKey = "Boss_Callout_G05_Crush",
+		source = "OVERLOAD CRUSH! Boss flattened under 3 plates — strike now!",
+		ko = "과부하 붕괴! 보스가 원판에 깔렸다 — 지금 공격하라!",
+	},
+	{
+		key = "Boss.Callout.G05.Finisher",
+		localizationKey = "Boss_Callout_G05_Finisher",
+		source = "Boss finished all 5 push-ups! Watch out for the chest-pump wave!",
+		ko = "팔굽혀펴기 5회 완주! 가슴 펌핑 충격파를 조심하라!",
+	},
+	{
+		key = "Boss.Callout.G05.Completed",
+		localizationKey = "Boss_Callout_G05_Completed",
+		source = "Boss is catching its breath after push-ups!",
+		ko = "보스가 팔굽혀펴기를 마치고 숨을 고른다!",
+	},
+	{
+		key = "Boss.Gimmick.PushUpMat",
+		localizationKey = "Boss_Gimmick_PushUpMat",
+		source = "Push-Up Mat",
+		ko = "팔굽혀펴기 매트",
+	},
 }
 
 local EXPECTED_SFX = {
@@ -302,7 +338,7 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("WildHunter.csv and LocalizationKeys expose all G02, G03, G01, G04, and G06 EN+KO strings", function()
+	t.test("WildHunter.csv and LocalizationKeys expose all G02, G03, G01, G04, G06, and G05 EN+KO strings", function()
 		local rows = CsvParser.parseRows(fs.readFile(LOCALIZATION_PATH) :: string)
 		for _, expected in EXPECTED_STRINGS do
 			local row = findLocalizationRow(rows, expected.key)
@@ -941,5 +977,163 @@ return function(t: any)
 		assert.equal(reduced.buttonSparks, 3)
 		assert.equal(reduced.launchSparks, 5)
 		assert.equal(reduced.wallDebris, 6)
+	end)
+
+	t.test(
+		"SoundDataSheet contains G05 cues BossPushUpMatDrop/Shockwave/PlateClang/Crush/FinisherPulse at Id 115..119",
+		function()
+			local catalog = SoundTableLoader.build(CsvParser.parseRows(fs.readFile(SOUND_PATH) :: string))
+			local expectedG05 = {
+				{
+					id = 115,
+					key = "BossPushUpMatDrop",
+					spatial = "World3D",
+					assetId = "rbxassetid://9114863539",
+					volume = 0.82,
+					speedMin = 0.82,
+					speedMax = 0.92,
+					cooldown = 0.2,
+					maxConcurrent = 2,
+					priority = 84,
+					minDist = 18,
+					maxDist = 160,
+					fadeOut = 0.12,
+					maxDuration = 1.4,
+				},
+				{
+					id = 116,
+					key = "BossPushUpShockwave",
+					spatial = "World3D",
+					assetId = "rbxassetid://9114863539",
+					volume = 0.90,
+					speedMin = 0.95,
+					speedMax = 1.15,
+					cooldown = 0.12,
+					maxConcurrent = 3,
+					priority = 88,
+					minDist = 20,
+					maxDist = 180,
+					fadeOut = 0.10,
+					maxDuration = 1.5,
+				},
+				{
+					id = 117,
+					key = "BossPushUpPlateClang",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119902088",
+					volume = 0.88,
+					speedMin = 1.00,
+					speedMax = 1.28,
+					cooldown = 0.12,
+					maxConcurrent = 3,
+					priority = 90,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.08,
+					maxDuration = 1.2,
+				},
+				{
+					id = 118,
+					key = "BossPushUpCrush",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9114863539",
+					volume = 0.98,
+					speedMin = 0.78,
+					speedMax = 0.88,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 94,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.15,
+					maxDuration = 2.2,
+				},
+				{
+					id = 119,
+					key = "BossPushUpFinisherPulse",
+					spatial = "Global2D",
+					assetId = "rbxassetid://9119144736",
+					volume = 0.92,
+					speedMin = 0.88,
+					speedMax = 0.98,
+					cooldown = 0.15,
+					maxConcurrent = 2,
+					priority = 90,
+					minDist = 0,
+					maxDist = 0,
+					fadeOut = 0.12,
+					maxDuration = 1.8,
+				},
+			}
+			for _, expected in expectedG05 do
+				local row = SoundTableLoader.resolve(catalog, expected.key)
+				if row == nil then
+					error("missing sound key " .. expected.key)
+				end
+				assert.equal(row.Id, expected.id)
+				assert.equal(row.SoundKey, expected.key)
+				assert.equal(row.Category, "Combat")
+				assert.equal(row.SpatialMode, expected.spatial)
+				assert.equal(row.AssetId, expected.assetId)
+				assert.near(row.Volume, expected.volume)
+				assert.near(row.PlaybackSpeedMin, expected.speedMin)
+				assert.near(row.PlaybackSpeedMax, expected.speedMax)
+				assert.equal(row.Looped, false)
+				assert.near(row.Cooldown, expected.cooldown)
+				assert.equal(row.MaxConcurrent, expected.maxConcurrent)
+				assert.equal(row.Priority, expected.priority)
+				assert.equal(row.RollOffMinDistance, expected.minDist)
+				assert.equal(row.RollOffMaxDistance, expected.maxDist)
+				assert.near(row.FadeIn, 0)
+				assert.near(row.FadeOut, expected.fadeOut)
+				assert.near(row.MaxDuration, expected.maxDuration)
+				assert.equal(row.Enabled, true)
+			end
+		end
+	)
+
+	t.test("shouldPreemptCallout blocks low-priority G05 banners over climax, part-break, and timeout", function()
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG05Spawn"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG05BackPlate"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG05Finisher"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout(nil, "BossG05Completed"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG05Spawn", "BossG05Crush"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG05BackPlate", "BossPartBreak"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossEyeLock", "BossG05Spawn"))
+
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG05Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG05BackPlate"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG05Finisher"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG05Completed"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG05Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG05BackPlate"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG05Finisher"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG05Completed"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG05Spawn"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG05BackPlate"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG05Finisher"))
+		assert.falsy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG05Completed"))
+
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossClimaxCombo", "BossG05Crush"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossPartBreak", "BossG05Crush"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossTimerExpired", "BossG05Crush"))
+		assert.truthy(BossGymComedyRules.shouldPreemptCallout("BossG05Spawn", "BossG05Spawn"))
+	end)
+
+	t.test("resolvePushUpVfxCounts returns full and reduced lane/plate/crush budgets", function()
+		local full = BossGymComedyRules.resolvePushUpVfxCounts(false)
+		assert.equal(full.laneSparks, 8)
+		assert.equal(full.plateSparks, 6)
+		assert.equal(full.crushDebris, 12)
+
+		local defaulted = BossGymComedyRules.resolvePushUpVfxCounts(nil)
+		assert.equal(defaulted.laneSparks, 8)
+		assert.equal(defaulted.plateSparks, 6)
+		assert.equal(defaulted.crushDebris, 12)
+
+		local reduced = BossGymComedyRules.resolvePushUpVfxCounts(true)
+		assert.equal(reduced.laneSparks, 4)
+		assert.equal(reduced.plateSparks, 3)
+		assert.equal(reduced.crushDebris, 6)
 	end)
 end
