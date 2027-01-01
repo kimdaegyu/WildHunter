@@ -642,4 +642,133 @@ return function(t: any)
 		assert.equal(#filled.eggs, 8)
 		assert.equal(PenIdleRules.assignFreeSlotIndex(filled.eggs, 8), nil)
 	end)
+
+	t.test("blocks inventory hatch and recall at the tamed storage cap", function()
+		local config = baseConfig()
+		config.maxInventoryMonsters = 2
+		local state = emptyState()
+		state.inventoryMonsters = {
+			monster("bag-a", 1, 1),
+			monster("bag-b", 2, 1),
+		}
+		local _, placed = PenIdleRules.placeEgg(state, config, 501, "egg-1", 0)
+		local rngCalls = 0
+		local function countingRng(): number
+			rngCalls += 1
+			return 0
+		end
+		local blockedOk, blockedReason =
+			PenIdleRules.hatchEgg(placed, config, "egg-1", "Inventory", "mon-1", 15, countingRng)
+		assert.falsy(blockedOk)
+		assert.equal(blockedReason, "MonsterInventoryFull")
+		assert.equal(rngCalls, 0)
+		assert.equal(#placed.eggs, 1)
+		assert.equal(placed.eggs[1].uid, "egg-1")
+		assert.equal(#placed.inventoryMonsters, 2)
+		assert.deepEqual(uids(placed.inventoryMonsters), { "bag-a", "bag-b" })
+
+		local penState = emptyState()
+		penState.inventoryMonsters = {
+			monster("bag-a", 1, 1),
+			monster("bag-b", 2, 1),
+		}
+		local _, penPlaced = PenIdleRules.placeEgg(penState, config, 501, "egg-pen", 0)
+		local penOk, penHatched, penMonster =
+			PenIdleRules.hatchEgg(penPlaced, config, "egg-pen", "Pen", "mon-pen", 15, zeroRng)
+		assert.truthy(penOk)
+		assert.equal(#penHatched.eggs, 0)
+		assert.equal(#penHatched.deployedMonsters, 1)
+		assert.equal(penMonster.uid, "mon-pen")
+		assert.equal(#penHatched.inventoryMonsters, 2)
+
+		local recallState = emptyState()
+		recallState.deployedMonsters = { monster("live", 1, 1) }
+		recallState.inventoryMonsters = {
+			monster("bag-a", 1, 1),
+			monster("bag-b", 2, 1),
+		}
+		local recallOk, recallReason = PenIdleRules.recallMonster(recallState, "live", config)
+		assert.falsy(recallOk)
+		assert.equal(recallReason, "MonsterInventoryFull")
+		assert.deepEqual(uids(recallState.deployedMonsters), { "live" })
+		assert.deepEqual(uids(recallState.inventoryMonsters), { "bag-a", "bag-b" })
+
+		local below = emptyState()
+		below.deployedMonsters = { monster("live", 1, 1) }
+		below.inventoryMonsters = { monster("bag-a", 1, 1) }
+		local belowOk, recalled = PenIdleRules.recallMonster(below, "live", config)
+		assert.truthy(belowOk)
+		assert.deepEqual(uids(recalled.deployedMonsters), {})
+		assert.deepEqual(uids(recalled.inventoryMonsters), { "bag-a", "live" })
+
+		local swapState = emptyState()
+		swapState.deployedMonsters = { monster("live", 1, 1) }
+		swapState.inventoryMonsters = {
+			monster("bag-a", 1, 1),
+			monster("bag-b", 2, 1),
+		}
+		local swapOk, swapped = PenIdleRules.swapMonster(swapState, "live", "bag-a")
+		assert.truthy(swapOk)
+		assert.deepEqual(uids(swapped.deployedMonsters), { "bag-a" })
+		assert.deepEqual(uids(swapped.inventoryMonsters), { "live", "bag-b" })
+
+		local over = emptyState()
+		over.deployedMonsters = { monster("live", 1, 1) }
+		over.inventoryMonsters = {
+			monster("bag-a", 1, 1),
+			monster("bag-b", 2, 1),
+			monster("bag-c", 1, 2),
+		}
+		local overHatchState = emptyState()
+		overHatchState.inventoryMonsters = over.inventoryMonsters
+		local _, overPlaced = PenIdleRules.placeEgg(overHatchState, config, 501, "egg-over", 0)
+		local overHatchOk, overHatchReason =
+			PenIdleRules.hatchEgg(overPlaced, config, "egg-over", "Inventory", "mon-over", 15, countingRng)
+		assert.falsy(overHatchOk)
+		assert.equal(overHatchReason, "MonsterInventoryFull")
+		assert.equal(#overPlaced.eggs, 1)
+		local overRecallOk, overRecallReason = PenIdleRules.recallMonster(over, "live", config)
+		assert.falsy(overRecallOk)
+		assert.equal(overRecallReason, "MonsterInventoryFull")
+		local overDeployState = emptyState()
+		overDeployState.inventoryMonsters = {
+			monster("bag-a", 1, 1),
+			monster("bag-b", 2, 1),
+			monster("bag-c", 1, 2),
+		}
+		local overDeployOk, overDeployed = PenIdleRules.deployMonster(overDeployState, config, "bag-c")
+		assert.truthy(overDeployOk)
+		assert.equal(#overDeployed.inventoryMonsters, 2)
+		local overSwapOk, overSwapped = PenIdleRules.swapMonster(over, "live", "bag-a")
+		assert.truthy(overSwapOk)
+		assert.equal(#overSwapped.inventoryMonsters, 3)
+		local overReleaseOk, overReleased = PenIdleRules.releaseMonster(over, "bag-c")
+		assert.truthy(overReleaseOk)
+		assert.equal(#overReleased.inventoryMonsters, 2)
+
+		local uncappedValues = { nil, 0, -5, 0 / 0, math.huge }
+		for _, badLimit in uncappedValues do
+			local uncapped = baseConfig()
+			uncapped.maxInventoryMonsters = badLimit
+			local uncappedState = emptyState()
+			uncappedState.inventoryMonsters = {
+				monster("bag-a", 1, 1),
+				monster("bag-b", 2, 1),
+			}
+			local _, uncappedPlaced = PenIdleRules.placeEgg(uncappedState, uncapped, 501, "egg-open", 0)
+			local openOk, opened =
+				PenIdleRules.hatchEgg(uncappedPlaced, uncapped, "egg-open", "Inventory", "mon-open", 15, zeroRng)
+			assert.truthy(openOk)
+			assert.equal(#opened.inventoryMonsters, 3)
+			local openRecall = emptyState()
+			openRecall.deployedMonsters = { monster("live", 1, 1) }
+			openRecall.inventoryMonsters = {
+				monster("bag-a", 1, 1),
+				monster("bag-b", 2, 1),
+			}
+			local openRecallOk, openRecalled = PenIdleRules.recallMonster(openRecall, "live", uncapped)
+			assert.truthy(openRecallOk)
+			assert.equal(#openRecalled.inventoryMonsters, 3)
+		end
+	end)
 end

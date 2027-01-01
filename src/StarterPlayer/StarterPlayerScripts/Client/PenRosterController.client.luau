@@ -39,6 +39,7 @@ type PenSnapshot = {
 	goldPerSec: number,
 	maxEggQueue: number,
 	cageInventoryMaxSlots: number,
+	monsterInventoryMaxSlots: number,
 	serverNow: number,
 	deployedMonsters: { Beast },
 	inventoryMonsters: { Beast },
@@ -381,6 +382,7 @@ local function readSnapshot(value: unknown): PenSnapshot?
 	end
 	local queue = readFinite(row.maxEggQueue)
 	local bagMax = readFinite(row.cageInventoryMaxSlots)
+	local storageMax = readFinite(row.monsterInventoryMaxSlots)
 	local now = readFinite(row.serverNow)
 	return {
 		penLevel = math.max(1, math.floor(penLevel)),
@@ -390,6 +392,10 @@ local function readSnapshot(value: unknown): PenSnapshot?
 		cageInventoryMaxSlots = if bagMax ~= nil
 			then math.max(0, math.floor(bagMax))
 			else readConst("CageInventoryMaxSlots", 100),
+		monsterInventoryMaxSlots = math.max(
+			1,
+			math.floor(if storageMax ~= nil then storageMax else readConst("MonsterInventoryMaxSlots", 200))
+		),
 		serverNow = if now ~= nil then now else 0,
 		deployedMonsters = readBeasts(row.deployedMonsters),
 		inventoryMonsters = readBeasts(row.inventoryMonsters),
@@ -977,6 +983,9 @@ local function buildModel(): PenModalView.PenModalModel
 	local slotMax = if snapshot ~= nil then snapshot.penSlotsMax else 0
 	local queueMax = if snapshot ~= nil then snapshot.maxEggQueue else math.floor(penConfig.maxEggQueue)
 	local bagMax = if snapshot ~= nil then snapshot.cageInventoryMaxSlots else readConst("CageInventoryMaxSlots", 100)
+	local storageMax = if snapshot ~= nil
+		then snapshot.monsterInventoryMaxSlots
+		else math.max(1, math.floor(readConst("MonsterInventoryMaxSlots", 200)))
 	local beastCols = math.max(1, columns.beastColumns)
 	local storageCells = if #sortedStorage > 0
 		then math.max(beastCols, math.ceil(#sortedStorage / beastCols) * beastCols)
@@ -1072,7 +1081,7 @@ local function buildModel(): PenModalView.PenModalModel
 				{ level = penLevel, mult = formatMult(levelMult) }
 			),
 			autoBestText = tr(LocalizationKeys.Pen_Btn_AutoBest),
-			storageTitle = tr(LocalizationKeys.Pen_Section_Inventory, { count = #sortedStorage }),
+			storageTitle = tr(LocalizationKeys.Pen_Section_Inventory, { count = #sortedStorage, max = storageMax }),
 			sortText = if state.beastSort == "GradeDesc"
 				then tr(LocalizationKeys.Pen_Sort_GradeDesc)
 				else tr(LocalizationKeys.Pen_Sort_GoldDesc),
@@ -1123,6 +1132,7 @@ local function buildModel(): PenModalView.PenModalModel
 			goldPerSec = 0,
 			maxEggQueue = queueMax,
 			cageInventoryMaxSlots = bagMax,
+			monsterInventoryMaxSlots = storageMax,
 			serverNow = 0,
 			deployedMonsters = deployed,
 			inventoryMonsters = storageSource,
@@ -1215,6 +1225,15 @@ local function presentToast(snapshot: PenSnapshot)
 		color = "#EF4444"
 	elseif snapshot.actionReason == "NothingToDismantle" then
 		message = tr(LocalizationKeys.Pen_Err_NothingToDismantle)
+		color = "#F59E0B"
+	elseif snapshot.actionReason == "MonsterInventoryFull" then
+		message = tr(LocalizationKeys.Pen_Err_StorageFull)
+		color = "#EF4444"
+	elseif action == "PlaceStoredCage" and ok then
+		message = tr(LocalizationKeys.Carry_Toast_Placed)
+		color = "#22C55E"
+	elseif action == "PlaceStoredCage" and snapshot.actionReason == "EggQueueFull" then
+		message = tr(LocalizationKeys.Carry_Err_StoredPenQueueFull)
 		color = "#F59E0B"
 	elseif not ok then
 		message = tr(LocalizationKeys.Pen_Err_ActionFailed)

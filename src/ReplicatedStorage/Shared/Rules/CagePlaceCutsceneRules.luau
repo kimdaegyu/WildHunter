@@ -39,6 +39,9 @@ end
 local function duration(x: number?): number
 	return math.clamp(safe(x, 2.05), 1.4, 3.5)
 end
+function CagePlaceCutsceneRules.shouldPlayForAction(lastAction: string?): boolean
+	return lastAction == "PlaceCarriedCage" or lastAction == "PlaceStarterEgg"
+end
 function CagePlaceCutsceneRules.defaultConfig(durationOverrideSec: number?): PlaceCutsceneConfig
 	return {
 		durationSec = duration(durationOverrideSec),

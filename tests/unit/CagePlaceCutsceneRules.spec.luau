@@ -80,6 +80,15 @@ return function(t: any)
 			end
 		end
 	end)
+	t.test("shouldPlayForAction only allows carried cage and starter egg placement", function()
+		t.assert.truthy(Rules.shouldPlayForAction("PlaceCarriedCage"))
+		t.assert.truthy(Rules.shouldPlayForAction("PlaceStarterEgg"))
+		t.assert.falsy(Rules.shouldPlayForAction("PlaceStoredCage"))
+		t.assert.falsy(Rules.shouldPlayForAction(nil))
+		t.assert.falsy(Rules.shouldPlayForAction(""))
+		t.assert.falsy(Rules.shouldPlayForAction("HatchEgg"))
+		t.assert.falsy(Rules.shouldPlayForAction("UnknownAction"))
+	end)
 	t.test("high grade impact glow peaks above standard glow", function()
 		for i = 1, 5 do
 			t.assert.truthy(at(0.3, i).cageGlowAlpha == 0)

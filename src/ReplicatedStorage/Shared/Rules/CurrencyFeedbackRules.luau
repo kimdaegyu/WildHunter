@@ -24,17 +24,18 @@ CurrencyFeedbackRules.DUMMY_EXP_PUNCH_PEAK_SCALE = 1.12
 CurrencyFeedbackRules.DUMMY_EXP_PUNCH_UP_SEC = 0.025
 CurrencyFeedbackRules.DUMMY_EXP_PUNCH_DOWN_SEC = 0.065
 CurrencyFeedbackRules.GOLD_ROLL_DURATION_SEC = 0.72
-CurrencyFeedbackRules.MIN_COIN_FLIGHT_COUNT = 12
-CurrencyFeedbackRules.MAX_COIN_FLIGHT_COUNT = 18
-CurrencyFeedbackRules.REDUCED_VFX_COIN_COUNT = 5
+CurrencyFeedbackRules.COIN_FLIGHT_ICON_SIZE = 115
+CurrencyFeedbackRules.MIN_COIN_FLIGHT_COUNT = 14
+CurrencyFeedbackRules.MAX_COIN_FLIGHT_COUNT = 22
+CurrencyFeedbackRules.REDUCED_VFX_COIN_COUNT = 6
 -- Offline gold flights scaled by the dumbbell pile size.
-CurrencyFeedbackRules.PILE_MIN_COIN_FLIGHT_COUNT = 6
-CurrencyFeedbackRules.PILE_MAX_COIN_FLIGHT_COUNT = 48
-CurrencyFeedbackRules.REDUCED_VFX_MAX_COIN_COUNT = 10
+CurrencyFeedbackRules.PILE_MIN_COIN_FLIGHT_COUNT = 7
+CurrencyFeedbackRules.PILE_MAX_COIN_FLIGHT_COUNT = 58
+CurrencyFeedbackRules.REDUCED_VFX_MAX_COIN_COUNT = 12
 CurrencyFeedbackRules.COIN_STAGGER_MIN_SEC = 0.16
 CurrencyFeedbackRules.COIN_STAGGER_MAX_SEC = 1.45
 
-local REDUCED_VFX_MIN_COIN_COUNT = 3
+local REDUCED_VFX_MIN_COIN_COUNT = 4
 local PILE_DUMBBELL_SPAN = 72 -- OfflineGoldPileRules.MAX_DUMBBELLS (73) - 1
 local LEGACY_COIN_STAGGER_SEC = 0.28
 

@@ -47,6 +47,7 @@ export type PenLevelConfig = {
 
 export type PenConfig = {
 	maxEggQueue: number,
+	maxInventoryMonsters: number?,
 	offlineCapSeconds: number,
 	grades: { [number]: { penGoldMult: number, defaultRollWeight: number } },
 	monsters: { [number]: { penGoldPerSec: number } },
@@ -135,6 +136,18 @@ local function slotLimit(maxEggQueue: number): number
 		return 0
 	end
 	return math.floor(maxEggQueue)
+end
+
+local function inventoryLimit(maxInventory: number?): number?
+	if
+		type(maxInventory) ~= "number"
+		or maxInventory ~= maxInventory
+		or maxInventory < 1
+		or maxInventory >= math.huge
+	then
+		return nil
+	end
+	return math.floor(maxInventory)
 end
 
 local function readSlot(slot: number?, limit: number): number?
@@ -315,9 +328,15 @@ function PenIdleRules.hatchEgg(
 	if destination ~= "Pen" and destination ~= "Inventory" then
 		return false, "InvalidDestination", nil, nil
 	end
-	-- Capacity is checked before the roll so a full pen does not consume rng.
+	-- Capacity is checked before the roll so a full pen or storage does not consume rng.
 	if destination == "Pen" and #state.deployedMonsters >= levelCfg.penSlots then
 		return false, "PenFull", nil, nil
+	end
+	if destination == "Inventory" then
+		local limit = inventoryLimit(config.maxInventoryMonsters)
+		if limit ~= nil and #state.inventoryMonsters >= limit then
+			return false, "MonsterInventoryFull", nil, nil
+		end
 	end
 
 	local monsterId = WeightedRollRules.roll(eggCfg.monsterWeights, rng)
@@ -439,7 +458,11 @@ function PenIdleRules.deployMonster(
 	return true, nextState
 end
 
-function PenIdleRules.recallMonster(state: PenState, monsterUid: string): (boolean, PenState | string)
+function PenIdleRules.recallMonster(
+	state: PenState,
+	monsterUid: string,
+	config: PenConfig?
+): (boolean, PenState | string)
 	if invalidUid(monsterUid) then
 		return false, "InvalidUid"
 	end
@@ -449,6 +472,12 @@ function PenIdleRules.recallMonster(state: PenState, monsterUid: string): (boole
 			return false, "NotDeployed"
 		end
 		return false, "MonsterNotFound"
+	end
+	if config ~= nil then
+		local limit = inventoryLimit(config.maxInventoryMonsters)
+		if limit ~= nil and #state.inventoryMonsters >= limit then
+			return false, "MonsterInventoryFull"
+		end
 	end
 
 	local nextState = cloneState(state)

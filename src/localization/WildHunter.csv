@@ -278,7 +278,7 @@ Pen.Btn.Release,Release,,,방생
 Pen.Btn.ConfirmRelease,Confirm?,,,정말 방생?
 Pen.SwapBanner.Label,Select a stored beast to swap with {name},,,{name}와(과) 교체할 보관 괴수를 선택하세요
 Pen.Section.Deployed,Deployed Beasts ({count}/{max}),,,배치된 괴수 ({count}/{max})
-Pen.Section.Inventory,Tamed Storage ({count}),,,보관 중인 괴수 ({count})
+Pen.Section.Inventory,Tamed Storage ({count}/{max}),,,보관 중인 괴수 ({count}/{max})
 Pen.Empty.Deployed,Open Capture Cages to tame beasts for your Gym,,,포획 케이지를 열어 헬스장에 배치할 괴수를 길들이세요
 Pen.Empty.Inventory,No extra tamed beasts in storage,,,보관 중인 추가 괴수가 없습니다
 Pen.Toast.Deployed,Beast deployed to Gym!,,,괴수를 헬스장에 배치했습니다!
@@ -288,6 +288,7 @@ Pen.Toast.AutoBestApplied,Best Gold/sec lineup deployed!,,,최고 수익 조합�
 Pen.Toast.AutoBestNoChange,Already using the best lineup,,,이미 최고 수익 조합으로 배치되어 있습니다
 Pen.Toast.Released,Beast released,,,괴수를 방생했습니다
 Pen.Err.PenFull,Gym slots are full — Recall or Swap first,,,헬스장 슬롯이 가득 찼습니다 — 먼저 회수하거나 교체하세요
+Pen.Err.StorageFull,Tamed Storage is full! Dismantle beasts to make room.,,,보관 중인 괴수가 가득 찼습니다! 괴수를 분해해 공간을 비워주세요.
 Pen.Err.ActionFailed,Could not update Gym roster,,,헬스장 배치를 변경할 수 없습니다
 Menu.Settings.Btn,Settings,,,설정
 Settings.Modal.Title,Game Settings,,,게임 설정

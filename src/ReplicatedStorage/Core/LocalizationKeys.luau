@@ -773,6 +773,7 @@ local LocalizationKeys = {
 	Pen_Err_LockedBeast = "Pen.Err.LockedBeast",
 	Pen_Err_NothingToDismantle = "Pen.Err.NothingToDismantle",
 	Pen_Err_PenFull = "Pen.Err.PenFull",
+	Pen_Err_StorageFull = "Pen.Err.StorageFull",
 	Pen_Header_BagPill = "Pen.Header.BagPill",
 	Pen_Header_DeployedPill = "Pen.Header.DeployedPill",
 	Pen_Header_PenCagesPill = "Pen.Header.PenCagesPill",

@@ -108,6 +108,31 @@ return function(t: any)
 		assert.equal(DataConfig.default.gold, 0)
 	end)
 
+	t.test("reads MonsterInventoryMaxSlots from ConstDataSheet and falls back to 200", function()
+		assert.equal(config.monsterInventoryMaxSlots, constValue(tables.consts, "MonsterInventoryMaxSlots"))
+		assert.equal(config.monsterInventoryMaxSlots, 200)
+		local snapshot = IdleSessionDomain.buildSnapshot(DataConfig.default, config, 0, false, "Greatsword", nil)
+		assert.equal(snapshot.monsterInventoryMaxSlots, config.monsterInventoryMaxSlots)
+
+		local stripped = {}
+		for _, row in tables.consts do
+			if row.Key ~= "MonsterInventoryMaxSlots" then
+				table.insert(stripped, row)
+			end
+		end
+		local fallbackConfig = IdleSessionDomain.buildConfig({
+			consts = stripped,
+			grades = tables.grades,
+			monsters = tables.monsters,
+			eggs = tables.eggs,
+			facilities = tables.facilities,
+		})
+		assert.equal(fallbackConfig.monsterInventoryMaxSlots, 200)
+		local fallbackSnapshot =
+			IdleSessionDomain.buildSnapshot(DataConfig.default, fallbackConfig, 0, false, "Greatsword", nil)
+		assert.equal(fallbackSnapshot.monsterInventoryMaxSlots, 200)
+	end)
+
 	t.test("caps offline gold at 12 hours and keeps an integer lastActiveUnix", function()
 		local monsterGps = config.pen.monsters[1].penGoldPerSec
 			* config.pen.grades[1].penGoldMult
@@ -862,4 +887,90 @@ return function(t: any)
 			assertValid(afterCarry :: any)
 		end
 	)
+
+	t.test("enforces tamed storage cap on inventory hatch and recall", function()
+		assert.equal(config.pen.maxInventoryMonsters, config.monsterInventoryMaxSlots)
+		assert.equal(config.pen.maxInventoryMonsters, 200)
+
+		local capConfig = IdleSessionDomain.buildConfig(tables)
+		capConfig.monsterInventoryMaxSlots = 2
+		capConfig.pen.maxInventoryMonsters = 2
+		local slots = capConfig.pen.penLevels[1].penSlots
+		assert.truthy(slots >= 1)
+
+		local function fillInventory(profile, count: number)
+			profile.monsterInventory = {}
+			for index = 1, count do
+				table.insert(profile.monsterInventory, {
+					uid = "bag-" .. index,
+					monsterId = 1,
+					gradeId = 1,
+				})
+			end
+		end
+
+		local penOpen = IdleSessionDomain.cloneProfile(DataConfig.default)
+		fillInventory(penOpen, 2)
+		local placedAt = 20_000
+		local placeOk, placed =
+			IdleSessionDomain.placeEgg(penOpen, capConfig, capConfig.starterEggId, "egg-pen", placedAt)
+		assert.truthy(placeOk)
+		local readyAt = placed.penEggs[1].hatchReadyAt
+		local hatchBefore = stamp(placed)
+		local hatchOk, hatched, monster, _, destination =
+			IdleSessionDomain.hatchEgg(placed, capConfig, "egg-pen", nil, "mon-pen", readyAt, zeroRng)
+		assert.truthy(hatchOk)
+		assertUntouched(placed, hatchBefore)
+		assert.equal(destination, "Pen")
+		assert.equal(monster.uid, "mon-pen")
+		assert.equal(#hatched.penMonsters, 1)
+		assert.equal(#hatched.monsterInventory, 2)
+		assertValid(hatched)
+
+		local bothFull = IdleSessionDomain.cloneProfile(DataConfig.default)
+		bothFull.penMonsters = {}
+		for index = 1, slots do
+			table.insert(bothFull.penMonsters, {
+				uid = "pen-" .. index,
+				monsterId = 1,
+				gradeId = 1,
+			})
+		end
+		fillInventory(bothFull, 2)
+		local fullPlaceOk, fullPlaced =
+			IdleSessionDomain.placeEgg(bothFull, capConfig, capConfig.starterEggId, "egg-full", placedAt)
+		assert.truthy(fullPlaceOk)
+		local fullReadyAt = fullPlaced.penEggs[1].hatchReadyAt
+		local fullBefore = stamp(fullPlaced)
+		local rngCalls = 0
+		local function countingRng(): number
+			rngCalls += 1
+			return 0
+		end
+		local fullOk, fullReason =
+			IdleSessionDomain.hatchEgg(fullPlaced, capConfig, "egg-full", nil, "mon-full", fullReadyAt, countingRng)
+		assert.falsy(fullOk)
+		assert.equal(fullReason, "MonsterInventoryFull")
+		assert.equal(rngCalls, 0)
+		assertUntouched(fullPlaced, fullBefore)
+		assert.equal(#fullPlaced.penEggs, 1)
+
+		local recallProfile = IdleSessionDomain.cloneProfile(DataConfig.default)
+		recallProfile.penMonsters = { { uid = "live", monsterId = 1, gradeId = 1 } }
+		fillInventory(recallProfile, 2)
+		local recallBefore = stamp(recallProfile)
+		local recallOk, recallReason = IdleSessionDomain.recallMonster(recallProfile, "live", capConfig)
+		assert.falsy(recallOk)
+		assert.equal(recallReason, "MonsterInventoryFull")
+		assertUntouched(recallProfile, recallBefore)
+
+		local below = IdleSessionDomain.cloneProfile(DataConfig.default)
+		below.penMonsters = { { uid = "live", monsterId = 1, gradeId = 1 } }
+		fillInventory(below, 1)
+		local belowOk, recalled = IdleSessionDomain.recallMonster(below, "live", capConfig)
+		assert.truthy(belowOk)
+		assert.equal(#recalled.penMonsters, 0)
+		assert.equal(#recalled.monsterInventory, 2)
+		assertValid(recalled)
+	end)
 end

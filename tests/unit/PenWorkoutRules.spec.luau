@@ -20,7 +20,7 @@ end
 
 return function(t: any)
 	t.test(
-		"builds 20 unified stations including Lv.10 rear-bottom Barbell (19) and Lv.15 rear Pull-Up Bar (20)",
+		"builds 20 unified stations including Lv.15 rear-bottom Barbell (19) and Lv.10 rear Pull-Up Bar (20)",
 		function()
 			local stations = Rules.buildStations(50, 130)
 			t.assert.equal(#stations, 20)
@@ -29,8 +29,8 @@ return function(t: any)
 			t.assert.equal(Rules.STATION_RADIUS, 1.5)
 			t.assert.equal(Rules.PULL_UP_BAR_HEIGHT_STUDS, 19.5)
 			t.assert.equal(Rules.PULL_UP_BAR_WIDTH_STUDS, 18.0)
-			t.assert.equal(Rules.BARBELL_REAR_UNLOCK_PEN_LEVEL, 10)
-			t.assert.equal(Rules.PULL_UP_UNLOCK_PEN_LEVEL, 15)
+			t.assert.equal(Rules.BARBELL_REAR_UNLOCK_PEN_LEVEL, 15)
+			t.assert.equal(Rules.PULL_UP_UNLOCK_PEN_LEVEL, 10)
 
 			local topSpecs = {
 				{ id = 1, kind = "Dumbbell", z = -0.38 },
@@ -56,7 +56,7 @@ return function(t: any)
 				{ id = 13, kind = "Barbell", z = -0.04 },
 				{ id = 15, kind = "Dumbbell", z = 0.10 },
 				{ id = 17, kind = "Dumbbell", z = 0.24 },
-				{ id = 19, kind = "Barbell", z = 0.38, unlockPenLevel = 10 },
+				{ id = 19, kind = "Barbell", z = 0.38, unlockPenLevel = 15 },
 			}
 			for _, spec in bottomSpecs do
 				local station = stations[spec.id]
@@ -76,13 +76,13 @@ return function(t: any)
 			t.assert.equal(backStation.kind, "PullUp")
 			t.assert.equal(backStation.row, "Back")
 			t.assert.equal(backStation.propType, "PullUpBar")
-			t.assert.equal(backStation.unlockPenLevel, 15)
+			t.assert.equal(backStation.unlockPenLevel, 10)
 			t.assert.near(backStation.x, 0)
 			t.assert.near(backStation.z, 130 * 0.445)
 			t.assert.near(backStation.yaw, math.pi)
 			t.assert.equal(Rules.stationKind(20), "PullUp")
-			t.assert.equal(Rules.stationUnlockPenLevel(19), 10)
-			t.assert.equal(Rules.stationUnlockPenLevel(20), 15)
+			t.assert.equal(Rules.stationUnlockPenLevel(19), 15)
+			t.assert.equal(Rules.stationUnlockPenLevel(20), 10)
 			t.assert.equal(Rules.stationUnlockPenLevel(1), nil)
 
 			local centerSpecs = {
@@ -123,6 +123,31 @@ return function(t: any)
 			t.assert.near(fallback[1].z, 130 * -0.38)
 		end
 	)
+
+	t.test("swaps rear Barbell to Pen Level 15 and Pull-Up Bar to Pen Level 10", function()
+		local v19Lv9, p19Lv9 = Rules.isEquipmentVisibleForStation(19, 12, 15, 9)
+		local v20Lv9, p20Lv9 = Rules.isEquipmentVisibleForStation(20, 12, 15, 9)
+		t.assert.equal(v19Lv9, false)
+		t.assert.equal(p19Lv9, "None")
+		t.assert.equal(v20Lv9, false)
+		t.assert.equal(p20Lv9, "None")
+		t.assert.equal(Rules.isStationSelectable(19, 12, 15, 9), false)
+		t.assert.equal(Rules.isStationSelectable(20, 12, 15, 9), false)
+
+		local v20Lv10, p20Lv10 = Rules.isEquipmentVisibleForStation(20, 12, 0, 10)
+		local v19Lv10, p19Lv10 = Rules.isEquipmentVisibleForStation(19, 13, 15, 10)
+		t.assert.equal(v20Lv10, true)
+		t.assert.equal(p20Lv10, "PullUpBar")
+		t.assert.equal(Rules.isStationSelectable(20, 12, 0, 10), true)
+		t.assert.equal(v19Lv10, false)
+		t.assert.equal(p19Lv10, "None")
+		t.assert.equal(Rules.isStationSelectable(19, 13, 15, 10), false)
+
+		local v19Lv15, p19Lv15 = Rules.isEquipmentVisibleForStation(19, 13, 0, 15)
+		t.assert.equal(v19Lv15, true)
+		t.assert.equal(p19Lv15, "Barbell")
+		t.assert.equal(Rules.isStationSelectable(19, 13, 0, 15), true)
+	end)
 
 	t.test("unlocks stations 1..20 in order and never picks occupied or locked spots", function()
 		t.assert.equal(Rules.unlockedStationCount(nil), 0)

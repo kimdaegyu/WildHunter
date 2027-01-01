@@ -44,6 +44,7 @@ export type IdleConfig = {
 	mastery: MasteryRules.MasteryConfig,
 	starterEggId: number,
 	cageInventoryMaxSlots: number,
+	monsterInventoryMaxSlots: number,
 	monsterDismantleGoldSec: number,
 	cageSellGoldSec: number,
 	dummyAuto: DummyAutoTrainRules.DummyAutoConfig,
@@ -84,6 +85,7 @@ export type IdleSnapshot = {
 	carryingCage: DataConfig.ProfileCarriedCage?,
 	cageInventory: { DataConfig.ProfileStoredCage },
 	cageInventoryMaxSlots: number,
+	monsterInventoryMaxSlots: number,
 	entryBlockReason: CageCarryRules.EntryBlockReason?,
 	dummyMasteryPerSec: number,
 	dummyExpPerHit: number,
@@ -589,10 +591,12 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 	local offlineHours = requireConst(tables.consts, "OfflineGoldCapHours")
 	local masteryPct = requireConst(tables.consts, "MasteryDamagePctPerPoint")
 	local dummyAuto = DummyAutoTrainRules.defaultConfig()
+	local monsterInventoryMaxSlots = math.max(1, math.floor(constOr(tables.consts, "MonsterInventoryMaxSlots", 200)))
 
 	return {
 		pen = {
 			maxEggQueue = maxEggQueue,
+			maxInventoryMonsters = monsterInventoryMaxSlots,
 			offlineCapSeconds = offlineHours * 3600,
 			grades = grades,
 			monsters = monsters,
@@ -605,6 +609,7 @@ function IdleSessionDomain.buildConfig(tables: IdleTablesInput): IdleConfig
 		},
 		starterEggId = starterEggId,
 		cageInventoryMaxSlots = constOr(tables.consts, "CageInventoryMaxSlots", 100),
+		monsterInventoryMaxSlots = monsterInventoryMaxSlots,
 		monsterDismantleGoldSec = constOr(tables.consts, "MonsterDismantleGoldSec", 120),
 		cageSellGoldSec = constOr(tables.consts, "CageSellGoldSec", 60),
 		dummyAuto = {
@@ -856,9 +861,11 @@ end
 
 function IdleSessionDomain.recallMonster(
 	profile: DataConfig.PlayerProfile,
-	monsterUid: string
+	monsterUid: string,
+	config: IdleConfig?
 ): (boolean, DataConfig.PlayerProfile | string)
-	local recalledOk, recalledOrReason = PenIdleRules.recallMonster(toPenState(profile), monsterUid)
+	local recalledOk, recalledOrReason =
+		PenIdleRules.recallMonster(toPenState(profile), monsterUid, if config ~= nil then config.pen else nil)
 	if not recalledOk then
 		return false, failureReason(recalledOrReason, "MonsterNotFound")
 	end
@@ -1363,6 +1370,7 @@ function IdleSessionDomain.buildSnapshot(
 		carryingCage = copyCarryingCage(profile.carryingCage),
 		cageInventory = copyCageInventory(profile.cageInventory),
 		cageInventoryMaxSlots = config.cageInventoryMaxSlots,
+		monsterInventoryMaxSlots = config.monsterInventoryMaxSlots,
 		entryBlockReason = CageCarryRules.getEntryBlockReason(
 			profile.carryingCage,
 			profile.cageInventory,

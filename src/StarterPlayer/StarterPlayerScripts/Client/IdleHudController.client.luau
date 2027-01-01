@@ -41,6 +41,7 @@ local CARRY_FAILURE_KEYS: { [string]: string } = {
 	CageInventoryFull = LocalizationKeys.EntryBlock_CageInventoryFull,
 	EggQueueFull = LocalizationKeys.Carry_Err_PenQueueFull,
 	MustBeInsidePen = LocalizationKeys.Carry_Err_MustBeInsidePen,
+	MonsterInventoryFull = LocalizationKeys.Pen_Err_StorageFull,
 }
 
 type StoredCage = {
@@ -758,7 +759,8 @@ local function startOfflineGoldFlight(fromGold: number, toGold: number, gainedGo
 		img.Name = "FlyingGold_" .. tostring(spec.index)
 		img.AnchorPoint = Vector2.new(0.5, 0.5)
 		img.Position = UDim2.fromOffset(spec.startX, spec.startY)
-		img.Size = UDim2.fromOffset(96, 96)
+		local iconSize = CurrencyFeedbackRules.COIN_FLIGHT_ICON_SIZE
+		img.Size = UDim2.fromOffset(iconSize, iconSize)
 		img.BackgroundTransparency = 1
 		img.BorderSizePixel = 0
 		img.ScaleType = Enum.ScaleType.Fit

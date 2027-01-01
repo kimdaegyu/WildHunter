@@ -17,6 +17,7 @@ local RemoteNames = require(ReplicatedStorage.Shared.Config.RemoteNames)
 local UIThemeTokens = require(ReplicatedStorage.Shared.Config.UIThemeTokens)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
+local CagePlaceCutsceneRules = require(ReplicatedStorage.Shared.Rules.CagePlaceCutsceneRules)
 local CompanionGradeVisualRules = require(ReplicatedStorage.Shared.Rules.CompanionGradeVisualRules)
 local OfflineGoldPileRules = require(ReplicatedStorage.Shared.Rules.OfflineGoldPileRules)
 local PenIdleRules = require(ReplicatedStorage.Shared.Rules.PenIdleRules)
@@ -2621,14 +2622,7 @@ end
 
 local placeCutscenePlayedUids: { [string]: boolean } = {}
 local function startPlacement(row: { [string]: any })
-	if
-		row.actionOk ~= true
-		or (
-			row.lastAction ~= "PlaceCarriedCage"
-			and row.lastAction ~= "PlaceStoredCage"
-			and row.lastAction ~= "PlaceStarterEgg"
-		)
-	then
+	if row.actionOk ~= true or not CagePlaceCutsceneRules.shouldPlayForAction(row.lastAction) then
 		return
 	end
 	local result = row.placedResult

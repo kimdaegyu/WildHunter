@@ -2444,7 +2444,11 @@ local function applyRemote(session: Session, action: string, payload: { [string]
 		if uid == nil then
 			return
 		end
-		local recalledOk, nextOrReason = IdleSessionDomain.recallMonster(session.profile, uid)
+		local config = requireConfig()
+		if config == nil then
+			return
+		end
+		local recalledOk, nextOrReason = IdleSessionDomain.recallMonster(session.profile, uid, config)
 		if recalledOk and type(nextOrReason) == "table" then
 			commitProfile(session, nextOrReason :: DataConfig.PlayerProfile)
 		end

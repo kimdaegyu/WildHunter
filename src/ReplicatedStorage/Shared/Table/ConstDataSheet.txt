@@ -140,3 +140,4 @@ BossG08RoundShockwaveRadius,22,number,G08 boss round-win flex shockwave radius i
 BossG08ChampionShockwaveRadius,26,number,G08 boss champion finale shockwave radius in studs
 BossG08ChampionShockwaveDamageMult,1.25,number,G08 boss champion finale shockwave damage multiplier
 BossG08CollapseDownSec,5.5,number,G08 boss GroggyExpose knockdown duration after player 2-win victory
+MonsterInventoryMaxSlots,200,number,Max tamed beasts stored in Tamed Storage (monsterInventory)

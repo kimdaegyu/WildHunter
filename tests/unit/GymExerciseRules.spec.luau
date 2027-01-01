@@ -264,22 +264,29 @@ return function(t: any)
 		assert.equal(PenWorkoutRules.isStationSelectable(16, 16, 6), true)
 		assert.equal(PenWorkoutRules.isStationSelectable(16, 16, 7), true)
 
-		-- Station 19 (rear-bottom Barbell) unlocks at Pen Level 10; Station 20 (Pull-Up Bar) unlocks at Pen Level 15.
+		-- Station 20 (Pull-Up Bar) unlocks at Pen Level 10; Station 19 (rear-bottom Barbell) unlocks at Pen Level 15.
 		local v19Lv9, p19Lv9 = PenWorkoutRules.isEquipmentVisibleForStation(19, 12, 15, 9)
 		assert.equal(v19Lv9, false)
 		assert.equal(p19Lv9, "None")
 		assert.equal(PenWorkoutRules.isStationSelectable(19, 12, 15, 9), false)
+		local v20Lv9, p20Lv9 = PenWorkoutRules.isEquipmentVisibleForStation(20, 12, 15, 9)
+		assert.equal(v20Lv9, false)
+		assert.equal(p20Lv9, "None")
+		assert.equal(PenWorkoutRules.isStationSelectable(20, 12, 15, 9), false)
 
-		local v19Lv10, p19Lv10 = PenWorkoutRules.isEquipmentVisibleForStation(19, 13, 0, 10)
-		assert.equal(v19Lv10, true)
-		assert.equal(p19Lv10, "Barbell")
-		assert.equal(PenWorkoutRules.isStationSelectable(19, 13, 0, 10), true)
+		local v20Lv10, p20Lv10 = PenWorkoutRules.isEquipmentVisibleForStation(20, 12, 0, 10)
+		assert.equal(v20Lv10, true)
+		assert.equal(p20Lv10, "PullUpBar")
+		assert.equal(PenWorkoutRules.isStationSelectable(20, 12, 0, 10), true)
+		local v19Lv10, p19Lv10 = PenWorkoutRules.isEquipmentVisibleForStation(19, 13, 15, 10)
+		assert.equal(v19Lv10, false)
+		assert.equal(p19Lv10, "None")
+		assert.equal(PenWorkoutRules.isStationSelectable(19, 13, 15, 10), false)
 
-		local v20Lv14, p20Lv14 = PenWorkoutRules.isEquipmentVisibleForStation(20, 17, 15, 14)
-		assert.equal(v20Lv14, false)
-		assert.equal(p20Lv14, "None")
-		assert.equal(PenWorkoutRules.isStationSelectable(20, 17, 15, 14), false)
-
+		local v19Lv15, p19Lv15 = PenWorkoutRules.isEquipmentVisibleForStation(19, 13, 0, 15)
+		assert.equal(v19Lv15, true)
+		assert.equal(p19Lv15, "Barbell")
+		assert.equal(PenWorkoutRules.isStationSelectable(19, 13, 0, 15), true)
 		local v20Lv15, p20Lv15 = PenWorkoutRules.isEquipmentVisibleForStation(20, 18, 0, 15)
 		assert.equal(v20Lv15, true)
 		assert.equal(p20Lv15, "PullUpBar")
@@ -293,7 +300,7 @@ return function(t: any)
 		for id = 1, 19 do
 			occ1to19[id] = true
 		end
-		local plan20 = PenWorkoutRules.pickStation(18, occ1to19, 0.5, 0.999, 0.5, 0, 15)
+		local plan20 = PenWorkoutRules.pickStation(18, occ1to19, 0.5, 0.999, 0.5, 0, 10)
 		assert.truthy(plan20 ~= nil)
 		assert.equal((plan20 :: any).point, 20)
 		assert.equal((plan20 :: any).kind, "PullUp")
