@@ -389,7 +389,7 @@ return function(t: any)
 		assert.equal(patternByCode(patterns, "AshRoarSlam").cameraShakePreset, "Ultra")
 
 		local monsterRows = readRows("MonsterDataSheet.txt")
-		assert.equal(#monsterRows, 78)
+		assert.equal(#monsterRows, 81)
 		for _, row in monsterRows do
 			for _, column in MONSTER_MHW_COLUMNS do
 				assert.truthy(row[column] ~= nil and row[column] ~= "", row.Id .. " " .. column)

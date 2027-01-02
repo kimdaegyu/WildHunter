@@ -8,6 +8,8 @@ export type Candidate = {
 	distance: number,
 	range: number,
 	wasAttacking: boolean,
+	ready: boolean?,
+	waitSince: number?,
 }
 
 export type Slot = {
@@ -47,6 +49,23 @@ function FieldFormationRules.desiredRadius(weaponId: number, range: number): num
 	return math.min(cap, desired)
 end
 
+local function nearer(a: Candidate, b: Candidate): boolean
+	if a.distance ~= b.distance then
+		return a.distance < b.distance
+	end
+	return a.mobId < b.mobId
+end
+
+local function priorityTime(candidate: Candidate): number
+	local t = candidate.waitSince
+	return if t ~= nil and math.abs(t) < math.huge then t else math.huge
+end
+
+local function older(a: Candidate, b: Candidate): boolean
+	local ta, tb = priorityTime(a), priorityTime(b)
+	return if ta == tb then nearer(a, b) else ta < tb
+end
+
 function FieldFormationRules.plan(candidates: { Candidate }): { [number]: Slot }
 	local grouped: { [number]: { Candidate } } = {}
 	for _, candidate in candidates do
@@ -60,29 +79,24 @@ function FieldFormationRules.plan(candidates: { Candidate }): { [number]: Slot }
 
 	local slots: { [number]: Slot } = {}
 	for _, list in grouped do
-		table.sort(list, function(a, b)
-			if a.wasAttacking ~= b.wasAttacking then
-				return a.wasAttacking
-			end
-			if a.distance ~= b.distance then
-				return a.distance < b.distance
-			end
-			return a.mobId < b.mobId
-		end)
+		-- Queue rotation must not rotate the approach points.
+		table.sort(list, nearer)
+		local ready: { Candidate } = {}
+		local hasWaiter = false
 		local meleeUsed = 0
 		local rangedUsed = 0
 		local slotIndex = 0
 		for _, candidate in list do
 			local melee = FieldFormationRules.isMelee(candidate.weaponId)
-			local used = if melee then meleeUsed else rangedUsed
-			local cap = if melee then MELEE_SLOTS else RANGED_SLOTS
-			local canStart = candidate.wasAttacking or used < cap
-			if canStart then
+			if candidate.wasAttacking then
 				if melee then
 					meleeUsed += 1
 				else
 					rangedUsed += 1
 				end
+			elseif candidate.ready ~= false then
+				table.insert(ready, candidate)
+				hasWaiter = hasWaiter or candidate.waitSince ~= nil
 			end
 			local radius = FieldFormationRules.desiredRadius(candidate.weaponId, candidate.range)
 			local sectors = math.max(1, math.floor((2 * math.pi * math.max(radius, SPACING)) / SPACING))
@@ -92,9 +106,26 @@ function FieldFormationRules.plan(candidates: { Candidate }): { [number]: Slot }
 			slots[candidate.mobId] = {
 				angle = angle,
 				radius = radius + ring * SPACING,
-				canStart = canStart,
+				canStart = candidate.wasAttacking,
 			}
 			slotIndex += 1
+		end
+		if hasWaiter then
+			table.sort(ready, older)
+		end
+		for _, candidate in ready do
+			if FieldFormationRules.isMelee(candidate.weaponId) then
+				if meleeUsed >= MELEE_SLOTS then
+					continue
+				end
+				meleeUsed += 1
+			else
+				if rangedUsed >= RANGED_SLOTS then
+					continue
+				end
+				rangedUsed += 1
+			end
+			slots[candidate.mobId].canStart = true
 		end
 	end
 	return slots

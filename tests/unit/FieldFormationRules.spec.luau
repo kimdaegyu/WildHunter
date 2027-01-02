@@ -16,6 +16,65 @@ end
 return function(t: any)
 	local assert = t.assert
 
+	t.test("oldest ready waiters rotate without moving flank reservations", function()
+		local list = {}
+		for id = 1, 9 do
+			local item = candidate(id, 1, if id <= 5 then 1 else 6, id)
+			item.ready = true
+			table.insert(list, item)
+		end
+		local first = FieldFormationRules.plan(list)
+		assert.falsy(first[5].canStart)
+		assert.falsy(first[9].canStart)
+		list[5].waitSince = 1
+		list[9].waitSince = 1
+		list[1].ready = false
+		list[1].waitSince = 0
+		list[6].wasAttacking = true
+		list[6].ready = false
+		list[7].waitSince = 1
+		list[8].waitSince = 0 / 0
+		local second = FieldFormationRules.plan(list)
+		assert.truthy(second[5].canStart and second[9].canStart)
+		assert.truthy(second[6].canStart and second[7].canStart)
+		assert.falsy(second[1].canStart or second[8].canStart)
+		for id, slot in second do
+			assert.equal(slot.angle, first[id].angle)
+			assert.equal(slot.radius, first[id].radius)
+		end
+	end)
+
+	t.test("continuous contention rotates five melee and four shooters across releases", function()
+		local list, starts = {}, {}
+		for id = 1, 9 do
+			list[id] = candidate(id, 1, if id <= 5 then 1 else 6, 5)
+			starts[id] = 0
+		end
+		for turn = 1, 12 do
+			local slots = FieldFormationRules.plan(list)
+			local melee, ranged = 0, 0
+			for id, slot in slots do
+				if slot.canStart then
+					starts[id] += 1
+					list[id].waitSince = nil
+					if id <= 5 then
+						melee += 1
+					else
+						ranged += 1
+					end
+				else
+					list[id].waitSince = list[id].waitSince or turn
+				end
+				if turn % 2 == 0 then
+					assert.truthy(starts[id] > 0, "skipped two releases")
+					starts[id] = 0
+				end
+			end
+			assert.equal(melee, 4)
+			assert.equal(ranged, 3)
+		end
+	end)
+
 	t.test("plan is deterministic across input permutations", function()
 		local base = {
 			candidate(3, 7, 1, 8),

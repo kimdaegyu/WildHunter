@@ -2,7 +2,7 @@
 
 - **Owner**: Cursor (Grok 4.7 High)
 - **Recommended Model**: Cursor (Grok 4.7 High)
-- **Status**: TODO
+- **Status**: DONE (scripts/verify.ps1 exit 0, 1552/1552)
 - **Pillar**: HackAndSlash
 - **Prerequisites**: TASK-337 DONE
 
@@ -43,8 +43,8 @@ B15 1/2/3/7 center .18,.45,.66,.82 L4 R4 royal guard. To cover all six weapon ty
 - Refresh GDD §6.2 with actual per-floor packs and no timer respawn on current sheets. Run powershell -ExecutionPolicy Bypass -File scripts/sync-content.ps1 -TablesOnly.
 
 ## 5. Acceptance Criteria (Automated Tests Only)
-- [ ] B1=66, B2–5=65, B6–15=69 authored mobs. Unique tactical combinations, valid FKs, one elite, unchanged weighted drop opportunity and HP sums. All-floor nonoverlap, safety, aggro, and clear tests pass.
-- [ ] Full scripts/verify.ps1 exits 0. Keep Studio play checks separate.
+- [x] B1=66, B2–5=65, B6–15=69 authored mobs. Unique tactical combinations, valid FKs, one elite, unchanged weighted drop opportunity and HP sums. All-floor nonoverlap, safety, aggro, and clear tests pass.
+- [x] Full scripts/verify.ps1 exits 0. Keep Studio play checks separate.
 
 ## 6. Handoff Prompt (Copy & Paste)
 ```text

@@ -165,6 +165,66 @@ function FieldMobLodRules.shotResetKey(path: string?, floor: number): string
 	return FieldMobLodRules.shotPoolKey(path) .. "#" .. tostring(FieldMobLodRules.floorBand(floor))
 end
 
+export type ShotCloneState = "Unknown" | "Ready" | "Missing"
+export type ShotAcquireStep = "Reject" | "Reuse" | "Clone" | "CreateFallback"
+
+export type ShotAcquirePlan = {
+	step: ShotAcquireStep,
+	key: string,
+}
+
+local function parkedAmount(count: number): number
+	if not isFinite(count) or count < 0 then
+		return 0
+	end
+	return math.floor(count)
+end
+
+-- Shared by FieldShotPool.acquire: missing/invalid prefabs reuse EMPTY_SHOT_KEY before creating.
+function FieldMobLodRules.resolveShotAcquire(
+	path: string?,
+	destroyed: boolean,
+	parkedRequested: number,
+	cloneState: ShotCloneState,
+	parkedFallback: number
+): ShotAcquirePlan
+	if destroyed then
+		return {
+			step = "Reject",
+			key = FieldMobLodRules.EMPTY_SHOT_KEY,
+		}
+	end
+	local requestedKey = FieldMobLodRules.shotPoolKey(path)
+	if parkedAmount(parkedRequested) > 0 then
+		return {
+			step = "Reuse",
+			key = requestedKey,
+		}
+	end
+	if requestedKey ~= FieldMobLodRules.EMPTY_SHOT_KEY and cloneState == "Unknown" then
+		return {
+			step = "Clone",
+			key = requestedKey,
+		}
+	end
+	if requestedKey ~= FieldMobLodRules.EMPTY_SHOT_KEY and cloneState == "Ready" then
+		return {
+			step = "Clone",
+			key = requestedKey,
+		}
+	end
+	if parkedAmount(parkedFallback) > 0 then
+		return {
+			step = "Reuse",
+			key = FieldMobLodRules.EMPTY_SHOT_KEY,
+		}
+	end
+	return {
+		step = "CreateFallback",
+		key = FieldMobLodRules.EMPTY_SHOT_KEY,
+	}
+end
+
 function FieldMobLodRules.resolveShotVfx(distanceStuds: number): ShotVfxPolicy
 	local lod = FieldMobLodRules.resolveLod(distanceStuds, false)
 	return {

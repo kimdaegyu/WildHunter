@@ -20,6 +20,9 @@ local FieldRouteRules = if rulesFolder
 local FieldFormationRules = if rulesFolder
 	then require(rulesFolder.FieldFormationRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/FieldFormationRules")
+local FieldBudgetRules = if rulesFolder
+	then require(rulesFolder.FieldBudgetRules)
+	else loadModule("../../../ReplicatedStorage/Shared/Rules/FieldBudgetRules")
 local BigNumberRules = if rulesFolder
 	then require(rulesFolder.BigNumberRules)
 	else loadModule("../../../ReplicatedStorage/Shared/Rules/BigNumberRules")
@@ -74,6 +77,7 @@ export type FieldMobState = {
 	routeIntentX: number?,
 	routeIntentZ: number?,
 	chargeMoved: number?,
+	engageWaitAt: number?,
 }
 
 export type PackLifecycle = "Pending" | "Active" | "Sleeping" | "Cleared"
@@ -88,6 +92,7 @@ export type MobPackState = {
 	spawns: { DungeonTableLoader.MobSpawnEntry },
 	lifecycle: PackLifecycle,
 	mobIds: { number },
+	waitSince: number?,
 }
 
 export type MobProjectileState = {
@@ -279,6 +284,7 @@ local function copyMob(mob: FieldMobState): FieldMobState
 		routeIntentX = mob.routeIntentX,
 		routeIntentZ = mob.routeIntentZ,
 		chargeMoved = mob.chargeMoved,
+		engageWaitAt = mob.engageWaitAt,
 	}
 end
 
@@ -317,6 +323,7 @@ local function copyPack(pack: MobPackState): MobPackState
 		spawns = spawns,
 		lifecycle = pack.lifecycle,
 		mobIds = mobIds,
+		waitSince = pack.waitSince,
 	}
 end
 
@@ -908,6 +915,7 @@ local function acquireTarget(
 	end
 
 	mob.targetUserId = nil
+	mob.engageWaitAt = nil
 	clearRouteProgress(mob)
 	local candidates: { TargetSelectionRules.TargetCandidate } = {}
 	local aggro = if isFinite(aggroRadius) and aggroRadius > 0 then aggroRadius else AGGRO_RADIUS
@@ -1244,6 +1252,66 @@ local function arenaEntry(x: number, z: number, dx: number, dz: number, layout: 
 	return first
 end
 
+local function bodyRadius(
+	data: DungeonTableLoader.LoadedDungeonData,
+	monsterId: number,
+	profile: DungeonTableLoader.MobCombatProfile
+): number
+	local monster = data.monstersById[monsterId]
+	local radius =
+		MobCollisionRules.resolveMobCollisionRadius(nil, if monster ~= nil then monster.headHitHeightStuds else nil)
+	local range = if isFinite(profile.attackRange) then profile.attackRange else 5.5
+	return math.min(radius, math.max(0.8, range - MobCollisionRules.PLAYER_RADIUS - 0.5))
+end
+
+local function advanceCharge(
+	mob: FieldMobState,
+	profile: DungeonTableLoader.MobCombatProfile,
+	data: DungeonTableLoader.LoadedDungeonData,
+	players: { FieldPlayerInput },
+	layout: DungeonLayoutRules.FloorLayout,
+	map: LegoTerrainRules.DungeonWalkableMap,
+	dt: number
+)
+	local moved = if isFinite(mob.chargeMoved) then mob.chargeMoved :: number else 0
+	local limit = 4
+	if moved >= limit or dt <= 0 then
+		return
+	end
+	local travel = math.min(limit - moved, (if profile.moveSpeed > 0 then profile.moveSpeed else 11) * dt)
+	local dx, dz = mob.attackDirX * travel, mob.attackDirZ * travel
+	local radius = bodyRadius(data, mob.monsterId, profile) + MobCollisionRules.PLAYER_RADIUS
+	local first: number? = nil
+	for _, hunter in players do
+		if isEligible(hunter, layout) or canPursue(hunter, layout, map) then
+			local x, z = mob.x - hunter.x, mob.z - hunter.z
+			if x * dx + z * dz < 0 then
+				local entry = contact(x, z, dx, dz, radius)
+				if entry ~= nil and (first == nil or entry < first) then
+					first = entry
+				end
+			end
+		end
+	end
+	-- Contact consumes the remaining travel budget, even if the hunter leaves.
+	local fraction = first or 1
+	dx, dz = dx * fraction, dz * fraction
+	mob.chargeMoved = limit
+	if fraction == 0 or arenaEntry(mob.x, mob.z, dx, dz, layout) ~= nil then
+		return
+	end
+	local steps = math.ceil(travel * fraction)
+	for i = 1, steps do
+		if not LegoTerrainRules.isWalkablePoint(mob.x + dx * i / steps, mob.z + dz * i / steps, map, 2) then
+			return
+		end
+	end
+	mob.x, mob.z = mob.x + dx, mob.z + dz
+	if first == nil then
+		mob.chargeMoved = moved + travel
+	end
+end
+
 local function stepProjectiles(
 	swarm: FloorMobSwarmState,
 	players: { FieldPlayerInput },
@@ -1397,6 +1465,7 @@ local function makeMob(
 		attackDirZ = 1,
 		deadAt = nil,
 		isElite = monster.isElite == true,
+		engageWaitAt = nil,
 	}
 end
 
@@ -1895,6 +1964,7 @@ local function createLazySwarm(
 			spawns = spawns,
 			lifecycle = "Pending",
 			mobIds = {},
+			waitSince = nil,
 		})
 	end
 	return {
@@ -2063,38 +2133,52 @@ local function materializePack(
 	end
 end
 
-local function updatePackLifecycles(
-	swarm: FloorMobSwarmState,
-	floorCfg: DungeonTableLoader.FloorConfig,
-	data: DungeonTableLoader.LoadedDungeonData,
-	players: { FieldPlayerInput },
-	layout: DungeonLayoutRules.FloorLayout,
-	map: LegoTerrainRules.DungeonWalkableMap
-)
-	if #swarm.packs == 0 then
-		return
-	end
-	for _, pack in swarm.packs do
-		if pack.lifecycle == "Pending" and anyPlayerWithin(players, pack.anchorX, pack.anchorZ, pack.triggerRadius) then
-			materializePack(pack, swarm, floorCfg, data, layout, map)
+local function uniqueEligibleIds(players: { FieldPlayerInput }, layout: DungeonLayoutRules.FloorLayout): { number }
+	local ids: { number } = {}
+	local seen: { [number]: boolean } = {}
+	for _, player in players do
+		if isEligible(player, layout) and seen[player.userId] ~= true then
+			seen[player.userId] = true
+			table.insert(ids, player.userId)
 		end
 	end
-	local indexed = mobById(swarm.mobs)
-	for _, pack in swarm.packs do
-		if pack.lifecycle == "Active" then
-			if packAllGone(pack, indexed) then
-				pack.lifecycle = "Cleared"
-			elseif
-				packAllIdle(pack, indexed) and allPlayersBeyond(players, pack.anchorX, pack.anchorZ, pack.sleepRadius)
-			then
-				pack.lifecycle = "Sleeping"
+	return ids
+end
+
+local function activationHunters(players: { FieldPlayerInput }): { FieldBudgetRules.Hunter }
+	local hunters: { FieldBudgetRules.Hunter } = {}
+	local seen: { [number]: boolean } = {}
+	for _, player in players do
+		if player.alive == true and isFinite(player.x) and isFinite(player.z) and seen[player.userId] ~= true then
+			seen[player.userId] = true
+			table.insert(hunters, {
+				userId = player.userId,
+				x = player.x,
+				z = player.z,
+			})
+		end
+	end
+	return hunters
+end
+
+local function packSpawnCount(pack: MobPackState, indexed: { [number]: FieldMobState }): number
+	if pack.lifecycle == "Sleeping" then
+		local alive = 0
+		for _, mobId in pack.mobIds do
+			local mob = indexed[mobId]
+			if mob ~= nil and mob.alive then
+				alive += 1
 			end
-		elseif
-			pack.lifecycle == "Sleeping" and anyPlayerWithin(players, pack.anchorX, pack.anchorZ, pack.triggerRadius)
-		then
-			pack.lifecycle = "Active"
+		end
+		return alive
+	end
+	local total = 0
+	for _, entry in pack.spawns do
+		if entry.count > 0 then
+			total += math.floor(entry.count)
 		end
 	end
+	return total
 end
 
 local function sleepingMobIds(swarm: FloorMobSwarmState): { [number]: boolean }
@@ -2107,6 +2191,102 @@ local function sleepingMobIds(swarm: FloorMobSwarmState): { [number]: boolean }
 		end
 	end
 	return sleeping
+end
+
+local function liveAwakeCount(swarm: FloorMobSwarmState): number
+	local sleeping = sleepingMobIds(swarm)
+	local count = 0
+	for _, mob in swarm.mobs do
+		if mob.alive and sleeping[mob.mobId] ~= true then
+			count += 1
+		end
+	end
+	return count
+end
+
+local function isWinding(mob: FieldMobState, now: number): boolean
+	return mob.attackEndAt ~= nil and isFinite(now) and now < (mob.attackEndAt :: number)
+end
+
+local function holdsEngageSlot(mob: FieldMobState, players: { FieldPlayerInput }, now: number): boolean
+	if not mob.alive or not isWinding(mob, now) then
+		return false
+	end
+	if mob.targetUserId == nil then
+		return false
+	end
+	return findPlayer(players, mob.targetUserId) ~= nil
+end
+
+local function isShooterProfile(profile: DungeonTableLoader.MobCombatProfile): boolean
+	return profile.attackMode == "Projectile" or profile.attackMode == "Lob"
+end
+
+local function updatePackLifecycles(
+	swarm: FloorMobSwarmState,
+	floorCfg: DungeonTableLoader.FloorConfig,
+	data: DungeonTableLoader.LoadedDungeonData,
+	players: { FieldPlayerInput },
+	layout: DungeonLayoutRules.FloorLayout,
+	map: LegoTerrainRules.DungeonWalkableMap,
+	now: number,
+	budget: FieldBudgetRules.PartyBudget
+)
+	if #swarm.packs == 0 then
+		return
+	end
+	local hunters = activationHunters(players)
+	local indexed = mobById(swarm.mobs)
+	local views: { FieldBudgetRules.PackView } = {}
+	for _, pack in swarm.packs do
+		if
+			(pack.lifecycle == "Pending" or pack.lifecycle == "Sleeping")
+			and anyPlayerWithin(players, pack.anchorX, pack.anchorZ, pack.triggerRadius)
+		then
+			if pack.waitSince == nil and isFinite(now) then
+				pack.waitSince = now
+			end
+		elseif pack.lifecycle == "Pending" or pack.lifecycle == "Sleeping" then
+			pack.waitSince = nil
+		end
+		table.insert(views, {
+			packId = pack.packId,
+			lane = pack.lane,
+			x = pack.anchorX,
+			z = pack.anchorZ,
+			triggerRadius = pack.triggerRadius,
+			lifecycle = pack.lifecycle,
+			waitSince = if pack.waitSince ~= nil then pack.waitSince else now,
+			spawnCount = packSpawnCount(pack, indexed),
+		})
+	end
+	local starts = FieldBudgetRules.selectStarts(views, hunters, liveAwakeCount(swarm), budget.engaged, now)
+	local startSet: { [number]: boolean } = {}
+	for _, packId in starts do
+		startSet[packId] = true
+	end
+	for _, pack in swarm.packs do
+		if startSet[pack.packId] == true then
+			if pack.lifecycle == "Pending" then
+				materializePack(pack, swarm, floorCfg, data, layout, map)
+			elseif pack.lifecycle == "Sleeping" then
+				pack.lifecycle = "Active"
+			end
+			pack.waitSince = nil
+		end
+	end
+	indexed = mobById(swarm.mobs)
+	for _, pack in swarm.packs do
+		if pack.lifecycle == "Active" then
+			if packAllGone(pack, indexed) then
+				pack.lifecycle = "Cleared"
+			elseif
+				packAllIdle(pack, indexed) and allPlayersBeyond(players, pack.anchorX, pack.anchorZ, pack.sleepRadius)
+			then
+				pack.lifecycle = "Sleeping"
+			end
+		end
+	end
 end
 
 local function pruneDeadMobs(swarm: FloorMobSwarmState, now: number)
@@ -2223,7 +2403,11 @@ function FieldMobDomain.stepSwarm(
 	local map, graph = resolveRouteCache(nextSwarm, floorCfg, layout)
 	local attacks: { MobAttackEvent } = {}
 	local projectileEvents: { MobProjectileEvent } = {}
-	updatePackLifecycles(nextSwarm, floorCfg, data, players, layout, map)
+	local partyBudget: FieldBudgetRules.PartyBudget? = nil
+	if #nextSwarm.packs > 0 then
+		partyBudget = FieldBudgetRules.forParty(FieldBudgetRules.uniqueCount(uniqueEligibleIds(players, layout)))
+		updatePackLifecycles(nextSwarm, floorCfg, data, players, layout, map, now, partyBudget)
+	end
 	local sleeping = sleepingMobIds(nextSwarm)
 	local routeRequested: { [number]: boolean } = {}
 	local useLanes = #nextSwarm.packs > 0
@@ -2233,28 +2417,107 @@ function FieldMobDomain.stepSwarm(
 			packed[mobId] = true
 		end
 	end
+	local profileCache: { [number]: DungeonTableLoader.MobCombatProfile } = {}
+	local function profileFor(monsterId: number): DungeonTableLoader.MobCombatProfile
+		local cached = profileCache[monsterId]
+		if cached ~= nil then
+			return cached
+		end
+		local resolved = combatProfile(data, monsterId)
+		profileCache[monsterId] = resolved
+		return resolved
+	end
+	-- Decide legal retreats before assigning slots. A blocked shooter can still fire.
+	local retreats: { [number]: { x: number, z: number } } = {}
 	local formation: { [number]: FieldFormationRules.Slot } = {}
 	if #nextSwarm.packs > 0 then
 		local candidates: { FieldFormationRules.Candidate } = {}
 		for _, mob in nextSwarm.mobs do
-			if mob.alive and sleeping[mob.mobId] ~= true and packed[mob.mobId] == true then
-				local profile = combatProfile(data, mob.monsterId)
+			if not mob.alive or sleeping[mob.mobId] then
+				mob.engageWaitAt = nil
+			elseif packed[mob.mobId] then
+				local profile = profileFor(mob.monsterId)
 				acquireTarget(mob, players, layout, map, rng, profile.aggroRadius)
 				local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
 				if target ~= nil then
-					local winding = mob.attackEndAt ~= nil and isFinite(now) and now < (mob.attackEndAt :: number)
+					local winding = isWinding(mob, now)
+					local range = finiteOr(profile.attackRange, 5.5)
+					local dx, dz = mob.x - target.x, mob.z - target.z
+					local distSq = dx * dx + dz * dz
+					local dist = math.sqrt(distSq)
+					local inRange = not winding and distSq <= range * range and isEligible(target, layout)
+					if inRange and stepDt > 0 and dist > 1e-6 and not FieldFormationRules.isMelee(profile.weaponId) then
+						local desired = FieldFormationRules.desiredRadius(profile.weaponId, range)
+						if dist < 0.55 * desired then
+							local speed = if profile.moveSpeed > 0 then profile.moveSpeed else MOB_MOVE_SPEED
+							local travel = math.min(speed * stepDt, desired - dist)
+							local nx, nz = mob.x + dx / dist * travel, mob.z + dz / dist * travel
+							if LegoTerrainRules.isWalkablePoint(nx, nz, map, 2) then
+								retreats[mob.mobId] = { x = nx, z = nz }
+							end
+						end
+					end
+					local eligible = inRange
+						and isFinite(now)
+						and now >= mob.attackCooldownEnd
+						and retreats[mob.mobId] == nil
+					if not eligible or not isFinite(mob.engageWaitAt) then
+						mob.engageWaitAt = nil
+					end
 					table.insert(candidates, {
 						mobId = mob.mobId,
 						targetId = target.userId,
 						weaponId = profile.weaponId,
-						distance = math.sqrt(distanceSquared(mob.x, mob.z, target.x, target.z)),
-						range = if isFinite(profile.attackRange) then profile.attackRange else 5.5,
+						distance = dist,
+						range = range,
 						wasAttacking = winding,
+						ready = eligible,
+						waitSince = mob.engageWaitAt,
 					})
 				end
 			end
 		end
 		formation = FieldFormationRules.plan(candidates)
+	end
+
+	local granted: { [number]: boolean }? = nil
+	if useLanes then
+		local budget = partyBudget :: FieldBudgetRules.PartyBudget
+		local engagedCount = 0
+		local reservedShots = 0
+		local ready: { FieldBudgetRules.AttackCandidate } = {}
+		for _, mob in nextSwarm.mobs do
+			if mob.alive and sleeping[mob.mobId] ~= true then
+				if holdsEngageSlot(mob, players, now) then
+					engagedCount += 1
+				end
+				local profile = profileFor(mob.monsterId)
+				if isShooterProfile(profile) and isWinding(mob, now) and not mob.attackHitResolved then
+					reservedShots += 1
+				end
+				local winding = isWinding(mob, now)
+				local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
+				if not winding and target ~= nil and isEligible(target, layout) then
+					local distSq = distanceSquared(mob.x, mob.z, target.x, target.z)
+					local attackRange = if isFinite(profile.attackRange) then profile.attackRange else 5.5
+					local slot = formation[mob.mobId]
+					if
+						distSq <= attackRange * attackRange
+						and isFinite(now)
+						and now >= mob.attackCooldownEnd
+						and (slot == nil or slot.canStart)
+					then
+						table.insert(ready, {
+							mobId = mob.mobId,
+							distance = math.sqrt(distSq),
+							waitSince = if mob.engageWaitAt ~= nil then mob.engageWaitAt else now,
+							wantsShot = isShooterProfile(profile),
+						})
+					end
+				end
+			end
+		end
+		granted = FieldBudgetRules.grantAttacks(ready, engagedCount, reservedShots, #nextSwarm.projectiles, budget)
 	end
 
 	for _, mob in nextSwarm.mobs do
@@ -2274,43 +2537,21 @@ function FieldMobDomain.stepSwarm(
 		end
 
 		if mob.alive and sleeping[mob.mobId] ~= true then
-			local profile = combatProfile(data, mob.monsterId)
+			local profile = profileFor(mob.monsterId)
 			acquireTarget(mob, players, layout, map, rng, profile.aggroRadius)
 			local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
 			local winding = mob.attackEndAt ~= nil and isFinite(now) and now < (mob.attackEndAt :: number)
 			if winding then
 				mob.state = "Attack"
+				mob.engageWaitAt = nil
 				if target ~= nil and isEligible(target, layout) and not locksFacing(profile) then
 					faceToward(mob, target.x, target.z)
 				else
 					mob.yawRad = math.atan2(mob.attackDirX, mob.attackDirZ)
 				end
-				if isChargeProfile(profile) then
-					local moved = if isFinite(mob.chargeMoved) then mob.chargeMoved :: number else 0
-					if moved < 4 then
-						local travel =
-							math.min(4 - moved, (if profile.moveSpeed > 0 then profile.moveSpeed else 11) * stepDt)
-						local nx = mob.x + mob.attackDirX * travel
-						local nz = mob.z + mob.attackDirZ * travel
-						local blocked = false
-						if target ~= nil then
-							local remain = math.sqrt(distanceSquared(nx, nz, target.x, target.z))
-							if remain <= MobCollisionRules.PLAYER_RADIUS + 0.8 then
-								blocked = true
-							end
-						end
-						if
-							not blocked
-							and LegoTerrainRules.isWalkablePoint(nx, nz, map, 2)
-							and not DungeonLayoutRules.isInsideBossArena(nx, nz, layout)
-						then
-							mob.x = nx
-							mob.z = nz
-							mob.chargeMoved = moved + travel
-						else
-							mob.chargeMoved = 4
-						end
-					end
+				if isChargeProfile(profile) and not mob.attackHitResolved and mob.attackHitAt ~= nil then
+					local beforeHit = math.clamp((mob.attackHitAt :: number) - now + stepDt, 0, stepDt)
+					advanceCharge(mob, profile, data, players, layout, map, beforeHit)
 				end
 				if
 					not mob.attackHitResolved
@@ -2325,40 +2566,26 @@ function FieldMobDomain.stepSwarm(
 				local distSq = distanceSquared(mob.x, mob.z, target.x, target.z)
 				local attackRange = if isFinite(profile.attackRange) then profile.attackRange else 5.5
 				local slot = formation[mob.mobId]
-				local dist = math.sqrt(distSq)
-				local desired = FieldFormationRules.desiredRadius(profile.weaponId, attackRange)
 				if isEligible(target, layout) and distSq <= attackRange * attackRange then
 					storeAttackDir(mob, target.x, target.z)
-					local retreated = false
-					if
-						slot ~= nil
-						and not FieldFormationRules.isMelee(profile.weaponId)
-						and dist < 0.55 * desired
-						and stepDt > 0
-					then
-						local awayX = mob.x - target.x
-						local awayZ = mob.z - target.z
-						local awayLen = math.sqrt(awayX * awayX + awayZ * awayZ)
-						if awayLen > 1e-6 then
-							local speed = if profile.moveSpeed > 0 then profile.moveSpeed else MOB_MOVE_SPEED
-							local travel = math.min(speed * stepDt, desired - dist)
-							local nx = mob.x + awayX / awayLen * travel
-							local nz = mob.z + awayZ / awayLen * travel
-							if LegoTerrainRules.isWalkablePoint(nx, nz, map, 2) then
-								mob.x, mob.z = nx, nz
-								retreated = true
-							end
-						end
-					end
-					if retreated then
+					local retreat = retreats[mob.mobId]
+					if retreat then
+						mob.x, mob.z = retreat.x, retreat.z
 						mob.state = "Chase"
-					elseif isFinite(now) and now >= mob.attackCooldownEnd and (slot == nil or slot.canStart) then
+						mob.engageWaitAt = nil
+					elseif
+						isFinite(now)
+						and now >= mob.attackCooldownEnd
+						and (slot == nil or slot.canStart)
+						and (granted == nil or granted[mob.mobId] == true)
+					then
 						mob.state = "Attack"
 						mob.attackSeq = (mob.attackSeq + 1) % 256
 						mob.attackCooldownEnd = now + profile.attackCooldownSec
 						mob.attackHitAt = now + profile.hitTimingSec
 						mob.attackHitResolved = false
 						mob.chargeMoved = 0
+						mob.engageWaitAt = nil
 						if profile.hitTimingSec <= 0 then
 							-- Instant-hit fallback ends the windup on this tick so cooldown waits stay Chase.
 							mob.attackEndAt = now
@@ -2379,15 +2606,27 @@ function FieldMobDomain.stepSwarm(
 								projectileEvents
 							)
 						end
-					elseif slot ~= nil and not slot.canStart then
-						local fx, fz = resolveFlankPoint(target.x, target.z, slot.angle, slot.radius, map)
-						noteRouteIntent(mob, fx, fz)
-						local px, pz = routeToward(mob, map, graph, fx, fz, useLanes)
-						noteRouteRequest(mob, px, pz)
-						routeRequested[mob.mobId] = true
-						moveToward(mob, px, pz, stepDt, profile.moveSpeed)
+					elseif granted ~= nil and isFinite(now) and now >= mob.attackCooldownEnd then
+						if mob.engageWaitAt == nil and isFinite(now) then
+							mob.engageWaitAt = now
+						end
+						if slot ~= nil then
+							local fx, fz = resolveFlankPoint(target.x, target.z, slot.angle, slot.radius, map)
+							noteRouteIntent(mob, fx, fz)
+							local px, pz = routeToward(mob, map, graph, fx, fz, useLanes)
+							noteRouteRequest(mob, px, pz)
+							routeRequested[mob.mobId] = true
+							moveToward(mob, px, pz, stepDt, profile.moveSpeed)
+						else
+							noteRouteIntent(mob, target.x, target.z)
+							local px, pz = routeToward(mob, map, graph, target.x, target.z, useLanes)
+							noteRouteRequest(mob, px, pz)
+							routeRequested[mob.mobId] = true
+							moveToward(mob, px, pz, stepDt, profile.moveSpeed)
+						end
 						mob.state = "Chase"
 					else
+						mob.engageWaitAt = nil
 						mob.state = if profile.hitTimingSec <= 0 then "Chase" else "Idle"
 					end
 				else
@@ -2442,14 +2681,8 @@ function FieldMobDomain.stepSwarm(
 	if #eligiblePlayers > 0 then
 		for _, mob in nextSwarm.mobs do
 			if mob.alive and sleeping[mob.mobId] ~= true then
-				local profile = combatProfile(data, mob.monsterId)
-				local monster = data.monstersById[mob.monsterId]
-				local mobRadius = MobCollisionRules.resolveMobCollisionRadius(
-					nil,
-					if monster ~= nil then monster.headHitHeightStuds else nil
-				)
-				local attackRange = if isFinite(profile.attackRange) then profile.attackRange else 5.5
-				mobRadius = math.min(mobRadius, math.max(0.8, attackRange - MobCollisionRules.PLAYER_RADIUS - 0.5))
+				local profile = profileFor(mob.monsterId)
+				local mobRadius = bodyRadius(data, mob.monsterId, profile)
 				mob.x, mob.z = MobCollisionRules.resolveMobAgainstPlayers(mob.x, mob.z, mobRadius, eligiblePlayers)
 			end
 		end
@@ -2581,6 +2814,7 @@ function FieldMobDomain.applyPlayerCleave(
 			mob.alive = false
 			mob.state = "Dead"
 			mob.targetUserId = nil
+			mob.engageWaitAt = nil
 			clearRouteProgress(mob)
 			if respawnSec > 0 then
 				mob.respawnAt = stamp + respawnSec

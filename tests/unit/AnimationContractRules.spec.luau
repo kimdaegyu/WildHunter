@@ -409,6 +409,23 @@ return function(t: any)
 			}
 		)
 		assert.deepEqual(
+			AnimationContractRules.resolveMobClipCandidates("Mob_CaveStalker", "Attack", false, {
+				attackAnimClip = "Mob_R15_Attack_Throw",
+			}, "Lob"),
+			{
+				"Mob_R15_Attack_Throw",
+				"Mob_CaveStalker_Attack_01",
+				"Mob_R15_Attack_Ranged",
+			}
+		)
+		assert.deepEqual(
+			AnimationContractRules.resolveMobClipCandidates("Mob_CaveStalker", "Attack", false, nil, "Lob"),
+			{
+				"Mob_CaveStalker_Attack_01",
+				"Mob_R15_Attack_Ranged",
+			}
+		)
+		assert.deepEqual(
 			AnimationContractRules.resolveMobClipCandidates("Mob_MossSlime", "Idle", false, {
 				idleAnimClip = "Mob_R15_Idle",
 			}, nil),
@@ -428,6 +445,28 @@ return function(t: any)
 			attackAnimClip = "Mob_MossSlime_Attack_01",
 		}, "Melee")
 		assert.deepEqual(unique, { "Mob_MossSlime_Attack_01", "Mob_R15_Attack_Melee" })
+	end)
+
+	t.test("authored field attack markers match sheet HitTimingSec and duration", function()
+		local slam = AnimationContractRules.fieldAttackMarkers("Slam")
+		assert.truthy(slam ~= nil)
+		assert.equal((slam :: any).clipName, "Mob_R15_Attack_Slam")
+		assert.equal((slam :: any).hitStartSec, 0.46)
+		assert.equal((slam :: any).durationSec, 0.90)
+		local throw = AnimationContractRules.fieldAttackMarkers("Throw")
+		assert.equal((throw :: any).hitStartSec, 0.60)
+		assert.equal((throw :: any).durationSec, 1.10)
+		local shoot = AnimationContractRules.fieldAttackMarkers("Shoot")
+		assert.equal((shoot :: any).hitStartSec, 0.40)
+		assert.equal((shoot :: any).durationSec, 0.95)
+		local thrust = AnimationContractRules.fieldAttackMarkers("Thrust")
+		assert.equal((thrust :: any).hitStartSec, 0.43)
+		assert.equal((thrust :: any).durationSec, 0.84)
+		local charge = AnimationContractRules.fieldAttackMarkers("Charge")
+		assert.equal((charge :: any).hitStartSec, 0.60)
+		assert.equal((charge :: any).durationSec, 1.24)
+		assert.equal(AnimationContractRules.fieldAttackMarkers("Missing"), nil)
+		assert.equal(AnimationContractRules.fieldAttackMarkers(""), nil)
 	end)
 
 	t.test("computePlaybackSpeed scales track length to target duration and clamps bounds", function()

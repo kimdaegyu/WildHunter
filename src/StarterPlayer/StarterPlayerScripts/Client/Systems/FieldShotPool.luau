@@ -160,10 +160,17 @@ local function weldOnce(record: ShotRecord)
 	record.welded = true
 end
 
+local function resetTrail(trail: Trail, enabled: boolean)
+	trail.Enabled = false
+	pcall(function()
+		trail:Clear()
+	end)
+	trail.Enabled = enabled
+end
+
 local function clearTrails(record: ShotRecord)
 	for _, trail in record.trails do
-		trail.Enabled = false
-		trail:Clear()
+		resetTrail(trail, false)
 	end
 	for _, emitter in record.emitters do
 		emitter.Enabled = false
@@ -220,26 +227,27 @@ local function makeLanding(): BasePart
 	return disk
 end
 
-local function cloneShot(path: string): (Instance?, BasePart?, string)
-	local key = FieldMobLodRules.shotPoolKey(path)
-	if key == FieldMobLodRules.EMPTY_SHOT_KEY then
-		local owner, root = makeFallback()
-		return owner, root, key
-	end
+local function tryCloneShot(path: string): (Instance?, BasePart?)
 	local prefabs = ReplicatedStorage:FindFirstChild("Prefabs")
-	local template = findPath(prefabs, key)
+	local template = findPath(prefabs, path)
 	if template == nil then
-		local owner, root = makeFallback()
-		return owner, root, FieldMobLodRules.EMPTY_SHOT_KEY
+		return nil, nil
 	end
 	local clone = template:Clone()
 	local primary = weaponPrimary(clone)
 	if primary == nil then
 		clone:Destroy()
-		local owner, root = makeFallback()
-		return owner, root, FieldMobLodRules.EMPTY_SHOT_KEY
+		return nil, nil
 	end
-	return clone, primary, key
+	return clone, primary
+end
+
+local function parkedCount(state: PoolState, key: string): number
+	local list = state.parked[key]
+	if list == nil then
+		return 0
+	end
+	return #list
 end
 
 local function takeParked(state: PoolState, key: string): ShotRecord?
@@ -252,6 +260,41 @@ local function takeParked(state: PoolState, key: string): ShotRecord?
 		state.retained -= 1
 	end
 	return record
+end
+
+local function makeFallbackRecord(): ShotRecord
+	local owner, root = makeFallback()
+	local parts, colors, transparencies, trails, emitters = collectVisuals(owner)
+	return {
+		key = FieldMobLodRules.EMPTY_SHOT_KEY,
+		owner = owner,
+		root = root,
+		parts = parts,
+		colors = colors,
+		transparencies = transparencies,
+		trails = trails,
+		emitters = emitters,
+		welded = false,
+		active = false,
+		landing = false,
+	}
+end
+
+local function makeCloneRecord(owner: Instance, root: BasePart, key: string): ShotRecord
+	local parts, colors, transparencies, trails, emitters = collectVisuals(owner)
+	return {
+		key = key,
+		owner = owner,
+		root = root,
+		parts = parts,
+		colors = colors,
+		transparencies = transparencies,
+		trails = trails,
+		emitters = emitters,
+		welded = false,
+		active = false,
+		landing = false,
+	}
 end
 
 local function activate(state: PoolState, record: ShotRecord): BasePart
@@ -282,70 +325,48 @@ end
 
 function FieldShotPool.acquire(self: FieldShotPool, path: string): BasePart
 	local state = self :: any
-	if state.destroyed then
-		local _, root = makeFallback()
-		root.Parent = state.parent
-		return root
+	local requestedKey = FieldMobLodRules.shotPoolKey(path)
+	local plan = FieldMobLodRules.resolveShotAcquire(
+		path,
+		state.destroyed,
+		parkedCount(state, requestedKey),
+		"Unknown",
+		parkedCount(state, FieldMobLodRules.EMPTY_SHOT_KEY)
+	)
+	if plan.step == "Reject" then
+		error("FieldShotPool is destroyed", 2)
 	end
-	local key = FieldMobLodRules.shotPoolKey(path)
-	local parked = takeParked(state, key)
-	if parked == nil and key ~= FieldMobLodRules.EMPTY_SHOT_KEY then
-		local owner, root, resolvedKey = cloneShot(key)
+	local parked: ShotRecord? = nil
+	if plan.step == "Reuse" then
+		parked = takeParked(state, plan.key)
+	elseif plan.step == "Clone" then
+		local owner, root = tryCloneShot(plan.key)
 		if owner ~= nil and root ~= nil then
-			local parts, colors, transparencies, trails, emitters = collectVisuals(owner)
-			parked = {
-				key = resolvedKey,
-				owner = owner,
-				root = root,
-				parts = parts,
-				colors = colors,
-				transparencies = transparencies,
-				trails = trails,
-				emitters = emitters,
-				welded = false,
-				active = false,
-				landing = false,
-			}
+			parked = makeCloneRecord(owner, root, plan.key)
+		else
+			plan = FieldMobLodRules.resolveShotAcquire(
+				path,
+				false,
+				0,
+				"Missing",
+				parkedCount(state, FieldMobLodRules.EMPTY_SHOT_KEY)
+			)
+			if plan.step == "Reuse" then
+				parked = takeParked(state, plan.key)
+			end
 		end
-	elseif parked == nil then
-		local owner, root = makeFallback()
-		local parts, colors, transparencies, trails, emitters = collectVisuals(owner)
-		parked = {
-			key = FieldMobLodRules.EMPTY_SHOT_KEY,
-			owner = owner,
-			root = root,
-			parts = parts,
-			colors = colors,
-			transparencies = transparencies,
-			trails = trails,
-			emitters = emitters,
-			welded = false,
-			active = false,
-			landing = false,
-		}
 	end
 	if parked == nil then
-		local owner, root = makeFallback()
-		local parts, colors, transparencies, trails, emitters = collectVisuals(owner)
-		parked = {
-			key = FieldMobLodRules.EMPTY_SHOT_KEY,
-			owner = owner,
-			root = root,
-			parts = parts,
-			colors = colors,
-			transparencies = transparencies,
-			trails = trails,
-			emitters = emitters,
-			welded = false,
-			active = false,
-			landing = false,
-		}
+		parked = makeFallbackRecord()
 	end
-	return activate(state, parked)
+	return activate(state, parked :: ShotRecord)
 end
 
 function FieldShotPool.acquireLanding(self: FieldShotPool, center: Vector3, radius: number): BasePart
 	local state = self :: any
+	if state.destroyed then
+		error("FieldShotPool is destroyed", 2)
+	end
 	local parked = takeParked(state, FieldMobLodRules.LANDING_SHOT_KEY)
 	if parked == nil then
 		local disk = makeLanding()
@@ -433,8 +454,7 @@ function FieldShotPool.enableAfterPlace(self: FieldShotPool, part: BasePart)
 		return
 	end
 	for _, trail in record.trails do
-		trail:Clear()
-		trail.Enabled = true
+		resetTrail(trail, true)
 	end
 	for _, emitter in record.emitters do
 		emitter.Enabled = true

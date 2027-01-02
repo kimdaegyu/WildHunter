@@ -115,6 +115,26 @@ local function scriptedRng(values: { number }): () -> number
 	end
 end
 
+local function withResolveCount(base)
+	local counts = { total = 0, byId = {} :: { [number]: number } }
+	local wrapped = {}
+	for id, monster in base.monstersById do
+		local src = monster
+		wrapped[id] = setmetatable({}, {
+			__index = function(_, key)
+				if key == "attackSpeedMult" then
+					counts.total += 1
+					counts.byId[id] = (counts.byId[id] or 0) + 1
+				end
+				return src[key]
+			end,
+		})
+	end
+	local cloned = table.clone(base)
+	cloned.monstersById = wrapped
+	return cloned, counts
+end
+
 local function isolate(swarm, mobIds: { number }, x: number, z: number)
 	local copy = cloneSwarm(swarm)
 	local slot = 0
@@ -1566,6 +1586,32 @@ return function(t: any)
 	end)
 
 	t.test("Sword_Heavy keeps the original 130-degree single-target swing", function()
+		local swordData = table.clone(data)
+		swordData.mobWeaponsById = table.clone(data.mobWeaponsById)
+		local sword = table.clone(data.mobWeaponsById[2])
+		sword.prefabName = "Sword1"
+		sword.attackAnimClip = "Mob_R15_Attack_Melee"
+		sword.hitAngleDeg = 130
+		swordData.mobWeaponsById[2] = sword
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, swordData, { { monsterId = 2, count = 1 } })
+		local attacker = isolate(swarm, { 1 }, 0, 100)
+		local front = { userId = 8, x = 0, z = 105, alive = true }
+		local started = FieldMobDomain.stepSwarm(attacker, floorCfg, swordData, { front }, 0, 0.1, zeroRng)
+		assert.equal(findMob(started, 1).state, "Attack")
+		local _, frontHits = FieldMobDomain.stepSwarm(started, floorCfg, swordData, { front }, 0.46, 0.46, zeroRng)
+		assert.equal(#frontHits, 1)
+		local rear = { userId = 8, x = 0, z = 94, alive = true }
+		local _, rearHits = FieldMobDomain.stepSwarm(started, floorCfg, swordData, { rear }, 0.46, 0.46, zeroRng)
+		assert.equal(#rearHits, 0)
+		local side = { userId = 9, x = 5, z = 101, alive = true }
+		local _, sideHits = FieldMobDomain.stepSwarm(started, floorCfg, swordData, { front, side }, 0.46, 0.46, zeroRng)
+		assert.equal(#sideHits, 1)
+		assert.equal(sideHits[1].targetUserId, 8)
+	end)
+
+	t.test("loaded row 2 hammer slam hits front and side once and misses rear", function()
+		assert.equal(data.mobWeaponsById[2].prefabName, "DumbbellHammer")
+		assert.equal(data.mobWeaponsById[2].attackAnimClip, "Mob_R15_Attack_Slam")
 		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 2, count = 1 } })
 		local attacker = isolate(swarm, { 1 }, 0, 100)
 		local front = { userId = 8, x = 0, z = 105, alive = true }
@@ -1573,13 +1619,88 @@ return function(t: any)
 		assert.equal(findMob(started, 1).state, "Attack")
 		local _, frontHits = FieldMobDomain.stepSwarm(started, floorCfg, data, { front }, 0.46, 0.46, zeroRng)
 		assert.equal(#frontHits, 1)
+		assert.equal(frontHits[1].targetUserId, 8)
+		local side = { userId = 9, x = 5, z = 101, alive = true }
+		local _, sideHits = FieldMobDomain.stepSwarm(started, floorCfg, data, { side }, 0.46, 0.46, zeroRng)
+		assert.equal(#sideHits, 1)
+		assert.equal(sideHits[1].targetUserId, 9)
 		local rear = { userId = 8, x = 0, z = 94, alive = true }
 		local _, rearHits = FieldMobDomain.stepSwarm(started, floorCfg, data, { rear }, 0.46, 0.46, zeroRng)
 		assert.equal(#rearHits, 0)
-		local side = { userId = 9, x = 5, z = 101, alive = true }
-		local _, sideHits = FieldMobDomain.stepSwarm(started, floorCfg, data, { front, side }, 0.46, 0.46, zeroRng)
-		assert.equal(#sideHits, 1)
-		assert.equal(sideHits[1].targetUserId, 8)
+		local _, bothHits = FieldMobDomain.stepSwarm(started, floorCfg, data, { front, side }, 0.46, 0.46, zeroRng)
+		assert.equal(#bothHits, 2)
+	end)
+
+	t.test("loaded weapon 3 stays a straight projectile", function()
+		assert.equal(data.mobWeaponsById[3].attackMode, "Projectile")
+		assert.equal(data.mobWeaponsById[3].projectilePrefabName, "MonsterWeapon/ShotProtein")
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 3, count = 1 } })
+		local shooter = isolate(swarm, { 1 }, 20, 60)
+		local aim = { userId = 4, x = 20, z = 80, alive = true }
+		local wind = FieldMobDomain.stepSwarm(shooter, floorCfg, data, { aim }, 0, 0.1, zeroRng)
+		local fired, _, events = FieldMobDomain.stepSwarm(wind, floorCfg, data, { aim }, 0.4, 0.1, zeroRng)
+		assert.equal(#fired.projectiles, 1)
+		assert.falsy(fired.projectiles[1].lob)
+		assert.near(events[1].vz, 38, 1e-6)
+		assert.near(events[1].vx, 0, 1e-6)
+	end)
+
+	local function startSpearCharge()
+		local cfg = table.clone(data)
+		cfg.mobWeaponsById = table.clone(data.mobWeaponsById)
+		local weapon = table.clone(data.mobWeaponsById[2])
+		weapon.id = 7
+		weapon.prefabName = "BarbellSpear"
+		weapon.attackAnimClip = "Mob_R15_Attack_Charge"
+		weapon.hitTimingSec = 0.6
+		weapon.attackDurationSec = 1.24
+		weapon.attackRange = 11
+		weapon.hitAngleDeg = 32
+		cfg.mobWeaponsById[7] = weapon
+		cfg.monstersById = table.clone(data.monstersById)
+		cfg.monstersById[2] = table.clone(data.monstersById[2])
+		cfg.monstersById[2].mobWeaponId = 7
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, cfg, { { monsterId = 2, count = 1 } })
+		local prey = { userId = 1, x = 0, z = 110, alive = true }
+		local started =
+			FieldMobDomain.stepSwarm(isolate(swarm, { 1 }, 0, 100), floorCfg, cfg, { prey }, 0, 0.1, zeroRng)
+		assert.equal(findMob(started, 1).state, "Attack")
+		return cfg, started, prey
+	end
+
+	t.test("charge stops at an intervening hunter and cannot resume on departure", function()
+		local cfg, started, prey = startSpearCharge()
+		local other = { userId = 2, x = 0, z = 102, alive = true }
+		local blocked = FieldMobDomain.stepSwarm(started, floorCfg, cfg, { prey, other }, 0.4, 0.4, zeroRng)
+		local z = findMob(blocked, 1).z
+		assert.truthy(z <= other.z - MobCollisionRules.PLAYER_RADIUS)
+		local after = FieldMobDomain.stepSwarm(blocked, floorCfg, cfg, { prey }, 0.5, 0.1, zeroRng)
+		assert.near(findMob(after, 1).z, z, 1e-6)
+		other.alive = false
+		local clear = FieldMobDomain.stepSwarm(started, floorCfg, cfg, { prey, other }, 0.4, 0.4, zeroRng)
+		assert.near(findMob(clear, 1).z, 104, 1e-6)
+	end)
+
+	t.test("charge clips to the nearest hunter regardless of player order", function()
+		local cfg, started, prey = startSpearCharge()
+		local near = { userId = 2, x = 0, z = 105, alive = true }
+		local far = { userId = 3, x = 0, z = 106, alive = true }
+		local radius = MobCollisionRules.resolveMobCollisionRadius(nil, cfg.monstersById[2].headHitHeightStuds)
+		for _, players in { { prey, far, near }, { near, far, prey } } do
+			local state = FieldMobDomain.stepSwarm(started, floorCfg, cfg, players, 0.4, 0.4, zeroRng)
+			assert.near(findMob(state, 1).z, near.z - radius - MobCollisionRules.PLAYER_RADIUS, 1e-6)
+		end
+	end)
+
+	t.test("delayed HitStart ends charge travel even with distance remaining", function()
+		local cfg, started, prey = startSpearCharge()
+		local hit, hits = FieldMobDomain.stepSwarm(started, floorCfg, cfg, { prey }, 0.61, 0.1, zeroRng)
+		local mob = findMob(hit, 1)
+		assert.truthy(mob.attackHitResolved)
+		assert.equal(#hits, 1)
+		local after, extra = FieldMobDomain.stepSwarm(hit, floorCfg, cfg, { prey }, 0.71, 0.1, zeroRng)
+		assert.near(findMob(after, 1).z, mob.z, 1e-6)
+		assert.equal(#extra, 0)
 	end)
 
 	t.test("synthetic hammer spear and charge profiles keep committed facing", function()
@@ -1686,5 +1807,132 @@ return function(t: any)
 		end
 		local held = FieldMobDomain.stepSwarm(contactMoved, floorCfg, hammerData, { contactPrey }, 0.7, 0.1, zeroRng)
 		assert.near(findMob(held, 1).x, findMob(contactMoved, 1).x, 1e-6)
+	end)
+
+	t.test("tick-local combat profiles resolve each requested monsterId once", function()
+		local counted, counts = withResolveCount(data)
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 1, count = 4 } })
+		local hunter = { userId = 1, x = 0, z = 112, alive = true }
+		FieldMobDomain.stepSwarm(swarm, floorCfg, counted, { hunter }, 1, 0.1, zeroRng)
+		assert.equal(counts.total, 1, "same monsterId resolves once")
+		assert.equal(counts.byId[1], 1)
+
+		local shared = table.clone(data)
+		shared.monstersById = table.clone(data.monstersById)
+		local slow = table.clone(data.monstersById[1])
+		local fast = table.clone(data.monstersById[2])
+		slow.mobWeaponId = data.monstersById[1].mobWeaponId
+		fast.mobWeaponId = data.monstersById[1].mobWeaponId
+		slow.moveSpeed = 8
+		fast.moveSpeed = 16
+		shared.monstersById[1] = slow
+		shared.monstersById[2] = fast
+		local sharedCounted, sharedCounts = withResolveCount(shared)
+		local mixed = FieldMobDomain.createCustomSwarm(floorCfg, shared, {
+			{ monsterId = 1, count = 2 },
+			{ monsterId = 2, count = 2 },
+		})
+		mixed.mobs[1].x, mixed.mobs[1].z, mixed.mobs[1].homeX, mixed.mobs[1].homeZ = 0, 90, 0, 90
+		mixed.mobs[3].x, mixed.mobs[3].z, mixed.mobs[3].homeX, mixed.mobs[3].homeZ = 8, 90, 8, 90
+		mixed.mobs[2].alive, mixed.mobs[2].hp, mixed.mobs[2].state = false, 0, "Dead"
+		mixed.mobs[4].alive, mixed.mobs[4].hp, mixed.mobs[4].state = false, 0, "Dead"
+		local mixedHunter = { userId = 2, x = 4, z = 112, alive = true }
+		local mixedNext = FieldMobDomain.stepSwarm(mixed, floorCfg, sharedCounted, { mixedHunter }, 1, 0.1, zeroRng)
+		assert.equal(sharedCounts.byId[1], 1, "shared weapon still keys on monsterId")
+		assert.equal(sharedCounts.byId[2], 1, "second monsterId resolves separately")
+		assert.equal(sharedCounts.total, 2)
+		local slowMob = findMob(mixedNext, mixed.mobs[1].mobId)
+		local fastMob = findMob(mixedNext, mixed.mobs[3].mobId)
+		local slowTravel = math.sqrt((slowMob.x - mixed.mobs[1].x) ^ 2 + (slowMob.z - mixed.mobs[1].z) ^ 2)
+		local fastTravel = math.sqrt((fastMob.x - mixed.mobs[3].x) ^ 2 + (fastMob.z - mixed.mobs[3].z) ^ 2)
+		assert.truthy(fastTravel > slowTravel + 0.2, "distinct speeds stay distinct")
+
+		slow.moveSpeed = 20
+		sharedCounts.total = 0
+		sharedCounts.byId[1] = 0
+		sharedCounts.byId[2] = 0
+		local sped = FieldMobDomain.stepSwarm(mixedNext, floorCfg, sharedCounted, { mixedHunter }, 1.1, 0.1, zeroRng)
+		assert.equal(sharedCounts.byId[1], 1, "next tick rereads mutated data")
+		assert.equal(sharedCounts.byId[2], 1)
+		local spedMob = findMob(sped, mixed.mobs[1].mobId)
+		local spedTravel = math.sqrt((spedMob.x - slowMob.x) ^ 2 + (spedMob.z - slowMob.z) ^ 2)
+		assert.truthy(spedTravel > slowTravel + 0.2, "changed speed applies on the next tick")
+
+		local roomA, roomCounts = withResolveCount(data)
+		local roomSwarm = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 1, count = 2 } })
+		FieldMobDomain.stepSwarm(roomSwarm, floorCfg, roomA, { hunter }, 1, 0.1, zeroRng)
+		FieldMobDomain.stepSwarm(roomSwarm, floorCfg, roomA, { hunter }, 1, 0.1, zeroRng)
+		assert.equal(roomCounts.total, 2, "separate rooms do not share a cache")
+
+		local fallback = table.clone(data)
+		fallback.monstersById = table.clone(data.monstersById)
+		fallback.mobWeaponsById = table.clone(data.mobWeaponsById)
+		local fallbackMob = table.clone(data.monstersById[1])
+		fallbackMob.mobWeaponId = 9999
+		fallback.monstersById[1] = fallbackMob
+		local fallbackCounted, fallbackCounts = withResolveCount(fallback)
+		local fallbackSwarm = FieldMobDomain.createCustomSwarm(floorCfg, fallback, { { monsterId = 1, count = 2 } })
+		local fallbackNext =
+			FieldMobDomain.stepSwarm(fallbackSwarm, floorCfg, fallbackCounted, { hunter }, 1, 0.1, zeroRng)
+		assert.equal(fallbackCounts.total, 1, "missing weapon fallback still resolves once")
+		assert.equal(#fallbackNext.mobs, 2)
+		assert.truthy(fallbackNext.mobs[1].alive)
+
+		local missing = cloneSwarm(swarm)
+		missing.mobs[1].monsterId = 99999
+		local missingCounted, missingCounts = withResolveCount(data)
+		local missingNext = FieldMobDomain.stepSwarm(missing, floorCfg, missingCounted, { hunter }, 1, 0.1, zeroRng)
+		assert.equal(missingCounts.byId[1], 1)
+		assert.equal(missingCounts.total, 1, "unknown monsterId uses fallback without a table row")
+		assert.truthy(missingNext.mobs[1].alive)
+
+		local dead = isolate(swarm, {}, 0, 100)
+		local deadCounted, deadCounts = withResolveCount(data)
+		FieldMobDomain.stepSwarm(dead, floorCfg, deadCounted, { hunter }, 1, 0.1, zeroRng)
+		assert.equal(deadCounts.total, 0, "dead mobs skip profile resolution")
+
+		local authored = FieldMobDomain.createFloorSwarm(sheetFloor, data)
+		local pack = authored.packs[1]
+		local packHunter = { userId = 4, x = pack.anchorX, z = pack.anchorZ, alive = true }
+		local awake = FieldMobDomain.stepSwarm(authored, sheetFloor, data, { packHunter }, 1, 0.2, zeroRng)
+		local authoredCounted, authoredCounts = withResolveCount(data)
+		FieldMobDomain.stepSwarm(awake, sheetFloor, authoredCounted, { packHunter }, 1.2, 0.1, zeroRng)
+		local distinct = 0
+		local seenIds: { [number]: boolean } = {}
+		for _, mob in awake.mobs do
+			if mob.alive and seenIds[mob.monsterId] ~= true then
+				seenIds[mob.monsterId] = true
+				distinct += 1
+				assert.equal(authoredCounts.byId[mob.monsterId], 1, "authored pack resolves each id once")
+			end
+		end
+		assert.equal(authoredCounts.total, distinct)
+
+		local current = awake
+		local now = 1.2
+		local slept = nil
+		for _step = 1, 80 do
+			now += 0.5
+			current = FieldMobDomain.stepSwarm(current, sheetFloor, data, {
+				{ userId = 4, x = 0, z = -230, alive = true },
+			}, now, 0.5, zeroRng)
+			local sleepingAll = true
+			for _, livePack in current.packs do
+				if livePack.lifecycle == "Active" then
+					sleepingAll = false
+					break
+				end
+			end
+			if sleepingAll then
+				slept = current
+				break
+			end
+		end
+		assert.truthy(slept ~= nil, "authored packs sleep before the skip check")
+		local sleepCounted, sleepCounts = withResolveCount(data)
+		FieldMobDomain.stepSwarm(slept, sheetFloor, sleepCounted, {
+			{ userId = 4, x = 0, z = -230, alive = true },
+		}, now + 0.5, 0.2, zeroRng)
+		assert.equal(sleepCounts.total, 0, "sleeping mobs skip profile resolution")
 	end)
 end

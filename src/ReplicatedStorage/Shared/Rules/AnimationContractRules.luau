@@ -298,7 +298,7 @@ function AnimationContractRules.resolveMobClipCandidates(
 	if state == "Attack" or state == "Attacking" then
 		pushUnique(clips, seen, attackOverride)
 		pushUnique(clips, seen, prefix .. "_Attack_01")
-		if attackMode == "Projectile" then
+		if attackMode == "Projectile" or attackMode == "Lob" then
 			pushUnique(clips, seen, "Mob_R15_Attack_Ranged")
 		else
 			pushUnique(clips, seen, "Mob_R15_Attack_Melee")
@@ -526,6 +526,60 @@ function AnimationContractRules.defaultZone1Clips(): { string }
 	table.insert(clips, "Mob_R15_Attack_Melee")
 	table.insert(clips, "Mob_R15_Attack_Ranged")
 	return clips
+end
+
+export type FieldAttackMarkers = {
+	clipName: string,
+	telegraphSec: number,
+	hitStartSec: number,
+	hitEndSec: number,
+	durationSec: number,
+}
+
+-- Authored TASK-332 Keyframe Marker times. Live IDs stay unpublished; runtime falls back.
+AnimationContractRules.FIELD_ATTACK_MARKERS = {
+	Slam = {
+		clipName = "Mob_R15_Attack_Slam",
+		telegraphSec = 0.16,
+		hitStartSec = 0.46,
+		hitEndSec = 0.55,
+		durationSec = 0.90,
+	},
+	Throw = {
+		clipName = "Mob_R15_Attack_Throw",
+		telegraphSec = 0.18,
+		hitStartSec = 0.60,
+		hitEndSec = 0.70,
+		durationSec = 1.10,
+	},
+	Shoot = {
+		clipName = "Mob_R15_Attack_Shoot",
+		telegraphSec = 0.14,
+		hitStartSec = 0.40,
+		hitEndSec = 0.48,
+		durationSec = 0.95,
+	},
+	Thrust = {
+		clipName = "Mob_R15_Attack_Thrust",
+		telegraphSec = 0.14,
+		hitStartSec = 0.43,
+		hitEndSec = 0.52,
+		durationSec = 0.84,
+	},
+	Charge = {
+		clipName = "Mob_R15_Attack_Charge",
+		telegraphSec = 0.20,
+		hitStartSec = 0.60,
+		hitEndSec = 0.84,
+		durationSec = 1.24,
+	},
+}
+
+function AnimationContractRules.fieldAttackMarkers(suffix: string?): FieldAttackMarkers?
+	if type(suffix) ~= "string" or suffix == "" then
+		return nil
+	end
+	return AnimationContractRules.FIELD_ATTACK_MARKERS[suffix]
 end
 
 -- registeredClipIds maps clipName -> animation asset id. Never mutates its inputs.

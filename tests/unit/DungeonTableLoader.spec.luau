@@ -616,15 +616,31 @@ return function(t: any)
 			local center = packsOn(floorCfg, "Center")
 			local left = packsOn(floorCfg, "Left")
 			local right = packsOn(floorCfg, "Right")
-			assert.equal(#center, 3)
-			assert.equal(#left, 4)
-			assert.equal(#right, 4)
-			assert.near(center[1].pathT, 0.22, 1e-9)
-			assert.equal(center[2].pathT, 0.5)
-			assert.near(center[3].pathT, 0.78, 1e-9)
-			assert.equal(left[1].pathT, nil)
+			local packCounts: { [number]: { number } } = {
+				[1] = { 3, 4, 4 },
+				[2] = { 2, 4, 5 },
+				[3] = { 4, 4, 3 },
+				[4] = { 2, 5, 4 },
+				[5] = { 3, 3, 5 },
+				[6] = { 4, 3, 4 },
+				[7] = { 3, 5, 3 },
+				[8] = { 2, 5, 4 },
+				[9] = { 4, 4, 4 },
+				[10] = { 3, 4, 4 },
+				[11] = { 2, 4, 5 },
+				[12] = { 4, 3, 5 },
+				[13] = { 3, 5, 3 },
+				[14] = { 4, 4, 3 },
+				[15] = { 4, 4, 4 },
+			}
+			local expectedPacks = packCounts[floorCfg.floor]
+			assert.equal(#center, expectedPacks[1])
+			assert.equal(#left, expectedPacks[2])
+			assert.equal(#right, expectedPacks[3])
+			assert.truthy(center[1].pathT ~= nil)
+			assert.truthy(left[1].pathT ~= nil)
 			assert.equal(left[1].order, 1)
-			assert.equal(left[3].order, 3)
+			assert.equal(left[#left].order, #left)
 			for _, pack in center do
 				for _, entry in pack.spawns do
 					local mob = data.monstersById[entry.monsterId]
@@ -656,8 +672,20 @@ return function(t: any)
 				[15] = 1511,
 			}
 			local eliteId = eliteByFloor[floorCfg.floor] or 13
-			assert.truthy(hasSpawn(left[3], eliteId))
-			assert.equal(left[3].spawns[1].count, 1)
+			local elitePack = nil
+			for _, pack in left do
+				if hasSpawn(pack, eliteId) then
+					elitePack = pack
+				end
+			end
+			assert.truthy(elitePack ~= nil)
+			local eliteCount = 0
+			for _, entry in elitePack.spawns do
+				if entry.monsterId == eliteId then
+					eliteCount = entry.count
+				end
+			end
+			assert.equal(eliteCount, 1)
 		end
 
 		for stage = 1, 15 do
@@ -756,5 +784,54 @@ return function(t: any)
 		assert.equal(floorCfg.sideFeatures[3].lane, "Center")
 		assert.equal(floorCfg.sideFeatures[3].kind, "Shrine")
 		assert.equal(floorCfg.sideFeatures[3].pathT, 0)
+	end)
+
+	t.test("loaded mob weapon profiles keep clips, full shot paths, ranges and radius", function()
+		local tables = loadTables()
+		tables.mobWeapons = readRows("MobWeaponDataSheet.txt")
+		tables.monsters = readRows("MonsterDataSheet.txt")
+		local data = DungeonTableLoader.build(tables)
+		local hammer = DungeonTableLoader.resolveMobCombatProfile(data.monstersById[2], data.mobWeaponsById)
+		assert.equal(hammer.weaponId, 2)
+		assert.equal(hammer.weaponPrefabName, "DumbbellHammer")
+		assert.equal(hammer.attackAnimClip, "Mob_R15_Attack_Slam")
+		assert.equal(hammer.attackRange, 6.5)
+		assert.equal(hammer.hitRadius, 4)
+		assert.equal(hammer.hitTimingSec, 0.46)
+
+		local wandMonster = data.monstersById[3]
+		local wand = DungeonTableLoader.resolveMobCombatProfile(wandMonster, data.mobWeaponsById)
+		assert.equal(wand.weaponId, 3)
+		assert.equal(wand.weaponPrefabName, "ProteinWand")
+		assert.equal(wand.attackMode, "Projectile")
+		assert.equal(wand.projectilePrefabName, "MonsterWeapon/ShotProtein")
+		assert.equal(wand.attackAnimClip, "Mob_R15_Attack_Ranged")
+		assert.equal(wand.attackRange, 26)
+		assert.equal(wand.hitRadius, 1.8)
+
+		local kettle = data.mobWeaponsById[4]
+		assert.equal(kettle.attackMode, "Lob")
+		assert.equal(kettle.projectilePrefabName, "MonsterWeapon/ShotKettlebell")
+		assert.equal(kettle.attackAnimClip, "Mob_R15_Attack_Throw")
+		assert.equal(kettle.attackRange, 28)
+		assert.equal(kettle.hitRadius, 5)
+
+		local spear = data.mobWeaponsById[5]
+		assert.equal(spear.attackAnimClip, "Mob_R15_Attack_Thrust")
+		assert.equal(spear.attackRange, 11)
+		assert.equal(spear.hitRadius, 2)
+
+		local crossbow = data.mobWeaponsById[6]
+		assert.equal(crossbow.attackMode, "Projectile")
+		assert.equal(crossbow.projectilePrefabName, "MonsterWeapon/ShotBolt")
+		assert.equal(crossbow.attackAnimClip, "Mob_R15_Attack_Shoot")
+		assert.equal(crossbow.attackRange, 32)
+		assert.equal(crossbow.hitRadius, 1)
+
+		local charge = data.mobWeaponsById[7]
+		assert.equal(charge.attackAnimClip, "Mob_R15_Attack_Charge")
+		assert.equal(charge.prefabName, "BarbellSpear")
+		assert.equal(charge.attackRange, 11)
+		assert.equal(charge.hitRadius, 2)
 	end)
 end

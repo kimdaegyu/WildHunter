@@ -565,6 +565,20 @@ Reusable weapon definitions mounted onto Humanoid-less R15 field mobs (`MonsterD
 | `GripOffsetPos` | string | `-0.1,-0.255,-1.1` | `0,0,0` | Comma-separated `x,y,z` offset in `RightHand` local space (used when weapon has no `WeaponGrip` Attachment) |
 | `GripOffsetRotDeg` | string | `0,0,90` | `0,0,0` | Comma-separated `rx,ry,rz` Euler degrees in `RightHand` local space (used when weapon has no `WeaponGrip` Attachment) |
 
+Authored field rows (`Id` / `Code` / `PrefabName` / `AttackMode` / clip / shot path):
+
+| Id | Code | PrefabName | AttackMode | AttackAnimClip | ProjectilePrefabName |
+|---|---|---|---|---|---|
+| 1 | `Sword_Basic` | `Sword1` | `Melee` | `Mob_R15_Attack_Melee` | |
+| 2 | `Sword_Heavy` | `DumbbellHammer` | `Melee` | `Mob_R15_Attack_Slam` | |
+| 3 | `Wand_Bolt` | `ProteinWand` | `Projectile` | `Mob_R15_Attack_Ranged` | `MonsterWeapon/ShotProtein` |
+| 4 | `Kettle_Lob` | `Kettlebell` | `Lob` | `Mob_R15_Attack_Throw` | `MonsterWeapon/ShotKettlebell` |
+| 5 | `Spear_Thrust` | `BarbellSpear` | `Melee` | `Mob_R15_Attack_Thrust` | |
+| 6 | `Crossbow_Bolt` | `WristCrossbow` | `Projectile` | `Mob_R15_Attack_Shoot` | `MonsterWeapon/ShotBolt` |
+| 7 | `Spear_Charge` | `BarbellSpear` | `Melee` | `Mob_R15_Attack_Charge` | |
+
+Weapon `2` keeps `Sword_Heavy` and the original numeric timings. Weapons `5` and `7` share the BarbellSpear approach group. Lob uses the ranged clip fallback. Grip fallback columns stay valid when `WeaponGrip` is present.
+
 
 ## Boss presentation and training data (TASK-155–160)
 

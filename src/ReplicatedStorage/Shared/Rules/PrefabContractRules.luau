@@ -132,6 +132,11 @@ function PrefabContractRules.expectedManifest(): { ManifestEntry }
 		add("UserWeapon/" .. WEAPON_PREFABS[weaponType], "Weapon")
 	end
 	add("MonsterWeapon/Sword1", "MobWeapon")
+	add("MonsterWeapon/DumbbellHammer", "MobWeapon")
+	add("MonsterWeapon/ProteinWand", "MobWeapon")
+	add("MonsterWeapon/Kettlebell", "MobWeapon")
+	add("MonsterWeapon/BarbellSpear", "MobWeapon")
+	add("MonsterWeapon/WristCrossbow", "MobWeapon")
 	for level = 1, 30 do
 		add("TrainingDummy_Lv" .. level, "TrainingDummy")
 	end

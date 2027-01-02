@@ -2,7 +2,7 @@
 
 - **Owner**: Cursor (Grok 4.7 High)
 - **Recommended Model**: Cursor (Grok 4.7 High)
-- **Status**: TODO
+- **Status**: DONE (scripts/verify.ps1 exit 0, 1570/1570)
 - **Pillar**: HackAndSlash
 - **Prerequisites**: TASK-338 DONE
 
@@ -27,8 +27,8 @@ Pure FieldBudgetRules.forParty(players:number):{engaged:number,shots:number} for
 - Measure counts across 1/2/4-player scripted paths for 60 s at dt=0.1. Report peak live/engaged/shots and encoded motion bytes. Compare against unfiltered motion per viewer. Use reproducible counts not wall-clock FPS assertions.
 
 ## 5. Acceptance Criteria (Automated Tests Only)
-- [ ] Cover no-player sleep, joined/leaving hunters, split lanes, busy then free slots, fairness, death cleanup and eventual availability of every pack. Existing 120 and 129 synthetic swarm stress tests stay valid.
-- [ ] Full scripts/verify.ps1 exits 0. Keep Studio play checks separate.
+- [x] Cover no-player sleep, joined/leaving hunters, split lanes, busy then free slots, fairness, death cleanup and eventual availability of every pack. Existing 120 and 129 synthetic swarm stress tests stay valid.
+- [x] Full scripts/verify.ps1 exits 0. Keep Studio play checks separate.
 
 ## 6. Handoff Prompt (Copy & Paste)
 ```text

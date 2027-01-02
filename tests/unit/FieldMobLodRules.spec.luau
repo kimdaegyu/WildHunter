@@ -147,6 +147,92 @@ return function(t: any)
 		assert.equal(FieldMobLodRules.LANDING_SHOT_KEY, "__landing")
 	end)
 
+	t.test("shot acquire reuses fallback parked shots before creating", function()
+		local emptyFirst = FieldMobLodRules.resolveShotAcquire("", false, 0, "Unknown", 0)
+		assert.equal(emptyFirst.step, "CreateFallback")
+		assert.equal(emptyFirst.key, FieldMobLodRules.EMPTY_SHOT_KEY)
+
+		local emptyReuse = FieldMobLodRules.resolveShotAcquire("", false, 1, "Unknown", 1)
+		assert.equal(emptyReuse.step, "Reuse")
+		assert.equal(emptyReuse.key, FieldMobLodRules.EMPTY_SHOT_KEY)
+
+		local prefabClone = FieldMobLodRules.resolveShotAcquire("MonsterWeapon/ShotBolt", false, 0, "Unknown", 1)
+		assert.equal(prefabClone.step, "Clone")
+		assert.equal(prefabClone.key, "MonsterWeapon/ShotBolt")
+
+		local prefabReuse = FieldMobLodRules.resolveShotAcquire("MonsterWeapon/ShotBolt", false, 1, "Unknown", 1)
+		assert.equal(prefabReuse.step, "Reuse")
+		assert.equal(prefabReuse.key, "MonsterWeapon/ShotBolt")
+
+		local missingReuse = FieldMobLodRules.resolveShotAcquire("MonsterWeapon/Missing", false, 0, "Missing", 1)
+		assert.equal(missingReuse.step, "Reuse")
+		assert.equal(missingReuse.key, FieldMobLodRules.EMPTY_SHOT_KEY)
+
+		local invalidPrimary = FieldMobLodRules.resolveShotAcquire("MonsterWeapon/Broken", false, 0, "Missing", 0)
+		assert.equal(invalidPrimary.step, "CreateFallback")
+		assert.equal(invalidPrimary.key, FieldMobLodRules.EMPTY_SHOT_KEY)
+
+		local destroyed = FieldMobLodRules.resolveShotAcquire("MonsterWeapon/Missing", true, 1, "Missing", 1)
+		assert.equal(destroyed.step, "Reject")
+	end)
+
+	t.test("missing-path acquire shares the empty fallback pool across 100 cycles", function()
+		local parked: { [string]: number } = {}
+		local created = 0
+		local function count(key: string): number
+			return parked[key] or 0
+		end
+		local function take(path: string, prefabReady: boolean, retained: number): (string, number)
+			local requested = FieldMobLodRules.shotPoolKey(path)
+			local plan = FieldMobLodRules.resolveShotAcquire(path, false, count(requested), "Unknown", count(""))
+			if plan.step == "Clone" and not prefabReady then
+				plan = FieldMobLodRules.resolveShotAcquire(path, false, 0, "Missing", count(""))
+			end
+			if plan.step == "Clone" then
+				created += 1
+				return plan.key, retained
+			end
+			if plan.step == "Reuse" then
+				parked[plan.key] = count(plan.key) - 1
+				return plan.key, retained - 1
+			end
+			created += 1
+			return plan.key, retained
+		end
+		local function release(key: string, retained: number, capacity: number): number
+			if FieldMobLodRules.shouldRetainShot(retained, capacity) then
+				parked[key] = count(key) + 1
+				return retained + 1
+			end
+			return retained
+		end
+
+		local retained = 0
+		local lastKey = ""
+		for _ = 1, 100 do
+			lastKey, retained = take("MonsterWeapon/Missing", false, retained)
+			assert.equal(lastKey, FieldMobLodRules.EMPTY_SHOT_KEY)
+			retained = release(lastKey, retained, 4)
+		end
+		assert.equal(created, 1)
+		assert.equal(retained, 1)
+		assert.equal(count(FieldMobLodRules.EMPTY_SHOT_KEY), 1)
+		assert.equal(count("MonsterWeapon/Missing"), 0)
+
+		lastKey, retained = take("", true, retained)
+		assert.equal(lastKey, FieldMobLodRules.EMPTY_SHOT_KEY)
+		assert.equal(created, 1)
+		retained = release(lastKey, retained, 4)
+
+		local boltKey = ""
+		boltKey, retained = take("MonsterWeapon/ShotBolt", true, retained)
+		assert.equal(boltKey, "MonsterWeapon/ShotBolt")
+		assert.equal(created, 2)
+		retained = release(boltKey, retained, 4)
+		assert.equal(count("MonsterWeapon/ShotBolt"), 1)
+		assert.equal(count(FieldMobLodRules.EMPTY_SHOT_KEY), 1)
+	end)
+
 	t.test("retained budget decisions hold at the shot cap", function()
 		assert.truthy(FieldMobLodRules.canActivateShot(0, 128))
 		assert.truthy(FieldMobLodRules.canActivateShot(127, 128))

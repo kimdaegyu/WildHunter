@@ -81,9 +81,9 @@ end
 return function(t: any)
 	local assert = t.assert
 
-	t.test("manifest lists 119 unique Stage1-15 + Tutorial prefabs with matching categories", function()
+	t.test("manifest lists 124 unique Stage1-15 + Tutorial prefabs with matching categories", function()
 		local manifest = PrefabContractRules.expectedManifest()
-		assert.equal(#manifest, 119)
+		assert.equal(#manifest, 124)
 		local seen: { [string]: boolean } = {}
 		local counts: { [string]: number } = {}
 		for _, entry in ipairs(manifest) do
@@ -95,7 +95,7 @@ return function(t: any)
 		end
 		assert.deepEqual(counts, {
 			Weapon = 4,
-			MobWeapon = 1,
+			MobWeapon = 6,
 			TrainingDummy = 30,
 			PenFence = 15,
 			CaptureCage = 5,

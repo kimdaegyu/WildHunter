@@ -347,11 +347,30 @@ All equipment categories (**Weapons**, **Armor**, **Accessories**) carry a **5-G
   - **Selector Flow (`Create` / `Join`)**: Each dungeon selector row provides **Create (`생성`)** and **Join (`참가`)** buttons. `Join` enables only when another hunter has an open `Party` instance on that floor with a free slot. Creating a different floor dissolves the owner's previous instance and returns other hunters to the 1F Lobby; the last hunter leaving removes the instance.
 - **Floor Zone Flow (Zone 1 / B1F Production Standard)**:
   1. **Warp Arrival Point (워프 지점)**: Edge-side safe spawn pad (`z = +210` on a 500-stud deck) where players enter from the 1F Lobby portal (and respawn if defeated in the mob field). The pad is arrival-only. Hunters leave via the top-left lobby button.
-  2. **Field Mob Hunting Zone (잔몹 사냥터)**: Hack-and-Slash farming ground between the entrance safe circle and boss-entrance safe circle with 5–7 mob packs (`MobPool`) awarding Hunter EXP, Gold, and crafting materials. Engaged packs pursue living hunters around the spawn banners and over bridges. Protected areas suppress damage and pushout. The right-lane shrine grants the current party +25% Attack and +20% MoveSpeed through respawns until clear or departure.
+  2. **Field Mob Hunting Zone (잔몹 사냥터)**: Hack-and-Slash farming ground between the entrance safe circle and boss-entrance safe circle. Current sheets author 3-lane packs in `CenterPacks` / `LeftPacks` / `RightPacks` (`MobPool` remains the legacy fallback). Packs award Hunter EXP, Gold, and crafting materials. Engaged packs pursue living hunters around the spawn banners and over bridges. Protected areas suppress damage and pushout. The right-lane shrine grants the current party +25% Attack and +20% MoveSpeed until clear or departure.
   3. **Boss Entrance Zone (보스몬스터 입구 지역)**: Distinct staging threshold positioned `PortalToBossDist` (`180` studs, `z = +30`) north of the warp portal with Boss Gate visuals, boss info/drop preview, and respawn location for players defeated inside the Boss Arena.
   4. **Boss Arena (보스몬스터 지역)**: Circular enclosed combat arena sized by `BossArenaDiameter` (`150` studs in current sheets → center `z = -59`, radius `75`; code default `200` → center `z = -84`, radius `100`) with collision barrier lock during active boss encounters.
 - **Spawning**:
-  - Both **Field Mobs (Hack-and-Slash)** and the floor's **Boss Monster (Action)** respawn on floor timers.
+  - Current sheets set `MobRespawnSec = 0` and `BossRespawnSec = 0`. Field packs spawn on demand when a hunter enters trigger range and stay cleared for that instance. The floor boss does not timer-respawn.
+  - Authored field totals stay B1F `66`, B2F–B5F `65`, B6F–B15F `69`, with one Left-lane elite per floor. Packs hold 3–9 members. Center `pathT` is sorted from the entrance. B15F uses weapon variants `1521`/`1522`/`1523` as two-for-two replacements of `1501`/`1502`/`1503`.
+
+| Floor | Weapons N1/N2/N3/Elite | Center / Left / Right packs | Total |
+|---|---|---|---|
+| B1 | 1/2/3/1 | 3 / 4 / 4 | 66 |
+| B2 | 1/6/3/2 | 2 / 4 / 5 | 65 |
+| B3 | 1/5/2/7 | 4 / 4 / 3 | 65 |
+| B4 | 5/2/3/7 | 2 / 5 / 4 | 65 |
+| B5 | 1/6/3/2 | 3 / 3 / 5 | 65 |
+| B6 | 1/2/4/2 | 4 / 3 / 4 | 69 |
+| B7 | 7/1/3/5 | 3 / 5 / 3 | 69 |
+| B8 | 1/5/6/2 | 2 / 5 / 4 | 69 |
+| B9 | 1/2/6/7 | 4 / 4 / 4 | 69 |
+| B10 | 5/2/4/2 | 3 / 4 / 4 | 69 |
+| B11 | 1/4/3/2 | 2 / 4 / 5 | 69 |
+| B12 | 1/6/4/3 | 4 / 3 / 5 | 69 |
+| B13 | 2/1/6/2 | 3 / 5 / 3 | 69 |
+| B14 | 5/2/4/7 | 4 / 4 / 3 | 69 |
+| B15 | 1/2/3/7 + 5/4/6 variants | 4 / 4 / 4 | 69 |
 
 ### 6.3 Dynamic Party HP Scaling (Pure Domain Rule)
 - **Field Mobs**:

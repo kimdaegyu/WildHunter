@@ -666,4 +666,377 @@ return function(t: any)
 			end
 		end
 	end)
+
+	t.test("authored budgets keep waiting mobs moving and release slots after hits or deaths", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local hunters = {}
+		for _, pack in swarm.packs do
+			table.insert(hunters, {
+				userId = pack.packId,
+				x = pack.anchorX,
+				z = pack.anchorZ,
+				alive = true,
+			})
+		end
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, hunters, 1, 0, zeroRng)
+		assert.truthy(#swarm.mobs >= 16)
+		local hunter = { userId = 42, x = swarm.mobs[1].homeX, z = swarm.mobs[1].homeZ + 4, alive = true }
+		if DungeonLayoutRules.isSafeFromFieldMobs(hunter.x, hunter.z, layout) then
+			hunter.z = swarm.mobs[1].homeZ - 4
+		end
+		for index, mob in swarm.mobs do
+			mob.x = hunter.x + 3 + (index % 3)
+			mob.z = hunter.z + math.floor(index / 3) * 0.2
+			mob.targetUserId = 42
+			mob.attackCooldownEnd = 0
+			mob.attackEndAt = nil
+			mob.state = "Idle"
+		end
+		local now = 2
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, now, 0.1, zeroRng)
+		local attacking = 0
+		local waitingIds = {}
+		for _, mob in swarm.mobs do
+			if mob.alive and mob.state == "Attack" then
+				attacking += 1
+			elseif mob.alive and mob.targetUserId == 42 then
+				table.insert(waitingIds, mob.mobId)
+				assert.equal(mob.state, "Chase", "budget wait keeps approach")
+			end
+		end
+		assert.truthy(attacking >= 1)
+		assert.truthy(attacking <= 16, "solo engaged cap")
+		assert.truthy(#waitingIds >= 1, "overflow waits for a slot")
+
+		local windingId = nil
+		for _, mob in swarm.mobs do
+			if mob.state == "Attack" then
+				windingId = mob.mobId
+				break
+			end
+		end
+		assert.truthy(windingId ~= nil)
+		local victim = findMob(swarm, windingId :: number)
+		local killed = FieldMobDomain.applyPlayerCleave(swarm, authored, data, {
+			userId = 42,
+			attackerX = victim.x,
+			attackerZ = victim.z,
+			dirX = 0,
+			dirZ = 1,
+			range = 2,
+			halfAngleDeg = 180,
+			damage = 999999,
+			maxTargets = 1,
+		}, now, zeroRng)
+		assert.truthy(killed.killedCount >= 1)
+		assert.falsy(findMob(killed.nextSwarm, windingId :: number).alive)
+		local freed = killed.nextSwarm
+		local sawWaiterAttack = false
+		for _step = 1, 50 do
+			now += 0.1
+			freed = FieldMobDomain.stepSwarm(freed, authored, data, { hunter }, now, 0.1, zeroRng)
+			for _, waiterId in waitingIds do
+				local waiter = findMob(freed, waiterId)
+				if waiter.alive and waiter.state == "Attack" then
+					sawWaiterAttack = true
+					break
+				end
+			end
+			if sawWaiterAttack then
+				break
+			end
+		end
+		assert.truthy(sawWaiterAttack, "freed slot is reused")
+	end)
+
+	t.test("party join or leave does not cancel a committed authored attack", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local pack = swarm.packs[1]
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, {
+			{ userId = 1, x = pack.anchorX, z = pack.anchorZ, alive = true },
+		}, 0, 0, zeroRng)
+		local hunter = { userId = 8, x = pack.anchorX, z = pack.anchorZ + 4, alive = true }
+		if DungeonLayoutRules.isSafeFromFieldMobs(hunter.x, hunter.z, layout) then
+			hunter.z = pack.anchorZ - 4
+		end
+		for _, mob in swarm.mobs do
+			mob.x = hunter.x + 3
+			mob.z = hunter.z
+			mob.targetUserId = 8
+			mob.attackCooldownEnd = 0
+		end
+		local started = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 1, 0.1, zeroRng)
+		local attacker = nil
+		for _, mob in started.mobs do
+			if mob.state == "Attack" then
+				attacker = mob
+				break
+			end
+		end
+		assert.truthy(attacker ~= nil)
+		local seq = attacker.attackSeq
+		local joined = FieldMobDomain.stepSwarm(started, authored, data, {
+			hunter,
+			{ userId = 9, x = hunter.x + 6, z = hunter.z, alive = true },
+		}, 1.1, 0.1, zeroRng)
+		assert.equal(findMob(joined, attacker.mobId).state, "Attack")
+		assert.equal(findMob(joined, attacker.mobId).attackSeq, seq)
+		local left = FieldMobDomain.stepSwarm(joined, authored, data, { hunter }, 1.2, 0.1, zeroRng)
+		assert.equal(findMob(left, attacker.mobId).state, "Attack")
+		assert.equal(findMob(left, attacker.mobId).attackSeq, seq)
+	end)
+
+	t.test("authored shooters reserve in-flight shots and still fire after windup starts", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local pack = swarm.packs[1]
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, {
+			{ userId = 1, x = pack.anchorX, z = pack.anchorZ, alive = true },
+		}, 0, 0, zeroRng)
+		local shooterId = nil
+		for _, mob in swarm.mobs do
+			local profile =
+				DungeonTableLoader.resolveMobCombatProfile(data.monstersById[mob.monsterId], data.mobWeaponsById)
+			if profile.attackMode == "Projectile" or profile.attackMode == "Lob" then
+				shooterId = mob.mobId
+				break
+			end
+		end
+		if shooterId == nil then
+			for _, other in swarm.packs do
+				swarm = FieldMobDomain.stepSwarm(swarm, authored, data, {
+					{ userId = 1, x = other.anchorX, z = other.anchorZ, alive = true },
+				}, 0.2, 0, zeroRng)
+			end
+			for _, mob in swarm.mobs do
+				local profile =
+					DungeonTableLoader.resolveMobCombatProfile(data.monstersById[mob.monsterId], data.mobWeaponsById)
+				if profile.attackMode == "Projectile" or profile.attackMode == "Lob" then
+					shooterId = mob.mobId
+					break
+				end
+			end
+		end
+		assert.truthy(shooterId ~= nil, "B1 has a shooter")
+		local shooter = findMob(swarm, shooterId :: number)
+		local hunter = { userId = 4, x = shooter.x, z = shooter.z + 12, alive = true }
+		if DungeonLayoutRules.isSafeFromFieldMobs(hunter.x, hunter.z, layout) then
+			hunter.z = shooter.z - 12
+		end
+		for _, mob in swarm.mobs do
+			if mob.mobId ~= shooterId then
+				mob.alive = false
+				mob.hp = 0
+				mob.state = "Dead"
+			else
+				mob.targetUserId = 4
+				mob.attackCooldownEnd = 0
+			end
+		end
+		for i = 1, 16 do
+			table.insert(swarm.projectiles, {
+				projectileId = 8000 + i,
+				mobId = 99,
+				monsterId = 3,
+				x = hunter.x,
+				y = 3,
+				z = hunter.z,
+				vx = 0,
+				vz = 8,
+				radius = 1,
+				damage = 1,
+				traveled = 0,
+				maxDistSq = 400,
+				lastStepAt = 1,
+				expiresAt = 20,
+			})
+		end
+		swarm.nextProjectileId = 9000
+		local blocked = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 1, 0.1, zeroRng)
+		assert.truthy(findMob(blocked, shooterId :: number).state ~= "Attack", "shot budget defers windup")
+		assert.equal(findMob(blocked, shooterId :: number).state, "Chase")
+		blocked.projectiles = {}
+		local opened = FieldMobDomain.stepSwarm(blocked, authored, data, { hunter }, 1.1, 0.1, zeroRng)
+		assert.equal(findMob(opened, shooterId :: number).state, "Attack")
+		for i = 1, 16 do
+			table.insert(opened.projectiles, {
+				projectileId = 9100 + i,
+				mobId = 99,
+				monsterId = 3,
+				x = hunter.x,
+				y = 3,
+				z = hunter.z,
+				vx = 0,
+				vz = 8,
+				radius = 1,
+				damage = 1,
+				traveled = 0,
+				maxDistSq = 400,
+				lastStepAt = 1.1,
+				expiresAt = 20,
+			})
+		end
+		local fired, _, events = FieldMobDomain.stepSwarm(opened, authored, data, { hunter }, 1.5, 0.4, zeroRng)
+		local sawSpawn = false
+		for _, event in events do
+			if event.kind == "Spawn" and event.mobId == shooterId then
+				sawSpawn = true
+			end
+		end
+		assert.truthy(sawSpawn, "committed shooter still fires")
+		assert.truthy(#fired.projectiles >= 1)
+	end)
+
+	t.test("older waiters receive the next authored attack slot", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local pack = swarm.packs[1]
+		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, {
+			{ userId = 1, x = pack.anchorX, z = pack.anchorZ, alive = true },
+		}, 0, 0, zeroRng)
+		assert.truthy(#swarm.mobs >= 2)
+		local hunter = { userId = 5, x = pack.anchorX, z = pack.anchorZ + 3, alive = true }
+		if DungeonLayoutRules.isSafeFromFieldMobs(hunter.x, hunter.z, layout) then
+			hunter.z = pack.anchorZ - 3
+		end
+		local older = swarm.mobs[1]
+		local newer = swarm.mobs[2]
+		for _, mob in swarm.mobs do
+			if mob.mobId ~= older.mobId and mob.mobId ~= newer.mobId then
+				mob.alive = false
+				mob.hp = 0
+				mob.state = "Dead"
+			end
+		end
+		older.x = hunter.x + 5
+		older.z = hunter.z
+		older.targetUserId = 5
+		older.attackCooldownEnd = 0
+		older.engageWaitAt = 0.2
+		newer.x = hunter.x + 3
+		newer.z = hunter.z
+		newer.targetUserId = 5
+		newer.attackCooldownEnd = 0
+		newer.engageWaitAt = 1.5
+		for i = 1, 15 do
+			table.insert(swarm.mobs, {
+				mobId = 1000 + i,
+				monsterId = older.monsterId,
+				homeX = hunter.x,
+				homeZ = hunter.z,
+				x = hunter.x + 20,
+				z = hunter.z,
+				y = older.y,
+				yawRad = 0,
+				hp = 10,
+				maxHp = 10,
+				baseMaxHp = 10,
+				alive = true,
+				respawnAt = nil,
+				targetUserId = 5,
+				attackCooldownEnd = 99,
+				state = "Attack",
+				attackSeq = 1,
+				attackHitAt = 10,
+				attackEndAt = 10,
+				attackHitResolved = false,
+				attackDirX = 0,
+				attackDirZ = 1,
+				deadAt = nil,
+				isElite = false,
+			})
+		end
+		local stepped = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 2, 0.1, zeroRng)
+		assert.equal(findMob(stepped, older.mobId).state, "Attack")
+		assert.truthy(findMob(stepped, newer.mobId).state ~= "Attack")
+	end)
+
+	t.test("attack queue age belongs only to the current eligible target", function()
+		local floor = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(floor, data)
+		local hunter = { userId = 31, x = 0, z = 100, alive = true }
+		swarm = FieldMobDomain.stepSwarm(swarm, floor, data, { hunter }, 0, 0, zeroRng)
+		assert.truthy(#swarm.mobs >= 5)
+		for i, mob in swarm.mobs do
+			mob.alive = i <= 5
+			mob.monsterId = 1
+			mob.targetUserId = hunter.userId
+			mob.x = 5 * math.cos(i * math.pi * 0.4)
+			mob.z = 100 + 5 * math.sin(i * math.pi * 0.4)
+			mob.attackEndAt = if i <= 4 then 8 else nil
+			mob.attackHitResolved = true
+			mob.attackCooldownEnd = 0
+		end
+		local id = swarm.mobs[5].mobId
+		local function tick(state, player, now)
+			return FieldMobDomain.stepSwarm(state, floor, data, { player }, now, 0, zeroRng)
+		end
+		local waiting = tick(swarm, hunter, 1)
+		assert.equal(findMob(waiting, id).engageWaitAt, 1)
+		local held = tick(waiting, hunter, 2)
+		assert.equal(findMob(held, id).engageWaitAt, 1)
+		local switched = tick(held, { userId = 32, x = 0, z = 100, alive = true }, 3)
+		assert.equal(findMob(switched, id).targetUserId, 32)
+		assert.equal(findMob(switched, id).engageWaitAt, 3)
+		local away = tick(held, { userId = 31, x = 0, z = 120, alive = true }, 3)
+		assert.equal(findMob(away, id).engageWaitAt, nil)
+		local back = tick(away, hunter, 4)
+		assert.equal(findMob(back, id).engageWaitAt, 4)
+		local dead = FieldMobDomain.applyPlayerCleave(held, floor, data, {
+			userId = hunter.userId,
+			attackerX = 0,
+			attackerZ = 100,
+			dirX = 0,
+			dirZ = 1,
+			range = 20,
+			halfAngleDeg = 180,
+			damage = 1e9,
+			maxTargets = 128,
+		}, 3, zeroRng)
+		assert.falsy(findMob(dead.nextSwarm, id).alive)
+		assert.equal(findMob(dead.nextSwarm, id).engageWaitAt, nil)
+	end)
+
+	t.test("split hunters keep a pack on each occupied approach", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local left = nil
+		local right = nil
+		for _, pack in swarm.packs do
+			if pack.lane == "Left" and left == nil then
+				left = pack
+			elseif pack.lane == "Right" and right == nil then
+				right = pack
+			end
+		end
+		assert.truthy(left ~= nil and right ~= nil)
+		local stepped = FieldMobDomain.stepSwarm(swarm, authored, data, {
+			{ userId = 1, x = left.anchorX, z = left.anchorZ, alive = true },
+			{ userId = 2, x = right.anchorX, z = right.anchorZ, alive = true },
+		}, 1, 0.1, zeroRng)
+		local leftActive = false
+		local rightActive = false
+		for _, pack in stepped.packs do
+			if pack.packId == left.packId then
+				assert.equal(pack.lifecycle, "Active")
+				leftActive = true
+			elseif pack.packId == right.packId then
+				assert.equal(pack.lifecycle, "Active")
+				rightActive = true
+			end
+		end
+		assert.truthy(leftActive and rightActive)
+	end)
+
+	t.test("no eligible hunter leaves pending packs asleep and idle", function()
+		local authored = data.floorsByNumber[1]
+		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
+		local stepped = FieldMobDomain.stepSwarm(swarm, authored, data, {}, 1, 0.1, zeroRng)
+		assert.equal(#stepped.mobs, 0)
+		for _, pack in stepped.packs do
+			assert.equal(pack.lifecycle, "Pending")
+		end
+	end)
 end
