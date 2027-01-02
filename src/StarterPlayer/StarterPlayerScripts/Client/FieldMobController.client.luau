@@ -718,6 +718,16 @@ local function clearMobs()
 	for _, mobId in ids do
 		releaseVisual(mobId)
 	end
+	-- Pool only inside the current floor. Parked rigs still hold tracks and mesh references.
+	for _, pool in mobPoolByMonsterId do
+		for _, visual in pool do
+			AnimationDriver.cleanup(visual.model)
+			visual.model:Destroy()
+		end
+	end
+	table.clear(mobPoolByMonsterId)
+	table.clear(moveRoots)
+	table.clear(moveCFrames)
 	table.clear(histories)
 	table.clear(trackedMonsters)
 	table.clear(lastSeenByMobId)

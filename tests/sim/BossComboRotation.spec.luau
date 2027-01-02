@@ -77,13 +77,24 @@ return function(t: any)
 	): (DungeonRuntimeDomain.DungeonWorldState, number)
 		local current = world
 		local clock = now
+		local sawRecovery = false
 		for _ = 1, 800 do
-			current = select(1, stepOnce(current, clock, distance, true))
+			clock += 0.05
+			local nextWorld, events = stepOnce(current, clock, distance, true)
+			for _, ev in events do
+				assert.truthy(ev.kind ~= "PatternStarted", "no new attack through recovery")
+			end
+			current = nextWorld
 			local floor = current.floors[1]
+			if floor.boss.phase == "Recovery" then
+				sawRecovery = true
+			end
 			if floor.boss.phase == "Idle" and floor.boss.activePattern == nil then
+				assert.truthy(sawRecovery, "must actually enter recovery")
+				assert.equal(floor.activeComboSteps, nil)
+				assert.equal(floor.activeComboRecoverySec, nil)
 				return current, clock
 			end
-			clock += 0.05
 		end
 		error("combo did not return to Idle", 2)
 	end
@@ -148,20 +159,25 @@ return function(t: any)
 			local monsterId = loaded.floorsByNumber[case.floor].bossMonsterId
 			local definition = BossNeutralComboRules.getDefinition(case.combo)
 			assert.truthy(definition ~= nil, case.combo)
-			local coolingWorld = startFloorEncounter(case.floor, true)
-			coolingWorld.floors[1].boss.isEnraged = case.enraged
-			local seededUntil = 5.0
+			-- Probe each step independently from the same fresh snapshot, including exact expiry.
 			for _, stepCode in (definition :: any).steps do
+				local coolingWorld = startFloorEncounter(case.floor, true)
+				coolingWorld.floors[1].boss.isEnraged = case.enraged
 				local stepPat = patternByCode(monsterId, stepCode)
+				local seededUntil = 5
 				coolingWorld.floors[1].patternCooldownUntil[stepPat.id] = seededUntil
+				local deniedSeed = stepOnce(coolingWorld, seededUntil - 0.01, case.dist)
+				assert.truthy(
+					deniedSeed.floors[1].activeComboCode ~= case.combo,
+					case.combo .. " blocked by " .. stepCode
+				)
+				local afterSeed = stepOnce(coolingWorld, seededUntil, case.dist)
+				assert.equal(
+					afterSeed.floors[1].activeComboCode,
+					case.combo,
+					case.combo .. " at expiry of " .. stepCode
+				)
 			end
-			local deniedSeed = select(1, stepOnce(coolingWorld, 1.0, case.dist, true))
-			assert.truthy(
-				deniedSeed.floors[1].activeComboCode ~= case.combo,
-				case.combo .. " excluded while seeded step cooldown remains"
-			)
-			local afterSeed = select(1, stepOnce(coolingWorld, seededUntil + 0.01, case.dist, true))
-			assert.equal(afterSeed.floors[1].activeComboCode, case.combo, case.combo .. " eligible after seeded expiry")
 
 			local world = startFloorEncounter(case.floor, true)
 			world.floors[1].boss.isEnraged = case.enraged
@@ -182,7 +198,7 @@ return function(t: any)
 				if stepPat.cooldownSec ~= nil and stepPat.cooldownSec > 0 then
 					local untilTime = floor.patternCooldownUntil[stepPat.id]
 					assert.truthy(
-						untilTime ~= nil and untilTime > 1.0,
+						untilTime ~= nil and math.abs(untilTime - (1.0 + stepPat.cooldownSec)) < 1e-8,
 						case.combo .. " " .. stepCode .. " cooldown armed"
 					)
 					if untilTime > latestCooldown then
@@ -191,46 +207,26 @@ return function(t: any)
 				end
 			end
 
-			local mid, midEvents = stepOnce(started, 1.10, case.dist, true)
-			assert.equal(mid.floors[1].activeComboCode, case.combo, case.combo .. " stays active during recovery path")
-			for _, ev in midEvents do
-				assert.truthy(ev.kind ~= "PatternStarted", case.combo .. " does not start a second exchange mid-combo")
-			end
-
 			local idleWorld, idleAt = finishToIdle(started, 1.0, case.dist)
 			local idleFloor = idleWorld.floors[1]
 			assert.equal(idleFloor.activeComboCode, nil, case.combo .. " clears after recovery")
 			local readyAt = idleFloor.nextPatternAllowedAt
-			assert.truthy(readyAt ~= nil, case.combo .. " post-recovery wait")
-			local blockedWorld = select(1, stepOnce(idleWorld, idleAt, case.dist, true))
-			assert.equal(blockedWorld.floors[1].boss.activePattern, nil, case.combo .. " waits after recovery")
-			assert.equal(blockedWorld.floors[1].activeComboCode, nil, case.combo .. " no combo during recovery wait")
-
-			assert.truthy(latestCooldown > 1.0, case.combo .. " armed a positive step cooldown")
-			local cooling = idleWorld
-			cooling.floors[1].boss.phase = "Idle"
-			cooling.floors[1].boss.activePattern = nil
-			cooling.floors[1].nextPatternAllowedAt = nil
-			cooling.floors[1].activeComboCode = nil
-			cooling.floors[1].activeComboSteps = nil
-			cooling.floors[1].boss.isEnraged = case.enraged
-			local denied = select(1, stepOnce(cooling, latestCooldown - 0.01, case.dist, true))
-			assert.truthy(
-				denied.floors[1].activeComboCode ~= case.combo,
-				case.combo .. " excluded while live step cooldown remains"
-			)
-
-			local expired = idleWorld
-			expired.floors[1].boss.phase = "Idle"
-			expired.floors[1].boss.activePattern = nil
-			expired.floors[1].nextPatternAllowedAt = nil
-			expired.floors[1].boss.isEnraged = case.enraged
-			local afterExpiry = select(1, stepOnce(expired, latestCooldown + 0.01, case.dist, true))
-			assert.equal(
-				afterExpiry.floors[1].activeComboCode,
-				case.combo,
-				case.combo .. " eligible after cooldown expiry"
-			)
+			assert.truthy(readyAt ~= nil and readyAt > idleAt, case.combo .. " post-recovery wait")
+			local blockedWorld = stepOnce(idleWorld, (readyAt :: number) - 0.01, case.dist)
+			assert.equal(blockedWorld.floors[1].boss.activePattern, nil, case.combo .. " waits through idle interval")
+			assert.equal(blockedWorld.floors[1].activeComboCode, nil)
+			-- Resume the actual world at the next eligible decision. Never rewind or erase a timer.
+			local resumeAt = math.max(readyAt :: number, latestCooldown)
+			local resumed, events = stepOnce(blockedWorld, resumeAt, case.dist)
+			assert.equal(resumed.floors[1].activeComboCode, case.combo, case.combo .. " recurs after both timers")
+			assert.equal(resumed.floors[1].signatureBudget.consumedCount, 0)
+			local starts = 0
+			for _, ev in events do
+				if ev.kind == "PatternStarted" and ev.patternCode == case.combo then
+					starts += 1
+				end
+			end
+			assert.equal(starts, 1, case.combo .. " repeats once")
 		end
 	end)
 
@@ -251,22 +247,37 @@ return function(t: any)
 		assert.equal(hpDrop.accepted, true)
 		local pending = hpDrop.nextWorld.floors[1].signatureBudget.pendingSlot
 		assert.truthy(pending ~= nil and pending.patternCode == "P010", "B1 signature arms at 60% HP")
-		hpDrop.nextWorld.floors[1].boss.phase = "Idle"
-		hpDrop.nextWorld.floors[1].boss.activePattern = nil
-		hpDrop.nextWorld.floors[1].nextPatternAllowedAt = nil
-		hpDrop.nextWorld.floors[1].activeComboCode = nil
-		hpDrop.nextWorld.floors[1].activeComboSteps = nil
-		local readyAt = idleAt + 0.05
-		local signed, sigEvents = stepOnce(hpDrop.nextWorld, readyAt, 10, true)
-		assert.equal(signed.floors[1].activeComboCode, nil, "signature boundary blocks N13")
-		local fired = false
-		for _, ev in sigEvents do
-			if ev.kind == "PatternStarted" and ev.patternCode == "P010" then
-				fired = true
+		-- The HP drop also causes flinch. Advance the FSM instead of overwriting its phase.
+		local current = hpDrop.nextWorld
+		local clock = idleAt + 0.01
+		local readyAt = current.floors[1].nextPatternAllowedAt :: number
+		assert.equal(current.floors[1].boss.phase, "Flinch")
+		local fired = 0
+		for _ = 1, 80 do
+			local before = current.floors[1]
+			local canAct = before.boss.phase == "Idle" and clock + 0.05 >= readyAt
+			clock += 0.05
+			local nextWorld, events = stepOnce(current, clock, 10, true)
+			local live = nextWorld.floors[1]
+			assert.equal(live.activeComboCode, nil, "signature boundary blocks N13")
+			for _, ev in events do
+				if ev.kind == "PatternStarted" then
+					assert.equal(ev.patternCode, "P010", "first attack after flinch")
+					assert.truthy(clock >= readyAt and live.boss.phase ~= "Flinch")
+					fired += 1
+				end
 			end
+			if fired > 0 then
+				assert.equal(live.signatureBudget.consumedCount, 1)
+				assert.equal(live.signatureBudget.pendingSlot, nil)
+				break
+			end
+			assert.truthy(not canAct, "P010 must fire at the first ready boundary")
+			assert.equal(live.signatureBudget.consumedCount, 0)
+			assert.equal(live.signatureBudget.pendingSlot.patternCode, "P010")
+			current = nextWorld
 		end
-		assert.truthy(fired, "P010 fires at the ready signature boundary")
-		assert.equal(signed.floors[1].signatureBudget.consumedCount, 1)
+		assert.equal(fired, 1, "P010 fires once")
 	end)
 
 	t.test("target loss and encounter reset clear active combo steps", function()
@@ -292,9 +303,8 @@ return function(t: any)
 				sawCancel = true
 			end
 		end
-		if started.floors[1].boss.facingLocked ~= true then
-			assert.truthy(sawCancel, "pre-lock target loss cancels N13")
-		end
+		assert.truthy(started.floors[1].boss.facingLocked ~= true, "N13 pre-lock fixture")
+		assert.truthy(sawCancel, "pre-lock target loss cancels N13")
 
 		local resetWorld = startFloorEncounter(6, true)
 		local comboWorld = select(1, stepOnce(resetWorld, 1.0, 10, true))

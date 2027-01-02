@@ -3688,6 +3688,7 @@ track(player:GetAttributeChangedSignal("FullSafeModalOwner"):Connect(function()
 	render(false)
 end))
 track(player:GetAttributeChangedSignal("ActiveDungeonFloor"):Connect(function()
+	SoundManager.clearCombatVoices()
 	local floor = player:GetAttribute("ActiveDungeonFloor")
 	local nextFloor = if type(floor) == "number" then floor else 0
 	local previous = if type(lastActiveFloor) == "number" then lastActiveFloor else 0

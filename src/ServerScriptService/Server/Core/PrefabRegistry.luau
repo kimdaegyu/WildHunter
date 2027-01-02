@@ -10,6 +10,9 @@ local ServerStorage = game:GetService("ServerStorage")
 local PrefabContractRules = require(ReplicatedStorage.Shared.Rules.PrefabContractRules)
 
 local PrefabRegistry = {}
+local Life = require(ReplicatedStorage.Shared.Rules.ResourceLifecycleRules)
+local mirrors = Life.new()
+local copies: { [string]: Instance } = {}
 
 export type CloneOptions = {
 	anchored: boolean?,
@@ -286,6 +289,50 @@ local function ensureMirrorSubfolder(mirrorFolder: Instance, name: string): Fold
 	return folder
 end
 
+-- ReplicatedStorage is shared across players. Keep one script-stripped model per
+-- path while a pen, reveal, pending request or active room still references it.
+function PrefabRegistry.setMirrors(owner: string, desired: { [string]: boolean })
+	local wanted: { [string]: boolean } = {}
+	for path, enabled in desired do
+		if not enabled then
+			continue
+		end
+		local folder = path:match("^([^/]+)/[^/]+$")
+		if not folder or not isStageFolderName(folder) then
+			continue
+		end
+		local resolved = path
+		local source = findTemplate(path)
+		if not source then
+			resolved = PrefabContractRules.resolveStageFallbackPath(path) or path
+			source = findTemplate(resolved)
+		end
+		if source and source:IsA("Model") then
+			wanted[resolved] = true
+		end
+	end
+	local delta = Life.replace(mirrors, owner, wanted)
+	for _, path in delta.release do
+		local copy = copies[path]
+		if copy then
+			copy:Destroy()
+			copies[path] = nil
+		end
+	end
+	for _, path in delta.acquire do
+		local source = findTemplate(path)
+		if not source or not source.Parent then
+			continue
+		end
+		local parent = ensureMirrorSubfolder(ensureFolder(ReplicatedStorage), source.Parent.Name)
+		local ok = pcall(mirrorInstance, parent, source)
+		if ok then
+			copies[path] = parent:FindFirstChild(source.Name)
+		end
+	end
+	return wanted
+end
+
 local function normalizePart(part: BasePart, category: PrefabContractRules.PrefabCategory?, options: CloneOptions?)
 	local anchored = if options ~= nil then options.anchored else nil
 	local massless = if options ~= nil then options.massless else nil
@@ -380,9 +427,7 @@ function PrefabRegistry.init(): { AuditEntry }
 					local category = PrefabContractRules.inferCategory(prefabPath)
 					local okAudit, entry = pcall(auditModelWithCategory, stageChild, category, prefabPath)
 					if okAudit then
-						local okMirror = pcall(mirrorInstance, stageMirror, stageChild)
-						entry.mirrored = okMirror
-						stageMirrored[stageChild.Name] = okMirror
+						entry.mirrored = false -- acquired on demand by setMirrors
 						table.insert(report, entry)
 					else
 						warn(LOG_PREFIX .. "failed to audit " .. prefabPath)

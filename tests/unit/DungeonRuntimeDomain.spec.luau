@@ -4,6 +4,8 @@ local fs = require("@lune/fs")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
 local BossCutsceneRules = require("../../src/ReplicatedStorage/Shared/Rules/BossCutsceneRules")
+local BossMultiStageRules = require("../../src/ReplicatedStorage/Shared/Rules/BossMultiStageRules")
+local BossSignatureBudgetRules = require("../../src/ReplicatedStorage/Shared/Rules/BossSignatureBudgetRules")
 local DungeonRuntimeDomain = require("../../src/ServerScriptService/Server/Domain/DungeonRuntimeDomain")
 
 local TABLE_ROOT = "src/ReplicatedStorage/Shared/Table/"
@@ -1233,6 +1235,114 @@ return function(t: any)
 		assert.equal(repeatA.reflectedDamage, 0)
 		local repeatB = swing(repeatA.nextWorld, 2, 5)
 		assert.equal(repeatB.reflectedDamage, 0)
+	end)
+
+	t.test("PatternStarted resolves live combos without a parent sheet row and builds every hit", function()
+		local sheets = loadData()
+		for _, case in
+			{
+				{ 1, 10, "N13", "N07" },
+				{ 2, 10, "N17", "N01,N01,N08" },
+				{ 4, 16, "N12", "N06,N05" },
+				{ 6, 10, "N11", "N02,N03" },
+				{ 6, 23, "N15", "N09,N07" },
+				{ 9, 10, "N14", "N04,N04,N06" },
+				{ 9, 16, "N12", "N06,N05" },
+				{ 11, 10, "N11", "N02,N03" },
+				{ 13, 10, "N19", "N03,N09" },
+				{ 14, 10, "N19", "N03,N09" },
+				{ 14, 23, "N15", "N09,N07" },
+			}
+		do
+			local number, distance, code, sequence = table.unpack(case)
+			local w = mustWorld(
+				DungeonRuntimeDomain.enterFloor(
+					DungeonRuntimeDomain.createWorld(sheets),
+					sheets,
+					1,
+					number,
+					10,
+					0,
+					nil,
+					number
+				)
+			)
+			w = mustWorld(DungeonRuntimeDomain.enterBossZone(w, sheets, 1, 0))
+			local floor = w.floors[1]
+			floor.bossIntroFreezeUntil = nil
+			floor.signatureBudget =
+				BossSignatureBudgetRules.clearPending(BossSignatureBudgetRules.onEncounterStart(floor.signatureBudget))
+			floor.session.bossEncounterActive = true
+			floor.session.barrierActive = true
+			floor.session.encounterParticipants[1] = true
+			floor.boss.isEnraged = number == 4
+			local nextWorld, events = DungeonRuntimeDomain.stepFloor(
+				w,
+				sheets,
+				1,
+				1,
+				0.1,
+				{ { userId = 1, distance = distance, alive = true } },
+				function()
+					return 0.1
+				end
+			)
+			local runtime = nextWorld.floors[1]
+			local event = findEvent(events, "PatternStarted")
+			assert.truthy(event and event.patternCode == code, code)
+			local id = sheets.floorsByNumber[number].bossMonsterId
+			local rows = sheets.bossPatternsByMonsterId[id]
+			local pattern = DungeonRuntimeDomain.resolveStartedPattern(runtime, event, rows)
+			assert.truthy(pattern and pattern == runtime.boss.activePattern, code)
+			local plan = BossMultiStageRules.buildCastPlan(pattern.patternCode, {
+				resetSeq = event.resetSeq,
+				castId = event.castId,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = 1,
+				baseDamage = 100,
+				monsterId = id,
+				comboSteps = event.comboSteps,
+				comboRecoverySec = event.comboRecoverySec,
+				leapSlamRadius = pattern.hitboxRange,
+			})
+			local codes = {}
+			for _, bp in plan.stages do
+				table.insert(codes, bp.stage.patternCode)
+				assert.truthy(bp.damage > 0)
+				if bp.stage.patternCode == "N07" then
+					assert.equal(bp.stage.geometry.radius, 16)
+				end
+			end
+			assert.equal(table.concat(codes, ","), sequence)
+			local stale = table.clone(event)
+			stale.castId -= 1
+			assert.equal(DungeonRuntimeDomain.resolveStartedPattern(runtime, stale, rows), nil)
+		end
+	end)
+
+	t.test("post-pattern wait holds position until selection can choose an attack or a real chase", function()
+		for _, distance in { 20, 45 } do
+			local fight = beginSolo(0)
+			local floor = fight.floors[1]
+			floor.bossIntroFreezeUntil = nil
+			floor.session.bossEncounterActive = true
+			floor.session.barrierActive = true
+			floor.session.encounterParticipants[1] = true
+			floor.nextPatternAllowedAt = 2
+			local players = { { userId = 1, distance = distance, alive = true } }
+			for i = 1, 9 do
+				local held, events = DungeonRuntimeDomain.stepFloor(fight, data, 1, 1 + i / 10, 0.1, players, zeroRng)
+				assert.equal(held.floors[1].boss.phase, "Idle")
+				assert.equal(findEvent(events, "ApproachStarted"), nil)
+				fight = held
+			end
+			local ready = DungeonRuntimeDomain.stepFloor(fight, data, 1, 2, 0.1, players, zeroRng)
+			assert.equal(ready.floors[1].boss.phase, if distance == 45 then "Approach" else "Telegraph")
+		end
 	end)
 
 	t.test("Phase 3: out-of-range enters Approach without whiffing and exits once close", function()

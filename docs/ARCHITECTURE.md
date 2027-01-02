@@ -90,3 +90,7 @@ WildHunter connects three gameplay loops through a single data-driven economy:
 BossVisual scales unplaced clones once before measurement. Server and client derive reach from the same BossScale. Pattern ranges stay in combat data. An instance GUID and boss reset sequence identify an intro. The client joins the server timeline via introEpoch, including Tutorial and B1 sharing a floor number.
 
 IdleLoopAdapter ticks PenWorkoutAdapter with an independent RNG. Replicated CompanionUid tokens carry the station, clip, server start, cycle, repetitions and eligibility deadline. A removed token relinquishes its station. Plot upgrades cancel active reservations. PenWorkoutDriver renders nearby pen props, motion, soft separation at 10 Hz and quiet proximity sounds. Idle income and save shape are unchanged. The plot pivot faces the entrance at local −Z. Exercise points are stable PlotGround attachments for future gym skins.
+
+## Scoped client resources (TASK-358)
+
+ResourceAdmission pairs client readiness with Idle session availability. ResourceManifest sends typed IDs for initial groups or a requested floor. ResourceController merges UI pages and uses ResourceManager to retain shared probes, promote pending assets on acceptance and drop released owners. DungeonRuntimeAdapter plans on domain copies, checks room identity and recalculates eligibility at commit. PrefabRegistry tracks shared field, pen and reveal models by owner. See [inventory, budgets and pending Studio checks](resources/README.md).

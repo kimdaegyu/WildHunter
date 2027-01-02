@@ -5,11 +5,14 @@
 local LoadingScreenConfig = {
 	BACKGROUND_IMAGE_ID = "", -- Fullscreen loading art (optional; dark gradient fallback when empty)
 	LOGO_IMAGE_ID = "", -- Top-center game title logo (optional; styled text title fallback when empty)
-	PRELOAD_ANIMATIONS = true, -- Also preload valid Animation clips under ReplicatedStorage/Animations
-	TIMEOUT_SEC = 12, -- Hard upper bound so slow/failed CDN assets never trap the player
+	TIMEOUT_SEC = 20, -- Hard upper bound so slow/failed CDN assets never trap the player
+	BOOT_FETCH_SEC = 17,
+	STAGE_FETCH_SEC = 15,
+	ADMISSION_TIMEOUT_SEC = 22,
+	MAX_IN_FLIGHT = 12,
+	MAX_ATTEMPTS = 3,
 	MIN_DISPLAY_SEC = 0.6, -- Prevents single-frame flicker when assets are already cached locally
 	FADE_OUT_SEC = 0.4, -- Smooth transition into the 1F Lobby
-	BATCH_SIZE = 6, -- Assets per ContentProvider:PreloadAsync batch for live progress bar updates
 	DISPLAY_ORDER = 1000, -- Renders above all HUD ScreenGuis
 }
 

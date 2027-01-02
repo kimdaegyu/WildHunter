@@ -1098,7 +1098,36 @@ local function visualSignature(session: Session, now: number): string
 	return table.concat(chunks, "|")
 end
 
+local revealTasks: { [number]: { [string]: thread } } = {}
+local function retainReveal(userId: number, result: HatchedResult)
+	local path = monsterPrefabs[result.monsterId]
+	if not path then
+		return
+	end
+	local tasks = revealTasks[userId] or {}
+	revealTasks[userId] = tasks
+	local owner = "Reveal/" .. userId .. "/" .. result.uid
+	if tasks[owner] then
+		task.cancel(tasks[owner])
+	end
+	PrefabRegistry.setMirrors(owner, { [path] = true })
+	tasks[owner] = task.delay(15, function()
+		PrefabRegistry.setMirrors(owner, {})
+		tasks[owner] = nil
+		if not next(tasks) then
+			revealTasks[userId] = nil
+		end
+	end)
+end
+
 local function clearSessionVisuals(session: Session)
+	PrefabRegistry.setMirrors("Pen/" .. session.userId, {})
+	for owner, worker in revealTasks[session.userId] or {} do
+		task.cancel(worker)
+		PrefabRegistry.setMirrors(owner, {})
+	end
+	revealTasks[session.userId] = nil
+
 	for _, connection in session.visualConnections do
 		connection:Disconnect()
 	end
@@ -1666,10 +1695,16 @@ refreshVisuals = function(session: Session, now: number)
 	for _, egg in session.profile.penEggs do
 		eggsByUid[egg.uid] = egg
 	end
+	local mirrors: { [string]: boolean } = {}
 	local monstersByUid: { [string]: DataConfig.ProfileMonster } = {}
 	for _, monster in session.profile.penMonsters do
 		monstersByUid[monster.uid] = monster
+		local path = monsterPrefabs[monster.monsterId]
+		if path then
+			mirrors[path] = true
+		end
 	end
+	PrefabRegistry.setMirrors("Pen/" .. session.userId, mirrors)
 
 	local cagesByUid: { [string]: Model } = {}
 	local companionsByUid: { [string]: BasePart } = {}
@@ -1822,6 +1857,7 @@ pushState = function(session: Session, feedback: ActionFeedback?)
 			outgoing.placedResult = feedback.placedResult
 		end
 		if feedback.hatchedResult ~= nil then
+			retainReveal(session.userId, feedback.hatchedResult)
 			outgoing.hatchedResult = feedback.hatchedResult
 		end
 	end

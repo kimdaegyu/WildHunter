@@ -1,7 +1,5 @@
 --!strict
--- First-entry loading overlay. Preloads SFX through SoundPreloader so this script never waits on PlayerScripts.
 
-local ContentProvider = game:GetService("ContentProvider")
 local Players = game:GetService("Players")
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -249,7 +247,6 @@ local startedAt = os.clock()
 local timeoutSec = 12
 local minDisplaySec = 0.6
 local fadeOutSec = 0.4
-local batchSize = 6
 local audioDone = 0
 local audioTotal = 0
 local animDone = 0
@@ -259,12 +256,8 @@ local uiTotal = 0
 
 local Localization: any = nil
 local LocalizationKeys: any = nil
-local LoadingScreenConfig: any = nil
 local PreloadRules: any = nil
-local SoundPreloader: any = nil
-local UiAssetPreloader: any = nil
 local ResponsiveUiRules: any = nil
-local AnimationContractRules: any = nil
 
 local function remainingSec(): number
 	return timeoutSec - (os.clock() - startedAt)
@@ -310,7 +303,7 @@ end
 
 local function applyProgress()
 	local snapshot
-	if PreloadRules ~= nil then
+	if PreloadRules ~= nil and audioTotal + animTotal + uiTotal > 0 then
 		snapshot = PreloadRules.computeProgress(audioDone, audioTotal, animDone, animTotal, uiDone, uiTotal)
 	else
 		snapshot = {
@@ -394,72 +387,6 @@ local function waitUntilLoaded()
 	connection:Disconnect()
 end
 
-local function collectAnimations(): { Animation }
-	local found: { Animation } = {}
-	local folder = ReplicatedStorage:FindFirstChild("Animations")
-	if folder == nil then
-		folder = waitForChild(ReplicatedStorage, "Animations")
-	end
-	if folder == nil then
-		return found
-	end
-	for _, descendant in folder:GetDescendants() do
-		if descendant:IsA("Animation") then
-			local animationId = descendant.AnimationId
-			local valid = animationId ~= "" and animationId ~= "0"
-			if AnimationContractRules ~= nil then
-				valid = AnimationContractRules.isValidAnimationId(animationId)
-			end
-			if valid then
-				table.insert(found, descendant)
-			end
-		end
-	end
-	return found
-end
-
-local function preloadAnimations(animations: { Animation })
-	animTotal = #animations
-	animDone = 0
-	applyProgress()
-	if animTotal <= 0 then
-		return
-	end
-	local ids: { string } = {}
-	for index = 1, animTotal do
-		ids[index] = tostring(index)
-	end
-	local batches = if PreloadRules ~= nil then PreloadRules.chunkIds(ids, batchSize) else { ids }
-	local cursor = 1
-	for _, batchIds in batches do
-		if isTimedOut() then
-			break
-		end
-		local instances: { Instance } = {}
-		for _ = 1, #batchIds do
-			local animation = animations[cursor]
-			cursor += 1
-			if animation ~= nil then
-				table.insert(instances, animation)
-			end
-		end
-		if #instances > 0 then
-			local finished = false
-			task.spawn(function()
-				pcall(function()
-					ContentProvider:PreloadAsync(instances)
-				end)
-				finished = true
-			end)
-			while not finished and not isTimedOut() do
-				task.wait(0.05)
-			end
-		end
-		animDone = math.min(animTotal, animDone + #batchIds)
-		applyProgress()
-	end
-end
-
 pcall(function()
 	waitUntilLoaded()
 
@@ -468,8 +395,6 @@ pcall(function()
 	if core ~= nil then
 		local localizationModule = waitForChild(core, "Localization")
 		local keysModule = waitForChild(core, "LocalizationKeys")
-		local preloaderModule = waitForChild(core, "SoundPreloader")
-		local uiPreloaderModule = waitForChild(core, "UiAssetPreloader")
 		if localizationModule ~= nil then
 			local ok, loaded = pcall(require, localizationModule)
 			if ok then
@@ -482,18 +407,6 @@ pcall(function()
 				LocalizationKeys = loaded
 			end
 		end
-		if preloaderModule ~= nil then
-			local ok, loaded = pcall(require, preloaderModule)
-			if ok then
-				SoundPreloader = loaded
-			end
-		end
-		if uiPreloaderModule ~= nil then
-			local ok, loaded = pcall(require, uiPreloaderModule)
-			if ok then
-				UiAssetPreloader = loaded
-			end
-		end
 	end
 	if shared ~= nil then
 		local configFolder = waitForChild(shared, "Config")
@@ -503,7 +416,6 @@ pcall(function()
 			if configModule ~= nil then
 				local ok, loaded = pcall(require, configModule)
 				if ok and type(loaded) == "table" then
-					LoadingScreenConfig = loaded
 					if type(loaded.TIMEOUT_SEC) == "number" then
 						timeoutSec = loaded.TIMEOUT_SEC
 					end
@@ -513,9 +425,7 @@ pcall(function()
 					if type(loaded.FADE_OUT_SEC) == "number" then
 						fadeOutSec = loaded.FADE_OUT_SEC
 					end
-					if type(loaded.BATCH_SIZE) == "number" then
-						batchSize = loaded.BATCH_SIZE
-					end
+
 					if type(loaded.DISPLAY_ORDER) == "number" then
 						screenGui.DisplayOrder = loaded.DISPLAY_ORDER
 					end
@@ -534,7 +444,6 @@ pcall(function()
 		if rulesFolder ~= nil then
 			local preloadModule = waitForChild(rulesFolder, "PreloadRules")
 			local responsiveModule = waitForChild(rulesFolder, "ResponsiveUiRules")
-			local animationModule = waitForChild(rulesFolder, "AnimationContractRules")
 			if preloadModule ~= nil then
 				local ok, loaded = pcall(require, preloadModule)
 				if ok then
@@ -549,49 +458,19 @@ pcall(function()
 					screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(applyCanvasScale)
 				end
 			end
-			if animationModule ~= nil then
-				local ok, loaded = pcall(require, animationModule)
-				if ok then
-					AnimationContractRules = loaded
-				end
-			end
 		end
 	end
 
 	applyLocalizedChrome()
-	if Localization ~= nil and type(Localization.onChanged) == "function" then
-		Localization.onChanged(applyLocalizedChrome)
-	end
-
-	if UiAssetPreloader ~= nil and type(UiAssetPreloader.collectAllAssetIds) == "function" then
-		local ok, ids = pcall(UiAssetPreloader.collectAllAssetIds)
-		if ok and type(ids) == "table" then
-			uiTotal = #ids
-		end
-	end
-
-	if SoundPreloader ~= nil then
-		SoundPreloader.preloadAllAsync(function(done: number, total: number)
-			audioDone = done
-			audioTotal = total
-			applyProgress()
-		end, timeoutSec, batchSize)
-	end
-
-	if UiAssetPreloader ~= nil and not isTimedOut() then
-		UiAssetPreloader.preloadAllAsync(function(done: number, total: number)
-			uiDone = done
-			uiTotal = total
-			applyProgress()
-		end, timeoutSec, batchSize)
-	end
-
-	local shouldPreloadAnims = true
-	if LoadingScreenConfig ~= nil and LoadingScreenConfig.PRELOAD_ANIMATIONS == false then
-		shouldPreloadAnims = false
-	end
-	if shouldPreloadAnims and not isTimedOut() then
-		preloadAnimations(collectAnimations())
+	while not isTimedOut() and not localPlayer:GetAttribute("ResourceBootFinished") do
+		audioDone = localPlayer:GetAttribute("ResourceSoundDone") or 0
+		audioTotal = localPlayer:GetAttribute("ResourceSoundTotal") or 0
+		uiDone = localPlayer:GetAttribute("ResourceVisualDone") or 0
+		uiTotal = localPlayer:GetAttribute("ResourceVisualTotal") or 0
+		animDone = localPlayer:GetAttribute("ResourceAnimationDone") or 0
+		animTotal = localPlayer:GetAttribute("ResourceAnimationTotal") or 0
+		applyProgress()
+		task.wait(0.05)
 	end
 end)
 
@@ -599,12 +478,10 @@ while os.clock() - startedAt < minDisplaySec and not isTimedOut() do
 	task.wait(0.05)
 end
 
-audioDone = math.max(audioDone, audioTotal)
-uiDone = math.max(uiDone, uiTotal)
-animDone = math.max(animDone, animTotal)
-applyProgress()
-localPlayer:SetAttribute("ClientAssetsLoaded", true)
-
+if localPlayer:GetAttribute("ResourceBootReady") then
+	audioDone, uiDone, animDone = audioTotal, uiTotal, animTotal
+	applyProgress()
+end
 local fadeStartedAt = os.clock()
 while true do
 	local alpha = 0

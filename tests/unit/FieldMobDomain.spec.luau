@@ -1631,6 +1631,62 @@ return function(t: any)
 		assert.equal(#bothHits, 2)
 	end)
 
+	t.test("wand holds position and hits beside the warp even with a distant target", function()
+		local z = layout.dungeonEntrance.z
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 3, count = 1 } })
+		local shooter = isolate(swarm, { 1 }, 0, z - 16)
+		shooter.mobs[1].targetUserId = 9
+		local near = { userId = 4, x = 0, z = z - 11, alive = true }
+		local far = { userId = 9, x = 0, z = z - 55, alive = true }
+		local wind = FieldMobDomain.stepSwarm(shooter, floorCfg, data, { far, near }, 0, 0.1, zeroRng)
+		assert.equal(wind.mobs[1].state, "Attack")
+		assert.equal(wind.mobs[1].targetUserId, 4)
+		assert.equal(wind.mobs[1].z, z - 16)
+		local release = data.mobWeaponsById[3].hitTimingSec
+		local fired = FieldMobDomain.stepSwarm(wind, floorCfg, data, { near }, release, 0.1, zeroRng)
+		local held, hits = FieldMobDomain.stepSwarm(fired, floorCfg, data, { near }, release + 0.2, 0.2, zeroRng)
+		assert.equal(#hits, 1)
+		assert.equal(held.mobs[1].z, z - 16)
+		local again = FieldMobDomain.stepSwarm(
+			held,
+			floorCfg,
+			data,
+			{ near },
+			data.mobWeaponsById[3].attackCooldownSec,
+			0.1,
+			zeroRng
+		)
+		assert.equal(again.mobs[1].attackSeq, 2)
+		assert.equal(again.mobs[1].z, z - 16)
+		near.z = z
+		local _, safeHits = FieldMobDomain.stepSwarm(fired, floorCfg, data, { near }, release + 0.5, 0.5, zeroRng)
+		assert.equal(#safeHits, 0)
+	end)
+
+	t.test("lob holds position at close range and at the exact weapon limit", function()
+		local weapon = data.mobWeaponsById[4]
+		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, { { monsterId = 603, count = 1 } })
+		local shooter = isolate(swarm, { 1 }, 0, 80)
+		for _, distance in { 5, weapon.attackRange } do
+			local hunter = { userId = 6, x = 0, z = 80 + distance, alive = true }
+			local wind = FieldMobDomain.stepSwarm(shooter, floorCfg, data, { hunter }, 0, 0.1, zeroRng)
+			assert.equal(wind.mobs[1].state, "Attack")
+			local fired = FieldMobDomain.stepSwarm(wind, floorCfg, data, { hunter }, weapon.hitTimingSec, 0.1, zeroRng)
+			assert.equal(fired.mobs[1].z, 80)
+			assert.truthy(fired.projectiles[1].lob)
+			local _, hits = FieldMobDomain.stepSwarm(
+				fired,
+				floorCfg,
+				data,
+				{ hunter },
+				weapon.hitTimingSec + weapon.projectileMaxRange / weapon.projectileSpeed + 0.01,
+				0.1,
+				zeroRng
+			)
+			assert.equal(#hits, 1)
+		end
+	end)
+
 	t.test("loaded weapon 3 stays a straight projectile", function()
 		assert.equal(data.mobWeaponsById[3].attackMode, "Projectile")
 		assert.equal(data.mobWeaponsById[3].projectilePrefabName, "MonsterWeapon/ShotProtein")

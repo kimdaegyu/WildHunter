@@ -188,7 +188,8 @@ local connections: Connections = {}
 local lobbyConnections: Connections = {}
 local lobby: Folder? = nil
 local ownedPlot: Plot? = nil
-local warmedDummyTiers: { [number]: boolean } = {}
+local warmedDummyTier: number? = nil
+local warmWorker: thread? = nil
 local cleaned = false
 type HatchClaim = {
 	uid: string,
@@ -1698,32 +1699,44 @@ end
 
 warmUpcomingDummyAssets = function(dummyLevel: number)
 	local currentLobby = lobby
-	if currentLobby == nil then
+	if not currentLobby then
 		return
 	end
-	local level = if dummyLevel == dummyLevel then math.floor(dummyLevel) else 1
-	for offset = 1, 2 do
-		local nextLevel = level + offset
-		if nextLevel >= 1 and nextLevel <= 10 and warmedDummyTiers[nextLevel] ~= true then
-			local raw = currentLobby:GetAttribute("DummyAssets_Lv" .. tostring(nextLevel))
-			if type(raw) == "string" and raw ~= "" then
-				local ids: { string } = {}
-				for line in string.gmatch(raw, "[^\r\n]+") do
-					if line ~= "" then
-						table.insert(ids, line)
-					end
+	local nextLevel = math.floor(dummyLevel) + 1
+	if nextLevel < 1 or nextLevel > PenWorldRules.MAX_DUMMY_VISUAL_TIER or warmedDummyTier == nextLevel then
+		return
+	end
+	local raw = currentLobby:GetAttribute("DummyAssets_Lv" .. nextLevel)
+	if type(raw) ~= "string" or raw == "" then
+		return
+	end
+	local ids: { string } = {}
+	for line in raw:gmatch("[^\r\n]+") do
+		table.insert(ids, line)
+	end
+	if #ids == 0 then
+		return
+	end
+	if warmWorker then
+		pcall(task.cancel, warmWorker)
+	end
+	warmedDummyTier = nextLevel
+	warmWorker = task.defer(function()
+		local success = true
+		local ok = pcall(function()
+			ContentProvider:PreloadAsync(ids, function(_, status)
+				if status ~= Enum.AssetFetchStatus.Success then
+					success = false
 				end
-				if #ids > 0 then
-					warmedDummyTiers[nextLevel] = true
-					task.spawn(function()
-						pcall(function()
-							ContentProvider:PreloadAsync(ids)
-						end)
-					end)
-				end
+			end)
+		end)
+		if warmWorker == coroutine.running() then
+			warmWorker = nil
+			if not ok or not success then
+				warmedDummyTier = nil
 			end
 		end
-	end
+	end)
 end
 
 -- Item 6: Training Dummy upgrade transition: shrink -> Poof -> PreloadAsync -> Back.Out pop-in + Poof fadeOut.
@@ -3116,6 +3129,10 @@ local function cleanup()
 		return
 	end
 	cleaned = true
+	if warmWorker then
+		pcall(task.cancel, warmWorker)
+		warmWorker = nil
+	end
 	CagePlaceCutsceneDriver.finish()
 	CageHatchCutsceneDriver.finish()
 	restoreHiddenCages()
@@ -3139,6 +3156,26 @@ table.insert(
 	player.AncestryChanged:Connect(function()
 		if player.Parent ~= Players then
 			cleanup()
+		end
+	end)
+)
+-- Plot tokens and their scoped prefab mirrors may replicate in either order.
+table.insert(
+	connections,
+	ReplicatedStorage.DescendantAdded:Connect(function(item)
+		if not item:IsA("Model") then
+			return
+		end
+		local parent = item.Parent
+		if not parent or not parent.Parent or parent.Parent.Name ~= PREFABS_NAME then
+			return
+		end
+		for _, plot in plots do
+			for part, companion in plot.companions do
+				if not companion.visual and findPrefabTemplate(companion.prefabName) == item then
+					refreshCompanionVisual(plot, part, companion)
+				end
+			end
 		end
 	end)
 )

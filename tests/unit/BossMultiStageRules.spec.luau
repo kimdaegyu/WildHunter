@@ -501,6 +501,19 @@ return function(t: any)
 		assert.near(nanTarget.travelDist, 8, 1e-6)
 	end)
 
+	t.test("fox strikes cover chest contact in front but preserve rear and post-lock escapes", function()
+		for _, code in { "N01", "P015" } do
+			local stage = mustPlan(code, n08TargetCtx(0, 30, { monsterId = 102 })).stages[1].stage
+			local function hits(x, z)
+				return BossPatternStageRules.isFoxContactHit(stage, 0, 4, x, z)
+			end
+			assert.truthy(hits(1, 9))
+			assert.falsy(hits(0, 1))
+			assert.falsy(hits(9, 5))
+			assert.falsy(hits(0, 16))
+		end
+	end)
+
 	t.test("P015 defaults to 2 bursts with 1.15s anti-chain-hit spacing and 2.95s Charge3 punish window", function()
 		local first = mustPlan("P015", {
 			isFirstCast = true,

@@ -588,11 +588,14 @@ function SoundManager.stopBgm(fadeOutSec: number?)
 	end
 end
 
-function SoundManager.preloadAllAsync(
-	onProgress: ((done: number, total: number) -> ())?,
-	timeoutSec: number?
-): (number, number)
-	return SoundPreloader.preloadAllAsync(onProgress, timeoutSec, nil)
+function SoundManager.clearCombatVoices()
+	local rows = ensureCatalog().rowsById
+	for _, voice in table.clone(activeVoices) do
+		local row = rows[voice.rowId]
+		if row and (row.Category == "Combat" or row.SoundKey:find("^Boss")) then
+			finishVoice(voice)
+		end
+	end
 end
 
 function SoundManager.isPreloaded(): boolean

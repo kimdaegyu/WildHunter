@@ -467,6 +467,24 @@ function BossPatternStageRules.updateAimBeforeLock(
 	return nextStage, false
 end
 
+-- The fox advances after aim lock. Keep contact at the hands relative to its
+-- live body, using the locked direction so sidesteps and rear escapes still work.
+function BossPatternStageRules.isFoxContactHit(
+	stage: ResolvedStageState,
+	bossX: number,
+	bossZ: number,
+	px: number,
+	pz: number
+): boolean
+	if stage.patternCode ~= "N01" and stage.patternCode ~= "P015" then
+		return false
+	end
+	local dx, dz = px - bossX, pz - bossZ
+	local forward = dx * stage.dirX + dz * stage.dirZ
+	local lateral = dx * stage.dirZ - dz * stage.dirX
+	return forward >= 0 and dx * dx + dz * dz <= 7.5 ^ 2 and math.abs(lateral) <= 4
+end
+
 function BossPatternStageRules.isPointInGeometry(
 	originX: number,
 	originZ: number,

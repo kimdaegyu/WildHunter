@@ -1138,6 +1138,31 @@ local function findPatternByCode(
 	return nil
 end
 
+-- Combo parents are synthesized by the selector. Only their individual steps have sheet rows.
+function DungeonRuntimeDomain.resolveStartedPattern(
+	runtime: FloorRuntimeState,
+	event: FloorStepEvent,
+	patterns: { BossCombatFSM.BossPatternConfig }
+): BossCombatFSM.BossPatternConfig?
+	local code = event.patternCode
+	if event.kind ~= "PatternStarted" or code == nil then
+		return nil
+	end
+	if BossMultiStageRules.isPilotComboPattern(code) then
+		local active = runtime.boss.activePattern
+		if
+			event.castId == runtime.bossCastSeq
+			and event.resetSeq == runtime.bossResetSeq
+			and active ~= nil
+			and active.patternCode == code
+		then
+			return active
+		end
+		return nil
+	end
+	return findPatternByCode(patterns, code)
+end
+
 local function isAliveAggroCandidate(candidates: { BossAggroRules.AggroCandidate }, userId: number): boolean
 	for _, candidate in candidates do
 		if candidate.userId == userId and candidate.alive ~= false and candidate.inArena ~= false then
@@ -3012,18 +3037,8 @@ function DungeonRuntimeDomain.stepFloor(
 		end
 		local hpRatio = if boss.maxHp > 0 then boss.hp / boss.maxHp else 1
 		local distToMain = distanceOfAggro(aggroCandidates, mainTargetId)
+		-- Hold the recovery position. Evaluate attacks before committing to locomotion.
 		if nextFloor.nextPatternAllowedAt ~= nil and now < (nextFloor.nextPatternAllowedAt :: number) then
-			if allowEnterApproach and BossCombatFSM.shouldEnterApproach(distToMain) then
-				boss = BossCombatFSM.startApproach(boss)
-				nextFloor.bossPatternTargetUserId = nil
-				nextFloor.bossTargetUserId = mainTargetId
-				table.insert(events, {
-					floor = floorNumber,
-					kind = "ApproachStarted",
-					mainTargetUserId = mainTargetId,
-					targetUserId = mainTargetId,
-				})
-			end
 			return
 		end
 
@@ -3539,6 +3554,10 @@ function DungeonRuntimeDomain.stepFloor(
 					local comboPattern = table.clone(firstStepPattern)
 					comboPattern.patternCode = comboCode
 					comboPattern.patternCategory = "Combo"
+					local landing = patternByCode["N07"]
+					if comboPlan.steps[#comboPlan.steps] == "N07" and landing ~= nil then
+						comboPattern.hitboxRange = landing.hitboxRange
+					end
 					comboPattern.preserveTimingFloors = true
 					comboPattern.moveDist = nil
 					comboPattern.moveStartSec = nil
@@ -3571,6 +3590,7 @@ function DungeonRuntimeDomain.stepFloor(
 						chargeSpeedMult = mults.chargeSpeedMult,
 						recoveryMult = mults.recoveryMult,
 						comboSteps = comboPlan.steps,
+						leapSlamRadius = comboPattern.hitboxRange,
 						comboRecoverySec = bossMonster.comboRecoverySec,
 					})
 					if previewPlan ~= nil and #previewPlan.stages > 0 then

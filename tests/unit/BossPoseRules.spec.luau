@@ -2,6 +2,9 @@
 
 local BossPoseRules = require("../../src/ReplicatedStorage/Shared/Rules/BossPoseRules")
 
+local BossNeutralComboRules = require("../../src/ReplicatedStorage/Shared/Rules/BossNeutralComboRules")
+local BossMultiStageRules = require("../../src/ReplicatedStorage/Shared/Rules/BossMultiStageRules")
+
 return function(t: any)
 	local assert = t.assert
 
@@ -608,6 +611,98 @@ return function(t: any)
 			)
 		end
 	)
+
+	t.test("live combo clips use the step clock through retreat, jab, landing and charge", function()
+		local function clip(code, index, atHit)
+			local plan = BossMultiStageRules.buildCastPlan(code, {
+				resetSeq = 1,
+				castId = 3,
+				originX = 0,
+				originZ = 0,
+				dirX = 0,
+				dirZ = 1,
+				floorY = 0,
+				startServerTime = 1,
+				baseDamage = 100,
+			})
+			local bp = plan.stages[index]
+			return (
+				BossPoseRules.resolveBossCombatClip({
+					phase = "Active",
+					patternCode = code,
+					patternCategory = "Combo",
+					stageIndex = index,
+					comboStage = bp,
+					serverTime = if atHit
+						then bp.stage.hitStartServerTime
+						else (bp.backstepStartServerTime or bp.stage.startServerTime),
+					defaultClip = "Boss_AshWyvern_Idle",
+				})
+			)
+		end
+		assert.equal(clip("N11", 1, false), "Boss_Common_Basic_Jab")
+		assert.equal(clip("N11", 2, true), "Boss_Common_Slam_Overhead_L")
+		assert.equal(clip("N12", 2, true), "Boss_Common_TailSpinSweep")
+		assert.equal(clip("N13", 1, false), "Boss_Common_Backstep")
+		assert.equal(clip("N13", 1, true), "Boss_Common_LeapSlam")
+		assert.equal(clip("N14", 2, true), "Boss_Common_Swipe_Right")
+		assert.equal(clip("N14", 3, false), "Boss_Common_Charge_Windup_Loop")
+		assert.equal(clip("N14", 3, true), "Boss_Common_Charge_Sprint_Loop")
+		assert.equal(clip("N15", 1, true), "Boss_Common_StompWave")
+		assert.equal(clip("N15", 2, true), "Boss_Common_LeapSlam")
+		assert.equal(clip("N17", 3, false), "Boss_Common_Backstep")
+		assert.equal(clip("N17", 3, true), "Boss_Common_FlyingKick_L")
+		assert.equal(clip("N19", 1, true), "Boss_Common_Slam_Overhead_L")
+		assert.equal(clip("N19", 2, true), "Boss_Common_StompWave")
+	end)
+
+	t.test("neutral combos only play attack clips for planned stages, never for the parent code", function()
+		for n = 11, 20 do
+			local code = "N" .. tostring(n)
+			local definition = BossNeutralComboRules.getDefinition(code)
+			assert.truthy(definition)
+			for id in definition.allowedMonsterIds do
+				local plan = BossMultiStageRules.buildCastPlan(code, {
+					monsterId = id,
+					resetSeq = 1,
+					castId = 3,
+					originX = 0,
+					originZ = 0,
+					dirX = 0,
+					dirZ = 1,
+					floorY = 0,
+					startServerTime = 10,
+					baseDamage = 100,
+					arenaRadius = 75,
+					isEnraged = true,
+				})
+				assert.truthy(plan and #plan.stages > 0, code)
+				local function clipFor(pattern, phase, stageId, exhausted)
+					local clip = BossPoseRules.resolveBossCombatClip({
+						monsterId = id,
+						phase = phase,
+						patternCode = pattern,
+						patternCategory = "Combo",
+						stageIndex = stageId,
+						isExhausted = exhausted,
+						defaultClip = "Boss_AshWyvern_ClawSwipe_01",
+					})
+					return clip
+				end
+				local idle = BossPoseRules.resolveBossIdleClip(id)
+				for _, bp in plan.stages do
+					local clip = clipFor(bp.stage.patternCode, "Active", bp.stageId, false)
+					assert.truthy(clip ~= idle and clip ~= "Boss_Common_SkillCast", code .. " " .. bp.stage.patternCode)
+				end
+				local lastId = plan.stages[#plan.stages].stageId
+				assert.equal(clipFor(code, "Active", lastId, false), idle, code .. " after last marker")
+				assert.equal(clipFor(code, "Recovery", lastId, false), idle, code .. " recovery")
+				if plan.exhaustedStartServerTime then
+					assert.equal(clipFor(code, "Recovery", lastId, true), "Boss_Common_Exhausted_Tired", code)
+				end
+			end
+		end
+	end)
 
 	t.test("resolveBossCombatClip routes all 6 BasicAttack variants to dedicated clips with safe fallbacks", function()
 		local cases = {

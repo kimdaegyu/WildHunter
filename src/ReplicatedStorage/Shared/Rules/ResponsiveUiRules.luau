@@ -68,6 +68,13 @@ export type DungeonHudLayout = {
 	floorModal: Rect,
 }
 
+export type DungeonLoadingLayout = {
+	lobbyPanel: Rect,
+	combatStrip: Rect,
+	lobbyFailure: Rect,
+	combatFailure: Rect,
+}
+
 export type EquipmentHudLayout = {
 	leftMenuRail: Rect,
 	equipmentModal: Rect,
@@ -185,6 +192,20 @@ ResponsiveUiRules.DUNGEON_HUD = {
 	bossCalloutHeight = 46,
 	floorModalWidth = 1120,
 	floorModalHeight = 760,
+}
+
+-- Post-boot dungeon admission HUD. Lobby uses a centered panel; combat uses a
+-- compact strip below the boss callout so telegraphs and the action HUD stay clear.
+ResponsiveUiRules.DUNGEON_LOADING = {
+	lobbyPanelWidth = 720,
+	lobbyPanelHeight = 280,
+	combatStripWidth = 640,
+	combatStripHeight = 88,
+	combatStripGap = 10,
+	lobbyFailureWidth = 640,
+	lobbyFailureHeight = 88,
+	combatFailureWidth = 640,
+	combatFailureHeight = 72,
 }
 
 -- Left-middle equipment + BM rail (Equipment, Skills, Step-Up EXP, Monthly Boost; Craft hidden) and centered modal.
@@ -562,6 +583,80 @@ function ResponsiveUiRules.computeDungeonHudLayout(metrics: CanvasMetrics): Dung
 			0,
 			cfg.floorModalWidth,
 			cfg.floorModalHeight
+		),
+	}
+end
+
+function ResponsiveUiRules.loadingProgress(done: number, total: number): number
+	if type(done) ~= "number" or type(total) ~= "number" then
+		return 0
+	end
+	if done ~= done or total ~= total then
+		return 0
+	end
+	if done <= -math.huge or done >= math.huge or total <= -math.huge or total >= math.huge then
+		return 0
+	end
+	if total <= 0 then
+		return 0
+	end
+	return math.clamp(done / total, 0, 1)
+end
+
+function ResponsiveUiRules.computeDungeonLoadingLayout(metrics: CanvasMetrics): DungeonLoadingLayout
+	local cfg = ResponsiveUiRules.DUNGEON_LOADING
+	local dungeon = ResponsiveUiRules.DUNGEON_HUD
+	local w = metrics.virtualWidth
+	local h = metrics.virtualHeight
+	local stripY = dungeon.bossCalloutOffsetY + dungeon.bossCalloutHeight + cfg.combatStripGap
+	return {
+		lobbyPanel = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0.5,
+			0.5,
+			0,
+			0.5,
+			0,
+			cfg.lobbyPanelWidth,
+			cfg.lobbyPanelHeight
+		),
+		combatStrip = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0,
+			0.5,
+			0,
+			0,
+			stripY,
+			cfg.combatStripWidth,
+			cfg.combatStripHeight
+		),
+		lobbyFailure = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0.5,
+			0.5,
+			0,
+			0.5,
+			0,
+			cfg.lobbyFailureWidth,
+			cfg.lobbyFailureHeight
+		),
+		combatFailure = ResponsiveUiRules.resolveAnchoredRect(
+			w,
+			h,
+			0.5,
+			0,
+			0.5,
+			0,
+			0,
+			stripY,
+			cfg.combatFailureWidth,
+			cfg.combatFailureHeight
 		),
 	}
 end

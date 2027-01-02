@@ -4,6 +4,9 @@
 local fs = require("@lune/fs")
 local BossCombatFSM = require("../../src/ReplicatedStorage/Shared/Rules/BossCombatFSM")
 local BossHitboxRules = require("../../src/ReplicatedStorage/Shared/Rules/BossHitboxRules")
+local CombatActionFSM = require("../../src/ReplicatedStorage/Shared/Rules/CombatActionFSM")
+local CombatSessionDomain = require("../../src/ServerScriptService/Server/Domain/CombatSessionDomain")
+local DamageRules = require("../../src/ReplicatedStorage/Shared/Rules/DamageRules")
 local CombatTableLoader = require("../../src/ReplicatedStorage/Shared/Config/CombatTableLoader")
 local CsvParser = require("../../src/ReplicatedStorage/Core/CsvParser")
 local DungeonTableLoader = require("../../src/ReplicatedStorage/Shared/Config/DungeonTableLoader")
@@ -60,7 +63,7 @@ return function(t: any)
 		weapons = readRows("WeaponDataSheet.txt"),
 		weaponMoves = readRows("WeaponMoveDataSheet.txt"),
 	})
-	local wyvern = dungeon.monstersById[101]
+	local rabbit = dungeon.monstersById[101]
 	local partList = dungeon.bossPartsByMonsterId[101]
 	local partConfigs: { [string]: BossCombatFSM.BossPartConfig } = {}
 	for _, part in partList do
@@ -69,12 +72,12 @@ return function(t: any)
 	assert.truthy(partConfigs.Tail ~= nil, "B1 sheet includes a Tail part")
 
 	local function freshBoss(): BossCombatFSM.BossState
-		return BossCombatFSM.createInitial(wyvern.baseHp, wyvern.stunThreshold, wyvern.knockdownThreshold, partList, {
-			stunDurationSec = wyvern.stunDurationSec,
-			knockdownDurationSec = wyvern.knockdownDurationSec,
-			enrageHpRatio = wyvern.enrageHpRatio,
-			enrageSpeedMult = wyvern.enrageSpeedMult,
-			enrageDamageMult = wyvern.enrageDamageMult,
+		return BossCombatFSM.createInitial(rabbit.baseHp, rabbit.stunThreshold, rabbit.knockdownThreshold, partList, {
+			stunDurationSec = rabbit.stunDurationSec,
+			knockdownDurationSec = rabbit.knockdownDurationSec,
+			enrageHpRatio = rabbit.enrageHpRatio,
+			enrageSpeedMult = rabbit.enrageSpeedMult,
+			enrageDamageMult = rabbit.enrageDamageMult,
 		})
 	end
 
@@ -85,31 +88,63 @@ return function(t: any)
 		return nil
 	end
 
+	-- Independent expectation for an unbuffed, non-critical attack against zero defense.
+	local function expectedDamage(move: CombatActionFSM.MoveConfig): number
+		local count = move.hitCount or 1
+		local base = combat.weaponsByType[move.weaponType].baseDamage
+		return count * math.max(1, math.floor(base * move.motionValue / count + 0.5))
+	end
+
+	local function expectedBreak(move: CombatActionFSM.MoveConfig): number
+		return expectedDamage(move) * move.partBreakMult * (if move.moveSlot == "Skill2" then 2 else 1)
+	end
+
 	local serial = 0
 	local function applyMove(
 		state: BossCombatFSM.BossState,
-		move: any,
-		baseDamage: number,
+		move: CombatActionFSM.MoveConfig,
 		partId: string?
 	): (BossCombatFSM.BossState, number, number, string?, any)
 		local hitCount = if type(move.hitCount) == "number" then math.max(1, math.floor(move.hitCount)) else 1
 		local ticks = BossHitboxRules.computeHitTickTimes(move.hitStartSec, move.hitEndSec, hitCount)
 		assert.equal(#ticks, hitCount)
-		local damage = baseDamage * move.motionValue
-		local partBreakDamage = math.max(1, move.partBreakMult)
+		local session = CombatSessionDomain.createState(move.weaponType)
 		local hpLost = 0
 		local drops = 0
 		local brokenPartId: string? = nil
 		local bonusDrop = nil
 		local nextState = state
-		for _ = 1, hitCount do
-			serial += 1
+		serial += 1
+		-- One move owns a serial. Each tick consumes a different index even during skill cooldown.
+		for index, at in ticks do
+			local hit = CombatSessionDomain.validateAndResolveHit(session, combat, {
+				weaponType = move.weaponType,
+				moveSlot = move.moveSlot,
+				attackerPos = { x = 0, z = 0 },
+				targetPos = { x = 0, z = 4 }, -- already in reach of the selected surface
+				masteryPoints = 0,
+				critRoll = 1,
+				now = 10 + at,
+				targetIsBossOrElite = true,
+				attackSerial = serial,
+				hitIndex = index,
+			})
+			assert.truthy(hit.accepted, hit.reason or move.moveSlot)
+			session = hit.nextState
+			local resolved = if nextState.parts.Tail.broken then nil else partId
+			local bonus = DamageRules.computeConditionalSkillBonus({
+				moveKey = move.moveSlot,
+				bossPhase = nextState.phase,
+				bossDamageState = BossCombatFSM.resolveDamageState(nextState),
+				hitPartId = resolved,
+				partAlreadyBroken = nextState.parts.Tail.broken,
+			})
 			local result = BossCombatFSM.applyHit(nextState, {
-				damage = damage,
-				stunDamage = 0,
-				knockdownDamage = 0,
-				partBreakDamage = partBreakDamage,
-				partId = partId,
+				damage = hit.damage * bonus.hpDamageMult,
+				stunDamage = hit.stunDamage,
+				knockdownDamage = hit.knockdownDamage,
+				partBreakDamage = hit.partBreakDamage * bonus.partBreakMult,
+				partId = resolved,
 				attackSerial = serial,
 				attackerUserId = 1,
 			}, partConfigs)
@@ -128,16 +163,14 @@ return function(t: any)
 
 	t.test("four weapons keep front tail overlap as body damage and preserve rear buildup", function()
 		for _, weaponType in WEAPON_TYPES do
-			local stats = combat.weaponsByType[weaponType]
 			local config = combat.configsByType[weaponType]
-			assert.truthy(stats ~= nil and config ~= nil, weaponType)
+			assert.truthy(combat.weaponsByType[weaponType] ~= nil and config ~= nil, weaponType)
 			for _, slot in MOVE_SLOTS do
 				local move = config.moves[slot]
 				assert.truthy(move ~= nil, weaponType .. " " .. slot)
 				assert.truthy((move.hitCount or 0) >= 1, weaponType .. " " .. slot .. " hitCount")
 				assert.truthy(move.partBreakMult > 0, weaponType .. " " .. slot .. " partBreakMult")
-				local hitCount = math.max(1, math.floor(move.hitCount :: number))
-				local expectedRear = hitCount * math.max(1, move.partBreakMult)
+				local expectedRear = expectedBreak(move)
 
 				for _, yaw in YAWS do
 					local body = rotate(vec(0, 0), yaw)
@@ -152,9 +185,9 @@ return function(t: any)
 					assert.equal(frontPart, nil, weaponType .. " " .. slot .. " front rejects tail")
 					local frontBoss = freshBoss()
 					local frontHp = frontBoss.hp
-					local afterFront, frontHpLost = applyMove(frontBoss, move, stats.baseDamage, frontPart)
+					local afterFront, frontHpLost = applyMove(frontBoss, move, frontPart)
 					assert.equal(afterFront.parts.Tail.accumulated, 0, weaponType .. " " .. slot .. " front buildup")
-					assert.truthy(frontHpLost > 0, weaponType .. " " .. slot .. " front HP loss")
+					assert.near(frontHpLost, expectedDamage(move), 1e-8, "ordinary body damage")
 					assert.truthy(afterFront.hp < frontHp, weaponType .. " " .. slot .. " front HP remains lower")
 					assert.equal(afterFront.parts.Tail.broken, false)
 
@@ -162,7 +195,7 @@ return function(t: any)
 					assert.equal(rearPart, "Tail", weaponType .. " " .. slot .. " rear allows tail")
 					local rearBoss = freshBoss()
 					local rearHp = rearBoss.hp
-					local afterRear, rearHpLost = applyMove(rearBoss, move, stats.baseDamage, rearPart)
+					local afterRear, rearHpLost = applyMove(rearBoss, move, rearPart)
 					assert.near(
 						afterRear.parts.Tail.accumulated,
 						expectedRear,
@@ -183,12 +216,10 @@ return function(t: any)
 
 	t.test("prone side tail aim builds Tail while body aim stays a body hit", function()
 		for _, weaponType in WEAPON_TYPES do
-			local stats = combat.weaponsByType[weaponType]
 			local config = combat.configsByType[weaponType]
 			for _, slot in MOVE_SLOTS do
 				local move = config.moves[slot]
-				local hitCount = math.max(1, math.floor(move.hitCount :: number))
-				local expectedRear = hitCount * math.max(1, move.partBreakMult)
+				local expectedRear = expectedBreak(move)
 				for _, yaw in YAWS do
 					local body = rotate(vec(0, 0), yaw)
 					local forward = rotate(vec(0, -1), yaw)
@@ -205,22 +236,28 @@ return function(t: any)
 
 					local proneTailPart = resolvePart(side, body, forward, tail, tailAim, true)
 					assert.equal(proneTailPart, "Tail", weaponType .. " " .. slot .. " prone tail aim")
-					local tailBoss = freshBoss()
-					local afterTail, tailHpLost = applyMove(tailBoss, move, stats.baseDamage, proneTailPart)
+					local tailBoss = BossCombatFSM.applyComedyKnockdown(freshBoss(), 5)
+					assert.equal(tailBoss.phase, "KnockedDown")
+					local afterTail, tailHpLost = applyMove(tailBoss, move, proneTailPart)
 					assert.near(
 						afterTail.parts.Tail.accumulated,
 						expectedRear,
 						1e-9,
 						weaponType .. " prone tail buildup"
 					)
-					assert.truthy(tailHpLost > 0, weaponType .. " prone tail HP loss")
+					assert.near(
+						tailHpLost,
+						expectedDamage(move) * 1.5 * partConfigs.Tail.hitZoneMult,
+						1e-8,
+						"prone weak point"
+					)
 
 					local proneBodyPart = resolvePart(side, body, forward, tail, bodyAim, true)
 					assert.equal(proneBodyPart, nil, weaponType .. " " .. slot .. " prone body aim")
-					local bodyBoss = freshBoss()
-					local afterBody, bodyHpLost = applyMove(bodyBoss, move, stats.baseDamage, proneBodyPart)
+					local bodyBoss = BossCombatFSM.applyComedyKnockdown(freshBoss(), 5)
+					local afterBody, bodyHpLost = applyMove(bodyBoss, move, proneBodyPart)
 					assert.equal(afterBody.parts.Tail.accumulated, 0, weaponType .. " prone body buildup")
-					assert.truthy(bodyHpLost > 0, weaponType .. " prone body HP loss")
+					assert.near(bodyHpLost, expectedDamage(move) * 1.5, 1e-8, "prone body damage")
 				end
 			end
 		end
@@ -228,8 +265,7 @@ return function(t: any)
 
 	t.test("rear half-angle keeps +/-59 degree tail access and rejects +/-61", function()
 		local move = combat.configsByType.Greatsword.moves.Normal1
-		local stats = combat.weaponsByType.Greatsword
-		local expectedRear = math.max(1, math.floor(move.hitCount :: number)) * math.max(1, move.partBreakMult)
+		local expectedRear = expectedBreak(move)
 		for _, yaw in YAWS do
 			local body = rotate(vec(0, 0), yaw)
 			local forward = rotate(vec(0, -1), yaw)
@@ -239,7 +275,7 @@ return function(t: any)
 				local aim = aimToward(attacker, tail)
 				local partId = resolvePart(attacker, body, forward, tail, aim, false)
 				local boss = freshBoss()
-				local after, hpLost = applyMove(boss, move, stats.baseDamage, partId)
+				local after, hpLost = applyMove(boss, move, partId)
 				assert.truthy(hpLost > 0, "boundary HP loss " .. tostring(deg))
 				if math.abs(deg) == 59 then
 					assert.equal(partId, "Tail", "rear " .. tostring(deg))
@@ -253,7 +289,6 @@ return function(t: any)
 	end)
 
 	t.test("a broken tail does not drop or rebuild on later rear hits", function()
-		local stats = combat.weaponsByType.DualBlades
 		local move = combat.configsByType.DualBlades.moves.Skill2
 		local body = vec(0, 0)
 		local forward = vec(0, -1)
@@ -283,20 +318,35 @@ return function(t: any)
 		local dropItem = (broken.bonusDrop :: any).itemId
 		local dropCount = (broken.bonusDrop :: any).count
 
-		local afterBreak, hpLost, drops, brokenAgain, bonusAgain =
-			applyMove(broken.state, move, stats.baseDamage, partId)
+		-- A stale Tail id must also be harmless if it reaches the FSM after a break.
+		serial += 1
+		local stale = BossCombatFSM.applyHit(broken.state, {
+			damage = 10,
+			stunDamage = 0,
+			knockdownDamage = 0,
+			partBreakDamage = breakDamage,
+			partId = "Tail",
+			attackSerial = serial,
+			attackerUserId = 1,
+		}, partConfigs)
+		assert.equal(stale.brokenPartId, nil)
+		assert.equal(stale.bonusDrop, nil)
+		assert.equal(stale.state.parts.Tail.accumulated, broken.state.parts.Tail.accumulated)
+
+		local afterBreak, hpLost, drops, brokenAgain, bonusAgain = applyMove(broken.state, move, partId)
 		assert.equal(brokenAgain, nil, "later rear hits do not break again")
 		assert.equal(drops, 0, "later rear hits grant no second drop")
 		assert.equal(bonusAgain, nil)
 		assert.equal(afterBreak.parts.Tail.broken, true)
-		assert.truthy(hpLost > 0, "broken tail still loses HP")
+		assert.near(afterBreak.parts.Tail.accumulated, broken.state.parts.Tail.accumulated, 1e-8)
+		assert.near(hpLost, expectedDamage(move) * 1.5, 1e-8, "post-break body damage")
 		assert.equal(dropItem, 102)
 		assert.equal(dropCount, 2)
 
 		local front = vec(0, -6)
 		local frontPart = resolvePart(front, body, forward, tail, vec(0, 1), false)
 		assert.equal(frontPart, nil)
-		local afterFront, frontHpLost, frontDrops = applyMove(afterBreak, move, stats.baseDamage, frontPart)
+		local afterFront, frontHpLost, frontDrops = applyMove(afterBreak, move, frontPart)
 		assert.equal(frontDrops, 0)
 		assert.equal(afterFront.parts.Tail.broken, true)
 		assert.truthy(frontHpLost > 0)

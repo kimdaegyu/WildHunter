@@ -210,6 +210,7 @@ local C = {
 }
 
 local Present = {}
+Present.admission = require(script.Parent.ResourceAdmission)
 Present.fieldReplication = require(ReplicatedStorage.Shared.Util.FieldReplication)
 Present.fieldTicks = {} :: { [number]: number }
 Present.tutorialRules = require(ReplicatedStorage.Shared.Rules.TutorialRules)
@@ -658,6 +659,9 @@ end
 local function setActiveFloor(player: Player, floorNumber: number)
 	if player.Parent == nil then
 		return
+	end
+	if floorNumber == 0 then
+		Present.admission.left(player)
 	end
 	player:SetAttribute("ActiveDungeonFloor", floorNumber)
 end
@@ -8089,29 +8093,20 @@ function Present.targetPosition(userId: number?): Vector3?
 end
 
 function Present.findPattern(
-	floorNumber: number,
-	patternCode: string,
-	isTutorial: boolean?
+	runtime: DungeonRuntimeDomain.FloorRuntimeState,
+	event: DungeonRuntimeDomain.FloorStepEvent
 ): BossCombatFSM.BossPatternConfig?
 	local data = dungeonData
 	if data == nil then
 		return nil
 	end
-	local floorCfg = data.floorsByNumber[floorNumber]
+	local floorCfg = data.floorsByNumber[runtime.floor]
 	if floorCfg == nil then
 		return nil
 	end
-	local bossMonsterId = resolveRuntimeBossMonsterId(data, floorCfg, isTutorial)
+	local bossMonsterId = resolveRuntimeBossMonsterId(data, floorCfg, runtime.isTutorial)
 	local patterns = data.bossPatternsByMonsterId[bossMonsterId]
-	if patterns == nil then
-		return nil
-	end
-	for _, pattern in patterns do
-		if pattern.patternCode == patternCode then
-			return pattern
-		end
-	end
-	return nil
+	return DungeonRuntimeDomain.resolveStartedPattern(runtime, event, patterns or {})
 end
 
 function Present.brokenPartFlags(boss: BossCombatFSM.BossState): { [string]: boolean }
@@ -8308,17 +8303,17 @@ function Present.stageAim(
 end
 
 function Present.spawnStage(visual: FloorVisual, event: DungeonRuntimeDomain.FloorStepEvent)
-	Present.cancelStage(visual)
 	local current = world
 	local runtime = if current ~= nil then current.floors[visual.ownerUserId] else nil
 	local patternCode = event.patternCode
 	if runtime == nil or patternCode == nil then
 		return
 	end
-	local pattern = Present.findPattern(visual.layout.floor, patternCode, runtime.isTutorial)
+	local pattern = Present.findPattern(runtime, event)
 	if pattern == nil then
 		return
 	end
+	Present.cancelStage(visual)
 	if Present.multiStage.isStructuredPattern(patternCode) then
 		Present.startPlan(visual, event, runtime, pattern)
 		return
@@ -9399,6 +9394,10 @@ function Present.fireStage(
 			root.Position.Z,
 			stage.geometry
 		)
+		if not inside and runtime.floor == 2 then
+			inside =
+				Present.stageRules.isFoxContactHit(stage, visual.bossX, visual.bossZ, root.Position.X, root.Position.Z)
+		end
 		if not inside and stage.patternCode == "BasicAttack" then
 			-- Point-blank body overlap protection so standing right against the boss chest/feet never slips behind the cone vertex.
 			local pdx = root.Position.X - visual.bossX
@@ -13165,15 +13164,14 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 			elseif visual.lastPlanCastId == runtime.bossCastSeq then visual.lastPlanVariant
 			else nil
 		local clipPatternCode = if boss.activePattern ~= nil then boss.activePattern.patternCode else nil
-		if activeStageBlueprint ~= nil and visual.activePlan ~= nil and visual.activePlan.comboCode ~= nil then
-			-- Pilot combos reuse existing neutral animations and keyframe markers per active step.
-			clipPatternCode = activeStageBlueprint.stage.patternCode
-			activeVariant = activeStageBlueprint.comboStepVariant or activeStageBlueprint.stage.patternCode
-		end
 		local routedClip, routedFallbacks = BossPoseRules.resolveBossCombatClip({
 			monsterId = bossMonsterId,
 			phase = boss.phase,
 			patternCode = clipPatternCode,
+			comboStage = if visual.activePlan ~= nil and visual.activePlan.comboCode ~= nil
+				then activeStageBlueprint
+				else nil,
+			serverTime = nowServer,
 			patternCategory = if boss.activePattern ~= nil then boss.activePattern.patternCategory else nil,
 			resolvedVariant = activeVariant,
 			tailBroken = brokenNow.Tail == true,
@@ -13549,6 +13547,14 @@ local function updateBossTargets(visual: FloorVisual, dt: number)
 					and #visual.activePlan.stages > 0
 				then
 					local lastBp = visual.activePlan.stages[#visual.activePlan.stages]
+					-- Align a multi-hit clip to its own step, never to a later kick or charge.
+					if activeStageBlueprint ~= nil and activeStageBlueprint.comboStepIndex ~= nil then
+						for _, candidate in visual.activePlan.stages do
+							if candidate.comboStepIndex == activeStageBlueprint.comboStepIndex then
+								lastBp = candidate
+							end
+						end
+					end
 					if lastBp ~= nil and lastBp.stage ~= nil then
 						local rel = lastBp.stage.hitStartServerTime - visual.clipStartedAt
 						if rel > 0.1 then
@@ -14472,6 +14478,7 @@ local function stepFloor(ownerUserId: number, dt: number)
 end
 
 local function onDied(player: Player)
+	Present.admission.cancel(player)
 	Present.reviveInvulnUntil[player.UserId] = nil
 	Present.savedMovement[player.UserId] = nil
 	player:SetAttribute("BossDowned", false)
@@ -14591,6 +14598,7 @@ local function watchPlayer(player: Player)
 end
 
 local function forgetPlayer(player: Player)
+	Present.admission.forget(player)
 	local userId = player.UserId
 	Present.reviveInvulnUntil[userId] = nil
 	Present.savedMovement[userId] = nil
@@ -14625,129 +14633,145 @@ local function forgetPlayer(player: Player)
 	end
 end
 
+-- Recompute a prospective world on domain copies before and after preloading.
+function Present.planAdmission(
+	player: Player,
+	floorNumber: number,
+	owner: number?,
+	mode: DungeonTableLoader.DungeonEntryMode?
+): (DungeonRuntimeDomain.DungeonWorldState?, { number })
+	local current = world
+	local data = dungeonData
+	local uid = player.UserId
+	local ejected: { number } = {}
+	if
+		not current
+		or not data
+		or not data.floorsByNumber[floorNumber]
+		or player.Parent ~= Players
+		or player:GetAttribute("BossDowned") == true
+		or IdleLoopAdapter.needsTutorial(uid)
+		or not IdleLoopAdapter.canEnterDungeon(uid)
+		or IdleLoopAdapter.hasEquipInventoryOverflow(uid)
+	then
+		return nil, ejected
+	end
+	local previous = current.memberOwner[uid]
+	local now = os.clock()
+	local level = IdleLoopAdapter.getHunterLevel(uid)
+	local cleared = IdleLoopAdapter.getHighestClearedFloor(uid)
+	if owner then
+		local target = current.floors[owner]
+		if not target or target.floor ~= floorNumber or target.isTutorial or previous == owner then
+			return nil, ejected
+		end
+		if previous then
+			current = DungeonRuntimeDomain.leaveFloor(current, data, uid, now)
+		end
+		local ok, nextWorld = DungeonRuntimeDomain.joinInstance(current, data, uid, owner, level, now, cleared)
+		if ok and type(nextWorld) == "table" then
+			return nextWorld, ejected
+		end
+	else
+		local slot = IdleLoopAdapter.getSlotIndex(uid)
+		if not slot then
+			return nil, ejected
+		end
+		local owned = current.floors[uid]
+		if owned and owned.floor == floorNumber and previous == uid then
+			return nil, ejected
+		end
+		if owned and owned.floor ~= floorNumber then
+			current, ejected = DungeonRuntimeDomain.dissolveInstance(current, uid)
+		end
+		if previous and previous ~= uid then
+			current = DungeonRuntimeDomain.leaveFloor(current, data, uid, now)
+		end
+		local ok, nextWorld =
+			DungeonRuntimeDomain.createInstance(current, data, uid, slot, floorNumber, level, now, mode, cleared)
+		if ok and type(nextWorld) == "table" then
+			return nextWorld, ejected
+		end
+	end
+	return nil, ejected
+end
+
 local function tryEnter(
 	player: Player,
 	floorNumber: number,
 	joinOwnerUserId: number?,
 	entryMode: DungeonTableLoader.DungeonEntryMode?
 )
-	local userId = player.UserId
-	if not IdleLoopAdapter.canEnterDungeon(userId) or IdleLoopAdapter.hasEquipInventoryOverflow(userId) then
-		pushSync(player, false)
-		return
-	end
+	local uid = player.UserId
 	local data = dungeonData
-	local current = world
-	if data == nil or current == nil then
+	if not data or not world or not Present.planAdmission(player, floorNumber, joinOwnerUserId, entryMode) then
+		pushSync(player, false)
 		return
 	end
-	cancelAutoReturn(userId)
-	Present.forgetStageViewer(userId)
-	local now = os.clock()
-	local hunterLevel = IdleLoopAdapter.getHunterLevel(userId)
-	local highestClearedFloor = IdleLoopAdapter.getHighestClearedFloor(userId)
-
-	if joinOwnerUserId == nil then
-		local slotIndex = IdleLoopAdapter.getSlotIndex(userId)
-		if slotIndex == nil then
-			pushSync(player, false)
-			return
+	local owner = joinOwnerUserId or uid
+	local target = floorModels[owner]
+	local originalOwner = world.memberOwner[uid]
+	local character = player.Character
+	Present.admission.stage(player, data, floorNumber, function()
+		local current = world
+		if
+			not current
+			or current.memberOwner[uid] ~= originalOwner
+			or floorModels[owner] ~= target
+			or not character
+			or player.Character ~= character
+		then
+			return false
 		end
-		local owned = current.floors[userId]
-		if owned ~= nil and owned.floor == floorNumber and current.memberOwner[userId] == userId then
-			pushSync(player, false)
-			return
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 or not character:FindFirstChild("HumanoidRootPart") then
+			return false
 		end
-		if owned ~= nil and owned.floor ~= floorNumber then
-			local dissolved, ejected = DungeonRuntimeDomain.dissolveInstance(current, userId)
-			world = dissolved
-			Present.releaseInstance(userId)
-			for _, ejectedId in ejected do
-				local ejectedPlayer = Players:GetPlayerByUserId(ejectedId)
-				if ejectedPlayer ~= nil then
-					Present.clearShrineBuff(ejectedPlayer)
-				end
-				if ejectedId ~= userId and ejectedPlayer ~= nil then
-					setActiveFloor(ejectedPlayer, 0)
-					placeLobbyReturn(ejectedPlayer)
+		local nextWorld, ejected = Present.planAdmission(player, floorNumber, joinOwnerUserId, entryMode)
+		if not nextWorld then
+			pushSync(player, false)
+			return false
+		end
+		cancelAutoReturn(uid)
+		Present.forgetStageViewer(uid)
+		local owned = current.floors[uid]
+		world = nextWorld
+		if not joinOwnerUserId and owned and owned.floor ~= floorNumber then
+			Present.releaseInstance(uid)
+			for _, id in ejected do
+				local other = Players:GetPlayerByUserId(id)
+				if other and id ~= uid then
+					Present.clearShrineBuff(other)
+					setActiveFloor(other, 0)
+					placeLobbyReturn(other)
 				end
 			end
-			current = world :: DungeonRuntimeDomain.DungeonWorldState
-		elseif current.memberOwner[userId] ~= nil and current.memberOwner[userId] ~= userId then
-			local visitedOwner = current.memberOwner[userId]
-			Present.clearShrineBuff(player)
-			world = DungeonRuntimeDomain.leaveFloor(current, data, userId, now)
-			if visitedOwner ~= nil and world.floors[visitedOwner] == nil then
-				Present.releaseInstance(visitedOwner)
-			end
-			current = world :: DungeonRuntimeDomain.DungeonWorldState
 		end
-		local ok, nextWorld = DungeonRuntimeDomain.createInstance(
-			current,
-			data,
-			userId,
-			slotIndex,
-			floorNumber,
-			hunterLevel,
-			now,
-			entryMode,
-			highestClearedFloor
-		)
-		if not ok or type(nextWorld) ~= "table" then
-			setActiveFloor(player, 0)
-			pushSync(player, false)
-			return
+		if originalOwner and not nextWorld.floors[originalOwner] then
+			Present.releaseInstance(originalOwner)
 		end
-		world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
-		pendingRespawn[userId] = nil
+		pendingRespawn[uid] = nil
 		Present.clearShrineBuff(player)
-		local visual = ensureFloor(userId)
-		if visual ~= nil then
-			local entrance = visual.layout.dungeonEntrance
-			placeFacingNorth(player, entrance.x, entrance.y, entrance.z)
+		local visual = ensureFloor(owner)
+		if not visual then
+			world = DungeonRuntimeDomain.leaveFloor(nextWorld, data, uid, os.clock())
+			setActiveFloor(player, 0)
+			placeLobbyReturn(player)
+			Present.syncRoster()
+			return false
 		end
-		ensureSwarm(userId)
-		broadcastMobMotion(userId)
-		setActiveFloor(player, floorNumber)
-		Present.syncRoster()
-		return
-	end
-
-	if current.memberOwner[userId] == joinOwnerUserId then
-		pushSync(player, false)
-		return
-	end
-	Present.clearShrineBuff(player)
-	local previousOwner = current.memberOwner[userId]
-	if previousOwner ~= nil then
-		world = DungeonRuntimeDomain.leaveFloor(current, data, userId, now)
-		if world.floors[previousOwner] == nil then
-			Present.releaseInstance(previousOwner)
-		end
-		current = world :: DungeonRuntimeDomain.DungeonWorldState
-	end
-	local ok, nextWorld =
-		DungeonRuntimeDomain.joinInstance(current, data, userId, joinOwnerUserId, hunterLevel, now, highestClearedFloor)
-	if not ok or type(nextWorld) ~= "table" then
-		setActiveFloor(player, 0)
-		pushSync(player, false)
-		Present.syncRoster()
-		return
-	end
-	world = nextWorld :: DungeonRuntimeDomain.DungeonWorldState
-	pendingRespawn[userId] = nil
-	local visual = ensureFloor(joinOwnerUserId)
-	if visual ~= nil then
 		local entrance = visual.layout.dungeonEntrance
 		placeFacingNorth(player, entrance.x, entrance.y, entrance.z)
-	end
-	ensureSwarm(joinOwnerUserId)
-	broadcastMobMotion(joinOwnerUserId)
-	setActiveFloor(player, floorNumber)
-	Present.syncRoster()
+		ensureSwarm(owner)
+		broadcastMobMotion(owner)
+		setActiveFloor(player, floorNumber)
+		Present.syncRoster()
+		return true
+	end)
 end
 
 local function tryLeave(player: Player)
+	Present.admission.cancel(player)
 	local userId = player.UserId
 	cancelAutoReturn(userId)
 	local data = dungeonData
@@ -16194,7 +16218,6 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		return
 	end
 	started = true
-	AnimationDriver.preloadClipsAsync(C.BOSS_PRELOAD_CLIPS, nil)
 	local consts = TableData.rows("ConstDataSheet")
 	broadcastMinGrade = LobbyBroadcastRules.sanitizeMinGrade(readConstOptional(consts, "LobbyDropBroadcastMinGrade", 4))
 	C.USE_TEMP_COMBAT_PREFABS = readConstBoolean(consts, "UseTempCombatPrefabs", false)
@@ -16259,6 +16282,7 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 		end
 		resolveZones()
 		local decorNow = os.clock()
+		Present.admission.step(decorNow)
 		for _, floorVisual in floorModels do
 			Present.updateSeveredDebris(floorVisual, decorNow)
 			Present.applyDeathAnimSpeed(floorVisual, decorNow)
@@ -16296,9 +16320,8 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 
 	-- Idle starts before Dungeon, so subscribe after the Dungeon remotes are ready
 	-- and replay current state for players who loaded before subscription.
-	local sessionReadyDisconnect = IdleLoopAdapter.onSessionReady(function(player)
-		Present.startTutorialFor(player)
-	end)
+	local sessionReadyDisconnect =
+		IdleLoopAdapter.onSessionReady(Present.admission.start(dungeonData, Present.startTutorialFor))
 	local entryDisconnect = IdleLoopAdapter.onEntryBlockChanged(function(player)
 		if player.Parent ~= Players then
 			return
@@ -16333,6 +16356,7 @@ function DungeonRuntimeAdapter.init(boot: LobbyWhiteboxAdapter.LobbyBoot)
 	CheatRuntimeAdapter.registerGymComedyTrigger(DungeonRuntimeAdapter.triggerGymComedyCheat)
 
 	game:BindToClose(function()
+		Present.admission.cleanup()
 		for _, visual in floorModels do
 			Present.cancelStage(visual)
 			Present.clearSeveredDebris(visual)

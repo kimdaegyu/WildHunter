@@ -3,6 +3,9 @@
 -- No engine globals. Adapters apply the returned transforms/specs to Instances.
 
 local loadModule = require :: any
+local BossNeutralComboRules = if script
+	then require((script.Parent :: any).BossNeutralComboRules)
+	else loadModule("./BossNeutralComboRules")
 local DungeonLayoutRules = if script
 	then require((script.Parent :: any).DungeonLayoutRules)
 	else loadModule("./DungeonLayoutRules")
@@ -97,6 +100,13 @@ export type BossClipSelectInput = {
 	statusDuration: number?,
 	approachMoved: boolean?,
 	stageIndex: number?,
+	comboStage: {
+		stage: { patternCode: string, hitStartServerTime: number },
+		comboStepVariant: string?,
+		backstepStartServerTime: number?,
+		backstepEndServerTime: number?,
+	}?,
+	serverTime: number?,
 	isExhausted: boolean?,
 	defaultClip: string,
 }
@@ -710,6 +720,32 @@ function BossPoseRules.resolveBossCombatClip(input: BossClipSelectInput): (strin
 		local code = input.patternCode
 		local variant = input.resolvedVariant
 		local mid = input.monsterId
+		local bp = input.comboStage
+		local now = input.serverTime
+		if bp ~= nil and now ~= nil then
+			-- The parent stays Active across steps. Each charge has its own windup,
+			-- and a retreat belongs to the upcoming leap or kick, not the previous hit.
+			if
+				bp.backstepStartServerTime
+				and bp.backstepEndServerTime
+				and now >= bp.backstepStartServerTime
+				and now < bp.backstepEndServerTime
+			then
+				return "Boss_Common_Backstep", { "Boss_Common_Brake", "Boss_AshWyvern_Idle" }
+			end
+			if code == "N11" and bp.stage.patternCode == "N02" then
+				return "Boss_Common_Basic_Jab", { "Boss_Common_Swipe_Left", "Boss_AshWyvern_ClawSwipe_01" }
+			end
+			code = bp.stage.patternCode
+			variant = bp.comboStepVariant or code
+			phase = if code == "N06" and now < bp.stage.hitStartServerTime then "Telegraph" else "Active"
+		elseif code ~= nil and BossNeutralComboRules.getDefinition(code) ~= nil then
+			-- No live stage remains after the final marker, even before the next FSM tick.
+			if input.isExhausted == true then
+				return "Boss_Common_Exhausted_Tired", { "Boss_AshWyvern_Idle", "Boss_Pen_Idle" }
+			end
+			return BossPoseRules.resolveBossRecoveryRestClip(mid, code)
+		end
 
 		-- B2F Fox signature routing (v3.2 3-stage sprint charge + exhaustion + per-burst overhead slam).
 		if mid == 102 then

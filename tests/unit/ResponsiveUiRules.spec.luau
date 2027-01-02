@@ -1172,4 +1172,84 @@ return function(t: any)
 			)
 		end
 	end)
+
+	t.test("clamps dungeon loading progress and treats empty totals as zero", function()
+		assert.equal(ResponsiveUiRules.loadingProgress(0, 0), 0)
+		assert.equal(ResponsiveUiRules.loadingProgress(4, 0), 0)
+		assert.equal(ResponsiveUiRules.loadingProgress(4, -2), 0)
+		assert.equal(ResponsiveUiRules.loadingProgress(0 / 0, 10), 0)
+		assert.equal(ResponsiveUiRules.loadingProgress(3, 0 / 0), 0)
+		assert.equal(ResponsiveUiRules.loadingProgress(math.huge, 10), 0)
+		assert.equal(ResponsiveUiRules.loadingProgress(3, math.huge), 0)
+		assert.equal(ResponsiveUiRules.loadingProgress(-math.huge, 10), 0)
+		assert.equal(ResponsiveUiRules.loadingProgress(-4, 10), 0)
+		assert.equal(ResponsiveUiRules.loadingProgress(0, 10), 0)
+		assert.near(ResponsiveUiRules.loadingProgress(3, 10), 0.3, 1e-6)
+		assert.equal(ResponsiveUiRules.loadingProgress(10, 10), 1)
+		assert.equal(ResponsiveUiRules.loadingProgress(15, 10), 1)
+	end)
+
+	t.test("keeps dungeon loading panels inside the canvas and clear of combat HUD", function()
+		assert.equal(ResponsiveUiRules.DUNGEON_LOADING.lobbyPanelWidth, 720)
+		assert.equal(ResponsiveUiRules.DUNGEON_LOADING.lobbyPanelHeight, 280)
+		assert.equal(ResponsiveUiRules.DUNGEON_LOADING.combatStripWidth, 640)
+		assert.equal(ResponsiveUiRules.DUNGEON_LOADING.combatStripHeight, 88)
+		assert.truthy(ResponsiveUiRules.DUNGEON_LOADING.lobbyPanelWidth <= 1280)
+		assert.truthy(ResponsiveUiRules.DUNGEON_LOADING.lobbyPanelHeight <= 860)
+
+		for _, device in DEVICES do
+			local m = ResponsiveUiRules.computeCanvas(device.w, device.h)
+			local loading = ResponsiveUiRules.computeDungeonLoadingLayout(m)
+			local lobby = ResponsiveUiRules.computeLobbyHudLayout(m)
+			local combat = ResponsiveUiRules.computeCombatHudLayout(m, "Touch")
+			local combatPc = ResponsiveUiRules.computeCombatHudLayout(m, "Keyboard")
+			local dungeon = ResponsiveUiRules.computeDungeonHudLayout(m)
+			local equipment = ResponsiveUiRules.computeEquipmentHudLayout(m)
+			local pen = ResponsiveUiRules.computePenRosterHudLayout(m)
+			local rects = {
+				{ name = "lobbyPanel", rect = loading.lobbyPanel },
+				{ name = "combatStrip", rect = loading.combatStrip },
+				{ name = "lobbyFailure", rect = loading.lobbyFailure },
+				{ name = "combatFailure", rect = loading.combatFailure },
+			}
+			local reserved = {
+				{ name = "bottomLeftGold", rect = lobby.bottomLeftGold },
+				{ name = "rightActionRail", rect = lobby.rightActionRail },
+				{ name = "mobileJumpZone", rect = lobby.mobileJumpZone },
+				{ name = "bottomHotbarTouch", rect = combat.bottomHotbar },
+				{ name = "bottomHotbarPc", rect = combatPc.bottomHotbar },
+				{ name = "touchPad", rect = combat.touchPad },
+				{ name = "topLeftAction", rect = dungeon.topLeftAction },
+				{ name = "bossHud", rect = dungeon.bossHud },
+				{ name = "bossMeta", rect = dungeon.bossMeta },
+				{ name = "bossCallout", rect = dungeon.bossCallout },
+				{ name = "leftMenuRail", rect = equipment.leftMenuRail },
+				{ name = "penOpenButton", rect = pen.openButton },
+			}
+
+			assert.near(loading.lobbyPanel.x + loading.lobbyPanel.w / 2, m.virtualWidth / 2, 1e-4, device.name)
+			assert.near(loading.lobbyPanel.y + loading.lobbyPanel.h / 2, m.virtualHeight / 2, 1e-4, device.name)
+			assert.near(loading.combatStrip.x + loading.combatStrip.w / 2, m.virtualWidth / 2, 1e-4, device.name)
+			assert.near(
+				loading.combatStrip.y,
+				dungeon.bossCallout.y + dungeon.bossCallout.h + ResponsiveUiRules.DUNGEON_LOADING.combatStripGap,
+				1e-4,
+				device.name
+			)
+			assert.truthy(loading.combatStrip.y + loading.combatStrip.h < m.virtualHeight * 0.66, device.name)
+
+			for _, entry in rects do
+				assert.truthy(
+					ResponsiveUiRules.rectInsideCanvas(entry.rect, m.virtualWidth, m.virtualHeight),
+					device.name .. " inside: " .. entry.name
+				)
+				for _, reservedEntry in reserved do
+					assert.falsy(
+						ResponsiveUiRules.rectsOverlap(entry.rect, reservedEntry.rect),
+						device.name .. " overlap: " .. entry.name .. " vs " .. reservedEntry.name
+					)
+				end
+			end
+		end
+	end)
 end

@@ -876,12 +876,23 @@ local function findPlayer(players: { FieldPlayerInput }, userId: number): FieldP
 	return nil
 end
 
-local function isEligible(player: FieldPlayerInput, layout: DungeonLayoutRules.FloorLayout): boolean
+local function isShooterProfile(profile: DungeonTableLoader.MobCombatProfile): boolean
+	return profile.attackMode == "Projectile" or profile.attackMode == "Lob"
+end
+
+local function isEligible(player: FieldPlayerInput, layout: DungeonLayoutRules.FloorLayout, ranged: boolean?): boolean
 	if player.alive ~= true then
 		return false
 	end
 	if not isFinite(player.x) or not isFinite(player.z) then
 		return false
+	end
+	if ranged then
+		-- Protect arrival points without extending projectile immunity across the approach.
+		local warp, boss = layout.dungeonEntrance, layout.bossEntrance
+		return not DungeonLayoutRules.isInsideBossArena(player.x, player.z, layout)
+			and distanceSquared(player.x, player.z, warp.x, warp.z) > SAFE_FOLLOW_DISTANCE ^ 2
+			and distanceSquared(player.x, player.z, boss.x, boss.z) > SAFE_FOLLOW_DISTANCE ^ 2
 	end
 	return not DungeonLayoutRules.isSafeFromFieldMobs(player.x, player.z, layout)
 end
@@ -905,9 +916,33 @@ local function acquireTarget(
 	layout: DungeonLayoutRules.FloorLayout,
 	map: LegoTerrainRules.DungeonWalkableMap,
 	rng: () -> number,
-	aggroRadius: number
+	combat: DungeonTableLoader.MobCombatProfile
 )
+	local aggroRadius = combat.aggroRadius
+	local shotRange = if isShooterProfile(combat) then combat.attackRange else nil
 	local currentId = mob.targetUserId
+	if shotRange then
+		-- Keep an in-range lock, otherwise prefer a shot over a distant pursuit.
+		local best: number? = nil
+		local bestSq = shotRange ^ 2
+		for _, player in players do
+			if isEligible(player, layout, true) and LegoTerrainRules.isWalkablePoint(player.x, player.z, map) then
+				local d = distanceSquared(mob.x, mob.z, player.x, player.z)
+				if d <= shotRange ^ 2 and player.userId == currentId then
+					return
+				end
+				if d <= bestSq and (not best or d < bestSq or player.userId < best) then
+					best, bestSq = player.userId, d
+				end
+			end
+		end
+		if best then
+			mob.targetUserId = best
+			mob.engageWaitAt = nil
+			clearRouteProgress(mob)
+			return
+		end
+	end
 	if currentId ~= nil then
 		local current = findPlayer(players, currentId)
 		if current ~= nil and canPursue(current, layout, map) then
@@ -922,7 +957,9 @@ local function acquireTarget(
 	local aggro = if isFinite(aggroRadius) and aggroRadius > 0 then aggroRadius else AGGRO_RADIUS
 	local aggroSq = aggro * aggro
 	for _, player in players do
-		if isEligible(player, layout) and LegoTerrainRules.isWalkablePoint(player.x, player.z, map) then
+		if
+			isEligible(player, layout, shotRange ~= nil) and LegoTerrainRules.isWalkablePoint(player.x, player.z, map)
+		then
 			local distSq = distanceSquared(mob.x, mob.z, player.x, player.z)
 			if distSq <= aggroSq then
 				table.insert(candidates, {
@@ -1206,7 +1243,7 @@ local function resolveAttackHit(
 	local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
 	local damage = monsterDamage(data, mob.monsterId)
 	if profile.attackMode == "Projectile" or profile.attackMode == "Lob" then
-		local liveTarget = if target ~= nil and isEligible(target, layout) then target else nil
+		local liveTarget = if target ~= nil and isEligible(target, layout, true) then target else nil
 		spawnProjectile(swarm, mob, liveTarget, profile, damage, now, projectileEvents)
 		return
 	end
@@ -1364,7 +1401,7 @@ local function stepProjectiles(
 	local previous = swarm.previousHunters
 	local current: { [number]: { x: number, z: number } } = {}
 	for _, player in players do
-		if isEligible(player, layout) then
+		if isEligible(player, layout, true) then
 			current[player.userId] = { x = player.x, z = player.z }
 		end
 	end
@@ -2143,7 +2180,7 @@ local function uniqueEligibleIds(players: { FieldPlayerInput }, layout: DungeonL
 	local ids: { number } = {}
 	local seen: { [number]: boolean } = {}
 	for _, player in players do
-		if isEligible(player, layout) and seen[player.userId] ~= true then
+		if isEligible(player, layout, true) and seen[player.userId] ~= true then
 			seen[player.userId] = true
 			table.insert(ids, player.userId)
 		end
@@ -2222,10 +2259,6 @@ local function holdsEngageSlot(mob: FieldMobState, players: { FieldPlayerInput }
 		return false
 	end
 	return findPlayer(players, mob.targetUserId) ~= nil
-end
-
-local function isShooterProfile(profile: DungeonTableLoader.MobCombatProfile): boolean
-	return profile.attackMode == "Projectile" or profile.attackMode == "Lob"
 end
 
 local function updatePackLifecycles(
@@ -2445,7 +2478,7 @@ function FieldMobDomain.stepSwarm(
 				mob.engageWaitAt = nil
 			elseif packed[mob.mobId] then
 				local profile = profileFor(mob.monsterId)
-				acquireTarget(mob, players, layout, map, rng, profile.aggroRadius)
+				acquireTarget(mob, players, layout, map, rng, profile)
 				local target = if mob.targetUserId then findPlayer(players, mob.targetUserId) else nil
 				if
 					target
@@ -2477,7 +2510,9 @@ function FieldMobDomain.stepSwarm(
 						secondRow[mob.mobId] = true
 						range = meleeReach(profile)
 					end
-					local inRange = not winding and distSq <= range * range and isEligible(target, layout)
+					local inRange = not winding
+						and distSq <= range * range
+						and isEligible(target, layout, isShooterProfile(profile))
 					local eligible = inRange and isFinite(now) and now >= mob.attackCooldownEnd
 					if not eligible or not isFinite(mob.engageWaitAt) then
 						mob.engageWaitAt = nil
@@ -2516,7 +2551,7 @@ function FieldMobDomain.stepSwarm(
 				end
 				local winding = isWinding(mob, now)
 				local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
-				if not winding and target ~= nil and isEligible(target, layout) then
+				if not winding and target ~= nil and isEligible(target, layout, isShooterProfile(profile)) then
 					local distSq = distanceSquared(mob.x, mob.z, target.x, target.z)
 					local attackRange = if secondRow[mob.mobId]
 						then meleeReach(profile)
@@ -2559,13 +2594,17 @@ function FieldMobDomain.stepSwarm(
 
 		if mob.alive and sleeping[mob.mobId] ~= true then
 			local profile = profileFor(mob.monsterId)
-			acquireTarget(mob, players, layout, map, rng, profile.aggroRadius)
+			acquireTarget(mob, players, layout, map, rng, profile)
 			local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
 			local winding = mob.attackEndAt ~= nil and isFinite(now) and now < (mob.attackEndAt :: number)
 			if winding then
 				mob.state = "Attack"
 				mob.engageWaitAt = nil
-				if target ~= nil and isEligible(target, layout) and not locksFacing(profile) then
+				if
+					target ~= nil
+					and isEligible(target, layout, isShooterProfile(profile))
+					and not locksFacing(profile)
+				then
 					faceToward(mob, target.x, target.z)
 				else
 					mob.yawRad = math.atan2(mob.attackDirX, mob.attackDirZ)
@@ -2589,7 +2628,7 @@ function FieldMobDomain.stepSwarm(
 					then meleeReach(profile)
 					else finiteOr(profile.attackRange, 5.5)
 				local slot = formation[mob.mobId]
-				if isEligible(target, layout) and distSq <= attackRange * attackRange then
+				if isEligible(target, layout, isShooterProfile(profile)) and distSq <= attackRange * attackRange then
 					storeAttackDir(mob, target.x, target.z)
 					if
 						isFinite(now)
@@ -2635,7 +2674,7 @@ function FieldMobDomain.stepSwarm(
 						mob.state = if profile.hitTimingSec <= 0 then "Chase" else "Idle"
 					end
 				else
-					if isEligible(target, layout) or distSq > SAFE_FOLLOW_DISTANCE ^ 2 then
+					if isEligible(target, layout, isShooterProfile(profile)) or distSq > SAFE_FOLLOW_DISTANCE ^ 2 then
 						local goalX, goalZ = target.x, target.z
 						-- Approach the hunter through the terrain graph until in weapon range.
 						noteRouteIntent(mob, goalX, goalZ)
@@ -2671,33 +2710,35 @@ function FieldMobDomain.stepSwarm(
 	separateAlive(nextSwarm.mobs, sleeping)
 	local eligiblePlayers: { MobCollisionRules.PlayerCircle } = {}
 	local protectedPlayers: { MobCollisionRules.PlayerCircle } = {}
+	local rangedProtected: { MobCollisionRules.PlayerCircle } = {}
+	local rangedEligible: { MobCollisionRules.PlayerCircle } = {}
 	for _, player in players do
-		if isEligible(player, layout) then
-			table.insert(eligiblePlayers, { x = player.x, z = player.z, alive = true })
-		elseif canPursue(player, layout, map) then
-			table.insert(protectedPlayers, { x = player.x, z = player.z, alive = true })
+		local eligible = isEligible(player, layout)
+		if eligible or canPursue(player, layout, map) then
+			local circle = { x = player.x, z = player.z, alive = true }
+			table.insert(if eligible then eligiblePlayers else protectedPlayers, circle)
+			table.insert(if isEligible(player, layout, true) then rangedEligible else rangedProtected, circle)
 		end
 		if #eligiblePlayers + #protectedPlayers >= 4 then
 			break
 		end
 	end
-	if #eligiblePlayers > 0 then
-		for _, mob in nextSwarm.mobs do
-			if mob.alive and sleeping[mob.mobId] ~= true then
-				local profile = profileFor(mob.monsterId)
-				local mobRadius = bodyRadius(data, mob.monsterId, profile)
-				mob.x, mob.z = MobCollisionRules.resolveMobAgainstPlayers(mob.x, mob.z, mobRadius, eligiblePlayers)
-			end
-		end
-	end
 	for _, mob in nextSwarm.mobs do
 		if mob.alive and sleeping[mob.mobId] ~= true then
-			if #protectedPlayers > 0 then
+			local profile = profileFor(mob.monsterId)
+			local ranged = isShooterProfile(profile)
+			local exposed = if ranged then rangedEligible else eligiblePlayers
+			local protected = if ranged then rangedProtected else protectedPlayers
+			if #exposed > 0 then
+				local mobRadius = bodyRadius(data, mob.monsterId, profile)
+				mob.x, mob.z = MobCollisionRules.resolveMobAgainstPlayers(mob.x, mob.z, mobRadius, exposed)
+			end
+			if #protected > 0 then
 				mob.x, mob.z = MobCollisionRules.resolveMobAgainstPlayers(
 					mob.x,
 					mob.z,
 					SAFE_FOLLOW_DISTANCE - MobCollisionRules.PLAYER_RADIUS,
-					protectedPlayers
+					protected
 				)
 			end
 			clampAliveMob(mob, layout)
