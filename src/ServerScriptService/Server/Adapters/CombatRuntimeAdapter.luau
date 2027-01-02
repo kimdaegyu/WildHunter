@@ -1057,10 +1057,13 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	if not tickValid then
 		return
 	end
-	local target = dungeonAdapter().getBossHitTarget(player.UserId, partId, root.Position)
+	local dirX, dirZ = resolveFacing(payload, root)
+	local target = dungeonAdapter().getBossHitTarget(player.UserId, partId, root.Position, Vector3.new(dirX, 0, dirZ))
 	if type(target) ~= "table" or typeof(target.hitPos) ~= "Vector3" then
 		return
 	end
+	local rejectedTail = partId == "Tail" and target.resolvedPartId ~= "Tail"
+	partId = target.resolvedPartId
 	local radius = target.bossRadius
 	if type(radius) ~= "number" then
 		radius = 0
@@ -1100,7 +1103,7 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	refreshWeaponVisual(player, now)
 	local attackStartedAt = resolveAttackStartedAt(player.UserId, attackSerial, move, now)
 	local contactPos: Vector3? = nil
-	local rawHitX, rawHitY, rawHitZ = payload.hitX, payload.hitY, payload.hitZ
+	local rawHitX, rawHitY, rawHitZ = if rejectedTail then nil else payload.hitX, payload.hitY, payload.hitZ
 	if
 		type(rawHitX) == "number"
 		and type(rawHitY) == "number"
@@ -1132,7 +1135,6 @@ local function onHitBoss(player: Player, payload: { [string]: any })
 	local isMaxChargeOrSpecial = moveSlot == "Special"
 		or moveSlot == "Charge3"
 		or (moveSlot == "Charge2" and state.weaponType ~= "Greatsword")
-	local dirX, dirZ = resolveFacing(payload, root)
 	local cleaveSpec = CombatTableLoader.cleaveSpecFor(
 		state.weaponType,
 		moveSlot :: CombatActionFSM.MoveSlot,
@@ -1622,7 +1624,7 @@ function CombatRuntimeAdapter.applyBossImpactToPlayer(player: Player, input: Bos
 end
 
 -- Sends lightweight damage-only hit feedback (VFX/SFX/popup/light shake) when a field mob hits a player.
-function CombatRuntimeAdapter.notifyPlayerFieldHit(player: Player, appliedDamage: number)
+function CombatRuntimeAdapter.notifyPlayerFieldHit(player: Player, appliedDamage: number, fieldWeaponId: number?)
 	if player.Parent ~= Players or not isFiniteNumber(appliedDamage) or appliedDamage <= 0 then
 		return
 	end
@@ -1646,6 +1648,7 @@ function CombatRuntimeAdapter.notifyPlayerFieldHit(player: Player, appliedDamage
 		interruptedAction = false,
 		damageOnly = true,
 		playHitVfx = playFx,
+		fieldWeaponId = fieldWeaponId,
 		hitstopSec = 0,
 		cameraShakePreset = if playFx then "Light" else "None",
 	})

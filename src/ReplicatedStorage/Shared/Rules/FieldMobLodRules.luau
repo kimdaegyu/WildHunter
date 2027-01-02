@@ -161,6 +161,56 @@ function FieldMobLodRules.shotPoolKey(path: string?): string
 	return path
 end
 
+export type ShotStyle = {
+	accentHex: string?,
+	trailStuds: number,
+	widthScale: number,
+}
+
+local SHOT_STYLE_BY_PATH: { [string]: ShotStyle } = {
+	["MonsterWeapon/ShotProtein"] = {
+		accentHex = "61EEFF",
+		trailStuds = 3.8,
+		widthScale = 1.25,
+	},
+	["MonsterWeapon/ShotBolt"] = {
+		accentHex = "FFBE46",
+		trailStuds = 6,
+		widthScale = 1.05,
+	},
+	["MonsterWeapon/ShotKettlebell"] = {
+		accentHex = "FF536D",
+		trailStuds = 3,
+		widthScale = 1.15,
+	},
+}
+
+local FALLBACK_SHOT_STYLE: ShotStyle = {
+	accentHex = nil,
+	trailStuds = 0,
+	widthScale = 1,
+}
+
+function FieldMobLodRules.shotStyle(path: string?, reduced: boolean): ShotStyle
+	local authored = SHOT_STYLE_BY_PATH[FieldMobLodRules.shotPoolKey(path)]
+	if authored == nil then
+		return {
+			accentHex = FALLBACK_SHOT_STYLE.accentHex,
+			trailStuds = FALLBACK_SHOT_STYLE.trailStuds,
+			widthScale = FALLBACK_SHOT_STYLE.widthScale,
+		}
+	end
+	local trailStuds = authored.trailStuds
+	if reduced == true then
+		trailStuds *= 0.5
+	end
+	return {
+		accentHex = authored.accentHex,
+		trailStuds = trailStuds,
+		widthScale = authored.widthScale,
+	}
+end
+
 function FieldMobLodRules.shotResetKey(path: string?, floor: number): string
 	return FieldMobLodRules.shotPoolKey(path) .. "#" .. tostring(FieldMobLodRules.floorBand(floor))
 end

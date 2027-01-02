@@ -5,7 +5,7 @@
 
 local BossNeutralComboRules = {}
 
-export type ComboCode = "N12" | "N13" | "N14" | "N15" | "N16" | "N17" | "N18" | "N19" | "N20"
+export type ComboCode = "N11" | "N12" | "N13" | "N14" | "N15" | "N16" | "N17" | "N18" | "N19" | "N20"
 export type ComboCancelReason =
 	"WallCrash"
 	| "TailBrokenMissingStep"
@@ -67,6 +67,7 @@ local NEUTRAL_STEP_CODES: { [string]: boolean } = {
 }
 
 local COMBO_CODES: { [string]: boolean } = {
+	N11 = true,
 	N12 = true,
 	N13 = true,
 	N14 = true,
@@ -116,6 +117,12 @@ local DEFINITIONS: { ComboDefinition } = {
 		allowedMonsterIds = { [115] = true },
 		forbidAfterPatternCodes = { P044_Hyper = true },
 		minSafeStopIndex = 2,
+	},
+	{
+		code = "N11",
+		steps = { "N02", "N03" },
+		allowedMonsterIds = { [106] = true, [111] = true },
+		minSafeStopIndex = 1,
 	},
 	{
 		code = "N12",
@@ -343,6 +350,21 @@ function BossNeutralComboRules.getDefinition(code: string): ComboDefinition?
 	return definition
 end
 
+function BossNeutralComboRules.canUseCombos(monsterId: number, isEnraged: boolean): boolean
+	if (monsterId == 107 or monsterId == 115) and not isEnraged then
+		return false
+	end
+	for _, def in DEFINITIONS do
+		if
+			def.allowedMonsterIds[monsterId]
+			and (isEnraged or not (def.requiresEnrageMonsterIds and def.requiresEnrageMonsterIds[monsterId]))
+		then
+			return true
+		end
+	end
+	return false
+end
+
 function BossNeutralComboRules.selectPilotCombo(ctx: ComboSelectContext, rng: () -> number): ComboPlanResult?
 	if not canStartCombos(ctx) then
 		return nil
@@ -359,6 +381,13 @@ function BossNeutralComboRules.selectPilotCombo(ctx: ComboSelectContext, rng: ()
 		if definition.allowedMonsterIds[ctx.monsterId] == true and definitionStepsAreValid(definition) then
 			local enrageGate = definition.requiresEnrageMonsterIds
 			if enrageGate ~= nil and enrageGate[ctx.monsterId] == true and ctx.isEnraged ~= true then
+				continue
+			end
+			-- The wave/leap is a mid-range exchange. Close quarters use the jab or slam opener.
+			if definition.code == "N15" and ctx.distance < 18 then
+				continue
+			end
+			if definition.code == "N12" and ctx.distance < 14 then
 				continue
 			end
 			if not comboForbiddenAfter(definition, ctx.lastPatternCode) then

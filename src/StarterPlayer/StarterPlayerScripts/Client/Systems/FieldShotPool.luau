@@ -5,6 +5,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local FieldMobLodRules = require(ReplicatedStorage.Shared.Rules.FieldMobLodRules)
+local FieldVisualAssembly = require(script.Parent.FieldVisualAssembly)
 
 local PARK_Y = -20000
 local MAX_BURSTS = 8
@@ -15,14 +16,28 @@ local DISK_COLOR = Color3.fromRGB(255, 52, 89)
 export type FieldShotPool = {
 	acquire: (self: FieldShotPool, path: string) -> BasePart,
 	acquireLanding: (self: FieldShotPool, center: Vector3, radius: number) -> BasePart,
-	release: (self: FieldShotPool, part: BasePart) -> (),
+	release: (self: FieldShotPool, part: BasePart, landingFloor: number?) -> (),
 	playImpact: (self: FieldShotPool, position: Vector3, floor: number) -> (),
 	applyFloorTint: (self: FieldShotPool, part: BasePart, floor: number) -> (),
+	applyShotStyle: (
+		self: FieldShotPool,
+		part: BasePart,
+		path: string?,
+		floor: number,
+		speed: number?,
+		reduced: boolean?
+	) -> (),
 	applyLod: (self: FieldShotPool, part: BasePart, distanceStuds: number) -> (),
 	enableAfterPlace: (self: FieldShotPool, part: BasePart) -> (),
 	activeCount: (self: FieldShotPool) -> number,
 	retainedCount: (self: FieldShotPool) -> number,
 	destroy: (self: FieldShotPool) -> (),
+}
+
+type TrailAuthored = {
+	lifetime: number,
+	widthScale: NumberSequence,
+	color: ColorSequence,
 }
 
 type ShotRecord = {
@@ -33,6 +48,8 @@ type ShotRecord = {
 	colors: { Color3 },
 	transparencies: { number },
 	trails: { Trail },
+	trailAuthored: { TrailAuthored },
+	scaledWidths: { [number]: NumberSequence },
 	emitters: { ParticleEmitter },
 	welded: boolean,
 	active: boolean,
@@ -45,7 +62,10 @@ type BurstRecord = {
 	busyUntil: number,
 }
 
+type LandingImpact = (Vector3, number) -> ()
+
 type PoolState = {
+	onLanding: LandingImpact?,
 	parent: Folder,
 	capacity: number,
 	records: { [BasePart]: ShotRecord },
@@ -115,11 +135,22 @@ local function weaponPrimary(weapon: Instance): BasePart?
 	return nil
 end
 
-local function collectVisuals(owner: Instance): ({ BasePart }, { Color3 }, { number }, { Trail }, { ParticleEmitter })
+local function authoredWidth(trail: Trail): NumberSequence
+	local width = trail.WidthScale
+	if width ~= nil then
+		return width
+	end
+	return NumberSequence.new(1, 0)
+end
+
+local function collectVisuals(
+	owner: Instance
+): ({ BasePart }, { Color3 }, { number }, { Trail }, { TrailAuthored }, { ParticleEmitter })
 	local parts: { BasePart } = {}
 	local colors: { Color3 } = {}
 	local transparencies: { number } = {}
 	local trails: { Trail } = {}
+	local trailAuthored: { TrailAuthored } = {}
 	local emitters: { ParticleEmitter } = {}
 	if owner:IsA("BasePart") then
 		table.insert(parts, owner)
@@ -133,30 +164,29 @@ local function collectVisuals(owner: Instance): ({ BasePart }, { Color3 }, { num
 			table.insert(transparencies, descendant.Transparency)
 		elseif descendant:IsA("Trail") then
 			table.insert(trails, descendant)
+			table.insert(trailAuthored, {
+				lifetime = descendant.Lifetime,
+				widthScale = authoredWidth(descendant),
+				color = descendant.Color,
+			})
 		elseif descendant:IsA("ParticleEmitter") then
 			table.insert(emitters, descendant)
 		end
 	end
-	return parts, colors, transparencies, trails, emitters
+	return parts, colors, transparencies, trails, trailAuthored, emitters
 end
 
 local function weldOnce(record: ShotRecord)
 	if record.welded then
 		return
 	end
-	local owner = record.owner
-	if owner:IsA("Model") then
-		for _, part in record.parts do
-			if part ~= record.root then
-				configurePart(part, false)
-				local weld = Instance.new("WeldConstraint")
-				weld.Part0 = record.root
-				weld.Part1 = part
-				weld.Parent = part
-			end
+	for _, part in record.parts do
+		if part ~= record.root then
+			configurePart(part, false)
 		end
 	end
 	configurePart(record.root, true)
+	FieldVisualAssembly.bind(record.root, record.parts, CFrame.new(0, PARK_Y, 0))
 	record.welded = true
 end
 
@@ -177,13 +207,59 @@ local function clearTrails(record: ShotRecord)
 	end
 end
 
+local function restoreTrails(record: ShotRecord)
+	for index, trail in record.trails do
+		local authored = record.trailAuthored[index]
+		if authored ~= nil then
+			trail.Lifetime = authored.lifetime
+			trail.WidthScale = authored.widthScale
+			trail.Color = authored.color
+		end
+	end
+end
+
 local function restoreAppearance(record: ShotRecord)
 	for index, part in record.parts do
 		part.Color = record.colors[index]
 		part.Transparency = record.transparencies[index]
 		part.LocalTransparencyModifier = 0
 	end
+	restoreTrails(record)
 	record.root.CFrame = CFrame.new(0, PARK_Y, 0)
+end
+
+local function isFinite(value: number?): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function scaleWidth(authored: NumberSequence, widthScale: number): NumberSequence
+	if widthScale == 1 then
+		return authored
+	end
+	local keypoints = table.create(#authored.Keypoints)
+	for index, keypoint in authored.Keypoints do
+		keypoints[index] =
+			NumberSequenceKeypoint.new(keypoint.Time, keypoint.Value * widthScale, keypoint.Envelope * widthScale)
+	end
+	return NumberSequence.new(keypoints)
+end
+
+local function trailLifetime(trailStuds: number, speed: number?, authored: number): number
+	if not isFinite(trailStuds) or trailStuds <= 0 or not isFinite(speed) or (speed :: number) <= 0 then
+		return authored
+	end
+	return math.clamp(trailStuds / (speed :: number), 0.05, 0.18)
+end
+
+local function blendTrailColor(weaponHex: string?, floorAccent: Color3): ColorSequence
+	if weaponHex == nil or weaponHex == "" then
+		return ColorSequence.new(WHITE, floorAccent)
+	end
+	return ColorSequence.new({
+		ColorSequenceKeypoint.new(0, WHITE),
+		ColorSequenceKeypoint.new(0.5, colorFromHex(weaponHex)),
+		ColorSequenceKeypoint.new(1, floorAccent),
+	})
 end
 
 local function parkRecord(state: PoolState, record: ShotRecord)
@@ -264,7 +340,7 @@ end
 
 local function makeFallbackRecord(): ShotRecord
 	local owner, root = makeFallback()
-	local parts, colors, transparencies, trails, emitters = collectVisuals(owner)
+	local parts, colors, transparencies, trails, trailAuthored, emitters = collectVisuals(owner)
 	return {
 		key = FieldMobLodRules.EMPTY_SHOT_KEY,
 		owner = owner,
@@ -273,6 +349,8 @@ local function makeFallbackRecord(): ShotRecord
 		colors = colors,
 		transparencies = transparencies,
 		trails = trails,
+		trailAuthored = trailAuthored,
+		scaledWidths = {},
 		emitters = emitters,
 		welded = false,
 		active = false,
@@ -281,7 +359,7 @@ local function makeFallbackRecord(): ShotRecord
 end
 
 local function makeCloneRecord(owner: Instance, root: BasePart, key: string): ShotRecord
-	local parts, colors, transparencies, trails, emitters = collectVisuals(owner)
+	local parts, colors, transparencies, trails, trailAuthored, emitters = collectVisuals(owner)
 	return {
 		key = key,
 		owner = owner,
@@ -290,6 +368,8 @@ local function makeCloneRecord(owner: Instance, root: BasePart, key: string): Sh
 		colors = colors,
 		transparencies = transparencies,
 		trails = trails,
+		trailAuthored = trailAuthored,
+		scaledWidths = {},
 		emitters = emitters,
 		welded = false,
 		active = false,
@@ -308,9 +388,10 @@ local function activate(state: PoolState, record: ShotRecord): BasePart
 	return record.root
 end
 
-function FieldShotPool.new(parent: Folder, capacity: number): FieldShotPool
+function FieldShotPool.new(parent: Folder, capacity: number, onLanding: LandingImpact?): FieldShotPool
 	local resolved = if capacity == capacity and capacity >= 1 then math.floor(capacity) else FieldMobLodRules.MAX_SHOTS
 	local state: PoolState = {
+		onLanding = onLanding,
 		parent = parent,
 		capacity = resolved,
 		records = {},
@@ -370,7 +451,7 @@ function FieldShotPool.acquireLanding(self: FieldShotPool, center: Vector3, radi
 	local parked = takeParked(state, FieldMobLodRules.LANDING_SHOT_KEY)
 	if parked == nil then
 		local disk = makeLanding()
-		local parts, colors, transparencies, trails, emitters = collectVisuals(disk)
+		local parts, colors, transparencies, trails, trailAuthored, emitters = collectVisuals(disk)
 		parked = {
 			key = FieldMobLodRules.LANDING_SHOT_KEY,
 			owner = disk,
@@ -379,6 +460,8 @@ function FieldShotPool.acquireLanding(self: FieldShotPool, center: Vector3, radi
 			colors = colors,
 			transparencies = transparencies,
 			trails = trails,
+			trailAuthored = trailAuthored,
+			scaledWidths = {},
 			emitters = emitters,
 			welded = true,
 			active = false,
@@ -394,14 +477,36 @@ function FieldShotPool.acquireLanding(self: FieldShotPool, center: Vector3, radi
 	return root
 end
 
-function FieldShotPool.release(self: FieldShotPool, part: BasePart)
+function FieldShotPool.release(self: FieldShotPool, part: BasePart, landingFloor: number?)
 	local state = self :: any
 	local record = state.records[part]
 	if record == nil or record.active ~= true then
 		return
 	end
+	if record.landing and landingFloor ~= nil then
+		if state.onLanding then
+			state.onLanding(part.CFrame.Position, landingFloor)
+		else
+			self:playImpact(part.CFrame.Position, landingFloor)
+		end
+	end
 	state.active -= 1
 	parkRecord(state, record)
+end
+
+local function tintShotParts(record: ShotRecord, floorAccent: Color3)
+	for index, piece in record.parts do
+		local original = record.colors[index]
+		if piece.Name == "Core" or piece.Name == "MobProjectile" then
+			piece.Color = WHITE
+		elseif piece.Name == "Fin" then
+			piece.Color = floorAccent
+		elseif piece.Name == "Arrowhead" then
+			piece.Color = GOLD
+		else
+			piece.Color = original
+		end
+	end
 end
 
 function FieldShotPool.applyFloorTint(self: FieldShotPool, part: BasePart, floor: number)
@@ -411,20 +516,41 @@ function FieldShotPool.applyFloorTint(self: FieldShotPool, part: BasePart, floor
 		return
 	end
 	local accent = colorFromHex(FieldMobLodRules.shotAccentHex(floor))
-	for index, piece in record.parts do
-		local original = record.colors[index]
-		if piece.Name == "Core" or piece.Name == "MobProjectile" then
-			piece.Color = WHITE
-		elseif piece.Name == "Fin" then
-			piece.Color = accent
-		elseif piece.Name == "Arrowhead" then
-			piece.Color = GOLD
-		else
-			piece.Color = original
-		end
-	end
+	tintShotParts(record, accent)
 	for _, trail in record.trails do
 		trail.Color = ColorSequence.new(WHITE, accent)
+	end
+end
+
+function FieldShotPool.applyShotStyle(
+	self: FieldShotPool,
+	part: BasePart,
+	path: string?,
+	floor: number,
+	speed: number?,
+	reduced: boolean?
+)
+	local state = self :: any
+	local record = state.records[part]
+	if record == nil or record.landing then
+		return
+	end
+	local floorAccent = colorFromHex(FieldMobLodRules.shotAccentHex(floor))
+	tintShotParts(record, floorAccent)
+	local style = FieldMobLodRules.shotStyle(path or record.key, reduced == true)
+	local trailColor = blendTrailColor(style.accentHex, floorAccent)
+	for index, trail in record.trails do
+		local authored = record.trailAuthored[index]
+		trail.Color = trailColor
+		if authored ~= nil then
+			trail.Lifetime = trailLifetime(style.trailStuds, speed, authored.lifetime)
+			local scaled = record.scaledWidths[style.widthScale]
+			if scaled == nil then
+				scaled = scaleWidth(authored.widthScale, style.widthScale)
+				record.scaledWidths[style.widthScale] = scaled
+			end
+			trail.WidthScale = scaled
+		end
 	end
 end
 
@@ -432,6 +558,10 @@ function FieldShotPool.applyLod(self: FieldShotPool, part: BasePart, distanceStu
 	local state = self :: any
 	local record = state.records[part]
 	if record == nil then
+		return
+	end
+	if record.landing then
+		record.root.LocalTransparencyModifier = 0
 		return
 	end
 	local policy = FieldMobLodRules.resolveShotVfx(distanceStuds)

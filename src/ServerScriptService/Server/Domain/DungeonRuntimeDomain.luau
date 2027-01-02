@@ -3451,7 +3451,7 @@ function DungeonRuntimeDomain.stepFloor(
 			end
 		end
 
-		-- Priority 3A: Pilot neutral combos (N17/N18/N16/N20) — never consumes HP signature slots
+		-- Priority 3A: Neutral combos N11..N20 — never consumes HP signature slots
 		-- and only runs when no signature slot or comedy gimmick is pending at this safe exchange boundary.
 		-- B7 Bull (N18) and B15 Pomeranian (N20) unlock on enrage at the next safe exchange.
 		local bossMonster = data.monstersById[bossMonsterId]
@@ -3484,7 +3484,11 @@ function DungeonRuntimeDomain.stepFloor(
 				effectiveComboChance =
 					math.min(0.90, effectiveComboChance * DungeonRuntimeDomain.B2_ENRAGE_N17_CHANCE_MULT)
 			end
-			if mainTargetId ~= nil and nextFloor.habitMemoryByUserId ~= nil then
+			if
+				(bossMonsterId == 102 or bossMonsterId == 107 or bossMonsterId == 110 or bossMonsterId == 115)
+				and mainTargetId ~= nil
+				and nextFloor.habitMemoryByUserId ~= nil
+			then
 				local rawMemory = nextFloor.habitMemoryByUserId[mainTargetId]
 				if rawMemory ~= nil then
 					local decayed = BossNeutralHabitRules.decayBehaviorMemory(rawMemory, now)
@@ -3503,6 +3507,7 @@ function DungeonRuntimeDomain.stepFloor(
 				end
 			end
 			local comboPlan = BossNeutralComboRules.selectPilotCombo({
+				isEnraged = boss.isEnraged,
 				monsterId = bossMonsterId,
 				distance = distToMain,
 				tailBroken = brokenParts.Tail == true,
@@ -6095,16 +6100,8 @@ function DungeonRuntimeDomain.cancelActiveCombo(
 end
 
 -- Pilot enrage combo unlock gate:
--- B7 Bull (107) unlocks N18 on enrage; B15 Pomeranian (115) unlocks N20 on enrage.
--- B2 Fox (102) N17 and B10 Rhino (110) N16 are available in neutral (their enrage evolutions are weight / magma trail).
 function DungeonRuntimeDomain.isPilotComboUnlocked(monsterId: number, isEnraged: boolean): boolean
-	if monsterId == 107 or monsterId == 115 then
-		return isEnraged == true
-	end
-	if monsterId == 102 or monsterId == 110 then
-		return true
-	end
-	return false
+	return BossNeutralComboRules.canUseCombos(monsterId, isEnraged)
 end
 
 -- Records a server-observed target behavior at an exchange boundary.

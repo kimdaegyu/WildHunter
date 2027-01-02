@@ -42,6 +42,20 @@ return function(t: any)
 		assert.near(gz, 80, 0.01)
 	end)
 
+	t.test("nearby hunters across a clear deck seam do not scatter the pack into lanes", function()
+		local map = classicMap(1)
+		map.rects = {
+			{ kind = "Deck", minX = -40, maxX = 0, minZ = 20, maxZ = 100 },
+			{ kind = "Deck", minX = 0, maxX = 40, minZ = 20, maxZ = 100 },
+		}
+		local graph = FieldRouteRules.build(map, 1)
+		for id = 1, 8 do
+			local x, z = FieldRouteRules.nextPoint(map, -14, 50, 15, 55, graph, id, 0)
+			assert.equal(x, 15)
+			assert.equal(z, 55)
+		end
+	end)
+
 	t.test("wide start bridges split lanes and keep a 2-stud walkable aim", function()
 		local map = classicMap(1)
 		local graph = FieldRouteRules.build(map, 1)

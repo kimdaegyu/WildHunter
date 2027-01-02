@@ -188,6 +188,7 @@ export type MobAttackEvent = {
 }
 
 export type MobProjectileEvent = {
+	aimDistance: number?,
 	kind: "Spawn" | "Hit" | "Expire",
 	vx: number?,
 	vz: number?,
@@ -1011,6 +1012,40 @@ local function locksFacing(profile: DungeonTableLoader.MobCombatProfile): boolea
 	return isHammerProfile(profile) or isSpearProfile(profile) or isChargeProfile(profile)
 end
 
+local function meleeReach(profile: DungeonTableLoader.MobCombatProfile): number
+	local reach = profile.attackRange + profile.hitRadius * 0.5
+	return if isFinite(reach) and reach > 0 then reach else 0
+end
+
+-- The hunter-facing stand point would push a closer melee ally out of the
+-- front row. Use the existing strike reach only while that route is occupied.
+local function blockedSecondRow(
+	mob: FieldMobState,
+	target: FieldPlayerInput,
+	profile: DungeonTableLoader.MobCombatProfile,
+	distance: number,
+	front: { FieldMobState }?
+): boolean
+	if not front or (profile.weaponId ~= 1 and profile.weaponId ~= 2) or profile.attackMode ~= "Melee" then
+		return false
+	end
+	if distance <= profile.attackRange or distance > meleeReach(profile) then
+		return false
+	end
+	local ratio = profile.attackRange / distance
+	local x = target.x + (mob.x - target.x) * ratio
+	local z = target.z + (mob.z - target.z) * ratio
+	for _, ally in front do
+		if
+			distanceSquared(ally.x, ally.z, target.x, target.z) < distance * distance
+			and distanceSquared(ally.x, ally.z, x, z) < SEPARATION_RADIUS ^ 2
+		then
+			return true
+		end
+	end
+	return false
+end
+
 local function inMeleeCone(
 	mob: FieldMobState,
 	target: FieldPlayerInput,
@@ -1023,10 +1058,7 @@ local function inMeleeCone(
 	if not committed and distSq <= POINT_BLANK_STUDS * POINT_BLANK_STUDS then
 		return true
 	end
-	local reach = profile.attackRange + profile.hitRadius * 0.5
-	if not isFinite(reach) or reach < 0 then
-		reach = 0
-	end
+	local reach = meleeReach(profile)
 	if distSq > reach * reach then
 		return false
 	end
@@ -1152,6 +1184,9 @@ local function spawnProjectile(
 	swarm.nextProjectileId += 1
 	table.insert(swarm.projectiles, proj)
 	emitProjectileEvent(projectileEvents, "Spawn", proj, if target ~= nil then target.userId else nil)
+	if target and not lob then
+		projectileEvents[#projectileEvents].aimDistance = math.sqrt(distanceSquared(mob.x, mob.z, target.x, target.z))
+	end
 end
 
 local function resolveAttackHit(
@@ -1664,35 +1699,6 @@ local function routeToward(
 		mob.routeHopSkip or 0,
 		false
 	)
-end
-
-local function resolveFlankPoint(
-	targetX: number,
-	targetZ: number,
-	angle: number,
-	radius: number,
-	map: LegoTerrainRules.DungeonWalkableMap
-): (number, number)
-	for ring = 0, 3 do
-		local tryRadius = radius + ring * 4.5
-		for step = 0, 7 do
-			local tryAngle = angle + step * (math.pi / 4)
-			local fx = targetX + math.sin(tryAngle) * tryRadius
-			local fz = targetZ + math.cos(tryAngle) * tryRadius
-			if LegoTerrainRules.isWalkablePoint(fx, fz, map, 2) then
-				return fx, fz
-			end
-		end
-	end
-	local cx, cz =
-		LegoTerrainRules.clampToWalkable(targetX + math.sin(angle) * radius, targetZ + math.cos(angle) * radius, map, 2)
-	if LegoTerrainRules.isWalkablePoint(cx, cz, map, 2) then
-		local away = math.sqrt((cx - targetX) ^ 2 + (cz - targetZ) ^ 2)
-		if away >= 2 then
-			return cx, cz
-		end
-	end
-	return targetX + math.sin(angle) * math.max(radius, 4.5), targetZ + math.cos(angle) * math.max(radius, 4.5)
 end
 
 local function noteRouteIntent(mob: FieldMobState, intentX: number, intentZ: number)
@@ -2427,40 +2433,52 @@ function FieldMobDomain.stepSwarm(
 		profileCache[monsterId] = resolved
 		return resolved
 	end
-	-- Decide legal retreats before assigning slots. A blocked shooter can still fire.
-	local retreats: { [number]: { x: number, z: number } } = {}
+	-- Formation grants attack turns only. Never steer a waiting mob away from the hunter.
 	local formation: { [number]: FieldFormationRules.Slot } = {}
+	local secondRow: { [number]: boolean } = {}
 	if #nextSwarm.packs > 0 then
-		local candidates: { FieldFormationRules.Candidate } = {}
+		-- Acquire every target first. Index only first-row mobs at their native
+		-- range, so a second row cannot qualify a third or depend on tick order.
+		local fronts: { [number]: { FieldMobState } } = {}
 		for _, mob in nextSwarm.mobs do
 			if not mob.alive or sleeping[mob.mobId] then
 				mob.engageWaitAt = nil
 			elseif packed[mob.mobId] then
 				local profile = profileFor(mob.monsterId)
 				acquireTarget(mob, players, layout, map, rng, profile.aggroRadius)
-				local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
-				if target ~= nil then
+				local target = if mob.targetUserId then findPlayer(players, mob.targetUserId) else nil
+				if
+					target
+					and FieldFormationRules.isMelee(profile.weaponId)
+					and isEligible(target, layout)
+					and distanceSquared(mob.x, mob.z, target.x, target.z) <= math.min(6.5, profile.attackRange) ^ 2
+				then
+					local front = fronts[target.userId]
+					if not front then
+						front = {}
+						fronts[target.userId] = front
+					end
+					table.insert(front, mob)
+				end
+			end
+		end
+		local candidates: { FieldFormationRules.Candidate } = {}
+		for _, mob in nextSwarm.mobs do
+			if mob.alive and not sleeping[mob.mobId] and packed[mob.mobId] then
+				local profile = profileFor(mob.monsterId)
+				local target = if mob.targetUserId then findPlayer(players, mob.targetUserId) else nil
+				if target then
 					local winding = isWinding(mob, now)
 					local range = finiteOr(profile.attackRange, 5.5)
 					local dx, dz = mob.x - target.x, mob.z - target.z
 					local distSq = dx * dx + dz * dz
 					local dist = math.sqrt(distSq)
-					local inRange = not winding and distSq <= range * range and isEligible(target, layout)
-					if inRange and stepDt > 0 and dist > 1e-6 and not FieldFormationRules.isMelee(profile.weaponId) then
-						local desired = FieldFormationRules.desiredRadius(profile.weaponId, range)
-						if dist < 0.55 * desired then
-							local speed = if profile.moveSpeed > 0 then profile.moveSpeed else MOB_MOVE_SPEED
-							local travel = math.min(speed * stepDt, desired - dist)
-							local nx, nz = mob.x + dx / dist * travel, mob.z + dz / dist * travel
-							if LegoTerrainRules.isWalkablePoint(nx, nz, map, 2) then
-								retreats[mob.mobId] = { x = nx, z = nz }
-							end
-						end
+					if not winding and blockedSecondRow(mob, target, profile, dist, fronts[target.userId]) then
+						secondRow[mob.mobId] = true
+						range = meleeReach(profile)
 					end
-					local eligible = inRange
-						and isFinite(now)
-						and now >= mob.attackCooldownEnd
-						and retreats[mob.mobId] == nil
+					local inRange = not winding and distSq <= range * range and isEligible(target, layout)
+					local eligible = inRange and isFinite(now) and now >= mob.attackCooldownEnd
 					if not eligible or not isFinite(mob.engageWaitAt) then
 						mob.engageWaitAt = nil
 					end
@@ -2471,6 +2489,7 @@ function FieldMobDomain.stepSwarm(
 						distance = dist,
 						range = range,
 						wasAttacking = winding,
+						bearing = if inRange then math.atan2(dx, dz) else 0,
 						ready = eligible,
 						waitSince = mob.engageWaitAt,
 					})
@@ -2499,7 +2518,9 @@ function FieldMobDomain.stepSwarm(
 				local target = if mob.targetUserId ~= nil then findPlayer(players, mob.targetUserId) else nil
 				if not winding and target ~= nil and isEligible(target, layout) then
 					local distSq = distanceSquared(mob.x, mob.z, target.x, target.z)
-					local attackRange = if isFinite(profile.attackRange) then profile.attackRange else 5.5
+					local attackRange = if secondRow[mob.mobId]
+						then meleeReach(profile)
+						else finiteOr(profile.attackRange, 5.5)
 					local slot = formation[mob.mobId]
 					if
 						distSq <= attackRange * attackRange
@@ -2564,16 +2585,13 @@ function FieldMobDomain.stepSwarm(
 				end
 			elseif target ~= nil then
 				local distSq = distanceSquared(mob.x, mob.z, target.x, target.z)
-				local attackRange = if isFinite(profile.attackRange) then profile.attackRange else 5.5
+				local attackRange = if secondRow[mob.mobId]
+					then meleeReach(profile)
+					else finiteOr(profile.attackRange, 5.5)
 				local slot = formation[mob.mobId]
 				if isEligible(target, layout) and distSq <= attackRange * attackRange then
 					storeAttackDir(mob, target.x, target.z)
-					local retreat = retreats[mob.mobId]
-					if retreat then
-						mob.x, mob.z = retreat.x, retreat.z
-						mob.state = "Chase"
-						mob.engageWaitAt = nil
-					elseif
+					if
 						isFinite(now)
 						and now >= mob.attackCooldownEnd
 						and (slot == nil or slot.canStart)
@@ -2610,20 +2628,7 @@ function FieldMobDomain.stepSwarm(
 						if mob.engageWaitAt == nil and isFinite(now) then
 							mob.engageWaitAt = now
 						end
-						if slot ~= nil then
-							local fx, fz = resolveFlankPoint(target.x, target.z, slot.angle, slot.radius, map)
-							noteRouteIntent(mob, fx, fz)
-							local px, pz = routeToward(mob, map, graph, fx, fz, useLanes)
-							noteRouteRequest(mob, px, pz)
-							routeRequested[mob.mobId] = true
-							moveToward(mob, px, pz, stepDt, profile.moveSpeed)
-						else
-							noteRouteIntent(mob, target.x, target.z)
-							local px, pz = routeToward(mob, map, graph, target.x, target.z, useLanes)
-							noteRouteRequest(mob, px, pz)
-							routeRequested[mob.mobId] = true
-							moveToward(mob, px, pz, stepDt, profile.moveSpeed)
-						end
+						clearRouteProgress(mob)
 						mob.state = "Chase"
 					else
 						mob.engageWaitAt = nil
@@ -2632,9 +2637,7 @@ function FieldMobDomain.stepSwarm(
 				else
 					if isEligible(target, layout) or distSq > SAFE_FOLLOW_DISTANCE ^ 2 then
 						local goalX, goalZ = target.x, target.z
-						if slot ~= nil then
-							goalX, goalZ = resolveFlankPoint(target.x, target.z, slot.angle, slot.radius, map)
-						end
+						-- Approach the hunter through the terrain graph until in weapon range.
 						noteRouteIntent(mob, goalX, goalZ)
 						local px, pz = routeToward(mob, map, graph, goalX, goalZ, useLanes)
 						noteRouteRequest(mob, px, pz)

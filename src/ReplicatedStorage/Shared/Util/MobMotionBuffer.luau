@@ -15,6 +15,7 @@ export type Sample = {
 	hpRatio: number,
 	state: MobVisualState,
 	attackSeq: number?,
+	attackObservedAt: number?,
 }
 
 export type History = {
@@ -30,12 +31,15 @@ export type SampledPose = {
 	hpRatio: number,
 	state: MobVisualState,
 	attackSeq: number,
+	attackObservedAt: number?,
 }
 
 MobMotionBuffer.MAX_HISTORY_SAMPLES = 8
 MobMotionBuffer.DEFAULT_INTERP_DELAY_SEC = 0.12
 MobMotionBuffer.DEFAULT_MAX_EXTRAPOLATION_SEC = 0.15
 MobMotionBuffer.MAX_VELOCITY_SAMPLE_GAP_SEC = 0.35
+MobMotionBuffer.WALK_START_SPEED = 1.0
+MobMotionBuffer.WALK_KEEP_SPEED = 0.5
 
 local PI = math.pi
 local TWO_PI = PI * 2
@@ -69,6 +73,7 @@ local function copySample(sample: Sample): Sample
 		hpRatio = sample.hpRatio,
 		state = sample.state,
 		attackSeq = attackSeqOf(sample),
+		attackObservedAt = sample.attackObservedAt,
 	}
 end
 
@@ -99,6 +104,7 @@ local function poseOf(sample: Sample): SampledPose
 		hpRatio = sample.hpRatio,
 		state = sample.state,
 		attackSeq = attackSeqOf(sample),
+		attackObservedAt = sample.attackObservedAt,
 	}
 end
 
@@ -153,6 +159,14 @@ function MobMotionBuffer.push(
 			samples = {},
 		}
 		else copyHistory(history :: History)
+	local seq = if attackSeq ~= nil and isFinite(attackSeq) then math.clamp(math.floor(attackSeq), 0, 255) else 0
+	local observed: number? = nil
+	if state == "Attack" then
+		observed = sampleTime
+		if not reset and latest and latest.state == "Attack" and attackSeqOf(latest) == seq then
+			observed = latest.attackObservedAt or latest.time
+		end
+	end
 	table.insert(nextHistory.samples, {
 		time = sampleTime,
 		x = if isFinite(x) then x else 0,
@@ -161,7 +175,8 @@ function MobMotionBuffer.push(
 		yawRad = if isFinite(yawRad) then yawRad else 0,
 		hpRatio = if isFinite(hpRatio) then math.clamp(hpRatio, 0, 1) else 0,
 		state = cleanState(state),
-		attackSeq = if attackSeq ~= nil and isFinite(attackSeq) then math.clamp(math.floor(attackSeq), 0, 255) else 0,
+		attackSeq = seq,
+		attackObservedAt = observed,
 	})
 	while #nextHistory.samples > MobMotionBuffer.MAX_HISTORY_SAMPLES do
 		table.remove(nextHistory.samples, 1)
@@ -199,6 +214,7 @@ function MobMotionBuffer.sample(history: History?, renderTime: number, maxExtrap
 				hpRatio = left.hpRatio + (right.hpRatio - left.hpRatio) * alpha,
 				state = right.state,
 				attackSeq = attackSeqOf(right),
+				attackObservedAt = right.attackObservedAt,
 			}
 		end
 	end
@@ -227,7 +243,80 @@ function MobMotionBuffer.sample(history: History?, renderTime: number, maxExtrap
 		hpRatio = latest.hpRatio,
 		state = latest.state,
 		attackSeq = attackSeqOf(latest),
+		attackObservedAt = latest.attackObservedAt,
 	}
+end
+
+function MobMotionBuffer.isWalking(history: History, renderTime: number, wasWalking: boolean): boolean
+	if history == nil or not isFinite(renderTime) then
+		return false
+	end
+	local samples = history.samples
+	local count = #samples
+	if count < 2 then
+		return false
+	end
+
+	local latest = samples[count]
+	if latest.state == "Dead" then
+		return false
+	end
+
+	local left: Sample? = nil
+	local right: Sample? = nil
+	if renderTime > latest.time then
+		if renderTime - latest.time > MobMotionBuffer.DEFAULT_MAX_EXTRAPOLATION_SEC then
+			return false
+		end
+		left = samples[count - 1]
+		right = latest
+	else
+		for index = 2, count do
+			local candidateLeft = samples[index - 1]
+			local candidateRight = samples[index]
+			if candidateLeft.time <= renderTime and renderTime <= candidateRight.time then
+				left = candidateLeft
+				right = candidateRight
+			end
+		end
+	end
+	if left == nil or right == nil then
+		return false
+	end
+	if left.state == "Dead" or right.state == "Dead" then
+		return false
+	end
+
+	local dt = right.time - left.time
+	if not isFinite(dt) or dt <= 0 or dt > MobMotionBuffer.MAX_VELOCITY_SAMPLE_GAP_SEC then
+		return false
+	end
+	if not isFinite(left.x) or not isFinite(left.z) or not isFinite(right.x) or not isFinite(right.z) then
+		return false
+	end
+
+	local dx = right.x - left.x
+	local dz = right.z - left.z
+	local speedSq = (dx * dx + dz * dz) / (dt * dt)
+	if not isFinite(speedSq) then
+		return false
+	end
+	if wasWalking == true then
+		local keep = MobMotionBuffer.WALK_KEEP_SPEED
+		return speedSq > keep * keep
+	end
+	local start = MobMotionBuffer.WALK_START_SPEED
+	return speedSq >= start * start
+end
+
+-- Repeated packets must not restart the warning window.
+function MobMotionBuffer.inWindup(pose: SampledPose, serverNow: number, hitTimingSec: number): boolean
+	local start = pose.attackObservedAt
+	return pose.state == "Attack"
+		and start ~= nil
+		and isFinite(hitTimingSec)
+		and serverNow >= start
+		and serverNow < start + hitTimingSec
 end
 
 return MobMotionBuffer

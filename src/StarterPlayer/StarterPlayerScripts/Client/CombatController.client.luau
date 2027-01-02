@@ -26,6 +26,7 @@ local CombatActionFSM = require(ReplicatedStorage.Shared.Rules.CombatActionFSM)
 local SkillTreeRules = require(ReplicatedStorage.Shared.Rules.SkillTreeRules)
 local BossCutsceneRules = require(ReplicatedStorage.Shared.Rules.BossCutsceneRules)
 local CombatCcRules = require(ReplicatedStorage.Shared.Rules.CombatCcRules)
+local FieldShotRules = require(ReplicatedStorage.Shared.Rules.FieldShotRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local VfxContractRules = require(ReplicatedStorage.Shared.Rules.VfxContractRules)
 local ResponsiveUiRules = require(ReplicatedStorage.Shared.Rules.ResponsiveUiRules)
@@ -233,6 +234,10 @@ local audioState = {
 	pendingSwingSlot = nil :: CombatActionFSM.MoveSlot?,
 	pendingSwingCueSec = nil :: number?,
 	lastLocalImpactAt = nil :: number?,
+	lastFieldCueAt = nil :: number?,
+	lastFieldSparkAt = nil :: number?,
+	lastFieldCritCueAt = nil :: number?,
+	lastFieldCritSparkAt = nil :: number?,
 	observedBossModel = nil :: Model?,
 	lastObservedBossMarkerSeq = 0,
 }
@@ -269,6 +274,14 @@ local hitstopActive = false
 local activeBladeSweep: ActiveBladeSweep? = nil
 local predictedHitPending = 0
 local predictedHitExpireAt = 0
+function Present.resetFieldImpactState()
+	audioState.lastFieldCueAt = nil
+	audioState.lastFieldSparkAt = nil
+	audioState.lastFieldCritCueAt = nil
+	audioState.lastFieldCritSparkAt = nil
+	predictedHitPending = 0
+	predictedHitExpireAt = 0
+end
 local markerConns: { RBXScriptConnection } = {}
 local combatAction: RemoteEvent? = nil
 local animationCache: { [string]: Animation } = {}
@@ -592,6 +605,18 @@ function Present.preferRearTail(root: BasePart, bossRoot: BasePart): boolean
 	return BossHitboxRules.isAttackerBehindBoss(toVec3(root.Position), toVec3(cf.Position), toVec3(forward))
 end
 
+function Present.tailAllowed(boss: Model, bossRoot: BasePart, root: BasePart, part: BasePart, facing: Vector3): boolean
+	return part:GetAttribute("PartBroken") ~= true
+		and BossHitboxRules.canStrikeTail(
+			toVec3(root.Position),
+			toVec3(bossRoot.Position),
+			toVec3(bossRoot.CFrame.LookVector),
+			toVec3(part.Position),
+			toVec3(facing),
+			boss:GetAttribute("BossPhase") == "KnockedDown"
+		)
+end
+
 -- 1 hit = 1 part: scans the live 3D strike box against the boss and lets BossHitboxRules pick one winner.
 local function detectOverlappedBossPart(
 	boss: Model,
@@ -609,6 +634,9 @@ local function detectOverlappedBossPart(
 	local touchedBodyPos: Vector3? = nil
 	for _, part in overlapped do
 		local partId = part:GetAttribute("BreakPartId")
+		if partId == "Tail" and not Present.tailAllowed(boss, bossRoot, root, part, attackDir) then
+			continue
+		end
 		if type(partId) == "string" and partId ~= "" then
 			local ratio = part:GetAttribute("BreakThresholdRatio")
 			local hitZone = readHitZone(part)
@@ -719,6 +747,9 @@ local function sweepBladeAgainstBoss(
 
 	local function recordPart(part: BasePart, contact: Vector3)
 		local partId = part:GetAttribute("BreakPartId")
+		if partId == "Tail" and not Present.tailAllowed(boss, bossRoot, root, part, facing) then
+			return
+		end
 		if type(partId) == "string" and partId ~= "" then
 			local ratio = part:GetAttribute("BreakThresholdRatio")
 			local hitZone = readHitZone(part)
@@ -759,7 +790,10 @@ local function sweepBladeAgainstBoss(
 	end
 
 	local preferRearTail = (touchedBody or #candidates > 0) and Present.preferRearTail(root, bossRoot)
-	if preferRearTail and candidateMeta.Tail == nil then
+	if
+		(preferRearTail or (touchedBody and boss:GetAttribute("BossPhase") == "KnockedDown"))
+		and candidateMeta.Tail == nil
+	then
 		-- The sweep commits on first contact, which is often the body. Offer any unbroken Tail in reach.
 		local boxCFrame, boxSize = computeStrikeBox(root, facing, move)
 		for _, part in Workspace:GetPartBoundsInBox(boxCFrame, boxSize, bossOverlapParams) do
@@ -1574,7 +1608,7 @@ local function triggerPredictedImpact(
 	hitZone: "Weak" | "Normal" | "Armored",
 	isBroken: boolean,
 	isFieldMob: boolean?,
-	_targetKind: string?
+	targetKind: string?
 )
 	local settings = ClientSettingsStore.get()
 	local effectiveWeak = hitZone == "Weak" or (hitZone == "Armored" and isBroken)
@@ -1600,7 +1634,18 @@ local function triggerPredictedImpact(
 		CameraShakeDriver.triggerPreset(preset)
 		CameraShakeDriver.triggerFovPunch(preset)
 	end
-	VfxManager.playAt(VfxContractRules.resolveHitVfx(false, effectiveWeak, false), CFrame.new(contactPos))
+	local field = targetKind == "FieldMob"
+	local now = os.clock()
+	if
+		not field
+		or CombatFeelRules.fieldImpactDecision(now, nil, audioState.lastFieldSparkAt, false, settings.reducedVfx).spark
+	then
+		local spawned =
+			VfxManager.playAt(VfxContractRules.resolveHitVfx(false, effectiveWeak, false), CFrame.new(contactPos))
+		if field and spawned then
+			audioState.lastFieldSparkAt = now
+		end
+	end
 	predictedHitPending += 1
 	predictedHitExpireAt = os.clock() + C.PREDICTED_HIT_WINDOW_SEC
 end
@@ -1695,7 +1740,7 @@ local function resolveNonBossTargets(
 				if not struckMob then
 					struckMob = true
 					markLocalHitConnected(serial)
-					triggerPredictedImpact(slot, move, mobRoot.Position, "Normal", false, true)
+					triggerPredictedImpact(slot, move, mobRoot.Position, "Normal", false, true, "FieldMob")
 					action:FireServer("HitMobs", {
 						moveSlot = slot,
 						dirX = facing.x,
@@ -3238,6 +3283,8 @@ Hud.watchHudAttribute("HunterExpRequired", Hud.pushHunterProgress)
 Hud.pushLobbyPvp()
 Hud.watchHudAttribute("ActiveFloor", Hud.pushLobbyPvp)
 Hud.watchHudAttribute("ActiveDungeonFloor", Hud.pushLobbyPvp)
+Hud.watchHudAttribute("ActiveFloor", Present.resetFieldImpactState)
+Hud.watchHudAttribute("ActiveDungeonFloor", Present.resetFieldImpactState)
 Hud.watchHudAttribute("LobbyPvpEnabled", Hud.pushLobbyPvp)
 Hud.watchHudAttribute("CarryingCage", Hud.pushLobbyPvp)
 
@@ -4084,8 +4131,26 @@ local function onHitBroadcast(payload: unknown)
 		predictedHitPending -= 1
 		alreadyPredicted = true
 	end
-	if damage > 0 and (not alreadyPredicted or isPartBreak or isCrit) then
-		VfxManager.playAt(VfxContractRules.resolveHitVfx(isCrit, body.isWeakPoint == true, isPartBreak), hitCFrame)
+	local fieldImpact: CombatFeelRules.FieldImpactDecision? = nil
+	local impactNow = os.clock()
+	if body.isFieldMob == true and isLocalAttacker and damage > 0 then
+		fieldImpact = CombatFeelRules.fieldImpactDecision(
+			impactNow,
+			if isCrit then audioState.lastFieldCritCueAt else audioState.lastFieldCueAt,
+			if isCrit then audioState.lastFieldCritSparkAt else audioState.lastFieldSparkAt,
+			isCrit,
+			settings.reducedVfx
+		)
+	end
+	if damage > 0 and (not alreadyPredicted or isPartBreak or isCrit) and (fieldImpact == nil or fieldImpact.spark) then
+		local spawned =
+			VfxManager.playAt(VfxContractRules.resolveHitVfx(isCrit, body.isWeakPoint == true, isPartBreak), hitCFrame)
+		if spawned and fieldImpact then
+			audioState.lastFieldSparkAt = impactNow
+			if isCrit then
+				audioState.lastFieldCritSparkAt = impactNow
+			end
+		end
 	end
 	if brokenPartId ~= nil then
 		-- Restraint seal shatters: style-specific burst on top of the generic PartBreak impact.
@@ -4122,20 +4187,28 @@ local function onHitBroadcast(payload: unknown)
 		hitZone,
 		isBroken
 	)
-	if
-		CombatFeelRules.shouldPlayConfirmedHitSfx(
+	local playConfirmedSfx = if fieldImpact
+		then fieldImpact.sound
+		else CombatFeelRules.shouldPlayConfirmedHitSfx(
 			damage,
 			isLocalAttacker,
 			if isDummyTarget then false else isCrit,
 			audioState.lastLocalImpactAt,
-			os.clock()
+			impactNow
 		)
-	then
-		SoundManager.playCue(cue, {
+	if playConfirmedSfx then
+		local played = SoundManager.playCue(cue, {
 			volumeMult = if isLocalAttacker then 1.0 else 0.55,
 			position = position,
 		})
-		if isLocalAttacker then
+		if fieldImpact then
+			if played then
+				audioState.lastFieldCueAt = impactNow
+				if isCrit then
+					audioState.lastFieldCritCueAt = impactNow
+				end
+			end
+		elseif isLocalAttacker then
 			audioState.lastLocalImpactAt = os.clock()
 		end
 	end
@@ -4202,7 +4275,7 @@ local function onHitBroadcast(payload: unknown)
 		and not isPartBreak
 		and not isCrit
 		and body.isWeakPoint ~= true
-	if not skipNormalPredictedFlash then
+	if body.isFieldMob ~= true and not skipNormalPredictedFlash then
 		local flashBoss, flashRoot = findLiveBoss(position)
 		if flashBoss ~= nil and flashRoot ~= nil and (flashRoot.Position - position).Magnitude <= 26 then
 			VfxManager.flashModel(
@@ -4299,6 +4372,12 @@ local function onCcEvent(payload: unknown)
 	if body.damageOnly == true then
 		-- Boss basic attacks show lightweight hit VFX/SFX, subtle shake/hitstop, and damage popup without interrupting attacks or applying knockback.
 		-- Ground DoT / residual ticks stay non-disruptive (no shake/hitstop/interrupt) while still showing damage numbers.
+		local dmg = readFinite(body.appliedDamage)
+		local hitCue = FieldShotRules.damageSound(readFinite(body.fieldWeaponId))
+		-- Each ranged weapon has a dedicated sound budget, independent of the shared flash.
+		if hitCue and dmg and dmg > 0 then
+			SoundManager.playCue(hitCue)
+		end
 		if body.playHitVfx == true then
 			local basicPreset = if type(body.cameraShakePreset) == "string" then body.cameraShakePreset else "None"
 			if basicPreset ~= "None" then
@@ -4308,14 +4387,16 @@ local function onCcEvent(payload: unknown)
 			if basicHitstop.durationSec > 0 then
 				applyHitstop(basicHitstop)
 			end
-			SoundManager.playCue("PlayerDamaged")
+			if not hitCue then
+				SoundManager.playCue("PlayerDamaged")
+			end
 			Present.flashCharge(C.CRIMSON_COLOR)
 			local _, hitRoot = currentBody()
 			if hitRoot ~= nil then
 				VfxManager.playAt("VFX_Player_Hit", hitRoot.CFrame)
 			end
 		end
-		local dmg = readFinite(body.appliedDamage)
+
 		if dmg ~= nil and dmg > 0 then
 			Present.popupAbovePlayer("-" .. tostring(math.max(1, math.floor(dmg + 0.5))), C.CRIMSON_COLOR)
 		end
@@ -4554,6 +4635,7 @@ end))
 Hud.track(player.CharacterRemoving:Connect(function()
 	Present.dismissKoWeapon()
 	Present.hideJustDodgeCallout()
+	Present.resetFieldImpactState()
 end))
 
 Hud.track(player.CharacterAdded:Connect(function(character: Model)
@@ -4585,6 +4667,7 @@ Hud.track(player.CharacterAdded:Connect(function(character: Model)
 	forceIdleCombat()
 	audioState.observedBossModel = nil
 	audioState.lastObservedBossMarkerSeq = 0
+	Present.resetFieldImpactState()
 	gaugeSync.graceArmed = false
 	gaugeSync.specialGraceUntil = 0
 	applyServerCombatGauge()
@@ -5154,6 +5237,7 @@ local function cleanup()
 	Hud.syncDefaultTouchJump(false)
 	audioState.observedBossModel = nil
 	audioState.lastObservedBossMarkerSeq = 0
+	Present.resetFieldImpactState()
 	stopInputMode()
 	stopLocale()
 	Present.resetBossCameraFade()

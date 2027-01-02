@@ -118,6 +118,48 @@ function BossHitboxRules.isAttackerBehindBoss(
 	return dot <= -math.cos(math.rad(halfAngle))
 end
 
+-- Called only for a tail candidate. A broad skill box can overlap the tail through the torso.
+-- Preserve rear melee assistance (including hunters between the hips and tail tip).
+function BossHitboxRules.canStrikeTail(
+	attacker: Vec3,
+	body: Vec3,
+	forward: Vec3,
+	tail: Vec3,
+	aim: Vec3,
+	down: boolean
+): boolean
+	if not isFiniteVec(attacker) or not isFiniteVec(body) or not isFiniteVec(tail) or not isFiniteVec(aim) then
+		return false
+	end
+	local len = math.sqrt(aim.x * aim.x + aim.z * aim.z)
+	if not isFinite(len) or len < 1e-6 then
+		return false
+	end
+	local ax, az = aim.x / len, aim.z / len
+	local tx, tz = tail.x - attacker.x, tail.z - attacker.z
+	local bx, bz = body.x - attacker.x, body.z - attacker.z
+	local tailAlong, bodyAlong = tx * ax + tz * az, bx * ax + bz * az
+	if not down then
+		return BossHitboxRules.isAttackerBehindBoss(attacker, body, forward) and math.max(tailAlong, bodyAlong) >= 0
+	end
+	-- When prone, yaw is unreliable. Require a tail-side approach or an unobstructed aim
+	-- closer to the tail than the torso. Directly above the tail counts as contact.
+	local dist = math.sqrt(tx * tx + tz * tz)
+	local bodyDist = math.sqrt(bx * bx + bz * bz)
+	if dist <= 1 and dist < bodyDist then
+		return true
+	end
+	if tailAlong <= 0 then
+		return false
+	end
+	local miss = math.abs(tx * az - tz * ax)
+	local bodyMiss = math.abs(bx * az - bz * ax)
+	if bodyAlong > 0 and bodyAlong < tailAlong and bodyMiss <= miss + 0.5 then
+		return false
+	end
+	return miss <= 2.5 and (dist < bodyDist or bodyMiss > miss + 0.5)
+end
+
 local function tieBreakBonus(candidate: PartHitCandidate, preferRearTail: boolean?): number
 	local bonus = 0
 	if preferRearTail == true and candidate.partId == "Tail" and candidate.isBroken ~= true then

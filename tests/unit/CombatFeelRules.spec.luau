@@ -827,6 +827,114 @@ return function(t: any)
 		assert.equal(resolve(nil, nil, nil), "None")
 	end)
 
+	t.test("fieldImpactDecision allows the first confirmed field hit", function()
+		local first = CombatFeelRules.fieldImpactDecision(10, nil, nil, false, false)
+		assert.truthy(first.sound)
+		assert.truthy(first.spark)
+
+		local crit = CombatFeelRules.fieldImpactDecision(10, nil, nil, true, false)
+		assert.truthy(crit.sound)
+		assert.truthy(crit.spark)
+	end)
+
+	t.test("fieldImpactDecision collapses a simultaneous 20-target cleave", function()
+		local lastCue: number? = nil
+		local lastSpark: number? = nil
+		local sounds = 0
+		local sparks = 0
+		for _ = 1, 20 do
+			local decision = CombatFeelRules.fieldImpactDecision(4.2, lastCue, lastSpark, false, false)
+			if decision.sound then
+				sounds += 1
+				lastCue = 4.2
+			end
+			if decision.spark then
+				sparks += 1
+				lastSpark = 4.2
+			end
+		end
+		assert.equal(sounds, 1)
+		assert.equal(sparks, 1)
+	end)
+
+	t.test("fieldImpactDecision permits one crit upgrade on separate timestamps", function()
+		local normal = CombatFeelRules.fieldImpactDecision(8, nil, nil, false, false)
+		assert.truthy(normal.sound)
+		assert.truthy(normal.spark)
+
+		local upgrade = CombatFeelRules.fieldImpactDecision(8.01, nil, nil, true, false)
+		assert.truthy(upgrade.sound)
+		assert.truthy(upgrade.spark)
+
+		local blockedNormal = CombatFeelRules.fieldImpactDecision(8.01, 8, 8, false, false)
+		assert.falsy(blockedNormal.sound)
+		assert.falsy(blockedNormal.spark)
+	end)
+
+	t.test("fieldImpactDecision allows only one crit cue and spark inside each window", function()
+		local firstCrit = CombatFeelRules.fieldImpactDecision(12, nil, nil, true, false)
+		assert.truthy(firstCrit.sound)
+		assert.truthy(firstCrit.spark)
+
+		local repeatCrit = CombatFeelRules.fieldImpactDecision(12.03, 12, 12, true, false)
+		assert.falsy(repeatCrit.sound)
+		assert.falsy(repeatCrit.spark)
+
+		local laterSpark = CombatFeelRules.fieldImpactDecision(12.05, 12, 12, true, false)
+		assert.falsy(laterSpark.sound)
+		assert.truthy(laterSpark.spark)
+
+		local laterSound = CombatFeelRules.fieldImpactDecision(12.08, 12, 12, true, false)
+		assert.truthy(laterSound.sound)
+		assert.truthy(laterSound.spark)
+	end)
+
+	t.test("fieldImpactDecision respects 0.08s sound and 0.05s spark boundaries", function()
+		local beforeSound = CombatFeelRules.fieldImpactDecision(5.079, 5, 5, false, false)
+		assert.falsy(beforeSound.sound)
+		assert.truthy(beforeSound.spark)
+
+		local sparkEdge = CombatFeelRules.fieldImpactDecision(5.05, 5, 5, false, false)
+		assert.falsy(sparkEdge.sound)
+		assert.truthy(sparkEdge.spark)
+
+		local soundEdge = CombatFeelRules.fieldImpactDecision(5.08, 5, 5, false, false)
+		assert.truthy(soundEdge.sound)
+		assert.truthy(soundEdge.spark)
+	end)
+
+	t.test("fieldImpactDecision rejects nonfinite clocks and timestamps", function()
+		local nanNow = CombatFeelRules.fieldImpactDecision(0 / 0, nil, nil, false, false)
+		assert.falsy(nanNow.sound)
+		assert.falsy(nanNow.spark)
+
+		local infNow = CombatFeelRules.fieldImpactDecision(math.huge, nil, nil, true, false)
+		assert.falsy(infNow.sound)
+		assert.falsy(infNow.spark)
+
+		local nanCue = CombatFeelRules.fieldImpactDecision(3, 0 / 0, nil, false, false)
+		assert.falsy(nanCue.sound)
+		assert.truthy(nanCue.spark)
+
+		local infSpark = CombatFeelRules.fieldImpactDecision(3, nil, math.huge, false, false)
+		assert.truthy(infSpark.sound)
+		assert.falsy(infSpark.spark)
+
+		local reversed = CombatFeelRules.fieldImpactDecision(2, 2.1, 2.1, false, false)
+		assert.falsy(reversed.sound)
+		assert.falsy(reversed.spark)
+	end)
+
+	t.test("fieldImpactDecision suppresses decorative sparks under reduced VFX", function()
+		local reduced = CombatFeelRules.fieldImpactDecision(9, nil, nil, false, true)
+		assert.truthy(reduced.sound)
+		assert.falsy(reduced.spark)
+
+		local reducedCrit = CombatFeelRules.fieldImpactDecision(9, nil, nil, true, true)
+		assert.truthy(reducedCrit.sound)
+		assert.falsy(reducedCrit.spark)
+	end)
+
 	t.test("burst banner and just dodge callout stay clear of HUD and mobile buttons", function()
 		local Ui = require("../../src/ReplicatedStorage/Shared/Rules/ResponsiveUiRules")
 		local layout = CombatFeelRules.BANNER_LAYOUT

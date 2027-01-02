@@ -24,6 +24,30 @@ end
 
 return function(t: any)
 	local assert = t.assert
+	t.test("tail needs rear access or a clear downed tail hit", function()
+		local body = { x = 0, y = 0, z = 0 }
+		local tail = { x = 0, y = 0, z = 5 }
+		local ahead = { x = 0, y = 0, z = -1 }
+		local function ok(x: number, z: number, dx: number, dz: number, down: boolean)
+			return BossHitboxRules.canStrikeTail(
+				{ x = x, y = 0, z = z },
+				body,
+				ahead,
+				tail,
+				{ x = dx, y = 0, z = dz },
+				down
+			)
+		end
+		assert.equal(ok(0, -6, 0, 1, false), false)
+		assert.equal(ok(0, -6, 0, 1, true), false)
+		assert.equal(ok(0, 9, 0, -1, false), true)
+		assert.equal(ok(0, 3, 0, -1, false), true)
+		assert.equal(ok(9, 5, -1, 0, false), false)
+		assert.equal(ok(9, 5, -1, 0, true), true)
+		assert.equal(ok(9, 5, -9, -5, true), false)
+		assert.equal(ok(9, 5, 1, 0, true), false)
+		assert.equal(ok(NAN, 5, 1, 0, true), false)
+	end)
 
 	t.test("returns nil when no part overlaps the swing", function()
 		assert.equal(

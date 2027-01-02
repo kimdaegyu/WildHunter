@@ -83,7 +83,7 @@ return function(t: any)
 
 		assert.equal(BossNeutralComboRules.getDefinition("N01"), nil)
 		assert.equal(BossNeutralComboRules.getDefinition("P044_Hyper"), nil)
-		assert.equal(BossNeutralComboRules.getDefinition("N11"), nil)
+		assert.deepEqual((BossNeutralComboRules.getDefinition("N11") :: any).steps, { "N02", "N03" })
 
 		for _, definition in { n16, n17, n18, n20 } do
 			for _, step in (definition :: any).steps do
@@ -104,6 +104,7 @@ return function(t: any)
 			["107"] = { min = "1", max = "2", chance = "0.4", rec = "" },
 			["109"] = { min = "1", max = "2", chance = "0.45", rec = "" },
 			["110"] = { min = "1", max = "2", chance = "0.45", rec = "" },
+			["111"] = { min = "1", max = "2", chance = "0.4", rec = "" },
 			["113"] = { min = "1", max = "2", chance = "0.4", rec = "" },
 			["114"] = { min = "1", max = "2", chance = "0.4", rec = "" },
 			["115"] = { min = "1", max = "3", chance = "0.5", rec = "2.4" },
@@ -132,6 +133,7 @@ return function(t: any)
 			[107] = { min = 1, max = 2, chance = 0.4, rec = nil },
 			[109] = { min = 1, max = 2, chance = 0.45, rec = nil },
 			[110] = { min = 1, max = 2, chance = 0.45, rec = nil },
+			[111] = { min = 1, max = 2, chance = 0.4, rec = nil },
 			[113] = { min = 1, max = 2, chance = 0.4, rec = nil },
 			[114] = { min = 1, max = 2, chance = 0.4, rec = nil },
 			[115] = { min = 1, max = 3, chance = 0.5, rec = 2.4 },

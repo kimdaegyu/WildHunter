@@ -16,6 +16,7 @@ local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
 local AnimationContractRules = require(ReplicatedStorage.Shared.Rules.AnimationContractRules)
 local BossCombatFSM = require(ReplicatedStorage.Shared.Rules.BossCombatFSM)
 local BossDropPreviewRules = require(ReplicatedStorage.Shared.Rules.BossDropPreviewRules)
+local BossHitboxRules = require(ReplicatedStorage.Shared.Rules.BossHitboxRules)
 local BossPoseRules = require(ReplicatedStorage.Shared.Rules.BossPoseRules)
 local CombatFeelRules = require(ReplicatedStorage.Shared.Rules.CombatFeelRules)
 local DungeonLayoutRules = require(ReplicatedStorage.Shared.Rules.DungeonLayoutRules)
@@ -571,6 +572,7 @@ export type PlayerBossHit = {
 }
 
 export type BossHitTarget = {
+	resolvedPartId: string?,
 	floor: number,
 	pos: Vector3,
 	hitPos: Vector3,
@@ -8657,7 +8659,7 @@ function Present.startPlan(
 		visual.leapArcEndAt = plan.leapArcEndServerTime
 		visual.leapStartX = visual.bossX
 		visual.leapStartZ = visual.bossZ
-		local firstStage = plan.stages[1]
+		local firstStage = if plan.comboCode ~= nil then plan.stages[#plan.stages] else plan.stages[1]
 		visual.leapTargetX = if firstStage ~= nil then firstStage.stage.originX else visual.bossX
 		visual.leapTargetZ = if firstStage ~= nil then firstStage.stage.originZ else visual.bossZ
 		visual.leapPeakHeight = plan.leapPeakHeight or 14
@@ -13793,7 +13795,11 @@ local function renderBossTransform(visual: FloorVisual, dt: number)
 	local targetX = visual.targetX
 	local targetY = visual.targetY
 	local targetZ = visual.targetZ
-	if visual.leapArcStartAt ~= nil and visual.leapArcEndAt ~= nil then
+	if
+		visual.leapArcStartAt ~= nil
+		and visual.leapArcEndAt ~= nil
+		and Workspace:GetServerTimeNow() >= visual.leapArcStartAt
+	then
 		local now = Workspace:GetServerTimeNow()
 		if now >= visual.leapArcStartAt and now <= visual.leapArcEndAt + 0.05 then
 			local dur = math.max(0.1, visual.leapArcEndAt - visual.leapArcStartAt)
@@ -14251,7 +14257,12 @@ local function stepFieldSwarm(ownerUserId: number, dt: number)
 					local hpDamage = takePlayerDamage(player, takenDamage, true)
 					if hpDamage > 0 then
 						humanoid:TakeDamage(hpDamage)
-						loadCombatAdapter().notifyPlayerFieldHit(player, hpDamage)
+						local monster = data.monstersById[attack.monsterId]
+						loadCombatAdapter().notifyPlayerFieldHit(
+							player,
+							hpDamage,
+							if monster then monster.mobWeaponId else nil
+						)
 					end
 				end
 			end
@@ -15167,7 +15178,12 @@ function DungeonRuntimeAdapter.applyPlayerMobCleave(player: Player, cmd: PlayerM
 	return outcome.killedCount, totalHpLost
 end
 
-function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?, attackerPos: Vector3?): BossHitTarget?
+function DungeonRuntimeAdapter.getBossHitTarget(
+	userId: number,
+	partId: string?,
+	attackerPos: Vector3?,
+	aim: Vector3?
+): BossHitTarget?
 	if IdleLoopAdapter.isCarryingCage(userId) then
 		return nil
 	end
@@ -15188,6 +15204,31 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?,
 	if partId ~= nil then
 		-- Validate against whichever tagged part (e.g. LegL vs LegR) is actually closest to the attacker.
 		local struck = nearestBreakPart(visual, partId, attackerPos)
+		if partId == "Tail" then
+			local tail = runtime.boss.parts.Tail
+			local function vec(p: Vector3): BossHitboxRules.Vec3
+				return { x = p.X, y = p.Y, z = p.Z }
+			end
+			if
+				struck == nil
+				or tail == nil
+				or tail.broken
+				or attackerPos == nil
+				or aim == nil
+				or not BossHitboxRules.canStrikeTail(
+					vec(attackerPos),
+					vec(hitPos),
+					vec(visual.bossRoot.CFrame.LookVector),
+					vec(struck.Position),
+					vec(aim),
+					runtime.boss.phase == "KnockedDown"
+				)
+			then
+				-- Revalidate ordinary body reach before consuming a hit or granting any rewards.
+				partId = nil
+				struck = nil
+			end
+		end
 		if struck ~= nil then
 			hitPos = struck.Position
 		end
@@ -15203,6 +15244,7 @@ function DungeonRuntimeAdapter.getBossHitTarget(userId: number, partId: string?,
 	local runtimePart = if partId ~= nil then runtime.boss.parts[partId] else nil
 	return {
 		floor = runtime.floor,
+		resolvedPartId = partId,
 		pos = visual.bossRoot.Position,
 		hitPos = hitPos,
 		phase = runtime.boss.phase,

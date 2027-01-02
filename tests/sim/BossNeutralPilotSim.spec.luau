@@ -1249,6 +1249,48 @@ return function(t: any)
 				return w
 			end
 
+			-- Exercise the actual server selector against sheet moves, cooldowns and enrage gates.
+			for _, case in
+				{
+					{ 1, 10, "N13" },
+					{ 4, 16, "N12", true },
+					{ 6, 10, "N11" },
+					{ 6, 23, "N15" },
+					{ 9, 16, "N12" },
+					{ 9, 10, "N14" },
+					{ 11, 10, "N11" },
+					{ 13, 10, "N19" },
+					{ 14, 10, "N19" },
+					{ 14, 23, "N15" },
+				}
+			do
+				local room = startFloorEncounter(case[1], true)
+				room.floors[1].boss.isEnraged = case[4] == true
+				local stepped, events = DungeonRuntimeDomain.stepFloor(
+					room,
+					loaded,
+					1,
+					1,
+					0.05,
+					{ { userId = 1, distance = case[2], alive = true } },
+					function()
+						return 0.1
+					end
+				)
+				local floor = stepped.floors[1]
+				assert.equal(floor.activeComboCode, case[3], "B" .. case[1] .. " " .. case[3])
+				local emitted = false
+				for _, ev in events do
+					if ev.kind == "PatternStarted" and ev.comboCode == case[3] then
+						emitted = true
+						assert.deepEqual(ev.comboSteps, floor.activeComboSteps)
+					end
+				end
+				assert.truthy(emitted)
+			end
+			assert.equal(DungeonRuntimeDomain.isPilotComboUnlocked(104, false), false)
+			assert.equal(DungeonRuntimeDomain.isPilotComboUnlocked(100, true), false)
+
 			-- 1. B7 N18 selection (enrage-unlocked) + wall-crash step-2 cancel.
 			local wBull = startFloorEncounter(7, true)
 			wBull.floors[1].boss.isEnraged = true

@@ -283,6 +283,7 @@ local V3_SUPPLEMENT_CODES: { [string]: boolean } = {
 }
 
 local V3_PILOT_COMBO_CODES: { [string]: boolean } = {
+	N11 = true,
 	N12 = true,
 	N13 = true,
 	N14 = true,
@@ -4833,7 +4834,9 @@ local function resolveComboContinuationCue(comboCode: string, stepIndex: number,
 	if stepIndex >= totalSteps then
 		return nil
 	end
-	if comboCode == "N17" then
+	if comboCode == "N11" then
+		return "SlamCue"
+	elseif comboCode == "N17" then
 		return "BackstepCue"
 	elseif comboCode == "N18" then
 		return "BrakeTurnCue"
@@ -4890,6 +4893,11 @@ local function buildPilotCombo(comboCode: string, ctx: CastPlanContext, dirX: nu
 	local firstChargeHitsWall: boolean? = nil
 
 	for stepIdx, stepCode in steps do
+		-- Rabbit uses only the retreat from N08. Attach it to the leap, with no flying kick hit.
+		if comboCode == "N13" and stepIdx == 1 then
+			cursorStartTime += 0.55
+			continue
+		end
 		local isFinalStep = stepIdx == totalSteps
 		local cue = resolveComboContinuationCue(comboCode, stepIdx, totalSteps)
 		local stepCtx = table.clone(ctx)
@@ -4900,6 +4908,10 @@ local function buildPilotCombo(comboCode: string, ctx: CastPlanContext, dirX: nu
 		stepCtx.startServerTime = cursorStartTime
 
 		local stepPlan = buildNeutralStep(stepCode, stepCtx, cursorDirX, cursorDirZ)
+		if comboCode == "N11" and stepIdx == 1 then
+			-- Both bosses own N02. Use its first jab without the second punch or finisher.
+			stepPlan.stages = { stepPlan.stages[1] }
+		end
 		local firstBp = stepPlan.stages[1]
 		if stepIdx > 1 and lastDistinctHitStart ~= nil and firstBp ~= nil then
 			local extraGap = if comboCode == "N15" then 0.45 else 0
@@ -4926,7 +4938,10 @@ local function buildPilotCombo(comboCode: string, ctx: CastPlanContext, dirX: nu
 			bp.comboStepCode = stepCode
 			bp.comboStepVariant = stepPlan.resolvedVariant
 			bp.comboContinuationCue = cue
-			if stepCode == "N08" then
+			if comboCode == "N12" and stepCode == "N05" then
+				bp.requiresUnbrokenPart = "Tail"
+			end
+			if stepCode == "N08" or comboCode == "N13" then
 				bp.backstepEndServerTime = bp.stage.startServerTime
 				bp.backstepStartServerTime = bp.stage.startServerTime - 0.55
 				bp.backstepDist = 16
@@ -5776,6 +5791,17 @@ function BossMultiStageRules.buildCastPlan(patternCode: string, ctx: CastPlanCon
 	end
 	applyCastPlanMultipliers(plan, patternCode, ctx)
 	applyPilotAimLeadTimes(plan, ctx)
+	if patternCode == "N13" or patternCode == "N15" then
+		-- Bind movement to the final, speed-adjusted landing instead of the opening attack.
+		local leap = plan.stages[#plan.stages]
+		plan.leapArcStartServerTime = leap.stage.lockAtServerTime
+		plan.leapArcEndServerTime = leap.stage.hitStartServerTime
+		plan.leapPeakHeight = 14
+		if patternCode == "N13" then
+			leap.backstepStartServerTime = ctx.startServerTime
+			leap.backstepEndServerTime = leap.stage.startServerTime
+		end
+	end
 	local ok, err = validateStages(plan.stages)
 	if not ok then
 		return nil, err

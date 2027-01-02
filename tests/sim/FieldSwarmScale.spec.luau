@@ -164,6 +164,122 @@ return function(t: any)
 		{ monsterId = 3, count = 40 },
 	}
 
+	local function surround(count: number)
+		local floor = data.floorsByNumber[15]
+		local hunter = { userId = 1, x = 0, z = 130, alive = true }
+		local swarm = FieldMobDomain.createFloorSwarm(floor, data)
+		swarm = FieldMobDomain.stepSwarm(swarm, floor, data, { hunter }, 0, 0, zeroRng)
+		assert.truthy(#swarm.mobs >= count)
+		for i, m in swarm.mobs do
+			if i <= count then
+				local a = i * 2 * math.pi / count
+				local d = if i % 2 == 0 then 5 else 8
+				m.x, m.z, m.monsterId = d * math.sin(a), 130 + d * math.cos(a), 2
+				m.state = "Idle"
+				m.attackEndAt = nil
+				m.attackHitAt = nil
+				m.attackCooldownEnd = 0
+				m.targetUserId = 1
+			else
+				m.alive = false
+				m.hp = 0
+				m.state = "Dead"
+			end
+		end
+		return swarm, floor, hunter
+	end
+
+	t.test("only a blocked sword or hammer can start from the second row up to existing hit reach", function()
+		local function start(
+			id: number,
+			d: number,
+			frontX: number,
+			frontZ: number,
+			frontId: number,
+			otherTarget: boolean?
+		)
+			local swarm, floor, hunter = surround(2)
+			local rear, front = swarm.mobs[1], swarm.mobs[2]
+			rear.x, rear.z, rear.monsterId = d, 130, id
+			front.x, front.z, front.monsterId = frontX, 130 + frontZ, frontId
+			front.attackCooldownEnd = 10
+			local players = { hunter }
+			if otherTarget then
+				front.targetUserId = 2
+				table.insert(players, { userId = 2, x = -1, z = 130, alive = true })
+			end
+			local nextSwarm = FieldMobDomain.stepSwarm(swarm, floor, data, players, 1, 0.1, zeroRng)
+			return findMob(nextSwarm, rear.mobId)
+		end
+		for id, limit in { 7.75, 8.5 } do
+			assert.equal(start(id, limit, 3.2, 0, 2).state, "Attack")
+			assert.equal(start(id, limit + 0.01, 3.2, 0, 2).state, "Chase")
+			assert.equal(start(id, limit, 0, 4, 2).state, "Chase")
+			assert.equal(start(id, limit, 3.2, 0, 2, true).state, "Chase")
+			assert.equal(start(id, limit, 3.2, 0, 3).state, "Chase")
+			assert.equal(start(id, limit, 7, 0, 2).state, "Chase")
+		end
+	end)
+
+	t.test("second row waits in place until the front dies and still checks reach at impact", function()
+		local swarm, floor, hunter = surround(2)
+		local rear, front = swarm.mobs[1], swarm.mobs[2]
+		rear.x, rear.z = 8, 130
+		front.x, front.z = 3.2, 130
+		rear.attackCooldownEnd = 3
+		front.attackCooldownEnd = 10
+		local waiting = FieldMobDomain.stepSwarm(swarm, floor, data, { hunter }, 1, 0.1, zeroRng)
+		assert.near(waiting.mobs[1].x, 8, 1e-6)
+		local blocker = waiting.mobs[2]
+		blocker.alive = false
+		blocker.hp = 0
+		blocker.state = "Dead"
+		local chasing = FieldMobDomain.stepSwarm(waiting, floor, data, { hunter }, 1.1, 0.1, zeroRng)
+		assert.equal(chasing.mobs[1].state, "Chase")
+		assert.truthy(chasing.mobs[1].x < 8)
+		rear.attackCooldownEnd = 0
+		local attacking = FieldMobDomain.stepSwarm(swarm, floor, data, { hunter }, 1, 0.1, zeroRng)
+		local hitAt = attacking.mobs[1].attackHitAt
+		assert.truthy(hitAt ~= nil)
+		local _, hits = FieldMobDomain.stepSwarm(attacking, floor, data, { hunter }, hitAt, 0.1, zeroRng)
+		assert.equal(#hits, 1)
+		hunter.x = -1
+		local _, miss = FieldMobDomain.stepSwarm(attacking, floor, data, { hunter }, hitAt, 0.1, zeroRng)
+		assert.equal(#miss, 0)
+	end)
+
+	t.test("B15 two rows settle without increasing simultaneous melee turns, then pursue again", function()
+		local swarm, floor, hunter = surround(14)
+		local travel, hits = 0, 0
+		for step = 1, 100 do
+			local nextSwarm, attacks = FieldMobDomain.stepSwarm(swarm, floor, data, { hunter }, step / 10, 0.1, zeroRng)
+			local active = 0
+			for i = 1, 14 do
+				local m, b = nextSwarm.mobs[i], swarm.mobs[i]
+				if m.state == "Attack" then
+					active += 1
+				end
+				if step > 20 then
+					travel += math.sqrt((m.x - b.x) ^ 2 + (m.z - b.z) ^ 2)
+				end
+			end
+			assert.truthy(active <= 4)
+			if step > 20 then
+				hits += #attacks
+			end
+			swarm = nextSwarm
+		end
+		assert.truthy(travel / 14 < 10, "mean path over eight seconds: " .. tostring(travel / 14))
+		assert.truthy(hits > 0 and hits <= 40)
+		hunter.z = 160
+		for step = 101, 111 do
+			swarm = FieldMobDomain.stepSwarm(swarm, floor, data, { hunter }, step / 10, 0.1, zeroRng)
+		end
+		for i = 1, 14 do
+			assert.equal(swarm.mobs[i].state, "Chase")
+		end
+	end)
+
 	t.test("120 mixed melee and projectile mobs step with spatial-hash separation", function()
 		local swarm = FieldMobDomain.createCustomSwarm(floorCfg, data, mixedPool)
 		assert.equal(#swarm.mobs, 120)
@@ -269,22 +385,25 @@ return function(t: any)
 		local shooter = isolate(swarm, 1, 20, 60)
 		local aim = { userId = 4, x = 20, z = 80, alive = true }
 		local crossing = { userId = 5, x = 10, z = 69.5, alive = true }
+		local release = data.mobWeaponsById[3].hitTimingSec
 		local wind = FieldMobDomain.stepSwarm(shooter, floorCfg, data, { aim }, 0, 0.1, zeroRng)
-		local fired, _, events = FieldMobDomain.stepSwarm(wind, floorCfg, data, { aim, crossing }, 0.4, 0.1, zeroRng)
+		local fired, _, events =
+			FieldMobDomain.stepSwarm(wind, floorCfg, data, { aim, crossing }, release, 0.1, zeroRng)
 		local bolt = fired.projectiles[1]
 		assert.near(bolt.z, 60, 1e-6)
 		assert.near(events[1].vz, 38, 1e-6)
 		assert.near(events[1].vx, 0, 1e-6)
 		local near = { userId = 6, x = 20, z = 69, alive = true }
-		local _, hits, impacts = FieldMobDomain.stepSwarm(fired, floorCfg, data, { aim, near }, 0.9, 0.5, zeroRng)
+		local _, hits, impacts =
+			FieldMobDomain.stepSwarm(fired, floorCfg, data, { aim, near }, release + 0.5, 0.5, zeroRng)
 		assert.equal(#hits, 1)
 		assert.equal(hits[1].targetUserId, 6)
 		assert.near(impacts[1].z, 65.7, 0.001)
 		crossing.x = 30
-		local _, moving = FieldMobDomain.stepSwarm(fired, floorCfg, data, { crossing }, 0.9, 0.5, zeroRng)
+		local _, moving = FieldMobDomain.stepSwarm(fired, floorCfg, data, { crossing }, release + 0.5, 0.5, zeroRng)
 		assert.equal(#moving, 1)
 		bolt.maxDistSq = 4
-		local expired, miss = FieldMobDomain.stepSwarm(fired, floorCfg, data, { near }, 0.9, 0.5, zeroRng)
+		local expired, miss = FieldMobDomain.stepSwarm(fired, floorCfg, data, { near }, release + 0.5, 0.5, zeroRng)
 		assert.equal(#miss, 0)
 		assert.equal(#expired.projectiles, 0)
 	end)
@@ -293,6 +412,7 @@ return function(t: any)
 		local cfg = table.clone(data)
 		cfg.mobWeaponsById = table.clone(data.mobWeaponsById)
 		local lob = table.clone(data.mobWeaponsById[3])
+		lob.hitTimingSec = 0.4
 		lob.attackMode = "Lob"
 		lob.projectileSpeed = 30
 		lob.projectileMaxRange = 30
@@ -335,8 +455,15 @@ return function(t: any)
 		assert.equal(#startProj, 0)
 		assert.equal(findMob(started, 1).state, "Attack")
 
-		local spawned, spawnAttacks, spawnEvents =
-			FieldMobDomain.stepSwarm(started, floorCfg, data, { target }, 0.4, 0, zeroRng)
+		local spawned, spawnAttacks, spawnEvents = FieldMobDomain.stepSwarm(
+			started,
+			floorCfg,
+			data,
+			{ target },
+			data.mobWeaponsById[3].hitTimingSec,
+			0,
+			zeroRng
+		)
 		assert.equal(#spawnAttacks, 0)
 		assert.equal(#spawnEvents, 1)
 		assert.equal(spawnEvents[1].kind, "Spawn")
@@ -347,7 +474,7 @@ return function(t: any)
 
 		local flying = spawned
 		local hit = false
-		local now = 0.4
+		local now = data.mobWeaponsById[3].hitTimingSec
 		for _step = 1, 20 do
 			now += 0.05
 			local nextSwarm, attacks, events =
@@ -373,12 +500,19 @@ return function(t: any)
 		local missTarget = { userId = 4, x = 20, z = 60, alive = true }
 		local missStart = isolate(swarm, 1, 20, 40)
 		local missWind, _, _ = FieldMobDomain.stepSwarm(missStart, floorCfg, data, { missTarget }, 0, 0.1, zeroRng)
-		local missSpawn, _, missSpawnEvents =
-			FieldMobDomain.stepSwarm(missWind, floorCfg, data, { missTarget }, 0.4, 0, zeroRng)
+		local missSpawn, _, missSpawnEvents = FieldMobDomain.stepSwarm(
+			missWind,
+			floorCfg,
+			data,
+			{ missTarget },
+			data.mobWeaponsById[3].hitTimingSec,
+			0,
+			zeroRng
+		)
 		assert.equal(missSpawnEvents[1].kind, "Spawn")
 		local expired = missSpawn
 		local sawExpire = false
-		now = 0.4
+		now = data.mobWeaponsById[3].hitTimingSec
 		for _step = 1, 30 do
 			now += 0.1
 			local nextSwarm, attacks, events = FieldMobDomain.stepSwarm(expired, floorCfg, data, {}, now, 0.1, zeroRng)
@@ -407,8 +541,15 @@ return function(t: any)
 			mob.attackCooldownEnd = 0
 		end
 		local packedWind, _, _ = FieldMobDomain.stepSwarm(packed, floorCfg, data, { packedHunter }, 0, 0.1, zeroRng)
-		local packedSpawn, _, packedEvents =
-			FieldMobDomain.stepSwarm(packedWind, floorCfg, data, { packedHunter }, 0.4, 0, zeroRng)
+		local packedSpawn, _, packedEvents = FieldMobDomain.stepSwarm(
+			packedWind,
+			floorCfg,
+			data,
+			{ packedHunter },
+			data.mobWeaponsById[3].hitTimingSec,
+			0,
+			zeroRng
+		)
 		assert.equal(#packedSpawn.projectiles, FieldMobDomain.MAX_ACTIVE_PROJECTILES)
 		local expireCount = 0
 		local spawnCount = 0
@@ -584,49 +725,68 @@ return function(t: any)
 		assert.equal(#behindHits, 0)
 	end)
 
-	t.test("authored shooters retreat by speed times dt and skip zero-dt ticks", function()
-		local authored = data.floorsByNumber[1]
-		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
-		local pack = swarm.packs[1]
-		swarm = FieldMobDomain.stepSwarm(swarm, authored, data, {
-			{ userId = 1, x = pack.anchorX, z = pack.anchorZ, alive = true },
-		}, 0, 0, zeroRng)
-		local wandId = nil
-		for _, mob in swarm.mobs do
-			if data.monstersById[mob.monsterId].mobWeaponId == 3 then
-				wandId = mob.mobId
-				break
+	t.test("close wand, lob and crossbow hold ground and attack instead of retreating", function()
+		local floor = data.floorsByNumber[1]
+		local hunter = { userId = 42, x = 0, z = 100, alive = true }
+		for _, weaponId in { 3, 4, 6 } do
+			local cfg = table.clone(data)
+			cfg.monstersById = table.clone(data.monstersById)
+			local swarm = FieldMobDomain.createFloorSwarm(floor, cfg)
+			swarm = FieldMobDomain.stepSwarm(swarm, floor, cfg, { hunter }, 0, 0, zeroRng)
+			local shooter = swarm.mobs[1]
+			local monster = table.clone(data.monstersById[shooter.monsterId])
+			monster.mobWeaponId = weaponId
+			cfg.monstersById[shooter.monsterId] = monster
+			for _, mob in swarm.mobs do
+				if mob ~= shooter then
+					mob.alive = false
+					mob.hp = 0
+					mob.state = "Dead"
+				end
+			end
+			shooter.x, shooter.z = 6, 100
+			shooter.targetUserId = 42
+			shooter.state = "Idle"
+			shooter.attackCooldownEnd = 0
+			shooter.attackEndAt = nil
+			shooter.attackHitAt = nil
+			for _, dt in { 0, 0.1 } do
+				local nextState = FieldMobDomain.stepSwarm(swarm, floor, cfg, { hunter }, 2, dt, zeroRng)
+				local moved = findMob(nextState, shooter.mobId)
+				assert.near(moved.x, 6, 1e-6)
+				assert.near(moved.z, 100, 1e-6)
+				assert.equal(moved.state, "Attack")
+				assert.near(moved.attackHitAt, 2 + data.mobWeaponsById[weaponId].hitTimingSec, 1e-6)
 			end
 		end
-		if wandId == nil then
-			wandId = swarm.mobs[1].mobId
-		end
-		local hunter = { userId = 42, x = pack.anchorX, z = pack.anchorZ, alive = true }
-		for _, mob in swarm.mobs do
-			if mob.mobId == wandId then
-				mob.x = hunter.x + 8
-				mob.z = hunter.z
-				mob.targetUserId = 42
-			else
-				mob.alive = false
-				mob.hp = 0
-				mob.state = "Dead"
+	end)
+
+	t.test("B15 moving hunter draws out-of-range mobs directly before they reserve nearby positions", function()
+		local floor = data.floorsByNumber[15]
+		local swarm = FieldMobDomain.createFloorSwarm(floor, data)
+		local hunter = { userId = 1, x = 0, z = 130, alive = true }
+		local pursuits, melee, ranged = 0, false, false
+		for step = 1, 100 do
+			hunter.z = 130 + math.min(step, 35) * 0.9
+			local before = swarm
+			swarm = FieldMobDomain.stepSwarm(swarm, floor, data, { hunter }, step / 10, 0.1, zeroRng)
+			for _, prev in before.mobs do
+				local mob = findMob(swarm, prev.mobId)
+				local weapon = data.mobWeaponsById[data.monstersById[mob.monsterId].mobWeaponId]
+				-- Routing runs before separation. A stationary waiter may be pushed
+				-- out of reach at the end of the tick and pursue on the next one.
+
+				local dist = math.sqrt((prev.x - hunter.x) ^ 2 + (prev.z - hunter.z) ^ 2)
+				if mob.state == "Chase" and mob.targetUserId == 1 and dist > weapon.attackRange + 2 then
+					pursuits += 1
+					melee = melee or weapon.attackMode == "Melee"
+					ranged = ranged or weapon.attackMode ~= "Melee"
+					assert.near(mob.routeIntentX, hunter.x, 1e-5)
+					assert.near(mob.routeIntentZ, hunter.z, 1e-5)
+				end
 			end
 		end
-		local before = swarm.mobs[1]
-		for _, mob in swarm.mobs do
-			if mob.mobId == wandId then
-				before = mob
-			end
-		end
-		local frozen = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 1, 0, zeroRng)
-		local frozenMob = findMob(frozen, wandId)
-		assert.near(frozenMob.x, before.x, 1e-6)
-		assert.near(frozenMob.z, before.z, 1e-6)
-		local stepped = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 1, 0.1, zeroRng)
-		local moved = findMob(stepped, wandId)
-		local travel = math.sqrt((moved.x - before.x) ^ 2 + (moved.z - before.z) ^ 2)
-		assert.truthy(travel <= 1.3, "retreat uses speed*dt")
+		assert.truthy(pursuits > 0 and melee and ranged)
 	end)
 
 	t.test("authored packs keep illegal flank reservations off water and the hunter center", function()
@@ -667,7 +827,7 @@ return function(t: any)
 		end
 	end)
 
-	t.test("authored budgets keep waiting mobs moving and release slots after hits or deaths", function()
+	t.test("authored budgets keep waiting mobs engaged and release slots after hits or deaths", function()
 		local authored = data.floorsByNumber[1]
 		local swarm = FieldMobDomain.createFloorSwarm(authored, data)
 		local hunters = {}
@@ -702,7 +862,7 @@ return function(t: any)
 				attacking += 1
 			elseif mob.alive and mob.targetUserId == 42 then
 				table.insert(waitingIds, mob.mobId)
-				assert.equal(mob.state, "Chase", "budget wait keeps approach")
+				assert.equal(mob.state, "Chase", "budget wait keeps target")
 			end
 		end
 		assert.truthy(attacking >= 1)
@@ -857,6 +1017,9 @@ return function(t: any)
 		local blocked = FieldMobDomain.stepSwarm(swarm, authored, data, { hunter }, 1, 0.1, zeroRng)
 		assert.truthy(findMob(blocked, shooterId :: number).state ~= "Attack", "shot budget defers windup")
 		assert.equal(findMob(blocked, shooterId :: number).state, "Chase")
+		local waiter = findMob(blocked, shooterId :: number)
+		assert.near(waiter.x, shooter.x, 1e-6)
+		assert.near(waiter.z, shooter.z, 1e-6)
 		blocked.projectiles = {}
 		local opened = FieldMobDomain.stepSwarm(blocked, authored, data, { hunter }, 1.1, 0.1, zeroRng)
 		assert.equal(findMob(opened, shooterId :: number).state, "Attack")
@@ -878,7 +1041,15 @@ return function(t: any)
 				expiresAt = 20,
 			})
 		end
-		local fired, _, events = FieldMobDomain.stepSwarm(opened, authored, data, { hunter }, 1.5, 0.4, zeroRng)
+		local fired, _, events = FieldMobDomain.stepSwarm(
+			opened,
+			authored,
+			data,
+			{ hunter },
+			findMob(opened, shooterId :: number).attackHitAt,
+			0.1,
+			zeroRng
+		)
 		local sawSpawn = false
 		for _, event in events do
 			if event.kind == "Spawn" and event.mobId == shooterId then

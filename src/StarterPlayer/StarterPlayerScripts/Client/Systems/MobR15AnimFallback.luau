@@ -216,22 +216,38 @@ local function buildMelee(folder: Folder)
 end
 
 local function buildRanged(folder: Folder)
-	publish(folder, "Mob_R15_Attack_Ranged", false, Enum.AnimationPriority.Action, {
-		buildKeyframe(0, readyGuard()),
-		buildKeyframe(0.28, {
-			UpperTorso = { pitch = -4 },
-			RightUpperArm = { pitch = 95 },
-			RightLowerArm = { pitch = 16 },
-			LeftUpperArm = { pitch = 10 },
-		}),
-		buildKeyframe(0.4, {
+	local TableData = require(ReplicatedStorage.Core.TableData)
+	for _, row in TableData.rows("MobWeaponDataSheet") do
+		if row.Code ~= "Wand_Bolt" then
+			continue
+		end
+		local release = tonumber(row.HitTimingSec)
+		local duration = tonumber(row.AttackDurationSec)
+		if not release or not duration or not (release > 0 and release < duration) then
+			return
+		end
+		local strike = buildKeyframe(release, {
 			UpperTorso = { pitch = -12 },
-			RightUpperArm = { pitch = 110 },
+			RightUpperArm = { pitch = 88 },
 			RightLowerArm = { pitch = 4 },
 			LeftUpperArm = { pitch = 6 },
-		}),
-		buildKeyframe(0.8, readyGuard()),
-	})
+		})
+		local marker = Instance.new("KeyframeMarker")
+		marker.Name = "HitStart"
+		strike:AddMarker(marker)
+		publish(folder, "Mob_R15_Attack_Ranged", false, Enum.AnimationPriority.Action, {
+			buildKeyframe(0, readyGuard()),
+			buildKeyframe(release * 0.58, {
+				UpperTorso = { pitch = 6 },
+				RightUpperArm = { pitch = 145 },
+				RightLowerArm = { pitch = 16 },
+				LeftUpperArm = { pitch = 10 },
+			}),
+			strike,
+			buildKeyframe(duration, readyGuard()),
+		})
+		return
+	end
 end
 
 local CARRY_UPPER: { [string]: PoseAngles } = {

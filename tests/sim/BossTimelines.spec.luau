@@ -833,6 +833,12 @@ return function(t: any)
 			bossPatterns = readRows("BossPatternDataSheet.txt"),
 		})
 		local pilotCombos = {
+			{ monsterId = 106, code = "N11", steps = { "N02", "N03" } },
+			{ monsterId = 104, code = "N12", steps = { "N06", "N05" } },
+			{ monsterId = 101, code = "N13", steps = { "N08", "N07" } },
+			{ monsterId = 109, code = "N14", steps = { "N04", "N06" } },
+			{ monsterId = 114, code = "N15", steps = { "N09", "N07" } },
+			{ monsterId = 113, code = "N19", steps = { "N03", "N09" } },
 			{ monsterId = 102, code = "N17", steps = { "N01", "N08" } },
 			{ monsterId = 107, code = "N18", steps = { "N06", "N06" } },
 			{ monsterId = 110, code = "N16", steps = { "N10", "N06" } },
@@ -868,6 +874,23 @@ return function(t: any)
 			}) :: BossMultiStageRules.CastPlan
 			assert.truthy(plan ~= nil, entry.code)
 			assert.equal(plan.syncFsmTiming, true, entry.code)
+			if entry.code == "N11" then
+				assert.equal(#plan.stages, 2)
+				assert.equal(plan.stages[2].stage.patternCode, "N03")
+			elseif entry.code == "N12" then
+				local filtered = BossMultiStageRules.filterStagesForBrokenParts(plan, { Tail = true }, startTime)
+				assert.equal(#filtered.stages, 1)
+			elseif entry.code == "N13" then
+				assert.equal(#plan.stages, 1)
+				assert.truthy(plan.stages[1].backstepStartServerTime ~= nil)
+			end
+			if entry.code == "N13" or entry.code == "N15" then
+				assert.near(
+					plan.leapArcEndServerTime :: number,
+					plan.stages[#plan.stages].stage.hitStartServerTime,
+					1e-6
+				)
+			end
 			-- Verify monotonic timestamps across all combo stages.
 			for idx, bp in plan.stages do
 				local st = bp.stage
@@ -1181,7 +1204,7 @@ return function(t: any)
 			local n12 = BossNeutralComboRules.getDefinition("N12")
 			assert.truthy(n12 ~= nil)
 			assert.equal((n12 :: any).requiresUnbrokenTailForStep[2], true)
-			assert.equal(BossNeutralComboRules.getDefinition("N11"), nil)
+			assert.truthy(BossNeutralComboRules.getDefinition("N11") ~= nil)
 			local n15 = BossMultiStageRules.buildCastPlan("N15", {
 				resetSeq = 1,
 				castId = 1,

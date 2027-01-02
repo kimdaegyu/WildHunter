@@ -264,6 +264,66 @@ return function(t: any)
 		assert.equal(ledger.destroyed, 3)
 	end)
 
+	t.test("shotStyle distinguishes protein, bolt and kettlebell paths", function()
+		local protein = FieldMobLodRules.shotStyle("MonsterWeapon/ShotProtein", false)
+		assert.equal(protein.accentHex, "61EEFF")
+		assert.near(protein.trailStuds, 3.8, 1e-9)
+		assert.near(protein.widthScale, 1.25, 1e-9)
+
+		local bolt = FieldMobLodRules.shotStyle("MonsterWeapon/ShotBolt", false)
+		assert.equal(bolt.accentHex, "FFBE46")
+		assert.near(bolt.trailStuds, 6, 1e-9)
+		assert.near(bolt.widthScale, 1.05, 1e-9)
+
+		local kettle = FieldMobLodRules.shotStyle("MonsterWeapon/ShotKettlebell", false)
+		assert.equal(kettle.accentHex, "FF536D")
+		assert.near(kettle.trailStuds, 3, 1e-9)
+		assert.near(kettle.widthScale, 1.15, 1e-9)
+	end)
+
+	t.test("shotStyle keeps fallback for unknown and empty paths", function()
+		for _, path in { nil, "", "MonsterWeapon/Missing", "ShotProtein" } do
+			local style = FieldMobLodRules.shotStyle(path, false)
+			assert.equal(style.accentHex, nil)
+			assert.equal(style.trailStuds, 0)
+			assert.equal(style.widthScale, 1)
+		end
+	end)
+
+	t.test("shotStyle halves decorative trail length under reduced VFX", function()
+		local protein = FieldMobLodRules.shotStyle("MonsterWeapon/ShotProtein", true)
+		assert.equal(protein.accentHex, "61EEFF")
+		assert.near(protein.trailStuds, 1.9, 1e-9)
+		assert.near(protein.widthScale, 1.25, 1e-9)
+
+		local bolt = FieldMobLodRules.shotStyle("MonsterWeapon/ShotBolt", true)
+		assert.near(bolt.trailStuds, 3, 1e-9)
+		assert.near(bolt.widthScale, 1.05, 1e-9)
+
+		local kettle = FieldMobLodRules.shotStyle("MonsterWeapon/ShotKettlebell", true)
+		assert.near(kettle.trailStuds, 1.5, 1e-9)
+		assert.near(kettle.widthScale, 1.15, 1e-9)
+
+		local fallback = FieldMobLodRules.shotStyle("", true)
+		assert.equal(fallback.accentHex, nil)
+		assert.equal(fallback.trailStuds, 0)
+		assert.equal(fallback.widthScale, 1)
+	end)
+
+	t.test("shot VFX still keeps 75/140 trail cutoffs and always shows disks", function()
+		assert.equal(FieldMobLodRules.NEAR_DIST_STUDS, 75)
+		assert.equal(FieldMobLodRules.MID_DIST_STUDS, 140)
+		assert.truthy(FieldMobLodRules.resolveShotVfx(75).showTrail)
+		assert.truthy(FieldMobLodRules.resolveShotVfx(75).showTail)
+		assert.truthy(FieldMobLodRules.resolveShotVfx(75.01).showTrail)
+		assert.falsy(FieldMobLodRules.resolveShotVfx(75.01).showTail)
+		assert.truthy(FieldMobLodRules.resolveShotVfx(140).showTrail)
+		assert.falsy(FieldMobLodRules.resolveShotVfx(140.01).showTrail)
+		assert.truthy(FieldMobLodRules.resolveShotVfx(140.01).showDisk)
+		assert.truthy(FieldMobLodRules.resolveShotVfx(200).showBody)
+		assert.truthy(FieldMobLodRules.resolveShotVfx(200).showDisk)
+	end)
+
 	t.test("rules module stays pure Luau with strict mode and no Roblox globals", function()
 		local source = fs.readFile("src/ReplicatedStorage/Shared/Rules/FieldMobLodRules.luau") :: string
 		assert.equal(string.sub(source, 1, 9), "--!strict")

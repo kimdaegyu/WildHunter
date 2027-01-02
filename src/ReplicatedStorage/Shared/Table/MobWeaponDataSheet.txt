@@ -1,7 +1,7 @@
 Id,Code,PrefabName,AttackMode,AttackRange,AttackCooldownSec,AttackDurationSec,HitTimingSec,HitRadius,HitAngleDeg,ProjectileSpeed,ProjectileMaxRange,ProjectilePrefabName,ProjectileColorHex,AttackAnimClip,GripOffsetPos,GripOffsetRotDeg
 1,Sword_Basic,Sword1,Melee,6,1.4,0.72,0.34,3.5,110,0,0,,#F59E0B,Mob_R15_Attack_Melee,"-0.1,-0.255,-1.1","0,0,90"
 2,Sword_Heavy,DumbbellHammer,Melee,6.5,1.8,0.9,0.46,4,130,0,0,,#F59E0B,Mob_R15_Attack_Slam,"-0.1,-0.255,-1.1","0,0,90"
-3,Wand_Bolt,ProteinWand,Projectile,26,2,0.8,0.4,1.8,0,38,34,MonsterWeapon/ShotProtein,#38BDF8,Mob_R15_Attack_Ranged,"-0.1,-0.255,-1.1","0,0,90"
+3,Wand_Bolt,ProteinWand,Projectile,26,2,0.8,0.6,1.8,0,38,34,MonsterWeapon/ShotProtein,#38BDF8,Mob_R15_Attack_Ranged,"-0.1,-0.255,-1.1","0,0,90"
 4,Kettle_Lob,Kettlebell,Lob,28,3.2,1.1,0.6,5,0,32,32,MonsterWeapon/ShotKettlebell,#F59E0B,Mob_R15_Attack_Throw,"-0.1,-0.255,-1.1","0,0,90"
 5,Spear_Thrust,BarbellSpear,Melee,11,2.1,0.84,0.43,2,32,0,0,,#F59E0B,Mob_R15_Attack_Thrust,"-0.1,-0.255,-1.1","0,0,90"
 6,Crossbow_Bolt,WristCrossbow,Projectile,32,2.6,0.95,0.4,1,0,58,42,MonsterWeapon/ShotBolt,#38BDF8,Mob_R15_Attack_Shoot,"-0.1,-0.255,-1.1","0,0,90"

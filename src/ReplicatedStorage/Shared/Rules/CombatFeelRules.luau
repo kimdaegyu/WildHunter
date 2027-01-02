@@ -1159,6 +1159,50 @@ CombatFeelRules.BANNER_LAYOUT = table.freeze({
 
 export type BurstBannerKind = "None" | "Groggy" | "TailBreak"
 
+export type FieldImpactDecision = {
+	sound: boolean,
+	spark: boolean,
+}
+
+local FIELD_IMPACT_SOUND_SEC = 0.08
+local FIELD_IMPACT_SPARK_SEC = 0.05
+
+local function fieldImpactChannelReady(now: number, lastAt: number?, windowSec: number): boolean
+	if lastAt == nil then
+		return true
+	end
+	if type(lastAt) ~= "number" or not isFinite(lastAt) then
+		return false
+	end
+	local elapsed = now - lastAt
+	if elapsed < 0 then
+		return false
+	end
+	return elapsed + 1e-9 >= windowSec
+end
+
+-- Confirmed local field-hit throttle. Callers pass the normal or crit timestamps separately.
+function CombatFeelRules.fieldImpactDecision(
+	now: number,
+	lastCueAt: number?,
+	lastSparkAt: number?,
+	_crit: boolean,
+	reduced: boolean
+): FieldImpactDecision
+	if type(now) ~= "number" or not isFinite(now) then
+		return {
+			sound = false,
+			spark = false,
+		}
+	end
+	local sound = fieldImpactChannelReady(now, lastCueAt, FIELD_IMPACT_SOUND_SEC)
+	local spark = reduced ~= true and fieldImpactChannelReady(now, lastSparkAt, FIELD_IMPACT_SPARK_SEC)
+	return {
+		sound = sound,
+		spark = spark,
+	}
+end
+
 function CombatFeelRules.resolveBurstBanner(
 	bossPhase: string?,
 	bossDamageState: string?,

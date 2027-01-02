@@ -8,6 +8,7 @@ export type Candidate = {
 	distance: number,
 	range: number,
 	wasAttacking: boolean,
+	bearing: number?,
 	ready: boolean?,
 	waitSince: number?,
 }
@@ -66,6 +67,24 @@ local function older(a: Candidate, b: Candidate): boolean
 	return if ta == tb then nearer(a, b) else ta < tb
 end
 
+-- Reserve the closest sector on the approach side. Never send overflow to the far side.
+local function nearSector(candidate: Candidate, sectors: number, used: { [number]: boolean }): number
+	local bearing = candidate.bearing :: number
+	local pitch = 2 * math.pi / sectors
+	local nearest = math.round(bearing / pitch)
+	local side = if bearing >= nearest * pitch then 1 else -1
+	for i = 0, 2 do
+		local index = nearest + (if i == 0 then 0 elseif i == 1 then side else -side)
+		local angle = index * pitch
+		local key = index % sectors
+		if not used[key] and math.abs(angle - bearing) <= math.pi / 3 then
+			used[key] = true
+			return angle
+		end
+	end
+	return bearing
+end
+
 function FieldFormationRules.plan(candidates: { Candidate }): { [number]: Slot }
 	local grouped: { [number]: { Candidate } } = {}
 	for _, candidate in candidates do
@@ -86,6 +105,7 @@ function FieldFormationRules.plan(candidates: { Candidate }): { [number]: Slot }
 		local meleeUsed = 0
 		local rangedUsed = 0
 		local slotIndex = 0
+		local occupied: { [number]: { [number]: boolean } } = {}
 		for _, candidate in list do
 			local melee = FieldFormationRules.isMelee(candidate.weaponId)
 			if candidate.wasAttacking then
@@ -103,6 +123,17 @@ function FieldFormationRules.plan(candidates: { Candidate }): { [number]: Slot }
 			local ring = math.floor(slotIndex / sectors)
 			local sector = slotIndex % sectors
 			local angle = sector * ((2 * math.pi) / sectors)
+			if candidate.bearing ~= nil then
+				ring = 0
+				if candidate.distance <= candidate.range then
+					local used = occupied[sectors]
+					if not used then
+						used = {}
+						occupied[sectors] = used
+					end
+					angle = nearSector(candidate, sectors, used)
+				end
+			end
 			slots[candidate.mobId] = {
 				angle = angle,
 				radius = radius + ring * SPACING,

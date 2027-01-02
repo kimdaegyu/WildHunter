@@ -99,6 +99,15 @@ local BEAM_FADE_SEC = 0.38
 local WHITE = Color3.fromRGB(255, 255, 255)
 
 local PRESETS: { [string]: Preset } = {
+	VFX_Field_KettleImpact = {
+		color = Color3.fromRGB(255, 111, 66),
+		count = 22,
+		size = 1.25,
+		speed = 22,
+		ringDiameter = 10,
+		upward = true,
+		gravity = 62,
+	},
 	VFX_Hit_Normal = { color = Color3.fromRGB(255, 236, 190), count = 6, size = 0.5, speed = 14 },
 	VFX_Hit_Crit = { color = Color3.fromRGB(255, 196, 60), count = 12, size = 0.7, speed = 18 },
 	VFX_Hit_WeakPoint = { color = Color3.fromRGB(255, 90, 70), count = 14, size = 0.8, speed = 20, ringDiameter = 4 },
@@ -439,6 +448,13 @@ end
 for _, item in VfxContractRules.bossPatternPhase5VfxManifest() do
 	entriesByName[item.vfxName] = item
 end
+entriesByName["VFX_Field_KettleImpact"] = {
+	vfxName = "VFX_Field_KettleImpact",
+	category = "World",
+	essential = true,
+	defaultLifetimeSec = 0.38,
+	minCooldownSec = 0,
+}
 entriesByName["VFX_Boss_GimmickHit"] = {
 	vfxName = "VFX_Boss_GimmickHit",
 	category = "CombatHit",

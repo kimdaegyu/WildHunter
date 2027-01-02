@@ -24,11 +24,15 @@ local BigNumberRules = require(ReplicatedStorage.Shared.Rules.BigNumberRules)
 local EquipmentUiRules = require(ReplicatedStorage.Shared.Rules.EquipmentUiRules)
 local MobMotionBuffer = require(ReplicatedStorage.Shared.Util.MobMotionBuffer)
 local MobMotionCodec = require(ReplicatedStorage.Shared.Util.MobMotionCodec)
+local FieldShotRules = require(ReplicatedStorage.Shared.Rules.FieldShotRules)
 local FieldReplication = require(ReplicatedStorage.Shared.Util.FieldReplication)
 local UITheme = require(script.Parent.UI.UITheme)
 local ClientSettingsStore = require(script.Parent.Systems.ClientSettingsStore)
 local FieldShotPool = require(script.Parent.Systems.FieldShotPool)
+local FieldVisualAssembly = require(script.Parent.Systems.FieldVisualAssembly)
+local FieldWeaponCue = require(script.Parent.Systems.FieldWeaponCue)
 local MobR15AnimFallback = require(script.Parent.Systems.MobR15AnimFallback)
+local VfxManager = require(script.Parent.Systems.VfxManager)
 local SoundManager = require(script.Parent.Systems.SoundManager)
 
 local LOOT_LIFE = 1.1
@@ -78,6 +82,8 @@ type MobVisual = {
 	isVisible: boolean,
 	isFlashing: boolean,
 	lastAttackSeq: number,
+	weaponCue: FieldWeaponCue.Cue?,
+	attackMarker: string?,
 	lastAnimState: string,
 	animPaused: boolean,
 	lastSeen: number,
@@ -112,6 +118,12 @@ type ActiveProjectile = {
 	vx: number,
 	vz: number,
 	spawnTime: number,
+	muzzle: Vector3?,
+	visibleAt: number?,
+	wand: boolean,
+	aimDistance: number?,
+	wandVelocity: Vector3?,
+	speed: number,
 	expiresAt: number,
 	landing: BasePart?,
 }
@@ -242,7 +254,10 @@ end
 local mobFolder = Instance.new("Folder")
 mobFolder.Name = "WildHunterFieldMobs"
 mobFolder.Parent = Workspace
-local shotPool = FieldShotPool.new(mobFolder, MAX_PROJECTILES)
+local shotPool = FieldShotPool.new(mobFolder, MAX_PROJECTILES, function(center: Vector3)
+	VfxManager.playAt("VFX_Field_KettleImpact", CFrame.new(center))
+	SoundManager.playCue("BossSlam", { position = center, volumeMult = 0.65 })
+end)
 
 MobR15AnimFallback.init()
 
@@ -585,74 +600,54 @@ local function weaponPrimary(weapon: Instance): BasePart?
 	return nil
 end
 
-local function mountMobWeapon(model: Model, profile: DungeonTableLoader.MobCombatProfile)
+local function mountMobWeapon(model: Model, profile: DungeonTableLoader.MobCombatProfile): FieldWeaponCue.Cue?
 	local rightHand = model:FindFirstChild("RightHand", true)
 	if rightHand == nil or not rightHand:IsA("BasePart") then
-		return
+		return nil
 	end
 	if profile.weaponPrefabName == "" and profile.weaponId == 0 then
-		return
+		return nil
 	end
 	local prefabs = ReplicatedStorage:FindFirstChild("Prefabs")
 	local path =
 		PrefabContractRules.resolveCombatPrefabPath("MobWeapon", profile.weaponPrefabName, useTempCombatPrefabs)
 	local template = findPath(prefabs, path)
 	if template == nil then
-		return
+		return nil
 	end
 	local clone = template:Clone()
 	local primary = weaponPrimary(clone)
 	if primary == nil then
 		clone:Destroy()
-		return
+		return nil
 	end
-	if clone:IsA("BasePart") then
-		configureWeaponPart(clone)
-	else
-		for _, descendant in clone:GetDescendants() do
-			if descendant:IsA("BasePart") then
-				configureWeaponPart(descendant)
-			elseif descendant:IsA("LuaSourceContainer") then
-				descendant:Destroy()
-			end
+	local parts: { BasePart } = { primary }
+	configureWeaponPart(primary)
+	for _, descendant in clone:GetDescendants() do
+		if descendant:IsA("BasePart") and descendant ~= primary then
+			configureWeaponPart(descendant)
+			table.insert(parts, descendant)
+		elseif descendant:IsA("LuaSourceContainer") then
+			descendant:Destroy()
 		end
 	end
-	clone.Parent = model
 
-	local weld = Instance.new("Weld")
-	weld.Name = "MobWeaponWeld"
-	weld.Part0 = rightHand
-	weld.Part1 = primary
+	local handGrip = CFrame.identity
 	local weaponAtt = findWeaponGrip(clone)
 	if weaponAtt ~= nil then
 		local handAtt = rightHand:FindFirstChild("RightGripAttachment")
 		if handAtt ~= nil and handAtt:IsA("Attachment") then
-			weld.C0 = handAtt.CFrame
-		else
-			weld.C0 = CFrame.identity
+			handGrip = handAtt.CFrame
 		end
-		weld.C1 = weaponAtt.CFrame
 	else
 		local weapon = dungeonData.mobWeaponsById[profile.weaponId]
-		local posCsv = if weapon ~= nil then weapon.gripOffsetPos else nil
-		local rotCsv = if weapon ~= nil then weapon.gripOffsetRotDeg else nil
-		local px, py, pz = FieldMobLodRules.parseVec3Csv(posCsv)
-		local rx, ry, rz = FieldMobLodRules.parseVec3Csv(rotCsv)
-		weld.C0 = CFrame.new(px, py, pz) * CFrame.Angles(math.rad(rx), math.rad(ry), math.rad(rz))
-		weld.C1 = CFrame.identity
+		local px, py, pz = FieldMobLodRules.parseVec3Csv(if weapon then weapon.gripOffsetPos else nil)
+		local rx, ry, rz = FieldMobLodRules.parseVec3Csv(if weapon then weapon.gripOffsetRotDeg else nil)
+		handGrip = CFrame.new(px, py, pz) * CFrame.Angles(math.rad(rx), math.rad(ry), math.rad(rz))
 	end
-	weld.Parent = primary
-
-	if clone:IsA("Model") then
-		for _, descendant in clone:GetDescendants() do
-			if descendant:IsA("BasePart") and descendant ~= primary then
-				local extra = Instance.new("WeldConstraint")
-				extra.Part0 = primary
-				extra.Part1 = descendant
-				extra.Parent = descendant
-			end
-		end
-	end
+	FieldVisualAssembly.mount(rightHand, primary, parts, handGrip, weaponAtt)
+	clone.Parent = model
+	return FieldWeaponCue.new(profile.weaponId, primary, parts)
 end
 
 local function parkRoot(root: BasePart)
@@ -667,6 +662,8 @@ local function releaseVisual(mobId: number)
 	visuals[mobId] = nil
 	AnimationDriver.stop(visual.model)
 	visual.billboard.Enabled = false
+	FieldWeaponCue.set(visual.weaponCue, 0)
+	visual.attackMarker = nil
 	visual.model:SetAttribute("Alive", false)
 	visual.isVisible = false
 	visual.animPaused = true
@@ -684,7 +681,7 @@ local function releaseVisual(mobId: number)
 	table.insert(pool, visual)
 end
 
-local function releaseProjectile(projectileId: number, impact: boolean?)
+local function releaseProjectile(projectileId: number, reason: ("Hit" | "Natural")?)
 	local active = activeProjectiles[projectileId]
 	if active == nil then
 		return
@@ -693,11 +690,11 @@ local function releaseProjectile(projectileId: number, impact: boolean?)
 	if activeProjectileCount > 0 then
 		activeProjectileCount -= 1
 	end
-	if impact == true then
+	if reason == "Hit" then
 		shotPool:playImpact(active.part.Position, activeFloor or 1)
 	end
 	if active.landing then
-		shotPool:release(active.landing)
+		shotPool:release(active.landing, if reason == "Natural" then activeFloor or 1 else nil)
 	end
 	shotPool:release(active.part)
 end
@@ -805,7 +802,7 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 		pooled.flashUntil = 0
 		pooled.isVisible = false
 		pooled.isFlashing = false
-		pooled.lastAttackSeq = 0
+		pooled.lastAttackSeq = -1
 		pooled.lastAnimState = ""
 		pooled.animPaused = false
 		pooled.deathKnockAt = nil
@@ -843,9 +840,7 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 	model:SetAttribute("Alive", true)
 	model:SetAttribute("Floor", activeFloor)
 	local profile = combatProfileByMonsterId[monsterId]
-	if profile ~= nil then
-		mountMobWeapon(model, profile)
-	end
+	local weaponCue = if profile then mountMobWeapon(model, profile) else nil
 	local nameKey = monsterNames[monsterId] or ""
 	local attachment = ensureOverhead(root, 2.6)
 	local billboard, nameLabel, hpFill = makeNameplate(attachment)
@@ -869,7 +864,8 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 		isRigged = isRigged,
 		isVisible = false,
 		isFlashing = false,
-		lastAttackSeq = 0,
+		lastAttackSeq = -1,
+		weaponCue = weaponCue,
 		lastAnimState = "",
 		animPaused = false,
 		lastSeen = os.clock(),
@@ -884,6 +880,7 @@ local function ensureVisual(mobId: number, monsterId: number): MobVisual?
 	return visual
 end
 
+local ATTACK_MARKERS = { "Telegraph", "HitStart" }
 local function playCandidateClips(
 	visual: MobVisual,
 	state: string,
@@ -904,6 +901,15 @@ local function playCandidateClips(
 		attackMode = profile.attackMode
 	end
 	local candidates = AnimationContractRules.resolveMobClipCandidates(prefabName, state, moving, overrides, attackMode)
+	local onMarker: ((AnimationContractRules.MarkerEvent) -> ())? = nil
+	if state == "Attack" and visual.weaponCue then
+		local seq = visual.lastAttackSeq
+		onMarker = function(event)
+			if visual.lastAttackSeq == seq and visual.lastAnimState == "Attack" then
+				visual.attackMarker = event.kind
+			end
+		end
+	end
 	for _, clip in candidates do
 		local looped = AnimationContractRules.shouldLoopClip(clip)
 		if
@@ -911,6 +917,8 @@ local function playCandidateClips(
 				looped = looped,
 				restart = restart,
 				targetDurationSec = targetDurationSec,
+				markers = ATTACK_MARKERS,
+				onMarker = onMarker,
 			})
 		then
 			return true
@@ -948,7 +956,15 @@ local function viewPosition(): Vector3?
 	return nil
 end
 
-local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, now: number, origin: Vector3?)
+local function presentMob(
+	visual: MobVisual,
+	pose: MobMotionBuffer.SampledPose,
+	now: number,
+	origin: Vector3?,
+	serverNow: number,
+	history: MobMotionBuffer.History,
+	renderTime: number
+)
 	if visual.isWhitebox then
 		local mobIdAttr = visual.model:GetAttribute("MobId")
 		if type(mobIdAttr) == "number" then
@@ -975,6 +991,7 @@ local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, 
 	local lod = FieldMobLodRules.resolveLod(distance, damaged)
 	visual.billboard.Enabled = lod.showBillboard
 
+	local profile = combatProfileByMonsterId[visual.monsterId]
 	if not lod.animate then
 		if not visual.animPaused then
 			AnimationDriver.stop(visual.model)
@@ -982,14 +999,15 @@ local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, 
 		end
 	else
 		visual.animPaused = false
-		local profile = combatProfileByMonsterId[visual.monsterId]
 		if pose.state == "Attack" and pose.attackSeq ~= visual.lastAttackSeq then
+			visual.attackMarker = nil
 			visual.lastAttackSeq = pose.attackSeq
 			visual.lastAnimState = "Attack"
 			local duration = if profile ~= nil then profile.attackDurationSec else nil
 			playCandidateClips(visual, "Attack", false, true, duration)
 		elseif pose.state ~= "Attack" or not AnimationDriver.isPlaying(visual.model) then
 			local moving = pose.state == "Chase"
+				and MobMotionBuffer.isWalking(history, renderTime, visual.lastAnimState == "Chase")
 			local nextState = if moving then "Chase" else "Idle"
 			if visual.lastAnimState ~= nextState or not AnimationDriver.isPlaying(visual.model) then
 				visual.lastAnimState = nextState
@@ -999,7 +1017,18 @@ local function presentMob(visual: MobVisual, pose: MobMotionBuffer.SampledPose, 
 	end
 
 	local flashing = now < visual.flashUntil
+	local refresh = visual.isFlashing ~= flashing or not visual.isVisible
 	applyVisibility(visual, flashing)
+	local phase = 0
+	if
+		lod.animate
+		and profile
+		and visual.attackMarker ~= "HitStart"
+		and MobMotionBuffer.inWindup(pose, serverNow, profile.hitTimingSec)
+	then
+		phase = if visual.attackMarker == "Telegraph" and not ClientSettingsStore.get().reducedVfx then 2 else 1
+	end
+	FieldWeaponCue.set(visual.weaponCue, phase, refresh and phase > 0)
 	if not visual.isRigged and pose.state == "Attack" then
 		for index, part in visual.parts do
 			part.Size = visual.baseSize[index] * ATTACK_SCALE
@@ -1056,6 +1085,7 @@ local function presentDeathKnock(
 	playerRoot: BasePart?
 )
 	if visual.deathKnockAt == nil then
+		FieldWeaponCue.set(visual.weaponCue, 0)
 		visual.deathKnockAt = now
 		visual.deathOrigin = visual.root.Position
 		if visual.deathOrigin.Y <= PARK_Y + 10 then
@@ -1091,6 +1121,21 @@ local function presentDeathKnock(
 	table.insert(moveCFrames, CFrame.new(pos) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(u * math.rad(75), 0, 0))
 end
 
+local function shotMuzzle(mobId: number?, monsterId: number?, origin: Vector3): Vector3?
+	local visual = if mobId then visuals[mobId] else nil
+	if not visual or not visual.isVisible or visual.monsterId ~= monsterId then
+		return nil
+	end
+	local cue = visual.weaponCue
+	local muzzle = if cue then cue.muzzle else nil
+	if not muzzle or not muzzle:IsDescendantOf(visual.model) then
+		return nil
+	end
+	local tip = muzzle.WorldPosition
+	-- Ignore a parked or stale rig during a pool or floor transition.
+	return if (tip - origin).Magnitude <= 12 then tip else nil
+end
+
 local function shotPose(shot: ActiveProjectile, now: number): CFrame
 	local age = math.max(0, now - shot.spawnTime)
 	local pos = Vector3.new(shot.x + shot.vx * age, shot.y, shot.z + shot.vz * age)
@@ -1100,6 +1145,43 @@ local function shotPose(shot: ActiveProjectile, now: number): CFrame
 		pos += Vector3.new(0, 32 * t * (1 - t) - 2.75 * t, 0)
 		rotation *= CFrame.Angles(-2 * math.pi * t, 0, 0)
 		shot.landing.Transparency = 0.72 - 0.38 * t
+	end
+	local muzzle = shot.muzzle
+	if muzzle and shot.wand then
+		local velocity = shot.wandVelocity
+		local start = shot.visibleAt or now
+		if not velocity then
+			local vx, vy, vz = FieldShotRules.wandVelocity(
+				shot.vx,
+				shot.vz,
+				shot.aimDistance,
+				muzzle.X - shot.x,
+				muzzle.Y - shot.y,
+				muzzle.Z - shot.z,
+				start - shot.spawnTime
+			)
+			velocity = Vector3.new(vx, vy, vz)
+			shot.wandVelocity = velocity
+			shot.visibleAt = start
+		end
+		return CFrame.lookAlong(muzzle + velocity * math.max(0, now - start), velocity)
+	elseif muzzle then
+		local start = shot.visibleAt
+		if not start then
+			shot.visibleAt = now
+			pos = muzzle
+		else
+			local weight = FieldShotRules.muzzleWeight(now - start, shot.expiresAt - start, shot.speed)
+			local launchPosition = Vector3.new(
+				shot.x + shot.vx * (start - shot.spawnTime),
+				shot.y,
+				shot.z + shot.vz * (start - shot.spawnTime)
+			)
+			pos += (muzzle - launchPosition) * weight
+			if weight <= 0 then
+				shot.muzzle = nil
+			end
+		end
 	end
 	return CFrame.new(pos) * rotation
 end
@@ -1132,7 +1214,7 @@ local function onProjectile(payload: unknown)
 			if projectileId ~= nil and type(kind) == "string" then
 				local id = math.floor(projectileId)
 				if kind == "Hit" or kind == "Expire" then
-					releaseProjectile(id, kind == "Hit")
+					releaseProjectile(id, if kind == "Hit" then "Hit" else nil)
 				elseif kind == "Spawn" then
 					local x = readFinite(event.x)
 					local y = readFinite(event.y)
@@ -1159,9 +1241,22 @@ local function onProjectile(payload: unknown)
 							continue
 						end
 						local prefabName = if profile ~= nil then profile.projectilePrefabName else ""
+						local weaponId = if profile then profile.weaponId else nil
+						local originPosition = Vector3.new(x, y, z)
+						local muzzle = shotMuzzle(readFinite(event.mobId), monsterId, originPosition)
+						local cue = FieldShotRules.launchSound(weaponId)
+						if cue then
+							SoundManager.playCue(cue, { position = muzzle or originPosition })
+						end
 						local part = shotPool:acquire(prefabName)
 						local tintFloor = activeFloor or 1
-						shotPool:applyFloorTint(part, tintFloor)
+						shotPool:applyShotStyle(
+							part,
+							prefabName,
+							tintFloor,
+							speed,
+							ClientSettingsStore.get().reducedVfx
+						)
 						local duration = maxRange / speed
 						local landing = nil
 						if profile and profile.attackMode == "Lob" then
@@ -1171,6 +1266,10 @@ local function onProjectile(payload: unknown)
 							)
 						end
 						local shot: ActiveProjectile = {
+							muzzle = if landing then nil else muzzle,
+							wand = weaponId == 3,
+							aimDistance = readFinite(event.aimDistance),
+							speed = speed,
 							landing = landing,
 							projectileId = id,
 							part = part,
@@ -1184,7 +1283,10 @@ local function onProjectile(payload: unknown)
 						}
 						activeProjectiles[id] = shot
 						activeProjectileCount += 1
-						part.CFrame = shotPose(shot, now)
+						-- Start the muzzle clock on the first rendered frame.
+						part.CFrame = if shot.muzzle
+							then CFrame.lookAlong(shot.muzzle, Vector3.new(vx, 0, vz))
+							else shotPose(shot, now)
 						shotPool:enableAfterPlace(part)
 						local origin = viewPosition()
 						if origin ~= nil then
@@ -1214,7 +1316,8 @@ local function stepProjectiles(now: number)
 		end
 	end
 	for _, projectileId in expired do
-		releaseProjectile(projectileId)
+		-- Natural lob expiry is local. Server cancellations and floor cleanup stay silent.
+		releaseProjectile(projectileId, "Natural")
 	end
 	if #projParts > 0 then
 		Workspace:BulkMoveTo(projParts, projCFrames, Enum.BulkMoveMode.FireCFrameChanged)
@@ -1421,7 +1524,7 @@ local function renderMobs()
 				end
 				local ensured = ensureVisual(mobId, monsterId)
 				if ensured ~= nil then
-					presentMob(ensured, pose, now, origin)
+					presentMob(ensured, pose, now, origin, serverNow, history, renderTime)
 				end
 			end
 		end

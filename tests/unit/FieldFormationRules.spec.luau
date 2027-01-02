@@ -152,6 +152,26 @@ return function(t: any)
 		assert.falsy(FieldFormationRules.isMelee(4))
 	end)
 
+	t.test("authored crowds keep waiting points on the approach side and within reach", function()
+		local list = {}
+		for id = 1, 24 do
+			local item = candidate(id, 4, if id <= 16 then 1 else 3, if id <= 16 then 5 else 20)
+			item.range = if id <= 16 then 6 else 26
+			item.bearing = if id % 2 == 0 then 0.01 else -0.01
+			table.insert(list, item)
+		end
+		local slots = FieldFormationRules.plan(list)
+		local sides = {}
+		for id, slot in slots do
+			assert.truthy(slot.radius < list[id].range)
+			assert.truthy(math.cos(slot.angle - list[id].bearing) >= 0.5 - 1e-6)
+			if id <= 16 then
+				sides[math.sign(slot.angle)] = true
+			end
+		end
+		assert.truthy(sides[-1] and sides[1])
+	end)
+
 	t.test("assigns unique spaced slots and overflow rings", function()
 		local slots = FieldFormationRules.plan({
 			candidate(1, 1, 1, 5),

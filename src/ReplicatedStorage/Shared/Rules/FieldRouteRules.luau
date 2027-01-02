@@ -332,12 +332,18 @@ local function routePoint(
 	if (tx - x) ^ 2 + (tz - z) ^ 2 < 4 ^ 2 then
 		return tx, tz
 	end
-	-- Same-plate chases stay straight. Cross-plate line-of-sight shortcuts
-	-- change the moving-anchor farm path that Zone 1 economy depends on.
+	-- Keep nearby packs together across walkable deck seams. Long crossings,
+	-- water and recovery still use the bridge lanes.
 	if sharePlate(map, x, z, tx, tz) then
 		return tx, tz
 	end
-	if footprintClear(map, x, z, tx, tz) and sharePlate(map, x, z, tx, tz) then
+	if
+		not staging
+		and offset == 0
+		and hopSkip == 0
+		and (tx - x) ^ 2 + (tz - z) ^ 2 <= 48 ^ 2
+		and footprintClear(map, x, z, tx, tz)
+	then
 		return tx, tz
 	end
 	local starts = platesAt(map, x, z)

@@ -128,3 +128,9 @@ Id,SoundKey,Category,SpatialMode,AssetId,Volume,PlaybackSpeedMin,PlaybackSpeedMa
 133,BossEmoteExcited,Combat,Global2D,rbxassetid://9119144736,0.9,1.08,1.18,0,0.1,2,90,0,0,0,0.08,1,1,Boss overhead excited/joy gym prop emote
 134,BossEmoteFiredUp,Combat,Global2D,rbxassetid://9114863539,0.88,1.16,1.26,0,0.1,2,90,0,0,0,0.08,1,1,Boss overhead fired-up flame emote whoosh
 135,BossEmoteSmug,Combat,Global2D,rbxassetid://9119902088,0.9,0.96,1.06,0,0.1,2,90,0,0,0,0.08,1.1,1,Boss overhead smug/drool comedy emote fanfare
+136,FieldWandCast,Combat,World3D,rbxassetid://9119902088,0.55,1.28,1.36,0,0.075,2,50,14,100,0,0.06,0.85,1,Protein wand release - rising synth zap
+137,FieldCrossbowFire,Combat,World3D,rbxassetid://9126229490,0.62,1.46,1.54,0,0.075,2,50,14,100,0,0.06,0.85,1,Crossbow release - fast air snap
+138,FieldKettleThrow,Combat,World3D,rbxassetid://9120697984,0.62,0.88,0.96,0,0.075,2,50,14,100,0,0.06,0.85,1,Kettlebell throw - low wind sweep
+139,FieldWandHit,Combat,Global2D,rbxassetid://9116281362,0.75,1.09,1.17,0,0.12,2,72,0,0,0,0.06,1,1,Wand damage - electric crack
+140,FieldCrossbowHit,Combat,Global2D,rbxassetid://9118614058,0.76,1.33,1.41,0,0.12,2,72,0,0,0,0.06,1,1,Bolt damage - sharp impact
+141,FieldKettleHit,Combat,Global2D,rbxassetid://9117969584,0.76,0.64,0.72,0,0.12,2,72,0,0,0,0.06,1,1,Kettlebell damage - low body thump
